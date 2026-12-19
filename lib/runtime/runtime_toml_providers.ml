@@ -321,8 +321,8 @@ let parse_acp_options ~home ~(path : string) (tbl : Otoml.t)
             (Printf.sprintf "%s is valid only for protocol acp" key)))
 ;;
 
-let usage_read_key = "usage-read"
-let usage_read_refresh_key = "refresh-s"
+let usage_read_key = Runtime_number_key.usage_read_table
+let usage_read_refresh_key = Runtime_number_key.(name Usage_read_refresh_s)
 let usage_read_credit_key = "credit"
 let usage_read_credit_keys = [ "url" ]
 let usage_read_keys = [ "shape"; "url"; usage_read_refresh_key; usage_read_credit_key ]
@@ -604,14 +604,15 @@ let positive_int_opt_field ~(path : string) ~(key : string) (tbl : Otoml.t)
 (* This is the provider table's field contract. Nested tables retain their
    own decoders; arbitrary HTTP header names are not provider keys. Model-set
    is consumed later when bindings are materialized and still belongs here. *)
-let shared_dispatch_key = "shared-dispatch"
+let shared_dispatch_key = Runtime_number_key.shared_dispatch_table
 
 let parse_shared_dispatch ~home ~path ~api_format ~request_path ~account tbl =
   let path = path ^ "." ^ shared_dispatch_key in
   match Otoml.find_opt tbl Fun.id [shared_dispatch_key] with
   | None -> Ok None
   | Some ((Otoml.TomlTable entries | Otoml.TomlInlineTable entries) as settings) ->
-    let expected = ["origin"; "authority-id"; "service-token-file"; "state-dir"; "timeout-s"] in
+    let timeout_key = Runtime_number_key.(name Shared_dispatch_timeout_s) in
+    let expected = ["origin"; "authority-id"; "service-token-file"; "state-dir"; timeout_key] in
     let open Result.Syntax in
     let* () = match unknown_table_keys ~path ~expected entries with
       | [] -> Ok () | errors -> Error errors in
@@ -633,7 +634,7 @@ let parse_shared_dispatch ~home ~path ~api_format ~request_path ~account tbl =
     let* authority_id = str "authority-id" in
     let* token_file = str "service-token-file" in
     let* state_dir = str "state-dir" in
-    let* timeout = strict_float_find path settings "timeout-s" in
+    let* timeout = strict_float_find path settings timeout_key in
     let* timeout_s = Option.to_result ~none:(error path "shared-dispatch requires timeout-s") timeout in
     let expand = Env_config_core.expand_home_prefix_under ~home in
     Runtime_generation_dispatch.config ~origin ~authority_id ~token_file:(expand token_file)
@@ -647,7 +648,8 @@ let parse_shared_dispatch ~home ~path ~api_format ~request_path ~account tbl =
 let provider_keys =
   [ "enabled"; "display-name"; "provider-name"; "protocol"; "endpoint"; "command"
   ; "credentials"; "capabilities"; "healthcheck"; "headers"
-  ; "kind"; "max-context"; "account-home"; "request-path"; "model-set"; usage_read_key
+  ; "kind"; Runtime_number_key.(name Max_context); "account-home"; "request-path"; "model-set"
+  ; usage_read_key
   ; Runtime_schema.catalog_provider_key
   ; Runtime_schema.connect_timeout_s_key; Runtime_schema.exact_body_timeout_s_key
   ; Runtime_schema.admission_account_key; Runtime_schema.admission_priority_run_limit_key; shared_dispatch_key
@@ -846,7 +848,9 @@ let parse_provider ~home (id : string) (tbl : Otoml.t)
                       raw)))
        in
        (let ( let* ) = Result.bind in
-        let* max_context = positive_int_opt_field ~path ~key:"max-context" tbl in
+        let* max_context =
+          positive_int_opt_field ~path ~key:Runtime_number_key.(name Max_context) tbl
+        in
         let account_key = Runtime_schema.admission_account_key in
         let* raw_account = typed_find "a string" path tbl account_key Otoml.get_string in
         let* admission_account =

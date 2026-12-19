@@ -87,13 +87,13 @@ type capabilities =
     are accepted. [healthcheck] is provider-owned metadata for the dashboard
     and installer probes; runtime startup does not use it for admission.
     [headers] is retained for per-provider HTTP header injection. *)
-let connect_timeout_s_key = "connect-timeout-s"
-let exact_body_timeout_s_key = "exact-body-timeout-s"
+let connect_timeout_s_key = Runtime_number_key.(name Connect_timeout_s)
+let exact_body_timeout_s_key = Runtime_number_key.(name Exact_body_timeout_s)
 let admission_account_key = "admission-account"
-let admission_priority_run_limit_key = "admission-priority-run-limit"
+let admission_priority_run_limit_key = Runtime_number_key.(name Admission_priority_run_limit)
 let store_key = "store"
 let truncation_key = "truncation"
-let explicit_context_cache_ttl_s_key = "explicit-context-cache-ttl-s"
+let explicit_context_cache_ttl_s_key = Runtime_number_key.(name Explicit_context_cache_ttl_s)
 
 type responses_truncation =
   Llm_provider.Provider_config.responses_truncation =

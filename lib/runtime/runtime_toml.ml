@@ -642,10 +642,10 @@ let validate_ollama_only_binding_fields
                 (Runtime_schema.show_api_format api_format))
          in
          (match binding.repeat_penalty with
-          | Some _ -> refuse "repeat-penalty"
+          | Some _ -> refuse Runtime_number_key.(name Repeat_penalty)
           | None -> [])
          @ (match binding.repeat_last_n with
-            | Some _ -> refuse "repeat-last-n"
+            | Some _ -> refuse Runtime_number_key.(name Repeat_last_n)
             | None -> []))
     bindings
 ;;

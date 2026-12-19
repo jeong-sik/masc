@@ -1271,25 +1271,30 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
          (fun row ->
             Option.iter (fun k -> Hashtbl.replace known_keys k ()) (Registry.toml_key_opt row))
          Registry.all;
-       let positive_seconds =
-         Config_field_kind.Integer
-           { min_inclusive = Some 1
-           ; max_inclusive = None
-           ; unit = Some Shared_types.Number_unit.Seconds
-           }
-       in
-       (* A provider or model key this projection also offers unset (step 4
-          below). Written, it keeps the kind its unset descriptor has, so its
-          unit and range do not depend on whether the file names it. *)
-       let descriptor_kind ~table ~key =
-         match
-           List.map strip_toml_quotes (split_dotted_key_segments table), strip_toml_quotes key
-         with
-         | [ ("providers" | "models"); _ ], key
-           when String.equal key Runtime_schema.explicit_context_cache_ttl_s_key ->
-           Some positive_seconds
+       (* The table a provider, model or binding number sits in. A binding
+          is [[<provider>.<model>]] under a provider the file declares. *)
+       let number_table table : Runtime_number_key.table option =
+         match List.map strip_toml_quotes (split_dotted_key_segments table) with
+         | [ "providers"; _ ] -> Some Provider
+         | [ "providers"; _; sub ] when String.equal sub Runtime_number_key.usage_read_table ->
+           Some Provider_usage_read
+         | [ "providers"; _; sub ] when String.equal sub Runtime_number_key.shared_dispatch_table
+           -> Some Provider_shared_dispatch
+         | [ "models"; _ ] -> Some Model
+         | [ "models"; _; "capabilities" ] -> Some Model_capabilities
+         | [ pid; _ ] when known_provider_mem known_provider_ids (String.lowercase_ascii pid) ->
+           Some Binding
          | _ -> None
        in
+       (* A number the runtime parser reads in a provider, model or binding
+          table keeps the kind Runtime_number_key declares, written or unset,
+          so a screen can say what it measures. *)
+       let descriptor_kind ~table ~key =
+         Option.bind (number_table table) (fun number_table ->
+           Runtime_number_key.in_table number_table (strip_toml_quotes key))
+         |> Option.map Runtime_number_key.kind
+       in
+       let ttl_kind = Runtime_number_key.(kind Explicit_context_cache_ttl_s) in
        let cache_retention_kind =
          Config_field_kind.enum_of_choices_or_invalid "cache_retention"
            (List.map
@@ -1444,14 +1449,14 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
               ~kind:Config_field_kind.Boolean
               ~description:"Enable server-side response storage (OpenAI Responses API)" ();
             push_optional_descriptor ~table
-              ~key:Runtime_schema.explicit_context_cache_ttl_s_key ~kind:positive_seconds
+              ~key:Runtime_schema.explicit_context_cache_ttl_s_key ~kind:ttl_kind
               ~description:"Provider-level explicit context cache TTL in seconds" ())
          (List.rev !provider_order);
        List.iter
          (fun mid ->
             let table = "models." ^ Toml_line_editor.render_key mid in
             push_optional_descriptor ~table
-              ~key:Runtime_schema.explicit_context_cache_ttl_s_key ~kind:positive_seconds
+              ~key:Runtime_schema.explicit_context_cache_ttl_s_key ~kind:ttl_kind
               ~description:"Model-level explicit context cache TTL in seconds" ();
             push_optional_descriptor ~table ~key:"efforts"
               ~kind:Config_field_kind.String_list

@@ -470,8 +470,13 @@ let of_lane ?(extra = []) ?png ~base_path ~tool_name ~start_time
     Tool_result.make_err ~tool_name ~class_:Tool_result.Workflow_rejection
       ~effect_disposition:Tool_result.Proven_pre_effect ~start_time
       (Dos_lane.error_to_string error)
+  | Error (Dos_lane.No_room (Machine_checkpoint.Uncounted _) as e) ->
+    Tool_result.make_err ~tool_name ~class_:Tool_result.Runtime_failure
+      ~effect_disposition:Tool_result.Proven_pre_effect ~start_time
+      (Dos_lane.error_to_string e)
   | Error
       (( Dos_lane.Invalid_request _ | Dos_lane.Held_by _ | Dos_lane.Other_program _
+       | Dos_lane.No_room (Machine_checkpoint.Full _)
        | Dos_lane.Checkpoint_refused
            ( Machine_checkpoint.No_slot _ | Machine_checkpoint.Other_machine _
            | Machine_checkpoint.Other_format _ ) ) as e) ->
@@ -1269,7 +1274,8 @@ let handle_peek ~tool_name ~start_time ~base_path args =
           | Dos_lane.Unsaveable _
           | Dos_lane.Checkpoint_refused _
           | Dos_lane.Other_program _
-          | Dos_lane.Would_discard_previous_autosave _ ) as e) ->
+          | Dos_lane.Would_discard_previous_autosave _
+          | Dos_lane.No_room _ ) as e) ->
        reject ~tool_name ~start_time (Dos_lane.error_to_string e))
 ;;
 
@@ -1295,7 +1301,7 @@ let replaced_fields = function
     [ ("replaced", `Assoc [ ("unreadable", `String reason) ]) ]
 ;;
 
-let handle_save ~tool_name ~start_time ~base_path ~who args =
+let handle_save ~tool_name ~start_time ~base_path ~slot_cap ~who args =
   match slot_arg ~default:default_slot args with
   | Error message -> reject ~tool_name ~start_time message
   | Ok None -> reject ~tool_name ~start_time "slot must name a checkpoint"
@@ -1310,12 +1316,52 @@ let handle_save ~tool_name ~start_time ~base_path ~who args =
      | Dos_lane.Named named ->
        (match
           off_domain (fun () ->
-            Dos_lane.save ~who ~dir:(checkpoints_dir ~base_path) ~slot:named)
+            Dos_lane.save ~who ~dir:(checkpoints_dir ~base_path) ~slot:named ~cap:slot_cap)
         with
         | Ok (observation, replaced) ->
           of_lane ~base_path ~extra:(slot_field slot :: replaced_fields replaced) ~tool_name
             ~start_time (Ok observation)
         | Error error -> of_lane ~base_path ~tool_name ~start_time (Error error)))
+;;
+
+(* What the delete removed: the caller finds out what it gave up. *)
+let deleted_fields = function
+  | Dos_lane.Deleted status -> [ ("deleted_checkpoint", `Assoc (checkpoint_status_fields status)) ]
+  | Dos_lane.Deleted_unreadable reason ->
+    [ ("deleted_checkpoint", `Assoc [ ("unreadable", `String reason) ]) ]
+;;
+
+(* Removes one named slot, whatever its file holds, to make room under the
+   cap a save past it names. A delete has no default slot: it names the one
+   it removes. The lane's own two slots are refused like a save to them. *)
+let handle_delete ~tool_name ~start_time ~base_path ~who args =
+  match Machine_checkpoint.slot_to_remove_of_arguments args with
+  | Error message -> reject ~tool_name ~start_time message
+  | Ok slot ->
+    (match Dos_lane.classify_slot slot with
+     | Dos_lane.Current_autosave | Dos_lane.Previous_autosave ->
+       reject ~tool_name ~start_time
+         (Printf.sprintf
+            "%s is written by the lane itself, which keeps the running game there, so a delete \
+             cannot take it"
+            (Machine_checkpoint.slot_to_string slot))
+     | Dos_lane.Named named ->
+       (match
+          off_domain (fun () -> Dos_lane.delete ~who ~dir:(checkpoints_dir ~base_path) ~slot:named)
+        with
+        | Ok deleted ->
+          Tool_result.make_ok ~tool_name ~start_time
+            ~data:
+              (`Assoc
+                  (("deleted", `String (Machine_checkpoint.slot_to_string slot))
+                   :: deleted_fields deleted))
+            ()
+        | Error (Machine_checkpoint.Nothing_saved _ as e) ->
+          reject ~tool_name ~start_time (Machine_checkpoint.removal_error_to_string e)
+        | Error (Machine_checkpoint.Not_removed _ as e) ->
+          Tool_result.make_err ~tool_name ~class_:Tool_result.Runtime_failure
+            ~effect_disposition:Tool_result.Proven_pre_effect ~start_time
+            (Machine_checkpoint.removal_error_to_string e)))
 ;;
 
 let listed_json (l : Machine_checkpoint.listed) =
@@ -1403,7 +1449,7 @@ let resume_autosave ~base_path =
   resumed
 ;;
 
-let dispatch ~base_path ~agent ~(tool : Machine_controller_contract.dos_tool) ~arguments =
+let dispatch ~base_path ~slot_cap ~agent ~(tool : Machine_controller_contract.dos_tool) ~arguments =
   let module C = Machine_controller_contract in
   let tool_name = C.dos_tool_name tool
   and start_time = Tool_timing.start () in
@@ -1418,7 +1464,8 @@ let dispatch ~base_path ~agent ~(tool : Machine_controller_contract.dos_tool) ~a
   | C.Dos_click -> handle_click ~tool_name ~start_time ~base_path ~who:agent arguments
   | C.Dos_type -> handle_type ~tool_name ~start_time ~base_path ~who:agent arguments
   | C.Dos_peek -> handle_peek ~tool_name ~start_time ~base_path arguments
-  | C.Dos_save -> handle_save ~tool_name ~start_time ~base_path ~who:agent arguments
+  | C.Dos_save -> handle_save ~tool_name ~start_time ~base_path ~slot_cap ~who:agent arguments
+  | C.Dos_delete -> handle_delete ~tool_name ~start_time ~base_path ~who:agent arguments
   | C.Dos_restore -> handle_restore ~tool_name ~start_time ~base_path ~agent_name:agent arguments
   | C.Dos_screen -> handle_screen ~tool_name ~start_time ~base_path arguments
 

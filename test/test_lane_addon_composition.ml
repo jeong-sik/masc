@@ -13,6 +13,15 @@ module Runtime = struct
 end
 module Types = Lane_addon_types
 module Store = Lane_addon_store
+
+(* The saved-slot cap the workers read from their manifests; these tests
+   save far fewer, so it never refuses here. *)
+let slot_cap =
+  match Machine_checkpoint.slot_cap_of_int 100 with
+  | Ok cap -> cap
+  | Error message -> failwith message
+;;
+
 let unwrap = function Ok value -> value | Error message -> fail message
 (* The MSX package's resources.max_reply_bytes: the worker sizes each
    observation's sound to it. *)
@@ -559,7 +568,7 @@ let with_msx_worker ~clock ~base_path f =
     let response_source, response_sink = Eio_unix.pipe sw in
     Eio.Fiber.fork_daemon ~sw (fun () ->
       Mcp_protocol_eio.Server.run
-        (Msx_addon_worker.create ~base_path ~max_reply_bytes:msx_max_reply_bytes ())
+        (Msx_addon_worker.create ~base_path ~max_reply_bytes:msx_max_reply_bytes ~slot_cap ())
         ~stdin:request_source ~stdout:response_sink ~clock ();
       `Stop_daemon);
     let client = Mcp_protocol_eio.Client.create ~stdin:response_source ~stdout:request_sink ~clock () in

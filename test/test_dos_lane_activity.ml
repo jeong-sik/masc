@@ -1,4 +1,13 @@
 open Alcotest
+
+(* The saved-slot cap the workers read from their manifests; these tests
+   save far fewer, so it never refuses here. *)
+let slot_cap =
+  match Machine_checkpoint.slot_cap_of_int 100 with
+  | Ok cap -> cap
+  | Error message -> failwith message
+;;
+
 let require = function Ok value -> value | Error error -> fail (Dos_lane.error_to_string error)
 let current = ref Machine_configuration.Enabled
 let observe () = !current
@@ -42,7 +51,7 @@ let test_off_retains () = with_machine @@ fun directory saves checkpoints load -
   check int "same steps" before.observation.steps after.observation.steps;
   check (option string) "controller retained" before.observation.controller after.observation.controller;
   ignore (require (Dos_lane.peek ~address:(match Dos_lane.address_of_int 0 with Ok a -> a | Error e -> fail (Dos_lane.error_to_string e)) ~length:1));
-  ignore (require (Dos_lane.save ~who ~dir:checkpoints ~slot:named));
+  ignore (require (Dos_lane.save ~cap:slot_cap ~who ~dir:checkpoints ~slot:named));
   check bool "checkpoint retained" true (Sys.file_exists (Machine_checkpoint.path ~dir:checkpoints slot));
   ignore (require (Dos_lane.checkpoints { Machine_checkpoint.after = None; limit = Machine_checkpoint.default_limit } ~dir:checkpoints));
   ignore (require (Dos_lane.pass ~who ~to_:None ~announce:ignore));

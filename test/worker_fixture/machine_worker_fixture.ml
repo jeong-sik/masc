@@ -1,4 +1,13 @@
 open Alcotest
+
+(* The saved-slot cap the workers read from their manifests; these tests
+   save far fewer, so it never refuses here. *)
+let slot_cap =
+  match Machine_checkpoint.slot_cap_of_int 100 with
+  | Ok cap -> cap
+  | Error message -> failwith message
+;;
+
 (* Real SDK stdio worker under an attached Runtime installation. Only container
    creation is substituted; seat calls still cross discovery and lane_call. *)
 let with_worker ?other_backend ~machine ~create ~clock ~sw ~base_path f =
@@ -14,7 +23,7 @@ let with_worker ?other_backend ~machine ~create ~clock ~sw ~base_path f =
   let transport = Transport.create ~stdin:response_source ~stdout:request_sink ~max_size:max_reply_bytes () in
   let client = Client.create ~transport ~clock () in
   Eio.Fiber.first
-    (fun () -> Mcp_protocol_eio.Server.run (create ~base_path ~max_reply_bytes ())
+    (fun () -> Mcp_protocol_eio.Server.run (create ~base_path ~max_reply_bytes ~slot_cap ())
       ~stdin:request_source ~stdout:response_sink ~clock ())
     (fun () ->
       ignore (unwrap (Client.initialize client ~client_name:"machine-fixture" ~client_version:"1"));

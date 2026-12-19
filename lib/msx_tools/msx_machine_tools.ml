@@ -81,7 +81,7 @@ let of_lane ?(extra = []) ?sprites ?metadata ~tool_name ~start_time
       | Msx_lane.Activity_disabled -> "activity_disabled"
       | Msx_lane.Activity_unobserved | Msx_lane.No_machine | Msx_lane.Invalid_request _
       | Msx_lane.Effect_unknown _ | Msx_lane.Unreadable _
-      | Msx_lane.Dependency_unavailable _ -> "activity_unobserved" in
+      | Msx_lane.Dependency_unavailable _ | Msx_lane.No_room _ -> "activity_unobserved" in
     reject ~tool_name ~start_time (Msx_lane.error_to_string e)
     |> Tool_result.with_metadata (`Assoc ["io.github.jeong-sik/masc.machine.errorCode", `String code])
   | Error (Msx_lane.No_machine as e) ->
@@ -90,8 +90,11 @@ let of_lane ?(extra = []) ?sprites ?metadata ~tool_name ~start_time
     reject ~tool_name ~start_time (Msx_lane.error_to_string e)
     |> Tool_result.with_metadata
          (`Assoc ["io.github.jeong-sik/masc.machine.errorCode", `String "no_machine"])
-  | Error (Msx_lane.Invalid_request _ as e) ->
+  | Error ((Msx_lane.Invalid_request _ | Msx_lane.No_room (Machine_checkpoint.Full _)) as e) ->
     reject ~tool_name ~start_time (Msx_lane.error_to_string e)
+  | Error (Msx_lane.No_room (Machine_checkpoint.Uncounted _) as e) ->
+    refuse ~class_:Tool_result.Runtime_failure ~tool_name ~start_time
+      (Msx_lane.error_to_string e)
   | Error (Msx_lane.Effect_unknown message) ->
     Tool_result.make_err ~tool_name ~class_:Tool_result.Runtime_failure ~start_time message
   | Error (Msx_lane.Unreadable _ as e) ->
@@ -375,7 +378,8 @@ let handle_load ?(after_load = fun () -> ()) ~relay ~tool_name
       Error (Msx_lane.Dependency_unavailable (Printf.sprintf "%s. %s" message where))
     | Ok _ | Error ( Msx_lane.Activity_disabled | Msx_lane.Activity_unobserved
                    | Msx_lane.No_machine | Msx_lane.Invalid_request _
-                   | Msx_lane.Effect_unknown _ | Msx_lane.Unreadable _ ) as other -> other
+                   | Msx_lane.Effect_unknown _ | Msx_lane.Unreadable _
+                   | Msx_lane.No_room _ ) as other -> other
   in
   let boot ~sound_cartridge image =
     let source = resolve_roms_dir ~base_path args in
@@ -523,13 +527,14 @@ let checkpoint_slot args =
     (Machine_checkpoint.slot_of_arguments ~default:Msx_tool.default_checkpoint_slot args)
 ;;
 
-let run_checkpoint ~restore ~base_path ~slot =
+let run_checkpoint ~restore ~base_path ~slot_cap ~slot =
   let ledger_dir = msx_dir ~base_path in
   let path = slot_path ~base_path slot in
-  if restore then Msx_lane.restore ~path ~ledger_dir else Msx_lane.save ~path
+  if restore then Msx_lane.restore ~path ~ledger_dir else Msx_lane.save ~path ~cap:slot_cap
 
 (* What a checkpoint call asks for. A save without a slot writes the scratch
-   slot, which only ever replaces an earlier scratch save. A restore without
+   slot; like any name, it needs room under the cap only the first time. A
+   restore without
    one must not pick a slot for the caller, because it replaces the machine
    every watcher shows; it lists the slots it could name, a page at a time,
    and restores nothing. cursor and limit page that list; beside a slot they
@@ -586,12 +591,12 @@ let handle_checkpoint_list ~tool_name ~start_time ~base_path listing =
 (* The completion travels with the observation: the checkpoint's server-side
    receipt settles from these fields, and only the worker that ran the
    checkpoint knows its change mark. *)
-let handle_checkpoint ~restore ~tool_name ~start_time ~base_path args =
+let handle_checkpoint ~restore ~tool_name ~start_time ~base_path ~slot_cap args =
   match checkpoint_call ~restore args with
   | Error message -> reject ~tool_name ~start_time message
   | Ok (List_slots listing) -> handle_checkpoint_list ~tool_name ~start_time ~base_path listing
   | Ok (Slot slot) ->
-    match run_checkpoint ~restore ~base_path ~slot with
+    match run_checkpoint ~restore ~base_path ~slot_cap ~slot with
     | Ok (completed : Msx_lane.checkpoint_effect) ->
       Tool_result.make_ok ~tool_name ~start_time
         ~data:(`Assoc (observation_fields completed.observation
@@ -602,6 +607,25 @@ let handle_checkpoint ~restore ~tool_name ~start_time ~base_path args =
         ()
     | Error e ->
       of_lane ~tool_name ~start_time ~extra:["slot", `String slot] (Error e)
+;;
+
+(* masc_msx_delete — removes one saved slot, whatever its file holds, to
+   make room under the cap a save past it names. No default slot: a delete
+   names the one it removes. *)
+let handle_delete ~tool_name ~start_time ~base_path args =
+  match Machine_checkpoint.slot_to_remove_of_arguments args with
+  | Error message -> reject ~tool_name ~start_time message
+  | Ok slot ->
+    (match Msx_lane.delete ~dir:(saves_dir ~base_path) ~suffix:slot_file_suffix ~slot with
+     | Ok () ->
+       Tool_result.make_ok ~tool_name ~start_time
+         ~data:(`Assoc [ ("deleted", `String (Machine_checkpoint.slot_to_string slot)) ])
+         ()
+     | Error (Machine_checkpoint.Nothing_saved _ as e) ->
+       reject ~tool_name ~start_time (Machine_checkpoint.removal_error_to_string e)
+     | Error (Machine_checkpoint.Not_removed _ as e) ->
+       refuse ~class_:Tool_result.Runtime_failure ~tool_name ~start_time
+         (Machine_checkpoint.removal_error_to_string e))
 ;;
 
 (* masc_msx_meta — which core this server linked, as [Msx_lane.core] reports
@@ -664,7 +688,7 @@ let handle_checkpoint_info ~tool_name ~start_time ~base_path args =
              ]))
         ()
     | Error ((Msx_lane.Invalid_request _ | Msx_lane.No_machine | Msx_lane.Activity_disabled | Msx_lane.Activity_unobserved
-             | Msx_lane.Dependency_unavailable _) as e) ->
+             | Msx_lane.Dependency_unavailable _ | Msx_lane.No_room _) as e) ->
       reject ~tool_name ~start_time (Msx_lane.error_to_string e)
     | Error (Msx_lane.Effect_unknown message) ->
       Tool_result.make_err ~tool_name ~class_:Tool_result.Runtime_failure ~start_time message
@@ -713,14 +737,15 @@ let handle_export_disk ~tool_name ~start_time ~base_path args =
 ;;
 
 (* The worker parses a call's tool name once with [Msx_tool.of_name]. *)
-let dispatch ~relay ~base_path ~agent ~(tool : Msx_tool.t) ~arguments =
+let dispatch ~relay ~base_path ~slot_cap ~agent ~(tool : Msx_tool.t) ~arguments =
   let module T = Msx_tool in
   let tool_name = T.name tool and start_time = Tool_timing.start () in
   match tool with
   | T.Load -> handle_load ~relay ~tool_name ~start_time ~base_path ~agent_name:agent arguments
   | T.Eject -> handle_eject ~relay ~tool_name ~start_time ~agent_name:agent arguments
-  | T.Save -> handle_checkpoint ~restore:false ~tool_name ~start_time ~base_path arguments
-  | T.Restore -> handle_checkpoint ~restore:true ~tool_name ~start_time ~base_path arguments
+  | T.Save -> handle_checkpoint ~restore:false ~tool_name ~start_time ~base_path ~slot_cap arguments
+  | T.Delete -> handle_delete ~tool_name ~start_time ~base_path arguments
+  | T.Restore -> handle_checkpoint ~restore:true ~tool_name ~start_time ~base_path ~slot_cap arguments
   | T.Export_disk -> handle_export_disk ~tool_name ~start_time ~base_path arguments
   | T.Change_disk -> handle_change_disk ~tool_name ~start_time ~base_path arguments
   | T.Meta -> handle_meta ~tool_name ~start_time

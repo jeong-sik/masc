@@ -49,6 +49,9 @@ type error =
 
 val error_to_string : error -> string
 
+val extension : string
+(** [".ckpt"], the suffix every file {!write} makes ends with. *)
+
 val path : dir:string -> slot -> string
 (** [dir/<slot>.ckpt]. *)
 
@@ -111,6 +114,54 @@ val entries : dir:string -> suffix:string -> (entry list, string) result
     will not stat (a symlink loop, an I/O error), is an [Error] naming it:
     "unreadable" is never read as "nothing saved", and a page cannot place a
     file whose time it does not know. *)
+
+(** {2 Keeping}
+
+    A machine keeps at most a fixed number of slots under names a caller
+    chose. The number is the worker's, read from its Add-on manifest. A save
+    under a new name past it is refused and names how many are kept; nothing
+    is ever removed to make room. A save over a name already kept needs no
+    room. A slot goes only when a caller removes it. *)
+
+type slot_cap = private int
+(** The most slots a machine keeps under names a caller chose: 1 or more. *)
+
+val slot_cap_of_int : int -> (slot_cap, string) result
+
+type full = { kept : int; cap : slot_cap }
+
+val to_free : full -> int
+(** How many kept slots must go before a new name fits: [kept - cap + 1].
+    More than one when the slots were saved before the cap, or by a writer
+    the cap does not count. *)
+
+type no_room =
+  | Full of full
+  | Uncounted of string
+      (** the slots could not be counted ({!entries}' error), so a new one
+          is not written: an unknown count is never read as room *)
+
+val room :
+  slot_cap -> dir:string -> suffix:string -> counted:(slot -> bool) -> (unit, no_room) result
+(** [Ok] when fewer than the cap of {!entries} under [dir] satisfy [counted].
+    The caller decides that the slot is new (its file is not there) and holds
+    the lock its saves share, so two saves in one worker cannot both take the
+    last place. Two processes over one directory can each pass. *)
+
+type removal_error =
+  | Nothing_saved of slot
+  | Not_removed of string  (** the file is there and would not go: its name and why *)
+
+val removal_error_to_string : removal_error -> string
+
+val slot_to_remove_of_arguments : Yojson.Safe.t -> (slot, string) result
+(** The slot a delete names: an object whose one field is ["slot"] holding
+    one string. A delete has no default slot, so a call without one, or with
+    any other field, is an [Error] naming what is wrong. *)
+
+val remove : dir:string -> suffix:string -> slot -> (unit, removal_error) result
+(** Unlinks [dir/<slot><suffix>] without reading it, so a damaged or foreign
+    file goes too. *)
 
 type limit = private int
 (** How many rows one page holds: 1 to {!max_limit}. *)

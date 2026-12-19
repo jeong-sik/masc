@@ -48,6 +48,7 @@ type error =
   | Effect_unknown of string
   | Unreadable of string
   | Dependency_unavailable of string
+  | No_room of Machine_checkpoint.no_room
 
 let error_to_string = function
   | Activity_disabled -> "machines.msx is off; enable it before new machine work"
@@ -55,6 +56,14 @@ let error_to_string = function
   | No_machine -> "no MSX machine is loaded: call masc_msx_load first"
   | Invalid_request message -> message
   | Unreadable message | Effect_unknown message | Dependency_unavailable message -> message
+  | No_room (Machine_checkpoint.Full ({ kept; cap } as full)) ->
+    Printf.sprintf
+      "%d slots are saved and this machine keeps %d, so nothing was written: save over a name \
+       already kept, or delete %d of them with masc_msx_delete (masc_msx_restore with no slot \
+       lists them)"
+      kept (cap :> int) (Machine_checkpoint.to_free full)
+  | No_room (Machine_checkpoint.Uncounted message) ->
+    "the saved slots cannot be counted, so nothing was written: " ^ message
 ;;
 
 open Result.Syntax
@@ -1276,11 +1285,22 @@ type checkpoint_effect = {
   checkpoint_sha256 : string;
 }
 
-let save ~path =
+let save ~path ~cap =
   locked (fun () ->
     match !state with
     | None -> Error No_machine
     | Some st ->
+      let room =
+        if Sys.file_exists path then Ok ()
+        else
+          match
+            Machine_checkpoint.room cap ~dir:(Filename.dirname path)
+              ~suffix:(Filename.extension path) ~counted:(fun _ -> true)
+          with
+          | Ok () -> Ok ()
+          | Error no_room -> Error (No_room no_room)
+      in
+      let* () = room in
       try
         let contents = Yojson.Safe.to_string (checkpoint_json st) in
         let checkpoint_sha256 = Agent_core_sha256.(to_hex (digest_string contents)) in
@@ -1293,6 +1313,8 @@ let save ~path =
       | Unix.Unix_error (error, operation, path) ->
           Error (Unreadable (operation ^ " " ^ path ^ ": " ^ Unix.error_message error)))
 ;;
+
+let delete ~dir ~suffix ~slot = locked (fun () -> Machine_checkpoint.remove ~dir ~suffix slot)
 
 let decode_checkpoint json =
   let open Yojson.Safe.Util in

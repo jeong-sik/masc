@@ -7,6 +7,7 @@ type t =
   | Load
   | Eject
   | Save
+  | Delete
   | Restore
   | Export_disk
   | Change_disk

@@ -80,7 +80,7 @@ let lanes_of_misc_operation : Tool_schemas_misc.misc_operation -> Lane_id.builti
   | Tool_schemas_misc.Misc_dos_type
   | Tool_schemas_misc.Misc_dos_peek
   | Tool_schemas_misc.Misc_dos_pass
-  | Tool_schemas_misc.Misc_dos_save
+  | Tool_schemas_misc.Misc_dos_save | Tool_schemas_misc.Misc_dos_delete
   | Tool_schemas_misc.Misc_dos_restore -> [ Lane_id.Machine Machine_lane.Dos ]
 ;;
 

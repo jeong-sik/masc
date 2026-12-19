@@ -400,7 +400,7 @@
 (test
  (name test_msx_vision)
  (modules test_msx_vision)
- (libraries masc.lane_addon_call_context masc.msx_worker mcp_protocol mcp_protocol.eio eio.unix masc.machine_configuration alcotest unix base64 yojson fs_compat masc_test_deps
+ (libraries masc.machine_checkpoint masc.lane_addon_call_context masc.msx_worker mcp_protocol mcp_protocol.eio eio.unix masc.machine_configuration alcotest unix base64 yojson fs_compat masc_test_deps
    masc.msx_lane masc.masc_compression))
 
 (test
@@ -5096,7 +5096,7 @@
 (test
  (name test_lane_addon_sources)
  (modules test_lane_addon_sources)
- (libraries masc.machine_configuration masc_test_deps masc.fusion_core masc.browser_lane masc.msx_lane masc.msx_tool masc.dos_lane masc.tool_schemas masc.machine_observation_packet eio eio_main yojson unix))
+ (libraries masc.machine_checkpoint masc.machine_configuration masc_test_deps masc.fusion_core masc.browser_lane masc.msx_lane masc.msx_tool masc.dos_lane masc.tool_schemas masc.machine_observation_packet eio eio_main yojson unix))
 
 (test
  (name test_lane_addon_row_actions)
@@ -5219,7 +5219,7 @@
  (deps ../addons/protocol.py ../addons/vst-phrase/server.py
        ../addons/tests/protocol_case.py
        ../addons/tests/stdio_fixture.py)
- (libraries masc.machine_configuration masc_test_deps masc.fusion_core masc.msx_lane masc.msx_worker
+ (libraries masc.machine_checkpoint masc.machine_configuration masc_test_deps masc.fusion_core masc.msx_lane masc.msx_worker
   mcp_protocol mcp_protocol.eio eio eio.unix eio_main yojson unix))
 
 (test
@@ -5498,7 +5498,7 @@
 (test
  (name test_msx_lane_activity)
  (modules test_msx_lane_activity)
- (libraries alcotest unix otoml ocaml-msx.msx masc.msx_lane
+ (libraries masc.machine_checkpoint alcotest unix otoml ocaml-msx.msx masc.msx_lane
   masc.machine_configuration masc.runtime_toml_namespace))
 
 (test
@@ -5544,7 +5544,7 @@
 (test
  (name test_msx_addon_worker)
  (modules test_msx_addon_worker)
- (libraries masc.lane_addon_call_context masc.lane_addon_tool_result masc.tool_types masc.msx_worker masc.msx_tool masc.msx_lane masc.masc_core masc.masc_log masc.machine_configuration
+ (libraries masc.machine_checkpoint masc.lane_addon_call_context masc.lane_addon_tool_result masc.tool_types masc.msx_worker masc.msx_tool masc.msx_lane masc.masc_core masc.masc_log masc.machine_configuration
   mcp_protocol mcp_protocol.eio eio eio_main eio.unix alcotest yojson base64  masc.agent_core.digest unix))
 
 (test

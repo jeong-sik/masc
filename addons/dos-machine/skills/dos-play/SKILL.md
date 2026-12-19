@@ -88,7 +88,10 @@ screen, open files and the key ledger — without moving it, and anyone may
 call it. It works in every game and keeps the exact moment, so save at the
 end of your turn and before a risky choice. A save under a name that already
 holds a checkpoint replaces it and says what it held in `replaced`; the names
-`autosave` and `autosave-prev` belong to the lane and are refused.
+`autosave` and `autosave-prev` belong to the lane and are refused. The worker
+keeps a fixed number of named slots and refuses a save under a new name past
+it, so save over a few names of your own and remove one you no longer need
+with `masc_dos_delete`.
 `masc_dos_restore` with no slot
 lists the saved ones, newest first, a page at a time (`next_cursor` back as
 `cursor` for the next page); with a slot it

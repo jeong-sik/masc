@@ -45,6 +45,7 @@ type dos_tool =
   | Dos_type
   | Dos_peek
   | Dos_save
+  | Dos_delete
   | Dos_restore
 
 val all_of_dos_tool : dos_tool list

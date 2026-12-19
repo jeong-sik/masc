@@ -1,6 +1,11 @@
 (** Standalone DOS worker. The host owns identity, credential admission and
     Board publication; this process owns machine state and tool execution. *)
-val create : base_path:string -> max_reply_bytes:int -> unit -> Mcp_protocol_eio.Server.t
+val create :
+  base_path:string ->
+  max_reply_bytes:int ->
+  slot_cap:Machine_checkpoint.slot_cap ->
+  unit ->
+  Mcp_protocol_eio.Server.t
 (** Builds the worker over [base_path]. With no machine loaded, it first
     resumes the autosave with the controller free when the autosave holds the
     machine that was running ({!Dos_lane.resume_autosave},
@@ -15,7 +20,11 @@ val create : base_path:string -> max_reply_bytes:int -> unit -> Mcp_protocol_eio
     its reply grew (the time, the holder, the activity), it sends the newest
     part of that clip instead, ending at the same sample. Samples older than
     any reply could carry are not kept while they wait
-    ({!Dos_lane.install_sound_keep}). *)
+    ({!Dos_lane.install_sound_keep}).
+
+    [slot_cap] is the most named slots [masc_dos_save] keeps, the package
+    command's [--max-saved-slots]. A save under a new name past it is
+    refused; [masc_dos_delete] makes room ({!Dos_lane.save}). *)
 
 val contained :
   tool_name:string ->

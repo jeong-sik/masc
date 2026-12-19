@@ -131,6 +131,7 @@ type misc_operation =
   | Misc_play_room
   | Misc_dos_pass
   | Misc_dos_save
+  | Misc_dos_delete
   | Misc_dos_restore
   | Misc_pull_requests
 [@@deriving enumerate]

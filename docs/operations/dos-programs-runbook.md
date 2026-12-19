@@ -65,6 +65,13 @@ name that already holds a checkpoint replaces it and reports what it held in
 `replaced`. The names `autosave` and `autosave-prev` belong to the lane and a
 save to either is refused.
 
+The worker keeps 100 named slots (`--max-saved-slots` in the manifest
+command). A save under a new name past that is refused, says how many slots
+must go, and writes nothing; nothing is removed to make room. Save over a kept
+name, or remove a slot with `masc_dos_delete {"slot":"<name>"}`. A delete
+needs no machine, refuses the lane's two slots, and answers with what the slot
+held.
+
 A worker that starts restores `autosave` before its first call, with nobody
 holding the controller; whoever moves the machine first takes it. It does so
 only when `checkpoints/autosave.current` is there: the running machine writes

@@ -12,9 +12,17 @@ open Alcotest
 open Masc
 module Dos_tools = Dos_machine_tools.Make (Machine_dos_host_events)
 
-let dispatch ~base_path ?(agent = "dos-test") name assoc =
+(* The saved-slot cap the workers read from their manifests; these tests
+   save far fewer, so it never refuses here. *)
+let slot_cap =
+  match Machine_checkpoint.slot_cap_of_int 100 with
+  | Ok cap -> cap
+  | Error message -> failwith message
+;;
+
+let dispatch ~base_path ?(slot_cap = slot_cap) ?(agent = "dos-test") name assoc =
   match Machine_controller_contract.dos_tool_of_name name with
-  | Some tool -> Dos_tools.dispatch ~base_path ~agent ~tool ~arguments:(`Assoc assoc)
+  | Some tool -> Dos_tools.dispatch ~base_path ~slot_cap ~agent ~tool ~arguments:(`Assoc assoc)
   | None -> fail (name ^ " is not a DOS tool")
 ;;
 
@@ -1688,7 +1696,7 @@ let test_every_tool_is_declared () =
           (Option.is_some (Embedded_config.read ("tools/" ^ name ^ ".toml"))))
     [ "masc_dos_load"; "masc_dos_meta"; "masc_dos_inventory"; "masc_dos_eject"; "masc_dos_screen"; "masc_dos_step";
       "masc_dos_press"; "masc_dos_click"; "masc_dos_type"; "masc_dos_peek";
-      "masc_dos_pass"; "masc_dos_save"; "masc_dos_restore" ]
+      "masc_dos_pass"; "masc_dos_save"; "masc_dos_delete"; "masc_dos_restore" ]
 ;;
 
 (* ---------- checkpoints ---------- *)
@@ -2116,6 +2124,57 @@ let test_restore_refusals_and_listing () =
     unchanged "a limit of 0" (dispatch ~base_path "masc_dos_restore" [ ("limit", `Int 0) ]);
     unchanged "a limit that is not an integer"
       (dispatch ~base_path "masc_dos_restore" [ ("limit", `String "2") ]))
+;;
+
+(* A worker keeps a fixed number of named slots. Past it a save under a new
+   name is refused, names masc_dos_delete and writes nothing; a save over a
+   kept name still goes, and a delete makes room without a machine. The
+   lane's own two slots are neither counted nor deletable. *)
+let test_delete_and_slot_cap () =
+  with_workspace (fun base_path ->
+    install_program ~base_path "echo.com" echo_com;
+    boot ~base_path "echo.com";
+    let two =
+      match Machine_checkpoint.slot_cap_of_int 2 with
+      | Ok cap -> cap
+      | Error message -> fail message
+    in
+    let save slot = dispatch ~base_path ~slot_cap:two "masc_dos_save" [ ("slot", `String slot) ] in
+    let delete fields = dispatch ~base_path "masc_dos_delete" fields in
+    let dir =
+      Filename.concat (Filename.concat (Common.masc_dir_from_base_path ~base_path) "dos")
+        "checkpoints"
+    in
+    let kept slot = Sys.file_exists (Filename.concat dir (slot ^ ".ckpt")) in
+    check bool "autosave is on disk and not counted" true (kept "autosave");
+    check bool "a first name" true (is_completed (save "a"));
+    check bool "a second name" true (is_completed (save "b"));
+    let full = save "c" in
+    refused_before_any_effect "a third name past the cap" full;
+    check bool "and the refusal says how many to delete, with which tool" true
+      (contains "delete 1 of them with masc_dos_delete" (Tool_result.message full));
+    check bool "nothing was written" false (kept "c");
+    check bool "both kept slots are still there" true (kept "a" && kept "b");
+    check bool "a save over a kept name needs no room" true (is_completed (save "a"));
+    List.iter
+      (fun (label, fields) -> refused_before_any_effect label (delete fields))
+      [ ("autosave", [ ("slot", `String "autosave") ])
+      ; ("autosave-prev in another case", [ ("slot", `String "AUTOSAVE-PREV") ])
+      ; ("a slot never saved", [ ("slot", `String "never") ])
+      ; ("a delete without a slot", [])
+      ];
+    check bool "the lane's slot survives its refused delete" true (kept "autosave");
+    eject_held ();
+    let deleted = delete [ ("slot", `String "b") ] in
+    check bool "a delete needs no machine" true (is_completed deleted);
+    check bool "the delete says which slot went" true
+      (member "deleted" (Tool_result.data deleted) = Some (`String "b"));
+    check bool "and what it held" true
+      (Option.bind (member "deleted_checkpoint" (Tool_result.data deleted)) (member "program")
+       = Some (`String "echo.com"));
+    check bool "and takes its file" false (kept "b");
+    boot ~base_path "echo.com";
+    check bool "the freed place takes a new name" true (is_completed (save "c")))
 ;;
 
 (* The page bounds live twice: in Machine_checkpoint, which enforces them,
@@ -2993,6 +3052,7 @@ let () =
         ; test_case "restore refusals and listing" `Quick test_restore_refusals_and_listing
         ; test_case "restore schemas name the page bounds" `Quick
             test_restore_schemas_name_the_page_bounds
+        ; test_case "delete and slot cap" `Quick test_delete_and_slot_cap
         ; test_case "refusals declare no effect" `Quick test_refusals_declare_no_effect
         ; test_case "autosave after a step" `Quick test_autosave_written_after_a_successful_step
         ; test_case "every tool that moves the guest autosaves" `Quick

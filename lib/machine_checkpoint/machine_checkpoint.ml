@@ -25,6 +25,7 @@ let slot_of_string s =
 ;;
 
 let slot_to_string s = s
+let slot_field = "slot"
 
 let slot_of_arguments ~default = function
   | `Assoc fields when List.for_all (fun (name, _) -> String.equal name "slot") fields -> (
@@ -314,6 +315,58 @@ let entries ~dir ~suffix =
       go [] (Array.to_list names)
 ;;
 
+(* ---------- keeping ---------- *)
+
+type slot_cap = int
+
+let slot_cap_of_int n =
+  if n < 1 then Error (Printf.sprintf "a slot cap is 1 or more, not %d" n) else Ok n
+;;
+
+type full = { kept : int; cap : slot_cap }
+
+let to_free { kept; cap } = kept - cap + 1
+
+type no_room =
+  | Full of full
+  | Uncounted of string
+
+let room cap ~dir ~suffix ~counted =
+  match entries ~dir ~suffix with
+  | Error message -> Error (Uncounted message)
+  | Ok listed ->
+    let kept = List.length (List.filter (fun (e : entry) -> counted e.slot) listed) in
+    if kept < cap then Ok () else Error (Full { kept; cap })
+;;
+
+type removal_error =
+  | Nothing_saved of slot
+  | Not_removed of string
+
+let removal_error_to_string = function
+  | Nothing_saved slot -> Printf.sprintf "nothing is saved under %s" slot
+  | Not_removed message -> message
+;;
+
+let slot_to_remove_of_arguments = function
+  | `Assoc [ (name, `String value) ] when String.equal name slot_field -> slot_of_string value
+  | `Assoc [] -> Error "slot must name the checkpoint to delete; a delete has no default"
+  | `Assoc fields ->
+    (match List.find_opt (fun (name, _) -> not (String.equal name slot_field)) fields with
+     | Some (name, _) -> Error (name ^ " is not an argument of a delete")
+     | None -> Error "slot must be one string")
+  | _ -> Error "arguments must be an object"
+;;
+
+let remove ~dir ~suffix slot =
+  let name = slot ^ suffix in
+  match Unix.unlink (Filename.concat dir name) with
+  | () -> Ok ()
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Error (Nothing_saved slot)
+  | exception Unix.Unix_error (e, _, _) ->
+    Error (Not_removed (Printf.sprintf "%s: %s" name (Unix.error_message e)))
+;;
+
 type limit = int
 
 let default_limit = 50
@@ -367,7 +420,6 @@ type listing = { after : position option; limit : limit }
 
 let cursor_field = "cursor"
 let limit_field = "limit"
-let slot_field = "slot"
 
 let listing_of_fields ~machine fields =
   let after =

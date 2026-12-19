@@ -4,6 +4,15 @@ module Transport = Mcp_protocol_eio.Stdio_transport
 module Client = Mcp_protocol_eio.Generic_client.Make (Transport)
 module S = Mcp_protocol.Mcp_types
 module C = Machine_controller_contract
+
+(* The saved-slot cap the workers read from their manifests; these tests
+   save far fewer, so it never refuses here. *)
+let slot_cap =
+  match Machine_checkpoint.slot_cap_of_int 100 with
+  | Ok cap -> cap
+  | Error message -> failwith message
+;;
+
 let unwrap = function Ok value -> value | Error message -> fail message
 (* The DOS package's resources.max_reply_bytes: the worker sizes its replies
    to it and the client reads them under it. *)
@@ -104,7 +113,7 @@ let test_stdio_controller () =
           let request_source, request_sink = Eio_unix.pipe sw in
           let response_source, response_sink = Eio_unix.pipe sw in
           Eio.Fiber.first
-            (fun () -> Mcp_protocol_eio.Server.run (Dos_addon_worker.create ~base_path ~max_reply_bytes ())
+            (fun () -> Mcp_protocol_eio.Server.run (Dos_addon_worker.create ~base_path ~max_reply_bytes ~slot_cap ())
               ~stdin:request_source ~stdout:response_sink ~clock:(Eio.Stdenv.clock env) ())
             (fun () ->
               (* Match the DOS package reply envelope, which includes RGB artifacts. *)
@@ -113,7 +122,7 @@ let test_stdio_controller () =
               let client = Client.create ~transport ~clock:(Eio.Stdenv.clock env) () in
               ignore (unwrap (Client.initialize client ~client_name:"worker-fixture" ~client_version:"1"));
               let tools = unwrap (Client.list_tools_all client) in
-              check int "machine tools and private control ports" 19 (List.length tools);
+              check int "machine tools and private control ports" 20 (List.length tools);
               let raw name arguments = unwrap (Client.call_tool client ~name ~arguments ()) in
               let call ?controller ?(principal=Lane_addon_call_context.Keeper "fixture") name arguments =
                 raw Lane_addon_call_context.tool_name
@@ -139,6 +148,20 @@ let test_stdio_controller () =
               check bool "verified caller owns controller" true (snapshot () = `String "fixture");
               let observed = raw "lane_observe" (`Assoc ["binding", `Assoc []; "sources", `List []]) in
               screen_png observed;
+              (* Saves and deletes record who wrote or removed a slot, so a
+                 caller without a name is refused both, machine or not. *)
+              List.iter
+                (fun (tool, principal) ->
+                  let refused = call ~principal tool (`Assoc ["slot", `String "kept"]) in
+                  check bool (tool ^ " refuses a caller without a name") true
+                    (refused.is_error = Some true
+                     && List.exists (function
+                          | S.TextContent {text;_} ->
+                            String.equal text "DOS saves and deletes require a verified named host principal"
+                          | _ -> false) refused.content))
+                [ "masc_dos_save", Lane_addon_call_context.Anonymous
+                ; "masc_dos_delete", Lane_addon_call_context.Anonymous
+                ; "masc_dos_delete", Lane_addon_call_context.Operator ];
               let screen = call ~principal:Lane_addon_call_context.Anonymous "masc_dos_screen" (`Assoc []) in
               check bool "pad detail remains opt-in" true (member "pad" screen = `Null);
               check bool "seat saves name comes from worker observation" true
@@ -342,7 +365,7 @@ let with_worker_after ~base_path setup run_client =
           let request_source, request_sink = Eio_unix.pipe sw in
           let response_source, response_sink = Eio_unix.pipe sw in
           Eio.Fiber.first
-            (fun () -> Mcp_protocol_eio.Server.run (Dos_addon_worker.create ~base_path ~max_reply_bytes ())
+            (fun () -> Mcp_protocol_eio.Server.run (Dos_addon_worker.create ~base_path ~max_reply_bytes ~slot_cap ())
               ~stdin:request_source ~stdout:response_sink ~clock:(Eio.Stdenv.clock env) ())
             (fun () ->
               let transport = Transport.create ~stdin:response_source ~stdout:request_sink

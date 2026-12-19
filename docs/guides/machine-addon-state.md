@@ -61,6 +61,19 @@ An observation carries the sound the machine made since the last one as a WAV
 file. When the reply would pass the limit, the worker keeps the newest
 samples and the screen still arrives.
 
+Each worker is also told how many named slots it keeps. Both manifests pass
+`--max-saved-slots 100` as a literal; no placeholder fills it. A save under a
+new name past that many is refused and says how many are kept and how many
+must go, and nothing is removed to make room: the caller saves over a kept
+name or deletes with `masc_dos_delete` or `masc_msx_delete`. The count is
+what a delete can remove: DOS leaves `autosave` and `autosave-prev` out, and
+neither can be deleted; MSX counts its `before-disk-change` backup, which can.
+The count runs under each worker's lane lock, so two saves in one worker
+cannot both take the last place; two workers over one state directory can.
+
+On 2026-12-19 one workspace held 4,119 named DOS checkpoints in 13.0 GB, about
+3.2 MB each, so 100 slots hold about 320 MB per DOS workspace.
+
 ```toml
 # <resolved-config-root>/lane-addons/dos-machine-host.toml
 operator_authority = true

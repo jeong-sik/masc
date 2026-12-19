@@ -8,6 +8,14 @@
 
 open Alcotest
 
+(* The saved-slot cap the workers read from their manifests; these tests
+   save far fewer, so it never refuses here. *)
+let slot_cap =
+  match Machine_checkpoint.slot_cap_of_int 100 with
+  | Ok cap -> cap
+  | Error message -> failwith message
+;;
+
 let who = "autosave-fixture"
 
 (* Prints HI, then polls the BIOS key read until a key arrives. It asks for a
@@ -301,7 +309,7 @@ let test_a_load_after_an_eject_is_refused_when_it_would_discard () =
 let test_a_restore_asks_before_it_would_discard_the_campaign () =
   with_fixture (fun fixture ->
     let campaign_steps = play_a_campaign fixture in
-    ignore (require (Dos_lane.save ~who ~dir:fixture.checkpoints ~slot:(named_of "quick")));
+    ignore (require (Dos_lane.save ~cap:slot_cap ~who ~dir:fixture.checkpoints ~slot:(named_of "quick")));
     ignore (require (restore fixture (slot_of "quick")));
     step ();
     check int "the first restore asked nothing and kept the campaign" campaign_steps
@@ -357,7 +365,7 @@ let test_a_restore_of_the_autosave_leaves_autosave_prev_as_uninterrupted_play_do
 let test_a_restore_of_autosave_in_capitals_is_the_autosave () =
   with_fixture (fun fixture ->
     ignore (campaign_in_previous fixture);
-    ignore (require (Dos_lane.save ~who ~dir:fixture.checkpoints ~slot:(named_of "quick")));
+    ignore (require (Dos_lane.save ~cap:slot_cap ~who ~dir:fixture.checkpoints ~slot:(named_of "quick")));
     step ();
     let campaign = Digest.file (prev_path fixture) in
     let autosaved = steps_in fixture "autosave" in
@@ -454,7 +462,7 @@ let test_a_start_with_nothing_on_disk_asks_nothing () =
 let test_a_restore_commit_refuses_when_the_previous_autosave_changed () =
   with_fixture (fun fixture ->
     let campaign_steps = play_a_campaign fixture in
-    ignore (require (Dos_lane.save ~who ~dir:fixture.checkpoints ~slot:(named_of "quick")));
+    ignore (require (Dos_lane.save ~cap:slot_cap ~who ~dir:fixture.checkpoints ~slot:(named_of "quick")));
     let prepared =
       require
         (Dos_lane.prepare_restore ~dir:fixture.checkpoints ~slot:(slot_of "quick")
@@ -501,13 +509,13 @@ let test_a_save_says_what_it_replaced () =
   with_fixture (fun fixture ->
     let campaign_steps = play_a_campaign fixture in
     let named = named_of "before-the-battle" in
-    (match Dos_lane.save ~who ~dir:fixture.checkpoints ~slot:named with
+    (match Dos_lane.save ~cap:slot_cap ~who ~dir:fixture.checkpoints ~slot:named with
      | Ok (_, Dos_lane.Fresh_slot) -> ()
      | Ok (_, (Dos_lane.Replaced _ | Dos_lane.Replaced_unreadable _)) ->
        fail "a new name replaced something"
      | Error error -> fail (Dos_lane.error_to_string error));
     step ();
-    (match Dos_lane.save ~who ~dir:fixture.checkpoints ~slot:named with
+    (match Dos_lane.save ~cap:slot_cap ~who ~dir:fixture.checkpoints ~slot:named with
      | Ok (_, Dos_lane.Replaced status) ->
        check string "the replaced checkpoint's program" "hello.com" status.Dos_lane.program;
        check int "and its steps" campaign_steps status.Dos_lane.steps;
@@ -523,7 +531,7 @@ let test_a_save_over_an_unreadable_file_says_so () =
   with_fixture (fun fixture ->
     ignore (play_a_campaign fixture);
     write_file (slot_path fixture "junk") "not a checkpoint";
-    match Dos_lane.save ~who ~dir:fixture.checkpoints ~slot:(named_of "junk") with
+    match Dos_lane.save ~cap:slot_cap ~who ~dir:fixture.checkpoints ~slot:(named_of "junk") with
     | Ok (_, Dos_lane.Replaced_unreadable _) -> ()
     | Ok (_, (Dos_lane.Fresh_slot | Dos_lane.Replaced _)) ->
       fail "the unreadable file was not reported"
@@ -533,7 +541,7 @@ let test_a_save_over_an_unreadable_file_says_so () =
 let test_a_save_leaves_only_the_checkpoint () =
   with_fixture (fun fixture ->
     ignore (play_a_campaign fixture);
-    ignore (require (Dos_lane.save ~who ~dir:fixture.checkpoints ~slot:(named_of "kept")));
+    ignore (require (Dos_lane.save ~cap:slot_cap ~who ~dir:fixture.checkpoints ~slot:(named_of "kept")));
     let files = List.sort String.compare (Array.to_list (Sys.readdir fixture.checkpoints)) in
     check (list string) "the slot, the autosave and its resume mark, no stray temp file"
       [ "autosave.ckpt"; Filename.basename (mark_path fixture); "kept.ckpt" ] files)
@@ -546,7 +554,7 @@ let test_a_save_leaves_only_the_checkpoint () =
 let test_a_failed_copy_keeps_the_old_autosave_and_is_retried () =
   with_fixture (fun fixture ->
     ignore (play_a_campaign fixture);
-    ignore (require (Dos_lane.save ~who ~dir:fixture.checkpoints ~slot:(named_of "quick")));
+    ignore (require (Dos_lane.save ~cap:slot_cap ~who ~dir:fixture.checkpoints ~slot:(named_of "quick")));
     let campaign = Digest.file (autosave_path fixture) in
     Unix.mkdir (prev_path fixture) 0o755;
     (* The directory is an unreadable previous autosave, so the restore asks. *)
@@ -809,7 +817,7 @@ let test_a_faulted_machine_is_not_brought_back () =
 let test_a_restore_that_never_saved_is_not_brought_back () =
   with_fixture (fun fixture ->
     ignore (play_a_campaign fixture);
-    ignore (require (Dos_lane.save ~who ~dir:fixture.checkpoints ~slot:(named_of "quick")));
+    ignore (require (Dos_lane.save ~cap:slot_cap ~who ~dir:fixture.checkpoints ~slot:(named_of "quick")));
     ignore (require (restore fixture (slot_of "quick")));
     check bool "the restore removed the mark" false (marked fixture);
     stop_the_process fixture;
@@ -835,7 +843,7 @@ let test_a_load_whose_boot_faulted_is_not_brought_back () =
 let test_a_mark_that_cannot_be_removed_refuses_the_change () =
   with_fixture (fun fixture ->
     ignore (play_a_campaign fixture);
-    ignore (require (Dos_lane.save ~who ~dir:fixture.checkpoints ~slot:(named_of "quick")));
+    ignore (require (Dos_lane.save ~cap:slot_cap ~who ~dir:fixture.checkpoints ~slot:(named_of "quick")));
     let before = incarnation () in
     Sys.remove (mark_path fixture);
     Unix.mkdir (mark_path fixture) 0o755;

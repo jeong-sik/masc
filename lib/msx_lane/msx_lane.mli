@@ -140,6 +140,10 @@ type error =
       (** something the request needs is not installed, such as the C-BIOS a
           cartridge or disk boots from. Nothing was started; the message names
           what is missing. *)
+  | No_room of Machine_checkpoint.no_room
+      (** {!save} to a path that was not there found the cap's worth of
+          slots beside it, or could not count them. Nothing was written and
+          nothing was removed. *)
 
 val error_to_string : error -> string
 
@@ -619,9 +623,22 @@ type checkpoint_effect = {
     This is process-lifetime completion evidence, not a power-loss durability
     guarantee or an operation receipt by itself. *)
 
-val save : path:string -> (checkpoint_effect, error) result
+val save : path:string -> cap:Machine_checkpoint.slot_cap -> (checkpoint_effect, error) result
 (** Atomically replace a named checkpoint with the complete machine and ledger.
-    Does not advance or eject the machine. *)
+    Does not advance or eject the machine. A [path] that is not there takes
+    room under [cap] among the files beside it that end with its extension,
+    counted under the lane's lock: past it, or when they cannot be counted,
+    the save is {!No_room}. Every such file counts, the backup {!change_disk}
+    writes too: the count is what a delete can remove. *)
+
+val delete :
+  dir:string ->
+  suffix:string ->
+  slot:Machine_checkpoint.slot ->
+  (unit, Machine_checkpoint.removal_error) result
+(** Removes [dir/<slot><suffix>] without reading it, under the lane's lock, so
+    in one worker it cannot land between a save's count and its write. Needs
+    no machine. *)
 
 val restore : path:string -> ledger_dir:string -> (checkpoint_effect, error) result
 (** Restore an independently decoded checkpoint. Invalid files leave the current

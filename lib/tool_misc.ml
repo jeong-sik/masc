@@ -289,7 +289,7 @@ let dispatch ?ask_source_turn_ref ?ask_continuation_channel ?post_ask_to_slack ?
         | Tool_schemas_misc.Misc_dos_step | Tool_schemas_misc.Misc_dos_press
         | Tool_schemas_misc.Misc_dos_click | Tool_schemas_misc.Misc_dos_type
         | Tool_schemas_misc.Misc_dos_peek | Tool_schemas_misc.Misc_play_room
-        | Tool_schemas_misc.Misc_dos_pass | Tool_schemas_misc.Misc_dos_save
+        | Tool_schemas_misc.Misc_dos_pass | Tool_schemas_misc.Misc_dos_save | Tool_schemas_misc.Misc_dos_delete
         | Tool_schemas_misc.Misc_dos_restore | Tool_schemas_misc.Misc_pull_requests -> Lane_addon_runtime.save_declaration ~access:lane_access ~config:ctx.config args in
       Some (match result with
         | Ok data -> Tool_result.make_ok ~tool_name:name ~start_time:start ~data ()
@@ -469,7 +469,7 @@ let dispatch ?ask_source_turn_ref ?ask_continuation_channel ?post_ask_to_slack ?
   | Some Tool_schemas_misc.Misc_dos_click
   | Some Tool_schemas_misc.Misc_dos_type
   | Some Tool_schemas_misc.Misc_dos_peek
-  | Some Tool_schemas_misc.Misc_dos_save
+  | Some (Tool_schemas_misc.Misc_dos_save | Tool_schemas_misc.Misc_dos_delete)
   | Some Tool_schemas_misc.Misc_dos_restore -> None
 
 (* ================================================================ *)
@@ -523,8 +523,9 @@ let is_read_only = function
   | Tool_schemas_misc.Misc_dos_click
   | Tool_schemas_misc.Misc_dos_type
   | Tool_schemas_misc.Misc_dos_step
-  (* Saving writes a named slot; restoring replaces the shared machine. *)
-  | Tool_schemas_misc.Misc_dos_save
+  (* Saving writes a named slot and deleting removes one; restoring replaces
+     the shared machine. *)
+  | Tool_schemas_misc.Misc_dos_save | Tool_schemas_misc.Misc_dos_delete
   | Tool_schemas_misc.Misc_dos_restore
   (* Binding a Goal to an ego Space changes which browser later calls use. *)
   | Tool_schemas_misc.Misc_browser_session

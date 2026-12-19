@@ -252,6 +252,64 @@ let test_restore_call_of_arguments () =
     (Result.is_error (C.restore_call_of_arguments ~machine:C.Dos ~restore_only:[] (`List [])))
 ;;
 
+(* A machine keeps a fixed number of named slots: the count is taken over the
+   files the caller says count, a new name past it is refused with the count,
+   and nothing is removed to make room. A slot goes only when it is removed. *)
+let test_room_and_remove () =
+  with_dir (fun dir ->
+    let cap n =
+      match C.slot_cap_of_int n with
+      | Ok cap -> cap
+      | Error message -> fail message
+    in
+    check bool "a cap of 0 is refused" true (Result.is_error (C.slot_cap_of_int 0));
+    List.iter (fun s -> write_ok dir s (header ())) [ "a"; "b"; "autosave" ];
+    let named s = not (String.equal (C.slot_to_string s) "autosave") in
+    let room n counted = C.room (cap n) ~dir ~suffix:C.extension ~counted in
+    check bool "two named slots fill a cap of two" true
+      (match room 2 named with
+       | Error (C.Full { kept = 2; cap = _ }) -> true
+       | Ok () | Error (C.Full _ | C.Uncounted _) -> false);
+    check bool "the lane's own slot is not counted" true (Result.is_ok (room 3 named));
+    check bool "counting every file fills a cap of three" true
+      (match room 3 (fun _ -> true) with
+       | Error (C.Full { kept = 3; cap = _ }) -> true
+       | Ok () | Error (C.Full _ | C.Uncounted _) -> false);
+    check bool "the refusal removed nothing" true (Sys.file_exists (file dir "a"));
+    check bool "a removal" true (Result.is_ok (C.remove ~dir ~suffix:C.extension (slot "a")));
+    check bool "takes the file" false (Sys.file_exists (file dir "a"));
+    check bool "and makes room" true (Result.is_ok (room 2 named));
+    check bool "a second removal finds nothing" true
+      (match C.remove ~dir ~suffix:C.extension (slot "a") with
+       | Error (C.Nothing_saved s) -> C.slot_to_string s = "a"
+       | Ok () | Error (C.Not_removed _) -> false);
+    Unix.symlink "loop.ckpt" (file dir "loop");
+    check bool "a file that will not stat leaves the count unknown, not empty" true
+      (match room 100 named with
+       | Error (C.Uncounted _) -> true
+       | Ok () | Error (C.Full _) -> false))
+;;
+
+(* A delete has no default slot and takes no other field: a call that names
+   nothing, or something besides the slot, removes nothing. *)
+let test_slot_to_remove_of_arguments () =
+  let parsed fields = C.slot_to_remove_of_arguments (`Assoc fields) in
+  check bool "a slot" true
+    (match parsed [ ("slot", `String "quick") ] with
+     | Ok s -> C.slot_to_string s = "quick"
+     | Error _ -> false);
+  List.iter
+    (fun (label, fields) -> check bool label true (Result.is_error (parsed fields)))
+    [ ("no slot", [])
+    ; ("an empty slot", [ ("slot", `String "") ])
+    ; ("a slot that is a path", [ ("slot", `String "../quick") ])
+    ; ("a slot that is not a string", [ ("slot", `Int 1) ])
+    ; ("another field", [ ("slot", `String "quick"); ("force", `Bool true) ])
+    ];
+  check bool "arguments that are not an object" true
+    (Result.is_error (C.slot_to_remove_of_arguments (`List [])))
+;;
+
 (* Bytes the listing allocates are the proof it read the front of the file and
    not the file: the fixture is a valid header followed by a 256 MiB sparse
    body, which a whole-file read would allocate and a header read never
@@ -422,6 +480,8 @@ let () =
         ; test_case "list names a file it cannot stat" `Quick
             test_list_names_a_file_it_cannot_stat
         ; test_case "restore call of arguments" `Quick test_restore_call_of_arguments
+        ; test_case "room and remove" `Quick test_room_and_remove
+        ; test_case "slot to remove of arguments" `Quick test_slot_to_remove_of_arguments
         ; test_case "list reads only the header" `Quick test_list_reads_only_the_header
         ; test_case "list refuses a header that outgrows its file" `Quick
             test_list_refuses_a_header_that_outgrows_its_file

@@ -271,7 +271,7 @@ let msx = function
   | Msx_tool.Load | Msx_tool.Eject | Msx_tool.Change_disk | Msx_tool.Press
   | Msx_tool.Step | Msx_tool.Step_until_change | Msx_tool.Restore ->
     known L.Writes_outside unknown
-  | Msx_tool.Save | Msx_tool.Export_disk -> known L.Persists nothing
+  | Msx_tool.Save | Msx_tool.Delete | Msx_tool.Export_disk -> known L.Persists nothing
   | Msx_tool.Screen | Msx_tool.Meta | Msx_tool.Checkpoint_info | Msx_tool.Peek
   | Msx_tool.Ram_diff ->
     known L.Within unknown
@@ -290,7 +290,7 @@ let misc (descriptor : Keeper_tool_descriptor.t) input =
       known L.Within unknown
     | Misc.Misc_lane_declaration_save
     | Misc.Misc_ask_withdraw | Misc.Misc_gc | Misc.Misc_candle_purchase
-    | Misc.Misc_candle_equip | Misc.Misc_dos_save ->
+    | Misc.Misc_candle_equip | Misc.Misc_dos_save | Misc.Misc_dos_delete ->
       known L.Persists nothing
     | Misc.Misc_lane_updates -> lane_updates input
     | Misc.Misc_lane_evidence ->

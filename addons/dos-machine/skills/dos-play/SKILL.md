@@ -90,8 +90,8 @@ end of your turn and before a risky choice. A save under a name that already
 holds a checkpoint replaces it and says what it held in `replaced`; the names
 `autosave` and `autosave-prev` belong to the lane and are refused.
 `masc_dos_restore` with no slot
-lists the saved ones, and `prefix` (for example your campaign's slot names
-up to the month) lists only the names that start with it; with a slot it
+lists the saved ones, newest first, a page at a time (`next_cursor` back as
+`cursor` for the next page); with a slot it
 puts that machine back and you hold the
 controller, so restore only a game nobody else is playing. Restoring does not
 touch the game's own save files.

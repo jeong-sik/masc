@@ -5,9 +5,9 @@ Resume a saved DOS machine, or list the saved ones.
 Replaces the current machine with the named checkpoint only after it reads; \
 you then hold the controller. Needs the controller free or yours, like \
 masc_dos_load. The key ledger continues from the checkpoint; the game's \
-saves folder is left as it is. No slot lists checkpoints; add prefix to \
-list only the slots whose name starts with it, which keeps the answer short \
-when many are saved.
+saves folder is left as it is. No slot lists checkpoints, newest first, a \
+page at a time: when more remain the answer carries next_cursor; pass it as \
+cursor for the next page.
 
 Restoring a named slot starts a new machine: its first save copies the \
 autosave to autosave-prev, replacing what autosave-prev held. When both are \
@@ -29,9 +29,16 @@ type = "string"
 description = "Checkpoint to restore. Omit to list them."
 
 [[params]]
-name = "prefix"
+name = "limit"
+type = "integer"
+minimum = 1
+maximum = 200
+description = "With no slot: rows in one page of the list. Defaults to 50. Not used with slot."
+
+[[params]]
+name = "cursor"
 type = "string"
-description = "With no slot: list only checkpoints whose name starts with this, case as saved, e.g. the start of a campaign's slot names. Not used with slot."
+description = "With no slot: next_cursor from the previous page, as it came. Not used with slot."
 
 [[params]]
 name = "discard_previous_autosave"

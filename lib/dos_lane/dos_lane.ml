@@ -2029,9 +2029,9 @@ let resume_autosave ~dir ~ledger_dir ~saves_dir_of =
   resumed
 ;;
 
-let checkpoints ~prefix ~dir =
-  match Machine_checkpoint.list ~prefix ~dir with
-  | Ok listed -> Ok listed
+let checkpoints listing ~dir =
+  match Machine_checkpoint.list listing ~dir with
+  | Ok page -> Ok page
   | Error message -> Error (Unreadable message)
 ;;
 

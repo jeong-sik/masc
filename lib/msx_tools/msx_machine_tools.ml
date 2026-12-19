@@ -531,74 +531,56 @@ let run_checkpoint ~restore ~base_path ~slot =
 (* What a checkpoint call asks for. A save without a slot writes the scratch
    slot, which only ever replaces an earlier scratch save. A restore without
    one must not pick a slot for the caller, because it replaces the machine
-   every watcher shows; it lists the slots it could name and restores nothing,
-   or with a prefix alone only the slots that start with it. A prefix beside a
-   slot would mean nothing, so that pair is refused.
+   every watcher shows; it lists the slots it could name, a page at a time,
+   and restores nothing. cursor and limit page that list; beside a slot they
+   would mean nothing, so that pair is refused.
    The arguments are read once here, so the handler cannot list and restore
    from two different readings of them. *)
 type checkpoint_call =
-  | List_slots of Machine_checkpoint.slot_prefix option
+  | List_slots of Machine_checkpoint.listing
   | Slot of string
 
-let checkpoint_call ~restore = function
-  | `Assoc [] when restore -> Ok (List_slots None)
-  | `Assoc [ ("prefix", `String prefix) ] when restore ->
-    Result.map
-      (fun prefix -> List_slots (Some prefix))
-      (Machine_checkpoint.slot_prefix_of_string prefix)
-  | `Assoc fields when restore && List.mem_assoc "prefix" fields ->
-    Error "prefix lists slots and takes no other argument: pass slot to restore, or prefix \
-           alone as one string to list"
-  | (`Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) as args ->
-    Result.map (fun slot -> Slot slot) (checkpoint_slot args)
+let checkpoint_call ~restore args =
+  if restore then
+    match
+      Machine_checkpoint.restore_call_of_arguments ~machine:Machine_checkpoint.Msx
+        ~restore_only:[] args
+    with
+    | Ok (Machine_checkpoint.List_slots listing) -> Ok (List_slots listing)
+    | Ok (Machine_checkpoint.Restore slot) -> Ok (Slot (Machine_checkpoint.slot_to_string slot))
+    | Error message -> Error message
+  else Result.map (fun slot -> Slot slot) (checkpoint_slot args)
 
-(* The slots a restore can name: the regular files under saves/ whose name is
-   a valid slot. Reads nothing from the files and touches no machine; a
-   slot's contents are masc_msx_checkpoint_info's. A missing directory is an
-   empty list (a fresh volume has none); a directory that exists and will not
-   list is an error, so "unreadable" is never read as "nothing saved". *)
-let saved_slots ~prefix ~base_path =
-  let dir = saves_dir ~base_path in
-  let wanted slot =
-    match prefix with
-    | None -> true
-    | Some prefix -> Machine_checkpoint.slot_starts_with prefix slot
-  in
-  let is_regular name =
-    match Unix.stat (Filename.concat dir name) with
-    | stats -> stats.Unix.st_kind = Unix.S_REG
-    | exception Unix.Unix_error _ -> false
-  in
-  if not (Sys.file_exists dir) then Ok []
-  else
-    match Sys.readdir dir with
-    | exception Sys_error message -> Error message
-    | names ->
-      Ok
-        (Array.to_list names
-         |> List.filter_map (fun name ->
-              if not (Filename.check_suffix name slot_file_suffix) then None
-              else
-                match
-                  Machine_checkpoint.slot_of_string (Filename.chop_suffix name slot_file_suffix)
-                with
-                | Ok slot when wanted slot && is_regular name ->
-                  Some (Machine_checkpoint.slot_to_string slot)
-                | Ok _ | Error _ -> None)
-         |> List.sort String.compare)
+(* One page of the slots a restore can name: the regular files under saves/
+   whose name is a valid slot, newest first. Reads nothing from the files and
+   touches no machine; a slot's contents are masc_msx_checkpoint_info's. A
+   missing directory is an empty list (a fresh volume has none); a directory
+   that exists and will not list is an error, so "unreadable" is never read
+   as "nothing saved". *)
+let saved_slots listing ~base_path =
+  Machine_checkpoint.entries ~dir:(saves_dir ~base_path) ~suffix:slot_file_suffix
+  |> Result.map (Machine_checkpoint.page listing)
 
-let handle_checkpoint_list ~tool_name ~start_time ~base_path ~prefix =
-  match saved_slots ~prefix ~base_path with
+let handle_checkpoint_list ~tool_name ~start_time ~base_path listing =
+  match saved_slots listing ~base_path with
   | Error message ->
     refuse ~class_:Tool_result.Runtime_failure ~tool_name ~start_time
       ("the saved checkpoints cannot be listed: " ^ message)
-  | Ok slots ->
+  | Ok { Machine_checkpoint.rows; next } ->
+    let row (e : Machine_checkpoint.entry) =
+      `Assoc [ ("slot", `String (Machine_checkpoint.slot_to_string e.slot)) ]
+    in
+    let next_cursor =
+      match next with
+      | None -> []
+      | Some position ->
+        [ ( "next_cursor"
+          , `String
+              (Machine_checkpoint.cursor_of_position ~machine:Machine_checkpoint.Msx position) )
+        ]
+    in
     Tool_result.make_ok ~tool_name ~start_time
-      ~data:
-        (`Assoc
-          [ ( "checkpoints"
-            , `List (List.map (fun slot -> `Assoc [ ("slot", `String slot) ]) slots) )
-          ])
+      ~data:(`Assoc (("checkpoints", `List (List.map row rows)) :: next_cursor))
       ()
 
 (* The completion travels with the observation: the checkpoint's server-side
@@ -607,7 +589,7 @@ let handle_checkpoint_list ~tool_name ~start_time ~base_path ~prefix =
 let handle_checkpoint ~restore ~tool_name ~start_time ~base_path args =
   match checkpoint_call ~restore args with
   | Error message -> reject ~tool_name ~start_time message
-  | Ok (List_slots prefix) -> handle_checkpoint_list ~tool_name ~start_time ~base_path ~prefix
+  | Ok (List_slots listing) -> handle_checkpoint_list ~tool_name ~start_time ~base_path listing
   | Ok (Slot slot) ->
     match run_checkpoint ~restore ~base_path ~slot with
     | Ok (completed : Msx_lane.checkpoint_effect) ->

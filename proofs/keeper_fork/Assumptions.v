@@ -59,7 +59,7 @@ Print Assumptions duty_order_preserved.
 Print Assumptions due_fair.
 Print Assumptions before_due_schedule.
 Print Assumptions already_authorized.
-Print Assumptions peek_has_no_slack.
+Print Assumptions peek_has_no_conversation.
 Print Assumptions question_release_iff.
 Print Assumptions withdrawal_blocks_retries.
 Print Assumptions loss_blocks_admission.
@@ -160,4 +160,4 @@ Print Assumptions Composition.RoomTurn.lost_answer.
 Print Assumptions Composition.RoomTurn.room_order_control.
 Print Assumptions Composition.Grant.recorded_iff.
 Print Assumptions Composition.Grant.borrowed_iff.
-Print Assumptions Composition.Grant.slack_approval_needs_its_row.
+Print Assumptions Composition.Grant.conversation_approval_needs_its_row.

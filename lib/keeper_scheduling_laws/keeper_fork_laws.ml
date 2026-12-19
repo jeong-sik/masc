@@ -369,8 +369,8 @@ let intake_order scheduled carried exclusive reactive proactive periodic resume 
 
 (** val allow_peek : bool -> bool -> bool **)
 
-let allow_peek slack_batch slack_grant =
-  negb ((||) slack_batch slack_grant)
+let allow_peek conversation_batch conversation_grant =
+  negb ((||) conversation_batch conversation_grant)
 
 (** val question_guard :
     ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> clearance option **)

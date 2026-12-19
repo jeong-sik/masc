@@ -914,19 +914,22 @@ let reconcile_spent_selection ~config ~keeper_name selection =
     selection
 ;;
 
+(* A Slack or Discord conversation gets a turn of its own, so the woken turn
+   can name it and answer there (RFC a-keeper-asks-in-discord-and-edits-its-own-post
+   D1). A row of any other channel shares a turn with work that has none. *)
 type intake_source_scope =
   | General_sources
   | Routed_attention
-  | Slack_attention of Keeper_continuation_channel.t
-  | Slack_approval of Keeper_continuation_channel.t
+  | Conversation_attention of Keeper_continuation_channel.t
+  | Conversation_approval of Keeper_continuation_channel.t
   | Fork_delivery
   | Unrouted_scheduled_work
   | Scheduled_delivery of Keeper_continuation_channel.t
 
 let routed_scope ~approval = function
-  | Keeper_continuation_channel.Slack _ as channel ->
-    if approval then Slack_approval channel else Slack_attention channel
-  | Dashboard _ | Discord _ | Imessage _ | Telegram _ | Gate _ | Keeper _ | Unrouted _ ->
+  | (Keeper_continuation_channel.Slack _ | Keeper_continuation_channel.Discord _) as channel ->
+    if approval then Conversation_approval channel else Conversation_attention channel
+  | Dashboard _ | Imessage _ | Telegram _ | Gate _ | Keeper _ | Unrouted _ ->
     Routed_attention
 
 let source_scope (selection : Keeper_event_queue_state.pending_selection) =
@@ -955,18 +958,19 @@ let source_scope (selection : Keeper_event_queue_state.pending_selection) =
     | Some channel -> routed_scope ~approval:false channel
 
 let merge_source_scope left right = match left,right with
-  (* A Slack turn has one thread. Bind the whole batch on the first
+  (* A conversation turn has one thread. Bind the whole batch on the first
      successful read, including asks and tool results. Resuming a grant
      additionally requires the original sender and delivery binding. *)
-  | Slack_attention a, Slack_attention b ->
+  | Conversation_attention a, Conversation_attention b ->
     if Keeper_continuation_channel.same_conversation a b then Some left else None
-  | Slack_approval a, Slack_approval b ->
+  | Conversation_approval a, Conversation_approval b ->
     if Keeper_continuation_channel.same_route a b then Some left else None
-  | (Slack_attention _ | Slack_approval _),
+  | (Conversation_attention _ | Conversation_approval _),
     (General_sources | Routed_attention | Fork_delivery | Unrouted_scheduled_work | Scheduled_delivery _)
   | (General_sources | Routed_attention | Fork_delivery | Unrouted_scheduled_work | Scheduled_delivery _),
-    (Slack_attention _ | Slack_approval _)
-  | Slack_approval _, Slack_attention _ | Slack_attention _, Slack_approval _ -> None
+    (Conversation_attention _ | Conversation_approval _)
+  | Conversation_approval _, Conversation_attention _
+  | Conversation_attention _, Conversation_approval _ -> None
   (* A successful read admits just this pocket. Two occurrences can name
      the same destination yet belong to different source turns. *)
   | Fork_delivery, (General_sources | Routed_attention | Unrouted_scheduled_work
@@ -1096,7 +1100,7 @@ let intake
        Let a ready schedule or carry supply its own authority. The actual
        intake still selects, verifies and settles only what it observed. *)
     let exclusive s = match source_scope s with
-      | Fork_delivery | Slack_attention _ | Slack_approval _ -> true
+      | Fork_delivery | Conversation_attention _ | Conversation_approval _ -> true
       | General_sources | Routed_attention | Unrouted_scheduled_work | Scheduled_delivery _ -> false in
     let periodic, resume = match wake with
       | Keeper_world_observation.Periodic_tick -> true, false

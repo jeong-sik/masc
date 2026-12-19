@@ -600,23 +600,23 @@ End RoomTurn.
 
 (** After the warm-up, a heartbeat turn that took no approval's row can carry
     the first ready approval in the queue, unless that approval or one of the
-    turn's rows came from Slack, or a row reports a finished fork
-    ([select_hitl_resolutions]). A turn that completes, stops at a checkpoint
-    or fails after the provider answered records the approvals that it carried,
-    except an approved call that has no recorded outcome yet
-    ([settle_hitl_continuations]). A Slack approval belongs to its own
+    turn's rows came from a Slack or Discord conversation, or a row reports a
+    finished fork ([select_hitl_resolutions]). A turn that completes, stops at
+    a checkpoint or fails after the provider answered records the approvals
+    that it carried, except an approved call that has no recorded outcome yet
+    ([settle_hitl_continuations]). A conversation's approval belongs to its own
     thread. *)
 Module Grant.
 Module E := MascKeeperCycle.KeeperCycleLaws.Exit.
 
 Section Turn.
 Context {Meta Route Approval : Type}.
-Variable slack : Approval -> bool.
+Variable conversation : Approval -> bool.
 
 (** One admitted row. *)
 Record stimulus := {
   resolved : option Approval;
-  in_slack : bool;
+  in_conversation : bool;
   fork_done : bool
 }.
 
@@ -632,7 +632,7 @@ Definition carried (warm : bool) batch (waiting : option Approval) :=
       if negb warm || existsb fork_done batch then nil else
       match waiting with
       | Some a =>
-          if F.allow_peek (existsb in_slack batch) (slack a) then a :: nil
+          if F.allow_peek (existsb in_conversation batch) (conversation a) then a :: nil
           else nil
       | None => nil
       end
@@ -676,28 +676,28 @@ Theorem borrowed_iff answered x warm batch a :
   own_approvals batch = nil ->
   In a (recorded answered x (carried warm batch (Some a))) <->
   (warm = true /\ existsb fork_done batch = false /\
-   existsb in_slack batch = false /\ slack a = false) /\
+   existsb in_conversation batch = false /\ conversation a = false) /\
   settled a = true /\ settles answered x.
 Proof.
   intro None_own. rewrite recorded_iff. unfold carried. rewrite None_own.
   unfold F.allow_peek.
-  destruct warm, (existsb fork_done batch), (existsb in_slack batch), (slack a);
+  destruct warm, (existsb fork_done batch), (existsb in_conversation batch), (conversation a);
     simpl; intuition congruence.
 Qed.
 
-(** However the turn ends, it records a Slack approval only when it took that
-    approval's own row. An approval that waits for another thread's turn stays
-    unrecorded. *)
-Theorem slack_approval_needs_its_row answered x warm batch waiting a :
+(** However the turn ends, it records a conversation's approval only when it
+    took that approval's own row. An approval that waits for another thread's
+    turn stays unrecorded. *)
+Theorem conversation_approval_needs_its_row answered x warm batch waiting a :
   In a (recorded answered x (carried warm batch waiting)) ->
-  slack a = true -> In a (own_approvals batch).
+  conversation a = true -> In a (own_approvals batch).
 Proof.
-  rewrite recorded_iff. intros [Carried _] Slack. unfold carried in Carried.
+  rewrite recorded_iff. intros [Carried _] Conversation. unfold carried in Carried.
   destruct (own_approvals batch); [|exact Carried].
   destruct (negb warm || existsb fork_done batch); [contradiction|].
   destruct waiting as [b|]; [|contradiction].
   destruct (F.allow_peek _ _) eqn:Lent; [|contradiction].
-  apply F.peek_has_no_slack in Lent. destruct Lent as [_ Other].
+  apply F.peek_has_no_conversation in Lent. destruct Lent as [_ Other].
   destruct Carried as [->|[]]. congruence.
 Qed.
 End Turn.

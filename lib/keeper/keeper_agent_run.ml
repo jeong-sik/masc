@@ -281,9 +281,11 @@ let turn_record_raw_trace_run_ref
    investigation needs.
 
    The sink answers the same question for either outcome. A keeper sink is one
-   file per turn, so [Raw_trace.last_run] can only be the run this turn just
-   finished. It stays [None] when the turn failed before [start_run]; that
-   file holds no run and deleting it is correct. The turn's own reference
+   file per turn, so [Raw_trace.last_run] names a run of this turn: the last
+   one it closed. After a failover that is the last attempt that closed, and a
+   tool result outside its lines reads as missing, not as another run's. It
+   stays [None] when the turn failed before [start_run]; that file holds no run
+   and deleting it is correct. The turn's own reference
    still wins when present, which leaves the succeeding path unchanged. *)
 let raw_trace_reference_for_turn ~turn_trace_ref ~sink =
   match turn_trace_ref with
@@ -1817,7 +1819,8 @@ let run_turn
        closed, as the error path does: AGENT_CORE closes a run under
        [Eio.Cancel.protect] before the exception leaves it, so the tool results
        the cut turn already received stay readable and retention keeps them. A
-       turn cut before its run started names none. No tool surface and no
+       turn cut before its first run started names none; one cut between
+       failover attempts names the attempt that closed last. No tool surface and no
        input components: they cost a blob write and a CPU pass a cut turn does
        not wait for. How the turn ended is the turn log's to say
        ([Keeper_turn_log_turn.around]); the record names no outcome. *)

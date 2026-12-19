@@ -121,7 +121,8 @@ export function FastApprovalStrip(): ReactElement | null {
   }
 
   useEffect(() => {
-    if (!headApproval && !headAsk && !headGate && !headGoalConfirm) return
+    // The keys follow the strip: a phone hides a Goal confirmation, so J waits too.
+    if (!headApproval && !headAsk && !headGate && (mobile || !headGoalConfirm)) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
       if (commandPaletteOpen.peek() || mobileMoreOpen.peek()) return
@@ -168,7 +169,7 @@ export function FastApprovalStrip(): ReactElement | null {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [headApproval, headAsk, headGate, headGoalConfirm, capturedEpoch, lockedRevision, submittingId, openInbox])
+  }, [headApproval, headAsk, headGate, headGoalConfirm, mobile, capturedEpoch, lockedRevision, submittingId, openInbox])
 
   const loadingHitl = hitlLoading.value
   const visibleUnchecked = loadingHitl
@@ -190,7 +191,7 @@ export function FastApprovalStrip(): ReactElement | null {
       .join(' · ')
     return html`
       <section
-        className=${`ap-fast-strip ap-fast-strip--ask${mobile ? ' is-mobile' : ''}`}
+        className="ap-fast-strip ap-fast-strip--ask"
         role="status"
         aria-label="HITL 대기열 일부 미확인"
         data-testid="fast-approval-strip"
@@ -346,7 +347,7 @@ export function FastApprovalStrip(): ReactElement | null {
 
   return html`
     <section
-      className=${`ap-fast-strip ap-fast-strip--ask${mobile ? ' is-mobile' : ''}`}
+      className="ap-fast-strip ap-fast-strip--ask"
       role="region"
       aria-label="Goal 완료 확인 대기"
       data-testid="fast-approval-strip"

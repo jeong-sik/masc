@@ -4436,7 +4436,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
                     strokeDashoffset=${ringOffset.toFixed(2)}
                   />
                 </svg>
-                <span>Ctx ${ctxObs.kind === 'value' ? formatContextDetail(keeper).label : formatObserved(ctxObs, (v) => `${v}%`)}</span>
+                <span className=${mobile ? 'sr-only' : undefined}>Ctx ${ctxObs.kind === 'value' ? formatContextDetail(keeper).label : formatObserved(ctxObs, (v) => `${v}%`)}</span>
               </span>
 
               ${canAttach && html`

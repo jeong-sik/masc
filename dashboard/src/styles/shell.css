@@ -1055,9 +1055,10 @@
 }
 
 /* iOS Safari zooms the page into any field whose text is under 16px when it
-   takes focus, and leaves it zoomed after. */
-.ap-shell[data-mobile="true"] :is(textarea, select, input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])) {
-  font-size: max(var(--fs-16), 1em);
+   takes focus, and leaves it zoomed after. 16px is that threshold, so it holds
+   under a smaller UI scale too. Dialogs portaled to body are covered as well. */
+body:has(.ap-shell[data-mobile="true"]) :is(textarea, select, input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])) {
+  font-size: max(16px, var(--fs-16), 1em);
 }
 
 /* ── Mobile Navigation (<768px) ── */

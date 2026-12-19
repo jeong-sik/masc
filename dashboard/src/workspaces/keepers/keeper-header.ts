@@ -431,7 +431,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
           </div>
 
           <div className="kp-hero-text">
-            <h1 className="kp-hero-name">${keeper.name}</h1>
+            <h1 className=${props.compact ? 'kp-hero-name sr-only' : 'kp-hero-name'}>${keeper.name}</h1>
             <div className="kp-pill-row">
               ${personOwned && html`
                 <span className="kp-pill" data-tone="info" data-testid="keeper-ownership-badge">

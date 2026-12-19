@@ -1064,7 +1064,7 @@
   padding-block: 0;
 }
 
-.kp-hero[data-compact="true"] :is(.kp-hero-portrait-ring, .kp-hero-name, .kp-hero-links, .kp-pill[data-ctx]),
+.kp-hero[data-compact="true"] :is(.kp-hero-portrait-ring, .kp-hero-links, .kp-pill[data-ctx]),
 .kp-hero[data-compact="true"] .kp-lifecycle-bar > :not([data-interrupt]) {
   display: none;
 }
@@ -2356,19 +2356,15 @@ details[open] > .kp-sub-summary::before {
 /* A phone conversation: the message list is the one thing that scrolls, and
    the composer is a single row under it: attach, the growing field, send.
    Rows the composer adds (turn progress, attachments) sit above that row. */
-.ap-shell[data-mobile="true"] .kp-chat-main {
-  overflow: hidden;
-}
-
 /* The first row of the history on a phone: quiet, and each control a full touch target. */
-.ap-shell[data-mobile="true"] .kp-chat-toolbar {
+.ap-shell[data-mobile="true"] .kp-chat-list > .kp-chat-toolbar {
   justify-content: center;
   padding-block: var(--sp-2);
   border-bottom: none;
   background: transparent;
 }
 
-.ap-shell[data-mobile="true"] .kp-chat-toolbar .btn-ghost {
+.ap-shell[data-mobile="true"] .kp-chat-list > .kp-chat-toolbar .btn-ghost {
   height: auto;
   min-height: var(--mobile-touch-target-min);
 }

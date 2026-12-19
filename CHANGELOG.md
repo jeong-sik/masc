@@ -67,6 +67,10 @@
   `masc carried-addon-setup --declared`. The installation id, its bindings
   and its signing keys stay as they are. To go back, restore the old
   `manifest_path` line (#60774).
+- The first turn of each Claude Code Keeper after the upgrade starts a new client conversation; the Keeper's history stays in MASC (#60798).
+- A Claude Code Keeper's built-in tools no longer read files in the base path; the Keeper reads them through MASC tools such as Execute in its Docker sandbox (#60798).
+- A Claude Code Keeper turn does not start when the user's MASC config directory lies inside the base path, as Codex and ACP Keeper turns already behave (#60798).
+- A Claude Code turn waiting at an approval Gate during the upgrade ends as unresumable (#60798).
 
 ### Known issues
 
@@ -116,6 +120,16 @@
   fail to load until `validate-stores` removes them. Removing a record that was
   already answered lets the consumer ask again, which sends to a provider a
   second time; only an operator triggers this (#60737).
+- A `trpg-table` ruleset file names what a campaign scores (`points`), and a
+  campaign's log keeps the whole ruleset it opened with, so the Add-on no
+  longer reads a campaign folder opened by package 0.6.0. A ruleset an
+  operator added under the package's `rulesets/` needs `points` too. The
+  package revision is 0.7.0 (#60752).
+- A `trpg-table` scene now carries the choices it offers and a declaration
+  the number of the choice it takes, and a scene's question and hit-point
+  `effects` are gone, so the Add-on no longer reads a campaign folder opened by
+  package 0.7.0. Move `<state>/trpg-table/campaigns` aside before upgrading.
+  The package revision is 0.8.0 (#60754).
 
 ### Added
 
@@ -171,6 +185,43 @@
   uses, below the host provider cards. Each has a sign-in check, an add
   button that opens the model picker, and a remove button that asks once
   before it removes the folder (#60788).
+- Each ended `trpg-table` campaign has a tally counted from its log alone:
+  its score by the ruleset's `points`, the rounds it closed, the checks that
+  succeeded, the characters still standing and whether the next campaign
+  opens. Whether the next campaign opens is compared with the proved
+  `proofs/trpg_campaigns` model (#60752).
+- The operator's **Then** action changes what follows the campaign being
+  played. `trpg_table` answers the last five campaigns' tallies and
+  `opens_next`, and the `trpg/campaigns` rows and `campaigns` output show one
+  line a campaign on **Lanes → Add-ons** (#60752).
+- The `trpg-table` screen shows an ended campaign's tally under its ending in
+  the last frame, so a replay shows it too. The page lists the campaigns, the
+  last first, and opens an ended one by its number (`/?campaign=<n>`) to
+  replay it; **Export** takes the campaign to export (#60753).
+- A `trpg-table` scene offers two to four choices, each with an ability, a
+  difficulty, the goal steps a success gains and the danger steps and hit
+  points a failure costs. The Add-on works out a round from the choices and
+  the dice, compared with the proved `proofs/trpg_rules` round model; the goal
+  track filling meets the goal, the danger track filling misses it, and the
+  narration then writes one epilogue. Rows and the screen show the choices,
+  both tracks, each round's result and the epilogue (#60754).
+- A `trpg-table` campaign may end with `then = design`: the next campaign
+  opens from a scenario designer's proposal. `trpg_design` proposes the next
+  campaign's premise, goal and a difficulty that narrows a ruleset, with why;
+  `trpg_design_note` notes what the latest proposal is at odds with; and
+  `trpg_open` takes `design` to open from a proposal. Proposals and notes stay
+  in `<state>/trpg-table/designs/log.jsonl`, the `trpg/design` and
+  `trpg/design-notes` rows and `design` and `design_notes` outputs wake each
+  side, and `trpg_table` answers the next campaign's designs. The next
+  number and whether it opens from a design are compared with the proved
+  `proofs/trpg_campaigns` model (#60756).
+- The TRPG preset seats a scenario designer: the `campaigns`, `design` and
+  `design_notes` outputs wake the game master and the designer, who agree the
+  next campaign's difficulty from the ended one's tally, campaign after
+  campaign. The game master closes a round only on the party's idle wake.
+  The `trpg-table` screen names the proposal a campaign opened from, and the
+  live page says whether the next campaign waits for a design and lists its
+  proposals and notes (#60757).
 
 ### Changed
 
@@ -314,6 +365,17 @@
 - A ```flowchart, ```sankey, ```venn, ```radar, ```treemap or ```quadrant fence is now a diagram in stored Keeper chat and in the TUI, as it already was in the dashboard: the server, the TUI and the dashboard read one list of diagram fence names, `dashboard/src/lib/diagram-fence-tags.json` (#60784).
 - Dashboard: on a phone the command palette runs between the safe-area insets and draws no key hints, and the More sheet drops its Command Palette item, which the top bar search button already opens (#60792)
 - Dashboard: on a phone the settings summary's changed-value names and lane rows reach the 44px touch floor (#60795)
+- `trpg_turn` takes a choice's number (`option`) and what the Keeper does
+  (`intent`) instead of an ability, and the TRPG preset's party instructions
+  say so; the operator's seat picks a choice when it answers (#60754).
+- The `trpg-table` basic ruleset's goal and danger tracks are 10 long instead
+  of 6, so a designer has longer campaigns to narrow from; a campaign already
+  open keeps the ruleset it opened with. `trpg_design` requires the ruleset
+  it narrows (#60757).
+- A `trpg-table` campaign that ends broken logs only its cause, no longer the
+  host's words: an `ended` line with a `detail` is refused, and a new cause,
+  `narration_answer_unkeepable`, says a narration and the line refusing it
+  both outgrew the replies. The screen says each cause in words (#60778).
 
 ### Fixed
 
@@ -400,6 +462,25 @@
   turn or event queue moves its lamp; before, it kept showing the old lamps
   until another patchbay notice (#60793).
 - A Pulse attention group that left the queue and later groups rows again starts closed, like any new group, instead of reopening as it was left (#60794).
+- The dashboard's declared-lane list and lane editor now show an exact
+  lane's `cli_slots` after its HTTP `slots`, in walk order, each tagged HTTP
+  or CLI with its runtime standing. Before, the list read only `slots`, so
+  `verifier_exact` looked like a lane of one slot while four CLI slots sat
+  behind it. The editor shows the CLI slots read-only and a save still
+  leaves `cli_slots` as written (#60669).
+- A logged line that `json.loads` raises a plain `ValueError` on (an integer
+  of more than 4300 digits) or a `RecursionError` on (nesting deeper than its
+  stack) is read as a line that is not JSON, where it used to stop the
+  Add-on worker that read it as it started (#60757).
+- Every `trpg-table` write is measured before it is written, with each end
+  that may follow it: the rows, an action's reply, `trpg_table` for every
+  seat and the host's requests stay within `max_reply_bytes`. An answer that
+  does not fit is written as a shorter line, or the campaign ends on its end
+  alone, where an operator's long answer used to make `trpg_table` outgrow
+  the frame and a campaign could not be ended or opened again (#60778).
+- The `trpg-table` screen's row says why the screen is unavailable in one of
+  four sentences; the system's error goes to the worker's stderr (#60778).
+- A Claude Code Keeper turn runs in the Keeper's own folder under the user's MASC config directory instead of the base path, pre-approves no built-in read tool, and launches with Claude Code's `blockReadsOutsideWorkingDirectories` setting, so its built-in tools no longer read files outside that folder (#60798).
 
 ### Documentation
 

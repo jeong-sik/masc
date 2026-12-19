@@ -73,7 +73,7 @@ export function EmptyState({
       ${icon
         ? html`
             <span
-              className="ap-feedback-badge inline-flex h-6 min-w-6 items-center justify-center rounded-[var(--r-0)] border border-[var(--color-border-subtle)] px-1 font-mono"
+              className="ap-feedback-mark inline-flex h-6 min-w-6 items-center justify-center rounded-[var(--r-0)] border border-[var(--color-border-subtle)] px-1 font-mono"
               aria-hidden="true"
               data-feedback-icon
             >
@@ -103,7 +103,7 @@ export function LoadingState({ class: cx, children }: LoadingStateProps) {
       ...${feedbackStateAttrs(summary)}
     >
       <span
-        className="ap-feedback-badge mb-3 inline-flex h-6 min-w-6 animate-pulse items-center justify-center rounded-[var(--r-0)] border border-[var(--color-border-subtle)] px-1 font-mono text-[var(--color-fg-accent)]"
+        className="ap-feedback-mark mb-3 inline-flex h-6 min-w-6 animate-pulse items-center justify-center rounded-[var(--r-0)] border border-[var(--color-border-subtle)] px-1 font-mono text-[var(--color-fg-accent)]"
         aria-hidden="true"
         data-feedback-icon
       >

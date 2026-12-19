@@ -1761,13 +1761,18 @@ select:not([multiple]):is(:not([size]), [size=""], [size="0"], [size="1"]) {
 }
 
 .ap-otab-badge {
-  padding: 0 var(--sp-1);
-  border-radius: var(--radius-pill);
-  background: var(--bg-2);
-  border: 1px solid var(--line-1);
+  min-width: var(--chip-h);
+  text-align: center;
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border-radius: var(--chip-radius);
+  background: var(--chip-bg);
   color: var(--fg-3);
-  font-family: var(--font-mono);
-  font-size: var(--fs-10);
+  font-family: var(--chip-font-family);
+  font-size: var(--chip-font-size);
+  font-weight: var(--chip-font-weight);
+  line-height: var(--chip-h);
+  white-space: nowrap;
 }
 
 .ap-otab-close {
@@ -1908,7 +1913,7 @@ select:not([multiple]):is(:not([size]), [size=""], [size="0"], [size="1"]) {
   padding-bottom: var(--sp-4);
 }
 
-.ap-feedback-badge {
+.ap-feedback-mark {
   font-family: var(--font-mono);
   font-size: var(--fs-10);
   letter-spacing: var(--track-caps);

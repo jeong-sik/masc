@@ -1595,7 +1595,12 @@ describe('Proposal A+ Shell components', () => {
     expect(container.querySelector('[data-testid="inbox-pill"] .ap-pill-count')?.textContent?.trim()).toBe('2?')
     expect(container.querySelector('[data-testid="subtab-inbox-badge"]')?.textContent?.trim()).toBe('2?')
     expect(container.querySelector('[data-nav-id="work"] .ap-rail-badge')?.textContent?.trim()).toBe('2?')
-    expect(container.querySelector('[data-mobile-nav-id="work"] .ap-mobile-badge')?.textContent?.trim()).toBe('2?')
+    expect(container.querySelector('[data-mobile-nav-id="work"] .ap-mobile-count')?.textContent?.trim()).toBe('2?')
+    // The collapsed rail draws the count as a mark over the icon, not as a chip
+    await act(async () => { toggleRail() })
+    expect(container.querySelector('[data-nav-id="work"] .ap-rail-count')?.textContent?.trim()).toBe('2?')
+    expect(container.querySelector('[data-nav-id="work"] .ap-rail-badge')).toBeNull()
+    await act(async () => { toggleRail() })
 
     // Authenticated with unread HITL sources + 0 pending -> ALL 4 badges show "?"
     pendingGoalConfirmations.value = []
@@ -1605,7 +1610,7 @@ describe('Proposal A+ Shell components', () => {
     expect(container.querySelector('[data-testid="inbox-pill"] .ap-pill-count')?.textContent?.trim()).toBe('?')
     expect(container.querySelector('[data-testid="subtab-inbox-badge"]')?.textContent?.trim()).toBe('?')
     expect(container.querySelector('[data-nav-id="work"] .ap-rail-badge')?.textContent?.trim()).toBe('?')
-    expect(container.querySelector('[data-mobile-nav-id="work"] .ap-mobile-badge')?.textContent?.trim()).toBe('?')
+    expect(container.querySelector('[data-mobile-nav-id="work"] .ap-mobile-count')?.textContent?.trim()).toBe('?')
 
     // Confirmed clean empty read -> TopBar pill shows "0", sub-tab/rail/mobile badges hide
     const fetchEmpty: typeof fetch = async (input) => hitlJson(EMPTY_HITL[new URL(String(input), location.href).pathname] ?? {})
@@ -1615,7 +1620,7 @@ describe('Proposal A+ Shell components', () => {
     expect(container.querySelector('[data-testid="inbox-pill"] .ap-pill-count')?.textContent?.trim()).toBe('0')
     expect(container.querySelector('[data-testid="subtab-inbox-badge"]')).toBeNull()
     expect(container.querySelector('[data-nav-id="work"] .ap-rail-badge')).toBeNull()
-    expect(container.querySelector('[data-mobile-nav-id="work"] .ap-mobile-badge')).toBeNull()
+    expect(container.querySelector('[data-mobile-nav-id="work"] .ap-mobile-count')).toBeNull()
   })
 
   it('lists attached Lane Add-ons under Lanes → Add-ons by ui_category and links each to its instance address', async () => {
@@ -1854,7 +1859,7 @@ describe('Proposal A+ Shell components', () => {
 
     const moreBtn = container.querySelector('[data-testid="mobile-more-trigger"]') as HTMLButtonElement
     expect(moreBtn.getAttribute('aria-label')).toContain('읽지 않은 장애 1건')
-    const moreBadge = moreBtn.querySelector('.ap-mobile-badge')
+    const moreBadge = moreBtn.querySelector('.ap-mobile-count')
     expect(moreBadge?.getAttribute('aria-hidden')).toBe('true')
     expect(moreBadge?.textContent?.trim()).toBe('1')
 

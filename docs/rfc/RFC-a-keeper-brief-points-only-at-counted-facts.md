@@ -175,9 +175,11 @@ val resolve : Keeper_activity_summary.t list -> about -> (counted, mismatch) res
 | 참조 | 필터 |
 |---|---|
 | `turn` | Keeper, 기간 = 그 턴의 첫 호출 ~ 마지막 호출 + 1초 |
-| `tool` | Keeper, 도구, 기간 = 정리의 기간 |
-| `failed_calls` | Keeper, 상태 = 실패, 기간 = 정리의 기간 |
-| `repeated_calls` | Keeper, 기간 = 정리의 기간. 타임라인이 반복을 접어 보여 준다 |
+| `tool` | Keeper, 도구, 기간 = 그 Keeper 의 센 기간 |
+| `failed_calls` | Keeper, 상태 = 실패, 기간 = 그 Keeper 의 센 기간 |
+| `repeated_calls` | Keeper, 기간 = 그 Keeper 의 센 기간. 타임라인이 반복을 접어 보여 준다 |
+
+- 센 기간은 쓸 때 다시 센 묶음의 `[counted_from, until)` 이다(#60871). 묶음이 행 한도에 잘렸거나 원장이 `from` 보다 늦게 시작하면 정리의 기간보다 짧다. 도구 결과는 항목마다 이 `counted_from` 을 같이 돌려준다.
 
 ### 3.5 맡기는 길
 

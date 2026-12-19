@@ -713,6 +713,52 @@ let kept_assumptions rs =
     (scene_wounds rs) :: ((deal_reaches rs) :: ((gains_reach rs) :: (
     (dangers_reach rs) :: ((tracks_reach rs) :: []))))))))
 
+type design = { design_goal_track : int; design_danger_track : int;
+                design_idle_track : int; design_option_gain : range;
+                design_option_danger : range; design_scene_hp : range }
+
+(** val upright : range -> bool **)
+
+let upright r =
+  Z.leb r.low r.high
+
+(** val track_within : int -> int -> bool **)
+
+let track_within steps most =
+  (&&) (Z.leb 1 steps) (Z.leb steps most)
+
+(** val design_within : design -> ruleset -> bool **)
+
+let design_within d rs =
+  (&&)
+    ((&&)
+      ((&&)
+        ((&&)
+          ((&&)
+            ((&&)
+              ((&&)
+                ((&&) (track_within d.design_goal_track rs.goal_track)
+                  (track_within d.design_danger_track rs.danger_track))
+                (track_within d.design_idle_track rs.idle_track))
+              (upright d.design_option_gain))
+            (within d.design_option_gain rs.option_gain))
+          (upright d.design_option_danger))
+        (within d.design_option_danger rs.option_danger))
+      (upright d.design_scene_hp))
+    (within d.design_scene_hp rs.scene_hp)
+
+(** val apply_design : design -> ruleset -> ruleset **)
+
+let apply_design d rs =
+  { abilities = rs.abilities; score = rs.score; deal_count = rs.deal_count;
+    deal_sides = rs.deal_sides; dropped = rs.dropped; modifiers =
+    rs.modifiers; dice_count = rs.dice_count; dice_sides = rs.dice_sides;
+    hp_base = rs.hp_base; hp_ability = rs.hp_ability; hp_floor = rs.hp_floor;
+    scene_hp = d.design_scene_hp; goal_track = d.design_goal_track;
+    danger_track = d.design_danger_track; idle_track = d.design_idle_track;
+    option_gain = d.design_option_gain; option_danger =
+    d.design_option_danger }
+
 (** val sound : ruleset **)
 
 let sound =

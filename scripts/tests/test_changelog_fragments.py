@@ -657,6 +657,28 @@ class AssembleIntoTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertEqual(self.section_body("0.2.0").count("- Existing feature (#2)."), 1)
 
+    def test_bullet_ending_in_a_code_block_keeps_its_fence_and_owner(self) -> None:
+        # The citation sits before the block, so the fold must append one; the
+        # closing fence it would land on has to stay a bare fence (#60801).
+        (self.frag_dir / "9.md").write_text(
+            "### Fixed\n\n"
+            "- Delete the stale rows with `sqlite3` (#9):\n"
+            "  ```sql\n"
+            "  DELETE FROM forks WHERE ticket IN unread;\n"
+            "  ```\n\n"
+            "- A later bullet stays outside the block (#9).\n",
+            encoding="utf-8",
+        )
+        res = self.assemble_into("0.2.0")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        body = self.section_body("0.2.0")
+        fences = [line for line in body.splitlines() if "```" in line]
+        self.assertEqual(fences, ["  ```sql", "  ```"])
+        owners, _ = CF.index_entries(body.splitlines())
+        self.assertIn(9, owners)
+        bullet = body[body.index("- Delete the stale rows"):body.index("- A later bullet")]
+        self.assertTrue(CF.OWNER_CITE.search(bullet.rstrip().splitlines()[-1]))
+
     def test_missing_target_section_fails_closed_and_keeps_fragments(self) -> None:
         fragment = self.frag_dir / "9.md"
         fragment.write_text("### Fixed\n\n- Repair (#9).\n", encoding="utf-8")

@@ -106,8 +106,8 @@ let refuse worker request_id reason =
 
 (* The action is written now; an observation that cannot be read does not
    undo it, so the receipt still says confirmed. *)
-let confirmed ?export worker result =
-  let output = match observation ?export worker with Ok output -> output | Error _ -> empty_output in
+let confirmed worker result =
+  let output = match observation worker with Ok output -> output | Error _ -> empty_output in
   `Assoc [ "status", `String "confirmed"; "result", `Assoc result; "output", output ]
 
 let read_log path =
@@ -148,8 +148,15 @@ let export worker request_id action =
      | Error error -> refuse worker (Some request_id) (reason error)
      | Ok data ->
        let export = { Projection.id = "log"; mime_type = "application/x-ndjson"; data_base64 = Base64.encode_string data } in
-       confirmed ~export worker [ "sha256", `String Digestif.SHA256.(to_hex (digest_string data));
-                                  "bytes", `Int (String.length data) ])
+       (* An export writes nothing and its artifact rides on the
+          observation, so one that cannot be read refuses the export. *)
+       match observation ~export worker with
+       | Error refusal -> refuse worker (Some request_id) refusal
+       | Ok output ->
+         `Assoc [ "status", `String "confirmed";
+                  "result", `Assoc [ "sha256", `String Digestif.SHA256.(to_hex (digest_string data));
+                                     "bytes", `Int (String.length data) ];
+                  "output", output ])
   | _ -> refuse worker (Some request_id) "export takes no other field"
 
 let act worker args =

@@ -26,7 +26,16 @@ val act : t -> Yojson.Safe.t -> Yojson.Safe.t
 (** [lane_act]: compose, dispute or export. Every refusal is an answer of
     status [failed_before_effect] whose result names the reason and the
     request id, never an error: the host reads an error as a broken
-    protocol. *)
+    protocol.
+
+    The observation that comes with the answer is read after the action.
+    A compose or a dispute is written by then, so when that observation
+    cannot be read the answer is still [confirmed], with no rows. For a
+    dispute this differs from [server.py], which answered
+    [failed_before_effect] for a dispute it had already written. An
+    export writes nothing and its artifact rides on the observation, so
+    an export whose observation cannot be read is [failed_before_effect],
+    as in [server.py]. *)
 
 val host_requests : t -> Yojson.Safe.t -> (Yojson.Safe.t list, string) result
 (** [lane_host_requests]: the requests to list, each one kept when the

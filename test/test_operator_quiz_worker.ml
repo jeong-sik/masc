@@ -170,6 +170,39 @@ let an_unreadable_log_refuses_a_compose state =
   let refusal = refused worker "lane_host_requests" (`Assoc []) in
   Alcotest.(check bool) refusal true (Addon_records.Json.contains refusal ~sub:"the quiz log cannot be read: ")
 
+(* An answer given at a time no Python datetime holds is kept, but no
+   observation can show it. A dispute is written all the same, so it is
+   confirmed with no rows (server.py answered failed_before_effect there).
+   An export writes nothing and its artifact rides on the observation, so
+   it is refused, not confirmed without the artifact. *)
+let an_observation_that_cannot_be_read_confirms_a_dispute_and_refuses_an_export state =
+  let worker = start state in
+  let host = host_with_posts () in
+  let ask = asked worker host in
+  let ask_id = get "request_id" ask in
+  Hashtbl.replace host.answers (str ask_id) (`Assoc [
+      "status", `String "answered";
+      "responder", `Assoc [ "surface", `String "dashboard"; "actor_id", `Null; "display_name", `Null ];
+      "answered_at", `Float 1e20;
+      "answers", `List [ `Assoc [ "question_id", `String "q1";
+                                  "response", `Assoc [ "kind", `String "chose"; "choice_ids", `List [ `String "a" ] ] ] ] ]);
+  run_host worker host;
+  let unreadable = "the quiz log cannot be read: time 1e+20 is outside the dates a Python datetime holds" in
+  check_string "observe" unreadable
+    (refused worker "lane_observe" (`Assoc [ "context", context; "binding", `Assoc binding_json; "sources", `List [] ]));
+  let disputed = act worker "d-1" [ "kind", `String "dispute"; "ask_id", ask_id; "question_id", `String "q1";
+                                     "note", `String "the post says plans too" ] in
+  let grade = one "grade request" (requests worker) in
+  check_string "dispute"
+    (Printf.sprintf {|{"status":"confirmed","result":{"grade_request_id":%s},"output":{"rows":[],"coverage":[]}}|}
+       (Yojson.Safe.to_string (get "request_id" grade)))
+    (Yojson.Safe.to_string disputed);
+  let exported = act worker "export-1" [ "kind", `String "export" ] in
+  check_string "export"
+    (Printf.sprintf {|{"status":"failed_before_effect","result":{"reason":"%s","request_id":"export-1"},"output":{"rows":[],"coverage":[]}}|}
+       unreadable)
+    (Yojson.Safe.to_string exported)
+
 let () =
   let case name test = Alcotest.test_case name `Quick (with_dir test) in
   Alcotest.run "operator_quiz_worker" [
@@ -192,5 +225,7 @@ let () =
       case "no key before the answer" no_key_is_published_before_the_answer;
       case "export returns the whole log" export_returns_the_whole_log_as_a_retained_artifact;
       case "an unreadable log refuses a compose" an_unreadable_log_refuses_a_compose;
+      case "an observation that cannot be read after an action"
+        an_observation_that_cannot_be_read_confirms_a_dispute_and_refuses_an_export;
     ];
   ]

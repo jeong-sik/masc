@@ -233,8 +233,34 @@ function log(row: Row, envelope: Row | null): ConnectorItem | null {
   }
 }
 
+const logColumns = new Set(['timestamp', 'level', 'message'])
+
+// A RailQL log query answers rows under named columns. Only a log's columns
+// are read; a metric series, other columns or a row that does not fit its
+// columns stay in the raw result.
+const railwayLogs: Template['decode'] = value => {
+  const answer = asRecord(value)
+  const table = asRecord(answer?.rows)
+  if (answer?.resultType !== 'rows' || !table || !Array.isArray(table.columns) || !Array.isArray(table.rows)) return null
+  const names = table.columns.map(column => asString(asRecord(column)?.name))
+  if (!names.includes('message') || new Set(names).size !== names.length
+    || names.some(name => name === undefined || !logColumns.has(name))) return null
+  const environment = asString(asRecord(answer.environment)?.name)
+  const items: ConnectorItem[] = []
+  for (const row of table.rows) {
+    if (!Array.isArray(row) || row.length !== names.length) return null
+    const cell = (name: string) => names.includes(name) ? asString(row[names.indexOf(name)]) : undefined
+    const message = cell('message')
+    if (message === undefined) return null
+    items.push({ kind: 'log', title: message, href: null,
+      metadata: meta({ updated: cell('timestamp'), level: cell('level'), environment }) })
+  }
+  return { kind: 'list', items }
+}
+
 export const operationsTemplates: Registration[] = [
   ...operations('railway', ['list-deployments', 'list_deployments', 'deployment_list'], '배포', railway),
+  ...operations('railway', ['railql-query'], '로그 조회', railwayLogs),
   ...actionTemplates,
   ...operations('runpod', ['list_pods', 'get_pods'], 'Pods', collection('pods', pod)),
   ...operations('runpod', ['get_pod'], 'Pod', single(pod)),

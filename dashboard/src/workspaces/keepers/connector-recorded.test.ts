@@ -132,4 +132,35 @@ describe('host-indexed MCP results', () => {
     expect(result([['text', diff]]).read('github_pull_request_read', { method: 'get_diff' })?.result)
       .toMatchObject({ kind: 'changes' })
   })
+  it('reads Figma layers with the note for the model after them', () => {
+    const xml = '<frame id="1:2" name="Card" x="0" y="0" width="100" height="40">\n'
+      + '  <text id="1:3" name="Title" x="0" y="0" width="80" height="20" />\n</frame>'
+    const note = 'IMPORTANT: After you call this tool, you MUST call get_design_context if trying to implement the design.'
+    const layers = result([['text', xml], ['text', note]]).read('figma_get_metadata', { fileKey: 'k', nodeId: '1:2' })
+    expect(layers?.result).toMatchObject({ kind: 'list' })
+    // A second XML document or a blank block is not a note: the blocks stay unread.
+    for (const second of [xml, ''])
+      expect(result([['text', xml], ['text', second]]).read('figma_get_metadata', { fileKey: 'k' })?.result ?? null).toBeNull()
+  })
+
+  it('reads a Railway log query as log rows', () => {
+    const table = (columns: string[], rows: string[][], resultType = 'rows') => 'structuredContent: ' + JSON.stringify({
+      environment: { id: 'env-1', name: 'production' }, range: { start: '2026-12-18T03:58:00.000Z', end: '2026-12-18T05:35:00.000Z' },
+      resultType, warnings: [], rows: { columns: columns.map(name => ({ name, type: 'text' })), rows, hasMore: { older: false, newer: false } },
+    })
+    const query = { query: 'logs{service="api"}', columns: ['timestamp', 'level', 'message'] }
+    const logs = result([['text', 'log table'], ['structured', table(['timestamp', 'level', 'message'], [
+      ['2026-12-18 04:33:11.709', 'info', 'done mode=daily'], ['2026-12-18 04:30:52.490', 'error', 'start failed'],
+    ])]]).read('railway_railql-query', query)?.result
+    expect(logs).toMatchObject({ kind: 'list', items: [
+      { kind: 'log', title: 'done mode=daily', metadata: { updated: '2026-12-18 04:33:11.709', level: 'info', environment: 'production' } },
+      { kind: 'log', title: 'start failed', metadata: { level: 'error' } },
+    ] })
+    expect(result([['text', '(no rows)'], ['structured', table(['timestamp', 'message'], [])]])
+      .read('railway_railql-query', query)?.result).toMatchObject({ kind: 'list', items: [] })
+    // Columns other than a log's, a series and a row that does not fit its columns stay unread.
+    for (const other of [table(['timestamp', 'cpu'], [['t', '1']]), table(['timestamp', 'message'], [], 'series'),
+      table(['timestamp', 'message'], [['t']])])
+      expect(result([['text', 't'], ['structured', other]]).read('railway_railql-query', query)?.result ?? null).toBeNull()
+  })
 })

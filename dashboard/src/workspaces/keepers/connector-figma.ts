@@ -2,7 +2,17 @@ import { asRecord, asString } from '../../lib/json-coerce'
 import { isSecretJsonValue } from '../../components/primitives/structured-payload'
 import { list, recordedArgs, type DocumentPage, type ItemDecoder, type Row, type Template } from './connector-model'
 
-export function figmaMetadata(blocks: readonly string[]) {
+// Figma may end a layer answer with a note for the model, such as to call
+// get_design_context next. Prose after the answer is that note; a blank
+// block, XML or JSON after it is another document and leaves the blocks unread.
+function withoutModelNotes(blocks: readonly string[]) {
+  let end = blocks.length
+  while (end > 1 && /^\s*[^\s<{[]/.test(blocks[end - 1]!)) end--
+  return blocks.slice(0, end)
+}
+
+export function figmaMetadata(answer: readonly string[]) {
+  const blocks = withoutModelNotes(answer)
   const raw = blocks.join('\n').trim()
   if (raw.startsWith('<')) return blocks.length === 1 ? { xml: raw } : undefined
   if (!raw.startsWith('Currently selected nodes:')) return

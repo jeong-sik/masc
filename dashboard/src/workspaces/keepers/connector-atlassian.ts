@@ -323,12 +323,22 @@ function jiraLink(row: Row, key: string, args: Row | null): string | null {
   return web ?? url ?? new URL('/browse/' + encodeURIComponent(key), root).href
 }
 
+// A search that asked for the key alone gets each issue's id and key and no
+// fields. Only that request makes a bare key an issue.
+function bareIssue(row: Row, args: Row | null): ConnectorItem | null {
+  const key = asString(row.key)
+  if (!key || row.fields !== undefined) return null
+  return { kind: 'issue', title: key, href: jiraLink(row, key, args), metadata: meta({}) }
+}
+
 function jiraSearch(value: unknown, envelope: Row | null, input?: unknown) {
   const issues = envelope?.issues
   const group = asRecord(issues)
   if (hasError(group)) return null
   const args = recordedArgs(input)
-  return list(Array.isArray(value) ? value : group?.nodes ?? issues, row => issue(row, envelope, args))
+  const keysOnly = Array.isArray(args?.fields) && args.fields.length > 0 && args.fields.every(field => field === 'key')
+  return list(Array.isArray(value) ? value : group?.nodes ?? issues,
+    row => keysOnly ? bareIssue(row, args) : issue(row, envelope, args))
 }
 
 // The structured Rovo projection also wraps a single issue in issues.nodes.

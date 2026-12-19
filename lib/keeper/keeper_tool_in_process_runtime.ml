@@ -1741,7 +1741,7 @@ let replay_connector_post_with_senders
          (Printf.sprintf "%s send partly applied: %s" connector detail))
   in
   fun replay ->
-  let discord_post ?(still_wanted = fun () -> Ok ()) ~input ~channel_id ~content
+  let discord_post ~still_wanted ~input ~channel_id ~content
       ~mention_user_ids ~files ~reply_to_message_id =
     with_connector_post_gate_execution
       ~config
@@ -1926,7 +1926,8 @@ let replay_connector_post_with_senders
            | Ok () -> succeed connector ())
   | Replay_discord_post
       { input; channel_id; content; mention_user_ids; files; reply_to_message_id } ->
-    discord_post ~input ~channel_id ~content ~mention_user_ids ~files ~reply_to_message_id
+    discord_post ~still_wanted:(fun () -> Ok ()) ~input ~channel_id ~content ~mention_user_ids
+      ~files ~reply_to_message_id
   (* A question post goes out as a Keeper's Discord post does, with no one
      named and no file, and only while the question is still open: the
      approval can come after the question was answered or withdrawn on the

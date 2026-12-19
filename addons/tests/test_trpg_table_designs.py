@@ -21,7 +21,9 @@ from endings import Then  # noqa: E402
 from records import LogError  # noqa: E402
 from rules import Range, Tracks  # noqa: E402
 from rulesets import DEFAULT, RULESETS, apply_design, difficulty_of, difficulty_to_json  # noqa: E402
+import screen  # noqa: E402
 from table import fold as fold_table  # noqa: E402
+from tally import tally_of  # noqa: E402
 
 SHORTER = {"tracks": {"goal": 4, "danger": 5, "idle": 1}, "dc": {"low": 10, "high": 15},
            "option": {"gain": {"low": 1, "high": 1}, "danger": {"low": 1, "high": 2}},
@@ -158,6 +160,15 @@ class Opened(unittest.TestCase):
         plain = fold_table([(self.opened(), e.NarrationRequested("n-1", 1, 2.0))])
         assert plain is not None
         self.assertIsNone(plain.design)
+
+    def test_the_screen_names_the_proposal_a_campaign_opened_from(self):
+        table = fold_table([(self.opened(), e.DesignApplied(ProposalId(4, 1)), e.NarrationRequested("n-1", 1, 2.0))])
+        plain = fold_table([(self.opened(), e.NarrationRequested("n-1", 1, 2.0))])
+        assert table is not None and plain is not None
+        self.assertEqual((screen.lines(table)[0]["text"], screen.lines(plain)[0]["text"]),
+                         ("TRPG  ·  기본  ·  제안 4-1", "TRPG  ·  기본"))
+        self.assertEqual((screen.picked(tally_of(4, table)), screen.picked(tally_of(4, plain))),
+                         ("4 (제안 4-1) · 진행 중", "4 · 진행 중"))
 
     def test_a_design_anywhere_but_right_after_the_open_in_its_line_is_refused(self):
         applied = e.DesignApplied(ProposalId(4, 1))

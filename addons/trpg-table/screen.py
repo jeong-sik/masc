@@ -65,6 +65,8 @@ class Words:
     opens: str
     stops: str
     playing: str
+    # A scenario designer's proposal, as the title and the list name the one a campaign opened from.
+    design: str
     # Each ending by its name in the log.
     endings: Mapping[Name, str]
 
@@ -83,7 +85,7 @@ KO = Words(
     ended="끝",
     success="성공", failure="실패", waiting_for="선언을 기다리는 자리", result="결과",
     score="점수", rounds="닫은 라운드", checks="성공한 판정", standing="버틴 캐릭터",
-    opens="다음 캠페인을 열 차례", stops="다음 캠페인은 열지 않음", playing="진행 중",
+    opens="다음 캠페인을 열 차례", stops="다음 캠페인은 열지 않음", playing="진행 중", design="제안",
     endings={Name.GOAL_MET: "목표를 이룸", Name.GOAL_MISSED: "목표를 놓침", Name.PARTY_DOWN: "모두 쓰러짐",
              Name.STOPPED_BY_OPERATOR: "운영자가 끝냄", Name.BROKEN: "더 갈 수 없어 멈춤"})
 EN = Words(
@@ -97,6 +99,7 @@ EN = Words(
     failure="failure", waiting_for="Still to declare", result="Result",
     score="Score", rounds="rounds closed", checks="checks succeeded", standing="characters standing",
     opens="The next campaign is to be opened", stops="No campaign is to be opened next", playing="being played",
+    design="proposal",
     endings={Name.GOAL_MET: "goal met", Name.GOAL_MISSED: "goal missed", Name.PARTY_DOWN: "party down",
              Name.STOPPED_BY_OPERATOR: "stopped by the operator", Name.BROKEN: "could not go on"})
 WORDS: Mapping[str, Words] = {"ko": KO, "en": EN}
@@ -296,12 +299,14 @@ def tallied(table: Table, words: Words, finished: Finished) -> list[Line]:
 
 def picked(tally: Tally) -> str:
     """The campaign as the screen's list names it, in its language: its
-    number, and how it ended and its score once it ended."""
+    number and the proposal it opened from, if any, and how it ended and
+    its score once it ended."""
     words = WORDS.get(tally.language, EN)
     finished = tally.finished
+    number = f"{tally.number}" if tally.design is None else f"{tally.number} ({words.design} {tally.design})"
     if finished is None:
-        return f"{tally.number} · {words.playing}"
-    return f"{tally.number} · {words.endings[name_of(finished.ending)]} · {words.score} {finished.score}"
+        return f"{number} · {words.playing}"
+    return f"{number} · {words.endings[name_of(finished.ending)]} · {words.score} {finished.score}"
 
 
 def lines(table: Table | None) -> list[Line]:
@@ -319,6 +324,8 @@ def lines(table: Table | None) -> list[Line]:
     # The title names the rules the campaign is played by, and the round once one is played: before
     # the first scene there is none. A ruleset's title has no length of its own, so the title wraps.
     title = f"{words.title}  ·  {table.ruleset.title.in_language(table.language)}"
+    # A campaign opened from a proposal plays the ruleset as the proposal narrowed it.
+    title = title if table.design is None else f"{title}  ·  {words.design} {table.design}"
     title = title if table.scene is None else f"{title}  ·  {words.round} {table.round_no}"
     out: list[Line] = [*(said(text, Ink.CYAN) for text in fitting("", title)), said(tracks(table, words), Ink.GREY),
                        rule(words.party)]

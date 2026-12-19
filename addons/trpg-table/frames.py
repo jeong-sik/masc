@@ -139,8 +139,10 @@ class Frames:
         each time it starts: a page cannot tell its frames from those of a
         worker that ran before it, which may have read another log."""
         self._campaigns = Campaigns(state)
-        # The folder of the campaign whose lines are held, or None before the first.
+        # The folder of the campaign whose lines are held, or None before the first, and whether the
+        # log was read once: the first read names the edition the reader starts with.
         self._folder: Path | None = None
+        self._read = False
         self._reader = reader
         self._changed = threading.Condition()
         self._lines: list[Step] = []
@@ -174,9 +176,10 @@ class Frames:
                 log = self._campaigns.current().log
                 folder = None if log is None else log.path.parent
                 read = [] if log is None else log.lines()
-                # Lines held are kept when the same log still starts with them. A reader that
-                # holds none keeps its edition whichever log it starts on.
-                kept = not self._lines or (folder == self._folder and read[:len(self._lines)] == self._lines)
+                # Lines held are kept when the same log still starts with them. Another campaign's
+                # log is another edition, the first campaign's too: a page that showed no campaign
+                # learns from the new edition that there is one to list.
+                kept = not self._read or (folder == self._folder and read[:len(self._lines)] == self._lines)
                 start = len(self._lines) if kept else 0
                 last, marks = _marked(read, start, self._last if kept else None)
                 tallies = self._campaigns.tallies(None)
@@ -191,6 +194,7 @@ class Frames:
                 changed = len(read) > start or not kept
                 self._lines = read
                 self._folder = folder
+                self._read = True
                 self._number = None if folder is None else int(folder.name)
                 self._tallies = tallies
             if changed or problem != self._problem:

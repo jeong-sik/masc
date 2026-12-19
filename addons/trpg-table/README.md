@@ -147,8 +147,9 @@ log with a reader of its own, on the screen's thread, and keeps only the
 campaign read last.
 
 The frames the worker serves are one edition of the log. Every start of the
-worker begins another, and so does a log replaced under it: deleted, cut
-short or written anew. The worker is the log's only writer, so its reader
+worker begins another, and so does each campaign opened, the first too, and
+a log replaced under it: deleted, cut short or written anew. A new edition
+is when the page lists the campaigns again. The worker is the log's only writer, so its reader
 checks two things only: the file is shorter than it was, or the last line it
 read is no longer where it was. A rewrite that keeps the length and that
 line in place goes unnoticed by the screen and by the table alike, which

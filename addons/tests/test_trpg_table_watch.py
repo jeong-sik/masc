@@ -362,8 +362,11 @@ class Served(unittest.TestCase):
         assert not isinstance(opened, Refused), opened
         self.flow.write(opened)
         self.frames.refresh()
-        first, = self.events(stream, 1)
-        self.assertEqual((first["event"], first["id"], json.loads(first["data"])["theme"]), ("frame", "1", "space"))
+        # The new campaign is named as another edition; the page reads its frames.
+        self.assertEqual(self.named(self.events(stream, 1)[0]), {"edition": "w.2", "total": 1})
+        status, body = self.json("/api/frames?after=0&limit=10")
+        self.assertEqual((status, body["edition"], [frame["theme"] for frame in body["frames"]]),
+                         (200, "w.2", ["space"]))
 
     def test_a_longer_log_put_in_under_a_stream_sends_only_the_frames_after_it(self):
         written = self.written()

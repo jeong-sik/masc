@@ -264,6 +264,17 @@ class Frame(unittest.TestCase):
                 assert table is not None
                 self.assertEqual((shown["theme"], shown["lines"], shown["dice"]), ("space", lines(table), dice(table)))
 
+    def test_the_first_campaign_is_another_edition_than_none(self):
+        # A page opened before any campaign is told of the first by the edition changing: that is
+        # when it lists the campaigns again and shows its picker.
+        frames = Frames(self.state, "t")
+        frames.refresh()
+        self.assertEqual(frames.page(0, 10), Page("t.0", 0, ()))
+        version, _ = frames.watch(-1, 0)
+        self.open()
+        frames.refresh()
+        self.assertEqual(frames.watch(version, 0), (version + 1, Readable("t.1", 1)))
+
     def test_a_deleted_log_is_an_unopened_table_of_the_next_edition(self):
         self.play()
         frames = Frames(self.state, "t")
@@ -273,12 +284,12 @@ class Frame(unittest.TestCase):
         frames.refresh()
         self.assertEqual(frames.watch(version, 0), (version + 1, Readable("t.1", 0)))
         self.assertEqual(frames.page(0, 10), Page("t.1", 0, ()))
-        # A new campaign opens on the next edition: its first frame is frame 1.
+        # A new campaign is another edition again: its first frame is frame 1.
         self.open()
         frames.refresh()
         page = frames.page(0, 10)
         assert isinstance(page, Page)
-        self.assertEqual((page.edition, [shown["seq"] for shown in page.frames]), ("t.1", [1]))
+        self.assertEqual((page.edition, [shown["seq"] for shown in page.frames]), ("t.2", [1]))
 
 
 if __name__ == "__main__":

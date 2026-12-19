@@ -765,11 +765,18 @@ function goLive() {
 let current = null
 
 /**
+ * How many times the list was asked for. A list read while a later one is on
+ * its way is older than it, whenever it comes, and is dropped.
+ */
+let listings = 0
+
+/**
  * Reads the campaigns the picker lists, the last first, as the server names
  * them in each campaign's language. A page opened for the campaign opened
  * last moves to the page that follows it.
  */
 async function listCampaigns() {
+  const asked = ++listings
   try {
     const { limit } = await readLayout()
     let listed = /** @type {Listing} */ (await answerTo(`/api/campaigns?after=0&limit=${limit}`))
@@ -779,6 +786,7 @@ async function listCampaigns() {
       listed = /** @type {Listing} */ (await answerTo(`/api/campaigns?after=${campaigns.length}&limit=${limit}`))
       campaigns.push(...listed.campaigns)
     }
+    if (asked !== listings) return
     current = listed.current
     if (CAMPAIGN !== null && CAMPAIGN === current) {
       window.location.replace('/')
@@ -789,6 +797,7 @@ async function listCampaigns() {
       new Option(campaign.label, String(campaign.number), false, campaign.number === showing)))
     picker.hidden = campaigns.length === 0
   } catch (error) {
+    if (asked !== listings) return
     misread = error instanceof Error ? error.message : String(error)
     render()
   }

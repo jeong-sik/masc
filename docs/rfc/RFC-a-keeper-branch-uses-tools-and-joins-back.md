@@ -281,6 +281,11 @@ lifetime 이 바뀌는 동안에는 옛 본래 턴과 새 본래 턴이 함께 �
 | `recover_total` | `R`, `X`, `D`, `S` 는 Recover 로 `Y` 에 가요. 예외는 `R []` 이 `W` 로 가는 칸이에요. `A`, `W` 는 돌던 것이 없어 그대로예요 |
 | `recover_marks_unknown` | `X`, `D` 에서 Recover 하면 그 효과를 모름(`?`)으로 적어요. `after_join` 이 확인됨을 「답이 나갔다」로 읽기 때문에 확인됨으로 적지 않아요 |
 | `settled_fixed` | `Y o` 의 `o` 는 바뀌지 않고, 갈 곳은 `J o` 뿐이에요 |
+| `settle_records_its_receipt` | `X`, `D` 의 Settle 은 받은 영수증을 그대로 적어요. 받지 않은 확인됨을 적으면 합류가 답이 나갔다고 읽어요 |
+| `in_flight_ends_by_settle_or_recover` | `X`, `D` 는 Settle 이나 Recover 로만 떠나요. Stop 은 `D` 에서 영수증을 기다려서, 도구가 도는 동안 행이 살아 있고 점유도 남아요 |
+| `running_only_after_start` | `R` 에는 `W` 에서 Start 로만 처음 들어가요. 방 순서를 건너뛰지 않아요. 그 밖에는 `R` 에 머물거나 `X` 에서 Settle 로 돌아와요 |
+| `stopping_ends_cancelled` | `S` 는 그대로 있거나 가진 `j` 로 `Y (Cancelled j)` 에 가요. Stopped 가 그 끝이에요 |
+| `ready_joins_on_accept` | `Y o` 는 합류 승인으로 `J o` 에 가요 |
 
 **점유 중재 기계**
 
@@ -302,6 +307,11 @@ lifetime 이 바뀌는 동안에는 옛 본래 턴과 새 본래 턴이 함께 �
 | `lifetime_sets_cur` | lifetime 바뀜 뒤 `cur` 는 그 lifetime 이에요 |
 | `old_lifetime_gets_nothing` | `cur` 가 아닌 lifetime 의 요청은 주지도 기다리게 하지도 않아요 |
 | `reset_clears` | 초기화 뒤에는 쥔 점유도 기다림도 `cur` 도 없어요 |
+| `cur_moves_only_by_lifetime_or_start` | `cur` 는 lifetime 바뀜과 초기화로만 바뀌어요. 옛 갈래가 끝나도 옛 lifetime 이 다시 `cur` 가 되지 않아요 |
+| `second_main_ask_refused` | 본래 턴이 기다리는 동안 `cur` 본래 턴의 두 번째 요청은 무엇을 청하든 `Already_waiting` 이고, 아무것도 바꾸지 않아요 |
+| `refusal_names_its_cause` | 거절은 아무것도 바꾸지 않고, 이유가 원인을 말해요. `Not_authorized` 는 `cur` 가 아닌 lifetime, `Unknown_scope` 는 갈래의 `Whole`, `Already_waiting` 은 기다림 중 본래 턴 요청, `Held_elsewhere` 는 갈래의 `Scoped` 요청이에요 |
+| `wait_ended_exactly` | `Wait_ended` 는 본래 턴의 기다림이 점유 없이 끝날 때만 나와요. 기다리던 턴의 끝·철회, 새 lifetime, 초기화예요 |
+| `released_only_on_done` | `Released` 는 갈래 끝과 본래 턴 끝에만 답해요 |
 
 **묶음**
 
@@ -429,3 +439,8 @@ lifetime 이 바뀌는 동안에는 옛 본래 턴과 새 본래 턴이 함께 �
 - 2026-12-19: 세 번째 병합 뒤 리뷰 반영. 점유 중재 기계는 본래 턴을 턴 번호로 알아보고, 표의 칸마다 그 규칙을 말하는 정리를 뒀어요.
   칸 하나씩 바꾼 변이 27개가 모두 정리 하나 이상을 깨요(로컬 실험, #60653 본문). 「lifetime 바뀜」은 턴을 열기 전마다 확인하고, 쓰지 못하면 그 턴을 열지 않는다고 적었어요.
   옛 본래 턴이 바뀜 직전 창에서 받는 점유와 `message_settled_once` 가 세는 행을 적었어요.
+- 2026-12-19: 병합 뒤 적대 리뷰 반영. 위 27개는 고른 변이였고, 칸을 모두 덮지 못했어요.
+  리뷰어의 변이 7개 가운데 6개가 어떤 정리도 깨지 않았어요. 셋은 옛 lifetime 이 `cur` 로 돌아옴, 영수증 위조, 도구가 도는 중의 점유 놓음이에요.
+  두 기계의 칸과 대답을 하나씩 바꾸는 sweep 을 돌려, 남은 빈칸까지 정리 10개로 막았어요(§2.6).
+  sweep 결과와 같은 값으로 바뀌어 남는 변이는 이 RFC 의 후속 PR 본문에 있어요.
+  호출자 의무 다섯을 `proofs/README.md` 에 더했어요. 채널 메시지 하나에 행 하나, 본래 턴의 점유 묶기, 서버 시작에만 쓰는 Recover, 도구가 자기 Keeper 를 기다리지 않음, lifetime 재사용 금지예요.

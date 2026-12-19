@@ -662,14 +662,17 @@ let test_sse_reconnect () =
     (List.map (fun e -> dumps (`Assoc (S.Sse.event_fields e))) (events_of (S.Sse.feed second "data: c\n\n")));
   Alcotest.(check (option string)) "id after the next dispatch" (Some "1") (S.Sse.last_event_id (S.Sse.decoder_parser second))
 
-(* An empty id clears the one before: no Last-Event-ID, and the event's
-   id is null. *)
+(* An empty id clears the Last-Event-ID a reconnect sends only once its
+   event is dispatched: a connection cut inside that event keeps the id
+   before. *)
 let test_sse_empty_id () =
-  let parser, found = feed_lines S.Sse.parser [ "id: 1"; "data: a"; ""; "id:"; "data: b"; "" ] in
-  Alcotest.(check (option string)) "last event id" None (S.Sse.last_event_id parser);
-  Alcotest.(check (list string)) "events"
-    [ {|{"event":"message","id":"1","format":"text","text":"a"}|}; {|{"event":"message","id":null,"format":"text","text":"b"}|} ]
-    (List.map (fun e -> dumps (`Assoc (S.Sse.event_fields e))) (events_of found))
+  let last decoder = S.Sse.last_event_id (S.Sse.decoder_parser decoder) in
+  let cut = S.Sse.decoder S.Sse.parser in
+  let _ = S.Sse.feed cut "id: 1\ndata: a\n\nid:\ndata: b\n" in
+  let resumed = S.Sse.decoder (S.Sse.decoder_parser cut) in
+  Alcotest.(check (option string)) "empty id in a cut event" (Some "1") (last resumed);
+  let _ = S.Sse.feed resumed "id:\ndata: c\n\n" in
+  Alcotest.(check (option string)) "empty id dispatched" None (last (S.Sse.decoder (S.Sse.decoder_parser resumed)))
 
 let drop_name = function S.Sse.Data_too_long -> "data_too_long" | Line_too_long -> "line_too_long"
 let drops outcomes = List.filter_map (function S.Sse.Dropped reason -> Some (drop_name reason) | Event _ -> None) outcomes

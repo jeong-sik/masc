@@ -11,12 +11,6 @@ val max_data_bytes : int
 (** 262,144: the most [data] bytes one event may gather, a byte for each
     line's newline counted. *)
 
-val max_retry_ms : int
-(** 300,000: a [retry] field above it is taken as it. *)
-
-val max_id_length : int
-(** 4,096: an [id] field longer than this is ignored. *)
-
 type data = Json of Yojson.Safe.t | Text of string
 
 (* Only the parser makes one. *)
@@ -53,8 +47,9 @@ val feed_line : parser -> string -> parser * dispatched option
     U+FFFD for invalid runs ({!Signal_text.decode_replace}), any [\r] and
     [\n] at its end dropped.
 
-    - A blank line dispatches the event. The last event id takes the
-      event's [id] field, or keeps the one before when it had none. With
+    - A blank line dispatches the event. The last event id becomes the
+      event's id: the one before when the event had no [id] line, none
+      when its [id] was empty. With
       [data] gathered, the event, {!Json} when {!Signal_json.of_string}
       reads the joined data and {!Text} otherwise; {!Dropped} when the
       data was given up; nothing when there was no data. Either way a new
@@ -65,10 +60,11 @@ val feed_line : parser -> string -> parser * dispatched option
       removed. [event] names the event ([message] when the value is
       empty). [data] adds a line, unless the event's data would pass
       {!max_data_bytes}: then the event is dropped at its blank line.
-      [id] sets the event's id when the value is at most
-      {!max_id_length} bytes of printable ASCII ([0x20] to [0x7E]); an
-      empty value sets no id, clearing one set before. [retry] sets the delay to the value's ASCII
-      digits, at most {!max_retry_ms}. Other fields are ignored.
+      [id] sets the event's id when the value is at most 4,096 bytes of
+      printable ASCII ([0x20] to [0x7E]), and is ignored otherwise. An
+      empty value clears the id: the last event id is none after the
+      dispatch. [retry] sets the delay to the value's ASCII digits, at
+      most 300,000 ms. Other fields are ignored.
 
     Differs from Python on purpose:
     - An [id] field becomes the last event id when its event is
@@ -81,7 +77,7 @@ val feed_line : parser -> string -> parser * dispatched option
       either.
     - A [retry] value of more than 4,300 digits sets the delay as a
       shorter one would, so [000...07] is 7 and a large number
-      {!max_retry_ms}. Python's [int()] refused such a string; the
+      300,000. Python's [int()] refused such a string; the
       [ValueError] ended the connection and lost the events read in the
       same chunk. *)
 

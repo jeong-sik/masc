@@ -6,10 +6,11 @@ scene, its character and the round; one call declares."""
 from __future__ import annotations
 
 from endings import Then, ending_to_json
+from events import Chose, HeldBack, Option
 from rules import Character, Check
 from rulesets import DEFAULT_NAME, RULESETS
 from themes import DEFAULT_THEME, THEMES
-from table import Declaration, Scene, Table
+from table import Declaration, Result, Scene, Table
 from tally import Tally, tally_to_json
 
 OPEN, TABLE, TURN, RESOLVE = "trpg_open", "trpg_table", "trpg_turn", "trpg_resolve"
@@ -19,6 +20,10 @@ TEXT: dict[str, object] = {"type": "string", "minLength": 1}
 # lists them: the host keeps these schemas from the worker's start, and the table checks what it is sent.
 ABILITY: dict[str, object] = {**TEXT, "description": f"The id of one ability of the table's ruleset, as {TABLE} "
                                                      "names them"}
+# The choice a declaration takes. How many a scene offers is the scene's, so the table checks the number.
+OPTION: dict[str, object] = {"type": "integer", "minimum": 1,
+                             "description": f"The number of one of the scene's options, from 1, as {TABLE} lists them"}
+INTENT: dict[str, object] = {**TEXT, "description": "How the character goes about that option, in your own words"}
 # What a campaign opens with, as the OPEN tool and the worker's open action both take it.
 PREMISE: dict[str, object] = {**TEXT, "description": "The campaign in a paragraph"}
 GOAL: dict[str, object] = {**TEXT, "description": "What the party sets out to achieve, in one line"}
@@ -50,13 +55,12 @@ TOOLS = [
     _tool(TABLE, "Read the TRPG table as your character sees it: the scene being played, your character, the party "
                  f"and what each declared this round. `your_turn` says whether the table waits for your {TURN}.",
           _closed({}), True),
-    _tool(TURN, "Declare what your character sets out to do this round, and the ability it does it with. The table "
-                "rolls the dice and the reply carries them: do not describe an outcome the reply does not show. Once a "
-                "round. At a table that takes seats as they declare, your first call seats you.",
-          _closed({"round": ROUND,
-                   "intent": {**TEXT, "description": "What the character sets out to do, in words"},
-                   "ability": ABILITY},
-                  ("round", "intent", "ability")),
+    _tool(TURN, "Take one of the scene's options for your character this round, and say how. The table rolls "
+                "the option's ability against its difficulty and the reply carries the dice: do not describe an "
+                "outcome the reply does not show. What a success gains and a failure costs is the option's, and "
+                "the table counts it once the round closes. Once a round. At a table that takes seats as they "
+                "declare, your first call seats you.",
+          _closed({"round": ROUND, "option": OPTION, "intent": INTENT}, ("round", "option", "intent")),
           False),
     _tool(RESOLVE, "Close the round and ask for the next scene. The game master calls it once every character that "
                    "will act has declared. If the operator has a seat, the scene waits for their turn.",
@@ -98,13 +102,36 @@ def check_of(roll: Check) -> dict[str, object]:
 
 
 def _declaration(declaration: Declaration) -> dict[str, object]:
-    return {"seat": declaration.seat, "intent": declaration.intent, "ability": declaration.ability,
-            "check": None if declaration.roll is None else check_of(declaration.roll)}
+    match declaration.taken:
+        case Chose(option, roll):
+            return {"seat": declaration.seat, "intent": declaration.intent, "option": option, "check": check_of(roll)}
+        case HeldBack():
+            return {"seat": declaration.seat, "intent": declaration.intent, "option": None, "check": None}
+
+
+def option_of(number: int, option: Option) -> dict[str, object]:
+    """One choice of a scene as a Keeper and the screen read it: its number
+    from 1, what it is, what it rolls and what it puts at stake."""
+    return {"option": number, "text": option.text, "ability": option.ability, "dc": option.dc, "gain": option.gain,
+            "hp_delta": option.hp_delta, "danger": option.danger, "item": option.item}
 
 
 def _scene(scene: Scene) -> dict[str, object]:
-    return {"round": scene.round_no, "narration": scene.narration, "situation": scene.situation, "dc": scene.dc,
-            "prompt": scene.prompt}
+    return {"round": scene.round_no, "narration": scene.narration, "situation": scene.situation,
+            "options": [option_of(number, option) for number, option in enumerate(scene.options, start=1)]}
+
+
+def result_of(result: Result) -> dict[str, object]:
+    """What a round came to, as the table counted it."""
+    return {"round": result.round_no, "goal": result.goal, "danger": result.danger,
+            "lost": [{"seat": seat, "hp": hp} for seat, hp in result.lost],
+            "found": [{"seat": seat, "item": item} for seat, item in result.found]}
+
+
+def tracks_of(table: Table) -> dict[str, object]:
+    """The two tracks: how far each has risen, and its length."""
+    return {"goal": {"value": table.goal_track, "length": table.ruleset.tracks.goal},
+            "danger": {"value": table.danger_track, "length": table.ruleset.tracks.danger}}
 
 
 def campaigns_of(tallies: tuple[Tally, ...], opens: bool) -> dict[str, object]:
@@ -119,7 +146,7 @@ def view(table: Table | None, caller: str) -> dict[str, object]:
     if table is None:
         return {"campaign": None, "seat": caller, "at_the_table": False, "seats_open": False, "your_turn": False}
     mine = table.member(caller)
-    open_round = table.scene is not None and table.ended is None and not table.resolving
+    open_round = table.scene is not None and table.ended is None and table.decided is None and not table.resolving
     if mine is None:
         # A table opened with no party seats whoever declares first.
         owed = open_round and not table.closed
@@ -134,6 +161,8 @@ def view(table: Table | None, caller: str) -> dict[str, object]:
         "at_the_table": mine is not None, "seats_open": not table.closed, "your_turn": owed,
         "you": None if mine is None else _member(table, mine, declared),
         "scene": None if table.scene is None else _scene(table.scene),
+        "tracks": tracks_of(table), "last_result": None if not table.results else result_of(table.results[-1]),
+        "decided": None if table.decided is None else table.decided.value,
         "party": [_member(table, member, declared) for member in table.characters],
         "declarations": [_declaration(d) for d in table.declarations if d.round_no == table.round_no],
         "waiting_for": list(table.waiting_for()),

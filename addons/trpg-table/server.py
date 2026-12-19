@@ -267,8 +267,8 @@ class Worker:
                                              party_of_json(fields["party"]), time.time(), theme_of(fields),
                                              ruleset_of(fields))
                 case Action.DECLARE:
-                    outcome = self.flow.declare(string(fields["seat"], "seat"), string(fields["intent"], "intent"),
-                                                string(fields["ability"], "ability"), time.time())
+                    outcome = self.flow.declare(string(fields["seat"], "seat"), integer(fields["option"], "option"),
+                                                string(fields["intent"], "intent"), time.time())
                 case Action.RESOLVE:
                     outcome = self.flow.resolve(time.time(), integer(fields["round"], "action.round")
                                                 if "round" in fields else None)
@@ -384,6 +384,9 @@ class Worker:
         def round_of(value: object) -> int:
             return integer(value, "round")
 
+        def option_of(value: object) -> int:
+            return integer(value, "option")
+
         match typed["tool"]:
             case exports.OPEN:
                 fields = arguments_of(exports.OPEN, arguments)
@@ -401,7 +404,7 @@ class Worker:
                         **exports.campaigns_of(self.flow.tallies(), self.flow.opens_next())}
             case exports.TURN:
                 fields = arguments_of(exports.TURN, arguments)
-                outcome = self.flow.declare(seat, string(fields["intent"], "intent"), string(fields["ability"], "ability"),
+                outcome = self.flow.declare(seat, argued(option_of, fields["option"]), string(fields["intent"], "intent"),
                                             now, argued(round_of, fields["round"]))
             case exports.RESOLVE:
                 fields = arguments_of(exports.RESOLVE, arguments)
@@ -465,9 +468,12 @@ def result_of(lines: tuple[e.Event, ...]) -> dict[str, object]:
     """What the receipt says of the lines an action wrote."""
     declared = next((line for line in lines if isinstance(line, e.Declared)), None)
     if declared is not None:
-        roll = declared.roll
-        return {"round": declared.round_no, "seat": declared.seat,
-                "check": None if roll is None else exports.check_of(roll)}
+        match declared.taken:
+            case e.Chose(option, roll):
+                return {"round": declared.round_no, "seat": declared.seat, "option": option,
+                        "check": exports.check_of(roll)}
+            case e.HeldBack():
+                return {"round": declared.round_no, "seat": declared.seat, "option": None, "check": None}
     first = lines[0] if lines else None
     if isinstance(first, e.CampaignOpened):
         return {"campaign": first.campaign_id, "round": 1}

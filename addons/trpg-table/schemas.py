@@ -10,7 +10,7 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Iterable, Mapping, cast
 
-from exports import ABILITY, GOAL, LANGUAGE, PREMISE, RULESET, TEXT, THEME, THEN, TOOLS as EXPORTED
+from exports import ABILITY, GOAL, INTENT, LANGUAGE, OPTION, PREMISE, RULESET, TEXT, THEME, THEN, TOOLS as EXPORTED
 from protocol import OUTPUT_SCHEMA
 
 
@@ -84,8 +84,8 @@ ACTIONS: Mapping[Action, dict[str, object]] = MappingProxyType({
          "party": {"type": "array", "items": PARTY_MEMBER}},
         ["premise", "goal", "language", "party"]),
     Action.DECLARE: action_kind(
-        Action.DECLARE, "What one seat sets out to do this round; the table rolls the dice",
-        {"seat": TEXT, "intent": TEXT, "ability": ABILITY}, ["seat", "intent", "ability"]),
+        Action.DECLARE, "One seat takes one of the scene's options this round; the table rolls the dice",
+        {"seat": TEXT, "option": OPTION, "intent": INTENT}, ["seat", "option", "intent"]),
     Action.RESOLVE: action_kind(
         Action.RESOLVE, "Close the round and ask for the next scene. A round named is the round closed",
         {"round": {"type": "integer", "minimum": 0,
@@ -140,8 +140,8 @@ TOOLS: list[dict[str, object]] = [
     {"name": Tool.OBSERVE.value, "description": "Publish the table: its scenes, its characters and every declaration.",
      "inputSchema": OBSERVE_SCHEMA, "outputSchema": OUTPUT_SCHEMA, "annotations": WRITES},
     {"name": Tool.ACT.value,
-     "description": "open: open a campaign and ask for the first scene; declare: what one seat sets out to do this "
-                    "round, the table rolls the dice; resolve: close the round; sit: the operator takes a seat; "
+     "description": "open: open a campaign and ask for the first scene; declare: one seat takes one of the scene's "
+                    "options, the table rolls the dice; resolve: close the round; sit: the operator takes a seat; "
                     "export: return the whole log.",
      "inputSchema": ACTION_SCHEMA, "annotations": WRITES},
     {"name": Tool.HOST_REQUESTS.value, "description": "The host requests this package waits for.",

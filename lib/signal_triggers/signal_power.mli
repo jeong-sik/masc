@@ -51,7 +51,7 @@ type threshold
 
 val threshold : int -> threshold option
 
-type event =
+type event = private
   | Source_changed of { previous : source; now : t }
   | Battery_low of { now : t; threshold : threshold }
 

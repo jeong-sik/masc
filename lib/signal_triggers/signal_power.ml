@@ -146,16 +146,21 @@ type event = Source_changed of { previous : source; now : t } | Battery_low of {
 
 let hysteresis = 5
 
+let equal_source a b =
+  match a, b with
+  | Ac, Ac | Battery, Battery | Unknown, Unknown -> true
+  | Ac, (Battery | Unknown) | Battery, (Ac | Unknown) | Unknown, (Ac | Battery) -> false
+
 let diff threshold ~reported ~previous now =
   let changed =
     match previous.source, now.source with
-    | (Ac | Battery), (Ac | Battery) when previous.source <> now.source -> true
+    | (Ac | Battery), (Ac | Battery) when not (equal_source previous.source now.source) -> true
     | (Ac | Battery | Unknown), (Ac | Battery | Unknown) -> false in
   let source_events = if changed then [ Source_changed { previous = previous.source; now } ] else [] in
-  let reported = if changed && now.source = Ac then false else reported in
+  let reported = if changed && equal_source now.source Ac then false else reported in
   match threshold, now.percent with
   | Some threshold, Some percent ->
-    if now.source = Battery && percent <= threshold && not reported then (source_events @ [ Battery_low { now; threshold } ], true)
+    if equal_source now.source Battery && percent <= threshold && not reported then (source_events @ [ Battery_low { now; threshold } ], true)
     else if percent >= threshold + hysteresis then (source_events, false)
     else (source_events, reported)
   | Some _, None | None, (Some _ | None) -> (source_events, reported)
@@ -166,13 +171,13 @@ let watch threshold = { threshold; last = None; reported = false }
 
 let low_on_battery threshold state =
   match threshold, state.percent with
-  | Some threshold, Some percent -> state.source = Battery && percent <= threshold
+  | Some threshold, Some percent -> equal_source state.source Battery && percent <= threshold
   | Some _, None | None, (Some _ | None) -> false
 
 let observe watch now =
   match watch.last with
   | None -> ({ watch with last = Some now; reported = low_on_battery watch.threshold now }, [])
-  | Some previous when now.source = Unknown && previous.source <> Unknown -> (watch, [])
+  | Some previous when equal_source now.source Unknown && not (equal_source previous.source Unknown) -> (watch, [])
   | Some previous ->
     let events, reported = diff watch.threshold ~reported:watch.reported ~previous now in
     ({ watch with last = Some now; reported }, events)

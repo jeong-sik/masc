@@ -107,7 +107,8 @@
         {"kind": "notice", "topic": "keeper_runtime_trace", "keeper": "k1"},
         {"kind": "notice", "topic": "ide_presence"},
         {"kind": "notice", "topic": "shell", "via": "shell"},
-        {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
+        {"kind": "notice", "topic": "telemetry", "via": "telemetry"},
+        {"kind": "dataset", "dataset": "patchbay", "via": "patchbay_lamp"}
       ],
       "reads": {"patchbay": "declared", "pulse_keepers": "computed"},
       "note": "k1's phase changes in the registry. It sends the phase and composite events (keeper_registry.ml:928, keeper_registry_broadcast.ml:26), commits the transition's attribution (keeper_registry.ml:790-792), and the entry swap announces the row because the phase moved (keeper_registry_setup.ml:59-73). An operator pause also writes the meta through the Owner, which announces the row and the turn answer again (keeper_keepalive.ml:202-235, keeper_owner.ml:1000-1013); that write is not modeled."
@@ -132,7 +133,8 @@
         {"kind": "notice", "topic": "keeper_runtime_trace", "keeper": "k1"},
         {"kind": "notice", "topic": "ide_presence"},
         {"kind": "notice", "topic": "shell", "via": "shell"},
-        {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
+        {"kind": "notice", "topic": "telemetry", "via": "telemetry"},
+        {"kind": "dataset", "dataset": "patchbay", "via": "patchbay_lamp"}
       ],
       "reads": {"patchbay": "declared", "pulse_keepers": "computed"},
       "note": "k1's phase changes in the registry. It sends the phase and composite events (keeper_registry.ml:928, keeper_registry_broadcast.ml:26), commits the transition's attribution (keeper_registry.ml:790-792), and the entry swap announces the row because the phase moved (keeper_registry_setup.ml:59-73). An operator pause also writes the meta through the Owner, which announces the row and the turn answer again (keeper_keepalive.ml:202-235, keeper_owner.ml:1000-1013); that write is not modeled."
@@ -186,7 +188,8 @@
         {"kind": "notice", "topic": "keeper_queue", "keeper": "k2"},
         {"kind": "notice", "topic": "shell", "via": "shell"},
         {"kind": "notice", "topic": "tools", "via": "tools"},
-        {"kind": "notice", "topic": "telemetry", "via": "telemetry"}
+        {"kind": "notice", "topic": "telemetry", "via": "telemetry"},
+        {"kind": "dataset", "dataset": "patchbay", "via": "patchbay_cable_line"}
       ],
       "reads": {"patchbay": "declared", "pulse_keepers": "declared"}
     },
@@ -213,7 +216,7 @@
       "id": "s1.operator_cancels_cable_line",
       "at_ms": 42000,
       "change": null,
-      "note": "The operator cancels that cable line without a turn. Routing announces nothing.",
+      "note": "The operator cancels that cable line without a turn. Routing announces nothing; the cable line watcher announces the patchbay once the line has left the queue.",
       "inputs": [
         {"kind": "raw_event", "keeper": "k2", "event": {"type": "keeper_event_queue_changed", "keeper": "k2"}},
         {"kind": "raw_event", "keeper": "k2", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k2", "queue_kind": "event_queue"}}
@@ -222,7 +225,8 @@
         {"kind": "raw", "event": {"type": "keeper_event_queue_changed", "keeper": "k2"}},
         {"kind": "raw", "event": {"type": "keeper_waiting_inventory_changed", "keeper_name": "k2", "queue_kind": "event_queue"}},
         {"kind": "notice", "topic": "keeper_queue", "keeper": "k2"},
-        {"kind": "notice", "topic": "tools", "via": "tools"}
+        {"kind": "notice", "topic": "tools", "via": "tools"},
+        {"kind": "dataset", "dataset": "patchbay", "via": "patchbay_cable_line"}
       ],
       "reads": {"patchbay": "declared"}
     },

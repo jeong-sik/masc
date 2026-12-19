@@ -10,8 +10,10 @@
 
     A notice marked [via] comes from a worker that recomputes a read model and
     publishes only when its answer changed (the Shell, the tool list, the
-    telemetry stream). The script declares it; it is not derived here. A step
-    inside a replay gap reaches no reader, so only its inputs are checked.
+    telemetry stream). A dataset frame marked [via] comes from a watcher that
+    announces the patchbay when a group lamp or a Keeper's cable rows changed.
+    The script declares both; they are not derived here. A step inside a
+    replay gap reaches no reader, so only its inputs are checked.
 
     {!Observer_notice_computed} does each step that names a [change] for real
     and compares what the server makes with the same inputs. *)
@@ -65,12 +67,35 @@ let check_via ~step frame =
       ignore (script_notice ~step frame : string)
   | other -> failf "%s: no worker %s announces notices" step (Yojson.Safe.to_string other)
 
+(* The dataset each watcher announces when what it compares changed
+   ({!Patchbay_lamp_watch}, {!Patchbay_cable_line_watch}). *)
+let dataset_of_watcher = function
+  | "patchbay_lamp" | "patchbay_cable_line" ->
+      Some (Workspace_dataset_event.dataset_name Workspace_dataset_event.Patchbay)
+  | _ -> None
+
+(* A declared dataset frame still names the dataset its watcher announces, for
+   the whole workspace. *)
+let check_dataset_via ~step frame =
+  match Json.member "via" frame with
+  | `Null -> ()
+  | `String watcher -> (
+      match dataset_of_watcher watcher with
+      | None -> failf "%s: no watcher %s announces a dataset" step watcher
+      | Some dataset ->
+          check string (Printf.sprintf "%s: the dataset %s announces" step watcher)
+            dataset (field_text frame "dataset");
+          check bool (Printf.sprintf "%s: %s announces for the whole workspace" step watcher)
+            true (Json.member "keeper" frame = `Null))
+  | other -> failf "%s: no watcher %s announces a dataset" step (Yojson.Safe.to_string other)
+
 let check_step script step =
   let id = step_id step in
   let label what = Printf.sprintf "%s %s: %s" script id what in
   let inputs = inputs_of step in
   let observed = inputs.parsed @ inputs.hooked in
   List.iter (check_via ~step:id) (frames_of "notice" step);
+  List.iter (check_dataset_via ~step:id) (frames_of "dataset" step);
   if not (during_gap step) then begin
     let derived =
       List.concat_map Broadcast.observations observed
@@ -91,7 +116,9 @@ let check_step script step =
     in
     check (list string) (label "the dataset frames are the dataset events the stream carries")
       (sorted (List.map dataset_name datasets))
-      (sorted (List.map dataset_name (frames_of "dataset" step)));
+      (sorted
+         (List.map dataset_name
+            (List.filter (fun frame -> Json.member "via" frame = `Null) (frames_of "dataset" step))));
     check (list string) (label "the raw frames are the other events the stream carries")
       (sorted (List.map Yojson.Safe.to_string others))
       (sorted

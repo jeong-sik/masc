@@ -5,7 +5,6 @@
  (public_name masc.embedded_carried_addons)
  (modules
   embedded_candle_appraiser
-  embedded_hitl_auto_judge
   embedded_dos_machine_host
   embedded_msx_machine_host
   embedded_exact_worker_shared)
@@ -35,17 +34,6 @@
   (with-stdout-to
    %{target}
    (run ocaml-crunch -m plain ../../addons/candle-appraiser))))
-
-(rule
- (target embedded_hitl_auto_judge.ml)
- (deps
-  (sandbox always)
-  (glob_files_rec ../../addons/hitl-auto-judge/*.{toml,json,py})
-  ../../addons/hitl-auto-judge/Dockerfile)
- (action
-  (with-stdout-to
-   %{target}
-   (run ocaml-crunch -m plain ../../addons/hitl-auto-judge))))
 
 ; The DOS and MSX packages that run on the host (RFC
 ; server-carries-its-machine-addon-packages 3.1): the host manifest and the

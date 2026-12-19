@@ -70,7 +70,7 @@ export function visibleMachineStreamSources(
  * The host packages there (`dos-machine-host`, `msx-machine-host`) run only with
  * `operator_authority`, which this form never writes, so it does not offer them.
  */
-export const CARRIED_PACKAGES = ['candle-appraiser', 'hitl-auto-judge'] as const
+export const CARRIED_PACKAGES = ['candle-appraiser'] as const
 export type CarriedPackageName = (typeof CARRIED_PACKAGES)[number]
 
 export type DeclarationPackageRef =

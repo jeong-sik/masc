@@ -141,7 +141,7 @@ describe('declaration creation helpers', () => {
   })
 
   it('builds initial declaration TOML for manifest_path and carried packages without operator_authority', () => {
-    expect(CARRIED_PACKAGES).toEqual(['candle-appraiser', 'hitl-auto-judge'])
+    expect(CARRIED_PACKAGES).toEqual(['candle-appraiser'])
     expect(buildInitialDeclarationToml({
       id: 'alpha-2',
       runId: 'bundle-1',
@@ -157,12 +157,12 @@ describe('declaration creation helpers', () => {
     ].join('\n'))
 
     const carriedToml = buildInitialDeclarationToml({
-      id: 'judge',
+      id: 'appraiser',
       runId: '   ',
-      source: { kind: 'package', packageName: 'hitl-auto-judge' },
+      source: { kind: 'package', packageName: 'candle-appraiser' },
     })
     expect(carriedToml).toContain('run_id = "default"')
-    expect(carriedToml).toContain('package = "hitl-auto-judge"')
+    expect(carriedToml).toContain('package = "candle-appraiser"')
     expect(carriedToml).not.toContain('manifest_path')
     expect(carriedToml).not.toContain('operator_authority')
     expect(carriedToml).not.toContain('records')
@@ -408,7 +408,7 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
   })
 
   it('creates carried package declaration via + 새 선언 even with no catalog open and exits 지난 기록', async () => {
-    const createdPath = '/ws/.masc/lane-addons/hitl-auto-judge.toml'
+    const createdPath = '/ws/.masc/lane-addons/candle-appraiser.toml'
     let declarations: LaneAddonDeclaration[] = []
     const instances: LaneAddonInstanceRow[] = [
       makeInstance({ instance_id: 'inst-past', run_id: 'old-run', runtime_presence: 'retained', title: 'Old worker' }),
@@ -421,10 +421,10 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
       if (init?.method === 'POST' && url === '/api/v1/lane-addons/declaration') {
         const body = JSON.parse(String(init.body)) as Record<string, unknown>
         createBodies.push(body)
-        declarations = [makeDeclaration('hitl-auto-judge', createdPath, null)]
+        declarations = [makeDeclaration('candle-appraiser', createdPath, null)]
         return jsonRes({
           document: {
-            file_name: 'hitl-auto-judge.toml',
+            file_name: 'candle-appraiser.toml',
             source_path: createdPath,
             source_text: body.source_text,
             source_revision: 'c'.repeat(64),
@@ -440,9 +440,9 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
       }
       if (url.startsWith('/api/v1/lane-addons/declaration?')) {
         return jsonRes({
-          file_name: 'hitl-auto-judge.toml',
+          file_name: 'candle-appraiser.toml',
           source_path: createdPath,
-          source_text: 'id = "hitl-auto-judge"\nrun_id = "default"\npackage = "hitl-auto-judge"\n\n[binding]\nsources = []\n',
+          source_text: 'id = "candle-appraiser"\nrun_id = "default"\npackage = "candle-appraiser"\n\n[binding]\nsources = []\n',
           source_revision: 'c'.repeat(64),
           desired_revision: 'd'.repeat(64),
           enabled: true,
@@ -477,18 +477,17 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     fireEvent.click(container.querySelector<HTMLButtonElement>('[data-testid="addon-new-declaration-btn"]')!)
     const pkgSelect = container.querySelector<HTMLSelectElement>('select[aria-label="내장 패키지"]')!
     expect(pkgSelect.value).toBe('candle-appraiser')
-    fireEvent.change(pkgSelect, { target: { value: 'hitl-auto-judge' } })
 
     const tomlArea = container.querySelector<HTMLTextAreaElement>('[data-testid="addon-create-declaration-toml"]')!
-    expect(tomlArea.value).toContain('id = "hitl-auto-judge"')
-    expect(tomlArea.value).toContain('package = "hitl-auto-judge"')
+    expect(tomlArea.value).toContain('id = "candle-appraiser"')
+    expect(tomlArea.value).toContain('package = "candle-appraiser"')
     expect(tomlArea.value).not.toContain('manifest_path')
 
     await act(async () => {
       fireEvent.click(container.querySelector<HTMLButtonElement>('[data-testid="addon-create-declaration-submit"]')!)
     })
     expect(createBodies).toHaveLength(1)
-    expect(createBodies[0]?.file_name).toBe('hitl-auto-judge.toml')
+    expect(createBodies[0]?.file_name).toBe('candle-appraiser.toml')
 
     await vi.waitFor(() => {
       const rackBtn = within(container).getByRole('button', { name: '현재' })

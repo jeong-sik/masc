@@ -1,11 +1,15 @@
-"""Retain original HITL judgment Exact requests; every decision stays on the host."""
+"""Test-only Exact worker for test_keeper_addon_deferred_runtime: a second
+admitted tool export. It keeps the original judgment Exact requests; every
+decision stays on the host. It goes when addons/exact_worker.py does."""
 from __future__ import annotations
 
 from pathlib import Path
 import sys
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent))
+# test/fixtures/lane-addons/exact-companion -> the repository root, under
+# _build/default as under the source tree.
+sys.path.insert(0, str(HERE.parents[3] / "addons"))
 from exact_worker import Contract, OBJECT, TEXT, canonical, closed, exact, serve, text
 from protocol import InvalidInput
 
@@ -58,8 +62,8 @@ def host_request(request: dict) -> dict:
     return request
 
 
-CONTRACT = Contract(package_id="hitl-auto-judge", tool_name="judge", row_id="requests",
-                    lane_id="hitl/auto-judge", title="HITL Auto Judge requests",
+CONTRACT = Contract(package_id="exact-companion", tool_name="judge", row_id="requests",
+                    lane_id="companion/requests", title="Exact companion requests",
                     tool_input=TOOL_INPUT, parse_request=request_of_json, host_request=host_request)
 
 

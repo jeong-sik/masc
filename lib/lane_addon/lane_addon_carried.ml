@@ -1,12 +1,11 @@
 open Result.Syntax
 
-type id = Candle_appraiser | Hitl_auto_judge | Dos_machine_host | Msx_machine_host
+type id = Candle_appraiser | Dos_machine_host | Msx_machine_host
 
-let all = [Candle_appraiser; Hitl_auto_judge; Dos_machine_host; Msx_machine_host]
+let all = [Candle_appraiser; Dos_machine_host; Msx_machine_host]
 
 let name = function
   | Candle_appraiser -> "candle-appraiser"
-  | Hitl_auto_judge -> "hitl-auto-judge"
   | Dos_machine_host -> "dos-machine-host"
   | Msx_machine_host -> "msx-machine-host"
 
@@ -23,7 +22,6 @@ let files_of file_list read =
 
 let package_files = function
   | Candle_appraiser -> files_of Embedded_candle_appraiser.file_list Embedded_candle_appraiser.read
-  | Hitl_auto_judge -> files_of Embedded_hitl_auto_judge.file_list Embedded_hitl_auto_judge.read
   | Dos_machine_host -> files_of Embedded_dos_machine_host.file_list Embedded_dos_machine_host.read
   | Msx_machine_host -> files_of Embedded_msx_machine_host.file_list Embedded_msx_machine_host.read
 
@@ -42,13 +40,11 @@ let digest files =
   Agent_core_sha256.(to_hex (digest_string (Buffer.contents buffer)))
 
 let candle_appraiser_package_digest = digest (package_files Candle_appraiser)
-let hitl_auto_judge_package_digest = digest (package_files Hitl_auto_judge)
 let dos_machine_host_package_digest = digest (package_files Dos_machine_host)
 let msx_machine_host_package_digest = digest (package_files Msx_machine_host)
 
 let package_digest = function
   | Candle_appraiser -> candle_appraiser_package_digest
-  | Hitl_auto_judge -> hitl_auto_judge_package_digest
   | Dos_machine_host -> dos_machine_host_package_digest
   | Msx_machine_host -> msx_machine_host_package_digest
 
@@ -58,7 +54,7 @@ let folder_digest_length = 12
 (* The DOS and MSX source folders also hold a container manifest, lane.toml,
    that this server does not carry. *)
 let manifest_name = function
-  | Candle_appraiser | Hitl_auto_judge -> "lane.toml"
+  | Candle_appraiser -> "lane.toml"
   | Dos_machine_host | Msx_machine_host -> "lane.host.toml"
 
 let one_segment value =
@@ -330,12 +326,10 @@ let image_of id =
     Some { inputs; image_digest = digest inputs }
 
 let candle_appraiser_image = image_of Candle_appraiser
-let hitl_auto_judge_image = image_of Hitl_auto_judge
 let dos_machine_host_image = image_of Dos_machine_host
 let msx_machine_host_image = image_of Msx_machine_host
 
 let image = function
   | Candle_appraiser -> candle_appraiser_image
-  | Hitl_auto_judge -> hitl_auto_judge_image
   | Dos_machine_host -> dos_machine_host_image
   | Msx_machine_host -> msx_machine_host_image

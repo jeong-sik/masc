@@ -135,21 +135,19 @@ let host_packages_are_written_only_when_asked () = with_workspace (fun ~base_pat
 let a_changed_folder_is_left_as_it_is () = with_workspace (fun ~base_path ~docker ~state:_ ->
   ignore (reports ~base_path ~docker ());
   let packages = Config_dir_resolver.packages_dir ~base_path in
-  let folder = match Carried.folder ~packages Carried.Hitl_auto_judge with
+  let folder = match Carried.folder ~packages Carried.Candle_appraiser with
     | Ok folder -> folder | Error message -> fail message in
   let server = Filename.concat folder "server.py" in
   let changed = "# another worker\n" in
   write server changed;
   List.iter (fun (report : Setup.report) ->
       match report.package, report.result with
-      | Carried.Hitl_auto_judge, Error (Setup.Folder (Carried.Folder_differs { detail; _ })) ->
+      | Carried.Candle_appraiser, Error (Setup.Folder (Carried.Folder_differs { detail; _ })) ->
           check string "the difference is named" "server.py has other bytes" detail
-      | Carried.Hitl_auto_judge, (Ok _ | Error _) -> fail (Setup.report_line report)
-      | Carried.Candle_appraiser, _ ->
-          ignore (installed report)
-      | (Carried.Dos_machine_host | Carried.Msx_machine_host), _ ->
-          fail (Carried.name report.package ^ " was written without --host-packages"))
-    (reports ~base_path ~docker ());
+      | Carried.Candle_appraiser, (Ok _ | Error _) -> fail (Setup.report_line report)
+      (* A changed folder stops only its own package. *)
+      | (Carried.Dos_machine_host | Carried.Msx_machine_host), _ -> ignore (installed report))
+    (reports ~host_packages:Setup.Write_host_packages ~base_path ~docker ());
   check string "the folder is not rewritten" changed (read server))
 
 let without_docker_the_folders_are_still_written () = with_workspace (fun ~base_path ~docker:_ ~state:_ ->
@@ -174,14 +172,14 @@ let declared_installs_only_what_the_declarations_name () =
   let declare file keys =
     write (Filename.concat directory file)
       (Printf.sprintf "id = %S\nrun_id = \"memory\"\n%s[binding]\nsources = []\n" file keys) in
-  declare "judge.toml" "package = \"hitl-auto-judge\"\n";
+  declare "appraiser.toml" "package = \"candle-appraiser\"\n";
   declare "placed.toml" "manifest_path = \"../elsewhere/lane.toml\"\n";
   declare "broken.toml" "package = 1\n";
   match Setup.run ~base_path ~docker ~scope:Setup.Declared ~host_packages:Setup.Skip_host_packages with
   | Error error -> fail (Setup.error_message error)
   | Ok { Setup.reports; unread; not_requested = _ } ->
       check (list string) "only the carried package a declaration names"
-        [Carried.name Carried.Hitl_auto_judge]
+        [Carried.name Carried.Candle_appraiser]
         (List.map (fun (report : Setup.report) -> Carried.name report.package) reports);
       List.iter (fun report -> ignore (installed report)) reports;
       check (list string) "a declaration whose package choice does not read is named"

@@ -8,14 +8,6 @@
 
 type t
 
-val default_success_ttl_sec : float
-(** Seconds a resolved label serves from cache (3600). *)
-
-val default_failure_ttl_sec : float
-(** Seconds a failed lookup is not retried (300). Failure caching keeps a
-    permanently failing id (e.g. missing [users:read] scope) from refetching
-    on every inbound message, while still picking a fix up promptly. *)
-
 type cache_capacity =
   | Unbounded
   | Max_entries of int
@@ -30,8 +22,8 @@ type config =
   }
 
 val create :
-  ?success_ttl_sec:float ->
-  ?failure_ttl_sec:float ->
+  success_ttl_sec:float ->
+  failure_ttl_sec:float ->
   ?capacity:cache_capacity ->
   fetch:
     (user_id:string ->
@@ -39,9 +31,13 @@ val create :
   now:(unit -> float) ->
   unit ->
   t
-(** [fetch] and [now] are injected so cache behavior is deterministic under
-    test; production passes {!Slack_rest_client.users_info} and
-    [Unix.gettimeofday]. *)
+(** [success_ttl_sec] is how long a [users.info] answer serves from cache;
+    [failure_ttl_sec] is how long a failed one is kept, so {!display_label}
+    and {!render_text} do not fetch a permanently failing id (e.g. missing
+    [users:read] scope) on every inbound message. {!user_info} asks again at
+    once. The server passes both from [slack_caches] in runtime.toml. [fetch] and [now] are injected so cache behavior is
+    deterministic under test; production passes
+    {!Slack_rest_client.users_info} and [Unix.gettimeofday]. *)
 
 val create_with_config :
   config:config ->

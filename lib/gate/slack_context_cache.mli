@@ -11,12 +11,10 @@
 
 type t
 
-val default_max_entries : int
-(** Default capacity bound (1024 entries). *)
-
-val create : ?max_entries:int -> unit -> t
+val create : max_entries:int -> unit -> t
 (** Create an empty bounded cache. [max_entries] must be strictly positive
-    (invalid values raise [Invalid_argument]). *)
+    (invalid values raise [Invalid_argument]); the server passes
+    [slack_caches.context_max_entries] from runtime.toml. *)
 
 val max_entries : t -> int
 (** Configured capacity bound. *)

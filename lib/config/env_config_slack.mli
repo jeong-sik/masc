@@ -72,3 +72,28 @@ val read_before_ack_toml_key : string
     other. Slack sends an event again when no acknowledgement comes in 3
     seconds. *)
 val read_before_ack_sec : unit -> float
+
+val user_info_ttl_store_name : string
+val user_info_ttl_toml_key : string
+
+(** Seconds a [users.info] answer (a Slack user's name, workspace and bot
+    flag) is reused, from [slack_caches.user_info_ttl_sec] in runtime.toml
+    (more than zero). *)
+val user_info_ttl_sec : unit -> float
+
+val user_info_failure_ttl_store_name : string
+val user_info_failure_ttl_toml_key : string
+
+(** Seconds a failed [users.info] answer is kept, from
+    [slack_caches.user_info_failure_ttl_sec] in runtime.toml (more than
+    zero). Names in text and mentions are not asked for again until then;
+    {!Slack_user_directory.user_info} asks again at once. *)
+val user_info_failure_ttl_sec : unit -> float
+
+val context_max_entries_store_name : string
+val context_max_entries_toml_key : string
+
+(** How many viewing contexts are kept for all Slack apps together, from
+    [slack_caches.context_max_entries] in runtime.toml (at least one). Past
+    this many, the one used longest ago is dropped. *)
+val context_max_entries : unit -> int

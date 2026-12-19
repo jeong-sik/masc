@@ -473,8 +473,6 @@ type accepted_inbound =
   ; outcome : (Channel_gate.outbound_message, Channel_gate.gate_error) result
   }
 
-let default_context_cache = Slack_context_cache.create ()
-
 let effective_team_id ~(app : gateway_app) ~event_team_id ~gateway_team_id =
   match event_team_id with
   | Some _ as id -> id
@@ -1814,7 +1812,7 @@ let with_sender_team ~clock ?user_directory (ev : Gw.slack_event) =
 ;;
 
 let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_user_id
-    ?(context_cache = default_context_cache) ?set_suggested_prompts
+    ~context_cache ?set_suggested_prompts
     ?approval_registry ?approval_late_store
     ?approval_trigger_policy ?approval_operator_keeper_authorized
     ?edit_message ?post_ephemeral ?reaction_reads ingress
@@ -2117,7 +2115,7 @@ let on_ambient ~app ~recover_triggered ?team_id ?user_directory ?bot_user_id ~cl
   | Gw.Ignored_event _ -> Ok (Gw.Intentionally_ignored Gw.Observational_event)
 
 let submit_ambient_event ~app ?team_id ?user_directory ?bot_user_id
-    ?(context_cache = default_context_cache) ingress
+    ~context_cache ingress
     ~dispatch_for_delivery ~clock ~base_dir ev =
   (* The original's stored surface names its channel but not whether it was a
      direct message, nor the workspace its wrapper named. The event that came
@@ -2173,7 +2171,7 @@ let submit_ambient_event ~app ?team_id ?user_directory ?bot_user_id
    inbox is read only for a guest, so every other writer's reply keeps the
    ambient route and no failure of the inbox reaches it. *)
 let submit_thread_message ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_user_id
-    ?(context_cache = default_context_cache) ?post_ephemeral ingress
+    ~context_cache ?post_ephemeral ingress
     ~dispatch_for_delivery ~clock ~base_dir (ev : Gw.slack_event) =
   match ev with
   | Gw.Message_create
@@ -2259,6 +2257,8 @@ let submit_thread_message ~(app : gateway_app) ?deliver ?team_id ?user_directory
    that app's bot token (issue #28376), bounded by the gateway clock. *)
 let user_directory_of ~clock ~bot_token =
   Slack_user_directory.create
+    ~success_ttl_sec:(Env_config_slack.user_info_ttl_sec ())
+    ~failure_ttl_sec:(Env_config_slack.user_info_failure_ttl_sec ())
     ~fetch:(fun ~user_id -> Slack_rest_client.users_info ~clock ~token:bot_token ~user_id ())
     ~now:Unix.gettimeofday (* NDT-OK: cache-expiry clock only *)
     ()
@@ -2800,7 +2800,9 @@ let start_gateways ~sw ~env ~state =
   with_lifecycle_lock (fun () ->
     stop_all_controllers ();
     let clock = Eio.Stdenv.clock env in
-    let context_cache = Slack_context_cache.create () in
+    let context_cache =
+      Slack_context_cache.create ~max_entries:(Env_config_slack.context_max_entries ()) ()
+    in
     let host = { sw; env; state; clock; context_cache; ingress = None } in
     Stdlib.Mutex.protect controller_mu (fun () -> host_runtime_ref := Some host);
     Eio.Switch.on_release sw (fun () -> release_host_runtime host);

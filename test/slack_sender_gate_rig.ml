@@ -163,6 +163,7 @@ let with_rig f =
   let looked_up = ref [] in
   let user_directory =
     Slack_user_directory.create
+      ~success_ttl_sec:3600.0 ~failure_ttl_sec:300.0
       ~fetch:(fun ~user_id ->
         looked_up := user_id :: !looked_up;
         Ok
@@ -173,7 +174,7 @@ let with_rig f =
       ~now:(fun () -> 0.0) ()
   in
   let prompts_sent = ref 0 in
-  let context_cache = Slack_context_cache.create () in
+  let context_cache = Slack_context_cache.create ~max_entries:16 () in
   let woken = ref [] in
   let runner_before = Atomic.get G.guest_runner in
   Atomic.set G.guest_runner (G.Running (fun ~engine_name -> woken := engine_name :: !woken));
@@ -229,30 +230,30 @@ let with_rig f =
   f
     { fixture
     ; submit =
-        G.For_testing.submit_event ~app:host_app ~team_id:host_team ~deliver:ignore
+        G.For_testing.submit_event ~app:host_app ~context_cache ~team_id:host_team ~deliver:ignore
           ~user_directory ~approval_trigger_policy:Gw.Mention_or_thread ~post_ephemeral ingress
           ~dispatch_for_delivery ~clock ~base_dir
     ; submit_other =
-        G.For_testing.submit_event ~app:other_app ~team_id:host_team ~deliver:ignore
+        G.For_testing.submit_event ~app:other_app ~context_cache ~team_id:host_team ~deliver:ignore
           ~user_directory ~approval_trigger_policy:Gw.Mention_or_thread ~post_ephemeral ingress
           ~dispatch_for_delivery ~clock ~base_dir
     ; own_app =
-        G.For_testing.submit_event ~app:own_app_gateway ~deliver:ignore ~user_directory
+        G.For_testing.submit_event ~app:own_app_gateway ~context_cache ~deliver:ignore ~user_directory
           ~approval_trigger_policy:Gw.Mention_or_thread ~post_ephemeral ingress
           ~dispatch_for_delivery ~clock ~base_dir
     ; own_app_thread =
-        G.For_testing.submit_thread_message ~app:own_app_gateway ~deliver:ignore ~user_directory
+        G.For_testing.submit_thread_message ~app:own_app_gateway ~context_cache ~deliver:ignore ~user_directory
           ~post_ephemeral ingress ~dispatch_for_delivery ~clock ~base_dir
     ; thread =
-        G.For_testing.submit_thread_message ~app:host_app ~team_id:host_team
+        G.For_testing.submit_thread_message ~app:host_app ~context_cache ~team_id:host_team
           ~deliver:ignore ~user_directory ~post_ephemeral ingress ~dispatch_for_delivery ~clock
           ~base_dir
     ; ambient =
-        G.For_testing.submit_ambient_event ~app:host_app ~team_id:host_team
+        G.For_testing.submit_ambient_event ~app:host_app ~context_cache ~team_id:host_team
           ~user_directory ingress ~dispatch_for_delivery ~clock ~base_dir
     ; react =
         (fun ~reads ->
-          G.For_testing.submit_event ~app:own_app_gateway ~team_id:team ~deliver:ignore
+          G.For_testing.submit_event ~app:own_app_gateway ~context_cache ~team_id:team ~deliver:ignore
             ~user_directory ~bot_user_id:own_bot ~post_ephemeral ~reaction_reads:reads ingress
             ~dispatch_for_delivery ~clock ~base_dir)
     ; open_home

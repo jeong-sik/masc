@@ -46,9 +46,6 @@ type t =
   ; mutable next_seq : int
   }
 
-let default_success_ttl_sec = 3600.0
-let default_failure_ttl_sec = 300.0
-
 let validate_config config =
   (match config.capacity with
    | Unbounded -> ()
@@ -67,10 +64,7 @@ let create_with_config ~config ~fetch ~now () =
   ; next_seq = 0
   }
 
-let create ?(success_ttl_sec = default_success_ttl_sec)
-    ?(failure_ttl_sec = default_failure_ttl_sec)
-    ?(capacity = Unbounded)
-    ~fetch ~now () =
+let create ~success_ttl_sec ~failure_ttl_sec ?(capacity = Unbounded) ~fetch ~now () =
   create_with_config
     ~config:{ success_ttl_sec; failure_ttl_sec; capacity }
     ~fetch ~now ()

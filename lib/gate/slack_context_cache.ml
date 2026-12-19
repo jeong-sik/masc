@@ -30,9 +30,7 @@ type t =
   ; mutable next_seq : int
   }
 
-let default_max_entries = 1024
-
-let create ?(max_entries = default_max_entries) () =
+let create ~max_entries () =
   if max_entries <= 0 then
     invalid_arg "Slack_context_cache.create: max_entries must be positive";
   { max_entries

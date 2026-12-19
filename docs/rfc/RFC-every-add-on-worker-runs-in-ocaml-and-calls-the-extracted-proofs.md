@@ -78,7 +78,10 @@ act 포트가 있는 5개는 webhook, camera, trpg-table, operator-quiz, signal-
   - 릴리스 설치는 브라우저 워커를 동반 파일로 깐다(`scripts/install.sh:962`, `:1159`). 그 목록에 하나를 더한다.
   - Add-on 마다 실행 파일을 두면 동반 파일이 9개 는다.
 - 패키지는 서버가 싣는다. DOS·MSX RFC 의 D1~D5 길이다. `Lane_addon_carried.id`(`lib/lane_addon/lane_addon_carried.ml:3`)에 생성자를 더한다.
-  - 릴리스 설치는 지금 host 패키지를 깔지 않는다. `scripts/install.sh:1758` 은 `carried-addon-setup --declared` 만 부르고, `--host-packages` 가 없으면 host 패키지를 건너뛴다(`lib/carried_addon_setup.ml:121~124`). 2층에서 `masc-addon-worker` 를 깐 설치는 `--host-packages` 를 준다. `scripts/install-local-build.sh:1028~1031` 이 DOS·MSX 워커에 하는 것과 같다.
+  - 릴리스 설치는 지금 host 패키지를 깔지 않는다. `scripts/install.sh:1758` 은 `carried-addon-setup --declared` 만 부르고, `--host-packages` 가 없으면 host 패키지를 건너뛴다(`lib/carried_addon_setup.ml:121~124`).
+  - 2층부터 `masc-addon-worker` 로 도는 host 패키지는 `--host-packages` 없이 깐다. 어느 패키지인지는 `Lane_addon_carried.needs_host_packages` 의 match 가 정한다.
+  - 이 워커는 모든 설치가 masc 와 한 빌드에서 masc 옆에 둔다. `install-local-build.sh` 는 `--no-browser-addon` 이어도 깐다. 그래서 새 패키지가 옛 워커를 만나지 않는다.
+  - 설치가 플래그를 주는 길은 쓰지 않는다. 플래그는 어느 워커를 깔았는지 말하지 못한다. 그 설치가 깔지 않은 DOS·MSX 워커 옆에도 새 패키지를 쓰게 되는데, 머신 Add-on RFC 3.4 가 막는 일이다.
 - 실린 패키지는 서버 빌드의 파일과 바이트까지 같아야 한다(`docs/guides/lane-addon-toml.md:59`, `:74~75`). 그래서 설치마다 실행 인자가 다른 두 Add-on 은 싣지 않는다.
   - radio 의 설치 스크립트는 명령에 설치별 인자 20여 개(경로, 포트, 키 파일, `--voice-python` 등)를 붙인다(`scripts/install-radio.py:640~708`).
   - music-studio 의 설치 스크립트도 `--node`·`--companion`·`--project-root` 를 붙이고 revision 을 바꾼다(`scripts/install-music-studio-lane.py:72~79`).
@@ -106,7 +109,7 @@ act 포트가 있는 5개는 webhook, camera, trpg-table, operator-quiz, signal-
 
 - 0층: `lane_action_laws` 작은 라이브러리와 act 답 코덱. 호스트가 그날부터 코덱으로 워커 답을 읽는다.
 - 1층: `masc.addon_worker`. 첫 사용자는 Docker 검사의 시험 전용 워커다.
-- 2층: `masc-addon-worker` 실행 파일, 릴리스 동반 파일, 설치의 `--host-packages`. 첫 사용자는 webhook 이다.
+- 2층: `masc-addon-worker` 실행 파일과 릴리스 동반 파일. 이 워커로 도는 host 패키지는 `--host-packages` 없이 깐다. 첫 사용자는 webhook 이다.
 - 4층: `trpg_rules` 를 `lib/trpg_rules_laws` 로 옮긴다.
 
 | 층 | 하는 일 | Python 줄 | 시험 줄 | 쓰는 증명 | 같이 지우는 것 |
@@ -151,10 +154,9 @@ frame-progress, fusion-compute, fusion-report, fusion-results, hitl-auto-judge, 
 
 candle-appraiser 는 서버가 싣는 컨테이너 패키지다(`lib/lane_addon/lane_addon_carried.ml:3`).
 
-- `package = "candle-appraiser"` 선언은 그 서버 빌드의 파일로 풀린다(`docs/guides/lane-addon-toml.md:55~59`). 새 masc 를 까는 순간 옛 선언이 새 host 패키지를 가리키고, 셋 가운데 하나로 거절된다.
+- `package = "candle-appraiser"` 선언은 그 서버 빌드의 파일로 풀린다(`docs/guides/lane-addon-toml.md:55~59`). 새 masc 를 까는 순간 옛 선언이 새 host 패키지를 가리키고, 둘 가운데 하나로 거절된다.
   - 선언에 `operator_authority` 가 없다(`lib/lane_addon/lane_addon_runtime.ml:4183`).
   - 같은 설치 ID 에 상태가 있다(`:4054`, "Persistent state belongs to a different runtime").
-  - `--host-packages` 없이 깔았다(`lib/lane_addon/lane_addon_carried.ml:233~239`).
 - 그래서 이렇게 선언한 설치는 새 masc 를 깔기 전에 새 설치 ID 와 `operator_authority = true` 를 적은 새 선언을 쓴다. 되돌리기는 옛 masc 판을 다시 까는 것이다. `manifest_path` 로 복사한 폴더를 가리키는 설치는 §5 를 따른다.
 - vst-phrase 는 상태 없는 컨테이너, music-studio 는 설치 스크립트로 까는 host_process 다(§3).
 - 이 층에서 지우는 것: 컨테이너로 싣던 길(`lib/embedded_carried_addons/dune:83~91` 의 `exact_worker.py`·`protocol.py` 의존), `carried-addon-setup` 의 Docker 이미지 길(`lib/carried_addon_setup.ml:43~113`). 이 층 뒤에는 실린 컨테이너 패키지가 없다.
@@ -180,7 +182,7 @@ radio 는 이 RFC 의 일반 절차(§5)를 따르지 않는다. radio RFC §6 �
 
 - `manifest_path` 가 저장소 밖에 복사한 패키지 폴더를 가리키는 설치는 새 masc 판을 깔아도 그 폴더의 Python 워커로 돈다. 호스트와 워커 사이의 MCP 와 act 답 형식은 이 RFC 에서 바뀌지 않는다.
 - 넘기기는 운영자가 선언 한 줄을 `package = "<id>"` 로 바꾸는 일이다. 그래서 여러 층의 넘기기를 모아 한 번에 할 수 있다.
-- 선언을 바꾼 뒤에는 `masc carried-addon-setup --declared --host-packages` 를 다시 돌린다. `--declared` 는 선언에 적힌 이름만 깐다(`docs/guides/lane-addon-toml.md:63~64`).
+- 선언을 바꾼 뒤에는 `masc carried-addon-setup --declared` 를 다시 돌린다. `--declared` 는 선언에 적힌 이름만 깐다(`docs/guides/lane-addon-toml.md:63~64`).
 - radio·music-studio 는 `manifest_path` 를 두고 설치 스크립트를 다시 돌린다(§3).
 
 상태 파일은 그대로 둔다.

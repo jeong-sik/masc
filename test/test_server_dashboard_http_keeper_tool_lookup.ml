@@ -241,6 +241,16 @@ let test_a_period_reads_its_calls () =
     Alcotest.(check bool) "the cut is said" true (body |> member "window" |> member "truncated" |> to_bool);
     let _, recent = read "limit=50" in
     Alcotest.(check bool) "the recent list carries no period" true (recent |> member "window" = `Null);
+    (* A gap logged now lost no call of the period [5, 10); a period that
+       holds it still answers the gap. *)
+    Telemetry_coverage_gap.record ~masc_root:(Workspace.masc_dir config)
+      ~source:"tool_call_io" ~producer:"period-test" ~durable_store:"tool-calls"
+      ~dashboard_surface:"/api/v1/keepers/:name/tool-calls" ~stale_reason:"test-gap"
+      ~keeper_name:"editor" ();
+    let health query = read query |> snd |> member "health" |> to_string in
+    Alcotest.(check bool) "a later gap is not the period's" true (health "from=5&until=10" <> "coverage_gap");
+    Alcotest.(check string) "a gap in the period stands" "coverage_gap"
+      (health (Printf.sprintf "from=5&until=%.0f" (Unix.gettimeofday () +. 60.)));
     List.iter (fun query ->
       let status, body = read query in
       Alcotest.(check int) query 400 status;

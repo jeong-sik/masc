@@ -235,7 +235,7 @@ type source_status =
   ; stale_reason : string
   }
 
-let source_status ~masc_root ~keeper_name ~now entries =
+let source_status ?period ~masc_root ~keeper_name ~now entries =
   let latest_ts =
     List.fold_left
       (fun acc json ->
@@ -258,9 +258,15 @@ let source_status ~masc_root ~keeper_name ~now entries =
     |> List.filter (fun gap ->
       String.equal "tool_call_io" (Safe_ops.json_string ~default:"" "source" gap)
       &&
-      match Safe_ops.json_string_opt "keeper_name" gap with
-      | Some gap_keeper -> String.equal gap_keeper keeper_name
-      | None -> true)
+      (match Safe_ops.json_string_opt "keeper_name" gap with
+       | Some gap_keeper -> String.equal gap_keeper keeper_name
+       | None -> true)
+      &&
+      (* A gap logged outside the period lost no row of it. A gap with no
+         timestamp cannot be placed, so it stands as before. *)
+      match period, Safe_ops.json_float_opt "ts" gap with
+      | Some (from, until), Some ts -> ts >= from && ts < until
+      | Some _, None | None, _ -> true)
   in
   let latest_gap = List.rev coverage_gaps |> List.find_opt (fun _ -> true) in
   let health, stale_reason =

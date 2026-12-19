@@ -202,8 +202,9 @@ let handle_calls_get state req reqd name =
     in
     match period with
     | Error detail ->
-      Http.Response.json_value ~status:`Bad_request ~compress:true ~request:req
-        (Server_refusal.json ~code:Server_refusal.Code.(Keeper_read Invalid_activity_window) detail)
+      let code = Server_refusal.Code.(Keeper_read Invalid_activity_window) in
+      Http.Response.json_value ~status:(Server_refusal.Code.default_status code) ~compress:true ~request:req
+        (Server_refusal.json ~code detail)
         reqd
     | Ok period ->
     let config = (Mcp_server.workspace_config state) in
@@ -236,6 +237,7 @@ let handle_calls_get state req reqd name =
                 }
               =
               Keeper_tool_call_view.source_status
+                ?period
                 ~masc_root
                 ~keeper_name:name
                 ~now:(Time_compat.now ())

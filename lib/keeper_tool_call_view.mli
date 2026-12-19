@@ -98,13 +98,16 @@ type source_status =
   }
 
 val source_status :
-  masc_root:string
+  ?period:float * float
+  -> masc_root:string
   -> keeper_name:string
   -> now:float
   -> Yojson.Safe.t list
   -> source_status
 (** How current the tool-call source is for [keeper_name], from the rows just
-    read. The REST route and GraphQL both answer it from here. *)
+    read. The REST route and GraphQL both answer it from here. With [period]
+    [(from, until)] the rows are that period's, and only coverage gaps logged
+    in [[from, until)] (or with no timestamp) count. *)
 
 type error =
   | Store_unavailable of string

@@ -221,7 +221,7 @@ let personal_call_page ~config ~keeper_name ~limit ~period =
         | None -> Error "unrecognised tool activity"
   in
   let* entries = project [] rows in
-  let status = Keeper_tool_call_view.source_status ~masc_root:(Workspace.masc_dir config)
+  let status = Keeper_tool_call_view.source_status ?period ~masc_root:(Workspace.masc_dir config)
       ~keeper_name ~now:(Time_compat.now ()) rows in
   Ok (`Assoc ([ "schema", `String "masc.personal_tool_activity.v1";
                 "keeper", `String keeper_name; "health", `String status.health;
@@ -246,7 +246,10 @@ let personal_calls state _actor request reqd =
             | [] -> Ok None
             | _ :: _ -> Result.map Option.some (Server_utils.unix_window request) in
           match keeper, period with
-          | None, _ | _, Error _ -> bad ()
+          | None, _ -> bad ()
+          | Some _, Error detail ->
+              let code = Server_refusal.Code.(Keeper_read Invalid_activity_window) in
+              reply request reqd (Server_refusal.Code.default_status code) (Server_refusal.json ~code detail)
           | Some keeper_name, Ok period ->
               if not (List.mem keeper_name names &&
                       Server_auth_context.can_read_keeper_private ~state:authz caller ~keeper:keeper_name)

@@ -6,7 +6,6 @@ include Hitl_summary_flow_prepare
 include Hitl_summary_exact_queue
 include Hitl_summary_exact_settlement
 include Hitl_summary_flow_terminalization
-include Hitl_summary_cli_walk
 
 module Exact_output = Agent_core.Exact_output
 
@@ -26,63 +25,64 @@ let execute_prepared_flow_with_queue_ops_current
       ?on_usage
       (prepared : prepared_flow)
   =
-  let bound_candidate = ref None in
-  let guarded_before_dispatch candidate =
-    let* () =
-      match !bound_candidate with
-      | None -> Ok ()
-      | Some previous ->
-        let identity = exact_identity_of_candidate previous in
-        (match release_exact_attempt queue_ops prepared.entry identity with
-         | Ok { write_outcome = Fsync_completed; _ } ->
-           bound_candidate := None;
-           Ok ()
-         | Ok { write_outcome = Visible_sync_unconfirmed detail; _ } ->
-           Error (Exact_release_sync_unconfirmed detail)
-         | Error error ->
-           Error (Exact_release_failed error))
-    in
-    let* () = before_dispatch ~queue_ops prepared.entry candidate in
-    bound_candidate := Some candidate;
+  let entry = prepared.entry in
+  let prompt = cli_prompt ~context_bundle:prepared.context_bundle in
+  let prompt_sha256 = Agent_core_sha256.(digest_string prompt |> to_hex) in
+  (* What the queue holds for this walk. A visit binds before its slot is
+     called; every move past a slot releases what that slot bound. *)
+  let binding = ref Nothing_bound in
+  let bind identity =
+    let* () = bind_visit ~queue_ops entry identity in
+    binding := Bound identity;
     queue_ops.after_bind ();
     Ok ()
   in
-  let guarded_before_advance ~failed ~next =
-    let* () = before_advance ~queue_ops prepared.entry ~failed ~next in
-    (match failed with
-     | Exact_output.Flow_candidate_rejected _ -> ()
-     | Exact_output.Flow_candidate_execution_failed _ ->
-       bound_candidate := None);
-    Ok ()
+  let release () =
+    match !binding with
+    | Nothing_bound | Released _ -> Ok ()
+    | Bound identity ->
+      let* () = release_visit ~queue_ops entry identity in
+      binding := Released identity;
+      Ok ()
+  in
+  (* The walk binds a CLI visit before it runs the client, so an answer
+     arrives with its identity bound. One without has no provenance to
+     complete. *)
+  let validate_cli json =
+    match !binding with
+    | Bound identity -> validate_cli_answer prepared ~call_id:identity.call_id json
+    | Nothing_bound | Released _ -> Error Semantic_provenance_mismatch
   in
   try
-    match prepared.transport with
-    | Cli_only ->
-      (match try_cli_slots ~queue_ops ~cli_runner ~bound:None prepared ~on_summary with
-       | Cli_summary | Cli_settled -> ()
-       | Cli_no_slots | Cli_fell_back ->
-         settle_current_or_signal ~queue_ops prepared.entry
-           ~reason:"HITL CLI-only lane could not bind a runtime"
-           ~cause:Exact_flow_execution_failed);
-      Executed
-    | Http_held { slot_id; until } ->
-      settle_held_slot ~queue_ops prepared ~slot_id ~until;
-      Executed
-    | Http_attempt (attempt, resolved) ->
-    let flow =
-      Exact_lane_slot_capture.flow attempt (fun () ->
-      Runtime_exact_lane_backpressure.execute_flow_once ~resolved
+    match
+      Exact_lane_slots.walk
+        ?runner:cli_runner
         ~net
         ~clock
+        ~base_dir:entry.audit_base_path
+        ~admission_class:(Standalone_lane.admission_class Hitl_auto_judge)
+        ~messages:
+          (messages_for_summary
+             ~system_prompt:prepared.system_prompt
+             ~context_bundle:prepared.context_bundle)
+        ~requirement:output_requirement
+        ~cli_request:(Some { Exact_lane_slots.system_prompt = prepared.system_prompt; prompt })
         ~before_measurement_dispatch:(fun _ -> Ok ())
         ~on_measurement_terminal:(fun _ -> Ok ())
-        ~before_dispatch:guarded_before_dispatch
-        ~before_advance:guarded_before_advance
-        ~validate:(validate_success prepared)
-        attempt)
-    in
-    match flow with
-    | Ok success ->
+        ~before_dispatch:(fun candidate -> bind (exact_identity_of_candidate candidate))
+        ~validate_http:(validate_success prepared)
+        ~validate_cli
+        ~before_cli_visit:(fun ~runtime_id ->
+          bind
+            (exact_identity_of_cli_visit
+               ~runtime_id
+               ~call_id:(Random_id.prefixed ~prefix:"cli-hitl-" ~bytes:16)
+               ~prompt_sha256))
+        ~on_advance:(fun ~failed:_ ~next:_ -> release ())
+        prepared.slots
+    with
+    | Exact_lane_walk.Answered
+        { slot = _; value = Exact_lane_slots.Http_answered { slot_id = _; success }; passed = _ } ->
       (match on_usage with
        | Some observe -> observe (Exact_output.flow_success_output success.transport_success).usage
        | None -> ());
@@ -93,63 +93,24 @@ let execute_prepared_flow_with_queue_ops_current
         success.transport_success
         success.accepted;
       Executed
-    | Error (Exact_output.Flow_execution_terminal { cause; _ }) ->
-      (match Exact_output.flow_execution_terminal_kind cause with
-       | Exact_output.Non_advanceable_terminal ->
-         handle_flow_error ~queue_ops prepared cause
-       | Exact_output.Advanceable_candidates_exhausted ->
-         let bound =
-           match cause with
-           | Exact_output.Flow_exact_execution_failed { candidate; _ } ->
-             Some (exact_identity_of_candidate candidate)
-           | Exact_output.Flow_attempt_already_started _ | Exact_output.Flow_attempt_start_failed _
-           | Exact_output.Flow_measurement_start_failed _
-           | Exact_output.Flow_before_measurement_dispatch_callback_failed _
-           | Exact_output.Flow_measurement_terminal_callback_failed _
-           | Exact_output.Flow_before_dispatch_callback_failed _
-           | Exact_output.Flow_before_advance_callback_failed _
-           | Exact_output.Flow_candidates_exhausted _ ->
-             Option.map exact_identity_of_candidate !bound_candidate
-         in
-         (match try_cli_slots ~queue_ops ~cli_runner ~bound prepared ~on_summary with
-          | Cli_summary | Cli_settled -> ()
-          | Cli_no_slots | Cli_fell_back ->
-            (match cause, !bound_candidate with
-             | Exact_output.Flow_candidates_exhausted _, Some candidate ->
-               record_outcome Domain_invalid_output;
-               quarantine_candidate ~queue_ops prepared.entry candidate
-                 Exact_domain_invalid_output
-             | ( Exact_output.Flow_candidates_exhausted _, None )
-             | ( ( Exact_output.Flow_attempt_already_started _
-                 | Exact_output.Flow_attempt_start_failed _
-                 | Exact_output.Flow_measurement_start_failed _
-                 | Exact_output.Flow_before_measurement_dispatch_callback_failed _
-                 | Exact_output.Flow_measurement_terminal_callback_failed _
-                 | Exact_output.Flow_before_dispatch_callback_failed _
-                 | Exact_output.Flow_before_advance_callback_failed _
-                 | Exact_output.Flow_exact_execution_failed _ )
-               , _ ) -> handle_flow_error ~queue_ops prepared cause)));
+    | Exact_lane_walk.Answered
+        { slot = _; value = Exact_lane_slots.Cli_answered { runtime_id; accepted }; passed = _ } ->
+      commit_summary
+        ~queue_ops
+        prepared
+        ~on_summary
+        ~answered_by:Exact_lane_walk.Cli
+        (exact_identity_of_cli_visit
+           ~runtime_id
+           ~call_id:accepted.model_run_id
+           ~prompt_sha256)
+        accepted;
       Executed
-    | Error
-        (Exact_output.Flow_semantic_candidates_exhausted
-           { rejections; _ }) ->
-      (* The rejected candidate is still bound Exact_dispatch_uncertain (the
-         semantic reject happens after dispatch, before any advance), which
-         is exactly the state the cli walk's release-then-bind step expects. *)
-      let bound =
-        rejections
-        |> last_semantic_rejection
-        |> fun rejection ->
-        rejection.transport_success
-        |> Exact_output.flow_success_candidate
-        |> exact_identity_of_candidate
-      in
-      (match
-         try_cli_slots ~queue_ops ~cli_runner ~bound:(Some bound) prepared ~on_summary
-       with
-       | Cli_summary | Cli_settled -> ()
-       | Cli_no_slots | Cli_fell_back ->
-         handle_semantic_exhaustion ~queue_ops prepared rejections);
+    | Exact_lane_walk.Exhausted { passed; standing = _ } ->
+      handle_exhausted ~queue_ops prepared ~binding:!binding passed;
+      Executed
+    | Exact_lane_walk.Stopped { slot = _; stop; passed = _ } ->
+      handle_stopped ~queue_ops prepared stop;
       Executed
   with
   | Eio.Cancel.Cancelled _ as cancellation ->
@@ -499,10 +460,9 @@ let spawn_with
     in
     match execution_outcome with
     | `Completed ->
-      (* The flow can reach here without ever producing a summary: when every
-         candidate is rejected, [Flow_semantic_candidates_exhausted] routes to
-         [handle_semantic_exhaustion], which quarantines the candidate and
-         returns [Executed] like a judged run. Recording [Succeeded] with a
+      (* The flow can reach here without ever producing a summary: when no
+         slot answers, [handle_exhausted] quarantines the last slot's
+         identity and the walk returns [Executed] like a judged run. Recording [Succeeded] with a
          synthesised output made a run that judged nothing indistinguishable
          from one that did, and the .mli already says a summary reaches
          [on_summary] only after validation, provenance and fsync. So the
@@ -653,10 +613,7 @@ module For_testing = struct
       ()
   ;;
 
-  let flow_evidence prepared =
-    match prepared.transport with
-    | Cli_only | Http_held _ -> None
-    | Http_attempt (attempt, _) -> Some (Exact_output.flow_attempt_evidence attempt)
+  let slot_ids prepared = List.map Exact_lane_slots.id prepared.slots
   let system_prompt = system_prompt
   let lane_id = lane_id
 end

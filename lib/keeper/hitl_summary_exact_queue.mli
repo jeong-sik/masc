@@ -1,7 +1,7 @@
 (** The durable side of an exact attempt: the identity that names it, the
-    queue operations that bind, release and complete it, the callbacks the
-    exact-output flow runs before it dispatches or advances, and how a queue
-    error says the approval was already resolved. [Hitl_summary_worker]
+    queue operations that bind, release and complete it, the bind and release
+    the walk runs around each visit, and how a queue error says the approval
+    was already resolved. [Hitl_summary_worker]
     includes this module. *)
 
 open Keeper_approval_queue_result
@@ -69,6 +69,20 @@ val exact_identity_of_candidate :
 val exact_identity_of_binding :
   exact_attempt_binding -> exact_identity
 
+val exact_identity_of_cli_visit :
+  runtime_id:string -> call_id:string -> prompt_sha256:string -> exact_identity
+(** The identity of one CLI visit. A one-shot has no request body, so the
+    prompt's sha256 fills both exactness fingerprints. *)
+
+(** What the queue holds for the entry while one walk runs. *)
+type walk_binding =
+  | Nothing_bound  (** No visit of this walk has bound an identity. *)
+  | Bound of exact_identity
+      (** The identity of the slot being visited, or of the last slot
+          visited when the walk ended on it. *)
+  | Released of exact_identity
+      (** The walk moved past the last identity it bound. *)
+
 val with_exact_identity :
   pending_approval ->
   exact_identity ->
@@ -117,16 +131,19 @@ val flow_callback_rejection :
   flow_callback_error ->
   exact_attempt_rejection option
 
-val before_dispatch :
+val bind_visit :
   queue_ops:exact_queue_ops ->
   pending_approval ->
-  Agent_core.Exact_output.flow_attempt_receipt -> (unit, flow_callback_error) result
+  exact_identity -> (unit, flow_callback_error) result
+(** Bind the identity of the slot about to be called. Only an fsynced bind
+    is [Ok]. *)
 
-val before_advance :
+val release_visit :
   queue_ops:exact_queue_ops ->
   pending_approval ->
-  failed:Agent_core.Exact_output.flow_candidate_failure ->
-  next:'a -> (unit, flow_callback_error) result
+  exact_identity -> (unit, flow_callback_error) result
+(** Release the identity of a slot the walk moves past. Only an fsynced
+    release is [Ok]. *)
 
 val log_exact_error :
   pending_approval ->

@@ -9,12 +9,6 @@ module Schema = Masc.Keeper_structured_output_schema
 module Worker = Masc.Hitl_summary_worker
 module Request = Masc.Hitl_summary_request
 module Original = Masc.Hitl_judge_original
-let http_flow_evidence prepared =
-  match Worker.For_testing.flow_evidence prepared with
-  | Some evidence -> evidence
-  | None -> Alcotest.fail "expected an HTTP flow in this fixture"
-;;
-
 
 let yojson = testable Yojson.Safe.pretty_print Yojson.Safe.equal
 
@@ -1013,15 +1007,6 @@ let test_json_syntax_request_is_prompt_only_and_carries_canonical_domain_schema 
             message_text))
 ;;
 
-let admission_id = function
-  | EO.Candidate_admitted candidate -> candidate.visit.identity.candidate_id
-  | EO.Candidate_rejected rejection ->
-    (EO.candidate_rejection_identity rejection).candidate_id
-;;
-
-let candidate_id (identity : EO.flow_candidate_identity) = identity.candidate_id
-;;
-
 let test_flow_order_completion_and_replay () =
   run_eio @@ fun ~sw ~net ~clock ->
   with_temp_dir "hitl-flow" @@ fun base_path ->
@@ -1056,17 +1041,12 @@ let test_flow_order_completion_and_replay () =
        publish_lane [ "hitl-first"; "hitl-second" ] snapshot;
        let entry = pending_entry ~base_path () in
        let prepared = prepare_exn entry in
-       let evidence = http_flow_evidence prepared in
        check
          (list string)
-         "immutable candidate order"
+         "immutable slot order"
          [ "hitl-first"; "hitl-second" ]
-         (List.map candidate_id evidence.declared_candidate_snapshot);
-       check
-         (list string)
-         "admission is deferred until execution"
-         []
-         (List.map admission_id evidence.admissions);
+         (Worker.For_testing.slot_ids prepared);
+       check int "preparing sends nothing" 0 (F.post_count first);
        let delivered = ref None in
        Worker.For_testing.execute_prepared_flow
          ~net
@@ -1074,12 +1054,6 @@ let test_flow_order_completion_and_replay () =
          ~on_summary:(fun summary -> delivered := Some summary)
          prepared
        |> require_executed;
-       check
-         (list string)
-         "only the reached candidate is admitted"
-         [ "hitl-first" ]
-         ((http_flow_evidence prepared).admissions
-          |> List.map admission_id);
        check int "first candidate posted once" 1 (F.post_count first);
        check int "second candidate not used" 0 (F.post_count second);
        (match Q.For_testing.get_pending_entry_unchecked ~id:entry.id with
@@ -1093,12 +1067,21 @@ let test_flow_order_completion_and_replay () =
           ()
         | _ -> fail "successful flow did not durably complete its exact binding");
        check bool "validated summary delivered" true (Option.is_some !delivered);
-       Worker.For_testing.execute_prepared_flow
-         ~net
-         ~clock
-         ~on_summary:(fun _ -> fail "replay delivered a second summary")
-         prepared
-       |> require_executed;
+       (* Each slot is its own flow (RFC exact-lane-walks-one-slot-list Q9),
+          so a second walk of the same request starts afresh and the durable
+          queue refuses its bind: the summary is no longer pending. *)
+       (match
+          Worker.For_testing.execute_prepared_flow
+            ~net
+            ~clock
+            ~on_summary:(fun _ -> fail "replay delivered a second summary")
+            prepared
+        with
+        | Worker.Exact_rejection_blocked
+            (Masc.Keeper_approval_queue_result.Exact_attempt_summary_not_pending id) ->
+          check string "the refusal names the judged approval" entry.id id
+        | Worker.Exact_rejection_blocked _ | Worker.Executed | Worker.Identity_unbound_blocked ->
+          fail "a replayed walk must be refused at its bind");
        check int "replay made no second POST" 1 (F.post_count first))
 ;;
 
@@ -1128,34 +1111,32 @@ let test_predispatch_failure_advances_only_to_agent_core_successor () =
          (F.resolver_snapshot ~source:"hitl-flow-failover" fixtures);
        let entry = pending_entry ~base_path () in
        let prepared = prepare_exn entry in
-       Worker.For_testing.execute_prepared_flow
+       let transitions = ref [] in
+       let bind ~id ~input_hash ~sequence ~slot_id ~call_id ~plan_fingerprint
+             ~request_body_sha256 =
+         transitions := !transitions @ [ "bind " ^ slot_id ];
+         Q.bind_summary_exact_attempt ~id ~input_hash ~sequence ~slot_id ~call_id
+           ~plan_fingerprint ~request_body_sha256
+       in
+       let release_before_dispatch ~id ~input_hash ~sequence ~slot_id ~call_id
+             ~plan_fingerprint ~request_body_sha256 =
+         transitions := !transitions @ [ "release " ^ slot_id ];
+         Q.release_summary_exact_attempt_before_dispatch ~id ~input_hash ~sequence
+           ~slot_id ~call_id ~plan_fingerprint ~request_body_sha256
+       in
+       Worker.For_testing.execute_prepared_flow_with_queue_ops
+         ~queue_ops:(Worker.For_testing.make_exact_queue_ops ~bind ~release_before_dispatch ())
          ~net
          ~clock
          ~on_summary:(fun _ -> ())
          prepared
        |> require_executed;
-       check int "AGENT_CORE-selected successor posted once" 1 (F.post_count successor);
-       (match (http_flow_evidence prepared).advances with
-        | [ advance ] ->
-          check string
-            "advance targets the frozen successor"
-            "hitl-successor"
-            advance.next.identity.candidate_id;
-          (match advance.failed with
-           | EO.Flow_advance_execution_failed { candidate; cause; _ } ->
-             check string
-               "advance retains the failed candidate"
-               "hitl-unreachable"
-               candidate.visit.identity.candidate_id;
-             check bool
-               "advance retains the typed transport failure"
-               true
-               (match cause with
-                | EO.Completion_failed _ -> true
-                | _ -> false)
-           | EO.Flow_advance_candidate_rejected _ ->
-             fail "transport failure was recorded as a pre-dispatch failure")
-        | _ -> fail "exactly one typed AGENT_CORE advance should be retained");
+       check int "the next slot posted once" 1 (F.post_count successor);
+       check
+         (list string)
+         "the failed slot is released before the next slot binds"
+         [ "bind hitl-unreachable"; "release hitl-unreachable"; "bind hitl-successor" ]
+         !transitions;
        match Q.For_testing.get_pending_entry_unchecked ~id:entry.id with
        | Some
            { exact_attempt =
@@ -1300,17 +1281,11 @@ let test_json_syntax_candidate_is_admitted_without_structured_capability () =
          (prompt_only_snapshot "http://127.0.0.1:1");
        let entry = pending_entry ~base_path () in
        let prepared = prepare_exn entry in
-       let before = http_flow_evidence prepared in
        check
          (list string)
          "prompt-only topology remains frozen"
          [ "hitl-incapable" ]
-         (List.map candidate_id before.declared_candidate_snapshot);
-       check
-         (list string)
-         "candidate admission remains deferred until the flow runs"
-         []
-         (List.map admission_id before.admissions);
+         (Worker.For_testing.slot_ids prepared);
        (match
           Worker.For_testing.execute_prepared_flow
             ~net
@@ -1323,22 +1298,19 @@ let test_json_syntax_candidate_is_admitted_without_structured_capability () =
           fail "prompt-only candidate lost its exact-attempt identity"
         | Worker.Exact_rejection_blocked _ ->
           fail "prompt-only candidate was rejected before its attempt ran");
-       check
-         (list string)
-         "execution records the admitted candidate"
-         [ "hitl-incapable" ]
-         ((http_flow_evidence prepared).admissions
-          |> List.map admission_id);
        match Q.For_testing.get_pending_entry_unchecked ~id:entry.id with
        | Some
            { exact_attempt =
                QT.Exact_bound
-                 { status = QT.Exact_quarantined QT.Exact_flow_execution_failed; _ }
+                 { slot_id
+                 ; status = QT.Exact_quarantined QT.Exact_flow_execution_failed
+                 ; _
+                 }
            ; summary_status = QT.Summary_failed _
            ; summary_attempt_disposition = QT.Summary_attempt_settled
            ; _
            } ->
-         ()
+         check string "execution bound the admitted candidate" "hitl-incapable" slot_id
        | _ -> fail "prompt-only execution did not settle its failed exact attempt")
 ;;
 
@@ -2805,11 +2777,14 @@ let test_source_resolution_preserves_prior_failure () =
   | _ -> Alcotest.fail "prior provider failure was cancelled"
 ;;
 
-(* ── CLI lane-slot fallback ─────────────────────────────────────────
-   The walk engages only after every catalog slot is exhausted. These drive
+(* ── CLI lane slots ────────────────────────────────────────────────
+   The walk calls a CLI slot after the HTTP slots before it fail. These drive
    the real worker flow against an unreachable HTTP slot and an injected cli
    runner; the runtime table below is what lets [is_official_client] admit
-   the cli ids, exactly like the fusion panel fixture. *)
+   the cli ids, exactly like the fusion panel fixture. Each official client
+   binding declares [max-concurrent], as a binding in an exact lane must
+   (#53025), so its account publishes seats and the walk runs the client
+   instead of passing the slot as unservable. *)
 
 let cli_runtime_fixture ~oauth_source =
   Printf.sprintf {|
@@ -2841,6 +2816,7 @@ tools-support = true
 streaming = true
 
 [claude_code."claude-sonnet-5"]
+max-concurrent = 4
 
 [models."claude-opus-5-5"]
 api-name = "claude-opus-5-5"
@@ -2849,6 +2825,7 @@ tools-support = true
 streaming = true
 
 [claude_code."claude-opus-5-5"]
+max-concurrent = 4
 
 [providers.agy]
 protocol = "acp"
@@ -2860,6 +2837,7 @@ credentials = { type = "file", path = %S }
 api-name = "gemini-fixture"
 max-context = 128000
 [agy.gemini]
+max-concurrent = 4
 |} oauth_source
 ;;
 
@@ -2893,14 +2871,12 @@ let publish_unreachable_lane_with_cli ?(cli_only = false) ~cli_slot_ids ~source 
     (F.resolver_snapshot ~source fixtures)
 ;;
 
-(* Self-review regression (2026-08-29): when the walk releases the exhausted
-   catalog binding and then every cli bind is REJECTED (not a storage
-   failure — that latches the store and the settle correctly signals
-   persistence uncertainty), the pre-cli binding is left released. The
-   caller's quarantine would be rejected on that state, so the walk must
-   settle the entry itself: released -> quarantine is admitted for the
-   execution-failure cause, and the run ends Executed, never raising. *)
-let test_cli_bind_rejection_after_release_settles_the_entry () =
+(* RFC exact-lane-walks-one-slot-list Q1: a bind is masc's own record, so a
+   CLI bind the queue refuses stops the walk as an HTTP one does. The HTTP
+   slot failed and was released; the first CLI bind is refused, so no client
+   runs, the second CLI slot is never bound, and the typed rejection ends the
+   run with the released binding left for the operator. *)
+let test_a_cli_bind_rejection_stops_the_walk () =
   run_eio @@ fun ~sw:_ ~net ~clock ->
   with_temp_dir "hitl-cli-bind-rejected" @@ fun base_path ->
   Fun.protect
@@ -2925,8 +2901,7 @@ let test_cli_bind_rejection_after_release_settles_the_entry () =
              ~request_body_sha256
          =
          (* Reject exactly the cli binds — their identity carries the
-            cli-oneshot plan fingerprint — as a typed queue rejection, the
-            non-latching refusal class. *)
+            cli-oneshot plan fingerprint — as a typed queue rejection. *)
          if Astring.String.is_prefix ~affix:"cli-oneshot:" plan_fingerprint
          then (
            incr cli_bind_rejections;
@@ -2945,34 +2920,34 @@ let test_cli_bind_rejection_after_release_settles_the_entry () =
        let runner ~runtime:{Runtime_instance.id=runtime_id;_} ~system_prompt:_ ~output_schema:_ ~prompt:_ =
          failf "no cli slot may run without a durable binding (%s)" runtime_id
        in
-       Worker.For_testing.execute_prepared_flow_with_queue_ops
-         ~queue_ops:(Worker.For_testing.make_exact_queue_ops ~bind ())
-         ~cli_runner:runner
-         ~net
-         ~clock
-         ~on_summary:(fun _ -> fail "a rejected walk delivered a summary")
-         (prepare_exn entry)
-       |> require_executed;
-       check int "both cli binds were rejected" 2 !cli_bind_rejections;
+       (match
+          Worker.For_testing.execute_prepared_flow_with_queue_ops
+            ~queue_ops:(Worker.For_testing.make_exact_queue_ops ~bind ())
+            ~cli_runner:runner
+            ~net
+            ~clock
+            ~on_summary:(fun _ -> fail "a rejected walk delivered a summary")
+            (prepare_exn entry)
+        with
+        | Worker.Exact_rejection_blocked
+            (Masc.Keeper_approval_queue_result.Exact_attempt_summary_not_pending id) ->
+          check string "the rejection names the approval" entry.id id
+        | Worker.Exact_rejection_blocked _ | Worker.Executed | Worker.Identity_unbound_blocked ->
+          fail "a refused cli bind must stop the walk with its typed rejection");
+       check int "the walk stopped at the first cli bind" 1 !cli_bind_rejections;
        match Q.For_testing.get_pending_entry_unchecked ~id:entry.id with
        | Some
            { exact_attempt =
                QT.Exact_bound
-                 { slot_id
-                 ; status = QT.Exact_quarantined QT.Exact_flow_execution_failed
-                 ; _
-                 }
-           ; summary_attempt_disposition = QT.Summary_attempt_settled
+                 { slot_id; status = QT.Exact_released_before_dispatch; _ }
+           ; summary_status = QT.Summary_pending
            ; _
            } ->
          check string
-           "the settled identity is the released catalog slot"
+           "the released identity is the catalog slot"
            "hitl-cli-unreachable"
            slot_id
-       | _ ->
-         fail
-           "a rejected cli walk must settle the released binding, not leave it \
-            dangling")
+       | _ -> fail "a stopped walk must leave the released binding as it was")
 ;;
 
 let test_cli_slot_answers_after_catalog_exhaustion ?(cli_only = false) () =
@@ -3372,8 +3347,8 @@ let test_a_held_http_lane_settles_without_a_request () =
        with_stated_reset runtime @@ fun () ->
        let entry = pending_entry ~base_path () in
        let prepared = prepare_exn entry in
-       check bool "a held lane freezes no HTTP attempt" true
-         (Option.is_none (Worker.For_testing.flow_evidence prepared));
+       check (list string) "a held slot stays in the walk's list" [ held_slot ]
+         (Worker.For_testing.slot_ids prepared);
        Worker.For_testing.execute_prepared_flow_with_queue_ops
          ~queue_ops:(exact_queue_ops ())
          ~net
@@ -3420,12 +3395,7 @@ let pinned_label : Worker.flow_outcome -> string = function
   | Release_failed -> "exact_release_failed"
   | Execution_failed -> "exact_execution_failed"
   | Cli_slots_exhausted -> "exact_cli_slots_exhausted"
-  | Cli_released_without_binding -> "exact_cli_released_without_binding"
-  | Cli_walk_fell_back -> "exact_cli_walk_fell_back"
   | Slots_held -> "exact_slots_held"
-  | Cli_release_unconfirmed -> "exact_cli_release_unconfirmed"
-  | Cli_bind_unconfirmed -> "exact_cli_bind_unconfirmed"
-  | Cli_bind_failed -> "exact_cli_bind_failed"
   | Cancellation -> "exact_cancellation"
   | Cancellation_settlement_failed -> "exact_cancellation_settlement_failed"
   | Crashed -> "crashed"
@@ -3452,12 +3422,7 @@ let all_outcomes =
     ; Release_failed
     ; Execution_failed
     ; Cli_slots_exhausted
-    ; Cli_released_without_binding
-    ; Cli_walk_fell_back
     ; Slots_held
-    ; Cli_release_unconfirmed
-    ; Cli_bind_unconfirmed
-    ; Cli_bind_failed
     ; Cancellation
     ; Cancellation_settlement_failed
     ; Crashed ]
@@ -3466,7 +3431,7 @@ let all_outcomes =
 let test_outcome_labels_are_stable () =
   Alcotest.(check int)
     "every flow_outcome is listed"
-    28
+    23
     (List.length all_outcomes);
   List.iter
     (fun outcome ->
@@ -3717,9 +3682,9 @@ let () =
         ] )
     ; ( "cli_lane_slots"
       , [ test_case
-            "cli bind rejection after release settles the entry"
+            "a cli bind rejection stops the walk"
             `Quick
-            test_cli_bind_rejection_after_release_settles_the_entry
+            test_a_cli_bind_rejection_stops_the_walk
         ; test_case
             "a cli slot answers after catalog exhaustion"
             `Quick

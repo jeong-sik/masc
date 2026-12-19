@@ -1,8 +1,9 @@
-(** MASC-owned HITL domain judgment over the opaque-runtime AGENT_CORE exact-output
-    flow. MASC freezes the request and domain schema, validates the returned
-    judgment, and owns approval queue durability. AGENT_CORE alone owns candidate
-    admission, attempt allocation, execution, failover, receipts, and
-    provenance. *)
+(** MASC-owned HITL domain judgment over the lane's slots. MASC freezes the
+    request and domain schema, walks the slots one per step with
+    {!Exact_lane_slots.walk}, HTTP and CLI alike, validates the returned
+    judgment, and owns approval queue durability. Each HTTP slot is an
+    AGENT_CORE flow of one candidate, which owns its admission, attempt
+    allocation, execution, receipt and provenance. *)
 
 val lane_id : string
 (** The registry lane id this worker resolves. Exposed so startup validation and
@@ -55,12 +56,7 @@ type flow_outcome =
   | Release_failed
   | Execution_failed
   | Cli_slots_exhausted
-  | Cli_released_without_binding
-  | Cli_walk_fell_back
   | Slots_held
-  | Cli_release_unconfirmed
-  | Cli_bind_unconfirmed
-  | Cli_bind_failed
   | Cancellation
   | Cancellation_settlement_failed
   | Crashed
@@ -79,9 +75,11 @@ val spawn
   -> on_finish:(finish_outcome -> unit)
   -> unit
   -> (spawn_outcome, string) result
-(** Freeze and admit the whole ordered flow before forking. The production AGENT_CORE
-    callbacks bind/release the real candidate receipt in the durable approval
-    queue. A summary reaches [on_summary] only after domain validation, exact
+(** Freeze the request and the lane's slots before forking. The walk binds
+    each visit's identity in the durable approval queue before the slot is
+    called (an HTTP slot's candidate receipt, a CLI slot's one-shot identity)
+    and releases it when the walk moves on. A bind or release that fails stops
+    the walk, for either kind. A summary reaches [on_summary] only after domain validation, exact
     receipt/provenance verification, and [Fsync_completed] completion.
     [on_finish] always permits active-owner cleanup, but only
     [Conclusive_terminalization] permits the caller to drain later owner work. *)
@@ -183,8 +181,7 @@ module For_testing : sig
   val spawn_with_queue_ops
     :  queue_ops:exact_queue_ops
     -> ?cli_runner:Keeper_lane_cli_oneshot.runner
-         (** Injectable effect edge for the cli lane-slot fallback walked
-             after HTTP candidate exhaustion;
+         (** Injectable effect edge for the lane's CLI slots;
              [None] spawns the real official client. *)
     -> sw:Eio.Switch.t
     -> entry:Keeper_approval_queue_rules_types.pending_approval
@@ -195,7 +192,8 @@ module For_testing : sig
   (** Dependency injection over the same [spawn_with] lifecycle used by
       production [spawn]; the worker does not depend on test-only queue APIs. *)
 
-  val flow_evidence : prepared_flow -> Agent_core.Exact_output.flow_evidence option
+  val slot_ids : prepared_flow -> string list
+  (** The ids of the slots the walk is given, in that order. *)
 
   val lane_id : string
 end

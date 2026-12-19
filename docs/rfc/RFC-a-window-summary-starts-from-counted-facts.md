@@ -1,0 +1,198 @@
+---
+rfc: "a-window-summary-starts-from-counted-facts"
+title: "A Window Summary Starts From Counted Facts"
+status: Draft
+created: 2026-12-19
+updated: 2026-12-19
+author: vincent
+related: []
+---
+
+# RFC a-window-summary-starts-from-counted-facts: 기간 요약은 센 사실에서 시작한다
+
+## 0. 요약
+
+운영자가 「지난 한 시간 동안 Keeper 들이 무엇을 했나」를 알려면 지금은 커넥터 타임라인을 끝까지 내려 읽어야 한다.
+그런데 타임라인은 Keeper 마다 최근 호출 50건만 읽는다. 바쁜 Keeper 의 한 시간은 그보다 길다.
+2026-12-19 하루에 커넥터 호출은 448건이었다. 그중 168건은 같은 Keeper 의 앞 턴 호출과 도구·입력이 같았다.
+
+이 RFC 는 기간 요약의 바닥을 만든다.
+
+- 서버가 기간 `[from, to)` 안의 사실을 센다. 턴, 도구 호출, 앞 턴 반복, 실패, 끝까지 가지 못한 턴, 사람을 기다리는 일이다.
+- 대시보드가 그 사실을 세 칸으로 그린다. 「지금 하는 일」, 「사람이 할 일」, 「봐야 할 것」이다. 숫자와 링크는 모두 서버가 센 값이다.
+
+Keeper 가 이 사실을 읽고 글로 정리하는 일은 다음 RFC 로 넘긴다(§5). 평가 기준을 먼저 고정해야 하기 때문이다.
+
+새 Gate·행동 유도 장치·권위 저장소는 없다. 요약은 원장(ledger)과 턴 로그의 projection 이다.
+
+- 근거 기준: 코드는 main `152497d269c` 에서 읽었다. 운영 수치는 `~/me/.masc` 를 읽기만 해서 셌다.
+- 독립 리뷰(새 맥락, 읽기만) 한 번을 거쳤다. 첫 초안의 P1 넷을 고쳤다. 기다리는 일을 이미 끝난 결정에서 읽었고, 턴의 끝을 빈 칸으로 짐작했고, 도구 이름을 접두어로 provider 에 붙였고, Keeper 가 부르는 도구의 읽기 범위가 너무 넓었다. P2 여섯도 반영했다.
+
+## 1. 지금
+
+### 1.1 화면이 아는 것
+
+| 단계 | 위치 | 하는 일 |
+|---|---|---|
+| 읽기 | `dashboard/src/workspaces/keepers/keeper-connector-timeline.ts:267` | Keeper 마다 최근 호출 50건을 읽는다. 「더 보기」로 늘린다 |
+| 시간 칸 | `dashboard/src/workspaces/keepers/connector-timeline-facets.ts:80` (`HourSummary`) | 읽어 온 행만 시간별로 센다 |
+| provider 붙이기 | `dashboard/src/workspaces/keepers/connector-timeline-model.ts:263-269` | 도구 이름의 앞부분을 Keeper 의 지금 연결과 맞춰 본다 |
+
+화면이 세는 숫자는 「읽어 온 만큼」이고, 기간의 숫자가 아니다.
+
+### 1.2 12-19 운영 기록에서 센 것 (00:00~21:31 KST)
+
+| 항목 | 값 |
+|---|---|
+| MCP 커넥터 호출 | 448 |
+| 그 호출이 나온 (Keeper, 턴) | 107 |
+| 같은 Keeper 앞 턴 호출과 도구·입력 지문이 같은 호출 | 168 (37%) |
+| 성공했지만 답이 `{}` 인 호출 | 11 |
+
+한 Keeper 는 15분마다 같은 도구 순서를 되풀이했다. 입력 하나가 38번 나왔다.
+다른 Keeper 는 Jira 검색을 197번 했고, 서로 다른 입력은 66개였다.
+닷새(12-15~12-19) 동안 턴 기록 25,854개 중 676개는 `finish_reason` 과 raw trace 참조가 둘 다 없었다. 그 턴들 안의 도구 실행 8,666번은 원래 결과 전체를 다시 읽을 수 없다(#60796).
+
+### 1.3 이미 있는 재료
+
+| 재료 | 위치 | 이 RFC 에서 |
+|---|---|---|
+| 도구 호출 원장의 색인 | `lib/keeper_tool_call_index/keeper_tool_call_index.ml:19-36`. `rows` 표에 `ts`, `keeper_name` 이 있고 `(keeper_name, ts)`, `(ts)` 색인이 있다 | 기간 읽기를 여기에 더한다. 지금 읽기는 최근 N개(`recent_rows`)와 실행 id 뿐이다 |
+| 도구 호출 행 디코더 | `lib/keeper_tool_call_view.mli` 의 `row`. 실패 분류는 닫힌 타입 `failure_class`(`:25`) | `keeper_turn_id`, `input_fingerprint` 를 같은 디코더에 더한다. 두 번째 디코더는 만들지 않는다 |
+| 턴 로그 | `lib/keeper/keeper_turn_log.mli:174-205`. `Opened { at; turn_ref; … }`, `Closed { turn; at; outcome; … }`. `outcome` 은 닫힌 타입(`:57`) | 턴의 시작 시각과 끝난 모습을 여기서 읽는다. 짐작하지 않는다 |
+| 기다리는 일 | `Server_keeper_waiting_inventory.keeper_summary_for_keeper` (GraphQL `keeperWaitingInventory`, `lib/graphql_api.ml:18740`) | 사람이 답할 Ask·승인 |
+
+## 2. 목표와 하지 않을 것
+
+목표.
+
+- 운영자가 기간(지난 1시간·4시간·오늘·직접 고른 범위)을 고르면 그 기간의 사실이 한 화면에 나온다.
+- 화면의 모든 숫자는 서버가 원장과 턴 로그에서 센 값이다. 모든 줄은 커넥터 타임라인의 해당 턴이나 행으로 간다.
+
+하지 않을 것.
+
+- 「너무 많다」, 「이상하다」를 정하는 기준값. 서버는 세기만 하고 순서는 개수로 정한다. 판단은 사람이 한다.
+- 반복 호출을 막거나 줄이는 장치. 이 RFC 는 보이게만 한다. 줄일지는 각 Keeper 지시문의 몫이다.
+- 요약을 따로 저장하는 곳. 요약은 읽을 때마다 센다.
+- Keeper 의 글 정리. §5 의 다음 RFC 가 맡는다.
+
+## 3. 설계
+
+### 3.1 기간 읽기
+
+`Keeper_tool_call_index` 에 기간 읽기를 더한다.
+
+```ocaml
+val rows_between :
+  store:Dated_jsonl.t -> ?keeper_name:string -> from:float -> until:float -> limit:int -> unit ->
+  (window, string) result
+
+type window = {
+  rows : Yojson.Safe.t list;   (* ts 순. recent_rows 처럼 원장에서 다시 읽어 확인한 행 *)
+  truncated : bool;            (* limit 에 걸렸다 *)
+  ledger_from : float option;  (* 디스크에 남은 가장 오래된 날의 시작. from 보다 늦으면 기간 앞부분이 없다 *)
+}
+```
+
+- `ts >= from && ts < until` 를 `(keeper_name, ts)` 색인으로 고른다. 날짜 파일 전체를 읽지 않는다.
+- 행은 `Keeper_tool_call_view.row` 하나로 디코드한다. 읽지 못한 행은 버리지 않고 개수로 센다.
+- `limit` 은 `config/runtime.toml` 의 `[activity_summary]` 에 둔다.
+
+### 3.2 요약 사실
+
+모듈 `Activity_summary` 가 기간과 읽을 수 있는 Keeper 목록을 받아 묶음 하나를 만든다. 종류는 모두 닫힌 타입이다.
+
+```ocaml
+type turn_end =
+  | Closed of Keeper_turn_log.outcome  (* 턴 로그의 Closed 줄 *)
+  | Open                               (* Opened 뒤 Closed 가 아직 없다 *)
+  | Not_in_log                         (* 원장 행이 가리키는 턴이 턴 로그에 없다 *)
+
+type tool_count = {
+  tool : string;           (* 원장에 적힌 도구 이름. 같음으로만 비교한다 *)
+  calls : int;
+  repeated : int;          (* 앞 턴과 같은 도구·같은 input_fingerprint. 지문이 없는 호출은 세지 않는다 *)
+  failed : int;
+}
+
+type turn = {
+  keeper : string;
+  turn_ref : Ids.Turn_ref.t;   (* trace 와 턴 번호. 같은 이름으로 다시 만든 Keeper 도 갈린다 *)
+  opened_at : float option;    (* 턴 로그 Opened.at. Not_in_log 면 없다 *)
+  ended : turn_end;
+  tools : tool_count list;
+}
+
+type attention =
+  | Ended_not_completed of { keeper : string; turn_ref : Ids.Turn_ref.t; outcome : Keeper_turn_log.outcome; calls : int }
+  | Failed_calls of { keeper : string; failure_class : Keeper_tool_call_view.failure_class option; calls : int }
+  | Repeated_calls of { keeper : string; calls : int; turns : int }
+
+type summary = {
+  from_ : float;
+  until : float;
+  turns : turn list;                (* Keeper, 시작 시각 순 *)
+  waiting : waiting list;           (* Server_keeper_waiting_inventory 의 Keeper 별 요약을 그대로 *)
+  attention : attention list;       (* 호출 수가 많은 순 *)
+  truncated : bool;
+  ledger_from : float option;
+  unreadable_rows : int;
+}
+```
+
+- `Ended_not_completed` 는 `outcome` 이 `Completed` 도 `Rolled_over` 도 아니면서 호출이 있었던 턴이다. 빈 칸에서 짐작하지 않고 턴 로그의 값을 그대로 쓴다.
+- `Failed_calls` 의 분류가 없는 행은 `None` 으로 센다. 버리지 않는다.
+- 반복은 같은 Keeper 의 바로 앞 턴과 비교한다. 기간의 첫 턴은 `from` 앞의 마지막 턴과 비교한다. 그 턴은 턴 로그의 앞 `Opened` 로 찾고, 그 시각부터 `from` 까지를 한 번 더 읽는다.
+- provider 는 서버가 붙이지 않는다. 도구 이름은 원장에 적힌 그대로다. 화면은 지금처럼 Keeper 연결로 이름표를 붙인다. provider 를 원장에 쓰는 일은 §6 의 열린 질문이다.
+
+### 3.3 읽는 길과 권한
+
+- REST `GET /api/v1/activity-summary?from=<unix>&until=<unix>` 하나다.
+- 읽기 범위는 커넥터 타임라인과 같다. 운영자는 읽을 수 있는 모든 Keeper, 개인 사용자는 자기 Keeper 만이다.
+- 이 RFC 에서는 MCP 도구를 만들지 않는다. Keeper 가 남의 활동을 읽는 범위는 §5 에서 정한다.
+
+### 3.4 화면: 커넥터 타임라인의 「요약」
+
+커넥터 타임라인 위에 「요약」 단추와 기간 고르기를 둔다. 누르면 같은 자리에 세 칸이 열린다.
+
+| 칸 | 묶음에서 오는 것 | 누르면 |
+|---|---|---|
+| 지금 하는 일 | Keeper 마다 턴 수, 많이 부른 도구와 횟수, 마지막 턴 시각. 호출 수를 막대로 | 그 Keeper·그 기간으로 거른 타임라인 |
+| 사람이 할 일 | `waiting`. 기다린 시간 순 | 그 Ask·승인 |
+| 봐야 할 것 | `attention`. 끝까지 가지 못한 턴, 실패한 호출, 앞 턴 반복 | 그 턴 줄 또는 그 실패 행 |
+
+- `truncated` 이거나 `ledger_from` 이 `from` 보다 늦으면 칸 위에 「어디부터 셌는지」를 적는다. 빈 결과를 「활동 없음」으로 바꾸지 않는다.
+- 막대와 숫자는 화면이 그린다.
+
+## 4. 단계
+
+| 단계 | PR | 확인 |
+|---|---|---|
+| 1 | `rows_between`, `Keeper_tool_call_view.row` 에 두 필드 | 고정 원장 조각 시험: 기간 경계, limit, 읽지 못한 행 수, 앞부분 없는 기간 |
+| 2 | `Activity_summary` 와 REST | 고정 원장·턴 로그 조각 시험: 반복(기간 첫 턴 포함), 다시 만든 Keeper, 열린 턴, 로그에 없는 턴 |
+| 3 | 대시보드 「요약」 세 칸 | 묶음 → 화면 시험, 1440·390 폭 화면 확인 |
+
+## 5. 다음 RFC: Keeper 가 쓰는 정리
+
+사용자는 「Keeper 나 에이전트가 돌아서 정리된 문서로 나오게」를 원했다. 이 부분은 다음 RFC 로 쓴다.
+코드를 쓰기 전에 아래를 먼저 정한다.
+
+- 평가 기준. 만든 묶음(운영 기록이 아닌 손으로 만든 것)과, 묶음마다 짚어야 할 `attention` 목록을 저장소에 고정한다. Keeper 는 이 기준을 바꿀 수 없다.
+- 근거를 다는 길. 글에서 `keeper#turn` 같은 꼴을 찾아 링크로 바꾸는 일은 문자열 해석이다. 대신 Keeper 가 고른 `attention` 을 타입 있는 값으로 돌려주는 길이 필요하다.
+- 읽기 범위. Keeper 가 남의 활동을 읽을 때는 그 턴을 누가 시작했는지로 정한다. 운영자 상황 RFC(`a-keeper-reads-the-operator-situation-from-dashboard-devices` §3.6)와 같은 규칙이다. 확인된 사람의 턴은 그 사람이 읽을 수 있는 Keeper, 운영자 콘솔과 operator Keeper 의 자율 깨어남은 전부, 나머지는 거절이다.
+- 맡기는 길. 단추는 Keeper 에게 보통 메시지를 보내고, 일정은 기존 `masc_schedule_create` 를 쓴다. 매시간 도는 일정은 같은 문장을 보내므로, 기간은 메시지가 아니라 「받은 시각 기준 지난 한 시간」으로 정한다.
+
+## 6. 다른 길
+
+| 길 | 좋은 점 | 나쁜 점 |
+|---|---|---|
+| 모델이 원장을 직접 읽고 요약 | 만들 것이 적다 | 숫자를 지어낸다. 같은 원장을 매번 다시 읽는다. 검증할 수 없다 |
+| 화면이 읽어 온 행으로 계산 | 서버 변경이 없다 | 1.1 처럼 읽어 온 만큼만 센다 |
+| 요약 문서 저장소와 전용 스케줄러 | 지난 요약을 모아 볼 수 있다 | 새 상태와 스케줄러가 생긴다. Keeper 대화·일정과 겹친다 |
+| 이 RFC (센 사실 + 화면, 글은 다음 RFC) | 숫자는 정확하고 모두 링크로 간다 | 서버 읽기 하나와 모듈 하나를 새로 둔다. 글 정리는 늦게 온다 |
+
+## 7. 열린 질문
+
+1. provider 를 원장 행에 쓸지. 지금은 화면이 도구 이름 앞부분을 연결과 맞춰 붙이고, 연결을 떼면 옛 행은 이름표를 잃는다. 쓸 때 적으면 이 맞춤이 사라진다.
+2. 「사람이 할 일」에 끝까지 가지 못한 턴도 넣을지. 지금은 기다리는 Ask·승인만 넣는다.
+3. 운영 원장은 하루 파일이 크다(`lib/keeper_tool_call_log.mli:549-551`, 24시간 242MB 측정). 색인으로 고른 행만 다시 읽으므로 기간이 짧으면 작다. 「오늘」 같은 긴 기간에서 실제로 걸리는 시간은 단계 1 에서 잰다.

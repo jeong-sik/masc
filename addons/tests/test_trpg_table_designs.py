@@ -121,14 +121,14 @@ class Checks(unittest.TestCase):
     def test_a_proposal_is_refused_naming_the_field(self):
         difficulty = difficulty_of(SHORTER, "difficulty")
         self.assertIsNone(proposal_problem("전제", "목표", "이유", DEFAULT.name, difficulty, RULESETS))
-        longer = dataclasses.replace(difficulty, tracks=Tracks(7, 5, 1))
+        longer = dataclasses.replace(difficulty, tracks=Tracks(11, 5, 1))
         for args, message in (
             (("  ", "목표", "이유", DEFAULT.name, difficulty), "premise must not be blank"),
             (("전제", "", "이유", DEFAULT.name, difficulty), "goal must not be blank"),
             (("전제", "목표\n둘째 줄", "이유", DEFAULT.name, difficulty), "goal is one line of text"),
             (("전제", "목표", " ", DEFAULT.name, difficulty), "reason must not be blank"),
             (("전제", "목표", "이유", "no-such", difficulty), "ruleset is one of"),
-            (("전제", "목표", "이유", DEFAULT.name, longer), "difficulty.tracks.goal 7 is longer than basic's 6"),
+            (("전제", "목표", "이유", DEFAULT.name, longer), "difficulty.tracks.goal 11 is longer than basic's 10"),
         ):
             with self.subTest(message=message):
                 self.assertIn(message, proposal_problem(*args, RULESETS) or "")

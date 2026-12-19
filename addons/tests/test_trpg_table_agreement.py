@@ -216,7 +216,7 @@ class Agreement(unittest.TestCase):
         table = self.call("trpg-gm", "trpg_table", {})
         self.assertEqual([(c["number"], c["design"], c["then"], c["result"]["tracks"]["danger"]["length"])
                           for c in table["campaigns"]],
-                         [(3, "3-2", "stop", 4), (2, "2-2", "design", 5), (1, None, "design", 6)])
+                         [(3, "3-2", "stop", 8), (2, "2-2", "design", 9), (1, None, "design", 10)])
         self.assertEqual((table["opens_next"], table["design"]["designs_next"]), (False, False))
         # Once the chain stops, the last turns write nothing and nothing is woken again.
         self.assertEqual([did for _, _, _, did in self.turns[-2:]], [None, None])

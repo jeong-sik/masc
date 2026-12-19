@@ -64,6 +64,7 @@ import {
   unansweredRejectionCount,
 } from './pulse-unanswered-rejections'
 import { PulseTaskLoopCard } from './pulse-task-loop'
+import { PulseFailedTurnsPanel } from './pulse-failed-turns'
 import { readTaskLoopAfterChange, refreshTaskLoop } from './pulse-task-loop-reads'
 import {
   buildWaitingDecisionRows,
@@ -272,6 +273,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   }
   const [observedAtSec, setObservedAtSec] = useState<number>(() => Math.floor(Date.now() / 1000))
   const [openSparklines, setOpenSparklines] = useState<ReadonlySet<string | null | undefined>>(() => new Set())
+  const [openFailedTurns, setOpenFailedTurns] = useState<ReadonlySet<string | null | undefined>>(() => new Set())
   const [attentionExpanded, setAttentionExpanded] = useState(false)
   const [openCauses, setOpenCauses] = useState<ReadonlySet<string>>(() => new Set())
   const mountedRef = useRef(true)
@@ -718,9 +720,24 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                                     </span>
                                   `}
                                   ${failedTurns > 0 && html`
-                                    <span className="pulse-pill" data-tone="bad" title=${`성공 ${okTurns} · 휴식 ${restedTurns} · 실패 ${failedTurns}`}>
+                                    <button
+                                      type="button"
+                                      className="pulse-pill pulse-pill-button"
+                                      data-tone="bad"
+                                      data-testid="pulse-failed-turns-chip"
+                                      title=${`성공 ${okTurns} · 휴식 ${restedTurns} · 실패 ${failedTurns}`}
+                                      aria-expanded=${openFailedTurns.has(group.group) ? 'true' : 'false'}
+                                      onClick=${() => {
+                                        setOpenFailedTurns((prev) => {
+                                          const next = new Set(prev)
+                                          if (next.has(group.group)) next.delete(group.group)
+                                          else next.add(group.group)
+                                          return next
+                                        })
+                                      }}
+                                    >
                                       ✕ ${formatCompactCount(failedTurns).short} fail
-                                    </span>
+                                    </button>
                                   `}
                                   <span
                                     className="pulse-pill"
@@ -748,6 +765,13 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                                   </button>
                                 </div>
                               </div>
+
+                              ${failedTurns > 0 && openFailedTurns.has(group.group) && html`
+                                <${PulseFailedTurnsPanel}
+                                  keepers=${group.keepers.map((k) => k.name)}
+                                  chipCount=${failedTurns}
+                                />
+                              `}
 
                               <div className="pulse-keeper-grid">
                                 ${group.keepers.map((k) => {

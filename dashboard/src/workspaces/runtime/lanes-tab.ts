@@ -405,33 +405,6 @@ interface TargetSuggestion {
   readonly label: string
 }
 
-type SlotKind = 'http' | 'cli'
-
-/** The order a lane is walked. An exact lane walks every HTTP slot, then every
- * CLI slot; a Keeper lane's candidates carry no slot kind. */
-function laneWalk(lane: ParsedTomlLane): readonly { readonly id: string; readonly slotKind: SlotKind | null }[] {
-  switch (lane.kind) {
-    case 'failover':
-      return lane.candidates.map((id) => ({ id, slotKind: null }))
-    case 'exact_output':
-      return [
-        ...lane.candidates.map((id) => ({ id, slotKind: 'http' as const })),
-        ...lane.cliSlots.map((id) => ({ id, slotKind: 'cli' as const })),
-      ]
-  }
-}
-
-function renderSlotKindChip(kind: SlotKind) {
-  return html`
-    <span
-      className="mono"
-      style=${{ fontSize: 'var(--fs-10)', padding: 'var(--sp-0) var(--sp-1)', borderRadius: 'var(--radius-pill)', border: '1px solid var(--line-1)', color: 'var(--fg-3)' }}
-    >
-      ${kind === 'http' ? 'HTTP' : 'CLI'}
-    </span>
-  `
-}
-
 function laneSuggestionLabel(id: string, reason: string | null = null): string {
   return reason === null ? `${id} (레인)` : `${id} (레인 · ${reason})`
 }
@@ -918,14 +891,6 @@ export function LanesTab(props: WorkspaceViewProps) {
       candidates: lane.runtime_ids ?? [],
     }))
   }, [rawConfig, resolvedData])
-
-  // The form edits `slots` only; an exact lane's `cli_slots` is shown read-only
-  // and kept as written on save.
-  const editingCliSlots: readonly string[] = (() => {
-    if (laneEditor?.mode !== 'edit' || laneEditor.kind !== 'exact_output') return []
-    const lane = declaredTomlLanes.find((l) => l.kind === 'exact_output' && l.id === laneEditor.id)
-    return lane?.kind === 'exact_output' ? lane.cliSlots : []
-  })()
 
   const availableRuntimeIds = useMemo<readonly string[]>(() => {
     // Probe rows provide a fallback while the resolved configuration is
@@ -1805,13 +1770,12 @@ export function LanesTab(props: WorkspaceViewProps) {
                                   `}
                                 </div>
                                 <div className="mono" style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-1)', flexWrap: 'wrap', fontSize: 'var(--fs-11)', color: 'var(--fg-2)', overflowWrap: 'anywhere' }}>
-                                  ${laneWalk(lane).length === 0
+                                  ${lane.candidates.length === 0
                                     ? '(후보 없음)'
-                                    : laneWalk(lane).map(({ id: cand, slotKind }, idx) => html`
-                                        <span key=${`${cand}-${idx}`} data-lane-slot-kind=${slotKind} style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-1)' }}>
+                                    : lane.candidates.map((cand, idx) => html`
+                                        <span key=${`${cand}-${idx}`} data-lane-slot=${cand} style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-1)' }}>
                                           ${idx > 0 && html`<span aria-hidden="true" style=${{ color: 'var(--fg-4)' }}>→</span>`}
                                           <span>${cand}</span>
-                                          ${slotKind && renderSlotKindChip(slotKind)}
                                           ${renderCapabilityChips(resolveRuntimeMediaCapabilities(runtimeById.get(cand)), `cand-${cand}`)}
                                           ${renderRuntimeBadge(cand)}
                                         </span>
@@ -1938,7 +1902,7 @@ export function LanesTab(props: WorkspaceViewProps) {
 
                       <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
                         <span style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>
-                          ${laneEditor.kind === 'exact_output' ? 'HTTP 슬롯 순서' : '후보 Runtime 순서'} (${laneEditor.candidates.length}개 · 위에서 아래로 우선순위)
+                          ${laneEditor.kind === 'exact_output' ? '슬롯 순서' : '후보 Runtime 순서'} (${laneEditor.candidates.length}개 · 위에서 아래로 우선순위)
                         </span>
                         ${laneEditor.candidates.map((cand, idx) => html`
                           <div key=${`${cand}-${idx}`} data-lane-candidate=${cand} style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', padding: 'var(--sp-1) var(--sp-2)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--line-1)', background: 'var(--bg-2)' }}>
@@ -2033,22 +1997,6 @@ export function LanesTab(props: WorkspaceViewProps) {
                             + 후보 추가
                           </button>
                         </div>
-                        ${editingCliSlots.length > 0 && html`
-                          <div data-lane-cli-slots style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', marginTop: 'var(--sp-1)' }}>
-                            <span style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>
-                              CLI 슬롯 (${editingCliSlots.length}개 · HTTP 슬롯 다음에 이 순서로 걷습니다)
-                            </span>
-                            ${editingCliSlots.map((slot, idx) => html`
-                              <div key=${`${slot}-${idx}`} data-lane-cli-slot=${slot} className="mono" style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', padding: 'var(--sp-1) var(--sp-2)', borderRadius: 'var(--radius-sm)', border: '1px dashed var(--line-1)', fontSize: 'var(--fs-12)', color: 'var(--fg-2)', overflowWrap: 'anywhere' }}>
-                                <span>${idx + 1}. ${slot}</span>
-                                ${renderRuntimeBadge(slot)}
-                              </div>
-                            `)}
-                            <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-                              이 화면에서는 CLI 슬롯을 고칠 수 없습니다. 저장해도 cli_slots 는 적힌 그대로 남습니다.
-                            </span>
-                          </div>
-                        `}
                       </div>
 
                       <div style=${{ display: 'flex', gap: 'var(--sp-2)', justifyContent: 'flex-end' }}>

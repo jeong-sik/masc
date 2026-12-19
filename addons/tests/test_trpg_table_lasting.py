@@ -301,6 +301,7 @@ class Codec(unittest.TestCase):
                 e.OperatorAsked("ask-c-1-1", 1, 9.0), e.OperatorAnswered("ask-c-1-1", False, {"name": "operator"}, 10.0),
                 e.RoundClosed(1, 10.5),
                 e.SeatJoined(2, "kiri", "키리", False, SCORES, 11.5),
+                e.ThenSet(Then.STOP, 11.7),
                 *(e.Ended(ending, 12.0) for ending in (
                     GoalMet(), GoalMissed(), PartyDown(), StoppedByOperator(),
                     *(Broken(cause, "왜") for cause in Cause)))]

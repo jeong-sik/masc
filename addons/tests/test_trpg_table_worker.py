@@ -141,7 +141,7 @@ class OverStdio(unittest.TestCase):
         act = next(tool for tool in listed if tool["name"] == "lane_act")
         alternatives = act["inputSchema"]["properties"]["action"]["oneOf"]
         self.assertEqual([alternative["properties"].get("kind", {}).get("const") for alternative in alternatives],
-                         ["open", "declare", "resolve", "sit", "end", "export", None])
+                         ["open", "declare", "resolve", "sit", "then", "end", "export", None])
         self.assertEqual(alternatives[-1]["properties"]["action_id"], {"type": "string", "const": "resolve"})
         self.assertEqual(alternatives[0]["properties"]["theme"]["enum"], list(THEMES))
         opened = next(tool for tool in listed if tool["name"] == "trpg_open")
@@ -211,7 +211,7 @@ class OverStdio(unittest.TestCase):
         opened = self.worker.act("open-1", OPEN)
         self.assertEqual(opened["status"], "confirmed")
         # after the open the table shows its characters and its status, and where its screen is
-        self.assertEqual((opened["result"]["round"], len(self.worker.lanes(opened["output"]))), (1, 3))
+        self.assertEqual((opened["result"]["round"], len(self.worker.lanes(opened["output"]))), (1, 4))
         narration, = self.worker.requests()
         self.assertEqual((narration["kind"], narration["output"]), ("exact_output", "narrate"))
         self.assertIn("game master", narration["system"])
@@ -253,7 +253,8 @@ class OverStdio(unittest.TestCase):
         self.assertFalse(self.worker.deliver(ask_id, {"status": "answered"}))
         observed = self.worker.observe()
         lanes = self.worker.lanes(observed)
-        self.assertEqual(sorted(lanes), ["trpg/characters", "trpg/declarations", "trpg/scene", "trpg/screen", "trpg/table"])
+        self.assertEqual(sorted(lanes), ["trpg/campaigns", "trpg/characters", "trpg/declarations", "trpg/scene",
+                                         "trpg/screen", "trpg/table"])
         identifiers = [row["id"] for row in observed["rows"]]
         self.assertEqual(len(identifiers), len(set(identifiers)))
         # The screen is one row that says where it is; the screen itself is not in the rows.
@@ -377,7 +378,7 @@ class OverStdio(unittest.TestCase):
     def test_keepers_play_without_naming_a_seat_or_reading_a_lane(self):
         self.assertEqual(self.seen("kiri", "trpg_table", {}),
                          {"campaign": None, "seat": "kiri", "at_the_table": False, "seats_open": False,
-                          "your_turn": False})
+                          "your_turn": False, "campaigns": [], "opens_next": False})
         opened = self.seen("trpg-gm", "trpg_open", {"premise": "두 도적이 감옥에서 깨어난다", "goal": GOAL, "language": "ko",
                                                      "theme": "dungeon"})
         self.assertEqual((opened["seats_open"], opened["party"], opened["narration_pending"], opened["theme"]),

@@ -168,7 +168,9 @@ let test_actual_writes_keep_independent_and_trailing_read_debt () =
             (Option.is_none (Dashboard_snapshot.current ()))))))
 ;;
 
-(* A shell consumer reads the installed pair when [shell] arrives.
+(* A source change rebuilds the Shell and installs the new pair. The worker
+   publishes every Shell it builds and announces only a changed answer, and
+   these readers' Shells all answer alike, so the test watches publications.
    Trigger each source in isolation, after the initial publication. *)
 let check_shell_republication trigger () =
   Eio_main.run (fun env ->
@@ -203,21 +205,21 @@ let check_shell_republication trigger () =
               (shell_light |> member "light_read" |> to_int);
             read
           | None -> 0 in
-        let announced = Eio.Stream.create 8 in
+        let published = Eio.Stream.create 8 in
         Sources.For_testing.with_readers readers (fun () ->
           Eio.Switch.run (fun sw ->
-            on_shell_notices ~sw (fun () -> Eio.Stream.add announced (published_read ()));
             Sources.install ~state ~sw ~clock:(Eio.Stdenv.clock env)
               ~mono_clock:(Eio.Stdenv.mono_clock env)
-              ~on_shell_published:(fun ~scope:_ ~shell:_ ~shell_light:_ -> ());
-            let first = Eio.Stream.take announced in
-            check bool "the first Shell is published before its announcement" true (first > 0);
+              ~on_shell_published:(fun ~scope:_ ~shell:_ ~shell_light:_ ->
+                Eio.Stream.add published (published_read ()));
+            let first = Eio.Stream.take published in
+            check bool "the first Shell is installed" true (first > 0);
             let before = Atomic.get shell_reads in
             trigger ~base_path;
-            (* Nothing else rebuilds the Shell here, so the next announcement
+            (* Nothing else rebuilds the Shell here, so the next publication
                is the one the commit caused. Without the Shell mapping it never
                comes and the timeout fails the test. *)
-            let next = Eio.Stream.take announced in
+            let next = Eio.Stream.take published in
             check bool "the change rebuilds the Shell before announcing it" true
               (next > before))))))
 ;;

@@ -145,19 +145,19 @@ let post_turn_complete_heartbeat ~(turn_running : bool ref) =
     ~stage:"guard"
     (fun () -> assert (!turn_running = false))
 
-(* WakeupSignal: external code sets the wakeup atomic to TRUE. The formal
+(* WakeupSignal: external code raises the wakeup flag. The formal
    contract says the post-condition is [hb_wakeup = true]. The OCaml
-   [Atomic.set] is idempotent so the assert is trivially true on the
-   honest path; the guard catches a regression where someone replaces
-   [Atomic.set ... true] with [Atomic.set ... false] or forgets the
-   set entirely. *)
-let post_wakeup_signal ~(wakeup : bool Atomic.t) =
+   [Keeper_wake_flag.set] is idempotent so the assert is trivially true on
+   the honest path; the guard catches a regression where someone replaces
+   [Keeper_wake_flag.set ... true] with [... false] or forgets the set
+   entirely. *)
+let post_wakeup_signal ~(wakeup : Keeper_wake_flag.t) =
   Keeper_fsm_guard_runtime.wrap_unit
     ~action:"post_wakeup_signal"
     ~stage:"guard"
-    (fun () -> assert (Atomic.get wakeup = true))
+    (fun () -> assert (Keeper_wake_flag.get wakeup))
 
-(* HeartbeatTick: the [compare_and_set wakeup true false] in
+(* HeartbeatTick: the [Keeper_wake_flag.take wakeup] in
    [interruptible_sleep] succeeded — wakeup transitioned TRUE -> FALSE
    and the sleep returned so the loop can dispatch. The formal post-condition
    is [hb_wakeup = false]. False-positive risk: a producer that
@@ -166,11 +166,11 @@ let post_wakeup_signal ~(wakeup : bool Atomic.t) =
    the only producer is external, so the window is one tick and the
    counter signal is operationally meaningful — a non-zero count means
    producers are racing the consumer, which is itself a bug class. *)
-let post_heartbeat_tick ~(wakeup : bool Atomic.t) =
+let post_heartbeat_tick ~(wakeup : Keeper_wake_flag.t) =
   Keeper_fsm_guard_runtime.wrap_unit
     ~action:"post_heartbeat_tick"
     ~stage:"guard"
-    (fun () -> assert (Atomic.get wakeup = false))
+    (fun () -> assert (not (Keeper_wake_flag.get wakeup)))
 
 (* Single loop-owned periodic boundary. Attention hints neither consume nor
    reset it. The supplied times are monotonic elapsed seconds in production. *)
@@ -420,7 +420,7 @@ let interruptible_sleep
           [Serve_wakeup_after_duration] the tick is taken only once the
           duration has elapsed. *)
             (wakeup_may_interrupt || dependency_changed || remaining <= 0.0)
-            && Atomic.compare_and_set wakeup true false
+            && Keeper_wake_flag.take wakeup
     then (
       (* Cycle 43: post-action guard mirrors [hb_wakeup = false] via
          [Keeper_fsm_guard_runtime.wrap_unit ~stage:"guard"]. *)

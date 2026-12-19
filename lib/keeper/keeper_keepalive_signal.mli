@@ -75,7 +75,7 @@ val register_record_execute_stream_end :
     [masc_fsm_guard_violation_total] and re-raise. *)
 val pre_turn_complete_heartbeat : turn_running:bool ref -> unit
 val post_turn_complete_heartbeat : turn_running:bool ref -> unit
-val post_wakeup_signal : wakeup:bool Atomic.t -> unit
+val post_wakeup_signal : wakeup:Keeper_wake_flag.t -> unit
 
 (** Outcome of an [interruptible_sleep] call. Mirrors the three terminal
     branches of the polling loop, so callers can distinguish an exact Keeper
@@ -108,7 +108,7 @@ val interruptible_sleep :
   ?interrupt_when:(unit -> bool) ->
   clock:'a Eio.Time.clock ->
   stop:bool Atomic.t ->
-  wakeup:bool Atomic.t ->
+  wakeup:Keeper_wake_flag.t ->
   (unit -> float) ->
   sleep_outcome
 (** When [cadence_sleeping] is supplied, it is [true] only inside this sleep.

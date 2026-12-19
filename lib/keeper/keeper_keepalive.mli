@@ -69,7 +69,7 @@ val fork_board_attention_worker :
 val run_heartbeat_loop :
   proactive_warmup_sec:int -> registry_entry:Keeper_registry.registry_entry ->
   'a context -> keeper_meta -> bool Atomic.t ->
-  wakeup:bool Atomic.t -> cadence_sleeping:bool Atomic.t -> unit
+  wakeup:Keeper_wake_flag.t -> cadence_sleeping:bool Atomic.t -> unit
 
 (** Compute the p-th percentile of a float array.
     Returns 0.0 for empty arrays. Used by per-stage profiling. *)

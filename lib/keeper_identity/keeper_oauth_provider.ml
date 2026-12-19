@@ -588,10 +588,12 @@ let load_with_setup_reader ~read_client_setup ~file_name ~contents =
     let* expires_at_env = string_field pairs "expires_at_env" in
     let* refresh_token_file = string_field pairs "refresh_token_file" in
     let* renew_before_sec = int_field pairs "renew_before_sec" in
-    let* rest = rest_field pairs in
+    (* [rest] is read last. A declaration that was refused for a reason of its
+       own is refused for that reason still when its [rest] table is wrong. *)
     if renew_before_sec < 0
     then Error (Wrong_type { field = "renew_before_sec"; expected = "a non-negative integer" })
     else
+      let* rest = rest_field pairs in
       Ok
         { id
         ; client_group

@@ -129,6 +129,38 @@ let is_address value =
   && value.[start] <> '/'
   && value.[start] <> ':'
 
+(* The host as the text names it: from [https://] to the first [/], and from
+   there to the first [:]. *)
+let written_host value =
+  let start = String.length "https://" in
+  let stop =
+    Option.value (String.index_from_opt value start '/') ~default:(String.length value)
+  in
+  let authority = String.sub value start (stop - start) in
+  match String.index_opt authority ':' with
+  | Some colon -> String.sub authority 0 colon
+  | None -> authority
+
+(* [Some] the host the HTTP client connects to. It reads the address with
+   [Uri.of_string] and asks [Uri.host] (pool.ml). [None] when it cannot read
+   the address: the reading raises on a digit run longer than an int, and the
+   library names no exception for it. *)
+let read_host value =
+  match Uri.of_string value with
+  | uri -> Uri.host uri
+  | exception _ -> None
+
+(* The client must connect to the host the text names. Its reading does not
+   always agree with the text: for [https://1.2.3.4.5/x] the host is [1.2.3.4]
+   and the path is [.5/x], so the Keeper's key would go to a host the operator
+   did not write. A host's case does not matter to DNS and the reading
+   lowercases it. *)
+let host_as_read value =
+  match read_host value with
+  | None -> false
+  | Some read ->
+      String.equal (String.lowercase_ascii (written_host value)) (String.lowercase_ascii read)
+
 (* The shape of a read's name and of a parameter's name. *)
 let name_rule = "lowercase letters, digits and _, starting with a lowercase letter"
 let is_name name =
@@ -138,12 +170,20 @@ let is_name name =
        (fun c -> Char.Ascii.is_lower c || Char.Ascii.is_digit c || Char.equal c '_')
        name
 
-(* One [/] to start with, not the two of an empty first segment. [?] and [#] would end the path. *)
+(* No control character: the client reads an address up to a line break, and a
+   header line ends at one. *)
+let free_of_control value = String.for_all (fun c -> not (Char.Ascii.is_control c)) value
+
+(* One [/] to start with, not the two of an empty first segment. [?] and [#]
+   would end the path. A control character is refused as well: the client
+   reads the address up to the first line break, so what follows it is not
+   sent. *)
 let is_path path =
   String.starts_with ~prefix:"/" path
   && not (String.starts_with ~prefix:"//" path)
   && not (String.exists (Char.equal '?') path)
   && not (String.exists (Char.equal '#') path)
+  && free_of_control path
 
 (* Each {name} of a path, in order. [None] when a brace is left open, closes
    with none open, or opens inside a name: a stray brace would otherwise reach
@@ -197,7 +237,8 @@ let read ~at entries =
   let* name = admitted ~at entries "name" is_name name_rule in
   let* description = string_field ~at entries "description" in
   let* path =
-    admitted ~at entries "path" is_path "a path that starts with / but not //, with no ? or #"
+    admitted ~at entries "path" is_path
+      "a path that starts with / but not //, with no ?, # or control character"
   in
   let* names =
     match placeholders path with
@@ -241,13 +282,16 @@ let is_header_name value =
        (fun c -> Char.Ascii.is_alphanum c || String.exists (Char.equal c) header_name_punctuation)
        value
 
-(* The prefix goes on the header line before the key. *)
-let free_of_control value = String.for_all (fun c -> not (Char.Ascii.is_control c)) value
-
-(* The name becomes NAME=value on a command line and is a name in an
-   endpoint's allowlist. *)
+(* The name of an entry of the Keeper's secrets, which also becomes
+   [NAME=value] on a command line: an ASCII letter or [_], then ASCII letters,
+   digits and [_]. The secret store writes an entry under this shape only
+   (Keeper_secret_projection.valid_env_name). A name outside it can hold no
+   key, so the read would never find one. That rule is not reachable from this
+   library and is written out here; the two must agree. *)
 let is_env_name value =
-  String.for_all (fun c -> not (Char.Ascii.is_white c) && not (Char.equal c '=')) value
+  String.length value >= 1
+  && (Char.Ascii.is_letter value.[0] || Char.equal value.[0] '_')
+  && String.for_all (fun c -> Char.Ascii.is_alphanum c || Char.equal c '_') value
 
 (* [Authorization] is the one header whose key goes in with a prefix when the
    declaration names none. A field name does not differ by case. *)
@@ -267,7 +311,14 @@ let parse table =
       admitted ~at entries "base_url" is_address
         "an https:// address with a host, using only letters, digits, - _ . / and :"
     in
-    let* token_env = admitted ~at entries "token_env" is_env_name "a name with no whitespace and no =" in
+    let* base_url =
+      admit ~at "base_url" host_as_read
+        "an https:// address whose host the HTTP client reads as written" base_url
+    in
+    let* token_env =
+      admitted ~at entries "token_env" is_env_name
+        "a name of a secret entry: letters, digits and _, starting with a letter or _"
+    in
     let* token_header =
       admitted ~at ~default:"Authorization" entries "token_header" is_header_name
         "an HTTP header name: letters, digits and !#$%&'*+-.^_`|~"

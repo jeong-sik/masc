@@ -173,13 +173,17 @@ let address_rule =
 let name_rule =
   "rest.reads[0].name must be lowercase letters, digits and _, starting with a lowercase letter"
 
+let host_rule =
+  "rest.base_url must be an https:// address whose host the HTTP client reads as written"
+
 let path_rule =
-  "rest.reads[0].path must be a path that starts with / but not //, with no ? or #"
+  "rest.reads[0].path must be a path that starts with / but not //, with no ?, # or control character"
 
 let header_rule =
   "rest.token_header must be an HTTP header name: letters, digits and !#$%&'*+-.^_`|~"
 
-let env_rule = "rest.token_env must be a name with no whitespace and no ="
+let env_rule =
+  "rest.token_env must be a name of a secret entry: letters, digits and _, starting with a letter or _"
 
 let brace_rule =
   "rest.reads[0].path must be a path whose {names} are closed and hold no brace"
@@ -204,20 +208,30 @@ let test_the_header_the_prefix_and_the_key_name_are_checked () =
     ( "rest.token_prefix must be free of control characters"
     , at_header ~prefix:[ {|token_prefix = "Bearer \r\nX-Injected: 1"|} ]
         {|token_header = "X-Figma-Token"|} );
+  (* The name of a secret entry has one shape. Any other name holds no key. *)
+  let key_named env = declaration ~rest:[ base_url; env ] () in
   List.iter
-    (fun env -> refuses (env_rule, declaration ~rest:[ base_url; env ] ()))
+    (fun env -> refuses (env_rule, key_named env))
     [ {|token_env = "FIGMA API KEY"|}; {|token_env = " FIGMA_API_KEY "|}
-    ; {|token_env = "FIGMA=KEY"|}
-    ]
+    ; {|token_env = "FIGMA=KEY"|}; {|token_env = "FIGMA-KEY"|}; {|token_env = "FIGMA.KEY"|}
+    ; {|token_env = "1FIGMA"|}
+    ];
+  refuses ("rest.token_env must not be empty", key_named {|token_env = ""|});
+  refuses ("rest.token_env must be a string", key_named {|token_env = 1|});
+  List.iter
+    (fun env ->
+       check str "the name is kept as written" env
+         (rest_of (key_named env)).Keeper_rest_surface.token_env)
+    [ "_team_key"; "FIGMA_API_KEY_v2" ]
 
 let test_the_table_is_refused () =
-  let at_base url = declaration ~rest:[ Printf.sprintf {|base_url = %s|} url; token_env ] () in
   List.iter
     refuses
     [ ("rest must be a table", String.concat "\n" (service @ [ {|rest = "yes"|} ]))
     ; ("rest.extra is not a field of this file",
        declaration ~rest:[ base_url; token_env; {|extra = true|} ] ())
     ; ("rest.base_url is required", declaration ~rest:[ token_env ] ())
+    ; ("rest.base_url must be a string", declaration ~rest:[ {|base_url = 1|}; token_env ] ())
     ; ("rest.token_env is required", declaration ~rest:[ base_url ] ())
     ; ("rest.reads is required", declaration ~reads:[] ())
     ; ("rest.reads must be an array of tables with at least one read",
@@ -228,7 +242,15 @@ let test_the_table_is_refused () =
          ~reads:[] ())
     ; ("rest.reads[0] must be a table",
        declaration ~rest:[ base_url; token_env; {|reads = ["x"]|} ] ~reads:[] ())
-    ];
+    ]
+
+(* The address must start with https:// and hold a host, and the host must be
+   the one the HTTP client reads. The client reads [https://1.2.3.4.5/x] as
+   host [1.2.3.4] and path [.5/x], so the Keeper's key would go to a host the
+   operator did not write. It cannot read a digit run longer than an int. *)
+let test_the_address_names_the_host_the_client_reads () =
+  let at_base url = declaration ~rest:[ Printf.sprintf {|base_url = %s|} url; token_env ] () in
+  let as_written url = (rest_of (at_base url)).Keeper_rest_surface.base_url in
   List.iter
     (fun url -> refuses (address_rule, at_base url))
     [ {|"https://api.figma.com@evil.com"|}
@@ -236,8 +258,54 @@ let test_the_table_is_refused () =
     ; {|"https://api.figma.com?x=1"|}
     ; {|"https://api.figma.com#f"|}
     ; {|"https:///v2"|}
+    ; {|"https://:443/x"|}
+    ; {|"https://"|}
     ; {|"http://api.figma.com"|}
-    ]
+    ];
+  List.iter
+    (fun url -> refuses (host_rule, at_base url))
+    [ {|"https://1.2.3.4.5/x"|}; {|"https://1.2.3.4.5"|}; {|"https://1.2.3.4./x"|}
+    ; {|"https://0.0.0.0.0"|}
+    ; {|"https://1234567890123456789012345678901234567890/x"|}
+    ];
+  (* A host's case does not matter, an empty port is no port, and a short
+     numeric host is read as written. *)
+  List.iter
+    (fun url -> check str "read as written" url (as_written url))
+    [ "https://HOST.example"; "https://host.example:/v2"; "https://127.1/x"; "https://host:443/v2" ]
+
+(* The table's reads and their parameters may be written inline. *)
+let test_the_reads_may_be_inline () =
+  let inline =
+    {|reads = [{ name = "list_team_folders", description = "The top-level folders of one team.", path = "/v2/teams/{team_id}/folders", params = [{ name = "team_id", in = "path" }] }]|}
+  in
+  let rest = rest_of (declaration ~rest:[ base_url; token_env; inline ] ~reads:[] ()) in
+  match rest.Keeper_rest_surface.reads with
+  | [ one ] ->
+      check str "name" "list_team_folders" one.Keeper_rest_surface.name;
+      check str "description" "The top-level folders of one team." one.Keeper_rest_surface.description;
+      check str "path" "/v2/teams/{team_id}/folders" one.Keeper_rest_surface.path;
+      (match one.Keeper_rest_surface.params with
+       | [ p ] ->
+           check str "parameter" "team_id" p.Keeper_rest_surface.name;
+           check str "in" "path" (place p.Keeper_rest_surface.in_);
+           check Alcotest.bool "required by default" true p.Keeper_rest_surface.required
+       | _ -> Alcotest.fail "one parameter is declared")
+  | _ -> Alcotest.fail "one read is declared"
+
+(* A declaration refused for a reason of its own names that reason, even when
+   its [rest] table is wrong too. *)
+let test_the_declaration_s_own_reason_comes_first () =
+  let negative =
+    List.map
+      (fun line ->
+         if String.equal line {|renew_before_sec = 600|} then {|renew_before_sec = -1|} else line)
+      service
+  in
+  let reason = "renew_before_sec must be a non-negative integer" in
+  (* No token_env, so the [rest] table alone would be refused. *)
+  refuses (reason, String.concat "\n" (negative @ [ "[rest]"; base_url ]));
+  refuses (reason, String.concat "\n" (negative @ [ "[rest]"; base_url; token_env ]))
 
 let test_a_read_is_refused () =
   let with_parameters params lines = declaration ~reads:[ (lines, params) ] () in
@@ -260,6 +328,10 @@ let test_a_read_is_refused () =
     ; (path_rule, without_parameter (read_named "list_team_folders" "//v2/teams"))
     ; (path_rule, without_parameter (read_named "list_team_folders" "/v2/teams?x=1"))
     ; (path_rule, without_parameter (read_named "list_team_folders" "/v2/teams#f"))
+      (* The client reads an address up to a line break. *)
+    ; (path_rule, without_parameter (read_named "list_team_folders" "/v2/teams\n/else"))
+    ; (path_rule, without_parameter (read_named "list_team_folders" "/v2/teams\t"))
+    ; (path_rule, without_parameter (read_named "list_team_folders" "/v2/teams\r\nX: 1"))
     ; ( "rest.reads[0].path must be a path with a path parameter for every {name}"
       , without_parameter read )
     ; ("rest.reads[0].params must be an array of tables",
@@ -293,6 +365,7 @@ let test_a_parameter_is_refused () =
     ; ( "rest.reads[0].params[0].in must be \"path\" for a parameter named in the path"
       , naming [ {|name = "team_id"|}; {|in = "query"|} ] )
     ; ("rest.reads[0].params[0].in is required", naming_none [ {|name = "q"|} ])
+    ; ("rest.reads[0].params[0].in must be a string", naming_none [ {|name = "q"|}; {|in = 1|} ])
     ; ( "rest.reads[0].params[0].in must be \"path\" or \"query\""
       , naming_none [ {|name = "q"|}; {|in = "header"|} ] )
     ; ( "rest.reads[0].params[0].required must be a boolean"
@@ -322,6 +395,11 @@ let () =
         ; Alcotest.test_case "a parameter's empty description is as good as none" `Quick
             test_a_parameter_s_empty_description_is_as_good_as_none
         ; Alcotest.test_case "the table is refused" `Quick test_the_table_is_refused
+        ; Alcotest.test_case "the address names the host the client reads" `Quick
+            test_the_address_names_the_host_the_client_reads
+        ; Alcotest.test_case "the reads may be inline" `Quick test_the_reads_may_be_inline
+        ; Alcotest.test_case "the declaration's own reason comes first" `Quick
+            test_the_declaration_s_own_reason_comes_first
         ; Alcotest.test_case "a read is refused" `Quick test_a_read_is_refused
         ; Alcotest.test_case "a parameter is refused" `Quick test_a_parameter_is_refused
         ; Alcotest.test_case "the header, the prefix and the key's name are checked" `Quick

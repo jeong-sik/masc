@@ -47,11 +47,11 @@ type read = private {
       (** Says in one line what the read returns. A read cannot do without it,
           since it is what a model reads to choose a read. Never blank. *)
   path : string;
-      (** Starts with one [/] and holds no [?] or [#]. Every brace of it opens
-          a [{name}] or closes the one before it: none is left open, closed
-          with none open, or opened inside a name. Each [{name}] in it is one
-          parameter with {!in_} = {!Path}, and each path parameter is a
-          [{name}] in it. *)
+      (** Starts with one [/] and holds no [?], [#] or control character. Every
+          brace of it opens a [{name}] or closes the one before it: none is
+          left open, closed with none open, or opened inside a name. Each
+          [{name}] in it is one parameter with {!in_} = {!Path}, and each path
+          parameter is a [{name}] in it. *)
   params : param list;
       (** In declaration order. *)
 }
@@ -59,11 +59,15 @@ type read = private {
 type t = private {
   base_url : string;
       (** An [https://] address with a host, written with letters, digits and
-          [- _ . / :] only. It carries no user info, query or fragment. *)
+          [- _ . / :] only. It carries no user info, query or fragment. The
+          HTTP client connects to the host the text names. [https://1.2.3.4.5/x]
+          is refused, since the client would read the host as [1.2.3.4] and
+          send the key there. *)
   token_env : string;
-      (** The name of an entry of the Keeper's secrets. It has no whitespace
-          and no [=], since it becomes [NAME=value] on a command line and is
-          a name in an endpoint's allowlist. *)
+      (** The name of an entry of the Keeper's secrets: an ASCII letter or [_],
+          then ASCII letters, digits and [_]. The secret store writes an entry
+          under this shape only, and a command line receives it as
+          [NAME=value]. *)
   token_header : string;
       (** An HTTP field name: letters, digits and the token punctuation of
           RFC 9110. [Authorization] when the declaration names none. *)

@@ -342,13 +342,13 @@ Slack 이 그룹 DM 의 멘션을 `app_mention` 으로도 보내는지는 문서
 
 ### 3.11 R3 — 다이어그램 울타리를 그림으로 보낸다
 
-- 대시보드는 다이어그램 울타리를 그림으로 그린다. ` ```mermaid ` 를 비롯해 `keeper_chat_blocks.ml` 의 `is_pele_diagram_fence` 가 고르는 이름(`pie`·`gantt`·`timeline` 등 26개)은 저장될 때 `Mermaid` 블록이 된다. Slack 에서는 모두 코드로 보인다.
+- 대시보드는 다이어그램 울타리를 그림으로 그린다. ` ```mermaid ` 를 비롯해 `dashboard/src/lib/diagram-fence-tags.json` 에 있는 이름(`pie`·`gantt`·`flowchart` 등 32개)은 저장될 때 `Mermaid` 블록이 된다. Slack 에서는 모두 코드로 보인다.
 - 그리는 프로그램은 이미 있다. `masc-pele`(`tools/pele`, Pele 1.13.0 + resvg)은 JSON 요청 하나를 stdin 으로 받아 PNG 를 stdout 으로 낸다. 브라우저를 띄우지 않고 링크·외부 이미지를 열지 않는다.
 - 12-19 개발 호스트 실측: 노드 4개 flowchart(한국어 이름표)를 같은 요청으로 세 번 그렸다. 9.0초(첫 번째)·4.5초·3.8초가 걸렸다. 357×152 PNG 이고 한국어가 그려졌다. 요청과 명령은 이 절을 더한 PR 본문에 있다.
 
 **길**
 
-1. 지금 다이어그램 이름 목록은 두 벌이다. 대시보드의 `is_pele_diagram_fence` 는 대소문자를 가리고, TUI 의 `fence_kind`(`lib/masc_tui/ui/markdown.ml`)는 가리지 않는다. R3 은 공용 모듈에 목록 하나를 두고 대시보드·TUI·Slack 이 그것을 부른다. 대소문자는 가리지 않는다.
+1. 울타리 이름은 `Diagram_fence.is_diagram` 이 고른다. 목록은 `dashboard/src/lib/diagram-fence-tags.json` 하나이고, 서버의 채팅 블록·TUI·대시보드가 같은 파일을 읽는다. 이름은 앞뒤 공백을 떼고 소문자로 바꿔 비교한다.
 2. 스트림이 닫힌 다이어그램 울타리를 만나면 그 자리에서 글에서 뺀다. R2a 의 `Keeper_chat_slack_chart.split` 이 차트 울타리를 빼는 것과 같은 규칙이다. 끝나지 않은 울타리는 스트림에 싣지 않는다.
 3. 뺀 울타리는 비밀을 가린 본문(`keeper_chat_slack.ml` 의 `redact`)으로 바로 그리기 시작한다. 턴이 이어지는 동안 그리므로 답 끝에서 기다리는 시간이 줄어든다. 다 그린 그림은 가린 본문을 열쇠로 둔다. 마지막 글을 짤 때 같은 울타리를 그 열쇠로 찾는다.
    - 열쇠에 없는 울타리는 그때 그린다. 마지막 글은 전체를 가린 뒤 조각으로 나누므로(`reply_pieces`), 긴 울타리가 조각 경계에서 잘리면 열쇠가 달라질 수 있다.

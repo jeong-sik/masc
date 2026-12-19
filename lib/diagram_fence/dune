@@ -1,0 +1,30 @@
+; Diagram_fence — the fence names Pele draws as a diagram.
+;
+; dashboard/src/lib/diagram-fence-tags.json is the one list. The dashboard
+; imports it and the rule below gives OCaml the same names, so the server's
+; chat blocks, the TUI and the dashboard draw the same fences. It sits under
+; dashboard/ because every check that tracks dashboard inputs looks there,
+; as lib/server/dune reads dashboard/src/lib/artifact-foundation/tokens.json.
+; The script stops the build on a name no reader could match (empty, not
+; lowercase, repeated).
+
+(include_subdirs no)
+
+(library
+ (name masc_diagram_fence)
+ (public_name masc.diagram_fence)
+ (wrapped false)
+ (modules diagram_fence diagram_fence_names)
+ (private_modules diagram_fence_names)
+ (flags
+  (:standard -w +4 -w +33)))
+
+(rule
+ (target diagram_fence_names.ml)
+ (action
+  (with-stdout-to
+   %{target}
+   (run
+    python3
+    %{dep:../../scripts/diagram-fence-tags-ml.py}
+    %{dep:../../dashboard/src/lib/diagram-fence-tags.json}))))

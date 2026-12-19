@@ -887,6 +887,8 @@ let test_pele_diagram_fences_and_alphatex_code () =
   let diagram_tags =
     [ "xychart-beta"; "pie"; "radar-beta"; "sankey-beta"; "treemap-beta"
     ; "quadrantChart"; "gantt"; "timeline"; "venn-beta"; "pele"
+      (* The dashboard drew these before the server did; one list now. *)
+    ; "flowchart"; "sankey"; "venn"; "radar"; "treemap"; "quadrant"
     ]
   in
   List.iter

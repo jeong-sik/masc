@@ -323,6 +323,7 @@
   masc_types
   masc_core
   masc_string_util
+  masc_diagram_fence
   masc_gate
   masc_pulse
   masc_compression

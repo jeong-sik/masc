@@ -194,3 +194,91 @@ files. It ran as the ones above did:
 ```sh
 python3 -I gen_stream_goldens.py SRC test/fixtures/signal_triggers
 ```
+
+## OS readers
+
+`test/test_signal_triggers_os.ml` and `test/test_signal_triggers_fs.ml`
+check the readers and diffs of `lib/signal_triggers` that take a
+command's output, a directory listing or a poll. Python 3.14.4 wrote
+these files from `detectors.py`, `bridge.py` and `watchers.py` at the
+same commit, `19b2885f399`; `watchers.py` last changed in `c4e91c6c36b`.
+
+- `wifi.json`: `parse_macos_wifi_ssid` (`macos`),
+  `parse_linux_wifi_ssid(..., nmcli=True)` (`nmcli`), and the line of
+  `_probe_wifi_ssid` that reads `iwgetid -r` (`iwgetid`).
+- `device.json`: `parse_macos_bluetooth_json`,
+  `parse_macos_thunderbolt_usb_json`, `parse_linux_bluetoothctl` and
+  `parse_linux_lsusb`, each as the signals `diff_device_sets` gives
+  against no devices; and `diffs`, runs of `run_device_watcher` between
+  two of those rows (`previous` and `current` are row numbers) with a
+  name filter.
+- `git.json`: `probe_git_repo` over the outputs and exit codes of its
+  four git commands (`probe`), and `run_git_watcher` between two states
+  (`diffs`).
+- `process.json`: `parse_ps_output` with a filter and pids to leave out
+  (`parse`), and `run_process_watcher` between two outputs (`diffs`).
+- `power.json`: `parse_macos_pmset_batt` (`pmset`),
+  `parse_linux_power_supply` over a stand-in for
+  `/sys/class/power_supply` (`supplies`, each file as its bytes or
+  absent), `run_power_battery_watcher` over a run of `pmset` texts with a
+  threshold (`watch`), and the thresholds it refuses.
+- `http_poll.json`: `run_http_poll_watcher` over runs of
+  `HttpPollState`s (`diffs`; a body is a list of numbers into
+  `chunks`), and SHA-256 over bodies cut into chunks (`bodies`).
+- `fs.json`: `validate_fs_glob_pattern` (`globs`),
+  `scan_directory_snapshot` over real directories (`trees` holds each
+  tree once; a `scans` row names one by number), one name alone in a
+  directory against one pattern part (`matches`), and runs of
+  `run_fs_watcher` that change a tree once (`diffs`).
+
+Command output is `raw` when it is UTF-8, else `raw_hex`. The
+generator ran each command reader on the bytes as the bridge decoded
+them: `text=True` for git, ps and pmset (bytes that are not UTF-8
+replaced, CR LF and CR turned into LF), `.decode("utf-8", "replace")`
+for the rest. Rows pin the cases one random row seldom draws: a final
+sigma in the middle of a command, `int()`'s underscores and 4,300-digit
+limit, `AC Power` outside the quotes, a body that changes without
+changing length, a file that changes size and keeps its time, and
+thirty `**` in a row.
+
+The volume the generator ran on ignores case (`case_insensitive`): a
+pattern part without `*`, `?` or `[` finds an entry whatever its case.
+The test's tree folds ASCII case when the flag is set. The generator
+leaves out scans where such a part finds an entry only by folding
+case outside ASCII or Unicode form; it left out none.
+
+The files hold OCaml's result. Where OCaml differs from Python on
+purpose, Python's own result is next to it as `python`:
+
+- `nmcli -t` writes `\` in an SSID as `\\` and `:` as `\:`. OCaml
+  reads both; Python read only `\:` and kept `\\` (`nmcli_differ`).
+- system_profiler JSON is read as `Signal_json` reads JSON: OCaml
+  refuses `NaN`, `Infinity`, `1e400`, an unpaired surrogate and nesting
+  past 64, which Python's `json.loads` read. A non-empty list or object
+  in a name, vendor, product, serial or address is missing to OCaml;
+  Python wrote its `str()`.
+- A pid an OCaml `int` cannot hold is not a process (`parse_differ`).
+- A pattern with no part left (`.`, `./`) is refused, where Python
+  raised only at the first scan; one that ends in `/` is refused, where
+  Python found no files (`glob_differ`).
+- The changes of a scan come created and modified first, then deleted,
+  each in path order; Python sent them in the order `scandir` listed
+  the files (`diff_differ`).
+
+Two more differences have no rows. A name that is not UTF-8 is never
+matched, nor a directory so named entered: the signal could not carry
+it, and macOS refuses such names (`EILSEQ`). Modification times are compared as
+float seconds, which tell apart times about 240 ns apart today; Python
+compared integer nanoseconds.
+
+Lowercase, whitespace and decimal digits come from Unicode 18.0.0
+(uucp); Python 3.14.4 used Unicode 16.0.0. A character added or
+changed after 16.0.0 may read differently.
+
+The generator is not kept in the repository; its source is in a comment
+on the PR that added these files. It ran as the ones above did, with
+`watchers.py` in the same folder:
+
+```sh
+python3 -I gen_os_goldens.py SRC test/fixtures/signal_triggers
+```

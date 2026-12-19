@@ -4801,8 +4801,21 @@ describe('workspaces/work', () => {
       { container },
     )
     await flushUi(6)
-    ;[...container.querySelectorAll<HTMLButtonElement>('.md-detail button')]
-      .find((button) => button.textContent?.trim() === 'Delete Task')!.click()
+    const press = (root: ParentNode | null, name: string) =>
+      [...(root?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find((button) => button.textContent?.trim() === name)!.click()
+    // Deleting cannot be undone, so the first press only asks.
+    press(container.querySelector('.md-detail'), 'Delete Task')
+    await flushUi(2)
+    expect(deleted).toBe(false)
+    const confirm = () => container.querySelector('.md-detail [data-testid="task-delete-confirm"]')
+    expect(confirm()?.textContent).toContain('되돌릴 수 없습니다')
+    press(confirm(), '취소')
+    await flushUi(2)
+    expect(confirm()).toBeNull()
+    expect(deleted).toBe(false)
+    press(container.querySelector('.md-detail'), 'Delete Task')
+    await flushUi(2)
+    press(confirm(), '삭제 확인')
     await flushUi(12)
 
     expect(inspectedIds(fetchMock)).toHaveLength(2)

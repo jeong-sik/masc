@@ -190,7 +190,7 @@ let test_unreadable () =
 
 (* Directories read for a glob of several [**] over a chain of [a]: at
    most once for each directory and part still to apply, and once each
-   for a [**] that ends the glob. *)
+   for a [**] that ends the glob or comes before a pattern. *)
 let test_reads () =
   let depth = 30 in
   let chain = List.init depth (fun level -> (List.init (level + 1) (fun _ -> "a"), S.Fs.Directory)) in
@@ -206,6 +206,7 @@ let test_reads () =
     [
       ("**/a/**/a/**/a/**/f", directories * List.length [ "**"; "a"; "**"; "a"; "**"; "a"; "**"; "f" ]);
       ("**", directories);
+      ("**/*", directories);
       ("a/**", depth);
     ]
 

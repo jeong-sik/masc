@@ -57,3 +57,8 @@ val local_day : float -> Iana_zone.t -> (int, [> Addon_records.Errors.log_error 
 
 val iso_date : int -> string
 (** The date of a day count as [YYYY-MM-DD]. *)
+
+val days_before : int -> int -> (int, [> Addon_records.Errors.log_error ]) result
+(** [days_before day count], the day [count] days earlier. A day before
+    0001-01-01 is refused, where Python's [date - timedelta] raised
+    OverflowError. *)

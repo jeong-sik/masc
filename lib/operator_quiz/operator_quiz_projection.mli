@@ -19,7 +19,8 @@ val scorecard_rows : Session.t list -> Iana_zone.t -> (Operator_quiz_row.t list,
     graded answers whose local day is within that many days up to the
     anchor. The anchor is the local day of the latest answer, not the
     calendar, so an observation with nothing new gives the same rows. No
-    answer yet, no rows. *)
+    answer yet, no rows. A graded answer in a window that would start
+    before 0001-01-01 is refused, as Python raised for it. *)
 
 val review_rows : Session.t list -> Operator_quiz_grading.item list -> (Operator_quiz_row.t list, [> error ]) result
 (** The wrong-answer note: one [quiz/review] row per item whose latest

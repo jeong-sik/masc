@@ -135,3 +135,8 @@ let iso_date days =
   let month = if shifted_month < 10 then shifted_month + 3 else shifted_month - 9 in
   let year = year_of_era + (era * 400) + if month <= 2 then 1 else 0 in
   Printf.sprintf "%04d-%02d-%02d" year month day
+
+let days_before day count =
+  let start = day - count in
+  if start >= first_day then Ok start
+  else Error (`Log_error (Printf.sprintf "%d days before %s is before 0001-01-01" count (iso_date day)))

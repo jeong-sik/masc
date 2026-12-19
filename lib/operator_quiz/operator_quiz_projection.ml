@@ -68,8 +68,11 @@ let scorecard_rows sessions zone =
           else match days with
             | None -> Ok (Some (posed, verdict))
             | Some days ->
+              (* Python computed the start for each graded attempt, so a
+                 window with none never reaches a start before year 1. *)
+              let* start = Row.days_before anchor (days - 1) in
               let* day = Row.local_day at zone in
-              Ok (if anchor - (days - 1) <= day && day <= anchor then Some (posed, verdict) else None)) attempts in
+              Ok (if start <= day && day <= anchor then Some (posed, verdict) else None)) attempts in
       let inside = List.filter_map Fun.id inside in
       let correct, incorrect, skipped = verdict_counts (List.map snd inside) in
       let misses = List.fold_left (fun misses ((posed : Event.Posed.t), verdict) ->

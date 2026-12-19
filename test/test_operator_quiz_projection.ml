@@ -266,6 +266,27 @@ let a_row_id_is_the_python_workers () =
   Alcotest.(check string) "quotes" "aab40905361fa8b5282334fffd6ec2e3917f6a4da71bd8d3723401da77cf7eb6"
     (Row.stable_id Row.Questions {|s01/q"1\|})
 
+(* Python raised OverflowError for a date before 0001-01-01: the local day
+   of an answer, and the start of a window computed for a graded answer. *)
+let a_day_before_the_year_1_is_refused () =
+  let year_one = -62135596800. in
+  let utc = zone "UTC" in
+  let observed zone at given =
+    Projection.observation ~scopes:(fun _ -> None) ~zone ~now:(at +. 10.)
+      (ok "fold" (Q.Session.fold (answered 1 "i1" "ledger" at given))) in
+  let refused label result = match result with
+    | Ok _ -> Alcotest.failf "%s: rows" label
+    | Error _ -> () in
+  let anchors label result =
+    List.map (fun (row : Row.t) -> field "anchor_local_date" row) (rows Row.Scorecard (ok label result)) in
+  refused "New York, an hour into 0001-01-01 UTC" (observed (zone "America/New_York") (year_one +. 3600.) Wrote);
+  refused "a 30-day window from 0001-01-07" (observed utc (year_one +. (6. *. 86400.) +. 10.) Incorrect);
+  let day_30 = List.init 4 (fun _ -> `String "0001-01-30") in
+  Alcotest.(check (list value)) "a 30-day window from 0001-01-01" day_30
+    (anchors "day 30" (observed utc (year_one +. (29. *. 86400.) +. 10.) Incorrect));
+  Alcotest.(check (list value)) "no graded answer, no window start" (List.init 4 (fun _ -> `String "0001-01-07"))
+    (anchors "written" (observed utc (year_one +. (6. *. 86400.) +. 10.) Wrote))
+
 let () =
   let case name test = Alcotest.test_case name `Quick test in
   Alcotest.run "operator_quiz_projection"
@@ -295,4 +316,5 @@ let () =
           a_written_latest_answer_is_not_open_debt_and_gets_no_review_row ];
       "rows",
       [ case "a local day turns at the zone's midnight" a_local_day_turns_at_the_zones_midnight;
-        case "a row id is the Python worker's" a_row_id_is_the_python_workers ] ]
+        case "a row id is the Python worker's" a_row_id_is_the_python_workers;
+        case "a day before the year 1 is refused" a_day_before_the_year_1_is_refused ] ]

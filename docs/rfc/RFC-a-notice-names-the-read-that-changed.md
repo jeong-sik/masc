@@ -426,7 +426,7 @@ TUI: `dashboard_observation` 프레임의 모르는 topic 을 다른 디코드 �
 | `Keeper Tool_approval_waits` | `keeper_composite`(K), `gate`(W) | `tool_approval_waits`(K) | ③ `KeeperToolApprovalsQuery` |
 | `Keeper Tool_approval_mode` | 같음 | `tool_approval_mode`(K) | 도구 승인 모드(`dashboard/src/workspaces/keepers/keepers-api.ts:1826`) |
 | `Keeper Asks` | 같음 | `keeper_asks`(K) | `KeeperAsksOpenQuery`(`dashboard/src/api/keeper-asks-read.ts:30`) |
-| `Keeper Event_queue`, `Waiting_inventory (Event_queue \| Chat_operation)` | 같음 | `keeper_queue`(K) | 서버의 REST composite 캐시(§3.5). 대시보드·TUI 에는 따를 읽기가 없다 |
+| `Keeper Event_queue`, `Waiting_inventory (Event_queue \| Chat_operation)` | 같음 | `keeper_queue`(K) | 서버의 REST composite 캐시(§3.5). 대시보드는 예약 쪽·이력(`schedules`)이 따른다. 예약 쪽은 Workspace 읽기라 그 Keeper 를 읽을 수 없는 사람은 이 알림을 받지 않는다. 예약된 깨움이 큐에서 움직이면 서버가 Workspace `scheduled_automation` 도 낸다(`server_keeper_event_queue_broadcast.ml:29-41`). 그 알림이 예약 증거를 바꾸는 큐 변경을 모두 덮는지 확인한 뒤 이 줄을 뺀다(L7) |
 | `Keeper Waiting_inventory (Approval_count \| Approval_detail)` | 같음 | `gate_queue`(W) | ④ `DashboardGateQueueQuery` |
 | `Gate Approvals` (`approval:*`) | `gate`, `gate_tool_events` | `gate_queue`, `gate_tool_events` | ④ |
 | `Keeper_approval_audit` | `keeper_composite`(K), `gate`·`gate_tool_events`·`telemetry`(W) | `gate` 자리만 `gate_queue` | ④ |

@@ -62,15 +62,15 @@ function keeperSchedulesUrl(keeperName: string): string {
  * again, once per `WORK_READ_COALESCE_MS` however many reasons arrive in it,
  * when:
  * - the server announces a schedule or a Keeper queue change;
- * - the event stream reconnects, drops, or says it skipped events.
+ * - the event stream comes back and may have missed announcements.
  * These reach a page whose last read failed too, which the cache has nothing
  * to mark stale on. A write from this card reads the page itself.
  *
- * A dropped stream or skipped events are announcements the cache never heard,
- * so a gap marks every schedule page stale first, as the schedule screen does:
- * a page read less than its fresh time ago would otherwise be served again
- * unread. The card then reads for every kind of gap, so that while the stream
- * is down the rows are either fresh or shown with the reason the read failed.
+ * A drop alone says nothing about the ledger, so the rows stay current and
+ * keep their changes on offer. The stream that follows says whether it may
+ * have missed announcements, and then every cached answer is stale and the
+ * card reads. A change sent from rows read before the drop names the instance
+ * it expects, and the server refuses it if the schedule moved on.
  *
  * A read that fails after one that succeeded keeps the rows, with the failure
  * beside them.
@@ -89,8 +89,9 @@ function useKeeperSchedules(keeperName: string): Observed<ScheduleProjection> {
         if (isEpochCurrent(epoch)) void loadSchedulePage(url, 'sse')
       }, WORK_READ_COALESCE_MS)
     }
-    // A notice has already marked the page stale, and a stream that may be behind has marked every
-    // answer stale.
+    // A notice this build knows has already marked the page stale, and a stream that may be behind has
+    // marked every answer stale. A name it does not know marks no cached answer, so that read can be
+    // answered from the cache until the page's fresh time passes.
     const stopFollowing = followReads(SCHEDULE_READS, readSoon)
     return () => {
       stopFollowing()

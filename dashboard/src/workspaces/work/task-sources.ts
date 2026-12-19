@@ -520,8 +520,10 @@ export function useWorkTaskSources(active: boolean): void {
         if (isEpochCurrent(epoch)) void loadTaskSources('sse')
       }, WORK_READ_COALESCE_MS)
     }
-    // A notice has already marked the answers it names stale, and a stream
-    // that may be behind has marked every answer stale.
+    // A notice this build knows has already marked the answers it names
+    // stale, and a stream that may be behind has marked every answer stale.
+    // A name it does not know marks no cached answer, so that read can be
+    // answered from the cache until its fresh time passes.
     const stopFollowing = followReads([...PLANNING_READS, ...TASK_READS], () => {
       if (isEpochCurrent(epoch)) refresh()
     })

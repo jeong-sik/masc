@@ -8,6 +8,7 @@ type source = {
   complete : bool;
   detail : string option;
   observations : (string * Yojson.Safe.t) list list;
+  snapshot_evidence : Yojson.Safe.t option;
 }
 
 let ( let* ) = Result.bind
@@ -58,6 +59,25 @@ let rec finite = function
 
 let json_string = function Some text -> `String text | None -> `Null
 
+let lowercase_sha256 digest =
+  String.length digest = 64
+  && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) digest
+
+let evidence_item item =
+  let* fields = object_value "evidence item" item in
+  let* sha256 = optional "sha256" (field fields "sha256") in
+  let* () = match sha256 with
+    | Some digest when not (lowercase_sha256 digest) ->
+      Error "sha256 must be a lowercase SHA-256 digest or null"
+    | Some _ | None -> Ok () in
+  let* uri = nonempty "evidence.uri" (field fields "uri") in
+  Ok (`Assoc [ "uri", `String uri; "sha256", json_string sha256 ])
+
+let evidence = function
+  | `List items -> all evidence_item items
+  | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ ->
+    Error "evidence must be an array"
+
 let sources_of_json = function
   | `List items ->
     all (fun item ->
@@ -72,7 +92,11 @@ let sources_of_json = function
       let* complete = boolean "complete" (field fields "complete") in
       let* detail = optional "detail" (field fields "detail") in
       let* observations = all (object_value "observation") observations in
-      Ok { source_id; incarnation; cursor; complete; detail; observations }) items
+      let* snapshot_evidence = match field fields "snapshot_evidence" with
+        | `Null -> Ok None
+        | (`Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `String _) as item ->
+          Result.map Option.some (evidence_item item) in
+      Ok { source_id; incarnation; cursor; complete; detail; observations; snapshot_evidence }) items
   | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ ->
     Error "sources must be an array"
 
@@ -123,27 +147,9 @@ let stable_id parts =
   Buffer.add_char buffer ']';
   Ok (Digestif.SHA256.(digest_string (Buffer.contents buffer) |> to_hex))
 
-let lowercase_sha256 digest =
-  String.length digest = 64
-  && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) digest
-
-let evidence = function
-  | `List items ->
-    all (fun item ->
-      let* fields = object_value "evidence item" item in
-      let* sha256 = optional "sha256" (field fields "sha256") in
-      let* () = match sha256 with
-        | Some digest when not (lowercase_sha256 digest) ->
-          Error "sha256 must be a lowercase SHA-256 digest or null"
-        | Some _ | None -> Ok () in
-      let* uri = nonempty "evidence.uri" (field fields "uri") in
-      Ok (`Assoc [ "uri", `String uri; "sha256", json_string sha256 ])) items
-  | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ ->
-    Error "evidence must be an array"
-
 let source_keys = [ "source_id"; "incarnation"; "source_event_id" ]
 
-let row source observation ~lane ~subject ~title ~fields =
+let row ?(more_evidence = []) source observation ~lane ~subject ~title ~fields =
   let* event_id = nonempty "observation.id" (field observation "id") in
   let* id = stable_id [ source.source_id; source.incarnation; event_id ] in
   let* observed_at = number "observed_at" (field observation "observed_at") in
@@ -159,7 +165,7 @@ let row source observation ~lane ~subject ~title ~fields =
       "fields", `Assoc (("source_id", `String source.source_id)
                         :: ("incarnation", `String source.incarnation)
                         :: ("source_event_id", `String event_id) :: fields);
-      "evidence", `List evidence; "related_ids", `List [] ])
+      "evidence", `List (evidence @ more_evidence); "related_ids", `List [] ])
 
 let typed name = `Assoc [ "type", `String name ]
 let nullable_string = `Assoc [ "type", `List [ `String "string"; `String "null" ] ]

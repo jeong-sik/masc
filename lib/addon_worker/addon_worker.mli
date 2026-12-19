@@ -14,12 +14,15 @@ type source = private {
   complete : bool;
   detail : string option;
   observations : (string * Yojson.Safe.t) list list;
+  snapshot_evidence : Yojson.Safe.t option;
+      (** The host's own copy of a file source, as [{uri, sha256}]. *)
 }
 
 val sources_of_json : Yojson.Safe.t -> (source list, string) result
 (** Every source names a nonempty [source_id] and [incarnation], a
     [complete] flag and an array of observation objects. [cursor] and
-    [detail] are nonempty strings or null. *)
+    [detail] are nonempty strings or null; [snapshot_evidence] is null or
+    one evidence item. *)
 
 val coverage : source -> Yojson.Safe.t
 (** What this worker read of the source, as the host's output schema asks. *)
@@ -31,6 +34,7 @@ val stable_id : string list -> (string, string) result
     not valid UTF-8 is an error. *)
 
 val row :
+  ?more_evidence:Yojson.Safe.t list ->
   source ->
   (string * Yojson.Safe.t) list ->
   lane:string ->
@@ -41,7 +45,8 @@ val row :
 (** One event row for one observation. The observation must carry a
     nonempty [id], a finite [observed_at], an optional [actor] and an
     [evidence] array of [{uri, sha256}]. The row's fields start with the
-    source, its incarnation and the observation id, then [fields]. *)
+    source, its incarnation and the observation id, then [fields].
+    [more_evidence] follows the observation's own evidence. *)
 
 val input_schema : Yojson.Safe.t
 val output_schema : Yojson.Safe.t

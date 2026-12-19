@@ -1,5 +1,5 @@
 ; A test-only add-on worker on masc.addon_worker. It asks the host model once
-; and writes one row. The Docker probe (bin/lane_fusion_container_probe.ml)
+; and writes one row. The Docker probe (bin/lane_container_probe.ml)
 ; runs it in a real container; test_addon_worker drives it in process.
 
 (library

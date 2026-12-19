@@ -2,7 +2,7 @@
    test-only operator access at startup
    ({!Runtime_account_access.For_testing.publish_test_operator_access}).
    Non-[test_*] helper executables that link [masc_test_deps] (such as
-   [lane_fusion_container_probe]) fall back to
+   [lane_container_probe]) fall back to
    {!Runtime_account_access.publish_host_tool}.
 
    A process publishes its access once. A test that publishes another access

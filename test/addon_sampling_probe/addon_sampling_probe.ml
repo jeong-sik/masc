@@ -51,7 +51,8 @@ let observe (context : Mcp_protocol_eio.Server.context) ~binding sources =
         | Text { text; _ } -> Ok text
         | Image _ -> Error "the host model answered without text" in
       let* row =
-        Addon_worker.row source observation ~lane:"probe/computation" ~subject:source.source_id
+        Addon_worker.row source observation ~more_evidence:(Option.to_list source.snapshot_evidence)
+          ~lane:"probe/computation" ~subject:source.source_id
           ~title:"Sampling probe"
           ~fields:[ "text", `String answer_text; "model", `String answer.model;
                     "model_evidence", host_evidence answer ] in

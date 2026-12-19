@@ -5,7 +5,7 @@ package installations. It does not change configuration or enable/disable lanes.
 The existing standalone and Lane Add-on endpoints remain available for detail
 and management.
 
-The response has `schema: "masc.lane-inventory/v1"`, a numeric Unix-second
+The response has `schema: "masc.lane-inventory/v2"`, a numeric Unix-second
 `observed_at`, `rows`, `package_read`, and `exact_snapshot`. The latter is the
 complete existing standalone snapshot, including its observed time, source count
 and truncation fields. Admission is captured once for both common rows and that

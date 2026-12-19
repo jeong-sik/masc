@@ -592,7 +592,7 @@ assignments. Unknown keys are load errors.
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `max-context` | positive int | per-binding window override |
-| `max-concurrent` | positive int | static client-side cap. **Omitted means no cap and no admission at all**: the binding dispatches straight out and stops only when the provider itself refuses (HTTP 429). Whether HTTP bindings should be required to declare it is open (#25401); the exception is an official-client runtime an enabled exact-output lane lists in `slots` (a CLI slot), whose binding **must** declare it (the seats: client processes the lane may run at once) — omitting it refuses the load with `Exact_lane_cli_slot_unservable`, reason `Seats_undeclared` (§7). `0` or negative is a load error |
+| `max-concurrent` | positive int | static client-side cap. **Omitted means no cap and no admission at all**: the binding dispatches straight out and stops only when the provider itself refuses (HTTP 429). Whether HTTP bindings should be required to declare it is open (#25401); the exception is an official-client runtime an enabled exact-output lane lists in `slots` (a CLI slot), whose binding **must** declare it (the seats: client processes the lane may run at once) — omitting it refuses the load with `Exact_lane_cli_slot_seats_undeclared` (§7). `0` or negative is a load error |
 | `max-tokens` | positive int | per-request output budget; omitted lets the provider default decide (ollama.com/v1 defaults to 65536) |
 | `disable-parallel-tool-use` | bool, default `false` | limit responses to one tool call |
 | `price-input`, `price-output` | float | per-million pricing override (catalog otherwise) |
@@ -663,7 +663,7 @@ list:
 | --- | --- |
 | an official-client runtime (`claude-code`, `codex-app-server`, `acp`) | CLI slot: one client run per call |
 | an Agent Core runtime (Messages, Chat Completions, Ollama, Gemini, Vertex) | HTTP slot. One whose provider declares no `exact-body-timeout-s` stays degraded (Deadline rule below) |
-| a declared binding or provider switched off with `enabled = false` | not admitted; listed as dropped with reason `disabled`, whatever its kind |
+| a declared binding or provider switched off with `enabled = false` | not admitted, whatever its kind: the projection lists it in `dropped_slots` and boot logs it as turned off. Neither boot nor the install preflight refuses it |
 | nothing, with the default catalog | load error naming the id |
 | nothing, with an `AGENT_CORE_MODEL_CATALOG` replacement catalog | an HTTP target; the registry admits or drops it when it publishes |
 
@@ -684,11 +684,12 @@ that frees.
 **Seats rule** (#53025): an enabled lane whose `slots` entry resolves to an
 official client whose binding declares no `max-concurrent` is refused at load,
 built-in and add-on lanes alike. The refusal is
-`Exact_lane_cli_slot_unservable` with reason `Seats_undeclared`
+`Exact_lane_cli_slot_seats_undeclared`
 (`lib/runtime/runtime_config_error.ml`); it names the lane table, the slot and
 the provider, and tells you to add `max-concurrent = <seats>` to the binding
 table of that runtime. A raw-config save is refused the same way. A lane with
-`enabled = false` is not checked. See
+`enabled = false` is not checked, nor is a slot whose binding or provider is
+switched off. See
 [lane add-on TOML](guides/lane-addon-toml.md) and
 [provider admission fairness](guides/provider-admission-fairness.md).
 
@@ -765,7 +766,7 @@ An uncatalogued Anthropic-dialect endpoint instead states `kind =
 | `cli_slots` key in an exact-output lane table | every slot goes in the one `slots` list; move the entries to the end of `slots` (§7) |
 | `[runtime].spare` naming no declared `[runtime.lanes]` table | `Spare_lane_refused` (`Spare_names_exact_lane`, `Spare_names_runtime`, `Spare_not_declared`): the spare is a conversation lane |
 | `[runtime].spare` that is not a string, a `[runtime.spare]` table included | the key holds one lane id |
-| official-client `slots` entry of an enabled exact-output lane whose binding declares no `max-concurrent` | `Exact_lane_cli_slot_unservable`, reason `Seats_undeclared`: the lane cannot bound the client processes it starts (§7); not checked for a disabled lane |
+| official-client `slots` entry of an enabled exact-output lane whose binding declares no `max-concurrent` | `Exact_lane_cli_slot_seats_undeclared`: the lane cannot bound the client processes it starts (§7); not checked for a disabled lane |
 | `catalog-provider` naming no catalog row, beside the provider's own catalog row id, spelling a row alias, or beside `kind` | `Catalog_provider_refused` (`Names_no_row`, `Beside_own_row`, `Names_alias`, `Beside_kind`): the row must be named unambiguously (§2); checked only for an enabled provider named by an enabled binding |
 
 Discovery (not load-time): an uncatalogued provider with no credentials

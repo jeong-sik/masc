@@ -263,9 +263,12 @@ max-concurrent = 4
   with the slots that remain. The deployment preflight refuses the same
   runtime.toml and names the lane, the slot's position and id, and what to
   write, so an install does not quietly shorten a lane. That covers an
-  account without `catalog-provider`, a mistyped or removed id, a binding
-  switched off with `enabled = false` that a lane still names. A lane switched
-  off with `enabled = false` is not checked.
+  account without `catalog-provider` and a binding that resolves to no
+  catalog row. With the default catalog, an id that names no runtime is
+  refused earlier, at load. A slot whose binding or provider is switched off
+  with `enabled = false` is left out on purpose: boot logs it as turned off
+  and the preflight passes it. A lane switched off with `enabled = false` is
+  not checked.
 - The admission wait record carries the catalog row in its provider field, so
   `masc:provider_admission:waited` no longer separates these accounts by
   provider.

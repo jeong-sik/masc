@@ -200,6 +200,17 @@
  (package masc)
  (libraries masc.codex_walk_hook))
 
+;; What the Codex walk measurement hands to Codex beside the hook
+;; (lib/codex_asks_first_measure): the hooks that are broken on purpose and
+;; the probe MCP server. The server runs that measurement before a Codex
+;; candidate carries a walk, so the program is installed beside masc.
+(executable
+ (name masc_codex_walk_probe)
+ (modules masc_codex_walk_probe)
+ (public_name masc-codex-walk-probe)
+ (package masc)
+ (libraries unix yojson))
+
 (executable
  (name masc_exec_ssh_bootstrap)
  (modules masc_exec_ssh_bootstrap)

@@ -69,21 +69,18 @@ let with_directory prefix f =
   Fun.protect ~finally (fun () -> f directory)
 ;;
 
-(* The probe is built beside this executable and the walk hook in [bin]
-   ([deps] of the test stanza). Codex starts them from another directory, so
-   the paths are made absolute. *)
-let beside_this_executable relative =
+(* The walk hook and the probe are built in [bin] ([deps] of the test
+   stanza). Codex starts them from another directory, so the paths are made
+   absolute. *)
+let built_in_bin name =
   let own = Sys.executable_name in
   let own = if Filename.is_relative own then Filename.concat (Sys.getcwd ()) own else own in
-  Filename.concat (Filename.dirname own) relative
-;;
-
-let probe_program () = beside_this_executable "codex_asks_first_probe.exe"
-
-let hook_program () =
   Unix.realpath
-    (beside_this_executable (Filename.concat "../../bin" "masc_codex_walk_hook.exe"))
+    (Filename.concat (Filename.dirname own) (Filename.concat "../../bin" name))
 ;;
+
+let probe_program () = built_in_bin "masc_codex_walk_probe.exe"
+let hook_program () = built_in_bin "masc_codex_walk_hook.exe"
 
 (* A hook that never answers takes its limit on every call, so that turn
    is given the short one. *)

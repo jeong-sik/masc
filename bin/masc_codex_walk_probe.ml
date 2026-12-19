@@ -6,9 +6,13 @@
    message it is sent; which of them belong to starting a session is the
    measurement's to say.
 
-     codex_asks_first_probe hook <log> exit-one
-     codex_asks_first_probe hook <log> never-answer <seconds>
-     codex_asks_first_probe mcp <log> <resource uri> *)
+     masc-codex-walk-probe hook <log> exit-one
+     masc-codex-walk-probe hook <log> never-answer <seconds>
+     masc-codex-walk-probe mcp <log> <resource uri>
+
+   It is installed beside masc because the server runs the same measurement
+   (§7 layer 3b). It links nothing of MASC: Codex starts it with the
+   environment Codex chooses. *)
 
 let append_line path line =
   let fd = Unix.openfile path [ Unix.O_WRONLY; Unix.O_APPEND; Unix.O_CREAT ] 0o600 in
@@ -174,7 +178,7 @@ let () =
   | [ _; "mcp"; log; resource_uri ] -> mcp ~log ~resource_uri
   | _ ->
     prerr_endline
-      "usage: codex_asks_first_probe (hook <log> (exit-one | never-answer <seconds>) | mcp \
+      "usage: masc-codex-walk-probe (hook <log> (exit-one | never-answer <seconds>) | mcp \
        <log> <resource uri>)";
     exit usage_status
 ;;

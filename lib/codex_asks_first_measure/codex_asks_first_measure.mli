@@ -29,8 +29,8 @@ type limits =
 
 type setting =
   { probe_program : string
-  (** The [codex_asks_first_probe] executable, by an absolute path: the hooks
-      that are broken on purpose and the probe MCP server. *)
+  (** The probe executable ([bin/masc_codex_walk_probe.ml]), by an absolute
+      path: the hooks that are broken on purpose and the probe MCP server. *)
   ; hook_program : string
   (** The walk hook executable ([bin/masc_codex_walk_hook.ml]), by an
       absolute path: the hook a walk runs. A turn whose hook refuses or

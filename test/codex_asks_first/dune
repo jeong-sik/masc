@@ -2,23 +2,17 @@
 ; Codex executable
 ; (docs/rfc/RFC-a-walk-runs-on-a-runtime-that-asks-first.md §4.4).
 
-; The broken hooks and the MCP server the measurement hands to Codex. It
-; links nothing of MASC: Codex starts it with the environment Codex chooses.
-(executable
- (name codex_asks_first_probe)
- (modules codex_asks_first_probe)
- (libraries unix yojson))
-
 ; The Codex executable is named by MASC_TEST_CODEX_CLI. Without it the cases
 ; are skipped; a run of the test workflow that selects this suite installs
 ; codex-cli and sets it. The hook that refuses or admits is the one a walk
-; runs, bin/masc_codex_walk_hook.exe.
+; runs, bin/masc_codex_walk_hook.exe; the broken hooks and the probe MCP
+; server are bin/masc_codex_walk_probe.exe.
 (test
  (name test_codex_asks_first)
  (modules test_codex_asks_first)
  (deps
-  codex_asks_first_probe.exe
   ../../bin/masc_codex_walk_hook.exe
+  ../../bin/masc_codex_walk_probe.exe
   (env_var MASC_TEST_CODEX_CLI))
  (libraries
   alcotest

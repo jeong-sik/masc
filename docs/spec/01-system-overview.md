@@ -121,6 +121,7 @@ MASC는 최상위 public library(`masc`)와 `lib/` 아래의 도메인별 내부
 | `masc_exec_shim` | `masc-exec-shim` | `bin/masc_exec_shim.ml` | Keeper 명령 실행 격리 심(shim). |
 | `masc_exec_ssh_bootstrap` | `masc-exec-ssh-bootstrap` | `bin/masc_exec_ssh_bootstrap.ml` | `remote_ssh` 샌드박스 부트스트랩 헬퍼. |
 | `masc_codex_walk_hook` | `masc-codex-walk-hook` | `bin/masc_codex_walk_hook.ml` | Codex 가 도구를 부르기 전에 띄우는 훅. 서버의 창구에 Unix 소켓으로 묻고 종료 코드(허락 0, 거절 2)로 답한다. 서버 코드를 링크하지 않는다. |
+| `masc_codex_walk_probe` | `masc-codex-walk-probe` | `bin/masc_codex_walk_probe.ml` | Codex walk 측정이 Codex 에 넘기는 것. 일부러 고장 낸 훅과 프로브 MCP 서버다. 서버 코드를 링크하지 않는다. |
 | `keeper_capability_probe_cli` | `masc-keeper-capability-probe` | `bin/keeper_capability_probe_cli.ml` | Keeper 런타임 역량 프로브. |
 | `masc_lane_cli_probe` | `masc-lane-cli-probe` | `bin/masc_lane_cli_probe.ml` | 공식 CLI 레인 가용성 프로브. |
 | `deployment_preflight_helper` | `masc-deployment-preflight-helper` | `bin/deployment_preflight_helper.ml` | 배포 사전 점검 헬퍼. |

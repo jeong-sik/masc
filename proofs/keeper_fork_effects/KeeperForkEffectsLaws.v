@@ -409,12 +409,109 @@ Proof.
     try discriminate; inversion H; auto.
 Qed.
 
+(** [Settle] records the receipt it carries, in [Acting] and in
+    [Draining]. The join reads [Confirmed] as "the reply went out", so a
+    row must never record a receipt it did not get. *)
+Theorem settle_records_its_receipt : forall j e r,
+  branch_step (Acting j e) (Settle r) = Some (Running (j ++ [(e, r)])) /\
+  branch_step (Draining j e) (Settle r) = Some (Ready (Cancelled (j ++ [(e, r)]))).
+Proof. intros j e r. split; reflexivity. Qed.
+
+(** A row with an effect in flight leaves [Acting] and [Draining] only
+    when the receipt arrives or the server recovers. A stop request waits
+    in [Draining], so the row stays live, and keeps its claim, until the
+    tool call is over. *)
+Theorem in_flight_ends_by_settle_or_recover : forall j e a s',
+  (branch_step (Acting j e) a = Some s' \/ branch_step (Draining j e) a = Some s') ->
+  s' = Draining j e \/ (exists r, a = Settle r) \/ (exists p, a = Recover p).
+Proof.
+  intros j e a s' [H | H]; destruct a; simpl in H; try discriminate;
+    first [ left; congruence
+          | right; left; eexists; reflexivity
+          | right; right; eexists; reflexivity ].
+Qed.
+
+(** A row first runs the model on [Start] from [Waiting], the room-order
+    wait. Otherwise [Running] is kept, or reached again from [Acting]
+    when the effect's receipt arrives. *)
+Theorem running_only_after_start : forall s a j,
+  branch_step s a = Some (Running j) ->
+  (s = Waiting /\ a = Start /\ j = []) \/
+  (exists j0, s = Running j0) \/
+  (exists j0 e r, s = Acting j0 e /\ a = Settle r).
+Proof.
+  intros s a j H.
+  destruct s as [| | j0 | j0 e | j0 e | j0 | o | o]; destruct a; simpl in H;
+    try discriminate; try (destruct j0; discriminate).
+  - left. inversion H. subst. repeat split.
+  - right. left. eexists. reflexivity.
+  - right. right. do 3 eexists. split; reflexivity.
+Qed.
+
+(** A stopping row stays [Stopping] or ends [Cancelled] with the journal
+    it had, and the tool's stop report ends it. *)
+Theorem stopping_ends_cancelled : forall j,
+  (forall a s', branch_step (Stopping j) a = Some s' ->
+     s' = Stopping j \/ s' = Ready (Cancelled j)) /\
+  branch_step (Stopping j) Stopped = Some (Ready (Cancelled j)).
+Proof.
+  intros j. split; [| reflexivity].
+  intros a s' H. destruct a; simpl in H; try discriminate; inversion H; auto.
+Qed.
+
+(** An accepted join moves [Ready o] to [Joined o]. *)
+Theorem ready_joins_on_accept : forall o,
+  branch_step (Ready o) Join_accepted = Some (Joined o).
+Proof. reflexivity. Qed.
+
+(** A row that has not started leaves [Awaiting_snapshot] and [Waiting]
+    only by sealing, by [Start] from the room-order wait, or by a stop.
+    Every other event is refused or kept, so no effect begins before the
+    row runs. *)
+Theorem unstarted_row_exits : forall s a s',
+  (s = Awaiting_snapshot \/ s = Waiting) -> branch_step s a = Some s' ->
+  s' = s \/
+  (s = Awaiting_snapshot /\ a = Seal_accepted /\ s' = Waiting) \/
+  (exists p, s = Awaiting_snapshot /\ a = Seal_refused p /\ s' = Ready (Failed p [])) \/
+  (s = Waiting /\ a = Start /\ s' = Running []) \/
+  (a = Stop /\ s' = Ready (Cancelled [])).
+Proof.
+  intros s a s' [-> | ->] H; destruct a; simpl in H; try discriminate; injection H as <-;
+    first [ solve [left; reflexivity]
+          | solve [right; left; repeat split]
+          | solve [right; right; left; eexists; repeat split]
+          | solve [right; right; right; left; repeat split]
+          | solve [right; right; right; right; repeat split] ].
+Qed.
+
+(** The outcome of a live row names the event that ended it, and keeps
+    what that event carried: the answer of [Return], the reason of [Fail]
+    or [Recover]. A row ends [Cancelled] only after a stop request, and
+    [Interrupted] only by recovery without one. *)
+Theorem outcome_names_its_end : forall s a o,
+  live s = true -> branch_step s a = Some (Ready o) ->
+  match o with
+  | Answered d _ => a = Return d
+  | Handed_back _ => a = Hand_back
+  | Failed p _ => a = Fail p
+  | Interrupted p _ => a = Recover p /\ latched s = false
+  | Cancelled _ => latched s = true
+  end.
+Proof.
+  intros s a o Hl H.
+  destruct s as [| | [| x j] | j e | j e | j | o' | o']; simpl in Hl; try discriminate;
+    destruct a; simpl in H; try discriminate; injection H as <-; simpl; try split; reflexivity.
+Qed.
+
 (** Bug model: recovery reruns the model even after an effect. *)
 Inductive rerun_buggy_step : phase -> event -> phase -> Prop :=
 | Rerun_clean : forall s a s', branch_step s a = Some s' -> rerun_buggy_step s a s'
 | Rerun_bug : forall j p, rerun_buggy_step (Running j) (Recover p) Waiting.
 
-(** The same first effect enters [Acting] twice, after its receipt. *)
+(** After its receipt, the first effect enters [Acting] again at
+    position 0, because [Recover] dropped the journal that held the
+    receipt. Entering [Acting] with the same [e] is legal in the correct
+    model too; there the journal stays and the next entry is position 1. *)
 Theorem buggy_rerun_reissues : forall (e : E) (p : P),
   rerun_buggy_step Waiting Start (Running []) /\
   rerun_buggy_step (Running []) (Intend_granted e) (Acting [] e) /\
@@ -474,7 +571,7 @@ Definition scopes_meet (xs ys : list S) : bool :=
   existsb (fun x => existsb (scope_conflicts x) ys) xs.
 
 (** [Ordered] conflicts with no claim, [Whole] included: its receiver
-    applies writes one at a time and judges conflicts itself (RFC §2.2).
+    applies writes one at a time and judges conflicts itself (RFC §2.3).
     Two holders of one scope conflict only if [scope_conflicts] is
     reflexive, which the callers keep (README, Keeper fork effects). *)
 Definition conflict (c d : claim) : bool :=
@@ -958,6 +1055,94 @@ Qed.
 Theorem reset_clears : forall s, fst (arbiter_step s Server_start) = empty_arbiter.
 Proof. intros [hs cr [| lw tw cw]]; reflexivity. Qed.
 
+(** Only [Lifetime_begins] and [Server_start] change the current
+    lifetime. A release, a request, a withdrawal or a refusal leaves it as
+    it was, so a branch of an old lifetime never makes that lifetime
+    current again. *)
+Theorem cur_moves_only_by_lifetime_or_start : forall s a,
+  (forall l, a <> Lifetime_begins l) -> a <> Server_start ->
+  cur (fst (arbiter_step s a)) = cur s.
+Proof.
+  intros [hs cr sl] a Hl Hs.
+  destruct a as [b l c | l t c | b l | l t | l t | l |];
+    [| | | | | exfalso; exact (Hl l eq_refl) | exfalso; exact (Hs eq_refl)];
+    arbiter_cases; reflexivity.
+Qed.
+
+(** While a main request waits, a second request of the current lifetime
+    is refused with [Already_waiting] and changes nothing, whatever it
+    asks. A request of another lifetime gets [Not_authorized]
+    ([old_lifetime_gets_nothing]). *)
+Theorem second_main_ask_refused : forall s l t c lw tw cw,
+  main_slot s = Main_waiting lw tw cw -> cur s = Some l ->
+  arbiter_step s (Main_asks l t c) = (s, Refused Already_waiting).
+Proof.
+  intros [hs cr sl] l t c lw tw cw Hslot Hcur. cbn [main_slot cur] in *. subst sl cr.
+  cbn [arbiter_step cur main_slot]. rewrite current_self. reflexivity.
+Qed.
+
+(** A refusal changes nothing and names its cause. [Not_authorized]: the
+    request's lifetime is not current. [Unknown_scope]: a current branch
+    asked [Whole]. [Already_waiting]: a current main turn asked while one
+    waits. [Held_elsewhere]: a current branch asked a [Scoped] claim. *)
+Theorem refusal_names_its_cause : forall s a r,
+  snd (arbiter_step s a) = Refused r ->
+  fst (arbiter_step s a) = s /\
+  match r with
+  | Not_authorized =>
+      exists l, cur s <> Some l /\
+        ((exists b c, a = Branch_asks b l c) \/ (exists t c, a = Main_asks l t c))
+  | Unknown_scope => exists b l, a = Branch_asks b l Whole /\ cur s = Some l
+  | Already_waiting =>
+      exists l t c lw tw cw, a = Main_asks l t c /\ cur s = Some l /\
+        main_slot s = Main_waiting lw tw cw
+  | Held_elsewhere => exists b l x xs, a = Branch_asks b l (Scoped x xs) /\ cur s = Some l
+  end.
+Proof.
+  intros [hs cr sl] a r H.
+  destruct a as [b l c | l t c | b l | l t | l t | l |]; arbiter_cases;
+    try discriminate H; injection H as <-; split; try reflexivity; cbn [cur main_slot];
+    first
+      [ exists l; split;
+          [ intro Heq; subst cr; rewrite current_self in *; discriminate
+          | first [ left; do 2 eexists; reflexivity | right; do 2 eexists; reflexivity ] ]
+      | do 2 eexists; split; [reflexivity | apply current_some; assumption]
+      | do 6 eexists; split; [reflexivity | split; [apply current_some; assumption | reflexivity]]
+      | do 4 eexists; split; [reflexivity | apply current_some; assumption] ].
+Qed.
+
+(** [Wait_ended] says that a main turn's wait is over without a claim:
+    the waiting turn ended or withdrew, a new lifetime began, or the
+    server started. It answers nothing else. *)
+Theorem wait_ended_exactly : forall s a,
+  snd (arbiter_step s a) = Wait_ended <->
+  exists lw tw cw, main_slot s = Main_waiting lw tw cw /\
+    (a = Main_done lw tw \/ a = Main_withdraws lw tw \/ a = Server_start \/
+     exists l, a = Lifetime_begins l /\ cur s <> Some l).
+Proof.
+  intros [hs cr sl] a. split.
+  - destruct a as [b l c | l t c | b l | l t | l t | l |]; arbiter_cases; intro H;
+      try discriminate H; cbn [main_slot cur];
+      try (apply same_holder_spec in E; injection E as -> ->);
+      do 3 eexists; split; try reflexivity;
+      first [ left; reflexivity | right; left; reflexivity | right; right; left; reflexivity
+            | right; right; right; exists l; split;
+                [reflexivity | intro Heq; subst cr; rewrite current_self in *; discriminate] ].
+  - intros (lw & tw & cw & Hslot & Ha). cbn [main_slot cur] in *. subst sl.
+    destruct Ha as [-> | [-> | [-> | (l & -> & Hl)]]]; cbn [arbiter_step main_slot cur snd];
+      try rewrite same_holder_refl; try rewrite (current_other _ _ Hl); reflexivity.
+Qed.
+
+(** [Released] answers only a branch's end or a main turn's end. *)
+Theorem released_only_on_done : forall s a,
+  snd (arbiter_step s a) = Released ->
+  (exists b l, a = Branch_done b l) \/ (exists l t, a = Main_done l t).
+Proof.
+  intros [hs cr sl] a.
+  destruct a as [b l c | l t c | b l | l t | l t | l |]; arbiter_cases; intro H;
+    try discriminate H; eauto.
+Qed.
+
 (** Decide every equality test on concrete names in the goal. *)
 Ltac decide_names :=
   repeat (match goal with
@@ -1381,7 +1566,10 @@ Qed.
 (** A reply whose claim is [Ordered] does not name its conversation. The
     branch posts in thread [x] while the main turn holds [x], so both post
     into one thread at once. With the conversation key as the reply's
-    claim, [isolation_per_resource] makes this state unreachable. *)
+    claim, [isolation_per_resource] makes this state unreachable. The
+    model does not know which thread an effect posts to: [e] stands for
+    the reply in thread [x], and the trace works for any [Ordered] effect,
+    because [Ordered] keeps nothing apart. *)
 Theorem buggy_unclaimed_reply_interleaves : forall b l t e x,
   claim_of e = Ordered ->
   let sys := run_with sys_step init_system
@@ -1641,6 +1829,19 @@ Qed.
 
 (** A row carries its origin. The destination is append-only; each
     destination drops a write whose row and target it already has. *)
+(** The parent queue gets a branch's result exactly when the branch did
+    not come from a channel message. A channel branch always ends in one
+    of the three message answers. *)
+Theorem parent_queue_only_off_channel : forall g o,
+  after_join g o = Parent_queue <-> g = Not_channel.
+Proof.
+  intros [|] o; simpl.
+  - split.
+    + destruct (replies_seen (outcome_journal o)); intro H; discriminate H.
+    + intro H; discriminate H.
+  - split; intros _; reflexivity.
+Qed.
+
 Definition join_row : Type := (origin * @phase D P E)%type.
 Record join_world := { jrows : B -> option join_row; dest : list (B * target) }.
 

@@ -388,6 +388,19 @@ describe('Chat Blocks & History Decoding — Empty Tool Toggle & Blocks Wire Par
     const parsed = parseChatMessageBlocks(row)
     expect(shouldRenderChatEntry(row, parsed, DEFAULT_CHAT_BLOCK_PREFS)).toBe(false)
     expect(shouldRenderChatEntry(row, parsed, { ...DEFAULT_CHAT_BLOCK_PREFS, broadcast: 'shown' })).toBe(true)
+
+    // "@beta ..." is written only into beta, with beta in mentions; beta's
+    // next turn answers it, so the default display keeps it.
+    const addressed = decodeHistoryRow({
+      id: 'msg-broadcast-to-beta',
+      role: 'user',
+      content: '@beta 배포 끝났어요',
+      ts: 1_700_000_062,
+      surface: 'broadcast',
+      mentions: ['beta'],
+    })!
+    expect(addressed.mentions).toEqual(['beta'])
+    expect(shouldRenderChatEntry(addressed, parseChatMessageBlocks(addressed), DEFAULT_CHAT_BLOCK_PREFS)).toBe(true)
   })
 
   it('hides completely empty non-streaming entries without error detail via shouldRenderChatEntry', () => {

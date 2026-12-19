@@ -124,7 +124,7 @@ import {
   groupTranscriptEntries,
   hasSettledOperation,
   internalModeLabel,
-  isBroadcastEntry,
+  isUnaddressedBroadcast,
   loadChatBlockPrefs,
   mergeLatestHistoryPage,
   nextInternalMode,
@@ -3085,8 +3085,8 @@ function KeeperChatView(props: KeeperChatTabProps) {
     const visible = []
     for (let i = 0; i < parsedEntries.length; i++) {
       const entry = parsedEntries[i]!
-      if (isBroadcastEntry(entry.msg)) {
-        if (blockPrefs.broadcast === 'hidden') hiddenBroadcasts += 1
+      if (isUnaddressedBroadcast(entry.msg) && blockPrefs.broadcast === 'hidden') {
+        hiddenBroadcasts += 1
       } else if (entry.blocks.isInternalOnly && blockPrefs.internal === 'hidden') {
         hidden += 1
       }

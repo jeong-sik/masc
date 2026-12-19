@@ -398,6 +398,7 @@ type keeper_chat_history_row = {
   ?speaker_id : string option;
   ?speaker_name : string option;
   ?speaker_authority : string option;
+  ?mentions : string list option;
   ?attachments : json list option;
   ?audio : json option;
   ?blocks : json list option;

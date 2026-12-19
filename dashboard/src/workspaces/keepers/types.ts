@@ -398,6 +398,10 @@ export interface ChatTranscriptEntry {
   readonly speakerName?: string | null
   readonly speakerId?: string | null
   readonly surface?: ChatSurface | null
+  /** The Keeper ids a history row names. [] when the row names none;
+   *  absent when the row did not come from history or its list was
+   *  malformed, so nothing can be said about it. */
+  readonly mentions?: readonly string[]
   readonly discordReplyOrigin?: DiscordReplyOrigin | null
 }
 

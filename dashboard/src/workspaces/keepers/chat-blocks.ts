@@ -27,7 +27,8 @@ export interface ChatBlockPrefs {
   readonly tools: ToolsViewMode
   readonly internal: InternalViewMode
   readonly cacheHit: InternalViewMode
-  /** Fleet broadcasts the server copies into every Keeper's history. */
+  /** Fleet broadcasts that name no Keeper, which the server copies into
+   *  every Keeper's history. A broadcast that names this Keeper stays shown. */
   readonly broadcast: InternalViewMode
 }
 
@@ -453,8 +454,12 @@ function parseChatMessageBlocksUncached(msg: ChatTranscriptEntry): ParsedChatBlo
   }
 }
 
-export function isBroadcastEntry(msg: ChatTranscriptEntry): boolean {
-  return msg.surface?.kind === 'broadcast'
+/** A fleet broadcast that names no Keeper. The server copies it into every
+ *  Keeper as passive context. A broadcast that names this Keeper (stored
+ *  with its id in mentions) is the prompt its next turn answers, so it is
+ *  not one. Unknown mentions (undefined) are not read as none. */
+export function isUnaddressedBroadcast(msg: ChatTranscriptEntry): boolean {
+  return msg.surface?.kind === 'broadcast' && msg.mentions !== undefined && msg.mentions.length === 0
 }
 
 export function shouldRenderChatEntry(
@@ -462,7 +467,7 @@ export function shouldRenderChatEntry(
   blocks: ParsedChatBlocks,
   prefs: Pick<ChatBlockPrefs, 'thinking' | 'tools' | 'internal' | 'broadcast'>,
 ): boolean {
-  if (isBroadcastEntry(msg) && prefs.broadcast === 'hidden') return false
+  if (isUnaddressedBroadcast(msg) && prefs.broadcast === 'hidden') return false
   if (msg.errorDetail || msg.attachments?.length || msg.retainedImages?.length || msg.deliveryState === 'Streaming') return true
   if (blocks.isInternalOnly && prefs.internal === 'hidden') return false
   if (blocks.isToolOnly && prefs.tools === 'hidden') return false

@@ -654,6 +654,7 @@ data class KeeperChatHistoryRow(
     @SerialName("speaker_id") val speakerId: String? = null,
     @SerialName("speaker_name") val speakerName: String? = null,
     @SerialName("speaker_authority") val speakerAuthority: String? = null,
+    @SerialName("mentions") val mentions: List<String>? = null,
     @SerialName("attachments") val attachments: List<@Serializable(with = WireJsonElementSerializer::class) JsonElement>? = null,
     @SerialName("audio") val audio: @Serializable(with = WireJsonElementSerializer::class) JsonElement? = null,
     @SerialName("blocks") val blocks: List<@Serializable(with = WireJsonElementSerializer::class) JsonElement>? = null,

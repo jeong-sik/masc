@@ -1,0 +1,130 @@
+/* The settings home: changed values, the lanes a request walks, and when a
+   saved value applies. */
+.set-summary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+
+.set-summary-part {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.set-summary-part h3 {
+  margin: 0;
+  font-size: var(--fs-14);
+}
+
+.set-summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.set-summary-note {
+  margin: 0;
+  color: var(--fg-3);
+  font-size: var(--fs-12);
+}
+
+/* The changed value's name opens it on its own page. */
+.set-summary-open {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.set-summary-open:hover strong {
+  text-decoration: underline;
+}
+
+.set-summary-open:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.set-route-lanes,
+.set-route-chain,
+.set-reload-legend {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.set-route-lanes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.set-route-lane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+}
+
+.set-route-lane-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.set-route-keepers {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-0);
+  color: var(--fg-3);
+  font-size: var(--fs-11);
+}
+
+/* Candidates left to right in the order they are tried; the head is tinted. */
+.set-route-chain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.set-route-step {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  color: var(--fg-3);
+}
+
+.set-route-runtime {
+  padding: 0 var(--sp-1);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  color: var(--fg-1);
+  font-size: var(--fs-12);
+}
+
+.set-route-step:first-child .set-route-runtime {
+  border-color: var(--brass-border);
+  background: var(--brass-soft);
+}
+
+.set-reload-legend {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.set-reload-legend-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}

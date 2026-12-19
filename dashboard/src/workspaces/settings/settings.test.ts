@@ -19,6 +19,7 @@ import {
 } from './index'
 import { sectionOfServerCategory } from './types'
 import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
+import { isRuntimeResolvedGqlUrl, runtimeResolvedGqlBody } from '../../test-support/runtime-resolved-graphql'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -88,7 +89,8 @@ describe('workspaces/settings', () => {
     originalFetch = globalThis.fetch
     resetAuthStateForTests()
     authSession.value = makeSignedInSession({ role: 'admin' })
-    resetRouterForTests('/settings')
+    // Category pages are tested from General; the summary test opens /settings itself.
+    resetRouterForTests('/settings?section=general')
     resetShellStateForTests()
     resourceCache.clearAll()
     delete document.documentElement.dataset.theme
@@ -519,6 +521,89 @@ describe('workspaces/settings', () => {
       expect(container.querySelector('[data-testid="settings-group-as_default"] button')!.getAttribute('aria-expanded')).toBe('false')
     })
     expect(container.querySelector('[data-field-key="providers.mode"]')).toBeNull()
+  })
+
+  // The runtime settings open on a summary: what differs from the defaults,
+  // each lane's candidates in the order they are tried, and when a save
+  // applies. A changed value opens on its own page.
+  it('opens on a summary of changed values, lanes and reload timing', async () => {
+    resetRouterForTests('/settings')
+    const onNavigate = vi.fn()
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/config/schema')) {
+        return jsonResponse({
+          schema_version: 1,
+          instance_id: 'inst-1',
+          generated_at_unix: 1,
+          data: {
+            ...SAMPLE_SCHEMA,
+            categories: [{
+              id: 'observability_ops',
+              title: 'General & UI',
+              field_count: 2,
+              fields: [
+                {
+                  ...SAMPLE_SCHEMA.categories[0]!.fields[0]!,
+                  current_value: 'debug',
+                  default_value: 'info',
+                  provenance: 'project',
+                  value_state: 'written_unlike_shipped',
+                },
+                { ...SAMPLE_SCHEMA.categories[0]!.fields[0]!, key: 'port', full_key: 'server.port', value_state: 'inherited' },
+              ],
+            }],
+          },
+        })
+      }
+      if (isRuntimeResolvedGqlUrl(url)) {
+        return jsonResponse(runtimeResolvedGqlBody({
+          default_route: 'coding',
+          lanes: [
+            { id: 'coding', declared: true, runtime_ids: ['zai.glm', 'openai.gpt'] },
+            { id: 'review', declared: true, runtime_ids: ['anthropic.claude'] },
+          ],
+          assignments: [
+            { keeper: 'a', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'coding' } },
+            { keeper: 'b', assignment_source: 'default', resolved: { kind: 'lane', id: 'coding' } },
+          ],
+        }))
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(
+      html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${onNavigate} onInspect=${vi.fn()} />`,
+      { container },
+    )
+    const changed = await vi.waitFor(() => {
+      const list = container.querySelector('[data-testid="settings-summary-changed"]')
+      expect(list).not.toBeNull()
+      return list!
+    }, { timeout: 3000 })
+    expect(container.querySelector('nav [aria-current="page"]')?.textContent).toContain('요약')
+    const card = changed.querySelector('[data-change-key="server.log_level"]')!
+    expect(card.querySelector('.set-change-before')?.textContent).toBe('info')
+    expect(card.querySelector('.set-change-after')?.textContent).toBe('debug')
+    expect(changed.querySelector('[data-change-key="server.port"]')).toBeNull()
+    // The summary draws no field editor.
+    expect(container.querySelector('[data-field-key]')).toBeNull()
+
+    const lanes = await vi.waitFor(() => {
+      const list = container.querySelector('[data-testid="settings-summary-lanes"]')
+      expect(list).not.toBeNull()
+      return list!
+    }, { timeout: 3000 })
+    const coding = lanes.querySelector('[data-lane="coding"]')!
+    expect(coding.textContent).toContain('기본')
+    expect(coding.textContent).toContain('Keeper 2')
+    expect([...coding.querySelectorAll('.set-route-runtime')].map((node) => node.textContent))
+      .toEqual(['zai.glm', 'openai.gpt'])
+    expect(lanes.querySelector('[data-lane="review"]')?.textContent).not.toContain('Keeper')
+    expect(container.querySelectorAll('.set-reload-legend-item')).toHaveLength(3)
+
+    fireEvent.click(card.querySelector('button')!)
+    expect(onNavigate).toHaveBeenCalledWith('/settings?section=general')
   })
 
   it('renders Export World Config for admin sessions and skips all schema reads for non-admin sessions', async () => {

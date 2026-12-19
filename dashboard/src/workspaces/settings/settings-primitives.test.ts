@@ -74,7 +74,8 @@ describe('workspaces/settings Pattern Atlas primitives', () => {
     originalFetch = globalThis.fetch
     resetAuthStateForTests()
     authSession.value = makeSignedInSession({ role: 'admin' })
-    resetRouterForTests('/settings')
+    // Category pages are tested from General; the summary test opens /settings itself.
+    resetRouterForTests('/settings?section=general')
     resetShellStateForTests()
     resourceCache.clearAll()
     localStorage.clear()

@@ -6106,9 +6106,20 @@ let configuration_event_packages m previous (current : configuration_reading) =
       reading.snapshot.declarations in
   List.filter (fun package_id -> match previous with
     | None -> true | Some before -> identity package_id before <> identity package_id current) candidates
+(* The patchbay rack also names the files the load refused
+   ([Graphql_patchbay.refused_addons] reads [snapshot.issues]), and a file
+   that does not parse names no package, so [configuration_event_packages]
+   cannot see it. Reconciliation notices live in [reading.issues], not in the
+   load's, and the rack does not show them. *)
+let configuration_load_changed previous (current : configuration_reading) =
+  match previous with
+  | None -> current.snapshot.issues <> [] || not current.snapshot.complete
+  | Some (before : configuration_reading) ->
+      before.snapshot.complete <> current.snapshot.complete
+      || before.snapshot.issues <> current.snapshot.issues
 let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain (fun () ->
   let m = manager config in
-  let* (result,changed),removal=Eio.Mutex.use_ro m.configuration_mutex (fun () ->
+  let* (result,changed,load_changed),removal=Eio.Mutex.use_ro m.configuration_mutex (fun () ->
     let snapshot = offload (fun () -> Lane_addon_config.load ~packages:(carried_packages m) ~workspace:m.base_path ~directory) in
     let desired_visibility visiting d =
       declaration_desired_visibility snapshot.declarations visiting d in
@@ -6560,8 +6571,19 @@ let reconcile_configuration ~config ~directory = Eio_context.run_on_owner_domain
           | Ok () -> () | Error message -> add_issue directory message));
     let reading={directory;snapshot;issues=List.rev !issues;superseded} in
     let changed=configuration_event_packages m m.configuration_status reading in
+    let load_changed=configuration_load_changed m.configuration_status reading in
     m.configuration_status <- Some reading;
-    Ok ((configuration_json m ~access:Lane_addon_sources.Operator_configuration,changed),removal)) in
+    Ok ((configuration_json m ~access:Lane_addon_sources.Operator_configuration,changed,load_changed),removal)) in
+  (* The patchbay rack reads the declarations each time it is asked
+     ([Graphql_patchbay.load_addon_config]): which add-ons it offers, their
+     jacks, whether they ring and which files were refused follow them.
+     [changed] names every package whose declarations this reading found
+     different; [load_changed] says the refused files or the load's
+     completeness did. It goes out first: the reading is already stored, so
+     a later step that raised would leave the next reconcile finding nothing
+     changed. *)
+  if load_changed || not (List.is_empty changed)
+  then Workspace_dataset_event.announce Workspace_dataset_event.Patchbay;
   remove_superseded m removal;
   List.iter (fun package_id -> publish_owner_event ~root:(Lane_addon_store.root m.store) ~package_id Configuration_observed) changed;
   notify_inventory m Configuration_changed;

@@ -237,40 +237,78 @@ let test_ws_close_codes () =
 
 let length_reason = function S.Mqtt.Packet_too_long -> "packet_too_long" | Malformed_length -> "malformed_length"
 
-let filter_reason = function S.Mqtt.Empty_or_nul -> "empty_or_nul" | Bad_hash -> "bad_hash" | Bad_plus -> "bad_plus"
+let filter_reason = function
+  | S.Mqtt.Empty_or_nul -> "empty_or_nul"
+  | Bad_hash -> "bad_hash"
+  | Bad_plus -> "bad_plus"
+  | Filter_not_utf8 -> "filter_not_utf8"
+  | Filter_too_long -> "filter_too_long"
 
 let encode_reason = function
   | S.Mqtt.Not_utf8 -> "not_utf8"
   | String_too_long -> "string_too_long"
+  | Holds_nul -> "holds_nul"
   | Body_too_long -> "body_too_long"
   | Bad_topic -> "bad_topic"
 
 let publish_reason = function
-  | S.Mqtt.Truncated_topic_length -> "truncated_topic_length"
+  | S.Mqtt.Not_publish _ -> "not_publish"
+  | Truncated_topic_length -> "truncated_topic_length"
   | Truncated_topic -> "truncated_topic"
   | Topic_not_utf8 -> "topic_not_utf8"
   | Bad_topic_name -> "bad_topic_name"
   | Bad_qos -> "bad_qos"
+  | Dup_at_qos_0 -> "dup_at_qos_0"
   | Truncated_packet_id -> "truncated_packet_id"
   | Zero_packet_id -> "zero_packet_id"
 
 let suback_reason = function
-  | S.Mqtt.Suback_flags _ -> "suback_flags"
+  | S.Mqtt.Not_suback _ -> "not_suback"
+  | Suback_flags _ -> "suback_flags"
   | Suback_length _ -> "suback_length"
   | Suback_packet_id _ -> "suback_packet_id"
   | Subscription_refused -> "subscription_refused"
   | Bad_return_code -> "bad_return_code"
+  | Granted_above_request _ -> "granted_above_request"
+
+let connack_reason = function
+  | S.Mqtt.Not_connack -> "not_connack"
+  | Connack_flags _ -> "connack_flags"
+  | Reserved_ack_flags _ -> "reserved_ack_flags"
+  | Connection_refused _ -> "connection_refused"
+
+let receive_reason = function
+  | S.Mqtt.Reserved_type _ -> "reserved_type"
+  | Client_type _ -> "client_type"
+  | Bad_publish e -> publish_reason e
+  | Qos_above_granted _ -> "qos_above_granted"
+  | Bad_suback e -> suback_reason e
 
 let filter_exn value = match S.Mqtt.topic_filter value with Ok filter -> filter | Error _ -> Alcotest.failf "filter %S" value
 
 let subscription_of = function
-  | first :: rest -> S.Mqtt.subscription (filter_exn first) (List.map filter_exn rest)
+  | first :: rest -> Option.get (S.Mqtt.subscription (filter_exn first) (List.map filter_exn rest))
   | [] -> Alcotest.fail "no topics"
+
+(* The SUBSCRIBE for these filters, or the first refusal: a filter's, or the
+   packet's length. *)
+let subscribe_of topics =
+  let rec filters parsed = function
+    | [] -> Ok (List.rev parsed)
+    | topic :: rest -> (
+      match S.Mqtt.topic_filter topic with Ok filter -> filters (filter :: parsed) rest | Error e -> Error (filter_reason e)) in
+  match filters [] topics with
+  | Error reason -> Error reason
+  | Ok (first :: rest) -> (
+    match S.Mqtt.subscription first rest with Some sub -> Ok (S.Mqtt.encode_subscribe sub) | None -> Error "body_too_long")
+  | Ok [] -> Alcotest.fail "no topics"
 
 let packet_exn raw = match S.Mqtt.read_packet raw 0 with S.Read.Read (packet, _) -> packet | Short _ | Refused _ | Bad_offset _ -> Alcotest.fail "a packet"
 
 let check_encoded what v = function
-  | Ok bytes -> check_bytes what v bytes
+  | Ok bytes ->
+    Alcotest.(check (option string)) (what ^ " reason") (text_opt (optional "reason" v)) None;
+    check_bytes what v bytes
   | Error e -> Alcotest.(check (option string)) what (text_opt (optional "reason" v)) (Some (encode_reason e))
 
 let test_mqtt_lengths () =
@@ -330,7 +368,7 @@ let test_offsets () =
   List.iter (fun v -> same "packet" packet_read (hex (text (field "hex" v)))) (items (field "packets" cases));
   let connack raw offset =
     read_json offset (S.Mqtt.read_connack raw offset) ~value:(fun () -> [])
-      ~reason:(function S.Mqtt.Not_connack -> "not_connack" | Connection_refused code -> Printf.sprintf "refused %d" code) in
+      ~reason:(function S.Mqtt.Connection_refused code -> Printf.sprintf "refused %d" code | e -> connack_reason e) in
   List.iter (same "connack" connack)
     [ ""; "\x20"; "\x20\x02"; "\x20\x02\x00"; "\x20\x02\x00\x00"; "\x20\x02\x01\x05"; "\x30\x02\x00\x00"; "\x20\x03\x00\x00";
       "\x20\x02\x00\x00\x99" ];
@@ -351,8 +389,8 @@ let test_mqtt_topics () =
   let cases = fixture "mqtt.json" in
   List.iter (fun v ->
     let input = text (field "text" v) in
-    let got = match S.Mqtt.topic_filter input with Ok _ -> None | Error e -> Some (filter_reason e) in
-    Alcotest.(check (option string)) (Printf.sprintf "%S" input) (text_opt (field "reason" v)) got)
+    let got = match S.Mqtt.topic_filter input with Ok f -> Some (S.Mqtt.filter_text f) | Error e -> Some (filter_reason e) in
+    Alcotest.(check (option string)) (Printf.sprintf "%S" input) (Some (Option.value (text_opt (field "reason" v)) ~default:input)) got)
     (items (field "filters" cases));
   List.iter (fun v ->
     let filter = text (field "filter" v) and topic = text (field "topic" v) in
@@ -390,7 +428,12 @@ let test_mqtt_encode () =
     let topics =
       List.map2 (fun raw fill -> match (raw, fill) with `String raw, _ -> hex raw | _, `Int count -> String.make count 'x' | _ -> Alcotest.fail "a topic")
         (items (field "topics" v)) (items (field "fill" v)) in
-    check_encoded "subscribe" v (S.Mqtt.encode_subscribe (subscription_of topics)))
+    let what = String.concat " " (List.map (fun t -> to_hex (String.sub t 0 (min 8 (String.length t)))) topics) in
+    match subscribe_of topics with
+    | Ok bytes ->
+      Alcotest.(check (option string)) (what ^ " reason") (text_opt (optional "reason" v)) None;
+      check_bytes what v bytes
+    | Error reason -> Alcotest.(check (option string)) what (text_opt (optional "reason" v)) (Some reason))
     (items (field "subscribe" cases));
   List.iter (fun v ->
     let topic = Option.get (filled ~hex_name:"topic" ~fill_name:"topic_fill" ~byte:'x' v) in
@@ -399,10 +442,9 @@ let test_mqtt_encode () =
     check_encoded "publish" v (S.Mqtt.encode_publish ~retain:(bool (field "retain" v)) ?packet_id ~topic payload))
     (items (field "publish" cases));
   let fixed = field "fixed" cases in
-  let id n = Option.get (S.Mqtt.packet_id n) in
   Alcotest.(check (list string)) "fixed"
-    (List.map (fun name -> text (field name fixed)) [ "puback_7"; "puback_65535"; "pingreq"; "disconnect" ])
-    (List.map to_hex [ S.Mqtt.encode_puback (id 7); S.Mqtt.encode_puback (id 65535); S.Mqtt.pingreq; S.Mqtt.disconnect ]);
+    (List.map (fun name -> text (field name fixed)) [ "pingreq"; "disconnect" ])
+    (List.map to_hex [ S.Mqtt.pingreq; S.Mqtt.disconnect ]);
   Alcotest.(check (list (option int))) "packet ids" [ None; Some 1; Some 65535; None ]
     (List.map (fun n -> Option.map (fun (id : S.Mqtt.packet_id) -> (id :> int)) (S.Mqtt.packet_id n)) [ 0; 1; 65535; 65536 ]);
   Alcotest.(check (list (option string))) "client ids"
@@ -422,6 +464,23 @@ let test_mqtt_publish_decode () =
     | Error e -> Alcotest.(check (option string)) what (text_opt (optional "reason" v)) (Some (publish_reason e)))
     (items (field "publish_decode" (fixture "mqtt.json")))
 
+(* A packet's type is looked at before its body. *)
+let test_mqtt_packet_types () =
+  let subscription = subscription_of [ "#" ] in
+  let suback = packet_exn "\x90\x03\x00\x01\x00" and publish = packet_exn "\x30\x03\x00\x01\x61" in
+  Alcotest.(check (list string)) "checked as the other type"
+    [ "not_suback"; "not_publish" ]
+    [ (match S.Mqtt.check_suback subscription publish with Ok () -> "ok" | Error e -> suback_reason e);
+      (match S.Mqtt.decode_publish suback with Ok _ -> "ok" | Error e -> publish_reason e) ];
+  Alcotest.(check (list string)) "checked as their own type" [ "ok"; "ok" ]
+    [ (match S.Mqtt.check_suback subscription suback with Ok () -> "ok" | Error e -> suback_reason e);
+      (match S.Mqtt.decode_publish publish with Ok _ -> "ok" | Error e -> publish_reason e) ];
+  let long = String.make 65535 'x' in
+  Alcotest.(check (list string)) "filter bytes"
+    [ "filter_not_utf8"; "bad_hash"; long; "filter_too_long" ]
+    (List.map (fun t -> match S.Mqtt.topic_filter t with Ok f -> S.Mqtt.filter_text f | Error e -> filter_reason e)
+       [ "a/\xff"; "\xff#"; long; long ^ "x" ])
+
 (* run_mqtt_subscriber on one connection's bytes: what it sent, emitted and
    ended on. *)
 let mqtt_subscribe ~broker ~topics ~login script =
@@ -435,28 +494,18 @@ let mqtt_subscribe ~broker ~topics ~login script =
     | Refused e -> (sent, signals, Some (length_reason e))
     | Bad_offset _ -> Alcotest.fail "an offset inside the script"
     | Read (packet, next) -> (
-      match packet.packet_type with
-      | S.Mqtt.Publish -> (
-        match S.Mqtt.decode_publish packet with
-        | Error e -> (sent, signals, Some (publish_reason e))
-        | Ok publish ->
-          let sent = match S.Mqtt.puback publish with Some ack -> ack :: sent | None -> sent in
-          let signals = match S.Mqtt.signal ~broker subscription publish with Some s -> s :: signals | None -> signals in
-          packets next sent signals)
-      | Suback -> (
-        match S.Mqtt.check_suback subscription packet with
-        | Ok () -> packets next sent signals
-        | Error e -> (sent, signals, Some (suback_reason e)))
-      | Reserved_0 | Connect | Connack | Puback | Pubrec | Pubrel | Pubcomp | Subscribe | Unsubscribe | Unsuback | Pingreq
-      | Pingresp | Disconnect | Reserved_15 ->
-        packets next sent signals) in
+      match S.Mqtt.receive subscription packet with
+      | Error e -> (sent, signals, Some (receive_reason e))
+      | Ok (S.Mqtt.Publish_received publish) ->
+        let signals = match S.Mqtt.signal ~broker subscription publish with Some s -> s :: signals | None -> signals in
+        packets next sent signals
+      | Ok (Suback_received | Pingresp_received | Ignored _) -> packets next sent signals) in
   let sent, signals, error =
     match S.Mqtt.read_connack script 0 with
     | S.Read.Short _ -> ([ connect ], [], Some "short")
     | Bad_offset _ -> Alcotest.fail "offset 0"
-    | Refused Not_connack -> ([ connect ], [], Some "not_connack")
-    | Refused (Connection_refused _) -> ([ connect ], [], Some "connection_refused")
-    | Read ((), next) -> packets next [ Result.get_ok (S.Mqtt.encode_subscribe subscription); connect ] [] in
+    | Refused e -> ([ connect ], [], Some (connack_reason e))
+    | Read ((), next) -> packets next [ S.Mqtt.encode_subscribe subscription; connect ] [] in
   (List.rev sent, List.rev signals, error)
 
 let test_mqtt_runs () =
@@ -474,7 +523,7 @@ let test_mqtt_runs () =
     Alcotest.(check (list string)) (name ^ " sent") (List.map text (items (field "sent" v))) (List.map to_hex sent);
     Alcotest.(check (option string)) (name ^ " error") (text_opt (field "reason" v)) error;
     check_signals name (field "signals" v) signals)
-    (items (field "runs" cases))
+    (items (field "runs" cases) @ items (field "run_differ" cases))
 
 (* ---------------------------------------------------------------- SSE *)
 
@@ -599,6 +648,7 @@ let () =
          [ Alcotest.test_case "lengths" `Quick test_mqtt_lengths; Alcotest.test_case "packets" `Quick test_mqtt_packets;
            Alcotest.test_case "offsets" `Quick test_offsets; Alcotest.test_case "topics" `Quick test_mqtt_topics;
            Alcotest.test_case "encode" `Quick test_mqtt_encode; Alcotest.test_case "publish decode" `Quick test_mqtt_publish_decode;
+           Alcotest.test_case "packet types" `Quick test_mqtt_packet_types;
            Alcotest.test_case "runs" `Quick test_mqtt_runs ] );
        ( "sse",
          [ Alcotest.test_case "lines" `Quick test_sse_lines; Alcotest.test_case "chunks" `Quick test_sse_chunks;

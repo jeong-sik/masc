@@ -283,7 +283,7 @@ codex-cli 0.179.0 에서 훅 기능 스위치와 목록을 다시 쟀다. 로그
 
 ### 4.1 상태 (Rocq)
 
-`PatchWalkLaws.v` 의 Runtime 부에 증명 전용으로 적었다. 구현 층에서 뽑아 쓴다(§7).
+`PatchWalkLaws.v` 의 Runtime 부에 적었다. `admits_walk` 은 뽑아서 쓰고, `walk_hook` 은 뽑아 두었다(§7 층 2). `walk_hook` 은 층 3 의 훅 명령이 쓴다. 클라이언트를 본뜬 `heard`, `call_runs`, `reaches_out`, `shown` 은 증명 전용이다.
 
 - `surface_state`: `Surface_off`(꺼짐), `Surface_asked`(먼저 물음), `Surface_session`(세션 안), `Surface_unasked`(안 묻고 실행).
 - `call`: `Call_supplied`(MASC 가 넘긴 도구의 호출), `Call_own`(내장 도구의 호출).
@@ -346,7 +346,7 @@ walk 를 맡은 Codex 실행은 아래를 모두 갖춘다.
 - 이 홈은 스레드의 `cwd` 밖에 둔다. 로그인 파일이 들어 있고, 읽기는 샌드박스가 막지 못한다.
 - 5번은 「신뢰 기록이 없으면 조용히 안 돈다」와 「훅 기능이 꺼져 있다」를 스레드를 열기 전에 잡는다. 7번은 턴 도중에 잡는다.
 - 6번은 walk 입력을 디스크에 적지 않게 한다(§3.5). 홈을 지우기 전에 프로세스가 죽어도 남는 것이 없다. `store` 로 둔 값도 스레드와 같이 사라진다.
-- 1번과 6번이 `sessions_stay_in_server_home` 이 Codex 에 「남지 않는다」고 답하는 근거다. 두 곳이 따로 정하면 어긋난다. 그래서 홈과 스레드 종류는 입력 종류에서 나오는 함수 하나로 정한다. sessionless 손님·fork·패치 walk 는 walk 전용 홈과 일회용 스레드, 그 밖은 지금처럼 계정 홈과 남는 스레드다.
+- 1번과 6번이 `sessions_stay_in_server_home` 이 Codex 에 「남지 않는다」고 답하는 근거다. 두 곳이 따로 정하면 어긋난다. 그래서 홈과 스레드 종류는 턴이 요구한 자세에서 나오는 함수 하나로 정한다. 프로그램이 `Native_none` 을 요구한 턴은 walk 전용 홈과 일회용 스레드, 그 밖은 지금처럼 계정 홈과 남는 스레드다. 그런 턴은 넷이다. sessionless 손님, fork, 패치 walk, 과제 완료 리뷰어다.
 - 훅의 `timeout` 은 운영 값이라 TOML 에 둔다.
 
 ### 4.3 훅은 MASC 에게 묻는다
@@ -464,9 +464,14 @@ walk 를 맡은 Codex 실행은 아래를 모두 갖춘다.
 
 ### 4.5 코드에서 바뀌는 곳
 
-- `supports_native_none : t -> bool` 을 닫힌 합으로 바꾼다. 「내장 도구 없음·모두 끔」, 「먼저 물음」, 「닫지 못함」.
-- 「먼저 물음」은 실행 주체 종류에서 나오는 값이 아니라 측정 결과다. 그래서 이 함수는 §4.4 의 결과를 인자로 받는다. 측정이 없거나 통과하지 못했으면 「닫지 못함」이다.
+- `supports_native_none : t -> bool` 을 닫힌 합으로 바꾼다. 「종류가 스스로 닫음」, 「측정으로 닫음」, 「닫지 못함」.
+- 「종류가 스스로 닫음」은 MASC 가 실행 주체 종류만 보고 아는 것이다. Agent Core 는 내장 도구가 없고, Claude Code 는 뺀다. ACP 는 끄거나 권한 요청마다 MASC 가 답한다(§2).
+- 「측정으로 닫음」은 Codex 의 값이다. 종류에서 나오지 않고 §4.4 의 측정에서 나온다. 그래서 이 함수는 §4.4 의 결과를 인자로 받는다. 측정이 없거나 통과하지 못했으면 「닫지 못함」이다.
 - `runtime_execution.mli` 의 설명 「모든 도구를 MASC 가 준다」도 같이 고친다. 지금도 세션 안 도구는 남는다(§2).
+- 층 2 에서 이 함수는 `own_tools ~measured` 가 됐다. 값은 `Closed_by_kind`, `Closed_by_measurement`, `Not_closed` 다. `measured` 는 그 Codex 클라이언트를 받은 판정(`Runtime_codex_asks_first.admitted`)이다.
+- `own_tools_closed` 가 그 값을 `admits_walk` 에 넣는다. MASC 는 클라이언트의 내장 도구를 하나씩 세지 않는다. 세션 안 도구를 뺀 내장 도구 전체를 대표하는 항목 하나를 넣는다. 닫힌 클라이언트면 「먼저 물음」, 아니면 「안 묻고 실행」이다. 그래서 답은 MASC 가 그 클라이언트의 내장 도구를 맞게 읽었을 때만 그 클라이언트의 답이다.
+- 층 2 에서는 부르는 곳 여섯이 모두 판정 없이(`None`) 부른다. Keeper 턴을 위해 클라이언트를 재는 코드가 층 3 에 생기기 때문이다. 그래서 Codex 는 여전히 `Not_closed` 이고 동작은 바뀌지 않는다.
+- 층 3 에서는 후보를 고른 자리에서 `own_tools` 값을 한 번 정해 런타임까지 넘긴다. `~measured:None` 은 판정이 생긴 뒤에도 타입이 맞는다. 자리마다 판정을 따로 찾으면 컴파일러가 빠뜨린 자리를 짚지 못한다.
 - `Runtime_codex_app_server` 는 `Native_none` 을 받는다. §4.2 의 옵션, `hooks/list` 확인, 일회용 스레드가 여기 들어간다.
 - `Runtime_verification_codex_home` 은 끌 기능 목록에서 훅을 뺀 홈도 만든다.
 
@@ -474,12 +479,13 @@ walk 를 맡은 Codex 실행은 아래를 모두 갖춘다.
 
 | 부르는 곳 | 지금 하는 일 | 바뀐 뒤 |
 |---|---|---|
-| `keeper_turn_driver.ml` 후보 판정 | `Native_none` 을 요구하는 입력(손님, fork, 패치 walk)에서 후보를 거른다 | 새 값을 `admits_walk` 에 넣어 거른다. 측정을 통과한 Codex 후보가 남는다 |
+| `keeper_turn_driver.ml` 후보 판정 | `Native_none` 을 요구하는 입력(손님, fork, 패치 walk, 과제 완료 리뷰어)에서 후보를 거른다 | 새 값을 `admits_walk` 에 넣어 거른다. 측정을 통과한 Codex 후보가 남는다 |
 | `keeper_isolated_runtime.ml` 의 `can_run_fork` | fork 를 돌릴 후보가 lane 에 있는지 본다 | 같은 값을 쓴다. Codex 후보만 있는 lane 에서도 fork 가 돈다 |
-| `keeper_codex_runtime.ml` 의 `resolve_native_posture` | `none` 을 `read` 로 낮춘다 | 프로그램이 요구한 `none`(손님, fork, 패치 walk)만 지킨다. Keeper TOML 에 적은 `none` 은 지금처럼 `read` 다 |
+| `keeper_codex_runtime.ml` 의 `resolve_native_posture` | `none` 을 `read` 로 낮춘다 | 프로그램이 요구한 `none`(손님, fork, 패치 walk, 과제 완료 리뷰어)만 지킨다. Keeper TOML 에 적은 `none` 은 지금처럼 `read` 다 |
 | `keeper_claude_code_runtime.ml`, `keeper_acp_runtime.ml`, `keeper_effective_tool_surface.ml` 의 같은 호출 | `none` 을 지킨다 | 바뀌지 않는다 |
 
 - fork 와 손님 입력도 같은 판정을 쓴다. 셋은 지금도 한 함수(`sessions_stay_in_server_home`, 후보 판정)로 같이 다뤄진다. walk 만 따로 갈래를 두면 같은 질문에 답이 둘이 된다.
+- 과제 완료 리뷰어도 같은 판정을 쓴다. 리뷰어 턴도 프로그램이 `Native_none` 을 요구하고, 후보 판정은 입력 종류가 아니라 그 요구를 본다. 그래서 측정을 통과한 Codex 후보는 리뷰어 턴도 맡는다. 리뷰어만 거르려면 입력 종류를 보는 갈래가 후보 판정과 Codex 런타임 두 곳에 생긴다.
 - `keeper_isolated_runtime.ml` 의 주석 「Codex 는 `Native_none` 을 먼저 거절한다」는 「Codex 는 이 입력을 walk 전용 홈의 일회용 스레드로 연다」로 바뀐다.
 - 보통 턴의 `Native_read`, `Native_full` 은 바뀌지 않는다. TOML 에 `none` 을 적은 Keeper 의 보통 Codex 턴도 바뀌지 않는다(§8).
 
@@ -539,5 +545,7 @@ walk 를 맡은 Codex 실행은 아래를 모두 갖춘다.
 - Claude Code 의 `ToolSearch`, ACP 의 호스트 세션 도구 둘, Vibe 의 `todo` 도 「세션 안」으로 읽고 있다(§2). 이 RFC 의 측정 방법으로 다시 잴지.
 - `exec` 전역 이름 집합을 운영자 설정의 어느 표에 두고, 파일로만 고치게 할지 대시보드에서도 고치게 할지. 층 3 에서 정한다. 첫 기록을 어떻게 얻는지도 그때 정한다. 빈 기록으로 재면 거절 사유에 읽은 이름이 모두 적힌다. 그때까지 이 집합을 쓰는 곳은 층 1b 의 하네스뿐이다.
 - 실행 파일이 바뀐 것을 무엇으로 아는지. 경로만 보면 자동 업데이트를 놓친다.
+- 판정 값은 무엇을 쟀는지(실행 파일, 모델, 연결 설정)를 갖지 않는다. 다른 모델을 잰 판정을 넘겨도 타입은 맞는다. 층 3 에서 판정에 그 키를 넣고 `own_tools` 가 실행 주체와 견준다. 그 전까지 짝을 맞추는 것은 부르는 쪽이다.
+- 과제 완료 리뷰어 턴도 walk 전용 홈에서 돌므로(§4.2) 리뷰마다 로그인 파일을 복사한다. 첫 질문의 답이 「깨진다」면 리뷰어도 Codex 에서 돌 수 없다.
 - 도구를 최상위에 두는 모델(`gpt-5.5`)을 받을지. 미뤄 둔 도구를 다 세는 방법이 먼저 있어야 한다.
 - `baseInstructions` 로 Codex 기본 지시문을 walk 지시문으로 바꿀지.

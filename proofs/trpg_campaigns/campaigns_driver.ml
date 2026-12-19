@@ -7,14 +7,19 @@
    library. Each line is a question, and the answer repeats the question
    before its result:
 
-     S state ; request  -> the state the request leads to, or none
-     N state            -> the number of the last campaign opened
+     S state ; request                -> the state the request leads to, or none
+     N state                          -> the number of the last campaign opened
+     O then ; ending                  -> whether the next campaign opens
+     T then ; state                   -> the same, read from a state
+     P goal success survivor ; rolls ; standing ; ending
+                                      -> the points of an ended campaign
 
    A state is "empty", "playing n" or "over n ending". A request is "open",
    "play" or "finish ending". An ending is "goal_met", "goal_missed",
    "party_down", "stopped_by_operator" or "broken cause", and a cause is
    "operator_answer_unkeepable", "decision_unanswered" or
-   "narration_request_unfit". *)
+   "narration_request_unfit". A then is "next" or "stop". Rolls and standing
+   are 1 for a success or a character up and 0 otherwise, possibly none. *)
 
 open Trpg_campaigns_laws
 
@@ -55,27 +60,62 @@ let state_words = function
   | Playing n -> [ "playing"; string_of_int n ]
   | Over (n, ending) -> "over" :: string_of_int n :: ending_words ending
 
+let choice_of = function
+  | [ "next" ] -> Next
+  | [ "stop" ] -> Stop
+  | words -> failwith ("no such then: " ^ String.concat " " words)
+
+let flag_of = function
+  | "1" -> true
+  | "0" -> false
+  | word -> failwith ("no such flag: " ^ word)
+
 let request_of = function
   | [ "open" ] -> Open
   | [ "play" ] -> Play
   | "finish" :: ending -> Finish (ending_of ending)
   | words -> failwith ("no such request: " ^ String.concat " " words)
 
-(* The words before ";" and the words after it. *)
-let rec split = function
-  | ";" :: rest -> ([], rest)
-  | word :: rest ->
-      let before, after = split rest in
-      (word :: before, after)
-  | [] -> failwith "a step question has no ;"
+(* The words between each ";". *)
+let rec segments = function
+  | [] -> [ [] ]
+  | ";" :: rest -> [] :: segments rest
+  | word :: rest -> (
+      match segments rest with
+      | first :: others -> (word :: first) :: others
+      | [] -> failwith "segments always holds one")
 
-let answer = function
+let flag b = if b then "true" else "false"
+
+let answer question =
+  match question with
   | "S" :: words -> (
-      let state, request = split words in
-      match step (state_of state) (request_of request) with
-      | Some after -> state_words after
-      | None -> [ "none" ])
+      match segments words with
+      | [ state; request ] -> (
+          match step (state_of state) (request_of request) with
+          | Some after -> state_words after
+          | None -> [ "none" ])
+      | _ -> failwith "S takes a state and a request")
   | "N" :: state -> [ string_of_int (number (state_of state)) ]
+  | "O" :: words -> (
+      match segments words with
+      | [ choice; ending ] -> [ flag (opens_next (choice_of choice) (ending_of ending)) ]
+      | _ -> failwith "O takes a then and an ending")
+  | "T" :: words -> (
+      match segments words with
+      | [ choice; state ] -> [ flag (state_opens_next (choice_of choice) (state_of state)) ]
+      | _ -> failwith "T takes a then and a state")
+  | "P" :: words -> (
+      match segments words with
+      | [ [ goal; success; survivor ]; rolls; standing; ending ] ->
+          let points =
+            { goal = int_of_string goal; success = int_of_string success; survivor = int_of_string survivor }
+          in
+          let tally =
+            { rolls = List.map flag_of rolls; standing = List.map flag_of standing; result = ending_of ending }
+          in
+          [ string_of_int (score points tally) ]
+      | _ -> failwith "P takes points, rolls, standing and an ending")
   | words -> failwith ("no such question: " ^ String.concat " " words)
 
 let () =

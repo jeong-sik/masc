@@ -1,15 +1,17 @@
 """The state of a TRPG Add-on's campaigns, as proofs/trpg_campaigns models it.
 
 `transition` is the model's `step`, pair for pair. The worker decides with it
-whether a request is taken, and scripts/ci/tests/test_rocq_trpg_campaigns.py
-compares it with the extracted model. The folders the state is read from are
-campaign_folders.py's."""
+whether a request is taken. `opens_next` decides whether the game master
+opens the next campaign, and `score` what an ended campaign scores.
+scripts/ci/tests/test_rocq_trpg_campaigns.py compares all three with the
+extracted model. The folders the state is read from are campaign_folders.py's."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import assert_never
 
-from endings import Ending
+from endings import Broken, Ending, GoalMet, GoalMissed, PartyDown, StoppedByOperator, Then
+from rules import Points
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,3 +91,47 @@ def number(state: State) -> int:
             return n
         case _:
             assert_never(state)
+
+
+def opens_next(then: Then, ending: Ending) -> bool:
+    """Whether the game master opens the next campaign after one that asked
+    for [then] ended as [ending]. A broken campaign may break the same way
+    again, so it waits for the operator (C8)."""
+    match then:
+        case Then.NEXT:
+            return not isinstance(ending, Broken)
+        case Then.STOP:
+            return False
+        case _:
+            assert_never(then)
+
+
+def state_opens_next(then: Then, state: State) -> bool:
+    """The same decision read from the state: a campaign that has not ended,
+    or none at all, opens nothing."""
+    match state:
+        case Empty() | Playing():
+            return False
+        case Over(_, ending):
+            return opens_next(then, ending)
+        case _:
+            assert_never(state)
+
+
+def met(ending: Ending) -> bool:
+    match ending:
+        case GoalMet():
+            return True
+        case GoalMissed() | PartyDown() | StoppedByOperator() | Broken():
+            return False
+        case _:
+            assert_never(ending)
+
+
+def score(points: Points, rolls: tuple[bool, ...], standing: tuple[bool, ...], ending: Ending) -> int:
+    """What a campaign that ended as [ending] scores: [points.goal] once if
+    it met its goal, [points.success] for each check in [rolls] that
+    succeeded, and [points.survivor] for each character in [standing] still
+    up (campaign RFC §4.2)."""
+    return ((points.goal if met(ending) else 0) + points.success * sum(rolls)
+            + points.survivor * sum(standing))

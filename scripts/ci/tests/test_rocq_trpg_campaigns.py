@@ -1,11 +1,12 @@
-"""Compare the proved campaign steps with the TRPG package's campaigns.py,
-pair by pair (RFC: a TRPG table plays campaign after campaign and tallies
-each one, section 6.4).
+"""Compare the proved campaign steps, next-campaign decision and points with
+the TRPG package's campaigns.py (RFC: a TRPG table plays campaign after
+campaign and tallies each one, section 6.4).
 
-The laws in proofs/trpg_campaigns hold for the extracted `step`. This test
-builds it with the verifier's OCaml, asks it and campaigns.transition the
-same questions for every state and request below, and fails at the first
-answer that differs. The names an ending and a cause take in the log are
+The laws in proofs/trpg_campaigns hold for the extracted `step`,
+`opens_next`, `state_opens_next` and `score`. This test builds them with the
+verifier's OCaml, asks them and campaigns.py the same questions for every
+state, request, then and ending below and for tallies up to a few checks and
+characters, and fails at the first answer that differs. The names an ending and a cause take in the log are
 the words the driver reads, so a name that drifts from the model fails here
 too. Without ocamlopt the test fails and never skips: a skipped run would
 read as a comparison that passed."""
@@ -29,6 +30,7 @@ sys.path[:0] = [str(PACKAGE), str(PACKAGE.parent)]
 try:
     import campaigns
     import endings
+    import rules
 finally:
     del sys.path[:2]
 
@@ -37,6 +39,10 @@ ENDINGS = (endings.GoalMet(), endings.GoalMissed(), endings.PartyDown(), endings
 STATES = (campaigns.Empty(), *(campaigns.Playing(n) for n in NUMBERS),
           *(campaigns.Over(n, ending) for n in NUMBERS for ending in ENDINGS))
 REQUESTS = (campaigns.Open(), campaigns.Play(), *(campaigns.Finish(ending) for ending in ENDINGS))
+# Points tables: none worth anything, the basic ruleset's, and one where each part differs.
+POINTS = (rules.Points(0, 0, 0), rules.Points(100, 5, 20), rules.Points(7, 3, 11))
+# Every list of checks or characters up to this long is asked.
+LONGEST = 3
 
 
 def ending_words(ending):
@@ -70,6 +76,17 @@ def request_words(request):
 
 def line(*words):
     return " ".join(words)
+
+
+def flags(values):
+    """Checks or characters as the driver reads them: 1 for a success or one up."""
+    return ["1" if value else "0" for value in values]
+
+
+def lists(longest):
+    """Every list of flags up to [longest] long, the empty one included."""
+    return [tuple(bool(bits >> place & 1) for place in range(size))
+            for size in range(longest + 1) for bits in range(2 ** size)]
 
 
 class TrpgCampaignsComparisonTest(unittest.TestCase):
@@ -107,6 +124,33 @@ class TrpgCampaignsComparisonTest(unittest.TestCase):
         self.assertEqual(self.ask(asked),
                          [line(question, "->", str(campaigns.number(state)))
                           for question, state in zip(asked, STATES)])
+
+    def test_the_next_campaign_opens_as_the_proved_decision_says(self):
+        asked, expected = [], []
+        for then in endings.Then:
+            for ending in ENDINGS:
+                question = line("O", then.value, ";", *ending_words(ending))
+                asked.append(question)
+                expected.append(line(question, "->", str(campaigns.opens_next(then, ending)).lower()))
+            for state in STATES:
+                question = line("T", then.value, ";", *state_words(state))
+                asked.append(question)
+                expected.append(line(question, "->", str(campaigns.state_opens_next(then, state)).lower()))
+        answers = self.ask(asked)
+        self.assertEqual(answers, expected)
+        self.assertEqual({answer.rsplit(" ", 1)[1] for answer in answers}, {"true", "false"})
+
+    def test_every_tally_scores_as_the_proved_points(self):
+        asked, expected = [], []
+        for points in POINTS:
+            for rolls in lists(LONGEST):
+                for standing in lists(LONGEST):
+                    for ending in ENDINGS:
+                        question = line("P", str(points.goal), str(points.success), str(points.survivor), ";",
+                                        *flags(rolls), ";", *flags(standing), ";", *ending_words(ending))
+                        asked.append(question)
+                        expected.append(line(question, "->", str(campaigns.score(points, rolls, standing, ending))))
+        self.assertEqual(self.ask(asked), expected)
 
     def test_the_questions_reach_every_answer(self):
         """A step that is taken, one that is refused, a new campaign and an

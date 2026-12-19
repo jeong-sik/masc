@@ -469,7 +469,7 @@ let test_fork_delivery_protects_one_source () =
       let keeper = keeper_name and trace = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
       let hooks : Runner.hooks =
         { now = Unix.gettimeofday; io = {run = (fun f -> f ())}
-        ; slots = (fun ~keeper:_ -> 0); active_owner = (fun ~keeper:_ -> None)
+        ; active_owner = (fun ~keeper:_ -> None)
         ; capture = (fun _ -> fail "unexpected capture")
         ; panel = (fun ~owner:_ ~same_station:_ _ -> fail "unexpected question")
         ; prepare = (fun ~owner:_ _ -> fail "no running forks expected")
@@ -490,7 +490,7 @@ let test_fork_delivery_protects_one_source () =
           ;source=Thought {turn="turn"; call; resource=None;
               channel=Option.map Keeper_continuation_channel.to_yojson channel}} in
         ignore (store_result (Store.submit store ~now:1. request));
-        let row = store_result (Store.claim store ~keeper ~trace ~slots:1 ~now:2.) |> Option.get in
+        let row = store_result (Store.claim store ~keeper ~trace ~now:2.) |> Option.get in
         let done_row = store_result (Store.change store ~now:3. row
           (Propose {text=call; runtime="writer"; input_tokens=None; output_tokens=None})) in
         let receipt = Option.get (Store.receipt done_row) in

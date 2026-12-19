@@ -142,7 +142,7 @@ let test_effect review_required model reply expected db =
       ~compute:(fun () -> Ok (draft model)) ~send in
   let deliver (row : S.row) ~receipt = Eio.Promise.resolve resolve row; Ok receipt in
   let hooks : R.hooks = {
-    now=Unix.gettimeofday; io={run=(fun f -> f ())}; slots=(fun ~keeper:_ -> 2);
+    now=Unix.gettimeofday; io={run=(fun f -> f ())};
     active_owner=(fun ~keeper:_ -> Some {trace="life";uid=None;current=(fun () -> true)}); capture=(fun _ -> fail "unexpected capture");
     panel=(fun ~owner:_ ~same_station:_ _ -> R.Prepared prepare);prepare=(fun ~owner:_ -> prepare); deliver;
     observe=(fun _ -> None); error=(fun ~keeper:_ detail -> fail detail)} in
@@ -181,7 +181,7 @@ let test_effect review_required model reply expected db =
 let test_lost_review state db =
   let payload = current ~review:true () in
   let old = admit db payload in
-  let claim () = stored (S.claim db ~keeper ~trace:"life" ~slots:2 ~now:1.) in
+  let claim () = stored (S.claim db ~keeper ~trace:"life" ~now:1.) in
   let change row update = stored (S.change db ~now:2. row update) in
   let active = Option.get (claim ()) in
   let pending = change active (Begin_effect (draft accept, Authorized)) in

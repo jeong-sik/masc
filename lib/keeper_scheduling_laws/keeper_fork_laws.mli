@@ -5,10 +5,6 @@ val fst : ('a1 * 'a2) -> 'a1
 
 
 
-module Nat :
- sig
- end
-
 val existsb : ('a1 -> bool) -> 'a1 list -> bool
 
 val find : ('a1 -> bool) -> 'a1 list -> 'a1 option
@@ -16,8 +12,7 @@ val find : ('a1 -> bool) -> 'a1 list -> 'a1 option
 val free : ('a1 -> 'a1 -> bool) -> 'a1 list -> ('a1 * 'a2) -> bool
 
 val pick :
-  ('a1 -> 'a1 -> bool) -> int -> 'a1 list -> ('a1 * 'a2) list -> ('a1 * 'a2)
-  option
+  ('a1 -> 'a1 -> bool) -> 'a1 list -> ('a1 * 'a2) list -> ('a1 * 'a2) option
 
 type scope =
 | Private
@@ -102,14 +97,14 @@ val quarantined : ('a1, 'a2, 'a3) phase -> observation -> bool
 val held : bool -> ('a1, 'a2, 'a3) phase -> observation -> bool
 
 val schedule :
-  ('a1 -> 'a1 -> bool) -> int -> 'a1 list -> 'a1 list -> ('a1 * 'a2) list ->
+  ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> ('a1 * 'a2) list ->
   ('a1 * 'a2) option
 
 val replay_delivery : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> delivery
 
 val reserve :
-  ('a1 -> 'a1 -> bool) -> int -> int -> 'a1 list -> 'a1 list -> ('a1 * 'a2)
-  list -> ('a1 * 'a2) list
+  ('a1 -> 'a1 -> bool) -> int -> 'a1 list -> 'a1 list -> ('a1 * 'a2) list ->
+  ('a1 * 'a2) list
 
 val prepared : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> bool
 
@@ -138,8 +133,6 @@ val allow_peek : bool -> bool -> bool
 
 val question_guard :
   ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> clearance option
-
-val next_grace : int -> int -> int
 
 type journal_gate =
 | Available
@@ -266,8 +259,6 @@ val room_predecessor : bool -> ('a1, 'a2, 'a3) phase -> bool
 val writer_left_room : ('a1, 'a2, 'a3) phase -> ('a1, 'a2, 'a3) phase -> bool
 
 val retry_observation : bool -> bool -> bool -> bool -> bool
-
-val handoff_capacity : int -> int
 
 type release_state =
 | Dormant

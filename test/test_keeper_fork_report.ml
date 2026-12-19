@@ -43,7 +43,7 @@ let submit db input =
 ;;
 
 let claim db now =
-  ok (S.claim db ~keeper ~trace:"private-trace" ~slots:2 ~now) |> Option.get
+  ok (S.claim db ~keeper ~trace:"private-trace" ~now) |> Option.get
 ;;
 
 let change db now r op = ok (S.change db ~now r op)

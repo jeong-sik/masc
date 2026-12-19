@@ -15,73 +15,63 @@ Variable same : key -> key -> bool.
 Definition free (occupied : list key) (r : key * ticket) : bool :=
   negb (existsb (same (fst r)) occupied).
 
-Definition pick (slots : nat) (occupied : list key) (waiting : list (key * ticket)) :=
-  if length occupied <? slots then find (free occupied) waiting else None.
+Definition pick (occupied : list key) (waiting : list (key * ticket)) :=
+  find (free occupied) waiting.
 
-Theorem pick_first slots occupied waiting r :
-  pick slots occupied waiting = Some r <->
-    length occupied < slots /\ free occupied r = true /\
+Theorem pick_first occupied waiting r :
+  pick occupied waiting = Some r <->
+    free occupied r = true /\
     exists prefix tail, waiting = prefix ++ r :: tail /\
       Forall (fun x => free occupied x = false) prefix.
 Proof.
-  unfold pick. destruct (length occupied <? slots) eqn:E.
-  - apply Nat.ltb_lt in E. split.
-    + revert r. induction waiting as [|a rest IH]; intros r H; simpl in H.
-      * discriminate.
-      * destruct (free occupied a) eqn:F.
-        -- inversion H; subst. repeat split; auto. exists [], rest. auto.
-        -- specialize (IH r H) as (_ & R & p & t & -> & All).
-           split; auto. split; auto. exists (a :: p), t. simpl. auto.
-    + intros (_ & R & p & t & -> & All). induction All; simpl.
-      * rewrite R. reflexivity.
-      * rewrite H. exact IHAll.
-  - apply Nat.ltb_ge in E. split; [discriminate | intros (H & _); lia].
+  unfold pick. split.
+  - revert r. induction waiting as [|a rest IH]; intros r H; simpl in H.
+    + discriminate.
+    + destruct (free occupied a) eqn:F.
+      * inversion H; subst. split; auto. exists [], rest. auto.
+      * specialize (IH r H) as (R & p & t & -> & All).
+        split; auto. exists (a :: p), t. simpl. auto.
+  - intros (R & p & t & -> & All). induction All; simpl.
+    + rewrite R. reflexivity.
+    + rewrite H. exact IHAll.
 Qed.
 
-Theorem within_capacity slots occupied waiting r :
-  pick slots occupied waiting = Some r ->
-  length (fst r :: occupied) <= slots.
-Proof. rewrite pick_first. simpl. intuition lia. Qed.
-
-Theorem no_conflict slots occupied waiting r k :
-  pick slots occupied waiting = Some r ->
+Theorem no_conflict occupied waiting r k :
+  pick occupied waiting = Some r ->
   In k occupied -> same (fst r) k = false.
 Proof.
-  rewrite pick_first. intros (_ & F & _) InK. unfold free in F.
+  rewrite pick_first. intros (F & _) InK. unfold free in F.
   destruct (same (fst r) k) eqn:E; [|reflexivity].
   assert (existsb (same (fst r)) occupied = true) by
     (apply existsb_exists; exists k; auto).
   rewrite H in F. discriminate.
 Qed.
 
-Theorem no_idle_slot slots occupied waiting :
-  pick slots occupied waiting = None <->
-    slots <= length occupied \/ Forall (fun r => free occupied r = false) waiting.
+Theorem nothing_free occupied waiting :
+  pick occupied waiting = None <->
+    Forall (fun r => free occupied r = false) waiting.
 Proof.
-  unfold pick. destruct (length occupied <? slots) eqn:E.
-  - apply Nat.ltb_lt in E. induction waiting as [|a rest IH]; simpl.
-    + intuition.
-    + destruct (free occupied a) eqn:F.
-      * split; [discriminate|]. intros [L|A]; [lia|inversion A; congruence].
-      * rewrite IH. split.
-        -- intros [L|A]; auto.
-        -- intros [L|A]; [auto|inversion A; auto].
-  - apply Nat.ltb_ge in E. intuition.
+  unfold pick. induction waiting as [|a rest IH]; simpl.
+  - split; intros _; [constructor | reflexivity].
+  - destruct (free occupied a) eqn:F.
+    + split; [discriminate|]. intros A. inversion A; congruence.
+    + rewrite IH. split.
+      * intros A. constructor; auto.
+      * intros A. inversion A; auto.
 Qed.
 
-Theorem preserves_unique slots occupied waiting r :
+Theorem preserves_unique occupied waiting r :
   (forall k, same k k = true) -> NoDup occupied ->
-  pick slots occupied waiting = Some r -> NoDup (fst r :: occupied).
+  pick occupied waiting = Some r -> NoDup (fst r :: occupied).
 Proof.
   intros Refl Distinct P. constructor; auto.
-  intro H. pose proof (no_conflict _ _ _ _ _ P H). rewrite Refl in H0. discriminate.
+  intro H. pose proof (no_conflict _ _ _ _ P H). rewrite Refl in H0. discriminate.
 Qed.
 
-Theorem same_key_fifo slots occupied p k t u tail :
-  length occupied < slots ->
+Theorem same_key_fifo occupied p k t u tail :
   Forall (fun x => free occupied x = false) p ->
   free occupied (k,t) = true ->
-  pick slots occupied (p ++ (k,t) :: (k,u) :: tail) = Some (k,t).
+  pick occupied (p ++ (k,t) :: (k,u) :: tail) = Some (k,t).
 Proof. intros. apply pick_first. repeat split; auto. now exists p, ((k,u)::tail). Qed.
 
 End Admission.
@@ -496,9 +486,9 @@ Qed.
 
 End Fence.
 
-(** A remote write may outlive its local writer. Never charge the stopped
-    writer a model slot. Hold its resource until the destination can
-    establish the write has ended. A join does not clear this uncertainty. *)
+(** A remote write may outlive its local writer. The stopped writer is not
+    occupied. Hold its resource until the destination can establish the
+    write has ended. A join does not clear this uncertainty. *)
 Inductive observation := Unresolved | Destination_closed.
 
 Definition quarantined {D R P : Type} (s : phase D R P) (obs : observation) :=
@@ -535,15 +525,15 @@ Section Schedule.
 Context {key ticket : Type}.
 Variable same : key -> key -> bool.
 
-Definition schedule slots busy holds (waiting : list (key * ticket)) :=
-  pick same slots busy (filter (free same holds) waiting).
+Definition schedule busy holds (waiting : list (key * ticket)) :=
+  pick same busy (filter (free same holds) waiting).
 
-Theorem held_key_excluded slots busy holds waiting k r :
-  schedule slots busy holds waiting = Some r ->
+Theorem held_key_excluded busy holds waiting k r :
+  schedule busy holds waiting = Some r ->
   In k holds -> same (fst r) k = false.
 Proof.
   unfold schedule. rewrite pick_first.
-  intros (_ & _ & p & t & H & _) K.
+  intros (_ & p & t & H & _) K.
   assert (F : In r (filter (free same holds) waiting)).
   { rewrite H. apply in_or_app. right. simpl. auto. }
   apply filter_In in F as [_ F]. unfold free in F.
@@ -553,13 +543,13 @@ Proof.
   rewrite H0 in F. discriminate.
 Qed.
 
-Theorem no_head_of_line_blocking slots busy holds waiting r :
-  length busy < slots -> In r waiting ->
+Theorem no_head_of_line_blocking busy holds waiting r :
+  In r waiting ->
   free same holds r = true -> free same busy r = true ->
-  schedule slots busy holds waiting <> None.
+  schedule busy holds waiting <> None.
 Proof.
-  intros Space InW H B. unfold schedule. rewrite no_idle_slot.
-  intros [Full|All]; [lia|]. rewrite Forall_forall in All.
+  intros InW H B. unfold schedule. rewrite nothing_free.
+  intros All. rewrite Forall_forall in All.
   assert (In r (filter (free same holds) waiting)) by (apply filter_In; auto).
   specialize (All r H0). congruence.
 Qed.
@@ -586,77 +576,67 @@ Proof.
   - split; [discriminate|intros (s & H & _); discriminate].
 Qed.
 
-(** One SQLite snapshot supplies all rows in a pass. A busy Keeper may
-    finish quickly, but a pass can never admit more than its initial
-    capacity. [fuel] also permits the single-ticket API. *)
+(** One SQLite snapshot supplies all rows in a pass. [fuel] bounds the
+    pass by the rows it read and also permits the single-ticket API. *)
 Section Batch.
 Context {key ticket : Type}.
 Variable same : key -> key -> bool.
 
-Fixpoint reserve (fuel slots : nat) (busy holds : list key)
+Fixpoint reserve (fuel : nat) (busy holds : list key)
     (waiting : list (key * ticket)) : list (key * ticket) :=
   match fuel with
   | 0 => []
   | S n =>
-    match schedule same slots busy holds waiting with
+    match schedule same busy holds waiting with
     | None => []
-    | Some r => r :: reserve n slots (fst r :: busy) holds waiting
+    | Some r => r :: reserve n (fst r :: busy) holds waiting
     end
   end.
 
-Theorem pass_capacity fuel slots busy holds waiting :
-  length (reserve fuel slots busy holds waiting) <= slots - length busy.
-Proof.
-  revert busy. induction fuel as [|n IH]; intros busy; simpl; [lia|].
-  destruct (schedule same slots busy holds waiting) as [r|] eqn:E; [|simpl; lia].
-  unfold schedule in E. apply pick_first in E as (Space & _).
-  specialize (IH (fst r :: busy)). simpl in *. lia.
-Qed.
-
-Theorem pass_unique fuel slots busy holds waiting :
+Theorem pass_unique fuel busy holds waiting :
   (forall k, same k k = true) -> NoDup busy ->
-  NoDup (rev (map fst (reserve fuel slots busy holds waiting)) ++ busy).
+  NoDup (rev (map fst (reserve fuel busy holds waiting)) ++ busy).
 Proof.
   revert busy. induction fuel as [|n IH]; intros busy Refl Unique; simpl; [assumption|].
-  destruct (schedule same slots busy holds waiting) as [r|] eqn:E; [|assumption].
+  destruct (schedule same busy holds waiting) as [r|] eqn:E; [|assumption].
   simpl. rewrite <- app_assoc. simpl. apply IH; auto.
   eapply preserves_unique; [exact Refl | exact Unique | exact E].
 Qed.
 
-Theorem pass_admitted fuel slots busy holds waiting :
+Theorem pass_admitted fuel busy holds waiting :
   Forall (fun r => In r waiting /\ free same holds r = true)
-    (reserve fuel slots busy holds waiting).
+    (reserve fuel busy holds waiting).
 Proof.
   revert busy. induction fuel as [|n IH]; intros busy; simpl; [constructor|].
-  destruct (schedule same slots busy holds waiting) as [r|] eqn:E; [|constructor].
+  destruct (schedule same busy holds waiting) as [r|] eqn:E; [|constructor].
   constructor; [|apply IH]. unfold schedule in E.
-  apply pick_first in E as (_ & _ & p & t & E & _).
+  apply pick_first in E as (_ & p & t & E & _).
   apply filter_In. rewrite E. apply in_or_app. right. simpl. auto.
 Qed.
 
-Theorem pass_progress fuel slots busy holds waiting r :
-  length busy < slots -> In r waiting ->
+Theorem pass_progress fuel busy holds waiting r :
+  In r waiting ->
   free same holds r = true -> free same busy r = true ->
-  reserve (S fuel) slots busy holds waiting <> [].
+  reserve (S fuel) busy holds waiting <> [].
 Proof.
-  intros Space W H B. simpl.
-  pose proof (no_head_of_line_blocking same slots busy holds waiting r Space W H B) as P.
-  destruct (schedule same slots busy holds waiting); congruence.
+  intros W H B. simpl.
+  pose proof (no_head_of_line_blocking same busy holds waiting r W H B) as P.
+  destruct (schedule same busy holds waiting); congruence.
 Qed.
-Theorem pass_complete fuel slots busy holds waiting :
-  let selected := reserve fuel slots busy holds waiting in
+Theorem pass_complete fuel busy holds waiting :
+  let selected := reserve fuel busy holds waiting in
   let final := rev (map fst selected) ++ busy in
-  length selected = fuel \/ slots <= length final \/
+  length selected = fuel \/
   forall r, In r waiting -> free same holds r = false \/ free same final r = false.
 Proof.
   revert busy. induction fuel as [|n IH]; intros busy; simpl; [auto|].
-  destruct (schedule same slots busy holds waiting) as [r|] eqn:E.
+  destruct (schedule same busy holds waiting) as [r|] eqn:E.
   - specialize (IH (fst r :: busy)). simpl. rewrite <- app_assoc. simpl.
     destruct IH as [H|H]; [left; now f_equal | right; exact H].
-  - right. simpl. unfold schedule in E. apply no_idle_slot in E.
-    destruct E as [S|All]; [now left|]. right. intros x H.
+  - right. simpl. unfold schedule in E. apply nothing_free in E.
+    intros x H.
     destruct (free same holds x) eqn:F; [right | now left].
-    rewrite Forall_forall in All. apply All. apply filter_In. auto.
+    rewrite Forall_forall in E. apply E. apply filter_In. auto.
 Qed.
 End Batch.
 
@@ -889,45 +869,6 @@ Proof.
   destruct previous; simpl; rewrite refusal_persists; discriminate.
 Qed.
 End Invitation.
-
-(** A successfully validated question lost the last seat. Remember
-    only its revision and a finite opportunity for the next check.
-    [elapsed] counts complete monotonic intervals starting immediately
-    before the opportunity is offered. The next allowance covers the
-    observation plus the remainder of its last interval. *)
-Definition next_grace (prior elapsed : nat) := Nat.max prior (S elapsed).
-
-Theorem observed_covered prior elapsed :
-  prior <= next_grace prior elapsed /\ elapsed < next_grace prior elapsed.
-Proof. unfold next_grace; lia. Qed.
-
-(** Consider one ticket and revision. B bounds all observed checks in
-    this history. Only count a loss when this ticket held the preference
-    and its interval expired. An unprotected loss can occur between any
-    two such opportunities, without resetting the allowance. *)
-Inductive losses (B initial : nat) : nat -> nat -> Prop :=
-| start_checks : initial <= S B -> losses B initial initial 0
-| other_loss : forall prior n elapsed,
-    losses B initial prior n -> elapsed <= B ->
-    losses B initial (next_grace prior elapsed) n
-| expired_loss : forall prior n elapsed,
-    losses B initial prior n -> elapsed <= B -> prior <= elapsed ->
-    losses B initial (next_grace prior elapsed) (S n).
-
-Theorem allowance_bounds B initial current n :
-  losses B initial current n -> initial + n <= current /\ current <= S B.
-Proof. intro H; induction H; unfold next_grace; lia. Qed.
-
-Theorem bounded_expirations B initial current n :
-  losses B initial current n -> initial + n <= S B.
-Proof. intro H; pose proof (allowance_bounds _ _ _ _ H); lia. Qed.
-
-Theorem final_opportunity B initial current n :
-  losses B initial current n -> initial + n = S B ->
-  forall elapsed, elapsed <= B -> elapsed < current.
-Proof.
-  intros H Full elapsed Bound; pose proof (allowance_bounds _ _ _ _ H); lia.
-Qed.
 
 (** Read admission within one maintenance generation of one ticket.
     A missing read is not a refusal. Only a committed recovery of the
@@ -1630,17 +1571,8 @@ Theorem unreadable_reobserved due changed ready :
   retry_observation true due changed ready = true.
 Proof. reflexivity. Qed.
 
-(** A restart may find more receipts than slots. At least one writer
-    can finish an already accepted handoff even when starts are paused.
-    Room release notifications describe current readiness, so one more
+(** Room release notifications describe current readiness, so one more
     observation subsumes every signal during the same observation. *)
-Definition handoff_capacity (slots : nat) :=
-  match slots with 0 => 1 | S _ => slots end.
-
-Theorem handoff_capacity_positive n : 0 < handoff_capacity n.
-Proof. destruct n; simpl; lia. Qed.
-Theorem handoff_limit_live n : 0 < n -> handoff_capacity n = n.
-Proof. destruct n; simpl; lia. Qed.
 
 Inductive release_state := Dormant | Notifying | Notify_again.
 Definition signal_release (s : release_state) :=

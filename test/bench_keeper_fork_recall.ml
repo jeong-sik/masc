@@ -45,7 +45,7 @@ let write db seed n =
     (match stored (S.submit db ~now:(clock ()) i) with
      | Created _ -> ()
      | Existing _ -> failwith "use a fresh directory");
-    let row = Option.get (stored (S.claim db ~keeper ~trace ~slots:2 ~now:(clock ()))) in
+    let row = Option.get (stored (S.claim db ~keeper ~trace ~now:(clock ()))) in
     if row.id <> F.id i then failwith "claimed another request";
     row in
   let settle running text =

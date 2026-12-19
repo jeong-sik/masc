@@ -80,10 +80,6 @@ type model =
   ; correct : S.row -> F.draft -> bool
   }
 
-let order trial = match trial mod 3 with
-  | 1 -> [1;2;4] | 2 -> [2;4;1] | _ -> [4;1;2]
-;;
-
 type result_counts =
   { joined : int
   ; answered : int
@@ -95,7 +91,7 @@ type result_counts =
   ; missing_usage : int
   }
 
-let run ?(emit=print_endline) ?model env ~jobs ~delay ~spacing ~varied ~trial ~slots dependencies =
+let run ?(emit=print_endline) ?model env ~jobs ~delay ~spacing ~varied ~trial dependencies =
   let dir = Filename.temp_dir "bench-forks-" ".workspace" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () ->
     let directory = Filename.concat dir ".masc" in
@@ -133,7 +129,6 @@ let run ?(emit=print_endline) ?model env ~jobs ~delay ~spacing ~varied ~trial ~s
        | Dialogue _ | Panel _ | Panel_delivery _ -> failwith "unexpected external request");
       active := key :: !active;
       peak := max !peak (List.length !active);
-      if !peak > slots then report "slot overrun";
       Fun.protect ~finally:(fun () ->
         (* The runner also settles raised exceptions as failures. *)
         Hashtbl.replace durations r.id ((now () -. started) *. 1000.);
@@ -177,7 +172,7 @@ let run ?(emit=print_endline) ?model env ~jobs ~delay ~spacing ~varied ~trial ~s
       Ok receipt in
     let io : R.io = {run=(fun f -> incr reads; Eio_unix.run_in_systhread f)} in
     let hooks : R.hooks =
-      {now;io;active_owner=(fun ~keeper:_ -> Some {trace="lifetime";uid=None;current=(fun () -> true)});slots=(fun ~keeper:_ -> slots)
+      {now;io;active_owner=(fun ~keeper:_ -> Some {trace="lifetime";uid=None;current=(fun () -> true)})
       ;capture=(fun _ -> failwith "unexpected station");panel=(fun ~owner:_ ~same_station:_ _ -> R.Prepared prepare);prepare=(fun ~owner:_ -> prepare);deliver;observe=(fun _ -> None)
       ;error=(fun ~keeper:_ -> report)} in
     let requests = List.init jobs (fun i ->
@@ -242,8 +237,8 @@ let run ?(emit=print_endline) ?model env ~jobs ~delay ~spacing ~varied ~trial ~s
     let workload = match model with
       | Some {source=`Loopback;_} -> "loopback"
       | Some {source=`Fixture;_} | None -> "fixture" in
-    emit (Printf.sprintf "%s,%d,%d,%.0f,%.2f,%.2f,%d,%d,%d,%d,%.0f,%b,%.2f,%d,%.2f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%d,%d,%.2f,%.2f,%.2f,%d,%d,%d,%d,%d,%d,%d,%.3f,%.3f,%s"
-      (name dependencies) slots jobs (delay *. 1000.) elapsed (p95 waits) !peak io_count
+    emit (Printf.sprintf "%s,%d,%.0f,%.2f,%.2f,%d,%d,%d,%d,%.0f,%b,%.2f,%d,%.2f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%d,%d,%.2f,%.2f,%.2f,%d,%d,%d,%d,%d,%d,%d,%.3f,%.3f,%s"
+      (name dependencies) jobs (delay *. 1000.) elapsed (p95 waits) !peak io_count
       (List.length rows) trial (spacing *. 1000.) varied (p50 waits) depth (area *. 1000.)
       (area *. 1000. /. elapsed) (rate jobs)
       (p95 !service) (p50 !latency) (p95 !latency) (p95 !lag)
@@ -253,5 +248,5 @@ let run ?(emit=print_endline) ?model env ~jobs ~delay ~spacing ~varied ~trial ~s
 ;;
 
 let print_header () =
-  Printf.printf "dependencies,slots,requests,delay_ms,elapsed_ms,p95_wait_ms,peak,runner_io_calls,joined,trial,spacing_ms,varied,p50_wait_ms,peak_queue,queue_ms,mean_queue,jobs_s,p95_service_ms,p50_parent_ms,p95_parent_ms,p95_submit_lag_ms,overtaken,replays,cpu_ms,p95_scheduled_to_parent_ms,p95_claim_call_ms,correct,model_failures,input_tokens,output_tokens,missing_usage,answered,wrong,answered_s,correct_s,workload\n%!"
+  Printf.printf "dependencies,requests,delay_ms,elapsed_ms,p95_wait_ms,peak,runner_io_calls,joined,trial,spacing_ms,varied,p50_wait_ms,peak_queue,queue_ms,mean_queue,jobs_s,p95_service_ms,p50_parent_ms,p95_parent_ms,p95_submit_lag_ms,overtaken,replays,cpu_ms,p95_scheduled_to_parent_ms,p95_claim_call_ms,correct,model_failures,input_tokens,output_tokens,missing_usage,answered,wrong,answered_s,correct_s,workload\n%!"
 ;;

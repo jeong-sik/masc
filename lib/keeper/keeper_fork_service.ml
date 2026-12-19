@@ -2,7 +2,6 @@ module Access = Keeper_fork_access
 module Runner = Keeper_fork_runner
 module Store = Keeper_fork_store
 module Queue = Keeper_registry_event_queue
-module Policy = Keeper_fork_policy
 
 type panel =
   { invitation : keeper:string -> event:string -> (Keeper_fork.input option, string) result
@@ -195,14 +194,6 @@ let start_with ~walk ~sw ~base_path ~instance ~(panel : panel) ~(channel : chann
   let error ~keeper detail =
     Log.Keeper.warn ?keeper_name:keeper "keeper fork: %s" detail in
   let io : Runner.io = {run = (fun f -> Systhread_host.run ~label:"keeper-fork-journal" f)} in
-  let slots ~keeper =
-    match Policy.load ~base_path with
-    | Ok p ->
-      (match Keeper_registry.get ~base_path keeper with
-       | Some entry -> Policy.slots p ~keeper ~uid:entry.meta.keeper_id
-       | None -> 0)
-    | Error why -> error ~keeper:(Some keeper) why; 0
-  in
   let active_owner ~keeper =
     match Access.observe_owner ~base_path ~keeper with
     | Error _ -> None
@@ -210,7 +201,7 @@ let start_with ~walk ~sw ~base_path ~instance ~(panel : panel) ~(channel : chann
       Some Runner.{trace=Keeper_id.Trace_id.to_string entry.meta.runtime.trace_id;
                    uid=Option.map Keeper_id.Uid.to_string entry.meta.keeper_id;current} in
   let hooks : Runner.hooks =
-    { now=Time_compat.now; io; slots; active_owner; capture=panel.capture
+    { now=Time_compat.now; io; active_owner; capture=panel.capture
     ; panel=(fun ~owner ~same_station row -> panel.prepare row
           ~compute:(fun ~running ~authorize -> compute ~walk ~base_path ~owner ~same_station running ~authorize))
     ; prepare=prepare ~walk ~base_path ~channel

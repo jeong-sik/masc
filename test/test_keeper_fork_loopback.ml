@@ -56,12 +56,10 @@ let () =
   let errors = ref 0 and wrong = ref 0 and incomplete = ref 0 in
   for trial = 1 to trials do
     let model = worker ~trial ~config_dir in
-    List.iter (fun slots ->
-      let result = run ~model env ~jobs ~delay:0. ~spacing:0. ~varied:false ~trial ~slots Independent in
-      errors := !errors + result.failed;
-      wrong := !wrong + result.wrong;
-      incomplete := !incomplete + result.missing_usage)
-      (order trial)
+    let result = run ~model env ~jobs ~delay:0. ~spacing:0. ~varied:false ~trial Independent in
+    errors := !errors + result.failed;
+    wrong := !wrong + result.wrong;
+    incomplete := !incomplete + result.missing_usage
   done;
   if !errors + !wrong + !incomplete > 0 then
     failwith (Printf.sprintf "model failures=%d, wrong answers=%d, missing usage=%d"

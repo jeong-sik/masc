@@ -12,7 +12,7 @@ let message = "When is the show?"
 
 let parked ~sw lab =
   let hooks : Keeper_fork_runner.hooks =
-    { now=Unix.gettimeofday; io={run=(fun f -> f ())}; slots=(fun ~keeper:_ -> 0)
+    { now=Unix.gettimeofday; io={run=(fun f -> f ())}
     ; active_owner=(fun ~keeper:_ -> None)
     ; capture=(fun _ -> Alcotest.fail "unexpected radio event")
     ; panel=(fun ~owner:_ ~same_station:_ _ -> Alcotest.fail "unexpected panel")
@@ -46,7 +46,7 @@ let refuse = function
 let settle lab ~confirmed =
   let db = lab.database and now = Unix.gettimeofday in
   let current = require_db (S.claim ~uid:(Keeper_id.Uid.to_string lab.uid) db
-    ~keeper ~trace ~slots:2 ~now:(now ())) |> Option.get in
+    ~keeper ~trace ~now:(now ())) |> Option.get in
   let answer = "synthetic answer" in
   let draft : Keeper_fork.draft =
     {text=answer;runtime=route;input_tokens=None;output_tokens=None} in

@@ -82,7 +82,7 @@ the product.
 | `tool_async` | `proofs/tool_async/ToolAsyncLaws.v` | `lib/tool_async_laws/tool_async_laws.{ml,mli}` | `lib/keeper/keeper_owned_job_store.ml` | 12 |
 | `runtime_concurrency` | `proofs/runtime_concurrency/RuntimeConcurrencyLaws.v` | `lib/runtime_concurrency_laws/runtime_concurrency_laws.{ml,mli}` | `lib/eio_context/eio_context.ml`, `lib/dashboard/dashboard_cache.ml` | 55 |
 | `keeper_scheduling` | `proofs/keeper_scheduling/KeeperSchedulingLaws.v` | `lib/keeper_scheduling_laws/keeper_scheduling_laws.{ml,mli}` | `lib/keeper/keeper_owner.ml`, `keeper_official_client_retained_results.ml`, `keeper_client_tool_outbox.ml` | 35 |
-| `keeper_fork` | `proofs/keeper_fork/KeeperForkLaws.v` | `lib/keeper_scheduling_laws/keeper_fork_laws.{ml,mli}` | [Fork admission, effect and join](#keeper-fork) | 172 |
+| `keeper_fork` | `proofs/keeper_fork/KeeperForkLaws.v` | `lib/keeper_scheduling_laws/keeper_fork_laws.{ml,mli}` | [Fork admission, effect and join](#keeper-fork) | 164 |
 | `writer_recovery` | `proofs/writer_recovery/WriterRecoveryLaws.v` | `lib/librarian/librarian_recovery_laws.{ml,mli}` | `librarian_store.ml`, `librarian_log_store.ml`, `librarian_machine.ml` and `keeper_memory_snapshot_file.ml` | 126 |
 | `writer_questions` | `proofs/writer_questions/WriterQuestionLaws.v` | `lib/librarian/librarian_question_laws.{ml,mli}` | `lib/librarian/librarian_machine.ml`, `librarian_question.ml` and `librarian_plan.ml` | 59 |
 | `writer_registry` | `proofs/writer_registry/WriterRegistryLaws.v` | `lib/librarian/librarian_registry_laws.{ml,mli}` | `lib/librarian/librarian_writers.ml`, `librarian_writer.ml`, `librarian_store.ml`, `librarian_machine.ml`, `lib/keeper/keeper_tool_memory_validation.ml` | 49 |
@@ -120,13 +120,13 @@ the product.
 ### Keeper fork
 
 An authenticated radio delivery starts in `Awaiting_snapshot`. It can
-obtain its question once. Until that succeeds it cannot take a model
-slot or issue a decision. `issue_allowed` requires fresh authorization
+obtain its question once. Until that succeeds it cannot start a model
+request or issue a decision. `issue_allowed` requires fresh authorization
 and the same dispatch reservation after waiting for the station writer.
 
 `schedule` excludes keys held by unresolved remote writes, then `pick`
-chooses the oldest waiting ticket whose key is free while the Keeper has
-capacity. A held key consumes no model slot. Even after join, its next
+chooses the oldest waiting ticket whose key is free. Every free key can
+start in one pass. A held key is not occupied. Even after join, its next
 ticket needs evidence that the destination closed the prior action. A cancelling writer still holds its key. `transition`
 checks the revision observed by the writer before applying `step`. Only a
 scoped and currently authorized decision can enter dispatch. A lost
@@ -185,18 +185,6 @@ station, recipient, event, question and revision at the release check.
 `withdrawal_blocks_retries` keeps a refusal for the rest of that walk.
 The worker owns the revision comparison and the host reads it again after
 waiting. A withdrawal after this last observation can still race the send.
-
-`next_grace` only increases a displaced ticket's opportunity after a
-completed check. In whole ticks, it keeps the larger of its previous
-allowance and one plus the latest observed duration. Within one uninterrupted history of the same ticket
-and revision, if checks are bounded by B ticks and its initial allowance
-is at most B + 1, the number of losses due to its own expired allowance
-plus that initial allowance is at most B + 1. Other losses do not lower
-the allowance. The adapter must measure elapsed monotonic time from before
-arming the timer. This bound assumes timer expiry implies that at least
-the allotted interval has elapsed. It does not guarantee service before
-an invitation expires. A slot, a responsive station, an active owner and
-a fair opportunity to recheck are still required.
 
 If the reservation cannot be read before a model attempt, `lost_read`
 blocks admission. A committed recovery from `Running` to `Waiting` can
@@ -262,8 +250,8 @@ These theorems assume that a channel fork is admitted in the same mailbox as
 a claim, and that [the fork runner](../lib/keeper_fork/keeper_fork_runner.ml)
 wakes the Owner when a fork leaves its room. When the Keeper's lifetime
 changes, the Owner reads the queue again without that wake. The theorems do
-not show that a fork ends. While the Keeper has no fork slots, a waiting fork
-of the present lifetime does not start, and it keeps its room. [The channel
+not show that a fork ends. While the Keeper's lifecycle is changing, a
+waiting fork of the present lifetime does not start, and it keeps its room. [The channel
 sender](../lib/server/server_keeper_fork_channel.ml) posts at most once. When
 it cannot tell whether the post arrived, the fork ends uncertain and its room
 goes on after the join (`unknown_send_wakes_room`).
@@ -285,7 +273,7 @@ The timeline proof models a growing history. A new pocket preserves the
 existing prefix, carries the original context and can arrive ahead of a
 slower independent sibling. An existing identity keeps the first pocket.
 Only an unchanged basis projects as current. The adapter must establish
-id equality, a complete ordered queue, positive capacity, atomic writes,
+id equality, a complete ordered queue, atomic writes,
 a fresh revision on each accepted transition, writer exit, authorization,
 and the destination's actual acknowledgement. The laws cannot establish
 the truth of a model response or that an external service ran.

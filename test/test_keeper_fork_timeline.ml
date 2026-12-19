@@ -74,7 +74,7 @@ let pocket db (e:State.pending_selection) =
 
 let run db ~prepare ~deliver f =
   let hooks : R.hooks =
-    { now=Unix.gettimeofday; slots=(fun ~keeper:_ -> 2); io={run=(fun f -> f ())};
+    { now=Unix.gettimeofday; io={run=(fun f -> f ())};
       active_owner=(fun ~keeper:_ -> Some {trace;uid=None;current=(fun () -> true)});
       panel=(fun ~owner:_ ~same_station:_ _ -> Alcotest.fail "not a panel");
       capture=(fun _ -> Alcotest.fail "not an invitation");
@@ -139,7 +139,7 @@ let restored_context ~base_path ~open_db ~child:_ =
     let source = F.Thought {turn=parent;call;resource=None;channel=Option.map C.to_yojson target} in
     let input = { (request call) with parent; keeper=owner;trace=life;source;task=Some task } in
     ignore (stored (S.submit db ~now:1. input));
-    let running = Option.get (stored (S.claim db ~keeper:owner ~trace:life ~slots:3 ~now:2.)) in
+    let running = Option.get (stored (S.claim db ~keeper:owner ~trace:life ~now:2.)) in
     check "claimed the requested occurrence" (running.id = F.id input);
     running in
   let finish ?(answer=true) (r:S.row) =
@@ -232,7 +232,7 @@ let late_confirmation ~base_path ~open_db ~child:_ =
     source=Panel {installation="fm";output="panel-" ^ keeper;event="offer";channel_id="a";
                   thread="show";ask="one";revision="r1"} } in
   ignore (stored (S.submit db ~now:1. guest));
-  let running = Option.get (stored (S.claim db ~keeper ~trace ~slots:1 ~now:2.)) in
+  let running = Option.get (stored (S.claim db ~keeper ~trace ~now:2.)) in
   let draft : F.draft = {text="response";runtime="fixture";input_tokens=None;output_tokens=None} in
   let sent = stored (S.change db ~now:3. running (Begin_effect (draft,Authorized))) in
   let result = stored (S.change db ~now:4. sent (Outcome_unknown "no station receipt")) in
@@ -391,7 +391,7 @@ let station ~base_path ~open_db ~child:_ =
     Ok receipt in
   let failed, report = P.create () in
   let hooks : R.hooks =
-    { now=Unix.gettimeofday; slots=(fun ~keeper:_ -> 2); io={run=(fun f -> f ())};
+    { now=Unix.gettimeofday; io={run=(fun f -> f ())};
       active_owner=(fun ~keeper:_ -> Some {trace;uid=None;current=(fun () -> true)});
       prepare=(fun ~owner:_ -> prepare); panel; capture; deliver;
       observe=(fun row ->

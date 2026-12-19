@@ -5055,11 +5055,9 @@
    digestif httpun bigstringaf str)
  ; masc-addon-worker sits beside the test executable, where the carried
  ; webhook package's worker is looked up (rule below).
- (deps ../bin/masc_native_addon_launcher.exe masc-addon-worker ../addons/protocol.py
-       ../addons/shared-folders/server.py ../addons/shared-folders/lane.toml)
+ (deps ../bin/masc_native_addon_launcher.exe masc-addon-worker)
  (action (run %{test} %{dep:../bin/masc_native_addon_launcher.exe}
-              %{dep:../addons/protocol.py} %{dep:../addons/shared-folders/server.py}
-              %{dep:../addons/shared-folders/lane.toml})))
+              %{dep:addon_storage_probe/addon_storage_probe_worker.exe})))
 
 ; A carried host package's worker is found only beside the running MASC
 ; executable (Native_addon_program.find_beside). In a test that executable is
@@ -5196,7 +5194,6 @@
  ; the relative manifest_path in each example resolves inside _build.
  (deps ../docs/examples/lane-addons/webhook.toml
        ../addons/signal-triggers/lane.toml ../docs/examples/lane-addons/signal-triggers.toml
-       ../addons/shared-folders/lane.toml ../docs/examples/lane-addons/shared-folders.toml
        ../addons/dos-world/lane.toml ../addons/dos-world/install.toml
        ; The DOS and MSX host manifests are compared with their lane.toml.
        ../addons/dos-machine/lane.toml ../addons/dos-machine/lane.host.toml

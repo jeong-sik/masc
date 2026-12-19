@@ -103,11 +103,25 @@ type action = {
 type acting_observe =
   context -> binding:(string * Yojson.Safe.t) list -> source list -> (Yojson.Safe.t, string) result
 
+type host_requests = {
+  listing : unit -> Yojson.Safe.t list;
+  deliver : request_id:string -> (string * Yojson.Safe.t) list -> (bool, string) result;
+}
+(** For a package that waits on the host (a storage grant, an operator
+    question). [listing] is every request the worker waits for, each an
+    object the host reads with [Lane_addon_host_request]; the host refuses a
+    listing with a request it cannot read, whole. [deliver] takes one result
+    for [request_id] and says whether the worker was waiting for it. The
+    listing answers once, the host's [One_answer] mode: a package that
+    declares [host_request_pages] cannot use it. *)
+
 val acting_server :
+  ?host_requests:host_requests ->
   name:string -> version:string -> description:string -> acting_observe -> action -> server
-(** A server with [lane_observe] and the act port, in that order. Neither
-    asks the host's model. Refusals and exceptions go back as error results,
-    as in {!server}. *)
+(** A server with [lane_observe] and the act port, and with
+    [lane_host_requests] and [lane_host_result] when [host_requests] is
+    given. None of them asks the host's model. Refusals and exceptions go
+    back as error results, as in {!server}. *)
 
 val run : server -> stdin:_ Eio.Flow.source -> stdout:_ Eio.Flow.sink -> unit
 (** Serve over stdio until the host closes it. Each line from the host is

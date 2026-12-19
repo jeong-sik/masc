@@ -6,18 +6,17 @@
 
 import { authSession, canAccessMemberWorkspace } from '../../core/auth'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
+import { noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import type { ScheduleProjection } from './schedule-observation'
 import { fetchScheduledAutomationPage, parseSchedulePagePathVars } from './schedule-relay'
 
-/** Datasets the server announces when a schedule changes. */
-export const scheduleTopics = [
-  'schedules', 'schedule_store_changed', 'scheduled_automation_changed', 'scheduled_automation',
-]
-export const keeperQueueTopic = 'keeper_event_queue_changed'
-// Retained attempts can belong to a Keeper other than the current target.
-// Invalidate the registered reads even when the schedule view is absent.
-export const scheduleReadTopics = [...scheduleTopics, keeperQueueTopic]
+/** The reads a schedule screen follows: the ledger's pages and the history of one schedule. */
+export const SCHEDULE_READS: readonly ServerRead[] = ['schedules']
+// A page's retained attempts can belong to a Keeper other than the one it lists, so a queue notice of
+// any Keeper marks every page stale, even while no schedule screen is open. `schedules` is the topic
+// this dashboard's schedule writes mark stale.
+export const scheduleReadTopics: readonly string[] = ['schedules', ...noticeNamesFor(SCHEDULE_READS)]
 
 export const SCHEDULE_READ_TTL_MS = 10_000
 

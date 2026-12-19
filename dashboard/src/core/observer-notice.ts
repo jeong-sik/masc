@@ -25,6 +25,8 @@ export type ServerRead =
   | 'verification_requests'
   /** The Task backlog: `Query.tasks`, the Task feed and the read of one Task. */
   | 'tasks'
+  /** The schedule ledger: its pages and the history of one schedule. */
+  | 'schedules'
   /** The Keeper rows Pulse lists. */
   | 'pulse_keepers'
   /** The two Shell views, `Query.dashboardShell`. */
@@ -52,7 +54,7 @@ export const TOPIC_READS: ReadsByName = {
   runtime_resolved: ['runtime_resolved', 'provider_accounts'],
   model_metrics: [],
   runtime_observables: [],
-  scheduled_automation: [],
+  scheduled_automation: ['schedules'],
   tools: [],
   tool_metrics: [],
   skills: [],
@@ -72,8 +74,9 @@ export const TOPIC_READS: ReadsByName = {
   tool_approval_waits: ['tool_approvals'],
   tool_approval_mode: ['tool_approval_modes'],
   keeper_asks: ['keeper_asks'],
-  // The REST composite holds the queue depth. No read here selects it.
-  keeper_queue: [],
+  // The REST composite holds the queue depth, which no read here selects. A schedule's page and history
+  // show what each Keeper's queue holds for it (`server_dashboard_schedule_evidence.ml`).
+  keeper_queue: ['schedules'],
   gate_queue: ['gate_queue'],
   // The approval rules and both Gate modes.
   gate_policy: ['gate_policy'],

@@ -1465,6 +1465,8 @@ let test_keeper_skill_reads_a_skill_outside_the_selection_by_name () =
   check bool "a field that differs from the outside Skill's own is refused" false
     (has wrong_source "REVIEW");
   check bool "and the refusal shows the reference to copy" true
+    (has wrong_source "Readable under that name");
+  check bool "without calling the outside Skill carried" false
     (has wrong_source "Carried under that name")
 ;;
 

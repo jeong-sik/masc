@@ -554,11 +554,21 @@ let make_instruction_skill_tool
                          "%s; this keeper carries: %s"
                          (uncarried_skill_text ~skill_row_for_name selector.name)
                          (carried_names_text instruction_skills)
-                     | _ :: _ as named ->
+                     | _ :: _ as named when List.exists listed named ->
                        Printf.sprintf
                          "a Skill named %s is carried, and it does not have every \
                           field the call wrote. A field left out is not compared. \
                           Carried under that name: %s"
+                         (quoted_name selector.name)
+                         (references_text named)
+                     (* Outside the Available list: readable by its exact name,
+                        but not carried, so the refusal does not call it so. *)
+                     | _ :: _ as named ->
+                       Printf.sprintf
+                         "a Skill named %s is not in this keeper's Available list \
+                          but is read by its exact name, and it does not have every \
+                          field the call wrote. A field left out is not compared. \
+                          Readable under that name: %s"
                          (quoted_name selector.name)
                          (references_text named)))))))
 ;;

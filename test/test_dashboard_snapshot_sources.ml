@@ -505,10 +505,10 @@ let test_model_metrics_notify_on_24h_expiry_without_writes () =
             check int "no extra model_metrics notice" 0 (Eio.Stream.length notices))))))
 ;;
 
-(* Two builds from the same inputs differ only in what each build stamps on
-   its views (RFC a-notice-names-the-read-that-changed §3.7). A member that
-   differs anyway would make every build of the Shell announce. *)
-let test_same_inputs_build_the_same_content () =
+(* Two builds from the same inputs answer [Query.dashboardShell] the same
+   (RFC a-notice-names-the-read-that-changed §3.7). An answer that differs
+   anyway would make every build of the Shell announce. *)
+let test_same_inputs_build_the_same_answer () =
   Eio_main.run (fun env ->
     Masc_test_deps.ensure_rng_initialized ();
     let previous_fs = Fs_compat.get_fs_opt () in
@@ -521,30 +521,20 @@ let test_same_inputs_build_the_same_content () =
         let config = Workspace.default_config base_path in
         ignore (Workspace.init config ~agent_name:None);
         ignore (Workspace.add_task config ~title:"Shown" ~priority:1 ~description:"");
-        let first = Server_dashboard_http_core.dashboard_shell_payloads config in
-        let second = Server_dashboard_http_core.dashboard_shell_payloads config in
-        let members = function
-          | `Assoc members -> members
-          | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-            fail "a Shell view is an object" in
-        let differing a b =
-          List.filter_map (fun (key, value) ->
-            match List.assoc_opt key (members b) with
-            | Some value' when Yojson.Safe.equal value value' -> None
-            | Some _ | None -> Some key)
-            (members a) in
-        let stamps = [ "generated_at"; "projection_diagnostics" ] in
-        List.iter (fun (view, a, b) ->
-          check (list string) (view ^ ": nothing but the stamps differs") []
-            (List.filter (fun key -> not (List.mem key stamps)) (differing a b)))
-          [ "full", first.shell, second.shell
-          ; "light", first.shell_light, second.shell_light ];
-        check bool "the two builds say the same" true
-          Server_dashboard_http_core.(equal_shell_content (shell_content first) (shell_content second))))
+        let answers () =
+          let { Server_dashboard_http_core.shell; shell_light } =
+            Server_dashboard_http_core.dashboard_shell_payloads config in
+          Graphql_dashboard_shell.answers ~config ~shell ~shell_light in
+        let first = answers () in
+        let second = answers () in
+        check bool "the two builds answer the same" true
+          (Graphql_dashboard_shell.equal_answers first second)))
 ;;
 
-(* The Shell worker announces [shell] only for a Shell whose content differs
-   from the last one it announced. The stamps change on every build. *)
+(* The Shell worker announces [shell] only for a Shell whose answer to
+   [Query.dashboardShell] differs from the last one it announced. The build
+   time, the projection diagnostics and the runtime's open file counts change
+   on every build; the query answers none of them. *)
 let test_a_shell_that_says_nothing_new_is_not_announced () =
   Eio_main.run (fun env ->
     Masc_test_deps.ensure_rng_initialized ();
@@ -565,7 +555,8 @@ let test_a_shell_that_says_nothing_new_is_not_announced () =
           `Assoc
             [ "generated_at", `String (string_of_int build)
             ; "projection_diagnostics", `Assoc [ "build_ms", `Int build ]
-            ; "says", `Int (Atomic.get says) ] in
+            ; "runtime_resolution", `Assoc [ "fd_accountant", `Assoc [ "fd_open", `Int build ] ]
+            ; "counts", `Assoc [ "tasks", `Int (Atomic.get says) ] ] in
         let readers : Sources.For_testing.readers = {
           shell = (fun _ -> { shell = view (); shell_light = view () });
           tools = (fun _ -> Dashboard_snapshot.Tools_ready (`Assoc []));
@@ -635,8 +626,8 @@ let () = run "dashboard snapshot sources" ["production input", [
     test_cost_24h_retries_transient_failure_and_recovers_after_cache_eviction;
   test_case "model_metrics notifies on 24h expiry without writes or cost changes" `Quick
     test_model_metrics_notify_on_24h_expiry_without_writes;
-  test_case "the same inputs build the same Shell content" `Quick
-    test_same_inputs_build_the_same_content;
+  test_case "the same inputs build the same Shell answer" `Quick
+    test_same_inputs_build_the_same_answer;
   test_case "a Shell that says nothing new is not announced" `Quick
     test_a_shell_that_says_nothing_new_is_not_announced;
   test_case "a notice that does not go out is sent again" `Quick

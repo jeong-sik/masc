@@ -230,22 +230,25 @@ let install ~state ~sw ~clock ~mono_clock ~on_shell_published =
       let shell_config =
         { (worker_config "dashboard Shell sources" (Env_config_runtime.Dashboard.shell_timeout_sec ())) with
           on_failure = Some (fun _ -> mark_shell_settled ()) } in
-      (* A Shell built again says nothing new more often than not. Only the
-         one that does is announced; a notice that does not go out leaves the
-         last content, so the next Shell with this content announces it. A
-         scope installed again starts empty and announces its first Shell. *)
+      (* A Shell built again says nothing new more often than not: its JSON
+         carries the build time and the runtime's open file counts, but what
+         [Query.dashboardShell] answers from it stays the same. Only a Shell
+         whose answer differs is announced. A notice that does not go out
+         leaves no last answer, so the next Shell is announced. A scope
+         installed again starts empty and announces its first Shell. *)
       let shell_notice =
-        Last_announced.create ~equal:Server_dashboard_http_core.equal_shell_content () in
+        Last_announced.create ~equal:Graphql_dashboard_shell.equal_answers () in
       Proactive_refresh.start_on_change ~sw ~clock ~changes:shell_changes
         ~config:shell_config
         ~compute:(read_shell config)
-        ~on_result:(fun ({ Server_dashboard_http_core.shell; shell_light } as views) ->
+        ~on_result:(fun { Server_dashboard_http_core.shell; shell_light } ->
           mark_shell_settled ();
           if is_current () then (
             Dashboard_snapshot.publish_shell publisher ~shell ~shell_light;
             on_shell_published ~scope ~shell ~shell_light;
             match
-              Last_announced.offer shell_notice (Server_dashboard_http_core.shell_content views)
+              Last_announced.offer shell_notice
+                (Graphql_dashboard_shell.answers ~config ~shell ~shell_light)
                 ~announce:(fun () ->
                   Workspace_dataset_event.try_announce_dashboard_observation
                     ~scope:`Workspace `Shell)

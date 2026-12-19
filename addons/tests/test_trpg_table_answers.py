@@ -22,10 +22,10 @@ from flow import Flow, Prompts, SKIPPED  # noqa: E402
 from records import InvalidResult  # noqa: E402
 from rules import Abilities, Member  # noqa: E402
 from table import Table  # noqa: E402
+from trpg_table_scenes import DOOR, LOCK, written  # noqa: E402
 
 SLOT = "local.narrator"
-SCENE: dict[str, object] = {"narration": "지하 감옥", "situation": "잠긴 문", "dc": 12, "prompt": "무엇을 합니까",
-                            "effects": []}
+SCENE = written()
 SCORES = Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8, cha=13))
 PARTY = (Member("brin", "브린", False, SCORES), Member("kiri", "키리", False, SCORES),
          Member("me", "나", True, SCORES))
@@ -119,7 +119,8 @@ def current(flow: Flow) -> Table:
 
 def at_the_decision(flow: Flow) -> str:
     """A narration the table cannot use, so the operator is asked what follows."""
-    flow.deliver(listed(flow, "exact_output"), {"status": "answered", "output": {**SCENE, "dc": 99}, "slot": SLOT},
+    flow.deliver(listed(flow, "exact_output"), {"status": "answered", "output": written(options=({**DOOR, "dc": 99}, LOCK)),
+                                              "slot": SLOT},
                  2.0)
     return listed(flow, "ask")
 
@@ -127,7 +128,7 @@ def at_the_decision(flow: Flow) -> str:
 def at_the_operator(flow: Flow) -> str:
     flow.deliver(listed(flow, "exact_output"), {"status": "answered", "output": SCENE, "slot": SLOT}, 2.0)
     for seat in ("brin", "kiri"):
-        outcome = flow.declare(seat, "문을 찬다", "str", 3.0)
+        outcome = flow.declare(seat, 1, "문을 찬다", 3.0)
         assert isinstance(outcome, tuple), outcome
         flow.write(outcome)
     return listed(flow, "ask")

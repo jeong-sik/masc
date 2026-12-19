@@ -23,9 +23,10 @@ from flow import Flow, Prompts, Refused, SKIPPED  # noqa: E402
 from narrate import Fits  # noqa: E402
 from projection import CHARACTERS, DECLARATIONS, SCENES, TABLE, rows  # noqa: E402
 from records import LogError  # noqa: E402
-from rules import Abilities, Check, Dice, Effect, Member, character  # noqa: E402
+from rules import Abilities, Check, Dice, Member, character  # noqa: E402
 from rulesets import RULESETS  # noqa: E402
 from table import Log, Table, fold  # noqa: E402
+from trpg_table_scenes import DOOR, LOCK, scene, written  # noqa: E402
 
 PROMPTS = Prompts("You are the game master.")
 BASIC = RULESETS["basic"]
@@ -35,7 +36,7 @@ SCORES = Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8, cha=13))
 BRIN, KIRI, ME = Member("brin", "브린", False, SCORES), Member("kiri", "키리", False, SCORES), \
     Member("me", "나", True, SCORES)
 PARTY, KEEPERS = (BRIN, KIRI, ME), (BRIN, KIRI)
-OPENING = {"narration": "지하 감옥", "situation": "잠긴 문", "dc": 12, "prompt": "무엇을 합니까", "effects": []}
+OPENING = written()
 
 
 def always(_request: dict[str, object]) -> bool:
@@ -86,8 +87,8 @@ class Harness:
     def narrate(self, output: object) -> None:
         assert self.flow.deliver(self.listed("exact_output")["request_id"], answered("x", output), 2.0)
 
-    def declare(self, seat: str, ability: str = "str", intent: str = "문을 찬다") -> e.Declared | Refused:
-        outcome = self.flow.declare(seat, intent, ability, 4.0)
+    def declare(self, seat: str, option: int = 1, intent: str = "문을 찬다") -> e.Declared | Refused:
+        outcome = self.flow.declare(seat, option, intent, 4.0)
         if isinstance(outcome, Refused):
             return outcome
         self.flow.write(outcome)
@@ -158,14 +159,18 @@ class Lasting(unittest.TestCase):
         # The shape before campaigns had a goal and what follows them.
         aimless = {key: value for key, value in opened.items() if key not in ("goal", "then")}
         old_roll = {"kind": "declared", "round_no": 1, "seat": "brin", "intent": "문을 찬다", "ability": "str",
-                    "roll": {"die": 10, "modifier": 2, "dc": 12}, "at": 3.0}
+                    "roll": {"dice": [10], "modifier": 2, "dc": 12}, "at": 3.0}
+        # The shape before choices: one check for the whole scene, and the effects the model wrote.
+        one_check = {"kind": "scene_narrated", "round_no": 1, "narration": "n", "situation": "s", "dc": 12,
+                     "prompt": "p", "effects": [], "at": 2.0}
         for line, message in (
             (old_open, r"campaign_opened fields must be exactly \['at', 'campaign_id', 'characters', 'goal', 'kind', "
                        r"'language', 'premise', 'ruleset', 'seed', 'theme', 'then'\]"),
             (aimless, r"campaign_opened fields must be exactly \[.*'goal'.*'then'\]"),
-            ({"kind": "scene_narrated", "round_no": 1, "narration": "n", "situation": "s", "dc": 12, "prompt": "p",
-              "effects": [], "ended": True, "at": 2.0}, "event fields must be exactly"),
-            (old_roll, r"roll fields must be exactly \['dc', 'dice', 'modifier'\]"),
+            (one_check, r"event fields must be exactly \['at', 'kind', 'narration', 'options', 'round_no', 'situation'\]"),
+            (old_roll, r"declared fields must be exactly \['at', 'intent', 'kind', 'round_no', 'seat', 'taken'\]"),
+            ({**e.event_to_json(scene(1, 2.0)), "options": [{**DOOR, "item": None, "prompt": "p"}]},
+             "fields must be exactly"),
             ({"kind": "theme_chosen", "theme": "sea", "at": 3.0}, "theme_chosen"),
             # The log keeps only a theme the package knows, so a restarted worker reads what it wrote.
             ({**opened, "theme": "garden"}, "theme must be one of"),
@@ -193,7 +198,7 @@ class Lasting(unittest.TestCase):
         # ruleset reaching past its ranges is refused as the package would refuse that file.
         wide = json.loads(json.dumps(line))
         wide["ruleset"]["file"]["dc"] = {"low": 1, "high": 40}
-        with self.assertRaisesRegex(LogError, r"gone.dc 1..40 reaches past narrate.json's dc 5..30"):
+        with self.assertRaisesRegex(LogError, r"gone.dc 1..40 reaches past narrate.json's 5..30"):
             e.event_of_json(wide)
         blank = json.loads(json.dumps(line))
         blank["ruleset"]["name"] = " "
@@ -203,7 +208,7 @@ class Lasting(unittest.TestCase):
     def test_a_log_whose_seats_or_declarations_the_ruleset_cannot_play_is_refused(self):
         brin = character(BASIC, "brin", "브린", False, SCORES)
         opened = [e.CampaignOpened("c-1", "premise", GOAL, Then.STOP, "ko", 7, BASIC, "dungeon", (brin,), 1.0),
-                  e.SceneNarrated(1, "낭독", "상황", 12, "질문", (), 2.0)]
+                  scene(1, 2.0)]
         self.assertIsNotNone(fold(opened))
         lucky = Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8, luck=13))
         for broken, message in (
@@ -212,12 +217,25 @@ class Lasting(unittest.TestCase):
              "brin: the scores name con, dex, int, luck, str, wis; basic scores str, dex, con, int, wis, cha"),
             ([*opened, e.SeatJoined(1, "kiri", "kiri", False, Abilities.of({**SCORES.to_json(), "str": 19}), 3.0)],
              "kiri: str is outside basic's scores 3..18"),
-            ([*opened, e.Declared(1, "brin", "문을 찬다", "luck", Check(dice=(10,), modifier=0, dc=12), 3.0)],
-             "brin declared with luck, which basic does not score"),
-            ([*opened, e.Declared(1, "brin", "문을 찬다", "str", Check(dice=(10, 4), modifier=2, dc=12), 3.0)],
-             "brin declared with a roll that does not fit: a check of basic rolls 1 dice, not 2"),
-            ([*opened, e.Declared(1, "brin", "문을 찬다", "str", Check(dice=(21,), modifier=2, dc=12), 3.0)],
+            ([*opened, e.Declared(1, "brin", "문을 찬다", e.Chose(3, Check(dice=(10,), modifier=2, dc=12)), 3.0)],
+             "brin declared in round 1: scene 1 offers no choice 3"),
+            ([*opened, e.Declared(1, "brin", "문을 찬다", e.Chose(2, Check(dice=(10,), modifier=1, dc=12)), 3.0)],
+             "brin declared in round 1: the roll's difficulty 12 is not choice 2's"),
+            ([*opened, e.Declared(1, "brin", "문을 찬다", e.Chose(1, Check(dice=(10, 4), modifier=2, dc=12)), 3.0)],
+             "brin declared in round 1: the roll does not fit: a check of basic rolls 1 dice, not 2"),
+            ([*opened, e.Declared(1, "brin", "문을 찬다", e.Chose(1, Check(dice=(21,), modifier=2, dc=12)), 3.0)],
              r"a die of basic shows 1 to 20, not \[21\]"),
+            ([*opened, e.Declared(1, "brin", "문을 찬다", e.HeldBack(), 3.0)],
+             "brin declared in round 1: only the operator's seat holds back"),
+            ([*opened, scene(1, 2.5, options=({**DOOR, "gain": 9}, LOCK))],
+             "scene 1 follows round 1"),
+            ([opened[0], scene(1, 2.0, options=({**DOOR, "gain": 9}, LOCK))],
+             "scene 1: a choice's gain, danger or hit point change lies outside basic's ranges"),
+            ([opened[0], scene(1, 2.0, options=({**DOOR, "ability": "luck"}, LOCK))],
+             "scene 1: a choice rolls luck, which basic does not score"),
+            ([opened[0], scene(1, 2.0, options=({**DOOR, "dc": 31}, LOCK))],
+             "scene 1: a choice's difficulty 31 lies outside 5..30"),
+            ([*opened, e.Epilogue(1, "n", "e", 3.0)], "an epilogue tells an end the tracks or the party decided, and none is"),
         ):
             with self.subTest(message=message), self.assertRaisesRegex(LogError, message):
                 fold(broken)
@@ -247,13 +265,19 @@ class Lasting(unittest.TestCase):
         assert table.flow.deliver(table.listed("ask")["request_id"],
                                   said(table.listed("ask")["request_id"],
                                       [("intent", {"kind": "wrote", "text": "기다린다"}),
-                                       ("ability", {"kind": "chose", "choice_ids": ["wis"]})]), 3.0)
-        table.narrate({**OPENING, "narration": "문이 열린다",
-                       "effects": [{"seat": "kiri", "hp_delta": -2, "item": "rope"}]})
+                                       ("option", {"kind": "chose", "choice_ids": ["2"]})]), 3.0)
+        table.narrate({**OPENING, "narration": "문이 열린다"})
         self.assertEqual([r["fields"]["round"] for r in rows(table.table()) if r["lane_id"] == SCENES], [1, 2])
-        kiri = next(r for r in rows(table.table())
-                    if r["lane_id"] == CHARACTERS and r["fields"]["seat"] == "kiri")
-        self.assertEqual((kiri["fields"]["hp"], kiri["fields"]["items"]), (10, ["rope"]))
+        # The characters' rows say what the closed round came to.
+        counted = table.table()
+        for member in counted.characters:
+            row = next(r for r in rows(counted) if r["lane_id"] == CHARACTERS and r["fields"]["seat"] == member.seat)
+            self.assertEqual((row["fields"]["hp"], row["fields"]["items"]), (member.hp, list(member.items)))
+        status = next(r for r in rows(counted) if r["lane_id"] == TABLE)
+        self.assertEqual((status["fields"]["goal_track"], status["fields"]["danger_track"], status["fields"]["decided"]),
+                         (counted.goal_track, counted.danger_track, None))
+        scene_row = next(r for r in rows(counted) if r["lane_id"] == SCENES and r["fields"]["round"] == 2)
+        self.assertEqual([option["text"] for option in scene_row["fields"]["options"]], [DOOR["text"], LOCK["text"]])
         status = next(r for r in rows(table.table()) if r["lane_id"] == TABLE)
         self.assertEqual((status["fields"]["round"], status["fields"]["waiting_for"], status["fields"]["scenes"]),
                          (2, ["brin", "kiri", "me"], 2))
@@ -290,18 +314,18 @@ class Codec(unittest.TestCase):
         return [e.CampaignOpened("c-1", "premise", GOAL, Then.NEXT, "ko", 7, BASIC, "sea",
                                  (character(BASIC, "brin", "브린", False, SCORES),), 1.0),
                 e.NarrationRequested("narrate-c-1-1-1", 1, 2.0),
-                e.SceneNarrated(1, "낭독", "상황", 12, "질문", (Effect("brin", -2, "rope"), Effect("kiri", 0, None)),
-                                3.0),
+                scene(1, 3.0),
                 e.NarrationRefused("narrate-c-1-1-1", 1, "why", 4.0),
                 e.DecisionAsked("decision-narrate-c-1-1-1", "narrate-c-1-1-1", 5.0),
                 e.DecisionAnswered("decision-narrate-c-1-1-1", True, {"name": "operator"}, 6.0),
                 e.DecisionWritten("decision-narrate-c-1-1-1", "더 짧게 써 주세요", {"name": "operator"}, 6.5),
-                e.Declared(1, "brin", "문을 찬다", "dex", roll, 7.0),
-                e.Declared(1, "me", SKIPPED, None, None, 8.0),
+                e.Declared(1, "brin", "문을 찬다", e.Chose(1, roll), 7.0),
+                e.Declared(1, "me", SKIPPED, e.HeldBack(), 8.0),
                 e.OperatorAsked("ask-c-1-1", 1, 9.0), e.OperatorAnswered("ask-c-1-1", False, {"name": "operator"}, 10.0),
                 e.RoundClosed(1, 10.5),
                 e.SeatJoined(2, "kiri", "키리", False, SCORES, 11.5),
                 e.ThenSet(Then.STOP, 11.7),
+                e.Epilogue(3, "문이 열렸다", "둘은 감옥을 빠져나갔다", 11.9),
                 *(e.Ended(ending, 12.0) for ending in (
                     GoalMet(), GoalMissed(), PartyDown(), StoppedByOperator(),
                     *(Broken(cause, "왜") for cause in Cause)))]

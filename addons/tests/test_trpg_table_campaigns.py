@@ -16,10 +16,11 @@ sys.path.insert(0, str(PACKAGE.parent))
 import events as e  # noqa: E402
 from campaign_folders import Campaigns  # noqa: E402
 from campaigns import Empty, Over, Playing  # noqa: E402
-from endings import GoalMissed, PartyDown, StoppedByOperator, Then  # noqa: E402
+from endings import Broken, Cause, GoalMet, StoppedByOperator, Then  # noqa: E402
 from flow import Flow, Prompts, Refused  # noqa: E402
 from records import LogError  # noqa: E402
 from rules import Abilities, Member  # noqa: E402
+from trpg_table_scenes import written  # noqa: E402
 
 PROMPTS = Prompts("You are the game master.")
 SCORES = Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8, cha=13))
@@ -55,7 +56,7 @@ class Campaigns_(unittest.TestCase):
 
     def test_an_add_on_with_no_folder_has_opened_nothing(self):
         self.assertEqual((self.state_now(), Campaigns(self.state).current().opens), (Empty(), 1))
-        self.assertEqual(self.flow.declare("brin", "문을 찬다", "str", 1.0),
+        self.assertEqual(self.flow.declare("brin", 1, "문을 찬다", 1.0),
                          Refused("no campaign is open at this table"))
 
     def test_the_next_campaign_opens_in_the_next_folder_once_the_last_has_ended(self):
@@ -63,18 +64,19 @@ class Campaigns_(unittest.TestCase):
         self.assertEqual((self.state_now(), (first.goal, first.then)), (Playing(1), (GOAL, Then.NEXT)))
         self.assertEqual(self.flow.open("request-2", PREMISE, GOAL, Then.STOP, "ko", PARTY, 1.5),
                          Refused("campaign 1 is being played: one campaign at a time"))
-        self.end(GoalMissed())
-        self.assertEqual(self.state_now(), Over(1, GoalMissed()))
-        self.assertEqual(self.flow.declare("brin", "문을 찬다", "str", 2.5),
-                         Refused("campaign 1 ended as goal missed"))
+        broken = Broken(Cause.NARRATION_REQUEST_UNFIT, "d")
+        self.end(broken)
+        self.assertEqual(self.state_now(), Over(1, broken))
+        self.assertEqual(self.flow.declare("brin", 1, "문을 찬다", 2.5),
+                         Refused("campaign 1 ended as broken (narration_request_unfit): d"))
         # The same request opens another campaign: its number is in the id and the seed.
         second = self.open()
         self.assertEqual(sorted(path.name for path in self.root.iterdir()), ["1", "2"])
         self.assertNotEqual((second.campaign_id, second.seed), (first.campaign_id, first.seed))
         self.assertEqual(self.state_now(), Playing(2))
         self.assertEqual(self.flow.table().campaign_id, second.campaign_id)
-        self.end(PartyDown())
-        self.assertEqual(self.state_now(), Over(2, PartyDown()))
+        self.end()
+        self.assertEqual(self.state_now(), Over(2, StoppedByOperator()))
 
     def test_a_campaign_opens_with_a_premise_and_a_goal(self):
         self.assertEqual(self.flow.open("request-1", PREMISE, " ", Then.STOP, "ko", PARTY, 1.0),
@@ -85,7 +87,7 @@ class Campaigns_(unittest.TestCase):
         self.open()
         self.end()
         with self.assertRaisesRegex(LogError, "campaign 1 ended as stopped by operator"):
-            self.flow.write((e.Ended(PartyDown(), 3.0),))
+            self.flow.write((e.Ended(StoppedByOperator(), 3.0),))
         with self.assertRaisesRegex(LogError, "campaign 1 ended as stopped by operator"):
             self.flow.write((e.RoundClosed(1, 3.0),))
         with self.assertRaisesRegex(LogError, "no line follows its end"):
@@ -184,7 +186,7 @@ class Campaigns_(unittest.TestCase):
         assert not isinstance(outcome, Refused), outcome
         self.flow.write(outcome)
         request, = self.flow.listing()
-        scene = {"narration": "n", "situation": "s", "dc": 12, "prompt": "q", "effects": []}
+        scene = written()
         self.assertTrue(self.flow.deliver(str(request["request_id"]),
                                           {"status": "answered", "slot": "local.narrator", "output": scene}, 2.0))
         self.assertEqual(self.flow.end(3.0),
@@ -208,7 +210,7 @@ class Campaigns_(unittest.TestCase):
         self.flow.write(self.flow.end(2.0))  # type: ignore[arg-type]
         self.assertEqual(self.flow.listing(), ())
         late = {"status": "answered", "slot": "local.narrator",
-                "output": {"narration": "n", "situation": "s", "dc": 12, "prompt": "q", "effects": []}}
+                "output": written()}
         self.assertFalse(self.flow.deliver(str(request["request_id"]), late, 3.0))
         self.assertEqual(self.state_now(), Over(1, StoppedByOperator()))
 
@@ -218,7 +220,10 @@ class Campaigns_(unittest.TestCase):
         before = log.read_bytes()
         # Two ends in one write: the first ends the campaign, and nothing follows an end.
         with self.assertRaisesRegex(LogError, "no line follows its end"):
-            self.flow.write((e.Ended(StoppedByOperator(), 2.0), e.Ended(PartyDown(), 2.0)))
+            self.flow.write((e.Ended(StoppedByOperator(), 2.0), e.Ended(StoppedByOperator(), 2.0)))
+        # Only the tracks or the party decide a campaign's goal or its fall: no write says so on its own.
+        with self.assertRaisesRegex(LogError, "ends as goal met only once the tracks or the party decide it"):
+            self.flow.write((e.Ended(GoalMet(), 2.0),))
         self.assertEqual(log.read_bytes(), before)
 
     def test_a_campaign_below_the_highest_that_did_not_end_is_an_error(self):

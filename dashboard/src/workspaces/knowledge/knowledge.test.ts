@@ -573,8 +573,8 @@ describe('workspaces/knowledge', () => {
 
     const authored = [...container.querySelectorAll('.kn-badge')]
       .filter((badge) => badge.textContent === 'Keeper 작성')
-    expect(authored).toHaveLength(2)
-    expect(authored.filter((badge) => badge.closest('.kn-board-row'))).toHaveLength(1)
+    expect(authored).toHaveLength(1)
+    expect(authored.filter((badge) => badge.closest('.kn-board-row'))).toHaveLength(0)
 
     // DOM bound < 1,200 nodes even with 250 posts!
     const totalDomNodes = container.querySelectorAll('*').length

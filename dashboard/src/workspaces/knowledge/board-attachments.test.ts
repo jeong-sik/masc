@@ -278,8 +278,9 @@ describe('Board attachments decode, upload-first submit, and inline gallery rend
       expect(view.container.querySelector(`[data-attachment-id="${ATT_POST.attachment_id}"]`)).not.toBeNull()
     })
 
+    // Only the open post carries the origin badge; its row does not.
     expect(view.getAllByText('Keeper 턴').map((badge) => badge.getAttribute('title')))
-      .toEqual(['board-origin-trace#19', 'board-origin-trace#19'])
+      .toEqual(['board-origin-trace#19'])
 
     // Open Create Post form, attach an image via paste
     fireEvent.click(view.getByRole('button', { name: '+ 새 글' }))

@@ -10,26 +10,31 @@ type not_admitted =
   | No_model
   | Executable_not_found of string
   | Not_measured of string
+  | No_recorded_exec_globals
   | Refused of Judge.refusal list
 
 let not_admitted_to_string = function
   | No_model -> "the Codex runtime declares no model, so there is no candidate to measure"
   | Executable_not_found detail -> detail
   | Not_measured detail -> "the Codex candidate was not measured: " ^ detail
+  | No_recorded_exec_globals ->
+    "no runtime configuration is published, so there are no recorded global names of exec \
+     to judge the measured Codex candidate with"
   | Refused refusals ->
     "the Codex candidate does not ask first: "
     ^ String.concat "; " (List.map Judge.refusal_to_string refusals)
 ;;
 
 (* The file a command resolves to, as it is now. An update replaces the
-   file, so one of these changes; the version the executable prints is not
-   read. *)
+   file, and a change of its mode or owner moves its status-change time, so
+   one of these changes; the version the executable prints is not read. *)
 type executable =
   { path : string
   ; device : int
   ; inode : int
   ; size : int
   ; modified : float
+  ; status_changed : float
   }
 
 type candidate =
@@ -55,8 +60,15 @@ let executable ~command =
        let path = Unix.realpath path in
        path, Unix.stat path
      with
-     | path, { Unix.st_dev; st_ino; st_size; st_mtime; _ } ->
-       Ok { path; device = st_dev; inode = st_ino; size = st_size; modified = st_mtime }
+     | path, { Unix.st_dev; st_ino; st_size; st_mtime; st_ctime; _ } ->
+       Ok
+         { path
+         ; device = st_dev
+         ; inode = st_ino
+         ; size = st_size
+         ; modified = st_mtime
+         ; status_changed = st_ctime
+         }
      | exception Unix.Unix_error (error, _, _) ->
        not_found ("could not be read: " ^ Unix.error_message error))
 ;;
@@ -125,9 +137,9 @@ let limits () : Measure.limits =
 
 type seen = (Judge.observation, string) result
 
-(* [Error]: the measurement could not be set up, and the executable was
-   never started. That says nothing about the candidate. [Ok]: what the run
-   of the executable found. *)
+(* [Error]: this module could not set the measurement up, and the measuring
+   run was never entered. That says nothing about the candidate. [Ok]: what
+   the measuring run returned. *)
 type run = (seen, string) result
 
 (* The desk lives as long as this one measurement, on a switch and in a
@@ -168,14 +180,16 @@ module Candidates = Hashtbl.Make (struct
       && Int.equal a.executable.inode b.executable.inode
       && Int.equal a.executable.size b.executable.size
       && Float.equal a.executable.modified b.executable.modified
+      && Float.equal a.executable.status_changed b.executable.status_changed
     ;;
 
     let hash candidate = Hashtbl.hash (candidate.executable.path, candidate.model)
   end)
 
-(* What each candidate's run found, or will have found. A measurement that
-   was not set up, or was cancelled, is taken out again when it ends. Read
-   and written on the domain that owns the server's root switch only. *)
+(* What each candidate's measuring run returned, or will return. A
+   measurement that was not set up, or was cancelled, is taken out again
+   when it ends. Read and written on the domain that owns the server's root
+   switch only. *)
 let measurements : seen Eio.Promise.t Candidates.t = Candidates.create 4
 
 (* The file a command resolved to before it changed is never asked about
@@ -215,31 +229,33 @@ let started ~sw ~env ~locate candidate =
     Log.Keeper.info "measuring %s for walks" named;
     match measure ~env ~locate candidate with
     | Error detail ->
-      Log.Keeper.warn "%s could not be measured, and nothing is kept: %s" named detail;
-      not_kept detail
+      not_kept detail;
+      Log.Keeper.warn "%s could not be measured, and nothing is kept: %s" named detail
     | Ok (Ok _ as found) ->
-      Log.Keeper.info "measured %s" named;
-      Eio.Promise.resolve resolver found
+      Eio.Promise.resolve resolver found;
+      Log.Keeper.info "measured %s" named
     | Ok (Error detail as found) ->
+      Eio.Promise.resolve resolver found;
       Log.Keeper.warn
         "the measuring run of %s failed, so it carries no walk while this server lives: %s"
         named
-        detail;
-      Eio.Promise.resolve resolver found
+        detail
     | exception (Eio.Cancel.Cancelled _ as cancelled) ->
       (* The root switch is ending. *)
       not_kept "the measurement was cancelled";
       raise cancelled
     (* A fiber of the root switch: what the measurement raises is its own
-       failure, not the server's. It is kept like a run that failed: the
-       failures of setting up are all returned. *)
+       failure, not the server's. It is kept like a run that failed. The
+       failures of setting up this module's own part are all returned; the
+       measuring run prepares each of its turns before it starts Codex in
+       it, and what fails there reaches this module as a failed run. *)
     | exception failed ->
       let detail = "the measurement raised " ^ Printexc.to_string failed in
+      Eio.Promise.resolve resolver (Error detail);
       Log.Keeper.warn
         "the measuring run of %s failed, so it carries no walk while this server lives: %s"
         named
-        detail;
-      Eio.Promise.resolve resolver (Error detail));
+        detail);
   seen
 ;;
 
@@ -277,7 +293,7 @@ let judge_on ground ~command ~model =
      | Error detail -> Error (Not_measured detail)
      | Ok observation ->
        (match ground.recorded_exec_globals () with
-        | None -> Error (Not_measured "no runtime configuration is published")
+        | None -> Error No_recorded_exec_globals
         | Some recorded_exec_globals ->
           Judge.admit ~recorded_exec_globals observation
           |> Result.map_error (fun refusals -> Refused refusals)))

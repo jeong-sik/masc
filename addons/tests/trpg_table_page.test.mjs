@@ -226,7 +226,7 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
       const listing = worker.campaigns ?? { total: 0, current: null, campaigns: [], designs: NO_DESIGN }
       const before = query.get('before')
       const below = listing.campaigns.filter((campaign) => before === null || campaign.number < Number(before))
-      return { ...listing, campaigns: below.slice(0, Number(query.get('limit'))) }
+      return { ...listing, campaigns: below.slice(0, Number(query.get('limit'))), listed: worker.listed ?? 0 }
     }
     const after = Number(query.get('after'))
     const last = Math.min(worker.total, after + Number(query.get('limit')))
@@ -921,6 +921,23 @@ test('the page says the proposal its campaign opened from and the ones for the n
     assert.equal(lists(), read + 3)
     assert.deepEqual(page.designs(), ['proposal 2-1 · danger 5', ...WAITING])
   })
+
+test('a list the page failed to read is read again when the stream next names the same count', async () => {
+  const page = await open('relist', { edition: 'A.0', total: 3, campaigns: TWO })
+  const lists = () => page.made.filter((url) => url.startsWith('/api/campaigns')).length
+  page.worker.listed = 1
+  page.worker.listFails = true
+  await page.hear('list', { listed: 1 })
+  const failed = lists()
+  page.worker.listFails = false
+  page.worker.campaigns = { ...TWO, designs: WAITING }
+  await page.hear('list', { listed: 1 })
+  assert.equal(lists(), failed + 1)
+  assert.deepEqual(page.designs(), WAITING)
+  // Read once at that count, the same count reads nothing more.
+  await page.hear('list', { listed: 1 })
+  assert.equal(lists(), failed + 1)
+})
 
 test('a table that opens nothing from a design says nothing of designs, and an ended campaign\'s page not the next one',
   async () => {

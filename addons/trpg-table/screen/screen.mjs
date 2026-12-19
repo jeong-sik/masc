@@ -44,7 +44,7 @@ import {
  * of the campaign that opens next (watch.py). A campaign opened from a proposal says it and why under the deck.
  * The package words each line, as it words each campaign's label.
  * @typedef {{ number: number, label: string, opened: string | null }} Listed
- * @typedef {{ total: number, current: number | null, campaigns: Listed[], designs: string[] }} Listing
+ * @typedef {{ total: number, current: number | null, campaigns: Listed[], designs: string[], listed: number }} Listing
  */
 
 // A letter one column wide takes a monospace font, whose letters are each as
@@ -602,12 +602,13 @@ function clock(/** @type {number} */ seconds) {
 }
 
 /**
- * How many times the list had changed, as the stream said, when it was last
- * asked for. The worker counts from 0 and reads its logs before it serves a
- * page, so a count of 0 means the list has not changed since it started, and
- * the list the page read as it loaded holds.
+ * How many times the list had changed when the list held was read, as the
+ * list itself says, or as the stream said when it was asked for again. Null
+ * before the first read and once a read failed: the next count the stream
+ * says reads the list again.
+ * @type {number | null}
  */
-let listedFor = 0
+let listedFor = null
 
 /** Reads the list again when the stream says it changed since it was asked for. */
 function relistFor(/** @type {number} */ count) {
@@ -705,7 +706,8 @@ function follow() {
       reading.clear()
     }
     edition = named.edition
-    // A new edition is a campaign opened or a worker started again: the list may have changed.
+    // A new edition is a campaign opened or a worker started again: the list may have changed, and a
+    // worker started again counts its changes from the start.
     listedFor = named.listed
     void listCampaigns()
     shown = -1
@@ -807,7 +809,8 @@ async function listCampaigns() {
   const asked = ++listings
   try {
     const { limit } = await readLayout()
-    let listed = /** @type {Listing} */ (await answerTo(`/api/campaigns?limit=${limit}`))
+    const first = /** @type {Listing} */ (await answerTo(`/api/campaigns?limit=${limit}`))
+    let listed = first
     const campaigns = [...listed.campaigns]
     // The list comes a page at a time, the last campaign first. The next page starts below the last
     // number listed, so a campaign that opens meanwhile moves none of them from one page to the next.
@@ -817,6 +820,9 @@ async function listCampaigns() {
       campaigns.push(...listed.campaigns)
     }
     if (asked !== listings) return
+    // The first page says which count the list is of. A list changed between two pages says a
+    // larger count on the stream, which reads it again.
+    listedFor = first.listed
     current = listed.current
     if (CAMPAIGN !== null && CAMPAIGN === current) {
       window.location.replace('/')
@@ -833,6 +839,7 @@ async function listCampaigns() {
     designed.hidden = told.length === 0
   } catch (error) {
     if (asked !== listings) return
+    listedFor = null
     misread = error instanceof Error ? error.message : String(error)
     render()
   }

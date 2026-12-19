@@ -5,7 +5,7 @@
  * no slider; the slider never stands in a value the field does not hold.
  */
 
-import { type SyntheticEvent, useId } from 'react'
+import { type KeyboardEvent, type SyntheticEvent, useId } from 'react'
 import type { ConfigFieldKind, ConfigNumberUnit } from '../../api/config-schema'
 import { html } from '../../lib/html'
 import {
@@ -109,21 +109,28 @@ const SLIDER_POSITIONS = 100
 // A range more than this many times the value (or than 1, for a value under
 // 1) leaves the value in a corner a drag cannot reach, so it gets no slider.
 const SLIDER_SPAN_PER_VALUE = 1000
+// Page Up and Page Down move this many steps.
+const PAGE_STEPS = 10
+// A position this close to a grid point is on it; division leaves 0.3 / 0.01
+// at 29.999999999999996.
+const GRID_TOLERANCE = 1e-9
 
 interface SliderScale {
-  readonly min: number
-  readonly max: number
   readonly step: number
-  /** Rounds a slider position to the field's grid and bounds. */
+  /** Rounds a dragged position to the grid, inside the field's bounds. */
   readonly snap: (position: number) => number
+  /** The grid point `steps` away from `value`; from a value between two
+   *  points, the first step lands on the next point that way. */
+  readonly stepFrom: (value: number, steps: number) => number
 }
 
 /**
- * A slider for a number with both bounds closed. Its step is a power of ten
+ * A slider for a number with both bounds closed. Its grid is a power of ten
  * (1, 0.1, 0.01…), so round values such as a default of 60 sit on it and a
- * drag never writes 6.00099. The slider's own ends round out to that grid; a
- * position past the field's bounds comes back inside them. Bytes, plain
- * numbers (a port) and ranges far wider than the value get none.
+ * drag never writes 6.00099. The slider's ends are the field's own bounds and
+ * its `step` is "any", so the thumb stands exactly where the value is, on
+ * the grid or not; a drag and the arrow keys move to grid points. Bytes,
+ * plain numbers (a port) and ranges far wider than the value get none.
  */
 export function sliderScale(kind: NumberKind, reference: number): SliderScale | null {
   const { min, max, min_exclusive } = kind.range
@@ -146,16 +153,41 @@ export function sliderScale(kind: NumberKind, reference: number): SliderScale | 
       break
   }
   const span = max - min
+  if (span > SLIDER_SPAN_PER_VALUE * Math.max(Math.abs(reference), 1)) return null
   const power = 10 ** Math.floor(Math.log10(span / SLIDER_POSITIONS))
   const step = kind.type === 'integer' ? Math.max(1, power) : power
-  if (span > SLIDER_SPAN_PER_VALUE * Math.max(Math.abs(reference), 1)) return null
   const decimals = Math.max(0, -Math.floor(Math.log10(step)))
-  const onGrid = (value: number) => Number(value.toFixed(decimals))
+  const inside = (index: number) => Math.min(max, Math.max(min, Number((index * step).toFixed(decimals))))
   return {
-    min: onGrid(Math.floor(min / step) * step),
-    max: onGrid(Math.ceil(max / step) * step),
     step,
-    snap: (position) => Math.min(max, Math.max(min, onGrid(Math.round(position / step) * step))),
+    snap: (position) => inside(Math.round(position / step)),
+    stepFrom: (value, steps) => {
+      const position = value / step
+      const nearest = Math.round(position)
+      const from = Math.abs(position - nearest) < GRID_TOLERANCE
+        ? nearest
+        : steps > 0 ? Math.floor(position) : Math.ceil(position)
+      return inside(from + steps)
+    },
+  }
+}
+
+/** How many grid steps a key moves the slider, or null for a key it leaves
+ *  to the browser (Home, End, Tab). */
+function keySteps(key: string): number | null {
+  switch (key) {
+    case 'ArrowUp':
+    case 'ArrowRight':
+      return 1
+    case 'ArrowDown':
+    case 'ArrowLeft':
+      return -1
+    case 'PageUp':
+      return PAGE_STEPS
+    case 'PageDown':
+      return -PAGE_STEPS
+    default:
+      return null
   }
 }
 
@@ -188,15 +220,21 @@ export function NumberPicture({ kind, current, written, after, defaultValue, lab
           <span className="mono tnum">${formatNumberInUnit(min, kind.unit)}</span>
           <input
             type="range"
-            min=${scale.min}
-            max=${scale.max}
-            step=${scale.step}
+            min=${min}
+            max=${max}
+            step="any"
             value=${value}
             list=${defaultValue === null ? undefined : ticksId}
             aria-labelledby=${labelledBy}
             aria-valuetext=${formatNumberInUnit(value, kind.unit)}
             disabled=${disabled}
             onInput=${(event: SyntheticEvent) => onChange(scale.snap(Number((event.target as HTMLInputElement).value)))}
+            onKeyDown=${(event: KeyboardEvent) => {
+              const steps = keySteps(event.key)
+              if (steps === null) return
+              event.preventDefault()
+              onChange(scale.stepFrom(value, steps))
+            }}
           />
           <span className="mono tnum">${formatNumberInUnit(max, kind.unit)}</span>
           ${defaultValue !== null && html`

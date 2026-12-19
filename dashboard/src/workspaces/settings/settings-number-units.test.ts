@@ -83,17 +83,23 @@ describe('sliderScale', () => {
   it('steps a float range by a power of ten and snaps a position onto that grid', () => {
     const scale = sliderScale(float(0.1, 2), 1)!
     expect(scale.step).toBe(0.01)
-    expect([scale.min, scale.max]).toEqual([0.1, 2])
     expect(scale.snap(0.30000000000000004)).toBe(0.3)
     expect(scale.snap(0.05)).toBe(0.1)
+    expect(scale.stepFrom(0.3, 1)).toBe(0.31)
+    expect(scale.stepFrom(0.3, -1)).toBe(0.29)
   })
 
-  it('rounds the slider ends out to the grid and keeps a position inside the field bounds', () => {
-    const scale = sliderScale({ type: 'integer', unit: 'seconds', range: { min: 1, min_exclusive: false, max: 3600 } }, 30)!
+  // 15..3600 steps by 10. 15 is off the grid: one step up lands on 20, and a
+  // position past either bound comes back to it.
+  it('steps from an off-grid value to the next grid point and keeps inside the field bounds', () => {
+    const scale = sliderScale({ type: 'integer', unit: 'seconds', range: { min: 15, min_exclusive: false, max: 3600 } }, 30)!
     expect(scale.step).toBe(10)
-    expect([scale.min, scale.max]).toEqual([0, 3600])
-    expect(scale.snap(0)).toBe(1)
+    expect(scale.snap(0)).toBe(15)
     expect(scale.snap(34)).toBe(30)
+    expect(scale.stepFrom(15, 1)).toBe(20)
+    expect(scale.stepFrom(15, -1)).toBe(15)
+    expect(scale.stepFrom(20, 10)).toBe(120)
+    expect(scale.stepFrom(3595, 1)).toBe(3600)
   })
 
   it('gives no slider to a plain number or a range far wider than the value', () => {
@@ -121,11 +127,18 @@ describe('NumberPicture', () => {
     `)
     const slider = container.querySelector<HTMLInputElement>('input[type="range"]')!
     expect(slider.getAttribute('aria-valuetext')).toBe('10초')
+    // The thumb stands at the value the field holds, so the ends are the
+    // field's bounds and the browser does not round to a step.
+    expect([slider.getAttribute('min'), slider.getAttribute('max'), slider.getAttribute('step')]).toEqual(['1', '60', 'any'])
     const ticks = container.querySelector(`datalist#${CSS.escape(slider.getAttribute('list')!)}`)!
     expect(ticks.querySelector('option')?.getAttribute('value')).toBe('10')
     expect(container.textContent).toContain('기본값 10초')
     fireEvent.input(slider, { target: { value: '30' } })
-    expect(onChange).toHaveBeenCalledWith(30)
+    expect(onChange).toHaveBeenLastCalledWith(30)
+    fireEvent.keyDown(slider, { key: 'ArrowRight' })
+    expect(onChange).toHaveBeenLastCalledWith(11)
+    fireEvent.keyDown(slider, { key: 'PageDown' })
+    expect(onChange).toHaveBeenLastCalledWith(1)
   })
 
   it('draws nothing for bytes or an open range that does not repeat', () => {

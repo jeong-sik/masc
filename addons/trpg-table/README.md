@@ -101,7 +101,7 @@ the host's requests and would leave the question open there.
 | `trpg_resolve` | the game master | Closes the round |
 | `trpg_open` | the game master | Opens the next campaign with a premise, a goal, what follows it, a language, a theme and a ruleset, or from a scenario designer's proposal by its id (`design`), which brings the premise, the goal and the ruleset it narrowed |
 | `trpg_design` | a scenario designer | Proposes the premise, goal and difficulty of the campaign that opens next, and why. The difficulty narrows a ruleset of the package: each track no longer and each range no wider. The reply is the proposal's id, such as `2-1` |
-| `trpg_design_note` | the game master | Notes what a proposal for the campaign that opens next is at odds with |
+| `trpg_design_note` | the game master | Notes what the latest proposal for the campaign that opens next is at odds with |
 
 Both `trpg_turn` and `trpg_resolve` require the `round` returned by `trpg_table`.
 If the scene changed, read the new scene before deciding what to do.
@@ -277,7 +277,8 @@ Proposals and notes are kept apart from the campaigns, in one strict log at
 `<state>/trpg-table/designs/log.jsonl`: `design_proposed` (the campaign it is
 for and its place among the proposals for it, who, when, the premise, the
 goal, the ruleset, the difficulty and the reason) and `design_noted` (the
-proposal, who, when and the note). A note names a proposal the log holds. A
+proposal, who, when and the note). A note names the latest proposal for its
+campaign, so a last note on the last proposal was written after it. A
 design log that cannot be read stops the design tools and an open from a
 design, and says why in `trpg_table`'s `design`; the campaigns go on. A
 campaign opened from a proposal holds `design_applied` with its id as the

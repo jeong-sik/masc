@@ -19,11 +19,14 @@ operator's.
    with the two values in [section 2](#2-the-box).
 2. Build the static shim
    ([runbook §2](../operations/ssh-endpoints-runbook.md#2-build-the-static-shim)).
-3. Create the Keeper ([section 3](#3-the-keeper)).
-4. Bootstrap the endpoint for that Keeper with
+3. Bootstrap the endpoint for the Keeper's name with
    `masc-exec-ssh-bootstrap … --keeper <name>`
    ([runbook §3](../operations/ssh-endpoints-runbook.md#3-bootstrap-trust-and-keeper-identity)).
-   Without it the Keeper's first call ends in `remote_ssh_keeper_root_missing`.
+   It makes the Keeper's folder on the box. The box needs what the runbook's
+   [prerequisites](../operations/ssh-endpoints-runbook.md#prerequisites) list.
+4. Create the Keeper ([section 3](#3-the-keeper)). `keeper-create` checks the
+   Keeper's folder on the box first and refuses with `remote_ssh_keeper_root_missing`
+   when bootstrap has not made it.
 5. Install the tools, the token and the three box commands
    ([section 2](#2-the-box), [section 4](#4-the-three-box-commands)).
 
@@ -67,7 +70,7 @@ start runs the changed code with the token. Keep them out of the Keeper root:
   `read_roots=`. Declare them with `path=`
   ([runbook: tools and environment](../operations/ssh-endpoints-runbook.md#tools-and-environment-the-host-declares)).
 - Put the runner's checkout, its installed dependencies and its browser in a
-  `write_roots=` entry outside `remote_root`, and point the project's cache
+  `write_roots=` entry outside `remote_root` and outside `/tmp`, and point the project's cache
   variables there in the `env_file`. Only Effect commands, which the Gate
   judges, write there. `Edit` and `Write` cannot, as long as the endpoint's
   `allowed_paths` does not name that entry too.
@@ -88,10 +91,12 @@ browser launch both ran inside the Effect box, with and without
   ([runbook: tools and environment](../operations/ssh-endpoints-runbook.md#tools-and-environment-the-host-declares)).
   A changed value reaches the next command; nothing restarts. Use the narrowest
   scope the service offers.
-- Also write the token value to `.masc/ssh/redaction/<keeper>.token` (mode
-  `0600`) on the masc host. masc then masks that exact value in the Keeper's
-  output. Without it, masc does not know the value and cannot mask it. With
-  it, the masc host holds a second copy of the token.
+- masc does not store the token. To have masc mask it in the Keeper's output,
+  write the value to `.masc/ssh/redaction/<keeper>.token` (mode `0600`) on the
+  masc host as well; masc masks each line of that file as an exact value, not
+  its encoded forms. The masc host then holds a second copy of the token.
+  Bootstrap owns that file: a later `--github-token-file` run for this Keeper
+  replaces it and drops the service token's line.
 - Put the author name the runner records in a file the operator owns on the
   box, outside the Keeper root. The start command reads it there, never from
   the request text.
@@ -118,6 +123,9 @@ masc keeper-create --name=runner-desk \
 - **No bypass for this Keeper.** Do not set `always_allow` in this Keeper's
   TOML, and do not add exact always-rules for its commands. Either one skips
   the judge, and the start command then publishes under the token unjudged.
+  Do not set `observation_run = "guest_local"` either: that box writes
+  wherever the account can, `write_roots` included, and its result counts as
+  allowed without the judge.
 - **Runtime route.** Background commands need a route that can receive
   tool-result receipts. Give the Keeper a runtime assignment in
   `[runtime.assignments]` of `runtime.toml`
@@ -132,7 +140,10 @@ masc keeper-create --name=runner-desk \
 
 The operator puts three commands on the box, on `path=`, under a read root.
 The Keeper calls each one with `Execute`, `intent` set to `request_effect` and
-`run_in_background` set to true.
+`run_in_background` set to true. With `private_home = true` and the default
+`observation_run`, a call with `intent` left to `auto` runs in the observation
+box first; its writes and sockets are refused there, and that failed result
+counts as allowed.
 
 All three take a run id that the Keeper chooses before it calls start. A
 background start reports its output only when the runner ends, so the Keeper
@@ -208,8 +219,12 @@ runner output text.
   operator's name. If the runner can stop before publishing, turn that on and
   publish from the service.
 - **Runner code in reach.** Anything the runner runs that sits in the Keeper
-  root can be changed without approval (section 2). Keep it under a read root
-  or a `write_roots` entry.
+  root can be changed without approval (section 2). Keep the runner, its
+  dependencies and its browser under a read root or a `write_roots` entry. The
+  run's folder stays in the Keeper root, since the Keeper answers sessions
+  there, so whatever the runner runs from that folder, such as a build
+  configuration or a script in the page's tree, is Keeper-written without
+  approval.
 - **The same Keeper reviews.** A review session runs in the Keeper that wrote
   the page, with that memory. It is not an independent check.
 - **Leftover processes.** If the shim dies first, the runner's children, such

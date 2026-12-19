@@ -722,7 +722,7 @@ TUI:
 
 - Shell 일꾼처럼 입력을 구독한다(`server_dashboard_snapshot_sources.ml:200-202` 의 꼴).
 - 입력마다 「램프를 바꿀 수 있나」를 빠짐없는 `match` 로 정한다. 와일드카드를 쓰지 않는다.
-- 바꿀 수 있는 입력: `Phase`, `Row`, `Turn`(그 Keeper), `Every_keeper_row`(모두), `Event_queue`·`Waiting_inventory Event_queue`(그 Keeper)다. 램프는 phase, turn 관찰·전환, 사건 대기열을 읽기 때문이다(`lib/patchbay_runtime.ml:97-137`, 대기열 `:77-88`).
+- 바꿀 수 있는 입력: `Phase`, `Row`, `Composite`, `Turn`(그 Keeper), `Every_keeper_row`(모두), `Event_queue`·`Waiting_inventory Event_queue`(그 Keeper)다. turn 의 시작과 끝은 `Composite` 만 낸다(`keeper_registry_setup.ml` `mark_turn_started`, `keeper_registry.ml` `mark_turn_finished`). 램프는 phase, turn 관찰·전환, 사건 대기열을 읽기 때문이다(`lib/patchbay_runtime.ml:97-137`, 대기열 `:77-88`).
 - 그 Keeper 가 그룹 구성원이면 `keeper_status` 를 다시 계산한다. 구성원 목록은 라우팅이 쓰는 것을 그대로 읽는다(`patchbay_runtime.ml:387-388`).
 - 마지막으로 알린 램프와 다르면 dataset `patchbay` 를 알린다. 라우팅이 쓰는 길과 같다(`patchbay_runtime.ml:431`).
 
@@ -923,6 +923,7 @@ turn 은 반만 있다.
 - 램프가 읽는 turn 관찰·전환(`current_turn_observation`·`current_turn_switch`)을 쓰는 곳은 일곱 곳이다. `lib/keeper/keeper_registry.ml:130`, `lib/keeper/keeper_registry_setup.ml:1352`, `:1380`, `:1430`, `:1501`, `:1513`, `:1566` 다.
 - `Turn` 입력이 되는 `keeper_turn_changed` 는 Owner 의 `turn_in_flight` 가 바뀔 때 나간다(`keeper_owner.ml:658-665`). 둘은 다른 원자값이다.
 - 일곱 곳이 `turn_in_flight` 변경과 늘 짝을 이루는지는 따라가지 않았다.
+- turn 을 여는 `mark_turn_started` 와 닫는 `mark_turn_finished` 는 `keeper_composite_changed` 를 낸다. 이것이 `Composite` 입력이 되고, 램프 감시가 듣는다.
 
 입력이 없는 것:
 

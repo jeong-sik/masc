@@ -1,0 +1,117 @@
+open Alcotest
+open Masc
+module Watch = Patchbay_lamp_watch
+module Input = Server_observation_input
+
+exception Done
+
+let slug name =
+  match Patchbay_first_class.validate_slug name with
+  | Ok slug -> slug
+  | Error detail -> failwith detail
+
+let lamps status =
+  [ { Patchbay_engine.group_id = slug "builders"; members = [ ("piano", status) ] } ]
+
+let keeper change = Input.Keeper { keeper = "piano"; change }
+
+(* What can move a lamp is what [Patchbay_runtime.keeper_status] reads. *)
+let test_inputs_that_move_a_lamp () =
+  List.iter
+    (fun (label, input, expected) ->
+      check bool label expected (Watch.can_move_a_lamp input))
+    [
+      ( "a phase change",
+        keeper
+          (Input.Phase
+             {
+               previous = Keeper_state_machine.Running;
+               current = Keeper_state_machine.Paused;
+             }),
+        true );
+      ("a turn", keeper Input.Turn, true);
+      ("a turn's start or finish", keeper Input.Composite, true);
+      ("a Keeper row", keeper Input.Row, true);
+      ("the event queue", keeper Input.Event_queue, true);
+      ( "the queue's waiting rows",
+        keeper
+          (Input.Waiting_inventory Keeper_waiting_inventory_broadcast.Event_queue),
+        true );
+      ("a Keeper made or removed", Input.Every_keeper_row, true);
+      ("a chat line", keeper Input.Chat, false);
+      ( "an approval count",
+        keeper
+          (Input.Waiting_inventory
+             Keeper_waiting_inventory_broadcast.Approval_count),
+        false );
+      (* The worker's own notice must not wake it. *)
+      ( "the patchbay dataset",
+        Input.Dataset Workspace_dataset_event.Patchbay,
+        false );
+    ]
+
+(* Runs [watch] over a lamp the test sets. [announce] records how many reads
+   had run when it was called, so a notice can be tied to its read. *)
+let with_watch ~announce_result f =
+  Eio_main.run (fun env ->
+      let clock = Eio.Stdenv.clock env in
+      Eio.Time.with_timeout_exn clock 20.0 (fun () ->
+          let status = ref Patchbay_engine.Member_idle in
+          let reads = Atomic.make 0 in
+          let read = Eio.Stream.create 8 in
+          let announced = Eio.Stream.create 8 in
+          let changes = Eio.Stream.create 1 in
+          match
+            Eio.Switch.run (fun sw ->
+                Watch.watch ~sw ~clock ~changes
+                  ~read:(fun () ->
+                    let value = lamps !status in
+                    Eio.Stream.add read (Atomic.fetch_and_add reads 1 + 1);
+                    value)
+                  ~announce:(fun () ->
+                    let at = Atomic.get reads in
+                    Eio.Stream.add announced at;
+                    announce_result at);
+                f ~status ~read ~announced ~changes;
+                raise Done)
+          with
+          | () -> ()
+          | exception Done -> ()))
+
+let test_announces_a_lamp_only_when_it_changes () =
+  with_watch
+    ~announce_result:(fun _ -> Ok ())
+    (fun ~status ~read ~announced ~changes ->
+      check int "the first read" 1 (Eio.Stream.take read);
+      check int "the first lamps are announced" 1 (Eio.Stream.take announced);
+      Eio.Stream.add changes ();
+      check int "an input reads the lamps again" 2 (Eio.Stream.take read);
+      status := Patchbay_engine.Member_busy;
+      Eio.Stream.add changes ();
+      (* Had the second read announced, its notice would come first. *)
+      check int "only the read whose lamp moved is announced" 3
+        (Eio.Stream.take announced))
+
+let test_a_notice_that_fails_goes_out_with_the_next_read () =
+  with_watch
+    ~announce_result:(fun at -> if Int.equal at 1 then Error (Failure "down") else Ok ())
+    (fun ~status:_ ~read ~announced ~changes ->
+      check int "the first read" 1 (Eio.Stream.take read);
+      check int "the first notice fails" 1 (Eio.Stream.take announced);
+      Eio.Stream.add changes ();
+      check int "the same lamps are announced again" 2
+        (Eio.Stream.take announced))
+
+let () =
+  run "patchbay_lamp_watch"
+    [
+      ( "inputs",
+        [ test_case "the inputs that move a lamp" `Quick test_inputs_that_move_a_lamp ] );
+      ( "watch",
+        [
+          test_case "announces a lamp only when it changes" `Quick
+            test_announces_a_lamp_only_when_it_changes;
+          test_case "a notice that fails goes out with the next read" `Quick
+            test_a_notice_that_fails_goes_out_with_the_next_read;
+        ] );
+    ]

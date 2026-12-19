@@ -5949,3 +5949,8 @@
 (include stanzas/test_operator_quiz_flow.inc)
 (include stanzas/test_keeper_fork_account_seat.inc)
 (include stanzas/test_keeper_tool_effect.inc)
+
+(test
+ (name test_patchbay_lamp_watch)
+ (modules test_patchbay_lamp_watch)
+ (libraries masc_test_deps masc.patchbay masc.patchbay_stage))

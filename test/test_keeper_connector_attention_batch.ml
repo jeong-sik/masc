@@ -526,11 +526,11 @@ let test_fork_delivery_protects_one_source () =
           check bool "the queue reflects actual turn authority" true
             (Patchbay_runtime.keeper_status ~base_path keeper = expected) in
         let entry = Keeper_registry.get ~base_path keeper |> Option.get in
-        Atomic.set entry.fiber_wakeup false;
+        Keeper_wake_flag.set entry.fiber_wakeup false;
         status Patchbay_engine.Member_idle;
-        Atomic.set entry.fiber_wakeup true;
+        Keeper_wake_flag.set entry.fiber_wakeup true;
         status Patchbay_engine.Member_idle;
-        Atomic.set entry.fiber_wakeup false;
+        Keeper_wake_flag.set entry.fiber_wakeup false;
         enqueue_exn ~base_path keeper_name carried;
         check (list string) "a fresh queue offers the fork before carry"
           [personal.post_id; carried.post_id]

@@ -69,7 +69,8 @@
   background: var(--ct-active);
   border-color: transparent;
 }
-.ct-title :is(.ct-scope-switch,.ct-actions) button:not(.ct-add), .ct-controls .ct-by-work { border-color: transparent; }
+.ct-title :is(.ct-scope-switch,.ct-actions) button:not(.ct-add), .ct-controls :is(.ct-by-work, .ct-summary) { border-color: transparent; }
+.ct-controls .ct-title .ct-summary[aria-pressed="true"] { background: var(--accent-12); }
 .ct-controls .ct-title button[aria-pressed="true"] { background: var(--ct-fill); color: var(--ct-ink); }
 .ct-controls .ct-title .ct-waiting[aria-pressed="true"] { background: var(--warn-soft); color: var(--warn-fg); }
 .ct-search { background: var(--bg-2); flex: 1 1 215px; max-width: 32rem; margin-inline-end: auto; }

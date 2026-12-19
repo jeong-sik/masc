@@ -35,6 +35,20 @@ val absolute_on_path : ?getenv:(string -> string option) -> string -> string opt
     another one. [None] when [PATH] is unset or no such directory holds the
     file. *)
 
+val running_executable_directories : unit -> string list
+(** Where a program installed beside the running executable is looked for:
+    the directory of the executable's real path, then the directory of the
+    path it was started as. Empty when the process was started by a relative
+    name, which names no directory that stays the same as the working
+    directory changes. Raises [Unix.Unix_error] when the real path cannot be
+    read. *)
+
+val first_executable_in : directories:string list -> string -> string option
+(** The real path of the first executable regular file named [name] in
+    [directories], read in order. [PATH] is not read. Raises
+    [Unix.Unix_error] when the real path of the file it found cannot be
+    read. *)
+
 val command_available : ?getenv:(string -> string option) -> string -> bool
 (** [command_available name] trims [name], rejects empty strings, checks path
     names containing ['/'] directly, and otherwise searches [PATH]. *)

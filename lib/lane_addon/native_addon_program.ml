@@ -6,14 +6,9 @@ let name = function
   | Launcher -> "masc-native-addon-launcher"
 
 (* The MASC executable's real directory, then the one it was started from. *)
-let masc_directories () =
-  if Filename.is_relative Sys.executable_name then [] else
-    [Filename.dirname (Unix.realpath Sys.executable_name); Filename.dirname Sys.executable_name]
+let masc_directories = Executable_path.running_executable_directories
 
-let first_in ~directories name =
-  List.map (fun directory -> Filename.concat directory name) directories
-  |> List.find_opt Executable_path.command_available
-  |> Option.map Unix.realpath
+let first_in = Executable_path.first_executable_in
 
 let locate program =
   let name = name program in

@@ -54,6 +54,21 @@ let absolute_on_path ?(getenv = Sys.getenv_opt) name =
   first_on_path ~getenv ~admits:(fun dir -> not (Filename.is_relative dir)) name
 ;;
 
+let running_executable_directories () =
+  if Filename.is_relative Sys.executable_name
+  then []
+  else
+    [ Filename.dirname (Unix.realpath Sys.executable_name)
+    ; Filename.dirname Sys.executable_name
+    ]
+;;
+
+let first_executable_in ~directories name =
+  List.map (fun directory -> Filename.concat directory name) directories
+  |> List.find_opt regular_file_is_executable
+  |> Option.map Unix.realpath
+;;
+
 let command_available ?(getenv = Sys.getenv_opt) name =
   let name = String.trim name in
   if String.equal name ""

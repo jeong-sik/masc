@@ -16,8 +16,6 @@ type lifecycle = Observed_status of observed_status | Ambiguous_envelope | Unrea
 type response_observation = private { visit:visit; call_id:string; family:response_family;
   http_status:int option; body_sha256:string option; lifecycle:lifecycle option }
 
-val http_success : ('accepted, 'rejection) Agent_core.Exact_output.validated_flow_success ->
-  rejection_to_string:('rejection -> string) -> http
 val http_failure :
   callback_error_to_string:('callback_error -> string) ->
   rejection_to_string:('rejection -> string) ->

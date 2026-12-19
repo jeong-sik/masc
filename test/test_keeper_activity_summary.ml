@@ -206,12 +206,12 @@ let test_only_tool_call_rows_are_calls () =
 ;;
 
 (* What the summary reads around a window. *)
-let assemble ?(truncated = false) entries =
+let assemble ?(truncated = false) ?(ledger_from = Some 0.0) entries =
   let before_until = ref None in
   let log_read = ref None in
   let result =
     Summary.assemble ~keeper:"alpha" ~from_:100.0 ~until:200.0
-      ~window:{ entries; truncated; ledger_from = Some 0.0 }
+      ~window:{ entries; truncated; ledger_from }
       ~read_before:(fun ~until ->
         before_until := Some until;
         Ok [ row ~turn:1 ~digest:"a" ~ts:90.0 "jira_search" ])
@@ -233,6 +233,21 @@ let test_a_window_without_calls_reads_nothing_more () =
   in
   check (option (float 0.0)) "a lifecycle row is no call" None before;
   check bool "still no turn log" true (Option.is_none log)
+;;
+
+(* The window is [100, 200). The counts are of [counted_from, until). *)
+let test_the_counted_period_starts_where_counting_could () =
+  let counted ?truncated ?ledger_from entries =
+    let summary, _, _ = assemble ?truncated ?ledger_from entries in
+    summary.Summary.counted_from
+  in
+  let calls = [ row ~turn:1 ~ts:140.0 "jira_search"; row ~turn:1 ~ts:150.0 "jira_get" ] in
+  check (float 0.0) "a whole window counts from its start" 100.0 (counted calls);
+  check (float 0.0) "a cut window counts from its oldest row read" 140.0 (counted ~truncated:true calls);
+  check (float 0.0) "nothing before the ledger's oldest row" 120.0 (counted ~ledger_from:(Some 120.0) calls);
+  check (float 0.0) "an older ledger does not move the start" 100.0 (counted ~ledger_from:(Some 50.0) calls);
+  check (float 0.0) "a ledger newer than the window ends at until" 200.0 (counted ~ledger_from:(Some 300.0) []);
+  check (float 0.0) "an empty ledger counts from the start" 100.0 (counted ~ledger_from:None [])
 ;;
 
 (* The limit cut the window's oldest rows: what came before is read up to the
@@ -405,6 +420,8 @@ let () =
             test_a_window_without_calls_reads_nothing_more
         ; test_case "a cut window reads before its oldest call" `Quick
             test_a_cut_window_reads_before_its_oldest_call
+        ; test_case "the counted period starts where counting could" `Quick
+            test_the_counted_period_starts_where_counting_could
         ] )
     ]
 ;;

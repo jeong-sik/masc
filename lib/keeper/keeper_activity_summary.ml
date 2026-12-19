@@ -46,6 +46,7 @@ type t =
   ; attention : attention list
   ; truncated : bool
   ; ledger_from : float option
+  ; counted_from : float
   }
 
 module String_map = Map.Make (String)
@@ -244,6 +245,16 @@ let is_call (row : Keeper_tool_call_view.row) =
 
 let calls rows = List.filter is_call rows
 
+(* Where the counting starts. A cut window counted from its oldest row read;
+   otherwise nothing before the ledger's oldest row could be counted. Never
+   past [until], so [[counted_from, until)] stays a period. *)
+let counted_from ~from_ ~until (window : Keeper_tool_call_view.window) =
+  match window.truncated, window.entries, window.ledger_from with
+  | true, (oldest : Keeper_tool_call_view.row) :: _, _ -> Float.max from_ oldest.ts
+  | (true, [], Some start | false, _, Some start) when start > from_ -> Float.min start until
+  | true, [], _ | false, _, _ -> from_
+;;
+
 let count ~keeper ~from_ ~until ~(window : Keeper_tool_call_view.window) ~before ~logged =
   let calls = calls window.entries in
   let before = List.filter is_call before in
@@ -286,6 +297,7 @@ let count ~keeper ~from_ ~until ~(window : Keeper_tool_call_view.window) ~before
   ; attention = attention turns calls
   ; truncated = window.truncated
   ; ledger_from = window.ledger_from
+  ; counted_from = counted_from ~from_ ~until window
   }
 ;;
 

@@ -15,3 +15,4 @@ module Cron = Signal_cron
 module Cron_pulse = Signal_cron_pulse
 module Read = Signal_read
 module Websocket = Signal_websocket
+module Mqtt = Signal_mqtt

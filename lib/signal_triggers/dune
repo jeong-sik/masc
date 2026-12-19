@@ -5,7 +5,7 @@
 ;; the Python bridge did, and one signed request per protocol. It replaces
 ;; MascWebhookSender.build_request in addons/signal-triggers/bridge.py and
 ;; strict_json_loads in detectors.py. Its codecs replace the Wake-on-LAN,
-;; OSC, UDP, call, port-knock, MIDI, cron and WebSocket parts of
+;; OSC, UDP, call, port-knock, MIDI, cron, WebSocket and MQTT parts of
 ;; detectors.py and the payloads bridge.py built from them. Nothing runs it
 ;; yet.
 

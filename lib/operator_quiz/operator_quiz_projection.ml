@@ -105,9 +105,11 @@ let review_rows sessions (items : Grading.item list) =
           | Grading.Void -> None
           | Grading.Correct | Grading.Incorrect | Grading.Skipped | Grading.Awaiting_judgment ->
             Some (posed.item_id, (session, answer, posed, response))) verdicts)) (answered_sessions sessions) in
-  let last_pose = List.rev (List.concat poses) in
+  (* Python's dict: a later pose of an item replaces the one before. *)
+  let last_pose = Hashtbl.create 64 in
+  List.iter (List.iter (fun (item_id, pose) -> Hashtbl.replace last_pose item_id pose)) poses;
   Ok (List.filter_map (fun (item : Grading.item) ->
-    match List.rev item.attempts, List.assoc_opt item.item_id last_pose with
+    match List.rev item.attempts, Hashtbl.find_opt last_pose item.item_id with
     | (latest : Grading.attempt) :: _, Some (session, answer, posed, response) when Grading.is_miss latest.verdict ->
       let judgments = Session.judgments_of session posed.question_id in
       let misses = List.filter_map (fun (attempt : Grading.attempt) ->

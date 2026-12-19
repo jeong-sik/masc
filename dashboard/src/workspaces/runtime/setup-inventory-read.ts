@@ -24,7 +24,7 @@ import {
   type Observed,
 } from '../../core/resource-cache'
 import { err, ok, type Result } from '../../lib/result'
-import type { SetupAccountEmail, SetupIntegration, SetupInventoryPayload } from './types'
+import type { SetupAccountEmail, SetupIntegration, SetupIntegrationOrigin, SetupInventoryPayload } from './types'
 
 export const SETUP_INVENTORY_KEY = 'runtime:setup-inventory'
 
@@ -73,7 +73,7 @@ function setupInventoryDecodeError(detail: string): ApiError {
 
 function mapSetupOrigin(
   raw: SetupInventoryReadQuery$data['setupInventory']['integrations'][number]['origin'],
-): string | null {
+): SetupIntegrationOrigin | null {
   switch (raw) {
     case 'RUNTIME_CONFIG':
       return 'runtime_config'

@@ -667,6 +667,7 @@ type ConfigSchemaField {
   currentValue: ConfigFieldValue
   defaultValue: ConfigFieldValue
   provenance: ConfigProvenance!
+  valueState: ConfigValueState!
   reloadScope: ConfigReloadScope!
   secret: Boolean!
   writable: Boolean!
@@ -707,6 +708,14 @@ type ConfigStringValue {
 
 type ConfigStructuredValue {
   json: String!
+}
+
+enum ConfigValueState {
+  OPTIONAL_UNSET
+  INHERITED
+  WRITTEN_AS_SHIPPED
+  WRITTEN_UNLIKE_SHIPPED
+  WRITTEN_UNSHIPPED
 }
 
 type DashboardCacheComputingEntry {

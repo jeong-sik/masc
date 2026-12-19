@@ -310,6 +310,75 @@ let test_quoted_model_entity_meta_roundtrip () =
            Option.map Wc.entity_group_to_string m.entity_group)))
 ;;
 
+(* Each runtime field says whether the workspace file writes it, and whether
+   the written value is the one this build's config/runtime.toml holds. A
+   table written inline with its keys in another order is the same value as
+   the shipped [[...]] blocks. A provider's optional keys come as optional
+   slots, not as empty values. *)
+let test_runtime_fields_report_their_value_state () =
+  with_temp_workspace (fun config ->
+    let base_path = config.Workspace.base_path in
+    write_file_raw
+      (Filename.concat base_path ".masc/config/runtime.toml")
+      "[heartbeat]\n\
+       interval_sec = 300\n\
+       [discord]\n\
+       trigger_policy = \"mention_only\"\n\
+       [skills]\n\
+       sources = [\n\
+       { path = \".masc/skills\", access = \"read-write\", id = \"project-masc\", anchor = \"base-path\" },\n\
+       { path = \".agents/skills\", access = \"read-write\", id = \"project-agents\", anchor = \"base-path\" },\n\
+       { path = \".masc/skills\", access = \"read-write\", id = \"user-masc\", anchor = \"user-home\" },\n\
+       { path = \".agents/skills\", access = \"read-write\", id = \"user-agents\", anchor = \"user-home\" },\n\
+       ]\n\
+       [providers.workspace_only]\n\
+       display-name = \"Workspace only\"\n";
+    let schema =
+      Candle_cfg_api.config_schema_json ~base_path ~target:Target_runtime ()
+      |> ok_or_fail "GET /api/v1/config/schema?target=runtime"
+    in
+    let open Yojson.Safe.Util in
+    let fields =
+      schema |> member "data" |> member "categories" |> to_list
+      |> List.concat_map (fun category -> category |> member "fields" |> to_list)
+    in
+    let string_member name field = field |> member name |> to_string in
+    let state_of full_key =
+      List.find_opt (fun field -> String.equal (string_member "full_key" field) full_key) fields
+      |> Option.map (string_member "value_state")
+    in
+    Alcotest.(check (option string))
+      "a value written as this build ships it"
+      (Some "written_as_shipped")
+      (state_of "heartbeat.interval_sec");
+    Alcotest.(check (option string))
+      "the shipped [[skills.sources]] written inline with keys reordered"
+      (Some "written_as_shipped")
+      (state_of "skills.sources");
+    Alcotest.(check (option string))
+      "a value written differently from this build"
+      (Some "written_unlike_shipped")
+      (state_of "discord.trigger_policy");
+    Alcotest.(check (option string))
+      "a registry key the file does not write"
+      (Some "inherited")
+      (state_of "turn.lane_admission_wait_budget_sec");
+    let provider_states =
+      List.filter
+        (fun field -> String.equal (string_member "table" field) "providers.workspace_only")
+        fields
+      |> List.map (fun field -> string_member "key" field, string_member "value_state" field)
+    in
+    Alcotest.(check (option string))
+      "a provider key this build ships no value for"
+      (Some "written_unshipped")
+      (List.assoc_opt "display-name" provider_states);
+    Alcotest.(check bool)
+      "the provider's optional keys are optional slots"
+      true
+      (List.exists (fun (_, state) -> String.equal state "optional_unset") provider_states))
+;;
+
 (* A Keeper's instructions run to many lines. The server reports the field as
    text, so an editor that keeps line breaks opens it (#55490), and a value
    with line breaks written through the patch endpoint reads back unchanged. *)
@@ -906,6 +975,10 @@ let () =
             "quoted dotted model table -> Wire_config.decode_config_schema_with_meta"
             `Quick
             test_quoted_model_entity_meta_roundtrip
+        ; Alcotest.test_case
+            "runtime fields report whether the file writes them as shipped"
+            `Quick
+            test_runtime_fields_report_their_value_state
         ; Alcotest.test_case
             "keeper.instructions keeps its line breaks through save and re-read"
             `Quick

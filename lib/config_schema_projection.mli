@@ -40,6 +40,29 @@ type reload_scope = Shared_types.Config_reload_scope.t =
 
 val reload_scope_to_string : reload_scope -> string
 
+(** How a field's value stands in the target's own file. A runtime field
+    written in the workspace runtime.toml compares with the value this build's
+    config/runtime.toml holds at the same key. A Keeper or group file has no
+    shipped counterpart, so every value written there is unshipped. *)
+type value_state =
+  | Optional_unset
+      (** An optional key the entity accepts. It holds no value and no default. *)
+  | Inherited
+      (** Not written in the target's file. A default, an environment value or
+          the runtime file decides the value. *)
+  | Written_as_shipped
+      (** Written with the value this build's config/runtime.toml holds. *)
+  | Written_unlike_shipped
+      (** Written with another value than this build's config/runtime.toml
+          holds at the same key. *)
+  | Written_unshipped
+      (** Written at a key this build ships no value for: a provider, model,
+          lane or endpoint the workspace declares, or a Keeper or group file's
+          own setting. *)
+
+val all_of_value_state : value_state list
+val value_state_to_string : value_state -> string
+
 val strip_toml_quotes : string -> string
 val split_dotted_key_segments : string -> string list
 val split_table_key : string -> string * string
@@ -81,6 +104,7 @@ type field_spec =
   ; current_value : field_value
   ; default_value : field_value
   ; provenance : provenance
+  ; value_state : value_state
   ; reload_scope : reload_scope
   ; secret : bool
   ; writable : bool

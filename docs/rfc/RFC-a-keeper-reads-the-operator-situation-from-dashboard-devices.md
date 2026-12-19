@@ -238,7 +238,7 @@ Keeper 는 도구 하나로 「휴대폰: 회사 안, 12:40 / 노트북: 화면 
 
 ### 3.4 장소: 파일, 화면, 판정
 
-`<base-path>/.masc/config/places.toml`:
+`<base-path>/.masc/operator/places.toml`(운영자와 서버만 읽는 폴더). 설정 폴더(`.masc/config`)에 두지 않는다. Keeper 의 Docker 샌드박스는 설정 폴더를 통째로 꽂지만 이 폴더는 꽂지 않는다(`lib/keeper/keeper_sandbox_runtime_setup.ml` 의 마운트 목록).
 
 ```toml
 [[place]]
@@ -563,7 +563,8 @@ masc 는 공개 저장소다. PR 본문의 증거에는 진짜 좌표가 담긴 
 - 장소 목록은 workspace 의 Admin 이 같이 쓴다. 계정마다 다른 「집」은 없다. 지금은 사용자가 한 명이라 문제가 없다(constitution `gates/order`).
 - `Every_admin` 범위는 Admin 계정을 계정 id 로만 가른다. 같은 사람의 로컬 계정과 OAuth 계정은 둘로 보인다. 기기 이름이 그것을 메운다.
 - person Keeper 의 턴은 모두 `Refused` 다. person Keeper 가 도구를 받게 되면 바깥 사람을 주인으로 보는 지금 규칙(§1.3)을 먼저 고치고 범위를 다시 정한다.
-- 파일을 직접 읽는 도구(native read)를 받은 Keeper 는 서버와 같은 OS 사용자로 돈다(`lib/runtime/runtime_claude_code.ml:3377-3390`, `lib/runtime/runtime_codex_app_server.ml:418-419`). 0600 은 그 Keeper 가 `places.toml` 을 읽는 것을 막지 않는다. 그러면 장소 중심 좌표가 그 Keeper 의 모델 회사로 갈 수 있다. 그 Keeper 는 `operator_context.json` 도 읽을 수 있어서 §3.6 의 범위를 넘는다. `.masc` 아래 다른 파일과 같은 처지다.
+- 파일을 직접 읽는 도구(native read)를 받은 Keeper 는 서버와 같은 OS 사용자로 돈다(`lib/runtime/runtime_native_tools.ml`). 0600 은 그 Keeper 가 `places.toml` 을 읽는 것을 막지 않는다. 그러면 장소 중심 좌표가 그 Keeper 의 모델 회사로 갈 수 있다. 그 Keeper 는 `operator_context.json` 도 읽을 수 있어서 §3.6 의 범위를 넘는다. `.masc` 아래 다른 파일과 같은 처지다.
+  - 사용자 결정(12-19): 내장 도구는 Keeper 자기 작업 폴더만 읽는다. 런타임마다 제 장치로 막고, 막을 수 없는 런타임은 내장 읽기를 받지 못한다. 이 경계는 따로 RFC 로 다룬다. 그 경계가 들어오기 전까지 이 한계가 남는다.
 - Keeper 가 도구로 읽은 상황을 Slack·Board·기억에 옮기는 것은 프롬프트로만 막는다. 나가는 글에서 장소 이름을 찾아 막는 검사는 문자열 비교라 하지 않는다(constitution `string_matching`).
 - 기기 이름은 운영자가 쓴 그대로 Keeper 와 모델 회사에 간다.
 - Admin 이 아니게 된 계정의 기기는 파일에 남는다. 읽지 않고, 남은 Admin 이 지울 수 있다. 다시 Admin 이 되면 옛 값이 `changed_at` 과 함께 다시 보인다.

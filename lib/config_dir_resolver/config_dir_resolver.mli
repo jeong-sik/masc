@@ -159,9 +159,15 @@ val candle_toml_path_for_base_path : base_path:string -> string
     config root as {!runtime_toml_path_for_base_path}. The file need not exist:
     no file means the Candle reward currency is off. *)
 
+val operator_dir : base_path:string -> string
+(** [<base-path>/.masc/operator]: files only the operator and the server
+    read. A Keeper's Docker sandbox mounts the config root but not this
+    folder, so a Keeper's own tools do not see what is kept here. *)
+
 val places_toml_path_for_base_path : base_path:string -> string
 (** Canonical [places.toml] path for an explicit workspace: the operator's
-    named places. The file need not exist: no file means no places. *)
+    named places, in {!operator_dir}. The file need not exist: no file means
+    no places. *)
 
 val keeper_toml_path_in_config_root : config_root:string -> string -> string
 (** [keeper_toml_path_in_config_root ~config_root name] is [keepers/<name>.toml]

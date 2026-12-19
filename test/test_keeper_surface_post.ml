@@ -1934,12 +1934,60 @@ let test_slack_files_args_and_replay () =
      | Ok (SP.Slack_files (_, rest)) -> List.length rest = 9
      | Ok SP.Slack_text_only | Error _ -> false);
   refused "eleventh Slack file" (decode [ distinct 11 ]);
-  let slack_input files =
+  let slack_input ?(blocks = []) files =
     Masc.Keeper_connector_post_replay.connector_post_gate_input
       ~connector:"slack" ~channel_id:"CFILES" ~content:"차트 공유해요"
       ~mention_user_ids:[ "U123ABC" ] ~thread_ts:"1700000000.000100"
-      ~blocks:[] ~slack_files:files ()
+      ~blocks ~slack_files:files ()
   in
+  let divider = `Assoc [ "type", `String "divider" ] in
+  let dividers n = List.init n (fun _ -> divider) in
+  (* Beside files, custom blocks follow the mentions and content, and the
+     whole message is counted: one mention block and one content block leave
+     room for 48 of the Keeper's own. *)
+  let file_post_blocks blocks =
+    Masc.Keeper_tool_in_process_runtime.For_testing.slack_post_blocks
+      ~mention_user_ids:[ "U123ABC" ] ~content:"차트 공유해요"
+      (SP.Slack_files (id 'b', [])) blocks
+  in
+  check int "files alone carry no blocks" 0
+    (List.length (file_post_blocks None));
+  let block_has affix block =
+    Astring.String.is_infix ~affix (Yojson.Safe.to_string block)
+  in
+  (match file_post_blocks (Some [ divider ]) with
+   | [ mention; text; last ] ->
+     check bool "mentions come first" true (block_has "<@U123ABC>" mention);
+     check bool "content comes second" true (block_has "차트 공유해요" text);
+     check bool "the Keeper's block comes last" true (last = divider)
+   | other ->
+     fail (Printf.sprintf "expected mention, content, divider; got %d blocks"
+             (List.length other)));
+  check string "a file comment escapes mentions it was not given"
+    "<@U123ABC>\n&lt;!channel&gt; &lt;@U999&gt; a&amp;b"
+    (Masc.Keeper_chat_slack.file_comment_text ~mention_user_ids:[ "U123ABC" ]
+       "<!channel> <@U999> a&b");
+  check bool "48 own blocks fit beside files" true
+    (Result.is_ok
+       (SP.slack_file_message_blocks_fit (file_post_blocks (Some (dividers 48)))));
+  check bool "49 own blocks do not fit beside files" true
+    (Result.is_error
+       (SP.slack_file_message_blocks_fit (file_post_blocks (Some (dividers 49)))));
+  (match
+     Masc.Keeper_connector_post_replay.connector_post_replay_of_gate_input
+       (slack_input ~blocks:(file_post_blocks (Some [ divider ]))
+          (SP.Slack_files (id 'b', [])))
+   with
+   | Ok (Masc.Keeper_connector_post_replay.Replay_slack_post { blocks; files; _ }) ->
+     check int "approved blocks beside files are kept" 3 (List.length blocks);
+     check bool "approved files are kept beside blocks" true
+       (files = SP.Slack_files (id 'b', []))
+   | Ok _ -> fail "Slack post decoded as another connector"
+   | Error detail -> fail detail);
+  check bool "approved file post over 50 blocks is refused" true
+    (Result.is_error
+       (Masc.Keeper_connector_post_replay.connector_post_replay_of_gate_input
+          (slack_input ~blocks:(dividers 51) (SP.Slack_files (id 'b', [])))));
   (match
      Masc.Keeper_connector_post_replay.connector_post_replay_of_gate_input
        (slack_input (SP.Slack_files (id 'b', [ id 'a' ])))
@@ -2023,25 +2071,30 @@ let test_slack_files_args_and_replay () =
          | Ok (m : Attachment_store.meta) -> m.id
          | Error err -> fail (Attachment_store.put_error_to_string err)
        in
-       let blocks_and_files_res =
+       (* 50 own blocks are allowed alone, but beside files the content is a
+          block too, so the message would carry 51. It is refused before any
+          target, approval or upload. *)
+       let over_limit_res =
          Masc.Keeper_tool_in_process_runtime.handle_surface_post_with_outcome
            ~config ~meta
            ~args:
              (`Assoc
                 [ "surface", `String "slack"
                 ; "content", `String "차트 공유해요"
-                ; "blocks", `List [ `Assoc [ "type", `String "divider" ] ]
+                ; "blocks", `List (dividers 50)
                 ; "attachment_ids", `List [ `String png_id ]
                 ])
            ()
        in
        (match
-          blocks_and_files_res.disposition,
-          blocks_and_files_res.failure_effect_disposition
+          over_limit_res.disposition,
+          over_limit_res.failure_effect_disposition
         with
         | Tool_result.Failed _, Tool_result.Proven_pre_effect -> ()
         | (Tool_result.Completed () | Tool_result.Deferred () | Tool_result.Failed _), _ ->
-          fail "combining custom blocks with attachment_ids must fail Proven_pre_effect");
+          fail "a file post over 50 blocks must fail Proven_pre_effect");
+       check bool "the refusal names the 51 blocks" true
+         (Astring.String.is_infix ~affix:"carries 51 blocks" over_limit_res.raw_output);
        Slack_apps.set_keeper_apps ~folder_problems:[]
          [ meta.name, Slack_apps.Starting { bot_token = "own-files" } ];
        (let bot : Slack_app.bot_identity =
@@ -2059,13 +2112,13 @@ let test_slack_files_args_and_replay () =
            ~user_id:"U123ABC"
          |> Result.get_ok
        in
-       let replay files =
+       let replay ?(blocks = []) files =
          Masc.Keeper_tool_in_process_runtime.Replay_slack_post
-           { input = slack_input files
+           { input = slack_input ~blocks files
            ; channel_id = "CFILES"
            ; thread_ts = Some "1700000000.000100"
            ; content = "차트 공유해요"
-           ; blocks = []
+           ; blocks
            ; mention_user_ids = [ "U123ABC" ]
            ; files
            }
@@ -2083,12 +2136,12 @@ let test_slack_files_args_and_replay () =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:slack_cont
            ~slack_files_send:
-             (fun ~channel_id ~thread_ts ~initial_comment ~files ->
+             (fun ~channel_id ~thread_ts ~message ~files ->
                 observed :=
                   Some
                     ( channel_id
                     , thread_ts
-                    , initial_comment
+                    , message
                     , List.map
                         (fun (f : Slack_rest_client.upload_file_spec) ->
                            (f.filename, f.content_type))
@@ -2104,12 +2157,34 @@ let test_slack_files_args_and_replay () =
           = Some
               ( "CFILES"
               , Some "1700000000.000100"
-              , "<@U123ABC>\n차트 공유해요"
+              , Slack_rest_client.Comment "<@U123ABC>\n차트 공유해요"
               , [ ("chart.png", "image/png") ] ));
+       let shared_with = ref None in
+       let with_blocks_res =
+         Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
+           ~config ~meta ~continuation_channel:slack_cont
+           ~slack_send:(fun ~thread_ts:_ ~channel:_ ~content:_ ~blocks:_ ~mention_user_ids:_ ->
+             fail "blocks beside files must not go through chat.postMessage")
+           ~slack_files_send:(fun ~channel_id:_ ~thread_ts:_ ~message ~files ->
+             shared_with := Some (message, List.length files);
+             Ok [ "F_UPLOADED_2" ])
+           (replay ~blocks:(file_post_blocks (Some [ divider ])) (SP.Slack_files (png_id, [])))
+       in
+       check bool "Slack blocks-and-file replay succeeded" true
+         (with_blocks_res.disposition = Tool_result.Completed ());
+       (match !shared_with with
+        | Some (Slack_rest_client.Blocks (first, rest), 1) ->
+          check bool "the upload shares the approved blocks, no comment" true
+            (first :: rest = file_post_blocks (Some [ divider ]))
+        | Some (Slack_rest_client.Comment _, _) ->
+          fail "blocks beside files must not become a comment"
+        | Some (Slack_rest_client.Blocks _, n) ->
+          fail (Printf.sprintf "expected one shared file, got %d" n)
+        | None -> fail "the upload was not called");
        let missing_res =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders
            ~config ~meta ~continuation_channel:slack_cont
-           ~slack_files_send:(fun ~channel_id:_ ~thread_ts:_ ~initial_comment:_ ~files:_ ->
+           ~slack_files_send:(fun ~channel_id:_ ~thread_ts:_ ~message:_ ~files:_ ->
              fail "missing file must fail before calling Slack")
            (replay (SP.Slack_files (id 'e', [])))
        in

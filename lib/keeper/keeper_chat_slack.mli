@@ -85,6 +85,12 @@ val message_blocks_of_text :
     {!content_blocks_of_text}. Ids must already have passed the surface-post
     validator. *)
 
+val file_comment_text : mention_user_ids:string list -> string -> string
+(** The comment of a message that shares files without blocks: the
+    [mention_user_ids] mentions on the first line, then [content] redacted
+    with every [<@...>] and [<!...>] in it escaped, so a mention reaches
+    Slack only from ids that passed the surface-post validator. *)
+
 val mark_session_closed :
   keeper_name:string -> channel_id:string -> thread_ts:string -> unit
 (** Record that [keeper_name] explicitly closed Slack agent session

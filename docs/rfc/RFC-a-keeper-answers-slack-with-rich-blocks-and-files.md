@@ -106,6 +106,14 @@ Slack 의 답은 `Slack_rest_client` 경계에서 한 번 읽는다.
 
 ### 3.2 블록과 파일을 한 메시지로 보낸다
 
+층 2 는 길 하나로 냈다(12-20).
+이미지도 그 밖의 파일처럼 `completeUploadExternal` 한 번에 블록과 같이 공유한다.
+이미지는 블록 안이 아니라 블록 아래 파일로 붙는다.
+§6 은 이 길을 CSV 와 표로 쟀다. PNG 는 아직 재지 못했다.
+공유하지 않은 파일의 `image` 블록은 §8 첫 줄을 잰 뒤에 다시 정한다.
+템플릿 중첩 `attachment_id` 는 값 종류 `image`·`cards` 가 생기는 층 3d 에서 다룬다.
+아래 문단은 처음 설계다.
+
 `keeper_surface_post` 에서 `blocks`(또는 `template`)와 `attachment_ids` 를 같이 받는다. 두 곳의 거절을 지운다.
 
 - **이미지**: 채널에 공유하지 않고 올린다(`channel_id` 없이 `completeUploadExternal`). 받은 file id 로 `image` 블록(`slack_file {id}`)을 만들어 블록 뒤에 붙인다. 보내는 것은 `chat.postMessage` 한 번이다.
@@ -371,11 +379,11 @@ PR 하나는 출력 20k 토큰 안이다. native stack 으로 쌓는다.
 |---|---|---|
 | 0 | 이 RFC. 시험 앱에 `files:read`·`files:write` 를 더해 남은 실측을 한다(§8 앞 세 줄, §6 의 세션 스레드 줄) | §6 표의 「재지 못함」 줄이 채워진다 |
 | 1 | 거절 이유 돌려주기(§3.1) | 일부러 `alert` 블록을 보낸 Keeper 결과에 json-pointer 문장이 있다 |
-| 2 | 블록 + 파일(§3.2) | `data_table` 과 PNG 한 장이 한 메시지에 보인다. 템플릿 중첩 `attachment_id` 가 Gate 입력과 50블록 사전 계산에 포함된다. 블록 49개와 이미지 한 개는 보존하고 50개와 이미지 한 개는 업로드 전에 거절한다. 본문 게시 뒤 파일만 거절되면 해당 파일 재시도 후에도 본문은 한 번만 보인다 |
+| 2 | 블록 + 파일(§3.2) | `data_table` 과 PNG 한 장이 한 메시지에 보인다. 멘션과 본문이 블록 앞에 블록으로 붙고, 이들을 더해 50개면 보내고 51개면 업로드 전에 거절한다. 승인 뒤 다시 보낼 때도 같은 수를 센다 |
 | 3a | 템플릿 읽기·검사·채우기(§3.3). 값 종류는 `text`·`integer`·`rows` | 노드 바꾸기, optional 블록 빼기, 값 종류별 거절, 한 번만 훑기가 각각 시험된다 |
 | 3b | 바이너리 안 seed 목록, seed 3개(`data_table`·`research_result`·`notification`) | seed 가 모두 읽히고 예시로 채워진다. 깨진 파일과 이름이 틀린 파일은 목록에서 빠지지 않고 거절 이유와 함께 남는다 |
 | 3c | 읽기 도구 `keeper_surface_slack_templates`, `keeper_surface_post(template=…)` | 3b seed 를 예시로 채워 보낸 결과가 모두 `ok` 다 |
-| 3d | 값 종류 `fields`·`url`·`image`·`chart`·`cards`, seed `catalog`·`chart` | `fields` 2,000자·`*`/`\n` 치환, `https://` 전용 URL·시크릿 쿼리 가림이 검사된다. 새 seed 를 예시로 채워 보낸 결과가 `ok` 다 |
+| 3d | 값 종류 `fields`·`url`·`image`·`chart`·`cards`, seed `catalog`·`chart` | `fields` 2,000자·`*`/`\n` 치환, `https://` 전용 URL·시크릿 쿼리 가림이 검사된다. 템플릿 중첩 `attachment_id` 가 Gate 입력과 50블록 사전 계산에 포함된다. 새 seed 를 예시로 채워 보낸 결과가 `ok` 다 |
 | 4 | 턴을 끝내지 않는 블록 도구(§3.4) | 한 턴에서 표 메시지를 올리고, 거절된 블록을 고쳐 다시 올리고, 최종 답까지 낸다. `mrkdwn`/`markdown` 의 `<!channel>` 만 풀어 쓰고 `plain_text`·URL·`value` 는 손상되지 않는다. `broadcast` 요소, 외부 `image_url`, 출처를 확인할 수 없는 원시 `slack_file` 참조는 거절된다. `cards[].image`에 `Connector_inbound` 첨부를 넣으면 업로드와 게시가 모두 0건이다 |
 | 5 | 받은 파일(§3.5). 저장소 `Text` 계약과 256 KiB reader 상한은 5a, Slack 내려받기 시점 변경과 hard cut 전환은 5b 다 | PDF·CSV·PNG 를 보낸 턴에서 Keeper 가 셋의 내용을 말한다. `200 text/html` 로그인 페이지와 HTML/SVG 시작 파일은 거절되고, 256 KiB 초과 `Text` 는 `Output_too_large` 로 거절되며 저장소에 남는다 |
 | 6 | 템플릿 버튼(§3.6), seed `approval`·`poll`·`onboarding`, `notification` 링크 버튼 | `value` 128자 제한, `once` 단독 `actions` 제약, 단조 증가 `n` 이 검사된다. `Mention_or_thread` 연결에서 `approval` 템플릿과 직접 쓴 승인 버튼을 각각 보내면 둘 다 거절되고 업로드·게시가 0건이다. 인가된 운영자가 `approval` 버튼을 누르면 `label` 과 불투명 `value` 가 분리된 턴이 생기고 단독 `actions` 블록이 한 줄로 바뀐다. 비인가 채널 멤버·Slack Connect 외부 사용자는 ephemeral 거절되고 메시지가 바뀌지 않는다. `poll`에 두 사람이 누르면 턴이 둘이다. 저장에 실패하면 버튼을 남기고 표시만 실패하면 접수된 클릭을 한 번만 처리한다 |

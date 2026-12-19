@@ -90,11 +90,16 @@ name = "blocks"
 type = "array"
 max_items = 50
 description = """
-Slack Block Kit blocks for chat.postMessage (at most 50, each a block object \
-with a \"type\" member). Slack surface only. content stays the notification \
-fallback text; when omitted, content renders as one markdown block. \
-Rendering mentions inside custom blocks is the author's responsibility; \
-mention_user_ids are still roster-validated."""
+Slack Block Kit blocks (at most 50, each a block object with a \"type\" \
+member). Slack surface only. When omitted, content renders as one markdown \
+block. Rendering mentions inside custom blocks is the author's \
+responsibility; mention_user_ids are still roster-validated. Without \
+attachment_ids, content stays the notification fallback text. With \
+attachment_ids the blocks and the files are one message, which has no \
+fallback text: mention_user_ids and content go first as their own blocks, \
+and all blocks together must fit in 50. Slack checks the blocks only after \
+the files are uploaded; refused blocks leave the files uploaded but not \
+shared, and the post can be sent again."""
 
 [params.items]
 type = "object"
@@ -109,8 +114,8 @@ description = """
 Files to upload with this post, in order: canonical attachment ids \
 (att_<64 hex>), such as the attachment_id a tool returned. For a file in your \
 sandbox, get its id from keeper_artifact_transfer action attach. Discord and Slack \
-surfaces only (on Slack, cannot be combined with custom blocks; content is \
-sent as the file comment). Discord and Slack show images inline and play audio \
+surfaces only (on Slack without blocks, content is sent as the file comment; \
+with blocks, see blocks). Discord and Slack show images inline and play audio \
 in place; other files, such as MIDI or PDF, appear as downloads. content is \
 the text above them. Each id must be in the attachment store."""
 

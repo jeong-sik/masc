@@ -137,6 +137,12 @@ val slack_files_of_args :
 (** The tool arguments' {!slack_files}. Slack-only: refuses [as_voice_message]
     on Slack and refuses [attachment_ids] on surfaces outside Slack. *)
 
+val slack_file_message_blocks_fit : rich_block list -> (unit, string) result
+(** A message that shares files carries [blocks] and no text of its own, so
+    its mentions and content are blocks too, and the whole list is counted.
+    Refuses more than {!max_rich_blocks}: Slack would refuse them only after
+    every file had been uploaded. *)
+
 val slack_files_to_fields : slack_files -> (string * Yojson.Safe.t) list
 (** The approved-input fields that {!slack_files_of_fields} reads back; none
     for [Slack_text_only]. *)

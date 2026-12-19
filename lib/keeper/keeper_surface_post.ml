@@ -297,6 +297,17 @@ let slack_files_of_args ~surface args =
      | _ :: _ -> slack_files_of_fields fields)
   | _ -> Error "keeper_surface_post arguments must be an object"
 
+let slack_file_message_blocks_fit blocks =
+  let count = List.length blocks in
+  if count <= max_rich_blocks then Ok ()
+  else
+    Error
+      (Printf.sprintf
+         "a Slack post with attachment_ids and blocks carries %d blocks, \
+          its mentions and content included, and Slack takes at most %d per \
+          message; send fewer blocks"
+         count max_rich_blocks)
+
 let slack_files_to_fields = function
   | Slack_text_only -> []
   | Slack_files (first, rest) ->

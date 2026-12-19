@@ -679,7 +679,6 @@ type ConfigSchemaField {
   writable: Boolean!
   description: String!
   label: String
-  entityGroup: String
   entityTitle: String
   subGroup: String
 }

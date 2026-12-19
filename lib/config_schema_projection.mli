@@ -114,6 +114,29 @@ type field_value =
       ; source : string
       }
 
+(** What a runtime field belongs to, read from its TOML table. A binding is
+    the [[<provider>.<model>]] table that makes a provider serve a model. A
+    section is any other table, named by its id. *)
+type entity =
+  | Provider of string
+  | Model of string
+  | Binding of { provider : string; model : string }
+  | Lane of string
+  | Exact_lane of string
+  | Addon_lane of string
+  | Ssh_pool of string
+  | Section of string
+
+(** A runtime field's place on screen: its label, the entity it belongs to,
+    the entity's title and the group inside that entity. Fields read from
+    elsewhere (Keeper files, explicit connector fields) have none. *)
+type entity_meta =
+  { label : string
+  ; entity : entity
+  ; entity_title : string
+  ; sub_group : string option
+  }
+
 type field_spec =
   { table : string
   ; key : string
@@ -128,11 +151,7 @@ type field_spec =
   ; secret : bool
   ; writable : bool
   ; description : string
-  ; label : string option
-  ; entity_group : string option
-  ; entity_title : string option
-  ; sub_group : string option
-  ; has_entity_meta : bool
+  ; meta : entity_meta option
   }
 
 type category_spec =

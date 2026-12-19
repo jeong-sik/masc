@@ -406,16 +406,10 @@ let update_schema_field_value ~full_key ~value t =
 
 let field_sub_group t (f : Wire_config.schema_field) =
   match String_map.find_opt f.full_key t.field_meta with
-  | Some { sub_group = Some sg; _ } ->
-      if String.equal (String.lowercase_ascii (String.trim sg)) "model_bindings"
-      then
-        match Wire_config.split_dotted_segments f.table with
-        | _ :: model_id :: _ when not (String.equal model_id "") ->
-            Some ("binding:" ^ model_id)
-        | _ -> Some sg
-      else Some sg
-  | Some { sub_group = None; entity_group = Some _; _ } -> None
-  | Some { sub_group = None; _ } | None -> Wire_config.field_sub_group f
+  | Some { entity = Wire_config.Entity_binding { model; _ }; _ } ->
+      Some ("binding:" ^ model)
+  | Some { sub_group; _ } -> sub_group
+  | None -> Wire_config.field_sub_group f
 
 let prov_rank = function
   | Wire_config.Prov_default -> 0
@@ -535,54 +529,33 @@ let tree_sections t =
       let classify_field cat (f : Wire_config.schema_field) =
         let from_meta =
           match String_map.find_opt f.full_key t.field_meta with
-          | Some { entity_group = Some eg; entity_title; _ } -> (
-              let eg_str = Wire_config.entity_group_to_string eg in
-              if String.equal (String.trim eg_str) "" then None
-              else
-                match eg with
-                | Wire_config.Group_provider pid ->
-                    let title = provider_title ?explicit:entity_title pid in
-                    Some
-                      ( eg_str
-                      , Wire_config.Cat_providers_models
-                      , title
-                      , "providers." ^ pid
-                      , false )
-                | Wire_config.Group_model mid ->
-                    let title =
-                      match entity_title with
-                      | Some et when not (String.equal (String.trim et) "") ->
-                          String.trim et
-                      | Some _ | None -> mid
-                    in
-                    Some
-                      ( eg_str
-                      , Wire_config.Cat_providers_models
-                      , title
-                      , "models." ^ mid
-                      , true )
-                | Wire_config.Group_section pid
-                  when equal_config_category cat
-                         Wire_config.Cat_providers_models ->
-                    let title = provider_title ?explicit:entity_title pid in
-                    let subtitle =
-                      if String.equal (String.trim f.table) "" then eg_str
-                      else f.table
-                    in
-                    Some (eg_str, cat, title, subtitle, false)
-                | Wire_config.Group_section _ | Wire_config.Group_custom _ ->
-                    let title =
-                      match entity_title with
-                      | Some et when not (String.equal (String.trim et) "") ->
-                          String.trim et
-                      | Some _ | None -> title_case_segment eg_str
-                    in
-                    let subtitle =
-                      if String.equal (String.trim f.table) "" then eg_str
-                      else f.table
-                    in
-                    Some (eg_str, cat, title, subtitle, false))
-          | Some { entity_group = None; _ } | None -> None
+          | Some { entity; entity_title; _ } -> (
+              let key = Wire_config.entity_group_key entity in
+              match entity with
+              | Wire_config.Entity_provider pid
+              | Wire_config.Entity_binding { provider = pid; _ } ->
+                  Some
+                    ( key
+                    , Wire_config.Cat_providers_models
+                    , provider_title ~explicit:entity_title pid
+                    , "providers." ^ pid
+                    , false )
+              | Wire_config.Entity_model mid ->
+                  Some
+                    ( key
+                    , Wire_config.Cat_providers_models
+                    , entity_title
+                    , "models." ^ mid
+                    , true )
+              | Wire_config.Entity_lane _ | Wire_config.Entity_exact_lane _
+              | Wire_config.Entity_addon_lane _ | Wire_config.Entity_ssh_pool _
+              | Wire_config.Entity_section _ ->
+                  let subtitle =
+                    if String.equal (String.trim f.table) "" then key
+                    else f.table
+                  in
+                  Some (key, cat, entity_title, subtitle, false))
+          | None -> None
         in
         match from_meta with
         | Some res -> res

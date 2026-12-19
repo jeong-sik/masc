@@ -380,6 +380,29 @@ type field_value =
       ; source : string
       }
 
+(* What a runtime field belongs to, read from its TOML table. A binding is
+    the [[<provider>.<model>]] table that makes a provider serve a model. A
+    section is any other table, named by its id. *)
+type entity =
+  | Provider of string
+  | Model of string
+  | Binding of { provider : string; model : string }
+  | Lane of string
+  | Exact_lane of string
+  | Addon_lane of string
+  | Ssh_pool of string
+  | Section of string
+
+(* A runtime field's place on screen: its label, the entity it belongs to,
+    the entity's title and the group inside that entity. Fields read from
+    elsewhere (Keeper files, explicit connector fields) have none. *)
+type entity_meta =
+  { label : string
+  ; entity : entity
+  ; entity_title : string
+  ; sub_group : string option
+  }
+
 type field_spec =
   { table : string
   ; key : string
@@ -394,11 +417,7 @@ type field_spec =
   ; secret : bool
   ; writable : bool
   ; description : string
-  ; label : string option
-  ; entity_group : string option
-  ; entity_title : string option
-  ; sub_group : string option
-  ; has_entity_meta : bool
+  ; meta : entity_meta option
   }
 
 type category_spec =
@@ -734,7 +753,7 @@ let classify_entity_metadata ~known_provider_ids ~provider_display_names ~table 
     | Some title -> title
     | None -> title_case_leaf pid
   in
-  let entity_group, entity_title, sub_group =
+  let entity, entity_title, sub_group =
     match segs with
     | "providers" :: pid :: rest when not (String.equal pid "") ->
       let sub =
@@ -742,61 +761,64 @@ let classify_entity_metadata ~known_provider_ids ~provider_display_names ~table 
         | [] -> None
         | sub_name :: _ -> Some (String.lowercase_ascii sub_name)
       in
-      "provider:" ^ pid, provider_title pid, sub
+      Provider pid, provider_title pid, sub
+    | pid :: mid :: _
+      when known_provider_mem known_provider_ids (String.lowercase_ascii pid)
+           && not (String.equal mid "") ->
+      Binding { provider = pid; model = mid }, provider_title pid, None
     | pid :: _ when known_provider_mem known_provider_ids (String.lowercase_ascii pid) ->
-      "provider:" ^ pid, provider_title pid, Some "model_bindings"
+      Provider pid, provider_title pid, Some "model_bindings"
     | "models" :: mid :: rest when not (String.equal mid "") ->
       let sub =
         match rest with
         | [] -> None
         | sub_name :: _ -> Some (String.lowercase_ascii sub_name)
       in
-      "model:" ^ mid, mid, sub
+      Model mid, mid, sub
     | "runtime" :: "lanes" :: lid :: _ when not (String.equal lid "") ->
-      "lane:" ^ lid, lid, None
+      Lane lid, lid, None
     | "runtime" :: "exact_output_lanes" :: lid :: _ when not (String.equal lid "") ->
-      "exact_lane:" ^ lid, "Exact: " ^ lid, None
+      Exact_lane lid, "Exact: " ^ lid, None
     | "runtime" :: "addon_exact_lanes" :: lid :: _ when not (String.equal lid "") ->
-      "addon_lane:" ^ lid, "Addon: " ^ lid, None
+      Addon_lane lid, "Addon: " ^ lid, None
     | "runtime" :: "assignments" :: _ ->
-      "runtime:assignments", "Keeper Assignments", None
-    | "runtime" :: _ -> "runtime:default", "Default Routing", None
-    | "fusion" :: _ -> "fusion", "Fusion", None
+      Section "runtime:assignments", "Keeper Assignments", None
+    | "runtime" :: _ -> Section "runtime:default", "Default Routing", None
+    | "fusion" :: _ -> Section "fusion", "Fusion", None
     | "exec" :: "ssh" :: ("pools" | "endpoints") :: pool :: _
       when not (String.equal pool "") ->
-      "ssh_pool:" ^ pool, "SSH: " ^ pool, None
-    | "exec" :: "ssh" :: _ -> "ssh:global", "SSH Global", None
-    | "sandbox" :: _ -> "sandbox", "Sandbox", None
-    | "voice" :: _ -> "voice", "Voice TTS/STT", None
-    | "slack" :: _ -> "slack", "Slack", None
-    | "discord" :: _ -> "discord", "Discord", None
-    | "telegram" :: _ -> "telegram", "Telegram", None
-    | "imessage" :: _ -> "imessage", "iMessage", None
-    | "browser" :: _ -> "browser", "Browser", None
-    | "candle" :: _ -> "candle", "Candle Economy", None
-    | "typesafeai" :: _ -> "typesafeai", "TypeSafeAI", None
-    | "web_search" :: _ -> "web_search", "Web Search", None
-    | "skills" :: _ -> "skills", "Skills", None
-    | "repositories" :: _ -> "repositories", "Repositories", None
-    | "tui" :: _ -> "tui", "TUI & Display", None
-    | "turn" :: _ -> "turn", "Keeper Turns", None
-    | "wire_capture" :: _ -> "wire_capture", "Wire Capture", None
-    | "otel" :: _ -> "otel", "OpenTelemetry", None
-    | "metrics" :: _ -> "metrics", "Metrics", None
+      Ssh_pool pool, "SSH: " ^ pool, None
+    | "exec" :: "ssh" :: _ -> Section "ssh:global", "SSH Global", None
+    | "sandbox" :: _ -> Section "sandbox", "Sandbox", None
+    | "voice" :: _ -> Section "voice", "Voice TTS/STT", None
+    | "slack" :: _ -> Section "slack", "Slack", None
+    | "discord" :: _ -> Section "discord", "Discord", None
+    | "telegram" :: _ -> Section "telegram", "Telegram", None
+    | "imessage" :: _ -> Section "imessage", "iMessage", None
+    | "browser" :: _ -> Section "browser", "Browser", None
+    | "candle" :: _ -> Section "candle", "Candle Economy", None
+    | "typesafeai" :: _ -> Section "typesafeai", "TypeSafeAI", None
+    | "web_search" :: _ -> Section "web_search", "Web Search", None
+    | "skills" :: _ -> Section "skills", "Skills", None
+    | "repositories" :: _ -> Section "repositories", "Repositories", None
+    | "tui" :: _ -> Section "tui", "TUI & Display", None
+    | "turn" :: _ -> Section "turn", "Keeper Turns", None
+    | "wire_capture" :: _ -> Section "wire_capture", "Wire Capture", None
+    | "otel" :: _ -> Section "otel", "OpenTelemetry", None
+    | "metrics" :: _ -> Section "metrics", "Metrics", None
     | top :: _ ->
       if not (String.equal top "")
-      then "section:" ^ top, title_case_leaf top, None
-      else "section:general", "General", None
+      then Section top, title_case_leaf top, None
+      else Section "general", "General", None
     | [] ->
       let prefix =
         match String.index_opt key '_' with
         | Some i when i > 0 -> String.sub key 0 i
         | Some _ | None -> "general"
       in
-      "section:" ^ String.lowercase_ascii prefix, "General", None
+      Section (String.lowercase_ascii prefix), "General", None
   in
-  let label = human_leaf_label_en ~table ~key in
-  label, entity_group, entity_title, sub_group
+  { label = human_leaf_label_en ~table ~key; entity; entity_title; sub_group }
 ;;
 
 (* Where a connector field's default comes from. [Code_default] is a value
@@ -873,7 +895,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
        in
        let make_runtime_field ?env ~table ~key ~full_key ~kind ~current_value
            ~default_value ~provenance ~reload_scope ~secret ~writable ~description () =
-         let label, entity_group, entity_title, sub_group =
+         let meta =
            classify_entity_metadata ~known_provider_ids ~provider_display_names ~table ~key
          in
          { table
@@ -889,11 +911,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
          ; secret
          ; writable
          ; description
-         ; label = Some label
-         ; entity_group = Some entity_group
-         ; entity_title = Some entity_title
-         ; sub_group
-         ; has_entity_meta = true
+         ; meta = Some meta
          }
        in
        (* 1. Project runtime routing & failover fields in Cat_routing_failover *)
@@ -1511,11 +1529,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ; secret
       ; writable
       ; description
-      ; label = None
-      ; entity_group = None
-      ; entity_title = None
-      ; sub_group = None
-      ; has_entity_meta = false
+      ; meta = None
       } )
   in
   let activation_enums =
@@ -1550,11 +1564,7 @@ let keeper_schema_fields ~doc ~is_create ~assigned_runtime_opt ~runtime_choices 
       ; writable = true
       ; description =
           "Assigned runtime or failover lane stored in runtime.toml [runtime.assignments]"
-      ; label = None
-      ; entity_group = None
-      ; entity_title = None
-      ; sub_group = None
-      ; has_entity_meta = false
+      ; meta = None
       } )
   in
   [ field ~cat:Cat_keepers_autonomy ~table:"keeper" ~key:"name" ~kind:Config_field_kind.Line
@@ -1774,11 +1784,7 @@ let group_schema ~base_path ~id =
             ; secret = false
             ; writable
             ; description
-            ; label = None
-            ; entity_group = None
-            ; entity_title = None
-            ; sub_group = None
-            ; has_entity_meta = false
+            ; meta = None
             }
           in
           let fields =
@@ -1845,6 +1851,18 @@ let field_value_to_json = function
       ]
 ;;
 
+let entity_to_json = function
+  | Provider id -> `Assoc [ "kind", `String "provider"; "id", `String id ]
+  | Model id -> `Assoc [ "kind", `String "model"; "id", `String id ]
+  | Binding { provider; model } ->
+    `Assoc [ "kind", `String "binding"; "provider", `String provider; "model", `String model ]
+  | Lane id -> `Assoc [ "kind", `String "lane"; "id", `String id ]
+  | Exact_lane id -> `Assoc [ "kind", `String "exact_lane"; "id", `String id ]
+  | Addon_lane id -> `Assoc [ "kind", `String "addon_lane"; "id", `String id ]
+  | Ssh_pool id -> `Assoc [ "kind", `String "ssh_pool"; "id", `String id ]
+  | Section id -> `Assoc [ "kind", `String "section"; "id", `String id ]
+;;
+
 let field_spec_to_json (f : field_spec) =
   let env_members =
     match f.env with
@@ -1853,13 +1871,13 @@ let field_spec_to_json (f : field_spec) =
     | None -> []
   in
   let entity_members =
-    if not f.has_entity_meta
-    then []
-    else
-      [ "label", Json_util.string_opt_to_json f.label
-      ; "entity_group", Json_util.string_opt_to_json f.entity_group
-      ; "entity_title", Json_util.string_opt_to_json f.entity_title
-      ; "sub_group", Json_util.string_opt_to_json f.sub_group
+    match f.meta with
+    | None -> []
+    | Some { label; entity; entity_title; sub_group } ->
+      [ "label", `String label
+      ; "entity", entity_to_json entity
+      ; "entity_title", `String entity_title
+      ; "sub_group", Json_util.string_opt_to_json sub_group
       ]
   in
   `Assoc

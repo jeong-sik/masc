@@ -7,7 +7,7 @@ function schemaWithField(
   type: string,
   provenance?: unknown,
   valueState: unknown = 'written_unshipped',
-  env: Readonly<Record<string, unknown>> = {},
+  extra: Readonly<Record<string, unknown>> = {},
 ): Response {
   return new Response(JSON.stringify({
     schema_version: 1,
@@ -28,7 +28,7 @@ function schemaWithField(
           current_value: '',
           ...(provenance === undefined ? {} : { provenance }),
           ...(valueState === OMIT ? {} : { value_state: valueState }),
-          ...env,
+          ...extra,
           reload_scope: 'next_turn',
           writable: true,
         }],
@@ -108,6 +108,45 @@ describe('fetchConfigSchemaApi field environment variable', () => {
     for (const env of [{ env: 'MASC_X' }, { env: 'MASC_X', env_precedence: 'env_first' }, { env_precedence: 'env_over_file' }]) {
       vi.stubGlobal('fetch', vi.fn(async () => schemaWithField('text', 'keeper', 'inherited', env)))
       const res = await fetchConfigSchemaApi('keeper:alpha')
+      expect(res.ok).toBe(false)
+    }
+  })
+})
+
+describe('fetchConfigSchemaApi field entity', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('reads the entity a runtime field belongs to, and none for other fields', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => schemaWithField('text', 'project', 'inherited', {
+      entity: { kind: 'binding', provider: 'zai', model: 'glm-5' },
+      entity_title: 'Z.AI',
+      sub_group: null,
+    })))
+    const res = await fetchConfigSchemaApi('runtime')
+    if (!res.ok) throw new Error(res.error.message)
+    expect(res.value.categories[0]!.fields[0]!.entity).toEqual({
+      entity: { kind: 'binding', provider: 'zai', model: 'glm-5' },
+      title: 'Z.AI',
+      sub_group: null,
+    })
+    vi.stubGlobal('fetch', vi.fn(async () => schemaWithField('text', 'keeper', 'inherited')))
+    const none = await fetchConfigSchemaApi('keeper:alpha')
+    if (!none.ok) throw new Error(none.error.message)
+    expect(none.value.categories[0]!.fields[0]!.entity).toBeNull()
+  })
+
+  // A screen groups models and providers by this, so an entity it cannot
+  // place fails the schema instead of landing in a catch-all group.
+  it('rejects an unknown entity kind or an entity without its title', async () => {
+    for (const extra of [
+      { entity: { kind: 'custom_bucket', id: 'x' }, entity_title: 'X' },
+      { entity: { kind: 'model' }, entity_title: 'X' },
+      { entity: { kind: 'model', id: 'glm-5' } },
+    ]) {
+      vi.stubGlobal('fetch', vi.fn(async () => schemaWithField('text', 'project', 'inherited', extra)))
+      const res = await fetchConfigSchemaApi('runtime')
       expect(res.ok).toBe(false)
     }
   })

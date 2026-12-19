@@ -11163,22 +11163,26 @@ let test_r2_pr7_closed_sum_decoders () =
     (Wire_keeper_context.turn_flow_status_to_string
        (Wire_keeper_context.turn_flow_status_of_string "running"));
 
-  (* 3. Wire_config entity_group *)
-  Alcotest.(check bool) "entity_group provider prefix" true
-    (Wire_config.equal_entity_group
-       (Wire_config.entity_group_of_string "provider:claude_code")
-       (Wire_config.Group_provider "claude_code"));
-  Alcotest.(check bool) "entity_group model prefix" true
-    (Wire_config.equal_entity_group
-       (Wire_config.entity_group_of_string "model:gpt-5.6")
-       (Wire_config.Group_model "gpt-5.6"));
-  Alcotest.(check string) "entity_group section roundtrip" "section:providers"
-    (Wire_config.entity_group_to_string
-       (Wire_config.entity_group_of_string "section:providers"));
-  Alcotest.(check bool) "entity_group custom fallback" true
-    (Wire_config.equal_entity_group
-       (Wire_config.entity_group_of_string "custom_bucket")
-       (Wire_config.Group_custom "custom_bucket"));
+  (* 3. Wire_config entity: the server's object, decoded to a closed sum *)
+  (match
+     Wire_config.decode_entity
+       (`Assoc
+          [ ("kind", `String "binding"); ("provider", `String "claude_code");
+            ("model", `String "gpt-5.6") ])
+   with
+  | Ok (Wire_config.Entity_binding { provider = "claude_code"; model = "gpt-5.6" }) -> ()
+  | Ok _ | Error _ -> Alcotest.fail "expected a claude_code.gpt-5.6 binding");
+  Alcotest.(check string) "a binding groups under its provider"
+    "provider:claude_code"
+    (Wire_config.entity_group_key
+       (Wire_config.Entity_binding { provider = "claude_code"; model = "gpt-5.6" }));
+  Alcotest.(check bool) "an unknown entity kind fails" true
+    (Result.is_error
+       (Wire_config.decode_entity
+          (`Assoc [ ("kind", `String "custom_bucket"); ("id", `String "x") ])));
+  Alcotest.(check bool) "an entity without its id fails" true
+    (Result.is_error
+       (Wire_config.decode_entity (`Assoc [ ("kind", `String "model") ])));
 
   (* 4. Wire_knowledge board_sort SSOT & full cycle *)
   let cycled =

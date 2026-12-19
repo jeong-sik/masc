@@ -1744,13 +1744,14 @@ let make_fields (type ctx)
         ; Schema.field "description" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
             ~resolve:(fun _ (f : Csp.field_spec) -> f.description)
         ; Schema.field "label" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (f : Csp.field_spec) -> f.label)
-        ; Schema.field "entityGroup" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (f : Csp.field_spec) -> f.entity_group)
+            ~resolve:(fun _ (f : Csp.field_spec) ->
+              Option.map (fun (m : Csp.entity_meta) -> m.label) f.meta)
         ; Schema.field "entityTitle" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (f : Csp.field_spec) -> f.entity_title)
+            ~resolve:(fun _ (f : Csp.field_spec) ->
+              Option.map (fun (m : Csp.entity_meta) -> m.entity_title) f.meta)
         ; Schema.field "subGroup" ~typ:Schema.string ~args:Arg.[]
-            ~resolve:(fun _ (f : Csp.field_spec) -> f.sub_group)
+            ~resolve:(fun _ (f : Csp.field_spec) ->
+              Option.bind f.meta (fun (m : Csp.entity_meta) -> m.sub_group))
         ]
   in
   let config_schema_category_typ =

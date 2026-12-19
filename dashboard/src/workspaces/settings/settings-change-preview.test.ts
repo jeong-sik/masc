@@ -12,6 +12,7 @@ function field(overrides: Partial<ConfigField>): ConfigField {
     key: 'k',
     full_key: 'server.k',
     env: null,
+    entity: null,
     kind: { type: 'string' },
     current_value: null,
     default_value: null,

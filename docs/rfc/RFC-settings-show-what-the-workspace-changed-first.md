@@ -139,8 +139,10 @@ type value_state =
 ### 3.3 프로바이더 · 모델 목록 (서버·대시보드, 층 3)
 
 - 서버: `entity_group` 문자열(`"provider:pid"`)을 닫힌 합 `entity` 로 바꾼다.
-  `Provider of id | Model of id | Binding of {provider; model} | Lane of id | Exact_lane of id | Addon_lane of id | Ssh_pool of id | Section of {id; title}`.
-  TUI 의 `Wire_config.entity_group_of_string`(앞머리 잘라 읽기, `Group_custom` 남은 자리)도 같이 바꾼다.
+  `Provider of id | Model of id | Binding of {provider; model} | Lane of id | Exact_lane of id | Addon_lane of id | Ssh_pool of id | Section of id`.
+  제목은 지금처럼 `entity_title` 로 따로 보낸다. 칸의 이름·entity·제목·묶음은 `entity_meta option` 하나로 묶어, 있거나 다 없다.
+  JSON 은 `"entity": {"kind": "binding", "provider": …, "model": …}` 꼴이다. GraphQL `entityGroup` 은 쓰는 곳이 없어 지운다.
+  TUI 의 `Wire_config.entity_group_of_string`(앞머리 잘라 읽기, `Group_custom` 남은 자리)도 같이 바꾼다. 모르는 `kind` 는 디코드 오류다.
 - 대시보드: 모델 한 줄(프로바이더, 컨텍스트, 능력 칩, 쓰는 곳). 「쓰는 모델 / 전체」로 거른다. 줄을 누르면 서랍에서 고치고, 선택 키는 「옵션 추가」로 꺼낸다.
   능력 칩은 서버가 준 값으로만 그린다. `imageCapability` 의 키 끝 비교를 지운다.
 

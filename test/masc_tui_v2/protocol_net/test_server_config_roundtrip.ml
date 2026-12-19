@@ -292,7 +292,9 @@ let test_quoted_model_entity_meta_roundtrip () =
        [providers.openrouter.headers]\n\
        \"x-api.version\" = \"2026-01\"\n\
        [models.\"gpt-5.6\"]\n\
-       max_context = 256000\n";
+       max_context = 256000\n\
+       [openrouter.\"gpt-5.6\"]\n\
+       is-default = true\n";
     let schema =
       Candle_cfg_api.config_schema_json ~base_path ~target:Target_runtime ()
       |> ok_or_fail "GET /api/v1/config/schema?target=runtime"
@@ -303,11 +305,23 @@ let test_quoted_model_entity_meta_roundtrip () =
       | Error msg -> Alcotest.fail ("decode_config_schema_with_meta failed: " ^ msg)
     in
     let gpt_meta = List.assoc_opt "models.\"gpt-5.6\".max_context" decoded_meta in
-    Alcotest.(check (option string))
-      "client decoded entity_group for quoted model"
-      (Some "model:gpt-5.6")
-      (Option.bind gpt_meta (fun m ->
-           Option.map Wc.entity_group_to_string m.entity_group)))
+    (match gpt_meta with
+     | Some { Wc.entity = Wc.Entity_model "gpt-5.6"; _ } -> ()
+     | Some _ | None -> Alcotest.fail "client decoded the quoted model as model gpt-5.6");
+    (* The [<provider>.<model>] table is a binding of both, not a provider
+       field with a model-shaped group name. *)
+    Alcotest.(check (list (pair string string)))
+      "client decoded the binding table as openrouter serving gpt-5.6"
+      [ ("openrouter", "gpt-5.6") ]
+      (List.sort_uniq compare
+      @@ List.filter_map
+         (fun (_, (m : Wc.field_entity_meta)) ->
+           match m.entity with
+           | Wc.Entity_binding { provider; model } -> Some (provider, model)
+           | Wc.Entity_provider _ | Wc.Entity_model _ | Wc.Entity_lane _
+           | Wc.Entity_exact_lane _ | Wc.Entity_addon_lane _ | Wc.Entity_ssh_pool _
+           | Wc.Entity_section _ -> None)
+         decoded_meta))
 ;;
 
 (* Each runtime field says whether the workspace file writes it, and whether

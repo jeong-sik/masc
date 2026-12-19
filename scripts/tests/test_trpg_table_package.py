@@ -52,7 +52,7 @@ class Install(InstallCase):
         for name, ruleset, message in (
             ("basic.json", {**basic, "dc": {"low": 30, "high": 5}}, "basic.dc.low must not be above basic.dc.high"),
             ("gentle.json", {**basic, "scene_hp": {"low": -10, "high": 2}}, "gentle.scene_hp must not reach above 0"),
-            ("wide.json", {**basic, "dc": {"low": 1, "high": 30}}, "wide.dc 1..30 reaches past narrate.json's dc 5..30"),
+            ("wide.json", {**basic, "dc": {"low": 1, "high": 30}}, "wide.dc 1..30 reaches past narrate.json's 5..30"),
             ("index.json", {"default": "gentle"}, "the default ruleset must be one of basic, not gentle"),
         ):
             with self.subTest(name=name, message=message):

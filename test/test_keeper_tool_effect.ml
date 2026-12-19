@@ -111,7 +111,21 @@ let test_an_input_decides_the_kind () =
     (V.browser_act (json [ "action", `String "open_tab"; "url", `String "https://example.com" ]));
   check "writes_outside at_handler"
     (V.browser_act (json [ "action", `String "close_tab"; "tabId", `Int 3 ]));
-  check "writes_outside [unknown]" E.attached_service
+  check "writes_outside [unknown]" E.attached_service;
+  check "within [workspace]" (V.image_read (json [ "path", `String "shots/a.png" ]));
+  check "within [workspace]"
+    (V.image_read (json [ "path", `String "shots/a.png"; "query", `String "what is shown?" ]));
+  check "within [unknown]" (V.image_read (json [ "attachment_id", `String "att_00" ]));
+  check "within [unknown]" (V.image_read (json [ "artifact", `String "00" ]));
+  check "within [unknown]" (V.image_read (json [ "path", `String " " ]));
+  (* The analysis reads the stored image a handle names beside a path. *)
+  check "within [unknown]"
+    (V.image_read (json [ "path", `String "shots/a.png"; "attachment_id", `String "att_00" ]));
+  check "within [unknown]"
+    (V.image_read (json [ "path", `String "shots/a.png"; "artifact", `String "00" ]));
+  let call internal fields = E.of_call ~network_mode:None (descriptor internal) (json fields) in
+  check "within [workspace]" (call "keeper_image_read" [ "path", `String "shots/a.png" ]);
+  check "within [unknown]" (call "keeper_analyze_image" [ "attachment_id", `String "att_00" ])
 
 let () =
   Alcotest.run "keeper_tool_effect"

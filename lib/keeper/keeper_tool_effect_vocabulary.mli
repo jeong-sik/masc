@@ -110,6 +110,12 @@ val browser_act : Yojson.Safe.t -> t
     dialogs, closing a tab and finishing a Space change the browser's state:
     [Writes_outside]. *)
 
+val image_read : Yojson.Safe.t -> t
+(** Reading or analysing one image. A sandbox image
+    ({!Keeper_image_source.sandbox_path}) is the workspace's ([Workspace]).
+    A stored attachment may be one a connector received, and the attachment
+    store keeps no sender, so any other input is [Unknown_writer]. *)
+
 (** {1 Tools of one kind wherever they are reached} *)
 
 val web_search : t

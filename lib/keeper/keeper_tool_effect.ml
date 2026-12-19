@@ -89,9 +89,7 @@ let of_call ~network_mode (descriptor : D.t) input =
   | D.Tool_masc_file_dispatch -> V.file name
   | D.Tool_masc_wiki_dispatch -> V.wiki name
   | D.Tool_masc_local_runtime_dispatch -> V.local_runtime name
-  (* A sandbox file or a stored attachment, which may be one a connector
-     received: the handler resolves which. *)
-  | D.Tool_analyze_image | D.Tool_read_image -> known L.Within At_handler
+  | D.Tool_analyze_image | D.Tool_read_image -> V.image_read input
   (* The operator's image model, and a renderer on the host. Both keep what
      they made as an attachment. *)
   | D.Tool_generate_image | D.Tool_music_render -> known L.Persists nothing

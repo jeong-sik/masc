@@ -207,6 +207,12 @@ let voice =
     | Keeper_tool_voice_runtime.Agent -> known L.Within nothing)
 ;;
 
+let image_read input =
+  match Keeper_image_source.sandbox_path input with
+  | Some (_ : string) -> known L.Within workspace_files
+  | None -> known L.Within unknown
+;;
+
 let web_search = known L.Sends_to_network At_handler
 let web_fetch = known L.Sends_to_network At_handler
 let browser_read = known L.Within At_handler

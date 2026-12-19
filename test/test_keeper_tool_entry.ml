@@ -413,6 +413,45 @@ let test_a_read_through_handle_does_not_run_on_an_unreadable_record () =
     (result.failure_effect_disposition = Tool_result.Proven_pre_effect)
 ;;
 
+let analyze ctx fields =
+  let descriptor =
+    match Runtime.descriptor_for_internal "keeper_analyze_image" with
+    | Some descriptor -> descriptor
+    | None -> fail "image analysis descriptor missing"
+  in
+  match Runtime.handle ctx ~descriptor ~args:(`Assoc fields) with
+  | Some result -> result
+  | None -> fail "the analysis reached no handler"
+;;
+
+(* The record and the handler read one source: a path alone is a sandbox
+   image, and a path beside a stored image is refused, recorded as anyone's. *)
+let test_an_image_call_records_the_image_it_reads () =
+  with_runtime
+  @@ fun ctx session_dir ->
+  start session_dir;
+  let query = "query", `String "what is shown?" in
+  ignore (analyze ctx [ "path", `String "shots/a.png"; query ] : Masc.Keeper_tool_execution.t);
+  check
+    bool
+    "a sandbox image is the workspace's"
+    true
+    (same_writers [ L.Workspace ] (recorded_writers session_dir));
+  let mixed =
+    analyze ctx [ "path", `String "shots/a.png"; "attachment_id", `String "att_00"; query ]
+  in
+  check
+    bool
+    "a path beside a stored image is refused"
+    true
+    (mixed.disposition = Tool_result.Failed Tool_result.Policy_rejection);
+  check
+    bool
+    "and recorded as anyone's"
+    true
+    (same_writers [ L.Workspace; L.Unknown_writer ] (recorded_writers session_dir))
+;;
+
 let () =
   run
     "keeper_tool_entry"
@@ -441,6 +480,8 @@ let () =
             test_a_history_read_adds_the_writers_of_its_lines
         ; test_case "a read through handle does not run on an unreadable record" `Quick
             test_a_read_through_handle_does_not_run_on_an_unreadable_record
+        ; test_case "an image call records the image it reads" `Quick
+            test_an_image_call_records_the_image_it_reads
         ] )
     ]
 ;;

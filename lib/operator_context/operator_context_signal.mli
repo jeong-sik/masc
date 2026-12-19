@@ -87,6 +87,16 @@ type network =
   ; save_data : bool
   }
 
+(** The spellings the browser APIs use, which the device file keeps too.
+    A spelling the spec does not have is [None]. *)
+
+val user_state_of_string : string -> user_state option
+val user_state_to_string : user_state -> string
+val screen_state_of_string : string -> screen_state option
+val screen_state_to_string : screen_state -> string
+val effective_type_of_string : string -> effective_type option
+val effective_type_to_string : effective_type -> string
+
 val equal_time_zone : time_zone -> time_zone -> bool
 val equal_presence : presence -> presence -> bool
 val equal_viewing : viewing -> viewing -> bool

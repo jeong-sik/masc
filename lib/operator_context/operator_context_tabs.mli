@@ -3,7 +3,8 @@
     This lives in server memory only: a server that starts again has none,
     and the tabs fill it again as they reconnect. The functions are pure;
     whoever holds the table takes one lock around each call and does no I/O
-    under it.
+    under it. That lock is a [Stdlib.Mutex]: {!admit} for a stored signal is
+    called inside the device file's turn, which runs on a system thread.
 
     A tab is open while at least one of its observer connections is. Each
     connection has its own token, so a tab that reconnects and then has its
@@ -32,7 +33,12 @@ type admission =
 val admit :
   t -> Device_id.t -> Tab_id.t -> Operator_context_signal.signal -> Report_seq.t -> admission
 (** Whether a report from this tab may be applied. Each tab and signal keeps
-    its own last number; tabs never compare numbers with each other. *)
+    its own last number; tabs never compare numbers with each other.
+
+    For a signal kept in the device file, call it from the [~admit] of
+    {!Operator_context_devices.record}, so it runs in the file's turn: two
+    reports admitted in number order are then written in that order. For
+    viewing, call {!report_viewing}, which keeps the value with the number. *)
 
 val report_viewing :
   t -> Device_id.t -> Tab_id.t -> Report_seq.t -> Operator_context_signal.viewing -> now:float ->
@@ -40,15 +46,19 @@ val report_viewing :
 (** {!admit} for the viewing signal, and the tab's value kept when admitted. *)
 
 val restart_viewing : t -> Device_id.t -> t
-(** The viewing signal was turned on: every tab's value is forgotten, and
-    the device waits for the next one. *)
+(** Every tab's viewing value is forgotten, and the device waits for the
+    next one. Call it when the viewing signal is turned off, so no value
+    from before is shown when it is turned on again, and when it is turned
+    on. *)
 
 val forget : t -> Device_id.t -> t
 (** The device was forgotten. Its connections may still be open; their
     closes change nothing. *)
 
 type connection =
-  | Open of { since : float }  (** When the first of the open tabs opened. *)
+  | Open of { since : float }
+      (** When the device went from no open tab to one. Tabs that open and
+          close after that, while another stays open, do not move it. *)
   | Closed of { since : float }  (** When the server saw the last tab close. *)
   | Not_seen_since_start of { server_started_at : float }
       (** No tab of this device since the server started. When it closed

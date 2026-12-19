@@ -76,11 +76,11 @@ let test_a_closed_tab_is_refused () =
   let table = Tabs.attach (Tabs.empty ~server_started_at:started) device tab_one token ~now:1010.0 in
   let closed = Tabs.detach table device tab_one token ~now:1020.0 in
   Alcotest.(check string) "after its only connection ends" "tab closed"
-    (admission_text (Tabs.admit closed device tab_one Signal.Viewing (seq 1)));
+    (admission_text (Tabs.admit closed device tab_one Signal.Place (seq 1)));
   Alcotest.(check string) "a tab that never opened" "tab closed"
-    (admission_text (Tabs.admit table device tab_two Signal.Viewing (seq 1)));
+    (admission_text (Tabs.admit table device tab_two Signal.Place (seq 1)));
   Alcotest.(check string) "the same tab id under another device" "tab closed"
-    (admission_text (Tabs.admit table phone tab_one Signal.Viewing (seq 1)))
+    (admission_text (Tabs.admit table phone tab_one Signal.Place (seq 1)))
 ;;
 
 let test_a_reconnected_tab_outlives_the_old_close () =
@@ -139,6 +139,41 @@ let test_not_seen_since_start () =
   Alcotest.(check int) "its tabs are gone" 0 (Tabs.open_tabs (Tabs.forget table device) device)
 ;;
 
+let test_late_and_unknown_closes () =
+  let token = Stream_token.fresh () in
+  let table = Tabs.attach (Tabs.empty ~server_started_at:started) device tab_one token ~now:1010.0 in
+  let unchanged = Tabs.detach table device tab_one (Stream_token.fresh ()) ~now:1020.0 in
+  Alcotest.(check int) "a close for a token that is not there" 1 (Tabs.open_tabs unchanged device);
+  check_connection "keeps the device open" "open since 1010" unchanged device;
+  let forgotten = Tabs.forget table device in
+  let late = Tabs.detach forgotten device tab_one token ~now:1030.0 in
+  check_connection "a close after the device was forgotten" "not seen since 1000" late device;
+  Alcotest.(check string) "and its tab takes no report" "tab closed"
+    (admission_text (Tabs.admit late device tab_one Signal.Place (seq 1)))
+;;
+
+let test_viewing_numbers_and_waiting () =
+  let token_one = Stream_token.fresh () in
+  let token_two = Stream_token.fresh () in
+  let table = Tabs.attach (Tabs.empty ~server_started_at:started) device tab_one token_one ~now:1010.0 in
+  let table = Tabs.attach table device tab_two token_two ~now:1011.0 in
+  let closed_one = Tabs.detach table device tab_one token_one ~now:1015.0 in
+  check_viewing "a close with no report yet still waits" "waiting" closed_one;
+  let table = admitted "one visible" (Tabs.report_viewing table device tab_one (seq 4) Signal.Visible ~now:1020.0) in
+  Alcotest.(check string) "the same viewing number again" "behind"
+    (admission_text (Tabs.report_viewing table device tab_one (seq 4) Signal.Hidden ~now:1021.0));
+  let table = admitted "two hidden" (Tabs.report_viewing table device tab_two (seq 1) Signal.Hidden ~now:1022.5) in
+  let table = Tabs.restart_viewing table device in
+  check_viewing "restarted with two tabs open waits" "waiting" table;
+  Alcotest.(check int) "and both stay open" 2 (Tabs.open_tabs table device);
+  let table = admitted "two visible" (Tabs.report_viewing table device tab_two (seq 2) Signal.Visible ~now:1030.5) in
+  Alcotest.(check string) "a fraction of a second is kept" "visible 1030.5"
+    (match Tabs.viewing table device ~viewing_on:true with
+     | Signal.Reported { value = Signal.Visible; changed_at; reported_at = (_ : float) } ->
+       Printf.sprintf "visible %.1f" changed_at
+     | other -> viewing_text other)
+;;
+
 let test_values_out_of_range_are_refused () =
   let accepted = function
     | Some (_ : _) -> "accepted"
@@ -161,7 +196,21 @@ let test_values_out_of_range_are_refused () =
     (accepted (Tab_id.of_string "a1b2c3d4e5f647898abcdef0123456780000"));
   Alcotest.(check string) "a generated device id reads back" "accepted"
     (accepted (Device_id.of_string (Device_id.to_string (Device_id.generate ()))));
-  Alcotest.(check string) "report number 0" "refused" (accepted (Report_seq.of_int 0))
+  Alcotest.(check string) "report number 0" "refused" (accepted (Report_seq.of_int 0));
+  Alcotest.(check string) "UTC-12:00" "accepted" (accepted (Signal.Utc_offset.of_minutes (-720)));
+  Alcotest.(check string) "an empty battery" "accepted" (accepted (Signal.Battery_level.of_float 0.0));
+  Alcotest.(check string) "a battery below empty" "refused" (accepted (Signal.Battery_level.of_float (-0.01)));
+  Alcotest.(check string) "every effectiveType of the spec" "slow-2g 2g 3g 4g"
+    (String.concat " "
+       (List.map
+          (fun text -> Signal.effective_type_to_string (some_or_fail text (Signal.effective_type_of_string text)))
+          [ "slow-2g"; "2g"; "3g"; "4g" ]));
+  Alcotest.(check string) "an effectiveType the spec does not have" "refused"
+    (accepted (Signal.effective_type_of_string "5g"));
+  Alcotest.(check string) "a user state the spec does not have" "refused"
+    (accepted (Signal.user_state_of_string "away"));
+  Alcotest.(check string) "a screen state in capitals" "refused"
+    (accepted (Signal.screen_state_of_string "LOCKED"))
 ;;
 
 let () =
@@ -174,8 +223,12 @@ let () =
         ; Alcotest.test_case "two windows and two tabs" `Quick test_two_windows_and_two_tabs
         ; Alcotest.test_case "viewing off and restarted" `Quick test_viewing_off_and_restarted
         ; Alcotest.test_case "not seen since start" `Quick test_not_seen_since_start
+        ; Alcotest.test_case "late and unknown closes" `Quick test_late_and_unknown_closes
+        ; Alcotest.test_case "viewing numbers and waiting" `Quick test_viewing_numbers_and_waiting
         ] )
     ; ( "values"
-      , [ Alcotest.test_case "out of range is refused" `Quick test_values_out_of_range_are_refused ] )
+      , [ Alcotest.test_case "out of range and unknown spellings are refused" `Quick
+            test_values_out_of_range_are_refused
+        ] )
     ]
 ;;

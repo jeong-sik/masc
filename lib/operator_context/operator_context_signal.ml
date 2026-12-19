@@ -104,6 +104,43 @@ type network =
   ; save_data : bool
   }
 
+let user_state_to_string = function
+  | Active -> "active"
+  | Idle -> "idle"
+;;
+
+let user_state_of_string = function
+  | "active" -> Some Active
+  | "idle" -> Some Idle
+  | (_ : string) -> None
+;;
+
+let screen_state_to_string = function
+  | Locked -> "locked"
+  | Unlocked -> "unlocked"
+;;
+
+let screen_state_of_string = function
+  | "locked" -> Some Locked
+  | "unlocked" -> Some Unlocked
+  | (_ : string) -> None
+;;
+
+let effective_type_to_string = function
+  | Slow_2g -> "slow-2g"
+  | Two_g -> "2g"
+  | Three_g -> "3g"
+  | Four_g -> "4g"
+;;
+
+let effective_type_of_string = function
+  | "slow-2g" -> Some Slow_2g
+  | "2g" -> Some Two_g
+  | "3g" -> Some Three_g
+  | "4g" -> Some Four_g
+  | (_ : string) -> None
+;;
+
 let equal_time_zone left right =
   String.equal left.name right.name && Int.equal left.utc_offset right.utc_offset
 ;;

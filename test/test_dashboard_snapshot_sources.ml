@@ -168,7 +168,9 @@ let test_actual_writes_keep_independent_and_trailing_read_debt () =
             (Option.is_none (Dashboard_snapshot.current ()))))))
 ;;
 
-(* A shell consumer reads the installed pair when [shell] arrives.
+(* A shell consumer reads the installed pair when [shell] arrives. The worker
+   announces only a Shell whose answer changed, so each read here counts a
+   different number of tasks.
    Trigger each source in isolation, after the initial publication. *)
 let check_shell_republication trigger () =
   Eio_main.run (fun env ->
@@ -188,37 +190,43 @@ let check_shell_republication trigger () =
         let readers : Sources.For_testing.readers = {
           shell = (fun _ ->
             let read = Atomic.fetch_and_add shell_reads 1 + 1 in
-            { shell = `Assoc ["read", `Int read]
-            ; shell_light = `Assoc ["light_read", `Int read] });
+            let counts = ("counts", `Assoc ["tasks", `Int read]) in
+            { shell = `Assoc ["read", `Int read; counts]
+            ; shell_light = `Assoc ["light_read", `Int read; counts] });
           tools = (fun _ -> Dashboard_snapshot.Tools_ready (`Assoc []));
           telemetry = (fun ~now:_ _ ->
             {Telemetry_unified.json = `Assoc []; next_change_at_unix = None; read_failed = false});
           cost_24h = (fun ~now:_ _ -> empty_cost_obs);
         } in
-        let published_read () = match Dashboard_snapshot.shell_for_config config with
+        (* The pair installed when the notice arrives, read in the notice
+           callback and checked in the test fiber. *)
+        let installed () = match Dashboard_snapshot.shell_for_config config with
           | Some (shell, shell_light) ->
             let open Yojson.Safe.Util in
-            let read = shell |> member "read" |> to_int in
-            check int "both views come from this read" read
-              (shell_light |> member "light_read" |> to_int);
-            read
-          | None -> 0 in
+            Some (shell |> member "read" |> to_int, shell_light |> member "light_read" |> to_int)
+          | None -> None in
         let announced = Eio.Stream.create 8 in
+        let take_read () =
+          match Eio.Stream.take announced with
+          | Some (read, light_read) ->
+            check int "both views come from one read" read light_read;
+            read
+          | None -> fail "a shell notice arrived before its Shell was installed" in
         Sources.For_testing.with_readers readers (fun () ->
           Eio.Switch.run (fun sw ->
-            on_shell_notices ~sw (fun () -> Eio.Stream.add announced (published_read ()));
+            on_shell_notices ~sw (fun () -> Eio.Stream.add announced (installed ()));
             Sources.install ~state ~sw ~clock:(Eio.Stdenv.clock env)
               ~mono_clock:(Eio.Stdenv.mono_clock env)
               ~on_shell_published:(fun ~scope:_ ~shell:_ ~shell_light:_ -> ());
-            let first = Eio.Stream.take announced in
-            check bool "the first Shell is published before its announcement" true (first > 0);
+            let first = take_read () in
+            check bool "the first Shell is installed before its notice" true (first > 0);
             let before = Atomic.get shell_reads in
             trigger ~base_path;
-            (* Nothing else rebuilds the Shell here, so the next announcement
-               is the one the commit caused. Without the Shell mapping it never
-               comes and the timeout fails the test. *)
-            let next = Eio.Stream.take announced in
-            check bool "the change rebuilds the Shell before announcing it" true
+            (* Nothing else rebuilds the Shell here, so the next notice is the
+               one the commit caused. Without the Shell mapping it never comes
+               and the timeout fails the test. *)
+            let next = take_read () in
+            check bool "the change rebuilds the Shell and installs it before its notice" true
               (next > before))))))
 ;;
 

@@ -700,6 +700,14 @@
   gap: var(--sp-2);
 }
 
+.kn-delete-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
 /* Reaction pills + single [+☺] zero-count trigger (`#29` V2) */
 .kn-reactions {
   position: relative;

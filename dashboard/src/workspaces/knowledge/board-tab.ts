@@ -986,6 +986,9 @@ export function BoardTab(props: WorkspaceViewProps) {
   const [replyParentId, setReplyParentId] = useState<string | null>(null)
   const [replyAttachments, setReplyAttachments] = useState<readonly ComposerAttachmentItem[]>([])
   const [busy, setBusy] = useState(false)
+  // Deleting a post cannot be undone, so the button only asks first. The
+  // question belongs to the post it was asked about and goes with it.
+  const [deleteAskedFor, setDeleteAskedFor] = useState<string | null>(null)
   const postAttachmentsRef = useRef(postAttachments)
   postAttachmentsRef.current = postAttachments
   const replyAttachmentsRef = useRef(replyAttachments)
@@ -2220,7 +2223,8 @@ export function BoardTab(props: WorkspaceViewProps) {
                     type="button"
                     className="kn-btn-danger"
                     disabled=${busy}
-                    onClick=${() => void handleDeletePost(activePost.id)}
+                    aria-expanded=${deleteAskedFor === activePost.id ? 'true' : 'false'}
+                    onClick=${() => setDeleteAskedFor(activePost.id)}
                   >
                     삭제
                   </button>
@@ -2228,6 +2232,26 @@ export function BoardTab(props: WorkspaceViewProps) {
               </div>
             `}
           </div>
+          ${canAdminBoard && deleteAskedFor === activePost.id && html`
+            <div role="alertdialog" aria-label="게시글 삭제 확인" data-testid="board-delete-confirm"
+              className="kn-notice kn-notice--err kn-delete-confirm">
+              <span>이 글을 지웁니다. 되돌릴 수 없습니다.</span>
+              <div className="kn-actions">
+                <button type="button" className="btn-ghost" autoFocus=${true} onClick=${() => setDeleteAskedFor(null)}>취소</button>
+                <button
+                  type="button"
+                  className="kn-btn-danger"
+                  disabled=${busy}
+                  onClick=${() => {
+                    setDeleteAskedFor(null)
+                    void handleDeletePost(activePost.id)
+                  }}
+                >
+                  삭제 확인
+                </button>
+              </div>
+            </div>
+          `}
 
           ${activeEntry && activeEntry.predecessors.length > 0 && html`
             <section className="kn-section" aria-label="접힌 계승 체인">

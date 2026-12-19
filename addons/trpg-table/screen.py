@@ -12,6 +12,7 @@ import unicodedata
 from typing import Mapping
 
 from endings import Broken, Ending, Name, name_of
+from events import Chose, HeldBack, Option
 from exports import OPEN
 from rules import Check
 from table import Table
@@ -35,8 +36,10 @@ class Words:
     title: str
     round: str
     situation: str
-    question: str
+    choices: str
     difficulty: str
+    goal: str
+    danger: str
     party: str
     down: str
     operator: str
@@ -46,6 +49,7 @@ class Words:
     waiting: str
     narrating: str
     opening: str
+    closing: str
     ended: str
     success: str
     failure: str
@@ -68,21 +72,25 @@ class Words:
 
 
 KO = Words(
-    title="TRPG", round="라운드", situation="상황", question="질문", difficulty="난이도", party="파티",
+    title="TRPG", round="라운드", situation="상황", choices="고를 길", difficulty="난이도", goal="목표", danger="위험",
+    party="파티",
     down="쓰러짐", operator="운영자",
     items="도구", declarations="선언과 주사위", history="지나간 장면", waiting="운영자의 답을 기다리는 중",
-    narrating="다음 장면을 낭독하는 중", opening="첫 장면을 낭독하는 중", ended="끝",
+    narrating="다음 장면을 낭독하는 중", opening="첫 장면을 낭독하는 중", closing="마지막 이야기를 낭독하는 중",
+    ended="끝",
     success="성공", failure="실패", waiting_for="선언을 기다리는 자리",
     score="점수", rounds="닫은 라운드", checks="성공한 판정", standing="버틴 캐릭터",
     opens="다음 캠페인을 열 차례", stops="다음 캠페인은 열지 않음", playing="진행 중",
     endings={Name.GOAL_MET: "목표를 이룸", Name.GOAL_MISSED: "목표를 놓침", Name.PARTY_DOWN: "모두 쓰러짐",
              Name.STOPPED_BY_OPERATOR: "운영자가 끝냄", Name.BROKEN: "더 갈 수 없어 멈춤"})
 EN = Words(
-    title="TRPG table", round="round", situation="Situation", question="Question", difficulty="DC", party="Party",
+    title="TRPG table", round="round", situation="Situation", choices="Choices", difficulty="DC", goal="goal",
+    danger="danger", party="Party",
     down="down", operator="operator",
     items="Items", declarations="Declarations and dice", history="Earlier scenes",
     waiting="Waiting for the operator's answer", narrating="The next scene is being narrated",
-    opening="The first scene is being narrated", ended="ended", success="success",
+    opening="The first scene is being narrated", closing="The ending is being narrated", ended="ended",
+    success="success",
     failure="failure", waiting_for="Still to declare",
     score="Score", rounds="rounds closed", checks="checks succeeded", standing="characters standing",
     opens="The next campaign is to be opened", stops="No campaign is to be opened next", playing="being played",
@@ -180,10 +188,30 @@ def blank() -> Line:
     return said("")
 
 
-def health(hp: int, max_hp: int) -> str:
+def bar(value: int, most: int) -> str:
+    """[value] of [most] as ten blocks: hit points, or how far a track rose."""
     blocks = 10
-    filled = round(blocks * hp / max_hp) if max_hp else 0
+    filled = round(blocks * value / most) if most else 0
     return FULL * filled + EMPTY * (blocks - filled)
+
+
+def stakes(table: Table, option: Option) -> str:
+    """What a choice rolls and puts at stake, in the table's language:
+    `힘 · 난이도 11 · 성공 목표+1 열쇠 · 실패 HP-3 위험+2`. The screen and
+    the operator's question say it in these words."""
+    words = words_of(table)
+    ability = table.ruleset.ability(option.ability)
+    named = option.ability if ability is None else ability.name.in_language(table.language)
+    found = "" if option.item is None else f" {option.item}"
+    return (f"{named} · {words.difficulty} {option.dc} · {words.success} {words.goal}+{option.gain}{found} · "
+            f"{words.failure} HP{option.hp_delta} {words.danger}+{option.danger}")
+
+
+def tracks(table: Table, words: Words) -> str:
+    """The two tracks, each as a bar and its value of its length."""
+    length = table.ruleset.tracks
+    return (f"  {words.goal} {bar(table.goal_track, length.goal)} {table.goal_track}/{length.goal}   "
+            f"{words.danger} {bar(table.danger_track, length.danger)} {table.danger_track}/{length.danger}")
 
 
 def shown_rounds(table: Table) -> list[int]:
@@ -262,14 +290,15 @@ def lines(table: Table | None) -> list[Line]:
     # the first scene there is none. A ruleset's title has no length of its own, so the title wraps.
     title = f"{words.title}  ·  {table.ruleset.title.in_language(table.language)}"
     title = title if table.scene is None else f"{title}  ·  {words.round} {table.round_no}"
-    out: list[Line] = [*(said(text, Ink.CYAN) for text in fitting("", title)), rule(words.party)]
+    out: list[Line] = [*(said(text, Ink.CYAN) for text in fitting("", title)), said(tracks(table, words), Ink.GREY),
+                       rule(words.party)]
     for member in table.characters:
         scores = " ".join(f"{a.short.in_language(table.language)}{member.abilities.score(a.id)}"
                           for a in table.ruleset.abilities)
         state = words.down if member.down else words.operator if member.operator else ""
         most = table.max_hp_of(member)
         out.extend(said(text, Ink.RED if member.down else None) for text in fitting(
-            f"  {member.name}  ", f"HP {health(member.hp, most)} {member.hp}/{most}  {scores}  {state}"))
+            f"  {member.name}  ", f"HP {bar(member.hp, most)} {member.hp}/{most}  {scores}  {state}"))
         if member.items:
             out.extend(said(text, Ink.GREY) for text in fitting(f"      {words.items}: ", ", ".join(member.items)))
     out.append(rule(words.history))
@@ -284,8 +313,10 @@ def lines(table: Table | None) -> list[Line]:
         out.append(blank())
         out.extend(said("  " + text, Ink.YELLOW)
                    for text in wrap(f"{words.situation}: {table.scene.situation}", WIDTH - 2))
-        out.extend(said("  " + text, Ink.YELLOW)
-                   for text in wrap(f"{words.question}: {table.scene.prompt}", WIDTH - 2))
+        out.append(said(f"  {words.choices}", Ink.YELLOW))
+        for number, option in enumerate(table.scene.options, start=1):
+            out.extend(said(text, Ink.YELLOW) for text in fitting(f"    {number}. ", option.text))
+            out.extend(said(text, Ink.GREY) for text in fitting("       ", stakes(table, option)))
     # The round before explains the scene being played, so its dice stay on
     # the screen under the ones of the round being played.
     out.append(rule(words.declarations))
@@ -293,8 +324,13 @@ def lines(table: Table | None) -> list[Line]:
         out.append(said(f"  {words.round} {round_no}", Ink.GREY))
         for declaration in (d for d in table.declarations if d.round_no == round_no):
             roll = declaration.roll
+            match declaration.taken:
+                case Chose(option, _):
+                    declared = f"#{option} {declaration.intent}"
+                case HeldBack():
+                    declared = declaration.intent
             out.extend(said(text, Ink.GREY if roll is None else None)
-                       for text in fitting(f"    {declaration.seat}  ", declaration.intent))
+                       for text in fitting(f"    {declaration.seat}  ", declared))
             if roll is None:
                 # The operator's seat holds back with the reason in its declaration.
                 continue
@@ -302,6 +338,11 @@ def lines(table: Table | None) -> list[Line]:
             notation, faces = rolled(table, roll)
             out.append(said(f"        {notation} {faces:>2} {roll.modifier:>+3d} = {roll.total:>3}"
                             f"   {words.difficulty} {roll.dc}   {word}", ink))
+    if table.told is not None:
+        out.append(blank())
+        out.extend(said("  " + text) for text in wrap(table.told.narration, WIDTH - 2))
+        out.append(blank())
+        out.extend(said("  " + text, Ink.YELLOW) for text in wrap(table.told.epilogue, WIDTH - 2))
     owing = table.waiting_for()
     if owing:
         out.extend(said(text, Ink.GREY) for text in fitting(f"  {words.waiting_for}: ", ", ".join(owing)))
@@ -310,7 +351,8 @@ def lines(table: Table | None) -> list[Line]:
         tail = [*(said(text, Ink.RED) for text in fitting(f"◆ {words.ended}: ", words.ending(finished.ending))),
                 *tallied(table, words, finished)]
     elif table.pending is not None:
-        tail = [said(f"◆ {words.opening if table.scene is None else words.narrating}", Ink.CYAN)]
+        telling = words.opening if table.scene is None else words.closing if table.decided else words.narrating
+        tail = [said(f"◆ {telling}", Ink.CYAN)]
     elif table.stall is not None:
         tail = [said(text, Ink.RED) for text in fitting("◆ ", table.stall.reason)]
     elif table.operator_ask is not None:

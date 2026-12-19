@@ -11,6 +11,8 @@ import hashlib
 import json
 
 from endings import ending_to_json
+from events import Chose, HeldBack
+from exports import option_of
 from table import Declaration, Table
 from tally import Tally, tally_to_json
 
@@ -31,8 +33,13 @@ def row(lane: str, subject: str, title: str, observed_at: float, fields: dict[st
 
 def _declaration(declaration: Declaration) -> dict[str, object]:
     roll = declaration.roll
+    match declaration.taken:
+        case Chose(option, _):
+            taken: int | None = option
+        case HeldBack():
+            taken = None
     return {"round": declaration.round_no, "seat": declaration.seat, "intent": declaration.intent,
-            "ability": declaration.ability,
+            "option": taken,
             "dice": None if roll is None else list(roll.dice), "modifier": None if roll is None else roll.modifier,
             "total": None if roll is None else roll.total, "dc": None if roll is None else roll.dc,
             "success": None if roll is None else roll.success}
@@ -54,12 +61,17 @@ def rows(table: Table | None) -> list[dict[str, object]]:
                                           "stalled": table.decision is not None,
                                           "operator_question_open": table.operator_ask is not None,
                                           "round_closed": table.resolving, "seats_open": not table.closed,
+                                          "goal_track": table.goal_track, "goal_length": table.ruleset.tracks.goal,
+                                          "danger_track": table.danger_track,
+                                          "danger_length": table.ruleset.tracks.danger,
+                                          "decided": None if table.decided is None else table.decided.value,
                                           "waiting_for": list(table.waiting_for()),
                                           "scenes": len(table.scenes), "declarations": len(table.declarations)})]
     for scene in table.scenes:
         out.append(row(SCENES, f"{campaign}/{scene.round_no}", f"Scene {scene.round_no}", scene.at,
                         {"campaign": campaign, "round": scene.round_no, "narration": scene.narration,
-                         "situation": scene.situation, "dc": scene.dc, "prompt": scene.prompt}))
+                         "situation": scene.situation,
+                         "options": [option_of(number, option) for number, option in enumerate(scene.options, start=1)]}))
     for member in table.characters:
         out.append(row(CHARACTERS, f"{campaign}/{member.seat}", member.name, table.at,
                         {"campaign": campaign, "seat": member.seat, "operator": member.operator, "hp": member.hp,

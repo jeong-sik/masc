@@ -20,19 +20,29 @@ let encode_remaining_length length =
 
 type length_error = Packet_too_long | Malformed_length
 
-let decode_remaining_length raw offset : (int, length_error) Signal_read.t =
-  Signal_read.from raw offset @@ fun () ->
-  let rec go index value multiplier : (int, length_error) Signal_read.t =
-    if index = max_length_bytes then Refused Malformed_length
-    else if offset + index >= String.length raw then Short (index + 1)
+(* A length read from a start inside the bytes or at their end, so it has
+   no bad offset. *)
+type length_read = Length of { value : int; next : int } | Length_short of int | Length_refused of length_error
+
+let read_length raw start =
+  let rec go index value multiplier =
+    if index = max_length_bytes then Length_refused Malformed_length
+    else if start + index >= String.length raw then Length_short (index + 1)
     else begin
-      let byte = Char.code raw.[offset + index] in
+      let byte = Char.code raw.[start + index] in
       let value = value + ((byte land digit_bits) * multiplier) in
-      if value > max_packet_length then Refused Packet_too_long
-      else if byte land more_bit = 0 then Read (value, offset + index + 1)
+      if value > max_packet_length then Length_refused Packet_too_long
+      else if byte land more_bit = 0 then Length { value; next = start + index + 1 }
       else go (index + 1) value (multiplier * digit_base)
     end in
   go 0 0 1
+
+let decode_remaining_length raw offset : (int, length_error) Signal_read.t =
+  Signal_read.from raw offset @@ fun () ->
+  match read_length raw offset with
+  | Length { value; next } -> Read (value, next)
+  | Length_short need -> Short need
+  | Length_refused error -> Refused error
 
 type packet_type =
   | Reserved_0
@@ -79,7 +89,6 @@ let packet_types =
 let type_shift = 4
 let flag_bits = 0x0F
 let first_byte packet_type flags = String.make 1 (Char.chr ((packet_type_code packet_type lsl type_shift) lor flags))
-let is_type expected packet_type = packet_type_code packet_type = packet_type_code expected
 
 type packet = { packet_type : packet_type; flags : int; body : string }
 
@@ -87,11 +96,10 @@ let read_packet raw offset : (packet, length_error) Signal_read.t =
   Signal_read.from raw offset @@ fun () ->
   if String.length raw - offset < 1 then Short 1
   else
-    match decode_remaining_length raw (offset + 1) with
-    | Short need -> Short (1 + need)
-    | Refused error -> Refused error
-    | Bad_offset at -> Bad_offset at
-    | Read (length, start) ->
+    match read_length raw (offset + 1) with
+    | Length_short need -> Short (1 + need)
+    | Length_refused error -> Refused error
+    | Length { value = length; next = start } ->
       if String.length raw < start + length then Short (start + length - offset)
       else begin
         let first = Char.code raw.[offset] in
@@ -115,19 +123,20 @@ type subscription = { filters : Signal_mqtt_topic.filter list; subscribe : strin
 
 let subscribe_packet_id = 1
 let subscribe_flags = 0x02
-let qos_0 = "\000"
+
+(* Each filter asks for QoS 0: a broker may grant less, never more (3.8.4). *)
+let requested_qos = '\000'
 
 let subscription first rest =
   let filters = first :: rest in
   let body =
     String.concat ""
       (uint16 subscribe_packet_id
-      :: List.map (fun filter -> let text = Signal_mqtt_topic.text filter in uint16 (String.length text) ^ text ^ qos_0) filters)
+      :: List.map (fun filter -> let text = Signal_mqtt_topic.text filter in uint16 (String.length text) ^ text ^ String.make 1 requested_qos) filters)
   in
   Option.map (fun length -> { filters; subscribe = first_byte Subscribe subscribe_flags ^ length ^ body })
     (encode_remaining_length (String.length body))
 
-let filters subscription = subscription.filters
 let encode_subscribe subscription = subscription.subscribe
 
 type encode_error = Not_utf8 | String_too_long | Holds_nul | Body_too_long | Bad_topic
@@ -139,9 +148,11 @@ let encoded_string text =
   else Ok (uint16 (String.length text) ^ text)
 
 (* A UTF-8 string holds no U+0000 (MQTT-1.5.3-2). *)
+let nul = '\000'
+
 let mqtt_string text =
   let* encoded = encoded_string text in
-  if String.contains text '\000' then Error Holds_nul else Ok encoded
+  if String.contains text nul then Error Holds_nul else Ok encoded
 
 let packet_of packet_type flags body =
   match encode_remaining_length (String.length body) with
@@ -178,37 +189,41 @@ let encode_connect ~client_id ~keepalive login =
   let keepalive = max min_keepalive (min max_keepalive keepalive) in
   packet_of Connect 0 (protocol ^ String.make 1 (Char.chr flags) ^ uint16 keepalive ^ id ^ credentials)
 
-type packet_id = int
-
-let max_packet_id = 0xFFFF
-let packet_id value = if value >= 1 && value <= max_packet_id then Some value else None
-
 (* PUBLISH flags: DUP, then two QoS bits, then RETAIN. *)
 let retain_flag = 0x01
 let qos_shift = 1
 let qos_bits = 0x03
 let dup_flag = 0x08
+let max_qos = 2
 
-let encode_publish ?(retain = false) ?packet_id ~topic payload =
+(* At QoS 0, the only QoS send_mqtt used: the flags are RETAIN alone and no
+   packet id follows the topic. *)
+let encode_publish ?(retain = false) ~topic payload =
   if not (Signal_mqtt_topic.is_name topic) then Error Bad_topic
   else
     let* name = mqtt_string topic in
-    let qos, id = match packet_id with None -> (0, "") | Some id -> (1, uint16 id) in
-    packet_of Publish ((qos lsl qos_shift) lor if retain then retain_flag else 0) (name ^ id ^ payload)
+    packet_of Publish (if retain then retain_flag else 0) (name ^ payload)
 
 let zero_length = "\000"
 let pingreq = first_byte Pingreq 0 ^ zero_length
 let disconnect = first_byte Disconnect 0 ^ zero_length
 
-type connack_error = Not_connack | Connack_flags of int | Reserved_ack_flags of int | Connection_refused of int
+type connack_error =
+  | Not_connack
+  | Connack_flags of int
+  | Reserved_ack_flags of int
+  | Connection_refused of int
+  | Session_present
 
 (* The type byte and the length byte, then the acknowledge flags and the
    return code. Only the low bit of the acknowledge flags, Session
-   Present, has a meaning (3.2.2.1). *)
+   Present, has a meaning (3.2.2.1). CONNECT asked for a clean session,
+   so it must be 0 (MQTT-3.2.2-1). *)
 let connack_header = 2
 let connack_remaining = 2
 let connack_length = connack_header + connack_remaining
 let reserved_ack_bits = 0xFE
+let session_present_bit = 0x01
 
 let read_connack raw offset : (unit, connack_error) Signal_read.t =
   Signal_read.from raw offset @@ fun () ->
@@ -216,7 +231,7 @@ let read_connack raw offset : (unit, connack_error) Signal_read.t =
   if available < connack_header then Short connack_header
   else begin
     let first = Char.code raw.[offset] in
-    if not (is_type Connack packet_types.(first lsr type_shift)) || Char.code raw.[offset + 1] <> connack_remaining then
+    if first lsr type_shift <> packet_type_code Connack || Char.code raw.[offset + 1] <> connack_remaining then
       Refused Not_connack
     else if first land flag_bits <> 0 then Refused (Connack_flags (first land flag_bits))
     else if available < connack_length then Short connack_length
@@ -224,56 +239,42 @@ let read_connack raw offset : (unit, connack_error) Signal_read.t =
       let ack_flags = Char.code raw.[offset + connack_header] and code = Char.code raw.[offset + connack_header + 1] in
       if ack_flags land reserved_ack_bits <> 0 then Refused (Reserved_ack_flags ack_flags)
       else if code <> 0 then Refused (Connection_refused code)
+      else if ack_flags land session_present_bit <> 0 then Refused Session_present
       else Read ((), offset + connack_length)
     end
   end
 
-type suback_error =
-  | Not_suback of packet_type
-  | Suback_flags of int
-  | Suback_length of int
-  | Suback_packet_id of int
-  | Subscription_refused
-  | Bad_return_code
-  | Granted_above_request of int
+type suback_error = Suback_packet_id of int | Subscription_refused | Bad_return_code | Granted_above_request of int
 
 let refused_code = '\x80'
-let is_return_code = function '\000' | '\001' | '\002' | '\x80' -> true | _ -> false
+let is_return_code code = Char.equal code refused_code || Char.code code <= max_qos
 
-(* Each filter asked for QoS 0: a broker may grant less, never more (3.8.4). *)
-let requested_qos = '\000'
-
-let check_suback subscription packet =
-  let length = String.length packet.body in
-  if not (is_type Suback packet.packet_type) then Error (Not_suback packet.packet_type)
-  else if packet.flags <> 0 then Error (Suback_flags packet.flags)
-  else if length <> uint16_length + List.length subscription.filters then Error (Suback_length length)
-  else begin
-    let id = String.get_uint16_be packet.body 0 and codes = String.sub packet.body uint16_length (length - uint16_length) in
-    if id <> subscribe_packet_id then Error (Suback_packet_id id)
-    else if String.contains codes refused_code then Error Subscription_refused
-    else if not (String.for_all is_return_code codes) then Error Bad_return_code
-    else
-      match Seq.find (fun code -> not (Char.equal code requested_qos)) (String.to_seq codes) with
-      | Some granted -> Error (Granted_above_request (Char.code granted))
-      | None -> Ok ()
-  end
+(* The body after its length was checked: the packet id, then a return
+   code for each filter. *)
+let check_suback body =
+  let id = String.get_uint16_be body 0 and codes = String.sub body uint16_length (String.length body - uint16_length) in
+  if id <> subscribe_packet_id then Error (Suback_packet_id id)
+  else if String.contains codes refused_code then Error Subscription_refused
+  else if not (String.for_all is_return_code codes) then Error Bad_return_code
+  else
+    match Seq.find (fun code -> not (Char.equal code requested_qos)) (String.to_seq codes) with
+    | Some granted -> Error (Granted_above_request (Char.code granted))
+    | None -> Ok ()
 
 type payload = Json of Yojson.Safe.t | Text of string | Binary of string
-type delivery = At_most_once | At_least_once of packet_id | Exactly_once of packet_id
+type publish = { topic : string; retain : bool; payload : payload; bytes : int }
+type publish_error = Truncated_topic_length | Truncated_topic | Topic_not_utf8 | Bad_topic_name | Bad_qos | Dup_at_qos_0
 
-type publish = { topic : string; delivery : delivery; retain : bool; dup : bool; payload : payload; bytes : int }
+type received = Publish_received of publish | Suback_received | Pingresp_received | Ignored of packet_type
 
-type publish_error =
-  | Not_publish of packet_type
-  | Truncated_topic_length
-  | Truncated_topic
-  | Topic_not_utf8
-  | Bad_topic_name
-  | Bad_qos
-  | Dup_at_qos_0
-  | Truncated_packet_id
-  | Zero_packet_id
+type receive_error =
+  | Reserved_type of packet_type
+  | Client_type of packet_type
+  | Bad_flags of packet_type * int
+  | Bad_length of packet_type * int
+  | Bad_publish of publish_error
+  | Qos_above_granted of int
+  | Bad_suback of suback_error
 
 let read_payload raw =
   if not (String.is_valid_utf_8 raw) then Binary raw
@@ -282,79 +283,76 @@ let read_payload raw =
     match Signal_json.of_string text with Ok data -> Json data | Error _ -> Text text
   end
 
-let decode_publish packet =
+(* mqtt_decode_publish, up to the QoS: the subscription asked for QoS 0,
+   so a publish above it ends the connection before its packet id is read. *)
+let read_publish packet =
   let body = packet.body in
   let length = String.length body in
-  if not (is_type Publish packet.packet_type) then Error (Not_publish packet.packet_type)
-  else if length < uint16_length then Error Truncated_topic_length
+  if length < uint16_length then Error (Bad_publish Truncated_topic_length)
   else begin
     let topic_end = uint16_length + String.get_uint16_be body 0 in
-    if topic_end > length then Error Truncated_topic
+    if topic_end > length then Error (Bad_publish Truncated_topic)
     else begin
       let topic = String.sub body uint16_length (topic_end - uint16_length) in
       let qos = (packet.flags lsr qos_shift) land qos_bits in
-      let dup = packet.flags land dup_flag <> 0 in
-      let* delivery, start =
-        if not (String.is_valid_utf_8 topic) then Error Topic_not_utf8
-        else if not (Signal_mqtt_topic.is_name topic) then Error Bad_topic_name
-        else if qos = 0 then if dup then Error Dup_at_qos_0 else Ok (At_most_once, topic_end)
-        else if qos > 2 then Error Bad_qos
-        else if topic_end + uint16_length > length then Error Truncated_packet_id
-        else begin
-          let id = String.get_uint16_be body topic_end in
-          if id = 0 then Error Zero_packet_id
-          else Ok ((if qos = 1 then At_least_once id else Exactly_once id), topic_end + uint16_length)
-        end in
-      Ok
-        { topic;
-          delivery;
-          retain = packet.flags land retain_flag <> 0;
-          dup;
-          payload = read_payload (String.sub body start (length - start));
-          bytes = length - start }
+      if not (String.is_valid_utf_8 topic) then Error (Bad_publish Topic_not_utf8)
+      else if not (Signal_mqtt_topic.is_name topic) then Error (Bad_publish Bad_topic_name)
+      else if qos > max_qos then Error (Bad_publish Bad_qos)
+      else if qos > 0 then Error (Qos_above_granted qos)
+      else if packet.flags land dup_flag <> 0 then Error (Bad_publish Dup_at_qos_0)
+      else
+        Ok
+          { topic;
+            retain = packet.flags land retain_flag <> 0;
+            payload = read_payload (String.sub body topic_end (length - topic_end));
+            bytes = length - topic_end }
     end
   end
 
+(* A publish here is at QoS 0 without DUP, so its packet id is absent. *)
 let fields publish =
-  let qos, id =
-    match publish.delivery with
-    | At_most_once -> (0, [])
-    | At_least_once id -> (1, [ ("packet_id", `Int id) ])
-    | Exactly_once id -> (2, [ ("packet_id", `Int id) ]) in
   [ ("topic", `String publish.topic);
-    ("qos", `Int qos);
+    ("qos", `Int 0);
     ("retain", `Bool publish.retain);
-    ("dup", `Bool publish.dup);
+    ("dup", `Bool false);
     ("bytes", `Int publish.bytes) ]
-  @ id
   @
   match publish.payload with
   | Json data -> [ ("format", `String "json"); ("data", data) ]
   | Text text -> [ ("format", `String "text"); ("text", `String text) ]
   | Binary raw -> [ ("format", `String "binary"); ("hex", `String (Signal_text.hex raw)) ]
 
-type received = Publish_received of publish | Suback_received | Pingresp_received | Ignored of packet_type
+(* The fixed header each packet a broker sends must carry. PUBREL's flags
+   are 0010 and the others' 0000 (2.2.2); PUBLISH's are its DUP, QoS and
+   RETAIN. PUBACK, PUBREC, PUBREL, PUBCOMP and UNSUBACK hold a packet id
+   and CONNACK two bytes; SUBACK a packet id and a code a filter;
+   PINGRESP nothing. *)
+let pubrel_flags = 0x02
+let ack_length = uint16_length
+let pingresp_length = 0
 
-type receive_error =
-  | Reserved_type of packet_type
-  | Client_type of packet_type
-  | Bad_publish of publish_error
-  | Qos_above_granted of int
-  | Bad_suback of suback_error
+let check_header packet ~flags ~length =
+  if packet.flags <> flags then Error (Bad_flags (packet.packet_type, packet.flags))
+  else if String.length packet.body <> length then Error (Bad_length (packet.packet_type, String.length packet.body))
+  else Ok ()
 
 let receive subscription packet =
   match packet.packet_type with
   | Reserved_0 | Reserved_15 -> Error (Reserved_type packet.packet_type)
   | Connect | Subscribe | Unsubscribe | Pingreq | Disconnect -> Error (Client_type packet.packet_type)
-  | Publish -> (
-    match decode_publish packet with
-    | Error error -> Error (Bad_publish error)
-    | Ok ({ delivery = At_most_once; _ } as publish) -> Ok (Publish_received publish)
-    | Ok { delivery = At_least_once _; _ } -> Error (Qos_above_granted 1)
-    | Ok { delivery = Exactly_once _; _ } -> Error (Qos_above_granted 2))
-  | Suback -> ( match check_suback subscription packet with Ok () -> Ok Suback_received | Error error -> Error (Bad_suback error))
-  | Pingresp -> Ok Pingresp_received
-  | Connack | Puback | Pubrec | Pubrel | Pubcomp | Unsuback -> Ok (Ignored packet.packet_type)
+  | Publish -> Result.map (fun publish -> Publish_received publish) (read_publish packet)
+  | Suback ->
+    let* () = check_header packet ~flags:0 ~length:(uint16_length + List.length subscription.filters) in
+    Result.map_error (fun error -> Bad_suback error) (check_suback packet.body) |> Result.map (fun () -> Suback_received)
+  | Pingresp ->
+    let* () = check_header packet ~flags:0 ~length:pingresp_length in
+    Ok Pingresp_received
+  | Pubrel ->
+    let* () = check_header packet ~flags:pubrel_flags ~length:ack_length in
+    Ok (Ignored Pubrel)
+  | Connack | Puback | Pubrec | Pubcomp | Unsuback ->
+    let* () = check_header packet ~flags:0 ~length:ack_length in
+    Ok (Ignored packet.packet_type)
 
 let signal ~broker subscription publish =
   if List.exists (fun filter -> Signal_mqtt_topic.matches filter publish.topic) subscription.filters then

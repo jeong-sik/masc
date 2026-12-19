@@ -71,13 +71,17 @@ let docker_log_has_container_execution log =
   String_util.contains_substring ("\n" ^ log) "\nrun "
   || String_util.contains_substring ("\n" ^ log) "\nexec "
 
-let env_file_path_from_docker_line line =
-  let rec loop = function
-    | "--env-file" :: path :: _ -> Some path
-    | _ :: rest -> loop rest
-    | [] -> None
-  in
-  loop (String.split_on_char ' ' line)
+(* The env file used to sit in [.masc/tmp] while docker started. This suite
+   links no [masc_config_dir_resolver], so the path is spelled out. *)
+let tmp_file_holds ~base_path needle =
+  let dir = Filename.concat (Filename.concat base_path Common.masc_dirname) "tmp" in
+  Sys.file_exists dir
+  && Array.exists
+       (fun name ->
+          let path = Filename.concat dir name in
+          (not (Sys.is_directory path))
+          && String_util.contains_substring (read_file path) needle)
+       (Sys.readdir dir)
 
 let mount_source_for_destination line destination =
   let suffix = ":" ^ destination ^ ":ro" in
@@ -833,7 +837,7 @@ while [ \"$#\" -gt 0 ]; do\n\
   fi\n\
   shift\n\
 done\n\
-cat >/dev/null\n\
+if [ -n \"$log_file\" ]; then cat > \"$log_file.stdin\"; else cat >/dev/null; fi\n\
 printf 'stdout:%s\\n' \"$*\"\n\
 exit 0\n"
 
@@ -2339,8 +2343,10 @@ let test_turn_runtime_projects_keeper_secret_dir () =
   let log = read_file log_path in
   Alcotest.(check bool) "projected raw token not in docker argv" false
     (String_util.contains_substring log "projected-token");
-  Alcotest.(check bool) "turn container uses env-file" true
-    (String_util.contains_substring log "--env-file ");
+  Alcotest.(check bool) "turn container reads its env file from stdin" true
+    (String_util.contains_substring log "--env-file /dev/stdin ");
+  Alcotest.(check string) "docker got the env file on stdin" "GH_TOKEN=projected-token\n"
+    (read_file (log_path ^ ".stdin"));
   Alcotest.(check bool) "turn container mounts file read-only" true
     (String_util.contains_substring log
        (ssh_path ^ ":/home/keeper/.ssh/id_ed25519:ro"));
@@ -2364,11 +2370,10 @@ let test_turn_runtime_projects_keeper_secret_dir () =
      Alcotest.(check bool) "turn container mounts the stable identity dir" true
        (String.equal mount_source github_config_dir);
      github_snapshot_path := Some mount_source);
-  (match env_file_path_from_docker_line log with
-   | None -> Alcotest.fail "missing --env-file path in docker log"
-   | Some env_file ->
-     Alcotest.(check bool) "env-file cleaned after container start" false
-       (Sys.file_exists env_file)));
+  Alcotest.(check bool) "no file under .masc/tmp holds the value" false
+    (tmp_file_holds
+       ~base_path:config.Workspace.base_path
+       "projected-token"));
   match !github_snapshot_path with
   | None -> Alcotest.fail "stable GitHub config mount was not recorded"
   | Some github_config_dir ->

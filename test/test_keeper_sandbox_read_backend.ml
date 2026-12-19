@@ -72,14 +72,6 @@ let read_file path =
   Fun.protect ~finally:(fun () -> close_in ic) @@ fun () ->
   really_input_string ic (in_channel_length ic)
 
-let env_file_path_from_docker_line line =
-  let rec loop = function
-    | "--env-file" :: path :: _ -> Some path
-    | _ :: rest -> loop rest
-    | [] -> None
-  in
-  loop (String.split_on_char ' ' line)
-
 let docker_spawn_in_flight () =
   let snapshot = Fd_accountant.fd_snapshot () in
   List.assoc Fd_accountant.Docker_spawn snapshot.per_kind
@@ -1005,6 +997,7 @@ if [ \"$1\" = \"image\" ] && [ \"$2\" = \"inspect\" ] && [ \"$3\" = \"alpine:tes
   exit 0\n\
 fi\n\
 if [ \"$1\" = \"run\" ]; then\n\
+  cat > \"$log_file.stdin\"\n\
   printf 'ok\\n'\n\
   exit 0\n\
 fi\n\
@@ -3136,15 +3129,21 @@ let test_run_command_projects_keeper_secret_dir () =
     let line = read_file log_path in
     Alcotest.(check bool) "projected raw token not in docker argv" false
       (String_util.contains_substring line "projected-token");
-    Alcotest.(check bool) "projected env uses env-file" true
-      (String_util.contains_substring line "--env-file ");
+    Alcotest.(check bool) "projected env is read from stdin" true
+      (String_util.contains_substring line "--env-file /dev/stdin ");
+    Alcotest.(check string) "docker got the env file on stdin" "GH_TOKEN=projected-token\n"
+      (read_file (log_path ^ ".stdin"));
     Alcotest.(check bool) "projected file mounted read-only" true
       (String_util.contains_substring line (ssh_path ^ ":/home/keeper/.ssh/id_ed25519:ro"));
-    (match env_file_path_from_docker_line line with
-     | None -> Alcotest.fail "missing --env-file path in docker log"
-     | Some env_file ->
-       Alcotest.(check bool) "env-file cleaned after docker run" false
-         (Sys.file_exists env_file))
+    let tmp_dir = Config_dir_resolver.tmp_dir ~base_path:base in
+    Alcotest.(check bool) "no file under .masc/tmp holds the value" false
+      (Sys.file_exists tmp_dir
+       && Array.exists
+            (fun name ->
+               let path = Filename.concat tmp_dir name in
+               (not (Sys.is_directory path))
+               && String_util.contains_substring (read_file path) "projected-token")
+            (Sys.readdir tmp_dir))
 
 let test_run_command_scrubs_sensitive_env () =
   with_fake_docker fake_docker_env_dump_script @@ fun () ->

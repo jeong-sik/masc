@@ -51,6 +51,16 @@ let run_argv_with_status ?timeout_sec argv =
       argv)
 ;;
 
+let run_argv_with_stdin_and_status ?timeout_sec ~stdin_content argv =
+  Fd_accountant.observe ~kind:Fd_accountant.Docker_spawn (fun () ->
+    Process_eio.run_argv_with_stdin_and_status
+      ?timeout_sec
+      ~env:(sandbox_environment ())
+      ~cwd:(Config_dir_resolver.current_working_dir ())
+      ~stdin_content
+      argv)
+;;
+
 (* The policy lane attaches a guest to a host-only network, and [container
    run] fails rather than falling back when that network is absent. Creating
    it here rather than at server boot keeps the failure next to the keeper

@@ -93,16 +93,11 @@ let start_container ?timeout_sec (t : t) =
             Keeper_secret_projection.docker_args_for_keeper
               ~base_path:t.config.base_path
               ~keeper_name:t.meta.name
-              ~container_name
-              ()
           with
           | Error err ->
             sandbox_failed ("docker_container_start_failed: secret_projection: " ^ err)
           | Ok secret_projection ->
-           Eio_guard.protect
-             ~finally:secret_projection.cleanup
-             (fun () ->
-               (match
+           (match
                   Keeper_github_identity.docker_args_persistent
                     ~config:t.config
                     ~keeper_name:t.meta.name
@@ -165,7 +160,12 @@ let start_container ?timeout_sec (t : t) =
                 @ network_args
                 @ [ image; "tail"; "-f"; "/dev/null" ]
               in
-              let st, out = run_argv_with_status ?timeout_sec argv in
+              let st, out =
+                run_argv_with_stdin_and_status
+                  ?timeout_sec
+                  ~stdin_content:secret_projection.stdin_env_file
+                  argv
+              in
               match st with
               | Unix.WEXITED 0 ->
                 (* The same probe the start began with. A run that exits 0
@@ -235,7 +235,7 @@ let start_container ?timeout_sec (t : t) =
                         ~status:st
                         ~container_state
                         ~output:out
-                        ())))))))
+                        ()))))))
   in
   match probe_state () with
   | Ok Keeper_sandbox_runtime.Docker_container_running -> adopt_running ()

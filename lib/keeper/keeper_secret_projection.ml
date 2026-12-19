@@ -1,6 +1,6 @@
 type t =
   { docker_args : string list
-  ; cleanup : unit -> unit
+  ; stdin_env_file : string
   }
 
 type source_kind =
@@ -905,76 +905,6 @@ let delete_file_entry ~base_path ~keeper_name ~scope ~container_path =
                    Error (unix_error_message err fn arg))))))
 ;;
 
-let private_tmp_dir ~base_path =
-  let dir = Filename.concat (Common.masc_dir_from_base_path ~base_path) "tmp" in
-  ensure_dir dir;
-  if not (Sys.is_directory dir)
-  then
-    raise
-      (Failure
-         (Printf.sprintf "keeper private tmp path is not a directory: %s" dir));
-  dir
-;;
-
-let write_env_file ~base_path ~container_name entries =
-  if entries = []
-  then Ok None
-  else
-    let tmp_dir = private_tmp_dir ~base_path in
-    let prefix =
-      "masc_keeper_secret_env_"
-      ^ Workspace_utils.safe_filename container_name
-      ^ "_"
-    in
-    try
-      let path, oc =
-        Filename.open_temp_file
-          ~temp_dir:tmp_dir
-          ~mode:[ Open_wronly; Open_binary ]
-          ~perms:0o600
-          prefix
-          ".env"
-      in
-      try
-        Fun.protect
-          ~finally:(fun () -> close_out_noerr oc)
-          (fun () ->
-             List.iter
-               (fun (name, value) ->
-                  output_string oc name;
-                  output_char oc '=';
-                  output_string oc value;
-                  output_char oc '\n')
-               entries);
-        Ok (Some path)
-      with
-      | exn ->
-        (try if Sys.file_exists path then Sys.remove path with
-         | Sys_error _ | Unix.Unix_error _ -> ());
-        raise exn
-    with
-    | Sys_error msg -> Error msg
-    | Unix.Unix_error (err, fn, arg) ->
-      Error
-        (Printf.sprintf
-           "%s%s%s"
-           (Unix.error_message err)
-           (if String.equal fn "" then "" else ": " ^ fn)
-           (if String.equal arg "" then "" else " " ^ arg))
-;;
-
-let cleanup_files paths =
-  List.iter
-    (fun path ->
-       try if Sys.file_exists path then Sys.remove path with
-       | Sys_error msg ->
-         Log.Keeper.warn "Failed to remove projected secret file during cleanup: %s (Sys_error: %s)" path msg
-       | Unix.Unix_error (err, fn, arg) ->
-         let msg = unix_error_message err fn arg in
-         Log.Keeper.warn "Failed to remove projected secret file during cleanup: %s (Unix_error: %s)" path msg)
-    paths
-;;
-
 let local_env_for_keeper ?host_env ~base_path ~keeper_name () =
   match load_secret_roots ~base_path ~keeper_name with
   | Error _ as err -> err
@@ -1015,32 +945,39 @@ let env_entries_named ~base_path ~keeper_name ~names =
   env_entries ~only:names ~base_path ~keeper_name ()
 ;;
 
-let docker_args_for_keeper ~base_path ~keeper_name ~container_name () =
+(* docker reads the env file from its own stdin, which the caller fills from
+   memory: no value is written to disk, and a killed docker leaves nothing to
+   clean up. docker reads the file before it attaches stdin, so a [run -i]
+   container then sees end of input, as it did with no stdin. *)
+let stdin_env_file_path = "/dev/stdin"
+
+let env_file_text entries =
+  let buf = Buffer.create 256 in
+  List.iter
+    (fun (name, value) ->
+       Buffer.add_string buf name;
+       Buffer.add_char buf '=';
+       Buffer.add_string buf value;
+       Buffer.add_char buf '\n')
+    entries;
+  Buffer.contents buf
+;;
+
+let docker_args_for_keeper ~base_path ~keeper_name =
   match load_secret_roots ~base_path ~keeper_name with
   | Error _ as err -> err
   | Ok roots ->
     let env_entries = merge_env_entries roots in
-    let file_entries = merge_file_entries roots in
-    (match write_env_file ~base_path ~container_name env_entries with
-     | Error _ as err -> err
-     | Ok env_file ->
-       let env_args =
-         match env_file with
-         | None -> []
-         | Some path -> [ "--env-file"; path ]
-       in
-       let file_args =
-         file_entries
-         |> List.concat_map (fun (host, container) ->
-           [ "-v"; host ^ ":" ^ container ^ ":ro" ])
-       in
-       let cleanup_paths =
-         match env_file with
-         | None -> []
-         | Some path -> [ path ]
-       in
-       let cleanup () = cleanup_files cleanup_paths in
-       Ok { docker_args = env_args @ file_args; cleanup })
+    let env_args =
+      match env_entries with
+      | [] -> []
+      | _ :: _ -> [ "--env-file"; stdin_env_file_path ]
+    in
+    let file_args =
+      merge_file_entries roots
+      |> List.concat_map (fun (host, container) -> [ "-v"; host ^ ":" ^ container ^ ":ro" ])
+    in
+    Ok { docker_args = env_args @ file_args; stdin_env_file = env_file_text env_entries }
 ;;
 
 type ref_scope_error =

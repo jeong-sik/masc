@@ -267,12 +267,12 @@ TEST_ACCOUNT_PASSWORD = "op://masc/test-account/password"
 **읽은 값이 가는 곳.**
 
 - 서버 메모리에만 둔다. `.masc` 아래에 쓰지 않는다. 가리기는 이 값도 안다.
-- Docker 에는 지금과 같은 env 파일 형식을 쓰되, 디스크 파일 대신 상속한 파이프로 준다(`--env-file /dev/fd/N`).
-  - 저수준 spawn 은 이미 자식에게 넘길 fd 목록을 받는다(`lib/process/posix_spawn_process_mgr.ml:258`). `Process_eio` 에 그 길을 연다.
-  - Docker 를 띄우는 두 호출처와 세 spawn 이 모두 이 길을 쓴다(`keeper_turn_sandbox_runtime_start.ml:93`, `keeper_turn_sandbox_runtime_run_argv.ml:45-51`, `keeper_sandbox_read_backend.ml:422-458`).
+- Docker 에는 지금과 같은 env 파일 형식을 쓰되, 디스크 파일 대신 docker CLI 의 stdin 파이프로 준다(`--env-file /dev/stdin`).
+  - 처음 계획은 상속한 fd(`--env-file /dev/fd/N`)였다. stdin 으로 바꾼 이유: `Process_eio` 는 이미 stdin 에 문자열을 주는 runner 가 있어서 새 fd 전달 길이 필요 없다.
+  - docker CLI 29.9.2 가 `run`·`run -d`·`run -i` 모두에서 stdin 의 env 파일을 읽는 것을 확인했다. `run -i` 의 컨테이너는 그 뒤 stdin 끝(EOF)을 본다. 전에도 stdin 이 비어 있었으니 같다.
+  - Docker 를 띄우는 두 호출처와 세 spawn 이 모두 이 길을 쓴다(`keeper_turn_sandbox_runtime_start.ml:93`, `keeper_turn_sandbox_runtime_run_argv.ml:54-62`, `keeper_sandbox_read_backend.ml:422-458`).
   - env 파일은 지금처럼 `-e` 보다 먼저 읽힌다. 그래서 샌드박스가 정하는 `HOME`·`USER` 같은 값을 비밀값이 덮지 못한다. docker CLI 자신의 env 와도 섞이지 않는다.
   - `-e NAME` 에 값을 docker CLI env 로 주는 길은 버렸다. 비밀값 이름이 `PATH`·`DOCKER_HOST` 처럼 docker CLI 가 읽는 이름과 겹치면 masc 의 docker 설정을 바꾼다. 또 `-e` 가 샌드박스 값을 덮는다.
-  - 층 2 PR 은 먼저 호스트의 docker CLI 가 `/dev/fd/N` 을 읽는지 확인한다.
   - 이 변경은 출처와 상관없이 모든 값에 적용한다. `.masc/tmp` 에 env 파일을 쓰는 코드는 지운다.
 - Docker 는 컨테이너 설정에 env 를 저장한다. 그 사본은 Docker 가 갖는다.
 
@@ -283,7 +283,7 @@ base 의 참조가 실패하면 모든 Keeper 가 거절된다. base 는 모든 
 
 - 가짜 `op` 실행 파일로 시험한다. 시작할 때 참조마다 한 번 불린다. 명령을 열 번 돌려도 더 불리지 않는다.
 - 실패한 참조는 명령을 준비해도 다시 불리지 않는다. 「다시 읽기」에서 한 번 불리고, 성공하면 거절이 풀린다.
-- 읽은 값이 `.masc` 아래 어떤 파일에도 없다. Docker 인자에는 `/dev/fd/N` 만 있다.
+- 읽은 값이 `.masc` 아래 어떤 파일에도 없다. Docker 인자에는 `--env-file /dev/stdin` 만 있고, 값은 docker 의 stdin 으로 간다.
 - `op` 자식 env 에는 인증 env 가 있고, Keeper 명령 env 에는 없다.
 
 ### 3.3 층 3: 흩어진 운영자 값 모으기 (고칠 것 3)

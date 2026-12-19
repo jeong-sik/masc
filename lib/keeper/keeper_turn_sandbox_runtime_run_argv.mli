@@ -21,6 +21,14 @@ val sandbox_environment : unit -> string array
 val run_argv_with_status :
   ?timeout_sec:float -> string list -> Unix.process_status * string
 
+val run_argv_with_stdin_and_status :
+  ?timeout_sec:float ->
+  stdin_content:string ->
+  string list ->
+  Unix.process_status * string
+(** [run_argv_with_status] with [stdin_content] as the process's stdin, such
+    as an env file docker reads from [/dev/stdin]. *)
+
 type policy_network_setup =
   | Policy_network_not_needed
   | Policy_network_ready of

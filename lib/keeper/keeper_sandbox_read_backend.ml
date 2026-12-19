@@ -422,8 +422,6 @@ let run_command_with_capture ?read_authority ?turn_sandbox_factory
             Keeper_secret_projection.docker_args_for_keeper
               ~base_path:config.base_path
               ~keeper_name:meta.name
-              ~container_name
-              ()
           with
           | Error err -> Error ("docker_read_failed: secret_projection: " ^ err)
           | Ok secret_projection ->
@@ -440,22 +438,20 @@ let run_command_with_capture ?read_authority ?turn_sandbox_factory
               ~secret_args:secret_projection.docker_args
               ~command_argv
           in
+          let stdin_content = secret_projection.stdin_env_file in
           let captured =
-            Eio_guard.protect
-              ~finally:secret_projection.cleanup
-              (fun () ->
-                 Fd_accountant.observe ~kind:Fd_accountant.Docker_spawn (fun () ->
+            Fd_accountant.observe ~kind:Fd_accountant.Docker_spawn (fun () ->
                    match max_bytes with
-                   | Some _ -> Ok (Process_eio.run_argv_with_status
+                   | Some _ -> Ok (Process_eio.run_argv_with_stdin_and_status
                        ~env:(Env_keeper_scrub.filter_environment (Unix.environment ()))
-                       ~cwd:(Config_dir_resolver.current_working_dir ()) ~timeout_sec argv)
+                       ~cwd:(Config_dir_resolver.current_working_dir ()) ~timeout_sec ~stdin_content argv)
                    | None ->
                      let capture_dir = Keeper_execute_output_files.capture_directory ~base_path:config.base_path in
                      let ((status, _, _), files) = Process_output_capture.with_capture ~capture_dir
-                         (fun output_capture -> Process_eio.run_argv_with_status_split_streaming
+                         (fun output_capture -> Process_eio.run_argv_with_stdin_and_status_split
                            ~output_capture ~on_stdout_chunk:(fun _ -> ()) ~on_stderr_chunk:(fun _ -> ())
                            ~env:(Env_keeper_scrub.filter_environment (Unix.environment ()))
-                           ~cwd:(Config_dir_resolver.current_working_dir ()) ~timeout_sec argv) in
+                           ~cwd:(Config_dir_resolver.current_working_dir ()) ~timeout_sec ~stdin_content argv) in
                      match files.stdout with
                      | Process_output_capture.Complete_file {path; byte_length} ->
                        (match Fs_compat.load_owned_regular_file ~ownership_root:capture_dir path with
@@ -468,7 +464,7 @@ let run_command_with_capture ?read_authority ?turn_sandbox_factory
                         | Ok _ -> Error "Complete binary capture changed or disappeared"
                         | Error _ -> Error "Complete binary capture could not be read with ownership")
                      | Process_output_capture.Incomplete_file _ -> Error "Binary stdout did not reach authoritative EOF"
-                     | Process_output_capture.Capture_failed {message; _} -> Error message))
+                     | Process_output_capture.Capture_failed {message; _} -> Error message)
           in
           let open Result.Syntax in
           let* st, out = captured in

@@ -1,6 +1,9 @@
 type t =
   { docker_args : string list
-  ; cleanup : unit -> unit
+  ; stdin_env_file : string
+    (** The env file [docker_args] tells docker to read from its stdin
+        ([--env-file /dev/stdin]), [""] when they name none. The caller gives
+        it to the docker process as stdin, so no value is written to disk. *)
   }
 
 type secret_root_info = { root : string }
@@ -88,8 +91,6 @@ val read_refs_at_start :
 val docker_args_for_keeper :
   base_path:string ->
   keeper_name:string ->
-  container_name:string ->
-  unit ->
   (t, string) result
 (** Build Docker secret projection arguments. Every configured env/file entry
     follows the same projection contract; this layer does not recognize or

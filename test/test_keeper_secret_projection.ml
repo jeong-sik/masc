@@ -90,6 +90,15 @@ let rec env_file_arg = function
   | [] -> None
 ;;
 
+(* The env file docker reads from its stdin: the projection names
+   [/dev/stdin] and carries the text itself, so no file exists to read. *)
+let stdin_env (projection : Keeper_secret_projection.t) =
+  match env_file_arg projection.docker_args with
+  | Some "/dev/stdin" -> projection.stdin_env_file
+  | Some path -> Alcotest.failf "env file is not read from stdin: %s" path
+  | None -> Alcotest.fail "missing --env-file"
+;;
+
 let env_value key env =
   Array.to_list env
   |> List.find_map (fun entry ->
@@ -119,13 +128,11 @@ let test_missing_secret_dir_is_noop () =
     Keeper_secret_projection.docker_args_for_keeper
       ~base_path:base
       ~keeper_name:"acme-sandbox"
-      ~container_name:"container"
-      ()
   with
   | Error err -> Alcotest.fail err
   | Ok projection ->
     Alcotest.(check (list string)) "no docker args" [] projection.docker_args;
-    projection.cleanup ()
+    Alcotest.(check string) "no env file" "" projection.stdin_env_file
 ;;
 
 let test_env_and_files_project_to_docker_args () =
@@ -144,8 +151,6 @@ let test_env_and_files_project_to_docker_args () =
     Keeper_secret_projection.docker_args_for_keeper
       ~base_path:base
       ~keeper_name:"MinJae"
-      ~container_name:"container"
-      ()
   with
   | Error err -> Alcotest.fail err
   | Ok projection ->
@@ -156,18 +161,15 @@ let test_env_and_files_project_to_docker_args () =
       (String_util.contains_substring
          args
          (ssh_path ^ ":/home/keeper/.ssh/id_ed25519:ro"));
-    (match env_file_arg projection.docker_args with
-     | None -> Alcotest.fail "missing --env-file"
-     | Some env_file ->
-       let env = read_file env_file in
+    (let env = stdin_env projection in
        Alcotest.(check bool)
          "env file content"
          true
          (String_util.contains_substring env "SERVICE_TOKEN=projected_secret\n");
        Alcotest.(check bool) "no product-specific env synthesized" false
          (String_util.contains_substring env "GIT_CONFIG_GLOBAL=");
-       projection.cleanup ();
-       Alcotest.(check bool) "env file cleaned up" false (Sys.file_exists env_file))
+       Alcotest.(check bool) "nothing written under .masc/tmp" false
+         (Sys.file_exists (Filename.concat (Filename.concat base Common.masc_dirname) "tmp")))
 ;;
 
 let test_base_secret_env_and_files_project_to_keeper_docker_args () =
@@ -186,15 +188,10 @@ let test_base_secret_env_and_files_project_to_keeper_docker_args () =
     Keeper_secret_projection.docker_args_for_keeper
       ~base_path:base
       ~keeper_name:"fixture-keeper"
-      ~container_name:"container"
-      ()
   with
   | Error err -> Alcotest.fail err
   | Ok projection ->
-    (match env_file_arg projection.docker_args with
-     | None -> Alcotest.fail "missing --env-file"
-     | Some env_file ->
-       let env = read_file env_file in
+    (let env = stdin_env projection in
        Alcotest.(check bool) "base token projected" true
          (String_util.contains_substring env "SERVICE_TOKEN=base-token\n");
        Alcotest.(check bool) "no product-specific env projected" false
@@ -203,8 +200,7 @@ let test_base_secret_env_and_files_project_to_keeper_docker_args () =
     Alcotest.(check bool) "base ssh file mounted" true
       (String_util.contains_substring args (ssh_path ^ ":/home/keeper/.ssh/id_ed25519:ro"));
     Alcotest.(check bool) "no generated product config mounted" false
-      (String_util.contains_substring args ":/tmp/masc-runtime/.masc/gitconfig:ro");
-    projection.cleanup ()
+      (String_util.contains_substring args ":/tmp/masc-runtime/.masc/gitconfig:ro")
 ;;
 
 let test_keeper_secret_overrides_base_secret_entries () =
@@ -230,15 +226,10 @@ let test_keeper_secret_overrides_base_secret_entries () =
     Keeper_secret_projection.docker_args_for_keeper
       ~base_path:base
       ~keeper_name:"fixture-keeper"
-      ~container_name:"container"
-      ()
   with
   | Error err -> Alcotest.fail err
   | Ok projection ->
-    (match env_file_arg projection.docker_args with
-     | None -> Alcotest.fail "missing --env-file"
-     | Some env_file ->
-       let env = read_file env_file in
+    (let env = stdin_env projection in
        Alcotest.(check bool) "keeper token wins" true
          (String_util.contains_substring env "SERVICE_TOKEN=keeper-token\n");
        Alcotest.(check bool) "base token omitted" false
@@ -247,8 +238,7 @@ let test_keeper_secret_overrides_base_secret_entries () =
     Alcotest.(check bool) "keeper ssh mount wins" true
       (String_util.contains_substring args (keeper_ssh ^ ":/home/keeper/.ssh/id_ed25519:ro"));
     Alcotest.(check bool) "base ssh mount omitted" false
-      (String_util.contains_substring args (base_ssh ^ ":/home/keeper/.ssh/id_ed25519:ro"));
-    projection.cleanup ()
+      (String_util.contains_substring args (base_ssh ^ ":/home/keeper/.ssh/id_ed25519:ro"))
 ;;
 
 let test_strip_one_final_newline () =
@@ -409,8 +399,6 @@ let test_invalid_env_name_rejects () =
     Keeper_secret_projection.docker_args_for_keeper
       ~base_path:base
       ~keeper_name:"acme-sandbox"
-      ~container_name:"container"
-      ()
   with
   | Ok _ -> Alcotest.fail "expected invalid env name rejection"
   | Error err ->
@@ -433,8 +421,6 @@ let test_symlink_file_rejects () =
     Keeper_secret_projection.docker_args_for_keeper
       ~base_path:base
       ~keeper_name:"acme-sandbox"
-      ~container_name:"container"
-      ()
   with
   | Ok _ -> Alcotest.fail "expected symlink rejection"
   | Error err ->
@@ -459,8 +445,6 @@ let test_symlink_env_dir_rejects () =
          Keeper_secret_projection.docker_args_for_keeper
            ~base_path:base
            ~keeper_name:"acme-sandbox"
-           ~container_name:"container"
-           ()
        with
        | Ok _ -> Alcotest.fail "expected env directory symlink rejection"
        | Error err ->
@@ -712,8 +696,6 @@ let test_set_and_delete_file_entry_updates_projection () =
      Keeper_secret_projection.docker_args_for_keeper
        ~base_path:base
        ~keeper_name:"acme-sandbox"
-       ~container_name:"container"
-       ()
    with
    | Error msg -> Alcotest.fail msg
    | Ok projection ->
@@ -721,8 +703,7 @@ let test_set_and_delete_file_entry_updates_projection () =
      Alcotest.(check bool) "keeper file mount wins" true
        (String_util.contains_substring args (keeper_path ^ ":" ^ container_path ^ ":ro"));
      Alcotest.(check bool) "shared file mount omitted" false
-       (String_util.contains_substring args (shared_path ^ ":" ^ container_path ^ ":ro"));
-     projection.cleanup ());
+       (String_util.contains_substring args (shared_path ^ ":" ^ container_path ^ ":ro")));
   (match
      Keeper_secret_projection.delete_file_entry
        ~base_path:base
@@ -743,15 +724,12 @@ let test_set_and_delete_file_entry_updates_projection () =
      Keeper_secret_projection.docker_args_for_keeper
        ~base_path:base
        ~keeper_name:"acme-sandbox"
-       ~container_name:"container"
-       ()
    with
    | Error msg -> Alcotest.fail msg
    | Ok projection ->
      let args = String.concat " " projection.docker_args in
      Alcotest.(check bool) "shared file mount inherited" true
-       (String_util.contains_substring args (shared_path ^ ":" ^ container_path ^ ":ro"));
-     projection.cleanup ());
+       (String_util.contains_substring args (shared_path ^ ":" ^ container_path ^ ":ro")));
   (match
      Keeper_secret_projection.delete_file_entry
        ~base_path:base
@@ -813,8 +791,6 @@ let test_env_value_leading_hash_rejects () =
     Keeper_secret_projection.docker_args_for_keeper
       ~base_path:base
       ~keeper_name:"acme-sandbox"
-      ~container_name:"container"
-      ()
   with
   | Ok _ -> Alcotest.fail "expected leading-hash env value rejection"
   | Error err ->

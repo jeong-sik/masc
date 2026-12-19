@@ -48,5 +48,6 @@ type reads =
   }
 
 val read_deadline_sec : float
-(** For everything read from Slack for one reaction. It comes before the
-    acknowledgement, which Slack waits 3 seconds for. *)
+(** For each read from Slack made before an event is acknowledged: a
+    reaction's reads, a writer's workspace, a channel's name. Slack waits 3
+    seconds for the acknowledgement. *)

@@ -197,7 +197,7 @@ let test_mention_only_suppresses_non_mention () =
   check bool "ambient admission precedes ACK" false (List.mem "send_ack" effects);
   check bool "no emit (not a mention)" false (List.mem "emit_event" effects)
 
-let test_app_mention_always_emits () =
+let test_app_mention_is_a_mention () =
   let t =
     S.create
       ~config:(cfg ~policy:S.Mention_only ~bot_user_id:"UBOT" ())
@@ -222,6 +222,25 @@ let test_app_mention_always_emits () =
   let effects = effects_of t (S.Envelope_received env) in
   check bool "emit (app_mention is a mention)" true
     (List.mem "emit_event" effects)
+
+(* A channel mention arrives twice: as a message that mentions the app and as
+   an app_mention. [User_only] names the one person whose words start a turn,
+   so the app_mention copy follows it just as the message copy does. *)
+let test_user_only_narrows_an_app_mention () =
+  let effects ~policy ~user =
+    let t = full_connect_config (cfg ~policy ~bot_user_id:"UBOT" ()) in
+    effects_of t
+      (S.Envelope_received
+         (env_events_api ~envelope_id:"E4"
+            (S.App_mention
+               { channel_id = "C1"; thread_ts = None; user_id = user; text = "<@UBOT> hi"
+               ; ts = "1"; bot_id = None; files = []; team_id = None; sender_team_id = None
+               })))
+  in
+  check (list string) "another person's mention is only acknowledged" [ "send_ack" ]
+    (effects ~policy:(S.User_only "UOWNER") ~user:"U9");
+  check bool "the named person's mention starts a turn" true
+    (List.mem "emit_event" (effects ~policy:(S.User_only "UOWNER") ~user:"UOWNER"))
 
 (* The writer's own workspace, which a Slack link is found by: [user_team]
    in a Slack Connect channel, where [team] and the wrapper name the host;
@@ -1026,6 +1045,13 @@ let test_user_only_still_narrows_a_direct_message () =
   in
   check (list string) "another person's DM is recorded, not answered"
     [ "emit_ambient" ] effects
+
+(* The message copy of a channel mention carries what the app_mention copy
+   leaves out under [User_only]: another person's mention is recorded. *)
+let test_user_only_records_another_persons_mention () =
+  check (list string) "the message copy is ambient" [ "emit_ambient" ]
+    (step_wire ~policy:(S.User_only "UOWNER")
+       (wire_message ~channel_type:"channel" ~user:"U9" ~text:"<@UBOT> hi" ()))
 
 let test_channel_message_still_needs_a_mention () =
   let effects =
@@ -1851,7 +1877,8 @@ let () =
             test_events_api_no_ack_without_envelope_id
         ; test_case "mention_only suppresses non-mention" `Quick
             test_mention_only_suppresses_non_mention
-        ; test_case "app_mention always emits" `Quick test_app_mention_always_emits
+        ; test_case "app_mention is a mention" `Quick test_app_mention_is_a_mention
+        ; test_case "user_only narrows an app_mention" `Quick test_user_only_narrows_an_app_mention
         ; test_case "the sender's own workspace" `Quick
             test_events_carry_the_senders_own_workspace
         ]
@@ -1873,6 +1900,8 @@ let () =
             test_direct_message_starts_a_turn_without_a_mention
         ; test_case "user_only still narrows a DM" `Quick
             test_user_only_still_narrows_a_direct_message
+        ; test_case "user_only records another person's mention" `Quick
+            test_user_only_records_another_persons_mention
         ; test_case "a channel message still needs a mention" `Quick
             test_channel_message_still_needs_a_mention
         ; test_case "a thread reply is the host's call under mention_or_thread" `Quick

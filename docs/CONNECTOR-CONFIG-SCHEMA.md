@@ -302,7 +302,9 @@ Keeper joined: the app's bot opened it, or the Keeper's attention log has a
 `triggered` row in it. Any other thread reply is ambient, which still wakes the
 Keeper. A direct message to the app
 (`channel_type: im`) from a person starts a turn under every policy except
-`user_only:<slack_user_id>`, which still admits only that person. A `message`
+`user_only:<slack_user_id>`, which still admits only that person. An
+`app_mention` follows the same policy: under `user_only:<slack_user_id>` only
+that person's mention starts a turn. A `message`
 event starts nothing unless a person wrote it: no `subtype`, `file_share`,
 `thread_broadcast` or `me_message`. Edits, deletions, joins and bot posts are
 acknowledged and ignored.

@@ -8,7 +8,7 @@ import type {
   PendingGoalConfirmItem,
   PendingVerificationItem,
 } from '../../shell/shell-state'
-import { attentionDetailLine, buildAttentionQueue, orderAttentionRows } from './pulse-model'
+import { attentionDetailLine, buildAttentionQueue, groupAttentionRows, orderAttentionRows } from './pulse-model'
 import {
   buildWaitingDecisionRows,
   waitingDecisionSourceNotes,
@@ -240,6 +240,29 @@ describe('workspaces/pulse waiting decisions', () => {
       'verification:vr-1',
       'goal-confirmation:goal-1',
     ])
+  })
+
+  it('folds verifications stopped for the same cause into one entry at the place of the first', () => {
+    const stopped = (id: string, cause: ReviewStopCause) =>
+      verification({ requestId: id, taskId: `task-${id}`, review: { kind: 'stopped', cause, detail: null } })
+    const rows = orderAttentionRows(buildWaitingDecisionRows({
+      gates: [gate({ requestedAt: T0_SEC + 500 })],
+      goalConfirmations: [],
+      verifications: [
+        stopped('a', 'not_reviewed'),
+        stopped('b', 'commit_failed'),
+        stopped('c', 'not_reviewed'),
+        stopped('d', 'not_reviewed'),
+      ],
+    }))
+    const entries = groupAttentionRows(rows)
+
+    expect(entries.map((entry) => entry.kind)).toEqual(['row', 'cause', 'row'])
+    const group = entries[1]
+    if (group?.kind !== 'cause') throw new Error('expected a cause entry')
+    expect(group.head.id).toBe('verification:a')
+    expect(group.items.map((row) => row.id)).toEqual(['verification:a', 'verification:c', 'verification:d'])
+    expect(entries[2]?.kind === 'row' && entries[2].item.id).toBe('verification:b')
   })
 
   it('keeps a held call that lapses ahead of held calls that can sit', () => {

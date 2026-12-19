@@ -18,7 +18,7 @@ import type {
 } from '../../__generated__/KeepersApiTurnsQuery.graphql'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import type { KeeperActivationMode } from '../../lib/keeper-activation-mode'
-import { keeperGroupName } from '../../lib/keeper-group'
+import { compareKeeperGroupNames, keeperGroupName } from '../../lib/keeper-group'
 import { decodeOAuthClientSetup } from '../../lib/oauth-client-setup'
 import { decodeProviderApps, registrationClientNames } from '../../lib/oauth-provider-apps'
 import { isSseResponse, readSse } from '../../lib/sse-reader'
@@ -1542,7 +1542,7 @@ export function filterAndSortRoster(
     })
   }
   return filtered.sort((a, b) => {
-    const c = (a.group ?? '').localeCompare(b.group ?? '')
+    const c = compareKeeperGroupNames(a.group, b.group)
     return c !== 0 ? c : a.name.localeCompare(b.name)
   })
 }

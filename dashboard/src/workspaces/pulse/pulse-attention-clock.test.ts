@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   ATTENTION_PREVIEW_ROWS,
   AttentionClock,
-  attentionRowsHidden,
   attentionRowsShown,
   attentionTimesAt,
 } from './pulse-attention-clock'
@@ -39,12 +38,6 @@ describe('workspaces/pulse attention clock', () => {
     const rows = Array.from({ length: ATTENTION_PREVIEW_ROWS + 3 }, (_, index) => index)
     expect(attentionRowsShown(rows, false)).toEqual(rows.slice(0, ATTENTION_PREVIEW_ROWS))
     expect(attentionRowsShown(rows, true)).toBe(rows)
-    expect(attentionRowsHidden(rows.length)).toBe(3)
-  })
-
-  it('hides nothing when the queue fits', () => {
-    expect(attentionRowsHidden(ATTENTION_PREVIEW_ROWS)).toBe(0)
-    expect(attentionRowsHidden(0)).toBe(0)
   })
 })
 

@@ -54,7 +54,6 @@ import { canReadOperatorAccounts } from '../runtime/operator-accounts-read'
 import {
   ATTENTION_PREVIEW_ROWS,
   AttentionClock,
-  attentionRowsHidden,
   attentionRowsShown,
 } from './pulse-attention-clock'
 import {
@@ -91,6 +90,8 @@ import {
   isKeeperActive,
   isKeeperFailing,
   isKeeperPathResting,
+  attentionEntryRows,
+  groupAttentionRows,
   observeKeeperContextPct,
   orderAttentionRows,
 } from './pulse-model'
@@ -270,6 +271,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   const [observedAtSec, setObservedAtSec] = useState<number>(() => Math.floor(Date.now() / 1000))
   const [openSparklines, setOpenSparklines] = useState<ReadonlySet<string | null | undefined>>(() => new Set())
   const [attentionExpanded, setAttentionExpanded] = useState(false)
+  const [openCauses, setOpenCauses] = useState<ReadonlySet<string>>(() => new Set())
   const mountedRef = useRef(true)
 
   useEffect(() => {
@@ -448,6 +450,10 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
       ]),
     [bundle.shell, keepersList, waitingApprovals, waitingAsks, waitingGates, waitingGoalConfirmations, waitingVerifications],
   )
+  const attentionEntries = useMemo(() => groupAttentionRows(attentionItems), [attentionItems])
+  // The pill counts rows, so the preview button counts rows too, not entries.
+  const attentionPreviewRows = attentionEntryRows(attentionEntries.slice(0, ATTENTION_PREVIEW_ROWS))
+  const attentionHiddenRows = attentionItems.length - attentionPreviewRows
 
   const fleetGroups = useMemo(
     () =>
@@ -512,6 +518,55 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   const attentionLoading =
     bundle.keepers.kind === 'loading' || bundle.shell.kind === 'loading' || waitingDecisionNotes.loading
   const attentionStale = late.keepers || waitingLate
+  const renderAttentionRow = (item: PulseAttentionItem) => html`
+    <div key=${item.id} className="pulse-attn-row" data-sev=${item.severity}>
+      <div className="pulse-attn-main">
+        <span className="pulse-attn-title" title=${item.title}>
+          ${item.severity === 'critical' ? '⚠ ' : ''}${item.title}
+        </span>
+        <span className="pulse-attn-detail" title=${attentionDetailLine(item)}>${attentionDetailLine(item)}</span>
+      </div>
+      <div className="pulse-attn-actions">
+        <${AttentionClock}
+          item=${item}
+          ageTitle=${item.kind === 'goal_confirmation' ? '시간은 마지막 변경부터' : undefined}
+        />
+        <button
+          type="button"
+          className="btn-ghost"
+          onClick=${() => {
+            const row = item.raw
+            if (item.kind === 'keeper_failure' && isPulseKeeperRow(row)) {
+              props.onInspect({
+                title: item.title,
+                subtitle: item.keeper ?? undefined,
+                kind: item.kind,
+                data: row,
+                render: () => renderPulseKeeperErrorDetail(row),
+              })
+            } else {
+              props.onInspect({
+                title: item.title,
+                subtitle: item.keeper ?? undefined,
+                kind: item.kind,
+                data: row,
+              })
+            }
+          }}
+        >
+          미리보기
+        </button>
+        <button
+          type="button"
+          className="btn-primary"
+          onClick=${() => props.onNavigate(item.route)}
+        >
+          이동
+        </button>
+      </div>
+    </div>
+  `
+
   // A row that reports a state and asks nobody for a decision does not turn
   // the pill to a warning on its own.
   const attentionAsksSomeone = attentionItems.some((item) => item.severity !== 'info')
@@ -841,56 +896,41 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                       : html`<div className="pulse-empty" data-testid="pulse-attn-empty">처리가 필요한 대기 항목이 없습니다.</div>`)
                 : html`
                   <div className="pulse-attn-list">
-                    ${attentionRowsShown(attentionItems, attentionExpanded).map((item) => html`
-                      <div key=${item.id} className="pulse-attn-row" data-sev=${item.severity}>
-                        <div className="pulse-attn-main">
-                          <span className="pulse-attn-title" title=${item.title}>
-                            ${item.severity === 'critical' ? '⚠ ' : ''}${item.title}
-                          </span>
-                          <span className="pulse-attn-detail" title=${attentionDetailLine(item)}>${attentionDetailLine(item)}</span>
+                    ${attentionRowsShown(attentionEntries, attentionExpanded).map((entry) => {
+                      if (entry.kind === 'row') return renderAttentionRow(entry.item)
+                      const open = openCauses.has(entry.cause.key)
+                      return html`
+                        <div key=${`cause:${entry.cause.key}`} className="pulse-attn-cause">
+                          <div className="pulse-attn-row" data-sev=${entry.head.severity}>
+                            <div className="pulse-attn-main">
+                              <span className="pulse-attn-title" title=${entry.cause.label}>
+                                ${entry.head.severity === 'critical' ? '⚠ ' : ''}${entry.cause.label}
+                              </span>
+                              <span className="pulse-attn-detail">${entry.items.length}건</span>
+                            </div>
+                            <div className="pulse-attn-actions">
+                              <${AttentionClock} item=${entry.head} />
+                              <button
+                                type="button"
+                                className="btn-ghost"
+                                aria-expanded=${open}
+                                onClick=${() => setOpenCauses((cur) => {
+                                  const next = new Set(cur)
+                                  if (next.has(entry.cause.key)) next.delete(entry.cause.key)
+                                  else next.add(entry.cause.key)
+                                  return next
+                                })}
+                              >
+                                ${open ? '접기' : '펼치기'}
+                              </button>
+                            </div>
+                          </div>
+                          ${open && entry.items.map(renderAttentionRow)}
                         </div>
-                        <div className="pulse-attn-actions">
-                          <${AttentionClock}
-                            item=${item}
-                            ageTitle=${item.kind === 'goal_confirmation' ? '시간은 마지막 변경부터' : undefined}
-                          />
-                          <button
-                            type="button"
-                            className="btn-ghost"
-                            onClick=${() => {
-                              const row = item.raw
-                              if (item.kind === 'keeper_failure' && isPulseKeeperRow(row)) {
-                                props.onInspect({
-                                  title: item.title,
-                                  subtitle: item.keeper ?? undefined,
-                                  kind: item.kind,
-                                  data: row,
-                                  render: () => renderPulseKeeperErrorDetail(row),
-                                })
-                              } else {
-                                props.onInspect({
-                                  title: item.title,
-                                  subtitle: item.keeper ?? undefined,
-                                  kind: item.kind,
-                                  data: row,
-                                })
-                              }
-                            }}
-                          >
-                            미리보기
-                          </button>
-                          <button
-                            type="button"
-                            className="btn-primary"
-                            onClick=${() => props.onNavigate(item.route)}
-                          >
-                            이동
-                          </button>
-                        </div>
-                      </div>
-                    `)}
+                      `
+                    })}
                   </div>
-                  ${attentionRowsHidden(attentionItems.length) > 0 && html`
+                  ${attentionHiddenRows > 0 && html`
                     <button
                       type="button"
                       className="btn-ghost"
@@ -899,8 +939,8 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                       onClick=${() => setAttentionExpanded((open) => !open)}
                     >
                       ${attentionExpanded
-                        ? `급한 ${ATTENTION_PREVIEW_ROWS}건만 보기`
-                        : `외 ${attentionRowsHidden(attentionItems.length)}건 모두 보기`}
+                        ? `급한 ${attentionPreviewRows}건만 보기`
+                        : `외 ${attentionHiddenRows}건 모두 보기`}
                     </button>
                   `}
                 `}

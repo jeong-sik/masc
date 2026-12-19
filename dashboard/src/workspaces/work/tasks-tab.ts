@@ -1005,9 +1005,7 @@ export function TasksTab(props: TasksTabProps) {
               <div className="wk-row-meta">
                 <span className="mono">P${t.priority}</span>
                 ${t.assignee ? html`<${KeeperBadge} id=${t.assignee} size="sm" />` : html`<span>미배정</span>`}
-                ${t.goalId
-                  ? html`<span className="wk-badge wk-badge--info" title=${t.goalId}>Goal 연결됨</span>`
-                  : html`<span className="wk-badge wk-badge--idle">Unlinked</span>`}
+                ${t.goalId && html`<span className="wk-badge wk-badge--info" title=${t.goalId}>Goal 연결됨</span>`}
               </div>
             </button>
           `}

@@ -102,7 +102,7 @@ let test_cadence_handshake_notifies_both_transitions () =
       ~on_cadence_sleeping_changed:(fun () ->
         observed := Atomic.get sleeping :: !observed;
         raise Exit)
-      ~clock ~stop:(Atomic.make false) ~wakeup:(Atomic.make false) (fun () -> 0.0) in
+      ~clock ~stop:(Atomic.make false) ~wakeup:(Masc.Keeper_wake_flag.create ~base_path:"/sleep-test" ~keeper:"sleep-test") (fun () -> 0.0) in
     check bool "the original zero-duration sleep result is preserved" true
       (result = Masc.Keeper_keepalive_signal.Timeout);
     check (list bool) "actual entry and cleanup transitions both notify" [false; true] !observed;

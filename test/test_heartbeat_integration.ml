@@ -5745,7 +5745,7 @@ let test_stop_keepalive_only_requests_lane_stop () =
   | None -> fail "expected manual-stop-entry in registry"
   | Some entry ->
     check bool "stop signal set" true (Atomic.get entry.fiber_stop);
-    check bool "wakeup signal set" true (Atomic.get entry.fiber_wakeup);
+    check bool "wakeup signal set" true (Masc.Keeper_wake_flag.get entry.fiber_wakeup);
     check string
       "phase remains owned by lane"
       "running"

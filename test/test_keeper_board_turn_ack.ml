@@ -581,7 +581,7 @@ data: [DONE]
   let loop_done, signal_loop_done = Eio.Promise.create () in
   Eio.Fiber.fork ~sw (fun () ->
     Keeper_heartbeat_loop.run_heartbeat_loop ~proactive_warmup_sec:0 ~registry_entry ctx third.meta stop
-      ~wakeup:(Atomic.make false) ~cadence_sleeping;
+      ~wakeup:(Keeper_wake_flag.create ~base_path:"/sleep-test" ~keeper:"sleep-test") ~cadence_sleeping;
     Eio.Promise.resolve signal_loop_done ());
   (* The loop's first cycle asks for its turn at once. A loop whose request
      the Owner keeps never reaches its sleep; one sent away busy would sleep

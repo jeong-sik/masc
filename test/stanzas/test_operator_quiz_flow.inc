@@ -1,20 +1,23 @@
 ; The operator quiz against a fake host: the flow (compose, drafts, grading,
 ; disputes, where each session reads, recovery, pieces and frames) and the
-; worker's four tools. The fake host module is shared by the four tests,
-; which is why they are one stanza.
+; worker's four tools and reply frame. The fake host and the worker harness
+; are shared by the tests, which is why they are one stanza.
 
 (tests
  (names
   test_operator_quiz_flow
   test_operator_quiz_flow_reads
   test_operator_quiz_flow_results
-  test_operator_quiz_worker)
+  test_operator_quiz_worker
+  test_operator_quiz_worker_frame)
  (modules
   test_operator_quiz_flow
   test_operator_quiz_flow_reads
   test_operator_quiz_flow_results
   test_operator_quiz_worker
-  operator_quiz_fake_host)
+  test_operator_quiz_worker_frame
+  operator_quiz_fake_host
+  operator_quiz_worker_harness)
  (action (run %{test}))
  (libraries
   alcotest

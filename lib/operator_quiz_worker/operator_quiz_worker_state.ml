@@ -12,23 +12,15 @@ type t = {
 
 let ( let* ) = Result.bind
 
-(* The largest JSON-RPC id the host can send, so a measured reply is an upper bound. *)
-let widest_id = `Intlit "9007199254740992"
-
-let listing_bytes requests =
-  let count = List.length requests in
-  let line = `Assoc [ "jsonrpc", `String "2.0"; "id", widest_id; "result", `Assoc [
-      "content", `List [ `Assoc [ "type", `String "text"; "text", `String (Printf.sprintf "%d host requests" count) ] ];
-      "structuredContent", `Assoc [ "requests", `List requests ]; "isError", `Bool false ] ] in
-  match Json.dumps ~sort_keys:false ~separators:Json.Spaced ~allow_nan:false line with
-  | Ok text -> String.length text + 1
-  | Error _ -> max_int  (* a request the log could not have written never fits *)
+(* A listing fits when the reply line that sends it does. *)
+let fits max_reply_bytes requests =
+  Operator_quiz_worker_reply.bytes (Operator_quiz_worker_reply.listing requests) <= max_reply_bytes
 
 let max_reply_bytes worker = worker.max_reply_bytes
 
 let create ~state (manifest : Operator_quiz_worker_manifest.t) ~now =
   let max_reply_bytes = manifest.max_reply_bytes in
-  { flow = Flow.create ~state ~prompts:manifest.prompts ~fits:(fun request -> listing_bytes [ request ] <= max_reply_bytes);
+  { flow = Flow.create ~state ~prompts:manifest.prompts ~fits:(fun request -> fits max_reply_bytes [ request ]);
     max_reply_bytes; now; binding = None; context = None }
 
 (* An object as a Python dict holds it: one value per key, the last one
@@ -189,9 +181,9 @@ let host_requests worker args =
   (* A request that does not fit with those before it is listed in a later
      reply. New author and ask requests fit alone. *)
   let listed = List.fold_left (fun listed request ->
-      if listing_bytes (List.rev (request :: listed)) <= worker.max_reply_bytes then request :: listed else listed)
+      if fits worker.max_reply_bytes (List.rev (request :: listed)) then request :: listed else listed)
       [] listing in
-  Ok (`Assoc [ "requests", `List (List.rev listed) ])
+  Ok (List.rev listed)
 
 let host_result worker args =
   let* args = exact (as_loaded args) [ "request_id"; "result" ] "lane_host_result arguments" in

@@ -8,6 +8,7 @@
 module Manifest = Operator_quiz_worker_manifest
 module Tools = Operator_quiz_worker_tools
 module State = Operator_quiz_worker_state
+module Reply = Operator_quiz_worker_reply
 
 val call : State.t -> string -> Yojson.Safe.t option -> Mcp_protocol.Mcp_types.tool_result
 (** One [tools/call] of the named tool, as the server answers it: the

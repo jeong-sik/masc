@@ -1,12 +1,11 @@
 module Manifest = Operator_quiz_worker_manifest
 module Tools = Operator_quiz_worker_tools
 module State = Operator_quiz_worker_state
+module Reply = Operator_quiz_worker_reply
 module S = Mcp_protocol.Mcp_types
 module Stdio_server = Mcp_protocol_eio.Generic_server.Make (Mcp_protocol_eio.Stdio_transport)
 
-let text_result ?structured ~is_error text : S.tool_result =
-  { content = [ S.TextContent { type_ = "text"; text; annotations = None } ];
-    is_error = Some is_error; structured_content = structured; _meta = None }
+let text_result = Reply.text_result
 
 let count key output = match output with
   | `Assoc fields -> (match List.assoc_opt key fields with Some (`List values) -> List.length values | Some _ | None -> 0)
@@ -32,21 +31,16 @@ let answer worker name arguments =
     answered (fun output -> Printf.sprintf "%d rows" (count "rows" output)) (State.observe worker arguments)
   | "lane_act" -> answered status (Ok (State.act worker arguments))
   | "lane_host_requests" ->
-    answered (fun output -> Printf.sprintf "%d host requests" (count "requests" output))
-      (State.host_requests worker arguments)
+    (match State.host_requests worker arguments with
+     | Ok requests -> Reply.listing requests
+     | Error refusal -> text_result ~is_error:true refusal)
   | "lane_host_result" -> answered python_text (State.host_result worker arguments)
   | _ -> text_result ~is_error:true "unknown tool"
 
-(* The reply line as the transport writes it, with the largest id the host
-   sends, so the measure is an upper bound for the real reply. *)
-let reply_bytes result =
-  let line = `Assoc [ "jsonrpc", `String "2.0"; "id", `Intlit "9007199254740992";
-                      "result", S.tool_result_to_yojson result ] in
-  String.length (Yojson.Safe.to_string line) + 1
-
+(* The last check of every reply, after the listing filter. *)
 let call worker name arguments =
   let result = answer worker name arguments in
-  if reply_bytes result <= State.max_reply_bytes worker then result
+  if Reply.bytes result <= State.max_reply_bytes worker then result
   else text_result ~is_error:true "the reply exceeds the declared max_reply_bytes; nothing was sent"
 
 type options = { state_dir : string; manifest : Manifest.t }

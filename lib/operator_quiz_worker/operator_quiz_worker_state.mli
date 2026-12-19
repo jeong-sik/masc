@@ -16,11 +16,6 @@ val create : state:string -> Operator_quiz_worker_manifest.t -> now:(unit -> flo
 
 val max_reply_bytes : t -> int
 
-val listing_bytes : Yojson.Safe.t list -> int
-(** The bytes of the reply line that lists these requests, as [server.py]
-    measured it: Python's [json.dumps] with its default separators, the
-    largest JSON-RPC id the host sends, and the newline. *)
-
 val observe : t -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
 (** [lane_observe]: the context, the binding and the sources, exactly. The
     binding names its grants, a language and an IANA time zone, and an
@@ -33,10 +28,13 @@ val act : t -> Yojson.Safe.t -> Yojson.Safe.t
     request id, never an error: the host reads an error as a broken
     protocol. *)
 
-val host_requests : t -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
-(** [lane_host_requests]: [{"requests": [...]}], each request listed when
-    it fits the reply frame together with those before it. A request that
-    does not fit is left for a later listing, not a stop. *)
+val host_requests : t -> Yojson.Safe.t -> (Yojson.Safe.t list, string) result
+(** [lane_host_requests]: the requests to list, each one kept when the
+    reply line that lists it with those before it
+    ([Operator_quiz_worker_reply.bytes]) fits the frame. A request that
+    does not fit is left for a later listing, not a stop. The flow's own
+    frame check, which ends a request that cannot fit even alone, measures
+    the same line. *)
 
 val host_result : t -> Yojson.Safe.t -> (Yojson.Safe.t, string) result
 (** [lane_host_result]: [{"accepted": bool}]. A result this package cannot

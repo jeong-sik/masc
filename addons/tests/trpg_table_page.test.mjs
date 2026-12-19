@@ -939,6 +939,47 @@ test('a list the page failed to read is read again when the stream next names th
   assert.equal(lists(), failed + 1)
 })
 
+test('a list that failed is said until a read of it works, and a frame read that failed is said over it', async () => {
+  const page = await open('list said', { edition: 'A.0', total: LONG, campaigns: TWO })
+  page.worker.listed = 1
+  page.worker.listFails = true
+  await page.hear('list', { listed: 1 })
+  assert.equal(page.status(), 'Failed to fetch')
+  page.worker.listFails = false
+  await page.hear('list', { listed: 1 })
+  assert.equal(page.status(), '')
+  // A frame read refused, then a list that works: the frame read is still what the page says.
+  await page.seek(120)
+  await page.refuse(0, 'not from this screen')
+  page.worker.listed = 2
+  await page.hear('list', { listed: 2 })
+  assert.equal(page.status(), 'not from this screen')
+})
+
+test('a page whose first read failed reads the list once when the stream names the edition at its count', async () => {
+  const page = await load('first read fails', { edition: 'A.0', total: 3, campaigns: TWO })
+  await page.answer()
+  await page.fail()
+  // The page holds no edition: no read of the frames has worked when the stream names one.
+  while (page.reads.some((read) => !read.url.startsWith('/api/frames'))) {
+    await page.answer(page.reads.findIndex((read) => !read.url.startsWith('/api/frames')))
+  }
+  const lists = () => page.made.filter((url) => url.startsWith('/api/campaigns')).length
+  assert.equal(lists(), 1)
+  await page.named('A.0', 3)
+  await page.answerAll()
+  assert.deepEqual([lists(), page.canvas()], [1, 'A.0#3'])
+})
+
+test('a list of a full page that ends at campaign 1 reads no page after it', async () => {
+  const campaigns = Array.from({ length: 100 }, (_, index) => entry(100 - index, `${100 - index}`))
+  const page = await load('full', { edition: 'A.0.c20', total: 3, search: '?campaign=20',
+    campaigns: { total: 100, current: 100, campaigns, designs: NO_DESIGN } })
+  await page.answerAll()
+  assert.deepEqual(page.made.filter((url) => url.startsWith('/api/campaigns')), ['/api/campaigns?limit=100'])
+  assert.equal(page.picker().options.length, 100)
+})
+
 test('a table that opens nothing from a design says nothing of designs, and an ended campaign\'s page not the next one',
   async () => {
     const page = await open('no designs', { edition: 'A.0', total: 3, campaigns: TWO })

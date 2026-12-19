@@ -143,6 +143,13 @@ let problem = null
  */
 let misread = null
 /**
+ * Why the campaign list could not be read, said until a read of it works. A
+ * value of its own: a list that works says nothing of the frames, and a frame
+ * read nothing of the list.
+ * @type {string | null}
+ */
+let unlisted = null
+/**
  * Why the canvas does not hold what the page last drew on it: the draw failed.
  * The next draw that works clears it.
  * @type {string | null}
@@ -655,6 +662,7 @@ function render() {
   status.textContent = problem !== null ? problem
     : !connected ? said.reconnecting
       : misread !== null ? misread
+        : unlisted !== null ? unlisted
         : undrawn !== null ? undrawn
           : CAMPAIGN !== null ? `${said.campaign} ${CAMPAIGN}`
           : empty ? said.waiting
@@ -701,15 +709,20 @@ function follow() {
     }
     // The frames held and the reads out are of the log before: the page reads the frames again.
     // Before the first edition the page holds none, and a read out is checked against the one named now.
-    if (edition !== null) {
+    const held = edition
+    if (held !== null) {
       frames.clear()
       reading.clear()
     }
     edition = named.edition
-    // A new edition is a campaign opened or a worker started again: the list may have changed, and a
-    // worker started again counts its changes from the start.
-    listedFor = named.listed
-    void listCampaigns()
+    // A new edition after another is a campaign opened or a worker started again: the list may have
+    // changed, and a worker started again counts its changes from the start. A page that held no
+    // edition read the list as it started, and the count says whether it changed since.
+    if (held === null) relistFor(named.listed)
+    else {
+      listedFor = named.listed
+      void listCampaigns()
+    }
     shown = -1
     move(rebased(state, named.total))
   })
@@ -814,7 +827,8 @@ async function listCampaigns() {
     const campaigns = [...listed.campaigns]
     // The list comes a page at a time, the last campaign first. The next page starts below the last
     // number listed, so a campaign that opens meanwhile moves none of them from one page to the next.
-    while (listed.campaigns.length === limit) {
+    // Campaigns count from 1: a page that ends at campaign 1 is the last, full or not.
+    while (listed.campaigns.length === limit && campaigns[campaigns.length - 1].number > 1) {
       const below = campaigns[campaigns.length - 1].number
       listed = /** @type {Listing} */ (await answerTo(`/api/campaigns?before=${below}&limit=${limit}`))
       campaigns.push(...listed.campaigns)
@@ -823,6 +837,10 @@ async function listCampaigns() {
     // The first page says which count the list is of. A list changed between two pages says a
     // larger count on the stream, which reads it again.
     listedFor = first.listed
+    if (unlisted !== null) {
+      unlisted = null
+      render()
+    }
     current = listed.current
     if (CAMPAIGN !== null && CAMPAIGN === current) {
       window.location.replace('/')
@@ -840,7 +858,7 @@ async function listCampaigns() {
   } catch (error) {
     if (asked !== listings) return
     listedFor = null
-    misread = error instanceof Error ? error.message : String(error)
+    unlisted = error instanceof Error ? error.message : String(error)
     render()
   }
 }

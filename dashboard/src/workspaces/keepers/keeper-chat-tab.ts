@@ -3292,13 +3292,15 @@ function KeeperChatView(props: KeeperChatTabProps) {
     const isExpandedPre = expandedPreKeys[preKey] === true
     const isLong = isLongToolOutput(text)
     const isPaginatedCachedResult = cachedRes?.status === 'loaded'
-    const defaultFolded = !isPaginatedCachedResult && shouldDefaultCollapse(text)
+    // A phone has no inner scroll for a section, so a long one starts folded
+    // even after its pages load.
+    const defaultFolded = (mobile || !isPaginatedCachedResult) && shouldDefaultCollapse(text)
     const isFolded = foldedPreKeys[preKey] ?? defaultFolded
     const trimmedText = text.trim()
     const canTreeView =
       (trimmedText.startsWith('{') && trimmedText.endsWith('}'))
       || (trimmedText.startsWith('[') && trimmedText.endsWith(']'))
-    const isTreeView = canTreeView && treePreKeys[preKey] === true
+    const isTreeView = !mobile && canTreeView && treePreKeys[preKey] === true
     const lineCount = text === '' ? 0 : text.split('\n').length
     const byteCount = TOOL_UTF8_ENCODER.encode(text).length
     const sizeBadge = `${formatByteSize(byteCount)} · ${lineCount.toLocaleString()}줄`
@@ -4297,8 +4299,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
           `}
         </div>
 
-        <!-- A phone reads the waiting count and its first items in the status menu above. -->
-        ${!mobile && waitingInventory && waitingInventory.rows.length > 0 && html`
+        ${waitingInventory && waitingInventory.rows.length > 0 && html`
           <${KeeperWaitingStrip} inventory=${waitingInventory} nowUnix=${Date.now() / 1000} />
         `}
 

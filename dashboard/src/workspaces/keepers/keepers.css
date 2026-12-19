@@ -2356,6 +2356,12 @@ details[open] > .kp-sub-summary::before {
 /* A phone conversation: the message list is the one thing that scrolls, and
    the composer is a single row under it: attach, the growing field, send.
    Rows the composer adds (turn progress, attachments) sit above that row. */
+/* The history's first row, the toolbar, brings its own space, so the history starts at its top
+   edge and a section bar that sticks there hides everything scrolled under it. */
+.ap-shell[data-mobile="true"] .kp-chat-list {
+  padding-top: 0;
+}
+
 /* The first row of the history on a phone: quiet, and each control a full touch target. */
 .ap-shell[data-mobile="true"] .kp-chat-list > .kp-chat-toolbar {
   justify-content: center;
@@ -2372,6 +2378,7 @@ details[open] > .kp-sub-summary::before {
 /* A phone reads a tool call by tapping it open: every row and control it taps is a full touch
    target, and an opened section reads in the history's one scroll, not in a box of its own. */
 .ap-shell[data-mobile="true"] .kp-chat-list :is(.kp-activity-group-summary, .kp-block-summary, .kp-sub-summary),
+.ap-shell[data-mobile="true"] .kp-waiting-strip > .kp-activity-group-summary,
 .ap-shell[data-mobile="true"] .kp-chat-list .kp-block-subactions .kp-toggle-btn,
 .ap-shell[data-mobile="true"] .kp-chat-list .spv-collapsed-preview,
 .ap-shell[data-mobile="true"] .kp-scroll-bottom-btn {
@@ -2385,7 +2392,19 @@ details[open] > .kp-sub-summary::before {
 
 .ap-shell[data-mobile="true"] .kp-chat-list .kp-block-pre {
   max-height: none;
-  overflow: visible;
+}
+
+/* While a long section is read, its bar (copy, fold) stays at the top of the history. The card
+   clips instead of hiding its overflow, so it does not become the scroller the bar sticks to. */
+.ap-shell[data-mobile="true"] .kp-chat-list .kp-block-card {
+  overflow-x: clip;
+}
+
+.ap-shell[data-mobile="true"] .kp-chat-list .kp-block-subbar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg-1);
 }
 
 /* A late or failed read is one row a phone can read past: the words, then the retry. */

@@ -13,7 +13,7 @@ type t = private part list
 (** Never two [Recursive] in a row: they stand for what one does. Only
     {!of_string} makes one. *)
 
-type error = Empty | Holds_nul | Not_utf8 | Absolute | Parent_traversal | No_part | Names_directories
+type error = Empty | Holds_nul | Not_utf8 | Absolute | Parent_traversal | No_part | Names_directories | Name_too_long
 
 val of_string : string -> (t, error) result
 (** {!Signal_fs.glob}. *)

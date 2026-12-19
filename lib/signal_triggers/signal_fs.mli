@@ -19,12 +19,17 @@ type glob_error =
   | Parent_traversal  (** A [..] part, [\\] counting as a separator. *)
   | No_part  (** Only [/] and [.]. *)
   | Names_directories  (** Ends with [/], so it can name only directories. *)
+  | Name_too_long
+      (** A part without [*], [?] or [[] of more than 255 characters: no
+          file system holds such a name. Linux allows 255 bytes, macOS
+          255 UTF-16 units. *)
 
 val glob : string -> (glob, glob_error) result
-(** Differs from Python on purpose: [No_part] and [Names_directories] are
-    refused here. Python accepted both; the first made the watch fail at
-    its first scan, and the second watched nothing, as a scan keeps only
-    files. *)
+(** Differs from Python on purpose: [No_part], [Names_directories] and
+    [Name_too_long] are refused here. Python accepted all three; the
+    first made the watch fail at its first scan, and the others watched
+    nothing, as a scan keeps only files and a name that long is never
+    there. *)
 
 type file = { size : int; modified : float  (** Seconds, as [lstat] gave them. *) }
 
@@ -37,7 +42,8 @@ type ('directory, 'error) tree = {
   entry : 'directory -> string -> (entry option, 'error) result;
       (** What a name in an open directory is, the name not followed when
           it is a link ([fstatat] with [AT_SYMLINK_NOFOLLOW]); [Ok None]
-          when there is none ([ENOENT]). *)
+          when there is none ([ENOENT]), or when the name is longer than
+          this file system holds ([ENAMETOOLONG]), so none can be there. *)
   read_dir : 'directory -> ((string * entry) list, 'error) result;
       (** The open directory's names, without [.] and [..], each with
           [entry]'s answer. A name gone before it was looked at is left

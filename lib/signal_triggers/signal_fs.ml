@@ -1,5 +1,13 @@
 type glob = Signal_fs_glob.t
-type glob_error = Signal_fs_glob.error = Empty | Holds_nul | Not_utf8 | Absolute | Parent_traversal | No_part | Names_directories
+type glob_error = Signal_fs_glob.error =
+  | Empty
+  | Holds_nul
+  | Not_utf8
+  | Absolute
+  | Parent_traversal
+  | No_part
+  | Names_directories
+  | Name_too_long
 
 let glob = Signal_fs_glob.of_string
 

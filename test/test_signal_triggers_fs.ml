@@ -94,6 +94,7 @@ let glob_error = function
   | Parent_traversal -> "parent_traversal"
   | No_part -> "no_part"
   | Names_directories -> "names_directories"
+  | Name_too_long -> "name_too_long"
   | Not_utf8 -> "not_utf8"
 
 let verdict pattern = match S.Fs.glob pattern with Ok _ -> "accepted" | Error e -> glob_error e

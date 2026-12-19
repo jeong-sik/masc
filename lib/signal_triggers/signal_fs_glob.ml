@@ -3,7 +3,7 @@
 type token = Star | One of (Uchar.t -> bool)
 type part = Recursive | Exact of string | Pattern of token array
 type t = part list
-type error = Empty | Holds_nul | Not_utf8 | Absolute | Parent_traversal | No_part | Names_directories
+type error = Empty | Holds_nul | Not_utf8 | Absolute | Parent_traversal | No_part | Names_directories | Name_too_long
 
 let separator = '/'
 let other_separator = '\\'
@@ -169,6 +169,11 @@ let matches tokens name =
 
 let is_magic c = Char.equal c star || Char.equal c question || Char.equal c class_open
 
+(* The most characters a name holds on any file system the bridge ran
+   on: Linux counts 255 bytes, macOS 255 UTF-16 units, and either is at
+   least one per character. *)
+let longest_name = 255
+
 let parse text =
   let parts = List.filter (fun part -> String.length part > 0 && not (String.equal part current)) (String.split_on_char separator text) in
   List.fold_right
@@ -178,6 +183,7 @@ let parse text =
           | None -> Error Not_utf8
           | Some _ when String.equal part recursive -> Ok (Recursive :: parts)
           | Some chars when String.exists is_magic part -> Ok (Pattern (tokens chars) :: parts)
+          | Some chars when Array.length chars > longest_name -> Error Name_too_long
           | Some _ -> Ok (Exact part :: parts)))
     parts (Ok [])
 

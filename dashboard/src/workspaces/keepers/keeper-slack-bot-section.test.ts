@@ -38,7 +38,6 @@ function jsonResponse(payload: unknown, status = 200): Response {
 
 function keeperApp(keeperName: string, overrides: Partial<SlackAppRow> = {}): SlackAppRow {
   return {
-    kind: 'keeper',
     keeper_name: keeperName,
     phase: 'open',
     connected: true,
@@ -48,24 +47,10 @@ function keeperApp(keeperName: string, overrides: Partial<SlackAppRow> = {}): Sl
     workspace_id: 'T0123ABC',
     workspace_name: null,
     error: null,
-    remaining_channels: [],
-    remaining_direct_messages: [],
     granted_scopes: null,
     ...overrides,
   }
 }
-
-const LUNA_ROWS_REMAIN = keeperApp('luna', {
-  phase: 'rows_remain',
-  connected: false,
-  gateway_state: 'disconnected',
-  bot_user_id: null,
-  workspace_id: null,
-  error: 'shared-app binding rows still name this Keeper',
-  remaining_channels: ['C045OPS99'],
-  remaining_direct_messages: ['T0123ABC'],
-  granted_scopes: null,
-})
 
 function slackRow(
   apps: readonly SlackAppRow[],
@@ -78,22 +63,16 @@ function slackRow(
     status: 'connected',
     connected: true,
     error: '',
-    binding_store_read_ok: true,
     enabled: true,
-    bindings: { kind: 'read', rows: [{ channel_id: 'C045OPS99', keeper_name: 'luna' }] },
+    bindings: null,
     targets: null,
-    directMessages: {
-      workspaceId: 'T0123ABC',
-      rows: { kind: 'read', rows: [{ team_id: 'T0123ABC', keeper_name: 'luna' }] },
-    },
     gateway: {
       enabled: true,
       config_state: { state: 'enabled' },
       gateway_state: 'connected',
-      bot_token_present: true,
-      app_token_present: true,
+      bot_token_present: null,
       trigger_policy: 'mention_or_thread',
-      last_ready_at: '2026-12-13T10:00:00Z',
+      last_ready_at: '',
       directory: null,
       slackApps: { apps: [...apps], stray_files: [], folder_error: null },
     },
@@ -148,14 +127,13 @@ describe('KeeperSlackBotSection', () => {
     vi.unstubAllGlobals()
   })
 
-  it('registers a bot with the shared rows released by default, rejects a bare prefix, and never shows the tokens back', async () => {
+  it('registers a bot with the Keeper and its two tokens only, rejects a bare prefix, and never shows the tokens back', async () => {
     answerConnector(slackRow([]))
     const sent = recordRequests(() => jsonResponse({ ok: true }))
     const view = render(html`<${KeeperSlackBotSection} keeperName="sol" />`)
 
     await view.findByTestId('keeper-slack-bot-none')
     fireEvent.click(action(view, 'open-form'))
-    expect((view.getByTestId('keeper-slack-unbind-shared') as HTMLInputElement).checked).toBe(true)
 
     typeTokens(view, 'xapp-', BOT_TOKEN)
     fireEvent.submit(view.getByTestId('keeper-slack-bot-form'))
@@ -169,7 +147,7 @@ describe('KeeperSlackBotSection', () => {
     expect(sent).toEqual([{
       url: '/api/v1/gate/connector/slack/apps',
       method: 'POST',
-      body: { keeper_name: 'sol', app_token: APP_TOKEN, bot_token: BOT_TOKEN, unbind_shared: true },
+      body: { keeper_name: 'sol', app_token: APP_TOKEN, bot_token: BOT_TOKEN },
     }])
     expect(view.getByTestId('keeper-slack-bot-feedback').textContent).toContain('sol 전용 Slack 봇을 저장했습니다')
     expect(view.container.innerHTML).not.toContain(APP_TOKEN)
@@ -228,59 +206,15 @@ describe('KeeperSlackBotSection', () => {
     }])
   })
 
-  it('releases the live overlapping shared rows in order, counting a row gone or moved to another Keeper as free', async () => {
-    answerConnector(slackRow([{ ...LUNA_ROWS_REMAIN, remaining_channels: ['C045OPS99', 'C077MOVED'] }], {
-      bindings: {
-        kind: 'read',
-        rows: [
-          { channel_id: 'C045OPS99', keeper_name: 'luna' },
-          { channel_id: 'C077MOVED', keeper_name: 'luna' },
-        ],
-      },
-    }))
-    const sent = recordRequests((_, index) => {
-      if (index === 0) return jsonResponse({ ok: false, error: 'binding not found' }, 404)
-      if (index === 1) return jsonResponse({ ok: false, error: 'binding changed' }, 409)
-      return jsonResponse({ ok: true })
-    })
-    const view = render(html`<${KeeperSlackBotSection} keeperName="luna" />`)
-
-    expect((await view.findByTestId('keeper-slack-bot-overlap')).textContent).toContain('C045OPS99')
-    fireEvent.click(action(view, 'release-overlap'))
-
-    await waitFor(() => expect(view.getByTestId('keeper-slack-bot-feedback').textContent)
-      .toContain('1건을 해제했습니다. 2건은 이미 풀려 있었습니다.'))
-    expect(sent.map((request) => request.body)).toEqual([
-      { channel_id: 'C045OPS99', keeper_name: 'luna' },
-      { channel_id: 'C077MOVED', keeper_name: 'luna' },
-      { target_kind: 'direct_messages', target_id: 'T0123ABC', keeper_name: 'luna' },
-    ])
-    expect(sent.every((request) => request.url === '/api/v1/gate/connector/unbind?name=slack')).toBe(true)
-  })
-
-  it('stops at a row the server refuses, says which, and reads the connector again after a partial release', async () => {
-    answerConnector(slackRow([LUNA_ROWS_REMAIN]))
-    const sent = recordRequests((_, index) =>
-      index === 0 ? jsonResponse({ ok: true }) : jsonResponse({ ok: false, error: 'store locked' }, 500))
-    const view = render(html`<${KeeperSlackBotSection} keeperName="luna" />`)
-
-    await view.findByTestId('keeper-slack-bot-overlap')
-    fireEvent.click(action(view, 'release-overlap'))
-
-    await waitFor(() => expect(view.getByTestId('keeper-slack-bot-feedback').textContent)
-      .toContain('공용 연결(DM T0123ABC) 해제 실패'))
-    expect(sent).toHaveLength(2)
-    await waitFor(() => expect(vi.mocked(fetchGateConnectorsGql)).toHaveBeenCalledTimes(2))
-  })
-
-  it('reads the connector again when the section goes away mid-release', async () => {
-    answerConnector(slackRow([LUNA_ROWS_REMAIN]))
+  it('reads the connector again when the section goes away mid-removal', async () => {
+    answerConnector(slackRow([keeperApp('luna')]))
     const pending: { resolve?: (res: Response) => void } = {}
     const sent = recordRequests(() => new Promise<Response>((resolve) => { pending.resolve = resolve }))
     const view = render(html`<${KeeperSlackBotSection} keeperName="luna" />`)
 
-    await view.findByTestId('keeper-slack-bot-overlap')
-    fireEvent.click(action(view, 'release-overlap'))
+    await view.findByTestId('keeper-slack-bot-app')
+    fireEvent.click(action(view, 'remove'))
+    fireEvent.click(action(view, 'confirm-remove'))
     await waitFor(() => expect(sent).toHaveLength(1))
     view.unmount()
     await act(async () => {
@@ -293,39 +227,25 @@ describe('KeeperSlackBotSection', () => {
 
   it('keeps the last state with a retry when a refresh fails, and reads again after its own write', async () => {
     vi.mocked(fetchGateConnectorsGql)
-      .mockResolvedValueOnce(ok([slackRow([LUNA_ROWS_REMAIN])]))
+      .mockResolvedValueOnce(ok([slackRow([keeperApp('luna')])]))
       .mockResolvedValueOnce(err({ kind: 'server', status: 503, code: 'unavailable', message: 'restarting', retryable: true }))
-      .mockResolvedValue(ok([slackRow([keeperApp('luna')], {
-        bindings: { kind: 'read', rows: [] },
-        directMessages: { workspaceId: 'T0123ABC', rows: { kind: 'read', rows: [] } },
-      })]))
+      .mockResolvedValue(ok([slackRow([])]))
     const sent = recordRequests(() => jsonResponse({ ok: true }))
     const view = render(html`<${KeeperSlackBotSection} keeperName="luna" />`)
 
-    await view.findByTestId('keeper-slack-bot-overlap')
+    await view.findByTestId('keeper-slack-bot-app')
     act(() => {
       resourceCache.invalidateTopics(['gate_connector'])
     })
     const notice = await view.findByTestId('keeper-slack-bot-refresh-failed')
     expect(within(notice).getByRole('button')).toBeTruthy()
 
-    fireEvent.click(action(view, 'release-overlap'))
+    fireEvent.click(action(view, 'remove'))
+    fireEvent.click(action(view, 'confirm-remove'))
 
-    await waitFor(() => expect(view.getByTestId('keeper-slack-bot-app').getAttribute('data-phase')).toBe('open'))
+    await view.findByTestId('keeper-slack-bot-none')
     expect(view.queryByTestId('keeper-slack-bot-refresh-failed')).toBeNull()
-    expect(sent).toHaveLength(2)
-  })
-
-  it('offers no release once the live shared rows are gone, and says to apply the tokens again', async () => {
-    answerConnector(slackRow([LUNA_ROWS_REMAIN], {
-      bindings: { kind: 'read', rows: [] },
-      directMessages: { workspaceId: 'T0123ABC', rows: { kind: 'read', rows: [] } },
-    }))
-    const view = render(html`<${KeeperSlackBotSection} keeperName="luna" />`)
-
-    expect((await view.findByTestId('keeper-slack-bot-overlap')).textContent).toContain('토큰을 다시 적용하면')
-    expect(view.container.querySelector('[data-action="release-overlap"]')).toBeNull()
-    expect(action(view, 'open-form').textContent?.trim()).toBe('토큰 교체')
+    expect(sent).toHaveLength(1)
   })
 
   it('keeps the form closed while the connector is off or misconfigured', async () => {

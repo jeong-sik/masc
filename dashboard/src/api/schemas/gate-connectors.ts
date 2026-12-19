@@ -1,11 +1,12 @@
 // Gate connector schema — schema-at-boundary for `GET /api/v1/gate/connectors`
 // (lib/gate/channel_gate_connector.ml and the per-connector state modules).
 //
-// Every connector sends the common row. A connector with a gateway socket
-// (Discord, Slack) adds `gateway_state` and its companions; Discord also adds
-// `directory_state` and what it read about its servers. Slack adds its
-// direct-messages rows (`configured_direct_messages`) or that file's read error
-// (`direct_messages_error`), with the workspace it last saw. Once a block's
+// Every connector sends the common row. A connector that keeps binding rows
+// (Discord, Telegram, iMessage) adds `binding_store_read_ok` and its rows or
+// that store's read error; Slack keeps none, since each Keeper answers through
+// its own app. A connector with a gateway adds `gateway_state` and its
+// companions: one bot socket (`bot_token_present`, `last_ready_at`, Discord's
+// `directory_state`) or the Keepers' own apps (`slack_apps`). Once a block's
 // marker key is present, the whole block must parse.
 
 import {
@@ -48,12 +49,6 @@ const ConnectorTargetSchema = object({
   unmentioned: picklist(['wake', 'passive', 'ignore']),
 })
 
-// Slack's row for every direct message of one workspace, keyed by team id.
-const DirectMessagesRowSchema = object({
-  team_id: NonBlankString,
-  keeper_name: NonBlankString,
-})
-
 const ConnectorCredentialSourceSchema = picklist(['file', 'env', 'none'])
 
 const ImessageConfigSchema = object({
@@ -78,7 +73,6 @@ const ConnectorRowSchema = object({
   status: picklist(['connected', 'disconnected', 'offline', 'stale']),
   connected: boolean(),
   error: string(),
-  binding_store_read_ok: boolean(),
   // Every connector's `[<connector_id>] enabled` switch: Slack and Discord
   // send it with their gateway block (the status JSON is flat), Telegram and
   // iMessage beside their other details.
@@ -91,13 +85,10 @@ const ConnectorRowSchema = object({
   imessage_config: optional(ImessageConfigSchema),
 })
 
+const BindingStoreSchema = object({ binding_store_read_ok: boolean() })
 const ReadBindingsSchema = object({ configured_bindings: array(ConnectorBindingSchema) })
 const TargetsSchema = object({ configured_targets: array(ConnectorTargetSchema) })
 const UnreadableBindingsSchema = object({ binding_store_error: NonBlankString })
-// null until the app has seen a workspace.
-const WorkspaceSchema = object({ workspace_id: nullable(NonBlankString) })
-const DirectMessagesSchema = object({ configured_direct_messages: array(DirectMessagesRowSchema) })
-const UnreadableDirectMessagesSchema = object({ direct_messages_error: NonBlankString })
 
 const GatewayStateSchema = picklist([
   'disconnected',
@@ -118,18 +109,21 @@ const GatewaySchema = object({
   // true.
   config_state: ConnectorConfigStateSchema,
   gateway_state: GatewayStateSchema,
-  bot_token_present: boolean(),
-  // Slack only: its Socket Mode connection also needs an app token.
-  app_token_present: optional(boolean()),
   trigger_policy: NonBlankString,
+})
+
+// A gateway with one bot socket (Discord) names its token and when it was
+// last ready; a gateway whose sockets are the Keepers' own apps (Slack) does
+// not, since each app holds its own token.
+const BotSocketSchema = object({
+  bot_token_present: boolean(),
   // "" until the gateway has reported READY.
   last_ready_at: string(),
 })
 
 const SlackAppRowSchema = object({
-  kind: picklist(['shared', 'keeper']),
-  keeper_name: nullable(NonBlankString),
-  phase: picklist(['not_configured', 'verifying', 'open', 'closed', 'rows_remain', 'refused']),
+  keeper_name: NonBlankString,
+  phase: picklist(['verifying', 'open', 'closed', 'refused']),
   connected: boolean(),
   gateway_state: GatewayStateSchema,
   bot_user_id: nullable(NonBlankString),
@@ -137,8 +131,6 @@ const SlackAppRowSchema = object({
   workspace_id: nullable(NonBlankString),
   workspace_name: nullable(string()),
   error: nullable(NonBlankString),
-  remaining_channels: array(NonBlankString),
-  remaining_direct_messages: array(NonBlankString),
   // The scopes Slack named for the bot token when the app last opened; null
   // until then, or when the answer had no x-oauth-scopes header.
   granted_scopes: nullable(array(NonBlankString)),
@@ -177,7 +169,6 @@ export type ConnectorCredentialSource = InferOutput<typeof ConnectorCredentialSo
 export type ImessageConfig = InferOutput<typeof ImessageConfigSchema>
 export type GateConnectorBinding = InferOutput<typeof ConnectorBindingSchema>
 export type GateConnectorTarget = InferOutput<typeof ConnectorTargetSchema>
-export type GateConnectorDirectMessagesRow = InferOutput<typeof DirectMessagesRowSchema>
 export type GatewayState = InferOutput<typeof GatewaySchema>['gateway_state']
 export type ConnectorConfigState = InferOutput<typeof ConnectorConfigStateSchema>
 export type ServerDirectory = InferOutput<typeof ServerDirectorySchema>
@@ -191,25 +182,21 @@ export type GateConnectorBindings =
   | { readonly kind: 'read'; readonly rows: readonly GateConnectorBinding[] }
   | { readonly kind: 'unreadable'; readonly error: string }
 
-export type GateConnectorDirectMessages = {
-  // The workspace a new row would name; null until the app has seen one.
-  readonly workspaceId: string | null
-  readonly rows:
-    | { readonly kind: 'read'; readonly rows: readonly GateConnectorDirectMessagesRow[] }
-    | { readonly kind: 'unreadable'; readonly error: string }
-}
-
 export type GateConnectorGateway = InferOutput<typeof GatewaySchema> & {
+  // null for a gateway whose sockets are the Keepers' own apps (Slack).
+  readonly bot_token_present: boolean | null
+  // "" until the bot socket has reported READY, and always for Slack.
+  readonly last_ready_at: string
   readonly directory: ServerDirectory | null
+  // Only Slack: each Keeper's own app.
   readonly slackApps: SlackAppsStatus | null
 }
 
 export type GateConnectorRow = InferOutput<typeof ConnectorRowSchema> & {
-  readonly bindings: GateConnectorBindings
+  // null for a connector that keeps no binding rows (Slack).
+  readonly bindings: GateConnectorBindings | null
   // Only Discord sends `configured_targets`; null for the connectors that bind channels only.
   readonly targets: readonly GateConnectorTarget[] | null
-  // Only Slack keeps direct-messages rows; null for every other connector.
-  readonly directMessages: GateConnectorDirectMessages | null
   readonly gateway: GateConnectorGateway | null
   // Only iMessage sends macOS chat.db poll & reply_mode diagnostics; null for other connectors.
   readonly imessage?: IMessageStatus | null
@@ -225,29 +212,11 @@ export class GateConnectorsSchemaDriftError extends SchemaDriftError {
   }
 }
 
-function parseDirectMessages(raw: Record<string, unknown>): GateConnectorDirectMessages | null {
-  const read = 'configured_direct_messages' in raw
-  const unreadable = 'direct_messages_error' in raw
-  if (!read && !unreadable) return null
-  const { workspace_id } = parseOrThrow(GateConnectorsSchemaDriftError, WorkspaceSchema, raw)
-  return {
-    workspaceId: workspace_id,
-    rows: read
-      ? {
-          kind: 'read',
-          rows: parseOrThrow(GateConnectorsSchemaDriftError, DirectMessagesSchema, raw).configured_direct_messages,
-        }
-      : {
-          kind: 'unreadable',
-          error: parseOrThrow(GateConnectorsSchemaDriftError, UnreadableDirectMessagesSchema, raw).direct_messages_error,
-        },
-  }
-}
-
-function parseConnectorRow(raw: Record<string, unknown>): GateConnectorRow {
-  const row = parseOrThrow(GateConnectorsSchemaDriftError, ConnectorRowSchema, raw)
+function parseBindings(raw: Record<string, unknown>): GateConnectorBindings | null {
+  if (!('binding_store_read_ok' in raw)) return null
+  const { binding_store_read_ok } = parseOrThrow(GateConnectorsSchemaDriftError, BindingStoreSchema, raw)
   // The server sends an empty list when it cannot read the binding store.
-  const bindings: GateConnectorBindings = row.binding_store_read_ok
+  return binding_store_read_ok
     ? {
         kind: 'read',
         rows: parseOrThrow(GateConnectorsSchemaDriftError, ReadBindingsSchema, raw).configured_bindings,
@@ -256,9 +225,22 @@ function parseConnectorRow(raw: Record<string, unknown>): GateConnectorRow {
         kind: 'unreadable',
         error: parseOrThrow(GateConnectorsSchemaDriftError, UnreadableBindingsSchema, raw).binding_store_error,
       }
+}
+
+function parseBotSocket(
+  raw: Record<string, unknown>,
+): Pick<GateConnectorGateway, 'bot_token_present' | 'last_ready_at'> {
+  if ('slack_apps' in raw) return { bot_token_present: null, last_ready_at: '' }
+  return parseOrThrow(GateConnectorsSchemaDriftError, BotSocketSchema, raw)
+}
+
+function parseConnectorRow(raw: Record<string, unknown>): GateConnectorRow {
+  const row = parseOrThrow(GateConnectorsSchemaDriftError, ConnectorRowSchema, raw)
+  const bindings = parseBindings(raw)
   const gateway: GateConnectorGateway | null = 'gateway_state' in raw
     ? {
         ...parseOrThrow(GateConnectorsSchemaDriftError, GatewaySchema, raw),
+        ...parseBotSocket(raw),
         directory: 'directory_state' in raw
           ? parseOrThrow(GateConnectorsSchemaDriftError, ServerDirectorySchema, raw)
           : null,
@@ -270,11 +252,10 @@ function parseConnectorRow(raw: Record<string, unknown>): GateConnectorRow {
   const targets = 'configured_targets' in raw
     ? parseOrThrow(GateConnectorsSchemaDriftError, TargetsSchema, raw).configured_targets
     : null
-  const directMessages = parseDirectMessages(raw)
   const imessage: IMessageStatus | null = 'poll_state' in raw && 'reply_mode' in raw
     ? parseOrThrow(GateConnectorsSchemaDriftError, IMessageStatusSchema, raw)
     : null
-  return { ...row, bindings, targets, directMessages, gateway, imessage }
+  return { ...row, bindings, targets, gateway, imessage }
 }
 
 export function parseGateConnectorsResponse(data: unknown): GateConnectorsResponse {

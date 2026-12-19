@@ -543,7 +543,6 @@ export function DiscordConnectorSection({
   const bindForm: BindForm = {
     connectorId: DISCORD_CONNECTOR_ID,
     shape: 'discord',
-    workspaceId: null,
     targetKind,
     targetId,
     keeperName: effectiveKeeperName,
@@ -1196,7 +1195,7 @@ export function DiscordConnectorSection({
               tabIndex=${subTab === 'bindings' ? 0 : -1}
               onClick=${() => setSubTab('bindings')}
             >
-              ${row.bindings.kind === 'unreadable'
+              ${row.bindings?.kind === 'unreadable'
                 ? '연결 목록 (확인 필요)'
                 : `연결 목록 (${targets.length})`}
             </button>
@@ -1221,13 +1220,13 @@ export function DiscordConnectorSection({
             </div>
           `}
 
-          ${row.bindings.kind === 'unreadable' && html`
+          ${row.bindings?.kind === 'unreadable' && html`
             <div role="alert" className="ap-error" data-testid="discord-store-error">
               바인딩 저장소를 읽지 못했습니다: ${row.bindings.error}
             </div>
           `}
 
-          ${row.bindings.kind === 'read' && targets.length === 0 && html`
+          ${row.bindings?.kind === 'read' && targets.length === 0 && html`
             <div className="conn-muted" data-testid="discord-bindings-empty">
               ${canAdmin
                 ? '아직 연결된 Discord 채널이나 서버가 없습니다. 아래에서 채널이나 서버를 골라 Keeper를 연결해 보세요.'

@@ -2517,6 +2517,11 @@ let filtered_connectors t =
         | None -> false)
       cs
 
+let keeps_binding_rows (c : Wire_runtime.connector_row) =
+  Option.is_some c.configured_bindings
+
+let bindable_connectors t = List.filter keeps_binding_rows (filtered_connectors t)
+
 let filtered_addon_instances t =
   let items =
     match Observed.to_option t.lane_addons with

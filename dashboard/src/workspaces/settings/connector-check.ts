@@ -64,45 +64,60 @@ function CheckButton({ target }: { target: Target }) {
     </div>`
 }
 
+// Slack reaches a Keeper only through that Keeper's own app, so a Slack check
+// always names one. With no Keeper app there is nothing to check.
 function slackTargets(row: GateConnectorRow) {
-  const apps = row.gateway?.slackApps?.apps ?? []
-  const shared = apps.find(app => app.kind === 'shared')
-  const dedicated = apps.flatMap(app => app.kind === 'keeper' && app.keeper_name
-    ? [{ key: app.keeper_name, label: app.keeper_name + ' 전용 봇', app }] : [])
-  return [{ key: '', label: '공용 앱', app: shared }, ...dedicated]
+  return (row.gateway?.slackApps?.apps ?? []).map(app => ({ key: app.keeper_name, app }))
+}
+
+function SlackConnectorCheck({ row, keeper, ready, revision }: {
+  row: GateConnectorRow; keeper?: string; ready: boolean; revision: number
+}) {
+  const options = slackTargets(row)
+  const [selected, select] = useState(() => {
+    if (keeper) return options.some(item => item.key === keeper) ? keeper : ''
+    return (options.find(item => item.app.phase === 'open' && item.app.connected) ?? options[0])?.key ?? ''
+  })
+  const chosen = options.find(item => item.key === selected)?.app
+  if (options.length === 0) {
+    return html`<div className="conn-check" data-testid="connector-check">
+      <div className="conn-check-note"><span>Keeper 전용 봇을 등록하면 그 봇의 계정을 점검할 수 있습니다.</span></div>
+    </div>`
+  }
+  return html`<div className="conn-check" data-testid="connector-check">
+    <div className="conn-check-note">
+      ${options.length > 1 || chosen === undefined ? html`
+        <select aria-label="점검할 Slack 앱" value=${selected}
+          onChange=${(e: Event) => select((e.currentTarget as HTMLSelectElement).value)}>
+          ${chosen === undefined && html`<option value=${selected} disabled>앱을 다시 선택하세요</option>`}
+          ${options.map(item => html`<option key=${item.key} value=${item.key}>
+            ${item.key} 전용 봇${item.app.workspace_id && ' · ' + item.app.workspace_id}
+          </option>`)}
+        </select>
+      ` : null}
+      ${chosen && html`<span data-tone=${chosen.connected ? 'ok' : 'idle'}>
+        ${chosen.connected ? '접속 중' : '미접속'}
+      </span>`}
+      <span>${ready ? '메시지를 보내지 않고 계정 인증만 확인합니다.' : '최신 상태를 확인한 뒤 점검할 수 있습니다.'}</span>
+    </div>
+    ${chosen && ready && html`<${CheckButton} target=${{ name: 'slack', keeper: selected }}
+      key=${JSON.stringify([revision, selected])} />`}
+  </div>`
 }
 
 export function ConnectorCheck({ id, row, keeper, ready, revision }: {
   id: Channel; row: GateConnectorRow; keeper?: string; ready: boolean; revision: number
 }) {
-  const options = id === 'slack' ? slackTargets(row) : []
-  const [selected, select] = useState(() => {
-    if (keeper) return options.some(item => item.key === keeper) ? keeper : ''
-    return options.find(item => item.app?.phase === 'open' && item.app.connected)?.key
-      ?? (!row.gateway?.bot_token_present && options[1] ? options[1].key : '')
-  })
-  const choice = options.find(item => item.key === selected)
-  const chosen = choice?.app
-  const missing = id === 'slack' && !choice
+  if (id === 'slack') {
+    return html`<${SlackConnectorCheck} row=${row} keeper=${keeper} ready=${ready} revision=${revision} />`
+  }
   const scope = id === 'imessage' ? '대화 내용을 읽지 않고 수신 준비 상태를 확인합니다.'
     : '메시지를 보내지 않고 계정 인증만 확인합니다.'
   return html`<div className="conn-check" data-testid="connector-check">
     <div className="conn-check-note">
-      ${options.length > 1 || missing ? html`
-        <select aria-label="점검할 Slack 앱" value=${selected}
-          onChange=${(e: Event) => select((e.currentTarget as HTMLSelectElement).value)}>
-          ${missing && html`<option value=${selected} disabled>앱을 다시 선택하세요</option>`}
-          ${options.map(item => html`<option key=${item.key} value=${item.key}>
-            ${item.label}${item.app?.workspace_id && ' · ' + item.app.workspace_id}
-          </option>`)}
-        </select>
-        ${chosen && html`<span data-tone=${chosen.connected ? 'ok' : 'idle'}>
-          ${chosen.connected ? '접속 중' : chosen.phase === 'not_configured' ? '미설정' : '미접속'}
-        </span>`}
-      ` : null}
       <span>${ready ? scope : '최신 상태를 확인한 뒤 점검할 수 있습니다.'}</span>
     </div>
-    ${!missing && ready && html`<${CheckButton} target=${{ name: id, keeper: selected || null }}
-      key=${JSON.stringify([revision, id, selected])} />`}
+    ${ready && html`<${CheckButton} target=${{ name: id, keeper: null }}
+      key=${JSON.stringify([revision, id])} />`}
   </div>`
 }

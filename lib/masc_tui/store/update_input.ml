@@ -3171,7 +3171,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                           List.map
                             (fun (c : Wire_runtime.connector_row) ->
                               c.connector_id)
-                            (Runtime_store.filtered_connectors m.runtime)
+                            (Runtime_store.bindable_connectors m.runtime)
                         in
                         Option.map
                           (fun connector ->

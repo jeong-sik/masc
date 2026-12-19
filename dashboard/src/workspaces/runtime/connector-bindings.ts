@@ -1,7 +1,7 @@
 // Bind and unbind of a gate connector: what the form holds, the request bodies,
 // and the rows with their stance. Discord binds a channel or a whole server and
-// each row has a stance; Slack binds a channel or every direct message of its
-// workspace; every other connector binds one channel id.
+// each row has a stance; every other connector with binding rows binds one
+// channel id. Slack keeps no rows: each Keeper answers through its own app.
 
 import { html } from '../../lib/html'
 import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from 'react'
@@ -9,29 +9,27 @@ import { fetchGateConnectorNamesPageGql } from '../../api/gate-connectors-read'
 import type { GateConnectorNameMapping } from '../../api/schemas/gate-connector-names'
 import type {
   GateConnectorBinding,
-  GateConnectorDirectMessagesRow,
+  GateConnectorBindings,
   GateConnectorRow,
   GateConnectorTarget,
 } from '../../api/schemas/gate-connectors'
 import { authSession, canAccessAdmin, isEpochCurrent } from '../../core/auth'
 
-// Discord's kinds, and Slack's row for every direct message of one workspace.
-export type TargetKind = GateConnectorTarget['target_kind'] | 'direct_messages'
+// Discord's kinds.
+export type TargetKind = GateConnectorTarget['target_kind']
 
-// Which body the connector reads: Discord names a kind and a stance, Slack a
-// kind, every other connector a channel id only.
-export type BindShape = 'channel_only' | 'discord' | 'slack'
+// Which body the connector reads: Discord names a kind and a stance, every
+// other connector a channel id only.
+export type BindShape = 'channel_only' | 'discord'
 
 export const BIND_BUTTON_LABEL: Readonly<Record<BindShape, string>> = {
   channel_only: '+ 채널 바인딩',
   discord: '+ 채널·서버 바인딩',
-  slack: '+ 채널·DM 바인딩',
 }
 
 const KIND_CHOICES: Readonly<Record<BindShape, readonly { readonly value: TargetKind; readonly label: string }[]>> = {
   channel_only: [],
   discord: [{ value: 'channel', label: '채널' }, { value: 'server', label: '서버 전체' }],
-  slack: [{ value: 'channel', label: '채널' }, { value: 'direct_messages', label: 'DM 전체' }],
 }
 export type Unmentioned = GateConnectorTarget['unmentioned']
 
@@ -61,10 +59,8 @@ export const UNMENTIONED_TEXT: Readonly<Record<Unmentioned, { readonly choice: s
 
 export interface BindForm {
   readonly connectorId: string
-  // Discord and Slack forms have a kind; only Discord's has a stance.
+  // Only Discord's form has a kind and a stance.
   readonly shape: BindShape
-  // Slack's workspace, offered as the id of a direct-messages row.
-  readonly workspaceId: string | null
   readonly targetKind: TargetKind
   readonly targetId: string
   readonly keeperName: string
@@ -74,17 +70,14 @@ export interface BindForm {
   readonly unmentioned: Unmentioned
 }
 
-export function bindShapeOf(row: Pick<GateConnectorRow, 'targets' | 'directMessages'>): BindShape {
-  if (row.targets !== null) return 'discord'
-  if (row.directMessages !== null) return 'slack'
-  return 'channel_only'
+export function bindShapeOf(row: Pick<GateConnectorRow, 'targets'>): BindShape {
+  return row.targets !== null ? 'discord' : 'channel_only'
 }
 
-export function emptyBindForm(row: Pick<GateConnectorRow, 'connector_id' | 'targets' | 'directMessages'>): BindForm {
+export function emptyBindForm(row: Pick<GateConnectorRow, 'connector_id' | 'targets'>): BindForm {
   return {
     connectorId: row.connector_id,
     shape: bindShapeOf(row),
-    workspaceId: row.directMessages?.workspaceId ?? null,
     targetKind: 'channel',
     targetId: '',
     keeperName: '',
@@ -135,25 +128,15 @@ export function bindRequestBody(form: BindForm): Record<string, string> {
   switch (form.shape) {
     case 'channel_only':
       return { channel_id: id, keeper_name }
-    case 'slack':
-      return form.targetKind === 'direct_messages'
-        ? { target_kind: 'direct_messages', target_id: id, keeper_name }
-        : { channel_id: id, keeper_name }
     case 'discord':
       return discordBindBody(form, id, keeper_name)
   }
 }
 
-/** The Slack connector's unbind route; `unbindRequestBody` makes what it is sent. */
-export const SLACK_UNBIND_PATH = '/api/v1/gate/connector/unbind?name=slack'
-
 // The keeper shown on the row goes along, so the server refuses (409) when the
 // row has been bound to someone else since the list was read.
-export function unbindRequestBody(
-  row: GateConnectorBinding | GateConnectorTarget | GateConnectorDirectMessagesRow,
-): Record<string, string> {
+export function unbindRequestBody(row: GateConnectorBinding | GateConnectorTarget): Record<string, string> {
   if ('target_kind' in row) return { target_kind: row.target_kind, target_id: row.target_id, keeper_name: row.keeper_name }
-  if ('team_id' in row) return { target_kind: 'direct_messages', target_id: row.team_id, keeper_name: row.keeper_name }
   return { channel_id: row.channel_id, keeper_name: row.keeper_name }
 }
 
@@ -163,8 +146,6 @@ export function targetLabel(kind: TargetKind, id: string): string {
       return `채널 ${id}`
     case 'server':
       return `서버 ${id}`
-    case 'direct_messages':
-      return `DM 전체 ${id}`
   }
 }
 
@@ -174,8 +155,6 @@ function targetIdPlaceholder(kind: TargetKind): string {
       return 'channel_id'
     case 'server':
       return 'server(guild) id'
-    case 'direct_messages':
-      return 'workspace(team) id'
   }
 }
 
@@ -185,8 +164,6 @@ function targetWord(kind: TargetKind): string {
       return '채널'
     case 'server':
       return '서버'
-    case 'direct_messages':
-      return '워크스페이스'
   }
 }
 
@@ -227,15 +204,6 @@ function ConnectorTargetPicker({ connectorId, targetKind, targetId, epoch, label
     const controller = new AbortController()
     request.current = controller
     setChoices({ kind: 'loading', page: previous })
-    if (targetKind !== 'channel' && targetKind !== 'server') {
-      request.current = null
-      setChoices({
-        kind: 'failed',
-        page: previous,
-        error: '서버가 요청한 범위의 대상 목록을 반환하지 않았습니다.',
-      })
-      return
-    }
     const after = previous?.next ?? null
     const result = await fetchGateConnectorNamesPageGql(
       {
@@ -323,9 +291,7 @@ export function ConnectorBindForm(
             const value = (e.currentTarget as HTMLSelectElement).value
             const choice = kinds.find((kind) => kind.value === value)
             if (choice === undefined || choice.value === form.targetKind) return
-            // A direct-messages row names the workspace the app last saw.
-            const targetId = choice.value === 'direct_messages' ? form.workspaceId ?? '' : ''
-            onChange({ ...form, targetKind: choice.value, targetId })
+            onChange({ ...form, targetKind: choice.value, targetId: '' })
           }}
         >
           ${kinds.map((kind) => html`<option key=${kind.value} value=${kind.value}>${kind.label}</option>`)}
@@ -368,58 +334,42 @@ export function ConnectorBindForm(
   `
 }
 
-// The rows of one connector: Discord's channel and server rows with their
-// stance, or every other connector's channel list followed by Slack's
-// direct-messages rows. A direct-messages file that cannot be read is named
-// under the channel rows, which it does not stop.
+// The rows of one connector that keeps them: Discord's channel and server
+// rows with their stance, or every other connector's channel list.
 export function ConnectorBindingRows(
-  { row, canUnbind, onUnbind }: {
-    readonly row: GateConnectorRow
+  { bindings, targets, canUnbind, onUnbind }: {
+    readonly bindings: GateConnectorBindings
+    readonly targets: readonly GateConnectorTarget[] | null
     readonly canUnbind: boolean
     readonly onUnbind: (label: string, body: Record<string, string>) => void
   },
 ) {
-  if (row.bindings.kind === 'unreadable') {
-    return html`<span className="ap-error" role="alert" style=${{ fontSize: 'var(--fs-12)' }}>바인딩 저장소를 읽지 못함: ${row.bindings.error}</span>`
+  if (bindings.kind === 'unreadable') {
+    return html`<span className="ap-error" role="alert" style=${{ fontSize: 'var(--fs-12)' }}>바인딩 저장소를 읽지 못함: ${bindings.error}</span>`
   }
-  const directMessages = row.directMessages?.rows ?? null
   const rows: readonly {
     readonly key: string
     readonly label: string
     readonly keeper: string
     readonly stance: string | null
-    readonly source: GateConnectorBinding | GateConnectorTarget | GateConnectorDirectMessagesRow
-  }[] = [
-    ...(row.targets !== null
-      ? row.targets.map((t) => ({
-          key: `${t.target_kind}:${t.target_id}`,
-          label: targetLabel(t.target_kind, t.target_id),
-          keeper: t.keeper_name,
-          stance: stanceLabel(t),
-          source: t,
-        }))
-      : row.bindings.rows.map((b) => ({
-          key: `${b.channel_id}:${b.keeper_name}`,
-          label: targetLabel('channel', b.channel_id),
-          keeper: b.keeper_name,
-          stance: null,
-          source: b,
-        }))),
-    ...(directMessages?.kind === 'read'
-      ? directMessages.rows.map((d) => ({
-          key: `direct_messages:${d.team_id}`,
-          label: targetLabel('direct_messages', d.team_id),
-          keeper: d.keeper_name,
-          stance: null,
-          source: d,
-        }))
-      : []),
-  ]
-  const directMessagesError = directMessages?.kind === 'unreadable'
-    ? html`<span className="ap-error" role="alert" style=${{ fontSize: 'var(--fs-12)' }}>DM 연결 파일을 읽지 못함: ${directMessages.error}</span>`
-    : null
-  if (rows.length === 0) return html`${directMessagesError}<span className="dtable-absent" style=${{ fontSize: 'var(--fs-12)' }}>바인딩 없음</span>`
-  return html`${directMessagesError}${rows.map((r) => html`
+    readonly source: GateConnectorBinding | GateConnectorTarget
+  }[] = targets !== null
+    ? targets.map((t) => ({
+        key: `${t.target_kind}:${t.target_id}`,
+        label: targetLabel(t.target_kind, t.target_id),
+        keeper: t.keeper_name,
+        stance: stanceLabel(t),
+        source: t,
+      }))
+    : bindings.rows.map((b) => ({
+        key: `${b.channel_id}:${b.keeper_name}`,
+        label: targetLabel('channel', b.channel_id),
+        keeper: b.keeper_name,
+        stance: null,
+        source: b,
+      }))
+  if (rows.length === 0) return html`<span className="dtable-absent" style=${{ fontSize: 'var(--fs-12)' }}>바인딩 없음</span>`
+  return html`${rows.map((r) => html`
     <div key=${r.key} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-0)', fontSize: 'var(--fs-12)' }}>
       <div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <span className="mono">${r.label} → ${r.keeper}</span>

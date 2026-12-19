@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<2269de556a4f314d2fb26fcb364aa0df>>
+ * @generated SignedSource<<bd1af2036aac3efd898d514ee9d0c73a>>
  * @lightSyntaxTransform
  */
 
@@ -9,9 +9,8 @@
 
 import { ConcreteRequest } from 'relay-runtime';
 export type GateConnectorConnection = "CONNECTED" | "CONNECTED_UNAVAILABLE" | "DISCONNECTED" | "OFFLINE" | "STALE" | "%future added value";
-export type GateConnectorSlackAppKind = "KEEPER" | "SHARED" | "%future added value";
-export type GateConnectorSlackAppPhase = "CLOSED" | "NOT_CONFIGURED" | "OPEN" | "REFUSED" | "ROWS_REMAIN" | "VERIFYING" | "%future added value";
-export type GateConnectorTargetKind = "CHANNEL" | "DIRECT_MESSAGES" | "SERVER" | "%future added value";
+export type GateConnectorSlackAppPhase = "CLOSED" | "OPEN" | "REFUSED" | "VERIFYING" | "%future added value";
+export type GateConnectorTargetKind = "CHANNEL" | "SERVER" | "%future added value";
 export type KeeperChannelBindingsQuery$variables = Record<PropertyKey, never>;
 export type KeeperChannelBindingsQuery$data = {
   readonly gateConnectors: ReadonlyArray<{
@@ -28,7 +27,7 @@ export type KeeperChannelBindingsQuery$data = {
       // This will never be '%other', but we need some
       // value in case none of the concrete values match.
       readonly __typename: "%other";
-    };
+    } | null | undefined;
     readonly connection: GateConnectorConnection;
     readonly connectorId: string;
     readonly displayName: string;
@@ -36,8 +35,7 @@ export type KeeperChannelBindingsQuery$data = {
       readonly slackApps: {
         readonly apps: ReadonlyArray<{
           readonly connected: boolean;
-          readonly keeperName: string | null | undefined;
-          readonly kind: GateConnectorSlackAppKind;
+          readonly keeperName: string;
           readonly phase: GateConnectorSlackAppPhase;
         }>;
       } | null | undefined;
@@ -54,17 +52,10 @@ var v0 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "kind",
-  "storageKey": null
-},
-v1 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
   "name": "keeperName",
   "storageKey": null
 },
-v2 = [
+v1 = [
   {
     "alias": null,
     "args": null,
@@ -120,8 +111,14 @@ v2 = [
                 "name": "targets",
                 "plural": true,
                 "selections": [
-                  (v0/*:: as any*/),
-                  (v1/*:: as any*/)
+                  {
+                    "alias": null,
+                    "args": null,
+                    "kind": "ScalarField",
+                    "name": "kind",
+                    "storageKey": null
+                  },
+                  (v0/*:: as any*/)
                 ],
                 "storageKey": null
               }
@@ -171,7 +168,6 @@ v2 = [
                 "plural": true,
                 "selections": [
                   (v0/*:: as any*/),
-                  (v1/*:: as any*/),
                   {
                     "alias": null,
                     "args": null,
@@ -205,7 +201,7 @@ return {
     "kind": "Fragment",
     "metadata": null,
     "name": "KeeperChannelBindingsQuery",
-    "selections": (v2/*:: as any*/),
+    "selections": (v1/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
@@ -214,19 +210,19 @@ return {
     "argumentDefinitions": [],
     "kind": "Operation",
     "name": "KeeperChannelBindingsQuery",
-    "selections": (v2/*:: as any*/)
+    "selections": (v1/*:: as any*/)
   },
   "params": {
-    "cacheID": "b68e9a42791a1bd4287bb0fd13b3b85c",
+    "cacheID": "452f17dddb6810b52d6cf2c9afd1235d",
     "id": null,
     "metadata": {},
     "name": "KeeperChannelBindingsQuery",
     "operationKind": "query",
-    "text": "query KeeperChannelBindingsQuery {\n  gateConnectors {\n    connectorId\n    displayName\n    connection\n    bindings {\n      __typename\n      ... on GateConnectorBindingsRead {\n        targets {\n          kind\n          keeperName\n        }\n      }\n      ... on GateConnectorBindingsUnreadable {\n        reason\n      }\n    }\n    gateway {\n      slackApps {\n        apps {\n          kind\n          keeperName\n          phase\n          connected\n        }\n      }\n    }\n  }\n}\n"
+    "text": "query KeeperChannelBindingsQuery {\n  gateConnectors {\n    connectorId\n    displayName\n    connection\n    bindings {\n      __typename\n      ... on GateConnectorBindingsRead {\n        targets {\n          kind\n          keeperName\n        }\n      }\n      ... on GateConnectorBindingsUnreadable {\n        reason\n      }\n    }\n    gateway {\n      slackApps {\n        apps {\n          keeperName\n          phase\n          connected\n        }\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "a29c92858abe6a71fafb3933af62bf2a";
+(node as any).hash = "c6c7500514a0d58e41a4ddd3f79d6133";
 
 export default node;

@@ -49,12 +49,10 @@ const DISCORD_GQL_ROW: GateConnectorsReadQuery$data['gateConnectors'][number] = 
       },
     ],
   },
-  directMessages: null,
   gateway: {
     enabled: true,
     state: 'CONNECTED',
     botTokenPresent: true,
-    appTokenPresent: null,
     triggerPolicy: 'mention_or_thread',
     lastReadyAt: '2026-12-13T10:00:00Z',
     directory: {
@@ -79,37 +77,22 @@ const SLACK_GQL_ROW: GateConnectorsReadQuery$data['gateConnectors'][number] = {
   connected: true,
   enabled: true,
   configState: { state: 'INVALID', reason: 'socket mode rejected' },
-  error: 'dm file unreadable',
+  error: 'app folder unreadable',
   botTokenPresent: null,
-  credentialSource: 'ENV',
-  bindingShape: 'CHANNEL_AND_DIRECT_MESSAGES',
-  bindings: {
-    __typename: 'GateConnectorBindingsRead',
-    targets: [
-      { kind: 'CHANNEL', targetId: 'C100', keeperName: 'luna', stance: null },
-      { kind: 'DIRECT_MESSAGES', targetId: 'T100', keeperName: 'sangsu', stance: null },
-    ],
-  },
-  directMessages: {
-    workspaceId: 'T100',
-    rows: {
-      __typename: 'GateConnectorDirectMessagesRead',
-      rows: [{ teamId: 'T100', keeperName: 'sangsu' }],
-    },
-  },
+  credentialSource: null,
+  bindingShape: null,
+  bindings: null,
   gateway: {
     enabled: true,
     state: 'RECONNECT_PENDING',
-    botTokenPresent: true,
-    appTokenPresent: true,
+    botTokenPresent: null,
     triggerPolicy: 'mention_only',
     lastReadyAt: null,
     directory: null,
     slackApps: {
       apps: [
         {
-          kind: 'SHARED',
-          keeperName: null,
+          keeperName: 'sangsu',
           phase: 'OPEN',
           connected: true,
           gatewayState: 'CONNECTED',
@@ -118,23 +101,18 @@ const SLACK_GQL_ROW: GateConnectorsReadQuery$data['gateConnectors'][number] = {
           workspaceId: 'T100',
           workspaceName: null,
           error: null,
-          remainingChannels: [],
-          remainingDirectMessages: [],
           grantedScopes: null,
         },
         {
-          kind: 'KEEPER',
           keeperName: 'luna',
-          phase: 'ROWS_REMAIN',
+          phase: 'REFUSED',
           connected: false,
           gatewayState: 'DISCONNECTED',
           botUserId: null,
           botName: null,
           workspaceId: 'T100',
           workspaceName: '\u3000',
-          error: null,
-          remainingChannels: ['C100'],
-          remainingDirectMessages: ['T100'],
+          error: 'another app uses this bot',
           grantedScopes: null,
         },
       ],
@@ -162,7 +140,6 @@ const IMESSAGE_GQL_ROW: GateConnectorsReadQuery$data['gateConnectors'][number] =
     __typename: 'GateConnectorBindingsRead',
     targets: [{ kind: 'CHANNEL', targetId: 'chat-1', keeperName: 'sangsu', stance: null }],
   },
-  directMessages: null,
   gateway: null,
   imessageConfig: {
     replyMode: 'self-chat',
@@ -219,7 +196,6 @@ describe('api/gate-connectors-read', () => {
         __typename: 'GateConnectorBindingsUnreadable',
         reason: 'binding store missing',
       },
-      directMessages: null,
       gateway: null,
       imessageConfig: null,
       imessage: null,
@@ -240,13 +216,11 @@ describe('api/gate-connectors-read', () => {
       error: '',
       bot_token_present: true,
       credential_source: 'file',
-      binding_store_read_ok: true,
       bindings: { kind: 'read', rows: [{ channel_id: '1001', keeper_name: 'sangsu' }] },
       targets: [
         { target_kind: 'channel', target_id: '1001', keeper_name: 'sangsu', trigger: null, unmentioned: 'passive' },
         { target_kind: 'server', target_id: '2001', keeper_name: 'sol', trigger: 'mention_only', unmentioned: 'wake' },
       ],
-      directMessages: null,
       imessage: null,
     })
     expect(discord?.gateway).toMatchObject({
@@ -268,21 +242,25 @@ describe('api/gate-connectors-read', () => {
     })
 
     // CONNECTED_UNAVAILABLE maps to wire status 'offline' while preserving connected=true.
+    // Slack keeps no binding rows and no bot socket of its own: its state is its Keeper apps.
     expect(slack).toMatchObject({
       connector_id: 'slack',
       status: 'offline',
       connected: true,
-      error: 'dm file unreadable',
-      credential_source: 'env',
-      bindings: { kind: 'read', rows: [{ channel_id: 'C100', keeper_name: 'luna' }] },
+      error: 'app folder unreadable',
+      bindings: null,
       targets: null,
-      directMessages: {
-        workspaceId: 'T100',
-        rows: { kind: 'read', rows: [{ team_id: 'T100', keeper_name: 'sangsu' }] },
-      },
     })
+    expect(slack?.credential_source).toBeUndefined()
+    expect(slack?.bot_token_present).toBeUndefined()
     expect(slack?.gateway?.config_state).toEqual({ state: 'invalid', reason: 'socket mode rejected' })
-    expect(slack?.gateway?.app_token_present).toBe(true)
+    expect(slack?.gateway?.bot_token_present).toBeNull()
+    expect(slack?.gateway?.last_ready_at).toBe('')
+    expect(slack?.gateway?.directory).toBeNull()
+    expect(slack?.gateway?.slackApps?.apps.map((app) => [app.keeper_name, app.phase])).toEqual([
+      ['sangsu', 'open'],
+      ['luna', 'refused'],
+    ])
     expect(slack?.gateway?.slackApps?.stray_files).toEqual(['orphan.toml'])
     expect(slack?.gateway?.slackApps?.apps[1]?.workspace_name).toBe('\u3000')
 
@@ -292,7 +270,6 @@ describe('api/gate-connectors-read', () => {
       enabled: false,
       bot_token_present: true,
       credential_source: 'file',
-      binding_store_read_ok: false,
       bindings: { kind: 'unreadable', error: 'binding store missing' },
       targets: null,
     })
@@ -321,27 +298,20 @@ describe('api/gate-connectors-read', () => {
     })
   })
 
-  it('preserves Discord bindShape when bindings are unreadable and decodes Slack unreadable directMessages', () => {
+  it('keeps Discord targets when bindings are unreadable and refuses half a binding store', () => {
     const discordUnreadable: GateConnectorsReadQuery$data['gateConnectors'][number] = {
       ...DISCORD_GQL_ROW,
       bindings: { __typename: 'GateConnectorBindingsUnreadable', reason: 'corrupt json' },
     }
-    const slackDmUnreadable: GateConnectorsReadQuery$data['gateConnectors'][number] = {
-      ...SLACK_GQL_ROW,
-      directMessages: {
-        workspaceId: null,
-        rows: { __typename: 'GateConnectorDirectMessagesUnreadable', reason: 'dm permission denied' },
-      },
-    }
-    const decoded = decodeRelayGateConnectors([discordUnreadable, slackDmUnreadable])
+    const decoded = decodeRelayGateConnectors([discordUnreadable])
     expect(decoded.ok).toBe(true)
     if (!decoded.ok) return
     expect(decoded.value[0]?.bindings).toEqual({ kind: 'unreadable', error: 'corrupt json' })
     expect(decoded.value[0]?.targets).toEqual([])
-    expect(decoded.value[1]?.directMessages).toEqual({
-      workspaceId: null,
-      rows: { kind: 'unreadable', error: 'dm permission denied' },
-    })
+
+    // A connector either keeps binding rows (both fields) or keeps none (both null).
+    expect(decodeRelayGateConnectors([{ ...DISCORD_GQL_ROW, bindings: null }]).ok).toBe(false)
+    expect(decodeRelayGateConnectors([{ ...DISCORD_GQL_ROW, bindingShape: null }]).ok).toBe(false)
   })
 
   it('fails closed on future enum values and unknown union members', () => {
@@ -357,11 +327,27 @@ describe('api/gate-connectors-read', () => {
     expect(
       decodeRelayGateConnectors([{ ...DISCORD_GQL_ROW, bindings: { __typename: '%other' } }]).ok,
     ).toBe(false)
+    const slackApps = SLACK_GQL_ROW.gateway!.slackApps!
+    const firstApp = slackApps.apps[0]!
     expect(
       decodeRelayGateConnectors([
         {
           ...SLACK_GQL_ROW,
-          directMessages: { workspaceId: 'T100', rows: { __typename: '%other' } },
+          gateway: {
+            ...SLACK_GQL_ROW.gateway!,
+            slackApps: { ...slackApps, apps: [{ ...firstApp, phase: '%future added value' }] },
+          },
+        },
+      ]).ok,
+    ).toBe(false)
+    expect(
+      decodeRelayGateConnectors([
+        {
+          ...SLACK_GQL_ROW,
+          gateway: {
+            ...SLACK_GQL_ROW.gateway!,
+            slackApps: { ...slackApps, apps: [{ ...firstApp, keeperName: '  ' }] },
+          },
         },
       ]).ok,
     ).toBe(false)

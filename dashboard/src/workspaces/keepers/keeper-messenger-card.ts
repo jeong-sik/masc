@@ -59,9 +59,6 @@ function describeChannelBinding(ch: KeeperChannel): string {
   const parts: string[] = []
   if (ch.channels > 0) parts.push(`채널 ${ch.channels}곳`)
   if (ch.servers > 0) parts.push(`서버 전체 ${ch.servers}곳`)
-  if (ch.directMessages > 0) {
-    parts.push(ch.directMessages === 1 ? '워크스페이스 DM 연결' : `워크스페이스 DM ${ch.directMessages}곳`)
-  }
   return parts.length > 0 ? parts.join(' · ') : '채팅방 연결됨'
 }
 

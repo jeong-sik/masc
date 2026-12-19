@@ -72,21 +72,27 @@ function keeper(name: string): KeeperRosterItem {
 }
 
 type TargetRow = { kind: string; keeperName: string }
+type SlackAppRow = { keeperName: string; phase: string; connected: boolean }
 
 /** A connector as `Query.gateConnectors` answers it, with bindings the server could read. */
-function connector(
-  connectorId: string,
-  displayName: string,
-  connection: string,
-  targets: readonly TargetRow[],
-  slackApps?: readonly { kind: string; keeperName: string | null; phase: string; connected: boolean }[],
-) {
+function connector(connectorId: string, displayName: string, connection: string, targets: readonly TargetRow[]) {
   return {
     connectorId,
     displayName,
     connection,
     bindings: { __typename: 'GateConnectorBindingsRead', targets },
-    gateway: slackApps ? { slackApps: { apps: slackApps } } : null,
+    gateway: null,
+  }
+}
+
+/** Slack as the server answers it: no binding rows, one app per Keeper. */
+function slackConnector(connection: string, apps: readonly SlackAppRow[]) {
+  return {
+    connectorId: 'slack',
+    displayName: 'Slack',
+    connection,
+    bindings: null,
+    gateway: { slackApps: { apps } },
   }
 }
 
@@ -101,11 +107,10 @@ function unreadableConnector(connectorId: string, displayName: string, reason: s
 
 const channel = (keeperName: string): TargetRow => ({ kind: 'CHANNEL', keeperName })
 const server = (keeperName: string): TargetRow => ({ kind: 'SERVER', keeperName })
-const directMessages = (keeperName: string): TargetRow => ({ kind: 'DIRECT_MESSAGES', keeperName })
 
 const FLEET = [
   connector('discord', 'Discord', 'CONNECTED', [server('alpha'), channel('alpha'), channel('alpha'), channel('beta')]),
-  connector('slack', 'Slack', 'DISCONNECTED', [channel('alpha'), directMessages('alpha')]),
+  slackConnector('DISCONNECTED', [{ keeperName: 'alpha', phase: 'OPEN', connected: false }]),
   connector('imessage', 'iMessage', 'OFFLINE', [channel('beta')]),
 ]
 
@@ -166,15 +171,16 @@ describe('Keeper channel bindings', () => {
       unreadableConnector('telegram', 'Telegram', 'bindings: not json'),
     ] as never)
     const discord = (channels: number, servers: number): KeeperChannel =>
-      ({ connectorId: 'discord', displayName: 'Discord', connection: 'connected', channels, servers, directMessages: 0 })
+      ({ connectorId: 'discord', displayName: 'Discord', connection: 'connected', channels, servers })
+    // Slack keeps no rows: alpha reaches it through its own app, and Slack is not an unread connector.
     expect(read.ok && [...read.value.byKeeper.entries()]).toEqual([
       ['alpha', [
         discord(2, 1),
-        { connectorId: 'slack', displayName: 'Slack', connection: 'disconnected', channels: 1, servers: 0, directMessages: 1 },
+        { connectorId: 'slack', displayName: 'Slack', connection: 'disconnected', channels: 0, servers: 0, ownApp: true },
       ]],
       ['beta', [
         discord(1, 0),
-        { connectorId: 'imessage', displayName: 'iMessage', connection: 'offline', channels: 1, servers: 0, directMessages: 0 },
+        { connectorId: 'imessage', displayName: 'iMessage', connection: 'offline', channels: 1, servers: 0 },
       ]],
     ])
     expect(read.ok && read.value.unread).toEqual([
@@ -198,10 +204,10 @@ describe('Keeper channel bindings', () => {
     const alpha = view.container.querySelector('[data-keeper="alpha"]')
     expect(chipsOf(alpha)).toEqual([
       ['discord', 'connected', 'Discord · 서버 1곳, 채널 2곳'],
-      ['slack', 'disconnected', 'Slack · 채널 1곳, DM 1곳 · 연결 끊김'],
+      ['slack', 'disconnected', 'Slack · 전용 앱 · 연결 끊김'],
     ])
     expect(alpha?.querySelector('[data-testid="keeper-channel-chips"]')?.getAttribute('aria-label'))
-      .toBe('묶인 채널: Discord · 서버 1곳, 채널 2곳; Slack · 채널 1곳, DM 1곳 · 연결 끊김')
+      .toBe('묶인 채널: Discord · 서버 1곳, 채널 2곳; Slack · 전용 앱 · 연결 끊김')
     // A connector with a glyph is drawn as its mark, one without as the first letter of its name.
     expect(alpha?.querySelector('[data-connector="discord"] svg path')?.getAttribute('d')).toMatch(/^M/)
     expect(alpha?.querySelector('[data-connector="slack"] svg')).toBeNull()
@@ -266,12 +272,12 @@ describe('Keeper channel bindings', () => {
     failed.unmount()
 
     resourceCache.clearAll()
-    await primeBindings([FLEET[0], unreadableConnector('slack', 'Slack', 'bindings: not json')])
+    await primeBindings([FLEET[0], unreadableConnector('telegram', 'Telegram', 'bindings: not json')])
     const partial = renderRoster([keeper('alpha')])
     // The connectors that were read still mark their Keepers.
     expect(chipsOf(partial.container).map(([connectorId]) => connectorId)).toEqual(['discord'])
     expect(partial.getByTestId('keeper-channels-unread').textContent)
-      .toContain('Slack 묶인 채널 읽기 실패: bindings: not json')
+      .toContain('Telegram 묶인 채널 읽기 실패: bindings: not json')
   })
 
   it('reads again when the server announces a connector change', async () => {
@@ -308,7 +314,7 @@ describe('Keeper channel bindings', () => {
     const asked = () => vi.mocked(fetchRelayQuery).mock.calls.length
     const discord = (connection: string) => [
       connector('discord', 'Discord', connection, [channel('alpha')]),
-      unreadableConnector('slack', 'Slack', 'bindings: not json'),
+      unreadableConnector('telegram', 'Telegram', 'bindings: not json'),
     ]
     const Screen = () => {
       useKeeperChannelBindings(true)
@@ -319,7 +325,7 @@ describe('Keeper channel bindings', () => {
     const marks = () => chipsOf(view.container.querySelector('[data-keeper="alpha"]')).map(([connectorId, connection]) => `${connectorId}:${connection}`)
     const notice = () => view.container.querySelector('[data-testid="keeper-channels-unread"]')
     await waitFor(() => expect(marks()).toEqual(['discord:connected']))
-    expect(notice()?.textContent).toContain('Slack 묶인 채널 읽기 실패: bindings: not json')
+    expect(notice()?.textContent).toContain('Telegram 묶인 채널 읽기 실패: bindings: not json')
 
     // The read after a connector change meets a server that is down. A hook that followed the kept value
     // would ask without end, so past a few answers the server stops answering and the count below fails.
@@ -330,7 +336,7 @@ describe('Keeper channel bindings', () => {
     resourceCache.invalidateTopics(['gate_connector'])
     await waitFor(() => expect(notice()?.textContent).toContain('묶인 채널 표시 · 마지막 조회 · 갱신 실패: Bad Gateway'))
     // The kept answer still says which connector it could not read; the failure does not replace that.
-    expect(notice()?.textContent).toContain('Slack 묶인 채널 읽기 실패: bindings: not json')
+    expect(notice()?.textContent).toContain('Telegram 묶인 채널 읽기 실패: bindings: not json')
     expect(marks()).toEqual(['discord:connected'])
     await new Promise((resolve) => setTimeout(resolve, 30))
     expect(asked()).toBe(2)
@@ -344,60 +350,29 @@ describe('Keeper channel bindings', () => {
     expect(asked()).toBe(3)
   })
 
-  it('marks Keepers using their own Slack app on the roster and header', async () => {
+  it('marks Keepers using their own Slack app on the roster, and no Keeper whose app was refused', async () => {
     await primeBindings([
-      connector('slack', 'Slack', 'CONNECTED', [channel('gamma')], [
-        { kind: 'SHARED', keeperName: null, phase: 'NOT_CONFIGURED', connected: false },
-        { kind: 'KEEPER', keeperName: 'alpha', phase: 'OPEN', connected: true },
-        { kind: 'KEEPER', keeperName: 'beta', phase: 'CLOSED', connected: false },
-        { kind: 'KEEPER', keeperName: 'gamma', phase: 'ROWS_REMAIN', connected: false },
+      slackConnector('CONNECTED', [
+        { keeperName: 'alpha', phase: 'OPEN', connected: true },
+        { keeperName: 'beta', phase: 'CLOSED', connected: false },
+        { keeperName: 'gamma', phase: 'REFUSED', connected: false },
       ]),
     ])
     const view = renderRoster([keeper('alpha'), keeper('beta'), keeper('gamma')])
-    expect(chipsOf(view.container.querySelector('[data-keeper="alpha"]'))).toEqual([
-      ['slack', 'connected', 'Slack · 전용 앱'],
-    ])
-    expect(chipsOf(view.container.querySelector('[data-keeper="beta"]'))).toEqual([
-      ['slack', 'unavailable', 'Slack · 전용 앱 · 사용 불가'],
-    ])
-    // ROWS_REMAIN stays on the shared route and inherits the SHARED app row's offline state,
-    // never the connector-wide CONNECTED aggregate driven by alpha's own app.
-    expect(chipsOf(view.container.querySelector('[data-keeper="gamma"]'))).toEqual([
-      ['slack', 'offline', 'Slack · 채널 1곳 · 오프라인'],
-    ])
+    const marks = (name: string) =>
+      chipsOf(view.container.querySelector(`[data-keeper="${name}"]`)).map(([connectorId, connection]) => [connectorId, connection])
+    expect(marks('alpha')).toEqual([['slack', 'connected']])
+    expect(marks('beta')).toEqual([['slack', 'unavailable']])
+    expect(marks('gamma')).toEqual([])
   })
 
-  it('uses the SHARED app row state for shared-route Keepers on a mixed Slack server', async () => {
-    await primeBindings([
-      connector('slack', 'Slack', 'CONNECTED', [channel('bob')], [
-        { kind: 'SHARED', keeperName: null, phase: 'CLOSED', connected: false },
-        { kind: 'KEEPER', keeperName: 'alice', phase: 'OPEN', connected: true },
-      ]),
-    ])
-    const view = renderRoster([keeper('alice'), keeper('bob')])
-    expect(chipsOf(view.container.querySelector('[data-keeper="alice"]'))).toEqual([
-      ['slack', 'connected', 'Slack · 전용 앱'],
-    ])
-    expect(chipsOf(view.container.querySelector('[data-keeper="bob"]'))).toEqual([
-      ['slack', 'unavailable', 'Slack · 채널 1곳 · 사용 불가'],
-    ])
-  })
-
-  it('fails closed when a KEEPER Slack app row has no keeperName or SHARED has an invalid phase', () => {
-    const missingName = decodeKeeperChannelBindings([
-      connector('slack', 'Slack', 'CONNECTED', [], [
-        { kind: 'SHARED', keeperName: null, phase: 'NOT_CONFIGURED', connected: false },
-        { kind: 'KEEPER', keeperName: '  ', phase: 'OPEN', connected: true },
-      ]),
-    ] as never)
-    expect(missingName.ok).toBe(false)
-
-    const badShared = decodeKeeperChannelBindings([
-      connector('slack', 'Slack', 'CONNECTED', [], [
-        { kind: 'SHARED', keeperName: null, phase: 'ROWS_REMAIN', connected: false },
-      ]),
-    ] as never)
-    expect(badShared.ok).toBe(false)
+  it('fails closed when a Slack app row has no keeperName or an unknown phase', () => {
+    expect(decodeKeeperChannelBindings([
+      slackConnector('CONNECTED', [{ keeperName: '  ', phase: 'OPEN', connected: true }]),
+    ] as never).ok).toBe(false)
+    expect(decodeKeeperChannelBindings([
+      slackConnector('CONNECTED', [{ keeperName: 'alpha', phase: 'PAUSED', connected: false }]),
+    ] as never).ok).toBe(false)
   })
 
   it('sends nothing for a session that is not a member', async () => {

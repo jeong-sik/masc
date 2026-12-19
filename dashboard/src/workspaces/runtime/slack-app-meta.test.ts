@@ -10,7 +10,6 @@ import { slackAppMissingScopes, slackAppMissingScopesNote } from './slack-app-me
 
 function keeperApp(granted_scopes: readonly string[] | null): SlackAppRow {
   return {
-    kind: 'keeper',
     keeper_name: 'sol',
     phase: 'open',
     connected: true,
@@ -20,8 +19,6 @@ function keeperApp(granted_scopes: readonly string[] | null): SlackAppRow {
     workspace_id: 'TSOL',
     workspace_name: null,
     error: null,
-    remaining_channels: [],
-    remaining_direct_messages: [],
     granted_scopes: granted_scopes === null ? null : [...granted_scopes],
   }
 }

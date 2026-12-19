@@ -7438,6 +7438,74 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
   Alcotest.(check string) "switching keeps an unlisted id" "999"
     (modal_value "channel" (switched [ ("channel", "999") ]));
 
+  (* Slack keeps no binding rows ([configured_bindings = None]): each Keeper
+     answers through its own app. Selected or not, the bind form never names
+     it. *)
+  let slack_row : Wire_runtime.connector_row =
+    {
+      connector_id = "slack";
+      display_name = "Slack";
+      connection = Wire_runtime.Connector_connected;
+      error = None;
+      configured_bindings = None;
+      gateway = None;
+    }
+  in
+  let m_slack_selected =
+    {
+      m_conn with
+      runtime =
+        {
+          (Runtime_store.apply_connectors ~observed_at:t0
+             (slack_row :: picker_connectors) m_conn.runtime)
+          with
+          connector_selected_index = 0;
+        };
+    }
+  in
+  Alcotest.(check (option string)) "the selected connector is Slack" (Some "slack")
+    (Option.map
+       (fun (c : Wire_runtime.connector_row) -> c.connector_id)
+       (Runtime_store.selected_connector m_slack_selected.runtime));
+  let m_slack_bind, _ = step m_slack_selected (char_key "n") in
+  let rec cycled_connectors count m seen =
+    if count <= 0 then seen
+    else
+      let next = after Keymap.Input.Right m in
+      cycled_connectors (count - 1) next (modal_value "connector" next :: seen)
+  in
+  let offered =
+    cycled_connectors (List.length picker_connectors + 1) m_slack_bind
+      [ modal_value "connector" m_slack_bind ]
+  in
+  let rows_connector_ids =
+    List.map
+      (fun (c : Wire_runtime.connector_row) -> c.connector_id)
+      picker_connectors
+  in
+  Alcotest.(check (list string))
+    "the bind form offers exactly the connectors with binding rows"
+    (List.sort_uniq String.compare rows_connector_ids)
+    (List.sort_uniq String.compare offered);
+  let _, slack_bind_cmds =
+    step
+      (with_modal_fields [ ("channel", "C01ENG"); ("keeper", "alpha") ] m_slack_bind)
+      (mk_key Keymap.Input.Enter)
+  in
+  Alcotest.(check bool)
+    "the bind form opened on Slack posts one binding, to a connector with rows"
+    true
+    (match
+       List.filter_map
+         (function
+           | Cmd.Http_post { req = Cmd.Post_connector_bind { connector; _ }; _ } ->
+               Some connector
+           | _ -> None)
+         slack_bind_cmds
+     with
+     | [ connector ] -> List.mem connector rows_connector_ids
+     | _ -> false);
+
   (* 6. Wave 3 adversarial review regressions (#416 & #417) *)
   (* 6b. Activity backfill deduplicates by seq and orders newest-first *)
   let act_items : Wire_infra.activity_event_item list =

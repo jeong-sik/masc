@@ -19,7 +19,6 @@ import type {
   GateConnectorGatewayState,
   GateConnectorImessagePollState,
   GateConnectorImessageReplyMode,
-  GateConnectorSlackAppKind,
   GateConnectorSlackAppPhase,
   GateConnectorTargetKind,
   GateConnectorUnmentioned,
@@ -44,8 +43,6 @@ import type {
   DirectoryState,
   GateConnectorBinding,
   GateConnectorBindings,
-  GateConnectorDirectMessages,
-  GateConnectorDirectMessagesRow,
   GateConnectorGateway,
   GateConnectorRow,
   GateConnectorsResponse,
@@ -93,26 +90,10 @@ export const gateConnectorsReadQuery = graphql`
           reason
         }
       }
-      directMessages {
-        workspaceId
-        rows {
-          __typename
-          ... on GateConnectorDirectMessagesRead {
-            rows {
-              teamId
-              keeperName
-            }
-          }
-          ... on GateConnectorDirectMessagesUnreadable {
-            reason
-          }
-        }
-      }
       gateway {
         enabled
         state
         botTokenPresent
-        appTokenPresent
         triggerPolicy
         lastReadyAt
         directory {
@@ -125,7 +106,6 @@ export const gateConnectorsReadQuery = graphql`
         }
         slackApps {
           apps {
-            kind
             keeperName
             phase
             connected
@@ -135,8 +115,6 @@ export const gateConnectorsReadQuery = graphql`
             workspaceId
             workspaceName
             error
-            remainingChannels
-            remainingDirectMessages
             grantedScopes
           }
           strayFiles
@@ -323,37 +301,17 @@ function mapDirectoryPhase(
   }
 }
 
-function mapSlackAppKind(
-  kind: GateConnectorSlackAppKind,
-  connectorId: string,
-): Result<SlackAppRow['kind'], ApiError> {
-  switch (kind) {
-    case 'SHARED':
-      return ok('shared')
-    case 'KEEPER':
-      return ok('keeper')
-    default: {
-      const unexpected: '%future added value' = kind
-      return err(decodeError(`${connectorId}: unknown GateConnectorSlackAppKind ${String(unexpected)}`))
-    }
-  }
-}
-
 function mapSlackAppPhase(
   phase: GateConnectorSlackAppPhase,
   connectorId: string,
 ): Result<SlackAppPhase, ApiError> {
   switch (phase) {
-    case 'NOT_CONFIGURED':
-      return ok('not_configured')
     case 'VERIFYING':
       return ok('verifying')
     case 'OPEN':
       return ok('open')
     case 'CLOSED':
       return ok('closed')
-    case 'ROWS_REMAIN':
-      return ok('rows_remain')
     case 'REFUSED':
       return ok('refused')
     default: {
@@ -407,14 +365,12 @@ function mapUnmentioned(
 function mapTargetKind(
   kind: GateConnectorTargetKind,
   connectorId: string,
-): Result<'channel' | 'server' | 'direct_messages', ApiError> {
+): Result<GateConnectorTarget['target_kind'], ApiError> {
   switch (kind) {
     case 'CHANNEL':
       return ok('channel')
     case 'SERVER':
       return ok('server')
-    case 'DIRECT_MESSAGES':
-      return ok('direct_messages')
     default: {
       const unexpected: '%future added value' = kind
       return err(decodeError(`${connectorId}: unknown GateConnectorTargetKind ${String(unexpected)}`))
@@ -458,46 +414,6 @@ function mapImessageReplyMode(
 
 type RelayConnectorPayload = GateConnectorsReadQuery$data['gateConnectors'][number]
 
-function decodeDirectMessages(
-  dm: NonNullable<RelayConnectorPayload['directMessages']>,
-  connectorId: string,
-): Result<GateConnectorDirectMessages, ApiError> {
-  const workspaceId = asNullableNonBlank(dm.workspaceId, `${connectorId}.directMessages.workspaceId`)
-  if (!workspaceId.ok) return workspaceId
-
-  switch (dm.rows.__typename) {
-    case 'GateConnectorDirectMessagesRead': {
-      const rows: GateConnectorDirectMessagesRow[] = []
-      for (const row of dm.rows.rows) {
-        const team_id = asNonBlank(row.teamId)
-        const keeper_name = asNonBlank(row.keeperName)
-        if (team_id === null || keeper_name === null) {
-          return err(decodeError(`${connectorId}: directMessages row has blank teamId or keeperName`))
-        }
-        rows.push({ team_id, keeper_name })
-      }
-      return ok({
-        workspaceId: workspaceId.value,
-        rows: { kind: 'read', rows },
-      })
-    }
-    case 'GateConnectorDirectMessagesUnreadable': {
-      const reason = asNonBlank(dm.rows.reason)
-      if (reason === null) {
-        return err(decodeError(`${connectorId}: GateConnectorDirectMessagesUnreadable requires a reason`))
-      }
-      return ok({
-        workspaceId: workspaceId.value,
-        rows: { kind: 'unreadable', error: reason },
-      })
-    }
-    default: {
-      const unexpected: '%other' = dm.rows.__typename
-      return err(decodeError(`${connectorId}: unknown GateConnectorDirectMessagesRows ${String(unexpected)}`))
-    }
-  }
-}
-
 function decodeGateway(
   gateway: NonNullable<RelayConnectorPayload['gateway']>,
   configState: ConnectorConfigState,
@@ -530,38 +446,25 @@ function decodeGateway(
   if (gateway.slackApps != null) {
     const apps: SlackAppRow[] = []
     for (const app of gateway.slackApps.apps) {
-      const kind = mapSlackAppKind(app.kind, connectorId)
-      if (!kind.ok) return kind
       const phase = mapSlackAppPhase(app.phase, connectorId)
       if (!phase.ok) return phase
       const appGatewayState = mapGatewayState(app.gatewayState, connectorId)
       if (!appGatewayState.ok) return appGatewayState
-      const keeper_name = asNullableNonBlank(app.keeperName, `${connectorId}.slackApps.keeperName`)
-      if (!keeper_name.ok) return keeper_name
+      const keeper_name = asNonBlank(app.keeperName)
+      if (keeper_name === null) return err(decodeError(`${connectorId}: slackApps row has a blank keeperName`))
       const bot_user_id = asNullableNonBlank(app.botUserId, `${connectorId}.slackApps.botUserId`)
       if (!bot_user_id.ok) return bot_user_id
       const workspace_id = asNullableNonBlank(app.workspaceId, `${connectorId}.slackApps.workspaceId`)
       if (!workspace_id.ok) return workspace_id
       const error = asNullableNonBlank(app.error, `${connectorId}.slackApps.error`)
       if (!error.ok) return error
-      const remaining_channels = asNonBlankList(
-        app.remainingChannels,
-        `${connectorId}.slackApps.remainingChannels`,
-      )
-      if (!remaining_channels.ok) return remaining_channels
-      const remaining_direct_messages = asNonBlankList(
-        app.remainingDirectMessages,
-        `${connectorId}.slackApps.remainingDirectMessages`,
-      )
-      if (!remaining_direct_messages.ok) return remaining_direct_messages
       const granted_scopes =
         app.grantedScopes == null
           ? ok(null)
           : asNonBlankList(app.grantedScopes, `${connectorId}.slackApps.grantedScopes`)
       if (!granted_scopes.ok) return granted_scopes
       apps.push({
-        kind: kind.value,
-        keeper_name: keeper_name.value,
+        keeper_name,
         phase: phase.value,
         connected: app.connected,
         gateway_state: appGatewayState.value,
@@ -571,8 +474,6 @@ function decodeGateway(
         workspace_id: workspace_id.value,
         workspace_name: app.workspaceName ?? null,
         error: error.value,
-        remaining_channels: [...remaining_channels.value],
-        remaining_direct_messages: [...remaining_direct_messages.value],
         granted_scopes: granted_scopes.value === null ? null : [...granted_scopes.value],
       })
     }
@@ -591,8 +492,7 @@ function decodeGateway(
     enabled: gateway.enabled,
     config_state: configState,
     gateway_state: state.value,
-    bot_token_present: gateway.botTokenPresent,
-    ...(gateway.appTokenPresent != null ? { app_token_present: gateway.appTokenPresent } : {}),
+    bot_token_present: gateway.botTokenPresent ?? null,
     trigger_policy: triggerPolicy,
     last_ready_at: gateway.lastReadyAt ?? '',
     directory,
@@ -603,17 +503,96 @@ function decodeGateway(
 function decodeBindingShape(
   shape: GateConnectorBindingShape,
   connectorId: string,
-): Result<'channel_only' | 'stanced_targets' | 'channel_and_direct_messages', ApiError> {
+): Result<'channel_only' | 'stanced_targets', ApiError> {
   switch (shape) {
     case 'CHANNEL_ONLY':
       return ok('channel_only')
     case 'STANCED_TARGETS':
       return ok('stanced_targets')
-    case 'CHANNEL_AND_DIRECT_MESSAGES':
-      return ok('channel_and_direct_messages')
     default: {
       const unexpected: '%future added value' = shape
       return err(decodeError(`${connectorId}: unknown GateConnectorBindingShape ${String(unexpected)}`))
+    }
+  }
+}
+
+interface DecodedBindings {
+  readonly bindings: GateConnectorBindings | null
+  readonly targets: readonly GateConnectorTarget[] | null
+}
+
+/**
+ * A connector that keeps binding rows names them and their shape; one that
+ * keeps none (Slack: each Keeper answers through its own app) names neither.
+ */
+function decodeBindings(
+  rawBindings: RelayConnectorPayload['bindings'],
+  rawShape: RelayConnectorPayload['bindingShape'],
+  connectorId: string,
+): Result<DecodedBindings, ApiError> {
+  if (rawBindings == null && rawShape == null) return ok({ bindings: null, targets: null })
+  if (rawBindings == null || rawShape == null) {
+    return err(decodeError(`${connectorId}: bindings and bindingShape must be both present or both null`))
+  }
+  const shape = decodeBindingShape(rawShape, connectorId)
+  if (!shape.ok) return shape
+
+  switch (rawBindings.__typename) {
+    case 'GateConnectorBindingsUnreadable': {
+      const reason = asNonBlank(rawBindings.reason)
+      if (reason === null) {
+        return err(decodeError(`${connectorId}: GateConnectorBindingsUnreadable requires a reason`))
+      }
+      return ok({
+        bindings: { kind: 'unreadable', error: reason },
+        targets: shape.value === 'stanced_targets' ? [] : null,
+      })
+    }
+    case 'GateConnectorBindingsRead': {
+      const channelRows: GateConnectorBinding[] = []
+      const stancedRows: GateConnectorTarget[] = []
+      for (const t of rawBindings.targets) {
+        const targetKind = mapTargetKind(t.kind, connectorId)
+        if (!targetKind.ok) return targetKind
+        const target_id = asNonBlank(t.targetId)
+        const keeper_name = asNonBlank(t.keeperName)
+        if (target_id === null || keeper_name === null) {
+          return err(decodeError(`${connectorId}: binding target has blank id or keeperName`))
+        }
+
+        if (shape.value === 'stanced_targets') {
+          if (t.stance == null) {
+            return err(decodeError(`${connectorId}: STANCED_TARGETS row ${target_id} is missing stance`))
+          }
+          const unmentioned = mapUnmentioned(t.stance.unmentioned, connectorId)
+          if (!unmentioned.ok) return unmentioned
+          const trigger = asNullableNonBlank(t.stance.trigger, `${connectorId}.stance.trigger`)
+          if (!trigger.ok) return trigger
+          stancedRows.push({
+            target_kind: targetKind.value,
+            target_id,
+            keeper_name,
+            trigger: trigger.value,
+            unmentioned: unmentioned.value,
+          })
+          if (targetKind.value === 'channel') {
+            channelRows.push({ channel_id: target_id, keeper_name })
+          }
+        } else {
+          if (targetKind.value !== 'channel') {
+            return err(decodeError(`${connectorId}: CHANNEL_ONLY cannot contain ${t.kind} target`))
+          }
+          channelRows.push({ channel_id: target_id, keeper_name })
+        }
+      }
+      return ok({
+        bindings: { kind: 'read', rows: channelRows },
+        targets: shape.value === 'stanced_targets' ? stancedRows : null,
+      })
+    }
+    default: {
+      const unexpected: '%other' = rawBindings.__typename
+      return err(decodeError(`${connectorId}: unknown GateConnectorBindings ${String(unexpected)}`))
     }
   }
 }
@@ -640,9 +619,6 @@ export function decodeRelayGateConnectors(
     if (!raw.configState) return err(decodeError(`${connector_id}: missing GateConnectorConfigState`))
     const configState = mapConfigState(raw.configState, connector_id)
     if (!configState.ok) return configState
-    const shape = decodeBindingShape(raw.bindingShape, connector_id)
-    if (!shape.ok) return shape
-
     let credential_source: ConnectorCredentialSource | undefined
     if (raw.credentialSource != null) {
       const mapped = mapCredentialSource(raw.credentialSource, connector_id)
@@ -650,90 +626,9 @@ export function decodeRelayGateConnectors(
       credential_source = mapped.value
     }
 
-    let directMessages: GateConnectorDirectMessages | null = null
-    if (shape.value === 'channel_and_direct_messages') {
-      if (raw.directMessages == null) {
-        return err(decodeError(`${connector_id}: CHANNEL_AND_DIRECT_MESSAGES requires directMessages`))
-      }
-      const mappedDm = decodeDirectMessages(raw.directMessages, connector_id)
-      if (!mappedDm.ok) return mappedDm
-      directMessages = mappedDm.value
-    } else if (raw.directMessages != null) {
-      return err(decodeError(`${connector_id}: unexpected directMessages for bindingShape ${raw.bindingShape}`))
-    }
-
-    let binding_store_read_ok: boolean
-    let bindings: GateConnectorBindings
-    let targets: readonly GateConnectorTarget[] | null
-
-    switch (raw.bindings.__typename) {
-      case 'GateConnectorBindingsUnreadable': {
-        const reason = asNonBlank(raw.bindings.reason)
-        if (reason === null) {
-          return err(decodeError(`${connector_id}: GateConnectorBindingsUnreadable requires a reason`))
-        }
-        binding_store_read_ok = false
-        bindings = { kind: 'unreadable', error: reason }
-        targets = shape.value === 'stanced_targets' ? [] : null
-        break
-      }
-      case 'GateConnectorBindingsRead': {
-        binding_store_read_ok = true
-        const channelRows: GateConnectorBinding[] = []
-        const stancedRows: GateConnectorTarget[] = []
-        for (const t of raw.bindings.targets) {
-          const targetKind = mapTargetKind(t.kind, connector_id)
-          if (!targetKind.ok) return targetKind
-          const target_id = asNonBlank(t.targetId)
-          const keeper_name = asNonBlank(t.keeperName)
-          if (target_id === null || keeper_name === null) {
-            return err(decodeError(`${connector_id}: binding target has blank id or keeperName`))
-          }
-
-          if (shape.value === 'stanced_targets') {
-            if (targetKind.value === 'direct_messages') {
-              return err(decodeError(`${connector_id}: STANCED_TARGETS cannot contain DIRECT_MESSAGES`))
-            }
-            if (t.stance == null) {
-              return err(decodeError(`${connector_id}: STANCED_TARGETS row ${target_id} is missing stance`))
-            }
-            const unmentioned = mapUnmentioned(t.stance.unmentioned, connector_id)
-            if (!unmentioned.ok) return unmentioned
-            const trigger = asNullableNonBlank(t.stance.trigger, `${connectorIdOr(connector_id)}.stance.trigger`)
-            if (!trigger.ok) return trigger
-            stancedRows.push({
-              target_kind: targetKind.value,
-              target_id,
-              keeper_name,
-              trigger: trigger.value,
-              unmentioned: unmentioned.value,
-            })
-            if (targetKind.value === 'channel') {
-              channelRows.push({ channel_id: target_id, keeper_name })
-            }
-          } else if (shape.value === 'channel_and_direct_messages') {
-            if (targetKind.value === 'server') {
-              return err(decodeError(`${connector_id}: CHANNEL_AND_DIRECT_MESSAGES cannot contain SERVER target`))
-            }
-            if (targetKind.value === 'channel') {
-              channelRows.push({ channel_id: target_id, keeper_name })
-            }
-          } else {
-            if (targetKind.value !== 'channel') {
-              return err(decodeError(`${connector_id}: CHANNEL_ONLY cannot contain ${t.kind} target`))
-            }
-            channelRows.push({ channel_id: target_id, keeper_name })
-          }
-        }
-        bindings = { kind: 'read', rows: channelRows }
-        targets = shape.value === 'stanced_targets' ? stancedRows : null
-        break
-      }
-      default: {
-        const unexpected: '%other' = raw.bindings.__typename
-        return err(decodeError(`${connector_id}: unknown GateConnectorBindings ${String(unexpected)}`))
-      }
-    }
+    const decodedBindings = decodeBindings(raw.bindings, raw.bindingShape, connector_id)
+    if (!decodedBindings.ok) return decodedBindings
+    const { bindings, targets } = decodedBindings.value
 
     let gateway: GateConnectorGateway | null = null
     if (raw.gateway != null) {
@@ -783,7 +678,6 @@ export function decodeRelayGateConnectors(
       status: status.value,
       connected: raw.connected,
       error: raw.error ?? '',
-      binding_store_read_ok,
       enabled: raw.enabled,
       config_state: configState.value,
       ...(bot_token_present !== undefined ? { bot_token_present } : {}),
@@ -791,16 +685,11 @@ export function decodeRelayGateConnectors(
       ...(imessage_config !== undefined ? { imessage_config } : {}),
       bindings,
       targets,
-      directMessages,
       gateway,
       imessage,
     })
   }
   return ok(rows)
-}
-
-function connectorIdOr(id: string): string {
-  return id
 }
 
 export async function fetchGateConnectorsGql(

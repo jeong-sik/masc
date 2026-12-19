@@ -4100,8 +4100,8 @@ let modal_field_help ~key =
   | "connector" ->
       Some
         (Say.make
-           ~ko:"예: discord, slack, telegram (←→ 로 순환)"
-           ~en:"e.g. discord, slack, telegram (←→ to cycle)")
+           ~ko:"예: discord, telegram (←→ 로 순환)"
+           ~en:"e.g. discord, telegram (←→ to cycle)")
   | "verdict" ->
       Some
         (Say.make ~ko:"허용: approve | reject" ~en:"Allowed: approve | reject")

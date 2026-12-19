@@ -41,7 +41,7 @@ class Tallies(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.state = Path(temp.name)
-        self.flow = Flow(Campaigns(self.state), PROMPTS, always)
+        self.flow = Flow(Campaigns(self.state), PROMPTS, always, lambda _lines: None)
 
     def write(self, outcome: object) -> None:
         assert not isinstance(outcome, Refused), outcome
@@ -97,7 +97,7 @@ class Tallies(unittest.TestCase):
                                     (Then.NEXT, Broken(Cause.DECISION_UNANSWERED, "d"), False),
                                     (Then.NEXT, StoppedByOperator(), True)):
             with self.subTest(then=then, ending=ending), tempfile.TemporaryDirectory() as other:
-                self.flow = Flow(Campaigns(Path(other)), PROMPTS, always)
+                self.flow = Flow(Campaigns(Path(other)), PROMPTS, always, lambda _lines: None)
                 self.open(then=then)
                 self.write((e.Ended(ending, 2.0),))
                 self.assertEqual(self.flow.opens_next(), opens)

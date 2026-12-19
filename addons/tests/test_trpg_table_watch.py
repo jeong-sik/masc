@@ -67,7 +67,7 @@ class Served(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.state = Path(self.temp.name)
-        self.flow = Flow(Campaigns(self.state), PROMPTS, lambda _request: True)
+        self.flow = Flow(Campaigns(self.state), PROMPTS, lambda _request: True, lambda _lines: None)
         opened = self.flow.open("request-1", "두 도적", GOAL, Then.STOP, "ko", (), 1.0, theme="dungeon")
         assert not isinstance(opened, Refused), opened
         self.flow.write(opened)

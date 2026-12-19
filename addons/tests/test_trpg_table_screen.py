@@ -58,7 +58,7 @@ class Wrap(unittest.TestCase):
 
 class Screen(unittest.TestCase):
     def play(self) -> Flow:
-        flow = Flow(Campaigns(self.state), PROMPTS, lambda _request: True)
+        flow = Flow(Campaigns(self.state), PROMPTS, lambda _request: True, lambda _lines: None)
         flow.write(flow.open("request-1", "두 도적이 감옥에서 깨어난다", GOAL, Then.STOP, "ko", (), 1.0))
         listed = flow.listing()[0]["request_id"]
         assert flow.deliver(listed, answered("x", OPENING), 2.0)
@@ -140,7 +140,7 @@ class Screen(unittest.TestCase):
         self.assertIn("  선언을 기다리는 자리: trpg-brin, trpg-kiri", text)
 
     def test_the_screen_says_what_the_table_waits_for(self):
-        flow = Flow(Campaigns(self.state), PROMPTS, lambda _request: True)
+        flow = Flow(Campaigns(self.state), PROMPTS, lambda _request: True, lambda _lines: None)
         flow.write(flow.open("request-1", "두 도적이 감옥에서 깨어난다", GOAL, Then.STOP, "ko", (), 1.0))
         self.assertEqual(lines(flow.table())[-1]["text"], "◆ 첫 장면을 낭독하는 중")
         # Before the first scene no round is played, and the title names the ruleset only.
@@ -186,7 +186,7 @@ class Screen(unittest.TestCase):
     def test_a_character_at_zero_hit_points_is_shown_down_in_red(self):
         frail = Abilities.of(dict(str=10, dex=10, con=3, int=10, wis=10, cha=10))
         stout = Abilities.of(dict(str=10, dex=10, con=14, int=10, wis=10, cha=10))
-        flow = Flow(Campaigns(self.state), PROMPTS, lambda _request: True)
+        flow = Flow(Campaigns(self.state), PROMPTS, lambda _request: True, lambda _lines: None)
         flow.write(flow.open("request-1", "premise", GOAL, Then.STOP, "ko", (  # type: ignore[arg-type]
             Member("brin", "브린", False, stout), Member("kiri", "키리", False, frail)), 1.0))
         assert flow.deliver(flow.listing()[0]["request_id"], answered("x", OPENING), 2.0)
@@ -221,7 +221,7 @@ class Edges(unittest.TestCase):
         long_name = "trpg-" + "verylongkeepername" * 4
         party = (*(Member(f"seat-{number}", f"도적{number}", False, stout) for number in range(5)),
                  Member(long_name, "긴이름", False, stout))
-        flow = Flow(Campaigns(self.state), PROMPTS, lambda _request: True)
+        flow = Flow(Campaigns(self.state), PROMPTS, lambda _request: True, lambda _lines: None)
         flow.write(flow.open("request-1", "두 도적이 감옥에서 깨어난다", GOAL, Then.STOP, "ko", party, 1.0))
         # Scenes told without a space: one cannot be cut at a word.
         assert flow.deliver(flow.listing()[0]["request_id"], answered("x", {**OPENING, "narration": "가" * 200}), 2.0)

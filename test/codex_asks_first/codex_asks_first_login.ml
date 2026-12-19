@@ -11,11 +11,14 @@
    account home's login file, the two places of the walk's home where links
    were put, and what appeared in the account home.
 
-   The first client is ended as soon as it has answered. The stand-in issuer
-   answers a refresh late ([refresh_answer_delay_s]), the way an issuer over
-   a network does: a Codex that answers before its refresh is saved is then
-   ended in between, the second client refreshes again with the same token,
-   and the two refreshes refuse the candidate.
+   The first client is ended as soon as it has answered: its input is closed
+   and it is sent SIGTERM. The stand-in issuer answers a refresh late
+   ([refresh_answer_delay_s]), the way an issuer over a network does. A Codex
+   that answers before its refresh is saved, and ends at once on that signal,
+   has lost the refresh: the second client refreshes again with the same
+   token, and the two refreshes refuse the candidate. A Codex that goes on to
+   finish the refresh before it ends is not told apart from one that saved
+   first: the delay is no longer than the time MASC gives a client to end.
 
    Every token here is made up, and no login of the machine is read: Codex
    gets the walk's home as its home and a user home of this run's own. The
@@ -38,8 +41,8 @@ let made_up_client = "made-up-client"
 let token_margin_s = 3600
 
 (* How late the stand-in issuer answers a refresh. On loopback an answer at
-   once would be saved before the first client could be ended, whatever the
-   order Codex works in. *)
+   once can be saved before the first client is ended, even by a Codex that
+   answers first. *)
 let refresh_answer_delay_s = 2.0
 
 (* Codex reads the claims of a token and never checks its signature: any

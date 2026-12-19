@@ -14,7 +14,8 @@
 // draws a frame of the new worker.
 import {
   CELL_HEIGHT, CELL_WIDTH, DIE_GAP, DIE_SIZE, DIE_TOP, FRAME_MS, MARGIN_X, MARGIN_Y, ROLL_MS, SPEEDS, TOLD_HEIGHT,
-  TOLD_TOP, arrived, campaignOf, campaignPage, cells, coloured, cssOf, deck, face, framesPath, live, pause, play,
+  TOLD_TOP, arrived, campaignOf, campaignPage, cells, coloured, cssOf, deck, designLines, face, framesPath, live, pause,
+  play,
   rebased, rolled, rolls, screenSize, seek, step, themeOf, tick, trayColumns, unit, wideBy, withSpeed,
 } from './play.mjs'
 
@@ -38,8 +39,13 @@ import {
 /** @typedef {{ edition: string, total: number, frames: Frame[], unopened: Line[] }} FramePage */
 /** @typedef {{ edition: string, total: number, page: string }} Named */
 /** @typedef {{ problem: string }} Problem */
-/** The campaigns the server lists, the last first, and the number of the one opened last (watch.py). */
-/** @typedef {{ total: number, current: number | null, campaigns: { number: number, label: string }[] }} Listing */
+/**
+ * The campaigns the server lists, the last first, the number of the one opened last, and the campaign that opens
+ * next (watch.py). A campaign opened from a proposal names it and why it chose its difficulty.
+ * @typedef {{ number: number, label: string, design: string | null, reason: string | null }} Listed
+ * @typedef {{ total: number, current: number | null, campaigns: Listed[],
+ *   design: import('./play.mjs').DesignSlot }} Listing
+ */
 
 // A letter one column wide takes a monospace font, whose letters are each as
 // wide as a column. A wide letter takes a Korean font two sizes up, in the
@@ -67,10 +73,12 @@ const CAMPAIGN = campaignOf(window.location.search)
 const WORDS = {
   ko: { live: '실시간', replay: '다시 보기', first: '처음', back: '한 칸 뒤로', play: '재생', pause: '멈춤',
     forward: '한 칸 앞으로', toLive: '실시간으로', speed: '빠르기', frame: '장면', waiting: '캠페인이 아직 열리지 않았습니다',
-    reconnecting: '다시 잇는 중', deck: '다시 보기 조작', campaign: '캠페인' },
+    reconnecting: '다시 잇는 중', deck: '다시 보기 조작', campaign: '캠페인', next: '다음 캠페인',
+    waitingDesign: '설계를 기다리는 중', proposal: '제안', note: '메모', goal: '목표', danger: '위험' },
   en: { live: 'Live', replay: 'Replay', first: 'First', back: 'One back', play: 'Play', pause: 'Pause',
     forward: 'One forward', toLive: 'Go live', speed: 'Speed', frame: 'Frame', waiting: 'No campaign is open yet',
-    reconnecting: 'Reconnecting', deck: 'Replay controls', campaign: 'Campaign' },
+    reconnecting: 'Reconnecting', deck: 'Replay controls', campaign: 'Campaign', next: 'Next campaign',
+    waitingDesign: 'waiting for a design', proposal: 'Proposal', note: 'Note', goal: 'goal', danger: 'danger' },
 }
 
 /**
@@ -91,6 +99,7 @@ const where = element('where')
 const scrub = /** @type {HTMLInputElement} */ (element('scrub'))
 const speed = /** @type {HTMLSelectElement} */ (element('speed'))
 const picker = /** @type {HTMLSelectElement} */ (element('campaign'))
+const designed = element('design')
 const buttons = {
   first: /** @type {HTMLButtonElement} */ (element('first')),
   back: /** @type {HTMLButtonElement} */ (element('back')),
@@ -693,6 +702,8 @@ function follow() {
     problem = null
     move(arrived(state, frame.seq))
   })
+  // A proposal or a note was written: the list says the campaign that opens next.
+  stream.addEventListener('design', () => void listCampaigns())
   stream.addEventListener('problem', (event) => {
     problem = /** @type {Problem} */ (JSON.parse(/** @type {MessageEvent<string>} */ (event).data)).problem
     render()
@@ -796,6 +807,16 @@ async function listCampaigns() {
     picker.replaceChildren(...campaigns.map((campaign) =>
       new Option(campaign.label, String(campaign.number), false, campaign.number === showing)))
     picker.hidden = campaigns.length === 0
+    // The proposal the campaign shown opened from, and on the live page the campaign that opens next.
+    const said = words()
+    const opened = campaigns.find((campaign) => campaign.number === showing)
+    const told = [
+      ...(opened === undefined || opened.design === null ? []
+        : [`${said.proposal} ${opened.design} · ${opened.reason ?? ''}`]),
+      ...(CAMPAIGN === null ? designLines(listed.design, said) : []),
+    ]
+    designed.textContent = told.join('\n')
+    designed.hidden = told.length === 0
   } catch (error) {
     if (asked !== listings) return
     misread = error instanceof Error ? error.message : String(error)

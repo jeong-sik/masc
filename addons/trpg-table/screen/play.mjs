@@ -311,3 +311,36 @@ export function framesPath(/** @type {number} */ after, /** @type {number} */ li
 export function campaignPage(campaign, current) {
   return campaign === current ? '/' : `/?campaign=${campaign}`
 }
+
+/**
+ * What watch.py lists of the campaign that opens next (exports.design_of): its number, whether it opens from a
+ * design and waits for one, why the design log cannot be read, and the proposals and notes for it, the last first.
+ * @typedef {{ tracks: { goal: number, danger: number, idle: number }, dc: { low: number, high: number } }} Difficulty
+ * @typedef {{ proposal: string, difficulty: Difficulty, reason: string }} Proposal
+ * @typedef {{ proposal: string, note: string }} Note
+ * @typedef {{ next: number, designs_next: boolean, waiting: boolean, unreadable: string | null,
+ *   proposals: Proposal[], notes: Note[] }} DesignSlot
+ * @typedef {{ next: string, waitingDesign: string, proposal: string, note: string, goal: string,
+ *   danger: string }} DesignWords
+ */
+
+/**
+ * The lines the page shows of the campaign that opens next, top line first: its number and whether the table
+ * waits for a design, why the design log cannot be read, then each proposal and each note, the last first.
+ * None when the next campaign opens without a design and the log holds nothing for it.
+ * @param {DesignSlot} slot
+ * @param {DesignWords} said
+ * @returns {string[]}
+ */
+export function designLines(slot, said) {
+  const held = slot.proposals.length > 0 || slot.notes.length > 0 || slot.unreadable !== null
+  if (!slot.designs_next && !held) return []
+  return [
+    slot.waiting ? `${said.next} ${slot.next} · ${said.waitingDesign}` : `${said.next} ${slot.next}`,
+    ...(slot.unreadable === null ? [] : [slot.unreadable]),
+    ...slot.proposals.map(({ proposal, difficulty: { tracks, dc }, reason }) =>
+      `${said.proposal} ${proposal} · ${said.goal} ${tracks.goal} ${said.danger} ${tracks.danger} · `
+        + `DC ${dc.low}~${dc.high} · ${reason}`),
+    ...slot.notes.map(({ proposal, note }) => `${said.note} ${proposal} · ${note}`),
+  ]
+}

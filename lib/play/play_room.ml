@@ -14,6 +14,7 @@ type change = {
 type error = Invalid_request of string | Conflict of string | Unavailable of string
 type operation = Join | Read of int option | Say of { message_id : string; text : string } | Leave
 type action = { client_id : string; machine : Machine_lane.t; operation : operation }
+let operation action = action.operation
 let history_page_size = 100
 let presence_seconds = 60.
 let error_message = function Invalid_request s | Conflict s | Unavailable s -> s

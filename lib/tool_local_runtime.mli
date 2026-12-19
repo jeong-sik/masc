@@ -24,6 +24,10 @@
 
 (** {1 MCP dispatch contract} *)
 
+val find_operation : string -> Tool_schemas_local_runtime.operation option
+(** The operation a registered local runtime tool name runs; [None] for any
+    other name. *)
+
 val dispatch :
   Tool_local_runtime_core.context ->
   name:string ->

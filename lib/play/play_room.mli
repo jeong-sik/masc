@@ -9,7 +9,11 @@ type message = {
 type member = { name : string; speaker : speaker; machine : Machine_lane.t; seen_at : float }
 type snapshot = { messages : message list; members : member list; has_more : bool }
 type error = Invalid_request of string | Conflict of string | Unavailable of string
+type operation = Join | Read of int option | Say of { message_id : string; text : string } | Leave
 type action
+val operation : action -> operation
+(** What a parsed action does: join or leave the room, read its history before
+    a message id, or say one message. *)
 type change = {
   machine : Machine_lane.t;
   message_committed : bool;

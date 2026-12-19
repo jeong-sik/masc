@@ -4,6 +4,15 @@
     Supports [find], [published], [open], [read], [edit], [discuss], and
     [publish] over typed Markdown block drafts. *)
 
+(** The [action] a call names. The handler reads the rest of the input by it. *)
+module Action : sig
+  type t = Find | Published | Open | Read | Edit | Discuss | Publish
+
+  val of_json : Yojson.Safe.t -> (t, string) result
+  (** The [action] field of the input. Another value, or none, is an error
+      with the message the handler returns. *)
+end
+
 val handle :
   ?is_keeper:(Keeper_id.Keeper_name.t -> bool) ->
   base_path:string ->

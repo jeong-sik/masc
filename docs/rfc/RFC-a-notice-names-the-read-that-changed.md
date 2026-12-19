@@ -620,27 +620,30 @@ L3 뒤에 알림 없이 낡는 것은 넷이다. L3 전에는 TTL 이 지난 ⑤
 
 - ATD 에 `shell`(W)을 더한다.
 - Shell 일꾼은 게시한 뒤 비교하고 알린다(`server_dashboard_snapshot_sources.ml:225-236`).
-  - 비교 대상은 새 Shell 과 light Shell 의 본문이다.
-  - `generated_at`(`lib/server/server_dashboard_http_core.ml:544`)과 projection 진단(`:565-580`, 키 `lib/server/server_dashboard_http_core_cache.ml:209-233`)은 뺀다. 이 둘은 다시 만들 때마다 바뀐다.
-  - 마지막으로 알린 본문을 일꾼 메모리에 둔다. 같으면 알리지 않는다. 실행 표면의 `Unchanged` 와 같은 꼴이다(`lib/server/server_dashboard_http_execution_surfaces.ml:93-97`).
-  - 구현: 기준은 `Last_announced`(`lib/last_announced.mli`)다. L6 의 두 감시도 이것을 쓴다. 본문은 `Server_dashboard_http_core.shell_content` 가 뽑는다. 빼는 두 칸은 붙이는 쪽과 같은 상수로 고른다(`generated_at_field`, `Server_dashboard_http_core_cache.projection_diagnostics_field`).
+  - 비교 대상은 두 Shell(full·light)에서 `Query.dashboardShell` 이 답하는 값이다(`Graphql_dashboard_shell.answers`). 질의와 같은 디코더로 읽고, 빌드 시각(`generatedAt`)은 비운다.
+  - JSON 을 그대로 견주지 않는다. Shell JSON 에는 질의가 답하지 않는 칸이 있고, 그중 일부는 다시 만들 때마다 바뀐다.
+    - `generated_at`(`lib/server/server_dashboard_http_core.ml:544`)과 projection 진단(`:565-580`)이다.
+    - 런타임의 열린 파일 수 `fd_observation`·`fd_accountant` 다(`lib/server/server_routes_http_runtime_health_fleet.ml`). 운영에서는 거의 모든 빌드에서 바뀐다.
+    - 대시보드와 TUI 는 Shell 을 이 질의로만 읽는다. REST Shell 은 부트스트랩 목록에만 있다(아래 「대시보드」).
+  - 마지막으로 알린 답을 일꾼 메모리에 둔다. 같으면 알리지 않는다. 실행 표면의 `Unchanged` 와 같은 꼴이다(`lib/server/server_dashboard_http_execution_surfaces.ml:93-97`).
+  - 구현: 기준은 `Last_announced`(`lib/last_announced.mli`)다. L6 의 두 감시도 이것을 쓴다. 답의 같음은 스냅숏 타입에서 `ppx_deriving.eq` 로 만든다.
   - 이 기준은 workspace scope 마다 둔다. scope 를 다시 설치하면 빈 채로 시작한다(`Server_observation_refresh.install_scoped`, 쓰는 꼴 `server_dashboard_observation_broadcast.ml:87-88`).
   - 게시는 지금처럼 늘 한다. REST·GraphQL 이 읽는 캐시는 그대로 갱신된다(`lib/server/server_bootstrap_maintenance.ml:424-431`, `server_dashboard_http_execution_surfaces.ml:358-370`).
-- Shell 일꾼은 `runtime_resolved` 를 더 내지 않는다(`server_dashboard_snapshot_sources.ml:236`). `runtime_resolved` 는 런타임 입력이 바뀔 때만 남는다(`server_dashboard_observation_broadcast.ml:57`, `:85-87`).
-- Keeper 목록이 바뀌면 `runtime_resolved`(W)도 낸다(`Every_keeper_row`, `server_dashboard_observation_broadcast.ml:45`).
+- Shell 일꾼은 `runtime_resolved` 를 더 내지 않는다(`server_dashboard_snapshot_sources.ml:236`). `runtime_resolved` 는 런타임 입력이 바뀔 때만 남는다(`server_dashboard_observation_broadcast.ml:39`, `:68-70`).
+- Keeper 목록이 바뀌면 `runtime_resolved`(W)도 낸다(`Every_keeper_row`, `server_dashboard_observation_broadcast.ml:34`).
   - 런타임 문서는 Keeper 이름마다 lane 을 적는다(`lib/runtime_resolved_view.ml:149-161`). 지금은 Shell 재빌드의 `runtime_resolved` 가 이 변경을 우연히 덮는다.
   - 이 입력은 Keeper 를 만들거나 지울 때, runtime 목록이 바뀔 때(`lib/server/server_runtime_assignment_broadcast.ml`), Candle 반감기를 바꿀 때(`lib/server/server_candle_broadcast.ml:6`) 온다. 모두 드물다.
   - 처음 안은 대시보드가 `keeper_row`(W)를 따르는 것이었다. 이름 표는 scope 를 가리지 않는다. `keeper_row` 행에 런타임 문서를 적으면 Keeper 마다 오는 행 알림에도 그 문서를 읽는다.
-  - 날 사건 `keeper_roster_changed` 도 쓸 수 없다. Workspace 사건이라 다리가 버린다(`lib/server/server_account_dashboard_bridge.ml:144-163`). 그래서 서버가 읽기 모델의 이름을 준다(§3.9 의 순서와 같다).
-  - 서버 안에서는 이 이름이 Tools 일꾼도 깨운다(`server_dashboard_snapshot_sources.ml:7`). Tools 일꾼은 견주지 않고 알린다(`:262`). 그래서 Keeper 목록이 바뀔 때마다 `tools` 알림이 하나 붙는다.
+  - 날 사건 `keeper_roster_changed` 도 쓸 수 없다. Workspace 사건이라 다리가 버린다(`lib/server/server_account_dashboard_bridge.ml:144-163`). 그래서 서버가 읽기 모델의 이름을 준다.
+  - 서버 안에서는 이 이름이 Tools 일꾼도 깨운다(`server_dashboard_snapshot_sources.ml:7`). Tools 일꾼은 견주지 않고 알린다(`:242-245`). 그래서 Keeper 목록이 바뀔 때마다 `tools` 알림이 하나 붙는다.
 - 알림을 내는 새 함수는 `Workspace_dataset_event.try_announce_dashboard_observation` 이다(아래 「알림 실패」).
 - 알림 실패: 지금 `announce_with_fields` 는 예외를 기록하고 센 뒤 `unit` 을 돌려준다(`lib/workspace_dataset_event.ml:300-324`). 처리기 `| exception exn ->`(`:313`)는 `Eio.Cancel.Cancelled` 도 받는다.
-  - 비교 기준은 알림이 나갔을 때만 바꿔야 한다. 그래서 L5·L6 은 결과를 돌려주는 새 함수를 쓴다. 새 함수는 `Cancelled` 를 다시 던진다. L5 의 Shell 일꾼과 L6 의 두 감시만 부른다.
+  - 비교 기준은 알림이 나갔을 때만 바꿔야 한다. 그래서 L5·L6 은 결과를 돌려주는 새 함수를 쓴다. 새 함수는 `Cancelled` 를 세거나 기록하지 않고 다시 던진다. L5 의 Shell 일꾼과 L6 의 두 감시만 부른다.
   - 지금 이 함수들을 부르는 36곳(`lib`·`bin`)은 바꾸지 않는다. 쓰기를 커밋한 뒤 알리는 자리는 취소를 다시 던지지 않고 보고하는 쪽을 일부러 골랐다(`lib/keeper/keeper_turn_broadcast.ml:4-8`).
-  - 실패하면 기준을 그대로 둔다. 같은 본문의 다음 게시가 다시 알린다(`docs/constitution.xml:222-225`).
+  - 실패하면 기준을 비운다. 알리지 못한 값도 다른 길(다시 연결, 손으로 새로 고침)로 읽혔을 수 있다. 그래서 다음 게시는 값이 무엇이든 알린다. 예전 값으로 돌아가도 알린다(`docs/constitution.xml:222-225`).
 - 이것이 증상 억제가 아닌 이유:
   - 알림의 뜻은 「바뀌었다」다. 바뀌지 않은 Shell 을 알리는 지금이 거짓이다.
-  - Shell 은 여러 입력을 모은 것이다. 입력 하나가 본문을 바꿨는지는 다시 만든 뒤에야 안다. 비교는 알림을 사실대로 만든다.
+  - Shell 은 여러 입력을 모은 것이다. 입력 하나가 답을 바꿨는지는 다시 만든 뒤에야 안다. 비교는 알림을 사실대로 만든다.
   - 다시 만드는 횟수는 줄이지 않는다. 그것은 이 RFC 밖이다.
 
 대시보드:
@@ -648,16 +651,17 @@ L3 뒤에 알림 없이 낡는 것은 넷이다. L3 전에는 TTL 이 지난 ⑤
 - Shell 을 읽는 곳은 `shell` 을 따른다. `dashboardShell` 읽기, `dashboard/src/api/dashboard-shell-paths.ts:9`, Pulse 의 Shell 자원(`pulse-data.ts:1488`)이다.
   - 경로 읽기는 일꾼 세션의 작업 공간 경로다(`work/types.ts`). 그 캐시를 `shell` 아래에도 둔다.
   - REST `/api/v1/dashboard/shell` 을 부르는 화면은 없다. 부트스트랩 목록에만 있다(`dashboard/src/api/core.ts:511`).
-- 별칭 표는 Keeper·Task·Goal 사건 열 가지에서 `shell` 을 만들었다(`observer.ts:108-147`). Shell 이 바뀌었으리라는 어림이다.
+  - Queue 오버레이의 Shell 수(`dashboard/src/shell/queue-context-overlay.ts`)는 오버레이를 열 때 읽는다. 캐시는 알림 이름이 아니라 `workspace_dataset_changed` 프레임으로 비운다. 그래서 이 이름 바꿈과 상관없다.
+- 별칭 표는 Keeper·Task·Goal 사건 열 가지에서 `shell` 을 만들었다(`observer.ts:107-147`). Shell 이 바뀌었으리라는 어림이다.
   - 서버가 `shell` 을 내면 이 어림은 같은 이름과 부딪힌다. `shell` 아래 둔 캐시를 turn 마다 낡게 하고, Pulse 는 Shell 을 그대로 자주 읽는다.
   - 그래서 이 출력을 지운다. 이 출력을 듣던 곳은 Pulse 의 Shell 자원 하나였다(`rg "'shell'"`).
 - `runtime_resolved` 를 문자열로 듣는 곳은 이름 시험이 짚지 못한다. 같은 PR 에서 `followReads` 로 옮기고, 그 읽기가 무엇을 읽는지 하나씩 가른다.
   - 바로 듣는 곳: `shell-state.ts:867`, `dashboard/src/workspaces/keepers/keeper-memory-scene.ts:311`, `pulse-data.ts:1488`, `dashboard/src/workspaces/runtime/efficiency-tab.ts:1000`, `dashboard/src/workspaces/runtime/lanes-tab.ts:565`, `:715`, `dashboard/src/workspaces/runtime/quotas-tab.ts:577`.
   - 묶음 `RUNTIME_RESOLVED_TOPICS`(`dashboard/src/workspaces/runtime/types.ts:331-337`)를 쓰는 곳: `dashboard/src/workspaces/keepers/keeper-runtime-resolved.ts:30`, `:49`, `dashboard/src/workspaces/runtime/runtime-target-select.ts:71`, `quotas-tab.ts:500`, `pulse-data.ts:1491`.
-  - Shell PR 에서 가른 결과(main `aa1f5d109d3`):
+  - Shell PR 에서 가른 결과:
     - 런타임 문서를 읽는 곳은 `followReads` 로 옮긴다. Keeper 의 Runtime 고르는 칸, Runtime select, Quotas, Lanes 의 failover, Pulse 다. 묶음은 `RUNTIME_RESOLVED_READS` 와 그 알림 이름 `RUNTIME_RESOLVED_NOTICES` 로 바꾼다.
     - Quotas·Lanes 는 `runtime`·`config` 도 들었다. 둘 다 서버가 보내는 이름이 아니다(ATD 0건). `runtime` 은 `runtime_resolved`·`runtime_probe` 의 별칭 출력이고, `config` 는 `runtime_resolved` 의 별칭 출력이다. 그래서 같이 걷는다. Lanes 는 probe 를 읽으므로 `runtime_probe` 는 그대로 듣는다. Quotas 는 probe 를 읽지 않는다.
-    - 이름 표의 `runtime_probe` 행은 비워 둔다. 서버는 probe 에 `runtime_probe` 만 낸다(`server_dashboard_observation_broadcast.ml:84`). 런타임 문서는 probe 를 읽지 않는다(`lib/runtime_resolved_view.ml` 에 probe 0건).
+    - 이름 표의 `runtime_probe` 행은 비워 둔다. 서버는 probe 에 `runtime_probe` 만 낸다(`server_dashboard_observation_broadcast.ml:67`). 런타임 문서는 probe 를 읽지 않는다(`lib/runtime_resolved_view.ml` 에 probe 0건).
     - 기억 장면(`keeper-memory-scene.ts:311`)과 Efficiency(`efficiency-tab.ts:1000`)는 런타임 문서도 Shell 도 읽지 않는다. 기억 장면은 사람의 runtime.toml 과 로그인 상태로 그림 생성기를 고른다(`lib/server/server_dashboard_http_keeper_memory_scenes.ml:86-104`). Efficiency 는 metric·비용·cache 를 읽는다.
     - 이 둘은 Shell 재빌드의 `runtime_resolved` 만 잃는다. 런타임 입력과 Keeper 목록의 것은 그대로 받는다. 아래 별칭 `config` 넷과 같이 L7 이 옮긴다.
     - `shell-state.ts:867` 은 L4 에서 이미 빠졌다.
@@ -672,10 +676,10 @@ L3 뒤에 알림 없이 낡는 것은 넷이다. L3 전에는 TTL 이 지난 ⑤
     - 이 두 읽기도 위 목록과 같은 PR, 곧 Shell PR 에서 `followReads` 로 옮긴다. 이 읽기의 이름을 표의 `provider_accounts` 와 `runtime_resolved` 행에 적는다. `PROVIDER_ACCOUNTS_TOPICS` 와 `provider-accounts-read.ts:166` 의 캐시 등록을 함께 바꾼다.
     - 이 이름을 문자열로 듣는 나머지 둘(`integrations-read.ts:157`, `quotas-tab.ts:584`)은 지금 추출 길로 이 이름을 받는다(`observer.ts:305-307`). L7 이 옮긴다.
   - 예: `runtimeResolved` 는 런타임 스냅숏, Keeper 디렉터리, lane runtime id 를 매번 새로 읽는다(`lib/graphql_api.ml:17833-17851`, `lib/runtime_resolved_view.ml:149-161`). 게시된 Shell 을 읽지 않는다.
-  - Keeper 이름 목록이 바뀌는 일은 지금 Shell 재빌드의 `runtime_resolved` 가 우연히 덮는다. L5 뒤에는 서버 2 의 `runtime_resolved` 로 온다. Keeper 목록 변경은 `keeper_roster_changed` → `Every_keeper_row` 입력(`server_observation_input.ml:181`) → `keeper_row`(W)·`runtime_resolved`(W)다(`server_dashboard_observation_broadcast.ml:45`).
+  - Keeper 이름 목록이 바뀌는 일은 지금 Shell 재빌드의 `runtime_resolved` 가 우연히 덮는다. L5 뒤에는 서버 2 의 `runtime_resolved` 로 온다. Keeper 목록 변경은 `keeper_roster_changed` → `Every_keeper_row` 입력(`server_observation_input.ml:181`) → `keeper_row`(W)·`runtime_resolved`(W)다(`server_dashboard_observation_broadcast.ml:34`).
 - 각본의 Shell 일꾼 프레임(`via: shell`)을 바꾼다(§5.2 의 2번 칸).
-  - S0 `shell_same_body` 는 본문이 같다. Shell 프레임이 없다.
-  - S1 의 일곱 단계는 `shell` 을 낸다. Phase 멈춤·재개는 실행 중 Keeper 수를, turn 은 24시간 turn 수를 바꾼다(`counts.keepers`, `scorecard_24h.turns_24h`, `lib/server/server_dashboard_http_core.ml:515-531`, `:549`, `:576`). `shell_changed_body` 는 이름대로 본문이 바뀐다.
+  - S0 `shell_same_body` 는 답이 같다. Shell 프레임이 없다.
+  - S1 의 일곱 단계는 `shell` 을 낸다. Phase 멈춤·재개는 실행 중 Keeper 수를, turn 은 24시간 turn 수를 바꾼다(`counts.keepers`, `scorecard_24h.turns_24h`, `lib/server/server_dashboard_http_core.ml:525`, `:547`). `shell_changed_body` 는 이름대로 답이 바뀐다.
   - 하네스가 세는 다섯 읽기는 `shell`·`runtime_resolved` 를 따르지 않는다. 기대 수는 바뀌지 않는다.
 
 TUI:
@@ -693,12 +697,13 @@ TUI:
 - OCaml 시험: 감소 기록을 붙이지 못하면 구독이 `Held` 를 한 번 받는다. 기록은 없다. 실패는 있는 준비로 만든다(`fail_append`, `test/test_authz_zone.ml:1216-1221`).
 - 대시보드 시험: 계정 목록을 띄우고 `provider_accounts` 를 넣으면 요청이 1번, `shell` 을 넣으면 0번이다.
 - 먼저 실패하는 시험(OCaml, 기능 면): 같은 입력으로 Shell 을 두 번 다시 만들면 알림이 한 번 나간다. 지금은 두 번 나간다(`server_dashboard_snapshot_sources.ml:233-236`).
-- 실패 시험: 첫 알림이 실패하면 같은 본문의 다음 게시가 다시 알린다.
+- OCaml 시험: 질의가 답하지 않는 칸(빌드 시각, projection 진단, 열린 파일 수)만 바뀐 Shell 은 알리지 않는다. `counts` 가 바뀐 Shell 은 알린다.
+- 실패 시험: 첫 알림이 실패하면 다음 게시가 다시 알린다. 실패 뒤 예전 값으로 돌아가도 알린다.
 - OCaml 시험: Keeper 목록 변경은 `runtime_resolved`(W)를 낸다.
-- 효과는 Shell 본문이 유휴 상태에서 얼마나 자주 바뀌는지에 달렸다.
-  - 본문에는 시각 칸이 있다. 24시간 창 점수(`lib/server/server_dashboard_http_core.ml:502-534`)와 `counts.tasks_done_24h`(`:551`)다. 이 칸이 움직이면 비교는 「다르다」고 답한다. 사실이므로 알린다. 효과는 그만큼 줄어든다.
+- 효과는 Shell 의 답이 유휴 상태에서 얼마나 자주 바뀌는지에 달렸다.
+  - 답에는 시각 칸이 있다. 24시간 창 점수(`lib/server/server_dashboard_http_core.ml:502-534`)와 `counts.tasks_done_24h`(`:551`)다. 이 칸이 움직이면 비교는 「다르다」고 답한다. 사실이므로 알린다. 효과는 그만큼 줄어든다.
   - 디스크 바이트는 L4 가 지운다(§3.6).
-  - PR 은 같은 입력으로 Shell 을 두 번 만들어 다른 칸을 OCaml 시험으로 뽑고, 그 목록을 본문에 적는다. 시각 칸을 때맞춘 알림이나 화면 셈으로 옮길지는 이 RFC 밖이다(§7).
+  - PR 은 같은 입력으로 Shell 을 두 번 만들어 답이 같은지 OCaml 시험으로 본다. JSON 에서 빌드마다 바뀌는 칸은 위 「비교 대상」에 적었다. 시각 칸을 때맞춘 알림이나 화면 셈으로 옮길지는 이 RFC 밖이다(§7).
 
 ### 3.8 L6 — ① 의 빈자리 넷을 서버가 알린다
 

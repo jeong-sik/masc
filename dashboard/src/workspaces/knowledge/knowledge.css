@@ -532,6 +532,13 @@
   background: var(--selection-bg-inactive);
 }
 
+/* A phone lists the rows with no detail beside them, the way a message list
+   does: the row the wide layout picks to fill its detail is no choice there. */
+.ap-shell[data-mobile="true"] .md-split[data-pane="master"][data-rows-open-detail] .kn-row-btn[data-selected="true"]:not(:focus-visible) {
+  background: transparent;
+  box-shadow: none;
+}
+
 .kn-board-row {
   height: 84px;
   max-height: 84px;

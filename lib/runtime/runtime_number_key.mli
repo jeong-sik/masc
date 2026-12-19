@@ -77,5 +77,15 @@ val kind : t -> Shared_types.Config_field_kind.t
     [compaction-keep-ratio < 1.0], is left out: the parser still refuses the
     value on save. *)
 
+(** The TOML literal the parser takes. A whole number is always
+    {!Whole_literal}; a fractional one is read either strictly or as any
+    number. *)
+type literal =
+  | Whole_literal  (** [8192]; [8192.0] is refused. *)
+  | Fractional_literal  (** [30.0]; [30] is refused. *)
+  | Either_literal  (** [1] and [1.0] read as the same number. *)
+
+val literal : t -> literal
+
 val in_table : table -> string -> t option
 (** The key named [key] in [table], if it is one of these numbers. *)

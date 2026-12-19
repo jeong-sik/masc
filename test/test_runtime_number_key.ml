@@ -82,15 +82,17 @@ let document number (table : Key.table) value =
 ;;
 
 (* Where the parser names a refused value. *)
-let refusal_path (table : Key.table) key =
+let refusal_paths (table : Key.table) key =
   match table with
-  | Provider -> "providers.p." ^ key
-  | Provider_usage_read -> "providers.p.usage-read." ^ key
-  (* The dispatcher checks its table as one value and names the table. *)
-  | Provider_shared_dispatch -> "providers.p.shared-dispatch"
-  | Model -> "models.m." ^ key
-  | Model_capabilities -> "models.m.capabilities." ^ key
-  | Binding -> "p.m." ^ key
+  | Provider -> [ "providers.p." ^ key ]
+  | Provider_usage_read -> [ "providers.p.usage-read." ^ key ]
+  (* The dispatcher names its key for a wrong literal and the whole table for
+     a value its settings refuse. *)
+  | Provider_shared_dispatch ->
+    [ "providers.p.shared-dispatch." ^ key; "providers.p.shared-dispatch" ]
+  | Model -> [ "models.m." ^ key ]
+  | Model_capabilities -> [ "models.m.capabilities." ^ key ]
+  | Binding -> [ "p.m." ^ key ]
 ;;
 
 let takes_effect number table value =
@@ -114,7 +116,7 @@ let takes_effect number table value =
     if
       List.exists
         (fun (error : Runtime_toml.parse_error) ->
-           String.equal error.path (refusal_path table key))
+           List.mem error.path (refusal_paths table key))
         errors
     then false
     else
@@ -178,6 +180,59 @@ let test_the_parser_holds_each_number_to_its_declared_bounds () =
     Key.all
 ;;
 
+(* The smallest whole value the declared lower bound lets in. *)
+let lowest_whole number =
+  match Key.kind number with
+  | Kind.Integer { min_inclusive = Some lowest; _ } -> lowest
+  | Kind.Float { min_inclusive = Some lowest; _ } -> int_of_float (Float.ceil lowest)
+  | Kind.Float { min_inclusive = None; min_exclusive = Some above; _ } ->
+    int_of_float (Float.floor above) + 1
+  | Kind.Integer { min_inclusive = None; _ }
+  | Kind.Float { min_inclusive = None; min_exclusive = None; _ } -> 1
+  | Kind.Boolean
+  | Kind.Line
+  | Kind.Text
+  | Kind.Enum _
+  | Kind.Runtime_target _
+  | Kind.String_list
+  | Kind.Structured
+  | Kind.Secret ->
+    Alcotest.failf "%s is declared as something other than a number" (Key.name number)
+;;
+
+(* The same value written as 8 and as 8.0: the parser takes the literal the
+   declaration names and refuses the other, or reads both alike. The settings
+   screen uses the declaration to tell a value the runtime refuses. *)
+let test_the_parser_takes_the_declared_literal () =
+  List.iter
+    (fun number ->
+       let n = lowest_whole number in
+       let as_integer = string_of_int n in
+       let as_float = Printf.sprintf "%d.0" n in
+       (match Key.literal number, Key.kind number with
+        | Key.Whole_literal, Kind.Integer _
+        | (Key.Fractional_literal | Key.Either_literal), Kind.Float _ -> ()
+        | (Key.Whole_literal | Key.Fractional_literal | Key.Either_literal), _ ->
+          Alcotest.failf "%s: its literal and its kind disagree" (Key.name number));
+       List.iter
+         (fun table ->
+            let label value =
+              Printf.sprintf "%s = %s in %s" (Key.name number) value (table_name table)
+            in
+            let integer = takes_effect number table as_integer in
+            let float = takes_effect number table as_float in
+            match Key.literal number with
+            | Key.Whole_literal ->
+              Alcotest.(check bool) (label as_integer) true integer;
+              Alcotest.(check bool) (label as_float) false float
+            | Key.Fractional_literal ->
+              Alcotest.(check bool) (label as_integer) false integer;
+              Alcotest.(check bool) (label as_float) true float
+            | Key.Either_literal -> Alcotest.(check bool) (label as_integer) float integer)
+         (Key.tables number))
+    Key.all
+;;
+
 let () =
   Alcotest.run
     "runtime number keys"
@@ -190,6 +245,10 @@ let () =
             "the parser holds each number to its declared bounds"
             `Quick
             test_the_parser_holds_each_number_to_its_declared_bounds
+        ; Alcotest.test_case
+            "the parser takes the declared literal"
+            `Quick
+            test_the_parser_takes_the_declared_literal
         ] )
     ]
 ;;

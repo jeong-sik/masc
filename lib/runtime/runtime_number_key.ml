@@ -98,16 +98,38 @@ type closed_range =
 let temperature_range = { lowest = 0.0; highest = 2.0 }
 let probability_range = { lowest = 0.0; highest = 1.0 }
 
-let whole ?min unit : Kind.t =
-  Kind.Integer { min_inclusive = min; max_inclusive = None; unit = Some unit }
+type literal =
+  | Whole_literal
+  | Fractional_literal
+  | Either_literal
+
+type declaration =
+  { kind : Kind.t
+  ; literal : literal
+  }
+
+let whole ?min unit =
+  { kind = Kind.Integer { min_inclusive = min; max_inclusive = None; unit = Some unit }
+  ; literal = Whole_literal
+  }
 ;;
 
-let fractional ?min ?above ?max unit : Kind.t =
+let fractional_kind ?min ?above ?max unit : Kind.t =
   Kind.Float
     { min_inclusive = min; min_exclusive = above; max_inclusive = max; unit = Some unit }
 ;;
 
-let kind = function
+(* Read with [Runtime_toml_base.strict_float_find]: 30 is refused. *)
+let float_only ?min ?above ?max unit =
+  { kind = fractional_kind ?min ?above ?max unit; literal = Fractional_literal }
+;;
+
+(* Read as any number: 1 and 1.0 are the same value. *)
+let fractional ?min ?above ?max unit =
+  { kind = fractional_kind ?min ?above ?max unit; literal = Either_literal }
+;;
+
+let declaration = function
   | Max_context | Max_output_tokens | Max_tokens -> whole ~min:1 Number_unit.Tokens
   | Num_ctx -> whole Number_unit.Tokens
   | Admission_priority_run_limit | Top_k | Tail_window_messages | Max_concurrent ->
@@ -116,8 +138,8 @@ let kind = function
   | Repeat_last_n -> whole ~min:(-1) Number_unit.Count
   | Explicit_context_cache_ttl_s -> whole ~min:1 Number_unit.Seconds
   | Connect_timeout_s | Exact_body_timeout_s | Shared_dispatch_timeout_s ->
-    fractional ~above:0.0 Number_unit.Seconds
-  | Usage_read_refresh_s -> fractional ~above:0.0 Number_unit.Seconds_between
+    float_only ~above:0.0 Number_unit.Seconds
+  | Usage_read_refresh_s -> float_only ~above:0.0 Number_unit.Seconds_between
   | Temperature ->
     fractional
       ~min:temperature_range.lowest
@@ -137,6 +159,9 @@ let kind = function
   | Repeat_penalty -> fractional ~above:0.0 Number_unit.Multiple
   | Price_input | Price_output -> fractional Number_unit.Plain
 ;;
+
+let kind number = (declaration number).kind
+let literal number = (declaration number).literal
 
 let in_table table key =
   List.find_opt

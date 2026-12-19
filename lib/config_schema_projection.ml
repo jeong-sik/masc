@@ -1288,12 +1288,10 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
          | _ -> None
        in
        (* A number the runtime parser reads in a provider, model or binding
-          table keeps the kind Runtime_number_key declares, written or unset,
-          so a screen can say what it measures. *)
-       let descriptor_kind ~table ~key =
+          table, as Runtime_number_key declares it. *)
+       let declared_number ~table ~key =
          Option.bind (number_table table) (fun number_table ->
            Runtime_number_key.in_table number_table (strip_toml_quotes key))
-         |> Option.map Runtime_number_key.kind
        in
        let ttl_kind = Runtime_number_key.(kind Explicit_context_cache_ttl_s) in
        let cache_retention_kind =
@@ -1308,44 +1306,43 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
             then (
               Hashtbl.replace known_keys full_key ();
               let table, key = split_table_key full_key in
-              (* A number the runtime parser reads is never a secret: the
-                 typed declaration wins over the word match, which would take
-                 max-tokens for a token. *)
-              let declared_number = descriptor_kind ~table ~key in
-              let sec = Option.is_none declared_number && is_secret_key full_key in
-              (* The declared kind applies when the written value fits it. A
-                 value that does not (max-tokens = 4096.0) is refused when the
-                 runtime loads; the screen shows it as written so it can be
-                 fixed there. *)
+              let written_whole, written_fractional =
+                match toml_v with
+                | Keeper_toml_loader.Toml_int _ -> true, false
+                | Keeper_toml_loader.Toml_float _ -> false, true
+                | Keeper_toml_loader.Toml_bool _
+                | Keeper_toml_loader.Toml_string _
+                | Keeper_toml_loader.Toml_string_array _
+                | Keeper_toml_loader.Toml_array _
+                | Keeper_toml_loader.Toml_table _
+                | Keeper_toml_loader.Toml_inline_table _
+                | Keeper_toml_loader.Toml_table_array _
+                | Keeper_toml_loader.Toml_offset_datetime _
+                | Keeper_toml_loader.Toml_local_datetime _
+                | Keeper_toml_loader.Toml_local_date _
+                | Keeper_toml_loader.Toml_local_time _ -> false, false
+              in
+              let declared_number = declared_number ~table ~key in
+              (* A declared number written as a number is not a secret: the
+                 declaration wins over the word match, which would take
+                 max-tokens for a token. Any other value keeps the match. *)
+              let sec =
+                not (Option.is_some declared_number && (written_whole || written_fractional))
+                && is_secret_key full_key
+              in
+              (* The declared kind applies when the value is the literal the
+                 parser takes. Another one (max-tokens = 4096.0,
+                 connect-timeout-s = 30) is refused when the runtime loads;
+                 the screen shows it as written so it can be fixed there. *)
               let declared_kind =
-                Option.bind declared_number (fun kind ->
-                  let whole, fractional =
-                    match toml_v with
-                    | Keeper_toml_loader.Toml_int _ -> true, true
-                    | Keeper_toml_loader.Toml_float _ -> false, true
-                    | Keeper_toml_loader.Toml_bool _
-                    | Keeper_toml_loader.Toml_string _
-                    | Keeper_toml_loader.Toml_string_array _
-                    | Keeper_toml_loader.Toml_array _
-                    | Keeper_toml_loader.Toml_table _
-                    | Keeper_toml_loader.Toml_inline_table _
-                    | Keeper_toml_loader.Toml_table_array _
-                    | Keeper_toml_loader.Toml_offset_datetime _
-                    | Keeper_toml_loader.Toml_local_datetime _
-                    | Keeper_toml_loader.Toml_local_date _
-                    | Keeper_toml_loader.Toml_local_time _ -> false, false
+                Option.bind declared_number (fun number ->
+                  let fits =
+                    match Runtime_number_key.literal number with
+                    | Runtime_number_key.Whole_literal -> written_whole
+                    | Runtime_number_key.Fractional_literal -> written_fractional
+                    | Runtime_number_key.Either_literal -> written_whole || written_fractional
                   in
-                  match kind with
-                  | Config_field_kind.Integer _ -> if whole then Some kind else None
-                  | Config_field_kind.Float _ -> if fractional then Some kind else None
-                  | Config_field_kind.Boolean
-                  | Config_field_kind.Line
-                  | Config_field_kind.Text
-                  | Config_field_kind.Enum _
-                  | Config_field_kind.Runtime_target _
-                  | Config_field_kind.String_list
-                  | Config_field_kind.Structured
-                  | Config_field_kind.Secret -> None)
+                  if fits then Some (Runtime_number_key.kind number) else None)
               in
               let cat =
                 if is_routing_failover_key full_key

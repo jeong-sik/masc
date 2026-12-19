@@ -586,6 +586,7 @@ let test_provider_model_and_binding_numbers_carry_their_unit () =
        protocol = \"ollama-http\"\n\
        endpoint = \"http://localhost:11434\"\n\
        connect-timeout-s = 30.0\n\
+       exact-body-timeout-s = 30\n\
        [providers.p.usage-read]\n\
        refresh-s = 600.0\n\
        [models.m]\n\
@@ -597,6 +598,7 @@ let test_provider_model_and_binding_numbers_carry_their_unit () =
        [p.m]\n\
        max-tokens = 4096\n\
        price-input = 0.5\n\
+       price-output = 3\n\
        max-concurrent = 2.0\n";
     let schema =
       Candle_cfg_api.config_schema_json ~base_path ~target:Target_runtime ()
@@ -655,7 +657,17 @@ let test_provider_model_and_binding_numbers_carry_their_unit () =
     Alcotest.(check (option string)) "a fractional max-concurrent keeps the value's type"
       (Some "\"float\"") (member_of "type" "p.m.max-concurrent");
     Alcotest.(check (option (option string))) "and carries no unit" (Some None)
-      (unit_of "p.m.max-concurrent"))
+      (unit_of "p.m.max-concurrent");
+    (* The parser reads a timeout only as a float literal and refuses 30;
+       a price it reads as any number. *)
+    Alcotest.(check (option string)) "a whole exact-body timeout keeps the value's type"
+      (Some "\"integer\"") (member_of "type" "providers.p.exact-body-timeout-s");
+    Alcotest.(check (option (option string))) "and carries no unit" (Some None)
+      (unit_of "providers.p.exact-body-timeout-s");
+    Alcotest.(check (option string)) "a whole price is a price" (Some "\"float\"")
+      (member_of "type" "p.m.price-output");
+    Alcotest.(check (option (option string))) "in plain numbers" (Some (Some "plain"))
+      (unit_of "p.m.price-output"))
 ;;
 
 (* A numeric row's default reaches the settings screen as a number, so the

@@ -45,6 +45,8 @@ import {
   PULSE_CACHE_KEYS,
   PULSE_KEEPER_READS,
   PULSE_OBSERVER_TOPICS,
+  PULSE_SOURCE_KEYS,
+  PULSE_SOURCE_READS,
   PULSE_TASK_LOOP_TOPICS,
   readPulseBundle,
 } from './pulse-data'
@@ -386,6 +388,28 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
       if (timer) clearTimeout(timer)
     }
   }, [])
+
+  // The Shell and the runtime document read on their own notices. A resumed stream reads them above.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const stopFollowing = followReads(PULSE_SOURCE_READS, (due, cause) => {
+      if (cause === 'maybe_behind') return
+      // A name this build does not have marks no cached answer.
+      for (const read of PULSE_SOURCE_READS) {
+        if (due.includes(read)) resourceCache.invalidateKey(PULSE_SOURCE_KEYS[read])
+      }
+      if (timer) return
+      timer = setTimeout(() => {
+        timer = null
+        // No string topic fired, so the task loop card is not read.
+        void refresh('sse', new Set())
+      }, PULSE_NOTICE_DELAY_MS)
+    })
+    return () => {
+      stopFollowing()
+      if (timer) clearTimeout(timer)
+    }
+  }, [refresh])
 
   const nowSec = observedAtSec
 

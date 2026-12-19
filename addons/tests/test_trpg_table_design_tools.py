@@ -103,6 +103,11 @@ class Agreed(unittest.TestCase):
         self.assertEqual([event["kind"] for event in line["events"]][:3],
                          ["campaign_opened", "design_applied", "narration_requested"])
         self.assertEqual(line["events"][1]["proposal"], "2-2")
+        # The scene is asked for within the design's narrowed difficulty.
+        narration, = self.worker.requests()
+        dc = narration["schema"]["properties"]["options"]["items"]["properties"]["dc"]
+        self.assertEqual((dc["minimum"], dc["maximum"]),
+                         (DESIGN["difficulty"]["dc"]["low"], DESIGN["difficulty"]["dc"]["high"]))
         # Campaign 2's tally names the proposal its ruleset is narrowed by; campaign 1 opened directly.
         self.assertEqual([(c["number"], c["design"]) for c in self.seen(GM, "trpg_table", {})["campaigns"]],
                          [(2, "2-2"), (1, None)])
@@ -189,10 +194,15 @@ class Agreed(unittest.TestCase):
         self.assertEqual(refused["isError"], True)
         self.assertIn("the design log cannot be read", refused["structuredContent"]["message"])
         self.assertIn("design_rejected", refused["structuredContent"]["message"])
+        self.assertEqual(refused["structuredContent"]["message"].count("the design log cannot be read"), 1)
         # The campaign ended asking for a design it cannot read: the next one waits, as with none.
         self.assertEqual(self.worker.act("end-1", {"kind": "end"})["status"], "confirmed")
         design = self.design()
         self.assertEqual((design["designs_next"], design["waiting"], design["proposals"]), (True, True, []))
+        # The operator's Open from a design says why, as the game master's tool does.
+        opened = self.worker.act("open-2", {"kind": "open", "design": "2-1", "language": "ko", "party": []})
+        self.assertEqual(opened["status"], "failed_before_effect")
+        self.assertRegex(opened["result"]["reason"], "^the design log cannot be read: .*design_rejected")
 
     def test_a_proposal_the_replies_cannot_hold_is_refused_and_nothing_is_written(self):
         narrow = self.state / "narrow"

@@ -665,7 +665,7 @@ def keeper_tool(worker: Worker, arguments: object) -> dict[str, object]:
     except Unkept as error:
         return failed(f"the line could not be kept: {error}", written=True)
     except DesignLogError as error:
-        return failed(f"the design log cannot be read: {error}", written=False)
+        return failed(str(error), written=False)
     except (LogError, OSError, InvalidResult) as error:
         return failed(f"the table cannot be read: {error}", written=False)
 

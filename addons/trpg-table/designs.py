@@ -200,7 +200,8 @@ class DesignLog:
             for design in lines[count:]:
                 designs = step(designs, design)
         except LogError as error:
-            raise DesignLogError(str(error)) from error
+            # Said here once, so an action and a Keeper tool that stop on it say the same.
+            raise DesignLogError(f"the design log cannot be read: {error}") from error
         self._folded = (len(lines), lines[-1] if lines else None, designs)
         return designs
 

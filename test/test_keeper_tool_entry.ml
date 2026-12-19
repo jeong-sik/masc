@@ -1,6 +1,7 @@
 (** A Keeper tool call puts the writers its result may bring in on the
     session record before it runs, and does not run when they cannot be
-    recorded (RFC a-turn-that-read-others-text-asks-before-acting-outward
+    recorded. Writers only its handler knows go on after it ran, before its
+    result goes back (RFC a-turn-that-read-others-text-asks-before-acting-outward
     §3.3). *)
 
 open Alcotest
@@ -229,6 +230,189 @@ let test_writers_a_handler_names_are_unknown_before_the_call () =
      = [ L.Workspace ])
 ;;
 
+module Entry = Masc.Keeper_tool_entry
+module E = Masc.Keeper_tool_effect
+
+(* A thread read's kind: its rows name their writers. *)
+let at_handler = E.Known { effect_kind = E.Before_call L.Within; writers = E.At_handler }
+let slack_writer = L.Slack_account (Some "T1", "U1")
+
+let entered = function
+  | Ok () -> ()
+  | Error detail -> fail detail
+;;
+
+(* The record file becomes a directory: it no longer reads. *)
+let break_record session_dir =
+  let path = Record.path ~session_dir in
+  Sys.remove path;
+  Unix.mkdir path 0o700
+;;
+
+let test_the_writers_a_handler_names_go_on_the_record () =
+  with_runtime
+  @@ fun ctx session_dir ->
+  start session_dir;
+  let after ?(call_effect = at_handler) read_writers =
+    entered (Entry.after_call ~config:ctx.config ~meta:ctx.meta call_effect ~read_writers)
+  in
+  entered (Entry.before_call ~config:ctx.config ~meta:ctx.meta at_handler);
+  check bool "nothing before the rows are read" true (same_writers [] (recorded_writers session_dir));
+  after (Some [ slack_writer; L.Workspace ]);
+  check
+    bool
+    "the writers the handler named"
+    true
+    (same_writers [ slack_writer; L.Workspace ] (recorded_writers session_dir));
+  after (Some []);
+  check
+    bool
+    "rows with no writer add none"
+    true
+    (same_writers [ slack_writer; L.Workspace ] (recorded_writers session_dir));
+  after None;
+  check
+    bool
+    "a handler that named none brought in anyone's"
+    true
+    (same_writers [ slack_writer; L.Workspace; L.Unknown_writer ] (recorded_writers session_dir));
+  after
+    ~call_effect:(E.Known { effect_kind = E.Before_call L.Within; writers = E.Before_call [ L.Workspace ] })
+    (Some [ L.Bot_app "B1" ]);
+  check
+    bool
+    "a call whose writers were known before adds nothing after"
+    true
+    (same_writers [ slack_writer; L.Workspace; L.Unknown_writer ] (recorded_writers session_dir))
+;;
+
+(* A web fetch: its handler would know the writers, but its effect is not a
+   read, so it does not wait for them. *)
+let test_a_call_beyond_reading_records_anyone_before_it_runs () =
+  with_runtime
+  @@ fun ctx session_dir ->
+  start session_dir;
+  let fetch = E.Known { effect_kind = E.Before_call L.Sends_to_network; writers = E.At_handler } in
+  entered (Entry.before_call ~config:ctx.config ~meta:ctx.meta fetch);
+  check
+    bool
+    "anyone's, before it runs"
+    true
+    (same_writers [ L.Unknown_writer ] (recorded_writers session_dir));
+  entered
+    (Entry.after_call ~config:ctx.config ~meta:ctx.meta fetch ~read_writers:(Some [ slack_writer ]));
+  check
+    bool
+    "nothing after"
+    true
+    (same_writers [ L.Unknown_writer ] (recorded_writers session_dir))
+;;
+
+let test_a_read_needs_a_record_that_reads () =
+  with_runtime
+  @@ fun ctx session_dir ->
+  start session_dir;
+  break_record session_dir;
+  check
+    bool
+    "refused before it runs"
+    true
+    (Result.is_error (Entry.before_call ~config:ctx.config ~meta:ctx.meta at_handler));
+  check
+    bool
+    "its result is held back"
+    true
+    (Result.is_error
+       (Entry.after_call
+          ~config:ctx.config
+          ~meta:ctx.meta
+          at_handler
+          ~read_writers:(Some [ slack_writer ])))
+;;
+
+let surface_read ctx =
+  let descriptor =
+    match Runtime.descriptor_for_internal "keeper_surface_read" with
+    | Some descriptor -> descriptor
+    | None -> fail "surface read descriptor missing"
+  in
+  match Runtime.handle ctx ~descriptor ~args:(`Assoc [ "surface", `String "dashboard" ]) with
+  | Some result -> result
+  | None -> fail "the read reached no handler"
+;;
+
+(* An empty page of the Keeper's own chat history shows no row. *)
+let test_a_read_through_handle_adds_the_rows_it_shows () =
+  with_runtime
+  @@ fun ctx session_dir ->
+  start session_dir;
+  let result = surface_read ctx in
+  check
+    bool
+    "the page was read"
+    true
+    (match result.disposition with
+     | Tool_result.Completed () -> true
+     | Tool_result.Deferred () | Tool_result.Failed (_ : Tool_result.tool_failure_class) -> false);
+  check bool "an empty page adds no writer" true (same_writers [] (recorded_writers session_dir))
+;;
+
+(* A history line the dashboard gate verified names its writer, and the read
+   adds that writer, not anyone's. *)
+let test_a_history_read_adds_the_writers_of_its_lines () =
+  with_runtime
+  @@ fun ctx session_dir ->
+  start session_dir;
+  let person =
+    match Authz_types.User_id.of_string "alice" with
+    | Ok person -> person
+    | Error error -> fail (Authz_id.error_to_string error)
+  in
+  let delivery_key =
+    match Keeper_chat_delivery_identity.Request_id.of_string "history-line" with
+    | Ok id -> Keeper_chat_delivery_identity.Operation id
+    | Error detail -> fail detail
+  in
+  (match
+     Masc.Keeper_chat_store.append_user_message_once
+       ~base_dir:ctx.config.Masc.Workspace.base_path
+       ~keeper_name:ctx.meta.name
+       ~delivery_key
+       ~content:"hello"
+       ~surface:(Masc.Surface_ref.Dashboard { session_id = None })
+       ~dashboard_sender:person
+       ~speaker:
+         { Masc.Keeper_chat_store.speaker_id = None
+         ; speaker_name = None
+         ; speaker_authority = Masc.Keeper_chat_store.Owner
+         }
+       ()
+   with
+   | Ok (Masc.Keeper_chat_store.Appended _ | Masc.Keeper_chat_store.Already_present _) -> ()
+   | Error detail -> fail detail);
+  let result = surface_read ctx in
+  check bool "the page was read" true (result.disposition = Tool_result.Completed ());
+  check
+    bool
+    "its line's writer"
+    true
+    (same_writers [ L.Masc_person person ] (recorded_writers session_dir))
+;;
+
+let test_a_read_through_handle_does_not_run_on_an_unreadable_record () =
+  with_runtime
+  @@ fun ctx session_dir ->
+  start session_dir;
+  break_record session_dir;
+  let result = surface_read ctx in
+  check string "refused for the record" "session_record_unwritten" (error_code result);
+  check
+    bool
+    "refused before any effect"
+    true
+    (result.failure_effect_disposition = Tool_result.Proven_pre_effect)
+;;
+
 let () =
   run
     "keeper_tool_entry"
@@ -243,6 +427,20 @@ let () =
             test_command_writers_follow_where_it_runs
         ; test_case "writers a handler names are unknown before the call" `Quick
             test_writers_a_handler_names_are_unknown_before_the_call
+        ] )
+    ; ( "handler writers"
+      , [ test_case "the writers a handler names go on the record" `Quick
+            test_the_writers_a_handler_names_go_on_the_record
+        ; test_case "a call beyond reading records anyone before it runs" `Quick
+            test_a_call_beyond_reading_records_anyone_before_it_runs
+        ; test_case "a read needs a record that reads" `Quick
+            test_a_read_needs_a_record_that_reads
+        ; test_case "a read through handle adds the rows it shows" `Quick
+            test_a_read_through_handle_adds_the_rows_it_shows
+        ; test_case "a history read adds the writers of its lines" `Quick
+            test_a_history_read_adds_the_writers_of_its_lines
+        ; test_case "a read through handle does not run on an unreadable record" `Quick
+            test_a_read_through_handle_does_not_run_on_an_unreadable_record
         ] )
     ]
 ;;

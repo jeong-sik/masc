@@ -29,6 +29,24 @@ val with_writer_teams :
     workspace of its own. A message that names one keeps it, and a lookup
     that gives [None] leaves the message without one. *)
 
+val message_writer : Slack_rest_client.history_message -> Outside_text_writer.identity
+(** The writer of one message's text and files
+    ({!Outside_text_writer.slack_writer}). *)
+
+val page_writers :
+  team_of:(user_id:string -> string option) ->
+  Slack_rest_client.conversations_replies_ok ->
+  Outside_text_writer.identity list
+(** The writers of what a page shows ({!result_fields}), one or more per
+    message. A message's text and files are its writer's
+    ({!Outside_text_writer.slack_writer}). A reaction's name is the person
+    who reacted, though it sits under the message: each listed user is a
+    Slack account, and a reaction whose [count] exceeds its listed users
+    adds [Unknown_writer] for those Slack left out. A reacting person takes
+    the workspace that person's own message on the page names, and
+    otherwise the one [team_of] gives, asked at most once a person. Call it
+    on the page {!with_writer_teams} filled. *)
+
 val result_fields :
   channel_id:string ->
   thread_ts:Slack_ts.t ->

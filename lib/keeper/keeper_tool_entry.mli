@@ -20,6 +20,37 @@ val record :
     the call brings in no writer. [Error] when they could not be recorded:
     the call must not run. *)
 
+val before_call :
+  config:Workspace.config ->
+  meta:Keeper_meta_contract.keeper_meta ->
+  Keeper_tool_effect.t ->
+  (unit, string) result
+(** The step before a call of {!Keeper_tool_runtime.handle}. Writers known
+    before the call go on the record, as {!record} puts them. A read
+    ([Within]) whose handler names the writers ([At_handler]) adds nothing
+    yet, but the record must read: [Error] when it does not, and the call
+    must not run. Any other call whose handler names the writers records
+    [{Unknown}] now: it does not wait for writers it could not take back. *)
+
+val after_call :
+  config:Workspace.config ->
+  meta:Keeper_meta_contract.keeper_meta ->
+  Keeper_tool_effect.t ->
+  read_writers:Outside_text_writer.identity list option ->
+  (unit, string) result
+(** The step after a call of {!Keeper_tool_runtime.handle}, before its result
+    goes back. For the read that waited in {!before_call} the writers its
+    handler named ({!Keeper_tool_execution.read_writers}) go on the record,
+    and [{Unknown}] when it named none. Every other call put its writers on
+    before it ran and adds nothing. [Error] when they could not be recorded:
+    the result must not go back. *)
+
+val withheld : string -> string
+(** What the model is told of a result held back because the writers of its
+    rows could not be recorded. The call ran. Its error code is the one a
+    refusal before the call carries ([session_record_unwritten]); the effect
+    phase and this text tell the two apart. *)
+
 val refusal : string -> string
 (** What the model is told of a call that did not run because its writers
     could not be recorded. *)

@@ -61,6 +61,46 @@ let with_writer_teams ~team_of (page : Rest.conversations_replies_ok) =
   { page with Rest.messages = List.map fill page.Rest.messages }
 ;;
 
+let message_writer (message : Rest.history_message) =
+  Outside_text_writer.slack_writer
+    ~team_id:message.Rest.team_id
+    ~user_id:message.Rest.user_id
+    ~bot_id:message.Rest.bot_id
+;;
+
+let page_writers ~team_of (page : Rest.conversations_replies_ok) =
+  let teams = Hashtbl.create 8 in
+  List.iter
+    (fun ({ Rest.message; _ } : Rest.thread_message) ->
+       match message.Rest.user_id, message.Rest.bot_id, message.Rest.team_id with
+       | Some user_id, None, Some team -> Hashtbl.replace teams user_id (Some team)
+       | Some _, None, None | Some _, Some _, (Some _ | None) | None, (Some _ | None), (Some _ | None)
+         -> ())
+    page.Rest.messages;
+  let team_of_reactor user_id =
+    match Hashtbl.find_opt teams user_id with
+    | Some team -> team
+    | None ->
+      let team = team_of ~user_id in
+      Hashtbl.replace teams user_id team;
+      team
+  in
+  let reactors (reaction : Rest.message_reaction) =
+    List.map
+      (fun user_id ->
+         Outside_text_writer.slack_writer
+           ~team_id:(team_of_reactor user_id)
+           ~user_id:(Some user_id)
+           ~bot_id:None)
+      reaction.Rest.users
+    @ if reaction.Rest.count > List.length reaction.Rest.users then [ Outside_text_laws.Unknown_writer ] else []
+  in
+  List.concat_map
+    (fun ({ Rest.message; reactions; files = (_ : Slack_file_object.t list) } : Rest.thread_message) ->
+       message_writer message :: List.concat_map reactors reactions)
+    page.Rest.messages
+;;
+
 let message_json ~writer ~channel { Rest.message; files; reactions } : Yojson.Safe.t =
   `Assoc
     ([ "ts", `String message.Rest.ts ]

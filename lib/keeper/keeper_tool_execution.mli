@@ -56,6 +56,12 @@ type t = private
   ; already_observed_by : Tool_dispatch.observer_id option
       (** A producer delivered this completion directly to this registration.
           Local to this execution, never derived from tool data or metadata. *)
+  ; read_writers : Outside_text_writer.identity list option
+      (** Who wrote the rows this result shows, as the handler read them (RFC
+          a-turn-that-read-others-text-asks-before-acting-outward §3.3). Only
+          {!with_read_writers} sets it. [None]: the handler named none, and a
+          tool whose writers only its handler knows then brought in
+          [{Unknown}]. *)
   }
 
 val success : string -> t
@@ -137,6 +143,11 @@ val with_retained_artifacts : Tool_output.artifact_ref list -> t -> t
 val with_made_attachments : Attachment_store.meta list -> t -> t
 (** Name attachments this call stored for its result. This changes no result
     data, disposition or effect evidence. *)
+
+val with_read_writers : Outside_text_writer.identity list -> t -> t
+(** Name the writers of the rows the result shows, whatever its disposition.
+    A failed result names those of the rows its text quotes; one that quotes
+    none names [[]]. *)
 
 val with_model_artifact : Tool_output.artifact_ref -> t -> t
 (** Attach the producer's complete public result without changing its effect

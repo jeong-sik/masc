@@ -33,7 +33,7 @@ from action_input import party_of_json, sit_of_json  # noqa: E402
 from campaign_folders import Campaigns  # noqa: E402
 from endings import StoppedByOperator, Then, ending_to_json  # noqa: E402
 import events as e  # noqa: E402
-from flow import Flow, Prompts, Refused  # noqa: E402
+from flow import Flow, Prompts, Refused, ending  # noqa: E402
 from frames import Frames  # noqa: E402
 from narrate import template_of  # noqa: E402
 from protocol import InvalidInput, decode_json, encode_output, reply_id  # noqa: E402
@@ -332,7 +332,8 @@ class Worker:
             return f"{written} would exceed max_reply_bytes"
         if ends:
             return None
-        ended = (*lines, e.Ended(StoppedByOperator(), self.flow.table_after(lines).at))
+        after = self.flow.table_after(lines)
+        ended = (*lines, e.Ended(ending(after, StoppedByOperator()), after.at))
         then = self.overflow(ended, TIME_TEXT_MOST)
         return None if then is None else f"{then} would exceed max_reply_bytes once the campaign ends"
 

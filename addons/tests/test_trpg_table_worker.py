@@ -24,7 +24,7 @@ SERVER = PACKAGE / "server.py"
 sys.path.insert(0, str(PACKAGE))
 sys.path.insert(0, str(PACKAGE.parent))
 from themes import THEMES  # noqa: E402
-from trpg_table_scenes import DOOR, LOCK, written  # noqa: E402
+from trpg_table_scenes import DOOR, EPILOGUE, LOCK, written  # noqa: E402
 
 TOOLS = {"lane_observe", "lane_act", "lane_host_requests", "lane_host_result", "lane_call", "lane_tool_effects",
          "trpg_open", "trpg_resolve", "trpg_table", "trpg_turn"}
@@ -351,6 +351,28 @@ class OverStdio(unittest.TestCase):
         reply = self.worker.keeper(name, tool, arguments)
         assert reply["isError"] is False, reply
         return reply["structuredContent"]
+
+    def test_tracks_that_fill_decide_the_end_and_the_epilogue_ends_the_campaign(self):
+        """Rounds nobody rolls in raise the danger until it fills. Every write
+        after that is measured as if the operator ended the campaign, which
+        once the end is decided ends it as decided."""
+        self.worker.act("open-1", {**OPEN, "party": OPEN["party"][:1]})
+        for round_no in range(1, 7):
+            narration, = self.worker.requests()
+            self.assertTrue(self.worker.deliver(narration["request_id"], narrated(SCENE)))
+            self.assertEqual(self.worker.act(f"r-{round_no}", {"kind": "resolve", "round": round_no})["result"],
+                             {"round": round_no, "closed": True})
+        epilogue, = self.worker.requests()
+        self.assertEqual(sorted(epilogue["schema"]["required"]), ["epilogue", "narration"])
+        decided = self.seen("trpg-gm", "trpg_table", {})
+        self.assertEqual((decided["decided"], decided["ended"], decided["tracks"]["danger"]["value"]),
+                         ("goal_missed", None, 6))
+        self.assertEqual(self.worker.keeper("brin", "trpg_turn", {"round": 7, "option": 1, "intent": "문을 찬다"})
+                         ["structuredContent"]["message"],
+                         "the campaign is decided as goal missed: only its epilogue is left")
+        self.assertTrue(self.worker.deliver(epilogue["request_id"], narrated(EPILOGUE)))
+        self.assertEqual(self.seen("trpg-gm", "trpg_table", {})["ended"], {"ending": "goal_missed"})
+        self.assertEqual(self.worker.requests(), [])
 
     def test_the_operator_ends_a_campaign_and_a_keeper_opens_the_next(self):
         self.opened_by_a_keeper()

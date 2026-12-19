@@ -179,6 +179,13 @@ def fitting(prefix: str, text: str, limit: int = WIDTH) -> list[str]:
     return [*wrap(prefix.strip(), limit), *wrap(text, limit)]
 
 
+def hanging(prefix: str, text: str, limit: int = WIDTH) -> list[str]:
+    """[text] behind [prefix] on its first line and under it on the rest, so
+    a numbered line is numbered once. The prefix is a short label."""
+    pad = " " * width(prefix)
+    return [(prefix if index == 0 else pad) + line for index, line in enumerate(wrap(text, limit - width(prefix)))]
+
+
 def said(text: str, ink: Ink | None = None) -> Line:
     """A line in [ink]. One that names none is plain text."""
     return {"text": text, "ink": None if ink is None else ink.value}
@@ -315,8 +322,9 @@ def lines(table: Table | None) -> list[Line]:
                    for text in wrap(f"{words.situation}: {table.scene.situation}", WIDTH - 2))
         out.append(said(f"  {words.choices}", Ink.YELLOW))
         for number, option in enumerate(table.scene.options, start=1):
-            out.extend(said(text, Ink.YELLOW) for text in fitting(f"    {number}. ", option.text))
-            out.extend(said(text, Ink.GREY) for text in fitting("       ", stakes(table, option)))
+            numbered = f"    {number}. "
+            out.extend(said(text, Ink.YELLOW) for text in hanging(numbered, option.text))
+            out.extend(said(text, Ink.GREY) for text in fitting(" " * width(numbered), stakes(table, option)))
     # The round before explains the scene being played, so its dice stay on
     # the screen under the ones of the round being played.
     out.append(rule(words.declarations))

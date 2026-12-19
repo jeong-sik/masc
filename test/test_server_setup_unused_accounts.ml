@@ -252,6 +252,33 @@ let test_the_routes_answer_the_operator () =
                      Yojson.Safe.Util.(
                        to_string (member "client" account) ^ "/" ^ to_string (member "account_id" account)))
                   accounts);
+             let account_line accounts =
+               match accounts with
+               | [ listed ] ->
+                 let line = Yojson.Safe.Util.member "account" listed in
+                 Yojson.Safe.Util.(to_string (member "state" line)),
+                 Yojson.Safe.Util.(
+                   match member "email" line, member "cause" line with
+                   | `String email, _ -> email
+                   | _, `String cause -> cause
+                   | _ -> fail "the account line names neither an email nor a cause")
+               | _ -> fail "one unused home is listed"
+             in
+             check (pair string string) "a home with no login file says why"
+               ("not_read", "source_unavailable") (account_line accounts);
+             let claims = {|{"email":"unused@example.com"}|} in
+             let segment text = Base64.encode_string ~pad:false ~alphabet:Base64.uri_safe_alphabet text in
+             let id_token = segment {|{"alg":"none"}|} ^ "." ^ segment claims ^ ".fixture-signature" in
+             Out_channel.with_open_gen [ Open_wronly; Open_creat; Open_trunc; Open_binary ] 0o600
+               (Runtime_verification_codex_home.auth_path ~codex_home:unused) (fun oc ->
+                 Printf.fprintf oc {|{"auth_mode":"chatgpt","tokens":{"id_token":%S}}|} id_token);
+             let relisted =
+               let code, body = request router ~headers:admin_get ~method_:"GET" ~path:unused_path ~body:"" in
+               check string "the list answers again" "200" code;
+               Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "accounts" |> to_list)
+             in
+             check (pair string string) "a home's login file names its account"
+               ("read", "unused@example.com") (account_line relisted);
              let integration_id =
                match accounts with
                | [ account ] ->
@@ -324,6 +351,34 @@ let test_an_unused_home_is_added_only_when_its_client_confirms () =
   check string "the client could not be started" "503"
     (prepare (Error (`Service_unavailable, "no environment")))
 
+(* A Claude Code home names its account from the account file in it. The
+   server's own API key is never given to a named home, so that file is the
+   account the home runs on whatever key the server holds. *)
+let test_a_claude_home_names_its_account () =
+  with_workspace @@ fun base_path _config _declared _unused ->
+  let runtime_root = Common.masc_dir_from_base_path ~base_path in
+  let home =
+    match Runtime_account_home_folder.make ~runtime_root ~account_id:"claude-unused" ~client:L.Claude_home with
+    | Ok home -> home
+    | Error detail -> failf "the Claude home was not made: %s" detail
+  in
+  let line () =
+    Yojson.Safe.to_string
+      (Runtime_account_email.account_json (Runtime_account_email.read_home L.Claude_home ~account_home:home))
+  in
+  check string "a home with no account file says why"
+    {|{"state":"not_read","cause":"source_unavailable"}|} (line ());
+  Out_channel.with_open_gen [ Open_wronly; Open_creat; Open_trunc; Open_binary ] 0o600
+    (Filename.concat home ".claude.json") (fun oc ->
+      output_string oc {|{"oauthAccount":{"emailAddress":"claude@example.com"}}|});
+  let previous = Sys.getenv_opt "ANTHROPIC_API_KEY" in
+  Unix.putenv "ANTHROPIC_API_KEY" "fixture-key";
+  Fun.protect
+    ~finally:(fun () -> Unix.putenv "ANTHROPIC_API_KEY" (Option.value previous ~default:""))
+    (fun () ->
+       check string "the account file names the account, whatever key the server holds"
+         {|{"state":"read","email":"claude@example.com","plan":[]}|} (line ()))
+
 let test_a_new_account_signs_in_through_an_undeclared_row () =
   Eio_main.run @@ fun (_ : Eio_unix.Stdenv.base) ->
   let config =
@@ -379,6 +434,7 @@ let () =
         ] )
     ; ( "routes"
       , [ test_case "the routes answer the operator" `Quick test_the_routes_answer_the_operator
+        ; test_case "a Claude Code home names its account" `Quick test_a_claude_home_names_its_account
         ; test_case "a new account signs in through an undeclared row" `Quick
             test_a_new_account_signs_in_through_an_undeclared_row
         ] )

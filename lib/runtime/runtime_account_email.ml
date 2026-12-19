@@ -281,6 +281,20 @@ let resolve_provider (provider : Runtime_schema.provider) =
 let of_provider provider =
   Option.map (fun selected -> Result.bind selected read_source) (resolve_provider provider)
 
+(* A provider declaring [account_home] would read this source: a Codex home
+   holds its auth.json, and Claude Code finds its account file there. A named
+   home is given none of the server's CLI credentials
+   ([Runtime_claude_environment_projection.inherited_names ~explicit_account]),
+   so its login file is the account it runs on. *)
+let home_source client ~account_home =
+  match client with
+  | Runtime_account_home_layout.Codex_home ->
+    Ok (Codex_auth (Runtime_verification_codex_home.auth_path ~codex_home:account_home))
+  | Runtime_account_home_layout.Claude_home ->
+    (match Runtime_claude_code.account_file (Runtime_official_account.Current (Some account_home)) with
+     | Some path -> Ok (Claude_account path)
+     | None -> Error Source_unavailable)
+
 let read_account = function
   | Codex_auth path ->
     read_login_file_cached ~cache:account_login_cache ~tag:"codex_acct" path codex_account
@@ -292,6 +306,8 @@ let read_account = function
       ~tag:"google_acct"
       path
       (fun bytes -> Result.map (fun email -> { email; plan = [] }) (of_google_oauth bytes))
+
+let read_home client ~account_home = Result.bind (home_source client ~account_home) read_account
 
 module Source_map = Map.Make (struct
   type nonrec t = login_source
@@ -327,15 +343,16 @@ let observe_providers ~read providers =
     observed, {integration_id; email} :: observations) (Source_map.empty, []) selected in
   List.rev observations
 
+let account_fields = function
+  | Ok { email; plan } ->
+    [ "state", `String "read"; "email", `String (to_string email)
+    ; "plan", `List (List.map (fun label -> `String label) plan) ]
+  | Error missing -> [ "state", `String "not_read"; "cause", `String (missing_to_wire missing) ]
+
+let account_json read = `Assoc (account_fields read)
+
 let row_json ~integration_id read =
-  let state =
-    match read with
-    | Ok { email; plan } ->
-      [ "state", `String "read"; "email", `String (to_string email)
-      ; "plan", `List (List.map (fun label -> `String label) plan) ]
-    | Error missing -> [ "state", `String "not_read"; "cause", `String (missing_to_wire missing) ]
-  in
-  `Assoc (("integration_id", `String integration_id) :: state)
+  `Assoc (("integration_id", `String integration_id) :: account_fields read)
 
 let providers_json providers =
   `List (List.map (fun observation -> row_json ~integration_id:observation.integration_id observation.email)

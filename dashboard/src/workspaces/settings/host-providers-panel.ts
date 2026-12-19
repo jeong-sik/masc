@@ -357,14 +357,11 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
               onNavigate=${onNavigate}
             />
           `}
-
-      <${UnusedAccountHomes}
-        revision=${unusedRevision}
-        pendingLoginId=${addition.value?.loginId ?? null}
-        onFailure=${setBanner}
-        onClearFailure=${() => setBanner(null)}
-        onChanged=${configChanged}
-      />
     </section>
+    <${UnusedAccountHomes}
+      revision=${unusedRevision}
+      pendingLoginId=${addition.value?.loginId ?? null}
+      onChanged=${configChanged}
+    />
   `
 }

@@ -1,4 +1,4 @@
-import type { SetupAccountEmail } from './types'
+import type { AccountLine } from './types'
 
 export interface ReleaseSummary {
   readonly countdown: string
@@ -105,7 +105,7 @@ export function someRestIsOver(restEndsUnix: readonly number[], nowMs: number): 
   return restEndsUnix.some((endUnix) => endUnix * 1000 <= nowMs)
 }
 
-export function formatAccountEmailEntry(entry: SetupAccountEmail | string | undefined): string | null {
+export function formatAccountEmailEntry(entry: AccountLine | string | undefined): string | null {
   if (entry === undefined) return null
   if (typeof entry === 'string') {
     const trimmed = entry.trim()

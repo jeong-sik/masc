@@ -332,8 +332,11 @@ added and removed:
   client and `official-clients` folders that are private directories too
   and not links. `integration_id` is the setup inventory row of that client
   that no provider declares; `GET /api/v1/setup/host-accounts/models/<integration_id>`
-  offers its models. It is null when the inventory has no such row. A
-  person's homes are not listed.
+  offers its models. It is null when the inventory has no such row.
+  `account` is the account line a provider on that home would show, read
+  from the home's login file without starting the client:
+  `{"state": "read", "email", "plan"}`, or `{"state": "not_read", "cause"}`.
+  A person's homes are not listed.
 - `POST /api/v1/setup/host-accounts/unused/check` takes exactly `client` and
   `account_id` and answers `authenticated`: whether the official client of
   that row reports an account signed in on the home. It holds the home's login

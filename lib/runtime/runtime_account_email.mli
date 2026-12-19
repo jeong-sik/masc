@@ -94,6 +94,16 @@ val of_provider : Runtime_schema.provider -> (t, missing) result option
     login is not documented (checked 2026-09-28), so a Codex row names the
     login file's email whatever the environment holds. *)
 
+val read_home : Runtime_account_home_layout.client -> account_home:string -> (account, missing) result
+(** {!read_account} of the login file a provider declaring [account_home]
+    would read, as {!of_provider} finds it: Codex's [auth.json] in the home,
+    Claude Code's account file there. A named home is given none of the
+    server's CLI credentials, so it is never [Environment_credential]. *)
+
+val account_json : (account, missing) result -> Yojson.Safe.t
+(** [{"state": "read", "email", "plan"}], or [{"state": "not_read", "cause"}]
+    with [cause] from {!missing_to_wire}. *)
+
 val row_json : integration_id:string -> (account, missing) result -> Yojson.Safe.t
 (** One setup-inventory row: [{"integration_id", "state": "read", "email", "plan"}],
     or [{"integration_id", "state": "not_read", "cause"}] with [cause] from

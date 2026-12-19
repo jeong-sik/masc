@@ -8,6 +8,7 @@
 import { apiGet, apiMutate } from '../core/transport'
 import { asString, isRecord } from '../components/common/normalize'
 import { postAccountAddition } from './host-account-add'
+import type { AccountLine } from '../workspaces/runtime/types'
 
 /** The folder under official-clients the client keeps its accounts in. */
 export type UnusedHomeClient = 'codex' | 'claude'
@@ -19,6 +20,8 @@ export interface UnusedAccountHome {
   /** The setup inventory row whose models the folder is added with; null
    *  when the inventory has no row of the client. */
   readonly integrationId: string | null
+  /** What the folder's login file names, read without starting the client. */
+  readonly account: AccountLine
 }
 
 const UNUSED_PATH = '/api/v1/setup/host-accounts/unused'
@@ -28,6 +31,22 @@ function decodeClient(raw: unknown): UnusedHomeClient {
   throw new Error('Expected the client codex or claude')
 }
 
+function decodeAccount(raw: unknown): AccountLine {
+  if (isRecord(raw) && raw.state === 'read') {
+    const email = asString(raw.email)
+    if (email === undefined || email === '' || !Array.isArray(raw.plan) || !raw.plan.every((label) => typeof label === 'string')) {
+      throw new Error('Expected the email and plan the login file names')
+    }
+    return { state: 'read', email, plan: raw.plan }
+  }
+  if (isRecord(raw) && raw.state === 'not_read') {
+    const cause = asString(raw.cause)
+    if (cause === undefined || cause === '') throw new Error('Expected why the login file was not read')
+    return { state: 'not_read', cause }
+  }
+  throw new Error('Expected the account line of the folder')
+}
+
 function decodeHome(row: unknown): UnusedAccountHome {
   if (!isRecord(row)) throw new Error('Expected an account folder')
   const accountId = asString(row.account_id)
@@ -35,7 +54,7 @@ function decodeHome(row: unknown): UnusedAccountHome {
   if (accountId === undefined || modifiedAt === undefined) throw new Error('Expected an account id and its time')
   const integrationId = row.integration_id === null ? null : asString(row.integration_id)
   if (integrationId === undefined) throw new Error('Expected the row of the account folder or null')
-  return { client: decodeClient(row.client), accountId, modifiedAt, integrationId }
+  return { client: decodeClient(row.client), accountId, modifiedAt, integrationId, account: decodeAccount(row.account) }
 }
 
 function decodeHomes(raw: unknown): readonly UnusedAccountHome[] {

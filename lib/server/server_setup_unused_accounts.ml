@@ -63,6 +63,9 @@ let entry_json ~row_of (entry : Homes.entry) =
       , match row_of entry.client with
         | Some id -> `String id
         | None -> `Null )
+    ; ( "account"
+      , Runtime_account_email.account_json
+          (Runtime_account_email.read_home entry.client ~account_home:entry.home) )
     ]
 
 (* The client row of each client, read from the inventory once a list. *)

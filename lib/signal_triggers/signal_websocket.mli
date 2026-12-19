@@ -61,12 +61,8 @@ val encode : ?mask:mask -> opcode -> string -> (string, encode_error) result
     for them: the listener's replies come from {!step}, and the client
     sent UTF-8 text and an empty close. *)
 
-val max_payload : int
-(** 65,536: the most bytes one frame, and one message put together from
-    fragments, may carry ([max_payload] of the listener). *)
-
 (* Only {!decode} makes a frame, so a control frame's payload is never
-   past 125 bytes and no payload is past {!max_payload}. *)
+   past 125 bytes and no payload is past 65,536 bytes. *)
 type frame = private { fin : bool; opcode : opcode; payload : string  (** Unmasked. *) }
 
 type error =
@@ -75,23 +71,24 @@ type error =
   | Fragmented_control  (** A close, ping or pong without FIN. *)
   | Unmasked  (** A client's frame must be masked. *)
   | Control_too_long  (** A control frame past 125 bytes. *)
-  | Too_long  (** Past {!max_payload}. *)
+  | Too_long
+      (** Past 65,536 bytes, the most one frame, and one message put
+          together from fragments, may carry ([max_payload] of the
+          listener). *)
 
 val decode : string -> int -> (frame, error) Signal_read.t
 (** [ws_decode_frame(read_exact, require_masked=True,
     max_payload=65536)], as the listener called it, on the bytes from the
     offset. The checks run in Python's order: the first two bytes (RSV,
     opcode, a control frame's FIN, the mask bit), then the extended length,
-    a control frame's 125 bytes, {!max_payload}, then the masking key and
+    a control frame's 125 bytes, 65,536 bytes, then the masking key and
     the payload. A 64-bit length is read unsigned. An extended length
     longer than it needs to be is accepted, as Python did. A frame never
-    needs more than {!max_payload} and 14 bytes, so a caller that reads
-    what {!Signal_read.Short} asks never holds more. *)
+    needs more than 65,536 and 14 bytes, so a caller that reads what
+    {!Signal_read.Short} asks never holds more. A refused frame ends the
+    connection with {!refusal_close}. *)
 
 (** {1 A connection's frames} *)
-
-val max_frames : int
-(** 256: frames one connection may send ([max_frames_per_connection]). *)
 
 (* Only {!step} makes one, so a text message is always UTF-8. *)
 type message = private
@@ -108,7 +105,7 @@ val session : session
 type violation =
   | Data_inside_message  (** A text or binary frame while a fragmented message is open. *)
   | Continuation_without_message  (** A continuation when no fragmented message is open. *)
-  | Message_too_long  (** A fragmented message past {!max_payload}. *)
+  | Message_too_long  (** A fragmented message past 65,536 bytes. *)
   | Text_not_utf8  (** A whole text message that is not UTF-8 (RFC 6455 8.1). *)
   | Bad_close of close_problem
 
@@ -140,11 +137,17 @@ val step : session -> frame -> session * step
       text with U+FFFD for each invalid run, and answered any close with
       an empty close.
     - Each {!Violation} sends a close frame with a status first. Python
-      ended the connection without one. *)
+      sent the empty close above for a bad close frame, and nothing for
+      the others. *)
 
 val finished : session -> bool
-(** {!max_frames} frames handled: the listener ended the connection once
-    it had acted on the last of them. *)
+(** 256 frames handled ([max_frames_per_connection]): the listener ended
+    the connection once it had acted on the last of them. *)
+
+val refusal_close : error -> string
+(** The close frame to send before the connection ends on a frame
+    {!decode} refused (RFC 6455 7.1.7): status 1009 for {!Too_long}, 1002
+    for the others. Python ended the connection without one. *)
 
 val signal : peer:string -> message -> Signal_kind.t * (string * Yojson.Safe.t) list
 (** The [websocket] signal for a message from [peer], without

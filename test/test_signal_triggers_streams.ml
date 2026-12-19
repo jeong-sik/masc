@@ -141,7 +141,10 @@ let encode_refusal = function
 let test_ws_encode () =
   List.iter (fun v ->
     let size = int (field "size" v) and opcode = opcode_of_name (text (field "opcode" v)) in
-    let payload = String.init size (fun i -> Char.chr ((i * 7 + size) land 0xFF)) in
+    let payload =
+      match optional "payload" v with
+      | `String raw -> hex raw
+      | _ -> String.init size (fun i -> Char.chr ((i * 7 + size) land 0xFF)) in
     let mask = Option.map (fun m -> Option.get (S.Websocket.mask (hex m))) (text_opt (field "mask" v)) in
     let what = Printf.sprintf "%s %d" (opcode_name opcode) size in
     match S.Websocket.encode ?mask opcode payload with
@@ -197,7 +200,8 @@ let ws_listen stream answers =
     if S.Websocket.finished session || offset >= String.length stream then (replies, signals, None)
     else
       match S.Websocket.decode stream offset with
-      | S.Read.Short _ | Refused _ | Bad_offset _ -> (replies, signals, None)
+      | S.Read.Short _ | Bad_offset _ -> (replies, signals, None)
+      | Refused e -> (S.Websocket.refusal_close e :: replies, signals, Some (`Refused e))
       | Read (frame, next) -> (
         let session, step = S.Websocket.step session frame in
         match step with
@@ -207,18 +211,21 @@ let ws_listen stream answers =
         | Held -> go session next replies signals
         | Message message ->
           go session next replies (if allow () then S.Websocket.signal ~peer:"127.0.0.1:50000" message :: signals else signals)
-        | Violation { cause; close } -> (close :: replies, signals, Some cause)) in
-  let replies, signals, violation = go S.Websocket.session 0 [] [] in
-  (List.rev replies, List.rev signals, !calls, violation)
+        | Violation { cause; close } -> (close :: replies, signals, Some (`Violation cause))) in
+  let replies, signals, ending = go S.Websocket.session 0 [] [] in
+  (List.rev replies, List.rev signals, !calls, ending)
 
 let test_ws_runs () =
   List.iter (fun v ->
     let name = text (field "name" v) in
     let stream = String.concat "" (List.map (function `String raw -> hex raw | recipe -> recipe_frame recipe) (items (field "frames" v))) in
-    let replies, signals, calls, violation = ws_listen stream (List.map bool (items (field "limiter" v))) in
+    let replies, signals, calls, ending = ws_listen stream (List.map bool (items (field "limiter" v))) in
     Alcotest.(check (list string)) (name ^ " replies") (List.map text (unpack (field "replies" v))) (List.map to_hex replies);
     Alcotest.(check int) (name ^ " limiter") (int (field "limiter_calls" v)) calls;
-    Alcotest.(check (option string)) (name ^ " violation") (text_opt (field "violation" v)) (Option.map violation_name violation);
+    Alcotest.(check (option string)) (name ^ " violation") (text_opt (field "violation" v))
+      (match ending with Some (`Violation cause) -> Some (violation_name cause) | Some (`Refused _) | None -> None);
+    Alcotest.(check (option string)) (name ^ " refused") (text_opt (field "refused" v))
+      (match ending with Some (`Refused e) -> Some (ws_reason e) | Some (`Violation _) | None -> None);
     check_signals name (field "signals" v) signals)
     (let cases = fixture "websocket.json" in
      items (field "runs" cases) @ items (field "run_differ" cases))

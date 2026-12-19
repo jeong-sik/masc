@@ -194,6 +194,11 @@ let close_with status =
 
 let fail session cause = (session, Violation { cause; close = close_with (status_of cause) })
 
+(* A refused frame fails the connection as a violation does. *)
+let refusal_close = function
+  | Too_long -> close_with message_too_big
+  | Reserved_bits | Reserved_opcode _ | Fragmented_control | Unmasked | Control_too_long -> close_with protocol_error
+
 let message ~text payload =
   if not text then Ok (Binary_message payload)
   else if String.is_valid_utf_8 payload then Ok (Text_message payload)

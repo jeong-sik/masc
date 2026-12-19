@@ -3367,9 +3367,10 @@ function KeeperChatView(props: KeeperChatTabProps) {
   ) => {
     const cachedRes = opts?.cachedRes
     const executionId = opts?.executionId
-    // A recorded reference is whole at its marker, whose size is not the size
-    // of what it names, so it shows no progress. Pages of its stored original do.
-    const progressText = opts?.reference && cachedRes?.eof !== false ? null : formatToolResultProgress(cachedRes)
+    // A whole section says its size once, in the size badge. Only one still
+    // missing pages adds how much of its stored original has come; a recorded
+    // reference's marker has no size of what it names, so it shows only that.
+    const progressText = cachedRes?.eof === false ? formatToolResultProgress(cachedRes) : null
     const isExpandedPre = expandedPreKeys[preKey] === true
     const isLong = isLongToolOutput(text)
     const isPaginatedCachedResult = cachedRes?.status === 'loaded'
@@ -3480,7 +3481,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
               title="클릭하여 전체 내용 펼치기"
             >
               <span className="spv-preview-text">${summarizeCompact(text, 120)}</span>
-              <span className="spv-preview-hint">펼치기 ▾</span>
+              <span className="spv-preview-hint" aria-hidden="true">▾</span>
             </button>
           `
         : markdown !== null

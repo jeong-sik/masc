@@ -378,6 +378,7 @@ let skill_row_for_name surface name =
 ;;
 let skill_projection surface = surface.skill_projection
 let skill_catalog surface = surface.skill_projection.catalog
+let skill_outside_selection surface = surface.skill_projection.outside_selection
 let tool_capabilities surface = surface.tool_capabilities
 
 let ordinary_tool_reference capability =

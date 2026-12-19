@@ -710,6 +710,9 @@ let make_tool_bundle_for_capability_surface
             ~instruction_skills:skills
             ~skill_row_for_name:
               (Keeper_capability_surface.skill_row_for_name capability_surface)
+            ~outside_selection_skills:
+              (Keeper_instruction_skill.instruction_skills_of_catalog
+                 (Keeper_capability_surface.skill_outside_selection capability_surface))
             ()
         in
         let loading =

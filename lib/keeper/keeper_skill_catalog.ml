@@ -48,6 +48,7 @@ type configured_name_unavailable = Configured_name_unavailable of string
 type turn_projection =
   { catalog : t
   ; unavailable : turn_unavailable list
+  ; outside_selection : t
   }
 
 let readable_instruction (skill : skill) =
@@ -315,9 +316,9 @@ let all_entries_of_snapshot
 
 let project_turn ~names ~global =
   let candidates = skills global in
-  let catalog, unavailable =
+  let catalog, unavailable, outside_selection =
     match names with
-    | None -> candidates, []
+    | None -> candidates, [], []
     | Some names ->
       let selected =
         List.filter
@@ -332,9 +333,14 @@ let project_turn ~names ~global =
              then None
              else Some (Configured_skill_name_unavailable { name }))
       in
-      selected, unavailable
+      let outside_selection =
+        List.filter
+          (fun (skill : skill) -> not (List.exists (String.equal skill.name) names))
+          candidates
+      in
+      selected, unavailable, outside_selection
   in
-  { catalog; unavailable }
+  { catalog; unavailable; outside_selection }
 ;;
 
 let turn_unavailable_to_string = function

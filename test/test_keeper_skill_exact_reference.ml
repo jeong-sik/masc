@@ -1250,6 +1250,10 @@ let test_keeper_skill_refusal_names_why_the_skill_is_not_carried () =
   in
   let has = String_util.contains_substring in
   (* An explicit [skills] names selection that leaves a catalog Skill out. *)
+  (* The tool is built here without the Skills the selection leaves out, so
+     the name reads nothing and the row explains why. The production bundle
+     passes them; test_keeper_skill_reads_a_skill_outside_the_selection_by_name
+     covers that. *)
   let outside_review = call (tool outside) "review" in
   check bool "a Skill outside the selection is not read" false (has outside_review "REVIEW");
   check bool "the refusal names the selection it is outside of" true
@@ -1390,6 +1394,80 @@ let test_keeper_skill_refusal_names_why_the_skill_is_not_carried () =
     (has not_carried "no Skill of the catalog is named")
 ;;
 
+(* Operator decision ask39b7dd56bddace29 (#60628): a keeper's [skills] names
+   selection decides what its Available list shows, not what an exact name
+   reads. A catalog Skill the selection leaves out is read by its exact name;
+   a name no Skill holds is still a typed refusal. *)
+let test_keeper_skill_reads_a_skill_outside_the_selection_by_name () =
+  ignore (Masc_test_deps.init_unified_tool_registry ());
+  let descriptors = Masc.Keeper_tool_descriptor.all_descriptors () in
+  let single_config = config (source_row ~id:"only" ~path:"skills") in
+  let single_snapshot =
+    snapshot
+      single_config
+      [ [ "guide", document ~name:"guide" ~description:"guide" "GUIDE"
+        ; "review", document ~name:"review" ~description:"review" "REVIEW"
+        ] ]
+  in
+  let catalog, _ = Masc.Keeper_skill_catalog.of_snapshot ~descriptors single_snapshot in
+  let inventory = Masc.Keeper_skill_inventory.of_snapshot ~descriptors single_snapshot in
+  let surface =
+    Masc.Keeper_capability_surface.create_with_descriptors
+      ~tool_descriptors:descriptors
+      ~tool_deny:[]
+      ~sandbox_profile:Masc.Keeper_types_profile.Docker
+      ~skill_names:(Some [ "guide" ])
+      ~global_skill_catalog:catalog
+      ~skill_inventory:inventory
+  in
+  let skills catalog = Masc.Keeper_instruction_skill.instruction_skills_of_catalog catalog in
+  let listed = skills (Masc.Keeper_capability_surface.skill_catalog surface) in
+  let outside = skills (Masc.Keeper_capability_surface.skill_outside_selection surface) in
+  let names list =
+    List.map
+      (fun (skill : Masc.Keeper_instruction_skill.instruction_skill) ->
+         skill.reference.identity.name)
+      list
+  in
+  check (list string) "the selection lists only its names" [ "guide" ] (names listed);
+  check (list string) "the Skill it leaves out stays readable" [ "review" ] (names outside);
+  let tool =
+    Masc.Keeper_instruction_skill.make_instruction_skill_tool
+      ~config:(Masc.Workspace.default_config (Sys.getcwd ()))
+      ~available_list
+      ~instruction_skills:listed
+      ~outside_selection_skills:outside
+      ~skill_row_for_name:(Masc.Keeper_capability_surface.skill_row_for_name surface)
+      ()
+    |> Result.get_ok
+  in
+  let call fields = run_skill_tool tool (`Assoc [ "identity", `Assoc fields ]) in
+  let has = String_util.contains_substring in
+  let review = call [ "name", `String "review" ] in
+  check bool "a Skill outside the selection is read by its exact name" true
+    (has review "REVIEW");
+  let description =
+    Masc.Keeper_instruction_skill.instruction_skill_description ~available_list listed
+  in
+  check bool "the Available list shows the listed Skill" true
+    (has description "Available:\nguide");
+  check bool "and still leaves the outside one out" false (has description "\nreview");
+  check bool "a listed Skill still reads" true (has (call [ "name", `String "guide" ]) "GUIDE");
+  let absent = call [ "name", `String "missing" ] in
+  check bool "a name no Skill holds reads nothing" false (has absent "REVIEW");
+  check bool "and is refused as a name no Skill holds" true
+    (has absent "no Skill of the catalog is named");
+  let near = call [ "name", `String "Review" ] in
+  check bool "the name is matched exactly, case included" false (has near "REVIEW");
+  check bool "a near name is refused the same way" true
+    (has near "no Skill of the catalog is named");
+  let wrong_source = call [ "name", `String "review"; "source_id", `String "other" ] in
+  check bool "a field that differs from the outside Skill's own is refused" false
+    (has wrong_source "REVIEW");
+  check bool "and the refusal shows the reference to copy" true
+    (has wrong_source "Carried under that name")
+;;
+
 let () =
   run
     "Keeper Skill exact references and turn preparation"
@@ -1414,6 +1492,8 @@ let () =
             test_instruction_tool_reads_by_name_and_refuses_a_written_mismatch
         ; test_case "keeper_skill refusal names why a Skill is not carried" `Quick
             test_keeper_skill_refusal_names_why_the_skill_is_not_carried
+        ; test_case "an exact name reads a Skill outside the selection" `Quick
+            test_keeper_skill_reads_a_skill_outside_the_selection_by_name
         ; test_case "resource read is exact and deferred" `Quick
             test_resource_is_read_only_when_exact_file_is_requested
         ; test_case "resource over the inline boundary returns a handle" `Quick

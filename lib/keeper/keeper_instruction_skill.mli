@@ -70,6 +70,7 @@ val make_instruction_skill_tool
   -> ?on_result:(input:Yojson.Safe.t -> Tool_result.result -> unit)
   -> ?skill_row_for_name:
        (string -> Keeper_capability_surface.skill_capability option)
+  -> ?outside_selection_skills:instruction_skill list
   -> available_list:Skill_source_config.available_list
   -> instruction_skills:instruction_skill list
   -> unit

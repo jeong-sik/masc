@@ -8,6 +8,7 @@ import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { html } from '../../lib/html'
 import type { AskQuestionItem } from './types'
 import './work.css'
+import './ask-question.css'
 
 /** The answer put down for one question. */
 export type AskAnswerDraft =

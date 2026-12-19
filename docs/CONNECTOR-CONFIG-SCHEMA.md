@@ -291,6 +291,9 @@ its environment, and Slack keeps no channel → Keeper rows.
 | `enabled` | `[slack]` in the resolved `runtime.toml` | Boolean. A missing key means enabled. `false` opens no app. A value that is not a boolean, an unreadable file or invalid TOML is a configuration error: no app opens and the status says `config_state = invalid`. `POST /api/v1/gate/connector/slack/enabled` with `{"enabled": bool}` (Admin) writes the key and opens or closes the apps without a restart. |
 | `trigger_policy` | `[slack]` in the resolved `runtime.toml`; the `slack.trigger_policy` runtime param overrides it | One policy for every app. See below. |
 | `ping_interval_sec` | `[slack_socket]` in the resolved `runtime.toml` | Seconds between WebSocket Pings on each app's connection, more than 0 (shipped `30.0`). When this long passes after a Ping with no frame from Slack, the app drops the connection and opens a new one. |
+| `download_deadline_sec` | `[slack_files]` in the resolved `runtime.toml` | Seconds all the files of one inbound message may take to be described and downloaded, more than 0 (shipped `10.0`). A file still unread then reaches the Keeper as a line that names it as not read. |
+| `upload_timeout_sec` | `[slack_files]` in the resolved `runtime.toml` | Seconds each request of a file upload may take, more than 0 (shipped `10.0`). |
+| `read_before_ack_sec` | `[slack_events]` in the resolved `runtime.toml` | Seconds Slack reads may take before an event is acknowledged, more than 0 and at most 3 (shipped `2.0`). A reaction's reads share it; a message reads its writer's workspace and then its channel's name, each with this time. A reaction or a writer not read in time leaves the event unacknowledged, and Slack sends it again. |
 
 The trigger policy is not an env var: `[slack].trigger_policy` in
 the resolved `runtime.toml` is the only configured plane. Closed sum:

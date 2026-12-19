@@ -66,3 +66,17 @@ let upload_timeout_sec () =
     upload_timeout_store_name
 ;;
 
+(* Toml_only, in its own table for the reason above. The reads made before
+   an event is acknowledged get this time: a reaction's reads share it, and a
+   message's writer read and channel-name read each get it, one after the
+   other. Slack sends the event again when no acknowledgement comes in 3
+   seconds. *)
+let read_before_ack_store_name = "MASC_SLACK_READ_BEFORE_ACK_SEC"
+let read_before_ack_toml_key = "slack_events.read_before_ack_sec"
+
+let read_before_ack_sec () =
+  get_float
+    ~default:(Shipped_runtime_toml.float read_before_ack_toml_key)
+    read_before_ack_store_name
+;;
+

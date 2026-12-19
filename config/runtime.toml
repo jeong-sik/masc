@@ -1900,6 +1900,17 @@ download_deadline_sec = 10.0
 # this long. The bytes of a large video need more time than a picture's.
 upload_timeout_sec = 10.0
 
+[slack_events]
+# Seconds Slack reads may take before masc acknowledges the event they are
+# for, more than 0 and at most 3. All the reads of one reaction share this
+# time. A message reads its writer's workspace and then its channel's name,
+# each with this time, so a message can wait up to twice this. Slack sends an
+# event again when no acknowledgement comes in 3 seconds, and the other work
+# before the acknowledgement counts toward those 3 seconds too. A reaction or
+# a writer not read in time leaves the event unacknowledged, and Slack sends
+# it again; a channel's name not read in time leaves its id standing in.
+read_before_ack_sec = 2.0
+
 # 운영자 Keeper 의 기록을 Admin 세션 말고 누가 읽는지 정한다. 채팅, 추론, 도구 인자와
 # 결과, raw trace 가 든다.
 # "admins": Admin 세션만 읽는다.

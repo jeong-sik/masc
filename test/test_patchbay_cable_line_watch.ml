@@ -62,13 +62,13 @@ let delivered ~at ~keeper ~event_id : Patchbay_passage.t =
     }
   in
   {
-    at;
+    Patchbay_passage.at;
     patch_id = "p";
     cable_id = "cable-1";
     ends;
     envelope =
       {
-        event_id;
+        Patchbay_signal.event_id;
         source = FC.Mod_tasks;
         subject_key = "task-" ^ event_id;
         fact = Patchbay_signal.Task_submitted;

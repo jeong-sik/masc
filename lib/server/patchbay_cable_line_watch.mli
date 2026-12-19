@@ -1,0 +1,64 @@
+(** Announces dataset [patchbay] when a row a cable added leaves its Keeper's
+    queue (RFC a-notice-names-the-read-that-changed §3.8, server 2).
+
+    The patchbay draws, for each cable, the rows it added that still wait:
+    passage lines that delivered a row, less the rows the Keepers' queues no
+    longer hold. Routing announces when a row comes in. A turn that takes a
+    row only commits the queue, so the drawing would stay as it was.
+
+    The watch keeps, for each Keeper a cable row names, the rows that are gone
+    from its queue, and announces when a computation finds one that was not
+    gone before. It compares rows, not counts: removing a day file takes rows
+    away, and a count could hide a new row behind a removed one.
+
+    Every Keeper a [Delivered] line names is watched, member of a group or not,
+    the target of a [keeper:<name>] cable too. A row a panel fork took never
+    entered a queue; the watch finds it gone the first time and announces
+    once. The patchbay reads the same answer again then; it misses nothing. *)
+
+val can_wake : Server_observation_input.t -> bool
+(** Only a queue commit: [Event_queue] and its waiting rows. Routing's notice
+    and the watch's own notice ([Dataset Patchbay]) do not wake it. *)
+
+type reading
+(** For each Keeper a cable row names, the rows gone from its queue, or that
+    its queue was not read. *)
+
+val read :
+  masc_root:string ->
+  now:float ->
+  queue:(string -> (string list, string) result) ->
+  (reading, string) result
+(** Reads every row a [Delivered] line of the passage record added
+    ({!Patchbay_passage_store.delivered_rows}) and asks [queue] for the event
+    ids each such Keeper's queue holds. [Error] when the record was not read. *)
+
+type t
+(** The rows gone at the last notice that went out. Empty when made: the first
+    computation that finds a row gone announces. *)
+
+val create : unit -> t
+
+val offer :
+  t -> reading -> announce:(unit -> (unit, exn) result) -> Last_announced.outcome
+(** Calls [announce] when the reading holds a gone row the baseline does not,
+    with the rule of {!Last_announced.offer}: the baseline is cleared first and
+    set to the reading once the notice is out. Without a new row nothing is
+    sent and the baseline takes the reading too, so rows of a removed day
+    drop out.
+
+    A Keeper whose queue was not read keeps its baseline: a queue that was not
+    read is not an empty queue. A Keeper no row names any more drops out. *)
+
+val install :
+  state:Mcp_server.server_state ->
+  sw:Eio.Switch.t ->
+  clock:float Eio.Time.clock_ty Eio.Resource.t ->
+  unit
+(** For each workspace scope, waits for its queue inputs and computes at most
+    once a second ({!Server_observation_refresh.install_scoped}).
+
+    A computation runs as pool work: the first after the server starts reads
+    every day file of the record. If the record cannot be read, the
+    computation fails and the worker retries it with its backoff; no baseline
+    changes. *)

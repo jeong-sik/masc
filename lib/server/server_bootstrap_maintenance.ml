@@ -683,6 +683,9 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
      which routing does not announce, so one worker per workspace watches
      the inputs that report them. *)
   Patchbay_lamp_watch.install ~state ~sw ~clock;
+  (* A turn that takes a cable's row commits only the Keeper's queue, so one
+     worker per workspace tells the patchbay when such a row is gone. *)
+  Patchbay_cable_line_watch.install ~state ~sw ~clock;
   (* Open pull requests of the registered GitHub repositories, read
      with the server's declared token file and held in memory only. *)
   Server_repository_pulls.start

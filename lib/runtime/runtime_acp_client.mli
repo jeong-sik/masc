@@ -574,7 +574,11 @@ type tool_call_identity =
   | Native_tool of
       { name : string option
       ; kind : tool_kind option
-      ; locations : string list
+      ; read_paths : string list option
+          (** The paths the call names in [locations] and in its input's
+              path keys. [None] when it names none, or when its input has
+              fields but no path key or a path that is not a non-empty
+              string. *)
       }
 
 type tool_call_status =
@@ -647,7 +651,14 @@ type permission_policy =
   | Allow_read_and_masc_mcp of
       { mcp_server_name : string
       ; allowed_tool_names : string list
+      ; read_roots : read_root list
       }
+    (** As [Allow_masc_mcp_only], and a native [think] call, and a native
+        read or search call whose every named path resolves inside one of
+        [read_roots]. A read or search that names no path, a relative path,
+        or a path that does not resolve is refused. The check reads the
+        path when the host asks; a file that turns into a link after the
+        answer is outside it. *)
   | Allow_host_image_generation
     (** Only the host's own image tool: a native tool named as one
         ([image_gen], [generate_image], ...) whose frames say kind [other] or
@@ -659,11 +670,24 @@ type permission_policy =
         every tool in [_meta]. *)
   | Deny_all
 
+(** A folder a [Native_read] host reads, as an absolute directory with no
+    link in it. *)
+and read_root
+
+val read_root_of_dir : string -> (read_root, string) result
+(** Resolves [dir] with [Unix.realpath]. Error when it is relative, does not
+    resolve, or is not a directory. *)
+
+val read_root_to_string : read_root -> string
+
 val permission_policy_of_posture
   :  mcp_server_name:string
   -> allowed_tool_names:string list
+  -> read_roots:read_root list
   -> Runtime_native_tools.posture
   -> permission_policy
+(** [read_roots] are what a [Native_read] host reads. The other postures do
+    not use them. *)
 
 val should_allow_tool_call
   :  ?server_isolation:mcp_server_isolation

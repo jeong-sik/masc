@@ -1523,7 +1523,7 @@ let test_acp_tool_call_update_media_filtering_and_dedup () =
       ; status = None
       ; raw_input = None
       ; raw_output = None
-      ; identity = Some (Runtime_acp_client.Native_tool { name = Some "generate_image"; kind = None; locations = [] })
+      ; identity = Some (Runtime_acp_client.Native_tool { name = Some "generate_image"; kind = None; read_paths = None })
       ; media_outputs = parsed_media
       }
   in

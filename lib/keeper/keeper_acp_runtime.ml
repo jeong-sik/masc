@@ -959,10 +959,35 @@ let start_mcp_bridge ~driver ~keeper_name ~sw ~env ~pinned_tool_specs ~turn_slot
    asking (RFC-vibe-holds-the-native-posture-with-its-own-tool-allowlist);
    Kimi takes them as [--skills-dir]. base_path holds the operator's own
    skills, so it adds no folder here, as on the Codex path (#39444). Keepers
-   get MASC's skill catalog through [keeper_skill] at every posture. *)
-let declared_skills_dirs (config : Runtime_execution.acp_client) =
-  List.filter (fun dir -> String.trim dir <> "" && Sys.file_exists dir) config.skills_dirs
-  |> List.sort_uniq String.compare
+   get MASC's skill catalog through [keeper_skill] at every posture.
+   A declared folder that sits inside [<base-path>/.masc] or the MASC user
+   folder, or holds one of them, is refused: the host would read MASC's
+   records through it. *)
+let declared_skills_dirs ~config_dir ~base_path (config : Runtime_execution.acp_client) =
+  let dirs =
+    List.filter (fun dir -> String.trim dir <> "" && Sys.file_exists dir) config.skills_dirs
+    |> List.sort_uniq String.compare
+  in
+  let private_folders =
+    List.map Fs_compat.realpath_lenient
+      (Common.masc_dir_from_base_path ~base_path :: Option.to_list config_dir)
+  in
+  let overlaps dir =
+    let dir = Fs_compat.realpath_lenient dir in
+    List.exists
+      (fun folder ->
+         Runtime_antigravity_policy.path_is_within ~root:folder dir
+         || Runtime_antigravity_policy.path_is_within ~root:dir folder)
+      private_folders
+  in
+  match List.filter overlaps dirs with
+  | [] -> Ok dirs
+  | refused ->
+    Error
+      (config_error ~field:"acp.skills-dirs"
+         (Printf.sprintf
+            "a declared skills folder must not hold or sit inside a MASC private folder: %s"
+            (String.concat ", " refused)))
 ;;
 
 (* [Acp.start] waits for the agent's [initialize] answer with no deadline, so
@@ -2741,6 +2766,28 @@ let run_without_lifecycle
     native_cwd_of_posture ~config_dir:(Env_config_core.masc_config_dir_opt ()) ~base_path
       ~keeper_name ~required_native_posture native_posture
   in
+  let* skills_dirs =
+    match native_posture with
+    | Runtime_native_tools.Native_none -> Ok []
+    | Runtime_native_tools.Native_read | Runtime_native_tools.Native_full ->
+      declared_skills_dirs ~config_dir:(Env_config_core.masc_config_dir_opt ()) ~base_path
+        config
+  in
+  (* The folders MASC's answer lets a [Native_read] host read. *)
+  let* read_roots =
+    match native_posture, native_cwd with
+    | Runtime_native_tools.Native_read, Keeper_acp_pool.Keeper_folder dir ->
+      List.fold_right
+        (fun folder roots ->
+           let* roots = roots in
+           Acp.read_root_of_dir folder
+           |> Result.map (fun root -> root :: roots)
+           |> Result.map_error (config_error ~field:"acp.native_workspace"))
+        (dir :: skills_dirs) (Ok [])
+    | Runtime_native_tools.Native_read, Keeper_acp_pool.Isolated_per_spawn
+    | ( (Runtime_native_tools.Native_none | Runtime_native_tools.Native_full)
+      , (Keeper_acp_pool.Keeper_folder _ | Keeper_acp_pool.Isolated_per_spawn) ) -> Ok []
+  in
   let* muse_home = muse_home_of_driver ~base_path ~keeper_name config.driver in
   let* posture_notes =
     native_posture_note ~driver:config.driver native_posture
@@ -3149,12 +3196,6 @@ let run_without_lifecycle
          |> Result.map (fun recovery -> session_state := recovery))
   in
   let started_at = Time_compat.now () in
-  let skills_dirs =
-    match native_posture with
-    | Runtime_native_tools.Native_none -> []
-    | Runtime_native_tools.Native_read | Runtime_native_tools.Native_full ->
-      declared_skills_dirs config
-  in
   (* The point at which the host compacts during a turn, against the same limit
      the turn-end rollover reads. *)
   let agent_compaction =
@@ -3577,6 +3618,7 @@ let run_without_lifecycle
         Acp.permission_policy_of_posture
           ~mcp_server_name:(Runtime_official_client_mcp_http.server_name entry.bridge)
           ~allowed_tool_names
+          ~read_roots
           native_posture
       in
       let host_stop_ref = ref None in
@@ -4574,6 +4616,7 @@ module For_testing = struct
   let acp_error_to_core_error = acp_error_to_core_error
   let should_evict_persistent_child_on_error = should_evict_persistent_child_on_error
   let native_cwd_of_posture = native_cwd_of_posture
+  let declared_skills_dirs = declared_skills_dirs
   let recovery_failure_of_acp_error = recovery_failure_of_acp_error
   let classify_prompt_error = classify_prompt_error
   let api_usage_of_acp_usage = api_usage_of_acp_usage

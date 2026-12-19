@@ -3,7 +3,7 @@ rfc: "a-keeper-built-in-tool-reads-only-its-own-folder"
 title: "Keeper 의 내장 도구는 자기 작업 폴더만 읽는다"
 status: Draft
 created: 2026-12-19
-updated: 2026-12-19
+updated: 2026-12-20
 author: claude
 related: ["a-keeper-reads-the-operator-situation-from-dashboard-devices", "vibe-holds-the-native-posture-with-its-own-tool-allowlist", "a-walk-runs-on-a-runtime-that-asks-first"]
 ---
@@ -133,6 +133,9 @@ masc 가 넘기는 인자는 이렇다.
 
 - MASC 의 권한 답은 `read` 에서 종류가 read·search·think 인 호출을 허락한다. 호출이 가리키는 경로는 보지 않는다(`lib/runtime/runtime_acp_client.ml`). `full` 은 모두 허락한다.
 - Grok: 모든 호출이 MASC 에 묻는다(`permissions.ask=["*"]`). 그래서 MASC 의 답이 곧 경계다.
+  - grok 1.0.92 의 로컬 세션 기록(2026-11-30, 세션 3개)에서 `read_file` 은 kind `read` 로 `rawInput.target_file` 과 `locations` 에 같은 절대 경로를 실었다.
+  - `list_dir` 은 kind `other` 였다. `read` 는 이미 이 호출을 거절한다.
+  - 이름 없는 kind `search` 호출 하나는 경로 키 없이 `variant`·`backend` 만 실었다.
 - Vibe: 작업 폴더와 skills 폴더 안의 읽기는 묻지 않는다. 밖의 읽기는 한 번 묻는다(Vibe RFC 측정).
 - Muse: `read_file` 은 어느 모드에서도 묻지 않는다. 작업 폴더에 묶이지 않는다. 실제 세션이 `/etc/hosts` 를 읽었다.
 - Antigravity, Kimi: `read` 에서 읽기가 묻는지 재지 않았다.
@@ -174,7 +177,7 @@ val highest_posture : built_in_boundary -> posture option
 
 - `Keeper_native_cwd.resolve` 가 주는 폴더 하나가 기준이다. Claude Code 도 이 함수를 쓴다.
 - 운영자가 선언한 폴더만 더한다. 지금은 Vibe 의 skills 폴더다.
-  - 선언한 폴더가 `<base-path>/.masc` 나 MASC 사용자 폴더 아래 있으면 설정을 읽을 때 거절한다.
+  - 선언한 폴더가 `<base-path>/.masc` 나 MASC 사용자 폴더 아래 있거나 그 폴더를 품으면, 호스트를 띄우기 전에 설정 오류로 거절한다. 품는 폴더도 그 아래를 묻지 않고 읽게 하기 때문이다.
 - 런타임이 돌기 위해 읽어야 하는 폴더는 런타임 층이 정한다. Codex 는 `:minimal` 이다.
 
 ### 2.3 런타임과 자세마다 읽는 곳
@@ -235,7 +238,7 @@ Codex `full` 의 거절 목록은 세 폴더뿐이다. 서버가 쓰는 비밀 �
   - 하나라도 아니면 거절한다. 경로가 없거나, 상대 경로거나, 풀리지 않거나, 모르는 모양이면 판단할 수 없어 거절한다.
   - 안에 있는지는 푼 경로로 본다. 글자만 보는 `Filename.dirname` 으로 보지 않는다.
   - think 호출은 경로 없이 지금처럼 허락한다.
-- Grok 의 읽기 호출이 경로를 싣는지는 층 3 에서 먼저 잰다. 싣지 않으면 Grok 은 `Unbounded` 다.
+- Grok 의 `read_file` 은 절대 경로를 싣는다(§1.3). 그래서 Grok 은 `Masc_answer` 다. 경로 키 없는 Grok 검색은 판단할 수 없어 거절된다.
 - `full` 은 받지 못한다. MASC 의 답은 셸 명령이 무엇을 읽는지 모른다. 명령 문자열을 훑는 것은 문자열 분류기다.
 - Muse·Antigravity·Kimi(`Unbounded`): `read`·`full` 을 받지 못한다. Antigravity·Kimi 는 측정이 경계를 보이면 그 층에서 값을 바꾼다.
 
@@ -251,7 +254,7 @@ Codex `full` 의 거절 목록은 세 폴더뿐이다. 서버가 쓰는 비밀 �
 |---|---|---|
 | 1 | Claude Code: 작업 폴더, 맨 이름 허용 제거, 설정, 이어 하기 digest | argv 시험, 작업 폴더가 base path 밖인 시험. PR 본문에 그 층의 인자로 다시 잰 1.1 |
 | 2 | Codex: 두 프로필을 `-c` 로, 실제 경로로 띄움, 계정 MCP 서버 끔 | argv 시험. `test.yml` 에서 고정 버전 codex-cli 로 대역 모델 시험(`test/codex_read_boundary`, `test/codex_asks_first` 의 대역 제공자): `read` 의 밖 `view_image` 거절과 안 읽기, `full` 셸이 거절 폴더 아래 작업 폴더에 쓰고 읽기, 거절 폴더·계정 홈·실행 파일 폴더 거절, 다시 연 HOME 읽기. ubuntu 러너(Linux 샌드박스)에서 잰다 |
-| 3 | ACP 권한 답의 경로 판정, 선언 폴더 거절, Grok 측정 | 권한 답 시험: 밖·링크·`..`·상대·빈 경로 거절, `locations` 와 스키마 키가 다르면 거절 |
+| 3 | ACP 권한 답의 경로 판정, 선언 폴더 거절, Grok 측정 | 권한 답 시험: 밖·링크·`..`·상대·빈 경로 거절, `locations` 와 스키마 키 중 하나라도 밖이면 거절 |
 | 4 | `built_in_boundary` 타입, `highest_posture` 로 내림 | 자세 결정 시험: Muse 의 `read` 는 `none`, Vibe 의 `full` 은 `read` 로 한 번 알린다 |
 | 5 | 운영자 상황 RFC §5 의 한계 문장을 지운다 | 문서 |
 

@@ -142,8 +142,14 @@ start; set
 `--skills-dir`, Vibe as session folders, Muse and Antigravity as session
 folders when they announce `additionalDirectories`. Vibe works in a session
 folder as in its cwd: at `read` it reads there without asking, at `full` it
-also writes there. Keepers get MASC's skill catalog through `keeper_skill` at
-every posture. `driver` is required; `account-home` is refused. Use
+also writes there. A `skills-dirs` folder inside `<base-path>/.masc` or the
+user's MASC config directory, or one holding either of them, stops the
+Keeper's turn with a configuration error before the host starts. At `read`
+MASC allows a native read or search the host asks about only when every path
+the call names, in `locations` or its input's path keys, is absolute and
+resolves inside the Keeper's folder or a `skills-dirs` folder; a call that
+names no path is refused. Keepers get MASC's skill catalog through
+`keeper_skill` at every posture. `driver` is required; `account-home` is refused. Use
 `strip-env` when a host API-key variable must be removed so the client uses its
 subscription login (for example, `strip-env = ["MISTRAL_API_KEY"]` on `vibe-acp`
 so it uses the host OS keyring). `credentials` may be omitted or a `file`

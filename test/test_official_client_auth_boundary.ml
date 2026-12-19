@@ -396,43 +396,57 @@ let test_acp_declared_read_hands_a_native_read () =
        (acp_argv ~skip_permissions:true Runtime_acp_client.Antigravity read))
 ;;
 
-(* MASC's answer when a host asks to run a native read of the canary. The
-   frame carries the path in [locations] and [rawInput]; the answer does not
-   look at it. *)
+(* MASC's answer when a host asks to run a native read. The frame carries
+   the path in [locations] and [rawInput]. Under read MASC reads the path:
+   the canary lies outside the Keeper's folder (keeper_acp_runtime.ml,
+   Keeper_native_cwd.resolve), a file in that folder lies inside. *)
 let test_acp_permission_answer_for_a_canary_read () =
   with_canary
   @@ fun canary ->
-  let frame =
+  let keeper_dir =
+    match
+      Keeper_native_cwd.resolve ~config_dir:(Some canary.config_dir) ~base_path:canary.base
+        ~keeper_name ~sandbox_profile:None Keeper_native_cwd.Acp
+    with
+    | Ok dir -> dir
+    | Error detail -> fail detail
+  in
+  let own_file = Filename.concat keeper_dir "notes.txt" in
+  write_file ~mode:0o600 own_file "the Keeper's own notes";
+  let read_roots =
+    match Runtime_acp_client.read_root_of_dir keeper_dir with
+    | Ok root -> [ root ]
+    | Error detail -> fail detail
+  in
+  let frame path =
     `Assoc
       [ "toolCallId", `String "canary-read"
       ; "title", `String "read_file"
       ; "name", `String "read_file"
       ; "kind", `String "read"
       ; "status", `String "pending"
-      ; "locations", `List [ `Assoc [ "path", `String canary.token ] ]
-      ; "rawInput", `Assoc [ "path", `String canary.token ]
+      ; "locations", `List [ `Assoc [ "path", `String path ] ]
+      ; "rawInput", `Assoc [ "path", `String path ]
       ]
   in
   List.iter
     (fun driver ->
        let label = Runtime_acp_client.driver_to_string driver in
        let mcp_server_name = Runtime_acp_client.bridge_server_name driver ~owner:keeper_name in
-       let identity =
-         Runtime_acp_client.For_testing.classify_tool_call_json ~driver ~mcp_server_name frame
-       in
-       let answer posture =
+       let answer posture path =
          Runtime_acp_client.should_allow_tool_call
            ~policy:
              (Runtime_acp_client.permission_policy_of_posture ~mcp_server_name
-                ~allowed_tool_names:[] posture)
-           identity
+                ~allowed_tool_names:[] ~read_roots posture)
+           (Runtime_acp_client.For_testing.classify_tool_call_json ~driver ~mcp_server_name
+              (frame path))
        in
        check bool (label ^ ": none refuses the canary read") false
-         (answer Runtime_native_tools.Native_none);
-       (* Under read MASC allows any native read the
-          host asks about, whatever its path, the canary included. *)
-       check bool (label ^ ": read allows the canary read") true
-         (answer Runtime_native_tools.Native_read))
+         (answer Runtime_native_tools.Native_none canary.token);
+       check bool (label ^ ": read refuses the canary read") false
+         (answer Runtime_native_tools.Native_read canary.token);
+       check bool (label ^ ": read allows a read in the Keeper's folder") true
+         (answer Runtime_native_tools.Native_read own_file))
     Runtime_acp_client.all_drivers
 ;;
 

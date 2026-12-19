@@ -1343,7 +1343,7 @@ let test_acp_host_by_grant_and_driver () =
          (Runtime_acp_client.should_allow_tool_call
             ~policy:host.F.permission_policy
             (Runtime_acp_client.Native_tool
-               { name = Some name; kind = Some Runtime_acp_client.Tool_other; locations = [] })))
+               { name = Some name; kind = Some Runtime_acp_client.Tool_other; read_paths = None })))
     offered
 ;;
 

@@ -27,6 +27,7 @@ import {
 import { graphql } from 'relay-runtime'
 import { fetchVerificationRuns, type VerificationRunRecord } from '../../api/dashboard-verification-runs'
 import { markViewSynced } from '../../core/observer'
+import type { ServerRead } from '../../core/observer-notice'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import type { TasksTabVerificationEvidenceQuery } from '../../__generated__/TasksTabVerificationEvidenceQuery.graphql'
 import { routedTaskFilter } from '../../routes/work-tasks-view'
@@ -78,7 +79,7 @@ interface TaskReadOwner {
   readonly taskId: string
 }
 
-const verificationTopics = ['verification', 'verification_requests']
+const VERIFICATION_READS: readonly ServerRead[] = ['verification_requests']
 
 type TaskVerificationRead = TaskReadOwner & (
   | { readonly kind: 'loading'; readonly report: TaskVerificationReport | null }
@@ -461,7 +462,7 @@ export function TasksTab(props: TasksTabProps) {
   useEffect(() => {
     if (tasksCurrent) markViewSynced()
   }, [planningObs, executionObs, tasksCurrent])
-  useWorkRefresh(verificationTopics, () => setVerifRefreshTick(tick => tick + 1))
+  useWorkRefresh(VERIFICATION_READS, () => setVerifRefreshTick(tick => tick + 1))
 
   const counts = useMemo(() => computeTaskFilterCounts(tasks), [tasks])
   // The list filter matches loaded rows only. What was typed can still be the

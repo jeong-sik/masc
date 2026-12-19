@@ -41,7 +41,7 @@ describe('readNotice', () => {
     ['the runtime document topic, which also names the models on the account list', topic('runtime_resolved'), ['runtime_resolved', 'provider_accounts']],
     ['the account list topic', topic('provider_accounts'), ['provider_accounts']],
     ['the provider standing dataset, which no Keeper row reads', dataset('provider_standing'), []],
-    ['a change no read here answers to', topic('keeper_queue'), []],
+    ['a change no read here answers to', topic('keeper_turns'), []],
     // The raw events go out beside the topic of the same commit, so they name no read of their own.
     ['a raw approval event', { type: 'keeper_tool_approval_mode_changed' }, []],
     ['a raw Keeper questions event', { type: 'keeper_asks_changed', keeper: 'k1' }, []],
@@ -71,6 +71,8 @@ describe('noticeNamesFor', () => {
     ['the account list', ['provider_accounts'], ['provider_accounts', 'runtime_resolved']],
     // Topics and datasets alike.
     ['the goals', ['goals'], ['backlog', 'goals', 'verification_requests']],
+    ['the Task lists', ['tasks'], ['backlog', 'verification_requests']],
+    ['the schedule ledger', ['schedules'], ['keeper_queue', 'scheduled_automation']],
   ])('names the notices that name %s', (_label, reads, names) => {
     expect([...noticeNamesFor(reads)].sort()).toEqual(names)
   })

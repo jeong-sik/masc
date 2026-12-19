@@ -2,15 +2,13 @@ import { useEffect, useEffectEvent } from 'react'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { WORK_READ_COALESCE_MS } from '../../config/constants'
 import { authSession, canAccessMemberWorkspace, isEpochCurrent, sessionEpoch } from '../../core/auth'
-import {
-  extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync,
-} from '../../core/observer'
+import { followReads, type ServerRead } from '../../core/observer-notice'
 import type { Observed } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 
-/** A tab refreshes its own reads on a matching event or stream recovery.
- * A change in selection while events coalesce must read the current item. */
-export function useWorkRefresh(topics: readonly string[], refresh: () => void) {
+/** A tab reads again when a notice names one of `reads`, or when the stream comes back maybe behind.
+ * A change in selection while notices coalesce must read the current item. */
+export function useWorkRefresh(reads: readonly ServerRead[], refresh: () => void) {
   const epoch = sessionEpoch.value
   const read = useEffectEvent(refresh)
   useEffect(() => {
@@ -22,20 +20,12 @@ export function useWorkRefresh(topics: readonly string[], refresh: () => void) {
         if (isEpochCurrent(epoch) && canAccessMemberWorkspace(authSession.peek())) read()
       }, WORK_READ_COALESCE_MS)
     }
-    const unsubscribe = subscribeObserverFrames(frame => {
-      if (extractObserverTopics(frame).some(topic => topics.includes(topic))) request()
-    })
-    const resync = subscribeObserverResync(reason => {
-      if (isEpochCurrent(epoch) && reason === 'observer_resync_required') request()
-    })
-    const reconnect = subscribeObserverReconnect(request)
+    const stopFollowing = followReads(reads, request)
     return () => {
-      unsubscribe()
-      resync()
-      reconnect()
+      stopFollowing()
       if (timer !== null) clearTimeout(timer)
     }
-  }, [epoch, topics])
+  }, [epoch, reads])
 }
 
 export function sourceAlert(label: string, observation: Observed<unknown>) {

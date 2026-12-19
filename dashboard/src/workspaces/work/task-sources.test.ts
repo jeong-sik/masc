@@ -16,7 +16,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('keeps Task reads fresh for schedule changes and still reads both sources for a mixed event', async () => {
+function countTaskAndScheduleReads() {
   authSession.value = makeSignedInSession({ role: 'worker' })
   const page = schedulePagePath(true, 'reviewer')
   const reads = { planning: 0, execution: 0, schedules: 0 }
@@ -47,23 +47,50 @@ it('keeps Task reads fresh for schedule changes and still reads both sources for
     throw new Error(`Unexpected read ${url}`)
   })
   const read = () => Promise.all([loadTaskSources('sse'), loadSchedulePage(page, 'sse')])
-  const announce = (data: object) => resourceCache.invalidateTopics(
-    extractObserverTopics(observerFrame('message', JSON.stringify(data))),
-  )
+  return { reads, read }
+}
+
+// The observer marks the cached answers filed under a name a frame carries stale.
+const announce = (data: object) => resourceCache.invalidateTopics(
+  extractObserverTopics(observerFrame('message', JSON.stringify(data))),
+)
+const topicNotice = (topic: string) =>
+  ({ type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic, scope: ['workspace'] })
+const datasetNotice = (dataset: string) => ({ type: 'workspace_dataset_changed', dataset })
+const keeperNotice = (topic: string, keeper: string) =>
+  ({ type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic, scope: ['keeper', keeper] })
+
+it('keeps Task reads fresh for schedule changes', async () => {
+  const { reads, read } = countTaskAndScheduleReads()
   await read()
-  for (const topic of ['schedule_store_changed', 'scheduled_automation_changed', 'scheduled_automation', 'schedules']) {
+  // The queue belongs to a Keeper the page does not list.
+  for (const notice of [topicNotice('scheduled_automation'), keeperNotice('keeper_queue', 'acme-porter')]) {
     const previous = reads.schedules
-    announce({ type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic })
+    announce(notice)
     await read()
     expect(reads).toEqual({ planning: 1, execution: 1, schedules: previous + 1 })
   }
-  announce({ type: 'dataset_invalidation', datasets: ['schedules', 'backlog'] })
-  await read()
-  expect(reads).toEqual({ planning: 2, execution: 2, schedules: 6 })
-  announce({ type: 'task_updated' })
-  await read()
-  expect(reads).toEqual({ planning: 3, execution: 3, schedules: 6 })
 })
+
+it('reads the planning list again for a Goal notice and both Task lists for a backlog or verification notice', async () => {
+  const { reads, read } = countTaskAndScheduleReads()
+  await read()
+  // `Query.planning` is the Goal projection; `Query.tasks` does not read the Goal store.
+  announce(datasetNotice('goals'))
+  await read()
+  expect(reads).toEqual({ planning: 2, execution: 1, schedules: 1 })
+  announce(datasetNotice('backlog'))
+  await read()
+  expect(reads).toEqual({ planning: 3, execution: 2, schedules: 1 })
+  announce(datasetNotice('verification_requests'))
+  await read()
+  expect(reads).toEqual({ planning: 4, execution: 3, schedules: 1 })
+  // The server sends this one when it invalidates the Task execution snapshot.
+  announce(topicNotice('verification_requests'))
+  await read()
+  expect(reads).toEqual({ planning: 5, execution: 4, schedules: 1 })
+})
+
 
 it('decodes Query.tasks lifecycles, TaskHandoff variants, unansweredRejection, backlog omitted count, and TasksBacklogUnavailable', async () => {
   authSession.value = makeSignedInSession({ role: 'worker' })

@@ -57,8 +57,12 @@ function announce(data: Record<string, unknown>): void {
     for (const listener of stream.frames) listener(frame)
   })
 }
-const scheduleChanged = { type: 'workspace_dataset_changed', dataset: 'schedule_store_changed', ts_unix: 1 }
-const otherQueueChanged = { type: 'keeper_event_queue_changed', keeper: 'acme-porter', ts_unix: 1 }
+const scheduleChanged = {
+  type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: 'scheduled_automation', scope: ['workspace'],
+}
+const otherQueueChanged = {
+  type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic: 'keeper_queue', scope: ['keeper', 'acme-porter'],
+}
 
 /** The stream came back after a gap: every cached value is stale and the subscribers hear it. */
 function reconnect(): void {
@@ -398,21 +402,21 @@ describe('Keeper schedules card', () => {
     expect(pagesAsked()).toEqual([PAGE_VARS, PAGE_VARS])
   })
 
-  it('reads again when the stream skips events or drops, however fresh the last read is', async () => {
+  it('reads again when the stream comes back maybe behind, however fresh the last read is', async () => {
     answerPage(listing([wake('s-1', 'Morning brief')]))
     const view = renderCard()
     await waitFor(() => expect(titles(view.container)).toEqual(['Morning brief']))
 
-    // The announcement of this change is among the events the stream skipped.
-    answerPage(listing([wake('s-1', 'Morning brief'), wake('s-2', 'Inbox sweep')]))
-    act(() => { markStreamGap('observer_resync_required') })
-    await waitFor(() => expect(titles(view.container)).toEqual(['Morning brief', 'Inbox sweep']), afterReadWindow)
-
-    // A dropped stream hears no announcement either; the rows are read, not left locked until it is back.
-    answerPage(listing([wake('s-2', 'Inbox sweep')]))
+    // A drop says nothing about the ledger: the rows stay current and keep their changes on offer.
     act(() => { markStreamGap('observer_eof') })
-    await waitFor(() => expect(titles(view.container)).toEqual(['Inbox sweep']), afterReadWindow)
+    await pastOneReadWindow()
+    expect(pagesAsked()).toHaveLength(1)
     expect(button(view.container, '예약 취소').disabled).toBe(false)
+
+    // The announcement of this change is among the events the stream may have missed.
+    answerPage(listing([wake('s-1', 'Morning brief'), wake('s-2', 'Inbox sweep')]))
+    reconnect()
+    await waitFor(() => expect(titles(view.container)).toEqual(['Morning brief', 'Inbox sweep']), afterReadWindow)
   })
 
   it('reads at most once per window through a burst of queue changes of other Keepers', async () => {

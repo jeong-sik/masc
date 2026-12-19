@@ -194,7 +194,7 @@
 
 .up-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: var(--sp-3);
   flex-wrap: wrap;
@@ -612,11 +612,6 @@
 
 .up-preview-ts {
   font-size: var(--fs-10);
-  color: var(--fg-3);
-}
-
-.up-section-meta {
-  font-size: var(--fs-11);
   color: var(--fg-3);
 }
 

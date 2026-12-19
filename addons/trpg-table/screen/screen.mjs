@@ -71,6 +71,9 @@ const EMPTY_ALPHA = 0.22
 const READS_PER_FRAME = 2
 /** What the worker answers a picture asked of an edition it no longer serves (watch.py). */
 const EDITION_GONE = 409
+/** How far from its points a shape is drawn: a fill on the grid's lines, a stroke through the cells' middles. */
+const ON_THE_LINES = 0
+const THROUGH_THE_CELLS = 0.5
 /** The name of this page, as the worker that served it wrote it in. What the page reads later may come from another. */
 const PAGE = document.body.dataset.page
 /**
@@ -351,12 +354,13 @@ let grid = /** @type {OffscreenCanvas | null} */ (null)
 
 /** Paints [shapes] on [context] in order, each later one over the ones before, on a grid of whole cells. */
 function paint(/** @type {OffscreenCanvasRenderingContext2D} */ context, /** @type {Shape[]} */ shapes) {
-  const path = (/** @type {[number, number][]} */ points) => {
+  // A point sits on the grid's lines (pictures.py): a filled shape's corners are drawn there, and a line one cell
+  // wide is drawn half a cell on, through the middle of the cells right of and below its points.
+  const path = (/** @type {[number, number][]} */ points, /** @type {number} */ shift) => {
     context.beginPath()
     points.forEach(([x, y], index) => {
-      // A line runs through the middle of its cells.
-      if (index === 0) context.moveTo(x + 0.5, y + 0.5)
-      else context.lineTo(x + 0.5, y + 0.5)
+      if (index === 0) context.moveTo(x + shift, y + shift)
+      else context.lineTo(x + shift, y + shift)
     })
   }
   context.lineWidth = 1
@@ -369,22 +373,22 @@ function paint(/** @type {OffscreenCanvasRenderingContext2D} */ context, /** @ty
       case 'ellipse':
         context.fillStyle = shape.fill
         context.beginPath()
-        context.ellipse(shape.cx + 0.5, shape.cy + 0.5, shape.rx, shape.ry, 0, 0, 2 * Math.PI)
+        context.ellipse(shape.cx, shape.cy, shape.rx, shape.ry, 0, 0, 2 * Math.PI)
         context.fill()
         break
       case 'polygon':
-        path(shape.points)
+        path(shape.points, ON_THE_LINES)
         context.closePath()
         context.fillStyle = shape.fill
         context.fill()
         break
       case 'polyline':
-        path(shape.points)
+        path(shape.points, THROUGH_THE_CELLS)
         context.strokeStyle = shape.stroke
         context.stroke()
         break
       case 'line':
-        path([[shape.x1, shape.y1], [shape.x2, shape.y2]])
+        path([[shape.x1, shape.y1], [shape.x2, shape.y2]], THROUGH_THE_CELLS)
         context.strokeStyle = shape.stroke
         context.stroke()
         break

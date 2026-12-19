@@ -1049,6 +1049,18 @@ test('a campaign that draws asks the picture of the round its scene shows, and p
     assert.deepEqual([page.canvas(), asked(page).length, page.images.length], ['A.0#4', 1, images + 1])
   })
 
+test('a filled shape is painted with its corners on the grid\'s lines, and a line through the middle of its cells',
+  async () => {
+    // The ground of a scene, to the right and bottom edges: x 160 is the grid's right edge (pictures.py).
+    const shapes = [{ kind: 'polygon', points: [[0, 82], [160, 82], [160, 90], [0, 90]], fill: '#1a3436' },
+      { kind: 'ellipse', cx: 160, cy: 0, rx: 9, ry: 9, fill: '#f4c542' },
+      { kind: 'line', x1: 0, y1: 81, x2: 160, y2: 81, stroke: '#aabbcc' }]
+    const page = await open('edges', { edition: 'A.0', total: 3, round: 2, pictured: { kind: 'drawn', shapes } })
+    const traced = page.painted.filter(([call]) => ['moveTo', 'lineTo', 'ellipse'].includes(/** @type {string} */ (call)))
+    assert.deepEqual(traced.slice(-7), [['moveTo', 0, 82], ['lineTo', 160, 82], ['lineTo', 160, 90], ['lineTo', 0, 90],
+      ['ellipse', 160, 0, 9, 9, 0, 0, 2 * Math.PI], ['moveTo', 0.5, 81.5], ['lineTo', 160.5, 81.5]])
+  })
+
 test('a picture still drawn is said, asked again each time its scene is shown, and kept once it is answered',
   async () => {
     const page = await open('drawing', { edition: 'A.0', total: 3, round: 2 })

@@ -41,10 +41,17 @@ type candidate = Codex_asks_first_turn.candidate =
   ; model : string
   }
 
+type limits = Codex_asks_first_turn.limits =
+  { turn_s : int
+  ; hook_s : int
+  ; unanswered_hook_s : int
+  }
+
 type setting = Codex_asks_first_turn.setting =
   { probe_program : string
   ; directory : string
   ; account : Runtime_codex_app_server.authorized_account
+  ; limits : limits
   }
 
 let masc_tool_name = masc_tool_name

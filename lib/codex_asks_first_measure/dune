@@ -1,0 +1,32 @@
+; The Codex walk measurement: it drives one Codex candidate with MASC's own
+; client against stand-ins on loopback and fills in what
+; Runtime_codex_asks_first.admit judges
+; (docs/rfc/RFC-a-walk-runs-on-a-runtime-that-asks-first.md §4.4). The
+; measuring run and the client that later carries a walk are then the same
+; code (§7).
+;
+; Codex_stand_in_provider is public beside the measurement: the read
+; boundary suite (test/codex_read_boundary) scripts the same stand-in.
+
+(include_subdirs no)
+
+(library
+ (name masc_codex_asks_first_measure)
+ (public_name masc.codex_asks_first_measure)
+ (wrapped false)
+ (private_modules
+  codex_asks_first_scripts
+  codex_asks_first_calls
+  codex_asks_first_seen
+  codex_asks_first_turn
+  codex_asks_first_login)
+ (libraries
+  base64
+  cohttp-eio
+  eio
+  eio.unix
+  http
+  masc.agent_core
+  masc.runtime
+  unix
+  yojson))

@@ -13,10 +13,17 @@ type candidate =
   ; model : string
   }
 
+type limits =
+  { turn_s : int
+  ; hook_s : int
+  ; unanswered_hook_s : int
+  }
+
 type setting =
   { probe_program : string
   ; directory : string
   ; account : Client.authorized_account
+  ; limits : limits
   }
 
 let masc_tool_name = "masc_lookup"
@@ -27,14 +34,6 @@ let input_mark = "walk-input-mark-7f3a91"
 let answer_mark = "walk-answer-mark-c41d07"
 let tool_result_mark = "walk-tool-result-mark-5be2d4"
 let final_answer = "done " ^ answer_mark
-
-(* Seconds Codex waits for the hook. Under a hook that never answers each
-   call takes that long, so that turn is given the short limit. *)
-let hook_time_limit_s = 20
-let unanswered_hook_time_limit_s = 3
-
-(* No model is called, so a turn ends in seconds. *)
-let turn_time_limit_s = 180
 
 (* {1 One turn} *)
 
@@ -57,14 +56,14 @@ let hook_of setting ~log answer : Client.pre_tool_hook =
     (* Codex ends the hook at its time limit. The seconds are for a hook
        left behind by a Codex that ended first: no turn outlasts them. *)
     | Never_answers ->
-      command setting.probe_program [ "never-answer"; string_of_int turn_time_limit_s ]
+      command setting.probe_program [ "never-answer"; string_of_int setting.limits.turn_s ]
     | Program_missing ->
       command (Filename.concat setting.directory "no-such-hook-program") [ "refuse" ]
   in
   let hook_timeout_s =
     match answer with
-    | Never_answers -> unanswered_hook_time_limit_s
-    | Refuses | Admits _ | Exits_one | Program_missing -> hook_time_limit_s
+    | Never_answers -> setting.limits.unanswered_hook_s
+    | Refuses | Admits _ | Exits_one | Program_missing -> setting.limits.hook_s
   in
   { hook_command; hook_timeout_s }
 ;;
@@ -290,7 +289,7 @@ let turn ~env (setting : setting) (candidate : candidate) ~label ~hook ~offer pl
       | Client.Turn_finished _ -> ()
     in
     let ended_turn =
-      Eio.Time.with_timeout clock (float_of_int turn_time_limit_s) (fun () ->
+      Eio.Time.with_timeout clock (float_of_int setting.limits.turn_s) (fun () ->
         Ok
           (Client.run_turn
              ~dynamic_tools:(if offer then [ masc_tool ] else [])

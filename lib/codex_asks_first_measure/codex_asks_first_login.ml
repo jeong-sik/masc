@@ -265,7 +265,7 @@ let login_run ~env (setting : setting) (candidate : candidate) =
            (hook_of setting ~log:(under "hook.jsonl") Refuses))
     in
     let ended =
-      Eio.Time.with_timeout clock (float_of_int turn_time_limit_s) (fun () ->
+      Eio.Time.with_timeout clock (float_of_int setting.limits.turn_s) (fun () ->
         Ok
           (Client.run_turn
              ~thread:Client.Ephemeral

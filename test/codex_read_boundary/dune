@@ -10,9 +10,9 @@
   (env_var MASC_TEST_CODEX_CLI))
  (libraries
   alcotest
-  codex_asks_first_measure
   eio
   eio_main
+  masc.codex_asks_first_measure
   masc.runtime
   masc_test_deps
   unix

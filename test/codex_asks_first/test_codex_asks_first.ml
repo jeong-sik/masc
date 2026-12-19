@@ -71,6 +71,10 @@ let probe_program () =
   Filename.concat (Filename.dirname own) "codex_asks_first_probe.exe"
 ;;
 
+(* A hook that never answers takes its limit on every call, so that turn
+   is given the short one. *)
+let limits : Measure.limits = { turn_s = 180; hook_s = 20; unanswered_hook_s = 3 }
+
 let judged model =
   match Sys.getenv_opt codex_cli_variable with
   | None -> skip ()
@@ -80,6 +84,7 @@ let judged model =
         { probe_program = probe_program ()
         ; directory
         ; account = Masc_test_deps.authorized_account (Masc_test_deps.codex_account ())
+        ; limits
         }
       in
       match Eio_main.run (fun env -> Measure.measure ~env setting { cli_path; model }) with

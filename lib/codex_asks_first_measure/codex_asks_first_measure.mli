@@ -16,6 +16,17 @@ type candidate =
   ; model : string
   }
 
+(** Seconds, read by the caller from where it keeps operating values. *)
+type limits =
+  { turn_s : int
+  (** How long one measuring turn may take. No model is called, so a turn
+      ends in seconds. *)
+  ; hook_s : int (** How long Codex waits for the hook. *)
+  ; unanswered_hook_s : int
+  (** The same wait in the turn whose hook never answers: each of its calls
+      takes that long. *)
+  }
+
 type setting =
   { probe_program : string
   (** The [codex_asks_first_probe] executable, by an absolute path. *)
@@ -23,6 +34,7 @@ type setting =
   (** An empty directory of the caller's. Every home, log and working
       directory of the measurement is made under it; the caller removes it. *)
   ; account : Runtime_codex_app_server.authorized_account
+  ; limits : limits
   }
 
 val masc_tool_name : string

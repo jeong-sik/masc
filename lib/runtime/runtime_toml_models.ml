@@ -95,7 +95,7 @@ let parse_model_capabilities ~(path : string) (tbl : Otoml.t)
   : (Runtime_schema.model_capabilities, parse_error list) result
   =
   let keys =
-    [ "max-output-tokens"
+    [ Runtime_number_key.(name Max_output_tokens)
     ; "thinking-control-format"
     ; thinking_control_token_key
     ; "anthropic-thinking-control"
@@ -277,7 +277,7 @@ let parse_model_capabilities ~(path : string) (tbl : Otoml.t)
   let* reasoning_streaming_format = reasoning_streaming_format_result in
   let* anthropic_thinking_control = anthropic_thinking_control_result in
   let* accepted_reasoning_efforts = accepted_reasoning_efforts_result in
-  let* max_output_tokens = positive_int_opt_field "max-output-tokens" in
+  let* max_output_tokens = positive_int_opt_field Runtime_number_key.(name Max_output_tokens) in
   let* supports_tool_choice = b "supports-tool-choice" in
   let* supports_required_tool_choice = b "supports-required-tool-choice" in
   let* supports_named_tool_choice = b "supports-named-tool-choice" in
@@ -328,15 +328,6 @@ let parse_model_capabilities ~(path : string) (tbl : Otoml.t)
     ; emits_usage_tokens
     }
 ;;
-
-(* LLM sampling temperature bounds. OpenAI/Kimi/DeepSeek accept [0.0, 2.0]; a
-   value outside this range is a config error, not something to silently clamp.
-   0.0 (greedy) is valid, so temperature is NOT parsed through the
-   positive-float path. *)
-let temperature_min = 0.0
-let temperature_max = 2.0
-let probability_min = 0.0
-let probability_max = 1.0
 
 let number_opt_field ~(path : string) ~(key : string) (tbl : Otoml.t)
   : (float option, parse_error list) result
@@ -410,16 +401,16 @@ let reasoning_effort_opt_field ~(path : string) (tbl : Otoml.t)
 (* Read the optional per-model [temperature]. A TOML integer (1) or float (1.0)
    both read as a float so an operator is not tripped by "1 vs 1.0". Absent →
    [Ok None] (caller keeps its fallback). Wrong type or out of
-   [temperature_min, temperature_max] → parse error: reject at load rather than
+   {!Runtime_number_key.temperature_range} → parse error: reject at load rather than
    send an out-of-range value the provider would reject at request time. *)
 let temperature_opt_field ~(path : string) (tbl : Otoml.t)
   : (float option, parse_error list) result
   =
   bounded_number_opt_field
     ~path
-    ~key:"temperature"
-    ~lower:temperature_min
-    ~upper:temperature_max
+    ~key:Runtime_number_key.(name Temperature)
+    ~lower:Runtime_number_key.temperature_range.lowest
+    ~upper:Runtime_number_key.temperature_range.highest
     tbl
 ;;
 
@@ -429,8 +420,8 @@ let probability_opt_field ~(path : string) ~(key : string) (tbl : Otoml.t)
   bounded_number_opt_field
     ~path
     ~key
-    ~lower:probability_min
-    ~upper:probability_max
+    ~lower:Runtime_number_key.probability_range.lowest
+    ~upper:Runtime_number_key.probability_range.highest
     tbl
 ;;
 
@@ -444,7 +435,7 @@ let context_rollover_threshold_opt_field ~(path : string) (tbl : Otoml.t)
   match
     bounded_number_opt_field
       ~path
-      ~key:"context-rollover-threshold"
+      ~key:Runtime_number_key.(name Context_rollover_threshold)
       ~lower:0.0
       ~upper:1.0
       tbl
@@ -452,7 +443,7 @@ let context_rollover_threshold_opt_field ~(path : string) (tbl : Otoml.t)
   | Ok (Some value) when value <= 0.0 ->
     Error
       (error
-         (path ^ ".context-rollover-threshold")
+         (path ^ "." ^ Runtime_number_key.(name Context_rollover_threshold))
          (Printf.sprintf
             "context-rollover-threshold must be in (0.0, 1.0]; got %g"
             value))
@@ -468,7 +459,7 @@ let context_rollover_threshold_opt_field ~(path : string) (tbl : Otoml.t)
 let agent_compaction_threshold_opt_field ~(path : string) (tbl : Otoml.t)
   : (float option, parse_error list) result
   =
-  let key = "agent-compaction-threshold" in
+  let key = Runtime_number_key.(name Agent_compaction_threshold) in
   match number_opt_field ~path ~key tbl with
   | Error _ as error -> error
   | Ok None -> Ok None
@@ -487,7 +478,7 @@ let compaction_keep_ratio_opt_field ~(path : string) (tbl : Otoml.t)
   match
     bounded_number_opt_field
       ~path
-      ~key:"compaction-keep-ratio"
+      ~key:Runtime_number_key.(name Compaction_keep_ratio)
       ~lower:0.0
       ~upper:1.0
       tbl
@@ -495,7 +486,7 @@ let compaction_keep_ratio_opt_field ~(path : string) (tbl : Otoml.t)
   | Ok (Some value) when value >= 1.0 ->
     Error
       (error
-         (path ^ ".compaction-keep-ratio")
+         (path ^ "." ^ Runtime_number_key.(name Compaction_keep_ratio))
          (Printf.sprintf
             "compaction-keep-ratio must be in [0.0, 1.0); got %g"
             value))
@@ -536,12 +527,18 @@ let sampling_capability_errors
     in
     let top_k_errors =
       match top_k with
-      | Some _ -> sampling_error ~key:"top-k" ~declared:capabilities.supports_top_k
+      | Some _ ->
+        sampling_error
+          ~key:Runtime_number_key.(name Top_k)
+          ~declared:capabilities.supports_top_k
       | None -> []
     in
     let min_p_errors =
       match min_p with
-      | Some _ -> sampling_error ~key:"min-p" ~declared:capabilities.supports_min_p
+      | Some _ ->
+        sampling_error
+          ~key:Runtime_number_key.(name Min_p)
+          ~declared:capabilities.supports_min_p
       | None -> []
     in
     top_k_errors @ min_p_errors
@@ -591,24 +588,24 @@ let reasoning_effort_list_opt_field ~(path : string) ~(key : string) (tbl : Otom
 let model_keys =
   [ "api-name"
   ; "model-name"
-  ; "max-context"
+  ; Runtime_number_key.(name Max_context)
   ; "tools-support"
   ; "thinking-support"
   ; "preserve-thinking"
   ; "streaming"
-  ; "capabilities"
-  ; "temperature"
-  ; "top-p"
-  ; "top-k"
-  ; "min-p"
+  ; Runtime_number_key.capabilities_table
+  ; Runtime_number_key.(name Temperature)
+  ; Runtime_number_key.(name Top_p)
+  ; Runtime_number_key.(name Top_k)
+  ; Runtime_number_key.(name Min_p)
   ; "reasoning-effort"
   ; "efforts"
   ; "include-base"
   ; "reasoning-uncontrolled"
-  ; "context-rollover-threshold"
-  ; "tail-window-messages"
-  ; "compaction-keep-ratio"
-  ; "agent-compaction-threshold"
+  ; Runtime_number_key.(name Context_rollover_threshold)
+  ; Runtime_number_key.(name Tail_window_messages)
+  ; Runtime_number_key.(name Compaction_keep_ratio)
+  ; Runtime_number_key.(name Agent_compaction_threshold)
   ; Runtime_schema.explicit_context_cache_ttl_s_key
   ]
 ;;
@@ -663,7 +660,9 @@ let parse_model (id : string) (tbl : Otoml.t)
     | Ok (Some name), Ok _ | Ok None, Ok (Some name) -> Ok name
     | Ok None, Ok None -> Ok id
   in
-  let max_context_result = positive_int_opt_field ~path ~key:"max-context" tbl in
+  let max_context_result =
+    positive_int_opt_field ~path ~key:Runtime_number_key.(name Max_context) tbl
+  in
   (
     let tools_support_result =
       typed_find_or "a boolean" path tbl "tools-support" Otoml.get_boolean ~default:false
@@ -678,15 +677,17 @@ let parse_model (id : string) (tbl : Otoml.t)
       typed_find_or "a boolean" path tbl "streaming" Otoml.get_boolean ~default:true
     in
     let capabilities_result =
-      match Otoml.find_opt tbl Fun.id [ "capabilities" ] with
+      match Otoml.find_opt tbl Fun.id [ Runtime_number_key.capabilities_table ] with
       | None -> Ok None
       | Some t ->
-        Result.map Option.some (parse_model_capabilities ~path:(path ^ ".capabilities") t)
+        Result.map Option.some (parse_model_capabilities
+             ~path:(path ^ "." ^ Runtime_number_key.capabilities_table)
+             t)
     in
     let temperature_result = temperature_opt_field ~path tbl in
-    let top_p_result = probability_opt_field ~path ~key:"top-p" tbl in
-    let top_k_result = positive_int_opt_field ~path ~key:"top-k" tbl in
-    let min_p_result = probability_opt_field ~path ~key:"min-p" tbl in
+    let top_p_result = probability_opt_field ~path ~key:Runtime_number_key.(name Top_p) tbl in
+    let top_k_result = positive_int_opt_field ~path ~key:Runtime_number_key.(name Top_k) tbl in
+    let min_p_result = probability_opt_field ~path ~key:Runtime_number_key.(name Min_p) tbl in
     let reasoning_effort_result = reasoning_effort_opt_field ~path tbl in
     let efforts_result = reasoning_effort_list_opt_field ~path ~key:"efforts" tbl in
     let include_base_result = typed_find "a boolean" path tbl "include-base" Otoml.get_boolean in
@@ -700,7 +701,9 @@ let parse_model (id : string) (tbl : Otoml.t)
         ~default:false
     in
     let context_rollover_result = context_rollover_threshold_opt_field ~path tbl in
-    let tail_window_result = positive_int_opt_field ~path ~key:"tail-window-messages" tbl in
+    let tail_window_result =
+      positive_int_opt_field ~path ~key:Runtime_number_key.(name Tail_window_messages) tbl
+    in
     let keep_ratio_result = compaction_keep_ratio_opt_field ~path tbl in
     let agent_compaction_result = agent_compaction_threshold_opt_field ~path tbl in
     let explicit_context_cache_ttl_s_result =

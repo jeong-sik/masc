@@ -221,19 +221,21 @@ let parse_binding_fields ~(table_key : string option) (provider_id : string) (mo
       (validate_provider_slug_list ~path ~key:"provider-ignore")
   in
   let max_context_result =
-    match typed_find "an integer" path tbl "max-context" Otoml.get_integer with
+    let key = Runtime_number_key.(name Max_context) in
+    match typed_find "an integer" path tbl key Otoml.get_integer with
     | Ok (Some n) when n <= 0 ->
-      Error (error (path ^ ".max-context") "max-context must be a positive integer")
+      Error (error (path ^ "." ^ key) "max-context must be a positive integer")
     | (Ok (None) | Error _ | Ok (Some _)) as result -> result
   in
   let max_concurrent_result =
-    match typed_find "an integer" path tbl "max-concurrent" Otoml.get_integer with
+    let key = Runtime_number_key.(name Max_concurrent) in
+    match typed_find "an integer" path tbl key Otoml.get_integer with
     | Ok None -> Ok None
     | Ok (Some n) when n > 0 -> Ok (Some n)
     | Ok (Some n) ->
       Error
         (error
-           (path ^ ".max-concurrent")
+           (path ^ "." ^ key)
            (Printf.sprintf
               "max-concurrent must be a positive integer or omitted for no static cap; got %d"
               n))
@@ -245,40 +247,49 @@ let parse_binding_fields ~(table_key : string option) (provider_id : string) (mo
      mean "ask for no output at all", which no caller wants and every envelope
      rejects differently. *)
   let max_tokens_result =
-    match typed_find "an integer" path tbl "max-tokens" Otoml.get_integer with
+    let key = Runtime_number_key.(name Max_tokens) in
+    match typed_find "an integer" path tbl key Otoml.get_integer with
     | Ok None -> Ok None
     | Ok (Some n) when n > 0 -> Ok (Some n)
     | Ok (Some n) ->
       Error
         (error
-           (path ^ ".max-tokens")
+           (path ^ "." ^ key)
            (Printf.sprintf
               "max-tokens must be a positive integer, or omitted to let the provider \
                apply its own default; got %d"
               n))
     | Error _ as e -> e
   in
-  let price_input_result = typed_find "a float" path tbl "price-input" Otoml.get_float in
-  let price_output_result = typed_find "a float" path tbl "price-output" Otoml.get_float in
+  let price_input_result = typed_find "a float" path tbl
+      Runtime_number_key.(name Price_input)
+      Otoml.get_float in
+  let price_output_result = typed_find "a float" path tbl
+      Runtime_number_key.(name Price_output)
+      Otoml.get_float in
   let keep_alive_result = typed_find "a string" path tbl "keep-alive" Otoml.get_string in
-  let num_ctx_result = typed_find "an integer" path tbl "num-ctx" Otoml.get_integer in
+  let num_ctx_result = typed_find "an integer" path tbl
+      Runtime_number_key.(name Num_ctx)
+      Otoml.get_integer in
   let repeat_penalty_result =
-    match typed_find "a float" path tbl "repeat-penalty" Otoml.get_float with
+    let key = Runtime_number_key.(name Repeat_penalty) in
+    match typed_find "a float" path tbl key Otoml.get_float with
     | Ok (Some value) when Float.compare value 0.0 <= 0 ->
       Error
         (error
-           (path ^ ".repeat-penalty")
+           (path ^ "." ^ key)
            (Printf.sprintf
               "repeat-penalty must be greater than 0 (1.0 disables the penalty); got %g"
               value))
     | (Ok (None) | Error _ | Ok (Some _)) as other -> other
   in
   let repeat_last_n_result =
-    match typed_find "an integer" path tbl "repeat-last-n" Otoml.get_integer with
+    let key = Runtime_number_key.(name Repeat_last_n) in
+    match typed_find "an integer" path tbl key Otoml.get_integer with
     | Ok (Some value) when value < -1 ->
       Error
         (error
-           (path ^ ".repeat-last-n")
+           (path ^ "." ^ key)
            (Printf.sprintf
               "repeat-last-n must be -1 (whole context), 0 (disabled), or a positive \
                window; got %d"

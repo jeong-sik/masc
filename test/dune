@@ -1486,6 +1486,14 @@
  (modules test_runtime_config_models)
  (libraries alcotest masc.runtime yojson masc.agent_core.llm_provider))
 
+; The parser and the settings screen read a provider, model or binding number
+; from one declaration (Runtime_number_key).
+
+(test
+ (name test_runtime_number_key)
+ (modules test_runtime_number_key)
+ (libraries alcotest masc.runtime masc.shared_types))
+
 (test
  (name test_server_runtime_config_source)
  (modules test_server_runtime_config_source)

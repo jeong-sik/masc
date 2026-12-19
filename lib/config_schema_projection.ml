@@ -1271,25 +1271,29 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
          (fun row ->
             Option.iter (fun k -> Hashtbl.replace known_keys k ()) (Registry.toml_key_opt row))
          Registry.all;
-       let positive_seconds =
-         Config_field_kind.Integer
-           { min_inclusive = Some 1
-           ; max_inclusive = None
-           ; unit = Some Shared_types.Number_unit.Seconds
-           }
-       in
-       (* A provider or model key this projection also offers unset (step 4
-          below). Written, it keeps the kind its unset descriptor has, so its
-          unit and range do not depend on whether the file names it. *)
-       let descriptor_kind ~table ~key =
-         match
-           List.map strip_toml_quotes (split_dotted_key_segments table), strip_toml_quotes key
-         with
-         | [ ("providers" | "models"); _ ], key
-           when String.equal key Runtime_schema.explicit_context_cache_ttl_s_key ->
-           Some positive_seconds
+       (* The table a provider, model or binding number sits in. A binding
+          is [[<provider>.<model>]] under a provider the file declares. *)
+       let number_table table : Runtime_number_key.table option =
+         match List.map strip_toml_quotes (split_dotted_key_segments table) with
+         | [ "providers"; _ ] -> Some Provider
+         | [ "providers"; _; sub ] when String.equal sub Runtime_number_key.usage_read_table ->
+           Some Provider_usage_read
+         | [ "providers"; _; sub ] when String.equal sub Runtime_number_key.shared_dispatch_table
+           -> Some Provider_shared_dispatch
+         | [ "models"; _ ] -> Some Model
+         | [ "models"; _; sub ] when String.equal sub Runtime_number_key.capabilities_table ->
+           Some Model_capabilities
+         | [ pid; _ ] when known_provider_mem known_provider_ids (String.lowercase_ascii pid) ->
+           Some Binding
          | _ -> None
        in
+       (* A number the runtime parser reads in a provider, model or binding
+          table, as Runtime_number_key declares it. *)
+       let declared_number ~table ~key =
+         Option.bind (number_table table) (fun number_table ->
+           Runtime_number_key.in_table number_table (strip_toml_quotes key))
+       in
+       let ttl_kind = Runtime_number_key.(kind Explicit_context_cache_ttl_s) in
        let cache_retention_kind =
          Config_field_kind.enum_of_choices_or_invalid "cache_retention"
            (List.map
@@ -1302,7 +1306,44 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
             then (
               Hashtbl.replace known_keys full_key ();
               let table, key = split_table_key full_key in
-              let sec = is_secret_key full_key in
+              let written_whole, written_fractional =
+                match toml_v with
+                | Keeper_toml_loader.Toml_int _ -> true, false
+                | Keeper_toml_loader.Toml_float _ -> false, true
+                | Keeper_toml_loader.Toml_bool _
+                | Keeper_toml_loader.Toml_string _
+                | Keeper_toml_loader.Toml_string_array _
+                | Keeper_toml_loader.Toml_array _
+                | Keeper_toml_loader.Toml_table _
+                | Keeper_toml_loader.Toml_inline_table _
+                | Keeper_toml_loader.Toml_table_array _
+                | Keeper_toml_loader.Toml_offset_datetime _
+                | Keeper_toml_loader.Toml_local_datetime _
+                | Keeper_toml_loader.Toml_local_date _
+                | Keeper_toml_loader.Toml_local_time _ -> false, false
+              in
+              let declared_number = declared_number ~table ~key in
+              (* A declared number written as a number is not a secret: the
+                 declaration wins over the word match, which would take
+                 max-tokens for a token. Any other value keeps the match. *)
+              let sec =
+                not (Option.is_some declared_number && (written_whole || written_fractional))
+                && is_secret_key full_key
+              in
+              (* The declared kind applies when the value is the literal the
+                 parser takes. Another one (max-tokens = 4096.0,
+                 connect-timeout-s = 30) is refused when the runtime loads;
+                 the screen shows it as written so it can be fixed there. *)
+              let declared_kind =
+                Option.bind declared_number (fun number ->
+                  let fits =
+                    match Runtime_number_key.literal number with
+                    | Runtime_number_key.Whole_literal -> written_whole
+                    | Runtime_number_key.Fractional_literal -> written_fractional
+                    | Runtime_number_key.Either_literal -> written_whole || written_fractional
+                  in
+                  if fits then Some (Runtime_number_key.kind number) else None)
+              in
               let cat =
                 if is_routing_failover_key full_key
                 then Cat_routing_failover
@@ -1342,7 +1383,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                 else if is_cache_retention
                 then cache_retention_kind
                 else (
-                  match descriptor_kind ~table ~key with
+                  match declared_kind with
                   | Some kind -> kind
                   | None -> (
                   match toml_v with
@@ -1444,14 +1485,14 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
               ~kind:Config_field_kind.Boolean
               ~description:"Enable server-side response storage (OpenAI Responses API)" ();
             push_optional_descriptor ~table
-              ~key:Runtime_schema.explicit_context_cache_ttl_s_key ~kind:positive_seconds
+              ~key:Runtime_schema.explicit_context_cache_ttl_s_key ~kind:ttl_kind
               ~description:"Provider-level explicit context cache TTL in seconds" ())
          (List.rev !provider_order);
        List.iter
          (fun mid ->
             let table = "models." ^ Toml_line_editor.render_key mid in
             push_optional_descriptor ~table
-              ~key:Runtime_schema.explicit_context_cache_ttl_s_key ~kind:positive_seconds
+              ~key:Runtime_schema.explicit_context_cache_ttl_s_key ~kind:ttl_kind
               ~description:"Model-level explicit context cache TTL in seconds" ();
             push_optional_descriptor ~table ~key:"efforts"
               ~kind:Config_field_kind.String_list

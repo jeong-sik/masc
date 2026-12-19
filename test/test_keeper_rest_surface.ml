@@ -132,12 +132,14 @@ let test_no_table_is_none () =
         (Option.is_none provider.Keeper_oauth_provider.rest)
 
 (* A read takes no parameter until it says so. A {name} may be filled twice,
-   and a query parameter may be optional. *)
+   and a query parameter may be optional. A parameter is required until the
+   declaration says it is not. *)
 let test_a_name_may_be_twice_and_a_query_parameter_optional () =
   let twice =
     ( read_named "list_a" "/a/{x}/b/{x}"
     , [ [ {|name = "x"|}; {|in = "path"|} ]
       ; [ {|name = "q"|}; {|in = "query"|}; {|required = false|} ]
+      ; [ {|name = "p"|}; {|in = "query"|} ]
       ] )
   in
   let rest =
@@ -150,13 +152,15 @@ let test_a_name_may_be_twice_and_a_query_parameter_optional () =
             none.Keeper_rest_surface.params);
        check str "path" "/a/{x}/b/{x}" two.Keeper_rest_surface.path;
        (match two.Keeper_rest_surface.params with
-        | [ x; q ] ->
+        | [ x; q; p ] ->
             check str "x" "path" (place x.Keeper_rest_surface.in_);
             check Alcotest.bool "a path parameter is required" true x.Keeper_rest_surface.required;
             check str "no description" "" x.Keeper_rest_surface.description;
             check str "q" "query" (place q.Keeper_rest_surface.in_);
-            check Alcotest.bool "q is optional" true (not q.Keeper_rest_surface.required)
-        | _ -> Alcotest.fail "two parameters are declared")
+            check Alcotest.bool "q is optional" true (not q.Keeper_rest_surface.required);
+            check Alcotest.bool "p says no required and is required" true
+              p.Keeper_rest_surface.required
+        | _ -> Alcotest.fail "three parameters are declared")
    | _ -> Alcotest.fail "two reads are declared")
 
 (* The loader's reason for refusing [contents], or a word saying it did not. *)
@@ -175,6 +179,9 @@ let name_rule =
 
 let host_rule =
   "rest.base_url must be an https:// address whose host the HTTP client reads as written"
+
+let port_rule =
+  "rest.base_url must be an https:// address whose port is one to five digits from 1 to 65535"
 
 let path_rule =
   "rest.reads[0].path must be a path that starts with / but not //, with no ?, # or control character"
@@ -270,11 +277,24 @@ let test_the_address_names_the_host_the_client_reads () =
     ; {|"https://0.0.0.0.0"|}
     ; {|"https://1234567890123456789012345678901234567890/x"|}
     ];
+  (* The client reads a port as a number. What is not one is no port to it,
+     or becomes part of the path. *)
+  List.iter
+    (fun url -> refuses (port_rule, at_base url))
+    [ {|"https://api.figma.com:99999999999999999999/x"|}
+    ; {|"https://api.figma.com:-1/x"|}
+    ; {|"https://api.figma.com:0/x"|}
+    ; {|"https://api.figma.com:65536/x"|}
+    ; {|"https://api.figma.com:443:443/x"|}
+    ; {|"https://api.figma.com:4a43/x"|}
+    ];
   (* A host's case does not matter, an empty port is no port, and a short
      numeric host is read as written. *)
   List.iter
     (fun url -> check str "read as written" url (rest_of (quoted url)).Keeper_rest_surface.base_url)
-    [ "https://HOST.example"; "https://host.example:/v2"; "https://127.1/x"; "https://host:443/v2" ]
+    [ "https://HOST.example"; "https://host.example:/v2"; "https://127.1/x"
+    ; "https://host:443/v2"; "https://host.example:8443/v2"
+    ]
 
 (* The table's reads and their parameters may be written inline. *)
 let test_the_reads_may_be_inline () =
@@ -319,6 +339,9 @@ let test_a_read_is_refused () =
     ; ("rest.reads[0].name is required", with_parameters [ param ] [ description_line ])
     ; (name_rule, without_parameter (read_named "List_Team_Folders" "/v2/teams"))
     ; (name_rule, without_parameter (read_named "list-team-folders" "/v2/teams"))
+      (* A digit or [_] cannot start it. *)
+    ; (name_rule, without_parameter (read_named "1list_team_folders" "/v2/teams"))
+    ; (name_rule, without_parameter (read_named "_list_team_folders" "/v2/teams"))
     ; ("rest.reads[1].name must be distinct from the other reads",
        declaration ~reads:[ (read, [ param ]); (read, [ param ]) ] ())
     ; ("rest.reads[0].description is required",
@@ -378,6 +401,8 @@ let test_a_parameter_is_refused () =
       , declaration ~reads:[ (bare, [ q; q ]) ] () )
       (* A parameter's name has the shape of a read's name. *)
     ; (parameter_name_rule 0, naming_none [ {|name = "team id"|}; {|in = "path"|} ])
+    ; (parameter_name_rule 0, naming_none [ {|name = "1q"|}; {|in = "query"|} ])
+    ; (parameter_name_rule 0, naming_none [ {|name = "_q"|}; {|in = "query"|} ])
     ; ( parameter_name_rule 1
       , declaration
           ~reads:[ (bare, [ q; [ {|name = "Team ID"|}; {|in = "query"|} ] ]) ]

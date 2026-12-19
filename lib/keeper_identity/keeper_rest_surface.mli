@@ -33,8 +33,9 @@ type param = private {
           read's name, {!read.name}. Unique inside its read. *)
   in_ : param_in;
   required : bool;
-      (** A path parameter is always required. A declaration that makes one
-          optional is refused. *)
+      (** A parameter is required unless the declaration says otherwise, a
+          query parameter too. A path parameter is always required, and a
+          declaration that makes one optional is refused. *)
   description : string;
       (** Empty when the declaration gives none or gives an empty one. *)
 }
@@ -44,12 +45,12 @@ type read = private {
       (** A lowercase letter, then lowercase letters, digits and [_]. Unique
           among the reads. *)
   description : string;
-      (** Says in one line what the read returns. A read cannot do without it,
-          since it is what a model reads to choose a read. Never blank. *)
+      (** Says what the read returns, in a sentence a model reads to choose a
+          read. A read cannot do without it. Never blank. *)
   path : string;
-      (** Starts with one [/] and holds no [?], [#] or control character. Every
-          brace of it opens a [{name}] or closes the one before it: none is
-          left open, closed with none open, or opened inside a name. Each
+      (** Starts with one [/] and holds no [?], [#] or ASCII control character.
+          Every brace of it opens a [{name}] or closes the one before it: none
+          is left open, closed with none open, or opened inside a name. Each
           [{name}] in it is one parameter with {!in_} = {!Path}, and each path
           parameter is a [{name}] in it. *)
   params : param list;
@@ -62,7 +63,9 @@ type t = private {
           [- _ . / :] only. It carries no user info, query or fragment. The
           HTTP client connects to the host the text names. [https://1.2.3.4.5/x]
           is refused, since the client would read the host as [1.2.3.4] and
-          send the key there. *)
+          send the key there. A written port is one to five digits from 1 to
+          65535; the client reads any other as no port or as part of the
+          path. *)
   token_env : string;
       (** The name of an entry of the Keeper's secrets: an ASCII letter or [_],
           then ASCII letters, digits and [_]. The secret store writes an entry
@@ -72,10 +75,10 @@ type t = private {
       (** An HTTP field name: letters, digits and the token punctuation of
           RFC 9110. [Authorization] when the declaration names none. *)
   token_prefix : string;
-      (** What precedes the key in the header. It holds no control character.
-          [Bearer ], with its space, is the prefix of [Authorization], in any
-          case, when the declaration gives none. Any other header has the
-          empty prefix then. *)
+      (** What precedes the key in the header. It holds no ASCII control
+          character. [Bearer ], with its space, is the prefix of
+          [Authorization], in any case, when the declaration gives none. Any
+          other header has the empty prefix then. *)
   reads : read list;
       (** In declaration order, one or more. *)
 }

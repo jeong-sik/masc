@@ -129,17 +129,19 @@ let is_address value =
   && value.[start] <> '/'
   && value.[start] <> ':'
 
-(* The host as the text names it: from [https://] to the first [/], and from
-   there to the first [:]. *)
-let written_host value =
+(* The authority as the text names it, from [https://] to the first [/]: the
+   host before the first [:], and what follows that [:], [None] without one. *)
+let written_authority value =
   let start = String.length "https://" in
   let stop =
     Option.value (String.index_from_opt value start '/') ~default:(String.length value)
   in
   let authority = String.sub value start (stop - start) in
   match String.index_opt authority ':' with
-  | Some colon -> String.sub authority 0 colon
-  | None -> authority
+  | None -> (authority, None)
+  | Some colon ->
+      ( String.sub authority 0 colon
+      , Some (String.sub authority (colon + 1) (String.length authority - colon - 1)) )
 
 (* [Some] the host the HTTP client connects to. It reads the address with
    [Uri.of_string] and asks [Uri.host] (pool.ml). [None] when it cannot read
@@ -159,7 +161,22 @@ let host_as_read value =
   match read_host value with
   | None -> false
   | Some read ->
-      String.equal (String.lowercase_ascii (written_host value)) (String.lowercase_ascii read)
+      let written = fst (written_authority value) in
+      String.equal (String.lowercase_ascii written) (String.lowercase_ascii read)
+
+(* The client reads a port as a number and connects to that number. What it
+   cannot read so does not reach the connection: [:-1] becomes part of the
+   path, and a port with more digits than an int holds is no port, so the
+   connection goes to 443. A written port is one to five digits from 1 to
+   65535, which is read as written. *)
+let port_as_written value =
+  match snd (written_authority value) with
+  | None | Some "" -> true
+  | Some digits ->
+      let length = String.length digits in
+      length >= 1 && length <= 5 && String.for_all (Char.Ascii.is_digit) digits
+      && int_of_string digits >= 1
+      && int_of_string digits <= 65535
 
 (* The shape of a read's name and of a parameter's name. *)
 let name_rule = "lowercase letters, digits and _, starting with a lowercase letter"
@@ -170,14 +187,14 @@ let is_name name =
        (fun c -> Char.Ascii.is_lower c || Char.Ascii.is_digit c || Char.equal c '_')
        name
 
-(* No control character: the client reads an address up to a line break, and a
-   header line ends at one. *)
+(* No ASCII control character, C0 or DEL: the client reads an address up to a
+   line break, and a header line ends at one. *)
 let free_of_control value = String.for_all (fun c -> not (Char.Ascii.is_control c)) value
 
 (* One [/] to start with, not the two of an empty first segment. [?] and [#]
-   would end the path. A control character is refused as well: the client
-   reads the address up to the first line break, so what follows it is not
-   sent. *)
+   would end the path. An ASCII control character is refused as well: the
+   client reads the address up to the first line break, so what follows it is
+   not sent. *)
 let is_path path =
   String.starts_with ~prefix:"/" path
   && not (String.starts_with ~prefix:"//" path)
@@ -315,6 +332,10 @@ let parse table =
       admit ~at "base_url" host_as_read
         "an https:// address whose host the HTTP client reads as written" base_url
     in
+    let* base_url =
+      admit ~at "base_url" port_as_written
+        "an https:// address whose port is one to five digits from 1 to 65535" base_url
+    in
     let* token_env =
       admitted ~at entries "token_env" is_env_name
         "a name of a secret entry: letters, digits and _, starting with a letter or _"
@@ -330,7 +351,7 @@ let parse table =
       admit ~at "token_prefix" free_of_control "free of control characters" token_prefix
     in
     (* [[rest.reads]] after [[rest.reads]], or an inline array of tables. A
-       read is the one thing the table cannot do without. *)
+       table with no read is refused. *)
     let* items =
       match shape_of entries "reads" with
       | None -> Error (Missing_field (under at "reads"))

@@ -22,6 +22,7 @@ import { earliestFirst } from '../../lib/earliest-first'
 import { formatRelativeUntilSec } from '../../lib/format-time'
 import type { PendingApprovalItem, PendingAskItem } from '../../shell/shell-state'
 import type {
+  AttentionCause,
   PulseAttentionItem,
   PulseBoardPost,
   PulseFleetGroup,
@@ -376,6 +377,7 @@ export function buildAttentionQueue(params: {
       detail: app.because ? `${question} · 보류 이유: ${app.because}` : question,
       sinceSec: app.askedAt,
       expiresAtSec: app.askedAt === null ? null : app.askedAt + app.timeoutSec,
+      cause: null,
       route: ROUTE.workInbox,
       raw: app,
     })
@@ -391,6 +393,7 @@ export function buildAttentionQueue(params: {
       detail: ask.prompt,
       sinceSec: ask.askedAt,
       expiresAtSec: null,
+      cause: null,
       route: ROUTE.workInbox,
       raw: ask,
     })
@@ -417,6 +420,7 @@ export function buildAttentionQueue(params: {
         detail,
         sinceSec: k.failing_since ?? k.last_failure?.at_unix ?? null,
         expiresAtSec: null,
+        cause: null,
         route: keeperPath(k.name, 'chat'),
         raw: k,
       })
@@ -432,6 +436,7 @@ export function buildAttentionQueue(params: {
         detail,
         sinceSec: null,
         expiresAtSec: null,
+        cause: null,
         route: keeperPath(k.name, 'chat'),
         raw: k,
       })
@@ -460,6 +465,49 @@ export function orderAttentionRows(items: readonly PulseAttentionItem[]): readon
     ...earliestFirst(withDeadline, (item) => item.expiresAtSec),
     ...earliestFirst(withoutDeadline, (item) => item.sinceSec),
   ].sort((a, b) => ATTENTION_SEVERITY_RANK[a.severity] - ATTENTION_SEVERITY_RANK[b.severity])
+}
+
+/** A queue entry: one row, or the rows that share a cause shown as one. */
+export type AttentionEntry =
+  | { readonly kind: 'row'; readonly item: PulseAttentionItem }
+  | {
+      readonly kind: 'cause'
+      readonly cause: AttentionCause
+      /** The first of `items`: the most urgent, as the queue is ordered. */
+      readonly head: PulseAttentionItem
+      readonly items: readonly PulseAttentionItem[]
+    }
+
+/** Folds the rows that share a cause into one entry, at the place of the
+ *  first of them, so many rows with one cause read as one line. A cause with
+ *  one row stays a row. The order of `items` is kept, so give it the rows
+ *  as `orderAttentionRows` orders them: then an entry's head is its most
+ *  urgent row. */
+export function groupAttentionRows(items: readonly PulseAttentionItem[]): readonly AttentionEntry[] {
+  const byCause = new Map<string, PulseAttentionItem[]>()
+  for (const item of items) {
+    if (item.cause === null) continue
+    const members = byCause.get(item.cause.key)
+    if (members) members.push(item)
+    else byCause.set(item.cause.key, [item])
+  }
+  const entries: AttentionEntry[] = []
+  const placed = new Set<string>()
+  for (const item of items) {
+    const members = item.cause === null ? undefined : byCause.get(item.cause.key)
+    if (item.cause === null || members === undefined || members.length < 2) {
+      entries.push({ kind: 'row', item })
+    } else if (!placed.has(item.cause.key)) {
+      placed.add(item.cause.key)
+      entries.push({ kind: 'cause', cause: item.cause, head: item, items: members })
+    }
+  }
+  return entries
+}
+
+/** How many rows the entries hold. */
+export function attentionEntryRows(entries: readonly AttentionEntry[]): number {
+  return entries.reduce((sum, entry) => sum + (entry.kind === 'row' ? 1 : entry.items.length), 0)
 }
 
 /**

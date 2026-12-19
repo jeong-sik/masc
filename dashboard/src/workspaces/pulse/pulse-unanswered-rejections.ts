@@ -53,6 +53,7 @@ export function buildUnansweredRejectionRows(scorecard: RejectionCounts | null):
       detail: '반려된 뒤 다시 제출되지 않은 Task',
       sinceSec: oldestMs === null ? null : oldestMs / MS_PER_SECOND,
       expiresAtSec: null,
+      cause: null,
       route: tasksRouteForFilter('rejected'),
       raw: { unanswered_rejections: count, oldest_unanswered_rejection_at: oldestAt },
     },

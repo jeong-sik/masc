@@ -351,6 +351,18 @@
   min-width: 0;
 }
 
+/* Rows that share a cause: one line, and the rows under it when opened. */
+.pulse-attn-cause {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.pulse-attn-cause > .pulse-attn-row + .pulse-attn-row {
+  margin-left: var(--sp-4);
+}
+
 .pulse-attn-row {
   display: flex;
   flex-wrap: wrap;

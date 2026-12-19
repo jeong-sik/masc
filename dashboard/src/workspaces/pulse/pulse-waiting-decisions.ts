@@ -67,6 +67,7 @@ function gatePlacement(gate: PendingGateItem): Placement {
     keeper: gate.keeper,
     sinceSec: gate.requestedAt,
     expiresAtSec: null,
+    cause: null,
     route: INBOX_ROUTE,
     raw: gate,
   } as const
@@ -123,6 +124,7 @@ function goalConfirmationRow(goal: PendingGoalConfirmItem): PulseAttentionItem {
     detail: goal.goalId,
     sinceSec: secondsOf(readInstantMs(goal.updatedAt)),
     expiresAtSec: null,
+    cause: null,
     route: INBOX_ROUTE,
     raw: goal,
   }
@@ -142,10 +144,12 @@ function verificationPlacement(verification: PendingVerificationItem): Placement
       return { kind: 'decided' }
     case 'stopped':
     case 'unrecognized': {
+      const observed = reviewObservationLabel(review)
+      const headline = review.kind === 'stopped' ? '검증이 판정 없이 멈춤' : '검증 상태 확인 불가'
       const parts = [
         verification.taskId,
         verification.worker === null ? null : `by=${verification.worker}`,
-        reviewObservationLabel(review),
+        observed,
         reviewObservationDetail(review),
       ]
       return {
@@ -155,12 +159,14 @@ function verificationPlacement(verification: PendingVerificationItem): Placement
           kind: 'verification',
           severity: 'warn',
           keeper: null,
-          title: review.kind === 'stopped'
-            ? `검증이 판정 없이 멈춤 · ${verification.title}`
-            : `검증 상태 확인 불가 · ${verification.title}`,
+          title: `${headline} · ${verification.title}`,
           detail: parts.filter((part) => part !== null && part !== '').join(' · '),
           sinceSec: secondsOf(verification.waitingSinceMs),
           expiresAtSec: null,
+          cause: {
+            key: `verification:${review.kind}:${review.kind === 'stopped' ? review.cause : review.state}`,
+            label: observed === null ? headline : `${headline} · ${observed}`,
+          },
           route: TASKS_ROUTE,
           raw: verification,
         },

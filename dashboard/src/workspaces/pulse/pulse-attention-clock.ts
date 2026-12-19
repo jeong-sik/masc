@@ -35,16 +35,11 @@ export function attentionTimesAt(item: AttentionInstants, nowSec: number): Atten
   }
 }
 
-/** Rows the queue shows before it is opened. */
+/** Entries the queue shows before it is opened: a row, or rows that share a cause. */
 export const ATTENTION_PREVIEW_ROWS = 10
 
 export function attentionRowsShown<T>(items: readonly T[], expanded: boolean): readonly T[] {
   return expanded ? items : items.slice(0, ATTENTION_PREVIEW_ROWS)
-}
-
-/** How many rows the closed queue leaves out. */
-export function attentionRowsHidden(total: number): number {
-  return Math.max(0, total - ATTENTION_PREVIEW_ROWS)
 }
 
 /** A row's age and expiry, kept current by the shared 5 s clock. Only these

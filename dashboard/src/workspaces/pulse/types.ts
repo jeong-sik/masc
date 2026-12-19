@@ -197,6 +197,13 @@ export interface PulseKpiCard {
 
 export type AttentionSeverity = 'critical' | 'warn' | 'info'
 
+/** What several rows have in common, so the queue can show them as one.
+ *  `key` is equal for rows with the same cause; `label` names that cause. */
+export interface AttentionCause {
+  readonly key: string
+  readonly label: string
+}
+
 export interface PulseAttentionItem {
   readonly id: string
   readonly kind: 'approval' | 'ask' | 'keeper_failure' | 'gate' | 'goal_confirmation' | 'verification' | 'unanswered_rejection'
@@ -212,6 +219,8 @@ export interface PulseAttentionItem {
   readonly sinceSec: number | null
   /** When the wait times out, in unix seconds; `null` when unknown. */
   readonly expiresAtSec: number | null
+  /** The cause the row shares with others; `null` when the row stands alone. */
+  readonly cause: AttentionCause | null
   readonly route: string
   readonly raw: unknown
 }

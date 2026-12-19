@@ -19,6 +19,7 @@ describe('workspaces/pulse unanswered rejections', () => {
         detail: '반려된 뒤 다시 제출되지 않은 Task',
         sinceSec: OLDEST_SEC,
         expiresAtSec: null,
+        cause: null,
         route: '/work/tasks?view=rejected',
         raw: { unanswered_rejections: 8, oldest_unanswered_rejection_at: OLDEST },
       },

@@ -368,7 +368,9 @@ export function KeeperRoster(props: KeeperRosterProps) {
                         ? `⚠ ${actionableDisposition ?? k.health}`
                         : mode === 'attention' && resting
                           ? '⏸ 휴식'
-                          : keeperGroupLabel(k.group)
+                          : k.group === null
+                            ? null
+                            : keeperGroupLabel(k.group)
                   return html`
                     <button
                       type="button"
@@ -436,7 +438,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
                                   </span>
                                 `}
                           </span>
-                          <span className="kp-roster-sub kp-roster-side" title=${rightSub}>${rightSub}</span>
+                          ${rightSub !== null && html`<span className="kp-roster-sub kp-roster-side" title=${rightSub}>${rightSub}</span>`}
                         </span>
                       </span>
                     </button>

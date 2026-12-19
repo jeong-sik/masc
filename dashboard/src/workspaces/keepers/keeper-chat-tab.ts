@@ -14,7 +14,7 @@
 import type { WorkspaceInspectPayload } from '../types'
 import { html, lazy } from '../../lib/html'
 import { ShellIcon } from '../../shell/icons'
-import { isMobileViewport } from '../../shell/shell-state'
+import { isMobileViewport, isPhoneOnItsSide } from '../../shell/shell-state'
 import { useEagerState } from '../../lib/eager-state'
 import {
   Suspense,
@@ -33,6 +33,7 @@ import { ErrorBoundary } from '../../components/common/error-boundary'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { decodeSourcePayload } from '../../components/common/source-payload'
 import { KeeperWaitingStrip } from './keeper-waiting-strip'
+import { isWaitingUnavailable } from './turn-context'
 import { KeeperChatQueueStrip } from './keeper-chat-queue-strip'
 import { VoiceInput } from '../../components/common/voice-input'
 import { KeeperSourcePayload } from './keeper-code-outline'
@@ -872,6 +873,15 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const [rawSourcePreKeys, setRawSourcePreKeys] = useState<Record<string, boolean>>({})
   const [copiedPreKey, setCopiedPreKey] = useState<string | null>(null)
   const [waitingInventory, setWaitingInventory] = useState<KeeperWaitingInventoryData | null>(null)
+  // A phone on its side leaves the conversation a few lines. The status chip
+  // above it counts the waiting rows and its menu names the first of each kind,
+  // so there the strip under the conversation is left out, unless it says what
+  // the chip cannot: why a row is blocked (only the strip reads `detail`), or
+  // anything at all when the turns read brought no summary. Upright, it shows.
+  const waitingSummary = props.keeper.waiting_summary
+  const chipShowsWaiting = waitingSummary != null && !isWaitingUnavailable(waitingSummary)
+    && (waitingInventory?.rows.every((row) => row.detail_lines.length === 0) ?? true)
+  const showWaitingStrip = (waitingInventory?.rows.length ?? 0) > 0 && !(isPhoneOnItsSide.value && chipShowsWaiting)
   const [turnPreviews, setTurnPreviews] = useState<readonly ReceivedTurnPreview[]>([])
   const [invalidatedTurnData, setInvalidatedTurnData] = useState<
     Extract<TurnSnapshot, { kind: 'value' }>['data'] | undefined
@@ -4392,7 +4402,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
           `}
         </div>
 
-        ${waitingInventory && waitingInventory.rows.length > 0 && html`
+        ${showWaitingStrip && waitingInventory && html`
           <${KeeperWaitingStrip} inventory=${waitingInventory} nowUnix=${Date.now() / 1000} />
         `}
 

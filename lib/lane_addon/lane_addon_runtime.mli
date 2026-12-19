@@ -771,10 +771,11 @@ type action_reading =
       (** The instance holds a receipt for the request. *)
   | No_action_held
       (** No receipt, and the instance's binding record was read from disk.
-          A receipt is stored before its action is queued, and this module
-          removes an instance's receipts only after its binding. So the
-          instance never took the request, unless a receipt file was deleted
-          by hand or the binding was written again after its removal. *)
+          A receipt is stored before its action is queued, this module
+          removes an instance's receipts only after its binding, and it
+          saves the state of an instance it let go no more. So the instance
+          never took the request, unless a receipt file was deleted by hand
+          while its binding stayed. *)
   | No_instance_record
       (** No receipt and no binding record. Either the instance's records
           were removed, with any receipt it held, or no such instance ever

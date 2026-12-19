@@ -276,9 +276,10 @@ type 'held lane_reading =
   | Holds_none
       (** No receipt, and the instance's own record is on disk.
           [Lane_addon_runtime] stores a receipt before it queues an action
-          and removes an instance's receipts only after that record. So the
-          instance never took the request, unless a receipt file was deleted
-          by hand or the record was written again after its removal. *)
+          and removes an instance's receipts only after that record, and it
+          saves the state of an instance it let go no more. So the instance
+          never took the request, unless a receipt file was deleted by hand
+          while the record stayed. *)
   | Records_gone
       (** No receipt and no record of the instance. Its records were
           removed, and a request it never took cannot be told from one whose

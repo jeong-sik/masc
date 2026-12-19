@@ -2549,6 +2549,40 @@ let answered name = function
   | Ok (reply : Mcp_protocol.Mcp_types.tool_result) -> reply
   | Error _ -> fail (name ^ " was not answered")
 
+(* A Detach does not wait for a call in flight, so that call can end after
+   its instance was detached. Once the manager lets that instance go, its
+   record is the store's: a configuration pass may delete it and the
+   instance's receipts after it. The test deletes the binding as that pass
+   does. The call that ends afterwards leaves the instance as it is. It
+   writes no binding, which would read as an instance that never took a
+   request it ran. And the cleanup does not run a second time. *)
+let test_a_call_ending_after_its_detach_writes_no_record () =
+  with_fixture (fun env sw config dir state ->
+  let clock = Eio.Stdenv.clock env in
+  let id = attach_exporting config dir "machine-producer"
+    ["masc_dos_screen"; declared_read; declared_write] in
+  let bench = export_bench env sw config state ~id ~observed:declared_read in
+  bench.await_exports 3;
+  let store = Store.create ~root:(Filename.concat (Workspace.masc_dir config) "lane-addons") in
+  let binding = Filename.concat (Store.root store) (Store.binding_path id) in
+  let never, _ = Eio.Promise.create () in
+  state.call_hold := Some never;
+  let before = List.length !(state.export_arguments) in
+  Eio.Fiber.first
+    (fun () ->
+      ignore (bench.call declared_write (`Assoc []));
+      fail "the held call returned before it was cancelled")
+    (fun () ->
+      await clock (fun () -> List.length !(state.export_arguments) > before);
+      detach config id;
+      Runtime.For_testing.await_run_stopped ~config ~instance_id:id;
+      check bool "the detached instance keeps its record" true (Sys.file_exists binding);
+      unwrap (Store.remove_binding store ~instance_id:id));
+  state.call_hold := None;
+  check bool "the call that ended after the Detach wrote no binding" false
+    (Sys.file_exists binding);
+  check Alcotest.int "and the cleanup ran once" 1 (Hashtbl.find state.stops id))
+
 (* The next observation of [id] is held inside the fake worker until the
    returned release runs; the number is the observe call it holds. *)
 let with_holdable_observation f =
@@ -2821,6 +2855,8 @@ exclude_actor = false
 let () = run "Lane Add-on runtime" ["optional extension", [
   test_case "Attach and its refusal are logged" `Quick test_attach_and_its_refusal_are_logged;
   test_case "a declared read keeps the last observation" `Quick test_a_declared_read_keeps_the_last_observation;
+  test_case "a call that ends after its Detach writes no record" `Quick
+    test_a_call_ending_after_its_detach_writes_no_record;
   test_case "a host port still observes after a declared read" `Quick
     test_a_host_port_still_observes_after_a_declared_read;
   test_case "a consumer refused during a call captures again" `Quick

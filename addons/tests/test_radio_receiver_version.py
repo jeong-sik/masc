@@ -115,14 +115,18 @@ class ReportTests(unittest.TestCase):
             watch.observe(broken, NOW + 60, page=self.site)
         self.assertEqual(watch.fields(NOW + 60)["receiver_seen_age_s"], 60)
 
-    def test_an_unreadable_package_keeps_the_last_report_and_never_raises(self):
+    def test_an_unreadable_package_reads_unreadable_warns_once_and_never_raises(self):
         watch = ReceiverWatch(self.package)
-        watch.observe(self.report(), NOW, page=self.site)
-        fewer = [m for m in self.modules if m.__file__ != str(self.release / "web.py")]
         with patch("receiver_version.package_code", side_effect=OSError("unreadable")), \
-                self.assertLogs("radio.receiver_version", "WARNING"):
-            watch.observe(self.report(modules=fewer), NOW + 30, page=self.site)
-        self.assertEqual(watch.fields(NOW + 30)["receiver_seen_age_s"], 30)
+                self.assertLogs("radio.receiver_version", "WARNING") as logs:
+            watch.observe(self.report(), NOW, page=self.site)
+            watch.observe(self.report(), NOW + 5, page=self.site)
+        self.assertEqual(len(logs.output), 1)
+        self.assertEqual(watch.fields(NOW + 5), {"receiver_site": "same", "receiver_code": "unreadable",
+                                                 "receiver_seen_age_s": 0})
+        # The next report reads the package again.
+        watch.observe(self.report(), NOW + 10, page=self.site)
+        self.assertEqual(watch.fields(NOW + 10)["receiver_code"], "same")
 
 
 @unittest.skipIf(TestClient is None, "aiohttp required")

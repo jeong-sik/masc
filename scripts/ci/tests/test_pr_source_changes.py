@@ -90,6 +90,7 @@ class RadioWebInputs(unittest.TestCase):
             "addons/radio/lane.toml",
             "addons/protocol.py",
             "addons/tests/test_radio_web.py",
+            "addons/tests/test_radio_receiver_version.py",
             "addons/tests/radio_player.test.cjs",
             "addons/tests/radio_report.test.cjs",
             "scripts/install-radio.py",

@@ -29,7 +29,7 @@ DIGEST = re.compile(r"[0-9a-f]{64}")
 MAX_MODULE_NAME = 100
 MODULE = re.compile(rf"[A-Za-z_][A-Za-z0-9_]{{0,{MAX_MODULE_NAME - 1}}}")
 
-Match = Literal["same", "different", "unseen"]
+Match = Literal["same", "different", "unseen", "unreadable"]
 
 
 def _digest(parts: Mapping[str, bytes]) -> str:
@@ -119,13 +119,18 @@ class Report:
 
 
 class ReceiverWatch:
-    """Hold the last report a receiver sent, with this worker's versions for it."""
+    """Hold the last report a receiver sent, with this worker's versions for it.
+
+    A publish starts a new worker process from a new package directory, so
+    the package digest taken for one module list stays true for the process.
+    """
 
     def __init__(self, root: Path):
         self.root = root
         # The report, the page this worker serves, and this package's digest
-        # for the modules the report names.
-        self.last: tuple[Report, str, str] | None = None
+        # for the modules the report names (None when they could not be read).
+        self.last: tuple[Report, str, str | None] | None = None
+        self.unreadable: tuple[str, ...] | None = None
 
     def observe(self, headers: Mapping[str, str], at: float, *, page: str) -> None:
         # Listener requests the receiver relays never carry these headers, so
@@ -133,16 +138,19 @@ class ReceiverWatch:
         if (report := Report.parse(headers, at)) is None:
             return
         last = self.last
-        if last is not None and last[0].modules == report.modules:
+        own: str | None
+        if last is not None and last[0].modules == report.modules and last[2] is not None:
             own = last[2]
         else:
             try:
                 own = code_digest(package_code(self.root, report.modules))
             except OSError as exc:
-                # A reading must never fail the schedule poll that carries it;
-                # the growing report age shows the gap.
-                LOG.warning("Cannot read the radio package to compare a receiver report: %s", exc)
-                return
+                # A reading must never fail the schedule poll that carries it.
+                # Retried with each report; warned once per module list.
+                own = None
+                if self.unreadable != report.modules:
+                    self.unreadable = report.modules
+                    LOG.warning("Cannot read the radio package to compare a receiver report: %s", exc)
         self.last = (report, page, own)
 
     def fields(self, now: float) -> dict[str, Match | int]:
@@ -150,6 +158,6 @@ class ReceiverWatch:
             return {"receiver_site": "unseen", "receiver_code": "unseen"}
         report, page, own = self.last
         site: Match = "same" if report.site in (FORWARDS, page) else "different"
-        code: Match = "same" if report.code == own else "different"
+        code: Match = "unreadable" if own is None else "same" if report.code == own else "different"
         return {"receiver_site": site, "receiver_code": code,
                 "receiver_seen_age_s": max(0, int(now - report.at))}

@@ -3162,7 +3162,8 @@ A worker publish does not change a running receiver. The receiver reports its
 page and the radio modules it loaded with each schedule poll, and the
 worker compares them with its own package. The add-on's readings show
 **Public receiver page** and **Public receiver code** as `same`,
-`different` or `unseen`, with the seconds since the last report.
+`different` or `unseen`, with the seconds since the last report. Code reads
+`unreadable` while the worker cannot read its own package to compare.
 
 - Page `different`: listeners get an older page than the last publish
   shipped. Update the receiver release and restart only the receiver.

@@ -80,7 +80,7 @@ flowchart LR
 - 작업자는 마지막 보고 하나만 메모리에 든다. 저장하지 않는다. 작업자가 다시 뜨면 5초 안에 다시 채워진다. 모양이 틀린 보고는 버리고 직전 보고를 지킨다.
 - Lane 관찰 결과(`radio/air` 줄)에 다음을 싣고, `lane.toml` 의 readings 로 선언한다. 대시보드 Add-on 상세는 선언된 readings 를 그대로 그리므로 대시보드 코드를 바꾸지 않는다.
   - `receiver_site`: `same`, `different`, `unseen`
-  - `receiver_code`: `same`, `different`, `unseen`
+  - `receiver_code`: `same`, `different`, `unseen`, 작업자가 자기 패키지를 읽지 못하면 `unreadable`
   - `receiver_seen_age_s`: 마지막 보고에서 지난 초. 보고가 없으면 필드가 없다.
 - Keeper 도구 `radio_status` 에는 싣지 않는다. Keeper 는 수신기를 다루지 않고, 운영자는 대시보드에서 본다.
 

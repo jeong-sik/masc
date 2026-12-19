@@ -17,7 +17,7 @@
           {
             "type": "object",
             "title": "rect",
-            "description": "A filled rectangle; it ends inside the grid",
+            "description": "A filled rectangle of w by h cells; it ends inside the grid",
             "additionalProperties": false,
             "required": [
               "kind",
@@ -36,13 +36,13 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 159,
-                "description": "Across, from 0 at the left to 159 at the right"
+                "description": "Its left edge"
               },
               "y": {
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 89,
-                "description": "Down, from 0 at the top to 89 at the bottom"
+                "description": "Its top edge"
               },
               "w": {
                 "type": "integer",
@@ -85,14 +85,14 @@
               "cx": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 159,
-                "description": "Across, from 0 at the left to 159 at the right"
+                "maximum": 160,
+                "description": "Across, from 0 at the left edge to 160 at the right edge"
               },
               "cy": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 89,
-                "description": "Down, from 0 at the top to 89 at the bottom"
+                "maximum": 90,
+                "description": "Down, from 0 at the top edge to 90 at the bottom edge"
               },
               "rx": {
                 "type": "integer",
@@ -137,11 +137,11 @@
                   "type": "array",
                   "minItems": 2,
                   "maxItems": 2,
-                  "description": "[x, y]: x from 0 to 159, y from 0 to 89",
+                  "description": "[x, y]: x from 0 to 160, y from 0 to 90",
                   "items": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 159,
+                    "maximum": 160,
                     "description": "One coordinate of the point"
                   }
                 },
@@ -178,11 +178,11 @@
                   "type": "array",
                   "minItems": 2,
                   "maxItems": 2,
-                  "description": "[x, y]: x from 0 to 159, y from 0 to 89",
+                  "description": "[x, y]: x from 0 to 160, y from 0 to 90",
                   "items": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 159,
+                    "maximum": 160,
                     "description": "One coordinate of the point"
                   }
                 },
@@ -217,26 +217,26 @@
               "x1": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 159,
-                "description": "Across, from 0 at the left to 159 at the right"
+                "maximum": 160,
+                "description": "Across, from 0 at the left edge to 160 at the right edge"
               },
               "y1": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 89,
-                "description": "Down, from 0 at the top to 89 at the bottom"
+                "maximum": 90,
+                "description": "Down, from 0 at the top edge to 90 at the bottom edge"
               },
               "x2": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 159,
-                "description": "Across, from 0 at the left to 159 at the right"
+                "maximum": 160,
+                "description": "Across, from 0 at the left edge to 160 at the right edge"
               },
               "y2": {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 89,
-                "description": "Down, from 0 at the top to 89 at the bottom"
+                "maximum": 90,
+                "description": "Down, from 0 at the top edge to 90 at the bottom edge"
               },
               "stroke": {
                 "type": "string",

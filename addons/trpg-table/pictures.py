@@ -3,15 +3,18 @@
 A campaign opened with pictures asks the host for one picture of each scene
 and of its epilogue, through the package's second model output, `draw`. The
 model reads the scene and answers with shapes; the table never names what a
-shape stands for. The grid is GRID_WIDTH by GRID_HEIGHT, drawn small and
-scaled up pixel for pixel, so a picture sits beside the screen's letters.
+shape stands for. The grid is GRID_WIDTH by GRID_HEIGHT cells, drawn small
+and scaled up pixel for pixel, so a picture sits beside the screen's letters.
+A point lies on the grid's lines, from 0 to GRID_WIDTH across and 0 to
+GRID_HEIGHT down: a corner on the far edge closes a shape on the last cells,
+as a model writes it. A rectangle covers cells, so it starts inside the grid.
 
 SCHEMA is the answer's schema, and schemas/draw.json the same schema written
 out for the host (lane.toml): the worker refuses to start when they differ.
 The host checks an answer's shape, kinds, counts and ranges against it. The
 worker reads what the host cannot: a colour written #rrggbb (the host reads
-no pattern), a point's y within the grid (a point is one array, so both axes
-take x's range), and a rectangle that ends inside the grid."""
+no pattern), a point's y at most GRID_HEIGHT (a point is one array, so both
+axes take x's range), and a rectangle that ends inside the grid."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -83,12 +86,12 @@ def _integer(low: int, high: int, description: str) -> dict[str, object]:
     return {"type": "integer", "minimum": low, "maximum": high, "description": description}
 
 
-_X = _integer(0, GRID_WIDTH - 1, f"Across, from 0 at the left to {GRID_WIDTH - 1} at the right")
-_Y = _integer(0, GRID_HEIGHT - 1, f"Down, from 0 at the top to {GRID_HEIGHT - 1} at the bottom")
+_X = _integer(0, GRID_WIDTH, f"Across, from 0 at the left edge to {GRID_WIDTH} at the right edge")
+_Y = _integer(0, GRID_HEIGHT, f"Down, from 0 at the top edge to {GRID_HEIGHT} at the bottom edge")
 _COLOUR = {"type": "string", "minLength": 7, "maxLength": 7, "description": "A colour written #rrggbb, such as #3a2a1c"}
 _POINT = {"type": "array", "minItems": 2, "maxItems": 2,
-          "description": f"[x, y]: x from 0 to {GRID_WIDTH - 1}, y from 0 to {GRID_HEIGHT - 1}",
-          "items": _integer(0, GRID_WIDTH - 1, "One coordinate of the point")}
+          "description": f"[x, y]: x from 0 to {GRID_WIDTH}, y from 0 to {GRID_HEIGHT}",
+          "items": _integer(0, GRID_WIDTH, "One coordinate of the point")}
 
 
 def _kind(name: str, description: str, fields: dict[str, object]) -> dict[str, object]:
@@ -110,8 +113,9 @@ SCHEMA: dict[str, object] = {
         "type": "array", "maxItems": MOST_SHAPES,
         "description": "The shapes in the order they are drawn: the back of the scene first",
         "items": {"type": "object", "oneOf": [
-            _kind("rect", "A filled rectangle; it ends inside the grid",
-                  {"x": _X, "y": _Y, "w": _integer(1, GRID_WIDTH, "Its width"),
+            _kind("rect", "A filled rectangle of w by h cells; it ends inside the grid",
+                  {"x": _integer(0, GRID_WIDTH - 1, "Its left edge"),
+                   "y": _integer(0, GRID_HEIGHT - 1, "Its top edge"), "w": _integer(1, GRID_WIDTH, "Its width"),
                    "h": _integer(1, GRID_HEIGHT, "Its height"), "fill": _COLOUR}),
             _kind("ellipse", "A filled ellipse around its centre",
                   {"cx": _X, "cy": _Y, "rx": _integer(1, GRID_WIDTH // 2, "Its half width"),
@@ -180,7 +184,7 @@ def _points_of(value: object, least: int, label: str) -> tuple[Point, ...] | str
         if not isinstance(point, list) or len(cast(list[object], point)) != 2:
             return f"{label}[{index}] is [x, y]"
         x, y = cast(list[object], point)
-        xy = _numbers({"x": x, "y": y}, f"{label}[{index}]", ("x", 0, GRID_WIDTH - 1), ("y", 0, GRID_HEIGHT - 1))
+        xy = _numbers({"x": x, "y": y}, f"{label}[{index}]", ("x", 0, GRID_WIDTH), ("y", 0, GRID_HEIGHT))
         if isinstance(xy, str):
             return xy
         points.append((xy[0], xy[1]))
@@ -205,17 +209,16 @@ def _shape(value: object, label: str) -> Shape | str:
     colour = _colour(fields[paint])
     if colour is None:
         return f"{label}.{paint} is a colour written #rrggbb"
-    last_x, last_y = GRID_WIDTH - 1, GRID_HEIGHT - 1
     match kind:
         case "rect":
-            corner = _numbers(fields, label, ("x", 0, last_x), ("y", 0, last_y))
+            corner = _numbers(fields, label, ("x", 0, GRID_WIDTH - 1), ("y", 0, GRID_HEIGHT - 1))
             if isinstance(corner, str):
                 return corner
             # The rectangle ends inside the grid: its size is bounded by where it starts.
             size = _numbers(fields, label, ("w", 1, GRID_WIDTH - corner[0]), ("h", 1, GRID_HEIGHT - corner[1]))
             return size if isinstance(size, str) else Rect(corner[0], corner[1], size[0], size[1], colour)
         case "ellipse":
-            found = _numbers(fields, label, ("cx", 0, last_x), ("cy", 0, last_y), ("rx", 1, GRID_WIDTH // 2),
+            found = _numbers(fields, label, ("cx", 0, GRID_WIDTH), ("cy", 0, GRID_HEIGHT), ("rx", 1, GRID_WIDTH // 2),
                              ("ry", 1, GRID_HEIGHT // 2))
             return found if isinstance(found, str) else Ellipse(found[0], found[1], found[2], found[3], colour)
         case "polygon" | "polyline":
@@ -224,8 +227,8 @@ def _shape(value: object, label: str) -> Shape | str:
                 return points
             return Polygon(points, colour) if kind == "polygon" else Polyline(points, colour)
         case "line":
-            found = _numbers(fields, label, ("x1", 0, last_x), ("y1", 0, last_y), ("x2", 0, last_x),
-                             ("y2", 0, last_y))
+            found = _numbers(fields, label, ("x1", 0, GRID_WIDTH), ("y1", 0, GRID_HEIGHT), ("x2", 0, GRID_WIDTH),
+                             ("y2", 0, GRID_HEIGHT))
             return found if isinstance(found, str) else Line(found[0], found[1], found[2], found[3], colour)
 
 

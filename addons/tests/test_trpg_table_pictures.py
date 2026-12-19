@@ -96,8 +96,8 @@ class Reading(unittest.TestCase):
     def test_what_the_host_cannot_check_the_worker_refuses(self):
         cases = {
             "shape 0.fill is a colour written #rrggbb": {"kind": "rect", "x": 0, "y": 0, "w": 1, "h": 1, "fill": "red"},
-            "shape 0.points[1].y is a whole number from 0 to 89": {
-                "kind": "polygon", "points": [[0, 0], [5, 90], [9, 9]], "fill": "#000000"},
+            "shape 0.points[1].y is a whole number from 0 to 90": {
+                "kind": "polygon", "points": [[0, 0], [5, 91], [9, 9]], "fill": "#000000"},
             "shape 0.w is a whole number from 1 to 10": {"kind": "rect", "x": 150, "y": 0, "w": 11, "h": 1,
                                                          "fill": "#000000"},
             "shape 0.h is a whole number from 1 to 1": {"kind": "rect", "x": 0, "y": 89, "w": 1, "h": 2,
@@ -114,6 +114,17 @@ class Reading(unittest.TestCase):
         self.assertEqual(picture_of(too_many), f"the picture's shapes are a list of at most {pictures.MOST_SHAPES}")
         self.assertEqual(picture_of({"shapes": [], "words": "x"}), "the picture holds exactly shapes")
 
+    def test_a_shape_closes_on_the_far_edges_and_a_rectangle_starts_inside_the_grid(self):
+        # The model drew the ground of a scene to the right and bottom edges (§6 of the RFC).
+        edges = [{"kind": "polygon", "points": [[0, 82], [160, 82], [160, 90], [0, 90]], "fill": "#1a3436"},
+                 {"kind": "line", "x1": 0, "y1": 90, "x2": 160, "y2": 90, "stroke": "#000000"},
+                 {"kind": "ellipse", "cx": 160, "cy": 0, "rx": 9, "ry": 9, "fill": "#f4c542"}]
+        self.assertEqual(picture_of({"shapes": edges}),
+                         (Polygon(((0, 82), (160, 82), (160, 90), (0, 90)), "#1a3436"), Line(0, 90, 160, 90, "#000000"),
+                          Ellipse(160, 0, 9, 9, "#f4c542")))
+        self.assertEqual(picture_of({"shapes": [{"kind": "rect", "x": 160, "y": 0, "w": 1, "h": 1, "fill": "#000000"}]}),
+                         "shape 0.x is a whole number from 0 to 159")
+
     def test_a_log_line_with_a_picture_the_model_could_not_have_drawn_is_an_error(self):
         line = e.event_to_json(e.PictureDrawn("draw-c-1-1", 1, SHAPES, 3.0))
         line["picture"] = {"shapes": [{"kind": "rect", "x": 0, "y": 0, "w": 1, "h": 1, "fill": "red"}]}
@@ -124,7 +135,7 @@ class Reading(unittest.TestCase):
         prompt = draws.prompt_of((PACKAGE / "prompts" / "draw.md").read_text(encoding="utf-8"))
         self.assertNotIn("{{", prompt)
         self.assertIn(f"{pictures.GRID_WIDTH} cells wide", prompt)
-        for source in ("{{width}}", "{{width}} {{height}} {{last_x}} {{last_y}} {{shapes}} {{points}} {{colour}}"):
+        for source in ("{{width}}", "{{width}} {{height}} {{shapes}} {{points}} {{colour}}"):
             with self.subTest(source=source), self.assertRaises(LogError):
                 draws.prompt_of(source)
 

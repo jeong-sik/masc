@@ -13,8 +13,8 @@ from records import LogError
 from table import PictureAsk, Table
 
 # What prompts/draw.md leaves to the package, each by the token that stands for it.
-TOKENS = {"{{width}}": GRID_WIDTH, "{{height}}": GRID_HEIGHT, "{{last_x}}": GRID_WIDTH - 1,
-          "{{last_y}}": GRID_HEIGHT - 1, "{{shapes}}": MOST_SHAPES, "{{points}}": MOST_POINTS}
+TOKENS = {"{{width}}": GRID_WIDTH, "{{height}}": GRID_HEIGHT, "{{shapes}}": MOST_SHAPES,
+          "{{points}}": MOST_POINTS}
 TOKEN = re.compile("|".join(re.escape(token) for token in TOKENS))
 
 

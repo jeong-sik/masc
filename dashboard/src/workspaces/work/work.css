@@ -53,6 +53,11 @@
   flex: 1 0 var(--md-list-floor);
 }
 
+/* A list that scrolls with the pane takes the height of its rows. */
+.wk-pane-col > .vlist[data-scroll-parent] {
+  flex: none;
+}
+
 .wk-pane-grow {
   flex: 1 1 auto;
   min-height: 0;

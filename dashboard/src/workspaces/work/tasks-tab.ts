@@ -41,7 +41,7 @@ import { MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { VirtualList } from '../../components/primitives/virtual-list'
-import { isMobileViewport, pushShellToast, rereadHitlAfterDecision } from '../../shell/shell-state'
+import { isMobileViewport, isPhoneOnItsSide, pushShellToast, rereadHitlAfterDecision } from '../../shell/shell-state'
 import { createButtonFace, refreshIcon } from '../../components/common/list-head-buttons'
 import { renderWorkSyncPill, sourceAlert, useWorkRefresh } from './work-read'
 import {
@@ -975,6 +975,7 @@ export function TasksTab(props: TasksTabProps) {
         </div>
       `}
         <${VirtualList}
+          scrollParent=${isPhoneOnItsSide.value}
           items=${filteredTasks}
           estimateSize=${76}
           height="100%"

@@ -71,7 +71,7 @@ import { LinkedItemAbsent, MasterDetail } from '../../components/primitives/mast
 import { PopoverMenu } from '../../components/primitives/popover-menu'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { VirtualList } from '../../components/primitives/virtual-list'
-import { isMobileViewport, pushShellToast } from '../../shell/shell-state'
+import { isMobileViewport, isPhoneOnItsSide, pushShellToast } from '../../shell/shell-state'
 import { refreshIcon } from '../../components/common/list-head-buttons'
 import { ArtifactShareControl } from './artifact-share'
 import { DocumentTabs, reorderDocumentTabs, type DocumentTabItem } from './document-tabs'
@@ -889,6 +889,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
         ? html`<div className="kn-detail-pad"><span className="dtable-absent">아티팩트 불러오는 중…</span></div>`
         : html`
             <${VirtualList}
+              scrollParent=${isPhoneOnItsSide.value}
               items=${filtered}
               estimateSize=${76}
               height="100%"

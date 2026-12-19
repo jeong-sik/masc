@@ -212,7 +212,8 @@ describe('Keeper workspace connector timeline', () => {
     const keeper = url.pathname.split('/').at(-2)!
     const calls = keeper === 'studio' ? 1 : 0
     return Response.json({ keeper, from: Number(url.searchParams.get('from')), until: Number(url.searchParams.get('until')),
-      calls, calls_outside_turns: calls, truncated: false, ledger_from: 0, turns: [], attention: [] })
+      calls, calls_outside_turns: calls, truncated: false, ledger_from: 0,
+      counted_from: Number(url.searchParams.get('from')), turns: [], attention: [] })
   }
 
   it('narrows the timeline to the Keeper and period a summary names', async () => {
@@ -1148,7 +1149,7 @@ describe('Keeper workspace connector timeline', () => {
       if (url.pathname.endsWith('/activity-summary')) return Response.json({
         keeper: url.pathname.split('/').at(-2), from: Number(url.searchParams.get('from')),
         until: Number(url.searchParams.get('until')), calls: 1, calls_outside_turns: 1, truncated: false,
-        ledger_from: 0, turns: [], attention: [],
+        ledger_from: 0, counted_from: Number(url.searchParams.get('from')), turns: [], attention: [],
       })
       if (url.pathname === '/api/v1/external-activity/mine/calls') {
         reads.push(url.search)

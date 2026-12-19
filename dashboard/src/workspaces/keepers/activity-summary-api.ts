@@ -55,6 +55,8 @@ export interface ActivitySummary {
   readonly callsOutsideTurns: number
   readonly truncated: boolean
   readonly ledgerFrom: number | null
+  // Where the counting starts; [countedFrom, until) is what the counts are of.
+  readonly countedFrom: number
   readonly turns: readonly SummaryTurn[]
   readonly attention: readonly Attention[]
 }
@@ -164,6 +166,7 @@ export function decodeActivitySummary(raw: unknown, keeper: string): ActivitySum
     callsOutsideTurns: count(o, 'calls_outside_turns'),
     truncated: o.truncated,
     ledgerFrom: numOrNull(o, 'ledger_from'),
+    countedFrom: num(o, 'counted_from'),
     turns: list(o, 'turns').map(summaryTurn),
     attention: list(o, 'attention').map(attention),
   }

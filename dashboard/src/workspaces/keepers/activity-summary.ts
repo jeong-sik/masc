@@ -178,16 +178,13 @@ export function ActivitySummaryPanel({
   const busy = summaries.filter(s => s.calls > 0).sort((a, b) => b.calls - a.calls)
   const quiet = summaries.length - busy.length
   const most = busy[0]?.calls ?? 0
+  // A link narrows the timeline to what the counts are of, not to the asked period.
+  const counted = (s: ActivitySummary): SummaryRange => ({ from: s.countedFrom, until: s.until })
   const attention = summaries
-    .flatMap(s => s.attention.map(item => ({ keeper: s.keeper, item })))
+    .flatMap(s => s.attention.map(item => ({ keeper: s.keeper, period: counted(s), item })))
     .sort((a, b) => b.item.calls - a.item.calls)
-  const cut = summaries.filter(s => s.truncated).map(s => {
-    const counted = s.turns.reduce<number | null>(
-      (earliest, turn) => earliest === null || turn.firstCallAt < earliest ? turn.firstCallAt : earliest, null)
-    return counted === null
-      ? `${label(s.keeper)}: 가장 최근 호출만 셌습니다.`
-      : `${label(s.keeper)}: ${at(counted)} 이후 호출만 셌습니다.`
-  })
+  const cut = summaries.filter(s => s.truncated)
+    .map(s => `${label(s.keeper)}: ${at(s.countedFrom)} 이후 호출만 셌습니다.`)
   // The ledger is one store for every Keeper: where it starts is said once.
   const ledgerStarts = Array.from(new Set(summaries.flatMap(s =>
     s.ledgerFrom !== null && s.ledgerFrom > s.from ? [s.ledgerFrom] : [])))
@@ -231,7 +228,7 @@ export function ActivitySummaryPanel({
           <ul>
             ${busy.map(s => html`
               <li key=${s.keeper} className="as-keeper">
-                <button type="button" className="as-name" onClick=${() => onKeeper(s.keeper, range)}>${label(s.keeper)}</button>
+                <button type="button" className="as-name" onClick=${() => onKeeper(s.keeper, counted(s))}>${label(s.keeper)}</button>
                 <span className="as-bar" aria-hidden="true"><span style=${{ width: `${(s.calls / most) * 100}%` }} /></span>
                 <span className="as-counts">${countsLine(s)}</span>
                 <small>${topTools(s).map(([tool, calls]) => `${tool} ${calls}`).join(' · ')}</small>
@@ -249,9 +246,9 @@ export function ActivitySummaryPanel({
           <h3>봐야 할 것</h3>
           ${attention.length === 0 && settled && html`<p className="as-empty">눈여겨볼 것이 없습니다.</p>`}
           <ul>
-            ${attention.map(({ keeper, item }, i) => html`
+            ${attention.map(({ keeper, period, item }, i) => html`
               <li key=${`${keeper}-${i}`} className="as-attention" data-kind=${item.kind}>
-                <button type="button" className="as-name" onClick=${() => onKeeper(keeper, range)}>${label(keeper)}</button>
+                <button type="button" className="as-name" onClick=${() => onKeeper(keeper, period)}>${label(keeper)}</button>
                 <span>${attentionText(item)}</span>
               </li>`)}
           </ul>

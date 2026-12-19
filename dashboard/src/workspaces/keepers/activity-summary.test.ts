@@ -17,6 +17,7 @@ const wire = {
   calls_outside_turns: 1,
   truncated: false,
   ledger_from: 900,
+  counted_from: 1000,
   turns: [
     {
       trace_id: 'trace-1', turn: 7, opened_at: 1001, first_call_at: 1002, last_call_at: 1010,
@@ -41,6 +42,7 @@ describe('decodeActivitySummary', () => {
     const summary = decodeActivitySummary(wire, 'alpha')
     expect(summary.callsOutsideTurns).toBe(1)
     expect(summary.ledgerFrom).toBe(900)
+    expect(summary.countedFrom).toBe(1000)
     expect(summary.turns[0]?.ended).toEqual({ kind: 'closed', outcome: 'errored' })
     expect(summary.turns[1]?.ended).toEqual({ kind: 'not_in_log' })
     expect(summary.turns[1]?.openedAt).toBeNull()
@@ -60,6 +62,7 @@ describe('decodeActivitySummary', () => {
     ['an unknown attention', { ...wire, attention: [{ kind: 'slow_calls', calls: 1 }] }],
     ['a negative count', { ...wire, calls: -1 }],
     ['a missing list', { ...wire, turns: undefined }],
+    ['no counted start', { ...wire, counted_from: undefined }],
   ])('refuses %s', (_name, raw) => {
     expect(() => decodeActivitySummary(raw, 'alpha')).toThrow()
   })
@@ -76,7 +79,7 @@ describe('ActivitySummaryPanel', () => {
     const read = vi.fn(async (keeper: string) => keeper === 'gamma'
       ? err({ kind: 'network' as const, message: 'timeout', retryable: true, status: null, code: null })
       : ok(keeper === 'alpha'
-        ? summary('alpha', { truncated: true })
+        ? summary('alpha', { truncated: true, countedFrom: 1500 })
         : summary('beta', {
           calls: 9,
           ledgerFrom: 1000,
@@ -108,6 +111,11 @@ describe('ActivitySummaryPanel', () => {
     fireEvent.click(view.getByText('beta', { selector: '.as-attention button' }))
     // The click hands over the period that was counted.
     expect(onKeeper).toHaveBeenCalledWith('beta', { from: 4600 - 3600, until: 4600 })
+    // A cut summary counted only its newest calls: its links start there.
+    fireEvent.click(view.getByText('alpha', { selector: '.as-keeper button' }))
+    expect(onKeeper).toHaveBeenLastCalledWith('alpha', { from: 1500, until: 4600 })
+    fireEvent.click(view.getAllByText('alpha', { selector: '.as-attention button' })[0]!)
+    expect(onKeeper).toHaveBeenLastCalledWith('alpha', { from: 1500, until: 4600 })
   })
 
   it('reads again for a new period and hands waiting decisions to the timeline', async () => {

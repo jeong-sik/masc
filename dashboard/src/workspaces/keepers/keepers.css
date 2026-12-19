@@ -21,8 +21,7 @@
   }
 
   [data-keeper-pane="list"] .kp-stage,
-  [data-keeper-pane="detail"] .kp-roster,
-  [data-keeper-pane="detail"] > .kgb-bar {
+  [data-keeper-pane="detail"] .kp-roster {
     display: none;
   }
 

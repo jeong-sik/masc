@@ -1127,6 +1127,10 @@ body:has(.ap-shell[data-mobile="true"]) :is(textarea, select, input:not([type="c
   touch-action: manipulation;
 }
 
+.ap-shell[data-mobile="true"] .ap-topbar .ap-pill {
+  justify-content: center;
+}
+
 .ap-mobile-tab {
   position: relative;
   display: flex;

@@ -21,8 +21,11 @@ sys.path.insert(0, str(PACKAGE))
 sys.path.insert(0, str(PACKAGE.parent))
 
 from campaign_folders import Campaigns  # noqa: E402
+from designs import ProposalId, Proposed  # noqa: E402
 from endings import Then  # noqa: E402
 from flow import Flow, Prompts, Refused  # noqa: E402
+from rules import Range, Tracks  # noqa: E402
+from rulesets import DEFAULT, Difficulty  # noqa: E402
 from frames import Frames, Missing, Page, Unreadable  # noqa: E402
 
 from screen import EMPTY, FULL, RULE, WIDTH, lines, wide_letters  # noqa: E402
@@ -180,6 +183,58 @@ class Served(unittest.TestCase):
         for query in ("after=0&limit=0", "after=0", "after=-1&limit=1", "after=0&limit=1&campaign=1"):
             with self.subTest(query=query):
                 self.assertEqual(self.json(f"/api/campaigns?{query}")[0], 400)
+
+    def proposed(self, at: float, danger: int) -> Proposed:
+        made = self.flow.propose("trpg-designer", at, "안개 낀 항구", "등대를 다시 켠다", DEFAULT.name,
+                                 Difficulty(Tracks(6, danger, 1), Range(10, 15), DEFAULT.option, Range(-4, -1)),
+                                 f"위험 칸 {danger}")
+        assert not isinstance(made, Refused), made
+        self.flow.write_design(made)
+        self.frames.refresh()
+        return made
+
+    def test_the_list_holds_the_next_campaign_s_designs_and_why_a_campaign_opened_from_one(self):
+        for make in (lambda: self.flow.set_then(Then.DESIGN, 4.0), lambda: self.flow.end(4.5)):
+            outcome = make()
+            assert not isinstance(outcome, Refused), outcome
+            self.flow.write(outcome)
+        self.frames.refresh()
+        design = self.json("/api/campaigns?after=0&limit=10")[1]["design"]
+        self.assertEqual({key: design[key] for key in ("next", "designs_next", "waiting", "proposals")},
+                         {"next": 2, "designs_next": True, "waiting": True, "proposals": []})
+        self.proposed(5.0, 5)
+        listed = self.json("/api/campaigns?after=0&limit=10")[1]
+        self.assertEqual(([p["proposal"] for p in listed["design"]["proposals"]], listed["design"]["waiting"]),
+                         (["2-1"], False))
+        opened = self.flow.open_designed("request-2", ProposalId(2, 1), Then.STOP, "ko", (), 6.0)
+        assert not isinstance(opened, Refused), opened
+        self.flow.write(opened)
+        self.frames.refresh()
+        listed = self.json("/api/campaigns?after=0&limit=10")[1]
+        self.assertEqual([(c["number"], c["label"], c["reason"]) for c in listed["campaigns"]],
+                         [(2, "2 (제안 2-1) · 진행 중", "위험 칸 5"), (1, "1 · 운영자가 끝냄 · 점수 25", None)])
+        self.assertEqual({key: listed["design"][key] for key in ("next", "designs_next", "waiting", "proposals")},
+                         {"next": 3, "designs_next": False, "waiting": False, "proposals": []})
+
+    def test_a_proposal_is_said_on_the_stream_and_a_design_log_that_cannot_be_read_stops_only_the_designs(self):
+        for make in (lambda: self.flow.set_then(Then.DESIGN, 4.0), lambda: self.flow.end(4.5)):
+            outcome = make()
+            assert not isinstance(outcome, Refused), outcome
+            self.flow.write(outcome)
+        self.frames.refresh()
+        stream = self.request("/api/live?after=0")
+        self.assertEqual([event["event"] for event in self.events(stream, 2)], ["table", "frame"])
+        self.proposed(5.0, 5)
+        said, = self.events(stream, 1)
+        self.assertEqual((said["event"], "id" in said, json.loads(said["data"])), ("design", False, {}))
+        (self.state / "trpg-table" / "designs" / "log.jsonl").write_text('{"kind": "design_rejected"}\n',
+                                                                      encoding="utf-8")
+        self.frames.refresh()
+        self.assertEqual(self.events(stream, 1)[0]["event"], "design")
+        status, listed = self.json("/api/campaigns?after=0&limit=10")
+        self.assertEqual((status, listed["total"], listed["design"]["proposals"]), (200, 1, []))
+        self.assertIn("design_rejected", listed["design"]["unreadable"])
+        self.assertEqual(self.json("/api/frames?after=0&limit=1")[0], 200)
 
     def test_an_ended_campaign_is_served_by_its_number_and_the_last_one_by_default(self):
         written = self.written()

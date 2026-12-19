@@ -30,6 +30,8 @@ from types import MappingProxyType
 from typing import Callable, Mapping, cast
 from urllib.parse import parse_qsl, urlsplit
 
+from designs import Designs, ProposalId
+from exports import design_of
 from frames import UNOPENED, Frames, Listed, Missing, Page, Readable, Unreadable
 from projection import row
 from screen import layout, picked
@@ -59,6 +61,15 @@ RETRY_SECONDS = 5.0
 LARGEST = 10 ** 9
 DIGITS = len(str(LARGEST))
 
+
+
+def _reason(designs: Designs | str, proposal: ProposalId | None) -> str | None:
+    """Why the proposal a campaign opened from chose its difficulty: None for
+    a campaign opened directly, and while the design log cannot be read."""
+    if proposal is None or isinstance(designs, str):
+        return None
+    found = designs.proposal(proposal)
+    return None if found is None else found.reason
 
 @dataclass(frozen=True, slots=True)
 class Serving:
@@ -296,10 +307,13 @@ class _Handler(BaseHTTPRequestHandler):
             if query is None or not 1 <= query["limit"] <= PAGE_LIMIT:
                 return self.answer(400, {"problem": f"after is a count, and limit is 1 to {PAGE_LIMIT}"})
             match self.watch.frames.listed(query["after"], query["limit"]):
-                case Listed(total, current, tallies):
+                case Listed(total, current, tallies, designs, designs_next):
+                    # The next campaign takes the number after the last; before the first it is 1.
                     return self.answer(200, {"total": total, "current": current,
-                                             "campaigns": [{**tally_to_json(tally), "label": picked(tally)}
-                                                           for tally in tallies]})
+                                             "campaigns": [{**tally_to_json(tally), "label": picked(tally),
+                                                            "reason": _reason(designs, tally.design)}
+                                                           for tally in tallies],
+                                             "design": design_of(designs, (current or 0) + 1, designs_next)})
                 case Unreadable(reason):
                     return self.answer(500, {"problem": reason})
         if split.path == "/api/layout" and not split.query:
@@ -351,6 +365,9 @@ class _Handler(BaseHTTPRequestHandler):
         # What the page was last told: the edition of its frames, and the problem it shows.
         edition: str | None = None
         problem: str | None = None
+        # The proposals and notes as the page last read them: it reads the list once the stream names the
+        # first edition, so only a change after the stream started is said.
+        designed: int | None = None
         try:
             self.headed(200, "text/event-stream; charset=utf-8")
             self.end_headers()
@@ -361,7 +378,11 @@ class _Handler(BaseHTTPRequestHandler):
                         if reason != problem:
                             self.event("problem", None, {"problem": reason})
                             problem = reason
-                    case Readable(now, total):
+                    case Readable(now, total, changes):
+                        if designed is not None and changes != designed:
+                            # The proposals or notes changed: the page reads the list again.
+                            self.event("design", None, {})
+                        designed = changes
                         if now != edition or problem is not None:
                             self.event("table", None, {"edition": now, "total": total, "page": self.site.name})
                             # A page told of another edition drops its frames and reads the ones it shows: the

@@ -108,7 +108,7 @@ def decided_refusal(table: Table) -> str:
     """Why nothing is played once the end is decided: the epilogue is all
     that is left."""
     decided = "" if table.decided is None else f" as {said(ending_of(table.decided))}"
-    return f"campaign {table.campaign_id} is decided{decided}: only its epilogue is left"
+    return f"the campaign is decided{decided}: only its epilogue is left"
 
 
 def operator_asked(table: Table, round_no: int, now: float) -> e.OperatorAsked:

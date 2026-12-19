@@ -171,11 +171,11 @@ def request(table: Table, template: str, fits: Fits) -> dict[str, object]:
 
 # -- reading the answer --------------------------------------------------------
 
-def _texts(fields: dict[str, object], names: tuple[str, ...], label: str) -> tuple[str, ...] | str:
-    """The fields [names] as text with something besides spaces, or why not."""
+def _texts(fields: dict[str, object], names: tuple[str, str], label: str) -> tuple[str, ...] | str:
+    """The two fields [names] as text with something besides spaces, or why not."""
     values = tuple(fields[name] for name in names)
     if not all(isinstance(value, str) and value.strip() for value in values):
-        return f"{label} {', '.join(names)} are non-blank text"
+        return f"{label} {names[0]} and {names[1]} are non-blank text"
     return tuple(cast(str, value).strip() for value in values)
 
 
@@ -187,12 +187,16 @@ def _option_of(value: object, ruleset: Ruleset, index: int) -> Option | str:
     required = ("text", "ability", "dc", "gain", "hp_delta", "danger")
     if not set(required) <= set(fields) or not set(fields) <= set(BOUNDS.option):
         return f"{label} holds {', '.join(required)} and may hold item"
-    words = _texts(fields, ("text", "ability"), label)
+    words = _texts(fields, ("text", "ability"), f"{label}'s")
     if isinstance(words, str):
         return words
-    item = fields.get("item")
-    if item is not None and not (isinstance(item, str) and item.strip()):
-        return f"{label}'s item is non-blank text"
+    # The schema leaves item out of a choice that finds nothing; it is never null.
+    found: str | None = None
+    if "item" in fields:
+        item = fields["item"]
+        if not (isinstance(item, str) and item.strip()):
+            return f"{label}'s item is non-blank text"
+        found = item.strip()
     numbers: list[int] = []
     for name, allowed in (("dc", ruleset.dc), ("gain", ruleset.option.gain), ("hp_delta", ruleset.scene_hp),
                           ("danger", ruleset.option.danger)):
@@ -204,7 +208,7 @@ def _option_of(value: object, ruleset: Ruleset, index: int) -> Option | str:
     if ruleset.ability(ability) is None:
         return f"{label} rolls {ability}, which {ruleset.name} does not score"
     dc, gain, hp_delta, danger = numbers
-    return Option(text, ability, dc, gain, hp_delta, danger, None if item is None else cast(str, item).strip())
+    return Option(text, ability, dc, gain, hp_delta, danger, found)
 
 
 def _options_of(value: object, ruleset: Ruleset) -> tuple[Option, ...] | str:

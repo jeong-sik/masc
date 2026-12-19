@@ -143,6 +143,9 @@ function firstLineTitleFallback(body: string): string {
   return firstLine.length > 0 ? firstLine.slice(0, 80) : '제목 없음'
 }
 
+// Only the open post says where it came from. Nearly every post comes from a
+// Keeper turn, so a badge on every row said again what the author's Keeper
+// badge already says, and the row's single line cut the author's name to fit it.
 function renderPostOrigin(post: BoardPostItem) {
   if (post.originatingTurn) {
     return html`<span className="kn-badge kn-badge--info" title=${post.originatingTurn}>Keeper 턴</span>`
@@ -1911,7 +1914,6 @@ export function BoardTab(props: WorkspaceViewProps) {
         </div>
         <div className="kn-row-meta">
           <${KeeperBadge} id=${p.author} size="sm" />
-          ${renderPostOrigin(p)}
           <span className="tnum">▲ ${p.votes}</span>
           <span className="tnum">💬 ${p.commentCount}</span>
           ${p.attachments.length > 0 && html`<span className="tnum" aria-label=${`첨부 ${p.attachments.length}개`}>📎 ${p.attachments.length}</span>`}

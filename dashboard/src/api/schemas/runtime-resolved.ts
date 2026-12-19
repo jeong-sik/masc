@@ -173,8 +173,8 @@ const RuntimeLaneSchema = object({
 })
 
 // The Exact lanes (the Librarian's, the Verifier's, a Lane Add-on's exact
-// output) with the runtime ids each walks, HTTP slots then CLI slots (RFC
-// quotas D12). `unavailable` when the server could not read its registry: it
+// output) with the admitted runtime ids each walks, in the order its one
+// `slots` list gives (RFC quotas D12). `unavailable` when the server could not read its registry: it
 // is never read as no lanes.
 const RuntimeExactLanesSchema = union([
   object({

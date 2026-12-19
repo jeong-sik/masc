@@ -2474,13 +2474,13 @@ details[open] > .kp-sub-summary::before {
   background: var(--bg-1);
 }
 
-/* An opened group lists its calls the way a settings list does: rows parted by a hairline,
-   not a box in a box. Each row is still its own full touch target. */
-.ap-shell[data-mobile="true"] .kp-chat-list .kp-activity-group .kp-hierarchy-rail {
+/* An opened group, of a run of turns or of one reply, lists its calls the way a settings list
+   does: rows parted by a hairline, not a box in a box. Each row is still its own touch target. */
+.ap-shell[data-mobile="true"] .kp-chat-list :is(.kp-activity-group, .kp-tool-subgroup) .kp-hierarchy-rail {
   gap: 0;
 }
 
-.ap-shell[data-mobile="true"] .kp-chat-list .kp-activity-group .kp-hierarchy-rail > .kp-block-card--tool {
+.ap-shell[data-mobile="true"] .kp-chat-list :is(.kp-activity-group, .kp-tool-subgroup) .kp-hierarchy-rail > .kp-block-card--tool {
   padding: 0;
   border-width: 0 0 1px;
   border-color: var(--line-1);
@@ -2488,11 +2488,11 @@ details[open] > .kp-sub-summary::before {
   background: transparent;
 }
 
-.ap-shell[data-mobile="true"] .kp-chat-list .kp-activity-group .kp-hierarchy-rail > .kp-block-card--tool[open] {
+.ap-shell[data-mobile="true"] .kp-chat-list :is(.kp-activity-group, .kp-tool-subgroup) .kp-hierarchy-rail > .kp-block-card--tool[open] {
   padding-bottom: var(--sp-2);
 }
 
-.ap-shell[data-mobile="true"] .kp-chat-list .kp-activity-group .kp-hierarchy-rail > .kp-block-card--tool:last-child {
+.ap-shell[data-mobile="true"] .kp-chat-list :is(.kp-activity-group, .kp-tool-subgroup) .kp-hierarchy-rail > .kp-block-card--tool:last-child {
   border-bottom-width: 0;
 }
 

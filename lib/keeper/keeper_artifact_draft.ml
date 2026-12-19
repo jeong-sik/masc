@@ -71,20 +71,40 @@ let list_map_result f xs =
   in
   loop [] xs
 
+module Action = struct
+  type t = Find | Published | Open | Read | Edit | Discuss | Publish
+
+  let of_json json =
+    let action =
+      match json with
+      | `Assoc fields -> List.assoc_opt "action" fields
+      | _ -> None
+    in
+    match action with
+    | Some (`String "find") -> Ok Find
+    | Some (`String "published") -> Ok Published
+    | Some (`String "open") -> Ok Open
+    | Some (`String "read") -> Ok Read
+    | Some (`String "edit") -> Ok Edit
+    | Some (`String "discuss") -> Ok Discuss
+    | Some (`String "publish") -> Ok Publish
+    | Some (`String other) ->
+      Error ("unknown keeper_artifact_draft action: " ^ other)
+    | Some _ | None ->
+      Error
+        "action must be one of find, published, open, read, edit, discuss, publish"
+end
+
 let parse ~is_keeper json =
-  let action =
-    match json with
-    | `Assoc fields -> List.assoc_opt "action" fields
-    | _ -> None
-  in
+  let* action = Action.of_json json in
   match action with
-  | Some (`String "find") ->
+  | Action.Find ->
     let* query = Discovery.query_of_json json in
     Ok (Find query)
-  | Some (`String "published") ->
+  | Action.Published ->
     let* id = Discovery.published_id_of_json json in
     Ok (Published id)
-  | Some (`String "open") ->
+  | Action.Open ->
     let* fields = exact_fields [ "action"; "artifact_id"; "revision" ] json in
     let* artifact_id =
       match List.assoc_opt "artifact_id" fields with
@@ -93,7 +113,7 @@ let parse ~is_keeper json =
     in
     let* revision = safe_int ~min:1 "revision" fields in
     Ok (Open { artifact_id; revision })
-  | Some (`String "read") ->
+  | Action.Read ->
     let* fields =
       exact_fields [ "action"; "target"; "blocks"; "since" ] json
     in
@@ -114,7 +134,7 @@ let parse ~is_keeper json =
     in
     let* since = opt_safe_int ~min:0 "since" fields in
     Ok (Read { target; blocks; since })
-  | Some (`String "edit") ->
+  | Action.Edit ->
     let* fields =
       exact_fields
         [ "action"; "target"; "expected"; "request"; "ops"; "answering" ]
@@ -125,7 +145,7 @@ let parse ~is_keeper json =
     in
     let* save = Draft.save_of_author_json ~is_keeper (`Assoc save_fields) in
     Ok (Edit save)
-  | Some (`String "discuss") ->
+  | Action.Discuss ->
     let* fields =
       exact_fields [ "action"; "target"; "discussion_request" ] json
     in
@@ -137,7 +157,7 @@ let parse ~is_keeper json =
     in
     let* request = Discussion.request_of_author_json ~is_keeper req_json in
     Ok (Discuss { target; request })
-  | Some (`String "publish") ->
+  | Action.Publish ->
     let* fields =
       exact_fields
         [ "action"
@@ -157,11 +177,6 @@ let parse ~is_keeper json =
     let* task_id = parse_link_update "task_id" fields in
     let* goal_id = parse_link_update "goal_id" fields in
     Ok (Publish { target; draft_revision; title; summary; task_id; goal_id })
-  | Some (`String other) ->
-    Error ("unknown keeper_artifact_draft action: " ^ other)
-  | Some _ | None ->
-    Error
-      "action must be one of find, published, open, read, edit, discuss, publish"
 
 let fail class_ message =
   Keeper_tool_execution.failure ~class_

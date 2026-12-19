@@ -630,11 +630,12 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
 let dispatch ?access ?keeper_caller ~config ~caller ~operation args =
   dispatch_with ~io:real_cursor_io ?access ?keeper_caller ~config ~caller ~operation args
 let observe = observe_with ~io:real_cursor_io
-let handle_with ~io ?access ?keeper_caller ~config ~caller args =
-  let* operation = get "operation" (function
+let operation_of_args args = get "operation" (function
     | `String "inspect" -> Ok Inspect | `String "save" -> Ok Save
     | `String "read" -> Ok Read | `String "acknowledge" -> Ok Acknowledge
-    | _ -> Error "unknown subscription operation") args in
+    | _ -> Error "unknown subscription operation") args
+let handle_with ~io ?access ?keeper_caller ~config ~caller args =
+  let* operation = operation_of_args args in
   let* fields = object_ args in
   if List.length fields<>List.length (List.sort_uniq String.compare (List.map fst fields))
   then Error "duplicate subscription request field"

@@ -200,6 +200,9 @@ val handle_search : tool_name:string -> start_time:Tool_timing.started -> contex
 
 (** {1 Dispatch} *)
 
+val find_operation : string -> Tool_schemas_wiki.operation option
+(** The operation a registered wiki tool name runs; [None] for any other name. *)
+
 val dispatch :
   context ->
   name:string ->

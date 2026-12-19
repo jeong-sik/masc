@@ -1,0 +1,122 @@
+(** What one call of a Keeper tool does, and whose text its result brings into
+    the session: RFC a-turn-that-read-others-text-asks-before-acting-outward
+    §3.4.
+
+    This module answers for the tools a handler tells apart by a closed
+    vocabulary: the tool's name, or a typed field of its input.
+    {!Keeper_tool_effect} answers for every handler and uses these. Adding a
+    constructor to one of the vocabularies is a compile error here. *)
+
+type 'a known =
+  | Before_call of 'a
+      (** The tool's name, its input and the turn decide it before the call. *)
+  | At_handler
+      (** Only the handler can say: it resolves where the call lands, or the
+          rows it read name their writers. *)
+
+type t =
+  | Known of
+      { effect_kind : Outside_text_laws.effect_kind known
+      ; writers : Outside_text_writer.identity list known
+      }
+  | Unresolved
+      (** A name the handler's vocabulary does not have, or an input the tool
+          cannot read: [Writes_outside] with [{Unknown}] (§3.4). *)
+
+(** {1 Tools a handler tells apart by name}
+
+    Each takes the name the handler receives, the descriptor's internal
+    name. *)
+
+val keeper : string -> t
+(** [Tool_masc_keeper_dispatch]: {!Keeper_tool_name.t}. *)
+
+val task : string -> t
+(** [Tool_task_dispatch]: {!Keeper_tooling.Name.t}. *)
+
+val masc_task : string -> t
+(** [Tool_masc_task_dispatch]: {!Tool_name.Task_name.t}. *)
+
+val board : string -> t
+(** [Tool_board_dispatch]: {!Tool_name.Board_name.t}. *)
+
+val workspace : string -> t
+(** [Tool_masc_workspace_dispatch]: {!Tool_schemas_workspace_core.operation},
+    then {!Tool_name.Goal_name.t}. *)
+
+val file : string -> t
+(** [Tool_masc_file_dispatch]: {!Tool_name.File_name.t}. *)
+
+val plan : string -> t
+(** [Tool_masc_plan_dispatch]: {!Tool_schemas_misc.plan_operation}. *)
+
+val run : string -> t
+(** [Tool_masc_run_dispatch]: {!Tool_schemas_run.operation}. *)
+
+val agent : string -> t
+(** [Tool_masc_agent_dispatch]: {!Tool_schemas_agent.operation}. *)
+
+val agent_timeline : string -> t
+(** [Tool_masc_agent_timeline_dispatch]: {!Tool_schemas_agent_timeline.operation}. *)
+
+val schedule : string -> t
+(** [Tool_masc_schedule_dispatch]: {!Tool_schemas_schedule.action}. Making or
+    changing a schedule is [Persists]; scheduling a Lane action is
+    [Writes_outside]. *)
+
+val fork : string -> t
+(** [Tool_keeper_fork_dispatch]: {!Tool_schemas_fork.action}. *)
+
+val check : string -> t
+(** [Tool_keeper_check_dispatch]: {!Tool_schemas_check_run.action}. *)
+
+val job : string -> t
+(** [Tool_keeper_job_dispatch]: {!Tool_schemas_owned_job.action}. A job runs
+    without a network, so its result is the workspace's. *)
+
+val wiki : string -> t
+(** [Tool_masc_wiki_dispatch]: {!Tool_schemas_wiki.operation}. *)
+
+val local_runtime : string -> t
+(** [Tool_masc_local_runtime_dispatch]: {!Tool_schemas_local_runtime.operation}. *)
+
+val voice : string -> t
+(** [Tool_voice_dispatch]: {!Keeper_tool_voice_runtime.voice_command}. Speaking
+    reaches whoever hears the host or the dashboard: [Posts_elsewhere].
+    Listening records the host's microphone: [Writes_outside]. *)
+
+val misc : Keeper_tool_descriptor.t -> Yojson.Safe.t -> t
+(** [Tool_masc_misc_dispatch]: {!Tool_schemas_misc.misc_operation}, and for
+    some of its tools the input: Lane updates and the play room by their typed
+    request, Lane evidence by the descriptor's read-only judgment of the
+    input. [masc_ask] is [At_handler] in kind: the handler resolves where the
+    question goes. *)
+
+(** {1 Tools a handler tells apart by input} *)
+
+val peer_artifact : Yojson.Safe.t -> t
+(** [Tool_peer_artifact]: {!Keeper_peer_artifact_request.t}. A file sent to a
+    shared host folder is [Posts_elsewhere]; one kept by this Keeper is
+    [Persists]. *)
+
+val artifact_draft : Yojson.Safe.t -> t
+(** [Tool_artifact_draft]: {!Keeper_artifact_draft.Action.t}. Publishing puts
+    the document where people open it: [Posts_elsewhere]. *)
+
+val browser_act : Yojson.Safe.t -> t
+(** [Tool_browser_act]: {!Browser_lane.Action.t}. Opening a tab, going back or
+    forward, reloading and uploading are requests to addresses the page or
+    the model chose: [Sends_to_network]. Cookies, emulation, request blocking,
+    dialogs, closing a tab and finishing a Space change the browser's state:
+    [Writes_outside]. *)
+
+(** {1 Tools of one kind wherever they are reached} *)
+
+val web_search : t
+val web_fetch : t
+val browser_read : t
+(** Listing the tabs or reading a page. *)
+
+val browser_goto : t
+val browser_session : t
+val browser_interact : t

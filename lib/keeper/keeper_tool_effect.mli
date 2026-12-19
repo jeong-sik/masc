@@ -1,0 +1,77 @@
+(** What one call of a Keeper tool does, and whose text its result brings into
+    the session: RFC a-turn-that-read-others-text-asks-before-acting-outward
+    §3.4.
+
+    The kind of the call is decided by the tool's closed vocabulary and its
+    typed input, never by the handler alone: one handler runs tools of
+    different kinds. A name the vocabulary does not have is {!Unresolved}.
+    What the turn then does with the answer is the RFC's later layers: the
+    session record (layer 2) keeps the writers, the ask (layer 5) reads the
+    kind. *)
+
+type 'a known = 'a Keeper_tool_effect_vocabulary.known =
+  | Before_call of 'a
+      (** The tool's name, its input and the turn decide it before the call. *)
+  | At_handler
+      (** Only the handler can say: it resolves where the call lands, or the
+          rows it read name their writers. *)
+
+type t = Keeper_tool_effect_vocabulary.t =
+  | Known of
+      { effect_kind : Outside_text_laws.effect_kind known
+      ; writers : Outside_text_writer.identity list known
+      }
+  | Unresolved
+      (** A name the handler's vocabulary does not have, or an input the tool
+          cannot read: [Writes_outside] with [{Unknown}] (§3.4). *)
+
+val of_call :
+  network_mode:Keeper_types_profile_sandbox.network_mode option ->
+  Keeper_tool_descriptor.t ->
+  Yojson.Safe.t ->
+  t
+(** The call of a descriptor's tool with the input its handler receives
+    ({!Keeper_tool_descriptor.translate_input_for_descriptor}).
+    [network_mode] is the sandbox network of the call: a command's output is
+    the workspace's only when the sandbox has no network, and otherwise
+    whoever answered it ({!Outside_text_laws.command_writers}).
+
+    - [keeper_surface_post], [keeper_surface_react] and
+      [keeper_surface_slack_session] are [At_handler] in kind: the handler
+      resolves where the call lands, and {!post_effect} compares it with the
+      conversation the turn came from. [masc_ask] is the same, with
+      {!ask_effect}.
+    - A Lane Add-on tool is [Writes_outside] and its output [{Unknown}] until
+      its package declares them (§3.8). *)
+
+val post_effect :
+  continuation:Keeper_continuation_channel.t option ->
+  Keeper_surface_post.post_target ->
+  Outside_text_laws.effect_kind
+(** [Answers_here] when the target is the conversation the turn came from:
+    the same kind of channel, the same channel id and the same thread. The
+    user id and the workspace are not compared. A reply built from the
+    continuation itself ([To_native]) is that conversation. Anything else,
+    or a turn without a continuation, is [Posts_elsewhere]. A reaction or a
+    Slack session change gives the target it resolved in the same form. *)
+
+val ask_effect :
+  continuation:Keeper_continuation_channel.t option ->
+  asked:Keeper_continuation_channel.t ->
+  Outside_text_laws.effect_kind
+(** [Answers_here] when the question goes to the conversation the turn came
+    from ({!Keeper_continuation_channel.same_conversation}). A question of a
+    Slack turn goes back to its thread; any other goes to the Keeper's own ask
+    queue, which is not the conversation of a Discord or dashboard turn. *)
+
+val attached_service : t
+(** A tool of a connected service: [Writes_outside], whatever the service says
+    of it while it runs, and its result [{Unknown}] (§3.4). *)
+
+val skill_reader : t
+(** [Within]. A skill that came with the repository has no writer, and one a
+    Keeper published has its record: the reader resolves which. *)
+
+val tool_search : t
+(** [Within]. It lists what connected services say of their tools:
+    [{Unknown}]. *)

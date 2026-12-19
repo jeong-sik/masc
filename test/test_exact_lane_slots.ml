@@ -223,7 +223,7 @@ let () =
             `Quick
             test_a_cli_refusal_rests_only_on_its_account_standing
         ; test_case
-            "the registry lists http slots then cli slots"
+            "the registry lists slots of either kind in declared order"
             `Quick
             test_the_registry_lists_cli_slots_in_declared_order
         ; test_case

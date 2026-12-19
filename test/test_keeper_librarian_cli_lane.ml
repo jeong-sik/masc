@@ -530,6 +530,47 @@ let test_complete_domain_rejection_reaches_http_successor () =
   | Error error -> fail (Runtime.For_testing.classified_error_detail error)
 ;;
 
+(* RFC exact-lane-walks-one-slot-list: the lane walks its one list in the
+   order written. A CLI slot written before an HTTP slot that would answer is
+   called first and answers; the HTTP slot is never sent. The shared fixture
+   writes official clients after the HTTP ids, so this lane is published by
+   hand. *)
+let test_a_cli_slot_written_first_answers_before_an_http_slot () =
+  with_eio @@ fun ~sw ~net ~clock ~base_path ->
+  Fixture.with_official_client_runtimes @@ fun () ->
+  let http = Fixture.start_server ~sw ~net ~clock
+    (Fixture.Reply (Fixture.openai_response valid_working_context_json)) in
+  let http_id = "librarian-http-after-cli" in
+  (match
+     Runtime_exact_output_registry.publish
+       ~cli_runtime_ids:[ Fixture.cli_primary_runtime ]
+       ~lanes:
+         [ { Runtime_schema.owner = Runtime_schema.Builtin Standalone_lane.Librarian
+           ; enabled = true
+           ; slot_ids = [ Fixture.cli_primary_runtime; http_id ]
+           ; max_output_tokens = Some Fixture.fixture_max_output_tokens
+           ; thinking = None
+           } ]
+       (Fixture.resolver_snapshot ~source:"librarian cli written first"
+          [ { Fixture.id = http_id; base_url = http.base_url } ])
+   with
+   | Ok (_ : Runtime_exact_output_registry.t) -> ()
+   | Error error -> fail (Runtime_exact_output_registry.publication_error_to_string error));
+  let cli_calls = ref 0 in
+  let runner ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt:_ =
+    incr cli_calls;
+    Ok (Yojson.Safe.to_string valid_working_context_json)
+  in
+  let result = execute ~net ~clock ~base_path ~runner in
+  check int "the CLI slot written first is called" 1 !cli_calls;
+  check int "the HTTP slot written after it is never sent" 0 (Fixture.post_count http);
+  match result with
+  | Ok ((_pockets, _output), slot) ->
+    check served_slot "the CLI slot answers"
+      (Runtime.Cli_slot Fixture.cli_primary_runtime) slot
+  | Error error -> fail (Runtime.For_testing.classified_error_detail error)
+;;
+
 (* A slot whose answer the lane rejected leaves an invalid-output veto that a
    later slot's size refusal does not lift: the walk's evidence does not read
    as an input-capacity refusal. *)
@@ -620,6 +661,8 @@ let () =
             test_cli_prompt_drift_is_not_reported_as_no_cli_declaration
         ; test_case "a rejected answer vetoes a later size refusal" `Quick
             test_a_rejected_answer_vetoes_a_later_size_refusal
+        ; test_case "a CLI slot written first answers before an HTTP slot" `Quick
+            test_a_cli_slot_written_first_answers_before_an_http_slot
         ] )
     ]
 ;;

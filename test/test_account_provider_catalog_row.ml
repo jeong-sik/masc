@@ -404,6 +404,29 @@ let test_install_check_passes_an_official_client_in_slots () =
     (selected_slots registry lane_id)
 ;;
 
+(* Q5 for a CLI slot: an official client whose binding says enabled = false
+   loads, is dropped by boot, and passes the install check; the lane walks the
+   slot that is on. *)
+let test_install_check_passes_a_turned_off_official_client () =
+  with_fixture @@ fun ~root ~path ->
+  let cli = "official.haiku" in
+  let text =
+    runtime_toml ~extra:(official ^ "enabled = false\n") ~lanes:[ lane_id, [ cli; slot_a ] ] ()
+  in
+  init ~path text;
+  check (list string) "a turned-off official client is no CLI slot" []
+    (Runtime.exact_output_cli_runtime_ids (Runtime.get_runtimes ()));
+  Server_runtime_bootstrap.check_exact_output_registry ~config_root:root ();
+  boot ~root ~path text;
+  let registry = Registry.current () |> require_ok "boot publishes without the turned-off client" in
+  check (list string) "boot keeps the slot that is on" [ slot_a ] (selected_slots registry lane_id);
+  check (list string) "and drops the turned-off client" [ cli ]
+    (List.filter_map
+       (fun (slot : Registry.rejected_slot) ->
+          if String.equal slot.lane_id lane_id then Some slot.slot_id else None)
+       (Registry.rejected_slots registry))
+;;
+
 let test_install_check_names_a_model_the_catalog_has_no_row_for () =
   with_fixture @@ fun ~root ~path ->
   let mystery = "claude_a.mystery" in
@@ -473,6 +496,8 @@ let () =
         ; test_case "passes a turned-off slot" `Quick test_install_check_passes_a_turned_off_slot
         ; test_case "passes an official client in slots" `Quick
             test_install_check_passes_an_official_client_in_slots
+        ; test_case "passes a turned-off official client" `Quick
+            test_install_check_passes_a_turned_off_official_client
         ; test_case "names a model the catalog has no row for" `Quick
             test_install_check_names_a_model_the_catalog_has_no_row_for
         ; test_case "names a deadline gap as boot does" `Quick

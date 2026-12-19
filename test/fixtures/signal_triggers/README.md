@@ -204,8 +204,11 @@ these files from `detectors.py`, `bridge.py` and `watchers.py` at the
 same commit, `19b2885f399`; `watchers.py` last changed in `c4e91c6c36b`.
 
 - `wifi.json`: `parse_macos_wifi_ssid` (`macos`),
-  `parse_linux_wifi_ssid(..., nmcli=True)` (`nmcli`), and the line of
-  `_probe_wifi_ssid` that reads `iwgetid -r` (`iwgetid`).
+  `parse_linux_wifi_ssid(..., nmcli=True)` (`nmcli`), and
+  `_probe_wifi_ssid` itself with its commands answered by a mock: on
+  macOS from `networksetup` and `ipconfig getsummary` output, with
+  whether it ran the second (`airport`), and on Linux from
+  `iwgetid -r` output (`iwgetid`).
 - `device.json`: `parse_macos_bluetooth_json`,
   `parse_macos_thunderbolt_usb_json`, `parse_linux_bluetoothctl` and
   `parse_linux_lsusb`, each as the signals `diff_device_sets` gives
@@ -224,7 +227,9 @@ same commit, `19b2885f399`; `watchers.py` last changed in `c4e91c6c36b`.
   threshold (`watch`), and the thresholds it refuses.
 - `http_poll.json`: `run_http_poll_watcher` over runs of
   `HttpPollState`s (`diffs`; a body is a list of numbers into
-  `chunks`), and SHA-256 over bodies cut into chunks (`bodies`).
+  `chunks`), and SHA-256 over bodies cut into chunks (`bodies`). A
+  refused response's row holds its status only: Python's state also
+  kept its headers, which no signal names.
 - `fs.json`: `validate_fs_glob_pattern` (`globs`),
   `scan_directory_snapshot` over real directories (`trees` holds each
   tree once; a `scans` row names one by number), one name alone in a
@@ -265,15 +270,21 @@ purpose, Python's own result is next to it as `python`:
   each in path order; Python sent them in the order `scandir` listed
   the files (`diff_differ`).
 
-Two more differences have no rows. A name that is not UTF-8 is never
+Three more differences have no rows. A name that is not UTF-8 is never
 matched, nor a directory so named entered: the signal could not carry
 it, and macOS refuses such names (`EILSEQ`). Modification times are compared as
 float seconds, which tell apart times about 240 ns apart today; Python
-compared integer nanoseconds.
+compared integer nanoseconds. A directory the scan cannot read fails
+the scan, and the watch keeps its last snapshot; Python read it as
+empty and reported every file under it deleted. The tests check that
+last one on a tree in memory (`unreadable`).
 
-Lowercase, whitespace and decimal digits come from Unicode 18.0.0
-(uucp); Python 3.14.4 used Unicode 16.0.0. A character added or
-changed after 16.0.0 may read differently.
+Lowercase and decimal digits come from uucp's Unicode data, the
+version `Uucp.unicode_version` names: 17.0.0 in `masc.opam.locked`,
+18.0.0 where the files were also checked. Python 3.14.4 used Unicode
+16.0.0, so a character added or changed after 16.0.0 may read
+differently. Whitespace does not come from uucp: it is a fixed table of
+what `str.isspace()` accepted in Python 3.14.4.
 
 The generator is not kept in the repository; its source is in a comment
 on the PR that added these files. It ran as the ones above did, with

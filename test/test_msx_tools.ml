@@ -957,6 +957,8 @@ let test_restore_without_a_slot_lists_and_restores_nothing () =
   check bool "the listing completes" true (is_completed listing);
   check (list string) "both saved slots, sorted" [ "campaign"; "quick" ]
     (listed_slots listing);
+  check (list string) "a prefix lists only the slots that start with it" [ "campaign" ]
+    (listed_slots (call "masc_msx_restore" [ "prefix", `String "camp" ]));
   check int "the machine stays where it was" stepped
     (frame_of (call "masc_msx_screen" []));
   check bool "the machine keeps its history" true (incarnation () = history);
@@ -994,6 +996,8 @@ let test_restore_refuses_arguments_that_are_not_one_slot () =
     ; "a null slot", [ "slot", `Null ]
     ; "an unknown field instead of a slot", [ "frames", `Int 1 ]
     ; "a slot with a path", [ "slot", `String "../escape" ]
+    ; "a prefix beside a slot", [ "slot", `String "quick"; "prefix", `String "q" ]
+    ; "a prefix that is not a slot name", [ "prefix", `String "../" ]
     ]
 ;;
 

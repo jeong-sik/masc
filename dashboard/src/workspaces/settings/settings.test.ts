@@ -584,6 +584,15 @@ describe('workspaces/settings', () => {
     expect(patchBodies[0]?.changes).toEqual([
       { op: 'set_int', table: 'wire_capture', key: 'max_bytes', full_key: 'wire_capture.max_bytes', value: 128 * mib },
     ])
+
+    // A removal draws no number box, so no default reads as the value the
+    // server will use after the save.
+    const restore = [...row().querySelectorAll<HTMLButtonElement>('.set-field-btn')]
+      .find((button) => button.textContent?.includes('기본값 복원'))!
+    restore.click()
+    await vi.waitFor(() => expect(row().querySelector('.set-field-removed')).not.toBeNull())
+    expect(row().querySelector('input')).toBeNull()
+    expect(row().querySelector('[data-testid="settings-number-scale"]')).toBeNull()
   })
 
   it('handles HTTP 409 conflict_cas with explicit reload recovery', async () => {

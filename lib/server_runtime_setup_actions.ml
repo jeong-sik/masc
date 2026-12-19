@@ -159,6 +159,26 @@ let login_declaration_of_config config ~integration_id =
   let+ command = text (value "command" selected) in
   client, command
 
+(* The inventory row a login makes a new account of [native] through: a
+   Codex or Claude Code row no provider of runtime.toml declares, first in
+   the inventory's order. *)
+let client_row_of_config config (native : Runtime_setup_login_client.native) =
+  let logs_in_to_a_new_home (row : Runtime_wizard_inventory.integration) =
+    match row.origin with
+    | Runtime_wizard_inventory.Runtime_config -> false
+    | Runtime_wizard_inventory.(Agent_core_catalog | Masc_integration) ->
+      (match login_declaration_of_config config ~integration_id:row.id, native with
+       | Ok (Runtime_setup_login_client.Codex, (_ : string)), Runtime_setup_login_client.Codex_home
+       | Ok (Runtime_setup_login_client.Claude, (_ : string)), Runtime_setup_login_client.Claude_home ->
+         true
+       | Ok ((Runtime_setup_login_client.Codex | Claude | Mistral_vibe | Kimi_code | Antigravity_acp),
+             (_ : string)), (Runtime_setup_login_client.Codex_home | Claude_home)
+       | Error (_ : error), (Runtime_setup_login_client.Codex_home | Claude_home) -> false)
+  in
+  Runtime_wizard_inventory.integrations ~include_credential_references:false config
+  |> List.find_opt logs_in_to_a_new_home
+  |> Option.map (fun (row : Runtime_wizard_inventory.integration) -> row.id)
+
 let resolve_login_target client ~command =
   let install_client = match client with
     | Runtime_setup_login_client.Codex -> Runtime_official_cli_install.Codex

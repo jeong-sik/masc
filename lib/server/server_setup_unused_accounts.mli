@@ -6,7 +6,38 @@
 
 val list : base_path:string -> Httpun.Request.t -> Http_reqd.t -> unit
 (** [GET /api/v1/setup/host-accounts/unused]: [accounts], newest first, each
-    with [client], [account_id] and [modified_at]. *)
+    with [client], [account_id], [modified_at] and [integration_id]: the
+    setup inventory row of the client whose models
+    {!Server_setup_account_addition.models} offers, or null when the
+    inventory has none. *)
+
+val check :
+  Mcp_server.server_state ->
+  actor:string ->
+  body:string ->
+  Httpun.Request.t ->
+  Http_reqd.t ->
+  unit
+(** [POST /api/v1/setup/host-accounts/unused/check] with exactly [client] and
+    [account_id]: [authenticated], whether the official client of the inventory
+    row reports an account signed in on the home. The home's login key is held
+    while the client is asked, so a login running on it refuses the check with
+    409. [false] is also the answer when the client could not be asked; why is
+    written to the server log. *)
+
+val add :
+  Mcp_server.server_state ->
+  actor:string ->
+  body:string ->
+  Httpun.Request.t ->
+  Http_reqd.t ->
+  unit
+(** [POST /api/v1/setup/host-accounts/unused/add] with exactly [client],
+    [account_id] and [models]: what {!check} asks first, and 409 unless the
+    client confirmed an account signed in on the home. The home is then added
+    as {!Server_setup_account_addition.add} adds a login's: the same runtime.toml
+    rows, written inside the config write lock, where the home must still be
+    on disk and undeclared. *)
 
 val remove :
   Mcp_server.server_state ->
@@ -37,4 +68,17 @@ module For_testing : sig
     (unit, Httpun.Status.t * string) result
   (** What {!remove} does after reading its body, without the audit: the
       status and message it would answer with when the home does not go. *)
+
+  val prepare_addition :
+    ask:
+      (Runtime_account_home_layout.client ->
+       home:string ->
+       (bool, Httpun.Status.t * string) result) ->
+    base_path:string ->
+    actor:string ->
+    string ->
+    (string * Runtime_account_addition.t, Httpun.Status.t * string) result
+  (** What {!add} does with its body before the rows are written, with [ask]
+      in place of the official client: the home and its addition, or the
+      answer {!add} would give. *)
 end

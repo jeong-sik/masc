@@ -77,6 +77,13 @@ val environment : t -> (string array, string) result
     link whose approval returns to a port of that machine, so an approval
     there signs the approver's account in to the home of the login. *)
 val is_pty : t -> bool
+val observe_home : mgr:_ Eio.Process.mgr -> clock:_ Eio.Time.clock ->
+  cwd:Eio.Fs.dir_ty Eio.Path.t -> cli_path:string ->
+  account_request:Runtime_account_access.request -> native -> account_home:string ->
+  (observation, string) result
+(** What {!observe} asks a native client, on an account home with no login
+    running: [Authenticated] when the client reports the account signed in
+    there. *)
 val observe : mgr:_ Eio.Process.mgr -> clock:_ Eio.Time.clock ->
   cwd:Eio.Fs.dir_ty Eio.Path.t -> cli_path:string ->
   account_request:Runtime_account_access.request -> t -> (observation, string) result

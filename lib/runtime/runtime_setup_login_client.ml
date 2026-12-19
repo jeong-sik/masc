@@ -177,8 +177,9 @@ let authorize ~account_request ~client ~account_home =
   Runtime_account_access.authorize account_request (Runtime_account_access.seal captured)
   |> Result.map_error Runtime_account_access.refusal_to_string
 
-let observe ~mgr ~clock ~cwd ~cli_path ~account_request t = match t.login with
-  | Native {client=Codex_home; account_home} ->
+let observe_home ~mgr ~clock ~cwd ~cli_path ~account_request client ~account_home =
+  match client with
+  | Codex_home ->
     let* account = authorize ~account_request ~client:Codex ~account_home in
     let config = { (Runtime_codex_app_server.default_config ()) with cli_path } in
     let* result = Runtime_codex_app_server.probe_subscription ~mgr ~clock ~cwd ~account config
@@ -187,7 +188,7 @@ let observe ~mgr ~clock ~cwd ~cli_path ~account_request t = match t.login with
      | Runtime_codex_app_server.Chatgpt _ | Api_key -> Ok Authenticated
      | Provider_managed | Amazon_bedrock ->
        Error "Codex did not report authentication for this selected login account.")
-  | Native {client=Claude_home; account_home} ->
+  | Claude_home ->
     let* account = authorize ~account_request ~client:Claude_code ~account_home in
     let config = { (Runtime_claude_code.default_config ~cwd:account_home) with cli_path } in
     let* result = Runtime_claude_code.probe_subscription ~mgr ~clock ~cwd ~account config
@@ -195,6 +196,10 @@ let observe ~mgr ~clock ~cwd ~cli_path ~account_request t = match t.login with
     (match result.authentication with
      | Runtime_claude_code.Claude_ai | Api_key | OAuth_token -> Ok Authenticated
      | Third_party -> Error "Claude did not report authentication for this selected login account.")
+
+let observe ~mgr ~clock ~cwd ~cli_path ~account_request t = match t.login with
+  | Native {client; account_home} ->
+    observe_home ~mgr ~clock ~cwd ~cli_path ~account_request client ~account_home
   | Acp_keyring { driver; host = _ } ->
     let install_client, label = match driver with
       | Runtime_acp_client.Mistral_vibe -> Runtime_official_cli_install.Mistral_vibe, "Mistral Vibe"

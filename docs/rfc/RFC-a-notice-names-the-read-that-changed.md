@@ -636,8 +636,10 @@ L3 뒤에 알림 없이 낡는 것은 넷이다. L3 전에는 TTL 이 지난 ⑤
   - 이 두 칸에 따로 읽기와 알림을 두지 않는다. 슬롯 표시는 quotas RFC 가 지울 계획이다(B3b).
 - Keeper 목록이 바뀌면 `runtime_resolved`(W)도 낸다(`Every_keeper_row`, `server_dashboard_observation_broadcast.ml:34`).
   - 런타임 문서는 Keeper 이름마다 lane 을 적는다(`lib/runtime_resolved_view.ml:149-161`). 지금은 Shell 재빌드의 `runtime_resolved` 가 이 변경을 우연히 덮는다.
-  - 이 입력은 Keeper 의 meta 를 만들거나 지울 때 온다. meta 는 그 Keeper 의 Owner 만 쓰고 지운다. Owner 가 그 commit 에서 `keeper_roster_changed` 를 낸다(`Keeper_owner.apply_transition`).
-    - runtime 없이 `/up` 으로 만든 Keeper 는 runtime.toml 을 바꾸지 않는다. 그래서 이 Owner 알림만 온다. 이 알림은 Shell PR 보다 먼저 들어간다.
+  - 이 입력은 Keeper 의 meta 가 생기거나 없어질 때 온다. #60646 부터 meta 를 바꾸는 세 길이 모두 `keeper_roster_changed` 를 낸다.
+    - Owner 가 meta 를 만들거나 지우는 commit(`Keeper_owner.apply_transition`).
+    - 읽을 수 없는 meta 를 실행 중에 옆으로 옮길 때(`Keeper_runtime.park_unreadable_meta_before_rematerialization`)와 부팅 때 옮길 때(`Keeper_store_boot_reconcile.move_aside`).
+    - runtime 없이 `/up` 으로 만든 Keeper 는 runtime.toml 을 바꾸지 않는다. 그래서 Owner 알림만 온다.
   - runtime 목록이 바뀔 때(`lib/server/server_runtime_assignment_broadcast.ml`)와 Candle 반감기를 바꿀 때(`lib/server/server_candle_broadcast.ml:6`)도 온다. 모두 드물다.
   - 처음 안은 대시보드가 `keeper_row`(W)를 따르는 것이었다. 이름 표는 scope 를 가리지 않는다. `keeper_row` 행에 런타임 문서를 적으면 Keeper 마다 오는 행 알림에도 그 문서를 읽는다.
   - 날 사건 `keeper_roster_changed` 도 쓸 수 없다. Workspace 사건이라 다리가 버린다(`lib/server/server_account_dashboard_bridge.ml:144-163`). 그래서 서버가 읽기 모델의 이름을 준다.

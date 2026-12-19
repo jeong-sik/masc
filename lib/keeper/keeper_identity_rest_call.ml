@@ -102,19 +102,21 @@ let readable_sentence ~base_path ~keeper_name declaring =
         | on -> Printf.sprintf "Services this Keeper can read over REST: %s." (names on)))
 ;;
 
-(* The service's [rest] table: a declared service that has one. *)
+(* The service's [rest] table: a declared service that has one. Each
+   refusal is one sentence, since a sentence naming what can be read
+   follows it. *)
 let service ~base_path ~keeper_name declarations provider_id =
   let refused detail =
     Error (detail ^ " " ^ readable_sentence ~base_path ~keeper_name (declaring declarations))
   in
   match List.find_opt (fun d -> String.equal (Declarations.id_of d) provider_id) declarations with
-  | None -> refused (Printf.sprintf "No service is declared as %S" provider_id)
+  | None -> refused (Printf.sprintf "No service is declared as %S." provider_id)
   | Some (Declarations.Unreadable { problem; _ }) ->
-    refused (Printf.sprintf "The declaration of %s cannot be read: %s" provider_id problem)
+    refused (Printf.sprintf "The declaration of %s cannot be read: %s." provider_id problem)
   | Some (Declarations.Declared provider) ->
     (match provider.Keeper_oauth_provider.rest with
      | Some rest -> Ok rest
-     | None -> refused (Printf.sprintf "No REST read is declared for %s" provider_id))
+     | None -> refused (Printf.sprintf "No REST read is declared for %s." provider_id))
 ;;
 
 let switched_on ~base_path ~keeper_name provider_id =

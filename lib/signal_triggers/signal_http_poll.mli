@@ -17,18 +17,19 @@ val body : reading -> body
 type 'failure t = private
   | Fetched of { status : int; body : body; etag : string option; content_type : string option }
       (** A response read to its end. *)
-  | Refused of { status : int; etag : string option; content_type : string option }
-      (** A response with an error status, its body unread. *)
+  | Refused of { status : int }
+      (** A response with an error status, its body and headers unread:
+          no signal names them. *)
   | Failed of 'failure  (** No response. *)
 
 val fetched : status:int -> etag:string option -> content_type:string option -> body -> 'failure t
-val refused : status:int -> etag:string option -> content_type:string option -> 'failure t
+val refused : status:int -> 'failure t
 val failed : 'failure -> 'failure t
 
 val ok : 'failure t -> bool
 (** A fetched response with a status from 200 to 399. *)
 
-type 'failure event =
+type 'failure event = private
   | Status_changed of { previous : 'failure t; now : 'failure t }
   | Content_changed of { status : int; previous : body; body : body; etag : string option; content_type : string option }
       (** The second response's status, body and headers. *)

@@ -7,17 +7,17 @@ let body reading = { sha256 = Digestif.SHA256.(to_hex (get reading.context)); le
 
 type 'failure t =
   | Fetched of { status : int; body : body; etag : string option; content_type : string option }
-  | Refused of { status : int; etag : string option; content_type : string option }
+  | Refused of { status : int }
   | Failed of 'failure
 
 let fetched ~status ~etag ~content_type body = Fetched { status; body; etag; content_type }
-let refused ~status ~etag ~content_type = Refused { status; etag; content_type }
+let refused ~status = Refused { status }
 let failed failure = Failed failure
 
 let first_ok = 200
 let first_not_ok = 400
 
-let status = function Fetched { status; _ } | Refused { status; _ } -> Some status | Failed _ -> None
+let status = function Fetched { status; _ } | Refused { status } -> Some status | Failed _ -> None
 let ok = function Fetched { status; _ } -> status >= first_ok && status < first_not_ok | Refused _ | Failed _ -> false
 
 type 'failure event =
@@ -25,7 +25,7 @@ type 'failure event =
   | Content_changed of { status : int; previous : body; body : body; etag : string option; content_type : string option }
 
 let diff ~previous now =
-  if (not (Option.equal Int.equal (status previous) (status now))) || ok previous <> ok now then
+  if (not (Option.equal Int.equal (status previous) (status now))) || not (Bool.equal (ok previous) (ok now)) then
     Some (Status_changed { previous; now })
   else
     match previous, now with
@@ -40,7 +40,7 @@ let int_or_null = function Some value -> `Int value | None -> `Null
 
 let error ~describe = function
   | Fetched _ -> `Null
-  | Refused { status; _ } -> `String (Printf.sprintf "HTTP %d" status)
+  | Refused { status } -> `String (Printf.sprintf "HTTP %d" status)
   | Failed failure -> `String (describe failure)
 
 let signal ~url ~describe event =

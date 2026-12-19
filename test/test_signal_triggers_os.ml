@@ -255,9 +255,7 @@ let http_state chunks what step =
       List.fold_left (fun reading index -> S.Http_poll.feed reading chunks.(int index)) S.Http_poll.reading (items (field "chunks" value)) in
     let etag, content_type = headers value in
     S.Http_poll.fetched ~status:(int (field "status" value)) ~etag ~content_type (S.Http_poll.body body)
-  | `Null, (`Assoc _ as value), `Null ->
-    let etag, content_type = headers value in
-    S.Http_poll.refused ~status:(int (field "status" value)) ~etag ~content_type
+  | `Null, (`Assoc _ as value), `Null -> S.Http_poll.refused ~status:(int (field "status" value))
   | `Null, `Null, `String error -> S.Http_poll.failed error
   | _ -> Alcotest.failf "%s: one kind of step" what
 

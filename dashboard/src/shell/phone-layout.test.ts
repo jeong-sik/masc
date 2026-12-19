@@ -3,6 +3,7 @@ import { act, render } from '@testing-library/react'
 import { h } from '../lib/html'
 import { navigate, resetRouterForTests } from '../routes/router'
 import {
+  keeperBarSlot,
   isMobileViewport,
   isPhoneOnItsSide,
   resetShellStateForTests,
@@ -104,6 +105,13 @@ describe('phone layout', () => {
     })
     expect(inBar()).toBeNull()
     expect(container.querySelector('[data-keeper-detail-nav]')).not.toBeNull()
+    // One Keeper's bar holds a place after the name for its header, only on its side.
+    const slot = container.querySelector('[data-keeper-detail-nav] > .ap-mobile-title + .ap-mobile-title-tail')
+    expect(slot).not.toBeNull()
+    expect(keeperBarSlot.value).toBe(slot)
+    await act(async () => { holdPhone(428, 926) })
+    expect(container.querySelector('.ap-mobile-title-tail')).toBeNull()
+    expect(keeperBarSlot.value).toBeNull()
     container.remove()
   })
 })

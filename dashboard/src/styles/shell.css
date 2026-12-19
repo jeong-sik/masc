@@ -264,6 +264,47 @@
   max-width: 45%;
 }
 
+/* A phone on its side: the Keeper's one-row header (health, turn, status
+   menu) follows the name in this bar (keeper-header.ts) instead of taking a
+   row of its own. The header keeps its whole width, up to 60%, and fills what
+   is left; a long name gives way first and ends in an ellipsis. */
+.ap-mobile-subtabs[data-keeper-detail-nav]:has(> .ap-mobile-title-tail:not(:empty)) > .ap-mobile-title {
+  flex: 0 1 auto;
+}
+
+.ap-mobile-title-tail {
+  display: flex;
+  flex: 1 0 auto;
+  max-width: 60%;
+  min-width: 0;
+}
+
+/* Tabs other than the conversation leave it empty. */
+.ap-mobile-title-tail:empty {
+  display: none;
+}
+
+/* Its width is its content's: the header's size containment, for container
+   queries the one-row header does not use, would make it 0. */
+.ap-mobile-title-tail > .kp-hero {
+  container-type: normal;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  border-bottom: 0;
+  background: none;
+}
+
+.ap-mobile-title-tail > .kp-hero[data-compact="true"] .kp-hero-top {
+  padding-block: 0;
+}
+
+/* Its status menu opens in the top layer, under the bar (fitViewport): the
+   bar is no room to open in, so the room left on screen sets its height. */
+.ap-mobile-title-tail .kp-hero-top .pm-popover {
+  max-height: min(360px, var(--pm-height, 100dvh));
+}
+
 /* A phone on its side puts the tabs in its top bar (top-bar.ts), between the
    account and the actions: one row, which scrolls sideways when it runs out. */
 .ap-topbar > .ap-mobile-subtabs {

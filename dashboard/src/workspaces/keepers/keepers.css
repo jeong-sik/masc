@@ -1118,8 +1118,9 @@
   padding-block: var(--sp-0);
 }
 
-/* While the composer shows the running turn, the header does not say it again. */
-.kp-stage:has(.kp-turn-progress) .kp-hero[data-compact="true"] [data-turn-pill] {
+/* While the composer shows the running turn, the header does not say it again. On a phone on
+   its side the header sits in the shell's bar, outside the stage. */
+.ap-shell:has(.kp-stage .kp-turn-progress) .kp-hero[data-compact="true"] [data-turn-pill] {
   display: none;
 }
 

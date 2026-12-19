@@ -270,11 +270,12 @@
 .ap-shell[data-mobile="true"] .ln-icon-btn { min-width: var(--mobile-touch-target-min); }
 
 .ln-fault-mark {
+  --ln-fault-ring: 22px;
   display: inline-grid;
   place-items: center;
   flex: none;
-  width: 22px;
-  height: 22px;
+  width: var(--ln-fault-ring);
+  height: var(--ln-fault-ring);
   margin-right: auto;
   padding: 0;
   border: 1px solid var(--err-border, var(--err-fg));
@@ -285,6 +286,25 @@
   font-size: var(--fs-12);
   font-weight: 700;
   cursor: pointer;
+}
+
+/* A phone taps the card's fault mark in a 44px box and draws the same ring inside it. */
+.ap-shell[data-mobile="true"] button.ln-fault-mark {
+  position: relative;
+  width: var(--mobile-touch-target-min);
+  height: var(--mobile-touch-target-min);
+  /* Keeps the ring on the card's text edge, where it sat at 22px. */
+  margin-left: calc((var(--ln-fault-ring) - var(--mobile-touch-target-min)) / 2);
+  border-width: 0;
+  touch-action: manipulation;
+}
+
+.ap-shell[data-mobile="true"] button.ln-fault-mark::before {
+  content: "";
+  position: absolute;
+  inset: calc((var(--mobile-touch-target-min) - var(--ln-fault-ring)) / 2);
+  border: 1px solid var(--err-border, var(--err-fg));
+  border-radius: 50%;
 }
 
 /* Two lines, anchored to the end: what was written last stays in view. */

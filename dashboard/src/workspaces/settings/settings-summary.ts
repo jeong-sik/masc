@@ -42,6 +42,47 @@ function valueBefore(field: ConfigField): unknown {
   }
 }
 
+/** Characters a long value keeps whole at its end: the file name of a
+ *  credential path, the last segment of an id. */
+const KEPT_TAIL = 16
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+const isSpace = (grapheme: string | undefined) => grapheme !== undefined && /^\s+$/u.test(grapheme)
+
+/** Split a value where its last {@link KEPT_TAIL} characters begin, counting
+ *  what a reader sees as one character (an emoji, a decomposed Hangul
+ *  syllable). The parts joined are the value as written. Each part is a box
+ *  of its own and a box drops the spaces at its edges, so the cut steps back
+ *  over a run of spaces before it: the head never ends in a space, and a tail
+ *  that starts with one says so, for the space to be drawn as a gap. */
+export function splitForTail(text: string): { readonly head: string; readonly tail: string; readonly tailAfterSpace: boolean } {
+  const parts = Array.from(graphemes.segment(text), (part) => part.segment)
+  let cut = Math.max(0, parts.length - KEPT_TAIL)
+  while (cut > 0 && isSpace(parts[cut - 1])) cut -= 1
+  return {
+    head: parts.slice(0, cut).join(''),
+    tail: parts.slice(cut).join(''),
+    tailAfterSpace: cut > 0 && isSpace(parts[cut]),
+  }
+}
+
+/** A value on one line that gives way in its middle, so two paths that differ
+ *  only near the end still read apart. The head and tail together are the
+ *  whole value, so a screen reader and a copy get all of it. */
+export function ValueOnOneLine({ text, className, spokenPrefix }: {
+  readonly text: string
+  readonly className: string
+  readonly spokenPrefix: string
+}) {
+  const { head, tail, tailAfterSpace } = splitForTail(text)
+  return html`
+    <span className=${`mono set-change-value ${className}`} title=${text}>
+      ${spokenPrefix !== '' && html`<span className="sr-only">${spokenPrefix}</span>`}
+      <span className="set-change-head">${head}</span>
+      <span className=${tailAfterSpace ? 'set-change-tail set-change-tail--spaced' : 'set-change-tail'}>${tail}</span>
+    </span>
+  `
+}
+
 function ChangedValues({ categories, onOpenField }: SettingsSummaryProps) {
   const rows = categories.flatMap((category) =>
     category.fields
@@ -64,9 +105,9 @@ function ChangedValues({ categories, onOpenField }: SettingsSummaryProps) {
           </button>
           ${field.provenance === 'env_override' && html`<span className="set-pill set-pill--env">환경변수</span>`}
           <div className="set-change-values">
-            <span className="mono set-change-before" title=${before}><span className="sr-only">기본값 </span>${before}</span>
+            <${ValueOnOneLine} text=${before} className="set-change-before" spokenPrefix="기본값 " />
             <${ArrowRight} size=${14} role="img" aria-label="지금 값" />
-            <span className="mono set-change-after" title=${now}>${now}</span>
+            <${ValueOnOneLine} text=${now} className="set-change-after" spokenPrefix="" />
           </div>
         </li>
       `

@@ -901,6 +901,11 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
                   환경변수 <span className="mono">${variable.env.name}</span> 가 설정돼 있으면 서버는 그 값을 씁니다.
                 </span>
               `}
+              ${variable?.kind === 'holds' && html`
+                <span className="set-field-removed">
+                  파일에서 이 키를 지워도 서버는 환경변수 <span className="mono">${variable.env.name}</span> 값을 씁니다.
+                </span>
+              `}
             `
           : renderEditor()}
 

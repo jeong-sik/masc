@@ -13,11 +13,12 @@ const scale = (scales: UnitScales, label: string) => scales.find((candidate) => 
 const invalidIn = (value: string, scales: UnitScales | null, label: string): InvalidNumberDraft =>
   ({ op: 'invalid_number', value, scale: scales === null ? null : scale(scales, label) })
 
-function box({ unit = 'bytes', integer = true, written, invalid = null }: {
+function box({ unit = 'bytes', integer = true, written, invalid = null, disabled = false }: {
   unit?: ConfigNumberUnit
   integer?: boolean
   written: number | null
   invalid?: InvalidNumberDraft | null
+  disabled?: boolean
 }) {
   const onStage = vi.fn()
   const view = render(html`
@@ -32,7 +33,7 @@ function box({ unit = 'bytes', integer = true, written, invalid = null }: {
       control=${{ id: 'f', 'aria-describedby': 'f-unit' }}
       unitId="f-unit"
       unitLabel="Max Bytes 단위"
-      disabled=${false}
+      disabled=${disabled}
       onStage=${onStage}
     />
   `)
@@ -43,6 +44,12 @@ function box({ unit = 'bytes', integer = true, written, invalid = null }: {
 }
 
 describe('number in a picked unit', () => {
+  it('locks the unit with the number while the field cannot be written', () => {
+    const { input, select } = box({ written: 128 * MIB, disabled: true })
+    expect(input.disabled).toBe(true)
+    expect(select.disabled).toBe(true)
+  })
+
   it('starts in the largest unit the value reads in exactly', () => {
     expect(fittingScale(268_435_456, BYTES).label).toBe('MiB')
     expect(fittingScale(1_610_612_736, BYTES).label).toBe('GiB')

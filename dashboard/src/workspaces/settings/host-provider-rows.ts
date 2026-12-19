@@ -69,6 +69,7 @@ export function HostProviderRows(props: HostProviderRowsProps): ReactElement {
   const declaredAll = props.integrations.filter((row) => groupOf(row) === 'declared')
   const availableAll = props.integrations.filter((row) => groupOf(row) === 'available')
   const declared = declaredAll.filter((row) => matches(row, words))
+  const declaredOff = declared.filter((row) => row.enabled === false).length
   const available = availableAll.filter((row) => matches(row, words))
   const count = (found: number, total: number) => (searching ? `${found}/${total}` : `${total}`)
 
@@ -124,7 +125,7 @@ export function HostProviderRows(props: HostProviderRowsProps): ReactElement {
         value=${query} onInput=${(e: SyntheticEvent<HTMLInputElement>) => setQuery(e.currentTarget.value)} />
       <section aria-labelledby=${declaredHeading} data-testid="host-provider-declared">
         <h4 id=${declaredHeading} className="set-provider-group">
-          runtime.toml 에 선언된 제공자 ${count(declared.length, declaredAll.length)}개
+          runtime.toml 에 선언된 제공자 ${count(declared.length, declaredAll.length)}개${declaredOff > 0 && ` · 비활성 ${declaredOff}개`}
         </h4>
         ${list(declared, searching ? '찾는 제공자가 없어요.' : '선언된 제공자가 없어요.')}
       </section>

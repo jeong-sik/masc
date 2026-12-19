@@ -406,6 +406,38 @@ let test_release_after_callback_cancellation () =
   Alcotest.(check int) "the next call can finish" 2 !calls
 ;;
 
+(* A run cut by an exception is closed before the exception leaves it, and
+   the sink names it. A Keeper's cut turn reads that name, so the tool results
+   the run received stay on disk and readable. *)
+let test_a_cut_run_is_closed_and_named () =
+  let path = Filename.temp_file "agent-cut-run" ".jsonl" in
+  Fun.protect ~finally:(fun () -> Sys.remove path) @@ fun () ->
+  Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
+  let trace = Result.get_ok (Raw_trace.create ~path ()) in
+  let cut () = raise (Eio.Cancel.Cancelled Exit) in
+  let agent = pausing_agent env ~raw_trace:trace ~on_pause:cut () in
+  (match Agent.run ~sw agent "cut" with
+   | exception Eio.Cancel.Cancelled Exit -> ()
+   | Ok _ | Error _ -> Alcotest.fail "the cut must leave the run");
+  match Raw_trace.last_run trace with
+  | None -> Alcotest.fail "the sink names no run after a cut"
+  | Some run ->
+    let records =
+      match Raw_trace.read_all ~path:run.path () with
+      | Ok records -> records
+      | Error error -> Alcotest.fail (Error.to_string error)
+    in
+    (match List.rev records with
+     | [] -> Alcotest.fail "the cut run wrote nothing"
+     | (last : Raw_trace.record) :: (_ : Raw_trace.record list) ->
+       Alcotest.(check string) "the named run is the one cut" run.worker_run_id
+         last.worker_run_id;
+       Alcotest.(check int) "the name ends at the run's last line" run.end_seq last.seq;
+       Alcotest.(check bool) "the last line closes the run" true
+         (last.record_type = Raw_trace.Run_finished);
+       Alcotest.(check bool) "the close carries the cut" true (Option.is_some last.error))
+;;
+
 let test_concurrent_calls () =
   Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
   let entered, start = Eio.Promise.create () in
@@ -451,6 +483,8 @@ let () =
         ; Alcotest.test_case "reentry via a second agent" `Quick (test_owner_reentry ~nested:true)
         ; Alcotest.test_case "release after a callback cancellation" `Quick
             test_release_after_callback_cancellation
+        ; Alcotest.test_case "a cut run is closed and named" `Quick
+            test_a_cut_run_is_closed_and_named
         ; Alcotest.test_case "two fibers on the same agent" `Quick test_concurrent_calls
         ] )
     ; ( "mutex protection"

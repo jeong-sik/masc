@@ -1792,19 +1792,36 @@ let run_turn
         ~tool_surface_ref
         ()
     in
+    (* The run a turn record names, whichever way the turn ended. Retention
+       keeps only the traces a record names, and a tool result's original is
+       read from the named run. *)
+    let named_raw_trace_run_ref ~turn_trace_ref ~sink =
+      match raw_trace_reference_for_turn ~turn_trace_ref ~sink with
+      | None -> None
+      | Some run_ref ->
+        (match turn_record_raw_trace_run_ref ~expected_session_id:trace_id run_ref with
+         | Ok exact_ref -> Some exact_ref
+         | Error detail ->
+           Log.Keeper.warn ~keeper_name:meta.name
+             "raw-trace run reference omitted from turn record: worker_run_id=%s: %s"
+             run_ref.worker_run_id detail;
+           None)
+    in
     (* A turn cut by an exception -- an operator interrupt, a restart's stop,
        any other cancellation -- never reaches the write the returning path
        makes, yet the provider may already have accepted its request. Its
        record keeps what the turn observed and writes the absences the error
        path writes: no stop reason, usage, latency or context window. It names
        the requested lane, so it names no model: after a failover the model
-       another lane served would not match it. No raw-trace reference: the cut
-       run never finished, and a strict chat-history read of a reference to an
-       unfinished run would fail. No tool surface and no input
-       components: they cost a blob write and a CPU pass a cut turn does not
-       wait for. How the turn ended is the turn log's to say
+       another lane served would not match it. It names the run its sink last
+       closed, as the error path does: AGENT_CORE closes a run under
+       [Eio.Cancel.protect] before the exception leaves it, so the tool results
+       the cut turn already received stay readable and retention keeps them. A
+       turn cut before its run started names none. No tool surface and no
+       input components: they cost a blob write and a CPU pass a cut turn does
+       not wait for. How the turn ended is the turn log's to say
        ([Keeper_turn_log_turn.around]); the record names no outcome. *)
-    let write_cut_turn_record () =
+    let write_cut_turn_record ~sink =
       write_turn_record
         ~runtime_profile:runtime_id_string
         ~selected_model:None
@@ -1814,7 +1831,7 @@ let run_turn
              ~turn_budget:max_context `Errored)
         ~request_latency_ms:None
         ~ttfrc_ms:None
-        ~raw_trace_run_ref:None
+        ~raw_trace_run_ref:(named_raw_trace_run_ref ~turn_trace_ref:None ~sink)
         ~usage:usage_unavailable
         ~turn_output_tokens:None
         ~execution_ids:(turn_record_execution_ids ())
@@ -1826,6 +1843,9 @@ let run_turn
     (* Set once the returning path has written its record, so a later
        exception in the turn's tail does not write a second one. *)
     let turn_record_written = ref false in
+    (* The dispatch's sink, for the cut path: it is made inside the guarded
+       section, so the handler cannot name it. *)
+    let dispatch_raw_trace = ref None in
     ignore (Keeper_alerting_path.ensure_sandbox_bundle ~config ~meta);
     let keeper_visible_sandbox_root = ctx.workspace_root in
     (* Tool/path confinement stays owned by MASC dispatch. Each filesystem and
@@ -1840,6 +1860,7 @@ let run_turn
     (match
        (* Section 3: Dispatch — call Keeper_turn_driver.run_named / Agent.run. *)
        let raw_trace = raw_trace_for_dispatch ~config ~meta in
+       dispatch_raw_trace := raw_trace;
        let turn_result =
          let on_official_client_tool_boundary ~tool_name =
            official_client_tool_boundary ~repetition_execution ~tool_name
@@ -2725,20 +2746,7 @@ let run_turn
             | Ok { trace_ref; _ } -> trace_ref
             | Error _ -> None
           in
-          match
-            raw_trace_reference_for_turn ~turn_trace_ref ~sink:raw_trace
-          with
-          | None -> None
-          | Some run_ref ->
-            (match
-               turn_record_raw_trace_run_ref ~expected_session_id:trace_id run_ref
-             with
-             | Ok exact_ref -> Some exact_ref
-             | Error detail ->
-               Log.Keeper.warn ~keeper_name:meta.name
-                 "raw-trace run reference omitted from turn record: worker_run_id=%s: %s"
-                 run_ref.worker_run_id detail;
-               None)
+          named_raw_trace_run_ref ~turn_trace_ref ~sink:raw_trace
         in
         let provider_context =
           match turn_result with
@@ -2872,7 +2880,7 @@ let run_turn
           included -- is raised again below. *)
        if not !turn_record_written then
          Eio.Cancel.protect (fun () ->
-           match write_cut_turn_record () with
+           match write_cut_turn_record ~sink:!dispatch_raw_trace with
            | () -> ()
            | exception write_exn ->
              Log.Keeper.warn ~keeper_name:meta.name

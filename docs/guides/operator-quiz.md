@@ -157,13 +157,18 @@ host 는 선언을 저장하기 전에 `[binding]` 을 아래 순서로 본다. 
 옛 선언의 `manifest_path` 가 어디를 가리키는지 먼저 본다.
 
 - 저장소 밖에 복사한 패키지 폴더를 가리키면, 새 masc 를 깔아도 옛 설치는 그 폴더의 Python worker 로 계속 돈다. 넘길 때를 운영자가 고른다.
-- 저장소 소스(`addons/operator-quiz/lane.toml`)를 가리키면, 새 소스를 받은 뒤 그 선언은 더 붙지 않는다. 같은 설치 ID 로 새 manifest 를 읽기 때문이다. 새 소스를 받기 전에 아래 순서로 새 선언으로 옮긴다.
+- 저장소 소스(`addons/operator-quiz/lane.toml`)를 가리키면, 새 소스를 받은 뒤 그 선언은 더 붙지 않는다. 같은 설치 ID 로 새 manifest 를 읽기 때문이다. 새 소스를 받기 전에 아래 1~3 을 한다.
 
 넘기는 순서:
+
+새 masc 를 깔기 전에, 옛 masc 에서:
 
 1. Approvals 에 열린 퀴즈 질문이 있으면 먼저 답한다. 질문은 선언 ID 마다 따로 기록된다. 옛 설치가 낸 질문의 답은 새 설치로 가지 않는다.
 2. 남겨 둘 기록이 있으면 옛 설치에서 `export` action 으로 log 를 host Lane store 에 보관한다.
 3. 옛 선언을 지운다. 옛 volume 은 지우지 않는다.
+
+새 masc 를 깐 뒤에 4~7 을 한다. 옛 masc 는 `package = "operator-quiz"` 를 몰라서 4 의 선언을 거절한다.
+
 4. 새 ID 로 선언을 쓴다. 예: `id = "operator-quiz-host"`. `package = "operator-quiz"` 와 `operator_authority = true` 를 적는다. `run_id` 와 `[binding]` 은 옛 선언 그대로 옮긴다.
 5. `masc carried-addon-setup --declared` 를 돌린다.
 6. `runtime.toml` 의 표 이름을 새 ID 로 바꾼다: `[runtime.addon_exact_lanes.operator-quiz-host.author]`, `[runtime.addon_exact_lanes.operator-quiz-host.grade]`. 표가 없으면 `author` 요청이 `lane_unconfigured` 로 기다린다.

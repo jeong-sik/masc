@@ -78,7 +78,7 @@ act 포트가 있는 5개는 webhook, camera, trpg-table, operator-quiz, signal-
   - 릴리스 설치는 브라우저 워커를 동반 파일로 깐다(`scripts/install.sh:962`, `:1159`). 그 목록에 하나를 더한다.
   - Add-on 마다 실행 파일을 두면 동반 파일이 9개 는다.
 - 패키지는 서버가 싣는다. DOS·MSX RFC 의 D1~D5 길이다. `Lane_addon_carried.id`(`lib/lane_addon/lane_addon_carried.ml:3`)에 생성자를 더한다.
-  - 릴리스 설치는 지금 host 패키지를 깔지 않는다. `scripts/install.sh:1758` 은 `carried-addon-setup --declared` 만 부르고, `--host-packages` 가 없으면 host 패키지를 건너뛴다(`lib/carried_addon_setup.ml:121~124`). 0층에서 `masc-addon-worker` 를 깐 설치는 `--host-packages` 를 준다. `scripts/install-local-build.sh:1028~1031` 이 DOS·MSX 워커에 하는 것과 같다.
+  - 릴리스 설치는 지금 host 패키지를 깔지 않는다. `scripts/install.sh:1758` 은 `carried-addon-setup --declared` 만 부르고, `--host-packages` 가 없으면 host 패키지를 건너뛴다(`lib/carried_addon_setup.ml:121~124`). 2층에서 `masc-addon-worker` 를 깐 설치는 `--host-packages` 를 준다. `scripts/install-local-build.sh:1028~1031` 이 DOS·MSX 워커에 하는 것과 같다.
 - 실린 패키지는 서버 빌드의 파일과 바이트까지 같아야 한다(`docs/guides/lane-addon-toml.md:59`, `:74~75`). 그래서 설치마다 실행 인자가 다른 두 Add-on 은 싣지 않는다.
   - radio 의 설치 스크립트는 명령에 설치별 인자 20여 개(경로, 포트, 키 파일, `--voice-python` 등)를 붙인다(`scripts/install-radio.py:640~708`).
   - music-studio 의 설치 스크립트도 `--node`·`--companion`·`--project-root` 를 붙이고 revision 을 바꾼다(`scripts/install-music-studio-lane.py:72~79`).
@@ -90,7 +90,7 @@ act 포트가 있는 5개는 webhook, camera, trpg-table, operator-quiz, signal-
 
 뽑은 모듈 둘의 자리를 바꾼다.
 
-- `lane_action_laws` 를 `lib/patchbay_addon_chain_laws/dune` 모양의 작은 라이브러리로 뺀다. act 답 코덱도 같은 라이브러리에 둔다.
+- `lane_action_laws` 를 `lib/patchbay_addon_chain_laws/dune` 모양의 작은 라이브러리로 뺀다. act 답 코덱은 그 옆 `masc.lane_action_wire` 에 둔다. 뽑은 파일만 든 라이브러리와 손으로 쓴 wire 를 나누는 `radio_clock_laws`·`radio_clock_wire` 와 같은 모양이다.
   - 지금은 큰 `masc` 라이브러리 안이다(`lib/lane_addon/` 에 `dune` 이 없다). 그대로면 워커가 서버 전체를 링크한다.
   - 장부 RFC §6 은 「고칠 `dune` 이 없다」며 이 자리를 골랐다. 부르는 쪽이 `masc` 하나일 때만 맞는 이유다.
   - 장부 RFC 4층과 같은 파일을 만지니 그 층과 순서를 맞춘다.
@@ -102,11 +102,16 @@ act 포트가 있는 5개는 webhook, camera, trpg-table, operator-quiz, signal-
 
 ## 4. 옮기는 순서
 
-토대를 놓고, 안 쓰는 것을 지운 뒤, 작은 act 워커부터 옮긴다. 층 하나가 PR 하나다.
+토대를 놓고, 안 쓰는 것을 지운 뒤, 작은 act 워커부터 옮긴다. 층 하나가 PR 하나다. §3 의 조각은 부르는 곳이 처음 생기는 층에서 들어온다.
+
+- 0층: `lane_action_laws` 작은 라이브러리와 act 답 코덱. 호스트가 그날부터 코덱으로 워커 답을 읽는다.
+- 1층: `masc.addon_worker`. 첫 사용자는 Docker 검사의 시험 전용 워커다.
+- 2층: `masc-addon-worker` 실행 파일, 릴리스 동반 파일, 설치의 `--host-packages`. 첫 사용자는 webhook 이다.
+- 4층: `trpg_rules` 를 `lib/trpg_rules_laws` 로 옮긴다.
 
 | 층 | 하는 일 | Python 줄 | 시험 줄 | 쓰는 증명 | 같이 지우는 것 |
 |---|---|---|---|---|---|
-| 0 | 토대(§3) | — | — | `lane_action` 코덱 | — |
+| 0 | `lane_action` 라이브러리와 코덱 | — | — | `lane_action` 코덱 | — |
 | 1 | 11개 지우기 | 3,763 | 4,952 | — | `fusion_*.py` 192 |
 | 2 | webhook | 121 | 51 | `lane_action` 코덱 | — |
 | 3 | camera | 453 | 546 | `lane_action` 코덱 | — |

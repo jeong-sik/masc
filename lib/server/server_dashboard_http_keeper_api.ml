@@ -431,6 +431,8 @@ let handle_keeper_get_subroutes state req request reqd =
     Tool_calls.handle_result_get state req reqd keeper
   | Some Route.(Keeper (Tool_calls, name)) ->
     Tool_calls.handle_calls_get state req reqd name
+  | Some Route.(Keeper (Activity_summary, name)) ->
+    Server_dashboard_http_keeper_activity_summary.handle_get state req reqd name
   | Some Route.(Keeper (Waiting_inventory, name)) -> (
     if not (Keeper_config.validate_name name) then
       Http.Response.json_value ~status:`Bad_request

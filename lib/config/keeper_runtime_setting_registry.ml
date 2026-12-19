@@ -1967,6 +1967,17 @@ let all =
       ~category:Dashboard
       "How many of the newest access changes the server keeps for the Account activity tab"
   ; shipped_file_setting
+      ~range:(int_range ~min:1 ())
+      ~effective:
+        (Reader
+           (fun () -> display_int (Env_config_runtime.Dashboard.activity_summary_rows ())))
+      ~env_name:Env_config_runtime.Dashboard.activity_summary_rows_env
+      ~toml_key:Env_config_runtime.Dashboard.activity_summary_rows_toml_key
+      ~value_kind:(Integer Number_unit.Count)
+      ~consumers:[ "Server_dashboard_http_keeper_activity_summary.handle_get" ]
+      ~category:Dashboard
+      "How many tool-call rows one activity summary reads for one Keeper"
+  ; shipped_file_setting
       ~range:(float_range ~min:5.0 ())
       ~effective:
         (Reader

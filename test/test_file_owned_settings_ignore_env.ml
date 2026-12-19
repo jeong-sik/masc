@@ -170,6 +170,7 @@ let file_owned_keys =
   ; "dashboard.shell_prewarm_inner_timeout_sec"
   ; "dashboard.shell_prewarm_outer_timeout_sec"
   ; "dashboard.access_change_ring_entries"
+  ; "dashboard.activity_summary_rows"
   ]
 ;;
 

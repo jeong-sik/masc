@@ -344,6 +344,14 @@ module Dashboard : sig
       changes the server keeps for the Account activity tab, at least 1. The
       value is not clamped: a value below 1 is refused where the ring is made. *)
 
+  val activity_summary_rows_env : string
+  val activity_summary_rows_toml_key : string
+
+  val activity_summary_rows : unit -> int
+  (** [dashboard.activity_summary_rows]: how many tool-call rows one activity
+      summary reads for one Keeper, at least 1. A value below 1 is refused
+      where the summary reads. *)
+
   val shell_prewarm_inner_timeout_env : string
   val shell_prewarm_inner_timeout_toml_key : string
 

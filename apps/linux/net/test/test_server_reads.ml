@@ -116,7 +116,11 @@ let host_header () =
   Alcotest.(check bool) "HTTP/1.1 at most" true
     (match Masc_desktop_net.Http_exchange.client_config.max_http_version with
      | HTTP_1_1 -> true
-     | HTTP_1_0 | HTTP_2 -> false)
+     | HTTP_1_0 | HTTP_2 -> false);
+  (* A client that follows a redirect sends the bearer, the session cookie
+     and the CSRF token to the address the response names. *)
+  Alcotest.(check bool) "no redirect is followed" false
+    Masc_desktop_net.Http_exchange.client_config.follow_redirects
 
 let same_server () =
   let server address token : Masc_desktop_net.Http_exchange.server =

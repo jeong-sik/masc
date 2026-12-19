@@ -195,6 +195,21 @@ let reraise_after_close cleanup exn =
        (exn_message cleanup_exn));
   Printexc.raise_with_backtrace exn bt
 
+(* The configuration of every client the pool creates. HTTP/1.1 only: each
+   pooled client serves one request at a time via an exclusive lease, so HTTP/2
+   multiplexing is unused, and negotiating HTTP/2 with h2 0.13 allows a peer's
+   SETTINGS_MAX_FRAME_SIZE (often 16 MiB) to drive a fresh
+   [Bigstringaf.create max_frame_size] on every request, including bodyless GETs
+   (h2/lib/client_connection.ml). HTTP/1.1 keeps to Httpun's 4 KiB request body
+   buffer. No redirect is followed: a caller that sends a credential in a
+   header must not have the client send it again to another address. Both
+   values are written here and do not depend on the library's defaults. *)
+let client_config =
+  { Piaf.Config.default with
+    max_http_version = Piaf.Versions.HTTP.HTTP_1_1
+  ; follow_redirects = false
+  }
+
 let create_scoped_client ~sw env uri =
   let ready, publish = Eio.Promise.create () in
   let stop, stop_request = Eio.Promise.create () in
@@ -249,18 +264,7 @@ let create_scoped_client ~sw env uri =
     `Stop_daemon);
   try
     let client_sw = Eio.Promise.await_exn ready in
-    (* Each pooled client serves one request at a time via exclusive lease, so
-       HTTP/2 multiplexing is unused. Negotiating HTTP/2 with h2 0.13 allows a
-       peer's SETTINGS_MAX_FRAME_SIZE (often 16 MiB) to drive a fresh
-       [Bigstringaf.create max_frame_size] on every request — including
-       bodyless GETs (h2/lib/client_connection.ml). Cap outbound pool
-       connections to HTTP/1.1 so Httpun's 4 KiB request body buffer is used. *)
-    let piaf_config =
-      { Piaf.Config.default with
-        max_http_version = Piaf.Versions.HTTP.HTTP_1_1
-      }
-    in
-    match Piaf.Client.create ~config:piaf_config ~sw:client_sw env uri with
+    match Piaf.Client.create ~config:client_config ~sw:client_sw env uri with
     | Ok piaf ->
       (* Piaf 0.2.0 can turn cancellation into a connect error. Recheck
          cancellation at the construction boundary before handing off. *)

@@ -28,7 +28,10 @@ val session_cookie_name : string
 
 val client_config : Piaf.Config.t
 (** piaf's defaults with HTTP/1.1 at most: the [host] header of [headers]
-    and HTTP/2's [:authority] would disagree. *)
+    and HTTP/2's [:authority] would disagree. No redirect is followed: a
+    request's bearer, session cookie and CSRF token are not sent to another
+    address by the client. Both values are written in the library and do not
+    depend on piaf's defaults. *)
 
 val default_port : Uri.t -> int option
 (** 80 for [http], 443 for [https], the two schemes Settings takes. *)

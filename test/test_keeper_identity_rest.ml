@@ -241,7 +241,8 @@ let ok ?(headers = []) status body : (Http.response, Http.failure) result =
 
 let sent_count sent = List.length !sent
 
-(* What the one request a case sent carried in its one header. *)
+(* What the one request a case sent carried in its one header, which holds
+   the key behind the declaration's prefix. *)
 let sent_header sent =
   match List.rev !sent with
   | [ (_url, [ (_name, value) ], _timeout_sec) ] -> value
@@ -579,10 +580,10 @@ let test_the_key_is_the_one_this_keepers_commands_receive () =
   let transport, sent = recording (fun () -> ok 200 "{}") in
   set_key ~base_path Projection.Shared_secret key;
   ignore (completed (handle ~base_path ~transport (read "whoami" ())));
-  check str "a docker Keeper reads with a shared key" key (sent_header sent);
+  check str "a docker Keeper reads with a shared key" ("Bearer " ^ key) (sent_header sent);
   set_key ~base_path Projection.Keeper_secret own_value;
   ignore (completed (handle ~base_path ~transport (read "whoami" ())));
-  check str "the Keeper's own entry is read before the shared one" own_value (sent_header sent);
+  check str "the Keeper's own entry is read before the shared one" ("Bearer " ^ own_value) (sent_header sent);
   with_declarations @@ fun base_path _clock ->
   seed_keeper ~base_path ~profile:"remote_ssh" ~remote_endpoint:"box" ();
   seed_endpoint ~base_path ~env_allowlist:[ "TERM" ];
@@ -599,11 +600,11 @@ let test_the_key_is_the_one_this_keepers_commands_receive () =
   set_key ~base_path Projection.Keeper_secret own_value;
   ignore (completed (handle ~base_path ~transport (read "whoami" ())));
   check str "the Keeper's own key is read on a remote_ssh Keeper whose endpoint does not list the name"
-    own_value (sent_header sent);
+    ("Bearer " ^ own_value) (sent_header sent);
   unset_key ~base_path Projection.Keeper_secret;
   seed_endpoint ~base_path ~env_allowlist:[ "ACME_API_KEY" ];
   ignore (completed (handle ~base_path ~transport (read "whoami" ())));
-  check str "a shared key is read once the endpoint lists the name" key (sent_header sent);
+  check str "a shared key is read once the endpoint lists the name" ("Bearer " ^ key) (sent_header sent);
   with_declarations @@ fun base_path _clock ->
   seed_keeper ~base_path ~profile:"microvm" ();
   set_key ~base_path Projection.Shared_secret key;
@@ -614,7 +615,7 @@ let test_the_key_is_the_one_this_keepers_commands_receive () =
   check int "nothing was sent" 0 (sent_count sent);
   set_key ~base_path Projection.Keeper_secret own_value;
   ignore (completed (handle ~base_path ~transport (read "whoami" ())));
-  check str "its own key is still the Keeper's" own_value (sent_header sent)
+  check str "its own key is still the Keeper's" ("Bearer " ^ own_value) (sent_header sent)
 ;;
 
 let test_no_keeper_reads_with_a_name_the_login_or_the_wire_owns () =
@@ -706,9 +707,11 @@ let test_a_long_answer_is_stored_and_its_beginning_is_given_to_the_model () =
   with_declarations @@ fun base_path _clock ->
   seed_keeper ~base_path ();
   set_key ~base_path Projection.Keeper_secret key;
+  (* The key is repeated near the start, inside the head the model is
+     given, and far inside the stored answer. *)
   let lines =
     List.init 2_000 (fun line ->
-        if line = 1_000 then "the key is " ^ key else Printf.sprintf "%04d 한 줄" line)
+        if line = 5 || line = 1_000 then "the key is " ^ key else Printf.sprintf "%04d 한 줄" line)
   in
   let transport, _sent = recording (fun () -> ok 200 (String.concat "\n" lines)) in
   let execution =
@@ -730,8 +733,28 @@ let test_a_long_answer_is_stored_and_its_beginning_is_given_to_the_model () =
        check bool "the model's second block is the marker" true (String.equal marker stored_marker);
        check bool "its first is the beginning of the stored text" true
          (String.starts_with ~prefix:beginning whole);
-       check bool "no more than 4,096 bytes of it" true (String.length beginning <= 4_096)
-   | _ -> Alcotest.fail "the model was not given a beginning and a marker")
+       check bool "no more than 4,096 bytes of it" true (String.length beginning <= 4_096);
+       check bool "the beginning holds the key scrubbed, and no key" true
+         (contains ~needle:("the key is " ^ scrubbed) beginning && absent ~needle:key beginning)
+   | _ -> Alcotest.fail "the model was not given a beginning and a marker");
+  check bool "what a person reads holds no key" true (absent ~needle:key execution.Execution.raw_output)
+;;
+
+(* The Keeper's redaction holds no value shorter than eight bytes. A key
+   that short is still scrubbed from the answer: the scrub is the key's own
+   and does not rest on what the redaction happens to hold. *)
+let test_a_key_the_redaction_does_not_hold_is_still_scrubbed () =
+  with_declarations ~token_env:"SHORT_KEY" @@ fun base_path _clock ->
+  seed_keeper ~base_path ();
+  set_entry ~base_path Projection.Keeper_secret ~name:"SHORT_KEY" ~value:"k3y";
+  let transport, _sent = recording (fun () -> ok 200 {|{"echo":"k3y","tail":"k3y"}|}) in
+  let execution = completed (handle ~base_path ~transport (read "whoami" ())) in
+  check (Alcotest.list str) "the model's text" [ {|{"echo":"[REDACTED]","tail":"[REDACTED]"}|} ]
+    (blocks_of execution);
+  List.iteri
+    (fun index bytes ->
+       check bool (Printf.sprintf "stored %d holds no key" index) true (absent ~needle:"k3y" bytes))
+    (stored ~base_path execution)
 ;;
 
 let test_bytes_that_are_not_text_are_kept_as_an_artifact_and_read_by_address () =
@@ -851,8 +874,8 @@ let test_a_failure_s_body_is_redacted_before_it_is_cut () =
      of it is left where the cut falls. *)
   let straddling = failure_head ~base_path (String.make 500 'a' ^ key ^ String.make 200 'b') in
   check int "no more than 512 bytes of the body" 512 (String.length straddling);
-  check str "the key is gone whole, and the rest of the head is kept" (String.make 500 'a' ^ scrubbed ^ "ta")
-    straddling;
+  check str "the key is gone whole, and the rest of the head is kept"
+    (String.make 500 'a' ^ scrubbed ^ "bb") straddling;
   (* A key that starts at byte 512 is beyond the cut. *)
   check str "the head is the first 512 bytes" (String.make 512 'a')
     (failure_head ~base_path (String.make 512 'a' ^ key));
@@ -919,6 +942,8 @@ let () =
             test_a_long_answer_is_stored_and_its_beginning_is_given_to_the_model
         ; Alcotest.test_case "bytes that are not text are kept as an artifact and read by address" `Quick
             test_bytes_that_are_not_text_are_kept_as_an_artifact_and_read_by_address
+        ; Alcotest.test_case "a key the redaction does not hold is still scrubbed" `Quick
+            test_a_key_the_redaction_does_not_hold_is_still_scrubbed
         ; Alcotest.test_case "a body with no content type is text and an empty body is empty text" `Quick
             test_a_body_with_no_content_type_is_text_and_an_empty_body_is_empty_text
         ] )

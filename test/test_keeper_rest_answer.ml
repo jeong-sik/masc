@@ -177,7 +177,7 @@ let test_retry_after_is_read_for_a_rate_limit_alone_and_cut_to_64_bytes () =
 ;;
 
 let test_a_failure_s_body_reaches_the_model_only_as_its_first_512_bytes () =
-  check (Alcotest.int) "a short body is whole" 11 (String.length (Answer.failure_body "nothing there"));
+  check (Alcotest.int) "a short body is whole" 13 (String.length (Answer.failure_body "nothing there"));
   check (Alcotest.int) "a long body is 512 bytes" 512
     (String.length (Answer.failure_body (String.make 600 'a')));
   check str "and it is the beginning" (String.make 512 'a') (Answer.failure_body (String.make 600 'a'));

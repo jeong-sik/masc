@@ -696,6 +696,58 @@ module KeeperPatchWalks = struct
   ;;
 end
 
+(** {1 Codex Walks} *)
+
+module KeeperCodexWalks = struct
+  let measure_turn_timeout_store_name = "MASC_CODEX_WALKS_MEASURE_TURN_TIMEOUT_SEC"
+  let measure_turn_timeout_toml_key = "codex_walks.measure_turn_timeout_sec"
+  let hook_timeout_store_name = "MASC_CODEX_WALKS_HOOK_TIMEOUT_SEC"
+  let hook_timeout_toml_key = "codex_walks.hook_timeout_sec"
+
+  let measure_unanswered_hook_timeout_store_name =
+    "MASC_CODEX_WALKS_MEASURE_UNANSWERED_HOOK_TIMEOUT_SEC"
+  ;;
+
+  let measure_unanswered_hook_timeout_toml_key =
+    "codex_walks.measure_unanswered_hook_timeout_sec"
+  ;;
+
+  let value_floor = 1
+
+  let at_least_floor ~toml_key store_name =
+    get_int_nonneg ~default:(Shipped_runtime_toml.int toml_key) store_name |> max value_floor
+  ;;
+
+  (** Seconds one turn of the Codex walk measurement may take (RFC
+      a-walk-runs-on-a-runtime-that-asks-first §4.4). At least 1. No model
+      is called, so a turn ends in seconds. The default is in the
+      runtime.toml this build carries, under [[codex_walks]].
+
+      @category Limits @ops_class operator *)
+  let measure_turn_timeout_sec () =
+    at_least_floor ~toml_key:measure_turn_timeout_toml_key measure_turn_timeout_store_name
+  ;;
+
+  (** Seconds Codex waits for the walk hook before it refuses the tool call
+      (RFC §4.2 item 3). At least 1. The default is in the runtime.toml this
+      build carries, under [[codex_walks]].
+
+      @category Limits @ops_class operator *)
+  let hook_timeout_sec () = at_least_floor ~toml_key:hook_timeout_toml_key hook_timeout_store_name
+
+  (** The same wait in the measuring turn whose hook never answers (RFC
+      §4.4 item 4). At least 1. Each call of that turn takes this long. The
+      default is in the runtime.toml this build carries, under
+      [[codex_walks]].
+
+      @category Limits @ops_class operator *)
+  let measure_unanswered_hook_timeout_sec () =
+    at_least_floor
+      ~toml_key:measure_unanswered_hook_timeout_toml_key
+      measure_unanswered_hook_timeout_store_name
+  ;;
+end
+
 (** {1 Keeper Generated Media Configuration} *)
 
 module KeeperGeneratedMedia = struct

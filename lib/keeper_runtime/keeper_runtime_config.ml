@@ -189,9 +189,11 @@ let is_direct_namespace_child key =
 
 (* Keys another reader owns inside a table that also holds Keeper settings.
    scripts/memory_os_judge_eval.py reads [memory_os] judge, the model its
-   value eval asks; no Keeper setting reads it. Every other key in such a
-   table must still be a Keeper setting, so a misspelt one is refused. *)
-let keys_other_readers_own = [ "memory_os.judge" ]
+   value eval asks; no Keeper setting reads it. [codex_walks] exec_globals is a
+   list, read with the runtime configuration (Runtime_toml_codex_walks). Every
+   other key in such a table must still be a Keeper setting, so a misspelt one
+   is refused. *)
+let keys_other_readers_own = [ "memory_os.judge"; "codex_walks.exec_globals" ]
 
 let is_owned_key key =
   (not (List.exists (String.equal key) keys_other_readers_own))

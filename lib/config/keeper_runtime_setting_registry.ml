@@ -780,6 +780,41 @@ let all =
       ~consumers:[ "Patch walk answer store" ]
       ~category:Turn
       "Days a patch walk's stored answer is kept"
+  ; shipped_file_setting
+      ~range:(int_range ~min:Env_config_keeper.KeeperCodexWalks.value_floor ())
+      ~effective:
+        (Reader
+           (fun () ->
+             display_int (Env_config_keeper.KeeperCodexWalks.measure_turn_timeout_sec ())))
+      ~env_name:Env_config_keeper.KeeperCodexWalks.measure_turn_timeout_store_name
+      ~toml_key:Env_config_keeper.KeeperCodexWalks.measure_turn_timeout_toml_key
+      ~value_kind:(Integer Number_unit.Seconds)
+      ~consumers:[ "Keeper_codex_walk_judge measurement" ]
+      ~category:Turn
+      "Seconds one turn of the Codex walk measurement may take; no model is called"
+  ; shipped_file_setting
+      ~range:(int_range ~min:Env_config_keeper.KeeperCodexWalks.value_floor ())
+      ~effective:
+        (Reader (fun () -> display_int (Env_config_keeper.KeeperCodexWalks.hook_timeout_sec ())))
+      ~env_name:Env_config_keeper.KeeperCodexWalks.hook_timeout_store_name
+      ~toml_key:Env_config_keeper.KeeperCodexWalks.hook_timeout_toml_key
+      ~value_kind:(Integer Number_unit.Seconds)
+      ~consumers:[ "Keeper_codex_walk_judge measurement" ]
+      ~category:Turn
+      "Seconds Codex waits for the walk hook to answer before it refuses the tool call"
+  ; shipped_file_setting
+      ~range:(int_range ~min:Env_config_keeper.KeeperCodexWalks.value_floor ())
+      ~effective:
+        (Reader
+           (fun () ->
+             display_int
+               (Env_config_keeper.KeeperCodexWalks.measure_unanswered_hook_timeout_sec ())))
+      ~env_name:Env_config_keeper.KeeperCodexWalks.measure_unanswered_hook_timeout_store_name
+      ~toml_key:Env_config_keeper.KeeperCodexWalks.measure_unanswered_hook_timeout_toml_key
+      ~value_kind:(Integer Number_unit.Seconds)
+      ~consumers:[ "Keeper_codex_walk_judge measurement" ]
+      ~category:Turn
+      "Seconds Codex waits in the measuring turn whose hook never answers; each call of that turn takes this long"
   ; setting
       ~range:
         (float_range

@@ -72,6 +72,9 @@ type t =
   | Slack_events  (** how long a read from Slack may take before an event is acknowledged *)
   | Slack_caches  (** how long Slack users.info answers stay and how many viewing contexts are kept *)
   | Patch_walks  (** how many patch walks run at once and how long their answers stay *)
+  | Codex_walks
+      (** the time limits of a Codex walk's hook and measurement, and the [exec] global
+          names recorded for the installed Codex *)
 [@@deriving enumerate]
 (* [all] is generated, so a table added to [t] is in it. *)
 

@@ -371,6 +371,37 @@ module KeeperPatchWalks : sig
   val answer_retention_days : unit -> int
 end
 
+(** The time limits of a walk on a Codex runtime and of the measurement that
+    admits one (RFC a-walk-runs-on-a-runtime-that-asks-first §4.2, §4.4).
+    Each value comes from the runtime file alone: the [*_store_name] names
+    are the keys the boot store keeps the file's values under. The [exec]
+    global names of the same table are a list and are read with the runtime
+    configuration ({!Runtime_toml_codex_walks}). *)
+module KeeperCodexWalks : sig
+  val measure_turn_timeout_store_name : string
+  val measure_turn_timeout_toml_key : string
+  val hook_timeout_store_name : string
+  val hook_timeout_toml_key : string
+  val measure_unanswered_hook_timeout_store_name : string
+  val measure_unanswered_hook_timeout_toml_key : string
+
+  (** The smallest value each of the three takes. The registry rows read it,
+      so the loader and the readers cannot disagree on the range. *)
+  val value_floor : int
+
+  (** Seconds one turn of the measurement may take, at least {!value_floor}. *)
+  val measure_turn_timeout_sec : unit -> int
+
+  (** Seconds Codex waits for the walk hook before it refuses the tool call,
+      at least {!value_floor}. A measuring turn and a walk give the hook the
+      same wait. *)
+  val hook_timeout_sec : unit -> int
+
+  (** The same wait in the measuring turn whose hook never answers, at least
+      {!value_floor}. *)
+  val measure_unanswered_hook_timeout_sec : unit -> int
+end
+
 (** {1 Keeper generated media} *)
 
 module KeeperGeneratedMedia : sig

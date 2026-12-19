@@ -224,6 +224,41 @@ max_concurrent = 2
 # be delivered is kept past this.
 answer_retention_days = 7
 
+[codex_walks]
+# A walk runs on a Codex runtime only after masc has measured the Codex
+# executable and model that would carry it: every tool they run asks the walk
+# hook first, or the candidate is refused. The measurement drives the
+# executable against stand-ins on this machine; no model is called.
+# Seconds one measuring turn may take, at least 1.
+measure_turn_timeout_sec = 180
+# Seconds Codex waits for the walk hook to answer before it refuses the tool
+# call, at least 1. A measuring turn and a walk give the hook the same wait.
+hook_timeout_sec = 20
+# The same wait in the measuring turn whose hook never answers, at least 1.
+# Each call of that turn takes this long.
+measure_unanswered_hook_timeout_sec = 3
+# The global names of Codex's script runner (exec), read and reviewed for the
+# installed Codex. The measurement reads the names again and compares them as a
+# whole set: a candidate with one name more or one fewer is refused, and the
+# refusal lists them. Read what a new name does before adding it here. An
+# empty list refuses every candidate that has exec. A file that leaves this
+# key out takes the list below. These are the 79 names of codex-cli 0.179.0.
+exec_globals = [
+  "ALL_TOOLS", "AggregateError", "Array", "ArrayBuffer", "AsyncDisposableStack",
+  "BigInt", "BigInt64Array", "BigUint64Array", "Boolean", "DataView", "Date",
+  "DisposableStack", "Error", "EvalError", "FinalizationRegistry", "Float16Array",
+  "Float32Array", "Float64Array", "Function", "Infinity", "Int16Array", "Int32Array",
+  "Int8Array", "Intl", "Iterator", "JSON", "Map", "Math", "NaN", "Number", "Object",
+  "Promise", "Proxy", "RangeError", "ReferenceError", "Reflect", "RegExp", "Set",
+  "String", "SuppressedError", "Symbol", "SyntaxError", "TypeError", "URIError",
+  "Uint16Array", "Uint32Array", "Uint8Array", "Uint8ClampedArray", "WeakMap", "WeakRef",
+  "WeakSet", "as_settled", "audio", "clearTimeout", "content", "decodeURI",
+  "decodeURIComponent", "encodeURI", "encodeURIComponent", "escape", "eval", "exit",
+  "generatedImage", "globalThis", "image", "isFinite", "isNaN", "load", "notify",
+  "parseFloat", "parseInt", "setTimeout", "store", "stream_settled", "text", "tools",
+  "undefined", "unescape", "yield_control",
+]
+
 [sandbox]
 # Docker --pids-limit for a hardened Keeper container, 32 or more.
 pids_limit = 128

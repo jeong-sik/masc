@@ -78,7 +78,9 @@ type ref_scope_error =
   }
 
 val read_refs_at_start :
-  base_path:string -> Keeper_secret_ref.read_summary * ref_scope_error list
+  base_path:string ->
+  on_read:(unit -> unit) ->
+  Keeper_secret_ref.read_summary * ref_scope_error list
 (** Read the references of every scope under [.masc/secrets] once. The server
     calls it before Keepers start. A scope whose [refs.toml] does not load is
     returned in the list and not read. *)

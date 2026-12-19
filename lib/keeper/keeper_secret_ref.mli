@@ -57,6 +57,7 @@ val empty_summary : read_summary
 val read_scopes :
   base_path:string ->
   secrets_dir:string ->
+  on_read:(unit -> unit) ->
   (string * (string * One_password_ref.t) list) list ->
   read_summary
 (** Read every reference of each [(root, refs)] once with
@@ -66,4 +67,8 @@ val read_scopes :
     reference it reads neither the token nor runs [op]. A missing setting, a
     token file under the config root or [secrets_dir] (both read by Keeper
     sandboxes), or a failed [op]
-    stores [Read_failed] for each reference it covers. *)
+    stores [Read_failed] for each reference it covers. [on_read] runs after
+    each reference, so a caller under a progress watchdog can report that it
+    is not stuck. The token file must be absolute, owned by the server's user in a
+    folder only that user can write, readable by its owner alone, and [op]
+    must be an absolute path. *)

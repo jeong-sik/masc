@@ -1890,10 +1890,14 @@ enabled = true
 # under .masc. Set these two to turn it on:
 #   op = "/opt/homebrew/bin/op"
 #   service_account_token_file = "/path/outside/the/config/root/op-token"
-# The token file must not sit under the config root or .masc/secrets, which
+# Both paths are absolute. The token file is readable by its owner alone
+# (chmod 600) and must not sit under the config root or .masc/secrets, which
 # Keeper sandboxes can read. Give the service account one vault for masc.
-# Seconds one `op read` may run, more than 0.
-read_timeout_sec = 30.0
+# Seconds one `op read` may run, more than 0 and at most 20. The server
+# reads references before Keepers start, one at a time, and the startup
+# watchdog stops a server that shows no progress for
+# bootstrap.startup_stall_sec (at least 30).
+read_timeout_sec = 15.0
 
 [slack_socket]
 # Seconds between WebSocket Pings on each Slack Socket Mode connection, more

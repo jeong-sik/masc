@@ -480,7 +480,12 @@ let admitted_secret_name ~(endpoint : Exec_ssh_endpoint.t) name =
 
 let secret_env_for_keeper ~base_path ~keeper_name
     ~(endpoint : Exec_ssh_endpoint.t) =
-  match Keeper_secret_projection.env_entries_for_keeper ~base_path ~keeper_name with
+  match
+    Keeper_secret_projection.env_entries_named
+      ~base_path
+      ~keeper_name
+      ~names:endpoint.env_allowlist
+  with
   | Error detail ->
     Error (Printf.sprintf "remote_ssh_secret_env_unreadable: %s" detail)
   | Ok entries ->

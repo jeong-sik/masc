@@ -22,4 +22,4 @@ val read_timeout_toml_key : string
 
 val read_timeout_sec : unit -> float
 (** How long one [op read] may run. The runtime.toml loader refuses a value
-    that is not more than zero. *)
+    that is not more than zero or is more than 20 seconds. *)

@@ -36,6 +36,17 @@ let contains ~sub text =
   loop 0
 ;;
 
+let with_putenv name value f =
+  let previous = Sys.getenv_opt name in
+  Unix.putenv name value;
+  Fun.protect
+    ~finally:(fun () ->
+      match previous with
+      | Some value -> Unix.putenv name value
+      | None -> Unix.unsetenv name)
+    f
+;;
+
 let keeper = "keeper-a"
 let token = "test-token-0123456789"
 
@@ -51,6 +62,7 @@ let fake_op ~dir =
         printf '%%s token=%%s leak=%%s\\n' \"$3\" \"${OP_SERVICE_ACCOUNT_TOKEN:-none}\" \"${MASC_TEST_SERVER_ONLY:-none}\" >> %s\n\
         case \"$3\" in\n\
         */fail) echo '[ERROR] could not read secret' >&2; exit 1;;\n\
+        */echo-token) echo \"[ERROR] rejected token $OP_SERVICE_ACCOUNT_TOKEN\" >&2; exit 1;;\n\
         *) printf 'value-for-%%s' \"${3##*/}\";;\n\
         esac\n"
        (Filename.quote calls));
@@ -126,9 +138,13 @@ let test_read_once_then_never_on_prepare () =
   let base_path, scope, op, calls, token_file = setup () in
   write_file (Filename.concat scope "refs.toml") (refs "A = \"op://vault/item/a\"\n");
   write_file (Filename.concat scope "env/FILE_VALUE") "held-in-a-file\n";
-  Unix.putenv "MASC_TEST_SERVER_ONLY" "server-env";
+  with_putenv "MASC_TEST_SERVER_ONLY" "server-env" @@ fun () ->
   with_settings ~op ~token_file @@ fun () ->
-  let summary, errors = Projection.read_refs_at_start ~base_path in
+  let beats = ref 0 in
+  let summary, errors =
+    Projection.read_refs_at_start ~base_path ~on_read:(fun () -> incr beats)
+  in
+  check int "one beat per reference" 1 !beats;
   check int "read" 1 summary.Ref.read;
   check int "failed" 0 summary.Ref.failed;
   check int "scope errors" 0 (List.length errors);
@@ -151,7 +167,7 @@ let test_failed_ref_refuses_and_is_not_read_again () =
   let base_path, scope, op, calls, token_file = setup () in
   write_file (Filename.concat scope "refs.toml") (refs "A = \"op://vault/item/fail\"\n");
   with_settings ~op ~token_file @@ fun () ->
-  let summary, _ = Projection.read_refs_at_start ~base_path in
+  let summary, _ = Projection.read_refs_at_start ~base_path ~on_read:ignore in
   check int "failed" 1 summary.Ref.failed;
   for _ = 1 to 5 do
     match entries ~base_path with
@@ -169,7 +185,7 @@ let test_same_name_in_file_and_ref_is_refused () =
   write_file (Filename.concat scope "refs.toml") (refs "A = \"op://vault/item/a\"\n");
   write_file (Filename.concat scope "env/A") "file\n";
   with_settings ~op ~token_file @@ fun () ->
-  ignore (Projection.read_refs_at_start ~base_path);
+  ignore (Projection.read_refs_at_start ~base_path ~on_read:ignore);
   match entries ~base_path with
   | Ok _ -> fail "a name held twice in one scope must be refused"
   | Error reason -> check bool "says both" true (contains ~sub:"both" reason)
@@ -179,7 +195,7 @@ let test_ref_added_after_start_is_not_read () =
   with_eio @@ fun () ->
   let base_path, scope, op, calls, token_file = setup () in
   with_settings ~op ~token_file @@ fun () ->
-  ignore (Projection.read_refs_at_start ~base_path);
+  ignore (Projection.read_refs_at_start ~base_path ~on_read:ignore);
   write_file (Filename.concat scope "refs.toml") (refs "A = \"op://vault/item/a\"\n");
   (match entries ~base_path with
    | Ok _ -> fail "an unread reference must refuse the Keeper"
@@ -194,7 +210,7 @@ let test_token_under_secrets_is_refused () =
   write_file token_file token;
   write_file (Filename.concat scope "refs.toml") (refs "A = \"op://vault/item/a\"\n");
   with_settings ~op ~token_file @@ fun () ->
-  let summary, _ = Projection.read_refs_at_start ~base_path in
+  let summary, _ = Projection.read_refs_at_start ~base_path ~on_read:ignore in
   check int "failed" 1 summary.Ref.failed;
   check int "op never ran" 0 (List.length (lines calls));
   match entries ~base_path with
@@ -206,7 +222,7 @@ let test_no_refs_runs_nothing () =
   with_eio @@ fun () ->
   let base_path, scope, _op, _calls, _ = setup () in
   write_file (Filename.concat scope "env/FILE_VALUE") "held-in-a-file\n";
-  let summary, errors = Projection.read_refs_at_start ~base_path in
+  let summary, errors = Projection.read_refs_at_start ~base_path ~on_read:ignore in
   check int "read" 0 summary.Ref.read;
   check int "failed" 0 summary.Ref.failed;
   check int "errors" 0 (List.length errors)
@@ -219,6 +235,100 @@ let test_named_reader_skips_unneeded_refs () =
   write_file (Filename.concat scope "env/GH_TOKEN") "gh-file-token\n";
   match Projection.env_entries_named ~base_path ~keeper_name:keeper ~names:[ "GH_TOKEN" ] with
   | Ok got -> check (list (pair string string)) "only the asked name" [ "GH_TOKEN", "gh-file-token" ] got
+  | Error reason -> fail reason
+;;
+
+
+let refused_with ~sub = function
+  | Ok _ -> failf "expected a refusal containing %S" sub
+  | Error reason -> check bool sub true (contains ~sub reason)
+;;
+
+let test_unset_op_refuses () =
+  with_eio @@ fun () ->
+  let base_path, scope, _op, calls, _ = setup () in
+  write_file (Filename.concat scope "refs.toml") (refs "A = \"op://vault/item/a\"\n");
+  let summary, _ = Projection.read_refs_at_start ~base_path ~on_read:ignore in
+  check int "failed" 1 summary.Ref.failed;
+  check int "op never ran" 0 (List.length (lines calls));
+  refused_with ~sub:"one_password.op is not set" (entries ~base_path)
+;;
+
+let test_token_readable_by_others_is_refused () =
+  with_eio @@ fun () ->
+  let base_path, scope, op, calls, token_file = setup () in
+  Unix.chmod token_file 0o644;
+  write_file (Filename.concat scope "refs.toml") (refs "A = \"op://vault/item/a\"\n");
+  with_settings ~op ~token_file @@ fun () ->
+  ignore (Projection.read_refs_at_start ~base_path ~on_read:ignore);
+  check int "op never ran" 0 (List.length (lines calls));
+  refused_with ~sub:"chmod 600" (entries ~base_path)
+;;
+
+let test_op_message_is_masked () =
+  with_eio @@ fun () ->
+  let base_path, scope, op, _calls, token_file = setup () in
+  write_file (Filename.concat scope "refs.toml") (refs "A = \"op://vault/item/echo-token\"\n");
+  with_settings ~op ~token_file @@ fun () ->
+  ignore (Projection.read_refs_at_start ~base_path ~on_read:ignore);
+  match entries ~base_path with
+  | Ok _ -> fail "a failed reference must refuse the Keeper"
+  | Error reason ->
+    check bool "op's reason is kept" true (contains ~sub:"rejected token" reason);
+    check bool "the token is masked" false (contains ~sub:token reason)
+;;
+
+let test_keeper_file_overrides_base_reference () =
+  with_eio @@ fun () ->
+  let base_path, scope, op, _calls, token_file = setup () in
+  let base = Filename.concat (Filename.dirname scope) "base" in
+  write_file (Filename.concat base "refs.toml") (refs "A = \"op://vault/item/a\"\nB = \"op://vault/item/b\"\n");
+  write_file (Filename.concat scope "env/A") "keeper-file\n";
+  with_settings ~op ~token_file @@ fun () ->
+  ignore (Projection.read_refs_at_start ~base_path ~on_read:ignore);
+  match entries ~base_path with
+  | Ok got ->
+    check (list (pair string string)) "keeper scope wins"
+      [ "B", "value-for-b"; "A", "keeper-file" ]
+      got
+  | Error reason -> fail reason
+;;
+
+let test_bad_refs_file_is_reported_and_refuses () =
+  with_eio @@ fun () ->
+  let base_path, scope, _op, calls, _ = setup () in
+  write_file (Filename.concat scope "refs.toml") "[files]\nA = \"op://vault/item/a\"\n";
+  let _, errors = Projection.read_refs_at_start ~base_path ~on_read:ignore in
+  check (list string) "the scope is reported" [ scope ]
+    (List.map (fun e -> e.Projection.scope_root) errors);
+  check int "op never ran" 0 (List.length (lines calls));
+  refused_with ~sub:"only an [env] table" (entries ~base_path)
+;;
+
+let test_env_write_over_a_reference_is_refused () =
+  with_eio @@ fun () ->
+  let base_path, scope, _op, _calls, _ = setup () in
+  write_file (Filename.concat scope "refs.toml") (refs "A = \"op://vault/item/a\"\n");
+  refused_with ~sub:"is a reference"
+    (Projection.set_env_entry ~base_path ~keeper_name:keeper
+       ~scope:Projection.Keeper_secret ~name:"A" ~value:"file");
+  check bool "no file written" false (Sys.file_exists (Filename.concat scope "env/A"))
+;;
+
+let test_token_never_reaches_keeper_env () =
+  with_eio @@ fun () ->
+  let base_path, scope, op, _calls, token_file = setup () in
+  write_file (Filename.concat scope "refs.toml") (refs "A = \"op://vault/item/a\"\n");
+  with_putenv "OP_SERVICE_ACCOUNT_TOKEN" token @@ fun () ->
+  with_settings ~op ~token_file @@ fun () ->
+  ignore (Projection.read_refs_at_start ~base_path ~on_read:ignore);
+  match Projection.local_env_for_keeper ~base_path ~keeper_name:keeper () with
+  | Ok (Some env) ->
+    check bool "the reference value is there" true (Array.mem "A=value-for-a" env);
+    check bool "no token name" false
+      (Array.exists (fun entry -> contains ~sub:"OP_SERVICE_ACCOUNT_TOKEN" entry) env);
+    check bool "no token value" false (Array.exists (fun entry -> contains ~sub:token entry) env)
+  | Ok None -> fail "no environment"
   | Error reason -> fail reason
 ;;
 
@@ -238,7 +348,7 @@ let test_value_is_masked_and_never_written () =
   let base_path, scope, op, _calls, token_file = setup () in
   write_file (Filename.concat scope "refs.toml") (refs "A = \"op://vault/item/a\"\n");
   with_settings ~op ~token_file @@ fun () ->
-  ignore (Projection.read_refs_at_start ~base_path);
+  ignore (Projection.read_refs_at_start ~base_path ~on_read:ignore);
   ignore (entries ~base_path);
   let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name:keeper in
   let shown = Keeper_secret_redaction.redact_text redaction "echo value-for-a done" in
@@ -270,6 +380,18 @@ let () =
             test_named_reader_skips_unneeded_refs
         ; test_case "a value is masked and never written" `Quick
             test_value_is_masked_and_never_written
+        ; test_case "an unset op refuses" `Quick test_unset_op_refuses
+        ; test_case "a token others can read is refused" `Quick
+            test_token_readable_by_others_is_refused
+        ; test_case "op's message is masked" `Quick test_op_message_is_masked
+        ; test_case "a keeper file overrides a base reference" `Quick
+            test_keeper_file_overrides_base_reference
+        ; test_case "a bad refs.toml is reported and refuses" `Quick
+            test_bad_refs_file_is_reported_and_refuses
+        ; test_case "an env write over a reference is refused" `Quick
+            test_env_write_over_a_reference_is_refused
+        ; test_case "the token never reaches the keeper env" `Quick
+            test_token_never_reaches_keeper_env
         ] )
     ]
 ;;

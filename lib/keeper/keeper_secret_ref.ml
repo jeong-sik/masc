@@ -69,7 +69,10 @@ let parse_refs_file content =
     match value with
     | Otoml.TomlString text ->
       Result.map (fun reference -> name, reference) (One_password_ref.parse text)
-    | _ -> Error (Printf.sprintf "[env] %s in %s must be a string" name refs_file_name)
+    | Otoml.TomlTable _ | Otoml.TomlInlineTable _ | Otoml.TomlArray _ | Otoml.TomlTableArray _
+    | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
+    | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ ->
+      Error (Printf.sprintf "[env] %s in %s must be a string" name refs_file_name)
   in
   let rec entries acc = function
     | [] -> Ok (List.rev acc)
@@ -88,14 +91,20 @@ let parse_refs_file content =
        (match List.assoc_opt env_table top with
         | None -> Ok []
         | Some (Otoml.TomlTable items | Otoml.TomlInlineTable items) -> entries [] items
-        | Some _ -> Error (Printf.sprintf "[env] in %s must be a table" refs_file_name)))
-  | Ok _ -> Error (Printf.sprintf "%s must be a TOML table" refs_file_name)
+        | Some
+            ( Otoml.TomlString _ | Otoml.TomlArray _ | Otoml.TomlTableArray _ | Otoml.TomlInteger _
+            | Otoml.TomlFloat _ | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
+            | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ ) ->
+          Error (Printf.sprintf "[env] in %s must be a table" refs_file_name)))
+  | Ok
+      ( Otoml.TomlString _ | Otoml.TomlArray _ | Otoml.TomlTableArray _ | Otoml.TomlInteger _
+      | Otoml.TomlFloat _ | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
+      | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ ) ->
+    Error (Printf.sprintf "%s must be a TOML table" refs_file_name)
 ;;
 
-type key =
-  { root : string
-  ; name : string
-  }
+(* The scope root and the env name. *)
+type key = string * string
 
 type outcome =
   | Read of string
@@ -121,20 +130,20 @@ let generation () = Atomic.get generation_counter
 
 let lookup ~root ~name reference =
   Mutex.protect lock (fun () ->
-    match Hashtbl.find_opt table { root; name } with
-    | Some { reference = read; outcome = Read value } when One_password_ref.equal read reference ->
-      Value value
-    | Some { reference = read; outcome = Failed reason } when One_password_ref.equal read reference
-      -> Read_failed reason
+    match Hashtbl.find_opt table (root, name) with
+    | Some { reference = read; outcome } when One_password_ref.equal read reference ->
+      (match outcome with
+       | Read value -> Value value
+       | Failed reason -> Read_failed reason)
     | Some _ | None -> Not_read)
 ;;
 
 let values_under ~roots =
   Mutex.protect lock (fun () ->
     Hashtbl.fold
-      (fun key entry acc ->
+      (fun (root, _name) entry acc ->
          match entry.outcome with
-         | Read value when List.exists (String.equal key.root) roots -> value :: acc
+         | Read value when List.exists (String.equal root) roots -> value :: acc
          | Read _ | Failed _ -> acc)
       table
       [])
@@ -144,17 +153,22 @@ type reader = One_password_ref.t -> (string, string) result
 
 let stderr_excerpt_bytes = 300
 
-let first_line text =
+(* The refusal carries op's first stderr line, masked: shape patterns, and
+   the token in case op ever echoes it. *)
+let op_reason ~token text =
   let line =
     match String.index_opt text '\n' with
     | None -> text
     | Some i -> String.sub text 0 i
   in
-  let line = String.trim line in
+  let line =
+    Re.replace_string (Re.compile (Re.str token)) ~by:"***" (String.trim line)
+    |> Secret_patterns.redact_text
+  in
   if String.length line > stderr_excerpt_bytes then String.sub line 0 stderr_excerpt_bytes else line
 ;;
 
-let run_op ~op ~env ~timeout_sec reference =
+let run_op ~op ~token ~env ~timeout_sec reference =
   match
     Process_eio.run_argv_with_status_split_or_refusal
       ~timeout_sec
@@ -165,7 +179,8 @@ let run_op ~op ~env ~timeout_sec reference =
   | Ok (status, stdout, stderr) ->
     (match Process_eio.exit_reason_of_status status with
      | Process_eio.Completed 0 -> Ok stdout
-     | Process_eio.Completed code -> Error (Printf.sprintf "op exited %d: %s" code (first_line stderr))
+     | Process_eio.Completed code ->
+       Error (Printf.sprintf "op exited %d: %s" code (op_reason ~token stderr))
      | Process_eio.Timed_out -> Error (Printf.sprintf "op read ran past %gs" timeout_sec)
      | Process_eio.Signaled signal -> Error (Printf.sprintf "op was killed by signal %d" signal)
      | Process_eio.Stopped signal -> Error (Printf.sprintf "op was stopped by signal %d" signal))
@@ -200,12 +215,25 @@ let read_token ~base_path ~secrets_dir token_file =
   with
   | Some reason -> Error reason
   | None ->
-    (match Fs_compat.load_owned_regular_file ~ownership_root:(Filename.dirname token_file) token_file with
+    (match
+       Fs_compat.load_owned_regular_file_with_snapshot
+         ~owner_uid:(Unix.getuid ())
+         ~ownership_root:(Filename.dirname token_file)
+         token_file
+     with
      | Ok None -> Error (Printf.sprintf "%s names no file" Env_config_secret_refs.token_file_toml_key)
-     | Ok (Some content) ->
-       (match Secret_text.strip_one_final_newline content |> String.trim with
-        | "" -> Error (Printf.sprintf "%s holds an empty token" Env_config_secret_refs.token_file_toml_key)
-        | token -> Ok token)
+     | Ok (Some { Fs_compat.content; snapshot }) ->
+       if snapshot.Fs_compat.permissions land 0o077 <> 0
+       then
+         Error
+           (Printf.sprintf
+              "%s may be read by other users; chmod 600 it"
+              Env_config_secret_refs.token_file_toml_key)
+       else (
+         match Secret_text.strip_one_final_newline content |> String.trim with
+         | "" ->
+           Error (Printf.sprintf "%s holds an empty token" Env_config_secret_refs.token_file_toml_key)
+         | token -> Ok token)
      | Error err ->
        Error
          (Printf.sprintf
@@ -221,6 +249,8 @@ let op_reader ~base_path ~secrets_dir : (reader, string) result =
   | None, _ -> Error (Printf.sprintf "%s is not set in runtime.toml" Env_config_secret_refs.op_toml_key)
   | Some _, None ->
     Error (Printf.sprintf "%s is not set in runtime.toml" Env_config_secret_refs.token_file_toml_key)
+  | Some op, Some _ when Filename.is_relative op ->
+    Error (Printf.sprintf "%s must be an absolute path" Env_config_secret_refs.op_toml_key)
   | Some op, Some token_file ->
     (match read_token ~base_path ~secrets_dir token_file with
      | Error _ as err -> err
@@ -232,7 +262,7 @@ let op_reader ~base_path ~secrets_dir : (reader, string) result =
        in
        let env = Array.of_list (("OP_SERVICE_ACCOUNT_TOKEN=" ^ token) :: home) in
        let timeout_sec = Env_config_secret_refs.read_timeout_sec () in
-       Ok (run_op ~op ~env ~timeout_sec))
+       Ok (run_op ~op ~token ~env ~timeout_sec))
 ;;
 
 let claim key =
@@ -260,10 +290,10 @@ type read_summary =
 
 let empty_summary = { read = 0; failed = 0; skipped_in_flight = 0 }
 
-let read_scope ~(reader : (reader, string) result) ~root refs summary =
+let read_scope ~(reader : (reader, string) result) ~on_read ~root refs summary =
   List.fold_left
     (fun summary (name, reference) ->
-       let key = { root; name } in
+       let key = root, name in
        if not (claim key)
        then { summary with skipped_in_flight = summary.skipped_in_flight + 1 }
        else
@@ -279,6 +309,7 @@ let read_scope ~(reader : (reader, string) result) ~root refs summary =
                    | Error reason -> Failed reason)
               in
               store key { reference; outcome };
+              on_read ();
               match outcome with
               | Read _ -> { summary with read = summary.read + 1 }
               | Failed _ -> { summary with failed = summary.failed + 1 }))
@@ -286,13 +317,13 @@ let read_scope ~(reader : (reader, string) result) ~root refs summary =
     refs
 ;;
 
-let read_scopes ~base_path ~secrets_dir scopes =
+let read_scopes ~base_path ~secrets_dir ~on_read scopes =
   match List.filter (fun (_, refs) -> refs <> []) scopes with
   | [] -> empty_summary
   | scopes ->
     let reader = op_reader ~base_path ~secrets_dir in
     List.fold_left
-      (fun summary (root, refs) -> read_scope ~reader ~root refs summary)
+      (fun summary (root, refs) -> read_scope ~reader ~on_read ~root refs summary)
       empty_summary
       scopes
 ;;

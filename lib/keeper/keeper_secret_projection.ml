@@ -217,7 +217,8 @@ let load_env_entries env_root =
 (* A scope's [refs.toml] names values by 1Password reference. The values
    come from what the server read last ([Keeper_secret_ref.lookup]), never
    from a read here: this runs for every command a Keeper prepares. *)
-let reread_hint = "the server reads references when it starts"
+let reread_hint =
+  "the masc server reads references when it starts, and only that process holds them"
 
 let load_scope_refs root =
   let path = Filename.concat root Keeper_secret_ref.refs_file_name in
@@ -616,7 +617,24 @@ let set_env_entry ~base_path ~keeper_name ~scope ~name ~value =
       | Ok value ->
         let info = secret_root_info_for_scope ~base_path ~keeper_name scope in
         let env_root = Filename.concat info.root "env" in
-        (match ensure_secret_directory ~label:"root" info.root with
+        (* A file beside a reference of the same name refuses every Keeper
+           above the scope, so the write is refused here instead. *)
+        let named_by_reference =
+          match load_scope_refs info.root with
+          | Ok refs -> Ok (List.mem_assoc name refs)
+          | Error _ as err -> err
+        in
+        (match
+           Result.bind named_by_reference (fun named ->
+             if named
+             then
+               Error
+                 (Printf.sprintf
+                    "keeper secret %s is a reference in %s; change it there"
+                    name
+                    (Filename.concat info.root Keeper_secret_ref.refs_file_name))
+             else ensure_secret_directory ~label:"root" info.root)
+         with
          | Error _ as err -> err
          | Ok () ->
            (match ensure_secret_directory ~label:"env" env_root with
@@ -1033,7 +1051,7 @@ type ref_scope_error =
 (* Every scope under [.masc/secrets]: base and each Keeper's. A scope whose
    [refs.toml] does not load is reported and read no further; the Keepers
    above it are refused by [load_scope_env_entries] with the same reason. *)
-let read_refs_at_start ~base_path =
+let read_refs_at_start ~base_path ~on_read =
   let dir = Filename.concat (Common.masc_dir_from_base_path ~base_path) secrets_dirname in
   let roots =
     if not (path_exists dir)
@@ -1044,7 +1062,12 @@ let read_refs_at_start ~base_path =
            let root = Filename.concat dir name in
            match reject_symlink ~kind:File_source root with
            | Ok { Unix.st_kind = Unix.S_DIR; _ } -> Some root
-           | Ok _ | Error _ -> None))
+           | Ok
+               { Unix.st_kind =
+                   Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK
+               ; _
+               }
+           | Error _ -> None))
         (list_dir_sorted dir)
   in
   match roots with
@@ -1059,5 +1082,5 @@ let read_refs_at_start ~base_path =
            | Error reason -> Either.Right { scope_root = root; reason })
         roots
     in
-    Keeper_secret_ref.read_scopes ~base_path ~secrets_dir:dir scopes, errors
+    Keeper_secret_ref.read_scopes ~base_path ~secrets_dir:dir ~on_read scopes, errors
 ;;

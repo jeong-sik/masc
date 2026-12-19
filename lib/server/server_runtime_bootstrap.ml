@@ -1786,7 +1786,11 @@ let activate_owner_state
   boot_stage "lazy_tasks.end";
   boot_stage "keeper_secret_refs.begin";
   (let base_path = (Mcp_server.workspace_config state).base_path in
-   let summary, scope_errors = Keeper_secret_projection.read_refs_at_start ~base_path in
+   (* One read may wait [one_password.read_timeout_sec]; a beat after each
+      keeps the startup watchdog from taking a slow 1Password for a hang. *)
+   let summary, scope_errors =
+     Keeper_secret_projection.read_refs_at_start ~base_path ~on_read:Startup_progress.beat
+   in
    List.iter
      (fun { Keeper_secret_projection.scope_root; reason } ->
         Log.Server.warn "keeper secret refs in %s not read: %s" scope_root reason)

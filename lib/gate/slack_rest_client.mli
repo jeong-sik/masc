@@ -1,6 +1,6 @@
 (** Slack_rest_client — outbound Slack Web API.
 
-    Thin wrapper over {!Masc_http_client.post_sync}, mirroring
+    Thin wrapper over {!Masc_http_client.post_response_sync}, mirroring
     {!Discord_rest_client}. The bot token ([xoxb-...]) for outbound REST is
     distinct from the app token ([xapp-...]) the inbound Socket Mode client
     ({!Slack_socket_client}) uses for [apps.connections.open].
@@ -68,8 +68,48 @@ val retry_after_sec : (string * string) list -> float option
 
 val default_http_timeout_sec : float
 (** Default deadline (seconds) for the outbound calls below. Effective only
-    when the caller also threads [~clock] ({!Masc_http_client.post_sync} needs
-    both); clock-less callers stay unbounded. *)
+    when the caller also threads [~clock] ({!Masc_http_client.post_response_sync}
+    needs both); clock-less callers stay unbounded. *)
+
+(** What a call does when Slack answers HTTP 429. Slack applies nothing of a
+    call it refused that way (https://docs.slack.dev/apis/web-api/rate-limits),
+    so a second try cannot apply it twice. *)
+type rate_limit_wait =
+  | Wait_once
+      (** Wait out the [Retry-After] and send the same call once more, with
+          what the first try and the wait left of the call's time, when that
+          is as long as the first try took. *)
+  | Return_at_once  (** Hand the 429 answer back. *)
+
+(** How {!resend_after_rate_limit} reads the time and waits. *)
+type pause =
+  { now : unit -> float
+  ; sleep : float -> unit
+  }
+
+val resend_after_rate_limit :
+  wait:rate_limit_wait ->
+  pause:pause option ->
+  timeout_sec:float ->
+  (timeout_sec:float -> (Masc_http_client.response, string) result) ->
+  (Masc_http_client.response, string) result
+(** The rule of {!send}, given how to [post]. The second try's time is
+    [timeout_sec] less the first try and the wait, and there is no second
+    try when nothing is left. Without [pause] it never waits. *)
+
+val send :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  wait:rate_limit_wait ->
+  timeout_sec:float ->
+  string * (string * string) list * string ->
+  (Masc_http_client.response, error) result
+(** The one way masc sends a Slack POST: [POST url] with [headers] and
+    [body]. A Web API call's [url] comes from {!Slack_web_method.url}. Every
+    Web API call of this module goes through it with [Wait_once]; the file
+    upload to the URL Slack names goes through it with [Return_at_once],
+    because that host is not the Web API. It waits only with a [clock]. A
+    failure to reach Slack is [Network]; any HTTP answer, a last 429
+    included, is [Ok], for the caller's parse to read. *)
 
 val send_message :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
@@ -127,6 +167,27 @@ val edit_message :
 (** [chat.update] replacing an existing Slack message's fallback [text] and
     optional Block Kit [blocks] (pass [~blocks:[]] to clear blocks or
     [~blocks:settled_blocks] to replace interactive buttons). *)
+
+val post_message_body :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  token:string ->
+  string ->
+  (string option, error) result
+(** [chat.postMessage] with a JSON body its caller built, such as the
+    Keeper's blocks with a text fallback. [Some ts] names the posted message;
+    [None] is a post Slack took without naming it. A missing [ok] is
+    [Other]. *)
+
+val delete_message :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  token:string ->
+  channel_id:string ->
+  ts:string ->
+  unit ->
+  (unit, error) result
+(** [chat.delete] of the message [ts] in [channel_id]. *)
 
 val build_edit_message_request :
   token:string ->
@@ -554,9 +615,7 @@ val add_reaction :
   unit ->
   (reaction_outcome, add_reaction_error) result
 (** [reactions.add] on the message [timestamp] (its [ts]) in [channel_id].
-    With [clock], a rate limit whose wait fits in
-    {!default_http_timeout_sec} is waited out and the request sent once
-    more. *)
+    A rate limit is waited out once as {!send} does with [Wait_once]. *)
 
 val build_add_reaction_request :
   token:string ->
@@ -635,9 +694,8 @@ val users_conversations :
   (users_conversations_ok, error) result
 (** One page of the non-archived channels of one type that the bot is in.
     A token without that type's read scope gets [missing_scope] as a typed
-    {!Slack_api} error. On HTTP 429 with a [Retry-After] no longer than the
-    default request timeout, it waits that long once and asks again; a second
-    429 is an {!Http_status}. *)
+    {!Slack_api} error. A rate limit is waited out once as {!send} does
+    with [Wait_once]; a 429 that stays is an {!Http_status}. *)
 
 (** {1 Private file download ([files:read])}
 

@@ -882,6 +882,80 @@ let test_remove_reaction_reads_no_reaction_as_absent () =
   | Ok _ | Error (R.Rate_limited _ | R.Server_error _ | R.Transport _) ->
     fail "already_reacted does not settle a remove"
 
+(* RFC a-slack-app-is-one-keepers-agent §3.8: a call Slack refused with 429
+   waits once when the wait fits in its time, and goes again with what is
+   left. Every Slack call goes through this rule. *)
+let answered status headers : Masc_http_client.response = { status; headers; body = "{}" }
+
+(* A clock that each post moves on by [post_takes], and the waits asked of
+   it. *)
+let clock ~post_takes =
+  let time = ref 0. in
+  let waits = ref [] in
+  let pause =
+    { R.now = (fun () -> !time)
+    ; sleep =
+        (fun seconds ->
+          waits := seconds :: !waits;
+          time := !time +. seconds)
+    }
+  in
+  let tick () = time := !time +. post_takes in
+  waits, pause, tick
+
+let posts ~tick answers =
+  let asked = ref [] in
+  let remaining = ref answers in
+  let post ~timeout_sec =
+    asked := timeout_sec :: !asked;
+    tick ();
+    match !remaining with
+    | answer :: rest ->
+      remaining := rest;
+      Ok answer
+    | [] -> Error "no more answers"
+  in
+  asked, post
+
+let status_of = function
+  | Ok (response : Masc_http_client.response) -> response.status
+  | Error message -> failf "transport failed: %s" message
+
+let test_a_rate_limit_that_fits_waits_once () =
+  let waits, pause, tick = clock ~post_takes:1.0 in
+  let asked, post =
+    posts ~tick [ answered 429 [ "Retry-After", "2" ]; answered 200 [] ]
+  in
+  let answer =
+    R.resend_after_rate_limit ~wait:R.Wait_once ~pause:(Some pause) ~timeout_sec:10.0 post
+  in
+  check int "the second answer is returned" 200 (status_of answer);
+  check (list (float 0.)) "Slack's wait is kept" [ 2.0 ] !waits;
+  check (list (float 0.)) "the second try gets what the first try and the wait left"
+    [ 10.0; 7.0 ] (List.rev !asked)
+
+let test_a_rate_limit_that_does_not_fit_is_the_answer () =
+  (* Each post takes [post_takes] of the 10 seconds. *)
+  let cases =
+    [ "a wait as long as what is left", 1.0, R.Wait_once, [ "Retry-After", "9" ], true
+    ; "a second try with less time than the first took", 2.0, R.Wait_once,
+      [ "Retry-After", "7" ], true
+    ; "no Retry-After", 1.0, R.Wait_once, [], true
+    ; "a caller that must finish soon", 1.0, R.Return_at_once, [ "Retry-After", "1" ], true
+    ; "no clock to wait with", 1.0, R.Wait_once, [ "Retry-After", "1" ], false
+    ]
+  in
+  List.iter
+    (fun (label, post_takes, wait, headers, with_clock) ->
+       let waits, pause, tick = clock ~post_takes in
+       let asked, post = posts ~tick [ answered 429 headers; answered 200 [] ] in
+       let pause = if with_clock then Some pause else None in
+       let answer = R.resend_after_rate_limit ~wait ~pause ~timeout_sec:10.0 post in
+       check int (label ^ ": the 429 is the answer") 429 (status_of answer);
+       check int (label ^ ": asked once") 1 (List.length !asked);
+       check (list (float 0.)) (label ^ ": no wait") [] !waits)
+    cases
+
 let () =
   run "Slack_rest_client"
     [
@@ -992,6 +1066,13 @@ let () =
             test_parse_users_info_blank_names_are_absent;
           test_case "failures are typed" `Quick
             test_parse_users_info_failures_are_typed;
+        ] );
+      ( "rate_limit",
+        [
+          test_case "a rate limit that fits waits once" `Quick
+            test_a_rate_limit_that_fits_waits_once;
+          test_case "a rate limit that does not fit is the answer" `Quick
+            test_a_rate_limit_that_does_not_fit_is_the_answer;
         ] );
       ( "edit_and_ephemeral",
         [

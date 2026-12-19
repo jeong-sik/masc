@@ -72,6 +72,8 @@ masc 가 넘기는 인자는 이렇다.
 | G2·G3 | 설정, 안에서 밖 폴더를 가리키는 폴더 링크를 `Grep`·`Glob` | 거절 |
 | G4 | 설정, `<작업 폴더>/../밖/파일` | 거절 |
 | G6·G7 | 설정, 작업 폴더 전체 `Grep`·`Glob`(안에 밖을 가리키는 링크 둘) | 링크를 따라가지 않음 |
+| H1 | 설정, MCP 도구가 크기 한도를 넘는 결과를 냄. 클라이언트가 그 결과를 자기 설정 폴더(작업 폴더 밖)에 저장하고, 모델이 그 파일을 `Read`(offset·limit) | 읽힘. 이 대화의 저장 결과는 예외다 |
+| H2 | 설정, 같은 설정 폴더의 다른 파일 `Read` | 거절 |
 | D1 | 허용 없음 + `--add-dir <밖 폴더>`, 그 폴더 파일 | 읽힘 |
 | G1 | 설정 + `--add-dir <밖 폴더>`, 그 폴더 파일 | 읽힘 |
 | F1 | 지금 `full` 인자, `Bash` | 거절(`dontAsk`). 셸이 돌지 않는다 |
@@ -183,6 +185,7 @@ Codex `full` 의 거절 목록은 두 폴더뿐이다. 서버가 쓰는 비밀 �
   - 옛 대화를 옮기는 코드는 만들지 않는다(hard cut). Keeper 기록은 MASC 쪽에 남는다.
 - Upgrade notes 에 적는 것:
   - 바꾼 뒤 첫 턴은 Claude Code Keeper 마다 새 클라이언트 대화다.
+  - 바꿀 때 승인 Gate 에서 기다리던 Claude Code 턴은 이어 하지 못하고 끝난다(`Gate_continuation_unresumable`).
   - Claude Code Keeper 는 base path 의 파일을 더 이상 읽지 못한다. checkout 을 읽어야 하는 Keeper 는 호스트 트리를 꽂는 샌드박스 프로필을 쓴다.
   - MASC 사용자 폴더가 base path 안에 있으면 Claude Code Keeper 턴이 시작되지 않는다. Codex 와 ACP 는 지금도 그렇다.
 
@@ -237,7 +240,7 @@ Codex `full` 의 거절 목록은 두 폴더뿐이다. 서버가 쓰는 비밀 �
 - Claude Code 문서는 `Glob`·`Grep` 에 읽기 규칙을 「최선을 다해」 적용한다고 쓴다. 측정(B4·B5, C4·C5, G2·G3, G6·G7)은 거절과 링크 무시를 보였다. 버전이 바뀌면 층 1 의 측정을 다시 한다.
 - Codex `full` 셸은 두 폴더 밖의 운영자 홈 파일을 읽는다. `full` 은 Yolo 승인 모드에서만 열린다.
 - 호스트 트리를 꽂는 Keeper 에는 검사와 읽기 사이의 틈이 있다. Docker 안의 Execute 가 그 트리에 링크를 심을 수 있다. MASC 의 ACP 답이나 Claude Code 의 검사 뒤에 파일이 링크로 바뀌면 호스트가 밖을 읽는다. Codex 의 OS 프로필은 읽는 순간에 막아서 이 틈이 없다.
-- Keeper 는 자기 폴더를 읽는다. 클라이언트가 그 폴더에 남긴 자기 파일도 읽는다.
+- Keeper 는 자기 폴더를 읽는다. 클라이언트가 그 폴더에 남긴 자기 파일도 읽는다. Claude Code 는 그 대화에서 저장한 큰 도구 결과도 읽는다(H1).
 - MASC 가 주는 도구(Execute, 파일 읽기 도구)는 내장 도구가 아니다. 그 경계는 Docker 샌드박스가 정한다.
 - Windows 는 다루지 않는다.
 

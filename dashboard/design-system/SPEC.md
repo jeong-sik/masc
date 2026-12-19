@@ -124,6 +124,7 @@
 - 모달 대화상자(`[role="dialog"][aria-modal="true"]`) 안의 `button`·`select`는 클래스와 관계없이 44px이고, `aria-label`로만 이름 붙은 버튼(아이콘, ✕)은 폭도 44px이다.
 - 작은 checkbox/radio는 클릭 가능한 `<label class="ap-touch-label">` 래퍼에 44px hit area를 부여한다.
 - 본문/Markdown 흐름 내부의 inline 링크는 행 높이를 강제로 늘리지 않는다.
+- 휴대폰(`width < 768px`, `isMobileViewport`와 같은 경계)에서 `--fs-10`·`--fs-11`·`--fs-12`는 `max(11px, 기본값 × --ui-scale)`이다. Apple HIG Typography는 iOS 최소 글자 크기를 11pt로 둔다. UI 배율을 줄여도 작은 토큰이 큰 토큰보다 커지지 않는다. 토큰 없이 px·rem으로 적은 글자(그래프·patchbay 라벨 등)는 이 바닥 밖이다.
 
 ### 3.10 Cross-surface TUI `Theme.t` crosswalk
 

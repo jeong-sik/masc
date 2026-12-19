@@ -311,11 +311,21 @@ let make_instruction_skill_tool
       ?assess_applicability
       ?on_result
       ?(skill_row_for_name = fun _name -> None)
+      ?(outside_selection_skills = [])
       ~available_list
       ~instruction_skills
       ()
   =
   let name = skill_tool_name in
+  (* What a call can read: the listed Skills, then the catalog Skills this
+     keeper's [skills] names selection leaves out. The selection decides what
+     the Available list shows, not what an exact name reads (operator decision
+     ask39b7dd56bddace29, #60628). The two lists never share a name: the
+     selection is by name and the catalog holds one Skill per name. *)
+  let readable_skills = instruction_skills @ outside_selection_skills in
+  let listed (skill : instruction_skill) =
+    List.exists (fun carried -> carried == skill) instruction_skills
+  in
   let description = instruction_skill_description ~available_list instruction_skills in
   let observe handler execution_env input =
     let result = handler execution_env input in
@@ -372,7 +382,7 @@ let make_instruction_skill_tool
                  ~start_time
                  (Skill_resource_path.error_to_string error)
              | Ok (selector, resource_path) ->
-               (match List.filter (selector_admits selector) instruction_skills with
+               (match List.filter (selector_admits selector) readable_skills with
                 | _ :: _ :: _ as admitted ->
                   Tool_result.make_err
                     ~tool_name:name
@@ -454,6 +464,7 @@ let make_instruction_skill_tool
                         (`Assoc
                            (("reference", Skill_reference.to_yojson reference)
                             :: ("skill_tool_use_id", `String skill_tool_use_id)
+                            :: ("listed", `Bool (listed skill))
                             :: metadata))
                       ()
                   in
@@ -536,7 +547,7 @@ let make_instruction_skill_tool
                        List.filter
                          (fun (skill : instruction_skill) ->
                             String.equal skill.reference.identity.name selector.name)
-                         instruction_skills
+                         readable_skills
                      with
                      | [] ->
                        Printf.sprintf

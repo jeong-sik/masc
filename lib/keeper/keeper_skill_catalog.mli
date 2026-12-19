@@ -54,6 +54,10 @@ type configured_name_unavailable = private Configured_name_unavailable of string
 type turn_projection = private
   { catalog : t
   ; unavailable : turn_unavailable list
+  ; outside_selection : t
+      (** The Skills of the global catalog that a [skills] names selection
+          leaves out: not listed to the model, but readable by exact name
+          (#60628). Empty when there is no selection. *)
   }
 
 val parse_skill : ?descriptors:Keeper_tool_descriptor.t list -> directory:string -> string -> (skill, error) result

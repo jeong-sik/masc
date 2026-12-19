@@ -9,7 +9,9 @@ import { Suspense, type ReactNode, useCallback, useEffect, useLayoutEffect, useM
 import { computed, useSignal } from '@preact/signals-react'
 import { RelayEnvironmentProvider, usePreloadedQuery, useRelayEnvironment } from 'react-relay'
 import type { WorkflowsTabQuery } from '../../__generated__/WorkflowsTabQuery.graphql'
+import { refreshIcon } from '../../components/common/list-head-buttons'
 import { RefreshButton } from '../../components/primitives/refresh-button'
+import { isMobileViewport } from '../../shell/shell-state'
 import {
   authSession,
   canAccessAdmin,
@@ -798,6 +800,9 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   )
 
   const isPatchbayView = viewMode === 'patchbay'
+  // A phone's tab bar already names Lanes: its head is one row of the view
+  // switch, the practice link and a refresh icon.
+  const mobile = isMobileViewport.value
 
   return html`
     <${RelayEnvironmentProvider} environment=${environment}>
@@ -809,7 +814,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
       >
         <header className="ln-hero">
           <div className="ln-hero-left">
-            <h1 className="ln-hero-title">Lanes</h1>
+            <h1 className=${mobile ? 'sr-only' : 'ln-hero-title'}>Lanes</h1>
             <div className="ln-view-switch" role="group" aria-label="보기 전환">
               <button
                 type="button"
@@ -846,6 +851,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
               >패치베이 실습 <span aria-hidden="true">↗</span></a>
             `}
             <${RefreshButton}
+              icon=${refreshIcon(mobile)}
               onRefresh=${() => {
                 if (isPatchbayView) {
                   setPatchbayRefreshToken((n) => n + 1)

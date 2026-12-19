@@ -85,8 +85,14 @@ let number = function
 | Playing n -> n
 | Over (n, _) -> n
 
+(** val next_number : state -> int **)
+
+let next_number t =
+  Stdlib.Int.succ (number t)
+
 type choice =
 | Next
+| Design
 | Stop
 
 (** val broken : ending -> bool **)
@@ -103,6 +109,15 @@ let broken = function
 let opens_next c e =
   match c with
   | Next -> negb (broken e)
+  | Design -> negb (broken e)
+  | Stop -> false
+
+(** val designs_next : choice -> ending -> bool **)
+
+let designs_next c e =
+  match c with
+  | Next -> false
+  | Design -> negb (broken e)
   | Stop -> false
 
 (** val state_opens_next : choice -> state -> bool **)

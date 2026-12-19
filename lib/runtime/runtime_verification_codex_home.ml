@@ -69,6 +69,36 @@ let disabled_server_names ~home =
   server_names (Fs_compat.load_file (Filename.concat home "config.toml"))
 ;;
 
+(* Codex CLI splits override paths on dots without TOML quoting. Exact server
+   names go inside a TOML inline table, not in the dotted override path. On
+   codex-cli 0.179.0 this table merges into the home's [mcp_servers]: a server
+   it does not name stays on, and an empty table turns nothing off. *)
+let mcp_servers_off names =
+  "mcp_servers={"
+  ^ String.concat
+      ","
+      (List.map
+         (fun name -> Printf.sprintf "\"%s\"={enabled=false}" (Toml_line_editor.escape_string name))
+         names)
+  ^ "}"
+;;
+
+let configured_server_names ~home =
+  let path = Filename.concat home "config.toml" in
+  match Fs_compat.load_file_opt path with
+  | exception Sys_error detail -> Error detail
+  | None -> Ok []
+  | Some body ->
+    (match Otoml.Parser.from_string_result body with
+     | Error detail -> Error (Printf.sprintf "%s could not be parsed: %s" path detail)
+     | Ok doc ->
+       (match Otoml.find_opt doc Otoml.get_table [ "mcp_servers" ] with
+        | None -> Ok []
+        | Some servers -> Ok (List.map fst servers)
+        | exception Otoml.Type_error detail ->
+          Error (Printf.sprintf "%s: mcp_servers is not a table: %s" path detail)))
+;;
+
 let cli_overrides ~home =
   let doc = Otoml.Parser.from_string
     (Fs_compat.load_file (Filename.concat home "config.toml")) in
@@ -78,12 +108,8 @@ let cli_overrides ~home =
       Printf.sprintf "features.%s=false" name) fields in
   [ "web_search=\"disabled\""
   ; Printf.sprintf "%s=\"%s\"" credentials_store_key credentials_store_file ]
-  @ features @
-  (* Codex CLI splits override paths on dots without TOML quoting. Put exact
-     server names inside a TOML inline table, not in the dotted override path. *)
-  [ "mcp_servers={" ^
-    String.concat "," (disabled_server_names ~home |> List.map (fun name ->
-      Printf.sprintf "\"%s\"={enabled=false}" (Toml_line_editor.escape_string name))) ^ "}" ]
+  @ features
+  @ [ mcp_servers_off (disabled_server_names ~home) ]
 ;;
 
 let prepared_as purpose ~home =

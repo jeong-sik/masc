@@ -65,28 +65,50 @@ type probe_mcp_server =
 
 val probe_mcp_server_name : string
 
+(** The folders a [Native_full] shell may not read, and the folders under
+    them it may read and write again. A Keeper's turn refuses the workspace's
+    [.masc], the user's MASC config directory and the account home, and
+    reopens the Keeper's own HOME; the turn's workspace roots are always
+    reopened. *)
+type full_shell_boundary =
+  { refused : string list
+  ; reopened : string list
+  }
+
 type config =
   { cli_path : string
+    (** The client command. A bare name is found on [PATH]
+        ({!Runtime_official_cli_install.spawn_path}); the client is started by
+        the real path the command resolves to, because Codex's file-system
+        sandbox helper runs the client again by the path it was started
+        with, and a link there stops the session. *)
   ; isolated_home : string option
     (** Private CODEX_HOME that {!Runtime_verification_codex_home.prepare}
         made, for verification or for a client with a hook, with projected
         auth and provider configuration. Its CLI overrides apply only here. The
         app-server starts with the environment of the authorized account and
         this home as its CODEX_HOME
-        ({!Runtime_official_account.private_codex_environment}). *)
+        ({!Runtime_official_account.private_codex_environment}). [None]
+        starts the client on the account home and turns off each MCP server
+        that home's config.toml declares; a config.toml that cannot be read
+        or parsed fails as config. *)
   ; model : string option
   ; context_window : int option
     (** Resolved MASC model window, passed to the actual client on both start
         and resume. [None] preserves the selected account's Codex setting. *)
   ; developer_instructions : string option
   ; native : Runtime_native_tools.posture
-    (** Built-in tool posture: [Native_read] maps to the
-        [:read-only] named permissions profile, [Native_full] to
-        [:workspace]. These are app-server profile ids sent as
-        [thread/start]'s [permissions], not values of the CLI's [SandboxMode]
-        vocabulary, which belongs to the [sandbox] field this client never
-        sends. Codex cannot disable its built-in tools, so [Native_none]
-        fails as config unless [pre_tool_hook] is set. *)
+    (** Built-in tool posture: [Native_read] maps to MASC's
+        [masc-keeper-read] permissions profile, which reads the workspace
+        roots and the minimal system set only, and [Native_full] to
+        [masc-keeper-full], the vendor's [:workspace] with
+        [full_shell_boundary] applied. Both are defined on the client's
+        command line and sent as [thread/start]'s [permissions], not values
+        of the CLI's [SandboxMode] vocabulary, which belongs to the [sandbox]
+        field this client never sends. Codex cannot disable its built-in
+        tools, so [Native_none] fails as config unless [pre_tool_hook] is
+        set, and [Native_full] fails as config without
+        [full_shell_boundary]. *)
   ; pre_tool_hook : trusted_pre_tool_hook option
     (** [Some] starts the client with this hook: no thread starts until Codex
         lists it, alone and trusted, as the one hook before its tool calls,
@@ -94,7 +116,7 @@ type config =
         admitted only with [native = Native_none], with
         [isolated_home] set to a home prepared as
         {!Runtime_verification_codex_home.Asks_first}, and on an [Ephemeral]
-        thread, under the [":read-only"] profile; anything else fails as
+        thread, under the [masc-keeper-read] profile; anything else fails as
         config. *)
   ; admission_timeout_s : float
     (** Finite bound for post-spawn subscription/account checks, thread
@@ -124,6 +146,9 @@ type config =
         lists no skill the operator installed in the server's HOME (#55195).
         [CODEX_HOME], where the login is, does not change. [None] leaves the
         app-server the HOME of the server. *)
+  ; full_shell_boundary : full_shell_boundary option
+    (** Required for [Native_full], the one posture that selects the full
+        profile. *)
   }
 
 val default_admission_timeout_s : float

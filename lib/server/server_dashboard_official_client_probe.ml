@@ -135,6 +135,7 @@ let probe_codex ~mgr ~clock ~process_cwd ~runtime ~runtime_id ~model
       ; output_schema = None
       ; git_author_environment = []
       ; user_home = None
+      ; full_shell_boundary = None
     }
   in
   (* A dashboard probe is a call of the operator (plan

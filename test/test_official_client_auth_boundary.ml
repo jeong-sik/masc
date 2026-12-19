@@ -214,23 +214,25 @@ let test_codex_default_posture () =
   let params = Yojson.Safe.Util.member "params" thread_start in
   check string "thread/start names the Codex cwd" (Unix.realpath keeper_cwd)
     (Unix.realpath (Yojson.Safe.Util.(params |> member "cwd" |> to_string)));
-  (* Codex does not deny .masc/auth. The one filesystem
-     input MASC sends is the built-in profile id ":read-only"
-     (runtime_codex_app_server.ml permissions_profile_of_posture); no deny
-     rule names the auth folder or the runtime root above it. How far
-     ":read-only" lets the app-server's own tools read is the vendor's
-     behaviour, and nothing in this file establishes it. *)
-  check string "default posture names the built-in :read-only profile" ":read-only"
+  (* The read posture names MASC's read profile, which the command line
+     defines to read the workspace roots and the minimal system set only
+     (RFC-a-keeper-built-in-tool-reads-only-its-own-folder §3.2). The Codex
+     cwd lies outside the base path, so .masc/auth is outside what the
+     tools read. That the OS sandbox holds them to it is the vendor's
+     behaviour, measured on codex-cli 0.179.0 (RFC §1.2), not here. *)
+  check string "default posture names MASC's read profile" "masc-keeper-read"
     (Yojson.Safe.Util.(params |> member "permissions" |> to_string));
   check bool "thread/start carries no sandbox field" true
     (Yojson.Safe.Util.member "sandbox" params = `Null);
   (* The whole config override set the app-server starts with. Shell and
-     unified exec are off under read, and the account's app connections are
-     off for every posture (#55228); nothing here is a filesystem rule. *)
+     unified exec are off under read, the read profile is MASC's own, and the
+     account's app connections are off for every posture (#55228). *)
   let argv = In_channel.with_open_bin argv_path In_channel.input_lines in
   check (list string) "argv: app-server with posture, sub-agent and apps overrides only"
     [ "app-server"; "--stdio"
     ; "-c"; "features.shell_tool=false"; "-c"; "features.unified_exec=false"
+    ; "-c"; {|permissions.masc-keeper-read.filesystem={":minimal"="read",":workspace_roots"="read"}|}
+    ; "-c"; {|default_permissions="masc-keeper-read"|}
     ; "-c"; "project_root_markers=[]"
     ; "-c"; "agents.enabled=false"; "-c"; "features.multi_agent_v2=false"
     ; "-c"; "features.apps=false"

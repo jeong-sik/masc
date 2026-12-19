@@ -16,8 +16,8 @@
    the install record of the authorization store is also kept outside the
    base path, one per base path, client and Keeper.
    This cwd is also the writable workspace root of the
-   [:workspace] permission profile a Native_full Codex Keeper runs under, and
-   the folder a Native_full ACP host writes in without asking.
+   [masc-keeper-full] permission profile a Native_full Codex Keeper runs
+   under, and the folder a Native_full ACP host writes in without asking.
 
    Codex also reads [$HOME/.agents/skills] as a user skill root, beside
    [$CODEX_HOME/skills] (codex-rs/ext/skills/src/host_roots.rs,

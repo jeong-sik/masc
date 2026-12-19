@@ -311,13 +311,13 @@ type registry_entry = {
   conditions : Keeper_state_machine.conditions;
       (** Observable conditions that derive [phase]. *)
   fiber_stop : bool Atomic.t;
-  fiber_wakeup : bool Atomic.t;
+  fiber_wakeup : Keeper_wake_flag.t;
   cadence_sleeping : bool Atomic.t;
       (** Ephemeral sleep handshake for runtime cadence decreases. [true]
           only while the heartbeat fiber is inside its inter-cycle sleep. A
           cadence wake consumes it with CAS, so active pre-turn work cannot
           queue an extra paid cycle. *)
-  cycle_before_turn : bool Atomic.t;
+  cycle_before_turn : Keeper_wake_flag.t;
       (** Ephemeral: [true] from the start of a heartbeat cycle until its
           turn starts or the cycle ends without one. The heartbeat loop
           writes it, and so does the turn it hands to the Owner when that

@@ -180,7 +180,7 @@ let project_registry token (entry : Keeper_registry.registry_entry) =
     | (Keeper_state_machine.Offline | Keeper_state_machine.Running | Keeper_state_machine.Draining | Keeper_state_machine.Stopped | Keeper_state_machine.Crashed | Keeper_state_machine.Restarting) as phase -> Ok phase
   in
   if not (Keeper_state_machine.is_terminal phase)
-  then Atomic.set entry.fiber_wakeup true;
+  then Keeper_wake_flag.set entry.fiber_wakeup true;
   Ok phase
 ;;
 

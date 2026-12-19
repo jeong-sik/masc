@@ -52,10 +52,11 @@ let scan tree root glob =
        | Error error -> failed path error
        | Ok entries ->
          Ok (List.filter_map (fun (name, entry) -> Option.map (fun chars -> (name, chars, entry)) (Signal_fs_glob.uchars name)) entries)) in
+  (* No pair reaches [enter] twice: [descend] passes over a visited one,
+     and the parts after a [**] are entered only from that [**]'s own
+     visit. *)
   let rec enter handle path names parts progress =
-    let visit = (path, List.length parts) in
-    if Visits.mem visit progress.visited then Ok progress
-    else apply handle path names parts { progress with visited = Visits.add visit progress.visited }
+    apply handle path names parts { progress with visited = Visits.add (path, List.length parts) progress.visited }
   and descend handle path name parts progress =
     let path = below path name in
     if Visits.mem (path, List.length parts) progress.visited then Ok progress

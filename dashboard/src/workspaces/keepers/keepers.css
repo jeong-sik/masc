@@ -2496,6 +2496,12 @@ details[open] > .kp-sub-summary::before {
   border-bottom-width: 0;
 }
 
+/* The fold's own title says these are tool calls, so a row names the tool alone and leaves
+   the room to the preview of its input. */
+.ap-shell[data-mobile="true"] .kp-chat-list :is(.kp-activity-group, .kp-tool-subgroup) .kp-hierarchy-rail .kp-tool-kind {
+  display: none;
+}
+
 /* A late or failed read is one row a phone can read past: the words, then the retry. */
 .ap-shell[data-mobile="true"] .kp-stage > .kp-read-notices {
   margin: 0;

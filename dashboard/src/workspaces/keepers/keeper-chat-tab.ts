@@ -3858,7 +3858,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
         <summary className="kp-block-summary">
           ${template
             ? html`<${ConnectorLabel} service=${template.service} operation=${template.operation} />`
-            : html`<span className="kp-pill" data-tone=${statusMeta.tone}>도구 · ${tb.name}</span>`}
+            : html`<span className="kp-pill" data-tone=${statusMeta.tone}><span className="kp-tool-kind">도구 · </span>${tb.name}</span>`}
           <span className="kp-pill" data-tone=${statusMeta.tone}>
             ${tb.progressLabel ?? statusMeta.label}${tb.duration ? ` · ${tb.duration}` : ''}
           </span>

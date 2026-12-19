@@ -1315,6 +1315,7 @@ Qed.
 Ltac claims_in H :=
   repeat match goal with
          | E : claim_of _ = _ |- _ => progress rewrite E in H
+         | E : scope_conflicts _ _ = _ |- _ => progress rewrite E in H
          end.
 
 Ltac trace_step st :=
@@ -1386,6 +1387,147 @@ Proof.
   cbn [run_with]. repeat trace_step sys_step.
   cbn. decide_names. cbn.
   split; [reflexivity | right; left; reflexivity].
+Qed.
+
+(** Who waits for whom. A party is a branch row or a main turn. *)
+Inductive party := Row_party (b : B) | Turn_party (l : L) (t : T).
+
+Definition party_of (h : holder) : party :=
+  match h with
+  | Branch_holder b _ => Row_party b
+  | Main_holder l t => Turn_party l t
+  end.
+
+(** The waiting main turn waits for every other holder whose claim
+    conflicts with the claim it waits for. *)
+Inductive claim_waits (a : arbiter) : party -> party -> Prop :=
+| Claim_wait : forall lw tw cw h c,
+    main_slot a = Main_waiting lw tw cw -> In (h, c) (held a) -> h <> Main_holder lw tw ->
+    conflict cw c = true -> claim_waits a (Turn_party lw tw) (party_of h).
+
+Section Waits.
+(** The room and the arrival order of each party's message. *)
+Context {R : Type} (room_of : party -> option R) (arrival : party -> nat).
+
+(** Room order holds a turn back only before it starts. A row has not
+    started in [Awaiting_snapshot] or [Waiting]. A main turn that has not
+    started holds no claim and does not wait for one; the edges below
+    allow every such turn, which only adds edges. *)
+Definition not_started (sys : system) (p : party) : Prop :=
+  match p with
+  | Row_party b => exists l, rows sys b = Some (l, Awaiting_snapshot) \/ rows sys b = Some (l, Waiting)
+  | Turn_party l t => (forall c, ~ In (Main_holder l t, c) (held (arb sys))) /\
+                      (forall cw, main_slot (arb sys) <> Main_waiting l t cw)
+  end.
+
+(** A party waits for an earlier message of its room, or the main turn
+    waits for a claim. *)
+Inductive waits (sys : system) : party -> party -> Prop :=
+| Room_wait : forall p q r,
+    not_started sys p -> room_of p = Some r -> room_of q = Some r -> arrival q < arrival p ->
+    waits sys p q
+| Claim_edge : forall p q, claim_waits (arb sys) p q -> waits sys p q.
+
+(** A holder other than the waiting main turn has started and waits for
+    nothing: a branch never waits for a claim, and only one main turn
+    waits. *)
+Lemma holder_waits_for_nothing : forall sys lw tw cw h c q,
+  sound sys -> main_slot (arb sys) = Main_waiting lw tw cw ->
+  In (h, c) (held (arb sys)) -> h <> Main_holder lw tw -> ~ waits sys (party_of h) q.
+Proof.
+  intros sys lw tw cw h c q Hs Hslot Hin Hne Hw. inversion Hw; subst.
+  - match goal with Hx : not_started _ _ |- _ => rename Hx into Hns end.
+    destruct h as [b l | l t]; cbn in Hns.
+    + destruct Hns as (l' & [Hr | Hr]);
+        destruct (sound_owner _ Hs b l c Hin) as (s & Hs' & Hl);
+        rewrite Hr in Hs'; inversion Hs'; subst; discriminate.
+    + exact (proj1 Hns c Hin).
+  - match goal with Hc : claim_waits _ _ _ |- _ => inversion Hc; subst end.
+    match goal with Hs' : main_slot (arb sys) = Main_waiting _ _ _ |- _ =>
+      rewrite Hslot in Hs'; inversion Hs'; subst end.
+    match goal with Hp : Turn_party _ _ = party_of h |- _ =>
+      destruct h as [b l | l t]; cbn in Hp; [discriminate | inversion Hp; subst] end.
+    contradiction.
+Qed.
+
+(** A party that a claim wait points at waits for nothing. *)
+Lemma claim_target_waits_for_nothing : forall sys p q q',
+  sound sys -> claim_waits (arb sys) p q -> ~ waits sys q q'.
+Proof.
+  intros sys p q q' Hs Hc. destruct Hc as [lw tw cw h c Hslot Hin Hne _].
+  exact (holder_waits_for_nothing sys lw tw cw h c q' Hs Hslot Hin Hne).
+Qed.
+
+(** Room order and claims together never make a cycle: room waits point
+    at earlier messages, and a claim wait points at a party that waits for
+    nothing. *)
+Theorem no_wait_cycle : forall evs k (path : nat -> party),
+  (forall i, i <= k -> waits (run_with sys_step init_system evs) (path i) (path (Datatypes.S i))) ->
+  path (Datatypes.S k) = path 0 -> False.
+Proof.
+  intros evs k path Hpath Hloop.
+  pose proof (sound_reached evs) as Hs.
+  assert (Hdown : forall i, i <= k -> arrival (path (Datatypes.S i)) < arrival (path i)).
+  { intros i Hi. pose proof (Hpath i Hi) as Hw.
+    remember (path i) as p eqn:Hp. remember (path (Datatypes.S i)) as q eqn:Hq.
+    destruct Hw as [p0 q0 r _ _ _ Hlt | p0 q0 Hc]; [exact Hlt |].
+    exfalso. assert (i = k \/ i < k) as [-> | Hik] by lia.
+    - rewrite Hq, Hloop in Hc. exact (claim_target_waits_for_nothing _ _ _ _ Hs Hc (Hpath 0 ltac:(lia))).
+    - rewrite Hq in Hc. exact (claim_target_waits_for_nothing _ _ _ _ Hs Hc (Hpath (Datatypes.S i) ltac:(lia))). }
+  assert (Hchain : forall j, j <= Datatypes.S k -> arrival (path j) + j <= arrival (path 0)).
+  { induction j as [| j IH]; intros Hj; [lia |].
+    pose proof (Hdown j ltac:(lia)). pose proof (IH ltac:(lia)). lia. }
+  pose proof (Hchain (Datatypes.S k) (le_n _)) as H. rewrite Hloop in H. lia.
+Qed.
+
+End Waits.
+
+(** Bug model: a branch whose claim conflicts with a held claim waits for
+    it in a queue instead of being refused. *)
+Record queued_arbiter := { base : arbiter; branch_queue : list (holder * claim) }.
+
+Definition queued_step (s : queued_arbiter) (a : arbiter_event) : queued_arbiter :=
+  match a with
+  | Branch_asks b l c =>
+      match arbiter_step (base s) a with
+      | (_, Refused Held_elsewhere) =>
+          {| base := base s; branch_queue := (Branch_holder b l, c) :: branch_queue s |}
+      | (a', Refused (Unknown_scope | Not_authorized | Already_waiting))
+      | (a', (Granted | Queued | Released | Main_granted | Wait_ended | Recorded)) =>
+          {| base := a'; branch_queue := branch_queue s |}
+      end
+  | Main_asks _ _ _ | Branch_done _ _ | Main_done _ _ | Main_withdraws _ _
+  | Lifetime_begins _ | Server_start =>
+      {| base := fst (arbiter_step (base s) a); branch_queue := branch_queue s |}
+  end.
+
+Inductive queued_waits (s : queued_arbiter) : party -> party -> Prop :=
+| Queued_main : forall p q, claim_waits (base s) p q -> queued_waits s p q
+| Queued_branch : forall b l c h d,
+    In (Branch_holder b l, c) (branch_queue s) -> In (h, d) (held (base s)) ->
+    h <> Branch_holder b l -> conflict c d = true -> queued_waits s (Row_party b) (party_of h).
+
+(** Branch [b] holds [x] and queues for [y]; the main turn holds [y] and
+    waits for [x]. Each waits for the other, which [no_wait_cycle] rules
+    out when branches are refused instead. *)
+Theorem buggy_waiting_branch_deadlocks : forall b l t x y,
+  scope_conflicts x x = true -> scope_conflicts y y = true -> scope_conflicts x y = false ->
+  let s := fold_left queued_step
+    [Lifetime_begins l; Branch_asks b l (Scoped x []); Main_asks l t (Scoped y []);
+     Branch_asks b l (Scoped y []); Main_asks l t (Scoped x [])]
+    {| base := empty_arbiter; branch_queue := [] |} in
+  queued_waits s (Turn_party l t) (Row_party b) /\ queued_waits s (Row_party b) (Turn_party l t).
+Proof.
+  intros b l t x y Hxx Hyy Hxy s. subst s.
+  assert (Hyx : scope_conflicts y x = false) by (rewrite scope_conflicts_sym; exact Hxy).
+  cbn [fold_left]. repeat trace_step queued_step.
+  cbn. decide_names. cbn. split.
+  - apply Queued_main. change (Row_party b) with (party_of (Branch_holder b l)).
+    eapply Claim_wait with (c := Scoped x []);
+      [reflexivity | right; left; reflexivity | discriminate | cbn; rewrite Hxx; reflexivity].
+  - change (Turn_party l t) with (party_of (Main_holder l t)).
+    eapply Queued_branch with (c := Scoped y []) (d := Scoped y []);
+      [left; reflexivity | left; reflexivity | discriminate | cbn; rewrite Hyy; reflexivity].
 Qed.
 
 End Compose.

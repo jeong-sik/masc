@@ -33,3 +33,5 @@ Print Assumptions effect_under_claim.
 Print Assumptions isolation_per_resource.
 Print Assumptions buggy_per_call_claims_interleave.
 Print Assumptions buggy_unclaimed_reply_interleaves.
+Print Assumptions no_wait_cycle.
+Print Assumptions buggy_waiting_branch_deadlocks.

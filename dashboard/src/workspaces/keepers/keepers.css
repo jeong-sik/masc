@@ -1390,8 +1390,7 @@
 }
 
 .kp-toggle-btn[data-active="true"] {
-  border-color: var(--line-3);
-  background: var(--bg-3);
+  background: var(--button-ghost-bg-pressed);
   color: var(--fg-1);
 }
 

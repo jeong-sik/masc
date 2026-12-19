@@ -448,8 +448,7 @@
 
 .media-lightbox-actions [aria-expanded="true"] {
   color: var(--fg-1);
-  background: var(--bg-2);
-  border-color: var(--line-2);
+  background: var(--button-ghost-bg-pressed);
 }
 
 .media-lightbox-title-wrap {

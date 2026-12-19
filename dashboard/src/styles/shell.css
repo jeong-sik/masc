@@ -840,15 +840,15 @@
   font-size: var(--fs-12);
 }
 
+/* A deny button shows its tone as the danger fill. */
 .ap-fast-deny,
 .btn-ghost.ap-fast-deny {
-  border-color: var(--err-border);
+  background: var(--button-danger-bg);
   color: var(--err-fg);
 }
 
 .btn-ghost.ap-fast-deny:hover:not(:disabled) {
   background: var(--button-danger-bg-hover);
-  border-color: var(--err-border);
 }
 
 .ap-fast-strip.is-mobile {
@@ -1995,9 +1995,9 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
 .ap-input {
   min-height: var(--btn-h);
   padding: var(--sp-1) var(--sp-3);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line-2);
-  background: var(--bg-0);
+  border: 1px solid var(--field-border);
+  border-radius: var(--field-radius);
+  background: var(--field-bg);
   color: var(--fg-1);
   font-size: var(--fs-13);
   min-width: 0;
@@ -2211,15 +2211,15 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
   align-items: stretch;
 }
 
+/* A danger action shows its tone as the danger fill. */
 .ap-danger-btn,
 .btn-ghost.ap-danger-btn {
-  border-color: var(--err-border);
+  background: var(--button-danger-bg);
   color: var(--err-fg);
 }
 
 .btn-ghost.ap-danger-btn:hover:not(:disabled) {
   background: var(--button-danger-bg-hover);
-  border-color: var(--err-border);
 }
 
 .ap-danger-solid,

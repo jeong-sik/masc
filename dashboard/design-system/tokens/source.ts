@@ -279,6 +279,7 @@ export const semantic: ReadonlyArray<TokenBase> = (() => {
   out.push(t('field-radius', 'var(--radius-lg)', 'role', 'dimension', 'input field corners'))
   out.push(t('field-bg', mix('fg-1', 6), 'role', 'color', 'an input field: a tint of the ink over the surface beneath'))
   out.push(t('field-border', 'transparent', 'role', 'color', 'input field border; a high-contrast theme colours it'))
+  out.push(t('field-bg-hover', mix('fg-1', 10), 'role', 'color', 'an input field under the pointer'))
   out.push(t('enter-duration', 'var(--t-fast)', 'semantic', 'duration', 'overlay & dialog enter transition duration'))
   out.push(t('enter-easing', 'var(--ease-out)', 'semantic', 'easing', 'overlay & dialog enter transition curve'))
 
@@ -339,27 +340,32 @@ export const semantic: ReadonlyArray<TokenBase> = (() => {
   out.push(t('button-primary-bg-hover', 'var(--cta-bg-hover)', 'role', 'color'))
   out.push(t('button-primary-bg-pressed', 'var(--cta-bg)', 'role', 'color'))
 
-  out.push(t('button-ghost-bg', 'var(--white-4)', 'role', 'color'))
+  // Buttons draw no outline: each border token is transparent and keeps the 1px the button's
+  // height counts on. A button shows by its fill; a ghost button is a tint of the ink.
+  out.push(t('button-radius', 'var(--radius-lg)', 'role', 'dimension', 'button corners'))
+  out.push(t('button-ghost-bg', mix('fg-1', 6), 'role', 'color'))
   out.push(t('button-ghost-fg', 'var(--fg-1)', 'role', 'color'))
-  out.push(t('button-ghost-border', 'var(--line-1)', 'role', 'color'))
-  out.push(t('button-ghost-bg-hover', 'var(--white-8)', 'role', 'color'))
-  out.push(t('button-ghost-bg-pressed', 'var(--selection-bg)', 'role', 'color'))
+  out.push(t('button-ghost-border', 'transparent', 'role', 'color'))
+  out.push(t('button-ghost-bg-hover', mix('fg-1', 10), 'role', 'color'))
+  // Pressed lays the focus colour over the surface, as rest and hover lay the ink, so it stays
+  // apart from both on any panel (the opaque selection-bg matched a ghost button on bg-2).
+  out.push(t('button-ghost-bg-pressed', mix('focus', 24), 'role', 'color', 'a ghost button that is on: pressed, active, expanded'))
 
   out.push(t('button-danger-bg', 'var(--err-soft)', 'role', 'color'))
   out.push(t('button-danger-fg', 'var(--err-fg)', 'role', 'color'))
-  out.push(t('button-danger-border', 'var(--err-border)', 'role', 'color'))
+  out.push(t('button-danger-border', 'transparent', 'role', 'color'))
   out.push(t('button-danger-bg-hover', 'var(--bad-20)', 'role', 'color'))
   out.push(t('button-danger-bg-pressed', 'var(--bad-30)', 'role', 'color'))
 
   out.push(t('button-ok-bg', 'var(--ok-soft)', 'role', 'color'))
   out.push(t('button-ok-fg', 'var(--ok-fg)', 'role', 'color'))
-  out.push(t('button-ok-border', 'var(--ok-border)', 'role', 'color'))
+  out.push(t('button-ok-border', 'transparent', 'role', 'color'))
   out.push(t('button-ok-bg-hover', 'var(--ok-20)', 'role', 'color'))
   out.push(t('button-ok-bg-pressed', 'var(--ok-20)', 'role', 'color'))
 
   out.push(t('button-warn-bg', 'var(--warn-soft)', 'role', 'color'))
   out.push(t('button-warn-fg', 'var(--warn-fg)', 'role', 'color'))
-  out.push(t('button-warn-border', 'var(--warn-border)', 'role', 'color'))
+  out.push(t('button-warn-border', 'transparent', 'role', 'color'))
   out.push(t('button-warn-bg-hover', 'var(--warn-24)', 'role', 'color'))
   out.push(t('button-warn-bg-pressed', 'var(--warn-24)', 'role', 'color'))
 
@@ -457,6 +463,10 @@ const highContrastDarkTokens: ReadonlyArray<TokenBase> = Object.freeze([
   t('line-2', 'oklch(0.740 0.004 70)', 'raw', 'color'),
   t('card-border', 'var(--line-2)', 'role', 'color'),
   t('field-border', 'var(--line-2)', 'role', 'color'),
+  t('button-ghost-border', 'var(--line-2)', 'role', 'color'),
+  t('button-danger-border', 'var(--err-border)', 'role', 'color'),
+  t('button-ok-border', 'var(--ok-border)', 'role', 'color'),
+  t('button-warn-border', 'var(--warn-border)', 'role', 'color'),
   t('line-3', 'oklch(0.860 0.004 70)', 'raw', 'color'),
   t('fg-1', 'oklch(0.990 0.000 0)', 'raw', 'color'),
   t('fg-2', 'oklch(0.915 0.004 75)', 'raw', 'color'),
@@ -490,6 +500,10 @@ const highContrastLightTokens: ReadonlyArray<TokenBase> = Object.freeze([
   t('line-2', 'oklch(0.280 0.004 70)', 'raw', 'color'),
   t('card-border', 'var(--line-2)', 'role', 'color'),
   t('field-border', 'var(--line-2)', 'role', 'color'),
+  t('button-ghost-border', 'var(--line-2)', 'role', 'color'),
+  t('button-danger-border', 'var(--err-border)', 'role', 'color'),
+  t('button-ok-border', 'var(--ok-border)', 'role', 'color'),
+  t('button-warn-border', 'var(--warn-border)', 'role', 'color'),
   t('line-3', 'oklch(0.160 0.004 70)', 'raw', 'color'),
   t('fg-1', 'oklch(0.100 0.000 0)', 'raw', 'color'),
   t('fg-2', 'oklch(0.200 0.004 70)', 'raw', 'color'),

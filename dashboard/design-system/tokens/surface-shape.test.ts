@@ -10,7 +10,7 @@
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
-  BORDER_COLOR, BORDER_RADIUS, BORDER_WIDTH_OR_STYLE, type Shape,
+  BORDER_COLOR, BORDER_RADIUS, BORDER_WIDTH_OR_STYLE, NO_BORDER, type Shape,
   classNamesMatching, missingBaseRules, shapeTokens, shapeViolations, stylesheetRules, tokenVar,
 } from './css-rules'
 import { source } from './source'
@@ -59,13 +59,27 @@ const INSET_SHAPE: Shape = [
 ]
 
 /** Input fields: the ink tint over the surface beneath; focus colours the border and shows the ring. */
-const FIELDS: readonly string[] = ['kp-textarea']
+const FIELDS: readonly string[] = ['kp-textarea', 'ap-input', 'ap-select', 'ap-textarea']
 const FIELD_SHAPE: Shape = [
   [BORDER_RADIUS, [tokenVar('field-radius')]],
   [BORDER_COLOR, [tokenVar('input-border-focus')]],
   [BORDER_WIDTH_OR_STYLE, [`1px solid ${tokenVar('field-border')}`]],
-  [/^background(?:-color)?$/, [tokenVar('field-bg'), tokenVar('input-bg-focus')]],
+  [/^background(?:-color)?$/, [tokenVar('field-bg'), tokenVar('field-bg-hover'), tokenVar('input-bg-focus')]],
   [/^box-shadow$/, [tokenVar('focus-ring')]],
+  ...NOTHING_ELSE,
+]
+
+/** The shared ghost button: a tint of the ink, or a tone's fill; its border is a transparent 1px. */
+const BUTTONS: readonly string[] = ['btn-ghost']
+const BUTTON_SHAPE: Shape = [
+  [BORDER_RADIUS, [tokenVar('button-radius')]],
+  [BORDER_COLOR, [tokenVar('button-ghost-border')]],
+  [BORDER_WIDTH_OR_STYLE, ['1px solid transparent', ...NO_BORDER]],
+  [/^background(?:-color)?$/, [
+    tokenVar('button-ghost-bg'), tokenVar('button-ghost-bg-hover'), tokenVar('button-ghost-bg-pressed'),
+    tokenVar('button-danger-bg'), tokenVar('button-danger-bg-hover'), 'transparent',
+  ]],
+  [/^box-shadow$/, ['none']],
   ...NOTHING_ELSE,
 ]
 
@@ -84,18 +98,18 @@ const PENDING_CARDS_COUNT = 40
 
 /** Input-field classes (and their wrappers) that still draw their own shape. */
 const PENDING_FIELDS: ReadonlySet<string> = new Set([
-  'ap-cmdk-input', 'ap-field', 'ap-input', 'ap-oauth-shot-input', 'ap-select', 'ap-textarea',
-  'cc-select', 'ci-field', 'conn-field', 'ct-call-input', 'ct-input', 'kgb-assign-input',
-  'kgb-settings-field', 'kn-draft-block-input', 'kn-editor-file-input', 'kn-field',
-  'kn-hearth-select', 'kn-import-panel-input', 'kn-input', 'kn-search-input', 'kn-select',
-  'kn-textarea', 'kp-hidden-input', 'kp-input', 'kp-ma-conv-select', 'kp-ma-runtime-select',
-  'kpt-compare-select', 'mg-search-input', 'pb-dsl-select', 'pb-field', 'pb-group-check-field',
-  'pb-logs-select', 'pb-quiet-input', 'pb-select', 'pb-wiz-field', 'pb-wiz-input', 'rp-field',
-  'rset-field', 'set-field-input', 'set-field-textarea', 'set-unit-select', 'source-payload-field',
-  'spv-search-input', 'storage-field', 'u-select', 'up-select', 'wk-field', 'wk-flex-input',
-  'wk-input', 'wk-select', 'wk-textarea',
+  'ap-cmdk-input', 'ap-field', 'ap-oauth-shot-input', 'cc-select', 'ci-field', 'conn-field',
+  'ct-call-input', 'ct-input', 'kgb-assign-input', 'kgb-settings-field', 'kn-draft-block-input',
+  'kn-editor-file-input', 'kn-field', 'kn-hearth-select', 'kn-import-panel-input', 'kn-input',
+  'kn-search-input', 'kn-select', 'kn-textarea', 'kp-hidden-input', 'kp-input',
+  'kp-ma-conv-select', 'kp-ma-runtime-select', 'kpt-compare-select', 'mg-search-input',
+  'pb-dsl-select', 'pb-field', 'pb-group-check-field', 'pb-logs-select', 'pb-quiet-input',
+  'pb-select', 'pb-wiz-field', 'pb-wiz-input', 'rp-field', 'rset-field', 'set-field-input',
+  'set-field-textarea', 'set-unit-select', 'source-payload-field', 'spv-search-input',
+  'storage-field', 'u-select', 'up-select', 'wk-field', 'wk-flex-input', 'wk-input', 'wk-select',
+  'wk-textarea',
 ])
-const PENDING_FIELDS_COUNT = 51
+const PENDING_FIELDS_COUNT = 48
 
 const RULES = stylesheetRules(resolve(process.cwd(), 'src'))
 
@@ -134,16 +148,17 @@ const FIELD_NAME = /\.([a-z][a-z0-9-]*-(?:input|textarea|select|field))(?![\w-])
 describe('one card and one field shape (design-system card-* and field-* tokens)', () => {
   it('names only tokens the design system defines', () => {
     const defined = new Set([...source.raw, ...source.semantic].map((t) => t.name))
-    const named = [CARD_SHAPE, INSET_SHAPE, FIELD_SHAPE].flatMap(shapeTokens)
+    const named = [CARD_SHAPE, INSET_SHAPE, FIELD_SHAPE, BUTTON_SHAPE].flatMap(shapeTokens)
     expect(named.filter((name) => name !== CARD_FILL && !defined.has(name))).toEqual([])
   })
 
-  it('colours the card and field borders in each high-contrast theme', () => {
+  it('colours the card, field and ghost button borders in each high-contrast theme', () => {
     const contrast = source.themes.filter((theme) => theme.id.startsWith('high-contrast-'))
     expect(contrast.length).toBe(2)
     for (const theme of contrast) {
       const value = (name: string): string | undefined => theme.tokens.find((t) => t.name === name)?.value
-      expect([theme.id, value('card-border'), value('field-border')]).toEqual([theme.id, tokenVar('line-2'), tokenVar('line-2')])
+      expect([theme.id, value('card-border'), value('field-border'), value('button-ghost-border')])
+        .toEqual([theme.id, tokenVar('line-2'), tokenVar('line-2'), tokenVar('line-2')])
     }
   })
 
@@ -153,8 +168,15 @@ describe('one card and one field shape (design-system card-* and field-* tokens)
       ...shapeViolations(INSET_BOX_RULES, INSETS, INSET_SHAPE),
       ...shapeViolations(MOBILE_TOOL_ROW_RULES, ['kp-block-card--tool'], MOBILE_TOOL_ROW_SHAPE),
       ...shapeViolations(RULES, FIELDS, FIELD_SHAPE),
+      ...shapeViolations(RULES, BUTTONS, BUTTON_SHAPE),
     ]).toEqual([])
     expect(MOBILE_TOOL_ROW_RULES.map((rule) => rule.selector).sort()).toEqual([...MOBILE_TOOL_ROW_SELECTORS].sort())
+  })
+
+  it('keeps every button border token transparent, so a button shows by its fill', () => {
+    const borders = source.semantic.filter((t) => /^button-[a-z]+-border$/.test(t.name))
+    expect(borders.length).toBeGreaterThan(0)
+    expect(borders.filter((t) => t.value !== 'transparent').map((t) => `${t.name}: ${t.value}`)).toEqual([])
   })
 
   it('gives every migrated base class a rule of its own that takes its corners and fill', () => {
@@ -164,7 +186,9 @@ describe('one card and one field shape (design-system card-* and field-* tokens)
       ...missingBaseRules(RULES, INSET_BASES, 'border-radius', tokenVar('card-inset-radius')),
       ...missingBaseRules(RULES, INSET_BASES, 'background', tokenVar('card-inset-bg')),
       ...missingBaseRules(RULES, FIELDS, 'border-radius', tokenVar('field-radius')),
-      ...missingBaseRules(RULES, FIELDS, 'background', tokenVar('field-bg')),
+      ...missingBaseRules(RULES, ['kp-textarea', 'ap-input'], 'background', tokenVar('field-bg')),
+      // A select draws its chevron as a background image, so its fill is the colour alone.
+      ...missingBaseRules(RULES, ['ap-select', 'ap-textarea'], 'background-color', tokenVar('field-bg')),
     ]).toEqual([])
   })
 

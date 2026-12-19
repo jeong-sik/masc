@@ -19,8 +19,12 @@ related:
 Keeper 가 MCP 커넥터에 OAuth 로 로그인하면 서버가 토큰을 받아 Keeper 비밀값 저장소에 env 처럼 쓴다.
 커넥터를 부를 때는 서버가 그 토큰을 직접 Bearer 헤더에 싣는다. Keeper 명령은 이 토큰을 쓰지 않는다.
 그런데 저장소에 env 처럼 있으니, Docker 로 도는 Keeper 명령에도 env 와 읽기 전용 파일로 들어간다.
-지금 한 설치에서 access token 73개와 refresh token 파일 73개가 이렇게 명령에 들어간다.
-Keeper 는 access token 을 찍어 볼 수 있고, refresh token 으로 새 토큰을 받을 수도 있다.
+그러면 Keeper 는 access token 을 찍어 볼 수 있고, refresh token 으로 새 토큰을 받을 수도 있다.
+
+이 RFC 를 쓴 설치에는 Docker Keeper 가 없다. 그래서 지금 명령에 들어가는 토큰은 0개다.
+그래도 access token 170개와 refresh token 파일 170개가 명령용 값과 같은 자리에 있다.
+Keeper 하나를 Docker 로 바꾸거나 remote_ssh endpoint 가 그 이름을 허용하면, 그 Keeper 의 토큰은 바로 명령에 들어간다.
+지워진 Keeper 다섯의 자리에도 토큰 10개와 refresh token 파일 10개가 남아 있다.
 
 원인은 서버가 쓰는 자격 증명을 「Keeper 명령의 env」라는 모양으로 저장한 데 있다.
 이 RFC 는 비밀값을 읽는 쪽에 따라 자리를 나눈다.
@@ -97,15 +101,19 @@ OAuth 자격 증명은 「Keeper 명령의 env」 모양으로 저장된다. 그
 |---|---|
 | env 가 있는 저장소 범위(base 포함) | 23 |
 | 저장된 env | 341 |
-| 그중 provider 선언의 access token 이름 | 73 |
-| 그중 provider 선언의 만료 시각 이름(비밀은 아니다) | 73 |
-| 저장된 파일 | 170 |
-| 그중 provider 선언의 refresh token 파일 | 73 |
+| access token (있는 Keeper, 기본 account) | 63 |
+| access token (있는 Keeper, 이름 있는 account) | 97 |
+| refresh token 파일 (있는 Keeper) | 160 |
+| access token·refresh token 파일 (설정이 없는 Keeper 다섯) | 10·10 |
+| Keeper 샌드박스 | remote_ssh 50, microVM 8, Docker 0 |
+| remote_ssh endpoint `env_allowlist` 중 OAuth 토큰 이름 | 0 |
 | `config/identity/*.toml` provider 수 | 95 |
 | runtime.toml provider `inline` 키 | 0 |
 
-세는 방법: `config/identity/*.toml` 의 `access_token_env`·`expires_at_env`·`refresh_token_file` 을 저장소 파일 이름과 맞췄다.
-account 이름이 붙은 자리(같은 서비스의 두 번째 계정)는 세지 않았다. 실제 수는 이보다 크거나 같다.
+세는 방법:
+
+- 토큰: `config/identity/*.toml` 의 `access_token_env`·`refresh_token_file` 을 저장소 파일 이름과 맞췄다. 이름 있는 account 는 선언한 이름 뒤에 `__<account>` 가 붙은 이름이다.
+- 「설정이 없는 Keeper」: `secrets/<keeper>` 는 있는데 Keeper 설정 파일이 없는 경우다. 다섯 모두 2026-09 ~ 10 에 마지막으로 바뀌었다. Keeper 지우기(`purge_keeper_identity_and_secrets`)가 아닌 길로 지워진 것으로 보인다.
 
 ### 1.5 가리기의 한계
 
@@ -115,7 +123,7 @@ GitHub Actions 문서도 같은 이유로 구조화된 데이터를 비밀값으
 
 ## 2. 고칠 것
 
-1. **서버가 내미는 자격 증명이 Keeper 명령으로 간다.** access token 73개와 refresh token 파일 73개가 쓰는 곳 없이 컨테이너에 들어간다.
+1. **서버가 내미는 자격 증명이 명령용 값과 같은 자리에 있다.** Docker Keeper 는 그 토큰을 모두 받는다. remote_ssh endpoint 가 그 이름을 허용해도 받는다. 이 설치는 지금 둘 다 아니라서 받는 토큰이 0개다. 다른 설치나 프로필을 바꾼 Keeper 에서는 바로 생긴다.
 2. **운영자 값이 평문 파일로 남는다.** 저장소 파일과 `.masc/tmp` 의 env 파일이다. 이 파일은 백업이나 동기화, 실수로 올린 커밋으로 디스크 밖에 나갈 수 있다.
 3. **같은 종류가 여러 곳에 여러 규칙으로 있다.** provider 키를 둘 수 있는 곳만 다섯이다. 읽을 때 검사도 곳마다 다르다. 가리기는 §1.1 의 다섯 종류를 모른다.
 
@@ -190,8 +198,13 @@ changelog 의 Upgrade notes 에 운영자가 할 일을 적는다.
 3. Keeper 비밀값 저장소에 남은 옛 토큰 env 와 refresh 파일을 지운다. 지우지 않으면 평범한 명령 env 로 계속 넘어간다.
 4. 오래 사는 Keeper 컨테이너를 지운다. 다음 턴이 새 env 로 다시 만든다(§1.3).
 
-**먼저 잴 것.** Keeper 가 이 토큰을 실제로 쓰는지 센다. 턴 기록의 명령 글, Keeper 작업 폴더의 스크립트, refresh token 컨테이너 경로를 읽는 곳을 본다. `secrets/` 아래는 읽지 않는다.
-쓰는 Keeper 가 있으면 운영자가 같은 값을 명령용 값으로 따로 넣는다. 한 값이 두 쓰임을 갖지 않는다.
+**잰 것(2026-12-20).** 토큰을 가진 Keeper 22개의 기록(`<base>/.masc/keepers/<keeper>/` 아래 전부)에서 명령에서 쓰는 모양을 셌다. `$NAME`·`${NAME`, `environ`·`getenv`·`process.env` 로 이름을 읽는 곳, refresh token 컨테이너 경로다. `secrets/` 아래는 읽지 않았고, 일치한 줄은 출력하지 않았다.
+
+- `$NAME` 과 env 읽기: 0번.
+- refresh token 경로: Keeper 둘에서 4번. 모두 provider 선언 diff 를 리뷰한 글과 문서 표였다. 명령이 아니다.
+- 보지 못한 곳: 컨테이너 볼륨 안의 스크립트. 그 스크립트를 쓰는 명령은 기록에 남으므로 위의 모양에 걸렸을 것이다.
+
+그래서 층 1 이 끊는 명령 사용처는 없다. 쓰는 Keeper 가 나중에 생기면 운영자가 같은 값을 명령용 값으로 따로 넣는다. 한 값이 두 쓰임을 갖지 않는다.
 
 **확인(시험).**
 
@@ -329,17 +342,18 @@ base 의 참조가 실패하면 모든 Keeper 가 거절된다. base 는 모든 
 
 | 층 | 고칠 것 | 확인 |
 |---|---|---|
-| 1 서버 자격 증명의 자리 | 1 | §3.1 시험. 운영에서 Upgrade notes 를 마친 뒤, 이 RFC 의 기준 커밋에 있던 provider 선언 이름이 Keeper 비밀값 저장소에 0개이고 커넥터 호출은 성공한다 |
 | 2 1Password 출처 | 2 | §3.2 시험. 운영에서 참조 하나로 Keeper 명령이 값을 받고, `.masc` 아래 파일에 그 값이 없다 |
+| 1 서버 자격 증명의 자리 | 1 | §3.1 시험. 운영에서 Upgrade notes 를 마친 뒤, 이 RFC 의 기준 커밋에 있던 provider 선언 이름이 Keeper 비밀값 저장소에 0개이고 커넥터 호출은 성공한다 |
 | 3 모으기 | 3 | §3.3 확인. 종류마다 PR 하나 |
 
-층 1 이 지금 새는 자격 증명을 닫는다. 그래서 먼저 한다.
-층 2 는 층 1 과 독립이다. 층 3 은 층 2 의 `source` 를 쓴다.
+층 2 를 먼저 한다. 운영자가 지금 넣는 값(테스트 계정 비밀번호 같은 명령용 값)이 평문 파일로 있고, 그 값은 지금 명령에 간다.
+층 1 은 이 설치에서 지금 새는 것을 막지 않는다(§1.4). 대신 Docker Keeper 와 다른 설치에서 생기는 길을 저장 모양에서 끊는다. 그래서 둘째로 한다.
+층 1 과 층 2 는 서로 독립이다. 층 3 은 층 2 의 `source` 를 쓴다.
 다음 층으로 가기 전에, 그 층이 고치는 것과 남은 일의 양을 다시 비교한다.
 
 ## 6. 열린 질문
 
-1. Keeper 가 OAuth 토큰을 실제로 쓰는가(§3.1 「먼저 잴 것」).
+1. 설정이 없는 Keeper 다섯의 `secrets/` 자리를 언제 지우는가. 운영자가 지금 지울 수 있다. 층 1 의 Keeper 지우기 수정은 앞으로 생길 경우만 막는다.
 2. 1Password 인증의 기본값. 이 초안은 service account 와 masc 전용 vault 하나를 권한다. Connect 서버는 한도가 모자랄 때 쓴다.
 3. 층 3 의 종류 순서. 이 초안은 가리기가 모르는 종류부터 제안한다. Discord·Telegram 토큰, OAuth client secret, S3, 웹 검색·음성 키, 그다음 provider 키다.
 4. 층 3 전에 가리기만 먼저 넓힐지. 모르는 다섯 종류의 파일을 가리기 출처에 더하는 PR 하나다. 층 3 이 그 코드를 바꾸게 된다.

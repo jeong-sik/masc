@@ -1,0 +1,13 @@
+; A test-only add-on worker on masc.addon_worker. It asks the host model once
+; and writes one row. The Docker probe (bin/lane_fusion_container_probe.ml)
+; runs it in a real container; test_addon_worker drives it in process.
+
+(library
+ (name addon_sampling_probe)
+ (modules addon_sampling_probe)
+ (libraries masc.addon_worker mcp_protocol mcp_protocol.eio yojson))
+
+(executable
+ (name addon_sampling_probe_worker)
+ (modules addon_sampling_probe_worker)
+ (libraries addon_sampling_probe eio eio_main mcp_protocol.eio))

@@ -54,8 +54,55 @@ let refused_sources () =
       `List [ `Assoc [ "observations", `List []; "source_id", `String "" ] ],
       "source_id must be a nonempty string" ]
 
+module Transport = Mcp_protocol_eio.Stdio_transport
+module Client = Mcp_protocol_eio.Generic_client.Make (Transport)
+module Sampling = Mcp_protocol.Sampling
+
+(* The worker asks the host model in the middle of a lane_observe call, over
+   the same stdio. The host's references come back as the row's evidence. *)
+let one_model_call_inside_a_tool_call () =
+  let asked = ref [] in
+  let answer params =
+    asked := params :: !asked;
+    Ok { Sampling.role = Assistant; content = Text { type_ = "text"; text = "panel answer" };
+         model = "fixture-model"; stop_reason = Some "endTurn";
+         _meta = Some (`Assoc [ "masc.lane_sampling", `Assoc [ "request", `String "lane://request" ] ]) } in
+  let output =
+    Eio_main.run (fun env ->
+      Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 30. (fun () ->
+        Eio.Switch.run (fun sw ->
+          let request_source, request_sink = Eio_unix.pipe sw in
+          let response_source, response_sink = Eio_unix.pipe sw in
+          Eio.Fiber.first
+            (fun () ->
+              Mcp_protocol_eio.Server.run (Addon_sampling_probe.server ())
+                ~stdin:request_source ~stdout:response_sink ~clock:(Eio.Stdenv.clock env) ();
+              Alcotest.fail "the worker stopped before answering")
+            (fun () ->
+              let transport = Transport.create ~stdin:response_source ~stdout:request_sink () in
+              let client = Client.create ~transport ~clock:(Eio.Stdenv.clock env) ()
+                           |> Client.on_sampling answer in
+              ignore (ok (Client.initialize client ~client_name:"host-fixture" ~client_version:"1"));
+              let result = ok (Client.call_tool client ~name:"lane_observe" ~arguments:(`Assoc [
+                "binding", `Assoc [ "prompt", `String "Compare"; "instructions", `String "Qualify";
+                                    "max_tokens", `Int 37; "temperature", `Float 0.25 ];
+                "sources", `List [ source ] ]) ()) in
+              Alcotest.(check (option bool)) "not an error" (Some false) result.is_error;
+              Option.get result.structured_content)))) in
+  (match !asked with
+   | [ params ] ->
+     Alcotest.(check int) "max tokens" 37 params.max_tokens;
+     Alcotest.(check (option (float 0.))) "temperature" (Some 0.25) params.temperature
+   | [] | _ :: _ :: _ -> Alcotest.fail "the worker must ask the host model exactly once");
+  let row = Yojson.Safe.Util.(member "rows" output |> to_list |> List.hd |> member "fields") in
+  Alcotest.(check string) "answer, model and host evidence"
+    {|{"source_id":"project","incarnation":"shared-1","source_event_id":"task-1","text":"panel answer","model":"fixture-model","model_evidence":{"request":"lane://request"}}|}
+    (Yojson.Safe.to_string row)
+
 let () =
   Alcotest.run "addon_worker"
     [ "protocol", [ Alcotest.test_case "stable ids match protocol.py" `Quick stable_ids;
                     Alcotest.test_case "rows keep protocol.py's shape" `Quick row_keeps_the_python_shape;
-                    Alcotest.test_case "malformed sources are refused" `Quick refused_sources ] ]
+                    Alcotest.test_case "malformed sources are refused" `Quick refused_sources ];
+      "server", [ Alcotest.test_case "one model call inside a tool call" `Quick
+                    one_model_call_inside_a_tool_call ] ]

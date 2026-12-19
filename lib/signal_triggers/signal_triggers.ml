@@ -11,3 +11,5 @@ module Udp_payload = Signal_udp_payload
 module Call_payload = Signal_call_payload
 module Knock = Signal_knock
 module Midi = Signal_midi
+module Cron = Signal_cron
+module Cron_pulse = Signal_cron_pulse

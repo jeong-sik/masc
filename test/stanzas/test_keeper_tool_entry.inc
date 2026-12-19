@@ -6,6 +6,7 @@
   masc.auth
   masc.keeper_chat_delivery_identity
   masc.outside_text_laws
+  masc.runtime
   alcotest
   eio_main
   unix

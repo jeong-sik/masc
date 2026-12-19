@@ -426,6 +426,35 @@ let analyze ctx fields =
 
 (* The record and the handler read one source: a path alone is a sandbox
    image, and a path beside a stored image is refused, recorded as anyone's. *)
+(* An official client's built-in tools read without passing masc. A turn
+   under a posture that lets them read records anyone before it runs, in the
+   record its tool calls use (§3.5). *)
+let test_built_in_reads_record_anyone_before_the_turn () =
+  with_runtime
+  @@ fun ctx session_dir ->
+  start session_dir;
+  let record posture =
+    Entry.record_native_reads
+      ~base_path:ctx.config.Masc.Workspace.base_path
+      ~input_source:(Masc.Keeper_request_source.Keeper_history { trace_id = trace })
+      posture
+  in
+  check bool "no built-in reads" true (Result.is_ok (record Runtime_native_tools.Native_none));
+  check int "add no line" 1 (lines session_dir);
+  check bool "built-in reads" true (Result.is_ok (record Runtime_native_tools.Native_read));
+  check
+    bool
+    "anyone is on the record"
+    true
+    (same_writers [ L.Unknown_writer ] (recorded_writers session_dir));
+  break_record session_dir;
+  check
+    bool
+    "a record that cannot be written stops the turn"
+    true
+    (Result.is_error (record Runtime_native_tools.Native_full))
+;;
+
 let test_an_image_call_records_the_image_it_reads () =
   with_runtime
   @@ fun ctx session_dir ->
@@ -482,6 +511,8 @@ let () =
             test_a_read_through_handle_does_not_run_on_an_unreadable_record
         ; test_case "an image call records the image it reads" `Quick
             test_an_image_call_records_the_image_it_reads
+        ; test_case "built-in reads record anyone before the turn" `Quick
+            test_built_in_reads_record_anyone_before_the_turn
         ] )
     ]
 ;;

@@ -1199,6 +1199,9 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
           (Runtime_execution.own_tools_closed
              (Runtime_execution.own_tools ~measured:None (Claude_code config)))
     in
+    (* Built-in reads do not pass masc: their writers go on the session
+       record before the turn runs (RFC a-turn-that-read-others-text-asks-before-acting-outward §3.5). *)
+    let* () = Keeper_tool_entry.record_native_reads ~base_path ~input_source native_posture in
     (* Claude Code reads without asking inside its cwd and, under
        [--permission-mode dontAsk], refuses a read outside it. The base path
        holds the server's own files under [.masc], so the cwd is the Keeper's

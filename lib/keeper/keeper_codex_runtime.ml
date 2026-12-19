@@ -1279,6 +1279,9 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
         ~default:Runtime_native_tools.codex_default
         ~none_supported
     in
+    (* Built-in reads do not pass masc: their writers go on the session
+       record before the turn runs (RFC a-turn-that-read-others-text-asks-before-acting-outward §3.5). *)
+    let* () = Keeper_tool_entry.record_native_reads ~base_path ~input_source native_posture in
     let* posture_notes =
       native_posture_note native_posture
       |> Result.map_error (Keeper_internal_error.guidance_preparation_unavailable

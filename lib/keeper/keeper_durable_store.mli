@@ -51,6 +51,7 @@ module Id : sig
     | Turn_log
     | Memory_log
     | Turn_fragments
+    | Session_records
     | Memory_os_events
     | Keeper_event_queue
     | Keeper_chat_transcripts

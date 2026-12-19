@@ -978,11 +978,11 @@ let all =
       "Path where Keeper OAuth receives the browser redirect after consent"
   ; (* The browser schedules the status read with a signed 32-bit millisecond delay. *)
     oauth_setting ~range:(int_range ~min:1 ~max:(Int32.to_int Int32.max_int / 1000) ())
-      Keeper_oauth.login_window_sec Integer display_int
+      Keeper_oauth.login_window_sec (Integer Number_unit.Seconds) display_int
       "Seconds a Keeper OAuth login can wait for consent"
   ; oauth_setting ~range:(float_range ~min:1.0 ~max:120.0 ())
       ~consumers:[ "Server_keeper_oauth"; "Server_keeper_oauth_http"; "Keeper_identity_tools" ]
-      Keeper_oauth.request_timeout_sec Float display_file_float
+      Keeper_oauth.request_timeout_sec (Float Number_unit.Seconds) display_file_float
       "Seconds each Keeper OAuth HTTP request (discovery, registration, token exchange) may wait"
   ; oauth_setting ~meaning:Keeper_oauth.validate_user_agent_product
       ~consumers:[ "Server_keeper_oauth"; "Server_keeper_oauth_http"; "Keeper_identity_tools" ]

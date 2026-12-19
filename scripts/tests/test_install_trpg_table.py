@@ -184,6 +184,21 @@ class Install(InstallCase):
         self.assertTrue(prompt.read_text(encoding="utf-8").startswith("You are the game master of a tabletop"))
         self.assertEqual(len(list((self.workspace / "packages" / "trpg-table").iterdir())), 2)
 
+    def test_update_existing_lets_a_declaration_from_before_pictures_run_two_model_outputs_at_once(self):
+        """A declaration the installer wrote before pictures runs one model
+        output at a time, which would hold each narration behind a picture."""
+        self.keeper("brin")
+        self.assertEqual(self.run_script("--player", "brin", "--write").returncode, 0)
+        path, before = self.declaration()
+        text = path.read_text(encoding="utf-8")
+        path.write_text(text.replace("max_exact_in_flight = 2\n", ""), encoding="utf-8")
+        self.assertNotIn("max_exact_in_flight", self.declaration()[1])
+        self.assertEqual(self.run_script("--update-existing").returncode, 0)
+        after = self.declaration()[1]
+        self.assertEqual(after["max_exact_in_flight"], 2)
+        self.assertEqual({key: value for key, value in after.items() if key != "manifest_path"},
+                         {key: value for key, value in before.items() if key != "manifest_path"})
+
     def test_update_existing_without_a_declaration_is_a_no_op(self):
         result = self.run_script("--update-existing")
         self.assertEqual((result.returncode, result.stderr, result.stdout), (0, "", ""))

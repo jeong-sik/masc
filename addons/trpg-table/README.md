@@ -38,7 +38,9 @@ A table is played like this:
 ## A round
 
 1. The worker asks the host for a scene. `narrate` is an exact output whose
-   model the operator binds in `runtime.toml`.
+   model the operator binds in `runtime.toml`. In a campaign opened with
+   `pictures`, the write that keeps the scene also asks for its picture
+   (see Pictures).
 2. The scene is published on `trpg/scene` and rings the `scene` output once.
    Every player wakes, calls `trpg_table`, and calls `trpg_turn` when
    `your_turn` is true.
@@ -405,14 +407,46 @@ python3 scripts/install-trpg-table.py --base-path <workspace> --write
   no `image`, one `{state_dir}` argument, and only `max_reply_bytes` under
   `[resources]`.
 
-Bind the model of the narration next to the installation's declaration. The
-plan ends with this table; the installer does not edit `runtime.toml`:
+Bind the models of the narration and of the pictures next to the
+installation's declaration. The plan ends with these tables; the installer
+does not edit `runtime.toml`. The same model may do both:
 
 ```toml
 [runtime.addon_exact_lanes.trpg-table.narrate]
 slots = ["<runtime id>.<model id>"]
 max_output_tokens = 8192
+
+[runtime.addon_exact_lanes.trpg-table.draw]
+slots = ["<runtime id>.<model id>"]
+max_output_tokens = 16384
 ```
+
+The declaration the installer writes runs two model outputs at once
+(`max_exact_in_flight = 2`), so a picture never holds the next narration
+back. `--update-existing` adds that line to a declaration written before it.
+
+## Pictures
+
+A campaign opened with `pictures` true (`trpg_open`, or the operator's `open`)
+writes `pictures_chosen` on its first line. Each scene, and the epilogue, is
+then written with a `picture_requested`, and the worker lists the oldest open
+picture beside the narration as the `draw` exact output.
+
+- The model reads the premise, the theme and that scene's text, and answers
+  with shapes on a grid 160 wide and 90 high (`pictures.py`, `prompts/draw.md`).
+  `schemas/draw.json` is `pictures.SCHEMA` written out; the worker refuses to
+  start when they differ.
+- The host checks the shapes, kinds, counts and ranges. The worker checks the
+  rest: a colour written `#rrggbb`, a point's y inside the grid, a rectangle
+  that ends inside the grid. A picture it cannot keep, or one the host could
+  not bring, is written as `picture_refused` with the reason. A picture is
+  asked once, and never again.
+- The last pictures may come after the campaign ended: an ended campaign takes
+  `picture_drawn` and `picture_refused` and nothing else, and keeps the time
+  it ended at. Once the next campaign opens, the pictures still open in the
+  one before are no longer asked, and an answer for one is not taken.
+- The `trpg/table` row carries `picture_open`: the round of the oldest open
+  picture and when it was asked, or null.
 
 ## What a restart costs
 

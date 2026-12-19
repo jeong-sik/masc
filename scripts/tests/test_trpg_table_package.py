@@ -2,6 +2,7 @@
 in the repository, whole, with the shared modules its worker imports beside it."""
 
 import json
+import tomllib
 import re
 import subprocess
 import sys
@@ -41,9 +42,10 @@ class Install(InstallCase):
     def test_the_package_is_its_tree_and_the_shared_modules_its_worker_imports(self):
         files = package_files(ADDONS)
         self.assertEqual(sorted(name for name in files if "/" not in name),
-                         ["action_input.py", "answers.py", "asks.py", "campaign_folders.py", "campaigns.py", "designs.py", "endings.py",
-                      "events.py", "exports.py", "flow.py", "frames.py",
-                          "lane.toml", "narrate.py", "projection.py", "protocol.py", "records.py", "rounds.py", "rules.py",
+                         ["action_input.py", "answers.py", "asks.py", "campaign_folders.py", "campaigns.py", "designs.py",
+                          "draws.py", "endings.py", "events.py", "exports.py", "flow.py", "frames.py",
+                          "lane.toml", "narrate.py", "pictures.py", "projection.py", "protocol.py", "records.py",
+                          "rounds.py", "rules.py",
                           "rulesets.py", "scenes.py", "schemas.py", "screen.py", "server.py", "strict.py", "table.py", "tally.py",
                           "themes.py", "watch.py"])
         self.assertIn(f"skills/{PLAYER_SKILL}/SKILL.md", files)
@@ -121,6 +123,18 @@ class Install(InstallCase):
         tools = next(reply for reply in replies if reply.get("id") == 2)["result"]["tools"]
         act, = (tool for tool in tools if tool["name"] == "lane_act")
         self.assertEqual(keywords_outside(act["inputSchema"], allowed, "lane_act"), [])
+
+    def test_each_model_output_schema_holds_only_the_keywords_the_host_reads(self):
+        """The host reads the schema file of each model output by the same
+        keywords as an action schema, and refuses the package otherwise."""
+        allowed = host_schema_keys()
+        manifest = tomllib.loads((ADDONS / "trpg-table" / "lane.toml").read_text(encoding="utf-8"))
+        outputs = manifest["world"]["exact_outputs"]
+        self.assertEqual(sorted(outputs), ["draw", "narrate"])
+        for name, output in outputs.items():
+            with self.subTest(output=name):
+                schema = json.loads((ADDONS / "trpg-table" / output["schema"]).read_text(encoding="utf-8"))
+                self.assertEqual(keywords_outside(schema, allowed, name), [])
 
     def test_a_symlink_in_the_package_is_refused_even_when_dangling(self):
         (self.repo / "addons" / "trpg-table" / "dangling.py").symlink_to(self.root / "nowhere.py")

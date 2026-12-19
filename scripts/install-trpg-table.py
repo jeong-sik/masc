@@ -32,10 +32,20 @@ import trpg_table_patch as patch_module  # noqa: E402
 
 INSTALLATION = package.INSTALLATION
 SLUG = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
-NARRATE_LANE = """[runtime.addon_exact_lanes.trpg-table.narrate]
+# The models the package asks: the narrator of each scene, and the painter of
+# its picture in a campaign opened with pictures. Without a draw slot the host
+# keeps trying the oldest picture, one record per try. The same model may do both.
+MODEL_SLOTS = """[runtime.addon_exact_lanes.trpg-table.narrate]
 slots = ["<runtime id>.<model id>"]
 max_output_tokens = 8192
+
+[runtime.addon_exact_lanes.trpg-table.draw]
+slots = ["<runtime id>.<model id>"]
+max_output_tokens = 16384
 """
+# A picture is asked beside the next narration, so the host runs two model
+# outputs at once: one alone would hold the narration behind each picture.
+IN_FLIGHT = 2
 NO_PATCH = "No patch written: pass --player to wake a Keeper when a scene is narrated."
 # What the server refuses a player Keeper without: docker and microvm name an image, remote_ssh an
 # endpoint, microvm on Linux a backend, and every profile a network mode.
@@ -113,13 +123,21 @@ def is_managed(workspace: Path, directory: Path, parsed: dict[str, object]) -> b
 
 
 def rewrite_manifest_path(source: str, parsed: dict[str, object], manifest: Path, where: Path) -> str:
-    """The same declaration naming the new manifest, and nothing else changed."""
+    """The same declaration naming the new manifest and running IN_FLIGHT
+    model outputs at once, and nothing else changed."""
     table = re.search(r"(?m)^[ \t]*\[", source)
     head, tail = (source[: table.start()], source[table.start():]) if table else (source, "")
     replacement = json.dumps(str(manifest), ensure_ascii=False)
     head, count = re.subn(r"(?m)^([ \t]*manifest_path[ \t]*=[ \t]*).*$", lambda match: match.group(1) + replacement, head)
     if count != 1:
         raise ValueError(f"Cannot move {where}: it lacks a single top-level manifest_path line")
+    head, count = re.subn(r"(?m)^([ \t]*max_exact_in_flight[ \t]*=[ \t]*).*$",
+                          lambda match: match.group(1) + str(IN_FLIGHT), head)
+    if count == 0:
+        head = re.sub(r"(?m)^([ \t]*manifest_path[ \t]*=.*)$", lambda match: f"{match.group(1)}\nmax_exact_in_flight = {IN_FLIGHT}",
+                      head)
+    elif count > 1:
+        raise ValueError(f"Cannot move {where}: it has more than one top-level max_exact_in_flight line")
     updated = head + tail
     if not updated.endswith("\n"):
         updated += "\n"
@@ -127,9 +145,11 @@ def rewrite_manifest_path(source: str, parsed: dict[str, object], manifest: Path
         reparsed = tomllib.loads(updated)
     except tomllib.TOMLDecodeError as error:
         raise ValueError(f"Cannot move {where}: its manifest_path line is not a plain string ({error})") from error
-    without = lambda text: {key: value for key, value in text.items() if key != "manifest_path"}  # noqa: E731
-    if reparsed.get("manifest_path") != str(manifest) or without(reparsed) != without(parsed):
-        raise ValueError(f"Cannot move {where}: that would alter fields other than manifest_path")
+    managed = ("manifest_path", "max_exact_in_flight")
+    without = lambda text: {key: value for key, value in text.items() if key not in managed}  # noqa: E731
+    if (reparsed.get("manifest_path"), reparsed.get("max_exact_in_flight")) != (str(manifest), IN_FLIGHT) \
+            or without(reparsed) != without(parsed):
+        raise ValueError(f"Cannot move {where}: that would alter fields other than {' and '.join(managed)}")
     return updated
 
 
@@ -184,7 +204,8 @@ def keeper_create(base_path: Path, config_from_flag: bool) -> str:
 
 def declaration_text(manifest: Path, run_id: str) -> str:
     return (f'id = "{INSTALLATION}"\nrun_id = "{run_id}"\noperator_authority = true\n'
-            f'manifest_path = {json.dumps(str(manifest), ensure_ascii=False)}\n\n[binding]\nsources = []\n')
+            f'manifest_path = {json.dumps(str(manifest), ensure_ascii=False)}\nmax_exact_in_flight = {IN_FLIGHT}\n\n'
+            '[binding]\nsources = []\n')
 
 
 def install(args: argparse.Namespace, addons: Path) -> int:
@@ -260,7 +281,7 @@ def install(args: argparse.Namespace, addons: Path) -> int:
             print(f"# {NO_PATCH}\n")
         else:
             print(f"# {patch_path}{' (changed)' if patch != old_patch else ''}\n{patch}")
-        print(f"# Add to {config / 'runtime.toml'}; this script does not edit it:\n{NARRATE_LANE}")
+        print(f"# Add to {config / 'runtime.toml'}; this script does not edit it:\n{MODEL_SLOTS}")
         return 1 if refused else 0
     if refused:
         raise ValueError("\n".join(refused))
@@ -277,7 +298,7 @@ def install(args: argparse.Namespace, addons: Path) -> int:
         report.append(NO_PATCH)
     else:
         report.append(f"Patch {patch_path}" if write_atomic(patch_path, patch) else f"Patch {patch_path} (unchanged)")
-    report.append(f"Add to {config / 'runtime.toml'}:\n{NARRATE_LANE}")
+    report.append(f"Add to {config / 'runtime.toml'}:\n{MODEL_SLOTS}")
     print("\n".join(report), file=sys.stderr)
     return 0
 

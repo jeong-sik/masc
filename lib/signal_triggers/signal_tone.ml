@@ -24,48 +24,6 @@ let key_to_string = function
   | Hash -> "#"
   | D -> "D"
 
-(* str.upper() makes A to D only of a to d. *)
-let key_of_string = function
-  | "1" -> Some One
-  | "2" -> Some Two
-  | "3" -> Some Three
-  | "A" | "a" -> Some A
-  | "4" -> Some Four
-  | "5" -> Some Five
-  | "6" -> Some Six
-  | "B" | "b" -> Some B
-  | "7" -> Some Seven
-  | "8" -> Some Eight
-  | "9" -> Some Nine
-  | "C" | "c" -> Some C
-  | "*" -> Some Star
-  | "0" -> Some Zero
-  | "#" -> Some Hash
-  | "D" | "d" -> Some D
-  | _ -> None
-
-let position = function
-  | One -> (0, 0)
-  | Two -> (0, 1)
-  | Three -> (0, 2)
-  | A -> (0, 3)
-  | Four -> (1, 0)
-  | Five -> (1, 1)
-  | Six -> (1, 2)
-  | B -> (1, 3)
-  | Seven -> (2, 0)
-  | Eight -> (2, 1)
-  | Nine -> (2, 2)
-  | C -> (2, 3)
-  | Star -> (3, 0)
-  | Zero -> (3, 1)
-  | Hash -> (3, 2)
-  | D -> (3, 3)
-
-let frequencies key =
-  let row, column = position key in
-  (rows.(row), columns.(column))
-
 (* Each product rounded on its own: ocamlopt on arm64 turns [a +. b *. c]
    into one fused multiply-add, which rounds once where Python rounded
    twice. *)
@@ -84,9 +42,12 @@ let py_max a b = if b > a then b else a
    False for NaN. *)
 let heard ~sample_rate hz = hz > 0.0 && hz < Float.of_int sample_rate /. 2.0
 
+(* Fewer give no power: Python returned 0. *)
+let min_goertzel_samples = 2
+
 let goertzel_power samples ~sample_rate target =
   let count = Array.length samples and rate = Float.of_int sample_rate in
-  if count < 2 || sample_rate <= 0 || not (heard ~sample_rate target) then 0.0
+  if count < min_goertzel_samples || sample_rate <= 0 || not (heard ~sample_rate target) then 0.0
   else begin
     let coefficient = 2.0 *. cos (2.0 *. Float.pi *. target /. rate) in
     let rec go index previous before =
@@ -151,8 +112,6 @@ let detector ?target_hz ?(dtmf = false) ?peak_db sample_rate =
   | Some hz, _ when not (heard ~sample_rate hz) -> Error (Unheard_target hz)
   | _, Some db when Float.is_nan db || db > full_scale_db -> Error (Unreachable_peak db)
   | (Some _ | None), (Some _ | None) -> Ok { rate = sample_rate; target = target_hz; dtmf; peak = peak_db; frame_bytes }
-
-let sample_rate detector = detector.rate
 
 type hit =
   | Dtmf of { rms_db : float; energy_ratio : float; key : key }
@@ -220,13 +179,19 @@ let analyze detector pcm =
    CPython's double_round does with dtoa. *)
 let round_to places value = float_of_string (Printf.sprintf "%.*f" places value)
 
+(* The places FrequencyHit.to_payload kept. *)
+let rms_places = 2
+let hz_places = 2
+let ratio_places = 4
+
 let hit_fields hit =
-  let rms rms_db = ("rms_db", `Float (round_to 2 rms_db)) and ratio value = ("energy_ratio", `Float (round_to 4 value)) in
+  let rms rms_db = ("rms_db", `Float (round_to rms_places rms_db))
+  and ratio value = ("energy_ratio", `Float (round_to ratio_places value)) in
   match hit with
   | Dtmf { rms_db; energy_ratio; key } ->
     [ ("mode", `String "dtmf"); rms rms_db; ratio energy_ratio; ("dtmf_digit", `String (key_to_string key)) ]
   | Frequency { rms_db; target_hz; energy_ratio } ->
-    [ ("mode", `String "frequency"); rms rms_db; ("frequency_hz", `Float (round_to 2 target_hz)); ratio energy_ratio ]
+    [ ("mode", `String "frequency"); rms rms_db; ("frequency_hz", `Float (round_to hz_places target_hz)); ratio energy_ratio ]
   | Peak { rms_db } -> [ ("mode", `String "peak"); rms rms_db ]
 
 let signal hit = (Signal_kind.Audio_freq, hit_fields hit)

@@ -43,7 +43,26 @@ let to_hex bytes =
   String.concat "" (List.init (String.length bytes) (fun i -> Printf.sprintf "%02x" (Char.code bytes.[i])))
 
 let sha256 bytes = Digestif.SHA256.(to_hex (digest_string bytes))
-let key_exn name = match S.Tone.key_of_string name with Some key -> key | None -> Alcotest.failf "key %S" name
+
+(* DTMF_MAP of detectors.py for the synthesizer: the pad row by row, a row
+   tone per row and a column tone per column. The detector reads the same
+   pad; the analyze rows check its keys. *)
+let pad = S.Tone.[ One; Two; Three; A; Four; Five; Six; B; Seven; Eight; Nine; C; Star; Zero; Hash; D ]
+let row_hz = [| 697.0; 770.0; 852.0; 941.0 |]
+let column_hz = [| 1209.0; 1336.0; 1477.0; 1633.0 |]
+let pad_width = Array.length column_hz
+
+(* digit.upper() looked up in DTMF_MAP: str.upper() makes A to D only of
+   a to d. *)
+let key_of_string name =
+  List.find_opt (fun key -> String.equal (S.Tone.key_to_string key) (String.uppercase_ascii name)) pad
+
+let frequencies key =
+  match List.find_index (fun other -> String.equal (S.Tone.key_to_string other) (S.Tone.key_to_string key)) pad with
+  | Some index -> (row_hz.(index / pad_width), column_hz.(index mod pad_width))
+  | None -> Alcotest.fail "a key of the pad"
+
+let key_exn name = match key_of_string name with Some key -> key | None -> Alcotest.failf "key %S" name
 
 (* round(x) of CPython for the synthesizers: half to even. *)
 let round_half_even x =
@@ -61,7 +80,7 @@ let synthesize_dtmf ~sample_rate ~duration ~amplitude key =
   let count = Float.of_int sample_rate *. duration in
   if not (Float.is_finite count && count > -1.0) then None
   else begin
-    let count = Float.to_int count and low, high = S.Tone.frequencies key and rate = Float.of_int sample_rate in
+    let count = Float.to_int count and low, high = frequencies key and rate = Float.of_int sample_rate in
     let out = Bytes.create (2 * count) in
     let rec go index =
       if index = count then Some (Bytes.to_string out)
@@ -160,11 +179,11 @@ let check_float ~exact what want got =
 let test_keys () =
   List.iter (fun v ->
     let input = text (field "text" v) in
-    let key = S.Tone.key_of_string input in
+    let key = key_of_string input in
     Alcotest.(check (option string)) (Printf.sprintf "%S" input) (text_opt (field "key" v)) (Option.map S.Tone.key_to_string key);
-    let frequencies = match field "frequencies" v with `Null -> None | pair -> Some (List.map number (items pair)) in
-    Alcotest.(check (option (list (float 0.0)))) (Printf.sprintf "%S Hz" input) frequencies
-      (Option.map (fun key -> let row, column = S.Tone.frequencies key in [ row; column ]) key))
+    let want = match field "frequencies" v with `Null -> None | pair -> Some (List.map number (items pair)) in
+    Alcotest.(check (option (list (float 0.0)))) (Printf.sprintf "%S Hz" input) want
+      (Option.map (fun key -> let row, column = frequencies key in [ row; column ]) key))
     (items (field "keys" (Lazy.force fixture)))
 
 let test_synth () =
@@ -172,7 +191,7 @@ let test_synth () =
     let name = text (field "key" v) and rate = int (field "rate" v) in
     let duration = float_of (field "duration" v) and amplitude = float_of (field "amplitude" v) in
     let what = Printf.sprintf "%S %d %h %h" name rate duration amplitude in
-    let got = Option.bind (S.Tone.key_of_string name) (synthesize_dtmf ~sample_rate:rate ~duration ~amplitude) in
+    let got = Option.bind (key_of_string name) (synthesize_dtmf ~sample_rate:rate ~duration ~amplitude) in
     match optional "sha256" v with
     | `String digest ->
       let pcm = match got with Some pcm -> pcm | None -> Alcotest.failf "%s: refused" what in

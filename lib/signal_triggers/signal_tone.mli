@@ -12,18 +12,12 @@
 
 (** {1 DTMF keys} *)
 
+(** The pad of [DTMF_MAP]: a row per row tone (697, 770, 852 and 941 Hz)
+    and a column per column tone (1209, 1336, 1477 and 1633 Hz). *)
 type key = One | Two | Three | A | Four | Five | Six | B | Seven | Eight | Nine | C | Star | Zero | Hash | D
-
-val key_of_string : string -> key option
-(** [0] to [9], [*], [#], and [A] to [D] in either case: what
-    [digit.upper()] turned into a [DTMF_MAP] value. *)
 
 val key_to_string : key -> string
 (** [0] to [9], [*], [#], or [A] to [D]. *)
-
-val frequencies : key -> float * float
-(** The row and column tones in Hz: 697, 770, 852 or 941, and 1209, 1336,
-    1477 or 1633. *)
 
 (** {1 The detector's arithmetic} *)
 
@@ -58,8 +52,10 @@ type detector_error =
           watcher refused to start. *)
   | Nothing_to_detect  (** No DTMF, no target and no peak. *)
   | Unheard_dtmf of int
-      (** A rate of 3,266 Hz or less: the 1633 Hz column is not below half
-          of it, so keys A to D never made a hit. *)
+      (** A rate of 3,266 Hz or less: 1633 Hz, the column of keys A to D,
+          is not below half the rate, so the samples cannot hold it. A to
+          D are lost, or read as 2, 5, 8 or 0. Python ran such a detector;
+          above 2,954 Hz its other twelve keys worked. *)
   | Unheard_target of float
       (** Not strictly between 0 and half the sample rate, or NaN: its
           power is always 0, so it never made a hit. *)
@@ -73,11 +69,10 @@ val detector : ?target_hz:float -> ?dtmf:bool -> ?peak_db:float -> int -> (detec
     defaults: a tone needs -35 dBFS and an energy ratio of 0.25. The
     reasons are checked in the order {!detector_error} lists them.
 
-    Differs from Python on purpose: a detector with nothing to detect, or
-    a part that can never make a hit, is refused, and its other parts
-    with it. Python ran with it and never reported it. *)
-
-val sample_rate : detector -> int
+    Differs from Python on purpose: a detector with nothing to detect, a
+    target or peak that can never make a hit, or DTMF that cannot hear
+    every key is refused, and its other parts with it. Python ran with it
+    and never reported it. *)
 
 (* Only {!analyze} makes one: its numbers are finite. *)
 type hit = private

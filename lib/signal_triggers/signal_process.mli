@@ -30,7 +30,7 @@ val of_ps : filter -> exclude:int list -> string -> processes
     Differs from Python on purpose: a pid past an OCaml [int] makes the
     line not a process. Python kept it; [ps] never writes one. *)
 
-type event =
+type event = private
   | Started of { pids : int list; commands : string list; active : int }
   | Exited of { pids : int list; commands : string list; active : int }
       (** The pids in order, the command names sorted by code point with

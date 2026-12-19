@@ -49,17 +49,17 @@ let read_line filter ~exclude processes raw =
     | None -> processes
     | Some pid when List.mem pid exclude -> processes
     | Some pid ->
+      (* The rest starts at a character that is not whitespace, so the
+         command line is never empty. *)
       let args = Signal_text.strip rest in
-      if String.length args = 0 then processes
-      else
-        let lowered = Signal_text.lower args in
-        (* Python also looked for the filter in the command's name. The name
-           is a piece of the line cut at characters that are neither cased
-           nor case-ignorable, so lowering it gives a piece of the lowered
-           line: the line holds the filter whenever the name does. *)
-        if List.exists (fun script -> Signal_text.occurs ~sub:script lowered) bridge_scripts then processes
-        else if Signal_text.occurs ~sub:filter.needle lowered then Pids.add pid (command_name args) processes
-        else processes)
+      let lowered = Signal_text.lower args in
+      (* Python also looked for the filter in the command's name. The name
+         is a piece of the line cut at characters that are neither cased
+         nor case-ignorable, so lowering it gives a piece of the lowered
+         line: the line holds the filter whenever the name does. *)
+      if List.exists (fun script -> Signal_text.occurs ~sub:script lowered) bridge_scripts then processes
+      else if Signal_text.occurs ~sub:filter.needle lowered then Pids.add pid (command_name args) processes
+      else processes)
 
 let of_ps filter ~exclude output =
   List.fold_left (read_line filter ~exclude) Pids.empty (Signal_text.splitlines (Signal_text.decode_text_mode output))

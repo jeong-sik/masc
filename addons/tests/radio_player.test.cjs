@@ -2631,6 +2631,18 @@ test("video visibility gives a listener who chose another service the permitted 
   }
 });
 
+test("video visibility still holds an original-only request for a listener who chose another service", async t => {
+  for (const chosen of ["apple_music", "spotify", "station"]) {
+    const r = viewReceiver(t);
+    r.listening.select(chosen);
+    r.hide();
+    r.radio.sync(track("request", onScreenSong()));
+    await flush();
+    assert.deepEqual(r.loads, [], chosen);
+    assert.deepEqual(r.audio.plays, [], chosen);
+  }
+});
+
 function timedVideoView(t) {
   const timers = new Map();
   const r = viewReceiver(t, { timers: {

@@ -322,7 +322,16 @@ let author_context_is_bound_to_its_current_request () =
       [ opened (); author_request; posed (); context () ] ];
   ignore (refused "unknown scope"
             (Q.Event_reader.of_json (json {|{"event":"author_context_recorded","session_id":"s1","request_id":"author-1",
-                                "history_scope":"unknown"}|})))
+                                "history_scope":"unknown"}|})));
+  (* A new author request starts without a scope until its own context. *)
+  let again = E.Exact_requested { session_id = "s1"; request_id = "author-2"; output = P.Exact_output.Author;
+                                  digest = digest '3' } in
+  Alcotest.(check bool) "reset" true (scope [ opened (); author_request; context (); again ] = None);
+  Alcotest.(check bool) "recorded again" true
+    (scope [ opened (); author_request; context (); again; context ~request_id:"author-2" () ] = Some P.History_scope.All);
+  let grade = E.Exact_requested { session_id = "s1"; request_id = "grade-1"; output = P.Exact_output.Grade;
+                                  digest = digest '4' } in
+  refuses "the context of a grade request" [ opened (); grade; context ~request_id:"grade-1" () ]
 
 let a_later_compose_supersedes_only_a_writing_session () =
   match fold "two" [ opened (); opened ~session_id:"s2" ~action:"act-2" () ] with
@@ -345,6 +354,23 @@ let a_failed_session_keeps_its_reason () =
   let refused_ask = P.Failure.Not_allowed { request_id = "ask-1"; reason = "no [world.asks]" } in
   check "asked" refused_ask [ opened (); posed (); failed "s1" refused_ask ]
 
+(* The flow refuses a dispute while a grade request waits, and the question
+   row offers none: both read this standing. *)
+let a_waiting_grade_request_stands_in_the_way_of_a_dispute () =
+  let standing events = match fold "standing" events with
+    | session :: _ -> Session.dispute_standing session "q1"
+    | [] -> Alcotest.fail "no session" in
+  let answered_start = [ opened (); posed (); answered () ] in
+  let name = function
+    | Session.Disputable _ -> "disputable"
+    | Session.Not_answered -> "not answered"
+    | Session.Grade_waiting request_id -> "waiting " ^ request_id in
+  Alcotest.(check string) "asked" "not answered" (name (standing [ opened (); posed () ]));
+  Alcotest.(check string) "answered" "disputable" (name (standing answered_start));
+  Alcotest.(check string) "waiting" "waiting g-0" (name (standing (answered_start @ [ requested "g-0" '3' ])));
+  Alcotest.(check string) "judged" "disputable"
+    (name (standing (answered_start @ [ requested "g-0" '3'; judged P.Judgment.Correct "g-0" ])))
+
 let history_that_contradicts_itself_is_an_error () =
   let start = [ opened () ] in
   let superseded = start @ [ opened ~session_id:"s2" ~action:"act-2" () ] in
@@ -354,6 +380,7 @@ let history_that_contradicts_itself_is_an_error () =
       "an answer to an ask nobody posed", start @ [ answered ~ask_id:"ask-9" () ];
       "a second answer", answered_start @ [ answered () ];
       "a failure after the answer", answered_start @ [ failed "s1" P.Failure.No_material ];
+      "a failure of a superseded session", superseded @ [ failed "s1" P.Failure.No_material ];
       "material for a session that was asked", start @ [ posed (); material "s1" "read-1" ];
       "an event for a session never opened", [ posed ~session_id:"s9" () ];
       "one question posed twice", start @ [ posed (); posed () ];
@@ -400,5 +427,7 @@ let () =
         Alcotest.test_case "a later compose supersedes only a writing session" `Quick
           a_later_compose_supersedes_only_a_writing_session;
         Alcotest.test_case "a failed session keeps its reason" `Quick a_failed_session_keeps_its_reason;
+        Alcotest.test_case "a waiting grade request stands in the way of a dispute" `Quick
+          a_waiting_grade_request_stands_in_the_way_of_a_dispute;
         Alcotest.test_case "history that contradicts itself is an error" `Quick
           history_that_contradicts_itself_is_an_error ] ]

@@ -1742,7 +1742,7 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
               </summary>
               <div className="ap-disclosure-body" style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
                 ${catalogFamilies.map(([fam, count]) => html`
-                  <span key=${fam} className="kp-pill mono tnum">${fam} (${count})</span>
+                  <span key=${fam} className="kp-pill tnum">${fam} (${count})</span>
                 `)}
               </div>
             </details>

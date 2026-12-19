@@ -3378,7 +3378,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
           <span className="kp-block-sublabel">
             ${opts?.reference ?? label}${cachedRes?.status === 'loaded' && cachedRes.eof === false ? ' · 일부 표시' : ''}
           </span>
-          ${!opts?.reference && html`<span className="kp-pill mono tnum" data-testid="tool-section-meta">
+          ${!opts?.reference && html`<span className="kp-pill tnum" data-testid="tool-section-meta">
             ${sizeBadge}
           </span>`}
           ${progressText && html`
@@ -4090,7 +4090,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
                             ${blockPrefs.cacheHit === 'shown' && turnCacheHit && html`
                               <button
                                 type="button"
-                                className="kp-pill kp-turn-cache-pill mono"
+                                className="kp-pill kp-turn-cache-pill"
                                 data-testid="chat-turn-cache-hit"
                                 data-tone=${turnCacheHitPillTone(turnCacheHit.hitPct)}
                                 title=${formatTurnCacheHitTooltip(turnCacheHit)}

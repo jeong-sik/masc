@@ -15,51 +15,6 @@
   min-width: 0;
 }
 
-.conn-panel .kp-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-1);
-  max-width: 100%;
-  min-width: 0;
-  padding: var(--sp-0) var(--sp-2);
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--line-1);
-  background: var(--bg-2);
-  color: var(--fg-2);
-  font-size: var(--fs-11);
-  line-height: 1.35;
-}
-
-.conn-panel .kp-pill[data-tone="ok"] {
-  background: var(--ok-soft);
-  border-color: var(--ok-border);
-  color: var(--ok-fg);
-}
-
-.conn-panel .kp-pill[data-tone="warn"] {
-  background: var(--warn-soft);
-  border-color: var(--warn-border);
-  color: var(--warn-fg);
-}
-
-.conn-panel .kp-pill[data-tone="bad"] {
-  background: var(--err-soft);
-  border-color: var(--err-border);
-  color: var(--err-fg);
-}
-
-.conn-panel .kp-pill[data-tone="info"] {
-  background: var(--info-soft);
-  border-color: var(--info-border);
-  color: var(--info-fg);
-}
-
-.conn-panel .kp-pill[data-tone="brass"] {
-  background: var(--brass-soft);
-  border-color: var(--brass-border);
-  color: var(--brass-1);
-}
-
 .conn-readonly-notice {
   padding: var(--sp-2) var(--sp-3);
   border-radius: var(--radius-sm);

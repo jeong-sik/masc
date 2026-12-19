@@ -226,13 +226,6 @@ let answered_slot receipt = match receipt.ending with
 let failure_evidence receipt =
   List.fold_left (fun evidence step -> Failure.combine evidence (step_failure_evidence step))
     Failure.empty receipt.steps
-let generation_dispatch receipt =
-  if List.exists (function
-      | Http_flow {flow;_} -> flow.generation_sent
-      | Held _ | Seats_full _ | Http_unfit _ | Http_unstartable _ | Cli_failed _ | Cli_unfit _
-      | Cli_seats_unpublished _ | Cli_answered _ | Stopped_before_visit _ -> false) receipt.steps
-  then Exact.Generation_dispatch_started else Exact.No_generation_dispatch
-
 let valid_digest = String_util.is_lowercase_sha256_hex
 let unique values = List.length values=List.length (List.sort_uniq String.compare values)
 let valid_names values = unique values && List.for_all (fun value -> String.trim value<>"") values
@@ -393,6 +386,21 @@ let step_slot = function
   | Stopped_before_visit slot_id -> slot_id
   | Cli_seats_unpublished {runtime_id;_} -> runtime_id
   | Cli_failed observation -> Failure.cli_observation_slot observation
+(* Whether the walk asked this slot: an HTTP flow that sent a generation
+   request, or an official client it started. A slot passed as held, full or
+   unfit, or failed before its client started, was asked nothing. *)
+let step_dispatched = function
+  | Http_flow {flow;_} -> flow.generation_sent
+  | Cli_failed observation -> Failure.cli_was_dispatched observation
+  | Cli_answered _ -> true
+  | Held _ | Seats_full _ | Http_unfit _ | Http_unstartable _ | Cli_unfit _
+  | Cli_seats_unpublished _ | Stopped_before_visit _ -> false
+let generation_dispatch receipt =
+  if List.exists step_dispatched receipt.steps
+  then Exact.Generation_dispatch_started else Exact.No_generation_dispatch
+let last_dispatched_slot receipt =
+  List.fold_left (fun last step -> if step_dispatched step then Some (step_slot step) else last)
+    None receipt.steps
 (* The kind of slot a step can belong to; a slot of either kind can be passed
    or stopped at without a call. *)
 let step_kind = function

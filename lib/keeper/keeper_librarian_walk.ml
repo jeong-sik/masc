@@ -19,9 +19,12 @@ let slot_reason_pairs ?(sep = "; ") (refusals : slot_refusal list) : string =
        refusals)
 ;;
 
-type setup_error =
+type resolve_error =
   | Exact_registry_unavailable of Runtime_exact_output_registry.publication_error
   | Exact_lane_unavailable of Runtime_exact_output_registry.lane_resolution_error
+
+type setup_error =
+  | Lane_unresolved of resolve_error
   | Exact_request_projection_failed of slot_refusal list
 
 type served_slot =
@@ -104,12 +107,16 @@ let answer_rejected = function
   | { ended = Exhausted; passed; _ } -> List.exists domain_rejected passed
 ;;
 
-let setup_error_to_string = function
+let resolve_error_to_string = function
   | Exact_registry_unavailable error ->
     "exact registry unavailable: "
     ^ Runtime_exact_output_registry.publication_error_to_string error
   | Exact_lane_unavailable error ->
     Runtime_exact_output_registry.lane_resolution_error_to_string error
+;;
+
+let setup_error_to_string = function
+  | Lane_unresolved error -> resolve_error_to_string error
   | Exact_request_projection_failed refusals ->
     "request projection refused by all API slots: " ^ slot_reason_pairs refusals
 ;;
@@ -167,9 +174,15 @@ let projection_detail = function
     [ setup_error_to_string (Exact_request_projection_failed refusals) ]
 ;;
 
-let walk_failure_to_string { projection; passed; ended; receipt } =
+let generation_dispatch = function
+  | Unanswered { receipt; projection = _; passed = _; ended = _ } ->
+    Keeper_exact_walk_receipt.generation_dispatch receipt
+  | Setup_failed (_ : setup_error) -> Exact_output.No_generation_dispatch
+;;
+
+let walk_failure_to_string ({ projection; passed; ended; receipt = _ } as unanswered) =
   let outward_effect =
-    match Keeper_exact_walk_receipt.generation_dispatch receipt with
+    match generation_dispatch (Unanswered unanswered) with
     | Exact_output.No_generation_dispatch -> "none"
     | Exact_output.Generation_dispatch_started -> "started"
   in
@@ -195,18 +208,12 @@ let evidence = function
 ;;
 
 (* RFC exact-lane-walks-one-slot-list 3.7: a run no slot answered names the
-   slot the walk stopped at, else the last one it visited, of either kind. A
-   walk that visited none names none. *)
-let rec last_visited = function
-  | [] -> None
-  | Exact_lane_walk.Failed { slot; failure = _ } :: _ -> Some (Exact_lane_slots.id slot)
-  | (Exact_lane_walk.Held _ | Exact_lane_walk.Seats_full _) :: earlier -> last_visited earlier
-;;
-
+   last slot the walk asked, of either kind. A walk that asked none names
+   none. *)
 let selected_slot = function
-  | Unanswered { ended = Stopped { slot; stop = _ }; _ } -> Some (Exact_lane_slots.id slot)
-  | Unanswered { ended = Exhausted; passed; _ } -> last_visited (List.rev passed)
-  | Setup_failed _ -> None
+  | Unanswered { receipt; projection = _; passed = _; ended = _ } ->
+    Keeper_exact_walk_receipt.last_dispatched_slot receipt
+  | Setup_failed (_ : setup_error) -> None
 ;;
 
 type slot_projection =
@@ -246,10 +253,10 @@ let resolve () =
   let open Result.Syntax in
   let* registry =
     Runtime_exact_output_registry.current ()
-    |> Result.map_error (fun error -> Setup_failed (Exact_registry_unavailable error))
+    |> Result.map_error (fun error -> Exact_registry_unavailable error)
   in
   Runtime_exact_output_registry.resolve_lane registry ~lane_id
-  |> Result.map_error (fun error -> Setup_failed (Exact_lane_unavailable error))
+  |> Result.map_error (fun error -> Exact_lane_unavailable error)
 ;;
 
 let cli_prompt_of_messages ~keeper_id (messages : Llm_provider.Types.message list) =

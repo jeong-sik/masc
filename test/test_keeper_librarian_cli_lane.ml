@@ -71,6 +71,12 @@ let execute ~net ~clock ~base_path ~runner =
       ()
 ;;
 
+let dispatch_started error =
+  match Runtime.For_testing.classified_error_dispatch error with
+  | Agent_core.Exact_output.Generation_dispatch_started -> true
+  | Agent_core.Exact_output.No_generation_dispatch -> false
+;;
+
 let with_eio f =
   Eio_main.run
   @@ fun env ->
@@ -182,12 +188,19 @@ let test_domain_invalid_cli_answer_keeps_the_terminal () =
   (match execute ~net ~clock ~base_path ~runner with
    | Ok _ -> fail "a domain-invalid cli answer must not be accepted"
    | Error error ->
-     check bool
-       "the catalog terminal survives the failed fallback"
-       true
-       (Astring.String.is_infix
-          ~affix:"exact execution failed"
-          (Runtime.For_testing.classified_error_detail error)));
+     (match Runtime.For_testing.classified_error_passed error with
+      | Masc.Exact_lane_walk.Failed
+          { slot = _
+          ; failure =
+              Masc.Exact_lane_slots.Http_failed
+                { slot_id; error = Agent_core.Exact_output.Flow_execution_terminal _ }
+          }
+        :: _ ->
+        check string "the catalog terminal survives the failed fallback"
+          "librarian-cli-unreachable" slot_id
+      | passed ->
+        failf "the catalog slot's execution terminal must lead the passes, got %d passes"
+          (List.length passed)));
   check
     (list string)
     "every declared slot is checked before preserving the terminal"
@@ -380,9 +393,67 @@ let test_a_walk_that_sent_before_it_failed_reports_the_send () =
   match result with
   | Ok _ -> fail "a walk whose slots all failed must not succeed"
   | Error error ->
-    let detail = Runtime.For_testing.classified_error_detail error in
-    check bool ("the walk's send is reported: " ^ detail) true
-      (Astring.String.is_infix ~affix:"outward_effect=started" detail)
+    check bool "the walk's send is reported" true (dispatch_started error)
+;;
+
+(* RFC exact-lane-walks-one-slot-list 3.7: a failed run names the last slot
+   the walk asked. The first CLI slot is started and its answer rejected; the
+   second names a runtime that does not exist, so it fails before any client
+   starts and is not named. *)
+let test_a_failed_pass_names_the_last_slot_it_asked () =
+  with_eio @@ fun ~sw:_ ~net ~clock ~base_path ->
+  Fixture.with_official_client_runtimes @@ fun () ->
+  let missing = "librarian.missing-runtime" in
+  publish_unreachable_lane
+    ~cli_only:true
+    ~cli_slot_ids:[ Fixture.cli_primary_runtime; missing ]
+    ~source:"librarian names the slot it asked"
+    ();
+  let runner ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt:_ = Ok "{}" in
+  match execute ~net ~clock ~base_path ~runner with
+  | Ok _ -> fail "a domain-invalid answer and a missing runtime must not succeed"
+  | Error error ->
+    (match Runtime.For_testing.classified_error_passed error with
+     | [ Masc.Exact_lane_walk.Failed
+           { slot = _; failure = Masc.Exact_lane_slots.Cli_rejected { runtime_id = asked; _ } }
+       ; Masc.Exact_lane_walk.Failed
+           { slot = _
+           ; failure =
+               Masc.Exact_lane_slots.Cli_failed
+                 { runtime_id = unknown; failure = Cli.Unknown_runtime _ }
+           }
+       ] ->
+       check (list string) "the walk asks the client, then fails the missing runtime"
+         [ Fixture.cli_primary_runtime; missing ] [ asked; unknown ]
+     | passed -> failf "expected a rejected answer, then a missing runtime, got %d passes"
+                   (List.length passed));
+    check (option string) "the run names the slot it asked, not the missing runtime"
+      (Some Fixture.cli_primary_runtime) (Runtime.For_testing.classified_error_slot error);
+    check bool "starting the client is an outward effect" true (dispatch_started error)
+;;
+
+(* A pass that asks no slot names none and has no outward effect: its one
+   CLI slot is passed as unfit because the prompt is not one text message. *)
+let test_a_pass_that_asked_no_slot_names_none () =
+  with_eio @@ fun ~sw:_ ~net ~clock ~base_path ->
+  Fixture.with_official_client_runtimes @@ fun () ->
+  publish_unreachable_lane
+    ~cli_only:true
+    ~cli_slot_ids:[ Fixture.cli_primary_runtime ]
+    ~source:"librarian asks no slot"
+    ();
+  let runner ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt:_ =
+    fail "an unfit CLI slot must not run"
+  in
+  match
+    Runtime.For_testing.execute_working_context_classified
+      ~cli_runner:runner ~clock ~net ~base_path ~keeper_id:"librarian-cli-test"
+      ~selected_input:(input ()) ~messages:[] ()
+  with
+  | Ok _ -> fail "a pass that asks no slot must not produce working contexts"
+  | Error error ->
+    check (option string) "no slot is named" None (Runtime.For_testing.classified_error_slot error);
+    check bool "nothing was sent" false (dispatch_started error)
 ;;
 
 let test_cli_prompt_drift_is_not_reported_as_no_cli_declaration () =
@@ -541,6 +612,10 @@ let () =
             test_a_walk_that_sent_before_it_failed_reports_the_send
         ; test_case "a dispatched measurement failure runs the CLI slot" `Quick
             (fun () -> test_invalid_provider_response_runs_cli ~requires_token_measurement:true ())
+        ; test_case "a failed pass names the last slot it asked" `Quick
+            test_a_failed_pass_names_the_last_slot_it_asked
+        ; test_case "a pass that asked no slot names none" `Quick
+            test_a_pass_that_asked_no_slot_names_none
         ; test_case "CLI prompt drift remains distinct from no CLI declaration" `Quick
             test_cli_prompt_drift_is_not_reported_as_no_cli_declaration
         ; test_case "a rejected answer vetoes a later size refusal" `Quick

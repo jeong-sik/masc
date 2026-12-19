@@ -9,9 +9,15 @@ type slot_refusal =
   ; cause : Agent_core.Exact_output.admission_error
   }
 
-type setup_error =
+(** Why {!resolve} gave no lane. *)
+type resolve_error =
   | Exact_registry_unavailable of Runtime_exact_output_registry.publication_error
   | Exact_lane_unavailable of Runtime_exact_output_registry.lane_resolution_error
+
+type setup_error =
+  | Lane_unresolved of resolve_error
+      (** The registry or the lane could not be resolved, so no slot was
+          walked. *)
   | Exact_request_projection_failed of slot_refusal list
       (** Every HTTP slot refused the request's projection and the lane has
           no CLI slot, so no slot was called. *)
@@ -40,7 +46,7 @@ type error =
 
 val error_to_string : error -> string
 (** Every slot the walk left out, passed or stopped at, in the walk's order,
-    after whether any HTTP slot was sent a generation request. *)
+    after whether the walk asked any slot ({!generation_dispatch}). *)
 
 val passed : error -> (Exact_lane_slots.t, slot_failure) Exact_lane_walk.passed list
 (** Every slot the walk passed, in the order it passed them; empty when no
@@ -58,10 +64,17 @@ val evidence : error -> Keeper_exact_walk_failure.t
 
 val selected_slot : error -> string option
 (** The slot a failed run names (RFC exact-lane-walks-one-slot-list 3.7):
-    the slot the walk stopped at, else the last slot it visited, of either
-    kind. [None] when it visited none. *)
+    the last slot the walk asked, of either kind
+    ({!Keeper_exact_walk_receipt.last_dispatched_slot}). A slot passed as
+    held, full or unfit, or one that failed before its request or client
+    started, is not named. [None] when the walk asked none. *)
 
-val resolve : unit -> (Runtime_exact_output_registry.resolved_lane, error) result
+val generation_dispatch : error -> Agent_core.Exact_output.generation_dispatch_fact
+(** Whether the walk asked any slot, HTTP or CLI
+    ({!Keeper_exact_walk_receipt.generation_dispatch});
+    [No_generation_dispatch] when no slot was walked. *)
+
+val resolve : unit -> (Runtime_exact_output_registry.resolved_lane, resolve_error) result
 (** The lane as the published registry resolves it now. *)
 
 val execute

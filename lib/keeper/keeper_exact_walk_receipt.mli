@@ -84,6 +84,12 @@ val failure_evidence : t -> Keeper_exact_walk_failure.t
     Diagnostic renderers never determine this evidence. *)
 
 val generation_dispatch : t -> Agent_core.Exact_output.generation_dispatch_fact
-(** [Generation_dispatch_started] when any HTTP step's flow sent a generation
-    request. Measurement and official-client runs are separate observations,
-    not provider acceptance or billing evidence. *)
+(** [Generation_dispatch_started] when the walk asked any slot: an HTTP
+    step's flow sent a generation request, or the walk started an official
+    client. A measurement request alone is not one. This is not provider
+    acceptance or billing evidence. *)
+
+val last_dispatched_slot : t -> string option
+(** The last slot the walk asked, in the sense of {!generation_dispatch}, of
+    either kind (RFC exact-lane-walks-one-slot-list 3.7). [None] when it
+    asked none. *)

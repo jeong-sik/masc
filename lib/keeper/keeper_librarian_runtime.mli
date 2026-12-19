@@ -69,6 +69,14 @@ module For_testing : sig
   (** Every slot the walk passed, in order; empty for a pass that walked no
       slot. *)
 
+  val classified_error_slot : classified_error -> string option
+  (** The slot the pass's run record names ({!Keeper_librarian_walk.selected_slot}). *)
+
+  val classified_error_dispatch
+    :  classified_error
+    -> Agent_core.Exact_output.generation_dispatch_fact
+  (** Whether the pass asked any slot ({!Keeper_librarian_walk.generation_dispatch}). *)
+
   val execute_working_context_classified
     :  ?cli_runner:Keeper_lane_cli_oneshot.runner
     -> clock:_ Eio.Time.clock

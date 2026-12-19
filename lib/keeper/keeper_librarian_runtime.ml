@@ -64,6 +64,10 @@ let extraction_failure_evidence = function
   | Prompt_render_failed _ -> Failure_evidence.empty
 ;;
 
+let lane_unresolved error =
+  Lane_failed (Keeper_librarian_walk.Setup_failed (Lane_unresolved error))
+;;
+
 let extraction_error_slot = function
   | Lane_failed error -> Keeper_librarian_walk.selected_slot error
   | Prompt_render_failed _ -> None
@@ -139,7 +143,7 @@ let execute_working_context_classified
   =
   let open Result.Syntax in
   let* resolved =
-    Keeper_librarian_walk.resolve () |> Result.map_error (fun error -> Lane_failed error)
+    Keeper_librarian_walk.resolve () |> Result.map_error lane_unresolved
   in
   Keeper_librarian_walk.execute
     ~resolved
@@ -246,16 +250,14 @@ let run_best_effort
     | Some net, Some clock ->
       let acquired = Keeper_librarian_walk.resolve () in
       (match acquired with
-       | Error (Keeper_librarian_walk.Setup_failed (Exact_lane_unavailable (Exact_lane_off _))) ->
+       | Error (Keeper_librarian_walk.Exact_lane_unavailable (Exact_lane_off _)) ->
          let detail = "Librarian is off; pending input remains unconsumed" in
          Log.Keeper.info ~keeper_name:keeper_id "%s" detail
        | Ok _
        | Error
-           (Keeper_librarian_walk.Setup_failed
-              ( Exact_registry_unavailable _
-              | Exact_lane_unavailable (Exact_lane_unconfigured _ | No_admitted_lane_slots _)
-              | Exact_request_projection_failed _ ))
-       | Error (Keeper_librarian_walk.Unanswered _) ->
+           ( Keeper_librarian_walk.Exact_registry_unavailable _
+           | Keeper_librarian_walk.Exact_lane_unavailable
+               (Exact_lane_unconfigured _ | No_admitted_lane_slots _) ) ->
          let registry = Exact_lane_run_registry.global () in
          let run_id = Random_id.prefixed ~prefix:"librarian-exact-" ~bytes:16 in
          let started_at = Time_compat.now () in
@@ -328,7 +330,7 @@ let run_best_effort
          (try
             let result =
               let open Result.Syntax in
-              let* resolved = Result.map_error (fun error -> Lane_failed error) acquired in
+              let* resolved = Result.map_error lane_unresolved acquired in
               let* prompt =
                 prompt_material
                 |> Result.map (fun material -> material.rendered)
@@ -536,6 +538,13 @@ module For_testing = struct
   let classified_error_passed = function
     | Prompt_render_failed (_ : string) -> []
     | Lane_failed error -> Keeper_librarian_walk.passed error
+  ;;
+
+  let classified_error_slot = extraction_error_slot
+
+  let classified_error_dispatch = function
+    | Prompt_render_failed (_ : string) -> Agent_core.Exact_output.No_generation_dispatch
+    | Lane_failed error -> Keeper_librarian_walk.generation_dispatch error
   ;;
   let execute_working_context_classified = execute_working_context_classified
   let record_failure = record_failure

@@ -4,16 +4,17 @@ A line of the log is one write, kept whole or not at all (table.Log), so no
 frame shows half of a write. A frame holds the dice the log holds: a replay
 shows what was rolled and rolls nothing again.
 
-The worker reads the log here with a reader of its own and refreshes after
-it answers each call. The screen's server reads the frames from its own
+The worker reads the log of the last campaign opened here, with a reader of
+its own, and refreshes after it answers each call. The screen's server reads the frames from its own
 threads, and a stream waits here for the next frame.
 
 Frames belong to an edition. A worker names its reader anew each time it
 starts, and a reader that finds the log replaced under it folds it again from
 its first line as the next edition. It finds a replacement as records.Log
 does: the file is shorter, or the last line it read is no longer where it
-was. A page keeps the frames of one edition only, so a screen never shows
-frames of two logs as one.
+was. A new campaign is a new log, and so a new edition too. A page keeps the
+frames of one edition only, so a screen never shows frames of two logs as
+one.
 
 A table holds the whole campaign up to its line: tables kept for every line
 would take memory that grows with the square of the campaign's length. The
@@ -24,13 +25,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 import threading
-from typing import cast
 
-from events import Step, step_of_json, step_to_json
-from records import Log as AppendOnlyLog
+from campaign_folders import Campaigns
+from events import Step
 from records import LogError
 from screen import Line, dice, lines
-from table import FOLDER, EventSource, Table, advance
+from table import Table, advance
 
 Frame = dict[str, object]
 # The screen before the first line: no campaign is open yet.
@@ -79,7 +79,9 @@ class Frames:
         """[reader] names this reader of the log. A worker gives it a new name
         each time it starts: a page cannot tell its frames from those of a
         worker that ran before it, which may have read another log."""
-        self._log = cast(EventSource, AppendOnlyLog(state / FOLDER, step_to_json, step_of_json))
+        self._campaigns = Campaigns(state)
+        # The folder of the campaign whose lines are held, or None before the first.
+        self._folder: Path | None = None
         self._reader = reader
         self._changed = threading.Condition()
         self._lines: list[Step] = []
@@ -105,8 +107,12 @@ class Frames:
         with self._changed:
             changed = False
             try:
-                read = self._log.read()
-                kept = read[:len(self._lines)] == self._lines
+                log = self._campaigns.current().log
+                folder = None if log is None else log.path.parent
+                read = [] if log is None else log.lines()
+                # Lines held are kept when the same log still starts with them. A reader that
+                # holds none keeps its edition whichever log it starts on.
+                kept = not self._lines or (folder == self._folder and read[:len(self._lines)] == self._lines)
                 start = len(self._lines) if kept else 0
                 last = self._last if kept else None
                 marks: list[Table] = []
@@ -124,6 +130,7 @@ class Frames:
                 self._last = last
                 changed = len(read) > start or not kept
                 self._lines = read
+                self._folder = folder
             if changed or problem != self._problem:
                 self._problem = problem
                 self._version += 1

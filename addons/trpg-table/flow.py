@@ -11,15 +11,19 @@ import hashlib
 import json
 from pathlib import Path
 import random
+from typing import assert_never
 
 import narrate as n
 from asks import Choice, decision_ask, decision_questions, operator_ask, operator_questions
 from answers import (Answered, AskResult, Chose, Narrated, NarrationResult, Response, Skipped, Unanswered, Wrote,
                      ask_result_of, narration_result_of, responses_to)
-from records import InvalidResult
+from campaign_folders import Campaigns, request_of
+from campaigns import Empty, Open, Over, Play, Playing, State, transition
+from endings import Broken, Cause, PartyDown, StoppedByOperator, Then, said
+from records import InvalidResult, LogError
 from rules import Abilities, Character, Check, Member, Ruleset, abilities_problem, character, check, kept
 from rulesets import DEFAULT_NAME as DEFAULT_RULESET, RULESETS
-from table import OPERATOR_ENDED, PARTY_DOWN, STORY_CONCLUDED, Log, Pending, Table, fold, step
+from table import Pending, Table, fold, step
 from themes import DEFAULT_THEME, THEMES
 import events as e
 
@@ -103,36 +107,89 @@ def operator_asked(table: Table, round_no: int, now: float) -> e.OperatorAsked:
     return e.OperatorAsked(f"ask-{table.campaign_id}-{round_no}", round_no, now)
 
 
+def refusal(state: State) -> str:
+    """Why the campaigns in [state] refuse a write. Each state refuses one
+    kind of request or another, never both: no campaign takes nothing but an
+    open, a campaign being played takes everything but an open, and an ended
+    one takes nothing but the next open."""
+    match state:
+        case Empty():
+            return "no campaign is open at this table"
+        case Playing(number):
+            return f"campaign {number} is being played: one campaign at a time"
+        case Over(number, ending):
+            return f"campaign {number} ended as {said(ending)}"
+        case _:
+            assert_never(state)
+
+
 class Flow:
-    def __init__(self, log: Log, prompts: Prompts, fits: n.Fits):
-        self.log = log
+    def __init__(self, campaigns: Campaigns, prompts: Prompts, fits: n.Fits):
+        self.campaigns = campaigns
         self.prompts = prompts
         self.fits = fits
 
     def table(self) -> Table | None:
-        """The table now. A log that cannot be read is an error, not an empty table."""
-        return fold(self.log.read())
+        """The table of the last campaign opened. A log that cannot be read is
+        an error, not an empty table."""
+        return self.campaigns.current().table
 
     def read_events(self) -> list[e.Event]:
-        """The log's events as they were written, in order."""
-        return self.log.read()
+        """The events of the last campaign opened, as they were written, in order."""
+        log = self.campaigns.current().log
+        return [] if log is None else log.read()
 
-    def log_path(self) -> Path:
-        return self.log.path
+    def log_path(self) -> Path | None:
+        log = self.campaigns.current().log
+        return None if log is None else log.path
+
+    def before(self, lines: Lines) -> list[e.Event]:
+        """The events [lines] follow: none for lines that open a campaign, the
+        last campaign's otherwise."""
+        return [] if lines and isinstance(lines[0], e.CampaignOpened) else self.read_events()
+
+    def table_after(self, lines: Lines) -> Table:
+        """The table once [lines] are written."""
+        table = fold((*self.before(lines), *lines))
+        if table is None:
+            raise InvalidResult("the lines leave no campaign")
+        return table
+
+    def write(self, lines: Lines) -> None:
+        """Append [lines] to the campaign they belong to: a new folder for an
+        open, the last campaign's otherwise. Lines the campaigns do not take
+        now are an error and nothing is written."""
+        current = self.campaigns.current()
+        request = request_of(lines)
+        if transition(current.state, request) is None:
+            raise LogError(refusal(current.state))
+        log = self.campaigns.log(current.opens) if isinstance(request, Open) else current.log
+        if log is None:
+            raise LogError(refusal(current.state))
+        log.append(list(lines))
+
+    def playing(self) -> Table | Refused:
+        """The campaign being played, or why none takes a write."""
+        current = self.campaigns.current()
+        if transition(current.state, Play()) is None or current.table is None:
+            return Refused(refusal(current.state))
+        return current.table
 
     # -- actions ------------------------------------------------------------
 
-    def open(self, request_id: str, premise: str, language: str, party: tuple[Member, ...], now: float,
-             theme: str = DEFAULT_THEME, ruleset: str = DEFAULT_RULESET) -> Outcome:
-        """Open a campaign. A party that names a character, the operator's
-        included, is the whole party, and the table closes a round once every
-        seat has acted. An empty party leaves the seats to whoever declares
-        first, and a round closes when a Keeper or the operator closes it.
-        The theme is the look the screen takes from then on, and the ruleset,
-        one of the package's by name, the rules the campaign is played by:
-        the log keeps it whole."""
-        if self.log.read():
-            return Refused("a campaign is already open at this table")
+    def open(self, request_id: str, premise: str, goal: str, then: Then, language: str, party: tuple[Member, ...],
+             now: float, theme: str = DEFAULT_THEME, ruleset: str = DEFAULT_RULESET) -> Outcome:
+        """Open the next campaign, once none is being played. A party that
+        names a character, the operator's included, is the whole party, and
+        the table closes a round once every seat has acted. An empty party
+        leaves the seats to whoever declares first, and a round closes when a
+        Keeper or the operator closes it. The theme is the look the screen
+        takes from then on, and the ruleset, one of the package's by name, the
+        rules the campaign is played by: the log keeps it whole. [then] says
+        what follows the campaign once it ends."""
+        current = self.campaigns.current()
+        if transition(current.state, Open()) is None:
+            return Refused(refusal(current.state))
         rules = RULESETS.get(ruleset)
         if rules is None:
             return Refused(f"the ruleset is one of {', '.join(RULESETS)}, not {ruleset}")
@@ -149,24 +206,28 @@ class Flow:
                 return Refused(f"{member.seat}: {problem}")
         if not premise.strip():
             return Refused("a campaign opens with a premise")
+        if not goal.strip():
+            return Refused("a campaign opens with a goal")
         if not language.strip():
             return Refused("a campaign opens in a language")
         if theme not in THEMES:
             return Refused(f"the theme is one of {', '.join(THEMES)}")
-        campaign_id = "c-" + _digest(request_id)[:16]
+        # The campaign's number goes into its id and seed: the same premise
+        # opened again is another campaign, and a narration answer meant for
+        # the one before never lands in it.
+        opens = str(current.opens)
+        campaign_id = "c-" + _digest(opens, request_id)[:16]
         characters = tuple(character(rules, m.seat, m.name.strip(), m.operator, m.abilities) for m in party)
-        opened = e.CampaignOpened(campaign_id, premise.strip(), language, int(_digest("seed", request_id)[:12], 16),
-                                  rules, theme, characters, now)
+        opened = e.CampaignOpened(campaign_id, premise.strip(), goal.strip(), then, language,
+                                  int(_digest("seed", opens, request_id)[:12], 16), rules, theme, characters, now)
         return (opened, *self.advance((opened,), 1, now))
 
     def declare(self, seat: str, intent: str, ability: str, now: float, round_no: int | None = None) -> Outcome:
         """What one seat sets out to do this round. At a table opened with no
         party, a seat that is not at the table sits down as it declares."""
-        table = self.table()
-        if table is None:
-            return Refused("no campaign is open at this table")
-        if table.ended is not None:
-            return Refused(f"the campaign ended: {table.ended}")
+        table = self.playing()
+        if isinstance(table, Refused):
+            return table
         if table.scene is None:
             return Refused("no scene has been narrated yet")
         if round_no is not None and round_no != table.round_no:
@@ -200,11 +261,9 @@ class Flow:
         """Close the round. The next scene is asked for at once, or once the
         operator's seat has declared. A caller that names the round it means
         is refused when the table has moved on."""
-        table = self.table()
-        if table is None:
-            return Refused("no campaign is open at this table")
-        if table.ended is not None:
-            return Refused(f"the campaign ended: {table.ended}")
+        table = self.playing()
+        if isinstance(table, Refused):
+            return table
         if table.scene is None:
             return Refused("no scene has been narrated yet")
         if round_no is not None and round_no != table.round_no:
@@ -221,11 +280,9 @@ class Flow:
     def sit(self, seat: str, name: str, abilities: Abilities, now: float) -> Outcome:
         """The operator takes a seat at a table opened without one, and is
         asked for this round while the round is open."""
-        table = self.table()
-        if table is None:
-            return Refused("no campaign is open at this table")
-        if table.ended is not None:
-            return Refused(f"the campaign ended: {table.ended}")
+        table = self.playing()
+        if isinstance(table, Refused):
+            return table
         if any(member.operator for member in table.characters):
             return Refused("the operator takes one seat at most")
         if not seat.strip() or not name.strip():
@@ -286,7 +343,7 @@ class Flow:
             # Text the log cannot keep is never written. The table goes on by
             # the same roads a refusal or a held-back seat take.
             lines = self.without(table, request_id, problem, now)
-        self.log.append(list(lines))
+        self.write(lines)
         return True
 
     def without(self, table: Table, request_id: str, problem: str, now: float) -> Lines:
@@ -295,7 +352,7 @@ class Flow:
             return narration_refused(table.pending, f"the answer holds text the log cannot keep: {problem}", now)
         if table.decision is not None and request_id == table.decision.ask_id:
             return (e.DecisionAnswered(request_id, False, {"status": UNKEEPABLE}, now),
-                    e.Ended(f"the operator's answer could not be kept: {problem}", now))
+                    e.Ended(Broken(Cause.OPERATOR_ANSWER_UNKEEPABLE, problem), now))
         return self.operator_declared(table, Unanswered(UNKEEPABLE, problem), now)
 
     # -- the writes behind deliver ------------------------------------------
@@ -310,13 +367,11 @@ class Flow:
             draft = n.draft_of(result.output, table)
             if isinstance(draft, n.Draft):
                 scene = e.SceneNarrated(target, draft.narration, draft.situation, draft.dc, draft.prompt,
-                                        draft.effects, draft.ended, now)
-                if draft.ended:
-                    return (scene, e.Ended(STORY_CONCLUDED, now))
+                                        draft.effects, now)
                 after = step(table, scene)
                 # A table opened with nobody has no one down yet.
                 if after.characters and all(c.down for c in after.characters):
-                    return (scene, e.Ended(PARTY_DOWN, now))
+                    return (scene, e.Ended(PartyDown(), now))
                 return (scene,) if after.operator() is None else (scene, operator_asked(table, target, now))
             reason = draft
         else:
@@ -333,7 +388,7 @@ class Flow:
             raise InvalidResult("no decision is asked")
         if not isinstance(result, Answered):
             return (e.DecisionAnswered(decision.ask_id, False, {"status": result.status}, now),
-                    e.Ended(f"the decision ended as {result}", now))
+                    e.Ended(Broken(Cause.DECISION_UNANSWERED, f"the decision ended as {result}"), now))
         responder, at = result.responder, result.answered_at
         choice, = responses_to(result, decision_questions(decision.ask_id))
         match choice:
@@ -344,7 +399,7 @@ class Flow:
                 written = e.DecisionWritten(decision.ask_id, words, responder, at)
                 return (written, *self.advance((written,), stall.round_no, now))
             case Chose((Choice.END,)) | Skipped():
-                return (e.DecisionAnswered(decision.ask_id, False, responder, at), e.Ended(OPERATOR_ENDED, now))
+                return (e.DecisionAnswered(decision.ask_id, False, responder, at), e.Ended(StoppedByOperator(), now))
             case other:
                 raise InvalidResult(f"the decision is answered with {Choice.RETRY} or {Choice.END}, not {other!r}")
 
@@ -378,7 +433,8 @@ class Flow:
         """Once nothing is owed for the round, the round closes and the next
         narration is asked for: every seat has declared at a table opened with
         its party, or the operator's seat has declared a round a Keeper closed."""
-        table = fold((*self.log.read(), *(line for line in lines if line is not declared)))
+        kept = tuple(line for line in lines if line is not declared)
+        table = fold((*self.before(kept), *kept))
         if table is None:
             raise InvalidResult("the log cannot be read")
         after = step(table, declared)
@@ -391,11 +447,11 @@ class Flow:
     def advance(self, lines: Lines, target: int, now: float) -> Lines:
         """Ask for the scene of round [target], or end the campaign when even
         the shortest request does not fit the frame."""
-        table = fold((*self.log.read(), *lines))
+        table = fold((*self.before(lines), *lines))
         if table is None:
             raise InvalidResult("the log cannot be read")
         request_id = f"narrate-{table.campaign_id}-{target}-{table.refusals + 1}"
         requested = e.NarrationRequested(request_id, target, now)
         if self.fits(n.request(step(table, requested), self.prompts.narrate, self.fits)):
             return (requested,)
-        return (e.Ended("the narration request does not fit the frame", now),)
+        return (e.Ended(Broken(Cause.NARRATION_REQUEST_UNFIT, "the narration request does not fit the frame"), now),)

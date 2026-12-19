@@ -30,6 +30,8 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
 from action_input import party_of_json, sit_of_json  # noqa: E402
+from campaign_folders import Campaigns  # noqa: E402
+from endings import Then  # noqa: E402
 import events as e  # noqa: E402
 from flow import Flow, Prompts, Refused  # noqa: E402
 from frames import Frames  # noqa: E402
@@ -40,7 +42,7 @@ from records import InvalidResult, LogError  # noqa: E402
 from schemas import (ACTIONS, CABLED, CONTEXT, EMPTY_BINDING, INPUTS, TOOLS, Action, Tool,  # noqa: E402
                      problem_of)
 from strict import integer, named  # noqa: E402
-from table import Log, Table, fold  # noqa: E402
+from table import Table  # noqa: E402
 from rulesets import DEFAULT_NAME as DEFAULT_RULESET  # noqa: E402
 from themes import DEFAULT_THEME  # noqa: E402
 import exports  # noqa: E402
@@ -146,6 +148,16 @@ def theme_of(fields: dict[str, object]) -> str:
     return string(fields["theme"], "theme") if "theme" in fields else DEFAULT_THEME
 
 
+def then_of(fields: dict[str, object]) -> Then:
+    """What follows a campaign once it ends. One that names nothing stops."""
+    if "then" not in fields:
+        return Then.STOP
+    then = named(Then, fields["then"])
+    if then is None:
+        raise InvalidInput(f"then is one of {', '.join(Then)}")
+    return then
+
+
 def ruleset_of(fields: dict[str, object]) -> str:
     """The ruleset a campaign is opened with. One that names none is played by
     the package's default one."""
@@ -171,7 +183,7 @@ class Worker:
     def __init__(self, state: Path, prompts: Prompts, max_reply_bytes: int,
                  screen: Callable[[], dict[str, object]]):
         self.max_reply_bytes = max_reply_bytes
-        self.flow = Flow(Log(state), prompts, self.fits)
+        self.flow = Flow(Campaigns(state), prompts, self.fits)
         self.context: dict[str, object] | None = None
         self.screen = screen
 
@@ -240,6 +252,7 @@ class Worker:
             match kind:
                 case Action.OPEN:
                     outcome = self.flow.open(request_id, string(fields["premise"], "premise"),
+                                             string(fields["goal"], "goal"), then_of(fields),
                                              string(fields["language"], "language"),
                                              party_of_json(fields["party"]), time.time(), theme_of(fields),
                                              ruleset_of(fields))
@@ -270,9 +283,7 @@ class Worker:
 
         Answers with the reply and the lines it was measured for: the caller
         keeps them once the reply fits."""
-        after = fold((*self.flow.read_events(), *lines))
-        if after is None:
-            raise InvalidResult("the log cannot be read")
+        after = self.flow.table_after(lines)
         answer: dict[str, object] = {"status": CONFIRMED, "result": result_of(lines),
                                      "output": {"rows": self.shown(after), "coverage": []}}
         if len((reply(WIDEST_ID, tool_result(answer, CONFIRMED)) + "\n").encode("utf-8")) > self.max_reply_bytes:
@@ -282,7 +293,7 @@ class Worker:
     def written(self, request_id: str, lines: tuple[e.Event, ...]) -> dict[str, object]:
         """Write an action's lines and answer with the table as they leave it."""
         answer, lines = self.prepared(lines)
-        self.flow.log.append(list(lines))
+        self.flow.write(lines)
         return answer
 
     def keeper_call(self, args: object) -> dict[str, object]:
@@ -319,9 +330,13 @@ class Worker:
             case exports.OPEN:
                 fields = arguments_of(exports.OPEN, arguments)
                 premise, language = string(fields["premise"], "premise"), string(fields["language"], "language")
+                goal = string(fields["goal"], "goal")
+                # The campaign's number is in the hash: the same Keeper asking the same
+                # open twice is refused the second time, as a campaign is then being played.
+                opens = self.flow.campaigns.current().opens
                 outcome = self.flow.open("keeper-" + hashlib.sha256(
-                    f"{seat}\n{language}\n{premise}".encode("utf-8", "surrogatepass")).hexdigest(),
-                    premise, language, (), now, theme_of(fields), ruleset_of(fields))
+                    f"{opens}\n{seat}\n{language}\n{premise}\n{goal}".encode("utf-8", "surrogatepass")).hexdigest(),
+                    premise, goal, then_of(fields), language, (), now, theme_of(fields), ruleset_of(fields))
             case exports.TABLE:
                 arguments_of(exports.TABLE, arguments)
                 return exports.view(self.flow.table(), seat)
@@ -337,13 +352,12 @@ class Worker:
         if isinstance(outcome, Refused):
             raise Refusal(outcome.reason)
         self.prepared(outcome)
-        after = fold((*self.flow.read_events(), *outcome))
-        seen = exports.view(None if after is None else after, seat)
+        seen = exports.view(self.flow.table_after(outcome), seat)
         # Measured before anything is written, as the operator's reply is.
         if len((reply(WIDEST_ID, keeper_reply(seen)) + "\n").encode("utf-8")) > self.max_reply_bytes:
             raise TooLarge()
         try:
-            self.flow.log.append(list(outcome))
+            self.flow.write(outcome)
         except OSError as error:
             # The line may or may not be on disk.
             raise Unkept(str(error)) from error
@@ -351,7 +365,7 @@ class Worker:
 
     def exported(self, request_id: str) -> dict[str, object]:
         path = self.flow.log_path()
-        data = path.read_bytes() if path.exists() else b""
+        data = path.read_bytes() if path is not None and path.exists() else b""
         # Only newline-terminated writes belong to the recovered table.
         # Leave an interrupted write on disk for the log's next append.
         data = data[:data.rfind(b"\n") + 1]

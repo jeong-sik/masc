@@ -217,9 +217,13 @@ export function NumberPicture({ kind, current, written, after, defaultValue, lab
   const interval = kind.unit === 'seconds_between'
   const value = written
   const reference = defaultValue ?? value
-  const scale = value === null || reference === null ? null : sliderScale(kind, reference)
-  if (scale === null && !interval) return null
   const { min, max } = kind.range
+  // A slider can only stand inside its range. A value outside it (the file
+  // holds one the server refuses) would put the thumb at a bound while it
+  // reads the real number, so the box and its error speak alone.
+  const outside = value !== null && ((min !== null && value < min) || (max !== null && value > max))
+  const scale = value === null || reference === null || outside ? null : sliderScale(kind, reference)
+  if (scale === null && !interval) return null
   return html`
     <div className="set-number-picture">
       ${interval && html`<${IntervalPicture} current=${current} next=${after} />`}

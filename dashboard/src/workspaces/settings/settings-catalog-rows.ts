@@ -197,14 +197,22 @@ export function catalogRows(
           },
     }
   })
+  // A provider counts the models it declares (a binding table the file turns
+  // off with `enabled = false` does not) and the models its runtimes run,
+  // which brings in a model set's models. A declared binding that does not
+  // build (a missing credential) still counts: the row is where to fix it.
   const modelsPerProvider = new Map<string, Set<string>>()
   const servedBy = (provider: string, model: string) => {
     const set = modelsPerProvider.get(provider) ?? new Set<string>()
     set.add(model)
     modelsPerProvider.set(provider, set)
   }
+  const turnedOff = (tableFields: readonly ConfigField[]) =>
+    tableFields.some((field) => field.key === 'enabled' && field.current_value === false)
   for (const [model, byProvider] of bindingFields) {
-    for (const provider of byProvider.keys()) servedBy(provider, model)
+    for (const [provider, byTable] of byProvider) {
+      if ([...byTable.values()].some((tableFields) => !turnedOff(tableFields))) servedBy(provider, model)
+    }
   }
   for (const runtime of resolved?.runtimes ?? []) servedBy(runtime.provider_id, runtime.model_table_id)
   const providers = [...providerFields.keys()].map((id): ProviderRow => {

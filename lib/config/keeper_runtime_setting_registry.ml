@@ -86,7 +86,6 @@ let float_range ?min ?min_exclusive ?max () =
 
 let display_bool value = if value then "true" else "false"
 let display_int = string_of_int
-let display_float value = Printf.sprintf "%g" value
 
 (* Keep the old display when it preserves the number. File-backed floats are
    also serialized through this path for the boot readers, so add only as
@@ -648,14 +647,14 @@ let all =
               (match Env_config_keeper.KeeperKeepalive.stream_idle_timeout_sec () with
               | Some value -> display_file_float value
               | None ->
-                display_float
+                display_file_float
                   Env_config_keeper.KeeperKeepalive.stream_idle_failsafe_floor_sec)))
       ~env_name:Env_config_keeper.KeeperKeepalive.stream_idle_timeout_env_key
       ~exposure:(Toml_only "turn.stream_idle_timeout_sec")
       ~value_kind:(Float Number_unit.Seconds)
       ~default:
         (* Unset, the resolved layer uses this fail-safe floor. *)
-        (display_float Env_config_keeper.KeeperKeepalive.stream_idle_failsafe_floor_sec)
+        (display_file_float Env_config_keeper.KeeperKeepalive.stream_idle_failsafe_floor_sec)
       ~consumers:[ "Keeper_runtime_resolved"; "Runtime_agent_context" ]
       ~category:Turn
       "Streaming provider inter-line idle timeout"
@@ -671,14 +670,14 @@ let all =
               (match Env_config_keeper.KeeperKeepalive.first_event_timeout_sec () with
               | Some value -> display_file_float value
               | None ->
-                display_float
+                display_file_float
                   Env_config_keeper.KeeperKeepalive.first_event_failsafe_floor_sec)))
       ~env_name:Env_config_keeper.KeeperKeepalive.first_event_timeout_env_key
       ~exposure:(Toml_only "turn.first_event_timeout_sec")
       ~value_kind:(Float Number_unit.Seconds)
       ~default:
         (* Unset, the resolved layer uses this fail-safe floor. *)
-        (display_float Env_config_keeper.KeeperKeepalive.first_event_failsafe_floor_sec)
+        (display_file_float Env_config_keeper.KeeperKeepalive.first_event_failsafe_floor_sec)
       ~consumers:[ "Keeper_runtime_resolved"; "Runtime_agent_context" ]
       ~category:Turn
       "Streaming provider first-event (TTFT/prefill) timeout"
@@ -694,14 +693,14 @@ let all =
               (match Env_config_keeper.KeeperKeepalive.provider_call_deadline_sec_override () with
               | Some value -> display_file_float value
               | None ->
-                display_float
+                display_file_float
                   Env_config_keeper.KeeperKeepalive.provider_call_deadline_failsafe_floor_sec)))
       ~env_name:Env_config_keeper.KeeperKeepalive.provider_call_deadline_env_key
       ~exposure:(Toml_only "turn.provider_call_deadline_sec")
       ~value_kind:(Float Number_unit.Seconds)
       ~default:
         (* Unset, the resolved layer uses this fail-safe floor. *)
-        (display_float Env_config_keeper.KeeperKeepalive.provider_call_deadline_failsafe_floor_sec)
+        (display_file_float Env_config_keeper.KeeperKeepalive.provider_call_deadline_failsafe_floor_sec)
       ~consumers:
         [ "Keeper_runtime_resolved"
         ; "Keeper_turn_driver_try_provider attempt watchdog"

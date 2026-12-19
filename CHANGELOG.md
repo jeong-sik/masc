@@ -110,7 +110,7 @@
   DELETE FROM fork_events WHERE ticket IN unread;
   DELETE FROM fork_live WHERE ticket IN unread;
   DELETE FROM forks WHERE ticket IN unread;
-  ``` (#60624)
+  ```
 - Add-on exact request records under `lane-addons/exact-requests/` hold a
   version 2 walk receipt; version 3 refuses to read them, so stored requests
   fail to load until `validate-stores` removes them. Removing a record that was

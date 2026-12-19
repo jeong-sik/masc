@@ -1116,9 +1116,21 @@ let decode_keeper_tool_call_lookup ~keeper json =
       entries = newest_first entries;
     }
 
+type tool_result_unavailable =
+  | Turn_untraced
+  | Original_not_retained
+
+let tool_result_unavailable_say = function
+  | Turn_untraced ->
+      Masc_tui_core.Say.make ~ko:"이 호출이 든 턴이 원본 기록 없이 끝났습니다"
+        ~en:"The call's turn ended without a raw trace"
+  | Original_not_retained ->
+      Masc_tui_core.Say.make ~ko:"저장소에 이 원본이 더 이상 없습니다"
+        ~en:"The stored original is no longer retained"
+
 type tool_result_response =
   | Tool_result_pending
-  | Tool_result_unavailable of string
+  | Tool_result_unavailable of tool_result_unavailable
   | Tool_result_page of {
       keeper : string;
       execution_id : string;
@@ -1141,9 +1153,13 @@ let decode_tool_result json =
   let* state = required_nonblank_string body "state" in
   match state with
   | "pending" -> Ok Tool_result_pending
-  | "unavailable" ->
+  | "unavailable" -> (
       let* reason = required_string_field body "reason" in
-      Ok (Tool_result_unavailable reason)
+      match reason with
+      | "turn_untraced" -> Ok (Tool_result_unavailable Turn_untraced)
+      | "original_not_retained" ->
+          Ok (Tool_result_unavailable Original_not_retained)
+      | other -> Error ("unknown tool result unavailable reason: " ^ other))
   | "page" ->
       let* source_id = required_nonblank_string body "source_id" in
       let* body_sha256 = required_nonblank_string body "body_sha256" in

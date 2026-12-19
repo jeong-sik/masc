@@ -73,7 +73,7 @@ let respond ~original ~config ~keeper req =
         let json value=Page.to_json ~keeper ~execution_id:request.execution_id value in
         match bound with
         | Source.Awaiting_turn -> Ok (`OK,json Page.Pending)
-        | Untraced_turn -> Ok (`OK,json (Page.Unavailable "The enclosing turn retained no raw trace"))
+        | Untraced_turn -> Ok (`OK,json (Page.Unavailable Page.Turn_untraced))
         | Bound target ->
           let* reading=Keeper_tool_result_file.read ~config ~keeper target
             |> Result.map_error (error `Service_unavailable) in
@@ -118,7 +118,7 @@ let respond ~original ~config ~keeper req =
             let* page=read_page ~envelope in
             match page with
             | Some page -> Ok (`OK,envelope (Keeper_artifact_read.page_to_json page))
-            | None -> Ok (`OK,json (Page.Unavailable "The stored result is no longer retained")) in
+            | None -> Ok (`OK,json (Page.Unavailable Page.Original_not_retained)) in
           (* Optional display metadata must never crowd out the original.
              Continuations use the original wire budget without repeating it. *)
           if request.offset <> 0 then render []

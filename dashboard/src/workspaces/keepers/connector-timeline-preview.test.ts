@@ -125,8 +125,8 @@ describe('Timeline output provenance', () => {
       expect(view.queryByText(/빈 응답/)).toBeNull()
     })
 
-  it.each(['pending', 'unavailable'])('keeps the masked log preview while %s and replaces it after retry', async state => {
-    const read = vi.fn().mockResolvedValueOnce(Response.json({ ...id, state }))
+  it('keeps the masked log preview while pending and replaces it after retry', async () => {
+    const read = vi.fn().mockResolvedValueOnce(Response.json({ ...id, state: 'pending' }))
       .mockResolvedValueOnce(page('{"number":73,"title":"Ready for review","state":"open"}'))
     vi.stubGlobal('fetch', read)
     const view = openRow('{"number":42,"title":"from the log","state":"open","password":"hide-this"}')
@@ -142,6 +142,24 @@ describe('Timeline output provenance', () => {
     await view.findByText('#73 · Ready for review')
     expect(view.container.textContent).not.toContain('from the log')
     expect(read).toHaveBeenCalledTimes(2)
+  })
+
+  it('says why an original is gone for good and offers no retry, keeping the log preview', async () => {
+    const read = vi.fn(() => Promise.resolve(Response.json({ ...id, state: 'unavailable', reason: 'turn_untraced' })))
+    vi.stubGlobal('fetch', read)
+    const view = openRow('first part of the log')
+    await view.findByText('이 호출이 든 턴이 원본 기록 없이 끝나서 원본이 없습니다.')
+    expect(view.queryByRole('button', { name: '다시 확인' })).toBeNull()
+    fireEvent.click(view.getByText(/호출 기록 미리보기/))
+    expect((await view.findByTestId('tool-call-inspector-output')).textContent).toContain('first part of the log')
+    expect(read).toHaveBeenCalledTimes(1)
+  })
+
+  it('refuses an unavailable answer whose reason it does not know and keeps the retry', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(Response.json({ ...id, state: 'unavailable', reason: 'gone' }))))
+    const view = openRow('old row')
+    await view.findByRole('button', { name: '다시 확인' })
+    expect(view.getByText('저장된 원본을 확인할 수 없습니다.')).toBeTruthy()
   })
 
   it('does not recover a preview for an unrelated execution or an access refusal', async () => {
@@ -214,7 +232,7 @@ describe('Timeline output provenance', () => {
   it('keeps the stored reference and reports an artifact it cannot read', async () => {
     const read = vi.fn()
       .mockResolvedValueOnce(page(`[masc:blob sha256=${'c'.repeat(64)} bytes=81920 mime=text/plain preview=""]`))
-      .mockResolvedValueOnce(Response.json({ ...id, state: 'unavailable', reason: 'gone' }))
+      .mockResolvedValueOnce(Response.json({ ...id, state: 'unavailable', reason: 'original_not_retained' }))
     vi.stubGlobal('fetch', read)
     const view = openRow(null)
     fireEvent.click(await view.findByText(/저장 참조.*80\.0 KB/))

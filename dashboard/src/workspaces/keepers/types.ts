@@ -308,9 +308,13 @@ export interface ChatToolBlock {
   readonly attachments?: readonly AttachmentRef[]
 }
 
+/** Why the server can never serve an execution's original. Both are final,
+ *  so asking again returns the same answer. */
+export type ToolResultUnavailable = 'turn_untraced' | 'original_not_retained'
+
 export type KeeperToolResultResponse =
   | { readonly state: 'pending'; readonly executionId: string }
-  | { readonly state: 'unavailable'; readonly executionId: string; readonly reason: string }
+  | { readonly state: 'unavailable'; readonly executionId: string; readonly reason: ToolResultUnavailable }
   | {
       readonly state: 'page'
       readonly executionId: string

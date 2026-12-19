@@ -10,7 +10,7 @@ import { authSession, canAccessAdmin, currentSessionEpoch, isEpochCurrent, sessi
 import { addHostAccount, loadHostAccountModels } from '../../api/host-account-add'
 import { pushShellToast } from '../../shell/shell-state'
 import type { SetupIntegration } from '../runtime/types'
-import type { AccountAddition } from './host-account-models'
+import type { AccountAddition, AccountModels } from './host-account-models'
 
 /** The protocols of a client that keeps its sign-in in an account home. */
 const ACCOUNT_HOME_PROTOCOLS: ReadonlySet<string> = new Set(['claude-code', 'codex-app-server'])
@@ -31,8 +31,11 @@ function toggled(set: ReadonlySet<string>, id: string): ReadonlySet<string> {
 
 export interface AccountAdditionFlow {
   readonly value: AccountAddition | null
-  /** The login of [row] signed in as [loginId]: offer the row's models. */
+  /** The login of [row] signed in as [loginId]: offer the row's models. A
+   *  second offer of the same login keeps what the operator chose. */
   readonly offer: (row: SetupIntegration, loginId: string) => Promise<void>
+  /** Read the catalog again after a failed read, for the same login. */
+  readonly retry: () => Promise<void>
   readonly toggle: (modelId: string) => void
   readonly close: () => void
   readonly add: () => Promise<void>
@@ -67,20 +70,32 @@ export function useAccountAddition(options: AccountAdditionOptions): AccountAddi
     setValue(null)
   }, [epoch, session.kind])
 
-  const offer = async (row: SetupIntegration, loginId: string) => {
+  // A failed read keeps the login: the account is signed in, and a new
+  // login would leave this one's account folder unused.
+  const readModels = async (integrationId: string, loginId: string) => {
     modelsAbortRef.current?.abort()
     const ctrl = new AbortController()
     modelsAbortRef.current = ctrl
     const readEpoch = currentSessionEpoch()
-    setValue({ integrationId: row.id, displayName: row.display_name, loginId, models: null, chosen: new Set(), saving: false })
-    const res = await loadHostAccountModels(row.id, ctrl.signal)
+    const res = await loadHostAccountModels(integrationId, ctrl.signal)
     if (!mountedRef.current || !isEpochCurrent(readEpoch) || ctrl.signal.aborted) return
-    if (!res.ok) {
-      setValue(null)
-      optionsRef.current.onFailure(`모델 목록을 읽지 못했습니다: ${res.error.message}`)
-      return
-    }
-    setValue((cur) => (cur?.loginId === loginId ? { ...cur, models: res.value } : cur))
+    const models: AccountModels = res.ok
+      ? { kind: 'read', models: res.value }
+      : { kind: 'failed', message: res.error.message }
+    setValue((cur) => (cur?.loginId === loginId ? { ...cur, models } : cur))
+  }
+
+  const offer = async (row: SetupIntegration, loginId: string) => {
+    if (value?.loginId === loginId) return
+    setValue({ integrationId: row.id, displayName: row.display_name, loginId, models: { kind: 'reading' }, chosen: new Set(), saving: false })
+    await readModels(row.id, loginId)
+  }
+
+  const retry = async () => {
+    const current = value
+    if (current === null || current.models.kind !== 'failed') return
+    setValue({ ...current, models: { kind: 'reading' } })
+    await readModels(current.integrationId, current.loginId)
   }
 
   const toggle = (modelId: string) => {
@@ -94,11 +109,11 @@ export function useAccountAddition(options: AccountAdditionOptions): AccountAddi
 
   const add = async () => {
     const current = value
-    if (current === null || current.saving || current.models === null || current.chosen.size === 0) return
+    if (current === null || current.saving || current.models.kind !== 'read' || current.chosen.size === 0) return
     if (!canAccessAdmin(authSession.peek())) return
     const startEpoch = currentSessionEpoch()
     // Catalog order: the first is the provider's wizard default.
-    const models = current.models.map((model) => model.id).filter((id) => current.chosen.has(id))
+    const models = current.models.models.map((model) => model.id).filter((id) => current.chosen.has(id))
     setValue({ ...current, saving: true })
     optionsRef.current.onClearFailure()
     const res = await addHostAccount(current.loginId, models)
@@ -111,10 +126,10 @@ export function useAccountAddition(options: AccountAdditionOptions): AccountAddi
       if (res.outcomeUncertain) optionsRef.current.onChanged()
       return
     }
-    setValue(null)
+    setValue((cur) => (cur?.loginId === current.loginId ? null : cur))
     pushShellToast(`${res.value.providerId} 계정을 추가했습니다. 모델 ${res.value.runtimeIds.length}개`, 'success')
     optionsRef.current.onChanged()
   }
 
-  return { value, offer, toggle, close, add }
+  return { value, offer, retry, toggle, close, add }
 }

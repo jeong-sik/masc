@@ -267,6 +267,9 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
   )
   const enabledCount = integrations.filter((i) => i.enabled !== false).length
   const anyBusy = saving || login.busy !== null
+  // One signed-in account waits for its models at a time: a second login
+  // would replace it and leave its account folder unused.
+  const addingAccount = addition.value !== null
 
   return html`
     <section className="wka-card" data-testid="host-provider-inventory-section" aria-label="호스트 제공자" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
@@ -275,7 +278,7 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
         <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
           ${addRows.map((row) => html`
             <button type="button" className="btn-ghost" key=${row.id} data-testid=${`host-account-new-${row.id}`}
-              disabled=${anyBusy || addition.value?.saving === true} onClick=${() => void login.start(row.id)}>
+              disabled=${anyBusy || addingAccount} onClick=${() => void login.start(row.id)}>
               + ${row.display_name} 계정
             </button>
           `)}
@@ -314,7 +317,7 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
       `}
 
       ${addition.value !== null && html`
-        <${HostAccountModels} value=${addition.value} onToggle=${addition.toggle} onAdd=${() => void addition.add()} onClose=${addition.close} />
+        <${HostAccountModels} value=${addition.value} onToggle=${addition.toggle} onAdd=${() => void addition.add()} onRetry=${() => void addition.retry()} onClose=${addition.close} />
       `}
 
       ${inventoryObs.kind === 'failed' && html`
@@ -351,7 +354,7 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
                     </button>
                     <button type="button" className="btn-ghost"
                       aria-label=${`${addsAccount(integ) ? '계정 추가' : 'CLI OAuth'} · ${integ.display_name} (${integ.id})`}
-                      disabled=${saving} data-testid=${`host-cli-oauth-${integ.id}`} onClick=${() => void login.start(integ.id)}>
+                      disabled=${saving || (addingAccount && addsAccount(integ))} data-testid=${`host-cli-oauth-${integ.id}`} onClick=${() => void login.start(integ.id)}>
                       ${addsAccount(integ) ? '계정 추가' : 'CLI OAuth'}
                     </button>
                     <button type="button" className="btn-ghost" aria-label=${`Open Config Key · ${integ.display_name} (${integ.id})`}

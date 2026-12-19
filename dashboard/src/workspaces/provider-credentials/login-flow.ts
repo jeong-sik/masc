@@ -82,6 +82,14 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
   // callbacks read the latest ones.
   const optionsRef = useRef(options)
   optionsRef.current = options
+  // The login whose completion the surface was told: the stream's frame and
+  // a receipt read can both see it, and the surface hears it once.
+  const completedLoginRef = useRef<string | null>(null)
+  const reportComplete = (integrationId: string, accountRef: string | null, loginId: string) => {
+    if (loginId !== '' && completedLoginRef.current === loginId) return
+    completedLoginRef.current = loginId
+    optionsRef.current.onComplete(integrationId, accountRef, loginId)
+  }
 
   const cancelReceiptRead = useCallback(() => {
     const pending = receiptReadRef.current
@@ -191,7 +199,7 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
           setReceipt((cur) => receiptCompleted(cur, done, integrationId))
           optionsRef.current.onClearFailure()
           pushShellToast(`${integrationId} CLI OAuth 로그인이 완료되었습니다.`, 'success')
-          optionsRef.current.onComplete(integrationId, done.accountRef ?? null, done.loginId || startedLoginId)
+          reportComplete(integrationId, done.accountRef ?? null, done.loginId || startedLoginId)
         },
         onError: (message, failed) => {
           if (!isActive()) return
@@ -283,6 +291,11 @@ export function useProviderLogin(options: ProviderLoginOptions): ProviderLogin {
     const payload = res.value
     if (typeof payload.status === 'string' && payload.status !== 'running') finishControls()
     setReceipt((cur) => receiptRead(cur, loginId, payload))
+    // The stream can drop after the server saved the login complete; the
+    // read then finishes the login for the surface, as the frame would have.
+    if (payload.status === 'complete') {
+      reportComplete(receipt.integrationId, typeof payload.account_ref === 'string' ? payload.account_ref : null, loginId)
+    }
   }
 
   const dismiss = () => {

@@ -79,9 +79,13 @@ let writers entries =
        []
        (List.concat_map entry_writers entries))
 
+(* Every value is quoted, ids included, so no value can end the tag or
+   start a line. *)
 let field label = function
   | None -> []
-  | Some value -> [ Printf.sprintf "%s=%s" label value ]
+  | Some value -> [ Printf.sprintf "%s=%S" label value ]
+
+let required label value = [ Printf.sprintf "%s=%S" label value ]
 
 let words kind fields = String.concat " " (kind :: fields)
 
@@ -90,14 +94,14 @@ let surface_value = function
   | Surface_ref.Slack { team_id; channel_id; channel_name; thread_ts } ->
     words "slack"
       (field "team" team_id
-       @ [ "channel=" ^ channel_id ]
-       @ field "name" (Option.map (Printf.sprintf "%S") channel_name)
+       @ required "channel" channel_id
+       @ field "name" channel_name
        @ field "thread_ts" thread_ts)
   | Surface_ref.Discord { guild_id; channel_id; channel_name; parent_channel_id; thread_id } ->
     words "discord"
       (field "guild" guild_id
-       @ [ "channel=" ^ channel_id ]
-       @ field "name" (Option.map (Printf.sprintf "%S") channel_name)
+       @ required "channel" channel_id
+       @ field "name" channel_name
        @ field "parent_channel" parent_channel_id
        @ field "thread" thread_id)
   | Surface_ref.Webhook { source; event_id = _ } -> Printf.sprintf "webhook source=%S" source
@@ -105,24 +109,24 @@ let surface_value = function
   | Surface_ref.Broadcast -> "broadcast"
   | Surface_ref.Gate { label; address } ->
     words (Printf.sprintf "gate:%S" label)
-      (List.map (fun (key, value) -> Printf.sprintf "%s=%S" key value) address)
+      (List.map (fun (key, value) -> Printf.sprintf "%S=%S" key value) address)
 
 let reply_value (channel : Channel.t) =
   match channel with
   | Dashboard _ -> "dashboard"
   | Slack { channel_id; thread_ts; team_id = _; user_id = _; sender_team_id = _; direct_messages_team_id = _ } ->
-    words "slack" ([ "channel=" ^ channel_id ] @ field "thread_ts" thread_ts)
+    words "slack" (required "channel" channel_id @ field "thread_ts" thread_ts)
   | Discord { channel_id; thread_id; guild_id = _; parent_channel_id = _; reply_to_message_id = _; user_id = _ } ->
-    words "discord" ([ "channel=" ^ channel_id ] @ field "thread" thread_id)
+    words "discord" (required "channel" channel_id @ field "thread" thread_id)
   | Telegram { chat_id; message_thread_id; bot_user_id = _; direct_messages_topic_id = _; reply_to_message_id = _; user_id = _ } ->
     words "telegram"
-      ([ "chat=" ^ Int64.to_string chat_id ]
+      (required "chat" (Int64.to_string chat_id)
        @ field "thread" (Option.map string_of_int message_thread_id))
   | Imessage { chat_identifier; chat_guid = _; user_id = _ } ->
     Printf.sprintf "imessage chat=%S" chat_identifier
   | Gate { channel; conversation_id; workspace_id = _; user_id = _ } ->
     words (Printf.sprintf "gate:%S" channel)
-      (field "conversation" (Option.map (Printf.sprintf "%S") conversation_id))
+      (field "conversation" conversation_id)
   | Keeper { keeper_name } -> Printf.sprintf "keeper:%S" keeper_name
   | Unrouted { reason } -> Printf.sprintf "unrouted(%S)" reason
 

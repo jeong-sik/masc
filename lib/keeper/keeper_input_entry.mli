@@ -85,6 +85,8 @@ val render :
     - The speaker [Owner] is written [local_request], the word the admitted
       request source uses: a request with no other speaker, not a proven
       operator.
+    - Every tag value is quoted, ids included, so no value can end the tag
+      or start a line.
     - [host_preface] is host guidance for the whole turn. Only a connector
       turn has one, and it is written once, before the first input.
     - Text blocks that touch are joined with a blank line. A turn without
@@ -102,4 +104,9 @@ val prompt_and_blocks :
     block goes as its prompt with no explicit blocks: every runtime sends a
     prompt as that one text, and the text-only turn keeps its own handling
     (a paste correction appended to the prompt, Gate approval admission).
-    A turn with media goes as blocks, with {!text} as its prompt. *)
+    A turn with media goes as blocks, with {!text} as its prompt.
+
+    Attachments must already be blocks of an input. An attachment passed to
+    the turn beside a text-only render would become the turn's only explicit
+    block, and every runtime would then send it in place of the prompt, so
+    the tags and text would be lost. *)

@@ -455,13 +455,10 @@ module For_testing : sig
     clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
     keeper_name:string ->
     operation_id:Keeper_chat_operation.Operation_id.t ->
+    received_at:float ->
     source:Yojson.Safe.t ->
     input:Yojson.Safe.t ->
     (string * Keeper_chat_store.passive_quote option, string) result
-
-  val persist_batch_user_rows : base_dir:string -> keeper_name:string ->
-    Keeper_chat_operation.t list ->
-    ((Keeper_chat_operation.Operation_id.t * string) list option, string) result
   val operation_execution_of_outcome :
     operation_state:(unit -> (Keeper_chat_operation.state, string) result) ->
     pending_continuation:(unit -> (Keeper_direct_gate_continuation.pending option, string) result) ->

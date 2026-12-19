@@ -958,6 +958,7 @@ let test_the_operation_prompt_carries_the_quote () =
         ~clock:(Eio.Stdenv.clock env)
         ~keeper_name
         ~operation_id
+        ~received_at:1_766_000_000.
         ~source:(discord_source_json ~trigger_message_id:"200")
         ~input:
           (Masc.Keeper_chat_operation_payload.input_to_json
@@ -969,10 +970,27 @@ let test_the_operation_prompt_carries_the_quote () =
     with
     | Error detail -> fail detail
     | Ok (prompt, quote) ->
+      let lines = String.split_on_char '\n' prompt in
       check bool "the prompt quotes the passive row" true
         (List.mem
            "> [user_id 500000000000000005] [message_id 101] 민수: step 3 broke"
-           (String.split_on_char '\n' prompt));
+           lines);
+      (* One tag says who wrote, where it came in, when and where the reply
+         goes; the old per-message header is gone. *)
+      let tag =
+        List.find_opt (fun line -> String.starts_with ~prefix:"[1/1 · external{" line) lines
+      in
+      check bool "the input carries its tag" true (Option.is_some tag);
+      check bool "the tag names the received time" true
+        (Option.fold ~none:false ~some:(fun line ->
+           let affix = " · 2025-12-17T19:33:20" in
+           let n = String.length affix in
+           let rec from i = i + n <= String.length line && (String.sub line i n = affix || from (i + 1)) in
+           from 0) tag);
+      check bool "no separate channel header" false
+        (List.mem "[External channel context]" lines);
+      check bool "the message closes its input" true
+        (String.ends_with ~suffix:"\ncan you look at this" prompt);
       check (option string) "the operation carries the same quote for its user row"
         (Some row)
         (Option.map (fun (quote : Store.passive_quote) -> quote.through_row_id) quote))

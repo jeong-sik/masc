@@ -1222,6 +1222,7 @@ body:has(.ap-shell[data-mobile="true"]) :where(
   .set-provider-row > summary,
   .set-provider-available > summary,
   .ap-touch-label,
+  .wk-check-label,
   .ap-inc-toggle,
   .wc-period > button,
   .wc-pagination > button,

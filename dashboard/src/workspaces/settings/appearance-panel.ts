@@ -18,7 +18,6 @@ import {
   DENSITY_SCALE_MAP,
   USER_PREFS_LIMITS,
   resetAppearancePrefs,
-  concreteTheme,
   updateUserPrefs,
   userPrefs,
   type AccentId,
@@ -107,7 +106,6 @@ const ACCENT_SWATCHES: readonly {
 
 export function AppearancePanel(): ReactElement {
   const prefs = userPrefs.value
-  const effectivePreset = concreteTheme.value
 
   const handleSelectTheme = (theme: ThemePreset) => updateUserPrefs({ theme })
   const handleSelectContrast = (contrast: ContrastPref) => updateUserPrefs({ contrast })
@@ -117,20 +115,10 @@ export function AppearancePanel(): ReactElement {
     <section
       className="wka-card up-panel"
       data-testid="settings-appearance-panel"
-      aria-label="화면 테마, 타이포그래피 및 밀도 설정"
+      aria-label="화면 테마, 글꼴, 밀도 설정"
     >
       <div className="up-header">
-        <div className="up-header-meta">
-          <h3 className="up-title">화면 테마 · 타이포그래피 · 밀도 (OKLCH SSOT)</h3>
-          <p className="up-subtitle mono">
-            preset=${prefs.theme === 'system' ? `system→${effectivePreset}` : prefs.theme}
-            · accent=${prefs.accent}
-            · contrast=${prefs.contrast}
-            · lang=${prefs.language}
-            · scale=${Math.round(prefs.uiScale * 100)}%
-            · density=${prefs.density}
-          </p>
-        </div>
+        <h3 className="up-title">화면 테마 · 글꼴 · 밀도</h3>
         <button
           type="button"
           className="btn-ghost"
@@ -154,12 +142,7 @@ export function AppearancePanel(): ReactElement {
           '--chat-measure': CHAT_MEASURE_MAP[prefs.chatMeasure],
         }}
       >
-        <div className="up-preview-head">
-          <span>실시간 미리보기 (Live Preview)</span>
-          <span className="mono">
-            chat ${prefs.chatFontSize}px · code ${prefs.codeFontSize}px · ${prefs.chatLayout} · ${CHAT_MEASURE_MAP[prefs.chatMeasure]}
-          </span>
-        </div>
+        <div className="up-preview-head">미리보기</div>
         <div className="up-preview-stream" data-layout=${prefs.chatLayout}>
           <div className="up-preview-msg">
             <div className="up-preview-avatar" aria-hidden="true">K</div>
@@ -180,10 +163,7 @@ export function AppearancePanel(): ReactElement {
 
       <!-- Theme Palettes -->
       <div className="up-section">
-        <div className="up-section-title">
-          <span>색상 테마 팔레트</span>
-          <span className="mono up-section-meta">5 OKLCH + System</span>
-        </div>
+        <div className="up-section-title">색상 테마</div>
         <div className="up-theme-grid" role="group" aria-label="색상 테마 선택">
           ${THEME_SWATCHES.map((swatch) => {
             const active = prefs.theme === swatch.id

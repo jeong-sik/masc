@@ -271,6 +271,18 @@ val redacted_http_url_opt :
   ?on_drop:(dropped_http_url_reason -> unit) -> string -> string option
 
 val parse_text_to_blocks : string -> chat_block list
+
+(** A top-level [```chart] fence of a text, where its bytes are. *)
+type chart_fence =
+  | Closed_chart of { first : int; stop : int; chart : chart_block option }
+      (** From the opening fence's first byte to just past the closing
+          fence. [chart] is [None] when the JSON is not a chart
+          [parse_text_to_blocks] would draw: it stays code there. *)
+  | Open_chart of { first : int }
+      (** No closing fence yet: the code runs to the text's end. *)
+
+val chart_fences : string -> chart_fence list
+(** In the order they are written. *)
 val block_to_yojson : chat_block -> Yojson.Safe.t
 val blocks_to_yojson : chat_block list -> Yojson.Safe.t
 val blocks_of_yojson : Yojson.Safe.t -> chat_block list option

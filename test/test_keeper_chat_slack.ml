@@ -180,6 +180,26 @@ let test_content_blocks_detects_mermaid () =
   let s = json_string (List.hd blocks) in
   check bool "mermaid block text" true (contains s "```mermaid")
 
+(* RFC a-keeper-uses-slack-to-the-full §3.6 R2: a chart fence is drawn by
+   Slack after the text, not shown as JSON. *)
+let sales_chart_fence =
+  "```chart\n{\"type\":\"bar\",\"title\":\"Sales\",\"labels\":[\"Q1\",\"Q2\"],\"series\":[{\"label\":\"A\",\"values\":[1,2]}]}\n```"
+
+let test_content_blocks_draw_a_chart_after_the_text () =
+  let blocks = S.content_blocks_of_text ("Sales went up.\n\n" ^ sales_chart_fence) in
+  check (list string) "the text, then the chart"
+    [ "markdown"; "data_visualization" ]
+    (List.map
+       (fun block ->
+          match block with
+          | `Assoc fields ->
+            (match List.assoc_opt "type" fields with
+             | Some (`String kind) -> kind
+             | Some _ | None -> "?")
+          | _ -> "?")
+       blocks);
+  check bool "no JSON in the text" false (contains (json_string (List.hd blocks)) "```chart")
+
 let test_content_blocks_mixed_content () =
   let blocks =
     S.content_blocks_of_text
@@ -888,6 +908,50 @@ let test_three_tool_calls_end_as_three_cards_above_the_answer () =
           ; Masc.Keeper_chat_events.Text_message_end
           ; run_finished
           ]))
+
+(* R2: the fence streams only once it is whole, then as a chart at the end:
+   the text after it goes on from what streamed, and nothing is deleted. *)
+let test_a_chart_streams_as_a_chart_at_the_end () =
+  let times = ref [ 0.0; 1.0; 2.0; 3.0; 4.0 ] in
+  let now () =
+    match !times with
+    | t :: rest ->
+      times := rest;
+      t
+    | [] -> 5.0
+  in
+  let answer = "Sales went up.\n\n" ^ sales_chart_fence ^ "\n\nThat is all." in
+  let stopped = ref [] in
+  let calls =
+    stream_calls_of_run ~now
+      ~stop:(fun ~ts:_ ~chunks:_ ~blocks ->
+        stopped := blocks;
+        Ok ())
+      (* The first piece ends inside the fence's JSON; the second ends
+         after the closing fence; the third is the last line. *)
+      [ said 0 (String.sub answer 0 30)
+      ; said 0 (String.sub answer 30 (String.length answer - 30 - String.length "That is all."))
+      ; said 0 "That is all."
+      ; reply_details answer
+      ; run_finished
+      ]
+  in
+  check (list string) "the chart never streams as text"
+    [ "start: text Sales went up."
+    ; "append s1: text \n\nThat is"
+    ; "stop s1 active: text  all. +2 blocks"
+    ]
+    calls;
+  check bool "the stop draws the chart" true
+    (List.exists (fun block -> contains (json_string block) "data_visualization") !stopped)
+
+(* An answer that is only a chart has no text to stream: it is posted
+   once, and its notification text is the chart's title, not its JSON. *)
+let test_an_answer_that_is_only_a_chart_is_posted_once () =
+  check (list string) "no stream, one post"
+    [ "send blocks: Sales" ]
+    (stream_calls_of_run
+       [ said 0 sales_chart_fence; reply_details sales_chart_fence; run_finished ])
 
 let test_an_answer_without_tools_is_one_stream () =
   check (list string) "the answer starts the stream and the run stops it"
@@ -2739,6 +2803,8 @@ let () =
         ; test_case "detects bare image URL" `Quick
             test_content_blocks_detects_bare_image_url
         ; test_case "detects link" `Quick test_content_blocks_detects_link
+        ; test_case "draw a chart after the text" `Quick
+            test_content_blocks_draw_a_chart_after_the_text
         ; test_case "mixed content" `Quick test_content_blocks_mixed_content
         ; test_case "redacts text-derived image secrets" `Quick
             test_content_blocks_redacts_text_derived_image_secrets
@@ -2782,6 +2848,10 @@ let () =
             test_three_tool_calls_end_as_three_cards_above_the_answer
         ; test_case "an answer without tools is one stream" `Quick
             test_an_answer_without_tools_is_one_stream
+        ; test_case "a chart streams as a chart at the end" `Quick
+            test_a_chart_streams_as_a_chart_at_the_end
+        ; test_case "an answer that is only a chart is posted once" `Quick
+            test_an_answer_that_is_only_a_chart_is_posted_once
         ; test_case "a streamed answer mentions only mentionable people" `Quick
             test_a_streamed_answer_mentions_only_mentionable_people
         ; test_case "live text past the first piece waits" `Quick

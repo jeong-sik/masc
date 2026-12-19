@@ -550,34 +550,41 @@ let collect_inline_images ~length doc =
   Cmarkit.Folder.fold_doc (Cmarkit.Folder.make ~inline ()) [] doc
 ;;
 
+(* The fence's language, lower-cased: [chart] for a fence opened with
+   [```Chart x]. *)
+let fence_language code =
+  match
+    Option.bind (Cmarkit.Block.Code_block.info_string code) (fun (info, _) ->
+      Cmarkit.Block.Code_block.language_of_info_string info)
+  with
+  | Some (tag, _) ->
+    let trimmed = String.trim tag in
+    if trimmed = "" then None else Some (String.lowercase_ascii trimmed)
+  | None -> None
+;;
+
+let fence_source code =
+  Cmarkit.Block.Code_block.code code
+  |> List.map Cmarkit.Block_line.to_string
+  |> String.concat "\n"
+;;
+
+let fence_is_closed code =
+  match Cmarkit.Block.Code_block.layout code with
+  | `Fenced { closing_fence; _ } -> Option.is_some closing_fence
+  | `Indented -> false
+;;
+
 let collect_top_level_fenced_blocks ~length doc =
   let rec walk acc = function
     | Cmarkit.Block.Blocks (blocks, _) -> List.fold_left walk acc blocks
     | Cmarkit.Block.Code_block (code, meta)
     | Cmarkit.Block.Ext_math_block (code, meta) ->
-      let closed =
-        match Cmarkit.Block.Code_block.layout code with
-        | `Fenced { closing_fence; _ } -> Option.is_some closing_fence
-        | `Indented -> false
-      in
-      if not closed
+      if not (fence_is_closed code)
       then acc
       else (
-        let lang =
-          match
-            Option.bind (Cmarkit.Block.Code_block.info_string code) (fun (info, _) ->
-              Cmarkit.Block.Code_block.language_of_info_string info)
-          with
-          | Some (tag, _) ->
-            let trimmed = String.trim tag in
-            if trimmed = "" then None else Some (String.lowercase_ascii trimmed)
-          | None -> None
-        in
-        let source =
-          Cmarkit.Block.Code_block.code code
-          |> List.map Cmarkit.Block_line.to_string
-          |> String.concat "\n"
-        in
+        let lang = fence_language code in
+        let source = fence_source code in
         match markdown_span ~length meta (Code_fence { lang; source }) with
         | Some span -> span :: acc
         | None -> acc)
@@ -726,6 +733,43 @@ let fenced_chat_block lang source =
      | None -> Code { cap = lang; html = escape_html source; source = Some source })
   | Some tag when is_pele_diagram_fence tag -> Mermaid { source; caption = None }
   | Some _ | None -> Code { cap = lang; html = escape_html source; source = Some source }
+;;
+
+type chart_fence =
+  | Closed_chart of { first : int; stop : int; chart : chart_block option }
+  | Open_chart of { first : int }
+
+(* Only top-level fences, as [parse_text_to_blocks] reads them. *)
+let chart_fences text =
+  let length = String.length text in
+  let doc = Cmarkit.Doc.of_string ~strict:false ~locs:true text in
+  let fence code meta =
+    match Cmarkit.Meta.textloc meta with
+    | loc when Cmarkit.Textloc.is_none loc || Cmarkit.Textloc.is_empty loc -> None
+    | loc ->
+      let first = Cmarkit.Textloc.first_byte loc in
+      if fence_is_closed code
+      then
+        Some
+          (Closed_chart
+             { first
+             ; stop = Int.min length (Cmarkit.Textloc.last_byte loc + 1)
+             ; chart = parse_chart_fence_json (fence_source code)
+             })
+      else Some (Open_chart { first })
+  in
+  let rec walk acc = function
+    | Cmarkit.Block.Blocks (blocks, _) -> List.fold_left walk acc blocks
+    | Cmarkit.Block.Code_block (code, meta) ->
+      (match fence_language code, Cmarkit.Block.Code_block.layout code with
+       | Some "chart", `Fenced _ ->
+         (match fence code meta with
+          | Some fence -> fence :: acc
+          | None -> acc)
+       | (Some _ | None), (`Fenced _ | `Indented) -> acc)
+    | _ -> acc
+  in
+  walk [] (Cmarkit.Doc.block doc) |> List.rev
 ;;
 
 let parse_text_to_blocks text : chat_block list =

@@ -8,7 +8,7 @@ import {
   type SyntheticEvent,
 } from 'react'
 import { authSession, sessionEpoch } from '../../core/auth'
-import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
+import { followReads } from '../../core/observer-notice'
 import { PORTRAIT_ITEM_LABELS } from '../../lib/keeper-portrait'
 import { canAccessKeeperPrivateContent, keeperOwnershipKey } from './keeper-access'
 import { GiftWindowArt } from './keeper-gift-window-art'
@@ -51,13 +51,7 @@ function GiftShelf({ keeper, linked }: Props) {
   }, [keeper.candle_account_revision, refresh])
 
   useEffect(() => {
-    const reread = () => { void refresh() }
-    const frames = subscribeObserverFrames(frame => {
-      if (extractObserverTopics(frame).includes('candle_ledger')) reread()
-    })
-    const reconnect = subscribeObserverReconnect(reread)
-    const resync = subscribeObserverResync(reread)
-    return () => { frames(); reconnect(); resync() }
+    return followReads(['candle_ledger'], () => { void refresh() })
   }, [refresh])
 
   const gifts = read.error === null ? read.data : null

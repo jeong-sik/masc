@@ -16,7 +16,7 @@ import {
   isEpochCurrent,
   sessionEpoch,
 } from '../../core/auth'
-import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
+import { followReads } from '../../core/observer-notice'
 import { formatObserved } from '../../core/resource-cache'
 import { EQUIPMENT_IDS, PORTRAIT_ITEM_LABELS, PORTRAIT_SLOTS, isPortraitSlot, type KeeperEquipment, type KeeperPortraitStyle, type KeeperScene } from '../../lib/keeper-portrait'
 import { canFetchPortraitForSession, useAuthenticatedPortrait } from '../../lib/portrait-cache'
@@ -150,13 +150,7 @@ function Wardrobe({ route, keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleT
   }, [loadAll, keeper.candle_account_revision])
 
   useEffect(() => {
-    const refresh = () => { void loadAll() }
-    const frames = subscribeObserverFrames(frame => {
-      if (extractObserverTopics(frame).includes('candle_ledger')) refresh()
-    })
-    const reconnect = subscribeObserverReconnect(refresh)
-    const resync = subscribeObserverResync(refresh)
-    return () => { frames(); reconnect(); resync() }
+    return followReads(['candle_ledger'], () => { void loadAll() })
   }, [loadAll])
 
   const wallet = canReadItems && items?.status === 'ready' ? items : null

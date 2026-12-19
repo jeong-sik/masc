@@ -26,6 +26,7 @@ import {
   sessionEpoch,
 } from '../../core/auth'
 import { markViewSynced } from '../../core/observer'
+import { noticeNamesFor } from '../../core/observer-notice'
 import { observedAbsent, observedValue, resourceCache } from '../../core/resource-cache'
 import { apiMutate } from '../../core/transport'
 import { formatRelativeTime } from '../../lib/format-time'
@@ -67,6 +68,10 @@ function balanceSortValue(raw: string, amount: number): number | bigint {
   return !Number.isSafeInteger(amount) && /^-?\d+$/.test(raw) ? BigInt(raw) : amount
 }
 
+/** The ledger page's cache topics: the notices that name `Query.candleLedger`, and the name a hold release
+ *  invalidates (`candle`). */
+const ledgerTopics: readonly string[] = ['candle', ...noticeNamesFor(['candle_ledger'])]
+
 export function CandleTab(props: WorkspaceViewProps) {
   const session = authSession.value
   const canInspectGoalCandle = canAccessAdmin(session)
@@ -93,7 +98,7 @@ export function CandleTab(props: WorkspaceViewProps) {
     const obs = await resourceCache.fetch<CandleLedgerData>(
       'work:candle:ledger',
       async (signal) => fetchCandleTabLedger(100, signal),
-      { ttlMs: 15_000, topics: ['candle', 'goals'], reason },
+      { ttlMs: 15_000, topics: ledgerTopics, reason },
     )
     setLoading(false)
     if (obs.kind === 'value') {

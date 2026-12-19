@@ -26,16 +26,6 @@ let slot_of_string s =
 
 let slot_to_string s = s
 
-type slot_prefix = string
-
-let slot_prefix_of_string s =
-  match slot_of_string s with
-  | Ok prefix -> Ok prefix
-  | Error _ -> Error "prefix must be 1..64 letters, digits, underscores or hyphens"
-;;
-
-let slot_starts_with prefix slot = String.starts_with ~prefix slot
-
 let slot_of_arguments ~default = function
   | `Assoc fields when List.for_all (fun (name, _) -> String.equal name "slot") fields -> (
     match fields with
@@ -287,6 +277,149 @@ let read_meta ~dir slot ~machine ~format =
         | exception Unix.Unix_error (e, _, _) -> Error (Unreadable (Unix.error_message e))))
 ;;
 
+(* ---------- listing ---------- *)
+
+type entry = { slot : slot; size : int; modified : float }
+
+let is_regular = function
+  | Unix.S_REG -> true
+  | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK -> false
+;;
+
+(* One readdir and one stat a name; nothing is opened. ENOENT on the stat is
+   a file removed after the readdir, which is no longer saved. Any other
+   failure stops the listing instead of leaving a slot out unsaid. *)
+let entries ~dir ~suffix =
+  if not (Sys.file_exists dir) then Ok []
+  else
+    match Sys.readdir dir with
+    | exception Sys_error message -> Error message
+    | names ->
+      let rec go acc = function
+        | [] -> Ok acc
+        | name :: rest ->
+          if not (Filename.check_suffix name suffix) then go acc rest
+          else (
+            match slot_of_string (Filename.chop_suffix name suffix) with
+            | Error _ -> go acc rest
+            | Ok slot ->
+              (match Unix.stat (Filename.concat dir name) with
+               | exception Unix.Unix_error (Unix.ENOENT, _, _) -> go acc rest
+               | exception Unix.Unix_error (e, _, _) ->
+                 Error (Printf.sprintf "%s: %s" name (Unix.error_message e))
+               | st when not (is_regular st.Unix.st_kind) -> go acc rest
+               | st ->
+                 go ({ slot; size = st.Unix.st_size; modified = st.Unix.st_mtime } :: acc) rest))
+      in
+      go [] (Array.to_list names)
+;;
+
+type limit = int
+
+let default_limit = 50
+let max_limit = 200
+
+let limit_of_int n =
+  if n < 1 || n > max_limit then Error (Printf.sprintf "limit must be 1 to %d" max_limit)
+  else Ok n
+;;
+
+type position = { at_modified : float; at_slot : slot }
+
+let machine_equal a b =
+  match a, b with
+  | Dos, Dos | Msx, Msx -> true
+  | Dos, Msx | Msx, Dos -> false
+;;
+
+(* The cursor is base64url JSON so a caller hands it back whole instead of
+   editing a part. The time travels as the float's bits: a decimal could come
+   back one ulp off and land the next page on the wrong side of a row. *)
+let cursor_of_position ~machine { at_modified; at_slot } =
+  `Assoc
+    [ ("machine", `String (machine_to_string machine))
+    ; ("modified", `String (Int64.to_string (Int64.bits_of_float at_modified)))
+    ; ("slot", `String at_slot)
+    ]
+  |> Yojson.Safe.to_string
+  |> Base64.encode_string ~pad:false ~alphabet:Base64.uri_safe_alphabet
+;;
+
+let cursor_refused = "cursor is not one this listing issued; list again without cursor"
+
+let position_of_cursor ~machine raw =
+  match Base64.decode ~pad:false ~alphabet:Base64.uri_safe_alphabet raw with
+  | Error (`Msg _) -> Error cursor_refused
+  | Ok decoded ->
+    (match Yojson.Safe.from_string decoded with
+     | exception Yojson.Json_error _ -> Error cursor_refused
+     | `Assoc [ ("machine", `String saved); ("modified", `String bits); ("slot", `String slot) ]
+       ->
+       (match machine_of_string saved, Int64.of_string_opt bits, slot_of_string slot with
+        | Some saved, Some bits, Ok at_slot when machine_equal saved machine ->
+          Ok { at_modified = Int64.float_of_bits bits; at_slot }
+        | (Some _ | None), (Some _ | None), (Ok _ | Error _) -> Error cursor_refused)
+     | `Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+       Error cursor_refused)
+;;
+
+type listing = { after : position option; limit : limit }
+
+let listing_of_fields ~machine fields =
+  let after =
+    match List.assoc_opt "cursor" fields with
+    | None -> Ok None
+    | Some (`String raw) -> Result.map Option.some (position_of_cursor ~machine raw)
+    | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) ->
+      Error "cursor must be one string"
+  in
+  let limit =
+    match List.assoc_opt "limit" fields with
+    | None -> Ok default_limit
+    | Some (`Int n) -> limit_of_int n
+    | Some (`Null | `Bool _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _) ->
+      Error (Printf.sprintf "limit must be an integer 1 to %d" max_limit)
+  in
+  match after, limit with
+  | Error message, _ | _, Error message -> Error message
+  | Ok after, Ok limit -> Ok { after; limit }
+;;
+
+type 'row page = { rows : 'row list; next : position option }
+
+(* Newest first, then by name within one instant: a total order, so a
+   position names exactly one place in it. *)
+let newest_first (a : entry) (b : entry) =
+  match Float.compare b.modified a.modified with
+  | 0 -> String.compare a.slot b.slot
+  | order -> order
+;;
+
+let comes_after { at_modified; at_slot } (e : entry) =
+  match Float.compare e.modified at_modified with
+  | 0 -> String.compare e.slot at_slot > 0
+  | order -> order < 0
+;;
+
+let page { after; limit } found =
+  let ordered = List.sort newest_first found in
+  let remaining =
+    match after with
+    | None -> ordered
+    | Some position -> List.filter (comes_after position) ordered
+  in
+  let rows = List.filteri (fun i _ -> i < limit) remaining in
+  let next =
+    if List.compare_length_with remaining limit <= 0 then None
+    else
+      match List.rev rows with
+      | (last : entry) :: _ -> Some { at_modified = last.modified; at_slot = last.slot }
+      (* limit is at least 1, so a list longer than it shows a row *)
+      | [] -> None
+  in
+  { rows; next }
+;;
+
 type listed = {
   slot : slot;
   size : int;
@@ -318,34 +451,17 @@ let read_header_of_file file ~size =
   | exception Sys_error message -> Error (Unreadable message)
 ;;
 
-let list ~prefix ~dir =
-  let wanted slot =
-    match prefix with
-    | None -> true
-    | Some prefix -> slot_starts_with prefix slot
-  in
-  if not (Sys.file_exists dir) then Ok []
-  else
-    match Sys.readdir dir with
-    | exception Sys_error message -> Error message
-    | names ->
-      Array.to_list names
-      |> List.filter_map (fun name ->
-        if not (Filename.check_suffix name extension) then None
-        else
-          match slot_of_string (Filename.chop_suffix name extension) with
-          | Error _ -> None
-          | Ok slot when not (wanted slot) -> None
-          | Ok slot ->
-            let file = Filename.concat dir name in
-            (match Unix.stat file with
-             | exception Unix.Unix_error (e, _, _) ->
-               Some { slot; size = 0; modified = 0.;
-                      header = Error (Unreadable (Unix.error_message e)) }
-             | st ->
-               let size = st.Unix.st_size in
-               Some { slot; size; modified = st.Unix.st_mtime;
-                      header = read_header_of_file file ~size }))
-      |> List.sort (fun a b -> String.compare a.slot b.slot)
-      |> fun l -> Ok l
+let list listing ~dir =
+  match entries ~dir ~suffix:extension with
+  | Error message -> Error message
+  | Ok found ->
+    let { rows; next } = page listing found in
+    let row (e : entry) =
+      { slot = e.slot
+      ; size = e.size
+      ; modified = e.modified
+      ; header = read_header_of_file (path ~dir e.slot) ~size:e.size
+      }
+    in
+    Ok { rows = List.map row rows; next }
 ;;

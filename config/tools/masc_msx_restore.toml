@@ -2,7 +2,7 @@ name = "masc_msx_restore"
 description = """
 Resume a saved MSX machine, or list the saved ones.
 
-Restore a named MSX checkpoint, replacing the current machine only after validation. Resumes the saved frame, mounted media and input ledger without rebooting. No slot lists the saved checkpoints and restores nothing; prefix alone lists only the slots whose name starts with it. masc_msx_checkpoint_info shows what one slot holds."""
+Restore a named MSX checkpoint, replacing the current machine only after validation. Resumes the saved frame, mounted media and input ledger without rebooting. No slot lists the saved checkpoints, newest first, a page at a time, and restores nothing: when more remain the answer carries next_cursor; pass it as cursor for the next page. masc_msx_checkpoint_info shows what one slot holds."""
 defer_loading = true
 
 [[params]]
@@ -11,6 +11,13 @@ type = "string"
 description = "Checkpoint to restore: 1..64 letters, digits, underscores or hyphens. Omit to list them."
 
 [[params]]
-name = "prefix"
+name = "limit"
+type = "integer"
+minimum = 1
+maximum = 200
+description = "With no slot: rows in one page of the list. Defaults to 50. Not used with slot."
+
+[[params]]
+name = "cursor"
 type = "string"
-description = "With no slot: list only slots whose name starts with this, case as saved; same letters as a slot. Not used with slot."
+description = "With no slot: next_cursor from the previous page, as it came. Not used with slot."

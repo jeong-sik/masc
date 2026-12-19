@@ -1332,44 +1332,58 @@ let listed_json (l : Machine_checkpoint.listed) =
      | Error e -> [ ("unreadable", `String (Machine_checkpoint.error_to_string e)) ])
 ;;
 
-(* Read from the raw field, not through [get_string_opt]: an empty or
-   non-string prefix is a mistake to name, not a request for every slot. *)
-let prefix_arg (args : Yojson.Safe.t) =
+(* Read from the raw object, not through [get_string_opt]: a bad cursor or
+   limit is a mistake to name, not a request for the first page. *)
+let listing_arg (args : Yojson.Safe.t) =
   match args with
-  | `Assoc fields ->
-    (match List.assoc_opt "prefix" fields with
-     | None -> Ok None
-     | Some (`String s) -> Machine_checkpoint.slot_prefix_of_string s |> Result.map Option.some
-     | Some _ -> Error "prefix must be one string")
+  | `Assoc fields -> Machine_checkpoint.listing_of_fields ~machine:Machine_checkpoint.Dos fields
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
     Error "arguments must be an object"
 ;;
 
+let pages_the_list (args : Yojson.Safe.t) =
+  match args with
+  | `Assoc fields -> List.mem_assoc "cursor" fields || List.mem_assoc "limit" fields
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false
+;;
+
+let next_cursor_field = function
+  | None -> []
+  | Some position ->
+    [ ( "next_cursor"
+      , `String (Machine_checkpoint.cursor_of_position ~machine:Machine_checkpoint.Dos position) )
+    ]
+;;
+
 (* No slot lists them, the way masc_dos_load with no program lists the
    inventory: restoring a default name could replace a game in progress
-   with one nobody meant. A prefix narrows that list; next to a slot it
-   would mean nothing, so the pair is refused rather than one of them
-   dropped. *)
+   with one nobody meant. The list comes a page at a time, newest first;
+   cursor and limit page it, and next to a slot they would mean nothing, so
+   that pair is refused rather than one of them dropped. *)
 let handle_restore ~tool_name ~start_time ~base_path ~agent_name args =
   let dir = checkpoints_dir ~base_path in
-  match slot_arg args, prefix_arg args with
-  | Error message, _ | _, Error message -> reject ~tool_name ~start_time message
-  | Ok (Some _), Ok (Some _) ->
+  match slot_arg args with
+  | Error message -> reject ~tool_name ~start_time message
+  | Ok (Some _) when pages_the_list args ->
     reject ~tool_name ~start_time
-      "prefix narrows the list a restore without a slot gives: pass slot to restore, or \
-       prefix alone to list"
-  | Ok None, Ok prefix ->
-    (match off_domain (fun () -> Dos_lane.checkpoints ~prefix ~dir) with
-     | Ok listed ->
-       Tool_result.make_ok ~tool_name ~start_time
-         ~data:
-           (`Assoc
-             [ ("checkpoints", `List (List.map listed_json listed))
-             ; ("checkpoint_format", `Int Dos_lane.checkpoint_format)
-             ])
-         ()
-     | Error e -> of_lane ~base_path ~tool_name ~start_time (Error e))
-  | Ok (Some slot), Ok None ->
+      "cursor and limit page the list a restore without a slot gives: pass slot to restore, \
+       or cursor and limit alone to list"
+  | Ok None ->
+    (match listing_arg args with
+     | Error message -> reject ~tool_name ~start_time message
+     | Ok listing ->
+       (match off_domain (fun () -> Dos_lane.checkpoints listing ~dir) with
+        | Ok { Machine_checkpoint.rows; next } ->
+          Tool_result.make_ok ~tool_name ~start_time
+            ~data:
+              (`Assoc
+                ([ ("checkpoints", `List (List.map listed_json rows))
+                 ; ("checkpoint_format", `Int Dos_lane.checkpoint_format)
+                 ]
+                 @ next_cursor_field next))
+            ()
+        | Error e -> of_lane ~base_path ~tool_name ~start_time (Error e)))
+  | Ok (Some slot) ->
     let restored =
       off_domain (fun () ->
         Dos_lane.restore ~who:agent_name ~dir ~slot

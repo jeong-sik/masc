@@ -28,18 +28,6 @@ type slot = private string
 val slot_of_string : string -> (slot, string) result
 val slot_to_string : slot -> string
 
-type slot_prefix = private string
-(** The start of a slot name, spelled like a slot: 1..64 letters, digits,
-    underscores or hyphens. A listing given one names only the slots that
-    begin with it, so a Keeper with thousands of checkpoints can find one
-    family of names without reading them all. *)
-
-val slot_prefix_of_string : string -> (slot_prefix, string) result
-
-val slot_starts_with : slot_prefix -> slot -> bool
-(** Compared as written, case included: the file system keeps the case a
-    slot was saved with. *)
-
 val slot_of_arguments : default:string -> Yojson.Safe.t -> (slot, string) result
 (** The slot a checkpoint call names: an object whose only field, if any, is
     ["slot"] holding one string. No field means [default]. The name is checked
@@ -101,6 +89,67 @@ val read_meta :
     just to read who saved it. [modified] is the file's own mtime, the slot's
     [Unix.stat], the same clock {!listed.modified} reads. *)
 
+(** {2 Listing}
+
+    A directory of saved slots is listed newest first, one page at a time,
+    the way MCP's own list methods page: the page size has a default and a
+    ceiling, and a page that stops short of the end hands back an opaque
+    cursor for the next one. A listing therefore never answers with every
+    slot at once, however many were saved. *)
+
+type entry = {
+  slot : slot;
+  size : int;  (** bytes on disk *)
+  modified : float;  (** Unix time of the last write *)
+}
+
+val entries : dir:string -> suffix:string -> (entry list, string) result
+(** The regular files under [dir] named [<slot><suffix>], stat'ed, in no
+    order; nothing is opened. A missing [dir] is an empty list. A file that
+    goes between the directory read and its stat is left out: it is no longer
+    saved. Any other failure is an [Error]: "unreadable" is never read as
+    "nothing saved". *)
+
+type limit = private int
+(** How many rows one page holds: 1 to {!max_limit}. *)
+
+val default_limit : limit
+(** 50, the default the tool schemas name. *)
+
+val max_limit : int
+(** 200, the ceiling the tool schemas name. *)
+
+val limit_of_int : int -> (limit, string) result
+
+type position
+(** Where a page stopped: the last row it showed. *)
+
+val cursor_of_position : machine:machine -> position -> string
+(** The opaque [next_cursor] a page hands back, bound to [machine]. *)
+
+val position_of_cursor : machine:machine -> string -> (position, string) result
+(** A cursor this module issued for [machine]; anything else, a cursor of the
+    other machine included, is an [Error] that says to list again without
+    one. *)
+
+type listing = { after : position option; limit : limit }
+
+val listing_of_fields :
+  machine:machine -> (string * Yojson.Safe.t) list -> (listing, string) result
+(** Reads ["cursor"] (one string) and ["limit"] (an integer 1 to
+    {!max_limit}) from a call's fields; either may be absent. Other fields
+    are the caller's to judge. *)
+
+type 'row page = { rows : 'row list; next : position option }
+(** [next] is [Some] exactly when rows after the last one shown remain. *)
+
+val page : listing -> entry list -> entry page
+(** Newest first: by [modified], later before earlier, and by slot name
+    within one instant, so the order is total and a cursor's place in it is
+    fixed. The page holds the first [limit] entries after [listing.after].
+    A slot saved again after a cursor was issued moves to the front, and a
+    page read with that cursor does not show it again. *)
+
 type listed = {
   slot : slot;
   size : int;  (** bytes on disk *)
@@ -109,11 +158,8 @@ type listed = {
       (** a file whose header does not read is still listed, with why *)
 }
 
-val list : prefix:slot_prefix option -> dir:string -> (listed list, string) result
-(** Every [*.ckpt] under [dir] whose name is a slot, by slot name; with
-    [Some prefix], only the slots that start with it, and a file it leaves out
-    is neither stat'ed nor opened. A missing
-    [dir] is an empty list. Each file is read from its front only, as far as
-    the header: the machine bytes behind it are not read, so listing a
-    directory of large checkpoints costs a few dozen bytes a file, not their
-    size. *)
+val list : listing -> dir:string -> (listed page, string) result
+(** One page of the [*.ckpt] checkpoints under [dir] ({!entries}, {!page}).
+    Only the page's own files are opened, and each only from its front, as
+    far as the header: listing a directory of thousands of large checkpoints
+    costs one stat a file and a few dozen bytes a row shown. *)

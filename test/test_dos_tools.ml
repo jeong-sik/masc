@@ -2060,37 +2060,60 @@ let test_restore_refusals_and_listing () =
     unchanged "a file that is not a checkpoint" (restore_as ~base_path "junk");
     check bool "a save to a path is refused" false
       (is_completed (save_as ~base_path "a/b"));
+    (* [boot] above ran the guest, so it autosaved too: a third slot
+       alongside the two this test saved itself. Their times are set so the
+       newest-first order is the test's, not the clock's. *)
+    List.iter
+      (fun (name, t) -> Unix.utimes (Filename.concat dir (name ^ ".ckpt")) t t)
+      [ ("autosave", 100.); ("kept", 200.); ("junk", 300.) ];
     let listing = dispatch ~base_path "masc_dos_restore" [] in
     check bool "no slot lists" true (is_completed listing);
     let slots_of rows =
       List.map (fun r -> match member "slot" r with Some (`String s) -> s | _ -> "") rows
     in
-    (match member "checkpoints" (Tool_result.data listing) with
-     | Some (`List rows) ->
-       (* [boot] above ran the guest, so it autosaved too: a third, earlier
-          slot alongside the two this test saved itself. *)
-       check (list string) "every slot" [ "autosave"; "junk"; "kept" ] (slots_of rows);
-       (match rows with
-        | [ _autosave; junk; kept ] ->
-          check bool "the broken one says why" true (member "unreadable" junk <> None);
-          check bool "the good one names its core" true
-            (member "core" kept = Some (`String Dos_core_identity.source_digest))
-        | _ -> fail "three rows")
-     | _ -> fail "no checkpoints list");
-    (* A Keeper with thousands of checkpoints lists one family of names. *)
-    let narrowed = dispatch ~base_path "masc_dos_restore" [ ("prefix", `String "ke") ] in
-    (match member "checkpoints" (Tool_result.data narrowed) with
-     | Some (`List rows) -> check (list string) "only the prefix" [ "kept" ] (slots_of rows)
-     | _ -> fail "no narrowed list");
-    (match member "checkpoints" (Tool_result.data (dispatch ~base_path "masc_dos_restore" [ ("prefix", `String "ept") ])) with
-     | Some (`List rows) -> check (list string) "the middle of a name is not its start" [] (slots_of rows)
-     | _ -> fail "no list for a prefix that matches nothing");
-    unchanged "a prefix beside a slot"
-      (dispatch ~base_path "masc_dos_restore"
-         [ ("slot", `String "kept"); ("prefix", `String "ke") ]);
-    unchanged "a prefix that is not a slot name"
-      (dispatch ~base_path "masc_dos_restore" [ ("prefix", `String "../") ]);
-    unchanged "an empty prefix" (dispatch ~base_path "masc_dos_restore" [ ("prefix", `String "") ]))
+    let rows_of result =
+      match member "checkpoints" (Tool_result.data result) with
+      | Some (`List rows) -> rows
+      | _ -> fail "no checkpoints list"
+    in
+    let next_cursor_of result =
+      match member "next_cursor" (Tool_result.data result) with
+      | Some (`String cursor) -> Some cursor
+      | None -> None
+      | Some _ -> fail "next_cursor is not a string"
+    in
+    let rows = rows_of listing in
+    check (list string) "every slot, newest first" [ "junk"; "kept"; "autosave" ] (slots_of rows);
+    check bool "one page holds them all" true (next_cursor_of listing = None);
+    (match rows with
+     | [ junk; kept; _autosave ] ->
+       check bool "the broken one says why" true (member "unreadable" junk <> None);
+       check bool "the good one names its core" true
+         (member "core" kept = Some (`String Dos_core_identity.source_digest))
+     | _ -> fail "three rows");
+    (* A page at a time: the cursor a page hands back resumes after it. *)
+    let page fields = dispatch ~base_path "masc_dos_restore" (("limit", `Int 1) :: fields) in
+    let p1 = page [] in
+    check (list string) "a page of one" [ "junk" ] (slots_of (rows_of p1));
+    let resume result =
+      match next_cursor_of result with
+      | Some cursor -> [ ("cursor", `String cursor) ]
+      | None -> fail "rows remain"
+    in
+    let p2 = page (resume p1) in
+    check (list string) "the next page" [ "kept" ] (slots_of (rows_of p2));
+    let p3 = page (resume p2) in
+    check (list string) "the last page" [ "autosave" ] (slots_of (rows_of p3));
+    check bool "and it has no cursor" true (next_cursor_of p3 = None);
+    unchanged "a cursor beside a slot"
+      (dispatch ~base_path "masc_dos_restore" (("slot", `String "kept") :: resume p1));
+    unchanged "a limit beside a slot"
+      (dispatch ~base_path "masc_dos_restore" [ ("slot", `String "kept"); ("limit", `Int 1) ]);
+    unchanged "a cursor this tool did not issue"
+      (dispatch ~base_path "masc_dos_restore" [ ("cursor", `String "abc") ]);
+    unchanged "a limit of 0" (dispatch ~base_path "masc_dos_restore" [ ("limit", `Int 0) ]);
+    unchanged "a limit that is not an integer"
+      (dispatch ~base_path "masc_dos_restore" [ ("limit", `String "2") ]))
 ;;
 
 (* A manual save cannot take a slot the lane writes itself. Saving under the

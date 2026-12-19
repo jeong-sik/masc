@@ -120,7 +120,15 @@ type field_value =
 type entity =
   | Provider of string
   | Model of string
-  | Binding of { provider : string; model : string }
+  | Binding of
+      { provider : string
+      ; model : string
+      ; model_table : string option
+        (** The [[models.<table>]] the runtime builds [model] from: itself,
+            or the table whose [efforts] expand into it ([base] for
+            [base-low]). [None] when the file's runtime config does not
+            parse or names no such model. *)
+      }
   | Lane of string
   | Exact_lane of string
   | Addon_lane of string

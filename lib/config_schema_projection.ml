@@ -386,7 +386,15 @@ type field_value =
 type entity =
   | Provider of string
   | Model of string
-  | Binding of { provider : string; model : string }
+  | Binding of
+      { provider : string
+      ; model : string
+      ; model_table : string option
+        (** The [[models.<table>]] the runtime builds [model] from: itself,
+            or the table whose [efforts] expand into it ([base] for
+            [base-low]). [None] when the file's runtime config does not
+            parse or names no such model. *)
+      }
   | Lane of string
   | Exact_lane of string
   | Addon_lane of string
@@ -746,7 +754,23 @@ let collect_provider_ids_union (texts : string list) : (string, unit) Hashtbl.t 
   union
 ;;
 
-let classify_entity_metadata ~known_provider_ids ~provider_display_names ~table ~key =
+(* Each model id the runtime builds from the file, mapped to the
+   [[models.X]] table it comes from, the table ids themselves included. A
+   file whose runtime config does not parse maps nothing. *)
+let model_tables_of_text (raw_text : string) : (string, string) Hashtbl.t =
+  let tables = Hashtbl.create 64 in
+  (match Runtime_toml.parse_string raw_text with
+   | Error (_ : Runtime_toml.parse_error list) -> ()
+   | Ok (cfg : Runtime_schema.config) ->
+     List.iter
+       (fun (spec : Runtime_schema.model_spec) ->
+          Hashtbl.replace tables spec.table_id spec.table_id;
+          Hashtbl.replace tables spec.id spec.table_id)
+       cfg.models);
+  tables
+;;
+
+let classify_entity_metadata ~known_provider_ids ~provider_display_names ~model_tables ~table ~key =
   let segs = split_dotted_key_segments table |> List.map strip_toml_quotes in
   let provider_title pid =
     match Hashtbl.find_opt provider_display_names (String.lowercase_ascii pid) with
@@ -765,7 +789,9 @@ let classify_entity_metadata ~known_provider_ids ~provider_display_names ~table 
     | pid :: mid :: _
       when known_provider_mem known_provider_ids (String.lowercase_ascii pid)
            && not (String.equal mid "") ->
-      Binding { provider = pid; model = mid }, provider_title pid, None
+      ( Binding { provider = pid; model = mid; model_table = Hashtbl.find_opt model_tables mid }
+      , provider_title pid
+      , None )
     | pid :: _ when known_provider_mem known_provider_ids (String.lowercase_ascii pid) ->
       Provider pid, provider_title pid, None
     | "models" :: mid :: rest when not (String.equal mid "") ->
@@ -873,6 +899,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
      | Error detail -> Error (Validation_failed ("runtime.toml parse failed: " ^ detail))
      | Ok doc ->
        let known_provider_ids, provider_display_names = collect_provider_catalog doc in
+       let model_tables = model_tables_of_text raw_text in
        let written_values = index_toml_doc doc in
        let file_value_state full_key =
          match Hashtbl.find_opt written_values full_key with
@@ -896,7 +923,8 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
        let make_runtime_field ?env ~table ~key ~full_key ~kind ~current_value
            ~default_value ~provenance ~reload_scope ~secret ~writable ~description () =
          let meta =
-           classify_entity_metadata ~known_provider_ids ~provider_display_names ~table ~key
+           classify_entity_metadata ~known_provider_ids ~provider_display_names ~model_tables
+             ~table ~key
          in
          { table
          ; key
@@ -1850,8 +1878,16 @@ let field_value_to_json = function
 let entity_to_json = function
   | Provider id -> `Assoc [ "kind", `String "provider"; "id", `String id ]
   | Model id -> `Assoc [ "kind", `String "model"; "id", `String id ]
-  | Binding { provider; model } ->
-    `Assoc [ "kind", `String "binding"; "provider", `String provider; "model", `String model ]
+  | Binding { provider; model; model_table } ->
+    `Assoc
+      [ "kind", `String "binding"
+      ; "provider", `String provider
+      ; "model", `String model
+      ; ( "model_table"
+        , match model_table with
+          | Some table -> `String table
+          | None -> `Null )
+      ]
   | Lane id -> `Assoc [ "kind", `String "lane"; "id", `String id ]
   | Exact_lane id -> `Assoc [ "kind", `String "exact_lane"; "id", `String id ]
   | Addon_lane id -> `Assoc [ "kind", `String "addon_lane"; "id", `String id ]

@@ -43,8 +43,8 @@ function field(
 }
 
 const GLM = { kind: 'model', id: 'glm-5' } as const
-const ZAI_GLM = { kind: 'binding', provider: 'zai', model: 'glm-5' } as const
-const OR_GLM = { kind: 'binding', provider: 'openrouter', model: 'glm-5' } as const
+const ZAI_GLM = { kind: 'binding', provider: 'zai', model: 'glm-5', model_table: 'glm-5' } as const
+const OR_GLM = { kind: 'binding', provider: 'openrouter', model: 'glm-5', model_table: 'glm-5' } as const
 const OLD = { kind: 'model', id: 'old-model' } as const
 
 describe('catalogRows', () => {
@@ -73,13 +73,14 @@ describe('catalogRows', () => {
         runtime('codex.glm-5', 'codex', 128_000, false),
       ],
       lanes: [{ id: 'coding', runtime_ids: ['zai.glm-5-low'] }, { id: 'other', runtime_ids: ['x.y'] }],
+      exact_lanes: { state: 'read', lanes: [] },
     } as unknown as RuntimeResolvedPayload
     const { models, providers } = catalogRows(fields, resolved, new Set(['zai.glm-5.is-default']))
     const glm = models.find((row) => row.id === 'glm-5')!
     expect(glm.providers).toEqual(['OpenRouter', 'Z.AI', 'Codex'])
     expect(glm.context).toBe(200_000)
     expect([glm.imageInput, glm.imageOutput]).toEqual([true, false])
-    expect(glm.usage).toEqual({ kind: 'known', lanes: 1, isDefault: true })
+    expect(glm.usage).toEqual({ kind: 'known', lanes: 1, isDefault: true, media: false })
     expect([glm.changed, glm.staged]).toEqual([1, 1])
     expect(glm.parts.map((part) => [part.label, part.fields.length])).toEqual([
       ['모델', 1], ['OpenRouter 연결', 1], ['Z.AI 연결', 1],
@@ -87,11 +88,59 @@ describe('catalogRows', () => {
     // A changed row comes before an unchanged one.
     expect(models.map((row) => row.id)).toEqual(['glm-5', 'old-model'])
     const old = models.find((row) => row.id === 'old-model')!
-    expect([old.context, old.usage]).toEqual([null, { kind: 'known', lanes: 0, isDefault: false }])
+    expect([old.context, old.usage]).toEqual([null, { kind: 'known', lanes: 0, isDefault: false, media: false }])
     expect(providers.map((row) => [row.id, row.title, row.models])).toEqual([
       ['codex', 'Codex', { kind: 'known', count: 1 }],
       ['zai', 'Z.AI', { kind: 'known', count: 1 }],
     ])
+  })
+
+  // [zai.glm-5-low] names an id `efforts` expands from [models.glm-5]. The
+  // runtime counts it under glm-5, so its fields stand there too.
+  it('puts a binding table named after an expanded id under its model table', () => {
+    const fields = [
+      field('models.glm-5.max_context', GLM, 'glm-5'),
+      field('zai.glm-5-low.max-concurrent', { kind: 'binding', provider: 'zai', model: 'glm-5-low', model_table: 'glm-5' }, 'Z.AI'),
+      field('zai.ghost.max-concurrent', { kind: 'binding', provider: 'zai', model: 'ghost', model_table: null }, 'Z.AI'),
+      field('providers.zai.base-url', { kind: 'provider', id: 'zai' }, 'Z.AI'),
+    ]
+    const resolved = {
+      default_runtime: null,
+      runtimes: [{ id: 'zai.glm-5-low', provider_id: 'zai', provider: 'zai', model_table_id: 'glm-5', effective_max_context: 1 }],
+      lanes: [{ id: 'coding', runtime_ids: ['zai.glm-5-low'] }],
+      exact_lanes: { state: 'read', lanes: [] },
+    } as unknown as RuntimeResolvedPayload
+    const { models, providers } = catalogRows(fields, resolved, new Set())
+    expect(models.map((row) => row.id).sort()).toEqual(['ghost', 'glm-5'])
+    const glm = models.find((row) => row.id === 'glm-5')!
+    expect(glm.parts.map((part) => [part.label, part.fields.length])).toEqual([['모델', 1], ['Z.AI 연결 · glm-5-low', 1]])
+    expect(glm.usage).toEqual({ kind: 'known', lanes: 1, isDefault: false, media: false })
+    expect(providers.find((row) => row.id === 'zai')!.models).toEqual({ kind: 'known', count: 2 })
+  })
+
+  // An Exact lane or a media reader uses a model as much as a routing lane.
+  it('counts a model an Exact lane or a media reader uses, and knows none without the Exact lanes', () => {
+    const fields = [
+      field('models.exact-only.max_context', { kind: 'model', id: 'exact-only' }, 'exact-only'),
+      field('models.vision.max_context', { kind: 'model', id: 'vision' }, 'vision'),
+    ]
+    const runtime = (id: string, table: string) =>
+      ({ id, provider_id: 'zai', provider: 'zai', model_table_id: table, effective_max_context: 1 })
+    const read = {
+      default_runtime: null,
+      runtimes: [runtime('zai.exact-only', 'exact-only'), runtime('zai.vision', 'vision')],
+      lanes: [],
+      exact_lanes: { state: 'read', lanes: [{ id: 'librarian', runtime_ids: ['zai.exact-only'] }] },
+      media: { vision_reader: 'zai.vision', image_generator: null },
+    } as unknown as RuntimeResolvedPayload
+    const usage = (payload: RuntimeResolvedPayload) =>
+      Object.fromEntries(catalogRows(fields, payload, new Set()).models.map((row) => [row.id, row.usage]))
+    expect(usage(read)).toEqual({
+      'exact-only': { kind: 'known', lanes: 1, isDefault: false, media: false },
+      vision: { kind: 'known', lanes: 0, isDefault: false, media: true },
+    })
+    const unread = { ...read, exact_lanes: { state: 'unavailable', reason: 'registry offline' } } as unknown as RuntimeResolvedPayload
+    expect(usage(unread)).toEqual({ 'exact-only': { kind: 'unknown' }, vision: { kind: 'unknown' } })
   })
 
   it('does not call a model unused, or count a provider\'s models, without the runtime document', () => {
@@ -130,7 +179,7 @@ const FIELDS = [
   field('models.edited.api-name', { kind: 'model', id: 'edited' }, 'edited', 'written_unlike_shipped'),
 ]
 
-function mockFetch(resolved: 'read' | 'failed') {
+function mockFetch(resolved: 'read' | 'failed' | 'exact_unavailable') {
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input)
     if (url.startsWith('/api/v1/config/schema')) {
@@ -151,6 +200,9 @@ function mockFetch(resolved: 'read' | 'failed') {
       return jsonResponse(runtimeResolvedGqlBody({
         runtimes: [{ id: 'zai.glm-5-low', provider_id: 'zai', model: 'glm-5', model_table_id: 'glm-5', effective_max_context: 200_000 }],
         lanes: [{ id: 'coding', declared: true, runtime_ids: ['zai.glm-5-low'] }],
+        exact_lanes: resolved === 'exact_unavailable'
+          ? { state: 'unavailable', reason: 'registry offline' }
+          : { state: 'read', lanes: [] },
       }))
     }
     return jsonResponse({})
@@ -276,6 +328,16 @@ describe('settings catalog page', () => {
     render(html`<${RoutedSettings} />`, { container })
     await vi.waitFor(() => {
       expect(container.textContent).toContain('쓰는 곳을 읽지 못해 모든 모델을 보여 줍니다')
+    }, { timeout: 3000 })
+    expect(row('model:old-model')).not.toBeNull()
+    expect(container.querySelector('[data-testid="settings-catalog-used"]')).toBeNull()
+  })
+
+  it('shows every model with the reason when the Exact lanes are not read', async () => {
+    mockFetch('exact_unavailable')
+    render(html`<${RoutedSettings} />`, { container })
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('Exact lane 을 읽지 못해 모든 모델을 보여 줍니다: registry offline')
     }, { timeout: 3000 })
     expect(row('model:old-model')).not.toBeNull()
     expect(container.querySelector('[data-testid="settings-catalog-used"]')).toBeNull()

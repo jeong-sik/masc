@@ -111,7 +111,9 @@ function UsageNote() {
   const resolved = useRuntimeResolved()
   switch (resolved.kind) {
     case 'value':
-      return null
+      return resolved.data.exact_lanes.state === 'read'
+        ? null
+        : html`<p className="set-summary-note">Exact lane 을 읽지 못해 모든 모델을 보여 줍니다: ${resolved.data.exact_lanes.reason}</p>`
     case 'loading':
       return html`<p className="set-summary-note">쓰는 곳을 불러오는 중입니다. 지금은 모든 모델을 보여 줍니다.</p>`
     case 'failed':
@@ -132,9 +134,10 @@ export function SettingsCatalog({ fields, openKey, onOpen, stagedKeys, renderFie
   const [chosenFilter, setChosenFilter] = useState<ModelFilter>('used')
   // The row a person last closed stays drawn so focus has a place to return.
   const [kept, setKept] = useState<CatalogKey | null>(null)
-  // Without the runtime document no model is known to be used, so every
-  // model shows.
-  const filter: ModelFilter = resolvedData === null ? 'all' : chosenFilter
+  // Without the runtime document or its Exact lanes no model is known to be
+  // unused, so every model shows.
+  const usageKnown = resolvedData !== null && resolvedData.exact_lanes.state === 'read'
+  const filter: ModelFilter = usageKnown ? chosenFilter : 'all'
   // A model someone changed shows beside the used ones, so the list never
   // hides a change.
   const usedOrChanged = (row: ModelRow) => modelInUse(row) || row.changed > 0 || row.staged > 0
@@ -190,7 +193,7 @@ export function SettingsCatalog({ fields, openKey, onOpen, stagedKeys, renderFie
       <section className="set-catalog-part" aria-labelledby="settings-catalog-models">
         <div className="set-catalog-head">
           <h3 id="settings-catalog-models">모델</h3>
-          ${resolvedData !== null && html`
+          ${usageKnown && html`
             <${SegmentedControl}
               ariaLabel="모델 거르기"
               value=${filter}
@@ -215,6 +218,7 @@ export function SettingsCatalog({ fields, openKey, onOpen, stagedKeys, renderFie
                 ${row.imageOutput && html`<span className="set-pill">이미지 만들기</span>`}
                 ${row.usage.kind === 'known' && row.usage.isDefault && html`<span className="set-pill">기본 runtime</span>`}
                 ${row.usage.kind === 'known' && row.usage.lanes > 0 && html`<span className="set-catalog-use">lane ${row.usage.lanes}</span>`}
+                ${row.usage.kind === 'known' && row.usage.media && html`<span className="set-catalog-use">미디어</span>`}
                 <${RowMarks} changed=${row.changed} staged=${row.staged} />
               </button>
             </li>

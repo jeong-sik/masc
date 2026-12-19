@@ -5,11 +5,20 @@
  * list expands into count for the model the file writes.
  */
 
-import type { ConfigFieldSpec as ConfigField } from '../../api/config-schema'
+import type { ConfigEntity, ConfigFieldSpec as ConfigField } from '../../api/config-schema'
 import type { RuntimeResolution, RuntimeResolvedPayload } from '../runtime/types'
 import { changedFieldCount } from './settings-field-groups'
 
 export type CatalogKey = `model:${string}` | `provider:${string}`
+
+type BindingEntity = Extract<ConfigEntity, { kind: 'binding' }>
+
+/** The model row a binding stands in: the `[models.X]` table the runtime
+ *  builds its model from, so `[zai.glm-5-low]` stands with `glm-5`. One the
+ *  server could not place stands in a row of its own key. */
+function bindingRowId(entity: BindingEntity): string {
+  return entity.model_table ?? entity.model
+}
 
 /** The row a field's drawer belongs to. A binding opens with its model. */
 export function catalogKeyOf(field: ConfigField): CatalogKey | null {
@@ -17,7 +26,7 @@ export function catalogKeyOf(field: ConfigField): CatalogKey | null {
   if (meta === null) return null
   switch (meta.entity.kind) {
     case 'model': return `model:${meta.entity.id}`
-    case 'binding': return `model:${meta.entity.model}`
+    case 'binding': return `model:${bindingRowId(meta.entity)}`
     case 'provider': return `provider:${meta.entity.id}`
     case 'lane':
     case 'exact_lane':
@@ -33,10 +42,11 @@ export interface DrawerPart {
   readonly fields: readonly ConfigField[]
 }
 
-/** Where routing uses a model. Unknown while the runtime document is not
- *  read, which is not the same as unused. */
+/** Where routing uses a model: routing and Exact lanes, the default runtime,
+ *  and the media readers. Unknown while the runtime document or its Exact
+ *  lanes are not read, which is not the same as unused. */
 export type ModelUsage =
-  | { readonly kind: 'known'; readonly lanes: number; readonly isDefault: boolean }
+  | { readonly kind: 'known'; readonly lanes: number; readonly isDefault: boolean; readonly media: boolean }
   | { readonly kind: 'unknown' }
 
 interface RowCommon {
@@ -84,7 +94,7 @@ function counts(parts: readonly DrawerPart[], stagedKeys: ReadonlySet<string>) {
 
 export function modelInUse(row: ModelRow): boolean {
   switch (row.usage.kind) {
-    case 'known': return row.usage.isDefault || row.usage.lanes > 0
+    case 'known': return row.usage.isDefault || row.usage.lanes > 0 || row.usage.media
     case 'unknown': return false
   }
 }
@@ -95,7 +105,8 @@ export function catalogRows(
   stagedKeys: ReadonlySet<string>,
 ): { readonly models: readonly ModelRow[]; readonly providers: readonly ProviderRow[] } {
   const modelFields = new Map<string, ConfigField[]>()
-  const bindingFields = new Map<string, Map<string, ConfigField[]>>()
+  // Model row → provider → binding table key → its fields.
+  const bindingFields = new Map<string, Map<string, Map<string, ConfigField[]>>>()
   const providerFields = new Map<string, ConfigField[]>()
   const providerTitles = new Map<string, string>()
   for (const field of fields) {
@@ -107,9 +118,12 @@ export function catalogRows(
         push(modelFields, entity.id, field)
         break
       case 'binding': {
-        const byProvider = bindingFields.get(entity.model) ?? new Map<string, ConfigField[]>()
-        push(byProvider, entity.provider, field)
-        bindingFields.set(entity.model, byProvider)
+        const rowId = bindingRowId(entity)
+        const byProvider = bindingFields.get(rowId) ?? new Map<string, Map<string, ConfigField[]>>()
+        const byTable = byProvider.get(entity.provider) ?? new Map<string, ConfigField[]>()
+        push(byTable, entity.model, field)
+        byProvider.set(entity.provider, byTable)
+        bindingFields.set(rowId, byProvider)
         providerTitles.set(entity.provider, meta.title)
         break
       }
@@ -128,9 +142,17 @@ export function catalogRows(
   const runtimesByModel = new Map<string, RuntimeResolution[]>()
   for (const runtime of resolved?.runtimes ?? []) push(runtimesByModel, runtime.model_table_id, runtime)
   const defaultRuntimeId = resolved?.default_runtime?.id ?? null
+  // Every runtime id a lane walks, a routing lane or an Exact one. Without
+  // the Exact lanes no model is known to be unused.
+  const exactLanes = resolved?.exact_lanes.state === 'read' ? resolved.exact_lanes.lanes : null
+  const laneRuntimeIds = resolved === null || exactLanes === null
+    ? null
+    : [...resolved.lanes, ...exactLanes].map((lane) => lane.runtime_ids)
+  const mediaRuntimeIds = [resolved?.media?.vision_reader, resolved?.media?.image_generator]
+    .filter((id): id is string => typeof id === 'string')
   const modelIds = [...new Set([...modelFields.keys(), ...bindingFields.keys()])]
   const models = modelIds.map((id): ModelRow => {
-    const byProvider = bindingFields.get(id) ?? new Map<string, ConfigField[]>()
+    const byProvider = bindingFields.get(id) ?? new Map<string, Map<string, ConfigField[]>>()
     const tableProviders = [...byProvider.keys()].sort()
     const served = runtimesByModel.get(id) ?? []
     const runtimeIds = new Set(served.map((runtime) => runtime.id))
@@ -144,10 +166,16 @@ export function catalogRows(
     }
     const parts: DrawerPart[] = [
       { label: '모델', fields: modelFields.get(id) ?? [] },
-      ...tableProviders.map((provider) => ({
-        label: `${providerTitles.get(provider) ?? provider} 연결`,
-        fields: byProvider.get(provider) ?? [],
-      })),
+      // A binding table named after an expanded id (`glm-5-low`) says so.
+      ...tableProviders.flatMap((provider) =>
+        [...(byProvider.get(provider) ?? new Map<string, ConfigField[]>())]
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([table, tableFields]) => ({
+            label: table === id
+              ? `${providerTitles.get(provider) ?? provider} 연결`
+              : `${providerTitles.get(provider) ?? provider} 연결 · ${table}`,
+            fields: tableFields,
+          }))),
     ]
     return {
       key: `model:${id}`,
@@ -158,12 +186,13 @@ export function catalogRows(
       context: served.length > 0 ? Math.max(...served.map((runtime) => runtime.effective_max_context)) : null,
       imageInput: served.some((runtime) => runtime.supports_image_input === true),
       imageOutput: served.some((runtime) => runtime.supports_image_output === true),
-      usage: resolved === null
+      usage: laneRuntimeIds === null
         ? { kind: 'unknown' }
         : {
             kind: 'known',
-            lanes: resolved.lanes.filter((lane) => lane.runtime_ids.some((runtimeId) => runtimeIds.has(runtimeId))).length,
+            lanes: laneRuntimeIds.filter((ids) => ids.some((runtimeId) => runtimeIds.has(runtimeId))).length,
             isDefault: defaultRuntimeId !== null && runtimeIds.has(defaultRuntimeId),
+            media: mediaRuntimeIds.some((runtimeId) => runtimeIds.has(runtimeId)),
           },
     }
   })

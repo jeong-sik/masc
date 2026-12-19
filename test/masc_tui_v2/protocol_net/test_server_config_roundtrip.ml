@@ -348,6 +348,51 @@ let test_quoted_model_entity_meta_roundtrip () =
    table written inline with its keys in another order is the same value as
    the shipped [[...]] blocks. A provider's optional keys come as optional
    slots, not as empty values. *)
+(* A binding table may name an id that [efforts] expands from another table:
+   [[deepseek.base-low]] serves the [[models.base]] model. Its fields carry
+   that table, so a screen puts them under the model the runtime counts. *)
+let test_a_binding_names_the_model_table_it_serves () =
+  with_temp_workspace (fun config ->
+    let base_path = config.Workspace.base_path in
+    write_file_raw
+      (Filename.concat base_path ".masc/config/runtime.toml")
+      {|[runtime]
+default = "deepseek.base-low"
+[providers.deepseek]
+display-name = "Test Provider"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1"
+[models.base]
+api-name = "deepseek-v4-pro"
+max-context = 8192
+tools-support = true
+streaming = true
+efforts = ["low", "high"]
+[deepseek.base-low]
+is-default = true
+max-concurrent = 1
+|};
+    let schema =
+      Candle_cfg_api.config_schema_json ~base_path ~target:Target_runtime ()
+      |> ok_or_fail "GET /api/v1/config/schema?target=runtime"
+    in
+    let open Yojson.Safe.Util in
+    let entity_of full_key =
+      schema |> member "data" |> member "categories" |> to_list
+      |> List.concat_map (fun category -> category |> member "fields" |> to_list)
+      |> List.find_opt (fun field -> String.equal (field |> member "full_key" |> to_string) full_key)
+      |> Option.map (member "entity")
+    in
+    match entity_of "deepseek.base-low.max-concurrent" with
+    | None -> Alcotest.fail "the binding field is missing"
+    | Some entity ->
+      Alcotest.(check string) "a binding" "binding" (entity |> member "kind" |> to_string);
+      Alcotest.(check string) "the table names the expanded id" "base-low"
+        (entity |> member "model" |> to_string);
+      Alcotest.(check (option string)) "the model comes from [models.base]" (Some "base")
+        (entity |> member "model_table" |> to_string_option))
+;;
+
 let test_runtime_fields_report_their_value_state () =
   with_temp_workspace (fun config ->
     let base_path = config.Workspace.base_path in
@@ -1074,6 +1119,10 @@ let () =
             "runtime fields report whether the file writes them as shipped"
             `Quick
             test_runtime_fields_report_their_value_state
+        ; Alcotest.test_case
+            "a binding names the model table it serves"
+            `Quick
+            test_a_binding_names_the_model_table_it_serves
         ; Alcotest.test_case
             "a connector turned off differs from the shipped default"
             `Quick

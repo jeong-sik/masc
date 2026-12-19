@@ -60,7 +60,15 @@ function decodeEnvBinding(fullKey: string, name: unknown, precedence: unknown): 
 const WIRE_ENTITY_KINDS_WITH_ID = ['provider', 'model', 'lane', 'exact_lane', 'addon_lane', 'ssh_pool', 'section'] as const
 export type ConfigEntity =
   | { readonly kind: (typeof WIRE_ENTITY_KINDS_WITH_ID)[number]; readonly id: string }
-  | { readonly kind: 'binding'; readonly provider: string; readonly model: string }
+  | {
+      readonly kind: 'binding'
+      readonly provider: string
+      readonly model: string
+      /** The `[models.X]` table the runtime builds `model` from: `model`
+       *  itself, or the table whose `efforts` expand into it. Null when the
+       *  server could not parse the runtime config or no table makes it. */
+      readonly model_table: string | null
+    }
 
 /** A runtime field's entity and the entity's title. Fields from Keeper
  *  files and explicit connector fields have none. */
@@ -72,8 +80,9 @@ export interface ConfigEntityMeta {
 function decodeEntity(fullKey: string, raw: unknown): ConfigEntity {
   if (isRecord(raw)) {
     if (raw.kind === 'binding' && typeof raw.provider === 'string' && raw.provider
-        && typeof raw.model === 'string' && raw.model) {
-      return { kind: 'binding', provider: raw.provider, model: raw.model }
+        && typeof raw.model === 'string' && raw.model
+        && (raw.model_table === null || (typeof raw.model_table === 'string' && raw.model_table))) {
+      return { kind: 'binding', provider: raw.provider, model: raw.model, model_table: raw.model_table }
     }
     const kind = WIRE_ENTITY_KINDS_WITH_ID.find((value) => value === raw.kind)
     if (kind !== undefined && typeof raw.id === 'string' && raw.id) return { kind, id: raw.id }

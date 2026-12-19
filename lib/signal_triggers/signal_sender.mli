@@ -64,4 +64,30 @@ val build :
 
     Python added the [.<kind>] suffix and [time] only when [trigger_kind]
     and [observed_at] passed its checks; every {!Signal_kind.t} name and
-    every {!Signal_time.t} passes them, so both are always there. *)
+    every {!Signal_time.t} passes them, so both are always there.
+
+    {b Retries.} [now] reaches the bytes in two ways. The headers and
+    signature of [standard_v1], [stripe_v1] and [slack_v1] carry it. The
+    body of [linear_v1] carries it as [webhookTimestamp] when the payload
+    has none. No other protocol reads [now].
+
+    The server keeps the body of every delivery it can name. It names one
+    by the delivery id the request carries: in a header, in the
+    [masc_v1] and [vercel_v1] body, or as the CloudEvent [id]. A
+    [stripe_v1] or [slack_v1] request carries none, so the server names it
+    by a payload field [id] or [event_id] if there is one. A second
+    delivery of the same name with other body bytes gets 409
+    ([Lane_webhook_ingress_store.Conflicting_delivery]); the same bytes
+    count as a redelivery.
+
+    So a retry keeps the delivery id and the payload, and:
+    - [linear_v1] reuses the request it first built (the same [now]),
+      unless the payload has its own [webhookTimestamp]. A [now] read
+      again changes the body. With a timestamp tolerance on the
+      connection, a retry later than the tolerance cannot be accepted:
+      the old [webhookTimestamp] is outside the window, and a new one
+      changes the body.
+    - [standard_v1], [stripe_v1] and [slack_v1] build again with a new
+      [now]: the body stays the same, and the old timestamp would fall
+      outside the server's tolerance.
+    - Every other protocol gives the same bytes for any [now]. *)

@@ -228,7 +228,7 @@ function ReactionBar(props: {
         <button
           key=${r.emoji}
           type="button"
-          className="kn-react-pill"
+          className="btn-ghost btn-sm"
           aria-pressed=${r.reacted}
           disabled=${props.disabled}
           onClick=${() => props.onToggle(r.emoji)}
@@ -240,7 +240,7 @@ function ReactionBar(props: {
       ${canAdd && html`
         <button
           type="button"
-          className="kn-react-pill"
+          className="btn-ghost btn-sm"
           aria-expanded=${pickerOpen}
           aria-label="반응 추가"
           disabled=${props.disabled}
@@ -255,7 +255,7 @@ function ReactionBar(props: {
             <button
               key=${emoji}
               type="button"
-              className="kn-react-pill"
+              className="btn-ghost btn-sm"
               disabled=${props.disabled}
               onClick=${() => {
                 setPickerOpen(false)
@@ -1959,7 +1959,7 @@ export function BoardTab(props: WorkspaceViewProps) {
     <div className="kn-pane-col">
       ${mobile ? html`<h2 className="sr-only">Board (${foldedFeed.length})</h2>` : html`
         <div className="kn-pane-head">
-          <h2 className="kn-pane-title">Board <span className="kn-chip-count">(${foldedFeed.length})</span></h2>
+          <h2 className="kn-pane-title">Board <span className="kn-count">(${foldedFeed.length})</span></h2>
           <div className="kn-actions">${headButtons}</div>
         </div>
       `}
@@ -1970,7 +1970,7 @@ export function BoardTab(props: WorkspaceViewProps) {
           <div className="kn-chips" role="group" aria-label="피드 신호 필터">
             <button
               type="button"
-              className="kn-chip"
+              className="btn-ghost btn-sm"
               aria-pressed=${signalOnly}
               onClick=${() => setSignalOnly(true)}
             >
@@ -1978,7 +1978,7 @@ export function BoardTab(props: WorkspaceViewProps) {
             </button>
             <button
               type="button"
-              className="kn-chip"
+              className="btn-ghost btn-sm"
               aria-pressed=${!signalOnly}
               onClick=${() => setSignalOnly(false)}
             >
@@ -2005,7 +2005,7 @@ export function BoardTab(props: WorkspaceViewProps) {
             ${!mobile && html`<div className="kn-hearth-strip" role="group" aria-label="Hearth 및 Sub-board 필터">
               <button
                 type="button"
-                className="kn-chip"
+                className="btn-ghost btn-sm"
                 aria-pressed=${selectedHearth === ''}
                 onClick=${() => setSelectedHearth('')}
               >
@@ -2015,12 +2015,12 @@ export function BoardTab(props: WorkspaceViewProps) {
                 <button
                   key=${item.key}
                   type="button"
-                  className="kn-chip"
+                  className="btn-ghost btn-sm"
                   aria-pressed=${selectedHearth === item.value}
                   onClick=${() => setSelectedHearth(item.value)}
                   title=${item.title}
                 >
-                  ${item.label} <span className="kn-chip-count">${item.count}</span>
+                  ${item.label} <span className="kn-count">${item.count}</span>
                 </button>
               `)}
             </div>`}

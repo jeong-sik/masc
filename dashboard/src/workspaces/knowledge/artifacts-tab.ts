@@ -749,7 +749,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     <div className="kn-pane-col">
       ${mobile ? html`<h2 className="sr-only">Artifacts (${filtered.length})</h2>` : html`
       <div className="kn-pane-head">
-        <h2 className="kn-pane-title">Artifacts <span className="kn-chip-count">(${filtered.length})</span></h2>
+        <h2 className="kn-pane-title">Artifacts <span className="kn-count">(${filtered.length})</span></h2>
         <div className="kn-actions">
           ${canImportDraft && html`
             <button
@@ -865,13 +865,13 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
 
       <div className="kn-filter-bar">
         <div className="kn-chips" role="group" aria-label="아티팩트 형식 필터">
-          <button type="button" className="kn-chip" aria-pressed=${formatFilter === 'all'} onClick=${() => setFormatFilter('all')}>
-            All <span className="kn-chip-count">${bundle.artifacts.length}</span>
+          <button type="button" className="btn-ghost btn-sm" aria-pressed=${formatFilter === 'all'} onClick=${() => setFormatFilter('all')}>
+            All <span className="kn-count">${bundle.artifacts.length}</span>
           </button>
-          <button type="button" className="kn-chip" aria-pressed=${formatFilter === 'html'} onClick=${() => setFormatFilter('html')}>
+          <button type="button" className="btn-ghost btn-sm" aria-pressed=${formatFilter === 'html'} onClick=${() => setFormatFilter('html')}>
             HTML
           </button>
-          <button type="button" className="kn-chip" aria-pressed=${formatFilter === 'markdown'} onClick=${() => setFormatFilter('markdown')}>
+          <button type="button" className="btn-ghost btn-sm" aria-pressed=${formatFilter === 'markdown'} onClick=${() => setFormatFilter('markdown')}>
             Markdown
           </button>
         </div>

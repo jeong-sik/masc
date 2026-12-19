@@ -133,7 +133,7 @@ export function WorldMemoryReading(props: {
     <div className="wc-controls">
       <div className="kn-chips" role="group" aria-label="기억 정렬">
         ${LENSES.map(([id, label]) => html`
-          <button key=${id} type="button" className="kn-chip" aria-pressed=${lens === id}
+          <button key=${id} type="button" className="btn-ghost btn-sm" aria-pressed=${lens === id}
             onClick=${() => { setLens(id); setPage(0) }}>${label}</button>`)}
       </div>
       ${lens !== 'participants' && html`<${WorldMemoryPeriodPicker} window=${props.window} onWindowChange=${props.onWindowChange} />`}

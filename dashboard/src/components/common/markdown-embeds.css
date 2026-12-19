@@ -135,21 +135,26 @@
 }
 
 .masc-embed-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 0 var(--sp-2);
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--info-border);
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 100%;
+  min-width: 0;
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border-radius: var(--chip-radius);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: none;
+  font-family: var(--chip-font-family);
+  font-size: var(--chip-font-size);
+  font-weight: var(--chip-font-weight);
+  line-height: var(--chip-h);
   background: var(--info-soft);
   color: var(--info-fg);
-  font-size: var(--fs-10);
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
 }
 
 .masc-embed-card--artifact .masc-embed-badge {
-  border-color: var(--ok-border);
   background: var(--ok-soft);
   color: var(--ok-fg);
 }

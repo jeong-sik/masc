@@ -249,19 +249,19 @@ button.mg-replacement-endpoint:is(:hover, :focus-visible) { border-color: var(--
 .mg-shell--world-explorer .mg-world-renderers .mg-seg-btn { min-height: 2.2rem; font-size: 0.8rem; }
 
 .mg-shell--world-explorer .mg-world-scope { border-block-start: 0; padding-block-start: 0; }
-.mg-shell--world-explorer .mg-world-scope > .mg-controls-row .mg-cat-chip {
+.mg-shell--world-explorer .mg-world-scope > .mg-controls-row .mg-cat-btn {
   border: 0;
   border-radius: 0;
   min-height: 2rem;
   padding-inline: 0.18rem 0.72rem;
   background: transparent;
 }
-.mg-shell--world-explorer .mg-world-scope > .mg-controls-row .mg-cat-chip:is([aria-pressed='true'], [aria-expanded='true']) {
+.mg-shell--world-explorer .mg-world-scope > .mg-controls-row .mg-cat-btn:is([aria-pressed='true'], [aria-expanded='true']) {
   color: var(--atlas-blue);
   text-decoration: underline;
   text-underline-offset: 0.26em;
 }
-.mg-shell--world-explorer .mg-world-scope > .mg-controls-row .mg-cat-chip[aria-expanded]::after {
+.mg-shell--world-explorer .mg-world-scope > .mg-controls-row .mg-cat-btn[aria-expanded]::after {
   border-block-end: 1px solid currentColor;
   border-inline-end: 1px solid currentColor;
   width: 0.28rem;
@@ -270,7 +270,7 @@ button.mg-replacement-endpoint:is(:hover, :focus-visible) { border-color: var(--
   transform: rotate(45deg);
   content: '';
 }
-.mg-shell--world-explorer .mg-world-scope > .mg-controls-row .mg-cat-chip[aria-expanded='true']::after {
+.mg-shell--world-explorer .mg-world-scope > .mg-controls-row .mg-cat-btn[aria-expanded='true']::after {
   transform: translateY(0.12rem) rotate(225deg);
 }
 
@@ -333,7 +333,7 @@ button.mg-replacement-endpoint:is(:hover, :focus-visible) { border-color: var(--
   border-block: 1px solid var(--line-1);
 }
 
-.mg-shell--atlas .mg-cat-chip[aria-expanded='true'] {
+.mg-shell--atlas .mg-cat-btn[aria-expanded='true'] {
   color: var(--fg-1);
   background: var(--atlas-elevated);
   border-color: var(--atlas-rule);
@@ -441,7 +441,7 @@ button.mg-replacement-endpoint:is(:hover, :focus-visible) { border-color: var(--
 .mg-atlas-overview-selection-ring { fill: var(--atlas-surface); fill-opacity: 0.8; stroke: var(--atlas-blue); }
 .mg-atlas-overview-selection-pin { fill: var(--atlas-ink); }
 
-.mg-shell--atlas .mg-node-tag { letter-spacing: 0.03em; }
+.mg-shell--atlas .mg-node-kind { letter-spacing: 0.03em; }
 .mg-shell--atlas .mg-node.is-dimmed { opacity: 0.46; }
 .mg-shell--atlas .mg-node-rect {
   fill: var(--atlas-surface);
@@ -831,7 +831,7 @@ button.mg-replacement-endpoint:is(:hover, :focus-visible) { border-color: var(--
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .mg-shell--atlas :is(.mg-node, .mg-node-rect, .mg-edge-path, .mg-cat-chip, .mg-seg-btn) {
+  .mg-shell--atlas :is(.mg-node, .mg-node-rect, .mg-edge-path, .mg-cat-btn, .mg-seg-btn) {
     transition: none;
   }
 }

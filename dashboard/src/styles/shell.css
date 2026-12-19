@@ -1200,7 +1200,6 @@ body:has(.ap-shell[data-mobile="true"]) :where(
   .wk-input,
   .kn-input,
   .wk-chip,
-  .kn-chip,
   button.ln-flow-station,
   .kst-seg-btn,
   .storage-keeper-chip:not(.storage-keeper-chip-static),

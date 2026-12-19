@@ -336,7 +336,7 @@ function WikiPageDetailAnswer(props: WikiPageDetailAnswerProps) {
                   ? html`<span className="dtable-absent">없음</span>`
                   : html`<div className="kn-chips">
                       ${pageDetail.backlinks.map((slug) => html`
-                        <button key=${slug} type="button" className="kn-chip mono" onClick=${() => props.onSelectPage(slug)}>${slug}</button>
+                        <button key=${slug} type="button" className="btn-ghost btn-sm mono" onClick=${() => props.onSelectPage(slug)}>${slug}</button>
                       `)}
                     </div>`}
               </section>
@@ -349,7 +349,7 @@ function WikiPageDetailAnswer(props: WikiPageDetailAnswerProps) {
                         <button
                           key=${`${link.target}-${index}`}
                           type="button"
-                          className="kn-chip"
+                          className="btn-ghost btn-sm"
                           onClick=${() => {
                             if (link.kind === 'page' && link.exists) props.onSelectPage(link.target)
                           }}

@@ -189,7 +189,7 @@ function WorldMemoryScopeOptions({ group, id, label, options, selection, onToggl
               }} />
           `}
           ${showSelected && html`
-            <button ref=${selectedToggle} type="button" className="mg-cat-chip" aria-pressed=${selectedOnly} onClick=${() => {
+            <button ref=${selectedToggle} type="button" className="mg-cat-btn" aria-pressed=${selectedOnly} onClick=${() => {
               if (selectedOnly && (!hasMultiplePages || selection.size === 0)) {
                 if (hasMultiplePages) searchInput.current?.focus({ preventScroll: true })
                 else onFocusTrigger()
@@ -207,7 +207,7 @@ function WorldMemoryScopeOptions({ group, id, label, options, selection, onToggl
             : selectedOnly ? '선택한 항목이 없습니다.' : '선택할 항목이 없습니다.'}</p>
         `}
         ${matches.slice(offset, offset + SCOPE_OPTIONS_PER_PAGE).map(({ id, label, count }) => html`
-          <button key=${id} type="button" className="mg-cat-chip" aria-pressed=${selection.has(id)}
+          <button key=${id} type="button" className="mg-cat-btn" aria-pressed=${selection.has(id)}
             onClick=${() => {
               if (selectedOnly) selectedToggle.current?.focus({ preventScroll: true })
               onToggle(id)
@@ -248,9 +248,9 @@ export function WorldMemoryScopePanel(props: ScopePanelProps) {
   return html`
     <section className="mg-world-scope" aria-label="월드 메모리 탐색 범위">
       <div className="mg-controls-row">
-        <div className="mg-cat-chips">
+        <div className="mg-cat-row">
           ${GROUPS.map(({ id, label }) => html`
-            <button key=${id} type="button" className="mg-cat-chip"
+            <button key=${id} type="button" className="mg-cat-btn"
               data-testid=${`world-scope-${id}`} aria-expanded=${open === id}
               aria-controls=${open === id ? optionsId : undefined}
               ref=${(button: HTMLButtonElement | null) => { groupButtons.current[id] = button }}
@@ -259,7 +259,7 @@ export function WorldMemoryScopePanel(props: ScopePanelProps) {
             </button>
           `)}
           ${scope.pinned.size > 0 && html`
-            <button type="button" className="mg-cat-chip" data-testid="world-scope-pins"
+            <button type="button" className="mg-cat-btn" data-testid="world-scope-pins"
               aria-pressed=${scope.pinnedOnly}
               onClick=${() => onChange({ ...scope, pinnedOnly: !scope.pinnedOnly })}>
               고정 기억 <span className="mg-seg-count">${scope.pinned.size}</span>
@@ -273,7 +273,7 @@ export function WorldMemoryScopePanel(props: ScopePanelProps) {
             onClick=${() => onChange(emptyWorldMemoryScope)}>선택 초기화</button>
         `}
         ${keeperComparison && html`
-          <button type="button" className="mg-cat-chip" aria-expanded=${keeperComparison.content != null}
+          <button type="button" className="mg-cat-btn" aria-expanded=${keeperComparison.content != null}
             onClick=${keeperComparison.onToggle}>두 Keeper 비교</button>
         `}
       </div>
@@ -294,7 +294,7 @@ export function WorldMemoryScopePanel(props: ScopePanelProps) {
       ${scope.keepers.size > 1 && html`
         <div className="mg-controls-row">
           <span className="mg-subtitle">선택한 모든 Keeper의 공동 기여 기억 ${projection?.commonCount ?? 0}건</span>
-          <button type="button" className="mg-cat-chip" data-testid="world-scope-common"
+          <button type="button" className="mg-cat-btn" data-testid="world-scope-common"
             aria-pressed=${scope.commonOnly} onClick=${() => onChange({ ...scope, commonOnly: !scope.commonOnly })}>
             공동 기여만 보기
           </button>

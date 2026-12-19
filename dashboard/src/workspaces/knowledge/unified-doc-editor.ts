@@ -1409,9 +1409,9 @@ export function ArtifactDraftEditor({
         </div>
         <div className="kn-actions">
           <div className="kn-chips" ...${editorTabs.list} aria-label="초안 편집 보기 모드">
-            <button type="button" ...${editorTabs.tab('write')} className="kn-chip" onClick=${() => setViewMode('write')}>편집</button>
-            <button type="button" ...${editorTabs.tab('split')} className="kn-chip" onClick=${() => setViewMode('split')}>분할</button>
-            <button type="button" ...${editorTabs.tab('preview')} className="kn-chip" onClick=${() => setViewMode('preview')}>미리보기</button>
+            <button type="button" ...${editorTabs.tab('write')} className="btn-ghost btn-sm" onClick=${() => setViewMode('write')}>편집</button>
+            <button type="button" ...${editorTabs.tab('split')} className="btn-ghost btn-sm" onClick=${() => setViewMode('split')}>분할</button>
+            <button type="button" ...${editorTabs.tab('preview')} className="btn-ghost btn-sm" onClick=${() => setViewMode('preview')}>미리보기</button>
           </div>
           <input
             ref=${mediaUpload.fileInputRef}
@@ -1539,7 +1539,7 @@ export function ArtifactDraftEditor({
             ${draftExports.map((receipt, idx) => html`
               <div
                 key=${`${receipt.attachment}-${receipt.format}-${receipt.draft_revision}-${idx}`}
-                className="kn-draft-export-chip"
+                className="kn-draft-export-item"
                 role="listitem"
                 data-testid=${`draft-export-receipt-${receipt.format}-${idx}`}
               >
@@ -1725,10 +1725,10 @@ export function ArtifactDraftEditor({
                     return html`
                       <div key=${hIdx} className="kn-diff-hunk kn-diff-hunk--changed" data-testid=${`conflict-hunk-${hIdx}`}>
                         <div className="kn-chips" role="group" aria-label="충돌 선택">
-                          <button type="button" className="kn-chip" aria-pressed=${currentChoice === 'ours'} data-testid=${`hunk-${hIdx}-ours`} onClick=${() => setChoice('ours')}>내 변경</button>
-                          <button type="button" className="kn-chip" aria-pressed=${currentChoice === 'theirs'} data-testid=${`hunk-${hIdx}-theirs`} onClick=${() => setChoice('theirs')}>상대 변경</button>
-                          <button type="button" className="kn-chip" aria-pressed=${currentChoice === 'both'} data-testid=${`hunk-${hIdx}-both`} onClick=${() => setChoice('both')}>둘 다</button>
-                          <button type="button" className="kn-chip" aria-pressed=${currentChoice === 'base'} data-testid=${`hunk-${hIdx}-base`} onClick=${() => setChoice('base')}>원본</button>
+                          <button type="button" className="btn-ghost btn-sm" aria-pressed=${currentChoice === 'ours'} data-testid=${`hunk-${hIdx}-ours`} onClick=${() => setChoice('ours')}>내 변경</button>
+                          <button type="button" className="btn-ghost btn-sm" aria-pressed=${currentChoice === 'theirs'} data-testid=${`hunk-${hIdx}-theirs`} onClick=${() => setChoice('theirs')}>상대 변경</button>
+                          <button type="button" className="btn-ghost btn-sm" aria-pressed=${currentChoice === 'both'} data-testid=${`hunk-${hIdx}-both`} onClick=${() => setChoice('both')}>둘 다</button>
+                          <button type="button" className="btn-ghost btn-sm" aria-pressed=${currentChoice === 'base'} data-testid=${`hunk-${hIdx}-base`} onClick=${() => setChoice('base')}>원본</button>
                         </div>
                         <div className="kn-diff-3way-grid">
                           <div className="kn-diff-col">
@@ -1884,8 +1884,8 @@ export function ArtifactDraftEditor({
           <div className="kn-section-head">
             <h3 className="kn-section-title">댓글 · 제안 (${draft.threads.length})</h3>
             <div className="kn-chips" role="group" aria-label="댓글 필터">
-              <button type="button" className="kn-chip" aria-pressed=${commentFilter === 'open'} onClick=${() => setCommentFilter('open')}>열림</button>
-              <button type="button" className="kn-chip" aria-pressed=${commentFilter === 'all'} onClick=${() => setCommentFilter('all')}>전체</button>
+              <button type="button" className="btn-ghost btn-sm" aria-pressed=${commentFilter === 'open'} onClick=${() => setCommentFilter('open')}>열림</button>
+              <button type="button" className="btn-ghost btn-sm" aria-pressed=${commentFilter === 'all'} onClick=${() => setCommentFilter('all')}>전체</button>
             </div>
           </div>
 

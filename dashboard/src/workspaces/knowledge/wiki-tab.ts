@@ -1002,7 +1002,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
               <button
                 type="button"
                 ...${editorTabs.tab('write')}
-                className="kn-chip"
+                className="btn-ghost btn-sm"
                 data-testid="wiki-editor-mode-write"
                 onClick=${() => setEditorViewMode('write')}
               >
@@ -1011,7 +1011,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
               <button
                 type="button"
                 ...${editorTabs.tab('split')}
-                className="kn-chip"
+                className="btn-ghost btn-sm"
                 data-testid="wiki-editor-mode-split"
                 onClick=${() => {
                   setPreviewBody(editBody)
@@ -1023,7 +1023,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
               <button
                 type="button"
                 ...${editorTabs.tab('preview')}
-                className="kn-chip"
+                className="btn-ghost btn-sm"
                 data-testid="wiki-editor-mode-preview"
                 onClick=${() => {
                   setPreviewBody(editBody)

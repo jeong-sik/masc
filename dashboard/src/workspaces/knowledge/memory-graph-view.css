@@ -106,14 +106,14 @@
   gap: 0.5rem;
 }
 
-.mg-cat-chips {
+.mg-cat-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.35rem;
 }
 
-.mg-cat-chip {
+.mg-cat-btn {
   appearance: none;
   border: 1px solid var(--line-1);
   background: var(--bg-1);
@@ -128,18 +128,18 @@
   transition: border-color 120ms ease, background-color 120ms ease;
 }
 
-.mg-cat-chip:hover {
+.mg-cat-btn:hover {
   border-color: var(--line-2);
   color: var(--fg-1);
 }
 
-.mg-cat-chip[aria-pressed='true'] {
+.mg-cat-btn[aria-pressed='true'] {
   background: color-mix(in oklch, var(--brass-1) 18%, var(--bg-2));
   border-color: var(--brass-1);
   color: var(--fg-1);
 }
 
-.mg-cat-chip--molt {
+.mg-cat-btn--molt {
   border-color: var(--warn-line, var(--warn-fg));
 }
 
@@ -370,14 +370,14 @@
 .mg-node-accent--brass { fill: var(--brass-1); }
 .mg-node-accent--stalled { fill: var(--stalled-fg); }
 
-.mg-node-tag {
+.mg-node-kind {
   fill: var(--fg-3);
   font-size: 10px;
   font-family: var(--font-mono);
   font-weight: 600;
 }
 
-.mg-node-badge {
+.mg-node-note {
   fill: var(--fg-2);
   font-size: 10px;
   font-family: var(--font-mono);
@@ -784,7 +784,7 @@
 
 @media (pointer: coarse), (max-width: 720px) {
   .mg-seg-btn,
-  .mg-cat-chip,
+  .mg-cat-btn,
   .mg-zoom-btn,
   .mg-link-btn,
   .uplot-brush-clear {
@@ -804,7 +804,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .mg-seg-btn,
-  .mg-cat-chip,
+  .mg-cat-btn,
   .mg-node,
   .mg-node-rect,
   .mg-edge-path {
@@ -853,7 +853,7 @@
 }
 
 :where(:root:has(.ap-shell[data-mobile="true"])) {
-  .mg-world-scope-picker .mg-cat-chip,
+  .mg-world-scope-picker .mg-cat-btn,
   .mg-world-scope-picker .mg-zoom-btn,
   .mg-world-scope-tools > input {
     min-block-size: var(--mobile-touch-target-min, 44px);
@@ -934,7 +934,7 @@
   .mg-atlas-selection-corners, .mg-atlas-selection-ring { stroke: Highlight; }
 }
 
-.mg-world-map .mg-node .mg-node-tag {
+.mg-world-map .mg-node .mg-node-kind {
   fill: var(--fg-2);
   letter-spacing: 0;
   stroke: var(--atlas-node-paper, var(--atlas-surface));
@@ -1043,6 +1043,5 @@
 
 .mg-shell--atlas .mg-inspector .mg-inspector-meta .kn-badge {
   background: transparent;
-  border: 0;
   padding-inline: 0;
 }

@@ -735,7 +735,9 @@
   color: var(--button-ghost-fg);
 }
 .btn-ghost:where(:hover:not(:disabled)) { background: var(--button-ghost-bg-hover); }
-.btn-ghost[aria-pressed="true"] {
+/* A ghost toggle and a ghost tab show their chosen state the same way. */
+.btn-ghost[aria-pressed="true"],
+.btn-ghost[aria-selected="true"] {
   background: var(--button-ghost-bg-pressed);
 }
 

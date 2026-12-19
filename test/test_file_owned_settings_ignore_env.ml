@@ -608,12 +608,17 @@ let past_the_range (row : R.setting) =
       ; Option.bind max_inclusive (fun maximum ->
           if maximum = max_int then None else Some (string_of_int (maximum + 1)))
       ]
-  | R.Float_range { min_inclusive; min_exclusive; max_inclusive } ->
+  | R.Float_range { lower; upper } ->
     List.filter_map
       (Option.map float_literal)
-      [ Option.map Float.pred min_inclusive
-      ; min_exclusive
-      ; Option.map Float.succ max_inclusive
+      [ (match lower with
+         | Some (Shared_types.Config_field_kind.Inclusive minimum) -> Some (Float.pred minimum)
+         | Some (Shared_types.Config_field_kind.Exclusive minimum) -> Some minimum
+         | None -> None)
+      ; (match upper with
+         | Some (Shared_types.Config_field_kind.Inclusive maximum) -> Some (Float.succ maximum)
+         | Some (Shared_types.Config_field_kind.Exclusive maximum) -> Some maximum
+         | None -> None)
       ]
 ;;
 

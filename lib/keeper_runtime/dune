@@ -97,6 +97,7 @@
   masc.keeper_event_queue_transition_laws
   masc.patchbay
   masc.secret_patterns
+  masc.shared_types
   time_compat
   uri
   uuidm

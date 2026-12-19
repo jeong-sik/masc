@@ -245,6 +245,8 @@ let type_matches kind value =
     false
 ;;
 
+module Field_kind = Shared_types.Config_field_kind
+
 let range_matches range value =
   match range with
   | Keeper_runtime_setting_registry.Unbounded -> true
@@ -266,14 +268,18 @@ let range_matches range value =
        | Keeper_toml_loader.Toml_local_date _
        | Keeper_toml_loader.Toml_local_time _ ) ->
        false)
-  | Keeper_runtime_setting_registry.Float_range
-      { min_inclusive; min_exclusive; max_inclusive } ->
+  | Keeper_runtime_setting_registry.Float_range { lower; upper } ->
     (match numeric_value value with
      | Some value ->
        Float.is_finite value
-       && Option.fold ~none:true ~some:(fun minimum -> value >= minimum) min_inclusive
-       && Option.fold ~none:true ~some:(fun minimum -> value > minimum) min_exclusive
-       && Option.fold ~none:true ~some:(fun maximum -> value <= maximum) max_inclusive
+       && (match lower with
+           | Some (Field_kind.Inclusive minimum) -> value >= minimum
+           | Some (Field_kind.Exclusive minimum) -> value > minimum
+           | None -> true)
+       && (match upper with
+           | Some (Field_kind.Inclusive maximum) -> value <= maximum
+           | Some (Field_kind.Exclusive maximum) -> value < maximum
+           | None -> true)
      | None -> false)
 ;;
 
@@ -314,15 +320,15 @@ let validate_setting_value key row value =
          ~severity:Error
          (match row.value_range with
           | Keeper_runtime_setting_registry.Float_range
-              { min_inclusive = None
-              ; min_exclusive = Some minimum
-              ; max_inclusive = None
-              }
+              { lower = Some (Field_kind.Exclusive minimum); upper = None }
             when Float.equal minimum 0.0 ->
             "expected a finite, positive number of seconds"
           | ( Keeper_runtime_setting_registry.Unbounded
             | Keeper_runtime_setting_registry.Integer_range _
-            | Keeper_runtime_setting_registry.Float_range _ ) as range ->
+            | Keeper_runtime_setting_registry.Float_range
+                { lower = Some (Field_kind.Inclusive _ | Field_kind.Exclusive _) | None
+                ; upper = Some (Field_kind.Inclusive _ | Field_kind.Exclusive _) | None
+                } ) as range ->
             Printf.sprintf
               "value is outside the declared range %s"
               (Keeper_runtime_setting_registry.value_range_label range)))

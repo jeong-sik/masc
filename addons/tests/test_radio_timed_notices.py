@@ -8,7 +8,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_addon import MULTI_CHANNEL_TOML, _kst_ts
 import test_radio_reserve
-from models import SegmentKind, TrackSource
+from models import SegmentKind, SegmentStatus, TrackSource
 from script_desk import Verdict
 from station_breaks import Rotation, StationBreaks, StationClip
 
@@ -174,6 +174,73 @@ class TimedNotices(test_radio_reserve.ReserveStation):
                                         thread_id=question["panel_ask"]["thread_id"], ask_guest="guest-c")
         self.assertEqual(len(self.songs(await self.broadcast(self.now + 240))), 1)
         self.assertEqual(self.store.next_queued("main")["id"], followup["voice_segment"]["id"])
+
+    async def followup_across_the_booked_minute(self, *, before_panel):
+        """A reviewed follow-up whose prepared reply is still in review waits across the :30 campaign."""
+        self.use(timed_minutes=[0, 30], panel_buffer_seconds=800, panel_followup_seconds=360,
+                 panel_ask_timeout_seconds=900, panel_pickup_hold_seconds=30,
+                 review_prepared_replies="true", panel_review_seconds=900)
+        await self.stock(*([190] * 16))
+        self.configure(after_seconds=1, before_panel=before_panel)
+        self.air.prepare_panel = True
+        spot = StationClip("Campaign", "C", "campaign.mp3", 9, None, Rotation("campaign", minute=30))
+        (self.store.audio_dir / spot.filename).write_bytes(b"ID3" + bytes(512))
+        self.air.breaks = StationBreaks(self.store.audio_dir, [*self.air.breaks.short, *self.air.breaks.music, spot])
+        await self.broadcast(self.now + 20)
+        question = await self.air.speak(actor="host-a", text="파도가 왜 그렇게 들릴까요?", ask_guest="guest-c", consent=True)
+        answer = await self.air.panel_reply(actor="guest-c", ask_id=question["panel_ask"]["ask_id"],
+                                            decision="accept", text="귀가 먼저 열려요.", consent=True)
+        while (await self.boundary())["id"] != answer["segment"]["id"]:
+            pass
+        # The presenter records the follow-up over a song that ends just before the booked minute.
+        before, minute = _kst_ts(16, 27) + 86400, _kst_ts(16, 30) + 86400
+        while not ((song := self.store.current_segment()) and song["kind"] == SegmentKind.TRACK
+                   and before <= song["ends_at"] < minute):
+            self.assertLess(self.now, minute, "no song ends just before the booked minute")
+            await self.broadcast(self.now + STEP_SECONDS)
+        self.now = song["ends_at"] - 125
+        draft = await self.air.speak(actor="host-a", text="그러면 눈을 감아 볼까요?", consent=True, delivery="scripted",
+                                     thread_id=question["panel_ask"]["thread_id"], ask_guest="guest-c")
+        event, = self.store.db.execute("SELECT review_event_id FROM radio_script_versions WHERE script_id=?",
+                                       (draft["script_id"],)).fetchone()
+        await self.air.scripts.review("editor", draft["script_id"], 1, Verdict.APPROVE,
+                                      "눈을 감는 감각을 묻고 답이 파도의 거리를 더합니다.", None, event, None)
+        followup, = self.store.db.execute("SELECT voice_segment_id FROM radio_scripts WHERE script_id=?",
+                                          (draft["script_id"],)).fetchone()
+        ask = self.store.question_for_segment(followup)
+        reply = await self.air.panel_reply(actor="guest-c", ask_id=ask["id"], decision="accept", consent=True,
+                                           submit_for_review=True, text="눈을 감으면 파도가 더 가까워요.")
+        return followup, ask["id"], reply
+
+    def assert_campaign_opens_the_window(self, started):
+        opens = _kst_ts(16, 30) + 86400
+        self.assertEqual([s["title"] for s in started[:1]], ["Campaign"])
+        self.assertLess(started[0]["started_at"], opens + self.config.station.timed_window_seconds)
+        self.assertEqual([s["title"] for s in started if s["kind"] == SegmentKind.SPOT], ["Campaign"])
+        unplayed = self.store.db.execute("SELECT count(*) FROM segments WHERE kind=? AND status IN (?, ?)",
+                                         (SegmentKind.TRACK, SegmentStatus.CANCELLED, SegmentStatus.FAILED))
+        self.assertEqual(unplayed.fetchone()[0], 0)
+
+    async def test_a_reviewed_followup_waits_behind_the_booked_campaign_then_whole_songs(self):
+        # On air 12-19 22:30: introductions aired every 15 s, each song was cut and the ad never aired.
+        followup, ask_id, reply = await self.followup_across_the_booked_minute(before_panel=True)
+        started = await self.broadcast(_kst_ts(16, 34) + 86400)
+        self.assert_campaign_opens_the_window(started)
+        self.assertTrue(self.songs(started))
+        self.assertEqual(self.store.next_queued("main")["id"], followup)
+        event, = self.store.db.execute("SELECT review_event_id FROM radio_script_versions WHERE script_id=? AND revision=?",
+                                       (reply["script_id"], reply["revision"])).fetchone()
+        await self.air.scripts.review("editor", reply["script_id"], reply["revision"], Verdict.APPROVE,
+                                      "감은 눈이 파도를 가깝게 한다는 답이 질문을 넓힙니다.", None, event, None)
+        answer = self.store.get_panel_ask(ask_id)["reply_segment_id"]
+        after = await self.broadcast(self.store.current_segment()["ends_at"] + 30)
+        self.assertEqual([s["id"] for s in after[:2]], [followup, answer])
+
+    async def test_a_followup_wait_without_reserve_songs_still_airs_the_booked_campaign(self):
+        followup, _, _ = await self.followup_across_the_booked_minute(before_panel=False)
+        started = await self.broadcast(_kst_ts(16, 34) + 86400)
+        self.assert_campaign_opens_the_window(started)
+        self.assertEqual(self.store.next_queued("main")["id"], followup)
 
     async def test_a_station_song_keeps_the_line_the_presenter_is_recording(self):
         for minutes, kept in (([0, 30], True), ([], False)):

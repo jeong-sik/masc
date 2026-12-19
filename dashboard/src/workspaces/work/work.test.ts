@@ -4809,10 +4809,13 @@ describe('workspaces/work', () => {
     expect(deleted).toBe(false)
     const confirm = () => container.querySelector('.md-detail [data-testid="task-delete-confirm"]')
     expect(confirm()?.textContent).toContain('되돌릴 수 없습니다')
+    expect(document.activeElement?.textContent?.trim()).toBe('취소')
     press(confirm(), '취소')
     await flushUi(2)
     expect(confirm()).toBeNull()
     expect(deleted).toBe(false)
+    // The focus goes back to the button that asked.
+    expect(document.activeElement?.textContent?.trim()).toBe('Delete Task')
     press(container.querySelector('.md-detail'), 'Delete Task')
     await flushUi(2)
     press(confirm(), '삭제 확인')

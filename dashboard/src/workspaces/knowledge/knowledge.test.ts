@@ -979,10 +979,13 @@ describe('workspaces/knowledge', () => {
     await flushUi(2)
     expect(confirm()?.textContent).toContain('되돌릴 수 없습니다')
     expect(deletes).toEqual([])
+    expect(document.activeElement?.textContent?.trim()).toBe('취소')
     pressIn(confirm(), '취소')
     await flushUi(2)
     expect(confirm()).toBeNull()
     expect(deletes).toEqual([])
+    // The focus goes back to the button that asked.
+    expect(document.activeElement?.textContent?.trim()).toBe('삭제')
 
     // Asked again and confirmed, the post is deleted once.
     pressIn(actions(), '삭제')

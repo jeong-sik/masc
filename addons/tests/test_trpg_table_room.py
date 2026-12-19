@@ -331,6 +331,12 @@ class Room(unittest.TestCase):
             self.assertEqual(opened_next["isError"], False, (campaign, opened_next["content"][0]["text"][:200]))
             self.assertReadable(largest)
 
+    def test_an_export_of_a_log_gone_since_the_folders_were_read_is_refused_not_sent_empty(self):
+        # A log removed between the read of the folders and the read of the log: nothing is sent.
+        table = self.fresh()
+        with self.assertRaisesRegex(LogError, r"^the log .* is gone$"):
+            table.worker.exported("export-1", table.state / "trpg-table" / "campaigns" / "1" / "log.jsonl")
+
     # -- a walk -------------------------------------------------------------------
 
     def test_a_walk_of_long_and_short_writes_leaves_every_reply_readable_and_the_campaign_able_to_end(self):

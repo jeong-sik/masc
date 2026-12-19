@@ -503,7 +503,13 @@ class Worker:
         return seen
 
     def exported(self, request_id: str, path: Path | None) -> dict[str, object]:
-        data = path.read_bytes() if path is not None and path.exists() else b""
+        """The log at [path], or an empty one before the first campaign. A
+        campaign that was opened has a log: one gone since the folders were
+        read is refused, not sent as if the campaign had written nothing."""
+        try:
+            data = b"" if path is None else path.read_bytes()
+        except FileNotFoundError as error:
+            raise LogError(f"the log {path} is gone") from error
         # Only newline-terminated writes belong to the recovered table.
         # Leave an interrupted write on disk for the log's next append.
         data = data[:data.rfind(b"\n") + 1]

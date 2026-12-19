@@ -309,6 +309,17 @@ class OverStdio(unittest.TestCase):
         self.assertEqual(exported["result"]["sha256"], hashlib.sha256(committed).hexdigest())
         self.assertEqual(path.read_bytes(), interrupted)
 
+    def test_an_export_of_a_campaign_whose_log_is_gone_is_refused(self):
+        self.worker.act("open-1", OPEN)
+        self.worker.act("end-1", {"kind": "end"})
+        self.worker.act("open-2", OPEN)
+        (self.state / "trpg-table" / "campaigns" / "1" / "log.jsonl").unlink()
+        refused = self.worker.act("export-1", {"kind": "export", "campaign": 1})
+        self.assertEqual(refused["status"], "failed_before_effect")
+        # The folders are read before the log is: a campaign without its lines is refused there.
+        self.assertRegex(refused["result"]["reason"], r"^campaign 1 under .* holds no complete line$")
+        self.assertNotIn("artifacts", refused["output"])
+
     def test_what_the_worker_refuses(self):
         error = self.worker.act_error({"context": CONTEXT, "action": OPEN})
         self.assertEqual((error["isError"], error["structuredContent"]["status"]), (False, "failed_before_effect"))

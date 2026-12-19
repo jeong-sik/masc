@@ -174,6 +174,40 @@ models = ["sol", "next"]
     ["first.next"; "first.sol"; "second.next"; "second.sol"]
     (List.sort String.compare (List.map Runtime_schema.binding_key config.bindings))
 
+(* [efforts] on [[models.wide]] expands one table into ids wide-low and
+   wide-high. A binding reaches them through a set entry with efforts or a
+   plain entry naming one id; either way its model keeps the table's key, so
+   a settings screen puts the runtime under that model. *)
+let test_an_effort_model_keeps_its_table_key () =
+  let table_of (config : Runtime_schema.config) =
+    List.sort compare
+      (List.map
+         (fun (b : Runtime_schema.binding) ->
+            let model =
+              List.find
+                (fun (m : Runtime_schema.model_spec) -> String.equal m.id b.model_id)
+                config.models
+            in
+            Runtime_schema.binding_key b, model.table_id)
+         config.bindings)
+  in
+  let wide = {|[models.wide]
+api-name = "wide"
+max-context = 128000
+efforts = ["low", "high"]
+|} in
+  Alcotest.(check (list (pair string string))) "a set entry with efforts"
+    [ "first.sol", "sol"; "first.wide-high", "wide"; "first.wide-low", "wide";
+      "second.sol", "sol"; "second.wide-high", "wide"; "second.wide-low", "wide" ]
+    (table_of (parse_config (shared_model ^ shared_providers ^ wide ^ {|[model_sets.codex]
+models = ["sol", { model = "wide", efforts = ["low", "high"] }]
+|})));
+  Alcotest.(check (list (pair string string))) "a plain entry naming one expanded id"
+    [ "first.wide-low", "wide"; "second.wide-low", "wide" ]
+    (table_of (parse_config (shared_providers ^ wide ^ {|[model_sets.codex]
+models = ["wide-low"]
+|})))
+
 let test_generated_bindings_materialize_and_route () =
   let text = shared_providers ^ {|[models.sol]
 api-name = "gpt-6-sol"
@@ -483,6 +517,10 @@ candidates = [
     in
     Alcotest.(check bool) "base binding preserves is-default when include-base = true" true
       base_binding.is_default;
+    Alcotest.(check (list (pair string string))) "each effort model keeps its table key"
+      [ "base", "base"; "base-high", "base"; "base-low", "base"; "single", "single" ]
+      (List.sort compare
+         (List.map (fun (m : Runtime_schema.model_spec) -> m.id, m.table_id) cfg.models));
     let single_binding =
       List.find (fun (b : Runtime_schema.binding) -> String.equal b.model_id "single") cfg.bindings
     in
@@ -726,6 +764,8 @@ let () =
             test_one_model_serves_two_accounts
         ; Alcotest.test_case "a model list addition reaches every account" `Quick
             test_a_model_added_to_the_set_reaches_every_account
+        ; Alcotest.test_case "an effort model keeps its table key" `Quick
+            test_an_effort_model_keeps_its_table_key
         ; Alcotest.test_case "generated bindings materialize and route" `Quick
             test_generated_bindings_materialize_and_route
         ; Alcotest.test_case "explicit binding overrides a set default" `Quick

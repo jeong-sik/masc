@@ -8,6 +8,7 @@ type runtime =
   ; provider : string
   ; provider_id : string
   ; model : string
+  ; model_table_id : string
   ; declared_reasoning_effort : string option
   ; transport : transport
   ; is_local : bool
@@ -104,6 +105,7 @@ let runtime_of ~now (rt : Runtime_instance.t) : runtime =
   ; provider = rt.provider.display_name
   ; provider_id = rt.provider.id
   ; model = rt.model.api_name
+  ; model_table_id = rt.model.table_id
   ; declared_reasoning_effort =
       Option.map Llm_provider.Reasoning_effort.to_string rt.model.reasoning_effort
   ; transport =

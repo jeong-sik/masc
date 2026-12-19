@@ -7,161 +7,19 @@
  * a key name.
  */
 
-import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Plus, X } from 'lucide-react'
 import type { ConfigFieldSpec as ConfigField } from '../../api/config-schema'
 import { SegmentedControl } from '../../components/primitives/segmented-control'
 import { html } from '../../lib/html'
+import { isDismissEscape } from '../../lib/keyboard'
 import { useRuntimeResolved } from '../keepers/keeper-runtime-resolved'
-import { formatCompactNumber, type RuntimeResolvedPayload } from '../runtime/types'
-import { changedFieldCount, fieldGroupOf } from './settings-field-groups'
+import { formatCompactNumber } from '../runtime/types'
+import { type CatalogKey, catalogRows, type DrawerPart, type ModelRow, modelInUse } from './settings-catalog-rows'
+import { fieldGroupOf } from './settings-field-groups'
 import './settings-catalog.css'
 
-export type CatalogKey = `model:${string}` | `provider:${string}`
-
-/** The row a field's drawer belongs to. A binding opens with its model. */
-export function catalogKeyOf(field: ConfigField): CatalogKey | null {
-  const meta = field.entity
-  if (meta === null) return null
-  switch (meta.entity.kind) {
-    case 'model': return `model:${meta.entity.id}`
-    case 'binding': return `model:${meta.entity.model}`
-    case 'provider': return `provider:${meta.entity.id}`
-    case 'lane':
-    case 'exact_lane':
-    case 'addon_lane':
-    case 'ssh_pool':
-    case 'section':
-      return null
-  }
-}
-
-interface DrawerPart {
-  readonly label: string
-  readonly fields: readonly ConfigField[]
-}
-
-interface ModelRow {
-  readonly key: CatalogKey
-  readonly id: string
-  readonly providers: readonly string[]
-  readonly parts: readonly DrawerPart[]
-  readonly changed: number
-  readonly context: number | null
-  readonly imageInput: boolean
-  readonly imageOutput: boolean
-  readonly lanes: number
-  readonly isDefault: boolean
-}
-
-interface ProviderRow {
-  readonly key: CatalogKey
-  readonly id: string
-  readonly title: string
-  readonly parts: readonly DrawerPart[]
-  readonly changed: number
-  readonly models: number
-}
-
-/** A runtime id is its binding's key, `<provider>.<model>`
- *  (`Runtime_schema.binding_key`). */
-function runtimeIdOf(provider: string, model: string): string {
-  return `${provider}.${model}`
-}
-
-function push<K, V>(map: Map<K, V[]>, key: K, value: V) {
-  const list = map.get(key)
-  if (list) list.push(value)
-  else map.set(key, [value])
-}
-
-export function catalogRows(
-  fields: readonly ConfigField[],
-  resolved: RuntimeResolvedPayload | null,
-): { readonly models: readonly ModelRow[]; readonly providers: readonly ProviderRow[] } {
-  const modelFields = new Map<string, ConfigField[]>()
-  const bindingFields = new Map<string, Map<string, ConfigField[]>>()
-  const providerFields = new Map<string, ConfigField[]>()
-  const providerTitles = new Map<string, string>()
-  for (const field of fields) {
-    const meta = field.entity
-    if (meta === null) continue
-    const entity = meta.entity
-    switch (entity.kind) {
-      case 'model':
-        push(modelFields, entity.id, field)
-        break
-      case 'binding': {
-        const byProvider = bindingFields.get(entity.model) ?? new Map<string, ConfigField[]>()
-        push(byProvider, entity.provider, field)
-        bindingFields.set(entity.model, byProvider)
-        providerTitles.set(entity.provider, meta.title)
-        break
-      }
-      case 'provider':
-        push(providerFields, entity.id, field)
-        providerTitles.set(entity.id, meta.title)
-        break
-      case 'lane':
-      case 'exact_lane':
-      case 'addon_lane':
-      case 'ssh_pool':
-      case 'section':
-        break
-    }
-  }
-  const runtimes = new Map((resolved?.runtimes ?? []).map((runtime) => [runtime.id, runtime]))
-  const defaultRuntimeId = resolved?.default_runtime?.id ?? null
-  const modelIds = [...new Set([...modelFields.keys(), ...bindingFields.keys()])]
-  const models = modelIds.map((id): ModelRow => {
-    const byProvider = bindingFields.get(id) ?? new Map<string, ConfigField[]>()
-    const providers = [...byProvider.keys()].sort()
-    const runtimeIds = new Set(providers.map((provider) => runtimeIdOf(provider, id)))
-    const served = [...runtimeIds].flatMap((runtimeId) => runtimes.get(runtimeId) ?? [])
-    const parts: DrawerPart[] = [
-      { label: '모델', fields: modelFields.get(id) ?? [] },
-      ...providers.map((provider) => ({
-        label: `${providerTitles.get(provider) ?? provider} 연결`,
-        fields: byProvider.get(provider) ?? [],
-      })),
-    ]
-    return {
-      key: `model:${id}`,
-      id,
-      providers: providers.map((provider) => providerTitles.get(provider) ?? provider),
-      parts,
-      changed: parts.reduce((sum, part) => sum + changedFieldCount(part.fields), 0),
-      context: served.length > 0 ? Math.max(...served.map((runtime) => runtime.effective_max_context)) : null,
-      imageInput: served.some((runtime) => runtime.supports_image_input === true),
-      imageOutput: served.some((runtime) => runtime.supports_image_output === true),
-      lanes: (resolved?.lanes ?? []).filter((lane) => lane.runtime_ids.some((runtimeId) => runtimeIds.has(runtimeId))).length,
-      isDefault: defaultRuntimeId !== null && runtimeIds.has(defaultRuntimeId),
-    }
-  })
-  const modelsPerProvider = new Map<string, number>()
-  for (const byProvider of bindingFields.values()) {
-    for (const provider of byProvider.keys()) modelsPerProvider.set(provider, (modelsPerProvider.get(provider) ?? 0) + 1)
-  }
-  const providers = [...providerFields.keys()].map((id): ProviderRow => {
-    const own = providerFields.get(id) ?? []
-    return {
-      key: `provider:${id}`,
-      id,
-      title: providerTitles.get(id) ?? id,
-      parts: [{ label: '프로바이더', fields: own }],
-      changed: changedFieldCount(own),
-      models: modelsPerProvider.get(id) ?? 0,
-    }
-  })
-  // Rows a person changed come first, then by name.
-  const byChangedThenId = (a: { changed: number; id: string }, b: { changed: number; id: string }) =>
-    (b.changed > 0 ? 1 : 0) - (a.changed > 0 ? 1 : 0) || a.id.localeCompare(b.id)
-  return { models: [...models].sort(byChangedThenId), providers: [...providers].sort(byChangedThenId) }
-}
-
-function modelInUse(row: ModelRow): boolean {
-  return row.isDefault || row.lanes > 0
-}
+export { type CatalogKey, catalogKeyOf } from './settings-catalog-rows'
 
 type ModelFilter = 'used' | 'all'
 
@@ -171,35 +29,51 @@ interface CatalogProps {
   readonly onOpen: (key: CatalogKey | null) => void
   readonly stagedKeys: ReadonlySet<string>
   readonly renderFields: (fields: readonly ConfigField[], label: string) => ReactNode
+  /** The id of the control `renderFields` draws for a field. */
+  readonly controlIdOf: (fullKey: string) => string
 }
 
-function ChangedMark({ count }: { readonly count: number }) {
-  return count > 0 ? html`<span className="set-pill set-pill--changed">기본값과 다름 ${count}</span>` : null
+const DRAWER_ID = 'settings-catalog-drawer'
+
+function RowMarks({ changed, staged }: { readonly changed: number; readonly staged: number }) {
+  return html`
+    ${changed > 0 && html`<span className="set-pill set-pill--changed">기본값과 다름 ${changed}</span>`}
+    ${staged > 0 && html`<span className="set-pill set-pill--staged">저장 전 ${staged}</span>`}
+  `
 }
 
-function Drawer({ title, parts, stagedKeys, renderFields, onClose }: {
+function Drawer({ title, parts, stagedKeys, renderFields, controlIdOf, headingRef, onClose }: {
   readonly title: string
   readonly parts: readonly DrawerPart[]
   readonly stagedKeys: ReadonlySet<string>
   readonly renderFields: CatalogProps['renderFields']
+  readonly controlIdOf: CatalogProps['controlIdOf']
+  readonly headingRef: RefObject<HTMLHeadingElement | null>
   readonly onClose: () => void
 }) {
   const [revealed, setRevealed] = useState<ReadonlySet<string>>(() => new Set())
-  const headingRef = useRef<HTMLHeadingElement>(null)
-  // The drawer takes focus when it opens. When the page opened it to reach a
-  // field, the page's own layout effect runs after this one and moves focus
-  // on to that field.
+  // The 「옵션 추가」 button leaves once its field shows, so focus moves on to
+  // that field's control. A read-only control cannot take it; the heading does.
+  const revealedNow = useRef<string | null>(null)
   useLayoutEffect(() => {
-    headingRef.current?.focus()
-  }, [])
+    const key = revealedNow.current
+    if (key === null) return
+    revealedNow.current = null
+    const control = document.getElementById(controlIdOf(key))
+    if (control && !control.matches(':disabled')) control.focus()
+    else headingRef.current?.focus()
+  }, [revealed, controlIdOf, headingRef])
+  const reveal = (fullKey: string) => {
+    revealedNow.current = fullKey
+    setRevealed((prev) => new Set([...prev, fullKey]))
+  }
   const onKeyDown = (event: ReactKeyboardEvent) => {
-    if (event.key === 'Escape') {
-      event.stopPropagation()
-      onClose()
-    }
+    if (!isDismissEscape(event)) return
+    event.stopPropagation()
+    onClose()
   }
   return html`
-    <aside className="set-drawer" aria-labelledby="settings-drawer-title" onKeyDown=${onKeyDown} data-testid="settings-drawer">
+    <aside id=${DRAWER_ID} className="set-drawer" aria-labelledby="settings-drawer-title" onKeyDown=${onKeyDown} data-testid="settings-drawer">
       <header className="set-drawer-head">
         <h3 id="settings-drawer-title" className="mono" tabIndex=${-1} ref=${headingRef}>${title}</h3>
         <button type="button" className="btn-ghost" aria-label="닫기" onClick=${onClose}>
@@ -219,7 +93,7 @@ function Drawer({ title, parts, stagedKeys, renderFields, onClose }: {
               <div className="set-drawer-options" role="group" aria-label="옵션 추가">
                 ${options.map((field) => html`
                   <button key=${field.full_key} type="button" className="btn-ghost set-drawer-option"
-                    onClick=${() => setRevealed((prev) => new Set([...prev, field.full_key]))}>
+                    onClick=${() => reveal(field.full_key)}>
                     <${Plus} size=${12} aria-hidden="true" />${field.label || field.key}
                   </button>
                 `)}
@@ -232,19 +106,82 @@ function Drawer({ title, parts, stagedKeys, renderFields, onClose }: {
   `
 }
 
-export function SettingsCatalog({ fields, openKey, onOpen, stagedKeys, renderFields }: CatalogProps) {
+/** Why the model list cannot tell used from unused models. */
+function UsageNote() {
+  const resolved = useRuntimeResolved()
+  switch (resolved.kind) {
+    case 'value':
+      return null
+    case 'loading':
+      return html`<p className="set-summary-note">쓰는 곳을 불러오는 중입니다. 지금은 모든 모델을 보여 줍니다.</p>`
+    case 'failed':
+      return html`<p className="set-summary-note" role="alert">쓰는 곳을 읽지 못해 모든 모델을 보여 줍니다: ${resolved.error.message}</p>`
+    case 'absent':
+    case 'unreported':
+      return html`<p className="set-summary-note">쓰는 곳을 알 수 없어 모든 모델을 보여 줍니다${resolved.reason ? `: ${resolved.reason}` : ''}</p>`
+  }
+}
+
+export function SettingsCatalog({ fields, openKey, onOpen, stagedKeys, renderFields, controlIdOf }: CatalogProps) {
   const resolved = useRuntimeResolved()
   const resolvedData = resolved.kind === 'value' ? resolved.data : null
-  const { models, providers } = useMemo(() => catalogRows(fields, resolvedData), [fields, resolvedData])
-  const [filter, setFilter] = useState<ModelFilter>('used')
-  const used = models.filter(modelInUse)
-  const shownModels = filter === 'all' ? models : used
+  const { models, providers } = useMemo(
+    () => catalogRows(fields, resolvedData, stagedKeys),
+    [fields, resolvedData, stagedKeys],
+  )
+  const [chosenFilter, setChosenFilter] = useState<ModelFilter>('used')
+  // The row a person last closed stays drawn so focus has a place to return.
+  const [kept, setKept] = useState<CatalogKey | null>(null)
+  // Without the runtime document no model is known to be used, so every
+  // model shows.
+  const filter: ModelFilter = resolvedData === null ? 'all' : chosenFilter
+  // A model someone changed shows beside the used ones, so the list never
+  // hides a change.
+  const usedOrChanged = (row: ModelRow) => modelInUse(row) || row.changed > 0 || row.staged > 0
+  const shownModels = filter === 'all'
+    ? models
+    : models.filter((row) => usedOrChanged(row) || row.key === openKey || row.key === kept)
   const open = openKey === null ? null : [...models, ...providers].find((row) => row.key === openKey) ?? null
+
+  const rowRefs = useRef(new Map<CatalogKey, HTMLButtonElement>())
+  const rowRef = (key: CatalogKey) => (element: HTMLButtonElement | null) => {
+    if (element === null) return
+    rowRefs.current.set(key, element)
+    return () => { rowRefs.current.delete(key) }
+  }
+  const headingRef = useRef<HTMLHeadingElement | null>(null)
+  // Only a row click moves focus into the drawer. A drawer the page opened to
+  // reach a field, or one drawn again after a search clears, leaves focus
+  // where it is.
+  const focusDrawer = useRef(false)
+  useLayoutEffect(() => {
+    if (!focusDrawer.current) return
+    focusDrawer.current = false
+    headingRef.current?.focus()
+  }, [openKey])
 
   const close = () => {
     const key = openKey
+    if (key === null) return
+    setKept(key)
+    rowRefs.current.get(key)?.focus()
     onOpen(null)
-    if (key !== null) document.querySelector<HTMLButtonElement>(`[data-catalog-key="${CSS.escape(key)}"]`)?.focus()
+  }
+  // A row opens its drawer and, pressed again, closes it.
+  const toggleRow = (key: CatalogKey) => {
+    if (key === openKey) {
+      close()
+      return
+    }
+    focusDrawer.current = true
+    onOpen(key)
+  }
+  const rowState = (key: CatalogKey) => key === openKey
+    ? { 'aria-expanded': 'true', 'aria-controls': DRAWER_ID }
+    : { 'aria-expanded': 'false' }
+  const chooseFilter = (next: ModelFilter) => {
+    setKept(null)
+    setChosenFilter(next)
   }
 
   return html`
@@ -253,30 +190,32 @@ export function SettingsCatalog({ fields, openKey, onOpen, stagedKeys, renderFie
       <section className="set-catalog-part" aria-labelledby="settings-catalog-models">
         <div className="set-catalog-head">
           <h3 id="settings-catalog-models">모델</h3>
-          <${SegmentedControl}
-            ariaLabel="모델 거르기"
-            value=${filter}
-            onChange=${setFilter}
-            options=${[
-              { value: 'used', label: `쓰는 모델 ${used.length}`, testId: 'settings-catalog-used' },
-              { value: 'all', label: `전체 ${models.length}`, testId: 'settings-catalog-all' },
-            ]}
-          />
+          ${resolvedData !== null && html`
+            <${SegmentedControl}
+              ariaLabel="모델 거르기"
+              value=${filter}
+              onChange=${chooseFilter}
+              options=${[
+                { value: 'used', label: `쓰거나 바꾼 모델 ${models.filter(usedOrChanged).length}`, testId: 'settings-catalog-used' },
+                { value: 'all', label: `전체 ${models.length}`, testId: 'settings-catalog-all' },
+              ]}
+            />
+          `}
         </div>
-        ${resolved.kind === 'loading' && html`<p className="set-summary-note">쓰는 곳을 불러오는 중…</p>`}
+        <${UsageNote} />
         <ul className="set-catalog-rows">
           ${shownModels.map((row) => html`
             <li key=${row.key} data-catalog-row=${row.key}>
-              <button type="button" className="set-catalog-row" data-catalog-key=${row.key}
-                aria-expanded=${openKey === row.key ? 'true' : 'false'} onClick=${() => onOpen(row.key)}>
+              <button type="button" className="set-catalog-row" data-catalog-key=${row.key} ref=${rowRef(row.key)}
+                ...${rowState(row.key)} onClick=${() => toggleRow(row.key)}>
                 <span className="mono set-catalog-name">${row.id}</span>
                 <span className="set-catalog-providers">${row.providers.join(', ')}</span>
                 ${row.context !== null && html`<span className="mono tnum" title="컨텍스트">${formatCompactNumber(row.context)}</span>`}
                 ${row.imageInput && html`<span className="set-pill">이미지 읽기</span>`}
                 ${row.imageOutput && html`<span className="set-pill">이미지 만들기</span>`}
-                ${row.isDefault && html`<span className="set-pill">기본 runtime</span>`}
-                ${row.lanes > 0 && html`<span className="set-catalog-use">lane ${row.lanes}</span>`}
-                <${ChangedMark} count=${row.changed} />
+                ${row.usage.kind === 'known' && row.usage.isDefault && html`<span className="set-pill">기본 runtime</span>`}
+                ${row.usage.kind === 'known' && row.usage.lanes > 0 && html`<span className="set-catalog-use">lane ${row.usage.lanes}</span>`}
+                <${RowMarks} changed=${row.changed} staged=${row.staged} />
               </button>
             </li>
           `)}
@@ -287,12 +226,12 @@ export function SettingsCatalog({ fields, openKey, onOpen, stagedKeys, renderFie
         <ul className="set-catalog-rows">
           ${providers.map((row) => html`
             <li key=${row.key} data-catalog-row=${row.key}>
-              <button type="button" className="set-catalog-row" data-catalog-key=${row.key}
-                aria-expanded=${openKey === row.key ? 'true' : 'false'} onClick=${() => onOpen(row.key)}>
+              <button type="button" className="set-catalog-row" data-catalog-key=${row.key} ref=${rowRef(row.key)}
+                ...${rowState(row.key)} onClick=${() => toggleRow(row.key)}>
                 <span className="set-catalog-name">${row.title}</span>
                 <span className="mono set-catalog-providers">${row.id}</span>
-                <span className="set-catalog-use">모델 ${row.models}</span>
-                <${ChangedMark} count=${row.changed} />
+                ${row.models.kind === 'known' && html`<span className="set-catalog-use">모델 ${row.models.count}</span>`}
+                <${RowMarks} changed=${row.changed} staged=${row.staged} />
               </button>
             </li>
           `)}
@@ -306,6 +245,8 @@ export function SettingsCatalog({ fields, openKey, onOpen, stagedKeys, renderFie
           parts=${open.parts}
           stagedKeys=${stagedKeys}
           renderFields=${renderFields}
+          controlIdOf=${controlIdOf}
+          headingRef=${headingRef}
           onClose=${close}
         />
       `}

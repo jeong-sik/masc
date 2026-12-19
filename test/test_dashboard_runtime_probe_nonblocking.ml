@@ -243,6 +243,7 @@ let fanout_provider ~id ~url =
 
 let fanout_model =
   { Runtime_schema.id = "qwen"
+  ; table_id = "qwen"
   ; api_name = "qwen"
   ; tools_support = true
   ; max_context = Some 160000

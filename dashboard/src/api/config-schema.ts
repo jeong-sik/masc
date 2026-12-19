@@ -62,12 +62,11 @@ export type ConfigEntity =
   | { readonly kind: (typeof WIRE_ENTITY_KINDS_WITH_ID)[number]; readonly id: string }
   | { readonly kind: 'binding'; readonly provider: string; readonly model: string }
 
-/** A runtime field's entity, the entity's title and the group inside it.
- *  Fields from Keeper files and explicit connector fields have none. */
+/** A runtime field's entity and the entity's title. Fields from Keeper
+ *  files and explicit connector fields have none. */
 export interface ConfigEntityMeta {
   readonly entity: ConfigEntity
   readonly title: string
-  readonly sub_group: string | null
 }
 
 function decodeEntity(fullKey: string, raw: unknown): ConfigEntity {
@@ -83,16 +82,12 @@ function decodeEntity(fullKey: string, raw: unknown): ConfigEntity {
 }
 
 /** A field names its entity together with the entity's title, or neither. */
-function decodeEntityMeta(fullKey: string, entity: unknown, title: unknown, subGroup: unknown): ConfigEntityMeta | null {
+function decodeEntityMeta(fullKey: string, entity: unknown, title: unknown): ConfigEntityMeta | null {
   if (entity === undefined && title === undefined) return null
   if (typeof title !== 'string' || !title) {
     throw new Error(`Configuration field ${fullKey} names an entity without a title`)
   }
-  return {
-    entity: decodeEntity(fullKey, entity),
-    title,
-    sub_group: typeof subGroup === 'string' && subGroup ? subGroup : null,
-  }
+  return { entity: decodeEntity(fullKey, entity), title }
 }
 
 /**
@@ -288,7 +283,7 @@ function decodeFields(raw: unknown): ConfigFieldSpec[] {
       writable: field.writable === true,
       description: typeof field.description === 'string' ? field.description : '',
       label: typeof field.label === 'string' ? field.label : undefined,
-      entity: decodeEntityMeta(field.full_key, field.entity, field.entity_title, field.sub_group),
+      entity: decodeEntityMeta(field.full_key, field.entity, field.entity_title),
     })
   }
   return fields

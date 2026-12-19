@@ -129,7 +129,6 @@ describe('fetchConfigSchemaApi field entity', () => {
     expect(res.value.categories[0]!.fields[0]!.entity).toEqual({
       entity: { kind: 'binding', provider: 'zai', model: 'glm-5' },
       title: 'Z.AI',
-      sub_group: null,
     })
     vi.stubGlobal('fetch', vi.fn(async () => schemaWithField('text', 'keeper', 'inherited')))
     const none = await fetchConfigSchemaApi('keeper:alpha')

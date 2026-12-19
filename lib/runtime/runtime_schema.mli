@@ -359,6 +359,10 @@ val model_capabilities_default : model_capabilities
 
 type model_spec =
   { id : string
+  ; table_id : string
+    (** The [[models.<table_id>]] table this model comes from. [efforts]
+        there expands one table into several ids ([base-low], [base-high]);
+        each keeps the table's key. Equal to [id] when nothing expanded it. *)
   ; api_name : string
   ; tools_support : bool
   ; max_context : int option

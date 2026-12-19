@@ -43,6 +43,7 @@ function runtime(id: string, providerId: string, standing: RuntimeStanding) {
     provider: `${providerId} account`,
     provider_id: providerId,
     model: `model of ${id}`,
+    model_table_id: `model of ${id}`,
     effective_max_context: 128000,
     max_context_source: 'capability',
     max_output_tokens: 16384,

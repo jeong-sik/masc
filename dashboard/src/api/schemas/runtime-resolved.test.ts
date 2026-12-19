@@ -9,6 +9,7 @@ const validRuntime = {
   provider: 'Provider A',
   provider_id: 'provider_a',
   model: 'model-a',
+  model_table_id: 'model-a',
   effective_max_context: 128_000,
   max_context_source: 'capability',
   max_output_tokens: null,

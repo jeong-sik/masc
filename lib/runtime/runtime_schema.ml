@@ -407,6 +407,7 @@ let model_capabilities_default =
     exact [api_name] equality; there is no longest-prefix matcher. *)
 type model_spec =
   { id : string
+  ; table_id : string
   ; api_name : string
   ; tools_support : bool
   ; max_context : int option

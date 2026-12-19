@@ -197,7 +197,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   // Keyed by target, category and group, so opening a group on one page
   // does not open it on every page.
   const [openGroups, setOpenGroups] = useState<Readonly<Record<string, boolean>>>({})
-  const [catalogOpen, setCatalogOpen] = useState<CatalogKey | null>(null)
+  // The open catalog row belongs to one target and category, so another
+  // page never opens with a drawer from this one.
+  const [catalogOpen, setCatalogOpen] = useState<{ readonly scope: string; readonly key: CatalogKey } | null>(null)
   const [slashIndex, setSlashIndex] = useState<number>(0)
   const [slashDismissed, setSlashDismissed] = useState<boolean>(false)
   const slashMenuId = useId()
@@ -345,6 +347,11 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   )
   const stagedKeys = useMemo(() => new Set(Object.keys(staged)), [staged])
   const groupKeyOf = (categoryId: string | null, id: FieldGroupId) => JSON.stringify([target, categoryId, id])
+  const catalogScopeOf = (categoryId: string | null) => JSON.stringify([target, categoryId])
+  const catalogScope = catalogScopeOf(activeCategory?.id ?? null)
+  const openCatalogKey = catalogOpen?.scope === catalogScope ? catalogOpen.key : null
+  const openCatalog = (key: CatalogKey | null) =>
+    setCatalogOpen(key === null ? null : { scope: catalogScope, key })
   const groupStateKey = (id: FieldGroupId) => groupKeyOf(activeCategory?.id ?? null, id)
   const isGroupOpen = (id: FieldGroupId) => openGroups[groupStateKey(id)] ?? fieldGroupOpensFirst(id, target)
 
@@ -374,7 +381,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     pendingField.current = fieldId(fullKey)
     const field = categories.find((cat) => cat.id === categoryId)?.fields.find((f) => f.full_key === fullKey)
     const catalogKey = field ? catalogKeyOf(field) : null
-    if (catalogKey !== null) setCatalogOpen(catalogKey)
+    if (catalogKey !== null) setCatalogOpen({ scope: catalogScopeOf(categoryId), key: catalogKey })
     else setOpenGroups((prev) => ({ ...prev, [groupKeyOf(categoryId, 'changed')]: true }))
     selectCategory(categoryId)
   }
@@ -1258,10 +1265,11 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
             ${catalogFields.length > 0 && html`
               <${SettingsCatalog}
                 fields=${catalogFields}
-                openKey=${catalogOpen}
-                onOpen=${setCatalogOpen}
+                openKey=${openCatalogKey}
+                onOpen=${openCatalog}
                 stagedKeys=${stagedKeys}
                 renderFields=${renderFields}
+                controlIdOf=${fieldId}
               />
             `}
           </div>

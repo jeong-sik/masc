@@ -17,7 +17,7 @@ const tool = (name: string): TurnOpenActivity => ({
   kind: 'tool', tool_use_id: null, name, stage: 'executing', started_at_unix: 110, since_unix: 110, cohort: null, reach: null,
 })
 const runtime = (id: string, provider: string, model: string): RuntimeResolution => ({
-  id, provider, provider_id: id.split('.')[0] ?? id, model, effective_max_context: 200_000, max_context_source: 'capability',
+  id, provider, provider_id: id.split('.')[0] ?? id, model, model_table_id: model, effective_max_context: 200_000, max_context_source: 'capability',
   max_output_tokens: null, is_local: false, is_default: false, quota_rest: null,
   standing: { state: 'verified', cause: null, until: null, until_by: null }, last_success: null,
 })

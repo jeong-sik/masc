@@ -11198,6 +11198,10 @@ let runtime_resolved_runtime_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.model)
+      ; Schema.field "modelTableId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.model_table_id)
       ; Schema.field "declaredReasoningEffort"
           ~typ:Schema.string
           ~args:Arg.[]

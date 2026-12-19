@@ -75,10 +75,12 @@ val agent_name_for_channel_actor :
     external workspace/thread. *)
 
 type connector_turn_context =
-  { guidance : string
-      (** Host guidance for the whole turn: the channel metadata, how the
-          channel keeps a reply ([context.reply_delivery]) and, for Slack,
-          what it draws ([context.slack_drawing]). *)
+  { guidance : string list
+      (** Host guidance for the whole turn, one line each: the channel
+          metadata, how the channel keeps a reply ([context.reply_delivery])
+          and, for Slack, what it draws ([context.slack_drawing]). A
+          metadata value such as a channel name stays on its one line,
+          whatever line break it carries. *)
   ; quoted : Keeper_input_entry.quoted list
       (** What the message answers and the room around it, one line each,
           with who wrote each line. *)

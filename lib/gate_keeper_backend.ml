@@ -27,12 +27,9 @@ let normalized_context_value value =
   |> String.of_seq
   |> String.trim
 
-(* A quoted line stays one line, so it cannot open a new envelope section. *)
-let normalized_context_line line =
-  String.map (function
-    | '\n' | '\r' -> ' '
-    | ch -> ch)
-    line
+(* A quoted line stays one line, so it cannot open a new envelope section.
+   Every character a reader may take as a line break counts. *)
+let normalized_context_line line = Keeper_line_break.replace ~replacement:" " line
 
 let normalized_or_unknown value =
   match normalized_context_value value with
@@ -94,19 +91,24 @@ let surface_paragraphs ~channel =
   | Keeper_continuation_channel.Kind_gate_label _
   | Keeper_continuation_channel.Kind_blank -> []
 
-type connector_turn_context = { guidance : string; quoted : Keeper_input_entry.quoted list }
+type connector_turn_context = { guidance : string list; quoted : Keeper_input_entry.quoted list }
 
 let connector_turn_context ~channel ~metadata ~quoted =
+  (* A channel or thread name is its writer's to choose: each metadata entry
+     stays one line, whatever line break the name carries. *)
   let metadata_lines =
     List.filter_map (fun (key, value) ->
-      let key = normalized_context_value key in
-      let value = normalized_context_value value in
+      let key = normalized_context_value (normalized_context_line key) in
+      let value = normalized_context_value (normalized_context_line value) in
       if key = "" || value = "" then None else Some (key ^ ": " ^ value)) metadata
   in
   let metadata_block = match metadata_lines with
     | [] -> []
     | lines -> ("[External channel metadata]" :: lines) @ [ "" ] in
-  { guidance = String.concat "\n" (metadata_block @ (reply_delivery_paragraph () :: surface_paragraphs ~channel))
+  (* The paragraphs are the host's own words from config/prompts, so only
+     they are cut into lines. *)
+  let paragraphs = reply_delivery_paragraph () :: surface_paragraphs ~channel in
+  { guidance = metadata_block @ List.concat_map Keeper_line_break.lines paragraphs
   ; quoted = List.map (Keeper_input_entry.map_quoted_text normalized_context_line) quoted
   }
 

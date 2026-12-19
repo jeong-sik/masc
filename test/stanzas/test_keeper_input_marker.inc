@@ -6,4 +6,7 @@
   masc.keeper_chat_operations
   masc.keeper_runtime
   alcotest
+  eio
+  eio.unix
+  eio_main
   unix))

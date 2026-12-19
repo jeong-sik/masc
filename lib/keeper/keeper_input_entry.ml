@@ -187,8 +187,16 @@ let render ~marker ?host_preface entries =
   in
   let preface = match host_preface with
     | None -> []
-    | Some text when String.equal (String.trim text) "" -> []
-    | Some text -> [ Input.User_text (Keeper_input_marker.mark_lines marker text) ] in
+    | Some lines when List.for_all (fun line -> String.equal (String.trim line) "") lines -> []
+    | Some lines ->
+      (* One element is one host line: a break inside it becomes a space,
+         so text a writer chose cannot open a marked line of its own. *)
+      [ Input.User_text
+          (String.concat "\n"
+             (List.map
+                (fun line -> if String.equal line "" then line else Keeper_input_marker.mark_line marker line)
+                lines))
+      ] in
   join_touching_text (preface @ inputs)
 
 let text blocks =

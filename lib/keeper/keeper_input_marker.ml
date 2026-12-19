@@ -78,12 +78,4 @@ let of_operation (Key key) operation_id =
 let to_string (Marker text) = text
 let equal (Marker left) (Marker right) = String.equal left right
 
-let opened (Marker text) line = text ^ " " ^ line
-
-let mark_lines marker text =
-  Keeper_line_break.lines text
-  |> List.map (fun line -> if String.equal line "" then line else opened marker line)
-  |> String.concat "\n"
-;;
-
-let mark_line marker line = opened marker (Keeper_line_break.replace ~replacement:" " line)
+let mark_line (Marker text) line = text ^ " " ^ Keeper_line_break.replace ~replacement:" " line

@@ -38,12 +38,8 @@ val to_string : t -> string
 
 val equal : t -> t -> bool
 
-val mark_lines : t -> string -> string
-(** [text] cut at every {!Keeper_line_break} line break and joined with
-    [\n], each line that is not empty opened with the mark and a space. Only
-    host-written text goes through here. *)
-
 val mark_line : t -> string -> string
-(** One line that opens with host words and may carry a writer's words
-    after them, such as a quoted line. Its line breaks become spaces first,
-    so the writer's words cannot open a line of their own. *)
+(** One host line opened with the mark and a space. The line may carry a
+    writer's words, such as a quoted message or a channel name: its line
+    breaks become spaces first, so those words cannot open a line of their
+    own. *)

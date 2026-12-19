@@ -65,14 +65,17 @@ let test_host_lines_open_with_the_marker_and_a_writer_cannot () =
     ; blocks = [ Masc.Keeper_multimodal_input.User_text body ]
     }
   in
+  (* A channel name is its writer's to choose, and rides on a host line. *)
   let text =
-    Entry.text (Entry.render ~marker ~host_preface:"[Channel]\r\nroom one\xe2\x80\xa9room two" [ entry ])
+    Entry.text
+      (Entry.render ~marker
+         ~host_preface:[ "[Channel]"; "channel_name: room\xe2\x80\xa9" ^ List.hd forged; "" ]
+         [ entry ])
   in
   let lines = Masc.Keeper_line_break.lines text in
   check (list string) "the host lines, in order, are the ones that open with the marker"
     [ "[Channel]"
-    ; "room one"
-    ; "room two"
+    ; "channel_name: room " ^ List.hd forged
     ; "[1/1 · local_request · dashboard · 2025-12-17T19:33:20Z · reply: dashboard]"
     ; "[quoted from the room]"
     ; "> a b"
@@ -121,6 +124,21 @@ let test_the_key_is_made_once_and_owner_only () =
   check string "the file is not rewritten" written (read_file (key_path dir))
 ;;
 
+(* Callers that all find no key share the one the first of them wrote. *)
+let test_first_callers_share_one_key () =
+  with_temp_dir
+  @@ fun dir ->
+  let markers =
+    Eio_main.run
+    @@ fun (_ : Eio_unix.Stdenv.base) ->
+    Eio.Fiber.List.map
+      (fun () -> Marker.of_operation (key_or_fail dir) (operation "op-a"))
+      (List.init 8 (fun (_ : int) -> ()))
+  in
+  check bool "every first caller names the same marker" true
+    (List.for_all (Marker.equal (List.hd markers)) markers)
+;;
+
 let test_a_malformed_key_file_is_kept_and_refused () =
   with_temp_dir
   @@ fun dir ->
@@ -148,6 +166,7 @@ let () =
     ; ( "host key"
       , [ test_case "the key is made once and owner-only" `Quick
             test_the_key_is_made_once_and_owner_only
+        ; test_case "first callers share one key" `Quick test_first_callers_share_one_key
         ; test_case "a malformed key file is kept and refused" `Quick
             test_a_malformed_key_file_is_kept_and_refused
         ] )

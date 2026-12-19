@@ -29,48 +29,18 @@ import { copyToClipboard } from './copyable-code'
 import { StructuredChartView, parseChartFenceJson } from './structured-chart'
 import { codeLineContent, useCodeTokens } from './use-code-tokens'
 import './rich-code-preview.css'
+import diagramFenceTags from '../../lib/diagram-fence-tags.json'
 
 export type RichCodeKind = 'diagram' | 'alphatex' | 'chart'
 
 /**
- * Unambiguous Pele / Mermaid fence language tags (generic code-fence words like
- * `class`, `state`, `block`, `er`, `sequence`, `journey`, `packet`, `requirement`,
- * `info` are intentionally excluded so ordinary code blocks stay code blocks).
+ * Fence language tags Pele draws as a diagram. src/lib/diagram-fence-tags.json is
+ * the one list: the server's chat blocks and the TUI build from the same file.
+ * Generic code-fence words like `class`, `state`, `block`, `er`, `sequence`,
+ * `journey`, `packet`, `requirement` and `info` stay out of it so ordinary code
+ * blocks stay code blocks.
  */
-export const PELE_FENCE_TAGS: ReadonlySet<string> = new Set([
-  'mermaid',
-  'pele',
-  'xychart',
-  'xychart-beta',
-  'pie',
-  'quadrant',
-  'quadrantchart',
-  'radar',
-  'radar-beta',
-  'sankey',
-  'sankey-beta',
-  'treemap',
-  'treemap-beta',
-  'gantt',
-  'timeline',
-  'kanban',
-  'mindmap',
-  'venn',
-  'venn-beta',
-  'gitgraph',
-  'wardley',
-  'ishikawa',
-  'cynefin',
-  'agentflow',
-  'eventmodeling',
-  'swimlane',
-  'railroad',
-  'c4',
-  'architecture',
-  'flowchart',
-  'treeview',
-  'usecase',
-])
+export const PELE_FENCE_TAGS: ReadonlySet<string> = new Set(diagramFenceTags)
 
 const ALPHATEX_FENCE_TAGS: ReadonlySet<string> = new Set(['alphatex', 'atex'])
 

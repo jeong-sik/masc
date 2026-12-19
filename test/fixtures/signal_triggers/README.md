@@ -17,8 +17,9 @@ commit `19b2885f399` (`origin/main` on 2026-12-19). `bridge.py`,
 - `names.json`: `ALL_SIGNAL_KINDS`, `INBOUND_BRIDGE_PROTOCOLS` and
   `GITHUB_EVENT`.
 
-The generator is not kept in the repository. It imported the three files
-from a folder holding them as they were at that commit:
+The generator is not kept in the repository; its source is in the body of
+PR #60817. It imported the three files from a folder holding them as they
+were at that commit:
 
 ```sh
 git show 19b2885f399:addons/signal-triggers/bridge.py > SRC/bridge.py   # also detectors.py, hub.py

@@ -22,7 +22,8 @@ val check :
     [account_id]: [authenticated], whether the official client of the inventory
     row reports an account signed in on the home. The home's login key is held
     while the client is asked, so a login running on it refuses the check with
-    409. [false] is also the answer when the client could not be asked; why is
+    409. [false] means the client answered that no account it signs in to is
+    there. When the client gives no answer, the check answers 503 and why is
     written to the server log. *)
 
 val add :

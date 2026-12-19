@@ -122,7 +122,7 @@ exception Refused of refusal
 let refusal_answer = function
   | Addition_refused error -> addition_status error, Addition.error_message error
   | Home_gone ->
-    `Conflict, "The account home of this login is no longer on disk. Sign in again, then add the account."
+    `Conflict, "The account home is no longer on disk. Sign in through a client row to make a new one."
 
 (* The home is read under the config write lock, where a removal of an unused
    home cannot run, so a home seen here is still there when the rows land. *)

@@ -52,7 +52,7 @@ function checkLabel(check: Check | undefined) {
     case 'checked':
       return check.authenticated
         ? html`<span style=${{ color: 'var(--ok-fg)' }}>로그인됨</span>`
-        : html`<span style=${{ color: 'var(--fg-3)' }}>로그인 확인 안 됨</span>`
+        : html`<span style=${{ color: 'var(--fg-3)' }}>로그인 안 됨</span>`
     case 'failed': return html`<span className="ap-error">확인 실패: ${check.message}</span>`
   }
 }

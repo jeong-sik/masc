@@ -210,7 +210,8 @@ let unused_home ~base_path config client ~account_id =
   |> Result.map_error refused
 
 (* Whether the official client of [client] reports an account signed in on
-   [home]: [Ok false] when it confirmed none or could not be asked. *)
+   [home]: [Ok false] when it answered that none is, an error when it gave no
+   answer. *)
 type ask =
   Runtime_schema.config ->
   Runtime_account_home_layout.client ->
@@ -218,7 +219,7 @@ type ask =
   (bool, Httpun.Status.t * string) result
 
 (* The server asks the client of the inventory row, started in the server
-   process environment. Why a client could not be asked is the operator's to
+   process environment. Why a client gave no answer is the operator's to
    read in the log, as a login's is: the detail can name a path of the server
    or hold what the client wrote to stderr. *)
 let ask_client : ask =
@@ -244,11 +245,14 @@ let ask_client : ask =
       ~cwd:Eio.Path.(Eio.Stdenv.fs env / home) ~cli_path:target.spawn_path
       ~account_request:Runtime_account_access.Operator_call client ~account_home:home
   with
-  | Ok Runtime_setup_login_client.Authenticated -> Ok true
-  | Ok Runtime_setup_login_client.Login_completed -> Ok false
+  | Ok Runtime_setup_login_client.Signed_in -> Ok true
+  | Ok (Runtime_setup_login_client.Not_signed_in (_ : string)) -> Ok false
   | Error detail ->
-    Log.Server.warn "The unused account home %s was not confirmed: %s" home detail;
-    Ok false
+    Log.Server.warn "The official client did not answer about the unused account home %s: %s" home
+      detail;
+    Error
+      ( `Service_unavailable
+      , "The official client gave no answer about this home. The reason is in the server log." )
 
 (* Asks, holding the home's login key, so no removal or login runs on the
    home meanwhile. *)

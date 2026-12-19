@@ -295,7 +295,7 @@ export function FastApprovalStrip(): ReactElement | null {
           <div className="ap-fast-summary">
             <span className="ap-fast-pill">ASK · ${countTag}</span>
             <strong className="ap-fast-keeper">${headAsk.keeper}</strong>
-            <span className="ap-fast-question">${headAsk.prompt}</span>
+            <span className="ap-fast-question" title=${headAsk.prompt}>${headAsk.prompt}</span>
           </div>
           <div className="ap-fast-actions">
             <button

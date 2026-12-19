@@ -1,0 +1,252 @@
+---
+rfc: "a-keeper-built-in-tool-reads-only-its-own-folder"
+title: "Keeper 의 내장 도구는 자기 작업 폴더만 읽는다"
+status: Draft
+created: 2026-12-19
+updated: 2026-12-19
+author: claude
+related: ["a-keeper-reads-the-operator-situation-from-dashboard-devices", "vibe-holds-the-native-posture-with-its-own-tool-allowlist", "a-walk-runs-on-a-runtime-that-asks-first"]
+---
+
+# RFC: Keeper 의 내장 도구는 자기 작업 폴더만 읽는다
+
+공식 클라이언트(Claude Code, Codex, ACP 호스트)에는 파일을 직접 읽는 내장 도구가 있다.
+지금 그 도구는 Keeper 의 작업 폴더 밖도 읽는다.
+서버와 같은 OS 사용자로 돌기 때문에, 서버가 `.masc` 아래 두는 파일도 읽힌다.
+읽힌 내용은 그 Keeper 의 모델 회사로 간다.
+
+운영자 상황 RFC(#60746) §5 가 이 한계를 적었다. 장소 좌표가 든 파일도 같은 처지였다.
+사용자 결정(2026-12-19)은 넷이다.
+
+1. 내장 도구는 Keeper 자기 작업 폴더만 읽는다. 런타임마다 제 장치로 막는다. 막을 수 없는 런타임은 내장 읽기를 받지 못한다.
+2. Yolo 승인 모드의 셸(`native = "full"`)도 `.masc` 비공개 경로는 읽지 못한다. 셸은 시스템 파일을 읽어야 해서 작업 폴더만으로 좁히지는 않는다.
+3. 운영자 비공개 파일은 Docker 샌드박스가 꽂지 않는 폴더에 둔다. 운영자 상황 1a(#60768, 병합 전)가 장소 파일을 `.masc/operator` 로 옮긴다.
+4. 고침을 먼저 한다. 이 문서에는 위험한 파일 이름을 적지 않는다.
+
+이 문서에서 두 폴더를 이렇게 부른다.
+
+- **설정 파일 폴더**: `<base-path>/.masc/config`. Keeper TOML 과 `runtime.toml` 이 있다.
+- **MASC 사용자 폴더**: `Env_config_core.masc_config_dir_opt` 가 주는 폴더(보통 `~/.config/masc`). Keeper 작업 폴더와 Codex Keeper 의 HOME 이 그 아래 있다.
+
+## 0. 요약
+
+- **Keeper 폴더**는 `Keeper_native_cwd.resolve` 가 주는 폴더다. 호스트 트리를 꽂는 Keeper 는 그 트리다. 운영자가 선언한 폴더(Vibe 의 skills 폴더)도 여기에 든다.
+- `read` 자세에서 내장 도구는 Keeper 폴더와, 런타임이 돌기 위해 읽어야 하는 폴더만 읽는다.
+- `full` 자세에서 셸은 시스템을 읽는다. `<base-path>/.masc` 와 MASC 사용자 폴더는 거절한다. 그 아래 있는 Keeper 폴더와 Keeper HOME 만 다시 연다.
+- 런타임마다 내장 도구 경계를 타입으로 선언한다. 경계가 정하는 자세보다 높은 자세는 그 경계의 자세로 내린다.
+- 막는 장치는 런타임마다 다르다.
+  - Claude Code: Keeper 폴더를 작업 폴더로 두고, 클라이언트 권한 설정으로 막는다.
+  - Codex: OS 샌드박스 권한 프로필로 막는다.
+  - Grok·Vibe: MASC 의 권한 답으로 막는다. 셸 명령이 무엇을 읽는지는 MASC 가 알 수 없어 `full` 은 받지 못한다.
+- 훅(PreToolUse)은 쓰지 않는다. 두 회사 문서가 모두 훅을 완전한 경계로 보지 말라고 한다([Claude Code permissions](https://code.claude.com/docs/en/permissions), [Codex hooks](https://learn.chatgpt.com/docs/hooks), 2026-12-19 확인).
+- 이 경계는 안전 경계다. 행동을 유도하는 Gate 가 아니다. 없으면 서버 파일이 Keeper 의 모델 회사로 간다.
+
+## 1. 지금 모양
+
+측정 조건: 2026-12-19, macOS.
+모델 자리에는 loopback 대역 서버를 두었다.
+대역은 정해 둔 도구 호출 하나를 내고, 돌아온 결과를 적는다. 모델 회사로 나간 요청은 없다.
+클라이언트 설정 폴더는 매번 빈 임시 폴더를 썼다.
+측정 스크립트와 원본 결과는 층 PR 본문에 싣는다.
+
+### 1.1 Claude Code (2.1.353)
+
+masc 가 넘기는 인자는 이렇다.
+
+- `read`: `--tools Read,Glob,Grep,ToolSearch`, `--allowedTools Read,Glob,Grep`(맨 이름), `--permission-mode dontAsk`, `--setting-sources=`(`lib/runtime/runtime_native_tools.ml`, `lib/runtime/runtime_claude_code.ml`)
+- `full`: `--tools default`, 내장 도구 허용 규칙 없음, `dontAsk`
+- 작업 폴더는 base path 다(`lib/keeper/keeper_claude_code_runtime.ml` 의 `cwd = base_path`). Codex 와 ACP 는 `Keeper_native_cwd` 로 자기 폴더에서 돈다(#39314, #39444). Claude Code 만 이 규칙 밖에 있다.
+
+아래 「설정」은 `--settings '{"permissions":{"blockReadsOutsideWorkingDirectories":true}}'` 다.
+
+| | 조건 | 결과 |
+|---|---|---|
+| A | 지금 `read` 인자, 작업 폴더 밖 파일 `Read` | 읽힘 |
+| B1 | 맨 이름 허용을 뺌, 밖 파일 `Read` | 거절(`dontAsk`) |
+| B2 | 같은 조건, 안 파일 `Read` | 읽힘 |
+| B3 | 같은 조건, 안에서 밖을 가리키는 파일 링크 `Read` | 거절 |
+| B4·B5 | 같은 조건, 밖 폴더를 `Glob`·`Grep` | 거절 |
+| C1 | 설정 + 맨 이름 허용, 밖 파일 `Read` | 거절. `--setting-sources=` 가 비어도 설정이 적용된다 |
+| C3 | 설정, 파일 링크 | 거절. 링크가 가리키는 곳을 풀어서 본다 |
+| C4·C5 | 설정, 밖 폴더 `Grep`·`Glob` | 거절 |
+| G2·G3 | 설정, 안에서 밖 폴더를 가리키는 폴더 링크를 `Grep`·`Glob` | 거절 |
+| G4 | 설정, `<작업 폴더>/../밖/파일` | 거절 |
+| G6·G7 | 설정, 작업 폴더 전체 `Grep`·`Glob`(안에 밖을 가리키는 링크 둘) | 링크를 따라가지 않음 |
+| H1 | 설정, MCP 도구가 크기 한도를 넘는 결과를 냄. 클라이언트가 그 결과를 자기 설정 폴더(작업 폴더 밖)에 저장하고, 모델이 그 파일을 `Read`(offset·limit) | 읽힘. 이 대화의 저장 결과는 예외다 |
+| H2 | 설정, 같은 설정 폴더의 다른 파일 `Read` | 거절 |
+| D1 | 허용 없음 + `--add-dir <밖 폴더>`, 그 폴더 파일 | 읽힘 |
+| G1 | 설정 + `--add-dir <밖 폴더>`, 그 폴더 파일 | 읽힘 |
+| F1 | 지금 `full` 인자, `Bash` | 거절(`dontAsk`). 셸이 돌지 않는다 |
+| F2 | 지금 `full` 인자, 밖 파일 `Read` | 거절 |
+| G5 | `full` 인자 + 설정, 안 파일 `Read` | 읽힘 |
+
+그래서 지금 `read` 는 디스크 전체를 읽는다. `full` 은 작업 폴더인 base path 전체를 읽는다.
+
+### 1.2 Codex (codex-cli 0.179.0, 독립 실행 파일 설치)
+
+- `read` 는 권한 프로필 `:read-only`, `full` 은 `:workspace` 다(`lib/runtime/runtime_codex_app_server.ml`). `read` 는 셸 도구를 끈다.
+- Keeper TOML 의 `none` 은 Codex 에서 `read` 로 돈다(`lib/keeper/keeper_codex_runtime.ml`).
+- 작업 폴더는 이미 Keeper 폴더다.
+- 0.179.0 소스의 도구 목록에는 파일만 읽는 내장 도구가 없다(rust-v0.179.0 `core/src/tools/handlers`, 2026-12-19 확인). 셸을 끈 `read` 에서 파일을 여는 도구로 잰 것은 `view_image` 다. code mode 의 `exec` 가 파일을 여는지는 재지 않았다.
+
+| | 조건 | 결과 |
+|---|---|---|
+| X0 | `:read-only`, 밖 PNG 를 `view_image` | 읽힘. 이미지가 모델로 간다 |
+| X0b | `:read-only`, 밖 텍스트 파일을 `view_image` | 「이미지가 아니다」로 끝난다 |
+| X3 | 허용 목록 프로필, Codex 를 링크 경로(`~/.local/bin/codex`)로 띄움 | 세션이 시작되지 않는다. 샌드박스 도우미가 그 경로를 다시 실행하지 못한다. 링크가 있는 폴더를 허용해도 같았다 |
+| X5 | 허용 목록 프로필을 `-c` 로만 줌, 실제 경로로 띄움, 밖 PNG | 거절(`Operation not permitted`, OS 샌드박스) |
+| X5b | 같은 조건, 안 PNG | 읽힘 |
+| S0 | `:workspace`, 셸로 밖 파일 `cat` | 읽힘 |
+| S1 | `:workspace` 를 이어받고 밖 폴더를 `deny`, 셸 `cat` | 거절 |
+| S2 | 부모 폴더 `deny` + `":workspace_roots" = "write"` | 작업 폴더는 읽고 쓴다. 부모의 다른 폴더는 거절 |
+
+X5 의 허용 목록 프로필. `-c` 의 키에는 점이 없고, 점이 든 경로는 값 안의 따옴표 키다.
+
+```text
+-c 'permissions.masc-keeper-read.filesystem={":minimal"="read", ":workspace_roots"="read", "<Codex 실행 파일 폴더의 실제 경로>"="read"}'
+-c 'default_permissions="masc-keeper-read"'
+```
+
+측정은 `codex exec` 로 했다. masc 는 app-server 의 `thread/start` 에 프로필 이름을 넘긴다. 그 길은 층 2 가 잰다.
+Linux(bubblewrap)도 재지 않았다. 문서는 같은 프로필을 bubblewrap 이 강제한다고 한다.
+
+### 1.3 ACP 호스트
+
+조사는 코드와 앞선 RFC 의 측정에 기댄다. 이 문서에서 새로 잰 것은 없다.
+
+- MASC 의 권한 답은 `read` 에서 종류가 read·search·think 인 호출을 허락한다. 호출이 가리키는 경로는 보지 않는다(`lib/runtime/runtime_acp_client.ml`). `full` 은 모두 허락한다.
+- Grok: 모든 호출이 MASC 에 묻는다(`permissions.ask=["*"]`). 그래서 MASC 의 답이 곧 경계다.
+- Vibe: 작업 폴더와 skills 폴더 안의 읽기는 묻지 않는다. 밖의 읽기는 한 번 묻는다(Vibe RFC 측정).
+- Muse: `read_file` 은 어느 모드에서도 묻지 않는다. 작업 폴더에 묶이지 않는다. 실제 세션이 `/etc/hosts` 를 읽었다.
+- Antigravity, Kimi: `read` 에서 읽기가 묻는지 재지 않았다.
+
+### 1.4 Docker 샌드박스
+
+Execute 같은 MASC 도구는 Keeper 의 Docker 샌드박스에서 돈다.
+샌드박스는 설정 파일 폴더를 읽기 전용으로 통째로 꽂는다.
+꽂는 목록은 정해져 있다(`lib/keeper/keeper_sandbox_runtime_setup.ml`). `.masc/operator` 는 그 목록에 없다.
+공식 클라이언트의 내장 도구는 이 샌드박스 밖, 호스트에서 돈다.
+
+## 2. 규칙
+
+### 2.1 내장 도구 경계는 런타임이 타입으로 선언한다
+
+```ocaml
+type built_in_boundary =
+  | No_built_ins  (* Agent Core *)
+  | Client_rules  (* Claude Code *)
+  | Os_profile    (* Codex *)
+  | Masc_answer   (* Grok, Vibe *)
+  | Unbounded     (* Muse, Antigravity, Kimi *)
+
+val highest_posture : built_in_boundary -> posture option
+(* No_built_ins -> None (자세가 없다)
+   Client_rules -> Some Native_full (full 의 셸은 돌지 않는다, F1)
+   Os_profile   -> Some Native_full
+   Masc_answer  -> Some Native_read (셸 명령이 무엇을 읽는지 MASC 는 모른다)
+   Unbounded    -> Some Native_none *)
+```
+
+- `Runtime_execution.t` 와 ACP 드라이버마다 exhaustive `match` 로 값을 준다. 새 런타임은 컴파일러가 선언을 요구한다.
+- 선언된 자세가 `highest_posture` 보다 높으면 그 자세로 내린다.
+  - 이 내림은 설정과 런타임 배정이 정하는 정적 사실이다. 프로세스마다 한 번 알린다. 지금 「`none` 을 끌 수 없는 클라이언트」 알림과 같은 길이다.
+  - `degrade_on_admission` 은 지금 `none` 을 돌려주지 않는다. 경계를 입력으로 더 받는다.
+- 프로그램이 정한 자세(`Program_defined`)가 경계보다 높으면 지금처럼 설정 오류다.
+
+### 2.2 Keeper 폴더
+
+- `Keeper_native_cwd.resolve` 가 주는 폴더 하나가 기준이다. Claude Code 도 이 함수를 쓴다.
+- 운영자가 선언한 폴더만 더한다. 지금은 Vibe 의 skills 폴더다.
+  - 선언한 폴더가 `<base-path>/.masc` 나 MASC 사용자 폴더 아래 있으면 설정을 읽을 때 거절한다.
+- 런타임이 돌기 위해 읽어야 하는 폴더는 런타임 층이 정한다. Codex 는 실행 파일 폴더와 `:minimal` 이다.
+
+### 2.3 런타임과 자세마다 읽는 곳
+
+| 런타임 | `read` | `full` |
+|---|---|---|
+| Claude Code | Keeper 폴더 | Keeper 폴더. 셸은 돌지 않는다 |
+| Codex | Keeper 폴더 + 실행 파일 폴더 + `:minimal` | 시스템 전체. `<base-path>/.masc` 와 MASC 사용자 폴더는 거절. 그 아래 Keeper 폴더와 Keeper HOME 은 다시 연다 |
+| Grok·Vibe | Keeper 폴더 | 받지 못한다(`read` 로 내린다) |
+| Muse·Antigravity·Kimi | 받지 못한다(`none`) | 받지 못한다(`none`) |
+
+Codex `full` 의 거절 목록은 두 폴더뿐이다. 서버가 쓰는 비밀 파일은 이 두 폴더 안에 둔다. 그 밖에 생긴 파일은 `full` 셸이 읽는다.
+
+## 3. 런타임별 장치
+
+### 3.1 Claude Code (`Client_rules`)
+
+- 작업 폴더를 `Keeper_native_cwd.resolve` 로 바꾼다. 폴더 이름은 `claude-workspaces` 다.
+- `read` 에서 `--allowedTools` 의 맨 이름 `Read,Glob,Grep` 을 뺀다(B1~B5).
+- 모든 자세에 설정을 넘긴다(C1~C5, G2~G7). 허용 규칙이 다시 들어와도 이 설정이 막는다.
+- 선언한 폴더는 `--add-dir` 로 연다(G1). 지금 Claude Code 에는 선언 폴더가 없다.
+- `full` 의 셸은 지금 돌지 않는다(F1). 셸을 허용하는 변경은 셸 샌드박스 설정(`sandbox.filesystem`)과 그 측정을 같이 가져와야 한다.
+- Claude Code 는 대화를 작업 폴더별로 저장한다. 작업 폴더가 바뀌면 옛 대화를 이어 하지 못한다.
+  - 작업 폴더를 이어 하기 digest(`Keeper_official_client_session_store.tool_surface_sha256`)에 넣는다. 폴더가 바뀌면 새 대화로 시작한다. 계정 홈이 바뀔 때와 같은 길이다.
+  - 옛 대화를 옮기는 코드는 만들지 않는다(hard cut). Keeper 기록은 MASC 쪽에 남는다.
+- Upgrade notes 에 적는 것:
+  - 바꾼 뒤 첫 턴은 Claude Code Keeper 마다 새 클라이언트 대화다.
+  - 바꿀 때 승인 Gate 에서 기다리던 Claude Code 턴은 이어 하지 못하고 끝난다(`Gate_continuation_unresumable`).
+  - Claude Code Keeper 의 내장 도구는 base path 의 파일을 더 이상 읽지 못한다. base path 는 MASC 도구(Docker 샌드박스의 Execute)로 읽는다. 호스트 트리를 꽂는 샌드박스 프로필이면 내장 도구와 샌드박스가 그 트리 한 폴더를 같이 쓴다.
+  - MASC 사용자 폴더가 base path 안에 있으면 Claude Code Keeper 턴이 시작되지 않는다. Codex 와 ACP 는 지금도 그렇다.
+
+### 3.2 Codex (`Os_profile`)
+
+- `read` 프로필 `masc-keeper-read` 를 실행 인자 `-c` 로 정의한다(X5). 계정 홈의 공유 `config.toml` 은 고치지 않는다.
+  - `":minimal" = "read"`, `":workspace_roots" = "read"`, Codex 실행 파일 폴더의 실제 경로 `= "read"`.
+- `full` 프로필 `masc-keeper-full`:
+  - `extends = ":workspace"`
+  - `"<base-path>/.masc" = "deny"`, `"<MASC 사용자 폴더>" = "deny"`
+  - `":workspace_roots" = "write"`(S2). 더 구체적인 항목이 이긴다.
+  - Keeper HOME(MASC 사용자 폴더 안 `codex-homes` 아래)도 `"write"` 로 다시 연다. 셸이 돌리는 도구가 HOME 에 캐시와 설정을 둔다.
+- `thread/start` 의 `permissions` 로 이 이름을 고른다. 지금 `:read-only`·`:workspace` 를 넘기는 자리다.
+- 프로그램이 정한 `none`(먼저 묻는 훅이 있는 턴)도 `masc-keeper-read` 를 쓴다.
+- 실행 파일:
+  - 허용하는 폴더는 실제로 도는 Codex 네이티브 실행 파일이 든 폴더다.
+  - MASC 는 `cli_path` 를 실제 경로로 푼다(X3). 그 파일의 머리가 Mach-O·ELF 실행 파일인지 읽는다.
+  - 스크립트면(npm 설치의 Node 래퍼) 턴을 시작하지 않는다. 네이티브 실행 파일을 `cli_path` 로 적으라는 이유를 돌려준다. npm 설치에서 그 파일은 플랫폼별 패키지 안에 있다.
+  - Upgrade notes 에 적는다. CI 의 측정은 npm 이 깐 네이티브 실행 파일을 `cli_path` 로 준다.
+- 계정 홈의 MCP 서버는 Keeper 턴에서 끈다. 그 서버는 OS 샌드박스 밖에서 돈다. Claude Code 가 `--strict-mcp-config` 로 계정의 MCP 서버를 끄는 것과 같다.
+
+### 3.3 ACP
+
+- Grok·Vibe(`Masc_answer`): `read` 에서 read·search 호출을 허락하는 조건을 바꾼다.
+  - 호출이 읽는 경로를 `locations` 와 MASC 가 이미 읽는 스키마 경로 키(`extract_schema_read_paths`)에서 모은다. 하나 이상 있어야 한다.
+  - 모든 경로가 절대 경로이고, 실제 경로로 풀리고, 푼 경로가 Keeper 폴더 안에 있어야 한다.
+  - 하나라도 아니면 거절한다. 경로가 없거나, 상대 경로거나, 풀리지 않거나, 모르는 모양이면 판단할 수 없어 거절한다.
+  - 안에 있는지는 푼 경로로 본다. 글자만 보는 `Filename.dirname` 으로 보지 않는다.
+  - think 호출은 경로 없이 지금처럼 허락한다.
+- Grok 의 읽기 호출이 경로를 싣는지는 층 3 에서 먼저 잰다. 싣지 않으면 Grok 은 `Unbounded` 다.
+- `full` 은 받지 못한다. MASC 의 답은 셸 명령이 무엇을 읽는지 모른다. 명령 문자열을 훑는 것은 문자열 분류기다.
+- Muse·Antigravity·Kimi(`Unbounded`): `read`·`full` 을 받지 못한다. Antigravity·Kimi 는 측정이 경계를 보이면 그 층에서 값을 바꾼다.
+
+### 3.4 Docker 샌드박스
+
+바꾸지 않는다. 운영자 비공개 파일은 `.masc/operator` 에 둔다(사용자 결정 3).
+
+## 4. 층 (native stack)
+
+장치가 먼저 들어가고, 타입 선언이 마지막에 들어간다. 그래야 병합된 층마다 선언이 사실과 맞다.
+
+| 층 | 바꾸는 것 | 끝났다고 보는 증거 |
+|---|---|---|
+| 1 | Claude Code: 작업 폴더, 맨 이름 허용 제거, 설정, 이어 하기 digest | argv 시험, 작업 폴더가 base path 밖인 시험. PR 본문에 그 층의 인자로 다시 잰 1.1 |
+| 2 | Codex: 두 프로필을 `-c` 로, 실제 경로·네이티브 실행 파일, 계정 MCP 서버 끔 | `test.yml` 에서 고정 버전 codex-cli 로 대역 모델 시험(`test/codex_asks_first` 의 대역 제공자). 잴 것: app-server `thread/start` 로 고른 프로필, 밖 `view_image` 거절, code mode `exec` 의 파일 열기, `full` 셸의 `.masc` 거절, `full` 셸의 하드 링크, CODEX_HOME 이 `.masc` 아래인 계정(사람 계정 배치)에서 AGENTS.md 와 skills 읽기, Linux bubblewrap(ubuntu-24.04 러너의 사용자 이름공간 제한, 확인 필요) |
+| 3 | ACP 권한 답의 경로 판정, 선언 폴더 거절, Grok 측정 | 권한 답 시험: 밖·링크·`..`·상대·빈 경로 거절, `locations` 와 스키마 키가 다르면 거절 |
+| 4 | `built_in_boundary` 타입, `highest_posture` 로 내림 | 자세 결정 시험: Muse 의 `read` 는 `none`, Vibe 의 `full` 은 `read` 로 한 번 알린다 |
+| 5 | 운영자 상황 RFC §5 의 한계 문장을 지운다 | 문서 |
+
+## 5. 받아들인 한계
+
+- Claude Code 문서는 `Glob`·`Grep` 에 읽기 규칙을 「최선을 다해」 적용한다고 쓴다. 측정(B4·B5, C4·C5, G2·G3, G6·G7)은 거절과 링크 무시를 보였다. 버전이 바뀌면 층 1 의 측정을 다시 한다.
+- Codex `full` 셸은 두 폴더 밖의 운영자 홈 파일을 읽는다. `full` 은 Yolo 승인 모드에서만 열린다.
+- 호스트 트리를 꽂는 Keeper 에는 검사와 읽기 사이의 틈이 있다. Docker 안의 Execute 가 그 트리에 링크를 심을 수 있다. MASC 의 ACP 답이나 Claude Code 의 검사 뒤에 파일이 링크로 바뀌면 호스트가 밖을 읽는다. Codex 의 OS 프로필은 읽는 순간에 막아서 이 틈이 없다.
+- Keeper 는 자기 폴더를 읽는다. 클라이언트가 그 폴더에 남긴 자기 파일도 읽는다. Claude Code 는 그 대화에서 저장한 큰 도구 결과도 읽는다(H1).
+- MASC 가 주는 도구(Execute, 파일 읽기 도구)는 내장 도구가 아니다. 그 경계는 Docker 샌드박스가 정한다.
+- Windows 는 다루지 않는다.
+
+## 6. 대안
+
+- 거절 목록만 둔다: 새 비밀 파일을 목록에 빠뜨리면 다시 열린다. 사용자가 고르지 않았다(결정 1).
+- PreToolUse 훅으로 경로를 본다: 두 회사 문서가 훅을 완전한 경계로 보지 말라고 한다. Codex 훅은 신뢰 등록도 필요하다.
+- ACP `full` 셸 명령에서 경로를 찾아 막는다: 명령 문자열 분류다. 우회가 쉽다.
+- 공식 클라이언트를 Docker 안에서 돌린다: 계정 로그인 홈을 컨테이너에 꽂아야 한다. 이 문서의 범위를 넘는다.

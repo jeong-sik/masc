@@ -18,9 +18,8 @@ type value_range =
       ; max_inclusive : int option
       }
   | Float_range of
-      { min_inclusive : float option
-      ; min_exclusive : float option
-      ; max_inclusive : float option
+      { lower : Shared_types.Config_field_kind.bound option
+      ; upper : Shared_types.Config_field_kind.bound option
       }
 
 (** How a row is fed. [Toml_and_env key]: the TOML key seeds the variable, and a

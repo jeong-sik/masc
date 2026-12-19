@@ -1,4 +1,5 @@
 module Number_unit = Shared_types.Number_unit
+module Kind = Shared_types.Config_field_kind
 
 type value_kind =
   | Boolean
@@ -13,9 +14,8 @@ type value_range =
       ; max_inclusive : int option
       }
   | Float_range of
-      { min_inclusive : float option
-      ; min_exclusive : float option
-      ; max_inclusive : float option
+      { lower : Shared_types.Config_field_kind.bound option
+      ; upper : Shared_types.Config_field_kind.bound option
       }
 
 (* [Toml_and_env]: the TOML key seeds the variable, and a variable set in the
@@ -79,9 +79,14 @@ type setting =
 
 let int_range ?min ?max () = Integer_range { min_inclusive = min; max_inclusive = max }
 
-let float_range ?min ?min_exclusive ?max () =
-  Float_range
-    { min_inclusive = min; min_exclusive; max_inclusive = max }
+let inclusive = Option.map (fun value -> Kind.Inclusive value)
+
+(* A float from [min] (on it) to [max] (on it); either end may be left out. *)
+let float_range ?min ?max () = Float_range { lower = inclusive min; upper = inclusive max }
+
+(* A float strictly above [above], up to [max] (on it). *)
+let float_above ?max above =
+  Float_range { lower = Some (Kind.Exclusive above); upper = inclusive max }
 ;;
 
 let display_bool value = if value then "true" else "false"
@@ -324,7 +329,7 @@ let all =
       ~category:Heartbeat
       "Keeper heartbeat cycle interval in seconds"
   ; shipped_file_setting
-      ~range:(float_range ~min_exclusive:0.0 ~max:3600.0 ())
+      ~range:(float_above ~max:3600.0 0.0)
       ~effective:
         (Reader
            (fun () ->
@@ -637,10 +642,7 @@ let all =
       "Pass the thinking-mode request to the selected runtime"
   ; setting
       ~range:
-        (float_range
-           ~min_exclusive:0.0
-           ~max:Env_config_keeper.KeeperKeepalive.provider_call_deadline_max_sec
-           ())
+        (float_above ~max:Env_config_keeper.KeeperKeepalive.provider_call_deadline_max_sec 0.0)
       ~effective:
         (Reader
            (fun () ->
@@ -660,10 +662,7 @@ let all =
       "Streaming provider inter-line idle timeout"
   ; setting
       ~range:
-        (float_range
-           ~min_exclusive:0.0
-           ~max:Env_config_keeper.KeeperKeepalive.provider_call_deadline_max_sec
-           ())
+        (float_above ~max:Env_config_keeper.KeeperKeepalive.provider_call_deadline_max_sec 0.0)
       ~effective:
         (Reader
            (fun () ->
@@ -1026,7 +1025,7 @@ let all =
       ~category:Transport
       "HTTP User-Agent product token sent on outbound MCP HTTP requests"
   ; shipped_file_setting
-      ~range:(float_range ~min_exclusive:0.0 ())
+      ~range:(float_above 0.0)
       ~effective:(Reader (fun () -> display_file_float (Env_config_slack.ping_interval_sec ())))
       ~env_name:Env_config_slack.ping_interval_store_name
       ~toml_key:Env_config_slack.ping_interval_toml_key
@@ -1035,7 +1034,7 @@ let all =
       ~category:Transport
       "Seconds between WebSocket Pings on each Slack Socket Mode connection; a ping interval with no frame from Slack reconnects"
   ; shipped_file_setting
-      ~range:(float_range ~min_exclusive:0.0 ())
+      ~range:(float_above 0.0)
       ~effective:(Reader (fun () -> display_file_float (Env_config_slack.reconnect_first_wait_sec ())))
       ~env_name:Env_config_slack.reconnect_first_wait_store_name
       ~toml_key:Env_config_slack.reconnect_first_wait_toml_key
@@ -1047,7 +1046,7 @@ let all =
       ~category:Transport
       "Seconds before a Slack Socket Mode connection is opened again the first time; each wait after that doubles"
   ; shipped_file_setting
-      ~range:(float_range ~min_exclusive:0.0 ())
+      ~range:(float_above 0.0)
       ~effective:(Reader (fun () -> display_file_float (Env_config_slack.reconnect_max_wait_sec ())))
       ~env_name:Env_config_slack.reconnect_max_wait_store_name
       ~toml_key:Env_config_slack.reconnect_max_wait_toml_key
@@ -1059,7 +1058,7 @@ let all =
       ~category:Transport
       "Seconds the longest wait before a Slack Socket Mode connection is opened again may be; a reconnect's random spread can stretch one wait to 125% of this"
   ; shipped_file_setting
-      ~range:(float_range ~min_exclusive:0.0 ())
+      ~range:(float_above 0.0)
       ~effective:(Reader (fun () -> display_file_float (Env_config_slack.download_deadline_sec ())))
       ~env_name:Env_config_slack.download_deadline_store_name
       ~toml_key:Env_config_slack.download_deadline_toml_key
@@ -1068,7 +1067,7 @@ let all =
       ~category:Transport
       "Seconds all the files of one inbound Slack message may take to be described and downloaded"
   ; shipped_file_setting
-      ~range:(float_range ~min_exclusive:0.0 ())
+      ~range:(float_above 0.0)
       ~effective:(Reader (fun () -> display_file_float (Env_config_slack.upload_timeout_sec ())))
       ~env_name:Env_config_slack.upload_timeout_store_name
       ~toml_key:Env_config_slack.upload_timeout_toml_key
@@ -1081,7 +1080,7 @@ let all =
       "Seconds each request of a Slack file upload may take"
   ; shipped_file_setting
       (* Slack sends an event again when no acknowledgement comes in 3 s. *)
-      ~range:(float_range ~min_exclusive:0.0 ~max:3.0 ())
+      ~range:(float_above ~max:3.0 0.0)
       ~effective:(Reader (fun () -> display_file_float (Env_config_slack.read_before_ack_sec ())))
       ~env_name:Env_config_slack.read_before_ack_store_name
       ~toml_key:Env_config_slack.read_before_ack_toml_key
@@ -1092,7 +1091,7 @@ let all =
       ~category:Transport
       "Seconds Slack reads may take before the event they are for is acknowledged; a reaction's reads share it, a message's two reads each get it"
   ; shipped_file_setting
-      ~range:(float_range ~min_exclusive:0.0 ())
+      ~range:(float_above 0.0)
       ~effective:(Reader (fun () -> display_file_float (Env_config_slack.user_info_ttl_sec ())))
       ~env_name:Env_config_slack.user_info_ttl_store_name
       ~toml_key:Env_config_slack.user_info_ttl_toml_key
@@ -1102,7 +1101,7 @@ let all =
       ~category:Transport
       "Seconds a Slack users.info answer (name, workspace, bot flag) is reused before it is asked again"
   ; shipped_file_setting
-      ~range:(float_range ~min_exclusive:0.0 ())
+      ~range:(float_above 0.0)
       ~effective:
         (Reader (fun () -> display_file_float (Env_config_slack.user_info_failure_ttl_sec ())))
       ~env_name:Env_config_slack.user_info_failure_ttl_store_name
@@ -1303,7 +1302,7 @@ let all =
       ~category:Transport
       "Burst capacity of one resolved agent's or token's bucket"
   ; shipped_setting
-      ~range:(float_range ~min_exclusive:0.0 ())
+      ~range:(float_above 0.0)
       ~effective:
         (Reader
            (fun () ->
@@ -1535,7 +1534,7 @@ let all =
       ~category:Transport
       "Seconds without boot progress before the startup watchdog ends the process"
   ; shipped_file_setting
-      ~range:(float_range ~min_exclusive:0.0 ())
+      ~range:(float_above 0.0)
       ~effective:
         (Reader (fun () -> display_file_float (Env_config_runtime.Session.max_age_seconds ())))
       ~env_name:Env_config_runtime.Session.max_age_env
@@ -2147,20 +2146,21 @@ let value_range_label = function
       "[%s, %s]"
       (Option.fold ~none:"-inf" ~some:string_of_int min_inclusive)
       (Option.fold ~none:"+inf" ~some:string_of_int max_inclusive)
-  | Float_range { min_inclusive = None; min_exclusive = None; max_inclusive = None } ->
-    "finite numbers"
-  | Float_range { min_inclusive; min_exclusive; max_inclusive } ->
+  | Float_range { lower = None; upper = None } -> "finite numbers"
+  | Float_range { lower; upper } ->
     let lower =
-      match min_inclusive, min_exclusive with
-      | Some value, None -> Printf.sprintf "[%g" value
-      | None, Some value -> Printf.sprintf "(%g" value
-      | None, None -> "(-inf"
-      | Some _, Some _ -> "(invalid"
+      match lower with
+      | Some (Kind.Inclusive value) -> Printf.sprintf "[%g" value
+      | Some (Kind.Exclusive value) -> Printf.sprintf "(%g" value
+      | None -> "(-inf"
     in
-    Printf.sprintf
-      "%s, %s]"
-      lower
-      (Option.fold ~none:"+inf" ~some:(Printf.sprintf "%g") max_inclusive)
+    let upper =
+      match upper with
+      | Some (Kind.Inclusive value) -> Printf.sprintf "%g]" value
+      | Some (Kind.Exclusive value) -> Printf.sprintf "%g)" value
+      | None -> "+inf]"
+    in
+    Printf.sprintf "%s, %s" lower upper
 ;;
 
 let category_label = function
@@ -2205,12 +2205,13 @@ let range_to_yojson = function
       ; "min_inclusive", json_of_int_opt min_inclusive
       ; "max_inclusive", json_of_int_opt max_inclusive
       ]
-  | Float_range { min_inclusive; min_exclusive; max_inclusive } ->
+  | Float_range { lower; upper } ->
     `Assoc
       [ "kind", `String "float"
-      ; "min_inclusive", json_of_float_opt min_inclusive
-      ; "min_exclusive", json_of_float_opt min_exclusive
-      ; "max_inclusive", json_of_float_opt max_inclusive
+      ; "min_inclusive", json_of_float_opt (Kind.inclusive lower)
+      ; "min_exclusive", json_of_float_opt (Kind.exclusive lower)
+      ; "max_inclusive", json_of_float_opt (Kind.inclusive upper)
+      ; "max_exclusive", json_of_float_opt (Kind.exclusive upper)
       ]
 ;;
 

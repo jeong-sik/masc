@@ -3,4 +3,4 @@
 (test
  (name test_file_owned_settings_ignore_env)
  (modules test_file_owned_settings_ignore_env)
- (libraries masc_test_deps))
+ (libraries masc_test_deps masc.shared_types))

@@ -179,21 +179,8 @@ let registry_row_kind (row : Registry.setting) : Config_field_kind.t =
     Config_field_kind.Integer { min_inclusive; max_inclusive; unit = Some unit }
   | Registry.Integer unit, (Registry.Unbounded | Registry.Float_range _) ->
     Config_field_kind.Integer { min_inclusive = None; max_inclusive = None; unit = Some unit }
-  | Registry.Float unit, Registry.Float_range { min_inclusive; min_exclusive; max_inclusive } ->
-    (* The registry checks both lower bounds when both are set; the narrower
-       one is the end a value meets. *)
-    let lower =
-      match min_inclusive, min_exclusive with
-      | Some lowest, Some above when above >= lowest -> Some (Config_field_kind.Exclusive above)
-      | Some lowest, (Some _ | None) -> Some (Config_field_kind.Inclusive lowest)
-      | None, Some above -> Some (Config_field_kind.Exclusive above)
-      | None, None -> None
-    in
-    Config_field_kind.Float
-      { lower
-      ; upper = Option.map (fun highest -> Config_field_kind.Inclusive highest) max_inclusive
-      ; unit = Some unit
-      }
+  | Registry.Float unit, Registry.Float_range { lower; upper } ->
+    Config_field_kind.Float { lower; upper; unit = Some unit }
   | Registry.Float unit, (Registry.Unbounded | Registry.Integer_range _) ->
     Config_field_kind.Float { lower = None; upper = None; unit = Some unit }
   | Registry.String, (Registry.Unbounded | Registry.Integer_range _ | Registry.Float_range _)

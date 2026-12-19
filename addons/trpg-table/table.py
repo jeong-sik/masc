@@ -429,13 +429,12 @@ def opening(events: Sequence[Event]) -> tuple[Table, Sequence[Event]]:
     return table, events[1:]
 
 
-def fold(events: Sequence[Event]) -> Table | None:
-    """The table a log names. No lines is no campaign yet."""
-    if not events:
-        return None
-    table, rest = opening(events)
-    for event in rest:
-        table = step(table, event)
+def fold(lines: Sequence[Step]) -> Table | None:
+    """The table a log's lines name, read line by line as the worker reads
+    them. No lines is no campaign yet."""
+    table: Table | None = None
+    for line in lines:
+        table = advance(table, line)
     return table
 
 

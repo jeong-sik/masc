@@ -48,8 +48,18 @@ Running the table:
 - `trpg_open` opens the next campaign with a premise, a goal and the language
   of its scenes, under a `theme` and by a `ruleset` when the operator names
   them: the tool's `theme` and `ruleset` inputs list them. `then` says what
-  follows once it ends. One campaign is played at a time, and it keeps the
-  ruleset it opened with.
+  follows once it ends: `stop`, `next`, or `design`, the next opened from a
+  scenario designer's proposal. One campaign is played at a time, and it
+  keeps the ruleset it opened with.
+- `trpg_open` with `design`, a proposal's id such as `2-1`, opens from that
+  proposal instead: it brings the premise, the goal and the ruleset as the
+  proposal narrowed it, so name no premise, goal or ruleset with it.
+- `trpg_table` answers `design`: the number the next campaign opens with,
+  whether it opens from a design (`designs_next`) and waits for one
+  (`waiting`), and the proposals and notes for it, the last first.
+- A scenario designer calls `trpg_design` to propose the next campaign's
+  premise, goal and difficulty, and why. The game master calls
+  `trpg_design_note` on the latest proposal to say what it is at odds with.
 - `trpg_table` also answers `campaigns`, the last campaigns' tallies with the
   last first, and `opens_next`. A campaign's `result` is null while it is
   played; once it ended it says how, its score and whether the next opens.

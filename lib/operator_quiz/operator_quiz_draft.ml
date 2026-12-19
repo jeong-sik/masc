@@ -96,7 +96,7 @@ let of_json value =
     | _ :: _ :: _ -> Error "reask_of names more than one item" in
   Ok { topic; header; prompt; mode; choices; key; rubric; sources; reask_of }
 
-(* -- The check, in quiz_flow.py's order. -- *)
+(* -- The check, in the 0.6.x Python worker's order. -- *)
 
 type checked = { sources : Source.t list; reask : string option }
 

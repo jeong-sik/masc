@@ -16,10 +16,10 @@ val bytes : Mcp_protocol.Mcp_types.tool_result -> int
 (** The reply line of this result with the largest JSON-RPC id the host
     sends, and its newline: an upper bound for the line that is written.
 
-    [server.py] measured its own line, Python's [json.dumps] with spaces
+    The 0.6.x Python worker measured its own line, [json.dumps] with spaces
     after [,] and [:]. For the same value the compact Yojson line is shorter
     by those spaces, with two exceptions. U+007F (DEL) takes six bytes here
-    ([\u007f]) and one byte in [server.py]. A float can print longer here
+    ([\u007f]) and one byte in Python. A float can print longer here
     ([9.2] is [9.199999999999999]); the only float a listing holds is a
     read's [since], a session's opening time, and for every time from 2001
     to 2242 both print it alike. Every other code point, U+2028 and U+2029
@@ -27,6 +27,6 @@ val bytes : Mcp_protocol.Mcp_types.tool_result -> int
     string that is not UTF-8 or a float that is not finite never reaches a
     listing: the log and the kept bodies refuse them first.
 
-    So near the frame this worker lists a request [server.py] left for a
-    later reply, and leaves for later, or records as too large, a request
-    with many DEL characters that [server.py] listed. *)
+    So near the frame this worker lists a request the Python worker left
+    for a later reply, and leaves for later, or records as too large, a
+    request with many DEL characters that the Python worker listed. *)

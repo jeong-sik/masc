@@ -21,7 +21,7 @@ type t = private {
   observed_at : float;
   subject_id : string;
   fields : (string * Yojson.Safe.t) list;
-      (** in [quiz_projection.py]'s key order, which a reader of the row
+      (** in the 0.6.x Python worker's key order, which a reader of the row
           does not depend on *)
   evidence : evidence list;
 }

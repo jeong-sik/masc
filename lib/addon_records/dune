@@ -3,8 +3,8 @@
 ;; What add-on workers that read the workspace's records share: the grants a
 ;; session reads, the pin of each record it can cite, the reads put back
 ;; together, where reading goes next, and the append-only log and kept bodies
-;; on the package's persistent volume (add-on OCaml RFC). It replaces
-;; addons/records.py.
+;; in the package's state folder (add-on OCaml RFC). Log lines, body files and
+;; digests keep the byte form the 0.6.x Python quiz worker wrote.
 
 (library
  (name addon_records)

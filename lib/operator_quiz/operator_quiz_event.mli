@@ -116,7 +116,8 @@ val grading_ask_id : grading -> string
 val grading_question_id : grading -> string
 
 val to_json : t -> Yojson.Safe.t
-(** [{"event": <name>, ...}] with the fields in [quiz_log.py]'s order. A
+(** [{"event": <name>, ...}] with the fields in the order the 0.6.x Python
+    worker wrote them. A
     grade failure without detail writes [detail] as [null]. *)
 
 val equal : t -> t -> bool

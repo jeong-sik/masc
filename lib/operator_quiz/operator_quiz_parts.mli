@@ -1,7 +1,7 @@
 (** The closed parts of the quiz's events: an answer as the host delivers
     it, the key a question was asked with, a judgment, why a grade request
     or a session failed, and the two names a session records. Each reader
-    refuses a value with the words [quiz_log.py] used. *)
+    refuses a value with the words the 0.6.x Python worker used. *)
 
 type log_error = Addon_records.Errors.log_error
 

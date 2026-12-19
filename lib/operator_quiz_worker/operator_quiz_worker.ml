@@ -14,7 +14,8 @@ let status output = match output with
   | `Assoc fields -> (match List.assoc_opt "status" fields with Some (`String status) -> status | Some _ | None -> "")
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> ""
 
-(* json.dumps of the output, which is how server.py summed up a delivery. *)
+(* json.dumps of the output, which is how the 0.6.x Python worker summed up
+   a delivery. *)
 let python_text output =
   match Addon_records.Json.dumps ~sort_keys:false ~separators:Addon_records.Json.Spaced ~allow_nan:false output with
   | Ok text -> text

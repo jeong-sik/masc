@@ -1,9 +1,7 @@
 (** The bodies of the requests the quiz lists for the host: the author and
     grade exact requests and the ask. A body is a function of the session
     and what it read, so a restarted worker writes the same bytes, and the
-    digest the log names stays the digest of the kept body. The OCaml form
-    of [_author_body], [_request_grade]'s body and [_ask] in
-    [quiz_flow.py]. *)
+    digest the log names stays the digest of the kept body. *)
 
 module Event = Operator_quiz_event
 module Material = Addon_records.Material

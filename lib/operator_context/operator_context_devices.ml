@@ -95,18 +95,11 @@ let encode_time_zone (zone : Signal.time_zone) =
     ]
 ;;
 
-let user_text = function
-  | Signal.Active -> "active"
-  | Signal.Idle -> "idle"
-;;
-
-let screen_text = function
-  | Signal.Locked -> "locked"
-  | Signal.Unlocked -> "unlocked"
-;;
-
 let encode_presence (presence : Signal.presence) =
-  `Assoc [ "user", `String (user_text presence.user); "screen", `String (screen_text presence.screen) ]
+  `Assoc
+    [ "user", `String (Signal.user_state_to_string presence.user)
+    ; "screen", `String (Signal.screen_state_to_string presence.screen)
+    ]
 ;;
 
 let encode_battery (battery : Signal.battery) =
@@ -116,17 +109,9 @@ let encode_battery (battery : Signal.battery) =
     ]
 ;;
 
-(* The spec's own spellings of NetworkInformation.effectiveType. *)
-let effective_type_text = function
-  | Signal.Slow_2g -> "slow-2g"
-  | Signal.Two_g -> "2g"
-  | Signal.Three_g -> "3g"
-  | Signal.Four_g -> "4g"
-;;
-
 let encode_network (network : Signal.network) =
   `Assoc
-    [ "effective_type", `String (effective_type_text network.effective_type)
+    [ "effective_type", `String (Signal.effective_type_to_string network.effective_type)
     ; "save_data", `Bool network.save_data
     ]
 ;;
@@ -187,12 +172,12 @@ let int ~where = function
     Error (Printf.sprintf "%s: not an integer" where)
 ;;
 
-(* JSON has one number type: a float written as 1.0 may come back as 1. *)
+(* The encoder writes every number as a float, so an integer here is a file
+   this server did not write. *)
 let number ~where = function
   | `Float value when Float.is_finite value -> Ok value
-  | `Int value -> Ok (Float.of_int value)
-  | `Float (_ : float) | `Null | `Bool _ | `String _ | `Intlit _ | `Assoc _ | `List _ ->
-    Error (Printf.sprintf "%s: not a finite number" where)
+  | `Float (_ : float) | `Int _ | `Null | `Bool _ | `String _ | `Intlit _ | `Assoc _ | `List _ ->
+    Error (Printf.sprintf "%s: not a finite float" where)
 ;;
 
 let json_list ~where = function
@@ -204,6 +189,11 @@ let json_list ~where = function
 let parsed ~where = function
   | Some value -> Ok value
   | None -> Error (Printf.sprintf "%s: out of range" where)
+;;
+
+let known ~where ~what = function
+  | Some value -> Ok value
+  | None -> Error (Printf.sprintf "%s: unknown %s" where what)
 ;;
 
 let ( let* ) = Result.bind
@@ -237,6 +227,9 @@ let decode_state ~where decode_value json =
     let* field = fields ~where [ state_key; changed_at_key; reported_at_key; value_key ] json in
     let* changed_at = number ~where (field changed_at_key) in
     let* reported_at = number ~where (field reported_at_key) in
+    let* () =
+      if changed_at <= reported_at then Ok () else Error (Printf.sprintf "%s: changed after reported" where)
+    in
     let* value = decode_value ~where (field value_key) in
     Ok (Signal.Reported { value; changed_at; reported_at })
   | (_ : string) -> Error (Printf.sprintf "%s: unknown state" where)
@@ -252,6 +245,7 @@ let fit_of_text ~where = function
 let decode_judgement ~where json =
   let* field = fields ~where [ "accuracy_m"; "fits" ] json in
   let* accuracy_m = number ~where (field "accuracy_m") in
+  let* () = if accuracy_m >= 0.0 then Ok () else Error (Printf.sprintf "%s: negative accuracy" where) in
   let* fits = json_list ~where (field "fits") in
   let* fits =
     all
@@ -259,6 +253,7 @@ let decode_judgement ~where json =
          (fun fit_json ->
            let* fit_field = fields ~where [ "name"; "digest"; "fit" ] fit_json in
            let* name = string ~where (fit_field "name") in
+           let* () = if String.equal name "" then Error (Printf.sprintf "%s: empty place name" where) else Ok () in
            let* digest_hex = string ~where (fit_field "digest") in
            let* place_digest = parsed ~where (Fit.digest_of_hex digest_hex) in
            let* fit_name = string ~where (fit_field "fit") in
@@ -281,19 +276,9 @@ let decode_time_zone ~where json =
 let decode_presence ~where json =
   let* field = fields ~where [ "user"; "screen" ] json in
   let* user = string ~where (field "user") in
-  let* user =
-    match user with
-    | "active" -> Ok Signal.Active
-    | "idle" -> Ok Signal.Idle
-    | (_ : string) -> Error (Printf.sprintf "%s: unknown user state" where)
-  in
+  let* user = known ~where ~what:"user state" (Signal.user_state_of_string user) in
   let* screen = string ~where (field "screen") in
-  let* screen =
-    match screen with
-    | "locked" -> Ok Signal.Locked
-    | "unlocked" -> Ok Signal.Unlocked
-    | (_ : string) -> Error (Printf.sprintf "%s: unknown screen state" where)
-  in
+  let* screen = known ~where ~what:"screen state" (Signal.screen_state_of_string screen) in
   Ok { Signal.user; screen }
 ;;
 
@@ -308,14 +293,7 @@ let decode_battery ~where json =
 let decode_network ~where json =
   let* field = fields ~where [ "effective_type"; "save_data" ] json in
   let* effective_type = string ~where (field "effective_type") in
-  let* effective_type =
-    match effective_type with
-    | "slow-2g" -> Ok Signal.Slow_2g
-    | "2g" -> Ok Signal.Two_g
-    | "3g" -> Ok Signal.Three_g
-    | "4g" -> Ok Signal.Four_g
-    | (_ : string) -> Error (Printf.sprintf "%s: unknown effective type" where)
-  in
+  let* effective_type = known ~where ~what:"effective type" (Signal.effective_type_of_string effective_type) in
   let* save_data = bool ~where (field "save_data") in
   Ok { Signal.effective_type; save_data }
 ;;
@@ -332,7 +310,11 @@ let decode_device index json =
   let* account = string ~where (field "account") in
   let* account = parsed ~where (Account_id.of_string account) in
   let* label = string ~where (field "label") in
-  let* label = parsed ~where (Device_label.of_string label) in
+  let* label =
+    match Device_label.of_string label with
+    | Some trimmed when String.equal trimmed label -> Ok trimmed
+    | Some (_ : Device_label.t) | None -> Error (Printf.sprintf "%s: label is blank or not trimmed" where)
+  in
   let* place = decode_state ~where:(where ^ " place") decode_judgement (field "place") in
   let* time_zone = decode_state ~where:(where ^ " time_zone") decode_time_zone (field "time_zone") in
   let* presence = decode_state ~where:(where ^ " presence") decode_presence (field "presence") in
@@ -340,6 +322,24 @@ let decode_device index json =
   let* battery = decode_state ~where:(where ^ " battery") decode_battery (field "battery") in
   let* network = decode_state ~where:(where ^ " network") decode_network (field "network") in
   Ok { id; account; label; place; time_zone; presence; viewing_on; battery; network }
+;;
+
+(* A hand-edited file could hold one id twice; a change by id would then
+   overwrite the other entry. *)
+let distinct devices =
+  let rec check seen = function
+    | [] -> Ok devices
+    | device :: rest ->
+      if List.exists (fun other -> Device_id.equal other.id device.id) seen
+      then Error "a device id twice"
+      else if
+        List.exists
+          (fun other -> Account_id.equal other.account device.account && String.equal other.label device.label)
+          seen
+      then Error "a label twice for one account"
+      else check (device :: seen) rest
+  in
+  check [] devices
 ;;
 
 let decode text =
@@ -352,7 +352,8 @@ let decode text =
     | json ->
       let* field = fields ~where:"file" [ devices_key ] json in
       let* devices = json_list ~where:"file" (field devices_key) in
-      all (List.mapi decode_device devices))
+      let* devices = all (List.mapi decode_device devices) in
+      distinct devices)
 ;;
 
 (* ---- changes ---- *)
@@ -470,57 +471,52 @@ type report =
   | Battery of Signal.battery
   | Network of Signal.network
 
-type recorded =
+let report_signal = function
+  | Position (_ : Fit.judgement) -> Signal.Place
+  | Time_zone (_ : Signal.time_zone) -> Signal.Time_zone
+  | Presence (_ : Signal.presence) -> Signal.Presence
+  | Battery (_ : Signal.battery) -> Signal.Battery
+  | Network (_ : Signal.network) -> Signal.Network
+;;
+
+type 'refusal recorded =
   | Recorded of device
   | Signal_off
   | Report_device_forgotten
+  | Not_admitted of 'refusal
 
 let is_off = function
   | Signal.Off -> true
   | Signal.Waiting | Signal.Reported (_ : _ Signal.reading) -> false
 ;;
 
-let record ~path ~account id report ~now =
+(* The device with the report applied, or None when its signal is off. *)
+let apply device report ~now =
+  let recorded ~equal state value update =
+    if is_off state then None else Some (update (Signal.record ~equal state value ~now))
+  in
+  match report with
+  | Position judgement ->
+    recorded ~equal:Fit.same_fits device.place judgement (fun place -> { device with place })
+  | Time_zone zone ->
+    recorded ~equal:Signal.equal_time_zone device.time_zone zone (fun time_zone -> { device with time_zone })
+  | Presence presence ->
+    recorded ~equal:Signal.equal_presence device.presence presence (fun presence -> { device with presence })
+  | Battery battery ->
+    recorded ~equal:Signal.equal_battery device.battery battery (fun battery -> { device with battery })
+  | Network network ->
+    recorded ~equal:Signal.equal_network device.network network (fun network -> { device with network })
+;;
+
+let record ~path ~account id report ~now ~admit =
   transact ~path (fun devices ->
     match own ~account id devices with
     | None -> None, Report_device_forgotten
     | Some device -> (
-      let changed =
-        match report with
-        | Position judgement ->
-          if is_off device.place
-          then None
-          else Some { device with place = Signal.record ~equal:Fit.same_fits device.place judgement ~now }
-        | Time_zone zone ->
-          if is_off device.time_zone
-          then None
-          else
-            Some
-              { device with
-                time_zone = Signal.record ~equal:Signal.equal_time_zone device.time_zone zone ~now
-              }
-        | Presence presence ->
-          if is_off device.presence
-          then None
-          else
-            Some
-              { device with
-                presence = Signal.record ~equal:Signal.equal_presence device.presence presence ~now
-              }
-        | Battery battery ->
-          if is_off device.battery
-          then None
-          else
-            Some
-              { device with battery = Signal.record ~equal:Signal.equal_battery device.battery battery ~now }
-        | Network network ->
-          if is_off device.network
-          then None
-          else
-            Some
-              { device with network = Signal.record ~equal:Signal.equal_network device.network network ~now }
-      in
-      match changed with
+      match apply device report ~now with
       | None -> None, Signal_off
-      | Some changed -> Some (replace devices changed), Recorded changed))
+      | Some changed -> (
+        match admit () with
+        | Error refusal -> None, Not_admitted refusal
+        | Ok () -> Some (replace devices changed), Recorded changed)))
 ;;

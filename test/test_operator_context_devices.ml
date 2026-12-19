@@ -31,10 +31,13 @@ let switched = function
   | Devices.Device_forgotten -> Alcotest.fail "the device was forgotten"
 ;;
 
+let admit_all () = Ok ()
+
 let recorded_text = function
   | Devices.Recorded (_ : Devices.device) -> "recorded"
   | Devices.Signal_off -> "signal off"
   | Devices.Report_device_forgotten -> "device forgotten"
+  | Devices.Not_admitted (_ : string) -> "not admitted"
 ;;
 
 let recorded = function
@@ -62,15 +65,22 @@ let with_store run =
 
 let read_file path = In_channel.with_open_bin path In_channel.input_all
 
-let contains text fragment =
+let find text fragment =
   let text_length = String.length text in
   let fragment_length = String.length fragment in
   let rec from index =
-    index + fragment_length <= text_length
-    && (String.equal (String.sub text index fragment_length) fragment || from (index + 1))
+    if index + fragment_length > text_length
+    then None
+    else if String.equal (String.sub text index fragment_length) fragment
+    then Some index
+    else from (index + 1)
   in
   from 0
 ;;
+
+let contains text fragment = Option.is_some (find text fragment)
+
+
 let owner_only = 0o600
 let permission_bits = 0o777
 
@@ -120,7 +130,7 @@ let test_register_and_labels () =
 let test_on_report_off () =
   with_store (fun path ->
     let laptop = registered (ok_or_fail (Devices.register ~path ~account:operator (label "laptop"))) in
-    let report value ~now = ok_or_fail (Devices.record ~path ~account:operator laptop.id value ~now) in
+    let report value ~now = ok_or_fail (Devices.record ~admit:admit_all ~path ~account:operator laptop.id value ~now) in
     let level number = some_or_fail "level" (Signal.Battery_level.of_float number) in
     Alcotest.(check string) "a report for a signal that is off" "signal off"
       (recorded_text (report (Devices.Battery { charging = true; level = level 0.5 }) ~now:10.0));
@@ -149,7 +159,7 @@ let test_another_account_is_a_forgotten_device () =
     Alcotest.(check string) "another account's report" "device forgotten"
       (recorded_text
          (ok_or_fail
-            (Devices.record ~path ~account:second_admin laptop.id (Devices.Position (judged ~accuracy_m:10.0))
+            (Devices.record ~admit:admit_all ~path ~account:second_admin laptop.id (Devices.Position (judged ~accuracy_m:10.0))
                ~now:10.0))))
 ;;
 
@@ -160,7 +170,7 @@ let test_forget_removes_everything () =
     ignore
       (recorded
          (ok_or_fail
-            (Devices.record ~path ~account:operator laptop.id (Devices.Position (judged ~accuracy_m:10.0)) ~now:10.0)));
+            (Devices.record ~admit:admit_all ~path ~account:operator laptop.id (Devices.Position (judged ~accuracy_m:10.0)) ~now:10.0)));
     (match ok_or_fail (Devices.forget ~path laptop.id) with
      | Devices.Forgotten -> ()
      | Devices.Not_there -> Alcotest.fail "the device was not there");
@@ -171,7 +181,7 @@ let test_forget_removes_everything () =
     Alcotest.(check string) "a report from the forgotten device" "device forgotten"
       (recorded_text
          (ok_or_fail
-            (Devices.record ~path ~account:operator laptop.id (Devices.Position (judged ~accuracy_m:10.0)) ~now:20.0))))
+            (Devices.record ~admit:admit_all ~path ~account:operator laptop.id (Devices.Position (judged ~accuracy_m:10.0)) ~now:20.0))))
 ;;
 
 let test_the_file_holds_no_coordinates () =
@@ -181,11 +191,11 @@ let test_the_file_holds_no_coordinates () =
     ignore
       (recorded
          (ok_or_fail
-            (Devices.record ~path ~account:operator laptop.id (Devices.Position (judged ~accuracy_m:10.0)) ~now:10.0)));
+            (Devices.record ~admit:admit_all ~path ~account:operator laptop.id (Devices.Position (judged ~accuracy_m:10.0)) ~now:10.0)));
     let finer =
       recorded
         (ok_or_fail
-           (Devices.record ~path ~account:operator laptop.id (Devices.Position (judged ~accuracy_m:5.0)) ~now:20.0))
+           (Devices.record ~admit:admit_all ~path ~account:operator laptop.id (Devices.Position (judged ~accuracy_m:5.0)) ~now:20.0))
     in
     Alcotest.(check string) "a new accuracy alone keeps changed_at" "10/20" (reading_times finer.place);
     let text = read_file path in
@@ -202,7 +212,7 @@ let test_every_value_reads_back () =
     List.iter
       (fun signal -> ignore (switched (ok_or_fail (Devices.start_signal ~path ~account:operator laptop.id signal))))
       Signal.[ Place; Time_zone; Presence; Viewing; Battery; Network ];
-    let report value = ignore (recorded (ok_or_fail (Devices.record ~path ~account:operator laptop.id value ~now:30.0))) in
+    let report value = ignore (recorded (ok_or_fail (Devices.record ~admit:admit_all ~path ~account:operator laptop.id value ~now:30.0))) in
     report (Devices.Position (judged ~accuracy_m:10.0));
     report
       (Devices.Time_zone
@@ -218,6 +228,62 @@ let test_every_value_reads_back () =
     ignore (switched (ok_or_fail (Devices.start_signal ~path ~account:operator last.id Signal.Viewing)));
     Alcotest.(check string) "the file reads back as itself" written (read_file path);
     Alcotest.(check bool) "viewing stays on" true last.viewing_on)
+;;
+
+let test_admit_runs_only_before_a_write () =
+  with_store (fun path ->
+    let laptop = registered (ok_or_fail (Devices.register ~path ~account:operator (label "laptop"))) in
+    let asked = ref 0 in
+    let refuse () =
+      incr asked;
+      Error "behind"
+    in
+    let network = Devices.Network { effective_type = Signal.Four_g; save_data = false } in
+    Alcotest.(check string) "a signal that is off spends no number" "signal off"
+      (recorded_text (ok_or_fail (Devices.record ~admit:refuse ~path ~account:operator laptop.id network ~now:10.0)));
+    Alcotest.(check string) "another account's device spends no number" "device forgotten"
+      (recorded_text (ok_or_fail (Devices.record ~admit:refuse ~path ~account:second_admin laptop.id network ~now:10.0)));
+    Alcotest.(check int) "admit was not asked" 0 !asked;
+    ignore (switched (ok_or_fail (Devices.start_signal ~path ~account:operator laptop.id Signal.Network)));
+    let before = read_file path in
+    Alcotest.(check string) "a refused number" "not admitted"
+      (recorded_text (ok_or_fail (Devices.record ~admit:refuse ~path ~account:operator laptop.id network ~now:20.0)));
+    Alcotest.(check int) "admit was asked once" 1 !asked;
+    Alcotest.(check string) "and nothing was written" before (read_file path);
+    Alcotest.(check bool) "the signal for a report" true (Signal.compare_signal (Devices.report_signal network) Signal.Network = 0))
+;;
+
+let refused_on_read label text =
+  with_store (fun path ->
+    Out_channel.with_open_gen [ Open_wronly; Open_creat; Open_trunc ] owner_only path (fun channel ->
+      Out_channel.output_string channel text);
+    match Devices.list ~path with
+    | Error (Devices.Malformed { detail = (_ : string); path = (_ : string) }) -> ()
+    | Error error -> Alcotest.failf "%s: %s" label (Devices.error_to_string error)
+    | Ok (_ : Devices.device list) -> Alcotest.failf "%s was read" label)
+;;
+
+let test_files_this_server_did_not_write_are_refused () =
+  with_store (fun path ->
+    let laptop = registered (ok_or_fail (Devices.register ~path ~account:operator (label "laptop"))) in
+    ignore (switched (ok_or_fail (Devices.start_signal ~path ~account:operator laptop.id Signal.Network)));
+    ignore
+      (recorded
+         (ok_or_fail
+            (Devices.record ~admit:admit_all ~path ~account:operator laptop.id
+               (Devices.Network { effective_type = Signal.Three_g; save_data = false })
+               ~now:10.5)));
+    let written = read_file path in
+    let changed from into =
+      let at = some_or_fail from (find written from) in
+      String.sub written 0 at ^ into ^ String.sub written (at + String.length from) (String.length written - at - String.length from)
+    in
+    refused_on_read "an effective type the spec does not have" (changed "\"3g\"" "\"5g\"");
+    refused_on_read "an integer time" (changed "10.5" "10");
+    refused_on_read "a label with spaces around it" (changed "\"laptop\"" "\" laptop \"");
+    refused_on_read "changed after reported" (changed "\"changed_at\":10.5" "\"changed_at\":11.5");
+    let device = String.sub written (String.index written '[' + 1) (String.rindex written ']' - String.index written '[' - 1) in
+    refused_on_read "one device id twice" (Printf.sprintf "{\"devices\":[%s,%s]}" device device))
 ;;
 
 let test_a_file_that_does_not_read_is_kept () =
@@ -247,6 +313,9 @@ let () =
         ; Alcotest.test_case "forget removes everything" `Quick test_forget_removes_everything
         ; Alcotest.test_case "the file holds no coordinates" `Quick test_the_file_holds_no_coordinates
         ; Alcotest.test_case "every value reads back" `Quick test_every_value_reads_back
+        ; Alcotest.test_case "admit runs only before a write" `Quick test_admit_runs_only_before_a_write
+        ; Alcotest.test_case "files this server did not write are refused" `Quick
+            test_files_this_server_did_not_write_are_refused
         ; Alcotest.test_case "a file that does not read is kept" `Quick test_a_file_that_does_not_read_is_kept
         ] )
     ]

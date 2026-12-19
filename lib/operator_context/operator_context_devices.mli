@@ -96,13 +96,23 @@ type report =
   | Battery of Signal.battery
   | Network of Signal.network
 
-type recorded =
+val report_signal : report -> Signal.signal
+(** The signal a report is for, as {!Operator_context_tabs.admit} takes it. *)
+
+type 'refusal recorded =
   | Recorded of device
   | Signal_off
   | Report_device_forgotten  (** Not there, or another account's. *)
+  | Not_admitted of 'refusal  (** [admit] refused it: nothing was written. *)
 
 val record :
   path:string -> account:Account_id.t -> Device_id.t -> report -> now:float ->
-  (recorded, error) result
+  admit:(unit -> (unit, 'refusal) result) -> ('refusal recorded, error) result
 (** A position's value changes only when its fits do; a new accuracy alone
-    moves [reported_at] and the accuracy. *)
+    moves [reported_at] and the accuracy.
+
+    [admit] is the caller's report-number check. It runs inside the file's
+    turn, after the device and the signal are found on and before the write,
+    so reports one tab sends in number order are written in that order, and
+    a report that is not written spends no number. It runs on a system
+    thread: it takes no Eio lock and does no I/O. *)

@@ -26,7 +26,8 @@ type t = {
   evidence : evidence list;
 }
 
-val make : ?kind:kind -> ?evidence:evidence list -> lane -> string -> string -> float -> (string * Yojson.Safe.t) list -> t
+val make :
+  ?kind:kind -> ?evidence:evidence list -> lane -> string -> string -> float -> (string * Yojson.Safe.t) list -> t
 (** [make lane subject title observed_at fields], of kind [Value] and no
     evidence unless given. *)
 

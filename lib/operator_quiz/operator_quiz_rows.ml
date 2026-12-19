@@ -78,7 +78,8 @@ let session_row (session : Session.t) scope =
 
 let grading_state session question_id =
   match List.rev (Session.grading_of session question_id) with
-  | Event.Grade_requested { request_id; _ } :: _ -> `Assoc [ "state", `String "waiting"; "request_id", `String request_id ]
+  | Event.Grade_requested { request_id; _ } :: _ ->
+    `Assoc [ "state", `String "waiting"; "request_id", `String request_id ]
   | Event.Grade_failed { request_id; kind; detail; _ } :: _ ->
     `Assoc [ "state", `String "failed"; "request_id", `String request_id;
              "kind", `String (Grade_failure.to_string kind); "detail", text_or_null detail ]

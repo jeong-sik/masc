@@ -16,8 +16,8 @@ let equal_verdict left right =
   match left, right with
   | Correct, Correct | Incorrect, Incorrect | Skipped, Skipped | Awaiting_judgment, Awaiting_judgment | Void, Void ->
     true
-  | (Correct | Incorrect | Skipped | Awaiting_judgment | Void), (Correct | Incorrect | Skipped | Awaiting_judgment | Void)
-    -> false
+  | ( (Correct | Incorrect | Skipped | Awaiting_judgment | Void),
+      (Correct | Incorrect | Skipped | Awaiting_judgment | Void) ) -> false
 
 let is_miss = function Incorrect | Skipped -> true | Correct | Awaiting_judgment | Void -> false
 
@@ -89,8 +89,8 @@ let items (sessions : Session.t list) =
         (posed.item_id :: order,
          { item_id = posed.item_id; topic = posed.topic; first_posed_at = session.opened_at; sources = [];
            attempts = [] }) in
-    let sources = List.fold_left (fun sources source ->
-        if List.exists (same_source source) sources then sources else sources @ [ source ]) item.sources posed.sources in
+    let add sources source = if List.exists (same_source source) sources then sources else sources @ [ source ] in
+    let sources = List.fold_left add item.sources posed.sources in
     let answered = Option.bind (Session.answer session) (fun answer ->
         Option.map (fun response -> (answer, response)) (response_to answer posed.question_id)) in
     let* attempts = match answered with

@@ -8,7 +8,12 @@ open Operator_quiz_parts
 type error = Addon_records.Errors.log_error
 
 let ( let* ) = Result.bind
-let all = Rows.all
+
+let all read items =
+  let rec go done_ = function
+    | [] -> Ok (List.rev done_)
+    | item :: rest -> let* item = read item in go (item :: done_) rest in
+  go [] items
 
 let rec first_ok test = function
   | [] -> Ok None
@@ -187,7 +192,8 @@ let observation ~scopes ~zone ~now ?export sessions =
      away. An item asked again keeps the sources its earlier answers revealed. *)
   let revealed = List.filter (fun session -> Option.is_some (Session.answer session)) sessions in
   let* items = Grading.items revealed in
-  let* session_rows = all (fun (session : Session.t) -> Rows.session_row session (scopes session.session_id)) sessions in
+  let* session_rows =
+    all (fun (session : Session.t) -> Rows.session_row session (scopes session.session_id)) sessions in
   let* question_rows = all Rows.question_rows sessions in
   let topic_rows = Rows.topic_rows items in
   let item_rows = List.map Rows.item_row items in
@@ -198,7 +204,8 @@ let observation ~scopes ~zone ~now ?export sessions =
      with nothing new gives the same rows. *)
   let observed_at = match export, rows with
     | Some _, _ | None, [] -> now
-    | None, (first : Row.t) :: rest -> Rows.python_max first.observed_at (List.map (fun (row : Row.t) -> row.observed_at) rest) in
+    | None, (first : Row.t) :: rest ->
+      Rows.python_max first.observed_at (List.map (fun (row : Row.t) -> row.observed_at) rest) in
   let evidence = match export with Some export -> [ Row.Artifact export.id ] | None -> [] in
   let* measures = measures_row sessions items zone observed_at evidence in
   Ok { rows = rows @ [ measures ]; export }

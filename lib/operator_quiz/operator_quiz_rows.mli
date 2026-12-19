@@ -7,9 +7,6 @@ module Session = Operator_quiz_session
 
 type error = Addon_records.Errors.log_error
 
-val all : ('a -> ('b, 'e) result) -> 'a list -> ('b list, 'e) result
-(** Each item read in order; the first refusal stops the reading. *)
-
 type attempt_state = Open | Verdict of Grading.verdict
 
 val graded : Grading.verdict -> bool

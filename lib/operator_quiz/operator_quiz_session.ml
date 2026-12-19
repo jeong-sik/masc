@@ -119,10 +119,13 @@ let writing folding session_id label =
 
 let put folding session = { folding with sessions = Names.add session.session_id session folding.sessions }
 
+(* The session that posed [ask_id]. *)
+let of_ask folding ask_id =
+  Option.bind (Names.find_opt ask_id folding.by_ask) (fun id -> Names.find_opt id folding.sessions)
+
 (* The session that posed [ask_id], when it is answered. *)
 let answered_by_ask folding ask_id label =
-  let session = Option.bind (Names.find_opt ask_id folding.by_ask) (fun id -> Names.find_opt id folding.sessions) in
-  match session with
+  match of_ask folding ask_id with
   | Some session when Option.is_some (answer session) -> Ok session
   | Some _ | None -> refusef "%s for ask %s, which no answered session posed" label ask_id
 
@@ -136,7 +139,8 @@ let open_session folding (event : Event.Session_opened.t) =
     let supersede session = match session.state with
       | Writing -> { session with state = Superseded event.session_id }
       | Asked | Answered _ | Failed _ | Superseded _ -> session in
-    let folding = { folding with sessions = Names.map supersede folding.sessions; order = event.session_id :: folding.order } in
+    let sessions = Names.map supersede folding.sessions in
+    let folding = { folding with sessions; order = event.session_id :: folding.order } in
     Ok (put folding (opened event))
 
 let record_context folding (event : Event.Author_context_recorded.t) =
@@ -178,7 +182,7 @@ let fail folding (event : Event.Session_failed.t) =
     refusef "session_failed for session %s, which is %s" event.session_id (state_name session.state)
 
 let receive folding (event : Event.Answer_received.t) =
-  let* session = match Option.bind (Names.find_opt event.ask_id folding.by_ask) (fun id -> Names.find_opt id folding.sessions) with
+  let* session = match of_ask folding event.ask_id with
     | Some session -> Ok session
     | None -> refusef "answer_received for ask %s, which no session posed" event.ask_id in
   let* () = match session.state with

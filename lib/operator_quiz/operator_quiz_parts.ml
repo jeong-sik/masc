@@ -42,7 +42,8 @@ module Response = struct
       let* fields = Field.exact value [ "kind"; "text" ] "response" in
       (match Field.get fields "text" with
        | `String text -> Ok (Wrote text)
-       | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null -> refuse "response.text must be a string")
+       | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null ->
+         refuse "response.text must be a string")
     | Some "skipped" -> let* () = only_kind value "response" in Ok Skipped
     | Some _ | None -> refuse (Printf.sprintf "response.kind %s is not chose, wrote or skipped" (Json.repr named))
 end
@@ -50,7 +51,8 @@ end
 module Answer = struct
   type t = { question_id : string; response : Response.t }
 
-  let to_json answer = `Assoc [ "question_id", `String answer.question_id; "response", Response.to_json answer.response ]
+  let to_json answer =
+    `Assoc [ "question_id", `String answer.question_id; "response", Response.to_json answer.response ]
 
   let of_json value =
     let* fields = Field.exact value [ "question_id"; "response" ] "answer" in
@@ -174,7 +176,8 @@ module Failure = struct
     | Some "no_question_passed" -> let* () = only_kind value "reason" in Ok No_question_passed
     | Some "no_material" -> let* () = only_kind value "reason" in Ok No_material
     | Some "result_exceeds_frame" -> with_request (fun request_id -> Result_exceeds_frame { request_id })
-    | Some "author_request_exceeds_frame" -> with_request (fun request_id -> Author_request_exceeds_frame { request_id })
+    | Some "author_request_exceeds_frame" ->
+      with_request (fun request_id -> Author_request_exceeds_frame { request_id })
     | Some "ask_request_exceeds_frame" -> with_request (fun request_id -> Ask_request_exceeds_frame { request_id })
     | Some _ | None -> refuse (Printf.sprintf "reason.kind %s is not a session failure" (Json.repr named))
 end

@@ -50,6 +50,35 @@ describe('fetchConfigSchemaApi field kinds', () => {
     expect(res.ok).toBe(false)
   })
 
+  // A range read as open would let the editor offer values the server
+  // refuses, so a number without its range fails the schema.
+  it('reads a number range the server sends and rejects one it cannot', async () => {
+    const read = async (type: string, range: unknown) => {
+      vi.stubGlobal('fetch', vi.fn(async () => schemaWithField(type, undefined, 'written_unshipped', range === OMIT ? {} : { range })))
+      return fetchConfigSchemaApi('keeper:alpha')
+    }
+    const integer = await read('integer', { kind: 'integer', min_inclusive: 1, max_inclusive: null })
+    if (!integer.ok) throw new Error(integer.error.message)
+    expect(integer.value.categories[0]!.fields[0]!.kind).toEqual({
+      type: 'integer', unit: null, range: { min: 1, min_exclusive: false, max: null },
+    })
+    const float = await read('float', { kind: 'float', min_inclusive: null, min_exclusive: 0, max_inclusive: 2 })
+    if (!float.ok) throw new Error(float.error.message)
+    expect(float.value.categories[0]!.fields[0]!.kind).toEqual({
+      type: 'float', unit: null, range: { min: 0, min_exclusive: true, max: 2 },
+    })
+    for (const [type, range] of [
+      ['integer', OMIT],
+      ['integer', { kind: 'float', min_inclusive: null, min_exclusive: null, max_inclusive: null }],
+      ['integer', { kind: 'integer', max_inclusive: null }],
+      ['integer', { kind: 'integer', min_inclusive: '1', max_inclusive: null }],
+      ['float', { kind: 'float', min_inclusive: 0, min_exclusive: 0, max_inclusive: null }],
+      ['float', { kind: 'float', min_inclusive: null, max_inclusive: null }],
+    ] as const) {
+      expect((await read(type, range)).ok, JSON.stringify([type, range])).toBe(false)
+    }
+  })
+
   it('reads a text field as text', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => schemaWithField('text')))
     const res = await fetchConfigSchemaApi('keeper:alpha')

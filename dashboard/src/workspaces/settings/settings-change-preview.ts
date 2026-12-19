@@ -8,7 +8,7 @@ import type {
   ConfigReloadScope,
 } from '../../api/config-schema'
 import { reloadScopeNotice } from './types'
-import { formatNumberInUnit } from './settings-number-units'
+import { formatNumberInUnit } from './settings-number-format'
 
 export function reloadScopeIcon(scope: ConfigReloadScope) {
   switch (scope) {
@@ -68,7 +68,7 @@ export function fieldChanges(
 
 /** The variable that keeps deciding a field after a save: it is set, and it
  *  wins over the file, so the save changes only the file. */
-function envHoldingValue(field: ConfigField): ConfigEnvBinding | null {
+export function envHoldingValue(field: ConfigField): ConfigEnvBinding | null {
   if (field.provenance !== 'env_override' || field.env === null) return null
   switch (field.env.precedence) {
     case 'env_over_file': return field.env

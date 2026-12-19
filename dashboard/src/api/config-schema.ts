@@ -269,17 +269,31 @@ function decodeNumberUnit(fullKey: string, raw: unknown): ConfigNumberUnit | nul
   return known
 }
 
-function bound(raw: unknown): number | null {
-  return typeof raw === 'number' && Number.isFinite(raw) ? raw : null
+function decodeBound(fullKey: string, range: Readonly<Record<string, unknown>>, name: string): number | null {
+  const raw = range[name]
+  if (raw === null) return null
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw
+  throw new Error(`Configuration field ${fullKey} has range ${name} ${JSON.stringify(raw)}`)
 }
 
-function decodeNumberRange(raw: unknown): ConfigNumberRange {
-  if (!isRecord(raw)) return { min: null, min_exclusive: false, max: null }
-  const exclusive = bound(raw.min_exclusive)
-  return {
-    min: exclusive ?? bound(raw.min_inclusive),
-    min_exclusive: exclusive !== null,
-    max: bound(raw.max_inclusive),
+/** The server sends every bound, open ones as null, under a range of the
+ *  field's own kind. A missing range or bound fails the schema: read as open,
+ *  it would let the editor offer values the server refuses. */
+function decodeNumberRange(fullKey: string, type: 'integer' | 'float', raw: unknown): ConfigNumberRange {
+  if (!isRecord(raw) || raw.kind !== type) {
+    throw new Error(`Configuration field ${fullKey} is ${type} without a ${type} range`)
+  }
+  const min = decodeBound(fullKey, raw, 'min_inclusive')
+  const max = decodeBound(fullKey, raw, 'max_inclusive')
+  switch (type) {
+    case 'integer':
+      return { min, min_exclusive: false, max }
+    case 'float': {
+      const exclusive = decodeBound(fullKey, raw, 'min_exclusive')
+      if (exclusive === null) return { min, min_exclusive: false, max }
+      if (min !== null) throw new Error(`Configuration field ${fullKey} has both an inclusive and an exclusive minimum`)
+      return { min: exclusive, min_exclusive: true, max }
+    }
   }
 }
 
@@ -287,7 +301,7 @@ function decodeFieldKind(fullKey: string, type: string, enumValues: unknown, uni
   switch (type) {
     case 'integer':
     case 'float':
-      return { type, unit: decodeNumberUnit(fullKey, unit), range: decodeNumberRange(range) }
+      return { type, unit: decodeNumberUnit(fullKey, unit), range: decodeNumberRange(fullKey, type, range) }
     case 'boolean':
     case 'string':
     case 'text':

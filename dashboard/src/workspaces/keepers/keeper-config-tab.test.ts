@@ -125,6 +125,7 @@ const CONTEXT_AND_RUNTIME_SCHEMA = {
         key: 'max_context_override',
         full_key: 'keeper.max_context_override',
         type: 'integer',
+        range: { kind: 'integer', min_inclusive: null, max_inclusive: null },
         current_value: 400,
         default_value: null,
         provenance: 'keeper',
@@ -202,9 +203,16 @@ function category(id: string, fields: readonly unknown[]) {
   return { id, title: id, field_count: fields.length, fields }
 }
 
+// The server sends a number's bounds with it, open ones as null.
+const OPEN_RANGES: Readonly<Record<string, unknown>> = {
+  integer: { kind: 'integer', min_inclusive: null, max_inclusive: null },
+  float: { kind: 'float', min_inclusive: null, min_exclusive: null, max_inclusive: null },
+}
+
 function keeperField(key: string, type: string, value: unknown, table = 'keeper') {
   return {
     table, key, full_key: `${table}.${key}`, type, current_value: value,
+    ...(type in OPEN_RANGES ? { range: OPEN_RANGES[type] } : {}),
     default_value: null, provenance: 'keeper', value_state: 'written_unshipped', reload_scope: 'next_turn', secret: false, writable: true,
   }
 }

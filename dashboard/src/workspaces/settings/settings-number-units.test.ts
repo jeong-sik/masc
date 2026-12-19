@@ -1,7 +1,8 @@
 import { html } from '../../lib/html'
 import { fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { formatBytes, formatNumberInUnit, formatSeconds, IntervalPicture, NumberPicture, NumberUnitSuffix } from './settings-number-units'
+import { formatBytes, formatNumberInUnit, formatSeconds } from './settings-number-format'
+import { IntervalPicture, NumberPicture, NumberUnitSuffix, sliderScale } from './settings-number-units'
 import { changeValueText } from './settings-change-preview'
 import type { ConfigFieldSpec } from '../../api/config-schema'
 
@@ -14,6 +15,7 @@ describe('number units', () => {
     expect(formatSeconds(3600)).toBe('1시간')
     expect(formatSeconds(3661)).toBe('약 1시간 1분')
     expect(formatSeconds(90_000)).toBe('1일 1시간')
+    expect(formatSeconds(0.001)).toBe('0.001초')
   })
 
   it('reads bytes in binary prefixes', () => {
@@ -24,19 +26,25 @@ describe('number units', () => {
     expect(formatNumberInUnit(1_048_576, 'kibibytes')).toBe('1 GiB')
   })
 
-  it('leaves a count, a plain number and a number without a unit bare', () => {
+  it('leaves a count bare and a plain number or one without a unit as the file holds it', () => {
     expect(formatNumberInUnit(4096, 'count')).toBe('4,096')
-    expect(formatNumberInUnit(8443, 'plain')).toBe('8,443')
+    expect(formatNumberInUnit(8443, 'plain')).toBe('8443')
     expect(formatNumberInUnit(0.7, null)).toBe('0.7')
     expect(formatNumberInUnit(2, 'per_second')).toBe('초당 2')
   })
 
+  it('keeps a small fraction and every whole digit', () => {
+    expect(formatNumberInUnit(0.0004, 'multiple')).toBe('0.0004배')
+    expect(formatNumberInUnit(12_345.6, 'percent')).toBe('12,345.6%')
+  })
+
   it('shows the larger reading beside the box only when it says more', () => {
-    const { container, rerender } = render(html`<${NumberUnitSuffix} value=${300} unit="seconds_between" />`)
+    const { container, rerender } = render(html`<${NumberUnitSuffix} id="u" value=${300} unit="seconds_between" />`)
     expect(container.textContent).toBe('초 · 5분')
-    rerender(html`<${NumberUnitSuffix} value=${30} unit="seconds" />`)
+    expect(container.querySelector('#u')).not.toBeNull()
+    rerender(html`<${NumberUnitSuffix} id="u" value=${30} unit="seconds" />`)
     expect(container.textContent).toBe('초')
-    rerender(html`<${NumberUnitSuffix} value=${7} unit="count" />`)
+    rerender(html`<${NumberUnitSuffix} id="u" value=${7} unit="count" />`)
     expect(container.textContent).toBe('')
   })
 
@@ -57,6 +65,41 @@ describe('number units', () => {
     expect(container.querySelector('.set-interval-band')).not.toBeNull()
     expect(container.textContent).toContain('120번')
   })
+
+  // An interval longer than the window fires 0 times in it; the picture says
+  // how long it waits instead.
+  it('says how long an interval waits when it is longer than the window', () => {
+    const { container } = render(html`<${IntervalPicture} current=${30} next=${7200} />`)
+    const figure = container.querySelector('[data-testid="settings-interval-picture"]')!
+    expect(figure.getAttribute('aria-label')).toBe('지금 1분에 2번, 바꾼 뒤 2시간마다 한 번 실행합니다')
+    expect(container.textContent).not.toContain('0번')
+  })
+})
+
+describe('sliderScale', () => {
+  const float = (min: number, max: number) =>
+    ({ type: 'float', unit: 'multiple', range: { min, min_exclusive: false, max } }) as const
+
+  it('steps a float range by a power of ten and snaps a position onto that grid', () => {
+    const scale = sliderScale(float(0.1, 2), 1)!
+    expect(scale.step).toBe(0.01)
+    expect([scale.min, scale.max]).toEqual([0.1, 2])
+    expect(scale.snap(0.30000000000000004)).toBe(0.3)
+    expect(scale.snap(0.05)).toBe(0.1)
+  })
+
+  it('rounds the slider ends out to the grid and keeps a position inside the field bounds', () => {
+    const scale = sliderScale({ type: 'integer', unit: 'seconds', range: { min: 1, min_exclusive: false, max: 3600 } }, 30)!
+    expect(scale.step).toBe(10)
+    expect([scale.min, scale.max]).toEqual([0, 3600])
+    expect(scale.snap(0)).toBe(1)
+    expect(scale.snap(34)).toBe(30)
+  })
+
+  it('gives no slider to a plain number or a range far wider than the value', () => {
+    expect(sliderScale({ type: 'integer', unit: 'plain', range: { min: 1, min_exclusive: false, max: 65_535 } }, 8935)).toBeNull()
+    expect(sliderScale({ type: 'integer', unit: 'seconds', range: { min: 1, min_exclusive: false, max: 86_400 } }, 60)).toBeNull()
+  })
 })
 
 describe('NumberPicture', () => {
@@ -68,7 +111,8 @@ describe('NumberPicture', () => {
       <${NumberPicture}
         kind=${{ type: 'integer', unit: 'seconds', range: { min: 1, min_exclusive: false, max: 60 } }}
         current=${10}
-        next=${10}
+        written=${10}
+        after=${10}
         defaultValue=${10}
         labelledBy="label"
         disabled=${false}
@@ -88,17 +132,41 @@ describe('NumberPicture', () => {
     const bytes = render(html`
       <${NumberPicture}
         kind=${{ type: 'integer', unit: 'bytes', range: { min: 1, min_exclusive: false, max: 1_073_741_824 } }}
-        current=${1} next=${1} defaultValue=${1} labelledBy="label" disabled=${false} onChange=${vi.fn()}
+        current=${1} written=${1} after=${1} defaultValue=${1} labelledBy="label" disabled=${false} onChange=${vi.fn()}
       />
     `)
     expect(bytes.container.innerHTML).toBe('')
     const open = render(html`
       <${NumberPicture}
         kind=${{ type: 'float', unit: 'seconds', range: { min: 0, min_exclusive: true, max: null } }}
-        current=${1} next=${1} defaultValue=${1} labelledBy="label" disabled=${false} onChange=${vi.fn()}
+        current=${1} written=${1} after=${1} defaultValue=${1} labelledBy="label" disabled=${false} onChange=${vi.fn()}
       />
     `)
     expect(open.container.innerHTML).toBe('')
+  })
+
+  // A slider at the default would claim a value the field does not hold.
+  it('draws no slider while the field holds no number', () => {
+    const { container } = render(html`
+      <${NumberPicture}
+        kind=${{ type: 'integer', unit: 'seconds', range: { min: 1, min_exclusive: false, max: 60 } }}
+        current=${null} written=${null} after=${null} defaultValue=${10}
+        labelledBy="label" disabled=${false} onChange=${vi.fn()}
+      />
+    `)
+    expect(container.querySelector('input[type="range"]')).toBeNull()
+  })
+
+  // A variable that wins over the file keeps deciding how often it runs.
+  it('draws what the server uses after the save, not what the file holds', () => {
+    const { container } = render(html`
+      <${NumberPicture}
+        kind=${{ type: 'integer', unit: 'seconds_between', range: { min: 1, min_exclusive: false, max: null } }}
+        current=${300} written=${60} after=${300} defaultValue=${300}
+        labelledBy="label" disabled=${false} onChange=${vi.fn()}
+      />
+    `)
+    expect(container.querySelectorAll('.set-interval-strip')).toHaveLength(1)
   })
 })
 

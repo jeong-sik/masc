@@ -111,6 +111,7 @@ val handle_keeper_msg_admitted :
   operation_id:Keeper_chat_operation.Operation_id.t ->
   admission_token:Keeper_turn_dispatch_authority.token ->
   input_speaker:Keeper_input_speaker.t ->
+  input_writers:Outside_text_writer.identity list ->
   ?on_text_delta:(string -> unit) ->
   ?on_event:(Agent_core.Types.sse_event -> unit) ->
   ?on_tool_stream_observation:
@@ -125,7 +126,10 @@ val handle_keeper_msg_admitted :
 (** Execute a direct message under an already-held chat admission token. Only
     the Owner operation child uses this path, after atomically claiming the
     latest durable operation body. [input_speaker] is who sent it, decided by
-    the route from the typed request. *)
+    the route from the typed request. [input_writers] is whose words its
+    rendered input carries: the turn adds them to the session record once it
+    has chosen a runtime, and ends before any runtime runs when it cannot
+    (RFC a-turn-that-read-others-text-asks-before-acting-outward §3.5). *)
 
 (** Stop a running keeper agent. *)
 val handle_keeper_down :

@@ -146,6 +146,8 @@
   masc.keeper_types
   masc.keeper_runtime
   masc.keeper_fork
+  ;; The Discord turn context names who wrote each quoted line.
+  masc.outside_text_laws
   masc.keeper_chat_delivery_identity
   masc.keeper_failure_taxonomy
   masc.keeper_toml

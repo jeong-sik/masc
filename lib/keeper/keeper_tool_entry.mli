@@ -85,3 +85,14 @@ val record_native_reads :
     sessionless input has no record. [Error] when they could not be
     recorded: the turn must not run, as a guidance preparation that could
     not be made. *)
+
+val record_input_writers :
+  config:Workspace.config ->
+  meta:Keeper_meta_contract.keeper_meta ->
+  Outside_text_writer.identity list ->
+  (unit, Agent_core.Error.t) result
+(** The step before a direct turn's runtime reads its rendered input: the
+    writers of that input ({!Keeper_input_entry.writers}) go on the record of
+    the Keeper's session, the one its tool calls add to. [Error] when they
+    could not be recorded: the turn must not run, as in
+    {!record_native_reads}. *)

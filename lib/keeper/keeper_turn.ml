@@ -398,6 +398,7 @@ let run_keeper_invocation_turn_admitted_inner
       ~keeper_turn_id
       ~operation_id
       ~(input_speaker : Keeper_input_speaker.t)
+      ~(input_writers : Outside_text_writer.identity list)
       ?on_text_delta
       ?on_event
       ?on_tool_stream_observation
@@ -672,6 +673,15 @@ let run_keeper_invocation_turn_admitted_inner
           ~turn_ref:(Some turn_ref)
           (Keeper_request_failure.Runtime_selection_failed { detail })
       | Ok turn_runtime_id ->
+      (* The writers of the rendered input go on the session record before
+         any runtime reads it (RFC
+         a-turn-that-read-others-text-asks-before-acting-outward §3.5). *)
+      match Keeper_tool_entry.record_input_writers ~config:ctx.config ~meta input_writers with
+      | Error error ->
+        Progress.stop_tracking turn_task_id;
+        let { Keeper_request_failure.cause } = Keeper_request_failure.of_core_error error in
+        dispatch_failed ~class_:Tool_result.Runtime_failure ~turn_ref:(Some turn_ref) cause
+      | Ok () ->
       (* start_keepalive is deferred AFTER run_turn completes.
          Starting it here causes the heartbeat fiber to immediately grab LLM
          slots, starving the synchronous run_turn call (Issue #2610). *)
@@ -1339,6 +1349,7 @@ let run_keeper_invocation_turn_admitted_inner
 let run_keeper_invocation_turn_admitted
       ~operation_id
       ~input_speaker
+      ~input_writers
       ?on_text_delta
       ?on_event
       ?on_tool_stream_observation
@@ -1417,6 +1428,7 @@ let run_keeper_invocation_turn_admitted
       ~keeper_turn_id
       ~operation_id
       ~input_speaker
+      ~input_writers
       ?on_text_delta
       ?on_event
       ?on_tool_stream_observation
@@ -1447,6 +1459,7 @@ let handle_keeper_msg_admitted
       ~operation_id
       ~admission_token:_
       ~input_speaker
+      ~input_writers
       ?on_text_delta
       ?on_event
       ?on_tool_stream_observation
@@ -1460,6 +1473,7 @@ let handle_keeper_msg_admitted
   run_keeper_invocation_turn_admitted
     ~operation_id
     ~input_speaker
+    ~input_writers
     ?on_text_delta
     ?on_event
     ?on_tool_stream_observation

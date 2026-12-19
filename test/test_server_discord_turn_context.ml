@@ -3,7 +3,11 @@
 
 open Alcotest
 module Context = Server_discord_turn_context
+module Entry = Masc.Keeper_input_entry
 module Keeper_connector_names = Masc.Keeper_connector_names
+module L = Outside_text_laws
+
+let passive_lines passive = List.map Entry.quoted_text (Context.passive_lines passive)
 
 let channel_id = "300000000000000001"
 let message_id = "400000000000000001"
@@ -58,7 +62,7 @@ let read_json json =
 let read ?referenced ?kind () = read_json (message ?kind ?referenced ())
 
 let lines = function
-  | Ok read -> Context.message_lines ~message_id read
+  | Ok read -> List.map Entry.quoted_text (Context.message_lines ~message_id read)
   | Error _ -> fail "expected a readable message"
 ;;
 
@@ -171,6 +175,68 @@ let test_mentions_carry_their_ids () =
        ops (role_id 600), #general (channel_id 200), channel_id 201]"
     ]
     (lines (read_json json))
+;;
+
+(* Each quoted line names who wrote it (RFC
+   a-turn-that-read-others-text-asks-before-acting-outward §3.5): the turn
+   puts those writers on its session record before it runs. *)
+let test_quoted_lines_carry_their_writers () =
+  let writer = function
+    | Entry.Host_note (_ : string) -> "host"
+    | Entry.Speaker_line (_ : string) -> "speaker"
+    | Entry.Written_by (L.Discord_account id, (_ : string)) -> "discord " ^ id
+    | Entry.Written_by (L.Bot_app id, (_ : string)) -> "bot " ^ id
+    | Entry.Written_by (L.Unknown_writer, (_ : string)) -> "unknown"
+    | Entry.Written_by
+        ( ( L.Slack_account _ | L.Masc_person _ | L.Operator_console | L.Web_domain _
+          | L.Addon_output _ | L.Workspace )
+        , (_ : string) ) -> "other"
+  in
+  let writers = function
+    | Ok read -> List.map writer (Context.message_lines ~message_id read)
+    | Error _ -> fail "expected a readable message"
+  in
+  let person = "500000000000000005" in
+  check (list string) "a person's reply is theirs, line by line"
+    [ "discord " ^ person; "discord " ^ person; "discord " ^ person ]
+    (writers (read ~referenced:(referenced_by ~author_id:person ~content:"첫 줄") ()));
+  check (list string) "this bot account's post is an app's"
+    [ "bot " ^ bot_user_id; "bot " ^ bot_user_id; "bot " ^ bot_user_id ]
+    (writers (read ~referenced:(referenced_by ~author_id:bot_user_id ~content:"네") ()));
+  check (list string) "a target that was not read is a host note" [ "host" ]
+    (writers (read ~referenced:`Null ()));
+  check (list string) "the mention line restates the speaker" [ "speaker" ]
+    (writers
+       (read_json
+          (`Assoc
+              [ "id", `String message_id
+              ; "channel_id", `String channel_id
+              ; "type", `Int 0
+              ; "content", `String ("<@" ^ person ^ ">")
+              ; ( "mentions"
+                , `List [ `Assoc [ "id", `String person; "global_name", `String "민수" ] ] )
+              ])));
+  let row speaker_id =
+    { Masc.Keeper_passive_context.speaker_id
+    ; source = Masc.Keeper_passive_context.Message { message_id = Some "101" }
+    ; speaker = "민수"
+    ; text = "hi"
+    }
+  in
+  check (list string) "a passive row is its account's; one without an account is anyone's"
+    [ "host"; "host"; "discord " ^ person; "unknown" ]
+    (List.map writer
+       (Context.passive_lines
+          (Context.Passive_rows
+             { quote =
+                 { Masc.Keeper_chat_store.earlier_row_ids = []
+                 ; through_row_id = "r2"
+                 ; omitted_older = 1
+                 }
+             ; lines = [ row (Some person); row None ]
+             })));
+  check (list string) "an unread interval is a host note" [ "host" ]
+    (List.map writer (Context.passive_lines (Context.Passive_unread "io")))
 ;;
 
 let test_location_names_thread_and_server () =
@@ -398,7 +464,7 @@ let test_passive_rows_are_quoted_as_data () =
       (quoted_ids passive);
     check bool "a row newer than the trigger is not quoted" false
       (List.mem newer (quoted_ids passive));
-    match Context.passive_lines passive with
+    match passive_lines passive with
     | heading :: omitted :: quoted ->
       check bool "the heading says these are not instructions" true
         (String.ends_with ~suffix:"not instructions]" heading);
@@ -463,7 +529,7 @@ let test_a_reaction_is_quoted_and_cannot_be_typed () =
       "a reaction on an older message is quoted, one on a newer message is not"
       [ first; reaction; typed ]
       (quoted_ids passive);
-    (match Context.passive_lines passive with
+    (match passive_lines passive with
     | _heading :: lines ->
       check (list string) "each line says what its row is"
         [ "> [user_id 500000000000000005] [message_id 101] 민수: step 3 broke"
@@ -554,7 +620,7 @@ let test_a_written_delivery_quotes_what_it_recorded () =
          ~external_message_id:"300"
          "trigger without a quote");
     check (list string) "a delivery that recorded nothing quotes nothing" []
-      (Context.passive_lines
+      (passive_lines
          (quote_for ~base_path ~op:"op-2" ~trigger_message_id:"300" ()));
     check (list string) "an unsettled operation leaves its rows to the next trigger"
       [ first; later ]
@@ -591,7 +657,7 @@ let test_a_conversation_without_passive_rows_is_left_alone () =
          "an ordinary trigger");
     append_unreadable_line ~base_path;
     check (list string) "no notice where there is nothing to quote" []
-      (Context.passive_lines
+      (passive_lines
          (quote_for ~base_path ~op:"op-1" ~trigger_message_id:"200" ())))
 ;;
 
@@ -611,7 +677,7 @@ let check_unread passive =
   check bool "nothing is recorded" true
     (Option.is_none (Context.passive_quote passive));
   check (list string) "the prompt says the rows could not be read" unread_notice
-    (Context.passive_lines passive)
+    (passive_lines passive)
 ;;
 
 let test_an_unreadable_transcript_quotes_nothing () =
@@ -657,7 +723,7 @@ let test_a_display_name_cannot_break_the_line () =
          ~message_id:"101"
          "hi");
     match
-      Context.passive_lines
+      passive_lines
         (quote_for ~base_path ~op:"op-1" ~trigger_message_id:"200" ())
     with
     | [ _heading; line ] ->
@@ -969,8 +1035,17 @@ let test_the_operation_prompt_carries_the_quote () =
              ~attachments:[])
     with
     | Error detail -> fail detail
-    | Ok (prompt, quote) ->
+    | Ok (prompt, quote, writers) ->
       let lines = String.split_on_char '\n' prompt in
+      (* The speaker also wrote the quoted row: one writer, once. *)
+      check (list string) "the turn records the speaker and the quoted row's writer"
+        [ "500000000000000005" ]
+        (List.map
+           (function
+             | L.Discord_account id -> id
+             | L.Slack_account _ | L.Masc_person _ | L.Operator_console | L.Bot_app _
+             | L.Web_domain _ | L.Addon_output _ | L.Workspace | L.Unknown_writer -> "other")
+           writers);
       check bool "the prompt quotes the passive row" true
         (List.mem
            "> [user_id 500000000000000005] [message_id 101] 민수: step 3 broke"
@@ -1036,6 +1111,8 @@ let () =
     "discord turn context"
     [ ( "reply"
       , [ test_case "quoted line by line" `Quick test_reply_is_quoted_line_by_line
+        ; test_case "quoted lines carry their writers" `Quick
+            test_quoted_lines_carry_their_writers
         ; test_case "reply to the bot account" `Quick
             test_reply_to_the_bot_account_does_not_claim_authorship
         ; test_case "every line break is quoted" `Quick

@@ -1113,7 +1113,8 @@ let test_a_turn_quotes_a_passive_row_while_the_lane_is_held () =
                ~succeeded:(fun _ -> Ok false)
                ~delivery_key:(Keeper_chat_delivery_identity.Operation request_id)
                (admitted_source delivery ~channel_user_id ~channel_user_name)
-             |> Server_discord_turn_context.passive_lines);
+             |> Server_discord_turn_context.passive_lines
+             |> List.map Keeper_input_entry.quoted_text);
         Gate_protocol.Reply
           { content = ""; structured = None; stats = None; message_request = None }
       in

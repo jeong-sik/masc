@@ -748,6 +748,7 @@ let dispatch_keeper_msg_stream_admitted
       ctx
       ~message
       ~input_speaker
+      ~input_writers
   =
   let name = Keeper_tool_name.(to_string Keeper_msg) in
   let ctx = resolve_ctx ctx ~name in
@@ -756,6 +757,7 @@ let dispatch_keeper_msg_stream_admitted
       ~operation_id
       ~admission_token
       ~input_speaker
+      ~input_writers
       ?on_text_delta
       ?on_event
       ?on_tool_stream_observation

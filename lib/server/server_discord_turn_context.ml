@@ -247,6 +247,12 @@ let one_line value =
 let reply_lines ~message_id:replying = function
   | Not_a_reply -> []
   | Reply { message_id; author_id; author_name; from_this_bot; content; attachment_names } ->
+    (* The bot account's own post is an app's text, whoever it spoke for. *)
+    let writer =
+      match from_this_bot with
+      | Some true -> Outside_text_laws.Bot_app author_id
+      | Some false | None -> Outside_text_laws.Discord_account author_id
+    in
     let author =
       match from_this_bot with
       | Some true ->
@@ -276,34 +282,40 @@ let reply_lines ~message_id:replying = function
         ]
       | lines -> lines
     in
-    Printf.sprintf
-      "[message_id %s replies to %s, message_id %s]"
-      replying
-      author
-      message_id
-    :: body
+    List.map
+      (fun line -> Keeper_input_entry.Written_by (writer, line))
+      (Printf.sprintf
+         "[message_id %s replies to %s, message_id %s]"
+         replying
+         author
+         message_id
+       :: body)
   | Reply_target_unnamed ->
-    [ Printf.sprintf
-        "[message_id %s is a reply, but Discord did not name the message it answers]"
-        replying
+    [ Keeper_input_entry.Host_note
+        (Printf.sprintf
+          "[message_id %s is a reply, but Discord did not name the message it answers]"
+          replying)
     ]
   | Reply_target_deleted { message_id } ->
-    [ Printf.sprintf
-        "[message_id %s replies to a deleted message, message_id %s]"
-        replying
-        message_id
+    [ Keeper_input_entry.Host_note
+        (Printf.sprintf
+          "[message_id %s replies to a deleted message, message_id %s]"
+          replying
+          message_id)
     ]
   | Reply_target_not_returned { message_id } ->
-    [ Printf.sprintf
-        "[message_id %s replies to message_id %s, which Discord did not return]"
-        replying
-        message_id
+    [ Keeper_input_entry.Host_note
+        (Printf.sprintf
+          "[message_id %s replies to message_id %s, which Discord did not return]"
+          replying
+          message_id)
     ]
   | Reply_unchecked unread ->
-    [ Printf.sprintf
-        "[Whether message_id %s replies to another message could not be checked: %s]"
-        replying
-        (unread_reason unread)
+    [ Keeper_input_entry.Host_note
+        (Printf.sprintf
+          "[Whether message_id %s replies to another message could not be checked: %s]"
+          replying
+          (unread_reason unread))
     ]
 ;;
 
@@ -324,10 +336,11 @@ let message_lines ~message_id { reply; mentioned } =
     match mentioned with
     | [] -> []
     | mentioned ->
-      [ Printf.sprintf
-          "[message_id %s mentions: %s]"
-          message_id
-          (String.concat ", " (List.map mentioned_label mentioned))
+      [ Keeper_input_entry.Speaker_line
+          (Printf.sprintf
+             "[message_id %s mentions: %s]"
+             message_id
+             (String.concat ", " (List.map mentioned_label mentioned)))
       ]
   in
   mentions @ reply_lines ~message_id reply
@@ -559,7 +572,9 @@ let passive_quote = function
 let passive_lines = function
   | No_passive_rows -> []
   | Passive_unread _ ->
-    [ "[earlier messages in this conversation could not be read, so none are quoted]" ]
+    [ Keeper_input_entry.Host_note
+        "[earlier messages in this conversation could not be read, so none are quoted]"
+    ]
   | Passive_rows { quote; lines } ->
     let heading =
       "[messages and reactions in this conversation that did not ask you to \
@@ -597,8 +612,14 @@ let passive_lines = function
                ^ one_line reaction.reacted_message_id
                ^ "] "
            in
-           "> " ^ account ^ record ^ one_line speaker ^ ": " ^ one_line text)
+           let writer =
+             match speaker_id with
+             | Some id -> Outside_text_laws.Discord_account id
+             | None -> Outside_text_laws.Unknown_writer
+           in
+           Keeper_input_entry.Written_by
+             (writer, "> " ^ account ^ record ^ one_line speaker ^ ": " ^ one_line text))
         lines
     in
-    (heading :: omitted) @ rendered
+    List.map (fun line -> Keeper_input_entry.Host_note line) (heading :: omitted) @ rendered
 ;;

@@ -262,30 +262,30 @@ let approval_gate_for_speaker (speaker : Keeper_chat_store.speaker) ~create =
    turn stamps on the User message it creates. The Librarian
    reads the conversation, not the chat store, so the speaker has to travel
    with the message. *)
-let input_speaker_of_parts ~sender ~channel ~channel_user_id ~channel_user_name =
+let input_person_of_parts ~sender ~channel ~channel_user_id ~channel_user_name =
   match sender with
-  | Sender_keeper keeper_id -> Keeper_input_speaker.Person (Keeper_input_speaker.Keeper keeper_id)
-  | Agent_session name -> Keeper_input_speaker.Person (Keeper_input_speaker.Agent_session name)
+  | Sender_keeper keeper_id -> Keeper_input_speaker.Keeper keeper_id
+  | Agent_session name -> Keeper_input_speaker.Agent_session name
   | Route_speaker ->
     if String.trim channel_user_id <> "" then
-      Keeper_input_speaker.Person
-        (Keeper_input_speaker.External
-           { Keeper_input_speaker.channel =
-               (let ch = String.trim channel in
-                if ch = "" then "gate" else ch)
-           ; user_id = Some channel_user_id
-           ; user_name =
-               (let name = String.trim channel_user_name in
-                if name = "" then None else Some name)
-           })
-    else Keeper_input_speaker.Person Keeper_input_speaker.Owner
+      Keeper_input_speaker.External
+        { Keeper_input_speaker.channel =
+            (let ch = String.trim channel in
+             if ch = "" then "gate" else ch)
+        ; user_id = Some channel_user_id
+        ; user_name =
+            (let name = String.trim channel_user_name in
+             if name = "" then None else Some name)
+        }
+    else Keeper_input_speaker.Owner
 
 let input_speaker_of_request payload =
-  input_speaker_of_parts
-    ~sender:payload.sender
-    ~channel:payload.channel
-    ~channel_user_id:payload.channel_user_id
-    ~channel_user_name:payload.channel_user_name
+  Keeper_input_speaker.Person
+    (input_person_of_parts
+       ~sender:payload.sender
+       ~channel:payload.channel
+       ~channel_user_id:payload.channel_user_id
+       ~channel_user_name:payload.channel_user_name)
 
 let combined_turn_instructions ~turn_instructions ~surface_context =
   let ctx_text =
@@ -566,6 +566,9 @@ type operation_payload =
   { payload : keeper_chat_stream_request
   ; source : Keeper_chat_operation_payload.decoded_source
   ; entry : Keeper_input_entry.t  (* This operation as one tagged input. *)
+  ; input_writers : Outside_text_writer.identity list
+      (* Whose words the turn's rendered input carries
+         ({!Keeper_input_entry.writers}). *)
   ; passive_quote : Keeper_chat_store.passive_quote option
       (* What the prompt quotes from the conversation's passive rows; the
          turn's user row records it. *)
@@ -935,13 +938,22 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
       ~surface_context:input.surface_context
   in
   let sender = request_sender_of_source source in
+  let speaker =
+    input_person_of_parts
+      ~sender
+      ~channel:source.channel
+      ~channel_user_id:source.channel_user_id
+      ~channel_user_name:source.channel_user_name
+  in
   let entry =
-    { Keeper_input_entry.speaker =
-        input_speaker_of_parts
-          ~sender
-          ~channel:source.channel
-          ~channel_user_id:source.channel_user_id
-          ~channel_user_name:source.channel_user_name
+    { Keeper_input_entry.speaker = Keeper_input_speaker.Person speaker
+    ; writer =
+        Keeper_input_entry.speaker_writer
+          ~accounts_off:Keeper_turn_principal.accounts_off
+          ~dashboard_sender:(Keeper_chat_operation_payload.dashboard_writer source)
+          ~surface:source.surface
+          ~reply_to:source.continuation_channel
+          speaker
     ; surface = source.surface
     ; received_at
     ; reply_to = source.continuation_channel
@@ -1043,6 +1055,7 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
     { payload
     ; source
     ; entry
+    ; input_writers = Keeper_input_entry.writers entries
     ; passive_quote = Server_discord_turn_context.passive_quote passive
     }
 ;;
@@ -1124,6 +1137,7 @@ let execute_keeper_stream_tool_streaming
       ~agent_name
       ~message
       ~input_speaker
+      ~input_writers
       ~continuation_channel
       ~on_text_delta
   =
@@ -1167,6 +1181,7 @@ let execute_keeper_stream_tool_streaming
           ~continuation_channel
           ~message
           ~input_speaker
+          ~input_writers
       in
       match dispatched with
       | Some (Keeper_turn.Turn_settled { result; reply_capture }) ->
@@ -1586,6 +1601,9 @@ type turn_submission =
       ; extra_mentions : Keeper_identity.Keeper_id.t list
       ; passive_quote : Keeper_chat_store.passive_quote option
       ; dashboard_sender : Authz_types.User_id.t option
+      ; input_writers : Outside_text_writer.identity list
+          (* Whose words the turn's rendered input carries. The turn adds
+             them to its session record before it runs. *)
       }
 
 let queued_turn_failure_kind_to_string = function
@@ -2210,10 +2228,10 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
             ~start_time
             detail
         in
-        let operation_id, admission_token =
+        let operation_id, admission_token, input_writers =
           match submission with
-          | Owner_operation { operation_id; admission_token; _ } ->
-            operation_id, admission_token
+          | Owner_operation { operation_id; admission_token; input_writers; _ } ->
+            operation_id, admission_token, input_writers
         in
         let payload_identity =
           let direct_target =
@@ -2264,7 +2282,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
                 ~sw:request_sw
                 ~clock
                 state ~agent_name ~message:direct_message
-                ~input_speaker:(input_speaker_of_request payload) ~on_event
+                ~input_speaker:(input_speaker_of_request payload) ~input_writers ~on_event
                 ~on_tool_stream_observation
                 ~on_tool_result_ready
                 ?approval_gate
@@ -3610,6 +3628,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                      ; dashboard_sender =
                          Keeper_chat_operation_payload.dashboard_writer
                            operation_payload.source
+                     ; input_writers = operation_payload.input_writers
                      })
                 ~state
                 ~clock
@@ -4331,7 +4350,8 @@ module For_testing = struct
       ()
     |> Result.map (fun built ->
       ( Keeper_invocation_contract.direct_message_prompt built.payload.direct_message
-      , built.passive_quote ))
+      , built.passive_quote
+      , built.input_writers ))
     |> Result.map_error operation_payload_error_to_string
   ;;
 

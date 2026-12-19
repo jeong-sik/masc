@@ -5,6 +5,7 @@
   masc_test_deps
   masc.auth
   masc.keeper_chat_delivery_identity
+  masc.keeper_runtime
   masc.outside_text_laws
   masc.runtime
   alcotest

@@ -5,6 +5,7 @@
 import { KeeperDetailTabs } from './keeper-detail-tabs'
 import { html } from '../../lib/html'
 import {
+  Fragment,
   useEffect,
   useRef,
   useState,
@@ -12,6 +13,7 @@ import {
   type SyntheticEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react'
+import { createPortal } from 'react-dom'
 import { useFocusScope } from '../../../design-system/headless-react/use-focus-scope'
 import {
   activeWorkspaceId,
@@ -56,7 +58,7 @@ import {
 } from './keepers-api'
 import { KEEPER_RETRYING_LABEL } from '../../api/keeper-diagnostics'
 import type { KeeperEntityTab } from '../../routes/router'
-import { isMobileViewport, pushShellToast } from '../../shell/shell-state'
+import { isMobileViewport, isPhoneOnItsSide, keeperBarSlot, pushShellToast } from '../../shell/shell-state'
 import { formatTurnLaneLabel } from './chat-blocks'
 import { turnDoing } from './turn-doing'
 import type { KeeperLaneFailure, KeeperRosterItem, KeeperToolApprovalModesData } from './types'
@@ -408,7 +410,21 @@ export function KeeperHeader(props: KeeperHeaderProps) {
     props.onDeleted()
   }
 
-  return html`
+  // A phone on its side has height for one bar above the conversation: the
+  // one-row header joins the Keeper's name there, and the bar names the tabs.
+  const barSlot = props.compact && isPhoneOnItsSide.value ? keeperBarSlot.value : null
+  // A failed request says so in a row of its own, which the one-row bar has no room for:
+  // there it stays in place, above the conversation.
+  const statusRow = statusMessage && html`
+    <div
+      className="ap-error"
+      data-tone=${statusMessage.tone}
+      role="alert"
+    >
+      ${statusMessage.text}
+    </div>
+  `
+  const header = html`
     <header className="kp-hero" data-compact=${props.compact ? 'true' : undefined}>
       <div className="kp-hero-top kp-hero-columns">
         <div className="kp-hero-id">
@@ -470,6 +486,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                 triggerTestId="keeper-meta-menu"
                 popoverTestId="keeper-meta-popover"
                 popoverClassName="kp-meta-popover"
+                fitViewport=${barSlot !== null}
                 role="dialog"
                 ariaLabel=${metaName}
                 triggerTitle=${[
@@ -746,17 +763,9 @@ export function KeeperHeader(props: KeeperHeaderProps) {
               `}
       </div>
 
-      ${statusMessage && html`
-        <div
-          className="ap-error"
-          data-tone=${statusMessage.tone}
-          role="alert"
-        >
-          ${statusMessage.text}
-        </div>
-      `}
+      ${!barSlot && statusRow}
 
-      <${KeeperDetailTabs} activeTab=${props.activeTab} panelId=${props.panelId} onSelectTab=${props.onSelectTab} />
+      ${!barSlot && html`<${KeeperDetailTabs} activeTab=${props.activeTab} panelId=${props.panelId} onSelectTab=${props.onSelectTab} />`}
 
       ${deleteOpen && html`
         <div
@@ -819,4 +828,5 @@ export function KeeperHeader(props: KeeperHeaderProps) {
       `}
     </header>
   `
+  return barSlot ? html`<${Fragment}>${createPortal(header, barSlot)}${statusRow}<//>` : header
 }

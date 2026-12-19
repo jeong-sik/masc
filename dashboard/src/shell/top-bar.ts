@@ -72,6 +72,7 @@ import {
   inboxUncheckedSources,
   isMobileViewport,
   isPhoneOnItsSide,
+  keeperBarSlot,
   openCommandPalette,
   probeBuildConnectionInfo,
   pushShellToast,
@@ -504,6 +505,11 @@ function DiskPressurePill({ session }: { readonly session: AuthSession }) {
   `
 }
 
+// A stable ref, so the slot is set once when it mounts and cleared when it goes.
+const holdKeeperBarSlot = (element: HTMLDivElement | null): void => {
+  keeperBarSlot.value = element
+}
+
 export function TopBar(): ReactElement {
   const route = currentRoute.value
   const barTabsRef = useRef<HTMLElement>(null)
@@ -636,6 +642,7 @@ export function TopBar(): ReactElement {
           <${ShellIcon} name="back" size=${22} />
         </a>
         <strong className="ap-mobile-title">${route.entityId}</strong>
+        ${isPhoneOnItsSide.value && html`<div className="ap-mobile-title-tail" ref=${holdKeeperBarSlot} />`}
       `}
       ${mobilePicker
         ? html`

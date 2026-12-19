@@ -266,6 +266,9 @@ export const isPhoneOnItsSide = computed<boolean>(() => {
     : viewportHeight.value <= PHONE_SHORT_SIDE_MAX && viewportWidth.value > viewportHeight.value
 })
 export const isCompactDesktop = computed<boolean>(() => viewportWidth.value <= 1440)
+// The place in a sideways phone's Keeper bar, after the name, where the
+// Keeper's one-row header goes (top-bar.ts holds it, keeper-header.ts fills it).
+export const keeperBarSlot = signal<HTMLElement | null>(null)
 
 export const railPreferredExpanded = signal<boolean>(readInitialRailExpanded())
 
@@ -1918,6 +1921,7 @@ export function resetShellStateForTests(): void {
     viewportWidth.value = 1440
     viewportHeight.value = 900
     screenShortSide.value = null
+    keeperBarSlot.value = null
     railPreferredExpanded.value = true
     activeOverlay.value = null
     commandPaletteOpen.value = false

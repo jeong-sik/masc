@@ -2,8 +2,11 @@
 
 // React's development build reports two children under one key on console.error.
 import { html } from '../../lib/html'
-import { cleanup, fireEvent, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { keeperBarSlot, screenShortSide, viewportHeight, viewportWidth } from '../../shell/shell-state'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import { KeeperHeader } from './keeper-header'
 import { decodeKeeperRoster } from './keepers-api'
 import type { KeeperRosterItem, KeeperWaitingHead } from './types'
@@ -24,6 +27,71 @@ const queued = (what: string): KeeperWaitingHead => ({
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+})
+
+describe('the Keeper header on a phone on its side', () => {
+  it('joins the bar after the name above a conversation, and opens its menu in the top layer', () => {
+    const bar = document.createElement('div')
+    document.body.append(bar)
+    const size = { width: viewportWidth.value, height: viewportHeight.value, short: screenShortSide.value }
+    const props = (compact: boolean) => html`<${KeeperHeader} keeper=${keeper([queued('이벤트 큐')])} activeTab="chat" compact=${compact}
+      onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`
+    try {
+      act(() => { viewportWidth.value = 926; viewportHeight.value = 428; screenShortSide.value = 428; keeperBarSlot.value = bar })
+      const view = render(props(true))
+      const hero = bar.querySelector('header.kp-hero')
+      expect(hero).not.toBeNull()
+      expect(view.container.querySelector('header.kp-hero')).toBeNull()
+      // The bar holds the tab picker already.
+      expect(hero!.querySelector('.kp-detail-nav')).toBeNull()
+      expect(hero!.querySelector('[data-testid="keeper-meta-popover"], .pm-popover')).toBeNull()
+      fireEvent.click(view.getByTestId('keeper-meta-menu'))
+      expect(bar.querySelector('[data-testid="keeper-meta-popover"]')?.getAttribute('data-viewport')).toBe('true')
+
+      // Any other tab keeps its full header in place.
+      view.rerender(props(false))
+      expect(bar.querySelector('header.kp-hero')).toBeNull()
+      expect(view.container.querySelector('header.kp-hero')).not.toBeNull()
+
+      // Upright, the conversation's header stays in place too.
+      view.rerender(props(true))
+      act(() => { viewportWidth.value = 428; viewportHeight.value = 926 })
+      expect(bar.querySelector('header.kp-hero')).toBeNull()
+      expect(view.container.querySelector('header.kp-hero')).not.toBeNull()
+    } finally {
+      act(() => { viewportWidth.value = size.width; viewportHeight.value = size.height; screenShortSide.value = size.short; keeperBarSlot.value = null })
+      bar.remove()
+    }
+  })
+
+  it('says a failed request in place above the conversation, not in the one-row bar', async () => {
+    const bar = document.createElement('div')
+    document.body.append(bar)
+    const size = { width: viewportWidth.value, height: viewportHeight.value, short: screenShortSide.value }
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ error: { message: '연결 끊김' } }, { status: 500 }))
+    const active_turn = {
+      lane: 'chat_operation', started_at_unix: 10,
+      preview: {
+        status_text: '', activity: 'waiting', open_activities: null, preparation: null, work_context: null,
+        text_tail: '', last_tool: null, last_failure: null, runtime_id: 'rt-1', updated_at_unix: 11, revision: null,
+      },
+    } satisfies KeeperRosterItem['active_turn']
+    try {
+      act(() => {
+        authSession.value = makeSignedInSession({ role: 'admin' })
+        viewportWidth.value = 926; viewportHeight.value = 428; screenShortSide.value = 428; keeperBarSlot.value = bar
+      })
+      const view = render(html`<${KeeperHeader} keeper=${{ ...keeper([]), active_turn }} activeTab="chat" compact=${true}
+        onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`)
+      fireEvent.click(bar.querySelector<HTMLButtonElement>('[data-interrupt="true"]')!)
+      await waitFor(() => expect(view.container.querySelector('[role="alert"]')?.textContent).toContain('Interrupt Turn 실패'))
+      expect(bar.querySelector('[role="alert"]')).toBeNull()
+    } finally {
+      act(() => { viewportWidth.value = size.width; viewportHeight.value = size.height; screenShortSide.value = size.short; keeperBarSlot.value = null })
+      resetAuthStateForTests()
+      bar.remove()
+    }
+  })
 })
 
 describe('the waiting rows of the Keeper header', () => {

@@ -12,34 +12,9 @@ type extraction_error
 
 val extraction_error_to_string : extraction_error -> string
 
-type slot_refusal =
-  { slot_id : string
-  ; cause : Agent_core.Exact_output.admission_error
-  }
-
-(** Render each rejected slot and its typed admission cause once, for the
-    exclusion WARN and the all-slots-refused error. *)
-val slot_reason_pairs : ?sep:string -> slot_refusal list -> string
-
-type preflight_selection =
-  { selected_slots : Runtime_exact_output_registry.selected_slot list
-  ; unusable : slot_refusal list
-  }
-
-val preflight_slots
-  :  requirement:Agent_core.Exact_output.output_requirement
-  -> selected_slots:Runtime_exact_output_registry.selected_slot list
-  -> messages:Llm_provider.Types.message list
-  -> (preflight_selection, extraction_error) result
-(** The pre-flight over the ladder: the selected slots whose request projected
-    and the slots this run is without (id and typed admission cause). *)
-
-type served_slot =
+type served_slot = Keeper_librarian_walk.served_slot =
   | Api_slot of string
-      (** An API slot, named by its exact-output flow candidate id. *)
   | Cli_slot of string
-      (** A CLI slot, named by its lane runtime id -- the id a CLI's
-          {!Keeper_lane_cli_oneshot.input_capacity} carries. *)
 
 val served_slot_id : served_slot -> string
 
@@ -60,14 +35,19 @@ val run_best_effort
            that write succeeds. Must only update caller-owned in-memory state,
            without I/O, yielding or raising. *)
   -> ?cli_runner:Keeper_lane_cli_oneshot.runner
-       (** Injectable effect edge for the cli lane-slot fallback walked after
-           catalog exhaustion; [None] spawns the real official client. *)
+       (** Injectable effect edge for the lane's CLI slots, walked in the
+           lane's one slot list; [None] spawns the real official client. *)
   -> base_path:string
   -> keepers_dir:string
   -> keeper_id:string
   -> Keeper_librarian.input
   -> unit
-(** Execute one working-context organization pass for pending sources. *)
+(** Execute one working-context organization pass for pending sources: one
+    walk over the [librarian_exact] lane's slots, HTTP and CLI alike, in the
+    order the lane gives them. An HTTP slot the request cannot be written for
+    is left out before the walk. The run record names the slot that
+    answered, else the slot the walk stopped at, else the last slot it
+    visited. *)
 
 module For_testing : sig
   val cause_input_refusals
@@ -78,6 +58,10 @@ module For_testing : sig
 
   val classified_error_detail : classified_error -> string
   val classified_error_kind : classified_error -> failure_kind
+
+  val classified_error_evidence : classified_error -> Keeper_exact_walk_failure.t
+  (** What the walk's receipt says about the input; empty for a pass that
+      walked no slot. *)
 
   val execute_working_context_classified
     :  ?cli_runner:Keeper_lane_cli_oneshot.runner

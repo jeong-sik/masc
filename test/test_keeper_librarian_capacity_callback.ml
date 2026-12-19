@@ -186,6 +186,47 @@ let test_held_cli_observation_round_trips () =
       (Result.is_error (Shared.cli_observation_of_yojson (observation until))))
     [0.0; -1.0; Float.nan; Float.infinity]
 
+(* RFC exact-lane-walks-one-slot-list 3.7: a run no slot answered names the
+   last slot its walk visited, of either kind. The HTTP slot fails first and
+   both CLI slots after it, so the run names the second CLI slot. *)
+let test_a_failed_run_names_the_last_visited_slot ~base_path ~registry () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let net = env#net and clock = env#clock in
+  Eio_context.with_test_env ~net ~clock ~mono_clock:env#mono_clock ~sw @@ fun () ->
+  Masc_http_client.with_scoped_pool ~sw ~env @@ fun () ->
+  Fixture.with_official_client_runtimes @@ fun () ->
+  let keeper_id = "failed-run-selected-slot" in
+  let server = Fixture.start_server ~sw ~net ~clock
+    (Fixture.Reply_with (fun _ _ -> `Internal_server_error, "{}")) in
+  ignore (Fixture.publish_registry ~lane_id:"librarian_exact"
+    ~slot_ids:[ "selected-slot-http" ]
+    ~cli_slot_ids:[ Fixture.cli_primary_runtime; Fixture.cli_secondary_runtime ]
+    (Fixture.resolver_snapshot ~source:"failed run selected slot"
+       [ { Fixture.id = "selected-slot-http"; base_url = server.base_url } ])
+    : Runtime_exact_output_registry.t);
+  let input : Keeper_librarian.input =
+    { turn_ref = Ids.Turn_ref.make ~trace_id:keeper_id ~absolute_turn:1
+    ; goal_context = Keeper_librarian.No_task
+    ; keeper_id = Masc_test_deps.keeper_id_fixture keeper_id
+    ; keeper_instructions = "Preserve evidence."
+    ; working_context = Keeper_librarian_context.empty } in
+  let cli_calls = ref [] in
+  let cli_runner ~runtime:{Runtime_instance.id=runtime_id;_} ~system_prompt:_ ~output_schema:_ ~prompt:_ =
+    cli_calls := !cli_calls @ [runtime_id];
+    Error (Fusion_official_client.Setup_failure "fixture failure") in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  Runtime.run_best_effort ~cli_runner ~base_path ~keepers_dir ~keeper_id input;
+  Alcotest.(check int) "the HTTP slot was sent the request" 1 (Fixture.post_count server);
+  Alcotest.(check (list string)) "both CLI slots ran after it"
+    [Fixture.cli_primary_runtime; Fixture.cli_secondary_runtime] !cli_calls;
+  match List.filter (fun (run : Runs.run) -> String.equal run.actor keeper_id)
+      (Runs.list_runs registry) with
+  | [ { status = Runs.Completed { selected_slot; _ }; _ } ] ->
+    Alcotest.(check (option string)) "the run names the last slot it visited"
+      (Some Fixture.cli_secondary_runtime) selected_slot
+  | _ -> Alcotest.fail "expected one completed Librarian run"
+
 let () =
   let base_path = Filename.temp_dir "librarian-capacity-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
@@ -223,6 +264,8 @@ let () =
          test_native_context_receipt_flags;
        Alcotest.test_case "a held CLI observation survives the stored form" `Quick
          test_held_cli_observation_round_trips];
+     "run record", [Alcotest.test_case "a failed run names the last slot it visited" `Quick
+       (test_a_failed_run_names_the_last_visited_slot ~base_path ~registry)];
      "actual HTTP outcomes", [
       (* An API slot states its limit in provider prose, which this process
          cannot read back into a number, so it reports none. *)

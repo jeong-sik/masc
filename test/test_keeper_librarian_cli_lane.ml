@@ -12,6 +12,7 @@ module Runtime = Masc.Keeper_librarian_runtime
 module Current = Masc.Keeper_memory_os_current
 module Cli = Masc.Keeper_lane_cli_oneshot
 module Fixture = Exact_output_fixture
+module Failure = Masc.Keeper_exact_walk_failure
 
 let served_slot =
   testable
@@ -456,6 +457,41 @@ let test_complete_domain_rejection_reaches_http_successor () =
   | Error error -> fail (Runtime.For_testing.classified_error_detail error)
 ;;
 
+(* A slot whose answer the lane rejected leaves an invalid-output veto that a
+   later slot's size refusal does not lift: the walk's evidence does not read
+   as an input-capacity refusal. *)
+let test_a_rejected_answer_vetoes_a_later_size_refusal () =
+  with_eio @@ fun ~sw ~net ~clock ~base_path ->
+  Fixture.with_official_client_runtimes @@ fun () ->
+  let rejected = Fixture.start_server ~sw ~net ~clock
+    (Fixture.Reply (Fixture.openai_response (`Assoc []))) in
+  let size = Fixture.start_server ~sw ~net ~clock
+    (Fixture.Reply_with (fun _ _ ->
+       `Request_entity_too_large,
+       {|{"error":{"message":"fixture body limit","type":"invalid_request_error"}}|})) in
+  ignore (Fixture.publish_registry ~lane_id:"librarian_exact"
+    ~slot_ids:[ "librarian-rejected-answer"; "librarian-size-refusal" ]
+    (Fixture.resolver_snapshot ~source:"librarian invalid-output veto"
+       [ { Fixture.id = "librarian-rejected-answer"; base_url = rejected.base_url }
+       ; { Fixture.id = "librarian-size-refusal"; base_url = size.base_url } ])
+    : Runtime_exact_output_registry.t);
+  let runner ~runtime:_ ~system_prompt:_ ~output_schema:_ ~prompt:_ =
+    fail "no CLI slot is declared, so none may run"
+  in
+  match execute ~net ~clock ~base_path ~runner with
+  | Ok _ -> fail "a rejected answer and a size refusal must not answer"
+  | Error error ->
+    let evidence = Runtime.For_testing.classified_error_evidence error in
+    check int "the rejecting slot answered" 1 (Fixture.post_count rejected);
+    check int "the later slot was sent the request" 1 (Fixture.post_count size);
+    check bool "the later slot's refusal names the input's size" true
+      evidence.Failure.named_input_capacity;
+    check bool "the earlier rejected answer stays an invalid-output veto" true
+      evidence.Failure.invalid_output;
+    check bool "the veto keeps the walk from reading as an input-capacity refusal" false
+      (Failure.refuses_input_capacity evidence)
+;;
+
 let test_incomplete_reply_exposes_typed_body_deadline () =
   with_eio @@ fun ~sw ~net ~clock ~base_path:_ ->
   let first = Fixture.start_server ~sw ~net ~clock
@@ -505,6 +541,8 @@ let () =
             (fun () -> test_invalid_provider_response_runs_cli ~requires_token_measurement:true ())
         ; test_case "CLI prompt drift remains distinct from no CLI declaration" `Quick
             test_cli_prompt_drift_is_not_reported_as_no_cli_declaration
+        ; test_case "a rejected answer vetoes a later size refusal" `Quick
+            test_a_rejected_answer_vetoes_a_later_size_refusal
         ] )
     ]
 ;;

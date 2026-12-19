@@ -69,8 +69,8 @@ let exact_lane_reference ~owner ~key id =
    The sibling lanes' [slots] are deliberately not checked here, and this is
    the one part of the old validation that stays verifier-only: their [slots]
    are consumed exclusively through [Runtime_exact_output_registry] (e.g.
-   [Keeper_librarian_runtime.resolve_librarian_slots] never resolves a slot
-   id as a runtime directly), which admits each id against the AGENT_CORE
+   [Keeper_librarian_walk.resolve] never resolves a slot id as a runtime
+   directly), which admits each id against the AGENT_CORE
    catalog and keeps a rejected id as a soft, reported drop rather than a load
    failure -- [hitl_auto_judge] holds a catalog-only [slots] id today, and the
    registry's own top-of-file comment is explicit that "a runtime.toml

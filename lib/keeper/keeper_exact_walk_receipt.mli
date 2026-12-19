@@ -4,9 +4,6 @@
     This is not worker wire, execution authority, or a Memory disposition. *)
 type t
 
-(** The evidence of one AGENT_CORE flow: what it bound, sent, measured and
-    observed. An HTTP step holds the flow of its one slot. *)
-type http
 type visit = private { ordinal:int; candidate_id:string }
 type response_family = Responses_codec | Other_codec
 (** [Other_codec] combines every non-Responses HTTP codec. *)
@@ -15,19 +12,6 @@ type observed_status = Queued | In_progress | Completed | Failed | Incomplete | 
 type lifecycle = Observed_status of observed_status | Ambiguous_envelope | Unreadable_json
 type response_observation = private { visit:visit; call_id:string; family:response_family;
   http_status:int option; body_sha256:string option; lifecycle:lifecycle option }
-
-val http_failure :
-  callback_error_to_string:('callback_error -> string) ->
-  rejection_to_string:('rejection -> string) ->
-  ('callback_error, 'rejection) Agent_core.Exact_output.validated_flow_error -> http
-(** Capture real immutable flow, generation, measurement and semantic evidence.
-    Diagnostic renderers never determine policy. *)
-
-val http_failure_evidence : http -> Keeper_exact_walk_failure.t
-(** What the flow's failed visits and rejected answers say about the input. *)
-val http_generation_dispatch : http -> Agent_core.Exact_output.generation_dispatch_fact
-(** HTTP generation only. Measurement and official-client dispatch remain
-    separate observations, not provider acceptance/billing evidence. *)
 
 val of_walk :
   callback_error_to_string:('record_error -> string) ->
@@ -38,9 +22,10 @@ val of_walk :
   (t, string) result
 (** The receipt of one {!Exact_lane_slots.walk}. [declared] is the lane's
     complete effective declaration in its order, not current configuration.
-    [excluded] names the declared HTTP slots left out before the walk: ones
-    left out for a size refusal on record
-    (RFC-exact-request-skips-a-slot-that-refused-its-input 3.2).
+    [excluded] names the declared HTTP slots left out before the walk: for
+    the Add-on host, ones left out for a size refusal on record
+    (RFC-exact-request-skips-a-slot-that-refused-its-input 3.2); for the
+    working-context Librarian, ones the request could not be written for.
 
     Each slot the walk passed is a step in the order it passed them: held,
     passed as full, or visited and failed. A walk that answered or stopped
@@ -90,3 +75,15 @@ val http_slot_answers : t -> (http_slot * http_slot_answer) list
 val answered_slot : t -> string option
 (** [Some slot] only for a walk that a slot answered and the host accepted;
     [None] for exhausted, stopped or unwalked calls. *)
+
+val failure_evidence : t -> Keeper_exact_walk_failure.t
+(** What the walk's steps say about the input, combined in step order: a
+    held slot as its account's rest, an HTTP flow as its failed visits and
+    rejected answers, a failed CLI slot as its observation. A slot passed as
+    full, unfit, or stopped at without a visit says nothing about it.
+    Diagnostic renderers never determine this evidence. *)
+
+val generation_dispatch : t -> Agent_core.Exact_output.generation_dispatch_fact
+(** [Generation_dispatch_started] when any HTTP step's flow sent a generation
+    request. Measurement and official-client runs are separate observations,
+    not provider acceptance or billing evidence. *)

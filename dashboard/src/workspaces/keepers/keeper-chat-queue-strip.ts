@@ -210,7 +210,7 @@ export function KeeperChatQueueStrip(props: KeeperChatQueueStripProps) {
                   </span>
                 `}
                 ${!isExpanded && queuedOps.length > 1 && html`
-                  <span className="kp-pill kp-queue-more">+${queuedOps.length - 1}</span>
+                  <span className="kp-pill">+${queuedOps.length - 1}</span>
                 `}
               </button>
             `

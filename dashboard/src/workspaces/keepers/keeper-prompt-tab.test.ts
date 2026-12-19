@@ -357,6 +357,7 @@ describe('Keeper → Prompt Time-Machine', () => {
     click('[data-testid="keeper-prompt-filter-memory"]')
     await flushUi()
     expect(container.querySelectorAll('[data-testid="keeper-prompt-block"]')).toHaveLength(1)
+    expect(container.querySelector('[data-testid="keeper-prompt-filter-memory"]')?.getAttribute('aria-pressed')).toBe('true')
 
     // Scrub to historical turn #6 via timeline chip
     click('[data-turn-ref="trace-one#6"]')

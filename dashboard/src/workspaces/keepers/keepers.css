@@ -2044,10 +2044,6 @@ details[open] > .kp-sub-summary::before {
   margin-right: var(--sp-1);
 }
 
-.kp-queue-more {
-  flex-shrink: 0;
-}
-
 .kp-queue-header-right {
   display: inline-flex;
   align-items: center;

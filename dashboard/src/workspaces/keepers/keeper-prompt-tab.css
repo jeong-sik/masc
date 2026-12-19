@@ -180,6 +180,7 @@
 .kpt-turn-meta {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--sp-1);
   font-size: var(--fs-11);
   color: var(--fg-2);
@@ -187,8 +188,12 @@
 
 /* A badge is a chip (design-system chip-* tokens); its tone names a diff state. */
 .kpt-badge {
-  display: inline-flex;
-  align-items: center;
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   height: var(--chip-h);
   padding: 0 var(--chip-pad-x);
   border: 0;
@@ -208,7 +213,6 @@
 .kpt-badge[data-tone='changed'] { background: var(--warn-soft); color: var(--warn-fg); }
 .kpt-badge[data-tone='unchanged'] { color: var(--fg-3); }
 .kpt-badge[data-tone='info'] { background: var(--info-soft); color: var(--info-fg); }
-.kpt-badge[data-tone='accent'] { background: var(--brass-soft); color: var(--brass-1); }
 
 /* ── Context Window & Cache Breakdown Strip ── */
 .kpt-ctx-strip {

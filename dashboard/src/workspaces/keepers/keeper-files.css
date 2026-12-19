@@ -85,6 +85,10 @@
   gap: var(--sp-2);
 }
 
+.kp-shared-file-head > .kp-pill {
+  flex-shrink: 0;
+}
+
 .kp-shared-binary {
   flex-direction: column;
   align-items: flex-start;

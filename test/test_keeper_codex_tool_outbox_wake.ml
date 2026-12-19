@@ -209,7 +209,7 @@ let test_paused_owner_keeps_its_result () =
     retain config (receipt "turn-paused");
     pulse config;
     check bool "recovery does not unpause" true entry.meta.paused;
-    check bool "recovery does not start an owner fiber" false (Atomic.get entry.fiber_wakeup);
+    check bool "recovery does not start an owner fiber" false (Keeper_wake_flag.get entry.fiber_wakeup);
     check int "paused owner keeps its unread receipt" 1
       (List.length (Keeper_client_tool_outbox.receipt_ids (snapshot config)));
     check int "one durable notification waits for normal admission" 1 (List.length (pending config)))

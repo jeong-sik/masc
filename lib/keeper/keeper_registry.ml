@@ -411,7 +411,7 @@ let wakeup_running_entry ~intent (entry : registry_entry) =
        failing phase refused them. *)
     (match entry.phase with
      | Keeper_state_machine.Running ->
-       Atomic.set entry.fiber_wakeup true;
+       Keeper_wake_flag.set entry.fiber_wakeup true;
        Signaled
      | Keeper_state_machine.Offline
      | Keeper_state_machine.Crashed
@@ -1068,7 +1068,7 @@ let prepare_fiber_launch ~base_path name =
   (match get ~base_path name with
    | Some entry ->
      Atomic.set entry.fiber_stop false;
-     Atomic.set entry.fiber_wakeup false;
+     Keeper_wake_flag.set entry.fiber_wakeup false;
      if Atomic.exchange entry.cadence_sleeping false then
        Dashboard_observation_commit.written ~base_path:entry.base_path ~scope:`Workspace `Telemetry;
      Atomic.set entry.waiting_for_inference false
@@ -1094,7 +1094,7 @@ let prepare_fiber_launch ~base_path name =
 
 let prepare_fiber_launch_for_lifecycle token (entry : registry_entry) =
   Atomic.set entry.fiber_stop false;
-  Atomic.set entry.fiber_wakeup false;
+  Keeper_wake_flag.set entry.fiber_wakeup false;
   if Atomic.exchange entry.cadence_sleeping false then
     Dashboard_observation_commit.written ~base_path:entry.base_path ~scope:`Workspace `Telemetry;
   Atomic.set entry.waiting_for_inference false;

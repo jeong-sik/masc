@@ -565,9 +565,9 @@ let register_with_state_result
     ; phase
     ; conditions
     ; fiber_stop = Atomic.make false
-    ; fiber_wakeup = Atomic.make false
+    ; fiber_wakeup = Keeper_wake_flag.create ~base_path ~keeper:name
     ; cadence_sleeping = Atomic.make false
-    ; cycle_before_turn = Atomic.make false
+    ; cycle_before_turn = Keeper_wake_flag.create ~base_path ~keeper:name
     ; event_queue
     ; event_queue_owner
     ; started_at = Time_compat.now ()
@@ -884,9 +884,9 @@ let register_restarting_internal ?lifecycle_token ?intake_token ~base_path name 
     ; phase
     ; conditions
     ; fiber_stop = Atomic.make false
-    ; fiber_wakeup = Atomic.make false
+    ; fiber_wakeup = Keeper_wake_flag.create ~base_path ~keeper:name
     ; cadence_sleeping = Atomic.make false
-    ; cycle_before_turn = Atomic.make false
+    ; cycle_before_turn = Keeper_wake_flag.create ~base_path ~keeper:name
     ; event_queue
     ; event_queue_owner
     ; started_at = Time_compat.now ()
@@ -1061,7 +1061,7 @@ let finish_unregistration entry =
   (* The watchdog and heartbeat fibers retain [entry] in their closures.
      Removing the map binding therefore must also signal that exact lane. *)
   Atomic.set entry.fiber_stop true;
-  Atomic.set entry.fiber_wakeup true;
+  Keeper_wake_flag.set entry.fiber_wakeup true;
   if entry.phase = Running then decr_running_count_clamped ();
   (* The sizes measured of the Keeper's history go with its registration. A
      walk still running keeps answering and keeps nothing; an entry restored

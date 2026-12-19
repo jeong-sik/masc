@@ -184,7 +184,7 @@ let register_running ~(config : Workspace.config) name =
 (* Whether the running Keeper [name] was told to wake now. *)
 let woken_now ~(config : Workspace.config) name =
   match Masc.Keeper_registry.get ~base_path:config.base_path name with
-  | Some entry -> Atomic.get entry.fiber_wakeup
+  | Some entry -> Masc.Keeper_wake_flag.get entry.fiber_wakeup
   | None -> Alcotest.failf "%s is not registered" name
 
 (* Each wake leaves one row in its Keeper's queue and no schedule. The row's
@@ -1814,7 +1814,7 @@ let test_boot_nonce_event_ids_and_group_all_idle () =
         (List.length (coordinator_rows ()));
       (* 5. A wake latched for rev-b finds only the carried row. No turn
          opens for that row, so the group is seen idle again. *)
-      Atomic.set rev_b.fiber_wakeup true;
+      Masc.Keeper_wake_flag.set rev_b.fiber_wakeup true;
       Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-a" ();
       Alcotest.(check int)
         "a latched wake with only a carried row leaves its Keeper idle" 3
@@ -1847,7 +1847,7 @@ let test_boot_nonce_event_ids_and_group_all_idle () =
         (List.length (coordinator_rows ()));
       (* 7. With no wake latched the same row waits for the periodic
          boundary, and its Keeper is free until then. *)
-      Atomic.set rev_b.fiber_wakeup false;
+      Masc.Keeper_wake_flag.set rev_b.fiber_wakeup false;
       Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-a" ();
       Alcotest.(check int)
         "a row queued without a wake leaves its Keeper idle" 4
@@ -1855,16 +1855,16 @@ let test_boot_nonce_event_ids_and_group_all_idle () =
       (* 8. rev-b's heartbeat took the wake and started its cycle, and the
          cycle waits behind rev-b's chat turn. No wake is latched any more;
          the cycle still opens a turn for the message. *)
-      Atomic.set rev_b.cycle_before_turn true;
+      Masc.Keeper_wake_flag.set rev_b.cycle_before_turn true;
       Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-a" ();
       Alcotest.(check int)
         "a cycle before its turn with a row to read keeps the group at work" 4
         (List.length (coordinator_rows ()));
-      Atomic.set rev_b.cycle_before_turn false;
+      Masc.Keeper_wake_flag.set rev_b.cycle_before_turn false;
       (* 9. A [now] row is work the group has not started. The delivery
          latches a wake; the row keeps rev-b at work without it. *)
       queue_for_rev_b ~event_id:"ev-waking" ~wake:Patchbay_first_class.Wake_now;
-      Atomic.set rev_b.fiber_wakeup false;
+      Masc.Keeper_wake_flag.set rev_b.fiber_wakeup false;
       Patchbay_runtime.on_keeper_idle ~config ~now ~keeper_name:"rev-a" ();
       Alcotest.(check int)
         "a row waiting to open a turn keeps the group at work" 4

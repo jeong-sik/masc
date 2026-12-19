@@ -4034,7 +4034,7 @@ let test_cancelled_occurrence_recovery_does_not_enqueue_again () =
         | Ok started -> started.request
         | Error err -> fail (Schedule_store.store_error_to_string err)
       in
-      Atomic.set entry.fiber_wakeup false;
+      Keeper_wake_flag.set entry.fiber_wakeup false;
       (match
          Server_schedule_consumers.consumer.dispatch
            config
@@ -4052,7 +4052,7 @@ let test_cancelled_occurrence_recovery_does_not_enqueue_again () =
        | Error (Schedule_runner.Terminal_dispatch_rejection detail) ->
          fail ("initial schedule occurrence dispatch was terminal: " ^ detail));
       check bool "initial cancelled dispatch wakes lane" true
-        (Atomic.get entry.fiber_wakeup);
+        (Keeper_wake_flag.get entry.fiber_wakeup);
       let pending_state =
         Keeper_event_queue_persistence.load_state_result ~base_path ~keeper_name
         |> function
@@ -4145,7 +4145,7 @@ let test_cancelled_occurrence_recovery_does_not_enqueue_again () =
        | Ok (_, 1) -> ()
        | Ok (_, recovered) -> failf "expected one recovered schedule, got %d" recovered
        | Error err -> fail (Schedule_store.store_error_to_string err));
-      Atomic.set entry.fiber_wakeup false;
+      Keeper_wake_flag.set entry.fiber_wakeup false;
       let retried = tick_ok config ~now:205.0 in
       (match List.hd retried.dispatches with
        | { status = Schedule_runner.Dispatch_succeeded
@@ -4701,16 +4701,16 @@ let test_wake_received_during_a_turn_survives_its_finish () =
        let observation_token = Keeper_turn_observation_token.fresh () in
        Keeper_registry.mark_turn_started ~turn_id:1 ~observation_token ~base_path
          ~wake:Keeper_registry.Chat_request keeper_name;
-       Atomic.set entry.fiber_wakeup false;
+       Keeper_wake_flag.set entry.fiber_wakeup false;
        let request = create_keeper_wake_schedule
            ~recurrence:(Schedule_domain.Interval { interval_sec = 60 }) config in
        let delivered = tick_ok config ~now:(request.due_at +. 1.0) in
        let occurrence_id = single_occurrence_id delivered in
        check bool "schedule signals the owner during its active turn" true
-         (Atomic.get entry.fiber_wakeup);
+         (Keeper_wake_flag.get entry.fiber_wakeup);
        Keeper_registry.mark_turn_finished ~observation_token ~base_path keeper_name;
        check bool "finishing the active turn preserves the pending wake" true
-         (Atomic.get entry.fiber_wakeup);
+         (Keeper_wake_flag.get entry.fiber_wakeup);
        let pending_ids =
          Keeper_registry_event_queue.snapshot ~base_path keeper_name
          |> Keeper_event_queue.to_list
@@ -4830,10 +4830,10 @@ let test_due_schedule_wakes_live_keeper_with_proactive_disabled () =
       Keeper_registry.For_testing.unregister ~base_path keeper_name)
     (fun () ->
        let request = create_keeper_wake_schedule config in
-       Atomic.set entry.fiber_wakeup false;
+       Keeper_wake_flag.set entry.fiber_wakeup false;
        let result = tick_ok config ~now:201.0 in
        check bool "due schedule signals the live owner" true
-         (Atomic.get entry.fiber_wakeup);
+         (Keeper_wake_flag.get entry.fiber_wakeup);
        match
          Schedule_store.last_wake_for_schedule_instance
            (Schedule_store.read_state config)

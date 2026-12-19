@@ -432,7 +432,7 @@ let test_late_predecessor_cannot_finish_successor () =
     ~base_path:base name
     (Some { Keeper_registry.sr_runtime_id = "successor-runtime"; sr_model = Some "successor-model" });
   let before = entry () in
-  Atomic.set before.fiber_wakeup true;
+  Masc.Keeper_wake_flag.set before.fiber_wakeup true;
   fire_before_turn a_hooks;
   List.iter (fun observation_token ->
     Keeper_registry.record_turn_progress ~observation_token
@@ -456,7 +456,7 @@ let test_late_predecessor_cannot_finish_successor () =
     true (before == after);
   check bool "successor retains ownership" true
     (Masc.Keeper_turn_observation_token.equal b (live ()).observation_token);
-  check bool "successor wakeup survives" true (Atomic.get after.fiber_wakeup);
+  check bool "successor wakeup survives" true (Masc.Keeper_wake_flag.get after.fiber_wakeup);
   let json = Observer.snapshot_to_json (Observer.observe after) in
   check int "dashboard still sees successor tools" 2
     (J.member "live_turn" json |> J.member "active_tool_count" |> J.to_int);
@@ -466,12 +466,12 @@ let test_late_predecessor_cannot_finish_successor () =
     (completed.current_turn_observation = None);
   check bool "own finish records completion" true
     (Option.is_some completed.last_completed_turn);
-  Atomic.set completed.fiber_wakeup true;
+  Masc.Keeper_wake_flag.set completed.fiber_wakeup true;
   finish a;
   finish b;
   check bool "duplicate finishes preserve completed entry" true (completed == entry ());
   check bool "duplicate finish preserves a newly signalled wakeup" true
-    (Atomic.get (entry ()).fiber_wakeup)
+    (Masc.Keeper_wake_flag.get (entry ()).fiber_wakeup)
 ;;
 
 let test_run_state_waiting_when_running_idle () =

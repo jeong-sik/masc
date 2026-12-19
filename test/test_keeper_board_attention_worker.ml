@@ -2188,7 +2188,7 @@ let test_a_failed_walk_reaches_the_keeper_once () =
          ; detail = "provider refused the request"
          })
   in
-  Atomic.set owner.fiber_wakeup false;
+  Masc.Keeper_wake_flag.set owner.fiber_wakeup false;
   (match
      ok
        "execution error"
@@ -2227,7 +2227,7 @@ let test_a_failed_walk_reaches_the_keeper_once () =
    | [ (candidate_id, Event_queue.Judgment_failed, urgency) ]
      when String.equal candidate_id persisted.candidate_id && urgency = failure_urgency -> ()
    | _ -> Alcotest.fail "the Keeper queue does not hold one failure fact at the laws' urgency");
-  Alcotest.(check bool) "no owner wake for a failure fact" false (Atomic.get owner.fiber_wakeup);
+  Alcotest.(check bool) "no owner wake for a failure fact" false (Masc.Keeper_wake_flag.get owner.fiber_wakeup);
   (* The same Board event recorded again is the same candidate. *)
   (match A.record ~base_path (candidate ()) with
    | A.Duplicate { status = A.Consumed _; _ } -> ()

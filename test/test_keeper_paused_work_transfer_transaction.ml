@@ -1128,7 +1128,7 @@ let test_transfer_projects_outbox_sorts_urgency_and_wakes_target () =
     let target_entry =
       Keeper_registry.For_testing.register ~base_path to_keeper target_meta
     in
-    Atomic.set target_entry.fiber_wakeup false;
+    Keeper_wake_flag.set target_entry.fiber_wakeup false;
     let outcome =
       Transaction.transfer_pending config ~from_keeper ~to_keeper request
       |> Result.map_error Transaction.error_to_string
@@ -1158,7 +1158,7 @@ let test_transfer_projects_outbox_sorts_urgency_and_wakes_target () =
     Alcotest.(check bool)
       "running target lane received wakeup signal"
       true
-      (Atomic.get target_entry.fiber_wakeup))
+      (Keeper_wake_flag.get target_entry.fiber_wakeup))
 ;;
 
 module Fresh = Masc_test_deps.Fresh_process

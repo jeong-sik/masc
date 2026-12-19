@@ -2325,7 +2325,7 @@ let test_idle_duration_never_stops_keeper () =
       check bool "precondition: fiber_stop clear"
         false (Atomic.get reg.fiber_stop);
       check bool "precondition: fiber_wakeup clear"
-        false (Atomic.get reg.fiber_wakeup);
+        false (Masc.Keeper_wake_flag.get reg.fiber_wakeup);
       check bool "precondition: done unresolved"
         true (Option.is_none (Eio.Promise.peek reg.done_p));
       let ctx : _ Keeper_types_profile.context =
@@ -2345,7 +2345,7 @@ let test_idle_duration_never_stops_keeper () =
       check bool "idle duration does not request stop" false
         (Atomic.get reg.fiber_stop);
       check bool "idle duration does not synthesize wake" false
-        (Atomic.get reg.fiber_wakeup);
+        (Masc.Keeper_wake_flag.get reg.fiber_wakeup);
       check bool "idle Keeper lane remains live" true
         (Option.is_none (Eio.Promise.peek reg.done_p));
       (match Reg.get ~base_path:config.base_path name with

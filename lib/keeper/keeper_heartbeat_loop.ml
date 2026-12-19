@@ -1656,7 +1656,7 @@ let run_keepalive_unified_turn
                 run_keeper_cycle
                   ~on_turn_started:(fun () ->
                     turn_started := true;
-                    Atomic.set registry_entry.cycle_before_turn false;
+                    Keeper_wake_flag.set registry_entry.cycle_before_turn false;
                     decided_channel := Some turn_decision.channel;
                     pulse_cause := Keeper_turn_pulse.cause_of_decision turn_decision;
                     record_replay_owned_turn_started_reactions
@@ -1895,7 +1895,7 @@ let run_heartbeat_loop
       (ctx : _ context)
       (m : keeper_meta)
       (stop : bool Atomic.t)
-      ~(wakeup : bool Atomic.t)
+      ~(wakeup : Keeper_wake_flag.t)
       ~(cadence_sleeping : bool Atomic.t)
   : unit
   =
@@ -1963,7 +1963,7 @@ let run_heartbeat_loop
          cycle ends without one. Set ahead of the yield: the wake that started
          this cycle is already consumed, and the Keeper's group reads this in
          its place ([Patchbay_runtime.keeper_status]). *)
-      Atomic.set registry_entry.cycle_before_turn true;
+      Keeper_wake_flag.set registry_entry.cycle_before_turn true;
       (* Yield before each heartbeat cycle to prevent N keeper fibers
                from monopolizing the Eio scheduler during CPU-bound phases
                (tool filtering, snapshot construction, prompt building). *)
@@ -2115,7 +2115,7 @@ let run_heartbeat_loop
             Keeper_keepalive_signal.post_turn_complete_heartbeat ~turn_running;
             r)
         in
-        Atomic.set registry_entry.cycle_before_turn false;
+        Keeper_wake_flag.set registry_entry.cycle_before_turn false;
         let turn_outcome, stall_retry_pending =
           let count, after_failure =
             settle_stall_retry
@@ -2373,7 +2373,7 @@ let run_heartbeat_loop
         (* The wake that ended the sleep is consumed, and the invalidation
            below can suspend. The next cycle is before its turn from here. A
            stop leaves through the [finally] that clears this. *)
-        Atomic.set registry_entry.cycle_before_turn true;
+        Keeper_wake_flag.set registry_entry.cycle_before_turn true;
         if not
              (Runtime.same_keeper_dispatch dispatch_snapshot
                 (Runtime.keeper_dispatch_snapshot ~keeper_name:m.name))
@@ -2401,7 +2401,7 @@ let run_heartbeat_loop
     (fun () ->
       Fun.protect
         ~finally:(fun () ->
-          Atomic.set registry_entry.cycle_before_turn false;
+          Keeper_wake_flag.set registry_entry.cycle_before_turn false;
           Keeper_keepalive_signal.clear_at_tick_pending
             ~base_path:ctx.config.base_path
             ~keeper_name:m.name)

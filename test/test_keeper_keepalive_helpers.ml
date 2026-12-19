@@ -243,10 +243,17 @@ let make_board_resume_meta name =
   | Ok meta -> meta
 ;;
 
+(* A wake flag of no registered Keeper, for a sleep on its own. *)
+let wake_flag raised =
+  let flag = Keeper_wake_flag.create ~base_path:"/sleep-test" ~keeper:"sleep-test" in
+  Keeper_wake_flag.set flag raised;
+  flag
+;;
+
 let test_directed_wake_cuts_configured_sleep () =
   Eio_main.run (fun env ->
     let stop = Atomic.make false in
-    let wakeup = Atomic.make true in
+    let wakeup = wake_flag true in
     let outcome =
       KKS.interruptible_sleep
         ~clock:(Eio.Stdenv.clock env)
@@ -258,13 +265,13 @@ let test_directed_wake_cuts_configured_sleep () =
       (match outcome with
        | KKS.Woken -> true
        | KKS.Stopped | KKS.Timeout -> false);
-    check bool "wake atomic is consumed" false (Atomic.get wakeup))
+    check bool "wake atomic is consumed" false (Keeper_wake_flag.get wakeup))
 ;;
 
 let test_explicit_stop_cuts_configured_sleep () =
   Eio_main.run (fun env ->
     let stop = Atomic.make true in
-    let wakeup = Atomic.make false in
+    let wakeup = wake_flag false in
     let outcome =
       KKS.interruptible_sleep
         ~clock:(Eio.Stdenv.clock env)
@@ -282,7 +289,7 @@ let test_cadence_wake_consumes_only_active_sleep () =
   Eio_main.run (fun env ->
     let clock = Eio.Stdenv.clock env in
     let stop = Atomic.make false in
-    let wakeup = Atomic.make false in
+    let wakeup = wake_flag false in
     let cadence_sleeping = Atomic.make false in
     let outcome = ref None in
     Eio.Fiber.both
@@ -312,7 +319,7 @@ let test_cadence_wake_consumes_only_active_sleep () =
 let test_cadence_handshake_precedes_duration_resolution () =
   Eio_main.run (fun env ->
     let stop = Atomic.make false in
-    let wakeup = Atomic.make false in
+    let wakeup = wake_flag false in
     let cadence_sleeping = Atomic.make false in
     let handshake_was_visible = ref false in
     let outcome =
@@ -342,7 +349,7 @@ let test_backoff_sleep_serves_a_wakeup_only_after_the_duration () =
   Eio_main.run (fun env ->
     let clock = Eio.Stdenv.clock env in
     let stop = Atomic.make false in
-    let wakeup = Atomic.make true in
+    let wakeup = wake_flag true in
     let duration = 0.05 in
     let started = Eio.Time.now clock in
     let outcome =
@@ -362,13 +369,13 @@ let test_backoff_sleep_serves_a_wakeup_only_after_the_duration () =
       (match outcome with
        | KKS.Woken -> true
        | KKS.Stopped | KKS.Timeout -> false);
-    check bool "wake atomic is consumed" false (Atomic.get wakeup))
+    check bool "wake atomic is consumed" false (Keeper_wake_flag.get wakeup))
 ;;
 
 let test_backoff_sleep_without_a_wakeup_times_out () =
   Eio_main.run (fun env ->
     let stop = Atomic.make false in
-    let wakeup = Atomic.make false in
+    let wakeup = wake_flag false in
     let outcome =
       KKS.interruptible_sleep
         ~wake_policy:KKS.Serve_wakeup_after_duration
@@ -386,7 +393,7 @@ let test_backoff_sleep_without_a_wakeup_times_out () =
 let test_stop_still_cuts_a_backoff_sleep () =
   Eio_main.run (fun env ->
     let stop = Atomic.make true in
-    let wakeup = Atomic.make true in
+    let wakeup = wake_flag true in
     let outcome =
       KKS.interruptible_sleep
         ~wake_policy:KKS.Serve_wakeup_after_duration
@@ -404,7 +411,7 @@ let test_stop_still_cuts_a_backoff_sleep () =
 let test_dependency_change_interrupts_provider_rest () =
   Eio_main.run (fun env ->
     let stop = Atomic.make false in
-    let wakeup = Atomic.make true in
+    let wakeup = wake_flag true in
     let invalidated = ref false in
     let outcome =
       KKS.interruptible_sleep
@@ -415,7 +422,7 @@ let test_dependency_change_interrupts_provider_rest () =
     in
     check bool "dependency changes re-evaluate the lane before provider release" true
       (match outcome with KKS.Woken -> true | KKS.Stopped | KKS.Timeout -> false);
-    check bool "the queued wake is consumed once" false (Atomic.get wakeup))
+    check bool "the queued wake is consumed once" false (Keeper_wake_flag.get wakeup))
 ;;
 
 let test_board_goal_keyword_overlap_is_not_wake_reason () =
@@ -820,7 +827,7 @@ let test_exact_mentions_deliver_and_wake_each_lane_independently () =
             match Keeper_registry.get ~base_path:config.base_path keeper_name with
             | Some entry ->
               check bool (keeper_name ^ " independently woken") true
-                (Atomic.get entry.fiber_wakeup)
+                (Keeper_wake_flag.get entry.fiber_wakeup)
             | None -> fail (keeper_name ^ " registry entry missing"))
          [ "alpha"; "beta" ])
 ;;
@@ -863,7 +870,7 @@ let test_mixed_address_signal_is_dropped_at_routing () =
        match Keeper_registry.get ~base_path:config.base_path "alpha" with
        | Some entry ->
          check bool "mixed-address target not woken" false
-           (Atomic.get entry.fiber_wakeup)
+           (Keeper_wake_flag.get entry.fiber_wakeup)
        | None -> fail "alpha registry entry missing")
 ;;
 
@@ -899,7 +906,7 @@ let test_paused_exact_mention_is_durable_without_wake () =
        match Keeper_registry.get ~base_path:config.base_path meta.name with
        | Some entry ->
          check bool "paused lane wake hint remains false" false
-           (Atomic.get entry.fiber_wakeup)
+           (Keeper_wake_flag.get entry.fiber_wakeup)
        | None -> fail "paused registry entry missing")
 ;;
 
@@ -939,7 +946,7 @@ let test_restarting_exact_mention_is_durable_with_deferred_wake () =
        match Keeper_registry.get ~base_path:config.base_path meta.name with
        | Some entry ->
          check bool "Restarting lane keeps deferred wake hint" false
-           (Atomic.get entry.fiber_wakeup)
+           (Keeper_wake_flag.get entry.fiber_wakeup)
        | None -> fail "Restarting registry entry missing")
 ;;
 
@@ -1084,7 +1091,7 @@ let test_thread_signal_for_a_swept_post_delivers_nothing () =
        check int "lane queue stays empty" 0 (board_queue_length config meta.name);
        match Keeper_registry.get ~base_path:config.base_path meta.name with
        | Some entry ->
-         check bool "lane not woken" false (Atomic.get entry.fiber_wakeup)
+         check bool "lane not woken" false (Keeper_wake_flag.get entry.fiber_wakeup)
        | None -> fail "sweptlane registry entry missing")
 ;;
 
@@ -1153,7 +1160,7 @@ let test_comment_on_own_post_wakes_the_author () =
        match Keeper_registry.get ~base_path:config.base_path meta.name with
        | Some entry ->
          check bool "author woken by a comment on its own post" true
-           (Atomic.get entry.fiber_wakeup)
+           (Keeper_wake_flag.get entry.fiber_wakeup)
        | None -> fail "posterlane registry entry missing")
 ;;
 
@@ -1232,7 +1239,7 @@ let test_vote_on_own_post_wakes_the_author_once () =
         | Some entry ->
           (* #54342: votes use Carry wake policy — durably queued for the
              Keeper's next turn without triggering an immediate wakeup storm. *)
-          check bool "vote carries without immediate wakeup" false (Atomic.get entry.fiber_wakeup)
+          check bool "vote carries without immediate wakeup" false (Keeper_wake_flag.get entry.fiber_wakeup)
         | None -> fail "voterlane registry entry missing");
        (* Same voter, same direction: Already_voted, nothing new to act on. *)
        (match Board_dispatch.vote ~reader:Masc_board_handlers.Board_access.Operator ~voter:"external-voter" ~post_id ~direction:Board.Up with
@@ -1829,7 +1836,7 @@ let test_committed_board_action_retains_unavailable_routing action () =
   check bool "the retained row carries what its delivery would: a vote or reaction rides the next turn" true
     (selection.source.urgency = Keeper_event_queue.Low);
   let entry = Option.get (Keeper_registry.get ~base_path:config.base_path meta.name) in
-  check bool "unavailable routing requests no owner wake" false (Atomic.get entry.fiber_wakeup);
+  check bool "unavailable routing requests no owner wake" false (Keeper_wake_flag.get entry.fiber_wakeup);
   (match Keeper_world_observation.pending_board_event_of_stimulus
     ~base_path:config.base_path ~meta selection.source with
    | Error {error=Board.Read_source_unavailable _;_} -> ()
@@ -2242,7 +2249,7 @@ let test_at_tick_pending_interrupts_long_sleep_at_staggered_tick () =
     let base_path = "/tmp/test-at-tick-sleep" in
     let keeper_name = "at-tick-sleeper" in
     let stop = Atomic.make false in
-    let wakeup = Atomic.make false in
+    let wakeup = wake_flag false in
     let cadence_sleeping = Atomic.make false in
     let now_ref = ref 1000.0 in
     let outcome = ref None in
@@ -2329,7 +2336,7 @@ let test_board_signal_enqueues_policy_urgency_before_wake () =
        let reset_wake_state () =
          KKS.clear_at_tick_pending ~base_path:config.base_path ~keeper_name:target.name;
          match Keeper_registry.get ~base_path:config.base_path target.name with
-         | Some entry -> Atomic.set entry.fiber_wakeup false
+         | Some entry -> Keeper_wake_flag.set entry.fiber_wakeup false
          | None -> fail "alpha registry entry missing"
        in
        (* 1. Keeper-authored @alpha mention -> At_tick -> Normal urgency, no immediate wake, pending at-tick deadline set *)
@@ -2349,7 +2356,7 @@ let test_board_signal_enqueues_policy_urgency_before_wake () =
        check bool "keeper mention enqueues Normal urgency (not Immediate)" true
          (urgency_for_post keeper_mention.signal.post_id = Keeper_event_queue.Normal);
        check bool "keeper mention does not set immediate wakeup" false
-         (Atomic.get (Option.get (Keeper_registry.get ~base_path:config.base_path target.name)).fiber_wakeup);
+         (Keeper_wake_flag.get (Option.get (Keeper_registry.get ~base_path:config.base_path target.name)).fiber_wakeup);
        check bool "keeper mention registers staggered at-tick deadline" true
          (Option.is_some
             (KKS.at_tick_deadline_opt ~base_path:config.base_path ~keeper_name:target.name));
@@ -2370,7 +2377,7 @@ let test_board_signal_enqueues_policy_urgency_before_wake () =
        check bool "persisted keeper mention enqueues Normal urgency" true
          (urgency_for_post persisted_mention.signal.post_id = Keeper_event_queue.Normal);
        check bool "persisted keeper mention does not set immediate wakeup" false
-         (Atomic.get (Option.get (Keeper_registry.get ~base_path:config.base_path target.name)).fiber_wakeup);
+         (Keeper_wake_flag.get (Option.get (Keeper_registry.get ~base_path:config.base_path target.name)).fiber_wakeup);
        (* 3. Human-authored @alpha mention -> Now -> Immediate urgency + immediate wakeup *)
        reset_wake_state ();
        let human_mention =
@@ -2388,7 +2395,7 @@ let test_board_signal_enqueues_policy_urgency_before_wake () =
        check bool "human mention enqueues Immediate urgency" true
          (urgency_for_post human_mention.signal.post_id = Keeper_event_queue.Immediate);
        check bool "human mention triggers immediate wakeup" true
-         (Atomic.get (Option.get (Keeper_registry.get ~base_path:config.base_path target.name)).fiber_wakeup);
+         (Keeper_wake_flag.get (Option.get (Keeper_registry.get ~base_path:config.base_path target.name)).fiber_wakeup);
        (* 4. Vote on alpha's own post -> Carry -> Low urgency, no immediate wake, no at-tick deadline *)
        reset_wake_state ();
        let own_post_id =
@@ -2411,7 +2418,7 @@ let test_board_signal_enqueues_policy_urgency_before_wake () =
        check bool "vote enqueues Low urgency (Carry, not Normal)" true
          (urgency_for_post own_post_id = Keeper_event_queue.Low);
        check bool "vote does not trigger immediate wakeup" false
-         (Atomic.get (Option.get (Keeper_registry.get ~base_path:config.base_path target.name)).fiber_wakeup);
+         (Keeper_wake_flag.get (Option.get (Keeper_registry.get ~base_path:config.base_path target.name)).fiber_wakeup);
        check bool "vote does not register an at-tick deadline" true
          (Option.is_none
             (KKS.at_tick_deadline_opt ~base_path:config.base_path ~keeper_name:target.name)))

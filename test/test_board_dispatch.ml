@@ -923,7 +923,7 @@ let test_dashboard_projection_does_not_produce_attention_candidate () =
        Alcotest.(check bool)
          "read-only projection did not wake the Keeper"
          false
-         (Atomic.get entry.fiber_wakeup);
+         (Keeper_wake_flag.get entry.fiber_wakeup);
        ignore
          (Keeper_world_observation.collect_board_events ~base_path ~meta
            : Keeper_world_observation.pending_board_event list * int * int);
@@ -948,7 +948,7 @@ let test_dashboard_projection_does_not_produce_attention_candidate () =
        Alcotest.(check bool)
          "live owner collection defers the wake to the judgment worker"
          false
-         (Atomic.get entry.fiber_wakeup))
+         (Keeper_wake_flag.get entry.fiber_wakeup))
 ;;
 
 (* [vote] returns the post's score after the vote, not the amount this vote

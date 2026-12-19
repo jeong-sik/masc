@@ -7924,6 +7924,13 @@ let test_provider_wait_follows_dispatch_changes_and_path_recovery () =
         (Runtime.same_keeper_dispatch lane (snapshot ()))))
 ;;
 
+(* A wake flag of no registered Keeper, for a sleep on its own. *)
+let wake_flag raised =
+  let flag = Masc.Keeper_wake_flag.create ~base_path:"/sleep-test" ~keeper:"sleep-test" in
+  Masc.Keeper_wake_flag.set flag raised;
+  flag
+;;
+
 let test_reassignment_releases_an_actual_provider_sleep () =
   let keeper_name = "sleep-reassignment" in
   let config route =
@@ -7946,7 +7953,7 @@ let test_reassignment_releases_an_actual_provider_sleep () =
         let module Signal = Masc.Keeper_keepalive_signal in
         let clock = Eio.Stdenv.clock env in
         let sleeping, enter_sleep = Eio.Promise.create () in
-        let wakeup = Atomic.make true in
+        let wakeup = wake_flag true in
         Eio.Time.with_timeout_exn clock 10.0 (fun () ->
           Eio.Fiber.both
             (fun () ->
@@ -7959,11 +7966,11 @@ let test_reassignment_releases_an_actual_provider_sleep () =
               in
               Alcotest.(check bool) "the new assignment releases the sleeping lane" true
                 (match outcome with Signal.Woken -> true | Signal.Stopped | Signal.Timeout -> false);
-              Alcotest.(check bool) "pending hint is consumed" false (Atomic.get wakeup))
+              Alcotest.(check bool) "pending hint is consumed" false (Masc.Keeper_wake_flag.get wakeup))
             (fun () ->
               Eio.Promise.await sleeping;
               Alcotest.(check bool) "a Board hint alone kept the refusal waiting" true
-                (Atomic.get wakeup);
+                (Masc.Keeper_wake_flag.get wakeup);
               reload_runtime_config (config "other.test_model"))))))
 ;;
 
@@ -9853,7 +9860,7 @@ let test_issue_58306_k3_stated_wait_and_k4_undated_budget_fallback () =
         let module Signal = Masc.Keeper_keepalive_signal in
         let clock = Eio.Stdenv.clock env in
         let sleeping, enter_sleep = Eio.Promise.create () in
-        let wakeup = Atomic.make true in
+        let wakeup = wake_flag true in
         Eio.Time.with_timeout_exn clock 10.0 (fun () ->
           Eio.Fiber.both
             (fun () ->
@@ -9871,7 +9878,7 @@ let test_issue_58306_k3_stated_wait_and_k4_undated_budget_fallback () =
             (fun () ->
               Eio.Promise.await sleeping;
               Alcotest.(check bool) "Board/schedule wake alone does not cut K3 rest short" true
-                (Atomic.get wakeup);
+                (Masc.Keeper_wake_flag.get wakeup);
               reload_runtime_config (config "shared_a.test_model"))))));
   (* (b) K4 preservation on single-candidate lane with undated budget
      exhaustion: attempt_runtime_candidates does not silently exclude it;

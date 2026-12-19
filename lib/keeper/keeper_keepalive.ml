@@ -235,7 +235,7 @@ let set_keeper_paused_state ~base_path ~agent_name paused =
               else Keeper_state_machine.Operator_resume);
            if not paused
            then (
-             Atomic.set entry.fiber_wakeup true;
+             Keeper_wake_flag.set entry.fiber_wakeup true;
              (* Cycle 43: [proofs/keeper_heartbeat/KeeperHeartbeatLaws.v]
                 [Hb_wakeup_signal] post-condition routed through
                 [Keeper_fsm_guard_runtime.wrap_unit ~stage:"guard"]. *)
@@ -1398,7 +1398,7 @@ type joined_stop_result =
 
 let request_entry_stop (entry : Keeper_registry.registry_entry) =
        Atomic.set entry.fiber_stop true;
-       Atomic.set entry.fiber_wakeup true;
+       Keeper_wake_flag.set entry.fiber_wakeup true;
        (* Cycle 43: [proofs/keeper_heartbeat/KeeperHeartbeatLaws.v]
           [Hb_wakeup_signal] post-condition fires even on stop_keepalive — the
           wakeup atomic must be observable as TRUE before the heartbeat fiber

@@ -928,7 +928,7 @@ turn 은 반만 있다.
 입력이 없는 것:
 
 - `fiber_wakeup` 이 켜지는 곳: `lib/keeper/keeper_registry.ml:414`, `lib/keeper/keeper_registry_setup.ml:1064`, `lib/keeper/keeper_paused_work_resume_transaction.ml:183`, `lib/keeper/keeper_keepalive.ml:238`, `:1401`.
-- `fiber_wakeup` 이 꺼지는 곳: fiber 를 띄울 때(`keeper_registry.ml:1071`, `:1097`), wake 를 쓰는 기다림(`lib/keeper/keeper_keepalive_signal.ml:423`, `Atomic.compare_and_set wakeup true false`). 이 기다림은 `~wakeup:reg.fiber_wakeup` 으로 들어온다(`lib/keeper/keeper_supervisor_launch.ml:273`).
+- `fiber_wakeup` 이 꺼지는 곳: fiber 를 띄울 때(`keeper_registry.ml:1071`, `:1097`), wake 를 쓰는 기다림(`lib/keeper/keeper_keepalive_signal.ml:423`, 지금은 `Keeper_wake_flag.take wakeup`). 이 기다림은 `~wakeup:reg.fiber_wakeup` 으로 들어온다(`lib/keeper/keeper_supervisor_launch.ml:273`).
 - `cycle_before_turn` 이 켜지는 곳: `lib/keeper/keeper_heartbeat_loop.ml:1953`, `:2363`. 꺼지는 곳: `:1646`, `:2105`, `:2391`.
 - 가까운 신호: 박자 잠(cadence sleeping)이 바뀌면 Workspace `telemetry` 를 직접 커밋한다(`keeper_heartbeat_loop.ml:2350-2353`, `keeper_registry.ml:1072-1073`). 이 커밋에는 Keeper 이름이 없다.
   - wake 를 쓰는 기다림은 시작할 때 박자 잠을 켜고 알린다(`keeper_keepalive_signal.ml:404-411`). 끝날 때 끄고 알린다(`:451-453`). 그래서 소비 자리(`:423`) 뒤에는 이 신호가 따라온다.
@@ -940,6 +940,7 @@ turn 은 반만 있다.
 - wake 가 걸리고 대기열에 쓸 줄이 있으면 램프는 BUSY 다(`patchbay_runtime.ml:131-137`).
 - turn 없이 wake 가 소비되면 입력 없이 IDLE 로 돌아간다. L6 뒤에는 다음 입력이 올 때까지 대시보드 램프가 BUSY 로 남는다.
 - 지금은 흐름 탭이 Keeper 카드마다 패치 목록을 다시 읽어 이 빈칸을 우연히 메운다(§2.2 ①).
+- (가)를 고른 뒤: 두 깃발을 추상 타입 `Keeper_wake_flag.t` 로 감쌌다. 모든 쓰기가 `set`·`take` 를 거치고, 값이 바뀐 쓰기만 구독자에게 workspace 와 Keeper 이름을 알린다. 램프 감시가 그 workspace 의 깃발을 구독한다. `current_turn_switch` 는 감싸지 않았다. turn 관찰이 열린 동안에만 바뀐다. `run_turn` 이 turn switch 를 걸고 풀며(`keeper_agent_run.ml`), turn 을 끊는 compare-and-set 은 관찰이 있을 때만 한다(`keeper_registry_setup.ml` `interrupt_current_turn_exact`).
 
 램프에서 원자값을 빼는 길은 막혀 있다. 라우팅이 같은 함수로 「지금 wake 가 닿는 구성원」을 고른다(`patchbay_runtime.ml:376-385`). 램프는 라우팅이 보는 것을 그대로 보여 줘야 한다.
 

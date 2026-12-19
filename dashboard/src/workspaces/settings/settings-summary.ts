@@ -45,20 +45,19 @@ function valueBefore(field: ConfigField): unknown {
 /** Characters a long value keeps whole at its end: the file name of a
  *  credential path, the last segment of an id. */
 const KEPT_TAIL = 16
-const NO_BREAK_SPACE = '\u00a0'
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+const isSpace = (grapheme: string | undefined) => grapheme !== undefined && /^\s+$/u.test(grapheme)
 
 /** Split a value where its last {@link KEPT_TAIL} characters begin, counting
  *  what a reader sees as one character (an emoji, a decomposed Hangul
- *  syllable). Each part is a box of its own and a box drops a plain space at
- *  its edge, so a space at the cut stays as a no-break space. */
+ *  syllable). Each part is a box of its own and a box drops a space at its
+ *  edge, so the cut moves left until neither side of it is a space; the parts
+ *  joined are the value as written. */
 export function splitForTail(text: string): { readonly head: string; readonly tail: string } {
   const parts = Array.from(graphemes.segment(text), (part) => part.segment)
-  const cut = Math.max(0, parts.length - KEPT_TAIL)
-  return {
-    head: parts.slice(0, cut).join('').replace(/ $/, NO_BREAK_SPACE),
-    tail: parts.slice(cut).join('').replace(/^ /, NO_BREAK_SPACE),
-  }
+  let cut = Math.max(0, parts.length - KEPT_TAIL)
+  while (cut > 0 && (isSpace(parts[cut - 1]) || isSpace(parts[cut]))) cut -= 1
+  return { head: parts.slice(0, cut).join(''), tail: parts.slice(cut).join('') }
 }
 
 /** A value on one line that gives way in its middle, so two paths that differ

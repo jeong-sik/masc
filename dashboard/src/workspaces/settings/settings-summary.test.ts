@@ -28,9 +28,12 @@ describe('a changed value on one line', () => {
     expect(tail).toBe(`👩‍💻${'b'.repeat(15)}`)
   })
 
-  it('keeps a space that falls on the cut', () => {
-    expect(splitForTail(`aaaa, ${'b'.repeat(15)}`).tail).toBe(`\u00a0${'b'.repeat(15)}`)
-    expect(splitForTail(`aaaa ${'b'.repeat(16)}`).head).toBe('aaaa\u00a0')
+  it('moves the cut off a space, so no space sits at an edge and the parts stay the value as written', () => {
+    const afterComma = `aaaa, ${'b'.repeat(15)}`
+    expect(splitForTail(afterComma)).toEqual({ head: 'aaaa', tail: `, ${'b'.repeat(15)}` })
+    const beforeTail = `aaaa ${'b'.repeat(16)}`
+    expect(splitForTail(beforeTail)).toEqual({ head: 'aaa', tail: `a ${'b'.repeat(16)}` })
+    expect(splitForTail(`   ${'b'.repeat(16)}`)).toEqual({ head: '', tail: `   ${'b'.repeat(16)}` })
   })
 
   it('reads and copies as the whole value once, with its side for a screen reader', () => {
@@ -39,6 +42,12 @@ describe('a changed value on one line', () => {
     expect(value.textContent).toBe(`기본값 ${TEAM_A}`)
     expect(value.querySelector('.sr-only')!.textContent).toBe('기본값 ')
     expect(value.getAttribute('title')).toBe(TEAM_A)
+  })
+
+  it('copies a value with a space near the cut exactly as written', () => {
+    const written = `alpha, beta, gamma, delta ${'e'.repeat(15)}`
+    const view = render(html`<${ValueOnOneLine} text=${written} className="set-change-after" spokenPrefix="" />`)
+    expect(view.container.querySelector('.set-change-after')!.textContent).toBe(written)
   })
 
   it('adds no hidden prefix for the value now', () => {

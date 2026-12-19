@@ -237,7 +237,7 @@ let slack_delivery ~app ~bot_user_id ~conversation ~is_app_mention ~team_id ~cha
    keeper bound to five channels showed the same [discord]/[slack] badge on
    all five before this, so the id was already better than nothing -- a name
    is better still. *)
-let resolve_channel_name ~base_dir ~(app : gateway_app) ~channel_id =
+let resolve_channel_name ~clock ~base_dir ~(app : gateway_app) ~channel_id =
   let name =
     match
       Keeper_connector_names.recall ~base_dir ~connector:State.channel
@@ -245,11 +245,12 @@ let resolve_channel_name ~base_dir ~(app : gateway_app) ~channel_id =
     with
     | Some _ as known -> known
     | None -> (
-      match Slack_rest_client.conversations_info ~token:app.bot_token ~channel_id () with
+      match Slack_rest_client.conversations_info ~clock ~token:app.bot_token ~channel_id () with
       | Error _ ->
-        (* A missing scope, a rate limit, a private channel the bot is not in.
-           None of those is a reason to stop the message: the id keeps
-           standing in, and the next inbound retries. *)
+        (* A missing scope, a rate limit, a private channel the bot is not in,
+           or no answer within the client's time limit. None of those is a
+           reason to stop the message: the id keeps standing in, and the next
+           inbound retries. *)
         None
       | Ok { channel_name = None; _ } -> None
       | Ok { channel_name = Some name; _ } ->
@@ -637,7 +638,7 @@ let slack_file_refs (files : Gw.inbound_file list) =
   |> snd
   |> List.rev
 
-let accept_inbound ~(app : gateway_app) ~bot_user_id ~context_cache ~dispatch_for_delivery
+let accept_inbound ~(app : gateway_app) ~bot_user_id ~context_cache ~dispatch_for_delivery ~clock
     ~base_dir ~team_id ~event_team_id ~channel_id
     ~thread_ts ~user_id ~sender_team_id ~user_name ~text ~written_text ~files ~ts ~mentions_bot
     ~is_app_mention ~conversation ~context_entities =
@@ -720,7 +721,7 @@ let accept_inbound ~(app : gateway_app) ~bot_user_id ~context_cache ~dispatch_fo
                           | Gw.Group_direct_message | Gw.App_home_messages)) ->
       Keeper_external_attention.Ambient
   in
-  let channel_name = resolve_channel_name ~base_dir ~app ~channel_id in
+  let channel_name = resolve_channel_name ~clock ~base_dir ~app ~channel_id in
   let attention_event_id =
     record_external_attention ~base_dir ~keeper_name ~team_id ~channel_id
       ~activity_team_id:(effective_team_id ~app ~event_team_id ~gateway_team_id:team_id)
@@ -874,7 +875,7 @@ let mark_receipt ~(app : gateway_app) ~clock ~base_dir accepted =
       "slack receipt reaction failed (channel=%s message=%s keeper=%s operation=%s): %s"
       channel_id message_ts keeper_name operation_id detail
 
-let accept_event ~app ~bot_user_id ~context_cache ~dispatch_for_delivery
+let accept_event ~app ~bot_user_id ~context_cache ~dispatch_for_delivery ~clock
     ~base_dir ~team_id (ev : Gw.slack_event) =
   match ev with
   | Gw.Message_create
@@ -897,7 +898,7 @@ let accept_event ~app ~bot_user_id ~context_cache ~dispatch_for_delivery
       Slack_observability.record_gateway_event
         ~route:Slack_observability.Triggered Slack_observability.Message_create;
       Some
-        (accept_inbound ~app ~bot_user_id ~context_cache ~dispatch_for_delivery
+        (accept_inbound ~app ~bot_user_id ~context_cache ~dispatch_for_delivery ~clock
            ~base_dir ~team_id ~event_team_id ~channel_id
            ~thread_ts ~user_id ~sender_team_id ~user_name ~text ~written_text ~files ~ts
            ~mentions_bot ~is_app_mention:false ~conversation ~context_entities))
@@ -915,7 +916,7 @@ let accept_event ~app ~bot_user_id ~context_cache ~dispatch_for_delivery
     Slack_observability.record_gateway_event ~route:Slack_observability.Triggered
       Slack_observability.App_mention;
     Some
-      (accept_inbound ~app ~bot_user_id ~context_cache ~dispatch_for_delivery
+      (accept_inbound ~app ~bot_user_id ~context_cache ~dispatch_for_delivery ~clock
          ~base_dir ~team_id ~event_team_id ~channel_id
          ~thread_ts ~user_id ~sender_team_id ~user_name:None ~text ~written_text ~files ~ts
          ~mentions_bot:true
@@ -1566,7 +1567,7 @@ let default_reaction_reads ~(app : gateway_app) ~clock : Server_slack_reaction_t
    neither the reactor's workspace nor the thread, so Slack is asked. Nothing
    of the reaction is kept yet. A read that fails refuses the event, so
    Slack sends it again. *)
-let judge_reaction ~(app : gateway_app) ~team_id ~user_directory ~bot_user_id ~base_dir ~conversation
+let judge_reaction ~(app : gateway_app) ~team_id ~user_directory ~bot_user_id ~clock ~base_dir ~conversation
     ~event_team_id ~(reads : Server_slack_reaction_turn.reads)
     (reaction : Server_slack_reaction_turn.t) =
   let { Server_slack_reaction_turn.channel_id; message_ts; user_id; emoji = _; event_ts } =
@@ -1648,7 +1649,7 @@ let judge_reaction ~(app : gateway_app) ~team_id ~user_directory ~bot_user_id ~b
                        | Some
                            ( Gw.Public_channel | Gw.Private_channel | Gw.Group_direct_message
                            | Gw.App_home_messages ) ->
-                         resolve_channel_name ~base_dir ~app ~channel_id)
+                         resolve_channel_name ~clock ~base_dir ~app ~channel_id)
                   }))))
 
 (* Records the reaction and hands it to the Keeper's queue. An event Slack
@@ -1741,7 +1742,7 @@ let submit_reaction ~(app : gateway_app) ~team_id ~user_directory ~bot_user_id ~
       match
         Eio.Time.with_timeout clock Server_slack_reaction_turn.read_deadline_sec (fun () ->
           Ok
-            (judge_reaction ~app ~team_id ~user_directory ~bot_user_id ~base_dir ~conversation
+            (judge_reaction ~app ~team_id ~user_directory ~bot_user_id ~clock ~base_dir ~conversation
                ~event_team_id ~reads reaction))
       with
       | Ok judged -> judged
@@ -1825,7 +1826,7 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
     let admit () =
       let ev = render_event_text ~app ?user_directory ?bot_user_id (named ev) in
       match
-        accept_event ~app ~bot_user_id ~context_cache ~dispatch_for_delivery ~base_dir ~team_id ev
+        accept_event ~app ~bot_user_id ~context_cache ~dispatch_for_delivery ~clock ~base_dir ~team_id ev
       with
       | None -> Ok (Gw.Intentionally_ignored Gw.Bot_echo)
       | Some accepted ->
@@ -1893,7 +1894,7 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
   match ev with
   | Gw.Message_create { bot_id = Some _; _ } | Gw.App_mention { bot_id = Some _; _ } ->
     ignore
-      (accept_event ~app ~bot_user_id ~context_cache ~dispatch_for_delivery ~base_dir ~team_id ev);
+      (accept_event ~app ~bot_user_id ~context_cache ~dispatch_for_delivery ~clock ~base_dir ~team_id ev);
     Ok (Gw.Intentionally_ignored Gw.Bot_echo)
   | Gw.Message_create
       { channel_id; ts; bot_id = None; conversation; team_id = event_team_id; user_id; thread_ts
@@ -2032,7 +2033,7 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
       { Server_slack_reaction_turn.channel_id; message_ts; user_id; emoji; event_ts }
   | Gw.Ignored_event _ ->
     ignore
-      (accept_event ~app ~bot_user_id ~context_cache ~dispatch_for_delivery ~base_dir ~team_id ev);
+      (accept_event ~app ~bot_user_id ~context_cache ~dispatch_for_delivery ~clock ~base_dir ~team_id ev);
     Ok (Gw.Intentionally_ignored Gw.Observational_event)
 ;;
 
@@ -2044,7 +2045,7 @@ let submit_event ~(app : gateway_app) ?deliver ?team_id ?user_directory ?bot_use
    writer passes the sender gate first, as on the turn path: a wake is a
    turn later, so a writer turned away leaves no row, no stimulus, no name
    and no wake, and is told nothing. *)
-let handle_ambient ~(app : gateway_app) ~recover_triggered ?user_directory ?bot_user_id
+let handle_ambient ~(app : gateway_app) ~recover_triggered ?user_directory ?bot_user_id ~clock
     ~base_dir ~team_id ~channel_id ~thread_ts ~user_id ~user_name ~text ~files ~ts
     ~parent_user_id ~mentioned_user_ids ~mentions_bot ~conversation ~event_team_id
     ~sender_team_id () =
@@ -2069,7 +2070,7 @@ let handle_ambient ~(app : gateway_app) ~recover_triggered ?user_directory ?bot_
        Slack_observability.record_ambient Slack_observability.Ambient_dropped_too_long;
        Ok (Gw.Intentionally_ignored Gw.Oversized_message)
      end else
-       let channel_name = resolve_channel_name ~base_dir ~app ~channel_id in
+       let channel_name = resolve_channel_name ~clock ~base_dir ~app ~channel_id in
        let* original = record_external_attention ~base_dir ~keeper_name ~team_id ~channel_id
          ~activity_team_id:(effective_team_id ~app ~event_team_id ~gateway_team_id:team_id)
          ~channel_name ~thread_ts ~ts ~user_id ~user_name ~content:text ~text:written_text ~files
@@ -2085,13 +2086,13 @@ let handle_ambient ~(app : gateway_app) ~recover_triggered ?user_directory ?bot_
          recover_triggered ~conversation ~event_team_id ~parent_user_id ~mentioned_user_ids
            original)
 
-let on_ambient ~app ~recover_triggered ?team_id ?user_directory ?bot_user_id ~base_dir
+let on_ambient ~app ~recover_triggered ?team_id ?user_directory ?bot_user_id ~clock ~base_dir
     (ev : Gw.slack_event) =
   match ev with
   | Gw.Message_create {channel_id; thread_ts; user_id; user_name; text; ts; parent_user_id;
       mentioned_user_ids; mentions_bot; bot_id=None; files; conversation; team_id=event_team_id;
       sender_team_id; context_entities = _} ->
-    handle_ambient ~app ~recover_triggered ?user_directory ?bot_user_id ~base_dir ~team_id
+    handle_ambient ~app ~recover_triggered ?user_directory ?bot_user_id ~clock ~base_dir ~team_id
       ~channel_id ~thread_ts ~user_id ~user_name ~text ~files ~ts ~parent_user_id
       ~mentioned_user_ids ~mentions_bot ~conversation ~event_team_id ~sender_team_id ()
   | Gw.Message_create {bot_id=Some _;_} | Gw.App_mention _ ->
@@ -2148,7 +2149,7 @@ let submit_ambient_event ~app ?team_id ?user_directory ?bot_user_id
       | Surface_ref.Agent | Surface_ref.Broadcast | Surface_ref.Gate _), (Some _ | None), (Some _ | None) ->
       ingress_refusal "original triggered source has no complete Slack route"
   in
-  on_ambient ~app ~recover_triggered ?team_id ?user_directory ?bot_user_id ~base_dir ev
+  on_ambient ~app ~recover_triggered ?team_id ?user_directory ?bot_user_id ~clock ~base_dir ev
 ;;
 
 (* A person's reply in a channel thread that does not mention this app's bot

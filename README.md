@@ -248,9 +248,10 @@ declarations are left as they are, and no browser route works. See
 [Browser Addon setup](addons/browser/README.md).
 
 The script also installs `masc-codex-walk-hook` and `masc-codex-walk-probe`
-into the same prefix. masc looks for both beside itself only: the hook is what
-Codex starts before a tool call of a Patchbay walk, and the probe is what the
-server hands to Codex when it measures whether a Codex runtime asks first.
+into the same prefix. They are for Patchbay walks on a Codex runtime: the hook
+is the program Codex is to start before a walk's tool call, and the probe is
+what a measurement of a Codex runtime hands to Codex. No server code starts
+either yet.
 
 `./quickstart.sh` seeds a workspace under `~/masc-quickstart`, starts the
 server, and writes an MCP bearer to `.masc/config/mcp-client.env`. It starts

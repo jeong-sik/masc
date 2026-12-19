@@ -13,3 +13,11 @@ type ('a, 'e) t =
   | Refused of 'e
       (** The bytes from the offset never make a value, whatever
           follows. *)
+  | Bad_offset of int
+      (** The offset is below 0 or past the end of the bytes: the
+          caller's mistake, not the stream's. Nothing is read. *)
+
+val from : string -> int -> (unit -> ('a, 'e) t) -> ('a, 'e) t
+(** [from raw offset decode]: {!Bad_offset} when the offset is outside
+    [0] to [String.length raw], [decode ()] otherwise. Every decoder
+    starts here. *)

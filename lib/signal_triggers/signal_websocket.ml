@@ -73,6 +73,7 @@ type frame = { fin : bool; opcode : opcode; payload : string }
 type error = Reserved_bits | Reserved_opcode of int | Fragmented_control | Unmasked | Control_too_long | Too_long
 
 let decode raw offset : (frame, error) Signal_read.t =
+  Signal_read.from raw offset @@ fun () ->
   let available = String.length raw - offset in
   if available < 2 then Short 2
   else begin

@@ -145,7 +145,8 @@ let test_ws_decode () =
     let raw = decode_input v and want = field "result" v in
     let what = to_hex (String.sub raw 0 (min 16 (String.length raw))) in
     match S.Websocket.decode raw 0 with
-    | S.Read.Short n -> Alcotest.(check (option int)) (what ^ " short") (int_opt (optional "short" want)) (Some n)
+    | S.Read.Bad_offset _ -> Alcotest.failf "%s: offset 0" what
+    | Short n -> Alcotest.(check (option int)) (what ^ " short") (int_opt (optional "short" want)) (Some n)
     | Refused e ->
       Alcotest.(check (option string)) (what ^ " reason") (text_opt (optional "reason" want)) (Some (ws_reason e));
       (match e with
@@ -173,7 +174,7 @@ let ws_listen stream answers =
     if S.Websocket.finished session || offset >= String.length stream then (replies, signals)
     else
       match S.Websocket.decode stream offset with
-      | S.Read.Short _ | Refused _ -> (replies, signals)
+      | S.Read.Short _ | Refused _ | Bad_offset _ -> (replies, signals)
       | Read (frame, next) -> (
         let session, step = S.Websocket.step session frame in
         match step with
@@ -231,7 +232,7 @@ let subscription_of = function
   | first :: rest -> S.Mqtt.subscription (filter_exn first) (List.map filter_exn rest)
   | [] -> Alcotest.fail "no topics"
 
-let packet_exn raw = match S.Mqtt.read_packet raw 0 with S.Read.Read (packet, _) -> packet | Short _ | Refused _ -> Alcotest.fail "a packet"
+let packet_exn raw = match S.Mqtt.read_packet raw 0 with S.Read.Read (packet, _) -> packet | Short _ | Refused _ | Bad_offset _ -> Alcotest.fail "a packet"
 
 let check_encoded what v = function
   | Ok bytes -> check_bytes what v bytes
@@ -249,7 +250,8 @@ let test_mqtt_lengths () =
       match S.Mqtt.decode_remaining_length (hex raw) 0 with
       | S.Read.Read (value, next) -> `Assoc [ ("value", `Int value); ("next", `Int next) ]
       | Short n -> `Assoc [ ("short", `Int n) ]
-      | Refused e -> `Assoc [ ("reason", `String (length_reason e)) ] in
+      | Refused e -> `Assoc [ ("reason", `String (length_reason e)) ]
+      | Bad_offset n -> `Assoc [ ("bad_offset", `Int n) ] in
     Alcotest.(check string) raw (Yojson.Safe.to_string want) (Yojson.Safe.to_string got))
     (items (field "remaining_length_decode" cases))
 
@@ -264,6 +266,7 @@ let read_json ~value ~reason offset = function
   | S.Read.Read (v, next) -> `Assoc (value v @ [ ("next", `Int (next - offset)) ])
   | Short n -> `Assoc [ ("short", `Int n) ]
   | Refused e -> `Assoc [ ("reason", `String (reason e)) ]
+  | Bad_offset n -> `Assoc [ ("bad_offset", `Int n) ]
 
 let packet_read raw offset =
   read_json offset (S.Mqtt.read_packet raw offset) ~reason:length_reason ~value:(fun (packet : S.Mqtt.packet) ->
@@ -295,7 +298,19 @@ let test_offsets () =
       ~reason:(function S.Mqtt.Not_connack -> "not_connack" | Connection_refused code -> Printf.sprintf "refused %d" code) in
   List.iter (same "connack" connack)
     [ ""; "\x20"; "\x20\x02"; "\x20\x02\x00"; "\x20\x02\x00\x00"; "\x20\x02\x01\x05"; "\x30\x02\x00\x00"; "\x20\x03\x00\x00";
-      "\x20\x02\x00\x00\x99" ]
+      "\x20\x02\x00\x00\x99" ];
+  (* An offset below 0 or past the end is the caller's mistake: no read,
+     no exception. The end itself asks for more bytes. *)
+  let raw = "\x20\x02\x00\x00" in
+  List.iter (fun (what, decode) ->
+    List.iter (fun offset ->
+      Alcotest.(check string) (Printf.sprintf "%s at %d" what offset)
+        (Yojson.Safe.to_string (`Assoc [ ("bad_offset", `Int offset) ])) (Yojson.Safe.to_string (decode raw offset)))
+      [ -1; min_int; String.length raw + 1; max_int ];
+    match decode raw (String.length raw) with
+    | `Assoc [ ("short", _) ] -> ()
+    | got -> Alcotest.failf "%s at the end: %s" what (Yojson.Safe.to_string got))
+    [ ("websocket", ws); ("length", length); ("packet", packet_read); ("connack", connack) ]
 
 let test_mqtt_topics () =
   let cases = fixture "mqtt.json" in
@@ -383,6 +398,7 @@ let mqtt_subscribe ~broker ~topics ~login script =
     | S.Read.Short 1 when offset = String.length script -> (S.Mqtt.disconnect :: sent, signals, None)
     | Short _ -> (sent, signals, Some "short")
     | Refused e -> (sent, signals, Some (length_reason e))
+    | Bad_offset _ -> Alcotest.fail "an offset inside the script"
     | Read (packet, next) -> (
       match packet.packet_type with
       | S.Mqtt.Publish -> (
@@ -402,6 +418,7 @@ let mqtt_subscribe ~broker ~topics ~login script =
   let sent, signals, error =
     match S.Mqtt.read_connack script 0 with
     | S.Read.Short _ -> ([ connect ], [], Some "short")
+    | Bad_offset _ -> Alcotest.fail "offset 0"
     | Refused Not_connack -> ([ connect ], [], Some "not_connack")
     | Refused (Connection_refused _) -> ([ connect ], [], Some "connection_refused")
     | Read ((), next) -> packets next [ Result.get_ok (S.Mqtt.encode_subscribe subscription); connect ] [] in

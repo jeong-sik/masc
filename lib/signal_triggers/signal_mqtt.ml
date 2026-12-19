@@ -20,6 +20,7 @@ let encode_remaining_length length =
 type length_error = Packet_too_long | Malformed_length
 
 let decode_remaining_length raw offset : (int, length_error) Signal_read.t =
+  Signal_read.from raw offset @@ fun () ->
   let rec go index value multiplier : (int, length_error) Signal_read.t =
     if index = max_length_bytes then Refused Malformed_length
     else if offset + index >= String.length raw then Short (index + 1)
@@ -58,11 +59,13 @@ let packet_types =
 type packet = { packet_type : packet_type; flags : int; body : string }
 
 let read_packet raw offset : (packet, length_error) Signal_read.t =
+  Signal_read.from raw offset @@ fun () ->
   if String.length raw - offset < 1 then Short 1
   else
     match decode_remaining_length raw (offset + 1) with
     | Short need -> Short (1 + need)
     | Refused error -> Refused error
+    | Bad_offset at -> Bad_offset at
     | Read (length, start) ->
       if String.length raw < start + length then Short (start + length - offset)
       else begin
@@ -202,6 +205,7 @@ let connack_code = 2
 let connack_length = 4
 
 let read_connack raw offset : (unit, connack_error) Signal_read.t =
+  Signal_read.from raw offset @@ fun () ->
   let available = String.length raw - offset in
   if available < 2 then Short 2
   else if Char.code raw.[offset] lsr 4 <> connack_code || Char.code raw.[offset + 1] <> 2 then Refused Not_connack

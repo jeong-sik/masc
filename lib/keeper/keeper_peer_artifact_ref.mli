@@ -1,12 +1,14 @@
 type t = private string
-(** The sha256 an export returns. It names the exported bytes in the
-    workspace blob store, which holds everything else about them. *)
+(** The sha256 an export returns, or the sha256 a [masc:blob sha256=...]
+    marker names for a stored tool result. Either is an address in the
+    workspace blob store, which holds everything else about the bytes. *)
 
 val of_blob : Tool_output.artifact_ref -> t
 (** The reference an export hands out: the stored blob's own address. *)
 
 val of_json : Yojson.Safe.t -> (t, string) result
-(** Accept exactly the string an export returned. The blob store's sha256 rule
-    decides what a valid address is. *)
+(** Accept exactly one sha256 string: the one an export returned, or the one
+    a stored blob's marker names. The blob store's sha256 rule decides what a
+    valid address is. *)
 
 val to_json : t -> Yojson.Safe.t

@@ -3,17 +3,19 @@
    the WSS connection built on Discord_wss_connection, feeds them as [input],
    and runs the returned [gateway_effect] list. *)
 
-(* Reconnect backoff: Slack recommends exponential with a cap. We start at 1s,
-   double, and cap at 30s — same shape as Discord_gateway_state. *)
-let base_backoff_ms = 1_000
-let max_backoff_ms = 30_000
+type reconnect_waits =
+  { first_wait_sec : float
+  ; max_wait_sec : float
+  }
 
-let next_backoff_ms attempts =
-  let n = ref base_backoff_ms in
-  for _ = 1 to max 0 (min attempts 5) do
-    n := !n * 2
-  done;
-  min !n max_backoff_ms
+(* The wait doubles once per earlier try and stops growing at the longest,
+   so a long run of failures neither overflows nor loops past it. *)
+let next_wait_sec { first_wait_sec; max_wait_sec } attempts =
+  let rec grow wait doublings =
+    if doublings <= 0 || wait >= max_wait_sec then Float.min wait max_wait_sec
+    else grow (wait *. 2.0) (doublings - 1)
+  in
+  grow first_wait_sec attempts
 ;;
 
 type envelope_kind =
@@ -203,7 +205,7 @@ type gateway_effect =
   | Emit_event of delivery
   | Emit_ambient of delivery
   | Emit_thread_message of delivery
-  | Schedule_backoff of { delay_ms : int }
+  | Schedule_backoff of { delay_sec : float }
   | Log of { level : [ `Info | `Warn | `Error ]; message : string }
 
 type trigger_policy =
@@ -234,6 +236,7 @@ let parse_trigger_policy raw =
 type config =
   { trigger_policy : trigger_policy
   ; bot_user_id : string option
+  ; reconnect_waits : reconnect_waits
   }
 
 type t =
@@ -343,8 +346,8 @@ let ack_effect (env : envelope) =
 ;;
 
 let enter_reconnect_pending t ~now_mono ~reason =
-  let delay = next_backoff_ms t.reconnect_attempts in
-  let backoff_until_mono = now_mono +. (float_of_int delay /. 1000.0) in
+  let delay = next_wait_sec t.config.reconnect_waits t.reconnect_attempts in
+  let backoff_until_mono = now_mono +. delay in
   let t =
     { t with
       state = Reconnect_pending { backoff_until_mono; reason }
@@ -367,7 +370,7 @@ let step t ~now_mono input =
     match Slack_app.retryable error with
     | true ->
       let t, delay = enter_reconnect_pending t ~now_mono ~reason:detail in
-      (t, Schedule_backoff { delay_ms = delay } :: log `Warn ("apps.connections.open failed: " ^ detail))
+      (t, Schedule_backoff { delay_sec = delay } :: log `Warn ("apps.connections.open failed: " ^ detail))
     | false ->
       (* RFC a-keeper-has-its-own-slack-app §3.3: a wrong or revoked
          app-level token is not retried forever. [Close_wss] closes a socket
@@ -426,11 +429,11 @@ let step t ~now_mono input =
   | Connected, Envelope_received ({ kind = Disconnect_env { reason }; envelope_id; _ } as env) ->
     let t, delay = enter_reconnect_pending t ~now_mono ~reason in
     ( t
-    , ack_effect env @ [ Close_wss; Schedule_backoff { delay_ms = delay } ]
+    , ack_effect env @ [ Close_wss; Schedule_backoff { delay_sec = delay } ]
       @ log `Info ("slack disconnect envelope: " ^ reason) )
   | Connected, Envelope_received ({ kind = Reconnect_env; envelope_id; _ } as env) ->
     let t, delay = enter_reconnect_pending t ~now_mono ~reason:"reconnect envelope" in
-    (t, ack_effect env @ [ Close_wss; Schedule_backoff { delay_ms = delay } ])
+    (t, ack_effect env @ [ Close_wss; Schedule_backoff { delay_sec = delay } ])
   | Connected, Envelope_received ({ kind = Interactive_env; event; envelope_id } as env) ->
     (match event with
      | Some ((Feedback_given _ | Tool_approval_action _) as e) ->
@@ -451,10 +454,10 @@ let step t ~now_mono input =
     (t, log `Warn ("envelope parse error: " ^ msg))
   | Connected, Wss_closed { reason } ->
     let t, delay = enter_reconnect_pending t ~now_mono ~reason in
-    (t, [ Schedule_backoff { delay_ms = delay } ] @ log `Info ("wss closed: " ^ reason))
+    (t, [ Schedule_backoff { delay_sec = delay } ] @ log `Info ("wss closed: " ^ reason))
   | Awaiting_hello, Wss_closed { reason } ->
     let t, delay = enter_reconnect_pending t ~now_mono ~reason in
-    (t, [ Schedule_backoff { delay_ms = delay } ] @ log `Warn ("wss closed before hello: " ^ reason))
+    (t, [ Schedule_backoff { delay_sec = delay } ] @ log `Warn ("wss closed before hello: " ^ reason))
   | Reconnect_pending _, Backoff_elapsed ->
     let t = { t with state = Awaiting_hello } in
     (t, [ Apps_connections_open ])

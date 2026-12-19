@@ -45,6 +45,26 @@ let ping_interval_sec () =
   get_float ~default:(Shipped_runtime_toml.float ping_interval_toml_key) ping_interval_store_name
 ;;
 
+(* Toml_only, in [slack_socket] with the ping interval. The reconnect waits
+   double from the first up to the longest. *)
+let reconnect_first_wait_store_name = "MASC_SLACK_RECONNECT_FIRST_WAIT_SEC"
+let reconnect_first_wait_toml_key = "slack_socket.reconnect_first_wait_sec"
+
+let reconnect_first_wait_sec () =
+  get_float
+    ~default:(Shipped_runtime_toml.float reconnect_first_wait_toml_key)
+    reconnect_first_wait_store_name
+;;
+
+let reconnect_max_wait_store_name = "MASC_SLACK_RECONNECT_MAX_WAIT_SEC"
+let reconnect_max_wait_toml_key = "slack_socket.reconnect_max_wait_sec"
+
+let reconnect_max_wait_sec () =
+  get_float
+    ~default:(Shipped_runtime_toml.float reconnect_max_wait_toml_key)
+    reconnect_max_wait_store_name
+;;
+
 (* Toml_only, in their own table for the reason above. A message's files
    share one download deadline; each request of a file upload gets the
    upload time. *)

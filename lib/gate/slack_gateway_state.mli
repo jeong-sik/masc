@@ -376,7 +376,7 @@ type gateway_effect =
           Keeper has joined that thread, ambient otherwise (RFC
           a-keeper-has-its-own-slack-app §3.5). The state machine keeps no
           record of who joined which thread. *)
-  | Schedule_backoff of { delay_ms : int }
+  | Schedule_backoff of { delay_sec : float }
   | Log of { level : [ `Info | `Warn | `Error ]; message : string }
 
 (** {1 Configuration} *)
@@ -404,17 +404,26 @@ val parse_trigger_policy : string -> (trigger_policy, string) result
 
 val trigger_policy_to_string : trigger_policy -> string
 
+(** How long to wait before the connection is opened again: the first wait,
+    then double the one before, up to the longest. From [slack_socket] in
+    runtime.toml. *)
+type reconnect_waits =
+  { first_wait_sec : float
+  ; max_wait_sec : float
+  }
+
 type config =
   { trigger_policy : trigger_policy
   ; bot_user_id : string option   (** The bot's own Slack user id, for [mentions_bot]. *)
+  ; reconnect_waits : reconnect_waits
   }
 
 (** {1 The state machine itself} *)
 
-val next_backoff_ms : int -> int
-(** The wait before try number [attempts + 1], in milliseconds: 1 s, doubling,
-    at most 30 s. Reconnects use it, and so does a call the host retries
-    before the socket opens. *)
+val next_wait_sec : reconnect_waits -> int -> float
+(** The wait before try number [attempts + 1], in seconds: the first wait,
+    doubled once per earlier try, at most the longest. Reconnects use it,
+    and so does a call the host retries before the socket opens. *)
 
 type t
 

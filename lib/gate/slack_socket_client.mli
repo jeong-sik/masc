@@ -22,6 +22,7 @@ val run :
   identity:identity ->
   app_token:string ->
   ping_every_s:float ->
+  reconnect_waits:Slack_gateway_state.reconnect_waits ->
   trigger_policy:(unit -> trigger_policy) ->
   on_event:(slack_event -> (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result) ->
   on_ambient:(slack_event -> (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result) ->
@@ -47,6 +48,9 @@ val run :
       WebSocket Ping. When that long passes after a Ping with no frame from
       Slack, the connection counts as closed and the app reconnects
       ({!Discord_wss_connection.Ping_every}).
+    - [reconnect_waits] is how long the app waits before it opens the
+      connection again ({!Slack_gateway_state.next_wait_sec}); each wait is
+      then drawn at random between 75% and 125% of itself.
     - The bot's own Slack user id from [identity] gates [mentions_bot] on
       inbound [message] events. The bot token ([xoxb-...]) for outbound REST
       is the senders' concern, not this loop's.

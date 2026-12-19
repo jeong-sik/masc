@@ -955,6 +955,9 @@ let test_unreadable_original_history_is_not_absence () =
    again with the reconnect backoff while the failure may pass, and a
    rejected token stops at once. *)
 let test_an_opening_call_retries_only_what_may_pass () =
+  let waits : Slack_gateway_state.reconnect_waits =
+    { first_wait_sec = 1.0; max_wait_sec = 30.0 }
+  in
   let sleeps = ref [] in
   let sleep seconds = sleeps := seconds :: !sleeps in
   let answers answers =
@@ -965,7 +968,7 @@ let test_an_opening_call_retries_only_what_may_pass () =
       | [] -> fail "called after it settled"
   in
   (match
-     Server_slack_open_call.until_settled ~what:"auth.test" ~sleep
+     Server_slack_open_call.until_settled ~what:"auth.test" ~waits ~sleep
        ~call:(answers
                 [ Error (Slack_rest_client.Network "reset")
                 ; Error (Slack_rest_client.refusal_of_code "ratelimited")
@@ -976,7 +979,7 @@ let test_an_opening_call_retries_only_what_may_pass () =
   check (list (float 0.)) "backoff 1 s then 2 s" [ 1.0; 2.0 ] (List.rev !sleeps);
   sleeps := [];
   (match
-     Server_slack_open_call.until_settled ~what:"auth.test" ~sleep
+     Server_slack_open_call.until_settled ~what:"auth.test" ~waits ~sleep
        ~call:(answers [ Error (Slack_rest_client.refusal_of_code "invalid_auth") ])
    with
    | Error (Slack_app.Slack_api (Slack_app.Auth_rejected "invalid_auth")) -> ()

@@ -218,7 +218,8 @@ let hand_over ~sw ~admit ~send_ack ~refused (delivery : Slack_gateway_state.deli
   | Slack_gateway_state.Ignored_event _ -> take ()
 ;;
 
-let run ~sw ~env ~identity ~app_token ~ping_every_s ~trigger_policy ~on_event ~on_ambient
+let run ~sw ~env ~identity ~app_token ~ping_every_s ~reconnect_waits ~trigger_policy ~on_event
+    ~on_ambient
     ~on_thread_message () =
   let { keeper_name; bot } = identity in
   let bot_user_id = Some bot.Slack_app.bot_user_id in
@@ -229,7 +230,7 @@ let run ~sw ~env ~identity ~app_token ~ping_every_s ~trigger_policy ~on_event ~o
     Log.Slack.info "slack socket mode disabled (empty app token)"
   else
     let config : Slack_gateway_state.config =
-      { trigger_policy = trigger_policy (); bot_user_id }
+      { trigger_policy = trigger_policy (); bot_user_id; reconnect_waits }
     in
     let state = ref (Slack_gateway_state.create ~config) in
     let conn_ref : Discord_wss_connection.conn option ref = ref None in
@@ -372,20 +373,17 @@ let run ~sw ~env ~identity ~app_token ~ping_every_s ~trigger_policy ~on_event ~o
       | Slack_gateway_state.Emit_ambient delivery -> deliver_to_host on_ambient delivery
       | Slack_gateway_state.Emit_thread_message delivery ->
         deliver_to_host on_thread_message delivery
-      | Slack_gateway_state.Schedule_backoff { delay_ms } ->
+      | Slack_gateway_state.Schedule_backoff { delay_sec } ->
         Eio.Fiber.fork ~sw (fun () ->
             (* ±25% jitter, same shape as Discord_gateway_client. The FSM's
-               delay_ms stays deterministic for testability; jitter belongs
+               delay_sec stays deterministic for testability; jitter belongs
                in the I/O layer to prevent thundering herd. *)
             let jitter_factor =
               let raw = Crypto_rng.generate 1 in
               let byte = Char.code raw.[0] in
               0.75 +. (0.5 *. (float_of_int byte /. 255.0))
             in
-            let jittered_ms =
-              int_of_float (float_of_int delay_ms *. jitter_factor)
-            in
-            Eio.Time.sleep clock (float_of_int jittered_ms /. 1000.0);
+            Eio.Time.sleep clock (delay_sec *. jitter_factor);
             Eio.Stream.add input_mailbox Slack_gateway_state.Backoff_elapsed)
       | Slack_gateway_state.Log { level; message } -> log_effect level message
     in

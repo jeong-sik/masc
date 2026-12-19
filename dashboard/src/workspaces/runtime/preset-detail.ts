@@ -82,7 +82,6 @@ export const presetDetailQuery = graphql`
             available
             enabled
             slots
-            cliSlots
             maxOutputTokens {
               state
               value
@@ -230,7 +229,6 @@ export function mapPresetDetailResult(
           available: lane.available,
           enabled: lane.enabled,
           slots: [...lane.slots],
-          cli_slots: [...lane.cliSlots],
           ...(maxTokens.value !== undefined ? { max_output_tokens: maxTokens.value } : {}),
           ...(thinking.value !== undefined ? { thinking: thinking.value } : {}),
         })
@@ -401,7 +399,7 @@ function Body({ show, catalog }: { show: PresetShow; catalog: PromptCatalog | nu
             <${Chip} tone=${l.enabled ? 'ok' : 'neutral'}>${l.enabled ? '켜짐' : '꺼짐'}</${Chip}>
             ${!l.available && html`<${Chip} tone="warn" title="이 runtime 에 없는 lane 이라 복원해도 바꾸지 않아요">없는 lane</${Chip}>`}
           </div>
-          <div className="mono" style=${{ ...noteStyle, overflowWrap: 'anywhere' }}>slots: ${l.slots.join(', ') || '—'} · cli: ${l.cli_slots.join(', ') || '—'}</div>
+          <div className="mono" style=${{ ...noteStyle, overflowWrap: 'anywhere' }}>slots: ${l.slots.join(', ') || '—'}</div>
           <div style=${noteStyle}>max_output_tokens: ${laneSetting(l.max_output_tokens)} · thinking: ${laneSetting(l.thinking)}</div>
         </div>
       `)}

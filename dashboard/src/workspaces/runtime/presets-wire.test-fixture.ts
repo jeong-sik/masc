@@ -44,8 +44,8 @@ export const snapshot = (name: string) => ({
     { keeper: 'muse', runtime: 'glm-coding.glm-5.3' },
   ],
   lanes: [
-    { id: 'verifier_exact', available: true, enabled: true, slots: ['glm-coding.glm-5.3-flash'], cli_slots: [], max_output_tokens: 4096 },
-    { id: 'retired_exact', available: false, enabled: false, slots: [], cli_slots: [], max_output_tokens: null, thinking: null },
+    { id: 'verifier_exact', available: true, enabled: true, slots: ['glm-coding.glm-5.3-flash'], max_output_tokens: 4096 },
+    { id: 'retired_exact', available: false, enabled: false, slots: [], max_output_tokens: null, thinking: null },
   ],
 })
 

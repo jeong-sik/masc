@@ -234,20 +234,33 @@ let classify_surface ~bindings ~whole_history ~(page_labels : string list)
       if List.mem surface page_labels || not whole_history then None
       else Some (Unknown_label page_labels)
 
+(* The store applies the limit before the lane filter. Every matching row
+   must be returned before publishing that page's next cursor. *)
+let lane_rows ~surface (page : Store.history_page) =
+  List.filter
+    (fun (m : Store.chat_message) ->
+      match m.surface with
+      | Some typed_surface ->
+        String.equal (Surface_ref.lane_label typed_surface |> String.trim) surface
+      | None -> false)
+    page.history_messages
+;;
+
+(* A line other than a user's keeps no record of the session that wrote it:
+   the Keeper's own lines, tool lines and host lines (§3.5). *)
+let lane_writers ~surface page =
+  List.map
+    (fun (m : Store.chat_message) ->
+      match m.role with
+      | Store.Role.User -> fst (row_identity m)
+      | Store.Role.Assistant | Store.Role.System | Store.Role.Request_failure
+      | Store.Role.Tool ->
+        Outside_text_laws.Unknown_writer)
+    (lane_rows ~surface:(String.trim surface) page)
+;;
+
 let respond_unverified ?passive_replay_error ~writer ~surface (page : Store.history_page) : string =
-  (* The store applies the limit before the lane filter. Every matching row
-     must be returned before publishing that page's next cursor. *)
-  let lane =
-    List.filter
-      (fun (m : Store.chat_message) ->
-        match m.surface with
-        | Some typed_surface ->
-          String.equal
-            (Surface_ref.lane_label typed_surface |> String.trim)
-            surface
-        | None -> false)
-      page.history_messages
-  in
+  let lane = lane_rows ~surface page in
   Yojson.Safe.to_string
     (`Assoc
       ([ "surface", `String surface

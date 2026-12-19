@@ -23,6 +23,7 @@ type t =
   ; file_target : Keeper_file_target.t option
   ; made_attachments : string list
   ; already_observed_by : Tool_dispatch.observer_id option
+  ; read_writers : Outside_text_writer.identity list option
   }
 
 (* Every payload that leaves here can land in a keeper transcript, where the
@@ -50,6 +51,7 @@ let success raw_output =
   ; file_target = None
   ; made_attachments = []
   ; already_observed_by = None
+  ; read_writers = None
   }
 ;;
 
@@ -69,6 +71,7 @@ let success_data ?metadata data =
   ; file_target = None
   ; made_attachments = []
   ; already_observed_by = None
+  ; read_writers = None
   }
 ;;
 
@@ -88,6 +91,7 @@ let deferred_data ?(effect_disposition = Tool_result.Effect_outcome_unknown) ?me
   ; file_target = None
   ; made_attachments = []
   ; already_observed_by = None
+  ; read_writers = None
   }
 ;;
 
@@ -107,6 +111,7 @@ let deferred_external_effect_data ?approval_id ?(effect_disposition = Tool_resul
   ; file_target = None
   ; made_attachments = []
   ; already_observed_by = None
+  ; read_writers = None
   }
 ;;
 
@@ -134,6 +139,7 @@ let failure
   ; file_target = None
   ; made_attachments = []
   ; already_observed_by = None
+  ; read_writers = None
   }
 ;;
 
@@ -159,6 +165,7 @@ let failure_data
   ; file_target = None
   ; made_attachments = []
   ; already_observed_by = None
+  ; read_writers = None
   }
 ;;
 
@@ -236,6 +243,8 @@ let with_made_attachments stored result =
   }
 ;;
 
+let with_read_writers read_writers result = { result with read_writers = Some read_writers }
+
 let with_model_artifact model_artifact result =
   match result.disposition with
   | Tool_result.Completed () | Tool_result.Failed _ ->
@@ -275,6 +284,7 @@ let of_tool_result
     ; file_target = None
     ; made_attachments = []
     ; already_observed_by
+    ; read_writers = None
     }
   | Tool_result.Deferred { metadata; content_blocks; _ } ->
     { retained_artifacts = Tool_result.retained_artifacts result
@@ -291,6 +301,7 @@ let of_tool_result
     ; file_target = None
     ; made_attachments = []
     ; already_observed_by = None
+    ; read_writers = None
     }
   | Tool_result.Failed { class_; _ } ->
     { retained_artifacts = Tool_result.retained_artifacts result
@@ -307,5 +318,6 @@ let of_tool_result
     ; file_target = None
     ; made_attachments = []
     ; already_observed_by = None
+    ; read_writers = None
     }
 ;;

@@ -64,6 +64,11 @@ val row_writer :
       line, an agent session's line and a line without a speaker read as
       [unknown]. *)
 
+val lane_writers : surface:string -> Keeper_chat_store.history_page -> Outside_text_writer.identity list
+(** The writers of the rows {!respond} shows for [surface], one per row. A
+    user line is its writer ({!row_writer}'s identity); every other line keeps
+    no record of the session that wrote it and is [Unknown_writer]. *)
+
 (** [respond] filters [page.history_messages] to
     rows whose typed [surface] ([Surface_ref.lane_label]) equals
     [surface] (trimmed, exact),

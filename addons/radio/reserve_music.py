@@ -245,11 +245,17 @@ class MusicReserve:
                 return None
             # Returning from a song may leave room for a timed booking, but
             # never makes a second song eligible within the same discussion.
-            # With timed notices, any song that ends inside the wait may cover it.
+            # With timed notices, any song that ends inside the wait may cover it,
+            # and the booking due at that minute takes the wait first. `expired`
+            # cuts a reserve song while a booking is due, so a wait that admits
+            # songs but refuses the booking repeats introductions without music.
+            # WORKAROUND: production-blocking on the Python clock, which RFC #60381
+            # removes in its third stage. Root fix: one Rocq-proved decision for
+            # the whole wait (the extracted model already airs the booking here).
             if ask["turn_index"] == 1 or (st.timed_minutes and not booking):
                 if not music or not plan.before_panel:
                     return None
-            elif not booking or not air._discussion_opening(st, ask):
+            elif not booking or not (st.timed_minutes or air._discussion_opening(st, ask)):
                 return None
             # Only the private opening batch can wait. Live questions, a
             # separate conversation and the presenter's close keep the floor.

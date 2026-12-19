@@ -8,7 +8,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_addon import MULTI_CHANNEL_TOML, _kst_ts
 import test_radio_reserve
-from models import SegmentKind, TrackSource
+from models import SegmentKind, SegmentStatus, TrackSource
 from script_desk import Verdict
 from station_breaks import Rotation, StationBreaks, StationClip
 
@@ -174,6 +174,49 @@ class TimedNotices(test_radio_reserve.ReserveStation):
                                         thread_id=question["panel_ask"]["thread_id"], ask_guest="guest-c")
         self.assertEqual(len(self.songs(await self.broadcast(self.now + 240))), 1)
         self.assertEqual(self.store.next_queued("main")["id"], followup["voice_segment"]["id"])
+
+    async def test_a_reviewed_followup_waits_behind_the_booked_campaign_then_whole_songs(self):
+        # On air 12-19 22:30: introductions aired every 15 s, each song was cut and the ad never aired.
+        self.use(timed_minutes=[0, 30], panel_buffer_seconds=800, panel_followup_seconds=360,
+                 panel_ask_timeout_seconds=900, panel_pickup_hold_seconds=30,
+                 review_prepared_replies="true", panel_review_seconds=900)
+        await self.stock(*([190] * 16))
+        self.configure(after_seconds=1, before_panel=True)
+        self.air.prepare_panel = True
+        spot = StationClip("Campaign", "C", "campaign.mp3", 9, None, Rotation("campaign", minute=30))
+        (self.store.audio_dir / spot.filename).write_bytes(b"ID3" + bytes(512))
+        self.air.breaks = StationBreaks(self.store.audio_dir, [*self.air.breaks.short, *self.air.breaks.music, spot])
+        await self.broadcast(self.now + 20)
+        question = await self.air.speak(actor="host-a", text="파도가 왜 그렇게 들릴까요?", ask_guest="guest-c", consent=True)
+        answer = await self.air.panel_reply(actor="guest-c", ask_id=question["panel_ask"]["ask_id"],
+                                            decision="accept", text="귀가 먼저 열려요.", consent=True)
+        while (await self.boundary())["id"] != answer["segment"]["id"]:
+            pass
+        # The presenter records the follow-up over a song that ends just before the booked minute.
+        before, minute = _kst_ts(16, 27) + 86400, _kst_ts(16, 30) + 86400
+        while not ((song := self.store.current_segment()) and song["kind"] == SegmentKind.TRACK
+                   and before <= song["ends_at"] < minute):
+            self.assertLess(self.now, minute, "no song ends just before the booked minute")
+            await self.broadcast(self.now + STEP_SECONDS)
+        self.now = song["ends_at"] - 125
+        draft = await self.air.speak(actor="host-a", text="그러면 눈을 감아 볼까요?", consent=True, delivery="scripted",
+                                     thread_id=question["panel_ask"]["thread_id"], ask_guest="guest-c")
+        event, = self.store.db.execute("SELECT review_event_id FROM radio_script_versions WHERE script_id=?",
+                                       (draft["script_id"],)).fetchone()
+        await self.air.scripts.review("editor", draft["script_id"], 1, Verdict.APPROVE,
+                                      "눈을 감는 감각을 묻고 답이 파도의 거리를 더합니다.", None, event, None)
+        followup, = self.store.db.execute("SELECT voice_segment_id FROM radio_scripts WHERE script_id=?",
+                                          (draft["script_id"],)).fetchone()
+        ask = self.store.question_for_segment(followup)
+        await self.air.panel_reply(actor="guest-c", ask_id=ask["id"], decision="accept", consent=True,
+                                   submit_for_review=True, text="눈을 감으면 파도가 더 가까워요.")
+        started = await self.broadcast(_kst_ts(16, 34) + 86400)
+        self.assertEqual([s["title"] for s in started if s["kind"] == SegmentKind.SPOT], ["Campaign"])
+        self.assertTrue(self.songs(started))
+        cut = self.store.db.execute("SELECT count(*) FROM segments WHERE kind=? AND status=?",
+                                    (SegmentKind.TRACK, SegmentStatus.CANCELLED)).fetchone()[0]
+        self.assertEqual(cut, 0)
+        self.assertEqual(self.store.next_queued("main")["id"], followup)
 
     async def test_a_station_song_keeps_the_line_the_presenter_is_recording(self):
         for minutes, kept in (([0, 30], True), ([], False)):

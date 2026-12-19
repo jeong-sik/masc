@@ -207,11 +207,11 @@ lifetime 이 바뀌는 동안에는 옛 본래 턴과 새 본래 턴이 함께 �
 - 서버는 그대로이고 Keeper lifetime 만 바뀌면 초기화하지 않아요. 「lifetime 바뀜」을 써요.
   그 순간부터 옛 lifetime 은 새 점유를 받지 않아요. 이미 쥔 점유는 쥔 쪽이 끝날 때 놓아요.
 - 「lifetime 바뀜」은 새 lifetime 이 어떤 턴도 열기 전에 직접 써요. 서버 시작 뒤 미완 턴을 다시 여는 것도 턴을 여는 일이에요.
-  lifetime 은 Keeper meta 의 runtime trace id 예요(`keeper_fork_service.ml` 197~202행 `active_owner`). owner 가 runtime 을 바꿀 때 바뀌어요.
+  lifetime 은 Keeper meta 의 runtime trace id 예요(`lib/keeper/keeper_fork_service.ml` 의 `active_owner`). owner 가 runtime 을 바꿀 때 바뀌어요.
   쓰는 트랜잭션 안에서 registry 가 아직 그 lifetime 을 주인으로 가리키는지 다시 봐요. 아니면 쓰지 않아요.
   `deliver_parent` 가 잠금 안에서 주인을 다시 보는 것과 같은 방식이에요(`keeper_fork_service.ml` 50~61행).
   턴을 열 때마다 그 lifetime 의 바뀜이 적혔는지 먼저 봐요. 없으면 쓰고, 쓰지 못하면 그 턴을 열지 않아요. 다음 턴이 다시 써요.
-  그 턴을 깨운 메시지는 큐에 남겨 두고 다음 깨움에서 다시 시도해요. 저장 오류가 이어질 때 메시지가 멈춰 있지 않은지는 L4 시험이 봐요.
+  그 턴을 깨운 메시지는 큐에 남겨 두고 다음 깨움에서 다시 시도해요. 이 동작은 L4 가 새로 만들어요. 저장 오류가 이어질 때 메시지가 멈춰 있지 않은지는 L4 시험이 봐요.
   같은 lifetime 을 다시 써도 아무것도 바뀌지 않아요(`wait_kept_by_others`). 쓰지 못한 동안에도 안전은 그대로예요. `cur` 가 아닌 lifetime 의 요청은 모두 거절되기 때문이에요(`old_lifetime_gets_nothing`).
   그래서 어떤 lifetime 이 요청할 때는 그 lifetime 의 바뀜이 이미 적혀 있어요. `cur` 가 아닌 lifetime 은 늘 옛 lifetime 이에요.
 - `cur` 는 주인을 정하지 않아요. 주인은 registry 가 정해요. `cur` 는 옛 lifetime 이 새 점유를 받지 못하게 막는 표시예요.

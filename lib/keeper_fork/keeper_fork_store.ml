@@ -434,7 +434,13 @@ let row_of_columns database db cells =
     | None, None -> not pending
     | Some name, Some rev -> pending && String.equal name keeper && Int64.equal rev head
     | Some _, None | None, Some _ -> false in
-  let* input = Fork.input_of_json json |> Result.map_error malformed in
+  (* The fork and its Keeper are named, so an operator finds the row that
+     stops this Keeper's reads; other Keepers read their own rows. *)
+  let* input =
+    Fork.input_of_json json
+    |> Result.map_error (fun detail ->
+      Corrupt (Printf.sprintf "fork %s of Keeper %s: %s" id keeper detail))
+  in
   if not (indexed && String.equal id (Fork.id input) && String.equal keeper input.keeper
           && String.equal checksum (Fork.digest json) && Float.is_finite created)
   then Error (Corrupt "fork source changed")

@@ -6,8 +6,10 @@ type route =
   | Slack of { root : string; sender_team : string option }
   | Discord of { parent : string option; binding : discord_binding }
 
-(* Every Slack conversation is a Keeper's own app's. The route keeps the tag
-   its rows and hashes were written with, so they stay readable. *)
+(* Every Slack conversation is a Keeper's own app's. Its rows carry the tag
+   they and their hashes were written with, so they stay readable. A Slack
+   row with any other tag does not decode: the store refuses it, naming the
+   fork and its Keeper, and other Keepers' rows still read. *)
 let slack_app_tag = "dedicated"
 
 type address =

@@ -100,15 +100,27 @@ masc 가 넘기는 인자는 이렇다.
 | S1 | `:workspace` 를 이어받고 밖 폴더를 `deny`, 셸 `cat` | 거절 |
 | S2 | 부모 폴더 `deny` + `":workspace_roots" = "write"` | 작업 폴더는 읽고 쓴다. 부모의 다른 폴더는 거절 |
 
-X5 의 허용 목록 프로필. `-c` 의 키에는 점이 없고, 점이 든 경로는 값 안의 따옴표 키다.
+위 표는 `codex exec` 로 쟀다. masc 가 쓰는 길(`codex app-server --stdio`)로 다시 쟀다. 프로필은 `-c` 로 정의하고 `thread/start` 의 `permissions` 로 골랐다.
 
-```text
--c 'permissions.masc-keeper-read.filesystem={":minimal"="read", ":workspace_roots"="read", "<Codex 실행 파일 폴더의 실제 경로>"="read"}'
--c 'default_permissions="masc-keeper-read"'
-```
+| | 조건 | 결과 |
+|---|---|---|
+| A1 | `:read-only`, 밖 PNG 를 `view_image` | 읽힘 |
+| A2 | `masc-keeper-read`(`:minimal`·`:workspace_roots` 읽기), 밖 PNG | 거절(`Operation not permitted`) |
+| A3 | 같은 조건, 안 PNG | 읽힘 |
+| A4 | `masc-keeper-full`(`:workspace` 를 이어받고 밖 폴더 `deny`), 셸 `cat` | 거절 |
+| A5 | 부모 폴더 `deny` + `:workspace_roots`·CODEX_HOME `write` | 밖 거절, 안 읽힘, 턴이 끝난다 |
+| A6 | A5 에서 CODEX_HOME 을 다시 열지 않음 | 턴이 끝난다. 클라이언트는 샌드박스 밖에서 돈다 |
+| A6b | A6, 셸로 CODEX_HOME 의 `config.toml` 읽기 | 거절 |
+| A7 | 실행 파일 폴더 항목 없이 실제 경로로 띄움, 안 PNG | 읽힘 |
+| A8 | 링크 경로(`~/.local/bin/codex`)로 띄움 | 세션이 시작되지 않는다(`fs sandbox helper failed with status 71`) |
+| A9 | 실제 경로를 `exec` 하는 `#!/bin/sh` 스크립트로 띄움 | 돈다 |
+| M1 | 계정 `config.toml` 에 MCP 서버, top-level 모델(`gpt-5.5`)과 code mode 모델(`gpt-6.2-sol`) | 둘 다 첫 요청에 그 서버가 실린다 |
+| M2 | M1 + `-c mcp_servers={"<이름>"={enabled=false}}` | 실리지 않는다 |
+| M3 | M1 + `-c mcp_servers={}` | 실린다. `-c` 의 표는 홈의 표에 합쳐진다 |
 
-측정은 `codex exec` 로 했다. masc 는 app-server 의 `thread/start` 에 프로필 이름을 넘긴다. 그 길은 층 2 가 잰다.
-Linux(bubblewrap)도 재지 않았다. 문서는 같은 프로필을 bubblewrap 이 강제한다고 한다.
+- 프로필을 정의한 설정은 `default_permissions` 가 없으면 app-server 가 끝난다.
+- 실행 파일 폴더 항목은 필요 없다(A7). 링크로 띄울 때만 깨진다(A8).
+- Linux 는 층 2 의 CI 측정(`test/codex_read_boundary`)이 잰다.
 
 ### 1.3 ACP 호스트
 
@@ -158,18 +170,18 @@ val highest_posture : built_in_boundary -> posture option
 - `Keeper_native_cwd.resolve` 가 주는 폴더 하나가 기준이다. Claude Code 도 이 함수를 쓴다.
 - 운영자가 선언한 폴더만 더한다. 지금은 Vibe 의 skills 폴더다.
   - 선언한 폴더가 `<base-path>/.masc` 나 MASC 사용자 폴더 아래 있으면 설정을 읽을 때 거절한다.
-- 런타임이 돌기 위해 읽어야 하는 폴더는 런타임 층이 정한다. Codex 는 실행 파일 폴더와 `:minimal` 이다.
+- 런타임이 돌기 위해 읽어야 하는 폴더는 런타임 층이 정한다. Codex 는 `:minimal` 이다.
 
 ### 2.3 런타임과 자세마다 읽는 곳
 
 | 런타임 | `read` | `full` |
 |---|---|---|
 | Claude Code | Keeper 폴더 | Keeper 폴더. 셸은 돌지 않는다 |
-| Codex | Keeper 폴더 + 실행 파일 폴더 + `:minimal` | 시스템 전체. `<base-path>/.masc` 와 MASC 사용자 폴더는 거절. 그 아래 Keeper 폴더와 Keeper HOME 은 다시 연다 |
+| Codex | Keeper 폴더 + `:minimal` | 시스템 전체. `<base-path>/.masc`, MASC 사용자 폴더, 계정 홈(CODEX_HOME)은 거절. 그 아래 Keeper 폴더와 Keeper HOME 은 다시 연다 |
 | Grok·Vibe | Keeper 폴더 | 받지 못한다(`read` 로 내린다) |
 | Muse·Antigravity·Kimi | 받지 못한다(`none`) | 받지 못한다(`none`) |
 
-Codex `full` 의 거절 목록은 두 폴더뿐이다. 서버가 쓰는 비밀 파일은 이 두 폴더 안에 둔다. 그 밖에 생긴 파일은 `full` 셸이 읽는다.
+Codex `full` 의 거절 목록은 세 폴더뿐이다. 서버가 쓰는 비밀 파일은 앞의 두 폴더 안에 둔다. 그 밖에 생긴 파일은 `full` 셸이 읽는다.
 
 ## 3. 런타임별 장치
 
@@ -191,21 +203,23 @@ Codex `full` 의 거절 목록은 두 폴더뿐이다. 서버가 쓰는 비밀 �
 
 ### 3.2 Codex (`Os_profile`)
 
-- `read` 프로필 `masc-keeper-read` 를 실행 인자 `-c` 로 정의한다(X5). 계정 홈의 공유 `config.toml` 은 고치지 않는다.
-  - `":minimal" = "read"`, `":workspace_roots" = "read"`, Codex 실행 파일 폴더의 실제 경로 `= "read"`.
+- `read` 프로필 `masc-keeper-read` 를 실행 인자 `-c` 로 정의한다(A2). 계정 홈의 공유 `config.toml` 은 고치지 않는다.
+  - `":minimal" = "read"`, `":workspace_roots" = "read"`. 실행 파일 폴더 항목은 넣지 않는다(A7).
+  - `default_permissions = "masc-keeper-read"` 도 준다.
 - `full` 프로필 `masc-keeper-full`:
   - `extends = ":workspace"`
-  - `"<base-path>/.masc" = "deny"`, `"<MASC 사용자 폴더>" = "deny"`
+  - `<base-path>/.masc`, MASC 사용자 폴더, 계정 홈(CODEX_HOME)을 `"deny"` 로 둔다. 계정 홈을 막아도 클라이언트는 돈다(A6). 셸은 로그인 파일을 읽지 못한다(A6b).
   - `":workspace_roots" = "write"`(S2). 더 구체적인 항목이 이긴다.
-  - Keeper HOME(MASC 사용자 폴더 안 `codex-homes` 아래)도 `"write"` 로 다시 연다. 셸이 돌리는 도구가 HOME 에 캐시와 설정을 둔다.
-- `thread/start` 의 `permissions` 로 이 이름을 고른다. 지금 `:read-only`·`:workspace` 를 넘기는 자리다.
+  - Keeper HOME(MASC 사용자 폴더 안)도 `"write"` 로 다시 연다. 셸이 돌리는 도구가 HOME 에 캐시와 설정을 둔다.
+  - 거절 목록이 없는 `full` 은 설정 오류로 시작하지 않는다.
+- `thread/start` 의 `permissions` 로 이 이름을 고른다.
 - 프로그램이 정한 `none`(먼저 묻는 훅이 있는 턴)도 `masc-keeper-read` 를 쓴다.
-- 실행 파일:
-  - 허용하는 폴더는 실제로 도는 Codex 네이티브 실행 파일이 든 폴더다.
-  - MASC 는 `cli_path` 를 실제 경로로 푼다(X3). 그 파일의 머리가 Mach-O·ELF 실행 파일인지 읽는다.
-  - 스크립트면(npm 설치의 Node 래퍼) 턴을 시작하지 않는다. 네이티브 실행 파일을 `cli_path` 로 적으라는 이유를 돌려준다. npm 설치에서 그 파일은 플랫폼별 패키지 안에 있다.
-  - Upgrade notes 에 적는다. CI 의 측정은 npm 이 깐 네이티브 실행 파일을 `cli_path` 로 준다.
-- 계정 홈의 MCP 서버는 Keeper 턴에서 끈다. 그 서버는 OS 샌드박스 밖에서 돈다. Claude Code 가 `--strict-mcp-config` 로 계정의 MCP 서버를 끄는 것과 같다.
+- MASC 는 `cli_path` 를 실제 경로로 풀어 띄운다(A8, A9). 맨 이름은 `PATH` 에서 찾는다. npm 설치의 Node 래퍼는 네이티브 실행 파일을 자기 경로로 띄운다. CI 측정이 이 길로 돈다.
+- 계정 홈에서 도는 Codex 클라이언트는 계정 `config.toml` 의 MCP 서버를 모두 끈다(M1, M2). 그 서버는 OS 샌드박스 밖에서 돈다. 이름마다 `enabled=false` 를 준다. 빈 표는 아무것도 끄지 못한다(M3). Claude Code 가 `--strict-mcp-config` 로 계정의 MCP 서버를 끄는 것과 같다.
+- Upgrade notes 에 적는 것:
+  - Codex Keeper 는 계정 `config.toml` 의 MCP 서버를 더 이상 받지 못한다. MASC 도구는 그대로다.
+  - `read` 자세의 `view_image` 는 Keeper 폴더 밖 이미지를 열지 못한다.
+  - Yolo Codex Keeper 의 셸은 `<base-path>/.masc`, MASC 사용자 폴더, 계정 홈을 읽지 못한다.
 
 ### 3.3 ACP
 
@@ -230,7 +244,7 @@ Codex `full` 의 거절 목록은 두 폴더뿐이다. 서버가 쓰는 비밀 �
 | 층 | 바꾸는 것 | 끝났다고 보는 증거 |
 |---|---|---|
 | 1 | Claude Code: 작업 폴더, 맨 이름 허용 제거, 설정, 이어 하기 digest | argv 시험, 작업 폴더가 base path 밖인 시험. PR 본문에 그 층의 인자로 다시 잰 1.1 |
-| 2 | Codex: 두 프로필을 `-c` 로, 실제 경로·네이티브 실행 파일, 계정 MCP 서버 끔 | `test.yml` 에서 고정 버전 codex-cli 로 대역 모델 시험(`test/codex_asks_first` 의 대역 제공자). 잴 것: app-server `thread/start` 로 고른 프로필, 밖 `view_image` 거절, code mode `exec` 의 파일 열기, `full` 셸의 `.masc` 거절, `full` 셸의 하드 링크, CODEX_HOME 이 `.masc` 아래인 계정(사람 계정 배치)에서 AGENTS.md 와 skills 읽기, Linux bubblewrap(ubuntu-24.04 러너의 사용자 이름공간 제한, 확인 필요) |
+| 2 | Codex: 두 프로필을 `-c` 로, 실제 경로로 띄움, 계정 MCP 서버 끔 | argv 시험. `test.yml` 에서 고정 버전 codex-cli 로 대역 모델 시험(`test/codex_read_boundary`, `test/codex_asks_first` 의 대역 제공자): `read` 의 밖 `view_image` 거절과 안 읽기, `full` 셸의 거절 폴더·계정 홈 거절과 다시 연 HOME 읽기. ubuntu 러너(Linux 샌드박스)에서 잰다 |
 | 3 | ACP 권한 답의 경로 판정, 선언 폴더 거절, Grok 측정 | 권한 답 시험: 밖·링크·`..`·상대·빈 경로 거절, `locations` 와 스키마 키가 다르면 거절 |
 | 4 | `built_in_boundary` 타입, `highest_posture` 로 내림 | 자세 결정 시험: Muse 의 `read` 는 `none`, Vibe 의 `full` 은 `read` 로 한 번 알린다 |
 | 5 | 운영자 상황 RFC §5 의 한계 문장을 지운다 | 문서 |
@@ -238,7 +252,9 @@ Codex `full` 의 거절 목록은 두 폴더뿐이다. 서버가 쓰는 비밀 �
 ## 5. 받아들인 한계
 
 - Claude Code 문서는 `Glob`·`Grep` 에 읽기 규칙을 「최선을 다해」 적용한다고 쓴다. 측정(B4·B5, C4·C5, G2·G3, G6·G7)은 거절과 링크 무시를 보였다. 버전이 바뀌면 층 1 의 측정을 다시 한다.
-- Codex `full` 셸은 두 폴더 밖의 운영자 홈 파일을 읽는다. `full` 은 Yolo 승인 모드에서만 열린다.
+- Codex `full` 셸은 세 폴더 밖의 운영자 홈 파일을 읽는다. `full` 은 Yolo 승인 모드에서만 열린다.
+- Codex code mode 의 `exec` 가 파일을 여는지, `full` 셸이 거절 폴더 안 파일에 하드 링크를 만들 수 있는지는 재지 않았다.
+- 계정 홈 밖 설정 층(시스템 `config.toml`)의 MCP 서버는 끄지 않는다.
 - 호스트 트리를 꽂는 Keeper 에는 검사와 읽기 사이의 틈이 있다. Docker 안의 Execute 가 그 트리에 링크를 심을 수 있다. MASC 의 ACP 답이나 Claude Code 의 검사 뒤에 파일이 링크로 바뀌면 호스트가 밖을 읽는다. Codex 의 OS 프로필은 읽는 순간에 막아서 이 틈이 없다.
 - Keeper 는 자기 폴더를 읽는다. 클라이언트가 그 폴더에 남긴 자기 파일도 읽는다. Claude Code 는 그 대화에서 저장한 큰 도구 결과도 읽는다(H1).
 - MASC 가 주는 도구(Execute, 파일 읽기 도구)는 내장 도구가 아니다. 그 경계는 Docker 샌드박스가 정한다.

@@ -398,14 +398,14 @@ max-concurrent = 1
       Alcotest.(check string) "the table names the expanded id" "base-low"
         (entity |> member "model" |> to_string);
       Alcotest.(check (option string)) "the model comes from [models.base]" (Some "base")
-        (entity |> member "model_table" |> to_string_option));
+        (entity |> member "model_table" |> to_string_option);
     (* [deepseek.solo] expands into solo-low, which its own table declares;
        no [models.solo] exists. *)
     match entity_of "deepseek.solo.max-concurrent" with
     | None -> Alcotest.fail "the efforts binding field is missing"
     | Some entity ->
       Alcotest.(check (option string)) "an efforts key stands with the table its models come from"
-        (Some "solo-low") (entity |> member "model_table" |> to_string_option)
+        (Some "solo-low") (entity |> member "model_table" |> to_string_option))
 ;;
 
 let test_runtime_fields_report_their_value_state () =

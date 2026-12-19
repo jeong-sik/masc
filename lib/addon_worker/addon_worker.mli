@@ -72,9 +72,9 @@ val server :
     inside [observe] becomes an error result that names it, so the worker
     keeps serving; cancellation still unwinds. *)
 
-val run :
-  server -> max_message_bytes:int -> stdin:_ Eio.Flow.source -> stdout:_ Eio.Flow.sink -> unit
-(** Serve over stdio until the host closes it. [max_message_bytes] bounds
-    one line from the host; give it the manifest's [max_reply_bytes], the
-    envelope the host keeps for sources and model answers. A sampling call
-    waits as long as the host takes: the host owns cancellation. *)
+val run : server -> stdin:_ Eio.Flow.source -> stdout:_ Eio.Flow.sink -> unit
+(** Serve over stdio until the host closes it. Each line from the host is
+    read whole: the host bounds what it sends (sources and model answers
+    within [max_reply_bytes], plus the binding and the JSON-RPC envelope).
+    A sampling call waits as long as the host takes: the host owns
+    cancellation. *)

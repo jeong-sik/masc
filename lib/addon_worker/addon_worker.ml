@@ -242,9 +242,15 @@ let server ~name ~version ~description ~samples observe =
 
 type server = Stdio_server.t
 
-(* No clock: with one, the server gives every request to the host, a
+(* The host bounds what it sends: sources and model answers fit the
+   manifest's max_reply_bytes, the binding comes from the declaration, and the
+   JSON-RPC envelope comes on top. A cap here would end the worker on a line
+   the host may send (the stdio transport raises past it), so the worker
+   reads each line whole.
+
+   No clock: with one, the server gives every request to the host, a
    sampling call included, 60 seconds. The host owns cancellation and keeps
    the outcome of a model call it finished, so the worker waits for it. *)
-let run server ~max_message_bytes ~stdin ~stdout =
+let run server ~stdin ~stdout =
   Stdio_server.run server
-    ~transport:(Mcp_protocol_eio.Stdio_transport.create ~stdin ~stdout ~max_size:max_message_bytes ()) ()
+    ~transport:(Mcp_protocol_eio.Stdio_transport.create ~stdin ~stdout ~max_size:max_int ()) ()

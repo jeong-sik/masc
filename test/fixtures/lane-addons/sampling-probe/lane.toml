@@ -6,7 +6,7 @@ title = "Sampling probe"
 ui_category = "analysis"
 contributions = ["derive"]
 image = "masc-lane-sampling-probe:0.1.0"
-command = ["addon-sampling-probe-worker", "--max-message-bytes", "4194304"]
+command = ["addon-sampling-probe-worker"]
 
 [world.outputs.result]
 lanes = ["probe/computation"]

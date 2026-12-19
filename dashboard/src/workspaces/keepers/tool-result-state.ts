@@ -21,7 +21,7 @@ import { parseToolBlobMarker } from '../../lib/tool-blob-marker'
 import { prettyFormatPayload } from './chat-blocks'
 import type { Result } from '../../lib/result'
 import { fetchKeeperToolResultApi, type FetchKeeperToolResultOptions } from './keepers-api'
-import type { KeeperToolResultResponse } from './types'
+import type { KeeperToolResultResponse, ToolResultUnavailable } from './types'
 import { continuedPresentation, type ToolPresentationPage } from './tool-result-presentation'
 
 export const TOOL_RESULT_PAGE_BYTES = 16_384
@@ -111,6 +111,7 @@ export async function readStoredOriginal(params: {
   if (next.status === 'pending') {
     return { ...recorded, storedError: '이 호출이 속한 턴이 끝나면 저장된 원본을 읽을 수 있습니다.' }
   }
+  if (next.status === 'unavailable') return { ...recorded, storedError: next.detail }
   if (next.status !== 'loaded') {
     return { ...recorded, storedError: `저장된 원본을 읽을 수 없습니다 (${next.detail ?? next.status})` }
   }
@@ -145,6 +146,12 @@ export function isLongToolOutput(text: string | undefined): boolean {
   return false
 }
 
+// Both reasons are final: asking the server again gives the same answer.
+export const unavailableText: Readonly<Record<ToolResultUnavailable, string>> = {
+  turn_untraced: '이 호출이 든 턴이 원본 기록 없이 끝나서 원본이 없습니다.',
+  original_not_retained: '저장소에 이 원본이 더 이상 없습니다.',
+}
+
 export function applyToolResultPage(
   prev: ToolResultState | undefined,
   response: KeeperToolResultResponse,
@@ -170,10 +177,10 @@ export function applyToolResultPage(
         ...prev,
         loadingMore: false,
         loadMoreConflict: false,
-        loadMoreError: response.reason,
+        loadMoreError: unavailableText[response.reason],
       }
     }
-    return { status: 'unavailable', detail: response.reason }
+    return { status: 'unavailable', detail: unavailableText[response.reason] }
   }
 
   const isBinary = response.encoding === 'base64'

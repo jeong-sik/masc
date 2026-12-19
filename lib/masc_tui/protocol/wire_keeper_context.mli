@@ -363,9 +363,17 @@ type keeper_tool_calls_page = {
 (** [health] and [stale_reason] are [None] on a lookup by execution id, which
     answers calls and nothing about the Keeper's source. *)
 
+(** Why a finished call has no original to read. Each reason is final: asking
+    again gives the same answer. *)
+type tool_result_unavailable =
+  | Turn_untraced  (** The call's turn ended without a raw trace. *)
+  | Original_not_retained  (** The store no longer holds the original. *)
+
+val tool_result_unavailable_say : tool_result_unavailable -> Say.t
+
 type tool_result_response =
   | Tool_result_pending
-  | Tool_result_unavailable of string
+  | Tool_result_unavailable of tool_result_unavailable
   | Tool_result_page of {
       keeper : string;
       execution_id : string;

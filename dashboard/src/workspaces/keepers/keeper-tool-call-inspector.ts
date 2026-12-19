@@ -295,7 +295,10 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
     if (presentation) {
       return html`<${ConnectorOutput} inTimeline=${true} ...${presentation} originalLabel=${reference}>${rawOutput}<//>`
     }
-    const failed = resultState?.status === 'error' || resultState?.status === 'unavailable'
+    // An unavailable original stays unavailable: its reason is final, so
+    // only a pending turn or a failed read is worth asking again.
+    const gone = resultState?.status === 'unavailable'
+    const failed = resultState?.status === 'error' || gone
     const pending = resultState?.status === 'pending'
     const loading = resultState?.status === 'loading'
     // Only a whole, successful stored answer is called empty. A failed or
@@ -305,11 +308,12 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
     return html`<div className="ct-original">
       ${loading && html`<span>저장된 결과 불러오는 중…</span>`}
       ${(failed || pending) && html`<div className="ct-log-status">
-        <span>${pending ? '이 호출이 속한 턴이 끝나면 원문이 보입니다.' : '저장된 원본을 확인할 수 없습니다.'}</span>
+        <span>${pending ? '이 호출이 속한 턴이 끝나면 원문이 보입니다.'
+          : gone ? resultState.detail : '저장된 원본을 확인할 수 없습니다.'}</span>
         ${entry.result_bytes !== undefined && html`<span className="ct-record-size">
           ${formatByteSize(entry.result_bytes)}${previewTruncated ? ' · 로그 일부' : ''}
         </span>`}
-        <button type="button" className="btn-ghost" onClick=${() => void loadInitialPage(true)}>다시 확인</button>
+        ${!gone && html`<button type="button" className="btn-ghost" onClick=${() => void loadInitialPage(true)}>다시 확인</button>`}
       </div>`}
       ${hydratedLoaded && resultState.isError && html`<span>오류로 기록된 결과입니다.</span>`}
       ${hydratedLoaded && resultState.storedError && html`<span role="alert">${resultState.storedError}</span>`}
@@ -460,7 +464,7 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
 
         ${resultState?.status === 'unavailable' && html`
           <div className="kp-block-status">
-            저장된 원본 결과 없음 (${resultState.detail ?? 'unavailable'}) — 로그 미리보기 표시
+            ${resultState.detail} 로그 미리보기를 보여 줍니다.
           </div>
         `}
 

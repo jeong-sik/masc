@@ -2667,20 +2667,14 @@ export function fetchKeeperToolResultApi(
           return { state: 'pending', executionId }
         }
         if (state === 'unavailable') {
-          return {
-            state: 'unavailable',
-            executionId,
-            reason: asStr(body.reason) ?? 'unavailable',
+          const reason = body.reason
+          if (reason !== 'turn_untraced' && reason !== 'original_not_retained') {
+            throw new Error(`Unknown unavailable reason: ${String(reason)}`)
           }
+          return { state: 'unavailable', executionId, reason }
         }
         if (state === 'page' && isRecord(body.page)) {
-          if (body.page.ok === false) {
-            return {
-              state: 'unavailable',
-              executionId,
-              reason: asStr(body.page.error) ?? 'page_read_failed',
-            }
-          }
+          if (body.page.ok === false) throw new Error('Original result page is not successful')
           const rawContent = typeof body.page.content === 'string' ? body.page.content : ''
           const encoding = asStr(body.page.encoding) ?? 'utf-8'
           const recordedBytes = asNum(body.recorded_bytes) ?? rawContent.length

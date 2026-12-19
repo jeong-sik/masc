@@ -6,9 +6,15 @@ type identity = {
   recorded_bytes : int;
   is_error : bool;
 }
+(** Why an execution's original can never be served. Both are final: a
+    turn record is written once, and the store does not take back a blob it
+    dropped, so a reader does not ask again. *)
+type unavailable =
+  | Turn_untraced  (** The enclosing turn ended without a raw trace. *)
+  | Original_not_retained  (** The store no longer holds the named artifact. *)
 type response =
   | Pending
-  | Unavailable of string
+  | Unavailable of unavailable
   | Page of identity * Keeper_artifact_read.page
 val page_envelope :
   ?mcp_view:Keeper_mcp_view.t ->

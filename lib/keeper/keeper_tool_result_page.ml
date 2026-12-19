@@ -4,7 +4,11 @@ type identity = {
   recorded_bytes : int;
   is_error : bool;
 }
-type response = Pending | Unavailable of string | Page of identity * Keeper_artifact_read.page
+type unavailable = Turn_untraced | Original_not_retained
+type response = Pending | Unavailable of unavailable | Page of identity * Keeper_artifact_read.page
+let unavailable_to_string = function
+  | Turn_untraced -> "turn_untraced"
+  | Original_not_retained -> "original_not_retained"
 open Result.Syntax
 let page_envelope ?mcp_view ?(mcp_images=[]) ~keeper ~execution_id identity page =
   let preview (ref_ : Tool_output.artifact_ref) =
@@ -26,7 +30,7 @@ let to_json ~keeper ~execution_id = function
   | Pending -> `Assoc ["keeper",`String keeper;"execution_id",`String execution_id;
       "state",`String "pending"]
   | Unavailable reason -> `Assoc ["keeper",`String keeper;"execution_id",`String execution_id;
-      "state",`String "unavailable";"reason",`String reason]
+      "state",`String "unavailable";"reason",`String (unavailable_to_string reason)]
 let field json name = match json with
   | `Assoc fields ->
       (match List.filter (fun (key,_) -> String.equal key name) fields with
@@ -48,7 +52,11 @@ let of_json ~keeper ~execution_id json =
   then Error "Original result execution or keeper mismatch"
   else let* state=string json "state" in match state with
     | "pending" -> Ok Pending
-    | "unavailable" -> let* reason=string json "reason" in Ok (Unavailable reason)
+    | "unavailable" -> let* reason=string json "reason" in
+      (match reason with
+       | "turn_untraced" -> Ok (Unavailable Turn_untraced)
+       | "original_not_retained" -> Ok (Unavailable Original_not_retained)
+       | _ -> Error ("Unknown unavailable reason "^reason))
     | "page" ->
       let* source_id=sha json "source_id" in let* sha256=sha json "body_sha256" in
       let* recorded_bytes=int json "recorded_bytes" in let* is_error=bool json "is_error" in

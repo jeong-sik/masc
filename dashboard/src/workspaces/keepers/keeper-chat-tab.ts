@@ -3572,7 +3572,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
       </div>
     `}
     ${!displayResult && cachedRes?.status === 'unavailable' && html`
-      <div className="kp-block-status">저장된 결과 없음 (${cachedRes.detail ?? 'unavailable'})</div>
+      <div className="kp-block-status">${cachedRes.detail}</div>
     `}
     ${!displayResult && cachedRes?.status === 'error' && html`
       <div className="kp-block-status">

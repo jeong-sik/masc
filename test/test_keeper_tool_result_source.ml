@@ -427,13 +427,36 @@ let test_server_stored_original () = with_record Direct (fun config record ->
     | Ok artifact -> artifact | Error detail -> Alcotest.fail (Tool_output.make_error_to_string detail) in
   record_original (Tool_output.encode_for_agent_core (Tool_output.Stored absent));
   (match answer "" with
-   | Keeper_tool_result_page.Unavailable _ -> ()
-   | Pending | Page _ -> Alcotest.fail "an artifact the store no longer holds is unavailable");
+   | Keeper_tool_result_page.Unavailable Original_not_retained -> ()
+   | Unavailable Turn_untraced | Pending | Page _ ->
+       Alcotest.fail "an artifact the store no longer holds is unavailable as not retained");
   let invalid = "[masc:blob sha256=not-a-digest" in
   record_original invalid;
   (match answer "" with
    | Keeper_tool_result_page.Page (_,page) -> Alcotest.(check string) "marker-shaped text stays as recorded" invalid page.content
    | Pending | Unavailable _ -> Alcotest.fail "marker-shaped text is still the recorded original"))
+
+
+(* An unavailable answer names one of two final reasons on the wire; a reader
+   refuses any other word instead of showing it as a reason. *)
+let test_unavailable_reasons () =
+  let module Page = Keeper_tool_result_page in
+  let keeper = "k" and execution_id = "exec-1" in
+  List.iter (fun reason ->
+      match Page.of_json ~keeper ~execution_id
+              (Page.to_json ~keeper ~execution_id (Page.Unavailable reason)) with
+      | Ok (Page.Unavailable decoded) when decoded = reason -> ()
+      | Ok (Page.Unavailable _ | Page.Pending | Page.Page _) | Error _ ->
+        Alcotest.fail "unavailable reason must round-trip")
+    [ Page.Turn_untraced; Page.Original_not_retained ];
+  let unknown = match Page.to_json ~keeper ~execution_id (Page.Unavailable Page.Turn_untraced) with
+    | `Assoc fields ->
+      `Assoc (List.map (fun (name, value) ->
+          if String.equal name "reason" then (name, `String "gone") else (name, value)) fields)
+    | _ -> Alcotest.fail "unavailable answer is an object" in
+  match Page.of_json ~keeper ~execution_id unknown with
+  | Error _ -> ()
+  | Ok (Page.Unavailable _ | Page.Pending | Page.Page _) -> Alcotest.fail "an unknown reason must be refused"
 
 let () = Alcotest.run "original tool result source" ["canonical source",[
   Alcotest.test_case "full result in direct and autonomous turns" `Quick test_full_result;
@@ -446,4 +469,5 @@ let () = Alcotest.run "original tool result source" ["canonical source",[
   Alcotest.test_case "MCP view authority" `Quick test_mcp_view_authority;
   Alcotest.test_case "gallery authority and original occurrence" `Quick test_image_authority;
   Alcotest.test_case "server exact original body route" `Quick test_server_exact_body;
-  Alcotest.test_case "operator view pages the artifact a recorded reference names" `Quick test_server_stored_original]]
+  Alcotest.test_case "operator view pages the artifact a recorded reference names" `Quick test_server_stored_original;
+  Alcotest.test_case "unavailable reasons are closed on the wire" `Quick test_unavailable_reasons]]

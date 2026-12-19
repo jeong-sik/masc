@@ -2046,17 +2046,12 @@ let draw_tool_calls_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
                               Wire_keeper_context.Tool_result_unavailable reason;
                             _;
                           } ) ->
-                        let clean =
-                          Chat_transcript.scrub_secrets_in_text reason
-                        in
-                        let detail =
-                          if String.equal (String.trim clean) "" then ""
-                          else ": " ^ clean
+                        let why =
+                          Wire_keeper_context.tool_result_unavailable_say reason
                         in
                         Some
-                          (Ops_common.say model
-                             ~ko:("결과 없음" ^ detail)
-                             ~en:("Unavailable" ^ detail))
+                          (Ops_common.say model ~ko:("결과 없음: " ^ why.Say.ko)
+                             ~en:("Unavailable: " ^ why.Say.en))
                     | false, Observed.Absent ->
                         Some
                           (Ops_common.say model

@@ -872,7 +872,8 @@ let flattened_tool_call_lines (st : Keeper_context_store.keeper_state)
         | Some Wire_keeper_context.Tool_result_pending ->
             `String "(tool result pending)"
         | Some (Wire_keeper_context.Tool_result_unavailable r) ->
-            `String ("(unavailable: " ^ r ^ ")")
+            let say = Wire_keeper_context.tool_result_unavailable_say r in
+            `String ("(unavailable: " ^ say.Say.en ^ ")")
         | None -> (
             match Yojson.Safe.from_string call.output with
             | j -> Wire_keeper_context.unfold_json_strings j
@@ -2751,15 +2752,13 @@ let project_tool_details ~(tools_mode : Slash.tools_mode) ~args ~inline_result
                             };
                         ] )
                     else
-                      let clean = scrub_secrets_in_text reason in
                       ( false
                       , [
                           Tool_section_notice
                             {
                               text =
-                                Say.make
-                                  ~ko:("결과를 불러올 수 없음: " ^ clean)
-                                  ~en:("Result unavailable: " ^ clean);
+                                Wire_keeper_context.tool_result_unavailable_say
+                                  reason;
                               tone = None;
                             };
                         ] ))

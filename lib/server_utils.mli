@@ -24,6 +24,11 @@ val int_query_param :
     integer or [default] when the param is absent or non-integer.
     No range checking — callers compose with {!clamp}. *)
 
+val unix_window : Httpun.Request.t -> (float * float, string) result
+(** [unix_window request] reads [from] and [until] as Unix seconds: both
+    present, finite and not negative, with [until] not before [from]. The
+    error names the parameter that is wrong. *)
+
 val bool_query_param :
   Httpun.Request.t -> string -> default:bool -> bool
 (** [bool_query_param request key ~default] parses the param as

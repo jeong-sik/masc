@@ -8,20 +8,6 @@ type failure =
   | Ledger of Keeper_tool_call_view.error
   | Turn_log of Keeper_activity_turns.error
 
-let window_of_request req =
-  let bound key =
-    match Server_utils.query_param req key with
-    | None -> Error (key ^ " is missing")
-    | Some raw ->
-      (match float_of_string_opt (String.trim raw) with
-       | Some value when Float.is_finite value && value >= 0.0 -> Ok value
-       | Some _ | None -> Error (key ^ " must be Unix seconds"))
-  in
-  let* from_ = bound "from" in
-  let* until = bound "until" in
-  if until < from_ then Error "until is before from" else Ok (from_, until)
-;;
-
 let turn_log_path ~config ~keeper_name =
   Keeper_turn_log_store.path_for_keepers_dir
     ~keepers_dir:(Workspace.keepers_runtime_dir config)
@@ -87,7 +73,7 @@ let handle_get state req reqd name =
         Server_refusal.Code.(Memory_cleanup Invalid_keeper_name)
         (Printf.sprintf "invalid keeper name: %s" name)
     else (
-      match window_of_request req with
+      match Server_utils.unix_window req with
       | Error detail -> answer (Error (Invalid_window detail))
       | Ok (from_, until) ->
         Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->

@@ -234,7 +234,7 @@ let test_keeper_asks_name_where_the_answer_returns () =
           (Keeper_continuation_channel.discord ~guild_id:(Some "G1")
              ~channel_id:"D1" ~parent_channel_id:None ~thread_id:None
              ~user_id:"U1" ())
-      , Some (Discord_ask_origin.Triggered_by "U1") )
+      , Some (Masc.Discord_ask_origin.Triggered_by "U1") )
     ; ("ELSEWHERE", Keeper_continuation_channel.unrouted "no origin", None)
     ]
   in

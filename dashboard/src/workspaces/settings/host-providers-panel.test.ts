@@ -87,6 +87,38 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
     vi.restoreAllMocks()
   })
 
+  const drawWithInventory = async (integrations: readonly unknown[]) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const op = graphqlOp(String(input))
+      if (op === 'SetupInventoryReadQuery') return jsonResponse(gqlSetupInventory(integrations))
+      if (op === 'HostProvidersPanelRuntimeConfigRawQuery') return jsonResponse(gqlConfigRaw('rev-1'))
+      return jsonResponse({})
+    }) as typeof fetch
+    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${vi.fn()} />`, { container })
+    await vi.waitFor(() => {
+      expect(container.querySelectorAll('[data-testid="host-provider-row"]').length).toBe(integrations.length)
+    })
+    return buttons(container).find((b) => b.textContent?.trim() === '+ API 키 등록')!
+  }
+  const cliRow = { ...gqlIntegration('codex_cli', 'Codex'), protocol: 'codex-app-server', apiKeyWritable: false }
+
+  it('starts the header key form on a provider the server writes a key into, past a CLI one', async () => {
+    const open = await drawWithInventory([cliRow, gqlIntegration('zai', 'ZAI')])
+    expect(open.disabled).toBe(false)
+    open.click()
+    const form = await vi.waitFor(() => {
+      const f = container.querySelector<HTMLFormElement>('[data-testid="host-key-form"]')
+      expect(f).not.toBeNull()
+      return f!
+    })
+    expect(form.querySelector<HTMLInputElement>('input:not([type="password"])')!.value).toBe('zai')
+  })
+
+  it('keeps the header key button off when no provider takes a key', async () => {
+    const open = await drawWithInventory([cliRow])
+    expect(open.disabled).toBe(true)
+  })
+
   it('refuses to save a host key when runtime/config/raw names no source_revision, and never makes one up', async () => {
     const adminPosts: string[] = []
     let hostInventoryRead = false
@@ -116,7 +148,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
     })
     const openBtn = await vi.waitFor(() => {
       const btn = buttons(container).find((b) => b.textContent?.includes('+ API 키 등록'))
-      expect(btn).toBeDefined()
+      expect(btn?.disabled).toBe(false)
       return btn!
     })
     openBtn.click()
@@ -221,7 +253,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
       if (op === 'SetupInventoryReadQuery') {
         return jsonResponse(gqlSetupInventory([
           gqlIntegration('openai', 'OpenAI'),
-          { ...gqlIntegration('claude-code', 'Claude Code', { setupSupport: 'NEW_CONNECTION' }), protocol: 'claude-code', origin: 'MASC_INTEGRATION', enabled: null },
+          { ...gqlIntegration('claude-code', 'Claude Code', { setupSupport: 'NEW_CONNECTION' }), protocol: 'claude-code', origin: 'MASC_INTEGRATION', enabled: null, apiKeyWritable: false },
         ]))
       }
       if (op === 'HostProvidersPanelRuntimeConfigRawQuery') return jsonResponse(gqlConfigRaw('rev-1'))
@@ -304,7 +336,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
       const op = graphqlOp(url)
       if (op === 'SetupInventoryReadQuery') {
         return jsonResponse(gqlSetupInventory([
-          { ...gqlIntegration('codex', 'Codex', { setupSupport: 'NEW_CONNECTION' }), protocol: 'codex-app-server', origin: 'MASC_INTEGRATION', enabled: null },
+          { ...gqlIntegration('codex', 'Codex', { setupSupport: 'NEW_CONNECTION' }), protocol: 'codex-app-server', origin: 'MASC_INTEGRATION', enabled: null, apiKeyWritable: false },
         ]))
       }
       if (op === 'HostProvidersPanelRuntimeConfigRawQuery') return jsonResponse(gqlConfigRaw('rev-1'))

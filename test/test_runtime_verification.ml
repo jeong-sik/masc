@@ -729,7 +729,7 @@ wizard-default = true
             (fun (p : Runtime_schema.provider) -> { p with transport = Runtime_schema.Cli "cloud-client" })
             config.providers }
     in
-    check bool "a declared CLI provider signs in through its client and takes no API key" false
+    check bool "the key writer refuses a declared CLI provider" false
       (integration (Runtime_wizard_inventory.to_json through_client |> member "integrations" |> to_list) "cloud"
        |> member "api_key_writable" |> to_bool);
     let empty_config = { config with providers = []; bindings = []; default_runtime_id = None } in

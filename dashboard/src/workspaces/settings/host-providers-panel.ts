@@ -270,6 +270,9 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
 
   const integrations = integrationsOf(inventoryObs)
   const addRows = integrations.filter(addsAccount)
+  // The header form starts on a provider the server writes a key into; with
+  // none, a key has nowhere to go and the button stays off.
+  const firstWritable = integrations.find((row) => row.api_key_writable)
   const accountEmails = new Map<string, SetupAccountEmail>(
     inventoryObs.kind === 'value' && Array.isArray(inventoryObs.data.account_emails)
       ? inventoryObs.data.account_emails.map((row) => [row.integration_id, row] as const)
@@ -300,8 +303,10 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
             type="button"
             className="btn-primary"
             ref=${register}
-            disabled=${saving}
-            onClick=${(e: SyntheticEvent<HTMLButtonElement>) => openKeyForm(e.currentTarget, integrations.find((row) => row.api_key_writable)?.id ?? 'openai')}
+            disabled=${saving || firstWritable === undefined}
+            onClick=${(e: SyntheticEvent<HTMLButtonElement>) => {
+              if (firstWritable !== undefined) openKeyForm(e.currentTarget, firstWritable.id)
+            }}
           >
             + API 키 등록
           </button>

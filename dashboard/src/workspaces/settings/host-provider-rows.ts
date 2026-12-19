@@ -12,9 +12,9 @@
  *   matching undeclared providers show as a plain list, so the fold's own
  *   open state stays the user's.
  * - 「API 키」 shows where the server says it writes the key
- *   (`api_key_writable`): a provider runtime.toml declares as HTTP. A CLI
- *   provider signs in through its client, and an undeclared one has no
- *   provider table to write into.
+ *   (`api_key_writable`): only a provider runtime.toml declares as HTTP. The
+ *   server refuses a CLI provider, and an undeclared one has no provider
+ *   table to write into.
  */
 
 import { useId, useState, type ReactElement, type SyntheticEvent } from 'react'

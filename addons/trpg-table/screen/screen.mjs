@@ -69,6 +69,8 @@ const BAR_HEIGHT = 10
 const EMPTY_ALPHA = 0.22
 /** A read that came back without its frame was answered before the log had it, and is made once more. */
 const READS_PER_FRAME = 2
+/** What the worker answers a picture asked of an edition it no longer serves (watch.py). */
+const EDITION_GONE = 409
 /** The name of this page, as the worker that served it wrote it in. What the page reads later may come from another. */
 const PAGE = document.body.dataset.page
 /**
@@ -291,9 +293,9 @@ async function frameAt(seq, limit, wanted = () => true) {
 }
 
 /**
- * What each round's picture came to, of the edition held, by the round. One still drawn is kept with
- * how many lines the page knew when it asked, and is asked again once the page knows more.
- * @type {Map<number, { pictured: Pictured, known: number }>}
+ * What each round's picture came to, of the edition held, by the round: drawn or refused. One still
+ * drawn is not kept, and is asked for again each time its scene is shown.
+ * @type {Map<number, Pictured>}
  */
 const pictures = new Map()
 
@@ -302,11 +304,17 @@ async function picturedOf(/** @type {number} */ round) {
   const held = edition
   if (held === null) throw new Error('the page holds no edition to ask a picture of')
   const kept = pictures.get(round)
-  if (kept !== undefined && (kept.pictured.kind !== 'drawing' || kept.known >= state.total)) return kept.pictured
-  const known = state.total
-  const pictured = /** @type {Pictured} */ (await answerTo(picturesPath(held, round)))
+  if (kept !== undefined) return kept
+  const response = await fetch(picturesPath(held, round))
+  if (!response.ok) {
+    // The worker serves another edition: it started again. An ended campaign's page follows no stream to
+    // name the new one, and loads anew, as a read of its frames does.
+    if (response.status === EDITION_GONE && CAMPAIGN !== null) window.location.reload()
+    throw new Error(/** @type {Problem} */ (await response.json()).problem)
+  }
+  const pictured = /** @type {Pictured} */ (await response.json())
   // The frames held were dropped for another edition while the picture was asked.
-  if (edition === held) pictures.set(round, { pictured, known })
+  if (edition === held && pictured.kind !== 'drawing') pictures.set(round, pictured)
   return pictured
 }
 

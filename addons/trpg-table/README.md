@@ -238,7 +238,7 @@ machine, the port needs a tunnel of its own; this package opens none.
 | `/api/campaigns?[before=<n>&]limit=<count>` | The campaigns numbered below `n`, or all, the last first: each one's `number`, its label in its language and the line on the proposal it opened from (`opened`); how many there are, the number of the campaign opened last (`current`), the lines on the campaign that opens next (`designs`), and the count of list changes it is of (`listed`). A page names where the next one starts by a number, so a campaign that opens between two pages moves none. The tallies themselves are `trpg_table`'s |
 | `/api/layout` | How the lines are laid out: their columns, the runs of code points that take two, the letters of a rule and of a bar, the grid a picture is drawn on (`picture`), and `limit`, the most frames one request gives |
 | `/api/frames?after=<n>&limit=<count>[&campaign=<n>]` | The frames after line `n`, their edition, and how many lines the log holds: of the campaign opened last, or of an ended campaign `campaign` names; a campaign that did not end before the last opened is 404 |
-| `/api/pictures?edition=<e>&round=<n>` | What the picture of round `n` came to in edition `e`, by the lines read by then: `drawing`, `drawn` with its `shapes`, or `refused` with its `reason`. A round asked no picture, or an edition the worker does not serve, is 404 |
+| `/api/pictures?edition=<e>&round=<n>` | What the picture of round `n` came to in edition `e`, by the lines read by then: `drawing`, `drawn` with its `shapes`, or `refused` with its `reason`. A round asked no picture is 404; an edition the worker no longer serves is 409, and an ended campaign's page loads anew on it |
 | `/api/live?after=<n>` | An event stream: `table` names the edition, how many lines it holds, the page served and how many times the list changed, then `frame` sends each frame, `list` the count when the list changes, and `problem` says why the log cannot be read; `Last-Event-ID` resumes it |
 | `/themes.json` | What each theme looks like, and the default one: `screen/themes.json` |
 
@@ -463,8 +463,10 @@ picture beside the narration as the `draw` exact output.
   smoothing, so each cell stays a square of one colour. A frame names only
   the round of its scene's picture (`picture`, null in a campaign that draws
   none); the page asks `/api/pictures` what that picture came to by then,
-  and keeps the answer once it is drawn or refused. A picture may come after
-  the next scene is told, and a replay still shows it with its own scene.
+  and keeps the answer once it is drawn or refused. One still drawn is asked
+  for again each time its scene is shown, on an ended campaign's page too. A
+  picture may come after the next scene is told, and a replay still shows it
+  with its own scene.
   While a picture is drawn its place says so, and a refused one says why.
   A theme draws nothing behind the lines.
 

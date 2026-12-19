@@ -336,10 +336,10 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
       read.resolve({ ok: true, json: async () => body ?? served(read.url) })
       await settle()
     },
-    /** The worker refuses the read at [index], saying why. */
-    refuse: async (/** @type {number} */ index, /** @type {string} */ problem) => {
+    /** The worker refuses the read at [index] with [status], saying why. */
+    refuse: async (/** @type {number} */ index, /** @type {string} */ problem, status = 500) => {
       const [read] = reads.splice(index, 1)
-      read.resolve({ ok: false, json: async () => ({ problem }) })
+      read.resolve({ ok: false, status, json: async () => ({ problem }) })
       await settle()
     },
     fail: async (/** @type {number} */ index = 0) => {
@@ -1049,7 +1049,7 @@ test('a campaign that draws asks the picture of the round its scene shows, and p
     assert.deepEqual([page.canvas(), asked(page).length, page.images.length], ['A.0#4', 1, images + 1])
   })
 
-test('a picture still drawn is said, asked again once the page knows more lines, and kept once it is answered',
+test('a picture still drawn is said, asked again each time its scene is shown, and kept once it is answered',
   async () => {
     const page = await open('drawing', { edition: 'A.0', total: 3, round: 2 })
     assert.ok(page.drawn().includes('Drawing the scene'))
@@ -1058,8 +1058,32 @@ test('a picture still drawn is said, asked again once the page knows more lines,
     await page.answer(0, { kind: 'refused', reason: 'a colour is not #rrggbb' })
     assert.ok(page.drawn().includes('This scene has no picture') && page.drawn().includes('a colour is not #rrggbb'))
     await page.hear('frame', frame('A.0', 5, 'classic', Infinity, 2))
-    assert.deepEqual([page.canvas(), page.reads.length], ['A.0#5', 0])
+    await page.seek(3)
+    assert.deepEqual([page.canvas(), page.reads.length], ['A.0#3', 0])
   })
+
+test('a replay of an ended campaign asks again for a picture still drawn each time it shows the scene', async () => {
+  const page = await load('replay-drawing', { edition: 'A.0.c1', total: 3, round: 2, search: '?campaign=1',
+    campaigns: TWO })
+  await page.answerAll()
+  assert.ok(page.drawn().includes('Drawing the scene'))
+  // The epilogue's picture lands in the ended campaign's log after the page read its frames.
+  page.worker.pictured = { kind: 'drawn', shapes: [{ kind: 'rect', x: 0, y: 0, w: 4, h: 4, fill: '#112233' }] }
+  await page.press('back')
+  await page.answerAll()
+  assert.deepEqual([page.canvas(), page.images.at(-1)], ['A.0.c1#2', [80, 10, 640, 360]])
+})
+
+test('an ended campaign\'s page asked a picture of an edition gone loads anew, as for its frames', async () => {
+  const page = await load('replay-gone', { edition: 'A.0.c1', total: 3, round: 2, search: '?campaign=1',
+    campaigns: TWO, holdLists: true })
+  while (page.reads.some((read) => !read.url.startsWith('/api/pictures'))) {
+    await page.answer(page.reads.findIndex((read) => !read.url.startsWith('/api/pictures')))
+  }
+  await page.refuse(page.reads.findIndex((read) => read.url.startsWith('/api/pictures')),
+    'the screen serves no edition A.0.c1', 409)
+  assert.equal(page.reloads(), 1)
+})
 
 test('a picture that cannot be read leaves its scene on the canvas and says why in its place', async () => {
   const page = await open('unread', { edition: 'A.0', total: 3, round: 2 })

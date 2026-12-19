@@ -58,6 +58,7 @@ PAGE_LIMIT = 100
 CAMPAIGN = "campaign"
 AFTER, BEFORE, LIMIT = "after", "before", "limit"
 EDITION, ROUND = "edition", "round"
+EDITION_GONE = 409
 # An edition the worker names is its reader, 16 hex digits, a dot and a count, or "c" and a campaign's number.
 EDITION_MOST = 64
 # Seconds between the comments that keep a quiet stream open.
@@ -417,7 +418,8 @@ class _Handler(BaseHTTPRequestHandler):
                 case Unasked(number):
                     return self.answer(404, {"problem": f"no picture of round {number} was asked"})
                 case Unserved(named):
-                    return self.answer(404, {"problem": f"the screen serves no edition {named}"})
+                    # Not 404: the page that asked holds an edition gone, and loads anew (screen.mjs).
+                    return self.answer(EDITION_GONE, {"problem": f"the screen serves no edition {named}"})
                 case Unreadable(reason):
                     return self.answer(500, {"problem": reason})
                 case Missing(number):

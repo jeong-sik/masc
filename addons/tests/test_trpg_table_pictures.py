@@ -447,8 +447,9 @@ class Screen(unittest.TestCase):
         status, body = get(f"/api/pictures?round=1&edition={edition}")
         self.assertEqual((status, body["kind"], len(body["shapes"])), (200, "drawn", len(SHAPES)))
         self.assertEqual(body["shapes"][0], {"kind": "rect", "x": 0, "y": 0, "w": 160, "h": 60, "fill": "#0b1a2e"})
+        # A round asked no picture; an edition gone is told apart, so a page holding it loads anew.
         self.assertEqual([get(f"/api/pictures?edition={edition}&round=2")[0], get("/api/pictures?edition=x.1&round=1")[0]],
-                         [404, 404])
+                         [404, 409])
         for query in ("", f"edition={edition}", "round=1", "edition=&round=1", f"edition={edition}&round=0",
                       f"edition={edition}&round=01", f"edition={edition}&round=1&round=2",
                       f"edition={edition}&round=1&campaign=1", f"edition={'a' * 65}&round=1"):

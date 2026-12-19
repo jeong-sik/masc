@@ -215,7 +215,7 @@ let an_unknown_field_or_event_names_its_line dir =
    reader takes them, so a log that holds one does not read. *)
 let a_lesson_event_is_an_unknown_event () =
   List.iter (fun line ->
-    let problem = refused line (E.of_json (json line)) in
+    let problem = refused line (Q.Event_reader.of_json (json line)) in
     Alcotest.(check bool) problem true (contains problem "is not an event of this package"))
     [ {|{"event":"follows_lesson","session_id":"s1","source_id":"lesson","since":1.0}|};
       {|{"event":"lesson_seen","instance_id":"i","observation_seq":1,"sha256":"a","rows":"b","scenes":[]}|};
@@ -225,7 +225,7 @@ let a_lesson_event_is_an_unknown_event () =
 let a_session_names_the_grants_it_reads_exactly () =
   let base = match E.to_json (opened ()) with `Assoc fields -> fields | _ -> Alcotest.fail "an object" in
   let with_grants grants = `Assoc (List.map (function "grants", _ -> "grants", json grants | field -> field) base) in
-  List.iter (fun (label, grants) -> ignore (refused label (E.of_json (with_grants grants))))
+  List.iter (fun (label, grants) -> ignore (refused label (Q.Event_reader.of_json (with_grants grants))))
     [ "a repository grant without paths", {|[{"source_id":"masc","kind":"repository","paths":[]}]|};
       "paths on a board grant", {|[{"source_id":"board","kind":"board","paths":["x/"]}]|};
       "a source named twice",
@@ -256,7 +256,7 @@ let grading_events_follow_their_request () =
 let a_rubric_key_reads_back_and_takes_no_choice_answer () =
   let rubric_question = List.map (function "choices", _ -> "choices", `List [] | field -> field) question in
   let rubric = posed_with ~question:rubric_question (P.Key.Rubric [ "facts" ]) in
-  Alcotest.check event "reads back" rubric (ok "rubric" (E.of_json (E.to_json rubric)));
+  Alcotest.check event "reads back" rubric (ok "rubric" (Q.Event_reader.of_json (E.to_json rubric)));
   refuses "a choice on a rubric" [ opened (); rubric; answered () ];
   Alcotest.(check (list string)) "a written answer" [ "answered" ]
     (states [ opened (); rubric; answered_with (P.Response.Wrote "facts") ]);
@@ -267,9 +267,9 @@ let an_unknown_grade_failure_or_judgment_kind_is_an_error () =
     | `Assoc fields -> fields
     | _ -> Alcotest.fail "an object" in
   let replace key value = `Assoc (List.map (fun (name, old) -> if String.equal name key then (name, value) else (name, old)) line) in
-  List.iter (fun kind -> ignore (refused (Yojson.Safe.to_string kind) (E.of_json (replace "kind" kind))))
+  List.iter (fun kind -> ignore (refused (Yojson.Safe.to_string kind) (Q.Event_reader.of_json (replace "kind" kind))))
     [ `String "timeout"; `List []; json {|{"x":1}|}; `Null ];
-  ignore (refused "blank detail" (E.of_json (replace "detail" (`String " "))));
+  ignore (refused "blank detail" (Q.Event_reader.of_json (replace "detail" (`String " "))));
   (* A lone surrogate in a Python string is bytes that are not UTF-8 here. *)
   Alcotest.(check (option string)) "unencodable rationale" (Some "Judged holds text UTF-8 cannot encode")
     (Q.Log.unreadable (judged ~rationale:"\xed\xa0\x80" P.Judgment.Correct "g-0"));
@@ -277,8 +277,8 @@ let an_unknown_grade_failure_or_judgment_kind_is_an_error () =
     | `Assoc fields -> fields
     | _ -> Alcotest.fail "an object" in
   let with_judgment value = `Assoc (List.map (function "judgment", _ -> "judgment", json value | field -> field) judged_line) in
-  ignore (refused "a void with a reason" (E.of_json (with_judgment {|{"kind":"void","reason":"x"}|})));
-  ignore (refused "partial" (E.of_json (with_judgment {|{"kind":"partial"}|})))
+  ignore (refused "a void with a reason" (Q.Event_reader.of_json (with_judgment {|{"kind":"void","reason":"x"}|})));
+  ignore (refused "partial" (Q.Event_reader.of_json (with_judgment {|{"kind":"partial"}|})))
 
 let a_session_goes_from_writing_to_asked_to_answered () =
   Alcotest.(check (list string)) "writing" [ "writing" ] (states [ opened () ]);
@@ -298,7 +298,7 @@ let author_context_is_bound_to_its_current_request () =
       [ opened (); author_request; context (); context () ];
       [ opened (); author_request; posed (); context () ] ];
   ignore (refused "unknown scope"
-            (E.of_json (json {|{"event":"author_context_recorded","session_id":"s1","request_id":"author-1",
+            (Q.Event_reader.of_json (json {|{"event":"author_context_recorded","session_id":"s1","request_id":"author-1",
                                 "history_scope":"unknown"}|})))
 
 let a_later_compose_supersedes_only_a_writing_session () =

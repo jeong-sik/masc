@@ -1,8 +1,8 @@
 (** The operator quiz's events, one JSON line each in its log. Events and
-    their fields are closed sets: a line with an unknown event or field, or
-    a field of another shape, is refused with the words [quiz_log.py] used.
-    {!to_json} keeps the key order the Python worker wrote, so a line
-    written here is byte for byte the Python line for the same event. *)
+    their fields are closed sets; {!Operator_quiz_event_reader} reads a
+    line strictly. {!to_json} keeps the key order the Python worker wrote,
+    so a line written here is byte for byte the Python line for the same
+    event. *)
 
 module Grant = Addon_records.Grant
 module Source = Addon_records.Source
@@ -118,15 +118,6 @@ val grading_question_id : grading -> string
 val to_json : t -> Yojson.Safe.t
 (** [{"event": <name>, ...}] with the fields in [quiz_log.py]'s order. A
     grade failure without detail writes [detail] as [null]. *)
-
-val of_json : Yojson.Safe.t -> (t, log_error) result
-(** The event a line holds. Refused: a value that is not an object
-    (["an event must be an object"]), an [event] this package does not write
-    (["event 'x' is not an event of this package"]), and every field rule
-    of [quiz_log.py]. Two rules are stricter than Python's: [output] must
-    name an exact output of the package, where Python took any non-blank
-    text, and an object naming a key twice is refused, where Python kept
-    the last. *)
 
 val equal : t -> t -> bool
 (** Whether two events have the same JSON form. Object keys of [question]

@@ -1,8 +1,10 @@
-module Event = Operator_quiz_event
-
 let folder = "operator-quiz"
 
-module Lines = Addon_records.Log.Make (Event)
+module Lines = Addon_records.Log.Make (struct
+  include Operator_quiz_event
+
+  let of_json = Operator_quiz_event_reader.of_json
+end)
 
 type t = Lines.t
 

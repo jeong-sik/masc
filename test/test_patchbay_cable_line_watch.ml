@@ -149,8 +149,9 @@ let test_a_row_read_before_its_passage_line () =
   w.compute ();
   check int "the turn took the second row" 2 !(w.notices)
 
-(* A queue that was not read is not an empty queue. *)
-let test_a_queue_not_read_keeps_what_it_had () =
+(* A queue that was not read is not an empty queue, and the patchbay names
+   it: a queue that goes unread, and one read again, each send one notice. *)
+let test_a_queue_not_read () =
   with_record @@ fun ~masc_root ->
   let w = harness ~masc_root in
   append ~masc_root (delivered ~at:(Unix.gettimeofday ()) ~keeper:"solo" ~event_id:"ev-1");
@@ -160,17 +161,22 @@ let test_a_queue_not_read_keeps_what_it_had () =
   w.queues := [ ("solo", [ "ev-2" ]) ];
   w.compute ();
   check int "the second row still waits" 1 !(w.notices);
-  (* Read as empty, the queue would have lost ev-2. *)
   w.unread := [ "solo" ];
   w.compute ();
-  check int "a queue not read sends nothing" 1 !(w.notices);
+  check int "the patchbay names the queue it could not read" 2 !(w.notices);
+  w.compute ();
+  check int "a queue still not read sends nothing again" 2 !(w.notices);
   (* A row a panel fork took never entered the queue. *)
   append ~masc_root (delivered ~at:(Unix.gettimeofday ()) ~keeper:"duo" ~event_id:"ev-3");
   w.compute ();
-  check int "another Keeper's row still counts" 2 !(w.notices);
+  check int "another Keeper's row still counts" 3 !(w.notices);
+  (* Read as empty, the queue would have lost ev-2 and stayed off the unread
+     list: the reading that finds ev-2 again would send nothing. *)
   w.unread := [];
   w.compute ();
-  check int "the queue read again holds nothing new" 2 !(w.notices)
+  check int "the queue read again draws its rows again" 4 !(w.notices);
+  w.compute ();
+  check int "then nothing" 4 !(w.notices)
 
 (* [<masc_root>/patchbay-passages/YYYY-MM/DD.jsonl], by the UTC day. *)
 let day_file ~masc_root at =
@@ -226,8 +232,7 @@ let () =
             test_a_taken_cable_row_sends_one_notice;
           test_case "a row read before its passage line" `Quick
             test_a_row_read_before_its_passage_line;
-          test_case "a queue not read keeps what it had" `Quick
-            test_a_queue_not_read_keeps_what_it_had;
+          test_case "a queue not read" `Quick test_a_queue_not_read;
           test_case "a removed day does not hide a new row" `Quick
             test_a_removed_day_does_not_hide_a_new_row;
           test_case "a notice that fails goes out with the next computation"

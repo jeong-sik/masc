@@ -34,21 +34,23 @@ val read :
     ids each such Keeper's queue holds. [Error] when the record was not read. *)
 
 type t
-(** The rows gone at the last notice that went out. Empty when made: the first
-    computation that finds a row gone announces. *)
+(** The reading of the last notice that went out. Empty when made: the first
+    computation that finds a row gone, or a queue not read, announces. *)
 
 val create : unit -> t
 
 val offer :
   t -> reading -> announce:(unit -> (unit, exn) result) -> Last_announced.outcome
 (** Calls [announce] when the reading holds a gone row the baseline does not,
-    with the rule of {!Last_announced.offer}: the baseline is cleared first and
-    set to the reading once the notice is out. Without a new row nothing is
-    sent and the baseline takes the reading too, so rows of a removed day
-    drop out.
+    or when the Keepers whose queue was not read differ from the baseline's:
+    the patchbay names those Keepers ([unreadQueues]) and draws no waiting
+    count for their cables, and a queue read again draws its rows again.
+    The rule is {!Last_announced.offer}'s: the baseline is cleared first and
+    set to the reading once the notice is out. Otherwise nothing is sent and
+    the baseline takes the reading too, so rows of a removed day drop out.
 
-    A Keeper whose queue was not read keeps its baseline: a queue that was not
-    read is not an empty queue. A Keeper no row names any more drops out. *)
+    A queue that was not read is not an empty queue: its rows count as
+    neither held nor gone. *)
 
 val install :
   state:Mcp_server.server_state ->

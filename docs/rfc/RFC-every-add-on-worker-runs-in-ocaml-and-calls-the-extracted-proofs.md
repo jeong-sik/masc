@@ -125,7 +125,8 @@ act 포트가 있는 5개는 webhook, camera, trpg-table, operator-quiz, signal-
 | 8 | radio | 40,806 | 55,365 | `radio_clock` | `protocol.py` 438 |
 
 - 시험 줄은 그 층에서 지우는 `addons/tests` 파일의 합이다. 다 더하면 72,267 이다.
-- act 답 세 상태는 2·3·5층에서 거친다. webhook 은 늘 `failed_before_effect` 로 답한다(`addons/webhook/server.py:63~71`). camera 가 `confirmed` 를, operator-quiz 가 `outcome_unknown` 을 처음 낸다.
+- act 답은 2·3층에서 거친다. webhook 은 늘 `failed_before_effect` 로 답한다(`addons/webhook/server.py:63~71`). camera 가 `confirmed` 를 처음 낸다.
+  - 옮기는 Add-on 가운데 act 에 `outcome_unknown` 으로 답하는 것은 없다. operator-quiz 는 호스트가 준 결과의 `outcome_unknown` 을 읽기만 한다(`addons/operator-quiz/quiz_flow.py:592`, `:735`).
 
 ### 1층: 9개 지우기
 

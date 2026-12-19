@@ -366,14 +366,14 @@ type turn_submission =
       ; passive_quote : Keeper_chat_store.passive_quote option
           (** What the turn quoted from its conversation's passive rows; its
               user row records it. *)
-      ; input_writers : Outside_text_writer.identity list
-          (** Whose words the turn's rendered input carries
-              ({!Keeper_input_entry.writers}). The turn adds them to its
-              session record before it runs. *)
       ; dashboard_sender : Authz_types.User_id.t option
           (** The person the route admitted as the message's writer
               ({!Keeper_chat_operation_payload.dashboard_writer}); its user
               row records it. *)
+      ; input_writers : Outside_text_writer.identity list
+          (** Whose words the turn's rendered input carries
+              ({!Keeper_input_entry.writers}). The turn adds them to its
+              session record before it runs. *)
       }
 
 val process_single_turn :

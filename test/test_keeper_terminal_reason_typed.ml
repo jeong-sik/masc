@@ -3459,7 +3459,8 @@ max-concurrent = 1
        (fun (stats : Model_inference_metrics.model_stats) ->
           String.equal stats.model_id (rested_runtime ^ " (runtime)")
           && stats.error_count = 0
-          && stats.success_count = 0)
+          && stats.success_count = 0
+          && stats.coverage_status = Model_inference_metrics.Coverage_none)
        aggregate.models)
 ;;
 
@@ -3490,6 +3491,25 @@ let () =
      = Keeper_turn_failure_cause.Context_overflow);
   check "a plain internal message is an opaque internal cause"
     (cause (Agent_core.Error.Internal "boom") = Keeper_turn_failure_cause.Opaque_internal);
+  check "a network error that timed out is a timeout, as the Keeper reads timeouts"
+    (cause
+       (Agent_core.Error.Provider
+          (Llm_provider.Error.NetworkError
+             { provider = "p"
+             ; kind = Llm_provider.Http_client.Connection_reset
+             ; timeout_phase = Some Llm_provider.Http_client.First_token
+             ; detail = "first byte"
+             }))
+     = Keeper_turn_failure_cause.Timed_out);
+  check "running out of local sockets is masc's own limit"
+    (cause
+       (Agent_core.Error.Api
+          (Agent_core.Retry.NetworkError
+             { message = "EMFILE"; kind = Llm_provider.Http_client.Local_resource_exhaustion }))
+     = Keeper_turn_failure_cause.Internal);
+  check "a stop reason the agent could not read is an unreadable response"
+    (cause (Agent_core.Error.Agent (Agent_core.Error.UnrecognizedStopReason { reason = "pause" }))
+     = Keeper_turn_failure_cause.Response_unreadable);
   check "every cause reads back from its own label"
     (List.for_all
        (fun c ->

@@ -42,6 +42,15 @@ type internal_cause =
 
 val internal_cause : Agent_core.Error.t -> internal_cause
 
+(** How an account refusal fails a turn: the account or its setup cannot be
+    used, or the caller may not run the turn. {!failure_class} and the cause
+    a failed turn writes both read it. *)
+type account_refusal_kind =
+  | Account_setup
+  | Account_permission
+
+val account_refusal_kind : Keeper_account_refusal.t -> account_refusal_kind
+
 (** The wire of [Failed err]. Surfaces that carry only an error's code use it:
     the typed bridge [Keeper_turn_terminal_code], trajectory outcomes and
     event payloads. Provider text inside an error (a reported error type, an

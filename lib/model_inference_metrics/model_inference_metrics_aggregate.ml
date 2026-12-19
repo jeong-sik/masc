@@ -159,6 +159,9 @@ let aggregate_counted (counted : counted list) : model_stats list =
        let coverage_status =
          if success_count = 0 && error_count > 0
          then Coverage_error_only
+         else if success_count = 0
+         then (* Only rests: no turn reported usage or telemetry. *)
+           Coverage_none
          else if usage_missing_count = 0 && telemetry_missing_count = 0
          then Coverage_full
          else if usage_sample_count = 0 && telemetry_sample_count = 0

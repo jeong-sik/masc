@@ -464,6 +464,45 @@ Theorem ready_joins_on_accept : forall o,
   branch_step (Ready o) Join_accepted = Some (Joined o).
 Proof. reflexivity. Qed.
 
+(** A row that has not started leaves [Awaiting_snapshot] and [Waiting]
+    only by sealing, by [Start] from the room-order wait, or by a stop.
+    Every other event is refused or kept, so no effect begins before the
+    row runs. *)
+Theorem unstarted_row_exits : forall s a s',
+  (s = Awaiting_snapshot \/ s = Waiting) -> branch_step s a = Some s' ->
+  s' = s \/
+  (s = Awaiting_snapshot /\ a = Seal_accepted /\ s' = Waiting) \/
+  (exists p, s = Awaiting_snapshot /\ a = Seal_refused p /\ s' = Ready (Failed p [])) \/
+  (s = Waiting /\ a = Start /\ s' = Running []) \/
+  (a = Stop /\ s' = Ready (Cancelled [])).
+Proof.
+  intros s a s' [-> | ->] H; destruct a; simpl in H; try discriminate; injection H as <-;
+    first [ solve [left; reflexivity]
+          | solve [right; left; repeat split]
+          | solve [right; right; left; eexists; repeat split]
+          | solve [right; right; right; left; repeat split]
+          | solve [right; right; right; right; repeat split] ].
+Qed.
+
+(** The outcome of a live row names the event that ended it, and keeps
+    what that event carried: the answer of [Return], the reason of [Fail]
+    or [Recover]. A row ends [Cancelled] only after a stop request, and
+    [Interrupted] only by recovery without one. *)
+Theorem outcome_names_its_end : forall s a o,
+  live s = true -> branch_step s a = Some (Ready o) ->
+  match o with
+  | Answered d _ => a = Return d
+  | Handed_back _ => a = Hand_back
+  | Failed p _ => a = Fail p
+  | Interrupted p _ => a = Recover p /\ latched s = false
+  | Cancelled _ => latched s = true
+  end.
+Proof.
+  intros s a o Hl H.
+  destruct s as [| | [| x j] | j e | j e | j | o' | o']; simpl in Hl; try discriminate;
+    destruct a; simpl in H; try discriminate; injection H as <-; simpl; try split; reflexivity.
+Qed.
+
 (** Bug model: recovery reruns the model even after an effect. *)
 Inductive rerun_buggy_step : phase -> event -> phase -> Prop :=
 | Rerun_clean : forall s a s', branch_step s a = Some s' -> rerun_buggy_step s a s'
@@ -1790,6 +1829,19 @@ Qed.
 
 (** A row carries its origin. The destination is append-only; each
     destination drops a write whose row and target it already has. *)
+(** The parent queue gets a branch's result exactly when the branch did
+    not come from a channel message. A channel branch always ends in one
+    of the three message answers. *)
+Theorem parent_queue_only_off_channel : forall g o,
+  after_join g o = Parent_queue <-> g = Not_channel.
+Proof.
+  intros [|] o; simpl.
+  - split.
+    + destruct (replies_seen (outcome_journal o)); intro H; discriminate H.
+    + intro H; discriminate H.
+  - split; intros _; reflexivity.
+Qed.
+
 Definition join_row : Type := (origin * @phase D P E)%type.
 Record join_world := { jrows : B -> option join_row; dest : list (B * target) }.
 

@@ -14,6 +14,8 @@ Print Assumptions in_flight_ends_by_settle_or_recover.
 Print Assumptions running_only_after_start.
 Print Assumptions stopping_ends_cancelled.
 Print Assumptions ready_joins_on_accept.
+Print Assumptions unstarted_row_exits.
+Print Assumptions outcome_names_its_end.
 Print Assumptions buggy_rerun_reissues.
 Print Assumptions buggy_lost_stop.
 Print Assumptions claims_compatible.
@@ -46,6 +48,7 @@ Print Assumptions buggy_per_call_claims_interleave.
 Print Assumptions buggy_unclaimed_reply_interleaves.
 Print Assumptions no_wait_cycle.
 Print Assumptions buggy_waiting_branch_deadlocks.
+Print Assumptions parent_queue_only_off_channel.
 Print Assumptions message_settled_once.
 Print Assumptions buggy_join_before_destination.
 Print Assumptions Composition.log_only_by_join.

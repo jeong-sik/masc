@@ -803,31 +803,6 @@
 .wk-btn-warn:hover:not(:disabled) { background: var(--button-warn-bg-hover); }
 .wk-btn-warn:disabled { opacity: 0.45; cursor: not-allowed; }
 
-.wk-ask-choices {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--sp-2);
-  min-width: 0;
-}
-
-.wk-ask-choice-card {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--sp-1);
-  padding: var(--sp-2) var(--sp-3);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line-1);
-  background: var(--bg-1);
-  min-width: 0;
-}
-
-.wk-ask-choice-card[data-selected="true"] {
-  border-color: var(--line-3);
-  background: var(--bg-3);
-}
-
 .wk-notice {
   padding: var(--sp-2) var(--sp-3);
   border-radius: var(--radius-sm);

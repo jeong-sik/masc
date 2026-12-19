@@ -1,0 +1,67 @@
+.wk-ask-choices {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.wk-ask-choice-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-1);
+  background: var(--bg-1);
+  min-width: 0;
+}
+
+.wk-ask-choice-card[data-selected="true"] {
+  border-color: var(--line-3);
+  background: var(--bg-3);
+}
+
+/* A phone takes a choice by its whole card: the choice button covers the card
+   (its ::after, so the card stays the button's), and its label reads as the
+   card's title instead of a pill inside a box. A link in the description stays
+   above the cover and opens. */
+.ap-shell[data-mobile="true"] .wk-ask-choice-card {
+  position: relative;
+  padding-block: 0 var(--sp-2);
+}
+
+.ap-shell[data-mobile="true"] .wk-ask-choice-card > .wk-chip {
+  position: static;
+  align-self: stretch;
+  justify-content: flex-start;
+  padding-inline: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg-1);
+  font-size: var(--fs-14);
+  font-weight: 600;
+  touch-action: manipulation;
+}
+
+.ap-shell[data-mobile="true"] .wk-ask-choice-card > .wk-chip::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.ap-shell[data-mobile="true"] .wk-ask-choice-card a {
+  position: relative;
+  z-index: 1;
+}
+
+.ap-shell[data-mobile="true"] .wk-ask-choice-card[data-selected="true"] {
+  border-color: var(--selection-border);
+  background: var(--selection-bg);
+}
+
+.ap-shell[data-mobile="true"] .wk-ask-choice-card:has(> .wk-chip:active:not(:disabled)) {
+  background: color-mix(in oklch, var(--fg-1) 6%, var(--bg-1));
+}

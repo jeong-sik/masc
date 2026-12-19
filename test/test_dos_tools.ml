@@ -2082,6 +2082,9 @@ let test_restore_refusals_and_listing () =
     (match member "checkpoints" (Tool_result.data narrowed) with
      | Some (`List rows) -> check (list string) "only the prefix" [ "kept" ] (slots_of rows)
      | _ -> fail "no narrowed list");
+    (match member "checkpoints" (Tool_result.data (dispatch ~base_path "masc_dos_restore" [ ("prefix", `String "ept") ])) with
+     | Some (`List rows) -> check (list string) "the middle of a name is not its start" [] (slots_of rows)
+     | _ -> fail "no list for a prefix that matches nothing");
     unchanged "a prefix beside a slot"
       (dispatch ~base_path "masc_dos_restore"
          [ ("slot", `String "kept"); ("prefix", `String "ke") ]);

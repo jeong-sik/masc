@@ -989,6 +989,9 @@ let test_restore_refuses_arguments_that_are_not_one_slot () =
   with_workspace @@ fun base_path ->
   let call name args = dispatch ~base_path name args in
   check bool "machine loaded" true (is_completed (boot_machine base_path));
+  (* A slot that exists, so the pair below is refused for being a pair. *)
+  check bool "quick saved" true
+    (is_completed (call "masc_msx_save" ["slot", `String "quick"]));
   List.iter
     (fun (label, args) ->
       check bool label false (is_completed (call "masc_msx_restore" args)))

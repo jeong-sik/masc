@@ -76,9 +76,11 @@ function frame(/** @type {string} */ edition, /** @type {number} */ seq, theme =
 
 /**
  * What the worker of a test serves.
- * What the server lists of the campaigns, whether that read fails, and the query the page was opened with.
+ * What the server lists of the campaigns, whether that read fails or waits for the test to answer it,
+ * and the query the page was opened with.
  * @typedef {{ edition: string, total: number, theme?: string, diceFrom?: number,
  *   layout?: import('../trpg-table/screen/play.mjs').Layout, search?: string, listFails?: boolean,
+ *   holdLists?: boolean,
  *   campaigns?: { total: number, current: number | null, campaigns: { number: number, label: string }[] } }} Served
  */
 /**
@@ -170,9 +172,9 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
     requestAnimationFrame: (/** @type {(now: number) => void} */ run) => painting.push(run),
     fetch: (/** @type {string} */ url) => new Promise((resolve, reject) => {
       made.push(String(url))
-      // The campaign list is answered at once from what the worker serves: a test of the frames answers
-      // only their reads.
-      if (String(url).startsWith('/api/campaigns')) {
+      // The campaign list is answered at once from what the worker serves, unless the test holds it: a
+      // test of the frames answers only their reads.
+      if (String(url).startsWith('/api/campaigns') && !worker.holdLists) {
         if (worker.listFails) reject(new TypeError('Failed to fetch'))
         else resolve({ ok: true, json: async () => served(String(url)) })
         return
@@ -837,6 +839,20 @@ test('a list that failed is read again once the stream names another edition', a
     [['3', true], ['2', false], ['1', false]])
   await page.pick('2')
   assert.deepEqual(page.went, ['/?campaign=2'])
+})
+
+test('a list that comes after a later one was asked for is dropped', async () => {
+  const page = await open('crossed', { edition: 'A.0', total: 3, campaigns: TWO })
+  const three = { total: 3, current: 3, campaigns: [{ number: 3, label: '3 · being played' }, ...TWO.campaigns] }
+  // Two editions are named before either list comes back; the later list is answered first.
+  page.worker.holdLists = true
+  await page.named('A.1', 3)
+  await page.named('A.2', 3)
+  const lists = () => page.reads.flatMap((read, index) => read.url.startsWith('/api/campaigns') ? [index] : [])
+  assert.equal(lists().length, 2)
+  await page.answer(lists()[1], three)
+  await page.answer(lists()[0], TWO)
+  assert.deepEqual(page.picker().options.map((option) => option.value), ['3', '2', '1'])
 })
 
 test('the picker lists every campaign, a page of the list at a time', async () => {

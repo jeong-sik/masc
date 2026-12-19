@@ -22,7 +22,7 @@ type data = Json of Yojson.Safe.t | Text of string
 (* Only the parser makes one. *)
 type event = private {
   name : string;  (** The [event] field, [message] when none was given. *)
-  id : string option;  (** The last event id once this event was dispatched. *)
+  id : string option;  (** The last event id once this event was dispatched. Never [Some ""]. *)
   data : data;  (** The [data] lines joined by newlines. *)
 }
 
@@ -43,15 +43,10 @@ val parser : parser
 (** A subscriber's parser before its first connection. *)
 
 val last_event_id : parser -> string option
-(** The id as of the last dispatched event. Sent as [Last-Event-ID] when
-    the subscriber reconnects to the same origin. *)
+(** The id as of the last dispatched event, never [Some ""]. Sent as
+    [Last-Event-ID] when the subscriber reconnects to the same origin. *)
 
 val retry_ms : parser -> int option
-
-val reset_event : parser -> parser
-(** Drops the event being gathered, its [id] field included, keeping the
-    last event id and the retry delay: what the subscriber does before
-    each connection. *)
 
 val feed_line : parser -> string -> parser * dispatched option
 (** [SseEventParser.feed_line] for one line's bytes, read as UTF-8 with
@@ -71,8 +66,8 @@ val feed_line : parser -> string -> parser * dispatched option
       empty). [data] adds a line, unless the event's data would pass
       {!max_data_bytes}: then the event is dropped at its blank line.
       [id] sets the event's id when the value is at most
-      {!max_id_length} bytes of printable ASCII ([0x20] to [0x7E]), the
-      empty value included. [retry] sets the delay to the value's ASCII
+      {!max_id_length} bytes of printable ASCII ([0x20] to [0x7E]); an
+      empty value sets no id, clearing one set before. [retry] sets the delay to the value's ASCII
       digits, at most {!max_retry_ms}. Other fields are ignored.
 
     Differs from Python on purpose:
@@ -81,6 +76,9 @@ val feed_line : parser -> string -> parser * dispatched option
       set it on the [id] line, so a connection that ended inside an event
       sent that event's id as [Last-Event-ID] and the server resumed past
       an event the subscriber never got.
+    - An empty [id] is no id: the event's [id] is [null] where Python
+      wrote [""]. Python and WHATWG sent no [Last-Event-ID] for it
+      either.
     - A [retry] value of more than 4,300 digits sets the delay as a
       shorter one would, so [000...07] is 7 and a large number
       {!max_retry_ms}. Python's [int()] refused such a string; the
@@ -92,7 +90,10 @@ type decoder
     place: one connection feeds it in order. *)
 
 val decoder : parser -> decoder
-(** A connection's decoder, before its first byte. *)
+(** A connection's decoder, before its first byte. It drops the event the
+    parser was gathering, its [id] field included, and keeps the last
+    event id and the retry delay: a reconnect starts with no half
+    event. *)
 
 val decoder_parser : decoder -> parser
 

@@ -15,7 +15,8 @@ type dispatched = Event of event | Dropped of drop_reason
 type gathered = Lines of { lines : string list; bytes : int } | Gave_up of drop_reason
 
 (* WHATWG event stream interpretation: an [id] field sets the id buffer,
-   and the last event id takes it when an event is dispatched. *)
+   and the last event id takes it when an event is dispatched. An empty
+   id is no id ([None]): WHATWG sends no Last-Event-ID for it. *)
 type parser = {
   last_event_id : string option;
   id_buffer : string option;
@@ -82,7 +83,7 @@ let feed_line parser raw =
         if bytes > max_data_bytes then (give_up Data_too_long parser, None)
         else ({ parser with gathered = Lines { lines = value :: lines; bytes } }, None))
     | "id", value when String.length value <= max_id_length && String.for_all is_printable_ascii value ->
-      ({ parser with id_buffer = Some value }, None)
+      ({ parser with id_buffer = (if String.length value = 0 then None else Some value) }, None)
     | "retry", value when String.length value > 0 && String.for_all is_ascii_digit value ->
       ({ parser with retry_ms = Some (String.fold_left add_digit 0 value) }, None)
     | _, _ -> (parser, None)
@@ -100,8 +101,13 @@ type decoder = {
 
 let first_line_bytes = 256
 
+(* A new connection drops the event the last one cut, its id line too. *)
 let decoder parser =
-  { parser; held = Buffer.create first_line_bytes; skipping_long = false; pending_cr = false; bom_checked = false }
+  { parser = reset_event parser;
+    held = Buffer.create first_line_bytes;
+    skipping_long = false;
+    pending_cr = false;
+    bom_checked = false }
 
 let decoder_parser decoder = decoder.parser
 let bom = "\xef\xbb\xbf"

@@ -607,20 +607,29 @@ let feed_lines parser lines =
     (parser, found @ Option.to_list outcome))
     (parser, []) lines
 
-(* The subscriber's reconnect: the event being gathered goes, its id line
-   too; the last dispatched id and the retry delay stay. *)
-let test_sse_reset () =
-  let parser, _ = feed_lines S.Sse.parser [ "id: 1"; "retry: 1500"; "data: a"; "" ] in
-  let parser, _ = feed_lines parser [ "id: 2"; "event: x"; "data: b" ] in
-  Alcotest.(check (option string)) "id before its dispatch" (Some "1") (S.Sse.last_event_id parser);
-  let parser = S.Sse.reset_event parser in
-  Alcotest.(check (option string)) "id after reset" (Some "1") (S.Sse.last_event_id parser);
-  Alcotest.(check (option int)) "retry after reset" (Some 1500) (S.Sse.retry_ms parser);
-  let parser, found = feed_lines parser [ "data: c"; "" ] in
-  Alcotest.(check (list string)) "event after reset"
+(* The subscriber's reconnect: a new decoder drops the event the cut
+   connection was gathering, its id line too; the last dispatched id and
+   the retry delay stay. *)
+let test_sse_reconnect () =
+  let first = S.Sse.decoder S.Sse.parser in
+  let _ = S.Sse.feed first "id: 1\nretry: 1500\ndata: a\n\nid: 2\nevent: x\ndata: b\n" in
+  Alcotest.(check (option string)) "id before its dispatch" (Some "1") (S.Sse.last_event_id (S.Sse.decoder_parser first));
+  let second = S.Sse.decoder (S.Sse.decoder_parser first) in
+  Alcotest.(check (option string)) "id after reconnect" (Some "1") (S.Sse.last_event_id (S.Sse.decoder_parser second));
+  Alcotest.(check (option int)) "retry after reconnect" (Some 1500) (S.Sse.retry_ms (S.Sse.decoder_parser second));
+  Alcotest.(check (list string)) "event after reconnect"
     [ {|{"event":"message","id":"1","format":"text","text":"c"}|} ]
-    (List.map (fun e -> dumps (`Assoc (S.Sse.event_fields e))) (events_of found));
-  Alcotest.(check (option string)) "id after the next dispatch" (Some "1") (S.Sse.last_event_id parser)
+    (List.map (fun e -> dumps (`Assoc (S.Sse.event_fields e))) (events_of (S.Sse.feed second "data: c\n\n")));
+  Alcotest.(check (option string)) "id after the next dispatch" (Some "1") (S.Sse.last_event_id (S.Sse.decoder_parser second))
+
+(* An empty id clears the one before: no Last-Event-ID, and the event's
+   id is null. *)
+let test_sse_empty_id () =
+  let parser, found = feed_lines S.Sse.parser [ "id: 1"; "data: a"; ""; "id:"; "data: b"; "" ] in
+  Alcotest.(check (option string)) "last event id" None (S.Sse.last_event_id parser);
+  Alcotest.(check (list string)) "events"
+    [ {|{"event":"message","id":"1","format":"text","text":"a"}|}; {|{"event":"message","id":null,"format":"text","text":"b"}|} ]
+    (List.map (fun e -> dumps (`Assoc (S.Sse.event_fields e))) (events_of found))
 
 let drop_name = function S.Sse.Data_too_long -> "data_too_long" | Line_too_long -> "line_too_long"
 let drops outcomes = List.filter_map (function S.Sse.Dropped reason -> Some (drop_name reason) | Event _ -> None) outcomes
@@ -653,5 +662,6 @@ let () =
        ( "sse",
          [ Alcotest.test_case "lines" `Quick test_sse_lines; Alcotest.test_case "chunks" `Quick test_sse_chunks;
            Alcotest.test_case "splits" `Quick test_sse_splits; Alcotest.test_case "subscriber" `Quick test_sse_subscriber;
-           Alcotest.test_case "reset" `Quick test_sse_reset; Alcotest.test_case "drops" `Quick test_sse_drops ] ) ]
+           Alcotest.test_case "reconnect" `Quick test_sse_reconnect; Alcotest.test_case "empty id" `Quick test_sse_empty_id;
+           Alcotest.test_case "drops" `Quick test_sse_drops ] ) ]
     @ Test_signal_triggers_tone.tests)

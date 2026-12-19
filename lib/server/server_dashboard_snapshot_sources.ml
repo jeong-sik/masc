@@ -233,9 +233,10 @@ let install ~state ~sw ~clock ~mono_clock ~on_shell_published =
       (* A Shell built again says nothing new more often than not: its JSON
          carries the build time and the runtime's open file counts, but what
          [Query.dashboardShell] answers from it stays the same. Only a Shell
-         whose answer differs is announced. A notice that does not go out
-         leaves no last answer, so the next Shell is announced. A scope
-         installed again starts empty and announces its first Shell. *)
+         whose answer differs is announced. From its publication until its
+         notice goes out there is no last answer, so a publication or a
+         notice that fails is announced by the next Shell. A scope installed
+         again starts empty and announces its first Shell. *)
       let shell_notice =
         Last_announced.create ~equal:Graphql_dashboard_shell.equal_answers () in
       Proactive_refresh.start_on_change ~sw ~clock ~changes:shell_changes
@@ -244,11 +245,12 @@ let install ~state ~sw ~clock ~mono_clock ~on_shell_published =
         ~on_result:(fun { Server_dashboard_http_core.shell; shell_light } ->
           mark_shell_settled ();
           if is_current () then (
-            Dashboard_snapshot.publish_shell publisher ~shell ~shell_light;
-            on_shell_published ~scope ~shell ~shell_light;
             match
               Last_announced.offer shell_notice
                 (Graphql_dashboard_shell.answers ~config ~shell ~shell_light)
+                ~publish:(fun () ->
+                  Dashboard_snapshot.publish_shell publisher ~shell ~shell_light;
+                  on_shell_published ~scope ~shell ~shell_light)
                 ~announce:(fun () ->
                   Workspace_dataset_event.try_announce_dashboard_observation
                     ~scope:`Workspace `Shell)

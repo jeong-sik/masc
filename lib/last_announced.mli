@@ -16,6 +16,10 @@ type outcome =
           all the same, so there is no last value now: the next offer
           announces, whatever its value. *)
 
-val offer : 'a t -> 'a -> announce:(unit -> (unit, exn) result) -> outcome
-(** Calls [announce] when the value differs from the last one. One fiber
-    offers to a [t]: two offers that meet inside [announce] may both send. *)
+val offer :
+  'a t -> 'a -> publish:(unit -> unit) -> announce:(unit -> (unit, exn) result) -> outcome
+(** Calls [publish], then [announce] when the value differs from the last one.
+    Readers may read a different value from the moment [publish] starts, so
+    the last value is cleared first: if [publish] or [announce] raises, or
+    [announce] fails, the next offer announces. One fiber offers to a [t]: two
+    offers that meet inside [announce] may both send. *)

@@ -595,7 +595,7 @@ let test_a_notice_that_does_not_go_out_is_sent_again () =
   let last = Last_announced.create ~equal:Int.equal () in
   let refuse = ref true and sent = ref [] in
   let offer value =
-    Last_announced.offer last value ~announce:(fun () ->
+    Last_announced.offer last value ~publish:ignore ~announce:(fun () ->
       if !refuse then (refuse := false; Error (Failure "the stream refused"))
       else (sent := value :: !sent; Ok ())) in
   let outcome = function
@@ -609,7 +609,16 @@ let test_a_notice_that_does_not_go_out_is_sent_again () =
   check string "the notice for a new value fails" "not sent" (outcome (offer 2));
   check string "going back to the announced value announces it" "announced"
     (outcome (offer 1));
-  check (list int) "the notices that went out" [ 1; 1 ] !sent
+  let refused = Failure "the cache refused" in
+  (match
+     Last_announced.offer last 3 ~publish:(fun () -> raise refused)
+       ~announce:(fun () -> fail "announced after a failed publication")
+   with
+   | _ -> fail "the publication exception was lost"
+   | exception exn when exn == refused -> ());
+  check string "a value that was published in part leaves no last value" "announced"
+    (outcome (offer 1));
+  check (list int) "the notices that went out" [ 1; 1; 1 ] !sent
 ;;
 
 let () = run "dashboard snapshot sources" ["production input", [

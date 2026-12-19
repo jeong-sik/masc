@@ -392,18 +392,23 @@ let test_failed_review_leaves_no_failed_attempt_mark () =
   in
   check bool "the slot holds no failed-attempt mark" true (Option.is_none failed_attempt)
 
+(* A verifier review runs the Claude Code client in its own folder under the
+   user config directory (#60798). Each case gets a temporary one so the
+   review never writes under the runner's HOME. *)
+let isolated f () = Masc_test_deps.with_user_config_dir (fun _ -> f ())
+
 let () =
   Prompt_registry.set_markdown_dir
     (Filename.concat (Masc_test_deps.find_project_root ()) "config/prompts");
   Workspace_metric_hooks.install ();
   Alcotest.run "official-client completion verifier"
-    ["actual client dispatch", List.map (fun mode -> test_case mode `Quick (fun () -> test_review mode))
+    ["actual client dispatch", List.map (fun mode -> test_case mode `Quick (isolated (fun () -> test_review mode)))
       ["valid"; "missing"; "duplicate"; "large-read"];
      "shadow lane", [test_case "verifier uses direct binding while Keeper routing retains its lane" `Quick
-       (fun () -> test_review ~shadow_lane:true "valid")];
+       (isolated (fun () -> test_review ~shadow_lane:true "valid"))];
      "original ownership", [test_case "owned CLI remains supported and binds before dispatch" `Quick
-       (fun () -> test_review ~owned:true "valid")];
+       (isolated (fun () -> test_review ~owned:true "valid"))];
      "admission", [test_case "unsafe direct clients and lanes never spawn" `Quick
-       test_unsafe_slots_refused_before_spawn];
+       (isolated test_unsafe_slots_refused_before_spawn)];
      "failure evidence", [test_case "a failed review leaves no failed-attempt mark" `Quick
-       test_failed_review_leaves_no_failed_attempt_mark]]
+       (isolated test_failed_review_leaves_no_failed_attempt_mark)]]

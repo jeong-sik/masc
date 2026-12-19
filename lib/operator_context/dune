@@ -2,7 +2,8 @@
 
 ; The operator's situation that a Keeper reads: the named places file, where
 ; a reported position stands against it, the signals' values and the
-; dashboard tabs that are open.
+; dashboard tabs that are open, and the registered devices with their last
+; values.
 ; docs/rfc/RFC-a-keeper-reads-the-operator-situation-from-dashboard-devices.md
 (library
  (name masc_operator_context)
@@ -10,4 +11,4 @@
  (wrapped false)
  (flags
   (:standard -w +4 -w +33 -w +37))
- (libraries digestif otoml masc.otoml_strings unix uuidm masc.fs_compat masc.masc_log))
+ (libraries digestif otoml masc.otoml_strings unix uuidm yojson masc.fs_compat masc.masc_log))

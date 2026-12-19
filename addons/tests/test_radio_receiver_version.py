@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+import time
 from types import ModuleType
 import unittest
 from unittest.mock import patch
@@ -29,7 +30,8 @@ try:
     from search import TrackSearcher
     from store import RadioStore
     from voice import VoiceSynthesizer
-    from web import build_app, site_files, start_web_servers
+    import web as web_module
+    from web import STATIC_FILES, build_app, site_files, start_web_servers
     import worker as radio_worker
     from worker import RadioWorker
 except ModuleNotFoundError as exc:
@@ -215,61 +217,92 @@ class LiveReportTests(StationCase):
 class FollowTests(StationCase):
     """A receiver holding its own page copy takes the page each publish ships."""
 
-    def newer_site(self) -> Path:
-        site = self.root / "site"
-        shutil.copytree(RADIO / "site", site)
-        (site / "listening.js").write_bytes((site / "listening.js").read_bytes() + b"\n// a newer line\n")
-        return site
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.port = unused_port()
+        # Built before the station's page changes, as a running receiver is.
+        self.receiver = build_receiver(origin="https://radio.example", port=self.port, data=self.home,
+                                       serve_site=True)
+        self.site = self.root / "site"
+        shutil.copytree(RADIO / "site", self.site)
+        for name in ("index.html", "listening.js"):
+            (self.site / name).write_bytes((self.site / name).read_bytes() + b"\n<!-- a newer line -->\n")
+        self.reads = []
+        read = web_module._read_static_safe
+
+        def counted(name):
+            self.reads.append(name)
+            return read(name)
+
+        for patcher in (patch("web.SITE_DIR", self.site), patch("web._read_static_safe", counted)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     async def page(self, client, path="/listening.js"):
         response = await client.get(path, headers={"Host": "radio.example"})
         return response.headers["X-Radio-Receiver"], await response.read()
 
-    async def test_the_receiver_page_follows_a_publish_and_outlives_a_disconnect(self):
-        port = unused_port()
-        receiver = build_receiver(origin="https://radio.example", port=port, data=self.home, serve_site=True)
-        site = self.newer_site()
-        with patch("web.SITE_DIR", site):
-            await self.publish(RADIO, port=port)
-            client = await self.start(receiver)
-            newer = (site / "listening.js").read_bytes()
-            self.assertEqual(await self.page(client), ("site", newer))
-            # The poll that carried the old report brought the new page; the
-            # next poll, five seconds on, reports the page now held.
-            self.assertEqual(self.card()["receiver_site"], "different")
-            async with asyncio.timeout(8):
-                while self.card()["receiver_site"] != "same":
-                    await asyncio.sleep(0.1)
-            await self.station.close()
-            self.assertEqual(await self.page(client), ("site", newer))
+    async def polls(self, count: int) -> None:
+        """Wait until the receiver has fetched the page this many times."""
+        files = len({name for name, _ in STATIC_FILES.values()})
+        async with asyncio.timeout(12):
+            while len(self.reads) < count * files:
+                await asyncio.sleep(0.1)
 
-    async def test_a_page_that_does_not_match_its_name_is_not_taken(self):
-        port = unused_port()
-        receiver = build_receiver(origin="https://radio.example", port=port, data=self.home, serve_site=True)
-        site = self.newer_site()
-        with patch("web.SITE_DIR", site):
-            await self.publish(RADIO, port=port)
-            # The station now serves bytes other than the page it named.
-            (site / "player.js").write_bytes(b"// changed after the publish named its page\n")
-            with self.assertLogs("radio.receiver", "WARNING") as logs:
-                client = await self.start(receiver)
-            self.assertIn("did not arrive whole", "\n".join(logs.output))
-            self.assertEqual(await self.page(client), ("site", (RADIO / "site" / "listening.js").read_bytes()))
-            self.assertEqual(self.card()["receiver_site"], "different")
+    async def test_the_receiver_page_follows_a_publish_once_and_outlives_a_disconnect(self):
+        await self.publish(RADIO, port=self.port)
+        self.reads.clear()
+        client = await self.start(self.receiver)
+        newer = (self.site / "listening.js").read_bytes()
+        self.assertEqual(await self.page(client), ("site", newer))
+        # The poll that carried the old report brought the new page; the
+        # next poll, five seconds on, reports the page now held.
+        self.assertEqual(self.card()["receiver_site"], "different")
+        async with asyncio.timeout(8):
+            while self.card()["receiver_site"] != "same":
+                await asyncio.sleep(0.1)
+        # The page was fetched once; a poll naming the held page fetches nothing.
+        self.assertEqual(sorted(self.reads), sorted({name for name, _ in STATIC_FILES.values()}))
+        await self.station.close()
+        # The document itself asks the station first, then falls back to the copy.
+        self.assertEqual(await self.page(client, "/"), ("site", (self.site / "index.html").read_bytes()))
 
+    async def test_a_page_that_does_not_match_its_name_is_not_taken_and_warns_once(self):
+        await self.publish(RADIO, port=self.port)
+        # The station now serves bytes other than the page it named.
+        (self.site / "player.js").write_bytes(b"// changed after the publish named its page\n")
+        self.reads.clear()
+        with self.assertLogs("radio.receiver", "WARNING") as logs:
+            client = await self.start(self.receiver)
+            await self.polls(2)
+        refusals = [line for line in logs.output if "did not arrive whole" in line]
+        self.assertEqual(len(refusals), 1, logs.output)
+        self.assertIn("differ from the page the station named", refusals[0])
+        self.assertEqual(await self.page(client), ("site", (RADIO / "site" / "listening.js").read_bytes()))
+        self.assertEqual(self.card()["receiver_site"], "different")
 
     async def test_a_page_with_a_missing_file_is_not_taken_and_the_log_names_it(self):
-        port = unused_port()
-        receiver = build_receiver(origin="https://radio.example", port=port, data=self.home, serve_site=True)
-        site = self.newer_site()
-        with patch("web.SITE_DIR", site):
-            await self.publish(RADIO, port=port)
-            (site / "player.js").unlink()
-            with self.assertLogs("radio.receiver", "WARNING") as logs:
-                client = await self.start(receiver)
-            self.assertIn("/player.js answered 404", "\n".join(logs.output))
-            self.assertEqual(await self.page(client, "/player.js"),
-                             ("site", (RADIO / "site" / "player.js").read_bytes()))
+        await self.publish(RADIO, port=self.port)
+        (self.site / "player.js").unlink()
+        with self.assertLogs("radio.receiver", "WARNING") as logs:
+            client = await self.start(self.receiver)
+        self.assertIn("/player.js answered 404", "\n".join(logs.output))
+        self.assertEqual(await self.page(client, "/player.js"),
+                         ("site", (RADIO / "site" / "player.js").read_bytes()))
+
+    async def test_a_page_file_too_slow_to_arrive_is_not_taken_and_the_log_names_it(self):
+        await self.publish(RADIO, port=self.port)
+        read = web_module._read_static_safe
+
+        def slow(name):
+            if name == "player.js":
+                time.sleep(2.5)
+            return read(name)
+
+        with patch("web._read_static_safe", slow), self.assertLogs("radio.receiver", "WARNING") as logs:
+            client = await self.start(self.receiver)
+        self.assertIn("/player.js did not arrive", "\n".join(logs.output))
+        self.assertEqual(await self.page(client), ("site", (RADIO / "site" / "listening.js").read_bytes()))
 
 
 @unittest.skipIf(TestClient is None, "aiohttp required")

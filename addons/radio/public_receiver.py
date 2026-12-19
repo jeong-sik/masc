@@ -42,6 +42,8 @@ HOP_HEADERS = {
 DISCONNECT = (ClientError, TimeoutError, OSError)
 BODY_READ_TIMEOUT = 5.0
 STREAM_WRITE_TIMEOUT = 15.0
+# Taking a published page must not hold up the next schedule poll.
+FOLLOW_SECONDS = 5.0
 # Bounds only the short schedule and snapshot requests. Streams and listener
 # requests use their own pool, so held SSE or audio cannot queue them.
 CONNECTOR_LIMIT = 64
@@ -107,24 +109,32 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
 
     async def follow(offered: str) -> None:
         """Hold the station's page once every file arrives and matches its name."""
+        nonlocal refused
         files = {}
-        for name, path in routes.items():
-            async with snapshots.get(
-                upstream + path, headers={"Host": authority}, allow_redirects=False,
-                timeout=ClientTimeout(total=2),
-            ) as res:
-                if res.status != 200:
-                    return refuse(offered, f"{path} answered {res.status}")
-                files[name] = await res.read()
+        path = None
+        try:
+            async with asyncio.timeout(FOLLOW_SECONDS):
+                for name, path in routes.items():
+                    async with snapshots.get(
+                        upstream + path, headers={"Host": authority}, allow_redirects=False,
+                        timeout=ClientTimeout(total=2),
+                    ) as res:
+                        if res.status != 200:
+                            return refuse(offered, f"{path} answered {res.status}")
+                        files[name] = await res.read()
+        except DISCONNECT as exc:
+            return refuse(offered, f"{path} did not arrive: {exc!r}")
         # Every route answered 200; an empty or missing file cannot match the
         # name, because the station leaves it out of the page it names.
         if site_digest(files) != offered:
-            return refuse(offered, "the files differ from the page the station named")
+            return refuse(offered, "the files differ from the page the station named; a publish that adds "
+                                   "or removes a page file needs the receiver started from that release")
         before = versions[SITE_HEADER]
         # One step with no await: a request sees the old page or the new one.
         site.clear()
         site.update(files)
         versions[SITE_HEADER] = offered
+        refused = None
         LOG.info("Receiver page follows the station: %s -> %s", before[:12], offered[:12])
 
     def site_response(asset, policies=()):
@@ -427,7 +437,9 @@ def main(argv=None):
     parser.add_argument("--listen-port", type=int, required=True, help="Separate loopback port for the public tunnel")
     parser.add_argument("--data-dir", type=Path, required=True, help="Owner-controlled station break library")
     parser.add_argument("--serve-site", action="store_true",
-                        help="Serve this receiver's listener page and assets even while the station is online")
+                        help="Hold a copy of the listener page: load this release's page at startup, "
+                             "take the page the station publishes while connected, and serve the copy "
+                             "online and during a disconnect")
     parser.add_argument("--ffmpeg", type=str, help="Path to ffmpeg binary")
     args = parser.parse_args(argv)
     if args.listen_port == args.public_port or not 0 < args.listen_port < 65536:

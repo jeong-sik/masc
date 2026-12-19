@@ -3144,16 +3144,20 @@ For a source checkout, set `PACKAGE` to the release's `addons/radio`
 directory. By default the connected receiver forwards the station's page.
 Use the same release on both sides to keep the player consistent on disconnect.
 
-For a listener update compatible with the station's existing public API, add
-`--serve-site` to the **receiver** command. It loads its own page and assets
-at startup and refuses to start if a required file is absent or empty.
-While connected it takes the page the station names on each schedule
-answer: it fetches every page file and swaps its copy only when all of them
-arrive and match that name. The page it holds serves listeners online and
-during a disconnect. While online,
-the station still supplies the page's music provider policy. Audio, live
-status, events and requests follow their usual routes. This option does not
-upgrade the station, controller or Keeper tools.
+To keep the page available while the station restarts, add `--serve-site` to
+the **receiver** command. It loads its own release's page and assets at
+startup and refuses to start if a required file is absent or empty. While
+connected it takes the page the station names on each schedule answer: it
+fetches every page file and swaps its copy only when all of them arrive and
+match that name. The station is the only source of the page: to change or
+roll back what listeners get, publish the worker. The page it holds serves
+listeners online and during a disconnect. While online, the station still
+supplies the page's music provider policy. Audio, live status, events and
+requests follow their usual routes.
+
+The receiver's own release still answers schedule and on-air requests
+during a disconnect. A publish that changes those answers, or adds or
+removes a page file, needs the receiver started from that release.
 
 Test on a separate loopback port first. Check for `X-Radio-Receiver: site`
 on `/` and `/player.js` and `X-Radio-Receiver: origin` on `/on-air` during

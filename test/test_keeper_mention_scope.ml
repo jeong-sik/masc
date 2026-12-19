@@ -615,6 +615,36 @@ let test_a_batch_reaches_every_runtime_as_one_tagged_text () =
     (Masc.Keeper_invocation_contract.direct_message_prompt message)
 ;;
 
+(* A connector id is the connector's to choose. Quoted, a line break in it
+   stays inside the tag. *)
+let test_a_tag_value_cannot_open_a_line () =
+  let module Entry = Masc.Keeper_input_entry in
+  let reply_to = Keeper_continuation_channel.dashboard ~thread_id:"t1" |> Result.get_ok in
+  let surface =
+    Masc.Surface_ref.Slack
+      { team_id = Some "T1\n[2/2"; channel_id = "C1\n[2/2"; channel_name = None
+      ; thread_ts = Some "1.2\n[2/2" }
+  in
+  let entry =
+    { Entry.speaker = Masc.Keeper_input_speaker.Person Masc.Keeper_input_speaker.Owner
+    ; writer =
+        Entry.speaker_writer ~accounts_off:(fun () -> true) ~dashboard_sender:None ~surface
+          ~reply_to Masc.Keeper_input_speaker.Owner
+    ; surface
+    ; received_at = 1_766_000_000.
+    ; reply_to
+    ; quoted = []
+    ; blocks = [ Masc.Keeper_multimodal_input.User_text "본문" ]
+    }
+  in
+  check (list string) "the tag stays one line and the text follows"
+    [ "[1/1 · local_request · slack team=\"T1\\n[2/2\" channel=\"C1\\n[2/2\" \
+       thread_ts=\"1.2\\n[2/2\" · 2025-12-17T19:33:20Z · reply: dashboard]"
+    ; "본문"
+    ]
+    (String.split_on_char '\n' (Entry.text (Entry.render [ entry ])))
+;;
+
 (* The second input opens with a picture: its tag comes before the picture,
    so the picture is not read as part of the first input. *)
 let test_an_input_that_opens_with_media_is_tagged_before_it () =
@@ -888,6 +918,8 @@ let () =
             test_a_batch_reaches_every_runtime_as_one_tagged_text
         ; test_case "an input that opens with media is tagged before it" `Quick
             test_an_input_that_opens_with_media_is_tagged_before_it
+        ; test_case "a tag value cannot open a line" `Quick
+            test_a_tag_value_cannot_open_a_line
         ; test_case "passive_row_is_in_no_pending_lane" `Quick
             test_passive_row_is_in_no_pending_lane
         ; test_case "unrelated_assistant_does_not_clear" `Quick

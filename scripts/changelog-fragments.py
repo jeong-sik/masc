@@ -115,6 +115,8 @@ OWNER_CITE = re.compile(r"\(#([1-9][0-9]*)(?:, [^)]*)?\)\s*[.!]?\s*$")
 # A bullet that ends with its PR number written bare ("… receipts. #58432")
 # cites the PR all the same: the author's citation, minus the parentheses.
 BARE_OWNER_TAIL = re.compile(r"(?<=\s)#([1-9][0-9]*)([.!?]?)$")
+# A bare fence line ("  ```" or "~~~"); group 1 is its indentation.
+CODE_FENCE = re.compile(r"^([ \t]*)(?:`{3,}|~{3,})[ \t]*$")
 
 
 # {section heading: [bullet text]}; a bullet keeps its continuation lines.
@@ -353,7 +355,15 @@ def entries_to_fold(path: pathlib.Path, sections: Sections,
             owner = OWNER_CITE.search(bullet)
             if ((owner is None or owner.group(1) != path.stem)
                     and (heading, bullet) not in already_written):
-                bullet = f"{bullet} (#{path.stem})"
+                last = bullet.rsplit("\n", 1)[-1]
+                fence = CODE_FENCE.match(last)
+                if fence is not None:
+                    # A closing fence followed by text stops closing the block,
+                    # so the citation gets a line of its own, indented like the
+                    # fence to stay inside the bullet and read as its last line.
+                    bullet = f"{bullet}\n{fence.group(1)}(#{path.stem})"
+                else:
+                    bullet = f"{bullet} (#{path.stem})"
             result[heading].append(bullet)
     return result
 

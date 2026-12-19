@@ -132,6 +132,16 @@ val dashboard_shell_payloads : Workspace.config -> shell_payloads
     keeps its own agent and runtime projections and omits the board and
     verification scans. *)
 
+type shell_content
+(** What the two views of one publication say. *)
+
+val shell_content : shell_payloads -> shell_content
+(** The views without what each build stamps on them: [generated_at] and
+    [projection_diagnostics]. *)
+
+val equal_shell_content : shell_content -> shell_content -> bool
+(** Equal JSON, the order of an object's members aside. *)
+
 (** The two fields the shell payload's scorecard carries about rejections
     nobody has answered. ["unanswered_rejections"] counts those the backlog
     holds, delivered or not. ["oldest_unanswered_rejection_at"] is when the

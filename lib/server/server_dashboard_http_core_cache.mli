@@ -66,6 +66,9 @@ val invalidate_scheduled_automation : base_path:string -> unit
     each write's invalidation, so a reader that answers
     [schedule_store_invalidated] reads the write. *)
 
+val projection_diagnostics_field : string
+(** The member {!with_projection_diagnostics} writes. *)
+
 val with_projection_diagnostics :
   surface:string ->
   started_at:float ->

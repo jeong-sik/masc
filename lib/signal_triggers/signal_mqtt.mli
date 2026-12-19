@@ -1,8 +1,8 @@
 (** MQTT 3.1.1 as the signal-triggers bridge spoke it: the codec of
     [detectors.py] ([mqtt_encode_*], [mqtt_decode_remaining_length],
-    [mqtt_decode_publish], [validate_mqtt_topic_filter],
-    [mqtt_topic_matches]) and the packet decisions [run_mqtt_subscriber]
-    and [send_mqtt] of [bridge.py] made. The connection, its keepalive
+    [mqtt_decode_publish]) and the packet decisions [run_mqtt_subscriber]
+    and [send_mqtt] of [bridge.py] made. Topic filters are
+    {!Signal_mqtt_topic}. The connection, its keepalive
     timers, its reconnects and the rate limiter stay with the caller. *)
 
 (** {1 Fixed header} *)
@@ -63,40 +63,17 @@ val read_packet : string -> int -> (packet, length_error) Signal_read.t
     ended later, inside a packet, was an error: it reconnected without
     {!disconnect}. [Short 1] is the first case. *)
 
-(** {1 Topics} *)
-
-type topic_filter
-(** A filter split into its levels: a name, [+] or a last [#]. *)
-
-type filter_error =
-  | Empty_or_nul  (** Empty, or holds a NUL. *)
-  | Bad_hash  (** A [#] that is not a whole last level. *)
-  | Bad_plus  (** A [+] that is not a whole level. *)
-  | Filter_not_utf8
-  | Filter_too_long  (** Past 65,535 bytes. *)
-
-val topic_filter : string -> (topic_filter, filter_error) result
-(** [validate_mqtt_topic_filter]: levels split at [/], each checked in
-    order for [#] then [+]; then the text must be UTF-8 and at most
-    65,535 bytes, which Python found only when it encoded SUBSCRIBE. *)
-
-val filter_text : topic_filter -> string
-
-val topic_matches : topic_filter -> string -> bool
-(** [mqtt_topic_matches]: a topic name (not empty, without NUL, [+] or
-    [#]) matches when each level equals the filter's, [+] standing for
-    one level and [#] for the rest, the parent level included. A filter
-    that starts with [#] or [+] matches no topic that starts with [$]. *)
+(** {1 Subscription} *)
 
 type subscription
 (** The filters one subscriber asks for, at least one, and the SUBSCRIBE
     that asks for them. *)
 
-val subscription : topic_filter -> topic_filter list -> subscription option
+val subscription : Signal_mqtt_topic.filter -> Signal_mqtt_topic.filter list -> subscription option
 (** [None] when the SUBSCRIBE would pass {!max_remaining_length}, where
     Python's encoder raised. *)
 
-val filters : subscription -> topic_filter list
+val filters : subscription -> Signal_mqtt_topic.filter list
 
 val subscribe_packet_id : int
 (** 1: the packet id of the subscriber's one SUBSCRIBE. *)

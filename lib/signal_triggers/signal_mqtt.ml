@@ -101,7 +101,7 @@ let read_packet raw offset : (packet, length_error) Signal_read.t =
       end
 
 (* Strings: a 2-byte length, then the bytes. *)
-let max_string = 0xFFFF
+let max_string = Signal_mqtt_topic.max_string
 let uint16_length = 2
 
 let uint16 value =
@@ -109,56 +109,9 @@ let uint16 value =
   Bytes.set_uint16_be bytes 0 value;
   Bytes.to_string bytes
 
-type level = Exact of string | Plus | Hash
-type topic_filter = { text : string; levels : level list }
-type filter_error = Empty_or_nul | Bad_hash | Bad_plus | Filter_not_utf8 | Filter_too_long
-
-let level_separator = '/'
-
-(* Level by level, [#] checked before [+], as validate_mqtt_topic_filter. *)
-let levels_of text =
-  let words = String.split_on_char level_separator text in
-  let last = List.length words - 1 in
-  let rec go index levels = function
-    | [] -> Ok (List.rev levels)
-    | word :: rest ->
-      if String.contains word '#' then
-        if String.equal word "#" && index = last then go (index + 1) (Hash :: levels) rest else Error Bad_hash
-      else if String.contains word '+' then
-        if String.equal word "+" then go (index + 1) (Plus :: levels) rest else Error Bad_plus
-      else go (index + 1) (Exact word :: levels) rest in
-  go 0 [] words
-
-let topic_filter text =
-  if String.length text = 0 || String.contains text '\000' then Error Empty_or_nul
-  else
-    let* levels = levels_of text in
-    if not (String.is_valid_utf_8 text) then Error Filter_not_utf8
-    else if String.length text > max_string then Error Filter_too_long
-    else Ok { text; levels }
-
-let filter_text filter = filter.text
-
-let is_topic_name topic =
-  String.length topic > 0 && not (String.contains topic '\000' || String.contains topic '+' || String.contains topic '#')
-
-let starts_with_wildcard filter = match filter.levels with (Plus | Hash) :: _ -> true | Exact _ :: _ | [] -> false
-
-let topic_matches filter topic =
-  let rec go levels words =
-    match (levels, words) with
-    | Hash :: _, (_ :: _ | []) -> true
-    | (Plus | Exact _) :: _, [] -> false
-    | Plus :: levels, _ :: words -> go levels words
-    | Exact level :: levels, word :: words -> String.equal level word && go levels words
-    | [], rest -> List.is_empty rest in
-  is_topic_name topic
-  && (not (String.starts_with ~prefix:"$" topic && starts_with_wildcard filter))
-  && go filter.levels (String.split_on_char level_separator topic)
-
 (* The SUBSCRIBE is made with the subscription, so a subscription is one
    the broker can be sent. *)
-type subscription = { filters : topic_filter list; subscribe : string }
+type subscription = { filters : Signal_mqtt_topic.filter list; subscribe : string }
 
 let subscribe_packet_id = 1
 let subscribe_flags = 0x02
@@ -167,7 +120,10 @@ let qos_0 = "\000"
 let subscription first rest =
   let filters = first :: rest in
   let body =
-    String.concat "" (uint16 subscribe_packet_id :: List.map (fun f -> uint16 (String.length f.text) ^ f.text ^ qos_0) filters) in
+    String.concat ""
+      (uint16 subscribe_packet_id
+      :: List.map (fun filter -> let text = Signal_mqtt_topic.text filter in uint16 (String.length text) ^ text ^ qos_0) filters)
+  in
   Option.map (fun length -> { filters; subscribe = first_byte Subscribe subscribe_flags ^ length ^ body })
     (encode_remaining_length (String.length body))
 
@@ -234,7 +190,7 @@ let qos_bits = 0x03
 let dup_flag = 0x08
 
 let encode_publish ?(retain = false) ?packet_id ~topic payload =
-  if not (is_topic_name topic) then Error Bad_topic
+  if not (Signal_mqtt_topic.is_name topic) then Error Bad_topic
   else
     let* name = mqtt_string topic in
     let qos, id = match packet_id with None -> (0, "") | Some id -> (1, uint16 id) in
@@ -340,7 +296,7 @@ let decode_publish packet =
       let dup = packet.flags land dup_flag <> 0 in
       let* delivery, start =
         if not (String.is_valid_utf_8 topic) then Error Topic_not_utf8
-        else if not (is_topic_name topic) then Error Bad_topic_name
+        else if not (Signal_mqtt_topic.is_name topic) then Error Bad_topic_name
         else if qos = 0 then if dup then Error Dup_at_qos_0 else Ok (At_most_once, topic_end)
         else if qos > 2 then Error Bad_qos
         else if topic_end + uint16_length > length then Error Truncated_packet_id
@@ -401,6 +357,6 @@ let receive subscription packet =
   | Connack | Puback | Pubrec | Pubrel | Pubcomp | Unsuback -> Ok (Ignored packet.packet_type)
 
 let signal ~broker subscription publish =
-  if List.exists (fun filter -> topic_matches filter publish.topic) subscription.filters then
+  if List.exists (fun filter -> Signal_mqtt_topic.matches filter publish.topic) subscription.filters then
     Some (Signal_kind.Mqtt, ("broker", `String broker) :: fields publish)
   else None

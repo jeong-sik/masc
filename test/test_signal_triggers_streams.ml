@@ -251,7 +251,7 @@ let test_ws_close_codes () =
 let length_reason = function S.Mqtt.Packet_too_long -> "packet_too_long" | Malformed_length -> "malformed_length"
 
 let filter_reason = function
-  | S.Mqtt.Empty_or_nul -> "empty_or_nul"
+  | S.Mqtt_topic.Empty_or_nul -> "empty_or_nul"
   | Bad_hash -> "bad_hash"
   | Bad_plus -> "bad_plus"
   | Filter_not_utf8 -> "filter_not_utf8"
@@ -297,7 +297,7 @@ let receive_reason = function
   | Qos_above_granted _ -> "qos_above_granted"
   | Bad_suback e -> suback_reason e
 
-let filter_exn value = match S.Mqtt.topic_filter value with Ok filter -> filter | Error _ -> Alcotest.failf "filter %S" value
+let filter_exn value = match S.Mqtt_topic.filter value with Ok filter -> filter | Error _ -> Alcotest.failf "filter %S" value
 
 let subscription_of = function
   | first :: rest -> Option.get (S.Mqtt.subscription (filter_exn first) (List.map filter_exn rest))
@@ -309,7 +309,7 @@ let subscribe_of topics =
   let rec filters parsed = function
     | [] -> Ok (List.rev parsed)
     | topic :: rest -> (
-      match S.Mqtt.topic_filter topic with Ok filter -> filters (filter :: parsed) rest | Error e -> Error (filter_reason e)) in
+      match S.Mqtt_topic.filter topic with Ok filter -> filters (filter :: parsed) rest | Error e -> Error (filter_reason e)) in
   match filters [] topics with
   | Error reason -> Error reason
   | Ok (first :: rest) -> (
@@ -402,12 +402,12 @@ let test_mqtt_topics () =
   let cases = fixture "mqtt.json" in
   List.iter (fun v ->
     let input = text (field "text" v) in
-    let got = match S.Mqtt.topic_filter input with Ok f -> Some (S.Mqtt.filter_text f) | Error e -> Some (filter_reason e) in
+    let got = match S.Mqtt_topic.filter input with Ok f -> Some (S.Mqtt_topic.text f) | Error e -> Some (filter_reason e) in
     Alcotest.(check (option string)) (Printf.sprintf "%S" input) (Some (Option.value (text_opt (field "reason" v)) ~default:input)) got)
     (items (field "filters" cases));
   List.iter (fun v ->
     let filter = text (field "filter" v) and topic = text (field "topic" v) in
-    Alcotest.(check bool) (Printf.sprintf "%S %S" filter topic) (bool (field "matches" v)) (S.Mqtt.topic_matches (filter_exn filter) topic))
+    Alcotest.(check bool) (Printf.sprintf "%S %S" filter topic) (bool (field "matches" v)) (S.Mqtt_topic.matches (filter_exn filter) topic))
     (items (field "matches" cases))
 
 (* A string the generator kept as hex, or past 100 bytes as one byte
@@ -491,7 +491,7 @@ let test_mqtt_packet_types () =
   let long = String.make 65535 'x' in
   Alcotest.(check (list string)) "filter bytes"
     [ "filter_not_utf8"; "bad_hash"; long; "filter_too_long" ]
-    (List.map (fun t -> match S.Mqtt.topic_filter t with Ok f -> S.Mqtt.filter_text f | Error e -> filter_reason e)
+    (List.map (fun t -> match S.Mqtt_topic.filter t with Ok f -> S.Mqtt_topic.text f | Error e -> filter_reason e)
        [ "a/\xff"; "\xff#"; long; long ^ "x" ])
 
 (* run_mqtt_subscriber on one connection's bytes: what it sent, emitted and
@@ -668,10 +668,11 @@ let () =
            Alcotest.test_case "close codes" `Quick test_ws_close_codes ] );
        ( "mqtt",
          [ Alcotest.test_case "lengths" `Quick test_mqtt_lengths; Alcotest.test_case "packets" `Quick test_mqtt_packets;
-           Alcotest.test_case "offsets" `Quick test_offsets; Alcotest.test_case "topics" `Quick test_mqtt_topics;
+           Alcotest.test_case "offsets" `Quick test_offsets;
            Alcotest.test_case "encode" `Quick test_mqtt_encode; Alcotest.test_case "publish decode" `Quick test_mqtt_publish_decode;
            Alcotest.test_case "packet types" `Quick test_mqtt_packet_types;
            Alcotest.test_case "runs" `Quick test_mqtt_runs ] );
+       ("mqtt topic", [ Alcotest.test_case "filters and matches" `Quick test_mqtt_topics ]);
        ( "sse",
          [ Alcotest.test_case "lines" `Quick test_sse_lines; Alcotest.test_case "chunks" `Quick test_sse_chunks;
            Alcotest.test_case "splits" `Quick test_sse_splits; Alcotest.test_case "subscriber" `Quick test_sse_subscriber;

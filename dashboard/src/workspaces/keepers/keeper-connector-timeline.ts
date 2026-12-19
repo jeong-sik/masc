@@ -158,6 +158,9 @@ function PersonalTimeline({ route, session, back }: { route: ResolvedRoute; sess
     }} />`
 }
 
+// The server's most rows for one Keeper's read (Keeper_tool_call_view.max_limit).
+const HISTORY_MAX = 200
+
 interface Request {
   readonly scope: string
   readonly sources: readonly TimelineSource[]
@@ -302,7 +305,9 @@ function TimelineFeed(props: ConnectedProps & { requested?: ConnectorTimelineTar
         request: read, reader,
         pages: new Map(previous?.reader === reader ? previous.pages : undefined).set(page.name, page),
       }))
-    }, readCalls, () => selection.current, summaries ? readPersonalCalls : undefined)
+    }, readCalls, () => selection.current, summaries
+      ? (source: TimelineSource, limit: number, signal: AbortSignal) => readPersonalCalls(source, limit, signal, period)
+      : undefined)
     return () => ctrl.abort()
   }, [sources, read, summaries])
   const all = useMemo(() => sources.flatMap(source => {
@@ -369,7 +374,7 @@ function TimelineFeed(props: ConnectedProps & { requested?: ConnectorTimelineTar
       ${decisions.reads.map(read => read.page?.coverage && html`<span key=${read.label}>${read.page.coverage}</span>`)}
       ${sources.length > 0 && html`
         <span role="status">도구 이력 ${all.filter(p => !p.failed).length}/${sources.length}명 ${busy ? '조회 중' : '조회'}</span>
-        <span>Keeper당 최근 ${read.limit}건 기준</span>
+        <span>${read.period ? '기간 안에서 ' : ''}Keeper당 최근 ${read.limit}건 기준</span>
       `}
       ${receipts.length > 0 && html`<span>수발신 ${receipts.length.toLocaleString()}건</span>`}
       ${patchRead.kind === 'ready' && patchRead.value.rows.length > 0 && html`
@@ -391,8 +396,11 @@ function TimelineFeed(props: ConnectedProps & { requested?: ConnectorTimelineTar
       <button type="button" disabled=${decisions.history.pending}
         onClick=${() => decisions.history.older.current()}>이전 도구 결정 더 보기</button>
     `}
-    ${!busy && all.some(page => page.full) && read.limit < 200 && html`
-      <button type="button" onClick=${() => refresh(Math.min(read.limit + 50, 200))}>이전 호출 50건 더 확인</button>
+    ${!busy && all.some(page => page.full) && read.limit < HISTORY_MAX && html`
+      <button type="button" onClick=${() => refresh(Math.min(read.limit + 50, HISTORY_MAX))}>이전 호출 50건 더 확인</button>
+    `}
+    ${!busy && read.period && read.limit >= HISTORY_MAX && all.some(page => page.full) && html`
+      <span role="status">이 기간은 Keeper당 ${HISTORY_MAX}건이 넘어 최근 ${HISTORY_MAX}건만 보입니다.</span>
     `}
     ${issues.length > 0 && html`<details>
       <summary>조회 실패 또는 일부 기록 · Keeper ${issues.length}명</summary>

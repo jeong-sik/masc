@@ -263,6 +263,24 @@ describe('Personal connector reads', () => {
     const art: TimelineSource = { name: 'art', ownership: { kind: 'operator' }, connections: [] }
     await expect(readPersonalCalls(art, 50, new AbortController().signal)).rejects.toThrow()
   })
+
+  it('reads a period of personal calls and refuses newest calls in its place', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const asked: string[] = []
+    let reply: Record<string, unknown> = {
+      schema: 'masc.personal_tool_activity.v1', keeper: 'art', health: 'ok', scanned: 1, entries: [],
+      window: { from: 100, until: 200, truncated: true },
+    }
+    vi.stubGlobal('fetch', async (url: string) => { asked.push(url); return Response.json(reply) })
+    const art: TimelineSource = { name: 'art', ownership: { kind: 'operator' }, connections: [] }
+    const period = { from: 100, until: 200 }
+    const page = await readPersonalCalls(art, 50, new AbortController().signal, period)
+    expect(asked[0]).toContain('/api/v1/external-activity/mine/calls?keeper=art&limit=50&from=100&until=200')
+    // One row under the limit is still a cut period when the server says so.
+    expect(page.full).toBe(true)
+    reply = { ...reply, window: undefined }
+    await expect(readPersonalCalls(art, 50, new AbortController().signal, period)).rejects.toThrow()
+  })
 })
 
 describe('Timeline original identity', () => {

@@ -117,10 +117,11 @@
 
 | Canonical (Role) | Value | Density | Runtime Scope | 의미 |
 |------------------|-------|---------|---------------|------|
-| `--mobile-touch-target-min` | `44px` | invariant | `.ap-shell[data-mobile="true"]` | 모바일 운영자 컨트롤의 최소 포인터 hit area |
+| `--mobile-touch-target-min` | `44px` | invariant | `body:has(.ap-shell[data-mobile="true"])` | 모바일 운영자 컨트롤의 최소 포인터 hit area |
 
 - `--mobile-touch-target-min`은 일반 밀도(`--density-scale`)와 분리한다. compact 밀도에서도 물리적 터치 영역이 `44px` 미만으로 줄어들지 않는다.
-- 모바일 스코프의 단일 런타임 SSOT는 `.ap-shell[data-mobile="true"]`이다. 버튼(`.btn-*`), 입력/선택(`.ap-input`, `.ap-select`, `.up-select`), 세그먼트/탭(`.ap-seg-btn`, `.ap-viewbtn`, `.ap-otab`, `.ap-otabs-btn`, `.md-switch-btn`, `.up-tab`), 메뉴 항목(`.pm-item`, `.ap-disclosure-trigger`, `.set-nav-btn`), 상태/칩 액션(`.ap-pill`, `.ap-win-btn`, `.up-accent-chip`, `.ap-toast-close`, `.att-chip-remove`) 모두 이 스코프에서 `min-height: var(--mobile-touch-target-min)`과 `touch-action: manipulation`을 적용한다.
+- 모바일 스코프의 단일 런타임 SSOT는 `.ap-shell[data-mobile="true"]`이다. 바닥 규칙은 `body:has(.ap-shell[data-mobile="true"])`에서 시작해 `document.body`로 portal 한 대화상자까지 닿는다(16px 입력 글자 규칙과 같다). 버튼(`.btn-*`), 입력/선택(`.ap-input`, `.ap-select`, `.up-select`), 세그먼트/탭(`.ap-seg-btn`, `.ap-viewbtn`, `.ap-otab`, `.ap-otabs-btn`, `.md-switch-btn`, `.up-tab`), 메뉴 항목(`.pm-item`, `.ap-disclosure-trigger`, `.set-nav-btn`), 상태/칩 액션(`.ap-pill`, `.ap-win-btn`, `.up-accent-chip`, `.ap-toast-close`, `.att-chip-remove`) 모두 이 스코프에서 `min-height: var(--mobile-touch-target-min)`과 `touch-action: manipulation`을 적용한다.
+- 모달 대화상자(`[role="dialog"][aria-modal="true"]`) 안의 `button`·`select`는 클래스와 관계없이 44px이고, `aria-label`로만 이름 붙은 버튼(아이콘, ✕)은 폭도 44px이다.
 - 작은 checkbox/radio는 클릭 가능한 `<label class="ap-touch-label">` 래퍼에 44px hit area를 부여한다.
 - 본문/Markdown 흐름 내부의 inline 링크는 행 높이를 강제로 늘리지 않는다.
 

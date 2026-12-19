@@ -100,7 +100,7 @@
   .cs-overlay { align-items: end; }
   .cs-panel { width: 100%; height: 94dvh; border-radius: var(--radius-xl) var(--radius-xl) 0 0; }
   .cs-groups { gap: 0; font-size: var(--fs-12); justify-content: space-between; }
-  .cs-groups button { padding-inline: 5px; min-height: 36px; }
+  .cs-groups button { flex: 1 1 auto; min-width: var(--mobile-touch-target-min); padding-inline: 5px; }
   .cs-grid { grid-template-columns: 1fr; }
   .cs-chat { grid-template-columns: repeat(2, minmax(0,1fr)); }
   .cs-search input { font-size: 16px; }

@@ -221,6 +221,26 @@ let test_a_notice_that_fails_goes_out_with_the_next_computation () =
   w.compute ();
   check int "then nothing" 2 !(w.notices)
 
+(* A notice that fails leaves no baseline, so the next computation sends one
+   even when it reads what the baseline held before the failed notice. *)
+let test_a_failed_notice_of_an_unread_queue_goes_out_next () =
+  with_record @@ fun ~masc_root ->
+  let w = harness ~masc_root in
+  append ~masc_root (delivered ~at:(Unix.gettimeofday ()) ~keeper:"solo" ~event_id:"ev-1");
+  w.queues := [ ("solo", [ "ev-1" ]) ];
+  w.compute ();
+  check int "a row still waiting sends nothing" 0 !(w.notices);
+  w.unread := [ "solo" ];
+  w.fails := true;
+  w.compute ();
+  check int "the notice of the unread queue is tried" 1 !(w.notices);
+  w.fails := false;
+  w.unread := [];
+  w.compute ();
+  check int "the next computation sends it" 2 !(w.notices);
+  w.compute ();
+  check int "then nothing" 2 !(w.notices)
+
 let () =
   run "patchbay_cable_line_watch"
     [
@@ -237,5 +257,7 @@ let () =
             test_a_removed_day_does_not_hide_a_new_row;
           test_case "a notice that fails goes out with the next computation"
             `Quick test_a_notice_that_fails_goes_out_with_the_next_computation;
+          test_case "a failed notice of an unread queue goes out next" `Quick
+            test_a_failed_notice_of_an_unread_queue_goes_out_next;
         ] );
     ]

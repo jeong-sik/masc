@@ -1,5 +1,6 @@
 (** Announces dataset [patchbay] when a row a cable added leaves its Keeper's
-    queue (RFC a-notice-names-the-read-that-changed §3.8, server 2).
+    queue, and when such a Keeper's queue can no longer be read or can be read
+    again (RFC a-notice-names-the-read-that-changed §3.8, server 2).
 
     The patchbay draws, for each cable, the rows it added that still wait:
     passage lines that delivered a row, less the rows the Keepers' queues no
@@ -7,9 +8,15 @@
     row only commits the queue, so the drawing would stay as it was.
 
     The watch keeps, for each Keeper a cable row names, the rows that are gone
-    from its queue, and announces when a computation finds one that was not
-    gone before. It compares rows, not counts: removing a day file takes rows
-    away, and a count could hide a new row behind a removed one.
+    from its queue, and the Keepers whose queue it could not read. It
+    announces when a computation finds a row gone that was not gone before,
+    or a different set of unread queues: the patchbay names those queues. It
+    compares rows, not counts: removing a day file takes rows away, and a
+    count could hide a new row behind a removed one.
+
+    Only a queue commit wakes the watch. A queue that stops or starts being
+    readable without one (a Keeper leaving the registry whose durable queue
+    does not load) is announced at the next queue commit.
 
     Every Keeper a [Delivered] line names is watched, member of a group or not,
     the target of a [keeper:<name>] cable too. A row a panel fork took never

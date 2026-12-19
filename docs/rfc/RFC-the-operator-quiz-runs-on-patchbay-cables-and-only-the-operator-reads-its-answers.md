@@ -625,9 +625,9 @@ wake = "now"
 2. 케이블이 그 사건을 walk 의 `in.run` 에 넣는다. Gate·Switch 를 지나도 된다. walk host 가 영수증을 잡고 walk 를 돌린다.
 3. walk 가 끝나면 영수증이 정착한다.
 4. 호스트가 다음에 `r` 을 돌릴 때 그 영수증을 읽는다. 답이 스키마에 맞으면 결과로 적는다.
-5. 답이 없으면 walk 의 끝으로 정한다. 같은 입력으로는 바뀌지 않는 끝이면 결과(`invalid_output`, `input_refused`)로 적는다. 다시 돌아 지날 수 있는 끝이면 다음 번호로 다시 묻는다. provider 가 밝힌 시각이나 운영자의 바꿈을 기다려야 하면 그때까지 쉰다(C4d).
+5. 답이 없으면 walk 의 끝으로 정한다. 같은 입력으로는 바뀌지 않는 끝이면 결과(`invalid_output`, `input_refused`, `output_limit_reached`)로 적는다. 다시 돌아 지날 수 있는 끝이면 다음 번호로 다시 묻는다. provider 가 밝힌 시각이나 운영자의 바꿈을 기다려야 하면 그때까지 쉰다(C4d).
 
-다섯 층으로 나눈다. C4a 는 잭·포인터·brief, C4b 는 walk 의 새 끝(크기 거절, 밝힌 기다림), C4c 는 exact 기록의 새 값, C4d 는 울리고 읽기, C4e 는 카드와 안내서다.
+다섯 층으로 나눈다. C4a 는 잭·포인터·brief, C4b 는 walk 의 새 끝(크기 거절, 밝힌 기다림, 모델의 멈춤, 설정), C4c 는 exact 기록의 새 값, C4d 는 울리고 읽기, C4e 는 카드와 안내서다.
 
 ##### 누가 채우나
 
@@ -703,25 +703,30 @@ wake = "now"
 - 밝힌 기다림. lane 은 provider 가 밝힌 시각까지 부르지 않은 후보(`held`)를 알린다. 그 시각은 typed 값이다(`lib/keeper_runtime/keeper_runtime_walk_evidence.mli:18~23`).
   - 그래도 끝은 `Walk_crashed` 이고 시각은 버려진다(`keeper_patch_walk_ending.ml:112~114`).
   - 호스트가 이것을 모르면 그 시각까지 박자마다 다시 울린다. 울릴 때마다 채점 글을 실은 영수증이 하나 남는다.
-- 모델의 멈춤. lane 이 성공해도 답이 없을 수 있다. 모델이 출력 한도(`MaxTokens`), 문맥 창(`ContextWindowExceeded`), 거절(`Refusal`), 걸러냄(`ContentFilter`)으로 멈춘 경우다.
-  - 지금은 모두 `Walk_crashed` 다. 답이 없는 실행은 `Ok None` 이다(`keeper_patch_walk_ending.ml:7~19`, `keeper_patch_walk_run.ml:156~158`). 리뷰도 `Turn_cut` 이라 `Review_crashed` 다(`keeper_patch_walk_run.ml:177~179`).
+- 모델의 멈춤. lane 이 성공해도 답이 없을 수 있다. 모델이 출력 한도(`MaxTokens`), 문맥 창(`ContextWindowExceeded`), 거절(`Refusal`), 걸러냄(`ContentFilter`), 되풀이 자름(`RepetitionTruncation`)으로 멈춘 경우다.
+  - 지금은 모두 `Walk_crashed` 다. 답이 없는 실행은 `Ok None` 이다(`keeper_patch_walk_ending.ml:7~19`, `keeper_patch_walk_run.ml:156~158`).
+  - agent_core 는 `MaxTokens`·`Refusal`·`ContentFilter`·`RepetitionTruncation` 을 빈 응답이어도 오류로 바꾸지 않는다. provider 가 밝힌 마지막 멈춤이라서다(`packages/agent_core/lib/llm_provider/complete_common.ml:199~215`, `packages/agent_core/lib/llm_provider/backend_openai_parse.ml:793`).
   - 같은 입력이면 같은 멈춤이다. 호스트가 이것을 다시 울리면 울릴 때마다 출력 한도만큼 모델을 부르고 끝없이 돈다.
   - slot 길은 이 멈춤을 다시 묻지 않는다. 출력 한도는 `Output_limit` 이다. 글 없이 문맥 창에 닿으면 `Input_refused Context_overflow` 다. 거절과 걸러냄은 쓸 수 없는 출력이다(`lib/server/exact_lane_failure.ml:83`, `:86~89`, `lib/server/server_lane_addon_exact.ml:17~19`).
+  - 리뷰어의 멈춤은 지금처럼 `Review_crashed` 다(`keeper_patch_walk_run.ml:177~179`). 리뷰어의 입력에는 울릴 때마다 새 초안이 실린다. 같은 입력이 아니다. 헌법은 판정 없이 답한 리뷰어도 다음 시도의 근거로 본다(`docs/constitution.xml:92~94`).
 - 설정. 운영자가 고치기 전까지 같은 끝이 나는 자리도 `Walk_crashed`·`Review_crashed` 다.
-  - walk: 주인 Keeper 의 페르소나를 못 읽음(`keeper_patch_walk_run.ml:99`), walk 도구를 못 만듦(`:233~236`).
-  - 리뷰: 판정 도구를 못 만듦(`:283~284`), 리뷰 글을 못 그림(`:285`), 리뷰 도구를 못 만듦(`:296`), 리뷰어가 없음(`:311~313`), walk 가 그 리뷰어를 이름하지 않음(`:328~330`), 리뷰어 호스트의 페르소나를 못 읽음(`:104`).
+  - walk: 주인 Keeper 에 지금 모양의 메타가 없음, 주인의 프로필 설정이 틀림(`keeper_patch_walk_run.ml:45~54`, `:99`), walk 도구를 못 만듦(`:233~236`).
+  - 리뷰: 판정 도구를 못 만듦(`:283~284`), 리뷰 글을 못 그림(`:285`), 리뷰 도구를 못 만듦(`:296`), 리뷰어가 없음(`:311~313`), walk 가 그 리뷰어를 이름하지 않음(`:328~330`), 리뷰어 호스트의 메타나 프로필이 위와 같음(`:104`).
   - 시간이 지나면 풀린다는 근거가 코드에 없다. 페르소나는 Keeper 메타와 프로필에서 읽고(`keeper_patch_walk_run.ml:45~54`), 리뷰 글은 프롬프트 파일에서 그린다(`:245~254`). 둘 다 운영자가 고친다.
+  - 메타가 없거나 이 바이너리가 풀지 못하는 것은 타입으로 안다(`lib/keeper/keeper_meta_store.mli:34~42`). 프로필의 오류는 모두 `Config InvalidConfig` 다(`lib/keeper/keeper_unified_turn_pre_dispatch.mli:17~20`, `lib/keeper/keeper_unified_turn_pre_dispatch.ml:29~32`).
   - 「다시」로 두면 리뷰 설정이 깨진 동안 울릴 때마다 walk 단계의 모델 호출 값을 낸다.
-  - 주인 권한을 정하지 못함(`Authorization_undecided`)과 실행 폴더를 못 만듦(`:195~213`)은 그대로 crashed 다. 권한 판정과 파일 시스템은 다시 하면 지날 수 있다.
+  - 주인 권한을 정하지 못함(`Authorization_undecided`)과 실행 폴더를 못 만듦(`keeper_patch_walk_run.ml:195~213`)은 그대로 crashed 다. 권한 판정과 파일 시스템은 다시 하면 지날 수 있다.
+  - 메타 파일을 읽다 난 오류도 그대로 crashed 다. 그 오류는 I/O 오류와 JSON 이 아닌 파일을 같은 글로 준다(`lib/keeper/keeper_meta_store.ml:266~268`, `:285~287`). 글을 읽어 가르지 않는다.
 
 walk 법칙 모델(`proofs/patch_walk/PatchWalkLaws.v`).
 
 - 새 종류 둘. `size_refusal := Size_context_overflow | Size_body_refused`, `model_stop := Stop_output_limit | Stop_withheld`.
 - 끝 타입에 기다림 자리 `T` 를 더한다. `failure T`, `walk_end D T`, `review_end T`, `outcome D T`, `walk_step D T` 다. 법칙은 `T` 를 비교하지 않고 나르기만 한다.
   - `W` 라고 부르지 않는다. `W` 는 이미 `walk_decl W` 의 자리다(`PatchWalkLaws.v:1238`, `:1269`, `:1276`, `:1304`). 같은 이름이면 선언의 타입과 기다림의 타입이 하나가 된다. 뽑은 OCaml 에서 `law_walk` 선언과 `float` 기다림을 같이 쓸 수 없다.
-- `walk_end` 에 `Walk_too_large s`, `Walk_held t`, `Walk_stopped m` 을 더한다. `review_end` 에 `Review_too_large s`, `Review_held t`, `Review_stopped m` 을, `failure` 에 `Input_too_large s`, `Provider_held t`, `Model_stopped m` 을 더한다(`lib/patch_walk_laws/patch_walk_laws.mli:215~231`).
-- `after_walk` 는 `Walk_too_large s` 를 `Failed (Input_too_large s)` 로, `Walk_held t` 를 `Failed (Provider_held t)` 로, `Walk_stopped m` 을 `Failed (Model_stopped m)` 으로 정한다. `after_review` 도 같다. 다른 실패처럼 `out.failed` 로 나간다.
-- 단계는 나누지 않는다. walk 의 끝이든 리뷰의 끝이든 호스트가 하는 일이 같다.
+- `walk_end` 에 `Walk_too_large s`, `Walk_held t`, `Walk_stopped m` 을 더한다. `review_end` 에 `Review_too_large s`, `Review_held t` 를, `failure` 에 `Input_too_large s`, `Provider_held t`, `Model_stopped m` 을 더한다(`lib/patch_walk_laws/patch_walk_laws.mli:215~231`).
+- `after_walk` 는 `Walk_too_large s` 를 `Failed (Input_too_large s)` 로, `Walk_held t` 를 `Failed (Provider_held t)` 로, `Walk_stopped m` 을 `Failed (Model_stopped m)` 으로 정한다. `after_review` 는 `Review_too_large s` 와 `Review_held t` 를 같은 실패로 정한다. 다른 실패처럼 `out.failed` 로 나간다.
+- 리뷰어의 멈춤은 `Review_crashed` 로 온다(아래 OCaml 의 `review_end_of_result`). `Model_stopped` 는 walk 단계에서만 나온다.
+- 크기와 기다림은 단계를 나누지 않는다. walk 의 끝이든 리뷰의 끝이든 호스트가 하는 일이 같다.
 - `Walk_refused`·`Review_refused` 의 뜻을 「설정대로는 돌 수 없다」로 넓힌다. 모든 후보의 거절에 위 설정 끝을 더한다.
   - 지금도 운영 Keeper 가 아니거나 런타임이 없는 호스트가 여기에 든다(`keeper_patch_walk_run.ml:97~99`, `lib/keeper/keeper_patch_walk_run.mli:71~74`). 후보의 거절만이 아니다.
   - 법칙의 갈래는 그대로다. 주석만 고친다(`PatchWalkLaws.v:1202~1203`).
@@ -730,13 +735,18 @@ walk 법칙 모델(`proofs/patch_walk/PatchWalkLaws.v`).
 
 - 끝 타입과 `outcome` 을 받는 정의가 모두 `T` 를 받는다. `after_walk`, `verdict_outcome`, `after_review`, `decide_with`, `decide_outcome`, `outcome_port`, `outcome_draft`, `reply_accepts` 다(`:1238~1302`).
 - `decide_outcome_cases`(`:1304~1309`)는 지금 문장 그대로면 거짓이다. 새 끝을 덮는 갈래가 없다. 갈래 셋을 더한다.
-  - `e = Walk_too_large s /\ o = Failed (Input_too_large s)`
-  - `e = Walk_held t /\ o = Failed (Provider_held t)`
-  - `e = Walk_stopped m /\ o = Failed (Model_stopped m)`
+  - `(exists s, e = Walk_too_large s /\ o = Failed (Input_too_large s))`
+  - `(exists t, e = Walk_held t /\ o = Failed (Provider_held t))`
+  - `(exists m, e = Walk_stopped m /\ o = Failed (Model_stopped m))`
+  - `Walk_answer` 의 갈래(`:1306~1307`)처럼 `exists` 로 값을 묶는다. 묶지 않으면 `s`·`t`·`m` 은 문장에서 정해지지 않은 이름이다.
+  - 이 정리의 증명에서 `destruct e as [d | |]`(`:1312`)는 여섯 갈래가 된다.
   - 이 경우 나눔을 푸는 정리 셋의 `destruct` 모양이 넷에서 일곱 갈래로 는다(`:1355`, `:1371`, `:1385`).
-- `review_end` 를 나누는 `destruct r as [vs | |]` 는 여섯 갈래가 된다(`:1324`, `:1335`, `:1344`).
-- `a_second_verdict_fails_the_review`(`:1394~1396`)는 묶음에 `T` 를 적는다. 문장에서 추론되지 않는다. `outcome D` 를 묶는 `:1405`, `:2428` 도 `T` 를 적는다.
-- 버그 정의 `after_review_no_verdict_passes`(`:2380~2386`)와 `after_review_block_sends_draft`(`:2398~2406`)는 새 `review_end` 갈래 셋을 `after_review d r` 로 받는다. 버그 정리(`:2389`, `:2409`)는 `walk_end nat unit` 처럼 `T` 를 정한다.
+- `review_end` 를 나누는 `destruct r as [vs | |]` 는 다섯 갈래가 된다(`:1324`, `:1335`, `:1344`).
+- `a_second_verdict_fails_the_review`(`:1394~1396`)는 묶음에 `T` 를 적는다. 문장에서 추론되지 않는다. `outcome D` 를 묶는 `only_answers_carry_drafts`(`:1398`), `:1405`, `:2428` 도 `T` 를 적는다. 버그 정의 `reply_accepts_any_answer {D}`(`:2419`)는 `{D T}` 를 받는다.
+- 파일에 `Set Implicit Arguments` 가 없다. 그래서 `Arguments` 줄을 모두 고친다.
+  - `walk_end`(`:1208~1210`), `outcome`(`:1225~1228`), `walk_step`(`:1235~1236`)의 줄은 `{D T}` 가 된다. `walk_end` 의 새 생성자 셋도 같은 줄을 받는다.
+  - `failure T` 와 `review_end T` 는 지금 `Arguments` 줄이 없다. 생성자마다 `Arguments … {T}` 줄을 새로 둔다. 없으면 `Failed Runtime_refused` 에서 `Runtime_refused` 가 `T` 를 받지 못해 타입이 맞지 않는다.
+- 버그 정의 `after_review_no_verdict_passes`(`:2380~2386`)와 `after_review_block_sends_draft`(`:2398~2406`)는 새 `review_end` 갈래 둘을 `after_review d r` 로 받는다. 버그 정리(`:2389`, `:2409`)는 `walk_end nat unit` 처럼 `T` 를 정한다.
 - 새 정리 둘. 타입은 시각을 지어내지 못하게만 막는다. 받은 시각을 그대로 나르는 것은 이 둘이 말한다.
   - `walk_held_time_is_carried`: `decide_outcome decl (Walk_held t) review = Failed (Provider_held t)`.
   - `review_held_time_is_carried`: `after_review d (Review_held t) = Failed (Provider_held t)`.
@@ -745,33 +755,34 @@ walk 법칙 모델(`proofs/patch_walk/PatchWalkLaws.v`).
 시각을 법칙 밖에 따로 나르지 않는 까닭: `Failed Provider_held` 와 시각을 따로 나르면 짝이 어긋날 수 있다. 시각 없는 `Provider_held` 나 시각이 붙은 다른 끝을 타입이 막지 못한다. 자리 `T` 하나면 그런 짝이 생기지 않는다.
 
 - 법칙은 어느 시각인지 말하지 않는다. 가장 이른 시각은 `lane_end` 가 고르고 시험 (3) 이 본다.
-- 유한하지 않은 시각은 영수증 저장소가 `Bad_input` 으로 거절한다(`lib/patch_walk_store/patch_walk_receipt_io.ml:17~19`).
+- 유한하지 않은 시각은 영수증에 쓰지 않는다. 지금 `check_time`(`lib/patch_walk_store/patch_walk_receipt_io.ml:16~19`)은 잡기·정착·내보내기·지우기의 시각만 본다(`lib/patch_walk_store/patch_walk_receipt.ml:34`, `:77`, `:197`, `lib/patch_walk_store/patch_walk_answer_prune.ml:46`). C4b 는 `settle` 이 `Failed (Provider_held until)` 의 `until` 도 `check_time` 으로 보게 한다. 유한하지 않으면 `Bad_input` 이다.
+  - 그 결과는 정착하지 못한다. walk host 는 다음 틱에 다시 정착한다(`lib/patchbay_walk_host.ml:227~230`). 호스트는 그 요청을 `Patch_walk_awaited` 로 본다.
 
 OCaml.
 
 - 모델의 멈춤을 가른다. `Keeper_patch_walk_ending` 에 `turn_stop = Window_full | Model_stop of Patch_walk_laws.model_stop | Unfinished` 를 둔다. `ended_text` 가 `None` 을 주던 자리(`keeper_patch_walk_ending.ml:7~19`)를 이렇게 나눈다.
-  - 요청을 마친 실행(`Completed _`)에서 provider 의 멈춤이 `ContextWindowExceeded` 면 `Window_full` 이다. `MaxTokens` 면 `Model_stop Stop_output_limit`, `Refusal`·`ContentFilter` 면 `Model_stop Stop_withheld` 다.
-  - 그 밖은 `Unfinished` 다. 빈 답, 읽지 못한 도구 사용, `StopToolUse`·`PauseTurn`·`RepetitionTruncation` 같은 멈춤, 요청을 마치지 못한 실행이다. 도구를 쓰는 턴이 중간에 선 것이라 다시 돌면 지날 수 있다.
-  - slot 길은 이것들도 쓸 수 없는 출력으로 끝낸다(`exact_lane_failure.ml:87~89`). slot 호출은 도구 없는 한 번의 구조화 출력이라 멈춤이 곧 답의 모양이다. walk 는 그렇지 않다.
+  - 요청을 마친 실행(`Completed _`)에서 provider 의 멈춤이 `ContextWindowExceeded` 면 `Window_full` 이다. `MaxTokens` 면 `Model_stop Stop_output_limit`, `Refusal`·`ContentFilter`·`RepetitionTruncation` 이면 `Model_stop Stop_withheld` 다. `Stop_withheld` 는 provider 가 답을 내주지 않은 멈춤이다.
+  - 그 밖은 `Unfinished` 다. 빈 답, 읽지 못한 도구 사용, `StopToolUse`·`PauseTurn` 같은 멈춤, 요청을 마치지 못한 실행이다. provider 가 밝힌 마지막 멈춤이 아니다. agent_core 도 빈 응답을 재시도 분류기에 넘긴다(`complete_common.ml:199~201`, `:211~213`). 같은 입력에 같은 끝이 난다는 근거가 없다.
+  - slot 길은 이것들도 쓸 수 없는 출력으로 끝낸다(`exact_lane_failure.ml:87~89`). walk 는 「다시」로 둔다. 도구 없는 walk 에서도 그렇다. 채점 walk 는 `tools = []` 다. 이 끝이 되풀이되면 박자 둘마다 모델 호출 하나다(「한 요청이 끝나지 않는 경우」).
   - `answer` 는 `walk_turn = Walk_text of string | Walk_cut of turn_stop` 을, `review_turn` 은 `Turn_ended | Turn_cut of turn_stop` 을 준다(`keeper_patch_walk_ending.mli:5~19`).
-  - `walk_end_of_result`(`keeper_patch_walk_run.ml:154~161`)는 `Window_full` 을 `Walk_too_large Size_context_overflow` 로, `Model_stop m` 을 `Walk_stopped m` 으로, `Unfinished` 를 `Walk_crashed` 로 옮긴다. `review_end_of_result`(`:175~179`)도 같다.
+  - `walk_end_of_result`(`keeper_patch_walk_run.ml:154~161`)는 `Window_full` 을 `Walk_too_large Size_context_overflow` 로, `Model_stop m` 을 `Walk_stopped m` 으로, `Unfinished` 를 `Walk_crashed` 로 옮긴다.
+  - `review_end_of_result`(`:175~191`)는 `Window_full` 만 `Review_too_large Size_context_overflow` 로 옮긴다. `Model_stop _` 과 `Unfinished` 는 지금처럼 `Review_crashed` 다. 판정을 적고 빈 글로 턴을 끝낸 리뷰는 `Turn_ended` 라 판정대로다(`keeper_patch_walk_ending.ml:33~37`).
 - 설정 끝을 거절로 옮긴다.
-  - `walk_end_of_host_refusal`·`review_end_of_host_refusal`(`keeper_patch_walk_run.ml:97~105`)에서 `Persona_unreadable _` 은 `Walk_refused`·`Review_refused` 다.
+  - 호스트를 못 세우는 까닭 `host_refusal`(`keeper_patch_walk_run.ml:27~31`)에 `Persona_unset of string` 을 더한다.
+  - `resolve_host` 는 메타를 `read_meta_presence`(`lib/keeper/keeper_meta_store.mli:203`)로 읽는다. `Meta_absent`, `Meta_not_current _`, 프로필의 오류는 `Persona_unset` 이다. `read_meta_presence` 의 `Error` 는 지금처럼 `Persona_unreadable` 이다.
+  - `walk_end_of_host_refusal`·`review_end_of_host_refusal`(`keeper_patch_walk_run.ml:97~105`)에서 `Persona_unset _` 은 `Walk_refused`·`Review_refused` 다. `Persona_unreadable _` 은 지금처럼 `Walk_crashed`·`Review_crashed` 다. `admitted_as_operator`(`:109~111`)와 `host_refusal_to_string`(`:114~118`)도 갈래를 받는다.
   - 위 「설정」의 나머지 자리도 `Walk_refused`·`Review_refused` 를 준다. 로그는 지금처럼 자리마다의 까닭을 적는다.
   - 인터페이스의 끝 목록(`keeper_patch_walk_run.mli:68~75`, `:107~113`)을 같이 고친다.
-- `Keeper_patch_walk_ending.lane_end` 를 넷으로 나눈다(`keeper_patch_walk_ending.ml:108~116`). 지금은 `error :: attempt_errors` 를 본다. 그런데 lane 이 돌려준 `error` 가 늘 후보의 오류는 아니다.
-  - 후보를 다 돌고 크기 거절을 보지 못했으면 lane 이 지은 `Internal` 이다(`lib/keeper/keeper_turn_driver.ml:1225~1233`). 이때는 끝 알림(`on_runtime_lane_terminal_error`)이 오지 않는다.
-  - 남은 후보가 모두 밝힌 시각을 기다려 멈췄으면 lane 의 기다림 오류(`Provider_paths_waiting`)다(`keeper_turn_driver.ml:2029~2031`, `:2114~2122`).
-  - 둘 다 거절이 아니다. 그것을 세면 아래 1·2·3 에 닿지 못한다.
-  - 그래서 `patch_walk_failure`(`lib/keeper/keeper_turn_driver.mli:828~836`)에 `lane_error : Agent_core.Error.t option` 을 더한다. 끝 알림이 준 오류이고, 알림이 없으면 `None` 이다(`keeper_turn_driver.ml:4617~4632`).
-  - 「오류 목록」은 `attempt_errors` 에 `lane_error` 를 더한 것이다. 기다리는 후보가 없을 때 끝 알림의 오류는 후보의 오류나 앞서 본 크기 거절이다(`keeper_turn_driver.ml:1227`, `:1901~1942`, `:2017`).
+- `Keeper_patch_walk_ending.lane_end` 를 넷으로 나눈다(`keeper_patch_walk_ending.ml:108~116`). 지금처럼 `error :: attempt_errors` 를 본다. 이 목록을 「오류 목록」이라 부른다.
+  - 기다리는 후보가 없으면 patch walk 의 lane 은 한 후보의 오류로 끝난다. 마지막 후보는 다음으로 넘기지 않고(`lib/keeper/keeper_turn_driver.ml:1030`, `:1723~1727`) 그 후보의 오류를 돌려준다(`:1979~1980`, `:1916~1922`). `run_patch_walk` 이 부르는 `run_named` 은 후보를 늘 하나 이상 넘긴다(`:3016~3028`).
+  - 남은 후보가 모두 밝힌 시각을 기다려 멈췄으면 `error` 는 lane 의 기다림 오류(`Provider_paths_waiting`)다(`keeper_turn_driver.ml:2029~2031`, `:2114~2122`). 거절이 아니다. 그래서 1 은 `error` 를 보지 않는다.
   - 위에서부터 처음 맞는 것이다.
-  1. `Lane_held { until }`: 기다리는 후보가 있고(`held ≠ []`), 부른 후보의 오류(`attempt_errors`)가 모두 거절이나 크기 거절이다. `lane_error` 는 보지 않는다. 기다림 오류일 수 있다. 비어도 된다. 들어갈 때 모든 후보가 기다리면 아무도 부르지 않는다(`keeper_turn_driver.ml:2124~2130`). `until` 은 가장 이른 시각이다. 그 시각이 지나야 남은 후보가 그 입력을 받을 수 있다.
+  1. `Lane_held { until }`: 기다리는 후보가 있고(`held ≠ []`), 부른 후보의 오류(`attempt_errors`)가 모두 거절이나 크기 거절이다. 비어도 된다. 들어갈 때 모든 후보가 기다리면 아무도 부르지 않는다(`keeper_turn_driver.ml:2124~2130`). `until` 은 가장 이른 시각이다. 그 시각이 지나야 남은 후보가 그 입력을 받을 수 있다.
   2. `Lane_too_large s`: 기다리는 후보가 없고, 오류 목록이 모두 거절이나 크기 거절이며, 크기 거절이 하나 이상이다. 거절한 후보는 다시 불러도 거절한다. 남은 후보는 입력이 줄어야 받는다.
      - 크기 거절은 `Keeper_context_overflow.is_size_refusal` 이 정한다(`lib/keeper/keeper_context_overflow.ml:7~10`).
      - `s` 는 처음 크기 거절의 종류다. `ContextOverflow` 는 `Size_context_overflow`, `Request_body_refused_by_provider` 는 `Size_body_refused` 다.
-  3. `Lane_refused`: 기다리는 후보가 없고, 오류 목록이 비지 않았고 모두 거절이다. 후보를 다 돌아 모두 거절한 lane 도 여기에 든다. 지금은 지은 `Internal` 때문에 `Lane_crashed` 다.
-  4. `Lane_crashed`: 그 밖이다. 바쁨, rate limit, 네트워크처럼 다시 부르면 지날 수 있는 오류가 하나라도 있다. 부른 후보가 없고 기다리는 후보도 없는 lane 도 여기다. 지금과 같다.
+  3. `Lane_refused`: 기다리는 후보가 없고, 오류 목록이 모두 거절이다. 지금과 같다. 모든 후보가 거절한 lane 이 여기에 든다(`test/test_keeper_patch_walk_lane.ml:312~316`).
+  4. `Lane_crashed`: 그 밖이다. 바쁨, rate limit, 네트워크처럼 다시 부르면 지날 수 있는 오류가 하나라도 있다. lane 앞에서 끝난 실행도 여기다(아래 「한 요청이 끝나지 않는 경우」). 지금과 같다.
 - `of_failure` 와 `review_of_failure` 는 넷을 `walk_end`·`review_end` 의 새 값으로 옮긴다(`keeper_patch_walk_ending.ml:118~128`).
 - 영수증 결과는 `Failed of float Patch_walk_laws.failure` 다(`lib/patch_walk_store/patch_walk_receipt_record.mli:32~36`). 시각은 Unix 초다.
   - 실패의 이름은 꼬리표다. `failure_name : _ failure -> string` 은 `"input_too_large"`, `"provider_held"`, `"model_stopped"` 처럼 생성자만 적는다(`lib/patch_walk_store/patch_walk_names.ml:40~55`).
@@ -787,6 +798,14 @@ OCaml.
   - `test/test_patchbay_walk_host.ml:119~120`, `:134` 와 `test/slack_guest_patch_walk_cases.ml:75`, `:86` 이다.
   - drive 의 타입은 `keeper_patch_walk_run.mli:134`, `:140` 이다.
 - 손님 walk 와 다른 walk 도 같은 값을 받는다. 그 끝은 지금처럼 `out.failed` 로 나간다. 설정 끝의 실패 이름은 `walk_error`·`review_error` 에서 `runtime_refused`·`review_runtime_refused` 로 바뀐다.
+- 지금 시험에서 뒤집히는 줄.
+  - `test/test_keeper_patch_walk_run.ml:447~450` 은 기다리는 후보가 있는 lane 을 `crashed` 로 본다. 기다림의 갈래가 된다.
+  - `:686`, `:691` 은 리뷰어가 없거나 walk 가 이름하지 않은 리뷰어를 `failed review_error` 로 본다. `failed review_runtime_refused` 가 된다.
+  - `test/test_keeper_patch_walk_lane.ml:333` 의 `failed walk_error` 는 `failed provider_held` 가 된다.
+- 다른 RFC 의 두 줄을 고친다.
+  - `docs/rfc/RFC-a-patch-cable-runs-a-named-keeper-walk.md:153` 은 밝힌 시각을 기다리는 후보가 있으면 `walk_error` 라고 적는다. 부른 후보가 모두 거절했으면 `provider_held` 다.
+  - `:211` 은 끊긴 리뷰와 lane 이 실패한 리뷰를 `review_error` 로 적는다. 문맥 창이나 크기 거절이면 `input_too_large`, 밝힌 기다림이면 `provider_held` 다.
+- `out.failed` 의 실패 이름이 모든 walk 에서 바뀐다. `changelog.d/` 에 조각 하나를 둔다.
 
 ##### C4c. exact 기록의 새 값
 
@@ -815,7 +834,6 @@ OCaml.
 `validate_record`(`lane_addon_exact.ml:581~611`)의 새 법칙.
 
 - `Filled` 는 `Completed_call` 처럼 결과를 정한 시도다. 기록의 `final` 은 `Call_final f` 이고 `Filled` 의 `final` 과 같다.
-- `Filled` 의 `final` 은 `Answered`, `Invalid_output`, `Input_refused`, `Output_limit_reached` 넷 가운데 하나다. 출력 한도는 C4b 의 `Model_stopped Stop_output_limit` 에서 나온다.
 - `Filled` 가 `Answered` 면 `patch_walks = [w]` 이고 `answered_by = Patch_walk w` 다. 그 밖의 `Answered` 는 `answered_by = Slot _` 다.
 - `Filled.patch_walks` 와 `Patch_walk_unanswered.patch_walks` 는 비지 않는다.
 
@@ -895,9 +913,9 @@ Lane runtime 은 Patchbay 를 모른다. Patchbay 가 함수 둘을 꽂는다. �
   - 리뷰가 막은 답(`Blocked`)은 입력 탓일 수 있다. 채점 요청에는 정답이 있다. 헌법은 입력 탓일 수 있는 까닭으로 끝난 판단을 다시 하지 않는다(`docs/constitution.xml:153~158`).
   - 판정을 둘 넘게 낸 리뷰는 쓸 수 없는 출력이다. slot 길도 쓸 수 없는 출력(`Output_unusable`)은 다시 묻지 않는다(`lib/server/server_lane_addon_exact.ml:17~19`).
   - 크기 거절은 입력이 줄어야 지난다.
-  - 출력 한도에 닿은 멈춤과 provider 의 거절·걸러냄도 같은 입력이면 같은 끝이다(C4b). slot 길도 다시 묻지 않는다.
+  - walk 가 출력 한도에 닿은 멈춤과 provider 의 거절·걸러냄·되풀이 자름도 같은 입력이면 같은 끝이다(C4b). slot 길도 다시 묻지 않는다. 리뷰어의 멈춤은 여기에 들지 않는다.
 - 「다시」는 다시 돌아 지날 수 있는 끝이다.
-  - 판정 없이 답한 리뷰도 여기에 든다. 헌법은 판정 보고 도구를 부르지 않고 답한 자리를 다음 시도의 근거로 본다(`docs/constitution.xml:92~94`).
+  - 판정 없이 답한 리뷰와 멈춘 리뷰어도 여기에 든다(`Review_no_verdict`, `Review_error`). 헌법은 판정 보고 도구를 부르지 않고 답한 자리를 다음 시도의 근거로 본다(`docs/constitution.xml:92~94`). 리뷰어의 입력은 울릴 때마다 새 초안을 싣는다.
   - 영수증이 없거나 그 파일이 맞지 않는 것은 `Reached` 와 맞지 않는다. walk host 는 영수증을 잡은 뒤에야 `Delivered` 를 준다(`lib/patchbay_walk_host.ml:408~418`). 그 walk 는 답 없이 끝난 것으로 친다. 다음 번호는 새 열쇠라 새 영수증이다.
 - 「쉼」은 그냥 다시 울리면 같은 끝이 나는 끝이다. provider 가 밝힌 시각이나 운영자의 바꿈을 기다린다. 설정대로는 돌 수 없는 walk(C4b 의 `Walk_refused`)가 여기에 든다. 헌법은 provider 가 밝힌 시각까지만 더 기다린다(`docs/constitution.xml:85~87`).
 - 「기다림」은 아직 끝을 모른다. `Io` 는 다음 박자에 다시 읽는다. 호스트 상태에 그 오류가 보인다.
@@ -915,7 +933,12 @@ Lane runtime 은 Patchbay 를 모른다. Patchbay 가 함수 둘을 꽂는다. �
 
 ###### 울림 표
 
-표는 워커 attach 마다 하나다. 호스트 항목 하나가 attach 하나다(`lib/lane_addon/lane_addon_runtime.ml:223~227`). 그 항목이 표를 갖고 `run` 에 인자로 넘긴다. 모듈 전역 값이 아니다. 시험은 빈 표를 새로 만든다. 시험용으로 표를 비우는 함수는 두지 않는다. 기록에 쓰지 않는다.
+표는 워커 attach 마다 하나다. 호스트 항목 하나가 attach 하나다(`lib/lane_addon/lane_addon_runtime.ml:223~227`). 그 항목이 표를 갖는다. 모듈 전역 값이 아니다. 시험용으로 표를 비우는 함수는 두지 않는다. 기록에 쓰지 않는다.
+
+- `run` 은 선택 인자 `?patch_walks` 를 받는다. 값은 `{ rings; routes_generation : unit -> int; ring; read }` 다. `rings` 는 그 항목의 표, `ring`·`read` 는 꽂힌 두 함수다.
+  - 경로 세대는 관리자에 있다. `Lane_addon_exact` 는 관리자를 모른다. 그래서 `run` 을 부르는 `lane_addon_runtime.ml:1642` 가 `fun () -> Atomic.get m.routes_generation` 을 넘긴다.
+  - 그 자리는 함수가 꽂혀 있을 때만 `?patch_walks` 를 넘긴다. 인자가 없으면 꽂힌 것이 없는 것과 같다.
+  - 울림을 보는 시험은 빈 표로 이 값을 만든다. 다른 시험은 인자를 넘기지 않는다.
 
 - 열쇠는 (요청 id, 울림 번호)다. 칸은 `{ generation : int; stage : stage }` 이다.
   - `stage = Ringing | Rang of ring_result | Resting of rest` 다.
@@ -929,7 +952,9 @@ Lane runtime 은 Patchbay 를 모른다. Patchbay 가 함수 둘을 꽂는다. �
 칸의 수명.
 
 - `run` 은 잠근 채 지금 세대로 `Ringing` 을 적고 잠금을 푼다. 그다음 `ring` 을 부른다. 두 걸음이다. 그 요청의 `claim` 안이라 그사이 다른 `run` 이 그 칸을 보지 않는다.
-- `on_done` 은 같은 열쇠의 칸이 `Ringing` 일 때만 `Rang` 으로 바꾼다. 세대는 그대로다. 칸이 없거나 다른 칸이면 아무것도 하지 않는다. 그사이 slot 이 결과를 적었거나 요청이 목록에서 빠진 경우다.
+- `run` 은 그 울림의 세대를 `on_done` 에 묶어 넘긴다. `on_done` 은 같은 열쇠의 칸이 그 세대의 `Ringing` 일 때만 `Rang` 으로 바꾼다. 세대는 그대로다. 그 밖이면 아무것도 하지 않는다.
+  - 칸이 없거나 `Ringing` 이 아니면 그사이 slot 이 결과를 적었거나 요청이 목록에서 빠졌다.
+  - 세대가 다르면 그 칸은 뒤에 보낸 울림의 것이다. 요청이 목록에서 빠졌다 돌아와 저장 뒤에 같은 번호를 다시 울린 경우다. 앞 울림의 `No_walk_listens` 는 저장 전 패치를 읽은 답이다. 그것을 새 칸에 적으면 지금 세대의 쉼이 되어 다음 저장까지 울리지 않는다.
 - 요청의 결과를 적은 `run` 은 그 요청의 칸을 모두 지운다.
 - 호스트 사이클이 끝나면 목록에 없는 요청의 칸을 지운다. 워커가 거둔 요청의 칸이 남지 않는다.
 - 패치 저장은 칸을 지우지 않고 세대를 올린다. 옛 세대의 칸은 다음 `run` 이 다룬다(아래 표).
@@ -939,7 +964,7 @@ Lane runtime 은 Patchbay 를 모른다. Patchbay 가 함수 둘을 꽂는다. �
 
 ###### `run` 의 새 갈래
 
-runner 가 `Error Lane_unconfigured` 를 주고, 인스턴스에 선언이 있고, 함수가 꽂혀 있을 때다(`lane_addon_exact.ml:1509~1512`). 권한·선언 검사는 runner 앞에서 이미 지났다(`:1440~1481`). 모두 `run` 의 `claim` 안이다. 새 요청의 기록은 지금 runner 뒤에야 저장된다(`:1404~1407`, `:1511`). 그래서 울리기 전에 저장한다.
+runner 가 `Error Lane_unconfigured` 를 주고, 인스턴스에 선언이 있고, `run` 이 `?patch_walks` 를 받았을 때다(`lane_addon_exact.ml:1509~1512`). 권한·선언 검사는 runner 앞에서 이미 지났다(`:1440~1481`). 모두 `run` 의 `claim` 안이다. 새 요청의 기록은 지금 runner 뒤에야 저장된다(`:1404~1407`, `:1511`). 그래서 울리기 전에 저장한다.
 
 「옛 세대」는 칸의 세대가 지금 경로 세대보다 작다는 뜻이다. 그 칸의 울림 뒤에 패치가 저장됐다.
 
@@ -968,7 +993,7 @@ runner 가 `Error Lane_unconfigured` 를 주고, 인스턴스에 선언이 있�
 5. 아니면 모든 끝이 「끝」이다. 결과를 적고 그 요청의 칸을 모두 지운다. 고르는 순서는 slot 길과 같다(`lib/server/server_lane_addon_exact.ml:50~54`).
    - `Too_large` 가 하나라도 있으면 `Filled { patch_walks; final = Input_refused 종류 }` 다. 종류는 처음 `Too_large` 의 것이다. 퀴즈는 이것을 받아 재료를 줄인다.
    - 아니고 `Unusable Output_limit` 이 있으면 `Filled { patch_walks; final = Output_limit_reached { detail } }` 다.
-   - 아니면 `Filled { patch_walks; final = Invalid_output { detail } }` 다. 답이 틀렸거나, 리뷰가 막았거나, provider 가 답을 거절하거나 걸러 냈다.
+   - 아니면 `Filled { patch_walks; final = Invalid_output { detail } }` 다. 답이 틀렸거나, 리뷰가 막았거나, provider 가 walk 의 답을 거절하거나, 걸러 내거나, 되풀이를 잘랐다.
    - `detail` 은 walk 마다의 끝을 적는다.
 
 - 「다시」와 「쉼」이 「끝」보다 앞선다. 다른 walk 가 같은 입력에 답할 수 있다. 이 순서는 slot 길과 같다. 지날 수 있는 거절이 있으면 결과를 적지 않고, `invalid_output` 은 모든 slot 이 답했을 때만이다(`lib/server/server_lane_addon_exact.ml:27~55`). 다시 묻는 박자는 다르다(아래 「몇 번 도나」).
@@ -992,6 +1017,7 @@ walk 둘이 받은 경우. walk A 가 2초에 실패하고 B 가 60초에 답한
 - `run` 을 부르는 곳이 `Ran` 을 푼다. `lane_addon_runtime.ml:1642` 와 그 답을 따지는 `:1672~1675`, 시험 `test/test_lane_addon_exact_runner.ml:96`, `:1135`, `:1303`, `:1327`, `:1358` 이다. `attempt` 를 따지는 시험 줄(`:136`, `:381`, `:424`, `:435`, `:457`)은 그대로다.
   - `test/test_lane_addon_exact.ml` 은 `Exact.run` 을 35 곳에서 부른다(`rg -n 'Exact\.run ' test/test_lane_addon_exact.ml`). 답을 푸는 26 곳이 `Ran` 을 푼다. 그 가운데 도움 함수 `run_request`(`:118`)가 있다.
   - `Result.is_error` 로 오류만 보는 9 곳(`:267`, `:606`, `:727`, `:769`, `:807`, `:951`, `:977`, `:1028`, `:1299`)은 그대로다.
+  - `?patch_walks` 는 선택 인자라 35 곳 모두 인자를 더하지 않는다. 울림을 보는 새 시험만 넘긴다.
 - `not_final` 은 기록에 적는 값이다. 기다림은 여기에 넣지 않는다. 그래서 `Deferred (Patch_walk_awaited _)` 같은 기록은 타입이 만들 수 없다.
 - 호스트 상태의 기다림 `exact_wait`(`lane_addon_runtime.ml:186`, `:1673~1675`, `:1882~1884`)의 `reason` 은 `Waiting_not_final of not_final | Waiting_ring of ring_wait` 가 된다. 상태 JSON 이 둘을 보인다.
 
@@ -1015,7 +1041,7 @@ walk 가 정착해도 호스트를 깨우지 않는다. 호스트는 다음 호�
 
 - 지금 호스트를 깨우는 것은 lane 바뀜(`lane_addon_runtime.ml:1972`), 워커 초기화(`:1979`), 동작 끝(`:2031`), 도구 호출(`:3126`), 운영자의 답(`:6794`), 박자(`:6699`)다. 패치 저장은 없다.
 - 그래서 듣는 walk 가 없던 요청은 운영자가 나중에 케이블을 그어도 다음 호스트 사건까지 기다린다. 설정대로는 돌 수 없어 쉬던 요청(`Walk_refused`)도 같다.
-- 관리자(`manager`, `lib/lane_addon/lane_addon_runtime.ml:315`)에 경로 세대 `routes_generation : int Atomic.t` 를 둔다. 프로세스 메모리의 값이다. 기록에 쓰지 않는다.
+- 관리자(`manager`, `lib/lane_addon/lane_addon_runtime.ml:315`)에 경로 세대 `routes_generation : int Atomic.t` 를 둔다. 프로세스 메모리의 값이다. 기록에 쓰지 않는다. `run` 은 이 값을 `patch_walks.routes_generation` 으로 읽는다(위 「울림 표」).
 - `savePatch` 와 `deletePatch` 가 성공하면(`lib/graphql_patchbay.ml:5361~5362`, `:5389~5390`) `Patchbay_runtime` 을 거쳐 새 `Lane_addon_runtime.routes_changed` 를 부른다.
   - 이 함수는 세대를 하나 올린다. 그다음 울림 표에 칸이 하나라도 있는 모든 항목을 깨운다.
   - 깨우는 길은 `wake_expired_exact_waits` 와 같다. `Eio_context.run_on_owner_domain` 안에서 `wake_host` 를 부른다(`lane_addon_runtime.ml:6680~6681`).
@@ -1026,9 +1052,9 @@ walk 가 정착해도 호스트를 깨우지 않는다. 호스트는 다음 호�
 - 모든 쉼을 버린다.
   - `Walk_refused` 와 `No_walk_listens` 는 패치나 설정이 바뀌어야 풀린다.
   - `Held_until` 도 버린다. 저장이 walk 를 다른 Keeper·런타임으로 옮겼거나 지웠으면 밝힌 시각은 그 walk 와 상관없다. 옮겼는지 가리려고 패치를 비교하지 않는다.
-  - 같은 런타임이면 lane 은 들어갈 때 아무도 부르지 않고 다시 `Provider_held` 로 끝난다(`lib/keeper/keeper_turn_driver.ml:2124~2130`). 모델 호출은 없다.
+  - 같은 런타임이고 모든 후보가 아직 기다리면 lane 은 들어갈 때 아무도 부르지 않고 다시 `Provider_held` 로 끝난다(`lib/keeper/keeper_turn_driver.ml:2124~2130`). 모델 호출은 없다. 거절한 후보가 섞였던 lane 은 들어갈 때 그 후보를 다시 부른다(`:2131~2139`).
 - 값. 어느 설치의 어느 패치를 저장해도, 쉬던 요청은 저마다 한 번 더 울린다.
-  - `Walk_refused`·`Held_until`: walk 실행 하나와 walk 영수증 하나(채점 글 사본), 그리고 `Deferred` 한 줄이다. `Walk_refused` 는 거절까지 돈다. `Held_until` 은 모델을 부르지 않는다.
+  - `Walk_refused`·`Held_until`: walk 실행 하나와 walk 영수증 하나(채점 글 사본), 그리고 `Deferred` 한 줄이다. `Walk_refused` 는 거절까지 돈다. `Held_until` 은 모든 후보가 기다리면 모델을 부르지 않는다. 거절한 후보가 섞였으면 그 후보를 다시 부른다.
   - `No_walk_listens`: routing pass 하나와 `Deferred (Lane_unconfigured)` 한 줄이다.
   - 저장은 운영자가 화면에서 한다. 박자처럼 저절로 되풀이되지 않는다.
 - 손으로 고친 패치 파일은 이 사건을 내지 않는다. 그런 요청은 서버 재시작, 워커의 다시 attach, 어느 패치든 GraphQL 로 저장하거나 지운 때 다시 울린다. 그 설치의 다른 호스트 사건은 쉬는 칸을 그대로 둔다.
@@ -1057,7 +1083,17 @@ walk 가 정착해도 호스트를 깨우지 않는다. 호스트는 다음 호�
 ###### 한 요청이 끝나지 않는 경우
 
 - 시간이 지나도 죽이지 않는다(`docs/constitution.xml:192`).
-- walk 가 늘 「다시」로 끝난다: 번호가 늘고 `Patch_walk_unanswered` 가 쌓인다. 운영자는 walk 의 주인 런타임을 고치거나 slot 표를 둔다.
+- walk 가 늘 「다시」로 끝난다: 번호가 늘고 `Patch_walk_unanswered` 가 쌓인다. 운영자는 walk 의 주인 런타임을 고치거나 slot 표를 둔다. 그렇게 도는 끝과 울림 하나의 값이다.
+  - 모델이 빈 답을 내거나, 읽지 못한 도구 사용이나 `StopToolUse`·`PauseTurn` 으로 멈춘다(C4b 의 `Unfinished`): walk 실행 하나다. 도구 없는 walk 는 모델 호출 하나다.
+  - 리뷰어가 멈춘다(`Review_error`): walk 실행과 리뷰 실행 둘이다.
+  - walk 주인의 메타 파일을 읽다 오류가 난다: 모델을 부르지 않는다.
+  - walk 주인의 런타임 설정이 lane 앞에서 깨졌다: 모델을 부르지 않는다. 런타임 id 가 `runtime.toml` 에 없거나(`lib/keeper/keeper_turn_driver.ml:2907`, `:2915~2921`), 카탈로그 항목을 쓸 수 없거나(`:2908~2910`), lane 의 후보를 하나도 찾지 못한 경우다(`:2961~2968`).
+  - 어느 것이든 울림마다 walk 영수증 하나(채점 글 사본)와 `Deferred` 한 줄이 남는다.
+  - 마지막 둘을 `Walk_refused` 로 쉬게 하지 않는 까닭: 설정 탓인지 가를 타입이 없다. 글을 읽어 가르지 않는다.
+    - 메타 읽기의 오류는 I/O 오류와 JSON 이 아닌 파일을 같은 글로 준다(C4b).
+    - 런타임 id 가 없으면 `Internal` 글이다. 그 앞의 `Runtime.resolve_assignment` 가 주는 `Missing` 은 다중 계정에서 권한 영역을 읽지 못한 때도 나온다(`lib/runtime/runtime.ml:1912~1916`).
+    - 후보를 못 찾는 것은 reload 가 후보를 지운 사이에도 난다(`keeper_turn_driver.ml:2941~2944`).
+    - 카탈로그 항목은 `Config` 로 온다(`lib/runtime/runtime_agent_core_runner.ml:68~70`). 부른 후보 없이 돌아온 `Config` 가 모두 설정 탓인지는 `run_named` 의 갈래를 모두 따져야 안다. 이 RFC 는 따지지 않는다.
 - 설정대로는 walk 가 돌 수 없다(`Walk_refused`: 런타임의 거절, 페르소나나 리뷰 설정): 한 번 적고 쉰다. 운영자가 고치고 패치를 다시 저장하면 다시 울린다.
 - provider 가 시각을 밝혔다: 그 시각까지 쉰다. 시각이 지나면 박자가 깨운다. 그 전에 패치를 저장해도 한 번 울린다.
 - 듣는 walk 가 없다: 한 번 적고 쉰다. 케이블을 그은 패치를 저장하면 다시 울린다.
@@ -1081,7 +1117,7 @@ walk 가 정착해도 호스트를 깨우지 않는다. 호스트는 다음 호�
 - `grade` 결과는 다시 묻지 않는다. 모든 결과가 판정이나 채점 실패로 끝난다(`lib/operator_quiz/operator_quiz_results.ml:140~152`). 새 채점 요청은 운영자의 답(`operator_quiz_flow.ml:238~247`)과 운영자의 이의에서만 나온다.
 - walk 로 채우면 결과는 `answered`, `invalid_output`, `input_refused`, `output_limit_reached` 다.
   - `input_refused` 는 C4b 의 크기 거절에서만 나온다. 그때 퀴즈가 `reduce` 를 부른다.
-  - 리뷰가 막은 답, 틀린 답, provider 가 거절하거나 걸러 낸 답은 `invalid_output` 이다. `author` 면 세션이 실패로 끝난다(`lib/operator_quiz/operator_quiz_results.ml:40`, `operator_quiz_flow.ml:234`). 다시 묻지 않는다.
+  - 리뷰가 막은 답, 틀린 답, provider 가 거절하거나 걸러 내거나 되풀이로 자른 답은 `invalid_output` 이다. `author` 면 세션이 실패로 끝난다(`lib/operator_quiz/operator_quiz_results.ml:40`, `operator_quiz_flow.ml:234`). 다시 묻지 않는다.
   - `output_limit_reached` 는 C4b 의 출력 한도 멈춤에서만 나온다. 퀴즈는 `invalid_output` 과 같이 읽는다(`lib/operator_quiz/operator_quiz_results.ml:40`, `:146`). 다시 묻지 않는다.
   - 「다시」·「쉼」 끝은 결과가 아니라 같은 요청의 다음 번호다. 요청 수를 늘리지 않는다.
 - 이 상한은 호스트 법칙이 아니다. D 가 증명한다. D1 에 정리 `author_requests_bounded` 와 뽑은 함수 `narrow` 를 더한다. `(범위, 재료 수)` 가 사전식으로 줄어든다. D2 에서 `reduce` 가 `narrow` 를 부른다(§3.6).
@@ -1207,7 +1243,7 @@ RFC #60514 의 규칙은 둘로 나뉜다. Lane 영수증 규칙 L1~L7 은 모�
 | C3a | 호스트 요청 `read_ref` | `lib/lane_addon/lane_addon_host_request.ml(i)`, `lane_addon_runtime.ml`, `lib/patchbay_fusion_brief.ml(i)`, `docs/guides/lane-addon-toml.md` | (1) 동작 본문에 없는 포인터는 `not_allowed` 다. (2) `Operator_only` 가 아닌 설치의 `read_ref` 는 `not_allowed` 다. (3) Board 글 포인터는 글과 SHA-256 을 준다 | 시험 셋 통과 |
 | C3b | 퀴즈 `compose_from_refs`, pin `cable_ref` | `lib/addon_records/addon_records_pin.ml(i)`, `lib/operator_quiz/`, `lib/operator_quiz_worker/`, `addons/operator-quiz/lane.toml`, `docs/guides/operator-quiz.md` | (1) 케이블 포인터의 글로 만든 질문의 인용 확인이 그 블롭을 본다. (2) 글로 읽힌 포인터가 없으면 세션이 `no_material` 로 끝난다 | 시험 둘 통과 |
 | C4a | 잭 `out.exact:<출력>`, 포인터 종류 `Exact_request_ref`, 사실 `Addon_exact_requested`, `heard_on_all`, 고리 법칙의 OCaml 읽기, brief 가 `Exact_request_ref` 를 글로 읽기, `read_ref` 의 거절, 대시보드의 잭 이름 읽기. 아직 울리지 않는다 | `lib/patchbay_stage/patchbay_first_class.ml(i)`, `lib/patchbay/patchbay_signal.ml(i)`, `lib/patchbay_addon/patchbay_addon_chain.ml(i)`, `lib/patchbay/patchbay_loop.ml`, `lib/patchbay_fusion_brief.ml(i)`, C3a 의 `read_ref`(`lib/lane_addon/lane_addon_runtime.ml`), `dashboard/src/workspaces/lanes/patchbay-model.ts`, `patchbay.test.ts`, 그리고 경우를 따지는 나머지 파일(§3.4 C4a 의 37 파일) | (1) `out_port_matches_fact Out_all (Addon_exact_requested _)` 은 거짓이고 `Out_addon_exact o` 는 참이다. `out.all` 에 `exact_request_ref` 걸러내기를 단 케이블은 `Filter_ref_never_produced` 로 거절된다(`test/test_patchbay_core.ml`). (2) 턴을 지나는 고리. `keeper:k.out.turn_closed` → 케이블 동작 하나를 가진 Add-on 의 `in.act:<id>`, 그 Add-on 의 `out.exact:grade` → Gate → `walk:grader.in.run`, `walk:grader.out.answered` → `keeper:k.in.inbox`(`wake = "now"`). 이 패치는 저장이 고리로 거절된다(`test/test_patchbay_loop.ml`, `lib/patchbay/patchbay_engine.mli:393~394`). 턴 없는 고리 법칙은 이 고리를 보지 않는다. 고리가 Keeper 의 턴을 지난다(`lib/patchbay/patchbay_signal.ml:789`). 그래서 `read_out_port` 가 `out.exact` 를 `OP_Other` 로 읽으면 이 패치가 저장되고 시험이 실패한다. (3) brief 가 `Exact_request_ref` 를 요청 글과 스키마로 읽고, 기록의 digest 가 다르면 `Record_unreadable` 이다. (4) 대시보드가 `out.exact:grade` 를 `addon_exact` 로 읽는다. (5) `read_ref` 가 동작 본문의 `Exact_request_ref` 를 `not_allowed` 로 답한다 | 시험 다섯 통과. `_ ->` 를 더하지 않고 모든 `match` 에 갈래를 적는다 |
-| C4b | walk 의 새 끝. walk 법칙 모델의 `size_refusal`·`model_stop`, 기다림 자리 `T`, `Walk_too_large`·`Walk_held`·`Walk_stopped`, `Review_too_large`·`Review_held`·`Review_stopped`, `Input_too_large`·`Provider_held`·`Model_stopped`, 정리 둘. `turn_stop` 으로 모델의 멈춤 가르기, 설정 끝을 거절로 옮기기, `lane_end` 의 `Lane_too_large`·`Lane_held` 와 오류 목록(`lane_error`) | `proofs/patch_walk/PatchWalkLaws.v`, `proofs/patch_walk/Assumptions.v`, `proofs/suites.tsv`(`:42` 의 마지막 칸), 다시 뽑는 `lib/patch_walk_laws/patch_walk_laws.ml(i)`, `lib/keeper/keeper_patch_walk_ending.ml(i)`, `lib/keeper/keeper_patch_walk_run.ml(i)`, `lib/keeper/keeper_turn_driver.ml(i)`(`patch_walk_failure` 의 `lane_error`), `lib/patch_walk_store/patch_walk_names.ml(i)`, `lib/patch_walk_store/patch_walk_receipt_record.ml(i)`, `lib/patchbay/patchbay_signal.ml(i)`, `lib/patchbay/patchbay_producer.ml`, `lib/patchbay/patchbay_json.ml`, `lib/patchbay_walk_host.ml`, `test/test_keeper_patch_walk_run.ml`, `test/test_keeper_patch_walk_lane.ml`, `test/walk_store_codec_cases.ml`, `test/test_patch_walk_store.ml`, `test/test_patchbay_walk_host.ml`, `test/slack_guest_patch_walk_cases.ml` | (1) 모든 후보가 `ContextOverflow` 로 거절한 walk 는 `Failed (Input_too_large Size_context_overflow)` 로 정착하고 `out.failed` 로 나간다. 리뷰 단계의 크기 거절도 같다. (2) 크기 거절 하나와 거절 하나가 섞이면 `Input_too_large` 다. 크기 거절 하나와 rate limit 하나가 섞이면 지금처럼 `Failed Walk_error` 다. 후보를 다 돌아 모두 거절했으면 끝 알림이 없어도 `Failed Runtime_refused` 다. (3) 부른 후보가 모두 거절하고 남은 후보가 밝힌 시각을 기다리면 `Failed (Provider_held t)` 이고 `t` 는 가장 이른 시각이다. 들어갈 때 모든 후보가 기다려도 같다. (4) 새 값이 영수증 코덱을 꼬리표와 따로 둔 칸으로 오가고, Patchbay 사건에는 시각이 없다. (5) 모델이 `MaxTokens` 로 멈춘 walk 는 `Failed (Model_stopped Stop_output_limit)`, `Refusal`·`ContentFilter` 는 `Failed (Model_stopped Stop_withheld)`, `ContextWindowExceeded` 는 `Failed (Input_too_large Size_context_overflow)` 다. 리뷰 단계도 같다. `StopToolUse` 와 빈 답은 지금처럼 `Walk_error`·`Review_error` 다. (6) 페르소나를 못 읽는 walk 주인은 `Failed Runtime_refused` 다. 리뷰어가 없거나 walk 가 이름하지 않은 리뷰어면 `Failed Review_runtime_refused` 다. `Authorization_undecided` 는 지금처럼 `Failed Walk_error` 다 | `rocq-proofs` 통과. `Print Assumptions` 가 공리 없이 닫히고 `suites.tsv:42` 의 수가 95 다. 시험 여섯 통과 |
+| C4b | walk 의 새 끝. walk 법칙 모델의 `size_refusal`·`model_stop`, 기다림 자리 `T`, `Walk_too_large`·`Walk_held`·`Walk_stopped`, `Review_too_large`·`Review_held`, `Input_too_large`·`Provider_held`·`Model_stopped`, 정리 둘. `turn_stop` 으로 모델의 멈춤 가르기, 설정 끝을 거절로 옮기기, `lane_end` 의 `Lane_too_large`·`Lane_held`, `Persona_unset`, 정착의 시각 검사 | `proofs/patch_walk/PatchWalkLaws.v`, `proofs/patch_walk/Assumptions.v`, `proofs/suites.tsv`(`:42` 의 마지막 칸), 다시 뽑는 `lib/patch_walk_laws/patch_walk_laws.ml(i)`, `lib/keeper/keeper_patch_walk_ending.ml(i)`, `lib/keeper/keeper_patch_walk_run.ml(i)`, `lib/patch_walk_store/patch_walk_names.ml(i)`, `lib/patch_walk_store/patch_walk_receipt_record.ml(i)`, `lib/patch_walk_store/patch_walk_receipt.ml`(`settle` 의 시각 검사), `lib/patchbay/patchbay_signal.ml(i)`, `lib/patchbay/patchbay_producer.ml`, `lib/patchbay/patchbay_json.ml`, `lib/patchbay_walk_host.ml`, `test/test_keeper_patch_walk_run.ml`, `test/test_keeper_patch_walk_lane.ml`, `test/walk_store_codec_cases.ml`, `test/test_patch_walk_store.ml`, `test/test_patchbay_walk_host.ml`, `test/slack_guest_patch_walk_cases.ml`, `docs/rfc/RFC-a-patch-cable-runs-a-named-keeper-walk.md`(`:153`, `:211`), `changelog.d/` | (1) 모든 후보가 `ContextOverflow` 로 거절한 walk 는 `Failed (Input_too_large Size_context_overflow)` 로 정착하고 `out.failed` 로 나간다. 리뷰 단계의 크기 거절도 같다. (2) 크기 거절 하나와 거절 하나가 섞이면 `Input_too_large` 다. 크기 거절 하나와 rate limit 하나가 섞이면 지금처럼 `Failed Walk_error` 다. 모든 후보가 거절하는 lane 은 지금처럼 `Failed Runtime_refused` 다(`test/test_keeper_patch_walk_lane.ml:312~316`). (3) 부른 후보가 모두 거절하고 남은 후보가 밝힌 시각을 기다리면 `Failed (Provider_held t)` 이고 `t` 는 가장 이른 시각이다. 들어갈 때 모든 후보가 기다려도 같다. (4) 새 값이 영수증 코덱을 꼬리표와 따로 둔 칸으로 오가고, Patchbay 사건에는 시각이 없다. (5) 모델이 `MaxTokens` 로 멈춘 walk 는 `Failed (Model_stopped Stop_output_limit)`, `Refusal`·`ContentFilter`·`RepetitionTruncation` 은 `Failed (Model_stopped Stop_withheld)`, `ContextWindowExceeded` 는 `Failed (Input_too_large Size_context_overflow)` 다. `StopToolUse` 와 빈 답은 지금처럼 `Failed Walk_error` 다. 리뷰어가 `ContextWindowExceeded` 로 멈추면 `Input_too_large` 이고, `MaxTokens`·`Refusal` 로 멈추면 `Failed Review_error` 다. 판정을 적고 빈 글로 턴을 끝낸 리뷰는 판정대로다. (6) 메타가 없는 walk 주인은 `Failed Runtime_refused` 다. 리뷰어가 없거나 walk 가 이름하지 않은 리뷰어면 `Failed Review_runtime_refused` 다. `Authorization_undecided` 와 메타 파일을 읽다 난 오류는 지금처럼 `Failed Walk_error` 다 | `rocq-proofs` 통과. `Print Assumptions` 가 공리 없이 닫히고 `suites.tsv:42` 의 수가 95 다. 시험 여섯 통과 |
 | C4c | exact 기록의 새 값. `patch_walk_ref`, 시도 `Filled`, 까닭 `Patch_walk_unanswered`, `answered_by`. 아직 아무도 적지 않는다 | `lib/lane_addon/lane_addon_exact.ml(i)`(타입, 13 곳의 `match`, 코덱, `validate_record`), `lib/lane_addon/lane_addon_runtime.ml`(`wake_expired_exact_waits` 의 갈래), `lib/server/server_lane_addon_exact.ml`(`:264~268`), `addons/exact_worker.py`, `lib/server/server_candle_appraiser.ml`, `test/test_lane_addon_exact.ml`, `test/test_lane_addon_exact_runner.ml`(`:135`, `:1283`), `test/test_lane_addon_host_cycle.ml`(`:20`, `:88`, `:932`), `test/test_candle_appraiser_contract.ml`, `addons/tests/test_candle_appraiser.py` | (1) `Filled` 와 `Patch_walk_unanswered` 가 코덱을 오간다. `validate_record` 는 C4c 의 법칙을 어긴 기록을 거절한다(빈 `patch_walks`, `answered_by = Slot _` 인 `Filled`, `Filled` 와 다른 `final`). `final` 이 `Output_limit_reached` 인 `Filled` 는 받는다. (2) `answered` 에 `"slot"` 과 `"patch_walk"` 가 둘 다 있거나 둘 다 없으면 OCaml 과 Python 코덱이 모두 거절한다. (3) Candle 은 `Patch_walk _` 답을 `candle_appraisal_rejected` 로 거절한다 | 시험 셋 통과 |
 | C4d | 울리고 읽기. `install_exact_patch_walks`, attach 마다의 울림 표, 경로 세대, `run` 의 새 갈래와 답 `ran`, 호스트 상태의 `Waiting_ring`, 박자에 깨우기, 패치 저장이 깨우기 | `lib/lane_addon/lane_addon_exact.ml(i)`(`run` 의 갈래, `ran`, 표와 읽기의 타입), `lib/lane_addon/lane_addon_runtime.ml(i)`(`install_exact_patch_walks`, 호스트 항목의 표, 관리자의 경로 세대, `routes_changed`, 호스트 상태, `wake_expired_exact_waits`, `run` 을 부르는 `lane_addon_runtime.ml:1642`, `:1672~1675`), `lib/patchbay_addon/patchbay_addon_chain.ml(i)`(울림 사건), `lib/patchbay/patchbay_loop.ml(i)`(길 찾기 내보내기), `lib/patchbay_runtime.ml(i)`(`ring`, `read`, 꽂기, `routes_changed` 부르기), `lib/graphql_patchbay.ml`(저장·지우기 뒤 부르기), `test/test_lane_addon_exact.ml`(`Exact.run` 을 부르는 35 곳), `test/test_lane_addon_exact_runner.ml`(`run` 을 부르는 `:96`, `:1135`, `:1303`, `:1327`, `:1358`), `test/test_patchbay_runtime.ml`, `test/test_lane_addon_host_cycle.ml` | (1) 표가 없는 출력의 요청이 한 번 울린다. 같은 프로세스의 다음 사이클은 울리지 않고 기록에 쓰지 않는다. 표가 빈 새 프로세스는 같은 사건 id 로 다시 보내고 walk 는 `Already_held` 다. (2) walk 답 JSON 이 그 요청의 `answered` 가 되고 `Filled` 가 적힌다. 코드 울타리로 감싼 JSON 만 있으면 `invalid_output` 이다. 리뷰가 막아도 `invalid_output` 이다. 모든 walk 가 크기 거절이면 `input_refused` 다. 모델이 출력 한도에 닿으면 `output_limit_reached`, 답을 거절하면 `invalid_output` 이다. (3) walk 둘이 받고 하나가 먼저 실패해도 다른 하나의 답이 결과가 된다. 하나는 틀린 답, 하나는 `Walk_error` 면 `Patch_walk_unanswered` 가 적히고, 다음 `run` 이 번호 2 의 새 사건 id 로 보낸다. (4) `Provider_held t` 로 끝나면 `Patch_walk_unanswered` 를 적고, `t` 전에는 다른 호스트 사건이 와도 울리지 않는다. `t` 가 지난 박자가 번호 2 를 보낸다. `t` 전이라도 패치를 저장하면 번호 2 를 보낸다. (5) walk 가 `Runtime_refused` 로 끝나면 한 번 적고 쉰다. 다른 설치의 패치를 저장해도 번호 2 를 보낸다. (6) 듣는 walk 가 없으면 `Deferred (Lane_unavailable Lane_unconfigured)` 를 한 번 적고 쉰다. 케이블을 그은 패치를 저장하면 울린다. 못 읽은 패치가 있으면 `Patches_unread` 이고 쉬지 않는다. (7) Gate 를 지나 닿은 walk 도 읽는다. Gate 가 닫혀 있으면 기록에 쓰지 않고 박자 둘마다 다시 보낸다. 열리면 채운다. (8) 영수증을 읽다 `Io` 가 나면 기다리고 다음 박자에 다시 읽는다. 답 파일의 digest 가 다르면 번호 2 로 보낸다. (9) 표가 있는 출력은 울리지 않는다. (10) 울림이 `No_walk_listens` 로 끝난 뒤 다음 박자 전에 케이블을 그은 패치를 저장한다. 다음 `run` 이 그 칸을 옛 세대로 보고 같은 번호를 다시 울려 walk 가 돈다. 닿은 walk 가 `Runtime_refused` 로 끝나고 호스트가 읽기 전에 저장해도 번호 2 를 바로 보낸다 | 시험 열 통과 |
 | C4e | 카드와 안내서 | `lib/graphql_patchbay.ml`, `schema.graphql`, `dashboard/src/workspaces/lanes/patchbay-rack.ts` 와 그 시험, `docs/guides/operator-quiz.md`(「walk 로 채우기」 절과 채점 walk 예시), `docs/guides/lane-addon-toml.md`, `changelog.d/` | 없다. 화면 문구를 보는 시험은 만들지 않는다 | 브라우저 실측 스크린숏을 PR 본문에 둔다. 표가 없는 `grade` 잭에 「울림 · walk 가 채움」이 보인다 |
@@ -1289,9 +1325,9 @@ RFC #60514 의 규칙은 둘로 나뉜다. Lane 영수증 규칙 L1~L7 은 모�
 - walk 지시문에 「코드 울타리 없이 JSON 하나만」을 적는다. 울타리로 감싼 답은 `invalid_output` 이다.
 - walk 가 끝나면 많아야 정비 박자 하나(60초) 뒤에 결과가 적힌다.
 - 리뷰가 막거나 답이 틀리면 그 요청은 `invalid_output` 으로 끝난다. 요청이 너무 크면 `input_refused` 이고 퀴즈가 재료를 줄인다.
-- 모델이 출력 한도에 닿으면 `output_limit_reached`, 답을 거절하거나 걸러 내면 `invalid_output` 이다. 퀴즈는 둘 다 실패로 읽는다.
+- 모델이 출력 한도에 닿으면 `output_limit_reached`, 답을 거절하거나 걸러 내거나 되풀이로 자르면 `invalid_output` 이다. 퀴즈는 둘 다 실패로 읽는다.
 - walk 가 잠깐 실패하면 다음 번호로 다시 울린다. 계속 실패하면 exact 기록에 `Patch_walk_unanswered` 가, walk 영수증이 번호마다 하나씩 쌓인다. 그때 walk 의 주인 런타임을 고치거나 slot 표를 둔다.
-- walk 주인 런타임이 거절하거나, 주인의 페르소나를 못 읽거나, 리뷰 설정이 깨졌으면 요청은 쉰다. 호스트 상태에 `Patch_walk_resting Walk_refused` 가 보인다. 고친 뒤 그 패치를 다시 저장한다.
+- walk 주인 런타임이 거절하거나, 주인의 메타가 없거나 프로필이 틀렸거나, 리뷰 설정이 깨졌으면 요청은 쉰다. 호스트 상태에 `Patch_walk_resting Walk_refused` 가 보인다. 고친 뒤 그 패치를 다시 저장한다.
 - provider 가 기다릴 시각을 밝혔으면 그 시각까지 쉰다. 시각이 지나면 다시 울린다.
 - Gate 가 닫혀 있거나 케이블의 걸러내기가 그 사건에 맞지 않으면 요청은 기다린다. 호스트 상태에 `Patch_walk_unheard` 와 그 까닭이 보인다. Fusion 만 듣는 출력은 듣는 walk 가 없는 출력이다.
 - walk 의 `keeper` 는 운영 Keeper 다. 채점 walk 는 `tools = []`, `memory = "none"` 으로 둔다.

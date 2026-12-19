@@ -16,6 +16,7 @@ import { canAccessKeeperPrivateContent, keeperOwnershipKey } from './keeper-acce
 import { prettyFormatPayload, toolResultMarkdownPreview } from './chat-blocks'
 import { StructuredPreview } from './connector-structured-preview'
 import { ConnectorOutput } from './connector-result-cards'
+import { CallInput, callInputFields } from './connector-call-input'
 import type { ReadTimelinePage } from './connector-timeline-read'
 import { connectorPresentation } from './connector-recorded'
 import { connectorTemplate } from './connector-results'
@@ -292,7 +293,15 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
 
   if (timelineRead) {
     if (!canInspectResult || !canAccessAdmin(session) || entry.keeper !== keeperName) return null
-    if (presentation) {
+    // Only a whole, successful stored answer is called empty. A failed or
+    // partial one keeps its box, and so does any log preview, with or without
+    // an execution to load the original from. An empty answer says nothing
+    // even when it matched its output schema, so it shows what the call sent,
+    // unless a card, images or an app have something to show.
+    const emptyAnswer = hydratedLoaded && completeOutput && outcomeTone === 'ok' && isEmptyAnswer(effectiveOutput)
+      && !presentation?.result && !presentation?.gallery && !presentation?.view?.appResource
+    const sentFields = emptyAnswer ? callInputFields(entry.input) : []
+    if (presentation && !emptyAnswer) {
       return html`<${ConnectorOutput} inTimeline=${true} ...${presentation} originalLabel=${reference}>${rawOutput}<//>`
     }
     // An unavailable original stays unavailable: its reason is final, so
@@ -301,10 +310,6 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
     const failed = resultState?.status === 'error' || gone
     const pending = resultState?.status === 'pending'
     const loading = resultState?.status === 'loading'
-    // Only a whole, successful stored answer is called empty. A failed or
-    // partial one keeps its box, and so does any log preview, with or without
-    // an execution to load the original from.
-    const emptyAnswer = hydratedLoaded && completeOutput && outcomeTone === 'ok' && isEmptyAnswer(effectiveOutput)
     return html`<div className="ct-original">
       ${loading && html`<span>저장된 결과 불러오는 중…</span>`}
       ${(failed || pending) && html`<div className="ct-log-status">
@@ -328,7 +333,10 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
       ${allowCards && hydratedLoaded && !reference && !connectorTemplate(entry.tool)
         && resultState.presentation === undefined && !resultState.loadMoreConflict
         && resultState.rawContent && html`<${StructuredPreview} content=${resultState.rawContent} />`}
-      ${emptyAnswer ? html`<span className="ct-empty-answer">빈 응답 <code>${effectiveOutput.trim()}</code></span>`
+      ${emptyAnswer ? html`<div className="ct-empty-answer">
+        <span>빈 응답 <code>${effectiveOutput.trim()}</code>${sentFields.length > 0 && ' · 보낸 값'}</span>
+        ${sentFields.length > 0 && html`<${CallInput} fields=${sentFields} />`}
+      </div>`
       : effectiveOutput ? html`
         <${ConnectorOutput} key=${logPreview ? 'log' : 'result'} inTimeline=${true} result=${null}
           originalLabel=${reference ?? (logPreview ? '호출 기록 미리보기' : completeOutput ? '결과 원문' : '결과 미리보기')}>

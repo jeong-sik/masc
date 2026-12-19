@@ -260,6 +260,50 @@ describe('Timeline output provenance', () => {
     expect(read).not.toHaveBeenCalled()
   })
 
+  it.each([false, true])('shows what a call sent when its whole answer is empty (validated view: %s)', async validated => {
+    const digest = 'd'.repeat(64)
+    vi.stubGlobal('fetch', async () => {
+      const value = await page('{}').json()
+      if (!validated) return Response.json(value)
+      return Response.json({ ...value, body_sha256: digest, source_id: 'e'.repeat(64), is_error: false,
+        page: { ...value.page, sha256: digest }, mcp_view: { version: 1, parts: [['structured', 0, 2]],
+          schema_check: 'validated', content_digest: digest } })
+    })
+    const entry = {
+      record_kind: 'tool_call', keeper: 'demo', tool: 'gmail_label_thread', ts: 1, duration_ms: 1,
+      wire_outcome: 'ok', input: { threadId: 'thread-7', labelIds: ['Label_5', 'INBOX'], auth: { token: 'tok-1234567890abcdef' } },
+      output: '{}', execution_id: 'first',
+    }
+    const view = render(html`<${KeeperToolCallInspector} entry=${entry} keeperName="demo"
+      ownership=${{ kind: 'operator' }} timelineRead=${timelinePageReader(new AbortController().signal).read} />`)
+    const list = await view.findByLabelText('보낸 값')
+    expect(list.textContent).toContain('threadId')
+    expect(list.textContent).toContain('thread-7')
+    expect(list.textContent).toContain('Label_5, INBOX')
+    expect(list.textContent).toContain('[REDACTED]')
+    expect(list.textContent).not.toContain('tok-1234567890abcdef')
+    expect(view.getByText(/빈 응답/)).toBeTruthy()
+    expect(view.queryByText('출력 스키마 일치')).toBeNull()
+  })
+
+  it('keeps the view of an empty answer that names an app to show', async () => {
+    const digest = 'd'.repeat(64)
+    vi.stubGlobal('fetch', async () => {
+      const value = await page('{}').json()
+      return Response.json({ ...value, body_sha256: digest, source_id: 'e'.repeat(64), is_error: false,
+        page: { ...value.page, sha256: digest }, mcp_view: { version: 1, parts: [['structured', 0, 2]],
+          schema_check: 'validated', content_digest: digest, app_resource: 'ui://studio/table' } })
+    })
+    const entry = {
+      record_kind: 'tool_call', keeper: 'demo', tool: 'studio_open_table', ts: 1, duration_ms: 1,
+      wire_outcome: 'ok', input: { table: 'orders' }, output: '{}', execution_id: 'first',
+    }
+    const view = render(html`<${KeeperToolCallInspector} entry=${entry} keeperName="demo"
+      ownership=${{ kind: 'operator' }} timelineRead=${timelinePageReader(new AbortController().signal).read} />`)
+    expect(await view.findByText('출력 스키마 일치')).toBeTruthy()
+    expect(view.queryByLabelText('보낸 값')).toBeNull()
+  })
+
   it('keeps an empty log with no execution identity as a log preview', () => {
     vi.stubGlobal('fetch', vi.fn())
     const view = openRow('{}', '', 'slack_add_reaction')

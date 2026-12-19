@@ -39,7 +39,7 @@ def campaign(state: Path, theme: str, rounds: int) -> None:
     """A campaign played in [state]: opened, its first scene narrated, then
     [rounds] rounds in which both seats declare, the round closes and the
     next scene is narrated."""
-    flow = Flow(Campaigns(state), PROMPTS, lambda _request: True)
+    flow = Flow(Campaigns(state), PROMPTS, lambda _request: True, lambda _lines: None)
     opened = flow.open("request-1", "두 도적", GOAL, Then.STOP, "ko", (), 1.0, theme=theme)
     assert not isinstance(opened, Refused), opened
     flow.write(opened)
@@ -64,7 +64,7 @@ class Frame(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.state = Path(self.temp.name)
-        self.flow = Flow(Campaigns(self.state), PROMPTS, lambda _request: True)
+        self.flow = Flow(Campaigns(self.state), PROMPTS, lambda _request: True, lambda _lines: None)
 
     def open(self) -> None:
         opened = self.flow.open("request-1", "두 도적", GOAL, Then.STOP, "ko", (), 1.0, theme="sea")

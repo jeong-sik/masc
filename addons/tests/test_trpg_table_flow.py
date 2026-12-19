@@ -67,7 +67,7 @@ class Harness:
     def __init__(self, state: Path, party: tuple[Member, ...] = PARTY, fits: Fits = always):
         self.state = state
         self.party = party
-        self.flow = Flow(Campaigns(state), PROMPTS, fits)
+        self.flow = Flow(Campaigns(state), PROMPTS, fits, lambda _lines: None)
 
     def open(self) -> None:
         outcome = self.flow.open("request-1", "두 도적이 감옥에서 깨어난다", GOAL, Then.STOP, "ko", self.party, 1.0)
@@ -134,7 +134,7 @@ class Open(unittest.TestCase):
                  ("a campaign opens in a language", (BRIN,), "premise", " ")]
         for reason, party, premise, language in cases:
             with self.subTest(reason=reason):
-                outcome = Flow(Campaigns(self.state), PROMPTS, always).open("r", premise, GOAL, Then.STOP, language, party, 1.0)
+                outcome = Flow(Campaigns(self.state), PROMPTS, always, lambda _lines: None).open("r", premise, GOAL, Then.STOP, language, party, 1.0)
                 self.assertEqual(outcome, Refused(reason))
         self.assertFalse((self.state / "trpg-table" / "campaigns" / "1" / "log.jsonl").exists())
 
@@ -356,7 +356,7 @@ class Round(unittest.TestCase):
             self.assertEqual((again.roll.dice, again.roll.modifier), ((die,), 0))
             brin = other.table().member("brin")
             assert brin is not None
-            self.assertEqual(Flow(Campaigns(Path(state)), PROMPTS, always).roll(other.table(), brin, "cha", 12).dice, (die,))
+            self.assertEqual(Flow(Campaigns(Path(state)), PROMPTS, always, lambda _lines: None).roll(other.table(), brin, "cha", 12).dice, (die,))
 
     def test_a_seat_declares_once_a_round_and_the_operator_by_question_only(self):
         self.assertEqual(self.table.declare("no-one"), Refused("no-one is not at the table"))

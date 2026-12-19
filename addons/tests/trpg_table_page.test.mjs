@@ -175,6 +175,8 @@ async function load(/** @type {string} */ name, /** @type {Served} */ worker, mo
     },
     set: (kept, key, value) => {
       kept[key] = value
+      // How a line ends is kept with the calls: a picture's lines end square.
+      if (key === 'lineCap') painted.push([key, value])
       return true
     },
   })
@@ -1053,16 +1055,24 @@ test('a campaign that draws asks the picture of the round its scene shows, and p
     assert.deepEqual([page.canvas(), asked(page).length, page.images.length], ['A.0#4', 1, images + 1])
   })
 
-test('a filled shape is painted with its corners on the grid\'s lines, and a line through the middle of its cells',
+test('a filled shape is painted with its corners on the grid\'s lines, and a line through the cells its points touch',
   async () => {
     // The ground of a scene, to the right and bottom edges: x 160 is the grid's right edge (pictures.py).
     const shapes = [{ kind: 'polygon', points: [[0, 82], [160, 82], [160, 90], [0, 90]], fill: '#1a3436' },
       { kind: 'ellipse', cx: 160, cy: 0, rx: 9, ry: 9, fill: '#f4c542' },
-      { kind: 'line', x1: 0, y1: 81, x2: 160, y2: 81, stroke: '#aabbcc' }]
+      { kind: 'line', x1: 0, y1: 81, x2: 160, y2: 81, stroke: '#aabbcc' },
+      // A line on the bottom edge runs through the last row, not under the grid.
+      { kind: 'polyline', points: [[0, 90], [80, 90], [160, 90]], stroke: '#ddeeff' },
+      // A line from the last cell to the edge touches one cell, and a canvas strokes nothing of no length.
+      { kind: 'line', x1: 159, y1: 10, x2: 160, y2: 10, stroke: '#123456' }]
     const page = await open('edges', { edition: 'A.0', total: 3, round: 2, pictured: { kind: 'drawn', shapes } })
     const traced = page.painted.filter(([call]) => ['moveTo', 'lineTo', 'ellipse'].includes(/** @type {string} */ (call)))
-    assert.deepEqual(traced.slice(-7), [['moveTo', 0, 82], ['lineTo', 160, 82], ['lineTo', 160, 90], ['lineTo', 0, 90],
-      ['ellipse', 160, 0, 9, 9, 0, 0, 2 * Math.PI], ['moveTo', 0.5, 81.5], ['lineTo', 160.5, 81.5]])
+    assert.deepEqual(traced.slice(-10), [['moveTo', 0, 82], ['lineTo', 160, 82], ['lineTo', 160, 90], ['lineTo', 0, 90],
+      ['ellipse', 160, 0, 9, 9, 0, 0, 2 * Math.PI], ['moveTo', 0.5, 81.5], ['lineTo', 159.5, 81.5],
+      ['moveTo', 0.5, 89.5], ['lineTo', 80.5, 89.5], ['lineTo', 159.5, 89.5]])
+    // Square ends cover a line's first and last cells whole.
+    assert.deepEqual([page.painted.findLast(([call]) => call === 'lineCap'), page.painted.at(-1)],
+      [['lineCap', 'square'], ['fillRect', 159, 10, 1, 1, '#123456']])
   })
 
 test('a picture still drawn is said, asked again each time its scene is shown, and kept once it is answered',
@@ -1099,6 +1109,13 @@ test('an ended campaign\'s page asked a picture of an edition gone loads anew, a
   await page.refuse(page.reads.findIndex((read) => read.url.startsWith('/api/pictures')),
     'the screen serves no edition A.0.c1', 409)
   assert.equal(page.reloads(), 1)
+})
+
+test('the live page asked a picture of an edition gone says so in its place, and does not load anew', async () => {
+  const page = await open('live-gone', { edition: 'A.0', total: 3, round: 2 })
+  await page.hear('frame', frame('A.0', 4, 'classic', Infinity, 2))
+  await page.refuse(0, 'the screen serves no edition A.0', 409)
+  assert.deepEqual([page.reloads(), page.drawn().includes('The picture could not be read')], [0, true])
 })
 
 test('a picture that cannot be read leaves its scene on the canvas and says why in its place', async () => {

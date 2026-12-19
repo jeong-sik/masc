@@ -71,9 +71,8 @@ const EMPTY_ALPHA = 0.22
 const READS_PER_FRAME = 2
 /** What the worker answers a picture asked of an edition it no longer serves (watch.py). */
 const EDITION_GONE = 409
-/** How far from its points a shape is drawn: a fill on the grid's lines, a stroke through the cells' middles. */
-const ON_THE_LINES = 0
-const THROUGH_THE_CELLS = 0.5
+/** From a cell's top left corner to its middle, where a line one cell wide runs. */
+const HALF_CELL = 0.5
 /** The most lines a reason takes under its words in a picture's box; a longer one is cut, ending in …. */
 const WHY_LINES = 8
 /** The name of this page, as the worker that served it wrote it in. What the page reads later may come from another. */
@@ -355,17 +354,35 @@ async function artOf(/** @type {Frame} */ frame) {
 let grid = /** @type {OffscreenCanvas | null} */ (null)
 
 /** Paints [shapes] on [context] in order, each later one over the ones before, on a grid of whole cells. */
-function paint(/** @type {OffscreenCanvasRenderingContext2D} */ context, /** @type {Shape[]} */ shapes) {
-  // A point sits on the grid's lines (pictures.py): a filled shape's corners are drawn there, and a line one cell
-  // wide is drawn half a cell on, through the middle of the cells right of and below its points.
-  const path = (/** @type {[number, number][]} */ points, /** @type {number} */ shift) => {
+function paint(/** @type {OffscreenCanvasRenderingContext2D} */ context, /** @type {Shape[]} */ shapes,
+  /** @type {Grid} */ size) {
+  // A point sits on the grid's lines (pictures.py), and a filled shape's corners are drawn there.
+  const trace = (/** @type {[number, number][]} */ points) => {
     context.beginPath()
     points.forEach(([x, y], index) => {
-      if (index === 0) context.moveTo(x + shift, y + shift)
-      else context.lineTo(x + shift, y + shift)
+      if (index === 0) context.moveTo(x, y)
+      else context.lineTo(x, y)
     })
   }
+  // A line one cell wide runs through the middle of the cell each point touches: the one right of and below it, or
+  // the last one for a point on the right or bottom edge. Its square ends cover its first and last cells whole.
+  const touched = (/** @type {[number, number]} */ [x, y]) => /** @type {[number, number]} */ (
+    [Math.min(x, size.width - 1) + HALF_CELL, Math.min(y, size.height - 1) + HALF_CELL])
+  const strokeThrough = (/** @type {[number, number][]} */ points, /** @type {string} */ colour) => {
+    const middles = points.map(touched)
+    const [x, y] = middles[0]
+    if (middles.every(([across, down]) => across === x && down === y)) {
+      // A canvas strokes nothing of no length, as a line from 159 to the edge at 160 is: its one cell is filled.
+      context.fillStyle = colour
+      context.fillRect(x - HALF_CELL, y - HALF_CELL, 1, 1)
+      return
+    }
+    trace(middles)
+    context.strokeStyle = colour
+    context.stroke()
+  }
   context.lineWidth = 1
+  context.lineCap = 'square'
   for (const shape of shapes) {
     switch (shape.kind) {
       case 'rect':
@@ -379,20 +396,16 @@ function paint(/** @type {OffscreenCanvasRenderingContext2D} */ context, /** @ty
         context.fill()
         break
       case 'polygon':
-        path(shape.points, ON_THE_LINES)
+        trace(shape.points)
         context.closePath()
         context.fillStyle = shape.fill
         context.fill()
         break
       case 'polyline':
-        path(shape.points, THROUGH_THE_CELLS)
-        context.strokeStyle = shape.stroke
-        context.stroke()
+        strokeThrough(shape.points, shape.stroke)
         break
       case 'line':
-        path([[shape.x1, shape.y1], [shape.x2, shape.y2]], THROUGH_THE_CELLS)
-        context.strokeStyle = shape.stroke
-        context.stroke()
+        strokeThrough([[shape.x1, shape.y1], [shape.x2, shape.y2]], shape.stroke)
         break
       default:
         throw new Error(`the page draws no shape ${/** @type {{ kind: string }} */ (shape).kind}`)
@@ -414,7 +427,7 @@ function drawArt(/** @type {CanvasRenderingContext2D} */ context, /** @type {The
     const cells = grid.getContext('2d')
     if (cells === null) throw new Error('the browser gives this page no canvas to paint a picture on')
     cells.clearRect(0, 0, size.width, size.height)
-    paint(cells, art.shapes)
+    paint(cells, art.shapes, size)
     context.imageSmoothingEnabled = false
     context.drawImage(grid, box.left, box.top, box.width, box.height)
     context.imageSmoothingEnabled = true

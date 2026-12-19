@@ -35,8 +35,9 @@ SLUG = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 # The models the package asks: the narrator of each scene, and the painter of
 # its picture in a campaign opened with pictures. Without a draw slot the host
 # keeps trying the oldest picture, one record per try. The same model may do both.
-# A model that thinks before it answers spent 8,570 to 13,964 tokens on one
-# picture, and one in ten ran out at 16384 (RFC §6.1): draw takes twice that.
+# A model that thinks before it answers spent 8,570 to 13,964 tokens on each
+# picture it answered, and one in ten ran out at 16384 before answering (RFC
+# §6.1): draw takes twice that.
 MODEL_SLOTS = """[runtime.addon_exact_lanes.trpg-table.narrate]
 slots = ["<runtime id>.<model id>"]
 max_output_tokens = 8192

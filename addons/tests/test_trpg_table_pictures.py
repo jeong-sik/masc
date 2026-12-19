@@ -41,12 +41,12 @@ SCORES = Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8, cha=13))
 BRIN = Member("brin", "브린", False, SCORES)
 SLOT = "local.painter"
 DRAWN = {"shapes": [{"kind": "rect", "x": 0, "y": 0, "w": 160, "h": 60, "fill": "#0B1A2E"},
-                    {"kind": "polygon", "points": [[20, 89], [60, 40], [100, 89]], "fill": "#3a3a46"},
+                    {"kind": "polygon", "points": [[20, 90], [60, 40], [100, 90]], "fill": "#3a3a46"},
                     {"kind": "ellipse", "cx": 130, "cy": 22, "rx": 8, "ry": 8, "fill": "#f4e9b0"},
-                    {"kind": "polyline", "points": [[0, 70], [80, 65], [159, 72]], "stroke": "#99aabb"},
+                    {"kind": "polyline", "points": [[0, 70], [80, 65], [160, 72]], "stroke": "#99aabb"},
                     {"kind": "line", "x1": 10, "y1": 80, "x2": 30, "y2": 85, "stroke": "#000000"}]}
-SHAPES = (Rect(0, 0, 160, 60, "#0b1a2e"), Polygon(((20, 89), (60, 40), (100, 89)), "#3a3a46"),
-          Ellipse(130, 22, 8, 8, "#f4e9b0"), Polyline(((0, 70), (80, 65), (159, 72)), "#99aabb"),
+SHAPES = (Rect(0, 0, 160, 60, "#0b1a2e"), Polygon(((20, 90), (60, 40), (100, 90)), "#3a3a46"),
+          Ellipse(130, 22, 8, 8, "#f4e9b0"), Polyline(((0, 70), (80, 65), (160, 72)), "#99aabb"),
           Line(10, 80, 30, 85, "#000000"))
 
 

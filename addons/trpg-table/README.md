@@ -424,8 +424,9 @@ max_output_tokens = 32768
 ```
 
 A picture's answer is a few thousand letters, but a model that thinks before
-it answers spends most of the share on thinking: measured, 8,570 to 13,964
-tokens a picture, and one in ten ran out at 16384.
+it answers spends most of the share on thinking: measured, each picture it
+answered took 8,570 to 13,964 tokens, and one in ten ran out at 16384 before
+answering.
 
 The declaration the installer writes runs two model outputs at once
 (`max_exact_in_flight = 2`), so a picture never holds the next narration

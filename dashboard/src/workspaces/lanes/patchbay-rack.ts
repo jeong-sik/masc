@@ -4651,7 +4651,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                 <button
                   key=${gid}
                   type="button"
-                  className="pb-goal-tag"
+                  className="pb-goal-option"
                   aria-pressed=${focusedGoalId === gid}
                   title=${goalTitleById.get(gid) ?? gid}
                   onClick=${() => setFocusedGoalId((prev) => (prev === gid ? null : gid))}
@@ -5189,7 +5189,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
         aria-label="이 패치가 하는 일"
       >
         <span className="pb-bar-label">이 패치가 하는 일</span>
-        <div className="pb-flow-chips">
+        <div className="pb-flows">
           ${flowChips.length === 0
             ? html`<span className="pb-empty-note">아직 연결된 케이블이 없습니다</span>`
             : visibleFlowChips.map((chip) => {
@@ -5207,7 +5207,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                   <button
                     key=${chip.id}
                     type="button"
-                    className="pb-flow-chip"
+                    className="pb-flow-btn"
                     data-testid=${`pb-flow-chip-${chip.index}`}
                     data-signal=${chip.signal}
                     data-state=${chipState}
@@ -5243,7 +5243,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           ${hiddenFlowCount > 0 && !showAllFlows && html`
             <button
               type="button"
-              className="pb-more-chip"
+              className="pb-flows-toggle"
               data-testid="pb-flows-more"
               onClick=${() => setShowAllFlows(true)}
             >
@@ -5253,7 +5253,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
           ${showAllFlows && flowChips.length > VISIBLE_FLOW_CHIPS_DEFAULT && html`
             <button
               type="button"
-              className="pb-more-chip"
+              className="pb-flows-toggle"
               data-testid="pb-flows-less"
               onClick=${() => setShowAllFlows(false)}
             >

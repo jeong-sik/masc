@@ -3685,7 +3685,7 @@ describe('PatchbayRack DOM integration', () => {
     expect(container.querySelector('[data-testid="pb-mod-util-panel-2"]')?.textContent).toContain('review-two')
     const fusionHit = '[data-testid="patchbay-cable-task-submitted"] .pb-cable-hit'
     await click(fusionHit)
-    expect(container.querySelector('.pb-cable--selected .pb-cable-tag')?.textContent).toBe('심의 요청')
+    expect(container.querySelector('.pb-cable--selected .pb-cable-label')?.textContent).toBe('심의 요청')
     expect(container.querySelector(fusionHit)?.getAttribute('aria-label')).not.toContain('즉시 깨움')
     expect(container.querySelector('[data-testid="pb-wake-NOW"]')).toBeNull()
     await click('[data-testid="patchbay-cable-b-first"] .pb-cable-hit')
@@ -6636,7 +6636,7 @@ describe('PatchbayRack DOM integration', () => {
       expect(status?.textContent?.replace(/\s+/g, ' ').trim()).toBe('켜짐 · 마지막 통과 30초 전 · 최근 활동 1')
       expect(status?.dataset.blocked).toBe('false')
       expect(onRack('pb-bar-state')?.contains(status ?? null)).toBe(true)
-      expect([...container.querySelectorAll<HTMLElement>('.pb-flow-chip')].map((chip) => [
+      expect([...container.querySelectorAll<HTMLElement>('.pb-flow-btn')].map((chip) => [
         chip.querySelector('.pb-flow-text')?.textContent?.trim(),
         chip.dataset.state,
         chip.querySelector('.pb-flow-state')?.textContent?.trim(),

@@ -236,39 +236,42 @@
 }
 
 .pb-pop-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  border-radius: 999px;
-  border: 1px solid var(--pb-hairline-strong);
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--pb-muted);
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 100%;
+  min-width: 0;
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border-radius: var(--chip-radius);
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+  font-family: var(--chip-font-family);
+  font-size: var(--chip-font-size);
+  font-weight: var(--chip-font-weight);
+  line-height: var(--chip-h);
+  background: var(--chip-bg);
+  color: var(--pb-muted);
 }
 
 .pb-pop-badge[data-archetype="goal"] {
   color: var(--pb-orange);
-  border-color: color-mix(in srgb, var(--pb-orange) 36%, transparent);
-  background: color-mix(in srgb, var(--pb-orange) 10%, transparent);
+  background: color-mix(in srgb, var(--pb-orange) 14%, transparent);
 }
 
 .pb-pop-badge[data-archetype="pipeline"] {
   color: var(--pb-blue);
-  border-color: color-mix(in srgb, var(--pb-blue) 36%, transparent);
-  background: color-mix(in srgb, var(--pb-blue) 10%, transparent);
+  background: color-mix(in srgb, var(--pb-blue) 14%, transparent);
 }
 
 .pb-pop-badge[data-archetype="watch"] {
   color: var(--pb-ochre);
-  border-color: color-mix(in srgb, var(--pb-ochre) 36%, transparent);
-  background: color-mix(in srgb, var(--pb-ochre) 10%, transparent);
+  background: color-mix(in srgb, var(--pb-ochre) 14%, transparent);
 }
 
 .pb-pop-badge[data-archetype="solo"] {
   color: var(--pb-green);
-  border-color: color-mix(in srgb, var(--pb-green) 36%, transparent);
-  background: color-mix(in srgb, var(--pb-green) 10%, transparent);
+  background: color-mix(in srgb, var(--pb-green) 14%, transparent);
 }
 
 .pb-sheet-head-lead {
@@ -418,7 +421,7 @@
 
 .pb-pop-badge--count {
   color: var(--pb-ink-soft);
-  background: var(--pb-surface-subtle);
+  background: var(--chip-bg);
 }
 
 .pb-pop-item.pb-pop-item--preset {
@@ -624,21 +627,22 @@
 }
 
 .pb-lock-tag {
-  display: inline-flex;
-  align-items: center;
-  height: 24px;
-  padding: 0 7px;
-  border-radius: 4px;
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 100%;
+  min-width: 0;
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border-radius: var(--chip-radius);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--chip-font-family);
+  font-size: var(--chip-font-size);
+  font-weight: var(--chip-font-weight);
+  line-height: var(--chip-h);
   background: color-mix(in srgb, var(--pb-ochre) 14%, transparent);
   color: var(--pb-ochre);
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.pb-lock-tag--inline {
-  height: 20px;
-  padding: 0 6px;
 }
 
 .pb-icon-x {
@@ -666,11 +670,11 @@
 .pb-btn:focus-visible,
 .pb-pop-item:focus-visible,
 .pb-seg-item:focus-visible,
-.pb-flow-chip:focus-visible,
-.pb-more-chip:focus-visible,
+.pb-flow-btn:focus-visible,
+.pb-flows-toggle:focus-visible,
 .pb-more-btn:focus-visible,
 .pb-sock:focus-visible,
-.pb-goal-tag:focus-visible,
+.pb-goal-option:focus-visible,
 .pb-select:focus-visible,
 .pb-dsl-select:focus-visible,
 .pb-neg-btn:focus-visible,
@@ -733,7 +737,7 @@
 
 /* Wrap whole routes before shortening either endpoint. Even a compact rack
    should not collapse several different senders to the same ellipsis. */
-.pb-flow-chips {
+.pb-flows {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -742,8 +746,8 @@
   flex: 1 1 auto;
 }
 
-.pb-flow-chip {
-  --chip-color: var(--pb-orange);
+.pb-flow-btn {
+  --pb-flow-color: var(--pb-orange);
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -787,10 +791,10 @@
   white-space: pre;
 }
 
-.pb-flow-chip[data-signal="gate"] { --chip-color: var(--pb-green); }
-.pb-flow-chip[data-signal="tool"] { --chip-color: var(--pb-ochre); }
-.pb-flow-chip[data-signal="addon"] { --chip-color: var(--pb-blue); }
-.pb-flow-chip[data-signal="trigger"] { --chip-color: var(--pb-orange); }
+.pb-flow-btn[data-signal="gate"] { --pb-flow-color: var(--pb-green); }
+.pb-flow-btn[data-signal="tool"] { --pb-flow-color: var(--pb-ochre); }
+.pb-flow-btn[data-signal="addon"] { --pb-flow-color: var(--pb-blue); }
+.pb-flow-btn[data-signal="trigger"] { --pb-flow-color: var(--pb-orange); }
 
 /* Keep the state word readable on both themes, including when the chip is dim. */
 .pb-flow-state {
@@ -800,16 +804,16 @@
   color: var(--pb-ink-soft);
 }
 
-.pb-flow-chip[data-state="live"] .pb-flow-state { color: var(--pb-pulse-ink); }
-.pb-flow-chip[data-state="warm"] .pb-flow-state {
+.pb-flow-btn[data-state="live"] .pb-flow-state { color: var(--pb-pulse-ink); }
+.pb-flow-btn[data-state="warm"] .pb-flow-state {
   color: color-mix(in srgb, var(--pb-blue) 71%, var(--pb-ink));
 }
-.pb-flow-chip[data-state="undelivered"] .pb-flow-state {
+.pb-flow-btn[data-state="undelivered"] .pb-flow-state {
   color: color-mix(in srgb, var(--pb-ochre) 55%, var(--pb-ink));
 }
 
 .pb-flow-num {
-  color: color-mix(in srgb, var(--chip-color) 65%, var(--pb-ink));
+  color: color-mix(in srgb, var(--pb-flow-color) 65%, var(--pb-ink));
   font-weight: 600;
   font-size: 12px;
   flex: none;
@@ -817,14 +821,14 @@
 
 .pb-bar2--flows .pb-bar-label { color: var(--pb-ink-soft); }
 
-.pb-flow-chip:hover,
-.pb-flow-chip[data-active="true"] {
-  border-color: var(--chip-color);
-  background: color-mix(in srgb, var(--chip-color) 10%, var(--pb-surface));
+.pb-flow-btn:hover,
+.pb-flow-btn[data-active="true"] {
+  border-color: var(--pb-flow-color);
+  background: color-mix(in srgb, var(--pb-flow-color) 10%, var(--pb-surface));
   color: var(--pb-ink);
 }
 
-.pb-more-chip {
+.pb-flows-toggle {
   height: 26px;
   padding: 0 8px;
   border: 1px dashed var(--pb-hairline-strong);
@@ -839,7 +843,7 @@
   flex: none;
 }
 
-.pb-more-chip:hover {
+.pb-flows-toggle:hover {
   background: var(--pb-surface-hover);
   color: var(--pb-ink);
 }
@@ -888,16 +892,22 @@
 
 /* Edits on the rack the server does not have yet; shown in both modes so leaving 편집 does not hide them. */
 .pb-unsaved-tag {
-  display: inline-flex;
-  align-items: center;
-  height: 20px;
-  padding: 0 6px;
-  border-radius: 4px;
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 100%;
+  min-width: 0;
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border-radius: var(--chip-radius);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--chip-font-family);
+  font-size: var(--chip-font-size);
+  font-weight: var(--chip-font-weight);
+  line-height: var(--chip-h);
   background: color-mix(in srgb, var(--pb-orange) 14%, transparent);
   color: var(--pb-orange);
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
 }
 
 .pb-route-text {
@@ -1008,14 +1018,21 @@
 }
 
 .pb-custom-badge {
-  display: inline-flex;
-  align-items: center;
-  height: 22px;
-  padding: 0 7px;
-  border-radius: 4px;
-  background: var(--pb-surface-subtle);
-  border: 1px solid var(--pb-hairline);
-  font-size: 11px;
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 100%;
+  min-width: 0;
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border-radius: var(--chip-radius);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--chip-font-family);
+  font-size: var(--chip-font-size);
+  font-weight: var(--chip-font-weight);
+  line-height: var(--chip-h);
+  background: var(--chip-bg);
   color: var(--pb-muted);
 }
 
@@ -1919,7 +1936,7 @@
   padding-top: 5px;
 }
 
-.pb-goal-tag {
+.pb-goal-option {
   min-height: 22px;
   max-width: 100%;
   padding: 2px 7px;
@@ -1936,8 +1953,8 @@
   cursor: pointer;
 }
 
-.pb-goal-tag:hover,
-.pb-goal-tag[aria-pressed="true"] {
+.pb-goal-option:hover,
+.pb-goal-option[aria-pressed="true"] {
   border-color: var(--pb-blue);
   color: var(--pb-blue);
 }
@@ -2513,15 +2530,15 @@
   stroke-linecap: round;
 }
 
-.pb-cable-tag { pointer-events: none; }
+.pb-cable-label { pointer-events: none; }
 
-.pb-cable-tag rect {
+.pb-cable-label rect {
   fill: var(--pb-tag-bg);
   stroke: var(--cord-color);
   stroke-width: 1.25;
 }
 
-.pb-cable-tag text {
+.pb-cable-label text {
   fill: var(--pb-ink);
   font-family: var(--font-sans);
   font-size: 11px;
@@ -2624,22 +2641,28 @@
 }
 
 .pb-wt-tag {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 7px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 600;
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 100%;
+  min-width: 0;
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border-radius: var(--chip-radius);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: none;
+  font-family: var(--chip-font-family);
+  font-size: var(--chip-font-size);
+  font-weight: var(--chip-font-weight);
+  line-height: var(--chip-h);
   color: var(--pb-blue);
   background: color-mix(in srgb, var(--pb-blue) 15%, transparent);
-  border: 1px solid color-mix(in srgb, var(--pb-blue) 32%, transparent);
-  white-space: nowrap;
 }
 
 .pb-walkthrough-coach[data-done="true"] .pb-wt-tag {
   color: var(--pb-green);
   background: color-mix(in srgb, var(--pb-green) 16%, transparent);
-  border-color: color-mix(in srgb, var(--pb-green) 36%, transparent);
 }
 
 .pb-wt-title {
@@ -2655,6 +2678,7 @@
 
 .pb-wt-pills {
   display: flex;
+  min-width: 0;
   flex-wrap: wrap;
   align-items: center;
   gap: 5px;
@@ -2663,32 +2687,44 @@
   list-style: none;
 }
 
+/* A step is a chip led by its number, which sits as far from the chip's left edge as from its top. */
 .pb-wt-pill {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 2px 8px 2px 5px;
-  border-radius: 999px;
-  font-size: 11px;
+  gap: var(--chip-gap);
+  max-width: 100%;
+  min-width: 0;
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border-radius: var(--chip-radius);
+  font-family: var(--chip-font-family);
+  font-size: var(--chip-font-size);
+  font-weight: var(--chip-font-weight);
+  line-height: var(--chip-h);
   color: var(--pb-muted);
-  background: var(--pb-surface-subtle);
-  border: 1px solid var(--pb-hairline);
+  background: var(--chip-bg);
+}
+
+.pb-wt-pill > :not(.pb-wt-pill-num) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .pb-wt-pill[data-state="active"] {
   color: var(--pb-ink);
-  font-weight: 600;
   background: color-mix(in srgb, var(--pb-blue) 14%, var(--pb-surface));
-  border-color: color-mix(in srgb, var(--pb-blue) 48%, transparent);
 }
 
 .pb-wt-pill[data-state="done"] {
   color: var(--pb-green);
   background: color-mix(in srgb, var(--pb-green) 11%, var(--pb-surface));
-  border-color: color-mix(in srgb, var(--pb-green) 36%, transparent);
 }
 
 .pb-wt-pill-num {
+  margin-left: calc((var(--chip-h) - 15px) / 2 - var(--chip-pad-x));
+  flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2776,7 +2812,7 @@
   .pb-cable-core,
   .pb-btn,
   .pb-seg-item,
-  .pb-flow-chip {
+  .pb-flow-btn {
     transition: none;
   }
 }
@@ -2797,12 +2833,12 @@
     flex: 1 1 0;
     text-align: right;
   }
-  .pb-flow-chips {
+  .pb-flows {
     flex-basis: 100%;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
   }
-  .pb-flow-chip { min-height: 36px; height: auto; padding-block: 6px; }
+  .pb-flow-btn { min-height: 36px; height: auto; padding-block: 6px; }
   .pb-flow-text { flex: 1 1 auto; text-align: start; white-space: normal; }
   .pb-flow-end { overflow-wrap: anywhere; word-break: keep-all; }
   .pb-cable-strip .pb-seg-item { min-height: 36px; }
@@ -2826,24 +2862,42 @@
   margin-top: var(--sp-1);
 }
 .pb-wh-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: var(--sp-0) var(--sp-2);
-  border-radius: var(--radius-sm);
-  font-size: var(--fs-11);
-  font-weight: 600;
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 100%;
+  min-width: 0;
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border-radius: var(--chip-radius);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--chip-font-family);
+  font-size: var(--chip-font-size);
+  font-weight: var(--chip-font-weight);
+  line-height: var(--chip-h);
 }
 .pb-wh-badge[data-tone="ok"] { color: var(--ok-fg); background: color-mix(in srgb, var(--ok-fg) 12%, transparent); }
 .pb-wh-badge[data-tone="warn"] { color: var(--warn-fg); background: color-mix(in srgb, var(--warn-fg) 14%, transparent); }
 .pb-wh-badge[data-tone="err"] { color: var(--err-fg); background: color-mix(in srgb, var(--err-fg) 14%, transparent); }
 .pb-wh-badge[data-tone="idle"] { color: var(--fg-3); background: var(--bg-2); }
 .pb-wh-proto-tag {
-  padding: var(--sp-0) var(--sp-1);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line-2);
-  background: var(--bg-1);
-  color: var(--fg-2);
-  font-size: var(--fs-11);
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 100%;
+  min-width: 0;
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border-radius: var(--chip-radius);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--chip-font-family);
+  font-size: var(--chip-font-size);
+  font-weight: var(--chip-font-weight);
+  line-height: var(--chip-h);
+  background: var(--chip-bg);
+  color: var(--chip-fg);
 }
 .pb-wh-card-actions {
   display: flex;
@@ -2952,11 +3006,22 @@
   margin-right: var(--sp-1);
 }
 .pb-wh-proto-chip {
-  padding: var(--sp-0) var(--sp-2);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line-2);
-  background: var(--bg-1);
-  color: var(--fg-2);
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 100%;
+  min-width: 0;
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border-radius: var(--chip-radius);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--chip-font-family);
+  font-size: var(--chip-font-size);
+  font-weight: var(--chip-font-weight);
+  line-height: var(--chip-h);
+  background: var(--chip-bg);
+  color: var(--chip-fg);
 }
 .pb-wh-tabs-bar {
   display: flex;
@@ -3099,8 +3164,7 @@
   justify-content: space-between;
   gap: var(--sp-2);
 }
-.pb-sig-head > div,
-.pb-sig-head .pb-wh-badge {
+.pb-sig-head > div {
   min-width: 0;
   overflow-wrap: anywhere;
   white-space: normal;
@@ -3725,14 +3789,14 @@ form.pb-wiz > .pb-wiz-foot .pb-btn { min-height: 36px; font-size: var(--fs-13); 
   justify-content: space-between;
   gap: var(--sp-2);
 }
-.pb-wiz-tunnel-badge {
+.pb-wiz-tunnel-state {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-1);
   font-weight: 600;
   color: var(--fg-1);
 }
-.pb-wiz-tunnel-badge[data-tone="ok"] {
+.pb-wiz-tunnel-state[data-tone="ok"] {
   color: var(--ok-fg);
 }
 .pb-wiz-tunnel-actions,

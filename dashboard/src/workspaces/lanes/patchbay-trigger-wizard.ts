@@ -3289,7 +3289,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
             <div className="pb-wiz-tunnel-panel" data-testid="pb-wiz-tunnel-panel" data-state=${tunnelStatus.state}>
               ${tunnelStatus.state === 'running' && tunnelStatus.publicOrigin !== null && html`
                 <div className="pb-wiz-tunnel-head">
-                  <span className="pb-wiz-tunnel-badge" data-tone="ok">
+                  <span className="pb-wiz-tunnel-state" data-tone="ok">
                     <${CheckCircle2} size=${13} aria-hidden="true" />
                     공개 HTTPS 터널 실행 중 (${tunnelStatus.provider === 'tailscale_funnel' ? 'Tailscale Funnel' : 'Cloudflare Quick Tunnel'})
                   </span>
@@ -3307,7 +3307,7 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
               `}
               ${tunnelStatus.state !== 'running' && tunnelStatus.effectiveSource === 'configured' && tunnelStatus.effectivePublicOrigin !== null && html`
                 <div className="pb-wiz-tunnel-head">
-                  <span className="pb-wiz-tunnel-badge" data-tone="ok">
+                  <span className="pb-wiz-tunnel-state" data-tone="ok">
                     <${CheckCircle2} size=${13} aria-hidden="true" />
                     설정된 공개 HTTPS 주소(${tunnelStatus.effectivePublicOrigin})가 적용됐습니다.
                   </span>

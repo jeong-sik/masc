@@ -895,7 +895,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
                       <h4>${tr.label}</h4>
                       ${bound !== null && html`<code className="mono">${bound.id}</code>`}
                     </div>
-                    <span className="pb-wh-badge" data-tone=${badgeTone}>${badgeLabel}</span>
+                    <span className="pb-wh-badge" data-tone=${badgeTone} title=${badgeLabel}>${badgeLabel}</span>
                   </div>
                   <p className="pb-sig-desc">${tr.summary}</p>
                   <div className="pb-sig-tags">

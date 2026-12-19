@@ -1806,7 +1806,7 @@ describe('WorkflowsTab DOM integration', () => {
       return jsonResponse({})
     })
 
-    const goalTags = () => [...container.querySelectorAll('.pb-goal-tag')].map((el) => el.textContent?.trim())
+    const goalTags = () => [...container.querySelectorAll('.pb-goal-option')].map((el) => el.textContent?.trim())
 
     await mount()
     await act(async () => {

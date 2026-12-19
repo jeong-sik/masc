@@ -425,7 +425,8 @@ let test_runtime_fields_report_their_value_state () =
        { path = \".agents/skills\", access = \"read-write\", id = \"user-agents\", anchor = \"user-home\" },\n\
        ]\n\
        [providers.workspace_only]\n\
-       display-name = \"Workspace only\"\n";
+       display-name = \"Workspace only\"\n\
+       explicit-context-cache-ttl-s = 300\n";
     let schema =
       Candle_cfg_api.config_schema_json ~base_path ~target:Target_runtime ()
       |> ok_or_fail "GET /api/v1/config/schema?target=runtime"
@@ -474,6 +475,40 @@ let test_runtime_fields_report_their_value_state () =
       "an iMessage key the file writes wins over its environment variable"
       (Some (Some "file_over_env"))
       (precedence_of "imessage.reply_mode");
+    (* What a number measures, so a screen can say 「5분마다」 instead of 300. *)
+    let unit_of full_key =
+      List.find_opt (fun field -> String.equal (string_member "full_key" field) full_key) fields
+      |> Option.map (fun field -> field |> member "unit" |> to_string_option)
+    in
+    Alcotest.(check (option (option string)))
+      "a heartbeat interval repeats every that many seconds"
+      (Some (Some "seconds_between"))
+      (unit_of "heartbeat.interval_sec");
+    Alcotest.(check (option (option string)))
+      "a lane wait lasts that many seconds"
+      (Some (Some "seconds"))
+      (unit_of "turn.lane_admission_wait_budget_sec");
+    Alcotest.(check (option (option string)))
+      "a field that is not a number has no unit"
+      (Some None)
+      (unit_of "discord.trigger_policy");
+    Alcotest.(check (option (option string)))
+      "a written cache TTL keeps the unit its unset slot has"
+      (Some (Some "seconds"))
+      (unit_of "providers.workspace_only.explicit-context-cache-ttl-s");
+    (* A number's default travels as a number, so a screen can mark it. *)
+    let default_of full_key =
+      List.find_opt (fun field -> String.equal (string_member "full_key" field) full_key) fields
+      |> Option.map (fun field -> member "default_value" field)
+    in
+    Alcotest.(check bool) "a whole-number default is a JSON integer" true
+      (match default_of "heartbeat.interval_sec" with
+       | Some (`Int _) -> true
+       | Some _ | None -> false);
+    Alcotest.(check bool) "a decimal default is a JSON number" true
+      (match default_of "turn.lane_admission_wait_budget_sec" with
+       | Some (`Float _ | `Int _) -> true
+       | Some _ | None -> false);
     let provider_states =
       List.filter
         (fun field -> String.equal (string_member "table" field) "providers.workspace_only")
@@ -488,6 +523,30 @@ let test_runtime_fields_report_their_value_state () =
       "the provider's optional keys are optional slots"
       true
       (List.exists (fun (_, state) -> String.equal state "optional_unset") provider_states))
+;;
+
+(* A numeric row's default reaches the settings screen as a number, so the
+   screen can mark it. A phrase in its place, such as "(failsafe 600)", would
+   travel as text and leave the number unmarked; "(none)" reads as no default. *)
+let test_every_numeric_registry_default_is_a_number () =
+  let module Registry = Keeper_runtime_setting_registry in
+  let numeric =
+    List.filter
+      (fun (row : Registry.setting) ->
+         match row.value_kind with
+         | Registry.Integer _ | Registry.Float _ -> true
+         | Registry.Boolean | Registry.String -> false)
+      Registry.all
+  in
+  Alcotest.(check bool) "the registry has numeric rows" true (numeric <> []);
+  List.iter
+    (fun (row : Registry.setting) ->
+       match Config_schema_projection.registry_default_value row with
+       | Ok (Config_schema_projection.Val_int _ | Config_schema_projection.Val_float _
+            | Config_schema_projection.Val_null) -> ()
+       | Ok _ -> Alcotest.fail (row.env_name ^ ": a numeric default read as another kind")
+       | Error text -> Alcotest.fail (row.env_name ^ ": default is not a number: " ^ text))
+    numeric
 ;;
 
 (* A connector the workspace turns off differs from this build's default, so
@@ -1142,6 +1201,10 @@ let () =
             "a connector turned off differs from the shipped default"
             `Quick
             test_a_connector_turned_off_differs_from_the_shipped_default
+        ; Alcotest.test_case
+            "every numeric registry default is a number or none"
+            `Quick
+            test_every_numeric_registry_default_is_a_number
         ; Alcotest.test_case
             "keeper.instructions keeps its line breaks through save and re-read"
             `Quick

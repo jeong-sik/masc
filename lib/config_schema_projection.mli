@@ -114,6 +114,12 @@ type field_value =
       ; source : string
       }
 
+val registry_default_value :
+  Keeper_runtime_setting_registry.setting -> (field_value, string) result
+(** A registry row's default as its kind: a number for a numeric row,
+    [Val_null] for one that reads as unset (["(none)"]). [Error] carries text
+    the row's kind cannot read, such as a phrase in place of a number. *)
+
 (** What a runtime field belongs to, read from its TOML table. A binding is
     the [[<provider>.<model>]] table that makes a provider serve a model. A
     section is any other table, named by its id. *)

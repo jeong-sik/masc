@@ -292,6 +292,10 @@ let config_env_precedence_name = function
   | Csp.File_over_env -> "FILE_OVER_ENV"
 ;;
 
+let config_number_unit_name unit =
+  String.uppercase_ascii (Shared_types.Number_unit.to_wire unit)
+;;
+
 let all_config_reload_scopes = [ Csp.Hot_reload; Csp.Next_turn; Csp.Restart_required ]
 
 let config_reload_scope_name = function
@@ -1574,6 +1578,13 @@ let make_fields (type ctx)
            (fun v -> Schema.enum_value (config_env_precedence_name v) ~value:v)
            Csp.all_of_env_precedence)
   in
+  let config_number_unit_typ =
+    Schema.enum "ConfigNumberUnit"
+      ~values:
+        (List.map
+           (fun v -> Schema.enum_value (config_number_unit_name v) ~value:v)
+           Shared_types.Number_unit.all)
+  in
   let config_reload_scope_typ =
     Schema.enum "ConfigReloadScope"
       ~values:
@@ -1707,17 +1718,18 @@ let make_fields (type ctx)
         ; Schema.field "intRange" ~typ:config_int_range_typ ~args:Arg.[]
             ~resolve:(fun _ (f : Csp.field_spec) ->
               match f.kind with
-              | Cfk.Integer { min_inclusive = None; max_inclusive = None } -> None
-              | Cfk.Integer { min_inclusive; max_inclusive } ->
+              | Cfk.Integer { min_inclusive = None; max_inclusive = None; _ } -> None
+              | Cfk.Integer { min_inclusive; max_inclusive; _ } ->
                 Some { cir_min_inclusive = min_inclusive; cir_max_inclusive = max_inclusive }
               | Cfk.Boolean | Cfk.Float _ | Cfk.Line | Cfk.Text | Cfk.Enum _
               | Cfk.Runtime_target _ | Cfk.String_list | Cfk.Structured | Cfk.Secret -> None)
         ; Schema.field "floatRange" ~typ:config_float_range_typ ~args:Arg.[]
             ~resolve:(fun _ (f : Csp.field_spec) ->
               match f.kind with
-              | Cfk.Float { min_inclusive = None; min_exclusive = None; max_inclusive = None }
-                -> None
-              | Cfk.Float { min_inclusive; min_exclusive; max_inclusive } ->
+              | Cfk.Float
+                  { min_inclusive = None; min_exclusive = None; max_inclusive = None; _ } ->
+                None
+              | Cfk.Float { min_inclusive; min_exclusive; max_inclusive; _ } ->
                 Some
                   { cfr_min_inclusive = min_inclusive
                   ; cfr_min_exclusive = min_exclusive
@@ -1725,6 +1737,12 @@ let make_fields (type ctx)
                   }
               | Cfk.Boolean | Cfk.Integer _ | Cfk.Line | Cfk.Text | Cfk.Enum _
               | Cfk.Runtime_target _ | Cfk.String_list | Cfk.Structured | Cfk.Secret -> None)
+        ; Schema.field "numberUnit" ~typ:config_number_unit_typ ~args:Arg.[]
+            ~resolve:(fun _ (f : Csp.field_spec) ->
+              match f.kind with
+              | Cfk.Integer { unit; _ } | Cfk.Float { unit; _ } -> unit
+              | Cfk.Boolean | Cfk.Line | Cfk.Text | Cfk.Enum _ | Cfk.Runtime_target _
+              | Cfk.String_list | Cfk.Structured | Cfk.Secret -> None)
         ; Schema.field "currentValue" ~typ:config_field_value_typ ~args:Arg.[]
             ~resolve:(fun _ (f : Csp.field_spec) -> wrap_config_value f.current_value)
         ; Schema.field "defaultValue" ~typ:config_field_value_typ ~args:Arg.[]

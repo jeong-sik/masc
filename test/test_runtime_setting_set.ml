@@ -134,8 +134,8 @@ let test_every_registry_key_is_a_table_and_a_key () =
 
 let sample_of_kind = function
   | R.Boolean -> "true"
-  | R.Integer -> "1"
-  | R.Float -> "1.5"
+  | R.Integer _ -> "1"
+  | R.Float _ -> "1.5"
   | R.String -> "text"
 ;;
 
@@ -504,7 +504,9 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         ]
       in
       let registered = R.toml_settings |> List.filter_map (fun row ->
-        if row.R.value_kind = R.Float then R.toml_key_opt row else None) in
+        match row.R.value_kind with
+        | R.Float _ -> R.toml_key_opt row
+        | R.Boolean | R.Integer _ | R.String -> None) in
       check (list string) "every file-backed float has a fixture"
         (List.sort String.compare registered)
         (List.sort String.compare (List.map fst values));

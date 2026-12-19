@@ -40,20 +40,20 @@ let typed_value_of_toml ~(kind : Keeper_runtime_setting_registry.value_kind) = f
   | Keeper_toml_loader.Toml_bool b ->
     (match kind with
      | Keeper_runtime_setting_registry.Boolean -> Some (Config_boot_overrides.Bool b)
-     | Integer | Float | String -> None)
+     | Integer _ | Float _ | String -> None)
   | Keeper_toml_loader.Toml_int i ->
     (match kind with
-     | Keeper_runtime_setting_registry.Integer -> Some (Config_boot_overrides.Int i)
-     | Keeper_runtime_setting_registry.Float -> Some (Config_boot_overrides.Float (float_of_int i))
+     | Keeper_runtime_setting_registry.Integer _ -> Some (Config_boot_overrides.Int i)
+     | Keeper_runtime_setting_registry.Float _ -> Some (Config_boot_overrides.Float (float_of_int i))
      | Boolean | String -> None)
   | Keeper_toml_loader.Toml_float f ->
     (match kind with
-     | Keeper_runtime_setting_registry.Float -> Some (Config_boot_overrides.Float f)
-     | Boolean | Integer | String -> None)
+     | Keeper_runtime_setting_registry.Float _ -> Some (Config_boot_overrides.Float f)
+     | Boolean | Integer _ | String -> None)
   | Keeper_toml_loader.Toml_string s ->
     (match kind with
      | Keeper_runtime_setting_registry.String -> Some (Config_boot_overrides.String s)
-     | Boolean | Integer | Float -> None)
+     | Boolean | Integer _ | Float _ -> None)
   | ( Keeper_toml_loader.Toml_string_array _
     | Keeper_toml_loader.Toml_array _
     | Keeper_toml_loader.Toml_table _
@@ -220,14 +220,14 @@ let numeric_value = function
 let type_matches kind value =
   match kind, value with
   | Keeper_runtime_setting_registry.Boolean, Keeper_toml_loader.Toml_bool _ -> true
-  | Keeper_runtime_setting_registry.Integer, Keeper_toml_loader.Toml_int _ -> true
-  | ( Keeper_runtime_setting_registry.Float
+  | Keeper_runtime_setting_registry.Integer _, Keeper_toml_loader.Toml_int _ -> true
+  | ( Keeper_runtime_setting_registry.Float _
     , (Keeper_toml_loader.Toml_int _ | Keeper_toml_loader.Toml_float _) ) ->
     true
   | Keeper_runtime_setting_registry.String, Keeper_toml_loader.Toml_string _ -> true
   | ( ( Keeper_runtime_setting_registry.Boolean
-      | Keeper_runtime_setting_registry.Integer
-      | Keeper_runtime_setting_registry.Float
+      | Keeper_runtime_setting_registry.Integer _
+      | Keeper_runtime_setting_registry.Float _
       | Keeper_runtime_setting_registry.String )
     , ( Keeper_toml_loader.Toml_string _
       | Keeper_toml_loader.Toml_int _
@@ -297,8 +297,8 @@ let validate_setting_value key row value =
          ~kind:Type_mismatch
          ~severity:Error
          (match row.value_kind with
-          | Keeper_runtime_setting_registry.Float -> "expected a numeric TOML value"
-          | (Keeper_runtime_setting_registry.Boolean | Keeper_runtime_setting_registry.Integer | Keeper_runtime_setting_registry.String) as kind -> Printf.sprintf
+          | Keeper_runtime_setting_registry.Float _ -> "expected a numeric TOML value"
+          | (Keeper_runtime_setting_registry.Boolean | Keeper_runtime_setting_registry.Integer _ | Keeper_runtime_setting_registry.String) as kind -> Printf.sprintf
               "expected a %s TOML value"
               (Keeper_runtime_setting_registry.value_kind_label kind)))
   else if range_matches row.value_range value
@@ -486,12 +486,12 @@ let configured_value doc row =
 
 let same_setting_value (row : Keeper_runtime_setting_registry.setting) applied configured =
   match row.value_kind with
-  | Keeper_runtime_setting_registry.Float ->
+  | Keeper_runtime_setting_registry.Float _ ->
     (match numeric_value applied, numeric_value configured with
      | Some left, Some right -> Float.equal left right
      | Some _, None | None, Some _ | None, None -> false)
   | Keeper_runtime_setting_registry.Boolean
-  | Keeper_runtime_setting_registry.Integer
+  | Keeper_runtime_setting_registry.Integer _
   | Keeper_runtime_setting_registry.String ->
     Option.equal String.equal (value_to_string applied) (value_to_string configured)
 ;;

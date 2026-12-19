@@ -1,10 +1,15 @@
 type t =
   | Boolean
-  | Integer of { min_inclusive : int option; max_inclusive : int option }
+  | Integer of {
+      min_inclusive : int option;
+      max_inclusive : int option;
+      unit : Number_unit.t option;
+    }
   | Float of {
       min_inclusive : float option;
       min_exclusive : float option;
       max_inclusive : float option;
+      unit : Number_unit.t option;
     }
   | Line
   | Text
@@ -39,9 +44,13 @@ let float_bound = function
   | Some f -> `Float f
   | None -> `Null
 
+let unit_member = function
+  | Some unit -> [ ("unit", `String (Number_unit.to_wire unit)) ]
+  | None -> []
+
 let wire_members = function
   | Boolean -> [ ("type", `String "boolean") ]
-  | Integer { min_inclusive; max_inclusive } ->
+  | Integer { min_inclusive; max_inclusive; unit } ->
       [
         ("type", `String "integer");
         ( "range",
@@ -52,7 +61,8 @@ let wire_members = function
               ("max_inclusive", int_bound max_inclusive);
             ] );
       ]
-  | Float { min_inclusive; min_exclusive; max_inclusive } ->
+      @ unit_member unit
+  | Float { min_inclusive; min_exclusive; max_inclusive; unit } ->
       [
         ("type", `String "float");
         ( "range",
@@ -64,6 +74,7 @@ let wire_members = function
               ("max_inclusive", float_bound max_inclusive);
             ] );
       ]
+      @ unit_member unit
   | Line -> [ ("type", `String "string") ]
   | Text -> [ ("type", `String "text") ]
   | Enum { first; rest } ->

@@ -267,13 +267,21 @@ Antigravity from a TUI or browser connected to the server. Login runs in the
 selected account's environment. It never changes the server environment or sends
 operator input to a Keeper.
 
-In dashboard runtime setup, the login panel retains the selected account
-through model discovery and save.
+`POST /api/v1/setup/host-accounts/login` (the operator) and
+`POST /api/v1/setup/accounts/login` (a person) accept `integration_id` and an
+optional `terminal_size`. The row the id names decides the account:
 
-`POST /api/v1/setup/accounts/login` accepts `integration_id` and an optional
-`account_ref`. Omitting the reference adds a private new account; supplying one
-explicitly reauthenticates that selection. The server catalog chooses the
-executable. Browser paths and shell commands are not accepted.
+- An operator's login through a Codex or Claude Code provider that runtime.toml
+  declares signs in again to the `account-home` that provider declares. A
+  provider that declares none runs on the sign-in of the user who runs the
+  server, and its login is refused.
+- An operator's login through a client row of the setup inventory (`codex`,
+  `claude-code`), which no provider declares, makes a new account home.
+- A login of an ACP client signs in to the one account its host store keeps.
+- A person's login always makes a new account.
+
+The server catalog chooses the executable. Browser paths and shell commands are
+not accepted.
 
 The response is SSE: `started` identifies the login and its recovery receipt;
 `output` carries what a CLI writes to its pipes, chunk by chunk; `screen`

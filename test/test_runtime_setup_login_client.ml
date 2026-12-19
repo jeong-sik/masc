@@ -38,7 +38,7 @@ let at_this_machine = Login.prepare ~account_request:operator ~browser:Login.hos
 
 let isolated_native_login () = fixture (fun root _ ->
   List.iter (fun (client, id, variable, argv) ->
-    let login = at_this_machine ~runtime_root:root ~account_id:id ~client ~existing:None |> ok in
+    let login = at_this_machine ~runtime_root:root ~account_id:id ~client ~account:Login.New_home |> ok in
     let home = Login.home_dir login in
     check int "new login owns private directory" 0o700 ((Unix.stat home).st_perm land 0o777);
     check (list string) "official login command" argv (Login.argv ~cli_path:"fixture-cli" login);
@@ -52,7 +52,10 @@ let isolated_native_login () = fixture (fun root _ ->
       Login.Claude, "claude-login", "CLAUDE_CONFIG_DIR", ["fixture-cli"; "auth"; "login"] ];
   check bool "path traversal rejected before allocation" true
     (Result.is_error (at_this_machine ~runtime_root:root ~account_id:"../escape"
-      ~client:Login.Claude ~existing:None)))
+      ~client:Login.Claude ~account:Login.New_home));
+  check bool "a native client keeps no sign-in in the host store" true
+    (Result.is_error (at_this_machine ~runtime_root:root ~account_id:"host"
+      ~client:Login.Claude ~account:Login.Host_store)))
 
 (* Someone at another machine signs in. The server's own environment names a
    browser command here ([fixture]); the child is still handed one command,
@@ -72,11 +75,11 @@ let a_remote_sign_in_is_handed_no_browser_of_this_machine () = fixture (fun root
     let remote =
       Login.prepare ~account_request:operator ~browser ~runtime_root:root
         ~account_id:(id ^ "-remote") ~client
-        ~existing:None |> ok in
+        ~account:Login.New_home |> ok in
     check (list string) "the child is handed that command once" [ command ]
       (values (Login.environment remote |> ok) "BROWSER");
     let local =
-      at_this_machine ~runtime_root:root ~account_id:(id ^ "-local") ~client ~existing:None
+      at_this_machine ~runtime_root:root ~account_id:(id ^ "-local") ~client ~account:Login.New_home
       |> ok in
     check bool "a sign-in at this machine is not handed that command" false
       (List.mem command (values (Login.environment local |> ok) "BROWSER")))
@@ -133,7 +136,7 @@ let login_email_reaches_the_saved_provider () = fixture (fun root _ ->
     segment {|{"alg":"none"}|} ^ "." ^ segment claims ^ ".fixture-signature" in
   let workspace = root and cli_path = "fixture-cli" in
   List.iter (fun (client, integration_id, api_format, relative, body, expected) ->
-    let login = at_this_machine ~runtime_root:root ~account_id:integration_id ~client ~existing:None |> ok in
+    let login = at_this_machine ~runtime_root:root ~account_id:integration_id ~client ~account:Login.New_home |> ok in
     let reference = Login.publish ~workspace ~integration_id ~cli_path login |> ok in
     let account_home = match Accounts.resolve ~workspace ~integration_id ~cli_path reference |> account_ok with
       | Accounts.Native_home {account_home} -> account_home in
@@ -154,15 +157,13 @@ let login_email_reaches_the_saved_provider () = fixture (fun root _ ->
       Login.Claude, "claude-email", Runtime_schema.Claude_code_runtime, ".claude.json",
       {|{"oauthAccount":{"emailAddress":"claude@example.com"}}|}, "claude@example.com" ])
 
+(* A login through a provider signs in to the home it declares, spelled as
+   declared: Claude's keychain service hashes the spelling. *)
 let claude_reference_spelling () = fixture (fun root _ ->
   let home = Filename.concat root "claude-home" in Unix.mkdir home 0o700;
   let selected = Filename.concat root "claude-selected" in Unix.symlink home selected;
-  let reference = Accounts.register_home ~workspace:root ~integration_id:"claude-code"
-    ~cli_path:"claude" ~account_home:selected |> account_ok in
-  let binding = Accounts.resolve ~workspace:root ~integration_id:"claude-code"
-    ~cli_path:"claude" reference |> account_ok in
   let login = at_this_machine ~runtime_root:root ~account_id:"reauth"
-    ~client:Login.Claude ~existing:(Some binding) |> ok in
+    ~client:Login.Claude ~account:(Login.Declared_home selected) |> ok in
   check string "Claude keychain identity keeps configured spelling" selected (Login.home_dir login);
   check (option string) "login sees same keychain identity" (Some selected)
     (value (Login.environment login |> ok) "CLAUDE_CONFIG_DIR"))
@@ -175,7 +176,7 @@ let native_authentication_observation () = fixture (fun root env ->
     path in
   let emit body = "printf '%s\\n' " ^ Filename.quote body ^ "\n" in
   let observe client id cli_path =
-    let login = at_this_machine ~runtime_root:root ~account_id:id ~client ~existing:None |> ok in
+    let login = at_this_machine ~runtime_root:root ~account_id:id ~client ~account:Login.New_home |> ok in
     Login.observe ~mgr:(Eio.Stdenv.process_mgr env) ~clock:(Eio.Stdenv.clock env)
       ~cwd:Eio.Path.(Eio.Stdenv.fs env / root) ~cli_path
       ~account_request:Runtime_account_access.Operator_call login in
@@ -202,7 +203,7 @@ let native_authentication_observation () = fixture (fun root env ->
 (* Plan D1-6a: the home a new login made is found again by its id, and an id
    with no home, or an ACP keyring login, finds none. *)
 let a_new_logins_home_is_found_again () = fixture (fun root _ ->
-  let login = at_this_machine ~runtime_root:root ~account_id:"acct-1" ~client:Login.Claude ~existing:None |> ok in
+  let login = at_this_machine ~runtime_root:root ~account_id:"acct-1" ~client:Login.Claude ~account:Login.New_home |> ok in
   check (result string string) "the same home" (Ok (Login.home_dir login))
     (Login.account_home ~runtime_root:root ~account_id:"acct-1" ~client:Login.Claude);
   check bool "no home for another id" true

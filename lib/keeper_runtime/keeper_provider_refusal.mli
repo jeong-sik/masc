@@ -3,7 +3,9 @@
     - [Key_refused]: provider rejected the account's registered API key (HTTP 401/403).
     - [Spawn_refused]: local client subprocess refused to spawn before any turn ran.
     - [Account_busy]: another Keeper's active turn already holds this account's
-      exclusive call slot; failover rotates immediately to the next candidate. *)
+      exclusive call slot, or every seat the account publishes is taken by
+      exact lanes and forks; failover rotates immediately to the next
+      candidate. *)
 
 type t =
   | Key_refused of

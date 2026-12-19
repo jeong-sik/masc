@@ -343,6 +343,15 @@ let account_request walk_owner ~runtime_id =
     Runtime_account_access.Operator_keeper_turn { keeper_name = host; runtime_id = Some runtime_id }
   | One_shot_walk -> Runtime_account_access.Operator_call
 
+(* A fork's client process takes a seat of its account, as an exact lane's
+   client does, so the account's declared number bounds how many forks run
+   at once. Turns and other walks do not take one. *)
+let with_walk_seat walk_owner ~runtime ~has_remaining_candidates ~on_busy f =
+  match walk_owner with
+  | Fork_walk _ ->
+    Keeper_turn_account.with_account_seat ~has_remaining_candidates ~runtime ~on_busy f
+  | Fleet_keeper_turn _ | Person_keeper_turn _ | Patch_walk _ | Guest_walk _ | One_shot_walk -> f ()
+
 (* Only an operator Keeper's own turn goes on into the spare lane. A person's
    Keeper runs only on its owner's runtimes, a fork walk, a patch walk and a
    guest walk are walks of their own that record no failed attempt, and a
@@ -3393,6 +3402,14 @@ let run_named
          Keeper_provider_attempt_effect.No_effect_observed,
          Keeper_attempt_dispatch.Rejected_before_dispatch
        | Ok () ->
+      with_walk_seat walk_owner ~runtime
+        ~has_remaining_candidates:!current_has_remaining_candidates
+        ~on_busy:(fun failure ->
+          Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed;
+          Error failure, None,
+          Keeper_provider_attempt_effect.No_effect_observed,
+          Keeper_attempt_dispatch.Rejected_before_dispatch)
+      @@ fun () ->
       (* Native continuation already owns its input in the checkpoint. Official
          clients still need the explicit goal, including any media blocks. *)
       let goal_blocks =

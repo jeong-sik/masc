@@ -153,7 +153,7 @@ def _number(value: object, low: int, high: int, label: str) -> int | str:
     return value
 
 
-def _colour(value: object, label: str) -> str | None:
+def _colour(value: object) -> str | None:
     """The colour as the log keeps it, #rrggbb in lower case, or None."""
     if not isinstance(value, str) or COLOUR.fullmatch(value) is None:
         return None
@@ -202,7 +202,7 @@ def _shape(value: object, label: str) -> Shape | str:
     if isinstance(fields, str):
         return fields
     paint = "stroke" if "stroke" in fields else "fill"
-    colour = _colour(fields[paint], f"{label}.{paint}")
+    colour = _colour(fields[paint])
     if colour is None:
         return f"{label}.{paint} is a colour written #rrggbb"
     last_x, last_y = GRID_WIDTH - 1, GRID_HEIGHT - 1

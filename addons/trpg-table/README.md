@@ -441,10 +441,13 @@ picture beside the narration as the `draw` exact output.
   that ends inside the grid. A picture it cannot keep, or one the host could
   not bring, is written as `picture_refused` with the reason. A picture is
   asked once, and never again.
-- The last pictures may come after the campaign ended: an ended campaign takes
-  `picture_drawn` and `picture_refused` and nothing else, and keeps the time
-  it ended at. Once the next campaign opens, the pictures still open in the
-  one before are no longer asked, and an answer for one is not taken.
+- The last pictures may come after the campaign ended, and after the next
+  one opened: an ended campaign takes `picture_drawn` and `picture_refused`
+  and nothing else, and keeps the time it ended at. The worker lists the
+  oldest open picture of the Add-on, whichever campaign asked it, and writes
+  the answer to that campaign's log. An answer may close any open picture of
+  its campaign: one refused on the spot is written while older ones are
+  still being drawn.
 - The `trpg/table` row carries `picture_open`: the round of the oldest open
   picture and when it was asked, or null.
 

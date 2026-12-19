@@ -15,7 +15,7 @@ from endings import Ending
 from events import CampaignOpened, Ended, Event, PictureDrawn, PictureRefused
 from records import LogError
 from events import Step
-from table import FOLDER, Log, Table, advance
+from table import FOLDER, Log, PictureAsk, Table, advance
 from tally import Tally, tally_of
 
 CAMPAIGNS = "campaigns"
@@ -34,6 +34,16 @@ def request_of(events: tuple[Event, ...]) -> Request:
         return Picture()
     ended = next((event for event in events if isinstance(event, Ended)), None)
     return Play() if ended is None else Finish(ended.ending)
+
+
+@dataclass(frozen=True, slots=True)
+class OpenPicture:
+    """The oldest picture of the Add-on asked and not yet drawn or refused:
+    its campaign, that campaign's table, and the ask."""
+
+    campaign: int
+    table: Table
+    ask: PictureAsk
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,16 +66,17 @@ class Campaigns:
     """Reads the campaign folders under `<state>/trpg-table/campaigns`. The
     worker is their only writer. Each campaign's log is folded once, and
     only the lines it gains are stepped after that. A campaign below the
-    highest ended before the next opened and never changes: its tally is
-    counted once and its lines are let go."""
+    highest ended before the next opened: its tally is counted once and its
+    lines are let go. Only the pictures it still waits for change it, and
+    its lines are read again while it waits for one."""
 
     def __init__(self, state: Path):
         # The Add-on's folder, which holds the campaign folders and the design log.
         self.folder = state / FOLDER
         self.root = self.folder / CAMPAIGNS
         self._logs: dict[int, Log] = {}
-        # The tally and ending of each campaign below the highest.
-        self._closed: dict[int, tuple[Tally, Ending]] = {}
+        # The tally, ending and open pictures of each campaign below the highest.
+        self._closed: dict[int, tuple[Tally, Ending, tuple[PictureAsk, ...]]] = {}
         # Each campaign's lines folded so far and the table they fold to.
         self._tables: dict[int, tuple[list[Step], Table | None]] = {}
         # Each campaign's tally and the table it was counted from.
@@ -134,23 +145,46 @@ class Campaigns:
                            "follows it")
         return last
 
-    def _closed_tally(self, campaign: int) -> tuple[Tally, Ending]:
-        """The tally and ending of a campaign below the last. Every one of
-        them was opened and ended before the next opened."""
+    def _closed_tally(self, campaign: int) -> tuple[Tally, Ending, tuple[PictureAsk, ...]]:
+        """The tally, ending and open pictures of a campaign below the last.
+        Every one of them was opened and ended before the next opened."""
         kept = self._closed.get(campaign)
         if kept is None:
             tally = self.tally(campaign)
-            if tally is None:
+            table = self.table(campaign)
+            if tally is None or table is None:
                 raise LogError(f"campaign {campaign} under {self.root} holds no complete line")
             if tally.finished is None:
                 raise LogError(f"campaign {campaign} under {self.root} did not end, and campaign {campaign + 1} "
                                "follows it")
-            kept = (tally, tally.finished.ending)
+            kept = (tally, tally.finished.ending, table.drawing)
             self._closed[campaign] = kept
             self._tables.pop(campaign, None)
             self._tallies.pop(campaign, None)
             self._logs.pop(campaign, None)
         return kept
+
+    def open_picture(self) -> OpenPicture | None:
+        """The oldest open picture of the Add-on: the first one of the lowest
+        campaign that waits for one. A campaign keeps its open pictures after
+        it ended and after the next opened, so none is let go unanswered."""
+        numbers = self.numbers()
+        if not numbers:
+            return None
+        last = self._last(numbers)
+        for campaign in range(1, last + 1):
+            open_asks = self._closed_tally(campaign)[2] if campaign < last else None
+            if open_asks == ():
+                continue
+            table = self.table(campaign)
+            if table is not None and table.drawing:
+                return OpenPicture(campaign, table, table.drawing[0])
+        return None
+
+    def answered_picture(self, campaign: int) -> None:
+        """Campaign [campaign]'s log gained a picture's answer: what it still
+        waits for is read again."""
+        self._closed.pop(campaign, None)
 
     def tally(self, campaign: int) -> Tally | None:
         """Campaign [campaign]'s tally, None before its first complete line.

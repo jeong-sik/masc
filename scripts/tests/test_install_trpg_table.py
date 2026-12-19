@@ -199,6 +199,21 @@ class Install(InstallCase):
         self.assertEqual({key: value for key, value in after.items() if key != "manifest_path"},
                          {key: value for key, value in before.items() if key != "manifest_path"})
 
+    def test_update_existing_keeps_a_larger_number_of_model_outputs_and_raises_a_smaller_one(self):
+        self.keeper("brin")
+        self.assertEqual(self.run_script("--player", "brin", "--write").returncode, 0)
+        path = self.declaration()[0]
+        text = path.read_text(encoding="utf-8")
+        for written, kept in (("max_exact_in_flight = 4", "max_exact_in_flight = 4"),
+                              ("max_exact_in_flight = 1  # one at a time", "max_exact_in_flight = 2  # one at a time"),
+                              ('"max_exact_in_flight" = 1', '"max_exact_in_flight" = 2')):
+            with self.subTest(written=written):
+                path.write_text(text.replace("max_exact_in_flight = 2", written), encoding="utf-8")
+                self.assertEqual(self.run_script("--update-existing").returncode, 0)
+                after = path.read_text(encoding="utf-8")
+                self.assertIn(kept + "\n", after)
+                self.assertEqual(after.count("max_exact_in_flight"), 1)
+
     def test_update_existing_without_a_declaration_is_a_no_op(self):
         result = self.run_script("--update-existing")
         self.assertEqual((result.returncode, result.stderr, result.stdout), (0, "", ""))

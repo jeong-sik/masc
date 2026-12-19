@@ -18,7 +18,7 @@ import draws  # noqa: E402
 import events as e  # noqa: E402
 import pictures  # noqa: E402
 from campaign_folders import Campaigns  # noqa: E402
-from endings import GoalMissed, Then  # noqa: E402
+from endings import GoalMissed, StoppedByOperator, Then  # noqa: E402
 from flow import Flow, Prompts, Refused  # noqa: E402
 from pictures import Ellipse, Line, Polygon, Polyline, Rect, picture_of  # noqa: E402
 from records import LogError  # noqa: E402
@@ -219,18 +219,75 @@ class Pictures(unittest.TestCase):
         self.assertIsInstance(table.events()[-1], e.PictureDrawn)
         self.assertEqual(table.flow.listing(), ())
 
-    def test_once_the_next_campaign_opens_the_last_ones_picture_is_no_longer_asked(self):
+    def test_an_ended_campaigns_pictures_are_still_asked_after_the_next_opens_and_kept_in_its_log(self):
         table = Harness(self.state)
         table.narrate(written())
         table.flow.write(table.flow.end(6.0))  # type: ignore[arg-type]
         late = str(table.request(pictures.OUTPUT)["request_id"])
-        opened = table.flow.open("request-2", "다음 이야기", "탈출한다", Then.STOP, "ko", (BRIN,), 7.0)
+        first_end = tally_of(1, table.table())
+        opened = table.flow.open("request-2", "다음 이야기", "탈출한다", Then.STOP, "ko", (BRIN,), 7.0, pictures=True)
         assert not isinstance(opened, Refused)
         table.flow.write(opened)
-        self.assertEqual(table.outputs(), ["narrate"])
-        self.assertFalse(table.flow.deliver(late, answered(DRAWN), 8.0))
+        # The new campaign's narration, and the picture the first one still waits for.
+        self.assertEqual(table.outputs(), ["narrate", pictures.OUTPUT])
+        self.assertEqual(table.request(pictures.OUTPUT)["request_id"], late)
+        self.assertTrue(table.flow.deliver(late, answered(DRAWN), 8.0))
+        first = Campaigns(self.state)
+        old = first.table(1)
+        assert old is not None
+        self.assertEqual((old.drawing, old.ended), ((), e.Ended(StoppedByOperator(), 6.0).ending))
+        self.assertIsInstance(Log(first.root / "1").lines()[-1][0], e.PictureDrawn)
+        self.assertEqual(tally_of(1, old), first_end)
+        # The second campaign did not move, and the answer is not taken twice.
+        self.assertEqual((table.table().campaign_id != old.campaign_id, table.outputs()), (True, ["narrate"]))
+        self.assertFalse(table.flow.deliver(late, answered(DRAWN), 9.0))
 
-    def test_the_log_refuses_a_picture_out_of_order_or_where_none_is_drawn(self):
+    def test_an_earlier_campaigns_picture_comes_before_the_next_ones(self):
+        table = Harness(self.state)
+        table.narrate(written())
+        table.flow.write(table.flow.end(6.0))  # type: ignore[arg-type]
+        opened = table.flow.open("request-2", "다음 이야기", "탈출한다", Then.STOP, "ko", (BRIN,), 7.0, pictures=True)
+        assert not isinstance(opened, Refused)
+        table.flow.write(opened)
+        table.narrate(written())
+        first, second = (str(table.request(pictures.OUTPUT)["request_id"]),
+                         f"draw-{table.table().campaign_id}-1")
+        self.assertNotEqual(first, second)
+        self.assertTrue(table.draw({"status": "timed_out"}))
+        self.assertEqual(table.request(pictures.OUTPUT)["request_id"], second)
+
+    def test_a_picture_refused_on_the_spot_is_written_while_an_older_one_is_drawn(self):
+        """The second scene's request does not fit, the first scene's picture is still open."""
+        flow = Flow(Campaigns(self.state), PROMPTS,
+                    lambda request: request.get("output") != pictures.OUTPUT
+                    or json.loads(str(request["messages"][0]["text"]))["scene"]["round"] != 2,  # type: ignore[index]
+                    lambda _lines: None)
+        opened = flow.open("request-1", "두 도적이 감옥에서 깨어난다", "감옥에서 빠져나간다", Then.STOP, "ko", (), 1.0,
+                           pictures=True)
+        assert not isinstance(opened, Refused)
+        flow.write(opened)
+        for round_no in (1, 2):
+            narrate = next(r for r in flow.listing() if r["output"] == "narrate")
+            self.assertTrue(flow.deliver(str(narrate["request_id"]), answered(written()), 2.0))
+            if round_no == 1:
+                flow.write(flow.resolve(5.0))  # type: ignore[arg-type]
+        table = flow.table()
+        assert table is not None
+        self.assertEqual([ask.round_no for ask in table.drawing], [1])
+        refused = flow.read_events()[-1]
+        assert isinstance(refused, e.PictureRefused)
+        self.assertEqual((refused.round_no, refused.reason), (2, "the scene is too long for a picture request"))
+
+    def test_open_pictures_may_be_answered_in_any_order_in_the_log(self):
+        table = Harness(self.state)
+        table.narrate(written())
+        table.flow.write(table.flow.resolve(5.0))  # type: ignore[arg-type]
+        table.narrate(written())
+        campaign = table.table().campaign_id
+        after = table.flow.table_after((e.PictureDrawn(f"draw-{campaign}-2", 2, SHAPES, 3.0),))
+        self.assertEqual([ask.round_no for ask in after.drawing], [1])
+
+    def test_the_log_refuses_an_answer_to_no_open_picture_or_where_none_is_drawn(self):
         table = Harness(self.state)
         table.narrate(written())
         current = table.table()

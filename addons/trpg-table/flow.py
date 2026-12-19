@@ -18,8 +18,8 @@ import narrate as n
 from asks import Choice, decision_ask, decision_questions, operator_ask, operator_questions
 from answers import (Answered, AskResult, Chose, Output, OutputResult, Response, Skipped, Unanswered, Wrote,
                      ask_result_of, output_result_of, responses_to)
-from campaign_folders import Campaigns, request_of
-from campaigns import (Empty, Open, Over, Play, Playing, State, designs_next, number, opens_next, state_opens_next,
+from campaign_folders import Campaigns, OpenPicture, request_of
+from campaigns import (Empty, Open, Over, Picture, Play, Playing, State, designs_next, number, opens_next, state_opens_next,
                        transition)
 from designs import FOLDER as DESIGNS, Design, DesignLog, Designs, Noted, ProposalId, Proposed, narrowed, note_problem
 from designs import proposal_problem, step as design_step
@@ -204,6 +204,29 @@ class Flow:
         if reason is not None:
             raise Unfit(reason)
         log.append(list(lines))
+
+    def write_picture(self, campaign: int, lines: Lines) -> None:
+        """Append a picture's answer to campaign [campaign]'s log: the last
+        campaign's as any write, an earlier one's to its own log. An earlier
+        campaign ended, and its answer leaves it ended as it was: the
+        Add-on's state does not move (campaigns.py, Picture). Its replies do
+        not show the answer, so only its line is measured."""
+        current = self.campaigns.current()
+        if campaign == current.opens - 1:
+            self.write(lines)
+            return
+        if not isinstance(request_of(lines), Picture) or transition(current.state, Picture()) is None:
+            raise LogError(f"only a picture's answer is written to campaign {campaign}, an earlier one")
+        table = self.campaigns.table(campaign)
+        if table is None:
+            raise LogError(f"campaign {campaign} holds no complete line")
+        # A line the fold refuses would leave that log unreadable.
+        advance(table, lines)
+        reason = _unkeepable(lines)
+        if reason is not None:
+            raise Unfit(reason)
+        self.campaigns.log(campaign).append(list(lines))
+        self.campaigns.answered_picture(campaign)
 
     def end(self, now: float) -> Outcome:
         """End the campaign being played, by the operator's action. A question
@@ -502,18 +525,24 @@ class Flow:
     # -- what the worker waits for ------------------------------------------
 
     def listing(self) -> tuple[dict[str, object], ...]:
-        """The narration first, then the open asks. An ask waits on the
-        operator with no end, so nothing is listed behind one."""
-        return self.listing_of(self.table())
+        """The narration first, then the oldest open picture of the Add-on,
+        then the open asks. An ask waits on the operator with no end, so
+        nothing is listed behind one. The picture may be of an earlier
+        campaign: one that ended keeps its open pictures."""
+        picture = self.campaigns.open_picture()
+        return self.listed(self.table(), None if picture is None else (picture.table, picture.ask))
 
     def listing_of(self, table: Table | None) -> tuple[dict[str, object], ...]:
-        """The same for [table], as a write that leaves it is measured. The
-        oldest open picture is listed after the narration, ended or not: a
-        picture of the last scene comes after the end."""
-        if table is None:
-            return ()
-        drawing = () if not table.drawing else (draws.request(table, table.drawing[0], self.prompts.draw),)
-        if table.ended is not None:
+        """The same for [table] alone, as a write that leaves it is measured:
+        an earlier campaign's picture was measured when it was asked."""
+        return self.listed(table, None if table is None or not table.drawing else (table, table.drawing[0]))
+
+    def listed(self, table: Table | None, picture: tuple[Table, PictureAsk] | None) -> tuple[dict[str, object], ...]:
+        """The requests of [table], with [picture] as the open picture: its
+        campaign's table and the ask. It is listed ended or not: a picture of
+        the last scene comes after the end."""
+        drawing = () if picture is None else (draws.request(picture[0], picture[1], self.prompts.draw),)
+        if table is None or table.ended is not None:
             return drawing
         out: list[dict[str, object]] = []
         if table.pending is not None:
@@ -536,14 +565,15 @@ class Flow:
         that holds back. Else the campaign ends on that line alone, as the
         answer ended it or broken for the answer's kind. Every write before
         made sure that end fits, so a delivery is always consumed."""
+        if all(listed["request_id"] != request_id for listed in self.listing()):
+            return False
+        picture = self.campaigns.open_picture()
+        if picture is not None and request_id == picture.ask.request_id:
+            self.drawn(picture, output_result_of(result), now)
+            return True
         table = self.table()
         if table is None:
             return False
-        if all(listed["request_id"] != request_id for listed in self.listing()):
-            return False
-        if table.drawing and request_id == table.drawing[0].request_id:
-            self.drawn(table.drawing[0], output_result_of(result), now)
-            return True
         otherwise: Ending
         if table.pending is not None and request_id == table.pending.request_id:
             lines = self.narrated(table, output_result_of(result), now)
@@ -620,10 +650,12 @@ class Flow:
             return (asked,)
         return (asked, e.PictureRefused(asked.request_id, round_no, "the scene is too long for a picture request", now))
 
-    def drawn(self, ask: PictureAsk, result: OutputResult, now: float) -> None:
-        """Writes the picture [ask] came back as, or why it was not drawn. A
-        picture that cannot be written is refused with the reason, and the
-        campaign goes on either way: its scene was kept when it was told."""
+    def drawn(self, picture: OpenPicture, result: OutputResult, now: float) -> None:
+        """Writes the picture [picture] came back as, or why it was not drawn,
+        to its campaign's log. A picture that cannot be written is refused
+        with the reason, and the campaign goes on either way: its scene was
+        kept when it was told."""
+        ask = picture.ask
         if not isinstance(result, Output):
             answer: Lines = (e.PictureRefused(ask.request_id, ask.round_no, f"the host answered {result}", now),)
         else:
@@ -631,9 +663,9 @@ class Flow:
             answer = (e.PictureRefused(ask.request_id, ask.round_no, shapes, now) if isinstance(shapes, str)
                       else e.PictureDrawn(ask.request_id, ask.round_no, shapes, now),)
         try:
-            self.write(answer)
+            self.write_picture(picture.campaign, answer)
         except Unfit as unfit:
-            self.write((e.PictureRefused(ask.request_id, ask.round_no, str(unfit), now),))
+            self.write_picture(picture.campaign, (e.PictureRefused(ask.request_id, ask.round_no, str(unfit), now),))
 
     def decided(self, table: Table, result: AskResult, now: float) -> tuple[Lines, Ending]:
         """The operator asks again, or ends the table where it stalled. The

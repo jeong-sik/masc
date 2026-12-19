@@ -231,13 +231,15 @@ def step(table: Table, event: Event) -> Table:
         case PictureRequested():
             return asked_picture(table, event)
         case PictureDrawn() | PictureRefused():
-            oldest = table.drawing[0] if table.drawing else None
-            if oldest is None or (oldest.request_id, oldest.round_no) != (event.request_id, event.round_no):
-                raise LogError(f"{event.request_id} of round {event.round_no} answers no picture: the oldest open "
-                               f"one is {'none' if oldest is None else oldest.request_id}")
+            # Any open picture may be answered: one refused on the spot is answered in the write that
+            # asks it, while older ones are still being drawn.
+            left = tuple(ask for ask in table.drawing
+                         if (ask.request_id, ask.round_no) != (event.request_id, event.round_no))
+            if len(left) == len(table.drawing):
+                raise LogError(f"{event.request_id} of round {event.round_no} answers no open picture")
             # A picture plays nothing, so it leaves the time of the last play: an ended campaign keeps the
             # time it ended at (tally.py), however late its last picture comes.
-            return replace(table, drawing=table.drawing[1:])
+            return replace(table, drawing=left)
         case NarrationRequested():
             # The first ask for the scene after a round counts what the round came to. The refusal
             # stands until a scene is narrated: the model is told what was wrong with its last answer.

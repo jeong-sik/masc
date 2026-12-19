@@ -123,31 +123,37 @@ def is_managed(workspace: Path, directory: Path, parsed: dict[str, object]) -> b
 
 
 def rewrite_manifest_path(source: str, parsed: dict[str, object], manifest: Path, where: Path) -> str:
-    """The same declaration naming the new manifest and running IN_FLIGHT
-    model outputs at once, and nothing else changed."""
+    """The same declaration naming the new manifest and running at least
+    IN_FLIGHT model outputs at once, and nothing else changed. An operator's
+    larger number stays as it is."""
     table = re.search(r"(?m)^[ \t]*\[", source)
     head, tail = (source[: table.start()], source[table.start():]) if table else (source, "")
     replacement = json.dumps(str(manifest), ensure_ascii=False)
     head, count = re.subn(r"(?m)^([ \t]*manifest_path[ \t]*=[ \t]*).*$", lambda match: match.group(1) + replacement, head)
     if count != 1:
         raise ValueError(f"Cannot move {where}: it lacks a single top-level manifest_path line")
-    head, count = re.subn(r"(?m)^([ \t]*max_exact_in_flight[ \t]*=[ \t]*).*$",
-                          lambda match: match.group(1) + str(IN_FLIGHT), head)
-    if count == 0:
-        head = re.sub(r"(?m)^([ \t]*manifest_path[ \t]*=.*)$", lambda match: f"{match.group(1)}\nmax_exact_in_flight = {IN_FLIGHT}",
-                      head)
-    elif count > 1:
-        raise ValueError(f"Cannot move {where}: it has more than one top-level max_exact_in_flight line")
+    declared = parsed.get("max_exact_in_flight")
+    in_flight = declared if isinstance(declared, int) and not isinstance(declared, bool) and declared >= IN_FLIGHT \
+        else IN_FLIGHT
+    if declared is None:
+        head = re.sub(r"(?m)^([ \t]*manifest_path[ \t]*=.*)$",
+                      lambda match: f"{match.group(1)}\nmax_exact_in_flight = {IN_FLIGHT}", head)
+    elif declared != in_flight:
+        head, count = re.subn(r'(?m)^([ \t]*"?max_exact_in_flight"?[ \t]*=[ \t]*)[^#\r\n]*?([ \t]*(#.*)?)$',
+                              lambda match: f"{match.group(1)}{IN_FLIGHT}{match.group(2)}", head)
+        if count != 1:
+            raise ValueError(f"Cannot move {where}: it lacks a single top-level max_exact_in_flight line")
     updated = head + tail
     if not updated.endswith("\n"):
         updated += "\n"
     try:
         reparsed = tomllib.loads(updated)
     except tomllib.TOMLDecodeError as error:
-        raise ValueError(f"Cannot move {where}: its manifest_path line is not a plain string ({error})") from error
+        raise ValueError(f"Cannot move {where}: its manifest_path or max_exact_in_flight line would not parse "
+                         f"({error})") from error
     managed = ("manifest_path", "max_exact_in_flight")
     without = lambda text: {key: value for key, value in text.items() if key not in managed}  # noqa: E731
-    if (reparsed.get("manifest_path"), reparsed.get("max_exact_in_flight")) != (str(manifest), IN_FLIGHT) \
+    if (reparsed.get("manifest_path"), reparsed.get("max_exact_in_flight")) != (str(manifest), in_flight) \
             or without(reparsed) != without(parsed):
         raise ValueError(f"Cannot move {where}: that would alter fields other than {' and '.join(managed)}")
     return updated

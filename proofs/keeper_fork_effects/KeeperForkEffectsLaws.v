@@ -1014,4 +1014,380 @@ Proof.
   subst s2. cbn. decide_names. cbn. decide_names; congruence.
 Qed.
 
+(** Branches and the arbiter together. Section 2.5 of the RFC writes each
+    row change and its arbiter change as one transaction, so one event of
+    [sys_step] is one transaction. A branch asks the arbiter only from
+    [Running], an effect enters [Acting] only when its claim is granted,
+    and a row releases every claim when it stops being live. Server start
+    recovers every row and clears the arbiter in one step, because the
+    writers of the previous process have all ended. *)
+Section Compose.
+Context {D P E : Type}.
+(** The claim each effect takes. Layer L2 of the RFC tests it per tool. *)
+Context (claim_of : E -> claim).
+
+Definition row : Type := (L * @phase D P E)%type.
+
+Record system := { arb : arbiter; rows : B -> option row }.
+
+Definition set_row (b : B) (r : option row) (rs : B -> option row) : B -> option row :=
+  fun b' => if B_eq_dec b b' then r else rs b'.
+
+(** [Intend] asks the arbiter for the effect's claim. [Row_event] carries
+    every other branch event; the arbiter's answers reach a row only
+    through [Intend]. [Main_event] carries the main turn's and the
+    lifetime's events; the branch events of the arbiter reach it only
+    through the rows. *)
+Inductive sys_event :=
+| Fork (b : B) (l : L)
+| Intend (b : B) (e : E)
+| Row_event (b : B) (a : @event D P E)
+| Main_event (a : arbiter_event)
+| Restart (p : P).
+
+(** Row [b] takes phase [s']. A row that is no longer live releases its
+    claims in the same step. *)
+Definition move_row (sys : system) (b : B) (l : L) (s' : @phase D P E) : system :=
+  {| arb := if live s' then arb sys else fst (arbiter_step (arb sys) (Branch_done b l));
+     rows := set_row b (Some (l, s')) (rows sys) |}.
+
+Definition sys_step (sys : system) (ev : sys_event) : system :=
+  match ev with
+  | Fork b l =>
+      match rows sys b with
+      | None => {| arb := arb sys; rows := set_row b (Some (l, Awaiting_snapshot)) (rows sys) |}
+      | Some _ => sys
+      end
+  | Intend b e =>
+      match rows sys b with
+      | Some (l, Running j) =>
+          match arbiter_step (arb sys) (Branch_asks b l (claim_of e)) with
+          | (a', Granted) => {| arb := a'; rows := set_row b (Some (l, Acting j e)) (rows sys) |}
+          | (_, Queued) | (_, Refused _) | (_, Released) | (_, Main_granted)
+          | (_, Wait_ended) | (_, Recorded) => sys
+          end
+      | Some (_, (Awaiting_snapshot | Waiting | Acting _ _ | Draining _ _ | Stopping _
+                 | Ready _ | Joined _)) | None => sys
+      end
+  | Row_event b a =>
+      match a with
+      | Intend_granted _ | Intend_refused _ => sys
+      | Seal_accepted | Seal_refused _ | Start | Settle _ | Return _ | Hand_back | Fail _
+      | Stop | Stopped | Recover _ | Join_accepted | Join_failed _ =>
+          match rows sys b with
+          | Some (l, s) =>
+              match branch_step s a with
+              | Some s' => move_row sys b l s'
+              | None => sys
+              end
+          | None => sys
+          end
+      end
+  | Main_event a =>
+      match a with
+      | Main_asks _ _ _ | Main_done _ _ | Main_withdraws _ _ | Lifetime_begins _ =>
+          {| arb := fst (arbiter_step (arb sys) a); rows := rows sys |}
+      | Branch_asks _ _ _ | Branch_done _ _ | Server_start => sys
+      end
+  | Restart p =>
+      {| arb := fst (arbiter_step (arb sys) Server_start);
+         rows := fun b => match rows sys b with
+                          | Some (l, s) => Some (l, next s (Recover p))
+                          | None => None
+                          end |}
+  end.
+
+Definition init_system : system := {| arb := empty_arbiter; rows := fun _ => None |}.
+
+Fixpoint run_with (step : system -> sys_event -> system) (sys : system)
+    (evs : list sys_event) : system :=
+  match evs with
+  | [] => sys
+  | ev :: rest => run_with step (step sys ev) rest
+  end.
+
+(** The effects a row has taken claims for and not yet released: its
+    journal and the effect in flight. *)
+Definition intends (s : @phase D P E) (e : E) : Prop :=
+  match s with
+  | Running j | Stopping j => In e (map fst j)
+  | Acting j e' | Draining j e' => e = e' \/ In e (map fst j)
+  | Awaiting_snapshot | Waiting | Ready _ | Joined _ => False
+  end.
+
+Record sound (sys : system) : Prop := {
+  sound_compatible : compatible (held (arb sys));
+  sound_owner : forall b l c, In (Branch_holder b l, c) (held (arb sys)) ->
+    exists s, rows sys b = Some (l, s) /\ live s = true;
+  sound_cover : forall b l s e, rows sys b = Some (l, s) -> intends s e ->
+    In (Branch_holder b l, claim_of e) (held (arb sys))
+}.
+
+Lemma intends_live : forall s e, intends s e -> live s = true.
+Proof. intros [| | j | j e' | j e' | j | o | o] e H; cbn in H; solve [reflexivity | contradiction]. Qed.
+
+Lemma recover_not_live : forall (s : @phase D P E) p, live (next s (Recover p)) = false.
+Proof. intros [| | [| hd tl] | j e' | j e' | j | o | o] p; reflexivity. Qed.
+
+(** Apart from a granted intent, a step never adds an intended effect. *)
+Lemma intends_step : forall s a s' e,
+  branch_step s a = Some s' -> (forall e', a <> Intend_granted e') ->
+  intends s' e -> intends s e.
+Proof.
+  intros s a s' e H Hn Hi.
+  destruct s as [| | j | j e0 | j e0 | j | o | o], a; cbn in H; try discriminate;
+    try (match type of H with context [match ?x with [] => _ | _ :: _ => _ end] => destruct x end);
+    inversion H; subst; cbn in Hi |- *; try contradiction; try exact Hi.
+  all: first [ exfalso; eapply Hn; reflexivity
+             | rewrite map_app, in_app_iff in Hi; cbn in Hi; intuition congruence ].
+Qed.
+
+Lemma set_row_same : forall b r rs, set_row b r rs b = r.
+Proof. intros b r rs. unfold set_row. destruct (B_eq_dec b b); congruence. Qed.
+
+Lemma set_row_other : forall b b' r rs, b <> b' -> set_row b r rs b' = rs b'.
+Proof. intros b b' r rs H. unfold set_row. destruct (B_eq_dec b b'); congruence. Qed.
+
+Lemma branch_ask_granted : forall s b l c,
+  snd (arbiter_step s (Branch_asks b l c)) = Granted ->
+  fst (arbiter_step s (Branch_asks b l c)) = grant (Branch_holder b l) c s.
+Proof. intros [hs cr sl] b l c H. arbiter_cases; solve [reflexivity | discriminate]. Qed.
+
+(** A claim after a step was held before, belongs to a main turn, or was
+    just granted to the branch that asked. *)
+Lemma held_after : forall s a h c,
+  In (h, c) (held (fst (arbiter_step s a))) ->
+  In (h, c) (held s) \/ (exists l t, h = Main_holder l t) \/
+  (exists b l, a = Branch_asks b l c /\ h = Branch_holder b l).
+Proof.
+  intros [hs cr sl] a h c Hin. revert Hin. destruct a; arbiter_cases; intro Hin;
+    first [ left; exact Hin
+          | left; eapply without_sub; exact Hin
+          | destruct Hin as [Heq | Hin];
+            [ inversion Heq; subst; solve [right; left; eauto | right; right; eauto]
+            | left; first [exact Hin | eapply without_sub; exact Hin] ]
+          | destruct Hin ].
+Qed.
+
+Lemma sound_move : forall sys b l s a s',
+  sound sys -> rows sys b = Some (l, s) -> branch_step s a = Some s' ->
+  (forall e', a <> Intend_granted e') -> sound (move_row sys b l s').
+Proof.
+  intros sys b l s a s' [Hc Ho Hv] Hb Hstep Hn. unfold move_row.
+  destruct (live s') eqn:Hl; split; cbn [arb rows].
+  - exact Hc.
+  - intros b0 l0 c Hin. destruct (Ho b0 l0 c Hin) as (s0 & Hs0 & Hl0).
+    destruct (B_eq_dec b b0) as [-> | Hne].
+    + rewrite Hb in Hs0. inversion Hs0; subst. exists s'. rewrite set_row_same. auto.
+    + exists s0. rewrite set_row_other by exact Hne. auto.
+  - intros b0 l0 s0 e1 Hs0 Hi. destruct (B_eq_dec b b0) as [-> | Hne].
+    + rewrite set_row_same in Hs0. inversion Hs0; subst.
+      exact (Hv b0 l0 s e1 Hb (intends_step s a s0 e1 Hstep Hn Hi)).
+    + rewrite set_row_other in Hs0 by exact Hne. exact (Hv b0 l0 s0 e1 Hs0 Hi).
+  - apply claims_compatible. exact Hc.
+  - intros b0 l0 c Hin.
+    destruct (held_after _ _ _ _ Hin) as [Hold | [(l1 & t1 & Heq) | (b1 & l1 & Heq & _)]];
+      [| discriminate | discriminate].
+    destruct (Ho b0 l0 c Hold) as (s0 & Hs0 & Hl0).
+    destruct (B_eq_dec b b0) as [-> | Hne].
+    + rewrite Hb in Hs0. inversion Hs0; subst.
+      exfalso. exact (proj1 (done_releases (arb sys) c) b0 l0 Hin).
+    + exists s0. rewrite set_row_other by exact Hne. auto.
+  - intros b0 l0 s0 e1 Hs0 Hi. destruct (B_eq_dec b b0) as [-> | Hne].
+    + rewrite set_row_same in Hs0. inversion Hs0; subst.
+      rewrite (intends_live s0 e1 Hi) in Hl. discriminate.
+    + rewrite set_row_other in Hs0 by exact Hne.
+      apply claims_kept; [exact (Hv b0 l0 s0 e1 Hs0 Hi) | cbn [ends]; congruence].
+Qed.
+
+Lemma sound_init : sound init_system.
+Proof.
+  split; cbn.
+  - intros h1 c1 h2 c2 [].
+  - intros b l c [].
+  - intros b l s e H. discriminate.
+Qed.
+
+Lemma sound_step : forall sys ev, sound sys -> sound (sys_step sys ev).
+Proof.
+  intros sys ev [Hc Ho Hv]. destruct ev as [b l | b e | b a | a | p].
+  - (* Fork *)
+    cbn [sys_step]. destruct (rows sys b) as [r |] eqn:Hb; [split; assumption |].
+    split; cbn; [exact Hc | |].
+    + intros b0 l0 c Hin. destruct (Ho b0 l0 c Hin) as (s & Hs & Hl).
+      destruct (B_eq_dec b b0) as [-> | Hne]; [congruence |].
+      exists s. rewrite set_row_other by exact Hne. auto.
+    + intros b0 l0 s e Hs Hi. destruct (B_eq_dec b b0) as [-> | Hne].
+      * rewrite set_row_same in Hs. inversion Hs; subst. contradiction.
+      * rewrite set_row_other in Hs by exact Hne. exact (Hv b0 l0 s e Hs Hi).
+  - (* Intend *)
+    cbn [sys_step]. destruct (rows sys b) as [[l s] |] eqn:Hb; [| split; assumption].
+    destruct s as [| | j | j e0 | j e0 | j | o | o]; try (split; assumption).
+    destruct (arbiter_step (arb sys) (Branch_asks b l (claim_of e))) as [a' ans] eqn:Hst.
+    destruct ans; try (split; assumption).
+    assert (Ha : a' = grant (Branch_holder b l) (claim_of e) (arb sys)).
+    { pose proof (branch_ask_granted (arb sys) b l (claim_of e)) as G.
+      rewrite Hst in G. apply G. reflexivity. }
+    assert (Hcomp : compatible (held a')).
+    { pose proof (claims_compatible (arb sys) (Branch_asks b l (claim_of e)) Hc) as G.
+      rewrite Hst in G. exact G. }
+    subst a'. split; cbn [arb rows held grant]; [exact Hcomp | |].
+    + intros b0 l0 c [Heq | Hin].
+      * inversion Heq; subst. exists (Acting j e). rewrite set_row_same. split; reflexivity.
+      * destruct (Ho b0 l0 c Hin) as (s & Hs & Hl).
+        destruct (B_eq_dec b b0) as [-> | Hne].
+        -- rewrite Hb in Hs. inversion Hs; subst. exists (Acting j e).
+           rewrite set_row_same. auto.
+        -- exists s. rewrite set_row_other by exact Hne. auto.
+    + intros b0 l0 s e1 Hs Hi. destruct (B_eq_dec b b0) as [-> | Hne].
+      * rewrite set_row_same in Hs. inversion Hs; subst. destruct Hi as [-> | Hi]; [left; reflexivity |].
+        right. exact (Hv b0 l0 (Running j) e1 Hb Hi).
+      * rewrite set_row_other in Hs by exact Hne. right. exact (Hv b0 l0 s e1 Hs Hi).
+  - (* Row_event *)
+    destruct a; cbn [sys_step]; try (split; assumption);
+      destruct (rows sys b) as [[l s] |] eqn:Hb; try (split; assumption);
+      match goal with
+      | |- sound (match branch_step s ?a with Some _ => _ | None => _ end) =>
+          destruct (branch_step s a) as [s' |] eqn:Hstep;
+          [ eapply sound_move; [split; eassumption | exact Hb | exact Hstep | intros e' Heq; discriminate]
+          | split; assumption ]
+      end.
+  - (* Main_event *)
+    destruct a; cbn [sys_step]; try (split; assumption); split; cbn [arb rows];
+      first
+        [ apply claims_compatible; exact Hc
+        | intros b0 l0 c0 Hin;
+          destruct (held_after _ _ _ _ Hin) as [Hold | [(l1 & t1 & Heq) | (b1 & l1 & Heq & _)]];
+          [ exact (Ho b0 l0 c0 Hold) | discriminate | discriminate ]
+        | intros b0 l0 s0 e1 Hs0 Hi;
+          apply claims_kept; [exact (Hv b0 l0 s0 e1 Hs0 Hi) | cbn [ends]; first [congruence | tauto]] ].
+  - (* Restart *)
+    cbn [sys_step]. rewrite reset_clears. split; cbn.
+    + intros h1 c1 h2 c2 [].
+    + intros b0 l0 c [].
+    + intros b0 l0 s0 e1 Hs0 Hi. destruct (rows sys b0) as [[l s] |]; [| discriminate].
+      inversion Hs0; subst. pose proof (intends_live _ e1 Hi) as Hl.
+      rewrite recover_not_live in Hl. discriminate.
+Qed.
+
+Lemma sound_run : forall evs sys, sound sys -> sound (run_with sys_step sys evs).
+Proof.
+  induction evs as [| ev rest IH]; intros sys H; [exact H |].
+  cbn [run_with]. apply IH. apply sound_step. exact H.
+Qed.
+
+Lemma sound_reached : forall evs, sound (run_with sys_step init_system evs).
+Proof. intro evs. apply sound_run. apply sound_init. Qed.
+
+(** Every branch claim belongs to a live row of the same lifetime. So a
+    row in [Awaiting_snapshot], [Waiting], [Ready] or [Joined] holds no
+    claim, and no claim outlives its row or names a row that does not
+    exist. *)
+Theorem holds_only_while_live : forall evs b l c,
+  In (Branch_holder b l, c) (held (arb (run_with sys_step init_system evs))) ->
+  exists s, rows (run_with sys_step init_system evs) b = Some (l, s) /\ live s = true.
+Proof. intros evs. exact (sound_owner _ (sound_reached evs)). Qed.
+
+(** The effect in flight is under its claim, held by its own branch. *)
+Theorem effect_under_claim : forall evs b l j e,
+  rows (run_with sys_step init_system evs) b = Some (l, Acting j e) ->
+  In (Branch_holder b l, claim_of e) (held (arb (run_with sys_step init_system evs))).
+Proof.
+  intros evs b l j e Hs. apply (sound_cover _ (sound_reached evs) b l (Acting j e) e Hs).
+  left. reflexivity.
+Qed.
+
+(** From the grant of an effect's claim until its row stops being live,
+    no other holder holds a claim that conflicts with it. *)
+Theorem isolation_per_resource : forall evs b l s e h d,
+  rows (run_with sys_step init_system evs) b = Some (l, s) -> intends s e ->
+  In (h, d) (held (arb (run_with sys_step init_system evs))) -> h <> Branch_holder b l ->
+  conflict (claim_of e) d = false.
+Proof.
+  intros evs b l s e h d Hs Hi Hin Hne.
+  pose proof (sound_reached evs) as [Hc _ Hv].
+  exact (Hc (Branch_holder b l) (claim_of e) h d (Hv b l s e Hs Hi) Hin (not_eq_sym Hne)).
+Qed.
+
+(** Run a concrete trace one event at a time. Each state is reduced and
+    its name tests decided before the next event, so no undecided test is
+    copied into later states. *)
+Ltac claims_in H :=
+  repeat match goal with
+         | E : claim_of _ = _ |- _ => progress rewrite E in H
+         end.
+
+Ltac trace_step st :=
+  match goal with
+  | |- context [st ?s ?ev] =>
+      lazymatch s with context [st _ _] => fail | _ => idtac end;
+      let r := fresh "s" in
+      let Hr := fresh "Hs" in
+      remember (st s ev) as r eqn:Hr;
+      repeat (progress (cbn in Hr; try unfold set_row in Hr; claims_in Hr;
+                        revert Hr; decide_names; intro Hr));
+      subst r
+  end.
+
+(** Bug model: a settled effect releases its claim at once, as if each
+    call took and released its own claim. *)
+Definition per_call_step (sys : system) (ev : sys_event) : system :=
+  match ev with
+  | Row_event b (Settle r) =>
+      match rows sys b with
+      | Some (l, Acting j e) =>
+          {| arb := fst (arbiter_step (arb sys) (Branch_done b l));
+             rows := set_row b (Some (l, Running (j ++ [(e, r)]))) (rows sys) |}
+      | Some (_, (Awaiting_snapshot | Waiting | Running _ | Draining _ _ | Stopping _
+                 | Ready _ | Joined _)) | None => sys_step sys ev
+      end
+  | Row_event _ (Seal_accepted | Seal_refused _ | Start | Intend_granted _ | Intend_refused _
+                | Return _ | Hand_back | Fail _ | Stop | Stopped | Recover _ | Join_accepted
+                | Join_failed _)
+  | Fork _ _ | Intend _ _ | Main_event _ | Restart _ => sys_step sys ev
+  end.
+
+(** Branch [b1] settles a step on a browser session and so releases the
+    session. Branch [b2] then acts on the same session while [b1] is still
+    live with that step in its journal, which [isolation_per_resource]
+    forbids. *)
+Theorem buggy_per_call_claims_interleave : forall b1 b2 l e1 e2,
+  b1 <> b2 -> claim_of e1 <> Whole -> claim_of e2 <> Whole ->
+  conflict (claim_of e1) (claim_of e2) = true ->
+  let sys := run_with per_call_step init_system
+    [Main_event (Lifetime_begins l); Fork b1 l; Row_event b1 Seal_accepted; Row_event b1 Start;
+     Intend b1 e1; Row_event b1 (Settle Confirmed);
+     Fork b2 l; Row_event b2 Seal_accepted; Row_event b2 Start; Intend b2 e2] in
+  rows sys b1 = Some (l, Running [(e1, Confirmed)]) /\ intends (Running [(e1, Confirmed)]) e1 /\
+  rows sys b2 = Some (l, Acting [] e2) /\
+  In (Branch_holder b2 l, claim_of e2) (held (arb sys)).
+Proof.
+  intros b1 b2 l e1 e2 Hne H1 H2 Hc sys. subst sys.
+  destruct (claim_of e1) as [| x xs |] eqn:E1;
+    [contradiction | | destruct (claim_of e2); cbn in Hc; discriminate].
+  destruct (claim_of e2) as [| y ys |] eqn:E2; [contradiction | | cbn in Hc; discriminate].
+  cbn [run_with]. repeat trace_step per_call_step.
+  cbn. decide_names. cbn.
+  split; [reflexivity |]. split; [left; reflexivity |]. split; [reflexivity | left; reflexivity].
+Qed.
+
+(** A reply whose claim is [Ordered] does not name its conversation. The
+    branch posts in thread [x] while the main turn holds [x], so both post
+    into one thread at once. With the conversation key as the reply's
+    claim, [isolation_per_resource] makes this state unreachable. *)
+Theorem buggy_unclaimed_reply_interleaves : forall b l t e x,
+  claim_of e = Ordered ->
+  let sys := run_with sys_step init_system
+    [Main_event (Lifetime_begins l); Main_event (Main_asks l t (Scoped x []));
+     Fork b l; Row_event b Seal_accepted; Row_event b Start; Intend b e] in
+  rows sys b = Some (l, Acting [] e) /\ In (Main_holder l t, Scoped x []) (held (arb sys)).
+Proof.
+  intros b l t e x He sys. subst sys.
+  cbn [run_with]. repeat trace_step sys_step.
+  cbn. decide_names. cbn.
+  split; [reflexivity | right; left; reflexivity].
+Qed.
+
+End Compose.
+
 End Arbiter.

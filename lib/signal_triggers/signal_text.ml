@@ -208,7 +208,9 @@ let minus = Uchar.of_char '-'
 let plus = Uchar.of_char '+'
 
 (* int(text): whitespace around, one sign, decimal digits with single
-   underscores between them, at most max_integer_digits of them. *)
+   underscores between them, at most max_integer_digits of them. The
+   value is summed below zero, which reaches min_int, one further than
+   max_int. *)
 let int_of_text text =
   let pieces = pieces (strip text) in
   let length = Array.length pieces in
@@ -231,7 +233,8 @@ let int_of_text text =
         | Some digit ->
           let value =
             Option.bind value (fun value ->
-                if value > (max_int - digit) / decimal_base then None else Some ((value * decimal_base) + digit)) in
+                if value < (min_int + digit) / decimal_base then None else Some ((value * decimal_base) - digit)) in
           go (index + 1) (digits + 1) value)
       | Byte _ -> None in
-  Option.map (fun value -> sign * value) (go start 0 (Some 0))
+  Option.bind (go start 0 (Some 0)) (fun below ->
+      if sign < 0 then Some below else if below = min_int then None else Some (-below))

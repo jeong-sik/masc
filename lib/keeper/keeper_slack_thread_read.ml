@@ -1,21 +1,5 @@
 module Rest = Slack_rest_client
 
-type thread_ts = Thread_ts of string
-
-let is_digits text = text <> "" && String.for_all (fun c -> c >= '0' && c <= '9') text
-
-let thread_ts_of_string raw =
-  match String.split_on_char '.' raw with
-  | [ seconds; micros ] when is_digits seconds && is_digits micros -> Ok (Thread_ts raw)
-  | _ ->
-    Error
-      (Printf.sprintf
-         "thread_ts %S is not a Slack message ts such as 1700000000.000100"
-         raw)
-;;
-
-let thread_ts_to_string (Thread_ts raw) = raw
-
 let error_code_of_rest_error (error : Rest.error) : Tool_args.error_code =
   match error with
   | Rest.Network _ -> Tool_args.External_service_unavailable
@@ -120,7 +104,7 @@ let result_fields ~channel_id ~thread_ts ~writer ~channel page
   page_fields
     ~mode:"thread"
     ~channel_id
-    ~read_of:[ "thread_ts", `String (thread_ts_to_string thread_ts) ]
+    ~read_of:[ "thread_ts", `String (Slack_ts.to_string thread_ts) ]
     ~writer
     ~channel
     page

@@ -5,18 +5,9 @@
     channel, takes the Keeper's Slack bot token and calls
     [Slack_rest_client.conversations_replies] for a thread or
     [Slack_rest_client.channel_messages] for a channel. This module holds
-    what needs no I/O: the timestamp a request must carry and the JSON a page
-    becomes. *)
-
-type thread_ts
-(** A Slack message timestamp naming a thread root: two digit runs joined by one
-    dot, such as [1700000000.000100]. *)
-
-val thread_ts_of_string : string -> (thread_ts, string) result
-(** Strict: no trimming and no default. The error names the rejected value and
-    shows an example, so a Keeper that guessed a [ts] can correct it. *)
-
-val thread_ts_to_string : thread_ts -> string
+    what needs no I/O: the JSON a page becomes. The thread root's [ts] is a
+    {!Slack_ts.t}: its error names the rejected value and shows an example,
+    so a Keeper that guessed a [ts] can correct it. *)
 
 val error_code_of_rest_error : Slack_rest_client.error -> Tool_args.error_code
 (** The tool error code of a failed Slack read. Only the kind
@@ -40,7 +31,7 @@ val with_writer_teams :
 
 val result_fields :
   channel_id:string ->
-  thread_ts:thread_ts ->
+  thread_ts:Slack_ts.t ->
   writer:(Slack_rest_client.history_message -> string) ->
   channel:(channel_id:string -> string option) ->
   Slack_rest_client.conversations_replies_ok ->

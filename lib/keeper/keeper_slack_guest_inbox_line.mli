@@ -40,14 +40,7 @@ module Run_id : sig
 end
 
 (** A Slack message [ts]. *)
-module Ts : sig
-  type t = private string
-
-  (** A portable name ({!Safe_identifier.is_portable_name}). *)
-  val of_string : string -> (t, string) result
-
-  val to_string : t -> string
-end
+module Ts = Slack_ts
 
 type dm_thread =
   | Direct_reply of Ts.t

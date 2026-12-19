@@ -264,7 +264,7 @@ let states =
       ] )
   ; "acting", [ received; claimed; Line.Acting { event_id = id } ]
   ; "answering", [ received; claimed; answering ]
-  ; "answered", [ received; claimed; answering; Line.Answered { event_id = id; reply_ts = ts "1.2" } ]
+  ; "answered", [ received; claimed; answering; Line.Answered { event_id = id; reply_ts = ts "1700000001.000002" } ]
   ; ( "failed"
     , [ received
       ; claimed
@@ -281,7 +281,7 @@ let rows =
   ; "released", Line.Released { event_id = id; reason = Line.Before_answer_cause.Account_busy }
   ; "acting", Line.Acting { event_id = id }
   ; "answering", Line.Answering { event_id = id; text = "an answer" }
-  ; "answered", Line.Answered { event_id = id; reply_ts = ts "1.3" }
+  ; "answered", Line.Answered { event_id = id; reply_ts = ts "1700000001.000003" }
   ; "failed", Line.Failed { event_id = id; reason = Line.Executor Line.Executor_failure.Refused_on_recheck }
   ]
 ;;
@@ -368,7 +368,7 @@ let test_the_store_takes_a_write_only_from_the_claim_that_holds_it () =
     | "answering" -> ok "answering" (Inbox.answering inbox claim ~text:"an answer")
     | "answered" ->
       ok "answering" (Inbox.answering inbox claim ~text:"an answer");
-      ok "answered" (Inbox.answered inbox claim ~reply_ts:(ts "1.3"))
+      ok "answered" (Inbox.answered inbox claim ~reply_ts:(ts "1700000001.000003"))
     | "failed" -> ok "fail" (Inbox.fail inbox claim Line.Executor_failure.Refused_on_recheck)
     | other -> failf "no way to reach %s" other
   in
@@ -378,7 +378,7 @@ let test_the_store_takes_a_write_only_from_the_claim_that_holds_it () =
       |> Result.map (fun (_ : Inbox.closed) -> ())
     | "acting" -> Inbox.mark_acting inbox claim
     | "answering" -> Inbox.answering inbox claim ~text:"an answer"
-    | "answered" -> Inbox.answered inbox claim ~reply_ts:(ts "1.3")
+    | "answered" -> Inbox.answered inbox claim ~reply_ts:(ts "1700000001.000003")
     | "failed" -> Inbox.fail inbox claim Line.Executor_failure.Walk_failed
     | other -> failf "no write %s" other
   in
@@ -461,7 +461,7 @@ let test_a_conversation_takes_one_message_at_a_time () =
   check (option string) "both conversations wait" None (claimed_id inbox old_run);
   ok "answering" (Inbox.answering inbox one ~text:"one");
   check (option string) "an answer being sent still holds the thread" None (claimed_id inbox old_run);
-  ok "answered" (Inbox.answered inbox one ~reply_ts:(ts "1.1"));
+  ok "answered" (Inbox.answered inbox one ~reply_ts:(ts "1700000001.000001"));
   let (_ : Inbox.claim) = claim_of inbox old_run 2 in
   (match Inbox.close_before_answer inbox three Line.Before_answer_cause.Account_busy with
    | Ok Inbox.Put_back -> ()
@@ -626,7 +626,7 @@ let test_a_start_sorts_what_was_left () =
   ok "acting 5" (Inbox.mark_acting inbox (claim 5));
   ok "answering 5" (Inbox.answering inbox (claim 5) ~text:"five");
   ok "answering 6" (Inbox.answering inbox (claim 6) ~text:"six");
-  ok "answered 6" (Inbox.answered inbox (claim 6) ~reply_ts:(ts "6.1"));
+  ok "answered 6" (Inbox.answered inbox (claim 6) ~reply_ts:(ts "1700000006.000001"));
   ok "fail 7" (Inbox.fail inbox (claim 7) Line.Executor_failure.Size_refused);
   receive inbox (message (conversation 9) 9);
   let restarted_base, restarted = restart base_path in
@@ -672,7 +672,7 @@ let test_a_start_refuses_a_run_that_already_claimed () =
   check string "its claim is left alone" (claimed_by run) (state_of inbox 3);
   let (_ : string), restarted = restart base_path in
   refused "in a later process" restarted;
-  ok "its walks go on" (Inbox.answered inbox two ~reply_ts:(ts "2.1"));
+  ok "its walks go on" (Inbox.answered inbox two ~reply_ts:(ts "1700000002.000001"));
   ok "and close" (Inbox.fail inbox one Line.Executor_failure.Walk_failed);
   ok "and end" (Inbox.fail inbox three Line.Executor_failure.Runtime_refused)
 ;;
@@ -761,7 +761,7 @@ let test_a_bad_row_stops_the_load_at_its_byte () =
   with_base_path (fun base_path ->
     append_raw base_path (Wire.to_row (Line.Received (message (thread_key "1700000000.000001") 1)));
     let offset = String.length (file_bytes base_path) in
-    append_raw base_path (Wire.to_row (Line.Answered { event_id = event 9; reply_ts = ts "9.9" }));
+    append_raw base_path (Wire.to_row (Line.Answered { event_id = event 9; reply_ts = ts "1700000009.000009" }));
     match Inbox.load ~base_path ~engine_name with
     | Error (Inbox.Bad_row { offset = at; problem = Inbox.Refused_row (Table.Illegal _); path = _ }) ->
       check int "the refused row's byte" offset at

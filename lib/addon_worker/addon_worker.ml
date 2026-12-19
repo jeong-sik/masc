@@ -197,6 +197,23 @@ let output_schema =
 let input_schema =
   closed [ "binding", typed "object"; "sources", array (typed "object") ] [ "binding"; "sources" ]
 
+let nonempty_text = `Assoc [ "type", `String "string"; "minLength", `Int 1 ]
+
+let context_schema =
+  closed [ "instance_id", nonempty_text; "incarnation", nonempty_text ] [ "instance_id"; "incarnation" ]
+
+(* A package with an act port gets its context with every observation too
+   (lane_addon_worker_protocol.ml). *)
+let acting_input_schema =
+  closed [ "context", context_schema; "binding", typed "object"; "sources", array (typed "object") ]
+    [ "context"; "binding"; "sources" ]
+
+(* The host refuses Ready unless the act tool requires exactly these three,
+   as closed objects (Lane_addon_action.validate_schema). *)
+let action_input_schema action =
+  closed [ "context", context_schema; "request_id", nonempty_text; "action", action ]
+    [ "context"; "request_id"; "action" ]
+
 type observe =
   Mcp_protocol_eio.Handler.context -> binding:(string * Yojson.Safe.t) list -> source list -> (Yojson.Safe.t, string) result
 
@@ -207,38 +224,99 @@ let text_result ?structured ~is_error text : S.tool_result =
 let non_finite = "JSON data must contain only finite numbers"
 
 (* Every refusal goes back as an error result whose text is the reason. *)
-let call (observe : observe) context arguments =
+let answer arguments read =
   match arguments with
   | None | Some (`Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _) ->
-    Ok (text_result ~is_error:true "arguments must be an object")
+    text_result ~is_error:true "arguments must be an object"
   | Some (`Assoc fields as arguments) ->
     let answer =
       if not (finite arguments) then Error non_finite
       else
-        let* binding = object_value "binding" (field fields "binding") in
-        let* sources = sources_of_json (field fields "sources") in
-        let* output = observe context ~binding sources in
+        let* output = read fields in
         if finite output then Ok output else Error non_finite in
-    Ok (match answer with
-      | Ok output -> text_result ~structured:output ~is_error:false (Yojson.Safe.to_string output)
-      | Error reason -> text_result ~is_error:true reason)
+    match answer with
+    | Ok output -> text_result ~structured:output ~is_error:false (Yojson.Safe.to_string output)
+    | Error reason -> text_result ~is_error:true reason
 
-let contained observe context arguments =
-  match call observe context arguments with
-  | result -> result
+(* An exception becomes an error result that names it, so the worker keeps
+   serving; cancellation still unwinds. *)
+let contained ~tool read arguments =
+  match answer arguments read with
+  | result -> Ok result
   | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
-  | exception exn ->
-    Ok (text_result ~is_error:true ("lane_observe raised " ^ Printexc.to_string exn))
+  | exception exn -> Ok (text_result ~is_error:true (tool ^ " raised " ^ Printexc.to_string exn))
 
-let server ~name ~version ~description ~samples observe =
-  let tool : S.tool =
-    { name = "lane_observe"; description = Some description; input_schema;
-      output_schema = Some output_schema; title = None; icon = None; execution = None;
-      annotations = Some { title = None; read_only_hint = Some (not samples);
-                           destructive_hint = Some false; idempotent_hint = Some (not samples);
-                           open_world_hint = Some samples } } in
+let observe_tool ~description ~input_schema ~samples : S.tool =
+  { name = "lane_observe"; description = Some description; input_schema;
+    output_schema = Some output_schema; title = None; icon = None; execution = None;
+    annotations = Some { title = None; read_only_hint = Some (not samples);
+                         destructive_hint = Some false; idempotent_hint = Some (not samples);
+                         open_world_hint = Some samples } }
+
+let server ~name ~version ~description ~samples (observe : observe) =
   Stdio_server.create ~name ~version ()
-  |> Stdio_server.add_tool tool (fun context _name arguments -> contained observe context arguments)
+  |> Stdio_server.add_tool (observe_tool ~description ~input_schema ~samples)
+    (fun context _name -> contained ~tool:"lane_observe" (fun fields ->
+       let* binding = object_value "binding" (field fields "binding") in
+       let* sources = sources_of_json (field fields "sources") in
+       observe context ~binding sources))
+
+type context = { instance_id : string; incarnation : string }
+
+(* Exactly these keys: a field the host did not send is refused, not read. *)
+let exact name keys fields =
+  if List.sort String.compare (List.map fst fields) = List.sort String.compare keys then Ok ()
+  else Error (name ^ " has missing or unexpected fields")
+
+let context_of_json value =
+  let* fields = object_value "context" value in
+  let* () = exact "context" [ "instance_id"; "incarnation" ] fields in
+  let* instance_id = nonempty "context.instance_id" (field fields "instance_id") in
+  let* incarnation = nonempty "context.incarnation" (field fields "incarnation") in
+  Ok { instance_id; incarnation }
+
+type answer = {
+  status : Lane_action_wire.package_status;
+  result : Yojson.Safe.t;
+  rows : Yojson.Safe.t list;
+  coverage : Yojson.Safe.t list;
+}
+
+let answer_json answer =
+  `Assoc [ "status", Lane_action_wire.status_json answer.status; "result", answer.result;
+           "output", `Assoc [ "rows", `List answer.rows; "coverage", `List answer.coverage ] ]
+
+type action = {
+  tool : string;
+  description : string;
+  input_schema : Yojson.Safe.t;
+  act : context -> request_id:string -> (string * Yojson.Safe.t) list -> (answer, string) result;
+}
+
+type acting_observe =
+  context -> binding:(string * Yojson.Safe.t) list -> source list -> (Yojson.Safe.t, string) result
+
+let acting_server ~name ~version ~description (observe : acting_observe) action =
+  let act_tool : S.tool =
+    { name = action.tool; description = Some action.description;
+      input_schema = action_input_schema action.input_schema; output_schema = None; title = None;
+      icon = None; execution = None; annotations = None } in
+  Stdio_server.create ~name ~version ()
+  |> Stdio_server.add_tool
+    (observe_tool ~description ~input_schema:acting_input_schema ~samples:false)
+    (fun _context _name -> contained ~tool:"lane_observe" (fun fields ->
+       let* () = exact "observation" [ "context"; "binding"; "sources" ] fields in
+       let* context = context_of_json (field fields "context") in
+       let* binding = object_value "binding" (field fields "binding") in
+       let* sources = sources_of_json (field fields "sources") in
+       observe context ~binding sources))
+  |> Stdio_server.add_tool act_tool (fun _context _name -> contained ~tool:action.tool (fun fields ->
+       let* () = exact action.tool [ "context"; "request_id"; "action" ] fields in
+       let* context = context_of_json (field fields "context") in
+       let* request_id = nonempty "request_id" (field fields "request_id") in
+       let* input = object_value "action" (field fields "action") in
+       let* answer = action.act context ~request_id input in
+       Ok (answer_json answer)))
 
 type server = Stdio_server.t
 

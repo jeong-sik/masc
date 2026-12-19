@@ -72,6 +72,43 @@ val server :
     inside [observe] becomes an error result that names it, so the worker
     keeps serving; cancellation still unwinds. *)
 
+(** {1 Packages with an act port}
+
+    The host sends such a package a [context] with every call: the
+    installation and its incarnation. A key the host does not send is
+    refused. *)
+
+type context = private { instance_id : string; incarnation : string }
+
+type answer = {
+  status : Lane_action_wire.package_status;
+  result : Yojson.Safe.t;
+  rows : Yojson.Safe.t list;
+  coverage : Yojson.Safe.t list;
+}
+(** One act's answer. [status] says what the worker did, with the type the
+    host reads ([Lane_action_wire]). [rows] and [coverage] are the act's
+    output, in the observation's shape. *)
+
+type action = {
+  tool : string;
+  description : string;
+  input_schema : Yojson.Safe.t;
+  act : context -> request_id:string -> (string * Yojson.Safe.t) list -> (answer, string) result;
+}
+(** The act port. [input_schema] is the schema of the [action] object alone;
+    the tool's schema wraps it with [context] and [request_id], as the host
+    requires. [act] gets the [action] object's fields. *)
+
+type acting_observe =
+  context -> binding:(string * Yojson.Safe.t) list -> source list -> (Yojson.Safe.t, string) result
+
+val acting_server :
+  name:string -> version:string -> description:string -> acting_observe -> action -> server
+(** A server with [lane_observe] and the act port, in that order. Neither
+    asks the host's model. Refusals and exceptions go back as error results,
+    as in {!server}. *)
+
 val run : server -> stdin:_ Eio.Flow.source -> stdout:_ Eio.Flow.sink -> unit
 (** Serve over stdio until the host closes it. Each line from the host is
     read whole: the host bounds what it sends (sources and model answers

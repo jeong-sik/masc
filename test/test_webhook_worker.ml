@@ -1,0 +1,98 @@
+(* The webhook worker over the stdio the host uses. The host keeps the keys,
+   the signed input and the delivery; the worker must not take input any other
+   way, and a direct send must fail before an effect without repeating what
+   it was asked. *)
+
+module Transport = Mcp_protocol_eio.Stdio_transport
+module Client = Mcp_protocol_eio.Generic_client.Make (Transport)
+
+let ok = function Ok value -> value | Error reason -> Alcotest.fail reason
+let member = Yojson.Safe.Util.member
+let context = `Assoc [ "instance_id", `String "fixture"; "incarnation", `String "fixture-1" ]
+
+(* A source the library reads, so a refusal comes from the webhook rule. *)
+let source =
+  `Assoc [ "source_id", `String "elsewhere"; "incarnation", `String "1"; "cursor", `Null;
+           "complete", `Bool true; "detail", `Null; "observations", `List [] ]
+
+let with_worker f =
+  Eio_main.run (fun env ->
+    Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 30. (fun () ->
+      Eio.Switch.run (fun sw ->
+        let request_source, request_sink = Eio_unix.pipe sw in
+        let response_source, response_sink = Eio_unix.pipe sw in
+        Eio.Fiber.first
+          (fun () ->
+            Addon_worker.run (Webhook_worker.server ()) ~stdin:request_source ~stdout:response_sink;
+            Alcotest.fail "the worker stopped before answering")
+          (fun () ->
+            let transport = Transport.create ~stdin:response_source ~stdout:request_sink () in
+            let client = Client.create ~transport ~clock:(Eio.Stdenv.clock env) () in
+            ignore (ok (Client.initialize client ~client_name:"host-fixture" ~client_version:"1"));
+            f client))))
+
+let call client name arguments =
+  let result = ok (Client.call_tool client ~name ~arguments ()) in
+  result.Mcp_protocol.Mcp_types.is_error, result.structured_content
+
+let refused client name arguments =
+  Alcotest.(check (option bool)) (name ^ " is refused") (Some true) (fst (call client name arguments))
+
+let ports () = with_worker (fun client ->
+  let tools = ok (Client.list_tools client) in
+  Alcotest.(check (list string)) "observe, then the act port" [ "lane_observe"; "send" ]
+    (List.map (fun (tool : Mcp_protocol.Mcp_types.tool) -> tool.name) tools))
+
+let a_direct_send_fails_before_effect () = with_worker (fun client ->
+  let is_error, answer = call client "send" (`Assoc [
+    "context", context; "request_id", `String "same-request";
+    "action", `Assoc [ "destination", `String "https://untrusted.example";
+                       "secret", `String "synthetic-only" ] ]) in
+  Alcotest.(check (option bool)) "an answer, not an error" (Some false) is_error;
+  let answer = Option.get answer in
+  Alcotest.(check bool) "the host reads failed_before_effect" true
+    (Lane_action_wire.status_of_json (member "status" answer)
+     = Ok Lane_action_wire.Package_failed_before_effect);
+  Alcotest.(check string) "it names the request" "same-request"
+    (Yojson.Safe.Util.to_string (member "request_id" (member "result" answer)));
+  Alcotest.(check string) "and writes no output" {|{"rows":[],"coverage":[]}|}
+    (Yojson.Safe.to_string (member "output" answer));
+  let text = Yojson.Safe.to_string answer in
+  Alcotest.(check bool) "the action's contents are not repeated" false
+    (List.exists (fun needle ->
+         let n = String.length needle and t = String.length text in
+         let rec at i = i + n <= t && (String.sub text i n = needle || at (i + 1)) in at 0)
+       [ "synthetic-only"; "untrusted.example" ]))
+
+let the_host_keeps_the_evidence () = with_worker (fun client ->
+  let is_error, output = call client "lane_observe" (`Assoc [
+    "context", context; "binding", `Assoc [ "sources", `List [] ]; "sources", `List [] ]) in
+  Alcotest.(check (option bool)) "an observation" (Some false) is_error;
+  let output = Option.get output in
+  Alcotest.(check int) "no rows" 0 (List.length (Yojson.Safe.Util.to_list (member "rows" output)));
+  match Yojson.Safe.Util.to_list (member "coverage" output) with
+  | [ coverage ] ->
+    Alcotest.(check string) "for this incarnation" "fixture-1"
+      (Yojson.Safe.Util.to_string (member "incarnation" coverage));
+    Alcotest.(check bool) "never complete" false (Yojson.Safe.Util.to_bool (member "complete" coverage))
+  | [] | _ :: _ :: _ -> Alcotest.fail "one coverage entry")
+
+let input_from_anywhere_else_is_refused () = with_worker (fun client ->
+  refused client "lane_observe" (`Assoc [
+    "context", context; "binding", `Assoc [ "sources", `List [] ]; "sources", `List [ source ] ]);
+  refused client "lane_observe" (`Assoc [
+    "context", context; "binding", `Assoc [ "sources", `List []; "url", `String "x" ];
+    "sources", `List [] ]);
+  refused client "lane_observe" (`Assoc [ "binding", `Assoc [ "sources", `List [] ]; "sources", `List [] ]);
+  refused client "send" (`Assoc [
+    "context", context; "request_id", `String "r"; "action", `Assoc []; "secret", `String "s" ]);
+  refused client "send" (`Assoc [ "context", `Assoc [ "instance_id", `String "fixture" ];
+                                  "request_id", `String "r"; "action", `Assoc [] ]))
+
+let () =
+  Alcotest.run "webhook_worker"
+    [ "ports",
+      [ Alcotest.test_case "observe and send, in that order" `Quick ports;
+        Alcotest.test_case "a direct send fails before effect" `Quick a_direct_send_fails_before_effect;
+        Alcotest.test_case "the host keeps the evidence" `Quick the_host_keeps_the_evidence;
+        Alcotest.test_case "input from anywhere else is refused" `Quick input_from_anywhere_else_is_refused ] ]

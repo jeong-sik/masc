@@ -5943,5 +5943,6 @@
 (include stanzas/test_radio_clock_wire.inc)
 (include stanzas/test_lane_action_wire.inc)
 (include stanzas/test_addon_worker.inc)
+(include stanzas/test_webhook_worker.inc)
 (include stanzas/test_keeper_fork_account_seat.inc)
 (include stanzas/test_keeper_tool_effect.inc)

@@ -257,14 +257,20 @@ let a_local_day_turns_at_the_zones_midnight () =
   let day at = Row.iso_date (ok "local day" (Row.local_day at seoul)) in
   Alcotest.(check (list string)) "days" [ "2026-10-06"; "2026-10-06"; "2026-10-07"; "2026-10-07" ]
     (List.map day [ midnight -. 1.; 1791298799.999999; 1791298799.9999995; midnight ]);
-  Alcotest.(check string) "UTC" "2026-10-06" (Row.iso_date (ok "UTC" (Row.local_day midnight (zone "UTC"))))
+  Alcotest.(check string) "UTC" "2026-10-06" (Row.iso_date (ok "UTC" (Row.local_day midnight (zone "UTC"))));
+  (* -5e-07 is -0.5 microseconds exactly: half to even keeps 1970-01-01;
+     the next float down rounds to -1 and borrows a second. *)
+  Alcotest.(check (list string)) "half a microsecond before 1970" [ "1970-01-01"; "1969-12-31" ]
+    (List.map (fun at -> Row.iso_date (ok "epoch" (Row.local_day at (zone "UTC")))) [ -5e-07; -5.000000000000001e-07 ])
 
 (* Python's json.dumps escapes every character past ASCII in a row id's input. *)
 let a_row_id_is_the_python_workers () =
   Alcotest.(check string) "topic" "f459fe8dfa49aef5642f7f3be01ae3f85ec66a0b1545fd8b4339c60a8e879e61"
     (Row.stable_id Row.Topics "원장 🧾");
   Alcotest.(check string) "quotes" "aab40905361fa8b5282334fffd6ec2e3917f6a4da71bd8d3723401da77cf7eb6"
-    (Row.stable_id Row.Questions {|s01/q"1\|})
+    (Row.stable_id Row.Questions {|s01/q"1\|});
+  Alcotest.(check string) "control characters" "27f9830d4dcc011157a8755a0424b056e76faa361526b9b79af9b82073d0962a"
+    (Row.stable_id Row.Topics "del\x7fend\ttab")
 
 (* Python raised OverflowError for a date before 0001-01-01: the local day
    of an answer, and the start of a window computed for a graded answer. *)

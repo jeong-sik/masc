@@ -3,6 +3,7 @@
     codebase. Issue #8414. *)
 let runtime_toml_filename = "runtime.toml"
 let candle_toml_filename = "candle.toml"
+let places_toml_filename = "places.toml"
 
 type source =
   | Local_masc
@@ -329,6 +330,7 @@ let candle_toml_path_for_base_path ~base_path =
     (config_root_path_for_base_path ~base_path)
     candle_toml_filename
 
+
 let keeper_toml_suffix = ".toml"
 let keeper_toml_filename name = name ^ keeper_toml_suffix
 
@@ -400,6 +402,14 @@ let masc_root ~base_path =
 
 let auth_dir ~base_path =
   Common.auth_dir_from_base_path ~base_path
+
+let operator_dirname = "operator"
+
+let operator_dir ~base_path = Filename.concat (masc_root ~base_path) operator_dirname
+
+let places_toml_path_for_base_path ~base_path =
+  Filename.concat (operator_dir ~base_path) places_toml_filename
+;;
 
 let credentials_dirname = "credentials"
 

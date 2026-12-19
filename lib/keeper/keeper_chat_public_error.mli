@@ -9,6 +9,7 @@ type kind =
   | Native_call_unsettled | Store_fenced | Store_commit_unknown | Store_unreadable
   | Owner_unavailable | Owner_stopping
   | Interrupt_failed | Operation_forbidden | Keeper_paused | Keeper_not_started | Unknown_keeper
+  | Keeper_no_runtime | Turn_not_allowed | Access_unreadable
   | Journal_unreadable | Journal_corrupt | Journal_unsupported_version | Journal_missing | Journal_pruned
   | Cursor_refusal of Keeper_chat_event_log.cursor_refusal
 
@@ -43,7 +44,9 @@ val pre_acceptance : kind -> pre_acceptance
     [Store_commit_unknown] stays [Acceptance_unknown]: the Owner may have
     committed before its store failed. [Keeper_not_started] is
     [Not_accepted]: a new message for a Keeper that only an operator starts
-    is refused before the Owner is asked to record it. *)
+    is refused before the Owner is asked to record it. [Keeper_no_runtime],
+    [Turn_not_allowed] and [Access_unreadable] are [Not_accepted]: the route
+    refuses a person Keeper's caller before anything is queued. *)
 
 val of_command_error : Keeper_owner_registry.command_error -> kind
 (** The kind every surface answers a typed Owner command failure with: the

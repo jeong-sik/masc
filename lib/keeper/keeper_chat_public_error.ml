@@ -3,6 +3,7 @@ type kind =
   | Native_call_unsettled | Store_fenced | Store_commit_unknown | Store_unreadable
   | Owner_unavailable | Owner_stopping
   | Interrupt_failed | Operation_forbidden | Keeper_paused | Keeper_not_started | Unknown_keeper
+  | Keeper_no_runtime | Turn_not_allowed | Access_unreadable
   | Journal_unreadable | Journal_corrupt | Journal_unsupported_version | Journal_missing | Journal_pruned
   | Cursor_refusal of Keeper_chat_event_log.cursor_refusal
 [@@deriving enumerate]
@@ -25,6 +26,9 @@ let code = function
   | Keeper_paused -> "keeper_paused"
   | Keeper_not_started -> "keeper_not_started"
   | Unknown_keeper -> "unknown_keeper"
+  | Keeper_no_runtime -> "keeper_no_runtime"
+  | Turn_not_allowed -> "turn_not_allowed"
+  | Access_unreadable -> "access_unreadable"
   | Journal_unreadable -> "journal_unreadable"
   | Journal_corrupt -> "journal_corrupt"
   | Journal_unsupported_version -> "journal_unsupported_version"
@@ -50,6 +54,12 @@ let message = function
   | Keeper_not_started ->
     "The Keeper is off and does not start by itself; the message was not accepted. Start the Keeper, then send the message again."
   | Unknown_keeper -> "The Keeper was not found."
+  | Keeper_no_runtime ->
+    "The Keeper has no Runtime; the message was not accepted. Give the Keeper a Runtime, then send the message again."
+  | Turn_not_allowed ->
+    "Your access does not let this Keeper run a turn now; the message was not accepted."
+  | Access_unreadable ->
+    "Account access could not be read; the message was not accepted. Send it again later."
   | Journal_unreadable -> "The event journal is unavailable."
   | Journal_corrupt -> "The event journal requires operator attention."
   | Journal_unsupported_version -> "This server does not support the stored event journal version."
@@ -71,7 +81,8 @@ type pre_acceptance =
    keeps the client's operation held until it reads the operation back. *)
 let pre_acceptance = function
   | Invalid_input | Unknown_operation | Not_queued | Owner_stopping | Owner_unavailable
-  | Store_fenced | Store_unreadable | Keeper_not_started ->
+  | Store_fenced | Store_unreadable | Keeper_not_started
+  | Keeper_no_runtime | Turn_not_allowed | Access_unreadable ->
     Not_accepted
   | Idempotency_conflict | Native_call_unsettled | Store_commit_unknown | Interrupt_failed
   | Operation_forbidden | Keeper_paused | Unknown_keeper

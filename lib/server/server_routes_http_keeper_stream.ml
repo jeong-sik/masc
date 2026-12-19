@@ -3913,6 +3913,89 @@ let admit_to_unstarted_keeper ~state ~base_path ~keeper_name operation_id =
     | Error error -> Error (`Owner error))
 ;;
 
+(* The person a stored operation was admitted with, as the encoder that wrote
+   its source chose: the same choice rebuilds the same source, so the store
+   reads the operation back by its digest. *)
+let person_of_stored_source (source : Keeper_chat_operation_payload.decoded_source) =
+  match source.person_caller with
+  | Some caller -> Person_keeper_caller caller
+  | None ->
+    (match source.dashboard_sender with
+     | Some writer -> Writer writer
+     | None -> No_person)
+;;
+
+(* A message the store already holds is served as before, as
+   [admit_to_unstarted_keeper] does: a client that sends its id again reads
+   that operation back with the person it was admitted with, even if the
+   owner's access changed since. Only a new message is refused. *)
+let admit_dashboard_person ~base_path ~keeper_name ~principal ~pat_binding sender operation_id =
+  match dashboard_person ~keeper_name ~principal ~pat_binding sender with
+  | Ok person -> Ok person
+  | Error refusal ->
+    (match Keeper_owner_registry.exact_operation ~base_path ~keeper_name operation_id with
+     | Ok None -> Error (`Caller refusal)
+     | Error error -> Error (`Owner error)
+     | Ok (Some (operation : Keeper_chat_operation.t)) ->
+       Keeper_chat_operation_payload.source_of_json operation.source
+       |> Result.map person_of_stored_source
+       |> Result.map_error (fun detail -> `Input detail))
+;;
+
+(* What the person a dashboard message names hears when the route does not
+   admit them as a person Keeper's caller. The route's gate lets only the
+   Keeper's owner through, so the refusal is about the owner's own Keeper:
+   it has no Runtime, their access does not allow the turn now, or the
+   access record could not be read. Nothing was queued for this attempt. *)
+let denied_kind : Authz_decision.deny_reason -> Server_keeper_chat_public_error.kind = function
+  | Authz_decision.Authorization_uncertain -> Access_unreadable
+  | Authz_decision.Principal_inactive _
+  | Authz_decision.Auth_binding_inactive
+  | Authz_decision.Membership_inactive _
+  | Authz_decision.Pat_expired
+  | Authz_decision.Pat_scope_not_explicit
+  | Authz_decision.Invocation_not_allowed
+  | Authz_decision.Initiator_grant_not_current _
+  | Authz_decision.Executor_grant_not_current _
+  | Authz_decision.Runtime_unavailable _
+  | Authz_decision.Provider_account_unavailable _
+  | Authz_decision.Runtime_out_of_scope _
+  | Authz_decision.Channel_out_of_scope _
+  | Authz_decision.Effects_out_of_scope _
+  | Authz_decision.Revocation_pending _
+  | Authz_decision.Dependencies_not_cleared -> Turn_not_allowed
+;;
+
+let caller_refusal_kind : Runtime_account_access.refusal -> Server_keeper_chat_public_error.kind =
+  function
+  | Runtime_account_access.Turn_refused (Authz_keeper_turn.No_authorized_runtime _) ->
+    Keeper_no_runtime
+  | Runtime_account_access.Turn_refused (Authz_keeper_turn.Denied reason) -> denied_kind reason
+  | Runtime_account_access.Not_published
+  | Runtime_account_access.Zone_uncertain _
+  | Runtime_account_access.Turn_refused Authz_keeper_turn.Not_bootstrapped ->
+    Access_unreadable
+  | Runtime_account_access.Turn_refused (Authz_keeper_turn.Keeper_not_made _)
+  | Runtime_account_access.No_operator
+  | Runtime_account_access.No_operator_keeper _
+  | Runtime_account_access.Operator_cannot_use_person_home
+  | Runtime_account_access.Operator_cannot_use_person_runtime _
+  | Runtime_account_access.Not_the_assigned_runtime _
+  | Runtime_account_access.Runtime_lent
+  | Runtime_account_access.Not_active _
+  | Runtime_account_access.No_membership _
+  | Runtime_account_access.Home_unresolved _
+  | Runtime_account_access.Not_a_declared_home
+  | Runtime_account_access.Not_the_account_home _
+  | Runtime_account_access.Not_the_account_integration _
+  | Runtime_account_access.Not_the_account_key _
+  | Runtime_account_access.Account_key_unusable _
+  | Runtime_account_access.Home_asks_for_environment _
+  | Runtime_account_access.Account_unavailable _
+  | Runtime_account_access.Host_account _ ->
+    Turn_not_allowed
+;;
+
 (* The RUN_ERROR a refused submit answers with: the public failure, with the
    detail in the server log under the same incident id. *)
 let submit_refusal_frame ~keeper_name ~operation_id refusal =
@@ -3936,7 +4019,8 @@ let submit_refusal_frame ~keeper_name ~operation_id refusal =
       public
     | `Caller refusal ->
       let public =
-        Server_keeper_chat_public_error.make ~incident_id:operation_id Operation_forbidden
+        Server_keeper_chat_public_error.make ~incident_id:operation_id
+          (caller_refusal_kind refusal)
       in
       Log.Keeper.warn "keeper_chat_submit incident_id=%s code=%s detail=%s"
         public.incident_id public.code
@@ -4091,8 +4175,8 @@ let handle_keeper_chat_stream ~sw ~clock ~principal ~pat_binding state request r
         @@ fun () ->
         let open Result.Syntax in
         let* person =
-          dashboard_person ~keeper_name:payload.name ~principal ~pat_binding payload.sender
-          |> Result.map_error (fun refusal -> `Caller refusal)
+          admit_dashboard_person ~base_path ~keeper_name:payload.name ~principal ~pat_binding
+            payload.sender payload.request_id
         in
         let* source =
           operation_source_of_payload

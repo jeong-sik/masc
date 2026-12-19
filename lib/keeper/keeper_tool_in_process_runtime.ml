@@ -1201,6 +1201,13 @@ type connector_post_replay = Keeper_connector_post_replay.connector_post_replay 
       ; files : Keeper_surface_post.discord_files
       ; reply_to_message_id : string option
       }
+  | Replay_discord_ask_post of
+      { input : Yojson.Safe.t
+      ; ask_id : string
+      ; channel_id : string
+      ; content : string
+      ; reply_to_message_id : string option
+      }
   | Replay_slack_post of
       { input : Yojson.Safe.t
       ; channel_id : string
@@ -1716,55 +1723,7 @@ let replay_connector_post_with_senders
          (Printf.sprintf "%s send partly applied: %s" connector detail))
   in
   fun replay ->
-  match replay with
-  | Replay_native_post {input;route;content} ->
-    with_connector_post_gate_execution ~config ~meta ?continuation_channel
-      ?gate_context ?gate_grant ~input
-      ~call_summary:(connector_post_call_summary replay)
-    @@ fun () ->
-    let observe =
-      let observe = post (match Keeper_native_origin_reply.protocol route with
-        | `Telegram -> Telegram | `Imessage -> Imessage) in
-      (* The timeline reads no text for these two services. *)
-      fun ?row:_ outcome -> observe outcome in
-    let connector = Keeper_native_origin_reply.connector route in
-    (match Keeper_native_origin_reply.check_binding ~keeper_name:meta.name route with
-     | Error detail -> observe Not_sent; fail connector
-         ~effect_disposition:Tool_result.Proven_pre_effect detail
-     | Ok () ->
-       match Eio_context.get_clock_opt () with
-       | None -> observe Not_sent; fail connector
-           ~effect_disposition:Tool_result.Proven_pre_effect "native reply requires the runtime clock"
-       | Some clock ->
-         let append content =
-           Keeper_chat_store.append_assistant_message_result
-             ~base_dir:config.Workspace.base_path ~keeper_name:meta.name ~content
-             ~conversation_id:(Keeper_native_origin_reply.conversation_id route)
-             ~surface:(Keeper_native_origin_reply.surface route) ?turn_ref () in
-         let parts = ref [] in
-         let record_unfinished () = record_unfinished ~observe ~between:"" ~append !parts in
-         match
-           sending ~stopped:(fun () -> ignore (record_unfinished () : (unit, string) result))
-             (fun () ->
-               Keeper_native_origin_reply.send ~clock route ~content
-                 ~on_posted:(fun text -> parts := text :: !parts))
-         with
-         | Error detail ->
-           (match record_unfinished (), !parts with
-            | Error persist_detail, _ ->
-              fail_partial connector
-                (detail ^ "; local chat persistence of the posted part also failed: "
-                 ^ persist_detail)
-            | Ok (), _ :: _ -> fail_partial connector detail
-            | Ok (), [] ->
-              fail connector ~effect_disposition:Tool_result.Effect_outcome_unknown detail)
-         | Ok () ->
-           match record_sent ~observe Confirmed (fun () -> append content) with
-           | Error detail -> fail_after_effect connector
-               ("message sent, but local chat persistence failed: " ^ detail)
-           | Ok () -> succeed connector ())
-  | Replay_discord_post
-      { input; channel_id; content; mention_user_ids; files; reply_to_message_id } ->
+  let discord_post ~input ~channel_id ~content ~mention_user_ids ~files ~reply_to_message_id =
     with_connector_post_gate_execution
       ~config
       ~meta
@@ -1890,6 +1849,63 @@ let replay_connector_post_with_senders
             Keeper_surface_post.discord_label
             ("message sent, but local chat persistence failed: " ^ detail)
         | Ok () -> succeed Keeper_surface_post.discord_label ~message_id ())))
+  in
+  match replay with
+  | Replay_native_post {input;route;content} ->
+    with_connector_post_gate_execution ~config ~meta ?continuation_channel
+      ?gate_context ?gate_grant ~input
+      ~call_summary:(connector_post_call_summary replay)
+    @@ fun () ->
+    let observe =
+      let observe = post (match Keeper_native_origin_reply.protocol route with
+        | `Telegram -> Telegram | `Imessage -> Imessage) in
+      (* The timeline reads no text for these two services. *)
+      fun ?row:_ outcome -> observe outcome in
+    let connector = Keeper_native_origin_reply.connector route in
+    (match Keeper_native_origin_reply.check_binding ~keeper_name:meta.name route with
+     | Error detail -> observe Not_sent; fail connector
+         ~effect_disposition:Tool_result.Proven_pre_effect detail
+     | Ok () ->
+       match Eio_context.get_clock_opt () with
+       | None -> observe Not_sent; fail connector
+           ~effect_disposition:Tool_result.Proven_pre_effect "native reply requires the runtime clock"
+       | Some clock ->
+         let append content =
+           Keeper_chat_store.append_assistant_message_result
+             ~base_dir:config.Workspace.base_path ~keeper_name:meta.name ~content
+             ~conversation_id:(Keeper_native_origin_reply.conversation_id route)
+             ~surface:(Keeper_native_origin_reply.surface route) ?turn_ref () in
+         let parts = ref [] in
+         let record_unfinished () = record_unfinished ~observe ~between:"" ~append !parts in
+         match
+           sending ~stopped:(fun () -> ignore (record_unfinished () : (unit, string) result))
+             (fun () ->
+               Keeper_native_origin_reply.send ~clock route ~content
+                 ~on_posted:(fun text -> parts := text :: !parts))
+         with
+         | Error detail ->
+           (match record_unfinished (), !parts with
+            | Error persist_detail, _ ->
+              fail_partial connector
+                (detail ^ "; local chat persistence of the posted part also failed: "
+                 ^ persist_detail)
+            | Ok (), _ :: _ -> fail_partial connector detail
+            | Ok (), [] ->
+              fail connector ~effect_disposition:Tool_result.Effect_outcome_unknown detail)
+         | Ok () ->
+           match record_sent ~observe Confirmed (fun () -> append content) with
+           | Error detail -> fail_after_effect connector
+               ("message sent, but local chat persistence failed: " ^ detail)
+           | Ok () -> succeed connector ())
+  | Replay_discord_post
+      { input; channel_id; content; mention_user_ids; files; reply_to_message_id } ->
+    discord_post ~input ~channel_id ~content ~mention_user_ids ~files ~reply_to_message_id
+  (* A question post goes out as a Keeper's Discord post does, with no one
+     named and no file. *)
+  | Replay_discord_ask_post
+      { input; ask_id = (_ : string); channel_id; content; reply_to_message_id } ->
+    discord_post ~input ~channel_id ~content ~mention_user_ids:[]
+      ~files:Keeper_surface_post.Text_only ~reply_to_message_id
   | Replay_slack_post
       { input; channel_id; thread_ts; content; blocks; mention_user_ids; files } ->
     with_connector_post_gate_execution
@@ -2977,13 +2993,19 @@ let handle_surface_slack_session_with_outcome
             { Keeper_surface_slack_session.channel_id; thread_ts; action }))
 ;;
 
-let handle_surface_post_with_outcome
+(* [ask_id] is set only by masc's question post ([post_ask_to_discord]), whose
+   arguments name no one and carry no file; the Discord post then goes for
+   approval in the question-post form. A Keeper's own arguments never carry
+   that field, and the exported [handle_surface_post_with_outcome] takes no
+   [ask_id]. *)
+let surface_post_with_outcome
       ~config
       ~(meta : keeper_meta)
       ?turn_ref
       ?continuation_channel
       ?gate_context
       ?gate_grant
+      ?ask_id
       ~args
       ()
   =
@@ -3010,7 +3032,20 @@ let handle_surface_post_with_outcome
     | "" -> None
     | id -> Some id
   in
-  if surface = "" then
+  let carries_question_mark =
+    match args with
+    | `Assoc fields -> List.mem_assoc Keeper_connector_post_replay.ask_id_field fields
+    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false
+  in
+  if carries_question_mark then
+    fail
+      ~class_:Tool_result.Policy_rejection
+      ~effect_disposition:Tool_result.Proven_pre_effect
+      (Keeper_surface_post.error_json
+         (Printf.sprintf
+            "%s is not an argument: only masc's own question post carries it."
+            Keeper_connector_post_replay.ask_id_field))
+  else if surface = "" then
     fail
       ~class_:Tool_result.Policy_rejection
       ~effect_disposition:Tool_result.Proven_pre_effect
@@ -3271,15 +3306,35 @@ let handle_surface_post_with_outcome
           ~effect_disposition:Tool_result.Proven_pre_effect
           (Keeper_surface_post.error_json message)
       | Ok () ->
-      let input =
-        connector_post_gate_input
-          ~connector:surface
-          ~channel_id
-          ~content:safe_content
-          ~mention_user_ids
-          ?reply_to_message_id
-          ~discord_files
-          ()
+      let replay =
+        match ask_id with
+        | Some ask_id ->
+          Replay_discord_ask_post
+            { input =
+                Keeper_connector_post_replay.discord_ask_post_gate_input ~ask_id
+                  ~channel_id ~content:safe_content ?reply_to_message_id ()
+            ; ask_id
+            ; channel_id
+            ; content = safe_content
+            ; reply_to_message_id
+            }
+        | None ->
+          Replay_discord_post
+            { input =
+                connector_post_gate_input
+                  ~connector:surface
+                  ~channel_id
+                  ~content:safe_content
+                  ~mention_user_ids
+                  ?reply_to_message_id
+                  ~discord_files
+                  ()
+            ; channel_id
+            ; content = safe_content
+            ; mention_user_ids
+            ; files = discord_files
+            ; reply_to_message_id
+            }
       in
       replay_connector_post_with_outcome
         ~config
@@ -3288,14 +3343,7 @@ let handle_surface_post_with_outcome
         ?continuation_channel
         ?gate_context
         ?gate_grant
-        (Replay_discord_post
-           { input
-           ; channel_id
-           ; content = safe_content
-           ; mention_user_ids
-           ; files = discord_files
-           ; reply_to_message_id
-           })
+        replay
       |> Keeper_tool_execution.with_surface_post_receipt target)
          | Keeper_surface_post.To_slack { channel_id; thread_ts; blocks } ->
       (match
@@ -3342,6 +3390,12 @@ let handle_surface_post_with_outcome
               ; files = slack_files
               })
          |> Keeper_tool_execution.with_surface_post_receipt target))
+;;
+
+let handle_surface_post_with_outcome ~config ~meta ?turn_ref ?continuation_channel
+    ?gate_context ?gate_grant ~args () =
+  surface_post_with_outcome ~config ~meta ?turn_ref ?continuation_channel ?gate_context
+    ?gate_grant ~args ()
 ;;
 
 let handle_voice_with_outcome
@@ -3470,6 +3524,26 @@ let post_ask_to_slack ~config ~meta ?turn_ref ?gate_context ?gate_grant (ask : K
     |> Keeper_ask_slack_message.outcome_json)
 ;;
 
+(* masc posts the question, not the Keeper, through the same binding check,
+   Gate and chat row as a Keeper's Discord post; the approval holds it in the
+   question-post form. *)
+let post_ask_to_discord ~config ~meta ?turn_ref ?gate_context ?gate_grant
+    (ask : Keeper_ask.ask) =
+  Keeper_ask_discord_message.post_args ask
+  |> Option.map (fun args ->
+    surface_post_with_outcome
+      ~config
+      ~meta
+      ?turn_ref
+      ~continuation_channel:ask.continuation
+      ?gate_context
+      ?gate_grant
+      ~ask_id:ask.ask_id
+      ~args
+      ()
+    |> Keeper_ask_discord_message.outcome_json)
+;;
+
 let handle_masc_misc_with_outcome ~(config : Workspace.config) ~(meta : keeper_meta)
     ~(source_context : Keeper_tool_call_log_context.turn_context option)
     ~(continuation_channel : Keeper_continuation_channel.t option)
@@ -3561,6 +3635,7 @@ let handle_masc_misc_with_outcome ~(config : Workspace.config) ~(meta : keeper_m
      Tool_misc.dispatch ?ask_source_turn_ref ?ask_continuation_channel:continuation_channel
        ?ask_discord_origin
        ~post_ask_to_slack:(post_ask_to_slack ~config ~meta ?turn_ref ?gate_context ?gate_grant)
+       ~post_ask_to_discord:(post_ask_to_discord ~config ~meta ?turn_ref ?gate_context ?gate_grant)
        ~lane_access:(Lane_addon_sources.Keeper meta.name)
        ~browser_principal:(Lane_addon_call_context.Keeper meta.name)
        ~keeper_caller:turn_caller ?judged_keeper ctx ~name ~args)

@@ -246,19 +246,14 @@ type fence_kind =
   | Code
 
 let fence_kind tag rest =
-  match String.lowercase_ascii tag with
-  | "mermaid" | "pele" | "xychart" | "xychart-beta" | "pie"
-  | "quadrantchart" | "radar-beta" | "sankey-beta" | "treemap-beta"
-  | "gantt" | "timeline" | "kanban" | "mindmap" | "venn-beta"
-  | "gitgraph" | "wardley" | "ishikawa" | "cynefin" | "agentflow"
-  | "eventmodeling" | "swimlane" | "railroad" | "c4" | "architecture"
-  | "treeview" | "usecase" ->
-      Pele_mermaid
-  | "chart" -> Pele_chart
-  | "svg" -> Pele_svg
-  | "graph" -> Pele_graph
-  | "alphatex" | "atex" -> Score { rhythm = String.equal rest "rhythm" }
-  | _ -> Code
+  if Diagram_fence.is_diagram tag then Pele_mermaid
+  else
+    match String.lowercase_ascii tag with
+    | "chart" -> Pele_chart
+    | "svg" -> Pele_svg
+    | "graph" -> Pele_graph
+    | "alphatex" | "atex" -> Score { rhythm = String.equal rest "rhythm" }
+    | _ -> Code
 
 let span style text = { text; style; hyperlink = None }
 

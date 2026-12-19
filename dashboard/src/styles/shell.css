@@ -1132,6 +1132,8 @@ body:has(.ap-shell[data-mobile="true"]) :where(
   .up-accent-chip,
   .up-tab,
   .set-nav-btn,
+  .set-summary-open,
+  .set-route-lane-fold > summary,
   .ap-touch-label,
   .ap-inc-toggle,
   .wc-period > button,
@@ -1463,8 +1465,15 @@ body:has(.ap-shell[data-mobile="true"]) :where(.wc-link, .ln-pill--interactive, 
   color: var(--fg-3);
 }
 
-@media (max-width: 600px) {
-  .ap-cmdk-dialog { max-height: 82dvh; }
+/* A phone opens the palette from the top bar and taps a command (the palette draws
+   no key hints there). The list runs from the top inset to the bottom one, as
+   Spotlight does: the field stays at the top, above the on-screen keyboard. */
+:where(:root:has(.ap-shell[data-mobile="true"])) {
+  .cmdk-backdrop {
+    padding-top: max(var(--sp-3), env(safe-area-inset-top, 0px));
+    padding-bottom: max(var(--sp-3), env(safe-area-inset-bottom, 0px));
+  }
+  .ap-cmdk-dialog { max-height: 100%; }
   .ap-cmdk-input-row { padding: var(--sp-1) var(--sp-3); }
   .ap-cmdk-close { min-width: 44px; min-height: 44px; }
   .ap-cmdk-item {

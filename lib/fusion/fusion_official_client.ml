@@ -70,9 +70,12 @@ let eio_context () =
 ;;
 
 (* [Runtime_execution.*] carries admission-time config; each adapter has its own
-   config record. The conversions below mirror the keeper path exactly
-   (keeper_claude_code_runtime.ml:224) so a panelist runs the same client the
-   keeper would, minus the parts a panelist has no business using. *)
+   config record. The conversions below mirror the keeper path
+   (keeper_claude_code_runtime.ml) so a panelist runs the same client the
+   keeper would, minus the parts a panelist has no business using. The
+   working folder differs: a panelist runs in [base_dir] with no built-in tool
+   ([Runtime_native_tools.claude_code_default]), a keeper turn in its own
+   folder ([Keeper_native_cwd]). *)
 
 let claude_config ~base_dir ~system_prompt ~output_schema
   ~autocompact_window (execution : Runtime_execution.claude_code)

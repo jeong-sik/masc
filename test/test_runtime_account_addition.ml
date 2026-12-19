@@ -88,9 +88,9 @@ let test_a_declared_home_is_refused () =
   Alcotest.(check string) "a home another provider declares" "already codex_acct1"
     (refused (A.append codex existing))
 
-(* Removing an account keeps its model tables and its home on disk, so adding
-   the same home again would write those tables twice. *)
-let test_a_removed_account's_models_are_named () =
+(* Removing an account takes the model tables only it names, while its home
+   stays on disk, so the same home can be added again. *)
+let test_a_removed_account_is_added_again () =
   let addition = match addition [ "claude-opus-5-5" ] with
     | Ok addition -> addition
     | Error error -> Alcotest.fail (A.error_message error) in
@@ -98,12 +98,36 @@ let test_a_removed_account's_models_are_named () =
                         ~id:(A.provider_id addition) with
     | Ok removed -> removed.text
     | Error error -> Alcotest.fail (Runtime_account_removal.error_message error) in
-  let outcome = match A.append addition removed with
-    | Error (A.Model_declared (_ : string)) -> "model declared"
+  let again = added_text addition removed in
+  Alcotest.(check (list string)) "the account runs its model again" (A.runtime_ids addition)
+    (List.filter_map
+       (fun (b : Runtime_schema.binding) ->
+          if String.equal b.provider_id (A.provider_id addition)
+          then Some (b.provider_id ^ "." ^ b.model_id)
+          else None)
+       (parsed again).bindings)
+
+(* A model table the operator wrote by hand under the account's model key is
+   named rather than written twice. *)
+let test_a_model_table_written_by_hand_is_named () =
+  let addition = match addition [ "claude-opus-5-5" ] with
+    | Ok addition -> addition
+    | Error error -> Alcotest.fail (A.error_message error) in
+  let provider_id = A.provider_id addition in
+  let model_key = match A.runtime_ids addition with
+    | [ runtime_id ] ->
+      let skip = String.length provider_id + 1 in
+      String.sub runtime_id skip (String.length runtime_id - skip)
+    | runtime_ids -> Alcotest.failf "%d runtimes for one model" (List.length runtime_ids) in
+  let by_hand =
+    existing ^ "\n[models.\"" ^ model_key
+    ^ "\"]\napi-name = \"claude-opus-5-5\"\nmax-context = 1000000\ntools-support = true\n" in
+  let outcome = match A.append addition by_hand with
+    | Error (A.Model_declared key) -> "model declared " ^ key
     | Error error -> "other: " ^ A.error_message error
     | Ok (_ : string) -> "appended" in
-  Alcotest.(check string) "the leftover model table refuses, and nothing is written"
-    "model declared" outcome
+  Alcotest.(check string) "the model table refuses, and nothing is written"
+    ("model declared " ^ model_key) outcome
 
 let test_a_selection_outside_the_catalog_is_refused () =
   let refusal = function
@@ -129,8 +153,10 @@ let () =
       , [ Alcotest.test_case "the account runs the models chosen" `Quick
             test_the_account_runs_the_models_chosen
         ; Alcotest.test_case "a declared home is refused" `Quick test_a_declared_home_is_refused
-        ; Alcotest.test_case "a removed account's models are named" `Quick
-            test_a_removed_account's_models_are_named
+        ; Alcotest.test_case "a removed account is added again" `Quick
+            test_a_removed_account_is_added_again
+        ; Alcotest.test_case "a model table written by hand is named" `Quick
+            test_a_model_table_written_by_hand_is_named
         ; Alcotest.test_case "a selection outside the catalog is refused" `Quick
             test_a_selection_outside_the_catalog_is_refused
         ] )

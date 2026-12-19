@@ -1,6 +1,7 @@
 (** A validated, exact lexical child name below a pinned directory
-    capability. Values cannot contain path traversal or alternate component
-    spellings, so they are safe mutation-lease keys. *)
+    capability. Values cannot contain path traversal, alternate component
+    spellings or a NUL, which no file name holds, so they are safe
+    mutation-lease keys. *)
 
 type t
 

@@ -20,3 +20,8 @@ val resolve : workspace:string -> integration_id:string -> cli_path:string ->
 (** A reference from another canonical workspace is refused. After relocation,
     reimport explicitly for new selections; already-saved global File credentials
     remain at their stable user-global paths. *)
+val forget_home : account_home:string -> (unit,error) result
+(** Removes every reference that names [account_home], by its spelling or its
+    real path, whatever workspace and CLI it was scoped to, so no later
+    selection resolves to it. Call it before the home itself is removed. With
+    no registry there is nothing to forget. *)

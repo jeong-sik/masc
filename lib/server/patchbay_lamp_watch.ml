@@ -1,0 +1,101 @@
+module Input = Server_observation_input
+
+(* [Patchbay_runtime.keeper_status] reads the Keeper's registry entry, its
+   shutdown fence and its event queue. A turn's start and finish change the
+   entry's turn observation and send only [Composite]
+   ([Keeper_registry_setup.mark_turn_started], [Keeper_registry.mark_turn_finished]). *)
+let can_move_a_lamp : Input.t -> bool = function
+  | Input.Keeper
+      {
+        keeper = _;
+        change =
+          ( Phase _ | Row | Composite | Turn | Event_queue
+          | Waiting_inventory Keeper_waiting_inventory_broadcast.Event_queue );
+      } ->
+      true
+  | Keeper
+      {
+        keeper = _;
+        change =
+          ( Turn_preview | Chat | Native_tasks | Child_content
+          | Memory_journal | Async_requests | Asks | Tool_approval_waits
+          | Tool_approval_mode
+          | Waiting_inventory
+              Keeper_waiting_inventory_broadcast.(
+                Chat_operation | Approval_count | Approval_detail) );
+      } ->
+      false
+  | Every_keeper_row -> true
+  | Dataset _ | Chat_operation _ | Gate _ | Connector _ | Store _ | Board
+  | Board_attention _ | Execution_invalidated | Agent_core _
+  | Telemetry_sample | Transport_state | Telemetry_gap _ | Keeper_tool_call _
+  | Keeper_approval_audit _ | Workspace_agent_signal _
+  | Workspace_messages _ | Operator_judgment _ ->
+      false
+
+let equal_member_status (a : Patchbay_engine.member_status)
+    (b : Patchbay_engine.member_status) =
+  match (a, b) with
+  | Patchbay_engine.Member_idle, Patchbay_engine.Member_idle
+  | Patchbay_engine.Member_busy, Patchbay_engine.Member_busy
+  | Patchbay_engine.Member_stopped, Patchbay_engine.Member_stopped ->
+      true
+  | ( Patchbay_engine.Member_idle,
+      (Patchbay_engine.Member_busy | Patchbay_engine.Member_stopped) )
+  | ( Patchbay_engine.Member_busy,
+      (Patchbay_engine.Member_idle | Patchbay_engine.Member_stopped) )
+  | ( Patchbay_engine.Member_stopped,
+      (Patchbay_engine.Member_idle | Patchbay_engine.Member_busy) ) ->
+      false
+
+let equal_member (name_a, status_a) (name_b, status_b) =
+  String.equal name_a name_b && equal_member_status status_a status_b
+
+let equal_roster (a : Patchbay_engine.group_roster)
+    (b : Patchbay_engine.group_roster) =
+  Patchbay_first_class.equal_slug a.Patchbay_engine.group_id
+    b.Patchbay_engine.group_id
+  && List.equal equal_member a.Patchbay_engine.members
+       b.Patchbay_engine.members
+
+let equal_lamps = List.equal equal_roster
+
+let watch ~sw ~clock ~changes ~read ~announce =
+  let last = Last_announced.create ~equal:equal_lamps () in
+  let interval_s = Server_observation_retry.initial_delay_s in
+  let config =
+    {
+      (Proactive_refresh.default_config ~label:"patchbay lamps" ~interval_s) with
+      change_read_spacing_s = interval_s;
+    }
+  in
+  Proactive_refresh.start_on_change ~sw ~clock ~changes ~config ~compute:read
+    ~on_result:(fun lamps ->
+      match Last_announced.offer last lamps ~publish:ignore ~announce with
+      | Last_announced.Announced | Unchanged | Not_sent (_ : exn) -> ())
+
+let install ~state ~sw ~clock =
+  Server_observation_refresh.install_scoped ~state ~sw
+    ~install:(fun ~scope ~sw ~is_current ->
+      let config = scope.Mcp_server.config in
+      let base_path = config.base_path in
+      let changes = Eio.Stream.create 1 in
+      let mutex = Stdlib.Mutex.create () in
+      let signal () =
+        Stdlib.Mutex.protect mutex (fun () ->
+            if Eio.Stream.is_empty changes then Eio.Stream.add changes ())
+      in
+      Input.subscribe ~sw ~base_path
+        ~observer_instance_id:(Server_observer_scope.instance_id scope)
+        (fun input -> if can_move_a_lamp input then signal ());
+      watch ~sw ~clock ~changes
+        ~read:(fun () ->
+          let config_root =
+            (Config_dir_resolver.resolve_for_base_path ~base_path).config_root
+              .path
+          in
+          Patchbay_runtime.load_rosters ~base_path ~config_root)
+        ~announce:(fun () ->
+          if is_current () then
+            Workspace_dataset_event.try_announce Workspace_dataset_event.Patchbay
+          else Ok ()))

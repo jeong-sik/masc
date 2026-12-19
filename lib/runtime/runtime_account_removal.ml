@@ -129,6 +129,31 @@ let rec fold_result f acc = function
     fold_result f acc rest
 ;;
 
+(* The loader's layer parsers answer with the error record of their own
+   module, which [Runtime_toml] declares again as its own type. *)
+let rejected errors =
+  Rejected
+    (List.map
+       (fun ({ path; message } : Runtime_toml_base.parse_error) ->
+          ({ path; message } : Runtime_toml.parse_error))
+       errors)
+;;
+
+(* The model ids the [models.<key>] table of [source] declares, read by the
+   loader's own parser: a table with [efforts] declares one id per effort, and
+   bindings name those ids. *)
+let declared_model_ids source key =
+  match Otoml.find_opt source Fun.id [ "models"; key ] with
+  | None -> Ok []
+  | Some table ->
+    (match
+       Runtime_toml_models.parse_models
+         (Otoml.TomlTable [ "models", Otoml.TomlTable [ key, table ] ])
+     with
+     | Ok specs -> Ok (List.map (fun (spec : S.model_spec) -> spec.id) specs)
+     | Error errors -> Error (rejected errors))
+;;
+
 let login_store_of (provider : S.provider) =
   match provider.account_home, provider.credentials with
   | Some home, _ -> Some home
@@ -213,18 +238,51 @@ let remove text ~id =
      model specifications remain for the other providers. Read the source
      keys rather than guessing whether a missing header was generated: an
      explicit inline or dotted binding still has to be refused below. *)
+  let* source =
+    Otoml.Parser.from_string_result text
+    |> Result.map_error (fun detail -> Unparsable ("runtime.toml does not parse: " ^ detail))
+  in
   let* binding_paths =
-    match Otoml.Parser.from_string_result text with
-    | Error detail -> Error (Unparsable ("runtime.toml does not parse: " ^ detail))
-    | Ok source ->
-      (match Otoml.find_opt source Fun.id [ id ] with
-       | None -> Ok []
-       | Some (Otoml.TomlTable entries | Otoml.TomlInlineTable entries) ->
-         Ok (List.map (fun (model_id, _) -> [ id; model_id ]) entries)
-       | Some (Otoml.TomlString _) | Some (Otoml.TomlInteger _) | Some (Otoml.TomlFloat _)
-       | Some (Otoml.TomlBoolean _) | Some (Otoml.TomlOffsetDateTime _)
-       | Some (Otoml.TomlLocalDateTime _) | Some (Otoml.TomlLocalDate _)
-       | Some (Otoml.TomlLocalTime _) | Some (Otoml.TomlArray _) | Some (Otoml.TomlTableArray _) -> Error (cannot_reach id "the binding table"))
+    match Otoml.find_opt source Fun.id [ id ] with
+    | None -> Ok []
+    | Some (Otoml.TomlTable entries | Otoml.TomlInlineTable entries) ->
+      Ok (List.map (fun (model_id, _) -> [ id; model_id ]) entries)
+    | Some (Otoml.TomlString _) | Some (Otoml.TomlInteger _) | Some (Otoml.TomlFloat _)
+    | Some (Otoml.TomlBoolean _) | Some (Otoml.TomlOffsetDateTime _)
+    | Some (Otoml.TomlLocalDateTime _) | Some (Otoml.TomlLocalDate _)
+    | Some (Otoml.TomlLocalTime _) | Some (Otoml.TomlArray _) | Some (Otoml.TomlTableArray _) -> Error (cannot_reach id "the binding table")
+  in
+  (* A model table goes with the account when a binding of the account names
+     one of its ids and nothing else names any: no binding of another
+     provider and no model set. Only a table written under its own header is
+     reachable; any other stays, as every model table did before. *)
+  let* sets =
+    Runtime_toml_bindings.parse_model_sets
+      ~declared_models:(List.map (fun (spec : S.model_spec) -> spec.id) config.models)
+      source
+    |> Result.map_error rejected
+  in
+  let own_ids = List.map (fun (b : S.binding) -> b.model_id) own in
+  let other_ids =
+    List.filter_map
+      (fun (b : S.binding) -> if String.equal b.provider_id id then None else Some b.model_id)
+      config.bindings
+    @ List.concat_map snd sets
+  in
+  let* model_tables =
+    fold_result
+      (fun tables key ->
+         let* ids = declared_model_ids source key in
+         let names_one_of named = List.exists (fun model_id -> List.mem model_id ids) named in
+         if names_one_of own_ids && not (names_one_of other_ids)
+         then Ok (tables @ [ key, ids ])
+         else Ok tables)
+      []
+      (List.filter_map
+         (function
+           | [ "models"; key ] -> Some key
+           | _ -> None)
+         (table_paths text))
   in
   let provider_paths =
     List.filter (List_util.is_prefix ~equal:String.equal [ "providers"; id ]) (table_paths text)
@@ -242,6 +300,16 @@ let remove text ~id =
          | E.Table_removal_refused refusal -> Error (Line_edit_refused refusal))
       (edited, [])
       binding_paths
+  in
+  let* edited, removed_models =
+    remove_tables
+      edited
+      (List.concat_map
+         (fun (key, _) ->
+            List.filter
+              (List_util.is_prefix ~equal:String.equal [ "models"; key ])
+              (table_paths edited))
+         model_tables)
   in
   let* edited =
     fold_result
@@ -292,6 +360,7 @@ let remove text ~id =
   let changes =
     List.rev removed_provider
     @ List.rev removed_bindings
+    @ List.rev removed_models
     @ List.concat_map
         (fun ((lane : S.lane_decl), _, gone) ->
            List.map (fun runtime -> Lane_candidate { lane = lane.id; runtime }) gone)
@@ -324,12 +393,16 @@ let remove text ~id =
     }
   in
   let kept_assignments = List.filter (fun (_, r) -> not (routes_here r)) config.keeper_assignments in
+  let removed_ids = List.concat_map snd model_tables in
+  let kept_models =
+    List.filter (fun (spec : S.model_spec) -> not (List.mem spec.id removed_ids)) config.models
+  in
   let as_expected =
     (not (List.exists (fun (p : S.provider) -> String.equal p.id id) after.providers))
     && List.length after.providers = List.length config.providers - 1
     && List.filter (fun (b : S.binding) -> not (String.equal b.provider_id id)) config.bindings
        = after.bindings
-    && after.models = config.models
+    && after.models = kept_models
     && after.default_runtime_id = config.default_runtime_id
     && Option.equal String.equal after.spare_lane_id config.spare_lane_id
     && List.equal S.equal_lane_decl (List.map expected_lane config.lane_decls) after.lane_decls

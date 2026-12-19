@@ -3342,6 +3342,8 @@
 (include stanzas/test_runtime_account_declaration.inc)
 (include stanzas/test_runtime_account_removal.inc)
 (include stanzas/test_runtime_account_removal_setup.inc)
+(include stanzas/test_runtime_unused_account_homes.inc)
+(include stanzas/test_server_setup_unused_accounts.inc)
 (include stanzas/test_runtime_agent_core_eio_context_classify.inc)
 (include stanzas/test_runtime_agent_streaming_capability.inc)
 (include stanzas/test_runtime_agent_execution_restart.inc)
@@ -5947,3 +5949,8 @@
 (include stanzas/test_operator_quiz_flow.inc)
 (include stanzas/test_keeper_fork_account_seat.inc)
 (include stanzas/test_keeper_tool_effect.inc)
+
+(test
+ (name test_patchbay_lamp_watch)
+ (modules test_patchbay_lamp_watch)
+ (libraries masc_test_deps masc.patchbay masc.patchbay_stage))

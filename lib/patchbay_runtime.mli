@@ -85,6 +85,11 @@ val keeper_status : base_path:string -> string -> Patchbay_engine.member_status
     Schedules, carry and active turns keep their own rules.
     [Member_idle]: running with none of these. *)
 
+val load_rosters :
+  base_path:string -> config_root:string -> Patchbay_engine.group_roster list
+(** Each group of {!load_group_members} with whether a wake reaches each of its
+    members now ({!keeper_status}): the rosters routing reads. *)
+
 val load_group_members :
   base_path:string ->
   config_root:string ->

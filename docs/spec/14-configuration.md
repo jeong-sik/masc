@@ -314,9 +314,45 @@ runtime.toml with the models the operator chooses:
   model table and binding. The first model is the provider's `wizard-default`.
   No lane, default runtime or Keeper assignment changes. A home that a
   provider already declares is refused with 409. So is a model table of the
-  account that is already there: removing an account keeps its model tables
-  and its home on disk. The answer names `provider_id` and the added
-  `runtime_ids`.
+  account that is already there. Removing an account takes the model tables
+  only its bindings name, so adding the same home again writes them anew; a
+  model table another provider or a model set names stays, and the home stays
+  on disk. The answer names `provider_id` and the added `runtime_ids`.
+
+The operator's account homes that no provider declares are listed, checked,
+added and removed:
+
+- `GET /api/v1/setup/host-accounts/unused` lists each home under
+  `<.masc>/official-clients/<client>/<account id>` that no provider runs on,
+  newest first: `client` (`codex` or `claude`), `account_id`, `modified_at`
+  and `integration_id`. A provider runs on its `account-home`, or, for Codex
+  and Claude Code without one, on the home its client resolves from
+  `CODEX_HOME` or `CLAUDE_CONFIG_DIR`; paths are compared as spelled and by
+  real path. Only private directories of the server user count, under
+  client and `official-clients` folders that are private directories too
+  and not links. `integration_id` is the setup inventory row of that client
+  that no provider declares; `GET /api/v1/setup/host-accounts/models/<integration_id>`
+  offers its models. It is null when the inventory has no such row. A
+  person's homes are not listed.
+- `POST /api/v1/setup/host-accounts/unused/check` takes exactly `client` and
+  `account_id` and answers `authenticated`: whether the official client of
+  that row reports an account signed in on the home. It holds the home's login
+  key while the client is asked. `false` is also the answer when the client
+  could not be asked; the reason goes to the server log.
+- `POST /api/v1/setup/host-accounts/unused/add` takes exactly `client`,
+  `account_id` and `models`. It asks the client as `check` does, and refuses
+  with 409 unless an account is signed in on the home. It then writes the rows
+  `host-accounts/add` writes for a login. Both additions check inside the
+  config write lock that the home is still on disk: 409 when a removal took it.
+- `POST /api/v1/setup/host-accounts/unused/remove` takes exactly `client` and
+  `account_id`. It holds the home's login key, so a login running on the home
+  refuses the removal with 409. Inside the config write lock the home must
+  still be unused: 409 when a provider declares it, 404 when it is no unused
+  home. The setup registry forgets the home's references, then the directory
+  is removed; runtime.toml is not written. A removal that stops partway
+  answers 503 and leaves the home listed, so removing it again finishes it.
+  A keychain entry Claude Code made for the home stays. The removal is
+  audited as `account_home_removed`.
 
 Codex and Claude expose an `authenticated` native observation. Antigravity reports
 `credential_captured`; this is not a network

@@ -152,9 +152,6 @@ val valid_posture_strings : string list
 val claude_code_default : posture
 val codex_default : posture
 
-val claude_code_read_tool_names : string list
-(** Built-in Claude Code tools that observe without effect. *)
-
 val degrade_on_admission : posture:posture -> none_supported:bool -> unit -> posture
 (** The safest posture the client can run when admission cannot honor the
     declared one: [full] degrades to [read] (effects stay behind the MASC
@@ -190,3 +187,10 @@ val claude_setting_sources_arg : string
     could carry code that runs outside the MASC approval gate. It does not
     close the MCP servers and connectors of the account; [--strict-mcp-config],
     which [Runtime_claude_code.command] passes on every launch, does. *)
+
+val claude_code_read_boundary_settings_args : string list
+(** [--settings] with [permissions.blockReadsOutsideWorkingDirectories]: the
+    built-in read tools refuse a path outside the launch's cwd, in every
+    permission mode, symbolic links resolved. It applies with no settings
+    layer loaded (Claude Code 2.1.353, measured 2026-12-19). Every Keeper
+    launch passes it. *)

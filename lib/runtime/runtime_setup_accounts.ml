@@ -15,14 +15,20 @@ let directory ~create path =
   let info=Unix.lstat path in
   if info.st_kind=Unix.S_DIR && info.st_uid=Unix.geteuid () && info.st_perm land 0o077=0
   then Ok () else Error Private_storage_unavailable
-let root ~create () =
+(* The parent of the base-path record, its credentials directory and the
+   registry in it, as spelled; nothing is read. *)
+let registry_dirs () =
   match Env_config_core.default_base_path_record_path_opt () with
-  | None -> Error Private_storage_unavailable
+  | None -> None
   | Some record ->
     let parent=Filename.dirname record in
-    if Filename.is_relative parent then Error Private_storage_unavailable else
+    if Filename.is_relative parent then None else
     let credentials=Filename.concat parent "credentials" in
-    let accounts=Filename.concat credentials "setup-accounts" in
+    Some (parent, credentials, Filename.concat credentials "setup-accounts")
+let root ~create () =
+  match registry_dirs () with
+  | None -> Error Private_storage_unavailable
+  | Some (parent, credentials, accounts) ->
     if create then Fs_compat.mkdir_p parent;
     let* ()=directory ~create credentials in
     let* ()=directory ~create accounts in Ok (Unix.realpath accounts)
@@ -95,3 +101,34 @@ let resolve ~workspace ~integration_id ~cli_path (Reference reference) = filesys
         Ok (Native_home {account_home})
       | _ -> Error Invalid_reference)
   | _ -> Error Invalid_reference)
+
+let same_home a b =
+  String.equal a b
+  || (match Unix.realpath a, Unix.realpath b with
+      | real_a, real_b -> String.equal real_a real_b
+      | exception Unix.Unix_error _ -> false)
+
+let forget_home ~account_home = filesystem (fun () ->
+  match registry_dirs () with
+  | Some (_, _, accounts) when not (Sys.file_exists accounts) -> Ok ()
+  | None -> Ok ()
+  | Some _ ->
+    let* root = root ~create:false () in
+    with_native_reference_lock root (fun () ->
+      Sys.readdir root |> Array.iter (fun leaf ->
+        if Auth.is_generated_token_shape leaf then
+          let path = Filename.concat root leaf in
+          match directory ~create:false path with
+          | Error _ -> ()
+          | Ok () ->
+            match owned_read path (manifest path) with
+            | Error _ -> ()
+            | Ok contents ->
+              match Yojson.Safe.from_string contents with
+              | exception Yojson.Json_error _ -> ()
+              | `Assoc fields ->
+                (match List.assoc_opt "account_home" fields with
+                 | Some (`String home) when same_home home account_home -> Fs_compat.remove_tree path
+                 | Some _ | None -> ())
+              | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> ());
+      Ok ()))

@@ -11,7 +11,7 @@ let respond ~status ~request reqd message =
   Http.Response.json_value ~status ~request ~extra_headers:[ "cache-control", "no-store" ]
     (Server_refusal.json message) reqd
 
-let target_error error =
+let setup_error error =
   let status = match error with
     | Setup_actions.Executable_path_unavailable (_ : Runtime_official_cli_install.path_error) ->
       `Service_unavailable
@@ -25,7 +25,7 @@ let not_a_home_client =
 (* The client of a row, when it keeps its sign-in in an account home. *)
 let client_of_row config ~integration_id =
   let* target = Setup_actions.login_target_of_config config ~integration_id
-    |> Result.map_error target_error in
+    |> Result.map_error setup_error in
   match target.client with
   | Runtime_setup_login_client.Claude -> Ok (Runtime_client_models.Claude_code, target)
   | Codex -> Ok (Runtime_client_models.Codex, target)
@@ -54,7 +54,7 @@ let models ~base_path request reqd =
     let* integration_id = match Server_utils.extract_path_param ~prefix:models_prefix path with
       | Some id when String.trim id <> "" -> Ok id
       | Some _ | None -> Error (`Not_found, "Name the row of the setup inventory.") in
-    let* config = Setup_actions.config ~base_path |> Result.map_error target_error in
+    let* config = Setup_actions.config ~base_path |> Result.map_error setup_error in
     let* client, (_ : Setup_actions.login_target) = client_of_row config ~integration_id in
     let* models = catalog_models client in
     Ok
@@ -108,48 +108,58 @@ let addition_status : Addition.error -> Httpun.Status.t = function
   | Addition.Already_declared _ | Addition.Model_declared _ -> `Conflict
   | Addition.Unparsable_configuration _ -> `Service_unavailable
 
+type refusal =
+  | Addition_refused of Addition.error
+  | Home_gone
+      (** The account home was removed between the request and the lock: an
+          unused home's removal takes the same lock. *)
+
 (* Raised inside [Runtime.edit_config_text]'s edit, which cannot answer an
    error of its own, and turned back into the error around the call -- the
    shape [Runtime_account_removal_setup.remove] uses. *)
-exception Refused of Addition.error
+exception Refused of refusal
 
-let add state ~actor ~body request reqd =
-  let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
-  let prepared =
-    let* login_id, requested = parse body |> Result.map_error (fun message -> `Bad_request, message) in
-    let* receipt =
-      Receipt.load ~workspace:base_path ~actor:(Runtime_setup_login_session.Agent actor) ~login_id
-      |> Result.map_error (function
-        | Receipt.Not_found -> `Not_found, "This login is not available in this workspace."
-        | Receipt.Unavailable -> `Service_unavailable, "The login receipt could not be read.") in
-    let* reference = signed_in_reference receipt in
-    let* config = Setup_actions.config ~base_path |> Result.map_error target_error in
-    let* client, target = client_of_row config ~integration_id:receipt.integration_id in
-    let* (Runtime_setup_accounts.Native_home { account_home }) =
-      Runtime_setup_accounts.resolve ~workspace:base_path ~integration_id:receipt.integration_id
-        ~cli_path:target.cli_path reference
-      |> Result.map_error (fun error ->
-           `Conflict, Runtime_setup_accounts.error_message error) in
-    let* catalog = catalog_models client in
-    Addition.make ~client ~account_home ~catalog requested
-    |> Result.map_error (fun error -> addition_status error, Addition.error_message error)
-  in
-  match prepared with
-  | Error (status, message) -> respond ~status ~request reqd message
-  | Ok addition ->
+let refusal_answer = function
+  | Addition_refused error -> addition_status error, Addition.error_message error
+  | Home_gone ->
+    `Conflict, "The account home of this login is no longer on disk. Sign in again, then add the account."
+
+(* The home is read under the config write lock, where a removal of an unused
+   home cannot run, so a home seen here is still there when the rows land. *)
+let home_present account_home =
+  Eio_guard.run_in_systhread ~label:"account-addition-home" (fun () ->
+    match Runtime_account_home_folder.directory ~private_:true account_home with
+    | Ok () -> true
+    | Error (_ : string) -> false
+    | exception Unix.Unix_error ((_ : Unix.error), (_ : string), (_ : string)) -> false)
+
+(* What the edit does under the config write lock. A home some provider
+   declares is named as declared before its folder is looked at. *)
+let append_present ~account_home addition text =
+  match Addition.append addition text with
+  | Error error -> Error (Addition_refused error)
+  | Ok appended -> if home_present account_home then Ok appended else Error Home_gone
+
+let prepare client ~account_home requested =
+  let* catalog = catalog_models client in
+  Addition.make ~client ~account_home ~catalog requested
+  |> Result.map_error (fun error -> addition_status error, Addition.error_message error)
+
+let commit state ~actor ~body ~account_home addition request reqd =
+    let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
     let operation =
       Server_runtime_config_editor.Runtime_config_account_added (Addition.provider_id addition) in
     let audit_failure message =
       Server_runtime_config_editor.audit_runtime_config_write state actor ~operation ~text:body
         ~outcome:(Audit_log.Failure message) () in
-    let edit text = match Addition.append addition text with
+    let edit text = match append_present ~account_home addition text with
       | Ok text -> text
-      | Error error -> raise (Refused error) in
+      | Error refusal -> raise (Refused refusal) in
     (match Runtime.edit_config_text ~runtime_config_path:(Setup_actions.config_path ~base_path) edit with
-     | exception Refused error ->
-       let message = Addition.error_message error in
+     | exception Refused refusal ->
+       let status, message = refusal_answer refusal in
        audit_failure message;
-       respond ~status:(addition_status error) ~request reqd message
+       respond ~status ~request reqd message
      | Error message ->
        audit_failure message;
        respond ~status:`Bad_request ~request reqd message
@@ -169,6 +179,33 @@ let add state ~actor ~body request reqd =
             ])
          reqd)
 
+let add state ~actor ~body request reqd =
+  let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
+  let prepared =
+    let* login_id, requested = parse body |> Result.map_error (fun message -> `Bad_request, message) in
+    let* receipt =
+      Receipt.load ~workspace:base_path ~actor:(Runtime_setup_login_session.Agent actor) ~login_id
+      |> Result.map_error (function
+        | Receipt.Not_found -> `Not_found, "This login is not available in this workspace."
+        | Receipt.Unavailable -> `Service_unavailable, "The login receipt could not be read.") in
+    let* reference = signed_in_reference receipt in
+    let* config = Setup_actions.config ~base_path |> Result.map_error setup_error in
+    let* client, target = client_of_row config ~integration_id:receipt.integration_id in
+    let* (Runtime_setup_accounts.Native_home { account_home }) =
+      Runtime_setup_accounts.resolve ~workspace:base_path ~integration_id:receipt.integration_id
+        ~cli_path:target.cli_path reference
+      |> Result.map_error (fun error ->
+           `Conflict, Runtime_setup_accounts.error_message error) in
+    let* addition = prepare client ~account_home requested in
+    Ok (account_home, addition)
+  in
+  match prepared with
+  | Error (status, message) -> respond ~status ~request reqd message
+  | Ok (account_home, addition) -> commit state ~actor ~body ~account_home addition request reqd
+
 module For_testing = struct
   let signed_in_reference = signed_in_reference
+
+  let append_present ~account_home addition text =
+    append_present ~account_home addition text |> Result.map_error refusal_answer
 end

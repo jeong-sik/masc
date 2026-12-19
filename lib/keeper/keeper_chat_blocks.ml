@@ -593,36 +593,6 @@ let collect_top_level_fenced_blocks ~length doc =
   walk [] (Cmarkit.Doc.block doc)
 ;;
 
-let is_pele_diagram_fence = function
-  | "mermaid"
-  | "pele"
-  | "xychart"
-  | "xychart-beta"
-  | "pie"
-  | "quadrantchart"
-  | "radar-beta"
-  | "sankey-beta"
-  | "treemap-beta"
-  | "gantt"
-  | "timeline"
-  | "kanban"
-  | "mindmap"
-  | "venn-beta"
-  | "gitgraph"
-  | "wardley"
-  | "ishikawa"
-  | "cynefin"
-  | "agentflow"
-  | "eventmodeling"
-  | "swimlane"
-  | "railroad"
-  | "c4"
-  | "architecture"
-  | "treeview"
-  | "usecase" -> true
-  | _ -> false
-;;
-
 let finite_float_list_of_yojson = function
   | `List items ->
     list_all_map
@@ -731,7 +701,7 @@ let fenced_chat_block lang source =
     (match parse_chart_fence_json source with
      | Some chart -> Chart chart
      | None -> Code { cap = lang; html = escape_html source; source = Some source })
-  | Some tag when is_pele_diagram_fence tag -> Mermaid { source; caption = None }
+  | Some tag when Diagram_fence.is_diagram tag -> Mermaid { source; caption = None }
   | Some _ | None -> Code { cap = lang; html = escape_html source; source = Some source }
 ;;
 

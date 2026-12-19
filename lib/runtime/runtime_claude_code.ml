@@ -3374,18 +3374,12 @@ let command ~system_prompt_file ~prompt_notations config ~dynamic_tools ~reasoni
           ~mcp_resources:(config.mcp_servers <> [])
           config.native
       ]
-    @ ((* [Native_read] pre-approves its built-in read tools alongside the
-          MCP tools so [dontAsk] never has a prompt to suppress.
-          [Native_full] enables the whole built-in set via [--tools default],
-          which cannot be enumerated here; execution is governed by
-          [--permission-mode dontAsk] and admitted only for Yolo keepers. *)
-       let native_allowed =
-         match config.native with
-         | Runtime_native_tools.Native_read ->
-           Runtime_native_tools.claude_code_read_tool_names
-         | Runtime_native_tools.Native_none
-         | Runtime_native_tools.Native_full -> []
-       in
+    @ ((* No built-in is pre-approved. A bare [Read] allow reads any path;
+          without one, [dontAsk] lets a read tool read inside the cwd and
+          refuses it outside. [Native_full] enables the whole built-in set via
+          [--tools default], which cannot be enumerated here; execution is
+          governed by [--permission-mode dontAsk] and admitted only for Yolo
+          keepers. RFC-a-keeper-built-in-tool-reads-only-its-own-folder §1.1. *)
        let declared_allowed =
          match config.mcp_servers with
          | [] -> []
@@ -3393,9 +3387,7 @@ let command ~system_prompt_file ~prompt_notations config ~dynamic_tools ~reasoni
            Runtime_native_tools.claude_code_resource_read_tool_name
            :: List.map declared_server_tools servers
        in
-       match
-         native_allowed @ List.map allowed_tool_name dynamic_tools @ declared_allowed
-       with
+       match List.map allowed_tool_name dynamic_tools @ declared_allowed with
        | [] -> []
        | allowed -> [ "--allowedTools"; String.concat "," allowed ])
     @ (match config.model with
@@ -3421,6 +3413,7 @@ let command ~system_prompt_file ~prompt_notations config ~dynamic_tools ~reasoni
       ; "--strict-mcp-config"
       ]
     @ [ Runtime_native_tools.claude_setting_sources_arg ]
+    @ Runtime_native_tools.claude_code_read_boundary_settings_args
     @ prompt_notation_args prompt_notations
     @ reasoning_args
     @ (match config.output_schema with

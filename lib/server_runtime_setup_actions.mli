@@ -28,6 +28,11 @@ val login_target_of_config : Runtime_schema.config -> integration_id:string -> (
 val login_declaration_of_config : Runtime_schema.config -> integration_id:string ->
   (Runtime_setup_login_client.client * string, error) result
 (** The configured client and command spelling, before executable lookup. *)
+val client_row_of_config : Runtime_schema.config -> Runtime_setup_login_client.native -> string option
+(** The id of the setup inventory row a login makes a new account of the
+    client through: a Codex or Claude Code row that no provider of runtime.toml
+    declares, the first in the inventory's order. [None] when the inventory has
+    none. *)
 val resolve_login_target : Runtime_setup_login_client.client -> command:string ->
   (login_target, error) result
 

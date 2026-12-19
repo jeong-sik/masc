@@ -1879,6 +1879,9 @@ let test_rich_media_pele_alphatex_and_playback () =
        "timeline\n  title History\n  2025 : Start\n  2026 : Scale");
       ("venn-beta", Cell_grid.Pele_mermaid,
        "venn-beta\n  set A\n  set B");
+      (* A name the dashboard drew before the TUI did; one list now. *)
+      ("sankey", Cell_grid.Pele_mermaid,
+       "sankey-beta\nA,B,10\nB,C,5");
       ("chart", Cell_grid.Pele_chart,
        {|{"type":"bar","title":"Scores","labels":["Q1","Q2"],"series":[{"label":"Now","values":[12,18]}]}|});
       ("svg", Cell_grid.Pele_svg,
@@ -1906,6 +1909,19 @@ let test_rich_media_pele_alphatex_and_playback () =
         (List.length scene_rows >= 8
         && List.for_all (fun c -> c >= 8) scene_rows))
     pele_fences;
+  (* A ```flowchart fence was code here while the dashboard drew it. The TUI's
+     own Mermaid renderer draws a flowchart, so it attaches a Mermaid image,
+     not a Pele scene. *)
+  let flowchart_images =
+    Markdown.render_lines ~theme:Theme.default ~width:80
+      "```flowchart\nflowchart LR\n  A --> B\n```"
+    |> List.filter (fun (line : Markdown.rendered_line) ->
+         match line.image_part with
+         | Some { Cell_grid.rows = { source = Cell_grid.Mermaid _; _ }; _ } -> true
+         | Some _ | None -> false)
+  in
+  check bool "fence flowchart attaches a Mermaid image" true
+    (flowchart_images <> []);
 
   (* 14b. AlphaTex extended directives (\tempo with label, \key, \instrument, \capo, \album) *)
   let atex_src =

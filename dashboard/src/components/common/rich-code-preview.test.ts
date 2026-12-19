@@ -20,6 +20,7 @@ import {
   richCodeKind,
 } from './rich-code-preview'
 import { StructuredChartView, parseChartFenceJson } from './structured-chart'
+import diagramFenceTags from '../../lib/diagram-fence-tags.json'
 
 // Minimal valid SMF Format 0 MIDI file (1 track, middle C quarter note, 120 BPM).
 const MINIMAL_MIDI_BYTES = new Uint8Array([
@@ -148,17 +149,27 @@ describe('AlphaTex score rendering, theme palette, profile switching, diagnostic
 })
 
 describe('Pele 33-type diagram support & theme variables', () => {
+  it('keeps the shared fence list in the shape the OCaml build accepts', () => {
+    // lib/diagram_fence/dune builds OCaml from this file, and
+    // scripts/diagram-fence-tags-ml.py stops that build on these same rules.
+    // A change to this file alone runs this dashboard check but not
+    // `dune build @check` (scripts/ci/pr_source_changes.py counts dashboard/
+    // as no build input), so the rules are checked here before merge.
+    expect(diagramFenceTags.length).toBeGreaterThan(0)
+    expect(new Set(diagramFenceTags).size).toBe(diagramFenceTags.length)
+    for (const tag of diagramFenceTags) {
+      expect(tag).toMatch(/^[a-z0-9][a-z0-9_-]*$/)
+    }
+  })
+
   it('recognizes unambiguous Pele diagram/chart fence tags and excludes generic code-fence words', () => {
-    const expectedPeleTags = [
-      'mermaid', 'pele', 'xychart', 'xychart-beta', 'pie', 'quadrant', 'quadrantchart',
-      'radar', 'radar-beta', 'sankey', 'sankey-beta', 'treemap', 'treemap-beta',
-      'gantt', 'timeline', 'kanban', 'mindmap', 'venn', 'venn-beta', 'gitgraph',
-      'wardley', 'ishikawa', 'cynefin', 'agentflow', 'eventmodeling', 'swimlane',
-      'railroad', 'c4', 'architecture', 'flowchart', 'treeview', 'usecase',
-    ]
-    for (const tag of expectedPeleTags) {
+    // src/lib/diagram-fence-tags.json is the one list; the server and the TUI
+    // build from the same file, so this test reads it instead of keeping a copy.
+    expect(PELE_FENCE_TAGS.size).toBe(diagramFenceTags.length)
+    for (const tag of diagramFenceTags) {
       expect(PELE_FENCE_TAGS.has(tag)).toBe(true)
       expect(richCodeKind(tag)).toBe('diagram')
+      expect(richCodeKind(` ${tag.toUpperCase()} `)).toBe('diagram')
     }
     for (const genericTag of ['class', 'state', 'block', 'er', 'sequence', 'journey', 'packet', 'requirement', 'info']) {
       expect(PELE_FENCE_TAGS.has(genericTag)).toBe(false)

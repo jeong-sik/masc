@@ -33,7 +33,6 @@ import {
   inboxPendingCount,
   inboxUncheckedSources,
   mobileMoreOpen,
-  openCommandPalette,
   toggleIncidentsOverlay,
   toggleQueueContextOverlay,
   unreadIncidentCount,
@@ -156,17 +155,6 @@ export function MobileNav(): ReactElement {
           >
             <${ShellIcon} name="bell" size=${16} />
             <span>Incidents ${unreadInc > 0 ? html`(<span className="tnum">${unreadInc}</span>)` : ''}</span>
-          </button>
-          <button
-            type="button"
-            className="ap-more-item ap-touch-target"
-            onClick=${() => {
-              mobileMoreOpen.value = false
-              openCommandPalette()
-            }}
-          >
-            <${ShellIcon} name="search" size=${16} />
-            <span>Command Palette</span>
           </button>
         </div>
       </div>

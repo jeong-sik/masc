@@ -9,4 +9,4 @@
 (library
  (name signal_triggers)
  (public_name masc.signal_triggers)
- (libraries base64 digestif masc.addon_records yojson))
+ (libraries base64 digestif masc.addon_records masc.webhook_protocol yojson))

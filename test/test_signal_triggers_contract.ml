@@ -1,8 +1,8 @@
 (* What lib/signal_triggers sends, read by the masc server's own webhook
    check: for each protocol, Lane_webhook_wire.authenticate_http on an
    inbound binding resolved from a declaration accepts the request and
-   names the delivery the bridge meant. The keys follow the server's rule
-   (Lane_webhook_grant.decode_key), checked against it key by key. *)
+   names the delivery the bridge meant. Both read the key with
+   Webhook_protocol.decode_key (test_webhook_protocol.ml). *)
 
 open Alcotest
 open Masc
@@ -64,19 +64,6 @@ let with_declaration fn =
       Lane_addon_config.load_source ~packages ~manifest_scope:(Declared_authority base_path) ~source_path:path
         ~source_text:source |> ok "declaration" in
     fn ~base_path declaration)
-
-let server_protocol : S.Protocol.t -> C.protocol = function
-  | Masc_v1 -> C.Masc_v1
-  | Standard_v1 -> C.Standard_v1
-  | Github_v1 -> C.Github_v1
-  | Stripe_v1 -> C.Stripe_v1
-  | Slack_v1 -> C.Slack_v1
-  | Linear_v1 -> C.Linear_v1
-  | Vercel_v1 -> C.Vercel_v1
-  | Cloudevents_v1 -> C.Cloudevents_v1
-  | Cloudevents_hmac_v1 -> C.Cloudevents_hmac_v1
-  | Hmac_sha256_v1 -> C.Hmac_sha256_v1
-  | Bearer_v1 -> C.Bearer_v1
 
 (* The inbound connection of [declaration], set to the protocol. *)
 let with_protocol ?tolerance (declaration : Lane_addon_config.declaration) protocol =
@@ -167,7 +154,7 @@ let test_server_accepts () = with_declaration (fun ~base_path declaration ->
     let raw = raw_key protocol in
     let secret = S.Secret.of_string protocol raw |> ok "key" in
     List.iter (fun tolerance ->
-      let declaration = with_protocol ?tolerance declaration (server_protocol protocol) in
+      let declaration = with_protocol ?tolerance declaration (S.Protocol.to_webhook protocol) in
       let inbound = B.For_testing.resolve_inbound ~declaration ~owner:(Ok (Some "maker")) ~keeper_admitted:true
           ~read_secret:(fun ~ownership_root:_ ~path:_ -> Ok (Some raw)) ~base_path ~binding_id:"receive" |> bound in
       List.iteri (fun index payload ->
@@ -181,25 +168,6 @@ let test_server_accepts () = with_declaration (fun ~base_path declaration ->
         | Error (W.Invalid_payload why) -> failf "%s: %s" label why) payloads) (tolerances protocol))
     S.Protocol.all)
 
-let test_same_key_rule () =
-  let standard bytes = "whsec_" ^ Base64.encode_string (String.init bytes Char.chr) in
-  let keys =
-    [ ""; "\n"; "\r\n"; "abc"; "abc\n"; "abc\r\n"; "abc\r"; "abc\n\n"; "abc\n\r"; " abc"; "a b"; "tok\x01";
-      "\xc3\xa9-key"; "tok\x7f"; standard 23; standard 24; standard 32; standard 64; standard 65;
-      standard 32 ^ "\n"; standard 32 ^ "\r\n"; standard 32 ^ " ";
-      "whsec_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"; "whsec_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh9=";
-      "whsec__AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="; "WHSEC_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
-      "whsec_AAECAwQFBgcICQoLDA0ODxAREhMUFRYX-GBkaGxwdHh8="; "whsec_" ] in
-  List.iter (fun protocol ->
-    List.iter (fun key ->
-      let label = Printf.sprintf "%s %S" (S.Protocol.to_string protocol) key in
-      match S.Secret.of_string protocol key, Lane_webhook_grant.decode_key (server_protocol protocol) key with
-      | Ok secret, Ok server -> check string label server (S.Secret.key secret)
-      | Error _, Error _ -> ()
-      | Ok _, Error why -> failf "%s: the server refuses (%s)" label why
-      | Error why, Ok _ -> failf "%s: the server accepts, refused here (%s)" label why) keys) S.Protocol.all
-
 let () =
   run "signal_triggers_contract"
-    [ ("server", [ test_case "authenticate_http accepts every protocol" `Quick test_server_accepts;
-                   test_case "keys decode by the server's rule" `Quick test_same_key_rule ]) ]
+    [ ("server", [ test_case "authenticate_http accepts every protocol" `Quick test_server_accepts ]) ]

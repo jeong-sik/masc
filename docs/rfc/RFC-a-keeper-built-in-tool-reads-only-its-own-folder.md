@@ -126,8 +126,11 @@ masc 가 넘기는 인자는 이렇다.
 - Linux(ubuntu-24.04 러너, 같은 0.179.0): 이 프로필에서는 `thread/start` 가 AGENTS.md 를 bubblewrap 샌드박스로 읽는다. `:read-only` 에서는 같은 러너에서 세션이 시작됐다.
   - Codex 에 딸린 bwrap(run 50500897508)도, OS 패키지 bubblewrap 0.9.0(run 50502913361)도 `bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted` 로 세션을 열지 못했다. Codex 는 이 오류를 사용자 이름공간 실패로 분류한다.
   - Codex 문서의 Ubuntu 24.04 전제: OS 패키지 bubblewrap 을 깔고, `apparmor-profiles` 의 `bwrap-userns-restrict` 프로필을 `/etc/apparmor.d` 에 두고 `apparmor_parser -r` 로 불러온다. 그래도 안 되면 `kernel.apparmor_restrict_unprivileged_userns=0` 이다.
-- 실행 파일이 거절한 폴더 안에 있어도 돈다(B1~B3). 독립 실행 파일 설치는 실행 파일을 `~/.codex` 아래 둔다. 그 계정 홈을 거절해도 Keeper 는 돈다.
-- Linux 는 층 2 의 CI 측정(`test/codex_read_boundary`)이 잰다.
+- macOS 에서는 실행 파일이 거절한 폴더 안에 있어도 돈다(B1~B3). 독립 실행 파일 설치는 실행 파일을 `~/.codex` 아래 둔다. 그 계정 홈을 거절해도 Keeper 는 돈다.
+- Linux 는 층 2 의 CI 측정(`test/codex_read_boundary`, `test/codex_asks_first`)이 잰다. 아래는 AppArmor 프로필을 불러온 run 50506412842 의 결과다.
+  - `read` 프로필 시험과 `codex_asks_first` 는 통과했다.
+  - `full` 에서 Codex 실행 파일이 든 폴더를 `deny` 하면 `thread/start` 가 끝난다(`bwrap: execvp <실행 파일>: Permission denied`). Codex 는 AGENTS.md 를 읽으려고 자기 실행 파일을 bubblewrap 안에서 다시 실행한다. 거절한 폴더는 그 안에서 보이지 않는다.
+  - 그래서 Linux 에서는 B1 이 성립하지 않는다. 독립 실행 파일 설치(`~/.codex/packages`)와 기본 계정 홈(`~/.codex`)을 같이 쓰는 Yolo Keeper 는 턴을 시작하지 못한다.
 
 ### 1.3 ACP 호스트
 
@@ -230,7 +233,7 @@ Codex `full` 의 거절 목록은 세 폴더뿐이다. 서버가 쓰는 비밀 �
   - Codex Keeper 는 계정 `config.toml` 의 MCP 서버를 더 이상 받지 못한다. MASC 도구는 그대로다.
   - `read` 자세의 `view_image` 는 Keeper 폴더 밖 이미지를 열지 못한다.
   - Yolo Codex Keeper 의 셸은 `<base-path>/.masc`, MASC 사용자 폴더, 계정 홈을 읽지 못한다.
-  - Linux 호스트는 Codex 의 샌드박스 전제가 있어야 한다. OS 패키지 bubblewrap 이고, Ubuntu 24.04 에서는 `bwrap-userns-restrict` AppArmor 프로필도 불러와야 한다(§1.2). 없으면 Codex Keeper 턴이 `thread/start` 에서 bubblewrap 오류로 끝난다. 전에는 `read` 자세가 샌드박스 없이 시작했다.
+  - Linux 호스트는 Codex 의 샌드박스 전제가 있어야 한다. OS 패키지 bubblewrap 이고, Ubuntu 24.04 에서는 `bwrap-userns-restrict` AppArmor 프로필도 불러와야 한다(§1.2). 없으면 Codex Keeper 턴이 `thread/start` 에서 bubblewrap 오류로 끝난다. Linux 의 Yolo Keeper 는 셸이 거절하는 폴더 안에 Codex 실행 파일이 있어도 `thread/start` 에서 끝난다(§1.2). 전에는 `read` 자세가 샌드박스 없이 시작했다.
 
 ### 3.3 ACP
 

@@ -20,7 +20,7 @@ related: ["operator-quiz-lane", "a-patch-cable-connects-named-jacks-across-modul
   - 이 규칙은 기록 권한에서 나온다. 기록 권한은 선언에도, 보관된 바인딩 기록에도 적혀 있다(§3.1).
   - 그래서 V1 전에 `Shared` 로 적힌 옛 기록도 같은 규칙으로 좁혀 읽는다.
 - 그다음 네 묶음을 층으로 넣는다.
-  - A 보이게: 출력을 lane 하나에 하나씩 일곱으로 나눈다. 카드에서 울리지 않는 잭을 지운다. 기록 권한과 `author`·`grade` slot 을 카드에 보인다. 코치 Keeper 에게 결과를 보내는 운영자 패치를 안내서에 싣는다.
+  - A 보이게: 출력을 lane 하나에 하나씩 일곱으로 나눈다. 카드에서 울리지 않는 잭을 지운다. 기록 권한과 `author`·`grade` slot 을 카드에 보인다. 코치 Keeper 에게 결과를 보내는 운영자 패치를 안내서에 싣고, 같은 패치를 템플릿으로 싣는다. 템플릿을 적용할 때 walk 를 맡을 운영 Keeper 를 고른다.
   - B 알림: 퀴즈 질문이 대시보드 Inbox, 데스크톱 알림, Web Push 로 간다.
   - C 케이블로 움직이기: 케이블이 `compose` 를 보낸다. 시계 모듈이 예약을 맡는다. 케이블이 가리키는 기록을 재료로 읽는다. walk 가 `author`·`grade` 를 채운다.
   - D 증명: 세션과 채점의 상태 기계를 Rocq 로 증명한다. 워커는 뽑은 함수를 부른다.
@@ -35,15 +35,16 @@ related: ["operator-quiz-lane", "a-patch-cable-connects-named-jacks-across-modul
   - 패키지 키 하나(`[world.actions] cabled`), 바인딩 키 하나(`cabled_questions`).
   - 예약 종류 하나(`masc.patchbay_clock`)와 모듈 하나(`clock:<id>`), 잭 하나(`clock:<id>.out.tick`).
   - 호스트 요청 하나(`read_ref`), 대기 목록 하나(`Installation_questions`).
-  - 거절 둘. 둘 다 「누가 운영자 권한으로 무엇을 하는가」라는 사실을 지킨다.
+  - 거절 셋. 셋 다 「누가 운영자 권한으로 무엇을 하는가」라는 사실을 지킨다.
     - Keeper 가 만드는 `masc.patchbay_clock` 예약은 거절한다(§3.4 C2). 시계는 운영자 패치의 동작이 언제 도는지 정한다. Keeper 가 만들면 운영자 권한 동작의 때를 Keeper 가 정한다.
     - `Operator_only` 가 아닌 설치의 `read_ref` 는 `not_allowed` 다(§3.4 C3a). 이 읽기는 운영자 권한이다. 받아 주면 Keeper 가 못 읽던 글이 Keeper 가 읽는 행으로 나간다.
+    - 운영자 권한이 없는 패치는 `in.exact` 에 꽂지 못한다(§3.4 C4a). 채우기는 워커가 받는 모델 답을 정한다. Keeper 패치가 꽂으면 Keeper 가 채점 결과를 정한다.
   - 오래 남는 칸의 새 값 하나: 인용 pin 종류 `cable_ref`(§3.4 C3b). pin 은 퀴즈 로그에 적히고 다시 읽힌다(`lib/addon_records/addon_records_pin.mli:1~4`). 이것이 없으면 케이블 재료로 만든 질문이 무엇을 인용했는지 기록에 남지 않고, 인용 확인이 그 바이트를 다시 보지 못한다.
   - C4 의 잭 둘(`out.exact:<출력>`, `in.exact:<출력>`), 포인터 종류 하나(`Exact_request_ref`), 사실 하나(`Addon_exact_requested`). 이것이 없으면 요청을 walk 에 넘기고 답을 그 요청에 돌려줄 길이 없다.
   - exact 기록의 새 시도 `Filled { by; final }`(§3.4 C4c). 기록은 워커가 받은 결과를 누가 정했는지 적는 증거다. 이것이 없으면 walk 가 채운 결과와 slot 결과를 기록이 가르지 못한다.
   - passage 의 새 수신자 하나(`Addon_exact_fill`)와 새 「안 보냄」 까닭 셋(`Exact_request_absent`, `Exact_request_settled`, `Not_its_rings_reply`). passage 는 케이블마다 무엇이 일어났는지 적는 증거다. 이것이 없으면 아무것도 바꾸지 않은 답이 보낸 답과 같아 보인다.
-  - `in.exact` 는 운영자 권한 잭이다. 거절이 하나 는다. 운영자 권한이 없는 패치는 이 잭에 꽂지 못한다. 채우기는 워커가 받는 모델 답을 정한다. Keeper 패치가 꽂으면 Keeper 가 채점 결과를 정한다.
-  - 새 Gate, 새 읽기 범위, 새 바인딩 기록 칸, 새 설정 키는 없다. 누가 채우는지는 `runtime.toml` 의 표가 이미 말한다(§3.4 C4).
+  - 템플릿 카드의 새 키 하나(`walk_host = "chosen_operator_keeper"`, §3.2 A4). 카드는 배포하는 설정이고 오래 남는 기록이 아니다. 이것이 없으면 walk 를 가진 템플릿이 작업 공간의 Keeper 이름을 적어야 한다.
+  - 새 Gate, 새 읽기 범위, 새 바인딩 기록 칸, 새 설정 키는 없다. 누가 채우는지는 `runtime.toml` 의 표가 이미 말한다(§3.4 C4). 템플릿 적용에도 서버 검사를 더하지 않는다. walk 의 주인은 켤 때 지금 법칙이 본다(§3.2 A4).
 
 이 문서에서 쓰는 말이다.
 
@@ -124,6 +125,7 @@ related: ["operator-quiz-lane", "a-patch-cable-connects-named-jacks-across-modul
 - 퀴즈 질문은 다른 운영자 질문처럼 운영자를 찾아간다.
 - 세션·채점 규칙을 Rocq 로 증명하고, 워커는 그 함수를 부른다.
 - walk 가 exact output 을 채운다. 고리 법칙은 짝지은 답만 받는다.
+- 코치 패치를 템플릿 하나로 적용한다. walk 를 맡을 운영 Keeper 는 적용할 때 고른다.
 
 하지 않는 것.
 
@@ -377,7 +379,7 @@ V1 뒤 퀴즈 출력은 모두 운영자만 읽는다. 패키지 선언으로 �
 
 안내서 `docs/guides/operator-quiz.md` 에 「코치에게 결과 보내기」 절을 더한다. 운영자가 복사해 쓰는 패치 하나와 고칠 곳을 적는다. 호스트 코드는 바뀌지 않는다.
 
-- 패치 파일은 `docs/examples/operator-quiz-study-coach-patch.toml` 에 두고 안내서가 가리킨다. 시험이 그 파일을 읽어 저장 검사에 넣는다(§4 A3).
+- 패치 파일은 `docs/examples/operator-quiz-study-coach-patch.toml` 에 두고 안내서가 가리킨다. 시험이 그 파일을 읽어 저장 검사에 넣는다(§4 A3). A4 가 이 파일을 템플릿 폴더로 옮긴다.
 - Slack 손님 답변 예시와 같은 자리이고 같은 꼴이다(`docs/examples/slack-guest-answer-patch.toml:1~13`).
 
 ```toml
@@ -428,12 +430,67 @@ wake = "carry"
 - walk 법칙: 주인이 운영 Keeper 이고, `memory = "none"` 이고, 손님 walk 가 아니다. 그룹 잭은 walk 법칙에서 「그 밖의 잭」이다(walk RFC `:310`). 그 잭으로 답을 보내는 것은 손님 walk 와 `digest` walk 에만 막힌다(`:250`, `:271`).
 - `wake` 로 길을 가리는 것은 `steer` 하나다(`lib/patchbay/patchbay_signal.ml:750~753`). `carry` 면 코치는 다음 턴에 답 글을 본다.
 
-배포 템플릿으로 싣지 않는 까닭.
+A3 만으로는 템플릿이 되지 않는다. A4 가 템플릿으로 싣는다.
 
-- walk 의 `keeper` 는 등록된 운영 Keeper 여야 저장된다(walk RFC `:269`). 저장 검사는 그 Keeper 가 운영 Keeper 인지 묻고(`lib/patchbay/patchbay_walks.ml:266`), 아니면 `Host_not_operator` 로 거절한다(`lib/patch_walk_laws/patch_walk_laws.mli:76`).
-- 템플릿에는 작업 공간의 Keeper 이름을 적을 수 없다. 템플릿 시험은 모든 템플릿을 운영 Keeper 가 하나도 없다고 보고 저장한다(`test/test_patchbay_templates.ml:145~176`). 템플릿은 역할을 적고 작업 공간의 모듈을 적지 않는다(`:198`).
-- 카드가 적용할 때 고르게 하는 것은 Add-on 설치 하나뿐이다(`lib/patchbay_template_card.mli:19~24`). walk 의 주인을 고르는 칸은 없다.
-- 그래서 지금은 안내서의 패치를 복사해 Keeper 이름을 바꾼다. 한 번에 적용하는 템플릿은 §6 의 2번이 묻는다.
+- walk 의 `keeper` 는 등록된 운영 Keeper 여야 켜진다(walk RFC `:269`). 켤 때 저장 검사가 그 Keeper 가 운영 Keeper 인지 묻고(`lib/patchbay/patchbay_walks.ml:266`), 아니면 `Host_not_operator` 로 거절한다(`lib/patch_walk_laws/patch_walk_laws.mli:76`).
+- 템플릿에는 작업 공간의 Keeper 이름을 적을 수 없다. 템플릿은 역할을 적고 작업 공간의 모듈을 적지 않는다(`test/test_patchbay_templates.ml:198~203`).
+- 카드가 적용할 때 고르게 하는 것은 Add-on 설치 하나뿐이다(`lib/patchbay_template_card.mli:18~25`). walk 의 주인을 고르는 칸이 없다.
+
+#### A4. 공부 코치 템플릿: 적용할 때 운영 Keeper 를 고른다
+
+사용자가 2026-12-20 에 이 RFC 에 넣기로 정했다. A3 의 패치를 버튼 한 번으로 적용한다. 호스트 층이고 퀴즈 파일은 바뀌지 않는다.
+
+카드에 새 키 하나를 둔다.
+
+```toml
+[card]
+order = 16
+category = "tools_addons"
+short_label = "공부 코치"
+summary = "퀴즈 점수표가 바뀌면 고른 운영 Keeper 의 walk 가 읽고, 코치 그룹에 이번 주에 볼 주제를 보냅니다."
+output_binding = "chosen_installation"
+walk_host = "chosen_operator_keeper"
+```
+
+- `walk_host` 는 생성자 하나인 닫힌 종류다. `type walk_host = Chosen_operator_keeper [@@deriving enumerate]`. `output_binding` 과 같은 꼴로 읽는다(`lib/patchbay_template_card.ml:120~128`). 목록에 없는 값은 지금처럼 카드 오류다.
+- `output_binding` 과 다른 사실이다. 하나는 Add-on 출력이 어디서 오는지, 하나는 walk 를 누가 맡는지다. 한 키에 합치지 않는다.
+- GraphQL 카드에 `walkHost: PatchbayTemplateWalkHost` 를 더한다. `outputBinding` 옆이다(`lib/graphql_patchbay.ml:4401~4434`, `:125~127`).
+
+템플릿 폴더 `config/patch-templates/preset-study-coach/`.
+
+- `card.toml`: 위 카드.
+- `patch.toml`: A3 의 예시 파일을 옮긴다(`git mv docs/examples/operator-quiz-study-coach-patch.toml`). 파일은 하나만 둔다. 둘이면 어긋난다.
+- `groups/study-coaches.toml`: 코치 그룹. 멤버는 적용할 때 운영자가 고른다. 다른 템플릿 그룹과 같다(`config/patch-templates/preset-trpg-table/groups/`).
+- 보내는 출력은 `out.scorecard` 하나다. `out.topics` 는 넣지 않는다. `topics` 행의 인용문이 다시 나올 문제의 답일 수 있다(§3.2 A3).
+- 안내서의 「코치에게 결과 보내기」 절은 남긴다. 파일을 손으로 쓰는 운영자를 위한 것이다. 가리키는 경로만 템플릿 폴더의 `patch.toml` 로 바꾼다.
+
+적용하는 길. 템플릿 적용은 대시보드가 패치를 만들어 `savePatch` 로 저장하는 일이다.
+
+- 지금 길: 시트가 열리면 `usePresetOutputs` 가 설치와 출력을 고르게 한다(`dashboard/src/workspaces/lanes/patchbay-preset-outputs.ts:118~206`). `presetPatch` 가 그 결과로 패치를 만든다(`dashboard/src/workspaces/lanes/patchbay-rack.ts:2252~2260`). `executeApplyPreset` 이 그룹을 만들고 배정한 뒤 저장한다(`:2278`, `:2386~2388`).
+- 새 훅 `usePresetWalkHost` 를 `dashboard/src/workspaces/lanes/patchbay-preset-walk-host.ts` 에 둔다. `usePresetOutputs` 와 같은 자리, 같은 꼴이다.
+  - 카드에 `walkHost` 가 없으면 아무것도 하지 않는다.
+  - 고를 수 있는 이름은 서버가 준 운영 Keeper 목록이다. `walkHostKeeperNames` 는 등록된 Keeper 를 `is_operator_keeper` 로 거른 것이고, 운영자에게만 준다(`lib/graphql_patchbay.ml:2388~2393`, `:1790~1798`). 대시보드는 `walkVocabulary.hostKeepers` 로 받는다(`dashboard/src/workspaces/lanes/patchbay-relay.ts:1150~1154`).
+  - 목록이 비면 「운영 Keeper 가 없습니다. 운영 Keeper 를 등록한 뒤 적용하세요.」를 보이고 적용 버튼을 막는다.
+  - 고르면 패치의 모든 walk 의 `keeper` 를 그 이름으로 바꾼다. `operatorAuthority` 는 `true`, `enabled` 는 `false` 다.
+  - 쓰기 직전에 최신 목록에 그 이름이 아직 있는지 다시 본다. 없으면 쓰지 않는다. `usePresetOutputs` 의 `stillCurrent` 와 같은 자리다(`patchbay-preset-outputs.ts:146~153`).
+- `presetPatch` 는 출력을 묶은 뒤 walk 주인을 앉힌다. 순서가 반대면 `bindOutputs` 가 `operatorAuthority` 를 `false` 로 덮는다(`patchbay-preset-outputs.ts:108~109`). walk 를 선언한 패치는 `operator_authority = true` 여야 저장된다(`lib/patchbay/patchbay_toml.ml:1255~1266`).
+- 고르기 전에는 walk 의 `keeper` 가 예시다. 시트는 읽기 전용이다.
+  - `bindingPreview`(`patchbay-rack.ts:1694`)는 넓히지 않는다. 그 값은 출력 고르기가 끝났는지(`:2239`)와 개인 Keeper 거르기(`:2261`)에도 쓰인다.
+  - 카드의 `walkHost` 를 보는 값을 따로 두고 `isReadOnly`(`:1695`)에 더한다. 주인을 고르지 않았으면 그 값이 적용을 막는다.
+- 시트 문구: 「운영자 권한 패치로 꺼진 채 저장합니다. 켤 때 walk 의 주인을 다시 확인합니다.」
+
+서버는 적용할 때 새로 검사하지 않는다.
+
+- 꺼진 패치는 돌지 않는다. 켤 때 walk 법칙이 `Host_not_operator` 로 거절한다(`lib/patchbay/patchbay_toml.mli:244~250`). 그사이 주인이 운영 Keeper 가 아니게 되면 그때 걸린다.
+- 적용할 때 같은 검사를 서버에 더하면 같은 사실을 두 번 본다. 꺼진 패치가 잘못된 주인을 적어도 durable truth 는 다치지 않는다.
+
+템플릿 시험(`test/test_patchbay_templates.ml`).
+
+- 지금 시험은 그대로 둔다. 모든 템플릿을 꺼진 채, 운영 Keeper 가 없다고 보고 저장한다(`:145~176`). 꺼진 패치는 walk 법칙을 건너뛰므로 코치 템플릿도 지난다.
+- 새 시험 하나: 카드에 `walk_host` 가 있는 템플릿은, 모든 walk 의 주인을 시험용 운영 Keeper 로 바꾸고 켠 사본이 거절 없이 저장된다. `is_operator_keeper` 는 그 이름에만 `true` 다. 그래프·포인터·턴 없는 고리·Rocq 고리·walk 법칙을 모두 지난다.
+- 새 시험 하나: walk 를 선언한 템플릿은 카드에 `walk_host` 가 있고, `walk_host` 가 있는 카드의 템플릿은 walk 를 선언한다. 템플릿이 작업 공간의 Keeper 이름을 쓰지 못하게 한다.
+- `test_every_cable_starts_from_a_ringing_jack`(`:181~196`)은 지금 walk 를 모르고 묻는다(`P.produces cable.from_jack`). walk 의 끝 잭은 선언되지 않은 walk 로 읽혀 거짓이 된다(`lib/patchbay_stage/patchbay_first_class.ml:1060~1063`). 템플릿의 walk id 를 넘겨 묻게 고친다(`Patchbay_producer.produces ?walks`, `lib/patchbay/patchbay_producer.ml:788~792`). walk 를 가진 첫 템플릿이라서 지금 드러난다.
+- A3 의 예시 시험(`test/test_patchbay_example_patches.ml`)은 지운다. 파일이 옮겨 가고, 위 시험이 같은 것을 본다.
 
 ### 3.3 B. 질문 알림
 
@@ -833,6 +890,7 @@ RFC #60514 의 규칙은 둘로 나뉜다. Lane 영수증 규칙 L1~L7 은 모�
 | A1b | 카드에 기록 권한과 exact slot 보이기. 도구 이름 잭 지우기 | `schema.graphql`, `lib/graphql_patchbay.ml`, `dashboard/src/workspaces/lanes/patchbay-rack.ts` 와 그 시험 | 없다. 화면 문구를 보는 시험은 만들지 않는다 | 브라우저 실측 스크린숏을 PR 본문에 둔다 |
 | A2 | 퀴즈 출력 일곱. `out.quiz` 삭제. revision 올리기 | `addons/operator-quiz/lane.toml`, `docs/guides/operator-quiz.md`, `changelog.d/` | 없다. 울리지 않는 케이블은 A1a 가 시험한다 | `Query.patchbay` 가 퀴즈에 출력 잭 일곱을 내민다 |
 | A3 | 코치에게 결과를 보내는 운영자 패치 예시 | `docs/examples/operator-quiz-study-coach-patch.toml`, `docs/guides/operator-quiz.md`, `test/test_patchbay_example_patches.ml`, `test/dune` | (1) 예시를 켜고(`enabled = true`), `concierge` 를 운영 Keeper 로 보고, 운영자 자격으로 `Patchbay_toml.save_atomic` 을 부르면 거절 없이 저장된다. 꺼진 패치는 고리 검사를 건너뛰므로 켜서 저장한다(`lib/patchbay/patchbay_toml.mli:235~236`). 그래프·포인터·턴 없는 고리·walk 법칙을 모두 지난다. 저장하는 꼴은 템플릿 시험(`test/test_patchbay_templates.ml:145~176`), 켜고 Keeper 이름을 정하는 꼴은 Slack 손님 예시 시험(`test/test_patchbay_example_patches.ml:209~233`)을 따른다 | 시험 통과 |
+| A4 | 공부 코치 템플릿. 카드 키 `walk_host`, 적용할 때 운영 Keeper 고르기 | `lib/patchbay_template_card.ml(i)`, `lib/graphql_patchbay.ml`, `schema.graphql`, `dashboard/src/workspaces/lanes/patchbay-model.ts`, `patchbay-relay.ts`, 새 `patchbay-preset-walk-host.ts`, `patchbay-rack.ts` 와 그 시험, `config/patch-templates/preset-study-coach/`(`card.toml`, A3 에서 옮긴 `patch.toml`, `groups/study-coaches.toml`), `test/test_patchbay_templates.ml`, `test/test_patchbay_example_patches.ml`(A3 시험 지움), `docs/guides/operator-quiz.md`(경로) | (1) `walk_host` 가 있는 템플릿은 walk 주인을 시험용 운영 Keeper 로 바꾸고 켠 사본이 거절 없이 저장된다. (2) walk 를 선언한 템플릿과 `walk_host` 카드가 서로 맞는다. (3) 대시보드: 고른 운영 Keeper 가 모든 walk 의 `keeper` 가 되고 `operator_authority = true`, `enabled = false` 로 저장된다. 운영 Keeper 가 없으면 적용 버튼이 막힌다 | 시험 셋 통과. 브라우저 실측 스크린숏을 PR 본문에 둔다 |
 | B | Add-on 질문 알림. 질문은 V1 의 `installation_questions ~access:Operator_configuration` 으로 읽는다 | `lib/server/server_operator_waiting.ml(i)`, `lib/server/server_web_push.ml`, `dashboard/src/shell/shell-state.ts`, Inbox 화면, `docs/guides/operator-quiz.md` | (1) 열린 퀴즈 질문이 `current` 에 있고 답한 것은 없다. (2) 답하면 `Ended` 가 나온다 | 질문을 내고 데스크톱 알림과 Inbox 항목을 실측한다 |
 | D1 | Rocq 모델과 정리, 뽑은 모듈. 제품은 아직 부르지 않는다 | `proofs/operator_quiz/`, `lib/operator_quiz_laws/`, `proofs/suites.tsv`, `proofs/README.md` | 없다. 증명이 시험이다 | `rocq-proofs` 통과. `Print Assumptions` 가 모두 공리 없이 닫힌다 |
 | D2 | 세션 fold, 판정, 다시 묻기가 뽑은 함수를 부른다 | `lib/operator_quiz/operator_quiz_session.ml`, `operator_quiz_grading.ml`, `operator_quiz_rows.ml`, `operator_quiz_flow.ml`(`reduce` 가 `narrow` 를 부른다), `lib/operator_quiz/dune` | 없다. 동작이 같다. 기존 퀴즈 시험이 그대로 통과한다 | 네 파일에 상태 전이와 줄일 길이를 고르는 손 `match` 가 남지 않는다 |
@@ -850,6 +908,7 @@ RFC #60514 의 규칙은 둘로 나뉜다. Lane 영수증 규칙 L1~L7 은 모�
   - V1 이 먼저다. B 는 V1 의 `installation_questions ~access` 를 쓴다. C3a 는 V1 이 퀴즈를 `Operator_only` 로 만든 뒤에야 퀴즈가 쓸 수 있다.
   - A2 는 A1a 에 기대지 않는다. `out.quiz` 를 지워도 그 케이블은 지금 판정대로 울리지 않는다(§3.2 A1 의 3번).
   - A3 은 A2 의 `out.scorecard` 를 쓴다. V1 뒤에 와야 「코치는 운영자가 보낸 것만 받는다」가 참이 된다.
+  - A4 는 A3 의 파일을 템플릿 폴더로 옮긴다. 퀴즈 설치를 고르는 일은 지금의 `output_binding` 이 맡는다.
   - C1 은 A1a 의 `cabled` 를 쓴다. C2a 의 시험은 C1 의 케이블 `compose` 를 쓴다. C2b 는 C2a 의 주소로 사건을 낸다. C3b 는 C1 의 케이블 갈래와 C3a 의 `read_ref` 를 쓴다.
   - D1·D2 는 앞 층에 기대지 않는다. C 앞에 둔다(§3.6).
   - C4a 는 A1a 뒤다. A1a 가 exact output 을 출력 잭에서 뺀 뒤에 요청 잭과 답 잭을 따로 더한다. C4c 의 카드는 A1b 의 slot 표시를 쓴다.
@@ -857,9 +916,10 @@ RFC #60514 의 규칙은 둘로 나뉜다. Lane 영수증 규칙 L1~L7 은 모�
   - C4 는 퀴즈 파일을 고치지 않는다. 퀴즈의 다시 묻기 상한은 D 가 증명한다(§3.4 C4b).
 - 호스트 기능과 퀴즈 변경은 한 층에 섞지 않는다.
   - 섞였던 C3 을 호스트 C3a 와 퀴즈 C3b 로 나눴다.
+  - A4 는 호스트 층이다. 퀴즈 파일을 고치지 않는다. 템플릿 폴더와 카드, 대시보드만 고친다.
   - A1a 의 trpg-table·camera `lane.toml` 은 퀴즈가 아니다. 호스트 규칙과 같이 가야 두 패키지의 동작 잭이 사라지지 않는다. 그래서 A1a 에 둔다.
   - B 의 안내서 고침(`docs/guides/operator-quiz.md`)은 문서뿐이다.
-- 스택은 짧게 나눈다. 다섯이다: V1·B / A1a·A1b·A2·A3 / D1·D2 / C1·C2a·C2b·C2c·C3a·C3b / C4a·C4b·C4c.
+- 스택은 짧게 나눈다. 다섯이다: V1·B / A1a·A1b·A2·A3·A4 / D1·D2 / C1·C2a·C2b·C2c·C3a·C3b / C4a·C4b·C4c.
   - 둘째 스택은 첫째가 main 에 들어간 뒤 시작한다. A3 의 안내서가 V1 을 전제한다.
   - 넷째 스택은 첫째·둘째·셋째가 들어간 뒤 시작한다. C 는 D 가 증명한 모델 위에서 돌고, C1·C3b 와 D2 는 같은 퀴즈 파일을 고친다.
   - 다섯째 스택은 앞 넷이 들어간 뒤 시작한다. C4a 와 C2a 는 같은 `match` 들에 갈래를 더한다. C4c 의 안내서 예시는 A2 의 출력과 A3 의 패치 꼴을 쓴다.
@@ -893,6 +953,14 @@ RFC #60514 의 규칙은 둘로 나뉜다. Lane 영수증 규칙 L1~L7 은 모�
 - 코치 Keeper 에게 결과를 보내려면 안내서 「코치에게 결과 보내기」 절의 패치를 복사한다. `concierge` 를 자기 운영 Keeper 이름으로 바꾸고, 퀴즈를 다른 이름으로 설치했으면 run·설치 이름도 바꾼다. 코치 그룹을 만든 뒤 운영자 자격으로 저장하고 켠다.
 - 코치에게 무엇이 가는지는 walk 의 지시문이 정한다. 운영자가 그 글을 고친다.
 
+### A4 뒤
+
+- Lanes → Workflows → Patchbay 의 템플릿 메뉴에서 「공부 코치」를 연다.
+- 퀴즈 설치를 고르고, 그 설치의 `scorecard` 출력이 템플릿 자리에 가는지 본다.
+- walk 를 맡을 운영 Keeper 를 고른다. 목록이 비면 운영 Keeper 를 먼저 등록한다.
+- 코치 그룹의 멤버를 고르고 적용한다. 패치는 운영자 권한으로 꺼진 채 저장된다. 확인한 뒤 켠다.
+- A3 의 패치를 이미 손으로 쓴 운영자는 할 일이 없다. 두 패치를 다 켜면 코치가 같은 점수표를 두 번 받는다.
+
 ### C1 뒤
 
 - 케이블로 출제하려면 `[binding]` 에 `cabled_questions` 를 적는다. 적지 않으면 케이블 `compose` 는 거절되고 이유가 장부에 남는다.
@@ -913,17 +981,11 @@ RFC #60514 의 규칙은 둘로 나뉜다. Lane 영수증 규칙 L1~L7 은 모�
 
 옮길 데이터는 없다. 퀴즈 로그 형식과 행 모양은 바뀌지 않는다.
 
-## 6. 결정과 열린 질문
+## 6. 결정
 
-결정.
+사용자가 2026-12-20 에 둘을 이 RFC 에 넣기로 정했다. 둘 다 열린 질문이었다.
 
-- C4 를 이 RFC 에 넣는다. walk 가 `author`·`grade` 를 채우고, Fusion 은 채우지 않는다(§3.4 C4). 사용자가 2026-12-20 에 정했다.
-
-열린 질문.
-
-1. 코치 패치를 나중에 버튼 한 번으로 적용하게 할까.
-   - 지금 운영자는 안내서의 패치를 복사하고, `concierge` 를 자기 운영 Keeper 이름으로 바꿔 저장한다(§3.2 A3).
-   - 버튼 한 번으로 하려면 템플릿을 적용할 때 walk 를 맡을 운영 Keeper 를 고르는 칸이 있어야 한다.
-   - 바뀌는 것은 셋이다. 카드에 새 binding(`walk_host = "chosen_operator_keeper"`)을 더한다. 대시보드에 운영 Keeper 를 고르는 칸을 둔다. 템플릿 시험이 그 binding 을 가진 walk 의 주인을 운영 Keeper 로 보게 바꾼다.
-   - 이것은 퀴즈가 아니라 호스트의 일이고, 층 하나가 따로 생긴다.
-   - 제안: 안내서로 시작한다. walk 를 쓰는 템플릿이 둘째로 생기면 그때 이 층을 넣는다.
+| 결정 | 내용 | 자리 |
+|---|---|---|
+| C4 를 넣는다 | walk 가 `author`·`grade` 를 채운다. 고리 법칙은 짝지은 답만 받는다. Fusion 은 채우지 않는다 | §3.4 C4, 층 C4a·C4b·C4c |
+| 공부 코치 템플릿을 넣는다 | 카드 키 `walk_host = "chosen_operator_keeper"`. 적용할 때 운영 Keeper 를 고른다. 안내서의 절은 남긴다 | §3.2 A4, 층 A4 |

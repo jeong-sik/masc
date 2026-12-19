@@ -17,3 +17,4 @@ module Read = Signal_read
 module Websocket = Signal_websocket
 module Mqtt = Signal_mqtt
 module Sse = Signal_sse
+module Tone = Signal_tone

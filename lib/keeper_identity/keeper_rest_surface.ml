@@ -6,9 +6,7 @@ type error =
   | Wrong_type of { field : string; expected : string }
   | Unknown_field of string
 
-type param_in =
-  | Path
-  | Query
+type param_in = Path | Query
 
 type param = { name : string; in_ : param_in; required : bool; description : string }
 
@@ -41,17 +39,19 @@ let classify = function
   | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlOffsetDateTime _
   | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ -> S_other
 
-(* A field is named the way the operator sees it in the file. [at] is the
-   table's own name; the first item of [rest.reads] is [rest.reads[0]]. *)
+(* A field is named the way the operator sees it: [under "rest.reads[0]" "path"]
+   is [rest.reads[0].path]. *)
 let under at key = at ^ "." ^ key
 let item at index = Printf.sprintf "%s[%d]" at index
-
 let shape_of entries key = Option.map classify (List.assoc_opt key entries)
-
 let wrong_type ~field expected = Error (Wrong_type { field; expected })
 
-(* Refuses a key the table does not read. A key written into the wrong table
-   would otherwise be dropped without a word. *)
+(* Refuses [value] where [accepted] does not hold for it. *)
+let admit ~at key accepted expected value =
+  if accepted value then Ok value else wrong_type ~field:(under at key) expected
+
+(* Refuses a key the table does not read, so one written into the wrong table
+   is not dropped without a word. *)
 let only_fields ~at ~known entries =
   match
     List.find_opt (fun (name, _) -> not (List.exists (String.equal name) known)) entries
@@ -70,12 +70,18 @@ let string_field ~at ?default entries key =
   | Some (S_bool _ | S_array _ | S_table _ | S_other), _ ->
     wrong_type ~field:(under at key) "a string"
 
-(* A string that may be blank, absent meaning none. [token_prefix = ""] sends
-   the key with nothing before it, so blank is a value here. *)
-let optional_string ~at entries key =
+(* [string_field], once [accepted] holds for its value. *)
+let admitted ~at ?default entries key accepted expected =
+  let* value = string_field ~at ?default entries key in
+  admit ~at key accepted expected value
+
+(* A string that may be blank, [default] when absent. A description that says
+   nothing is as good as none, and [token_prefix = ""] puts nothing before
+   the key. *)
+let blank_string ~at ~default entries key =
   match shape_of entries key with
-  | None -> Ok None
-  | Some (S_string value) -> Ok (Some value)
+  | None -> Ok default
+  | Some (S_string value) -> Ok value
   | Some (S_bool _ | S_array _ | S_table _ | S_other) ->
     wrong_type ~field:(under at key) "a string"
 
@@ -87,8 +93,7 @@ let bool_field ~at entries ~default key =
   | Some (S_string _ | S_array _ | S_table _ | S_other) ->
     wrong_type ~field:(under at key) "a boolean"
 
-(* Reads each table of an array through [of_table], numbering them from the
-   first. *)
+(* Reads each table of an array through [of_table], numbering them from the first. *)
 let read_all ~at items of_table =
   let rec collect acc index = function
     | [] -> Ok (List.rev acc)
@@ -105,43 +110,31 @@ let read_all ~at items of_table =
 
 (* The position of the first name that an earlier one already has. *)
 let first_duplicate names =
-  let rec find seen index = function
+  let rec find seen = function
     | [] -> None
-    | name :: rest ->
-      if List.mem name seen then Some index else find (name :: seen) (index + 1) rest
+    | name :: _ when List.mem name seen -> Some (List.length seen)
+    | name :: rest -> find (name :: seen) rest
   in
-  find [] 0 names
+  find [] names
 
-(* Letters, digits and [- _ . / :]. A user info's [@], a query's [?], a
-   fragment's [#] and a backslash have no place here. *)
+(* Letters, digits and [- _ . / :]: no place for a user info's [@], a query's
+   [?], a fragment's [#] or a backslash. The host is read from the text, since
+   [Uri.host] answers [Some ""] for [https:///v2] and the HTTP client sends an
+   empty host to localhost, which is where the Keeper's key would go. The
+   authority runs from after [https://] to the first [/] and the host is what
+   stands before a port's [:], so the host is empty exactly when the first
+   character after [https://] is [/] or [:], or is nothing at all. *)
 let address_chars = "-_./:"
 
-let is_address_char c = Char.Ascii.is_alphanum c || String.exists (Char.equal c) address_chars
-
-(* The host is read from the text. [Uri.host] answers [Some ""] for
-   [https:///v2], and the HTTP client sends an empty host to localhost, which
-   is where the Keeper's key would go.
-
-   The authority runs from after [https://] to the first [/], because [?] and
-   [#] are not among the characters an address may use. The host is what
-   stands before a port's [:]. So the host is empty exactly when the first
-   character after [https://] is [/] or [:], or is nothing at all. *)
-let https = "https://"
-
-let has_host value =
-  let start = String.length https in
-  String.length value > start && value.[start] <> '/' && value.[start] <> ':'
-
-let https_address ~at entries =
-  let* value = string_field ~at entries "base_url" in
-  if String.starts_with ~prefix:https value
-     && String.for_all is_address_char value
-     && has_host value
-  then Ok value
-  else
-    wrong_type
-      ~field:(under at "base_url")
-      "an https:// address with a host, using only letters, digits, - _ . / and :"
+let is_address value =
+  let start = String.length "https://" in
+  String.starts_with ~prefix:"https://" value
+  && String.for_all
+       (fun c -> Char.Ascii.is_alphanum c || String.exists (Char.equal c) address_chars)
+       value
+  && String.length value > start
+  && value.[start] <> '/'
+  && value.[start] <> ':'
 
 (* A lowercase letter, then lowercase letters, digits and [_]. *)
 let is_read_name name =
@@ -151,8 +144,8 @@ let is_read_name name =
        (fun c -> Char.Ascii.is_lower c || Char.Ascii.is_digit c || Char.equal c '_')
        name
 
-(* One [/] to start with, and not two: that is an empty first segment. A [?]
-   would end the path and start a query, and a [#] a fragment. *)
+(* One [/] to start with, not the two of an empty first segment. [?] and [#]
+   would end the path. *)
 let is_path path =
   String.starts_with ~prefix:"/" path
   && not (String.starts_with ~prefix:"//" path)
@@ -173,24 +166,21 @@ let placeholders path =
   in
   scan 0 []
 
-(* One [[rest.reads.params]] table. [names] are the {names} of its read's
-   path. *)
+(* One [[rest.reads.params]] table. [names] are the {names} of its read's path. *)
 let param ~at ~names entries =
   let* () = only_fields ~at ~known:[ "name"; "in"; "required"; "description" ] entries in
   let* name = string_field ~at entries "name" in
+  let* place = string_field ~at entries "in" in
   let* in_ =
-    match shape_of entries "in" with
-    | None -> Error (Missing_field (under at "in"))
-    | Some (S_string "path") -> Ok Path
-    | Some (S_string "query") -> Ok Query
-    | Some (S_string _) -> wrong_type ~field:(under at "in") "\"path\" or \"query\""
-    | Some (S_bool _ | S_array _ | S_table _ | S_other) ->
-      wrong_type ~field:(under at "in") "a string"
+    match place with
+    | "path" -> Ok Path
+    | "query" -> Ok Query
+    | _ -> wrong_type ~field:(under at "in") "\"path\" or \"query\""
   in
   let* required = bool_field ~at entries ~default:true "required" in
-  let* description = string_field ~at ~default:"" entries "description" in
-  (* A path parameter is a {name} of the path and is always required. A
-     query parameter is not a {name} of the path. *)
+  let* description = blank_string ~at ~default:"" entries "description" in
+  (* A path parameter is a {name} of the path and is always required. A query
+     parameter is not a {name} of the path. *)
   let in_path = List.mem name names in
   let* () =
     match in_ with
@@ -206,22 +196,13 @@ let param ~at ~names entries =
 (* One [[rest.reads]] table. *)
 let read ~at entries =
   let* () = only_fields ~at ~known:[ "name"; "description"; "path"; "params" ] entries in
-  let* name = string_field ~at entries "name" in
-  let* () =
-    if is_read_name name then Ok ()
-    else
-      wrong_type
-        ~field:(under at "name")
-        "lowercase letters, digits and _, starting with a lowercase letter"
+  let* name =
+    admitted ~at entries "name" is_read_name
+      "lowercase letters, digits and _, starting with a lowercase letter"
   in
-  let* description = string_field ~at entries "description" in
-  let* path = string_field ~at entries "path" in
-  let* () =
-    if is_path path then Ok ()
-    else
-      wrong_type
-        ~field:(under at "path")
-        "a path that starts with / but not //, with no ? or #"
+  let* description = blank_string ~at ~default:"" entries "description" in
+  let* path =
+    admitted ~at entries "path" is_path "a path that starts with / but not //, with no ? or #"
   in
   (* [[rest.reads.params]] after [[rest.reads.params]], or an inline array of
      tables. Absent means the read takes no parameter. *)
@@ -237,44 +218,67 @@ let read ~at entries =
   (* Each path parameter is a {name} of the path and no query parameter is,
      and the names are distinct. So a {name} that has a parameter has
      exactly one path parameter. *)
-  let has_param placeholder =
-    List.exists (fun (p : param) -> String.equal p.name placeholder) params
-  in
-  match List.find_opt (fun placeholder -> not (has_param placeholder)) names with
+  let param_names = List.map (fun (p : param) -> p.name) params in
+  match List.find_opt (fun placeholder -> not (List.mem placeholder param_names)) names with
   | Some _ ->
     wrong_type ~field:(under at "path") "a path with a path parameter for every {name}"
   | None ->
-    (match first_duplicate (List.map (fun (p : param) -> p.name) params) with
+    (match first_duplicate param_names with
      | Some index ->
        let field = under (item (under at "params") index) "name" in
        wrong_type ~field "distinct from the other parameters"
      | None -> Ok { name; description; path; params })
 
-(* [Authorization] is the one header whose key goes in with a prefix when the
-   declaration names none. *)
-let authorization_header = "Authorization"
+(* Three values leave the declaration for a header line or a command line. Each
+   is checked here, where the operator sees the file, and not at the first call. *)
 
+(* An HTTP field name is a token (RFC 9110): ASCII letters, digits and this
+   punctuation. No space, colon or control character has a place in it. *)
+let header_name_punctuation = "!#$%&'*+-.^_`|~"
+
+let is_header_name value =
+  String.length value >= 1
+  && String.for_all
+       (fun c -> Char.Ascii.is_alphanum c || String.exists (Char.equal c) header_name_punctuation)
+       value
+
+(* The prefix goes on the header line before the key. *)
+let free_of_control value = String.for_all (fun c -> not (Char.Ascii.is_control c)) value
+
+(* The name becomes NAME=value on a command line and is a name in an
+   endpoint's allowlist. *)
+let is_env_name value =
+  String.for_all (fun c -> not (Char.Ascii.is_white c) && not (Char.equal c '=')) value
+
+(* [Authorization] is the one header whose key goes in with a prefix when the
+   declaration names none. A field name does not differ by case. *)
 let default_prefix header =
-  if String.equal header authorization_header then "Bearer " else ""
+  if String.equal (String.lowercase_ascii header) "authorization" then "Bearer " else ""
+
+(* The keys [rest] reads. *)
+let rest_keys = [ "base_url"; "token_env"; "token_header"; "token_prefix"; "reads" ]
 
 let parse table =
   let at = "rest" in
   match classify table with
   | S_string _ | S_bool _ | S_array _ | S_other -> wrong_type ~field:at "a table"
   | S_table entries ->
-    let* () =
-      only_fields
-        ~at
-        ~known:[ "base_url"; "token_env"; "token_header"; "token_prefix"; "reads" ]
-        entries
+    let* () = only_fields ~at ~known:rest_keys entries in
+    let* base_url =
+      admitted ~at entries "base_url" is_address
+        "an https:// address with a host, using only letters, digits, - _ . / and :"
     in
-    let* base_url = https_address ~at entries in
-    let* token_env = string_field ~at entries "token_env" in
+    let* token_env = admitted ~at entries "token_env" is_env_name "a name with no whitespace and no =" in
     let* token_header =
-      string_field ~at ~default:authorization_header entries "token_header"
+      admitted ~at ~default:"Authorization" entries "token_header" is_header_name
+        "an HTTP header name: letters, digits and !#$%&'*+-.^_`|~"
     in
-    let* prefix = optional_string ~at entries "token_prefix" in
-    let token_prefix = Option.value prefix ~default:(default_prefix token_header) in
+    let* token_prefix =
+      blank_string ~at ~default:(default_prefix token_header) entries "token_prefix"
+    in
+    let* token_prefix =
+      admit ~at "token_prefix" free_of_control "free of control characters" token_prefix
+    in
     (* [[rest.reads]] after [[rest.reads]], or an inline array of tables. A
        read is the one thing the table cannot do without. *)
     let* items =
@@ -285,8 +289,7 @@ let parse table =
         wrong_type ~field:(under at "reads") "an array of tables"
     in
     match items with
-    | [] ->
-      wrong_type ~field:(under at "reads") "an array of tables with at least one read"
+    | [] -> wrong_type ~field:(under at "reads") "an array of tables with at least one read"
     | _ :: _ ->
       let* reads = read_all ~at:(under at "reads") items read in
       (match first_duplicate (List.map (fun (declared : read) -> declared.name) reads) with

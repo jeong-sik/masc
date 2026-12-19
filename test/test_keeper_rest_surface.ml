@@ -95,7 +95,38 @@ let test_header_and_prefix_default_together () =
   check (Alcotest.pair str str) "Authorization is named" ("Authorization", "Bearer ")
     (header_and_prefix [ {|token_header = "Authorization"|} ]);
   check (Alcotest.pair str str) "another header is named" ("X-Figma-Token", "")
-    (header_and_prefix [ {|token_header = "X-Figma-Token"|} ])
+    (header_and_prefix [ {|token_header = "X-Figma-Token"|} ]);
+  (* A field name does not differ by case. *)
+  check (Alcotest.pair str str) "lowercase authorization is named" ("authorization", "Bearer ")
+    (header_and_prefix [ {|token_header = "authorization"|} ]);
+  check (Alcotest.pair str str) "uppercase AUTHORIZATION is named" ("AUTHORIZATION", "Bearer ")
+    (header_and_prefix [ {|token_header = "AUTHORIZATION"|} ])
+
+(* A description that is empty says what no description says, on a read and
+   on a parameter alike. *)
+let test_an_empty_description_is_as_good_as_none () =
+  let unsaid name = [ Printf.sprintf {|name = "%s"|} name; {|path = "/v2/teams/{team_id}|} ] in
+  let rest =
+    rest_of
+      (declaration
+         ~reads:
+           [ (unsaid "list_team_folders", [ [ {|name = "team_id"|}; {|in = "path"|} ] ])
+           ; ( unsaid "list_team_projects" @ [ {|description = ""|} ]
+             , [ [ {|name = "team_id"|}; {|in = "path"|}; {|description = ""|} ] ] )
+           ]
+         ())
+  in
+  (match rest.Keeper_rest_surface.reads with
+   | [ bare; empty ] ->
+       check str "no description" "" bare.Keeper_rest_surface.description;
+       check str "empty description" "" empty.Keeper_rest_surface.description;
+       (match (bare.Keeper_rest_surface.params, empty.Keeper_rest_surface.params) with
+        | [ p ], [ q ] ->
+            check str "a parameter with no description" "" p.Keeper_rest_surface.description;
+            check str "a parameter with an empty description" ""
+              q.Keeper_rest_surface.description
+        | _ -> Alcotest.fail "one parameter is declared for each read")
+   | _ -> Alcotest.fail "two reads are declared")
 
 let test_no_table_is_none () =
   match load (String.concat "\n" service) with
@@ -151,6 +182,32 @@ let name_rule =
 let path_rule =
   "rest.reads[0].path must be a path that starts with / but not //, with no ? or #"
 
+let header_rule =
+  "rest.token_header must be an HTTP header name: letters, digits and !#$%&'*+-.^_`|~"
+
+let env_rule = "rest.token_env must be a name with no whitespace and no ="
+
+(* The header, the prefix and the key's name reach a request and a command
+   line, so each is checked when the file is read. *)
+let test_the_header_the_prefix_and_the_key_name_are_checked () =
+  let at_header ?(prefix = []) header =
+    declaration ~rest:([ base_url; token_env; header ] @ prefix) ()
+  in
+  List.iter
+    (fun header -> refuses (header_rule, at_header header))
+    [ {|token_header = "X Figma-Token"|}; {|token_header = "Figma-Token:"|}
+    ; {|token_header = "X-Figma-Token\r\nInjected: 1"|}
+    ];
+  refuses
+    ( "rest.token_prefix must be free of control characters"
+    , at_header ~prefix:[ {|token_prefix = "Bearer \r\nX-Injected: 1"|} ]
+        {|token_header = "X-Figma-Token"|} );
+  List.iter
+    (fun env -> refuses (env_rule, declaration ~rest:[ base_url; env ] ()))
+    [ {|token_env = "FIGMA API KEY"|}; {|token_env = " FIGMA_API_KEY "|}
+    ; {|token_env = "FIGMA=KEY"|}
+    ]
+
 let test_the_table_is_refused () =
   let at_base url = declaration ~rest:[ Printf.sprintf {|base_url = %s|} url; token_env ] () in
   List.iter
@@ -192,8 +249,6 @@ let test_a_read_is_refused () =
     ; (name_rule, without_parameter (read_named "list-team-folders" "/v2/teams"))
     ; ("rest.reads[1].name must be distinct from the other reads",
        declaration ~reads:[ (read, [ param ]); (read, [ param ]) ] ())
-    ; ("rest.reads[0].description is required",
-       with_parameters [] [ {|name = "list_team_folders"|}; {|path = "/v2/teams"|} ])
     ; (path_rule, without_parameter (read_named "list_team_folders" "v2/teams"))
     ; (path_rule, without_parameter (read_named "list_team_folders" "//v2/teams"))
     ; (path_rule, without_parameter (read_named "list_team_folders" "/v2/teams?x=1"))
@@ -247,8 +302,12 @@ let () =
         ; Alcotest.test_case "no table is none" `Quick test_no_table_is_none
         ; Alcotest.test_case "a name may be twice in a path and a query parameter optional"
             `Quick test_a_name_may_be_twice_and_a_query_parameter_optional
+        ; Alcotest.test_case "an empty description is as good as none" `Quick
+            test_an_empty_description_is_as_good_as_none
         ; Alcotest.test_case "the table is refused" `Quick test_the_table_is_refused
         ; Alcotest.test_case "a read is refused" `Quick test_a_read_is_refused
         ; Alcotest.test_case "a parameter is refused" `Quick test_a_parameter_is_refused
+        ; Alcotest.test_case "the header, the prefix and the key's name are checked" `Quick
+            test_the_header_the_prefix_and_the_key_name_are_checked
         ] )
     ]

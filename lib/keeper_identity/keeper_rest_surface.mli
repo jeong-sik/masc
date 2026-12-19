@@ -36,7 +36,7 @@ type param = private {
       (** A path parameter is always required. A declaration that makes one
           optional is refused. *)
   description : string;
-      (** Empty when the declaration gives none. *)
+      (** Empty when the declaration gives none or gives an empty one. *)
 }
 
 type read = private {
@@ -44,6 +44,7 @@ type read = private {
       (** A lowercase letter, then lowercase letters, digits and [_]. Unique
           among the reads. *)
   description : string;
+      (** Empty when the declaration gives none or gives an empty one. *)
   path : string;
       (** Starts with one [/] and holds no [?] or [#]. Each [{name}] in it is
           one parameter with {!in_} = {!Path}, and each path parameter is a
@@ -57,12 +58,17 @@ type t = private {
       (** An [https://] address with a host, written with letters, digits and
           [- _ . / :] only. It carries no user info, query or fragment. *)
   token_env : string;
+      (** The name of an entry of the Keeper's secrets. It has no whitespace
+          and no [=], since it becomes [NAME=value] on a command line and is
+          a name in an endpoint's allowlist. *)
   token_header : string;
-      (** [Authorization] when the declaration names none. *)
+      (** An HTTP field name: letters, digits and the token punctuation of
+          RFC 9110. [Authorization] when the declaration names none. *)
   token_prefix : string;
-      (** What precedes the key in the header. [Bearer ], with its space, is
-          the prefix of [Authorization] when the declaration gives none. Any
-          other header has the empty prefix then. *)
+      (** What precedes the key in the header. It holds no control character.
+          [Bearer ], with its space, is the prefix of [Authorization], in any
+          case, when the declaration gives none. Any other header has the
+          empty prefix then. *)
   reads : read list;
       (** In declaration order, one or more. *)
 }

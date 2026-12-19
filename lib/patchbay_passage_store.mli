@@ -30,6 +30,19 @@ val read : masc_root:string -> now:float -> (reading, string) result
     ({!Dated_jsonl_kept_days}). [Error] names the file or directory that
     could not be listed or read, and leaves what was kept as it was. *)
 
+val delivered_rows :
+  masc_root:string ->
+  now:float ->
+  (Patchbay_passage.delivered_rows, string) result
+(** Every row a [Delivered] line of the record added, from its oldest day file
+    to the day of [now]. A record that does not exist holds none.
+
+    The day files are kept between reads as {!read} keeps its files, apart
+    from what {!read} and {!waiting} keep: {!waiting} narrows its own days to
+    the ones it is asked about, and this read keeps every day. A line that is
+    not a passage line adds no row; {!read} counts it. [Error] is as
+    {!read}'s. *)
+
 type cable_lines = {
   newest : Patchbay_passage.t list;
       (** At most the [limit] asked for, newest first. *)

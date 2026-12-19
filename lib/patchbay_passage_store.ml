@@ -67,8 +67,8 @@ let take_line reading entry =
       Log.Keeper.warn "patchbay_passage_store: a line was not read: %s" detail;
       { reading with unreadable_lines = reading.unreadable_lines + 1 }
 
-(* The unreadable lines were counted and logged by [take_line]'s read of the
-   same file. *)
+(* An unreadable line is counted and logged when [read] reads the same file
+   with [take_line]. *)
 let take_row rows entry =
   match line_of_entry entry with
   | Ok line -> P.index_delivered_row rows line
@@ -78,9 +78,13 @@ let take_row rows entry =
 type kept = {
   lines : reading Days.t;  (** Every day the record holds. *)
   rows : P.delivered_rows Days.t;  (** The days rows are waiting from. *)
+  delivered : P.delivered_rows Days.t;
+      (** Every day the record holds, apart from [rows]: [waiting] narrows
+          [rows] to the days it is asked about. *)
 }
 
-let nothing_kept = { lines = Days.empty; rows = Days.empty }
+let nothing_kept =
+  { lines = Days.empty; rows = Days.empty; delivered = Days.empty }
 let kept_by_root : kept String_map.t Atomic.t = Atomic.make String_map.empty
 
 let kept_of masc_root =
@@ -165,6 +169,22 @@ let read ~masc_root ~now =
       Ok
         (Days.fold lines ~init:empty_reading ~f:(fun acc _day file ->
              merge_readings acc file)))
+
+let delivered_rows ~masc_root ~now =
+  guarded (fun () ->
+      let store = Dated_jsonl.open_store (location masc_root) in
+      let refreshed =
+        let* days = days_held store ~now in
+        Days.refresh store ~days ~init:P.no_delivered_rows ~f:take_row
+          (kept_of masc_root).delivered
+      in
+      match refreshed with
+      | Error error -> Error (read_error error)
+      | Ok delivered ->
+          keep masc_root (fun kept -> { kept with delivered });
+          Ok
+            (Days.fold delivered ~init:P.no_delivered_rows
+               ~f:(fun acc _day file -> P.merge_delivered_rows acc file)))
 
 type cable_lines = {
   newest : P.t list;

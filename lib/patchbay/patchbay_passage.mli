@@ -181,6 +181,11 @@ val index_delivered_row : delivered_rows -> t -> delivered_rows
 
 val merge_delivered_rows : delivered_rows -> delivered_rows -> delivered_rows
 
+val fold_delivered_rows :
+  delivered_rows -> init:'a -> f:('a -> keeper:string -> event_id:string -> 'a) -> 'a
+(** Every row the index holds, once, by the Keeper's name and the event id,
+    whatever cables added it. *)
+
 type waiting = {
   rows : int;  (** Rows the cable added that no turn has taken. Above zero. *)
   oldest_at : float;  (** When the oldest of them was added. *)

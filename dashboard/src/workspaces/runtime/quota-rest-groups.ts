@@ -1,4 +1,4 @@
-import type { AccountLine } from './types'
+import type { AccountLine, AccountUnreadCause } from './types'
 
 export interface ReleaseSummary {
   readonly countdown: string
@@ -105,12 +105,28 @@ export function someRestIsOver(restEndsUnix: readonly number[], nowMs: number): 
   return restEndsUnix.some((endUnix) => endUnix * 1000 <= nowMs)
 }
 
+/** What each unread cause means to the operator. */
+export function accountUnreadCauseLabel(cause: AccountUnreadCause): string {
+  switch (cause) {
+    case 'source_unavailable':
+      return '로그인 파일을 읽지 못함'
+    case 'source_unrecognized':
+      return '로그인 파일 형식을 모름'
+    case 'not_reported':
+      return '로그인 파일에 이메일 없음'
+    case 'invalid_email':
+      return '이메일 형식이 아님'
+    case 'environment_credential':
+      return '환경 변수 자격 증명으로 실행'
+  }
+}
+
 export function formatAccountEmailEntry(entry: AccountLine | string | undefined): string | null {
   if (entry === undefined) return null
   if (typeof entry === 'string') {
     const trimmed = entry.trim()
     return trimmed.length > 0 ? trimmed : null
   }
-  if (entry.state === 'not_read') return `계정 미확인 (${entry.cause})`
+  if (entry.state === 'not_read') return `계정 미확인 (${accountUnreadCauseLabel(entry.cause)})`
   return [entry.email, ...(entry.plan ?? [])].join(' · ')
 }

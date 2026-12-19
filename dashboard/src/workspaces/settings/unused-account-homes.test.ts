@@ -117,8 +117,15 @@ describe('Settings → Providers & Models: account folders runtime.toml does not
     })
     const line = (item: ParentNode) => item.querySelector('[data-testid="unused-account-home-account"]')?.textContent?.trim()
     expect(line(codex)).toBe('codex@example.com · pro')
-    expect(line(row(container, 'claude/claude-login-1')!)).toBe('계정 미확인 (source_unavailable)')
+    expect(line(row(container, 'claude/claude-login-1')!)).toBe('계정 미확인 (로그인 파일을 읽지 못함)')
     expect(container.querySelector('[data-testid="unused-account-homes"] h3')?.textContent).toBe('쓰이지 않는 계정 폴더 2개')
+  })
+
+  it('refuses the list when a folder names a cause the server does not spell', async () => {
+    serve(() => [codexHome, { ...claudeHome, account: { state: 'not_read', cause: 'unavailable' } }])
+    mount()
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="unused-account-homes-failed"]')).not.toBeNull())
+    expect(row(container, 'codex/codex-login-1')).toBeNull()
   })
 
   it('tells a folder with no account from a client that gave no answer', async () => {

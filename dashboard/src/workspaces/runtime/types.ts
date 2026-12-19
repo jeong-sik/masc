@@ -376,11 +376,34 @@ export interface SetupIntegration {
   readonly api_key_writable: boolean
 }
 
+/** Why a client's login file named no account, spelled as the setup routes
+ *  send it. */
+export type AccountUnreadCause =
+  | 'source_unavailable'
+  | 'source_unrecognized'
+  | 'not_reported'
+  | 'invalid_email'
+  | 'environment_credential'
+
+/** The cause a setup route spells, or null for a spelling it does not send. */
+export function parseAccountUnreadCause(raw: string): AccountUnreadCause | null {
+  switch (raw) {
+    case 'source_unavailable':
+    case 'source_unrecognized':
+    case 'not_reported':
+    case 'invalid_email':
+    case 'environment_credential':
+      return raw
+    default:
+      return null
+  }
+}
+
 /** The account a client's login file names: its email and plan, or why the
  *  file was not read. */
 export type AccountLine =
   | { readonly state: 'read'; readonly email: string; readonly plan?: readonly string[] }
-  | { readonly state: 'not_read'; readonly cause: string }
+  | { readonly state: 'not_read'; readonly cause: AccountUnreadCause }
 
 /** One row of the setup inventory's `account_emails`: the account line of a
  *  provider's account. */

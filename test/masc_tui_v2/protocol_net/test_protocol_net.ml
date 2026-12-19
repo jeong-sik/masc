@@ -4676,7 +4676,7 @@ let test_tui_memory_os_and_runtime_setup_codecs () =
         }],
         "accountEmails": [
           {"integrationId": "codex_a", "account": {"__typename": "SetupAccountRead", "email": "a@example.com", "plan": ["promax"]}},
-          {"integrationId": "claude_b", "account": {"__typename": "SetupAccountNotRead", "cause": "environment_credential"}}
+          {"integrationId": "claude_b", "account": {"__typename": "SetupAccountNotRead", "cause": "ENVIRONMENT_CREDENTIAL"}}
         ]
       }}}|}
   in

@@ -5,40 +5,44 @@ let is_space_code code =
   || (code >= 0x2000 && code <= 0x200A)
   || code = 0x2028 || code = 0x2029 || code = 0x202F || code = 0x205F || code = 0x3000
 
-(* Each character as (start, length, is whitespace), in order. An invalid
-   byte run is one entry that is not whitespace. *)
-let characters text =
-  let length = String.length text in
-  let rec go index acc =
-    if index >= length then List.rev acc
-    else begin
-      let decode = String.get_utf_8_uchar text index in
-      let size = Uchar.utf_decode_length decode in
-      let space = Uchar.utf_decode_is_valid decode && is_space_code (Uchar.to_int (Uchar.utf_decode_uchar decode)) in
-      go (index + size) ((index, size, space) :: acc)
-    end in
-  go 0 []
+(* The character at [index]: its length in bytes and whether it is
+   whitespace. An invalid byte run is one character that is not. *)
+let at text index =
+  let decode = String.get_utf_8_uchar text index in
+  (Uchar.utf_decode_length decode, Uchar.utf_decode_is_valid decode && is_space_code (Uchar.to_int (Uchar.utf_decode_uchar decode)))
+
+(* The first character at or after [index] that is whitespace when
+   [space], else that is not; the length when there is none. *)
+let rec find ~space text index =
+  if index >= String.length text then String.length text
+  else
+    let size, is_space = at text index in
+    if Bool.equal is_space space then index else find ~space text (index + size)
 
 let strip text =
-  let kept = List.filter (fun (_, _, space) -> not space) (characters text) in
-  match kept with
-  | [] -> ""
-  | (first, _, _) :: _ ->
-    let last, size, _ = List.nth kept (List.length kept - 1) in
-    String.sub text first (last + size - first)
+  let length = String.length text in
+  (* The first character that is not whitespace, and the end of the last. *)
+  let rec go index first stop =
+    if index >= length then (first, stop)
+    else
+      let size, space = at text index in
+      if space then go (index + size) first stop
+      else go (index + size) (match first with None -> Some index | Some _ -> first) (index + size) in
+  match go 0 None 0 with None, _ -> "" | Some first, stop -> String.sub text first (stop - first)
 
 let lstrip text =
-  match List.find_opt (fun (_, _, space) -> not space) (characters text) with
-  | None -> ""
-  | Some (first, _, _) -> String.sub text first (String.length text - first)
+  let first = find ~space:false text 0 in
+  String.sub text first (String.length text - first)
 
 let split text =
-  let flush start stop words = if stop > start then String.sub text start (stop - start) :: words else words in
-  let rec go start words = function
-    | [] -> List.rev (flush start (String.length text) words)
-    | (index, size, true) :: rest -> go (index + size) (flush start index words) rest
-    | (_, _, false) :: rest -> go start words rest in
-  go 0 [] (characters text)
+  let length = String.length text in
+  let rec go index words =
+    let start = find ~space:false text index in
+    if start >= length then List.rev words
+    else
+      let stop = find ~space:true text start in
+      go stop (String.sub text start (stop - start) :: words) in
+  go 0 []
 
 let decode_replace bytes =
   let buffer = Buffer.create (String.length bytes) in
@@ -117,26 +121,11 @@ let splitlines text =
   go 0 0 []
 
 let split_first text =
-  let rec skip = function
-    | (index, _, false) :: _ -> Some index
-    | (_, _, true) :: rest -> skip rest
-    | [] -> None in
-  let rec word = function
-    | (index, _, true) :: rest -> Some (index, rest)
-    | (_, _, false) :: rest -> word rest
-    | [] -> None in
-  let characters = characters text in
-  let rec from = function
-    | ((first, _, false) :: _) as rest -> (
-      match word rest with
-      | None -> None
-      | Some (stop, after) -> (
-        match skip after with
-        | None -> None
-        | Some next -> Some (String.sub text first (stop - first), String.sub text next (String.length text - next))))
-    | (_, _, true) :: rest -> from rest
-    | [] -> None in
-  from characters
+  let length = String.length text in
+  let first = find ~space:false text 0 in
+  let stop = find ~space:true text first in
+  let next = find ~space:false text stop in
+  if next >= length then None else Some (String.sub text first (stop - first), String.sub text next (length - next))
 
 (* Each character, or an invalid byte as itself. *)
 type piece = Char of Uchar.t | Byte of char

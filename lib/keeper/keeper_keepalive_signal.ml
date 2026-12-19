@@ -150,7 +150,8 @@ let post_turn_complete_heartbeat ~(turn_running : bool ref) =
    [Keeper_wake_flag.set] is idempotent so the assert is trivially true on
    the honest path; the guard catches a regression where someone replaces
    [Keeper_wake_flag.set ... true] with [... false] or forgets the set
-   entirely. *)
+   entirely. The set calls its subscribers before this read; they must not
+   yield, so on one domain no other writer runs in between. *)
 let post_wakeup_signal ~(wakeup : Keeper_wake_flag.t) =
   Keeper_fsm_guard_runtime.wrap_unit
     ~action:"post_wakeup_signal"
@@ -165,7 +166,9 @@ let post_wakeup_signal ~(wakeup : Keeper_wake_flag.t) =
    the guard fire. The [interruptible_sleep] body is single-fiber and
    the only producer is external, so the window is one tick and the
    counter signal is operationally meaningful — a non-zero count means
-   producers are racing the consumer, which is itself a bug class. *)
+   producers are racing the consumer, which is itself a bug class. [take]
+   calls its subscribers inside this window; they must not yield, so the
+   window stays one tick on one domain. *)
 let post_heartbeat_tick ~(wakeup : Keeper_wake_flag.t) =
   Keeper_fsm_guard_runtime.wrap_unit
     ~action:"post_heartbeat_tick"

@@ -45,17 +45,19 @@ let test_a_removed_subscriber_is_not_told () =
   Keeper_wake_flag.set flag false;
   check int "told before the removal only" 1 !heard
 
+(* The newest subscriber is told first, so the raising one subscribes last
+   and raises before the other is told. *)
 let test_a_raising_subscriber_does_not_stop_the_write () =
-  let remove_raising =
-    Keeper_wake_flag.subscribe (fun ~base_path:_ ~keeper:_ -> failwith "boom")
-  in
-  Fun.protect ~finally:remove_raising (fun () ->
-      with_heard (fun heard ->
+  with_heard (fun heard ->
+      let remove_raising =
+        Keeper_wake_flag.subscribe (fun ~base_path:_ ~keeper:_ -> failwith "boom")
+      in
+      Fun.protect ~finally:remove_raising (fun () ->
           let before = Keeper_wake_flag.failed_notifications () in
           let flag = flag () in
           Keeper_wake_flag.set flag true;
           check bool "the write holds" true (Keeper_wake_flag.get flag);
-          check told "the other subscriber is told" [ owner ] (heard ());
+          check told "the subscriber told after the raise" [ owner ] (heard ());
           check int "the raise is counted" (before + 1)
             (Keeper_wake_flag.failed_notifications ())))
 

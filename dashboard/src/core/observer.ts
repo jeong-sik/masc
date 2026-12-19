@@ -222,9 +222,6 @@ export function markViewSnapshot(): void {
 }
 
 function notifyStreamGap(reason: string): void {
-  // A replay gap may skip changes to a cached schedule page or its history
-  // while every ledger reader is closed. Only mounted readers request data.
-  resourceCache.invalidateTopic('schedules')
   const listeners = getResyncListenersSnapshot()
   for (let i = 0; i < listeners.length; i++) {
     try { listeners[i]!(reason) } catch { /* isolate listener */ }

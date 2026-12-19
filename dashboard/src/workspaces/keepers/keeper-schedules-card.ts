@@ -21,9 +21,7 @@ import {
   authSession, canAccessMemberWorkspace, canWriteWorkspaceContent, isEpochCurrent, isSharedWorkspaceReadOnly,
   sessionEpoch,
 } from '../../core/auth'
-import {
-  extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync,
-} from '../../core/observer'
+import { followReads } from '../../core/observer-notice'
 import { RETAINED_VALUE_NOTE, resourceCache, type Observed } from '../../core/resource-cache'
 import { navigate } from '../../routes/router'
 import { scheduleHistoryRoute } from '../../routes/work-tasks-view'
@@ -32,7 +30,7 @@ import { ScheduleActionDialog, scheduleDialogTrigger, useScheduleReturnFocus } f
 import {
   scheduleKey, schedulePagePath, scheduleStatus, type ScheduleProjection, type ScheduleRow,
 } from '../work/schedule-observation'
-import { loadSchedulePage, schedulePageKey, scheduleReadTopics } from '../work/schedule-read'
+import { loadSchedulePage, SCHEDULE_READS, schedulePageKey } from '../work/schedule-read'
 import { ScheduleBadge, ScheduleTime, scheduleDueLabel } from '../work/schedule-view'
 import {
   scheduleReadOnlyNotice, scheduleRowChanges, scheduleWriteNotice, writeSchedule, type ScheduleWriteKind,
@@ -91,19 +89,11 @@ function useKeeperSchedules(keeperName: string): Observed<ScheduleProjection> {
         if (isEpochCurrent(epoch)) void loadSchedulePage(url, 'sse')
       }, WORK_READ_COALESCE_MS)
     }
-    const unsubscribeFrames = subscribeObserverFrames((frame) => {
-      if (extractObserverTopics(frame).some((topic) => scheduleReadTopics.includes(topic))) readSoon()
-    })
-    const unsubscribeReconnect = subscribeObserverReconnect(readSoon)
-    const unsubscribeResync = subscribeObserverResync(() => {
-      if (!isEpochCurrent(epoch)) return
-      resourceCache.invalidateTopic('schedules')
-      readSoon()
-    })
+    // A notice has already marked the page stale, and a stream that may be behind has marked every
+    // answer stale.
+    const stopFollowing = followReads(SCHEDULE_READS, readSoon)
     return () => {
-      unsubscribeFrames()
-      unsubscribeReconnect()
-      unsubscribeResync()
+      stopFollowing()
       if (timer !== null) clearTimeout(timer)
     }
   }, [url, epoch])

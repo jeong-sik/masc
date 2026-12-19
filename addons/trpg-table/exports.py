@@ -5,7 +5,7 @@ worker who is calling, and that name is the seat. One call shows a Keeper the
 scene, its character and the round; one call declares."""
 from __future__ import annotations
 
-from designs import ID_PATTERN, Designs, Noted, Proposed
+from designs import Designs, Noted, Proposed
 from endings import Then, ending_to_json
 from events import Chose, HeldBack, Option
 from rules import Character, Check
@@ -50,7 +50,10 @@ def _closed(properties: dict[str, object], required: tuple[str, ...] = ()) -> di
 
 
 # A proposal's id: the number of the campaign it is for, and its place among the proposals for it.
-PROPOSAL: dict[str, object] = {"type": "string", "pattern": f"^{ID_PATTERN}$",
+# The schema names no pattern: the host reads an action schema only in the keywords it can check
+# (lib/lane_addon/lane_addon_action.ml schema_keys), and refuses the worker otherwise. The table
+# reads the id itself (designs.proposal_id_of) and says what is wrong with one.
+PROPOSAL: dict[str, object] = {"type": "string", "minLength": 3,
                                "description": f"A proposal's id as {TABLE} lists it under design, such as 4-2"}
 _SPAN = _closed({"low": {"type": "integer"}, "high": {"type": "integer"}}, ("low", "high"))
 _STEPS: dict[str, object] = {"type": "integer", "minimum": 1}

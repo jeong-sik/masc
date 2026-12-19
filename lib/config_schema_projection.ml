@@ -1239,7 +1239,11 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                     else None)
                  ~table ~key ~full_key ~kind ~current_value
                  ~default_value:
-                   (if is_cred then Val_null else Val_string (Registry.default_display row))
+                   (* Typed like the current value, so a screen can mark a
+                      number's default without parsing display text. *)
+                   (if is_cred
+                    then Val_null
+                    else effective_value_to_field_value row (Registry.default_display row))
                  ~provenance ~reload_scope:Restart_required ~secret:is_cred ~writable
                  ~description:row.description ()))
          Registry.all;
@@ -1268,6 +1272,25 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
          (fun row ->
             Option.iter (fun k -> Hashtbl.replace known_keys k ()) (Registry.toml_key_opt row))
          Registry.all;
+       let positive_seconds =
+         Config_field_kind.Integer
+           { min_inclusive = Some 1
+           ; max_inclusive = None
+           ; unit = Some Shared_types.Number_unit.Seconds
+           }
+       in
+       (* A provider or model key this projection also offers unset (step 4
+          below). Written, it keeps the kind its unset descriptor has, so its
+          unit and range do not depend on whether the file names it. *)
+       let descriptor_kind ~table ~key =
+         match
+           List.map strip_toml_quotes (split_dotted_key_segments table), strip_toml_quotes key
+         with
+         | [ ("providers" | "models"); _ ], key
+           when String.equal key Runtime_schema.explicit_context_cache_ttl_s_key ->
+           Some positive_seconds
+         | _ -> None
+       in
        let cache_retention_kind =
          Config_field_kind.enum_of_choices_or_invalid "cache_retention"
            (List.map
@@ -1320,6 +1343,9 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                 else if is_cache_retention
                 then cache_retention_kind
                 else (
+                  match descriptor_kind ~table ~key with
+                  | Some kind -> kind
+                  | None -> (
                   match toml_v with
                   | Keeper_toml_loader.Toml_bool _ -> Config_field_kind.Boolean
                   (* No schema row declares this key, so nothing says what
@@ -1343,7 +1369,7 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                   | Keeper_toml_loader.Toml_offset_datetime _
                   | Keeper_toml_loader.Toml_local_datetime _
                   | Keeper_toml_loader.Toml_local_date _
-                  | Keeper_toml_loader.Toml_local_time _ -> Config_field_kind.Structured)
+                  | Keeper_toml_loader.Toml_local_time _ -> Config_field_kind.Structured))
               in
               let reload_scope =
                 classify_runtime_key_reload_scope ~known_provider_ids full_key
@@ -1411,13 +1437,6 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
                ~secret:false ~writable:true ~description ()
            in
            push Cat_runtime_providers { descriptor with value_state = Optional_unset })
-       in
-       let positive_seconds =
-         Config_field_kind.Integer
-           { min_inclusive = Some 1
-           ; max_inclusive = None
-           ; unit = Some Shared_types.Number_unit.Seconds
-           }
        in
        List.iter
          (fun pid ->

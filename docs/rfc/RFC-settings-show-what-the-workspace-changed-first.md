@@ -153,7 +153,7 @@ type value_state =
 ### 3.4 단위와 그림 (서버·대시보드, 층 4)
 
 - 레지스트리 행(`Keeper_runtime_setting_registry.setting`)에 숫자 단위를 필수 인자로 더한다. 행을 만드는 함수가 모두 받으므로 빠진 행은 컴파일되지 않는다.
-  단위는 `value_kind` 안에 든다: `Integer of Number_unit.t | Float of Number_unit.t`. `value_kind` 는 이미 필수 인자라 숫자 행 97개가 모두 단위를 적는다.
+  단위는 `value_kind` 안에 든다: `Integer of Number_unit.t | Float of Number_unit.t`. `value_kind` 는 이미 필수 인자라 숫자 행 99개가 모두 단위를 적는다.
   `Number_unit` 은 `shared_types` 에 있고 `Config_field_kind` 의 숫자 칸도 같은 타입을 쓴다. 스키마 행이 없는 키의 숫자만 `None` 이다.
   초는 둘로 나눈다. `Seconds` 는 한 번 기다리거나 버티는 시간(시간 제한, 수명), `Seconds_between` 은 되풀이되는 일 사이 간격이다. 눈금 그림은 `Seconds_between` 에만 붙는다.
   REST 는 `"unit": "seconds_between"`, GraphQL 은 `numberUnit: ConfigNumberUnit` 이다.

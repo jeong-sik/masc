@@ -425,7 +425,8 @@ let test_runtime_fields_report_their_value_state () =
        { path = \".agents/skills\", access = \"read-write\", id = \"user-agents\", anchor = \"user-home\" },\n\
        ]\n\
        [providers.workspace_only]\n\
-       display-name = \"Workspace only\"\n";
+       display-name = \"Workspace only\"\n\
+       explicit-context-cache-ttl-s = 300\n";
     let schema =
       Candle_cfg_api.config_schema_json ~base_path ~target:Target_runtime ()
       |> ok_or_fail "GET /api/v1/config/schema?target=runtime"
@@ -491,6 +492,23 @@ let test_runtime_fields_report_their_value_state () =
       "a field that is not a number has no unit"
       (Some None)
       (unit_of "discord.trigger_policy");
+    Alcotest.(check (option (option string)))
+      "a written cache TTL keeps the unit its unset slot has"
+      (Some (Some "seconds"))
+      (unit_of "providers.workspace_only.explicit-context-cache-ttl-s");
+    (* A number's default travels as a number, so a screen can mark it. *)
+    let default_of full_key =
+      List.find_opt (fun field -> String.equal (string_member "full_key" field) full_key) fields
+      |> Option.map (fun field -> member "default_value" field)
+    in
+    Alcotest.(check bool) "a whole-number default is a JSON integer" true
+      (match default_of "heartbeat.interval_sec" with
+       | Some (`Int _) -> true
+       | Some _ | None -> false);
+    Alcotest.(check bool) "a decimal default is a JSON number" true
+      (match default_of "turn.lane_admission_wait_budget_sec" with
+       | Some (`Float _ | `Int _) -> true
+       | Some _ | None -> false);
     let provider_states =
       List.filter
         (fun field -> String.equal (string_member "table" field) "providers.workspace_only")

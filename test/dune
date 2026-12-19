@@ -5953,5 +5953,6 @@
 (include stanzas/test_operator_quiz_log.inc)
 (include stanzas/test_operator_quiz_projection.inc)
 (include stanzas/test_operator_quiz_golden.inc)
+(include stanzas/test_operator_quiz_flow.inc)
 (include stanzas/test_keeper_fork_account_seat.inc)
 (include stanzas/test_keeper_tool_effect.inc)

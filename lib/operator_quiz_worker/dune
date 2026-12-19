@@ -1,0 +1,41 @@
+(include_subdirs no)
+
+;; The operator quiz Lane Add-on worker (add-on OCaml RFC #60623), run as
+;; `masc-addon-worker operator-quiz --state-dir DIR`. It replaces
+;; addons/operator-quiz/server.py; the quiz itself is masc.operator_quiz. The
+;; manifest and the two prompts are written into the worker, so its revision,
+;; reply frame and prompts are the package's own.
+
+(library
+ (name operator_quiz_worker)
+ (public_name masc.operator_quiz_worker)
+ (libraries
+  base64
+  digestif
+  eio
+  eio.unix
+  masc.addon_records
+  masc.addon_worker
+  masc.iana_zone
+  masc.operator_quiz
+  mcp_protocol
+  mcp_protocol.eio
+  otoml
+  yojson))
+
+; -m plain produces
+;   val read : string -> string option
+;   val file_list : string list
+; with each path relative to addons/operator-quiz. The sandbox holds only the
+; manifest and the prompts, so nothing else of the package reaches the binary.
+
+(rule
+ (target operator_quiz_worker_files.ml)
+ (deps
+  (sandbox always)
+  ../../addons/operator-quiz/lane.toml
+  (glob_files ../../addons/operator-quiz/prompts/*.md))
+ (action
+  (with-stdout-to
+   %{target}
+   (run ocaml-crunch -m plain ../../addons/operator-quiz))))

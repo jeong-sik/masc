@@ -633,6 +633,25 @@ class OverStdio(unittest.TestCase):
                          ("failed_before_effect", "the reply would exceed max_reply_bytes; nothing was written"))
         self.assertFalse((self.state / "trpg-table" / "campaigns" / "1" / "log.jsonl").exists())
 
+    def test_no_write_leaves_trpg_table_too_large_to_read(self):
+        # Each campaign's premise is on trpg_table twice, as text and as structuredContent, for as long as
+        # the campaign is among the last ones shown: opens are refused before the answer outgrows the frame.
+        narrow = Worker(self.state, self.narrow(20000))
+        self.addCleanup(narrow.close)
+        refused = 0
+        for campaign in range(6):
+            opened = narrow.keeper("trpg-gm", "trpg_open", {"premise": f"{campaign} " + "가" * 1500, "goal": GOAL,
+                                                            "language": "ko"})
+            read = narrow.keeper("trpg-kiri", "trpg_table", {})
+            self.assertEqual(read["isError"], False, read)
+            if opened["isError"]:
+                self.assertEqual(opened["structuredContent"]["message"],
+                                 "the reply would exceed max_reply_bytes; nothing was written")
+                refused += 1
+                break
+            self.assertEqual(narrow.act(f"end-{campaign}", {"kind": "end"})["status"], "confirmed")
+        self.assertEqual(refused, 1)
+
     def test_a_host_request_that_does_not_fit_is_an_error_and_not_an_empty_list(self):
         # 7000 bytes let the narration request through and stop the operator's question after a long scene.
         narrow = Worker(self.state, self.narrow(7000))

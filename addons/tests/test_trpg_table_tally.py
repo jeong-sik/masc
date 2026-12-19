@@ -16,10 +16,10 @@ sys.path.insert(0, str(PACKAGE.parent))
 import events as e  # noqa: E402
 from campaign_folders import Campaigns  # noqa: E402
 from endings import Broken, Cause, PartyDown, StoppedByOperator, Then  # noqa: E402
-from exports import campaigns_of  # noqa: E402
 from flow import Flow, Prompts, Refused  # noqa: E402
 from projection import CAMPAIGNS, campaign_rows  # noqa: E402
 from rules import Abilities, Member  # noqa: E402
+from records import LogError  # noqa: E402
 from rulesets import RULESETS  # noqa: E402
 from tally import SHOWN, tally_to_json  # noqa: E402
 
@@ -47,9 +47,9 @@ class Tallies(unittest.TestCase):
         assert not isinstance(outcome, Refused), outcome
         assert isinstance(outcome, tuple)
         # What the reply says before a write is what the campaigns show after it.
-        promised = self.flow.tallies_after(outcome)
+        promised = self.flow.tallies_after(outcome), self.flow.opens_next_after(outcome)
         self.flow.write(outcome)
-        self.assertEqual(self.flow.tallies(), promised)
+        self.assertEqual((self.flow.tallies(), self.flow.opens_next()), promised)
 
     def open(self, request_id: str = "request-1", then: Then = Then.NEXT) -> None:
         self.write(self.flow.open(request_id, PREMISE, GOAL, then, "ko", PARTY, 1.0))
@@ -75,7 +75,7 @@ class Tallies(unittest.TestCase):
         brin, kiri = tally.seats
         self.assertEqual((brin.declared, brin.rolled, kiri.declared, kiri.rolled), (1, 1, 1, 1))
         self.assertEqual(tally_to_json(tally)["result"], None)
-        self.assertEqual(campaigns_of(self.flow.tallies())["opens_next"], False)
+        self.assertEqual(self.flow.opens_next(), False)
 
     def test_an_ended_campaign_scores_by_the_points_its_ruleset_holds(self):
         self.play_a_round()
@@ -90,7 +90,7 @@ class Tallies(unittest.TestCase):
         result = tally_to_json(tally)["result"]
         assert isinstance(result, dict)
         self.assertEqual((result["ending"], result["seconds"]), ("party_down", 8.0))
-        self.assertEqual(campaigns_of(self.flow.tallies())["opens_next"], True)
+        self.assertEqual(self.flow.opens_next(), True)
 
     def test_a_stop_or_a_break_opens_nothing_next(self):
         for then, ending, opens in ((Then.STOP, PartyDown(), False),
@@ -100,7 +100,7 @@ class Tallies(unittest.TestCase):
                 self.flow = Flow(Campaigns(Path(other)), PROMPTS, always)
                 self.open(then=then)
                 self.write((e.Ended(ending, 2.0),))
-                self.assertEqual(campaigns_of(self.flow.tallies())["opens_next"], opens)
+                self.assertEqual(self.flow.opens_next(), opens)
 
     def test_the_operator_changes_then_while_the_campaign_is_played_only(self):
         self.open(then=Then.NEXT)
@@ -109,7 +109,7 @@ class Tallies(unittest.TestCase):
         self.write(self.flow.set_then(Then.STOP, 2.0))
         self.assertEqual(self.flow.tallies()[0].then, Then.STOP)
         self.write((e.Ended(PartyDown(), 3.0),))
-        self.assertEqual(campaigns_of(self.flow.tallies())["opens_next"], False)
+        self.assertEqual(self.flow.opens_next(), False)
         self.assertEqual(self.flow.set_then(Then.NEXT, 4.0), Refused("campaign 1 ended as party down"))
 
     def test_the_last_campaigns_come_first_and_no_more_than_are_shown(self):
@@ -129,12 +129,27 @@ class Tallies(unittest.TestCase):
         self.open("request-again")
         self.assertEqual(self.flow.tallies()[0].number, SHOWN + 4)
 
+    def test_a_campaign_below_the_last_that_did_not_end_is_an_error(self):
+        self.open()
+        log = self.state / "trpg-table" / "campaigns" / "1" / "log.jsonl"
+        opened = log.read_bytes()
+        self.write((e.Ended(StoppedByOperator(), 2.0),))
+        self.open("request-2")
+        # Campaign 1 loses its ending in a worker that has not read it yet.
+        log.write_bytes(opened)
+        with self.assertRaisesRegex(LogError, "campaign 1 under .* did not end, and campaign 2 follows it"):
+            Campaigns(self.state).tallies(SHOWN)
+
     def test_a_campaign_row_changes_when_it_opens_or_ends_and_not_each_round(self):
         self.open()
         self.narrate(OPENING, 2.0)
         opened = campaign_rows(self.flow.tallies())
-        self.write(self.flow.declare("brin", "문을 찬다", "str", 3.0))
-        self.assertEqual(campaign_rows(self.flow.tallies()), opened)
+        # A declaration, the round it closes and the next scene move the table, not the campaign's row.
+        for seat in ("brin", "kiri"):
+            self.write(self.flow.declare(seat, "문을 찬다", "str", 3.0))
+            self.assertEqual(campaign_rows(self.flow.tallies()), opened)
+        self.narrate({**OPENING, "narration": "복도"}, 4.0)
+        self.assertEqual((self.flow.tallies()[0].rounds, campaign_rows(self.flow.tallies())), (1, opened))
         row, = opened
         fields = row["fields"]
         assert isinstance(fields, dict)

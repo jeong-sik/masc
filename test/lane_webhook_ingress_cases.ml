@@ -782,6 +782,19 @@ sources=[]
           check bool "owner can follow the task" true (List.assoc "task_id" fields = `String "task-personal");
           check bool "outcome of the call" true (List.assoc "outcome" fields = `String "succeeded")
       | _ -> fail "expected one personal tool summary");
+    (* A period reads that period's calls and says whether it held more. *)
+    (let period from until =
+      let status, body = mine (calls target ^ Printf.sprintf "&from=%.0f&until=%.0f" from until) worker in
+      check int "owner reads a period" 200 status;
+      let json = Yojson.Safe.from_string body in
+      Yojson.Safe.Util.(member "entries" json |> to_list |> List.length,
+                        member "window" json |> member "truncated" |> to_bool) in
+    let now = Unix.gettimeofday () in
+    check (pair int bool) "the period holding the call" (1, false) (period 0. (now +. 60.));
+    check (pair int bool) "a period before the call" (0, false) (period 0. 1.);
+    List.iter (fun query ->
+      check int ("period refused: " ^ query) 400 (fst (mine (calls target ^ query) worker)))
+      [ "&from=1"; "&until=1"; "&from=5&until=1"; "&from=1&from=2&until=3" ]);
     if protocol = Config.Masc_v1 then check_gate_scope ~base_path ~fx ~send ~target ~stranger;
     check int "a different signed body with the same delivery ID conflicts" 409
       (fst (post ~key:rotated (body_for protocol id "{}")));

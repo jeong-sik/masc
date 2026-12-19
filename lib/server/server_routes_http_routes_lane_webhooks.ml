@@ -192,11 +192,21 @@ let personal_call_json ~task_id (row : Keeper_tool_call_view.row) =
            "tool", `String row.tool; "outcome", `String outcome;
            "duration_ms", (match row.duration_ms with None -> `Null | Some ms -> `Float ms) ]
 
-let personal_call_page ~config ~keeper_name ~limit =
+(* With a period the page holds that period's calls, newest [limit] kept, and
+   a window that says whether the period held more. *)
+let personal_call_page ~config ~keeper_name ~limit ~period =
   let open Result.Syntax in
   let store = Dated_jsonl.open_store
       (Dated_jsonl.Store.at (Workspace.dated_store_root config) Dated_jsonl.Store.Root.Tool_calls) in
-  let* rows = Keeper_tool_call_index.recent_rows ~store ~keeper_name ~n:limit () in
+  let* (rows, window) =
+    match period with
+    | None -> Result.map (fun rows -> rows, []) (Keeper_tool_call_index.recent_rows ~store ~keeper_name ~n:limit ())
+    | Some (from, until) ->
+        Result.map (fun (window : Keeper_tool_call_index.window) ->
+            window.entries,
+            [ "window", `Assoc [ "from", `Float from; "until", `Float until; "truncated", `Bool window.truncated ] ])
+          (Keeper_tool_call_index.rows_between ~store ~keeper_name ~from ~until ~limit ())
+  in
   let rec project acc = function
     | [] -> Ok (List.rev acc)
     | row :: rest ->
@@ -213,26 +223,31 @@ let personal_call_page ~config ~keeper_name ~limit =
   let* entries = project [] rows in
   let status = Keeper_tool_call_view.source_status ~masc_root:(Workspace.masc_dir config)
       ~keeper_name ~now:(Time_compat.now ()) rows in
-  Ok (`Assoc [ "schema", `String "masc.personal_tool_activity.v1";
-               "keeper", `String keeper_name; "health", `String status.health;
-               "scanned", `Int (List.length rows); "entries", `List entries ])
+  Ok (`Assoc ([ "schema", `String "masc.personal_tool_activity.v1";
+                "keeper", `String keeper_name; "health", `String status.health;
+                "scanned", `Int (List.length rows); "entries", `List entries ] @ window))
 
 let personal_calls state _actor request reqd =
   let module Calls = Keeper_tool_call_view in
   with_activity_scope Personal request reqd (fun authz caller names ->
-    let bad () = failure request reqd `Bad_request "expected one keeper and a valid limit" in
-    let rec parse keeper limit = function
+    let bad () = failure request reqd `Bad_request "expected one keeper, a valid limit and a whole period" in
+    let rec parse keeper limit bounds = function
       | ("keeper", [name]) :: rest when Option.is_none keeper && Keeper_config.validate_name name ->
-          parse (Some name) limit rest
+          parse (Some name) limit bounds rest
       | ("limit", [raw]) :: rest when Option.is_none limit ->
           (match int_of_string_opt raw with
-           | Some n when n > 0 && n <= Calls.max_limit -> parse keeper (Some n) rest
+           | Some n when n > 0 && n <= Calls.max_limit -> parse keeper (Some n) bounds rest
            | None | Some _ -> bad ())
+      | (("from" | "until") as bound, [_]) :: rest when not (List.mem bound bounds) ->
+          parse keeper limit (bound :: bounds) rest
       | _ :: _ -> bad ()
       | [] ->
-          match keeper with
-          | None -> bad ()
-          | Some keeper_name ->
+          let period = match bounds with
+            | [] -> Ok None
+            | _ :: _ -> Result.map Option.some (Server_utils.unix_window request) in
+          match keeper, period with
+          | None, _ | _, Error _ -> bad ()
+          | Some keeper_name, Ok period ->
               if not (List.mem keeper_name names &&
                       Server_auth_context.can_read_keeper_private ~state:authz caller ~keeper:keeper_name)
               then failure request reqd `Forbidden "activity scope unavailable"
@@ -240,12 +255,12 @@ let personal_calls state _actor request reqd =
                 let config = Mcp_server.workspace_config state in
                 let limit = Option.value limit ~default:Calls.default_limit in
                 let result = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                  personal_call_page ~config ~keeper_name ~limit) in
+                  personal_call_page ~config ~keeper_name ~limit ~period) in
                 match result with
                 | Ok json -> reply request reqd `OK json
                 | Error _ -> failure request reqd `Service_unavailable "tool activity unavailable"
     in
-    parse None None (read_query request))
+    parse None None [] (read_query request))
 
 let respond_no_store ?(status = `OK) request reqd json =
   Server_auth.respond_no_store_json_value

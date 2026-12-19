@@ -5,6 +5,7 @@ type kind = Keeper_chat_public_error.kind =
   | Native_call_unsettled | Store_fenced | Store_commit_unknown | Store_unreadable
   | Owner_unavailable | Owner_stopping
   | Interrupt_failed | Operation_forbidden | Keeper_paused | Keeper_not_started | Unknown_keeper
+  | Keeper_no_runtime | Turn_not_allowed | Access_unreadable
   | Journal_unreadable | Journal_corrupt | Journal_unsupported_version | Journal_missing | Journal_pruned
   | Cursor_refusal of Keeper_chat_event_log.cursor_refusal
 (** The shared vocabulary ({!Keeper_chat_public_error}); this module adds the

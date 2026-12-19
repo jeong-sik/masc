@@ -3,6 +3,7 @@ type kind = Keeper_chat_public_error.kind =
   | Native_call_unsettled | Store_fenced | Store_commit_unknown | Store_unreadable
   | Owner_unavailable | Owner_stopping
   | Interrupt_failed | Operation_forbidden | Keeper_paused | Keeper_not_started | Unknown_keeper
+  | Keeper_no_runtime | Turn_not_allowed | Access_unreadable
   | Journal_unreadable | Journal_corrupt | Journal_unsupported_version | Journal_missing | Journal_pruned
   | Cursor_refusal of Keeper_chat_event_log.cursor_refusal
 
@@ -29,6 +30,9 @@ let status : kind -> Httpun.Status.t = function
   | Keeper_paused -> `Conflict
   | Keeper_not_started -> `Conflict
   | Unknown_keeper -> `Not_found
+  | Keeper_no_runtime -> `Conflict
+  | Turn_not_allowed -> `Forbidden
+  | Access_unreadable -> `Service_unavailable
   | Journal_unreadable -> `Service_unavailable
   | Journal_corrupt -> `Service_unavailable
   | Journal_unsupported_version -> `Conflict

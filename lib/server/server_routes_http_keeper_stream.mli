@@ -298,7 +298,9 @@ val submit_refusal_frame :
   string
 (** The [RUN_ERROR] frame a refused submit answers with: the public failure,
     with the detail logged under the same incident id. A caller the route
-    could not admit answers [operation_forbidden]. *)
+    could not admit answers [keeper_no_runtime], [turn_not_allowed] or
+    [access_unreadable]: the route's gate lets only a person Keeper's owner
+    through, so each names the owner's own case, and none was accepted. *)
 
 (** {1 SSE handler} *)
 

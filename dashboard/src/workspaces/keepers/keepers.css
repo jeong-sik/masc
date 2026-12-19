@@ -315,6 +315,13 @@
   background: var(--selection-bg-inactive);
 }
 
+/* A phone lists the Keepers with no chat beside them, the way a message list
+   does: the Keeper the wide layout picks to fill its stage is no choice there. */
+.ap-shell[data-mobile="true"] [data-keeper-pane="list"] .kp-roster-row[data-selected="true"]:not(:focus-visible) {
+  background: transparent;
+  box-shadow: none;
+}
+
 .kp-roster-avatar {
   position: relative;
   flex-shrink: 0;

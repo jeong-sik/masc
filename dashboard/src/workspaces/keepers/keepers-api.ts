@@ -4009,6 +4009,9 @@ export function fetchKeeperToolCallsApi(
             ...(item.has_mcp_view === true && { hasMcpView: true }),
             trace_id: asStr(item.trace_id) ?? undefined,
             turn: asNum(item.turn) ?? undefined,
+            keeper_turn_id: typeof item.keeper_turn_id === 'number' && Number.isSafeInteger(item.keeper_turn_id)
+              ? item.keeper_turn_id : undefined,
+            input_fingerprint: asStr(item.input_fingerprint) ?? undefined,
             task_id: asStr(item.task_id) ?? undefined,
             model: asStr(item.model) ?? undefined,
             result_bytes: asNum(item.result_bytes) ?? undefined,

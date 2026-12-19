@@ -12,6 +12,8 @@ import { changeRecovery, serviceKey, type ConnectorChanges } from './connector-c
 import { ChangeManager } from './connector-change-panel'
 import { flows, outcomes } from './connector-timeline-labels'
 import { ServiceMark, TimelineEvent } from './connector-timeline-event'
+import { repeatedCalls, streamItems, type TurnGroup } from './connector-timeline-turns'
+import { TurnRow } from './connector-timeline-turn'
 import { WorkTimeline, useConnectorWork } from './connector-work-view'
 import { TimelineColumns, type ColumnMode, type TimeScale, type TimelineAccounts } from './connector-timeline-columns'
 import { decisionStates } from './connector-decision-model'
@@ -94,6 +96,11 @@ function timelineEntry(target?: ConnectorTimelineTarget): { filters: TimelineFil
 const receiptOutcomes = new Set<string>(['succeeded', 'failed', 'unsettled'] satisfies TimelineOutcome[])
 const batch = 12
 
+// A call opened before its turn folded keeps the turn open, so loading more
+// rows never hides what the reader opened.
+const turnOpen = (open: ReadonlySet<string>, group: TurnGroup) =>
+  open.has(group.id) || group.rows.some(row => open.has(row.id))
+
 function useExpandedRows() {
   const [openRows, setOpenRows] = useState<ReadonlySet<string>>(() => new Set())
   const toggleRow = (id: string) => setOpenRows(prev => {
@@ -175,7 +182,14 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const [panel, setPanel] = useState<Panel | null>(null)
   const [needle, setNeedle] = useState('')
   const [limit, setLimit] = useState(batch)
-  const [expanded, toggleRow] = useExpandedRows()
+  const [expanded, toggleRow, setExpanded] = useExpandedRows()
+  const toggleTurn = (group: TurnGroup) => setExpanded(prev => {
+    const next = new Set(prev)
+    if (!turnOpen(prev, group)) return next.add(group.id)
+    next.delete(group.id)
+    for (const row of group.rows) next.delete(row.id)
+    return next
+  })
   const [openReceipts, toggleReceipt, setOpenReceipts] = useExpandedRows()
   const [beforeWaiting, setBeforeWaiting] = useState<TimelineFilters | null>(null)
   const waiting = useMemo(() => received.filter(row => row.outcome === 'waiting').length, [received])
@@ -353,6 +367,12 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const matching = work.rows
   const selectionKey = work.active ? work.choice?.key : null
   const shown = useMemo(() => matching.slice(0, limit), [matching, limit])
+  // The one-column list shows a turn's calls behind one line; columns keep
+  // every call in its own cell so a column stays a column.
+  const items = useMemo(() => mode === 'stream' ? streamItems(shown) : null, [mode, shown])
+  const repeats = useMemo(() => repeatedCalls(matching), [matching])
+  const folded = useMemo(() => new Set(items?.flatMap(item =>
+    item.kind === 'turn' && !turnOpen(expanded, item) ? item.rows.map(row => row.id) : []) ?? []), [items, expanded])
   useLayoutEffect(() => setLimit(batch), [selectionKey])
   useEffect(() => {
     if (!openReceipts.size) return
@@ -367,11 +387,11 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
     // A route change remounts this list but keeps the result reader. Hand it
     // the first matching rows once, without cancelling on each arriving page.
     const visible = shown.filter((row): row is TimelineCall =>
-      row.flow === 'tool' && !row.summary && (!compact || expanded.has(row.id)))
+      row.flow === 'tool' && !row.summary && !folded.has(row.id) && (!compact || expanded.has(row.id)))
     if (!prior && busy && !visible.length) return
     lastChoice.current = { later, timeBasis, group: selectionKey, compact, expanded }
     onFilter(visible)
-  }, [later, timeBasis, compact, expanded, shown, onFilter, busy, selectionKey])
+  }, [later, timeBasis, compact, expanded, shown, folded, onFilter, busy, selectionKey])
   const remaining = matching.length - shown.length
   useEffect(() => {
     if (remaining <= 0 || !next.current || typeof IntersectionObserver !== 'function') return
@@ -488,13 +508,21 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
       ` : html`
         <div className=${work.active ? 'ct-work-stream' : 'ct-stream'}>
         <div className="ct-list">
-          ${shown.map((row, i) => html`<div key=${row.id}>
-            ${(i === 0 || shown[i - 1]?.day !== row.day) && html`<h3 className="ct-day">
-              ${row.instant ? dateLabel.format(row.instant) : '시각 미기록'}
-              ${row.instant && html`<small>${displayZone}</small>`}
-            </h3>`}
-            ${renderEvent(row)}
-          </div>`)}
+          ${(items ?? []).map((item, i) => {
+            const lead = item.kind === 'row' ? item.row : item.rows[0]
+            const before = items?.[i - 1]
+            const previous = before && (before.kind === 'row' ? before.row : before.rows[0])
+            return html`<div key=${item.kind === 'row' ? item.row.id : item.id}>
+              ${(!previous || previous.day !== lead.day) && html`<h3 className="ct-day">
+                ${lead.instant ? dateLabel.format(lead.instant) : '시각 미기록'}
+                ${lead.instant && html`<small>${displayZone}</small>`}
+              </h3>`}
+              ${item.kind === 'row' ? renderEvent(item.row) : html`<${TurnRow} group=${item} names=${accounts?.personal}
+                repeats=${repeats} open=${turnOpen(expanded, item)} toggle=${() => toggleTurn(item)}>
+                ${item.rows.map(row => renderEvent(row))}
+              <//>`}
+            </div>`
+          })}
         </div>
         ${more}
         </div>

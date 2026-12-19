@@ -479,6 +479,10 @@ export interface KeeperToolCallEntry {
   readonly execution_id?: string
   readonly trace_id?: string
   readonly turn?: number
+  /** The Keeper's own turn counter, shared by every call that turn made. */
+  readonly keeper_turn_id?: number
+  /** The server's sha256 of the call input: equal inputs have equal values. */
+  readonly input_fingerprint?: string
   readonly task_id?: string
   readonly model?: string
   readonly result_bytes?: number

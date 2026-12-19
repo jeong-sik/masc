@@ -56,7 +56,7 @@ import { PopoverMenu } from '../../components/primitives/popover-menu'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { VirtualList } from '../../components/primitives/virtual-list'
-import { isMobileViewport, pushShellToast, rereadHitlAfterDecision } from '../../shell/shell-state'
+import { isMobileViewport, isPhoneOnItsSide, pushShellToast, rereadHitlAfterDecision } from '../../shell/shell-state'
 import { createButtonFace, refreshIcon } from '../../components/common/list-head-buttons'
 import {
   GOAL_PHASES,
@@ -1074,6 +1074,7 @@ export function GoalsTab(props: GoalsTabProps) {
 
       ${goalRead && html`
             <${VirtualList}
+              scrollParent=${isPhoneOnItsSide.value}
               items=${filteredGoals}
               estimateSize=${96}
               height="100%"

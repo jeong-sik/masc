@@ -53,7 +53,7 @@ import { VirtualList } from '../../components/primitives/virtual-list'
 import { computeMarkdownLineDiff } from './wiki-diff'
 import { formatRelativeTime } from '../../lib/format-time'
 import { dataTransferHasFiles, WORKSPACE_MEDIA_ACCEPT, useWorkspaceMediaComposer } from '../../lib/use-workspace-media-composer'
-import { isMobileViewport, pushShellToast } from '../../shell/shell-state'
+import { isMobileViewport, isPhoneOnItsSide, pushShellToast } from '../../shell/shell-state'
 import { createButtonFace, refreshIcon } from '../../components/common/list-head-buttons'
 import { WikiEmbedPicker, type WikiEmbedPages } from './wiki-embed-picker'
 import { WikiPageDetail, wikiPageDetailData, wikiPageDetailInlineFragment, wikiPageDetailQuery } from './wiki-page-detail'
@@ -804,6 +804,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
               ? null
               : html`
                   <${VirtualList}
+                    scrollParent=${isPhoneOnItsSide.value}
                     items=${displayedPages}
                   estimateSize=${76}
                   height="100%"

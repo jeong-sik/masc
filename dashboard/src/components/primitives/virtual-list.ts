@@ -35,6 +35,8 @@ export interface UseVirtualListOptions<TScrollElement extends Element = HTMLDivE
   readonly initialHeight?: number
   readonly getItemKey?: (index: number) => string | number
   readonly rangeExtractor?: (range: Range) => number[]
+  /** How far down the scroll element's content the list starts. */
+  readonly scrollMargin?: number
 }
 
 export interface UseVirtualListResult {
@@ -42,6 +44,8 @@ export interface UseVirtualListResult {
   readonly totalSize: number
   readonly scrollToIndex: (index: number, options?: ScrollToOptions) => void
   readonly scrollToOffset: (offset: number, options?: ScrollToOptions) => void
+  /** The offset the virtualizer last read from its scroll element. */
+  readonly getScrollOffset: () => number
   readonly measureElement: (el: Element | null) => void
 }
 
@@ -144,6 +148,7 @@ export function useVirtualList<TScrollElement extends Element = HTMLDivElement>(
     overscan: opts.overscan ?? 6,
     initialRect: { width: 0, height: opts.initialHeight ?? 480 },
     rangeExtractor: opts.rangeExtractor ?? defaultRangeExtractor,
+    scrollMargin: opts.scrollMargin ?? 0,
     scrollToFn: elementScroll,
     measureElement: measureRow,
     observeElementRect: observeViewportRect,
@@ -184,6 +189,8 @@ export function useVirtualList<TScrollElement extends Element = HTMLDivElement>(
     [],
   )
 
+  const getScrollOffset = useCallback(() => virtualizerRef.current?.scrollOffset ?? 0, [])
+
   const virtualItems = virtualizer.getVirtualItems()
   const totalSize = virtualizer.getTotalSize()
   lastWindowRef.current = captureWindowSnapshot(totalSize, virtualItems)
@@ -193,6 +200,7 @@ export function useVirtualList<TScrollElement extends Element = HTMLDivElement>(
     totalSize,
     scrollToIndex,
     scrollToOffset,
+    getScrollOffset,
     // One function for the life of the list: a ref that changes identity is
     // called again for every drawn row on every render.
     measureElement: virtualizer.measureElement,
@@ -211,6 +219,49 @@ export interface VirtualListProps<T> {
   readonly ariaLabel?: string
   /** Items render one enabled button directly inside each row. */
   readonly keyboardNavigation?: boolean
+  /**
+   * Scrolls in its parent instead of on its own: what sits above the list in
+   * the parent scrolls away with it, and there is one scroller, not one inside
+   * another. The parent must be a scroll container. `height` is not used.
+   */
+  readonly scrollParent?: boolean
+}
+
+/** Where a list starts in its parent's scrolled content. */
+function offsetInParent(list: HTMLElement, parent: HTMLElement): number {
+  return Math.round(list.getBoundingClientRect().top - parent.getBoundingClientRect().top - parent.clientTop + parent.scrollTop)
+}
+
+/**
+ * `offsetInParent`, kept current as what sits above the list changes size
+ * or comes and goes.
+ */
+function useOffsetInParent(listRef: { readonly current: HTMLDivElement | null }, enabled: boolean): number {
+  const [offset, setOffset] = useState(0)
+  useLayoutEffect(() => {
+    const list = listRef.current
+    const parent = list?.parentElement
+    if (!enabled || !list || !parent) return
+    const measure = () => setOffset(offsetInParent(list, parent))
+    const sizes = new ResizeObserver(measure)
+    const watchSiblings = () => {
+      sizes.disconnect()
+      for (const child of parent.children) if (child !== list) sizes.observe(child)
+    }
+    // A sibling that comes or goes moves the list without resizing a watched one.
+    const siblings = new MutationObserver(() => {
+      watchSiblings()
+      measure()
+    })
+    measure()
+    watchSiblings()
+    siblings.observe(parent, { childList: true })
+    return () => {
+      siblings.disconnect()
+      sizes.disconnect()
+    }
+  }, [enabled, listRef])
+  return enabled ? offset : 0
 }
 
 interface RowLocation {
@@ -238,7 +289,12 @@ export function VirtualList<T>(props: VirtualListProps<T>) {
   const getItemKeyRef = useRef(props.getItemKey)
   getItemKeyRef.current = props.getItemKey
 
-  const getScrollElement = useCallback(() => scrollRef.current, [])
+  const scrollParent = props.scrollParent === true
+  const getScrollElement = useCallback(
+    () => (scrollParent ? scrollRef.current?.parentElement ?? null : scrollRef.current),
+    [scrollParent],
+  )
+  const scrollMargin = useOffsetInParent(scrollRef, scrollParent)
   const estimateSize = useCallback(
     (index: number) => {
       const est = estimateRef.current
@@ -268,7 +324,7 @@ export function VirtualList<T>(props: VirtualListProps<T>) {
     return extra.length === 0 ? indices : [...new Set([...indices, ...extra])].sort((a, b) => a - b)
   }, [focusedIndex, moveIndex])
 
-  const { virtualItems, totalSize, measureElement: measureRowElement } = useVirtualList({
+  const { virtualItems, totalSize, getScrollOffset, measureElement: measureRowElement } = useVirtualList({
     count: props.items.length,
     getScrollElement,
     estimateSize,
@@ -276,6 +332,29 @@ export function VirtualList<T>(props: VirtualListProps<T>) {
     initialHeight: typeof props.height === 'number' ? props.height : 480,
     getItemKey: props.getItemKey ? getItemKey : undefined,
     rangeExtractor: props.keyboardNavigation ? rangeExtractor : undefined,
+    scrollMargin,
+  })
+
+  // Turning scrollParent on or off (a phone turned on its side) moves the
+  // scroll to the other element. The virtualizer carries its last offset over
+  // as it is; the head's height is added or taken back here, so the same rows
+  // stay in view. Its offset is still the old element's: the new one has sent
+  // no scroll yet.
+  const lastModeRef = useRef({ scrollParent, margin: scrollMargin })
+  useLayoutEffect(() => {
+    const last = lastModeRef.current
+    lastModeRef.current = { scrollParent, margin: scrollMargin }
+    const list = scrollRef.current
+    const parent = list?.parentElement
+    if (last.scrollParent === scrollParent || !list || !parent) return
+    const carried = getScrollOffset()
+    if (scrollParent) {
+      const margin = offsetInParent(list, parent)
+      lastModeRef.current = { scrollParent, margin }
+      parent.scrollTop = carried + margin
+    } else {
+      list.scrollTop = Math.max(0, carried - last.margin)
+    }
   })
 
   const list = scrollRef.current
@@ -318,7 +397,9 @@ export function VirtualList<T>(props: VirtualListProps<T>) {
     setFocusedRow({ index, key: getItemKey(index) })
   }
 
-  const containerStyle = props.height === '100%'
+  const containerStyle = scrollParent
+    ? undefined
+    : props.height === '100%'
     ? HEIGHT_100_STYLE
     : props.height !== undefined
       ? { height: typeof props.height === 'number' ? `${props.height}px` : props.height }
@@ -336,6 +417,7 @@ export function VirtualList<T>(props: VirtualListProps<T>) {
       role=${showEmpty ? undefined : 'list'}
       aria-label=${showEmpty ? undefined : props.ariaLabel}
       aria-keyshortcuts=${props.keyboardNavigation && props.items.length > 0 ? 'ArrowUp ArrowDown Home End' : undefined}
+      data-scroll-parent=${scrollParent ? 'true' : undefined}
       style=${containerStyle}
       onKeyDown=${props.keyboardNavigation ? onRowKeyDown : undefined}
       onFocus=${props.keyboardNavigation ? onRowFocusIn : undefined}
@@ -355,7 +437,7 @@ export function VirtualList<T>(props: VirtualListProps<T>) {
                     role="listitem"
                     className="vlist-row"
                     data-index=${vItem.index}
-                    style=${{ transform: `translateY(${vItem.start}px)` }}
+                    style=${{ transform: `translateY(${vItem.start - scrollMargin}px)` }}
                   >
                     ${props.renderItem(item, vItem.index)}
                   </div>

@@ -101,6 +101,13 @@
   contain: strict;
 }
 
+/* A list that scrolls in its parent (VirtualList scrollParent) is as tall as
+   its rows, so it may not be sized apart from them. */
+.vlist[data-scroll-parent] {
+  overflow: visible;
+  contain: content;
+}
+
 .vlist :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: -2px;

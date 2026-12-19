@@ -85,7 +85,7 @@ import { KeeperBadge } from '../../components/keeper-badge'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { VirtualList } from '../../components/primitives/virtual-list'
-import { isMobileViewport, pushShellToast } from '../../shell/shell-state'
+import { isMobileViewport, isPhoneOnItsSide, pushShellToast } from '../../shell/shell-state'
 import { createButtonFace, refreshIcon } from '../../components/common/list-head-buttons'
 import {
   asFiniteNumber,
@@ -2117,6 +2117,7 @@ export function BoardTab(props: WorkspaceViewProps) {
         ? html`<div className="kn-detail-pad"><span className="dtable-absent">게시글 불러오는 중…</span></div>`
         : html`
             <${VirtualList}
+              scrollParent=${isPhoneOnItsSide.value}
               items=${foldedFeed}
               estimateSize=${84}
               height="100%"

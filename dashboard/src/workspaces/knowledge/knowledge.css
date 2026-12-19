@@ -59,6 +59,11 @@
   flex: 1 0 var(--md-list-floor);
 }
 
+/* A list that scrolls with the pane takes the height of its rows. */
+.kn-pane-col > .vlist[data-scroll-parent] {
+  flex: none;
+}
+
 .kn-filter-bar {
   flex: none;
   padding: var(--sp-2) var(--sp-3);

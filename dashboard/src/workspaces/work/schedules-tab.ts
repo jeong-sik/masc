@@ -18,7 +18,7 @@ import { html } from '../../lib/html'
 import { routedScheduleScope, schedulesRoute, type ScheduleViewScope } from '../../routes/work-tasks-view'
 import type { WorkspaceViewProps } from '../types'
 import { ShellIcon } from '../../shell/icons'
-import { isMobileViewport, pushShellToast } from '../../shell/shell-state'
+import { isMobileViewport, isPhoneOnItsSide, pushShellToast } from '../../shell/shell-state'
 import { createButtonFace, refreshIcon } from '../../components/common/list-head-buttons'
 import { ScheduleActionDialog, scheduleDialogTrigger, useScheduleReturnFocus, type ScheduleDialog } from './schedule-editor'
 import {
@@ -347,6 +347,7 @@ function ScheduleLedger({ scope, link, onNavigate }: {
           </div>
         `}
         <${VirtualList}
+          scrollParent=${isPhoneOnItsSide.value}
           key=${scheduleUrl}
           items=${schedules.rows}
           estimateSize=${104}

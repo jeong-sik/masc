@@ -424,6 +424,107 @@ describe('components/primitives', () => {
     }
   })
 
+  it('VirtualList that scrolls in its parent draws the rows where the parent is scrolled to', async () => {
+    const HEAD = 100
+    const viewport = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('pane') ? 320 : 0
+    })
+    // The list sits under a 100px head and moves up as the pane scrolls.
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return this.classList.contains('vlist')
+        ? new DOMRect(0, HEAD - (this.parentElement?.scrollTop ?? 0), 0, 0)
+        : new DOMRect(0, 0, 0, 0)
+    })
+    try {
+      const items = Array.from({ length: 500 }, (_, i) => `Row #${i}`)
+      render(
+        html`
+          <div className="pane" style=${{ overflowY: 'auto' }}>
+            <div className="head">Head</div>
+            <${VirtualList}
+              items=${items}
+              estimateSize=${32}
+              height="100%"
+              scrollParent=${true}
+              renderItem=${(item: string) => html`<span>${item}</span>`}
+            />
+          </div>
+        `,
+        { container },
+      )
+      await new Promise((r) => setTimeout(r, 0))
+      const list = container.querySelector<HTMLElement>('.vlist')!
+      expect(list.dataset.scrollParent).toBe('true')
+      expect(list.style.height).toBe('')
+      // Placed from the top of the list, not from the top of the pane.
+      expect(list.querySelector<HTMLElement>('.vlist-row[data-index="0"]')!.style.transform).toBe('translateY(0px)')
+
+      const pane = container.querySelector<HTMLElement>('.pane')!
+      pane.scrollTop = HEAD + 3200
+      fireEvent.scroll(pane)
+
+      const indexes = drawnIndexes('.vlist-row')
+      // 3200px into the list is row 100, and the window opens six rows before it.
+      expect(Math.min(...indexes)).toBe(94)
+      expect(indexes).toContain(100)
+      expect(list.querySelector<HTMLElement>('.vlist-row[data-index="100"]')!.style.transform).toBe('translateY(3200px)')
+    } finally {
+      viewport.mockRestore()
+      rect.mockRestore()
+    }
+  })
+
+  it('VirtualList keeps the same rows in view when it starts or stops scrolling in its parent', async () => {
+    const HEAD = 100
+    const viewport = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('pane') || this.classList.contains('vlist') ? 320 : 0
+    })
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return this.classList.contains('vlist')
+        ? new DOMRect(0, HEAD - (this.parentElement?.scrollTop ?? 0), 0, 0)
+        : new DOMRect(0, 0, 0, 0)
+    })
+    const items = Array.from({ length: 500 }, (_, i) => `Row #${i}`)
+    const draw = (scrollParent: boolean) => render(
+      html`
+        <div className="pane" style=${{ overflowY: 'auto' }}>
+          <div className="head">Head</div>
+          <${VirtualList}
+            items=${items}
+            estimateSize=${32}
+            height="100%"
+            scrollParent=${scrollParent}
+            renderItem=${(item: string) => html`<span>${item}</span>`}
+          />
+        </div>
+      `,
+      { container },
+    )
+    try {
+      draw(false)
+      await new Promise((r) => setTimeout(r, 0))
+      const list = container.querySelector<HTMLElement>('.vlist')!
+      const pane = container.querySelector<HTMLElement>('.pane')!
+      list.scrollTop = 3200
+      fireEvent.scroll(list)
+
+      draw(true)
+      await new Promise((r) => setTimeout(r, 0))
+      expect(pane.scrollTop).toBe(HEAD + 3200)
+      fireEvent.scroll(pane)
+      expect(Math.min(...drawnIndexes('.vlist-row'))).toBe(94)
+
+      draw(false)
+      await new Promise((r) => setTimeout(r, 0))
+      expect(list.scrollTop).toBe(3200)
+      fireEvent.scroll(list)
+      expect(Math.min(...drawnIndexes('.vlist-row'))).toBe(94)
+    } finally {
+      viewport.mockRestore()
+      rect.mockRestore()
+    }
+  })
+
   it('VirtualList places a row after the measured height of the rows before it', async () => {
     const restore = layOut({ viewport: 320, row: 57.25 })
     try {

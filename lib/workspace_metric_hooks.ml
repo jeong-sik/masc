@@ -370,28 +370,32 @@ let install () =
               in
               (* The review's official client makes its private folders under
                  the user config directory, named for this root
-                 ([Keeper_native_cwd.base_folder]). The root is gone by
-                 release, so its canonical path is taken now. *)
-              let canonical_root = Unix.realpath root in
+                 ([Keeper_native_cwd.base_folder]). A cleanup that fails is
+                 logged and does not undo the review that already finished;
+                 what stayed is left with the root. *)
               let release () =
-                let folders =
-                  Keeper_isolated_walk.remove_private_folders
-                    ~config_dir:(Env_config_core.masc_config_dir_opt ())
-                    ~canonical_base:canonical_root
+                let left detail =
+                  Log.Keeper.error ~keeper_name "completion review cleanup: %s" detail
                 in
-                Fs_compat.remove_tree root;
-                match folders with
-                | Ok () -> ()
-                | Error (first, rest) ->
-                  failwith
-                    (String.concat "; "
-                       (List.map Keeper_isolated_walk.removal_error_to_string (first :: rest)))
+                match Unix.realpath root with
+                | exception Unix.Unix_error (error, _, _) ->
+                  left (Printf.sprintf "%s: %s" root (Unix.error_message error))
+                | canonical_root ->
+                  (match
+                     Keeper_isolated_walk.release_review_folders
+                       ~config_dir:(Env_config_core.masc_config_dir_opt ())
+                       ~keeper_name
+                       ~canonical_base:canonical_root
+                   with
+                   | Error failure -> left (Keeper_isolated_walk.cleanup_failure_to_string failure)
+                   | Ok () ->
+                     (match Fs_compat.remove_tree root with
+                      | () -> ()
+                      | exception exn ->
+                        Llm_provider.Reserved_exn.reraise_if_reserved exn;
+                        left (Printexc.to_string exn)))
               in
-              (try Eio.Switch.on_release review_sw release
-               with exn ->
-                 let bt = Printexc.get_raw_backtrace () in
-                 release ();
-                 Printexc.raise_with_backtrace exn bt);
+              Eio.Switch.on_release review_sw release;
               Ok root in
           match review_root with
           | Error _ as error -> error

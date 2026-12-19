@@ -15,3 +15,4 @@ module Osc = Signal_osc
 module Udp_payload = Signal_udp_payload
 module Call_payload = Signal_call_payload
 module Knock = Signal_knock
+module Midi = Signal_midi

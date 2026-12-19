@@ -35,6 +35,12 @@ let pmset_percent text =
 (* Only U+212A and U+0130 lowercase to text with ASCII letters, to k and
    to i before U+0307. None of these words has a k or ends in i, so the
    ASCII lowercase finds them where str.lower() does. *)
+let discharging_word = "discharging"
+let not_charging_word = "not charging"
+let charged_word = "charged"
+let charging_word = "charging"
+let full_word = "full"
+
 let pmset_charging text =
   let lower = String.lowercase_ascii text in
   let holds word text = Signal_text.occurs ~sub:word text in
@@ -47,10 +53,10 @@ let pmset_charging text =
       else if index < String.length text then (Buffer.add_char buffer text.[index]; go (index + 1)) in
     go 0;
     Buffer.contents buffer in
-  if holds "discharging" lower then Some Discharging
-  else if holds "not charging" lower then Some Not_charging
-  else if holds "charged" lower && not (holds "charging" (without "charged" lower)) then Some Charged
-  else if holds "charging" lower then Some Charging
+  if holds discharging_word lower then Some Discharging
+  else if holds not_charging_word lower then Some Not_charging
+  else if holds charged_word lower && not (holds charging_word (without charged_word lower)) then Some Charged
+  else if holds charging_word lower then Some Charging
   else None
 
 (* Python read the output as text: bytes that are not UTF-8 replaced and
@@ -96,12 +102,11 @@ let lowered file = match file_text file with Some text -> String.lowercase_ascii
 let capacity_of text =
   match Signal_text.ascii_number text with `Number value -> Some (clamp value) | `Not_digits | `Too_long -> None
 
-let status_of = function
-  | "charging" -> Some Charging
-  | "discharging" -> Some Discharging
-  | "full" -> Some Charged
-  | "not charging" -> Some Not_charging
-  | _ -> None
+(* A sysfs status file's words, lowercased. *)
+let status_words =
+  [ (charging_word, Charging); (discharging_word, Discharging); (full_word, Charged); (not_charging_word, Not_charging) ]
+
+let status_of text = List.assoc_opt text status_words
 
 let of_supplies supplies =
   let step (online, percent, charging) supply =
@@ -132,7 +137,9 @@ let of_supplies supplies =
 
 type threshold = int
 
-let threshold value = if value >= 1 && value <= 99 then Some value else None
+let lowest_threshold = 1
+let highest_threshold = 99
+let threshold value = if value >= lowest_threshold && value <= highest_threshold then Some value else None
 
 type event = Source_changed of { previous : source; now : t } | Battery_low of { now : t; threshold : threshold }
 

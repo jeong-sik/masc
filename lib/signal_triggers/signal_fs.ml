@@ -52,16 +52,22 @@ let without_empty_ranges chunks =
         | [], _ | _, None -> before :: kept)
       [ final ] earlier
 
-(* The chunks of a set's text: split at a hyphen, the next search
-   starting two characters past it, as fnmatch._translate splits. *)
+(* The fewest characters before the hyphen that ends a chunk, as
+   fnmatch._translate searches: one in the first chunk (and the ! before
+   it), two in a later one, whose first character ends the range before. *)
+let first_chunk_least = 1
+let later_chunk_least = 2
+
+(* The chunks of a set's text, split at hyphens. *)
 let chunks_of stuff =
   let length = Array.length stuff in
   if not (Array.exists (is_char range) stuff) then [ stuff ]
   else begin
     let find from = let rec go k = if k >= length then None else if is_char range stuff.(k) then Some k else go (k + 1) in go from in
     let rec split start from acc =
-      match find from with None -> (start, List.rev acc) | Some k -> split (k + 1) (k + 3) (Array.sub stuff start (k - start) :: acc) in
-    let start, chunks = split 0 (if is_char negation stuff.(0) then 2 else 1) [] in
+      match find from with None -> (start, List.rev acc) | Some k -> split (k + 1) (k + 1 + later_chunk_least) (Array.sub stuff start (k - start) :: acc) in
+    let skip = if is_char negation stuff.(0) then 1 else 0 in
+    let start, chunks = split 0 (skip + first_chunk_least) [] in
     let tail = Array.sub stuff start (length - start) in
     let chunks =
       if Array.length tail > 0 then chunks @ [ tail ]

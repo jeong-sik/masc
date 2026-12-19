@@ -44,6 +44,8 @@ let of_macos raw =
   go (Signal_text.splitlines (Signal_text.decode_replace raw))
 
 (* nmcli -t escapes the backslash and the colon with a backslash. *)
+let escaped_length = 2
+
 let unescape text =
   let buffer = Buffer.create (String.length text) in
   let length = String.length text in
@@ -51,7 +53,7 @@ let unescape text =
     if index < length then
       if Char.equal text.[index] escape && index + 1 < length
          && (Char.equal text.[index + 1] escape || Char.equal text.[index + 1] colon)
-      then (Buffer.add_char buffer text.[index + 1]; go (index + 2))
+      then (Buffer.add_char buffer text.[index + 1]; go (index + escaped_length))
       else (Buffer.add_char buffer text.[index]; go (index + 1)) in
   go 0;
   Buffer.contents buffer

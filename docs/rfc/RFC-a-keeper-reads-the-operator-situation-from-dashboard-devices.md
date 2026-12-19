@@ -343,8 +343,8 @@ type 'a signal_state =
 
 and 'a reading =
   { value : 'a
-  ; changed_at : float          (* 값이 마지막으로 바뀐 때. 서버가 받은 시각 *)
-  ; reported_at : float         (* 마지막으로 받은 때. 같은 값이 다시 와도 바뀐다 *)
+  ; changed_at : float          (* 값이 마지막으로 바뀐 때. 서버가 파일 차례 안에서 읽은 시각 *)
+  ; reported_at : float         (* 마지막으로 받은 때. 같은 값이 다시 오면 더 나중 시각만 남는다. 늘 changed_at 이상 *)
   }
 
 (* operator_context.json 에 쓴다 *)

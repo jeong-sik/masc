@@ -96,9 +96,6 @@ type report =
   | Battery of Signal.battery
   | Network of Signal.network
 
-val report_signal : report -> Signal.signal
-(** The signal a report is for, as {!Operator_context_tabs.admit} takes it. *)
-
 type 'refusal recorded =
   | Recorded of device
   | Signal_off
@@ -106,13 +103,17 @@ type 'refusal recorded =
   | Not_admitted of 'refusal  (** [admit] refused it: nothing was written. *)
 
 val record :
-  path:string -> account:Account_id.t -> Device_id.t -> report -> now:float ->
-  admit:(unit -> (unit, 'refusal) result) -> ('refusal recorded, error) result
+  path:string -> account:Account_id.t -> Device_id.t -> report -> now:(unit -> float) ->
+  admit:(Signal.signal -> (unit, 'refusal) result) -> ('refusal recorded, error) result
 (** A position's value changes only when its fits do; a new accuracy alone
     moves [reported_at] and the accuracy.
 
-    [admit] is the caller's report-number check. It runs inside the file's
-    turn, after the device and the signal are found on and before the write,
-    so reports one tab sends in number order are written in that order, and
-    a report that is not written spends no number. It runs on a system
-    thread: it takes no Eio lock and does no I/O. *)
+    [admit] is the caller's report-number check, given the report's signal.
+    It runs inside the file's turn, after the device and the signal are
+    found on and before the write, so reports one tab sends in number order
+    are written in that order. A report refused before [admit] spends no
+    number; one whose save fails after it has spent its number, and the
+    browser reads the value again and sends it with a new one. [admit] runs
+    on a system thread: it takes no Eio lock and does no I/O.
+
+    [now] is read in the same turn, after [admit]. *)

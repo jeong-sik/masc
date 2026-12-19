@@ -4,4 +4,4 @@
 (test
  (name test_operator_context_devices)
  (modules test_operator_context_devices)
- (libraries alcotest unix masc.operator_context))
+ (libraries alcotest unix threads.posix masc.operator_context))

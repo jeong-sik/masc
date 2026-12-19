@@ -245,7 +245,6 @@ let fit_of_text ~where = function
 let decode_judgement ~where json =
   let* field = fields ~where [ "accuracy_m"; "fits" ] json in
   let* accuracy_m = number ~where (field "accuracy_m") in
-  let* () = if accuracy_m >= 0.0 then Ok () else Error (Printf.sprintf "%s: negative accuracy" where) in
   let* fits = json_list ~where (field "fits") in
   let* fits =
     all
@@ -253,15 +252,16 @@ let decode_judgement ~where json =
          (fun fit_json ->
            let* fit_field = fields ~where [ "name"; "digest"; "fit" ] fit_json in
            let* name = string ~where (fit_field "name") in
-           let* () = if String.equal name "" then Error (Printf.sprintf "%s: empty place name" where) else Ok () in
            let* digest_hex = string ~where (fit_field "digest") in
            let* place_digest = parsed ~where (Fit.digest_of_hex digest_hex) in
            let* fit_name = string ~where (fit_field "fit") in
            let* fit = fit_of_text ~where fit_name in
-           Ok ({ Fit.name; place_digest }, fit))
+           Ok (name, place_digest, fit))
          fits)
   in
-  Ok { Fit.fits; accuracy_m }
+  match Fit.stored_judgement ~fits ~accuracy_m with
+  | Some judgement -> Ok judgement
+  | None -> Error (Printf.sprintf "%s: a place name or the accuracy is out of shape" where)
 ;;
 
 let decode_time_zone ~where json =
@@ -490,33 +490,41 @@ let is_off = function
   | Signal.Waiting | Signal.Reported (_ : _ Signal.reading) -> false
 ;;
 
-(* The device with the report applied, or None when its signal is off. *)
+let report_signal_off device = function
+  | Position (_ : Fit.judgement) -> is_off device.place
+  | Time_zone (_ : Signal.time_zone) -> is_off device.time_zone
+  | Presence (_ : Signal.presence) -> is_off device.presence
+  | Battery (_ : Signal.battery) -> is_off device.battery
+  | Network (_ : Signal.network) -> is_off device.network
+;;
+
 let apply device report ~now =
-  let recorded ~equal state value update =
-    if is_off state then None else Some (update (Signal.record ~equal state value ~now))
-  in
   match report with
   | Position judgement ->
-    recorded ~equal:Fit.same_fits device.place judgement (fun place -> { device with place })
+    { device with place = Signal.record ~equal:Fit.same_fits device.place judgement ~now }
   | Time_zone zone ->
-    recorded ~equal:Signal.equal_time_zone device.time_zone zone (fun time_zone -> { device with time_zone })
+    { device with time_zone = Signal.record ~equal:Signal.equal_time_zone device.time_zone zone ~now }
   | Presence presence ->
-    recorded ~equal:Signal.equal_presence device.presence presence (fun presence -> { device with presence })
+    { device with presence = Signal.record ~equal:Signal.equal_presence device.presence presence ~now }
   | Battery battery ->
-    recorded ~equal:Signal.equal_battery device.battery battery (fun battery -> { device with battery })
+    { device with battery = Signal.record ~equal:Signal.equal_battery device.battery battery ~now }
   | Network network ->
-    recorded ~equal:Signal.equal_network device.network network (fun network -> { device with network })
+    { device with network = Signal.record ~equal:Signal.equal_network device.network network ~now }
 ;;
 
 let record ~path ~account id report ~now ~admit =
   transact ~path (fun devices ->
     match own ~account id devices with
     | None -> None, Report_device_forgotten
-    | Some device -> (
-      match apply device report ~now with
-      | None -> None, Signal_off
-      | Some changed -> (
-        match admit () with
+    | Some device ->
+      if report_signal_off device report
+      then None, Signal_off
+      else (
+        match admit (report_signal report) with
         | Error refusal -> None, Not_admitted refusal
-        | Ok () -> Some (replace devices changed), Recorded changed)))
+        | Ok () ->
+          (* Read in the file's turn, so the times follow the order the
+             reports are written in. *)
+          let changed = apply device report ~now:(now ()) in
+          Some (replace devices changed), Recorded changed))
 ;;

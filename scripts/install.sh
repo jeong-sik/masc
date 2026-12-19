@@ -1755,10 +1755,11 @@ configure_shell_path
 # --- Lane Add-on packages the workspace declares -----------------------------
 # A Lane declaration that names a package this masc carries with
 # package = "<name>" reads it from the workspace. The packages the workspace's
-# declarations name are written and built for this version; a workspace that
-# declares none gets nothing. A release carries no DOS or MSX worker, so their
-# packages are left out and named; it carries masc-addon-worker, so the
-# packages that worker runs are written. A package that cannot
+# declarations name are written and built for this version. The packages
+# masc-addon-worker runs are written whether or not a declaration names them,
+# so a module made in the Dashboard finds its folder; the release carries that
+# worker. A release carries no DOS or MSX worker, so their packages are left
+# out and named. A package that cannot
 # be installed, for one when Docker is absent, is reported and the install
 # goes on: the server then reports that package as not installed.
 if [ "$DRY_RUN" -eq 0 ] && [ "$SEED_CONFIG" -eq 1 ]; then

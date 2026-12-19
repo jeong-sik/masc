@@ -1,7 +1,8 @@
 # The webhook package this server carries. Put this file in
 # .masc/config/lane-addons/ and run `masc carried-addon-setup --declared`,
-# which writes the packages the declarations name. The release installer
-# runs it too, unless it is told not to seed the workspace (--no-seed).
+# which writes the packages the declarations name and the ones
+# masc-addon-worker runs, webhook among them. The release installer runs it
+# too, unless it is told not to seed the workspace (--no-seed).
 id = "webhook"
 run_id = "webhook-demo"
 package = "webhook"

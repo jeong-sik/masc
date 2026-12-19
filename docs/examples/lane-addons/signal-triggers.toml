@@ -1,6 +1,7 @@
 # The Signal Triggers package this server carries. Put this file in
 # .masc/config/lane-addons/ and run `masc carried-addon-setup --declared`,
-# which writes the packages the declarations name.
+# which writes the packages the declarations name and the ones
+# masc-addon-worker runs, signal-triggers among them.
 # Each [[webhooks]] entry exposes a dedicated Patchbay jack (addon:signals/signal-triggers.out.<port>).
 id = "signal-triggers"
 run_id = "signals"

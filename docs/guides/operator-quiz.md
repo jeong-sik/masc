@@ -82,7 +82,7 @@ repository_id = "masc"
 masc carried-addon-setup --declared
 ```
 
-이 명령이 `<base-path>/.masc/packages/operator-quiz-<revision>-<digest>/` 폴더를 쓴다. `--declared` 는 선언이 `package` 로 부르는 패키지만 쓴다. 릴리스 설치는 설치할 때마다 이 명령을 부른다. 폴더가 없으면 선언은 `masc carried-addon-setup writes it` 이 든 문구로 거절된다.
+이 명령이 `<base-path>/.masc/packages/operator-quiz-<revision>-<digest>/` 폴더를 쓴다. `--declared` 는 선언이 `package` 로 부르는 패키지와 `masc-addon-worker` 가 도는 패키지를 쓴다. operator-quiz 는 뒤쪽이라 선언이 없어도 쓴다. 릴리스 설치는 설치할 때마다 이 명령을 부른다. 폴더가 없으면 선언은 `masc carried-addon-setup writes it` 이 든 문구로 거절된다.
 
 ### 3. `author` 와 `grade` slot 묶기
 

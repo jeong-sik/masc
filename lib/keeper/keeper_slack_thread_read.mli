@@ -29,6 +29,10 @@ val with_writer_teams :
     workspace of its own. A message that names one keeps it, and a lookup
     that gives [None] leaves the message without one. *)
 
+val message_writer : Slack_rest_client.history_message -> Outside_text_writer.identity
+(** The writer of one message's text and files
+    ({!Outside_text_writer.slack_writer}). *)
+
 val page_writers :
   team_of:(user_id:string -> string option) ->
   Slack_rest_client.conversations_replies_ok ->

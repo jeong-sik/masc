@@ -16,3 +16,6 @@ module Projection = Operator_quiz_projection
 module Draft = Operator_quiz_draft
 module Bodies = Operator_quiz_bodies
 module Results = Operator_quiz_results
+module Store = Operator_quiz_store
+module Listing = Operator_quiz_listing
+module Flow = Operator_quiz_flow

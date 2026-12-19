@@ -2,9 +2,10 @@
 
 ;; The operator quiz's record and what it publishes: its log events and their
 ;; JSON lines, the fold of the log into sessions, verdicts and review items,
-;; and the rows of an observation (add-on OCaml RFC). It replaces
-;; addons/operator-quiz/quiz_log.py, quiz_grading.py and quiz_projection.py;
-;; the log lines it writes are byte for byte the Python worker's.
+;; the rows of an observation, and what it lists for the host and does with
+;; each result (add-on OCaml RFC). It replaces addons/operator-quiz/quiz_log.py,
+;; quiz_grading.py, quiz_projection.py and quiz_flow.py; the log lines it
+;; writes are byte for byte the Python worker's.
 
 (library
  (name operator_quiz)

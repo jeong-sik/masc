@@ -159,12 +159,23 @@
   transform: rotate(90deg);
 }
 
-/* A long value (a credential file path) stays on one line in the summary;
-   the full text is its title and the field's own page. */
-.set-summary .set-change-values > .mono {
+/* A long value (a credential file path) stays on one line in the summary
+   and gives way in its middle: the head ends in an ellipsis and the tail,
+   where two paths usually differ, stays whole. The full text is its title
+   and the field's own page. */
+.set-summary .set-change-value {
+  display: inline-flex;
   min-width: 0;
   max-width: 100%;
+  white-space: nowrap;
+}
+
+.set-summary .set-change-head {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+}
+
+.set-summary .set-change-tail {
+  flex: none;
 }

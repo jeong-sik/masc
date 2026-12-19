@@ -42,6 +42,43 @@ function valueBefore(field: ConfigField): unknown {
   }
 }
 
+/** Characters a long value keeps whole at its end: the file name of a
+ *  credential path, the last segment of an id. */
+const KEPT_TAIL = 16
+const NO_BREAK_SPACE = '\u00a0'
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+/** Split a value where its last {@link KEPT_TAIL} characters begin, counting
+ *  what a reader sees as one character (an emoji, a decomposed Hangul
+ *  syllable). Each part is a box of its own and a box drops a plain space at
+ *  its edge, so a space at the cut stays as a no-break space. */
+export function splitForTail(text: string): { readonly head: string; readonly tail: string } {
+  const parts = Array.from(graphemes.segment(text), (part) => part.segment)
+  const cut = Math.max(0, parts.length - KEPT_TAIL)
+  return {
+    head: parts.slice(0, cut).join('').replace(/ $/, NO_BREAK_SPACE),
+    tail: parts.slice(cut).join('').replace(/^ /, NO_BREAK_SPACE),
+  }
+}
+
+/** A value on one line that gives way in its middle, so two paths that differ
+ *  only near the end still read apart. The head and tail together are the
+ *  whole value, so a screen reader and a copy get all of it. */
+export function ValueOnOneLine({ text, className, spokenPrefix }: {
+  readonly text: string
+  readonly className: string
+  readonly spokenPrefix: string
+}) {
+  const { head, tail } = splitForTail(text)
+  return html`
+    <span className=${`mono set-change-value ${className}`} title=${text}>
+      ${spokenPrefix !== '' && html`<span className="sr-only">${spokenPrefix}</span>`}
+      <span className="set-change-head">${head}</span>
+      <span className="set-change-tail">${tail}</span>
+    </span>
+  `
+}
+
 function ChangedValues({ categories, onOpenField }: SettingsSummaryProps) {
   const rows = categories.flatMap((category) =>
     category.fields
@@ -64,9 +101,9 @@ function ChangedValues({ categories, onOpenField }: SettingsSummaryProps) {
           </button>
           ${field.provenance === 'env_override' && html`<span className="set-pill set-pill--env">환경변수</span>`}
           <div className="set-change-values">
-            <span className="mono set-change-before" title=${before}><span className="sr-only">기본값 </span>${before}</span>
+            <${ValueOnOneLine} text=${before} className="set-change-before" spokenPrefix="기본값 " />
             <${ArrowRight} size=${14} role="img" aria-label="지금 값" />
-            <span className="mono set-change-after" title=${now}>${now}</span>
+            <${ValueOnOneLine} text=${now} className="set-change-after" spokenPrefix="" />
           </div>
         </li>
       `

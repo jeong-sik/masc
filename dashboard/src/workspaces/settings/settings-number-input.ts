@@ -77,7 +77,7 @@ export function NumberInScale({
     setScale(next)
     // Text that made no number in one unit may make one in another: 1.5 B
     // is no byte count, 1.5 KiB is 1,536 bytes.
-    if (invalid !== null && !disabled) stage(invalid.value, next)
+    if (invalid !== null) stage(invalid.value, next)
   }
 
   // In its own unit a large count still reads in a larger one beside it.
@@ -101,6 +101,7 @@ export function NumberInScale({
     <select
       className="ap-select set-unit-select"
       aria-label=${unitLabel}
+      disabled=${disabled}
       value=${scale.label}
       onChange=${(e: SyntheticEvent) => pick((e.target as HTMLSelectElement).value)}
       data-testid="settings-number-scale"

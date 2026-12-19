@@ -1035,8 +1035,10 @@ let test_the_operation_prompt_carries_the_quote () =
              ~attachments:[])
     with
     | Error detail -> fail detail
-    | Ok (prompt, quote, writers) ->
+    | Ok (prompt, quote, writers, marker) ->
       let lines = String.split_on_char '\n' prompt in
+      (* The executor's render opens every host line with the turn's mark. *)
+      let host = Masc.Keeper_input_marker.to_string marker ^ " " in
       (* The speaker also wrote the quoted row: one writer, once. *)
       check (list string) "the turn records the speaker and the quoted row's writer"
         [ "500000000000000005" ]
@@ -1046,14 +1048,14 @@ let test_the_operation_prompt_carries_the_quote () =
              | L.Slack_account _ | L.Masc_person _ | L.Operator_console | L.Bot_app _
              | L.Web_domain _ | L.Addon_output _ | L.Workspace | L.Unknown_writer -> "other")
            writers);
-      check bool "the prompt quotes the passive row" true
+      check bool "the prompt quotes the passive row as a host line" true
         (List.mem
-           "> [user_id 500000000000000005] [message_id 101] 민수: step 3 broke"
+           (host ^ "> [user_id 500000000000000005] [message_id 101] 민수: step 3 broke")
            lines);
       (* One tag says who wrote, where it came in, when and where the reply
          goes; the old per-message header is gone. *)
       let tag =
-        List.find_opt (fun line -> String.starts_with ~prefix:"[1/1 · external{" line) lines
+        List.find_opt (fun line -> String.starts_with ~prefix:(host ^ "[1/1 · external{") line) lines
       in
       check bool "the input carries its tag" true (Option.is_some tag);
       check bool "the tag names the received time" true

@@ -396,6 +396,10 @@ is-default = true
     let dispatched = Keeper_turn_dispatch_authority.run (fun admission_token ->
       Keeper_turn.handle_keeper_msg_admitted ~operation_id ~admission_token ~input_speaker:speaker
         ~input_writers:[]
+        ~input_marker:
+          (match Keeper_input_marker.load_or_create ~dir:(Workspace.masc_dir config) with
+           | Ok key -> Keeper_input_marker.of_operation key operation_id
+           | Error error -> fail (Keeper_input_marker.error_to_string error))
         ~approval_gate ~on_tool_result_ready ctx message) in
     (match dispatched with
      | Keeper_turn.Turn_failed {failure; _} -> fail (Keeper_request_failure.summary failure)

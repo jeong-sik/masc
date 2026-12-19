@@ -31,6 +31,23 @@ let anthropic_model_id = "direct-goal-wire-anthropic-fixture"
 let peer_name = "peer-request-wire"
 let peer_operation = "kmsg-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
+(* The mark a host key in a throwaway folder gives an operation. *)
+let input_marker_for operation_id =
+  let dir = Filename.temp_dir "input-marker-" "" in
+  Fun.protect
+    ~finally:(fun () -> Fs_compat.remove_tree dir)
+    (fun () ->
+       match Keeper_input_marker.load_or_create ~dir with
+       | Ok key -> Keeper_input_marker.of_operation key operation_id
+       | Error error -> fail (Keeper_input_marker.error_to_string error))
+
+(* One mark for the peer operation, the one every request of it announces. *)
+let peer_marker =
+  lazy
+    (match Keeper_chat_operation.Operation_id.of_string peer_operation with
+     | Ok operation_id -> input_marker_for operation_id
+     | Error detail -> fail detail)
+
 let peer_input_source () =
   let operation_id =
     match Keeper_chat_operation.Operation_id.of_string peer_operation with
@@ -44,6 +61,7 @@ let peer_input_source () =
   in
   Keeper_direct_input_source.of_admitted_input ~operation_id
     ~speaker:(Keeper_input_speaker.Person (Keeper_input_speaker.Keeper keeper_id))
+    ~input_marker:(Lazy.force peer_marker)
 
 let prepare config =
   Direct.prepare
@@ -562,7 +580,8 @@ let test_goal_survives_read_then_task_creation ~peer () =
       check bool "no receiver System carries the peer source" false
         (contains ~needle context);
       check bool "only the first request's end context carries the peer source" (peer && index = 0)
-        (List.exists (contains ~needle) contexts)) [peer_name; peer_operation];
+        (List.exists (contains ~needle) contexts))
+      [peer_name; peer_operation; Keeper_input_marker.to_string (Lazy.force peer_marker)];
     check bool "the original request remains unchanged on the wire" true
       (List.exists (fun message -> Json.member "role" message = `String "user"
         && Json.member "content" message = `String owner_request) messages);

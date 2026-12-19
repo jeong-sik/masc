@@ -569,6 +569,8 @@ type operation_payload =
   ; input_writers : Outside_text_writer.identity list
       (* Whose words the turn's rendered input carries
          ({!Keeper_input_entry.writers}). *)
+  ; input_marker : Keeper_input_marker.t
+      (* The mark the rendered input's host lines open with. *)
   ; passive_quote : Keeper_chat_store.passive_quote option
       (* What the prompt quotes from the conversation's passive rows; the
          turn's user row records it. *)
@@ -845,7 +847,7 @@ let operation_succeeded ~base_path ~keeper_name request_id =
 ;;
 
 let operation_payload_of_json ?base_path ?connector_source ?batch
-    ~media_store ~keeper_name ~operation_id ~received_at ~source ~input () =
+    ~media_store ~keeper_name ~operation_id ~input_marker ~received_at ~source ~input () =
   let open Result.Syntax in
   let resolved_base_path =
     match base_path, connector_source with
@@ -1004,7 +1006,7 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
           members )
   in
   let prompt, model_blocks =
-    Keeper_input_entry.render
+    Keeper_input_entry.render ~marker:input_marker
       ?host_preface:
         (Option.map (fun (c : Gate_keeper_backend.connector_turn_context) -> c.guidance) connector)
       entries
@@ -1056,6 +1058,7 @@ let operation_payload_of_json ?base_path ?connector_source ?batch
     ; source
     ; entry
     ; input_writers = Keeper_input_entry.writers entries
+    ; input_marker
     ; passive_quote = Server_discord_turn_context.passive_quote passive
     }
 ;;
@@ -1138,6 +1141,7 @@ let execute_keeper_stream_tool_streaming
       ~message
       ~input_speaker
       ~input_writers
+      ~input_marker
       ~continuation_channel
       ~on_text_delta
   =
@@ -1182,6 +1186,7 @@ let execute_keeper_stream_tool_streaming
           ~message
           ~input_speaker
           ~input_writers
+          ~input_marker
       in
       match dispatched with
       | Some (Keeper_turn.Turn_settled { result; reply_capture }) ->
@@ -1604,6 +1609,9 @@ type turn_submission =
       ; input_writers : Outside_text_writer.identity list
           (* Whose words the turn's rendered input carries. The turn adds
              them to its session record before it runs. *)
+      ; input_marker : Keeper_input_marker.t
+          (* The mark the rendered input's host lines open with. The turn
+             names it in the Admitted Request Source. *)
       }
 
 let queued_turn_failure_kind_to_string = function
@@ -2228,10 +2236,10 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
             ~start_time
             detail
         in
-        let operation_id, admission_token, input_writers =
+        let operation_id, admission_token, input_writers, input_marker =
           match submission with
-          | Owner_operation { operation_id; admission_token; input_writers; _ } ->
-            operation_id, admission_token, input_writers
+          | Owner_operation { operation_id; admission_token; input_writers; input_marker; _ } ->
+            operation_id, admission_token, input_writers, input_marker
         in
         let payload_identity =
           let direct_target =
@@ -2282,7 +2290,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
                 ~sw:request_sw
                 ~clock
                 state ~agent_name ~message:direct_message
-                ~input_speaker:(input_speaker_of_request payload) ~input_writers ~on_event
+                ~input_speaker:(input_speaker_of_request payload) ~input_writers ~input_marker ~on_event
                 ~on_tool_stream_observation
                 ~on_tool_result_ready
                 ?approval_gate
@@ -3081,7 +3089,14 @@ let operation_execution_of_outcome ~operation_state ~pending_continuation ~outco
     ~outcome
     ~delivery
 
-let persist_batch_user_rows ~base_dir ~keeper_name members =
+(* The mark of the turn a head operation opens: the host key under the
+   workspace's .masc folder, made the first time a turn needs it. *)
+let input_marker_of_operation ~base_path operation_id =
+  Keeper_input_marker.load_or_create ~dir:(Common.masc_dir_from_base_path ~base_path)
+  |> Result.map (fun key -> Keeper_input_marker.of_operation key operation_id)
+  |> Result.map_error Keeper_input_marker.error_to_string
+
+let persist_batch_user_rows ~base_dir ~keeper_name ~input_marker members =
   let open Result.Syntax in
   match members with
   | [] | [_] -> Ok None
@@ -3092,7 +3107,7 @@ let persist_batch_user_rows ~base_dir ~keeper_name members =
       let* decoded = operation_payload_of_json
         ~base_path:base_dir
         ~media_store:(Tool_blob_media_store.of_base_path ~base_path:base_dir)
-        ~keeper_name ~operation_id:operation.operation_id
+        ~keeper_name ~operation_id:operation.operation_id ~input_marker
         ~received_at:operation.created_at
         ~source:operation.source ~input ()
         |> Result.map_error operation_payload_error_to_string in
@@ -3279,7 +3294,12 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
            (Keeper_owner_registry.command_error_to_string error)
        | Ok batch_members ->
       Server_slack_turn_reactions.project turn_reactions ~keeper_name batch_members;
-      (match persist_batch_user_rows ~base_dir:(Mcp_server.workspace_config state).base_path ~keeper_name batch_members with
+      (* A turn without its mark does not run: its host lines could not be
+         told from a writer's. *)
+      (match input_marker_of_operation ~base_path operation.operation_id with
+       | Error detail -> failed Keeper_chat_operation.Store_unavailable detail
+       | Ok input_marker ->
+      (match persist_batch_user_rows ~base_dir:(Mcp_server.workspace_config state).base_path ~keeper_name ~input_marker batch_members with
        | Error detail -> failed Keeper_chat_operation.Delivery_failed detail
        | Ok batch_inputs ->
       let member_ids = List.map (fun (member : Keeper_chat_operation.t) -> member.operation_id) batch_members in
@@ -3301,6 +3321,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
               ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
               ~keeper_name
               ~operation_id:operation.operation_id
+              ~input_marker
               ~source:operation.source
               ~input ()
           with
@@ -3629,6 +3650,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                          Keeper_chat_operation_payload.dashboard_writer
                            operation_payload.source
                      ; input_writers = operation_payload.input_writers
+                     ; input_marker = operation_payload.input_marker
                      })
                 ~state
                 ~clock
@@ -3667,7 +3689,7 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
                 | None -> Error "claimed operation disappeared before settlement") in
             operation_execution_of_outcome_with_ref
               ~failure_outcome_ref:(Option.map Ids.Turn_ref.to_string !recorded_turn_ref)
-              ~operation_state ~pending_continuation ~outcome ~delivery)))))
+              ~operation_state ~pending_continuation ~outcome ~delivery))))))
 
   in
   match
@@ -4339,11 +4361,14 @@ let handle_keeper_chat_stream ~sw ~clock ~principal ~pat_binding state request r
 
 module For_testing = struct
   let connector_turn_input ~base_path ~clock ~keeper_name ~operation_id ~received_at ~source ~input =
+    let open Result.Syntax in
+    let* input_marker = input_marker_of_operation ~base_path operation_id in
     operation_payload_of_json
       ~connector_source:(base_path, clock)
       ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
       ~keeper_name
       ~operation_id
+      ~input_marker
       ~received_at
       ~source
       ~input
@@ -4351,7 +4376,8 @@ module For_testing = struct
     |> Result.map (fun built ->
       ( Keeper_invocation_contract.direct_message_prompt built.payload.direct_message
       , built.passive_quote
-      , built.input_writers ))
+      , built.input_writers
+      , built.input_marker ))
     |> Result.map_error operation_payload_error_to_string
   ;;
 

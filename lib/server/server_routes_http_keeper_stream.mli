@@ -374,6 +374,10 @@ type turn_submission =
           (** Whose words the turn's rendered input carries
               ({!Keeper_input_entry.writers}). The turn adds them to its
               session record before it runs. *)
+      ; input_marker : Keeper_input_marker.t
+          (** The mark the rendered input's host lines open with
+              ({!Keeper_input_entry.render}). The turn names it in the
+              Admitted Request Source. *)
       }
 
 val process_single_turn :
@@ -453,8 +457,8 @@ type translated_keeper_stream_event =
 
 module For_testing : sig
   (** The prompt a connector operation runs with, the passive quote its user
-      row records and the writers its turn records, built as the executor
-      builds them. *)
+      row records, the writers its turn records and the mark its host lines
+      open with, built as the executor builds them. *)
   val connector_turn_input :
     base_path:string ->
     clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
@@ -463,7 +467,10 @@ module For_testing : sig
     received_at:float ->
     source:Yojson.Safe.t ->
     input:Yojson.Safe.t ->
-    ( string * Keeper_chat_store.passive_quote option * Outside_text_writer.identity list
+    ( string
+      * Keeper_chat_store.passive_quote option
+      * Outside_text_writer.identity list
+      * Keeper_input_marker.t
     , string )
     result
   val operation_execution_of_outcome :

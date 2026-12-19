@@ -202,44 +202,13 @@ let message_of_json ~recall ~channel_id ~message_id ~bot_user_id ~keeper_name me
     Ok { reply; mentioned = mentioned_in ~recall ~bot_user_id message }
 ;;
 
-(* A character a reader may take as a line break: LF, VT, FF, CR, NEL, LINE
-   SEPARATOR and PARAGRAPH SEPARATOR. *)
-let is_line_break uchar =
-  match Uchar.to_int uchar with
-  | 0x0A | 0x0B | 0x0C | 0x0D | 0x85 | 0x2028 | 0x2029 -> true
-  | _ -> false
-;;
-
-(* [text] with each line break, CRLF counting once, replaced. *)
-let replace_line_breaks ~replacement text =
-  let length = String.length text in
-  let buffer = Buffer.create length in
-  let rec scan index =
-    if index < length then (
-      let decoded = String.get_utf_8_uchar text index in
-      let width = Uchar.utf_decode_length decoded in
-      let crlf =
-        text.[index] = '\r' && index + 1 < length && text.[index + 1] = '\n'
-      in
-      if not crlf then (
-        if Uchar.utf_decode_is_valid decoded
-           && is_line_break (Uchar.utf_decode_uchar decoded)
-        then Buffer.add_string buffer replacement
-        else Buffer.add_substring buffer text index width);
-      scan (index + width))
-  in
-  scan 0;
-  Buffer.contents buffer
-;;
-
 let quoted text =
-  replace_line_breaks ~replacement:"\n" text
-  |> String.split_on_char '\n'
+  Keeper_line_break.lines text
   |> List.map (fun line -> "> " ^ line)
 ;;
 
 let one_line value =
-  replace_line_breaks ~replacement:" " value
+  Keeper_line_break.replace ~replacement:" " value
   |> String.map (fun c -> if c = '\t' then ' ' else c)
   |> String.trim
 ;;

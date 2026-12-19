@@ -1,7 +1,7 @@
 import { html } from '../../lib/html'
 import { fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { formatBytes, formatNumberInUnit, formatSeconds } from './settings-number-format'
+import { formatBytes, formatNumberInUnit, formatSeconds, unitWord } from './settings-number-format'
 import { IntervalPicture, NumberPicture, NumberUnitSuffix, sliderScale } from './settings-number-units'
 import { changeValueText } from './settings-change-preview'
 import type { ConfigFieldSpec } from '../../api/config-schema'
@@ -46,15 +46,10 @@ describe('number units', () => {
     expect(formatNumberInUnit(12_345.6, 'percent')).toBe('12,345.6%')
   })
 
-  it('shows the larger reading beside the box only when it says more', () => {
-    const { container, rerender } = render(html`<${NumberUnitSuffix} id="u" value=${300} unit="seconds_between" />`)
-    expect(container.querySelector('#u .set-unit-read')?.textContent).toContain(formatSeconds(300))
-    rerender(html`<${NumberUnitSuffix} id="u" value=${30} unit="seconds" />`)
-    expect(container.querySelector('#u')).not.toBeNull()
-    expect(container.querySelector('.set-unit-read')).toBeNull()
-    rerender(html`<${NumberUnitSuffix} id="u" value=${59.999} unit="seconds" />`)
-    expect(container.querySelector('.set-unit-read')).not.toBeNull()
-    rerender(html`<${NumberUnitSuffix} id="u" value=${7} unit="count" />`)
+  it('names the unit beside a box whose unit has no larger one, and nothing for a count', () => {
+    const { container, rerender } = render(html`<${NumberUnitSuffix} id="u" unit="tokens" />`)
+    expect(container.querySelector('#u')?.textContent).toBe(unitWord('tokens'))
+    rerender(html`<${NumberUnitSuffix} id="u" unit="count" />`)
     expect(container.innerHTML).toBe('')
   })
 

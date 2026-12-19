@@ -900,12 +900,15 @@ function boardActorForSession(session: AuthSession): string {
     : 'operator'
 }
 
+/** How many posts one feed read asks for. */
+const BOARD_FEED_LIMIT = 200
+
 function boardCacheKeyFor(
   sortBy: 'recent' | 'hot' | 'trending' | 'discussed',
   signalOnly: boolean,
   selectedHearth: string,
 ): { readonly sortOrder: BoardSortOrder; readonly cacheKey: string } {
-  const params = new URLSearchParams({ sort_by: sortBy, limit: '200' })
+  const params = new URLSearchParams({ sort_by: sortBy, limit: String(BOARD_FEED_LIMIT) })
   if (signalOnly) {
     params.set('signal_only', 'true')
     params.set('exclude_system', 'true')
@@ -1016,7 +1019,7 @@ export function BoardTab(props: WorkspaceViewProps) {
             boardTabPostsQuery,
             {
               sortBy: sortOrder,
-              limit: 200,
+              limit: BOARD_FEED_LIMIT,
               signalOnly,
               excludeSystem: signalOnly,
               hearth: selectedHearth || null,
@@ -1938,7 +1941,7 @@ export function BoardTab(props: WorkspaceViewProps) {
               aria-pressed=${signalOnly}
               onClick=${() => setSignalOnly(true)}
             >
-              Signal Only
+              신호 글만
             </button>
             <button
               type="button"
@@ -1946,7 +1949,7 @@ export function BoardTab(props: WorkspaceViewProps) {
               aria-pressed=${!signalOnly}
               onClick=${() => setSignalOnly(false)}
             >
-              All Posts
+              전체 글
             </button>
           </div>
           <select
@@ -2083,12 +2086,12 @@ export function BoardTab(props: WorkspaceViewProps) {
       ${(bundle.signalScanTruncated || bundle.hasMore || bundle.filteredOutCount > 0) && html`
         <div className="kn-notice kn-notice--info kn-inset" role="note">
           ${bundle.signalScanTruncated
-            ? '신호 스캔 상한에 도달하여 일부 오래된 글이 생략되었을 수 있습니다.'
+            ? '신호 필터가 오래된 글 일부를 건너뛰었을 수 있습니다. 전체 글에서 보세요.'
             : bundle.hasMore
-              ? '피드에 추가 게시글이 더 있습니다 (최대 200건 표시).'
+              ? `${BOARD_FEED_LIMIT}건까지만 표시합니다.`
               : ''}
           ${bundle.filteredOutCount > 0
-            ? `${bundle.signalScanTruncated || bundle.hasMore ? ' · ' : ''}시스템/비신호 글 ${bundle.filteredOutCount}건 숨김`
+            ? `${bundle.signalScanTruncated || bundle.hasMore ? ' · ' : ''}숨긴 글 ${bundle.filteredOutCount}건`
             : ''}
         </div>
       `}

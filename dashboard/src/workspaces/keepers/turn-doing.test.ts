@@ -59,7 +59,7 @@ describe('what a turn is doing, in one line', () => {
   })
 
   it('is the open work, and since when, once no preparation is in effect', () => {
-    expect(turnDoing(preview('tool', several))).toEqual({ phrase: 'Execute 외 2건 · 실행 중', sinceUnix: 150, tone: 'info' })
+    expect(turnDoing(preview('tool', several))).toEqual({ phrase: 'Execute 외 2건 · 도구 실행 중', sinceUnix: 150, tone: 'info' })
     expect(turnDoing(preview('streaming', [response('text', 120)]))).toEqual({ phrase: '답변 쓰는 중', sinceUnix: 120, tone: 'brass' })
   })
 

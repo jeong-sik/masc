@@ -11,6 +11,7 @@
 
 import type { Observed } from '../../core/resource-cache'
 import type { KeeperDeclaration, KeeperPreparationRequirement, KeeperRosterItem } from './types'
+import { parseKeeperHealth, type KeeperHealth } from './keeper-health'
 
 export const DEBUG_FOLD_LABEL = '디버깅용 세부 정보'
 
@@ -50,9 +51,6 @@ export interface KeeperStatusReading {
 
 const PHASES = ['offline', 'running', 'draining', 'paused', 'stopped', 'crashed', 'restarting'] as const
 type Phase = (typeof PHASES)[number]
-
-const HEALTHS = ['healthy', 'idle', 'failing', 'offline', 'unknown'] as const
-type Health = (typeof HEALTHS)[number]
 
 const DISPOSITIONS = [
   'pass',
@@ -210,7 +208,7 @@ function running(reading: KeeperStatusReading): KeeperStatusSentence {
   const disposition = rawDisposition == null ? null : (oneOf(DISPOSITIONS, rawDisposition) ?? 'unknown')
   const fault = receiptFault(disposition, keeper.operator_disposition_reason)
   if (fault !== null) return fault
-  const health: Health | null = oneOf(HEALTHS, keeper.health)
+  const health: KeeperHealth | null = parseKeeperHealth(keeper.health)
   if (health === 'failing' || keeper.runtime_blocker_summary !== null) {
     return sentence('bad', '최근 턴이 실패하고 있어요.', READ_ERROR_STEP)
   }

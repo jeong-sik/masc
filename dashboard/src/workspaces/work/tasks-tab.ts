@@ -71,6 +71,7 @@ import { fetchTaskVerifications, type TaskVerificationReport } from './task-veri
 import { orderTasksForChip, TaskRejectionBadge, TaskStateAge } from './task-state-age'
 import { ROUTE, connectorTimelinePath, entityPath } from '../../routes/paths'
 import { isImeComposing } from '../../lib/keyboard'
+import { TASK_STATUS_COPY } from '../../lib/copy'
 
 interface TaskReadOwner {
   readonly epoch: number
@@ -347,6 +348,11 @@ function reviewTone(review: ReviewObservation): ReviewTone {
     case 'unrecognized': return 'idle'
   }
 }
+
+/** A Task no Goal links: the `unlinked` filter and the row badge. */
+const TASK_NO_GOAL_LABEL = 'Goal 없음'
+/** The `active` filter holds two states, Claimed and InProgress. */
+const TASK_ACTIVE_LABEL = '배정·진행'
 
 function taskStatusTone(status: TaskStatus): 'ok' | 'info' | 'warn' | 'err' | 'stalled' | 'idle' {
   switch (status) {
@@ -804,13 +810,13 @@ export function TasksTab(props: TasksTabProps) {
 
   const chipItems: readonly { id: TaskFilterChip; label: string; count: string }[] = [
     { id: 'all', label: '전체', count: taskCountLabel(counts.all) },
-    { id: 'active', label: 'Active', count: taskCountLabel(counts.active) },
+    { id: 'active', label: TASK_ACTIVE_LABEL, count: taskCountLabel(counts.active) },
     { id: 'rejected', label: '반려됨', count: taskCountLabel(counts.rejected) },
-    { id: 'awaiting_verify', label: 'AwaitingVerify', count: taskCountLabel(counts.awaiting_verify) },
-    { id: 'todo', label: 'Todo', count: taskCountLabel(counts.todo) },
-    { id: 'unlinked', label: 'Unlinked', count: taskCountLabel(counts.unlinked) },
-    { id: 'done', label: 'Done', count: taskCountLabel(counts.done) },
-    { id: 'cancelled', label: 'Cancelled', count: taskCountLabel(counts.cancelled) },
+    { id: 'awaiting_verify', label: TASK_STATUS_COPY.AwaitingVerification.ko, count: taskCountLabel(counts.awaiting_verify) },
+    { id: 'todo', label: TASK_STATUS_COPY.Todo.ko, count: taskCountLabel(counts.todo) },
+    { id: 'unlinked', label: TASK_NO_GOAL_LABEL, count: taskCountLabel(counts.unlinked) },
+    { id: 'done', label: TASK_STATUS_COPY.Done.ko, count: taskCountLabel(counts.done) },
+    { id: 'cancelled', label: TASK_STATUS_COPY.Cancelled.ko, count: taskCountLabel(counts.cancelled) },
   ]
 
   const tasksSyncPill = renderWorkSyncPill([
@@ -951,7 +957,7 @@ export function TasksTab(props: TasksTabProps) {
       ${sourceAlert('실행 Task', executionObs)}
       ${execution !== null && execution.omitted > 0 && html`
         <div className="wk-notice wk-inset" role="note">
-          종료된 실행 Task ${execution.omitted}건이 현재 목록의 표시 범위 밖에 있습니다.
+          끝난 Task ${execution.omitted}건 생략
         </div>
       `}
         <${VirtualList}
@@ -998,7 +1004,7 @@ export function TasksTab(props: TasksTabProps) {
             >
               <div className="wk-row-top">
                 <span className="wk-row-title">${t.title}</span>
-                <span className=${`wk-badge wk-badge--${taskStatusTone(t.status)}`}>${t.status}</span>
+                <span className=${`wk-badge wk-badge--${taskStatusTone(t.status)}`}>${TASK_STATUS_COPY[t.status].ko}</span>
                 <${TaskRejectionBadge} task=${t} />
                 <${TaskStateAge} task=${t} />
               </div>
@@ -1031,16 +1037,16 @@ export function TasksTab(props: TasksTabProps) {
                     onClick=${() => props.onNavigate(connectorTimelinePath({ kind: 'task', id: selectedTask.id }))}>커넥터 타임라인</button>
                   <h2 className="wk-heading">${selectedTask.title}</h2>
                 </div>
-                <span className=${`wk-badge wk-badge--${taskStatusTone(selectedTask.status)}`}>${selectedTask.status}</span>
+                <span className=${`wk-badge wk-badge--${taskStatusTone(selectedTask.status)}`}>${TASK_STATUS_COPY[selectedTask.status].ko}</span>
               </div>
               ${selectedTaskArchived && html`
                 <div className="wk-notice wk-notice--info" role="note" data-testid="task-archived-notice">
-                  보관된 Task입니다. 끝난 뒤 보존 기간이 지나 목록에서 빠졌고, 여기서는 읽기만 됩니다.
+                  보존 기간이 지나 보관된 Task입니다. 읽기만 됩니다.
                 </div>
               `}
               ${unlistedTaskId !== null && !selectedTaskArchived && html`
                 <div className="wk-notice wk-notice--info" role="note" data-testid="task-unlisted-notice">
-                  현재 목록의 표시 범위 밖에 있는 Task입니다.
+                  목록에 없는 Task입니다.
                 </div>
               `}
 

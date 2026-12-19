@@ -806,10 +806,10 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
                   ${termState.lines.length > 0
                     ? '현재 필터와 일치하는 출력 줄이 없습니다.'
                     : termState.noTask
-                      ? '현재 실행 중인 샌드박스 명령이 없습니다. 실시간 스트림은 서버 시작 이후 실행된 Execute 출력을 표시하며, 이전 실행 기록은 아래 Tool Calls 테이블에서 확인할 수 있습니다.'
+                      ? '실행 중인 명령이 없습니다. 지난 기록은 아래 Tool Calls에 있습니다.'
                       : connStatus === 'connecting'
                         ? '실시간 샌드박스 출력 스트림에 연결 중…'
-                        : '표시할 실시간 출력이 없습니다. 아래 Tool Calls 테이블에서 저장된 Execute 호출 기록을 확인할 수 있습니다.'}
+                        : '실시간 출력이 없습니다. 지난 기록은 아래 Tool Calls에 있습니다.'}
                 </div>
               `
             : filteredLines.map((line) => {

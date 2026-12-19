@@ -13,6 +13,7 @@ import type {
   TurnToolCohort,
   TurnToolReach,
 } from './types'
+import { TURN_ACTIVITY_COPY } from '../../lib/copy'
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -168,13 +169,14 @@ export function openWorkPieces(activities: readonly TurnOpenActivity[]): readonl
   return pieces
 }
 
-/** Where a tool call stands. */
+/** Where a tool call stands. A call that runs says the word the turn's
+ *  `tool` activity says. */
 export function openToolStageLabel(stage: ToolActivity['stage']): string {
   switch (stage) {
     case 'requested':
-      return '호출 준비'
+      return '도구 호출 준비'
     case 'executing':
-      return '실행 중'
+      return TURN_ACTIVITY_COPY.tool.ko
   }
 }
 
@@ -187,7 +189,7 @@ export function openActivityPhrase(activity: TurnOpenActivity): string {
       case 'text':
         return '답변 쓰는 중'
       case 'none':
-        if (activity.prefill === undefined) return '모델 응답 기다리는 중'
+        if (activity.prefill === undefined) return TURN_ACTIVITY_COPY.waiting.ko
         if (activity.prefill.processed_tokens === activity.prefill.total_tokens) {
           return '프롬프트 처리 완료 · 첫 출력 대기'
         }

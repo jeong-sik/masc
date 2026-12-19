@@ -8,6 +8,7 @@
 import { observedTurn, type FleetTurnPreviews } from '../keepers/fleet-turn-previews'
 import type { KeeperActiveTurn, KeeperActiveTurnPreview, TurnActivity } from '../keepers/types'
 import type { RuntimeResolution } from './types'
+import { TURN_ACTIVITY_COPY } from '../../lib/copy'
 
 /** What a turn is doing, in the order the head counts it. `unobserved` is a
  *  turn with no preview. */
@@ -22,13 +23,18 @@ export const RUNNING_ACTIVITIES: readonly RunningActivity[] = [
   'unobserved',
 ]
 
-export const RUNNING_ACTIVITY_LABEL: Readonly<Record<RunningActivity, string>> = {
-  streaming: '받는 중',
-  tool: '도구',
-  waiting: '응답 대기',
-  preparing: '준비',
-  failed: '실패',
-  unobserved: '활동 모름',
+/** The word for an activity, the one the Keeper chat uses for the same state. */
+export function runningActivityLabel(activity: RunningActivity): string {
+  switch (activity) {
+    case 'streaming':
+    case 'tool':
+    case 'waiting':
+    case 'preparing':
+    case 'failed':
+      return TURN_ACTIVITY_COPY[activity].ko
+    case 'unobserved':
+      return '활동 모름'
+  }
 }
 
 /** A Keeper's row of the turns read. */
@@ -236,13 +242,13 @@ export function groupRunningTurns(rows: readonly RunningTurnRow[]): readonly Run
   ]
 }
 
-/** The head's counts: 「턴 a · 받는 중 b · 도구 c …」, each activity only
+/** The head's counts: 「턴 a · 응답 받는 중 b · 도구 실행 중 c …」, each activity only
  *  when it is not zero. */
 export function runningTurnsHead(view: RunningTurnsView): string {
   return [
     `턴 ${view.rows.length}`,
     ...RUNNING_ACTIVITIES.flatMap((activity) =>
-      view.counts[activity] > 0 ? [`${RUNNING_ACTIVITY_LABEL[activity]} ${view.counts[activity]}`] : [],
+      view.counts[activity] > 0 ? [`${runningActivityLabel(activity)} ${view.counts[activity]}`] : [],
     ),
   ].join(' · ')
 }

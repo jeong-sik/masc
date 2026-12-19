@@ -19,7 +19,7 @@ import { accountTitlesByScopeId } from './quotas-overview-model'
 import { readNotice, type OverviewRead } from './quotas-overview-parts'
 import {
   groupRunningTurns,
-  RUNNING_ACTIVITY_LABEL,
+  runningActivityLabel,
   runningTurnsHead,
   runningTurnsView,
   type KeeperTurnRead,
@@ -82,8 +82,8 @@ function RunningTurnLine(props: {
 }) {
   const { row, nowSec } = props
   const activity = row.tools.length > 0
-    ? `${RUNNING_ACTIVITY_LABEL[row.activity]} ${row.tools.join(', ')}`
-    : RUNNING_ACTIVITY_LABEL[row.activity]
+    ? `${row.tools.join(', ')} · ${runningActivityLabel(row.activity)}`
+    : runningActivityLabel(row.activity)
   return html`
     <li className="qo-now-turn" data-activity=${row.activity} data-testid=${`qo-now-turn-${row.keeper}`}>
       <button

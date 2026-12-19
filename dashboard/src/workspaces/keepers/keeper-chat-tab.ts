@@ -113,6 +113,7 @@ import {
 import { fetchKeeperAutonomousTurnsApi, withAutonomousTurns } from './chat-autonomous-turns'
 import { KeeperTurnElapsed, OpenWorkSince, useNowMs } from './turn-elapsed'
 import { isImeComposing } from '../../lib/keyboard'
+import { COMMON_COPY, TURN_ACTIVITY_COPY } from '../../lib/copy'
 import {
   dedupeHistoryToolRows,
   extractDelegateCardInfo,
@@ -2779,7 +2780,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
       if (steerToken) {
         setControlToken(steerToken)
       } else if (sendingRef.current || steerAutonomousTurn !== null) {
-        setHistoryError('실행 중인 턴을 Steer 하려면 control token 이 필요합니다. 잠시 뒤 다시 시도하거나 Enter 로 대기열에 보내세요.')
+        setHistoryError('실행 중인 턴에 끼어들려면 control token 이 필요합니다. 잠시 뒤 다시 시도하거나 Enter 로 보내세요.')
         return
       }
     }
@@ -3223,7 +3224,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
     && (snapshotLive || presentingRetainedTurn || matchedPreview?.live === true)
   const turnAnimating = turnLive && liveTurnTone !== 'bad'
   const progressLabel = turnLive
-    ? (turnAnimating ? 'Working' : liveTurnDoing?.phrase ?? liveTurnActivity.label)
+    ? (turnAnimating ? COMMON_COPY.working.ko : liveTurnDoing?.phrase ?? liveTurnActivity.label)
     : '마지막 확인'
   const snapshotAt = snapshot?.updatedAt
   const turnObservedAt = snapshotAt === undefined
@@ -3242,7 +3243,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const lastToolPill = liveToolName === null
     ? null
     : openWork === null
-      ? `${isLiveToolInFlight ? '실행 중' : '최근 도구'} · ${liveToolName}`
+      ? `${isLiveToolInFlight ? TURN_ACTIVITY_COPY.tool.ko : '최근 도구'} · ${liveToolName}`
       : hasOpenToolCall(openWork, liveToolName) ? null : `최근 도구 · ${liveToolName}`
   // Once the list of open work is read, the card says the turn in the
   // dashboard's words: a line for what no row names, the rows, and why an
@@ -4447,17 +4448,21 @@ function KeeperChatView(props: KeeperChatTabProps) {
                 type="button"
                 className="btn-ghost"
                 disabled=${composerSubmitDisabled}
+                title="턴이 돌고 있으면 끝난 뒤 보냅니다."
+                aria-keyshortcuts=${composerSubmitDisabled ? undefined : 'Enter'}
                 onClick=${() => void submitMessage('queue')}
               >
-                Queue ↵
+                보내기 ↵
               </button>
               <button
                 type="button"
                 className="btn-primary"
                 disabled=${composerSubmitDisabled}
+                title="돌고 있는 턴을 끊어 보고 보냅니다. 끊지 못하면 차례를 기다립니다."
+                aria-keyshortcuts=${composerSubmitDisabled ? undefined : 'Meta+Enter Control+Enter'}
                 onClick=${() => void submitMessage('steer')}
               >
-                Steer ⌘↵
+                끼어들기 ⌘↵
               </button>
             </div>
           </div>

@@ -261,6 +261,20 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 동
 | `diff.removed` | 제거됨 | Removed |
 | `diff.changed` | 변경됨 | Changed |
 | `diff.unchanged` | 동일 | Unchanged |
+| `paused` | 일시정지 | Paused |
+| `turn_activity.preparing` | 준비 중 | Preparing |
+| `turn_activity.waiting` | 응답 대기 중 | Awaiting response |
+| `turn_activity.streaming` | 응답 받는 중 | Receiving response |
+| `turn_activity.tool` | 도구 실행 중 | Running tool |
+| `turn_activity.failed` | 시도 실패 | Attempt failed |
+| `task_status.Todo` | 시작 전 | To do |
+| `task_status.Claimed` | 배정 | Claimed |
+| `task_status.InProgress` | 진행 중 | In progress |
+| `task_status.AwaitingVerification` | 검증 대기 | Awaiting verification |
+| `task_status.Done` | 완료 | Done |
+| `task_status.Cancelled` | 취소됨 | Cancelled |
+
+`turn_activity.*`(`TURN_ACTIVITY_COPY`)와 `task_status.*`(`TASK_STATUS_COPY`)는 한국어로 쓴 줄 안에 들어간다. 그래서 화면 언어와 상관없이 `.ko` 를 읽는다. 한 줄 안에 두 언어가 섞이지 않게 하려는 것이다.
 
 ### 7.3 Prompt Block IDs (16 closed `Prompt_block_id` labels)
 

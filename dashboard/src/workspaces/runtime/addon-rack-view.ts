@@ -360,9 +360,6 @@ export function AddonRackView(props: AddonRackViewProps) {
           ${name !== null && html`<span className="mono">${name}</span>`}
           ${browsers && html`<span>선언 ${members.filter((module) => module.declared).length}개 · 실행 중인 워커 ${members.filter(isRunning).length}개</span>`}
         </header>
-        ${browsers && members.some((item) => !item.declared) && html`
-          <p className="rack-browser-hint">작업 공간을 열면 같은 Add-on에 별도 워커가 추가될 수 있습니다.</p>
-        `}
         <div className="rack-row">
           ${members.map((module) => html`
             <${ModulePanel} key=${module.id} module=${module} modules=${modules} selected=${module.id === props.selectedModuleId} onSelect=${props.onSelect} />

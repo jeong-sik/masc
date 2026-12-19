@@ -652,7 +652,7 @@
   touch-action: manipulation;
 }
 
-@media (max-width: 767px) {
+:where(:root:has(.ap-shell[data-mobile="true"])) {
   .kpt-turn-chip,
   .kpt-filter-pill,
   .kpt-compare-select,
@@ -1072,7 +1072,7 @@
   overflow-wrap: anywhere;
 }
 
-@media (max-width: 767px) {
+:where(:root:has(.ap-shell[data-mobile="true"])) {
   .kpt-automatic-formation .kpt-formation-trigger,
   .kpt-automatic-formation .kpt-formation-source,
   .kpt-world-promotion-source .kpt-formation-source,

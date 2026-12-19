@@ -852,7 +852,7 @@
   overflow-wrap: anywhere;
 }
 
-@media (max-width: 767px) {
+:where(:root:has(.ap-shell[data-mobile="true"])) {
   .mg-world-scope-picker .mg-cat-chip,
   .mg-world-scope-picker .mg-zoom-btn,
   .mg-world-scope-tools > input {

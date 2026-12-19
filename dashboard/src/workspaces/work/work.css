@@ -883,7 +883,7 @@
   }
 }
 
-@media (max-width: 767px) {
+:where(:root:has(.ap-shell[data-mobile="true"])) {
   .wk-root {
     padding: var(--ws-pad, var(--sp-2));
   }

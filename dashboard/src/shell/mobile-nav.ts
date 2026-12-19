@@ -1,5 +1,5 @@
 /**
- * Mobile Navigation (`<768px`): 4-Tab Bottom Bar + `More` Sheet.
+ * Mobile Navigation (the phone layout): 4-Tab Bottom Bar + `More` Sheet.
  *
  * - Primary tabs and the More button retain their 44px touch targets.
  * - More includes the operator timeline alongside the remaining workspaces.

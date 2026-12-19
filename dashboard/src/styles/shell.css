@@ -14,13 +14,11 @@
   }
 }
 
-@media (max-width: 767px) {
-  :root {
-    --ws-pad: var(--sp-2);
-    --card-pad: var(--sp-2);
-    /* A control's floor on a phone is a touch target, wherever it reads --btn-h. */
-    --btn-h: var(--mobile-touch-target-min);
-  }
+:root:where(:has(.ap-shell[data-mobile="true"])) {
+  --ws-pad: var(--sp-2);
+  --card-pad: var(--sp-2);
+  /* A control's floor on a phone is a touch target, wherever it reads --btn-h. */
+  --btn-h: var(--mobile-touch-target-min);
 }
 
 .ap-shell {
@@ -1042,6 +1040,12 @@
   transition: opacity 0.2s 0.2s linear;
 }
 
+/* A phone on its side has its notch and rounded corners at the left and right
+   edges. The phone shell keeps its content inside those insets, 0 when upright. */
+.ap-shell[data-mobile="true"] {
+  padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+}
+
 /* The bar below grows by the home-indicator inset, so the space kept for it grows the same. */
 .ap-shell[data-mobile="true"] .ap-main {
   padding-bottom: calc(var(--mobile-touch-target-min, 44px) + var(--sp-5) + env(safe-area-inset-bottom, 0px));
@@ -1064,7 +1068,7 @@ body:has(.ap-shell[data-mobile="true"]) :is(textarea, select, input:not([type="c
   font-size: max(16px, var(--fs-16), 1em);
 }
 
-/* ── Mobile Navigation (<768px) ── */
+/* ── Mobile Navigation (the phone layout) ── */
 .ap-mobile-bar {
   position: fixed;
   left: 0;
@@ -1075,7 +1079,11 @@ body:has(.ap-shell[data-mobile="true"]) :is(textarea, select, input:not([type="c
   grid-template-columns: repeat(5, minmax(0, 1fr));
   background: var(--bg-1);
   border-top: 1px solid var(--line-1);
-  padding: var(--sp-1) var(--sp-1) env(safe-area-inset-bottom, var(--sp-1));
+  padding:
+    var(--sp-1)
+    max(var(--sp-1), env(safe-area-inset-right, 0px))
+    env(safe-area-inset-bottom, var(--sp-1))
+    max(var(--sp-1), env(safe-area-inset-left, 0px));
 }
 
 .ap-touch-target,
@@ -1245,7 +1253,11 @@ body:has(.ap-shell[data-mobile="true"]) :where(.wc-link, .ln-pill--interactive, 
   background: var(--bg-2);
   border-top: 1px solid var(--line-2);
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-  padding: var(--sp-4);
+  padding:
+    var(--sp-4)
+    max(var(--sp-4), env(safe-area-inset-right, 0px))
+    max(var(--sp-4), env(safe-area-inset-bottom, 0px))
+    max(var(--sp-4), env(safe-area-inset-left, 0px));
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
@@ -2088,7 +2100,7 @@ body:has(.ap-shell[data-mobile="true"]) :where(.wc-link, .ln-pill--interactive, 
 .ap-toast-host {
   position: fixed;
   top: calc(var(--topbar-h) + var(--sp-2));
-  right: var(--sp-4);
+  right: max(var(--sp-4), env(safe-area-inset-right, 0px));
   z-index: var(--z-toast);
   display: flex;
   flex-direction: column;
@@ -2196,12 +2208,21 @@ body:has(.ap-shell[data-mobile="true"]) :where(.wc-link, .ln-pill--interactive, 
   }
 }
 
-@media (max-width: 767px) {
+:where(:root:has(.ap-shell[data-mobile="true"])) {
   .ap-topbar {
     padding: 0 var(--sp-2);
     gap: var(--sp-2);
   }
   .ap-switcher-trigger {
     max-width: 148px;
+  }
+  .ap-switcher-principal,
+  .ap-switcher-sep,
+  .ap-prov-label,
+  .ap-pill .ap-kbd {
+    display: none;
+  }
+  .ap-pill {
+    padding: 0 var(--sp-1);
   }
 }

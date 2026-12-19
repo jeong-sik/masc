@@ -120,11 +120,11 @@
 | `--mobile-touch-target-min` | `44px` | invariant | `body:has(.ap-shell[data-mobile="true"])` | 모바일 운영자 컨트롤의 최소 포인터 hit area |
 
 - `--mobile-touch-target-min`은 일반 밀도(`--density-scale`)와 분리한다. compact 밀도에서도 물리적 터치 영역이 `44px` 미만으로 줄어들지 않는다.
-- 모바일 스코프의 단일 런타임 SSOT는 `.ap-shell[data-mobile="true"]`이다. 바닥 규칙은 `body:has(.ap-shell[data-mobile="true"])`에서 시작해 `document.body`로 portal 한 대화상자까지 닿는다(16px 입력 글자 규칙과 같다). 버튼(`.btn-*`), 입력/선택(`.ap-input`, `.ap-select`, `.up-select`), 세그먼트/탭(`.ap-seg-btn`, `.ap-viewbtn`, `.ap-otab`, `.ap-otabs-btn`, `.md-switch-btn`, `.up-tab`), 메뉴 항목(`.pm-item`, `.ap-disclosure-trigger`, `.set-nav-btn`), 상태/칩 액션(`.ap-pill`, `.ap-win-btn`, `.up-accent-chip`, `.ap-toast-close`, `.att-chip-remove`) 모두 이 스코프에서 `min-height: var(--mobile-touch-target-min)`과 `touch-action: manipulation`을 적용한다.
+- 모바일 스코프의 단일 런타임 SSOT는 `.ap-shell[data-mobile="true"]`이다. 셸은 폭이 768px 보다 좁거나, 터치 화면의 높이가 500px 이하일 때(옆으로 눕힌 휴대폰) 휴대폰 화면을 고른다(`isMobileViewport`). 휴대폰 CSS 규칙은 폭 media query 대신 `:where(:root:has(.ap-shell[data-mobile="true"]))` 안에 둔다(`pnpm check:phone-media`). 바닥 규칙은 `body:has(.ap-shell[data-mobile="true"])`에서 시작해 `document.body`로 portal 한 대화상자까지 닿는다(16px 입력 글자 규칙과 같다). 버튼(`.btn-*`), 입력/선택(`.ap-input`, `.ap-select`, `.up-select`), 세그먼트/탭(`.ap-seg-btn`, `.ap-viewbtn`, `.ap-otab`, `.ap-otabs-btn`, `.md-switch-btn`, `.up-tab`), 메뉴 항목(`.pm-item`, `.ap-disclosure-trigger`, `.set-nav-btn`), 상태/칩 액션(`.ap-pill`, `.ap-win-btn`, `.up-accent-chip`, `.ap-toast-close`, `.att-chip-remove`) 모두 이 스코프에서 `min-height: var(--mobile-touch-target-min)`과 `touch-action: manipulation`을 적용한다.
 - 모달 대화상자(`[role="dialog"][aria-modal="true"]`) 안의 `button`·`select`는 클래스와 관계없이 44px이고, `aria-label`로만 이름 붙은 버튼(아이콘, ✕)은 폭도 44px이다.
 - 작은 checkbox/radio는 클릭 가능한 `<label class="ap-touch-label">` 래퍼에 44px hit area를 부여한다.
 - 본문/Markdown 흐름 내부의 inline 링크는 행 높이를 강제로 늘리지 않는다.
-- 휴대폰(`width < 768px`, `isMobileViewport`와 같은 경계)에서 `--fs-10`·`--fs-11`·`--fs-12`는 `max(11px, 기본값 × --ui-scale)`이다. Apple HIG Typography는 iOS 최소 글자 크기를 11pt로 둔다. UI 배율을 줄여도 작은 토큰이 큰 토큰보다 커지지 않는다. 토큰 없이 px·rem으로 적은 글자(그래프·patchbay 라벨 등)는 이 바닥 밖이다.
+- 휴대폰(셸의 `data-mobile`)에서 `--fs-10`·`--fs-11`·`--fs-12`는 `max(11px, 기본값 × --ui-scale)`이다. Apple HIG Typography는 iOS 최소 글자 크기를 11pt로 둔다. UI 배율을 줄여도 작은 토큰이 큰 토큰보다 커지지 않는다. 토큰 없이 px·rem으로 적은 글자(그래프·patchbay 라벨 등)는 이 바닥 밖이다.
 
 ### 3.10 Cross-surface TUI `Theme.t` crosswalk
 

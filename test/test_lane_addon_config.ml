@@ -637,7 +637,8 @@ let carried_packages_are_complete_manifests () = with_directory (fun _root packa
                | Lane_addon_carried.Dos_machine_host | Lane_addon_carried.Msx_machine_host ->
                    check string (name ^ " is the host variant of the package its manifest declares")
                      (package.id ^ "-host") name
-               | Lane_addon_carried.Webhook | Lane_addon_carried.Camera | Lane_addon_carried.Operator_quiz ->
+               | Lane_addon_carried.Webhook | Lane_addon_carried.Camera | Lane_addon_carried.Operator_quiz
+               | Lane_addon_carried.Signal_triggers ->
                    check string (name ^ " declares its own id") name package.id
                | Lane_addon_carried.Candle_appraiser -> failf "%s: expected a container package" name);
               (* Every install puts masc-addon-worker beside masc, so only the
@@ -1612,9 +1613,23 @@ let operator_quiz_worker_speaks_the_host_contract () = with_directory (fun _root
    | [Lane_addon_host_request.Read_records {source_id = "board"; start = Lane_addon_records.Since _; _}] -> ()
    | _ -> fail "the first request of a session reads the granted Board since the quiz began"))
 
-let shipped_signal_triggers_package_and_catalog () = with_directory (fun root packages _directory ->
-  let declaration = load_in_repository ~path:(repo_file "docs/examples/lane-addons/signal-triggers.toml") |> unwrap in
+(* The signal-triggers example names the carried package too; its worker is
+   masc-addon-worker, looked up beside MASC. *)
+let shipped_signal_triggers_package_and_catalog () = with_directory (fun root packages directory ->
+  let path = Filename.concat directory "signal-triggers.toml" in
+  write path (In_channel.with_open_bin (repo_file "docs/examples/lane-addons/signal-triggers.toml") In_channel.input_all);
+  (match load_declaration ~path with
+   | Ok _ -> fail "a signal-triggers package that is not installed was accepted"
+   | Error message ->
+       check bool "the refusal names the setup" true (contains message "masc carried-addon-setup writes it"));
+  let folder = place_carried packages Lane_addon_carried.Signal_triggers in
+  let declaration = load_declaration ~path |> unwrap in
   check string "signal-triggers package identity" "signal-triggers" declaration.package.id;
+  check (list string) "the worker is masc-addon-worker" ["masc-addon-worker"; "signal-triggers"]
+    declaration.package.command;
+  check bool "looked up beside MASC" true (match declaration.package.execution with
+    | Lane_addon_types.Host_process { command_lookup; _ } -> command_lookup = Lane_addon_types.Beside_masc
+    | Lane_addon_types.Container _ -> false);
   check bool "signal-triggers is dynamic port package" true
     (Lane_webhook_config.is_dynamic_port_package declaration.package.id);
   check (option string) "signal-triggers send action" (Some "send") declaration.package.action_tool;
@@ -1627,9 +1642,8 @@ let shipped_signal_triggers_package_and_catalog () = with_directory (fun root pa
       "websocket";
     ]
     (List.map fst declaration.package.outputs |> List.sort String.compare);
-  let folder = Filename.concat packages "signal-triggers-0.1.0" in Unix.mkdir folder 0o700;
-  let path = Filename.concat folder "lane.toml" in
-  write path (In_channel.with_open_bin (repo_file "addons/signal-triggers/lane.toml") In_channel.input_all);
+  check bool "the carried folder is signal-triggers-0.2.0-<digest>" true
+    (String.starts_with ~prefix:"signal-triggers-0.2.0-" (Filename.basename folder));
   let catalog = Lane_addon_catalog.discover ~base_path:root ~root:packages ~load_package:(fun ~path ->
     Lane_addon_manifest.load ~path |> Result.map (fun (package:Lane_addon_types.package) ->
       {Lane_addon_catalog.id=package.id;title=package.title;revision=package.revision;
@@ -1639,6 +1653,60 @@ let shipped_signal_triggers_package_and_catalog () = with_directory (fun root pa
       check string "installed signal-triggers folder is discoverable" "signal-triggers" metadata.id;
       check bool "signal-triggers host process needs no image receipt" true (image=None)
   | _ -> fail "installed signal-triggers manifest must be the one catalog package")
+
+(* The signal-triggers worker, read with the host's own checks: the action
+   schema the worker start checks for the manifest's action tool
+   (Lane_addon_worker_protocol), the arguments the host validates before it
+   dispatches, the observation packet, and the result of a direct send. The
+   worker is the built masc-addon-worker that test/dune copies beside this
+   executable. *)
+let signal_triggers_worker_speaks_the_host_contract () = with_directory (fun root packages _directory ->
+  let manifest = Filename.concat (place_carried packages Lane_addon_carried.Signal_triggers) "lane.toml" in
+  let package = unwrap (Lane_addon_manifest.load ~path:manifest |> Result.map_error Lane_addon_manifest.error_to_string) in
+  let action_tool = match package.action_tool with
+    | Some name -> name
+    | None -> fail "the signal-triggers manifest names its action tool" in
+  let send action =
+    Lane_addon_action.arguments ~instance_id:"signal-hub" ~request_id:"send-1" ~action in
+  let call name arguments =
+    "tools/call", `Assoc [ "name", `String name; "arguments", arguments ] in
+  let calls = [
+    "initialize", `Assoc [ "protocolVersion", `String "2025-06-18"; "capabilities", `Assoc [];
+                           "clientInfo", `Assoc [ "name", `String "t"; "version", `String "1" ] ];
+    "tools/list", `Assoc [];
+    call "lane_observe" (`Assoc [ "context", Lane_addon_action.context "signal-hub";
+                                  "binding", `Assoc [ "sources", `List [] ]; "sources", `List [] ]);
+    call action_tool (send (`Assoc [])) ] in
+  (* One JSON-RPC message per line. *)
+  let input = String.concat "" (List.mapi (fun index (meth, params) ->
+    Yojson.Safe.to_string (`Assoc [ "jsonrpc", `String "2.0"; "id", `Int (index + 1);
+                                    "method", `String meth; "params", params ]) ^ "\n") calls) in
+  let worker = Filename.concat (Filename.dirname Sys.executable_name) "masc-addon-worker" in
+  let output, input_channel = Unix.open_process_args worker [|worker; "signal-triggers"|] in
+  output_string input_channel input;
+  close_out input_channel;
+  let lines = In_channel.input_lines output in
+  (match Unix.close_process (output, input_channel) with
+   | Unix.WEXITED 0 -> ()
+   | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> fail "the signal-triggers worker did not exit cleanly");
+  let result position = Yojson.Safe.Util.(List.nth lines position |> Yojson.Safe.from_string |> member "result") in
+  let structured position = Yojson.Safe.Util.member "structuredContent" (result position) in
+  let tools = Yojson.Safe.Util.(result 1 |> member "tools" |> to_list) in
+  check (list string) "the worker advertises observe and the manifest's action tool"
+    [ "lane_observe"; action_tool ]
+    (List.map (fun tool -> Yojson.Safe.Util.(member "name" tool |> to_string)) tools);
+  let schema = Yojson.Safe.Util.member "inputSchema"
+      (List.find (fun tool -> Yojson.Safe.Util.(member "name" tool) = `String action_tool) tools) in
+  ignore (unwrap (Lane_addon_action.validate_schema schema));
+  ignore (unwrap (Lane_addon_action.validate ~schema ~name:action_tool (send (`Assoc []))));
+  check bool "the host refuses an action with a member before dispatch" true
+    (Result.is_error (Lane_addon_action.validate ~schema ~name:action_tool
+       (send (`Assoc [ "destination", `String "udp://untrusted.example:9" ]))));
+  ignore (unwrap (Lane_addon_packet.decode (structured 2)));
+  let store = Lane_addon_store.create ~root:(Filename.concat root "store") in
+  let sent = unwrap (Lane_addon_action.decode_result ~store (structured 3)) in
+  check bool "a direct send fails before effect" true
+    (sent.status = Lane_addon_action.Package_failed_before_effect))
 
 let replacement_check_requires_declared_tools () = with_directory (fun _ packages _ ->
   let path = Filename.concat packages "lane.toml" in
@@ -1672,6 +1740,7 @@ let () = run "Lane Add-on declarative composition"
      test_case "camera example names the carried package" `Quick shipped_camera_package;
      test_case "operator quiz example names the carried package" `Quick shipped_operator_quiz_package;
      test_case "signal-triggers package installs through normal declaration and catalog" `Quick shipped_signal_triggers_package_and_catalog;
+     test_case "the signal-triggers worker speaks the host contract" `Quick signal_triggers_worker_speaks_the_host_contract;
      test_case "Ego installation Space is typed before publication and revisioned" `Quick ego_installation_space_is_validated_and_revisioned;
      test_case "UI category is strict metadata outside worker identity" `Quick ui_category_is_strict_display_metadata;
      test_case "exact in-flight count is read and stays outside worker identity" `Quick exact_in_flight_count_is_outside_worker_identity;

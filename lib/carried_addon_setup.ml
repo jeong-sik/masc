@@ -124,16 +124,37 @@ let not_requested ~host_packages id =
   | Skip_host_packages -> Lane_addon_carried.needs_host_packages id
   | Write_host_packages -> false
 
-(* The declarations are read where the server reads them. *)
+(* The packages an install writes whether or not a declaration names them
+   yet, so the Dashboard's first webhook or signal module finds its folder.
+   Their worker, masc-addon-worker, is installed with every masc from the
+   same build (add-on OCaml RFC #60623 §3), so writing them never pairs a new
+   package with an older worker, which RFC
+   server-carries-its-machine-addon-packages 3.4 guards against. *)
+let written_by_every_install = function
+  | Lane_addon_carried.Webhook -> true (* masc-addon-worker webhook *)
+  | Lane_addon_carried.Camera -> true (* masc-addon-worker camera *)
+  | Lane_addon_carried.Operator_quiz -> true (* masc-addon-worker operator-quiz *)
+  | Lane_addon_carried.Signal_triggers -> true (* masc-addon-worker signal-triggers *)
+  (* A container package costs a Docker image build. *)
+  | Lane_addon_carried.Candle_appraiser -> false
+  (* Their workers are installed only on request (--host-packages). *)
+  | Lane_addon_carried.Dos_machine_host -> false
+  | Lane_addon_carried.Msx_machine_host -> false
+
+(* The declarations are read where the server reads them. [Declared] adds
+   the packages every install writes, in Lane_addon_carried.all order. *)
 let selected ~base_path = function
   | Every_carried -> (Lane_addon_carried.all, [])
   | Declared ->
     let resolution = Config_dir_resolver.resolve_for_base_path ~base_path in
-    (match resolution.Config_dir_resolver.status with
-     | Config_dir_resolver.Missing_status -> ([], [])
-     | Config_dir_resolver.Ready | Config_dir_resolver.Warn ->
-       Lane_addon_config.declared_carried
-         ~directory:(Lane_addon_config.directory ~config_root:resolution.config_root.path))
+    let declared, unread =
+      match resolution.Config_dir_resolver.status with
+      | Config_dir_resolver.Missing_status -> ([], [])
+      | Config_dir_resolver.Ready | Config_dir_resolver.Warn ->
+        Lane_addon_config.declared_carried
+          ~directory:(Lane_addon_config.directory ~config_root:resolution.config_root.path) in
+    (List.filter (fun id -> written_by_every_install id || List.mem id declared) Lane_addon_carried.all,
+     unread)
 
 let run ~base_path ~docker ~scope ~host_packages =
   if Filename.is_relative base_path then Error (Base_path_not_absolute base_path)

@@ -10,6 +10,7 @@
   embedded_webhook
   embedded_camera
   embedded_operator_quiz
+  embedded_signal_triggers
   embedded_exact_worker_shared)
  (wrapped false))
 
@@ -108,6 +109,20 @@
   (with-stdout-to
    %{target}
    (run ocaml-crunch -m plain ../../addons/operator-quiz))))
+
+; The signal-triggers package runs on the host as `masc-addon-worker
+; signal-triggers`. Its manifest is the whole package; the operator's bridges
+; (bridge.py, hub.py and their modules) run outside MASC and stay out.
+
+(rule
+ (target embedded_signal_triggers.ml)
+ (deps
+  (sandbox always)
+  ../../addons/signal-triggers/lane.toml)
+ (action
+  (with-stdout-to
+   %{target}
+   (run ocaml-crunch -m plain ../../addons/signal-triggers))))
 
 ; The modules every carried worker image copies beside its package
 ; (addons/<package>/Dockerfile). The sandbox holds only these two files, so

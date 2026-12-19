@@ -1,0 +1,11 @@
+(include_subdirs no)
+
+;; The signal-triggers package's worker (add-on OCaml RFC #60623, layer 6).
+;; The operator's bridges post each signal to the host's signed webhook
+;; ingress; this worker only answers the two ports. masc-addon-worker runs it
+;; as `masc-addon-worker signal-triggers`.
+
+(library
+ (name signal_triggers_worker)
+ (public_name masc.signal_triggers_worker)
+ (libraries masc.addon_worker masc.lane_action_wire yojson))

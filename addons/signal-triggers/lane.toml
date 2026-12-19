@@ -1,10 +1,10 @@
 id = "signal-triggers"
-revision = "0.1.0"
+revision = "0.2.0"
 title = "Signal Triggers"
 ui_category = "external_communications"
 contributions = ["observe", "act"]
 runtime = "host_process"
-command = ["python3", "server.py"]
+command = ["masc-addon-worker", "signal-triggers"]
 
 [world.outputs.udp]
 all_lanes = true

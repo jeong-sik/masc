@@ -5196,7 +5196,7 @@
  ; Shipped manifests and their checked-in declarations are read as files;
  ; the relative manifest_path in each example resolves inside _build.
  (deps ../docs/examples/lane-addons/webhook.toml ../docs/examples/lane-addons/camera.toml
-       ../addons/signal-triggers/lane.toml ../docs/examples/lane-addons/signal-triggers.toml
+       ../docs/examples/lane-addons/signal-triggers.toml
        ../addons/dos-world/lane.toml ../addons/dos-world/install.toml
        ; The DOS and MSX host manifests are compared with their lane.toml.
        ../addons/dos-machine/lane.toml ../addons/dos-machine/lane.host.toml
@@ -5900,9 +5900,7 @@
 
 (rule
  (alias runtest-test_signal_triggers)
- (deps ../addons/tests/stdio_fixture.py ../addons/protocol.py
-       ../addons/signal-triggers/server.py ../addons/signal-triggers/detectors.py
-       ../addons/signal-triggers/bridge.py)
+ (deps ../addons/signal-triggers/detectors.py ../addons/signal-triggers/bridge.py)
  (action (run python3 %{dep:../addons/tests/test_signal_triggers.py})))
 
 (rule
@@ -5941,6 +5939,7 @@
 (include stanzas/test_addon_worker.inc)
 (include stanzas/test_webhook_worker.inc)
 (include stanzas/test_camera_worker.inc)
+(include stanzas/test_signal_triggers_worker.inc)
 (include stanzas/test_iana_zone.inc)
 (include stanzas/test_addon_records.inc)
 (include stanzas/test_operator_quiz_log.inc)

@@ -2,7 +2,7 @@
    auth.test, users.info, files.info, conversations.info,
    conversations.history and conversations.replies).
 
-   Thin wrapper over {!Masc_http_client.post_sync}, mirroring
+   Thin wrapper over {!Masc_http_client.post_response_sync}, mirroring
    {!Discord_rest_client}. Slack uses a bot token ([xoxb-...]) for outbound
    REST, distinct from the app token ([xapp-...]) the Socket Mode client
    ({!Slack_socket_client}) uses for [apps.connections.open].
@@ -66,7 +66,7 @@ let refusal_of_answer json =
    limit for callers that do. *)
 let message_text_limit = 12_000
 
-(* Default outbound-request timeout. [Masc_http_client.post_sync] applies a
+(* Default outbound-request timeout. [Masc_http_client.post_response_sync] applies a
    deadline only when a clock {b and} [timeout_sec > 0.0] are both supplied, so
    this default takes effect once a caller threads [~clock] (the in-process
    gateway does); clock-less callers keep the prior unbounded behavior. Matches
@@ -89,6 +89,81 @@ let auth_headers ~token =
    message, so a malformed connector response arrived as a bare [None]. *)
 let parse_json_safe s = Gate_rest_json.parse ~context:"slack_rest_client" s
 
+(* ---- One way to send a Slack Web API call ----
+   Slack refuses a call past its rate limit with HTTP 429 and a Retry-After
+   header in whole seconds, and applies nothing of a call it refused
+   (https://docs.slack.dev/apis/web-api/rate-limits). So a call whose wait
+   fits in its time waits once and goes again: the rule RFC
+   a-slack-app-is-one-keepers-agent §3.8 set for reactions, now every
+   call's. *)
+
+let http_too_many_requests = 429
+
+(* Retry-After holds whole seconds. *)
+let retry_after_sec headers =
+  List.find_map
+    (fun (key, value) ->
+       if String.equal (String.lowercase_ascii key) "retry-after" then
+         match int_of_string_opt (String.trim value) with
+         | Some seconds when seconds >= 0 -> Some (float_of_int seconds)
+         | Some _ | None -> None
+       else None)
+    headers
+
+type rate_limit_wait =
+  | Wait_once
+  | Return_at_once
+
+type pause =
+  { now : unit -> float
+  ; sleep : float -> unit
+  }
+
+let resend_after_rate_limit ~wait ~pause ~timeout_sec post =
+  match pause with
+  | None -> post ~timeout_sec
+  | Some pause ->
+    let started = pause.now () in
+    (match post ~timeout_sec with
+     | Ok (response : Masc_http_client.response)
+       when response.status = http_too_many_requests ->
+       (match wait, retry_after_sec response.headers with
+        | Wait_once, Some seconds ->
+          (* The second try gets what the first try and the wait left of the
+             call's time, so a caller's deadline holds. It goes only when that
+             is as long as the first try took: a shorter one would end as a
+             timeout, which reads as "maybe applied", where the 429 says
+             "applied nothing" and lets the caller send another way. *)
+          let took = pause.now () -. started in
+          let left = timeout_sec -. took -. seconds in
+          if left > 0. && left >= took then (
+            pause.sleep seconds;
+            post ~timeout_sec:left)
+          else Ok response
+        | (Wait_once | Return_at_once), (Some _ | None) -> Ok response)
+     | (Ok _ | Error _) as answer -> answer)
+;;
+
+let send ?clock ~wait ~timeout_sec (url, headers, body) =
+  resend_after_rate_limit ~wait ~timeout_sec
+    ~pause:
+      (Option.map
+         (fun clock ->
+            { now = (fun () -> Eio.Time.now clock); sleep = Eio.Time.sleep clock })
+         clock)
+    (fun ~timeout_sec ->
+       Masc_http_client.post_response_sync ?clock ~timeout_sec ~url ~headers ~body ())
+  |> Result.map_error (fun message -> Network message)
+;;
+
+(* Every method below waits once; a parse reads Slack's answer. *)
+let call ?clock ~timeout_sec ~parse request =
+  match send ?clock ~wait:Wait_once ~timeout_sec request with
+  | Error _ as error -> error
+  | Ok (response : Masc_http_client.response) ->
+    parse ~status:response.status ~body:response.body
+;;
+
 (* Slack fetches every link in a message an app posts unless the post says
    not to. A Keeper writes what masc posts, and a Keeper steered by a prompt
    injection can put workspace data in a URL; Slack's fetch would carry it out
@@ -100,7 +175,7 @@ let no_unfurl_fields =
   [ ("unfurl_links", `Bool false); ("unfurl_media", `Bool false) ]
 
 let build_post_message_request ~token ~channel_id ~text ?thread_ts () =
-  let url = "https://slack.com/api/chat.postMessage" in
+  let url = Slack_web_method.(url Chat_post_message) in
   let headers = ("Content-Type", "application/json") :: auth_headers ~token in
   (* Slack owns Markdown parsing at this protocol boundary. Using its native
      [markdown_text] field preserves the authored document without a local,
@@ -148,12 +223,10 @@ let send_message ?clock ?(timeout_sec = default_http_timeout_sec) ~token
   let (url, headers, body) =
     build_post_message_request ~token ~channel_id ~text ?thread_ts ()
   in
-  match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
-  | Error msg -> Error (Network msg)
-  | Ok (status, body) -> parse_post_response ~status ~body
+  call ?clock ~timeout_sec ~parse:parse_post_response (url, headers, body)
 
 let build_edit_message_request ~token ~channel_id ~ts ~text ?blocks () =
-  let url = "https://slack.com/api/chat.update" in
+  let url = Slack_web_method.(url Chat_update) in
   let headers = ("Content-Type", "application/json") :: auth_headers ~token in
   let fields =
     [ ("channel", `String channel_id)
@@ -183,17 +256,46 @@ let parse_ok_unit_response ~status ~body =
 let parse_edit_message_response ~status ~body =
   parse_ok_unit_response ~status ~body
 
+(* A body its caller built, as the Keeper builds blocks with a text
+   fallback. Slack names the posted message by its [ts]. *)
+let parse_post_body_response ~status ~body =
+  if status < 200 || status >= 300 then Error (Http_status { code = status; body })
+  else
+    match parse_json_safe body with
+    | Error msg -> Error (Other (Printf.sprintf "response rejected (%s): %s" msg body))
+    | Ok json ->
+      (match Gate_rest_json.bool_field "ok" json with
+       | Some true ->
+         Ok
+           (match Gate_rest_json.string_field "ts" json with
+            | Some ts when String.trim ts <> "" -> Some ts
+            | Some _ | None -> None)
+       | Some false -> Error (refusal_of_answer json)
+       | None -> Error (Other "missing ok in response"))
+
+let post_message_body ?clock ?(timeout_sec = default_http_timeout_sec) ~token body =
+  let headers = ("Content-Type", "application/json") :: auth_headers ~token in
+  call ?clock ~timeout_sec ~parse:parse_post_body_response
+    (Slack_web_method.(url Chat_post_message), headers, body)
+
+let delete_message ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~channel_id
+    ~ts () =
+  let headers = ("Content-Type", "application/json") :: auth_headers ~token in
+  let body =
+    Yojson.Safe.to_string (`Assoc [ ("channel", `String channel_id); ("ts", `String ts) ])
+  in
+  call ?clock ~timeout_sec ~parse:parse_ok_unit_response
+    (Slack_web_method.(url Chat_delete), headers, body)
+
 let edit_message ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id ~ts ~text ?blocks () =
   let (url, headers, body) =
     build_edit_message_request ~token ~channel_id ~ts ~text ?blocks ()
   in
-  match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
-  | Error msg -> Error (Network msg)
-  | Ok (status, body) -> parse_edit_message_response ~status ~body
+  call ?clock ~timeout_sec ~parse:parse_edit_message_response (url, headers, body)
 
 let build_post_ephemeral_request ~token ~channel_id ~user_id ~text ?thread_ts () =
-  let url = "https://slack.com/api/chat.postEphemeral" in
+  let url = Slack_web_method.(url Chat_post_ephemeral) in
   let headers = ("Content-Type", "application/json") :: auth_headers ~token in
   let fields =
     [ ("channel", `String channel_id)
@@ -217,9 +319,7 @@ let post_ephemeral ?clock ?(timeout_sec = default_http_timeout_sec) ~token
   let (url, headers, body) =
     build_post_ephemeral_request ~token ~channel_id ~user_id ~text ?thread_ts ()
   in
-  match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
-  | Error msg -> Error (Network msg)
-  | Ok (status, body) -> parse_post_ephemeral_response ~status ~body
+  call ?clock ~timeout_sec ~parse:parse_post_ephemeral_response (url, headers, body)
 
 (* auth.test — resolve the bot's own identity. [user_id] gates inbound mention
    detection ([Slack_gateway_state.parse_envelope ~bot_user_id]) and [team_id]
@@ -252,7 +352,7 @@ let granted_scopes_of_headers headers =
     headers
 
 let build_auth_test_request ~token =
-  let url = "https://slack.com/api/auth.test" in
+  let url = Slack_web_method.(url Auth_test) in
   let headers =
     ("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
     :: auth_headers ~token
@@ -288,9 +388,8 @@ let parse_auth_test_response ~status ~headers ~body =
          | None -> Error (Other "ok=true but missing 'user_id'"))
 
 let auth_test ?clock ?(timeout_sec = default_http_timeout_sec) ~token () =
-  let (url, headers, body) = build_auth_test_request ~token in
-  match Masc_http_client.post_response_sync ?clock ~timeout_sec ~url ~headers ~body () with
-  | Error msg -> Error (Network msg)
+  match send ?clock ~wait:Wait_once ~timeout_sec (build_auth_test_request ~token) with
+  | Error _ as error -> error
   | Ok (response : Masc_http_client.response) ->
     parse_auth_test_response ~status:response.status ~headers:response.headers
       ~body:response.body
@@ -330,7 +429,7 @@ let form_encode params =
   |> String.concat "&"
 
 let build_users_info_request ~token ~user_id =
-  let url = "https://slack.com/api/users.info" in
+  let url = Slack_web_method.(url Users_info) in
   let headers =
     ("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
     :: auth_headers ~token
@@ -382,7 +481,7 @@ type conversation_info_ok = {
 }
 
 let build_conversations_info_request ~token ~channel_id =
-  let url = "https://slack.com/api/conversations.info" in
+  let url = Slack_web_method.(url Conversations_info) in
   let headers =
     ("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
     :: auth_headers ~token
@@ -421,9 +520,7 @@ let conversations_info ?clock ?(timeout_sec = default_http_timeout_sec) ~token
   let (url, headers, body) =
     build_conversations_info_request ~token ~channel_id
   in
-  match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
-  | Error msg -> Error (Network msg)
-  | Ok (status, body) -> parse_conversations_info_response ~status ~body
+  call ?clock ~timeout_sec ~parse:parse_conversations_info_response (url, headers, body)
 
 type custom_emoji =
   { emoji_name : string
@@ -435,7 +532,7 @@ let build_emoji_list_request ~token =
     ("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
     :: auth_headers ~token
   in
-  ("https://slack.com/api/emoji.list", headers, form_encode [])
+  (Slack_web_method.(url Emoji_list), headers, form_encode [])
 
 (* Slack writes an alias as this and the other emoji's name, where any other
    emoji has the address of its image. *)
@@ -473,12 +570,10 @@ let parse_emoji_list_response ~status ~body =
 
 let emoji_list ?clock ?(timeout_sec = default_http_timeout_sec) ~token () =
   let (url, headers, body) = build_emoji_list_request ~token in
-  match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
-  | Error msg -> Error (Network msg)
-  | Ok (status, body) -> parse_emoji_list_response ~status ~body
+  call ?clock ~timeout_sec ~parse:parse_emoji_list_response (url, headers, body)
 
 let build_files_info_request ~token ~file_id =
-  let url = "https://slack.com/api/files.info" in
+  let url = Slack_web_method.(url Files_info) in
   let headers =
     ("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
     :: auth_headers ~token
@@ -503,16 +598,12 @@ let parse_files_info_response ~status ~body =
 
 let files_info ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~file_id () =
   let (url, headers, body) = build_files_info_request ~token ~file_id in
-  match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
-  | Error msg -> Error (Network msg)
-  | Ok (status, body) -> parse_files_info_response ~status ~body
+  call ?clock ~timeout_sec ~parse:parse_files_info_response (url, headers, body)
 
 let users_info ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~user_id
     () =
   let (url, headers, body) = build_users_info_request ~token ~user_id in
-  match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
-  | Error msg -> Error (Network msg)
-  | Ok (status, body) -> parse_users_info_response ~status ~body
+  call ?clock ~timeout_sec ~parse:parse_users_info_response (url, headers, body)
 
 type bots_info_ok = {
   app_id : string;
@@ -543,15 +634,13 @@ let parse_bots_info_response ~status ~body =
         | Some _ | None -> Error (Other "ok=true but missing bot.app_id")
 
 let bots_info ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~bot_id () =
-  let url = "https://slack.com/api/bots.info" in
+  let url = Slack_web_method.(url Bots_info) in
   let headers =
     ("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
     :: auth_headers ~token
   in
   let body = form_encode [ ("bot", bot_id) ] in
-  match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
-  | Error msg -> Error (Network msg)
-  | Ok (status, body) -> parse_bots_info_response ~status ~body
+  call ?clock ~timeout_sec ~parse:parse_bots_info_response (url, headers, body)
 
 (* ── conversations.history — the slack-lane poll fiber's read ──── *)
 
@@ -591,7 +680,7 @@ type thread_message = {
 type conversations_replies_ok = thread_message messages_page
 
 let build_conversations_history_request ~token ~channel_id ?oldest ?latest ?limit ?cursor () =
-  let url = "https://slack.com/api/conversations.history" in
+  let url = Slack_web_method.(url Conversations_history) in
   let headers =
     ("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
     :: auth_headers ~token
@@ -735,9 +824,7 @@ let conversations_history ?clock ?(timeout_sec = default_http_timeout_sec) ~toke
   let (url, headers, body) =
     build_conversations_history_request ~token ~channel_id ?oldest ?latest ?limit ?cursor ()
   in
-  match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
-  | Error msg -> Error (Network msg)
-  | Ok (status, body) -> parse_conversations_history_response ~status ~body
+  call ?clock ~timeout_sec ~parse:parse_conversations_history_response (url, headers, body)
 
 (* The same method read for a Keeper: one page of a channel, each message
    with its files and reactions, continued only by cursor. *)
@@ -751,9 +838,7 @@ let channel_messages ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~ch
   let (url, headers, body) =
     build_conversations_history_request ~token ~channel_id ?limit ?cursor ()
   in
-  match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
-  | Error msg -> Error (Network msg)
-  | Ok (status, body) -> parse_channel_messages_response ~status ~body
+  call ?clock ~timeout_sec ~parse:parse_channel_messages_response (url, headers, body)
 
 (* ---- conversations.replies ----
    https://docs.slack.dev/reference/methods/conversations.replies — one thread,
@@ -763,7 +848,7 @@ let channel_messages ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~ch
    ([channels:history], [groups:history], [im:history], [mpim:history]). *)
 
 let build_conversations_replies_request ~token ~channel_id ~thread_ts ?limit ?cursor () =
-  let url = "https://slack.com/api/conversations.replies" in
+  let url = Slack_web_method.(url Conversations_replies) in
   let headers =
     ("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
     :: auth_headers ~token
@@ -785,9 +870,7 @@ let conversations_replies ?clock ?(timeout_sec = default_http_timeout_sec) ~toke
   let (url, headers, body) =
     build_conversations_replies_request ~token ~channel_id ~thread_ts ?limit ?cursor ()
   in
-  match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
-  | Error msg -> Error (Network msg)
-  | Ok (status, body) -> parse_conversations_replies_response ~status ~body
+  call ?clock ~timeout_sec ~parse:parse_conversations_replies_response (url, headers, body)
 
 (* [ts] may be any message of a thread, and a message without one comes back
    alone. [oldest] and [latest] keep the rest of the thread out. *)
@@ -800,9 +883,7 @@ let build_thread_message_request ~token ~channel_id ~ts =
 
 let thread_message_at ?clock ?(timeout_sec = default_http_timeout_sec) ~token ~channel_id ~ts () =
   let (url, headers, body) = build_thread_message_request ~token ~channel_id ~ts in
-  match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body () with
-  | Error msg -> Error (Network msg)
-  | Ok (status, body) -> parse_conversations_replies_response ~status ~body
+  call ?clock ~timeout_sec ~parse:parse_conversations_replies_response (url, headers, body)
 
 (* ---- reactions.add ----
    https://docs.slack.dev/reference/methods/reactions.add (JSON body accepted,
@@ -862,14 +943,12 @@ let add_reaction_error_reason = function
   | (Rate_limited _ | Server_error _ | Transport _) as error ->
     Format.asprintf "%a" pp_add_reaction_error error
 
-let http_too_many_requests = 429
-
 type removal_outcome =
   | Reaction_removed
   | Reaction_already_absent
 
 let reaction_request ~meth ~token ~channel_id ~timestamp ~name =
-  let url = "https://slack.com/api/" ^ meth in
+  let url = Slack_web_method.url meth in
   let headers = ("Content-Type", "application/json") :: auth_headers ~token in
   let body =
     Yojson.Safe.to_string
@@ -881,19 +960,8 @@ let reaction_request ~meth ~token ~channel_id ~timestamp ~name =
   in
   (url, headers, body)
 
-let build_add_reaction_request = reaction_request ~meth:"reactions.add"
-let build_remove_reaction_request = reaction_request ~meth:"reactions.remove"
-
-(* Retry-After holds whole seconds. *)
-let retry_after_sec headers =
-  List.find_map
-    (fun (key, value) ->
-       if String.equal (String.lowercase_ascii key) "retry-after" then
-         match int_of_string_opt (String.trim value) with
-         | Some seconds when seconds >= 0 -> Some (float_of_int seconds)
-         | Some _ | None -> None
-       else None)
-    headers
+let build_add_reaction_request = reaction_request ~meth:Slack_web_method.Reactions_add
+let build_remove_reaction_request = reaction_request ~meth:Slack_web_method.Reactions_remove
 
 (* reactions.add and reactions.remove answer alike. [already] is the code by
    which Slack says the message already stands as asked: [already_reacted] for
@@ -934,28 +1002,12 @@ let parse_remove_reaction_response =
   parse_reaction_response ~already:"no_reaction" ~changed:Reaction_removed
     ~unchanged:Reaction_already_absent
 
-let send_reaction_request ?clock ~timeout_sec ~parse (url, headers, body) =
-  let send () =
-    match
-      Masc_http_client.post_response_sync ?clock ~timeout_sec ~url ~headers ~body ()
-    with
-    | Error message -> Error (Transport (Network message))
-    | Ok response -> parse response
-  in
-  match send () with
-  | Error (Rate_limited { retry_after_sec = Some retry_after_sec } as limited) ->
-    (match clock with
-     | Some clock when retry_after_sec <= default_http_timeout_sec ->
-       (* Slack named the wait and applied nothing. A resend that finds the
-          message already as asked answers [already_reacted] or [no_reaction],
-          so it cannot apply the change twice. *)
-       Eio.Time.sleep clock retry_after_sec;
-       send ()
-     | Some _ | None -> Error limited)
-  | ( Ok _
-    | Error
-        (Rate_limited { retry_after_sec = None } | Server_error _ | Rejected _ | Transport _) )
-    as result -> result
+(* A second try that finds the message already as asked answers
+   [already_reacted] or [no_reaction], so it cannot apply the change twice. *)
+let send_reaction_request ?clock ~timeout_sec ~parse request =
+  match send ?clock ~wait:Wait_once ~timeout_sec request with
+  | Error error -> Error (Transport error)
+  | Ok response -> parse response
 
 let add_reaction ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id ~timestamp ~name () =
@@ -989,7 +1041,7 @@ type users_conversations_ok = {
 let users_conversations_page_limit = 200
 
 let build_users_conversations_request ~token ~types ~cursor =
-  let url = "https://slack.com/api/users.conversations" in
+  let url = Slack_web_method.(url Users_conversations) in
   let headers =
     ("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
     :: auth_headers ~token
@@ -1042,26 +1094,8 @@ let parse_users_conversations_response ~status ~body =
 
 let users_conversations ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~types ~cursor () =
-  let (url, headers, body) = build_users_conversations_request ~token ~types ~cursor in
-  let send () =
-    Masc_http_client.post_response_sync ?clock ~timeout_sec ~url ~headers ~body ()
-  in
-  let read = function
-    | Error message -> Error (Network message)
-    | Ok (response : Masc_http_client.response) ->
-      parse_users_conversations_response ~status:response.status ~body:response.body
-  in
-  match send () with
-  | Ok (response : Masc_http_client.response)
-    when response.status = http_too_many_requests ->
-    (match clock, retry_after_sec response.headers with
-     | Some clock, Some wait when wait <= default_http_timeout_sec ->
-       (* Slack named the wait. A read changes nothing, so asking again is
-          safe. *)
-       Eio.Time.sleep clock wait;
-       read (send ())
-     | (Some _ | None), (Some _ | None) -> read (Ok response))
-  | (Ok _ | Error _) as answer -> read answer
+  build_users_conversations_request ~token ~types ~cursor
+  |> call ?clock ~timeout_sec ~parse:parse_users_conversations_response
 
 (* ---- Private file download (files:read) & SSRF guard ---- *)
 
@@ -1252,7 +1286,7 @@ type completed_file_ref = {
 }
 
 let build_get_upload_url_request ~token ~filename ~length =
-  let url = "https://slack.com/api/files.getUploadURLExternal" in
+  let url = Slack_web_method.(url Files_get_upload_url_external) in
   let headers =
     ("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
     :: auth_headers ~token
@@ -1334,7 +1368,7 @@ let build_upload_binary_request ~upload_url
 
 let build_complete_upload_request ~token ~files ~channel_id ?thread_ts
     ?initial_comment () =
-  let url = "https://slack.com/api/files.completeUploadExternal" in
+  let url = Slack_web_method.(url Files_complete_upload_external) in
   let headers =
     ("Content-Type", "application/json; charset=utf-8") :: auth_headers ~token
   in
@@ -1440,26 +1474,21 @@ let upload_files ?clock ?(timeout_sec = default_http_timeout_sec) ~token
             ~length:(String.length spec.bytes)
         in
         Result.bind
-          (match
-             Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body
-               ()
-           with
-           | Error msg -> Error (Network msg)
-           | Ok (status, resp_body) ->
-             parse_get_upload_url_response ~status ~body:resp_body)
+          (call ?clock ~timeout_sec ~parse:parse_get_upload_url_response
+             (url, headers, body))
           (fun { upload_url; file_id } ->
              Result.bind
                (build_upload_binary_request ~upload_url
                   ~content_type:spec.content_type ~bytes:spec.bytes ())
-               (fun (bin_url, bin_headers, bin_body) ->
-                  match
-                    Masc_http_client.post_sync ?clock ~timeout_sec ~url:bin_url
-                      ~headers:bin_headers ~body:bin_body ()
-                  with
-                  | Error msg -> Error (Network msg)
-                  | Ok (status, resp_body) ->
-                    if status < 200 || status >= 300 then
-                      Error (Http_status { code = status; body = resp_body })
+               (fun request ->
+                  (* The upload URL is not the Web API, whose rule that a
+                     429 applied nothing covers a second try, so a refused
+                     upload is not sent again. *)
+                  match send ?clock ~wait:Return_at_once ~timeout_sec request with
+                  | Error _ as error -> error
+                  | Ok (response : Masc_http_client.response) ->
+                    if response.status < 200 || response.status >= 300 then
+                      Error (Http_status { code = response.status; body = response.body })
                     else Ok { file_id; title = spec.title }))
       in
       let rec upload_all acc = function
@@ -1473,12 +1502,8 @@ let upload_files ?clock ?(timeout_sec = default_http_timeout_sec) ~token
           build_complete_upload_request ~token ~files:completed ~channel_id
             ?thread_ts ?initial_comment ()
         in
-        match
-          Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body ()
-        with
-        | Error msg -> Error (Network msg)
-        | Ok (status, resp_body) ->
-          parse_complete_upload_response ~status ~body:resp_body))
+        call ?clock ~timeout_sec ~parse:parse_complete_upload_response
+          (url, headers, body)))
 
 let upload_file ?clock ?(timeout_sec = default_http_timeout_sec) ~token
     ~channel_id ?thread_ts ?initial_comment ?title

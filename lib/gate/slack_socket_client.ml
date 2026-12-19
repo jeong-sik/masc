@@ -22,7 +22,7 @@
      address the host no longer has stays [Connected] and hears nothing.
    - [apps.connections.open]: the WSS URL is not constant. The FSM emits
      [Apps_connections_open]; this layer fetches the URL via
-     [Masc_http_client.post_sync] and feeds
+     {!Slack_rest_client.send} and feeds
      [Apps_connections_open_succeeded] back into the drive loop.
    - Event ACK follows the host's durable ingress receipt. The original
      envelope ID stays with the event; refusal or exception leaves it unacked
@@ -114,17 +114,21 @@ let wss_url_of_response ~status ~body : (string, Slack_app.slack_call_error) res
    the typed error the state machine's retry rule reads (RFC
    a-keeper-has-its-own-slack-app §3.3). The app token leaves the process
    only in this one Authorization header. *)
-let fetch_wss_url ?clock ?(timeout_sec = 10.0) ~app_token () :
-    (string, Slack_app.slack_call_error) result =
-  let url = "https://slack.com/api/apps.connections.open" in
+let fetch_wss_url ?clock ?(timeout_sec = Slack_rest_client.default_http_timeout_sec)
+    ~app_token () : (string, Slack_app.slack_call_error) result =
   let headers =
-    [ ("Authorization", "Bearer " ^ app_token)
-    ; ("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
-    ]
+    ("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
+    :: Slack_rest_client.auth_headers ~token:app_token
   in
-  match Masc_http_client.post_sync ?clock ~timeout_sec ~url ~headers ~body:"" () with
-  | Error e -> Error (Slack_app.call_error_of_rest (Slack_rest_client.Network e))
-  | Ok (status, body) -> wss_url_of_response ~status ~body
+  (* The state machine's backoff is this call's retry, so a rate limit is
+     the answer. *)
+  match
+    Slack_rest_client.send ?clock ~wait:Slack_rest_client.Return_at_once ~timeout_sec
+      (Slack_web_method.(url Apps_connections_open), headers, "")
+  with
+  | Error error -> Error (Slack_app.call_error_of_rest error)
+  | Ok (response : Masc_http_client.response) ->
+    wss_url_of_response ~status:response.status ~body:response.body
 
 (* RFC a-keeper-has-its-own-slack-app §3.3: the shared app reconnects after
    every failure, as before; a Keeper's own app closes on one that does not

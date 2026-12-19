@@ -504,38 +504,12 @@ let send_message_with_blocks ?clock
   in
   let blocks = limit_blocks_for_slack blocks in
   let body_json = build_message_body ~channel ~content ~blocks ?thread_ts () in
-  match
-    Masc_http_client.post_sync ?clock ~timeout_sec
-      ~url:"https://slack.com/api/chat.postMessage"
-      ~headers:
-        [ ("Authorization", "Bearer " ^ token)
-        ; ("Content-Type", "application/json")
-        ]
-      ~body:body_json ()
-  with
-  | Error err ->
-      Log.Keeper.warn "keeper_chat_slack: post failed: %s" err;
-      Error (Network err)
-  | Ok (code, response_body) ->
-      if code < 200 || code >= 300 then (
-        Log.Keeper.warn "keeper_chat_slack: HTTP %d: %s" code response_body;
-        Error (Http_status { code; body = response_body }))
-      else
-        match Gate_rest_json.parse ~context:"keeper_chat_slack" response_body with
-        | Error msg ->
-            Log.Keeper.warn "keeper_chat_slack: JSON parse error: %s" msg;
-            Error (Other ("JSON parse error: " ^ msg))
-        | Ok json -> (
-            match Gate_rest_json.bool_field "ok" json with
-            | Some true -> Ok ()
-            | Some false ->
-                let refusal = Slack_rest_client.refusal_of_answer json in
-                Log.Keeper.warn "keeper_chat_slack: %s"
-                  (Format.asprintf "%a" pp_error refusal);
-                Error refusal
-            | None ->
-                Log.Keeper.warn "keeper_chat_slack: missing ok in response";
-                Error (Other "missing ok in response"))
+  match Slack_rest_client.post_message_body ?clock ~timeout_sec ~token body_json with
+  | Ok (Some _ | None) -> Ok ()
+  | Error error ->
+      Log.Keeper.warn "keeper_chat_slack: post failed: %s"
+        (Format.asprintf "%a" pp_error error);
+      Error error
 
 let send_message ?clock ?timeout_sec ?thread_ts ~token ~channel ~content () =
   send_message_with_blocks ?clock ?timeout_sec ?thread_ts
@@ -550,49 +524,15 @@ let post_message_with_blocks_ts ?clock
   in
   let blocks = limit_blocks_for_slack blocks in
   let body_json = build_message_body ~channel ~content ~blocks ?thread_ts () in
-  match
-    Masc_http_client.post_sync ?clock ~timeout_sec
-      ~url:"https://slack.com/api/chat.postMessage"
-      ~headers:
-        [ ("Authorization", "Bearer " ^ token)
-        ; ("Content-Type", "application/json")
-        ]
-      ~body:body_json ()
-  with
-  | Error err ->
-      Log.Keeper.warn "keeper_chat_slack: approval prompt post failed: %s" err;
-      Error (Network err)
-  | Ok (code, response_body) when code < 200 || code >= 300 ->
-      Log.Keeper.warn "keeper_chat_slack: approval prompt HTTP %d: %s" code
-        response_body;
-      Error (Http_status { code; body = response_body })
-  | Ok (_, response_body) ->
-      (match
-         Gate_rest_json.parse ~context:"keeper_chat_slack approval prompt"
-           response_body
-       with
-       | Error msg ->
-           Log.Keeper.warn
-             "keeper_chat_slack: approval prompt JSON parse error: %s" msg;
-           Error (Other ("JSON parse error: " ^ msg))
-       | Ok json ->
-           (match Gate_rest_json.bool_field "ok" json with
-            | Some true ->
-                (match Gate_rest_json.string_field "ts" json with
-                 | Some ts when not (String.equal (String.trim ts) "") -> Ok ts
-                 | Some _ | None ->
-                     Log.Keeper.warn
-                       "keeper_chat_slack: approval prompt ok=true missing ts";
-                     Error (Other "ok=true but missing 'ts'"))
-            | Some false ->
-                let refusal = Slack_rest_client.refusal_of_answer json in
-                Log.Keeper.warn "keeper_chat_slack: approval prompt %s"
-                  (Format.asprintf "%a" pp_error refusal);
-                Error refusal
-            | None ->
-                Log.Keeper.warn
-                  "keeper_chat_slack: approval prompt missing ok in response";
-                Error (Other "missing ok in response")))
+  match Slack_rest_client.post_message_body ?clock ~timeout_sec ~token body_json with
+  | Ok (Some ts) -> Ok ts
+  | Ok None ->
+      Log.Keeper.warn "keeper_chat_slack: approval prompt ok=true missing ts";
+      Error (Other "ok=true but missing 'ts'")
+  | Error error ->
+      Log.Keeper.warn "keeper_chat_slack: approval prompt %s"
+        (Format.asprintf "%a" pp_error error);
+      Error error
 
 let edit_message_with_blocks ?clock
     ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
@@ -607,30 +547,8 @@ let edit_message_with_blocks ?clock
 let delete_message ?clock
     ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
     ~token ~channel ~message_id () =
-  let body =
-    `Assoc [ "channel", `String channel; "ts", `String message_id ]
-    |> Yojson.Safe.to_string
-  in
-  match
-    Masc_http_client.post_sync ?clock ~timeout_sec
-      ~url:"https://slack.com/api/chat.delete"
-      ~headers:
-        [ "Authorization", "Bearer " ^ token
-        ; "Content-Type", "application/json"
-        ]
-      ~body ()
-  with
-  | Error error -> Error (Network error)
-  | Ok (code, response_body) when code < 200 || code >= 300 ->
-    Error (Http_status { code; body = response_body })
-  | Ok (_, response_body) ->
-    (match Gate_rest_json.parse ~context:"keeper_chat_slack chat.delete" response_body with
-     | Error message -> Error (Other ("Slack chat.delete JSON parse error: " ^ message))
-     | Ok json ->
-       (match Gate_rest_json.bool_field "ok" json with
-        | Some true -> Ok ()
-        | Some false -> Error (Slack_rest_client.refusal_of_answer json)
-        | None -> Error (Other "Slack chat.delete response is missing ok")))
+  Slack_rest_client.delete_message ?clock ~timeout_sec ~token ~channel_id:channel
+    ~ts:message_id ()
 
 (* ── Adapter loop ────────────────────────────────────────────────── *)
 

@@ -90,8 +90,6 @@ let recipient_fields = function
   | Channel_member { user_id; team_id } ->
     [ "recipient_user_id", `String user_id; "recipient_team_id", `String team_id ]
 
-let http_too_many_requests = 429
-
 let classify_refusal ~retry_after_sec ~messages = function
   | "message_not_in_streaming_state" -> Not_in_streaming_state
   | "stopped_by_user" -> Stopped_by_user
@@ -105,7 +103,7 @@ let classify_refusal ~retry_after_sec ~messages = function
 (* [Ok json] is Slack's [ok=true] answer. *)
 let parse_response (response : Masc_http_client.response) =
   let retry_after_sec = Slack_rest_client.retry_after_sec response.headers in
-  if response.status = http_too_many_requests
+  if response.status = Slack_rest_client.http_too_many_requests
   then Error (Rate_limited { retry_after_sec })
   else if response.status < 200 || response.status >= 300
   then
@@ -133,39 +131,22 @@ let parse_response (response : Masc_http_client.response) =
          Error
            (Transport (Slack_rest_client.Other "ok=false without an error code")))
 
-type rate_limit_wait =
+type rate_limit_wait = Slack_rest_client.rate_limit_wait =
   | Wait_once
   | Return_at_once
 
 let call ?clock ?(timeout_sec = Slack_rest_client.default_http_timeout_sec) ~wait
     ~token ~meth fields =
-  let url = "https://slack.com/api/" ^ meth in
   let headers =
     ("Content-Type", "application/json") :: Slack_rest_client.auth_headers ~token
   in
   let body = Yojson.Safe.to_string (`Assoc fields) in
-  let send () =
-    match
-      Masc_http_client.post_response_sync ?clock ~timeout_sec ~url ~headers ~body ()
-    with
-    | Error message -> Error (Transport (Slack_rest_client.Network message))
-    | Ok response -> parse_response response
-  in
-  match send () with
-  | Error (Rate_limited { retry_after_sec = Some retry_after_sec } as limited) ->
-    (match wait, clock with
-     | Wait_once, Some clock
-       when retry_after_sec <= Slack_rest_client.default_http_timeout_sec ->
-       (* Slack named the wait and applied nothing, so the same call goes once
-          more. *)
-       Eio.Time.sleep clock retry_after_sec;
-       send ()
-     | Wait_once, (Some _ | None) | Return_at_once, (Some _ | None) -> Error limited)
-  | ( Ok _
-    | Error
-        ( Rate_limited { retry_after_sec = None }
-        | Not_in_streaming_state | Stopped_by_user | Streaming_mode_mismatch
-        | Server_error _ | Rejected _ | Transport _ ) ) as result -> result
+  match
+    Slack_rest_client.send ?clock ~wait ~timeout_sec
+      (Slack_web_method.url meth, headers, body)
+  with
+  | Error error -> Error (Transport error)
+  | Ok response -> parse_response response
 
 let task_display_mode_field = function
   | None -> []
@@ -182,7 +163,7 @@ let start ?clock ?timeout_sec ~wait ~token ~channel_id ~thread_ts ~recipient
   let fields =
     start_fields ~channel_id ~thread_ts ~recipient ?task_display_mode ~chunks ()
   in
-  match call ?clock ?timeout_sec ~wait ~token ~meth:"chat.startStream" fields with
+  match call ?clock ?timeout_sec ~wait ~token ~meth:Slack_web_method.Chat_start_stream fields with
   | Error _ as error -> error
   | Ok json ->
     (match Gate_rest_json.string_field "ts" json with
@@ -196,7 +177,7 @@ let start ?clock ?timeout_sec ~wait ~token ~channel_id ~thread_ts ~recipient
 let append ?clock ?timeout_sec ~wait ~token ~channel_id ~ts ~chunks () =
   let fields = [ "channel", `String channel_id; "ts", `String ts ] @ chunks_field chunks in
   Result.map ignore
-    (call ?clock ?timeout_sec ~wait ~token ~meth:"chat.appendStream" fields)
+    (call ?clock ?timeout_sec ~wait ~token ~meth:Slack_web_method.Chat_append_stream fields)
 
 let stop ?clock ?timeout_sec ~wait ~token ~channel_id ~ts ~chunks ~blocks
     ~session_status () =
@@ -214,7 +195,7 @@ let stop ?clock ?timeout_sec ~wait ~token ~channel_id ~ts ~chunks ~blocks
     @ blocks_field
   in
   Result.map ignore
-    (call ?clock ?timeout_sec ~wait ~token ~meth:"chat.stopStream" fields)
+    (call ?clock ?timeout_sec ~wait ~token ~meth:Slack_web_method.Chat_stop_stream fields)
 
 let set_session_status_fields ~channel_id ~thread_ts ?title ~status () =
   let title_field =
@@ -239,7 +220,7 @@ let set_session_status ?clock ?timeout_sec ~wait ~token ~channel_id ~thread_ts
     set_session_status_fields ~channel_id ~thread_ts ?title ~status ()
   in
   Result.map ignore
-    (call ?clock ?timeout_sec ~wait ~token ~meth:"agents.sessions.setStatus" fields)
+    (call ?clock ?timeout_sec ~wait ~token ~meth:Slack_web_method.Agents_sessions_set_status fields)
 
 let rename_session_fields ~channel_id ~thread_ts ~title =
   [ "channel_id", `String channel_id
@@ -251,7 +232,7 @@ let rename_session ?clock ?timeout_sec ~wait ~token ~channel_id ~thread_ts
     ~title () =
   let fields = rename_session_fields ~channel_id ~thread_ts ~title in
   Result.map ignore
-    (call ?clock ?timeout_sec ~wait ~token ~meth:"agents.sessions.rename" fields)
+    (call ?clock ?timeout_sec ~wait ~token ~meth:Slack_web_method.Agents_sessions_rename fields)
 
 type suggested_prompt =
   { title : string
@@ -300,7 +281,7 @@ let set_suggested_prompts ?clock ?timeout_sec ~wait ~token ~channel_id ?title
     in
     Result.map ignore
       (call ?clock ?timeout_sec ~wait ~token
-         ~meth:"assistant.threads.setSuggestedPrompts" fields)
+         ~meth:Slack_web_method.Assistant_threads_set_suggested_prompts fields)
 
 let session_title_max_codepoints = 80
 

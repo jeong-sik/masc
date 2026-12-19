@@ -34,6 +34,7 @@
   slack_apps
   slack_gateway_state
   slack_file_object
+  slack_web_method
   slack_wire_text
   slack_socket_client
   slack_rest_client

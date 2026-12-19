@@ -202,7 +202,7 @@ A 가 DM 으로 한 말은 Keeper 의 기억과 대화 기록에 남고, B 와 �
 - `name` 은 `thumbsup` 같은 이름이다. 피부색은 `thumbsup::skin-tone-2` 처럼 붙인다. 메시지 글에 보이는 `:thumbsup:` 은 콜론을 떼고 보낸다. 이름이 있는지는 Slack 이 판정한다(`invalid_name`).
 - 바인딩은 글쓰기와 같다. 연결된 채널, 그리고 이 턴이 온 DM 에만 단다(§3.1). 승인을 기다린 뒤에는 바인딩을 다시 읽는다.
 - `already_reacted` 는 성공으로 본다. 반응이 이미 달려 있다는 뜻이기 때문이다.
-- 속도 제한은 HTTP 429 와 `Retry-After`(초)로 온다. 기다림이 요청 제한 시간 안이면 한 번 기다렸다가 다시 보낸다. Discord 반응과 같다.
+- 속도 제한은 HTTP 429 와 `Retry-After`(초)로 온다. 기다림이 요청 제한 시간 안이면 한 번 기다렸다가 남은 시간으로 다시 보낸다. Discord 반응과 같다. Slack 은 429 로 거절한 호출을 적용하지 않으므로, masc 의 모든 Slack Web API 호출이 `Slack_rest_client.send` 에서 이 규칙을 쓴다. 다시 붙는 일을 상태 기계가 맡는 `apps.connections.open` 과, 서둘러 끝내야 해서 `Return_at_once` 를 고른 스트림 호출은 기다리지 않는다.
 - `fatal_error`·`internal_error` 는 Slack 이 일부 적용했을 수 있다고 적은 코드다. 이 둘과 전송 실패만 「적용 여부 모름」으로 남기고, 나머지 `ok=false` 는 적용 전 실패로 본다.
 
 ## 4. 하지 않는 것

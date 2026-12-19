@@ -82,7 +82,7 @@ val run :
     1. Create {!Slack_gateway_state.t} with [trigger_policy]. [trigger_policy] is read
        again before every step, so an operator changing it takes effect on the
        next inbound message rather than at the next reconnect.
-    2. [Apps_connections_open] effect → [Masc_http_client.post_sync] with the
+    2. [Apps_connections_open] effect → {!Slack_rest_client.send} with the
        app token → fresh WSS URL → {!Discord_wss_connection.connect}. The
        shared app reconnects after every failure; a Keeper's own app closes
        on one that does not pass ({!Slack_gateway_state.Close_on_rejection}).

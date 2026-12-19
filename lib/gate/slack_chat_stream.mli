@@ -78,16 +78,12 @@ val keeper_reason : error -> string
 (** What the Keeper reads: {!pp_error}, and for [Rejected] each of Slack's
     sentences on its own line under it. *)
 
-(** What a call does when Slack answers with a rate limit, which applied
-    nothing. *)
-type rate_limit_wait =
+(** {!Slack_rest_client.rate_limit_wait}: [Wait_once] waits out a
+    [Retry-After] and sends the call once more when enough of the call's time
+    is left; [Return_at_once] is for a caller that must finish soon. *)
+type rate_limit_wait = Slack_rest_client.rate_limit_wait =
   | Wait_once
-      (** With a clock, a [Retry-After] that fits in
-          {!Slack_rest_client.default_http_timeout_sec} is waited out and the
-          call sent once more. *)
   | Return_at_once
-      (** The rate limit is the answer: a caller that must finish soon does
-          not wait. *)
 
 val start :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->

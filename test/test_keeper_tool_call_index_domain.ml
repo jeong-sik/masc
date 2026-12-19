@@ -271,6 +271,91 @@ let test_readers_waiting_for_the_index_hold_no_pool_worker () =
   Alcotest.(check int) "the first reader's rows" 1 first_rows;
   Alcotest.(check (list int)) "the waiting readers' rows" [ 1; 1 ] waiting_rows
 
+(* A window is [from, until): the row at [until] belongs to the next window.
+   A limit keeps the newest rows and says it cut the rest. *)
+let test_rows_between_reads_a_window () =
+  with_temp_ledger @@ fun ~ledger_dir ~store ->
+  let oldest_day =
+    write_day_file ~ledger_dir ~rel:"2026-11/25.jsonl"
+      [ "{\"keeper\":\"beta\",\"ts\":100.0,\"execution_id\":\"e-1\"}"
+      ; "{\"keeper\":\"alpha\",\"ts\":101.0,\"execution_id\":\"e-2\"}"
+      ]
+  in
+  let (_ : string) =
+    write_day_file ~ledger_dir ~rel:"2026-11/26.jsonl"
+      [ "{\"keeper\":\"alpha\",\"ts\":200.0,\"execution_id\":\"e-3\"}"
+      ; "{\"keeper\":\"alpha\",\"ts\":201.0}"
+      ]
+  in
+  let (_ : string) =
+    write_day_file ~ledger_dir ~rel:"2026-11/27.jsonl"
+      [ "{\"keeper\":\"alpha\",\"ts\":300.0,\"execution_id\":\"e-4\"}" ]
+  in
+  let ts (window : Keeper_tool_call_index.window) =
+    List.map (fun row ->
+        match row with
+        | `Assoc fields ->
+          (match List.assoc_opt "ts" fields with
+           | Some (`Float value) -> value
+           | Some (`Int value) -> Float.of_int value
+           | Some _ | None -> Alcotest.fail "an indexed row has a ts")
+        | _ -> Alcotest.fail "an indexed row is an object")
+      window.entries
+  in
+  let all =
+    require_ok "every keeper"
+      (Keeper_tool_call_index.rows_between ~store ~from:100.0 ~until:201.0 ~limit:10 ())
+  in
+  Alcotest.(check (list (float 0.0))) "the until bound is left out" [ 100.0; 101.0; 200.0 ] (ts all);
+  Alcotest.(check bool) "a window under the limit is whole" false all.truncated;
+  let alpha =
+    require_ok "one keeper, cut"
+      (Keeper_tool_call_index.rows_between ~store ~keeper_name:"alpha" ~from:0.0 ~until:1000.0
+         ~limit:2 ())
+  in
+  Alcotest.(check (list (float 0.0))) "the newest rows, oldest first" [ 201.0; 300.0 ] (ts alpha);
+  Alcotest.(check bool) "a cut window says so" true alpha.truncated;
+  Alcotest.(check (option (float 0.0)))
+    "the oldest row is any keeper's" (Some 100.0) alpha.ledger_from;
+  let exact =
+    require_ok "exactly the limit"
+      (Keeper_tool_call_index.rows_between ~store ~keeper_name:"alpha" ~from:0.0 ~until:1000.0
+         ~limit:4 ())
+  in
+  Alcotest.(check (list (float 0.0)))
+    "a window of exactly the limit" [ 101.0; 200.0; 201.0; 300.0 ] (ts exact);
+  Alcotest.(check bool) "is whole" false exact.truncated;
+  let empty =
+    require_ok "empty" (Keeper_tool_call_index.rows_between ~store ~from:300.0 ~until:300.0 ~limit:5 ())
+  in
+  Alcotest.(check int) "an empty window has no rows" 0 (List.length empty.entries);
+  Alcotest.(check (option (float 0.0)))
+    "an empty window still names the oldest row" (Some 100.0) empty.ledger_from;
+  (match Keeper_tool_call_index.rows_between ~store ~from:300.0 ~until:100.0 ~limit:5 () with
+   | Error _ -> ()
+   | Ok _ -> Alcotest.fail "a window that ends before it starts is refused");
+  Sys.remove oldest_day;
+  let after_retention =
+    require_ok "after retention"
+      (Keeper_tool_call_index.rows_between ~store ~from:0.0 ~until:1000.0 ~limit:10 ())
+  in
+  Alcotest.(check (option (float 0.0)))
+    "removing the oldest day moves the oldest row" (Some 200.0) after_retention.ledger_from;
+  (match Keeper_tool_call_index.rows_between ~store ~from:0.0 ~until:1.0 ~limit:0 () with
+   | Error _ -> ()
+   | Ok _ -> Alcotest.fail "a non-positive limit is refused");
+  match Keeper_tool_call_index.rows_between ~store ~from:Float.nan ~until:1.0 ~limit:1 () with
+  | Error _ -> ()
+  | Ok _ -> Alcotest.fail "a bound that is not finite is refused"
+
+let test_rows_between_on_an_empty_ledger () =
+  with_temp_ledger @@ fun ~ledger_dir:_ ~store ->
+  let window =
+    require_ok "empty" (Keeper_tool_call_index.rows_between ~store ~from:0.0 ~until:10.0 ~limit:5 ())
+  in
+  Alcotest.(check int) "no rows" 0 (List.length window.entries);
+  Alcotest.(check (option (float 0.0))) "no oldest row" None window.ledger_from
+
 let () =
   Systhread_host.start ~minor_heap:Minor_heap.Runtime_default ();
   Alcotest.run "keeper_tool_call_index_domain"
@@ -296,5 +381,9 @@ let () =
             test_tuning_pragmas_batch_indexing_and_query_parity;
           Alcotest.test_case "unexpected column types fail closed and rebuild cleanly" `Quick
             test_unexpected_column_type_triggers_clean_rebuild;
+          Alcotest.test_case "rows_between reads [from, until) and keeps the newest under a limit" `Quick
+            test_rows_between_reads_a_window;
+          Alcotest.test_case "rows_between on an empty ledger names no oldest row" `Quick
+            test_rows_between_on_an_empty_ledger;
         ] );
     ]

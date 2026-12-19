@@ -1203,6 +1203,42 @@ let select_sql ~filtered =
     (if filtered then " WHERE keeper_name = ?" else "")
 ;;
 
+(* The same columns and order as [select_sql], over [from, until). *)
+let select_between_sql ~filtered =
+  Printf.sprintf
+    "SELECT ledger_path, ledger_offset, ledger_length, keeper_name, ts, execution_id FROM rows \
+     WHERE ts >= ? AND ts < ?%s ORDER BY ts DESC, ledger_path DESC, ledger_offset DESC LIMIT ?"
+    (if filtered then " AND keeper_name = ?" else "")
+;;
+
+(* Steps a statement over the six location columns. The query is newest
+   first so a limit keeps the newest rows; the accumulator reverses it back
+   to oldest first, which is the order the ledger readers return. *)
+let collect_locations store stmt =
+  let rec loop acc =
+    match Sqlite3.step stmt with
+    | Sqlite3.Rc.ROW ->
+      if Sqlite3.column_count stmt <> 6 then
+        Error "select rows: unexpected column types"
+      else
+        (match
+           ( text_cell (Sqlite3.column stmt 0)
+           , int_cell (Sqlite3.column stmt 1)
+           , int_cell (Sqlite3.column stmt 2)
+           , text_cell (Sqlite3.column stmt 3)
+           , float_cell (Sqlite3.column stmt 4)
+           , nullable_text_cell (Sqlite3.column stmt 5) )
+         with
+         | Some path, Some offset, Some length, Some keeper, Some ts, Some execution_id ->
+           loop ((path, Int64.to_int offset, Int64.to_int length, keeper, ts,
+                  execution_id) :: acc)
+         | _ -> Error "select rows: unexpected column types")
+    | Sqlite3.Rc.DONE -> Ok acc
+    | (Sqlite3.Rc.OK | Sqlite3.Rc.ERROR | Sqlite3.Rc.INTERNAL | Sqlite3.Rc.PERM | Sqlite3.Rc.ABORT | Sqlite3.Rc.BUSY | Sqlite3.Rc.LOCKED | Sqlite3.Rc.NOMEM | Sqlite3.Rc.READONLY | Sqlite3.Rc.INTERRUPT | Sqlite3.Rc.IOERR | Sqlite3.Rc.CORRUPT | Sqlite3.Rc.NOTFOUND | Sqlite3.Rc.FULL | Sqlite3.Rc.CANTOPEN | Sqlite3.Rc.PROTOCOL | Sqlite3.Rc.EMPTY | Sqlite3.Rc.SCHEMA | Sqlite3.Rc.TOOBIG | Sqlite3.Rc.CONSTRAINT | Sqlite3.Rc.MISMATCH | Sqlite3.Rc.MISUSE | Sqlite3.Rc.NOFLS | Sqlite3.Rc.AUTH | Sqlite3.Rc.FORMAT | Sqlite3.Rc.RANGE | Sqlite3.Rc.NOTADB | Sqlite3.Rc.UNKNOWN _) as rc -> Error (sqlite_error store.db "select rows" rc)
+  in
+  loop []
+;;
+
 let select_locations store ~keeper_name ~n =
   let filtered = Option.is_some keeper_name in
   with_stmt store.db ~operation:"select rows" (select_sql ~filtered) (fun stmt ->
@@ -1213,31 +1249,36 @@ let select_locations store ~keeper_name ~n =
         bind_int store.db ~operation:"bind select" stmt 2 n
       | None -> bind_int store.db ~operation:"bind select" stmt 1 n
     in
-    let rec loop acc =
-      match Sqlite3.step stmt with
-      | Sqlite3.Rc.ROW ->
-        if Sqlite3.column_count stmt <> 6 then
-          Error "select rows: unexpected column types"
-        else
-          (match
-             ( text_cell (Sqlite3.column stmt 0)
-             , int_cell (Sqlite3.column stmt 1)
-             , int_cell (Sqlite3.column stmt 2)
-             , text_cell (Sqlite3.column stmt 3)
-             , float_cell (Sqlite3.column stmt 4)
-             , nullable_text_cell (Sqlite3.column stmt 5) )
-           with
-           | Some path, Some offset, Some length, Some keeper, Some ts, Some execution_id ->
-             loop ((path, Int64.to_int offset, Int64.to_int length, keeper, ts,
-                    execution_id) :: acc)
-           | _ -> Error "select rows: unexpected column types")
-      | Sqlite3.Rc.DONE -> Ok acc
-      | (Sqlite3.Rc.OK | Sqlite3.Rc.ERROR | Sqlite3.Rc.INTERNAL | Sqlite3.Rc.PERM | Sqlite3.Rc.ABORT | Sqlite3.Rc.BUSY | Sqlite3.Rc.LOCKED | Sqlite3.Rc.NOMEM | Sqlite3.Rc.READONLY | Sqlite3.Rc.INTERRUPT | Sqlite3.Rc.IOERR | Sqlite3.Rc.CORRUPT | Sqlite3.Rc.NOTFOUND | Sqlite3.Rc.FULL | Sqlite3.Rc.CANTOPEN | Sqlite3.Rc.PROTOCOL | Sqlite3.Rc.EMPTY | Sqlite3.Rc.SCHEMA | Sqlite3.Rc.TOOBIG | Sqlite3.Rc.CONSTRAINT | Sqlite3.Rc.MISMATCH | Sqlite3.Rc.MISUSE | Sqlite3.Rc.NOFLS | Sqlite3.Rc.AUTH | Sqlite3.Rc.FORMAT | Sqlite3.Rc.RANGE | Sqlite3.Rc.NOTADB | Sqlite3.Rc.UNKNOWN _) as rc -> Error (sqlite_error store.db "select rows" rc)
+    collect_locations store stmt)
+;;
+
+(* The oldest row the index still holds, across every Keeper: retention
+   deletes whole day files for the ledger, not one Keeper's rows. *)
+let select_oldest_ts store =
+  with_stmt store.db ~operation:"select oldest row" "SELECT MIN(ts) FROM rows" (fun stmt ->
+    match Sqlite3.step stmt with
+    | Sqlite3.Rc.ROW ->
+      (match Sqlite3.column stmt 0 with
+       | Sqlite3.Data.FLOAT value -> Ok (Some value)
+       | Sqlite3.Data.NULL -> Ok None
+       | Sqlite3.Data.NONE | Sqlite3.Data.INT _ | Sqlite3.Data.TEXT _ | Sqlite3.Data.BLOB _ ->
+         Error "select oldest row: unexpected column type")
+    | (Sqlite3.Rc.OK | Sqlite3.Rc.ERROR | Sqlite3.Rc.INTERNAL | Sqlite3.Rc.PERM | Sqlite3.Rc.ABORT | Sqlite3.Rc.BUSY | Sqlite3.Rc.LOCKED | Sqlite3.Rc.NOMEM | Sqlite3.Rc.READONLY | Sqlite3.Rc.INTERRUPT | Sqlite3.Rc.IOERR | Sqlite3.Rc.CORRUPT | Sqlite3.Rc.NOTFOUND | Sqlite3.Rc.FULL | Sqlite3.Rc.CANTOPEN | Sqlite3.Rc.PROTOCOL | Sqlite3.Rc.EMPTY | Sqlite3.Rc.SCHEMA | Sqlite3.Rc.TOOBIG | Sqlite3.Rc.CONSTRAINT | Sqlite3.Rc.MISMATCH | Sqlite3.Rc.MISUSE | Sqlite3.Rc.NOFLS | Sqlite3.Rc.AUTH | Sqlite3.Rc.FORMAT | Sqlite3.Rc.RANGE | Sqlite3.Rc.NOTADB | Sqlite3.Rc.DONE | Sqlite3.Rc.UNKNOWN _) as rc -> Error (sqlite_error store.db "select oldest row" rc))
+;;
+
+let select_locations_between store ~keeper_name ~from ~until ~n =
+  let filtered = Option.is_some keeper_name in
+  with_stmt store.db ~operation:"select rows between" (select_between_sql ~filtered) (fun stmt ->
+    let* () = bind_double store.db ~operation:"bind select between" stmt 1 from in
+    let* () = bind_double store.db ~operation:"bind select between" stmt 2 until in
+    let* () =
+      match keeper_name with
+      | Some name ->
+        let* () = bind_text store.db ~operation:"bind select between" stmt 3 name in
+        bind_int store.db ~operation:"bind select between" stmt 4 n
+      | None -> bind_int store.db ~operation:"bind select between" stmt 3 n
     in
-    (* The query is newest first so the limit takes the newest [n]; the
-       accumulator reverses it back to oldest first, which is the order the
-       ledger readers return. *)
-    loop [])
+    collect_locations store stmt)
 ;;
 
 (* ORDER BY ts made SQLite prefer rows_keeper_ts and visit every record for
@@ -1421,6 +1462,36 @@ let recent_rows_with ~before_scan ~store ?keeper_name ~n () =
 
 let recent_rows ~store ?keeper_name ~n () =
   recent_rows_with ~before_scan:None ~store ?keeper_name ~n ()
+;;
+
+type window =
+  { entries : Yojson.Safe.t list
+  ; truncated : bool
+  ; ledger_from : float option
+  }
+
+let rows_between ~store ?keeper_name ~from ~until ~limit () =
+  if limit <= 0 then Error "rows_between: limit must be positive"
+  else if not (Float.is_finite from && Float.is_finite until) then
+    Error "rows_between: the window bounds must be finite"
+  else if until < from then Error "rows_between: the window ends before it starts"
+  else
+    with_index ~store ~read:(fun ~files index ->
+      let* ledger_from = select_oldest_ts index in
+      if Float.equal until from then Ok { entries = []; truncated = false; ledger_from }
+      else
+        (* One row past the limit tells a full window from a cut one. *)
+        let* locations =
+          select_locations_between index ~keeper_name ~from ~until ~n:(limit + 1)
+        in
+        let truncated = List.length locations > limit in
+        let kept =
+          match locations with
+          | _oldest :: rest when truncated -> rest
+          | _ :: _ | [] -> locations
+        in
+        let* entries = rows_of_locations ~files kept in
+        Ok { entries; truncated; ledger_from })
 ;;
 
 let by_execution_ids ~store ~keeper_name ~execution_ids =

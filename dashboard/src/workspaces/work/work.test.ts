@@ -3346,6 +3346,18 @@ describe('workspaces/work', () => {
     resolveSecondApprovals(jsonResponse({ pending: [] }))
     await flushUi()
     expect(syncSlot()?.textContent?.trim()).toBe('')
+
+    // A phone draws Refresh as an icon, as the other Work lists do, and leaves the filters the room.
+    const width = viewportWidth.value
+    try {
+      await act(async () => { viewportWidth.value = 428 })
+      const phoneRefresh = container.querySelector<HTMLButtonElement>('.wk-toolbar-end .refresh-btn')!
+      expect(phoneRefresh.classList.contains('refresh-btn--icon')).toBe(true)
+      expect(phoneRefresh.getAttribute('aria-label')).toBe('새로고침')
+      expect(phoneRefresh.textContent?.trim()).toBe('')
+    } finally {
+      await act(async () => { viewportWidth.value = width })
+    }
   })
 
   it('keeps the Inbox counts and its empty line through a re-read until that re-read is late', async () => {

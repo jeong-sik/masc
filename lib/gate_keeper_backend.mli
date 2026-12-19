@@ -74,6 +74,20 @@ val agent_name_for_channel_actor :
 (** Deterministic keeper session key for one external actor inside one
     external workspace/thread. *)
 
+type connector_turn_context =
+  { guidance : string
+      (** Host guidance for the whole turn: the channel metadata, how the
+          channel keeps a reply ([context.reply_delivery]) and, for Slack,
+          what it draws ([context.slack_drawing]). *)
+  ; quoted : string list  (** What the message answers, one line each. *)
+  }
+
+val connector_turn_context :
+  channel:string -> metadata:(string * string) list -> quoted:string list -> connector_turn_context
+(** What a connector turn shows besides its tagged inputs
+    ({!Keeper_input_entry.render}). Who wrote and where it came in are on
+    the input's tag, not here. *)
+
 val contextualize_message :
   channel:string ->
   channel_user_id:string ->

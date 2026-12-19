@@ -4,6 +4,11 @@
     of messages admitted after it. The store excludes continuations. *)
 val select : Keeper_chat_operation_store.batch_selector
 
+val member_blocks : message:string -> user_blocks:Keeper_multimodal_input.user_input_block list ->
+  Keeper_multimodal_input.user_input_block list
+(** One member's blocks as the model reads them: its message as a text block
+    first, unless its own blocks already carry text. *)
+
 val supplies_message : message:string -> user_blocks:Keeper_multimodal_input.user_input_block list -> bool
 (** Whether this member contributes its own message to the combined input.
     An identical text block from a different member does not count. *)

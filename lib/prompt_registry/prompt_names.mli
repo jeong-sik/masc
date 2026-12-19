@@ -184,6 +184,7 @@ val keeper_paste_delivery_correction_unreadable : string
 val runtime_verification_challenge : string
 val keeper_fleet_diagnose : string
 val keeper_context_direct_input_source : string
+val keeper_context_input_entry_tag : string
 val keeper_context_reply_delivery : string
 val keeper_context_slack_drawing : string
 val keeper_context_wake_slack_drawing : string

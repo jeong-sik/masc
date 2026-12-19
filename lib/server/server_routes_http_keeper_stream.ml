@@ -262,23 +262,30 @@ let approval_gate_for_speaker (speaker : Keeper_chat_store.speaker) ~create =
    turn stamps on the User message it creates. The Librarian
    reads the conversation, not the chat store, so the speaker has to travel
    with the message. *)
-let input_speaker_of_request payload =
-  match payload.sender with
+let input_speaker_of_parts ~sender ~channel ~channel_user_id ~channel_user_name =
+  match sender with
   | Sender_keeper keeper_id -> Keeper_input_speaker.Person (Keeper_input_speaker.Keeper keeper_id)
   | Agent_session name -> Keeper_input_speaker.Person (Keeper_input_speaker.Agent_session name)
   | Route_speaker ->
-    if has_external_speaker payload then
+    if String.trim channel_user_id <> "" then
       Keeper_input_speaker.Person
         (Keeper_input_speaker.External
            { Keeper_input_speaker.channel =
-               (let ch = String.trim payload.channel in
+               (let ch = String.trim channel in
                 if ch = "" then "gate" else ch)
-           ; user_id = Some payload.channel_user_id
+           ; user_id = Some channel_user_id
            ; user_name =
-               (let name = String.trim payload.channel_user_name in
+               (let name = String.trim channel_user_name in
                 if name = "" then None else Some name)
            })
     else Keeper_input_speaker.Person Keeper_input_speaker.Owner
+
+let input_speaker_of_request payload =
+  input_speaker_of_parts
+    ~sender:payload.sender
+    ~channel:payload.channel
+    ~channel_user_id:payload.channel_user_id
+    ~channel_user_name:payload.channel_user_name
 
 let combined_turn_instructions ~turn_instructions ~surface_context =
   let ctx_text =
@@ -558,9 +565,19 @@ let parse_keeper_chat_stream_request ?base_path ~media_store body_str =
 type operation_payload =
   { payload : keeper_chat_stream_request
   ; source : Keeper_chat_operation_payload.decoded_source
+  ; entry : Keeper_input_entry.t  (* This operation as one tagged input. *)
   ; passive_quote : Keeper_chat_store.passive_quote option
       (* What the prompt quotes from the conversation's passive rows; the
          turn's user row records it. *)
+  }
+
+(* One member of a batch as the batch's turn reads it. [supplied_text] is
+   the member's own text when its blocks carry it, so its chat row is not
+   shown to the model a second time. *)
+type batch_member_input =
+  { member_operation : Keeper_chat_operation.Operation_id.t
+  ; supplied_text : string option
+  ; entry : Keeper_input_entry.t
   }
 
 let operation_input_of_payload payload =
@@ -824,8 +841,8 @@ let operation_succeeded ~base_path ~keeper_name request_id =
          operation.Keeper_chat_operation.state)
 ;;
 
-let operation_payload_of_json ?base_path ?connector_source ?batch_inputs
-    ~media_store ~keeper_name ~operation_id ~source ~input () =
+let operation_payload_of_json ?base_path ?connector_source ?batch
+    ~media_store ~keeper_name ~operation_id ~received_at ~source ~input () =
   let open Result.Syntax in
   let resolved_base_path =
     match base_path, connector_source with
@@ -883,9 +900,12 @@ let operation_payload_of_json ?base_path ?connector_source ?batch_inputs
        detail
    | Server_discord_turn_context.No_passive_rows
    | Server_discord_turn_context.Passive_rows _ -> ());
-  let invocation_prompt =
+  (* A connector message shows the channel's reply guidance once for the
+     turn and what it answers in front of its text. Who wrote it and where
+     it came in are on its tag. *)
+  let connector =
     if String.trim source.channel_user_id = ""
-    then message
+    then None
     else
       let metadata, quoted =
         match connector_source with
@@ -903,32 +923,88 @@ let operation_payload_of_json ?base_path ?connector_source ?batch_inputs
                    Server_discord_turn_context.message_lines ~message_id message)
                  context.message ))
       in
-      Gate_keeper_backend.contextualize_message
-        ~channel:source.channel
-        ~channel_user_id:source.channel_user_id
-        ~channel_user_name:source.channel_user_name
-        ~channel_workspace_id:source.channel_workspace_id
-        ~metadata
-        ~quoted:(quoted @ Server_discord_turn_context.passive_lines passive)
-        ~content:message
+      Some
+        (Gate_keeper_backend.connector_turn_context
+           ~channel:source.channel
+           ~metadata
+           ~quoted:(quoted @ Server_discord_turn_context.passive_lines passive))
   in
   let turn_instructions =
     combined_turn_instructions
       ~turn_instructions:input.turn_instructions
       ~surface_context:input.surface_context
   in
-  let model_blocks =
-    match source.connector_attachments, input.user_blocks with
-    | _ :: _, _ :: _ -> Keeper_multimodal_input.User_text invocation_prompt :: input.user_blocks
-    | _ -> input.user_blocks
+  let sender = request_sender_of_source source in
+  let entry =
+    { Keeper_input_entry.speaker =
+        input_speaker_of_parts
+          ~sender
+          ~channel:source.channel
+          ~channel_user_id:source.channel_user_id
+          ~channel_user_name:source.channel_user_name
+    ; surface = source.surface
+    ; received_at
+    ; reply_to = source.continuation_channel
+    ; quoted =
+        Option.fold ~none:[] ~some:(fun (c : Gate_keeper_backend.connector_turn_context) -> c.quoted)
+          connector
+    ; blocks =
+        (if String.equal (String.trim raw_message) ""
+         then input.user_blocks
+         else
+           Keeper_chat_operation_batch.member_blocks
+             ~message:raw_message
+             ~user_blocks:input.user_blocks)
+    }
+  in
+  (* The tag always gives the rendered input text, so the prompt check can
+     no longer see an empty input. An input with no words, blocks or
+     attachments has an empty fallback message and is refused here. *)
+  let* () =
+    if String.equal message ""
+    then
+      Error
+        (Operation_input_invalid
+           (Keeper_invocation_contract.request_error_to_string Keeper_invocation_contract.Empty_prompt))
+    else Ok ()
+  in
+  (* A batch renders every member from its own frozen input; the head's
+     combined input still names the batch's attachments. What the head read
+     for its connector message (the message it answers, the room's passive
+     lines) goes on the head member. *)
+  let entries, input_operations =
+    match batch with
+    | None ->
+      ( [ entry ]
+      , if Keeper_chat_operation_batch.supplies_message ~message ~user_blocks:input.user_blocks
+        then [ operation_id, message ]
+        else [] )
+    | Some members ->
+      ( List.map
+          (fun (member : batch_member_input) ->
+             if Keeper_chat_operation.Operation_id.equal member.member_operation operation_id
+             then { member.entry with quoted = entry.quoted }
+             else member.entry)
+          members
+      , List.filter_map
+          (fun (member : batch_member_input) ->
+             Option.map (fun text -> member.member_operation, text) member.supplied_text)
+          members )
+  in
+  let prompt, model_blocks =
+    Keeper_input_entry.render
+      ?host_preface:
+        (Option.map (fun (c : Gate_keeper_backend.connector_turn_context) -> c.guidance) connector)
+      entries
+    |> Keeper_input_entry.prompt_and_blocks
   in
   let* direct_message =
     Keeper_invocation_contract.direct_message
       ?base_path:resolved_base_path
-      ~input_operations:(Option.value batch_inputs ~default:[ operation_id, message ])
+      ~input_operations
       ~media_store
       ~keeper_name
-      ~prompt:invocation_prompt
+      ~prompt
       ~direct_reply:true
       ?turn_instructions
       ~channel:source.channel
@@ -953,7 +1029,7 @@ let operation_payload_of_json ?base_path ?connector_source ?batch_inputs
     ; channel_user_id = source.channel_user_id
     ; channel_user_name = source.channel_user_name
     ; channel_workspace_id = source.channel_workspace_id
-    ; sender = request_sender_of_source source
+    ; sender
     ; attachments = input.attachments
     ; direct_message
       (* Rebuilt from the durable operation for execution, not received from
@@ -966,6 +1042,7 @@ let operation_payload_of_json ?base_path ?connector_source ?batch_inputs
   Ok
     { payload
     ; source
+    ; entry
     ; passive_quote = Server_discord_turn_context.passive_quote passive
     }
 ;;
@@ -2998,16 +3075,21 @@ let persist_batch_user_rows ~base_dir ~keeper_name members =
         ~base_path:base_dir
         ~media_store:(Tool_blob_media_store.of_base_path ~base_path:base_dir)
         ~keeper_name ~operation_id:operation.operation_id
+        ~received_at:operation.created_at
         ~source:operation.source ~input ()
         |> Result.map_error operation_payload_error_to_string in
       let source = decoded.source in
       (* Attribute text before combining the members. A different member
          can supply the same string while this one's blocks omit it. *)
-      let included =
+      let supplied_text =
         if Keeper_chat_operation_batch.supplies_message
              ~message:decoded.payload.message ~user_blocks:decoded.payload.user_blocks
-        then (operation.operation_id, decoded.payload.message) :: included
-        else included
+        then Some decoded.payload.message
+        else None
+      in
+      let included =
+        { member_operation = operation.operation_id; supplied_text; entry = decoded.entry }
+        :: included
       in
       match source.user_row_origin with
       | Keeper_chat_store.Already_persisted_upstream -> Ok included
@@ -3196,7 +3278,8 @@ let operation_executor ~state ~clock ~turn_reactions : Keeper_owner.operation_ex
        | Some input ->
          (match
             operation_payload_of_json ~connector_source:(base_path, clock)
-              ?batch_inputs
+              ?batch:batch_inputs
+              ~received_at:operation.created_at
               ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
               ~keeper_name
               ~operation_id:operation.operation_id
@@ -4236,12 +4319,13 @@ let handle_keeper_chat_stream ~sw ~clock ~principal ~pat_binding state request r
 (** Build routes for MCP server *)
 
 module For_testing = struct
-  let connector_turn_input ~base_path ~clock ~keeper_name ~operation_id ~source ~input =
+  let connector_turn_input ~base_path ~clock ~keeper_name ~operation_id ~received_at ~source ~input =
     operation_payload_of_json
       ~connector_source:(base_path, clock)
       ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
       ~keeper_name
       ~operation_id
+      ~received_at
       ~source
       ~input
       ()
@@ -4251,7 +4335,6 @@ module For_testing = struct
     |> Result.map_error operation_payload_error_to_string
   ;;
 
-  let persist_batch_user_rows = persist_batch_user_rows
   let operation_execution_of_outcome = operation_execution_of_outcome
   let parse_request = parse_keeper_chat_stream_request
   let live_event_is_new = live_event_is_new

@@ -568,6 +568,85 @@ let test_recent_input_is_scoped_by_operation () =
     [ "last" ] (MS.recent_direct_conversation_of_messages ~limit:1 messages |> contents)
 ;;
 
+(* RFC every-keeper-input-lands-in-one-inbox layer 1: the inputs of one
+   turn are one tagged text, and every runtime gets those bytes. Agent Core
+   sends the blocks as they are; Claude Code, Codex and ACP send the text
+   their projection makes of the same blocks. *)
+let test_a_batch_reaches_every_runtime_as_one_tagged_text () =
+  let module Entry = Masc.Keeper_input_entry in
+  let reply_to = Keeper_continuation_channel.dashboard ~thread_id:"t1" |> Result.get_ok in
+  let entry ~received_at text =
+    { Entry.speaker = Masc.Keeper_input_speaker.Person Masc.Keeper_input_speaker.Owner
+    ; surface = Masc.Surface_ref.Dashboard { session_id = None }
+    ; received_at
+    ; reply_to
+    ; quoted = []
+    ; blocks = [ Masc.Keeper_multimodal_input.User_text text ]
+    }
+  in
+  let blocks =
+    Entry.render [ entry ~received_at:1_766_000_000. "왜 지나?"; entry ~received_at:1_766_000_060. "징병은?" ]
+  in
+  let expected =
+    "[1/2 · local_request · dashboard · 2025-12-17T19:33:20Z · reply: dashboard]\n왜 지나?\n\n"
+    ^ "[2/2 · local_request · dashboard · 2025-12-17T19:34:20Z · reply: dashboard]\n징병은?"
+  in
+  check (list string) "one text block holds both inputs in order" [ expected ]
+    (List.filter_map (function
+       | Masc.Keeper_multimodal_input.User_text text -> Some text
+       | User_image _ | User_document _ | User_audio _ | User_attachment _ -> None) blocks);
+  let prompt, user_blocks = Entry.prompt_and_blocks blocks in
+  let message =
+    Masc.Keeper_invocation_contract.direct_message
+      ~media_store:(Agent_core.History.Memory_store.create ())
+      ~keeper_name:"alice" ~prompt ~direct_reply:true ~channel:""
+      ~user_blocks ~attachments:[] ()
+    |> Result.get_ok
+  in
+  (* With no explicit blocks every runtime sends the prompt: Agent Core as
+     [Text goal], the official clients as the goal text. *)
+  check bool "a text-only turn has no explicit blocks" true
+    (Masc.Keeper_invocation_contract.direct_message_user_agent_core_blocks message = None);
+  check string "every runtime sends the tagged text as the prompt" expected
+    (Masc.Keeper_invocation_contract.direct_message_prompt message)
+;;
+
+(* The second input opens with a picture: its tag comes before the picture,
+   so the picture is not read as part of the first input. *)
+let test_an_input_that_opens_with_media_is_tagged_before_it () =
+  let module Entry = Masc.Keeper_input_entry in
+  let module Input = Masc.Keeper_multimodal_input in
+  let reply_to = Keeper_continuation_channel.dashboard ~thread_id:"t1" |> Result.get_ok in
+  let image =
+    Input.User_image (Input.Url_ref { value = "https://example.test/a.png"; mime_type = None })
+  in
+  let entry ~received_at blocks =
+    { Entry.speaker = Masc.Keeper_input_speaker.Person Masc.Keeper_input_speaker.Owner
+    ; surface = Masc.Surface_ref.Dashboard { session_id = None }
+    ; received_at
+    ; reply_to
+    ; quoted = []
+    ; blocks
+    }
+  in
+  let blocks =
+    Entry.render
+      [ entry ~received_at:1_766_000_000. [ Input.User_text "봐줘" ]
+      ; entry ~received_at:1_766_000_060. [ image; Input.User_text "이 그림" ]
+      ]
+  in
+  check bool "the second tag sits between the first text and the picture" true
+    (blocks
+     = [ Input.User_text
+           ("[1/2 · local_request · dashboard · 2025-12-17T19:33:20Z · reply: dashboard]\n봐줘\n\n"
+            ^ "[2/2 · local_request · dashboard · 2025-12-17T19:34:20Z · reply: dashboard]")
+       ; image
+       ; Input.User_text "이 그림"
+       ]);
+  check bool "a turn with media is sent as its blocks" true
+    (snd (Entry.prompt_and_blocks blocks) = blocks)
+;;
+
 let passive (message : Store.chat_message) =
   { message with disposition = Store.Passive_row }
 
@@ -797,6 +876,10 @@ let () =
             test_passive_rows_are_not_recent_direct_lines
         ; test_case "only the admitted operation omits its own input" `Quick
             test_recent_input_is_scoped_by_operation
+        ; test_case "a batch reaches every runtime as one tagged text" `Quick
+            test_a_batch_reaches_every_runtime_as_one_tagged_text
+        ; test_case "an input that opens with media is tagged before it" `Quick
+            test_an_input_that_opens_with_media_is_tagged_before_it
         ; test_case "passive_row_is_in_no_pending_lane" `Quick
             test_passive_row_is_in_no_pending_lane
         ; test_case "unrelated_assistant_does_not_clear" `Quick

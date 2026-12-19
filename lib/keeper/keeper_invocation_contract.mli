@@ -63,9 +63,10 @@ val direct_message_user_agent_core_blocks :
 val direct_message_supplies_input :
   direct_message -> request_id:Keeper_chat_delivery_identity.Request_id.t -> content:string -> bool
 (** Whether this admitted operation's text is already supplied in the current
-    input. [input_operations] pairs each contributing Owner operation with
-    its own original text, before batch assembly.
-    Without that provenance the transcript row is kept. *)
+    input. [input_operations] pairs each Owner operation whose text the
+    rendered input carries with that original text. The rendered input adds
+    a tag in front of the text, so the text is never compared with the
+    prompt itself. Without that provenance the transcript row is kept. *)
 
 val request_of_json : Yojson.Safe.t -> (request, request_error) result
 val request_error_to_string : request_error -> string

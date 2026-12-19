@@ -223,6 +223,7 @@ type runtime_config_write_operation =
   | Runtime_config_assignment of string * string option
   | Runtime_config_fusion of string
   | Runtime_config_account_removal of string
+  | Runtime_config_account_added of string
   | Runtime_config_tui_preference of Tui_preference.change
 
 let runtime_config_write_operation_details =
@@ -328,6 +329,8 @@ let runtime_config_write_operation_details =
     [ ("operation", `String "fusion"); ("edit", `String edit) ]
   | Runtime_config_account_removal integration_id ->
     [ ("operation", `String "account_removal"); ("integration_id", `String integration_id) ]
+  | Runtime_config_account_added provider_id ->
+    [ ("operation", `String "account_added"); ("provider_id", `String provider_id) ]
   | Runtime_config_tui_preference change ->
     [ ("operation", `String "tui_preference"); ("change", Tui_preference.change_to_yojson change) ]
 
@@ -342,6 +345,7 @@ let runtime_config_write_operation_label = function
   | Runtime_config_assignment _ -> "assignment"
   | Runtime_config_fusion _ -> "fusion"
   | Runtime_config_account_removal _ -> "account_removal"
+  | Runtime_config_account_added _ -> "account_added"
   | Runtime_config_tui_preference _ -> "tui_preference"
 ;;
 

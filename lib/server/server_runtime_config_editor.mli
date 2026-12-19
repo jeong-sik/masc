@@ -22,6 +22,7 @@ type runtime_config_write_operation =
   | Runtime_config_assignment of string * string option
   | Runtime_config_fusion of string
   | Runtime_config_account_removal of string
+  | Runtime_config_account_added of string
   | Runtime_config_tui_preference of Tui_preference.change
 
 val runtime_config_raw_json :

@@ -175,6 +175,8 @@
 
 ### Documentation
 
+- RFC: the TRPG game master settles the next campaign and its difficulty with
+  the scenario designer (#60672).
 - RFC: a TRPG scene offers two to four choices with their ability, difficulty and stakes, the trpg-table Add-on computes each round's result, and goal and danger tracks decide how a campaign ends; the campaign results RFC now leaves the ending to those tracks (#60613)
 - The Keeper fork guides describe admission from facts, the per-Keeper
   `tools.deny` stop and the server-wide reactive switch, and the example

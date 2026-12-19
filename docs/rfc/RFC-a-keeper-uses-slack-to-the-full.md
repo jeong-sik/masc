@@ -39,6 +39,7 @@ Keeper 가 답을 끝내도 받은 메시지에는 👀 만 남는다. 끝났는
 - **[결정]** 이모지는 둘 다 한다. masc 가 턴 상태를 반응으로 보이고, 사람이 단 반응은 Keeper 입력이 된다(사용자, 12-17).
 - **[결정]** 검색도 둘 다 한다. 웹 검색을 Slack 턴에서 바로 쓰고 출처를 보인다. Slack 안 검색 도구(Real-time Search)를 새로 만든다(사용자, 12-17).
 - **[결정]** §7 의 여섯 질문에 사용자가 답했다(12-17). W2 는 미룬다. E1 이모지는 기본 다섯에 설정으로 더한다. 손님 파일은 손님 대화에서 읽고, 주인 턴에는 한 줄만 넘긴다.
+- **[제안]** 다이어그램 울타리(` ```mermaid ` 등)는 서버가 그림으로 그려 답 끝에 붙인다(R3, §3.11). 스레드에 앞서 올라온 파일은 Keeper 가 골라 읽는다. 내용은 이 턴의 주인이 올린 파일만 준다(F2, §3.12).
 - **[제안]** 층으로 나눠 채운다(§5). 작은 안전 고침과 체감이 큰 것을 앞에 둔다. L1·5a·S1·R1a 는 Draft PR 이 열려 있다(#60315~#60318).
 
 ## 1. 무엇을 읽었나
@@ -87,7 +88,7 @@ Slack 문서에서 에이전트 앱이 받고, 보내고, 그리고, 올리고, 
 | 웹 검색 | 없음. 앱이 가져온다 | 됨. 도구 검색을 거쳐야 보인다 | W1 |
 | 출처 표시 | `citation` 요소(`web`), `context` 블록 | 안 됨. 링크는 본문 글로만 간다 | W1 |
 | 워크스페이스 검색 | `assistant.search.context` | 안 됨 | W2 |
-| 스레드 하나 읽기 | `conversations.replies` | 됨. 글·파일 목록·반응을 준다. 파일 내용은 없다 | F1 |
+| 스레드 하나 읽기 | `conversations.replies` | 됨. 글·파일 목록·반응을 준다. 파일 내용은 없다 | F2 |
 
 ### 2.3 리치 입력
 
@@ -244,7 +245,7 @@ masc 는 이모지 이름을 그대로 넘기고 「✅ 면 승인」 같은 분
 - 5a(PR #60316, 가지 `feat/attachment-text-contract`): 저장소가 UTF-8 텍스트를 받고, Keeper 는 256 KiB 까지 읽는다. 12-17 리뷰 P1(텍스트 첨부가 비밀 가림을 건너뜀)과 P2(`text/html` 문서가 provider 로 감)를 고쳤다.
 - 5b: 내려받기를 3초 ack 밖, 턴 시작으로 옮긴다. hard cut 으로 `connector_attachments` 를 `{kind:"slack_file"}` 로 바꾼다(사용자 결정 12-14).
 - 더하는 것: Slack Connect 가 가린 파일은 `files.info` 로 다시 읽는다.
-- 더하는 것: `keeper_surface_read mode=thread` 가 메시지마다 파일 id·이름·크기와 반응을 같이 준다. Keeper 는 그중 하나를 골라 읽을 수 있다.
+- 더하는 것: `keeper_surface_read mode=thread` 가 메시지마다 파일 id·이름·크기와 반응을 같이 준다. Keeper 는 그중 하나를 골라 읽을 수 있다. 내용은 이 턴의 주인이 올린 파일만 준다(§3.12 F2).
 - **손님 파일**(사용자, 12-17 「읽을 수 있으면 읽어야지」): 두 가지를 같이 한다.
   - 손님 walk 는 손님이 올린 파일 내용을 읽는다. 손님 walk 에는 도구가 없어서, 파일 내용이 무엇을 시켜도 할 수 있는 일이 없다.
   - 도구가 있는 주인 턴에는 손님 파일 내용을 넣지 않는다. 이름·종류·크기 한 줄만 넘긴다. 주인 턴이 스레드를 읽을 때 손님 파일이 프롬프트 주입 통로가 되지 않는다.
@@ -339,6 +340,104 @@ masc 는 이모지 이름을 그대로 넘기고 「✅ 면 승인」 같은 분
 Slack 이 그룹 DM 의 멘션을 `app_mention` 으로도 보내는지는 문서에 없다. 둘 다 와도 같은 메시지는 한 번만 받는다(`slack_attention_key`).
 코드는 이미 `mpim` 을 읽는다(`slack_gateway_state.ml` 의 `Group_direct_message`). 운영자는 앱을 다시 설치해야 한다.
 
+### 3.11 R3 — 다이어그램 울타리를 그림으로 보낸다
+
+- 대시보드는 다이어그램 울타리를 그림으로 그린다. ` ```mermaid ` 를 비롯해 `keeper_chat_blocks.ml` 의 `is_pele_diagram_fence` 가 고르는 이름(`pie`·`gantt`·`timeline` 등 26개)은 저장될 때 `Mermaid` 블록이 된다. Slack 에서는 모두 코드로 보인다.
+- 그리는 프로그램은 이미 있다. `masc-pele`(`tools/pele`, Pele 1.13.0 + resvg)은 JSON 요청 하나를 stdin 으로 받아 PNG 를 stdout 으로 낸다. 브라우저를 띄우지 않고 링크·외부 이미지를 열지 않는다.
+- 12-19 개발 호스트 실측: 노드 4개 flowchart(한국어 이름표)를 같은 요청으로 세 번 그렸다. 9.0초(첫 번째)·4.5초·3.8초가 걸렸다. 357×152 PNG 이고 한국어가 그려졌다. 요청과 명령은 이 절을 더한 PR 본문에 있다.
+
+**길**
+
+1. 지금 다이어그램 이름 목록은 두 벌이다. 대시보드의 `is_pele_diagram_fence` 는 대소문자를 가리고, TUI 의 `fence_kind`(`lib/masc_tui/ui/markdown.ml`)는 가리지 않는다. R3 은 공용 모듈에 목록 하나를 두고 대시보드·TUI·Slack 이 그것을 부른다. 대소문자는 가리지 않는다.
+2. 스트림이 닫힌 다이어그램 울타리를 만나면 그 자리에서 글에서 뺀다. R2a 의 `Keeper_chat_slack_chart.split` 이 차트 울타리를 빼는 것과 같은 규칙이다. 끝나지 않은 울타리는 스트림에 싣지 않는다.
+3. 뺀 울타리는 비밀을 가린 본문(`keeper_chat_slack.ml` 의 `redact`)으로 바로 그리기 시작한다. 턴이 이어지는 동안 그리므로 답 끝에서 기다리는 시간이 줄어든다. 다 그린 그림은 가린 본문을 열쇠로 둔다. 마지막 글을 짤 때 같은 울타리를 그 열쇠로 찾는다.
+   - 열쇠에 없는 울타리는 그때 그린다. 마지막 글은 전체를 가린 뒤 조각으로 나누므로(`reply_pieces`), 긴 울타리가 조각 경계에서 잘리면 열쇠가 달라질 수 있다.
+4. 다 그린 PNG 는 채널에 공유하지 않고 올린다(리치 RFC §3.2 층 2 의 `channel_id` 없는 `completeUploadExternal`). 받은 file id 로 `image` 블록(`slack_file {id}`)을 만든다. `alt_text` 는 가린 본문의 첫 줄이다.
+5. 그림 블록은 울타리가 나온 조각의 메시지 끝에 붙는다. 스트림한 첫 조각이면 `chat.stopStream` 의 `blocks` 다. 뒤 조각과 스트림 없는 답이면 그 메시지의 `content_blocks_of_text` 다. R2a 의 차트와 같고, 차트와 섞이면 답에 나온 순서를 따른다.
+6. 그리지 못한 울타리는 그 메시지 끝에 코드 블록으로 붙이고 이유를 한 줄 단다(`_Slack did not draw this diagram: <이유>._`). 글 가운데로 되돌리지 않는다. 그래야 이미 스트림한 글이 마지막 글의 앞부분으로 남는다.
+
+**그리는 곳과 수명**
+
+- 서버가 `masc-pele` 을 PATH 에서 찾아 Eio 프로세스로 띄운다. `keeper_music_render.ml` 이 `masc-alphatex` 를 띄우는 방식과 같다.
+- 그리기는 그 턴의 switch 아래서 돈다. `keeper_chat_slack.ml` 은 지금 switch 를 받지 않으므로 인자로 더한다.
+- 턴이 중단되면(세션 멈춤 버튼, 대시보드 멈춤, Steer) 그 switch 가 실패하고 그리던 프로세스도 끝난다.
+- 사람이 Slack 스트림만 멈춘 경우(`Stopped_by_user`)는 답이 그대로 나가므로 그림도 붙는다.
+- 스트림을 지우고 다시 보내도(`discard_stream_for_replacement`) 다 그린 그림과 그리기를 버리지 않는다. 같은 울타리가 새 스트림이나 마지막 글에 다시 나오면 열쇠로 찾아 쓴다.
+- 턴이 끝나면 마지막 글에 없는 열쇠의 그림과 그리기를 버린다.
+- 요청·응답 규약(`masc-pele-protocol:2` 영수증, `scene`)은 지금 TUI 의 `lib/masc_tui/app/pele.ml` 안에 있다. 서버는 TUI 라이브러리에 기대지 않는다. 그래서 규약의 순수한 부분을 공용 모듈로 옮긴다. 울타리 이름에서 요청 만들기, scene 을 JSON 으로 쓰기, 영수증 확인이 여기에 든다. 프로세스를 띄우는 쪽만 TUI(Unix)와 서버(Eio)가 따로 갖는다.
+- `masc-pele` 이 없으면 울타리는 코드로 남고 이유 줄은 「`masc-pele` is not installed」다. 설치는 `scripts/install-pele.sh` 이고 Node.js 22 이상이 필요하다.
+
+**한도**
+
+- runtime.toml 에 `[slack_diagrams]` 를 새로 둔다. 울타리 본문 크기, 그리는 시간, PNG 크기, 서버 전체에서 동시에 그리는 수, 이 네 값이다.
+- 한 턴은 그림을 하나씩 차례로 그린다. 동시 수 상한은 턴이 여럿일 때 CPU 를 지킨다.
+- 시간 상한은 동시 수 자리를 기다린 시간까지 센다. 그래서 답 끝에서 그림을 기다리는 시간은 시간 상한을 넘지 않는다.
+- 메모리는 따로 재지 않는다. 본문 크기 상한이 큰 그림을 먼저 막는다.
+- 메시지 하나의 블록은 50개까지다(`keeper_chat_slack.ml` 의 `slack_max_blocks`). 글·차트·그림·이벤트·피드백 블록을 모두 세어 넘으면, 넘는 그림은 그 메시지 끝에 코드로 남는다. `limit_blocks_for_slack` 은 끝을 잘라 내므로 그보다 먼저 센다.
+
+**보안**
+
+- 울타리 본문은 모델이 쓴 글이라 비밀과 프롬프트 주입이 실릴 수 있다. 그래서 가린 본문으로 그린다(길 3). 글로 가는 Slack 길이 모두 `redact` 를 거치는 것과 같다.
+- `masc-pele` 은 오프라인이고 링크·외부 이미지를 열지 않는다. 그리는 동안 밖으로 나가는 요청이 없다.
+- 크기·시간·동시 수 상한이 큰 다이어그램으로 CPU 를 오래 잡는 것을 막는다.
+
+**순서와 남은 확인**
+
+- R3 은 R2b(리치 RFC 층 2, 공유하지 않고 올리기 + `image` 블록)가 main 에 들어간 뒤에 한다.
+- `slack_file` `image` 블록을 `chat.stopStream` 의 `blocks` 로 보내 본 적이 없다. 리치 RFC §6 은 스트림 블록으로 `data_table`·`table`·`data_visualization`·`carousel`·`actions` 만 쟀다. Slack 은 블록 하나를 거절하면 모두 거절하므로 차트까지 같이 사라진다. R3 전에 잰다.
+- 리치 RFC §8 의 열린 질문이 R3 에도 걸린다. 워크스페이스 주인이 아닌 사람에게 공유하지 않은 파일의 그림이 보이는지 아직 재지 않았다. 안 보이면 그림을 스레드에 파일로 공유하는 길로 바꾼다. 그러면 그림은 답 아래 별도 메시지가 된다.
+
+**고르지 않은 길**
+
+- Keeper 가 그림 도구를 불러 PNG 첨부를 만들게 하는 길. 이미 있는 첨부 → Slack 파일 길을 그대로 쓴다는 장점이 있다. 그러나 Keeper 가 Slack 에 맞춰 답을 달리 써야 한다. 대시보드에서는 같은 울타리가 이미 그림이라, 같은 답이 화면마다 다르게 보이는 일을 Keeper 에게 떠넘긴다.
+
+### 3.12 F2 — 스레드에 앞서 올라온 파일을 골라 읽는다
+
+어제 스레드에 올라온 PDF 를 오늘 Keeper 에게 물으면, Keeper 는 파일 이름만 안다.
+§3.4 F1 은 「Keeper 가 그중 하나를 골라 읽을 수 있다」고 적었지만 그 길이 없다.
+
+- **[사실]** 스레드 읽기(`keeper_surface_read` `mode=thread`)는 글마다 `ts` 와 파일의 `id`·`name`·`mimetype`·`size` 를 준다(`keeper_slack_thread_read.ml` 의 `file_json`). 비공개 주소는 앱 토큰이 있어야 열려서 일부러 뺐다.
+- **[사실]** 턴을 연 메시지의 파일은 `Server_slack_inbound_files.load` 가 내려받아 첨부 저장소에 둔다. 종류별 상한(그림 `vision.max_image_bytes`, 문서·소리 `Attachment_store.max_bytes`, 영상 `Attachment_store.max_video_bytes`)과 `[slack_files] download_deadline_sec` 을 쓴다.
+- **[사실]** 도구 결과는 글만이 아니다. `Keeper_tool_execution.t` 의 `content_blocks` 가 모델에 간다. `keeper_image_read` 가 이미 그림 블록을 돌려준다.
+- **[사실]** 모델이 문서·소리 블록을 받지 못하면 `Keeper_media_reading` 이 그 블록을 글로 읽어 넘긴다. 도구 결과 안의 블록도 읽는다(`keeper_media_reading.ml` 의 `ToolResult` 갈래).
+- **[사실]** 스레드 읽기는 글마다 쓴 사람의 자리를 단다(`Outside_text_writer.writer` 가 `Principal` 또는 `Standing`). 이 자리는 `proofs/outside_text` 가 증명한 `Outside_text_laws.standing_of` 에서 나온다.
+
+**길**
+
+1. `keeper_surface_read` 에 `mode=file` 을 더한다. 인자는 `mode=thread` 와 같은 `surface`·`channel_id`·`thread_ts` 에 파일이 달린 글의 `ts`, 그리고 `file_id` 를 더한 다섯이다.
+2. masc 는 그 글 하나를 Slack 에서 다시 읽는다(`Slack_rest_client.thread_message_at`, `conversations.replies` 에 `oldest`·`latest` 를 그 `ts` 로 둔 창). `mode=thread` 와 같은 앱 토큰과 같은 채널 확인(`slack_reaction_channel_with_route`)을 거친다.
+   - 그 글이 없거나, 그 글의 스레드가 `thread_ts` 가 아니거나, 그 글에 `file_id` 가 없으면 거절한다.
+   - 그래서 id 만 알아서는 봇이 볼 수 있는 다른 파일을 읽지 못한다. 긴 스레드도 Slack 을 한 번 부른다.
+3. 내려받기 전에 그 글을 쓴 사람의 자리를 본다(`Outside_text_writer.writer`). `Principal`(이 턴의 주인)이 아니면 내려받지 않는다. 이름·종류·크기·쓴 사람 자리 한 줄을 성공 결과로 돌려준다. 그래서 남이 올린 바이트는 저장소에 들어오지 않는다. §3.4 의 사용자 결정(손님 파일은 주인 턴에 한 줄)을 남이 올린 파일 전체로 넓힌 것이다.
+4. 파일 하나를 읽는 일은 턴 시작 읽기와 같은 함수가 한다. 지금 `Server_slack_inbound_files` 안에 있는 파일 하나 읽기를 `lib/keeper` 로 옮기고 두 길이 함께 부른다. 종류 고르기, 상한, HEIC 미리보기, `files.info` 다시 읽기가 여기에 든다. `lib/server` 는 이미 `lib/keeper` 를 부르므로 방향이 맞다.
+5. 내려받은 바이트는 턴 시작 읽기처럼 `Attachment_store.put ~origin:Connector_inbound` 로 둔다. 같은 바이트는 같은 id(sha256)라 두 번 읽어도 한 벌이다.
+6. 모델에게 줄 블록은 `keeper_image_read` 처럼 `Llm_provider.Types.content_block` 을 Base64 로 직접 만든다. 종류는 F1 과 같이 `Attachment_store` 가 고른다. 그림은 `Image`, PDF·Office 문서(HWP·DOCX·XLSX·PPTX 등 `Document_format`)·글 파일은 `Document`, 소리는 `Audio` 블록이다. 이 블록을 받지 못하는 모델에는 `Keeper_media_reading` 이 글로 읽어 넘긴다.
+7. 읽지 못하면 이유를 Keeper 에게 돌려준다. 그 글이 스레드에 없음, 그 글에 그 파일이 없음, 상한을 넘는 크기, 기한 초과, 내려받기 실패, 영상(도구 결과에 실을 블록이 없음)이 각각 다른 갈래다.
+
+**한도**
+
+- 한 번에 파일 하나를 읽는다. 상한은 턴 시작 읽기와 같은 값이다. 기한은 같은 `[slack_files] download_deadline_sec` 을 파일 하나마다 새로 잰다.
+
+**계정이 꺼진 설치**
+
+- 계정이 꺼진 설치에서는 `Outside_text_writer.read_facts` 가 모든 사실을 `Not_read` 로 둔다. 그러면 어떤 글도 `Principal` 이 아니어서 `mode=file` 은 늘 한 줄만 준다.
+- F1 은 같은 설치에서도 턴을 연 글의 파일을 읽는다. 그 글은 턴을 연 사람이 썼기 때문이다. F2 는 남의 파일을 가를 근거가 없는 설치에서 내용을 주지 않는다. 두 길이 다른 것은 이 차이 때문이다.
+
+**보안**
+
+- 비공개 주소는 여전히 Keeper 에게 주지 않는다. masc 가 토큰으로 받는다. `Slack_rest_client.download_private_file` 은 slack.com 밖으로 토큰을 보내지 않는다.
+- 남이 올린 파일은 내려받지도 않는다(길 3). 손님 파일은 손님 walk 가 턴 시작 때 읽는다(§3.4).
+- 쓴 사람은 파일이 달린 글을 쓴 사람이다. `Slack_file_object` 에는 올린 사람 칸이 없다. 주인이 남의 파일을 자기 글로 다시 공유하면 주인 파일로 본다. 그 파일을 고른 사람이 주인이기 때문이다.
+
+**고르지 않은 길**
+
+- 내려받기만 하고 첨부 id 를 돌려주는 길. 그림은 `keeper_image_read` 로 이어 읽을 수 있다. 그러나 PDF·글 파일을 읽는 Keeper 도구가 없어서 그 둘은 다시 막힌다. 도구를 두 번 부르는 일도 Keeper 에게 떠넘긴다.
+
+**열린 질문**
+
+- 링크된 동료(`Linked_person`)가 올린 파일도 한 줄만 줄 것인가. 아니면 남의 글처럼 읽게 하고, 밖으로 나가는 행동 전에 묻게 할 것인가(`RFC-a-turn-that-read-others-text-asks-before-acting-outward`).
+- 계정이 꺼진 설치에서 F2 로 내용을 줄 근거를 무엇으로 삼을 것인가. 지금 설계로는 한 줄만 준다.
+
 ## 4. 하지 않는 것
 
 지금 층에 넣지 않는다. §5 층이 끝나고 잰 뒤 다시 본다.
@@ -365,7 +464,8 @@ Slack 이 그룹 DM 의 멘션을 `app_mention` 으로도 보내는지는 문서
 | E1 | 턴 상태 반응 | 채널 멘션 하나에 👀→⏳→✅ 가 차례로 보이고 끝나면 ✅ 만 남는다. 실패는 ❌, 멈춤은 ⏹️ 다. `[slack.status_reactions]` 에 더한 이모지도 같이 달리고 떨어진다. 반응 실패는 operation 상태를 바꾸지 않는다 |
 | F1 | 받은 파일 모두 읽기(리치 RFC 층 5b) | PDF·CSV·PNG 를 보낸 턴에서 Keeper 가 셋의 내용을 말한다. 손님이 올린 CSV 는 손님 walk 가 읽고, 주인 턴의 스레드 읽기에는 이름·종류·크기 한 줄만 있다 |
 | E2 | 사람 반응을 입력으로 | Keeper 답에 👍 를 달면 Keeper 턴이 열리고 입력에 그 반응이 있다. 다른 메시지 반응과 다른 Keeper 앱의 E1 반응으로는 턴이 안 열린다. 워크스페이스가 만든 이모지를 Keeper 가 이름으로 찾아 단다 |
-| R2 | 차트(리치 RFC 층 2 포함) | ` ```chart ` 가 든 답이 한 메시지에 `data_visualization` 으로 그려진다 |
+| R2a | 답 차트 | ` ```chart ` 가 든 답이 한 메시지에 `data_visualization` 으로 그려진다 |
+| R2b | 블록과 파일을 한 메시지로(리치 RFC 층 2) | 리치 RFC §5 층 2 의 확인 줄 |
 | R1c | 고침·지움 기록 | 사람이 고친 메시지가 주변 기록에 새 글로 남는다. masc 가 고친 승인 글은 남지 않는다 |
 | W1 | 출처와 웹 검색 실림 | 웹 검색을 쓴 답 끝에 출처 링크가 있다. 일주일 호출 수가 PR 에 있다 |
 | K1 | Slack 스킬 | `keeper_capability_search` 가 「Slack 표」로 이 스킬을 찾는다 |
@@ -373,6 +473,8 @@ Slack 이 그룹 DM 의 멘션을 `app_mention` 으로도 보내는지는 문서
 | R1b | `rich_text` 읽기 | 잰 결과가 PR 에 있다. 만들면 코드 언어가 Keeper 입력에 있다 |
 | W2 | Slack 안 검색 — 미룸(§3.8) | 저장하지 않는 도구 결과와 답 글 보관 범위가 정해진 뒤. 검색 결과 문장을 Keeper 가 답에 그대로 옮겨도 대화 기록·blob 어디에도 남지 않는다 |
 | G1 | 그룹 DM | 그룹 DM 의 멘션에 Keeper 가 답한다 |
+| F2 | 스레드에 앞서 올라온 파일 읽기(§3.12) | 계정을 쓰는 설치에서, 주인이 PDF 를 올린 스레드에서 다음 턴의 Keeper 가 `mode=file` 로 그 PDF 내용을 말한다. 손님이 올린 CSV 는 한 줄만 받는다. 스레드에 없는 file id 는 거절된다 |
+| R3 | 다이어그램 그림(§3.11), R2b 뒤 | ` ```mermaid ` 가 든 답 끝에 그림이 붙고 글에는 울타리가 없다. 그림 안에 비밀이 있으면 가려져 그려진다. `masc-pele` 이 없는 호스트에서는 코드와 이유 한 줄이 붙는다 |
 
 순서의 까닭:
 

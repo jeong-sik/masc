@@ -260,6 +260,53 @@ let test_prune_shared_jsonl_stores_production_geometry () =
     "stale manifest rotation removed" false (Sys.file_exists manifest_old);
   Alcotest.(check bool) "fresh manifest kept" true (Sys.file_exists manifest_fresh)
 
+(* The patchbay rack counts the passage lines and shows the time of the
+   oldest one. A pass that removes passage day files announces [patchbay] once,
+   however many it removed; a pass that removes only other stores' files, or
+   nothing, does not. *)
+let test_passage_prune_announces_the_patchbay () =
+  let module Store = Dated_jsonl.Store in
+  let base_path = fresh_dir "masc_passage_prune" in
+  let masc_root = Common.masc_dir_from_base_path ~base_path in
+  let root = Store.root_of_masc_dir masc_root in
+  let old_day_file location ~days_ago =
+    let dated = Store.dated_path location ~ts:(Unix.gettimeofday () -. (days_ago *. 86_400.)) in
+    Fs_compat.mkdir_p (Filename.dirname dated.path);
+    Out_channel.with_open_text dated.path (fun oc -> output_string oc "{}\n");
+    dated.path
+  in
+  let prune () = ignore (SM.prune_shared_jsonl_stores ~days:30 ~masc_root : int) in
+  let heard = ref 0 in
+  let id = Printf.sprintf "passage-prune-patchbay-%d" (Unix.getpid ()) in
+  Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id
+    ~callback:(fun (event : Masc.Sse.external_event) ->
+      match event.ext_payload with
+      | `Assoc fields
+        when List.assoc_opt "type" fields
+             = Some (`String Masc.Workspace_dataset_event.event_type)
+             && Masc.Workspace_dataset_event.of_fields fields
+                = Ok Masc.Workspace_dataset_event.Patchbay ->
+          incr heard
+      | _ -> ())
+    ();
+  Fun.protect
+    ~finally:(fun () -> Masc.Sse.unsubscribe_external id)
+    (fun () ->
+      let costs = old_day_file (Store.at root Store.Root.Costs) ~days_ago:400. in
+      prune ();
+      Alcotest.(check bool) "the old costs day file is gone" false (Sys.file_exists costs);
+      Alcotest.(check int) "another store's removed day does not announce the patchbay" 0 !heard;
+      let passages = Store.at root Store.Root.Patchbay_passages in
+      let files =
+        [ old_day_file passages ~days_ago:400.; old_day_file passages ~days_ago:401. ]
+      in
+      prune ();
+      Alcotest.(check (list bool)) "both old passage day files are gone" [ false; false ]
+        (List.map Sys.file_exists files);
+      Alcotest.(check int) "removing passage day files announces the patchbay once" 1 !heard;
+      prune ();
+      Alcotest.(check int) "a pass that removed nothing does not announce" 1 !heard)
+
 (* An excluded keeper is named; the names a base path declares are the .toml
    basenames of its keepers directory, and every other file there (memory
    stores share the directory) declares nobody. *)
@@ -1109,5 +1156,7 @@ let () =
             test_keeper_scoped_flat_store_list_is_ssot;
           Alcotest.test_case "production geometry round-trip" `Quick
             test_prune_shared_jsonl_stores_production_geometry;
+          Alcotest.test_case "removing passage day files announces the patchbay" `Quick
+            test_passage_prune_announces_the_patchbay;
         ] );
     ]

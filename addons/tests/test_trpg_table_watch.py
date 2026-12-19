@@ -171,16 +171,26 @@ class Served(unittest.TestCase):
 
     def test_the_campaigns_are_listed_the_last_first_and_named_in_their_language(self):
         self.next_campaign()
-        status, body = self.json("/api/campaigns?after=0&limit=10")
+        status, body = self.json("/api/campaigns?limit=10")
         self.assertEqual(status, 200)
         self.assertEqual((body["total"], body["current"]), (2, 2))
-        self.assertEqual([(campaign["number"], campaign["label"]) for campaign in body["campaigns"]],
-                         [(2, "2 · 진행 중"), (1, "1 · 운영자가 끝냄 · 점수 25")])
-        self.assertIsNone(body["campaigns"][0]["result"])
-        self.assertEqual(body["campaigns"][1]["result"]["ending"], "stopped_by_operator")
-        status, rest = self.json("/api/campaigns?after=1&limit=10")
-        self.assertEqual((status, rest["total"], [campaign["number"] for campaign in rest["campaigns"]]), (200, 2, [1]))
-        for query in ("after=0&limit=0", "after=0", "after=-1&limit=1", "after=0&limit=1&campaign=1"):
+        # Each campaign as the picker shows it: the tallies themselves are trpg_table's.
+        self.assertEqual(body["campaigns"], [{"number": 2, "label": "2 · 진행 중", "opened": None},
+                                             {"number": 1, "label": "1 · 운영자가 끝냄 · 점수 25", "opened": None}])
+        status, first = self.json("/api/campaigns?limit=1")
+        self.assertEqual((status, [campaign["number"] for campaign in first["campaigns"]]), (200, [2]))
+        # A campaign that opens between two pages moves none from one page to the next.
+        for make in (lambda: self.flow.end(6.0),
+                     lambda: self.flow.open("request-3", "네 도적", GOAL, Then.STOP, "ko", (), 7.0)):
+            outcome = make()
+            assert not isinstance(outcome, Refused), outcome
+            self.flow.write(outcome)
+        self.frames.refresh()
+        status, rest = self.json("/api/campaigns?before=2&limit=10")
+        self.assertEqual((status, rest["total"], [campaign["number"] for campaign in rest["campaigns"]]), (200, 3, [1]))
+        self.assertEqual(self.json("/api/campaigns?before=1&limit=10")[1]["campaigns"], [])
+        for query in ("limit=0", "before=1", "before=0&limit=1", "after=0&limit=1", "before=-1&limit=1",
+                      "before=1&limit=1&campaign=1"):
             with self.subTest(query=query):
                 self.assertEqual(self.json(f"/api/campaigns?{query}")[0], 400)
 
@@ -200,15 +210,15 @@ class Served(unittest.TestCase):
             self.flow.write(outcome)
         self.frames.refresh()
         # The lines are in the last campaign's language, as the package words them.
-        self.assertEqual(self.json("/api/campaigns?after=0&limit=10")[1]["designs"], ["다음 캠페인 2 · 설계를 기다리는 중"])
+        self.assertEqual(self.json("/api/campaigns?limit=10")[1]["designs"], ["다음 캠페인 2 · 설계를 기다리는 중"])
         self.proposed(5.0, 5)
-        self.assertEqual(self.json("/api/campaigns?after=0&limit=10")[1]["designs"],
+        self.assertEqual(self.json("/api/campaigns?limit=10")[1]["designs"],
                          ["다음 캠페인 2", "제안 2-1 · 목표 6 위험 5 · 난이도 10~15 · 위험 칸 5"])
         opened = self.flow.open_designed("request-2", ProposalId(2, 1), Then.STOP, "ko", (), 6.0)
         assert not isinstance(opened, Refused), opened
         self.flow.write(opened)
         self.frames.refresh()
-        listed = self.json("/api/campaigns?after=0&limit=10")[1]
+        listed = self.json("/api/campaigns?limit=10")[1]
         self.assertEqual([(c["number"], c["label"], c["opened"]) for c in listed["campaigns"]],
                          [(2, "2 (제안 2-1) · 진행 중", "제안 2-1 · 위험 칸 5"), (1, "1 · 운영자가 끝냄 · 점수 25", None)])
         # Campaign 3 opens next, directly, and nothing is proposed for it.
@@ -217,7 +227,8 @@ class Served(unittest.TestCase):
     def test_a_proposal_is_said_on_the_stream_and_a_design_log_that_cannot_be_read_stops_only_the_designs(self):
         stream = self.request("/api/live?after=0")
         table, _ = self.events(stream, 2)
-        self.assertEqual((table["event"], json.loads(table["data"])["designed"]), ("table", 0))
+        # The campaign opened before the stream: the list changed once.
+        self.assertEqual((table["event"], json.loads(table["data"])["listed"]), ("table", 1))
         # The campaign ends asking for a design: the slot says it waits, and no line of the design log changed.
         for make in (lambda: self.flow.set_then(Then.DESIGN, 4.0), lambda: self.flow.end(4.5)):
             outcome = make()
@@ -225,23 +236,44 @@ class Served(unittest.TestCase):
             self.flow.write(outcome)
         self.frames.refresh()
         said = [event for event in self.events(stream, 3) if event["event"] != "frame"]
-        self.assertEqual([(event["event"], json.loads(event["data"])) for event in said], [("design", {"designed": 1})])
-        self.assertEqual(self.json("/api/campaigns?after=0&limit=10")[1]["designs"], ["다음 캠페인 2 · 설계를 기다리는 중"])
+        self.assertEqual([(event["event"], json.loads(event["data"])) for event in said], [("list", {"listed": 2})])
+        self.assertEqual(self.json("/api/campaigns?limit=10")[1]["designs"], ["다음 캠페인 2 · 설계를 기다리는 중"])
         self.proposed(5.0, 5)
         said, = self.events(stream, 1)
-        self.assertEqual((said["event"], "id" in said, json.loads(said["data"])), ("design", False, {"designed": 2}))
+        self.assertEqual((said["event"], "id" in said, json.loads(said["data"])), ("list", False, {"listed": 3}))
         # A stream that starts again names the count with the edition, so a page away meanwhile reads the list.
         again = self.request("/api/live?after=0")
-        self.assertEqual(json.loads(self.events(again, 1)[0]["data"])["designed"], 2)
+        self.assertEqual(json.loads(self.events(again, 1)[0]["data"])["listed"], 3)
         (self.state / "trpg-table" / "designs" / "log.jsonl").write_text('{"kind": "design_rejected"}\n',
                                                                       encoding="utf-8")
         self.frames.refresh()
-        self.assertEqual(self.events(stream, 1)[0]["event"], "design")
-        status, listed = self.json("/api/campaigns?after=0&limit=10")
+        self.assertEqual(self.events(stream, 1)[0]["event"], "list")
+        status, listed = self.json("/api/campaigns?limit=10")
         self.assertEqual((status, listed["total"], listed["designs"][0]), (200, 1, "다음 캠페인 2 · 설계를 기다리는 중"))
         self.assertIn("design_rejected", listed["designs"][1])
         self.assertEqual(len(listed["designs"]), 2)
         self.assertEqual(self.json("/api/frames?after=0&limit=1")[0], 200)
+
+    def test_a_campaign_that_ends_is_said_on_the_stream_so_the_list_names_how(self):
+        stream = self.request("/api/live?after=0")
+        self.events(stream, 2)
+        outcome = self.flow.end(4.0)
+        assert not isinstance(outcome, Refused), outcome
+        self.flow.write(outcome)
+        self.frames.refresh()
+        said = [event for event in self.events(stream, 2) if event["event"] != "frame"]
+        self.assertEqual([(event["event"], json.loads(event["data"])) for event in said], [("list", {"listed": 2})])
+        self.assertEqual(self.json("/api/campaigns?limit=10")[1]["campaigns"][0]["label"], "1 · 운영자가 끝냄 · 점수 25")
+
+    def test_an_ended_campaign_is_read_from_its_own_log_when_the_last_one_cannot_be_read(self):
+        self.next_campaign()
+        with (self.state / "trpg-table" / "campaigns" / "2" / "log.jsonl").open("a", encoding="utf-8") as log:
+            log.write('{"events": [{"kind": "retired"}]}\n')
+        self.frames.refresh()
+        self.assertEqual(self.json("/api/frames?after=0&limit=10")[0], 500)
+        self.assertEqual(self.json("/api/frames?after=0&limit=10&campaign=2")[0], 500)
+        status, ended = self.json("/api/frames?after=0&limit=10&campaign=1")
+        self.assertEqual((status, ended["edition"]), (200, "w.c1"))
 
     def test_an_ended_campaign_is_served_by_its_number_and_the_last_one_by_default(self):
         written = self.written()
@@ -348,13 +380,13 @@ class Served(unittest.TestCase):
 
     def named(self, event: dict[str, str]) -> dict[str, Any]:
         """The edition and the count a `table` event names, beside the page
-        served and how many times the design slot changed, which no design
-        changes here. It carries no id: the browser goes on naming the last
+        served and how many times the list changed. It carries no id: the browser goes on naming the last
         frame it had."""
         self.assertEqual((event["event"], "id" in event), ("table", False))
         names = json.loads(event["data"])
         self.assertIn(f'data-page="{names.pop("page")}"'.encode(), self.request("/").read())
-        self.assertEqual(names.pop("designed"), 0)
+        # How many times the list changed is said on its own: the tests of the list count it.
+        self.assertIsInstance(names.pop("listed"), int)
         return names
 
     def test_the_stream_names_the_edition_then_sends_the_newest_frame_then_each_new_one(self):
@@ -527,7 +559,9 @@ class Port(unittest.TestCase):
             row = watch.observed()
             self.assertEqual((row["lane_id"], row["subject_id"], row["fields"]),
                              (LANE, "screen", {"state": "unavailable", "text": sentence(Why.PORT_TAKEN, port)}))
-            self.assertIn(str(port), row["fields"]["text"])
+            fields = row["fields"]
+            assert isinstance(fields, dict)
+            self.assertIn(str(port), fields["text"])
             holder.close()
             deadline = time.monotonic() + DEADLINE_SECONDS
             while isinstance(watch.screen(), Unavailable) and time.monotonic() < deadline:

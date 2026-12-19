@@ -156,7 +156,10 @@ frame-progress, fusion-compute, fusion-report, fusion-results, hitl-auto-judge, 
 
 - 워커는 `server.py` 122줄뿐이다. 나머지는 운영자가 masc 밖에서 돌리는 브리지다. `hub.py`(824)와 `bridge.py`(3,645)가 UDP·OSC·MQTT·MIDI 같은 22가지 신호를 서명한 webhook 으로 넘긴다(`addons/signal-triggers/lane.toml:82`).
 - 브리지는 `masc-addon-worker signal-hub` 와 `signal-bridge` 하위 명령이 된다. Python 은 표준 라이브러리와 OS 명령만 썼다. OCaml 도 masc 가 이미 쓰는 것(`tls-eio`, `ca-certs`, `dune-project:135~139`) 밖의 의존을 들이지 않는다.
-- 대시보드가 운영자에게 보여 주는 명령(`dashboard/src/workspaces/runtime/addon-webhooks.ts:751`, `:961`)을 같은 PR 에서 바꾼다. 패키지 id 는 그대로라 `lib/lane_webhook_config.ml:42` 와 Patchbay 서랍·트리거 마법사는 바뀌지 않는다.
+- 이 층은 PR 여럿으로 나눈다. 첫 PR 이 워커와 실린 패키지를 옮기고, 뒤 PR 들이 브리지를 옮긴다.
+- 대시보드가 운영자에게 보여 주는 브리지 명령(`dashboard/src/workspaces/runtime/addon-webhooks.ts:751`, `:961`)은 Python 브리지를 지우는 마지막 PR 에서 바꾼다.
+- 패키지 id 는 그대로라 `lib/lane_webhook_config.ml:42` 는 바뀌지 않는다.
+- Patchbay 서랍과 트리거 마법사는 새 모듈을 `package = "signal-triggers"` 로 적는다. webhook 원본은 `package = "webhook"` 이다. 서버가 싣는 패키지라 복사한 `manifest_path` 를 찾지 않는다.
 
 ### 7층: 실린 컨테이너 패키지와 나머지 둘
 

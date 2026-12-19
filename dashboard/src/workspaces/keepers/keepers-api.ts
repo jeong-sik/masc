@@ -135,6 +135,7 @@ import {
   dedupeHistoryToolRows,
   formatNativeCompletionSummary,
   formatNativeProgressLabel,
+  type InternalViewMode,
 } from './chat-blocks'
 import { decodeOpenActivities } from './turn-open-work'
 import {
@@ -2718,14 +2719,19 @@ export function fetchKeeperToolResultApi(
   )
 }
 
+/** `broadcasts: 'hidden'` asks the server to leave out fleet broadcasts that
+ *  name no Keeper and fill the page with other rows. The page then says how
+ *  many it left out. Without it the server sends every row. */
 export function fetchKeeperChatHistoryPageApi(
   keeper: string,
   cursor?: string,
   limit = 40,
   signal?: AbortSignal,
+  broadcasts: InternalViewMode = 'shown',
 ): Promise<Result<ChatHistoryPage, ApiError>> {
   const params = new URLSearchParams({ limit: String(limit) })
   if (cursor) params.set('cursor', cursor)
+  if (broadcasts === 'hidden') params.set('broadcasts', 'hidden')
   return apiGet<ChatHistoryPage>(
     `/api/v1/keepers/${encodeURIComponent(keeper)}/chat/history/page?${params.toString()}`,
     {
@@ -2738,10 +2744,15 @@ export function fetchKeeperChatHistoryPageApi(
           .map(decodeHistoryRow)
           .filter((m): m is ChatTranscriptEntry => m !== null)
         const messages = dedupeHistoryToolRows(decoded)
+        const omitted = raw.omitted_broadcasts
+        if (omitted !== undefined && !(typeof omitted === 'number' && Number.isInteger(omitted) && omitted >= 0)) {
+          throw new Error('Invalid chat history page')
+        }
         return {
           messages,
           hasMore: raw.has_more === true,
           nextCursor: typeof raw.next_cursor === 'string' && raw.next_cursor.trim() ? raw.next_cursor : null,
+          omittedBroadcasts: omitted ?? 0,
         }
       },
     },

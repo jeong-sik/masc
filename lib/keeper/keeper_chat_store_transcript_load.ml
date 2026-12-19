@@ -216,6 +216,14 @@ let project_history_page_result ~base_dir ~keeper_name
   in
   Ok { history_messages = List.rev messages_rev; next_cursor = page.next_cursor }
 
+let is_unaddressed_broadcast (message : chat_message) =
+  match message.surface, message.mentions with
+  | Some Surface_ref.Broadcast, [] -> true
+  | Some Surface_ref.Broadcast, _ :: _ -> false
+  | Some (Surface_ref.Dashboard _ | Surface_ref.Discord _ | Surface_ref.Slack _
+         | Surface_ref.Webhook _ | Surface_ref.Agent | Surface_ref.Gate _), _
+  | None, _ -> false
+
 let load_history_page_result ~base_dir ~keeper_name ?cursor
       ?(max_total = max_total_lines) () =
   let open Result.Syntax in

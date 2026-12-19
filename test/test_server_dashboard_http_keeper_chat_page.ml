@@ -111,7 +111,7 @@ let cursor_of body =
   | _ -> Alcotest.fail "missing next_cursor"
 
 let page ?max_total config name cursor =
-  match Chat_history.keeper_chat_history_page_json ?max_total config name ~cursor with
+  match Chat_history.keeper_chat_history_page_json ~broadcasts:Chat_history.Broadcasts_shown ?max_total config name ~cursor with
   | Ok page -> page
   | Error error -> Alcotest.fail (Keeper_chat_history_page.error_to_string error)
 
@@ -156,7 +156,7 @@ let test_atomic_replacement_refuses_old_cursor () =
     output_string oc (Yojson.Safe.to_string (row ~content:"replacement" (`At 0.)) ^ "\n");
     close_out oc;
     Unix.rename replacement path;
-    match Chat_history.keeper_chat_history_page_json config name ~cursor with
+    match Chat_history.keeper_chat_history_page_json ~broadcasts:Chat_history.Broadcasts_shown config name ~cursor with
     | Error Keeper_chat_history_page.Stale_cursor -> ()
     | Error error -> Alcotest.fail (Keeper_chat_history_page.error_to_string error)
     | Ok _ -> Alcotest.fail "a replaced transcript accepted its old cursor")
@@ -166,7 +166,7 @@ let test_malformed_row_fails_the_whole_page () =
   with_lane "chat-exact-malformed"
     [ row ~content:"valid" (`At 1.); `Assoc ["id", `String "invalid"; "role", `String "invented"] ]
     (fun config name ->
-      match Chat_history.keeper_chat_history_page_json config name ~cursor:None with
+      match Chat_history.keeper_chat_history_page_json ~broadcasts:Chat_history.Broadcasts_shown config name ~cursor:None with
       | Error (Keeper_chat_history_page.Invalid_row _) -> ()
       | Error error -> Alcotest.fail (Keeper_chat_history_page.error_to_string error)
       | Ok _ -> Alcotest.fail "partial decode advanced an exact page")
@@ -201,7 +201,7 @@ let test_changed_anchor_and_truncation_refuse_cursor () =
     let cursor = cursor_of (page config name None) in
     let path = chat_path ~base_dir:config.Workspace.base_path ~keeper_name:name in
     let expect_stale () =
-      match Chat_history.keeper_chat_history_page_json config name ~cursor with
+      match Chat_history.keeper_chat_history_page_json ~broadcasts:Chat_history.Broadcasts_shown config name ~cursor with
       | Error Keeper_chat_history_page.Stale_cursor -> ()
       | _ -> Alcotest.fail "changed physical prefix accepted its old cursor"
     in
@@ -251,7 +251,7 @@ let test_oversize_row_is_an_error_instead_of_exhaustion () =
     output_string oc (String.make (4 * 1024 * 1024 + 1) 'x');
     output_char oc '\n';
     close_out oc;
-    match Chat_history.keeper_chat_history_page_json config name ~cursor:None with
+    match Chat_history.keeper_chat_history_page_json ~broadcasts:Chat_history.Broadcasts_shown config name ~cursor:None with
     | Error Keeper_chat_history_page.Row_exceeds_window -> ()
     | _ -> Alcotest.fail "oversize row was skipped or reported as exhaustion")
 ;;
@@ -576,6 +576,69 @@ let test_http_page_get_cache_freshness_and_limit_normalization () =
     Alcotest.(check int) "page cache stays separate from Dashboard_cache" 0 (cache_entries ()))
 ;;
 
+(* A Keeper that only sits in fleet broadcasts has its newest hundreds of rows
+   filled by them. [broadcasts=hidden] fills the page with the other rows, keeps
+   a broadcast that names this Keeper, counts what it left out, and continues
+   from the oldest row it read. *)
+let test_http_page_hides_unaddressed_broadcasts () =
+  with_history_state (fun state config ->
+    let name = "page-broadcasts" in
+    let base_dir = config.Workspace.base_path in
+    let broadcast ?(mentions = []) content ts =
+      `Assoc
+        [ "id", `String content; "role", `String "user"; "content", `String content
+        ; "ts", `Float ts
+        ; "surface", `Assoc [ "kind", `String "broadcast" ]
+        ; "mentions", `List (List.map (fun id -> `String id) mentions) ]
+    in
+    write_lane ~base_dir ~keeper_name:name
+      [ row ~content:"hello" (`At 1.)
+      ; broadcast "b1" 2.
+      ; broadcast ~mentions:[ name ] "named" 3.
+      ; row ~content:"reply" (`At 4.)
+      ; broadcast "b2" 5.
+      ; broadcast "b3" 6.
+      ; broadcast "b4" 7.
+      ; broadcast "b5" 8.
+      ; broadcast "b6" 9. ];
+    let get query =
+      get_history_path state
+        (Printf.sprintf "/api/v1/keepers/%s/chat/history/page?%s" name query)
+    in
+    let omitted body =
+      match field "omitted_broadcasts" body with
+      | Some (`Int n) -> n
+      | Some _ | None -> Alcotest.fail "omitted_broadcasts is not an int"
+    in
+    let st_all, all = get "limit=2" in
+    Alcotest.(check int) "physical page status" 200 st_all;
+    Alcotest.(check (list string)) "physical page keeps broadcasts" [ "b5"; "b6" ]
+      (List.map content_of (messages_of all));
+    Alcotest.(check bool) "physical page has no omitted count" true
+      (Option.is_none (field "omitted_broadcasts" all));
+    let st_head, head = get "limit=2&broadcasts=hidden" in
+    Alcotest.(check int) "hidden head status" 200 st_head;
+    Alcotest.(check (list string)) "hidden head holds the newest other rows"
+      [ "named"; "reply" ] (List.map content_of (messages_of head));
+    Alcotest.(check int) "hidden head counts the rows it left out" 5 (omitted head);
+    let cursor =
+      match field "next_cursor" head with
+      | Some (`String c) -> c
+      | Some _ | None -> Alcotest.fail "hidden head has no next_cursor"
+    in
+    let st_older, older =
+      get (Printf.sprintf "limit=2&broadcasts=hidden&cursor=%s" (Uri.pct_encode ~component:`Query_value cursor))
+    in
+    Alcotest.(check int) "hidden older status" 200 st_older;
+    Alcotest.(check (list string)) "hidden older page continues before the oldest row read"
+      [ "hello" ] (List.map content_of (messages_of older));
+    Alcotest.(check int) "hidden older page counts its broadcast" 1 (omitted older);
+    Alcotest.(check bool) "hidden older page is the last" true
+      (field "has_more" older = Some (`Bool false));
+    let st_bad, _ = get "limit=2&broadcasts=maybe" in
+    Alcotest.(check int) "unknown broadcasts value is refused" 400 st_bad)
+;;
+
 let test_http_cached_head_page_refreshes_redaction () =
   with_history_state (fun state config ->
     let name = "page-cache-redaction" in
@@ -672,6 +735,7 @@ let () =
       ; Alcotest.test_case "adaptive window expands across large rows and cursor anchors" `Quick test_adaptive_window_expands_across_large_rows_and_cursor_anchors
       ; Alcotest.test_case "oversize row fails without skipping" `Quick test_oversize_row_is_an_error_instead_of_exhaustion
       ; Alcotest.test_case "HTTP head page caches fresh reads, invalidates on append, and normalizes limits" `Quick test_http_page_get_cache_freshness_and_limit_normalization
+      ; Alcotest.test_case "HTTP page hides unaddressed broadcasts and continues after them" `Quick test_http_page_hides_unaddressed_broadcasts
       ; Alcotest.test_case "HTTP cached head page refreshes secret redaction" `Quick test_http_cached_head_page_refreshes_redaction
       ; Alcotest.test_case "HTTP cached history and head page refresh connector names" `Quick test_http_history_and_page_refresh_connector_names
       ]

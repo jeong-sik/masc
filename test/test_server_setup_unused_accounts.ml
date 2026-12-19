@@ -252,6 +252,33 @@ let test_the_routes_answer_the_operator () =
                      Yojson.Safe.Util.(
                        to_string (member "client" account) ^ "/" ^ to_string (member "account_id" account)))
                   accounts);
+             let account_line accounts =
+               match accounts with
+               | [ listed ] ->
+                 let line = Yojson.Safe.Util.member "account" listed in
+                 Yojson.Safe.Util.(to_string (member "state" line)),
+                 Yojson.Safe.Util.(
+                   match member "email" line, member "cause" line with
+                   | `String email, _ -> email
+                   | _, `String cause -> cause
+                   | _ -> fail "the account line names neither an email nor a cause")
+               | _ -> fail "one unused home is listed"
+             in
+             check (pair string string) "a home with no login file says why"
+               ("not_read", "source_unavailable") (account_line accounts);
+             let claims = {|{"email":"unused@example.com"}|} in
+             let segment text = Base64.encode_string ~pad:false ~alphabet:Base64.uri_safe_alphabet text in
+             let id_token = segment {|{"alg":"none"}|} ^ "." ^ segment claims ^ ".fixture-signature" in
+             Out_channel.with_open_gen [ Open_wronly; Open_creat; Open_trunc; Open_binary ] 0o600
+               (Runtime_verification_codex_home.auth_path ~codex_home:unused) (fun oc ->
+                 Printf.fprintf oc {|{"auth_mode":"chatgpt","tokens":{"id_token":%S}}|} id_token);
+             let relisted =
+               let code, body = request router ~headers:admin_get ~method_:"GET" ~path:unused_path ~body:"" in
+               check string "the list answers again" "200" code;
+               Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "accounts" |> to_list)
+             in
+             check (pair string string) "a home's login file names its account"
+               ("read", "unused@example.com") (account_line relisted);
              let integration_id =
                match accounts with
                | [ account ] ->

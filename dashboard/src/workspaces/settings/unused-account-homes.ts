@@ -14,6 +14,7 @@ import {
   type UnusedAccountHome, type UnusedHomeClient,
 } from '../../api/host-account-unused'
 import { pushShellToast } from '../../shell/shell-state'
+import { formatAccountEmailEntry } from '../runtime/quota-rest-groups'
 import {
   ADDITION_OUTCOME_UNCERTAIN, HostAccountModels, toggled, type AccountModels, type ModelChoice,
 } from './host-account-models'
@@ -48,12 +49,12 @@ const stamp = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle:
 function checkLabel(check: Check | undefined) {
   if (check === undefined) return null
   switch (check.kind) {
-    case 'checking': return html`<span style=${{ color: 'var(--fg-3)' }}>확인하는 중…</span>`
+    case 'checking': return html`<span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>확인하는 중…</span>`
     case 'checked':
       return check.authenticated
-        ? html`<span style=${{ color: 'var(--ok-fg)' }}>로그인됨</span>`
-        : html`<span style=${{ color: 'var(--fg-3)' }}>로그인 안 됨</span>`
-    case 'failed': return html`<span className="ap-error">확인 실패: ${check.message}</span>`
+        ? html`<span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--ok-fg)' }}>로그인됨</span>`
+        : html`<span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>로그인 안 됨</span>`
+    case 'failed': return html`<span className="ap-error" style=${{ fontSize: 'var(--fs-11)' }}>확인 실패: ${check.message}</span>`
   }
 }
 
@@ -76,13 +77,11 @@ export interface UnusedAccountHomesProps {
   readonly revision: number
   /** The account folder of a login whose models are being chosen above. */
   readonly pendingLoginId: string | null
-  readonly onFailure: (text: string) => void
-  readonly onClearFailure: () => void
   /** runtime.toml changed, or may have. */
   readonly onChanged: () => void
 }
 
-export function UnusedAccountHomes({ revision, pendingLoginId, onFailure, onClearFailure, onChanged }: UnusedAccountHomesProps) {
+export function UnusedAccountHomes({ revision, pendingLoginId, onChanged }: UnusedAccountHomesProps) {
   const epoch = sessionEpoch.value
   const [ownRevision, setOwnRevision] = useState(0)
   const listing = useUnusedHomes(epoch, revision + ownRevision)
@@ -90,6 +89,7 @@ export function UnusedAccountHomes({ revision, pendingLoginId, onFailure, onClea
   const [confirming, setConfirming] = useState<string | null>(null)
   const [removing, setRemoving] = useState<ReadonlySet<string>>(new Set())
   const [addition, setAddition] = useState<HomeAddition | null>(null)
+  const [banner, setBanner] = useState<string | null>(null)
   const sessionKind = authSession.value.kind
   const mountedRef = useRef(true)
   const modelsAbortRef = useRef<AbortController | null>(null)
@@ -109,6 +109,7 @@ export function UnusedAccountHomes({ revision, pendingLoginId, onFailure, onClea
     setConfirming(null)
     setRemoving(new Set())
     setAddition(null)
+    setBanner(null)
   }, [epoch, sessionKind])
 
   const reload = () => setOwnRevision((n) => n + 1)
@@ -159,12 +160,12 @@ export function UnusedAccountHomes({ revision, pendingLoginId, onFailure, onClea
     // Catalog order: the first is the provider's wizard default.
     const models = current.models.models.map((model) => model.id).filter((id) => current.chosen.has(id))
     setAddition({ ...current, saving: true })
-    onClearFailure()
+    setBanner(null)
     const res = await addUnusedAccountHome(current.home, models)
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     if (!res.ok) {
       setAddition((cur) => (cur !== null && keyOf(cur.home) === keyOf(current.home) ? { ...cur, saving: false } : cur))
-      onFailure(res.outcomeUncertain ? ADDITION_OUTCOME_UNCERTAIN : `계정 추가 실패: ${res.error.message}`)
+      setBanner(res.outcomeUncertain ? ADDITION_OUTCOME_UNCERTAIN : `계정 추가 실패: ${res.error.message}`)
       if (res.outcomeUncertain) {
         onChanged()
         reload()
@@ -182,7 +183,7 @@ export function UnusedAccountHomes({ revision, pendingLoginId, onFailure, onClea
     if (!canAccessAdmin(authSession.peek()) || removing.has(key)) return
     const startEpoch = currentSessionEpoch()
     setRemoving((cur) => new Set(cur).add(key))
-    onClearFailure()
+    setBanner(null)
     const res = await removeUnusedAccountHome(home)
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     setRemoving((cur) => {
@@ -196,65 +197,79 @@ export function UnusedAccountHomes({ revision, pendingLoginId, onFailure, onClea
       setAddition((cur) => (cur !== null && !cur.saving && keyOf(cur.home) === key ? null : cur))
       pushShellToast(`${clientLabel(home.client)} 계정 폴더를 지웠습니다.`, 'success')
     } else {
-      onFailure(`계정 폴더 삭제 실패: ${res.error.message}`)
+      setBanner(`계정 폴더 삭제 실패: ${res.error.message}`)
     }
     reload()
   }
 
   if (listing.kind === 'loading') return null
-  if (listing.kind === 'failed') {
-    return html`<div role="alert" className="ap-error" data-testid="unused-account-homes-failed">쓰이지 않는 계정 폴더를 읽지 못했습니다: ${listing.message}</div>`
-  }
-  const homes = listing.homes.filter((home) => home.accountId !== pendingLoginId)
-  if (homes.length === 0) return null
+  const homes = listing.kind === 'read' ? listing.homes.filter((home) => home.accountId !== pendingLoginId) : []
+  if (listing.kind === 'read' && homes.length === 0) return null
 
+  // The same card and tile as the host provider card above it.
   return html`
-    <div data-testid="unused-account-homes" role="group" aria-label="쓰이지 않는 계정 폴더"
+    <section className="wka-card" data-testid="unused-account-homes" aria-label="쓰이지 않는 계정 폴더"
       style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
-      <div style=${{ fontWeight: 600, fontSize: 'var(--fs-13)' }}>쓰이지 않는 계정 폴더 (${homes.length}개)</div>
+      <div className="wka-h">
+        <h3>쓰이지 않는 계정 폴더${listing.kind === 'read' ? ` (${homes.length}개)` : ''}</h3>
+      </div>
       <p style=${{ margin: 0, fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>
         로그인했지만 runtime.toml 에 없는 Codex·Claude Code 계정입니다. 로그인된 계정은 추가하고, 쓰지 않는 폴더는 지우세요.
       </p>
-      <div role="list" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
-        ${homes.map((home) => {
-          const key = keyOf(home)
-          const busy = removing.has(key) || addition?.saving === true
-          return html`
-            <div role="listitem" key=${key} data-testid=${`unused-account-home-${key}`}
-              style=${{ display: 'flex', gap: 'var(--sp-2)', alignItems: 'center', flexWrap: 'wrap', padding: 'var(--sp-1) var(--sp-2)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)' }}>
-              <span style=${{ fontWeight: 600, fontSize: 'var(--fs-12)' }}>${clientLabel(home.client)}</span>
-              <span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', overflowWrap: 'anywhere' }}>${home.accountId}</span>
-              <time dateTime=${home.modifiedAt} style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${stamp.format(new Date(home.modifiedAt))}</time>
-              <span style=${{ fontSize: 'var(--fs-11)' }}>${checkLabel(checks.get(key))}</span>
-              <span style=${{ display: 'flex', gap: 'var(--sp-1)', marginLeft: 'auto' }}>
-                ${confirming === key
-                  ? html`
-                    <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
-                      ${home.client === 'claude' ? '폴더만 지웁니다. Claude Code 키체인 항목은 남습니다.' : '폴더를 지웁니다.'}
-                    </span>
-                    <button type="button" className="btn-primary btn-compact ap-danger-solid" data-testid="unused-account-home-remove-go"
-                      disabled=${busy} onClick=${() => void remove(home)}>정말 삭제</button>
-                    <button type="button" className="btn-ghost btn-compact" disabled=${busy} onClick=${() => setConfirming(null)}>취소</button>
-                  `
-                  : html`
-                    <button type="button" className="btn-ghost btn-compact" data-testid="unused-account-home-check"
-                      disabled=${busy || checks.get(key)?.kind === 'checking'} onClick=${() => void check(home)}>상태 확인</button>
-                    <button type="button" className="btn-ghost btn-compact" data-testid="unused-account-home-add"
-                      disabled=${busy || home.integrationId === null} title=${home.integrationId === null ? '이 클라이언트의 설정 행이 없습니다.' : undefined}
-                      onClick=${() => startAddition(home)}>추가</button>
-                    <button type="button" className="btn-ghost btn-compact" data-testid="unused-account-home-remove"
-                      disabled=${busy} onClick=${() => setConfirming(key)}>삭제</button>
-                  `}
-              </span>
-            </div>
-          `
-        })}
-      </div>
+      ${listing.kind === 'failed' && html`
+        <div role="alert" className="ap-error" data-testid="unused-account-homes-failed">쓰이지 않는 계정 폴더를 읽지 못했습니다: ${listing.message}</div>
+      `}
+      ${banner !== null && html`<div role="alert" className="ap-error">${banner}</div>`}
+      ${homes.length > 0 && html`
+        <div role="list" style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(290px, 100%), 1fr))', gap: 'var(--sp-2)' }}>
+          ${homes.map((home) => {
+            const key = keyOf(home)
+            const busy = removing.has(key) || addition?.saving === true
+            return html`
+              <div role="listitem" key=${key} data-testid=${`unused-account-home-${key}`}
+                style=${{ minWidth: 0, overflowWrap: 'anywhere', display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', padding: 'var(--sp-2)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-2)' }}>
+                <div style=${{ display: 'flex', justifyContent: 'space-between', gap: 'var(--sp-2)' }}>
+                  <div style=${{ minWidth: 0 }}>
+                    <div style=${{ fontWeight: 600, fontSize: 'var(--fs-13)' }}>${clientLabel(home.client)}</div>
+                    <div className="mono" data-testid="unused-account-home-account" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
+                      ${formatAccountEmailEntry(home.account)}
+                    </div>
+                    <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+                      ${home.accountId} · <time dateTime=${home.modifiedAt}>${stamp.format(new Date(home.modifiedAt))}</time>
+                    </div>
+                  </div>
+                  ${checkLabel(checks.get(key))}
+                </div>
+                <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap', alignItems: 'center' }}>
+                  ${confirming === key
+                    ? html`
+                      <span style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)', flexBasis: '100%' }}>
+                        ${home.client === 'claude' ? '폴더만 지웁니다. Claude Code 키체인 항목은 남습니다.' : '폴더를 지웁니다.'}
+                      </span>
+                      <button type="button" className="btn-primary ap-danger-solid" data-testid="unused-account-home-remove-go"
+                        disabled=${busy} onClick=${() => void remove(home)}>정말 삭제</button>
+                      <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => setConfirming(null)}>취소</button>
+                    `
+                    : html`
+                      <button type="button" className="btn-ghost" data-testid="unused-account-home-check"
+                        disabled=${busy || checks.get(key)?.kind === 'checking'} onClick=${() => void check(home)}>상태 확인</button>
+                      <button type="button" className="btn-ghost" data-testid="unused-account-home-add"
+                        disabled=${busy || home.integrationId === null} title=${home.integrationId === null ? '이 클라이언트의 설정 행이 없습니다.' : undefined}
+                        onClick=${() => startAddition(home)}>추가</button>
+                      <button type="button" className="btn-ghost" data-testid="unused-account-home-remove"
+                        disabled=${busy} onClick=${() => setConfirming(key)}>삭제</button>
+                    `}
+                </div>
+              </div>
+            `
+          })}
+        </div>
+      `}
       ${addition !== null && html`
         <${HostAccountModels} value=${addition}
           onToggle=${(modelId: string) => setAddition((cur) => (cur !== null && !cur.saving ? { ...cur, chosen: toggled(cur.chosen, modelId) } : cur))}
           onAdd=${() => void add()} onRetry=${retry} onClose=${close} />
       `}
-    </div>
+    </section>
   `
 }

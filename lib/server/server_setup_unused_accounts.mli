@@ -6,10 +6,12 @@
 
 val list : base_path:string -> Httpun.Request.t -> Http_reqd.t -> unit
 (** [GET /api/v1/setup/host-accounts/unused]: [accounts], newest first, each
-    with [client], [account_id], [modified_at] and [integration_id]: the
-    setup inventory row of the client whose models
-    {!Server_setup_account_addition.models} offers, or null when the
-    inventory has none. *)
+    with [client], [account_id], [modified_at], [integration_id] and
+    [account]. [integration_id] is the setup inventory row of the client whose
+    models {!Server_setup_account_addition.models} offers, or null when the
+    inventory has none. [account] is {!Runtime_account_email.account_json} of
+    the home's login file: the email and plan a provider on the home would
+    show, or why they were not read. No client is started. *)
 
 val check :
   Mcp_server.server_state ->

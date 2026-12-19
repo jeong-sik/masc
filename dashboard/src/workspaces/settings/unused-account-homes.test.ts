@@ -12,9 +12,18 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 const UNUSED = '/api/v1/setup/host-accounts/unused'
 
-const codexHome = { client: 'codex', account_id: 'codex-login-1', modified_at: '2026-12-19T09:00:00Z', integration_id: 'codex' }
-const claudeHome = { client: 'claude', account_id: 'claude-login-1', modified_at: '2026-12-18T09:00:00Z', integration_id: 'claude-code' }
-const pendingHome = { client: 'claude', account_id: 'pending-login', modified_at: '2026-12-19T10:00:00Z', integration_id: 'claude-code' }
+const codexHome = {
+  client: 'codex', account_id: 'codex-login-1', modified_at: '2026-12-19T09:00:00Z', integration_id: 'codex',
+  account: { state: 'read', email: 'codex@example.com', plan: ['pro'] },
+}
+const claudeHome = {
+  client: 'claude', account_id: 'claude-login-1', modified_at: '2026-12-18T09:00:00Z', integration_id: 'claude-code',
+  account: { state: 'not_read', cause: 'source_unavailable' },
+}
+const pendingHome = {
+  client: 'claude', account_id: 'pending-login', modified_at: '2026-12-19T10:00:00Z', integration_id: 'claude-code',
+  account: { state: 'not_read', cause: 'source_unavailable' },
+}
 
 interface Server {
   readonly posts: { readonly url: string; readonly body: unknown }[]
@@ -76,7 +85,7 @@ describe('Settings → Providers & Models: account folders runtime.toml does not
   const mount = (props: { readonly pendingLoginId?: string | null; readonly onChanged?: () => void } = {}) =>
     render(html`
       <${UnusedAccountHomes} revision=${0} pendingLoginId=${props.pendingLoginId ?? null}
-        onFailure=${vi.fn()} onClearFailure=${vi.fn()} onChanged=${props.onChanged ?? vi.fn()} />
+        onChanged=${props.onChanged ?? vi.fn()} />
     `, { container })
 
   it('lists the folders, leaves out the login whose models are being chosen, and checks one', async () => {
@@ -96,6 +105,20 @@ describe('Settings → Providers & Models: account folders runtime.toml does not
     button(codex, 'unused-account-home-check')!.click()
     await vi.waitFor(() => expect(codex.textContent).toContain('로그인됨'))
     expect(server.posts).toEqual([{ url: `${UNUSED}/check`, body: { client: 'codex', account_id: 'codex-login-1' } }])
+  })
+
+  it("names each folder's account from its login file, or why it was not read", async () => {
+    serve(() => [codexHome, claudeHome])
+    mount()
+    const codex = await vi.waitFor(() => {
+      const found = row(container, 'codex/codex-login-1')
+      expect(found).not.toBeNull()
+      return found!
+    })
+    const line = (item: ParentNode) => item.querySelector('[data-testid="unused-account-home-account"]')?.textContent?.trim()
+    expect(line(codex)).toBe('codex@example.com · pro')
+    expect(line(row(container, 'claude/claude-login-1')!)).toBe('계정 미확인 (source_unavailable)')
+    expect(container.querySelector('[data-testid="unused-account-homes"] h3')?.textContent).toBe('쓰이지 않는 계정 폴더 (2개)')
   })
 
   it('tells a folder with no account from a client that gave no answer', async () => {

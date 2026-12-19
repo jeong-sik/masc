@@ -2369,6 +2369,25 @@ details[open] > .kp-sub-summary::before {
   min-height: var(--mobile-touch-target-min);
 }
 
+/* A phone reads a tool call by tapping it open: every row and control it taps is a full touch
+   target, and an opened section reads in the history's one scroll, not in a box of its own. */
+.ap-shell[data-mobile="true"] .kp-chat-list :is(.kp-activity-group-summary, .kp-block-summary, .kp-sub-summary),
+.ap-shell[data-mobile="true"] .kp-chat-list .kp-block-subactions .kp-toggle-btn,
+.ap-shell[data-mobile="true"] .kp-chat-list .spv-collapsed-preview,
+.ap-shell[data-mobile="true"] .kp-scroll-bottom-btn {
+  min-height: var(--mobile-touch-target-min);
+}
+
+.ap-shell[data-mobile="true"] .kp-chat-list .kp-block-subactions .kp-toggle-btn {
+  height: auto;
+  min-width: var(--mobile-touch-target-min);
+}
+
+.ap-shell[data-mobile="true"] .kp-chat-list .kp-block-pre {
+  max-height: none;
+  overflow: visible;
+}
+
 /* A late or failed read is one row a phone can read past: the words, then the retry. */
 .ap-shell[data-mobile="true"] .kp-stage > .kp-read-notices {
   margin: 0;

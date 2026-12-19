@@ -3346,7 +3346,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
               ${sourceView !== null ? '원문' : '코드'}
             </button>
           `}
-          ${canTreeView && markdown === null && !isFolded && html`
+          ${!mobile && canTreeView && markdown === null && !isFolded && html`
             <button
               type="button"
               className="btn-ghost kp-toggle-btn"
@@ -3364,7 +3364,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
           >
             ${copiedPreKey === preKey ? '복사됨' : '복사'}
           </button>
-          ${!isFolded && !isTreeView && sourceView === null && isLong && html`
+          ${!mobile && !isFolded && !isTreeView && sourceView === null && isLong && html`
             <button
               type="button"
               className="btn-ghost kp-toggle-btn"
@@ -4297,7 +4297,8 @@ function KeeperChatView(props: KeeperChatTabProps) {
           `}
         </div>
 
-        ${waitingInventory && waitingInventory.rows.length > 0 && html`
+        <!-- A phone reads the waiting count and its first items in the status menu above. -->
+        ${!mobile && waitingInventory && waitingInventory.rows.length > 0 && html`
           <${KeeperWaitingStrip} inventory=${waitingInventory} nowUnix=${Date.now() / 1000} />
         `}
 

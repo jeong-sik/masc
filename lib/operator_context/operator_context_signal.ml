@@ -201,6 +201,11 @@ let record ~equal state value ~now =
   | Off -> Off
   | Waiting -> Reported { value; changed_at = now; reported_at = now }
   | Reported last ->
-    let changed_at = if equal last.value value then last.changed_at else now in
-    Reported { value; changed_at; reported_at = now }
+    if equal last.value value
+    then
+      (* Two reports can be applied in the other order from their [now], or the
+         clock can step back: the last report of an unchanged value is still
+         the later time. *)
+      Reported { last with reported_at = Float.max last.reported_at now }
+    else Reported { value; changed_at = now; reported_at = now }
 ;;

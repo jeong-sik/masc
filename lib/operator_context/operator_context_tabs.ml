@@ -52,8 +52,12 @@ let rederive live ~now =
   | None -> live
   | Some (last : Signal.viewing Signal.reading) ->
     let value = derived_viewing live.tabs in
-    let changed_at = if Signal.equal_viewing last.value value then last.changed_at else now in
-    { live with viewing = Some { Signal.value; changed_at; reported_at = now } }
+    let reading =
+      if Signal.equal_viewing last.value value
+      then { last with reported_at = Float.max last.reported_at now }
+      else { Signal.value; changed_at = now; reported_at = now }
+    in
+    { live with viewing = Some reading }
 ;;
 
 let attach t device tab token ~now =

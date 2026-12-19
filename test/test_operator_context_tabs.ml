@@ -174,6 +174,25 @@ let test_viewing_numbers_and_waiting () =
      | other -> viewing_text other)
 ;;
 
+let test_a_report_applied_late_keeps_the_later_time () =
+  let reading_text = function
+    | Signal.Reported { value = (_ : int); changed_at; reported_at } ->
+      Printf.sprintf "changed %.1f reported %.1f" changed_at reported_at
+    | Signal.Waiting -> "waiting"
+    | Signal.Off -> "off"
+  in
+  let first = Signal.record ~equal:Int.equal Signal.Waiting 7 ~now:20.0 in
+  let late = Signal.record ~equal:Int.equal first 7 ~now:19.9 in
+  Alcotest.(check string) "the same value from earlier keeps the later time" "changed 20.0 reported 20.0"
+    (reading_text late);
+  let changed = Signal.record ~equal:Int.equal late 8 ~now:19.8 in
+  Alcotest.(check string) "a new value takes its own time" "changed 19.8 reported 19.8" (reading_text changed);
+  Alcotest.(check string) "off stays off" "off" (reading_text (Signal.record ~equal:Int.equal Signal.Off 7 ~now:30.0));
+  let table = admitted "visible" (Tabs.report_viewing (one_tab_open ()) device tab_one (seq 1) Signal.Visible ~now:1030.0) in
+  let table = admitted "visible again" (Tabs.report_viewing table device tab_one (seq 2) Signal.Visible ~now:1020.0) in
+  check_viewing "viewing keeps the later time too" "visible changed 1030 reported 1030" table
+;;
+
 let test_values_out_of_range_are_refused () =
   let accepted = function
     | Some (_ : _) -> "accepted"
@@ -225,6 +244,8 @@ let () =
         ; Alcotest.test_case "not seen since start" `Quick test_not_seen_since_start
         ; Alcotest.test_case "late and unknown closes" `Quick test_late_and_unknown_closes
         ; Alcotest.test_case "viewing numbers and waiting" `Quick test_viewing_numbers_and_waiting
+        ; Alcotest.test_case "a report applied late keeps the later time" `Quick
+            test_a_report_applied_late_keeps_the_later_time
         ] )
     ; ( "values"
       , [ Alcotest.test_case "out of range and unknown spellings are refused" `Quick

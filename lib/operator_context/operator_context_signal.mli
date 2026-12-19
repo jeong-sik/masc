@@ -116,5 +116,7 @@ type 'a signal_state =
 
 val record : equal:('a -> 'a -> bool) -> 'a signal_state -> 'a -> now:float -> 'a signal_state
 (** The state after a value arrives at [now]. [changed_at] moves only when
-    the value differs from the last one. An [Off] signal stays [Off]: the
-    caller refuses reports for it before this. *)
+    the value differs from the last one; the same value again keeps the
+    later of the two [reported_at]. So [changed_at <= reported_at] always
+    holds. An [Off] signal stays [Off]: the caller refuses reports for it
+    before this. *)

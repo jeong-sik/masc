@@ -112,11 +112,11 @@ act 포트가 있는 5개는 webhook, camera, trpg-table, operator-quiz, signal-
 | 층 | 하는 일 | Python 줄 | 시험 줄 | 쓰는 증명 | 같이 지우는 것 |
 |---|---|---|---|---|---|
 | 0 | `lane_action` 라이브러리와 코덱 | — | — | `lane_action` 코덱 | — |
-| 1 | 11개 지우기 | 3,763 | 4,952 | — | `fusion_*.py` 192 |
-| 2 | webhook | 121 | 51 | `lane_action` 코덱 | — |
+| 1 | 9개 지우기 | 2,057 | 4,103 | — | `fusion_*.py` 192 |
+| 2 | webhook | 121 | 51 | `lane_action` 코덱 | shared-folders 193·47 |
 | 3 | camera | 453 | 546 | `lane_action` 코덱 | — |
 | 4 | trpg-table | 3,876 | 3,457 | `trpg_rules`, `lane_action` 코덱 | 대조 시험, `table_driver.ml`, 설치 스크립트 |
-| 5 | operator-quiz | 2,503 | 3,051 | `lane_action` 코덱 | `records.py` 1,033 |
+| 5 | operator-quiz | 2,503 | 3,051 | `lane_action` 코덱 | `records.py` 1,033, operator-lesson 1,513·802 |
 | 6 | signal-triggers | 7,006 | 3,476 | `lane_action` 코덱 | — |
 | 7 | candle-appraiser, vst-phrase, music-studio | 787 | 1,369 | — | `exact_worker.py` 620, 실린 컨테이너 패키지 길 |
 | 8 | radio | 40,806 | 55,365 | `radio_clock` | `protocol.py` 438 |
@@ -124,9 +124,14 @@ act 포트가 있는 5개는 webhook, camera, trpg-table, operator-quiz, signal-
 - 시험 줄은 그 층에서 지우는 `addons/tests` 파일의 합이다. 다 더하면 72,267 이다.
 - act 답 세 상태는 2·3·5층에서 거친다. webhook 은 늘 `failed_before_effect` 로 답한다(`addons/webhook/server.py:63~71`). camera 가 `confirmed` 를, operator-quiz 가 `outcome_unknown` 을 처음 낸다.
 
-### 1층: 11개 지우기
+### 1층: 9개 지우기
 
-frame-progress, fusion-compute, fusion-report, fusion-results, hitl-auto-judge, msx-observer, operator-lesson, output-statistics, shared-folders, value-difference, web-project.
+frame-progress, fusion-compute, fusion-report, fusion-results, hitl-auto-judge, msx-observer, output-statistics, value-difference, web-project.
+
+지울 11개 가운데 둘은 뒤층에서 지운다. 지금 지우면 호스트 기능의 유일한 시험이 사라지거나, 곧 버릴 Python 을 고쳐야 한다.
+
+- shared-folders 는 2층에서 지운다. 호스트 공유 폴더 연결의 끝단 시험(`test/test_lane_addon_native_runtime.ml` `storage_connection`)이 이 워커를 띄운다. 운영자 권한을 준 뒤 `copy` act 를 보내고, 워커가 호스트에 저장소 읽기·쓰기를 요청한다. `masc.addon_worker` 는 2층에서 act 를 받는다. 그때 이 시험의 워커를 `test/` 아래 OCaml 워커로 바꾸고 패키지를 지운다.
+- operator-lesson 은 5층에서 지운다. operator-quiz 의 수업 따라가기(`lane.toml` 의 「Quiz after a lesson」 갈래, `quiz_flow.py` 의 `LESSON_PORT`, `addons/tests/test_operator_quiz_lesson.py`)가 이 패키지의 출력을 읽는다. 5층에서 quiz 를 옮길 때 이 갈래를 옮기지 않고, 수업 패키지와 안내서를 같이 지운다.
 
 - Fusion 은 호스트가 Fusion 설정마다 Patchbay 템플릿으로 만든다(`lib/patchbay_templates.ml:338`). fusion Add-on 셋은 그 템플릿이 쓰지 않는 따로 된 패키지다. `lib/` 에서 셋을 부르는 곳이 없다.
 - 이 이름을 부르는 저장소 안 자리(시험, `docs/examples/lane-addons/`, 안내서, 대시보드 목록, 사용자 설명서)는 같은 PR 에서 고친다. 자리는 `rg -l <id>` 로 찾는다.
@@ -227,7 +232,7 @@ container 에서 host_process 로(operator-quiz, candle-appraiser, vst-phrase):
 
 2026-12-19 에 운영 설정을 읽고 정했다.
 
-4. 운영 설정에 선언이 없는 11개는 옮기지 않고 지운다(§4 1층). 다시 필요하면 지운 커밋에서 꺼내 OCaml 로 옮긴다.
+4. 운영 설정에 선언이 없는 11개는 옮기지 않고 지운다(§4 1·2·5층). 다시 필요하면 지운 커밋에서 꺼내 OCaml 로 옮긴다.
 5. signal-triggers 는 운영 선언이 없지만 대시보드의 신호 트리거 기능이 쓰므로 옮긴다. 운영자 브리지도 같이 옮긴다(§4 6층).
 
 남는 Python 은 radio 의 음성 합성 자식(`say_live.py`, `voice_server.py`, `local_voice.py`, `weather_voice.py`)뿐이다.

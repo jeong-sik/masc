@@ -73,9 +73,10 @@ ROCQ_EXTRACTIONS = ("_laws.ml", "_laws.mli")
 ROCQ_CHECK_DEFINITIONS = (".github/workflows/pr-type-check.yml", "scripts/ci/pr_source_changes.py")
 # test_rocq_trpg_rules.py compares the proved TRPG ruleset rules with the
 # package's rules, its ruleset reader and the ruleset files it ships, and
-# imports what the reader imports.
+# test_rocq_trpg_campaigns.py the proved campaign steps with campaigns.py and
+# the endings it names. Each imports what those modules import.
 ROCQ_COMPARED = ("addons/trpg-table/rules.py", "addons/trpg-table/rulesets.py", "addons/trpg-table/strict.py",
-                 "addons/records.py")
+                 "addons/trpg-table/campaigns.py", "addons/trpg-table/endings.py", "addons/records.py")
 ROCQ_COMPARED_RULESETS = "addons/trpg-table/rulesets/"
 # addons/tests/test_radio_web.py imports the radio package and the shared
 # protocol module, loads the installer and the operator CLI from scripts/, and

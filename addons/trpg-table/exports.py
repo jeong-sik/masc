@@ -5,6 +5,7 @@ worker who is calling, and that name is the seat. One call shows a Keeper the
 scene, its character and the round; one call declares."""
 from __future__ import annotations
 
+from endings import Then, ending_to_json
 from rules import Character, Check
 from rulesets import DEFAULT_NAME, RULESETS
 from themes import DEFAULT_THEME, THEMES
@@ -19,6 +20,10 @@ ABILITY: dict[str, object] = {**TEXT, "description": f"The id of one ability of 
                                                      "names them"}
 # What a campaign opens with, as the OPEN tool and the worker's open action both take it.
 PREMISE: dict[str, object] = {**TEXT, "description": "The campaign in a paragraph"}
+GOAL: dict[str, object] = {**TEXT, "description": "What the party sets out to achieve, in one line"}
+THEN: dict[str, object] = {"type": "string", "enum": list(Then),
+                           "description": f"What follows the campaign once it ends: {Then.NEXT} opens the next one, "
+                                          f"{Then.STOP} stops. {Then.STOP} when left out"}
 LANGUAGE: dict[str, object] = {**TEXT, "description": "The language every scene is written in, such as ko"}
 THEME: dict[str, object] = {"type": "string", "enum": list(THEMES),
                             "description": f"The look the screen takes. {DEFAULT_THEME} when left out"}
@@ -55,11 +60,13 @@ TOOLS = [
     _tool(RESOLVE, "Close the round and ask for the next scene. The game master calls it once every character that "
                    "will act has declared. If the operator has a seat, the scene waits for their turn.",
           _closed({"round": ROUND}, ("round",)), False),
-    _tool(OPEN, "Open a campaign and ask for its first scene. One table holds one campaign. Seats are taken by "
-                "declaring; the operator takes a seat from the Add-ons screen. `theme` picks the look of the screen, "
-                "`ruleset` the rules.",
-          _closed({"premise": PREMISE, "language": LANGUAGE, "theme": THEME, "ruleset": RULESET},
-                  ("premise", "language")),
+    _tool(OPEN, "Open the next campaign and ask for its first scene. One campaign is played at a time: a call "
+                "while one is being played is refused. Seats are taken by declaring; the operator takes a seat from "
+                "the Add-ons screen. `goal` is what the party sets out to achieve, `then` what follows once the "
+                "campaign ends, `theme` the look of the screen, `ruleset` the rules.",
+          _closed({"premise": PREMISE, "goal": GOAL, "then": THEN, "language": LANGUAGE, "theme": THEME,
+                   "ruleset": RULESET},
+                  ("premise", "goal", "language")),
           False),
 ]
 # What a call leaves in the worker's last observation, in the worker's own words.
@@ -112,9 +119,10 @@ def view(table: Table | None, caller: str) -> dict[str, object]:
         owed = open_round and not mine.down and not mine.operator and caller not in table.declared_seats()
     declared = table.declared_seats()
     return {
-        "campaign": table.campaign_id, "premise": table.premise, "language": table.language,
-        "theme": table.theme, "ruleset": _ruleset(table),
-        "round": table.round_no, "ended": table.ended, "seat": caller,
+        "campaign": table.campaign_id, "premise": table.premise, "goal": table.goal, "then": table.then.value,
+        "language": table.language, "theme": table.theme, "ruleset": _ruleset(table),
+        "round": table.round_no, "ended": None if table.ended is None else ending_to_json(table.ended),
+        "seat": caller,
         "at_the_table": mine is not None, "seats_open": not table.closed, "your_turn": owed,
         "you": None if mine is None else _member(table, mine, declared),
         "scene": None if table.scene is None else _scene(table.scene),

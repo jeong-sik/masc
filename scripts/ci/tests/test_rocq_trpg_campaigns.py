@@ -1,0 +1,120 @@
+"""Compare the proved campaign steps with the TRPG package's campaigns.py,
+pair by pair (RFC: a TRPG table plays campaign after campaign and tallies
+each one, section 6.4).
+
+The laws in proofs/trpg_campaigns hold for the extracted `step`. This test
+builds it with the verifier's OCaml, asks it and campaigns.transition the
+same questions for every state and request below, and fails at the first
+answer that differs. The names an ending and a cause take in the log are
+the words the driver reads, so a name that drifts from the model fails here
+too. Without ocamlopt the test fails and never skips: a skipped run would
+read as a comparison that passed."""
+
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[3]
+SUITE = ROOT / "proofs/trpg_campaigns"
+PACKAGE = ROOT / "addons/trpg-table"
+# The flags the verifier compiles an extraction with (proofs/verify.sh).
+FLAGS = ("-w", "+4+32+69", "-w", "+33+37", "-warn-error", "+a")
+# Campaign numbers the states are asked at: the first, and one past it.
+NUMBERS = (1, 7)
+
+sys.path[:0] = [str(PACKAGE), str(PACKAGE.parent)]
+try:
+    import campaigns
+    import endings
+finally:
+    del sys.path[:2]
+
+ENDINGS = (endings.GoalMet(), endings.GoalMissed(), endings.PartyDown(), endings.StoppedByOperator(),
+           *(endings.Broken(cause, "evidence") for cause in endings.Cause))
+STATES = (campaigns.Empty(), *(campaigns.Playing(n) for n in NUMBERS),
+          *(campaigns.Over(n, ending) for n in NUMBERS for ending in ENDINGS))
+REQUESTS = (campaigns.Open(), campaigns.Play(), *(campaigns.Finish(ending) for ending in ENDINGS))
+
+
+def ending_words(ending):
+    """An ending as the driver reads it: its name, and a broken one's cause.
+    The detail is evidence for a person and no part of the model."""
+    name = endings.name_of(ending).value
+    return [name, ending.cause.value] if isinstance(ending, endings.Broken) else [name]
+
+
+def state_words(state):
+    match state:
+        case campaigns.Empty():
+            return ["empty"]
+        case campaigns.Playing(number):
+            return ["playing", str(number)]
+        case campaigns.Over(number, ending):
+            return ["over", str(number), *ending_words(ending)]
+    raise AssertionError(state)
+
+
+def request_words(request):
+    match request:
+        case campaigns.Open():
+            return ["open"]
+        case campaigns.Play():
+            return ["play"]
+        case campaigns.Finish(ending):
+            return ["finish", *ending_words(ending)]
+    raise AssertionError(request)
+
+
+def line(*words):
+    return " ".join(words)
+
+
+class TrpgCampaignsComparisonTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        compiler = shutil.which("ocamlopt")
+        if compiler is None:
+            raise RuntimeError("the comparison needs ocamlopt; run it through proofs/verify.sh --with-tests")
+        temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temp.cleanup)
+        build = Path(temp.name)
+        for name in ("trpg_campaigns_laws.mli", "trpg_campaigns_laws.ml", "campaigns_driver.ml"):
+            shutil.copyfile(SUITE / name, build / name)
+        subprocess.run([compiler, *FLAGS, "trpg_campaigns_laws.mli", "trpg_campaigns_laws.ml", "campaigns_driver.ml",
+                        "-o", "driver"], cwd=build, check=True, capture_output=True)
+        cls.driver = build / "driver"
+
+    def ask(self, questions):
+        result = subprocess.run([self.driver], input="\n".join(questions) + "\n", capture_output=True,
+                                text=True, check=True)
+        return result.stdout.splitlines()
+
+    def test_every_step_answers_as_the_proved_step(self):
+        asked, expected = [], []
+        for state in STATES:
+            for request in REQUESTS:
+                question = line("S", *state_words(state), ";", *request_words(request))
+                after = campaigns.transition(state, request)
+                asked.append(question)
+                expected.append(line(question, "->", *(["none"] if after is None else state_words(after))))
+        self.assertEqual(self.ask(asked), expected)
+
+    def test_every_state_names_the_number_the_proved_model_does(self):
+        asked = [line("N", *state_words(state)) for state in STATES]
+        self.assertEqual(self.ask(asked),
+                         [line(question, "->", str(campaigns.number(state)))
+                          for question, state in zip(asked, STATES)])
+
+    def test_the_questions_reach_every_answer(self):
+        """A step that is taken, one that is refused, a new campaign and an
+        end: a comparison that never reached one of them would pass on a
+        model that lost it."""
+        reached = {type(campaigns.transition(state, request)) for state in STATES for request in REQUESTS}
+        self.assertEqual(reached, {type(None), campaigns.Playing, campaigns.Over})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -13,9 +13,12 @@ import tomllib
 import unittest
 
 PACKAGE = Path(__file__).resolve().parents[1] / "trpg-table"
+GOAL = "감옥에서 빠져나간다"
 sys.path.insert(0, str(PACKAGE))
 sys.path.insert(0, str(PACKAGE.parent))
 
+from campaign_folders import Campaigns  # noqa: E402
+from endings import Then  # noqa: E402
 from flow import Flow, Prompts, Refused  # noqa: E402
 from narrate import OUTPUT, Draft, draft_of, prompt_of, request, template_of  # noqa: E402
 from scenes import BASE, DC, HP_DELTA, SCENE_FIELDS, SCHEMA, bounds_of, covered, schema_of  # noqa: E402
@@ -23,12 +26,11 @@ from records import LogError  # noqa: E402
 from rules import Abilities, Member, Range  # noqa: E402
 from rulesets import RULESETS  # noqa: E402
 from strict import integer, obj  # noqa: E402
-from table import Log  # noqa: E402
 
 SCORES = Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8, cha=13))
 BASIC = RULESETS["basic"]
 SCENE: dict[str, object] = {"narration": "지하 감옥", "situation": "잠긴 문", "dc": 12, "prompt": "무엇을 합니까",
-                            "effects": [], "ended": False}
+                            "effects": []}
 SOURCE = (PACKAGE / "prompts" / "narrate.md").read_text(encoding="utf-8")
 # Where the schema holds the two numbers of a scene.
 AT_DC = ("properties", "dc")
@@ -97,15 +99,15 @@ class Bounds(unittest.TestCase):
 
     def test_a_scene_goes_up_to_the_bounds_of_the_ruleset_and_no_further(self):
         with tempfile.TemporaryDirectory() as state:
-            flow = Flow(Log(Path(state)), Prompts("You are the game master."), lambda _request: True)
-            opened = flow.open("request-1", "두 도적", "ko", (Member("brin", "브린", False, SCORES),), 1.0)
+            flow = Flow(Campaigns(Path(state)), Prompts("You are the game master."), lambda _request: True)
+            opened = flow.open("request-1", "두 도적", GOAL, Then.STOP, "ko", (Member("brin", "브린", False, SCORES),), 1.0)
             assert not isinstance(opened, Refused), opened
-            flow.log.append(list(opened))
+            flow.write(opened)
             assert flow.deliver(str(flow.listing()[0]["request_id"]),
                                 {"status": "answered", "output": SCENE, "slot": "local.narrator"}, 2.0)
             declared = flow.declare("brin", "문을 찬다", "str", 3.0)
             assert not isinstance(declared, Refused), declared
-            flow.log.append(list(declared))
+            flow.write(declared)
             table = flow.table()
             assert table is not None
             for path, bounds in ((AT_DC, table.ruleset.dc), (AT_HP_DELTA, table.ruleset.scene_hp)):
@@ -133,10 +135,10 @@ class Bounds(unittest.TestCase):
         # The file's schema is read once and stays as it is.
         self.assertEqual(BASE, json.loads(SCHEMA.read_text(encoding="utf-8")))
         with tempfile.TemporaryDirectory() as state:
-            flow = Flow(Log(Path(state)), Prompts("You are the game master."), lambda _request: True)
-            opened = flow.open("request-1", "두 도적", "ko", (), 1.0)
+            flow = Flow(Campaigns(Path(state)), Prompts("You are the game master."), lambda _request: True)
+            opened = flow.open("request-1", "두 도적", GOAL, Then.STOP, "ko", (), 1.0)
             assert not isinstance(opened, Refused), opened
-            flow.log.append(list(opened))
+            flow.write(opened)
             table = flow.table()
             assert table is not None
             self.assertEqual(flow.listing()[0]["schema"], schema_of(BASIC))

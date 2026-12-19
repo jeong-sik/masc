@@ -11,15 +11,13 @@ from typing import Protocol, Sequence, assert_never, cast
 from records import Log as AppendOnlyLog
 from records import LogError
 
+from endings import Ending, Then, said
 from events import (CampaignOpened, DecisionAnswered, DecisionAsked, DecisionWritten, Declared, Ended, Event,
                     NarrationRefused, NarrationRequested, OperatorAnswered, OperatorAsked, RoundClosed, SceneNarrated,
                     SeatJoined, Step, step_of_json, step_to_json)
 from rules import Abilities, Character, Check, Ruleset, abilities_problem, character, dice_problem, max_hp
 
 FOLDER = "trpg-table"
-STORY_CONCLUDED = "story_concluded"
-PARTY_DOWN = "party_down"
-OPERATOR_ENDED = "operator_ended_after_refusal"
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +79,8 @@ class Decision:
 class Table:
     campaign_id: str
     premise: str
+    goal: str
+    then: Then
     language: str
     seed: int
     ruleset: Ruleset
@@ -93,7 +93,7 @@ class Table:
     stall: Stall | None
     decision: Decision | None
     operator_ask: OperatorAsk | None
-    ended: str | None
+    ended: Ending | None
     at: float
     closed: bool
     resolving: bool
@@ -151,6 +151,9 @@ class Table:
 
 
 def step(table: Table, event: Event) -> Table:
+    if table.ended is not None:
+        # An ended campaign keeps its one ending: nothing is written after it.
+        raise LogError(f"campaign {table.campaign_id} ended as {said(table.ended)}: no line follows its end")
     match event:
         case CampaignOpened():
             raise LogError("a campaign is opened once, as the first line of the log")
@@ -199,7 +202,7 @@ def step(table: Table, event: Event) -> Table:
             return replace(table, characters=(*table.characters, character(
                 table.ruleset, event.seat, event.name, event.operator, event.abilities)), at=event.at)
         case Ended():
-            return replace(table, ended=event.reason, pending=None, stall=None, decision=None, operator_ask=None,
+            return replace(table, ended=event.ending, pending=None, stall=None, decision=None, operator_ask=None,
                            resolving=False, at=event.at)
         case _:
             assert_never(event)
@@ -222,7 +225,8 @@ def opened(first: Event) -> Table:
     # A campaign opened with a character, the operator's included, was opened
     # with its whole party; one opened with nobody waits for seats to declare.
     closed = bool(first.characters)
-    table = Table(campaign_id=first.campaign_id, premise=first.premise, language=first.language, seed=first.seed,
+    table = Table(campaign_id=first.campaign_id, premise=first.premise, goal=first.goal, then=first.then,
+                  language=first.language, seed=first.seed,
                   ruleset=first.ruleset, theme=first.theme, characters=first.characters, scenes=(), declarations=(),
                   pending=None, refusals=0, stall=None, decision=None, operator_ask=None, ended=None, at=first.at,
                   closed=closed, resolving=False)
@@ -259,19 +263,24 @@ class EventSource(Protocol):
 
 
 class Log:
-    """The log at `<state>/trpg-table/log.jsonl`, as the shared log base
+    """The log of one campaign at `<folder>/log.jsonl`, as the shared log base
     writes it: synced lines, a line without its end cut off at the next write.
+    campaigns.Campaigns names the folder.
 
     One line holds every event of one write. A write that a crash cuts short
     leaves a line without its end, which is not read, so the events that
     belong together are all there or none is."""
 
-    def __init__(self, state: Path):
-        self.path = state / FOLDER / "log.jsonl"
-        self._log = cast(EventSource, AppendOnlyLog(state / FOLDER, step_to_json, step_of_json))
+    def __init__(self, folder: Path):
+        self.path = folder / "log.jsonl"
+        self._log = cast(EventSource, AppendOnlyLog(folder, step_to_json, step_of_json))
 
     def read(self) -> list[Event]:
         return [event for step in self._log.read() for event in step]
+
+    def lines(self) -> list[Step]:
+        """The writes so far, each with its events."""
+        return self._log.read()
 
     def append(self, events: Sequence[Event]) -> None:
         if events:

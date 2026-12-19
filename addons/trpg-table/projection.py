@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 
+from endings import ending_to_json
 from table import Declaration, Table
 
 SCENES = "trpg/scene"
@@ -44,7 +45,9 @@ def rows(table: Table | None) -> list[dict[str, object]]:
     # `table` output, not of `scene`, so a declaration or an end does not wake
     # the party through the scene cable.
     out: list[dict[str, object]] = [row(TABLE, campaign, f"Table {campaign}", table.at,
-                                         {"campaign": campaign, "round": table.round_no, "ended": table.ended,
+                                         {"campaign": campaign, "goal": table.goal, "then": table.then.value,
+                                          "round": table.round_no,
+                                          "ended": None if table.ended is None else ending_to_json(table.ended),
                                           "narration_pending": table.pending is not None,
                                           "stalled": table.decision is not None,
                                           "operator_question_open": table.operator_ask is not None,

@@ -41,7 +41,7 @@ OPEN = {"kind": "open", "premise": "두 도적이 감옥에서 깨어난다", "g
                   {"seat": "me", "name": "나", "operator": True, "abilities": SCORES}]}
 SCENE = written("축축한 지하 감옥", "잠긴 철문")
 # A proposal a scenario designer may make with the basic ruleset.
-DESIGN = {"premise": "안개 낀 항구", "goal": "등대를 다시 켠다", "reason": "지난 판은 세 라운드에 끝났다",
+DESIGN = {"premise": "안개 낀 항구", "goal": "등대를 다시 켠다", "reason": "지난 판은 세 라운드에 끝났다", "ruleset": "basic",
           "difficulty": {"tracks": {"goal": 4, "danger": 5, "idle": 1}, "dc": {"low": 10, "high": 15},
                          "option": {"gain": {"low": 1, "high": 1}, "danger": {"low": 1, "high": 2}},
                          "scene_hp": {"low": -4, "high": -1}}}

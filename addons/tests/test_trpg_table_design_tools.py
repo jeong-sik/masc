@@ -119,6 +119,8 @@ class Agreed(unittest.TestCase):
             ("trpg_design", wide, "difficulty.scene_hp -11..0 reaches past basic's -10..0"),
             ("trpg_design", {**DESIGN, "goal": "첫째 줄\n둘째 줄"}, "goal is one line of text"),
             ("trpg_design", {**DESIGN, "ruleset": "gone"}, "ruleset"),
+            # Left out, the next campaign would be played by the default rules whatever the last one was.
+            ("trpg_design", {key: value for key, value in DESIGN.items() if key != "ruleset"}, "ruleset"),
             ("trpg_design", {**DESIGN, "difficulty": {**DESIGN["difficulty"], "extra": 1}}, "difficulty fields"),
             ("trpg_design_note", {"proposal": "2-1", "note": "짚을 곳"}, "proposal 2-1 is not in the design log"),
             ("trpg_design_note", {"proposal": "two", "note": "짚을 곳"}, "such as 4-2"),
@@ -232,7 +234,7 @@ class Measured(unittest.TestCase):
         return server.Worker(self.state, prompts, most, dict)
 
     def proposed(self) -> object:
-        made = self.worker(MOST).flow.propose(DESIGNER, 1.0, DESIGN["premise"], DESIGN["goal"], server.DEFAULT_RULESET,
+        made = self.worker(MOST).flow.propose(DESIGNER, 1.0, DESIGN["premise"], DESIGN["goal"], DESIGN["ruleset"],
                                               server.difficulty_of(DESIGN["difficulty"], "difficulty"), DESIGN["reason"])
         return server.design_step(self.worker(MOST).flow.read_designs(), made)
 

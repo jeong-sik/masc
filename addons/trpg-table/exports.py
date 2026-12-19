@@ -40,6 +40,9 @@ THEME: dict[str, object] = {"type": "string", "enum": list(THEMES),
 # says which a new campaign may open with.
 RULESET: dict[str, object] = {"type": "string", "enum": list(RULESETS),
                               "description": f"The rules the campaign is played by. {DEFAULT_NAME} when left out"}
+# A proposal always names the ruleset it narrows: left out, the next campaign would change rules nobody chose.
+NARROWED: dict[str, object] = {**RULESET, "description": "The ruleset the difficulty narrows. The ended campaign's, "
+                                                         "unless the proposal changes the rules"}
 
 
 def _closed(properties: dict[str, object], required: tuple[str, ...] = ()) -> dict[str, object]:
@@ -99,9 +102,9 @@ TOOLS = [
                   f"ruleset's, as {TABLE} lists them under design.rulesets. Read the campaigns {TABLE} lists and "
                   "the notes on your last proposal first. The reply is the proposal's id; the game master opens "
                   "the campaign from it or notes what is at odds with it.",
-          _closed({"premise": PREMISE, "goal": GOAL, "ruleset": RULESET, "difficulty": DIFFICULTY,
+          _closed({"premise": PREMISE, "goal": GOAL, "ruleset": NARROWED, "difficulty": DIFFICULTY,
                    "reason": {**TEXT, "description": "Why this difficulty, in one line"}},
-                  ("premise", "goal", "difficulty", "reason")),
+                  ("premise", "goal", "ruleset", "difficulty", "reason")),
           False),
     _tool(NOTE, "Note what a proposal for the campaign that opens next is at odds with: the ended campaign's tally, "
                 "or its own premise and goal. Note only what you can point at; a proposal with nothing to point at "

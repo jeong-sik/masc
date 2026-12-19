@@ -71,8 +71,10 @@ val decimal : Uchar.t -> int option
 (** The digit a decimal character stands for: what [\d] of a [str]
     pattern matches and [int()] reads, in any script. *)
 
-val int_of_text : string -> int option
-(** [int(text)]: whitespace around, then one optional sign and decimal
-    digits ({!decimal}) with single underscores between them. [None] where
-    [int()] raised, and for a value an OCaml [int] cannot hold, which
-    Python kept. *)
+val int_of_word : string -> int option
+(** [int(word)] for a word with no whitespace, as {!split_first} cuts
+    one: one optional sign, then decimal digits ({!decimal}) with single
+    underscores between them. [None] where [int()] raised, and for a
+    value an OCaml [int] cannot hold, which Python kept. A word holds no
+    character [int()] would trim: its whitespace (ASCII's six and every
+    non-ASCII space) is part of the set {!split_first} cuts at. *)

@@ -207,34 +207,37 @@ let digit_separator = Uchar.of_char '_'
 let minus = Uchar.of_char '-'
 let plus = Uchar.of_char '+'
 
-(* int(text): whitespace around, one sign, decimal digits with single
-   underscores between them, at most max_integer_digits of them. The
-   value is summed below zero, which reaches min_int, one further than
-   max_int. *)
-let int_of_text text =
-  let pieces = pieces (strip text) in
-  let length = Array.length pieces in
-  let sign_of = function
-    | Char uchar when Uchar.equal uchar minus -> Some (-1)
-    | Char uchar when Uchar.equal uchar plus -> Some 1
-    | Char _ | Byte _ -> None in
+(* int(word) for a word with no whitespace in it: one sign, decimal
+   digits with single underscores between them, at most
+   max_integer_digits of them. The value is summed below zero, which
+   reaches min_int, one further than max_int. *)
+let int_of_word word =
+  let length = String.length word in
+  let at index =
+    if index >= length then None
+    else
+      let decode = String.get_utf_8_uchar word index in
+      if Uchar.utf_decode_is_valid decode then Some (Uchar.utf_decode_uchar decode, Uchar.utf_decode_length decode) else None in
+  let digit index = Option.bind (at index) (fun (uchar, _) -> decimal uchar) in
   let sign, start =
-    match if length > 0 then sign_of pieces.(0) else None with Some sign -> (sign, 1) | None -> (1, 0) in
+    match if length > 0 then at 0 else None with
+    | Some (uchar, size) when Uchar.equal uchar minus -> (-1, size)
+    | Some (uchar, size) when Uchar.equal uchar plus -> (1, size)
+    | Some _ | None -> (1, 0) in
   let rec go index digits value =
     if index = length then if digits = 0 || digits > Signal_json.max_integer_digits then None else value
     else
-      match pieces.(index) with
-      | Char uchar when Uchar.equal uchar digit_separator ->
-        if digits = 0 || index + 1 = length then None
-        else (match pieces.(index + 1) with Char next when Option.is_some (decimal next) -> go (index + 1) digits value | Char _ | Byte _ -> None)
-      | Char uchar -> (
+      match at index with
+      | None -> None
+      | Some (uchar, size) when Uchar.equal uchar digit_separator ->
+        if digits = 0 || Option.is_none (digit (index + size)) then None else go (index + size) digits value
+      | Some (uchar, size) -> (
         match decimal uchar with
         | None -> None
         | Some digit ->
           let value =
             Option.bind value (fun value ->
                 if value < (min_int + digit) / decimal_base then None else Some ((value * decimal_base) - digit)) in
-          go (index + 1) (digits + 1) value)
-      | Byte _ -> None in
+          go (index + size) (digits + 1) value) in
   Option.bind (go start 0 (Some 0)) (fun below ->
       if sign < 0 then Some below else if below = min_int then None else Some (-below))

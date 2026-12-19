@@ -40,7 +40,7 @@ let read_line filter ~exclude processes raw =
   match Signal_text.split_first (Signal_text.strip raw) with
   | None -> processes
   | Some (pid, rest) -> (
-    match Signal_text.int_of_text pid with
+    match Signal_text.int_of_word pid with
     | None -> processes
     | Some pid when List.mem pid exclude -> processes
     | Some pid ->

@@ -17,7 +17,7 @@ type processes
 val of_ps : filter -> exclude:int list -> string -> processes
 (** The lines of [ps] output whose process matches. A line is a pid, then
     the command line; the pid is read as [int()] read it
-    ({!Signal_text.int_of_text}). The command name is the first word of
+    ({!Signal_text.int_of_word}). The command name is the first word of
     the command line: without its leading dashes when it has them (a
     login shell), else the last part of its path, else the word itself.
     A process matches when the filter, lowercased ({!Signal_text.lower}),

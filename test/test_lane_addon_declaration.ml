@@ -416,6 +416,45 @@ let test_conflicts_and_invalid_candidates_preserve_active () = with_fixture (fun
   ignore (reconcile config directory);
   check string "invalid edits never retire active worker" instance_id (one_live config |> text "instance_id"))
 
+(* The [patchbay] notices an observer hears while [f] runs. *)
+let patchbay_notices_during f =
+  let heard = ref 0 in
+  let id = Printf.sprintf "lane-addon-declaration-patchbay-%d" (Unix.getpid ()) in
+  Sse.subscribe_external ~may_read:(fun _ -> true) ~id
+    ~callback:(fun (event : Sse.external_event) ->
+      match event.ext_payload with
+      | `Assoc fields
+        when List.assoc_opt "type" fields = Some (`String Workspace_dataset_event.event_type)
+             && Workspace_dataset_event.of_fields fields = Ok Workspace_dataset_event.Patchbay ->
+          incr heard
+      | _ -> ())
+    ();
+  Fun.protect ~finally:(fun () -> Sse.unsubscribe_external id) (fun () -> f (); !heard)
+
+(* The patchbay rack reads the declarations each time it is asked, so the
+   reconcile that finds a package's declarations changed tells the open racks
+   to read again, and one that finds them as they were does not. *)
+let test_a_changed_declaration_announces_the_patchbay () =
+  with_fixture (fun clock config directory _root started ->
+    let reconciled () = patchbay_notices_during (fun () -> ignore (reconcile config directory)) in
+    check int "a first reading with nothing declared does not announce" 0 (reconciled ());
+    ignore (save config (request ~mode:"create" ~file_name:"observer.toml" (declaration ())));
+    check int "the reading that finds the new declaration announces once" 1 (reconciled ());
+    await clock (fun () -> !started <> []);
+    check int "a reading that finds it unchanged does not announce" 0 (reconciled ());
+    let current = read config directory "observer.toml" in
+    ignore (save config (request ~revision:(text "source_revision" current) ~mode:"save"
+      ~file_name:"observer.toml" (declaration ~value:"second" ())));
+    check int "the reading that finds it edited announces once" 1 (reconciled ());
+    (* A file that does not parse names no package; the rack lists it as
+       refused. *)
+    let typo = Filename.concat directory "typo.toml" in
+    write typo "id = [";
+    check int "the reading that finds a refused file announces once" 1 (reconciled ());
+    check int "a reading that finds the same refusal does not announce" 0 (reconciled ());
+    Sys.remove typo;
+    check int "the reading that finds the refusal gone announces once" 1 (reconciled ()))
+
 (* The real configuration pass removes a released instance that a newer
    binding of the same owner supersedes, and folders no binding claims. *)
 let test_superseded_instance_records_leave () = with_fixture (fun clock config directory root _started ->
@@ -1286,6 +1325,7 @@ let () = run "Lane declaration editing" ["webhook ingress",[
       test_operator_reassignment_revokes_old_document_owner;
     test_case "Keeper creates and operator edits the same TOML" `Quick test_keeper_create_operator_read_and_edit;
   test_case "conflict and invalid candidate preserve active installation" `Quick test_conflicts_and_invalid_candidates_preserve_active;
+  test_case "a changed declaration announces the patchbay" `Quick test_a_changed_declaration_announces_the_patchbay;
   test_case "invalid source and missing package remain repairable" `Quick test_invalid_existing_source_can_be_repaired;
   test_case "superseded instance records leave in the configuration pass" `Quick test_superseded_instance_records_leave;
   test_case "mode, create-only and direct-child path boundaries" `Quick test_request_paths_and_create_are_exact;

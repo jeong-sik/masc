@@ -1,8 +1,8 @@
-# This relative path applies in the source tree. See addons/camera/README.md
-# to install an immutable copy or change the loopback port.
+# The server carries this package. See addons/camera/README.md to change the
+# loopback port or to send each state change to Patchbay.
 id = "camera"
 run_id = "studio"
-manifest_path = "../../../addons/camera/lane.toml"
+package = "camera"
 operator_authority = true
 
 [binding]

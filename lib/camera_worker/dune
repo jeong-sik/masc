@@ -1,0 +1,34 @@
+(include_subdirs no)
+
+; The camera Lane Add-on worker (RFC every-add-on-worker-runs-in-ocaml,
+; layer 3), run as `masc-addon-worker camera`. The controls page in site/ is
+; written into the worker, so the package itself is only its manifest.
+
+(library
+ (name camera_worker)
+ (public_name masc.camera_worker)
+ (libraries
+  cohttp
+  cohttp-eio
+  digestif
+  eio
+  eio.unix
+  http
+  masc.addon_worker
+  masc.lane_action_wire
+  mtime
+  unix
+  uri
+  yojson))
+
+(rule
+ (target camera_site.ml)
+ (deps
+  (sandbox always)
+  site/index.html
+  site/camera.css
+  site/camera.js)
+ (action
+  (with-stdout-to
+   %{target}
+   (run ocaml-crunch -m plain site))))

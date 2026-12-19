@@ -941,7 +941,8 @@ let carried_packages_are_complete_manifests () = with_directory (fun _root packa
                | Lane_addon_carried.Dos_machine_host | Lane_addon_carried.Msx_machine_host ->
                    check string (name ^ " is the host variant of the package its manifest declares")
                      (package.id ^ "-host") name
-               | Lane_addon_carried.Webhook -> check string (name ^ " declares its own id") name package.id
+               | Lane_addon_carried.Webhook | Lane_addon_carried.Camera ->
+                   check string (name ^ " declares its own id") name package.id
                | Lane_addon_carried.Candle_appraiser -> failf "%s: expected a container package" name);
               (* Every install puts masc-addon-worker beside masc, so only the
                  packages it runs are written without --host-packages. *)
@@ -1712,6 +1713,26 @@ let shipped_webhook_package_and_catalog () = with_directory (fun root packages d
       check bool "host process needs no image receipt" true (image=None)
   | _ -> fail "installed webhook manifest must be the one catalog package")
 
+(* The camera example names the carried package too; its worker serves the
+   local page on the manifest's port. *)
+let shipped_camera_package () = with_directory (fun _root packages directory ->
+  let path = Filename.concat directory "camera.toml" in
+  write path (In_channel.with_open_bin (repo_file "docs/examples/lane-addons/camera.toml") In_channel.input_all);
+  (match load_declaration ~path with
+   | Ok _ -> fail "a camera package that is not installed was accepted"
+   | Error message ->
+       check bool "the refusal names the setup" true (contains message "masc carried-addon-setup writes it"));
+  ignore (place_carried packages Lane_addon_carried.Camera);
+  let declaration = load_declaration ~path |> unwrap in
+  check string "camera package identity" "camera" declaration.package.id;
+  check (option string) "the request port" (Some "request_preview") declaration.package.action_tool;
+  check (list string) "the connection output" ["connection"] (List.map fst declaration.package.outputs);
+  check (list string) "the worker is masc-addon-worker" ["masc-addon-worker"; "camera"; "--port"; "19473"]
+    declaration.package.command;
+  check bool "looked up beside MASC" true (match declaration.package.execution with
+    | Lane_addon_types.Host_process { command_lookup; _ } -> command_lookup = Lane_addon_types.Beside_masc
+    | Lane_addon_types.Container _ -> false))
+
 let shipped_signal_triggers_package_and_catalog () = with_directory (fun root packages _directory ->
   let declaration = load_in_repository ~path:(repo_file "docs/examples/lane-addons/signal-triggers.toml") |> unwrap in
   check string "signal-triggers package identity" "signal-triggers" declaration.package.id;
@@ -1769,6 +1790,7 @@ let () = run "Lane Add-on declarative composition"
     [test_case "replacement checks require compatible declared tools" `Quick replacement_check_requires_declared_tools;
      test_case "webhook declaration requires the plugin's actual named Patchbay jack" `Quick webhook_connections_name_real_jacks;
      test_case "webhook package installs through normal declaration and catalog" `Quick shipped_webhook_package_and_catalog;
+     test_case "camera example names the carried package" `Quick shipped_camera_package;
      test_case "signal-triggers package installs through normal declaration and catalog" `Quick shipped_signal_triggers_package_and_catalog;
      test_case "Ego installation Space is typed before publication and revisioned" `Quick ego_installation_space_is_validated_and_revisioned;
      test_case "UI category is strict metadata outside worker identity" `Quick ui_category_is_strict_display_metadata;

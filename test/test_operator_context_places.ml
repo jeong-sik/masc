@@ -153,6 +153,19 @@ let test_refused_files_name_no_value () =
   check "radius of 0"
     (Places.Out_of_range { entry = 1; key = Places.Radius_m })
     "[[place]]\nname = \"office\"\nlatitude = 10.0\nlongitude = 20.0\nradius_m = 0\n";
+  check "a single [place] table" Places.Not_a_place_list
+    "[place]\nname = \"office\"\nlatitude = 10.0\nlongitude = 20.0\nradius_m = 1\n";
+  check "nan" (Places.Out_of_range { entry = 1; key = Places.Latitude })
+    "[[place]]\nname = \"office\"\nlatitude = nan\nlongitude = 20.0\nradius_m = 1\n";
+  check "inf" (Places.Out_of_range { entry = 1; key = Places.Radius_m })
+    "[[place]]\nname = \"office\"\nlatitude = 10.0\nlongitude = 20.0\nradius_m = inf\n";
+  (* Otoml's own message for this file quotes "-33.8688"; the log text does not. *)
+  (match parse_error "[[place]]\nname = \"office\"\n-33.8688\n" with
+   | Places.Not_toml { parser_message = (_ : string) } as error ->
+     Alcotest.(check string) "the log text names no value" "places file refused: not TOML"
+       (Places_file.error_to_string (Places_file.Rejected error))
+   | other ->
+     Alcotest.failf "a bare number read as %s" (Places_file.error_to_string (Places_file.Rejected other)));
   match parse_error "[[place]\nname =" with
   | Places.Not_toml { parser_message = (_ : string) } -> ()
   | other -> Alcotest.failf "not TOML read as %s" (Places_file.error_to_string (Places_file.Rejected other))
@@ -177,6 +190,16 @@ let test_encode_reads_back () =
   let whole = place ~name:"whole" ~latitude:37.0 ~longitude:(-122.0) ~radius_m:150.0 in
   Alcotest.check places "the same list comes back" [ odd; whole ] (parsed (Places.encode [ odd; whole ]));
   Alcotest.check places "an empty file is no places" [] (parsed "");
+  (match Places.make ~name:"cut \xED\xB0\x80 emoji" ~latitude:10.0 ~longitude:20.0 ~radius_m:1.0 with
+   | Error Places.Name_not_utf_8 -> ()
+   | Ok (_ : Places.place) | Error (Places.Blank_name | Places.Outside_range _) ->
+     Alcotest.fail "a name that is not UTF-8 was not refused as such");
+  let equator = place ~name:"equator" ~latitude:(-0.0) ~longitude:(-0.0) ~radius_m:1.0 in
+  (match parsed (Places.encode [ equator ]) with
+   | [ back ] ->
+     Alcotest.(check string) "-0.0 keeps its digest after a save"
+       (Fit.digest_to_hex (Fit.digest equator)) (Fit.digest_to_hex (Fit.digest back))
+   | (_ : Places.place list) -> Alcotest.fail "one place did not read back as one");
   Alcotest.check places "integers are numbers and the inline list is the same list"
     [ place ~name:"office" ~latitude:10.0 ~longitude:20.0 ~radius_m:150.0 ]
     (parsed "place = [{ name = \"office\", latitude = 10, longitude = 20.0, radius_m = 150 }]\n")
@@ -207,10 +230,14 @@ let ok_or_fail = function
 
 let owner_only = 0o600
 let permission_bits = 0o777
+let readable_by_all = 0o644
+let read_file path = In_channel.with_open_bin path In_channel.input_all
+let office_150 = place ~name:"office" ~latitude:10.0 ~longitude:20.0 ~radius_m:150.0
 
 let test_save_replace_delete () =
   with_places_path (fun path ->
     Alcotest.check places "no file is no places" [] (ok_or_fail (Places_file.list ~path));
+    Alcotest.(check bool) "reading made no file" false (Sys.file_exists path);
     Alcotest.(check bool) "a new place replaces nothing" false (ok_or_fail (Places_file.save ~path office));
     Alcotest.(check int) "the file is the owner's alone" owner_only
       ((Unix.stat path).Unix.st_perm land permission_bits);
@@ -218,10 +245,23 @@ let test_save_replace_delete () =
     Alcotest.(check bool) "the same name replaces" true (ok_or_fail (Places_file.save ~path wider));
     Alcotest.(check bool) "a second name is added" false (ok_or_fail (Places_file.save ~path annex));
     Alcotest.check places "replaced in place, added last" [ wider; annex ] (ok_or_fail (Places_file.list ~path));
+    Alcotest.(check string) "the file is the whole list once" (Places.encode [ wider; annex ]) (read_file path);
     Alcotest.(check bool) "delete a place that is there" true
       (ok_or_fail (Places_file.delete ~path ~name:"office"));
     Alcotest.(check bool) "delete it again" false (ok_or_fail (Places_file.delete ~path ~name:"office"));
-    Alcotest.check places "the other place stays" [ annex ] (ok_or_fail (Places_file.list ~path)))
+    Alcotest.check places "the other place stays" [ annex ] (ok_or_fail (Places_file.list ~path));
+    Alcotest.(check string) "and the file holds only it" (Places.encode [ annex ]) (read_file path))
+;;
+
+let test_reading_keeps_a_hand_made_file () =
+  with_places_path (fun path ->
+    let by_hand = "[[place]]\nname = \"office\"\nlatitude = 10.0\nlongitude = 20.0\nradius_m = 150\n" in
+    Out_channel.with_open_gen [ Open_wronly; Open_creat; Open_trunc ] readable_by_all path (fun channel ->
+      Out_channel.output_string channel by_hand);
+    Unix.chmod path readable_by_all;
+    Alcotest.check places "the hand-made place reads" [ office_150 ] (ok_or_fail (Places_file.list ~path));
+    Alcotest.(check int) "its mode is as the operator set it" readable_by_all
+      ((Unix.stat path).Unix.st_perm land permission_bits))
 ;;
 
 let test_a_refused_file_is_not_written () =
@@ -237,8 +277,7 @@ let test_a_refused_file_is_not_written () =
     refused "list" (Result.map (fun (_ : Places.place list) -> false) (Places_file.list ~path));
     refused "save" (Places_file.save ~path annex);
     refused "delete" (Places_file.delete ~path ~name:"office");
-    Alcotest.(check string) "the file is as the operator left it" by_hand
-      (In_channel.with_open_bin path In_channel.input_all))
+    Alcotest.(check string) "the file is as the operator left it" by_hand (read_file path))
 ;;
 
 let () =
@@ -255,6 +294,7 @@ let () =
       , [ Alcotest.test_case "refused files name no value" `Quick test_refused_files_name_no_value
         ; Alcotest.test_case "encode reads back" `Quick test_encode_reads_back
         ; Alcotest.test_case "save, replace and delete" `Quick test_save_replace_delete
+        ; Alcotest.test_case "reading keeps a hand-made file" `Quick test_reading_keeps_a_hand_made_file
         ; Alcotest.test_case "a refused file is not written" `Quick test_a_refused_file_is_not_written
         ] )
     ]

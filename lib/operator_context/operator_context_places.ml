@@ -15,6 +15,7 @@ type key =
 
 type invalid =
   | Blank_name
+  | Name_not_utf_8
   | Outside_range of key
 
 (* The bounds of WGS 84 degrees, which the Geolocation API reports. *)
@@ -29,10 +30,19 @@ let longitude_in_range value =
   Float.is_finite value && Float.abs value <= longitude_bound
 ;;
 
+(* -0.0 is written as -0, which TOML reads back as the integer 0: adding
+   +0.0 makes it +0.0 first, so the place's digest stays the same after a
+   save. *)
+let without_negative_zero value = value +. 0.0
+
 let make ~name ~latitude ~longitude ~radius_m =
   let name = String.trim name in
+  let latitude = without_negative_zero latitude in
+  let longitude = without_negative_zero longitude in
   if String.equal name ""
   then Error Blank_name
+  else if not (String.is_valid_utf_8 name)
+  then Error Name_not_utf_8
   else if not (latitude_in_range latitude)
   then Error (Outside_range Latitude)
   else if not (longitude_in_range longitude)
@@ -50,6 +60,7 @@ type error =
   | Missing_key of { entry : int; key : key }
   | Wrong_type of { entry : int; key : key }
   | Empty_name of { entry : int }
+  | Name_not_utf_8 of { entry : int }
   | Duplicate_name of { name : string }
   | Out_of_range of { entry : int; key : key }
 
@@ -126,6 +137,7 @@ let place_of_fields ~entry = function
     match make ~name ~latitude ~longitude ~radius_m with
     | Ok place -> Ok place
     | Error Blank_name -> Error (Empty_name { entry })
+    | Error Name_not_utf_8 -> Error (Name_not_utf_8 { entry })
     | Error (Outside_range key) -> Error (Out_of_range { entry; key }))
 ;;
 
@@ -233,6 +245,7 @@ let upsert (place : place) places =
 ;;
 
 let remove ~name places =
+  let name = String.trim name in
   let kept = List.filter (fun (place : place) -> not (String.equal place.name name)) places in
   if List.compare_lengths kept places = 0 then None else Some kept
 ;;

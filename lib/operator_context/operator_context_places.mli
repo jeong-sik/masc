@@ -27,12 +27,13 @@ type key =
 
 type invalid =
   | Blank_name
+  | Name_not_utf_8  (** TOML holds UTF-8 only: such a name would make a file that does not read. *)
   | Outside_range of key
 
 val make :
   name:string -> latitude:float -> longitude:float -> radius_m:float -> (place, invalid) result
-(** A place with its name trimmed. A value that is not finite is outside its
-    range. *)
+(** A place with its name trimmed and [-0.0] read as [0.0]. A value that is
+    not finite is outside its range. *)
 
 val latitude_in_range : float -> bool
 val longitude_in_range : float -> bool
@@ -47,6 +48,7 @@ type error =
   | Missing_key of { entry : int; key : key }
   | Wrong_type of { entry : int; key : key }
   | Empty_name of { entry : int }
+  | Name_not_utf_8 of { entry : int }
   | Duplicate_name of { name : string }
   | Out_of_range of { entry : int; key : key }
 (** Entries are numbered from 1 in file order. *)
@@ -63,4 +65,4 @@ val upsert : place -> place list -> place list * bool
     name, which keeps its position. A new name goes last. *)
 
 val remove : name:string -> place list -> place list option
-(** [None] when no place has that name. *)
+(** [None] when no place has that name, trimmed as {!make} trims it. *)

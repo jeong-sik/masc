@@ -96,7 +96,7 @@ Keeper 는 도구 하나로 「휴대폰: 회사 안, 12:40 / 노트북: 화면 
 - 설정 폴더는 `Config_dir_resolver` 가 정한다(`lib/config_dir_resolver/config_dir_resolver.mli:1-10`). 설정 파일 이름은 같은 파일의 SSOT 목록에 둔다(`:43-48`).
 - 읽는 규칙의 본보기는 `keeper-forks.toml` 이다. 파일이 없으면 빈 목록이고, 모르는 키는 거절하고, 쓸 때마다 다시 읽는다(`lib/keeper/keeper_fork_policy.ml:23-27`, `:69-90`, `:103-106`). 그 이름은 SSOT 목록 밖에 박혀 있다(`:83`). `places.toml` 은 목록에 넣는다.
 - 대시보드가 고칠 수 있는 설정은 runtime.toml, Keeper, 그룹뿐이다(`lib/config_schema_projection.ml:238-260`). 새 파일에는 새 쓰기 길이 필요하다.
-- 잠금 아래에서 비공개 파일을 고치는 길이 있다. Web Push 파일 둘이 이 길로 쓴다(`lib/web_push/web_push_file.mli:1-16`).
+- 비공개 파일을 통째로 바꾸는 길이 있다. 0600 임시 파일에 쓰고 이름을 바꿔 넣는다. 이 서버 안의 쓰기는 경로마다 차례를 지킨다(`lib/fs_compat/fs_compat.mli:2557-2573`). Web Push 파일 둘은 이 길이 아니라 덧붙이기만 하는 JSONL 이다(`lib/web_push/web_push_file.mli:1-16`).
 - Web Push 는 기기를 서버가 만든 id 로만 구분한다. 기기 이름은 없다(`lib/web_push/web_push_subscription.mli:23-29`). 다른 기기에서 지운 구독은 되살리지 않는다(`dashboard/src/shell/notifications/web-push-device.ts:7-11`).
 
 ### 1.6 대시보드에서 서버로
@@ -275,7 +275,7 @@ type places_error =
 - 저장은 `savePlace(name, latitude, longitude, radiusM)`, 지우기는 `deletePlace(name)` mutation 이다. 둘 다 CanAdmin 이다.
 - 같은 이름이 있으면 `savePlace` 는 그 장소를 바꾼다. 장소를 옮기거나 반경을 고치는 길이다. 화면은 누르기 전에 「같은 이름의 장소를 바꿉니다」를 보인다.
 - 장소 파일이 거절된 상태면 저장·지우기도 거절한다. 거절된 파일 위에 새 목록을 쓰면 손으로 고친 내용이 사라진다(constitution `authoritative_read_only`). 화면은 거절 까닭을 보이고, 운영자가 파일을 고친다.
-- 서버는 잠금 아래에서 파일을 읽고, 바꾼 목록 전체를 써서 바꿔 넣는다. 잠긴 비공개 파일 길을 쓴다(§1.5). 손으로 단 주석은 이때 사라진다.
+- 서버는 차례를 받아 파일을 읽고, 바꾼 목록 전체를 임시 파일에 써서 바꿔 넣는다(§1.5). 손으로 단 주석은 이때 사라진다. 읽기는 차례를 받지 않는 평범한 읽기다. 바꿔 넣기라서 반쯤 쓴 파일을 읽을 일이 없고, 읽기가 파일을 만들거나 권한을 바꾸지 않는다.
 - 저장이 끝났고 이 기기의 장소 신호가 켜져 있으면, 브라우저는 같은 위치로 `reportPosition` 을 한 번 보낸다. 운영자는 지금 그 자리에 서 있기 때문이다.
 - 목록 읽기(`places`)는 이름과 반경만 돌려준다. 중심 좌표는 서버 밖으로 다시 나가지 않는다.
 - 감사 기록에는 바뀐 장소 이름만 적는다. 좌표는 적지 않는다.
@@ -415,7 +415,7 @@ and connection =
   - `PlacesRejected`: 장소 파일이 거절됐다. 위치 보고만 받는다.
 - 모두 CanAdmin 이고, 부른 계정(`Human` principal)의 기기만 다룬다. 다른 계정 기기 지우기만 예외다(§3.1). `Service` principal 은 Web Push 와 같이 거절한다.
 - observer 연결의 두 헤더는 연결을 인가한 뒤 읽는다. 인가 결과의 호출자(`authorized.caller`)가 그 기기의 계정과 같을 때만 탭을 붙인다. 지금 handler 는 그 값을 버린다(`lib/server/server_account_dashboard_bridge.ml:251`).
-- 저장은 파일 하나 `<base-path>/.masc/operator_context.json`(0600)이다. 잠긴 비공개 파일 길로 기기 목록 전체를 바꿔 쓴다(§1.5). 기기·신호마다 마지막 값 하나만 있다. 열린 탭, 연결, 보는 중, 순서 번호는 파일에 쓰지 않는다.
+- 저장은 파일 하나 `<base-path>/.masc/operator_context.json`(0600)이다. §1.5 의 길로 기기 목록 전체를 바꿔 쓴다. 기기·신호마다 마지막 값 하나만 있다. 열린 탭, 연결, 보는 중, 순서 번호는 파일에 쓰지 않는다.
 - 시간이 지났다고 값을 지우거나 「모름」으로 바꾸지 않는다(constitution `no_wall_clock_death`). 값을 지우는 것은 운영자가 신호를 끄거나 기기를 지울 때뿐이다.
 
 ### 3.6 Keeper 도구 `keeper_operator_context`
@@ -568,6 +568,7 @@ masc 는 공개 저장소다. PR 본문의 증거에는 진짜 좌표가 담긴 
 - Admin 이 아니게 된 계정의 기기는 파일에 남는다. 읽지 않고, 남은 Admin 이 지울 수 있다. 다시 Admin 이 되면 옛 값이 `changed_at` 과 함께 다시 보인다.
 - localStorage 를 지우면 그 기기는 id 를 잃는다. 다시 등록하면 새 기기가 되고, 옛 기기는 목록에서 지운다.
 - 장소 파일에 손으로 단 주석은 대시보드로 저장하면 사라진다.
+- 파일을 바꿔 넣는 차례는 이 서버 안에서만 지킨다. 운영자가 장소 파일을 손으로 고치는 사이에 대시보드로 저장하면, 나중에 바꿔 넣은 쪽이 남는다.
 
 ## 6. 대안
 

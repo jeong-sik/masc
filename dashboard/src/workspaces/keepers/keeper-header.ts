@@ -56,7 +56,7 @@ import {
 } from './keepers-api'
 import { KEEPER_RETRYING_LABEL } from '../../api/keeper-diagnostics'
 import type { KeeperEntityTab } from '../../routes/router'
-import { pushShellToast } from '../../shell/shell-state'
+import { isMobileViewport, pushShellToast } from '../../shell/shell-state'
 import { formatTurnLaneLabel } from './chat-blocks'
 import { turnDoing } from './turn-doing'
 import type { KeeperLaneFailure, KeeperRosterItem, KeeperToolApprovalModesData } from './types'
@@ -456,7 +456,8 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                   ● ${formatTurnLaneLabel(keeper.active_turn.lane)}${turnIsDoing ? ` · ${turnIsDoing.phrase}` : ''}
                 </span>
               `}
-              ${canAdminLifecycle && props.activeTab !== 'work-sandbox' && !props.compact && html`
+              <!-- A shortcut to the Fork tab: a phone reaches it from the tab picker. -->
+              ${canAdminLifecycle && props.activeTab !== 'work-sandbox' && !props.compact && !isMobileViewport.value && html`
                 <button type="button" className="kp-pill" data-tone="info"
                   title="분기 대기열과 부모 턴 입력 보기" onClick=${() => props.onSelectTab('work-sandbox')}>
                   Fork 흐름 ↗

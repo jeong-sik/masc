@@ -765,11 +765,28 @@ val scheduled_act :
     instead, after the read writes its terminal when no live worker owns it. *)
 
 
+(** What the store shows for one request under one instance. *)
+type action_reading =
+  | Action_held of Lane_addon_action.receipt
+      (** The instance holds a receipt for the request. *)
+  | No_action_held
+      (** No receipt, and the instance's binding record was read from disk.
+          A receipt is stored before its action is queued, and this module
+          removes an instance's receipts only after its binding. So the
+          instance never took the request, unless a receipt file was deleted
+          by hand or the binding was written again after its removal. *)
+  | No_instance_record
+      (** No receipt and no binding record. Either the instance's records
+          were removed, with any receipt it held, or no such instance ever
+          attached; the store does not tell the two apart. *)
+
 val retained_action :
   config:Workspace.config -> instance_id:string -> request_id:string ->
-  (Lane_addon_action.receipt option, string) result
-(** The receipt [instance_id] holds for [request_id], [None] when it holds
-    none. A live worker retains ownership through evidence publication,
+  (action_reading, string) result
+(** Reads what [instance_id] holds for [request_id]. An [Error] is a read that
+    failed and says nothing about the request; a binding record that could not
+    be read is one. A live worker retains ownership
+    through evidence publication,
     so a poll still reads [Running] while that publication is in progress.
     Like [Action_status], the read repairs a failed terminal write or settles
     an orphaned request. Until that repair is durable, the same manager keeps

@@ -14,7 +14,7 @@ type lane =
   ; action_status :
       instance_id:string ->
       request_id:string ->
-      (Yojson.Safe.t option, string) result
+      (Yojson.Safe.t AC.lane_reading, string) result
   }
 
 type request =
@@ -51,6 +51,7 @@ type dispatch_result =
 
 let never_reached_worker = "the worker holds no such request"
 let no_longer_held = "the worker no longer holds this request"
+let records_removed = "the instance's records were removed"
 
 let decode_worker (receipt : AC.chain_receipt) json =
   AC.decode_lane_action_receipt
@@ -77,10 +78,12 @@ let rec advance ~masc_dir ~now ~lane (receipt : AC.chain_receipt) =
         ~instance_id:receipt.instance_id
         ~request_id:receipt.request_id
     in
-    let* worker_state =
+    let* reading =
       match reading with
-      | None -> Ok None
-      | Some json -> Result.map Option.some (decode_worker receipt json)
+      | AC.Holds json ->
+        Result.map (fun state -> AC.Holds state) (decode_worker receipt json)
+      | AC.Holds_none -> Ok AC.Holds_none
+      | AC.Records_gone -> Ok AC.Records_gone
     in
     let* settled =
       AC.read_worker
@@ -90,7 +93,8 @@ let rec advance ~masc_dir ~now ~lane (receipt : AC.chain_receipt) =
         ~instance_id:receipt.instance_id
         ~never_reached:never_reached_worker
         ~no_longer_held
-        worker_state
+        ~records_removed
+        reading
     in
     after_worker ~masc_dir ~now ~lane settled
   | Some (AC.Unreadable_receipt { file; reason }) ->

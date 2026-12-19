@@ -69,11 +69,17 @@ let lane ?request ?terminal ?prepared ~(config : Workspace.config) () : AD.lane 
         let* retained =
           Lane_addon_runtime.retained_action ~config ~instance_id ~request_id
         in
+        (* The ledger names only an instance [Inspect] showed live, and an
+           instance is live only after its binding record is written. So a
+           recorded instance without one had its records removed. *)
         match retained with
-        | None -> Ok None
-        | Some receipt when String.equal receipt.requester requester ->
-            Ok (Some (Lane_addon_action.to_json receipt))
-        | Some _ -> Error "Lane action receipt belongs to a different requester")
+        | Lane_addon_runtime.Action_held receipt
+          when String.equal receipt.requester requester ->
+            Ok (AC.Holds (Lane_addon_action.to_json receipt))
+        | Lane_addon_runtime.Action_held _ ->
+            Error "Lane action receipt belongs to a different requester"
+        | Lane_addon_runtime.No_action_held -> Ok AC.Holds_none
+        | Lane_addon_runtime.No_instance_record -> Ok AC.Records_gone)
   }
 
 (* The same request always publishes the same event id, so a signal sent again

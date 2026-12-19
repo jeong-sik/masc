@@ -6,7 +6,7 @@
     [lib/patchbay_addon/patchbay_addon_chain.ml] calls the extracted table
     for each step: [settle_from_worker_state], [abort_before_worker],
     [mark_emitted], [owed_step], and [read_worker] with what
-    [lib/patchbay_addon/patchbay_addon_driver.ml] read from the Lane.
+    [lib/patchbay_addon/patchbay_addon_driver.ml] read from the Lane's store.
 
     Design: docs/rfc/RFC-an-add-on-act-runs-at-most-once-and-its-ledger-records-what-the-worker-did.md
     §3.1 gives the two tables, §3.2 the rules. *)
@@ -44,6 +44,22 @@ Section Ledger.
     | Stays
     | Moves (after : phase)
     | Conflict.
+
+  (** What the Lane's store shows for the request under the instance the
+      ledger is fixed to.
+
+      - [Holds s]: its receipt.
+      - [Holds_none]: no receipt, and the instance's own record is on disk.
+      - [Records_gone]: no receipt, and no record of the instance.
+
+      The Lane removes an instance's receipts only after its record, so the
+      first absence is an instance that never took the request. The second
+      cannot tell a request the instance never took from one whose receipt
+      was removed. *)
+  Inductive reading :=
+    | Holds (s : worker_state)
+    | Holds_none
+    | Records_gone.
 
   (** What a restart owes one ledger file. *)
   Inductive owed :=
@@ -126,21 +142,26 @@ Section Ledger.
     end.
 
   (** [Patchbay_addon_chain.read_worker]: a ledger that still waits on the
-      Lane reads its receipt. [None] is a Lane that holds no receipt for the
-      request, and [never_reached] and [no_longer_held] are the two reasons
-      the host writes then. *)
-  Definition read (never_reached no_longer_held : R) (p : phase)
-      (w : option worker_state) : step :=
+      Lane reads what its store shows. The three reasons are the ones the
+      host writes for a store that shows no receipt. A ledger that had not
+      read the Lane closes as [never_reached] when the instance's record is
+      on disk and as [records_removed] when it is not. A ledger that had read
+      a receipt closes as [no_longer_held]. Only [never_reached] says the
+      worker did not run. *)
+  Definition read (never_reached no_longer_held records_removed : R)
+      (p : phase) (l : reading) : step :=
     match owed_step p with
     | Reconcile_preparing =>
-      match w with
-      | Some s => settle p s
-      | None => abort_before_worker p never_reached
+      match l with
+      | Holds s => settle p s
+      | Holds_none => abort_before_worker p never_reached
+      | Records_gone => settle p (Worker_outcome_unknown records_removed)
       end
     | Poll_worker_status =>
-      match w with
-      | Some s => settle p s
-      | None => settle p (Worker_outcome_unknown no_longer_held)
+      match l with
+      | Holds s => settle p s
+      | Holds_none => settle p (Worker_outcome_unknown no_longer_held)
+      | Records_gone => settle p (Worker_outcome_unknown no_longer_held)
       end
     | Publish_completed _ => Stays
     | Finalize_aborted => Stays
@@ -264,36 +285,62 @@ Section Ledger.
   Theorem an_emitted_ledger_owes_nothing o : owed_step (Emitted o) = Nothing_owed.
   Proof. reflexivity. Qed.
 
-  Theorem reading_moves_forward never_reached no_longer_held p w after :
-    read never_reached no_longer_held p w = Moves after -> rank p < rank after.
+  Theorem reading_moves_forward
+      never_reached no_longer_held records_removed p l after :
+    read never_reached no_longer_held records_removed p l = Moves after ->
+    rank p < rank after.
   Proof.
     destruct p as [| | o | o].
-    - destruct w as [s |]; intros H.
+    - destruct l as [s | |]; intros H.
       + exact (settling_moves_forward Preparing_dispatch s after H).
       + exact (aborting_moves_forward Preparing_dispatch never_reached after H).
-    - destruct w as [s |]; intros H.
+      + exact (settling_moves_forward Preparing_dispatch
+                 (Worker_outcome_unknown records_removed) after H).
+    - destruct l as [s | |]; intros H.
       + exact (settling_moves_forward Dispatched_to_worker s after H).
+      + exact (settling_moves_forward Dispatched_to_worker
+                 (Worker_outcome_unknown no_longer_held) after H).
       + exact (settling_moves_forward Dispatched_to_worker
                  (Worker_outcome_unknown no_longer_held) after H).
     - destruct o as [x | reason]; intros H; cbv in H; discriminate H.
     - intros H; cbv in H; discriminate H.
   Qed.
 
-  Theorem reading_keeps_a_recorded_outcome never_reached no_longer_held p w o :
-    recorded p = Some o -> read never_reached no_longer_held p w = Stays.
+  Theorem reading_keeps_a_recorded_outcome
+      never_reached no_longer_held records_removed p l o :
+    recorded p = Some o ->
+    read never_reached no_longer_held records_removed p l = Stays.
   Proof.
     destruct p as [| | [x | reason] | previous]; simpl; intros H;
       try discriminate H; reflexivity.
   Qed.
 
-  (** A Lane that holds no receipt never gives a confirmed result. A ledger
-      that had not read the Lane closes as never reached, and one that had
-      closes as no longer held. *)
-  Theorem a_missing_receipt_closes_without_a_result
-      never_reached no_longer_held p after :
-    read never_reached no_longer_held p None = Moves after ->
+  (** An instance whose record is on disk and that holds no receipt never
+      gives a confirmed result. A ledger that had not read the Lane closes as
+      never reached, and one that had closes as no longer held. *)
+  Theorem an_instance_that_holds_none_closes_without_a_result
+      never_reached no_longer_held records_removed p after :
+    read never_reached no_longer_held records_removed p Holds_none
+    = Moves after ->
     (p = Preparing_dispatch /\
      after = Settled_pending_emit (Action_aborted never_reached)) \/
+    (p = Dispatched_to_worker /\
+     after = Settled_pending_emit (Action_aborted no_longer_held)).
+  Proof.
+    destruct p as [| | [x | reason] | previous]; intros H; cbv in H;
+      try discriminate H; inversion H; subst; [left | right];
+      split; reflexivity.
+  Qed.
+
+  (** A store that holds neither a receipt nor the instance's record never
+      gives a confirmed result either, and it never closes a ledger with the
+      reason that says the worker did not run. *)
+  Theorem gone_records_close_without_saying_never_reached
+      never_reached no_longer_held records_removed p after :
+    read never_reached no_longer_held records_removed p Records_gone
+    = Moves after ->
+    (p = Preparing_dispatch /\
+     after = Settled_pending_emit (Action_aborted records_removed)) \/
     (p = Dispatched_to_worker /\
      after = Settled_pending_emit (Action_aborted no_longer_held)).
   Proof.
@@ -314,6 +361,9 @@ Arguments Worker_running {D R}.
 Arguments Worker_confirmed {D R} digest.
 Arguments Worker_failed_before_effect {D R} reason.
 Arguments Worker_outcome_unknown {D R} reason.
+Arguments Holds {D R} s.
+Arguments Holds_none {D R}.
+Arguments Records_gone {D R}.
 Arguments Stays {D R}.
 Arguments Moves {D R} after.
 Arguments Conflict {D R}.
@@ -328,6 +378,7 @@ Arguments settle {D R} d_eqb r_eqb p w.
 Arguments abort_before_worker {D R} d_eqb r_eqb p reason.
 Arguments mark_emitted {D R} p.
 Arguments owed_step {D R} p.
-Arguments read {D R} d_eqb r_eqb never_reached no_longer_held p w.
+Arguments read {D R}
+  d_eqb r_eqb never_reached no_longer_held records_removed p l.
 Arguments recorded {D R} p.
 Arguments rank {D R} p.

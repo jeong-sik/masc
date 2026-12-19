@@ -395,8 +395,8 @@ let test_recovery_settles_a_receipt_a_stopped_server_left_open () =
           let instance_id = Option.get (live_instance config) in
           await clock (fun () ->
             match Runtime.retained_action ~config ~instance_id ~request_id |> unwrap with
-            | Some receipt -> receipt.state = Lane_addon_action.Confirmed
-            | None -> false);
+            | Runtime.Action_held receipt -> receipt.state = Lane_addon_action.Confirmed
+            | Runtime.No_action_held | Runtime.No_instance_record -> false);
           request_id) in
     check closed "the receipt is still open" Open (ledger config request_id);
     check delivery "and its completion was never published" [] (told_reader config);
@@ -420,8 +420,8 @@ let test_a_completion_owed_while_no_patch_is_read_stays_owed () =
           let instance_id = Option.get (live_instance config) in
           await clock (fun () ->
             match Runtime.retained_action ~config ~instance_id ~request_id |> unwrap with
-            | Some receipt -> receipt.state = Lane_addon_action.Confirmed
-            | None -> false);
+            | Runtime.Action_held receipt -> receipt.state = Lane_addon_action.Confirmed
+            | Runtime.No_action_held | Runtime.No_instance_record -> false);
           request_id) in
     let patches = Filename.concat config_root "patches" in
     let aside = patches ^ ".aside" in
@@ -536,7 +536,9 @@ let accepted () : (Masc_http_client.response, Masc_http_client.failure) result =
   Ok {status = 202; headers = []; body = {|{"state":"retained"}|}}
 
 let retained config ~instance_id ~request_id =
-  Runtime.retained_action ~config ~instance_id ~request_id |> unwrap
+  match Runtime.retained_action ~config ~instance_id ~request_id |> unwrap with
+  | Runtime.Action_held receipt -> Some receipt
+  | Runtime.No_action_held | Runtime.No_instance_record -> None
 
 let header name headers =
   List.find_map (fun (key, value) ->

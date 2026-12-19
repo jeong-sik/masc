@@ -1,27 +1,55 @@
 (** The Lane's receipt and the patchbay's ledger for one request, together.
 
     The ledger opens when the patchbay sends the action. The Lane writes its
-    receipt before it queues the request, and the host later reads that
-    receipt and moves the ledger. The two files are written by different
+    receipt before it queues the request, and the host later reads the Lane's
+    store and moves the ledger. The two files are written by different
     modules under different locks, so what they say together is a property
     of the histories, not of either table.
 
-    The theorems are about the histories in which three things hold:
-    - the action is sent once, when the ledger opens ([act_open]);
-    - the host reads the Lane only after that send returned ([Read_worker]);
-    - a Lane receipt is not removed while its ledger is open.
+    The Lane also keeps one record of the instance itself, its binding, and
+    removes an instance's records once a newer instance replaced it. A read
+    that finds no receipt looks for that record next ([seen]).
 
-    None of the three follows from the tables: the product has to keep
-    them. Today the driver sends only when it opens the ledger.
-    [ledger_mutex] keeps the second for a send made in the Lane's owner
-    domain, and a send cancelled from another domain is unchecked. No code
-    was found that keeps the third. [Read_during_act] and [Receipt_removed]
-    are the moves that break the last two, and the last three theorems show
-    what each one costs.
+    The theorems are about the histories in which six things hold:
+    - the action is sent once, when the ledger opens ([act_open], [taken]);
+    - a send the host closes without reading the Lane left no receipt there
+      ([Act_not_taken]);
+    - the host reads the Lane only after that send returned ([Read_worker]);
+    - an instance's receipts are removed only after its record
+      ([Receipts_removed]);
+    - a record that was removed is not written again;
+    - once its receipts are removed, the request makes no further step in
+      the Lane.
+
+    None of the six follows from the tables: the product has to keep them.
+    The driver sends only when it opens the ledger. The Lane stores the
+    first receipt of a request in one place. A send that got that far is
+    answered as taken or as a failed write, never as refused or as having no
+    worker. A refusal that meets a receipt is for another requester or
+    input, and that receipt takes an earlier send. This keeps the second.
+    [ledger_mutex] keeps the third for a send made in the Lane's owner
+    domain; no send from another domain was found, and the search did not
+    follow every call. [remove_superseded] keeps the fourth: it leaves the
+    folders of an instance whose record it could not remove. One removal is
+    outside it: the deployment preflight refuses a receipt file it cannot
+    read and names that file alone to delete, so the record stays.
+    [remove_superseded] removes the records of no instance that is live,
+    which keeps the sixth for the worker's loop. Two writes are outside it.
+    When saving a terminal receipt failed, the Lane keeps that receipt in
+    memory and the next read writes it, also after the receipts were
+    removed. A read that settles a receipt no worker owns writes it after it
+    loaded the file, and the removal can come in between. Such a receipt is
+    failed-before-effect or outcome-unknown, never confirmed, and a ledger
+    that is still open then closes as that receipt says. The fifth is
+    unchecked for a call that was in flight on the instance and ends after
+    the removal, cancelled or with an unknown outcome.
+    [Read_during_act], [Receipts_removed_first] and [Record_rewritten] are
+    the moves that break the third, fourth and fifth, and the last three
+    theorems show what each one costs.
 
     Design: docs/rfc/RFC-an-add-on-act-runs-at-most-once-and-its-ledger-records-what-the-worker-did.md
-    §3.1 gives the seven moves, §3.2 and §3.3 the theorems, §3.5 the
-    premises the product has to keep. *)
+    §3.1 gives the moves, §3.2 and §3.3 the theorems, §3.5 the premises the
+    product has to keep. *)
 
 From Stdlib Require Import List Bool Arith Lia.
 From MascLaneAction Require LaneActionLaws.
@@ -32,11 +60,16 @@ Module C := PatchbayAddonChainLaws.
 
 (** Why the host closes a request without a confirmed result.
 
-    - [Never_reached]: the ledger was preparing and the Lane holds no receipt.
-    - [No_longer_held]: the Lane held the request and holds no receipt now.
+    - [Never_reached]: the ledger was preparing, and the instance's record is
+      on disk with no receipt for the request.
+    - [Records_removed]: the ledger was preparing, and neither a receipt nor
+      the instance's record is on disk.
+    - [No_longer_held]: the ledger had read a receipt, and none is on disk
+      now.
     - [Lane_failed], [Lane_unknown]: what the Lane's receipt says. *)
 Inductive reason :=
   | Never_reached
+  | Records_removed
   | No_longer_held
   | Lane_failed
   | Lane_unknown.
@@ -44,6 +77,7 @@ Inductive reason :=
 Definition reason_eqb (a b : reason) : bool :=
   match a, b with
   | Never_reached, Never_reached => true
+  | Records_removed, Records_removed => true
   | No_longer_held, No_longer_held => true
   | Lane_failed, Lane_failed => true
   | Lane_unknown, Lane_unknown => true
@@ -67,33 +101,58 @@ Section Joined.
     | L.Outcome_unknown => C.Worker_outcome_unknown Lane_unknown
     end.
 
+  (** [lane] is the receipt, [bound] whether the instance's record is on
+      disk, and [taken] whether the send handed the request to the Lane. *)
   Record world := World
     { ledger : phase
     ; lane : option L.state
+    ; bound : bool
+    ; taken : bool
     ; act_open : bool
     ; calls : nat
     }.
 
-  Definition start : world := World C.Preparing_dispatch None true 0.
+  (** The driver picks an instance that is live, and the Lane writes an
+      instance's record before it lists the instance as live. *)
+  Definition start : world :=
+    World C.Preparing_dispatch None true false true 0.
 
+  (** - [Act_not_taken]: the send comes back without the Lane having taken
+        the request, and the host closes the ledger as never reached without
+        reading the Lane. [Patchbay_addon_driver.send] does so when it could
+        not build the request, when the Lane has no worker for it, and when
+        the Lane refused it.
+      - [Record_removed]: the instance's record leaves the disk.
+      - [Receipts_removed]: its receipts leave, which the Lane does only
+        after the record left.
+      - [Receipts_removed_first]: its receipts leave while the record stays.
+      - [Record_rewritten]: a record is written for the instance again. *)
   Inductive move :=
     | Lane_takes
     | Act_returns
+    | Act_not_taken
     | Lane_event (e : L.event)
     | Read_worker
     | Mark_emitted
+    | Record_removed
+    | Receipts_removed
     | Read_during_act
-    | Receipt_removed.
+    | Receipts_removed_first
+    | Record_rewritten.
 
   Definition normal (m : move) : bool :=
     match m with
     | Lane_takes => true
     | Act_returns => true
+    | Act_not_taken => true
     | Lane_event _ => true
     | Read_worker => true
     | Mark_emitted => true
+    | Record_removed => true
+    | Receipts_removed => true
     | Read_during_act => false
-    | Receipt_removed => false
+    | Receipts_removed_first => false
+    | Record_rewritten => false
     end.
 
   Definition apply (s : C.step D reason) (p : phase) : phase :=
@@ -103,40 +162,72 @@ Section Joined.
     | C.Conflict => p
     end.
 
+  (** [Lane_addon_runtime.retained_action]: the receipt first, and the
+      instance's record only when there is none. *)
+  Definition seen (w : world) : C.reading D reason :=
+    match lane w with
+    | Some s => C.Holds (view s)
+    | None => if bound w then C.Holds_none else C.Records_gone
+    end.
+
   (** [Patchbay_addon_driver.advance], by the ledger's own [read]: what the
       ledger owes decides whether the Lane is asked at all, and the table says
-      what an absent receipt comes to. *)
-  Definition read (p : phase) (l : option L.state) : phase :=
+      what a store without a receipt comes to. *)
+  Definition read (p : phase) (l : C.reading D reason) : phase :=
     apply
-      (C.read d_eqb reason_eqb Never_reached No_longer_held p
-         (option_map view l))
+      (C.read d_eqb reason_eqb Never_reached No_longer_held Records_removed
+         p l)
       p.
 
   Definition step (w : world) (m : move) : world :=
     match m with
     | Lane_takes =>
-      match act_open w, lane w with
-      | true, None => World (ledger w) (Some L.Queued) true (calls w)
+      match act_open w, taken w with
+      | true, false =>
+        World (ledger w) (Some L.Queued) (bound w) true true (calls w)
       | _, _ => w
       end
-    | Act_returns => World (ledger w) (lane w) false (calls w)
+    | Act_returns =>
+      World (ledger w) (lane w) (bound w) (taken w) false (calls w)
+    | Act_not_taken =>
+      match act_open w, taken w with
+      | true, false =>
+        World
+          (apply
+             (C.abort_before_worker d_eqb reason_eqb (ledger w) Never_reached)
+             (ledger w))
+          (lane w) (bound w) false false (calls w)
+      | _, _ => w
+      end
     | Lane_event e =>
       match lane w with
       | None => w
       | Some s =>
-        World (ledger w) (Some (L.step s e)) (act_open w)
+        World (ledger w) (Some (L.step s e)) (bound w) (taken w) (act_open w)
           (calls w + (if L.calls_worker s e then 1 else 0))
       end
     | Read_worker =>
       if act_open w
       then w
-      else World (read (ledger w) (lane w)) (lane w) false (calls w)
+      else
+        World (read (ledger w) (seen w)) (lane w) (bound w) (taken w) false
+          (calls w)
     | Mark_emitted =>
-      World (apply (C.mark_emitted (ledger w)) (ledger w)) (lane w)
-        (act_open w) (calls w)
+      World (apply (C.mark_emitted (ledger w)) (ledger w)) (lane w) (bound w)
+        (taken w) (act_open w) (calls w)
+    | Record_removed =>
+      World (ledger w) (lane w) false (taken w) (act_open w) (calls w)
+    | Receipts_removed =>
+      if bound w
+      then w
+      else World (ledger w) None false (taken w) (act_open w) (calls w)
     | Read_during_act =>
-      World (read (ledger w) (lane w)) (lane w) (act_open w) (calls w)
-    | Receipt_removed => World (ledger w) None (act_open w) (calls w)
+      World (read (ledger w) (seen w)) (lane w) (bound w) (taken w)
+        (act_open w) (calls w)
+    | Receipts_removed_first =>
+      World (ledger w) None (bound w) (taken w) (act_open w) (calls w)
+    | Record_rewritten =>
+      World (ledger w) (lane w) true (taken w) (act_open w) (calls w)
     end.
 
   Fixpoint run (w : world) (ms : list move) : world :=
@@ -147,9 +238,9 @@ Section Joined.
 
   (** * What the two files say together *)
 
-  Definition count_agrees (l : option L.state) (n : nat) : Prop :=
+  Definition count_agrees (l : option L.state) (t : bool) (n : nat) : Prop :=
     match l with
-    | None => n = 0
+    | None => if t then n <= 1 else n = 0
     | Some L.Queued => n = 0
     | Some L.Running => n = 1
     | Some L.Confirmed => n = 1
@@ -157,59 +248,131 @@ Section Joined.
     | Some L.Outcome_unknown => n <= 1
     end.
 
-  Definition outcome_agrees
-      (o : C.outcome D reason) (l : option L.state) (open : bool) : Prop :=
+  (** A confirmed result stays tied to the one run after its receipt is
+      removed. A never-reached ledger stays tied to a request the Lane never
+      took. The other reasons say only that the result is not known. *)
+  Definition outcome_agrees (o : C.outcome D reason) (w : world) : Prop :=
     match o with
-    | C.Action_confirmed x => x = digest /\ l = Some L.Confirmed
-    | C.Action_aborted Never_reached => l = None /\ open = false
-    | C.Action_aborted No_longer_held => False
-    | C.Action_aborted Lane_failed => l = Some L.Failed_before_effect
-    | C.Action_aborted Lane_unknown => l = Some L.Outcome_unknown
+    | C.Action_confirmed x =>
+      x = digest /\ taken w = true /\ calls w = 1 /\
+      (lane w = Some L.Confirmed \/ lane w = None)
+    | C.Action_aborted Never_reached => taken w = false /\ act_open w = false
+    | C.Action_aborted Records_removed => True
+    | C.Action_aborted No_longer_held => True
+    | C.Action_aborted Lane_failed => True
+    | C.Action_aborted Lane_unknown => True
     end.
 
-  Definition ledger_agrees (p : phase) (l : option L.state) (open : bool) : Prop :=
-    match p with
-    | C.Preparing_dispatch => True
-    | C.Dispatched_to_worker => l <> None
-    | C.Settled_pending_emit o => outcome_agrees o l open
-    | C.Emitted o => outcome_agrees o l open
+  Definition ledger_agrees (w : world) : Prop :=
+    match C.recorded (ledger w) with
+    | None => True
+    | Some o => outcome_agrees o w
     end.
 
+  (** The third part is where the order of the two removals is used: a
+      request the Lane took has no receipt only after its record left. *)
   Definition agrees (w : world) : Prop :=
-    count_agrees (lane w) (calls w) /\
-    ledger_agrees (ledger w) (lane w) (act_open w).
+    count_agrees (lane w) (taken w) (calls w) /\
+    (taken w = false -> lane w = None) /\
+    (taken w = true -> lane w = None -> bound w = false) /\
+    ledger_agrees w.
 
   Lemma start_agrees : agrees start.
-  Proof. split; simpl; [reflexivity | exact I]. Qed.
+  Proof.
+    unfold agrees, start, ledger_agrees; simpl.
+    split; [reflexivity |].
+    split; [intros _; reflexivity |].
+    split; [intros K; discriminate K | exact I].
+  Qed.
+
+  Ltac split_all := repeat match goal with |- _ /\ _ => split end.
 
   Lemma step_keeps_agreement w m :
     normal m = true -> agrees w -> agrees (step w m).
   Proof.
-    destruct w as [p l a n]; unfold agrees; simpl; intros N [Hc Hl].
-    destruct m as [| | e | | | |]; simpl in *; try discriminate.
-    - destruct a; destruct l as [s |]; simpl; try (split; assumption).
-      split; [exact Hc |].
-      destruct p as [| | [x | []] | [x | []]]; simpl in *;
-        intuition (try discriminate).
-    - split; [exact Hc |].
-      destruct p as [| | [x | []] | [x | []]]; simpl in *; intuition.
-    - destruct l as [s |]; simpl; [| split; assumption].
-      split.
+    destruct w as [p l b t a n]; unfold agrees, ledger_agrees; simpl.
+    intros N [Hc [Ht [Hb Hl]]].
+    destruct m as [| | | e | | | | | | |]; simpl in *; try discriminate N.
+    - (* Lane_takes: the request is taken once, while the send is open. *)
+      destruct a, t; simpl; try (split_all; assumption).
+      pose proof (Ht eq_refl) as E. subst l. simpl in Hc.
+      split_all.
+      + exact Hc.
+      + intros K. discriminate K.
+      + intros _ K. discriminate K.
+      + destruct p as [| | [x | []] | [x | []]]; simpl in *; try exact I;
+          first
+            [ destruct Hl as [_ [K _]]; discriminate K
+            | destruct Hl as [_ K]; discriminate K ].
+    - (* Act_returns *)
+      split_all; try assumption.
+      destruct p as [| | [x | []] | [x | []]]; simpl in *; try exact I;
+        try exact Hl.
+      + destruct Hl as [K _]. split; [exact K | reflexivity].
+      + destruct Hl as [K _]. split; [exact K | reflexivity].
+    - (* Act_not_taken: the send is over and the Lane holds nothing. *)
+      destruct a, t; simpl; try (split_all; assumption).
+      pose proof (Ht eq_refl) as E. subst l. simpl in Hc.
+      split_all.
+      + exact Hc.
+      + intros _. reflexivity.
+      + intros K. discriminate K.
+      + destruct p as [| | [x | r] | [x | r]]; unfold apply; simpl in *;
+          repeat match goal with
+                 | |- context [if ?c then _ else _] => destruct c
+                 end;
+          simpl;
+          first
+            [ exact I
+            | split; reflexivity
+            | destruct Hl as [_ [K _]]; discriminate K
+            | destruct r; simpl; first [exact I | split; reflexivity] ].
+    - (* Lane_event *)
+      destruct l as [s |]; simpl; [| split_all; assumption].
+      split_all.
       + destruct s; destruct e as [| | status | | |]; try destruct status;
           simpl in *; unfold L.step; simpl; lia.
-      + destruct p as [| | [x | []] | [x | []]]; simpl in *;
-          try exact I; try discriminate; try contradiction;
-          try (match goal with J : _ /\ _ |- _ => destruct J as [E K] end;
-               try discriminate; inversion K; subst; split; reflexivity);
-          try (inversion Hl; subst; reflexivity).
-    - destruct a; simpl; [split; assumption |].
-      split; [exact Hc |].
-      destruct p as [| | [x | []] | [x | []]];
-        destruct l as [[| | | |] |];
-        unfold read, apply, C.read; simpl in *;
-        intuition (try discriminate; try congruence).
-    - split; [exact Hc |].
-      destruct p as [| | [x | []] | [x | []]]; simpl in *; assumption.
+      + intros K. discriminate (Ht K).
+      + intros _ K. discriminate K.
+      + destruct p as [| | [x | []] | [x | []]]; simpl in *; try exact I;
+          first
+            [ destruct Hl as [K _]; discriminate (Ht K)
+            | destruct Hl as [E [T [K [S | S]]]]; [| discriminate S];
+              injection S as S'; subst s;
+              destruct e as [| | status | | |]; try destruct status;
+              simpl; unfold L.step; simpl;
+              (split_all; [exact E | exact T | lia | left; reflexivity]) ].
+    - (* Read_worker: the send returned. *)
+      destruct a; simpl; [split_all; assumption |].
+      split_all; try assumption.
+      destruct p as [| | [x | r] | [x | r]];
+        destruct l as [[| | | |] |]; destruct b;
+        unfold read, apply, seen; simpl in *;
+        first
+          [ exact I
+          | exact Hl
+          | destruct t; [| discriminate (Ht eq_refl)];
+            split_all; [reflexivity | reflexivity | exact Hc | left; reflexivity]
+          | destruct t;
+            [discriminate (Hb eq_refl eq_refl) | split; reflexivity] ].
+    - (* Mark_emitted *)
+      split_all; try assumption.
+      destruct p as [| | o | o]; simpl in *; try exact I; exact Hl.
+    - (* Record_removed *)
+      split_all; try assumption.
+      intros _ _. reflexivity.
+    - (* Receipts_removed: only after the record left. *)
+      destruct b; simpl; [split_all; assumption |].
+      split_all.
+      + destruct l as [[| | | |] |]; destruct t; simpl in *;
+          first [lia | discriminate (Ht eq_refl)].
+      + intros _. reflexivity.
+      + intros _ _. reflexivity.
+      + destruct p as [| | [x | r] | [x | r]]; simpl in *; try exact I;
+          first
+            [ exact Hl
+            | destruct Hl as [E [T [K _]]];
+              split_all; [exact E | exact T | exact K | right; reflexivity] ].
   Qed.
 
   Lemma run_keeps_agreement : forall ms w,
@@ -224,21 +387,28 @@ Section Joined.
     forallb normal ms = true -> calls (run start ms) <= 1.
   Proof.
     intros N. destruct (run_keeps_agreement ms start N start_agrees) as [Hc _].
-    destruct (lane (run start ms)) as [[| | | |] |]; simpl in Hc; lia.
+    destruct (lane (run start ms)) as [[| | | |] |];
+      destruct (taken (run start ms)); simpl in Hc; lia.
   Qed.
 
+  (** The receipt says so for as long as the Lane keeps it. Once it is gone,
+      the instance's record is gone too. *)
   Theorem a_published_completion_ran_once_and_confirmed ms x :
     forallb normal ms = true ->
     C.recorded (ledger (run start ms)) = Some (C.Action_confirmed x) ->
     x = digest /\
-    lane (run start ms) = Some L.Confirmed /\
-    calls (run start ms) = 1.
+    calls (run start ms) = 1 /\
+    (lane (run start ms) = Some L.Confirmed \/
+     (lane (run start ms) = None /\ bound (run start ms) = false)).
   Proof.
     intros N H.
-    destruct (run_keeps_agreement ms start N start_agrees) as [Hc Hl].
-    destruct (ledger (run start ms)) as [| | o | o]; simpl in H;
-      try discriminate; inversion H; subst; simpl in Hl;
-      destruct Hl as [E K]; rewrite K in Hc; simpl in Hc; auto.
+    destruct (run_keeps_agreement ms start N start_agrees) as [_ [_ [Hb Hl]]].
+    unfold ledger_agrees in Hl. rewrite H in Hl. simpl in Hl.
+    destruct Hl as [E [T [K S]]].
+    split; [exact E | split; [exact K |]].
+    destruct S as [S | S].
+    - left. exact S.
+    - right. split; [exact S | exact (Hb T S)].
   Qed.
 
   (** The theorem above is not empty. In this history the Act returns a
@@ -255,17 +425,51 @@ Section Joined.
     calls (run start ms) = 1.
   Proof. split; [| split; [| split]]; reflexivity. Qed.
 
+  (** The removals are among the moves: a ledger closes as never reached
+      only for a request the Lane never took. *)
   Theorem a_never_reached_ledger_means_no_receipt_and_no_run ms :
     forallb normal ms = true ->
     C.recorded (ledger (run start ms)) = Some (C.Action_aborted Never_reached) ->
-    lane (run start ms) = None /\ calls (run start ms) = 0.
+    taken (run start ms) = false /\
+    lane (run start ms) = None /\
+    calls (run start ms) = 0.
   Proof.
     intros N H.
-    destruct (run_keeps_agreement ms start N start_agrees) as [Hc Hl].
-    destruct (ledger (run start ms)) as [| | o | o]; simpl in H;
-      try discriminate; inversion H; subst; simpl in Hl;
-      destruct Hl as [K _]; rewrite K in Hc; simpl in Hc; auto.
+    destruct (run_keeps_agreement ms start N start_agrees)
+      as [Hc [Ht [_ Hl]]].
+    unfold ledger_agrees in Hl. rewrite H in Hl. simpl in Hl.
+    destruct Hl as [K _]. specialize (Ht K).
+    rewrite Ht, K in Hc. simpl in Hc.
+    split; [exact K | split; [exact Ht | exact Hc]].
   Qed.
+
+  (** A request the worker ran and whose records the Lane then removed, read
+      by a ledger that had not read the Lane yet: the ledger closes as
+      records removed, not as never reached. *)
+  Theorem removed_records_close_a_preparing_ledger_as_unknown :
+    let ms :=
+      [Lane_takes; Act_returns; Lane_event L.Dispatch_recorded;
+       Lane_event (L.Package_answered L.Package_confirmed);
+       Record_removed; Receipts_removed; Read_worker] in
+    forallb normal ms = true /\
+    C.recorded (ledger (run start ms))
+    = Some (C.Action_aborted Records_removed) /\
+    calls (run start ms) = 1.
+  Proof. split; [| split]; reflexivity. Qed.
+
+  (** The same removal after the ledger had read the Lane once: it closes as
+      no longer held. In both histories the confirmed result is never
+      published. *)
+  Theorem removed_records_lose_a_confirmed_result :
+    let ms :=
+      [Lane_takes; Act_returns; Read_worker; Lane_event L.Dispatch_recorded;
+       Lane_event (L.Package_answered L.Package_confirmed);
+       Record_removed; Receipts_removed; Read_worker] in
+    forallb normal ms = true /\
+    C.recorded (ledger (run start ms))
+    = Some (C.Action_aborted No_longer_held) /\
+    calls (run start ms) = 1.
+  Proof. split; [| split]; reflexivity. Qed.
 
   Lemma reading_keeps_an_outcome p l o :
     C.recorded p = Some o -> C.recorded (read p l) = Some o.
@@ -282,20 +486,35 @@ Section Joined.
       try discriminate; exact H.
   Qed.
 
-  (** This one holds for every move, the two forbidden ones included. *)
+  Lemma aborting_keeps_an_outcome (p : phase) r o :
+    C.recorded p = Some o ->
+    C.recorded (apply (C.abort_before_worker d_eqb reason_eqb p r) p) = Some o.
+  Proof.
+    destruct p as [| | previous | previous]; simpl; intros H;
+      try discriminate; try exact H.
+    destruct (C.outcome_eqb d_eqb reason_eqb previous (C.Action_aborted r));
+      exact H.
+  Qed.
+
+  (** This one holds for every move, the three forbidden ones included. *)
   Theorem the_ledger_keeps_its_outcome : forall ms w o,
     C.recorded (ledger w) = Some o ->
     C.recorded (ledger (run w ms)) = Some o.
   Proof.
     induction ms as [| m rest IH]; intros w o H; simpl; [exact H |].
-    apply IH. destruct w as [p l a n]. simpl in H.
-    destruct m as [| | e | | | |]; simpl.
-    - destruct a; destruct l as [s |]; simpl; exact H.
+    apply IH. destruct w as [p l b t a n]. simpl in H.
+    destruct m as [| | | e | | | | | | |]; simpl.
+    - destruct a, t; simpl; exact H.
     - exact H.
+    - destruct a, t; simpl; try exact H.
+      apply aborting_keeps_an_outcome. exact H.
     - destruct l as [s |]; simpl; exact H.
     - destruct a; simpl; [exact H | apply reading_keeps_an_outcome; exact H].
     - apply emitting_keeps_an_outcome. exact H.
+    - exact H.
+    - destruct b; simpl; exact H.
     - apply reading_keeps_an_outcome. exact H.
+    - exact H.
     - exact H.
   Qed.
 
@@ -307,12 +526,12 @@ Section Joined.
       ledger (run w [Lane_event L.Owner_gone; Read_worker; Mark_emitted])
       = C.Emitted o.
   Proof.
-    destruct w as [p l a n]; simpl; intros A; subst a.
+    destruct w as [p l b t a n]; simpl; intros A; subst a.
     destruct p as [| | [x | r] | [x | r]]; destruct l as [[| | | |] |];
-      simpl; eexists; reflexivity.
+      destruct b; simpl; eexists; reflexivity.
   Qed.
 
-  (** * What the two premises are worth *)
+  (** * What the premises are worth *)
 
   Theorem reading_during_the_act_lets_an_aborted_request_run :
     let w :=
@@ -323,26 +542,26 @@ Section Joined.
     calls w = 1.
   Proof. split; reflexivity. Qed.
 
-  (** The ledger had not read the Lane yet: it closes as never reached. *)
-  Theorem removing_a_receipt_hides_a_confirmed_run :
+  (** The receipts left while the instance's record stayed: the ledger reads
+      an instance that holds none and closes as never reached. *)
+  Theorem removing_receipts_before_the_record_hides_a_confirmed_run :
     let w :=
       run start
         [Lane_takes; Act_returns; Lane_event L.Dispatch_recorded;
          Lane_event (L.Package_answered L.Package_confirmed);
-         Receipt_removed; Read_worker] in
+         Receipts_removed_first; Read_worker] in
     C.recorded (ledger w) = Some (C.Action_aborted Never_reached) /\
     calls w = 1.
   Proof. split; reflexivity. Qed.
 
-  (** The ledger had read the Lane once: it closes as unknown, and the
-      confirmed result is never published. *)
-  Theorem removing_a_receipt_loses_a_confirmed_result :
+  (** Both left in order, and a record was written for the instance again. *)
+  Theorem a_rewritten_record_hides_a_confirmed_run :
     let w :=
       run start
-        [Lane_takes; Act_returns; Read_worker; Lane_event L.Dispatch_recorded;
+        [Lane_takes; Act_returns; Lane_event L.Dispatch_recorded;
          Lane_event (L.Package_answered L.Package_confirmed);
-         Receipt_removed; Read_worker] in
-    C.recorded (ledger w) = Some (C.Action_aborted No_longer_held) /\
+         Record_removed; Receipts_removed; Record_rewritten; Read_worker] in
+    C.recorded (ledger w) = Some (C.Action_aborted Never_reached) /\
     calls w = 1.
   Proof. split; reflexivity. Qed.
 End Joined.

@@ -159,6 +159,7 @@
 .set-change-name {
   display: flex;
   flex-direction: column;
+  justify-content: center;
   min-width: 0;
 }
 

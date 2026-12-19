@@ -1132,6 +1132,8 @@ body:has(.ap-shell[data-mobile="true"]) :where(
   .up-accent-chip,
   .up-tab,
   .set-nav-btn,
+  .set-summary-open,
+  .set-route-lane-fold > summary,
   .ap-touch-label,
   .ap-inc-toggle,
   .wc-period > button,

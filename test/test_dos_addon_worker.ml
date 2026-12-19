@@ -148,6 +148,20 @@ let test_stdio_controller () =
               check bool "verified caller owns controller" true (snapshot () = `String "fixture");
               let observed = raw "lane_observe" (`Assoc ["binding", `Assoc []; "sources", `List []]) in
               screen_png observed;
+              (* Saves and deletes record who wrote or removed a slot, so a
+                 caller without a name is refused both, machine or not. *)
+              List.iter
+                (fun (tool, principal) ->
+                  let refused = call ~principal tool (`Assoc ["slot", `String "kept"]) in
+                  check bool (tool ^ " refuses a caller without a name") true
+                    (refused.is_error = Some true
+                     && List.exists (function
+                          | S.TextContent {text;_} ->
+                            String.equal text "DOS saves and deletes require a verified named host principal"
+                          | _ -> false) refused.content))
+                [ "masc_dos_save", Lane_addon_call_context.Anonymous
+                ; "masc_dos_delete", Lane_addon_call_context.Anonymous
+                ; "masc_dos_delete", Lane_addon_call_context.Operator ];
               let screen = call ~principal:Lane_addon_call_context.Anonymous "masc_dos_screen" (`Assoc []) in
               check bool "pad detail remains opt-in" true (member "pad" screen = `Null);
               check bool "seat saves name comes from worker observation" true

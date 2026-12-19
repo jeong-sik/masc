@@ -470,9 +470,13 @@ let of_lane ?(extra = []) ?png ~base_path ~tool_name ~start_time
     Tool_result.make_err ~tool_name ~class_:Tool_result.Workflow_rejection
       ~effect_disposition:Tool_result.Proven_pre_effect ~start_time
       (Dos_lane.error_to_string error)
+  | Error (Dos_lane.No_room (Machine_checkpoint.Uncounted _) as e) ->
+    Tool_result.make_err ~tool_name ~class_:Tool_result.Runtime_failure
+      ~effect_disposition:Tool_result.Proven_pre_effect ~start_time
+      (Dos_lane.error_to_string e)
   | Error
       (( Dos_lane.Invalid_request _ | Dos_lane.Held_by _ | Dos_lane.Other_program _
-       | Dos_lane.Slots_full _
+       | Dos_lane.No_room (Machine_checkpoint.Full _)
        | Dos_lane.Checkpoint_refused
            ( Machine_checkpoint.No_slot _ | Machine_checkpoint.Other_machine _
            | Machine_checkpoint.Other_format _ ) ) as e) ->
@@ -1271,7 +1275,7 @@ let handle_peek ~tool_name ~start_time ~base_path args =
           | Dos_lane.Checkpoint_refused _
           | Dos_lane.Other_program _
           | Dos_lane.Would_discard_previous_autosave _
-          | Dos_lane.Slots_full _ ) as e) ->
+          | Dos_lane.No_room _ ) as e) ->
        reject ~tool_name ~start_time (Dos_lane.error_to_string e))
 ;;
 
@@ -1320,6 +1324,13 @@ let handle_save ~tool_name ~start_time ~base_path ~slot_cap ~who args =
         | Error error -> of_lane ~base_path ~tool_name ~start_time (Error error)))
 ;;
 
+(* What the delete removed: the caller finds out what it gave up. *)
+let deleted_fields = function
+  | Dos_lane.Deleted status -> [ ("deleted_checkpoint", `Assoc (checkpoint_status_fields status)) ]
+  | Dos_lane.Deleted_unreadable reason ->
+    [ ("deleted_checkpoint", `Assoc [ ("unreadable", `String reason) ]) ]
+;;
+
 (* Removes one named slot, whatever its file holds, to make room under the
    cap a save past it names. A delete has no default slot: it names the one
    it removes. The lane's own two slots are refused like a save to them. *)
@@ -1331,18 +1342,26 @@ let handle_delete ~tool_name ~start_time ~base_path ~who args =
      | Dos_lane.Current_autosave | Dos_lane.Previous_autosave ->
        reject ~tool_name ~start_time
          (Printf.sprintf
-            "%s is written by the lane itself and holds the game a start or a load comes back \
-             to, so a delete cannot take it"
+            "%s is written by the lane itself, which keeps the running game there, so a delete \
+             cannot take it"
             (Machine_checkpoint.slot_to_string slot))
      | Dos_lane.Named named ->
        (match
           off_domain (fun () -> Dos_lane.delete ~who ~dir:(checkpoints_dir ~base_path) ~slot:named)
         with
-        | Ok () ->
+        | Ok deleted ->
           Tool_result.make_ok ~tool_name ~start_time
-            ~data:(`Assoc [ ("deleted", `String (Machine_checkpoint.slot_to_string slot)) ])
+            ~data:
+              (`Assoc
+                  (("deleted", `String (Machine_checkpoint.slot_to_string slot))
+                   :: deleted_fields deleted))
             ()
-        | Error error -> of_lane ~base_path ~tool_name ~start_time (Error error)))
+        | Error (Machine_checkpoint.Nothing_saved _ as e) ->
+          reject ~tool_name ~start_time (Machine_checkpoint.removal_error_to_string e)
+        | Error (Machine_checkpoint.Not_removed _ as e) ->
+          Tool_result.make_err ~tool_name ~class_:Tool_result.Runtime_failure
+            ~effect_disposition:Tool_result.Proven_pre_effect ~start_time
+            (Machine_checkpoint.removal_error_to_string e)))
 ;;
 
 let listed_json (l : Machine_checkpoint.listed) =

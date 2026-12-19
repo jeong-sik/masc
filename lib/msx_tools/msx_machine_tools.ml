@@ -81,7 +81,7 @@ let of_lane ?(extra = []) ?sprites ?metadata ~tool_name ~start_time
       | Msx_lane.Activity_disabled -> "activity_disabled"
       | Msx_lane.Activity_unobserved | Msx_lane.No_machine | Msx_lane.Invalid_request _
       | Msx_lane.Effect_unknown _ | Msx_lane.Unreadable _
-      | Msx_lane.Dependency_unavailable _ | Msx_lane.Slots_full _ -> "activity_unobserved" in
+      | Msx_lane.Dependency_unavailable _ | Msx_lane.No_room _ -> "activity_unobserved" in
     reject ~tool_name ~start_time (Msx_lane.error_to_string e)
     |> Tool_result.with_metadata (`Assoc ["io.github.jeong-sik/masc.machine.errorCode", `String code])
   | Error (Msx_lane.No_machine as e) ->
@@ -90,8 +90,11 @@ let of_lane ?(extra = []) ?sprites ?metadata ~tool_name ~start_time
     reject ~tool_name ~start_time (Msx_lane.error_to_string e)
     |> Tool_result.with_metadata
          (`Assoc ["io.github.jeong-sik/masc.machine.errorCode", `String "no_machine"])
-  | Error ((Msx_lane.Invalid_request _ | Msx_lane.Slots_full _) as e) ->
+  | Error ((Msx_lane.Invalid_request _ | Msx_lane.No_room (Machine_checkpoint.Full _)) as e) ->
     reject ~tool_name ~start_time (Msx_lane.error_to_string e)
+  | Error (Msx_lane.No_room (Machine_checkpoint.Uncounted _) as e) ->
+    refuse ~class_:Tool_result.Runtime_failure ~tool_name ~start_time
+      (Msx_lane.error_to_string e)
   | Error (Msx_lane.Effect_unknown message) ->
     Tool_result.make_err ~tool_name ~class_:Tool_result.Runtime_failure ~start_time message
   | Error (Msx_lane.Unreadable _ as e) ->
@@ -376,7 +379,7 @@ let handle_load ?(after_load = fun () -> ()) ~relay ~tool_name
     | Ok _ | Error ( Msx_lane.Activity_disabled | Msx_lane.Activity_unobserved
                    | Msx_lane.No_machine | Msx_lane.Invalid_request _
                    | Msx_lane.Effect_unknown _ | Msx_lane.Unreadable _
-                   | Msx_lane.Slots_full _ ) as other -> other
+                   | Msx_lane.No_room _ ) as other -> other
   in
   let boot ~sound_cartridge image =
     let source = resolve_roms_dir ~base_path args in
@@ -617,7 +620,11 @@ let handle_delete ~tool_name ~start_time ~base_path args =
        Tool_result.make_ok ~tool_name ~start_time
          ~data:(`Assoc [ ("deleted", `String (Machine_checkpoint.slot_to_string slot)) ])
          ()
-     | Error e -> of_lane ~tool_name ~start_time (Error e))
+     | Error (Machine_checkpoint.Nothing_saved _ as e) ->
+       reject ~tool_name ~start_time (Machine_checkpoint.removal_error_to_string e)
+     | Error (Machine_checkpoint.Not_removed _ as e) ->
+       refuse ~class_:Tool_result.Runtime_failure ~tool_name ~start_time
+         (Machine_checkpoint.removal_error_to_string e))
 ;;
 
 (* masc_msx_meta — which core this server linked, as [Msx_lane.core] reports
@@ -680,7 +687,7 @@ let handle_checkpoint_info ~tool_name ~start_time ~base_path args =
              ]))
         ()
     | Error ((Msx_lane.Invalid_request _ | Msx_lane.No_machine | Msx_lane.Activity_disabled | Msx_lane.Activity_unobserved
-             | Msx_lane.Dependency_unavailable _ | Msx_lane.Slots_full _) as e) ->
+             | Msx_lane.Dependency_unavailable _ | Msx_lane.No_room _) as e) ->
       reject ~tool_name ~start_time (Msx_lane.error_to_string e)
     | Error (Msx_lane.Effect_unknown message) ->
       Tool_result.make_err ~tool_name ~class_:Tool_result.Runtime_failure ~start_time message

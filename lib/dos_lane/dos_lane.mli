@@ -146,9 +146,10 @@ type error =
       (** {!load} or {!restore} was called with {!Keep_previous_autosave} and
           starting the machine would replace the previous autosave. Nothing
           was done and both files are as they were. *)
-  | Slots_full of Machine_checkpoint.full
+  | No_room of Machine_checkpoint.no_room
       (** {!save} under a new name found the cap's worth of named slots
-          kept. Nothing was written and nothing was removed. *)
+          kept, or could not count them. Nothing was written and nothing was
+          removed. *)
 
 val error_to_string : error -> string
 
@@ -589,14 +590,25 @@ val save :
     that was. Needs no controller and does not move the machine: anyone
     watching may save. The type keeps a manual save off the two slots the lane
     writes itself. A slot that was not there takes room under [cap], counted
-    under the lane's lock with the lane's own two slots left out: past it the
-    save is {!Slots_full}. *)
+    under the lane's lock with the lane's own two slots left out: past it, or
+    when the slots cannot be counted, the save is {!No_room}. *)
 
-val delete : who:string -> dir:string -> slot:named_slot -> (unit, error) result
-(** Removes a named slot's file, whatever it holds. Needs no machine and no
-    controller, and takes the lane's lock, so it cannot land between a save's
-    count and its write. The type keeps it off the two slots the lane writes
-    itself. Nothing there is [Checkpoint_refused (No_slot _)]. *)
+type deleted =
+  | Deleted of autosave_status
+      (** the slot held a checkpoint: its program, steps, saver and time, read
+          just before the unlink *)
+  | Deleted_unreadable of string
+      (** a file was there that this server could not read, with the reason *)
+
+val delete :
+  who:string ->
+  dir:string ->
+  slot:named_slot ->
+  (deleted, Machine_checkpoint.removal_error) result
+(** Removes a named slot's file, whatever it holds, and says what it held.
+    Needs no machine and no controller, and takes the lane's lock, so in one
+    worker it cannot land between a save's count and its write. The type
+    keeps it off the two slots the lane writes itself. *)
 
 type prepared_restore
 (** Validated guest snapshot owning one uniquely named staged ledger file.

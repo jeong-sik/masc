@@ -2150,15 +2150,14 @@ let test_delete_and_slot_cap () =
     check bool "a first name" true (is_completed (save "a"));
     check bool "a second name" true (is_completed (save "b"));
     let full = save "c" in
-    check bool "a third name past the cap is refused" false (is_completed full);
-    check bool "and the refusal names the delete tool" true
-      (contains "masc_dos_delete" (Tool_result.message full));
+    refused_before_any_effect "a third name past the cap" full;
+    check bool "and the refusal says how many to delete, with which tool" true
+      (contains "delete 1 of them with masc_dos_delete" (Tool_result.message full));
     check bool "nothing was written" false (kept "c");
     check bool "both kept slots are still there" true (kept "a" && kept "b");
     check bool "a save over a kept name needs no room" true (is_completed (save "a"));
     List.iter
-      (fun (label, fields) ->
-        check bool (label ^ " is refused") false (is_completed (delete fields)))
+      (fun (label, fields) -> refused_before_any_effect label (delete fields))
       [ ("autosave", [ ("slot", `String "autosave") ])
       ; ("autosave-prev in another case", [ ("slot", `String "AUTOSAVE-PREV") ])
       ; ("a slot never saved", [ ("slot", `String "never") ])
@@ -2170,6 +2169,9 @@ let test_delete_and_slot_cap () =
     check bool "a delete needs no machine" true (is_completed deleted);
     check bool "the delete says which slot went" true
       (member "deleted" (Tool_result.data deleted) = Some (`String "b"));
+    check bool "and what it held" true
+      (Option.bind (member "deleted_checkpoint" (Tool_result.data deleted)) (member "program")
+       = Some (`String "echo.com"));
     check bool "and takes its file" false (kept "b");
     boot ~base_path "echo.com";
     check bool "the freed place takes a new name" true (is_completed (save "c")))

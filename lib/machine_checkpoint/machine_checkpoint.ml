@@ -325,6 +325,8 @@ let slot_cap_of_int n =
 
 type full = { kept : int; cap : slot_cap }
 
+let to_free { kept; cap } = kept - cap + 1
+
 type no_room =
   | Full of full
   | Uncounted of string

@@ -48,7 +48,7 @@ type error =
   | Effect_unknown of string
   | Unreadable of string
   | Dependency_unavailable of string
-  | Slots_full of Machine_checkpoint.full
+  | No_room of Machine_checkpoint.no_room
 
 let error_to_string = function
   | Activity_disabled -> "machines.msx is off; enable it before new machine work"
@@ -56,12 +56,14 @@ let error_to_string = function
   | No_machine -> "no MSX machine is loaded: call masc_msx_load first"
   | Invalid_request message -> message
   | Unreadable message | Effect_unknown message | Dependency_unavailable message -> message
-  | Slots_full { kept; cap } ->
+  | No_room (Machine_checkpoint.Full ({ kept; cap } as full)) ->
     Printf.sprintf
-      "%d slots are saved and this machine keeps %d, so nothing was written: delete one with \
-       masc_msx_delete, or save over a name already kept (masc_msx_restore with no slot lists \
-       them)"
-      kept (cap :> int)
+      "%d slots are saved and this machine keeps %d, so nothing was written: save over a name \
+       already kept, or delete %d of them with masc_msx_delete (masc_msx_restore with no slot \
+       lists them)"
+      kept (cap :> int) (Machine_checkpoint.to_free full)
+  | No_room (Machine_checkpoint.Uncounted message) ->
+    "the saved slots cannot be counted, so nothing was written: " ^ message
 ;;
 
 open Result.Syntax
@@ -1296,9 +1298,7 @@ let save ~path ~cap =
               ~suffix:(Filename.extension path) ~counted:(fun _ -> true)
           with
           | Ok () -> Ok ()
-          | Error (Machine_checkpoint.Full full) -> Error (Slots_full full)
-          | Error (Machine_checkpoint.Uncounted message) ->
-            Error (Unreadable ("the saved slots cannot be counted: " ^ message))
+          | Error no_room -> Error (No_room no_room)
       in
       let* () = room in
       try
@@ -1314,14 +1314,7 @@ let save ~path ~cap =
           Error (Unreadable (operation ^ " " ^ path ^ ": " ^ Unix.error_message error)))
 ;;
 
-let delete ~dir ~suffix ~slot =
-  locked (fun () ->
-    match Machine_checkpoint.remove ~dir ~suffix slot with
-    | Ok () -> Ok ()
-    | Error (Machine_checkpoint.Nothing_saved _ as e) ->
-      Error (Invalid_request (Machine_checkpoint.removal_error_to_string e))
-    | Error (Machine_checkpoint.Not_removed message) -> Error (Unreadable message))
-;;
+let delete ~dir ~suffix ~slot = locked (fun () -> Machine_checkpoint.remove ~dir ~suffix slot)
 
 let decode_checkpoint json =
   let open Yojson.Safe.Util in

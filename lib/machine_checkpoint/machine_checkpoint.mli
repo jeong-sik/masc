@@ -130,6 +130,11 @@ val slot_cap_of_int : int -> (slot_cap, string) result
 
 type full = { kept : int; cap : slot_cap }
 
+val to_free : full -> int
+(** How many kept slots must go before a new name fits: [kept - cap + 1].
+    More than one when the slots were saved before the cap, or by a writer
+    the cap does not count. *)
+
 type no_room =
   | Full of full
   | Uncounted of string
@@ -140,7 +145,8 @@ val room :
   slot_cap -> dir:string -> suffix:string -> counted:(slot -> bool) -> (unit, no_room) result
 (** [Ok] when fewer than the cap of {!entries} under [dir] satisfy [counted].
     The caller decides that the slot is new (its file is not there) and holds
-    the lock its saves share, so two saves cannot both take the last place. *)
+    the lock its saves share, so two saves in one worker cannot both take the
+    last place. Two processes over one directory can each pass. *)
 
 type removal_error =
   | Nothing_saved of slot

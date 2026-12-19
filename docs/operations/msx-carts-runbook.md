@@ -199,6 +199,14 @@ frame without rebooting, including after the worker restarts (a restarted
 worker holds no machine until a restore or a load). Invalid checkpoints leave
 the current machine intact. Saving again replaces that named checkpoint.
 
+The worker keeps 100 slots (`--max-saved-slots` in the manifest command). A
+save under a new name past that is refused, says how many slots must go, and
+writes nothing; nothing is removed to make room. Save over a kept name, or
+remove a slot with `masc_msx_delete {"slot":"<name>"}`. The
+`before-disk-change` backup that `masc_msx_change_disk` writes counts like any
+other slot and can be deleted; the disk change itself does not wait for room,
+so after one the count can be one past the cap.
+
 These are emulator checkpoints, separate from a game's own disk-save menu.
 The presence of a checkpoint does not establish that every game command or
 ending is supported. Keep a checkpoint before experimenting with later stages.

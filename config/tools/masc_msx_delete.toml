@@ -4,8 +4,9 @@ Delete one saved MSX checkpoint by name.
 
 Removes the slot's file, whatever it holds, so a later save under a new \
 name has room: the worker keeps a fixed number of slots and refuses a save \
-under a new name past it. Needs no machine. masc_msx_restore with no slot \
-lists the slots, newest first."""
+under a new name past it. The before-disk-change backup a disk change \
+writes is a slot like the others: it counts, and it can be deleted. Needs \
+no machine. masc_msx_restore with no slot lists the slots, newest first."""
 
 defer_loading = true
 

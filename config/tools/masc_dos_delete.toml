@@ -6,6 +6,7 @@ Removes the slot's file, whatever it holds, so a later save under a new \
 name has room: the worker keeps a fixed number of named slots and refuses \
 a save under a new name past it. autosave and autosave-prev are the lane's \
 own, so a delete to either is refused. Needs no machine and no controller. \
+The answer says what the slot held: program, steps, saver and time. \
 masc_dos_restore with no slot lists the slots, newest first."""
 
 defer_loading = true

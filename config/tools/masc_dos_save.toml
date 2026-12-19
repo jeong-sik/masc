@@ -10,8 +10,9 @@ controller. Restore with masc_dos_restore. A game's own save menu is \
 separate.
 
 The worker keeps a fixed number of named slots. A save under a new name \
-past it is refused and says how many are kept; nothing is removed to make \
-room. Save over a name already kept, or free one with masc_dos_delete."""
+past it is refused and says how many are kept and how many to delete; \
+nothing is removed to make room. Save over a name already kept, or delete \
+with masc_dos_delete."""
 
 defer_loading = true
 

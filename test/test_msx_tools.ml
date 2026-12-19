@@ -1011,7 +1011,16 @@ let test_delete_and_slot_cap () =
   check bool "machine loaded" true (is_completed (boot_machine base_path));
   check bool "a first name" true (is_completed (save "a"));
   check bool "a second name" true (is_completed (save "b"));
-  check bool "a third name past the cap is refused" true (rejected (save "c"));
+  let full = save "c" in
+  check bool "a third name past the cap is refused" true (rejected full);
+  check bool "and the refusal says how many to delete, with which tool" true
+    (let message = Tool_result.message full
+     and needle = "delete 1 of them with masc_msx_delete" in
+     let n = String.length needle in
+     let rec go i =
+       i + n <= String.length message && (String.sub message i n = needle || go (i + 1))
+     in
+     go 0);
   check bool "nothing was written" false (kept "c");
   check bool "a save over a kept name needs no room" true (is_completed (save "a"));
   check bool "a slot never saved is refused" true (rejected (delete [ "slot", `String "never" ]));

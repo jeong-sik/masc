@@ -243,3 +243,11 @@ let exact_attempt_source_resolved (entry : pending_approval) = function
       | Exact_attempt_provenance_mismatch _
       | Exact_attempt_content_conflict _ ) -> false
 ;;
+
+(* A bind or release the queue refused because the approval is no longer
+   there: a person or another path resolved it while the walk ran. *)
+let flow_callback_source_resolved (entry : pending_approval) = function
+  | Exact_bind_failed error | Exact_release_failed error ->
+    exact_attempt_source_resolved entry error
+  | Exact_bind_sync_unconfirmed _ | Exact_release_sync_unconfirmed _ -> false
+;;

@@ -16,6 +16,16 @@ type execution_boundary =
   | Identity_unbound_blocked
   | Exact_rejection_blocked of exact_attempt_rejection
 
+(* The slot a run record names (RFC exact-lane-walks-one-slot-list 3.7): the
+   one that answered, the one the walk stopped at, or the last one it
+   called. *)
+let rec last_called = function
+  | [] -> None
+  | Exact_lane_walk.Failed { slot; failure = (_ : walk_failure) } :: _ ->
+    Some (Exact_lane_slots.id slot)
+  | (Exact_lane_walk.Held _ | Exact_lane_walk.Seats_full _) :: earlier -> last_called earlier
+;;
+
 let execute_prepared_flow_with_queue_ops_current
       ~queue_ops
       ?cli_runner
@@ -23,9 +33,15 @@ let execute_prepared_flow_with_queue_ops_current
       ~clock
       ~on_summary
       ?on_usage
+      ?on_selected_slot
       (prepared : prepared_flow)
   =
   let entry = prepared.entry in
+  let report_selected_slot slot =
+    match on_selected_slot with
+    | Some report -> report slot
+    | None -> ()
+  in
   let prompt = cli_prompt ~context_bundle:prepared.context_bundle in
   let prompt_sha256 = Agent_core_sha256.(digest_string prompt |> to_hex) in
   (* What the queue holds for this walk. A visit binds before its slot is
@@ -82,7 +98,8 @@ let execute_prepared_flow_with_queue_ops_current
         prepared.slots
     with
     | Exact_lane_walk.Answered
-        { slot = _; value = Exact_lane_slots.Http_answered { slot_id = _; success }; passed = _ } ->
+        { slot; value = Exact_lane_slots.Http_answered { slot_id = _; success }; passed = _ } ->
+      report_selected_slot (Some (Exact_lane_slots.id slot));
       (match on_usage with
        | Some observe -> observe (Exact_output.flow_success_output success.transport_success).usage
        | None -> ());
@@ -94,7 +111,8 @@ let execute_prepared_flow_with_queue_ops_current
         success.accepted;
       Executed
     | Exact_lane_walk.Answered
-        { slot = _; value = Exact_lane_slots.Cli_answered { runtime_id; accepted }; passed = _ } ->
+        { slot; value = Exact_lane_slots.Cli_answered { runtime_id; accepted }; passed = _ } ->
+      report_selected_slot (Some (Exact_lane_slots.id slot));
       commit_summary
         ~queue_ops
         prepared
@@ -106,10 +124,12 @@ let execute_prepared_flow_with_queue_ops_current
            ~prompt_sha256)
         accepted;
       Executed
-    | Exact_lane_walk.Exhausted { passed; standing = _ } ->
-      handle_exhausted ~queue_ops prepared ~binding:!binding passed;
+    | Exact_lane_walk.Exhausted { passed; standing } ->
+      report_selected_slot (last_called (List.rev passed));
+      handle_exhausted ~queue_ops prepared ~binding:!binding ~standing passed;
       Executed
-    | Exact_lane_walk.Stopped { slot = _; stop; passed = _ } ->
+    | Exact_lane_walk.Stopped { slot; stop; passed = _ } ->
+      report_selected_slot (Some (Exact_lane_slots.id slot));
       handle_stopped ~queue_ops prepared stop;
       Executed
   with
@@ -244,6 +264,7 @@ let execute_prepared_flow_with_queue_ops
       ~clock
       ~on_summary
       ?on_usage
+      ?on_selected_slot
       (prepared : prepared_flow)
   =
   execute_prepared_flow_with_queue_ops_current
@@ -253,6 +274,7 @@ let execute_prepared_flow_with_queue_ops
     ~clock
     ~on_summary
     ?on_usage
+    ?on_selected_slot
     prepared
 ;;
 
@@ -304,58 +326,6 @@ let spawn_with
     let observed_summary = ref None in
     let observed_outcome = ref None in
     let selected_slot = ref None in
-    let bind
-          ~id
-          ~input_hash
-          ~sequence
-          ~slot_id
-          ~call_id
-          ~plan_fingerprint
-          ~request_body_sha256
-      =
-      let result =
-        queue_ops.bind
-          ~id
-          ~input_hash
-          ~sequence
-          ~slot_id
-          ~call_id
-          ~plan_fingerprint
-          ~request_body_sha256
-      in
-      (match result with
-       | Ok { write_outcome = Fsync_completed; _ } ->
-         selected_slot := Some slot_id
-       | Ok { write_outcome = Visible_sync_unconfirmed _; _ } | Error _ -> ());
-      result
-    in
-    let release_before_dispatch
-          ~id
-          ~input_hash
-          ~sequence
-          ~slot_id
-          ~call_id
-          ~plan_fingerprint
-          ~request_body_sha256
-      =
-      let result =
-        queue_ops.release_before_dispatch
-          ~id
-          ~input_hash
-          ~sequence
-          ~slot_id
-          ~call_id
-          ~plan_fingerprint
-          ~request_body_sha256
-      in
-      (match result with
-       | Ok { write_outcome = Fsync_completed; _ } -> selected_slot := None
-       | Ok { write_outcome = Visible_sync_unconfirmed _; _ } | Error _ -> ());
-      result
-    in
-    (* These wrappers only retain the durable binding selected by the existing
-       queue authority. They do not choose a candidate or alter settlement. *)
-    let observed_queue_ops = { queue_ops with bind; release_before_dispatch } in
     let on_summary summary =
       observed_summary := Some summary;
       on_summary summary
@@ -426,13 +396,14 @@ let spawn_with
       try
         match
           execute_prepared_flow_with_queue_ops
-            ~queue_ops:observed_queue_ops
+            ~queue_ops
             ?cli_runner
             ~net
             ~clock
             ~on_summary
             ~on_usage:(fun usage ->
                observed_usage := usage)
+            ~on_selected_slot:(fun slot -> selected_slot := slot)
             prepared
         with
         | Executed -> `Completed

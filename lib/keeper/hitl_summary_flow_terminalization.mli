@@ -62,20 +62,23 @@ val handle_exhausted :
   queue_ops:exact_queue_ops ->
   prepared_flow ->
   binding:walk_binding ->
+  standing:Exact_lane_walk.standing ->
   (Exact_lane_slots.t, walk_failure) Exact_lane_walk.passed list ->
   unit
 (** Settle an entry no slot answered for, by the last slot the walk called
     (RFC exact-lane-walks-one-slot-list 3.4). That slot's own identity is
     quarantined with its failure; a slot that bound none settles the
-    identity an earlier slot released; with no identity at all, the
-    earliest held slot binds one that never dispatched and settles as the
-    refusal it stands for (RFC-exact-lane-waits-for-a-stated-reset R5). *)
+    identity an earlier slot released. With no identity at all and every
+    slot the walk passed resting, the earliest held slot binds one that
+    never dispatched and settles as the refusal it stands for
+    (RFC-exact-lane-waits-for-a-stated-reset R5). *)
 
 val handle_stopped :
   queue_ops:exact_queue_ops ->
   prepared_flow ->
   (semantic_rejection, flow_callback_error) Exact_lane_slots.stop ->
   unit
-(** Settle an entry whose walk stopped on masc's own failure. A bind or
-    release the queue rejected raises {!Exact_terminalization_rejected},
-    for an HTTP visit and a CLI visit alike (RFC section 3.3 Q1). *)
+(** Settle an entry whose walk stopped on masc's own failure, for an HTTP
+    visit and a CLI visit alike (RFC section 3.3 Q1). A bind or release that
+    found the approval gone records a resolved source; any other rejection
+    raises {!Exact_terminalization_rejected}. *)

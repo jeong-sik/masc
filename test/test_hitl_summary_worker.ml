@@ -1124,12 +1124,14 @@ let test_predispatch_failure_advances_only_to_agent_core_successor () =
          Q.release_summary_exact_attempt_before_dispatch ~id ~input_hash ~sequence
            ~slot_id ~call_id ~plan_fingerprint ~request_body_sha256
        in
-       Worker.For_testing.execute_prepared_flow_with_queue_ops
-         ~queue_ops:(Worker.For_testing.make_exact_queue_ops ~bind ~release_before_dispatch ())
-         ~net
-         ~clock
-         ~on_summary:(fun _ -> ())
-         prepared
+       let capture = Masc.Exact_lane_slot_capture.create () in
+       Masc.Exact_lane_slot_capture.with_capture capture (fun () ->
+         Worker.For_testing.execute_prepared_flow_with_queue_ops
+           ~queue_ops:(Worker.For_testing.make_exact_queue_ops ~bind ~release_before_dispatch ())
+           ~net
+           ~clock
+           ~on_summary:(fun _ -> ())
+           prepared)
        |> require_executed;
        check int "the next slot posted once" 1 (F.post_count successor);
        check
@@ -1137,6 +1139,26 @@ let test_predispatch_failure_advances_only_to_agent_core_successor () =
          "the failed slot is released before the next slot binds"
          [ "bind hitl-unreachable"; "release hitl-unreachable"; "bind hitl-successor" ]
          !transitions;
+       (match Masc.Exact_lane_slot_capture.observations capture with
+        | Some
+            [ ({ slot_id = "hitl-unreachable"
+               ; outcome = Masc.Exact_lane_slot_observation.Execution_failed failure
+               ; _
+               } : Masc.Exact_lane_slot_observation.t)
+            ; { slot_id = "hitl-successor"
+              ; outcome = Masc.Exact_lane_slot_observation.Accepted
+              ; _
+              }
+            ] ->
+          check bool
+            "the failed slot keeps its typed transport failure"
+            true
+            (Masc.Keeper_exact_walk_failure.of_api_observation failure)
+              .non_capacity_execution_failure
+        | Some (_ : Masc.Exact_lane_slot_observation.t list) | None ->
+          fail
+            "the walk must record the failed slot as an execution failure, then \
+             the successor's answer");
        match Q.For_testing.get_pending_entry_unchecked ~id:entry.id with
        | Some
            { exact_attempt =
@@ -2950,6 +2972,98 @@ let test_a_cli_bind_rejection_stops_the_walk () =
        | _ -> fail "a stopped walk must leave the released binding as it was")
 ;;
 
+(* A person resolves the approval between slots: the HTTP slot failed and
+   was released, then the CLI bind finds no such approval. The walk still
+   stops there (Q1), but a vanished source is a resolution, not a
+   rejection, so the run is conclusive and the owner's later work may
+   drain. *)
+let test_a_source_resolved_before_the_cli_bind_is_conclusive () =
+  run_eio @@ fun ~sw ~net:_ ~clock ->
+  with_temp_dir "hitl-cli-bind-source-resolved" @@ fun base_path ->
+  Fun.protect
+    ~finally:Q.For_testing.reset_runtime_state
+    (fun () ->
+       install_queue base_path;
+       Prompt_registry.set_markdown_dir
+         (Masc_test_deps.source_path "config/prompts");
+       with_cli_runtimes @@ fun () ->
+       publish_unreachable_lane_with_cli
+         ~cli_slot_ids:[ cli_primary ]
+         ~source:"hitl-cli-bind-source-resolved" ();
+       let entry = pending_entry ~base_path () in
+       let cli_binds = ref 0 in
+       let bind
+             ~id
+             ~input_hash
+             ~sequence
+             ~slot_id
+             ~call_id
+             ~plan_fingerprint
+             ~request_body_sha256
+         =
+         if Astring.String.is_prefix ~affix:"cli-oneshot:" plan_fingerprint
+         then (
+           incr cli_binds;
+           match
+             Q.resolve_with_policy
+               ~base_path
+               ~id
+               ~decision:(QT.Decision.Reject "resolved while the walk ran")
+               ~source:QT.Human_operator
+               ()
+           with
+           | Ok _ -> ()
+           | Error error -> fail (Q.resolve_error_to_string error));
+         Q.bind_summary_exact_attempt
+           ~id
+           ~input_hash
+           ~sequence
+           ~slot_id
+           ~call_id
+           ~plan_fingerprint
+           ~request_body_sha256
+       in
+       let ran = ref 0 in
+       let runner ~runtime:(_ : Runtime_instance.t) ~system_prompt:_ ~output_schema:_ ~prompt:_ =
+         incr ran;
+         Ok (Yojson.Safe.to_string (judgment_json "approve"))
+       in
+       let delivered = ref false in
+       let finish_outcome = ref None in
+       (match
+          Worker.For_testing.spawn_with_queue_ops
+            ~queue_ops:(Worker.For_testing.make_exact_queue_ops ~bind ())
+            ~cli_runner:runner
+            ~sw
+            ~entry
+            ~on_summary:(fun _ -> delivered := true)
+            ~on_finish:(fun outcome -> finish_outcome := Some outcome)
+            ()
+        with
+        | Ok Worker.Worker_forked -> ()
+        | Error detail -> fail detail);
+       await_condition
+         ~clock
+         ~failure:"the walk over a resolved approval did not finish"
+         (fun () -> Option.is_some !finish_outcome);
+       check int "the walk stopped at the first cli bind" 1 !cli_binds;
+       check int "no client ran for a resolved approval" 0 !ran;
+       check bool "no summary was delivered" false !delivered;
+       check bool
+         "a resolved source is conclusive for owner cleanup"
+         true
+         (match !finish_outcome with
+          | Some Worker.Conclusive_terminalization -> true
+          | Some Worker.Terminalization_persistence_uncertain
+          | Some Worker.Terminalization_identity_unbound
+          | Some Worker.Terminalization_rejected
+          | None -> false);
+       check bool
+         "the resolved approval left the pending queue"
+         true
+         (Option.is_none (Q.For_testing.get_pending_entry_unchecked ~id:entry.id)))
+;;
+
 let test_cli_slot_answers_after_catalog_exhaustion ?(cli_only = false) () =
   run_eio @@ fun ~sw:_ ~net ~clock ->
   with_temp_dir "hitl-cli-summary" @@ fun base_path ->
@@ -3685,6 +3799,10 @@ let () =
             "a cli bind rejection stops the walk"
             `Quick
             test_a_cli_bind_rejection_stops_the_walk
+        ; test_case
+            "a source resolved before the cli bind is conclusive"
+            `Quick
+            test_a_source_resolved_before_the_cli_bind_is_conclusive
         ; test_case
             "a cli slot answers after catalog exhaustion"
             `Quick

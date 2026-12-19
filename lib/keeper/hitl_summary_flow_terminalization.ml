@@ -200,19 +200,25 @@ let handle_semantic_exhaustion ~queue_ops (prepared : prepared_flow) trace =
       Exact_domain_invalid_output
 ;;
 
-(* A record of masc's own failed: a typed queue rejection is deterministic
-   and blocks the entry; any other failure leaves the durable state uncertain
-   and settles it as a terminal persistence failure. *)
+(* A record of masc's own failed. An approval that left the queue is a
+   resolved source, as completion and quarantine read it: nothing is left to
+   settle, and the owner's later work may drain. Any other typed queue
+   rejection is deterministic and blocks the entry; any other failure leaves
+   the durable state uncertain and settles it as a terminal persistence
+   failure. *)
 let settle_callback_failure ~queue_ops (prepared : prepared_flow) outcome cause =
-  record_outcome outcome;
-  match flow_callback_rejection cause with
-  | Some rejection -> raise (Exact_terminalization_rejected rejection)
-  | None ->
-    settle_current_or_signal
-      ~queue_ops
-      prepared.entry
-      ~reason:(flow_callback_error_to_string cause)
-      ~cause:Exact_terminal_persistence_failure
+  if flow_callback_source_resolved prepared.entry cause
+  then record_outcome Source_resolved
+  else (
+    record_outcome outcome;
+    match flow_callback_rejection cause with
+    | Some rejection -> raise (Exact_terminalization_rejected rejection)
+    | None ->
+      settle_current_or_signal
+        ~queue_ops
+        prepared.entry
+        ~reason:(flow_callback_error_to_string cause)
+        ~cause:Exact_terminal_persistence_failure)
 ;;
 
 (* Five distinct outcomes settle as the same [Exact_flow_execution_failed]
@@ -322,8 +328,8 @@ let note_slots_held (entry : pending_approval) ~slot_id ~until =
   record_outcome Slots_held;
   Log.Keeper.warn
     ~keeper_name:entry.keeper_name
-    "HITL exact-output approval_id=%s: every slot the walk reached waits for its \
-     provider (earliest %s until %s); settled without a call"
+    "HITL exact-output approval_id=%s: every slot the walk passed rests for its \
+     account (earliest held %s until %s); settled without a call"
     entry.id
     slot_id
     (Runtime_candidate_standing.provider_hold_until_text until)
@@ -376,12 +382,19 @@ let earliest_held passed =
     passed
 ;;
 
-(* The last slot the walk called bound no identity of its own. *)
-let settle_without_own_identity ~queue_ops prepared ~binding ~passed settle =
-  match binding, earliest_held passed with
-  | Nothing_bound, Some (slot_id, until) ->
-    settle_held_slot ~queue_ops prepared ~slot_id ~until
-  | Nothing_bound, None | (Bound _ | Released _), (Some _ | None) -> settle ()
+(* The last slot the walk called bound no identity of its own. A held slot
+   stands in for it only when every slot the walk passed rested for its
+   account (R5); otherwise the walk ended on another failure, and that
+   failure settles the entry as it would alone. *)
+let settle_without_own_identity ~queue_ops prepared ~binding ~standing ~passed settle =
+  match binding, standing with
+  | Nothing_bound, Exact_lane_walk.Every_slot_resting ->
+    (match earliest_held passed with
+     | Some (slot_id, until) -> settle_held_slot ~queue_ops prepared ~slot_id ~until
+     | None -> settle ())
+  | Nothing_bound, Exact_lane_walk.Not_every_slot_resting
+  | (Bound _ | Released _), (Exact_lane_walk.Every_slot_resting | Exact_lane_walk.Not_every_slot_resting) ->
+    settle ()
 ;;
 
 let cli_quarantine_cause = function
@@ -395,7 +408,7 @@ let cli_quarantine_cause = function
 
 (* The walk ended on a CLI slot. [Bound] is that slot's own identity: the
    walk releases every identity before it calls the next slot. *)
-let settle_cli_slot ~queue_ops (prepared : prepared_flow) ~binding ~passed ~runtime_id ~detail cause =
+let settle_cli_slot ~queue_ops (prepared : prepared_flow) ~binding ~standing ~passed ~runtime_id ~detail cause =
   let entry = prepared.entry in
   record_outcome Cli_slots_exhausted;
   Log.Keeper.warn
@@ -407,7 +420,7 @@ let settle_cli_slot ~queue_ops (prepared : prepared_flow) ~binding ~passed ~runt
   match binding with
   | Bound identity -> quarantine_identity ~queue_ops entry identity cause
   | Nothing_bound | Released _ ->
-    settle_without_own_identity ~queue_ops prepared ~binding ~passed (fun () ->
+    settle_without_own_identity ~queue_ops prepared ~binding ~standing ~passed (fun () ->
       settle_current_or_signal
         ~queue_ops
         entry
@@ -415,7 +428,7 @@ let settle_cli_slot ~queue_ops (prepared : prepared_flow) ~binding ~passed ~runt
         ~cause:Exact_flow_execution_failed)
 ;;
 
-let settle_last_failure ~queue_ops prepared ~binding ~passed : walk_failure -> unit = function
+let settle_last_failure ~queue_ops prepared ~binding ~standing ~passed : walk_failure -> unit = function
   | Exact_lane_slots.Http_failed
       { slot_id = _; error = Exact_output.Flow_semantic_candidates_exhausted { rejections; _ } } ->
     handle_semantic_exhaustion ~queue_ops prepared rejections
@@ -425,7 +438,7 @@ let settle_last_failure ~queue_ops prepared ~binding ~passed : walk_failure -> u
           Exact_output.Flow_execution_terminal
             { cause = Exact_output.Flow_candidates_exhausted _ as cause; _ }
       } ->
-    settle_without_own_identity ~queue_ops prepared ~binding ~passed (fun () ->
+    settle_without_own_identity ~queue_ops prepared ~binding ~standing ~passed (fun () ->
       handle_flow_error ~queue_ops prepared cause)
   | Exact_lane_slots.Http_failed
       { slot_id = _
@@ -444,7 +457,7 @@ let settle_last_failure ~queue_ops prepared ~binding ~passed : walk_failure -> u
             }
       } -> handle_flow_error ~queue_ops prepared cause
   | Exact_lane_slots.Http_unfit { slot_id; reason } ->
-    settle_without_own_identity ~queue_ops prepared ~binding ~passed (fun () ->
+    settle_without_own_identity ~queue_ops prepared ~binding ~standing ~passed (fun () ->
       record_outcome Candidates_exhausted;
       log_exact_error prepared.entry "slot declaration" (slot_id ^ ": " ^ reason);
       settle_current_or_signal
@@ -453,22 +466,22 @@ let settle_last_failure ~queue_ops prepared ~binding ~passed : walk_failure -> u
         ~reason:"HITL exact-output walk ended on a slot that is not a candidate"
         ~cause:Exact_flow_execution_failed)
   | Exact_lane_slots.Cli_failed { runtime_id; failure } ->
-    settle_cli_slot ~queue_ops prepared ~binding ~passed ~runtime_id
+    settle_cli_slot ~queue_ops prepared ~binding ~standing ~passed ~runtime_id
       ~detail:(Keeper_lane_cli_oneshot.failure_to_string failure)
       (cli_quarantine_cause failure)
   | Exact_lane_slots.Cli_rejected { runtime_id; rejection = Semantic_domain_invalid detail } ->
-    settle_cli_slot ~queue_ops prepared ~binding ~passed ~runtime_id ~detail
+    settle_cli_slot ~queue_ops prepared ~binding ~standing ~passed ~runtime_id ~detail
       Exact_domain_invalid_output
   | Exact_lane_slots.Cli_rejected { runtime_id; rejection = Semantic_provenance_mismatch } ->
-    settle_cli_slot ~queue_ops prepared ~binding ~passed ~runtime_id
+    settle_cli_slot ~queue_ops prepared ~binding ~standing ~passed ~runtime_id
       ~detail:"the answer came without a bound identity"
       Exact_flow_execution_failed
   | Exact_lane_slots.Cli_unfit { runtime_id } ->
-    settle_cli_slot ~queue_ops prepared ~binding ~passed ~runtime_id
+    settle_cli_slot ~queue_ops prepared ~binding ~standing ~passed ~runtime_id
       ~detail:"the request cannot be one prompt"
       Exact_flow_execution_failed
   | Exact_lane_slots.Cli_seats_unpublished { runtime_id; provider_id } ->
-    settle_cli_slot ~queue_ops prepared ~binding ~passed ~runtime_id
+    settle_cli_slot ~queue_ops prepared ~binding ~standing ~passed ~runtime_id
       ~detail:("the client account published no seats: " ^ provider_id)
       Exact_flow_execution_failed
 ;;
@@ -479,11 +492,11 @@ let rec last_failure = function
   | (Exact_lane_walk.Held _ | Exact_lane_walk.Seats_full _) :: earlier -> last_failure earlier
 ;;
 
-let handle_exhausted ~queue_ops prepared ~binding passed =
+let handle_exhausted ~queue_ops prepared ~binding ~standing passed =
   match last_failure (List.rev passed) with
-  | Some failure -> settle_last_failure ~queue_ops prepared ~binding ~passed failure
+  | Some failure -> settle_last_failure ~queue_ops prepared ~binding ~standing ~passed failure
   | None ->
-    settle_without_own_identity ~queue_ops prepared ~binding ~passed (fun () ->
+    settle_without_own_identity ~queue_ops prepared ~binding ~standing ~passed (fun () ->
       record_outcome Candidates_exhausted;
       settle_current_or_signal
         ~queue_ops

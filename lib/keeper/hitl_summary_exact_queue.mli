@@ -152,3 +152,9 @@ val log_exact_error :
 val exact_attempt_source_resolved :
   pending_approval ->
   exact_attempt_error -> bool
+
+val flow_callback_source_resolved :
+  pending_approval ->
+  flow_callback_error -> bool
+(** The bind or release found no such approval: it was resolved while the
+    walk ran. That ends the run as a resolved source, not as a rejection. *)

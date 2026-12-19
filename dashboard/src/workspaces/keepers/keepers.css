@@ -159,7 +159,7 @@
   width: 100%;
   min-width: 0;
   padding: var(--sp-2) var(--sp-3);
-  border: 0;
+  border: 1px solid var(--field-border);
   border-radius: var(--field-radius);
   background: var(--field-bg);
   color: var(--input-fg);
@@ -170,6 +170,7 @@
 
 .kp-textarea:focus {
   outline: none;
+  border-color: var(--input-border-focus);
   background: var(--input-bg-focus);
   box-shadow: var(--focus-ring);
 }
@@ -1300,24 +1301,25 @@
   gap: var(--sp-1);
   max-width: min(var(--chat-measure, 78ch), 100%);
   padding: var(--sp-3);
-  border: 0;
+  border: 1px solid var(--card-border);
   border-radius: var(--card-radius);
-  background: var(--bg-2);
+  --card-fill: var(--card-bg);
+  background: var(--card-fill);
   min-width: 0;
 }
 
 .kp-msg[data-role="user"] {
   align-self: flex-end;
-  background: var(--bg-3);
+  --card-fill: var(--card-bg-raised);
 }
 
 .kp-msg[data-role="request_failure"] {
   box-shadow: inset var(--card-accent-w) 0 0 0 var(--err-border);
-  background: var(--err-soft);
+  --card-fill: var(--err-soft);
 }
 
 .kp-msg[data-role="tool"] {
-  background: var(--bg-1);
+  --card-fill: var(--card-bg-quiet);
   font-family: var(--code-font-family, var(--font-mono));
   font-size: var(--fs-12);
 }
@@ -1374,9 +1376,6 @@
 
 .kp-msg-thinking {
   padding: var(--sp-2);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line-1);
-  background: var(--bg-1);
   font-size: var(--fs-12);
   color: var(--fg-3);
 }
@@ -1404,7 +1403,7 @@
 
 .kp-block-card {
   padding: var(--sp-2);
-  border: 0;
+  border: 1px solid var(--card-border);
   border-radius: var(--card-inset-radius);
   background: var(--card-inset-bg);
   font-size: var(--fs-12);
@@ -1532,16 +1531,17 @@
 .kp-activity-group,
 .kp-tool-subgroup {
   padding: var(--sp-2) var(--sp-3);
-  border: 0;
+  border: 1px solid var(--card-border);
   min-width: 0;
 }
 
 .kp-activity-group {
   border-radius: var(--card-radius);
-  background: var(--bg-1);
+  --card-fill: var(--card-bg-quiet);
+  background: var(--card-fill);
 }
 
-/* A subgroup sits inside an activity group, so it is a box inside a card. */
+/* A subgroup sits in a message's turn trace, so it is a box inside a card. */
 .kp-tool-subgroup {
   border-radius: var(--card-inset-radius);
   background: var(--card-inset-bg);
@@ -1561,10 +1561,11 @@
   flex-direction: column;
   gap: var(--sp-1);
   padding: var(--sp-3);
-  border: 0;
+  border: 1px solid var(--card-border);
   border-radius: var(--card-radius);
   box-shadow: inset var(--card-accent-w) 0 0 0 var(--brass-border);
-  background: var(--bg-2);
+  --card-fill: var(--card-bg);
+  background: var(--card-fill);
   min-width: 0;
 }
 
@@ -1742,9 +1743,10 @@
   flex-direction: column;
   gap: var(--sp-1);
   padding: var(--sp-1) var(--sp-2);
-  border: 0;
+  border: 1px solid var(--card-border);
   border-radius: var(--card-radius);
-  background: var(--bg-2);
+  --card-fill: var(--card-bg);
+  background: var(--card-fill);
   min-width: 0;
 }
 
@@ -1879,7 +1881,7 @@ details[open] > .kp-sub-summary::before {
 .kp-block-pre {
   margin: 0;
   padding: var(--sp-2);
-  border: 0;
+  border: 1px solid var(--card-border);
   border-radius: var(--card-inset-radius);
   background: var(--card-inset-bg);
   color: var(--fg-2);
@@ -2439,11 +2441,15 @@ details[open] > .kp-sub-summary::before {
   overflow-x: clip;
 }
 
+/* The bar covers the rows scrolling under it, so it paints the box over its card over the page. */
 .ap-shell[data-mobile="true"] .kp-chat-list .kp-block-subbar {
   position: sticky;
   top: 0;
   z-index: 1;
-  background: var(--bg-1);
+  background:
+    linear-gradient(var(--card-inset-bg), var(--card-inset-bg)),
+    linear-gradient(var(--card-fill, var(--card-bg)), var(--card-fill, var(--card-bg))),
+    var(--bg-0);
 }
 
 /* An opened group, of a run of turns or of one reply, lists its calls the way a settings list

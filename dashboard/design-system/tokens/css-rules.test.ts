@@ -11,7 +11,7 @@ const SHAPE: Shape = [
 ]
 
 describe('stylesheet rule reader', () => {
-  it('reads nesting, top-level statements, :has() and :is() lists, strings and !important', () => {
+  it('reads nesting, @layer and @supports, top-level statements, :has() :is() :not(), strings and !important', () => {
     const rules = rulesFromText(
       [
         '@import "x.css";',
@@ -23,6 +23,10 @@ describe('stylesheet rule reader', () => {
         '@media (width < 1px) { .a { .kp-pill { line-height: 1 } } }',
         '.kp-pill { box-shadow: inset var(--card-accent-w) 0 0 0 var(--err-border) }',
         '.kp-pill { box-shadow: 0 0 0 1px var(--line-1) }',
+        '.row:not(.kp-pill) { height: 9px }',
+        '.kp-pill:not(.x) { height: 8px }',
+        '@layer base { .kp-pill { height: 7px } }',
+        '@supports (display: grid) { .kp-pill { height: 5px } }',
       ].join('\n'),
       'fixture.css',
     )
@@ -33,6 +37,9 @@ describe('stylesheet rule reader', () => {
       'fixture.css: :is(.kp-pill, .x) { font-family: var(--font-mono) }',
       'fixture.css: .a .kp-pill { line-height: 1 }',
       'fixture.css: .kp-pill { box-shadow: 0 0 0 1px var(--line-1) }',
+      'fixture.css: .kp-pill:not(.x) { height: 8px }',
+      'fixture.css: .kp-pill { height: 7px }',
+      'fixture.css: .kp-pill { height: 5px }',
     ])
   })
 })

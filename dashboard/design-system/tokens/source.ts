@@ -262,16 +262,23 @@ export const semantic: ReadonlyArray<TokenBase> = (() => {
   out.push(t('chip-bg', mix('fg-1', 10), 'role', 'color', 'a chip without a tone: a tint of the ink over the surface beneath, so a hovered or raised row keeps it visible'))
   out.push(t('chip-fg', 'var(--fg-2)', 'role', 'color', 'a chip without a tone'))
 
-  // Card and field: no border. A card is set off by its own fill; a box inside a card and an
-  // input field lay a tint of the ink over whatever lies beneath, so they differ from their
-  // parent by the same step in every theme. A tone is a soft fill, or a line on the card's
-  // leading edge where the card already has a fill of its own.
+  // Card and field: no visible border. A card is set off by its own fill; a box inside a card
+  // and an input field lay a tint of the ink over whatever lies beneath, so they differ from
+  // their parent by the same step in every theme. A tone is a soft fill, or a line on the card's
+  // leading edge where the card already has a fill of its own. The border stays 1px and
+  // transparent: high-contrast themes give it a colour, forced-colours mode draws it, and a
+  // state (focus, an invalid value) can colour it.
   out.push(t('card-radius', 'var(--radius-lg)', 'role', 'dimension', 'card corners'))
   out.push(t('card-inset-radius', 'var(--radius-md)', 'role', 'dimension', 'corners of a box inside a card'))
   out.push(t('card-inset-bg', mix('fg-1', 4), 'role', 'color', 'a box inside a card: a tint of the ink over the card'))
   out.push(t('card-accent-w', '3px', 'role', 'dimension', 'the tone line on a card leading edge'))
+  out.push(t('card-border', 'transparent', 'role', 'color', 'card and inner box border; a high-contrast theme colours it'))
+  out.push(t('card-bg', 'var(--bg-2)', 'role', 'color', 'a card on the page'))
+  out.push(t('card-bg-quiet', 'var(--bg-1)', 'role', 'color', 'a card that steps back: tool output, an activity group'))
+  out.push(t('card-bg-raised', 'var(--bg-3)', 'role', 'color', "a card that steps forward: the person's own message"))
   out.push(t('field-radius', 'var(--radius-lg)', 'role', 'dimension', 'input field corners'))
   out.push(t('field-bg', mix('fg-1', 6), 'role', 'color', 'an input field: a tint of the ink over the surface beneath'))
+  out.push(t('field-border', 'transparent', 'role', 'color', 'input field border; a high-contrast theme colours it'))
   out.push(t('enter-duration', 'var(--t-fast)', 'semantic', 'duration', 'overlay & dialog enter transition duration'))
   out.push(t('enter-easing', 'var(--ease-out)', 'semantic', 'easing', 'overlay & dialog enter transition curve'))
 
@@ -403,6 +410,11 @@ const lightTokens: ReadonlyArray<TokenBase> = (() => {
     t('line-1', 'oklch(0.840 0.010 75)', 'raw', 'color'),
     t('line-2', 'oklch(0.760 0.012 75)', 'raw', 'color'),
     t('line-3', 'oklch(0.670 0.014 75)', 'raw', 'color'),
+    // The light surfaces do not step one way (bg-1 is lighter than the page, bg-2 darker), so
+    // cards take the ink over the page: every card is darker than the page, in the dark order.
+    t('card-bg', mix('fg-1', 6), 'role', 'color'),
+    t('card-bg-quiet', mix('fg-1', 4), 'role', 'color'),
+    t('card-bg-raised', mix('fg-1', 9), 'role', 'color'),
     t('fg-1', 'oklch(0.200 0.010 70)', 'raw', 'color', 'primary archival ink'),
     t('fg-2', 'oklch(0.340 0.010 70)', 'raw', 'color'),
     t('fg-3', 'oklch(0.425 0.009 70)', 'raw', 'color', 'AA-safe muted labels on warm archival paper'),
@@ -443,6 +455,8 @@ const highContrastDarkTokens: ReadonlyArray<TokenBase> = Object.freeze([
   t('bg-4', 'oklch(0.220 0.000 0)', 'raw', 'color'),
   t('line-1', 'oklch(0.580 0.004 70)', 'raw', 'color'),
   t('line-2', 'oklch(0.740 0.004 70)', 'raw', 'color'),
+  t('card-border', 'var(--line-2)', 'role', 'color'),
+  t('field-border', 'var(--line-2)', 'role', 'color'),
   t('line-3', 'oklch(0.860 0.004 70)', 'raw', 'color'),
   t('fg-1', 'oklch(0.990 0.000 0)', 'raw', 'color'),
   t('fg-2', 'oklch(0.915 0.004 75)', 'raw', 'color'),
@@ -474,6 +488,8 @@ const highContrastLightTokens: ReadonlyArray<TokenBase> = Object.freeze([
   t('bg-4', 'oklch(0.875 0.000 0)', 'raw', 'color'),
   t('line-1', 'oklch(0.450 0.004 70)', 'raw', 'color'),
   t('line-2', 'oklch(0.280 0.004 70)', 'raw', 'color'),
+  t('card-border', 'var(--line-2)', 'role', 'color'),
+  t('field-border', 'var(--line-2)', 'role', 'color'),
   t('line-3', 'oklch(0.160 0.004 70)', 'raw', 'color'),
   t('fg-1', 'oklch(0.100 0.000 0)', 'raw', 'color'),
   t('fg-2', 'oklch(0.200 0.004 70)', 'raw', 'color'),

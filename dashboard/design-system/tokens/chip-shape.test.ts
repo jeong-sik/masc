@@ -2,7 +2,7 @@
 //
 // A chip draws its shape only from the chip tokens: its height, padding, corners, border and
 // face. Classes still to move are listed in PENDING; a migration removes a name from PENDING
-// and lowers PENDING_CEILING, and a new chip class starts drawn from the tokens.
+// and lowers PENDING_COUNT, and a new chip class starts drawn from the tokens.
 
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -38,7 +38,7 @@ const PENDING: ReadonlySet<string> = new Set([
   'uplot-brush-pill', 'uplot-zoom-pill', 'v2-sandbox-keeper-chip', 'v2-sync-pill', 'wk-badge',
   'wk-chip', 'wk-status-pill',
 ])
-const PENDING_CEILING = 82
+const PENDING_COUNT = 82
 
 /**
  * The only values a chip may give its shape. A chip has no border to color, and the `font`
@@ -81,6 +81,6 @@ describe('one chip shape (design-system chip-* tokens)', () => {
     const found = classNamesMatching(RULES, CHIP_NAME)
     expect([...found].filter((name) => !CHIPS.includes(name) && !PENDING.has(name)).sort()).toEqual([])
     expect([...PENDING].filter((name) => !found.has(name)).sort()).toEqual([])
-    expect(PENDING.size).toBeLessThanOrEqual(PENDING_CEILING)
+    expect(PENDING.size).toBe(PENDING_COUNT)
   })
 })

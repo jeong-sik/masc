@@ -222,8 +222,13 @@
   --card-inset-radius: var(--radius-md);
   --card-inset-bg: color-mix(in oklch, var(--fg-1) 4%, transparent);
   --card-accent-w: 3px;
+  --card-border: transparent;
+  --card-bg: var(--bg-2);
+  --card-bg-quiet: var(--bg-1);
+  --card-bg-raised: var(--bg-3);
   --field-radius: var(--radius-lg);
   --field-bg: color-mix(in oklch, var(--fg-1) 6%, transparent);
+  --field-border: transparent;
   --enter-duration: var(--t-fast);
   --enter-easing: var(--ease-out);
   --color-status-ok: var(--ok);
@@ -331,6 +336,9 @@
   --line-1: oklch(0.840 0.010 75);
   --line-2: oklch(0.760 0.012 75);
   --line-3: oklch(0.670 0.014 75);
+  --card-bg: color-mix(in oklch, var(--fg-1) 6%, transparent);
+  --card-bg-quiet: color-mix(in oklch, var(--fg-1) 4%, transparent);
+  --card-bg-raised: color-mix(in oklch, var(--fg-1) 9%, transparent);
   --fg-1: oklch(0.200 0.010 70);
   --fg-2: oklch(0.340 0.010 70);
   --fg-3: oklch(0.425 0.009 70);
@@ -378,6 +386,8 @@
   --bg-4: oklch(0.220 0.000 0);
   --line-1: oklch(0.580 0.004 70);
   --line-2: oklch(0.740 0.004 70);
+  --card-border: var(--line-2);
+  --field-border: var(--line-2);
   --line-3: oklch(0.860 0.004 70);
   --fg-1: oklch(0.990 0.000 0);
   --fg-2: oklch(0.915 0.004 75);
@@ -411,6 +421,8 @@
     --bg-4: oklch(0.220 0.000 0);
     --line-1: oklch(0.580 0.004 70);
     --line-2: oklch(0.740 0.004 70);
+    --card-border: var(--line-2);
+    --field-border: var(--line-2);
     --line-3: oklch(0.860 0.004 70);
     --fg-1: oklch(0.990 0.000 0);
     --fg-2: oklch(0.915 0.004 75);
@@ -444,6 +456,8 @@
   --bg-4: oklch(0.875 0.000 0);
   --line-1: oklch(0.450 0.004 70);
   --line-2: oklch(0.280 0.004 70);
+  --card-border: var(--line-2);
+  --field-border: var(--line-2);
   --line-3: oklch(0.160 0.004 70);
   --fg-1: oklch(0.100 0.000 0);
   --fg-2: oklch(0.200 0.004 70);
@@ -477,6 +491,8 @@
     --bg-4: oklch(0.875 0.000 0);
     --line-1: oklch(0.450 0.004 70);
     --line-2: oklch(0.280 0.004 70);
+    --card-border: var(--line-2);
+    --field-border: var(--line-2);
     --line-3: oklch(0.160 0.004 70);
     --fg-1: oklch(0.100 0.000 0);
     --fg-2: oklch(0.200 0.004 70);
@@ -591,7 +607,12 @@
   --color-chip-bg: var(--chip-bg);
   --color-chip-fg: var(--chip-fg);
   --color-card-inset-bg: var(--card-inset-bg);
+  --color-card-border: var(--card-border);
+  --color-card-bg: var(--card-bg);
+  --color-card-bg-quiet: var(--card-bg-quiet);
+  --color-card-bg-raised: var(--card-bg-raised);
   --color-field-bg: var(--field-bg);
+  --color-field-border: var(--field-border);
   --color-status-ok: var(--color-status-ok);
   --color-status-warn: var(--color-status-warn);
   --color-status-err: var(--color-status-err);

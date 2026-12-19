@@ -2,10 +2,39 @@
 in the repository, whole, with the shared modules its worker imports beside it."""
 
 import json
+import re
 import subprocess
 import sys
 
-from trpg_table_install_case import ADDONS, PLAYER_SKILL, InstallCase, imported_modules, package_files
+from trpg_table_install_case import ADDONS, PLAYER_SKILL, REPO, InstallCase, imported_modules, package_files
+
+# The JSON Schema keywords the host reads in an action schema; any other keyword stops the worker
+# as it attaches. Read from the host, so a keyword it learns or drops changes the test with it.
+HOST_ACTION_SCHEMA = REPO / "lib" / "lane_addon" / "lane_addon_action.ml"
+
+
+def host_schema_keys() -> frozenset[str]:
+    block = re.search(r"let schema_keys = \[(.*?)\]", HOST_ACTION_SCHEMA.read_text(encoding="utf-8"), re.S)
+    if block is None:
+        raise AssertionError(f"{HOST_ACTION_SCHEMA} no longer names schema_keys")
+    return frozenset(re.findall(r'"([A-Za-z]+)"', block.group(1)))
+
+
+def keywords_outside(schema: object, allowed: frozenset[str], path: str) -> list[str]:
+    """Each keyword of [schema] the host does not read, with where it is."""
+    if not isinstance(schema, dict):
+        return []
+    found = [f"{key} at {path}" for key in schema if key not in allowed]
+    for key, value in schema.items():
+        if key == "properties" and isinstance(value, dict):
+            for name, inner in value.items():
+                found += keywords_outside(inner, allowed, f"{path}.{name}")
+        elif key in ("items", "additionalProperties"):
+            found += keywords_outside(value, allowed, f"{path}.{key}")
+        elif key == "oneOf" and isinstance(value, list):
+            for index, branch in enumerate(value):
+                found += keywords_outside(branch, allowed, f"{path}.oneOf[{index}]")
+    return found
 
 
 class Install(InstallCase):
@@ -73,6 +102,25 @@ class Install(InstallCase):
                     (rulesets / name).unlink()
                 else:
                     (rulesets / name).write_bytes(original)
+
+    def test_the_action_schema_holds_only_the_keywords_the_host_reads(self):
+        allowed = host_schema_keys()
+        self.assertIn("oneOf", allowed)
+        published = self.root / "published"
+        for path, body in package_files(ADDONS).items():
+            (published / path).parent.mkdir(parents=True, exist_ok=True)
+            (published / path).write_bytes(body)
+        (published / "state").mkdir()
+        asked = "".join(json.dumps(line) + "\n" for line in (
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}))
+        worker = subprocess.run([sys.executable, "-B", str(published / "server.py"), "--state-dir",
+                                 str(published / "state"), "--screen-port", "0"], input=asked, capture_output=True,
+                                text=True, cwd=self.root, timeout=60)
+        replies = [json.loads(line) for line in worker.stdout.splitlines() if line.strip()]
+        tools = next(reply for reply in replies if reply.get("id") == 2)["result"]["tools"]
+        act, = (tool for tool in tools if tool["name"] == "lane_act")
+        self.assertEqual(keywords_outside(act["inputSchema"], allowed, "lane_act"), [])
 
     def test_a_symlink_in_the_package_is_refused_even_when_dangling(self):
         (self.repo / "addons" / "trpg-table" / "dangling.py").symlink_to(self.root / "nowhere.py")

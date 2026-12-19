@@ -2,11 +2,15 @@
     a-notice-names-the-read-that-changed §3.8, server 1).
 
     A lamp is what {!Patchbay_runtime.keeper_status} answers for a member:
-    idle, busy or stopped. It moves with the Keeper's phase, its turn and its
-    event queue, and routing announces none of these. One worker per
-    workspace reads every group's lamps after an input that can move one, and
-    announces the [patchbay] dataset when they differ from the lamps it last
-    announced. The members are the ones routing reads
+    idle, busy or stopped. It moves with the Keeper's registry entry (phase,
+    lifecycle, turn), its shutdown fence and its event queue, and routing
+    announces none of these. One worker per workspace reads every group's
+    lamps after an input that can move one, and announces the [patchbay]
+    dataset when they differ from the lamps it last announced.
+
+    The heartbeat's wake flags ([fiber_wakeup], [cycle_before_turn]) also move
+    a lamp, and no input reports them yet. A lamp they turn idle stays busy
+    for readers until the next input (RFC a-notice-names-the-read-that-changed §4.6). The members are the ones routing reads
     ({!Patchbay_runtime.load_rosters}). Routing leaves out a Keeper whose
     owner may not run it ({!Runtime_account_access.engine_keeper_admission});
     the patchbay read still shows that Keeper, and its lamp is not watched.
@@ -16,9 +20,10 @@
     how often that read runs. *)
 
 val can_move_a_lamp : Server_observation_input.t -> bool
-(** Whether the input can change a member's lamp: the Keeper's phase, row or
-    turn, its event queue, or a Keeper made or removed. The [patchbay] dataset
-    is not one, so the worker's own notice does not wake it. *)
+(** Whether the input can change a member's lamp: the Keeper's phase, row,
+    composite (a turn's start and finish) or turn, its event queue, or a
+    Keeper made or removed. The [patchbay] dataset is not one, so the worker's
+    own notice does not wake it. *)
 
 val equal_lamps :
   Patchbay_engine.group_roster list -> Patchbay_engine.group_roster list -> bool

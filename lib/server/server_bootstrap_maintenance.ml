@@ -679,8 +679,9 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
   (* Free space has no change notification, so one fiber per workspace
      measures it and tells the readers when what they show would change. *)
   Host_disk_observer.install ~state ~sw ~clock;
-  (* A group member's lamp moves with its phase, turn and event queue, which
-     routing does not announce, so one worker per workspace watches them. *)
+  (* A group member's lamp moves with its registry entry and event queue,
+     which routing does not announce, so one worker per workspace watches
+     the inputs that report them. *)
   Patchbay_lamp_watch.install ~state ~sw ~clock;
   (* Open pull requests of the registered GitHub repositories, read
      with the server's declared token file and held in memory only. *)

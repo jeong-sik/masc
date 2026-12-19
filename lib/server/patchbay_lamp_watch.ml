@@ -1,13 +1,15 @@
 module Input = Server_observation_input
 
-(* [Patchbay_runtime.keeper_status] reads the Keeper's registry entry (its
-   phase and turn) and its event queue. *)
+(* [Patchbay_runtime.keeper_status] reads the Keeper's registry entry, its
+   shutdown fence and its event queue. A turn's start and finish change the
+   entry's turn observation and send only [Composite]
+   ([Keeper_registry_setup.mark_turn_started], [Keeper_registry.mark_turn_finished]). *)
 let can_move_a_lamp : Input.t -> bool = function
   | Input.Keeper
       {
         keeper = _;
         change =
-          ( Phase _ | Row | Turn | Event_queue
+          ( Phase _ | Row | Composite | Turn | Event_queue
           | Waiting_inventory Keeper_waiting_inventory_broadcast.Event_queue );
       } ->
       true
@@ -15,7 +17,7 @@ let can_move_a_lamp : Input.t -> bool = function
       {
         keeper = _;
         change =
-          ( Composite | Turn_preview | Chat | Native_tasks | Child_content
+          ( Turn_preview | Chat | Native_tasks | Child_content
           | Memory_journal | Async_requests | Asks | Tool_approval_waits
           | Tool_approval_mode
           | Waiting_inventory

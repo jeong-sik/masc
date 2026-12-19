@@ -30,6 +30,7 @@ let test_inputs_that_move_a_lamp () =
              }),
         true );
       ("a turn", keeper Input.Turn, true);
+      ("a turn's start or finish", keeper Input.Composite, true);
       ("a Keeper row", keeper Input.Row, true);
       ("the event queue", keeper Input.Event_queue, true);
       ( "the queue's waiting rows",

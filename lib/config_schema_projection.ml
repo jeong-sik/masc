@@ -1076,16 +1076,18 @@ let runtime_schema_with_shipped ~base_path ~shipped_values =
               | Some ev -> apply_redact ev, Prov_env_override
               | None -> default_value, Prov_default)
          in
-         push
-           cat
-           (make_runtime_field
-              ?env:
-                (Option.map
-                   (fun name -> { name; precedence = File_over_env })
-                   env_name_opt)
-              ~table ~key ~full_key ~kind ~current_value
-              ~default_value ~provenance ~reload_scope:reload ~secret:false ~writable:true
-              ~description ())
+         let field =
+           make_runtime_field
+             ?env:
+               (Option.map
+                  (fun name -> { name; precedence = File_over_env })
+                  env_name_opt)
+             ~table ~key ~full_key ~kind ~current_value
+             ~default_value ~provenance ~reload_scope:reload ~secret:false ~writable:true
+             ~description ()
+         in
+         (* The shipped value is masked the way the written one is. *)
+         push cat { field with shipped_value = Option.map apply_redact field.shipped_value }
        in
        push_explicit_runtime_field ~cat:Cat_economy_connectors ~table:"slack" ~key:"enabled"
          ~kind:Config_field_kind.Boolean ~default:Shipped_default ~reload:Hot_reload

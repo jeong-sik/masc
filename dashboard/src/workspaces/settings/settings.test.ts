@@ -53,6 +53,7 @@ const SAMPLE_SCHEMA = {
         default_value: 'warn',
         provenance: 'project',
         value_state: 'written_unlike_shipped',
+        shipped_value: 'warn',
         reload_scope: 'hot_reload',
         secret: false,
         writable: true,
@@ -619,6 +620,7 @@ describe('workspaces/settings', () => {
       label: fullKey,
       provenance,
       value_state: valueState,
+      shipped_value: valueState === 'written_unlike_shipped' ? 'warn' : null,
     })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       if (String(input).startsWith('/api/v1/config/schema')) {

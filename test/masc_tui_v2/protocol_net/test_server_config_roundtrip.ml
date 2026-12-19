@@ -428,7 +428,10 @@ let test_runtime_fields_report_their_value_state () =
        display-name = \"Workspace only\"\n\
        explicit-context-cache-ttl-s = 300\n\
        [providers.glm-coding]\n\
-       display-name = \"Z.AI Coding\"\n";
+       display-name = \"Z.AI Coding\"\n\
+       [providers.glm-coding.credentials]\n\
+       type = \"env\"\n\
+       key = \"OTHER_KEY\"\n";
     let schema =
       Candle_cfg_api.config_schema_json ~base_path ~target:Target_runtime ()
       |> ok_or_fail "GET /api/v1/config/schema?target=runtime"
@@ -463,7 +466,11 @@ let test_runtime_fields_report_their_value_state () =
        A provider key has no default: removing it does not bring this back. *)
     let shipped_of full_key =
       List.find_opt (fun field -> String.equal (string_member "full_key" field) full_key) fields
-      |> Option.map (fun field -> Yojson.Safe.to_string (field |> member "shipped_value"))
+      |> Option.map (fun field ->
+        (* [member] reads a missing member as null too, so look for it first. *)
+        if List.mem_assoc "shipped_value" (to_assoc field)
+        then Yojson.Safe.to_string (field |> member "shipped_value")
+        else "missing")
     in
     Alcotest.(check (option string))
       "a shipped provider written with another name"
@@ -474,9 +481,27 @@ let test_runtime_fields_report_their_value_state () =
       (Some "\"GLM Coding Plan\"")
       (shipped_of "providers.glm-coding.display-name");
     Alcotest.(check (option string))
-      "a registry key written differently carries the shipped value"
+      "a connector key written differently carries the shipped value"
       (Some "\"mention_or_thread\"")
       (shipped_of "discord.trigger_policy");
+    Alcotest.(check (option string))
+      "a registry key written as shipped carries that value"
+      (Some "300")
+      (shipped_of "heartbeat.interval_sec");
+    Alcotest.(check bool)
+      "a shipped credential stays masked"
+      true
+      (match
+         List.find_opt
+           (fun field ->
+              String.equal (string_member "full_key" field) "providers.glm-coding.credentials.key")
+           fields
+         |> Option.map (member "shipped_value")
+       with
+       | Some (`Assoc members) ->
+         List.assoc_opt "kind" members = Some (`String "secret_state")
+         && not (List.exists (fun (_, value) -> value = `String "ZAI_API_KEY") members)
+       | Some _ | None -> false);
     Alcotest.(check (option string))
       "a provider this build does not ship has none"
       (Some "null")

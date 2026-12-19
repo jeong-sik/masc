@@ -104,7 +104,7 @@ describe('fetchConfigSchemaApi field value state', () => {
 
   it('reads each value state the server writes', async () => {
     for (const valueState of ['optional_unset', 'inherited', 'written_as_shipped', 'written_unlike_shipped', 'written_unshipped']) {
-      vi.stubGlobal('fetch', vi.fn(async () => schemaWithField('text', 'keeper', valueState)))
+      vi.stubGlobal('fetch', vi.fn(async () => schemaWithField('text', 'keeper', valueState, { shipped_value: 'shipped' })))
       const res = await fetchConfigSchemaApi('keeper:alpha')
       if (!res.ok) throw new Error(res.error.message)
       expect(res.value.categories[0]!.fields[0]!.value_state).toBe(valueState)
@@ -116,15 +116,25 @@ describe('fetchConfigSchemaApi shipped value', () => {
   afterEach(() => vi.unstubAllGlobals())
 
   it('reads the value this build ships, and null where it ships none', async () => {
-    const shippedOf = async (extra: Readonly<Record<string, unknown>>) => {
-      vi.stubGlobal('fetch', vi.fn(async () => schemaWithField('text', 'project', 'written_unlike_shipped', extra)))
+    const shippedOf = async (valueState: string, extra: Readonly<Record<string, unknown>>) => {
+      vi.stubGlobal('fetch', vi.fn(async () => schemaWithField('text', 'project', valueState, extra)))
       const res = await fetchConfigSchemaApi('keeper:alpha')
       if (!res.ok) throw new Error(res.error.message)
       return res.value.categories[0]!.fields[0]!.shipped_value
     }
-    expect(await shippedOf({ shipped_value: 'GLM Coding Plan' })).toBe('GLM Coding Plan')
-    expect(await shippedOf({ shipped_value: null })).toBeNull()
-    expect(await shippedOf({})).toBeNull()
+    expect(await shippedOf('written_unlike_shipped', { shipped_value: 'GLM Coding Plan' })).toBe('GLM Coding Plan')
+    expect(await shippedOf('written_unshipped', { shipped_value: null })).toBeNull()
+    expect(await shippedOf('inherited', {})).toBeNull()
+  })
+
+  // The summary shows the shipped value as the value before, so a value
+  // written unlike the shipped file without one is refused, not shown empty.
+  it('refuses a value written unlike the shipped file without the shipped value', async () => {
+    for (const extra of [{}, { shipped_value: null }]) {
+      vi.stubGlobal('fetch', vi.fn(async () => schemaWithField('text', 'project', 'written_unlike_shipped', extra)))
+      const res = await fetchConfigSchemaApi('keeper:alpha')
+      expect(res.ok).toBe(false)
+    }
   })
 })
 

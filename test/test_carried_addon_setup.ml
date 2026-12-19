@@ -49,7 +49,7 @@ let reports ?(host_packages = Setup.Skip_host_packages) ~base_path ~docker () =
   | Ok outcome -> outcome.Setup.reports
   | Error error -> fail (Setup.error_message error)
 
-let on_host = List.filter (fun id -> Carried.runs_on_host id = Ok true) Carried.all
+let on_request = List.filter Carried.needs_host_packages Carried.all
 
 let installed (report : Setup.report) =
   match report.result with
@@ -83,7 +83,7 @@ let installs_every_package_once () = with_workspace (fun ~base_path ~docker ~sta
             (List.map (fun (file : Carried.file) -> file.path) inputs.Carried.inputs)
             (read (recorded ^ ".context") |> String.split_on_char '\n' |> List.filter (( <> ) ""))
       | None, None ->
-          check bool (name ^ " runs on the host") true (List.mem report.package on_host)
+          check bool (name ^ " runs on the host") true (Carried.runs_on_host report.package = Ok true)
       | Some _, None | None, Some _ -> failf "%s: the image disagrees with its inputs" name)
     first;
   check int "every package with an image was built once" (List.length with_image) (builds state);
@@ -102,21 +102,26 @@ let installs_every_package_once () = with_workspace (fun ~base_path ~docker ~sta
    the host is written only when the install says its worker is beside masc. *)
 let host_packages_are_written_only_when_asked () = with_workspace (fun ~base_path ~docker ~state ->
   let packages = Config_dir_resolver.packages_dir ~base_path in
-  check (list string) "DOS and MSX run on the host" ["dos-machine-host"; "msx-machine-host"]
-    (List.map Carried.name on_host);
+  check (list string) "DOS and MSX wait for the request" ["dos-machine-host"; "msx-machine-host"]
+    (List.map Carried.name on_request);
+  check bool "webhook runs on the host too" true (Carried.runs_on_host Carried.Webhook = Ok true);
   (match Setup.run ~base_path ~docker ~scope:Setup.Every_carried ~host_packages:Setup.Skip_host_packages with
    | Error error -> fail (Setup.error_message error)
    | Ok outcome ->
-       check (list string) "without the request they are left out" (List.map Carried.name on_host)
+       check (list string) "without the request they are left out" (List.map Carried.name on_request)
          (List.map Carried.name outcome.Setup.not_requested);
        check bool "and get no report" true
-         (List.for_all (fun (r : Setup.report) -> not (List.mem r.package on_host)) outcome.Setup.reports));
+         (List.for_all (fun (r : Setup.report) -> not (List.mem r.package on_request)) outcome.Setup.reports);
+       (* Its worker comes with every masc, so it never meets an older one. *)
+       check bool "webhook is written without the request" true
+         (List.exists (fun (r : Setup.report) -> r.package = Carried.Webhook && Result.is_ok r.result)
+            outcome.Setup.reports));
   List.iter (fun id ->
       check bool (Carried.name id ^ " folder is not written") true
         (match Carried.installed_manifest ~packages id with
          | Error (Carried.Not_installed _) -> true
          | Ok _ | Error (Carried.Differs _ | Carried.Carried_package_invalid _) -> false))
-    on_host;
+    on_request;
   let builds_before = builds state in
   let written = reports ~host_packages:Setup.Write_host_packages ~base_path ~docker () in
   List.iter (fun id ->
@@ -129,7 +134,7 @@ let host_packages_are_written_only_when_asked () = with_workspace (fun ~base_pat
           check bool (name ^ " has no image") true (done_.image = None);
           check bool (name ^ " is the folder a declaration reads") true
             (Carried.installed_manifest ~packages id = Ok done_.manifest_path))
-    on_host;
+    on_request;
   check int "a host package builds no image" builds_before (builds state))
 
 let a_changed_folder_is_left_as_it_is () = with_workspace (fun ~base_path ~docker ~state:_ ->
@@ -146,7 +151,8 @@ let a_changed_folder_is_left_as_it_is () = with_workspace (fun ~base_path ~docke
           check string "the difference is named" "server.py has other bytes" detail
       | Carried.Candle_appraiser, (Ok _ | Error _) -> fail (Setup.report_line report)
       (* A changed folder stops only its own package. *)
-      | (Carried.Dos_machine_host | Carried.Msx_machine_host), _ -> ignore (installed report))
+      | (Carried.Dos_machine_host | Carried.Msx_machine_host | Carried.Webhook), _ ->
+          ignore (installed report))
     (reports ~host_packages:Setup.Write_host_packages ~base_path ~docker ());
   check string "the folder is not rewritten" changed (read server))
 
@@ -154,9 +160,12 @@ let without_docker_the_folders_are_still_written () = with_workspace (fun ~base_
   let packages = Config_dir_resolver.packages_dir ~base_path in
   List.iter (fun (report : Setup.report) ->
       let name = Carried.name report.package in
-      (match report.result with
-       | Error (Setup.Image_not_built _) -> ()
-       | Ok _ | Error (Setup.Folder _ | Setup.Manifest_unloadable _) -> fail (Setup.report_line report));
+      (match report.result, Carried.image report.package with
+       | Error (Setup.Image_not_built _), Some _ -> ()
+       (* A host package has no image, so Docker does not matter to it. *)
+       | Ok { image = None; _ }, None -> ()
+       | (Ok _ | Error (Setup.Image_not_built _ | Setup.Folder _ | Setup.Manifest_unloadable _)), (Some _ | None) ->
+           fail (Setup.report_line report));
       check bool (name ^ " folder is written") true
         (Result.is_ok (Carried.installed_manifest ~packages report.package)))
     (reports ~base_path ~docker:(Filename.concat base_path "no-docker-here") ()))

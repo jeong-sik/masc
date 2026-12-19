@@ -1,13 +1,14 @@
 open Result.Syntax
 
-type id = Candle_appraiser | Dos_machine_host | Msx_machine_host
+type id = Candle_appraiser | Dos_machine_host | Msx_machine_host | Webhook
 
-let all = [Candle_appraiser; Dos_machine_host; Msx_machine_host]
+let all = [Candle_appraiser; Dos_machine_host; Msx_machine_host; Webhook]
 
 let name = function
   | Candle_appraiser -> "candle-appraiser"
   | Dos_machine_host -> "dos-machine-host"
   | Msx_machine_host -> "msx-machine-host"
+  | Webhook -> "webhook"
 
 let of_name value = List.find_opt (fun id -> String.equal (name id) value) all
 
@@ -24,6 +25,7 @@ let package_files = function
   | Candle_appraiser -> files_of Embedded_candle_appraiser.file_list Embedded_candle_appraiser.read
   | Dos_machine_host -> files_of Embedded_dos_machine_host.file_list Embedded_dos_machine_host.read
   | Msx_machine_host -> files_of Embedded_msx_machine_host.file_list Embedded_msx_machine_host.read
+  | Webhook -> files_of Embedded_webhook.file_list Embedded_webhook.read
 
 let shared_files = files_of Embedded_exact_worker_shared.file_list Embedded_exact_worker_shared.read
 
@@ -42,11 +44,13 @@ let digest files =
 let candle_appraiser_package_digest = digest (package_files Candle_appraiser)
 let dos_machine_host_package_digest = digest (package_files Dos_machine_host)
 let msx_machine_host_package_digest = digest (package_files Msx_machine_host)
+let webhook_package_digest = digest (package_files Webhook)
 
 let package_digest = function
   | Candle_appraiser -> candle_appraiser_package_digest
   | Dos_machine_host -> dos_machine_host_package_digest
   | Msx_machine_host -> msx_machine_host_package_digest
+  | Webhook -> webhook_package_digest
 
 (* How many hex digits of {!package_digest} a folder name keeps. *)
 let folder_digest_length = 12
@@ -54,7 +58,7 @@ let folder_digest_length = 12
 (* The DOS and MSX source folders also hold a container manifest, lane.toml,
    that this server does not carry. *)
 let manifest_name = function
-  | Candle_appraiser -> "lane.toml"
+  | Candle_appraiser | Webhook -> "lane.toml"
   | Dos_machine_host | Msx_machine_host -> "lane.host.toml"
 
 let one_segment value =
@@ -91,6 +95,14 @@ let runs_on_host id =
   match kind with
   | Lane_addon_manifest.Host_runtime -> true
   | Lane_addon_manifest.Container_runtime _ -> false
+
+(* Every install puts masc-addon-worker beside masc, from the same build
+   (add-on OCaml RFC #60623 §3), so a package it runs never meets an older
+   worker. The DOS and MSX workers are installed only on request. Candle
+   Appraiser runs in a container. *)
+let needs_host_packages = function
+  | Dos_machine_host | Msx_machine_host -> true
+  | Candle_appraiser | Webhook -> false
 
 let folder ~packages id =
   let+ revision = revision id in
@@ -225,10 +237,10 @@ let installed_manifest ~packages id =
 
 (* A package that runs on the host is written only by an install that put its
    worker beside MASC (RFC server-carries-its-machine-addon-packages 3.4). *)
-let setup_command id = match runs_on_host id with
-  | Ok true -> "masc carried-addon-setup --host-packages writes it from an install that puts its worker beside masc"
-  | Ok false -> "masc carried-addon-setup writes it"
-  | Error detail -> "this server's copy does not read: " ^ detail
+let setup_command id =
+  if needs_host_packages id
+  then "masc carried-addon-setup --host-packages writes it from an install that puts its worker beside masc"
+  else "masc carried-addon-setup writes it"
 
 let installation_error_to_string id = function
   | Not_installed { folder } ->
@@ -328,8 +340,10 @@ let image_of id =
 let candle_appraiser_image = image_of Candle_appraiser
 let dos_machine_host_image = image_of Dos_machine_host
 let msx_machine_host_image = image_of Msx_machine_host
+let webhook_image = image_of Webhook
 
 let image = function
   | Candle_appraiser -> candle_appraiser_image
   | Dos_machine_host -> dos_machine_host_image
   | Msx_machine_host -> msx_machine_host_image
+  | Webhook -> webhook_image

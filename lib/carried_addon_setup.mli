@@ -26,7 +26,8 @@ type host_packages =
       (** Write the packages that run on the host too. Only an install that
           put their workers beside this masc passes it. *)
   | Skip_host_packages
-      (** Leave them out, so a new package never meets an older worker. *)
+      (** Leave out those that {!Lane_addon_carried.needs_host_packages}, so a
+          new package never meets an older worker. *)
 
 type image_outcome =
   | Built
@@ -55,7 +56,7 @@ type outcome = {
       (** One per package [scope] selects and this run writes, in
           {!Lane_addon_carried.all} order. *)
   not_requested : Lane_addon_carried.id list;
-      (** The packages [scope] selects that run on the host, when
+      (** The packages [scope] selects that need [--host-packages], when
           [Skip_host_packages] left them out. *)
   unread : Lane_addon_config.issue list;
       (** With [Declared], the declarations whose package choice was not read. *)

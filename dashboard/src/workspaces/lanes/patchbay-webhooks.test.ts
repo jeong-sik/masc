@@ -287,25 +287,16 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(posted[0]?.mode).toBe('create')
     expect(posted[0]?.file_name).toBe('webhook-ops.toml')
     expect(String(posted[0]?.source_text)).toContain('operator_authority = true')
-    expect(String(posted[0]?.source_text)).toContain('manifest_path = "/packages/webhook-0.1.0/lane.toml"')
+    expect(String(posted[0]?.source_text)).toContain('package = "webhook"')
+    expect(String(posted[0]?.source_text)).not.toContain('manifest_path')
     expect(onSelect).toHaveBeenCalledWith('webhook-ops')
     expect(onRefresh).toHaveBeenCalledTimes(1)
   })
 
-  it('auto-discovers webhook manifest_path from /api/v1/lane-addons/package-catalog when no declarations exist', async () => {
+  it('names the carried webhook package without asking for a path or reading the catalog', async () => {
     const requestedUrls: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      requestedUrls.push(url)
-      if (url === '/api/v1/lane-addons/package-catalog') {
-        return jsonResponse({
-          entries: [{
-            kind: 'package',
-            id: 'webhook',
-            manifest_path: '/auto/packages/webhook-0.1.0/lane.toml',
-          }],
-        })
-      }
+      requestedUrls.push(String(input))
       return jsonResponse({}, 404)
     }) as typeof fetch
 
@@ -325,12 +316,10 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     await act(async () => {
       fireEvent.click(view.getByTestId('pb-wh-create-open'))
     })
-    await vi.waitFor(() => {
-      const form = view.getByTestId('pb-wh-create-form')
-      const manifestInput = form.querySelectorAll('input')[2] as HTMLInputElement
-      expect(manifestInput.value).toBe('/auto/packages/webhook-0.1.0/lane.toml')
-    })
-    expect(requestedUrls).toContain('/api/v1/lane-addons/package-catalog')
+    const form = view.getByTestId('pb-wh-create-form')
+    expect(form.querySelectorAll('input')).toHaveLength(2)
+    expect(view.getByTestId('pb-wh-create-package').textContent).toContain('webhook')
+    expect(requestedUrls).not.toContain('/api/v1/lane-addons/package-catalog')
   })
 
   it('renders the signal catalog in the Patchbay drawer, adds a UDP jack, and pokes a ready binding', async () => {
@@ -483,7 +472,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(onRefresh.mock.calls.length).toBeGreaterThanOrEqual(2)
   })
 
-  it('resets createManifest when switching tabs or closing the create form', async () => {
+  it('discovers the signal-triggers path on the signals tab and forgets it on the webhook tab', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url === '/api/v1/lane-addons/package-catalog') {
@@ -510,37 +499,31 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       />
     `)
 
-    // Open on webhooks tab -> discovers webhook manifest.
-    await act(async () => {
-      fireEvent.click(view.getByTestId('pb-wh-create-open'))
-    })
-    await vi.waitFor(() => {
-      const manifestInput = view.getByTestId('pb-wh-create-form').querySelectorAll('input')[2] as HTMLInputElement
-      expect(manifestInput.value).toBe('/auto/packages/webhook-0.1.0/lane.toml')
-    })
-
-    // Switch to signals tab while form is open -> resets and discovers signal-triggers manifest.
+    // The signals tab discovers the signal-triggers folder, never the webhook one.
     await act(async () => {
       fireEvent.click(view.getByTestId('pb-wh-mode-signals'))
+    })
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wh-create-open'))
     })
     await vi.waitFor(() => {
       const manifestInput = view.getByTestId('pb-wh-create-form').querySelectorAll('input')[2] as HTMLInputElement
       expect(manifestInput.value).toBe('/auto/packages/signal-triggers-0.1.0/lane.toml')
     })
 
-    // Close form, switch back to webhooks, reopen -> discovers webhook manifest again (no stale signal-triggers).
-    await act(async () => {
-      fireEvent.click(view.getByTestId('pb-wh-create-open'))
-    })
+    // The form stays open across the two tabs; the webhook tab has no path field.
     await act(async () => {
       fireEvent.click(view.getByTestId('pb-wh-mode-webhooks'))
     })
+    expect(view.getByTestId('pb-wh-create-form').querySelectorAll('input')).toHaveLength(2)
+
+    // Back on the signals tab the path is discovered again, not left over.
     await act(async () => {
-      fireEvent.click(view.getByTestId('pb-wh-create-open'))
+      fireEvent.click(view.getByTestId('pb-wh-mode-signals'))
     })
     await vi.waitFor(() => {
       const manifestInput = view.getByTestId('pb-wh-create-form').querySelectorAll('input')[2] as HTMLInputElement
-      expect(manifestInput.value).toBe('/auto/packages/webhook-0.1.0/lane.toml')
+      expect(manifestInput.value).toBe('/auto/packages/signal-triggers-0.1.0/lane.toml')
     })
   })
 

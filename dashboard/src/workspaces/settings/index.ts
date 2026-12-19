@@ -133,14 +133,6 @@ function formatFieldDisplayValue(field: ConfigField): string {
   return String(field.current_value)
 }
 
-function imageCapability(field: ConfigField): 'Image Gen' | 'Vision' | null {
-  if (field.writable || field.kind.type !== 'boolean' || field.current_value !== true) return null
-  const key = field.full_key.toLowerCase()
-  if (key.endsWith('supports_image_input') || key.endsWith('vision_input')) return 'Vision'
-  if (key.endsWith('supports_image_output') || key.endsWith('image_output')) return 'Image Gen'
-  return null
-}
-
 function renderUnifiedDiff(diffText: string) {
   return html`<${UnifiedDiffView} diffText=${diffText} testId="settings-unified-diff" />`
 }
@@ -617,7 +609,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
 
   const fieldIdentity = (field: ConfigField) => {
     const id = fieldId(field.full_key)
-    const hasControl = !imageCapability(field) && staged[field.full_key]?.op !== 'remove'
+    const hasControl = staged[field.full_key]?.op !== 'remove'
     const title = field.label || field.key
     return html`
       <div className="set-field-identity">
@@ -653,7 +645,6 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       : formatFieldDisplayValue(field)
 
     const kind = field.kind
-    const capability = imageCapability(field)
     const isInt = kind.type === 'integer'
     const disabled = !field.writable || busy === 'apply'
     const renderTextarea = () => html`
@@ -743,15 +734,6 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       <div className="set-field-controls">
         ${isRemoved
           ? html`<span className="mono set-field-removed">기본값 복원 예정 (remove)</span>`
-          : capability
-            ? html`
-                <span
-                  className=${`mono rt-cap-chip${capability === 'Image Gen' ? ' rt-cap-chip--gen' : ''}`}
-                  data-testid=${`settings-cap-${field.full_key}`}
-                >
-                  ${capability}
-                </span>
-              `
           : renderEditor()}
 
         ${invalidNumber && html`

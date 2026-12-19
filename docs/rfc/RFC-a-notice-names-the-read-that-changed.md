@@ -838,6 +838,12 @@ TUI:
 - 별칭을 시험하던 시험. 옛 회귀 시험은 지운다(`docs/constitution.xml:458-459`).
 - 남은 listener 파일(42개 중 L1~L6 이 옮기지 않은 것)을 `followReads` 로 옮긴다. 5파일씩 PR 을 나눈다.
 - 날 Keeper 사건은 그 내용을 그리는 화면만 받는다(채팅, 미리보기). 다시 읽기를 정하는 데 쓰지 않는다.
+  - Inbox 의 행 표시(「SSE 변경 감지됨」)도 이런 화면이다. 그 행의 결정 단추는 사건이 실어 온 revision 을 기다린다.
+    - 행 id 를 싣는 날 사건은 승인 대기열의 셋뿐이다: `approval:pending`·`approval:resolved`·`approval:summary_updated`(`lib/keeper/keeper_approval_queue_projection.ml`). id 는 Channel Gate 행의 `id` 다.
+    - 그래서 Inbox 는 이 셋을 닫힌 표 `INBOX_ROW_EVENTS`(사건 종류 → 목록 → id 칸)로 읽는다. 별칭 표와 문자열 추출을 거치지 않는다(묶음 3).
+    - 도구 승인·질문·waiting inventory 사건은 Keeper 이름만 싣는다. 옛 길에서도 행을 고르지 못했다.
+- 옮기다 찾은 이름 표의 빈칸은 같은 PR 에서 메운다.
+  - `Query.verificationRequests` 는 요청마다 Task 제목을 싣고, backlog 를 못 읽었을 때를 `backlogError` 로 말한다. 그래서 dataset `backlog` 의 행에 `verification_requests` 를 더했다(묶음 3). 옛 길은 Goals 탭이 `backlog` 별칭으로 이 목록을 다시 읽어 빈칸이 드러나지 않았다.
 - typed 알림이 없는 변경을 기다리는 읽기가 있다. 파일을 옮길 때 하나씩 정한다. 서버가 그 읽기 모델의 이름을 주는 쪽을 먼저 본다. 아니면 그 날 사건의 이름을 날 사건 표(`EVENT_READS`)에 적는다.
   - Board 입력은 typed 알림을 내지 않는다(`server_dashboard_observation_broadcast.ml:47`). Board 알림은 다리가 불투명 프레임으로 바꿔 보낸다(`server_account_dashboard_bridge.ml:167-168`). L1 의 풀이는 이것을 빈 `reads` 로 둔다. Board 를 읽는 곳을 옮길 때 이 프레임을 날 사건 표에 더한다.
 

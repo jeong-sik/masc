@@ -318,6 +318,10 @@ runtime.toml with the models the operator chooses:
   only its bindings name, so adding the same home again writes them anew; a
   model table another provider or a model set names stays, and the home stays
   on disk. The answer names `provider_id` and the added `runtime_ids`.
+  Every refusal the route sends itself carries
+  `"code": "runtime_config_not_written"`, whatever its status: it refused
+  before it replaced runtime.toml. Any other failure, a 5xx without that code
+  included, does not tell whether the rows landed.
 
 The operator's account homes that no provider declares are listed, checked,
 added and removed:
@@ -351,10 +355,7 @@ added and removed:
   with 409 unless an account is signed in on the home. It then writes the rows
   `host-accounts/add` writes for a login. Both additions check inside the
   config write lock that the home is still on disk: 409 when a removal took it.
-  Every refusal of either addition carries `"code": "runtime_config_not_written"`,
-  whatever its status: the route refused before it replaced runtime.toml. A
-  5xx without that code came from outside the route, so whether the rows
-  landed is unknown until the file is read again.
+  Its refusals carry the same `runtime_config_not_written` code.
 - `POST /api/v1/setup/host-accounts/unused/remove` takes exactly `client` and
   `account_id`. It holds the home's login key, so a login running on the home
   refuses the removal with 409. Inside the config write lock the home must

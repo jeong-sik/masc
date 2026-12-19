@@ -267,13 +267,14 @@ describe('Settings → Providers & Models: account folders runtime.toml does not
   })
 
   it('names an addition the server refused before writing, and does not read the list again', async () => {
+    const onChanged = vi.fn()
     const server = serve(() => [codexHome], {
       [`${UNUSED}/add`]: () => jsonResponse(
         { error: 'The official client could not be started.', code: 'runtime_config_not_written' },
         503,
       ),
     })
-    mount()
+    mount({ onChanged })
     const codex = await vi.waitFor(() => {
       const found = row(container, 'codex/codex-login-1')
       expect(found).not.toBeNull()
@@ -295,6 +296,7 @@ describe('Settings → Providers & Models: account folders runtime.toml does not
     await vi.waitFor(() =>
       expect(card?.querySelector('[role="alert"]')?.textContent).toBe('계정 추가 실패: The official client could not be started.'))
     expect(server.listReads).toBe(readsBefore)
+    expect(onChanged).not.toHaveBeenCalled()
     expect(row(container, 'codex/codex-login-1')).not.toBeNull()
   })
 

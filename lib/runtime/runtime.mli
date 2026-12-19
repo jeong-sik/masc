@@ -1105,7 +1105,11 @@ val edit_config_text :
     read and the commit cannot be silently overwritten. Everything after the
     edit is {!save_config_text}'s: the same validation, the same atomic
     replace, the same receipt. Use this rather than loading the file and
-    calling {!save_config_text}, which leaves that gap open. *)
+    calling {!save_config_text}, which leaves that gap open. An [Error]
+    leaves runtime.toml as it was: a replacement that became visible answers
+    [Ok], with [Durability_unconfirmed] when its durability is not confirmed.
+    The account additions answer such an [Error] as a refusal that wrote
+    nothing. *)
 
 type config_edit =
   | Config_text_unchanged of

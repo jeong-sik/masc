@@ -324,6 +324,8 @@ let test_the_routes_answer_the_operator () =
                (answer add_path (home_body ~models:[ "no-such-model" ] "unused"));
              check (pair string (option string)) "adding the unused home" ("503", not_written)
                (answer add_path (home_body ~models:[ catalog_model ] "unused"));
+             check (pair string (option string)) "a login's addition without its models" ("400", not_written)
+               (answer "/api/v1/setup/host-accounts/add" {|{"login_id":"no-such-login"}|});
              check bool "the declared home stays" true (Sys.file_exists declared);
              check bool "the unused home stays" true (Sys.file_exists unused)))))
 

@@ -172,6 +172,7 @@ import type {
   KeeperActiveTurn,
   KeeperActiveTurnPreview,
   KeeperCandleLedgerData,
+  TurnActivity,
   KeeperCatalogItem,
   KeeperDeclaration,
   KeeperItemsData,
@@ -336,12 +337,27 @@ function decodeLaneFailures(raw: unknown): readonly KeeperLaneFailure[] {
   return decodeKeeperLaneFailures(raw)
 }
 
+// The stream spelling of [Keeper_turn_preview.activity_to_json]. A value this
+// dashboard does not know leaves the preview unread.
+function streamTurnActivity(raw: unknown): TurnActivity | null {
+  switch (raw) {
+    case 'preparing':
+    case 'waiting':
+    case 'streaming':
+    case 'tool':
+    case 'failed':
+      return raw
+    default:
+      return null
+  }
+}
+
 function decodeTurnPreview(raw: unknown): KeeperActiveTurnPreview | null {
   if (!isRecord(raw)) return null
   if (typeof raw.status_text !== 'string') return null
-  const activity = asStr(raw.activity)
+  const activity = streamTurnActivity(raw.activity)
   const updatedAt = asNum(raw.updated_at_unix)
-  if (!activity || updatedAt === null) return null
+  if (activity === null || updatedAt === null) return null
   const statusText = raw.status_text
   const textTail = typeof raw.text_tail === 'string' ? raw.text_tail : ''
   const lastTool = asStr(raw.last_tool)
@@ -782,16 +798,16 @@ function mapRelayTurnLane(
 
 function mapRelayTurnActivity(
   raw: 'PREPARING' | 'AWAITING_RESPONSE' | 'RECEIVING_RESPONSE' | 'TOOL_OBSERVED' | 'FAILED' | '%future added value',
-): Result<string, ApiError> {
+): Result<TurnActivity, ApiError> {
   switch (raw) {
     case 'PREPARING':
       return ok('preparing')
     case 'AWAITING_RESPONSE':
-      return ok('awaiting_response')
+      return ok('waiting')
     case 'RECEIVING_RESPONSE':
-      return ok('receiving_response')
+      return ok('streaming')
     case 'TOOL_OBSERVED':
-      return ok('tool_observed')
+      return ok('tool')
     case 'FAILED':
       return ok('failed')
     default: {

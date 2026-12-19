@@ -103,6 +103,7 @@ describe('Keepers & KeeperTurns Relay GraphQL contract', () => {
     if (okTurns.ok) {
       const row = okTurns.value.rows.get('alpha')
       expect(row?.autonomous_interrupt_token).toBe('int-1')
+      expect(row?.active?.preview?.activity).toBe('waiting')
       expect(row?.active?.preview?.open_activities).toEqual([
         {
           kind: 'response',
@@ -131,5 +132,37 @@ describe('Keepers & KeeperTurns Relay GraphQL contract', () => {
       keepers: [{ __typename: '%other' }],
     })
     expect(badPulse.ok).toBe(false)
+  })
+
+  // The stream and the snapshot name the same server activity. Quotas read
+  // the snapshot's earlier spelling as unknown and showed "활동 모름".
+  it('reads a snapshot activity in the stream spelling', () => {
+    const turnOf = (keeperName: string, activity: 'RECEIVING_RESPONSE' | 'TOOL_OBSERVED') => ({
+      __typename: 'KeeperTurnReady' as const,
+      keeperName,
+      chatControlToken: `ctrl-${keeperName}`,
+      waiting: null,
+      turn: {
+        lane: 'AUTONOMOUS' as const,
+        turnRef: `turn-${keeperName}`,
+        startedAtUnix: 100,
+        interruptToken: `int-${keeperName}`,
+        ownerKey: `owner-${keeperName}`,
+        previewObservedThrough: 1,
+        preview: {
+          statusText: 'running', runtimeId: null, activity, openActivities: [], textTail: '',
+          lastTool: null, lastFailure: null, updatedAtUnix: 101, revision: 1, preparation: null, workContext: null,
+        },
+      },
+    })
+    const turns = mapRelayKeeperTurnsSnapshot({
+      observerInstanceId: 'obs-1',
+      waitingErrors: [],
+      keepers: [turnOf('talking', 'RECEIVING_RESPONSE'), turnOf('working', 'TOOL_OBSERVED')],
+    }, 1)
+    expect(turns.ok).toBe(true)
+    if (!turns.ok) return
+    expect(turns.value.rows.get('talking')?.active?.preview?.activity).toBe('streaming')
+    expect(turns.value.rows.get('working')?.active?.preview?.activity).toBe('tool')
   })
 })

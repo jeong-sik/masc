@@ -99,7 +99,7 @@ import { KeeperWorkSandboxTab } from './keeper-work-sandbox-tab'
 import { KeeperConfigTab } from './keeper-config-tab'
 import { KeeperPromptTab } from './keeper-prompt-tab'
 import { KeepersWorkspace } from './index'
-import type { KeeperRosterItem, KeeperToolCallEntry } from './types'
+import type { KeeperRosterItem, KeeperToolCallEntry, TurnActivity } from './types'
 import type { TurnRecordEntry } from '../../api/dashboard-turn-records'
 
 const absentCompaction = {
@@ -4833,7 +4833,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const turn = (lane: string, preview: Partial<NonNullable<NonNullable<KeeperRosterItem['active_turn']>['preview']>> | null) => ({
       lane, started_at_unix: 10,
       preview: preview && {
-        status_text: 'rt-1 · said by the server', activity: 'tool', preparation: null, work_context: null, open_activities: null,
+        status_text: 'rt-1 · said by the server', activity: 'tool' as TurnActivity, preparation: null, work_context: null, open_activities: null,
         text_tail: 'the tail of the reply',
         last_tool: 'Grep', last_failure: null, runtime_id: null, updated_at_unix: 20, revision: 1, ...preview,
       },

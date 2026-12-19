@@ -9,7 +9,7 @@ import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
 import { NO_FLEET_TURN_PREVIEWS, retainFleetTurnPreview, type FleetTurnPreviews } from './fleet-turn-previews'
 import { KeeperRoster } from './keeper-roster'
 import type {
-  KeeperActiveTurn, KeeperActiveTurnPreview, KeeperRosterItem, KeeperTurnPreparation, KeeperWaitingSummary, TurnOpenActivity,
+  KeeperActiveTurn, KeeperActiveTurnPreview, KeeperRosterItem, KeeperTurnPreparation, KeeperWaitingSummary, TurnActivity, TurnOpenActivity,
 } from './types'
 
 const keeper = (name: string, more: Partial<KeeperRosterItem> = {}): KeeperRosterItem => ({
@@ -27,7 +27,7 @@ const tool = (name: string, stage: 'requested' | 'executing'): TurnOpenActivity 
 const preview = (
   open: readonly TurnOpenActivity[] | null,
   preparation: KeeperTurnPreparation | null = null,
-  activity: string = preparation ? 'preparing' : 'tool',
+  activity: TurnActivity = preparation ? 'preparing' : 'tool',
   revision = 1,
 ): KeeperActiveTurnPreview => ({
   status_text: 'rt-1 · said by the server', activity, preparation, work_context: null,

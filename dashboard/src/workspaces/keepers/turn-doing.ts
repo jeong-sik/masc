@@ -48,7 +48,9 @@ export function listedOpenWork(preview: KeeperActiveTurnPreview): OpenWorkLead |
     case 'failed':
     case 'preparing':
       return null
-    default:
+    case 'waiting':
+    case 'streaming':
+    case 'tool':
       return openWorkLead(preview.open_activities ?? [])
   }
 }

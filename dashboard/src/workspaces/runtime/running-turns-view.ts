@@ -6,12 +6,12 @@
  */
 
 import { observedTurn, type FleetTurnPreviews } from '../keepers/fleet-turn-previews'
-import type { KeeperActiveTurn } from '../keepers/types'
+import type { KeeperActiveTurn, KeeperActiveTurnPreview, TurnActivity } from '../keepers/types'
 import type { RuntimeResolution } from './types'
 
 /** What a turn is doing, in the order the head counts it. `unobserved` is a
- *  turn with no preview, or one whose activity this dashboard does not know. */
-export type RunningActivity = 'streaming' | 'tool' | 'waiting' | 'preparing' | 'failed' | 'unobserved'
+ *  turn with no preview. */
+export type RunningActivity = TurnActivity | 'unobserved'
 
 export const RUNNING_ACTIVITIES: readonly RunningActivity[] = [
   'streaming',
@@ -70,17 +70,10 @@ export interface RunningTurnsView {
   readonly unread: readonly string[]
 }
 
-function runningActivity(activity: string | undefined): RunningActivity {
-  switch (activity) {
-    case 'streaming':
-    case 'tool':
-    case 'waiting':
-    case 'preparing':
-    case 'failed':
-      return activity
-    default:
-      return 'unobserved'
-  }
+// A turn the turns read lists and no preview has described is the only one
+// whose activity is unknown.
+function runningActivity(preview: KeeperActiveTurnPreview | null): RunningActivity {
+  return preview === null ? 'unobserved' : preview.activity
 }
 
 /** The tools a tool turn runs. With no open tool to name, the last tool the
@@ -131,7 +124,7 @@ export function runningTurnsView(
     if (read.active === null) continue
     const turn = observedTurn(read.active, previews.get(keeper))
     const preview = turn.preview ?? null
-    const activity = runningActivity(preview?.activity)
+    const activity = runningActivity(preview)
     const runtimeId = preview?.runtime_id ?? null
     const runtime = runtimeId === null ? undefined : runtimes.get(runtimeId)
     counts[activity] += 1

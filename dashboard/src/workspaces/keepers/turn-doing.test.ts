@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { TURN_RUNNING_PHRASE, turnDoing, turnDoingBesideRows, turnDoingBrief } from './turn-doing'
-import type { KeeperActiveTurnPreview, KeeperTurnPreparation, TurnOpenActivity } from './types'
+import type { KeeperActiveTurnPreview, KeeperTurnPreparation, TurnActivity, TurnOpenActivity } from './types'
 
 const response = (channel: 'none' | 'thinking' | 'text', since = 100): TurnOpenActivity => ({
   kind: 'response', channel, started_at_unix: since - 1, since_unix: since,
@@ -9,7 +9,7 @@ const tool = (name: string, stage: 'requested' | 'executing', since = 100): Turn
   kind: 'tool', tool_use_id: null, name, stage, started_at_unix: since - 1, since_unix: since, cohort: null, reach: null,
 })
 const preview = (
-  activity: string,
+  activity: TurnActivity,
   open: readonly TurnOpenActivity[] | null,
   preparation: KeeperTurnPreparation | null = null,
 ): KeeperActiveTurnPreview => ({

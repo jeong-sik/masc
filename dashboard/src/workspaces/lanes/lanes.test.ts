@@ -19,7 +19,7 @@ import { routed } from '../../test-support/routed-screen'
 import { keeperPath, patchbayPath, patchbayPracticePath, ROUTE } from '../../routes/paths'
 import { currentRoute, initAPlusRouter, navigate, resetRouterForTests } from '../../routes/router'
 import { decodeWaitingSummary, startReasonLabel } from '../keepers/turn-context'
-import type { KeeperRosterItem } from '../keepers/types'
+import type { KeeperRosterItem, TurnActivity } from '../keepers/types'
 import { rackOf } from '../runtime/addon-rack'
 import type { LaneAddonDeclaration, LaneAddonInstanceRow } from '../runtime/types'
 import type { GoalItem, TaskItem } from '../work/types'
@@ -201,7 +201,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 function runningTurn(over: {
   readonly taskId?: string | null
   readonly tail?: string
-  readonly activity?: string
+  readonly activity?: TurnActivity
   /** Why an earlier attempt of this turn failed, or the attempt in view when `activity` is 'failed'. */
   readonly lastFailure?: string
 } = {}) {

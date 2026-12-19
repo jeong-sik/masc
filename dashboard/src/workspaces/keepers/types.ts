@@ -72,9 +72,13 @@ export type TurnOpenActivity =
       readonly reach: TurnToolReach | null
     }
 
+/** What a running turn is doing, as the server's [Keeper_turn_preview.activity]
+ *  says it. The stream and GraphQL spell it differently; both decode to this. */
+export type TurnActivity = 'preparing' | 'waiting' | 'streaming' | 'tool' | 'failed'
+
 export interface KeeperActiveTurnPreview {
   readonly status_text: string
-  readonly activity: 'preparing' | 'waiting' | 'streaming' | 'tool' | 'failed' | string
+  readonly activity: TurnActivity
   /** The turn's open work, one entry each. `null` when the server did not
    *  send the list or sent one this dashboard cannot read. */
   readonly open_activities: readonly TurnOpenActivity[] | null

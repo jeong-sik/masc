@@ -86,18 +86,16 @@ describe('the turns running now (RFC quotas D2)', () => {
     const turns = new Map<string, KeeperTurnRead>([
       ['gone', running(turn('g', preview({ activity: 'streaming', runtime_id: 'removed.rt' })))],
       ['quiet', running(turn('q', null))],
-      ['odd', running(turn('o', preview({ activity: 'a word from a newer server' })))],
       ['lost', { status: 'unavailable', active: null }],
     ])
     const view = runningTurnsView(turns, NO_FLEET_TURN_PREVIEWS, runtimes, accountByRuntime)
 
     expect(view.rows.map((row) => [row.keeper, row.activity, row.runtimeId, row.account, row.model, row.movedAt])).toEqual([
       ['gone', 'streaming', 'removed.rt', null, null, 120],
-      ['odd', 'unobserved', null, null, null, 120],
       // A turn with no preview moved last when it started.
       ['quiet', 'unobserved', null, null, null, 100],
     ])
     expect(view.unread).toEqual(['lost'])
-    expect(runningTurnsHead(view)).toBe('턴 3 · 받는 중 1 · 활동 모름 2')
+    expect(runningTurnsHead(view)).toBe('턴 2 · 받는 중 1 · 활동 모름 1')
   })
 })

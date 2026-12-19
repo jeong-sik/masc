@@ -55,6 +55,11 @@
   box-shadow: inset 0 2px 0 0 color-mix(in oklch, var(--focus) 45%, transparent);
 }
 
+/* A phone shows the list alone, so it has no other pane to stand out from. */
+.ap-shell[data-mobile="true"] :is(.kn-pane-col, .kn-pane):focus-within {
+  box-shadow: none;
+}
+
 .kn-pane-col > .vlist {
   flex: 1 0 var(--md-list-floor);
 }

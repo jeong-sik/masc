@@ -470,6 +470,14 @@
   display: none;
 }
 
+/* One pane at a time: the pane that holds the focus is the only one there, so
+   marking it says nothing, and the tap that opens a row framed the whole page.
+   A keyboard still gets its focus ring. */
+.ap-shell[data-mobile="true"] :is(.md-master, .md-detail):focus-within {
+  border-color: var(--line-1);
+  box-shadow: none;
+}
+
 .ap-shell[data-mobile="true"] .md-split[data-pane="detail"] > .md-switch {
   display: flex;
   border: none;

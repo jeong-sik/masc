@@ -300,6 +300,24 @@ transient and are not copied into logs or transcripts.
 - `GET /api/v1/setup/accounts/login/<id>` reads the private recovery receipt.
   Controls and receipts require the same authenticated actor and workspace.
 
+An account the operator signed in to through a client row is added to
+runtime.toml with the models the operator chooses:
+
+- `GET /api/v1/setup/host-accounts/models/<integration_id>` lists the catalog
+  models of the row's client, each with `id`, `max_context` and
+  `supports_image_input`. The catalog suggests them. No account was asked, so
+  `account_availability_verified` is `false`.
+- `POST /api/v1/setup/host-accounts/add` takes exactly `login_id` and
+  `models`. The login must be the caller's and complete with an
+  `authenticated` observation; a reference alone is not a sign-in. The server
+  appends one provider with the login's `account-home`, and for each model its
+  model table and binding. The first model is the provider's `wizard-default`.
+  No lane, default runtime or Keeper assignment changes. A home that a
+  provider already declares is refused with 409. So is a model table of the
+  account that is already there: removing an account keeps its model tables
+  and its home on disk. The answer names `provider_id` and the added
+  `runtime_ids`.
+
 Codex and Claude expose an `authenticated` native observation. Antigravity reports
 `credential_captured`; this is not a network
 verification. All login receipts retain `invocation_verified:false`. The returned

@@ -272,6 +272,11 @@ module Code : sig
     | Invalid_metrics_limit
     | Metrics_store_unavailable
     | Metrics_projection_invalid
+    | Invalid_activity_window
+    | Activity_summary_rows_invalid
+    | Tool_call_row_unreadable
+    | Turn_log_unavailable
+    | Turn_log_line_undecodable
 
   type observer =
     | Observer_instance_required

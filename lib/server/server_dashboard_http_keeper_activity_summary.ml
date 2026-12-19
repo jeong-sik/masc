@@ -37,61 +37,67 @@ let summary ~config ~keeper_name ~from_ ~until =
     let* window =
       ledger (Keeper_tool_call_view.read_between ~keeper_name ~from:from_ ~until ~limit)
     in
-    (* The rows before the window hold the previous turn of the window's
-       first one, so a loop that began before [from] counts as repeated. *)
-    let* before =
-      ledger (Keeper_tool_call_view.read_between ~keeper_name ~from:0.0 ~until:from_ ~limit)
+    let count ~before ~logged =
+      Keeper_activity_summary.count ~keeper:keeper_name ~from_ ~until ~window ~before ~logged
     in
-    let* logged =
-      match window.entries with
-      | [] -> Ok []
-      | (first : Keeper_tool_call_view.row) :: (_ : Keeper_tool_call_view.row list) ->
-        Keeper_activity_turns.read ~path:(turn_log_path ~config ~keeper_name) ~since:first.ts
+    match Keeper_activity_summary.calls window.entries with
+    | [] -> Ok (count ~before:[] ~logged:[])
+    | (oldest : Keeper_tool_call_view.row) :: (_ : Keeper_tool_call_view.row list) as calls ->
+      (* The rows before the window's oldest call hold the previous turn of
+         its first one, so a loop that began before the window counts as
+         repeated. A truncated window lost its oldest rows; reading up to
+         [from_] would skip the turn they belong to. *)
+      let* before =
+        ledger
+          (Keeper_tool_call_view.read_between ~keeper_name ~from:0.0 ~until:oldest.ts ~limit)
+      in
+      let* logged =
+        Keeper_activity_turns.read
+          ~path:(turn_log_path ~config ~keeper_name)
+          ~since:oldest.ts
+          ~until
+          ~turns:(List.filter_map (fun (row : Keeper_tool_call_view.row) -> row.turn_ref) calls)
         |> Result.map_error (fun error -> Turn_log error)
-    in
-    Ok
-      (Keeper_activity_summary.count
-         ~keeper:keeper_name
-         ~from_
-         ~until
-         ~window
-         ~before:before.entries
-         ~logged)
+      in
+      Ok (count ~before:before.entries ~logged)
 ;;
 
-let refusal ~kind detail = `Assoc [ "error_kind", `String kind; "error", `String detail ]
+let refusal code detail =
+  Server_refusal.Code.default_status code, Server_refusal.json ~code detail
+;;
 
 let answer = function
   | Ok summary -> `OK, Keeper_activity_summary_json.to_json summary
-  | Error (Invalid_window detail) -> `Bad_request, refusal ~kind:"invalid_window" detail
+  | Error (Invalid_window detail) | Error (Ledger (Keeper_tool_call_view.Invalid_request detail)) ->
+    refusal Server_refusal.Code.(Keeper_read Invalid_activity_window) detail
   | Error (Rows_setting_below_one value) ->
-    ( `Internal_server_error
-    , refusal
-        ~kind:"activity_summary_rows_below_one"
-        (Printf.sprintf "dashboard.activity_summary_rows is %d" value) )
-  | Error (Ledger (Keeper_tool_call_view.Invalid_request detail)) ->
-    `Bad_request, refusal ~kind:"invalid_window" detail
+    refusal
+      Server_refusal.Code.(Keeper_read Activity_summary_rows_invalid)
+      (Printf.sprintf "%s is %d; it must be at least 1"
+         Env_config_runtime.Dashboard.activity_summary_rows_toml_key value)
   | Error (Ledger (Keeper_tool_call_view.Store_unavailable detail)) ->
-    `Service_unavailable, refusal ~kind:"tool_call_store_unavailable" detail
+    refusal Server_refusal.Code.(Keeper_read Tool_call_store_unavailable) detail
   | Error (Ledger (Keeper_tool_call_view.Row_unreadable detail)) ->
-    `Internal_server_error, refusal ~kind:"tool_call_row_unreadable" detail
+    refusal Server_refusal.Code.(Keeper_read Tool_call_row_unreadable) detail
   | Error (Turn_log ((Keeper_activity_turns.Log_unread _ | Keeper_activity_turns.Log_moved) as error))
     ->
-    `Service_unavailable, refusal ~kind:"turn_log_unavailable" (Keeper_activity_turns.error_to_string error)
+    refusal
+      Server_refusal.Code.(Keeper_read Turn_log_unavailable)
+      (Keeper_activity_turns.error_to_string error)
   | Error (Turn_log (Keeper_activity_turns.Line_undecodable _ as error)) ->
-    ( `Internal_server_error
-    , refusal ~kind:"turn_log_line_undecodable" (Keeper_activity_turns.error_to_string error) )
+    refusal
+      Server_refusal.Code.(Keeper_read Turn_log_line_undecodable)
+      (Keeper_activity_turns.error_to_string error)
 ;;
 
 let handle_get state req reqd name =
-  if not (Keeper_config.validate_name name)
-  then
-    Http.Response.json_value
-      ~status:`Bad_request
-      (refusal ~kind:"invalid_keeper_name" (Printf.sprintf "invalid keeper name: %s" name))
-      reqd
-  else (
-    let status, json =
+  let status, json =
+    if not (Keeper_config.validate_name name)
+    then
+      refusal
+        Server_refusal.Code.(Memory_cleanup Invalid_keeper_name)
+        (Printf.sprintf "invalid keeper name: %s" name)
+    else (
       match window_of_request req with
       | Error detail -> answer (Error (Invalid_window detail))
       | Ok (from_, until) ->
@@ -101,7 +107,7 @@ let handle_get state req reqd name =
                ~config:(Mcp_server.workspace_config state)
                ~keeper_name:name
                ~from_
-               ~until))
-    in
-    Http.Response.json_value ~status ~compress:true ~request:req json reqd)
+               ~until)))
+  in
+  Http.Response.json_value ~status ~compress:true ~request:req json reqd
 ;;

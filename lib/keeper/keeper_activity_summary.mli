@@ -64,6 +64,10 @@ type t =
   ; ledger_from : float option  (** As {!Keeper_tool_call_view.window}. *)
   }
 
+val calls : Keeper_tool_call_view.row list -> Keeper_tool_call_view.row list
+(** The rows that record a tool call, in order. Composition runs and
+    lifecycle events are not calls and are not counted. *)
+
 val count :
   keeper:string ->
   from_:float ->
@@ -72,9 +76,14 @@ val count :
   before:Keeper_tool_call_view.row list ->
   logged:(Ids.Turn_ref.t * Keeper_activity_turns.logged) list ->
   t
-(** [window] holds the calls in [[from_, until)]. [before] holds calls made
-    before [from_], oldest first: the newest turn among them that has no call
-    in the window is the previous turn of the window's first turn, so a loop
-    that started before [from_] still counts as repeated. [logged] is
-    {!Keeper_activity_turns.read} from the window's first call. *)
+(** [window] holds the rows in [[from_, until)]; only {!calls} are counted.
+    [before] holds rows stamped before the window's oldest call.
+
+    A call repeats when the previous turn of its trace, the one with the
+    next lower number, sent the same tool and input digest. That turn's rows
+    are taken from the window and from [before], so a loop that started
+    before the window still counts, and rows the ledger stamped out of turn
+    order do not change which turn is previous. A trace's first turn, and a
+    turn whose previous one is in neither, repeats nothing. [logged] is
+    {!Keeper_activity_turns.read} from the window's oldest call. *)
 

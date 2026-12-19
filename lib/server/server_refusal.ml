@@ -274,6 +274,11 @@ module Code = struct
     | Invalid_metrics_limit
     | Metrics_store_unavailable
     | Metrics_projection_invalid
+    | Invalid_activity_window
+    | Activity_summary_rows_invalid
+    | Tool_call_row_unreadable
+    | Turn_log_unavailable
+    | Turn_log_line_undecodable
   [@@deriving enumerate]
 
   type observer =
@@ -606,6 +611,11 @@ module Code = struct
     | Invalid_metrics_limit -> "invalid_metrics_limit"
     | Metrics_store_unavailable -> "metrics_store_unavailable"
     | Metrics_projection_invalid -> "metrics_projection_invalid"
+    | Invalid_activity_window -> "invalid_activity_window"
+    | Activity_summary_rows_invalid -> "activity_summary_rows_invalid"
+    | Tool_call_row_unreadable -> "tool_call_row_unreadable"
+    | Turn_log_unavailable -> "turn_log_unavailable"
+    | Turn_log_line_undecodable -> "turn_log_line_undecodable"
 
   let observer_to_string = function
     | Observer_instance_required -> "observer_instance_required"
@@ -902,7 +912,8 @@ module Code = struct
     | Invalid_execution_query
     | Invalid_execution_ids
     | Invalid_turn_ref
-    | Invalid_metrics_limit -> `Bad_request
+    | Invalid_metrics_limit
+    | Invalid_activity_window -> `Bad_request
     | Tool_call_not_found | Turn_record_not_found -> `Not_found
     | Tool_call_ambiguous -> `Conflict
     | Keeper_efficiency_unavailable
@@ -910,7 +921,10 @@ module Code = struct
     | Turn_record_unavailable
     | Keeper_event_queue_audit_unavailable
     | Metrics_store_unavailable
-    | Metrics_projection_invalid -> `Service_unavailable
+    | Metrics_projection_invalid
+    | Turn_log_unavailable -> `Service_unavailable
+    | Activity_summary_rows_invalid | Tool_call_row_unreadable | Turn_log_line_undecodable ->
+      `Internal_server_error
 
   let observer_default_status : observer -> Httpun.Status.t = function
     | Observer_instance_required | Observer_instance_ambiguous -> `Bad_request

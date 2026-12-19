@@ -151,6 +151,12 @@ function healthDotTone(k: KeeperRosterItem): 'ok' | 'warn' | 'bad' | 'brass' | '
   return 'idle'
 }
 
+const ROSTER_MODES: readonly { readonly mode: RosterMode; readonly label: string }[] = [
+  { mode: 'companies', label: '그룹' },
+  { mode: 'attention', label: '주의' },
+  { mode: 'wall24h', label: '24시간' },
+]
+
 export function KeeperRoster(props: KeeperRosterProps) {
   const turnsObservation = props.turnsObservation
   const adminLocked = !canAccessAdmin(authSession.value)
@@ -202,71 +208,85 @@ export function KeeperRoster(props: KeeperRosterProps) {
   const lateHint = late && props.roster.kind === 'value' && !props.roster.refreshError
     ? `목록을 다시 읽는 중입니다 · ${formatTimeHmMs(props.roster.updatedAt)} 조회 결과`
     : null
+  const count = props.roster.kind === 'value' ? items.length : null
+  const lateSpinner = lateHint !== null && html`
+    <span className="kp-roster-late" title=${lateHint}>
+      <${InlineSpinner} size="sm" tone="muted" ariaLabel=${lateHint} testId="keeper-roster-late" />
+    </span>
+  `
+  const createButton = !adminLocked && html`
+    <button
+      ref=${createButtonRef}
+      type="button"
+      className=${mobile ? 'btn-ghost kp-icon-btn' : 'btn-primary'}
+      aria-label=${mobile ? 'Keeper 만들기' : undefined}
+      onClick=${() => setCreateOpen(true)}
+    >
+      ${mobile ? html`<${ShellIcon} name="plus" size=${22} />` : '+ Keeper 만들기'}
+    </button>
+  `
+  // A phone keeps the title for screen readers and puts search, sort and create in one row.
+  const search = (placeholder: string) => html`
+    <input
+      type="search"
+      className="kp-input"
+      placeholder=${placeholder}
+      aria-label="Keeper 검색"
+      value=${query}
+      onInput=${(e: SyntheticEvent) => setQuery((e.currentTarget as HTMLInputElement).value)}
+    />
+  `
 
   return html`
     <${Fragment}>
     <aside className="kp-roster" aria-label="Keeper 로스터" tabIndex="-1">
       <div className="kp-roster-head">
         ${props.scopeSlot}
-        <div className="kp-roster-top">
-          <h2 className="kp-roster-title">
-            <span className="kp-roster-title-text" title=${props.roster.kind === 'value' ? `Keepers (${items.length})` : undefined}>
-              Keepers${props.roster.kind === 'value' && html` <span className="tnum">(${items.length})</span>`}
-            </span>
-            ${lateHint !== null && html`
-              <span className="kp-roster-late" title=${lateHint}>
-                <${InlineSpinner} size="sm" tone="muted" ariaLabel=${lateHint} testId="keeper-roster-late" />
-              </span>
-            `}
-          </h2>
-          ${!adminLocked && html`
-            <button
-              ref=${createButtonRef}
-              type="button"
-              className=${mobile ? 'btn-ghost kp-icon-btn' : 'btn-primary'}
-              aria-label=${mobile ? 'Keeper 만들기' : undefined}
-              onClick=${() => setCreateOpen(true)}
+        ${mobile ? html`
+          <h2 className="sr-only">Keepers${count !== null && ` (${count})`}</h2>
+          <div className="kp-roster-find">
+            ${search(count !== null ? `Keeper ${count}개 검색` : 'Keeper 검색')}
+            ${lateSpinner}
+            <select
+              className="ap-select kp-roster-sort"
+              aria-label="로스터 정렬"
+              value=${mode}
+              onChange=${(e: SyntheticEvent) => {
+                const picked = ROSTER_MODES.find(option => option.mode === (e.currentTarget as HTMLSelectElement).value)
+                if (picked) setMode(picked.mode)
+              }}
             >
-              ${mobile ? html`<${ShellIcon} name="plus" size=${22} />` : '+ Keeper 만들기'}
-            </button>
-          `}
-        </div>
+              ${ROSTER_MODES.map(option => html`<option key=${option.mode} value=${option.mode}>${option.label}</option>`)}
+            </select>
+            ${createButton}
+          </div>
+        ` : html`
+          <div className="kp-roster-top">
+            <h2 className="kp-roster-title">
+              <span className="kp-roster-title-text" title=${count !== null ? `Keepers (${count})` : undefined}>
+                Keepers${count !== null && html` <span className="tnum">(${count})</span>`}
+              </span>
+              ${lateSpinner}
+            </h2>
+            ${createButton}
+          </div>
 
-        <input
-          type="search"
-          className="kp-input"
-          placeholder="Keeper, 그룹, 런타임 검색…"
-          aria-label="Keeper 검색"
-          value=${query}
-          onInput=${(e: SyntheticEvent) => setQuery((e.currentTarget as HTMLInputElement).value)}
-        />
+          ${search('Keeper, 그룹, 런타임 검색…')}
 
-        <div className="kp-modes" ...${modeBar.list} aria-label="로스터 정렬 모드">
-          <button
-            type="button"
-            className="kp-mode-btn"
-            ...${modeBar.toggle('companies')}
-            onClick=${() => setMode('companies')}
-          >
-            그룹
-          </button>
-          <button
-            type="button"
-            className="kp-mode-btn"
-            ...${modeBar.toggle('attention')}
-            onClick=${() => setMode('attention')}
-          >
-            주의
-          </button>
-          <button
-            type="button"
-            className="kp-mode-btn"
-            ...${modeBar.toggle('wall24h')}
-            onClick=${() => setMode('wall24h')}
-          >
-            24시간
-          </button>
-        </div>
+          <div className="kp-modes" ...${modeBar.list} aria-label="로스터 정렬 모드">
+            ${ROSTER_MODES.map(option => html`
+              <button
+                key=${option.mode}
+                type="button"
+                className="kp-mode-btn"
+                ...${modeBar.toggle(option.mode)}
+                onClick=${() => setMode(option.mode)}
+              >
+                ${option.label}
+              </button>
+            `)}
+          </div>
+        `}
       </div>
 
       ${props.readNotice}

@@ -18,12 +18,13 @@ from asks import Choice, decision_ask, decision_questions, operator_ask, operato
 from answers import (Answered, AskResult, Chose, Narrated, NarrationResult, Response, Skipped, Unanswered, Wrote,
                      ask_result_of, narration_result_of, responses_to)
 from campaign_folders import Campaigns, request_of
-from campaigns import Empty, Open, Over, Play, Playing, State, transition
+from campaigns import Empty, Open, Over, Play, Playing, State, number, transition
 from endings import Broken, Cause, PartyDown, StoppedByOperator, Then, said
 from records import InvalidResult, LogError
 from rules import Abilities, Character, Check, Member, Ruleset, abilities_problem, character, check, kept
 from rulesets import DEFAULT_NAME as DEFAULT_RULESET, RULESETS
 from table import Pending, Table, advance, step
+from tally import SHOWN, Tally, tally_of
 from themes import DEFAULT_THEME, THEMES
 import events as e
 
@@ -180,6 +181,29 @@ class Flow:
         if table.operator_ask is not None:
             return Refused("the table asks the operator's seat what it does: answer that question first")
         return (e.Ended(StoppedByOperator(), now),)
+
+    def tallies(self) -> tuple[Tally, ...]:
+        """The tallies of the campaigns opened last, the last first."""
+        return self.campaigns.tallies(SHOWN)
+
+    def tallies_after(self, lines: Lines) -> tuple[Tally, ...]:
+        """The same once [lines] are written: an open puts the new campaign
+        first, any other write changes the last campaign's tally."""
+        current = self.campaigns.current()
+        kept = self.campaigns.tallies(SHOWN)
+        if isinstance(request_of(lines), Open):
+            return (tally_of(current.opens, self.table_after(lines)), *kept)[:SHOWN]
+        return (tally_of(number(current.state), self.table_after(lines)), *kept[1:])
+
+    def set_then(self, then: Then, now: float) -> Outcome:
+        """Change what follows the campaign being played once it ends. An
+        ended campaign keeps the then it ended with."""
+        table = self.playing()
+        if isinstance(table, Refused):
+            return table
+        if table.then == then:
+            return Refused(f"the campaign already asks for {then.value} once it ends")
+        return (e.ThenSet(then, now),)
 
     def playing(self) -> Table | Refused:
         """The campaign being played, or why none takes a write."""

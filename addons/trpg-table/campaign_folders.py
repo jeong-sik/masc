@@ -16,6 +16,7 @@ from events import CampaignOpened, Ended, Event
 from records import LogError
 from events import Step
 from table import FOLDER, Log, Table, advance
+from tally import Tally, tally_of
 
 CAMPAIGNS = "campaigns"
 # A campaign's folder is named by its number in decimal, one way each.
@@ -45,8 +46,8 @@ class Current:
 
 class Campaigns:
     """Reads the campaign folders under `<state>/trpg-table/campaigns`. The
-    worker is their only writer. An ended campaign never changes, so its
-    ending is read once and kept."""
+    worker is their only writer. Each campaign's log is folded once, and
+    only the lines it gains are stepped after that."""
 
     def __init__(self, state: Path):
         self.root = state / FOLDER / CAMPAIGNS
@@ -54,6 +55,8 @@ class Campaigns:
         self._endings: dict[int, Ending] = {}
         # Each campaign's lines folded so far and the table they fold to.
         self._tables: dict[int, tuple[list[Step], Table | None]] = {}
+        # Each campaign's tally and the table it was counted from.
+        self._tallies: dict[int, tuple[Table, Tally]] = {}
 
     def log(self, campaign: int) -> Log:
         if campaign not in self._logs:
@@ -113,6 +116,31 @@ class Campaigns:
                                "follows it")
             self._endings[campaign] = table.ended
         return self._endings[campaign]
+
+    def tally(self, campaign: int) -> Tally | None:
+        """Campaign [campaign]'s tally, None before its first complete line.
+        It is counted again only once the campaign's table moved."""
+        table = self.table(campaign)
+        if table is None:
+            return None
+        kept = self._tallies.get(campaign)
+        if kept is None or kept[0] is not table:
+            kept = (table, tally_of(campaign, table))
+            self._tallies[campaign] = kept
+        return kept[1]
+
+    def tallies(self, most: int) -> tuple[Tally, ...]:
+        """The tallies of the [most] campaigns opened last, the last first. A
+        campaign still being played comes first, without a result. A highest
+        folder opened in part holds no campaign yet and is not shown."""
+        shown: list[Tally] = []
+        for campaign in reversed(self.numbers()):
+            if len(shown) == most:
+                break
+            tally = self.tally(campaign)
+            if tally is not None:
+                shown.append(tally)
+        return tuple(shown)
 
     def current(self) -> Current:
         """The state of the Add-on, read from its folders."""

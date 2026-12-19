@@ -14,7 +14,7 @@ from records import LogError
 from endings import Ending, Then, said
 from events import (CampaignOpened, DecisionAnswered, DecisionAsked, DecisionWritten, Declared, Ended, Event,
                     NarrationRefused, NarrationRequested, OperatorAnswered, OperatorAsked, RoundClosed, SceneNarrated,
-                    SeatJoined, Step, step_of_json, step_to_json)
+                    SeatJoined, Step, ThenSet, step_of_json, step_to_json)
 from rules import Abilities, Character, Check, Ruleset, abilities_problem, character, dice_problem, max_hp
 
 FOLDER = "trpg-table"
@@ -89,11 +89,16 @@ class Table:
     scenes: tuple[Scene, ...]
     declarations: tuple[Declaration, ...]
     pending: Pending | None
+    # Refusals of the scene asked for now: the next scene starts again from 0.
     refusals: int
+    # Over the whole campaign, for its tally.
+    rounds_closed: int
+    narrations_refused: int
     stall: Stall | None
     decision: Decision | None
     operator_ask: OperatorAsk | None
     ended: Ending | None
+    opened_at: float
     at: float
     closed: bool
     resolving: bool
@@ -174,7 +179,7 @@ def step(table: Table, event: Event) -> Table:
             # The operator's words stand until the scene is narrated, as the refusal does.
             words = None if table.stall is None else table.stall.words
             return replace(table, pending=None, refusals=table.refusals + 1,
-                           stall=Stall(event.request_id, event.round_no, event.reason, words), at=event.at)
+                           narrations_refused=table.narrations_refused + 1, stall=Stall(event.request_id, event.round_no, event.reason, words), at=event.at)
         case DecisionAsked():
             return replace(table, decision=Decision(event.ask_id, event.request_id), at=event.at)
         case DecisionAnswered():
@@ -196,11 +201,13 @@ def step(table: Table, event: Event) -> Table:
         case OperatorAnswered():
             return replace(table, operator_ask=None, at=event.answered_at)
         case RoundClosed():
-            return replace(table, resolving=True, at=event.at)
+            return replace(table, resolving=True, rounds_closed=table.rounds_closed + 1, at=event.at)
         case SeatJoined():
             scored(table.ruleset, event.seat, event.abilities)
             return replace(table, characters=(*table.characters, character(
                 table.ruleset, event.seat, event.name, event.operator, event.abilities)), at=event.at)
+        case ThenSet():
+            return replace(table, then=event.then, at=event.at)
         case Ended():
             return replace(table, ended=event.ending, pending=None, stall=None, decision=None, operator_ask=None,
                            resolving=False, at=event.at)
@@ -228,8 +235,8 @@ def opened(first: Event) -> Table:
     table = Table(campaign_id=first.campaign_id, premise=first.premise, goal=first.goal, then=first.then,
                   language=first.language, seed=first.seed,
                   ruleset=first.ruleset, theme=first.theme, characters=first.characters, scenes=(), declarations=(),
-                  pending=None, refusals=0, stall=None, decision=None, operator_ask=None, ended=None, at=first.at,
-                  closed=closed, resolving=False)
+                  pending=None, refusals=0, rounds_closed=0, narrations_refused=0, stall=None, decision=None,
+                  operator_ask=None, ended=None, opened_at=first.at, at=first.at, closed=closed, resolving=False)
     for member in first.characters:
         scored(table.ruleset, member.seat, member.abilities)
     return table

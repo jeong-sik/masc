@@ -110,6 +110,8 @@ let file_owned_keys =
   ; "mcp_client.client_title"
   ; "mcp_client.user_agent_product"
   ; "slack_socket.ping_interval_sec"
+  ; "slack_socket.reconnect_first_wait_sec"
+  ; "slack_socket.reconnect_max_wait_sec"
   ; "slack_files.download_deadline_sec"
   ; "slack_files.upload_timeout_sec"
   ; "slack_events.read_before_ack_sec"

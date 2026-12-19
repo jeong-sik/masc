@@ -1888,6 +1888,20 @@ enabled = true
 # frame per Slack app.
 ping_interval_sec = 30.0
 
+# Seconds masc waits before it opens a Slack Socket Mode connection again,
+# the first time, more than 0. Each wait after that is twice the one before,
+# up to reconnect_max_wait_sec; a connection that says hello starts again
+# from this. The same waits space the calls masc tries again on the way to
+# opening a Slack app (auth.test, bots.info) while their failure may pass.
+# A reconnect then waits a random 75% to 125% of its wait, so many apps do
+# not reconnect at the same moment.
+reconnect_first_wait_sec = 1.0
+
+# Seconds the longest of those waits may be, more than 0. A first wait longer
+# than this makes every wait this long. A reconnect's random 75% to 125% can
+# stretch one wait to 125% of this.
+reconnect_max_wait_sec = 30.0
+
 [slack_files]
 # Seconds all the files of one message sent to a Keeper on Slack may take to
 # be described and downloaded, more than 0. The files share this time: a file

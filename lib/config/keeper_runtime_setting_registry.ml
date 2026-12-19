@@ -1036,6 +1036,30 @@ let all =
       "Seconds between WebSocket Pings on each Slack Socket Mode connection; a ping interval with no frame from Slack reconnects"
   ; shipped_file_setting
       ~range:(float_range ~min_exclusive:0.0 ())
+      ~effective:(Reader (fun () -> display_file_float (Env_config_slack.reconnect_first_wait_sec ())))
+      ~env_name:Env_config_slack.reconnect_first_wait_store_name
+      ~toml_key:Env_config_slack.reconnect_first_wait_toml_key
+      ~value_kind:(Float Number_unit.Seconds)
+      ~consumers:
+        [ "Slack_socket_client Socket Mode reconnects"
+        ; "Server_slack_open_call calls tried again while a Slack app opens"
+        ]
+      ~category:Transport
+      "Seconds before a Slack Socket Mode connection is opened again the first time; each wait after that doubles"
+  ; shipped_file_setting
+      ~range:(float_range ~min_exclusive:0.0 ())
+      ~effective:(Reader (fun () -> display_file_float (Env_config_slack.reconnect_max_wait_sec ())))
+      ~env_name:Env_config_slack.reconnect_max_wait_store_name
+      ~toml_key:Env_config_slack.reconnect_max_wait_toml_key
+      ~value_kind:(Float Number_unit.Seconds)
+      ~consumers:
+        [ "Slack_socket_client Socket Mode reconnects"
+        ; "Server_slack_open_call calls tried again while a Slack app opens"
+        ]
+      ~category:Transport
+      "Seconds the longest wait before a Slack Socket Mode connection is opened again may be; a reconnect's random spread can stretch one wait to 125% of this"
+  ; shipped_file_setting
+      ~range:(float_range ~min_exclusive:0.0 ())
       ~effective:(Reader (fun () -> display_file_float (Env_config_slack.download_deadline_sec ())))
       ~env_name:Env_config_slack.download_deadline_store_name
       ~toml_key:Env_config_slack.download_deadline_toml_key

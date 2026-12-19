@@ -30,6 +30,22 @@ val ping_interval_toml_key : string
     with no frame from Slack makes the app reconnect. *)
 val ping_interval_sec : unit -> float
 
+val reconnect_first_wait_store_name : string
+val reconnect_first_wait_toml_key : string
+
+(** Seconds before a Slack Socket Mode connection is opened again the first
+    time, from [slack_socket.reconnect_first_wait_sec] in runtime.toml (more
+    than zero). Each wait after that doubles, up to
+    {!reconnect_max_wait_sec}. *)
+val reconnect_first_wait_sec : unit -> float
+
+val reconnect_max_wait_store_name : string
+val reconnect_max_wait_toml_key : string
+
+(** Seconds the longest reconnect wait may be, from
+    [slack_socket.reconnect_max_wait_sec] in runtime.toml (more than zero). *)
+val reconnect_max_wait_sec : unit -> float
+
 val download_deadline_store_name : string
 val download_deadline_toml_key : string
 

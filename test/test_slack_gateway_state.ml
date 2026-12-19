@@ -46,8 +46,11 @@ let policy_equal a b =
   | S.User_only x, S.User_only y -> String.equal x y
   | _ -> false
 
-let cfg ?(policy = S.All) ?bot_user_id () : S.config =
-  { trigger_policy = policy; bot_user_id }
+let waits ~first ~max : S.reconnect_waits = { first_wait_sec = first; max_wait_sec = max }
+
+let cfg ?(policy = S.All) ?bot_user_id ?(reconnect_waits = waits ~first:1.0 ~max:30.0) ()
+  : S.config =
+  { trigger_policy = policy; bot_user_id; reconnect_waits }
 
 let mk_event_message ?(channel = "C1") ?(ts = "1700000000.000100")
     ?(user = "U1") ?(text = "hi") ?thread_ts ?(mentions = false) () =
@@ -412,6 +415,37 @@ let test_wss_closed_in_awaiting_hello_reconnects () =
     (state_of t (S.Wss_closed { reason = "tls handshake" }));
   let effects = effects_of t (S.Wss_closed { reason = "tls handshake" }) in
   check bool "schedules backoff" true (List.mem "schedule_backoff" effects)
+
+(* The waits come from [slack_socket] in runtime.toml: they double from the
+   first up to the longest, with no fixed number of doublings in between. *)
+let test_reconnect_waits_double_up_to_the_longest () =
+  let waits_for w = List.map (S.next_wait_sec w) [ 0; 1; 2; 3; 4; 5; 6; 7; 8 ] in
+  check (list (float 0.)) "1 s up to 30 s"
+    [ 1.0; 2.0; 4.0; 8.0; 16.0; 30.0; 30.0; 30.0; 30.0 ]
+    (waits_for (waits ~first:1.0 ~max:30.0));
+  check (list (float 0.)) "a longest past 32 s is reached"
+    [ 1.0; 2.0; 4.0; 8.0; 16.0; 32.0; 64.0; 100.0; 100.0 ]
+    (waits_for (waits ~first:1.0 ~max:100.0));
+  check (list (float 0.)) "a first wait past the longest waits the longest"
+    [ 5.0; 5.0 ]
+    (List.map (S.next_wait_sec (waits ~first:10.0 ~max:5.0)) [ 0; 1 ]);
+  check (float 0.) "a long run of failures stays at the longest" 30.0
+    (S.next_wait_sec (waits ~first:1.0 ~max:30.0) max_int)
+
+let test_a_reconnect_waits_the_configured_first_wait () =
+  let config = cfg ~reconnect_waits:(waits ~first:0.25 ~max:4.0) () in
+  let t = S.create ~config in
+  let (t, _) = S.step t ~now_mono:10.0 S.Connect_requested in
+  let delays t =
+    List.filter_map
+      (function S.Schedule_backoff { delay_sec } -> Some delay_sec | _ -> None)
+      (snd (S.step t ~now_mono:10.0 (S.Wss_closed { reason = "reset" })))
+  in
+  check (list (float 0.)) "the first wait" [ 0.25 ] (delays t);
+  match S.state (fst (S.step t ~now_mono:10.0 (S.Wss_closed { reason = "reset" }))) with
+  | S.Reconnect_pending { backoff_until_mono; _ } ->
+    check (float 0.) "pending until now plus the first wait" 10.25 backoff_until_mono
+  | _ -> fail "a closed connection waits to reconnect"
 
 (* RFC a-keeper-has-its-own-slack-app §3.3: a Keeper's own app does not
    retry a refusal forever. *)
@@ -1930,6 +1964,10 @@ let () =
             test_backoff_elapsed_reopens_url
         ; test_case "wss_closed in Awaiting_hello reconnects" `Quick
             test_wss_closed_in_awaiting_hello_reconnects
+        ; test_case "reconnect waits double up to the longest" `Quick
+            test_reconnect_waits_double_up_to_the_longest
+        ; test_case "a reconnect waits the configured first wait" `Quick
+            test_a_reconnect_waits_the_configured_first_wait
         ; test_case "a refused open closes the app" `Quick
             test_refused_open_closes_the_app
         ; test_case "an identity rejection closes and drops the rest" `Quick

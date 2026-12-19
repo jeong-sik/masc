@@ -2282,6 +2282,14 @@ let learn_channel_names ~sw ~clock ~keeper_name ~bot_token =
       Log.Server.warn "slack: the app of keeper=%s stopped reading its channel names: %s"
         keeper_name (Printexc.to_string exn))
 
+(* How long a Slack app waits before it opens again, from [slack_socket] in
+   runtime.toml. *)
+let reconnect_waits () : Gw.reconnect_waits =
+  { first_wait_sec = Env_config_slack.reconnect_first_wait_sec ()
+  ; max_wait_sec = Env_config_slack.reconnect_max_wait_sec ()
+  }
+;;
+
 (* A Keeper's own app reads its bot before it opens (RFC
    a-keeper-has-its-own-slack-app §3.3 step 2): [auth.test] for the bot user,
    workspace and bot id and the workspace name, then [bots.info] for the app
@@ -2291,8 +2299,9 @@ let learn_channel_names ~sw ~clock ~keeper_name ~bot_token =
    and its card should still say what the token holds. *)
 let keeper_bot_identity ~clock ~keeper_name ~bot_token =
   let sleep = Eio.Time.sleep clock in
+  let waits = reconnect_waits () in
   let* auth =
-    Server_slack_open_call.until_settled ~what:"auth.test" ~sleep ~call:(fun () ->
+    Server_slack_open_call.until_settled ~what:"auth.test" ~waits ~sleep ~call:(fun () ->
       Slack_rest_client.auth_test ~clock ~token:bot_token ())
   in
   Slack_apps.set_granted_scopes ~keeper_name auth.granted_scopes;
@@ -2300,7 +2309,7 @@ let keeper_bot_identity ~clock ~keeper_name ~bot_token =
   let* team_id = Option.to_result ~none:(missing "team_id") auth.team_id in
   let* bot_id = Option.to_result ~none:(missing "bot_id") auth.bot_id in
   let* bot =
-    Server_slack_open_call.until_settled ~what:"bots.info" ~sleep ~call:(fun () ->
+    Server_slack_open_call.until_settled ~what:"bots.info" ~waits ~sleep ~call:(fun () ->
       Slack_rest_client.bots_info ~clock ~token:bot_token ~bot_id ())
   in
   Ok
@@ -2351,6 +2360,7 @@ let run_gateway ~sw ~env ~state ~ingress ~clock ~gateway_base_path ~context_cach
   in
   Slack_socket_client.run ~sw ~env ~identity ~app_token
     ~ping_every_s:(Env_config_slack.ping_interval_sec ())
+    ~reconnect_waits:(reconnect_waits ())
     ~trigger_policy:current_trigger_policy
     ~on_event:
       (with_config (fun ~dispatch_for_delivery ~base_dir ev ->

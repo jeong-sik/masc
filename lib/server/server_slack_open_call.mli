@@ -5,10 +5,11 @@
 
 val until_settled :
   what:string ->
+  waits:Slack_gateway_state.reconnect_waits ->
   sleep:(float -> unit) ->
   call:(unit -> ('a, Slack_rest_client.error) result) ->
   ('a, Slack_app.slack_call_error) result
-(** Calls again after [sleep], with the reconnect backoff
-    ({!Slack_gateway_state.next_backoff_ms}), while the failure is
+(** Calls again after [sleep] for the next of [waits]
+    ({!Slack_gateway_state.next_wait_sec}), while the failure is
     {!Slack_app.retryable}. Returns the first success, or the first failure
     that is not retryable. [what] names the call in the log. *)

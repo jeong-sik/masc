@@ -466,6 +466,8 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         ; "transport.rate_limit_entry_max_age_sec", "300.1234567"
         ; "transport.rate_limit_full_entry_max_age_sec", "30.1234567"
         ; "slack_socket.ping_interval_sec", "30.2234567"
+        ; "slack_socket.reconnect_first_wait_sec", "1.3234567"
+        ; "slack_socket.reconnect_max_wait_sec", "31.2234567"
         ; "slack_files.download_deadline_sec", "40.1234567"
         ; "slack_files.upload_timeout_sec", "50.1234567"
         ; "slack_events.read_before_ack_sec", "2.1234567"
@@ -539,6 +541,10 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
       exact "full table bucket max age" 30.1234567
         (Env_config_runtime_services.RateLimit.full_entry_max_age_seconds ());
       exact "Slack ping interval" 30.2234567 (Env_config_slack.ping_interval_sec ());
+      exact "Slack first reconnect wait" 1.3234567
+        (Env_config_slack.reconnect_first_wait_sec ());
+      exact "Slack longest reconnect wait" 31.2234567
+        (Env_config_slack.reconnect_max_wait_sec ());
       exact "Slack file download deadline" 40.1234567
         (Env_config_slack.download_deadline_sec ());
       exact "Slack file upload time" 50.1234567 (Env_config_slack.upload_timeout_sec ());

@@ -38,10 +38,11 @@ Rules of the table:
 
 Running the table:
 
-- `trpg_open` opens a campaign with a premise and the language of its scenes,
-  under a `theme` and by a `ruleset` when the operator names them: the tool's
-  `theme` and `ruleset` inputs list them. One table holds one campaign, and the
-  campaign keeps the ruleset it opened with.
+- `trpg_open` opens the next campaign with a premise, a goal and the language
+  of its scenes, under a `theme` and by a `ruleset` when the operator names
+  them: the tool's `theme` and `ruleset` inputs list them. `then` says what
+  follows once it ends. One campaign is played at a time, and it keeps the
+  ruleset it opened with.
 - `trpg_resolve` closes the round and asks for the next scene. Call it once
   every character that will act has declared. Pass the `round` from `trpg_table`.
   The scene waits for the

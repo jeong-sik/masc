@@ -28,8 +28,10 @@ A table is played like this:
 2. Put one Keeper in `trpg-gm`. Without one, a table opened with its party
    closes a round once every seat has declared, and a table opened with no
    party closes one when the operator sends `resolve`.
-3. Tell the game master the premise. It calls `trpg_open`. The operator can
-   open the table from the Add-ons screen instead.
+3. Tell the game master the premise and the goal. It calls `trpg_open`. The
+   operator can open the campaign from the Add-ons screen instead. One
+   campaign is played at a time; once it ends, the next open starts the next
+   one.
 4. To play a character, the operator takes a seat: `sit` on the Add-ons
    screen. The table then asks that character what it does each round.
 
@@ -47,9 +49,12 @@ A table is played like this:
    That scene resolves the round, costs or gives what it names, and opens the
    next one.
 
-A round ends the campaign when the model sets `ended`, when the party is at
-zero hit points, or when the operator ends a table where the model's answer
-could not be used. A refused answer is never repaired: the operator chooses
+A campaign ends once, as one ending: the party down when it is at zero hit
+points, stopped by the operator when the operator ends a table where the
+model's answer could not be used, or broken when the Add-on cannot go on (a
+decision the host brought no answer to, an operator's answer the log cannot
+keep, a narration request that does not fit the frame). The model never ends
+a campaign. A refused answer is never repaired: the operator chooses
 between asking again, with the reason told to the model, and ending. Words
 the operator writes in place of a choice ask again too. The model reads them
 with the reason until the scene is narrated.
@@ -69,7 +74,7 @@ with the reason until the scene is narrated.
 | `trpg_table` | anyone at the table | The scene, the caller's character, the party and this round's declarations. `your_turn` says whether the table waits for the caller |
 | `trpg_turn` | a player | Declares what the character sets out to do and with which ability. The reply carries the check: each die, the modifier, the total and `success` |
 | `trpg_resolve` | the game master | Closes the round |
-| `trpg_open` | the game master | Opens a campaign with a premise, a language, a theme and a ruleset |
+| `trpg_open` | the game master | Opens the next campaign with a premise, a goal, what follows it, a language, a theme and a ruleset |
 
 Both `trpg_turn` and `trpg_resolve` require the `round` returned by `trpg_table`.
 If the scene changed, read the new scene before deciding what to do.
@@ -180,8 +185,10 @@ without WebAssembly.
 
 ## State
 
-One strict log at `<state>/trpg-table/log.jsonl` holds every fact: the party,
-each scene, each declaration with its roll, each question and answer. The
+Each campaign has one strict log at `<state>/trpg-table/campaigns/<n>/log.jsonl`,
+numbered from 1, that holds every fact of it: the party, each scene, each
+declaration with its roll, each question and answer, and its ending. Nothing
+is written after the ending. The
 events that belong together are one line, so a write a crash cuts short
 leaves nothing of itself behind. The worker lists the same request with the
 same body after a restart. The dice of a declaration and the scores a seat

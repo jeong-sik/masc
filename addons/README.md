@@ -14,12 +14,10 @@ Lane Add-ons view. A package can use an existing resource or run its own environ
 | [radio](radio/README.md) · [듣는 법](radio/README.ko.md) | Runs a station-agnostic, multi-channel live broadcast engine with dynamic track search, multi-turn Keeper panel conversations, voice synthesis, and an optional embedded web receiver. | Persistent SQLite broadcast clock, shared verified track catalog, Patchbay wake outputs, and external station configuration. |
 | [trpg-table](trpg-table/README.md) | Runs a tabletop role-playing table: holds the state, rolls the dice, asks a model for each scene and the operator's seat for its declaration. | One strict log in its persistent state directory as a host process; Patchbay `scene` output for the party's wake. |
 | [vst-phrase](vst-phrase/README.md) | Retains the native score companion's latest instrument, render and player state. | Reads an explicit local snapshot; native VSTs, licenses and audio playback remain on the user's host. |
-| [web-project](web-project/) | Relates build expectations, deployment receipts, captured documents and feature probes. | Reads supplied observations; does not create or navigate a browser. |
 | [msx-machine](msx-machine/README.md) | Owns MSX tools, screen context and play instructions. | Worker-owned emulator and persistent state volume. |
 | [dos-machine](dos-machine/README.md) | Owns DOS tools, screen context and play instructions. | Worker-owned emulator and persistent state volume. |
 | [msx-observer](msx-observer/) | Projects captures with the existing MSX frame clock and machine incarnation. | Borrows the attached MSX worker through retained host snapshots; does not send input or own the machine. |
 | [output-statistics](output-statistics/README.md) | Counts rows and row kinds in each supplied completed output. | Owns its worker; no cumulative event count or machine state. |
-| [frame-progress](frame-progress/README.md) | Measures frame differences between supplied MSX captures. | Keeps a baseline in worker memory; restart or missing input requires a fresh baseline. |
 | [value-difference](value-difference/README.md) | Measures signed changes and directions between supplied numeric values, including DOS counters. | Keeps independent source baselines in worker memory; owns no upstream machine. |
 | [candle-appraiser](candle-appraiser/README.md) | Produces Grade, Relation and Weights judgments through the host's Exact runner. | The worker retains judgment requests and results. The host validates them and settles the Candle ledger. |
 | [dos-world](dos-world/README.md) | Runs a homebrew DOS counter, accepts an optional action and emits guest-state and screen artifacts. | Owns its DOS/WASM machine inside its worker; replacement starts a new machine. |
@@ -79,7 +77,6 @@ package Dockerfiles. These are example image build commands for CI, using the
 repository root and `addons` build context:
 
 ```sh
-docker build -f addons/web-project/Dockerfile -t masc-lane-web-project:0.1.0 addons
 docker build -f addons/msx-observer/Dockerfile -t masc-lane-msx-observer:0.2.0 addons
 ```
 
@@ -94,8 +91,8 @@ if namespacing exceeds that observation envelope; relation counts do not
 grant extra host storage capacity. Raising it raises every one of those
 limits together.
 
-Each manifest specifies its worker's resource envelope. The Web, MSX, statistics,
-frame-progress and value-difference examples use half a CPU, 128 MiB memory,
+Each manifest specifies its worker's resource envelope. The MSX, statistics
+and value-difference examples use half a CPU, 128 MiB memory,
 16 processes and a
 4 MiB maximum reply; DOS uses one CPU, 512 MiB, 64 processes and the same reply
 bound. These apply to package environments, not Keeper activity. Qualification
@@ -115,7 +112,7 @@ and lost-receipt recovery; CI and live qualification establish the actual result
 
 ## Skills and optional actions
 
-MSX, frame-progress and DOS declare `[world.skills] directory = "skills"`.
+MSX and DOS declare `[world.skills] directory = "skills"`.
 Their bundled instructions and script/reference resources join the existing
 workspace Skill catalog as read-only sources. `keeper_skill` reads selected
 bytes and reports their identity; resource reads report a separate SHA-256.

@@ -1406,6 +1406,10 @@ type read_error =
           has no outcome to preserve, so one failure means the same before
           and after the request. *)
 
+(* Whether a status says the same request may answer later. A rate limit and
+   a server error do. Every other status is an answer. *)
+let status_may_answer_later status = status = 429 || status >= 500
+
 (* How a failed read reaches the model. No failure speaks of an effect or of
    a state to check: a read changes nothing on the service, so sending it
    again is always safe. [recoverable] says whether the same call can answer
@@ -1428,11 +1432,19 @@ let read_failure (tools : failure_tools) (read_error : read_error) =
        | Keeper_endpoint ->
          "the service no longer accepts the GitHub login on this keeper's \
           Remote_ssh endpoint; log in again on that endpoint")
-  | Read_failed { error = Mcp_client.Http _ as error; credential } ->
+  | Read_failed { error = Mcp_client.Http { status; _ } as error; credential } ->
     (match Mcp_client.insufficient_scope_challenge error with
      | Some challenge -> tools.scope_failure ~post_send:false ~credential challenge
      | None ->
-        tools.failed_with ~recoverable:true ~error_class:(Some Agent_core.Types.Deterministic)
+        (* A rate limit or a server error may answer later. A missing document
+           or a refused request answers the same way again, so the model is
+           not told to send it again. *)
+        tools.failed_with ~recoverable:(status_may_answer_later status)
+          ~error_class:
+            (Some
+               (if status_may_answer_later status
+                then Agent_core.Types.Transient
+                else Agent_core.Types.Deterministic))
           ~compose:Fun.id (Mcp_client.error_to_string error))
   | Read_failed { error = Mcp_client.Transport _ | Mcp_client.Unsent _ as error } ->
     tools.failed_with ~recoverable:true ~error_class:(Some Agent_core.Types.Transient)
@@ -1668,7 +1680,7 @@ let force_refresh_once ~attachment ~token_post ~discover ~base_path ~keeper_name
     (* The token endpoint was reachable but answered a server-side or
        rate-limit status; the refresh itself is not refused. *)
     | Error (Keeper_oauth_flow.Provider_rejected { status; _ } as err)
-      when status = 429 || status >= 500 ->
+      when status_may_answer_later status ->
       Error (Renew_transient (Keeper_oauth_flow.exchange_error_to_string err))
     | Error
         (( Keeper_oauth_flow.Provider_rejected _
@@ -2002,7 +2014,7 @@ let read_session_errors : read_error session_errors =
   ; session_open = (fun error credential -> Read_failed { error; credential })
   ; refused_credential =
       (function
-        | Read_failed { error = Mcp_client.Unauthorized _ } -> true
+        | Read_failed { error = Mcp_client.Unauthorized _; _ } -> true
         | Read_refused _ | Read_unavailable _ -> false
         | Read_failed
             { error =

@@ -77,13 +77,13 @@ def campaign_rows(tallies: tuple[Tally, ...]) -> list[dict[str, object]]:
     what it opened with and what follows it, so its row changes when a
     campaign opens or ends or its then changes, not each round: the rounds,
     the checks and the tracks move on the table's status row. Its result
-    is null, as trpg_table says it."""
+    and rounds are null until it ends."""
     out: list[dict[str, object]] = []
     for tally in tallies:
         if tally.finished is None:
             fields: dict[str, object] = {"number": tally.number, "campaign": tally.campaign_id,
                                          "premise": tally.premise, "goal": tally.goal, "ruleset": tally.ruleset,
-                                         "then": tally.then.value, "result": None}
+                                         "then": tally.then.value, "rounds": None, "result": None}
             at = tally.opened_at
         else:
             fields, at = tally_to_json(tally), tally.finished.at

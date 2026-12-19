@@ -68,6 +68,7 @@ presentation = '''{
     {"lane_id": "trpg/campaigns", "path": ["number"], "label": "Campaign", "unit": null, "format": "number"},
     {"lane_id": "trpg/campaigns", "path": ["goal"], "label": "Goal", "unit": null, "format": "text"},
     {"lane_id": "trpg/campaigns", "path": ["result"], "label": "How it ended and its score, null while it is played", "unit": null, "format": "json"},
+    {"lane_id": "trpg/campaigns", "path": ["rounds"], "label": "Rounds, null while it is played", "unit": null, "format": "json"},
     {"lane_id": "trpg/screen", "path": ["text"], "label": "Screen, to open in a browser on this machine", "unit": null, "format": "text"}
   ],
   "actions": [

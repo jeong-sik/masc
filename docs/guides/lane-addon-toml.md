@@ -478,14 +478,14 @@ worker 요청의 선택적인 `schema` JSON object를 모델 요구사항으로 
 
 ```toml
 [runtime.addon_exact_lanes.operator-quiz.author]
-slots = ["glm-coding.glm-5-3"]
-cli_slots = ["claude-code"]
+slots = ["glm-coding.glm-5-3", "claude-code"]
 max_output_tokens = 8192
 ```
 
 - 첫 키는 설치 선언의 `id`, 둘째 키는 출력 이름이다. 선언 `id` 가 bare key 가 아니면 따옴표로 감싼다.
-- 표의 키와 규칙은 `[runtime.exact_output_lanes.<lane>]` 와 같다. `enabled`, `slots`, `cli_slots`, `max_output_tokens`, `thinking` 을 쓰고, body deadline 이 없는 provider 의 slot 과 output-schema 채널이 없는 CLI slot 은 같은 방식으로 거절된다.
-- `cli_slots` 의 runtime 은 binding 에 `max-concurrent` 를 적는다. CLI slot 하나는 이 기계에서 뜨는 프로세스라서, lane 은 적힌 수만큼만 띄운다. 없으면 로드가 거절된다.
+- 표의 키와 규칙은 `[runtime.exact_output_lanes.<lane>]` 와 같다. `enabled`, `slots`, `max_output_tokens`, `thinking` 을 쓰고, body deadline 이 없는 provider 의 slot 과 output-schema 채널이 없는 CLI slot 은 같은 방식으로 거절된다.
+- `slots` 에는 HTTP runtime id 와 공식 클라이언트 runtime id 를 함께 적는다. 적힌 순서대로 걷는다. HTTP slot 인지 CLI slot 인지는 id 가 가리키는 runtime 이 정한다. `cli_slots` 키가 있는 표는 로드가 거절한다.
+- CLI slot 의 runtime 은 binding 에 `max-concurrent` 를 적는다. CLI slot 하나는 이 기계에서 뜨는 프로세스라서, lane 은 적힌 수만큼만 띄운다. 없으면 로드가 거절된다.
 - add-on lane 은 필수가 아니다. `enabled = false` 로 꺼도 서버는 시작하고, 그 lane 은 `Exact_lane_off` 로 답한다.
 - `runtime.toml` 은 설치 선언보다 먼저 읽힌다. 그래서 선언에 없는 이름의 표도 로드된다. 선언된 출력에 표가 없으면 그 lane 은 `Exact_lane_unconfigured` 로 답한다.
 - 계정을 제거하면 이 표의 slot 도 함께 빠지고, 켜진 lane 을 비우는 제거는 거절된다. prompt preset 도 이 표를 저장하고 되돌린다.

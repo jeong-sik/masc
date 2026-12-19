@@ -2,17 +2,16 @@
 
 Each `[runtime.exact_output_lanes.<id>]` table accepts `enabled`. Omitting the
 key means `true`. Set it to `false` to refuse new implicit work while retaining
-`slots`, `cli_slots`, their order, `thinking` and `max_output_tokens`.
+`slots`, its order, `thinking` and `max_output_tokens`.
 
 ```toml
 [runtime.exact_output_lanes.librarian_exact]
 enabled = false
-slots = ["provider.model"]
-cli_slots = ["official.client"]
+slots = ["provider.model", "official.client"]
 ```
 
 The IDs above are examples; keep the candidates already declared for your
-deployment. An optional lane may be off with empty candidate lists. Enabling it
+deployment. An optional lane may be off with an empty `slots`. Enabling it
 requires at least one candidate and the usual admission checks. Malformed or
 duplicate candidates remain configuration errors even when off.
 

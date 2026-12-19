@@ -3,7 +3,7 @@ rfc: "librarian-call-only-proposes-and-one-writer-per-keeper-commits-in-one-line
 title: "Librarian 의 모델 호출은 제안만 하고, 반영은 Keeper 마다 하나인 쓰는 쪽이 기록 한 줄로 한다"
 status: Draft
 created: 2026-11-18
-updated: 2026-12-03
+updated: 2026-12-19
 author: vincent + claude
 supersedes: []
 superseded_by: null
@@ -814,7 +814,7 @@ type bottom = { with_memory : judged option; alone : judged option }  (* 맨 앞
 쉬는 시각은 없다. `Resting` 은 값을 갖지 않는다.
 
 - pulse(서버 maintenance tick, 60초)가 오면 `lane_held` 를 본다. 선언한 slot 이 모두 provider 가 잡아 둔 slot 이면 아무것도 읽지 않고 `Resting` 에 남는다. 아니면 다시 묻는다.
-- `lane_held ~now lane` 은 이 프로세스가 남긴 기록을 읽는다. HTTP 는 `order(lane).held_http`, CLI 는 `Keeper_lane_cli_oneshot.order_slots` 가 잡은 쪽을 읽는다.
+- `lane_held ~now lane` 은 이 프로세스가 남긴 기록을 읽는다. 선언한 slot 을 종류와 상관없이 한 목록으로 보고, 걷기가 쓰는 순서 기록에서 provider 가 잡아 둔 slot 인지 읽는다(`RFC-exact-lane-walks-one-slot-list` §3.5).
 - 그래서 멀리 있는 reset 시각 하나가 lane 전체를 쉬게 하지 못한다. provider 가 말한 시각이 지난 뒤 늦는 것은 pulse 한 번까지다.
 - 바닥에서 쉬는 Keeper 는 pulse 마다 크기 사실을 주지 않은 slot 에만 묻는다. 한 항목과 Memory 를 실은 질문을 먼저 만들고, 모두 입력 크기로 판정돼 있으면 부르지 않고 그 항목만 실은 질문으로 넘어간다.
 - pulse 는 등록된 Keeper 를 모두 돈다. Keeper 마다 `ensure` 를 부르고 그 쓰는 쪽에 `Pulse` 를 보낸다(§8.6). 등록부에 없는 Keeper 의 쓰는 쪽에는 `Retire` 를 보낸다.
@@ -1238,7 +1238,7 @@ and ended =
 - 줄이 닿은 뒤 스냅샷 쓰기가 실패했다 → 부른 쪽에는 평소대로 답하고 `Stopped Store_unwritable`. boot 가 그 줄에서 스냅샷을 다시 쓴다.
 - `Stopped` 로 가면 가던 묻기를 취소한다. 멈췄다는 줄은 쓰지 않는다. boot 가 디스크에서 다시 계산한다.
 
-**선언 변경.** lane 값은 질문 쪽(프롬프트, 답 schema, 출력 몫, thinking)과 slot 목록이다. slot 은 풀린 창까지 값에 든다.
+**선언 변경.** lane 값은 질문 쪽(프롬프트, 답 schema, 출력 몫, thinking)과 slot 목록이다. slot 은 풀린 창까지 값에 든다. slot 목록은 HTTP slot 과 CLI slot 을 가리지 않는 목록 하나이고, 순서가 다르면 다른 값이다(`RFC-exact-lane-walks-one-slot-list` §3.11).
 HTTP slot 의 창은 registry 가 게시할 때 target 옆에 고정한 값이다. CLI slot 의 창은 물을 때의 runtime 표에서 읽는다. CLI 호출도 그 표를 읽는다.
 lane 값이 없는 때가 있다. 표가 없다, 꺼져 있다, 받아들인 slot 이 없다, R 을 적지 않았다, 창을 모르는 slot 이 있다(`Window_unknown {slot}`). 모두 선언이 없는 것과 같이 다룬다(W1).
 `slots` 의 id 가 runtime 을 가리키지 않으면 로드가 거절한다. 그 뒤에 창을 모르는 slot 은 둘뿐이다. registry 가 창 없이 고정한 HTTP target 과, 지금 runtime 표에 없는 CLI id 다.

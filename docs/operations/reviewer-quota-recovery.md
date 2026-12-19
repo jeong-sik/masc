@@ -76,8 +76,8 @@ a completed rollback.
 ## Verify the separate judgment lane
 
 A Keeper's runtime assignment does not configure `verifier_exact`. For pending
-completion-authority Tasks, inspect that lane's actual HTTP `slots` and official
-client `cli_slots`, account availability and durable verification IDs separately.
+completion-authority Tasks, inspect that lane's actual `slots` (HTTP and official-client
+ids in one list), account availability and durable verification IDs separately.
 Keep the existing IDs through retries and require a durable verdict before
 claiming completion. Do not copy general Keeper candidates into HTTP slots:
 subscription clients must use the configured official-client channel.

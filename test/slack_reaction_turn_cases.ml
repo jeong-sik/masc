@@ -132,20 +132,30 @@ let a_reaction_in_a_direct_message_finds_its_keeper () =
 
 let each_reaction_is_its_own_turn_and_a_resent_one_is_not () =
   Rig.with_rig @@ fun rig ->
+  let thread (delivery : Gate_keeper_backend.connector_delivery) =
+    match delivery.continuation_channel with
+    | Keeper_continuation_channel.Slack { thread_ts; _ } -> thread_ts
+    | Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Discord _
+    | Keeper_continuation_channel.Telegram _ | Keeper_continuation_channel.Imessage _
+    | Keeper_continuation_channel.Gate _ | Keeper_continuation_channel.Keeper _
+    | Keeper_continuation_channel.Unrouted _ -> fail "not a Slack answer"
+  in
   let asked event =
     check string "accepted" "durable" (react rig event);
     match !(rig.asked) with
-    | { Rig.operation_id; content; _ } :: _ -> operation_id, content
+    | { Rig.operation_id; delivery; _ } :: _ -> operation_id, thread delivery
     | [] -> fail "expected a turn"
   in
   let first = asked (reaction ()) in
-  (* The message was edited before Slack sent the event again. *)
-  let edited = { reply with message = { reply.message with text = "배포했어요." } } in
+  (* The message moved to another thread before Slack sent the event again:
+     the event sent again is the first row's turn, answered where it was. *)
+  let moved = { reply with message = { reply.message with thread_ts = Some "1710000099.000100" } } in
   check string "the event sent again is accepted" "durable"
-    (react ~read:(fun () -> Ok (page [ edited ])) rig (reaction ()));
+    (react ~read:(fun () -> Ok (page [ moved ])) rig (reaction ()));
   (match !(rig.asked) with
-   | { Rig.operation_id; content; _ } :: _ ->
-     check (pair string string) "the same operation and text" first (operation_id, content)
+   | { Rig.operation_id; delivery; _ } :: _ ->
+     check (pair string (option string)) "the same operation and thread" first
+       (operation_id, thread delivery)
    | [] -> fail "expected a turn");
   let others =
     List.map

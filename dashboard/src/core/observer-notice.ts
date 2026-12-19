@@ -37,7 +37,8 @@ export type ServerRead =
   | 'provider_accounts'
   /**
    * What the Candle ledger replays to: `Query.candleLedger`, and a Keeper's items and gift windows. The ledger
-   * page and the items also read candle.toml, which only the operator edits on disk and no notice names.
+   * page and the items also read candle.toml, which only the operator edits on disk, and decay balances to the
+   * time of the read. No notice names either.
    */
   | 'candle_ledger'
   /** A Keeper's purchase receipts, from the index the receipt worker publishes once it reaches the ledger's tip. */

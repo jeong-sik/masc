@@ -63,6 +63,25 @@ type value_state =
 val all_of_value_state : value_state list
 val value_state_to_string : value_state -> string
 
+(** Which side decides a field that both the process environment and the
+    target's file can set. *)
+type env_precedence =
+  | Env_over_file
+      (** The environment variable wins while it is set: a value saved to the
+          file is used only once the variable is gone. *)
+  | File_over_env
+      (** A value the file writes wins. The variable answers when the file
+          leaves the key out or writes a blank string, which the iMessage
+          loader reads as unwritten. *)
+
+val all_of_env_precedence : env_precedence list
+val env_precedence_to_string : env_precedence -> string
+
+type env_binding =
+  { name : string
+  ; precedence : env_precedence
+  }
+
 val strip_toml_quotes : string -> string
 val split_dotted_key_segments : string -> string list
 val split_table_key : string -> string * string
@@ -99,7 +118,7 @@ type field_spec =
   { table : string
   ; key : string
   ; full_key : string
-  ; env : string option
+  ; env : env_binding option
   ; kind : Shared_types.Config_field_kind.t
   ; current_value : field_value
   ; default_value : field_value

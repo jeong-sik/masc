@@ -2,7 +2,6 @@
 
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { html } from '../../lib/html'
-import { tSettingsCategory } from '../../lib/copy'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parseRuntimeResolvedResponse } from '../../api/schemas/runtime-resolved'
 import { authSession, bumpSessionEpoch } from '../../core/auth'
@@ -10,7 +9,6 @@ import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { isRuntimeResolvedGqlUrl, runtimeResolvedGqlBody } from '../../test-support/runtime-resolved-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
-import { SettingsWorkspace } from '../settings/index'
 import {
   parseRuntimeMediaOverridesFromToml,
   upsertRuntimeMediaOverridesInToml,
@@ -275,90 +273,5 @@ describe('Runtime derived Vision / Image Gen capabilities & [runtime.media] over
       expect(previewedSource).toContain('[runtime.media]')
       expect(previewedSource).toContain('image_generator = "openai.gpt-4o"')
     })
-  })
-
-  it('renders read-only derived Vision / Image Gen capability chips in SettingsWorkspace', async () => {
-    authSession.value = makeSignedInSession({ role: 'admin' })
-    bumpSessionEpoch()
-
-    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () =>
-      new Response(JSON.stringify({
-        schema_version: 1,
-        instance_id: 'inst-1',
-        generated_at_unix: 1000,
-        data: {
-          target: 'runtime',
-          file_exists: true,
-          file_sha256: 'abc123def456',
-          categories: [
-            {
-              id: 'routing_failover',
-              title: 'Media Routing',
-              field_count: 3,
-              fields: [
-                {
-                  table: 'runtime.media',
-                  key: 'vision_reader',
-                  full_key: 'runtime.media.vision_reader',
-                  label: 'Vision Reader Override',
-                  description: 'Optional override when active runtime lacks vision.',
-                  type: 'string',
-                  current_value: '',
-                  default_value: '',
-                  provenance: 'default',
-                  value_state: 'inherited',
-                  reload_scope: 'next_turn',
-                  writable: true,
-                  secret: false,
-                },
-                {
-                  table: 'models.gpt4o.capabilities',
-                  key: 'supports_image_input',
-                  full_key: 'models.gpt4o.capabilities.supports_image_input',
-                  label: 'Vision Input',
-                  description: 'Derived from provider catalog.',
-                  type: 'boolean',
-                  current_value: true,
-                  default_value: true,
-                  provenance: 'default',
-                  value_state: 'inherited',
-                  reload_scope: 'hot_reload',
-                  writable: false,
-                  secret: false,
-                },
-                {
-                  table: 'models.gpt4o.capabilities',
-                  key: 'supports_image_output',
-                  full_key: 'models.gpt4o.capabilities.supports_image_output',
-                  label: 'Image Generation',
-                  description: 'Derived from provider catalog.',
-                  type: 'boolean',
-                  current_value: true,
-                  default_value: true,
-                  provenance: 'default',
-                  value_state: 'inherited',
-                  reload_scope: 'hot_reload',
-                  writable: false,
-                  secret: false,
-                },
-              ],
-            },
-          ],
-        },
-      }), { headers: { 'Content-Type': 'application/json' } }),
-    ))
-
-    const view = render(html`
-      <${RoutedScreen} screen=${SettingsWorkspace} subroute="settings" onNavigate=${vi.fn()} onInspect=${vi.fn()} />
-    `)
-
-    fireEvent.click(await view.findByRole('button', { name: (name) => name.includes(tSettingsCategory('routing')) }))
-    // Fields left at the default start folded; the chips show once that group opens.
-    fireEvent.click(await view.findByRole('button', { name: (name) => name.includes('기본값 그대로') }))
-    await waitFor(() => {
-      expect(view.getByTestId('settings-cap-models.gpt4o.capabilities.supports_image_input').textContent?.trim()).toBe('Vision')
-      expect(view.getByTestId('settings-cap-models.gpt4o.capabilities.supports_image_output').textContent?.trim()).toBe('Image Gen')
-    })
-    expect(view.container.textContent?.toLowerCase()).not.toContain('media_failover')
   })
 })

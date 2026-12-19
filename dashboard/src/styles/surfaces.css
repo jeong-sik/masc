@@ -455,11 +455,6 @@
   color: var(--warn-fg);
 }
 
-.set-unstage-all {
-  margin-top: var(--sp-1);
-  color: var(--err-fg);
-}
-
 .set-inspector {
   display: flex;
   flex-direction: column;

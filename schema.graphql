@@ -581,6 +581,11 @@ type ConfigBoolValue {
   value: Boolean!
 }
 
+enum ConfigEnvPrecedence {
+  ENV_OVER_FILE
+  FILE_OVER_ENV
+}
+
 enum ConfigFieldType {
   BOOLEAN
   INTEGER
@@ -660,6 +665,7 @@ type ConfigSchemaField {
   key: String!
   fullKey: String!
   env: String
+  envPrecedence: ConfigEnvPrecedence
   fieldType: ConfigFieldType!
   enumValues: [String!]
   intRange: ConfigIntRange

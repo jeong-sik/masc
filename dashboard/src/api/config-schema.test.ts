@@ -7,6 +7,7 @@ function schemaWithField(
   type: string,
   provenance?: unknown,
   valueState: unknown = 'written_unshipped',
+  env: Readonly<Record<string, unknown>> = {},
 ): Response {
   return new Response(JSON.stringify({
     schema_version: 1,
@@ -27,6 +28,7 @@ function schemaWithField(
           current_value: '',
           ...(provenance === undefined ? {} : { provenance }),
           ...(valueState === OMIT ? {} : { value_state: valueState }),
+          ...env,
           reload_scope: 'next_turn',
           writable: true,
         }],
@@ -77,6 +79,36 @@ describe('fetchConfigSchemaApi field value state', () => {
       const res = await fetchConfigSchemaApi('keeper:alpha')
       if (!res.ok) throw new Error(res.error.message)
       expect(res.value.categories[0]!.fields[0]!.value_state).toBe(valueState)
+    }
+  })
+})
+
+describe('fetchConfigSchemaApi field environment variable', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  // The save preview says whether a save changes what the server uses from
+  // which side wins, so a variable without its precedence fails the schema.
+  it('reads a variable with the side that wins, and no variable as none', async () => {
+    for (const precedence of ['env_over_file', 'file_over_env'] as const) {
+      vi.stubGlobal('fetch', vi.fn(async () =>
+        schemaWithField('text', 'keeper', 'inherited', { env: 'MASC_X', env_precedence: precedence })))
+      const res = await fetchConfigSchemaApi('keeper:alpha')
+      if (!res.ok) throw new Error(res.error.message)
+      expect(res.value.categories[0]!.fields[0]!.env).toEqual({ name: 'MASC_X', precedence })
+    }
+    vi.stubGlobal('fetch', vi.fn(async () => schemaWithField('text', 'keeper', 'inherited')))
+    const res = await fetchConfigSchemaApi('keeper:alpha')
+    if (!res.ok) throw new Error(res.error.message)
+    expect(res.value.categories[0]!.fields[0]!.env).toBeNull()
+  })
+
+  it('rejects a variable without a known precedence, or a precedence without a variable', async () => {
+    for (const env of [{ env: 'MASC_X' }, { env: 'MASC_X', env_precedence: 'env_first' }, { env_precedence: 'env_over_file' }]) {
+      vi.stubGlobal('fetch', vi.fn(async () => schemaWithField('text', 'keeper', 'inherited', env)))
+      const res = await fetchConfigSchemaApi('keeper:alpha')
+      expect(res.ok).toBe(false)
     }
   })
 })

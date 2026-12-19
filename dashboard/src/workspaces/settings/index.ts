@@ -13,13 +13,14 @@
  *   category picker, `/` `SlashCommandMenu` quick-jump commands, and
  *   inline validation (`aria-invalid` + `aria-describedby`).
  * - Safe CAS Dry-Run Diff Flow:
- *   Local staging -> Preview Diff (POST /api/v1/config/patch dry_run:true + expected_sha256)
- *   -> Unified diff + reload_scope honesty notice -> explicit Apply Patch (dry_run:false)
- *   showing resulting snapshot_id + explicit 409 conflict_cas reload handling.
+ *   Local staging -> the save bar's preview (POST /api/v1/config/patch dry_run:true
+ *   + expected_sha256) -> before/after cards with reload timing, the unified diff
+ *   folded -> explicit save (dry_run:false) showing the resulting snapshot_id +
+ *   explicit 409 conflict_cas reload handling.
  * - Export World Config (GET /api/v1/world/configuration/export).
  */
 
-import { ChevronDown, ChevronRight, Clock, Lock, RotateCw, Zap } from 'lucide-react'
+import { ChevronDown, ChevronRight, Lock } from 'lucide-react'
 import { html } from '../../lib/html'
 import { readFailureMessage } from '../../lib/read-failure'
 import {
@@ -70,7 +71,6 @@ import {
   type ConfigFieldSpec as ConfigField,
   type ConfigPatchChange,
   type ConfigPatchResult,
-  type ConfigReloadScope,
   type ConfigSchemaData,
 } from '../../api/config-schema'
 import type { WorkspaceViewProps } from '../types'
@@ -88,6 +88,8 @@ import {
   groupFields,
   type FieldGroupId,
 } from './settings-field-groups'
+import { ChangeCards, fieldChanges, reloadScopeIcon, secretValueText } from './settings-change-preview'
+import { SettingsSaveBar } from './settings-save-bar'
 import './settings-fields.css'
 import { announceRuntimeTomlWritten } from '../../lib/runtime-toml-source-generation'
 import { NO_RUNTIME_ASSIGNMENT_LABEL, RuntimeTargetSelect } from '../runtime/runtime-target-select'
@@ -124,28 +126,12 @@ interface ConfigPreview {
   readonly result: ConfigPatchResult
 }
 
-function reloadScopeIcon(scope: ConfigReloadScope) {
-  switch (scope) {
-    case 'hot_reload': return Zap
-    case 'next_turn': return Clock
-    case 'restart_required': return RotateCw
-  }
-}
-
 function formatFieldDisplayValue(field: ConfigField): string {
-  if (field.secret) return field.current_value ? '••••••••' : tCommon('empty')
+  if (field.secret) return secretValueText(field.current_value)
   if (field.current_value === null || field.current_value === undefined) return ''
   if (Array.isArray(field.current_value)) return field.current_value.join('\n')
   if (typeof field.current_value === 'object') return JSON.stringify(field.current_value)
   return String(field.current_value)
-}
-
-function imageCapability(field: ConfigField): 'Image Gen' | 'Vision' | null {
-  if (field.writable || field.kind.type !== 'boolean' || field.current_value !== true) return null
-  const key = field.full_key.toLowerCase()
-  if (key.endsWith('supports_image_input') || key.endsWith('vision_input')) return 'Vision'
-  if (key.endsWith('supports_image_output') || key.endsWith('image_output')) return 'Image Gen'
-  return null
 }
 
 function renderUnifiedDiff(diffText: string) {
@@ -202,7 +188,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const [activeCategoryId, setActiveCategoryId] = useState<string>(() => resolveInitialCategoryId(routeQuery.section))
   const [searchQuery, setSearchQuery] = useState<string>(() => resolveInitialSearchKey(routeQuery.key))
   const [viewMode, setViewMode] = useState<SettingsViewMode>('cards')
-  const [openGroups, setOpenGroups] = useState<Partial<Record<FieldGroupId, boolean>>>({})
+  // Keyed by target, category and group, so opening a group on one page
+  // does not open it on every page.
+  const [openGroups, setOpenGroups] = useState<Readonly<Record<string, boolean>>>({})
   const [slashIndex, setSlashIndex] = useState<number>(0)
   const [slashDismissed, setSlashDismissed] = useState<boolean>(false)
   const slashMenuId = useId()
@@ -291,6 +279,13 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const drafts = useMemo(() => Object.values(staged), [staged])
   const hasInvalidNumber = drafts.some((draft) => draft.op === 'invalid_number')
   const stagedList = useMemo(() => drafts.filter((draft) => draft.op !== 'invalid_number'), [drafts])
+  const previewChanges = useMemo(() => {
+    const changes: Record<string, ConfigPatchChange> = {}
+    for (const [fullKey, draft] of Object.entries(staged)) {
+      if (draft.op !== 'invalid_number') changes[fullKey] = draft
+    }
+    return fieldChanges(categories.flatMap((category) => category.fields), changes)
+  }, [staged, categories])
   const errorBanner = !failure?.changes || failure.changes === stagedList ? failure?.message : null
   const stagedCount = stagedList.length
   const dryRunResult = preview && !hasInvalidNumber && preview.changes === stagedList
@@ -325,9 +320,11 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     () => (effectiveSearchQuery ? null : groupFields(visibleFields)),
     [visibleFields, effectiveSearchQuery],
   )
-  const isGroupOpen = (id: FieldGroupId) => openGroups[id] ?? fieldGroupOpensFirst(id, target)
+  const groupStateKey = (id: FieldGroupId) => JSON.stringify([target, activeCategory?.id ?? null, id])
+  const isGroupOpen = (id: FieldGroupId) => openGroups[groupStateKey(id)] ?? fieldGroupOpensFirst(id, target)
 
   const fieldsRef = useRef<HTMLDivElement>(null)
+  const searchRef = useRef<HTMLInputElement>(null)
   const fieldPrefix = useId()
   const fieldId = (key: string) => `${fieldPrefix}-${encodeURIComponent(key)}`
   const pendingField = useRef<string | null>(null)
@@ -563,7 +560,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       {
         id: 'action:diff',
         label: '/diff',
-        description: `Preview Diff (${stagedCount})`,
+        description: '저장하면 바뀌는 것 보기',
         category: 'Actions',
         keywords: ['preview', 'diff', '미리보기'],
         disabled: stagedCount === 0 || hasInvalidNumber || busy !== null || !schemaData,
@@ -617,7 +614,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
 
   const fieldIdentity = (field: ConfigField) => {
     const id = fieldId(field.full_key)
-    const hasControl = !imageCapability(field) && staged[field.full_key]?.op !== 'remove'
+    const hasControl = staged[field.full_key]?.op !== 'remove'
     const title = field.label || field.key
     return html`
       <div className="set-field-identity">
@@ -653,7 +650,6 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       : formatFieldDisplayValue(field)
 
     const kind = field.kind
-    const capability = imageCapability(field)
     const isInt = kind.type === 'integer'
     const disabled = !field.writable || busy === 'apply'
     const renderTextarea = () => html`
@@ -743,15 +739,6 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       <div className="set-field-controls">
         ${isRemoved
           ? html`<span className="mono set-field-removed">기본값 복원 예정 (remove)</span>`
-          : capability
-            ? html`
-                <span
-                  className=${`mono rt-cap-chip${capability === 'Image Gen' ? ' rt-cap-chip--gen' : ''}`}
-                  data-testid=${`settings-cap-${field.full_key}`}
-                >
-                  ${capability}
-                </span>
-              `
           : renderEditor()}
 
         ${invalidNumber && html`
@@ -834,9 +821,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     `
   }
 
-  const renderFieldTable = (fields: readonly ConfigField[]) => html`
+  const renderFieldTable = (fields: readonly ConfigField[], label: string) => html`
     <div className="set-field-table-wrap ap-scroll-shadow" data-testid="settings-field-table"
-      role="region" aria-label="설정 표" tabIndex=${0}>
+      role="region" aria-label=${`${label} 표`} tabIndex=${0}>
       <table className="set-field-table">
         <thead>
           <tr>
@@ -865,8 +852,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     </div>
   `
 
-  const renderFields = (fields: readonly ConfigField[]) => viewMode === 'table'
-    ? renderFieldTable(fields)
+  const renderFields = (fields: readonly ConfigField[], label: string) => viewMode === 'table'
+    ? renderFieldTable(fields, label)
     : html`<div className="set-field-list">${fields.map(renderFieldRow)}</div>`
 
   // A folded group draws nothing, so a category of thousands of model fields
@@ -883,13 +870,13 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
             type="button"
             className="set-field-group-head"
             aria-expanded=${open ? 'true' : 'false'}
-            onClick=${() => setOpenGroups((prev) => ({ ...prev, [id]: !open }))}
+            onClick=${() => setOpenGroups((prev) => ({ ...prev, [groupStateKey(id)]: !open }))}
           >
             <${Chevron} size=${14} aria-hidden="true" />
             <span>${fieldGroupTitle(id, target)}</span>
             <span className="mono tnum set-field-group-count">${fields.length}</span>
           </button>
-          ${open && renderFields(fields)}
+          ${open && renderFields(fields, fieldGroupTitle(id, target))}
         </section>
       `
     })
@@ -971,6 +958,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         <div className="set-head-actions">
           <div className="set-search-wrap">
             <input
+              ref=${searchRef}
               type="search"
               role="combobox"
               className="ap-input set-search"
@@ -1011,18 +999,6 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
               ${busy === 'export' ? '내보내는 중…' : 'Export World Config'}
             </button>
           `}
-          <button
-            type="button"
-            className="btn-primary"
-            disabled=${stagedCount === 0 || hasInvalidNumber || busy !== null || !schemaData}
-            ref=${previewButton}
-            onClick=${(event: MouseEvent<HTMLButtonElement>) => {
-              rememberSubmitter(event)
-              void handlePreviewDiff()
-            }}
-          >
-            ${busy === 'preview' ? 'Diff 생성 중…' : `Preview Diff (${stagedCount})`}
-          </button>
         </div>
       </header>
 
@@ -1062,7 +1038,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           role="status"
         >
           <div className="set-receipt-title">
-            ✓ 설정 패치 적용 완료 (${reloadScopeNotice(applyResult.reload_scope).label})
+            ✓ 저장했습니다 (${reloadScopeNotice(applyResult.reload_scope).label})
           </div>
           <div className="mono set-receipt-meta">
             snapshot_id: ${applyResult.snapshot_id ?? tCommon('empty')} · new_sha256: ${applyResult.new_sha256.slice(0, 16)}
@@ -1080,7 +1056,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           data-testid="settings-dry-run-panel"
         >
           <div className="wka-h set-inspector-head">
-            <h2 ref=${resultRef} tabIndex=${-1}>변경 미리보기 (${stagedCount}건)</h2>
+            <h2 ref=${resultRef} tabIndex=${-1}>저장하면 바뀌는 것</h2>
             <div className="set-dry-run-actions">
               <button type="button" className="btn-ghost" onClick=${() => {
                 setPreview(null)
@@ -1095,10 +1071,12 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
                   void handleApplyPatch()
                 }}
               >
-                ${busy === 'apply' ? '적용 중…' : 'Apply Patch'}
+                ${busy === 'apply' ? '저장하는 중…' : '저장'}
               </button>
             </div>
           </div>
+
+          <${ChangeCards} changes=${previewChanges} />
 
           ${(() => {
             const notice = reloadScopeNotice(dryRunResult.reload_scope)
@@ -1119,8 +1097,13 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           `}
 
           ${dryRunResult.unified_diff
-            ? renderUnifiedDiff(dryRunResult.unified_diff)
-            : html`<${EmptyState} compact message="변경된 Diff 라인이 없습니다." />`}
+            ? html`
+              <details className="set-diff-details">
+                <summary>파일에서 바뀌는 줄</summary>
+                ${renderUnifiedDiff(dryRunResult.unified_diff)}
+              </details>
+            `
+            : html`<${EmptyState} compact message="파일에서 바뀌는 줄이 없습니다." />`}
         </section>
       `}
 
@@ -1136,12 +1119,6 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
               ? ''
               : activeCategory?.id ?? ''}
         onSelect=${selectCategory}
-        drafts=${drafts.length}
-        applying=${busy === 'apply'}
-        onDiscard=${() => {
-          setStaged({})
-          setPreview(null)
-        }}
       />
 
       <${SplitHandle}
@@ -1219,9 +1196,28 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
 
         ${visibleFields.length > 0 && html`
           <div className="set-field-groups" ref=${fieldsRef} role="group" aria-label="설정 항목" tabIndex=${-1}>
-            ${fieldGroups ? renderFieldGroups(fieldGroups) : renderFields(visibleFields)}
+            ${fieldGroups ? renderFieldGroups(fieldGroups) : renderFields(visibleFields, '검색 결과')}
           </div>
         `}
+
+        <${SettingsSaveBar}
+          count=${drafts.length}
+          busy=${busy}
+          blocked=${stagedCount === 0 || hasInvalidNumber || !schemaData}
+          previewButtonRef=${previewButton}
+          onDiscard=${() => {
+            // The bar leaves with the edits. Focus moves to the field list, or
+            // to search when the page draws no field.
+            const focusTarget = fieldsRef.current ?? searchRef.current
+            focusTarget?.focus()
+            setStaged({})
+            setPreview(null)
+          }}
+          onPreview=${(event: MouseEvent<HTMLButtonElement>) => {
+            rememberSubmitter(event)
+            void handlePreviewDiff()
+          }}
+        />
       </section>
       `}
     </div>

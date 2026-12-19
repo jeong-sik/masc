@@ -32,6 +32,27 @@ function decodeValueState(fullKey: string, raw: unknown): ConfigValueState {
   return state
 }
 
+/** Which side decides a field both an environment variable and the file can
+ *  set: `env_over_file` keeps the variable's value while it is set,
+ *  `file_over_env` lets a key the file writes win. */
+const WIRE_ENV_PRECEDENCES = ['env_over_file', 'file_over_env'] as const
+export type ConfigEnvPrecedence = (typeof WIRE_ENV_PRECEDENCES)[number]
+
+export interface ConfigEnvBinding {
+  readonly name: string
+  readonly precedence: ConfigEnvPrecedence
+}
+
+/** A field names its variable together with which side wins, or neither. */
+function decodeEnvBinding(fullKey: string, name: unknown, precedence: unknown): ConfigEnvBinding | null {
+  if (name === undefined && precedence === undefined) return null
+  const known = WIRE_ENV_PRECEDENCES.find((value) => value === precedence)
+  if (typeof name !== 'string' || !name || known === undefined) {
+    throw new Error(`Configuration field ${fullKey} has env ${JSON.stringify(name)} with precedence ${JSON.stringify(precedence)}`)
+  }
+  return { name, precedence: known }
+}
+
 /**
  * What a settings field holds, as the server's `type` names it. A screen picks
  * the editor from this alone. `string` is one line; `text` keeps line breaks,
@@ -54,6 +75,7 @@ export interface ConfigFieldSpec {
   readonly table: string
   readonly key: string
   readonly full_key: string
+  readonly env: ConfigEnvBinding | null
   readonly kind: ConfigFieldKind
   readonly current_value: unknown
   readonly default_value: unknown
@@ -215,6 +237,7 @@ function decodeFields(raw: unknown): ConfigFieldSpec[] {
       table: field.table,
       key: field.key,
       full_key: field.full_key,
+      env: decodeEnvBinding(field.full_key, field.env, field.env_precedence),
       kind: decodeFieldKind(field.full_key, field.type, field.enum_values),
       current_value: field.current_value,
       default_value: field.default_value,

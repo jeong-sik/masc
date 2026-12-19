@@ -363,6 +363,24 @@ let test_runtime_fields_report_their_value_state () =
       "a registry key the file does not write"
       (Some "inherited")
       (state_of "turn.lane_admission_wait_budget_sec");
+    (* Which side wins when both the environment and the file can set a field,
+       so the save preview can say whether saving changes what the server uses. *)
+    let precedence_of full_key =
+      List.find_opt (fun field -> String.equal (string_member "full_key" field) full_key) fields
+      |> Option.map (fun field -> field |> member "env_precedence" |> to_string_option)
+    in
+    Alcotest.(check (option (option string)))
+      "a registry key that reads its variable: the variable wins over the file"
+      (Some (Some "env_over_file"))
+      (precedence_of "heartbeat.interval_sec");
+    Alcotest.(check (option (option string)))
+      "a registry key that never reads a variable has none"
+      (Some None)
+      (precedence_of "turn.lane_admission_wait_budget_sec");
+    Alcotest.(check (option (option string)))
+      "an iMessage key the file writes wins over its environment variable"
+      (Some (Some "file_over_env"))
+      (precedence_of "imessage.reply_mode");
     let provider_states =
       List.filter
         (fun field -> String.equal (string_member "table" field) "providers.workspace_only")

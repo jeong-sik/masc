@@ -62,3 +62,109 @@
   align-items: center;
   gap: var(--sp-0);
 }
+
+/* A control under the save bar counts as out of view, so focus scrolls it
+   above the bar (WCAG 2.2 SC 2.4.11). The bar sits in the main scroller; the
+   padding is the bar's height and a gap. */
+.ap-main:has(.set-save-bar) {
+  scroll-padding-bottom: 4.5rem;
+}
+
+/* The save bar stays at the bottom of the inspector while edits are unsaved. */
+.set-save-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--warn-border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+  box-shadow: 0 -2px 8px color-mix(in oklch, var(--bg-0) 60%, transparent);
+}
+
+.set-save-bar-text {
+  color: var(--warn-fg);
+  font-size: var(--fs-13);
+  font-weight: 600;
+}
+
+.set-save-bar-actions {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+/* One card per changed field: the value now, the value after a save. */
+.set-change-cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.set-change-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--sp-1) var(--sp-3);
+  align-items: center;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+}
+
+.set-change-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.set-change-key {
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+  overflow-wrap: anywhere;
+}
+
+.set-change-values {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.set-change-before {
+  color: var(--fg-3);
+  text-decoration: line-through;
+  overflow-wrap: anywhere;
+}
+
+.set-change-after {
+  color: var(--ok-fg);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* The file changes, but a variable that wins over it keeps the value. */
+.set-change-after.is-held {
+  color: var(--fg-2);
+  font-weight: 400;
+}
+
+.set-change-note {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--warn-fg);
+  font-size: var(--fs-12);
+}
+
+.set-diff-details > summary {
+  cursor: pointer;
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+}

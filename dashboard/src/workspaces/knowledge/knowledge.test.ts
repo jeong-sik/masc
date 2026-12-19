@@ -940,6 +940,59 @@ describe('workspaces/knowledge', () => {
     expect(container.querySelector('form.kn-reply-form')).toBeNull()
   })
 
+  it('asks before an Admin deletes a Board post, and deletes it only when asked again', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin', accountId: 'acct-admin-1' })
+    const deletes: Record<string, unknown>[] = []
+    const post = gqlBoardPostRow({
+      postId: 'del-post-1',
+      title: 'Post to delete',
+      body: 'A post an Admin removes',
+      author: 'sangsu',
+      hearth: 'architecture',
+      postKind: 'HUMAN',
+      votes: 0,
+      replyCount: 0,
+      createdAtIso: '2026-11-24T05:00:00Z',
+    })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/v1/dashboard/board/delete' && init?.method === 'POST') {
+        deletes.push(JSON.parse(String(init.body)) as Record<string, unknown>)
+        return jsonResponse({ ok: true, post_id: 'del-post-1', applied: true, persistence: 'durable' })
+      }
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts([post])
+      if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([{ name: 'architecture', count: 1 }])
+      if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
+      if (gql?.op === 'BoardTabPostQuery' && gql.vars.id === 'del-post-1') return gqlBoardPostFound(post, [])
+      return jsonResponse({ error: 'unexpected route' }, 404)
+    }) as typeof fetch
+
+    render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="board" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await flushUi(10)
+    const confirm = () => container.querySelector<HTMLElement>('[data-testid="board-delete-confirm"]')
+    const pressIn = (root: ParentNode | null, name: string) =>
+      [...(root?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find((b) => b.textContent?.trim() === name)!.click()
+    const actions = () => container.querySelector('.kn-section-head .kn-actions')
+
+    // The first press only asks, and a cancel leaves the post alone.
+    pressIn(actions(), '삭제')
+    await flushUi(2)
+    expect(confirm()?.textContent).toContain('되돌릴 수 없습니다')
+    expect(deletes).toEqual([])
+    pressIn(confirm(), '취소')
+    await flushUi(2)
+    expect(confirm()).toBeNull()
+    expect(deletes).toEqual([])
+
+    // Asked again and confirmed, the post is deleted once.
+    pressIn(actions(), '삭제')
+    await flushUi(2)
+    pressIn(confirm(), '삭제 확인')
+    await flushUi(6)
+    expect(deletes).toEqual([{ post_id: 'del-post-1' }])
+    expect(confirm()).toBeNull()
+  })
+
   it('a failed hearth or sub-board read keeps the posts and names each failure', async () => {
     const post = gqlBoardPostRow({
       postId: 'filter-post-1',

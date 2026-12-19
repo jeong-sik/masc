@@ -261,6 +261,22 @@ let test_the_parser_takes_the_declared_literal () =
     Key.all
 ;;
 
+(* A price feeds the cost of every turn, so an infinite one is refused too.
+   The declaration cannot say "finite"; the bound test never writes one.
+   TOML [nan] is not tried: otoml reads it as 0.0. *)
+let test_a_price_is_a_finite_number () =
+  List.iter
+    (fun number ->
+       List.iter
+         (fun value ->
+            Alcotest.(check bool)
+              (Printf.sprintf "%s = %s" (Key.name number) value)
+              false
+              (takes_effect number Key.Binding value))
+         [ "inf"; "-inf" ])
+    [ Key.Price_input; Key.Price_output ]
+;;
+
 let () =
   Alcotest.run
     "runtime number keys"
@@ -273,6 +289,10 @@ let () =
             "the parser holds each number to its declared bounds"
             `Quick
             test_the_parser_holds_each_number_to_its_declared_bounds
+        ; Alcotest.test_case
+            "a price is a finite number"
+            `Quick
+            test_a_price_is_a_finite_number
         ; Alcotest.test_case
             "the parser takes the declared literal"
             `Quick

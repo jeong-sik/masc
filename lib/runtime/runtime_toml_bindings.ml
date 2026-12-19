@@ -261,16 +261,27 @@ let parse_binding_fields ~(table_key : string option) (provider_id : string) (mo
               n))
     | Error _ as e -> e
   in
-  let price_input_result = typed_find "a float" path tbl
-      Runtime_number_key.(name Price_input)
-      Otoml.get_float in
-  let price_output_result = typed_find "a float" path tbl
-      Runtime_number_key.(name Price_output)
-      Otoml.get_float in
+  (* A price per million tokens: 0 for a model that costs nothing, never below. *)
+  let price_result number =
+    let key = Runtime_number_key.name number in
+    match typed_find "a float" path tbl key Otoml.get_float with
+    | Ok (Some value) when not (Float.is_finite value && value >= 0.0) ->
+      Error
+        (error
+           (path ^ "." ^ key)
+           (Printf.sprintf "%s must be a finite number of 0 or more; got %g" key value))
+    | (Ok None | Error _ | Ok (Some _)) as result -> result
+  in
+  let price_input_result = price_result Runtime_number_key.Price_input in
+  let price_output_result = price_result Runtime_number_key.Price_output in
   let keep_alive_result = typed_find "a string" path tbl "keep-alive" Otoml.get_string in
-  let num_ctx_result = typed_find "an integer" path tbl
-      Runtime_number_key.(name Num_ctx)
-      Otoml.get_integer in
+  let num_ctx_result =
+    let key = Runtime_number_key.(name Num_ctx) in
+    match typed_find "an integer" path tbl key Otoml.get_integer with
+    | Ok (Some n) when n <= 0 ->
+      Error (error (path ^ "." ^ key) (Printf.sprintf "num-ctx must be a positive integer; got %d" n))
+    | (Ok None | Error _ | Ok (Some _)) as result -> result
+  in
   let repeat_penalty_result =
     let key = Runtime_number_key.(name Repeat_penalty) in
     match typed_find "a float" path tbl key Otoml.get_float with

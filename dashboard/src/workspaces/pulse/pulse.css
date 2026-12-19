@@ -11,7 +11,7 @@
   height: 100%;
 }
 
-@media (max-width: 767px) {
+:where(:root:has(.ap-shell[data-mobile="true"])) {
   .pulse-root {
     padding: var(--ws-pad, var(--sp-2));
   }
@@ -61,7 +61,7 @@
   }
 }
 
-@media (max-width: 767px) {
+:where(:root:has(.ap-shell[data-mobile="true"])) {
   .pulse-kpis {
     --pulse-kpi-min-width: calc(172px * var(--ui-scale, 1));
     grid-template-columns: repeat(auto-fit, minmax(
@@ -183,7 +183,7 @@
   overflow-wrap: anywhere;
 }
 
-@media (max-width: 767px) {
+:where(:root:has(.ap-shell[data-mobile="true"])) {
   .pulse-kpi-value {
     font-size: var(--fs-20);
   }
@@ -639,7 +639,7 @@
   background: var(--bg-1);
 }
 
-@media (max-width: 767px) {
+:where(:root:has(.ap-shell[data-mobile="true"])) {
   .pulse-digest-grid {
     grid-template-columns: minmax(0, 1fr);
   }

@@ -838,7 +838,7 @@
 .kn-btn-warn:hover:not(:disabled) { background: var(--button-warn-bg-hover); }
 .kn-btn-warn:disabled { opacity: 0.45; cursor: not-allowed; }
 
-@media (max-width: 767px) {
+:where(:root:has(.ap-shell[data-mobile="true"])) {
   .kn-root {
     padding: var(--ws-pad, var(--sp-2));
   }

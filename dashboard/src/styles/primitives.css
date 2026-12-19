@@ -417,6 +417,41 @@
   }
 }
 
+/* The phone layout shows one pane at a time at any width: a phone on its side is
+   926px wide and still dives into the detail. The rules are the narrow pane's above. */
+:where(:root:has(.ap-shell[data-mobile="true"])) {
+  .md-split,
+  .md-split[data-resizable="true"] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: var(--sp-2);
+  }
+
+  .md-split[data-resizable="true"] > .md-split-handle {
+    display: none;
+  }
+
+  .md-switch {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border: 1px solid var(--line-1);
+    border-radius: var(--radius-lg);
+    background: var(--bg-2);
+    overflow: hidden;
+  }
+
+  .md-master,
+  .md-detail {
+    grid-area: 2 / 1;
+  }
+
+  .md-split[data-pane="master"] > .md-detail,
+  .md-split[data-pane="detail"] > .md-master {
+    visibility: hidden;
+    contain: size;
+  }
+}
+
 /* A phone dives into the detail the way a message list opens a thread: the list needs no
    switch, and the detail keeps one way back, named after the list. */
 .ap-shell[data-mobile="true"] .md-split[data-pane="master"][data-rows-open-detail] {
@@ -510,7 +545,12 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-2);
-  padding: var(--sp-3) var(--sp-4);
+  /* A phone on its side opens the drawer across its notch side. */
+  padding:
+    var(--sp-3)
+    max(var(--sp-4), env(safe-area-inset-right, 0px))
+    var(--sp-3)
+    max(var(--sp-4), env(safe-area-inset-left, 0px));
   border-bottom: 1px solid var(--line-1);
   min-width: 0;
 }
@@ -558,7 +598,11 @@
 .qpeek-body {
   flex: 1 1 auto;
   overflow-y: auto;
-  padding: var(--sp-4);
+  padding:
+    var(--sp-4)
+    max(var(--sp-4), env(safe-area-inset-right, 0px))
+    var(--sp-4)
+    max(var(--sp-4), env(safe-area-inset-left, 0px));
   min-width: 0;
 }
 

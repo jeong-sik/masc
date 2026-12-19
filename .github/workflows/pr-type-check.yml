@@ -456,6 +456,10 @@ jobs:
         working-directory: dashboard
         run: pnpm check:text-sizes
 
+      - name: Check that dashboard phone rules read the shell's data-mobile mark
+        working-directory: dashboard
+        run: pnpm check:phone-media
+
       # 2026-12-16: lint runs here at the operator's request: not eslint, but
       # Biome or a newer tool. oxlint has most of the rules built in; the rules
       # of this repository are JS plugins in dashboard/lint/. The rules are in

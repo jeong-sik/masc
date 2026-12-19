@@ -703,9 +703,14 @@ function isCurrent(observation: Observed<unknown>, problem?: string | null): boo
 }
 
 /** A value the list may show as the current one: a re-read of it may be out,
- *  but not yet late (late-read.ts). */
-function isShown(observation: Observed<unknown>, late: boolean, problem?: string | null): boolean {
-  return observation.kind === 'value' && !late && problem == null
+ *  but it is not `doubted`: late (late-read.ts), or stale since before the
+ *  view opened. */
+function isShown(observation: Observed<unknown>, doubted: boolean, problem?: string | null): boolean {
+  return observation.kind === 'value' && !doubted && problem == null
+}
+
+function isStaleValue(observation: Observed<unknown>): boolean {
+  return observation.kind === 'value' && observation.stale
 }
 
 function renderSourceAlert(label: string, observation: Observed<unknown>, problem?: string | null, inset = true) {
@@ -794,15 +799,33 @@ export function InboxTab(props: WorkspaceViewProps) {
   // until a re-read is late, when the sync pill says so. Deciding an item,
   // marking the view synced and calling a linked item gone still wait for a
   // value that is not stale at all (`current`).
+  // `late` counts from when this view opened. A value already stale then went
+  // unread while the view was closed, so it shows once a read lands after
+  // the open.
+  const [opened] = useState(() => ({
+    at: Date.now(),
+    stale: {
+      tool_approval: isStaleValue(approvalsObs),
+      keeper_ask: isStaleValue(asksObs),
+      channel_gate: isStaleValue(gateObs),
+      goal_confirmation: isStaleValue(goalsObs),
+      schedule_failure: isStaleValue(scheduleFailuresObs),
+    } satisfies Record<InboxSource, boolean>,
+  }))
+  const doubted = (source: InboxSource, observation: Observed<unknown>) => lateReads[source]
+    || (opened.stale[source] && observation.kind === 'value' && observation.updatedAt < opened.at)
   const shown: Record<InboxSource | 'audit', boolean> = {
-    tool_approval: canReadMember && isShown(approvalsObs, lateReads.tool_approval),
-    keeper_ask: canReadMember && isShown(asksObs, lateReads.keeper_ask),
-    channel_gate: canReadMember && isShown(gateObs, lateReads.channel_gate, gate?.queueError),
-    goal_confirmation: canReadMember && isShown(goalsObs, lateReads.goal_confirmation),
-    schedule_failure: canReadMember && isShown(scheduleFailuresObs, lateReads.schedule_failure),
-    audit: canReadMember && isShown(gateObs, lateReads.channel_gate, gate?.auditError),
+    tool_approval: canReadMember && isShown(approvalsObs, doubted('tool_approval', approvalsObs)),
+    keeper_ask: canReadMember && isShown(asksObs, doubted('keeper_ask', asksObs)),
+    channel_gate: canReadMember && isShown(gateObs, doubted('channel_gate', gateObs), gate?.queueError),
+    goal_confirmation: canReadMember && isShown(goalsObs, doubted('goal_confirmation', goalsObs)),
+    schedule_failure: canReadMember && isShown(scheduleFailuresObs, doubted('schedule_failure', scheduleFailuresObs)),
+    audit: canReadMember && isShown(gateObs, doubted('channel_gate', gateObs), gate?.auditError),
   }
-  const filterShown = filter === 'all' ? availableSources.every((source) => shown[source]) : shown[filter]
+  // A viewer who may not read the Inbox has no sources, and no sources are
+  // not an empty Inbox.
+  const allShown = canReadMember && availableSources.every((source) => shown[source])
+  const filterShown = filter === 'all' ? allShown : shown[filter]
   const [listSelection, setSelectedKey] = useState<string | null>(null)
   const selectedKey = linkedKey ?? listSelection
   const [detailVisible, setDetailVisible] = useState(false)
@@ -977,6 +1000,9 @@ export function InboxTab(props: WorkspaceViewProps) {
     return () => { if (visibleInboxAsk.peek() === owner) visibleInboxAsk.value = null }
   }, [askOnScreen, epoch])
   const linkedItemAbsent = Boolean(linkedSource && current[linkedSource] && !selectedEntry)
+  // The page keeps saying so through a re-read that is not late: on a phone
+  // the detail would otherwise drop back to the list and return each time.
+  const showLinkedItemAbsent = Boolean(linkedSource && shown[linkedSource] && !selectedEntry)
   const askHeading = useRef<HTMLHeadingElement>(null)
   const pendingFocus = useRef<{ askId: string; from: Element | null } | null>(null)
 
@@ -1423,7 +1449,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     return loadInbox('manual', [filter === 'audit' ? 'channel_gate' : filter])
   }
   const chips: readonly { id: InboxFilter; label: string; count: number; ready: boolean }[] = [
-    { id: 'all', label: 'All Open', count: entries.length, ready: availableSources.every((source) => shown[source]) },
+    { id: 'all', label: 'All Open', count: entries.length, ready: allShown },
     { id: 'tool_approval', label: 'Tool Approvals', count: approvals.length, ready: shown.tool_approval },
     { id: 'keeper_ask', label: 'Keeper Asks', count: asks.length, ready: shown.keeper_ask },
     { id: 'channel_gate', label: 'Channel Gate', count: gates.length, ready: shown.channel_gate },
@@ -2030,8 +2056,8 @@ export function InboxTab(props: WorkspaceViewProps) {
         <${MasterDetail}
           splitId="work-inbox"
           master=${masterPane}
-          detail=${linkedSource && linkedItemAbsent ? html`<${LinkedItemAbsent} kind=${linkedItemKind[linkedSource]} id=${props.entityId!} class="wk-notice wk-notice--warn wk-inset" />` : detailPane}
-          hasSelection=${selectedEntry !== null || linkedItemAbsent}
+          detail=${linkedSource && showLinkedItemAbsent ? html`<${LinkedItemAbsent} kind=${linkedItemKind[linkedSource]} id=${props.entityId!} class="wk-notice wk-notice--warn wk-inset" />` : detailPane}
+          hasSelection=${selectedEntry !== null || showLinkedItemAbsent}
           selectionKey=${selectedKey}
           linkedKey=${linkedKey}
           showMasterOnUnlink=${true}

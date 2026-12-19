@@ -2149,6 +2149,34 @@ describe('workspaces/work', () => {
     expect(absent()).toContain('gate-gone')
   })
 
+  it('keeps saying a linked Inbox item is gone through a re-read that is not late', async () => {
+    let approvalCalls = 0
+    globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input)
+      if (isKeeperToolApprovalsRead(url)) {
+        approvalCalls += 1
+        if (approvalCalls === 1) return Promise.resolve(jsonResponse({ data: keeperToolApprovalsData([]) }))
+        return new Promise<Response>(() => {})
+      }
+      if (isKeeperAsksOpenRead(url)) return Promise.resolve(jsonResponse({ data: gqlKeeperAsksListData() }))
+      if (isDashboardGateRead(url)) return Promise.resolve(jsonResponse({ data: gqlDashboardGateData() }))
+      return Promise.resolve(jsonResponse({ goals: [] }))
+    }) as typeof fetch
+    navigate(inboxItemPath('tool_approval', 'call-gone'))
+    const { entityId } = currentRoute.value
+    render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" entityId=${entityId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await flushUi()
+    const absent = () => container.querySelector('[data-testid="linked-item-absent"]')?.textContent ?? null
+    expect(absent()).toContain('call-gone')
+
+    const refresh = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((el) => el.textContent?.trim() === '새로고침')!
+    refresh.click()
+    await flushUi()
+    expect(approvalCalls).toBe(2)
+    expect(absent()).toContain('call-gone')
+  })
+
   it('Inbox shows ready sources during a slow Gate read and preserves audit availability independently', async () => {
     let finishGate!: (response: Response) => void
     let gateRead = new Promise<Response>((resolve) => {
@@ -2674,6 +2702,10 @@ describe('workspaces/work', () => {
     await flushUi()
     expect(fetchedUrls).toEqual([])
     expect(container.querySelector('[data-testid="inbox-member-locked"]')).not.toBeNull()
+    // No sources to read are not an empty Inbox.
+    expect(container.textContent).not.toContain('처리가 필요한 항목이 없습니다.')
+    expect([...container.querySelectorAll('.wk-chip')].find((chip) => chip.textContent?.trim().startsWith('All Open'))
+      ?.querySelector('.wk-chip-count')?.textContent).toBe('—')
   })
 
   it.each(['감쇠 잔액 (Candle)', '원장 잔액 (Candle)'])('orders adjacent large amounts by exact value in %s', async (label) => {
@@ -3364,6 +3396,51 @@ describe('workspaces/work', () => {
     expect(allOpen()).toBe('—')
     expect(emptyLine()).toBe(false)
     expect(container.querySelector('[data-testid="inbox-queue-sync-slot"]')?.textContent).toContain('도구 승인 · 마지막 조회 결과')
+
+    resolveSecondApprovals(jsonResponse({ data: keeperToolApprovalsData([]) }))
+    await flushUi()
+    expect(allOpen()).toBe('0')
+    expect(emptyLine()).toBe(true)
+  })
+
+  it('does not show an Inbox count that went stale while the Inbox was closed', async () => {
+    let resolveSecondApprovals!: (r: Response) => void
+    let approvalCalls = 0
+    globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input)
+      if (isKeeperToolApprovalsRead(url)) {
+        approvalCalls += 1
+        if (approvalCalls === 1) return Promise.resolve(jsonResponse({ data: keeperToolApprovalsData([]) }))
+        return new Promise<Response>((resolve) => { resolveSecondApprovals = resolve })
+      }
+      if (isKeeperAsksOpenRead(url)) return Promise.resolve(jsonResponse({ data: gqlKeeperAsksListData() }))
+      if (isDashboardGateRead(url)) return Promise.resolve(jsonResponse({ data: gqlDashboardGateData() }))
+      if (url.includes('/scheduled-automation/failures')) {
+        return Promise.resolve(jsonResponse({
+          schema: 'masc.dashboard.schedule_failures.v1', status: 'ok', schedule_store_known: true,
+          requests: [], truncated: false, next_cursor: null,
+        }))
+      }
+      if (url.startsWith('/graphql')) return Promise.resolve(gqlPlanning([]))
+      return Promise.resolve(jsonResponse({}))
+    })
+    const openInbox = async () => {
+      render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      await flushUi()
+    }
+    const allOpen = () => [...container.querySelectorAll<HTMLButtonElement>('.wk-chip')]
+      .find((element) => element.textContent?.trim().startsWith('All Open'))!.querySelector('.wk-chip-count')?.textContent
+    const emptyLine = () => container.textContent?.includes('처리가 필요한 항목이 없습니다.')
+
+    await openInbox()
+    expect(allOpen()).toBe('0')
+    render(html`<div />`, { container })
+    // A tool approval notice comes while the Inbox is closed: nothing reads it.
+    resourceCache.invalidateTopic('approval')
+    await openInbox()
+    expect(approvalCalls).toBe(2)
+    expect(allOpen()).toBe('—')
+    expect(emptyLine()).toBe(false)
 
     resolveSecondApprovals(jsonResponse({ data: keeperToolApprovalsData([]) }))
     await flushUi()

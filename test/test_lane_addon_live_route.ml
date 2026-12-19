@@ -8,6 +8,14 @@ module Lane = Msx_lane
 module Routes = Server_routes_http_routes_lane_addons
 module Sources = Masc.Lane_addon_sources
 
+(* The saved-slot cap the workers read from their manifests; this test
+   saves one slot, so it never refuses here. *)
+let slot_cap =
+  match Machine_checkpoint.slot_cap_of_int 100 with
+  | Ok cap -> cap
+  | Error message -> failwith message
+;;
+
 let published_dos_answer ~since =
   Routes.answer_from_publication Masc.Machine_lane.Dos ~since
     (Machine_live_publication.map
@@ -100,7 +108,7 @@ let test_counter_moves_on_every_change () =
     let c = rises "step_frame (the tick)" c in
     (* Reads and refusals leave it. *)
     let checkpoint = Filename.concat dir "slot.json" in
-    ok "save" (Lane.save ~path:checkpoint);
+    ok "save" (Lane.save ~path:checkpoint ~cap:slot_cap);
     stays "save" c;
     ok "screen" (Lane.screen ());
     ok "capture_with_identity" (Lane.capture_with_identity ());

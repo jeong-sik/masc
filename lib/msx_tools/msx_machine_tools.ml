@@ -533,7 +533,8 @@ let run_checkpoint ~restore ~base_path ~slot_cap ~slot =
   if restore then Msx_lane.restore ~path ~ledger_dir else Msx_lane.save ~path ~cap:slot_cap
 
 (* What a checkpoint call asks for. A save without a slot writes the scratch
-   slot, which only ever replaces an earlier scratch save. A restore without
+   slot; like any name, it needs room under the cap only the first time. A
+   restore without
    one must not pick a slot for the caller, because it replaces the machine
    every watcher shows; it lists the slots it could name, a page at a time,
    and restores nothing. cursor and limit page that list; beside a slot they

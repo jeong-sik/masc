@@ -9,6 +9,9 @@
   masc.shared_types
   ; The proved runtime standing the Quotas now tab shows (runtime_standing.ml).
   masc.runtime_standing_laws
+  ; The proved test of which client a run that takes every tool from MASC
+  ; may run on (runtime_execution.ml).
+  masc.patch_walk_laws
   masc.apple_keychain
   masc.watched_work
   masc.egress_host

@@ -94,6 +94,12 @@
   cursor: pointer;
 }
 .conn-shortcuts :is(a, .conn-shortcut):is(:hover, :focus-visible) { text-decoration: underline; }
+/* A phone taps each shortcut as a 44px target. */
+.ap-shell[data-mobile="true"] .conn-shortcuts a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--mobile-touch-target-min);
+}
 
 /* ── Connector Selector Strip ── */
 .conn-strip {

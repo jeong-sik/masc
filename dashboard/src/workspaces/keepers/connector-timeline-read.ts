@@ -13,6 +13,9 @@ export interface KeeperCalls {
 
 type Selection = Pick<TimelineFilters, 'keepers' | 'services'>
 
+// The log index serializes its reads: a roster read keeps this many in flight.
+export const TAIL_READ_WIDTH = 3
+
 // Prefer selected Keepers on the next available slot. Only reorder unclaimed
 // sources. The rest still contribute to counts and remain available on reset.
 function historyQueue(sources: readonly TimelineSource[], selection?: () => Selection) {
@@ -75,7 +78,7 @@ export async function readConnectorCalls(
       if (active()) publish(page)
     }
   }
-  await Promise.all(Array.from({ length: Math.min(3, sources.length) }, worker))
+  await Promise.all(Array.from({ length: Math.min(TAIL_READ_WIDTH, sources.length) }, worker))
 }
 
 type FirstPage = Awaited<ReturnType<typeof fetchKeeperToolResultApi>>

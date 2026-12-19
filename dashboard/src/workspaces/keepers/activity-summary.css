@@ -1,0 +1,124 @@
+/* The 「요약」 of the connector timeline: a period line, then three columns that
+   fold into one on a narrow screen. */
+.as-panel {
+  display: grid;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--line-1);
+  background: var(--bg-1);
+  color: var(--fg-1);
+}
+.as-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-13);
+}
+.as-period {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+.as-range {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.as-window,
+.as-loading {
+  color: var(--fg-3);
+}
+.as-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: var(--sp-4);
+}
+.as-column h3 {
+  margin: 0 0 var(--sp-2);
+  font-size: var(--fs-14);
+}
+.as-column ul,
+.as-coverage {
+  display: grid;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.as-keeper {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  column-gap: var(--sp-2);
+}
+.as-keeper small {
+  grid-column: 1 / -1;
+  color: var(--fg-3);
+  overflow-wrap: anywhere;
+}
+.as-counts {
+  grid-column: 1 / -1;
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+}
+.as-bar {
+  height: var(--sp-2);
+  border-radius: var(--radius-sm);
+  background: var(--bg-3);
+  overflow: hidden;
+}
+.as-bar span {
+  display: block;
+  height: 100%;
+  background: var(--accent-30);
+}
+.as-attention {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--sp-2);
+  font-size: var(--fs-13);
+}
+/* A Keeper name filters the timeline to it: it reads as a link. */
+.as-name {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-fg-accent);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.as-name:hover,
+.as-name:focus-visible {
+  text-decoration: underline;
+}
+.as-attention[data-kind="ended_not_completed"] span,
+.as-attention[data-kind="failed_calls"] span {
+  color: var(--err-fg);
+}
+.as-attention[data-kind="repeated_calls"] span {
+  color: var(--warn-fg);
+}
+.as-empty {
+  margin: 0;
+  color: var(--fg-3);
+  font-size: var(--fs-13);
+}
+.as-coverage {
+  font-size: var(--fs-12);
+  color: var(--fg-3);
+}
+.as-coverage [data-failed="true"] {
+  color: var(--err-fg);
+}
+
+/* A phone taps every control here as a 44px target. */
+.ap-shell[data-mobile="true"] .as-panel :is(button, select, input) {
+  min-height: var(--mobile-touch-target-min);
+}
+.ap-shell[data-mobile="true"] .as-panel .as-recount {
+  min-width: var(--mobile-touch-target-min);
+}

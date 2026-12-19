@@ -1,4 +1,4 @@
-.ct-view .ct-by-work { min-height: 30px; font-size: var(--fs-13); padding: 4px 10px; }
+.ct-view :is(.ct-by-work, .ct-summary) { min-height: 30px; font-size: var(--fs-13); padding: 4px 10px; }
 .ct-pane > .ct-view[data-work="true"] {
   flex: 1 1 auto;
   display: flex;

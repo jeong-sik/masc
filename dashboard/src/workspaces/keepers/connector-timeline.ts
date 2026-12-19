@@ -3,7 +3,7 @@ import {
   type ChangeEvent, type ReactNode,
 } from 'react'
 import {
-  BellRing, Columns3, PanelsLeftBottom, PanelTopClose, PanelTopOpen, ListChecks, ArrowDownLeft, ArrowUpRight, ArrowDownWideNarrow, Cable, Check, ChevronDown, Clock3, FileCode2, Layers3, List, ListFilter, PanelsTopLeft, Search, Users, Webhook, Wrench, X,
+  BellRing, ChartColumn, Columns3, PanelsLeftBottom, PanelTopClose, PanelTopOpen, ListChecks, ArrowDownLeft, ArrowUpRight, ArrowDownWideNarrow, Cable, Check, ChevronDown, Clock3, FileCode2, Layers3, List, ListFilter, PanelsTopLeft, Search, Users, Webhook, Wrench, X,
 } from 'lucide-react'
 import { html } from '../../lib/html'
 import type { ConnectorTimelineTarget } from '../../routes/paths'
@@ -15,6 +15,7 @@ import { ServiceMark, TimelineEvent } from './connector-timeline-event'
 import { repeatedCalls, streamItems, type TurnGroup } from './connector-timeline-turns'
 import { TurnRow } from './connector-timeline-turn'
 import { WorkTimeline, useConnectorWork } from './connector-work-view'
+import { ActivitySummaryPanel } from './activity-summary'
 import { TimelineColumns, type ColumnMode, type TimeScale, type TimelineAccounts } from './connector-timeline-columns'
 import { decisionStates } from './connector-decision-model'
 import type { DecisionControls } from './connector-decision-read'
@@ -192,6 +193,8 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   })
   const [openReceipts, toggleReceipt, setOpenReceipts] = useExpandedRows()
   const [beforeWaiting, setBeforeWaiting] = useState<TimelineFilters | null>(null)
+  const [summaryOpen, setSummaryOpen] = useState(false)
+  const summaryKeepers = useMemo(() => sources.map(source => source.name), [sources])
   const waiting = useMemo(() => received.filter(row => row.outcome === 'waiting').length, [received])
   const bar = useRef<HTMLDivElement>(null)
   const returnTo = useRef<HTMLButtonElement | null>(null)
@@ -545,6 +548,10 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
             }}>
             <${PanelsLeftBottom} size=${15} aria-hidden="true" />${workLink ? '내 보기로' : '작업별 보기'}
           </button>`}
+          ${!linked && summaryKeepers.length > 0 && html`<button type="button" className="ct-summary" aria-pressed=${summaryOpen}
+            title="기간 요약" onClick=${() => setSummaryOpen(!summaryOpen)}>
+            <${ChartColumn} size=${15} aria-hidden="true" />요약
+          </button>`}
           ${decisions && (waiting > 0 || beforeWaiting) && html`
             <button className="ct-waiting" type="button" aria-pressed=${!!beforeWaiting} onClick=${() => {
               setFilters(beforeWaiting ?? { flow: 'decision', outcome: 'waiting' })
@@ -711,6 +718,15 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
           </div>
         `}
       </div>
+      ${summaryOpen && !linked && html`<${ActivitySummaryPanel} keepers=${summaryKeepers} waiting=${decisions ? waiting : 0}
+        onWaiting=${() => {
+          setFilters({ flow: 'decision', outcome: 'waiting' })
+          setBeforeWaiting(beforeWaiting ?? filters)
+          returnToStart()
+          close()
+        }}
+        label=${(name: string) => accounts?.personal.get(name) ?? name}
+        onKeeper=${(name: string) => { patch({ keepers: [name] }); returnToStart() }} />`}
       ${counts.size > 1 && html`
         <nav className="ct-services" ref=${rail} aria-label="서비스별 활동">
           <button type="button" aria-pressed=${!filters.services?.length} onClick=${() => patch({ services: [] })}>

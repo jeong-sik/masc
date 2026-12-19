@@ -737,13 +737,17 @@ describe('workspaces/settings', () => {
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({
           default_route: 'coding',
+          spare_lane: 'backup',
           lanes: [
             { id: 'coding', declared: true, runtime_ids: ['zai.glm', 'openai.gpt'] },
             { id: 'review', declared: true, runtime_ids: ['anthropic.claude', 'zai.glm'], order: 'spread_by_keeper' },
+            { id: 'nightly', declared: true, runtime_ids: ['openai.gpt'] },
+            { id: 'backup', declared: true, runtime_ids: ['zai.glm'] },
           ],
           assignments: [
             { keeper: 'a', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'coding' } },
             { keeper: 'b', assignment_source: 'default', resolved: { kind: 'lane', id: 'coding' } },
+            { keeper: 'c', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'nightly' } },
           ],
         }))
       }
@@ -774,11 +778,19 @@ describe('workspaces/settings', () => {
       expect(list).not.toBeNull()
       return list!
     }, { timeout: 3000 })
+    // Every lane has a line; only the default route starts open.
+    const fold = (id: string) => lanes.querySelector<HTMLDetailsElement>(`[data-lane="${id}"] details`)!
+    expect([...lanes.querySelectorAll('[data-lane]')].map((node) => node.getAttribute('data-lane')))
+      .toEqual(['coding', 'review', 'nightly', 'backup'])
+    expect(['coding', 'review', 'nightly', 'backup'].map((id) => fold(id).open)).toEqual([true, false, false, false])
     const coding = lanes.querySelector('[data-lane="coding"]')!
     expect(coding.textContent).toContain('기본')
     expect(coding.textContent).toContain('Keeper 2')
     expect([...coding.querySelectorAll('ol .set-route-runtime')].map((node) => node.textContent))
       .toEqual(['zai.glm', 'openai.gpt'])
+    expect(fold('nightly').querySelector('summary')?.textContent).toContain('Keeper 1')
+    expect(fold('backup').querySelector('summary')?.textContent).toContain('예비')
+    expect(fold('backup').querySelector('summary')?.textContent).not.toContain('Keeper')
     // A spread lane starts each Keeper elsewhere, so it is a set, not a chain.
     const review = lanes.querySelector('[data-lane="review"]')!
     expect(review.querySelector('ol')).toBeNull()

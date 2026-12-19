@@ -169,6 +169,11 @@ val places_toml_path_for_base_path : base_path:string -> string
     named places, in {!operator_dir}. The file need not exist: no file means
     no places. *)
 
+val operator_context_json_path_for_base_path : base_path:string -> string
+(** Canonical [operator_context.json] path for an explicit workspace: the
+    operator's devices and their last values, in {!operator_dir}. The file
+    need not exist: no file means no devices. *)
+
 val keeper_toml_path_in_config_root : config_root:string -> string -> string
 (** [keeper_toml_path_in_config_root ~config_root name] is [keepers/<name>.toml]
     under {!keepers_dir_in_config_root}, whether or not the file exists. *)

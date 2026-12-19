@@ -409,6 +409,11 @@ let operator_dir ~base_path = Filename.concat (masc_root ~base_path) operator_di
 
 let places_toml_path_for_base_path ~base_path =
   Filename.concat (operator_dir ~base_path) places_toml_filename
+
+let operator_context_json_filename = "operator_context.json"
+
+let operator_context_json_path_for_base_path ~base_path =
+  Filename.concat (operator_dir ~base_path) operator_context_json_filename
 ;;
 
 let credentials_dirname = "credentials"

@@ -172,14 +172,14 @@ let recorded_writers session_dir =
 
 (* Without a sandbox factory the command stops before it runs, after its
    writers are recorded. *)
-let execute ctx =
+let execute ?(args = `Assoc [ "command", `String "true" ]) ctx =
   let descriptor =
     match Runtime.descriptor_for_internal "tool_execute" with
     | Some descriptor -> descriptor
     | None -> fail "execute descriptor missing"
   in
   ignore
-    (Runtime.handle ctx ~descriptor ~args:(`Assoc [ "command", `String "true" ])
+    (Runtime.handle ctx ~descriptor ~args
      : Masc.Keeper_tool_execution.t option)
 ;;
 
@@ -209,6 +209,34 @@ let test_command_writers_follow_where_it_runs () =
     "an SSH host's output is anyone's"
     true
     (same_writers [ L.Workspace; L.Unknown_writer ] (recorded_writers session_dir))
+;;
+
+let check_command_source ~admitted ~current ?override ~background expected () =
+  with_runtime @@ fun ctx session_dir ->
+  let module Factory = Masc.Keeper_sandbox_factory in
+  let meta =
+    { ctx.meta with
+      sandbox_profile = Keeper_types_profile_sandbox.Docker
+    ; network_mode = current
+    ; sandbox_image = Some "fixture-not-registered"
+    }
+  in
+  let factory =
+    Factory.create ~config:ctx.config ~meta:{ meta with network_mode = admitted }
+      ?default_network_override:override ()
+  in
+  Fun.protect ~finally:(fun () -> Factory.cleanup factory) @@ fun () ->
+  let cwd = Masc.Keeper_sandbox.host_root_abs_of_meta ~config:ctx.config meta in
+  (match Factory.resolve factory ~cwd with
+   | Runtime binding ->
+     check bool "the turn retains its own network selection" true
+       (binding.network_mode = Option.value override ~default:admitted)
+   | Remote_ssh_profile | No_factory -> fail "expected a guest binding");
+  start session_dir;
+  let args = `Assoc [ "argv", `List [ `String "true" ]; "run_in_background", `Bool background ] in
+  execute ~args { ctx with meta; turn_sandbox_factory = Some factory };
+  check bool "the command owner's network determines the recorded writer" true
+    (same_writers [expected] (recorded_writers session_dir))
 ;;
 
 let test_writers_a_handler_names_are_unknown_before_the_call () =
@@ -644,6 +672,18 @@ let () =
             test_unrecordable_call_does_not_run
         ; test_case "a command's writers follow where it runs" `Quick
             test_command_writers_follow_where_it_runs
+        ; test_case "foreground keeps the online turn binding" `Quick
+            (check_command_source ~admitted:Network_inherit ~current:Network_none
+               ~background:false L.Unknown_writer)
+        ; test_case "foreground keeps the offline turn binding" `Quick
+            (check_command_source ~admitted:Network_none ~current:Network_inherit
+               ~background:false L.Workspace)
+        ; test_case "foreground uses the factory's network override" `Quick
+            (check_command_source ~admitted:Network_none ~current:Network_none
+               ~override:Network_inherit ~background:false L.Unknown_writer)
+        ; test_case "background uses its own fresh factory" `Quick
+            (check_command_source ~admitted:Network_inherit ~current:Network_none
+               ~background:true L.Workspace)
         ; test_case "writers a handler names are unknown before the call" `Quick
             test_writers_a_handler_names_are_unknown_before_the_call
         ] )

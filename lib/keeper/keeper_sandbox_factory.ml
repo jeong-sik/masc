@@ -71,16 +71,15 @@ let in_playground_of_cwd (t : t) ~meta ~cwd =
   String.equal cwd_norm host_root
   || String.starts_with ~prefix:(host_root ^ "/") cwd_norm
 
+let execution_profile (t : t) =
+  let profile, network = Keeper_sandbox_runner.effective_sandbox_profile ~meta:t.meta in
+  profile, Option.value t.default_network_override ~default:network
+
 let resolve (t : t) ~cwd =
   with_lock t (fun () ->
     let meta = t.meta in
     let in_playground = in_playground_of_cwd t ~meta ~cwd in
-    let (effective_profile, effective_network) =
-      Keeper_sandbox_runner.effective_sandbox_profile ~meta
-    in
-    let actual_network =
-      Option.value t.default_network_override ~default:effective_network
-    in
+    let effective_profile, actual_network = execution_profile t in
     let resolve_guest guest_profile =
       let host_root =
         Keeper_sandbox.host_root_abs_of_meta ~config:t.config meta

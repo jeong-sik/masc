@@ -175,24 +175,10 @@ let handle_filesystem ?prepared_edit ?prepared_write ctx descriptor args =
 
 (* Shell IR mechanics live under the Execute owner; Grep workspace operations
    live under their own owner. Descriptor routing selects those owners here. *)
-let handle_shell_ir ctx ~(dispatch : Keeper_shell_tool_command.dispatch) descriptor
+let handle_shell_ir ctx ~(dispatch : Keeper_shell_tool_command.dispatch) ~defer descriptor
     args =
   match descriptor.Keeper_tool_descriptor.runtime_handler with
   | Tool_execute ->
-      (* [run_in_background] changes where the checked call runs, not what it
-         is: the endpoint, cwd and typed input are still checked on this turn,
-         and the rest is handed to the background owner. *)
-      let defer =
-        if Keeper_tool_execute_typed_input.requests_background args
-        then
-          Some
-            (Keeper_execute_background.defer
-               ?continuation_channel:ctx.continuation_channel
-               ~config:ctx.config
-               ~meta:ctx.meta
-               ~args)
-        else None
-      in
       (* [dispatch] routes a [masc] stage through this turn's context. A
          background run outlives the turn, so it has no turn to look a tool up
          in, and it refuses the stage as a lane without a turn does. *)
@@ -816,11 +802,23 @@ let after_the_call (ctx : context) ~descriptor call_effect answered =
    goes back ({!Keeper_tool_entry}): those known before the call, before it
    runs; those its handler names, after it ran. *)
 let rec handle ?prepared_edit ?prepared_write ctx ~descriptor ~args =
-  let call_effect =
-    Keeper_tool_effect.of_call
-      ~sandbox:(Keeper_sandbox_runner.effective_sandbox_profile ~meta:ctx.meta)
-      descriptor
-      args
+  (* Choose the owner once for both the session record and Execute. A
+     deferred command gets a new factory from the call's meta. A foreground
+     guest uses the turn's frozen factory, including its network override. *)
+  let defer =
+    if descriptor.Keeper_tool_descriptor.runtime_handler = Tool_execute
+       && Keeper_tool_execute_typed_input.requests_background args
+    then
+      Some (Keeper_execute_background.defer ?continuation_channel:ctx.continuation_channel
+              ~config:ctx.config ~meta:ctx.meta ~args)
+    else None
+  in
+  let sandbox =
+    match defer, ctx.turn_sandbox_factory with
+    | None, Some factory -> Keeper_sandbox_factory.execution_profile factory
+    | None, None | Some _, _ -> Keeper_sandbox_runner.effective_sandbox_profile ~meta:ctx.meta
+  in
+  let call_effect = Keeper_tool_effect.of_call ~sandbox descriptor args
   in
   match Keeper_tool_entry.before_call ~config:ctx.config ~meta:ctx.meta call_effect with
   | Error detail ->
@@ -833,7 +831,7 @@ let rec handle ?prepared_edit ?prepared_write ctx ~descriptor ~args =
     let run () =
       match descriptor.Keeper_tool_descriptor.executor with
       | Filesystem -> handle_filesystem ?prepared_edit ?prepared_write ctx descriptor args
-      | Shell_ir -> handle_shell_ir ctx ~dispatch:(handle ctx) descriptor args
+      | Shell_ir -> handle_shell_ir ctx ~dispatch:(handle ctx) ~defer descriptor args
       | In_process -> handle_in_process ctx descriptor args
     in
     (match run () with

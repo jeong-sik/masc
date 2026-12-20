@@ -132,7 +132,6 @@
 
 .dpv-btn:hover:not(:disabled) {
   background: var(--button-ghost-bg-hover);
-  border-color: var(--color-border-strong);
 }
 
 .dpv-btn:focus-visible {
@@ -156,7 +155,6 @@
 }
 
 .dpv-btn--active {
-  border-color: var(--color-accent-fg);
   background: var(--color-accent-soft);
   color: var(--color-accent-fg);
 }

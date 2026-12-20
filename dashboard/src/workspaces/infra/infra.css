@@ -840,8 +840,7 @@
 }
 
 .kst-btn[aria-pressed="true"] {
-  background: var(--bg-3);
-  border-color: var(--line-3);
+  background: var(--button-ghost-bg-pressed);
   color: var(--fg-1);
   font-weight: 600;
 }

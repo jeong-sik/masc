@@ -144,7 +144,7 @@
   margin: 0;
   background: var(--info-soft);
   color: var(--info-fg);
-  border: 1px solid var(--info-border);
+  border: 1px solid transparent;
   padding: var(--sp-1) var(--sp-2);
   min-height: 32px;
 }

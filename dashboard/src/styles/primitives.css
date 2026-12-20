@@ -689,7 +689,7 @@
   gap: var(--sp-1);
   min-height: var(--btn-h, 32px);
   padding: var(--sp-1) var(--sp-3);
-  border-radius: var(--radius-md);
+  border-radius: var(--button-radius);
   border: 1px solid transparent;
   font-size: var(--fs-12);
   font-weight: 500;
@@ -709,13 +709,12 @@
 
 .btn-ghost {
   border-color: var(--button-ghost-border);
-  background: var(--bg-2);
+  background: var(--button-ghost-bg);
   color: var(--button-ghost-fg);
 }
-.btn-ghost:where(:hover:not(:disabled)) { background: var(--bg-3); border-color: var(--line-2); }
+.btn-ghost:where(:hover:not(:disabled)) { background: var(--button-ghost-bg-hover); }
 .btn-ghost[aria-pressed="true"] {
   background: var(--button-ghost-bg-pressed);
-  border-color: var(--selection-border);
 }
 
 .btn-danger {
@@ -806,14 +805,6 @@
   min-height: var(--btn-h, 32px);
   padding: var(--sp-1) var(--sp-3);
   font-size: var(--fs-13);
-}
-
-.btn-lg {
-  min-height: var(--ctrl-h-lg, 40px);
-  padding: var(--sp-2) var(--sp-4);
-  border-radius: var(--radius-md);
-  font-size: var(--fs-14);
-  font-weight: 600;
 }
 
 .btn-block {
@@ -1499,9 +1490,9 @@
 .ap-select,
 .ap-textarea {
   min-width: 0;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--input-border);
-  background: var(--input-bg);
+  border: 1px solid var(--input-edge-border);
+  border-radius: var(--field-radius);
+  background-color: var(--field-bg);
   color: var(--input-fg);
   font-size: var(--fs-12);
   transition: border-color var(--t-fast) var(--ease), background-color var(--t-fast) var(--ease);
@@ -1547,7 +1538,7 @@ select:not([multiple]):is(:not([size]), [size=""], [size="0"], [size="1"]) {
 .ap-select:hover:not(:disabled),
 .ap-textarea:hover:not(:disabled),
 .ap-input:hover:not(:disabled) {
-  background-color: var(--input-bg-hover);
+  background-color: var(--field-bg-hover);
 }
 
 .ap-select:disabled,

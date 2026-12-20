@@ -110,7 +110,6 @@
 
 .hem-btn:hover:not(:disabled) {
   background: var(--button-ghost-bg-hover);
-  border-color: var(--color-border-strong);
 }
 
 .hem-btn:focus-visible {

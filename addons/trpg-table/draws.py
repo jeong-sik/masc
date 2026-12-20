@@ -47,4 +47,5 @@ def request(table: Table, ask: PictureAsk, prompt: str) -> dict[str, object]:
     """The host request for the picture [ask]."""
     return {"kind": "exact_output", "request_id": ask.request_id, "output": OUTPUT, "system": prompt,
             "messages": [{"role": "user", "text": json.dumps(scene_of(table, ask), ensure_ascii=False,
-                                                             sort_keys=True, separators=(",", ":"))}]}
+                                                             sort_keys=True, separators=(",", ":"))}],
+            "unconfigured": "refuse"}

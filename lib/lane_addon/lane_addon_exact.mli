@@ -5,7 +5,8 @@
     The record is keyed by the declaration id and the request id. A call runs
     in three steps. The runner first resolves the add-on lane; a lane that is
     unconfigured, off or without admitted slots is retained as a not-final
-    attempt, and nothing was sent. Then the request is retained and the call
+    attempt (or ends as [Not_allowed] when the request sets [unconfigured] to
+    [Refuse_when_unconfigured]), and nothing was sent. Then the request is retained and the call
     is entered. The call may wait for a provider admission permit; when it
     reaches its first generation dispatch, one attempt is marked as started
     and written, and the request is sent. Its outcome is written after. So a
@@ -30,6 +31,13 @@ type message = { role : role; text : string }
 (** Text conversation turns. System text belongs to [request.system]; tool
     messages and multimodal blocks are not accepted by this protocol. *)
 
+type unconfigured_policy =
+  | Wait_when_unconfigured
+  | Refuse_when_unconfigured
+(** What [run] does when the add-on lane is unconfigured, turned off, or has no
+    admitted model slots. Temporary slot holds and an unpublished lane registry
+    always wait as [Not_final]. *)
+
 type request = private
   { request_id : string
   ; output : string  (** A [world.exact_outputs] name. *)
@@ -38,16 +46,24 @@ type request = private
   ; schema : Yojson.Safe.t option
       (** Canonical request schema. Only an explicitly granted package output
           may use it; the package baseline remains mandatory. *)
+  ; unconfigured : unconfigured_policy
+      (** Defaults to [Wait_when_unconfigured] when omitted, [null], or ["wait"]. *)
   }
 
 val request_of_json : Yojson.Safe.t -> (request, string) result
 (** Exactly [kind = "exact_output"], [request_id], [output], [messages] and an
-    optional [system] and [schema]. A request schema must be a canonical JSON
+    optional [system], [schema] and [unconfigured]. A request schema must be a canonical JSON
     object; its dialect belongs to the consumer. Each message is exactly [{"role": "user"|"assistant",
-    "text": string}]. Unknown roles, extra or duplicate keys, a blank id or no
-    message are refused. Roles participate in the retained request digest. *)
+    "text": string}]. [unconfigured] is ["wait"], [null] or omitted for
+    [Wait_when_unconfigured], and ["refuse"] for [Refuse_when_unconfigured].
+    Unknown roles, unknown [unconfigured] values, extra or duplicate keys, a
+    blank id or no message are refused. Roles and [Refuse_when_unconfigured]
+    participate in the retained request digest. *)
 
 val request_to_json : request -> Yojson.Safe.t
+(** Omits ["unconfigured"] when [Wait_when_unconfigured] so existing request
+    bytes and SHA-256 digests remain unchanged; emits ["unconfigured": "refuse"]
+    when [Refuse_when_unconfigured]. *)
 
 val digest : request -> string
 (** SHA-256 of the request's canonical JSON. The same request id with a

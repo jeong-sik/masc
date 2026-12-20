@@ -438,9 +438,13 @@ picture beside the narration as the `draw` exact output.
   start when they differ.
 - The host checks the shapes, kinds, counts and ranges. The worker checks the
   rest: a colour written `#rrggbb`, a point's y inside the grid, a rectangle
-  that ends inside the grid. A picture it cannot keep, or one the host could
-  not bring, is written as `picture_refused` with the reason. A picture is
-  asked once, and never again.
+  that ends inside the grid. A picture request sets `"unconfigured": "refuse"`,
+  so when the `draw` lane is unconfigured, turned off, or has no admitted
+  slots in `runtime.toml`, the host immediately refuses it as `not_allowed`
+  with the configuration reason instead of stalling behind it; temporary slot
+  holds and lane registry transitions still wait. A picture it cannot keep, or
+  one the host could not bring, is written as `picture_refused` with the
+  reason. A picture is asked once, and never again.
 - The last pictures may come after the campaign ended, and after the next
   one opened: an ended campaign takes `picture_drawn` and `picture_refused`
   and nothing else, and keeps the time it ended at. The worker lists the
@@ -448,8 +452,10 @@ picture beside the narration as the `draw` exact output.
   the answer to that campaign's log. An answer may close any open picture of
   its campaign: one refused on the spot is written while older ones are
   still being drawn.
-- The `trpg/table` row carries `picture_open`: the round of the oldest open
-  picture and when it was asked, or null.
+- The `trpg/table` row carries `picture_open` (the round of the oldest open
+  picture and when it was asked, or null) and `picture_last_refused` (the
+  round, reason, and time of the latest refused picture of the campaign, or
+  null).
 
 ## What a restart costs
 

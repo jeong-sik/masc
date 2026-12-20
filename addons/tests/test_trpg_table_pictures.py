@@ -17,6 +17,7 @@ sys.path.insert(0, str(PACKAGE.parent))
 import draws  # noqa: E402
 import events as e  # noqa: E402
 import pictures  # noqa: E402
+import projection  # noqa: E402
 from campaign_folders import Campaigns  # noqa: E402
 from endings import GoalMissed, StoppedByOperator, Then  # noqa: E402
 from flow import Flow, Prompts, Refused  # noqa: E402
@@ -160,8 +161,9 @@ class Pictures(unittest.TestCase):
         scene_line = Log(Campaigns(self.state).root / "1").lines()[-1]
         self.assertEqual([type(event) for event in scene_line], [e.SceneNarrated, e.PictureRequested])
         request = table.request(pictures.OUTPUT)
-        self.assertEqual((request["request_id"], request["system"], "schema" in request),
-                         (f"draw-{table.table().campaign_id}-1", PROMPTS.draw, False))
+        self.assertEqual((request["request_id"], request["system"], request.get("unconfigured"), "schema" in request),
+                         (f"draw-{table.table().campaign_id}-1", PROMPTS.draw, "refuse", False))
+        self.assertNotIn("unconfigured", table.request("narrate") if "narrate" in table.outputs() else {})
         self.assertEqual(json.loads(str(request["messages"][0]["text"])),  # type: ignore[index]
                          {"premise": "두 도적이 감옥에서 깨어난다", "theme": table.table().theme,
                           "scene": {"round": 1, "narration": "지하 감옥", "situation": "잠긴 문"}})
@@ -266,6 +268,44 @@ class Pictures(unittest.TestCase):
         self.assertNotEqual(first, second)
         self.assertTrue(table.draw({"status": "timed_out"}))
         self.assertEqual(table.request(pictures.OUTPUT)["request_id"], second)
+
+    def test_unconfigured_draw_refuses_into_projection_and_does_not_stall_later_scenes_or_campaigns(self):
+        table = Harness(self.state)
+        self.assertNotIn("unconfigured", table.request("narrate"))
+        table.narrate(written())
+        first_campaign = table.table().campaign_id
+        first_draw = table.request(pictures.OUTPUT)
+        self.assertEqual(first_draw.get("unconfigured"), "refuse")
+        reason = "exact lane trpg-table/draw is not configured in runtime.toml"
+        self.assertTrue(table.draw({"status": "not_allowed", "reason": reason}))
+        refused = table.events()[-1]
+        assert isinstance(refused, e.PictureRefused)
+        self.assertEqual((refused.round_no, refused.reason), (1, f"the host answered not_allowed: {reason}"))
+        status = next(r["fields"] for r in projection.rows(table.table()) if r["lane_id"] == projection.TABLE)
+        self.assertIsNone(status["picture_open"])
+        self.assertEqual(status["picture_last_refused"],
+                         {"round": 1, "reason": f"the host answered not_allowed: {reason}", "at": 3.0})
+        # Subsequent scene in the same campaign advances and requests its own picture.
+        table.flow.write(table.flow.resolve(5.0))  # type: ignore[arg-type]
+        table.narrate(written())
+        second_draw = table.request(pictures.OUTPUT)
+        self.assertEqual(second_draw["request_id"], f"draw-{first_campaign}-2")
+        self.assertEqual(second_draw.get("unconfigured"), "refuse")
+        self.assertTrue(table.draw({"status": "not_allowed", "reason": reason}))
+        # A newly opened campaign starts with no stale refusal and requests its own picture.
+        table.flow.write(table.flow.end(6.0))  # type: ignore[arg-type]
+        opened = table.flow.open("request-2", "다음 이야기", "탈출한다", Then.STOP, "ko", (BRIN,), 7.0, pictures=True)
+        assert not isinstance(opened, Refused)
+        table.flow.write(opened)
+        table.narrate(written())
+        new_campaign = table.table().campaign_id
+        self.assertNotEqual(new_campaign, first_campaign)
+        new_draw = table.request(pictures.OUTPUT)
+        self.assertEqual(new_draw["request_id"], f"draw-{new_campaign}-1")
+        self.assertEqual(new_draw.get("unconfigured"), "refuse")
+        new_status = next(r["fields"] for r in projection.rows(table.table()) if r["lane_id"] == projection.TABLE)
+        self.assertEqual(new_status["picture_open"], {"round": 1, "asked_at": 2.0})
+        self.assertIsNone(new_status["picture_last_refused"])
 
     def test_a_picture_refused_on_the_spot_is_written_while_an_older_one_is_drawn(self):
         """The second scene's request does not fit, the first scene's picture is still open."""

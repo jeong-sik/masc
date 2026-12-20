@@ -3,7 +3,7 @@ open Result.Syntax
 type role = User | Assistant
 type message = { role : role; text : string }
 
-let request_keys = [ "kind"; "request_id"; "output"; "system"; "messages"; "schema" ]
+let request_keys = [ "kind"; "request_id"; "output"; "system"; "messages"; "schema"; "unconfigured" ]
 
 let message_of_json = function
   | `Assoc fields when List.sort String.compare (List.map fst fields) = [ "role"; "text" ] ->
@@ -21,6 +21,10 @@ let message_to_json message =
   `Assoc [ "role", `String (match message.role with User -> "user" | Assistant -> "assistant")
          ; "text", `String message.text ]
 
+type unconfigured_policy =
+  | Wait_when_unconfigured
+  | Refuse_when_unconfigured
+
 (* Every request in this file comes from [Request.of_json]: the record is
    private here as it is in the interface. [of_json] keeps the schema
    canonical, so two requests with equal canonical bodies write the same JSON
@@ -32,6 +36,7 @@ module Request : sig
     ; system : string option
     ; messages : message list
     ; schema : Yojson.Safe.t option
+    ; unconfigured : unconfigured_policy
     }
   val of_json : Yojson.Safe.t -> (t, string) result
 end = struct
@@ -41,6 +46,7 @@ end = struct
     ; system : string option
     ; messages : message list
     ; schema : Yojson.Safe.t option
+    ; unconfigured : unconfigured_policy
     }
 
   let of_json = function
@@ -89,7 +95,13 @@ end = struct
         | None -> Ok None
         | Some (`Assoc _ as schema) -> Lane_addon_action.canonical schema |> Result.map Option.some
         | Some _ -> Error "request schema must be a JSON object" in
-      Ok { request_id; output; system; messages; schema }
+      let* unconfigured =
+        match List.assoc_opt "unconfigured" fields with
+        | None | Some `Null | Some (`String "wait") -> Ok Wait_when_unconfigured
+        | Some (`String "refuse") -> Ok Refuse_when_unconfigured
+        | Some _ -> Error "unconfigured must be wait or refuse"
+      in
+      Ok { request_id; output; system; messages; schema; unconfigured }
     | _ -> Error "an exact_output request must be an object"
 end
 
@@ -99,6 +111,7 @@ type request = Request.t = private
   ; system : string option
   ; messages : message list
   ; schema : Yojson.Safe.t option
+  ; unconfigured : unconfigured_policy
   }
 
 let request_of_json = Request.of_json
@@ -111,7 +124,10 @@ let request_to_json request =
      ]
      @ (match request.system with None -> [] | Some system -> [ "system", `String system ])
      @ [ "messages", `List (List.map message_to_json request.messages) ]
-     @ (match request.schema with None -> [] | Some schema -> ["schema",schema]))
+     @ (match request.schema with None -> [] | Some schema -> ["schema",schema])
+     @ (match request.unconfigured with
+        | Wait_when_unconfigured -> []
+        | Refuse_when_unconfigured -> [ "unconfigured", `String "refuse" ]))
 
 let digest request = Lane_addon_store.digest (Yojson.Safe.to_string (request_to_json request))
 
@@ -1507,9 +1523,18 @@ let run ~store ~declaration_id ~(package : Lane_addon_types.package) ~runner ~au
           match runner ~before_dispatch ~admission_class:authorization.admission_class ~lane_key ~schema
                   ~size_refused:(size_refused_slots ~schema proofs) request with
           | Error unavailable ->
-            let reason = Lane_unavailable unavailable in
-            let* () = save {previous with attempts = previous.attempts @ [Deferred reason]} in
-            Ok (Not_final reason)
+            (match request.unconfigured, unavailable with
+             | Refuse_when_unconfigured, Lane_unconfigured ->
+               deny ("exact lane " ^ lane_key ^ " is not configured in runtime.toml")
+             | Refuse_when_unconfigured, Lane_off ->
+               deny ("exact lane " ^ lane_key ^ " is turned off in runtime.toml")
+             | Refuse_when_unconfigured, No_admitted_slots ->
+               deny ("exact lane " ^ lane_key ^ " has no admitted model slots in runtime.toml")
+             | Wait_when_unconfigured, (Lane_unconfigured | Lane_off | No_admitted_slots | Every_slot_held _ | Lane_registry_unavailable _)
+             | Refuse_when_unconfigured, (Every_slot_held _ | Lane_registry_unavailable _) ->
+               let reason = Lane_unavailable unavailable in
+               let* () = save {previous with attempts = previous.attempts @ [Deferred reason]} in
+               Ok (Not_final reason))
           | Ok call ->
             (* The request is retained before the first provider call. *)
             let* () = match retained with

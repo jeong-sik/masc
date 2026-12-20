@@ -122,6 +122,15 @@ class PictureAsk:
 
 
 @dataclass(frozen=True, slots=True)
+class PictureRefusal:
+    """The latest picture refused for this campaign, and why."""
+
+    round_no: int
+    reason: str
+    at: float
+
+
+@dataclass(frozen=True, slots=True)
 class Table:
     campaign_id: str
     premise: str
@@ -158,11 +167,12 @@ class Table:
     told: Told | None
     # The proposal the campaign opened from, if it opened from one.
     design: ProposalId | None
-    # Whether the campaign draws its scenes, the pictures asked and still open, oldest first, and
-    # the last round a picture was asked for.
+    # Whether the campaign draws its scenes, the pictures asked and still open, oldest first,
+    # the last round a picture was asked for, and the latest refused picture if any.
     pictures: bool
     drawing: tuple[PictureAsk, ...]
     pictured: int
+    last_refused: PictureRefusal | None
 
     @property
     def scene(self) -> Scene | None:
@@ -230,7 +240,7 @@ def step(table: Table, event: Event) -> Table:
             raise LogError("pictures are chosen once, with the open, after the campaign and its design")
         case PictureRequested():
             return asked_picture(table, event)
-        case PictureDrawn() | PictureRefused():
+        case PictureDrawn():
             # Any open picture may be answered: one refused on the spot is answered in the write that
             # asks it, while older ones are still being drawn.
             left = tuple(ask for ask in table.drawing
@@ -240,6 +250,12 @@ def step(table: Table, event: Event) -> Table:
             # A picture plays nothing, so it leaves the time of the last play: an ended campaign keeps the
             # time it ended at (tally.py), however late its last picture comes.
             return replace(table, drawing=left)
+        case PictureRefused():
+            left = tuple(ask for ask in table.drawing
+                         if (ask.request_id, ask.round_no) != (event.request_id, event.round_no))
+            if len(left) == len(table.drawing):
+                raise LogError(f"{event.request_id} of round {event.round_no} answers no open picture")
+            return replace(table, drawing=left, last_refused=PictureRefusal(event.round_no, event.reason, event.at))
         case NarrationRequested():
             # The first ask for the scene after a round counts what the round came to. The refusal
             # stands until a scene is narrated: the model is told what was wrong with its last answer.
@@ -447,7 +463,7 @@ def opened(first: Event) -> Table:
                   pending=None, refusals=0, rounds_closed=0, narrations_refused=0, stall=None, decision=None,
                   operator_ask=None, ended=None, opened_at=first.at, at=first.at, closed=closed, resolving=False,
                   goal_track=0, danger_track=0, settled=0, results=(), decided=None, told=None, design=None,
-                  pictures=False, drawing=(), pictured=0)
+                  pictures=False, drawing=(), pictured=0, last_refused=None)
     for member in first.characters:
         scored(table.ruleset, member.seat, member.abilities)
     return table

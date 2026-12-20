@@ -12,13 +12,23 @@ from trpg_table_install_case import ADDONS, PLAYER_SKILL, REPO, InstallCase, imp
 # The JSON Schema keywords the host reads in an action schema; any other keyword stops the worker
 # as it attaches. Read from the host, so a keyword it learns or drops changes the test with it.
 HOST_ACTION_SCHEMA = REPO / "lib" / "lane_addon" / "lane_addon_action.ml"
+HOST_INPUT_BOUNDS = REPO / "lib" / "tool_input_contract" / "tool_input_bounds.ml"
 
 
 def host_schema_keys() -> frozenset[str]:
-    block = re.search(r"let schema_keys = \[(.*?)\]", HOST_ACTION_SCHEMA.read_text(encoding="utf-8"), re.S)
+    action_text = HOST_ACTION_SCHEMA.read_text(encoding="utf-8")
+    block = re.search(r"let schema_keys = \[(.*?)\](?:\s*@\s*Tool_input_bounds\.keyword_names)?", action_text, re.S)
     if block is None:
         raise AssertionError(f"{HOST_ACTION_SCHEMA} no longer names schema_keys")
-    return frozenset(re.findall(r'"([A-Za-z]+)"', block.group(1)))
+    keys = set(re.findall(r'"([A-Za-z]+)"', block.group(1)))
+    if "Tool_input_bounds.keyword_names" in block.group(0):
+        bounds_text = HOST_INPUT_BOUNDS.read_text(encoding="utf-8")
+        for fn in ("numeric_keyword_json_name", "count_keyword_json_name"):
+            fn_block = re.search(rf"let {fn} = function\b(.*?);;", bounds_text, re.S)
+            if fn_block is None:
+                raise AssertionError(f"{HOST_INPUT_BOUNDS} no longer names {fn}")
+            keys.update(re.findall(r'->\s*"([A-Za-z]+)"', fn_block.group(1)))
+    return frozenset(keys)
 
 
 def keywords_outside(schema: object, allowed: frozenset[str], path: str) -> list[str]:

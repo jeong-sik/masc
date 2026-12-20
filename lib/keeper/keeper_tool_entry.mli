@@ -4,12 +4,6 @@
     writers could not be recorded does not run: refusing it afterwards would
     leave its effect done and invite the model to do it again. *)
 
-val call_network :
-  Keeper_meta_contract.keeper_meta -> Keeper_types_profile_sandbox.network_mode option
-(** The network a command call runs under (§3.4). The sandbox profile decides
-    where a command runs: an SSH endpoint's host is no sandbox masc closes, so
-    its network is not known. *)
-
 val record :
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->

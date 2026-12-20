@@ -18,6 +18,7 @@ Extraction "keeper_sandbox_profile_laws.ml"
   default_network_mode_for_profile
   observation_run_rejection
   network_mode_rejection
+  command_is_offline
   runs_in_disposable_guest
   tree_location_of_profile
   Evidence.select

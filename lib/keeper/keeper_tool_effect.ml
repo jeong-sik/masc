@@ -19,19 +19,13 @@ let nothing = Before_call []
 let unknown = Before_call [ L.Unknown_writer ]
 let workspace = Before_call [ L.Workspace ]
 
-let sandbox_network = function
-  | Keeper_types_profile_sandbox.Network_none -> L.Network_none
-  | Keeper_types_profile_sandbox.Network_inherit -> L.Network_inherit
-  | Keeper_types_profile_sandbox.Network_policy -> L.Network_policy
-;;
-
-let of_call ~network_mode (descriptor : D.t) input =
+let of_call ~sandbox:(profile, mode) (descriptor : D.t) input =
   let name = descriptor.D.internal_name in
   match descriptor.D.runtime_handler with
   | D.Tool_lane_addon (_ : Lane_addon_tool_export.t) -> known L.Writes_outside unknown
   | D.Tool_execute ->
     known L.Runs_code
-      (Before_call (L.command_writers (Option.map sandbox_network network_mode)))
+      (Before_call (L.command_writers (Keeper_types_profile_sandbox.command_is_offline profile mode)))
   | D.Tool_search_files | D.Tool_read_file -> known L.Within workspace
   | D.Tool_edit_file | D.Tool_write_file | D.Tool_ide_annotate -> known L.Persists nothing
   | D.Tool_lane_status | D.Tool_context_status | D.Tool_skill_validate

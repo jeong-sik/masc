@@ -818,7 +818,7 @@ let after_the_call (ctx : context) ~descriptor call_effect answered =
 let rec handle ?prepared_edit ?prepared_write ctx ~descriptor ~args =
   let call_effect =
     Keeper_tool_effect.of_call
-      ~network_mode:(Keeper_tool_entry.call_network ctx.meta)
+      ~sandbox:(Keeper_sandbox_runner.effective_sandbox_profile ~meta:ctx.meta)
       descriptor
       args
   in

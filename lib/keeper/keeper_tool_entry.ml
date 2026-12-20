@@ -1,12 +1,5 @@
 module L = Outside_text_laws
 
-let call_network (meta : Keeper_meta_contract.keeper_meta) =
-  match meta.sandbox_profile with
-  | Keeper_types_profile_sandbox.Docker | Keeper_types_profile_sandbox.Micro_vm ->
-    Some meta.network_mode
-  | Keeper_types_profile_sandbox.Remote_ssh -> None
-;;
-
 let trace_session_dir ~config trace_id =
   Filename.concat (Keeper_fs.session_store_path config) trace_id
 ;;

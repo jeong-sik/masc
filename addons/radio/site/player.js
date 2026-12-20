@@ -177,10 +177,19 @@
   const vuModeEl = document.getElementById("vu-mode");
   const vuDbEl = document.getElementById("vu-db");
   const booth = document.getElementById("video-booth");
+  const boothSlot = document.getElementById("video-booth-slot") || booth?.parentElement || null;
   const template = booth?.querySelector?.("template");
   if (template && !booth.shadowRoot) booth.attachShadow({ mode: "open" }).append(template.content);
+  const dockBar = (booth?.shadowRoot || document).getElementById("dock-bar");
   const ytStage = (booth?.shadowRoot || document).getElementById("yt-stage");
   const ytMount = () => document.getElementById("yt-mount") || ytStage;
+  let pipWindow = null;
+  let pipTitleEl = null;
+  let pipStatusEl = null;
+  let pipMuteBtn = null;
+  let isPopupMini = false;
+  let dockDismissedFor = null;
+  let slotVisibleRatio = 1;
   const spotifyStage = document.getElementById("spotify-stage");
   const spotifySync = document.getElementById("spotify-sync-btn");
   const embedStage = document.getElementById("embed-stage");
@@ -952,6 +961,7 @@
       } catch (_) {}
     }
     if (ytStage) ytStage.hidden = true;
+    updateDockState();
   }
 
   async function providerReady(promise) {
@@ -1641,14 +1651,15 @@
     }
   }
 
-  function ensureYouTubePlayer() {
+  function ensureYouTubePlayer(targetWin = stageWin()) {
     if (ytPlayer) return Promise.resolve(ytPlayer);
     if (ytInitPromise) return ytInitPromise;
     const pending = loadYouTubeAPI().then((YT) => new Promise((resolve, reject) => {
       if (pending !== ytInitPromise) return reject(new Error("YouTube initialization retired"));
-      let target = document.getElementById("yt-player");
+      const doc = targetWin?.document || stageDoc();
+      let target = doc.getElementById?.("yt-player") || document.getElementById("yt-player");
       if (!target && ytStage) {
-        target = document.createElement("div");
+        target = doc.createElement("div");
         target.id = "yt-player";
         ytMount().textContent = "";
         ytMount().appendChild(target);
@@ -1670,8 +1681,9 @@
       }
       const initTimer = window.setTimeout(() => fail("YouTube player ready timed out"), 10000);
       cancelYouTubeInit = () => fail("YouTube initialization retired");
+      const PlayerCtor = targetWin?.YT?.Player || YT.Player;
 
-      p = new YT.Player(target, {
+      p = new PlayerCtor(target, {
         width: "100%",
         height: "100%",
         playerVars: {
@@ -3263,8 +3275,156 @@
     else stream(canBuffer);
   }
 
+  function stageDoc() {
+    return ytStage?.ownerDocument || document;
+  }
+
+  function stageWin() {
+    return stageDoc().defaultView || window;
+  }
+
+  function currentTrackLabel() {
+    const seg = lastSyncOnAir?.playing;
+    if (seg?.title) return seg.title;
+    const tr = seg?.track;
+    return [tr?.artist, tr?.title].filter(Boolean).join(" – ") || document.title || "Live Radio";
+  }
+
+  function syncPipUi() {
+    if (!pipWindow) return;
+    if (pipTitleEl) pipTitleEl.textContent = currentTrackLabel();
+    if (pipStatusEl) {
+      const statusEl = document.getElementById("listening-status");
+      pipStatusEl.textContent = statusEl?.textContent || (tuned ? "LIVE" : "");
+    }
+    if (pipMuteBtn) {
+      const isKo = listening?.isKorean;
+      pipMuteBtn.textContent = muted ? (isKo ? "음소거 해제" : "Unmute") : (isKo ? "음소거" : "Mute");
+    }
+  }
+
+  function updateDockState() {
+    if (!booth) return false;
+    const shouldDock = Boolean(
+      tuned && activeSource === "youtube" && !pipWindow && !isPopupMini
+      && dockDismissedFor !== activeSegId && slotVisibleRatio < 0.5
+    );
+    booth.classList?.toggle?.("is-docked", shouldDock);
+    boothSlot?.classList?.toggle?.("has-docked", shouldDock);
+    if (dockBar) dockBar.hidden = !shouldDock;
+    const dockTitle = document.getElementById("dock-title");
+    if (dockTitle && shouldDock) dockTitle.textContent = currentTrackLabel();
+    syncPipUi();
+    return shouldDock;
+  }
+
+  function remountYouTubeForWindow(targetWin) {
+    if (!tuned || activeSource !== "youtube" || !ytVideoId || !ytClock) return;
+    const offset = Math.max(0, Math.floor(ytClock.position()));
+    if (ytPlayer) {
+      const old = ytPlayer;
+      ytPlayer = null;
+      ytLoadSeq = null;
+      ytLoadKey = null;
+      ytInitPromise = null;
+      resetYouTubeMount(old);
+    }
+    const mySeq = seq;
+    const vid = ytVideoId;
+    const prevClock = ytClock;
+    const clock = { ...prevClock, position: () => Math.max(offset, prevClock.position()) };
+    playYouTube(vid, clock, mySeq, targetWin).catch(() => youtubeFailed(mySeq));
+  }
+
+  function restoreFromPip() {
+    const win = pipWindow;
+    if (!win) return;
+    pipWindow = null;
+    pipTitleEl = null;
+    pipStatusEl = null;
+    pipMuteBtn = null;
+    if (booth && boothSlot && booth.parentElement !== boothSlot) {
+      boothSlot.appendChild(booth);
+    }
+    updateDockState();
+    remountYouTubeForWindow(window);
+  }
+
+  async function openMiniPlayer(channel) {
+    if (pipWindow && !pipWindow.closed) {
+      try { pipWindow.focus?.(); } catch (_) {}
+      return { mode: "pip", active: true };
+    }
+    if (typeof window.documentPictureInPicture?.requestWindow === "function" && booth) {
+      const win = await window.documentPictureInPicture.requestWindow({ width: 360, height: 360 });
+      pipWindow = win;
+      const doc = win.document;
+      if (doc.head && doc.createElement) {
+        const link = doc.createElement("link");
+        link.rel = "stylesheet";
+        link.href = new URL("/dial.css", window.location?.origin || "http://127.0.0.1").href;
+        doc.head.appendChild(link);
+      }
+      if (doc.body) doc.body.className = "pip-body";
+      const shell = doc.createElement("div");
+      shell.className = "pip-shell";
+      const head = doc.createElement("div");
+      head.className = "pip-head";
+      pipTitleEl = doc.createElement("p");
+      pipTitleEl.className = "pip-title";
+      pipStatusEl = doc.createElement("p");
+      pipStatusEl.className = "pip-status";
+      head.appendChild(pipTitleEl);
+      head.appendChild(pipStatusEl);
+      shell.appendChild(head);
+      booth.classList?.remove?.("is-docked");
+      boothSlot?.classList?.remove?.("has-docked");
+      if (dockBar) dockBar.hidden = true;
+      shell.appendChild(booth);
+      const actions = doc.createElement("div");
+      actions.className = "pip-actions";
+      const isKo = listening?.isKorean;
+      pipMuteBtn = doc.createElement("button");
+      pipMuteBtn.type = "button";
+      pipMuteBtn.className = "btn-secondary";
+      pipMuteBtn.addEventListener?.("click", () => {
+        window.RadioPlayer?.toggleMute?.();
+        syncPipUi();
+      });
+      const backBtn = doc.createElement("button");
+      backBtn.type = "button";
+      backBtn.className = "btn-secondary";
+      backBtn.textContent = isKo ? "탭으로 돌아가기" : "Return to tab";
+      backBtn.addEventListener?.("click", () => {
+        restoreFromPip();
+        try { win.close?.(); } catch (_) {}
+      });
+      actions.appendChild(pipMuteBtn);
+      actions.appendChild(backBtn);
+      shell.appendChild(actions);
+      doc.body?.appendChild?.(shell);
+      syncPipUi();
+      doc.addEventListener?.("visibilitychange", refreshVideoView);
+      win.addEventListener?.("resize", refreshVideoView);
+      win.addEventListener?.("scroll", refreshVideoView, { passive: true });
+      win.addEventListener?.("pagehide", restoreFromPip, { once: true });
+      remountYouTubeForWindow(win);
+      return { mode: "pip", active: true };
+    }
+    const ch = encodeURIComponent(channel || activeChannelId || "main");
+    const popupUrl = `/?mini=1&ch=${ch}`;
+    const popup = window.open?.(popupUrl, "masc-radio-mini", "popup=yes,width=380,height=420");
+    if (popup) {
+      tuned = false;
+      stopAll();
+      rememberListening();
+      return { mode: "popup", stoppedOpener: true };
+    }
+    return { mode: "blocked", stoppedOpener: false };
+  }
+
   function videoVisible() {
-    if (document.visibilityState === "hidden") return false;
+    if (stageDoc().visibilityState === "hidden") return false;
     if (!ytStage?.getBoundingClientRect) return true;
     // The stage reserves the full frame size even before the API is ready.
     // Measure it in place, without scrolling the listener back to the dial.
@@ -3278,11 +3438,12 @@
   function frameVisible(box) {
     // Pinch zoom and a mobile keyboard can shrink or pan the visible
     // area without changing the layout viewport used by the observer.
-    const view = window.visualViewport;
+    const win = stageWin();
+    const view = win.visualViewport;
     const left = view?.offsetLeft ?? 0;
     const top = view?.offsetTop ?? 0;
-    const width = Math.min(box.right, left + (view?.width ?? window.innerWidth)) - Math.max(box.left, left);
-    const height = Math.min(box.bottom, top + (view?.height ?? window.innerHeight)) - Math.max(box.top, top);
+    const width = Math.min(box.right, left + (view?.width ?? win.innerWidth)) - Math.max(box.left, left);
+    const height = Math.min(box.bottom, top + (view?.height ?? win.innerHeight)) - Math.max(box.top, top);
     return box.width >= 200 && box.height >= 200
       && width > 0 && height > 0 && 2 * width * height > box.width * box.height;
   }
@@ -3328,11 +3489,21 @@
     window.visualViewport?.addEventListener("scroll", refreshVideoView);
     if (window.IntersectionObserver) {
       new window.IntersectionObserver(refreshVideoView, { threshold: [0, 0.5, 0.501, 1] }).observe(ytStage);
+      if (boothSlot && boothSlot !== ytStage) {
+        new window.IntersectionObserver((entries) => {
+          const entry = entries && entries[entries.length - 1];
+          if (entry && Number.isFinite(entry.intersectionRatio)) {
+            slotVisibleRatio = entry.intersectionRatio;
+            updateDockState();
+          }
+          refreshVideoView();
+        }, { threshold: [0, 0.5, 1] }).observe(boothSlot);
+      }
     }
     if (window.ResizeObserver) new window.ResizeObserver(refreshVideoView).observe(ytStage);
   }
 
-  async function playYouTube(videoId, clock, mySeq) {
+  async function playYouTube(videoId, clock, mySeq, targetWin = stageWin()) {
     if (!VIDEO_RE.test(videoId)) return;
     const retry = currentYouTubeRetry();
     ytRetry = retry;
@@ -3345,6 +3516,7 @@
     if (!videoVisible()) return waitForVideoView();
     ytWaitingForView = false;
     if (ytStage) ytStage.hidden = false;
+    updateDockState();
     // YouTube error and blocked events carry no load ID. Give consecutive
     // songs distinct iframe owners so late events cannot fail the next song.
     const loadKey = JSON.stringify([activeChannelId, activeSegId, videoId]);
@@ -3395,7 +3567,7 @@
     } else {
       // A tab return can retire this caller while its replacement frame
       // initializes. The next poll must inherit the failure as well as success.
-      const ready = retry?.initializing || ensureYouTubePlayer();
+      const ready = retry?.initializing || ensureYouTubePlayer(targetWin);
       if (retry?.replace) retry.initializing = ready;
       p = await ready;
       if (retry?.replace) retry.initializing = null;
@@ -3680,6 +3852,23 @@
     providerReadyMs: PROVIDER_READY_MS,
     youtubeLoadedFraction,
     frameVisible,
+    videoVisible,
+    openMiniPlayer,
+    closeMiniPlayer: restoreFromPip,
+    isMiniPlayerOpen: () => Boolean(pipWindow && !pipWindow.closed),
+    isDocked: () => Boolean(booth?.classList?.contains?.("is-docked")),
+    undock() {
+      dockDismissedFor = activeSegId;
+      updateDockState();
+    },
+    setMiniMode(on) {
+      isPopupMini = Boolean(on);
+      updateDockState();
+    },
+    setSlotRatio(ratio) {
+      if (Number.isFinite(ratio)) slotVisibleRatio = ratio;
+      updateDockState();
+    },
     suspendForReport() {
       // Detach the pause from its player. An old widget can finish
       // buffering and start itself even after a listener pressed Pause.

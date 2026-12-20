@@ -706,6 +706,10 @@ body {
   margin-top: 10px;
 }
 
+#video-booth-slot.has-docked {
+  min-height: 214px;
+}
+
 #video-booth::part(stage) {
   width: min(100%, 240px * 16 / 9);
   margin: 14px auto 0;
@@ -715,6 +719,168 @@ body {
   aspect-ratio: 16 / 9;
   min-height: 200px;
   max-height: 240px;
+}
+
+#video-booth.is-docked {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 40;
+  width: 320px;
+  border-radius: 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+
+#video-booth.is-docked::part(dock) {
+  display: block;
+}
+
+#video-booth.is-docked::part(stage) {
+  width: 320px;
+  height: 200px;
+  min-width: 200px;
+  min-height: 200px;
+  max-height: none;
+  margin: 0;
+  border-radius: 0;
+  aspect-ratio: auto;
+}
+
+.dock-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--panel-alt);
+  border-bottom: 1px solid var(--border);
+  font-size: 0.78rem;
+}
+
+.dock-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-weight: 600;
+  min-width: 0;
+  flex: 1;
+}
+
+.dock-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.dock-btn {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.dock-btn:hover {
+  border-color: var(--accent);
+}
+
+/* Always-on-top Document PiP layout */
+.pip-body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+}
+
+.pip-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  min-height: 100vh;
+}
+
+.pip-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pip-title {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pip-status {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.pip-shell #video-booth::part(stage) {
+  width: 320px;
+  height: 200px;
+  min-width: 200px;
+  min-height: 200px;
+  max-height: none;
+  margin: 0 auto;
+  aspect-ratio: auto;
+}
+
+.pip-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: auto;
+}
+
+/* Compact popup mini-player fallback (?mini=1) */
+body.is-mini .masthead,
+body.is-mini .channel-bar,
+body.is-mini .sidebar,
+body.is-mini .script-card,
+body.is-mini .listen-panel,
+body.is-mini .up-next,
+body.is-mini .listener-mix,
+body.is-mini .weather,
+body.is-mini #listen-help,
+body.is-mini #preferred-player,
+body.is-mini #mini-player-btn {
+  display: none !important;
+}
+
+body.is-mini .shell {
+  max-width: 380px;
+  padding: 10px;
+}
+
+body.is-mini .grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+body.is-mini .card.deck {
+  padding: 10px;
+}
+
+body.is-mini #video-booth::part(stage) {
+  width: 320px;
+  height: 200px;
+  min-width: 200px;
+  min-height: 200px;
+  max-height: none;
+  margin: 8px auto 0;
+  aspect-ratio: auto;
 }
 
 #yt-mount { display: contents; }

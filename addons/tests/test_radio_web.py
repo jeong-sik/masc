@@ -3072,6 +3072,23 @@ run().then(() => console.log("SCRIPT_HISTORY_UI_OK")).catch((e) => { console.err
         self.assertIn("connect-src 'self' https://*.apple.com https://*.mzstatic.com", CSP_WITH_APPLE)
         self.assertIn("worker-src 'self' blob:", CSP_WITH_APPLE)
 
+    def test_static_files_have_no_inline_styles_or_scripts(self):
+        import re
+        from web import SITE_DIR, STATIC_FILES
+        inline_style = re.compile(r"\bstyle\s*=", re.IGNORECASE)
+        style_tag = re.compile(r"<\s*style\b", re.IGNORECASE)
+        inline_script = re.compile(r"<\s*script\b(?![^>]*\bsrc=)", re.IGNORECASE)
+        seen: set[str] = set()
+        for fname, _ctype in STATIC_FILES.values():
+            if fname in seen or fname.endswith(".svg"):
+                continue
+            seen.add(fname)
+            content = (SITE_DIR / fname).read_text(encoding="utf-8")
+            self.assertIsNone(inline_style.search(content), f"inline style= found in {fname}")
+            self.assertIsNone(style_tag.search(content), f"<style> tag found in {fname}")
+            if fname.endswith(".html"):
+                self.assertIsNone(inline_script.search(content), f"inline <script> found in {fname}")
+
 
 if __name__ == "__main__":
     unittest.main()

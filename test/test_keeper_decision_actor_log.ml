@@ -579,7 +579,7 @@ let test_published_tool_approval_is_already_registered
             responses := dispatch_post ~sw ~clock ~state ~headers
               ~path:"/api/v1/keepers/tool-approval" ~body :: !responses
         | _ -> ())
-      ~redact_text:Fun.id ~clock ~base_path ~keeper_name:keeper ~timeout_sec:0.05
+      ~redact_text:Fun.id ~clock ~base_path ~keeper_name:keeper ~timeout_sec:(Some 0.05)
   in
   let invocation = Agent_core.Tool_contract.Invocation.create
     ~tool_use_id:"publication-call" ~turn:1
@@ -631,7 +631,7 @@ let test_tool_approval_cannot_answer_a_replacement
         | Keeper_chat_events.Tool_approval_requested _ ->
             requests := Keeper_chat_event_log.keeper_chat_event_to_json event :: !requests
         | _ -> ())
-      ~redact_text:Fun.id ~clock ~base_path ~keeper_name:keeper ~timeout_sec:5.0
+      ~redact_text:Fun.id ~clock ~base_path ~keeper_name:keeper ~timeout_sec:(Some 5.0)
   in
   let call_id = "recycled-call" in
   let ask file =

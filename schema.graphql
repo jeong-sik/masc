@@ -3981,7 +3981,7 @@ type KeeperToolApproval implements Node {
   question: String!
   because: String!
   askedAt: Float!
-  timeoutSec: Float!
+  timeoutSec: Float
   pushedToOperator: Boolean
 }
 

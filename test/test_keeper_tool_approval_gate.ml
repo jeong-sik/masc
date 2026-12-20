@@ -51,7 +51,7 @@ let with_gate ?(redact_text = Fun.id) ~timeout_sec f =
         Gate.create ~redact_text ~registry
           ~late_approvals:(Masc.Keeper_late_approval.create ())
           ~publish:(Keeper_chat_events_publish.publish events)
-          ~clock ~base_path:workspace ~keeper_name:keeper ~timeout_sec
+          ~clock ~base_path:workspace ~keeper_name:keeper ~timeout_sec:(Some timeout_sec)
       in
       f ~clock ~registry ~events ~gate)
 
@@ -291,6 +291,38 @@ let test_cancellation_publishes_settled_cancelled_event () =
         ; "settled(call-1,cancelled)" ]
         (event_labels events))
 
+let test_unbounded_wait_stays_open_without_timer () =
+  Eio_main.run (fun env ->
+      let clock = Eio.Stdenv.clock env in
+      let registry = Registry.create () in
+      let late = Masc.Keeper_late_approval.create () in
+      let events = Events.create () in
+      let gate =
+        Gate.create ~redact_text:Fun.id ~registry
+          ~late_approvals:late
+          ~publish:(Keeper_chat_events_publish.publish events)
+          ~clock ~base_path:workspace ~keeper_name:keeper ~timeout_sec:None
+      in
+      let outcome = ref None in
+      Eio.Fiber.both
+        (fun () ->
+          outcome :=
+            Some (gate.Gate.tool_approval (request ~tool_name:"Edit" ~input:(`Assoc []))))
+        (fun () ->
+          wait_until_pending registry ~clock;
+          let wait = List.hd (Registry.pending registry) in
+          check (option (float 0.0001)) "unbounded wait exposes no timeoutSec"
+            None wait.timeout_sec;
+          Eio.Time.sleep clock 0.05;
+          check int "wait remains open after time elapses" 1
+            (List.length (Registry.pending registry));
+          check bool "explicit approval settles unbounded wait" true
+            (Registry.settle ~base_path:workspace registry ~keeper_name:keeper
+               ~tool_call_id:wait.tool_call_id ~approval_id:wait.approval_id
+               Registry.Approve));
+      check (option approval) "unbounded wait completes with operator approval"
+        (Some Agent_core.Hooks.Approved) !outcome)
+
 let () =
   run "keeper_tool_approval_gate"
     [ ( "deciding whether to ask"
@@ -307,6 +339,8 @@ let () =
     ; ( "asking"
       , [ test_case "an approval lets the call through" `Quick
             test_an_approval_lets_the_call_through
+        ; test_case "unbounded wait stays open without timer" `Quick
+            test_unbounded_wait_stays_open_without_timer
         ; test_case "a denial stops the call" `Quick test_a_denial_stops_the_call
         ; test_case "nobody answering does not admit the call" `Quick
             test_nobody_answering_does_not_admit_the_call

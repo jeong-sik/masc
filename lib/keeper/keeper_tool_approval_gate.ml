@@ -134,12 +134,11 @@ let create ~registry ~late_approvals ~publish ~redact_text ~clock ~base_path
                   Late.note_timed_out late_approvals ~now:(Eio.Time.now clock)
                     ~base_path ~keeper_name ~tool_call_id ~approval_id
                     ~tool_name:request.tool_name ~args:request.input ())
-                registry ~clock
+                registry ?timeout_sec ~clock
                 ~on_registered:publish_request
                 ~keeper_name ~tool_call_id ~approval_id
                 ~tool_name:request.tool_name
                 ~args ~question ~because
-                ~timeout_sec
             with
             | Eio.Cancel.Cancelled _ as exn ->
               let backtrace = Printexc.get_raw_backtrace () in

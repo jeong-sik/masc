@@ -50,6 +50,7 @@ type outcome =
 val await :
   ?base_path:string ->
   ?on_timed_out:(unit -> unit) ->
+  ?timeout_sec:float ->
   t ->
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   on_registered:(unit -> unit) ->
@@ -60,7 +61,6 @@ val await :
   args:string ->
   question:string ->
   because:string ->
-  timeout_sec:float ->
   outcome
 (** Register a wait and block until it settles.
 
@@ -79,9 +79,9 @@ val await :
     {!settle} for the same wait observes [false] only after [on_timed_out]
     finishes, so late-approval recording cannot race ahead of a late answer.
 
-    [timeout_sec] is required. A wait with no bound would park the keeper's
-    turn for the life of the process if nobody is watching, and how long an
-    operator gets to answer is a policy this module cannot know.
+    [timeout_sec], when supplied as [Some sec], bounds how long the call
+    waits. When omitted ([None]), the wait does not expire on wall-clock time
+    and settles only on {!settle}, displacement, or fiber cancellation.
 
     [tool_name], [args], [question] and [because] describe the ask for
     {!pending}: a listing of bare call ids gave an operator nothing to decide
@@ -130,7 +130,7 @@ type pending =
   ; question : string
   ; because : string
   ; asked_at : float
-  ; timeout_sec : float
+  ; timeout_sec : float option
   }
 
 val pending : ?base_path:string -> t -> pending list

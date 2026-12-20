@@ -397,7 +397,7 @@ let sample_tool_approvals : Wire_work.held_tool_approval list =
       question = "Approve running build command inside remote SSH pool?";
       because = Some "Workspace write boundary";
       asked_at = now_unix -. 30.0;
-      timeout_sec = 300.0;
+      timeout_sec = Some 300.0;
     };
   ]
 
@@ -1332,7 +1332,7 @@ let test_p1_inbox_truncated_secrets_scrubbed () =
         question = "Approve command?";
         because = None;
         asked_at = now_unix -. 5.0;
-        timeout_sec = 60.0;
+        timeout_sec = Some 60.0;
       }
     in
     let m =
@@ -1430,7 +1430,7 @@ let test_tool_approval_card_shows_hidden_characters () =
       question = "Approve command?";
       because = None;
       asked_at = now_unix -. 5.0;
-      timeout_sec = 60.0;
+      timeout_sec = Some 60.0;
     }
   in
   let m =

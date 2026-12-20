@@ -624,6 +624,8 @@ export function toolApprovalTimeoutText(wait: Pick<ToolApprovalWait, 'askedAt' |
   switch (timeout.kind) {
     case 'unknown':
       return '대기 한도 확인 불가'
+    case 'unbounded':
+      return '응답 대기 중 (만료 없음)'
     case 'pending':
       return `${formatDuration(timeout.remainingSec)} 뒤 시간 초과 (대기 한도 ${formatDuration(timeout.timeoutSec)})`
     case 'expired':

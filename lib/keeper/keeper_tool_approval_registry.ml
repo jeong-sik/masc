@@ -32,7 +32,7 @@ type pending =
   ; question : string
   ; because : string
   ; asked_at : float
-  ; timeout_sec : float
+  ; timeout_sec : float option
   }
 
 type waiter =
@@ -97,8 +97,8 @@ let take_locked t matches =
       t.waiters;
   !taken
 
-let await ?base_path ?(on_timed_out = Fun.id) t ~clock ~on_registered ~keeper_name
-    ~tool_call_id ~approval_id ~tool_name ~args ~question ~because ~timeout_sec =
+let await ?base_path ?(on_timed_out = Fun.id) ?timeout_sec t ~clock ~on_registered ~keeper_name
+    ~tool_call_id ~approval_id ~tool_name ~args ~question ~because =
   let key =
     { key_base_path = base_path
     ; key_keeper_name = keeper_name
@@ -166,11 +166,14 @@ let await ?base_path ?(on_timed_out = Fun.id) t ~clock ~on_registered ~keeper_na
       Keeper_tool_approval_broadcast.waits_changed ~keeper_name;
       on_registered ();
       match
-        Watched_work.run
-          (fun () -> Eio.Promise.await promise)
-          ~watcher:(fun () ->
-            Eio.Time.sleep clock timeout_sec;
-            Timed_out)
+        match timeout_sec with
+        | None -> Eio.Promise.await promise
+        | Some secs ->
+          Watched_work.run
+            (fun () -> Eio.Promise.await promise)
+            ~watcher:(fun () ->
+              Eio.Time.sleep clock secs;
+              Timed_out)
       with
       | Timed_out ->
         (match claim_timeout () with

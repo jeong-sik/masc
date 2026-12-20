@@ -635,7 +635,7 @@ type held_tool_approval = {
   question : string;
   because : string option;
   asked_at : float;
-  timeout_sec : float;
+  timeout_sec : float option;
 }
 
 type tool_approval_decision =

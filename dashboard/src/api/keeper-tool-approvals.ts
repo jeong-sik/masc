@@ -42,8 +42,8 @@ export interface KeeperToolApprovalRow {
   readonly because: string
   /** Seconds since the epoch on the registry clock. */
   readonly askedAt: number
-  /** Seconds after `askedAt` at which the wait times out. */
-  readonly timeoutSec: number
+  /** Seconds after `askedAt` at which the wait times out, or null for durable waits with no wall-clock expiry. */
+  readonly timeoutSec: number | null
   /** Changes when the wait is replaced by another with the same id. */
   readonly revision: string
   /** Whether the server pushes this wait to the browsers of the operator's
@@ -77,7 +77,7 @@ export async function readKeeperToolApprovals(
       question: wait.question,
       because: wait.because.trim(),
       askedAt: wait.askedAt,
-      timeoutSec: wait.timeoutSec,
+      timeoutSec: wait.timeoutSec ?? null,
       revision: `${wait.approvalId}:${wait.askedAt}`,
       pushedToOperator: wait.pushedToOperator ?? null,
     })),

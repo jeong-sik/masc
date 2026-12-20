@@ -129,7 +129,7 @@ let sample_tool_approval ?(id = "ap-1") ?(keeper = "alpha") () :
     question = "Allow bash?";
     because = None;
     asked_at = 90.0;
-    timeout_sec = 300.0;
+    timeout_sec = Some 300.0;
   }
 
 let sample_goal ?(id = "g-1") ?(phase = Wire_work.Awaiting_confirmation) () :
@@ -16188,7 +16188,7 @@ let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
       question = "Approve " ^ tool_name ^ "?";
       because = None;
       asked_at = 1700000000.0;
-      timeout_sec = 60.0;
+      timeout_sec = Some 60.0;
     }
   in
   (* UX-01: Pulse Attention [Y]/[N]/[J] honors triage_index and clears blocking Inbox filter *)
@@ -17164,7 +17164,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
       question = "Push?";
       because = None;
       asked_at = 1700000000.0;
-      timeout_sec = 60.0;
+      timeout_sec = Some 60.0;
     }
   in
   let m_ask =
@@ -18180,7 +18180,7 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
       question = "Allow bash?";
       because = None;
       asked_at = 1795250000.0;
-      timeout_sec = 60.0;
+      timeout_sec = Some 60.0;
     }
   in
   let sample_ask : Wire_work.ask_row =
@@ -18868,7 +18868,7 @@ let test_ux_sweep_12_fixes () =
       question = "Allow ls?";
       because = None;
       asked_at = 100.0;
-      timeout_sec = 60.0;
+      timeout_sec = Some 60.0;
     }
   in
   let ask1 : Wire_work.ask_row =

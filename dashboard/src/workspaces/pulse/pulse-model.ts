@@ -376,7 +376,10 @@ export function buildAttentionQueue(params: {
       title: `도구 승인 요청 · ${app.tool || 'tool'}`,
       detail: app.because ? `${question} · 보류 이유: ${app.because}` : question,
       sinceSec: app.askedAt,
-      expiresAtSec: app.askedAt === null ? null : app.askedAt + app.timeoutSec,
+      expiresAtSec:
+        app.askedAt === null || app.timeoutSec === null
+          ? null
+          : app.askedAt + app.timeoutSec,
       cause: null,
       route: ROUTE.workInbox,
       raw: app,

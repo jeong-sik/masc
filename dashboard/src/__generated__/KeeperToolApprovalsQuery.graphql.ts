@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<bb3f504659fef1f8a228d3c67b5ed980>>
+ * @generated SignedSource<<e59d46256da41b438fd74c7fa9c2a31e>>
  * @lightSyntaxTransform
  */
 
@@ -18,7 +18,7 @@ export type KeeperToolApprovalsQuery$data = {
     readonly keeper: string;
     readonly pushedToOperator: boolean | null | undefined;
     readonly question: string;
-    readonly timeoutSec: number;
+    readonly timeoutSec: number | null | undefined;
     readonly tool: string;
     readonly toolCallId: string;
   }>;

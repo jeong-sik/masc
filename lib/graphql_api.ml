@@ -7072,7 +7072,7 @@ let keeper_tool_approval_typ =
           ~resolve:(fun _ (p : Keeper_tool_approval_registry.pending) ->
             p.asked_at)
       ; Schema.field "timeoutSec"
-          ~typ:(Schema.non_null Schema.float)
+          ~typ:Schema.float
           ~args:Arg.[]
           ~resolve:(fun _ (p : Keeper_tool_approval_registry.pending) ->
             p.timeout_sec)

@@ -406,7 +406,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
           question = "Allow bash tool?";
           because = Some "verification";
           asked_at = 1700000005.0;
-          timeout_sec = 300.0;
+          timeout_sec = Some 300.0;
         };
       ]
   in
@@ -5390,7 +5390,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
             question = "Approve command?";
             because = Some "testing";
             asked_at = 1700000000.0;
-            timeout_sec = 300.0;
+            timeout_sec = Some 300.0;
           }));
   let gate_json =
     `Assoc

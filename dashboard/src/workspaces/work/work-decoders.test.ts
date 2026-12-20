@@ -184,10 +184,12 @@ describe('Inbox › tool approval timeout', () => {
       .toEqual({ kind: 'expired', timeoutSec: 300, overdueSec: 100 })
   })
 
-  it('reports unknown when the row has no readable asked_at or timeout', () => {
+  it('reports unknown when asked_at is unreadable and unbounded when timeout_sec is null', () => {
     expect(toolApprovalTimeout({ askedAt: null, timeoutSec: 300 }, 0)).toEqual({ kind: 'unknown' })
-    expect(toolApprovalTimeout({ askedAt, timeoutSec: null }, 0)).toEqual({ kind: 'unknown' })
+    expect(toolApprovalTimeout({ askedAt: null, timeoutSec: null }, 0)).toEqual({ kind: 'unknown' })
+    expect(toolApprovalTimeout({ askedAt, timeoutSec: null }, 0)).toEqual({ kind: 'unbounded' })
     expect(toolApprovalTimeoutText({ askedAt: null, timeoutSec: 300 }, 0)).toBe('대기 한도 확인 불가')
+    expect(toolApprovalTimeoutText({ askedAt, timeoutSec: null }, 0)).toBe('응답 대기 중 (만료 없음)')
   })
 })
 

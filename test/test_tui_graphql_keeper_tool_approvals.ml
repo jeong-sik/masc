@@ -197,8 +197,8 @@ let test_live_graphql_roundtrip_via_atdgen () =
   Alcotest.(check (option string))
     "because" (Some "fs tools change something outside this turn") one.because;
   Alcotest.(check bool) "asked_at is a real time" true (one.asked_at > 0.0);
-  Alcotest.(check (float 0.0))
-    "the registered timeout is carried, not askedAt" 5.0 one.timeout_sec;
+  Alcotest.(check (option (float 0.0)))
+    "the registered timeout is carried, not askedAt" (Some 5.0) one.timeout_sec;
   Alcotest.(check (option string))
     "a blank because decodes as none" None (by_id "ap-2").because;
   let only_one =
@@ -260,7 +260,7 @@ let test_a_malformed_answer_is_rejected () =
    | Ok [ row ] ->
        Alcotest.(check string) "baseline row decodes" "ap-1" row.approval_id;
        Alcotest.(check (float 0.0)) "askedAt" 1795252000.0 row.asked_at;
-       Alcotest.(check (float 0.0)) "timeoutSec" 60.0 row.timeout_sec
+       Alcotest.(check (option (float 0.0))) "timeoutSec" (Some 60.0) row.timeout_sec
    | Ok rows -> Alcotest.failf "baseline: expected one row, got %d" (List.length rows)
    | Error msg -> Alcotest.failf "baseline: %s" msg);
   check_rejected "blank approvalId" (answer ~approval_id:"  " ());

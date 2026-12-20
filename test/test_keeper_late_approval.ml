@@ -51,7 +51,7 @@ let with_gate f =
       let gate =
         Gate.create ~redact_text:Fun.id ~registry ~late_approvals:late
           ~publish:(Events.publish events)
-          ~clock ~base_path:workspace ~keeper_name:keeper ~timeout_sec:0.05
+          ~clock ~base_path:workspace ~keeper_name:keeper ~timeout_sec:(Some 0.05)
       in
       f ~clock ~late ~events ~gate)
 
@@ -294,7 +294,7 @@ let test_a_remembered_answer_does_not_cross_keepers () =
       let other_gate =
         Gate.create ~redact_text:Fun.id ~registry:(Registry.create ()) ~late_approvals:late
           ~publish:(Events.publish (Events.create ()))
-          ~clock ~base_path:workspace ~keeper_name:"keeper.two" ~timeout_sec:0.05
+          ~clock ~base_path:workspace ~keeper_name:"keeper.two" ~timeout_sec:(Some 0.05)
       in
       let answer =
         other_gate.Gate.tool_approval
@@ -928,7 +928,7 @@ let test_failed_remembered_publication_leaves_the_decision_spent () =
           held_during_publication :=
             List.length (Registry.pending registry) :: !held_during_publication;
           raise Publication_failed)
-        ~clock ~base_path:workspace ~keeper_name:keeper ~timeout_sec:0.05 in
+        ~clock ~base_path:workspace ~keeper_name:keeper ~timeout_sec:(Some 0.05) in
       let failed =
         try
           ignore (gate.Gate.tool_approval
@@ -956,7 +956,7 @@ let test_failed_remembered_publication_leaves_the_decision_spent () =
       let events = Events.create () in
       let retry_gate = Gate.create ~registry ~late_approvals:restored ~redact_text:Fun.id
         ~publish:(Events.publish events) ~clock ~base_path:workspace ~keeper_name:keeper
-        ~timeout_sec:0.05 in
+        ~timeout_sec:(Some 0.05) in
       let retry = retry_gate.Gate.tool_approval
         (request ~tool_call_id:"after-publication-failure" ~tool_name:"Edit" ~input:args) in
       check approval "a restart cannot reoffer the spent approval or denial"

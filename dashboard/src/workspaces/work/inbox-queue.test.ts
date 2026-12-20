@@ -95,6 +95,6 @@ describe('workspaces/work inbox queue', () => {
 
     expect(queueWaitText(toolEntry('pending', asked, 300), NOW_MS)).toBe('2분 뒤 시간 초과 · 3분째 대기')
     expect(queueWaitText(toolEntry('expired', asked, 120), NOW_MS)).toBe('대기 한도 지남 · 3분째 대기')
-    expect(queueWaitText(toolEntry('no-limit', asked, null), NOW_MS)).toBe('3분째 대기')
+    expect(queueWaitText(toolEntry('no-limit', asked, null), NOW_MS)).toBe('만료 없음 · 3분째 대기')
   })
 })

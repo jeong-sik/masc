@@ -51,6 +51,8 @@ export function queueWaitText(entry: InboxEntry, nowMs: number): string | null {
   switch (timeout.kind) {
     case 'unknown':
       return waited
+    case 'unbounded':
+      return `만료 없음 · ${waited}`
     case 'pending':
       return `${formatDuration(timeout.remainingSec)} 뒤 시간 초과 · ${waited}`
     case 'expired':

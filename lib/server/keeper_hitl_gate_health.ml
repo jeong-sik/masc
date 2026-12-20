@@ -49,7 +49,7 @@ let candidate_of_wait (w : Keeper_tool_approval_registry.pending) =
   ; tool = w.tool_name
   ; tool_call_id = Some w.tool_call_id
   ; asked_at = w.asked_at
-  ; timeout_sec = Some w.timeout_sec
+  ; timeout_sec = w.timeout_sec
   }
 
 let candidate_of_entry

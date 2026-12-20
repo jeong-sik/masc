@@ -2,6 +2,7 @@
 """Exercise the sweep's selection and its stop rules without contacting GitHub."""
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -545,7 +546,8 @@ class LeftoverLinkedIssues(unittest.TestCase):
 
 
 class Sweeping(unittest.TestCase):
-    def sweep(self, exits, *, rows=None, in_stack=None, clock=None, freeze=None, argv=('sweep',)):
+    def sweep(self, exits, *, rows=None, in_stack=None, stack_numbers=None,
+              clock=None, freeze=None, argv=('sweep',)):
         runs = []
         def run(command, **kwargs):
             runs.append((command[-1], kwargs['env']['DISPATCH_PR'],
@@ -562,10 +564,14 @@ class Sweeping(unittest.TestCase):
                                                **({'MASC_RELEASE_FREEZE': freeze}
                                                   if freeze is not None else {}))),
                    patch.object(SWEEP.sys, 'argv', list(argv))]
-        if in_stack is not None:
+        if in_stack is not None or stack_numbers is not None:
+            lookup_in = (in_stack if in_stack is not None
+                         else lambda n: stack_numbers.get(n) is not None)
+            lookup_num = (stack_numbers.get if stack_numbers is not None
+                          else lambda n: 10 if lookup_in(n) else None)
             patches.append(patch.object(
                 SWEEP, 'stack_lookups',
-                return_value=(in_stack, lambda n: 10 if in_stack(n) else None)))
+                return_value=(lookup_in, lookup_num)))
         if clock is not None:
             patches.append(patch.object(SWEEP.time, 'monotonic', side_effect=clock))
         output = io.StringIO()
@@ -579,20 +585,128 @@ class Sweeping(unittest.TestCase):
                 item.stop()
         return code, runs, output.getvalue()
 
-    def test_targeted_sweep_runs_bottom_for_upper_native_stack_pr(self):
+    def test_targeted_sweep_starts_worker_with_requested_pr_and_stack_id(self):
         stack_rows = [row(1), row(2, 'b1'), row(3, 'b2')]
-        code, runs, output = self.sweep(
-            [0], rows=stack_rows, in_stack=lambda n: True, argv=('sweep', '--pr', '3'))
+        seen_envs = []
+        def run(command, **kwargs):
+            seen_envs.append((kwargs['env'].get('DISPATCH_PR'), kwargs['env'].get('DISPATCH_STACK')))
+            return subprocess.CompletedProcess(command, 0)
+        with patch.object(SWEEP, 'open_pulls', return_value=stack_rows), \
+             patch.object(SWEEP, 'stack_lookups',
+                          return_value=(lambda n: True, lambda n: 10)), \
+             patch.object(SWEEP, 'quota', return_value=None), \
+             patch.object(SWEEP, 'clean_branches', return_value={'found': 0}), \
+             patch.object(SWEEP, 'close_merged_issues',
+                          return_value={'pull_requests': [], 'not_reached': 0, 'issues': []}), \
+             patch.object(SWEEP.subprocess, 'run', side_effect=run), \
+             patch.dict(os.environ, {'GITHUB_REPOSITORY': 'owner/repo'}), \
+             patch.object(SWEEP.sys, 'argv', ['sweep', '--pr', '3']), \
+             redirect_stdout(io.StringIO()) as output:
+            code = SWEEP.main()
         self.assertEqual(code, 0)
-        self.assertEqual(runs, [('--hand-off-now', '1', 'workflow_dispatch')])
-        self.assertIn('"candidates": [\n    1\n  ]', output)
+        self.assertEqual(seen_envs, [('3', '10')])
+        raw = output.getvalue().split('::endgroup::\n')[-1]
+        payload = json.loads(raw)
+        self.assertEqual(payload['candidates'], [3])
+        self.assertEqual(payload['target_resolution'], {
+            'status': 'selected', 'target': 3, 'bottom': 1, 'stack': 10})
 
-    def test_targeted_sweep_skips_non_native_child_pr(self):
+    def test_targeted_sweep_distinguishes_unmapped_from_not_ready(self):
         rows = [row(1), row(2, 'b1', approvals=0)]
         code, runs, output = self.sweep(
             [], rows=rows, in_stack=lambda n: False, argv=('sweep', '--pr', '2'))
         self.assertEqual((code, runs), (0, []))
-        self.assertIn('"candidates": []', output)
+        payload = json.loads(output)
+        self.assertEqual(payload['candidates'], [])
+        self.assertEqual(payload['target_resolution']['status'], 'unmapped')
+        self.assertIn('not in a native stack', payload['target_resolution']['reason'])
+
+        code, runs, output = self.sweep(
+            [], rows=rows, stack_numbers={1: 10, 2: 10}, argv=('sweep', '--pr', '2'))
+        self.assertEqual((code, runs), (0, []))
+        payload = json.loads(output)
+        self.assertEqual(payload['candidates'], [])
+        self.assertEqual(payload['target_resolution']['status'], 'not_ready')
+        self.assertEqual(payload['target_resolution']['bottom'], 1)
+        self.assertEqual(payload['target_resolution']['stack'], 10)
+        self.assertIn('#1', payload['target_resolution']['reason'])
+
+    def test_targeted_sweep_worker_blocks_submission_after_stack_membership_change(self):
+        import importlib.util as _util
+        test_spec = _util.spec_from_file_location('test_auto_merge_e2e', HERE / 'test_approval_auto_merge.py')
+        assert test_spec is not None and test_spec.loader is not None
+        auto_test_mod = _util.module_from_spec(test_spec)
+        test_spec.loader.exec_module(auto_test_mod)
+        auto_mod = auto_test_mod.MERGE
+
+        def sweep_rows():
+            return [
+                row(101, 'main', headRefName='layer-101'),
+                row(102, 'layer-101', headRefName='layer-102'),
+            ]
+
+        for scenario in ('unstacked', 'moved_stack', 'unchanged'):
+            with self.subTest(scenario=scenario):
+                captured_envs = []
+                def capture_dispatch(command, **kwargs):
+                    captured_envs.append(dict(kwargs['env']))
+                    return subprocess.CompletedProcess(command, 0)
+                with patch.object(SWEEP, 'open_pulls', return_value=sweep_rows()), \
+                     patch.object(SWEEP, 'stack_lookups',
+                                  return_value=(lambda n: True, lambda n: 900)), \
+                     patch.object(SWEEP, 'quota', return_value=None), \
+                     patch.object(SWEEP, 'clean_branches', return_value={'found': 0}), \
+                     patch.object(SWEEP, 'close_merged_issues',
+                                  return_value={'pull_requests': [], 'not_reached': 0, 'issues': []}), \
+                     patch.object(SWEEP.subprocess, 'run', side_effect=capture_dispatch), \
+                     patch.dict(os.environ, {'GITHUB_REPOSITORY': 'owner/repo'}), \
+                     patch.object(SWEEP.sys, 'argv', ['sweep', '--pr', '102']), \
+                     redirect_stdout(io.StringIO()):
+                    self.assertEqual(SWEEP.main(), 0)
+                self.assertEqual(len(captured_envs), 1)
+                self.assertEqual(captured_envs[0].get('DISPATCH_PR'), '102')
+                self.assertEqual(captured_envs[0].get('DISPATCH_STACK'), '900')
+                env = dict(captured_envs[0], GITHUB_STEP_SUMMARY='', MASC_RELEASE_FREEZE='0')
+                with auto_test_mod.FakeGitHub(['open', 'open']) as github:
+                    if scenario == 'unstacked':
+                        github.pulls[102]['base'] = {'ref': 'main', 'sha': auto_test_mod.sha(0), 'repo': auto_test_mod.HOME}
+                        github.pulls[102]['stack'] = None
+                        github.pulls[101]['stack'] = {'id': 7, 'number': 900, 'base': {'ref': 'main'}, 'position': 1, 'size': 1}
+                        github.stack = {'id': 7, 'number': 900, 'base': {'ref': 'main'}, 'pull_requests': [auto_test_mod.listed(github.pulls[101])]}
+                    elif scenario == 'moved_stack':
+                        for num in (101, 102):
+                            github.pulls[num]['stack'] = dict(github.pulls[num]['stack'], number=901)
+                        github.stack = dict(github.stack, number=901)
+                        orig_output = github.output
+                        def moved_output(cmd):
+                            if any('/stacks/901' in part for part in cmd):
+                                body = json.dumps(github.stack)
+                                return ('HTTP/2.0 200 OK\nContent-Type: application/json\n\n' + body
+                                        if '--include' in cmd else body)
+                            return orig_output(cmd)
+                        github.output = moved_output
+                    worker_out = io.StringIO()
+                    worker_err = io.StringIO()
+                    with patch.dict(os.environ, env, clear=True), \
+                         patch.object(auto_mod.sys, 'argv', ['auto-merge', '--hand-off-now']), \
+                         patch.object(auto_mod, 'submit', return_value={'status': 'merged'}) as submit, \
+                         patch.object(auto_mod, 'wake_main_build', return_value={}), \
+                         patch.object(auto_mod, 'delete_merged_heads', return_value={}), \
+                         patch.object(auto_mod, 'close_linked_issues', return_value={}), \
+                         redirect_stdout(worker_out), redirect_stderr(worker_err):
+                        worker_code = auto_mod.main()
+                    diag = f'out={worker_out.getvalue()!r} err={worker_err.getvalue()!r}'
+                    if scenario == 'unchanged':
+                        self.assertEqual(worker_code, 0, diag)
+                        submit.assert_called_once()
+                        self.assertEqual(submit.call_args.args[1], 102)
+                    else:
+                        self.assertEqual(worker_code, 0, diag)
+                        submit.assert_not_called()
+                        self.assertEqual(github.mutations, [])
+                        self.assertIn('"status": "held"', worker_out.getvalue())
+                        if scenario == 'moved_stack':
+                            self.assertIn('no longer in native stack #900', worker_out.getvalue())
 
     def test_each_candidate_gets_one_worker_run_that_hands_its_receipt_off(self):
         code, runs, output = self.sweep([0, 1, 0])

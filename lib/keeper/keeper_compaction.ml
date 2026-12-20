@@ -337,7 +337,7 @@ let last_held_index
    and an Ask answer quoted in the wake answers a request rather than making
    one. A message whose speaker is unknown is not taken for a person. *)
 let person_request_text (msg : Agent_core.Types.message) =
-  if msg.role = User && msg.origin = Conversation
+  if Llm_provider.Message_origin_lowering.is_caller_query msg
   then
     match Keeper_input_speaker.classify msg.metadata with
     | Keeper_input_speaker.Present (Keeper_input_speaker.Person _) ->

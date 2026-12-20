@@ -31,7 +31,7 @@ let verify ~run_id ~messages ~supplied input =
   let lookup index =
     if index < 0 then None else
     match List.nth_opt messages index with
-    | Some (message : Types.message) when message.role = User && message.origin = Conversation ->
+    | Some (message : Types.message) when Llm_provider.Message_origin_lowering.is_caller_query message ->
       Some message
     | Some _ | None -> None in
   let matches (message : Types.message) blocks = message.content = blocks in

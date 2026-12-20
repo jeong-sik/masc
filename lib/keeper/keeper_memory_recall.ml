@@ -147,17 +147,22 @@ let record_memory_recall_read_error ~site path exn_class =
 ;;
 
 let user_message_text (message : Agent_core.Types.message) =
-  match message.role, message.origin with
-  | Agent_core.Types.User, Conversation ->
+  if Llm_provider.Message_origin_lowering.is_caller_query message then
     let content = String.trim (Agent_core.Types.text_of_message message) in
     if content = "" then None else Some content
-  | (Agent_core.Types.System | Assistant | Tool), _
-  | User, (System_context | Historical_system_context | Recovery_instruction
-          | Tool_result_followup | Agent_instruction | Outside_context) -> None
+  else None
 ;;
 
 let user_messages_newest_first (msgs : Agent_core.Types.message list) : string list =
-  List.rev msgs |> List.filter_map user_message_text
+  let rec collect newest = function
+    | [] -> newest
+    | message :: rest ->
+      let newest = match user_message_text message with
+        | None -> newest
+        | Some text -> text :: newest in
+      collect newest rest
+  in
+  collect [] msgs
 ;;
 
 let load_history_user_messages_result ~path ~limit ~accept =

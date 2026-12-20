@@ -599,7 +599,7 @@ let decode_hub_event_msgs ~epoch ~observed_at ev =
               skipped_stream_frame ~epoch
                 ("tool series stream: invalid JSON frame: " ^ msg)
           | json -> (
-              match Wire_runtime.decode_tool_series_summary json with
+              match Wire_tool_series.decode_stream json with
               | Ok summary ->
                   [
                     ( Hub_event

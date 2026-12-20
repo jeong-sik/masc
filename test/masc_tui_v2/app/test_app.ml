@@ -2756,7 +2756,7 @@ let test_tool_series_readers_each_receive_the_latest_reply () =
   Alcotest.(check string) "Pulse and the daily aggregate issue the same GET"
     day_path (Cmd.get_request_path (Cmd.Get_tool_series (Tool_usage.selected Tool_usage.empty)));
   Alcotest.(check string) "the inspected tool and period reach the query"
-    (Masc_tui_protocol.Wire_runtime.tool_series_filtered_path ~bucket:`Day ~since_hours:168 ~tool:"tool_execute" ())
+    (Masc_tui_protocol.Wire_tool_series.path ~bucket:`Day ~since_hours:168 ~tool:"tool_execute" ())
     summary_path;
   let first, first_arrived = Eio.Promise.create () and second, second_arrived = Eio.Promise.create () in
   let release_daily, finish_daily = Eio.Promise.create () and release_summary, finish_summary = Eio.Promise.create () in

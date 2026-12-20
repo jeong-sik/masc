@@ -3,7 +3,7 @@ open Masc_tui_protocol
 
 type window = Last_24h | Last_7d | Last_14d
 type request = { window : window; tool : string option }
-type slot = Wire_runtime.tool_series_summary Observed.t
+type slot = Wire_tool_series.summary Observed.t
 type report =
   { request_at : Clock.Mono.t option
   ; streamed_at : Clock.Mono.t option
@@ -55,11 +55,11 @@ let for_tool t tool =
   | name -> Some { window = t.selected_window; tool = Some name }
 
 let path { window; tool } =
-  Wire_runtime.tool_series_filtered_path ~bucket:(width window) ~since_hours:(hours window)
+  Wire_tool_series.path ~bucket:(width window) ~since_hours:(hours window)
     ?tool ()
 
 let decode { window; tool } json =
-  Wire_runtime.decode_tool_series_summary_graphql ~bucket_width:(width window) ?tool_filter:tool json
+  Wire_tool_series.decode_graphql ~bucket_width:(width window) ?tool_filter:tool json
 
 let named tool t =
   match t.detail with
@@ -111,7 +111,7 @@ type 'error reception =
   | Received of t
   | Failed of 'error * ((slot -> slot) -> t)
 
-let compare_report (summary : Wire_runtime.tool_series_summary) (slot : slot) =
+let compare_report (summary : Wire_tool_series.summary) (slot : slot) =
   match Observed.to_option slot with
   | None -> 1
   | Some prev -> Float.compare summary.series.generated_at_unix prev.series.generated_at_unix
@@ -146,7 +146,7 @@ let receive ~started_at ~observed_at ~inspector query result t =
             then Received (set keep_current)
             else Received (set (Observed.settle (Observed.answer ~observed_at summary)))
 
-let publish ~observed_at (summary : Wire_runtime.tool_series_summary) t =
+let publish ~observed_at (summary : Wire_tool_series.summary) t =
   match summary.tool_filter, summary.series.bucket_width with
   | None, `Hour when compare_report summary t.day.observed >= 0 ->
       { t with day = { t.day with streamed_at = Some observed_at;

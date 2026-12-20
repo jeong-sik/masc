@@ -1966,10 +1966,10 @@ let velocity_series_24h t =
       | Some { series = ts; _ } when ts.buckets <> [] ->
           Velocity_tool_calls_and_p95
             (List.map
-               (fun (b : Wire_runtime.tool_series_bucket) ->
+               (fun (b : Wire_tool_series.bucket) ->
                  match b.activity with
-                 | Wire_runtime.Series_idle -> (b.start_unix, 0.0, 0.0)
-                 | Wire_runtime.Series_active { calls; p95_ms; _ } ->
+                 | Wire_tool_series.Series_idle -> (b.start_unix, 0.0, 0.0)
+                 | Wire_tool_series.Series_active { calls; p95_ms; _ } ->
                      (b.start_unix, Float.of_int calls, p95_ms))
                ts.buckets)
       | Some _ | None -> Velocity_empty

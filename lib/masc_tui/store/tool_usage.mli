@@ -6,7 +6,7 @@ open Masc_tui_protocol
 type window = Last_24h | Last_7d | Last_14d
 type request = private { window : window; tool : string option }
 type t
-type slot = Wire_runtime.tool_series_summary Observed.t
+type slot = Wire_tool_series.summary Observed.t
 
 val empty : t
 val window : t -> window
@@ -19,7 +19,7 @@ val daily : request
 val selected : t -> request
 val for_tool : t -> string -> request option
 val path : request -> string
-val decode : request -> Yojson.Safe.t -> (Wire_runtime.tool_series_summary, string) result
+val decode : request -> Yojson.Safe.t -> (Wire_tool_series.summary, string) result
 
 val observation : request -> t -> slot
 val selected_summary : t -> slot
@@ -35,10 +35,10 @@ type 'error reception =
 
 val receive :
   started_at:Clock.Mono.t -> observed_at:Clock.Mono.t -> inspector:string option ->
-  request -> (Wire_runtime.tool_series_summary, 'error) result -> t -> 'error reception
+  request -> (Wire_tool_series.summary, 'error) result -> t -> 'error reception
 (** Compare the starts of GETs, since a follow-up can start before the UI
     sees the first answer. Successful reports from HTTP and the stream use
     the server window end to decide which is newer. A failure that predates
     a stream observation cannot make that observation stale. *)
-val publish : observed_at:Clock.Mono.t -> Wire_runtime.tool_series_summary -> t -> t
+val publish : observed_at:Clock.Mono.t -> Wire_tool_series.summary -> t -> t
 (** Only the unfiltered hourly stream can replace the daily observation. *)

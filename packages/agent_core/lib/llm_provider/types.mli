@@ -826,6 +826,20 @@ module Message_replay : sig
   (** Preserve the canonical metadata order used by {!Response_replay.retain_metadata}.
       A policy can forbid the inline carrier even on a text-only message. *)
   val unchanged : keep_inline:bool -> 'source t -> 'source message_with
+
+  (** Return the surviving blocks and their original occurrence indices.
+      Used also by prefix verification, where a row has not yet been checked. *)
+  val filter_blocks
+    :  keep:('source content_block_with -> bool)
+    -> 'source content_block_with list
+    -> 'source content_block_with list * int list
+
+  (** A policy which excludes the scalar carrier may still retain native
+      message phases. Filter in order, including repeated equal blocks. *)
+  val filter_without_inline
+    :  keep:('source content_block_with -> bool)
+    -> 'source t
+    -> ('source message_with, string) result
 end
 
 type reported_model =

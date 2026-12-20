@@ -377,6 +377,35 @@ let test_selected_unsupported_block_fails_closed () =
   | Ok _ -> Alcotest.fail "unsupported selected reasoning must fail"
 ;;
 
+let test_opaque_failure_coordinates () =
+  let module P = Reasoning_history_projection in
+  let policy = Reasoning_replay_contract.Provider_opaque_state in
+  let target = source policy in
+  let seen = ref [] in
+  let opaque = RedactedThinking "opaque" in
+  let supported block =
+    seen := block :: !seen;
+    match !seen with [_] -> true | _ -> false
+  in
+  let result =
+    P.project ~control_lowering:Omit_historical_system_context
+      ~assistant_has_payload:(fun _ -> true)
+      ~reasoning_block_supported:supported
+      ~replay_capability:{target; contract=contract policy; rotation=Require_identical_source}
+      [ message ~origin:Historical_system_context User [Text "expired"]
+      ; with_source target Assistant
+          [ Thinking {content="removed";signature=None}; Text "kept"; opaque
+          ; Thinking {content="removed again";signature=None}; opaque; RedactedThinking "later" ]
+      ]
+  in
+  check_bool "only retained reasoning up to the refusal reaches the codec" true (!seen = [opaque; opaque]);
+  match result with
+  | Error (P.Unsupported_reasoning_block
+      {message_index=1; block_index=4; block_kind=Redacted_thinking_block}) -> ()
+  | Error error -> Alcotest.fail (P.error_to_string error)
+  | Ok _ -> Alcotest.fail "unsupported opaque reasoning admitted"
+;;
+
 let test_assistant_message_requires_live_source () =
   let response : api_response =
     { id = "response"
@@ -3389,6 +3418,8 @@ let () =
     [ ( "typed replay projection"
       , [ Alcotest.test_case "inline carrier role, priority and payload" `Quick
             test_inline_carrier_admission
+        ; Alcotest.test_case "filtered blocks retain original error coordinates" `Quick
+            test_opaque_failure_coordinates
         ; Alcotest.test_case "native context preserves the signed tool prefix" `Quick
             test_native_context_signed_tool_round_trip
         ; Alcotest.test_case "native context stored role is not on the wire" `Quick

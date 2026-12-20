@@ -1,39 +1,10 @@
 open Masc
 
-(** P0-2: Registry consistency tests for the Tool_dispatch registries.
-
-    Asserts that:
-    1. The runtime schema-registry key set equals the tag-registry key set.
-    2. Mandatory (core-always) tools are present in the tag/schema registries.
-
-    These invariants are foundational for the MASC/Keeper/AGENT_CORE overhaul:
-    every tool that can be dispatched must have both a tag (for token
-    validation) and a schema (for input validation). *)
+(** Compare dispatch declarations to the independent runtime inventories. *)
 
 let init () = Masc_test_deps.init_unified_tool_registry ()
 
 let sorted_set names = List.sort_uniq String.compare names
-
-let assert_same_set ~label ~expected ~actual =
-  let expected = sorted_set expected in
-  let actual = sorted_set actual in
-  if expected <> actual
-  then (
-    let missing = List.filter (fun n -> not (List.mem n actual)) expected in
-    let extra = List.filter (fun n -> not (List.mem n expected)) actual in
-    Printf.printf "[%s] missing from actual: [%s]\n" label
-      (String.concat "; " missing);
-    Printf.printf "[%s] extra in actual: [%s]\n" label
-      (String.concat "; " extra);
-    Alcotest.fail (Printf.sprintf "%s set mismatch" label))
-;;
-
-let tag_registry_names () = Tool_dispatch.all_registered_names ()
-let schema_registry_names () = Tool_dispatch.all_schema_names ()
-
-let schema_inventory_names () =
-  List.map (fun (s : Masc_domain.tool_schema) -> s.name) Config.raw_all_tool_schemas
-;;
 
 let workspace_schema_names () =
   List.map (fun (s : Masc_domain.tool_schema) -> s.name) Tools.workspace_schemas
@@ -48,24 +19,6 @@ let expected_workspace_hidden_names = []
 let expect_some ~label = function
   | Some value -> value
   | None -> Alcotest.fail (label ^ " missing")
-;;
-
-let test_schema_set_equals_tag_registry_set () =
-  init ();
-  let tags = tag_registry_names () in
-  let schemas = schema_registry_names () in
-  Printf.printf "TAGS (%d): %s\n" (List.length tags)
-    (String.concat "; " (List.sort String.compare tags));
-  Printf.printf "INVENTORY (%d): %s\n" (List.length (schema_inventory_names ()))
-    (String.concat "; " (List.sort String.compare (schema_inventory_names ())));
-  Alcotest.(check int)
-    "tag_registry_count equals schema_registry_count"
-    (Tool_dispatch.tag_registry_count ())
-    (List.length schemas);
-  assert_same_set
-    ~label:"tag_registry vs schema_registry"
-    ~expected:tags
-    ~actual:schemas
 ;;
 
 let rec canonical_json = function
@@ -282,7 +235,7 @@ let test_keeper_schemas_have_explicit_execution_policy () =
 let test_every_registered_schema_has_catalog_permission () =
   init ();
   let missing =
-    Tool_dispatch.all_schema_names ()
+    Tool_dispatch.all_registered_names ()
     |> List.filter (fun name ->
       Option.is_none (Tool_catalog.registered_metadata name))
   in
@@ -348,7 +301,7 @@ let test_route_auth_keys_are_dedicated_hidden_entries () =
         Alcotest.(check bool)
           (name ^ " has no dispatchable schema")
           false
-          (List.mem name (Tool_dispatch.all_schema_names ())))
+          (List.mem name (Tool_dispatch.all_registered_names ())))
     route_keys
 ;;
 
@@ -422,9 +375,7 @@ let () =
   run
     "Tool_registry_consistency"
     [ ( "registry_sets"
-      , [ test_case "schema set equals tag_registry set" `Quick
-            test_schema_set_equals_tag_registry_set
-        ; test_case
+      , [ test_case
             "schema inventory matches dispatch validation registry"
             `Quick
             test_schema_inventory_matches_dispatch_validation_registry

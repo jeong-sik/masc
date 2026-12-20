@@ -1,8 +1,6 @@
-(** Central Tool Dispatch Registry.
-
-    Production MCP tool names route through {!Tool_name} and the module-tag
-    registry. Each process-wide authority is published as an immutable atomic
-    snapshot: handlers, hook composition, and tag/schema routing. *)
+(** Tool dispatch. A registered route captures its tag, input schema and
+    direct implementation in one registry read. A separate immutable snapshot
+    owns the composition of pre-hooks, observers and telemetry. *)
 
 (** Registered handlers are total for their exact registry key. Missing
     handlers are represented by the registry lookup, not by a second optional
@@ -11,13 +9,116 @@ type handler = name:string -> args:Yojson.Safe.t -> Tool_result.result
 
 module By_name = Set_util.StringMap
 
-(** Central handler registry — populated during server initialisation. *)
-let handler_registry : handler By_name.t Atomic.t = Atomic.make By_name.empty
+type module_tag = Tool_tag_types.module_tag =
+  | Mod_plan | Mod_operator
+  | Mod_local_runtime
+  | Mod_run
+  | Mod_agent | Mod_task | Mod_state
+  | Mod_control | Mod_agent_timeline | Mod_schedule | Mod_code_query | Mod_misc
+  | Mod_wiki | Mod_external
+  | Mod_inline
+  | Mod_keeper_task
 
-(** Register a single tool name → handler mapping. *)
+type handler_binding = Registered of handler | Tag_dispatch
+
+type declaration = {
+  tag : module_tag;
+  input_schema : Yojson.Safe.t;
+  binding : handler_binding;
+}
+
+(* A handler alone is retained for explicit registration, but is never a
+   routable tool. No route can exist without its input schema. *)
+type entry = Handler_only of handler | Routed of declaration
+type route = declaration * Tool_token.t
+type registry = {
+  entries : entry By_name.t;
+  initialized : bool;
+  handlers : int;
+  routes : int;
+}
+
+let registry =
+  Atomic.make { entries = By_name.empty; initialized = false; handlers = 0; routes = 0 }
+
+let has_handler = function
+  | Handler_only _ | Routed { binding = Registered _; _ } -> true
+  | Routed { binding = Tag_dispatch; _ } -> false
+
+let has_route = function Handler_only _ -> false | Routed _ -> true
+
+(* One replacement owns both cardinalities. Readers never traverse the
+   registry just to report its size. The function is pure on CAS retries. *)
+let replace name update current =
+  let previous = By_name.find_opt name current.entries in
+  let next = update previous in
+  let delta owns =
+    Bool.to_int (owns next) - Bool.to_int (Option.fold ~none:false ~some:owns previous)
+  in
+  { current with
+    entries = By_name.add name next current.entries;
+    handlers = current.handlers + delta has_handler;
+    routes = current.routes + delta has_route }
+
+let publish ~(schema : Masc_domain.tool_schema) ~tag ~binding =
+  let next = Routed { tag; input_schema = schema.input_schema; binding } in
+  Atomic_util.update registry (replace schema.name (fun _ -> next))
+
 let register ~tool_name ~(handler : handler) =
-  Atomic_util.update handler_registry (fun current ->
-    By_name.add tool_name handler current)
+  Atomic_util.update registry (replace tool_name (function
+    | Some (Routed declaration) -> Routed { declaration with binding = Registered handler }
+    | Some (Handler_only _) | None -> Handler_only handler))
+
+let install_schema ~tag current (schema : Masc_domain.tool_schema) =
+  replace schema.name (fun previous ->
+    let binding = match previous with
+      | Some (Routed declaration) -> declaration.binding
+      | Some (Handler_only handler) -> Registered handler
+      | None -> Tag_dispatch
+    in
+    Routed { tag = tag previous; input_schema = schema.input_schema; binding })
+    current
+
+let register_module_tag ~schemas ~tag =
+  Atomic_util.update registry (fun current ->
+    List.fold_left (install_schema ~tag:(fun _ -> tag)) current schemas)
+
+let refresh_schema ~schema ~default_tag =
+  let tag = function
+    | Some (Routed declaration) -> declaration.tag
+    | Some (Handler_only _) | None -> default_tag in
+  Atomic_util.update registry (fun current -> install_schema ~tag current schema)
+
+let entry name = By_name.find_opt name (Atomic.get registry).entries
+
+let declared name =
+  match entry name with
+  | Some (Routed declaration) -> Some declaration
+  | Some (Handler_only _) | None -> None
+
+let direct = function Registered handler -> Some handler | Tag_dispatch -> None
+
+let lookup_tag name = Option.map (fun d -> d.tag) (declared name)
+let lookup_schema name = Option.map (fun d -> d.input_schema) (declared name)
+let resolve ~name = Tool_token.mint_map ~resolve:declared ~name
+let mint_token ~name = resolve ~name |> Result.map snd
+let route_tag ((declaration, _) : route) = declaration.tag
+let route_schema ((declaration, _) : route) = declaration.input_schema
+
+let is_registered name = Option.fold ~none:false ~some:has_handler (entry name)
+let registered_count () = (Atomic.get registry).handlers
+let tag_registry_count () = (Atomic.get registry).routes
+
+let mark_tag_registry_initialized () =
+  Atomic_util.update registry (fun current -> { current with initialized = true })
+
+let is_tag_registry_initialized () = (Atomic.get registry).initialized
+
+let all_registered_names () =
+  By_name.fold (fun name value names -> match value with
+    | Handler_only _ -> names
+    | Routed _ -> name :: names) (Atomic.get registry).entries []
+  |> List.rev
 
 (** {2 Dispatch Hooks And Observers}
 
@@ -36,9 +137,12 @@ type pre_hook_action =
   | Proceed of Yojson.Safe.t       (** Replace args (e.g. type coercion) and continue *)
   | Reject of Tool_result.result   (** Short-circuit with error result *)
 
-(** Pre-hook: receives tool name and args before handler runs. *)
+type schema_source =
+  | Host_schema of Yojson.Safe.t option
+  | External_schema of Yojson.Safe.t
+
 type pre_hook =
-  schema:Yojson.Safe.t option -> name:string -> args:Yojson.Safe.t -> pre_hook_action
+  schema:schema_source -> name:string -> args:Yojson.Safe.t -> pre_hook_action
 
 (** Observer called after dispatch finalization.
 
@@ -357,18 +461,22 @@ let dispatch_with_handler ?force_new_trace_id ~observation ~name ~schema ~surfac
 
 let guarded_dispatch ~(token : Tool_token.t) ~args () : Tool_result.result option =
   let name = token.name in
-  let handler = By_name.find_opt name (Atomic.get handler_registry) in
-  dispatch_with_handler ~observation:`Here ~name ~schema:None ~surface:(surface_of_tool_name name)
+  let schema, handler = match entry name with
+    | Some (Routed declaration) -> Some declaration.input_schema, direct declaration.binding
+    | Some (Handler_only handler) -> None, Some handler
+    | None -> None, None in
+  dispatch_with_handler ~observation:`Here ~name ~schema:(Host_schema schema) ~surface:(surface_of_tool_name name)
     ~args handler
 ;;
 
-let guarded_keeper_dispatch ~(token : Tool_token.t) ~args ~tag_handler =
+let guarded_keeper_dispatch ~route ~args ~tag_handler =
+  let declaration, (token : Tool_token.t) = route in
   let name = token.name in
-  let direct = By_name.find_opt name (Atomic.get handler_registry) in
+  let direct = direct declaration.binding in
   let handler = Tool_dispatch_laws.select_handler direct tag_handler in
   let start_time = Tool_timing.start () in
   match dispatch_with_handler ~observation:`Keeper_bridge ~force_new_trace_id:(Option.is_none direct)
-          ~name ~schema:None ~surface:"keeper" ~args (Some handler) with
+          ~name ~schema:(Host_schema (Some (route_schema route))) ~surface:"keeper" ~args (Some handler) with
   | Some result -> result
   | None ->
     (* Both routes are total. A lost span result says nothing about
@@ -379,7 +487,7 @@ let guarded_keeper_dispatch ~(token : Tool_token.t) ~args ~tag_handler =
 
 let guarded_external_dispatch ~name ~schema ~args ~handler () =
   let start_time = Tool_timing.start () in
-  match dispatch_with_handler ~observation:`Here ~name ~schema:(Some schema) ~surface:"mcp" ~args
+  match dispatch_with_handler ~observation:`Here ~name ~schema:(External_schema schema) ~surface:"mcp" ~args
           (Some handler) with
   | Some result -> result
   | None ->
@@ -388,93 +496,3 @@ let guarded_external_dispatch ~name ~schema ~args ~handler () =
       Tool_result.make_err ~tool_name:name ~start_time ~class_:Tool_result.Runtime_failure
         "External dispatch did not retain its result"
 ;;
-
-(** Number of registered tool names. *)
-let registered_count () = By_name.cardinal (Atomic.get handler_registry)
-
-(** Check whether a tool name is registered. *)
-let is_registered name =
-  By_name.mem name (Atomic.get handler_registry)
-
-(** {2 Module Tag Dispatch}
-
-    Known tool names map to module tags through a compile-time match or the
-    tag registry. Handler registration does not authorize tool names. *)
-
-(* [module_tag] is defined in the zero-dep leaf [Tool_tag_types] and
-   re-exported here by type-equality, so external [Tool_dispatch.Mod_*] call
-   sites and [tool_dispatch.mli] are unchanged. *)
-type module_tag = Tool_tag_types.module_tag =
-  | Mod_plan | Mod_operator
-  | Mod_local_runtime
-  | Mod_run
-  | Mod_agent | Mod_task | Mod_state
-  | Mod_control | Mod_agent_timeline | Mod_schedule | Mod_code_query | Mod_misc
-  | Mod_wiki | Mod_external
-  | Mod_inline
-  | Mod_keeper_task
-
-(** Schema registry — maps tool name → input_schema JSON.
-    Populated alongside tag_registry during server initialization.
-    Used by Tool_input_validation pre-hook to validate arguments
-    before dispatch (C-4 precondition validation). *)
-
-type routing_snapshot = {
-  tags : module_tag By_name.t;
-  schemas : Yojson.Safe.t By_name.t;
-  initialized : bool;
-}
-
-let routing_snapshot =
-  Atomic.make
-    { tags = By_name.empty; schemas = By_name.empty; initialized = false }
-
-let register_module_tag ~(schemas : Masc_domain.tool_schema list) ~tag =
-  Atomic_util.update routing_snapshot (fun current ->
-    let tags, schemas =
-      List.fold_left
-        (fun (tags, schemas) (schema : Masc_domain.tool_schema) ->
-          ( By_name.add schema.name tag tags,
-            By_name.add schema.name schema.input_schema schemas ))
-        (current.tags, current.schemas)
-        schemas
-    in
-    { current with tags; schemas })
-
-let lookup_tag name =
-  By_name.find_opt name (Atomic.get routing_snapshot).tags
-
-let lookup_schema name =
-  By_name.find_opt name (Atomic.get routing_snapshot).schemas
-
-let tag_registry_count () =
-  By_name.cardinal (Atomic.get routing_snapshot).tags
-
-let mark_tag_registry_initialized () =
-  Atomic_util.update routing_snapshot (fun current ->
-    { current with initialized = true })
-
-let is_tag_registry_initialized () =
-  (Atomic.get routing_snapshot).initialized
-
-(** Mint a [Tool_token.t] validated against the tag registry, returning the
-    resolved [module_tag] and token from a single routing snapshot lookup. *)
-let mint_token_with_tag ~name =
-  let routing = Atomic.get routing_snapshot in
-  Tool_token.mint_map ~resolve:(fun n -> By_name.find_opt n routing.tags) ~name
-
-(** Mint a [Tool_token.t] validated against the tag registry.
-    Handler-only registrations are executable only after a caller already
-    holds a token minted through the canonical route registry. *)
-let mint_token ~name =
-  Result.map snd (mint_token_with_tag ~name)
-
-(** Enumerate every tool name registered in the tag registry. Handler-only
-    registrations have no tag entry, so they never appear here. *)
-let all_registered_names () =
-  By_name.bindings (Atomic.get routing_snapshot).tags
-  |> List.map fst
-
-let all_schema_names () =
-  By_name.bindings (Atomic.get routing_snapshot).schemas
-  |> List.map fst

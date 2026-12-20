@@ -20,7 +20,7 @@
 (** {1 Types} *)
 
 (** How a tool's handler is bound to the dispatch registry. *)
-type handler_binding =
+type handler_binding = Tool_dispatch.handler_binding =
   | Registered of Tool_dispatch.handler
   | Tag_dispatch
 
@@ -62,10 +62,9 @@ val create :
 (** {1 Registration} *)
 
 val register : t -> unit
-(** Register a tool spec into all dispatch subsystems atomically:
-    - [Tool_dispatch.register_module_tag] (tag + schema)
-    - [Tool_catalog.register_runtime_metadata] (visibility and semantic flags,
-      preserving the catalog-owned permission)
+(** Publish catalog-owned metadata first, then atomically replace the
+    dispatch tag, schema and handler binding for this name. These operations
+    have separate readers.
 
     @raise Invalid_argument if [name] is empty. *)
 

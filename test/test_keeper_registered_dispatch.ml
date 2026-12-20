@@ -47,10 +47,12 @@ let test_route route name () =
     Tool_dispatch.register ~tool_name:name ~handler:(run "direct");
   Tool_dispatch.register_pre_hook (fun ~schema:_ ~name:_ ~args:_ ->
     note "prepare";
-    if route = Reassigned then
-      Tool_dispatch.register_module_tag ~schemas:[schema] ~tag:Mod_misc;
+    if route = Reassigned then (
+      let replacement = {schema with input_schema = `Assoc [
+        "type", `String "object"; "properties", `Assoc ["task_id", `Assoc ["type", `String "integer"]]]} in
+      Tool_dispatch.register_module_tag ~schemas:[replacement] ~tag:Mod_misc);
     if route = Host then Tool_dispatch.Pass else Tool_dispatch.Proceed ready);
-  if route = Host then Tool_input_validation.register_pre_hook ();
+  if route = Host || route = Reassigned then Tool_input_validation.register_pre_hook ();
   Tool_dispatch.register_pre_hook (fun ~schema:_ ~name ~args ->
     note "check";
     check bool "second hook sees prepared input" true (Yojson.Safe.equal args ready);
@@ -93,7 +95,7 @@ let () =
       test_case "prepared arguments reach the tag" `Quick (test_route Tagged "test_tag_argument");
       test_case "direct handler takes priority" `Quick (test_route Direct "test_tag_direct");
       test_case "rejection skips both" `Quick (test_route Reject "test_tag_rejected");
-      test_case "registered tag is held across hooks" `Quick (test_route Reassigned "test_tag_moved");
+      test_case "registered tag and schema are held across hooks" `Quick (test_route Reassigned "test_tag_moved");
       test_case "lost span result never replays" `Quick (test_route Lost_result "test_tag_lost");
       test_case "same Keeper in a different workspace" `Quick (test_route Other_workspace "test_tag_workspace");
     ]

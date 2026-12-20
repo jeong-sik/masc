@@ -1,31 +1,54 @@
-
-(** Central Tool Dispatch Registry.
-
-    Production MCP tool names route through {!Tool_name} and the module-tag
-    registry. Handlers, hook composition, and tag/schema routing are published
-    as separate immutable atomic snapshots. *)
+(** Tool dispatch. A registered route captures its tag, input schema and
+    direct implementation in one registry read. A separate immutable snapshot
+    owns the composition of pre-hooks, observers and telemetry. *)
 
 (** Registered handlers are total for their exact registry key. Missing
     handlers are represented by the registry lookup performed by
     {!guarded_dispatch}, not by the handler result. *)
 type handler = name:string -> args:Yojson.Safe.t -> Tool_result.result
 
+type module_tag = Tool_tag_types.module_tag =
+  | Mod_plan | Mod_operator
+  | Mod_local_runtime
+  | Mod_run
+  | Mod_agent | Mod_task | Mod_state
+  | Mod_control | Mod_agent_timeline | Mod_schedule | Mod_code_query | Mod_misc
+  | Mod_wiki
+  (* [Mod_external]: dispatched by a server-boundary handler in the
+     composition root, not by a peer [Tool_*] module. The tool layer
+     stays agnostic to which subsystem (e.g. keeper) actually handles it. *)
+  | Mod_external
+  | Mod_inline
+  | Mod_keeper_task
+
 (** {1 Registration} *)
+
+type handler_binding = Registered of handler | Tag_dispatch
+
+val publish : schema:Masc_domain.tool_schema -> tag:module_tag -> binding:handler_binding -> unit
+(** Replace the entire route. Selecting [Tag_dispatch] drops a former direct
+    implementation at the same name. *)
+
+val refresh_schema : schema:Masc_domain.tool_schema -> default_tag:module_tag -> unit
+(** Install the canonical inventory schema. Preserve a more specific tag
+    and any installed direct implementation from the same registry read. *)
+
+type route
+
+val resolve : name:string -> (route, string) result
+(** Resolve a tagged host call once. A handler alone cannot authorize a name. *)
+
+val route_tag : route -> module_tag
+val route_schema : route -> Yojson.Safe.t
 
 val register : tool_name:string -> handler:handler -> unit
 (** Register a single tool name to handler mapping. *)
 
 (** {1 Dispatch} *)
 
-(** [guarded_dispatch] owns telemetry, pre-hooks, handler execution, result
-    transformation, and dispatch observer fan-out. *)
-
 val mint_token : name:string -> (Tool_token.t, string) Result.t
-(** Mint a [Tool_token.t] whose name is present in the immutable tag snapshot.
-
-    Note the asymmetry: this checks the tag snapshot while [guarded_dispatch]
-    looks the handler up in the handler snapshot. A name registered in one and
-    not the other mints a token that then dispatches to nothing. *)
+(** Mint a name token from the tagged routes. Internal direct dispatch
+    selects its implementation and schema together when the call starts. *)
 
 (** {2 Dispatch Hooks And Observers}
 
@@ -42,10 +65,15 @@ type pre_hook_action =
   | Proceed of Yojson.Safe.t
   | Reject of Tool_result.result
 
+type schema_source =
+  | Host_schema of Yojson.Safe.t option
+  | External_schema of Yojson.Safe.t
+
 type pre_hook =
-  schema:Yojson.Safe.t option -> name:string -> args:Yojson.Safe.t -> pre_hook_action
-(** Pre-hook: receives tool name and args before handler runs. [schema] is
-    supplied by a resolved external export; [None] uses registered schemas. *)
+  schema:schema_source -> name:string -> args:Yojson.Safe.t -> pre_hook_action
+(** Every hook sees the schema selected for this call. [Host_schema None]
+    records a missing declaration. It never triggers a second lookup.
+    Exports preserve their worker-owned argument and marker semantics. *)
 
 type dispatch_observer =
   Dispatch_outcome.t -> Tool_result.result option -> unit
@@ -99,7 +127,7 @@ val clear_hooks : unit -> unit
     (back to identity). *)
 
 val run_pre_hooks :
-  schema:Yojson.Safe.t option ->
+  schema:schema_source ->
   name:string -> args:Yojson.Safe.t -> Tool_result.result option * Yojson.Safe.t
 (** Execute registered pre-hooks in order, threading coerced args.
     Returns [(Some rejection, _)] on short-circuit,
@@ -129,7 +157,7 @@ val guarded_dispatch
     fan-out. [None] means that the token has no directly registered handler. *)
 
 val guarded_keeper_dispatch :
-  token:Tool_token.t -> args:Yojson.Safe.t -> tag_handler:handler -> Tool_result.result
+  route:route -> args:Yojson.Safe.t -> tag_handler:handler -> Tool_result.result
 (** Select a registered handler or the already resolved tag implementation.
     Both receive the output of the same host pre-hooks, inside one span.
     The outer Keeper bridge notifies dispatch observers for every result.
@@ -148,29 +176,10 @@ val guarded_external_dispatch :
 (** {1 Introspection} *)
 
 val registered_count : unit -> int
-(** Number of registered tool names. *)
+(** Number of direct implementations, including handler-only registrations. *)
 
 val is_registered : string -> bool
-(** Check whether a tool name is registered. *)
-
-(** {2 Module Tag Dispatch}
-
-    Known tool names map to module tags through a compile-time match or the
-    tag registry. Handler registration does not authorize tool names. *)
-
-type module_tag = Tool_tag_types.module_tag =
-  | Mod_plan | Mod_operator
-  | Mod_local_runtime
-  | Mod_run
-  | Mod_agent | Mod_task | Mod_state
-  | Mod_control | Mod_agent_timeline | Mod_schedule | Mod_code_query | Mod_misc
-  | Mod_wiki
-  (* [Mod_external]: dispatched by a server-boundary handler in the
-     composition root, not by a peer [Tool_*] module. The tool layer
-     stays agnostic to which subsystem (e.g. keeper) actually handles it. *)
-  | Mod_external
-  | Mod_inline
-  | Mod_keeper_task
+(** Check whether a direct implementation exists. *)
 
 val register_module_tag : schemas:Masc_domain.tool_schema list -> tag:module_tag -> unit
 (** Register tool names from a schema list with a module tag. *)
@@ -178,14 +187,8 @@ val register_module_tag : schemas:Masc_domain.tool_schema list -> tag:module_tag
 val lookup_tag : string -> module_tag option
 (** Look up the module tag for a tool name. *)
 
-val mint_token_with_tag :
-  name:string -> (module_tag * Tool_token.t, string) Result.t
-(** Mint a [Tool_token.t] and resolve its [module_tag] in a single lookup
-    against the immutable tag snapshot. *)
-
 val lookup_schema : string -> Yojson.Safe.t option
-(** Look up the input_schema JSON for a tool name.
-    Used by Tool_input_validation pre-hook for argument validation. *)
+(** Look up the current declaration for a new call. *)
 
 val tag_registry_count : unit -> int
 (** Number of entries in the tag registry. *)
@@ -199,7 +202,3 @@ val all_registered_names : unit -> string list
 (** Every tool name registered in the tag registry. Handler-only
     registrations have no tag entry, so they never appear here. Iteration
     order is unspecified. *)
-
-val all_schema_names : unit -> string list
-(** Every tool name registered in the schema registry. Iteration order is
-    unspecified. *)

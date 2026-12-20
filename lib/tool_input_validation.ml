@@ -20,15 +20,10 @@ let emit_validation_telemetry ~tool ~result ~reason =
    rejection, its telemetry and its log line belong to [internal_name]: a
    Keeper calls [tool_execute] as [Execute], and every tool counter is keyed
    by the internal name. *)
-let validate_with_contract ~contract ?internal_name ?schema ~name ~args () =
+let validate_with_contract ~contract ?internal_name ~schema ~name ~args () =
   let tool = Option.value internal_name ~default:name in
   let checked =
     try
-      let schema =
-        match schema with
-        | Some _ as schema -> schema
-        | None -> Tool_dispatch.lookup_schema name
-      in
       check_arguments ~contract ~schema ~name ~args
     with
     | Eio.Cancel.Cancelled _ as exn -> raise exn
@@ -89,7 +84,10 @@ let validate_with_contract ~contract ?internal_name ?schema ~name ~args () =
 ;;
 
 let validate ?internal_name ?schema ~name ~args () =
-  validate_with_contract ~contract:Host_tool ?internal_name ?schema ~name ~args ()
+  let schema = match schema with
+    | Some _ -> schema
+    | None -> Tool_dispatch.lookup_schema name in
+  validate_with_contract ~contract:Host_tool ?internal_name ~schema ~name ~args ()
 ;;
 
 let validate_args ?internal_name ?schema ~name ~args () =
@@ -99,8 +97,10 @@ let validate_args ?internal_name ?schema ~name ~args () =
 ;;
 
 let validation_action ~schema ~name ~args : Tool_dispatch.pre_hook_action =
-  let contract = match schema with None -> Host_tool | Some _ -> External_export in
-  match validate_with_contract ~contract ?schema ~name ~args () with
+  let contract, schema = match schema with
+    | Tool_dispatch.Host_schema selected -> Host_tool, selected
+    | Tool_dispatch.External_schema selected -> External_export, Some selected in
+  match validate_with_contract ~contract ~schema ~name ~args () with
   | Ok prepared_args when Yojson.Safe.equal prepared_args args -> Tool_dispatch.Pass
   | Ok prepared_args -> Tool_dispatch.Proceed prepared_args
   | Error rejection -> Tool_dispatch.Reject (rejection_result rejection)

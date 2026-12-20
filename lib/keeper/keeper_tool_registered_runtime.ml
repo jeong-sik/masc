@@ -60,7 +60,7 @@ let dispatch_tag ~config ~keeper_name ~tag ~name ~args =
 ;;
 
 let handle_registered_tool_with_outcome ~config ~keeper_name ~name ~args =
-  match Tool_dispatch.mint_token_with_tag ~name with
+  match Tool_dispatch.resolve ~name with
   | Error reason ->
     if Tool_dispatch.is_registered name then
       Some (match current_meta config keeper_name with
@@ -68,8 +68,9 @@ let handle_registered_tool_with_outcome ~config ~keeper_name ~name ~args =
                     (missing_keeper keeper_name)
         | Some _ -> unregistered_failure ~reason ~name ())
     else None
-  | Ok (tag, token) ->
+  | Ok route ->
+    let tag = Tool_dispatch.route_tag route in
     let tag_handler = dispatch_tag ~config ~keeper_name ~tag in
-    let result = Tool_dispatch.guarded_keeper_dispatch ~token ~args ~tag_handler in
+    let result = Tool_dispatch.guarded_keeper_dispatch ~route ~args ~tag_handler in
     Some (Keeper_tool_execution.of_tool_result result)
 ;;

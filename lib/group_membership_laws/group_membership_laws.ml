@@ -30,3 +30,11 @@ let group_to_check = function
 | Keep -> None
 | Store g -> Some g
 | Clear -> None
+
+(** val result : 'a1 edit -> 'a1 option -> 'a1 option **)
+
+let result e old =
+  match e with
+  | Keep -> old
+  | Store g -> Some g
+  | Clear -> None

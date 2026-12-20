@@ -2525,27 +2525,11 @@ let test_operator_update_supersedes_exact_blocked_shutdown () =
       let parsed : Turn_up_args.parsed_args =
         { name = live_name
         ; runtime_id_opt = None
-        ; activation_mode_opt = None
-        ; mention_targets_opt = None
-        ; board_interests_opt = None
-        ; max_context_override_opt = None
-        ; max_context_override_present = false
-        ; sandbox_profile_opt = None
-        ; sandbox_image_patch = None
-        ; network_mode_opt = None
+        ; patch =
+            { Masc.Keeper_manifest_patch.empty with
+              instructions = Some "new operator intent"
+            }
         ; egress_allow_opt = None
-        ; remote_endpoint_opt = None
-        ; microvm_backend_patch = None
-        ; remote_endpoint_present = false
-        ; group_opt = None
-        ; group_present = false
-        ; skill_names_opt = None
-        ; skill_names_present = false
-        ; native_tool_posture_opt = None
-        ; native_tool_posture_present = false
-        ; masc_tools_enabled_opt = None
-        ; masc_tools_enabled_present = false
-        ; instructions_arg = Some "new operator intent"
         ; profile_defaults
         ; declarative_manifest_snapshot =
             Keeper_types_profile.Declarative_manifest_missing
@@ -2610,7 +2594,7 @@ let test_operator_update_supersedes_exact_blocked_shutdown () =
       let stale_parsed =
         { parsed with
           name = stale_name
-        ; instructions_arg = Some "stale operator intent"
+        ; patch = { parsed.patch with instructions = Some "stale operator intent" }
         }
       in
       let initial_revision =
@@ -2628,7 +2612,7 @@ let test_operator_update_supersedes_exact_blocked_shutdown () =
           fail (Turn_up_config_persistence.error_to_string error)
       in
       let winner_parsed =
-        { stale_parsed with instructions_arg = Some "winning manifest" }
+        { stale_parsed with patch = { stale_parsed.patch with instructions = Some "winning manifest" } }
       in
       (match
          Turn_up_config_persistence.persist
@@ -2784,7 +2768,7 @@ let test_operator_update_supersedes_exact_blocked_shutdown () =
       let stopped_parsed =
         { parsed with
           name = stopped_name
-        ; instructions_arg = Some "resume this stopped keeper"
+        ; patch = { parsed.patch with instructions = Some "resume this stopped keeper" }
         }
       in
       let stopped_result =
@@ -2847,27 +2831,12 @@ let test_update_keeper_defers_lane_swap_while_turn_in_flight () =
       let parsed : Turn_up_args.parsed_args =
         { name
         ; runtime_id_opt = None
-        ; activation_mode_opt = None
-        ; mention_targets_opt = None
-        ; board_interests_opt = None
-        ; max_context_override_opt = None
-        ; max_context_override_present = false
-        ; sandbox_profile_opt = None
-        ; sandbox_image_patch = Some (Some "ocaml")
-        ; network_mode_opt = None
+        ; patch =
+            { Masc.Keeper_manifest_patch.empty with
+              sandbox_image = Masc.Keeper_manifest_patch.Store "ocaml"
+            ; instructions = Some "rejected mid-turn intent"
+            }
         ; egress_allow_opt = None
-        ; remote_endpoint_opt = None
-        ; microvm_backend_patch = None
-        ; remote_endpoint_present = false
-        ; group_opt = None
-        ; group_present = false
-        ; skill_names_opt = None
-        ; skill_names_present = false
-        ; native_tool_posture_opt = None
-        ; native_tool_posture_present = false
-        ; masc_tools_enabled_opt = None
-        ; masc_tools_enabled_present = false
-        ; instructions_arg = Some "rejected mid-turn intent"
         ; profile_defaults
         ; declarative_manifest_snapshot =
             Keeper_types_profile.Declarative_manifest_missing
@@ -3041,27 +3010,12 @@ let test_update_keeper_cancellation_finishes_lane_swap () =
       let parsed : Turn_up_args.parsed_args =
         { name
         ; runtime_id_opt = None
-        ; activation_mode_opt = Some Masc.Keeper_activation_mode.On_demand
-        ; mention_targets_opt = None
-        ; board_interests_opt = None
-        ; max_context_override_opt = None
-        ; max_context_override_present = false
-        ; sandbox_profile_opt = None
-        ; sandbox_image_patch = None
-        ; network_mode_opt = None
+        ; patch =
+            { Masc.Keeper_manifest_patch.empty with
+              activation_mode = Some Masc.Keeper_activation_mode.On_demand
+            ; instructions = Some "durable cancelled update"
+            }
         ; egress_allow_opt = None
-        ; remote_endpoint_opt = None
-        ; microvm_backend_patch = None
-        ; remote_endpoint_present = false
-        ; group_opt = None
-        ; group_present = false
-        ; skill_names_opt = None
-        ; skill_names_present = false
-        ; native_tool_posture_opt = None
-        ; native_tool_posture_present = false
-        ; masc_tools_enabled_opt = None
-        ; masc_tools_enabled_present = false
-        ; instructions_arg = Some "durable cancelled update"
         ; profile_defaults
         ; declarative_manifest_snapshot =
             Keeper_types_profile.Declarative_manifest_missing
@@ -6145,27 +6099,11 @@ let test_field_only_update_honors_toml_declared_profile () =
       let parsed : Turn_up_args.parsed_args =
         { name
         ; runtime_id_opt = None
-        ; activation_mode_opt = None
-        ; mention_targets_opt = None
-        ; board_interests_opt = None
-        ; max_context_override_opt = None
-        ; max_context_override_present = false
-        ; sandbox_profile_opt = None
-        ; sandbox_image_patch = None
-        ; network_mode_opt = None
+        ; patch =
+            { Masc.Keeper_manifest_patch.empty with
+              instructions = Some "field-only update"
+            }
         ; egress_allow_opt = None
-        ; remote_endpoint_opt = None
-        ; microvm_backend_patch = None
-        ; remote_endpoint_present = false
-        ; group_opt = None
-        ; group_present = false
-        ; skill_names_opt = None
-        ; skill_names_present = false
-        ; native_tool_posture_opt = None
-        ; native_tool_posture_present = false
-        ; masc_tools_enabled_opt = None
-        ; masc_tools_enabled_present = false
-        ; instructions_arg = Some "field-only update"
         ; profile_defaults
         ; declarative_manifest_snapshot =
             Keeper_types_profile.Declarative_manifest_missing

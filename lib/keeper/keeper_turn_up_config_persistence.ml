@@ -1,6 +1,8 @@
 open Keeper_meta_contract
 open Keeper_types_profile
 
+module Patch = Keeper_manifest_patch
+
 type outcome =
   { path : string
   ; created : bool
@@ -334,7 +336,7 @@ let current_config_revision_at_base_path ~base_path ~keeper_name =
   with_current_config_revision_at_base_path ~base_path ~keeper_name Fun.id
   |> Result.map (fun receipt -> receipt.value)
 
-let full_fields
+let full_fields ~group
       (parsed : Keeper_turn_up_args.parsed_args)
       (meta : keeper_meta)
   =
@@ -383,30 +385,18 @@ let full_fields
     | None -> fields
   in
   let fields =
-    match
-      if parsed.remote_endpoint_present
-      then parsed.remote_endpoint_opt
-      else parsed.profile_defaults.remote_endpoint
-    with
+    match Patch.apply parsed.patch.remote_endpoint parsed.profile_defaults.remote_endpoint with
     | Some endpoint ->
       ("remote_endpoint", Keeper_toml_loader.Toml_string endpoint) :: fields
     | None -> fields
   in
   let fields =
-    match
-      if parsed.group_present
-      then parsed.group_opt
-      else parsed.profile_defaults.group
-    with
+    match group with
     | Some group -> ("group", Keeper_toml_loader.Toml_string group) :: fields
     | None -> fields
   in
   let fields =
-    match
-      if parsed.skill_names_present
-      then parsed.skill_names_opt
-      else parsed.profile_defaults.skill_names
-    with
+    match Patch.apply parsed.patch.skill_names parsed.profile_defaults.skill_names with
     | Some names -> ("skills.names", Keeper_toml_loader.Toml_string_array names) :: fields
     | None -> fields
   in
@@ -439,11 +429,7 @@ let full_fields
       parsed.profile_defaults.mcp_servers
   in
   let fields =
-    match
-      if parsed.native_tool_posture_present
-      then parsed.native_tool_posture_opt
-      else parsed.profile_defaults.native_tool_posture
-    with
+    match Patch.apply parsed.patch.native_tool_posture parsed.profile_defaults.native_tool_posture with
     | Some posture ->
       ( "tools.native"
       , Keeper_toml_loader.Toml_string
@@ -452,11 +438,7 @@ let full_fields
     | None -> fields
   in
   let fields =
-    match
-      if parsed.masc_tools_enabled_present
-      then parsed.masc_tools_enabled_opt
-      else parsed.profile_defaults.masc_tools_enabled
-    with
+    match Patch.apply parsed.patch.masc_tools_enabled parsed.profile_defaults.masc_tools_enabled with
     | Some enabled ->
       ( "tools.masc_enabled"
       , Keeper_toml_loader.Toml_bool enabled )
@@ -464,30 +446,6 @@ let full_fields
     | None -> fields
   in
   fields
-
-let explicit_edits (parsed : Keeper_turn_up_args.parsed_args) =
-  Keeper_types_profile.toml_edits_of_patch
-    ({ instructions = parsed.instructions_arg
-     ; sandbox_profile = parsed.sandbox_profile_opt
-     ; network_mode = parsed.network_mode_opt
-     ; mention_targets = parsed.mention_targets_opt
-     ; board_interests = parsed.board_interests_opt
-     ; activation_mode = parsed.activation_mode_opt
-     ; sandbox_image = parsed.sandbox_image_patch
-     ; microvm_backend = parsed.microvm_backend_patch
-     ; remote_endpoint_present = parsed.remote_endpoint_present
-     ; remote_endpoint = parsed.remote_endpoint_opt
-     ; group_present = parsed.group_present
-     ; group = parsed.group_opt
-     ; max_context_override_present = parsed.max_context_override_present
-     ; max_context_override = parsed.max_context_override_opt
-     ; skill_names_present = parsed.skill_names_present
-     ; skill_names = parsed.skill_names_opt
-     ; native_tool_posture_present = parsed.native_tool_posture_present
-     ; native_tool_posture = parsed.native_tool_posture_opt
-     ; masc_tools_enabled_present = parsed.masc_tools_enabled_present
-     ; masc_tools_enabled = parsed.masc_tools_enabled_opt
-     } : Keeper_types_profile.toml_field_patch)
 
 let strict_write_result = function
   | Ok () -> Ok []
@@ -500,8 +458,8 @@ let strict_write_result = function
           Fs_compat.atomic_replace_failure) as failure) ->
     Error (Io_error (Fs_compat.atomic_replace_failure_to_string failure))
 
-let persist_manifest_with_publication_using ~write_manifest ~with_lock ~restore_snapshot ~restore_runtime
-    ~read_revision ~stored_group
+let persist_manifest_with_publication_using ~plan_manifest ~with_lock ~restore_snapshot ~restore_runtime
+    ~read_revision
     ~expected_revision ~base_path
     ~keeper_name ~instructions_result ~publish () =
   let path = manifest_path ~base_path ~keeper_name in
@@ -531,13 +489,12 @@ let persist_manifest_with_publication_using ~write_manifest ~with_lock ~restore_
         else Ok ()
       in
       let created = observed_manifest = Missing in
-      (* [stored_group ~created] is the group this write stores, if it
-         stores one. It has to name a group file that reads. The group
-         config lock is held around this whole transaction, so no group
-         delete can come between this check and the write. Nothing has been
-         written yet, so a refusal leaves both files as they were. *)
+      (* Resolve the checked field and its matching write together,
+         after the revision check, while both configuration locks are held.
+         The write is deferred until the before-image journal is durable. *)
+      let stored_group, write_manifest = plan_manifest ~created in
       let* () =
-        match stored_group ~created with
+        match stored_group with
         | None -> Ok ()
         | Some group ->
           Keeper_group_config.resolve_stored_group
@@ -676,7 +633,7 @@ let persist_manifest_with_publication_using ~write_manifest ~with_lock ~restore_
         | Error reconciliation -> Error reconciliation
       in
       let manifest_written, write_result =
-        let manifest_written, written = write_manifest ~created path in
+        let manifest_written, written = write_manifest path in
         manifest_written, strict_write_result written
       in
       match write_result with
@@ -795,39 +752,30 @@ let persist_with_publication_using ?write_manifest ~with_lock ~restore_snapshot
     ~restore_runtime ~read_revision ~expected_revision
     ~(config : Workspace.config)
     ~(parsed : Keeper_turn_up_args.parsed_args) ~(meta : keeper_meta) ~publish () =
-  let write_manifest ~created path =
-    match write_manifest with
-    | Some write -> true, write path
-    | None ->
-      if created
-      then
-        true,
-        Keeper_toml_loader.create_keeper_toml_file_strict_staged
-          ~path (full_fields parsed meta)
-      else
-        let edits = explicit_edits parsed in
-        if edits = [] then false, Ok ()
-        else
-          true,
-          Keeper_toml_loader.edit_keeper_toml_fields_strict_staged ~path edits
+  let plan_manifest ~created =
+    let patch = Patch.for_manifest ~created ~profile_group:parsed.profile_defaults.group
+        parsed.patch in
+    let group = Patch.group_to_check patch in
+    let write path =
+      match write_manifest with
+      | Some write -> true, write path
+      | None when created ->
+        true, Keeper_toml_loader.create_keeper_toml_file_strict_staged
+          ~path (full_fields ~group parsed meta)
+      | None ->
+        match Patch.edits patch with
+        | [] -> false, Ok ()
+        | edits -> true, Keeper_toml_loader.edit_keeper_toml_fields_strict_staged ~path edits
+    in
+    group, write
   in
   let instructions_result =
     if String.trim meta.instructions = ""
     then Error "keeper instructions are required"
     else Ok ()
   in
-  (* A create writes [full_fields], an update [explicit_edits]; the group
-     either one stores is the one this picks. *)
-  let stored_group ~created =
-    Group_membership_laws.group_to_check
-      (Group_membership_laws.keeper_up_edit
-         parsed.group_present
-         created
-         parsed.group_opt
-         parsed.profile_defaults.group)
-  in
-  persist_manifest_with_publication_using ~write_manifest ~with_lock
-    ~restore_snapshot ~restore_runtime ~read_revision ~stored_group
+  persist_manifest_with_publication_using ~plan_manifest ~with_lock
+    ~restore_snapshot ~restore_runtime ~read_revision
     ~expected_revision ~base_path:config.base_path
     ~keeper_name:meta.name ~instructions_result ~publish ()
 
@@ -889,17 +837,14 @@ let commit_declaration_at_base_path
     | Error error -> Error (Invalid_declaration error)
     | Ok defaults ->
       persist_manifest_with_publication_using
-        ~write_manifest:(fun ~created:_ path ->
-          true, Fs_compat.save_file_atomic_strict_staged path content)
+        ~plan_manifest:(fun ~created:_ ->
+          let group = Group_membership_laws.declaration_edit defaults.group in
+          Group_membership_laws.group_to_check group,
+          (fun path -> true, Fs_compat.save_file_atomic_strict_staged path content))
         ~with_lock:with_manifest_lock
         ~restore_snapshot:restore_snapshot_unlocked
         ~restore_runtime:Runtime.restore_keeper_assignment_transaction
         ~read_revision:revision_of_path_unlocked
-        (* The declaration is the whole file this commit stores, so its group
-           is the group this commit stores, created or not. *)
-        ~stored_group:(fun ~created:_ ->
-          Group_membership_laws.group_to_check
-            (Group_membership_laws.declaration_edit defaults.group))
         ~expected_revision ~base_path ~keeper_name ~instructions_result:(Ok ())
         ~publish:(fun transaction outcome ->
           let revision : config_revision =

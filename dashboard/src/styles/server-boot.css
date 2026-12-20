@@ -1,27 +1,4 @@
-/* The server's start: the top-bar pill and the gate card (shell/server-boot-view.ts). */
-
-/* A pill that reports and takes no click: hold the tone it was given on hover. */
-.ap-pill--static {
-  cursor: default;
-}
-
-.ap-pill--static.ap-pill--synced:hover {
-  border-color: var(--info-border);
-  background: var(--info-soft);
-  color: var(--info-fg);
-}
-
-.ap-pill--static.ap-pill--warn:hover {
-  border-color: var(--warn-border);
-  background: var(--warn-soft);
-  color: var(--warn-fg);
-}
-
-.ap-pill--static.ap-pill--err:hover {
-  border-color: var(--err-border);
-  background: var(--err-soft);
-  color: var(--err-fg);
-}
+/* The server's start: the top-bar status chip and the gate card (shell/server-boot-view.ts). */
 
 .ap-boot-glyph,
 .ap-boot-dot {

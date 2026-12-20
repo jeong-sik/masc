@@ -120,7 +120,7 @@ export function ServerBootPill(): ReactElement | null {
   const meta = pillMeta(boot)
   return html`
     <span
-      className=${`ap-pill ap-pill--static ap-pill--${meta.tone}`}
+      className=${`ap-pill ap-pill--${meta.tone}`}
       role="status"
       title=${meta.title}
       data-testid="server-boot-pill"

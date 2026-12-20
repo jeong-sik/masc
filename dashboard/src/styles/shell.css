@@ -470,78 +470,71 @@
   font-size: var(--fs-11);
 }
 
-/* Right Status Pills */
-.ap-pill {
+/* Top-bar buttons: the shared ghost button (button-* tokens) at the bar's 30px height. A tone
+   fills the button; hover lays the ink tint over the fill, so a toned button keeps its tone. */
+.ap-top-btn {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-1);
   height: 30px;
   padding: 0 var(--sp-2);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line-1);
-  background: var(--bg-2);
+  border-radius: var(--button-radius);
+  border: 1px solid transparent;
+  border-color: var(--button-ghost-border);
+  background-color: var(--button-ghost-bg);
   color: var(--fg-2);
   font-size: var(--fs-12);
   white-space: nowrap;
   cursor: pointer;
   flex: none;
-  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+  transition: background-color var(--t-fast) var(--ease);
 }
 
-.ap-pill:hover {
-  background: var(--bg-3);
-  border-color: var(--line-2);
+/* :where keeps hover at a tone's weight, so a toned button keeps its words' colour too. */
+.ap-top-btn:where(:hover) {
+  background-image: linear-gradient(var(--button-ghost-bg), var(--button-ghost-bg));
   color: var(--fg-1);
 }
 
-.ap-pill.is-active {
-  background: var(--bg-4);
-  border-color: var(--line-3);
+.ap-top-btn.is-active {
+  background-color: var(--button-ghost-bg-pressed);
   color: var(--fg-1);
 }
 
-.ap-pill--live {
-  border-color: var(--ok-border);
-  background: var(--ok-soft);
-  color: var(--ok-fg);
-}
+.ap-top-btn--live { background-color: var(--ok-soft); color: var(--ok-fg); }
+.ap-top-btn--synced { background-color: var(--info-soft); color: var(--info-fg); }
+.ap-top-btn--gap,
+.ap-top-btn--warn { background-color: var(--warn-soft); color: var(--warn-fg); }
+.ap-top-btn--err { background-color: var(--err-soft); color: var(--err-fg); }
 
-.ap-pill--synced {
-  border-color: var(--info-border);
-  background: var(--info-soft);
-  color: var(--info-fg);
-}
-
-.ap-pill--snapshot {
-  border-color: var(--line-2);
-  background: var(--bg-2);
-  color: var(--fg-2);
-}
-
-.ap-pill--gap,
-.ap-pill--warn {
-  border-color: var(--warn-border);
-  background: var(--warn-soft);
-  color: var(--warn-fg);
-}
-
-.ap-pill--err {
-  border-color: var(--err-border);
-  background: var(--err-soft);
-  color: var(--err-fg);
-}
-
-.ap-pill[data-quiet="true"] {
+.ap-top-btn[data-quiet="true"] {
   min-width: 30px;
   justify-content: center;
-  background: var(--bg-2);
-  border-color: var(--line-1);
+  background-color: var(--button-ghost-bg);
 }
 
-.ap-pill[data-quiet="true"]:hover {
-  background: var(--bg-3);
-  border-color: var(--line-2);
+/* A top-bar status that takes no click is a chip (design-system chip-* tokens), not a button. */
+.ap-pill {
+  cursor: default;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--chip-gap);
+  flex: none;
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border-radius: var(--chip-radius);
+  background: var(--chip-bg);
+  color: var(--chip-fg);
+  font-family: var(--chip-font-family);
+  font-size: var(--chip-font-size);
+  font-weight: var(--chip-font-weight);
+  line-height: var(--chip-h);
+  white-space: nowrap;
 }
+
+.ap-pill--synced { background: var(--info-soft); color: var(--info-fg); }
+.ap-pill--warn { background: var(--warn-soft); color: var(--warn-fg); }
+.ap-pill--err { background: var(--err-soft); color: var(--err-fg); }
 
 .ap-prov-glyph.is-live {
   color: var(--brass-1);
@@ -552,7 +545,7 @@
   font-weight: 700;
 }
 
-.ap-pill-count {
+.ap-top-count {
   min-width: 18px;
   text-align: center;
   padding: 0 var(--sp-1);
@@ -562,7 +555,7 @@
   font-size: var(--fs-10);
 }
 
-.ap-pill[data-zero="true"] .ap-pill-count {
+.ap-top-btn[data-zero="true"] .ap-top-count {
   background: transparent;
   color: var(--fg-3);
 }
@@ -1234,7 +1227,7 @@ body:has(.ap-shell[data-mobile="true"]) :where(
   .md-switch-btn,
   .pm-item,
   .ap-disclosure-trigger,
-  .ap-pill,
+  .ap-top-btn,
   .ap-win-btn,
   .ap-switcher-trigger,
   .up-accent-chip,
@@ -1328,14 +1321,14 @@ body:has(.ap-shell[data-mobile="true"]) [role="dialog"][aria-modal="true"] :wher
   min-width: var(--mobile-touch-target-min);
 }
 
-/* The top bar's pills lose their words on a phone, so each icon keeps a full-width target. */
-body:has(.ap-shell[data-mobile="true"]) :where(.ap-toast-close, .att-chip-remove, .ap-otab-close, .ap-otabs-btn, .ap-topbar .ap-pill, .ln-view-btn, .wc-period > button, .ap-copy, .kst-btn) {
+/* The top bar's buttons lose their words on a phone, so each icon keeps a full-width target. */
+body:has(.ap-shell[data-mobile="true"]) :where(.ap-toast-close, .att-chip-remove, .ap-otab-close, .ap-otabs-btn, .ap-topbar .ap-top-btn, .ln-view-btn, .wc-period > button, .ap-copy, .kst-btn) {
   min-width: var(--mobile-touch-target-min);
   min-height: var(--mobile-touch-target-min);
   touch-action: manipulation;
 }
 
-body:has(.ap-shell[data-mobile="true"]) :where(.ap-topbar .ap-pill, .ln-view-btn) {
+body:has(.ap-shell[data-mobile="true"]) :where(.ap-topbar .ap-top-btn, .ln-view-btn) {
   justify-content: center;
 }
 
@@ -2293,9 +2286,8 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
   color: var(--fg-2);
 }
 
-.ap-shell[data-window-focused="false"] .ap-pill--live {
-  border-color: var(--line-2);
-  background: var(--bg-2);
+.ap-shell[data-window-focused="false"] .ap-top-btn--live {
+  background-color: var(--button-ghost-bg);
   color: var(--fg-2);
 }
 
@@ -2332,7 +2324,7 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
     gap: var(--sp-1);
   }
   .ap-switcher-role,
-  .ap-pill-label {
+  .ap-top-label {
     display: none;
   }
   .ap-win-btn {
@@ -2347,10 +2339,10 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
   .ap-switcher-principal,
   .ap-switcher-sep,
   .ap-prov-label,
-  .ap-pill .ap-kbd {
+  .ap-top-btn .ap-kbd {
     display: none;
   }
-  .ap-pill {
+  .ap-top-btn {
     padding: 0 var(--sp-1);
   }
 }
@@ -2366,10 +2358,10 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
   .ap-switcher-principal,
   .ap-switcher-sep,
   .ap-prov-label,
-  .ap-pill .ap-kbd {
+  .ap-top-btn .ap-kbd {
     display: none;
   }
-  .ap-pill {
+  .ap-top-btn {
     padding: 0 var(--sp-1);
   }
 }

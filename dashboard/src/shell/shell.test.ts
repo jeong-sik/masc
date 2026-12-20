@@ -365,7 +365,7 @@ describe('Proposal A+ Shell components', () => {
     })
     const askEmpty = '대기 중인 Keeper 질문이 없습니다.'
     const strip = () => container.querySelector('[data-testid="fast-approval-strip"]')
-    const inboxBadge = () => container.querySelector('[data-testid="inbox-pill"] .ap-pill-count')?.textContent
+    const inboxBadge = () => container.querySelector('[data-testid="inbox-pill"] .ap-top-count')?.textContent
     expect(container.textContent).toContain('Pending Tool Approvals (조회 대기)')
     expect(container.textContent).toContain('Open Keeper Asks (조회 대기)')
     expect(container.textContent).not.toContain(askEmpty)
@@ -1592,7 +1592,7 @@ describe('Proposal A+ Shell components', () => {
     await act(async () => {
       render(h('div', {}, h(NavRail, {}), h(TopBar, {}), h(MobileNav, {})), { container })
     })
-    expect(container.querySelector('[data-testid="inbox-pill"] .ap-pill-count')?.textContent?.trim()).toBe('2?')
+    expect(container.querySelector('[data-testid="inbox-pill"] .ap-top-count')?.textContent?.trim()).toBe('2?')
     expect(container.querySelector('[data-testid="subtab-inbox-badge"]')?.textContent?.trim()).toBe('2?')
     expect(container.querySelector('[data-nav-id="work"] .ap-rail-badge')?.textContent?.trim()).toBe('2?')
     expect(container.querySelector('[data-mobile-nav-id="work"] .ap-mobile-count')?.textContent?.trim()).toBe('2?')
@@ -1607,7 +1607,7 @@ describe('Proposal A+ Shell components', () => {
     await act(async () => {
       render(h('div', {}, h(NavRail, {}), h(TopBar, {}), h(MobileNav, {})), { container })
     })
-    expect(container.querySelector('[data-testid="inbox-pill"] .ap-pill-count')?.textContent?.trim()).toBe('?')
+    expect(container.querySelector('[data-testid="inbox-pill"] .ap-top-count')?.textContent?.trim()).toBe('?')
     expect(container.querySelector('[data-testid="subtab-inbox-badge"]')?.textContent?.trim()).toBe('?')
     expect(container.querySelector('[data-nav-id="work"] .ap-rail-badge')?.textContent?.trim()).toBe('?')
     expect(container.querySelector('[data-mobile-nav-id="work"] .ap-mobile-count')?.textContent?.trim()).toBe('?')
@@ -1617,7 +1617,7 @@ describe('Proposal A+ Shell components', () => {
     await act(async () => {
       await refreshPendingHitl(fetchEmpty)
     })
-    expect(container.querySelector('[data-testid="inbox-pill"] .ap-pill-count')?.textContent?.trim()).toBe('0')
+    expect(container.querySelector('[data-testid="inbox-pill"] .ap-top-count')?.textContent?.trim()).toBe('0')
     expect(container.querySelector('[data-testid="subtab-inbox-badge"]')).toBeNull()
     expect(container.querySelector('[data-nav-id="work"] .ap-rail-badge')).toBeNull()
     expect(container.querySelector('[data-mobile-nav-id="work"] .ap-mobile-count')).toBeNull()

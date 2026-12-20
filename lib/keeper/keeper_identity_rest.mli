@@ -9,9 +9,11 @@
     address is built from the declaration, with each argument
     percent-encoded into its place ({!Keeper_rest_address}), and the one
     header masc adds is the declared key. The key is the entry of this
-    Keeper's secrets the declaration names, read once, and only if this
-    Keeper's own commands receive it ({!Keeper_identity_rest_key}). The value
-    in the header is the value scrubbed from the answer.
+    Keeper's secrets the declaration names, read once. An entry of the
+    Keeper's own is read on every runtime, because it is the Keeper's own. An
+    entry of the shared scope is read only when the commands of this Keeper's
+    runtime receive it ({!Keeper_identity_rest_key}). The value in the header
+    is the value scrubbed from the answer.
 
     The call is admitted when it is made ({!Keeper_identity_rest_call.admit}):
     the service is declared with a [rest] table, the switch store reads and

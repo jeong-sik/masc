@@ -64,8 +64,9 @@ let refused_as_reserved = function
        entry under it, and this read uses no such name on any runtime. Declare another token_env."
       name
 
-(* Whether a shared entry reaches this Keeper's commands. The Keeper's own
-   entry always does: it is the Keeper's, whichever runtime it runs on. *)
+(* Whether a shared entry is read: only when the commands of this Keeper's
+   runtime receive it. The Keeper's own entry is not asked that, and is read
+   on every runtime, because the entry is the Keeper's own. *)
 let shared_received ~base_path ~keeper_name ~token_env =
   match commands_receive ~base_path ~keeper_name with
   | Every_name -> Ok ()

@@ -3338,11 +3338,53 @@ let test_document_projection_binds_the_transmitted_reasoning_prefix () =
       ["UERG", true; "RElGRg==", not supported]) [false; true]
 ;;
 
+let test_inline_carrier_admission () =
+  let module P = Reasoning_history_projection in
+  let module I = Inline_content_replay in
+  let target = source All_assistant_messages in
+  let content = [ Text "t" ] in
+  let inline = I.metadata (Result.get_ok (I.make ~content ~raw_content:"t" ~block_indices:[0])) in
+  let invalid_group = Response_replay.metadata_key, `Null in
+  let control metadata =
+    message ~origin:Historical_system_context ~metadata User content
+  in
+  let check_both detail row =
+    let history = [message Assistant [Thinking {content="unbound";signature=None}]; row] in
+    let expect = function
+      | Error (P.Invalid_response_replay {message_index=1; detail=actual}) ->
+        Alcotest.(check string) "carrier failure before continuity" detail actual
+      | Error error -> Alcotest.fail (P.error_to_string error)
+      | Ok _ -> Alcotest.fail "admitted invalid carrier"
+    in
+    expect (P.validate_replay_continuity_for_provider_config
+              ~boundary:Checkpoint_restore (anthropic_build_config ()) history);
+    expect (P.project ~control_lowering:Omit_historical_system_context
+              ~assistant_has_payload:(fun _ -> true)
+              ~reasoning_block_supported:reasoning_supported
+              ~replay_capability:{target;contract=contract All_assistant_messages;
+                                  rotation=Require_identical_source} history)
+  in
+  check_both "inline_content_replay:non_assistant" (control [inline;invalid_group]);
+  check_both "inline_content_replay:duplicate_metadata" (control [inline;inline]);
+  check_both "responses_replay:invalid_metadata" (control [invalid_group]);
+  let row = message ~metadata:(inline :: Reasoning_source.metadata target) Assistant content in
+  let projected = P.project ~assistant_has_payload:(fun _ -> false)
+      ~reasoning_block_supported:reasoning_supported
+      ~replay_capability:{target;contract=contract All_assistant_messages;
+                          rotation=Require_identical_source} [row]
+  in
+  match projected with
+  | Ok projection -> check_bool "scalar alone is payload" true (projection.messages = [row])
+  | Error error -> Alcotest.fail (P.error_to_string error)
+;;
+
 let () =
   Alcotest.run
     "provider_agnostic_reasoning_replay"
     [ ( "typed replay projection"
-      , [ Alcotest.test_case "native context preserves the signed tool prefix" `Quick
+      , [ Alcotest.test_case "inline carrier role, priority and payload" `Quick
+            test_inline_carrier_admission
+        ; Alcotest.test_case "native context preserves the signed tool prefix" `Quick
             test_native_context_signed_tool_round_trip
         ; Alcotest.test_case "native context stored role is not on the wire" `Quick
             test_native_context_stored_role_is_not_on_the_wire

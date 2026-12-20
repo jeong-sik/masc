@@ -217,6 +217,25 @@ class Selection(unittest.TestCase):
         rows = [row(1), row(2, 'b1'), row(3, 'b2', headRefName='b1')]
         self.assertEqual(SWEEP.select(rows, never), [1])
 
+    def test_scope_bottom_maps_native_stack_members_to_bottom(self):
+        rows = [row(1), row(2, 'b1'), row(3, 'b2')]
+        self.assertEqual(SWEEP.scope_bottom(rows, 1, lambda n: True), 1)
+        self.assertEqual(SWEEP.scope_bottom(rows, 2, lambda n: True), 1)
+        self.assertEqual(SWEEP.scope_bottom(rows, 3, lambda n: True), 1)
+
+    def test_scope_bottom_does_not_map_non_native_child_to_parent(self):
+        rows = [row(1), row(2, 'b1', approvals=0)]
+        self.assertEqual(SWEEP.scope_bottom(rows, 1, lambda n: False), 1)
+        self.assertIsNone(SWEEP.scope_bottom(rows, 2, lambda n: False))
+
+    def test_scope_bottom_rejects_cycles_and_missing_or_ambiguous_parents(self):
+        cyclic = [row(1, 'b2'), row(2, 'b1')]
+        self.assertIsNone(SWEEP.scope_bottom(cyclic, 1, lambda n: True))
+        missing_parent = [row(2, 'deleted-base')]
+        self.assertIsNone(SWEEP.scope_bottom(missing_parent, 2, lambda n: True))
+        ambiguous = [row(1, headRefName='dup'), row(2, headRefName='dup'), row(3, 'dup')]
+        self.assertIsNone(SWEEP.scope_bottom(ambiguous, 3, lambda n: True))
+
 
 def ref(name, tip=1, *pulls, truncated=False):
     return {'name': name, 'target': {'oid': sha(tip)},
@@ -504,13 +523,14 @@ class LeftoverLinkedIssues(unittest.TestCase):
 
 
 class Sweeping(unittest.TestCase):
-    def sweep(self, exits, *, clock=None, freeze=None, argv=('sweep',)):
+    def sweep(self, exits, *, rows=None, in_stack=None, clock=None, freeze=None, argv=('sweep',)):
         runs = []
         def run(command, **kwargs):
             runs.append((command[-1], kwargs['env']['DISPATCH_PR'],
                          kwargs['env']['GITHUB_EVENT_NAME']))
             return subprocess.CompletedProcess(command, exits[len(runs) - 1])
-        patches = [patch.object(SWEEP, 'open_pulls', return_value=[row(1), row(2), row(3)]),
+        patches = [patch.object(SWEEP, 'open_pulls',
+                                return_value=[row(1), row(2), row(3)] if rows is None else rows),
                    patch.object(SWEEP, 'quota', return_value=None),
                    patch.object(SWEEP, 'clean_branches', return_value={'found': 0}),
                    patch.object(SWEEP, 'close_merged_issues',
@@ -520,6 +540,9 @@ class Sweeping(unittest.TestCase):
                                                **({'MASC_RELEASE_FREEZE': freeze}
                                                   if freeze is not None else {}))),
                    patch.object(SWEEP.sys, 'argv', list(argv))]
+        if in_stack is not None:
+            patches.append(patch.object(SWEEP, 'native_stack_lookup',
+                                        return_value=in_stack))
         if clock is not None:
             patches.append(patch.object(SWEEP.time, 'monotonic', side_effect=clock))
         output = io.StringIO()
@@ -532,6 +555,21 @@ class Sweeping(unittest.TestCase):
             for item in reversed(patches):
                 item.stop()
         return code, runs, output.getvalue()
+
+    def test_targeted_sweep_runs_bottom_for_upper_native_stack_pr(self):
+        stack_rows = [row(1), row(2, 'b1'), row(3, 'b2')]
+        code, runs, output = self.sweep(
+            [0], rows=stack_rows, in_stack=lambda n: True, argv=('sweep', '--pr', '3'))
+        self.assertEqual(code, 0)
+        self.assertEqual(runs, [('--hand-off-now', '1', 'workflow_dispatch')])
+        self.assertIn('"candidates": [\n    1\n  ]', output)
+
+    def test_targeted_sweep_skips_non_native_child_pr(self):
+        rows = [row(1), row(2, 'b1', approvals=0)]
+        code, runs, output = self.sweep(
+            [], rows=rows, in_stack=lambda n: False, argv=('sweep', '--pr', '2'))
+        self.assertEqual((code, runs), (0, []))
+        self.assertIn('"candidates": []', output)
 
     def test_each_candidate_gets_one_worker_run_that_hands_its_receipt_off(self):
         code, runs, output = self.sweep([0, 1, 0])

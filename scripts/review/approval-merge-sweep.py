@@ -519,6 +519,39 @@ def select(rows, in_native_stack):
     return [number for _, number in sorted(picked)]
 
 
+def scope_bottom(rows, target, in_native_stack):
+    """Map a quota-redispatched PR to its native stack's main-targeted root.
+
+    A non-native branch built on top of another PR returns None so --pr for
+    the child never triggers the parent's merge.
+    """
+    by_number = {}
+    by_head = {}
+    for row in rows:
+        if not row['isCrossRepository']:
+            by_number[row['number']] = row
+            by_head.setdefault(row['headRefName'], []).append(row)
+    current = by_number.get(target)
+    if current is None:
+        return None
+    if current['baseRefName'] == 'main':
+        return target
+    if not in_native_stack(target):
+        return None
+    visited = {target}
+    while True:
+        parents = by_head.get(current['baseRefName'], [])
+        if len(parents) != 1:
+            return None
+        parent = parents[0]
+        if parent['number'] in visited:
+            return None
+        visited.add(parent['number'])
+        if parent['baseRefName'] == 'main':
+            return parent['number'] if in_native_stack(parent['number']) else None
+        current = parent
+
+
 def native_stack_lookup(repo):
     """Share one lazy REST list across candidates. Detail can omit stack."""
     membership = None
@@ -602,11 +635,14 @@ def main():
     report: dict[str, object] = {'quota_before': quota()}
     try:
         rows = open_pulls(repo)
-        candidates = select(rows, native_stack_lookup(repo))
+        in_stack = native_stack_lookup(repo)
+        candidates = select(rows, in_stack)
         if target is not None:
-            # A quota re-dispatch walks exactly its own pull request, so the
-            # payload's quota_retry count can never reach another worker.
-            candidates = [number for number in candidates if number == target]
+            # A quota re-dispatch walks exactly its own pull request (or the
+            # bottom of its native stack), so the payload's quota_retry count
+            # can never reach another scope.
+            resolved = scope_bottom(rows, target, in_stack)
+            candidates = [number for number in candidates if number == resolved]
     except (ValueError, KeyError, TypeError) as error:
         # The quota read before the listing says which budget was empty.
         print(f'approval-merge-sweep: cannot read the open pull requests: {error}\n'

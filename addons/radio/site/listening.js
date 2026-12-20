@@ -324,13 +324,12 @@
   }
 
   function autoRank(item) {
-    if (!item.connected) return 5;
+    if (!item.connected) return 4;
     if (item.provider === "apple_music") return 0;
     if (item.provider === "spotify") return 1;
-    if (item.provider === "station" && item.primary) return 2;
-    if (item.provider === "youtube") return 3;
-    if (item.provider === "station") return 4;
-    return 5;
+    if (item.primary) return 2;
+    if (item.provider === "station") return 3;
+    return 4;
   }
 
   function options(seg, ready) {

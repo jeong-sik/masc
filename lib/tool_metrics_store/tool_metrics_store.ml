@@ -19,7 +19,10 @@ type summary_cache = {
   mutable latest_ts : float option;
 }
 
+module File = Tool_metrics_file
+
 type store = {
+  file : File.t;
   masc_root : string;
   db : Sqlite3.db;
   insert_event_stmt : Sqlite3.stmt;
@@ -303,22 +306,26 @@ let prepare_store_statements db =
     finalize_quietly insert_event_stmt;
     err
 
-let open_store ~masc_root =
+let open_store ~masc_root ~selected =
   let path = database_path ~masc_root in
   try
-    Fs_compat.mkdir_p (Filename.dirname path);
-    let db = Sqlite3.db_open path in
+    if Option.is_none selected then Fs_compat.mkdir_p (Filename.dirname path);
+    let* opened_as = File.path_for_open ~path selected in
+    let mode = Option.map (fun _ -> `NO_CREATE) selected in
+    let db = Sqlite3.db_open ?mode opened_as in
     let fail error =
       ignore (close_db db : bool);
       Error error
     in
     (match
+       let* file = File.verify ~path ~opened_as ~expected:selected in
        let* () = configure db in
        let* insert_event_stmt, insert_size_stmt, insert_class_stmt, insert_caller_stmt =
          prepare_store_statements db
        in
        Ok
          { masc_root
+         ; file
          ; db
          ; insert_event_stmt
          ; insert_size_stmt
@@ -342,7 +349,7 @@ let open_store ~masc_root =
        ignore (close_db db : bool);
        raise exn)
   with
-  | Sqlite3.Error detail -> Error ("open database: " ^ detail)
+  | Sqlite3.Error detail | Sqlite3.SqliteError detail -> Error ("open database: " ^ detail)
   | Sys_error detail -> Error ("open database: " ^ detail)
   | Unix.Unix_error (error, operation, argument) ->
     Error
@@ -353,8 +360,7 @@ let open_store ~masc_root =
          (Unix.error_message error))
 
 type ro_handle = {
-  ro_dev : int;
-  ro_ino : int;
+  ro_file : File.t;
   ro_db : Sqlite3.db;
 }
 
@@ -398,32 +404,34 @@ let close_current_store_locked () =
     ignore (close_db store.db : bool);
     drain_ro_pool_for_path old_path
 
-let get_or_open_locked ~masc_root =
-  match !current_store with
-  | Some store when String.equal store.masc_root masc_root -> Ok store
-  | Some _ ->
-    close_current_store_locked ();
-    let* store = open_store ~masc_root in
-    current_store := Some store;
+let get_or_open_locked ~masc_root ~selected =
+  match !current_store, selected with
+  | Some store, Some file
+    when String.equal store.masc_root masc_root && File.same store.file file ->
     Ok store
-  | None ->
-    let* store = open_store ~masc_root in
+  | (Some _ | None), (Some _ | None) ->
+    close_current_store_locked ();
+    let* store = open_store ~masc_root ~selected in
     current_store := Some store;
     Ok store
 
-let with_store ~masc_root f =
+let with_store ?if_missing ~masc_root f =
   Cross_context_mutex.with_lock store_lock (fun () ->
-    let* store = get_or_open_locked ~masc_root in
-    try f store with
-    | Sqlite3.Error detail -> Error ("SQLite operation: " ^ detail)
-    | Sys_error detail -> Error ("storage operation: " ^ detail)
-    | Unix.Unix_error (error, operation, argument) ->
-      Error
-        (Printf.sprintf
-           "%s(%s): %s"
-           operation
-           argument
-           (Unix.error_message error)))
+    let* selected = File.inspect (database_path ~masc_root) in
+    match selected, if_missing with
+    | None, Some answer -> Ok answer
+    | Some _, _ | None, None ->
+      let* store = get_or_open_locked ~masc_root ~selected in
+      try f store with
+      | Sqlite3.Error detail | Sqlite3.SqliteError detail -> Error ("SQLite operation: " ^ detail)
+      | Sys_error detail -> Error ("storage operation: " ^ detail)
+      | Unix.Unix_error (error, operation, argument) ->
+        Error
+          (Printf.sprintf
+             "%s(%s): %s"
+             operation
+             argument
+             (Unix.error_message error)))
 
 let write_generation_counter = Atomic.make 0
 let write_generation () = Atomic.get write_generation_counter
@@ -683,46 +691,10 @@ let count_and_latest_ts db =
           Error
             (sqlite_error db "read tool metrics summary completion" rc))
 
-type database_entry =
-  | Missing
-  | Regular of Unix.stats
-  | Linked
-
-(* Only a genuinely absent database represents an empty history. ENOENT
-   beneath a broken directory link also needs checking. A valid link is
-   readable, but the adjacent WAL paths may belong to its target. *)
-let inspect_database path =
-  let rec check_parent child =
-    let parent = Filename.dirname child in
-    if String.equal parent child then Error "missing filesystem root"
-    else
-      match Unix.lstat parent with
-      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> check_parent parent
-      | stat ->
-        let target = if stat.st_kind = Unix.S_LNK then Unix.stat parent else stat in
-        if target.st_kind = Unix.S_DIR then Ok Missing
-        else Error "tool metrics database parent is not a directory"
-  in
-  try
-    match Unix.lstat path with
-    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> check_parent path
-    | { Unix.st_kind = Unix.S_REG; _ } as stat -> Ok (Regular stat)
-    | { Unix.st_kind = Unix.S_LNK; _ } when (Unix.stat path).st_kind = Unix.S_REG ->
-      Ok Linked
-    | { Unix.st_kind = Unix.(S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK); _ } ->
-      Error "tool metrics database is not a regular file"
-  with Unix.Unix_error (error, operation, _) ->
-    Error (Printf.sprintf "inspect tool metrics database (%s): %s" operation
-             (Unix.error_message error))
-;;
-
 let summary ~masc_root =
   let path = database_path ~masc_root in
-  let* entry = inspect_database path in
-  match entry with
-  | Missing -> Ok { path; exists = false; entry_count = 0; latest_ts = None }
-  | Regular _ | Linked ->
-    with_store ~masc_root (fun store ->
+  with_store ~masc_root ~if_missing:{ path; exists = false; entry_count = 0; latest_ts = None }
+    (fun store ->
       let dv_before = read_data_version store.db in
       let hit =
         match store.summary_cache, dv_before with
@@ -756,12 +728,7 @@ let read_recent_with_caller ~masc_root ?caller ?since_ts ?until_ts ~n () =
   if n <= 0
   then Ok []
   else
-    let path = database_path ~masc_root in
-    let* entry = inspect_database path in
-    match entry with
-    | Missing -> Ok []
-    | Regular _ | Linked ->
-      with_store ~masc_root (fun store ->
+    with_store ~masc_root ~if_missing:[] (fun store ->
         (* Optional-bound OR predicates force an index scan even when the
            requested window has no rows. Keep each supplied range visible to
            SQLite's planner. SQLite binds NaN as NULL, which is an absent
@@ -816,16 +783,11 @@ let read_recent ~masc_root ?since_ts ?until_ts ~n () =
   read_recent_with_caller ~masc_root ?since_ts ?until_ts ~n ()
   |> Result.map (List.map fst)
 
-let stat_dev_ino path =
-  match Unix.stat path with
-  | stat -> Some (stat.Unix.st_dev, stat.Unix.st_ino)
-  | exception Unix.Unix_error _ -> None
-
-let checkout_ro_handle ~path ~dev ~ino =
+let checkout_ro_handle ~path ~file =
   let rec take_matching stale = function
     | [] -> None, stale
     | h :: rest ->
-      if h.ro_dev = dev && h.ro_ino = ino then Some h, (List.rev_append stale rest)
+      if File.same h.ro_file file then Some h, (List.rev_append stale rest)
       else take_matching (h :: stale) rest
   in
   let found, to_close =
@@ -835,7 +797,7 @@ let checkout_ro_handle ~path ~dev ~ino =
       | Some hs ->
         let found, remaining = take_matching [] hs in
         let keep, close =
-          List.partition (fun h -> h.ro_dev = dev && h.ro_ino = ino) remaining
+          List.partition (fun h -> File.same h.ro_file file) remaining
         in
         if keep = [] then Hashtbl.remove ro_pool path
         else Hashtbl.replace ro_pool path keep;
@@ -845,12 +807,7 @@ let checkout_ro_handle ~path ~dev ~ino =
   found
 
 let return_ro_handle ~path handle =
-  let keep =
-    match stat_dev_ino path with
-    | Some (dev, ino) when dev = handle.ro_dev && ino = handle.ro_ino -> true
-    | Some _ | None -> false
-  in
-  if not keep then ignore (close_db handle.ro_db : bool)
+  if not (File.current ~path handle.ro_file) then ignore (close_db handle.ro_db : bool)
   else
     let to_close =
       Stdlib.Mutex.protect ro_pool_mu (fun () ->
@@ -877,52 +834,43 @@ let return_ro_handle ~path handle =
    inode avoids cold SQLite page-cache / schema re-parses on every request.
    Every handle opens through Sqlite_file.open_reader
    with the journal the writer sets (#36195). *)
-let with_read_only_db ~path f =
-  match stat_dev_ino path with
-  | None ->
-    (match Sqlite_file.open_reader (Sqlite_file.Owned sqlite_journal) path with
-     | Error detail -> Error ("open read-only database: " ^ detail)
-     | Ok db ->
-       Fun.protect
-         ~finally:(fun () -> ignore (close_db db : bool))
-         (fun () ->
-           try
-             apply_tuning_pragmas db;
-             f db
-           with Sqlite3.Error detail -> Error ("SQLite read: " ^ detail)))
-  | Some (dev, ino) ->
-    let handle_res =
-      match checkout_ro_handle ~path ~dev ~ino with
-      | Some h -> Ok h
-      | None ->
-        (match Sqlite_file.open_reader (Sqlite_file.Owned sqlite_journal) path with
-         | Error detail -> Error ("open read-only database: " ^ detail)
-         | Ok db ->
-           (match apply_tuning_pragmas db with
-            | () -> Ok { ro_dev = dev; ro_ino = ino; ro_db = db }
+let with_read_only_db ~path ~file f =
+  let handle_res =
+    match checkout_ro_handle ~path ~file with
+    | Some h -> Ok h
+    | None ->
+      let* opened_as = File.path_for_open ~path (Some file) in
+      (match Sqlite_file.open_reader (Sqlite_file.Owned sqlite_journal) opened_as with
+       | Error detail -> Error ("open read-only database: " ^ detail)
+       | Ok db ->
+         (match File.verify ~path ~opened_as ~expected:(Some file) with
+          | Error _ as error -> ignore (close_db db : bool); error
+          | Ok ro_file ->
+            match apply_tuning_pragmas db with
+            | () -> Ok { ro_file; ro_db = db }
             | exception Sqlite3.Error detail ->
               ignore (close_db db : bool);
               Error ("SQLite read: " ^ detail)
             | exception exn ->
               ignore (close_db db : bool);
               raise exn))
-    in
-    match handle_res with
-    | Error _ as err -> err
-    | Ok handle ->
-      (match f handle.ro_db with
-       | Ok _ as ok ->
-         return_ro_handle ~path handle;
-         ok
-       | Error _ as err ->
-         ignore (close_db handle.ro_db : bool);
-         err
-       | exception Sqlite3.Error detail ->
-         ignore (close_db handle.ro_db : bool);
-         Error ("SQLite read: " ^ detail)
-       | exception exn ->
-         ignore (close_db handle.ro_db : bool);
-         raise exn)
+  in
+  match handle_res with
+  | Error _ as err -> err
+  | Ok handle ->
+    (match f handle.ro_db with
+     | Ok _ as ok ->
+       return_ro_handle ~path handle;
+       ok
+     | Error _ as err ->
+       ignore (close_db handle.ro_db : bool);
+       err
+     | exception Sqlite3.Error detail ->
+       ignore (close_db handle.ro_db : bool);
+       Error ("SQLite read: " ^ detail)
+     | exception exn ->
+       ignore (close_db handle.ro_db : bool);
+       raise exn)
 ;;
 
 (* Calls [f] for every row [statement] yields and returns how many rows it
@@ -1071,9 +1019,9 @@ let inspect_optional_regular path =
 ;;
 
 let inspect_series_fp db_path = function
-  | Missing -> Some Db_absent
-  | Linked -> None
-  | Regular stats ->
+  | None -> Some Db_absent
+  | Some file ->
+    Option.bind (File.direct_stats file) (fun stats ->
     let db_stat = File_version_cache.Strict.version_of_stats stats in
     (match read_file_slice ~offset:24 ~len:4 db_path with
      | Some db_change_counter when String.length db_change_counter = 4 ->
@@ -1121,7 +1069,7 @@ let inspect_series_fp db_path = function
                   })
            | (Some _ | None), (Some _ | None) -> None)
         | (Some _ | None), (Some _ | None), (Some _ | None) -> None)
-     | Some _ | None -> None)
+     | Some _ | None -> None))
 ;;
 
 type series_observation = {
@@ -1156,7 +1104,7 @@ let observe_series_with_callers ~masc_root ~window ?tool_name ~max_callers () =
     masc_root, width, utc_offset_s, bucket_count, tool_name, max_callers
   in
   let gen_before = Atomic.get write_generation_counter in
-  let* entry = inspect_database path in
+  let* entry = File.inspect path in
   let fp_before = inspect_series_fp path entry in
   let cached =
     match fp_before with
@@ -1202,9 +1150,9 @@ let observe_series_with_callers ~masc_root ~window ?tool_name ~max_callers () =
     in
     let observed =
       match entry with
-      | Missing -> Ok (finish None)
-      | Regular _ | Linked ->
-        with_read_only_db ~path (fun db ->
+      | None -> Ok (finish None)
+      | Some file ->
+        with_read_only_db ~path ~file (fun db ->
           let* () = exec db ~operation:"begin series observation" "BEGIN" in
           let result =
             let* _ =
@@ -1232,7 +1180,7 @@ let observe_series_with_callers ~masc_root ~window ?tool_name ~max_callers () =
      | Ok (series, oldest_sample, next_sample, next_change_at) ->
        (match fp_before with
         | Some fp when Int.equal (Atomic.get write_generation_counter) gen_before ->
-          (match Option.bind (Result.to_option (inspect_database path)) (inspect_series_fp path) with
+          (match Option.bind (Result.to_option (File.inspect path)) (inspect_series_fp path) with
            | Some fp_after when same_series_fp fp fp_after ->
              Stdlib.Mutex.protect series_cache_mu (fun () ->
                if Int.equal (Atomic.get write_generation_counter) gen_before

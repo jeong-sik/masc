@@ -319,14 +319,60 @@ let resolve_read_dispatch ~turn_sandbox_factory ~(meta : keeper_meta) ~cwd =
         | Remote_ssh -> Ok Remote_dispatch))
 ;;
 
-let run_command_with_capture ?read_authority ?turn_sandbox_factory
+type byte_request =
+  | Command_stdout
+  | Confined_stdout of { stdout_limit : int option }
+
+type capture = Text of int | Bytes of byte_request
+
+(* A raw Read has a single consumer. Only Execute publishes its streams.
+   This is the same scrubbed Docker runner for a one-shot container and a
+   frozen turn. A preview, including the Unix fallback, cannot certify EOF. *)
+let run_docker_bytes ~base_path ~ok_exit_codes ~head_program ~timeout_sec request argv =
+  let stdout_limit, refusal_has_no_payload =
+    match request with
+    | Command_stdout -> None, false
+    | Confined_stdout { stdout_limit } -> stdout_limit, true
+  in
+  let capture_dir = Common.masc_dir_from_base_path ~base_path in
+  let (status, _, _), stdout =
+    Process_output_capture.with_stdout_bytes ?stdout_limit ~capture_dir (fun output_capture ->
+      Keeper_turn_sandbox_runtime_run_argv.run_argv_with_status_split
+        ~output_capture ~timeout_sec argv)
+  in
+  let admitted =
+    match status with
+    | Unix.WEXITED code when List.mem code ok_exit_codes -> Some code
+    | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> None
+  in
+  match admitted, stdout with
+  | Some code, _ when code <> 0 && refusal_has_no_payload ->
+    (* A confined refusal carries only a status. A general command, including
+       a failed Git search, can have a meaningful payload on a nonzero exit. *)
+    Ok (status, "")
+  | Some _, Ok bytes -> Ok (status, bytes)
+  | _, Error reason ->
+    Error (Printf.sprintf "docker_%s_failed: status=%s stdout capture: %s"
+      head_program (Process_exit_text.label status) (Process_output_capture.stdout_error_message reason))
+  | None, Ok bytes ->
+    Error (Keeper_sandbox_exec_failure.docker_exec_error
+      ~head_program ~status ~output:(Read_bytes bytes))
+
+let run_captured ?read_authority ?turn_sandbox_factory
     ?(ok_exit_codes = [ 0 ])
     ~config ~(meta : keeper_meta)
-    ~(command_argv : string list) ~(max_bytes : int option)
+    ~(command_argv : string list) ~capture
     ~(timeout_sec : float) () : (Unix.process_status * string, string) result =
-  if command_argv = [] then
-    Error "run_command_with_status: command_argv is empty"
-  else match read_authority with
+  let open Result.Syntax in
+  let* head_program =
+    match command_argv with
+    | [] -> Error "run_command_with_status: command_argv is empty"
+    | program :: _ -> Ok program
+  in
+  let run_bytes = run_docker_bytes ~base_path:config.Workspace.base_path
+      ~ok_exit_codes ~head_program ~timeout_sec in
+  let max_bytes = match capture with Text n -> Some n | Bytes _ -> None in
+  match read_authority with
   | Some authority ->
     Keeper_sandbox_remote_lane.with_read_authority_endpoint ~timeout_sec authority ~config ~meta (fun endpoint ->
       run_endpoint_command_with_status
@@ -363,31 +409,13 @@ let run_command_with_capture ?read_authority ?turn_sandbox_factory
           | Some reason -> Error reason
           | None -> Error message))
     | Ok (Turn_runtime { runtime; _ }) ->
-      (match max_bytes with
-       | Some max_bytes -> Keeper_turn_sandbox_runtime.run_command_with_status
+      (match capture with
+       | Text max_bytes -> Keeper_turn_sandbox_runtime.run_command_with_status
            ~ok_exit_codes runtime ~timeout_sec ~cwd ~command_argv ~max_bytes ()
-       | None ->
-         let capture_dir = Keeper_execute_output_files.capture_directory ~base_path:config.base_path in
-         (match Keeper_turn_sandbox_runtime.run_exec_with_output_files
-             ~capture_dir ~timeout_sec runtime ~cwd ~command_argv with
-          | Error detail -> Error detail
-          | Ok (status, _, _, Some files) ->
-            (match status, files.stdout with
-             | Unix.WEXITED code, _
-               when code <> 0 && List.exists (fun ok -> ok = code) ok_exit_codes ->
-               (* A caller-declared non-zero exit (e.g. a read sentinel) is a
-                  classified outcome, not a capture fault; it carries no
-                  payload. *)
-               Ok (status, "")
-             | Unix.WEXITED 0, Process_output_capture.Complete_file {path; byte_length} ->
-               (match Fs_compat.load_owned_regular_file ~ownership_root:capture_dir path with
-                | Ok (Some bytes) when String.length bytes = byte_length -> Ok (status, bytes)
-                | Ok _ | Error _ -> Error "Frozen runtime binary capture is missing or changed")
-             | ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), Process_output_capture.Complete_file _)
-             | ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), Process_output_capture.Incomplete_file _)
-             | ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), Process_output_capture.Capture_failed _) ->
-               Error "Frozen runtime binary command failed or did not produce complete stdout")
-          | Ok (_, _, _, None) -> Error "Frozen runtime has no authoritative binary output capture"))
+       | Bytes request ->
+         let* argv = Keeper_turn_sandbox_runtime.exec_argv ~validate_cached_container:true
+             ~timeout_sec runtime ~cwd ~command_argv in
+         run_bytes request argv)
     | Ok Docker_fallback ->
       match
         Keeper_sandbox_image_resolver.for_keeper ~base_path:config.Workspace.base_path meta
@@ -395,9 +423,6 @@ let run_command_with_capture ?read_authority ?turn_sandbox_factory
       | Error error -> Error (Keeper_turn_sandbox_runtime.image_unresolved_message error)
       | Ok pinned ->
         let image = pinned.Keeper_sandbox_image_catalog.reference in
-        let head_program =
-          match command_argv with prog :: _ -> prog | [] -> "?"
-        in
         match
           Keeper_sandbox_runtime.ensure_keeper_sandbox_image_present_with_class
             ~image ~timeout_sec
@@ -440,57 +465,31 @@ let run_command_with_capture ?read_authority ?turn_sandbox_factory
               ~secret_args:secret_projection.docker_args
               ~command_argv
           in
-          let captured =
-            Eio_guard.protect
-              ~finally:secret_projection.cleanup
-              (fun () ->
-                 Fd_accountant.observe ~kind:Fd_accountant.Docker_spawn (fun () ->
-                   match max_bytes with
-                   | Some _ -> Ok (Process_eio.run_argv_with_status
-                       ~env:(Env_keeper_scrub.filter_environment (Unix.environment ()))
-                       ~cwd:(Config_dir_resolver.current_working_dir ()) ~timeout_sec argv)
-                   | None ->
-                     let capture_dir = Keeper_execute_output_files.capture_directory ~base_path:config.base_path in
-                     let ((status, _, _), files) = Process_output_capture.with_capture ~capture_dir
-                         (fun output_capture -> Process_eio.run_argv_with_status_split_streaming
-                           ~output_capture ~on_stdout_chunk:(fun _ -> ()) ~on_stderr_chunk:(fun _ -> ())
-                           ~env:(Env_keeper_scrub.filter_environment (Unix.environment ()))
-                           ~cwd:(Config_dir_resolver.current_working_dir ()) ~timeout_sec argv) in
-                     match files.stdout with
-                     | Process_output_capture.Complete_file {path; byte_length} ->
-                       (match Fs_compat.load_owned_regular_file ~ownership_root:capture_dir path with
-                        | Ok (Some bytes) when String.length bytes = byte_length ->
-                          Unix.unlink path;
-                          (match files.stderr with
-                           | Process_output_capture.Complete_file {path; _} -> Unix.unlink path
-                           | Process_output_capture.Incomplete_file _ | Process_output_capture.Capture_failed _ -> ());
-                          Ok (status, bytes)
-                        | Ok _ -> Error "Complete binary capture changed or disappeared"
-                        | Error _ -> Error "Complete binary capture could not be read with ownership")
-                     | Process_output_capture.Incomplete_file _ -> Error "Binary stdout did not reach authoritative EOF"
-                     | Process_output_capture.Capture_failed {message; _} -> Error message))
-          in
-          let open Result.Syntax in
-          let* st, out = captured in
-          (match st with
-           | Unix.WEXITED code
-             when List.exists (fun ok_code -> ok_code = code) ok_exit_codes ->
-             let body =
-               match max_bytes with
-               | Some limit when String.length out > limit -> String.sub out 0 limit
-               | Some _ | None -> out
-             in
-             Ok (st, body)
-           | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
-             let output : Keeper_sandbox_exec_failure.docker_output =
-               match max_bytes with Some _ -> Read_text out | None -> Read_bytes out in
-             Error (Keeper_sandbox_exec_failure.docker_exec_error
-                      ~head_program ~status:st ~output))
+          Eio_guard.protect ~finally:secret_projection.cleanup (fun () ->
+            match capture with
+            | Bytes request -> run_bytes request argv
+            | Text limit ->
+              let status, out =
+                Keeper_turn_sandbox_runtime_run_argv.run_argv_with_status ~timeout_sec argv
+              in
+              match status with
+              | Unix.WEXITED code when List.mem code ok_exit_codes ->
+                let body = if String.length out > limit then String.sub out 0 limit else out in
+                Ok (status, body)
+              | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
+                Error (Keeper_sandbox_exec_failure.docker_exec_error
+                  ~head_program ~status ~output:(Read_text out)))
+
+let run_command_with_capture ?read_authority ?turn_sandbox_factory ?ok_exit_codes
+    ~config ~meta ~command_argv ~max_bytes ~timeout_sec () =
+  let capture = match max_bytes with Some limit -> Text limit | None -> Bytes Command_stdout in
+  run_captured ?read_authority ?turn_sandbox_factory ?ok_exit_codes ~config ~meta
+    ~command_argv ~capture ~timeout_sec ()
 
 let run_command_with_status ?read_authority ?turn_sandbox_factory ?(ok_exit_codes=[0])
     ~config ~meta ~command_argv ~max_bytes ~timeout_sec () =
-  run_command_with_capture ?read_authority ?turn_sandbox_factory ~ok_exit_codes ~config ~meta
-    ~command_argv ~max_bytes:(Some max_bytes) ~timeout_sec ()
+  run_captured ?read_authority ?turn_sandbox_factory ~ok_exit_codes ~config ~meta
+    ~command_argv ~capture:(Text max_bytes) ~timeout_sec ()
 
 let run_command ?read_authority ?turn_sandbox_factory ?(ok_exit_codes = [ 0 ]) ~config ~meta
     ~command_argv ~max_bytes ~timeout_sec () =
@@ -647,17 +646,22 @@ let read_error_of_refusal ~profile_label ~visible_path = function
           must name its resolved directory)"
          profile_label visible_path)
 
-(* One run of a confined read, classified. [capture] picks text ([Some n])
-   or exact bytes ([None]). *)
+(* The request that selects the guest reader also owns the capture policy. *)
 let run_confined_read ?read_authority ?turn_sandbox_factory ~config ~(meta : keeper_meta)
-    ~confined ~read ~capture ~timeout_sec () =
+    ~confined ~read ~timeout_sec () =
+  let capture =
+    match read with
+    | Line_window { max_bytes; _ } -> Text max_bytes
+    | Byte_prefix { max_bytes } -> Bytes (Confined_stdout { stdout_limit = Some max_bytes })
+    | Whole_file -> Bytes (Confined_stdout { stdout_limit = None })
+  in
   let profile_label = Keeper_types_profile.sandbox_profile_to_string meta.sandbox_profile in
   match
-    run_command_with_capture ?read_authority ?turn_sandbox_factory
+    run_captured ?read_authority ?turn_sandbox_factory
       ~ok_exit_codes:(0 :: confined_open_exits)
       ~config ~meta
       ~command_argv:(confined_read_argv ~confined read)
-      ~max_bytes:capture ~timeout_sec ()
+      ~capture ~timeout_sec ()
   with
   | Error detail -> Error (Read_failed detail)
   | Ok (Unix.WEXITED 0, body) -> Ok body
@@ -705,7 +709,7 @@ let read_file ?read_authority ?turn_sandbox_factory ?(start_line = 1) ~config ~(
          Keeper_browser_upload. *)
       run_confined_read ?read_authority ?turn_sandbox_factory ~config ~meta
         ~confined ~read:(Line_window { start_line; max_bytes })
-        ~capture:(Some max_bytes) ~timeout_sec ()
+        ~timeout_sec ()
     in
     if
       Keeper_types_profile_sandbox.tree_location_of_profile meta.sandbox_profile
@@ -740,7 +744,7 @@ let read_complete_file ?read_authority ?turn_sandbox_factory ~config ~(meta : ke
   | Error _ as error -> error
   | Ok confined ->
     run_confined_read ?read_authority ?turn_sandbox_factory ~config ~meta
-      ~confined ~read:Whole_file ~capture:None ~timeout_sec ()
+      ~confined ~read:Whole_file ~timeout_sec ()
     |> Result.map_error read_error_to_string
 
 let read_raw_prefix ?read_authority ?turn_sandbox_factory ~config ~(meta : keeper_meta)
@@ -748,18 +752,10 @@ let read_raw_prefix ?read_authority ?turn_sandbox_factory ~config ~(meta : keepe
   if max_bytes <= 0 then
     Error (Read_failed "Raw prefix byte limit must be positive")
   else
-  (* Binary capture must retain exact bytes; limiting its text projection would
-     corrupt media. Bound the producing command instead ([head -c]) and
-     capture with [None] so remote stays on [Binary_bytes] and the runtimes
-     stay on their output-file capture. There is no host [Unix.stat]
-     pre-check: a docker host path may not exist on this host, and a
-     directory already maps to [Not_a_file] via [! -f], so the refusal exits
-     are the single classifier on every profile.
-
-     The frozen Turn_runtime binary capture honours [ok_exit_codes], so the
-     refusal exits classify there too. *)
+  (* The guest bounds production with head -c. Its open result classifies
+     the path even on a shared mount that is unavailable on this host. *)
   match confined_path_of_host_impl ~read_authority ~config ~meta ~host_path with
   | Error detail -> Error (Read_failed detail)
   | Ok confined ->
     run_confined_read ?read_authority ?turn_sandbox_factory ~config ~meta
-      ~confined ~read:(Byte_prefix { max_bytes }) ~capture:None ~timeout_sec ()
+      ~confined ~read:(Byte_prefix { max_bytes }) ~timeout_sec ()

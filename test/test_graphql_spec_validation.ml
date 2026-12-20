@@ -1171,6 +1171,21 @@ let test_relay_connections_nonempty_e2e () =
     (vr_p2_rereg |> member "pageInfo" |> member "hasNextPage" |> to_bool);
   Alcotest.(check bool) "vr p2 rereg hasPreviousPage" true
     (vr_p2_rereg |> member "pageInfo" |> member "hasPreviousPage" |> to_bool);
+  (* The registry prepends the latest registration at an equal time.
+     Replacing the first edge must not strand its sibling on page two. *)
+  reg_vr "relay-vr-z" 1800000600.0;
+  reg_vr "relay-vr-a" 1800000600.0;
+  let vr_page variables =
+    run_ok ~variables_json:(`Assoc variables) vr_query
+    |> member "data" |> member "verificationRuns" |> member "runsConnection"
+  in
+  let tie = vr_page [ "first", `Int 1 ] in
+  Alcotest.(check (list string)) "verification tie uses the cursor order"
+    [ "relay-vr-z" ] (vr_ids tie);
+  let anchor = tie |> member "pageInfo" |> member "endCursor" in
+  reg_vr "relay-vr-z" 1800000700.0;
+  Alcotest.(check (list string)) "verification sibling survives anchor replacement"
+    [ "relay-vr-a" ] (vr_ids (vr_page [ "first", `Int 1; "after", anchor ]));
   let vr_bad =
     run_ok
       ~variables_json:
@@ -1196,19 +1211,21 @@ let test_relay_connections_nonempty_e2e () =
     Goal_store.Criterion
       { revision = "r1"; title = "Goal"; measure; procedure = "Verify" }
   in
+  let skipped started_at =
+    Gvrr.record_scan_skipped gvr_reg ~run_id:"relay-gvr-skipped" ~started_at
+      ~unavailable:
+        {
+          Goal_store.file = "goals.json";
+          reason =
+            Goal_store.Schema_rejected { field = "status"; detail = "forbidden" };
+          mirror = Goal_store.Mirror_absent;
+          reset_step = Goal_store.Repair_field "status";
+        }
+  in
+  skipped 1800001000.0;
   Gvrr.register_running gvr_reg ~run_id:"relay-gvr-review" ~goal_id:"goal-relay"
     ~request_id:"req-relay" ~criterion ~review_kind:Gvrr.Proof
     ~authority_actor:"goal-bot" ~started_at:1800001000.0;
-  Gvrr.record_scan_skipped gvr_reg ~run_id:"relay-gvr-skipped"
-    ~started_at:1800001001.0
-    ~unavailable:
-      {
-        Goal_store.file = "goals.json";
-        reason =
-          Goal_store.Schema_rejected { field = "status"; detail = "forbidden" };
-        mirror = Goal_store.Mirror_absent;
-        reset_step = Goal_store.Repair_field "status";
-      };
   let gvr_query =
     {|query GvrPage($first: Int, $after: String) {
         goalVerificationRuns {
@@ -1241,6 +1258,7 @@ let test_relay_connections_nonempty_e2e () =
   Alcotest.(check bool) "gvr p1 hasNextPage" true
     (gvr_p1 |> member "pageInfo" |> member "hasNextPage" |> to_bool);
   let gvr_c1 = gvr_p1 |> member "pageInfo" |> member "endCursor" |> to_string in
+  skipped 1800001001.0;
   let gvr_p2 =
     run_ok
       ~variables_json:

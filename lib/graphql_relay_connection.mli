@@ -50,7 +50,7 @@ val encode_cursor : prefix:string -> int -> string
     [':']. *)
 
 val decode_cursor : prefix:string -> string -> (int, string) result
-(** [decode_cursor ~prefix cursor] strictly decodes [cursor], verifying valid
+(** [decode_cursor ~prefix cursor] strictly decodes [cursor], verifying canonical
     Base64, exact ["<prefix>:"] prefix, and a canonical non-negative ASCII
     integer (["0"] or [[1-9][0-9]*]). *)
 
@@ -105,7 +105,8 @@ val slice_by_key :
   ('a connection, string) result
 (** Slice [items] using identity-anchored keyset cursors per Relay Cursor
     Connections Specification §4:
-    - Each edge cursor is [encode_key_cursor codec (key_of item)].
+    - Only returned nodes are encoded. [key_of] must be pure. It can be
+      evaluated during both anchor lookup and page encoding.
     - Rejects negative [first] or [last] and malformed [after] or [before]
       cursors.
     - [after] anchoring: if an edge matches [codec.equal_key], drops every edge

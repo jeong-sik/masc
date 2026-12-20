@@ -2218,7 +2218,6 @@ let render_sandbox_summary grid ~(rect : Rect.t) ~(theme : Theme.t)
            ~en:"Sandbox · [e] Settings · [p] Probe · [o] Infra")
       grid ~rect ~y:!y ~theme;
     incr y;
-    let read = Infra_store.keeper_sandbox_read_for ~keeper:name model.infra in
     let resolved = Infra_store.resolve_sandbox model.infra ~keeper:name in
     let module U = Masc_tui_screens_core.Render_util in
     let fallback = Option.bind resolved snd in
@@ -2227,7 +2226,7 @@ let render_sandbox_summary grid ~(rect : Rect.t) ~(theme : Theme.t)
         !y
         + U.draw_sandbox_detail_notice grid
             ~rect:(Rect.make ~x:rect.x ~y:!y ~w:rect.w ~h:(bot - !y))
-            ~theme ~lang:model.lang ~read ~fallback;
+            ~theme ~lang:model.lang ~keeper:name ~infra:model.infra ~fallback;
     if !y < bot then
       match resolved with
       | None -> (
@@ -2242,29 +2241,24 @@ let render_sandbox_summary grid ~(rect : Rect.t) ~(theme : Theme.t)
       | Some (Wire_infra.Sandbox_microvm g, _) ->
           Ops_common.draw_kv_row grid ~rect ~y:!y ~theme ~bg ~label_w:10
             ~key:(Ops_common.say model ~ko:"백엔드" ~en:"Backend")
-            ~value:(Printf.sprintf "%s · %s (%s)" g.backend g.guest_name g.presence)
+            ~value:(Printf.sprintf "%s · %s (%s)" g.backend g.guest_name
+                     (Wire_infra.guest_presence_name g.presence))
             ~val_fg:theme.accent ~val_attrs:Attr.bold ();
           incr y;
           if !y < bot then begin
-            let sock_str, sock_fg =
+            let glyph, tone, state = U.sandbox_socket g.agent_socket in
+            let detail =
               match g.agent_socket with
-              | Wire_infra.Socket_present { path_basename } ->
-                  ( Glyph.to_utf8 Glyph.Live_healthy ^ " present"
-                    ^ (match path_basename with Some b -> " (" ^ b ^ ")" | None -> "")
-                  , theme.status_ok )
-              | Wire_infra.Socket_absent { path_basename } ->
-                  ( Glyph.to_utf8 Glyph.Live_failing ^ " absent"
-                    ^ (match path_basename with Some b -> " (" ^ b ^ ")" | None -> "")
-                  , theme.status_critical )
-              | Wire_infra.Socket_non_socket { file_kind } ->
-                  ( Glyph.to_utf8 Glyph.Warning_triangle ^ " non-socket"
-                    ^ (match file_kind with Some k -> " (" ^ k ^ ")" | None -> "")
-                  , theme.status_attention )
-              | Wire_infra.Socket_unreadable { detail } ->
-                  ( Glyph.to_utf8 Glyph.Live_failing ^ " unreadable"
-                    ^ (match detail with Some d -> ": " ^ d | None -> "")
-                  , theme.status_critical )
+              | Wire_infra.Socket_present { path_basename }
+              | Wire_infra.Socket_absent { path_basename } -> path_basename
+              | Wire_infra.Socket_non_socket { file_kind } -> file_kind
+              | Wire_infra.Socket_unreadable { detail } -> detail
             in
+            let sock_str =
+              Glyph.to_utf8 glyph ^ " " ^ state
+              ^ Option.fold ~none:"" ~some:(fun s -> " (" ^ s ^ ")") detail
+            in
+            let sock_fg = Theme.status_color theme tone in
             Ops_common.draw_kv_row grid ~rect ~y:!y ~theme ~bg ~label_w:10
               ~key:(Ops_common.say model ~ko:"소켓" ~en:"Socket")
               ~value:
@@ -2290,6 +2284,11 @@ let render_sandbox_summary grid ~(rect : Rect.t) ~(theme : Theme.t)
           let pool_desc, reach_str, reach_fg =
             let r_s, r_fg =
               match p.reachability with
+              | Wire_infra.Ssh_reachable { rtt_ms; _ }
+                when Sandbox_inspection.retained ~keeper:name model.infra ->
+                  (Printf.sprintf "%s %.1fms"
+                     (Ops_common.say model ~ko:"이전 관측" ~en:"previous") rtt_ms,
+                   theme.text_muted)
               | Wire_infra.Ssh_reachable { rtt_ms; _ } ->
                   ( Printf.sprintf "%s %.1fms"
                       (Glyph.to_utf8 Glyph.Live_healthy)
@@ -2326,7 +2325,7 @@ let render_sandbox_summary grid ~(rect : Rect.t) ~(theme : Theme.t)
       | Some (Wire_infra.Sandbox_ssh_unbound u, _) ->
           Ops_common.draw_kv_row grid ~rect ~y:!y ~theme ~bg ~label_w:10
             ~key:(Ops_common.say model ~ko:"백엔드" ~en:"Backend")
-            ~value:(Printf.sprintf "%s · %s" u.backend u.binding_state)
+            ~value:(Printf.sprintf "%s · %s" u.backend (Wire_infra.ssh_binding_name u.binding_state))
             ~val_fg:theme.status_attention ~val_attrs:Attr.bold ();
           incr y;
           if !y < bot then

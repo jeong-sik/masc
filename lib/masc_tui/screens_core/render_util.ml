@@ -14,66 +14,73 @@ let display_target_keeper_of_model (m : Model.t) =
   | Some k -> k
   | None -> Say.resolve m.lang (Say.make ~ko:"미선택" ~en:"none")
 
-type sandbox_fallback_source = Infra_store.sandbox_fallback_source = Fleet_snapshot | Keeper_roster
+type sandbox_status = {
+  tag : string;
+  backend : string;
+  label : string;
+  state : string;
+  glyph : Glyph.t option;
+  tone : Theme.status_token;
+}
 
-let draw_sandbox_detail_notice grid ~(rect : Rect.t) ~theme ~lang
-    ~(read : Infra_store.keeper_sandbox_read) ~fallback =
-  let source =
-    match fallback with
-    | Some Fleet_snapshot -> [ Say.make ~ko:"플릿 스냅샷" ~en:"Fleet snapshot" ]
-    | Some Keeper_roster -> [ Say.make ~ko:"키퍼 목록 기반" ~en:"From Keeper roster" ]
-    | None ->
-        if Option.is_some (Infra_store.keeper_sandbox_detail read) then
-          [ Say.make ~ko:"마지막 상세 관측" ~en:"Last detail observed" ]
-        else []
+let sandbox_status row =
+  let status ~tag ~backend ?(suffix = "") ?glyph tone state =
+    { tag; backend; state; glyph; tone; label = backend ^ suffix }
   in
-  let notice tone label details =
-    let body =
-      match source @ details with
-      | [] -> []
-      | items -> [ (Say.concat ~sep:" · " items, tone) ]
-    in
-    (label, tone) :: body
+  let declared ~tag ~backend =
+    status ~tag ~backend Theme.Status_historical "declared"
   in
-  let retry label =
-    Say.concat ~sep:" · " [ label; Say.make ~ko:"[r] 재시도" ~en:"[r] Retry" ]
+  let observed = function
+  | Wire_infra.Sandbox_microvm g ->
+      let glyph, tone =
+        match g.presence with
+        | Sandboxes_graphql_t.Gp_running -> Glyph.Live_healthy, Theme.Status_ok
+        | Gp_probe_pending -> Glyph.Transport_reconnecting, Theme.Status_active
+        | Gp_stopped | Gp_absent | Gp_present -> Glyph.Live_idle, Theme.Status_historical
+        | Gp_unavailable -> Glyph.Missing_unreported, Theme.Status_attention
+      in
+      status ~tag:"vm" ~backend:g.backend ~glyph tone
+        (Wire_infra.guest_presence_name g.presence)
+  | Wire_infra.Sandbox_ssh_keeper { pool; _ } ->
+      let ssh = status ~tag:"ssh" ~backend:(Wire_fleet.sandbox_profile_label Profile_remote_ssh) in
+      (match pool.reachability with
+       | Wire_infra.Ssh_reachable _ -> ssh ~glyph:Glyph.Live_healthy Theme.Status_ok "reachable"
+       | Wire_infra.Ssh_unreachable _ -> ssh ~glyph:Glyph.Live_failing Theme.Status_critical "unreachable"
+       | Wire_infra.Ssh_probe_pending ->
+           ssh ~glyph:Glyph.Transport_reconnecting Theme.Status_active "pending")
+  | Wire_infra.Sandbox_ssh_unbound u ->
+      let state = Wire_infra.ssh_binding_name u.binding_state in
+      status ~tag:"ssh!" ~backend:u.backend ~suffix:(" (" ^ state ^ ")")
+        ~glyph:Glyph.Warning_triangle Theme.Status_attention state
+  | Wire_infra.Sandbox_docker d ->
+      declared ~tag:"dkr" ~backend:d.backend
   in
-  let rows =
-    match read.pending, read.observation with
-    | Some _, _ | None, Observed.Loading _ ->
-        notice Theme.Status_active
-          (Say.make ~ko:"상세 조회 중…" ~en:"Reading detail…") []
-    | None, Observed.Absent ->
-        notice Theme.Status_historical
-          (retry (Say.make ~ko:"상세 없음" ~en:"No detail")) []
-    | None, Observed.Unreported ->
-        notice Theme.Status_historical
-          (Say.make ~ko:"상세 조회 전" ~en:"Detail awaits a read") []
-    | None, Observed.Failed failure ->
-        (match Observed.refusal_notice failure with
-         | Some label -> notice Theme.Status_attention label []
-         | None ->
-             notice Theme.Status_critical
-               (retry (Say.make ~ko:"상세 조회 실패" ~en:"Detail read failed"))
-               [ Say.literal failure.reason ])
-    | None, Observed.Value { freshness = Observed.Stale; reading; _ } ->
-        let refusal =
-          match reading with
-          | Observed.Read_failed failure -> Observed.refusal_notice failure
-          | Observed.Idle | Observed.Reading _ -> None
-        in
-        (match refusal with
-         | Some label -> [ (label, Theme.Status_attention) ]
-         | None ->
-             [ (Say.make ~ko:"마지막 상세 관측" ~en:"Last detail observed", Theme.Status_historical) ])
-    | None, Observed.Value { freshness = Observed.Fresh; _ } -> []
-  in
+  match row with
+  | Infra_store.Reported entry -> observed entry
+  | Infra_store.Retained entry ->
+      let old = observed entry in
+      { old with glyph = Some Glyph.Live_idle; tone = Theme.Status_historical;
+        state = "previous"; label = old.label ^ " (previous)"; tag = old.tag ^ "?" }
+  | Infra_store.Declared { profile; _ } ->
+      let tag = match profile with
+        | Wire_fleet.Profile_microvm -> "vm"
+        | Wire_fleet.Profile_remote_ssh -> "ssh"
+        | Wire_fleet.Profile_docker -> "dkr"
+        | Wire_fleet.Profile_other s -> s
+      in
+      declared ~tag ~backend:(Wire_fleet.sandbox_profile_label profile)
+
+let sandbox_socket = function
+  | Wire_infra.Socket_present _ -> Glyph.Live_healthy, Theme.Status_ok, "present"
+  | Wire_infra.Socket_absent _ -> Glyph.Live_idle, Theme.Status_historical, "absent"
+  | Wire_infra.Socket_non_socket _ -> Glyph.Warning_triangle, Theme.Status_attention, "non-socket"
+  | Wire_infra.Socket_unreadable _ -> Glyph.Live_failing, Theme.Status_critical, "unreadable"
+
+let draw_sandbox_detail_notice grid ~(rect : Rect.t) ~theme ~lang ~keeper ~infra ~fallback =
   if Rect.is_empty rect then 0
   else
-    let height =
-      Int.min rect.h
-        (Infra_store.keeper_sandbox_notice_rows ~has_displayed_rows:(source <> []) read)
-    in
+    let rows = Sandbox_inspection.notices ~keeper ~fallback infra in
+    let height = Int.min rect.h (List.length rows) in
     let bg = Color.of_rgb theme.Theme.surface_1 in
     List.iteri
       (fun i (label, tone) ->

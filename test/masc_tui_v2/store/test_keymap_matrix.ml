@@ -925,7 +925,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
             keeper = "alpha";
             backend = "apple_container";
             guest_name = "vm-alpha";
-            presence = "running";
+            presence = Masc_tui_protocol.Sandboxes_graphql_t.Gp_running;
             agent_socket =
               Wire_infra.Socket_present { path_basename = Some "agent.sock" };
             shim_parity = Wire_infra.Shim_matched "aaa";
@@ -2059,6 +2059,12 @@ let test_journeys_slash_palette_filter () =
   let inf_s = Infra_store.set_filter "beta" base.infra in
   Alcotest.(check int) "J9 Infra Sandboxes filter narrows to beta" 1
     (List.length ((Infra_store.sandbox_view ~fleet:base.fleet inf_s).entries));
+  List.iter (fun query ->
+    let filtered = Infra_store.set_filter query base.infra in
+    Alcotest.(check bool) "bound SSH rows match their complete backend"
+      true (List.exists (fun row -> String.equal (Infra_store.sandbox_row_keeper row) "beta")
+              (Infra_store.sandbox_view ~fleet:base.fleet filtered).entries))
+    ["ssh"; "remote_ssh"];
   let inf_r = Infra_store.set_filter "docs" base.infra in
   Alcotest.(check int) "J9 Infra Repos filter narrows to masc-docs" 1
     (List.length (Infra_store.filtered_repositories inf_r))

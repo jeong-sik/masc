@@ -37,3 +37,11 @@ val metrics : Wire_infra.keeper_sandbox_detail -> Wire_infra.tool_metrics_24h
 val network_mode : Wire_infra.sandbox_network_mode -> string
 val json_lines : Wire_infra.keeper_sandbox_detail -> Masc_tui_ui.Json_tree.line list
 (** Flatten the observed fields with the same secret redaction for both consumers. *)
+
+val retained : keeper:string -> Infra_store.t -> bool
+val notices :
+  keeper:string ->
+  fallback:Infra_store.sandbox_fallback_source option ->
+  Infra_store.t ->
+  (Masc_tui_core.Say.t * Masc_tui_core.Theme.status_token) list
+(** Status and source lines shared by both inspectors and scroll bounds. *)

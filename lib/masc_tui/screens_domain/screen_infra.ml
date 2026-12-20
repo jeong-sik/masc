@@ -28,14 +28,7 @@ let cached_rows_of_source ~(path : string) ~(revision : string) ~(content : stri
 
 (* --- 1. Sandbox Helpers & Canonical 8-Column Mapping --- *)
 
-let socket_status_display = function
-  | Wire_infra.Socket_present _ -> (Glyph.Live_healthy, Theme.Status_ok, "live")
-  | Wire_infra.Socket_absent _ ->
-      (Glyph.Live_idle, Theme.Status_historical, "stopped")
-  | Wire_infra.Socket_non_socket _ ->
-      (Glyph.Warning_triangle, Theme.Status_attention, "non-sock")
-  | Wire_infra.Socket_unreadable _ ->
-      (Glyph.Live_failing, Theme.Status_critical, "unread")
+module Sandbox = Masc_tui_screens_core.Render_util
 
 let shim_parity_display ?(lang = Say.Lang_en) = function
   | Wire_infra.Shim_matched id ->
@@ -88,7 +81,7 @@ let keeper_company_of ~(model : Model.t) keeper =
       Option.value ~default:"ungrouped"
         (Wire_fleet.classify_company_single ~group:None keeper)
 
-let draw_sandbox_inspector_body ?(scroll = 0) ~(layout : Inspection.layout) ~grid ~(inner : Rect.t)
+let draw_sandbox_inspector_body ~row ?(scroll = 0) ~(layout : Inspection.layout) ~grid ~(inner : Rect.t)
     ~(theme : Theme.t) ~bp ~lang ~(model : Model.t) (entry : Infra_store.sandbox_entry)
     =
   if Rect.is_empty inner then ()
@@ -98,54 +91,21 @@ let draw_sandbox_inspector_body ?(scroll = 0) ~(layout : Inspection.layout) ~gri
     let pad_x = H.pad_x ~bp inner in
     let bg = Color.of_rgb theme.surface_1 in
     (* Section 1: Elevated Identity Header Band (surface_2, full-bleed on inner) *)
-    let right_status, sub_line =
-      match entry with
-      | Wire_infra.Sandbox_microvm g ->
-          let sg, _, sl = socket_status_display g.agent_socket in
-          let honest_presence =
-            match
-              ( g.agent_socket
-              , Wire_infra.classify_guest_presence g.presence )
-            with
-            | Wire_infra.Socket_absent _, Wire_infra.Presence_unobserved ->
-                Say.resolve lang (Say.make ~ko:"미관측" ~en:"unobserved")
-            | Wire_infra.Socket_absent _, Wire_infra.Presence_running ->
-                Say.resolve lang
-                  (Say.make ~ko:"소켓 없음" ~en:"socket absent")
-            | Wire_infra.Socket_absent _, Wire_infra.Presence_other _
-            | ( ( Wire_infra.Socket_present _
-                | Wire_infra.Socket_non_socket _
-                | Wire_infra.Socket_unreadable _ )
-              , ( Wire_infra.Presence_running
-                | Wire_infra.Presence_unobserved
-                | Wire_infra.Presence_other _ ) ) ->
-                g.presence
-          in
-          ( Printf.sprintf "%s %s · vm" (Glyph.to_utf8 sg) sl
-          , Printf.sprintf "%s · %s · %s" company g.guest_name honest_presence )
-      | Wire_infra.Sandbox_ssh_keeper { pool; _ } ->
-          let sg, sl, rtt_s =
-            match pool.reachability with
-            | Wire_infra.Ssh_reachable { rtt_ms; _ } ->
-                ( Glyph.Live_healthy
-                , "live"
-                , " " ^ Format_val.format_value Format_val.Milliseconds rtt_ms )
-            | Wire_infra.Ssh_unreachable _ -> (Glyph.Live_failing, "down", "")
-            | Wire_infra.Ssh_probe_pending ->
-                (Glyph.Transport_reconnecting, "probe", "")
-          in
-          ( Printf.sprintf "%s %s · ssh%s" (Glyph.to_utf8 sg) sl rtt_s
-          , Printf.sprintf "%s · %s (%s)" company pool.pool_name pool.unix_user )
-      | Wire_infra.Sandbox_ssh_unbound u ->
-          ( Printf.sprintf "%s %s · ssh"
-              (Glyph.to_utf8 Glyph.Warning_triangle)
-              u.binding_state
-          , Printf.sprintf "%s · %s" company
-              (Option.value ~default:"unbound" u.remote_endpoint) )
-      | Wire_infra.Sandbox_docker d ->
-          ( Printf.sprintf "%s live · docker" (Glyph.to_utf8 Glyph.Live_healthy)
-          , Printf.sprintf "%s · %s" company (Inspection.network_mode d.network_mode)
-          )
+    let status = Sandbox.sandbox_status row in
+    let right_status =
+      let prefix = Option.fold ~none:"" ~some:(fun g -> Glyph.to_utf8 g ^ " ") status.glyph in
+      prefix ^ status.state ^ " · " ^ status.tag
+    in
+    let sub_line =
+      let detail =
+        match entry with
+        | Wire_infra.Sandbox_microvm g -> g.guest_name ^ " · " ^ g.backend
+        | Wire_infra.Sandbox_ssh_keeper { pool; _ } ->
+            pool.pool_name ^ " (" ^ pool.unix_user ^ ")"
+        | Wire_infra.Sandbox_ssh_unbound u -> Option.value ~default:u.backend u.remote_endpoint
+        | Wire_infra.Sandbox_docker d -> d.backend ^ " · " ^ Inspection.network_mode d.network_mode
+      in
+      company ^ " · " ^ detail
     in
     let band_h = layout.band_height in
     Card.draw_section_band ~pad_x grid
@@ -189,7 +149,7 @@ let draw_sandbox_inspector_body ?(scroll = 0) ~(layout : Inspection.layout) ~gri
             (Say.resolve lang (Say.make ~ko:"호스트/VM" ~en:"Host/VM"))
             (Printf.sprintf "%s (%s)" g.guest_name g.backend)
       | Socket status ->
-          let sg, st, sl = socket_status_display status in
+          let sg, st, sl = Sandbox.sandbox_socket status in
           let sock_detail =
             match status with
             | Wire_infra.Socket_present { path_basename = Some b }
@@ -257,6 +217,12 @@ let draw_sandbox_inspector_body ?(scroll = 0) ~(layout : Inspection.layout) ~gri
       | Reachability reachability ->
           let r_style, r_txt =
             match reachability with
+            | Wire_infra.Ssh_reachable { rtt_ms; _ }
+              when (match row with Infra_store.Retained _ -> true
+                                | Infra_store.Reported _ | Infra_store.Declared _ -> false) ->
+                ( H.status_style ~theme Theme.Status_historical
+                , Printf.sprintf "previous · %s"
+                    (Format_val.format_value Format_val.Milliseconds rtt_ms) )
             | Wire_infra.Ssh_reachable { rtt_ms; _ } ->
                 ( H.status_style ~theme Theme.Status_ok
                 , Printf.sprintf "%s reachable · %s"
@@ -508,10 +474,9 @@ let draw_sandbox_inspector ?(scroll = 0) ~grid ~cache ~(rect : Rect.t)
     | None -> None
     | Some selected ->
         let keeper = Infra_store.sandbox_row_keeper selected in
-        let read = Infra_store.keeper_sandbox_read_for ~keeper inf in
         match Infra_store.resolve_sandbox ~keeper inf with
-        | Some (entry, source) -> Some (Infra_store.Reported entry, read, source)
-        | None -> Some (selected, read, Some Infra_store.Keeper_roster)
+        | Some (_, source) -> Some (selected, keeper, source)
+        | None -> Some (selected, keeper, Some Infra_store.Keeper_roster)
   in
   let subtitle =
     match (resolved_entry_opt, inf.sandbox_target) with
@@ -522,7 +487,7 @@ let draw_sandbox_inspector ?(scroll = 0) ~grid ~cache ~(rect : Rect.t)
   let badge =
     if (focused || inf.show_raw_json)
        && (match resolved_entry_opt with
-           | Some (Infra_store.Reported _, _, _) -> true
+           | Some ((Infra_store.Reported _ | Infra_store.Retained _), _, _) -> true
            | Some (Infra_store.Declared _, _, _) | None -> false) then
       Some
         (H.make_badge
@@ -566,18 +531,18 @@ let draw_sandbox_inspector ?(scroll = 0) ~grid ~cache ~(rect : Rect.t)
         | Infra_store.Target_keeper _,
           (Observed.Loading _ | Observed.Absent | Observed.Unreported | Observed.Failed _) ->
             H.draw_observed_placeholder ~grid ~rect ~theme ~lang obs)
-    | Some (Infra_store.Declared { profile; _ }, read, fallback) ->
+    | Some (Infra_store.Declared { profile; _ }, keeper, fallback) ->
         let rect = H.pad_content ~bp inner in
-        let notice_h = U.draw_sandbox_detail_notice grid ~rect ~theme ~lang ~read ~fallback in
+        let notice_h = U.draw_sandbox_detail_notice grid ~rect ~theme ~lang ~keeper ~infra:inf ~fallback in
         let _, rect = Rect.split_v rect ~top_h:notice_h in
         let profile = Wire_fleet.sandbox_profile_label profile in
         H.draw_empty_notice ~grid ~rect ~theme
           (Say.resolve lang (Say.make
              ~ko:("등록 프로필 · " ^ profile) ~en:("Declared profile · " ^ profile)))
-    | Some (Infra_store.Reported entry, read, fallback) ->
+    | Some (((Infra_store.Reported entry | Infra_store.Retained entry) as row), keeper, fallback) ->
         let notice_h =
           U.draw_sandbox_detail_notice grid ~rect:(H.pad_content ~bp inner)
-            ~theme ~lang ~read ~fallback
+            ~theme ~lang ~keeper ~infra:inf ~fallback
         in
         let _, inner = Rect.split_v inner ~top_h:notice_h in
         if inf.show_raw_json then
@@ -598,7 +563,7 @@ let draw_sandbox_inspector ?(scroll = 0) ~grid ~cache ~(rect : Rect.t)
                  ~caps:H.default_caps ~lang ~show_title:false
                  (Tool_failure_display.chart ~title failures))
           end;
-          draw_sandbox_inspector_body ~layout ~scroll ~grid ~inner:body_rect
+          draw_sandbox_inspector_body ~row ~layout ~scroll ~grid ~inner:body_rect
             ~theme ~bp ~lang ~model entry
 
 let format_storage_gib (bytes : int64) =
@@ -724,54 +689,24 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
            | [ a; b; c ] -> (a, b, c)
            | _ -> (top_rect, Rect.empty, Rect.empty)
          in
-         (* Card 1: apple_container microVM Fleet *)
-         let has_shim_unavail =
-           List.exists
-             (fun (g : Wire_infra.microvm_guest) ->
+         let unreported, unavailable =
+           List.fold_left
+             (fun (missing, failed) (g : Wire_infra.microvm_guest) ->
                match g.shim_parity with
-               | Wire_infra.Shim_unavailable _ -> true
-               | Wire_infra.Shim_matched _
-               | Wire_infra.Shim_mismatch _
-               | Wire_infra.Shim_undeclared ->
-                   false)
-             snap.microvm_guests
-         in
-         let has_shim_matched =
-           List.exists
-             (fun (g : Wire_infra.microvm_guest) ->
-               match g.shim_parity with
-               | Wire_infra.Shim_matched _ -> true
-               | Wire_infra.Shim_mismatch _
-               | Wire_infra.Shim_undeclared
-               | Wire_infra.Shim_unavailable _ ->
-                   false)
-             snap.microvm_guests
-         in
-         let all_shim_undeclared =
-           snap.microvm_guests <> []
-           && List.for_all
-                (fun (g : Wire_infra.microvm_guest) ->
-                  match g.shim_parity with
-                  | Wire_infra.Shim_undeclared -> true
-                  | Wire_infra.Shim_matched _
-                  | Wire_infra.Shim_mismatch _
-                  | Wire_infra.Shim_unavailable _ ->
-                      false)
-                snap.microvm_guests
+               | Wire_infra.Shim_unavailable _ -> missing, failed + 1
+               | Wire_infra.Shim_undeclared -> missing + 1, failed
+               | Wire_infra.Shim_matched _ | Wire_infra.Shim_mismatch _ -> missing, failed)
+             (0, 0) snap.microvm_guests
          in
          let shim_badge =
            if snap.microvm_shim_mismatch > 0 then
              H.make_badge ~glyph:Glyph.Warning_triangle
                ~tone:Theme.Status_attention
                (Printf.sprintf "%d mismatch" snap.microvm_shim_mismatch)
-           else if has_shim_unavail then
+           else if unavailable > 0 then
              H.make_badge ~glyph:Glyph.Live_failing ~tone:Theme.Status_critical
                (Say.resolve lang (Say.make ~ko:"심 불가" ~en:"shim unavail"))
-           else if all_shim_undeclared then
-             H.make_badge ~glyph:Glyph.Missing_absent
-               ~tone:Theme.Status_historical
-               (Say.resolve lang (Say.make ~ko:"심 미보고" ~en:"shim unreported"))
-           else if has_shim_matched then
+           else if unreported = 0 && snap.microvm_guests <> [] then
              H.make_badge ~glyph:Glyph.Check_mark ~tone:Theme.Status_ok
                (Say.resolve lang (Say.make ~ko:"심 일치" ~en:"shim match"))
            else
@@ -782,7 +717,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
          let i1 =
            Card.draw ~cache grid ~rect:c1 ~theme
              (H.card_spec ~badge:shim_badge
-                (Printf.sprintf "apple_container (%d)" snap.microvm_declared))
+                (Printf.sprintf "microVM (%d)" snap.microvm_declared))
            |> H.pad_content ~bp
          in
          if not (Rect.is_empty i1) then begin
@@ -843,20 +778,20 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
              incr y
            end;
            if !y < bot then begin
-             let net_inh =
+             let inherited, none, policy =
                List.fold_left
-                 (fun acc (g : Wire_infra.microvm_guest) ->
+                 (fun (i, n, p) (g : Wire_infra.microvm_guest) ->
                    match g.network_mode with
-                   | Wire_infra.Net_inherit -> acc + 1
-                   | Wire_infra.Net_none | Wire_infra.Net_policy -> acc)
-                 0 snap.microvm_guests
+                   | Wire_infra.Net_inherit -> i + 1, n, p
+                   | Wire_infra.Net_none -> i, n + 1, p
+                   | Wire_infra.Net_policy -> i, n, p + 1)
+                 (0, 0, 0) snap.microvm_guests
              in
-             let net_none = Int.max 0 (snap.microvm_declared - net_inh) in
              ignore
                (H.put_clipped ~grid ~clip:i1 ~x:i1.x ~y:!y ~max_w:i1.w
                   ~style:(H.whisper_style ~theme ())
-                  (Printf.sprintf "Net: %d inherit · %d isolated" net_inh
-                     net_none))
+                  (Printf.sprintf "Net · %d inherit · %d none · %d policy"
+                     inherited none policy))
            end
          end;
          (* Card 2: remote_ssh Shared Pools — real observed RTT, ZERO synthetic sparklines *)
@@ -868,7 +803,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                ~tone:Theme.Status_attention
                (Printf.sprintf "%d unresolved" snap.ssh_unbound_keepers_count)
            else
-             H.make_badge ~glyph:Glyph.Live_healthy ~tone:Theme.Status_ok
+             H.make_badge ~tone:Theme.Status_historical
                (Printf.sprintf "%d pools" snap.ssh_pools_count)
          in
          let i2 =
@@ -1053,7 +988,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                      match snap.volume_gc_report with
                      | Some j ->
                          let kvs = H.json_kv_summary j in
-                         if kvs = [] then "GC: ok"
+                         if kvs = [] then "GC · —"
                          else
                            "GC "
                            ^ (kvs |> H.safe_take 2
@@ -1106,15 +1041,11 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
          if not (Rect.is_empty ci) then begin
            let y = ref ci.y and bot = Rect.bottom ci in
            if !y < bot then begin
-             let ext4_s =
+             let volume_summary =
                let n = List.length invalid_vols in
                if n = 0 then
-                 Say.resolve lang (Say.make ~ko:"ext4 정상" ~en:"ext4 ok")
-               else
-                 Say.resolve lang
-                   (Say.make
-                      ~ko:(Printf.sprintf "ext4 오류 %d" n)
-                      ~en:(Printf.sprintf "ext4 err %d" n))
+                 Printf.sprintf "%d volumes declared" (List.length snap.microvm_guests)
+               else Printf.sprintf "%d invalid volumes" n
              in
              ignore
                (H.put_clipped ~grid ~clip:ci ~x:ci.x ~y:!y ~max_w:ci.w
@@ -1122,7 +1053,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                   (Printf.sprintf "microVM: %d/%d live · .sock %d · shim mis %d · %s"
                      snap.microvm_running snap.microvm_declared
                      snap.microvm_sockets_present snap.microvm_shim_mismatch
-                     ext4_s));
+                     volume_summary));
              incr y
            end;
            if !y < bot then begin
@@ -1201,11 +1132,10 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
         | Observed.Absent ->
             H.draw_empty_notice ~grid ~rect:ci ~theme
               (Say.resolve lang
-                 (Say.make ~ko:"서버에 측정 목록이 없어 키퍼의 등록 프로필만 표시합니다"
-                    ~en:"No fleet telemetry route. Showing declared Keeper profiles."))
+                 (Say.make ~ko:"목록은 키퍼 등록 정보에서 가져오며 상세 관측은 따로 조회합니다"
+                    ~en:"Roster assignments with separate Keeper observations."))
         | Observed.Loading _ | Observed.Unreported | Observed.Failed _ | Observed.Value _ ->
             H.draw_observed_placeholder ~grid ~rect:ci ~theme ~lang obs));
-  (* Bottom Main Split: 58% Left 8-Column Fleet Table / 42% Right 4-Section Inspector *)
   let view = Infra_store.sandbox_view ~fleet:model.fleet inf in
   let entries = view.entries in
   let sel_entry = Option.map snd view.selected in
@@ -1247,7 +1177,6 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
       H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp tbl_inner)
         ~theme ~lang inf.sandboxes
     else
-      (* FIXED CANONICAL 8-COLUMN SCHEMA: ZERO pool-in-network or user-in-shim corruption! *)
       let columns : Table.column list =
         [
           {
@@ -1264,7 +1193,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
             header = Say.make ~ko:"백엔드" ~en:"Backend";
             priority = 1;
             min_width = 6;
-            max_width = Some 7;
+            max_width = Some 16;
             weight = 1;
             align = Table.Left;
           };
@@ -1273,7 +1202,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
             header = Say.make ~ko:"상태" ~en:"State";
             priority = 0;
             min_width = 7;
-            max_width = Some 10;
+            max_width = Some 20;
             weight = 1;
             align = Table.Left;
           };
@@ -1332,165 +1261,45 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
           let fg = Color.of_rgb theme.status_attention in
           Table.text_cell ~fg ~attrs:Attr.bold txt
       in
-      let rows =
-        List.map
-          (function
-            | Infra_store.Declared { keeper; profile } ->
-                { Table.id = keeper;
-                  cells =
-                    [ "keeper", Table.text_cell keeper
-                    ; "backend", Table.text_cell (Wire_fleet.sandbox_profile_label profile)
-                    ; "status", Table.text_cell ~fg:(Color.of_rgb theme.text_muted)
-                        (Say.resolve lang (Say.make ~ko:"등록" ~en:"declared")) ] }
-            | Infra_store.Reported (Wire_infra.Sandbox_microvm g) ->
-                let sg, st, sl = socket_status_display g.agent_socket in
-                let host_pool =
-                  if String.equal (String.trim g.guest_name) "" then "local-vm"
-                  else g.guest_name
-                in
-                let shim_cell =
-                  if volume_is_invalid g.volume then
-                    Table.Badge
-                      {
-                        glyph = Some Glyph.Warning_triangle;
-                        text = "ext4";
-                        tone = Theme.Status_attention;
-                      }
-                  else
-                    let shg, sht, shl = shim_compact_badge ~lang g.shim_parity in
-                    Table.Badge { glyph = Some shg; text = shl; tone = sht }
-                in
-                {
-                  Table.id = g.keeper;
-                  cells =
-                    [
-                      ("keeper", Table.text_cell g.keeper);
-                      ( "backend"
-                      , Table.Badge
-                          { glyph = None; text = "vm"; tone = Theme.Status_active }
-                      );
-                      ( "status"
-                      , Table.Badge { glyph = Some sg; text = sl; tone = st } );
-                      ( "rtt"
-                      , Table.text_cell
-                          ~fg:
-                            (Color.of_rgb
-                               (if Observed.is_value g.metrics_24h.p50_ms then
-                                  theme.text_primary
-                                else theme.text_muted))
-                          (Format_val.format_observed Format_val.Milliseconds
-                             g.metrics_24h.p50_ms ~lang) );
-                      ("host_pool", Table.text_cell host_pool);
-                      ( "network"
-                      , Table.text_cell (Inspection.network_mode g.network_mode) );
-                      ("shim_acct", shim_cell);
-                      ("fail24", fail_cell g.metrics_24h);
-                    ];
-                }
-            | Infra_store.Reported (Wire_infra.Sandbox_ssh_keeper { pool; session = ks }) ->
-                let rg, rt_tok, st_lbl, rtt_s =
-                  match pool.reachability with
-                  | Wire_infra.Ssh_reachable { rtt_ms; _ } ->
-                      ( Glyph.Live_healthy
-                      , Theme.Status_ok
-                      , "live"
-                      , Format_val.format_value Format_val.Milliseconds rtt_ms )
-                  | Wire_infra.Ssh_unreachable _ ->
-                      (Glyph.Live_failing, Theme.Status_critical, "down", "down")
-                  | Wire_infra.Ssh_probe_pending ->
-                      ( Glyph.Transport_reconnecting
-                      , Theme.Status_active
-                      , "probe"
-                      , "…" )
-                in
-                {
-                  Table.id = ks.keeper;
-                  cells =
-                    [
-                      ("keeper", Table.text_cell ks.keeper);
-                      ( "backend"
-                      , Table.Badge
-                          { glyph = None; text = "ssh"; tone = Theme.Status_ok }
-                      );
-                      ( "status"
-                      , Table.Badge
-                          { glyph = Some rg; text = st_lbl; tone = rt_tok } );
-                      ("rtt", Table.text_cell rtt_s);
-                      (* STRICT FIX: pool_name -> host_pool, "ssh" -> network, unix_user -> shim_acct *)
-                      ("host_pool", Table.text_cell pool.pool_name);
-                      ("network", Table.text_cell "ssh");
-                      ("shim_acct", Table.text_cell pool.unix_user);
-                      ("fail24", fail_cell ks.metrics_24h);
-                    ];
-                }
-            | Infra_store.Reported (Wire_infra.Sandbox_ssh_unbound u) ->
-                {
-                  Table.id = u.keeper;
-                  cells =
-                    [
-                      ("keeper", Table.text_cell u.keeper);
-                      ( "backend"
-                      , Table.Badge
-                          {
-                            glyph = None;
-                            text = "ssh";
-                            tone = Theme.Status_attention;
-                          } );
-                      ( "status"
-                      , Table.Badge
-                          {
-                            glyph = Some Glyph.Warning_triangle;
-                            text = u.binding_state;
-                            tone = Theme.Status_attention;
-                          } );
-                      ( "rtt"
-                      , Table.text_cell ~fg:(Color.of_rgb theme.text_muted)
-                          (Glyph.to_utf8 Glyph.Missing_absent) );
-                      ( "host_pool"
-                      , Table.text_cell
-                          (Option.value
-                             ~default:(Glyph.to_utf8 Glyph.Missing_absent)
-                             u.remote_endpoint) );
-                      ("network", Table.text_cell "ssh");
-                      ( "shim_acct"
-                      , Table.text_cell ~fg:(Color.of_rgb theme.text_muted)
-                          ~attrs:Attr.italic (Glyph.to_utf8 Glyph.Missing_absent) );
-                      ("fail24", fail_cell u.metrics_24h);
-                    ];
-                }
-            | Infra_store.Reported (Wire_infra.Sandbox_docker d) ->
-                {
-                  Table.id = d.keeper;
-                  cells =
-                    [
-                      ("keeper", Table.text_cell d.keeper);
-                      ( "backend"
-                      , Table.Badge
-                          {
-                            glyph = None;
-                            text = "docker";
-                            tone = Theme.Status_historical;
-                          } );
-                      ( "status"
-                      , Table.Badge
-                          {
-                            glyph = Some Glyph.Live_healthy;
-                            text = "live";
-                            tone = Theme.Status_ok;
-                          } );
-                      ( "rtt"
-                      , Table.text_cell
-                          (Format_val.format_observed Format_val.Milliseconds
-                             d.metrics_24h.p50_ms ~lang) );
-                      ("host_pool", Table.text_cell "local-docker");
-                      ( "network"
-                      , Table.text_cell (Inspection.network_mode d.network_mode) );
-                      ("shim_acct", Table.text_cell "docker");
-                      ("fail24", fail_cell d.metrics_24h);
-                    ];
-                })
-          entries
+      let row_of_entry row =
+        let keeper = Infra_store.sandbox_row_keeper row in
+        let status = Sandbox.sandbox_status row in
+        let details =
+          match row with
+          | Infra_store.Declared _ -> []
+          | Infra_store.Reported entry | Infra_store.Retained entry ->
+              let cells =
+                match entry with
+                | Wire_infra.Sandbox_microvm g ->
+                    let glyph, tone, text = shim_compact_badge ~lang g.shim_parity in
+                    [ "host_pool", Table.text_cell g.guest_name
+                    ; "network", Table.text_cell (Inspection.network_mode g.network_mode)
+                    ; "shim_acct", Table.Badge { glyph = Some glyph; text; tone } ]
+                | Wire_infra.Sandbox_ssh_keeper { pool; _ } ->
+                    let fields =
+                      [ "host_pool", Table.text_cell pool.pool_name
+                      ; "shim_acct", Table.text_cell pool.unix_user ]
+                    in
+                    (match pool.reachability with
+                     | Wire_infra.Ssh_reachable { rtt_ms; _ } ->
+                         ("rtt", Table.text_cell
+                           (Format_val.format_value Format_val.Milliseconds rtt_ms)) :: fields
+                     | Wire_infra.Ssh_probe_pending | Wire_infra.Ssh_unreachable _ -> fields)
+                | Wire_infra.Sandbox_ssh_unbound u ->
+                    Option.to_list
+                      (Option.map (fun name -> "host_pool", Table.text_cell name) u.remote_endpoint)
+                | Wire_infra.Sandbox_docker d ->
+                    [ "network", Table.text_cell (Inspection.network_mode d.network_mode) ]
+              in
+              ("fail24", fail_cell (Inspection.metrics entry)) :: cells
+        in
+        let badge = Table.Badge { glyph = status.glyph; text = status.state; tone = status.tone } in
+        { Table.id = keeper;
+          cells = ("keeper", Table.text_cell keeper)
+                  :: ("backend", Table.text_cell status.backend)
+                  :: ("status", badge) :: details }
       in
+      let rows = List.map row_of_entry entries in
       let col_gap = if tbl_inner.w >= 90 then 2 else 1 in
       ignore
         (Table.draw grid ~rect:tbl_inner ~theme ~caps:H.default_caps ~lang

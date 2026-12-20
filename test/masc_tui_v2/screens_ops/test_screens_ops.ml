@@ -512,7 +512,7 @@ let sample_sandboxes : Wire_infra.sandboxes_snapshot =
           keeper = "e-masc-the-leader";
           backend = "apple_container";
           guest_name = "vm-leader";
-          presence = "running";
+          presence = Masc_tui_protocol.Sandboxes_graphql_t.Gp_running;
           agent_socket = Wire_infra.Socket_present { path_basename = Some "agent.sock" };
           shim_parity = Wire_infra.Shim_matched "v0.77.1";
           network_mode = Wire_infra.Net_policy;

@@ -152,14 +152,11 @@ val activation_label : Wire_fleet.activation_mode -> Say.t
 
 val keeper_sandbox_tag :
   model:Model.t -> string -> string * Theme.status_token
-(** Classify a keeper's compact sandbox tag ([vm], [ssh], [dkr], or em-dash),
-    checking live {!Infra_store.t} first and falling back to
-    {!Fleet_store.sandbox_profile_of}. *)
+(** The compact tag follows the same measured assignment as the detail. *)
 
 val keeper_sandbox_label :
   model:Model.t -> string -> string * Theme.status_token
-(** Full human sandbox backend label ([apple_container], [remote_ssh],
-    [docker], or [—]) for hero headers and inspectors. *)
+(** Use the measured backend, or the declared profile without a health claim. *)
 
 val human_runtime_label :
   model:Model.t -> Wire_fleet.keeper_summary -> string

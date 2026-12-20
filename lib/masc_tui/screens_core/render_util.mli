@@ -18,15 +18,29 @@ val display_target_keeper_of_model : Model.t -> string
 
 val composer_state_of_model : Model.t -> Composer.state
 
-type sandbox_fallback_source = Infra_store.sandbox_fallback_source = Fleet_snapshot | Keeper_roster
+type sandbox_status = {
+  tag : string;
+  backend : string;
+  label : string;
+  state : string;
+  glyph : Glyph.t option;
+  tone : Theme.status_token;
+}
+
+val sandbox_status : Infra_store.sandbox_row -> sandbox_status
+(** State describes guest presence, SSH reachability or a declaration.
+    Neither a socket path nor a configured container implies liveness. *)
+
+val sandbox_socket : Wire_infra.socket_status -> Glyph.t * Theme.status_token * string
 
 val draw_sandbox_detail_notice :
   Cell_grid.t ->
   rect:Rect.t ->
   theme:Theme.t ->
   lang:Say.lang ->
-  read:Infra_store.keeper_sandbox_read ->
-  fallback:sandbox_fallback_source option ->
+  keeper:string ->
+  infra:Infra_store.t ->
+  fallback:Infra_store.sandbox_fallback_source option ->
   int
 (** Draw the named read's status and the provenance of the displayed rows at
     the top of [rect]. Returns the number of body rows consumed. *)

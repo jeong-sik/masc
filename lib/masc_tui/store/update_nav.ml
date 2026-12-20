@@ -2023,10 +2023,15 @@ let set_active_filter_query q (m : Model.t) =
           | Nav.Infra -> { m with infra = Infra_store.set_filter q m.infra }
   in
   let max_pane = max 0 (Model.focusable_pane_count updated - 1) in
-  follow_selected_repository
-    (if updated.nav.pane_index > max_pane then
-       { updated with nav = { updated.nav with pane_index = max_pane } }
-     else updated)
+  let next, commands =
+    follow_selected_repository
+      (if updated.nav.pane_index > max_pane then
+         { updated with nav = { updated.nav with pane_index = max_pane } }
+       else updated)
+  in
+  if View_fetches.sandbox_selection_changed ~before:m next then
+    next, commands @ View_fetches.sandbox_detail_fetch next
+  else next, commands
 
 let palette_filtered_commands (m : Model.t) =
   let q = String.trim m.palette.query in
@@ -8477,14 +8482,13 @@ let infra_detail_max_scroll (m : Model.t) =
           else
             match Infra_store.resolve_sandbox ~keeper:kp m.infra with
             | None -> 0
-            | Some (entry, _) ->
-                let read = Infra_store.keeper_sandbox_read_for ~keeper:kp m.infra in
+            | Some (entry, fallback) ->
                 let content = ui_pad_content ~bp inner in
                 let notice_h =
                   if Rect.is_empty content then 0
                   else
                     min content.h
-                      (Infra_store.keeper_sandbox_notice_rows ~has_displayed_rows:true read)
+                      (List.length (Sandbox_inspection.notices ~keeper:kp ~fallback m.infra))
                 in
                 let _, inner = Rect.split_v inner ~top_h:notice_h in
                 if m.infra.show_raw_json then

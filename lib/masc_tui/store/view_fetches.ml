@@ -228,6 +228,13 @@ let sandbox_needs_roster (m : Model.t) =
   | Observed.Absent -> needs_read ~force:false m m.fleet.keepers
   | Observed.Unreported | Observed.Loading _ | Observed.Failed _ | Observed.Value _ -> false
 
+let sandbox_selection_changed ~before (m : Model.t) =
+  Nav.equal_workspace m.nav.workspace Nav.Infra
+  && Nav.equal_infra_tab m.infra.active_tab Nav.Infra_sandboxes
+  && Epoch.equal before.Model.epoch m.epoch
+  && not (Option.equal String.equal (Model.selected_sandbox_keeper before)
+            (Model.selected_sandbox_keeper m))
+
 let sandbox_detail_fetch ?keeper (m : Model.t) =
   let target =
     match Model.active_inspector m with

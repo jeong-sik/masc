@@ -132,10 +132,13 @@ let empty_code_state =
     git_scroll_offset = 0;
   }
 
+type probe_mark = { measured : float; previous : bool }
+
 type sandbox_request = {
   sent_at : Clock.Mono.t;
   dataset_changed : bool;
   check_binding : bool;
+  discarded : probe_mark option;
 }
 
 type keeper_sandbox_read = {
@@ -162,6 +165,7 @@ type sandbox_entry = Wire_infra.keeper_sandbox_detail
 
 type sandbox_row =
   | Reported of sandbox_entry
+  | Retained of sandbox_entry
   | Declared of { keeper : string; profile : Wire_fleet.keeper_sandbox_profile }
 
 type sandbox_fallback_source = Fleet_snapshot | Keeper_roster
@@ -338,7 +342,7 @@ let inventory (snapshot : Wire_infra.sandboxes_snapshot) =
   { snapshot; rows = List.map (fun row -> Reported row) rows; by_keeper }
 
 let sandbox_row_keeper = function
-  | Reported entry -> Wire_infra.sandbox_keeper entry
+  | Reported entry | Retained entry -> Wire_infra.sandbox_keeper entry
   | Declared { keeper; _ } -> keeper
 
 let sandbox_observation t = Observed.map (fun inventory -> inventory.snapshot) t.sandboxes
@@ -355,21 +359,131 @@ let fleet_sandbox_for ~keeper t = Option.map snd (indexed_sandbox ~keeper t)
 
 let reported_search_haystack = function
   | Wire_infra.Sandbox_microvm g -> g.keeper ^ " " ^ g.guest_name ^ " " ^ g.backend
-  | Wire_infra.Sandbox_ssh_keeper { pool = p; session = ks } -> ks.keeper ^ " " ^ p.pool_name ^ " " ^ p.host ^ " ssh"
-  | Wire_infra.Sandbox_ssh_unbound u -> u.keeper ^ " " ^ u.backend ^ " ssh"
+  | Wire_infra.Sandbox_ssh_keeper { pool = p; session = ks } ->
+      String.concat " " [ks.keeper; p.pool_name; p.host; p.unix_user;
+                         Wire_fleet.sandbox_profile_label Profile_remote_ssh]
+  | Wire_infra.Sandbox_ssh_unbound u ->
+      String.concat " " [u.keeper; u.backend; "ssh"; Wire_infra.ssh_binding_name u.binding_state;
+                         Option.value ~default:"" u.remote_endpoint]
   | Wire_infra.Sandbox_docker d -> d.keeper ^ " " ^ d.backend ^ " docker"
 
 let entry_search_haystack = function
-  | Reported entry -> reported_search_haystack entry
+  | Reported entry | Retained entry -> reported_search_haystack entry
   | Declared { keeper; profile } -> keeper ^ " " ^ Wire_fleet.sandbox_profile_label profile
+
+let keeper_sandbox_detail read =
+  match read.observation with
+  | Observed.Value { data; observed_at; _ } -> Some (data, observed_at)
+  | Observed.Absent | Observed.Unreported | Observed.Loading _ | Observed.Failed _ ->
+      read.retained
+
+let measured_at = function
+  | Wire_infra.Probe_fresh ts | Probe_warming ts | Probe_stale ts -> ts
+  | Probe_error { measured_at_unix; _ } -> measured_at_unix
+
+let keeper_sandbox_read_for ~keeper t =
+  match String_map.find_opt keeper t.keeper_sandboxes with
+  | Some read -> read
+  | None ->
+      { observation = Observed.unreported; retained = None; pending = None }
+
+let keeper_sandbox_for ~keeper t = (keeper_sandbox_read_for ~keeper t).observation
+
+let previous_probe = function
+  | Wire_infra.Probe_error _ | Probe_stale _ -> true
+  | Probe_fresh _ | Probe_warming _ -> false
+
+let inventory_is_previous t =
+  match t.sandboxes with
+  | Observed.Value { data; freshness; _ } ->
+      freshness = Observed.Stale || previous_probe data.snapshot.probe_state
+  | Observed.Failed _ | Observed.Unreported | Observed.Absent | Observed.Loading _ -> false
+
+type probe_order = Earlier | Same_failed | Same_current | Later | Undated
+
+let probe_mark inventory =
+  let probe = inventory.snapshot.probe_state in
+  { measured = measured_at probe; previous = previous_probe probe }
+
+let named_probe_order probe mark =
+  match probe with
+  | None -> Undated
+  | Some named ->
+      (* A failed refresh retains the last successful timestamp. *)
+      let order = Float.compare (measured_at named) mark.measured in
+      if order < 0 then Earlier
+      else if order > 0 then Later
+      else if mark.previous then Same_failed
+      else Same_current
+
+let superseded mark (reply : Wire_infra.keeper_sandbox_response) =
+  match named_probe_order reply.probe_state mark with
+  | Earlier | Same_failed -> true
+  | Same_current | Later | Undated -> false
+
+(* Only the measured timestamp can give a list row priority over an
+   independent named observation. Pending and failed reads can retain
+   evidence, but must not mark it as current. *)
+let named_observation ~keeper t =
+  match String_map.find_opt keeper t.keeper_sandboxes with
+  | None -> None
+  | Some read ->
+      match keeper_sandbox_detail read with
+      | None -> None
+      | Some (reply, _) ->
+          let order =
+            Option.fold ~none:Undated
+              ~some:(fun inventory -> named_probe_order reply.probe_state (probe_mark inventory))
+              (Observed.to_option t.sandboxes)
+          in
+          match order with
+          | Earlier -> None
+          | Same_failed | Same_current | Later | Undated ->
+              let current =
+                match read.pending, read.observation with
+                | None, Observed.Value { freshness = Observed.Fresh; _ } ->
+                    order <> Same_failed && not (Option.exists previous_probe reply.probe_state)
+                | Some _, _ | None, (Observed.Absent | Observed.Unreported | Observed.Loading _
+                  | Observed.Failed _ | Observed.Value { freshness = Observed.Stale; _ }) -> false
+              in
+              Some (reply.sandbox, current)
+
+let resolve_sandbox ~keeper t =
+  match named_observation ~keeper t with
+  | Some (entry, _) -> Some (entry, None)
+  | None -> Option.map (fun row -> row, Some Fleet_snapshot) (fleet_sandbox_for ~keeper t)
+
+let observed_sandbox_row ~keeper t =
+  match named_observation ~keeper t with
+  | Some (entry, true) -> Some (Reported entry)
+  | Some (entry, false) -> Some (Retained entry)
+  | None ->
+      Option.map (fun entry ->
+        if inventory_is_previous t then Retained entry else Reported entry)
+        (fleet_sandbox_for ~keeper t)
+
+let displayed_row ~previous t row =
+  match named_observation ~keeper:(sandbox_row_keeper row) t with
+  | Some (entry, true) -> Reported entry
+  | Some (entry, false) -> Retained entry
+  | None ->
+      match row with
+      | Reported entry when previous -> Retained entry
+      | Declared _ | Reported _ | Retained _ -> row
 
 let select_rows ?index all_entries t =
   let query = String.trim t.filter_query in
+  let previous = inventory_is_previous t in
+  let display = displayed_row ~previous t in
   let entries =
-    if String.equal query "" then all_entries
+    if String.equal query "" then
+      if not previous && String_map.is_empty t.keeper_sandboxes then all_entries
+      else List.map display all_entries
     else
-      List.filter
-        (fun entry -> contains_ci ~needle:query (entry_search_haystack entry))
+      List.filter_map
+        (fun row ->
+          let entry = display row in
+          if contains_ci ~needle:query (entry_search_haystack entry) then Some entry else None)
         all_entries
   in
   let selected =
@@ -380,7 +494,7 @@ let select_rows ?index all_entries t =
     | Target_keeper keeper -> (
         match index with
         | Some table when String.equal query "" ->
-            Option.map (fun (i, row) -> i, Reported row) (Hashtbl.find_opt table keeper)
+            Option.map (fun (i, row) -> i, display (Reported row)) (Hashtbl.find_opt table keeper)
         | None | Some _ ->
             List.find_mapi
               (fun i row ->
@@ -413,7 +527,12 @@ let sandbox_view ~(fleet : Fleet_store.t) t =
   | Observed.Unreported | Observed.Loading _ | Observed.Failed _ -> select_rows [] t
 
 let selected_sandbox_keeper ~fleet t =
-  Option.map (fun (_, row) -> sandbox_row_keeper row) (sandbox_view ~fleet t).selected
+  match t.sandboxes, t.sandbox_target with
+  | Observed.Value { data; _ }, Target_keeper keeper when String.trim t.filter_query = "" ->
+      if Hashtbl.mem data.by_keeper keeper then Some keeper else None
+  | (Observed.Value _ | Observed.Unreported | Observed.Absent | Observed.Loading _
+    | Observed.Failed _), (Target_keeper _ | Browse_sandboxes) ->
+      Option.map (fun (_, row) -> sandbox_row_keeper row) (sandbox_view ~fleet t).selected
 
 let align_sandbox_target ~view t =
   match t.sandbox_target with
@@ -424,21 +543,6 @@ let align_sandbox_target ~view t =
       | Some (selected_index, _) ->
           let scroll_offset = Store_scroll.adjust_scroll ~scroll:t.scroll_offset selected_index in
           { t with selected_index; scroll_offset })
-
-let keeper_sandbox_detail read =
-  match read.observation with
-  | Observed.Value { data; observed_at; _ } -> Some (data, observed_at)
-  | Observed.Absent | Observed.Unreported | Observed.Loading _ | Observed.Failed _ ->
-      read.retained
-
-let measured_at = function
-  | Wire_infra.Probe_fresh ts | Probe_warming ts | Probe_stale ts -> ts
-  | Probe_error { measured_at_unix; _ } -> measured_at_unix
-
-let newer_than_inventory (response : Wire_infra.keeper_sandbox_response) inventory =
-  Option.exists
-    (fun probe -> measured_at probe > measured_at inventory.snapshot.probe_state)
-    response.probe_state
 
 (* Compare the assignment, excluding live counters, reachability and the
    pool's other sessions. The caller has already matched the Keeper. *)
@@ -453,7 +557,7 @@ let same_binding a b =
       && Int.equal x.port y.port && String.equal x.unix_user y.unix_user
       && String.equal x.remote_root y.remote_root && Bool.equal x.private_home y.private_home
   | Sandbox_ssh_unbound x, Sandbox_ssh_unbound y ->
-      String.equal x.backend y.backend && String.equal x.binding_state y.binding_state
+      String.equal x.backend y.backend && x.binding_state = y.binding_state
       && Option.equal String.equal x.remote_endpoint y.remote_endpoint
   | Sandbox_docker x, Sandbox_docker y ->
       String.equal x.backend y.backend && x.network_mode = y.network_mode
@@ -461,7 +565,7 @@ let same_binding a b =
       false
 
 let matches_inventory inventory (response : Wire_infra.keeper_sandbox_response) =
-  newer_than_inventory response inventory
+  named_probe_order response.probe_state (probe_mark inventory) = Later
   || Option.exists
        (fun (_, row) -> same_binding response.sandbox row)
        (Hashtbl.find_opt inventory.by_keeper response.keeper)
@@ -505,33 +609,6 @@ let apply_sandboxes ~observed_at sandboxes t =
   let sandboxes = Observed.settle (Observed.answer ~observed_at inventory) t.sandboxes in
   align_sandbox_target ~view:(inventory_view inventory) { t with sandboxes; keeper_sandboxes }
 
-let keeper_sandbox_read_for ~keeper t =
-  match String_map.find_opt keeper t.keeper_sandboxes with
-  | Some read -> read
-  | None ->
-      { observation = Observed.unreported; retained = None; pending = None }
-
-let keeper_sandbox_for ~keeper t = (keeper_sandbox_read_for ~keeper t).observation
-
-let resolve_sandbox ~keeper t =
-  match keeper_sandbox_detail (keeper_sandbox_read_for ~keeper t) with
-  | Some (reply, _) ->
-      (match reply.probe_state, Observed.to_option t.sandboxes with
-       | Some probe, Some inventory
-         when measured_at probe < measured_at inventory.snapshot.probe_state ->
-           Option.map (fun row -> row, Some Fleet_snapshot) (fleet_sandbox_for ~keeper t)
-       | (Some _ | None), (Some _ | None) -> Some (reply.sandbox, None))
-  | None ->
-      Option.map (fun row -> row, Some Fleet_snapshot) (fleet_sandbox_for ~keeper t)
-
-let keeper_sandbox_notice_rows ~has_displayed_rows read =
-  match read.pending, read.observation with
-  | None, Observed.Value { freshness = Observed.Fresh; _ } -> 0
-  | None, Observed.Value { freshness = Observed.Stale; _ } -> 1
-  | None, Observed.Failed _ -> 2
-  | Some _, _ | None, (Observed.Loading _ | Observed.Absent | Observed.Unreported) ->
-      if has_displayed_rows then 2 else 1
-
 let update_keeper_sandbox_read ~keeper read t =
   { t with keeper_sandboxes = String_map.add keeper read t.keeper_sandboxes }
 
@@ -546,23 +623,36 @@ let invalidate_read read =
     observation = invalidate_sandbox_observation read.observation;
     pending = Option.map (fun r -> { r with dataset_changed = true }) read.pending }
 
-let apply_missing_sandbox_route ~fleet t =
+let discard_sandbox_inventory t =
   let keeper_sandboxes =
     match Observed.to_option t.sandboxes with
     | None -> t.keeper_sandboxes
     | Some inventory ->
+        let mark = probe_mark inventory in
+        (* A reply already in flight can still belong to this measurement.
+           Preserve the ordering evidence without retaining fleet data. *)
+        let remember request =
+          match request.discarded with
+          | Some prev when prev.measured > mark.measured
+                      || (Float.equal prev.measured mark.measured && prev.previous) -> request
+          | None | Some _ -> { request with discarded = Some mark }
+        in
         String_map.map
           (fun read ->
-            match keeper_sandbox_detail read with
-            | Some (reply, _) when Option.exists
-                (fun probe -> measured_at probe < measured_at inventory.snapshot.probe_state)
-                reply.probe_state ->
-                { read with observation = invalidate_sandbox_observation read.observation }
-            | Some _ | None -> read)
+            let observation =
+              match keeper_sandbox_detail read with
+              | Some (reply, _) when superseded mark reply ->
+                  invalidate_sandbox_observation read.observation
+              | None | Some _ -> read.observation
+            in
+            { read with observation; pending = Option.map remember read.pending })
           t.keeper_sandboxes
   in
-  align_sandbox_target ~view:(sandbox_view ~fleet)
-    { t with sandboxes = Observed.absent; keeper_sandboxes }
+  { t with sandboxes = Observed.unreported; keeper_sandboxes }
+
+let apply_missing_sandbox_route ~fleet t =
+  let t = discard_sandbox_inventory t in
+  align_sandbox_target ~view:(sandbox_view ~fleet) { t with sandboxes = Observed.absent }
 
 let sync_sandbox_roster ~previous ~fleet t =
   match t.sandboxes with
@@ -614,9 +704,14 @@ let set_keeper_sandbox ~keeper ?(retain_detail = false) observation t =
       | (Some _ | None), (Observed.Value _ | Observed.Absent | Observed.Unreported
         | Observed.Loading _ | Observed.Failed _) -> observation
   in
+  let invalidate request =
+    request.dataset_changed
+    || (match request.discarded, Observed.to_option checked with
+        | Some mark, Some reply -> superseded mark reply
+        | None, _ | Some _, None -> false)
+  in
   let observation =
-    if Option.exists (fun r -> r.dataset_changed) read.pending then
-      invalidate_sandbox_observation checked
+    if Option.exists invalidate read.pending then invalidate_sandbox_observation checked
     else checked
   in
   let retained =
@@ -629,7 +724,7 @@ let request_keeper_sandbox ~keeper ~now t =
   let read = keeper_sandbox_read_for ~keeper t in
   if Option.is_some read.pending then t
   else
-    let pending = Some { sent_at = now; dataset_changed = false; check_binding = false } in
+    let pending = Some { sent_at = now; dataset_changed = false; check_binding = false; discarded = None } in
     update_keeper_sandbox_read ~keeper { read with pending } t
 
 let detach_keeper_sandbox_reads t =
@@ -1648,7 +1743,14 @@ let apply_activity_events_backfill (items : Wire_infra.activity_event_item list)
         let key = Int.to_string ev.seq in
         if String_set.mem key seen_acc then (seen_acc, rows_acc, entries_acc)
         else
-          let event_name = Activity_event_kind.to_string ev.kind in
+          let keeper = activity_keeper ev in
+          let event_name =
+            let name = Activity_event_kind.to_string ev.kind in
+            match keeper, ev.actor_kind, ev.actor_id with
+            | None, Some actor, Some id -> Printf.sprintf "%s · %s %s" name actor id
+            | None, None, Some id -> name ^ " · " ^ id
+            | Some _, _, _ | None, _, None -> name
+          in
           let summary =
             match ev.subject_id with
             | Some subj -> Printf.sprintf "%s (%s)" event_name subj
@@ -1663,7 +1765,7 @@ let apply_activity_events_backfill (items : Wire_infra.activity_event_item list)
             {
               at_unix = float_of_int ev.ts_ms /. 1000.0;
               kind = activity_kind_of_wire ev.kind;
-              keeper = activity_keeper ev;
+              keeper;
               summary;
               detail;
             }

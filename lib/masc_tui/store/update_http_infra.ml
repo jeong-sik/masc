@@ -68,9 +68,10 @@ let sandboxes ~now
             ~fail:
               (fun { settle_failed_read } ->
                 (on_infra (fun (x : Infra_store.t) ->
-                   let retain = sandbox_read_can_retain err in
-                   let last = if retain then x.sandboxes else Observed.unreported in
-                   { x with sandboxes = settle_failed_read last })))
+                   let x =
+                     if sandbox_read_can_retain err then x else Infra_store.discard_sandbox_inventory x
+                   in
+                   { x with sandboxes = settle_failed_read x.sandboxes })))
             ~source:(Health.Source_sandbox "fleet") ~ko:"샌드박스 조회"
             ~en:"Sandboxes fetch" err m)
 
@@ -126,7 +127,9 @@ let keeper_sandbox ~now
     | Error err -> failed err
   in
   let followup =
-    if Infra_store.sandbox_read_changed read && Epoch.equal m.epoch settled.epoch then
+    if View_fetches.sandbox_selection_changed ~before:m settled then
+      View_fetches.sandbox_detail_fetch settled
+    else if Infra_store.sandbox_read_changed read && Epoch.equal m.epoch settled.epoch then
       View_fetches.sandbox_detail_fetch ~keeper settled
     else []
   in

@@ -145,6 +145,7 @@ type sandbox_entry = Wire_infra.keeper_sandbox_detail
 
 type sandbox_row =
   | Reported of sandbox_entry
+  | Retained of sandbox_entry
   | Declared of { keeper : string; profile : Wire_fleet.keeper_sandbox_profile }
 
 type sandbox_fallback_source = Fleet_snapshot | Keeper_roster
@@ -212,6 +213,9 @@ val resolve_sandbox :
 
 val apply_sandboxes :
   observed_at:Clock.Mono.t -> Wire_infra.sandboxes_snapshot -> t -> t
+val discard_sandbox_inventory : t -> t
+(** Keep independent named reads, preserving invalidation of measurements
+    already superseded or marked stale by the departing inventory. *)
 val apply_missing_sandbox_route : fleet:Fleet_store.t -> t -> t
 (** HTTP 404 on the fleet route permits a view of declared profiles. It
     carries neither measurements nor a timestamp for an inventory. *)
@@ -226,9 +230,6 @@ val keeper_sandbox_for :
 val keeper_sandbox_read_for : keeper:string -> t -> keeper_sandbox_read
 val keeper_sandbox_detail :
   keeper_sandbox_read -> (Wire_infra.keeper_sandbox_response * Clock.Mono.t) option
-val keeper_sandbox_notice_rows :
-  has_displayed_rows:bool -> keeper_sandbox_read -> int
-(** Rows reserved for the read status and optional source or error detail. *)
 
 val set_keeper_sandbox :
   keeper:string ->
@@ -319,6 +320,9 @@ val log_filter_text : t -> string
 val toggle_raw_json : t -> t
 
 val sandbox_row_keeper : sandbox_row -> string
+val observed_sandbox_row : keeper:string -> t -> sandbox_row option
+(** Current or retained measurement for one name. Roster declarations are
+    separate and cannot turn a previous probe into a current one. *)
 val sandbox_view : fleet:Fleet_store.t -> t -> sandbox_view
 (** One projection supplies the visible rows and selection to both the renderer
     and the actions. An unlisted explicit target has no selected row. *)

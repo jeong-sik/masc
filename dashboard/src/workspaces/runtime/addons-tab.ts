@@ -24,7 +24,7 @@ import {
   apiGet,
   apiMutate,
   authSession,
-  canAccessAdmin,
+  canManageWorkspaceContent,
   canAccessMemberWorkspace,
   currentSessionEpoch,
   extractObserverTopics,
@@ -249,7 +249,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const addonsObs = resourceCache.observeKeepingLastValue<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY).value
   const retainedObs = resourceCache.observeKeepingLastValue<LaneAddonsPayload>(LANE_ADDONS_RETAINED_CACHE_KEY).value
   const rackError = addonsObs.kind === 'value' ? addonsObs.refreshError : undefined
-  const isAdmin = canAccessAdmin(session)
+  const isAdmin = canManageWorkspaceContent(session)
   const canAdminAddons = isAdmin && !rackError
   const asksObs = resourceCache.observe<LaneAddonAsksResponse>(LANE_ADDON_ASKS_KEY).value
   const subscriptionsObs = resourceCache.observe<SubscriptionConfig>(SUBSCRIPTIONS_CACHE_KEY).value
@@ -324,7 +324,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
   const hasAddonMemberAccess = (): boolean => canAccessMemberWorkspace(authSession.peek())
 
-  const hasAdminAddonAccess = (): boolean => canAccessAdmin(authSession.peek())
+  const hasAdminAddonAccess = (): boolean => canManageWorkspaceContent(authSession.peek())
 
   const loadAsks = (reason: 'mount' | 'sse' | 'manual') => resourceCache.fetch<LaneAddonAsksResponse>(
     LANE_ADDON_ASKS_KEY,
@@ -783,16 +783,20 @@ export function AddonsTab(props: WorkspaceViewProps) {
     void loadAddons('manual')
   }
 
-  const requestDetach = (instance: LaneAddonInstanceRow) => {
+  const detachTarget = (instance: LaneAddonInstanceRow): DetachTarget => {
     const instanceId = instance.instance_id
-    const target: DetachTarget = {
+    return {
       instanceId,
       name: instance.title,
       sourcePath: selectedModule?.instance?.instance_id === instanceId ? selectedModule.sourcePath : null,
       ownedByDeclaration: configurationOf(instance) !== null,
     }
+  }
+  const removesRegistration = selectedInstance && detachDeletesDeclaration(detachTarget(selectedInstance))
+  const requestDetach = (instance: LaneAddonInstanceRow) => {
+    const target = detachTarget(instance)
     if (detachDeletesDeclaration(target)) setDetachConfirm(target)
-    else void handleDetach(instanceId)
+    else void handleDetach(target.instanceId)
   }
 
   const handleDetach = async (instanceId: string) => {
@@ -801,7 +805,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/detach', { instance_id: instanceId })
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     if (!res.ok) {
-      setBanner({ kind: 'err', text: `Detach 실패: ${res.error.message}` })
+      setBanner({ kind: 'err', text: `실행을 종료하지 못했습니다. ${res.error.message}` })
       return
     }
     setBanner(null)
@@ -1344,7 +1348,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       sourcePath=${selectedModule.sourcePath}
       installationId=${selectedModule.installationId ?? undefined}
       isWebhookPackage=${selectedModule.isWebhookPackage}
-      guided=${!!offer && !routesThroughHost}
+      guided=${true}
       settingsLink=${settingsLink}
       enabled=${selectedModule.enabled}
       listedRevision=${selectedModule.sourceRevision}
@@ -1931,11 +1935,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
               ${moduleFacts}
             <//>
           `}
-          ${canAdminAddons && selectedInstance && (canRestart(selectedInstance) || selectedAttached) && html`
-            <${AddonSection} key=${`manage:${selectedInstance.instance_id}`} title="다시 시작과 등록 해제" hint="작업을 중단할 수 있어요. 실행 전에 대상을 확인하세요.">
+          ${canAdminAddons && (playerTarget || workshopTarget) && selectedInstance && (canRestart(selectedInstance) || selectedAttached) && html`
+            <${AddonSection} key=${`manage:${selectedInstance.instance_id}`}
+              title=${removesRegistration ? '다시 시작과 등록 해제' : '워커 종료'} hint="진행 중인 작업에 영향을 줄 수 있습니다.">
               <div className="la-admin">
                 ${canRestart(selectedInstance) && html`<section>
-                  <p>이 플러그인만 중단한 뒤 다시 시작합니다. 진행 중인 작업에 영향을 줄 수 있습니다.</p>
+                  <p>이 플러그인만 멈춘 뒤 저장된 설정으로 다시 시작합니다.</p>
                   <button type="button" className="btn-ghost"
                     onClick=${() => setRestartConfirm({ instanceId: selectedInstance.instance_id, name: selectedInstance.title })}>다시 시작</button>
                 </section>`}
@@ -1955,17 +1960,17 @@ export function AddonsTab(props: WorkspaceViewProps) {
                   </div>
                 `}
                 ${selectedAttached && html`<section>
-                  <p>${selectedModule?.declared ? '등록을 해제하면 이 플러그인이 멈추고 등록 파일도 삭제됩니다.' : '현재 연결된 워커를 종료합니다.'}</p>
+                  <p>${removesRegistration ? '이 플러그인을 멈추고 등록 파일을 삭제합니다. 설정을 남겨두려면 연결과 설정에서 끄기를 선택하세요.' : '이 워커에는 등록 파일이 없습니다. 누르면 현재 실행이 바로 종료됩니다.'}</p>
                   <button type="button" className="btn-ghost" style=${{ color: 'var(--err-fg)' }}
-                    onClick=${() => requestDetach(selectedInstance)}>Detach</button>
+                    onClick=${() => requestDetach(selectedInstance)}>${removesRegistration ? '등록 해제' : '지금 종료'}</button>
                 </section>`}
                 ${detachConfirm !== null && detachConfirm.instanceId === selectedInstance.instance_id && html`
-                  <div role="alertdialog" aria-label="Detach 확인" data-testid="addon-detach-confirm" className="wka-card"
+                  <div role="alertdialog" aria-label="등록 해제 확인" data-testid="addon-detach-confirm" className="wka-card"
                     style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderColor: 'var(--err-fg)' }}>
                     <div style=${{ color: 'var(--err-fg)', overflowWrap: 'anywhere' }}>${detachConfirmText(detachConfirm)}</div>
                     <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
                       <button type="button" className="btn-ghost" onClick=${() => setDetachConfirm(null)}>취소</button>
-                      <button type="button" className="btn-primary" style=${{ background: 'var(--err-fg)' }} onClick=${() => void handleDetach(detachConfirm.instanceId)}>Detach 확인</button>
+                      <button type="button" className="btn-primary" style=${{ background: 'var(--err-fg)' }} onClick=${() => void handleDetach(detachConfirm.instanceId)}>파일 삭제 및 등록 해제</button>
                     </div>
                   </div>
                 `}

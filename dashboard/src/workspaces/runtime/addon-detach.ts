@@ -28,7 +28,7 @@ export const detachDeletesDeclaration = (target: DetachTarget): boolean =>
   target.sourcePath !== null || target.ownedByDeclaration
 
 export const detachConfirmText = (target: DetachTarget): string =>
-  `${target.name} (${target.instanceId}) 을(를) Detach 합니다. ${DECLARATION_DELETED_NOTICE}.`
+  `${target.name} (${target.instanceId}) 실행을 종료합니다. 등록을 해제하면 ${DECLARATION_DELETED_NOTICE}.`
 
 const recordOf = (value: unknown): Record<string, unknown> | null =>
   typeof value === 'object' && value !== null && !Array.isArray(value)

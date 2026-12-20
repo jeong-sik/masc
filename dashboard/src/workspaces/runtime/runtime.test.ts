@@ -2107,7 +2107,7 @@ describe('workspaces/runtime', () => {
     await act(() => button('Music Studio 열기')!.click())
     // No declaration holds the worker, so its address is its own addon_id.
     expect(navigate).toHaveBeenCalledWith('/lanes/addons/music-studio/studio')
-    await act(() => button('Detach')!.click())
+    await act(() => button('지금 종료')!.click())
     await vi.waitFor(() => expect(button('Music Studio 열기')).toBeUndefined())
     expect(detached).toBe(true)
   })
@@ -2764,7 +2764,7 @@ describe('workspaces/runtime', () => {
     expect(container.querySelector('[data-testid="addon-module-pending-run"]')).toBeNull()
     server.declaration = { text: 'id = "documents"\nrun_id = "elsewhere"\n', revision: 'ahead' }
     const openDeclaration = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="addon-declaration"] button'))
-      .find((entry) => entry.textContent?.trim() === '열기')!
+      .find((entry) => entry.textContent?.trim() === 'TOML 열기')!
     await act(() => openDeclaration.click())
     await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-module-pending-run"]')?.textContent).toContain('elsewhere'))
     expect(facts().querySelector('form[data-subscribe-output]')).toBeNull()
@@ -2935,7 +2935,7 @@ describe('workspaces/runtime', () => {
     expect(button('TOML 닫기').getAttribute('aria-expanded')).toBe('true')
     expect(saves).toHaveLength(0)
     await pick('other')
-    expect(card().querySelector('h3')?.textContent).toBe('선언 파일')
+    expect(card().querySelector('h3')?.textContent).toBe('플러그인 사용 설정')
     expect(card().textContent).not.toContain('alerts')
   })
 
@@ -2945,7 +2945,7 @@ describe('workspaces/runtime', () => {
       const { card, button, server, saves, power } = await mountDeclarationCard(declarationOn, false, { settings: true })
       server.installationId = id
       server.text = 'id = "other"\nenabled = true\n'
-      await act(() => button('열기').click())
+      await act(() => button('TOML 열기').click())
       await vi.waitFor(() => expect(card().querySelector('[role="alert"]')?.textContent).toContain('설치'))
       expect(card().querySelector('textarea')).toBeNull()
       await act(() => power().click())
@@ -2973,7 +2973,7 @@ describe('workspaces/runtime', () => {
     await act(() => power().click())
     await vi.waitFor(() => expect(power().disabled).toBe(false))
     expect(saves).toHaveLength(0)
-    await act(() => button('열기').click())
+    await act(() => button('TOML 열기').click())
     await vi.waitFor(() => expect(card().querySelector('textarea')?.value).toBe(server.text))
   })
 
@@ -3015,7 +3015,7 @@ describe('workspaces/runtime', () => {
       const { card, button, server, reads } = await mountDeclarationCard(declarationOn)
       await vi.waitFor(() => expect(card().textContent).toContain('quiz'))
       server.readHold = new Promise<void>(resolve => { release = resolve })
-      await act(() => button('열기').click())
+      await act(() => button('TOML 열기').click())
       await vi.waitFor(() => expect(reads).toHaveLength(2))
       server.installationId = 'replacement'
       server.text = 'id = "replacement"\n'
@@ -3036,7 +3036,7 @@ describe('workspaces/runtime', () => {
     try {
       const { card, button, server, saves } = await mountDeclarationCard(declarationOn, false, { settings: true })
       if (id === undefined) server.installationId = undefined
-      await act(() => button('열기').click())
+      await act(() => button('TOML 열기').click())
       await vi.waitFor(() => expect(card().querySelector('textarea')).not.toBeNull())
       const field = card().querySelector('textarea')!
       field.value = 'id = "renamed"\n'
@@ -3286,7 +3286,7 @@ describe('workspaces/runtime', () => {
     await vi.waitFor(() => expect(run().querySelector('.mono')?.textContent).toBe('rA'))
     let releaseSource = () => {}
     files.sourceHeld = new Promise<void>((resolve) => { releaseSource = resolve })
-    const open = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="addon-declaration"] button')).find((entry) => entry.textContent?.trim() === '열기')!
+    const open = Array.from(container.querySelectorAll<HTMLButtonElement>('[data-testid="addon-declaration"] button')).find((entry) => entry.textContent?.trim() === 'TOML 열기')!
     await act(() => open.click())
     files.readerRun = 'rZ'
     await pick('reader')
@@ -3328,7 +3328,7 @@ describe('workspaces/runtime', () => {
 
   it('saves an edited declaration against the revision it was read at and keeps the draft when the server refuses', async () => {
     const { card, button, power, server, saves, revisionOf } = await mountDeclarationCard(declarationOn)
-    await act(() => button('열기').click())
+    await act(() => button('TOML 열기').click())
     const editor = await vi.waitFor(() => {
       const found = card().querySelector('textarea')
       expect(found?.value).toBe(declarationOn)
@@ -3369,7 +3369,7 @@ describe('workspaces/runtime', () => {
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)) })
     expect(card().querySelector('[role="alert"]')).toBeNull()
     expect(power().textContent?.trim()).toBe('끄기')
-    await act(() => button('열기').click())
+    await act(() => button('TOML 열기').click())
     await vi.waitFor(() => expect(card().querySelector('[role="alert"]')?.textContent).toContain('declaration file is unreadable'))
     expect(card().querySelector('textarea')).toBeNull()
   })
@@ -3729,7 +3729,7 @@ describe('workspaces/runtime', () => {
 
   it('brings the declaration into view once on open and keeps the editing position during input', async () => {
     const { card, saves } = await mountInputs([])
-    const toggle = Array.from(card().querySelectorAll('button')).find(button => button.textContent?.trim() === '열기')!
+    const toggle = Array.from(card().querySelectorAll('button')).find(button => button.textContent?.trim() === 'TOML 열기')!
     const reveal = vi.fn()
     card().scrollIntoView = reveal
     await act(() => { toggle.focus(); toggle.click() })
@@ -3757,7 +3757,7 @@ describe('workspaces/runtime', () => {
     server.readHold = new Promise<void>(resolve => { release = resolve })
     const reveal = vi.fn()
     card().scrollIntoView = reveal
-    const toggle = Array.from(card().querySelectorAll('button')).find(button => button.textContent?.trim() === '열기')!
+    const toggle = Array.from(card().querySelectorAll('button')).find(button => button.textContent?.trim() === 'TOML 열기')!
     const count = reads.length
     await act(() => { toggle.focus(); toggle.click() })
     await vi.waitFor(() => expect(reads.length).toBeGreaterThan(count))
@@ -3774,7 +3774,7 @@ describe('workspaces/runtime', () => {
     const scores = { source_id: 'scores', kind: 'lane_output', installation_id: 'producer', output_id: 'runs', selection: 'latest_completed' }
     const whole = { source_id: 'whole', kind: 'lane_output', installation_id: 'producer', selection: 'latest_completed' }
     const { server, card, removes, saves } = await mountInputs([scores, whole])
-    const open = Array.from(card().querySelectorAll('button')).find((entry) => entry.textContent?.trim() === '열기')!
+    const open = Array.from(card().querySelectorAll('button')).find((entry) => entry.textContent?.trim() === 'TOML 열기')!
     await act(() => open.click())
     await vi.waitFor(() => expect(card().querySelector('textarea[aria-label="선언 TOML"]')).not.toBeNull())
     const text = () => card().querySelector<HTMLTextAreaElement>('textarea[aria-label="선언 TOML"]')!
@@ -5481,7 +5481,7 @@ describe('workspaces/runtime', () => {
       expect(container.querySelector('[data-testid="addon-ask-admin-locked"]')).not.toBeNull()
     })
     const addonBtns = [...container.querySelectorAll('button')].map((b) => b.textContent?.trim() ?? '')
-    expect(addonBtns.some((t) => t.includes('질문 응답 제출') || t === '연결' || t === '해제' || t.includes('Attach') || t.includes('Detach'))).toBe(false)
+    expect(addonBtns.some((t) => t.includes('질문 응답 제출') || t === '연결' || t === '해제' || t.includes('Attach') || t.includes('등록 해제') || t.includes('지금 종료'))).toBe(false)
 
     seenUrls.length = 0
     render(null, { container })

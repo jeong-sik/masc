@@ -261,7 +261,7 @@ describe('Add-ons browser connections', () => {
     await screen.findByRole('button', { name: 'Open Tabs 읽기' })
     fireEvent.click(button())
     const result = await screen.findByText(tab.title)
-    fireEvent.click(screen.getByRole('button', { name: 'Detach' }))
+    fireEvent.click(screen.getByRole('button', { name: '등록 해제' }))
     expect(screen.getByTestId('addon-detach-confirm')).toBeTruthy()
     rackUnavailable = true
     await act(async () => { await readLaneAddons('manual') })

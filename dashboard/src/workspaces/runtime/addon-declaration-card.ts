@@ -111,9 +111,9 @@ function WiringOptions({ guided, children }: { readonly guided: boolean; readonl
   if (!guided) return children
   return html`
     <details className="lw-advanced">
-      <summary>실행 묶음과 입력 변경</summary>
+      <summary>고급 연결 · 실행 그룹과 입력 변경</summary>
       <div className="lw-stack">
-        <small>묶음을 옮기면 다른 플러그인과의 연결이 바뀔 수 있어요. 옮기기 전에 변경될 연결을 확인하세요.</small>
+        <small>같은 그룹에 속한 플러그인은 허용된 결과를 주고받을 수 있어요. 그룹을 옮기면 기존 연결이나 구독이 끊길 수 있습니다.</small>
         ${children}
       </div>
     </details>
@@ -493,6 +493,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
             }}>${showWebhooks || guided ? 'TOML ' : ''}${open ? '닫기' : '열기'}</button>
         </div>
       </div>
+      ${guided && html`<small>${enabledNow ? '끄면 설정을 남기고 실행을 멈춥니다.' : '켜면 저장된 설정으로 실행을 시작합니다.'} TOML은 설정을 직접 수정할 때 여세요.</small>`}
       ${notice !== null && html`
         <div className=${notice.tone === 'err' ? 'ap-error' : 'dtable-absent'} role=${notice.tone === 'err' ? 'alert' : 'status'}>${notice.text}</div>
       `}
@@ -531,7 +532,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
       `}
       <${WiringOptions} guided=${guided}>
       <div className="rack-declaration-run" data-testid="addon-declaration-run">
-        <span>묶음 <span className="mono">${runNow ?? '기록 없음'}</span></span>
+        <span>현재 그룹 <span className="mono">${runNow ?? '기록 없음'}</span></span>
         ${runNow !== null && props.run.applied !== null && runNow !== props.run.applied && html`
           <span data-testid="addon-declaration-run-awaits-server">· 서버는 아직 <span className="mono">${props.run.applied}</span> 묶음으로 알고 있어요</span>
         `}

@@ -159,9 +159,9 @@
   width: 100%;
   min-width: 0;
   padding: var(--sp-2) var(--sp-3);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--input-border);
-  background: var(--input-bg);
+  border: 1px solid var(--field-border);
+  border-radius: var(--field-radius);
+  background: var(--field-bg);
   color: var(--input-fg);
   font-size: var(--fs-13);
   line-height: var(--lh-body);
@@ -1301,25 +1301,26 @@
   gap: var(--sp-1);
   max-width: min(var(--chat-measure, 78ch), 100%);
   padding: var(--sp-3);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--line-1);
-  background: var(--bg-2);
+  border: 1px solid var(--card-border);
+  border-radius: var(--card-radius);
+  --card-fill: var(--card-bg);
+  --subbar-underlay: transparent;
+  background: var(--card-fill);
   min-width: 0;
 }
 
 .kp-msg[data-role="user"] {
   align-self: flex-end;
-  background: var(--bg-3);
-  border-color: var(--line-2);
+  --card-fill: var(--card-bg-raised);
 }
 
 .kp-msg[data-role="request_failure"] {
-  border-color: var(--err-border);
-  background: var(--err-soft);
+  box-shadow: inset var(--card-accent-w) 0 0 0 var(--err-border);
+  --card-fill: var(--err-soft);
 }
 
 .kp-msg[data-role="tool"] {
-  background: var(--bg-1);
+  --card-fill: var(--card-bg-quiet);
   font-family: var(--code-font-family, var(--font-mono));
   font-size: var(--fs-12);
 }
@@ -1358,7 +1359,6 @@
 
 :root[data-chat-layout="compact"] .kp-msg {
   padding: var(--sp-1) var(--sp-2);
-  border-radius: var(--radius-sm);
 }
 
 .kp-discord-reply {
@@ -1377,9 +1377,6 @@
 
 .kp-msg-thinking {
   padding: var(--sp-2);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line-1);
-  background: var(--bg-1);
   font-size: var(--fs-12);
   color: var(--fg-3);
 }
@@ -1407,9 +1404,10 @@
 
 .kp-block-card {
   padding: var(--sp-2);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line-1);
-  background: var(--bg-1);
+  border: 1px solid var(--card-border);
+  border-radius: var(--card-inset-radius);
+  --subbar-underlay: transparent;
+  background: var(--card-inset-bg);
   font-size: var(--fs-12);
   min-width: 0;
   max-width: 100%;
@@ -1417,23 +1415,19 @@
 }
 
 .kp-block-card--tool {
-  border-color: var(--info-border);
+  box-shadow: inset var(--card-accent-w) 0 0 0 var(--info-border);
 }
 
 .kp-block-card--memory {
-  border-color: var(--brass-border);
   background: var(--brass-soft);
 }
 
 .kp-block-card--auto {
-  border-color: var(--warn-border);
   background: var(--warn-soft);
 }
 
 .kp-block-card--delegate {
-  border-color: var(--brass-border);
-  border-left-width: 3px;
-  background: var(--bg-1);
+  box-shadow: inset var(--card-accent-w) 0 0 0 var(--brass-border);
 }
 
 .kp-delegate-prompt {
@@ -1533,16 +1527,30 @@
   align-self: stretch;
   padding-left: var(--sp-3);
   border-left: 2px solid var(--line-1);
+  --card-fill: transparent;
+  --subbar-underlay: transparent;
   min-width: 0;
 }
 
 .kp-activity-group,
 .kp-tool-subgroup {
   padding: var(--sp-2) var(--sp-3);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line-1);
-  background: var(--bg-1);
+  border: 1px solid var(--card-border);
   min-width: 0;
+}
+
+.kp-activity-group {
+  border-radius: var(--card-radius);
+  --card-fill: var(--card-bg-quiet);
+  --subbar-underlay: transparent;
+  background: var(--card-fill);
+}
+
+/* A subgroup sits in a message's turn trace, so it is a box inside a card. */
+.kp-tool-subgroup {
+  border-radius: var(--card-inset-radius);
+  --subbar-underlay: var(--card-inset-bg);
+  background: var(--card-inset-bg);
 }
 
 .kp-activity-group-summary {
@@ -1559,10 +1567,12 @@
   flex-direction: column;
   gap: var(--sp-1);
   padding: var(--sp-3);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--brass-border);
-  border-left-width: 3px;
-  background: var(--bg-2);
+  border: 1px solid var(--card-border);
+  border-radius: var(--card-radius);
+  box-shadow: inset var(--card-accent-w) 0 0 0 var(--brass-border);
+  --card-fill: var(--card-bg);
+  --subbar-underlay: transparent;
+  background: var(--card-fill);
   min-width: 0;
 }
 
@@ -1740,9 +1750,11 @@
   flex-direction: column;
   gap: var(--sp-1);
   padding: var(--sp-1) var(--sp-2);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line-1);
-  background: var(--bg-2);
+  border: 1px solid var(--card-border);
+  border-radius: var(--card-radius);
+  --card-fill: var(--card-bg);
+  --subbar-underlay: transparent;
+  background: var(--card-fill);
   min-width: 0;
 }
 
@@ -1877,9 +1889,9 @@ details[open] > .kp-sub-summary::before {
 .kp-block-pre {
   margin: 0;
   padding: var(--sp-2);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line-1);
-  background: var(--bg-0);
+  border: 1px solid var(--card-border);
+  border-radius: var(--card-inset-radius);
+  background: var(--card-inset-bg);
   color: var(--fg-2);
   font-family: var(--font-mono);
   font-size: var(--fs-11);
@@ -2437,11 +2449,16 @@ details[open] > .kp-sub-summary::before {
   overflow-x: clip;
 }
 
+/* The bar covers the rows scrolling under it, so it paints the box (or transparent on a hairline row) over its underlay and card over the page. */
 .ap-shell[data-mobile="true"] .kp-chat-list .kp-block-subbar {
   position: sticky;
   top: 0;
   z-index: 1;
-  background: var(--bg-1);
+  background:
+    linear-gradient(var(--subbar-box, var(--card-inset-bg)), var(--subbar-box, var(--card-inset-bg))),
+    linear-gradient(var(--subbar-underlay, transparent), var(--subbar-underlay, transparent)),
+    linear-gradient(var(--card-fill, var(--card-bg)), var(--card-fill, var(--card-bg))),
+    var(--bg-0);
 }
 
 /* An opened group, of a run of turns or of one reply, lists its calls the way a settings list
@@ -2456,6 +2473,12 @@ details[open] > .kp-sub-summary::before {
   border-color: var(--line-1);
   border-radius: 0;
   background: transparent;
+  --subbar-box: transparent;
+}
+
+/* Keep a subgroup's underlay on its direct hairline rows without letting it leak into nested .kp-block-card elements. */
+.ap-shell[data-mobile="true"] .kp-chat-list .kp-tool-subgroup .kp-hierarchy-rail > .kp-block-card--tool {
+  --subbar-underlay: var(--card-inset-bg);
 }
 
 .ap-shell[data-mobile="true"] .kp-chat-list :is(.kp-activity-group, .kp-tool-subgroup) .kp-hierarchy-rail > .kp-block-card--tool[open] {
@@ -2518,7 +2541,6 @@ details[open] > .kp-sub-summary::before {
   min-height: var(--mobile-touch-target-min);
   max-height: 40dvh;
   padding: var(--sp-2) var(--sp-3);
-  border-radius: calc(var(--mobile-touch-target-min) / 2);
   resize: none;
   field-sizing: content;
 }

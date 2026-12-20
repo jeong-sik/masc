@@ -1,6 +1,6 @@
 // Unified time formatting utilities.
 
-import { UNKNOWN_STATUS_LABEL } from './format-string'
+import { UNKNOWN_STATUS_LABEL } from './format-string.ts'
 
 export const SECONDS_PER_MINUTE = 60
 export const SECONDS_PER_HOUR = 3600

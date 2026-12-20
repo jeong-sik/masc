@@ -2157,7 +2157,7 @@ let test_p1_5_infra_sandboxes_404_fallback_honesty () =
     (Option.is_none (Infra_store.sandbox_snapshot infra)
      && List.for_all (function
             | Infra_store.Declared { profile = Wire_fleet.Profile_microvm; _ } -> true
-            | Infra_store.Declared _ | Infra_store.Reported _ -> false)
+            | Infra_store.Declared _ | Infra_store.Reported _ | Infra_store.Retained _ -> false)
           view.entries)
 
 let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =

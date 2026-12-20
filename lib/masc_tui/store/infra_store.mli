@@ -145,6 +145,7 @@ type sandbox_entry = Wire_infra.keeper_sandbox_detail
 
 type sandbox_row =
   | Reported of sandbox_entry
+  | Retained of sandbox_entry
   | Declared of { keeper : string; profile : Wire_fleet.keeper_sandbox_profile }
 
 type sandbox_fallback_source = Fleet_snapshot | Keeper_roster
@@ -319,6 +320,9 @@ val log_filter_text : t -> string
 val toggle_raw_json : t -> t
 
 val sandbox_row_keeper : sandbox_row -> string
+val observed_sandbox_row : keeper:string -> t -> sandbox_row option
+(** Current or retained measurement for one name. Roster declarations are
+    separate and cannot turn a previous probe into a current one. *)
 val sandbox_view : fleet:Fleet_store.t -> t -> sandbox_view
 (** One projection supplies the visible rows and selection to both the renderer
     and the actions. An unlisted explicit target has no selected row. *)

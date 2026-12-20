@@ -81,7 +81,7 @@ let keeper_company_of ~(model : Model.t) keeper =
       Option.value ~default:"ungrouped"
         (Wire_fleet.classify_company_single ~group:None keeper)
 
-let draw_sandbox_inspector_body ?(scroll = 0) ~(layout : Inspection.layout) ~grid ~(inner : Rect.t)
+let draw_sandbox_inspector_body ~row ?(scroll = 0) ~(layout : Inspection.layout) ~grid ~(inner : Rect.t)
     ~(theme : Theme.t) ~bp ~lang ~(model : Model.t) (entry : Infra_store.sandbox_entry)
     =
   if Rect.is_empty inner then ()
@@ -91,7 +91,7 @@ let draw_sandbox_inspector_body ?(scroll = 0) ~(layout : Inspection.layout) ~gri
     let pad_x = H.pad_x ~bp inner in
     let bg = Color.of_rgb theme.surface_1 in
     (* Section 1: Elevated Identity Header Band (surface_2, full-bleed on inner) *)
-    let status = Sandbox.sandbox_status (Infra_store.Reported entry) in
+    let status = Sandbox.sandbox_status row in
     let right_status =
       let prefix = Option.fold ~none:"" ~some:(fun g -> Glyph.to_utf8 g ^ " ") status.glyph in
       prefix ^ status.state ^ " · " ^ status.tag
@@ -470,7 +470,7 @@ let draw_sandbox_inspector ?(scroll = 0) ~grid ~cache ~(rect : Rect.t)
         let keeper = Infra_store.sandbox_row_keeper selected in
         let read = Infra_store.keeper_sandbox_read_for ~keeper inf in
         match Infra_store.resolve_sandbox ~keeper inf with
-        | Some (entry, source) -> Some (Infra_store.Reported entry, read, source)
+        | Some (_, source) -> Some (selected, read, source)
         | None -> Some (selected, read, Some Infra_store.Keeper_roster)
   in
   let subtitle =
@@ -482,7 +482,7 @@ let draw_sandbox_inspector ?(scroll = 0) ~grid ~cache ~(rect : Rect.t)
   let badge =
     if (focused || inf.show_raw_json)
        && (match resolved_entry_opt with
-           | Some (Infra_store.Reported _, _, _) -> true
+           | Some ((Infra_store.Reported _ | Infra_store.Retained _), _, _) -> true
            | Some (Infra_store.Declared _, _, _) | None -> false) then
       Some
         (H.make_badge
@@ -534,7 +534,7 @@ let draw_sandbox_inspector ?(scroll = 0) ~grid ~cache ~(rect : Rect.t)
         H.draw_empty_notice ~grid ~rect ~theme
           (Say.resolve lang (Say.make
              ~ko:("등록 프로필 · " ^ profile) ~en:("Declared profile · " ^ profile)))
-    | Some (Infra_store.Reported entry, read, fallback) ->
+    | Some (((Infra_store.Reported entry | Infra_store.Retained entry) as row), read, fallback) ->
         let notice_h =
           U.draw_sandbox_detail_notice grid ~rect:(H.pad_content ~bp inner)
             ~theme ~lang ~read ~fallback
@@ -558,7 +558,7 @@ let draw_sandbox_inspector ?(scroll = 0) ~grid ~cache ~(rect : Rect.t)
                  ~caps:H.default_caps ~lang ~show_title:false
                  (Tool_failure_display.chart ~title failures))
           end;
-          draw_sandbox_inspector_body ~layout ~scroll ~grid ~inner:body_rect
+          draw_sandbox_inspector_body ~row ~layout ~scroll ~grid ~inner:body_rect
             ~theme ~bp ~lang ~model entry
 
 let format_storage_gib (bytes : int64) =
@@ -1127,8 +1127,8 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
         | Observed.Absent ->
             H.draw_empty_notice ~grid ~rect:ci ~theme
               (Say.resolve lang
-                 (Say.make ~ko:"서버에 측정 목록이 없어 키퍼의 등록 프로필만 표시합니다"
-                    ~en:"No fleet telemetry route. Showing declared Keeper profiles."))
+                 (Say.make ~ko:"목록은 키퍼 등록 정보에서 가져오며 상세 관측은 따로 조회합니다"
+                    ~en:"Roster assignments with separate Keeper observations."))
         | Observed.Loading _ | Observed.Unreported | Observed.Failed _ | Observed.Value _ ->
             H.draw_observed_placeholder ~grid ~rect:ci ~theme ~lang obs));
   let view = Infra_store.sandbox_view ~fleet:model.fleet inf in
@@ -1258,16 +1258,11 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
       in
       let row_of_entry row =
         let keeper = Infra_store.sandbox_row_keeper row in
-        let row =
-          match Infra_store.resolve_sandbox ~keeper inf with
-          | Some (entry, _) -> Infra_store.Reported entry
-          | None -> row
-        in
         let status = Sandbox.sandbox_status row in
         let details =
           match row with
           | Infra_store.Declared _ -> []
-          | Infra_store.Reported entry ->
+          | Infra_store.Reported entry | Infra_store.Retained entry ->
               let cells =
                 match entry with
                 | Wire_infra.Sandbox_microvm g ->

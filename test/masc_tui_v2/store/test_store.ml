@@ -10898,6 +10898,33 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
     (match Infra_store.resolve_sandbox ~keeper:"alpha" after_observation.infra with
      | Some (Wire_infra.Sandbox_docker _, None) -> true
      | Some _ | None -> false);
+  let filtered_name (m : Model.t) query =
+    Model.selected_sandbox_keeper { m with infra = Infra_store.set_filter query m.infra }
+  in
+  Alcotest.(check (option string)) "filter includes the actual detail over the declared profile"
+    (Some "alpha") (filtered_name after_observation "docker");
+  Alcotest.(check (option string)) "filter excludes the superseded profile"
+    None (filtered_name after_observation "microvm");
+  let moved, _ =
+    detail in_flight
+      (Wire_infra.Keeper_sandbox_found
+        { keeper = "alpha"; probe_state = Some (Wire_infra.Probe_fresh 20.);
+          sandbox = Wire_infra.Sandbox_ssh_unbound
+            { keeper = "alpha"; backend = "remote_ssh"; remote_endpoint = Some "lab-a";
+              binding_state = Masc_tui_protocol.Sandboxes_graphql_t.Sb_endpoint_unknown;
+              metrics_24h = row.metrics_24h } })
+  in
+  List.iter (fun query ->
+    Alcotest.(check (option string)) "filter follows the latest measured assignment"
+      (Some "alpha") (filtered_name moved query))
+    ["ssh"; "lab-a"];
+  let failed, _ = detail moved (Wire_infra.Keeper_sandbox_unavailable { message = "offline" }) in
+  Alcotest.(check bool) "the selected assignment stays historical after a failed read"
+    true (match (Infra_store.sandbox_view ~fleet:failed.fleet failed.infra).selected with
+          | Some (_, Infra_store.Retained (Wire_infra.Sandbox_ssh_unbound _)) -> true
+          | Some _ | None -> false);
+  Alcotest.(check bool) "the old inventory backend cannot select the changed Keeper"
+    true (filtered_name moved "docker" <> Some "alpha");
   let not_found = Wire_infra.Keeper_sandbox_not_found { keeper = "alpha"; message = "old" } in
   let _, asks = detail newer not_found in
   Alcotest.(check (list string)) "an older absence races a newer identical fleet"

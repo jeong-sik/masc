@@ -444,8 +444,8 @@ let turn_lane_label = function
   | Wire_fleet.Lane_internal -> Say.make ~ko:"내부" ~en:"internal"
 
 let keeper_sandbox_status ~model:(m : Model.t) ~select name =
-  let row = match Infra_store.resolve_sandbox ~keeper:name m.infra with
-    | Some (entry, _) -> Some (Infra_store.Reported entry)
+  let row = match Infra_store.observed_sandbox_row ~keeper:name m.infra with
+    | Some _ as observed -> observed
     | None ->
         Option.map
           (fun profile -> Infra_store.Declared { keeper = name; profile })

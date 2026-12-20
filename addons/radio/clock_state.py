@@ -8,9 +8,14 @@ the same checks `_next_air` runs before it starts an item.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from functools import cache
 import math
+from pathlib import Path
+import tomllib
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from clock_model import Action, Air, Deadline, Head, Occurrence, Panel, Regime, Slot, World, action_of
@@ -29,30 +34,73 @@ def elapsed(seg: dict, now: float) -> bool:
     return seg["ends_at"] is None or now >= seg["ends_at"]
 
 
+@dataclass(frozen=True, slots=True)
+class Material:
+    kind: SegmentKind
+    air: Air
+    reading: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class Classification:
+    station: Mapping[str, Material]
+    unlabelled: Mapping[SegmentKind, frozenset[Air]]
+
+
+@cache
+def _station_material() -> Classification:
+    # Shipped with the worker. Load only if the shadow actually observes a
+    # station segment. A malformed category is a recorded observation fault.
+    with Path(__file__).with_name("clock-material.toml").open("rb") as source:
+        entries = tomllib.load(source)
+    if entries.keys() != {"station", "unlabelled"}:
+        raise ValueError("invalid clock material tables")
+    result: dict[str, Material] = {}
+    for name, row in entries["station"].items():
+        if not isinstance(row, dict) or row.keys() - {"kind", "air", "reading", "material"}:
+            raise ValueError(f"invalid clock material {name}")
+        air = Air(row["air"])
+        reading = row.get("reading")
+        if reading is not None and (reading, air) not in (("unslotted", Air.TIMED), ("chapter", Air.SONG)):
+            raise ValueError(f"invalid reading rule for {name}")
+        tag = row.get("material")
+        if tag is not None and (tag, air) not in (("id", Air.TIMED), ("interlude", Air.SONG)):
+            raise ValueError(f"invalid material for {name}")
+        result[name] = Material(SegmentKind(row["kind"]), air, reading)
+    unlabelled = {SegmentKind(k): frozenset(Air(a) for a in values)
+                  for k, values in entries["unlabelled"].items()}
+    return Classification(MappingProxyType(result), MappingProxyType(unlabelled))
+
+
+def station_air(kind: SegmentKind, category: str, slot: float | None, purpose: PlayPurpose) -> Air:
+    material = _station_material().station[category]
+    if kind != material.kind:
+        raise ValueError(f"unexpected segment kind for {category}")
+    reading = material.reading
+    if purpose is PlayPurpose.READING_BREAK:
+        if reading != "chapter":
+            raise ValueError(f"unexpected reading break {category}")
+        return Air.READING
+    return Air.READING if slot is None and reading == "unslotted" else material.air
+
+
 def playing(air: AirEngine, seg: dict) -> Air:
     """What a started segment is, from what the station recorded when it started it."""
+    play = air.store.station_play(seg["id"])
+    result = _playing(air, seg, play)
+    if play is None and result not in _station_material().unlabelled[seg["kind"]]:
+        raise ValueError("segment kind disagrees with unlabelled material")
+    return result
+
+
+def _playing(air: AirEngine, seg: dict, play: tuple[str, float | None, PlayPurpose] | None) -> Air:
     store = air.store
     channel = seg["channel"]
     reading_intro = (store.get_meta(f"reading_song:{channel}") or "").split(":", 1)[0]
     if store.reading_play(seg["id"]) is not None or air._is_reading_song(seg) or seg["id"] == reading_intro:
         return Air.READING
-    if (play := store.station_play(seg["id"])) is not None:
-        category, slot, purpose = play
-        if purpose is PlayPurpose.READING_BREAK:
-            return Air.READING
-        match category:
-            case "ad" | "campaign":
-                # A chapter's ad has no hourly slot.
-                return Air.TIMED if slot is not None else Air.READING
-            case "weather" | "traffic":
-                return Air.REPORT
-            case "opening":
-                return Air.OPENING
-            case "reserve" | "original" | "gap" | "signal":
-                return Air.SONG
-            case _:
-                # Notices, promos and the handover sound. The model has no other place for them.
-                return Air.TIMED
+    if play is not None:
+        return station_air(seg["kind"], *play)
     if store.segment_news(seg["id"]) is not None or store.segment_roles([seg["id"]]).get(seg["id"]) == "newsroom":
         return Air.NEWS
     if seg["is_panel"]:

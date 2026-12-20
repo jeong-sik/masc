@@ -1,0 +1,22 @@
+# Interpretation of station_plays.category in the observed channel clock.
+# A chapter signal has a reading purpose. A chapter ad has no hourly slot.
+[station]
+bumper   = { kind = "spot", air = "timed", material = "id" }
+promo    = { kind = "spot", air = "timed", material = "id" }
+handover = { kind = "spot", air = "timed", material = "id" }
+ad       = { kind = "spot", air = "timed", reading = "unslotted" }
+campaign = { kind = "spot", air = "timed", reading = "unslotted" }
+weather  = { kind = "spot", air = "report" }
+traffic  = { kind = "spot", air = "report" }
+opening  = { kind = "spot", air = "opening" }
+reserve  = { kind = "voice", air = "song" }
+original = { kind = "spot", air = "song" }
+gap      = { kind = "spot", air = "song", material = "interlude" }
+signal   = { kind = "spot", air = "song", material = "interlude", reading = "chapter" }
+
+# For a start with no station_plays row, the clock consults the reading
+# schedule, newsroom, panel flag and segment kind, in that order.
+[unlabelled]
+track = ["song", "reading"]
+voice = ["queue", "panel", "news"]
+spot  = ["queue", "news", "timed", "reading"]

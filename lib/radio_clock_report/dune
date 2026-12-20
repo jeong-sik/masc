@@ -1,0 +1,15 @@
+(include_subdirs no)
+
+(rule
+ (target radio_clock_material_data.ml)
+ (deps ../../scripts/embed-setup.py ../../addons/radio/clock-material.toml)
+ (action
+  (with-stdout-to %{target}
+   (run python3 %{dep:../../scripts/embed-setup.py} %{dep:../../addons/radio/clock-material.toml}))))
+
+(library
+ (name masc_radio_clock_report)
+ (public_name masc.radio_clock_report)
+ (wrapped false)
+ (private_modules radio_clock_material_data radio_clock_material)
+ (libraries otoml masc.radio_clock_wire masc.radio_clock_laws yojson jsonm ptime uucp))

@@ -117,14 +117,19 @@ let names_line =
 (* An object holds no key outside [keys] and none twice. A key it lacks is
    found by [read]. *)
 let fields what keys = function
-  | `Assoc pairs -> (
-      let named = List.map fst pairs in
-      match List.find_opt (fun k -> not (List.mem k keys)) named with
-      | Some k -> Error (Printf.sprintf "%s has an unknown key %S" what k)
-      | None ->
-          if List.length (List.sort_uniq String.compare named) = List.length named
-          then Ok pairs
-          else Error (Printf.sprintf "%s repeats a key" what))
+  | `Assoc pairs ->
+      (* Keys are from a closed schema. Stop at the first impossible
+         member without copying and sorting every incoming name. *)
+      let rec check = function
+        | [] -> Ok pairs
+        | (key, _) :: rest ->
+            if not (List.exists (String.equal key) keys)
+            then Error (Printf.sprintf "%s has an unknown key %S" what key)
+            else if List.exists (fun (name, _) -> String.equal key name) rest
+            then Error (Printf.sprintf "%s repeats a key" what)
+            else check rest
+      in
+      check pairs
   | _ -> Error (what ^ " is not an object")
 
 let read what key value pairs =
@@ -181,15 +186,29 @@ let world label json =
     { w_regime; w_occurrence; w_slot; w_head; w_turn; w_panel; w_air; w_left;
       w_opening; w_song; w_news; w_report; w_part; w_ambience; w_listener }
 
+module Input = struct
+  type fields = (string * Yojson.Safe.t) list
+  type 'a decoder = string -> Yojson.Safe.t -> ('a, string) result
+
+  let request_keys = request_keys
+  let fields = fields
+  let read = read
+  let flag = flag
+  let action = named action_name all_of_action
+  let playing = named playing_name all_of_playing
+
+  let request label json =
+    let* r = fields label request_keys json in
+    let* served = read label "served" natural r in
+    let* world = read label "world" world r in
+    Ok { served; world }
+end
+
 let request_of_line line =
   (* Yojson's reason quotes the line and may cut a character in two. *)
   match Yojson.Safe.from_string line with
   | exception Yojson.Json_error _ -> Error "the line is not JSON"
-  | json ->
-      let* r = fields "request" request_keys json in
-      let* served = read "request" "served" natural r in
-      let* world = read "request" "world" world r in
-      Ok { served; world }
+  | json -> Input.request "request" json
 
 let assess { served; world } ~recorded ~observed ~evidence =
   Shadow_comparison_laws.assess ( = ) (clock served world) recorded observed

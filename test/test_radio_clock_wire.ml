@@ -173,7 +173,8 @@ let verify_shadow () =
 
 let () =
   Alcotest.run "radio_clock_wire"
-    [ ( "wire",
+    [ ("station log", Radio_clock_log_cases.cases quiet);
+      ( "wire",
         [ Alcotest.test_case "names are the names read" `Quick names_are_the_names_read;
           Alcotest.test_case "decisions" `Quick decisions;
           Alcotest.test_case "refusals" `Quick refusals;

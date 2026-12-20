@@ -34,3 +34,19 @@ val assess :
 val answer : string -> string
 (** [answer line] is the reply to one request line: [{"action": name}],
     or [{"error": reason}] when the line is not a request. *)
+
+module Input : sig
+  (** Strictly decode objects shared by the live request and shadow log.
+      [fields] rejects unknown or repeated names. [read] requires a field
+      and passes its qualified name to the value decoder. *)
+  type fields = (string * Yojson.Safe.t) list
+  type 'a decoder = string -> Yojson.Safe.t -> ('a, string) result
+
+  val fields : string -> string list -> Yojson.Safe.t -> (fields, string) result
+  val read : string -> string -> 'a decoder -> fields -> ('a, string) result
+  val request_keys : string list
+  val request : request decoder
+  val action : Radio_clock_laws.action decoder
+  val playing : Radio_clock_laws.playing decoder
+  val flag : bool decoder
+end

@@ -90,7 +90,7 @@ export function PersonConnectList({
     <div data-testid="person-connect-list" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
       <div style=${{ fontWeight: 600, fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>연결할 수 있는 구독</div>
       ${rows.length === 0
-        ? html`<div className="dtable-absent">이 서버의 runtime.toml 에 사람이 연결할 수 있는 제공자가 없어요.</div>`
+        ? html`<div className="dtable-absent">이 서버의 runtime.toml 에 연결 가능한 제공자가 없습니다.</div>`
         : rows.map((row) => html`
             <div
               key=${row.integrationId}
@@ -101,7 +101,7 @@ export function PersonConnectList({
                 <div style=${{ fontWeight: 600, fontSize: 'var(--fs-13)' }}>${row.displayName}</div>
                 <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
                   ${row.integrationId}${row.connected ? ' · 연결됨' : ''}
-                  ${row.calls.kind === 'refused' ? ` · 서버가 호출을 거절해요${row.calls.code ? ` (${row.calls.code})` : ''}` : ''}
+                  ${row.calls.kind === 'refused' ? ` · 서버가 호출을 거절합니다${row.calls.code ? ` (${row.calls.code})` : ''}` : ''}
                   ${row.unknownWays.length > 0 ? ` · 모르는 연결 방식: ${row.unknownWays.join(', ')}` : ''}
                 </div>
               </div>

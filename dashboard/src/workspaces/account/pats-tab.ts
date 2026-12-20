@@ -107,7 +107,7 @@ export function PatsTab(): ReactElement {
         return
       }
       setIssued(res.value)
-      pushShellToast('새 개인 액세스 토큰을 발급했어요.', 'success')
+      pushShellToast('새 개인 액세스 토큰을 발급했습니다.', 'success')
       await reload()
     } finally {
       if (mountedRef.current) setIssuing(false)
@@ -124,7 +124,7 @@ export function PatsTab(): ReactElement {
         setError(res.error.message)
         return
       }
-      pushShellToast(`토큰을 해지했어요 (${id})`, 'info')
+      pushShellToast(`토큰을 해지했습니다 (${id}).`, 'info')
       await reload()
     } finally {
       if (mountedRef.current) setRevokingId(null)
@@ -138,7 +138,7 @@ export function PatsTab(): ReactElement {
           <div>
             <h2 className="ap-card-title">개인 액세스 토큰 발급</h2>
             <p className="ap-card-sub">
-              CLI·MCP 클라이언트용으로 범위를 정한 bearer 자격 증명이에요. 비밀 값은 한 번만 보이고 브라우저 저장소에는 남기지 않아요.
+              CLI·MCP 클라이언트용 bearer 자격 증명입니다. 비밀 값은 한 번만 표시하며 저장하지 않습니다.
             </p>
           </div>
         </header>
@@ -178,7 +178,7 @@ export function PatsTab(): ReactElement {
         ${issued && html`
           <div className="ap-secret-box" role="status" data-testid="issued-pat-secret">
             <div className="ap-secret-head">
-              <strong>일회용 토큰을 발급했어요 (${issued.id}). 지금 복사하세요. 다시 볼 수 없어요.</strong>
+              <strong>일회용 토큰을 발급했습니다 (${issued.id}). 지금 복사하세요. 다시 볼 수 없습니다.</strong>
               <button type="button" className="btn-ghost" onClick=${() => setIssued(null)}>닫기</button>
             </div>
             <div className="ap-secret-value">
@@ -213,7 +213,7 @@ export function PatsTab(): ReactElement {
         ${loading
           ? html`<p className="ap-muted">토큰 목록을 불러오는 중…</p>`
           : pats.length === 0
-            ? (error || !loadedOnce ? null : html`<p className="ap-muted">발급한 개인 액세스 토큰이 아직 없어요.</p>`)
+            ? (error || !loadedOnce ? null : html`<p className="ap-muted">발급한 개인 액세스 토큰이 없습니다.</p>`)
             : html`
                 <ul className="ap-acct-list">
                   ${pats.map((pat) => html`

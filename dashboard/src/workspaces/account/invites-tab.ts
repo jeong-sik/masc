@@ -89,7 +89,7 @@ export function InvitesTab(): ReactElement {
         return
       }
       setIssued(res.value)
-      pushShellToast(`초대 링크를 만들었어요 (${inviteRoleWords(role)}).`, 'success')
+      pushShellToast(`초대 링크를 생성했습니다 (${inviteRoleWords(role)}).`, 'success')
       await reload()
     } finally {
       if (mountedRef.current) setIssuing(false)
@@ -106,7 +106,7 @@ export function InvitesTab(): ReactElement {
         setError(res.error.message)
         return
       }
-      pushShellToast(`초대를 해지했어요 (${id})`, 'info')
+      pushShellToast(`초대를 해지했습니다 (${id}).`, 'info')
       await reload()
     } finally {
       if (mountedRef.current) setRevokingId(null)
@@ -124,7 +124,7 @@ export function InvitesTab(): ReactElement {
           <div>
             <h2 className="ap-card-title">초대 만들기</h2>
             <p className="ap-card-sub">
-              새 구성원이나 관리자를 위한 일회용 초대 링크예요. 토큰 조각은 한 번만 보여요.
+              새 구성원·관리자용 일회용 초대 링크입니다. 토큰은 한 번만 표시합니다.
             </p>
           </div>
         </header>
@@ -160,9 +160,9 @@ export function InvitesTab(): ReactElement {
                 onClick=${() => {
                   void copyToClipboard(fullInviteUrl).then((copied) => {
                     if (copied) {
-                      pushShellToast('초대 링크를 복사했어요.', 'success')
+                      pushShellToast('초대 링크를 복사했습니다.', 'success')
                     } else {
-                      pushShellToast('클립보드 복사에 실패했어요. 링크를 직접 선택해 복사해 주세요.', 'error')
+                      pushShellToast('클립보드 복사에 실패했습니다. 링크를 직접 선택해 복사하세요.', 'error')
                     }
                   })
                 }}

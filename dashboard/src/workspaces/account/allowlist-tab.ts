@@ -78,13 +78,13 @@ export function AllowlistTab(): ReactElement {
     if (provider === 'github') {
       const parsed = Number(trimmed)
       if (!Number.isSafeInteger(parsed) || parsed <= 0 || String(parsed) !== trimmed) {
-        setError('GitHub user_id 는 양의 정수여야 해요.')
+        setError('GitHub user_id 는 양의 정수여야 합니다.')
         return
       }
       identity = { provider: 'github', userId: parsed }
     } else {
       if (!GOOGLE_SUB_RE.test(trimmed)) {
-        setError('Google sub 는 공백 없는 1~255자 ASCII 문자열이어야 해요.')
+        setError('Google sub 는 공백 없는 1~255자 ASCII 문자열이어야 합니다.')
         return
       }
       identity = { provider: 'google', sub: trimmed }
@@ -123,7 +123,7 @@ export function AllowlistTab(): ReactElement {
         setError(res.error.message)
         return
       }
-      pushShellToast(`허용 목록 항목을 제거했어요 (${id})`, 'info')
+      pushShellToast(`허용 목록 항목을 제거했습니다 (${id}).`, 'info')
       await reload()
     } finally {
       if (mountedRef.current) setRemovingId(null)
@@ -137,7 +137,7 @@ export function AllowlistTab(): ReactElement {
           <div>
             <h2 className="ap-card-title">로그인 허용 목록에 추가</h2>
             <p className="ap-card-sub">
-              Google subject 나 GitHub 숫자 user ID 를 미리 허용하면, 그 사람이 구성원으로 바로 로그인해요.
+              Google subject 또는 GitHub 숫자 user ID 를 등록하면 구성원으로 즉시 로그인합니다.
             </p>
           </div>
         </header>
@@ -187,7 +187,7 @@ export function AllowlistTab(): ReactElement {
         ${loading
           ? html`<p className="ap-muted">허용 목록을 불러오는 중…</p>`
           : entries.length === 0
-            ? (error || !loadedOnce ? null : html`<p className="ap-muted">등록한 허용 목록 항목이 아직 없어요.</p>`)
+            ? (error || !loadedOnce ? null : html`<p className="ap-muted">등록된 허용 목록 항목이 없습니다.</p>`)
             : html`
                 <ul className="ap-acct-list">
                   ${entries.map((entry) => {

@@ -23,6 +23,13 @@ import {
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
 import { ShortId } from '../../components/common/short-id'
+import './account-ux.css'
+import {
+  AccountFilterBar,
+  matchesAccountQuery,
+  useAccountListNav,
+  useAccountSlashSearchFocus,
+} from './account-keyboard'
 import { MemberAccessPanel } from './member-access'
 import { CAUSE_WORDS, ROLE_WORDS } from './words'
 import {
@@ -71,8 +78,11 @@ export function MembersTab(): ReactElement {
   const [revokeCause, setRevokeCause] = useState<RevokeAdminCause | ''>('')
   const [loadedOnce, setLoadedOnce] = useState(false)
   const [accessOpenFor, setAccessOpenFor] = useState<string | null>(null)
+  const [query, setQuery] = useState('')
   const mountedRef = useRef(true)
   const loadAbortRef = useRef<AbortController | null>(null)
+  const sectionRef = useRef<HTMLElement | null>(null)
+  const searchInputRef = useRef<HTMLInputElement | null>(null)
 
   const reload = useCallback(async () => {
     loadAbortRef.current?.abort()
@@ -110,7 +120,7 @@ export function MembersTab(): ReactElement {
       && setsRes.error.kind !== 'aborted'
     ) {
       setPermissionSets([])
-      setError(`권한 묶음 목록을 불러오지 못했어요: ${setsRes.error.message}`)
+      setError(`권한 묶음 목록을 불러오지 못했습니다: ${setsRes.error.message}`)
     }
     setLoading(false)
   }, [])
@@ -178,14 +188,45 @@ export function MembersTab(): ReactElement {
     }
   }
 
+  const filteredMembers = members.filter((member) => {
+    const attachedSet = member.role === 'player' ? undefined : holderToSet.get(member.userId)
+    return matchesAccountQuery(query, [
+      member.userId,
+      formatIdentity(member.identity),
+      ROLE_WORDS[member.role],
+      member.role,
+      STATUS_WORDS[member.status],
+      member.status,
+      attachedSet?.name,
+      attachedSet?.id,
+      ...member.held,
+    ])
+  })
+
+  const navEnabled = !loading && filteredMembers.length > 0
+  useAccountSlashSearchFocus(searchInputRef, !loading && members.length > 0)
+  const { cursorKey, clearCursor } = useAccountListNav({
+    keys: filteredMembers.map((m) => m.userId),
+    rowAttr: 'data-member-id',
+    containerRef: sectionRef,
+    enabled: navEnabled,
+    onActivate: (userId) => {
+      setAccessOpenFor((prev) => (prev === userId ? null : userId))
+    },
+  })
+
+  useEffect(() => {
+    setQuery('')
+    clearCursor()
+  }, [epoch, clearCursor])
+
   return html`
-    <section className="ap-card" data-testid="account-members-tab">
+    <section ref=${sectionRef} className="ap-card" data-testid="account-members-tab">
       <header className="ap-card-head">
         <div>
           <h2 className="ap-card-title">구성원 (${members.length})</h2>
           <p className="ap-card-sub">
-            관리자만 보는 화면이에요. 사람을 관리자로 올리거나 내리고, 비활성화하거나 지울 수 있어요.
-            마지막으로 남은 관리자는 내리거나 지울 수 없어요. '권한 보기'를 누르면 그 사람이 할 수 있는 일이 나와요.
+            관리자 전용 화면입니다. 역할 변경·비활성화·삭제를 관리합니다. 마지막 관리자는 해제하거나 삭제할 수 없습니다.
           </p>
         </div>
         <button type="button" className="btn-ghost" onClick=${() => { void reload() }}>새로 읽기</button>
@@ -193,13 +234,29 @@ export function MembersTab(): ReactElement {
 
       ${error && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${error}</div>`}
 
+      ${!loading && members.length > 0 && html`
+        <${AccountFilterBar}
+          inputRef=${searchInputRef}
+          value=${query}
+          onChange=${setQuery}
+          shown=${filteredMembers.length}
+          total=${members.length}
+          label="구성원 필터"
+          placeholder="구성원 필터 (ID, 계정, 역할, 상태, 묶음)"
+          testId="members-filter-bar"
+        />
+        <p className="ap-acct-filter-hint">J / K 이동 · Enter 권한 보기 토글 · / 필터</p>
+      `}
+
       ${loading
         ? html`<p className="ap-muted">구성원 목록을 불러오는 중…</p>`
         : members.length === 0
           ? (error || !loadedOnce ? null : html`<p className="ap-muted">등록된 구성원이 없습니다.</p>`)
-          : html`
+          : filteredMembers.length === 0
+            ? html`<p className="ap-muted">검색 조건에 맞는 구성원이 없습니다.</p>`
+            : html`
               <ul className="ap-acct-list">
-                ${members.map((member) => {
+                ${filteredMembers.map((member) => {
                   const busy = busyUserIds.has(member.userId)
                   const confirmingHere = confirming !== null && confirming.userId === member.userId ? confirming.action : null
                   const attachedSet = member.role === 'player' ? undefined : holderToSet.get(member.userId)
@@ -208,7 +265,12 @@ export function MembersTab(): ReactElement {
                     ? rawSelected
                     : (permissionSets[0]?.id ?? '')
                   return html`
-                    <li key=${member.userId} className="ap-acct-row ap-acct-row--col" data-member-id=${member.userId}>
+                    <li
+                      key=${member.userId}
+                      className="ap-acct-row ap-acct-row--col"
+                      data-member-id=${member.userId}
+                      data-kbd-cursor=${cursorKey === member.userId ? 'true' : undefined}
+                    >
                       <div className="ap-acct-row-split">
                         <div>
                           <div className="ap-acct-row-top">
@@ -228,13 +290,13 @@ export function MembersTab(): ReactElement {
                               <span
                                 className="ap-badge ap-badge--muted"
                                 data-member-permission-set=${attachedSet.id}
-                                title="관리자 동안에는 쓰지 않고, 관리자를 내리면 다시 적용돼요."
+                                title="관리자 권한 동안 적용하지 않으며, 해제 시 다시 적용합니다."
                               >
                                 묶음: ${attachedSet.name} (관리자라 쓰지 않음)
                               </span>
                             `}
                             ${member.held.map((h) => html`
-                              <span key=${h} className="ap-badge ap-badge--err" title="기록되지 않은 변경이에요. 같은 변경을 한 번 더 하면 끝나요.">보류: ${h}</span>
+                              <span key=${h} className="ap-badge ap-badge--err" title="기록되지 않은 변경입니다. 같은 변경을 다시 실행하세요.">보류: ${h}</span>
                             `)}
                           </div>
                           <div className="ap-muted mono">${formatIdentity(member.identity)}</div>
@@ -360,7 +422,7 @@ export function MembersTab(): ReactElement {
                       ${confirmingHere === 'grant-admin' && html`
                         <div className="ap-inline-panel" data-testid="grant-admin-confirm">
                           <span>
-                            <code className="mono">${member.userId}</code> 을(를) 관리자로 올려요. 이 사람도 구성원과 초대를 관리하고, 다른 관리자를 내릴 수 있어요.
+                            <code className="mono">${member.userId}</code> 계정을 관리자로 올립니다. 구성원·초대 관리 및 다른 관리자 해제 권한이 부여됩니다.
                           </span>
                           <div className="ap-acct-actions">
                             <button
@@ -398,7 +460,7 @@ export function MembersTab(): ReactElement {
                               value=${revokeCause}
                               onChange=${(e: SyntheticEvent) => setRevokeCause((e.currentTarget as HTMLSelectElement).value as RevokeAdminCause | '')}
                             >
-                              <option value="">이유를 고르세요…</option>
+                              <option value="">이유를 선택하세요…</option>
                               ${REVOKE_ADMIN_CAUSES.map((c) => html`
                                 <option key=${c} value=${c}>${CAUSE_WORDS[c]}</option>
                               `)}
@@ -422,7 +484,7 @@ export function MembersTab(): ReactElement {
                       ${confirmingHere === 'delete' && html`
                         <div className="ap-inline-panel ap-inline-panel--err" data-testid="delete-member-confirm">
                           <span>
-                            <code className="mono">${member.userId}</code> 을(를) 지워요. 되돌릴 수 없어요. 마지막으로 남은 관리자는 지울 수 없어요.
+                            <code className="mono">${member.userId}</code> 계정을 삭제합니다. 되돌릴 수 없으며, 마지막 관리자는 삭제할 수 없습니다.
                           </span>
                           <div className="ap-acct-actions">
                             <button

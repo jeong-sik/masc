@@ -12,14 +12,26 @@
 import { html } from '../../lib/html'
 import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import './account-ux.css'
+import {
+  AccountFilterBar,
+  matchesAccountQuery,
+  useAccountListNav,
+  useAccountSlashSearchFocus,
+} from './account-keyboard'
 import { ShortId } from '../../components/common/short-id'
 import { authorWords, changeRefs, changeWords, formatChangeTime } from './words'
 import { listChanges, type ChangeEntry, type ChangesHead } from './wire'
 
-function ChangeRow({ entry }: { readonly entry: ChangeEntry }): ReactElement {
+function ChangeRow({ entry, isCursor }: { readonly entry: ChangeEntry; readonly isCursor: boolean }): ReactElement {
   const author = authorWords(entry.author)
   return html`
-    <li className="ap-acct-row" data-change-seq=${entry.seq} data-change-kind=${entry.change.kind}>
+    <li
+      className="ap-acct-row"
+      data-change-seq=${entry.seq}
+      data-change-kind=${entry.change.kind}
+      data-kbd-cursor=${isCursor ? 'true' : undefined}
+    >
       <div>
         <div className="ap-acct-row-top">
           <span className="ap-muted mono">${formatChangeTime(entry.atMs)}</span>
@@ -50,9 +62,12 @@ export function ChangesTab(): ReactElement {
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [loadedOnce, setLoadedOnce] = useState(false)
+  const [query, setQuery] = useState('')
   const mountedRef = useRef(true)
   // One read is live at a time: a new read aborts the one before it, so a page that arrives late is dropped.
   const loadAbortRef = useRef<AbortController | null>(null)
+  const sectionRef = useRef<HTMLElement | null>(null)
+  const searchInputRef = useRef<HTMLInputElement | null>(null)
 
   const reload = useCallback(async () => {
     loadAbortRef.current?.abort()
@@ -117,14 +132,39 @@ export function ChangesTab(): ReactElement {
   }, [reload, epoch])
 
   const lastSeq = changes.length === 0 ? null : changes[changes.length - 1]?.seq ?? null
+  const filteredChanges = changes.filter((entry) => {
+    const author = authorWords(entry.author)
+    const refs = changeRefs(entry.change)
+    return matchesAccountQuery(query, [
+      String(entry.seq),
+      author.label,
+      author.id,
+      entry.change.kind,
+      changeWords(entry.change),
+      ...refs.flatMap((ref) => [ref.label, ref.id]),
+    ])
+  })
+
+  useAccountSlashSearchFocus(searchInputRef, !loading && changes.length > 0)
+  const { cursorKey, clearCursor } = useAccountListNav({
+    keys: filteredChanges.map((entry) => String(entry.seq)),
+    rowAttr: 'data-change-seq',
+    containerRef: sectionRef,
+    enabled: !loading && filteredChanges.length > 0,
+  })
+
+  useEffect(() => {
+    setQuery('')
+    clearCursor()
+  }, [epoch, clearCursor])
 
   return html`
-    <section className="ap-card" data-testid="account-changes-tab">
+    <section ref=${sectionRef} className="ap-card" data-testid="account-changes-tab">
       <header className="ap-card-head">
         <div>
           <h2 className="ap-card-title">활동 기록 (${changes.length})</h2>
           <p className="ap-card-sub">
-            관리자만 보는 화면이에요. 누가 누구의 접근을 바꿨는지 새것부터 보여 줘요.
+            관리자 전용 화면입니다. 접근 변경 기록을 최신순으로 표시합니다.
           </p>
         </div>
         <button type="button" className="btn-ghost" onClick=${() => { void reload() }}>새로 읽기</button>
@@ -132,13 +172,29 @@ export function ChangesTab(): ReactElement {
 
       ${error && html`<div className="ap-inline-alert ap-inline-alert--err" role="alert">${error}</div>`}
 
+      ${!loading && changes.length > 0 && html`
+        <${AccountFilterBar}
+          inputRef=${searchInputRef}
+          value=${query}
+          onChange=${setQuery}
+          shown=${filteredChanges.length}
+          total=${changes.length}
+          label="활동 기록 필터"
+          placeholder="활동 기록 필터 (작성자, 변경 내용, ID)"
+          testId="changes-filter-bar"
+        />
+        <p className="ap-acct-filter-hint">J / K 이동 · / 필터</p>
+      `}
+
       ${loading
         ? html`<p className="ap-muted">활동 기록을 불러오는 중…</p>`
         : changes.length === 0
           ? (error || !loadedOnce ? null : html`<p className="ap-muted">접근을 바꾼 기록이 아직 없어요.</p>`)
-          : html`
+          : filteredChanges.length === 0
+            ? html`<p className="ap-muted">검색 조건에 맞는 활동 기록이 없습니다.</p>`
+            : html`
               <ul className="ap-acct-list">
-                ${changes.map((entry) => html`<${ChangeRow} key=${entry.seq} entry=${entry} />`)}
+                ${filteredChanges.map((entry) => html`<${ChangeRow} key=${entry.seq} entry=${entry} isCursor=${cursorKey === String(entry.seq)} />`)}
               </ul>
             `}
 

@@ -1,0 +1,186 @@
+/* Account workspace NN/g UX & keyboard navigation styles.
+ * Uses design-system tokens exclusively (zero raw hex, zero off-grid spacing).
+ * Phone overrides live strictly under :where(:root:has(.ap-shell[data-mobile="true"])).
+ */
+
+.ap-acct-filter {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-3);
+  min-width: 0;
+}
+
+.ap-acct-filter-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.ap-acct-filter-query {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--ctrl-h-md);
+  padding-right: var(--sp-6);
+  font-size: var(--fs-13);
+  line-height: var(--lh-tight);
+}
+
+.ap-acct-filter-kbd {
+  position: absolute;
+  right: var(--sp-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--sp-4);
+  height: var(--chip-h);
+  padding: 0 var(--sp-1);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-xs);
+  background: var(--bg-2);
+  color: var(--fg-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  line-height: 1;
+  pointer-events: none;
+}
+
+.ap-acct-filter-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-shrink: 0;
+}
+
+.ap-acct-filter-count {
+  display: inline-flex;
+  align-items: center;
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border-radius: var(--chip-radius);
+  background: var(--bg-2);
+  border: 1px solid var(--line-1);
+  color: var(--fg-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ap-acct-filter-clear {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.ap-acct-row[data-kbd-cursor="true"],
+.ap-provider-row[data-kbd-cursor="true"] {
+  border-color: var(--focus);
+  background: var(--selection-bg);
+  box-shadow: var(--focus-ring);
+}
+
+.ap-provider-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.ap-provider-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+  flex-wrap: wrap;
+}
+
+.ap-provider-row-name {
+  font-weight: 600;
+  font-size: var(--fs-13);
+}
+
+.ap-provider-row-meta {
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+}
+
+.ap-provider-row-trouble {
+  color: var(--warn-fg);
+}
+
+.ap-provider-row-actions {
+  display: flex;
+  gap: var(--sp-1);
+  flex-wrap: wrap;
+}
+
+.ap-provider-row-remove {
+  color: var(--err-fg);
+}
+
+.ap-provider-verify-form {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+.ap-provider-verify-label {
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+}
+
+.ap-provider-verify-model {
+  flex: 1 1 200px;
+  min-width: 0;
+  min-height: var(--ctrl-h-md);
+  font-size: var(--fs-12);
+}
+
+.ap-acct-filter-hint {
+  margin: 0 0 var(--sp-2);
+  color: var(--fg-3);
+  font-size: var(--fs-11);
+  line-height: var(--lh-tight);
+}
+
+:where(:root:has(.ap-shell[data-mobile="true"])) {
+  .ap-acct-filter {
+    flex-wrap: wrap;
+  }
+
+  .ap-acct-filter-wrap {
+    flex: 1 1 100%;
+  }
+
+  .ap-acct-filter-query {
+    min-height: var(--mobile-touch-target-min);
+    padding-right: var(--sp-3);
+    font-size: var(--fs-16);
+    touch-action: manipulation;
+  }
+
+  .ap-acct-filter-kbd {
+    display: none;
+  }
+
+  .ap-acct-filter-clear {
+    min-height: var(--mobile-touch-target-min);
+    touch-action: manipulation;
+  }
+
+  .ap-provider-verify-model {
+    min-height: var(--mobile-touch-target-min);
+    font-size: var(--fs-16);
+  }
+
+  .ap-acct-filter-hint {
+    display: none;
+  }
+}

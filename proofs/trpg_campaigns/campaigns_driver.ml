@@ -13,6 +13,8 @@
      O then ; ending                  -> whether the next campaign opens
      D then ; ending                  -> whether it waits for a design
      T then ; state                   -> the same, read from a state
+     R n goal_limit danger_limit goal danger ; points ; rolls ; standing
+                                      -> the state after the round, plus points if over
      P goal success survivor ; rolls ; standing ; ending
                                       -> the points of an ended campaign
 
@@ -93,6 +95,33 @@ let rec segments = function
 
 let flag b = if b then "true" else "false"
 
+let points_of = function
+  | [ goal; success; survivor ] ->
+      { goal = int_of_string goal; success = int_of_string success; survivor = int_of_string survivor }
+  | _ -> failwith "expected goal, check and survivor points"
+
+(* Compose both extracted entry points across the same boundary as
+   [round_request] in Composition.v. The rules decision reads just the
+   two tracks and the surviving seats. *)
+let after_round n goal_limit danger_limit goal danger points rolls standing =
+  let module R = Trpg_rules_laws in
+  let rules = { R.sound with goal_track = int_of_string goal_limit;
+                              danger_track = int_of_string danger_limit } in
+  let standing = List.map flag_of standing in
+  let request =
+    match R.decided rules standing (int_of_string goal) (int_of_string danger) with
+    | None -> Play
+    | Some R.PartyDown -> Finish PartyDown
+    | Some R.GoalMet -> Finish GoalMet
+    | Some R.GoalMissed -> Finish GoalMissed
+  in
+  match step (Playing (int_of_string n)) request with
+  | Some (Playing _ as state) -> state_words state
+  | Some (Over (_, result) as state) ->
+      let tally = { rolls = List.map flag_of rolls; standing; result } in
+      state_words state @ [ string_of_int (score (points_of points) tally) ]
+  | Some Empty | None -> failwith "a closed round lost its campaign"
+
 let answer question =
   match question with
   | "S" :: words -> (
@@ -116,12 +145,15 @@ let answer question =
       match segments words with
       | [ choice; state ] -> [ flag (state_opens_next (choice_of choice) (state_of state)) ]
       | _ -> failwith "T takes a then and a state")
+  | "R" :: words -> (
+      match segments words with
+      | [ [ n; goal_limit; danger_limit; goal; danger ]; points; rolls; standing ] ->
+          after_round n goal_limit danger_limit goal danger points rolls standing
+      | _ -> failwith "R takes a campaign number, tracks, points, rolls and standing")
   | "P" :: words -> (
       match segments words with
-      | [ [ goal; success; survivor ]; rolls; standing; ending ] ->
-          let points =
-            { goal = int_of_string goal; success = int_of_string success; survivor = int_of_string survivor }
-          in
+      | [ points; rolls; standing; ending ] ->
+          let points = points_of points in
           let tally =
             { rolls = List.map flag_of rolls; standing = List.map flag_of standing; result = ending_of ending }
           in

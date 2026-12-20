@@ -2,6 +2,7 @@
     line per theorem below: none of them may depend on any axiom. *)
 
 From MascTrpgCampaigns Require Import TrpgCampaignsLaws.
+From MascTrpgCampaigns Require Composition.
 
 Print Assumptions playing_refuses_open.
 Print Assumptions empty_and_over_both_open.
@@ -19,3 +20,5 @@ Print Assumptions an_end_keeps_the_next_number.
 Print Assumptions meeting_the_goal_scores_most.
 Print Assumptions more_successes_and_survivors_never_score_less.
 Print Assumptions a_tally_stays_under_its_ceiling.
+Print Assumptions Composition.ending_of_round.
+Print Assumptions Composition.fallen_party_scores_only_checks.

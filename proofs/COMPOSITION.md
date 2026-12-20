@@ -63,6 +63,12 @@ transactions. An end-to-end property needs a theorem relating those values.
 | `row_facts`, `turn_fsm` | [Receipt.settled_before_notification](row_facts/Composition.v) | With no pending writes, a current append at the end selects the new receipt at callback entry. An earlier-day receipt can publish its own link while a newer row stays selected. |
 | `turn_log`, `writer_observation` | [Withdrawn.retry_is_the_request](writer_observation/Composition.v) | When a turn takes a rejected reply out of its history and asks again, and nothing was stored between the rejected request's history and that reply, the retry is composed from the history the rejected request was composed from, and the held window gives it the working state that request carried. The check compares the history and the working state only. The driver sends the retry with thinking off. [Withdrawn.retry_keeps_stored_context](writer_observation/Composition.v) covers the context rows a signed Anthropic reply keeps ahead of it: the retry's range ends with them. [Withdrawn.open_reply_is_not_summarized](writer_observation/Composition.v) shows the working state does not stand in for that reply while the read end lies within the closed messages. The front of the range is an input to this check. |
 
+## Add-on rounds
+
+| Decision suites | Witness | Product boundary |
+| --- | --- | --- |
+| `trpg_rules`, `trpg_campaigns` | [ending_of_round](trpg_campaigns/Composition.v) | The standing seats and the tracks decide which ending a closed round can write. An empty party can meet its goal. A nonempty party with no survivors earns only successful checks even if it filled both tracks. The campaign comparison runs both extractions against `rounds.decided`, `table.ending_of`, `campaigns.transition` and `campaigns.score`. Operator stops and broken campaigns have separate inputs. |
+
 ## Reading and writing memory
 
 | Decision suites | Witness | Product boundary |

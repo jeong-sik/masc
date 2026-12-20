@@ -214,6 +214,30 @@ let test_samples_outside_the_window_or_with_bad_durations_are_refused () =
   Alcotest.(check int) "only the accepted call is counted" 1 series.total.call_count
 ;;
 
+let test_overflow_does_not_mutate_the_builder () =
+  let window = window_exn ~since:utc_midnight ~until:(utc_midnight +. 2. *. hour)
+      ~width:S.Hour ~offset:0 in
+  let builder = S.builder window in
+  let call tool seconds duration_ms bytes =
+    { (sample ~ts:(utc_midnight +. seconds) ~tool ~caller:tool duration_ms) with
+      result_bytes = Some bytes }
+  in
+  add_exn builder (call "a" 0. Float.max_float (max_int - 1));
+  let before = S.finish builder in
+  let reject label row =
+    Alcotest.(check bool) label true (Result.is_error (S.add builder row));
+    Alcotest.(check bool) "all views retained" true (before = S.finish builder)
+  in
+  reject "elapsed time cannot become infinity" (call "b" hour Float.max_float 0);
+  reject "byte total cannot wrap" (call "c" hour 0. 2);
+  add_exn builder (call "d" hour 0. 1);
+  let after = S.finish builder in
+  Alcotest.(check int) "two accepted calls" 2 after.total.call_count;
+  Alcotest.(check int) "exact byte boundary" max_int after.total.result_bytes_total;
+  Alcotest.(check bool) "duration stays finite" true
+    (Float.is_finite after.total.total_ms && Float.is_finite after.total.long_total_ms)
+;;
+
 let test_failed_and_deferred_calls_are_counted_and_timed () =
   let window =
     window_exn ~since:utc_midnight ~until:(utc_midnight +. hour) ~width:S.Hour ~offset:0
@@ -1153,6 +1177,27 @@ let test_missing_store_observation_has_only_bucket_deadline () =
           (Sys.file_exists (Tool_metrics_store.database_path ~masc_root)))
 ;;
 
+let test_overflow_rejects_only_the_affected_observation () =
+  with_masc_root (fun ~masc_root ->
+    let add record_id tool_name ts =
+      insert_exn ~masc_root ~record_id ~ts ~tool_name ~disposition:"completed"
+        Float.max_float
+    in
+    let window = window_exn ~since:utc_midnight ~until:(utc_midnight +. hour)
+        ~width:S.Hour ~offset:0 in
+    let read ?tool_name () = Tool_metrics_store.read_series ~masc_root ~window ?tool_name () in
+    add "first" "a" utc_midnight;
+    Alcotest.(check bool) "one measurement is readable" true (Result.is_ok (read ()));
+    add "second" "b" (utc_midnight +. 1.);
+    Alcotest.(check bool) "cannot publish a nonfinite duration" true (Result.is_error (read ()));
+    List.iter (fun tool_name ->
+      let series = Result.get_ok (read ~tool_name ()) in
+      Alcotest.(check int) "filtered view is not poisoned" 1 series.total.call_count;
+      Alcotest.(check bool) "exact duration preserved" true
+        (Float.equal series.total.total_ms Float.max_float))
+      ["a"; "b"])
+;;
+
 let test_read_series_caches_within_deadline_and_invalidates_on_insert () =
   with_masc_root (fun ~masc_root ->
     let now = utc_midnight +. 1800.0 in
@@ -1277,6 +1322,10 @@ let () =
             "samples outside the window or with bad durations are refused"
             `Quick
             test_samples_outside_the_window_or_with_bad_durations_are_refused
+        ; Alcotest.test_case "overflow leaves all statistics unchanged" `Quick
+            test_overflow_does_not_mutate_the_builder
+        ; Alcotest.test_case "store rollback scopes a duration overflow to its window" `Quick
+            test_overflow_rejects_only_the_affected_observation
         ; Alcotest.test_case
             "failed and deferred calls are counted and timed"
             `Quick

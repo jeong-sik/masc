@@ -111,7 +111,8 @@ val add : builder -> sample -> (unit, string) result
 (** [add builder sample] counts [sample]. It returns [Error] and counts
     nothing when the timestamp is outside the window, the duration is
     negative or not finite, the result size is negative, or a call that did
-    not fail carries a failure class. *)
+    not fail carries a failure class. It also refuses an addition that
+    would overflow the series count, duration or result size. *)
 
 val long_call_threshold_ms : float
 (** A call that ran at least this long (one minute) is a long call. A

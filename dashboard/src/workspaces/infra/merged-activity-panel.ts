@@ -11,6 +11,7 @@ import { html } from '../../lib/html'
 import { expectWireRecord } from '../../lib/wire-decode'
 import { formatUnixTs } from './types'
 import {
+  accessLost,
   useActivityOpening,
   useActivityPage,
   type ActivityConnection,
@@ -165,7 +166,7 @@ export function MergedActivityPanel() {
 
 interface CountsSink {
   readonly countsKey: string | null
-  readonly onCounts: (counts: UnfilteredCounts) => void
+  readonly onCounts: (counts: UnfilteredCounts | null) => void
 }
 
 function ActivityError({ message }: { readonly message: string }) {
@@ -176,11 +177,14 @@ function ActivityError({ message }: { readonly message: string }) {
 
 function ActivityRead({ filter, ...counts }: CountsSink & { readonly filter: ActivityFilter }) {
   const read = useActivityOpening(filter)
+  const { onCounts } = counts
+  const denied = read.kind === 'failed' && accessLost(read.error)
+  useEffect(() => { if (denied) onCounts(null) }, [denied, onCounts])
   switch (read.kind) {
     case 'loading':
       return html`<div role="status"><${InlineSpinner} /> 통합 활동 원장을 불러오는 중…</div>`
     case 'failed':
-      return html`<${ActivityError} message=${read.message} />`
+      return html`<${ActivityError} message=${read.error.message} />`
     case 'ready':
       return html`<${ActivityRows} queryRef=${read.queryRef} ...${counts} />`
   }
@@ -192,7 +196,11 @@ function ActivityRows({ queryRef, countsKey, onCounts }: CountsSink & {
   const { connection, hasNext, isLoadingNext, error, loadMore } = useActivityPage(queryRef)
   const [expandedId, setExpandedId] = useState<string | null>(null)
   useEffect(() => {
-    if (countsKey === null || !connection) return
+    if (!connection) {
+      onCounts(null)
+      return
+    }
+    if (countsKey === null) return
     onCounts({
       filterKey: countsKey,
       totalLoaded: connection.totalLoaded,
@@ -200,7 +208,7 @@ function ActivityRows({ queryRef, countsKey, onCounts }: CountsSink & {
     })
   }, [connection, countsKey, onCounts])
 
-  if (!connection) return html`<${ActivityError} message="통합 활동 응답이 없습니다." />`
+  if (!connection) return html`<${ActivityError} message=${error?.message ?? '통합 활동 응답 형식을 확인할 수 없습니다.'} />`
   return html`
     <div style=${{ display: 'grid', gap: 'var(--sp-2)', minWidth: 0 }}>
       <div className="tnum" style=${{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: 'var(--sp-2)', fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>
@@ -214,7 +222,7 @@ function ActivityRows({ queryRef, countsKey, onCounts }: CountsSink & {
         </div>
       `}
 
-      ${error !== null && html`<${ActivityError} message=${error} />`}
+      ${error !== null && html`<${ActivityError} message=${error.message} />`}
 
       ${connection.edges.length === 0
           ? html`<div className="dtable-absent" data-testid="merged-activity-empty">조건에 맞는 통합 활동 기록이 없습니다.</div>`

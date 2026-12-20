@@ -192,6 +192,30 @@ describe('MergedActivityPanel', () => {
     expect(view.queryByTestId('merged-activity-degraded')).toBeNull()
   })
 
+  it.each([
+    { sourceCounts: null },
+    { degradedSources: null },
+    { edges: null },
+    { edges: [null] },
+    { edges: [{ node: null, cursor: 'broken' }] },
+  ])('keeps malformed data inside the feed and can retry (%j)', async invalid => {
+    let broken = true
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      if (!broken) return activityPage('recovered', { next: false })
+      const body = await activityPage('broken').json()
+      Object.assign(body.data.mergedActivityConnection, invalid)
+      return jsonResponse(body)
+    })
+    const view = renderInShell(h(MergedActivityPanel, {}))
+    await view.findByTestId('merged-activity-error')
+    expect(view.queryByTestId('merged-activity-row')).toBeNull()
+    expect(view.queryByTestId('merged-activity-empty')).toBeNull()
+    broken = false
+    fireEvent.click(view.getByRole('button', { name: '새로고침' }))
+    await view.findByText('row recovered')
+    expect(view.queryByTestId('merged-activity-error')).toBeNull()
+  })
+
   it('shows invalid detail only on the affected row', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => activityPage('detail', { next: false, fieldsJson: '{' }))
     const view = renderInShell(h(MergedActivityPanel, {}))
@@ -202,6 +226,26 @@ describe('MergedActivityPanel', () => {
     expect(view.getByText('row detail')).toBeTruthy()
     fireEvent.click(view.getByRole('button', { name: '접기' }))
     expect(view.queryByRole('alert')).toBeNull()
+  })
+
+  it('hides earlier rows, counts and detail on a same-session authorization refusal', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const vars = variablesOf(input, init)
+      return vars.after
+        ? jsonResponse({ data: null, errors: [{ message: 'access changed', extensions: { code: 'FORBIDDEN' } }] })
+        : activityPage('visible')
+    })
+    const view = renderInShell(h(MergedActivityPanel, {}))
+    fireEvent.click(await view.findByRole('button', { name: '세부' }))
+    expect(view.getByTestId('merged-activity-detail-payload')).toBeTruthy()
+    fireEvent.click(view.getByTestId('merged-activity-load-more'))
+    await view.findByTestId('merged-activity-error')
+    await waitFor(() => expect(view.getByTestId('merged-source-ALL').textContent).not.toContain('(2)'))
+    expect(view.queryByTestId('merged-activity-detail-payload')).toBeNull()
+    expect(view.queryByTestId('merged-activity-row')).toBeNull()
+    expect(view.queryByTestId('merged-activity-load-more')).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: '새로고침' }))
+    await view.findByText('row visible')
   })
 
   it('keeps earlier edges on a later error, then retries that cursor once', async () => {

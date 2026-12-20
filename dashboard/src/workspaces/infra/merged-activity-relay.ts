@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useFragment, usePreloadedQuery, useQueryLoader, useRelayEnvironment, type PreloadedQuery } from 'react-relay'
 import { graphql } from 'relay-runtime'
+import type { ApiError } from '../../core/transport'
+import { isJsonRecord } from '../../lib/wire-decode'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import type { MergedActivityRelayQuery } from '../../__generated__/MergedActivityRelayQuery.graphql'
 import activityNextQuery, { type MergedActivityRelayNextQuery } from '../../__generated__/MergedActivityRelayNextQuery.graphql'
@@ -83,7 +85,7 @@ export type ActivityQueryRef = PreloadedQuery<MergedActivityRelayQuery>
 
 type Opening =
   | { readonly kind: 'loading' }
-  | { readonly kind: 'failed'; readonly message: string }
+  | { readonly kind: 'failed'; readonly error: ApiError }
   | { readonly kind: 'ready'; readonly queryRef: ActivityQueryRef }
 
 /** One mounted opening owns one filter and its retained first page. Changing
@@ -91,7 +93,7 @@ type Opening =
 export function useActivityOpening({ source, keeper, search }: ActivityFilter): Opening {
   const environment = useRelayEnvironment()
   const [queryRef, load] = useQueryLoader<MergedActivityRelayQuery>(activityQuery)
-  const [result, setResult] = useState<'loading' | 'ready' | { message: string }>('loading')
+  const [result, setResult] = useState<'loading' | 'ready' | ApiError>('loading')
   useEffect(() => {
     const controller = new AbortController()
     const variables = {
@@ -105,22 +107,49 @@ export function useActivityOpening({ source, keeper, search }: ActivityFilter): 
       environment,
       signal: controller.signal,
     }).then(reply => {
-      if (!controller.signal.aborted) setResult(reply.ok ? 'ready' : { message: reply.error.message })
+      if (!controller.signal.aborted) setResult(reply.ok ? 'ready' : reply.error)
     })
     return () => controller.abort()
   }, [source, keeper, search, environment, load])
 
-  if (typeof result === 'object') return { kind: 'failed', message: result.message }
+  if (typeof result === 'object') return { kind: 'failed', error: result }
   if (result === 'loading' || !queryRef) return { kind: 'loading' }
   return { kind: 'ready', queryRef }
+}
+
+export function accessLost(error: ApiError | null): boolean {
+  return error?.kind === 'unauthorized' || error?.kind === 'forbidden' || error?.kind === 'epoch_stale'
+}
+
+// Validate the containers that are read by the list and count effect. A
+// malformed data envelope must never take down the surrounding Logs screen.
+function readable(connection: ActivityConnection): boolean {
+  return isJsonRecord(connection)
+    && Number.isFinite(connection.generatedAt)
+    && Number.isInteger(connection.totalLoaded)
+    && Array.isArray(connection.sourceCounts)
+    && connection.sourceCounts.every(count => isJsonRecord(count)
+      && typeof count.source === 'string' && Number.isInteger(count.count))
+    && Array.isArray(connection.degradedSources)
+    && connection.degradedSources.every(source => typeof source === 'string')
+    && isJsonRecord(connection.pageInfo)
+    && typeof connection.pageInfo.hasNextPage === 'boolean'
+    && (!connection.pageInfo.hasNextPage || typeof connection.pageInfo.endCursor === 'string')
+    && Array.isArray(connection.edges)
+    && connection.edges.every(edge => isJsonRecord(edge) && isJsonRecord(edge.node)
+      && typeof edge.node.entryId === 'string'
+      && typeof edge.node.source === 'string'
+      && typeof edge.node.severity === 'string'
+      && typeof edge.node.title === 'string'
+      && Number.isFinite(edge.node.observedAt))
 }
 
 export function useActivityPage(queryRef: ActivityQueryRef) {
   const query = usePreloadedQuery<MergedActivityRelayQuery>(activityQuery, queryRef)
   const environment = useRelayEnvironment()
-  const { mergedActivityConnection: connection } = useFragment<MergedActivityRelay_query$key>(activityFragment, query)
+  const { mergedActivityConnection: answer } = useFragment<MergedActivityRelay_query$key>(activityFragment, query)
   const [after, setAfter] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<ApiError | null>(null)
 
   // In react-relay 21.0.1, loadNext's Disposable can be empty. An abandoned
   // read can then overwrite counts or append to a refreshed page with the
@@ -136,11 +165,12 @@ export function useActivityPage(queryRef: ActivityQueryRef) {
     ).then(reply => {
       if (controller.signal.aborted) return
       setAfter(null)
-      if (!reply.ok) setError(reply.error.message)
+      if (!reply.ok) setError(reply.error)
     })
     return () => controller.abort()
   }, [after, environment, queryRef])
 
+  const connection = !accessLost(error) && readable(answer) ? answer : null
   const next = connection?.pageInfo.hasNextPage ? connection.pageInfo.endCursor : null
   const loadMore = () => {
     if (next == null || after !== null) return

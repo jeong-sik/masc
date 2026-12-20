@@ -2,6 +2,7 @@
     line per theorem below: none of them may depend on any axiom. *)
 
 From MascOutsideText Require Import OutsideTextLaws.
+From MascOutsideText Require Composition.
 
 Print Assumptions rule_is_enforced.
 Print Assumptions ask_has_a_reason.
@@ -66,3 +67,8 @@ Print Assumptions bug_ask_runs_without_chat.
 Print Assumptions bug_networked_command_as_workspace.
 Print Assumptions bug_teamless_writer_answers.
 Print Assumptions bug_thread_writer_answers_from_the_dashboard.
+
+Print Assumptions Composition.workspace_command_exact.
+Print Assumptions Composition.default_command_exact.
+Print Assumptions Composition.command_without_offline_evidence.
+Print Assumptions Composition.unknown_command_writer_remains.

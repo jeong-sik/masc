@@ -170,7 +170,7 @@ class ClockShadow:
             seen = self._after.get(channel, now_id)
             if now_id != seen:
                 self._write({"at": now, "channel": channel, "between_ticks": {
-                    "was": seen, "now": now_id, "air": playing(air, current).value if current else None}})
+                    "was": seen, "now": now_id, "air": playing(air, current).air.value if current else None}})
         except Exception as exc:  # noqa: BLE001
             self._error(now, channel, "between", exc)
 
@@ -197,12 +197,12 @@ class ClockShadow:
             self._after[channel] = current["id"] if current else None
             if asked is None:
                 return
-            python = taken(air, asked.before, current, now, asked.queued)
+            python, started = taken(air, asked.before, current, now, asked.queued)
             line: dict[str, object] = {"served": asked.served, "bound": asked.bound.value, "python": python.value}
-            if current is not None and python.starts:
-                play = air.store.station_play(current["id"])
+            if started is not None:
+                assert current is not None
                 line["started"] = {"id": current["id"], "kind": current["kind"], "title": current["title"],
-                                   "air": playing(air, current).value, "station": play[0] if play else None}
+                                   "air": started.air.value, "station": started.station}
             if asked.before is not None and python is not Action.CONTINUE:
                 line["cut"] = asked.before["id"]
             if asked.asked_ahead:

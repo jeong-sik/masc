@@ -39,7 +39,7 @@ let draw_sandbox_detail_notice grid ~(rect : Rect.t) ~theme ~lang
     Say.concat ~sep:" · " [ label; Say.make ~ko:"[r] 재시도" ~en:"[r] Retry" ]
   in
   let rows =
-    match read.requested_at, read.observation with
+    match read.pending, read.observation with
     | Some _, _ | None, Observed.Loading _ ->
         notice Theme.Status_active
           (Say.make ~ko:"상세 조회 중…" ~en:"Reading detail…") []

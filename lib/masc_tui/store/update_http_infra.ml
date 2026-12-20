@@ -30,13 +30,7 @@ let sandbox_read_can_retain = function
 
 let finish_fleet_sandboxes infra (m : Model.t) =
   let next = { m with infra } in
-  let cmds =
-    if Option.is_none (Model.active_inspector next)
-       && Nav.equal_workspace next.nav.workspace Nav.Infra
-    then View_fetches.sandbox_detail_fetch next
-    else []
-  in
-  (next, cmds)
+  next, View_fetches.sandbox_detail_fetch next
 
 let on_infra f (m : Model.t) = { m with infra = f m.infra }
 
@@ -134,7 +128,7 @@ let keeper_sandbox ~now
     | Error err -> failed err
   in
   let followup =
-    if read.invalidated_during_read && Epoch.equal m.epoch settled.epoch then
+    if Infra_store.sandbox_read_changed read && Epoch.equal m.epoch settled.epoch then
       View_fetches.sandbox_detail_fetch ~keeper settled
     else []
   in

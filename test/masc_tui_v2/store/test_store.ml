@@ -3274,9 +3274,9 @@ let test_round2_store_regressions () =
     (has_get (is_board_attention_status_for "beta") cmds_beta_after_alpha_err);
   let beta_read = Infra_store.keeper_sandbox_read_for ~keeper:"beta" m_ksb_beta.infra in
   Alcotest.(check bool) "beta detail dispatch has an outstanding read" true
-    (Option.equal Clock.Mono.equal beta_read.requested_at (Some t2));
+    (Option.equal Clock.Mono.equal (Infra_store.sandbox_requested_at beta_read) (Some t2));
   Alcotest.(check bool) "alpha detail stays settled" true
-    (Option.is_none (Infra_store.keeper_sandbox_read_for ~keeper:"alpha" m_ksb_beta.infra).requested_at);
+    (Option.is_none (Infra_store.keeper_sandbox_read_for ~keeper:"alpha" m_ksb_beta.infra).pending);
   Alcotest.(check bool) "pending beta read coalesces a refresh" false
     (has_get (is_sandbox_for "beta")
        (View_fetches.fetches_for_current_view ~force:true m_ksb_beta));
@@ -10697,6 +10697,78 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
     [ "alpha" ] (named_reads requests);
   Alcotest.(check bool) "unlisted Keeper stays absent" true
     (Infra_store.keeper_sandbox_for ~keeper:"other" returned.infra = Observed.absent);
+  let keeper_view =
+    { missing with
+      nav = { missing.nav with workspace = Nav.Keepers };
+      fleet =
+        missing.fleet
+        |> Fleet_store.apply_keepers ~observed_at:t0 [ sample_keeper "alpha" ]
+        |> Fleet_store.select_keeper "alpha"
+        |> Fleet_store.set_keeper_dive_tab Nav.Keeper_work_sandbox }
+  in
+  let _, asks = reply ~now:t1 keeper_view [ "beta"; "alpha" ] in
+  Alcotest.(check (list string)) "visible Keeper also reopens its absent detail"
+    [ "alpha" ] (named_reads asks);
+  let pending =
+    { waiting with infra = Infra_store.request_keeper_sandbox ~now:t0 ~keeper:"alpha" waiting.infra }
+  in
+  let joined, asks = reply ~now:t1 pending [ "beta"; "alpha" ] in
+  Alcotest.(check (list string)) "the older request is still in flight" [] (named_reads asks);
+  let detail (m : Model.t) result =
+    let reply = Msg.Reply_keeper_sandbox { keeper = "alpha"; result = Ok result } in
+    Update.step ~now:t2 m (Msg.Http_reply { epoch = m.epoch; reply })
+  in
+  let _, asks =
+    detail joined (Wire_infra.Keeper_sandbox_not_found { keeper = "alpha"; message = "old" })
+  in
+  Alcotest.(check (list string)) "older absence cannot suppress the new binding"
+    [ "alpha" ] (named_reads asks);
+  let snapshot = Option.get (Infra_store.sandbox_snapshot joined.infra) in
+  let row = List.find (fun (d : Wire_infra.docker_keeper) -> d.keeper = "alpha") snapshot.docker_keepers in
+  let found row = Wire_infra.Keeper_sandbox_found
+      { keeper = "alpha"; probe_state = None; sandbox = Wire_infra.Sandbox_docker row }
+  in
+  let confirmed, asks = detail joined (found row) in
+  Alcotest.(check (list string)) "matching answer needs no second fetch" [] (named_reads asks);
+  let previous = { row with network_mode =
+    (match row.network_mode with
+     | Wire_infra.Net_inherit -> Wire_infra.Net_none
+     | Wire_infra.Net_none | Wire_infra.Net_policy -> Wire_infra.Net_inherit) }
+  in
+  let replaced, asks = detail joined (found previous) in
+  Alcotest.(check (list string)) "changed binding reads again" [ "alpha" ] (named_reads asks);
+  Alcotest.(check bool) "late details cannot replace the reported assignment" true
+    (match Infra_store.resolve_sandbox ~keeper:"alpha" replaced.infra with
+     | Some (Wire_infra.Sandbox_docker d, Some Infra_store.Fleet_snapshot) ->
+         d.network_mode = row.network_mode
+     | None | Some _ -> false);
+  let unchanged, asks = reply ~now:t2 confirmed [ "beta"; "alpha" ] in
+  Alcotest.(check (list string)) "same assignment keeps fresh detail" [] (named_reads asks);
+  let moved = { snapshot with docker_keepers = [previous]; docker_keepers_count = 1 } in
+  let _, asks =
+    Update.step ~now:t2 unchanged
+      (Msg.Http_reply { epoch = unchanged.epoch;
+                        reply = Msg.Reply_sandboxes (Ok (Wire_infra.Sandboxes_fleet_ready moved)) })
+  in
+  Alcotest.(check (list string)) "replacement retires obsolete detail" [ "alpha" ] (named_reads asks);
+  let latest =
+    Wire_infra.Keeper_sandbox_found
+      { keeper = "alpha"; probe_state = Some (Wire_infra.Probe_fresh 20.);
+        sandbox = Wire_infra.Sandbox_docker previous }
+  in
+  let recent_detail, _ = detail waiting latest in
+  let earlier = { snapshot with probe_state = Wire_infra.Probe_fresh 10. } in
+  let retained, asks =
+    Update.step ~now:t2 recent_detail
+      (Msg.Http_reply { epoch = recent_detail.epoch;
+                        reply = Msg.Reply_sandboxes (Ok (Wire_infra.Sandboxes_fleet_ready earlier)) })
+  in
+  Alcotest.(check (list string)) "older inventory does not invalidate a newer server probe" []
+    (named_reads asks);
+  Alcotest.(check bool) "most recent measured assignment survives" true
+    (match Infra_store.resolve_sandbox ~keeper:"alpha" retained.infra with
+     | Some (Wire_infra.Sandbox_docker d, None) -> d.network_mode = previous.network_mode
+     | None | Some _ -> false);
   let available, reads = reply ~now:t1 waiting [ "beta"; "alpha" ] in
   Alcotest.(check (option string)) "matching row becomes selected" (Some "alpha")
     (Infra_store.selected_sandbox_keeper available.infra);

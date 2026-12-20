@@ -236,12 +236,17 @@ let load_keeper_profile_defaults_result_for_base_path ~base_path name =
 
 module File_names = Set.Make (String)
 
+type decision = (keeper_declaration, keeper_toml_load_error) result
+type declaration_index =
+  { rows : (string * decision) list
+  ; by_name : (string, decision) Hashtbl.t
+  }
+
 type keeper_profile_snapshot =
   { base_path : string
   ; configured_names : string list
   ; file_names : File_names.t
-  ; declarations_by_name :
-      (string * (keeper_declaration, keeper_toml_load_error) result) list
+  ; declarations : declaration_index
   }
 
 let duplicate_claim_error ~name ~first ~others =
@@ -257,59 +262,49 @@ let duplicate_claim_error ~name ~first ~others =
     }
 
 let index_keeper_profile_declarations declarations =
-  let claims =
-    List.concat_map
-      (fun (path, discovery) ->
-        let file_name = Filename.remove_extension (Filename.basename path) in
-        match discovery with
-        | Loaded { keeper_name; defaults } ->
-          (match
-             keeper_declaration_of_profile
-               ~toml_path:path
-               ~file_name
-               keeper_name
-               defaults
-           with
-           | Error { kind = Invalid_name; _ } as refused
-             when not (String.equal keeper_name file_name) ->
-             [ file_name, path, refused; keeper_name, path, refused ]
-           | (Ok _
-             | Error
-                 { kind =
-                     (Read_error | Parse_error | Profile_error | Invalid_name
-                     | Declaration_not_found _ | Unknown_deny_tool _)
-                 ; _
-                 }) as result ->
-             [ file_name, path, result ])
-        | Invalid { error; _ } -> [ file_name, path, Error error ])
-      declarations
+  (* Keep first-claim order, including the two refused names of a
+     mismatched file. Only duplicates need a list of additional paths.
+     All writes finish before we publish the snapshot. *)
+  let by_name = Hashtbl.create (List.length declarations) in
+  let duplicates = Hashtbl.create 0 in
+  let claim firsts name path result =
+    if Hashtbl.mem by_name name then (
+      let paths = Option.value ~default:[] (Hashtbl.find_opt duplicates name) in
+      Hashtbl.replace duplicates name (path :: paths);
+      firsts)
+    else (
+      Hashtbl.add by_name name result;
+      (name, path) :: firsts)
   in
-  let rec index decided = function
-    | [] -> List.rev decided
-    | (name, path, result) :: rest ->
-      if List.mem_assoc name decided
-      then index decided rest
-      else (
-        match
-          List.filter_map
-            (fun (claimed, other_path, _) ->
-              if String.equal claimed name then Some other_path else None)
-            rest
-        with
-        | [] -> index ((name, result) :: decided) rest
-        | others ->
-          index
-            ((name, duplicate_claim_error ~name ~first:path ~others) :: decided)
-            rest)
+  let collect firsts (path, discovery) =
+    let file_name = Filename.remove_extension (Filename.basename path) in
+    match discovery with
+    | Invalid { error; _ } -> claim firsts file_name path (Error error)
+    | Loaded { keeper_name; defaults } ->
+      let result = keeper_declaration_of_profile ~toml_path:path ~file_name keeper_name defaults in
+      let firsts = claim firsts file_name path result in
+      (* A different declared identity is always refused by
+         [keeper_declaration_of_profile]. Refuse that spelling as well. *)
+      if String.equal keeper_name file_name || Result.is_ok result then firsts
+      else claim firsts keeper_name path result
   in
-  index [] claims
+  let finish (name, first) =
+    match Hashtbl.find_opt duplicates name with
+    | None -> name, Hashtbl.find by_name name
+    | Some paths ->
+      let error = duplicate_claim_error ~name ~first ~others:(List.rev paths) in
+      Hashtbl.replace by_name name error;
+      name, error
+  in
+  let rows = List.rev_map finish (List.fold_left collect [] declarations) in
+  { rows; by_name }
 ;;
 
 let snapshot_configured_keeper_names snapshot = snapshot.configured_names
-let snapshot_declarations snapshot = snapshot.declarations_by_name
+let snapshot_declarations snapshot = snapshot.declarations.rows
 let snapshot_has_file snapshot name = File_names.mem name snapshot.file_names
 let snapshot_keeper_declaration snapshot name =
-  match List.assoc_opt name snapshot.declarations_by_name with
+  match Hashtbl.find_opt snapshot.declarations.by_name name with
   | Some result -> result
   | None ->
     declaration_not_found
@@ -667,7 +662,7 @@ let read_profile_snapshot_from_paths ~after_read ~base_path ~keepers_dir toml_pa
           List.fold_left (fun names (path, _) ->
             File_names.add (Filename.remove_extension (Filename.basename path)) names)
             File_names.empty declarations
-      ; declarations_by_name = index_keeper_profile_declarations declarations
+      ; declarations = index_keeper_profile_declarations declarations
       }
     in
     let holdable =

@@ -740,8 +740,24 @@ let test_persistent_profiles_preserve_discovery_and_canonical_files () =
    | Error _ -> Alcotest.fail "the originally valid profile was refused");
   declare_file "another" "route" "manual";
   let ambiguous = check "canonical declaration still restores its owner" [ "route" ] in
+  let module Profile = Masc.Keeper_types_profile in
+  let refused = Profile.snapshot_keeper_declaration ambiguous "route" in
   Alcotest.(check bool) "fleet declaration still refuses duplicate claims" true
-    (Result.is_error (Masc.Keeper_types_profile.snapshot_keeper_declaration ambiguous "route"))
+    (Result.is_error refused);
+  let rows = Profile.snapshot_declarations ambiguous in
+  Alcotest.(check bool) "the index and roster give the same refusal" true
+    (List.assoc_opt "route" rows = Some refused);
+  Alcotest.(check bool) "the mismatched filename is refused too" true
+    (Result.is_error (Profile.snapshot_keeper_declaration ambiguous "another"));
+  Alcotest.(check bool) "the earlier index keeps its original owner" true
+    (Result.is_ok (Profile.snapshot_keeper_declaration first "route"));
+  declare_file "third-claim" "route" "manual";
+  let later = Profile.read_keeper_profile_snapshot ~base_path:config.base_path in
+  Alcotest.(check (list string)) "one decision per identity in first-claim order"
+    [ "absent"; "another"; "route"; "route-z"; "third-claim"; "unread" ]
+    (List.map fst (Profile.snapshot_declarations later));
+  Alcotest.(check bool) "a third declaration cannot restore a conflicting name" true
+    (Result.is_error (Profile.snapshot_keeper_declaration later "route"))
 ;;
 
 (* With the Owners standing for the meta files the walk answers from them:

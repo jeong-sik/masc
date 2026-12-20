@@ -1219,16 +1219,7 @@ export function formatUsd(val: number): string {
   return `$${val.toFixed(2)}`
 }
 
-export function formatPercent(val: number): string {
-  if (!Number.isFinite(val)) return '없음'
-  return `${val.toFixed(1)}%`
-}
-
-export function formatMs(val: number): string {
-  if (!Number.isFinite(val)) return '없음'
-  if (val >= 1000) return `${(val / 1000).toFixed(2)}s`
-  return `${Math.round(val)}ms`
-}
+export { formatPercent, formatMs } from '../../lib/format-metrics'
 
 export function formatUnixTime(unixSec: number | null | undefined): string {
   if (typeof unixSec !== 'number' || !Number.isFinite(unixSec) || unixSec <= 0) return '없음'

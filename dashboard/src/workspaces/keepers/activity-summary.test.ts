@@ -97,7 +97,7 @@ describe('ActivitySummaryPanel', () => {
     expect(alpha).not.toContain('진행 중')
     const attention = Array.from(view.container.querySelectorAll('.as-attention'), node => node.textContent)
     expect(attention).toEqual([
-      'beta실패한 호출 4건 · 외부 서비스 응답 없음',
+      'beta실패한 호출 4건 · 필요한 기능·서비스 이용 불가',
       'alpha턴 7의 끝: 오류 · 호출 3건',
       'alpha앞 턴과 같은 호출 2건 · 턴 1개',
       'alpha실패한 호출 1건 · 분류 없음',

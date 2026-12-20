@@ -1,3 +1,4 @@
+import { failureClasses, type FailureClass } from '../../lib/tool-failure'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { apiGet, type ApiError } from '../../core/transport'
 import type { Result } from '../../lib/result'
@@ -11,11 +12,6 @@ export const turnOutcomes = [
   'completed', 'errored', 'cancelled', 'save_failed', 'stale_save', 'close_missing', 'process_exited', 'rolled_over',
 ] as const
 export type TurnOutcome = typeof turnOutcomes[number]
-
-export const failureClasses = [
-  'dependency_unavailable', 'policy_rejection', 'runtime_failure', 'workflow_rejection', 'operator_cancelled',
-] as const
-export type FailureClass = typeof failureClasses[number]
 
 export interface TurnRef {
   readonly traceId: string

@@ -4191,6 +4191,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await waitFor(() => {
       expect(ws.container.textContent).toContain('Audit sandbox')
       expect(ws.container.textContent).toContain('microvm')
+      expect(ws.getByRole('region', { name: /이 Keeper의 도구 호출/ }).textContent).toContain('0건')
       expect(ws.container.textContent).toContain('rg')
     })
 
@@ -4467,14 +4468,15 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(dbg.getByTestId('keeper-debug-owner-only')).toBeTruthy()
     dbg.unmount()
 
-    // 5. Work & Sandbox -> Admin sees Sandbox Status + Terminal, NOT Operator Note or Tool Calls
+    // 5. Work & Sandbox -> Admin sees sandbox totals and the terminal. Per-tool stats stay private.
     const work = render(html`<${KeeperWorkSandboxTab} keeperName="alice-personal" ownership=${otherPersonOwnership} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     expect(work.getByTestId('keeper-work-owner-only')).toBeTruthy()
     expect(work.queryByRole('textbox', { name: '운영자 노트 입력' })).toBeNull()
     await waitFor(() => {
       expect(urls.some((u) => isKeeperSandboxGqlUrl(u, 'alice-personal'))).toBe(true)
+      expect(work.getByRole('region', { name: /이 Keeper의 도구 호출/ }).textContent).toContain('0건')
     })
-    expect(paths.some((p) => p.includes('/memory-') || p.includes('/chat/') || p.includes('/prompt-') || p.includes('/tool-calls') || p.includes('/operator-note'))).toBe(false)
+    expect(paths.some((p) => p.includes('/memory-') || p.includes('/chat/') || p.includes('/prompt-') || p.includes('/tool-calls') || p.includes('/tool-stats') || p.includes('/operator-note'))).toBe(false)
     expect(urls.some((u) => isKeeperMemoryFactsGqlUrl(u) || isKeeperMemoryJournalGqlUrl(u) || isKeeperMemoryInternalsGqlUrl(u))).toBe(false)
     work.unmount()
 

@@ -1021,8 +1021,13 @@ type failure_tools =
    block and the audience filtering are one code path for a tool call and
    for a read of a document. How a failure is described is the producer's:
    a tool call has an effect whose outcome may be unknown, a read has
-   none. {!call_failure} and {!read_failure} are the two. *)
-let project (type e) ~base_path ~inline_ceiling_bytes ~accepts_image_input ~retain_artifacts
+   none. {!call_failure} and {!read_failure} are the two.
+
+   [resource_source] names where a resource block of the answer comes from,
+   in the words the model reads beside it. It is an attached service's
+   unless a producer that carries bytes under the same shape names itself. *)
+let project (type e) ?(resource_source = Keeper_mcp_content.mcp_source) ~base_path ~inline_ceiling_bytes
+      ~accepts_image_input ~retain_artifacts
       ~(describe_failure : failure_tools -> e -> (Agent_core.Types.tool_output, Agent_core.Types.tool_error) result)
       ~(describe_retained_failure : failure_tools -> string -> (Agent_core.Types.tool_output, Agent_core.Types.tool_error) result)
       (answer : (Mcp_client.tool_result, e) result) =
@@ -1110,7 +1115,7 @@ let project (type e) ~base_path ~inline_ceiling_bytes ~accepts_image_input ~reta
     (match kept_raw with
      | Error detail -> received_failure detail
      | Ok _ ->
-       match Keeper_mcp_content.project result with
+       match Keeper_mcp_content.project ~source:resource_source result with
        | Error detail -> received_failure detail
        | Ok projection ->
            let artifact_bytes ~description ~mime bytes =
@@ -1127,7 +1132,7 @@ let project (type e) ~base_path ~inline_ceiling_bytes ~accepts_image_input ~reta
                | Llm_provider.Types.Url _ | Llm_provider.Types.File_id _ ->
                  Error "MCP media result has no inline bytes to retain" in
              Result.bind bytes (fun bytes ->
-               artifact_bytes ~description:(Printf.sprintf "MCP media (%s):" media_type)
+               artifact_bytes ~description:(Printf.sprintf "%s media (%s):" resource_source media_type)
                  ~mime:media_type bytes)
            in
            let project_native block = match block with
@@ -1147,9 +1152,9 @@ let project (type e) ~base_path ~inline_ceiling_bytes ~accepts_image_input ~reta
              | Keeper_mcp_content.Binary_resource {uri; mime_type; bytes} ->
                let mime, description = match mime_type with
                  | Some mime_type -> mime_type,
-                     Printf.sprintf "MCP resource %s (%s):" uri mime_type
+                     Printf.sprintf "%s resource %s (%s):" resource_source uri mime_type
                  | None -> "application/octet-stream",
-                     Printf.sprintf "MCP resource %s (MIME unspecified):" uri in
+                     Printf.sprintf "%s resource %s (MIME unspecified):" resource_source uri in
                artifact_bytes ~description ~mime bytes
            in
            let rec project_blocks kept references = function

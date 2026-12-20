@@ -3,6 +3,10 @@ module P = Llm_provider.Types
 
 let private_result_mime = "application/vnd.masc.mcp-result+json"
 
+(* Where a resource block of an attached service's answer comes from, as the
+   model reads beside the block and in the text fallback. *)
+let mcp_source = "MCP"
+
 type block =
   | Native_block of P.content_block
   | Binary_resource of { uri : string; mime_type : string option; bytes : string }
@@ -119,7 +123,7 @@ let decode_base64 data =
     Error "payload is not canonical padded base64"
   | Ok bytes -> Ok bytes
 
-let media ~kind ~media_type ~data make =
+let media ~source ~kind ~media_type ~data make =
   (* MIME type/subtype are case-insensitive; parameter values need not be.
      Keep the original spelling in the retained MCP envelope. *)
   let media_type = match String.index_opt media_type ';' with
@@ -134,12 +138,12 @@ let media ~kind ~media_type ~data make =
     if String.equal raw "" then Error "media payload is empty"
     else
         Ok
-          ( Printf.sprintf "[MCP %s: %s, %d bytes]" kind media_type (String.length raw)
+          ( Printf.sprintf "[%s %s: %s, %d bytes]" source kind media_type (String.length raw)
           , [ Native_block (make ~media_type ~source:(P.Base64 data)) ] )
 
-let resource_reference ~uri ~name ~description ~mime_type =
+let resource_reference ~source ~uri ~name ~description ~mime_type =
   let optional key = function None -> [] | Some value -> [ key, `String value ] in
-  Keeper_mcp_view.reference_prefix ^ Yojson.Safe.to_string
+  Keeper_mcp_view.resource_reference_prefix source ^ Yojson.Safe.to_string
     (`Assoc ([ "uri", `String uri ] @ optional "name" name
              @ optional "description" description @ optional "mimeType" mime_type))
 
@@ -163,17 +167,17 @@ let resource_media media_type =
        | Some Pdf -> Some Resource_pdf
        | Some (Hwp | Hwpx | Doc | Docx | Xls | Xlsx | Ppt | Pptx) | None -> None)
 
-let project_item = function
+let project_item ~source = function
   | Mcp.TextContent { text; _ } -> Ok (text, [ Native_block (P.Text text) ])
   | Mcp.ImageContent { data; mime_type; _ } ->
-    media ~kind:"image" ~media_type:mime_type ~data P.image_block
+    media ~source:mcp_source ~kind:"image" ~media_type:mime_type ~data P.image_block
   | Mcp.AudioContent { data; mime_type; _ } ->
-    media ~kind:"audio" ~media_type:mime_type ~data P.audio_block
+    media ~source:mcp_source ~kind:"audio" ~media_type:mime_type ~data P.audio_block
   | Mcp.ResourceLinkContent { uri; name; description; mime_type; _ } ->
-    let reference = resource_reference ~uri ~name ~description ~mime_type in
+    let reference = resource_reference ~source ~uri ~name ~description ~mime_type in
     Ok (reference, [ Native_block (P.Text reference) ])
   | Mcp.ResourceContent { resource; _ } ->
-    let reference = resource_reference ~uri:resource.uri ~name:None
+    let reference = resource_reference ~source ~uri:resource.uri ~name:None
       ~description:None ~mime_type:resource.mime_type in
     (match resource.text, resource.blob with
      | Some text, None ->
@@ -185,11 +189,11 @@ let project_item = function
             | Resource_image -> "image", P.image_block
             | Resource_audio -> "audio", P.audio_block
             | Resource_pdf -> "document", P.document_block in
-          let* summary, blocks = media ~kind ~media_type ~data make in
+          let* summary, blocks = media ~source ~kind ~media_type ~data make in
           Ok (reference ^ "\n" ^ summary, Native_block (P.Text reference) :: blocks)
         | (None | Some _), None | None, Some _ ->
           let* bytes = decode_base64 data in
-          let summary = Printf.sprintf "[MCP binary resource: %d bytes]" (String.length bytes) in
+          let summary = Printf.sprintf "[%s binary resource: %d bytes]" source (String.length bytes) in
           Ok (reference ^ "\n" ^ summary,
               [ Native_block (P.Text reference)
               ; Binary_resource { uri = resource.uri; mime_type = resource.mime_type; bytes }
@@ -286,7 +290,11 @@ let shared_kind = function
   | Mcp.ResourceContent {resource; _} when Option.is_some resource.text -> Resource
   | Mcp.ResourceContent _ | Mcp.ImageContent _ | Mcp.AudioContent _ -> Media
 
-let project (result : Mcp_client.tool_result) =
+(* [source] names where a resource block comes from in the words the model
+   reads beside it and in the text fallback. It is an attached service's,
+   [mcp_source], unless a producer that carries bytes under this shape names
+   itself. *)
+let project ?(source = mcp_source) (result : Mcp_client.tool_result) =
   let* schema_check = check_output result in
   let* items = match result.content with
     | `List items -> Ok items
@@ -303,7 +311,7 @@ let project (result : Mcp_client.tool_result) =
         let audience = annotations item in
         let* nested = nested_annotations raw in
         if assistant_visible audience && assistant_visible nested then
-          let* text, projected = project_item item in
+          let* text, projected = project_item ~source item in
           let shared = user_visible audience && user_visible nested in
           let images = if shared && not result.is_error then List.fold_left collect_image images projected else images in
           let kind = if shared then shared_kind item else Keeper_mcp_view.Omitted in

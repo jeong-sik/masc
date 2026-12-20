@@ -780,7 +780,30 @@ let test_bytes_that_are_not_text_are_kept_as_an_artifact_and_read_by_address () 
   check bool "the scrubbed bytes are kept" true (List.mem (magic ^ scrubbed ^ "\000\255\254") kept);
   List.iteri
     (fun index bytes -> check bool (Printf.sprintf "stored %d holds no key" index) true (absent ~needle:key bytes))
-    kept
+    kept;
+  (* The blocks name where the bytes came from. The answer travelled over
+     REST and is no MCP resource, which is what the projection calls a
+     resource block unless the producer names itself. *)
+  check str "the resource's description names a REST read"
+    {|REST read resource reference: {"uri":"whoami","mimeType":"application/octet-stream"}|}
+    (List.hd blocks);
+  check bool "the block that gives the address of the kept bytes names it too" true
+    (List.exists
+       (fun block ->
+          String.starts_with ~prefix:"REST read resource whoami (application/octet-stream):\n[masc:blob sha256=" block)
+       blocks);
+  check bool "no block calls the answer MCP's" true
+    (List.for_all (fun block -> absent ~needle:"MCP" block) blocks);
+  (* A type the projection reads as media is named the same way. *)
+  let transport, _sent = recording (fun () -> ok ~headers:[ ("Content-Type", "image/png") ] 200 (magic ^ key)) in
+  let blocks = blocks_of (completed (handle ~base_path ~transport (read "whoami" ()))) in
+  check str "the media's description names a REST read"
+    {|REST read resource reference: {"uri":"whoami","mimeType":"image/png"}|}
+    (List.hd blocks);
+  check bool "the block that gives the address of the kept media names it too" true
+    (List.exists (fun block -> String.starts_with ~prefix:"REST read media (image/png):\n[masc:blob sha256=" block) blocks);
+  check bool "and no block calls the answer MCP's" true
+    (List.for_all (fun block -> absent ~needle:"MCP" block) blocks)
 ;;
 
 let test_a_body_with_no_content_type_is_text_and_an_empty_body_is_empty_text () =

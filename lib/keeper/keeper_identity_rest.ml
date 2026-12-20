@@ -8,6 +8,11 @@ module Tools = Keeper_identity_tools
 (* What the key is replaced by wherever the service's answer repeats it. *)
 let scrubbed = "[REDACTED]"
 
+(* What names a byte answer's blocks to the model. An attached service's
+   answer is MCP's, and the projection says so unless the producer names
+   itself. This answer came from a read over REST. *)
+let resource_source = "REST read"
+
 type transport =
   url:string ->
   headers:(string * string) list ->
@@ -173,7 +178,7 @@ let handle ~(config : Workspace.config) ~keeper_name ?transport ?clock ~inline_c
   let retained = ref [] in
   let shown answer =
     let projection =
-      Tools.project ~base_path ~inline_ceiling_bytes:(inline_ceiling_bytes ())
+      Tools.project ~resource_source ~base_path ~inline_ceiling_bytes:(inline_ceiling_bytes ())
         ~accepts_image_input:false
         ~retain_artifacts:(fun roots -> retained := roots)
         ~describe_failure ~describe_retained_failure answer

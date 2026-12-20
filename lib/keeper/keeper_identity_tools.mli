@@ -440,6 +440,7 @@ type failure_tools =
   }
 
 val project :
+  ?resource_source:string ->
   base_path:string ->
   inline_ceiling_bytes:int ->
   accepts_image_input:bool ->
@@ -453,6 +454,11 @@ val project :
     two failures they have. A producer with another kind of failure calls
     this with how that failure reads, in [describe_failure], and how a
     failure to keep an answer reads, in [describe_retained_failure].
+
+    [resource_source] names where a resource block of the answer comes from,
+    in the words the model reads beside it and in the text fallback. It is
+    an attached service's, {!Keeper_mcp_content.mcp_source}, unless a
+    producer that carries bytes under the same shape names itself.
 
     The received answer is stored durably before anything is projected, and
     every stored root is handed to [retain_artifacts] as it is written. The

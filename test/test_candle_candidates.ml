@@ -645,6 +645,25 @@ let test_ambiguous_observation_is_durable_and_other_goals_progress () =
     (List.exists (fun (event : E.t) -> event.body = released) (events base_path))
 ;;
 
+let test_release_distinguishes_absent_open_and_closed_goals () =
+  with_base_path @@ fun base_path ->
+  enable base_path;
+  let config = Workspace_utils_backend_setup.default_config base_path in
+  let release goal_id =
+    Candle_hold_release.release ~now:(fun () -> fail "no release should be stamped")
+      ~config ~goal_id ~expected_hold:None |> ok_or_fail in
+  seed base_path [snapshot []; owed ()];
+  check bool "absent Goal" true
+    (release "absent" = Candle_hold_release.Unknown_goal {goal_id="absent"});
+  check bool "waiting with no hold" true
+    (release "goal-1" = Candle_hold_release.Not_held {goal_id="goal-1"});
+  ignore (drained base_path);
+  check bool "already settled" true
+    (release "goal-1" = Candle_hold_release.Not_waiting {goal_id="goal-1"});
+  check (list string) "no spurious release"
+    ["snapshot";"payout_owed";"candidates";"unattributed"] (kinds base_path)
+;;
+
 let test_missing_task_waits_and_can_recover () =
   with_base_path
   @@ fun base_path ->
@@ -759,6 +778,8 @@ let () =
             "no keeper to pay closes the payout without asking anyone"
             `Quick
             test_no_keeper_to_pay_closes_the_payout_without_asking_anyone
+        ; test_case "release distinguishes absent, waiting and settled Goals" `Quick
+            test_release_distinguishes_absent_open_and_closed_goals
         ; test_case "a goal that linked no task is closed" `Quick test_a_goal_that_linked_no_task_is_closed
         ; test_case
             "a goal that linked no task reads neither tasks nor keepers"

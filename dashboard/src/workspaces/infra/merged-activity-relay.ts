@@ -1,58 +1,56 @@
-/**
- * GraphQL Relay reader for `Query.mergedActivityConnection`.
- */
-
+import { useEffect, useMemo, useState } from 'react'
+import { useFragment, usePreloadedQuery, useQueryLoader, useRelayEnvironment, type PreloadedQuery } from 'react-relay'
 import { graphql } from 'relay-runtime'
-import type {
-  MergedActivityRelayQuery,
-  MergedActivitySource as RelayMergedActivitySource,
-} from '../../__generated__/MergedActivityRelayQuery.graphql'
-import { fetchRelaySnapshot, type FetchRelayQueryOptions } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
-import { err, ok, type Result } from '../../lib/result'
-import { expectWireRecord } from '../../lib/wire-decode'
+import { isJsonRecord } from '../../lib/wire-decode'
+import { fetchRelayQuery } from '../../core/relay-environment'
+import type { MergedActivityRelayQuery } from '../../__generated__/MergedActivityRelayQuery.graphql'
+import activityNextQuery, { type MergedActivityRelayNextQuery } from '../../__generated__/MergedActivityRelayNextQuery.graphql'
+import type {
+  MergedActivityRelay_query$data,
+  MergedActivityRelay_query$key,
+  MergedActivitySource,
+} from '../../__generated__/MergedActivityRelay_query.graphql'
 
-export type MergedActivitySource = Exclude<RelayMergedActivitySource, '%future added value'>
-export type MergedActivitySeverity = 'DEBUG' | 'INFO' | 'WARN' | 'ERROR'
+export type ActivitySource = Exclude<MergedActivitySource, '%future added value'>
+export type ActivityConnection = MergedActivityRelay_query$data['mergedActivityConnection']
 
-export interface MergedActivityEntry {
-  readonly entryId: string
-  readonly source: MergedActivitySource
-  readonly severity: MergedActivitySeverity
-  readonly observedAt: number
-  readonly keeper: string | null
-  readonly title: string
-  readonly detailCode: string | null
-  readonly correlationId: string | null
-  readonly routeHref: string | null
-  readonly fields: Record<string, unknown>
+export interface ActivityFilter {
+  readonly source: ActivitySource | 'ALL'
+  readonly keeper: string
+  readonly search: string
 }
 
-export interface MergedActivitySnapshot {
-  readonly generatedAt: number
-  readonly totalLoaded: number
-  readonly entries: readonly MergedActivityEntry[]
-  readonly hasNextPage: boolean
-  readonly endCursor: string | null
-  readonly sourceCounts: readonly { readonly source: MergedActivitySource; readonly count: number }[]
-  readonly degradedSources: readonly string[]
-}
+const PAGE_SIZE = 80
 
-const mergedActivityRelayQuery = graphql`
+const activityQuery = graphql`
   query MergedActivityRelayQuery(
-    $first: Int
-    $after: String
+    $first: Int!
     $sources: [MergedActivitySource!]
     $keeper: String
     $search: String
   ) {
+    ...MergedActivityRelay_query @arguments(first: $first, sources: $sources, keeper: $keeper, search: $search)
+  }
+`
+
+const activityFragment = graphql`
+  fragment MergedActivityRelay_query on Query
+  @argumentDefinitions(
+    first: { type: "Int!" }
+    after: { type: "String" }
+    sources: { type: "[MergedActivitySource!]" }
+    keeper: { type: "String" }
+    search: { type: "String" }
+  )
+  @refetchable(queryName: "MergedActivityRelayNextQuery") {
     mergedActivityConnection(
       first: $first
       after: $after
       sources: $sources
       keeper: $keeper
       search: $search
-    ) {
+    ) @connection(key: "MergedActivityRelay_mergedActivityConnection", filters: ["sources", "keeper", "search"]) {
       generatedAt
       totalLoaded
       edges {
@@ -83,100 +81,110 @@ const mergedActivityRelayQuery = graphql`
   }
 `
 
-function assertSource(raw: string): MergedActivitySource {
-  switch (raw) {
-    case 'CONNECTOR':
-    case 'FORK_WALK':
-    case 'PATCHBAY_ADDON':
-    case 'HITL':
-    case 'SYSTEM_LOG':
-      return raw
-    default:
-      throw new Error(`알 수 없는 통합 활동 소스: ${raw}`)
-  }
-}
+export type ActivityQueryRef = PreloadedQuery<MergedActivityRelayQuery>
 
-function assertSeverity(raw: string): MergedActivitySeverity {
-  switch (raw) {
-    case 'DEBUG':
-    case 'INFO':
-    case 'WARN':
-    case 'ERROR':
-      return raw
-    default:
-      throw new Error(`알 수 없는 통합 활동 심각도: ${raw}`)
-  }
-}
+type Opening =
+  | { readonly kind: 'loading' }
+  | { readonly kind: 'failed'; readonly error: ApiError }
+  | { readonly kind: 'ready'; readonly queryRef: ActivityQueryRef }
 
-export interface FetchMergedActivityArgs {
-  readonly first?: number
-  readonly after?: string | null
-  readonly sources?: readonly MergedActivitySource[] | null
-  readonly keeper?: string | null
-  readonly search?: string | null
-}
-
-export async function fetchMergedActivityRelay(
-  args: FetchMergedActivityArgs,
-  opts: FetchRelayQueryOptions,
-): Promise<Result<MergedActivitySnapshot, ApiError>> {
-  const res = await fetchRelaySnapshot<MergedActivityRelayQuery>(
-    mergedActivityRelayQuery,
-    {
-      first: args.first ?? 80,
-      after: args.after ?? null,
-      sources: args.sources && args.sources.length > 0 ? [...args.sources] : null,
-      keeper: args.keeper && args.keeper.trim() !== '' ? args.keeper.trim() : null,
-      search: args.search && args.search.trim() !== '' ? args.search.trim() : null,
-    },
-    opts,
-  )
-  if (!res.ok) return res
-  try {
-    const conn = res.value.mergedActivityConnection
-    if (conn == null) {
-      throw new Error('mergedActivityConnection 응답 필드가 없습니다. 서버 버전을 확인해 주세요.')
+/** One mounted opening owns one filter and its retained first page. Changing
+ * filters or reloading unmounts the fragment, cancelling both network reads. */
+export function useActivityOpening({ source, keeper, search }: ActivityFilter): Opening {
+  const environment = useRelayEnvironment()
+  const [queryRef, load] = useQueryLoader<MergedActivityRelayQuery>(activityQuery)
+  const [result, setResult] = useState<'loading' | 'ready' | ApiError>('loading')
+  useEffect(() => {
+    const controller = new AbortController()
+    const variables = {
+      first: PAGE_SIZE,
+      sources: source === 'ALL' ? null : [source],
+      keeper: keeper || null,
+      search: search || null,
     }
-    const entries: MergedActivityEntry[] = conn.edges.map((edge, idx) => {
-      const node = edge.node
-      let parsed: unknown = {}
-      try {
-        parsed = JSON.parse(node.fieldsJson) as unknown
-      } catch {
-        throw new Error(`mergedActivityConnection.edges[${idx}].node.fieldsJson JSON을 해석할 수 없습니다.`)
-      }
-      return {
-        entryId: node.entryId,
-        source: assertSource(node.source),
-        severity: assertSeverity(node.severity),
-        observedAt: node.observedAt,
-        keeper: node.keeper ?? null,
-        title: node.title,
-        detailCode: node.detailCode ?? null,
-        correlationId: node.correlationId ?? null,
-        routeHref: node.routeHref ?? null,
-        fields: expectWireRecord(parsed, `mergedActivityConnection.edges[${idx}].node.fields`),
-      }
+    load(variables, { fetchPolicy: 'store-only' })
+    void fetchRelayQuery<MergedActivityRelayQuery>(activityQuery, variables, {
+      environment,
+      signal: controller.signal,
+    }).then(reply => {
+      if (!controller.signal.aborted) setResult(reply.ok ? 'ready' : reply.error)
     })
-    return ok({
-      generatedAt: conn.generatedAt,
-      totalLoaded: conn.totalLoaded,
-      entries,
-      hasNextPage: conn.pageInfo.hasNextPage,
-      endCursor: conn.pageInfo.endCursor ?? null,
-      sourceCounts: conn.sourceCounts.map((sc) => ({
-        source: assertSource(sc.source),
-        count: sc.count,
-      })),
-      degradedSources: [...conn.degradedSources],
+    return () => controller.abort()
+  }, [source, keeper, search, environment, load])
+
+  if (typeof result === 'object') return { kind: 'failed', error: result }
+  if (result === 'loading' || !queryRef) return { kind: 'loading' }
+  return { kind: 'ready', queryRef }
+}
+
+export function accessLost(error: ApiError | null): boolean {
+  return error?.kind === 'unauthorized' || error?.kind === 'forbidden' || error?.kind === 'epoch_stale'
+}
+
+function nullableString(value: unknown): boolean {
+  return value == null || typeof value === 'string'
+}
+
+// Validate the containers that are read by the list and count effect. A
+// malformed data envelope must never take down the surrounding Logs screen.
+function readable(connection: ActivityConnection): boolean {
+  return isJsonRecord(connection)
+    && Number.isFinite(connection.generatedAt)
+    && Number.isInteger(connection.totalLoaded)
+    && Array.isArray(connection.sourceCounts)
+    && connection.sourceCounts.every(count => isJsonRecord(count)
+      && typeof count.source === 'string' && Number.isInteger(count.count))
+    && Array.isArray(connection.degradedSources)
+    && connection.degradedSources.every(source => typeof source === 'string')
+    && isJsonRecord(connection.pageInfo)
+    && typeof connection.pageInfo.hasNextPage === 'boolean'
+    && (!connection.pageInfo.hasNextPage || typeof connection.pageInfo.endCursor === 'string')
+    && Array.isArray(connection.edges)
+    && connection.edges.every(edge => isJsonRecord(edge) && isJsonRecord(edge.node)
+      && typeof edge.node.entryId === 'string'
+      && typeof edge.node.source === 'string'
+      && typeof edge.node.severity === 'string'
+      && typeof edge.node.title === 'string'
+      && nullableString(edge.node.keeper)
+      && nullableString(edge.node.detailCode)
+      && nullableString(edge.node.correlationId)
+      && nullableString(edge.node.routeHref)
+      && Number.isFinite(edge.node.observedAt))
+}
+
+export function useActivityPage(queryRef: ActivityQueryRef) {
+  const query = usePreloadedQuery<MergedActivityRelayQuery>(activityQuery, queryRef)
+  const environment = useRelayEnvironment()
+  const { mergedActivityConnection: answer } = useFragment<MergedActivityRelay_query$key>(activityFragment, query)
+  const [after, setAfter] = useState<string | null>(null)
+  const [error, setError] = useState<ApiError | null>(null)
+
+  // In react-relay 21.0.1, loadNext's Disposable can be empty. An abandoned
+  // read can then overwrite counts or append to a refreshed page with the
+  // same cursor. Subscribe to Relay's generated query with a cancellable
+  // lifetime. The connection handler still owns merging all the edges.
+  useEffect(() => {
+    if (after === null) return
+    const controller = new AbortController()
+    void fetchRelayQuery<MergedActivityRelayNextQuery>(
+      activityNextQuery,
+      { ...queryRef.variables, after },
+      { environment, signal: controller.signal },
+    ).then(reply => {
+      if (controller.signal.aborted) return
+      setAfter(null)
+      if (!reply.ok) setError(reply.error)
     })
-  } catch (error) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'decode_failed',
-      message: error instanceof Error ? error.message : '통합 활동 원장을 해석할 수 없습니다.',
-      retryable: false,
-    })
+    return () => controller.abort()
+  }, [after, environment, queryRef])
+
+  const checked = useMemo(() => readable(answer) ? answer : null, [answer])
+  const connection = accessLost(error) ? null : checked
+  const next = connection?.pageInfo.hasNextPage ? connection.pageInfo.endCursor : null
+  const loadMore = () => {
+    if (next == null || after !== null) return
+    setError(null)
+    setAfter(next)
   }
+  return { connection, hasNext: next != null, loadMore, isLoadingNext: after !== null, error }
 }

@@ -2,8 +2,9 @@
 
     Runtime metadata deliberately scrubs TOML-owned policy fields. This module
     makes the tool contract durable by creating a complete manifest for a new
-    Keeper, patching only explicitly supplied fields on an existing one, or
-    committing a complete authored declaration without reconstructing it. *)
+    Keeper, patching supplied fields and required person-Keeper tool defaults
+    on an existing one, or committing a complete authored declaration without
+    reconstructing it. *)
 
 type outcome =
   { path : string

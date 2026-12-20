@@ -205,6 +205,24 @@ val load_declarative_materialization_defaults :
   string ->
   (declarative_materialization_defaults, keeper_toml_load_error) result
 
+type materialization_assessment =
+  { provisional : declarative_materialization_defaults
+  ; finish_repair :
+      (string * Keeper_toml_loader.toml_edit) list ->
+      (declarative_materialization_defaults, keeper_toml_load_error) result
+  }
+
+(** Read the manifest once. [provisional] supplies the defaults for policy
+    checks. When the original needs repair and policy changes the edits,
+    [finish_repair] applies the complete final edits to the same original
+    bytes and strictly validates the result. An unchanged repair, a healthy
+    file, or a missing file reuses the first assessment. The snapshot always
+    identifies the original disk state. *)
+val assess_declarative_materialization :
+  base_path:string -> name:string ->
+  toml_edits:(string * Keeper_toml_loader.toml_edit) list ->
+  (materialization_assessment, keeper_toml_load_error) result
+
 (** Like {!load_declarative_materialization_defaults}, but a file the strict
     load refuses is repaired before it is reported: the call's field edits
     are applied to the current bytes and the merged content is validated

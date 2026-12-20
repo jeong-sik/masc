@@ -138,7 +138,7 @@ export function ChangeCards({ changes }: { readonly changes: readonly FieldChang
               <span className="mono set-change-key">${field.full_key}</span>
             </div>
             <span
-              className=${`set-pill set-pill--reload ${field.reload_scope === 'restart_required' ? 'set-pill--restart' : 'set-pill--scope'}`}
+              className=${`set-pill set-pill--reload ${field.reload_scope === 'restart_required' ? 'set-pill--restart' : ''}`}
               title=${reload.detail}
             >
               <${ReloadIcon} size=${12} aria-hidden="true" />${reload.label}

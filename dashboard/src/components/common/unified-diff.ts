@@ -188,7 +188,7 @@ export function UnifiedDiffView(props: {
       ${showToolbar && html`
         <div className="udiff-toolbar">
           <div className="udiff-stats mono">
-            <span className="udiff-stat-badge">DIFF${props.language ? ` · ${props.language.toUpperCase()}` : ''}</span>
+            <span className="udiff-label">DIFF${props.language ? ` · ${props.language.toUpperCase()}` : ''}</span>
             <span className="udiff-stat-add">+${addCount}</span>
             <span className="udiff-stat-del">−${delCount}</span>
           </div>

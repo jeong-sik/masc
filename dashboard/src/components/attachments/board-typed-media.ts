@@ -155,7 +155,7 @@ function BoardTypedYoutubeCard({
   return html`
     <div className="att-card att-youtube-card" data-testid="board-typed-youtube">
       <div className="att-card-head">
-        <span className="att-audio-badge mono">YOUTUBE</span>
+        <span className="att-audio-badge">YOUTUBE</span>
         <div className="att-card-info">
           <div className="att-card-title">${label}</div>
         </div>
@@ -290,7 +290,7 @@ function BoardTypedMediaCard({
   return html`
     <div className="att-card att-audio-card" data-testid=${`board-typed-${kind}`}>
       <div className="att-card-head">
-        <span className="att-audio-badge mono">${kind === 'midi' ? 'MIDI' : kind === 'video' ? 'VIDEO' : 'AUDIO'}</span>
+        <span className="att-audio-badge">${kind === 'midi' ? 'MIDI' : kind === 'video' ? 'VIDEO' : 'AUDIO'}</span>
         <div className="att-card-info">
           <div className="att-card-title">${label}</div>
           ${size && html`<div className="att-card-meta mono">${size}</div>`}

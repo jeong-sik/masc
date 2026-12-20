@@ -963,7 +963,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           ? html`<span className="set-pill set-pill--env">환경변수</span>`
           : fieldGroupOf(field) === 'changed' && html`<span className="set-pill set-pill--changed">기본값과 다름</span>`}
         <span
-          className=${`set-pill set-pill--reload ${field.reload_scope === 'restart_required' ? 'set-pill--restart' : 'set-pill--scope'}`}
+          className=${`set-pill set-pill--reload ${field.reload_scope === 'restart_required' ? 'set-pill--restart' : ''}`}
           title=${reload.detail}
         >
           <${ReloadIcon} size=${12} aria-hidden="true" />${reload.label}

@@ -740,7 +740,7 @@ describe('workspaces/infra', () => {
     const unboundCfgBtn = [...unboundSec!.querySelectorAll<HTMLButtonElement>('button')]
       .find((b) => b.textContent?.includes('키퍼 설정'))!
     unboundCfgBtn.click()
-    const poolChip = container.querySelector<HTMLButtonElement>('.v2-sandbox-keeper-chip')!
+    const poolChip = container.querySelector<HTMLButtonElement>('.v2-sandbox-keeper-btn')!
     poolChip.click()
 
     expect(navCalls).toEqual([
@@ -854,7 +854,7 @@ describe('workspaces/infra', () => {
     await flushUi(40)
     expect(container.querySelector('[data-testid="sandbox-ssh-unbound"]')).toBeNull()
     // Duplicate / whitespace keepers in pool deduped to single chip
-    const chips = container.querySelectorAll('.v2-sandbox-keeper-chip')
+    const chips = container.querySelectorAll('.v2-sandbox-keeper-btn')
     expect(chips).toHaveLength(1)
     expect(chips[0]?.textContent?.trim()).toBe('dup-keeper')
 

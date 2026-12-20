@@ -1230,7 +1230,6 @@ body:has(.ap-shell[data-mobile="true"]) :where(
   .ap-top-btn,
   .ap-win-btn,
   .ap-switcher-trigger,
-  .up-accent-chip,
   .up-tab,
   .set-nav-btn,
   .set-summary-open,

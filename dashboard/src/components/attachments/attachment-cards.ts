@@ -227,7 +227,7 @@ export function MidiAttachmentCard({
       data-attachment-id=${attachment.attachment_id}
     >
       <div className="att-card-head">
-        <span className="att-audio-badge mono">MIDI</span>
+        <span className="att-audio-badge">MIDI</span>
         <div className="att-card-info">
           <div className="att-card-title">${title}</div>
           <div className="att-card-meta mono">${meta}</div>
@@ -364,7 +364,7 @@ export function AudioAttachmentCard({
       data-attachment-id=${attachment.attachment_id}
     >
       <div className="att-card-head">
-        <span className="att-audio-badge mono">${badge}</span>
+        <span className="att-audio-badge">${badge}</span>
         <div className="att-card-info">
           <div className="att-card-title">${title}</div>
           <div className="att-card-meta mono">${meta}</div>
@@ -603,7 +603,7 @@ export function VideoAttachmentCard({
 
       <div className="att-video-footer">
         <div className="att-card-head att-video-head">
-          <span className="att-audio-badge mono">${badge}</span>
+          <span className="att-audio-badge">${badge}</span>
           <div className="att-card-info">
             <div ref=${cardTitle} tabIndex=${-1} className="att-card-title">${title}</div>
             <div className="att-card-meta mono">${meta}</div>
@@ -711,7 +711,7 @@ export function DocumentAttachmentCard({
   return html`
     <div className="att-card att-doc-card" data-testid="attachment-document-card" data-attachment-id=${attachment.attachment_id}>
       <div className="att-card-head">
-        <span className="att-card-badge mono">${badge}</span>
+        <span className="att-card-badge">${badge}</span>
         <div className="att-card-info">
           <div className="att-card-title">${attachment.filename || attachment.caption || attachment.attachment_id}</div>
           <div className="att-card-meta mono">${documentAttachmentMeta(attachment)}</div>
@@ -802,7 +802,7 @@ export function YoutubeEmbedCard({
           `
         : html`
             <div className="att-card-head">
-              <span className="att-audio-badge mono">YOUTUBE</span>
+              <span className="att-audio-badge">YOUTUBE</span>
               <div className="att-card-info">
                 <div className="att-card-title">${title}</div>
                 <div className="att-card-meta mono">youtube-nocookie.com/${videoId}${startBadge}</div>

@@ -45,6 +45,32 @@ let register_full ?schema ~tool_name ~handler () =
   Tool_dispatch.register ~tool_name ~handler;
   Tool_dispatch.register_module_tag ~schemas:[schema] ~tag:Mod_misc
 
+let test_publication () =
+  let open Alcotest in
+  let module D = Tool_dispatch in
+  let name = "__route_publication" in
+  let base_handlers = D.registered_count () and base_routes = D.tag_registry_count () in
+  let counts label handlers routes =
+    check int (label ^ " handlers") (base_handlers + handlers) (D.registered_count ());
+    check int (label ^ " routes") (base_routes + routes) (D.tag_registry_count ()) in
+  D.register ~tool_name:name ~handler:echo_handler;
+  counts "handler alone" 1 0;
+  D.refresh_schema ~schema:(make_schema name) ~default_tag:Mod_task;
+  counts "attach schema" 1 1;
+  let schema = make_schema ~props:["version","integer"] name in
+  D.refresh_schema ~schema ~default_tag:Mod_plan;
+  let route = Result.get_ok (D.resolve ~name) in
+  counts "replace schema" 1 1;
+  check bool "refresh keeps the declared tag and changes the selected schema" true
+    (D.route_tag route = Mod_task && Yojson.Safe.equal (D.route_schema route) schema.input_schema);
+  D.publish ~schema ~tag:Mod_plan ~binding:Tag_dispatch;
+  counts "switch to tag" 0 1;
+  check bool "former direct implementation is gone" false (D.is_registered name);
+  D.publish ~schema ~tag:Mod_misc ~binding:(Registered fail_handler);
+  counts "replace tag with a direct implementation" 1 1;
+  D.register_module_tag ~schemas:[schema;schema] ~tag:Mod_misc;
+  counts "repeated declaration in a batch" 1 1
+
 let () =
   Masc_test_deps.init_unified_tool_registry ();
   let open Alcotest in
@@ -199,6 +225,7 @@ let () =
         ] );
       ( "immutable_registry_snapshots",
         [
+          test_case "publication replaces one complete route" `Quick test_publication;
           test_case "concurrent registration and lookup stay coherent" `Quick
             (fun () ->
               let registrations_per_domain = 24 in

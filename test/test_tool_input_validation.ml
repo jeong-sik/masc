@@ -92,7 +92,8 @@ let run_registered_hook ?schema ~tool_name ~(args : Yojson.Safe.t) () =
      Tool_dispatch.register_module_tag ~schemas:[schema_def] ~tag:Mod_misc
    | None -> ());
   Tool_input_validation.register_pre_hook ();
-  Tool_dispatch.run_pre_hooks ~schema:None ~name:tool_name ~args
+  Tool_dispatch.run_pre_hooks ~schema:(Host_schema (Tool_dispatch.lookup_schema tool_name))
+    ~name:tool_name ~args
 
 (* ================================================================ *)
 (* Test: required field validation                                   *)
@@ -2857,6 +2858,43 @@ let test_a_nested_object_refuses_an_undeclared_key () =
 (* Runner                                                            *)
 (* ================================================================ *)
 
+let test_selected_host_contract () =
+  let module D = Tool_dispatch in
+  D.clear_hooks ();
+  Fun.protect ~finally:D.clear_hooks (fun () ->
+    let name = "__host_route_replaced" in
+    let schema kind : Masc_domain.tool_schema =
+      { name; description = "dispatch test";
+        input_schema = make_schema ~required:["value"] ["value", kind] } in
+    let calls = ref [] in
+    let handle label ~name ~args =
+      calls := (label, args) :: !calls;
+      Tool_result.make_ok ~tool_name:name ~start_time:(Tool_timing.start ()) ~data:args () in
+    let resolve () = Result.get_ok (D.resolve ~name) in
+    let call route value =
+      D.guarded_keeper_dispatch ~route ~tag_handler:(handle "tag")
+        ~args:(`Assoc ["value", value; "_agent_name", `String "transport"]) in
+    D.publish ~schema:(schema "integer") ~tag:Mod_task ~binding:(Registered (handle "direct"));
+    let selected = resolve () in
+    D.register_pre_hook (fun ~schema:_ ~name:_ ~args:_ ->
+      D.publish ~schema:(schema "string") ~tag:Mod_misc ~binding:Tag_dispatch;
+      D.Pass);
+    Tool_input_validation.register_pre_hook ();
+    Alcotest.(check bool) "new schema cannot admit a value on the original route" false
+      (Tool_result.is_success (call selected (`String "new")));
+    Alcotest.(check bool) "original handler keeps its selected contract" true
+      (Tool_result.is_success (call selected (`Int 1)));
+    let next = resolve () in
+    Alcotest.(check bool) "tag replaced for the next call" true
+      (D.route_tag selected = Mod_task && D.route_tag next = Mod_misc);
+    Alcotest.(check bool) "new call uses the tag implementation" true
+      (Tool_result.is_success (call next (`String "new")));
+    Alcotest.(check bool) "only selected handlers receive normalized host input" true
+      (List.rev !calls = ["direct", `Assoc ["value", `Int 1]; "tag", `Assoc ["value", `String "new"]]);
+    Alcotest.(check bool) "missing host schema stays missing even after registration" true
+      (Option.is_some (fst (D.run_pre_hooks ~schema:(Host_schema None) ~name
+        ~args:(`Assoc ["value", `String "new"])))))
+
 let test_external_export_dispatch ~valid =
   Tool_dispatch.clear_hooks ();
   Fun.protect ~finally:Tool_dispatch.clear_hooks (fun () ->
@@ -2873,7 +2911,7 @@ let test_external_export_dispatch ~valid =
       let handled = ref 0 and observed = ref 0 and rewritten = ref false in
       Tool_dispatch.register_pre_hook (fun ~schema:observed_schema ~name:_ ~args ->
           Alcotest.(check bool) "pre-hook gets the resolved export schema" true
-            (observed_schema = Some schema);
+            (observed_schema = Tool_dispatch.External_schema schema);
           rewritten := true;
           Alcotest.(check bool) "hook receives normalized input" true
             (args = `Assoc [ "count", `Int 2; "_count", `Int 4 ]);
@@ -2948,6 +2986,9 @@ let test_external_export_alternatives_are_not_host_presence_forms () =
 
 let () =
   Alcotest.run "Tool_input_validation (AGENT_CORE delegation)" [
+    ("registry", [
+      Alcotest.test_case "capture the selected host contract" `Quick test_selected_host_contract;
+    ]);
     ("required", [
       Alcotest.test_case "composition run selectors stay mutually exclusive" `Quick
         test_composition_run_exclusive_inputs;

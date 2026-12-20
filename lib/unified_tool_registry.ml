@@ -147,17 +147,11 @@ let tag_of_name name : TD.module_tag option =
        | None -> None)
     | _ :: _ :: _ -> invalid_arg ("duplicate tool descriptors for " ^ name)
 
-(** Register the canonical schema while preserving an existing precise tag. *)
-let register_canonical_schema (schema : Masc_domain.tool_schema) default_tag =
-  let tag =
-    match TD.lookup_tag schema.name with
-    | Some registered_tag -> registered_tag
-    | None -> default_tag
-  in
-  TD.register_module_tag ~schemas:[ schema ] ~tag
+let register_canonical_schema schema default_tag =
+  TD.refresh_schema ~schema ~default_tag
 
 (** 1. Register every LLM-visible schema from [Config.raw_all_tool_schemas]
-    that does not already have a tag. *)
+    and preserve any tag installed by its owner. *)
 let register_visible_raw_schemas () =
   Config.raw_all_tool_schemas
   |> List.iter (fun (schema : Masc_domain.tool_schema) ->
@@ -251,7 +245,7 @@ let register_descriptor_handlers () =
            (tag_of_runtime_handler descriptor.runtime_handler))
 
 (** Run the complete unified registration flow. Safe to call multiple times
-    (subsequent calls are no-ops for already-registered names). *)
+    (subsequent calls refresh the canonical schemas). *)
 let register_all () =
   register_visible_raw_schemas ();
   register_descriptor_handlers ()

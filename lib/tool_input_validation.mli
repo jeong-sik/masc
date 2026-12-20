@@ -15,7 +15,7 @@
     External checks cover the shared conservative subset, not full schema
     applicators/references; telemetry records [external_schema_subset]. The
     worker remains responsible for its full schema and execution validation.
-    Must be called after all tool schemas are registered (server init). *)
+    Host calls validate the selected declaration even if a hook republishes the name. *)
 val register_pre_hook : unit -> unit
 
 type numeric_keyword = Tool_input_contract.numeric_keyword =

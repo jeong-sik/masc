@@ -2,7 +2,7 @@
 
     See [tool_spec.mli] for documentation. *)
 
-type handler_binding =
+type handler_binding = Tool_dispatch.handler_binding =
   | Registered of Tool_dispatch.handler
   | Tag_dispatch
 
@@ -82,14 +82,8 @@ let register (spec : t) =
      | Ok () -> ()
      | Error detail -> invalid_arg ("Tool_spec.register: " ^ detail)
   );
-  (* 2. Tag + schema registry. An unclassified tool cannot reach this point. *)
-  Tool_dispatch.register_module_tag
-    ~schemas:[ to_tool_schema spec ] ~tag:spec.module_tag;
-  (* 3. Handler binding. *)
-  (match spec.handler_binding with
-   | Registered h ->
-     Tool_dispatch.register ~tool_name:spec.name ~handler:h
-   | Tag_dispatch -> ())
+  Tool_dispatch.publish ~schema:(to_tool_schema spec) ~tag:spec.module_tag
+    ~binding:spec.handler_binding
 
 let register_all (specs : t list) =
   List.iter register specs

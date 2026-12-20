@@ -383,14 +383,16 @@ let execute_tool_eio
             (* Dispatch a single module by tag — creates only that module's context.
      Pre-hooks may coerce arguments (e.g. AGENT_CORE type coercion: "42" -> 42).
      Returns [Tool_result.result option] directly — no tuple intermediary. *)
-            let dispatch_by_tag (tag : Tool_dispatch.module_tag) : Tool_result.result option =
+            let dispatch_by_tag route : Tool_result.result option =
+              let tag = Tool_dispatch.route_tag route in
               let start_time = Tool_timing.start () in
               (* A tag this endpoint cannot run answers before the arguments
                  are read; the pre-hook below sees only the other tags. *)
               match refusal_before_arguments tag ~name ~start_time with
               | Some refusal -> Some refusal
               | None ->
-              match Tool_dispatch.run_pre_hooks ~schema:None ~name ~args:arguments with
+              let schema = Tool_dispatch.Host_schema (Some (Tool_dispatch.route_schema route)) in
+              match Tool_dispatch.run_pre_hooks ~schema ~name ~args:arguments with
               | Some blocked, _ -> Some blocked
               | None, coerced_args ->
                 let dispatch_judged ~judged_keeper ~timeline_target =
@@ -723,20 +725,20 @@ let execute_tool_eio
             (* Primary dispatch: mint token and resolve module tag in a single
                routing snapshot lookup at the I/O boundary (Parse, Don't
                Validate). If mint fails, the tool is truly unknown. *)
-            match Tool_dispatch.mint_token_with_tag ~name with
+            match Tool_dispatch.resolve ~name with
                | Error reason ->
                  with_non_public_tool_audit
                    ~agent_name
                    (runtime_error_result
                       ~tool_name:name
                       (Printf.sprintf "Unknown tool: %s (%s)" name reason))
-               | Ok (tag, _token) ->
+               | Ok route ->
                  (* Wrap the tag-based dispatch with Tool_telemetry.with_span
                     for 4-tuple emission. *)
-                 let dispatch_tag_with_telemetry tag =
+                 let dispatch_tag_with_telemetry route =
                    let result, _outcome =
                      Tool_telemetry.with_span ~force_new_trace_id:true ~surface:"mcp" ~tool_name:name (fun _trace_id_thunk ->
-                       let r = dispatch_by_tag tag in
+                       let r = dispatch_by_tag route in
                        (* Keep MCP tools/call on the shared post-dispatch
                           transformer and observer contract. *)
                        let r = Tool_dispatch_emit.finalize_from_handler r in
@@ -744,7 +746,7 @@ let execute_tool_eio
                    in
                    result
                  in
-                 (match dispatch_tag_with_telemetry tag with
+                 (match dispatch_tag_with_telemetry route with
                   | Some result -> with_non_public_tool_audit ~agent_name result
                   | None ->
                     Log.Mcp.warn "registry inconsistency: %s minted but no handler" name;

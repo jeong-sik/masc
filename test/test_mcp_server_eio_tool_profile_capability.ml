@@ -170,7 +170,7 @@ let test_full_profile_admission_uses_catalog_direct_call_policy () =
     List.map
       (fun (schema : Masc_domain.tool_schema) -> schema.name)
       Masc.Config.raw_all_tool_schemas
-    @ Tool_dispatch.all_schema_names ()
+    @ Tool_dispatch.all_registered_names ()
     @ Tool_catalog.known_names ()
     |> List.sort_uniq String.compare
   in

@@ -2167,8 +2167,47 @@ let test_vote_stream_rechecks_visibility () =
   Alcotest.(check bool) "removed post vote is redacted" true
     (!events = [Board_dispatch.Board_changed])
 
-let test_vote_before_author_transfer () =
+let after_persist_release action run =
   let module Hooks = Masc_board_handlers.Board_metrics_hooks in
+  let quiet : Hooks.observer =
+    { observe_persist_lock_acquire_sec = ignore
+    ; observe_persist_lock_held_sec = ignore
+    ; inc_dispatch_flusher_start_outcome = (fun () -> ()) }
+  in
+  let after _ =
+    Hooks.set_observer quiet;
+    action ()
+  in
+  Hooks.set_observer { quiet with observe_persist_lock_held_sec = after };
+  Fun.protect ~finally:(fun () -> Hooks.set_observer quiet) run
+
+let test_comment_vote_read_observes_one_state () =
+  let reader = Masc_board_handlers.Board_access.Operator in
+  let parent = get_created (Board_dispatch.create_post ~author:"owner" ~content:"private @reader"
+      ~visibility:Board.Direct ~post_kind:Board.Human_post ()) in
+  let post_id = Board.Post_id.to_string parent.id in
+  let comment = Result.get_ok (Board_dispatch.add_comment ~reader ~post_id
+      ~author:"commenter" ~content:"reply" ()) in
+  let comment_id = Board.Comment_id.to_string comment.id in
+  let voter = "participant" in
+  let cast direction =
+    ignore (Result.get_ok (Board_dispatch.vote_comment ~reader ~voter ~comment_id ~direction)) in
+  cast Board.Up;
+  let read () = Board_dispatch.current_vote_for_comment ~reader ~voter ~comment_id in
+  let at_release = after_persist_release (fun () -> cast Board.Down) read in
+  Alcotest.(check bool) "parent and vote were read together" true
+    (at_release = Ok (Some Board.Up));
+  Alcotest.(check bool) "the later read observes the new direction" true
+    (read () = Ok (Some Board.Down));
+  let hidden = Masc_board_handlers.Board_access.Anonymous in
+  Alcotest.(check bool) "hidden post stays absent before parsing the voter" true
+    (Board_dispatch.current_vote_for_post ~reader:hidden ~voter:"" ~post_id
+      = Error (Board.Post_not_found post_id));
+  Alcotest.(check bool) "hidden parent hides the comment before parsing the voter" true
+    (Board_dispatch.current_vote_for_comment ~reader:hidden ~voter:"" ~comment_id
+      = Error (Board.Comment_not_found comment_id))
+
+let test_vote_before_author_transfer () =
   let reader = Masc_board_handlers.Board_access.Operator in
   let post = get_created (Board_dispatch.create_post ~author:"first-owner"
       ~content:"original thread" ~visibility:Board.Public ~post_kind:Board.Human_post ()) in
@@ -2180,22 +2219,15 @@ let test_vote_before_author_transfer () =
     | Board_dispatch.Board_vote_cast vote ->
       observed := (vote.target_author, signal.content) :: !observed
     | _ -> ());
-  let quiet : Hooks.observer =
-    { observe_persist_lock_acquire_sec = ignore
-    ; observe_persist_lock_held_sec = ignore
-    ; inc_dispatch_flusher_start_outcome = (fun () -> ()) }
-  in
   (* A second writer wins the interval after the vote releases persistence
      and before its dispatcher runs. Perform the real edit at that boundary. *)
   let transfer () =
-    Hooks.set_observer quiet;
     match Board_dispatch.update_post ~post_id ~editor:"first-owner"
             ~content:"transferred thread" ~new_author:"next-owner" () with
     | Ok _ -> ()
     | Error e -> Alcotest.fail (Board.show_board_error e)
   in
-  Hooks.set_observer { quiet with observe_persist_lock_held_sec = (fun _ -> transfer ()) };
-  Fun.protect ~finally:(fun () -> Hooks.set_observer quiet) (fun () ->
+  after_persist_release transfer (fun () ->
     match Board_dispatch.vote ~reader ~voter:"peer" ~post_id ~direction:Board.Up with
     | Ok score -> Alcotest.(check int) "vote committed" 1 score
     | Error e -> Alcotest.fail (Board.show_board_error e));
@@ -4009,6 +4041,8 @@ let () =
         (with_eio test_board_signal_reaction_changed_resolves_comment_parent);
       Alcotest.test_case "internal votes schedule Board maintenance" `Quick
         (with_eio test_nonpublic_votes_schedule_maintenance);
+      Alcotest.test_case "a reply and its vote share the reader observation" `Quick
+        (with_eio test_comment_vote_read_observes_one_state);
       Alcotest.test_case "vote stream respects later deletion and nonpublic posts" `Quick
         (with_eio test_vote_stream_rechecks_visibility);
       Alcotest.test_case "a later authorship transfer cannot retarget the vote" `Quick

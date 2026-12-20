@@ -896,8 +896,7 @@ let log_board_error ~op ~ids (e : Board_types.board_error) =
    | Board_types.Recipient_lookup_failed _ -> Log.BoardLog.warn)
     "board %s failed: %s: %s" op ids (Board_types.show_board_error e)
 
-(* One owner for skipped board-signal lines: the write landed, only the
-   keeper-facing signal was dropped because its follow-up read failed. *)
+(* The write landed, but the post needed for a Keeper signal is missing. *)
 let log_signal_skip ~op ~read ~id detail =
   Log.BoardLog.warn "board %s skipped: %s failed for %s: %s" op read id detail
 
@@ -943,30 +942,12 @@ let add_comment ~reader ~post_id ~author ~content ?parent_id ?ttl_hours ?attachm
   |> Result.map fst
 
 let current_vote_for_post ~reader ~voter ~post_id =
-  let store = backend () in
-  Board_core_persist.maybe_sweep store;
-  match Board.Post_id.of_string_for_read post_id with
-  | Error read_err -> Error (Board.board_error_of_read_error read_err)
-  | Ok pid ->
-    let post_key = Board.Post_id.to_string pid in
-    Board.with_persist_lock store (fun () ->
-      Board.with_lock store (fun () ->
-        match Hashtbl.find_opt store.Board.posts post_key with
-        | None -> Error (Board.Post_not_found post_id)
-        | Some post when not (Board_access.can_read ~reader post) ->
-          Error (Board.Post_not_found post_id)
-        | Some _ ->
-          (match Board.Agent_id.of_string voter with
-           | Error _ as err -> err
-           | Ok agent ->
-             (match Board_votes_source.require_readable store with
-              | Error _ as err -> err
-              | Ok () ->
-                let vote_key =
-                  Board_vote_key.post ~post_id:pid ~voter:agent
-                  |> Board_vote_key.to_string
-                in
-                Ok (Option.map fst (Hashtbl.find_opt store.Board.vote_log vote_key))))))
+  Board_voting.current_for_reader (backend ()) ~reader ~voter
+    ~target_type:Board.Reaction_post ~target_id:post_id
+
+let current_vote_for_comment ~reader ~voter ~comment_id =
+  Board_voting.current_for_reader (backend ()) ~reader ~voter
+    ~target_type:Board.Reaction_comment ~target_id:comment_id
 
 (* A vote is thread activity the voted-on author can act on, so it travels
    the same hook as comments and reactions. The signal's [author] is the
@@ -1009,16 +990,7 @@ let announce_vote store (receipt : Board_voting.receipt) =
      log_signal_skip ~op:"vote signal" ~read:"parent at publication" ~id
        "parent unavailable");
   let visibility =
-    match receipt.parent with
-    | Some { visibility = Board.Public; id = parent_id; _ } ->
-      let post_id = Board.Post_id.to_string parent_id in
-      (match target with
-       | Board.Reaction_post_target _ -> visibility_of_post store ~post_id
-       | Board.Reaction_comment_target _ ->
-         match Board.get_comment store ~comment_id:id with
-         | Ok comment when comment.post_id = parent_id -> visibility_of_post store ~post_id
-         | Ok _ | Error _ -> None)
-    | Some { visibility = (Unlisted | Internal | Direct); _ } | None -> None
+    if Board_voting.public_after_hooks store receipt then Some Board.Public else None
   in
   emit_board_sse_event ~visibility event
 
@@ -1043,15 +1015,6 @@ let vote ~reader ~voter ~post_id ~direction =
   dispatch_vote ~op:"vote" ~target:(Board_write_target.Post post_id)
     ~voter ~id:post_id (fun store ->
       Board_voting.vote store ~reader ~voter ~post_id ~direction)
-
-let current_vote_for_comment ~reader ~voter ~comment_id =
-  let store = backend () in
-  match Board.get_comment store ~comment_id with
-  | Error _ as error -> error
-  | Ok comment ->
-    match get_post ~reader ~post_id:(Board.Post_id.to_string comment.post_id) with
-    | Error _ -> Error (Board.Comment_not_found comment_id)
-    | Ok _ -> Board.current_vote_for_comment store ~voter ~comment_id
 
 let vote_comment ~reader ~voter ~comment_id ~direction =
   dispatch_vote ~op:"vote_comment" ~target:(Board_write_target.Comment comment_id)

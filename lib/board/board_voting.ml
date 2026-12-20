@@ -166,6 +166,59 @@ type receipt = {
   parent : post option;
 }
 
+let missing target id =
+  match target with
+  | Reaction_post_target _ -> Post_not_found id
+  | Reaction_comment_target _ -> Comment_not_found id
+
+(* Resolve membership only from the pinned store and under its two locks.
+   The comment source must authorize the link, even for cached rows. *)
+let parent_locked store target ~id =
+  let* post_id =
+    match target with
+    | Reaction_post_target pid -> Ok pid
+    | Reaction_comment_target cid ->
+      match require_comments_source_readable store with
+      | Error error -> Error (board_error_of_read_error (Read_source_unavailable error))
+      | Ok () ->
+        match Hashtbl.find_opt store.comments (Comment_id.to_string cid) with
+        | None -> Error (Comment_not_found id)
+        | Some comment -> Ok comment.post_id
+  in
+  match Hashtbl.find_opt store.posts (Post_id.to_string post_id) with
+  | None -> Error (missing target id)
+  | Some post -> Ok post
+
+let current_for_reader store ~reader ~voter ~target_type ~target_id =
+  maybe_sweep store;
+  let* target = reaction_target_of_string target_type target_id in
+  with_persist_lock store @@ fun () ->
+  with_lock store @@ fun () ->
+  let* post = parent_locked store target ~id:target_id in
+  if not (Board_access.can_read ~reader post) then Error (missing target target_id)
+  else
+    let* voter = Agent_id.of_string voter in
+    let* () = Board_votes_source.require_readable store in
+    let vote = match target with
+      | Reaction_post_target post_id -> Board_vote_key.post ~post_id ~voter
+      | Reaction_comment_target comment_id -> Board_vote_key.comment ~comment_id ~voter
+    in
+    Ok (previous store (Board_vote_key.to_string vote))
+
+let public_after_hooks store receipt =
+  match receipt.parent with
+  | None | Some { visibility = (Unlisted | Internal | Direct); _ } -> false
+  | Some { visibility = Public; id = parent_id; _ } ->
+    let target = Board_vote_key.target receipt.vote in
+    with_persist_lock store @@ fun () ->
+    match require_posts_source_readable store with
+    | Error _ -> false
+    | Ok () ->
+      with_lock store @@ fun () ->
+      match parent_locked store target ~id:(reaction_target_id_to_string target) with
+      | Ok parent -> parent.id = parent_id && parent.visibility = Public
+      | Error _ -> false
+
 type staged_cast = Duplicate_cast of board_error | Cast_at of float
 
 (* Stage and publish under separate state locks within one persistence

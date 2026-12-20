@@ -6,10 +6,11 @@
     The model that calls the read chooses no part of the address. An
     argument only fills the {name} or the query parameter declared for it,
     and its value is percent-encoded first, so that only the unreserved
-    characters [A-Z a-z 0-9 - . _ ~] stay as written. The arguments are read
-    strictly: each declared parameter at most once, no other, and every
-    required one. This builds a string. It sends nothing and reads no
-    secret. *)
+    characters [A-Z a-z 0-9 - . _ ~] stay as written. The value of a path
+    argument is one segment of the path: it is refused when it is empty, is
+    [.] or [..], or holds [/] or [\]. The arguments are read strictly: each
+    declared parameter at most once, no other, and every required one. This
+    builds a string. It sends nothing and reads no secret. *)
 
 type error =
   | Not_an_object
@@ -28,6 +29,11 @@ type error =
   | Dot_path_value of string
       (** The encoded value of a path argument is [.] or [..], which would
           name another place in the path than the one declared. *)
+  | Not_one_segment of string
+      (** The call gave a path argument a value holding [/] or [\]. It is
+          sent escaped, and a service that decodes the path before it routes
+          would read it as a boundary between segments, so the argument would
+          choose the address. *)
 
 val percent_encode : string -> string
 (** Only the unreserved characters stay as written; every other byte becomes

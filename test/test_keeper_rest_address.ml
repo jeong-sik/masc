@@ -85,6 +85,7 @@ let refused_or_built = function
   | Error (Address.Missing _) -> "missing"
   | Error (Address.Empty_path_value _) -> "empty path value"
   | Error (Address.Dot_path_value _) -> "dot path value"
+  | Error (Address.Not_one_segment _) -> "not one segment"
 ;;
 
 let words rest name arguments =
@@ -142,11 +143,12 @@ let test_only_the_unreserved_characters_stay_as_written () =
   check str "a letter outside ASCII, as its UTF-8 bytes" "%C3%A9%ED%95%9C" (Address.percent_encode "\xc3\xa9\xed\x95\x9c");
   let rest = rest_of "https://api.example.test" declared in
   check str "a path argument"
-    "https://api.example.test/v2/accounts/a%2Fb%20%3Fc%23d%25e%2Bf%26g%3Dh%3Bi/things"
-    (built rest (read_of rest "list_things") (`Assoc [ ("account_id", `String "a/b ?c#d%e+f&g=h;i") ]));
-  check str "a query argument holding & = + and a space"
-    "https://api.example.test/v2/accounts/1/things?limit=x%26y%3Dz%2Bw%20"
-    (built rest (read_of rest "list_things") (`Assoc [ ("account_id", `String "1"); ("limit", `String "x&y=z+w ") ]));
+    "https://api.example.test/v2/accounts/a%20b%20%3Fc%23d%25e%2Bf%26g%3Dh%3Bi/things"
+    (built rest (read_of rest "list_things") (`Assoc [ ("account_id", `String "a b ?c#d%e+f&g=h;i") ]));
+  check str "a query argument holding & = +, a space, a slash and a backslash"
+    "https://api.example.test/v2/accounts/1/things?limit=x%26y%3Dz%2Bw%20%2F%5C"
+    (built rest (read_of rest "list_things")
+       (`Assoc [ ("account_id", `String "1"); ("limit", `String "x&y=z+w /\\") ]));
   check str "a value that is itself percent-encoded stays data, not a path"
     "https://api.example.test/v2/accounts/%252E%252E/things"
     (built rest (read_of rest "list_things") (`Assoc [ ("account_id", `String "%2E%2E") ]))
@@ -165,7 +167,8 @@ let test_a_dot_an_empty_value_and_arguments_that_do_not_fit_are_refused () =
     (refused (`Assoc [ ("account_id", `String "1"); ("account_id", `String "2") ]));
   check str "a number" "not a string" (refused (`Assoc [ ("account_id", `Int 7) ]));
   check str "null" "not a string" (refused (`Assoc [ ("account_id", `Null) ]));
-  check str "an object" "not a string" (refused (`Assoc [ ("account_id", `Assoc [ ("id", `String "1") ]) ]));
+  check str "an object" "not a string"
+    (refused (`Assoc [ ("account_id", `Assoc [ ("id", `String "1") ]) ]));
   check str "a required argument that is not given" "missing"
     (refused (`Assoc [ ("limit", `String "5") ]));
   check str "arguments that are a list" "not an object" (refused (`List [ `String "1" ]));
@@ -175,10 +178,26 @@ let test_a_dot_an_empty_value_and_arguments_that_do_not_fit_are_refused () =
   check str "a space" "https://api.example.test/v2/accounts/%20/things"
     (built rest read (`Assoc [ ("account_id", `String " ") ]));
   check str "two dots and more" "https://api.example.test/v2/accounts/.../things"
-    (built rest read (`Assoc [ ("account_id", `String "...") ]));
-  check str "a dot and a slash, which cannot leave the segment"
-    "https://api.example.test/v2/accounts/.%2F..%2F/things"
-    (built rest read (`Assoc [ ("account_id", `String "./../") ]))
+    (built rest read (`Assoc [ ("account_id", `String "...") ]))
+;;
+
+(* A path argument is one segment of the path. A slash or a backslash in it
+   is sent escaped, and a service that decodes the path before it routes
+   would read it back as a boundary between segments, so the argument would
+   choose the address. *)
+let test_a_path_argument_is_one_segment () =
+  let rest = rest_of "https://api.example.test" declared in
+  let read = read_of rest "list_things" in
+  let refused value = refused_or_built (address rest read (`Assoc [ ("account_id", `String value) ])) in
+  check str "a slash" "not one segment" (refused "/");
+  check str "a backslash" "not one segment" (refused "\\");
+  check str "a value that climbs out of its place" "not one segment" (refused "a/../../b");
+  check str "a slash inside an otherwise plain value" "not one segment" (refused "12/34");
+  check str "a backslash at the end" "not one segment" (refused "1234\\");
+  check str "a dot and a slash" "not one segment" (refused "./../");
+  check str "the refusal names the argument"
+    "the path argument account_id must be one segment of the path: it must not hold / or \\"
+    (words rest "list_things" (`Assoc [ ("account_id", `String "a/../../b") ]))
 ;;
 
 let test_the_refusal_names_the_argument_and_what_the_read_takes () =
@@ -217,6 +236,7 @@ let () =
     ; ( "refusal",
         [ Alcotest.test_case "a dot, an empty value and arguments that do not fit are refused" `Quick
             test_a_dot_an_empty_value_and_arguments_that_do_not_fit_are_refused
+        ; Alcotest.test_case "a path argument is one segment" `Quick test_a_path_argument_is_one_segment
         ; Alcotest.test_case "the refusal names the argument and what the read takes" `Quick
             test_the_refusal_names_the_argument_and_what_the_read_takes
         ] )

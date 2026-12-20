@@ -6,6 +6,9 @@
 
 val fetches_for_current_view : ?force:bool -> Model.t -> Cmd.t list
 
+val tools_roster_reads : before:Model.t -> Model.t -> Cmd.t list
+(** Read the newly selected Keeper after the roster arrives or changes. *)
+
 val fetches_for_whole_screen : Model.t -> Cmd.t list
 (** Every read the screen shows, fresh or not: the current view's, and the
     four the rail's attention count is built from, which every screen draws. *)

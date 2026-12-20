@@ -2302,6 +2302,7 @@ let rec execute_get t ~epoch req =
               Msg.Reply_tools_dashboard
                 {
                   keeper;
+                  started_at = requested_at;
                   result =
                     fetch_and_decode_get t ~path
                       ~decode:(Wire_runtime.decode_tools_dashboard ~observed_at);

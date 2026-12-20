@@ -1387,16 +1387,7 @@ let apply_observer_event ~now (m : Model.t) = function
                      && Runtime_store.equal_tools_subview
                           next.runtime.tools_subview Runtime_store.Tools_quality_gate
                 ->
-                  let keeper_names =
-                    match Observed.to_option next.fleet.keepers with
-                    | Some ks ->
-                        List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) ks
-                    | None -> []
-                  in
-                  Option.equal String.equal
-                    (Runtime_store.selected_tools_surface_keeper ~keeper_names
-                       next.runtime)
-                    (Some keeper)
+                  Option.equal String.equal (Model.tools_surface_keeper next) (Some keeper)
               | Nav.Runtime | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Infra ->
                   false)
         in
@@ -1442,18 +1433,7 @@ let apply_observer_event ~now (m : Model.t) = function
                    && Runtime_store.equal_tools_subview
                         next.runtime.tools_subview Runtime_store.Tools_quality_gate
               ->
-                let keeper_names =
-                  match Observed.to_option next.fleet.keepers with
-                  | Some ks ->
-                      List.map
-                        (fun (k : Wire_fleet.keeper_summary) -> k.name)
-                        ks
-                  | None -> []
-                in
-                Option.equal String.equal
-                  (Runtime_store.selected_tools_surface_keeper ~keeper_names
-                     next.runtime)
-                  (Some keeper)
+                Option.equal String.equal (Model.tools_surface_keeper next) (Some keeper)
             | Nav.Runtime | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Infra ->
                 false)
       in

@@ -865,9 +865,7 @@ let keeper_tab_fetches ~force ~name ~tab (m : Model.t) =
             && needs_fetch ~force ks.github_identity)
            (Cmd.Get_github_identity { keeper = name })
 
-(* Every keeper tab sits under the dive header, whose KPI strip shows the
-   keeper's cost and tokens from keeper-costs. *)
-let fetches_for_keeper_tab ~force ~name ~tab (m : Model.t) =
+let add_waiting_inventory ~force ~name (m : Model.t) base =
   let waiting_needed =
     (force
     || not
@@ -884,9 +882,15 @@ let fetches_for_keeper_tab ~force ~name ~tab (m : Model.t) =
     | Observed.Failed _ ->
         needs_fetch ~force m.runtime.keeper_waiting_inventory
   in
-  let base = add_keeper_costs ~force m (keeper_tab_fetches ~force ~name ~tab m) in
   if waiting_needed then Cmd.Get_keeper_waiting_inventory { keeper = name } :: base
   else base
+
+(* Every keeper tab sits under the dive header, whose KPI strip shows the
+   keeper's cost and tokens from keeper-costs. *)
+let fetches_for_keeper_tab ~force ~name ~tab (m : Model.t) =
+  keeper_tab_fetches ~force ~name ~tab m
+  |> add_keeper_costs ~force m
+  |> add_waiting_inventory ~force ~name m
 
 let fetches_for_inspector ~force (m : Model.t) =
   match Model.active_inspector m with
@@ -997,12 +1001,6 @@ let selected_wiki_page_reqs ~force (m : Model.t) =
            else [])
           @ artifact_list_req)
 
-let tools_surface_keeper (m : Model.t) =
-  let keeper_names =
-    List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) (Fleet_store.keepers_list m.fleet)
-  in
-  Runtime_store.selected_tools_surface_keeper ~keeper_names m.runtime
-
 (* Entry, explicit refresh, bootstrap and an observation notice all name
    the same consumer. A tool inspector hides the underlying aggregate. *)
 let tool_reads ~force ~daily_stream (m : Model.t) =
@@ -1014,7 +1012,14 @@ let tool_reads ~force ~daily_stream (m : Model.t) =
       add_if (needs_read ~force m (Tool_usage.observation query usage))
         (Cmd.Get_tool_series query) []
   in
-  let catalog keeper = add_if (needs_fetch ~force rt.tools_dashboard) (Cmd.Get_tools_catalog { keeper }) in
+  let catalog keeper =
+    let needed =
+      needs_read ~force m (Tool_dashboard.catalog rt.tools_dashboard)
+      || Option.exists (fun keeper ->
+           needs_read ~force m (Tool_dashboard.surface ~keeper rt.tools_dashboard)) keeper
+    in
+    add_if needed (Cmd.Get_tools_catalog { keeper })
+  in
   match Model.active_inspector m with
   | Some (Nav.Tool_inspector name) ->
       (match Tool_usage.for_tool usage (Runtime_store.tool_backend ~name rt) with
@@ -1034,12 +1039,32 @@ let tool_reads ~force ~daily_stream (m : Model.t) =
               match rt.tools_subview with
               | Tools_usage_calls -> series (Tool_usage.selected usage)
               | Tools_catalog_tree -> catalog None []
-              | Tools_keeper_skills -> catalog (tools_surface_keeper m) []
+              | Tools_keeper_skills -> catalog (Model.tools_surface_keeper m) []
               | Tools_quality_gate ->
                   let window_hours = Tool_usage.hours (Tool_usage.window usage) in
                   add_if ((force || not rt.tool_quality_absent) && needs_fetch ~force rt.tool_quality)
                     (Cmd.Get_tool_quality { window_hours }) []
               | Tools_prompts_presets -> []
+
+let tools_roster_reads ~before (m : Model.t) =
+  if Option.is_some (Model.active_inspector m)
+     || not (Nav.equal_workspace m.nav.workspace Nav.Runtime)
+     || not (Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_tools_usage)
+  then []
+  else
+    let requests =
+      match m.runtime.tools_subview with
+      | Tools_catalog_tree | Tools_usage_calls | Tools_prompts_presets -> []
+      | Tools_keeper_skills | Tools_quality_gate as view ->
+        match Model.tools_surface_keeper m with
+        | None -> []
+        | Some name when Option.equal String.equal (Some name) (Model.tools_surface_keeper before) -> []
+        | Some name ->
+          if Runtime_store.equal_tools_subview view Tools_keeper_skills then
+            tool_reads ~force:false ~daily_stream:false m
+          else add_waiting_inventory ~force:false ~name m []
+    in
+    List.map (fun req -> Cmd.Http_get {epoch = m.epoch; req}) requests
 
 let tool_metrics_changed (m : Model.t) =
   let daily_stream =
@@ -1053,7 +1078,7 @@ let tool_metrics_changed (m : Model.t) =
          subscribed. Leaving before delivery still owes the next view a read. *)
       tool_usage = Tool_usage.invalidate ~now:m.freshness.last_mono m.runtime.tool_usage
     ; tool_quality = Observed.invalidate m.runtime.tool_quality
-    ; tools_dashboard = Observed.invalidate m.runtime.tools_dashboard
+    ; tools_dashboard = Tool_dashboard.invalidate ~now:m.freshness.last_mono m.runtime.tools_dashboard
     }
   in
   let next = { m with runtime } in
@@ -1488,28 +1513,10 @@ let fetches_for_workspace ~force (m : Model.t) =
             match m.runtime.tools_subview with
             | Runtime_store.Tools_quality_gate ->
                 let wait_req =
-                  match tools_surface_keeper m with
+                  match Model.tools_surface_keeper m with
                   | None -> []
                   | Some keeper ->
-                      let wait_needed =
-                        (force
-                        || not
-                             (Runtime_store.is_keeper_waiting_inventory_absent
-                                ~keeper m.runtime))
-                        &&
-                        match m.runtime.keeper_waiting_inventory with
-                        | Observed.Value { data = k, _; freshness = Observed.Fresh; _ } ->
-                            force || not (String.equal k keeper)
-                        | Observed.Absent -> true
-                        | Observed.Loading _
-                        | Observed.Value { freshness = Observed.Stale; _ }
-                        | Observed.Unreported
-                        | Observed.Failed _ ->
-                            needs_fetch ~force m.runtime.keeper_waiting_inventory
-                      in
-                      if wait_needed then
-                        [ Cmd.Get_keeper_waiting_inventory { keeper } ]
-                      else []
+                      add_waiting_inventory ~force ~name:keeper m []
                 in
                 let since_hours = Tool_usage.hours (Tool_usage.window m.runtime.tool_usage) in
                 let gate_win_mins = Int.min 1440 (since_hours * 60) in

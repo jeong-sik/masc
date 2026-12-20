@@ -36874,14 +36874,14 @@ let () =
                        epoch = m_ready.epoch;
                        reply =
                          Msg.Reply_tools_dashboard
-                           { keeper = None; result = Ok warming_dash };
+                           { keeper = None; started_at = t1; result = Ok warming_dash };
                      })
               in
               Alcotest.(check bool)
                 "warming tools_dashboard marks existing slot stale" true
-                (Observed.is_stale m_warm.runtime.tools_dashboard);
+                (Observed.is_stale (Tool_dashboard.catalog m_warm.runtime.tools_dashboard));
               let kept_count =
-                match Observed.to_option m_warm.runtime.tools_dashboard with
+                match Observed.to_option (Tool_dashboard.catalog m_warm.runtime.tools_dashboard) with
                 | Some d -> d.registered_count
                 | None -> -1
               in

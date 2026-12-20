@@ -195,7 +195,7 @@ type t = {
   browser_screenshot : (int * Wire_runtime.browser_screenshot_meta) Observed.t;
   browser_last_receipt : Wire_runtime.browser_op_receipt Observed.t;
   tool_usage : Tool_usage.t;
-  tools_dashboard : Wire_runtime.tools_dashboard_snapshot Observed.t;
+  tools_dashboard : Tool_dashboard.t;
   tool_quality : Wire_runtime.tool_quality_snapshot Observed.t;
   tool_quality_absent : bool;
   gate_tool_events : Wire_work.gate_tool_events_snapshot Observed.t;

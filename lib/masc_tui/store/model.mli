@@ -642,6 +642,8 @@ val initial :
   t
 
 val active_inspector : t -> Nav.inspector option
+val tools_surface_keeper : t -> string option
+val step_tools_surface_keeper : delta:int -> t -> t
 val inspected_tool_backend : t -> string option
 val active_machine_view : t -> Runtime_store.machine_view option
 

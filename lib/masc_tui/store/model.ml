@@ -865,6 +865,18 @@ let initial ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_ko)
 
 let active_inspector m = m.nav.inspector
 
+let tools_keeper_names m =
+  List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) (Fleet_store.keepers_list m.fleet)
+
+let tools_surface_keeper m =
+  Runtime_store.selected_tools_surface_keeper ~keeper_names:(tools_keeper_names m) m.runtime
+
+let step_tools_surface_keeper ~delta m =
+  let runtime, _ =
+    Runtime_store.step_tools_surface_keeper ~keeper_names:(tools_keeper_names m) ~delta m.runtime
+  in
+  {m with runtime}
+
 let inspected_tool_backend m =
   match active_inspector m with
   | Some (Nav.Tool_inspector name) -> Some (Runtime_store.tool_backend ~name m.runtime)
@@ -5173,7 +5185,10 @@ let rest_live_view_observed_at m =
       | Nav.Runtime_tools_usage ->
           latest_observed_at
             [
-              observed_at_opt m.runtime.tools_dashboard;
+              (if Runtime_store.equal_tools_subview m.runtime.tools_subview Tools_keeper_skills then
+                 Option.bind (tools_surface_keeper m) (fun keeper ->
+                   observed_at_opt (Tool_dashboard.surface ~keeper m.runtime.tools_dashboard))
+               else observed_at_opt (Tool_dashboard.catalog m.runtime.tools_dashboard));
               observed_at_opt (Runtime_store.selected_tool_usage m.runtime);
             ]
       | Nav.Runtime_quotas_credits
@@ -5284,7 +5299,7 @@ let active_view_ssot_mode m =
             latest_observed_at
               [
                 observed_at_opt (Runtime_store.tool_detail ~name:tool m.runtime);
-                observed_at_opt m.runtime.tools_dashboard;
+                observed_at_opt (Tool_dashboard.catalog m.runtime.tools_dashboard);
               ];
         }
   | Some (Nav.Skill_inspector _) ->

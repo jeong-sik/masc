@@ -179,7 +179,7 @@ type t = {
   browser_screenshot : (int * Wire_runtime.browser_screenshot_meta) Observed.t;
   browser_last_receipt : Wire_runtime.browser_op_receipt Observed.t;
   tool_usage : Tool_usage.t;
-  tools_dashboard : Wire_runtime.tools_dashboard_snapshot Observed.t;
+  tools_dashboard : Tool_dashboard.t;
   tool_quality : Wire_runtime.tool_quality_snapshot Observed.t;
   tool_quality_absent : bool;
   gate_tool_events : Wire_work.gate_tool_events_snapshot Observed.t;
@@ -344,7 +344,7 @@ let empty =
     browser_screenshot = Observed.absent;
     browser_last_receipt = Observed.absent;
     tool_usage = Tool_usage.empty;
-    tools_dashboard = Observed.unreported;
+    tools_dashboard = Tool_dashboard.empty;
     tool_quality = Observed.unreported;
     tool_quality_absent = false;
     gate_tool_events = Observed.unreported;
@@ -506,7 +506,7 @@ let step_tools_surface_keeper ~keeper_names ~delta t =
       {
         t with
         tools_surface_keeper_idx;
-        tools_dashboard = Observed.invalidate t.tools_dashboard;
+        tools_dashboard = Tool_dashboard.select ~keeper:name t.tools_dashboard;
         keeper_waiting_inventory =
           Observed.invalidate t.keeper_waiting_inventory;
         scroll_offset = 0;
@@ -773,7 +773,13 @@ let map_tool_usage f t = { t with tool_usage = f t.tool_usage }
 
 let apply_tools_dashboard ~observed_at
     (snap : Wire_runtime.tools_dashboard_snapshot) t =
-  { t with tools_dashboard = Observed.settle (Observed.answer ~observed_at snap) t.tools_dashboard }
+  let keeper = Option.map (function
+      | Wire_runtime.Keeper_surface_available { keeper_name; _ }
+      | Keeper_surface_unavailable { keeper_name; _ } -> keeper_name)
+      snap.effective_keeper_surface in
+  let tools_dashboard = Tool_dashboard.receive ~keeper ~selected:keeper
+      ~started_at:observed_at ~observed_at (Ok snap) t.tools_dashboard in
+  { t with tools_dashboard }
 
 let filtered_skill_surfaces t =
   match Observed.to_option t.skills with
@@ -2321,7 +2327,7 @@ let filtered_lanes t =
       lanes
 
 let tool_entry ~name t =
-  Option.bind (Observed.to_option t.tools_dashboard) (fun dashboard ->
+  Option.bind (Observed.to_option (Tool_dashboard.catalog t.tools_dashboard)) (fun dashboard ->
     List.find_opt (fun (entry : Wire_runtime.tool_catalog_entry) -> String.equal entry.name name)
       dashboard.entries)
 
@@ -2334,7 +2340,7 @@ let tool_detail ~name t =
   Tool_usage.detail ~tool:(tool_backend ~name t) t.tool_usage
 
 let filtered_tool_catalog_entries t =
-  let entries = match Observed.to_option t.tools_dashboard with
+  let entries = match Observed.to_option (Tool_dashboard.catalog t.tools_dashboard) with
     | Some dashboard -> dashboard.entries
     | None -> []
   in
@@ -3038,23 +3044,11 @@ let move_selection ?now_unix ?(pane_index = 0) ?viewport_rows ?max_detail_scroll
               match max_detail_scroll with
               | Some ms -> max 0 ms
               | None -> (
-                  match Observed.to_option t.tools_dashboard with
-                  | Some
-                      {
-                        effective_keeper_surface =
-                          Some (Wire_runtime.Keeper_surface_available s);
-                        _;
-                      } ->
+                  match Observed.to_option (Tool_dashboard.current_surface t.tools_dashboard) with
+                  | Some (Wire_runtime.Keeper_surface_available s) ->
                       let vis = max 1 (Option.value viewport_rows ~default:10) in
                       max 0 (List.length s.tools + 8 - vis)
-                  | Some
-                      {
-                        effective_keeper_surface =
-                          Some (Wire_runtime.Keeper_surface_unavailable _) | None;
-                        _;
-                      }
-                  | None ->
-                      0)
+                  | Some (Keeper_surface_unavailable _) | None -> 0)
             in
             let scroll_offset =
               Store_scroll.clamp_scroll ~max_scroll (t.scroll_offset + delta)
@@ -3366,7 +3360,7 @@ let mark_stale_all ~now t =
     browser_screenshot = Observed.invalidate t.browser_screenshot;
     browser_last_receipt = Observed.invalidate t.browser_last_receipt;
     tool_usage = Tool_usage.invalidate ~now t.tool_usage;
-    tools_dashboard = Observed.invalidate t.tools_dashboard;
+    tools_dashboard = Tool_dashboard.invalidate ~now t.tools_dashboard;
     tool_quality = Observed.invalidate t.tool_quality;
     tool_quality_absent = false;
     gate_tool_events = Observed.invalidate t.gate_tool_events;

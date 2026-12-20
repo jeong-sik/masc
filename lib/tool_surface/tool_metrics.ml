@@ -14,7 +14,7 @@ type tool_stats = {
   mean_ms : float;
 }
 
-type disposition =
+type disposition = Tool_measurement.disposition =
   | Completed
   | Deferred
   | Failed
@@ -184,7 +184,7 @@ let announce_written () =
 
 let add_sample metrics (sample : sample) =
   let duration_ms =
-    if Float.is_finite sample.duration_ms && sample.duration_ms >= 0.0
+    if Tool_measurement.valid_duration sample.duration_ms
     then sample.duration_ms
     else 0.0
   in
@@ -214,22 +214,10 @@ let add_sample metrics (sample : sample) =
   StringMap.add sample.tool_name acc metrics
 
 let sample_of_result (result : Tool_result.result) =
-  match result with
-  | Tool_result.Completed output ->
-    { tool_name = output.tool_name
-    ; disposition = Completed
-    ; duration_ms = output.duration_ms
-    }
-  | Tool_result.Deferred output ->
-    { tool_name = output.tool_name
-    ; disposition = Deferred
-    ; duration_ms = output.duration_ms
-    }
-  | Tool_result.Failed failure ->
-    { tool_name = failure.tool_name
-    ; disposition = Failed
-    ; duration_ms = failure.duration_ms
-    }
+  { tool_name = Tool_result.tool_name result
+  ; disposition = Tool_measurement.disposition result
+  ; duration_ms = Tool_result.duration_ms result
+  }
 
 let record (result : Tool_result.result) =
   let sample = sample_of_result result in
@@ -251,12 +239,10 @@ let replace_samples produce =
     Ok value
 
 let percentile durations p =
-  let n = Duration_tree.cardinality durations in
-  if n = 0 then 0.0
-  else
-    let idx = Float.to_int (Float.round (Stdlib.Float.of_int (n - 1) *. p)) in
-    let idx = max 0 (min (n - 1) idx) in
-    Option.value (Duration_tree.nth idx durations) ~default:0.0
+  let count = Duration_tree.cardinality durations in
+  match Tool_measurement.rank p ~count with
+  | None -> 0.0
+  | Some index -> Option.value (Duration_tree.nth index durations) ~default:0.0
 
 let compute_stats tool_name acc =
   let call_count = acc.successes + acc.deferred + acc.failures in
@@ -268,9 +254,9 @@ let compute_stats tool_name acc =
   ; success_count = acc.successes
   ; deferred_count = acc.deferred
   ; failure_count = acc.failures
-  ; p50_ms = percentile acc.durations 0.50
-  ; p95_ms = percentile acc.durations 0.95
-  ; p99_ms = percentile acc.durations 0.99
+  ; p50_ms = percentile acc.durations P50
+  ; p95_ms = percentile acc.durations P95
+  ; p99_ms = percentile acc.durations P99
   ; mean_ms = mean
   }
 

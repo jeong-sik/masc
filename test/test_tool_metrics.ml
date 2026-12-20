@@ -60,6 +60,24 @@ let reference_percentile values p =
   in
   sorted.(index)
 
+let test_metric_rank_boundaries () =
+  let open Tool_measurement in
+  let check label p count expected =
+    Alcotest.(check (option int)) label expected (rank p ~count)
+  in
+  List.iter (fun p ->
+    check "no samples" p 0 None;
+    check "single sample" p 1 (Some 0)) [ P50; P95; P99 ];
+  check "median tie goes up" P50 2 (Some 1);
+  check "p95 tie goes up" P95 11 (Some 10);
+  check "p99 tie goes up" P99 51 (Some 50);
+  let last = max_int - 1 in
+  check "median at the int boundary" P50 max_int (Some (last / 2));
+  check "p95 at the int boundary" P95 max_int
+    (Some (last - (last / 20) - if last mod 20 > 10 then 1 else 0));
+  check "p99 at the int boundary" P99 max_int
+    (Some (last - (last / 100) - if last mod 100 > 50 then 1 else 0))
+
 let test_incremental_percentiles_match_sorted_reference () =
   setup ();
   let random = Random.State.make [| 0x32009; 0x5eed |] in
@@ -308,6 +326,7 @@ let () =
         test_non_finite_and_negative_durations_sanitized;
     ];
     "percentiles", [
+      Alcotest.test_case "empty, tie and full-width ranks" `Quick test_metric_rank_boundaries;
       Alcotest.test_case "p50/p95/p99" `Quick test_percentiles;
       Alcotest.test_case
         "incremental values match sorted reference"

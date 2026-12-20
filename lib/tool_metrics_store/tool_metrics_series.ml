@@ -1,15 +1,9 @@
-type disposition =
+type disposition = Tool_measurement.disposition =
   | Completed
   | Deferred
   | Failed
 
-let disposition_of_string value =
-  match Tool_result.unit_disposition_of_string value with
-  | Ok (Completed ()) -> Ok Completed
-  | Ok (Deferred ()) -> Ok Deferred
-  | Ok (Failed ()) -> Ok Failed
-  | Error _ as error -> error
-;;
+let disposition_of_string = Tool_measurement.disposition_of_string
 
 type width =
   | Hour
@@ -46,8 +40,6 @@ let max_utc_offset_min = max_utc_offset_hours * minutes_per_hour
 let max_timestamp_s = 1e12
 let top_tool_limit = 20
 let top_caller_limit = 20
-let median = 0.50
-let tail = 0.95
 let milliseconds_per_second = 1000.0
 
 (* A call that ran this long or longer is a long call. One minute is the line
@@ -184,14 +176,9 @@ module Durations = struct
   ;;
 end
 
-(* The sample at rank [round ((n - 1) * p)], the rule of [Tool_metrics]. *)
 let percentile sorted p =
   let count = Float.Array.length sorted in
-  if count = 0
-  then None
-  else (
-    let rank = Float.to_int (Float.round (Float.of_int (count - 1) *. p)) in
-    Some (Float.Array.get sorted (max 0 (min (count - 1) rank))))
+  Option.map (Float.Array.get sorted) (Tool_measurement.rank p ~count)
 ;;
 
 type failure_class_counts =
@@ -369,8 +356,8 @@ let stat_of_accumulator accumulator =
     ; failure_unclassified_count = accumulator.failed_unclassified
     ; deferred_count = accumulator.deferred
     ; total_ms = accumulator.sum_ms
-    ; p50_ms = percentile sorted median
-    ; p95_ms = percentile sorted tail
+    ; p50_ms = percentile sorted P50
+    ; p95_ms = percentile sorted P95
     ; max_ms = Some accumulator.peak_ms
     ; long_count = accumulator.long_calls
     ; long_total_ms = accumulator.long_sum_ms
@@ -424,7 +411,7 @@ let validate_sample (sample : sample) =
   if sample.tool_name = "" then Error "tool metric has no tool name"
   else if not (Float.is_finite sample.ts) || sample.ts < 0.
   then Error (Printf.sprintf "invalid timestamp for tool %s" sample.tool_name)
-  else if not (Float.is_finite sample.duration_ms) || sample.duration_ms < 0.0
+  else if not (Tool_measurement.valid_duration sample.duration_ms)
   then
     Error
       (Printf.sprintf

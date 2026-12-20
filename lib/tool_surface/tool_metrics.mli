@@ -20,7 +20,7 @@ type tool_stats = {
   mean_ms : float;
 }
 
-type disposition =
+type disposition = Tool_measurement.disposition =
   | Completed
   | Deferred
   | Failed

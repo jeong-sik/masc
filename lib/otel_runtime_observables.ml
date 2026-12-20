@@ -332,7 +332,10 @@ let pool_samples () =
 
 let samples () =
   List.concat
-    [ [ counter Otel_metric_store.metric_console_sink_dropped (Float.of_int (Console_sink.dropped_count ()))
+    [ [ counter
+          Otel_metric_store.metric_provider_diag_delivery_failures
+          (Float.of_int (Llm_provider.Diag.delivery_failure_count ()))
+      ; counter Otel_metric_store.metric_console_sink_dropped (Float.of_int (Console_sink.dropped_count ()))
       ; gauge Otel_metric_store.metric_console_sink_queue_depth (Float.of_int (Console_sink.queue_depth ()))
       ; gauge
           Otel_metric_store.metric_transition_audit_queue_depth

@@ -73,6 +73,9 @@ val metric_eio_loop_lag_seconds : string
     [set_gauge]; the cumulative [_total] readings are
     monotonic-by-construction. *)
 
+(** Failed deliveries to the provider diagnostic sink. Unlabeled. *)
+val metric_provider_diag_delivery_failures : string
+
 (** Console-sink writer health. Unlabeled. *)
 val metric_console_sink_dropped : string
 

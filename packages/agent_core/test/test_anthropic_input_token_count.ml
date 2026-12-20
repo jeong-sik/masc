@@ -2749,7 +2749,7 @@ let with_recorded_request run =
     failf "expected one provider attempt with request evidence, got %d rows" (List.length requests)
 ;;
 
-let test_buffered_listener_failure_cannot_reopen_retry () =
+let test_buffered_listener_failure_cannot_reopen_retry ~fail_diagnostic () =
   with_recorded_requests
   @@ fun ~sw ~net ~execution_store ->
   let module Agent = Agent_core.Agent in
@@ -2786,16 +2786,27 @@ let test_buffered_listener_failure_cannot_reopen_retry () =
       ~context_fit_admission:Agent.Body_only ()
   in
   let seen = ref [] in
+  let lost = ref false in
+  let failures = Diag.delivery_failure_count () in
+  let diagnostic _ ~ctx:_ _ =
+    if fail_diagnostic && !seen = [start] && not !lost then (
+      lost := true;
+      failwith "diagnostic sink failed")
+  in
   let on_event frame =
     if frame = start || frame = delta then seen := frame :: !seen;
     if frame = start then failwith "header observer failed"
   in
   let result =
+    Diag.with_sink diagnostic @@ fun () ->
     Agent.Advanced.run_blocks ~sw ~execution_store ~api_strategy:(Agent.Stream { on_event; on_telemetry = None })
       ~on_tool_boundary:(fun _ -> Agent.Advanced.Continue)
       ~allow_model_retry:(fun ~turn:_ -> incr approvals; true)
       agent [ Text "look up a value" ]
   in
+  check bool "listener diagnostic fault exercised" fail_diagnostic !lost;
+  check int "failed diagnostic deliveries" (if fail_diagnostic then 1 else 0)
+    (Diag.delivery_failure_count () - failures);
   check int "one tool round" 1 !lookups;
   check int "no retry approval after generated content" 0 !approvals;
   check int "the second request was not replayed" 2 !calls;
@@ -3369,7 +3380,11 @@ let () =
         ; test_case
             "a throwing header listener cannot permit a retry after a tool round and first delta"
             `Quick
-            test_buffered_listener_failure_cannot_reopen_retry
+            (test_buffered_listener_failure_cannot_reopen_retry ~fail_diagnostic:false)
+        ; test_case
+            "losing the listener diagnostic cannot permit a retry after a tool round"
+            `Quick
+            (test_buffered_listener_failure_cannot_reopen_retry ~fail_diagnostic:true)
         ; test_case
             "identical narrower body terminates immediately without loop"
             `Quick

@@ -112,30 +112,6 @@ let run_exec_with_output_files
     ~capture_dir t ~cwd ~command_argv
 ;;
 
-let run_exec_with_status
-      ?stdin_content
-      ?on_stdout_chunk
-      ?on_stderr_chunk
-      ?timeout_sec
-      (t : t)
-      ~(cwd : string)
-      ~(command_argv : string list)
-  =
-  match
-    run_exec_with_status_split
-      ?stdin_content
-      ?on_stdout_chunk
-      ?on_stderr_chunk
-      ?timeout_sec
-      t
-      ~cwd
-      ~command_argv
-  with
-  | Error _ as err -> err
-  | Ok (status, stdout, stderr) ->
-    Ok (status, output_for_status ~stdout ~stderr)
-;;
-
 type exec_pipeline_stage = {
   command_argv : string list;
   cwd : string option;
@@ -180,29 +156,4 @@ let run_exec_pipeline_with_status
     ?on_stdout_chunk
     ?on_stderr_chunk
     process_stages
-;;
-
-let run_command_with_status
-      ?(ok_exit_codes = [ 0 ])
-      ~timeout_sec
-      (t : t)
-      ~(cwd : string)
-      ~(command_argv : string list)
-      ~(max_bytes : int)
-      ()
-  =
-  match command_argv with
-  | [] -> Error "run_command_with_status: command_argv is empty"
-  | head_program :: _ ->
-    (match run_exec_with_status t ~timeout_sec ~cwd ~command_argv with
-     | Error _ as err -> err
-     | Ok (st, out) ->
-       (match st with
-        | Unix.WEXITED code when List.exists (fun ok_code -> ok_code = code) ok_exit_codes
-          ->
-          let body =
-            if String.length out > max_bytes then String.sub out 0 max_bytes else out
-          in
-          Ok (st, body)
-        | Unix.WSIGNALED _ | Unix.WSTOPPED _ | WEXITED _ -> Error (format_docker_exec_error ~head_program ~st ~out)))
 ;;

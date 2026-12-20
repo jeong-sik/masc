@@ -18,8 +18,8 @@ let meta = make_meta ()
 
 module Calls = struct
   let events = ref []
-  let ok_exit_codes = ref []
-  let reset () = events := []; ok_exit_codes := []
+  let exits = ref []
+  let reset () = events := []; exits := []
   let push event = events := event :: !events
   let events () = List.rev !events
 end
@@ -56,14 +56,14 @@ module Mock_backend = struct
 
   let run_command_with_status
       ?turn_sandbox_factory:_
-      ?(ok_exit_codes = [ 0 ])
+      ?(exits = [ 0, Keeper_sandbox_read_backend.Stdout ])
       ~config:_
       ~meta:_
       ~command_argv
       ~max_bytes
       ~timeout_sec
       () =
-    Calls.ok_exit_codes := ok_exit_codes;
+    Calls.exits := exits;
     Calls.push
       (Printf.sprintf
          "run_status:%s:%d:%.1f"
@@ -74,14 +74,14 @@ module Mock_backend = struct
 
   let run_command
       ?turn_sandbox_factory:_
-      ?(ok_exit_codes = [ 0 ])
+      ?(exits = [ 0, Keeper_sandbox_read_backend.Stdout ])
       ~config:_
       ~meta:_
       ~command_argv
       ~max_bytes
       ~timeout_sec
       () =
-    Calls.ok_exit_codes := ok_exit_codes;
+    Calls.exits := exits;
     Calls.push
       (Printf.sprintf
          "run:%s:%d:%.1f"
@@ -132,7 +132,7 @@ let test_mock_backend_forwards_command_contract () =
   Calls.reset ();
   (match
      Runner.run_command_with_status
-       ~ok_exit_codes:[ 0; 1 ]
+       ~exits:[ 0, Stdout; 1, Status_only ]
        ~config
        ~meta
        ~command_argv:[ "rg"; "needle"; "/container/repo" ]
@@ -147,12 +147,13 @@ let test_mock_backend_forwards_command_contract () =
        (Keeper_alerting_path.process_status_to_json status |> Yojson.Safe.to_string)
        output
    | Error msg -> Alcotest.failf "unexpected error: %s" msg);
-  Alcotest.(check (list int)) "status ok exits" [ 0; 1 ] !(Calls.ok_exit_codes);
+  Alcotest.(check bool) "the caller selects each accepted payload" true
+    (Keeper_sandbox_read_backend.[ 0, Stdout; 1, Status_only ] = !(Calls.exits));
   Alcotest.(check (result string string))
     "run command"
     (Ok "mock stdout")
     (Runner.run_command
-       ~ok_exit_codes:[ 0 ]
+       ~exits:[ 0, Stdout ]
        ~config
        ~meta
        ~command_argv:[ "cat"; "/container/file" ]

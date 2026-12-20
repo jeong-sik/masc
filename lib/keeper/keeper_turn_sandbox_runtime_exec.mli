@@ -52,13 +52,3 @@ val run_exec_pipeline_with_status :
   cwd:string ->
   stages:exec_pipeline_stage list ->
   (Unix.process_status * string * string, string) result
-
-val run_command_with_status :
-  ?ok_exit_codes:int list ->
-  timeout_sec:float ->
-  t ->
-  cwd:string ->
-  command_argv:string list ->
-  max_bytes:int ->
-  unit ->
-  (Unix.process_status * string, string) result

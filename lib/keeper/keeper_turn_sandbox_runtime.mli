@@ -383,16 +383,6 @@ val run_argv_with_stdin_and_status_split :
     operations because one-shot sandbox startup paths need the same execution
     boundary before a reusable container exists. *)
 
-val run_command_with_status :
-  ?ok_exit_codes:int list ->
-  timeout_sec:float ->
-  t ->
-  cwd:string ->
-  command_argv:string list ->
-  max_bytes:int ->
-  unit ->
-  (Unix.process_status * string, string) result
-
 val exec_argv :
   ?stdin:bool ->
   ?timeout_sec:float ->

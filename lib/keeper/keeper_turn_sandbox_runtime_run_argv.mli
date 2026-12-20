@@ -1,5 +1,5 @@
 (** How the runtime spawns a process and reads its answer: the container
-    spelling of a host path, the message of a failed docker exec, the scrubbed
+    spelling of a host path, the scrubbed
     environment and the descriptor accounting every spawn shares, the argv
     runners with split output, stdin and pipelines, the runner of the build
     link requests, and the creation of the policy network with the gateway read
@@ -12,9 +12,6 @@ open Keeper_turn_sandbox_runtime_record
 val container_path_of_host :
   t ->
   host_path:string -> (string, string) result
-
-val format_docker_exec_error :
-  head_program:string -> st:Unix.process_status -> out:string -> string
 
 val sandbox_environment : unit -> string array
 

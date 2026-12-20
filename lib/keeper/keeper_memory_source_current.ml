@@ -477,12 +477,11 @@ let read_endpoint_source ~config ~meta ~resolved =
     (* Raw bytes: the text capture keeps only a bounded head and tail, which
        would hash text the file does not hold. The command bounds its own
        output with head -c. *)
-    Keeper_sandbox_read_backend.run_command_with_capture
+    Keeper_sandbox_read_backend.run_command_bytes
       ~ok_exit_codes:(0 :: Keeper_sandbox_read_backend.confined_open_exits)
       ~config
       ~meta
       ~command_argv:(endpoint_source_argv ~confined ~max_bytes:fetch_bytes)
-      ~max_bytes:None
       ~timeout_sec
       ()
     |> endpoint_source_read_of_outcome

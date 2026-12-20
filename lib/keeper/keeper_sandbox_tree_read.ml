@@ -162,12 +162,11 @@ let list ~config ~(meta : Keeper_meta_contract.keeper_meta) ~host_path ~max_byte
   | Error detail -> Error (Unreadable detail)
   | Ok { Keeper_sandbox_read_backend.path; root } ->
     (match
-       Keeper_sandbox_read_backend.run_command_with_capture
+       Keeper_sandbox_read_backend.run_command_bytes
          ~ok_exit_codes:(0 :: List.map exit_of_list_refusal list_refusals)
          ~config
          ~meta
          ~command_argv:(list_argv ~root ~dir:path ~max_bytes)
-         ~max_bytes:None
          ~timeout_sec
          ()
      with
@@ -212,12 +211,11 @@ let read_prefix ~config ~(meta : Keeper_meta_contract.keeper_meta) ~host_path ~m
   | Error detail -> Error (Unreadable detail)
   | Ok { Keeper_sandbox_read_backend.path; root } ->
     (match
-       Keeper_sandbox_read_backend.run_command_with_capture
+       Keeper_sandbox_read_backend.run_command_bytes
          ~ok_exit_codes:(0 :: Keeper_sandbox_read_backend.confined_open_exits)
          ~config
          ~meta
          ~command_argv:(read_prefix_argv ~root ~path ~max_bytes)
-         ~max_bytes:None
          ~timeout_sec
          ()
      with

@@ -34,7 +34,7 @@ let prepare ~hooks (tool : Mcp_protocol.Mcp_types.tool) =
         loop ((hook, schema) :: checks) rest in
   loop [] hooks
 let check t schema value =
-  Lane_addon_action.validate_value ~schema ~name:t.name value |> Result.map (fun _ -> ())
+  Lane_addon_action.validate_input ~schema ~name:t.name value |> Result.map (fun _ -> ())
 let before_call t arguments =
   List.fold_left (fun result (hook, schema) ->
     let* () = result in

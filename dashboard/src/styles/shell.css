@@ -362,45 +362,51 @@
   opacity: 0.72;
 }
 
-/* Attached Lane Add-on bar rendered below the slim Top Bar so L1 subtabs keep full width (#56660). */
+/* The installation picker opens in flow. It never covers a control in the detail pane. */
 .ap-addon-menu {
   flex: none;
   width: 100%;
-  height: 36px;
   margin-block: 0;
-  padding: 0 var(--sp-3);
-  gap: var(--sp-2);
+  min-width: 0;
   background: var(--bg-1);
   border-bottom: 1px solid var(--line-1);
-  z-index: calc(var(--z-sticky) - 1);
 }
-
+.ap-addon-menu > summary {
+  cursor: pointer; padding: var(--sp-2) var(--sp-3);
+  color: var(--fg-1); font-size: var(--fs-12); font-weight: 600;
+}
+.ap-addon-menu > summary span { margin-left: var(--sp-2); color: var(--fg-2); font-weight: 450; }
+.ap-addon-menu > nav {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px,100%), 1fr));
+  gap: var(--sp-3); max-height: min(42vh, 320px); overflow: auto; padding: var(--sp-3);
+}
 .ap-addon-group {
-  display: inline-flex;
-  align-items: center;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
   gap: var(--sp-1);
-  padding-inline-end: var(--sp-2);
-  border-inline-end: 1px solid var(--line-1);
-}
-
-.ap-addon-group:last-child {
-  border-inline-end: none;
-  padding-inline-end: 0;
 }
 
 .ap-addon-group-label {
-  color: var(--fg-3);
-  font-size: var(--fs-11);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+  font-weight: 650;
+  padding-inline: var(--sp-2);
   white-space: nowrap;
 }
 
 .ap-addon-link {
-  color: var(--fg-2);
+  display: flex; align-items: center; justify-content: space-between;
+  gap: var(--sp-2); padding: var(--sp-2); min-height: 32px;
+  color: var(--fg-1); text-decoration: none;
+  font-size: var(--fs-13); border-radius: var(--radius-md);
+  overflow-wrap: anywhere;
 }
+.ap-addon-link:hover, .ap-addon-link.is-active { background: var(--bg-3); }
+.ap-addon-link:focus-visible, .ap-addon-menu > summary:focus-visible { outline: 2px solid var(--info-fg); outline-offset: -2px; }
 
 .ap-addon-presence {
-  font-size: var(--fs-10);
-  line-height: 1;
+  flex: none; color: var(--fg-2); font-size: var(--fs-11);
 }
 
 .ap-addon-presence.is-live {

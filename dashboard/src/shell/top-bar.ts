@@ -634,6 +634,14 @@ export function TopBar(): ReactElement {
     && !mobile
     && evaluateRouteAccess(route.access, session).allowed
   const addonMenu = showAddonMenu ? laneAddonMenu.value : []
+  const addonShortcuts = useRef<HTMLDetailsElement>(null)
+  const installations = addonMenu.flatMap(group => group.entries)
+  const closeShortcuts = () => {
+    const details = addonShortcuts.current
+    if (!details?.open) return
+    details.open = false
+    details.querySelector('summary')?.focus({ preventScroll: true })
+  }
 
   // A phone on its side has a bar too short for a row of tabs under it and room in
   // its top bar, so the tabs sit there. One Keeper keeps them below: its top bar is hidden.
@@ -823,38 +831,48 @@ export function TopBar(): ReactElement {
       </div>
     </header>
       ${addonMenu.length > 0 && html`
-        <nav className="ap-subtabs ap-addon-menu" aria-label="붙은 Lane Add-on" data-testid="addon-instance-menu">
+        <details ref=${addonShortcuts} className="ap-addon-menu" data-testid="addon-instance-menu"
+          onKeyDown=${(event: KeyboardEvent) => {
+            if (event.key === 'Escape' && addonShortcuts.current?.open) {
+              event.stopPropagation()
+              closeShortcuts()
+            }
+          }}>
+          <summary>분류별 바로가기 <span>등록된 플러그인 ${installations.length}개</span></summary>
+          <nav aria-label="등록된 플러그인">
           ${addonMenu.map((group) => html`
             <div key=${group.category} className="ap-addon-group" data-addon-category=${group.category} role="group" aria-label=${`Add-on 묶음: ${group.label}`}>
               <span className="ap-addon-group-label" aria-hidden="true"><${LaneAddonCategoryTitled} category=${group.category}>${group.label}<//></span>
               ${group.entries.map((entry) => {
                 const path = entityPath(ROUTE.lanesAddons, entry.installationId)
                 const active = route.entityId === entry.installationId
+                const duplicate = installations.some(other => other.installationId !== entry.installationId && other.title === entry.title)
+                const label = !entry.enabled ? '사용 중지' : entry.live ? '연결됨' : '연결 대기'
                 return html`
                   <a
                     key=${entry.installationId}
                     href=${`#${path}`}
-                    className=${`ap-subtab ap-addon-link${active ? ' is-active' : ''}`}
+                    className=${`ap-addon-link${active ? ' is-active' : ''}`}
                     aria-current=${active ? 'page' : undefined}
                     data-subtab=${`addon:${entry.installationId}`}
                     data-addon-instance=${entry.instanceId ?? undefined}
-                    title=${`${entry.title} — ${entry.instanceId ?? '미부착'}`}
+                    title=${`${entry.title} · ${entry.installationId} · ${label}`}
                     onClick=${(event: ReactMouseEvent) => {
                       if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
                       event.preventDefault()
+                      closeShortcuts()
                       navigate(path)
                     }}
                   >
-                    <span>${entry.title}</span>
-                    ${entry.live
-                      ? html`<span className="ap-addon-presence is-live" title="live">●</span>`
-                      : html`<span className="ap-addon-presence" title="retained">○</span>`}
+                    <span>${entry.title}${duplicate && ` · ${entry.installationId}`}</span>
+                    <span className=${`ap-addon-presence${entry.live && entry.enabled ? ' is-live' : ''}`}>${label}</span>
                   </a>
                 `
               })}
             </div>
           `)}
-        </nav>
+          </nav>
+        </details>
       `}
       ${!tabsInBar && mobileSubtabs}
       ${keeperDetail && route.entityId && (() => {

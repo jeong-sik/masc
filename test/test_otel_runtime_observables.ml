@@ -47,6 +47,26 @@ let test_core_samples_always_present () =
   | None -> fail "unreachable"
   | Some s -> check bool "dropped is a counter" true (s.kind = Otel_metrics.Counter)
 
+let test_provider_diag_delivery_failures () =
+  let module Diag = Llm_provider.Diag in
+  let name = Masc.Otel_metric_store.metric_provider_diag_delivery_failures in
+  let read () =
+    match find name (Obs.For_testing.samples ()) with
+    | Some { kind = Otel_metrics.Counter; labels = []; value; _ } -> value
+    | None | Some _ -> fail "expected an unlabeled provider diagnostic failure counter"
+  in
+  let before = read () in
+  let emit exn =
+    Diag.with_sink (fun _ ~ctx:_ _ -> raise exn)
+      (fun () -> Diag.warn "test" "observer failed")
+  in
+  emit (Failure "sink unavailable");
+  let exception Cancel in
+  (match emit (Fun.Finally_raised (Eio.Cancel.Cancelled Cancel)) with
+   | exception Fun.Finally_raised (Eio.Cancel.Cancelled Cancel) -> ()
+   | () -> fail "the sink swallowed cancellation");
+  check (float 0.) "ordinary failure counted once" (before +. 1.) (read ())
+
 let test_bus_and_pool_absent_without_subsystems () =
   let names = sample_names (Obs.For_testing.samples ()) in
   List.iter
@@ -178,6 +198,8 @@ let () =
   run "otel_runtime_observables"
     [ ( "samples"
       , [ test_case "core samples always present" `Quick test_core_samples_always_present
+        ; test_case "diagnostic sink failure is visible and cancellation propagates" `Quick
+            test_provider_diag_delivery_failures
         ; test_case "bus/pool absent without subsystems" `Quick
             test_bus_and_pool_absent_without_subsystems
         ; test_case "refresh withdraws a removed store's total" `Quick

@@ -2022,11 +2022,9 @@ let check_event_bus_contracts bus snapshot =
     "join all labels in any order and preserve zero, missing and contract order"
     [ (16, 2), (Some 0, None); (32, 4), (None, Some 64) ] contracts
 
-(* 16. Query.runtimeObservables serves all 18 metric names, decimal-string store
+(* 16. Query.runtimeObservables serves all sampled metric families, decimal-string store
        byte counts, partial/unavailable enum reasons, and RBAC denies Player. *)
 let test_runtime_observables_query_and_coverage () =
-  Alcotest.(check int) "18 served metric names" 18
-    (List.length Graphql_api.runtime_observable_served_metric_names);
   List.iter
     (fun (s : Otel_metrics.sample) ->
       Alcotest.(check bool)
@@ -2054,6 +2052,12 @@ let test_runtime_observables_query_and_coverage () =
       if Sys.file_exists blob_link then Unix.unlink blob_link)
     (fun () ->
       Masc.Otel_runtime_observables.For_testing.reset_store_cache ();
+      let before =
+        exec_ok ~config ~allow_mutations:false
+          "{ runtimeObservables { providerDiagnosticFailuresTotal } }" in
+      let fields = Yojson.Safe.Util.(before |> member "data" |> member "runtimeObservables" |> to_assoc) in
+      Alcotest.(check bool) "the provider counter is present but unobserved before startup" true
+        (List.assoc_opt "providerDiagnosticFailuresTotal" fields = Some `Null);
       ignore
         (Masc.Otel_runtime_observables.For_testing.write_samples_to_store
            ~elapsed:(fun () -> 50.0) ~wall_time:(fun () -> 50.0)

@@ -3,7 +3,8 @@ module Arg = Schema.Arg
 module String_map = Map.Make (String)
 
 let metric_names : string list =
-  [ Otel_metric_store.metric_console_sink_dropped
+  [ Otel_metric_store.metric_provider_diag_delivery_failures
+  ; Otel_metric_store.metric_console_sink_dropped
   ; Otel_metric_store.metric_console_sink_queue_depth
   ; Otel_metric_store.metric_transition_audit_queue_depth
   ; Otel_metric_store.metric_fd_open
@@ -77,6 +78,7 @@ type runtime_pool_metrics = {
 type snapshot = {
   ro_last_write_unixtime : float option;
   ro_age_seconds : float option;
+  ro_provider_diagnostic_failures_total : string option;
   ro_console_sink : runtime_console_sink_metrics;
   ro_transition_audit : runtime_transition_audit_metrics;
   ro_fd : runtime_fd_metrics;
@@ -86,7 +88,21 @@ type snapshot = {
 }
 
 let metric_label (m : Otel_metric_store.metric) key = List.assoc_opt key m.labels
-let opt_int = Option.map int_of_float
+
+let count = function
+  | Some n when Float.is_finite n && Float.is_integer n && n >= 0. -> Some n
+  | Some _ | None -> None
+
+(* Nullable GraphQL Int fields cannot transport larger counts. New
+   process-lifetime totals use decimal text, as store byte counts do. *)
+let opt_int value =
+  match count value with
+  | Some n when n <= Int32.to_float Int32.max_int -> Some (int_of_float n)
+  | Some _ | None -> None
+
+let decimal_count value =
+  Option.map (fun n -> if n = 0. then "0" else Printf.sprintf "%.0f" n) (count value)
+
 
 let compare_label_pair (k1, v1) (k2, v2) =
   match String.compare k1 k2 with
@@ -247,6 +263,8 @@ let project ~now ~stores metrics =
   {
     ro_last_write_unixtime = last_write;
     ro_age_seconds = age_seconds;
+    ro_provider_diagnostic_failures_total =
+      decimal_count (unlabeled_value Otel_metric_store.metric_provider_diag_delivery_failures);
     ro_console_sink;
     ro_transition_audit;
     ro_fd = fd_metrics rows unlabeled_value;
@@ -577,6 +595,11 @@ let make_field ~read =
             ~args:Arg.[]
             ~resolve:(fun _ (s : snapshot) ->
               s.ro_age_seconds)
+        ; Schema.field "providerDiagnosticFailuresTotal"
+            ~typ:Schema.string
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot) ->
+              s.ro_provider_diagnostic_failures_total)
         ; Schema.field "consoleSink"
             ~typ:(Schema.non_null (runtime_console_sink_metrics_typ ()))
             ~args:Arg.[]

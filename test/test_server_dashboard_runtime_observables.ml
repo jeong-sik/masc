@@ -41,6 +41,7 @@ let runtime_observables_query =
       runtimeObservables {
         lastWriteUnixtime
         ageSeconds
+        providerDiagnosticFailuresTotal
         consoleSink { queueDepth droppedTotal }
         transitionAudit { queueDepth }
         stores {
@@ -120,6 +121,28 @@ let store_read_of id entry =
   match member "read" entry with
   | Some (`Assoc _ as read) -> read
   | Some _ | None -> failf "store %s missing read union" id
+;;
+
+let test_diagnostic_failures_follow_the_sample () =
+  let module Diag = Llm_provider.Diag in
+  with_temp_masc_root (fun root ->
+    let read () =
+      match member "providerDiagnosticFailuresTotal" (fetch_runtime_observables ~root) with
+      | Some (`String value) -> value
+      | Some _ | None -> fail "expected a decimal diagnostic failure count" in
+    let write () =
+      ignore (Obs.For_testing.write_samples_to_store ~masc_root:root () : int) in
+    let initial = Diag.delivery_failure_count () in
+    let before = string_of_int initial and after = string_of_int (initial + 1) in
+    write ();
+    check string "the first sample reflects the current count" before (read ());
+    Diag.with_sink (fun _ ~ctx:_ _ -> failwith "fixture sink unavailable")
+      (fun () -> Diag.warn "test" "one delivery");
+    check string "reads retain the last sample" before (read ());
+    write ();
+    check string "failed delivery reaches GraphQL" after (read ());
+    write ();
+    check string "a refresh does not double count" after (read ()))
 ;;
 
 let test_endpoint_serves_written_cells () =
@@ -247,6 +270,8 @@ let () =
             "every writer sample name is served"
             `Quick
             test_every_sample_name_is_served
+        ; test_case "diagnostic failures follow committed samples" `Quick
+            test_diagnostic_failures_follow_the_sample
         ; test_case
             "GraphQL serves written cells"
             `Quick

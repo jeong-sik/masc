@@ -11,7 +11,7 @@ Extract Inlined Constant Init.Nat.mul => "( * )".
 Extract Inlined Constant Init.Nat.div => "(/)".
 Extract Inlined Constant Init.Nat.modulo => "(mod)".
 Extract Inlined Constant Init.Nat.ltb => "(<)".
-Set Extraction Optimize.
+Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "tool_rank_laws.ml" rank route.

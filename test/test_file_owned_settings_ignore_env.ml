@@ -139,6 +139,7 @@ let file_owned_keys =
   ; "maintenance.pulse_interval_sec"
   ; "maintenance.repo_sync_interval_sec"
   ; "maintenance.runtime_manifest_retention_days"
+  ; "maintenance.terminal_schedule_retention_days"
   ; "transport.max_body_bytes"
   ; "transport.ws_max_inbound_frame_bytes"
   ; "transport.ws_max_inbound_message_bytes"
@@ -179,6 +180,7 @@ let file_owned_keys =
   ; "web_search.fallbacks"
   ; "web_search.timeout_sec"
   ; "web_search.cache_ttl_sec"
+  ; "web_search.searxng_image"
   ; "lane_addons.control_command_timeout_sec"
   ; "dashboard.keeper_action_stale_sec"
   ; "dashboard.execution_timeout_sec"
@@ -419,6 +421,7 @@ let refused_meanings =
   ; "web_search.searxng_url", "[web_search]\nsearxng_url = \"ftp://search.example\"\n"
   ; ( "web_search.searxng_url"
     , "[web_search]\nsearxng_url = \"http://user:secret@search.example\"\n" )
+  ; "web_search.searxng_image", "[web_search]\nsearxng_image = \" \"\n"
   ]
 ;;
 

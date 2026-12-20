@@ -338,6 +338,10 @@ schedule_runner_interval_sec = 15.0
 # Days of Keeper runtime manifest JSONL trace files kept, 0 or more; 0 keeps
 # everything forever, and 1 or more prunes files older than that many days.
 runtime_manifest_retention_days = 0
+# Days a finished schedule stays in the schedule ledger after the wake that
+# ended it, at least 1. Runtime parameter schedule.terminal_retention_days
+# overrides this live (1 to 365).
+terminal_schedule_retention_days = 7
 
 # Operator snapshot cache.
 [operator]
@@ -632,6 +636,9 @@ timeout_sec = 15
 # matches the Hermes and OpenClaw web-tool cache window; the earlier 30 seconds
 # expired before a Keeper research loop could repeat a query inside one turn.
 cache_ttl_sec = 900.0
+# Pinned SearXNG container image (dated tag + digest) used by sandbox setup
+# actions and scripts/searxng-local.sh.
+searxng_image = "ghcr.io/searxng/searxng:2026.10.13-22c64b8d3@sha256:9b61996edcc679fb6665290f95fda15389a14eda6060e41a25c63ab2758f2436"
 
 [typesafeai]
 # TypeSafe AI (System One Jev): the Board attention judgment and the opt-in

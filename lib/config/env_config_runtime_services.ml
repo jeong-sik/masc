@@ -99,6 +99,15 @@ module Maintenance = struct
       if days > 0 then Prune_after_days days else Retain_forever
     in
     get_retention_days ~default runtime_manifest_retention_days_env
+
+  let terminal_schedule_retention_days_env = "MASC_TERMINAL_SCHEDULE_RETENTION_DAYS"
+  let terminal_schedule_retention_days_toml_key = "maintenance.terminal_schedule_retention_days"
+
+  let terminal_schedule_retention_days () =
+    max 1
+      (get_int
+         ~default:(Shipped_runtime_toml.int terminal_schedule_retention_days_toml_key)
+         terminal_schedule_retention_days_env)
 end
 
 (** {1 Telemetry} *)

@@ -326,6 +326,16 @@ module Tools : sig
   val web_search_cache_ttl_sec : unit -> float
   (** Seconds a web-search or web-fetch result stays cached, read the same
       way. *)
+
+  val web_search_searxng_image_env : string
+  val web_search_searxng_image_toml_key : string
+
+  val validate_searxng_image : string -> (unit, string) result
+  (** Reject blank SearXNG container image references. *)
+
+  val web_search_searxng_image : unit -> string
+  (** Pinned SearXNG container image reference from TOML
+      [web_search.searxng_image], falling back to {!Shipped_runtime_toml}. *)
 end
 
 (** {1 OpenTelemetry} *)

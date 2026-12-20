@@ -4878,6 +4878,7 @@
   ../scripts/memory_os_judge_eval.py
   ../scripts/msx-fetch-homebrew-carts.sh
   ../scripts/probe-structured-output-enforcement.py
+  ../config/runtime.toml
   ../scripts/searxng-local.sh)
  (action
   (run python3 %{dep:test_scripts_require_base_path.py})))

@@ -72,12 +72,13 @@ let test_stream_on_sync_provider () =
         Some { Llm_provider.Capabilities.default_capabilities with supports_native_streaming = false }
     }
   in
+  let original = text_response () in
   let calls = ref 0 in
   let transport =
     Llm_provider.Llm_transport.custom
       { complete_sync = (fun _ ->
           incr calls;
-          { response = Ok (text_response ()); latency_ms = None })
+          { response = Ok original; latency_ms = None })
       ; complete_stream = (fun ?on_telemetry:_ ~on_event:_ _ -> Alcotest.fail "native stream")
       }
   in
@@ -93,6 +94,9 @@ let test_stream_on_sync_provider () =
   | Error error -> Alcotest.fail (Error.to_string error)
   | Ok response ->
     check_int "one sync dispatch" 1 !calls;
+    check_bool "sync provider response preserved" true
+      (original.id = response.id && original.content = response.content
+       && original.stop_reason = response.stop_reason);
     let open Llm_provider.Types in
     check_bool "original response starts, emits its text and completes" true
       (match List.rev !events with

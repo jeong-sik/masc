@@ -1230,16 +1230,9 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       | Session_store.Not_superseding_input_rejection -> !minimal_anchor_only_latched
     in
     let* native_posture =
-      Host.resolve_native_posture
-        ~posture_source:
-          (Runtime_native_tools.posture_source_of_required required_native_posture)
-        ~base_path
-        ~keeper_name
-        ~client_label:"Claude Code"
-        ~default:Runtime_native_tools.claude_code_default
-        ~none_supported:
-          (Runtime_execution.own_tools_closed
-             (Runtime_execution.own_tools ~measured:None (Claude_code config)))
+      Keeper_native_posture.resolve ~base_path ~keeper_name
+        ~posture_source:(Runtime_native_tools.posture_source_of_required required_native_posture)
+        (Keeper_native_posture.claude_code config)
     in
     (* Claude Code reads without asking inside its cwd and, under
        [--permission-mode dontAsk], refuses a read outside it. The base path

@@ -318,136 +318,53 @@ let no_loaded_route () =
     , "no runtime is loaded and this keeper has no runtime assignment" )
 ;;
 
-let ordered_candidate_ids_of_route ~keeper_name route =
-  let append_unique acc id =
-    if List.exists (String.equal id) acc then acc else acc @ [ id ]
-  in
-  let entry = Runtime.entry_runtime_id_of_route ~keeper_name route in
-  let lane_ids =
-    match Runtime.resolve_assignment route with
-    | `Lane lane ->
-      Runtime.lane_walk ~keeper_name ~spill:(Runtime.spill_of_keeper ~keeper_name) lane
-      |> Runtime_lane.walk_ids
-    | `Unavailable _ | `Missing -> []
-  in
-  let seed =
-    match entry with
-    | Some binding -> [ binding ]
-    | None ->
-      (match lane_ids with
-       | _ :: _ -> []
-       | [] -> [ route ])
-  in
-  List.fold_left append_unique seed lane_ids
+(* A lane already owns its entry order, including keeper rotation and the
+   context floor for spares. Never combine heads from two catalog reads. *)
+let candidate_ids ~keeper_name route =
+  match Runtime.resolve_assignment route with
+  | `Lane lane ->
+    Runtime.lane_walk ~keeper_name ~spill:(Runtime.spill_of_keeper ~keeper_name) lane
+    |> Runtime_lane.walk_ids
+  | `Unavailable _ | `Missing -> [ route ]
 ;;
 
-let resolve_native_posture ~base_path ~keeper_name (runtime : Runtime_instance.t) =
-  match runtime.execution with
-  | Runtime_execution.Agent_core _ -> Ok None
-  | Runtime_execution.Claude_code _ ->
-    Keeper_official_client_host.resolve_native_posture
-      ~posture_source:Runtime_native_tools.Declared_on_disk
-      ~base_path
-      ~keeper_name
-      ~client_label:"Claude Code"
-      ~default:Runtime_native_tools.claude_code_default
-      ~none_supported:true
-    |> Result.map Option.some
-  | Runtime_execution.Codex_app_server _ ->
-    Keeper_official_client_host.resolve_native_posture
-      ~posture_source:Runtime_native_tools.Declared_on_disk
-      ~base_path
-      ~keeper_name
-      ~client_label:"Codex"
-      ~default:Runtime_native_tools.codex_default
-      ~none_supported:false
-    |> Result.map Option.some
-  | Runtime_execution.Acp config ->
-    Keeper_official_client_host.resolve_native_posture
-      ~posture_source:Runtime_native_tools.Declared_on_disk
-      ~base_path
-      ~keeper_name
-      ~client_label:("ACP(" ^ Runtime_acp_client.driver_to_string config.driver ^ ")")
-      ~default:Runtime_native_tools.Native_none
-      ~none_supported:
-        (Runtime_execution.own_tools_closed
-           (Runtime_execution.own_tools ~measured:None runtime.execution))
-    |> Result.map Option.some
-;;
-
-let resolve_runtime_and_posture ~base_path ~keeper_name
-    ~(profile_defaults : Keeper_types_profile.keeper_profile_defaults) =
+let resolve_runtime_and_posture ~keeper_name ~declared =
+  let module Native = Keeper_native_posture in
+  let project id (runtime : Runtime_instance.t) =
+    Native.surface ~keeper_name ~declared runtime.execution
+    |> Result.map (fun posture -> id, runtime, posture)
+    |> Result.map_error (fun error -> "native_posture_rejected", Agent_core.Error.to_string error)
+  in
   match Keeper_meta_contract.runtime_route_of_keeper_name keeper_name with
   | None -> Error (no_loaded_route ())
   | Some route ->
-    (* The assignment is a routing label. A posture belongs to a binding, and
-       the binding this keeper opens first is the route's entry candidate — the
-       same rule [Keeper_unified_turn_pre_dispatch.build_runtime_execution]
-       uses to size the turn. When the workspace requires [native = "none"]
-       and the profile allows fallback (unset or explicit ["none"]), skip
-       unclosed candidates before calling [resolve_native_posture] so no
-       misleading degradation warning/event or gate mutation fires for a
-       skipped candidate. *)
-    let runtime_not_concrete () =
+    let missing () =
       Error
         ( "runtime_not_concrete"
         , Printf.sprintf
             "runtime assignment %S resolves to no materialized binding; no exact official-client posture can be projected"
             route )
     in
-    let is_unclosed (runtime : Runtime_instance.t) =
-      not
-        (Runtime_execution.own_tools_closed
-           (Runtime_execution.own_tools ~measured:None runtime.execution))
-    in
-    (match ordered_candidate_ids_of_route ~keeper_name route with
-     | [] -> runtime_not_concrete ()
-     | head_id :: rest_ids ->
-       (match Runtime.get_runtime_by_id head_id with
-        | None -> runtime_not_concrete ()
-        | Some head_runtime ->
-          let profile_allows_fallback =
-            match profile_defaults.native_tool_posture with
-            | None | Some Runtime_native_tools.Native_none -> true
-            | Some
-                ( Runtime_native_tools.Native_read
-                | Runtime_native_tools.Native_full ) -> false
-          in
-          let try_head () =
-            match resolve_native_posture ~base_path ~keeper_name head_runtime with
-            | Ok native_posture -> Ok (head_id, head_runtime, native_posture)
-            | Error head_error ->
-              Error
-                ( "native_posture_rejected"
-                , Agent_core.Error.to_string head_error )
-          in
-          if
-            is_unclosed head_runtime
-            && profile_allows_fallback
-            && Keeper_official_client_host.workspace_requires_native_none ~keeper_name
-          then (
-            let rec find_fallback = function
-              | [] -> try_head ()
-              | candidate_id :: remaining ->
-                (match Runtime.get_runtime_by_id candidate_id with
-                 | None -> find_fallback remaining
-                 | Some candidate_runtime ->
-                   if is_unclosed candidate_runtime
-                   then find_fallback remaining
-                   else
-                     (match
-                        resolve_native_posture
-                          ~base_path
-                          ~keeper_name
-                          candidate_runtime
-                      with
-                      | Ok native_posture ->
-                        Ok (candidate_id, candidate_runtime, native_posture)
-                      | Error _ -> find_fallback remaining))
-            in
-            find_fallback rest_ids)
-          else
-            try_head ()))
+    match candidate_ids ~keeper_name route with
+    | [] -> missing ()
+    | first :: rest ->
+      match Runtime.get_runtime_by_id first with
+      | None -> missing ()
+      | Some head ->
+        let rec fallback = function
+          | [] -> project first head
+          | id :: tail ->
+            match Runtime.get_runtime_by_id id with
+            | Some runtime when Native.supports_none runtime.execution ->
+              (match project id runtime with
+               | Ok _ as admitted -> admitted
+               | Error _ -> fallback tail)
+            | None | Some _ -> fallback tail
+        in
+        if not (Native.supports_none head.execution) && Native.allows_none declared
+           && Native.workspace_requires_native_none ~keeper_name
+        then fallback rest
+        else project first head
 ;;
 
 let runtime_tool_delivery (runtime : Runtime_instance.t) =
@@ -504,10 +421,7 @@ let resolve ~config ~keeper_name =
      | Error error -> unavailable keeper_name error
      | Ok skill_snapshot ->
           (match
-             resolve_runtime_and_posture
-               ~base_path:config.base_path
-               ~keeper_name
-               ~profile_defaults
+             resolve_runtime_and_posture ~keeper_name ~declared:profile_defaults.native_tool_posture
            with
            | Error error -> unavailable keeper_name error
            | Ok (runtime_id, runtime, native_posture) ->

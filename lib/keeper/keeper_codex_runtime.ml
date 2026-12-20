@@ -1250,20 +1250,6 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       | Keeper_official_client_session_store.Not_superseding_input_rejection ->
         !minimal_anchor_only_latched
     in
-    let posture_source =
-      Runtime_native_tools.posture_source_of_required required_native_posture
-    in
-    (* A [none] the program asks for is to be kept on a Codex client that was
-       measured to ask first. A [none] the Keeper's TOML declares runs at
-       [read] on Codex, as before. No caller passes a judgement yet, so this
-       is [false] for every turn today. *)
-    let none_supported =
-      Runtime_execution.own_tools_closed
-        (Runtime_execution.own_tools ~measured:None (Codex_app_server config))
-      && (match posture_source with
-          | Runtime_native_tools.Program_defined _ -> true
-          | Runtime_native_tools.Declared_on_disk -> false)
-    in
     (* Before the plan is read. A moved surface has to change thread_mode and
        the ordinal too, not just what the store writes, or the adapter asks the
        provider to resume a thread the store has already replaced.
@@ -1271,13 +1257,9 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
        validates forced tool choice -- so hashing the input here is the digest
        that reaches [claim]. *)
     let* native_posture =
-      Host.resolve_native_posture
-        ~posture_source
-        ~base_path
-        ~keeper_name
-        ~client_label:"Codex"
-        ~default:Runtime_native_tools.codex_default
-        ~none_supported
+      Keeper_native_posture.resolve ~base_path ~keeper_name
+        ~posture_source:(Runtime_native_tools.posture_source_of_required required_native_posture)
+        (Keeper_native_posture.codex config)
     in
     (* Built-in reads do not pass masc: their writers go on the session
        record before the turn runs (RFC a-turn-that-read-others-text-asks-before-acting-outward §3.5).

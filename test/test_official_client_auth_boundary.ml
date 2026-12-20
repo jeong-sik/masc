@@ -358,7 +358,7 @@ let test_acp_cwd_by_posture () =
 ;;
 
 (* What each host is told about its native tools under the ACP default,
-   none (keeper_acp_runtime.ml resolve_native_posture ~default:Native_none). *)
+   none (Keeper_native_posture.acp). *)
 let test_acp_none_hands_no_native_read () =
   let none = Runtime_native_tools.Native_none in
   check bool "Muse: run.toolset lists no native tool" true

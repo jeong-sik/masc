@@ -3,6 +3,7 @@ open Masc
 
 module Effort = Llm_provider.Reasoning_effort
 module Host = Keeper_official_client_host
+module Posture = Keeper_native_posture.For_testing
 
 (* A System with no amendments, as a turn without a basis issues it. *)
 let system_of_text text =
@@ -1814,13 +1815,13 @@ let expect_admit label expected result =
 
 let test_native_full_requires_yolo () =
   expect_admit "full under Auto is refused" false
-    (Host.admit_native_posture
+    (Posture.admit_native_posture
        ~posture:Runtime_native_tools.Native_full
        ~approval_mode:Keeper_tool_approval_mode.Auto
        ~none_supported:true
        ~client_label:"Claude Code");
   (match
-     Host.admit_native_posture
+     Posture.admit_native_posture
        ~posture:Runtime_native_tools.Native_full
        ~approval_mode:Keeper_tool_approval_mode.Auto
        ~none_supported:true
@@ -1831,7 +1832,7 @@ let test_native_full_requires_yolo () =
      check bool "refusal names the yolo requirement" true
        (String_util.contains_substring detail "yolo"));
   expect_admit "full under Yolo is admitted" true
-    (Host.admit_native_posture
+    (Posture.admit_native_posture
        ~posture:Runtime_native_tools.Native_full
        ~approval_mode:Keeper_tool_approval_mode.Yolo
        ~none_supported:true
@@ -1840,19 +1841,19 @@ let test_native_full_requires_yolo () =
 
 let test_native_none_needs_client_support () =
   expect_admit "none is refused where built-ins cannot be disabled" false
-    (Host.admit_native_posture
+    (Posture.admit_native_posture
        ~posture:Runtime_native_tools.Native_none
        ~approval_mode:Keeper_tool_approval_mode.Auto
        ~none_supported:false
        ~client_label:"Codex");
   expect_admit "Antigravity none is refused" false
-    (Host.admit_native_posture
+    (Posture.admit_native_posture
        ~posture:Runtime_native_tools.Native_none
        ~approval_mode:Keeper_tool_approval_mode.Auto
        ~none_supported:false
        ~client_label:"Antigravity");
   expect_admit "none is admitted where the client supports it" true
-    (Host.admit_native_posture
+    (Posture.admit_native_posture
        ~posture:Runtime_native_tools.Native_none
        ~approval_mode:Keeper_tool_approval_mode.Auto
        ~none_supported:true
@@ -1861,19 +1862,31 @@ let test_native_none_needs_client_support () =
 
 let test_native_read_is_effect_free_and_admitted () =
   expect_admit "read is admitted under Auto" true
-    (Host.admit_native_posture
+    (Posture.admit_native_posture
        ~posture:Runtime_native_tools.Native_read
        ~approval_mode:Keeper_tool_approval_mode.Auto
        ~none_supported:false
        ~client_label:"Codex")
 ;;
 
-(* #36066 (audit F386): [resolve_native_posture] loads the keeper's
-   declaration before it reads any posture, and refuses a keeper nothing
-   declares. The posture cases below therefore run under a base path that
-   declares every keeper they name. A declaration with no [tools.native]
-   key leaves [native_tool_posture] unset, which is what lets the runtime
-   default stand in the cases that rely on it. *)
+let codex : Runtime_execution.codex_app_server =
+  { cli_path = "codex"; account_home = Masc_test_deps.codex_account ()
+  ; model = None; timeout_s = 1. }
+;;
+
+let claude : Runtime_execution.claude_code =
+  { cli_path = "claude"; account_home = Masc_test_deps.claude_account ()
+  ; model = None; timeout_s = 1. }
+;;
+
+let write_posture ~base_path ~keeper_name posture =
+  let path = Config_dir_resolver.keeper_toml_path_for_base_path ~base_path keeper_name in
+  let native = Runtime_native_tools.to_string posture in
+  Out_channel.with_open_text path (fun out ->
+    Printf.fprintf out "[keeper]\ninstructions = %S\n[keeper.tools]\nnative = %S\n"
+      keeper_name native)
+;;
+
 let with_declared_keepers names body =
   let base_path = Filename.temp_file "official-client-posture-" "" in
   Sys.remove base_path;
@@ -1890,99 +1903,57 @@ let with_declared_keepers names body =
 (* A program-defined posture is a value, not a declaration: the base path
    does not exist and the host must not look there. *)
 let test_required_native_none_never_degrades () =
-  let resolve ~none_supported =
-    Host.resolve_native_posture
+  let resolve client =
+    Keeper_native_posture.resolve
       ~posture_source:(Runtime_native_tools.Program_defined Runtime_native_tools.Native_none)
       ~base_path:"/nonexistent-required-native-posture-base"
-      ~keeper_name:"required-native-posture"
-      ~client_label:"fixture"
-      ~default:Runtime_native_tools.Native_read
-      ~none_supported
+      ~keeper_name:"required-native-posture" client
   in
-  (match resolve ~none_supported:true with
+  (match resolve (Keeper_native_posture.claude_code claude) with
    | Ok Runtime_native_tools.Native_none -> ()
    | Ok _ -> fail "required none must override the normal runtime default"
    | Error error -> fail (Agent_core.Error.to_string error));
-  match resolve ~none_supported:false with
+  match resolve (Keeper_native_posture.codex codex) with
   | Error (Agent_core.Error.Config
       (Agent_core.Error.InvalidConfig {field="required_native_posture"; _})) -> ()
   | Error error -> fail (Agent_core.Error.to_string error)
   | Ok _ -> fail "an unsupported required posture must never degrade to native reads"
 ;;
 
-(* An admission refusal must not kill the
-   turn. resolve_native_posture degrades to the safest weaker posture and
-   records the downgrade as a typed event. The pure predicate above still
-   refuses — the policy below keeps the runtime call alive. *)
-let test_resolve_degrades_instead_of_failing_the_turn () =
-  with_declared_keepers
-    [ "rfc0390-default-posture"
-    ; "rfc0390-full-auto"
-    ; "rfc0390-none-codex"
-    ; "rfc0390-read-codex"
-    ]
-  @@ fun ~base_path ->
+let test_native_surface_and_run_agree () =
+  let keeper_name = "native-posture" in
+  with_declared_keepers [keeper_name] @@ fun ~base_path ->
   let run =
-    Host.resolve_native_posture
-      ~posture_source:Runtime_native_tools.Declared_on_disk
-      ~base_path
+    Keeper_native_posture.resolve ~base_path ~posture_source:Runtime_native_tools.Declared_on_disk
   in
-  let posture_of = function
-    | Ok p -> Runtime_native_tools.to_string p
-    | Error detail ->
-      failf "runtime call must not die: %s"
-        (Agent_core.Error.to_string detail)
-  in
-  (* A keeper nothing declares is refused on the profile field itself
-     (#36066); this is the one outcome that is not a posture. *)
-  (match
-     run
-       ~keeper_name:"rfc0390-undeclared"
-       ~client_label:"Claude Code"
-       ~default:Runtime_native_tools.claude_code_default
-       ~none_supported:true
-   with
+  let codex_client = Keeper_native_posture.codex codex in
+  let claude_client = Keeper_native_posture.claude_code claude in
+  (match run ~keeper_name:"undeclared" claude_client with
    | Error (Agent_core.Error.Config
        (Agent_core.Error.InvalidConfig { field = "keeper.tools.native"; _ })) -> ()
    | Error error -> fail (Agent_core.Error.to_string error)
-   | Ok posture ->
-     failf "a keeper nothing declares resolved posture %s"
-       (Runtime_native_tools.to_string posture));
-  (* Declared with no [tools.native] key: the runtime default posture stands,
-     admission is trivially satisfied, no degradation, no event. *)
-  check string "declared without tools.native keeps the runtime default" "none"
-    (posture_of
-       (run
-          ~keeper_name:"rfc0390-default-posture"
-          ~client_label:"Claude Code"
-          ~default:Runtime_native_tools.claude_code_default
-          ~none_supported:true));
-  (* full under the shared Auto default degrades to read, turn lives. *)
-  check string "full under Auto degrades to read" "read"
-    (posture_of
-       (run
-          ~keeper_name:"rfc0390-full-auto"
-          ~client_label:"Claude Code"
-          ~default:Runtime_native_tools.Native_full
-          ~none_supported:true));
-  (* none on a client without a disable switch degrades to read. *)
-  check string "none on Codex degrades to read" "read"
-    (posture_of
-       (run
-          ~keeper_name:"rfc0390-none-codex"
-          ~client_label:"Codex"
-          ~default:Runtime_native_tools.Native_none
-          ~none_supported:false));
-  (* Yolo + full is admitted as declared — but the shared registry resolves
-     Auto for unknown keepers, so drive the honored path through read,
-     which needs no approval stance. *)
-  check string "read is admitted untouched" "read"
-    (posture_of
-       (run
-          ~keeper_name:"rfc0390-read-codex"
-          ~client_label:"Codex"
-          ~default:Runtime_native_tools.Native_read
-          ~none_supported:false))
+   | Ok _ -> fail "a client default cannot declare a missing Keeper");
+  let check_client declared client execution expected =
+    let check_posture source = function
+      | Error error -> fail (Agent_core.Error.to_string error)
+      | Ok posture -> check bool source true (posture = Some expected)
+    in
+    run ~keeper_name client |> Result.map Option.some |> check_posture "turn";
+    Keeper_native_posture.surface ~keeper_name ~declared execution
+    |> check_posture "tool surface"
+  in
+  let open Runtime_native_tools in
+  List.iter (fun (declared, expected_claude) ->
+    Option.iter (write_posture ~base_path ~keeper_name) declared;
+    check_client declared claude_client (Runtime_execution.Claude_code claude) expected_claude;
+    check_client declared codex_client (Runtime_execution.Codex_app_server codex) Native_read)
+    [ None, Native_none; Some Native_none, Native_none
+    ; Some Native_read, Native_read; Some Native_full, Native_read ];
+  (* The on-disk declaration has since changed. Other fields of the surface
+     still describe the snapshot in which no posture was declared. *)
+  check bool "snapshot stays coherent" true
+    (Keeper_native_posture.surface ~keeper_name ~declared:None
+       (Runtime_execution.Claude_code claude) = Ok (Some Native_none))
 ;;
 
 let test_native_none_fallback_helpers () =
@@ -2006,19 +1977,19 @@ let test_native_none_fallback_helpers () =
   write_profile ~base_path ~name:"fallback-none" ~native:"none" ();
   write_profile ~base_path ~name:"fallback-read" ~native:"read" ();
   check bool "unset profile allows native=none fallback" true
-    (Host.profile_allows_native_none_fallback
+    (Keeper_native_posture.profile_allows_native_none_fallback
        ~base_path
        ~keeper_name:"fallback-unset");
   check bool "explicit native=none profile allows fallback" true
-    (Host.profile_allows_native_none_fallback
+    (Keeper_native_posture.profile_allows_native_none_fallback
        ~base_path
        ~keeper_name:"fallback-none");
   check bool "explicit native=read profile blocks fallback" false
-    (Host.profile_allows_native_none_fallback
+    (Keeper_native_posture.profile_allows_native_none_fallback
        ~base_path
        ~keeper_name:"fallback-read");
   check bool "undeclared keeper blocks fallback" false
-    (Host.profile_allows_native_none_fallback
+    (Keeper_native_posture.profile_allows_native_none_fallback
        ~base_path
        ~keeper_name:"fallback-undeclared");
   let accounts_dir =
@@ -2028,10 +1999,10 @@ let test_native_none_fallback_helpers () =
     (Runtime_account_access.Host_tool { base_path })
     (fun () ->
        check bool "workspace without .masc/accounts allows native reads" false
-         (Host.workspace_requires_native_none ~keeper_name:"fallback-unset");
+         (Keeper_native_posture.workspace_requires_native_none ~keeper_name:"fallback-unset");
        Fs_compat.mkdir_p accounts_dir;
        check bool "workspace with .masc/accounts requires native=none" true
-         (Host.workspace_requires_native_none ~keeper_name:"fallback-unset"))
+         (Keeper_native_posture.workspace_requires_native_none ~keeper_name:"fallback-unset"))
 ;;
 
 (* #30408 review: the two refusal branches have different lifetimes, so
@@ -2086,39 +2057,20 @@ let test_static_contradiction_reports_once_until_rearmed () =
     in
     field "declared", field "effective"
   in
-  let posture_of = function
-    | Ok p -> Runtime_native_tools.to_string p
-    | Error detail ->
-      failf "runtime call must not die: %s"
-        (Agent_core.Error.to_string detail)
+  let run ~keeper_name client =
+    match Keeper_native_posture.resolve ~base_path ~keeper_name
+            ~posture_source:Runtime_native_tools.Declared_on_disk client with
+    | Ok _ -> ()
+    | Error detail -> fail (Agent_core.Error.to_string detail)
   in
-  (* All resolutions share one bus; the helper drains whatever arrived
-     since the last drain. [full] must publish on BOTH turns (turn
-     state); [none] exactly once across its four turns, and a previously
-     gated pair must publish again after an honoring resolution re-arms
-     the gate. *)
-  with_declared_keepers
-    [ "rfc0390-full-auto-per-turn"; "rfc0390-none-codex-static" ]
-  @@ fun ~base_path ->
-  (* [full] under Auto: per-turn publication, two turns -> two events. *)
-  ignore
-    (posture_of
-       (Host.resolve_native_posture
-          ~posture_source:Runtime_native_tools.Declared_on_disk
-          ~base_path
-          ~keeper_name:"rfc0390-full-auto-per-turn"
-          ~client_label:"Claude Code"
-          ~default:Runtime_native_tools.Native_full
-          ~none_supported:true));
-  ignore
-    (posture_of
-       (Host.resolve_native_posture
-          ~posture_source:Runtime_native_tools.Declared_on_disk
-          ~base_path
-          ~keeper_name:"rfc0390-full-auto-per-turn"
-          ~client_label:"Claude Code"
-          ~default:Runtime_native_tools.Native_full
-          ~none_supported:true));
+  let full = "rfc0390-full-auto-per-turn" in
+  let none = "rfc0390-none-codex-static" in
+  let run_claude () = run ~keeper_name:full (Keeper_native_posture.claude_code claude) in
+  let run_codex () = run ~keeper_name:none (Keeper_native_posture.codex codex) in
+  write_posture ~base_path ~keeper_name:full Runtime_native_tools.Native_full;
+  write_posture ~base_path ~keeper_name:none Runtime_native_tools.Native_none;
+  run_claude ();
+  run_claude ();
   let full_events = drained_native_posture_events () in
   check int "full under Auto publishes per turn" 2 (List.length full_events);
   List.iter
@@ -2128,42 +2080,16 @@ let test_static_contradiction_reports_once_until_rearmed () =
       check string "the event names the posture that runs" "read" effective)
     full_events;
   (* [none] on Codex: static contradiction, four turns -> one event. *)
-  for _ = 1 to 4 do
-    ignore
-      (posture_of
-         (Host.resolve_native_posture
-            ~posture_source:Runtime_native_tools.Declared_on_disk
-            ~base_path
-            ~keeper_name:"rfc0390-none-codex-static"
-            ~client_label:"Codex"
-            ~default:Runtime_native_tools.Native_none
-            ~none_supported:false))
-  done;
+  for _ = 1 to 4 do run_codex () done;
   check int "static none contradiction publishes once" 1
     (List.length (drained_native_posture_events ()));
-  (* A honoring resolution for the same pair re-arms the gate. *)
-  ignore
-    (posture_of
-       (Host.resolve_native_posture
-          ~posture_source:Runtime_native_tools.Declared_on_disk
-          ~base_path
-          ~keeper_name:"rfc0390-none-codex-static"
-          ~client_label:"Codex"
-          ~default:Runtime_native_tools.Native_read
-          ~none_supported:false));
+  write_posture ~base_path ~keeper_name:none Runtime_native_tools.Native_read;
+  run_codex ();
   check int "honoring resolution publishes nothing" 0
     (List.length (drained_native_posture_events ()));
-  for _ = 1 to 2 do
-    ignore
-      (posture_of
-         (Host.resolve_native_posture
-            ~posture_source:Runtime_native_tools.Declared_on_disk
-            ~base_path
-            ~keeper_name:"rfc0390-none-codex-static"
-            ~client_label:"Codex"
-            ~default:Runtime_native_tools.Native_none
-            ~none_supported:false))
-  done;
+  write_posture ~base_path ~keeper_name:none Runtime_native_tools.Native_none;
+  run_codex ();
+  run_codex ();
   check int "re-armed static contradiction publishes once again" 1
     (List.length (drained_native_posture_events ()));
   Masc.Runtime_event_bus.unsubscribe bus subscription
@@ -4158,9 +4084,9 @@ let () =
             `Quick
             test_required_native_none_never_degrades
         ; test_case
-            "resolve degrades instead of failing the turn"
+            "native posture follows the profile and execution owner"
             `Quick
-            test_resolve_degrades_instead_of_failing_the_turn
+            test_native_surface_and_run_agree
         ; test_case
             "static contradiction reports once until re-armed"
             `Quick

@@ -8,6 +8,7 @@ let mcp_protocol_version_default = Mcp_transport_protocol.default_protocol_versi
 
 type registry =
   { versions : string SMap.t
+  ; owners : string SMap.t
   ; profiles : Server_mcp_transport_http_types.tool_profile SMap.t
   ; profile_seen_at : float SMap.t
   ; timestamps : float SMap.t
@@ -15,7 +16,7 @@ type registry =
   ; transports : Otel_dispatch_hook.transport_context SMap.t }
 
 let empty_registry : registry =
-  { versions=SMap.empty;profiles=SMap.empty;profile_seen_at=SMap.empty
+  { versions=SMap.empty;owners=SMap.empty;profiles=SMap.empty;profile_seen_at=SMap.empty
   ; timestamps=SMap.empty;started=SMap.empty;transports=SMap.empty }
 
 let session_registry : registry Atomic.t = Atomic.make empty_registry
@@ -89,13 +90,34 @@ let with_session_activity ?otel_transport_context ~now session_id (state : regis
       | None -> state.transports
       | Some transport -> SMap.add session_id transport state.transports) }
 
-let remember_protocol_version ?otel_transport_context session_id version =
+let normalize_owner = function
+  | Some value ->
+      let trimmed = String.trim value in
+      if String.equal trimmed "" then None else Some trimmed
+  | None -> None
+
+let session_owner session_id =
+  SMap.find_opt session_id (Atomic.get session_registry).owners
+
+let remember_protocol_version ?otel_transport_context ?owner session_id version =
   if is_valid_protocol_version version then begin
+    let normalized_owner = normalize_owner owner in
     Eio_guard.with_mutex lifecycle_mutex (fun () ->
       let now = Unix.gettimeofday () in
+      let effective_owner = ref normalized_owner in
       Atomic_util.update session_registry (fun state ->
+        let owners, resolved_owner =
+          match SMap.find_opt session_id state.owners, normalized_owner with
+          | Some existing, (Some _ | None) -> state.owners, Some existing
+          | None, Some value -> SMap.add session_id value state.owners, Some value
+          | None, None -> state.owners, None
+        in
+        effective_owner := resolved_owner;
         with_session_activity ?otel_transport_context ~now session_id
-          {state with versions=SMap.add session_id version state.versions}))
+          { state with versions = SMap.add session_id version state.versions; owners });
+      ignore
+        (Session.McpSessionStore.sync_transport_session
+           ~id:session_id ?agent_name:!effective_owner ~last_activity:now ()))
   end
 
 let jsonrpc_response_succeeded = function
@@ -110,6 +132,7 @@ let jsonrpc_response_succeeded = function
 
 let remember_protocol_version_if_initialize_succeeded
       ?otel_transport_context
+      ?owner
       session_id
       ~request_body
       ~response_json
@@ -117,7 +140,7 @@ let remember_protocol_version_if_initialize_succeeded
   if jsonrpc_response_succeeded response_json then
     match Mcp_transport_protocol.protocol_version_from_body request_body with
     | Some version ->
-      remember_protocol_version ?otel_transport_context session_id version
+      remember_protocol_version ?otel_transport_context ?owner session_id version
     | None -> ()
 
 (** Known-session predicate.
@@ -138,11 +161,20 @@ let is_known_session session_id =
 
 let ensure_sse_backing_session_for_known_transport_session
     ~transport_session_id ~sse_session_id =
-  if is_known_session transport_session_id then
-    let (_ : Session.McpSessionStore.mcp_session) =
-      Session.McpSessionStore.get_or_create ~id:sse_session_id ()
-    in
-    ()
+  Eio_guard.with_mutex lifecycle_mutex (fun () ->
+    let snapshot = Atomic.get session_registry in
+    if SMap.mem transport_session_id snapshot.versions then
+      let agent_name = SMap.find_opt transport_session_id snapshot.owners in
+      let last_activity =
+        match SMap.find_opt transport_session_id snapshot.timestamps with
+        | Some ts when ts > 0.0 -> ts
+        | Some _ | None -> Time_compat.now ()
+      in
+      let (_ : Session.McpSessionStore.mcp_session) =
+        Session.McpSessionStore.sync_transport_session
+          ~id:sse_session_id ?agent_name ~last_activity ()
+      in
+      ())
 
 let record_mcp_profile ?otel_transport_context session_id profile =
   let now = Unix.gettimeofday () in
@@ -169,6 +201,7 @@ let remember_mcp_profile ?otel_transport_context session_id profile =
 
 let without_session state session_id =
   { versions=SMap.remove session_id state.versions
+  ; owners=SMap.remove session_id state.owners
   ; profiles=SMap.remove session_id state.profiles
   ; profile_seen_at=SMap.remove session_id state.profile_seen_at
   ; timestamps=SMap.remove session_id state.timestamps
@@ -187,7 +220,9 @@ let remove_mcp_sessions select =
             (fun session_id ->
               record_mcp_server_session_duration before session_id;
               Client_registry_eio.unregister_mcp_session session_id;
-              Mcp_server_eio_protocol.clear_resource_subscriptions_for_session session_id)
+              Mcp_server_eio_protocol.clear_resource_subscriptions_for_session session_id;
+              ignore (Session.McpSessionStore.remove session_id);
+              ignore (Session.McpSessionStore.remove ("presence:" ^ session_id)))
             session_ids;
           List.length session_ids
         end else remove ()
@@ -220,6 +255,7 @@ let write_sessions path =
   end;
   let snapshot = Atomic.get session_registry in
   let versions = snapshot.versions in
+  let owners = snapshot.owners in
   let profiles = snapshot.profiles in
   let timestamps = snapshot.timestamps in
   let started_at = snapshot.started in
@@ -271,6 +307,7 @@ let write_sessions path =
                  ; "last_active_sse", `Float ts
                  ; "started_at", `Float started
                  ]
+                 @ string_field "owner" (SMap.find_opt sid owners)
                  @ transport_fields) )
     ) all_ids
   in
@@ -495,7 +532,10 @@ let decode_sessions (json : Yojson.Basic.t) =
                       | Some (`String p) -> Mcp_server_eio_types.tool_profile_of_string p
                       | _ -> None
                     in
+                    let owner = string_field "owner" fields in
                     {patch={versions=SMap.add sid v patch.versions;
+                     owners=(match owner with None -> patch.owners
+                       | Some value -> SMap.add sid value patch.owners);
                      profiles=(match profile with None -> patch.profiles
                        | Some profile -> SMap.add sid profile patch.profiles);
                      profile_seen_at=patch.profile_seen_at;
@@ -586,6 +626,7 @@ let load_sessions_from_file_with_hook ~after_begin_restore ~base_path () =
           if not (SMap.is_empty patch.versions) then begin
             Atomic_util.update session_registry (fun current ->
               { versions=merge_restored patch.versions current.versions
+              ; owners=merge_restored patch.owners current.owners
               ; profiles=merge_restored patch.profiles current.profiles
               ; profile_seen_at=current.profile_seen_at
               ; timestamps=merge_restored patch.timestamps current.timestamps

@@ -198,3 +198,19 @@ val respond_mcp_auth_error :
   protocol_version:string ->
   Server_mcp_transport_http_types.auth_failure ->
   unit
+
+(** [respond_mcp_session_forbidden ?id ~deps ~endpoint request reqd ~session_id
+    ~protocol_version failure] records the reject and writes HTTP 403
+    ([Insufficient_scope], [-32007]) without [WWW-Authenticate], [Mcp-Session-Id],
+    or [Set-Cookie] headers so a rejected non-owner never receives the victim's
+    session identifier. *)
+val respond_mcp_session_forbidden :
+  ?id:Yojson.Safe.t ->
+  deps:Server_mcp_transport_http_types.deps ->
+  endpoint:string ->
+  Httpun.Request.t ->
+  Http_reqd.t ->
+  session_id:string ->
+  protocol_version:string ->
+  Server_mcp_transport_http_types.auth_failure ->
+  unit

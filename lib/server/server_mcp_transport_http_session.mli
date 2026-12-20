@@ -29,23 +29,30 @@ val is_valid_protocol_version : string -> bool
 
 val remember_protocol_version :
   ?otel_transport_context:Otel_dispatch_hook.transport_context ->
+  ?owner:string ->
   string -> string -> unit
-(** [remember_protocol_version session_id version] records the
+(** [remember_protocol_version ?owner session_id version] records the
     version when [is_valid_protocol_version version] is [true];
     silently no-ops on unknown versions (the upstream caller is
     expected to have validated first). Valid registration publishes version,
-    initial activity/start and any transport context in one CAS transition. *)
+    owner (preserving any existing recorded owner), initial activity/start
+    and any transport context in one CAS transition and syncs
+    {!Session.McpSessionStore}. *)
 
 val remember_protocol_version_if_initialize_succeeded :
   ?otel_transport_context:Otel_dispatch_hook.transport_context ->
+  ?owner:string ->
   string ->
   request_body:string ->
   response_json:Yojson.Safe.t ->
   unit
-(** [remember_protocol_version_if_initialize_succeeded session_id
+(** [remember_protocol_version_if_initialize_succeeded ?owner session_id
     ~request_body ~response_json] records initialize protocol/session
     activity only when [response_json] is a successful JSON-RPC response.
     Rejected initialize requests must not start session-duration state. *)
+
+val session_owner : string -> string option
+(** The authenticated owner recorded for [session_id], if any. *)
 
 val is_known_session : string -> bool
 (** [true] iff the server has previously

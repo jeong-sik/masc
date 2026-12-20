@@ -397,6 +397,89 @@ let test_failed_initialize_does_not_start_session_duration_metric () =
     before_count
     after_count
 
+let principal_for ?(role = Masc_domain.Worker) agent_name =
+  Auth.request_principal_of_auth_gate
+    ~agent_name
+    ~role
+    ~pat_binding:Authz_types.Pat_binding.Not_pat
+    ~narrowing:Auth.Unnarrowed
+    ~binding_id:("parity-binding:" ^ agent_name)
+
+let test_session_owner_binding_activity_refresh_and_cleanup () =
+  let session_id = "h1-h2-parity-owned-session" in
+  let presence_id = "presence:" ^ session_id in
+  let owner = principal_for "agent-a" in
+  let intruder = principal_for "agent-b" in
+  let admin = principal_for ~role:Masc_domain.Admin "admin-c" in
+  let response_json =
+    Mcp_transport_protocol.make_response ~id:(`Int 1)
+      (`Assoc [ "protocolVersion", `String "2025-11-25" ])
+  in
+  let cleanup () =
+    Transport.forget_mcp_session session_id;
+    ignore (Mcp_store.remove session_id);
+    ignore (Mcp_store.remove presence_id)
+  in
+  Fun.protect ~finally:cleanup (fun () ->
+    cleanup ();
+    Transport.remember_protocol_version_if_initialize_succeeded
+      ~owner:owner.Auth.agent_name
+      session_id
+      ~request_body:initialize_body
+      ~response_json;
+    check (option string) "owner bound on initialize" (Some "agent-a")
+      (Transport.session_owner session_id);
+    (match Mcp_store.peek session_id with
+     | Some row ->
+       check (option string) "backing store records owner" (Some "agent-a")
+         row.Mcp_store.agent_name
+     | None -> fail "initialize must sync McpSessionStore");
+    (* Repeated initialize cannot overwrite the established owner. *)
+    Transport.remember_protocol_version_if_initialize_succeeded
+      ~owner:intruder.Auth.agent_name
+      session_id
+      ~request_body:initialize_body
+      ~response_json;
+    check (option string) "existing owner is preserved" (Some "agent-a")
+      (Transport.session_owner session_id);
+    check bool "owner allowed on POST" true
+      (Result.is_ok (Transport.verify_post_session_owner ~principal:owner ~session_id));
+    check bool "other worker forbidden on POST" true
+      (Result.is_error (Transport.verify_post_session_owner ~principal:intruder ~session_id));
+    check bool "admin also forbidden on POST for another owner's session" true
+      (Result.is_error (Transport.verify_post_session_owner ~principal:admin ~session_id));
+    check bool "owner allowed on DELETE" true
+      (Result.is_ok (Transport.verify_delete_session_owner ~principal:owner ~session_id));
+    check bool "other worker forbidden on DELETE" true
+      (Result.is_error (Transport.verify_delete_session_owner ~principal:intruder ~session_id));
+    check bool "admin allowed on DELETE" true
+      (Result.is_ok (Transport.verify_delete_session_owner ~principal:admin ~session_id));
+    let before_activity =
+      match Mcp_store.peek session_id with
+      | Some row -> row.Mcp_store.last_activity
+      | None -> fail "missing backing store row before refresh"
+    in
+    let _ =
+      Mcp_store.sync_transport_session
+        ~id:presence_id ~agent_name:"agent-a" ~last_activity:before_activity ()
+    in
+    Unix.sleepf 0.01;
+    Transport.remember_mcp_profile session_id Transport.Full;
+    Transport.ensure_sse_backing_session_for_known_transport_session
+      ~transport_session_id:session_id ~sse_session_id:session_id;
+    (match Mcp_store.peek session_id with
+     | Some row ->
+       check bool "backing store last_activity refreshes from transport session" true
+         (row.Mcp_store.last_activity > before_activity)
+     | None -> fail "missing backing store row after refresh");
+    Transport.forget_mcp_session session_id;
+    check (option string) "owner cleared on forget" None
+      (Transport.session_owner session_id);
+    check bool "backing store row removed on forget" true
+      (Option.is_none (Mcp_store.peek session_id));
+    check bool "presence backing store row removed on forget" true
+      (Option.is_none (Mcp_store.peek presence_id)))
+
 let auth_error_cors ~headers =
   let request =
     Httpun.Request.create ~headers:(Httpun.Headers.of_list headers) `GET "/api/v1/keepers"
@@ -464,6 +547,8 @@ let () =
             test_uninitialized_profile_does_not_start_session_duration_metric;
           test_case "failed initialize does not start duration metric" `Quick
             test_failed_initialize_does_not_start_session_duration_metric;
+          test_case "session owner binding, activity refresh, and cleanup" `Quick
+            test_session_owner_binding_activity_refresh_and_cleanup;
         ] );
       ( "read-auth-admission",
         [

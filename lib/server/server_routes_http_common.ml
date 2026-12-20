@@ -346,6 +346,7 @@ let handle_unified_post_mcp
              if not engine_ready then (
                match profile, person_installation with
                | Server_mcp_transport_http.Full, Some inst ->
+                 let principal = principal_of_auth_gate_caller caller in
                  Http.Request.read_body_async_with_limit
                    reqd
                    ~max_bytes:Server_person_mcp.max_message_bytes
@@ -353,8 +354,67 @@ let handle_unified_post_mcp
                      let person_caller =
                        { Server_person_mcp.trusted; now_ms = now_ms_val; gate = gate_req }
                      in
-                     reply_person_mcp inst reqd
-                       (Server_person_mcp.answer inst person_caller request ~body))
+                     let reply =
+                       match Server_person_mcp.answer inst person_caller request ~body with
+                       | Server_person_mcp.Listen _ as listen -> listen
+                       | Server_person_mcp.Answer ({ Server_person_mcp.status; headers; body = resp_body } as ans) as answer ->
+                         if status = `OK
+                            && not (Server_mcp_transport_http.request_uses_stateless_protocol request body)
+                            && Server_mcp_transport_http.method_from_body body = Some "initialize"
+                         then (
+                           let valid_session =
+                             match Server_mcp_transport_http.get_session_id_any request with
+                             | None -> Ok (Mcp_session.generate ())
+                             | Some sid when not (Mcp_session.is_valid sid) -> Error ()
+                             | Some sid ->
+                               (match
+                                  Server_mcp_transport_http.verify_post_session_owner
+                                    ~principal ~session_id:sid
+                                with
+                                | Ok () -> Ok sid
+                                | Error _ -> Error ())
+                           in
+                           match valid_session with
+                           | Error () -> answer
+                           | Ok session_id ->
+                             (match
+                                try Some (Yojson.Safe.from_string resp_body)
+                                with Yojson.Json_error _ -> None
+                              with
+                              | None -> answer
+                              | Some response_json ->
+                                Server_mcp_transport_http.remember_protocol_version_if_initialize_succeeded
+                                  ~owner:principal.Auth.agent_name
+                                  session_id
+                                  ~request_body:body
+                                  ~response_json;
+                                if Server_mcp_transport_http.is_known_session session_id then begin
+                                  Server_mcp_transport_http.remember_mcp_profile
+                                    session_id
+                                    Server_mcp_transport_http.Full;
+                                  let pv =
+                                    Server_mcp_transport_http.get_protocol_version_for_session
+                                      ~session_id request
+                                  in
+                                  let existing_headers =
+                                    List.filter
+                                      (fun (k, _) ->
+                                        let lk = String.lowercase_ascii k in
+                                        not (String.equal lk "mcp-session-id"
+                                             || String.equal lk "mcp-protocol-version"))
+                                      headers
+                                  in
+                                  Server_person_mcp.Answer
+                                    { ans with
+                                      headers =
+                                        existing_headers
+                                        @ Server_mcp_transport_http.mcp_headers session_id pv
+                                    }
+                                end
+                                else answer))
+                         else answer
+                     in
+                     reply_person_mcp inst reqd reply)
                    ~on_error:(function
                      | Http.Request.Too_large max_bytes ->
                        Http.Response.text

@@ -5404,6 +5404,7 @@ let unified_rbac_d1_d2_d3_d4_matrix () =
           let worker1_csrf = csrf_of t worker1 in
           let worker2 = fresh_browser () in
           Alcotest.(check int) "Worker2 joins" 200 (sign_in t worker2 ~user_id:803).status;
+          let worker2_csrf = csrf_of t worker2 in
           (* Issue an Admin PAT (Read_state + Use_tool) — MUST NEVER hold CanAdmin. *)
           let admin_pat_reply =
             send
@@ -5593,6 +5594,76 @@ let unified_rbac_d1_d2_d3_d4_matrix () =
             "unified masc_whoami returns Worker principal"
             true
             (contains ~sub:(User_id.to_string (user_of t worker1)) worker_whoami.body);
+          (* Cross-principal POST/DELETE on worker1's Mcp-Session-Id are denied 403
+             without leaking the victim session id in headers or Set-Cookie. *)
+          let worker1_sid =
+            match all "mcp-session-id" worker_init with
+            | [ sid ] -> sid
+            | [] | _ :: _ :: _ -> Alcotest.fail "expected worker1 mcp-session-id"
+          in
+          let worker2_spoof_headers =
+            mcp_accept @ changing ~csrf:worker2_csrf () @ [ "Mcp-Session-Id", worker1_sid ]
+          in
+          let spoof_post =
+            send
+              worker2
+              router
+              ~meth:"POST"
+              ~path:"/mcp"
+              ~headers:worker2_spoof_headers
+              ~body:(rpc ~id:99 "tools/list")
+          in
+          Alcotest.(check int)
+            ("Worker2 POST /mcp with Worker1 session denied 403: " ^ spoof_post.body)
+            403
+            spoof_post.status;
+          Alcotest.(check bool)
+            "spoof POST 403 does not echo victim Mcp-Session-Id header"
+            true
+            (all "mcp-session-id" spoof_post = []);
+          Alcotest.(check bool)
+            "spoof POST 403 does not set victim mcp-session-id cookie"
+            false
+            (List.exists
+               (fun cookie -> contains ~sub:"mcp-session-id=" cookie)
+               (all "set-cookie" spoof_post));
+          let spoof_delete =
+            send
+              worker2
+              router
+              ~meth:"DELETE"
+              ~path:"/mcp"
+              ~headers:worker2_spoof_headers
+          in
+          Alcotest.(check int)
+            ("Worker2 DELETE /mcp with Worker1 session denied 403: " ^ spoof_delete.body)
+            403
+            spoof_delete.status;
+          Alcotest.(check bool)
+            "spoof DELETE 403 does not echo victim Mcp-Session-Id header"
+            true
+            (all "mcp-session-id" spoof_delete = []);
+          Alcotest.(check bool)
+            "spoof DELETE 403 does not set victim mcp-session-id cookie"
+            false
+            (List.exists
+               (fun cookie -> contains ~sub:"mcp-session-id=" cookie)
+               (all "set-cookie" spoof_delete));
+          let worker1_after_spoof =
+            send_async
+              ~clock
+              worker1
+              router
+              ~meth:"POST"
+              ~path:"/mcp"
+              ~headers:worker_mcp_session_headers
+              ~body:(rpc ~id:100 "tools/list")
+              ()
+          in
+          Alcotest.(check int)
+            ("Worker1 session survives spoof attempts: " ^ worker1_after_spoof.body)
+            200
+            worker1_after_spoof.status;
           (* Admin PAT is DENIED 403 on POST /mcp/operator; Admin Session is ADMITTED. *)
           Alcotest.(check int)
             "Admin PAT denied 403 on POST /mcp/operator"

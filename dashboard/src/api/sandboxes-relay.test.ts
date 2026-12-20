@@ -149,6 +149,9 @@ describe('fetchKeeperSandbox & decodeKeeperSandboxResult', () => {
         expect(res.value.keeper).toBe('alpha')
         expect(res.value.probe_kind).toBe('fresh')
         expect(res.value.summary.keeper).toBe('alpha')
+        expect(res.value.toolMetrics).toMatchObject({
+          state: 'measured', coverage: 'all_recorded', stats: { call_count: 0, p95_ms: null },
+        })
       }
     }
 
@@ -197,6 +200,60 @@ describe('fetchKeeperSandbox & decodeKeeperSandboxResult', () => {
       sandbox: { __typename: '%other' },
     })
     expect(mismatch).toMatchObject({ ok: false, error: { kind: 'decode' } })
+  })
+
+  it.each(['READ_FAILED', 'NOT_REQUESTED', 'CALLER_OMITTED'])(
+    'retains the sandbox without making up usage for %s', async reason => {
+      const body = keeperSandboxFoundGqlBody({
+        keeper: 'alpha', backend: 'ssh_bound',
+        toolMetrics: { __typename: 'SandboxToolUnobserved', reason },
+      })
+      const result = await fetchKeeperSandbox('alpha', { fetchImpl: async () => jsonResponse(body) })
+      expect(result).toMatchObject({ ok: true, value: {
+        keeper: 'alpha', toolMetrics: { state: 'unobserved', reason: reason.toLowerCase() },
+      } })
+    })
+
+  it.each(['sandbox', 'session'])('rejects another Keeper in the %s', async level => {
+    const body = keeperSandboxFoundGqlBody({ keeper: 'alpha', backend: 'ssh_bound' })
+    const sandbox = body.data.keeperSandbox.sandbox as { keeper: string, session: { keeper: string } }
+    const target = level === 'session' ? sandbox.session : sandbox
+    target.keeper = 'beta'
+    const result = await fetchKeeperSandbox('alpha', { fetchImpl: async () => jsonResponse(body) })
+    expect(result).toMatchObject({ ok: false, error: { kind: 'decode' } })
+  })
+
+  const measured = (overrides: Record<string, number>) => keeperSandboxFoundGqlBody({
+    keeper: 'alpha', backend: 'docker',
+    toolMetrics: {
+      __typename: 'SandboxToolMeasurement', coverage: 'ATTRIBUTED_ONLY',
+      stats: {
+        callCount: 4, failureCount: 1, deferredCount: 2, failureUnclassifiedCount: 0,
+        failureClasses: {
+          dependencyUnavailable: 1, policyRejection: 0, runtimeFailure: 0,
+          workflowRejection: 0, operatorCancelled: 0,
+        },
+        totalMs: 42, p50Ms: 8, p95Ms: 20, maxMs: 20, ...overrides,
+      },
+    },
+  })
+
+  it('preserves partial attribution and deferred counts', async () => {
+    const result = await fetchKeeperSandbox('alpha', { fetchImpl: async () => jsonResponse(measured({})) })
+    expect(result).toMatchObject({ ok: true, value: { toolMetrics: {
+      state: 'measured', coverage: 'attributed_only',
+      stats: { call_count: 4, failure_count: 1, deferred_count: 2, p95_ms: 20 },
+    } } })
+  })
+
+  it.each([
+    ['callCount', -1], ['deferredCount', 4], ['failureUnclassifiedCount', 1],
+    ['failureCount', 0.5], ['p50Ms', 30], ['maxMs', 12], ['totalMs', 1],
+  ] as const)('rejects inconsistent %s', async (name, value) => {
+    const result = await fetchKeeperSandbox('alpha', {
+      fetchImpl: async () => jsonResponse(measured({ [name]: value })),
+    })
+    expect(result).toMatchObject({ ok: false, error: { kind: 'decode' } })
   })
 
   it('preserves the configured endpoint when the catalog could not be read', async () => {

@@ -2218,6 +2218,13 @@ let render_sandbox_summary grid ~(rect : Rect.t) ~(theme : Theme.t)
            ~en:"Sandbox · [e] Settings · [p] Probe · [o] Infra")
       grid ~rect ~y:!y ~theme;
     incr y;
+    let draw_metrics metrics =
+      if !y < bot then
+        let summary, tone = Sandbox_inspection.summary ~lang:model.lang metrics in
+        ignore
+          (Ops_common.put_line ~clip:rect grid ~x:rect.x ~y:!y ~max_w:rect.w
+             ~style:(Typography.status ~bg theme tone) summary)
+    in
     let resolved = Infra_store.resolve_sandbox model.infra ~keeper:name in
     let module U = Masc_tui_screens_core.Render_util in
     let fallback = Option.bind resolved snd in
@@ -2266,20 +2273,7 @@ let render_sandbox_summary grid ~(rect : Rect.t) ~(theme : Theme.t)
               ~val_fg:sock_fg ();
             incr y
           end;
-          if !y < bot then
-            let m24 = g.metrics_24h in
-            let summary =
-              Printf.sprintf "24h: %d calls · %d fail" m24.calls
-                m24.failures
-            in
-            let st =
-              if m24.failures > 0 then
-                Typography.status ~bg theme Theme.Status_attention
-              else Typography.whisper ~bg theme
-            in
-            ignore
-              (Ops_common.put_line ~clip:rect grid ~x:rect.x ~y:!y ~max_w:rect.w
-                 ~style:st summary)
+          draw_metrics g.metrics_24h
       | Some (Wire_infra.Sandbox_ssh_keeper { session = sess; pool = p }, _) ->
           let pool_desc, reach_str, reach_fg =
             let r_s, r_fg =
@@ -2316,12 +2310,7 @@ let render_sandbox_summary grid ~(rect : Rect.t) ~(theme : Theme.t)
               ~value:reach_str ~val_fg:reach_fg ();
             incr y
           end;
-          if !y < bot then
-            ignore
-              (Ops_common.put_line ~clip:rect grid ~x:rect.x ~y:!y ~max_w:rect.w
-                 ~style:(Typography.whisper ~bg theme)
-                 (Printf.sprintf "24h: %d calls · %d fail"
-                    sess.metrics_24h.calls sess.metrics_24h.failures))
+          draw_metrics sess.metrics_24h
       | Some (Wire_infra.Sandbox_ssh_unbound u, _) ->
           Ops_common.draw_kv_row grid ~rect ~y:!y ~theme ~bg ~label_w:10
             ~key:(Ops_common.say model ~ko:"백엔드" ~en:"Backend")
@@ -2335,7 +2324,9 @@ let render_sandbox_summary grid ~(rect : Rect.t) ~(theme : Theme.t)
                 (Option.value
                    ~default:(Glyph.to_utf8 Glyph.Missing_absent)
                    u.remote_endpoint)
-              ()
+              ();
+          incr y;
+          draw_metrics u.metrics_24h
       | Some (Wire_infra.Sandbox_docker d, _) ->
           Ops_common.draw_kv_row grid ~rect ~y:!y ~theme ~bg ~label_w:10
             ~key:(Ops_common.say model ~ko:"백엔드" ~en:"Backend")
@@ -2343,12 +2334,7 @@ let render_sandbox_summary grid ~(rect : Rect.t) ~(theme : Theme.t)
               (d.backend ^ " · " ^ network_mode_text ~lang:model.lang d.network_mode)
             ~val_fg:theme.status_active ~val_attrs:Attr.bold ();
           incr y;
-          if !y < bot then
-            ignore
-              (Ops_common.put_line ~clip:rect grid ~x:rect.x ~y:!y ~max_w:rect.w
-                 ~style:(Typography.whisper ~bg theme)
-                 (Printf.sprintf "24h: %d calls · %d fail"
-                    d.metrics_24h.calls d.metrics_24h.failures))
+          draw_metrics d.metrics_24h
 
 let render_work_sandbox_tab grid ~(rect : Rect.t) ~(theme : Theme.t)
     ~(model : Model.t) ~name =

@@ -8,7 +8,12 @@
  * `FORBIDDEN` classification via `core/relay-environment.ts`.
  */
 
-import { graphql } from 'relay-runtime'
+import { graphql, readInlineData } from 'relay-runtime'
+import { readToolSeriesStat } from './tool-series-stat'
+import type {
+  SandboxesRelayToolMetrics_usage$data,
+  SandboxesRelayToolMetrics_usage$key,
+} from '../__generated__/SandboxesRelayToolMetrics_usage.graphql'
 import type { SandboxesRelayFleetQuery } from '../__generated__/SandboxesRelayFleetQuery.graphql'
 import type {
   SandboxBootChange,
@@ -28,7 +33,7 @@ import {
   decodeSandboxFleetResult,
   type SandboxFleetRead,
 } from '../workspaces/infra/sandboxes-model'
-import type { KeeperSandboxData } from '../workspaces/keepers/types'
+import type { KeeperSandboxData, SandboxToolObservation } from '../workspaces/keepers/types'
 
 export const sandboxesRelayFleetQuery = graphql`
   query SandboxesRelayFleetQuery {
@@ -152,6 +157,17 @@ export const sandboxesRelayFleetQuery = graphql`
   }
 `
 
+const sandboxToolMetrics = graphql`
+  fragment SandboxesRelayToolMetrics_usage on SandboxToolMetrics24h @inline {
+    __typename
+    ... on SandboxToolMeasurement {
+      coverage
+      stats { ...ToolSeriesStat_stat }
+    }
+    ... on SandboxToolUnobserved { reason }
+  }
+`
+
 export const sandboxesRelayKeeperQuery = graphql`
   query SandboxesRelayKeeperQuery($keeper: String!) {
     keeperSandbox(keeper: $keeper) {
@@ -227,22 +243,7 @@ export const sandboxesRelayKeeperQuery = graphql`
                 detail
               }
             }
-            toolMetrics24h {
-              calls
-              deferred
-              failures
-              failureUnclassified
-              p50Ms
-              p95Ms
-              maxMs
-              failureClasses {
-                dependencyUnavailable
-                runtimeFailure
-                policyRejection
-                workflowRejection
-                operatorCancelled
-              }
-            }
+            toolMetrics24h { ...SandboxesRelayToolMetrics_usage }
           }
           ... on SandboxSshBoundKeeper {
             keeper
@@ -304,22 +305,7 @@ export const sandboxesRelayKeeperQuery = graphql`
                   detail
                 }
               }
-              toolMetrics24h {
-                calls
-                deferred
-                failures
-                failureUnclassified
-                p50Ms
-                p95Ms
-                maxMs
-                failureClasses {
-                  dependencyUnavailable
-                  runtimeFailure
-                  policyRejection
-                  workflowRejection
-                  operatorCancelled
-                }
-              }
+              toolMetrics24h { ...SandboxesRelayToolMetrics_usage }
             }
           }
           ... on SandboxSshUnboundKeeper {
@@ -327,43 +313,13 @@ export const sandboxesRelayKeeperQuery = graphql`
             backend
             bindingState
             remoteEndpoint
-            toolMetrics24h {
-              calls
-              deferred
-              failures
-              failureUnclassified
-              p50Ms
-              p95Ms
-              maxMs
-              failureClasses {
-                dependencyUnavailable
-                runtimeFailure
-                policyRejection
-                workflowRejection
-                operatorCancelled
-              }
-            }
+            toolMetrics24h { ...SandboxesRelayToolMetrics_usage }
           }
           ... on SandboxDockerKeeper {
             keeper
             backend
             networkMode
-            toolMetrics24h {
-              calls
-              deferred
-              failures
-              failureUnclassified
-              p50Ms
-              p95Ms
-              maxMs
-              failureClasses {
-                dependencyUnavailable
-                runtimeFailure
-                policyRejection
-                workflowRejection
-                operatorCancelled
-              }
-            }
+            toolMetrics24h { ...SandboxesRelayToolMetrics_usage }
           }
         }
       }
@@ -520,22 +476,29 @@ function dispatchFailureWire(failure: SandboxDispatchFailure): string {
   }
 }
 
-function projectToolMetrics(m: MicrovmSandbox['toolMetrics24h']): Record<string, unknown> {
-  return {
-    calls: m.calls,
-    deferred: m.deferred,
-    failures: m.failures,
-    failure_unclassified: m.failureUnclassified,
-    p50_ms: m.p50Ms,
-    p95_ms: m.p95Ms,
-    max_ms: m.maxMs,
-    failure_classes: {
-      dependency_unavailable: m.failureClasses.dependencyUnavailable,
-      runtime_failure: m.failureClasses.runtimeFailure,
-      policy_rejection: m.failureClasses.policyRejection,
-      workflow_rejection: m.failureClasses.workflowRejection,
-      operator_cancelled: m.failureClasses.operatorCancelled,
-    },
+function projectToolMetrics(ref: SandboxesRelayToolMetrics_usage$key): SandboxToolObservation | null {
+  const observation: SandboxesRelayToolMetrics_usage$data = readInlineData(sandboxToolMetrics, ref)
+  if (!observation) return null
+  switch (observation.__typename) {
+    case 'SandboxToolMeasurement': {
+      const { coverage } = observation
+      if (coverage !== 'ALL_RECORDED' && coverage !== 'ATTRIBUTED_ONLY') return null
+      const stats = readToolSeriesStat(observation.stats)
+      if (!stats) return null
+      return {
+        state: 'measured',
+        coverage: coverage === 'ALL_RECORDED' ? 'all_recorded' : 'attributed_only',
+        stats,
+      }
+    }
+    case 'SandboxToolUnobserved':
+      switch (observation.reason) {
+        case 'NOT_REQUESTED': return { state: 'unobserved', reason: 'not_requested' }
+        case 'READ_FAILED': return { state: 'unobserved', reason: 'read_failed' }
+        case 'CALLER_OMITTED': return { state: 'unobserved', reason: 'caller_omitted' }
+        default: return null
+      }
+    case '%other': return null
   }
 }
 
@@ -667,6 +630,7 @@ function projectLastDispatch(
 
 function projectKeeperSandboxDetail(
   sandbox: FoundSandbox,
+  metrics: SandboxToolObservation,
 ): { readonly backend: string; readonly summary: Readonly<Record<string, unknown>> } | null {
   switch (sandbox.__typename) {
     case 'SandboxMicrovmGuest':
@@ -685,7 +649,7 @@ function projectKeeperSandboxDetail(
           volume: projectWorkVolume(sandbox.volume),
           agent_socket: projectAgentSocket(sandbox.agentSocket),
           shim_parity: projectShimParity(sandbox.shimParity),
-          tool_metrics_24h: projectToolMetrics(sandbox.toolMetrics24h),
+          tool_metrics_24h: metrics,
         },
       }
     case 'SandboxSshBoundKeeper':
@@ -710,7 +674,7 @@ function projectKeeperSandboxDetail(
           session: {
             keeper: sandbox.session.keeper,
             last_dispatch: projectLastDispatch(sandbox.session.lastDispatch),
-            tool_metrics_24h: projectToolMetrics(sandbox.session.toolMetrics24h),
+            tool_metrics_24h: metrics,
           },
         },
       }
@@ -722,7 +686,7 @@ function projectKeeperSandboxDetail(
           backend: sandbox.backend,
           binding_state: bindingStateWire(sandbox.bindingState),
           remote_endpoint: sandbox.remoteEndpoint,
-          tool_metrics_24h: projectToolMetrics(sandbox.toolMetrics24h),
+          tool_metrics_24h: metrics,
         },
       }
     case 'SandboxDockerKeeper':
@@ -732,7 +696,7 @@ function projectKeeperSandboxDetail(
           keeper: sandbox.keeper,
           backend: sandbox.backend,
           network_mode: networkModeWire(sandbox.networkMode),
-          tool_metrics_24h: projectToolMetrics(sandbox.toolMetrics24h),
+          tool_metrics_24h: metrics,
         },
       }
     case '%other':
@@ -774,7 +738,15 @@ export function decodeKeeperSandboxResult(
       if (result.keeper !== keeper) {
         return err(decodeError('Invalid sandbox observation for this Keeper'))
       }
-      const projected = projectKeeperSandboxDetail(result.sandbox)
+      const sandbox = result.sandbox
+      if (sandbox.__typename === '%other') return err(decodeError('Unsupported sandbox detail'))
+      const caller = sandbox.__typename === 'SandboxSshBoundKeeper' ? sandbox.session : sandbox
+      if (sandbox.keeper !== keeper || caller.keeper !== keeper) {
+        return err(decodeError('Sandbox and caller identity must match the requested Keeper'))
+      }
+      const toolMetrics = projectToolMetrics(caller.toolMetrics24h)
+      if (!toolMetrics) return err(decodeError('Invalid sandbox tool observation'))
+      const projected = projectKeeperSandboxDetail(sandbox, toolMetrics)
       if (projected === null) {
         return err(decodeError(`Unsupported KeeperSandboxDetail variant: ${result.sandbox.__typename}`))
       }
@@ -783,6 +755,7 @@ export function decodeKeeperSandboxResult(
         probe_kind: probeKindWire(result.probeState?.kind),
         backend: projected.backend,
         summary: projected.summary,
+        toolMetrics,
       })
     }
     case '%other':

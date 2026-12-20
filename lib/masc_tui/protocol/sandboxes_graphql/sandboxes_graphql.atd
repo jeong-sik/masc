@@ -130,15 +130,41 @@ type sandbox_tool_failure_classes = {
   operator_cancelled <json name="operatorCancelled"> : int;
 }
 
-type sandbox_tool_metrics_24h = {
-  calls : int;
-  failures : int;
-  failure_unclassified <json name="failureUnclassified"> : int;
+type sandbox_tool_coverage = [
+  | All_recorded <json name="ALL_RECORDED">
+  | Attributed_only <json name="ATTRIBUTED_ONLY">
+] <ocaml repr="classic">
+
+type sandbox_tool_absence = [
+  | Not_requested <json name="NOT_REQUESTED">
+  | Read_failed <json name="READ_FAILED">
+  | Caller_omitted <json name="CALLER_OMITTED">
+] <ocaml repr="classic">
+
+type sandbox_tool_stats <graphql fragment="ToolSeriesStat"> = {
+  calls <json name="callCount"> : int;
+  failures <json name="failureCount"> : int;
+  deferred <json name="deferredCount"> : int;
+  failure_unclassified <json name="failureUnclassifiedCount"> : int;
   p50_ms <json name="p50Ms"> : float nullable;
   p95_ms <json name="p95Ms"> : float nullable;
   max_ms <json name="maxMs"> : float nullable;
   failure_classes <json name="failureClasses"> : sandbox_tool_failure_classes;
 }
+
+type sandbox_tool_measurement = {
+  coverage : sandbox_tool_coverage;
+  stats : sandbox_tool_stats;
+}
+
+type sandbox_tool_unobserved = {
+  reason : sandbox_tool_absence;
+}
+
+type sandbox_tool_metrics_24h = [
+  | SandboxToolMeasurement <json name="SandboxToolMeasurement"> of sandbox_tool_measurement
+  | SandboxToolUnobserved <json name="SandboxToolUnobserved"> of sandbox_tool_unobserved
+] <ocaml repr="classic">
 
 type sandbox_microvm_guest = {
   mg_keeper <json name="keeper"> : string;

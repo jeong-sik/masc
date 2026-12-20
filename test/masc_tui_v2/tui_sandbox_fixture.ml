@@ -1,14 +1,16 @@
 open Masc_tui_core
 open Masc_tui_protocol
 
-let fleet names : Wire_infra.sandboxes_snapshot =
-  let metrics_24h : Wire_infra.tool_metrics_24h =
-    { calls = 0; failures = 0; failure_unclassified = 0;
-      p50_ms = Observed.unreported; p95_ms = Observed.unreported; max_ms = Observed.unreported;
+let idle =
+  Wire_infra.Tools_measured
+    { coverage = All_recorded; calls = 0; failures = 0; deferred = 0;
+      p50_ms = Observed.absent; p95_ms = Observed.absent; max_ms = Observed.absent;
       failure_classes =
         { dependency_unavailable = 0; runtime_failure = 0; policy_rejection = 0;
-          workflow_rejection = 0; operator_cancelled = 0 } }
-  in
+          workflow_rejection = 0; operator_cancelled = 0; unclassified = 0 } }
+
+let fleet names : Wire_infra.sandboxes_snapshot =
+  let metrics_24h = idle in
   let docker_keepers =
     List.map (fun keeper ->
       { Wire_infra.keeper; backend = "docker"; network_mode = Wire_infra.Net_none; metrics_24h })

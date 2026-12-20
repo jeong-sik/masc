@@ -2,14 +2,25 @@ module Series = Tool_metrics_series
 module By_keeper = Set_util.StringMap
 module Names = Set_util.StringSet
 
-type coverage = All_recorded | Attributed_only
+type coverage = All_recorded | Attributed_only [@@deriving enumerate]
 
 type measurement =
   { coverage : coverage
   ; stats : Series.stat
   }
 
-type absence = Not_requested | Read_failed | Caller_omitted
+type absence = Not_requested | Read_failed | Caller_omitted [@@deriving enumerate]
+let coverage_code = function
+  | All_recorded -> "all_recorded"
+  | Attributed_only -> "attributed_only"
+;;
+
+let absence_code = function
+  | Not_requested -> "not_requested"
+  | Read_failed -> "read_failed"
+  | Caller_omitted -> "caller_omitted"
+;;
+
 type t = Measured of measurement | Unobserved of absence
 
 type index =

@@ -40,7 +40,7 @@ type guest_size =
   ; gs_memory_mib : int option
   }
 
-type tool_metrics_24h = Tool_metrics_series.stat
+type tool_metrics_24h = Sandbox_tool_metrics.t
 
 type ssh_binding_state = Sb_unbound | Sb_endpoint_unknown | Sb_catalog_unavailable
 

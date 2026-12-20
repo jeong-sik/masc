@@ -61,17 +61,19 @@ let path ~bucket ~since_hours ?tool () =
   Tool_series_summary_graphql_query.get_path ~bucket:width
     ~since_hours:(max 1 since_hours) ~tool_name:(normalized_tool_filter tool)
 
+let valid_counts ~calls ~failures ~deferred =
+  calls >= 0 && failures >= 0 && deferred >= 0 && deferred <= calls
+  && failures <= calls - deferred
+
 let failure_percent ~calls ~failures ~deferred =
-  if calls <= 0 || deferred < 0 || deferred >= calls || failures < 0
-     || failures > calls - deferred then None
+  if not (valid_counts ~calls ~failures ~deferred) || deferred = calls then None
   else Some (100. *. Float.of_int failures /. Float.of_int (calls - deferred))
 
 let valid_latency x = Float.is_finite x && x >= 0.
 
 let bucket (b : G.bucket) =
   if not (Float.is_finite b.start) then Error "invalid tool bucket start"
-  else if b.call_count < 0 || b.failure_count < 0 || b.deferred_count < 0
-          || b.failure_count > b.call_count || b.deferred_count > b.call_count - b.failure_count
+  else if not (valid_counts ~calls:b.call_count ~failures:b.failure_count ~deferred:b.deferred_count)
   then Error "invalid tool bucket counts"
   else
     let* activity =
@@ -108,33 +110,40 @@ let buckets (total : G.total) decode rows =
   | [] -> Error "tool series has no buckets"
   | _ :: _ -> loop [] total.call_count total.failure_count total.deferred_count rows
 
-let failure_classes (total : G.total) =
-  let fc = total.failure_classes in
+let check_breakdown ~failures (fc : failure_classes) =
   let rec complete left = function
     | [] -> left = 0
     | n :: rest -> n >= 0 && n <= left && complete (left - n) rest
   in
-  let unclassified = total.failure_unclassified_count in
-  if complete total.failure_count
+  if complete failures
        [ fc.dependency_unavailable; fc.policy_rejection; fc.runtime_failure;
-         fc.workflow_rejection; fc.operator_cancelled; unclassified ]
-  then Ok { dependency_unavailable = fc.dependency_unavailable;
-            policy_rejection = fc.policy_rejection;
-            runtime_failure = fc.runtime_failure;
-            workflow_rejection = fc.workflow_rejection;
-            operator_cancelled = fc.operator_cancelled; unclassified }
+         fc.workflow_rejection; fc.operator_cancelled; fc.unclassified ]
+  then Ok fc
   else Error "tool failure breakdown disagrees with the failure count"
+
+let failure_classes (total : G.total) =
+  let fc = total.failure_classes in
+  check_breakdown ~failures:total.failure_count
+    { dependency_unavailable = fc.dependency_unavailable;
+      policy_rejection = fc.policy_rejection;
+      runtime_failure = fc.runtime_failure;
+      workflow_rejection = fc.workflow_rejection;
+      operator_cancelled = fc.operator_cancelled;
+      unclassified = total.failure_unclassified_count }
+
+let check_percentiles ~calls ~pooled p50_ms p95_ms =
+  match calls, p50_ms, p95_ms with
+  | 0, None, None -> Ok ()
+  | 0, _, _ -> Error "an empty tool series cannot have percentiles"
+  | n, None, None when n > 0 && pooled -> Ok ()
+  | n, Some p50, Some p95 when n > 0 && valid_latency p50 && valid_latency p95 && p50 <= p95 ->
+    Ok ()
+  | _ -> Error "invalid tool series percentiles"
 
 let summary ~bucket_width ~utc_offset_min ~tool_filter ~generated_at ~total ~decode rows =
   let* buckets = buckets total decode rows in
   let* failure_classes = failure_classes total in
-  let* () =
-    match total.call_count, total.p50_ms, total.p95_ms with
-    | 0, None, None -> Ok ()
-    | 0, _, _ -> Error "an empty tool series cannot have percentiles"
-    | _, Some p50, Some p95 when valid_latency p50 && valid_latency p95 && p50 <= p95 -> Ok ()
-    | _, _, _ -> Error "invalid tool series percentiles"
-  in
+  let* () = check_percentiles ~calls:total.call_count ~pooled:false total.p50_ms total.p95_ms in
   if not (Float.is_finite generated_at) then Error "invalid tool series timestamp"
   else
     Ok { tool_filter; total_calls = total.call_count; total_failures = total.failure_count;

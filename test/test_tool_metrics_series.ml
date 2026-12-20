@@ -832,6 +832,12 @@ let test_read_series_counts_stored_callers () =
     insert ~caller:"keeper-b" ~record_id:"b1" ~ts:(utc_midnight +. 3.0) ~tool_name:"Execute" ~disposition:"completed" 1.0;
     (* A call made outside any Keeper, or stored before callers were kept. *)
     insert ~record_id:"old" ~ts:(utc_midnight +. 4.0) ~tool_name:"Execute" ~disposition:"completed" 1.0;
+    insert ~caller:" \t" ~record_id:"blank" ~ts:(utc_midnight +. 5.0)
+      ~tool_name:"Execute" ~disposition:"completed" 1.0;
+    let recent = Result.get_ok
+      (Tool_metrics_store.read_recent_with_caller ~masc_root ~n:1 ()) in
+    Alcotest.(check bool) "blank caller is unobserved in recent calls" true
+      (match recent with [({record_id = "blank"; _}, None)] -> true | _ -> false);
     (* A record id stored twice keeps its first caller. *)
     insert ~caller:"keeper-b" ~record_id:"a1" ~ts:(utc_midnight +. 1.0) ~tool_name:"Execute" ~disposition:"completed" 1.0;
     let window =
@@ -845,7 +851,7 @@ let test_read_series_counts_stored_callers () =
       "each Keeper's calls"
       [ "keeper-a", 2; "keeper-b", 1 ]
       (callers all);
-    Alcotest.(check int) "the call with no caller" 1 all.caller_unobserved_count;
+    Alcotest.(check int) "absent and blank callers" 2 all.caller_unobserved_count;
     let executes = read_series_exn ~masc_root ~window ~tool_name:"Execute" () in
     Alcotest.(check (list (pair string int)))
       "a tool filter narrows the Keepers to the calls of that tool"

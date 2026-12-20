@@ -351,7 +351,11 @@ instructions = "No image."
             keeper
             backend
             networkMode
-            toolMetrics24h { calls failures }
+            toolMetrics24h {
+              __typename
+              ... on SandboxToolMeasurement { coverage stats { callCount deferredCount failureCount } }
+              ... on SandboxToolUnobserved { reason }
+            }
           }
           hostStorageJson
           unobservedReasons { scope reason }
@@ -577,6 +581,9 @@ let sample_server_snapshot =
   let open Sandbox_fleet_types in
   let empty = Tool_metrics_series.empty_stat in
   let parity = Shim_matched { build_identity = "abc123def" } in
+  let measured stats : tool_metrics_24h =
+    Measured {coverage = All_recorded; stats}
+  in
   let guest_metrics =
     { empty with call_count = 10; deferred_count = 1; failure_count = 2; failure_unclassified_count = 0
     ; p50_ms = Some 12.5; p95_ms = Some 48.; max_ms = Some 99.
@@ -585,7 +592,8 @@ let sample_server_snapshot =
     }
   in
   let remote_metrics =
-    { empty with call_count = 3; failure_count = 1; max_ms = Some 1200.
+    { empty with call_count = 3; failure_count = 1
+    ; p50_ms = Some 220.; p95_ms = Some 1200.; max_ms = Some 1200.
     ; failure_classes = { empty.failure_classes with runtime_failure = 1 }
     }
   in
@@ -594,7 +602,7 @@ let sample_server_snapshot =
     ; mg_presence = Gp_running; mg_agent_socket = Sock_present "agent.sock"
     ; mg_shim_parity = parity; mg_network_mode = Keeper_types_profile_sandbox.Network_policy
     ; mg_guest_size = { gs_cpus = Some 2; gs_memory_mib = Some 2048 }
-    ; mg_volume = Vol_declared "masc-work-mv-live"; mg_tool_metrics_24h = guest_metrics
+    ; mg_volume = Vol_declared "masc-work-mv-live"; mg_tool_metrics_24h = measured guest_metrics
     }
   in
   let session =
@@ -602,7 +610,7 @@ let sample_server_snapshot =
     ; sks_last_dispatch =
         Some (Dr_dispatch_failed
                 { at_unix = 1700000118.; failure = Df_remote_timeout; detail = "timed out" })
-    ; sks_tool_metrics_24h = remote_metrics
+    ; sks_tool_metrics_24h = measured remote_metrics
     }
   in
   let pool =
@@ -620,7 +628,7 @@ let sample_server_snapshot =
     ; sp_accounts =
         [ { sa_unix_user = "masc"; sa_active_sessions = None; sa_max_sessions = 4
           ; sa_keepers = [ session.sks_keeper ] } ]
-    ; sp_keeper_sessions = [ session ]; sp_tool_metrics_24h = remote_metrics
+    ; sp_keeper_sessions = [ session ]; sp_tool_metrics_24h = measured remote_metrics
     }
   in
   { fs_probe_state = { phase = Probe_fresh; measured_at = 1700000123.5 }
@@ -633,7 +641,7 @@ let sample_server_snapshot =
   ; fs_ssh_unbound_keepers = []; fs_docker_keepers = []
   ; fs_volume_gc_report_json = `Assoc [ "reclaimed_volumes", `Int 2 ]
   ; fs_host_storage_json = `Assoc [ "level", `String "normal" ]
-  ; fs_tool_metrics_24h = Tool_metrics_series.merge_disjoint guest_metrics remote_metrics
+  ; fs_tool_metrics_24h = measured (Tool_metrics_series.merge_disjoint guest_metrics remote_metrics)
   ; fs_unobserved_reasons = []
   }
 
@@ -738,6 +746,43 @@ let test_server_reader_hook_states_and_selection () =
           Alcotest.(check bool) ("unavailable " ^ name) true
             (List.assoc name fields = `Null))
         [ "volumeGcReportJson"; "hostStorageJson" ]);
+  let module F = Sandbox_fleet_types in
+  let open Tool_metrics_series in
+  let cases =
+    [ None, "NOT_REQUESTED"
+    ; Some (Error "metrics unavailable"), "READ_FAILED"
+    ; Some (Ok (observed_calls ~max_callers:(Some 0) [Some "mv-live", Completed])),
+      "CALLER_OMITTED" ]
+  in
+  seed_keeper_toml ~base_path ~name:"mv-live" ~profile:"microvm" ();
+  List.iter (fun (tool_series, expected) ->
+    let probe = { F.phase = Probe_fresh; measured_at = 90001. } in
+    let view = Sandbox_fleet.build ~base_path ~probe ~endpoints:(Ok []) ?tool_series () in
+    let rest = `Assoc (Server_sandbox_fleet_json.fields view) in
+    let metric = rest |> member "microvm_guests" |> to_list |> List.hd
+                      |> member "tool_metrics_24h" in
+    Alcotest.(check string) "REST reason" (String.lowercase_ascii expected)
+      (metric |> member "reason" |> to_string);
+    Alcotest.(check bool) "REST has no fabricated zero" false
+      (List.mem_assoc "calls" (to_assoc metric));
+    Graphql_sandboxes.For_testing.with_server_fleet_reader
+      (Some (fun ~base_path:_ -> Graphql_sandboxes.Server_snapshot view))
+      (fun () ->
+         let result = exec_ok ~config ~caller:admin_session ~authz_state
+           {|{ keeperSandbox(keeper:"mv-live") {
+                  ... on KeeperSandboxFound { sandbox {
+                    ... on SandboxMicrovmGuest { toolMetrics24h {
+                       __typename ... on SandboxToolUnobserved { reason }
+                       ... on SandboxToolMeasurement { stats { callCount } }
+                    } }
+                  } }
+              } }|} in
+         Alcotest.(check (list string)) "absence is queryable" [] (error_messages result);
+         let metric = result |> member "data" |> member "keeperSandbox"
+                       |> member "sandbox" |> member "toolMetrics24h" in
+         Alcotest.(check string) "GraphQL reason" expected (metric |> member "reason" |> to_string);
+         Alcotest.(check bool) "no GraphQL stats" false (List.mem_assoc "stats" (to_assoc metric))))
+    cases;
   (* 3. Full server snapshot selection *)
   Graphql_sandboxes.For_testing.with_server_fleet_reader
     (Some
@@ -754,7 +799,14 @@ let test_server_reader_hook_states_and_selection () =
               shimParity { __typename ... on SandboxShimMatched { buildIdentity } }
               volumeGcReportJson
               hostStorageJson
-              toolMetrics24h { calls failures failureClasses { dependencyUnavailable runtimeFailure } }
+              toolMetrics24h {
+                __typename
+                ... on SandboxToolMeasurement {
+                  coverage stats { callCount deferredCount failureCount
+                    failureClasses { dependencyUnavailable runtimeFailure } }
+                }
+                ... on SandboxToolUnobserved { reason }
+              }
               microvmGuests {
                 keeper
                 presence
@@ -781,6 +833,15 @@ let test_server_reader_hook_states_and_selection () =
       Alcotest.(check (list string)) "server snapshot fleet has no errors" []
         (error_messages fleet_resp);
       let snap = fleet_resp |> member "data" |> member "sandboxes" in
+      let usage = snap |> member "toolMetrics24h" in
+      Alcotest.(check string) "observed calls" "SandboxToolMeasurement"
+        (usage |> member "__typename" |> to_string);
+      Alcotest.(check string) "complete fleet" "ALL_RECORDED"
+        (usage |> member "coverage" |> to_string);
+      let stats = usage |> member "stats" in
+      Alcotest.(check (list int)) "fleet call outcomes" [13; 1; 3]
+        (List.map (fun field -> stats |> member field |> to_int)
+           ["callCount"; "deferredCount"; "failureCount"]);
       Alcotest.(check string) "probe kind FRESH" "FRESH"
         (snap |> member "probeState" |> member "kind" |> to_string);
       Alcotest.(check string) "shimParity matched buildIdentity" "abc123def"

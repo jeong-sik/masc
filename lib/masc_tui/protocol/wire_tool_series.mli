@@ -42,6 +42,13 @@ type summary = {
   series : series;
 }
 
+val valid_counts : calls:int -> failures:int -> deferred:int -> bool
+val check_breakdown : failures:int -> failure_classes -> (failure_classes, string) result
+val check_percentiles :
+  calls:int -> pooled:bool -> float option -> float option -> (unit, string) result
+(** Pooled summaries may have a maximum but no quantiles because the
+    individual histograms cannot be recovered from two per-Keeper ranks. *)
+
 val failure_percent : calls:int -> failures:int -> deferred:int -> float option
 (** Deferred operations have no final outcome. No settled calls means
     no failure rate. *)

@@ -7396,23 +7396,26 @@ type SandboxSshUnreachable {
   measuredAtUnix: Float!
 }
 
-type SandboxToolFailureClasses {
-  dependencyUnavailable: Int!
-  runtimeFailure: Int!
-  policyRejection: Int!
-  workflowRejection: Int!
-  operatorCancelled: Int!
+enum SandboxToolAbsence {
+  NOT_REQUESTED
+  READ_FAILED
+  CALLER_OMITTED
 }
 
-type SandboxToolMetrics24h {
-  calls: Int!
-  deferred: Int!
-  failures: Int!
-  failureUnclassified: Int!
-  p50Ms: Float
-  p95Ms: Float
-  maxMs: Float
-  failureClasses: SandboxToolFailureClasses!
+enum SandboxToolCoverage {
+  ALL_RECORDED
+  ATTRIBUTED_ONLY
+}
+
+type SandboxToolMeasurement {
+  coverage: SandboxToolCoverage!
+  stats: ToolSeriesStat!
+}
+
+union SandboxToolMetrics24h = SandboxToolMeasurement | SandboxToolUnobserved
+
+type SandboxToolUnobserved {
+  reason: SandboxToolAbsence!
 }
 
 type SandboxUnobservedReason {

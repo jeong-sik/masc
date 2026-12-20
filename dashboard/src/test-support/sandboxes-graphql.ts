@@ -111,19 +111,24 @@ function reachabilityFromLegacy(raw: unknown): Record<string, unknown> {
 }
 
 const ZERO_TOOL_METRICS = {
-  calls: 0,
-  deferred: 0,
-  failures: 0,
-  failureUnclassified: 0,
-  p50Ms: null,
-  p95Ms: null,
-  maxMs: null,
-  failureClasses: {
-    dependencyUnavailable: 0,
-    runtimeFailure: 0,
-    policyRejection: 0,
-    workflowRejection: 0,
-    operatorCancelled: 0,
+  __typename: 'SandboxToolMeasurement',
+  coverage: 'ALL_RECORDED',
+  stats: {
+    callCount: 0,
+    deferredCount: 0,
+    failureCount: 0,
+    failureUnclassifiedCount: 0,
+    totalMs: 0,
+    p50Ms: null,
+    p95Ms: null,
+    maxMs: null,
+    failureClasses: {
+      dependencyUnavailable: 0,
+      runtimeFailure: 0,
+      policyRejection: 0,
+      workflowRejection: 0,
+      operatorCancelled: 0,
+    },
   },
 }
 
@@ -236,6 +241,7 @@ export function sandboxesFleetUnavailableGqlBody(message: string): {
 }
 
 export function keeperSandboxFoundGqlBody(opts: {
+  readonly toolMetrics?: Record<string, unknown>
   readonly keeper: string
   readonly probeKind?: 'FRESH' | 'WARMING' | 'STALE' | 'ERROR'
   readonly backend?: 'microvm' | 'docker' | 'ssh_unbound' | 'ssh_bound'
@@ -248,7 +254,7 @@ export function keeperSandboxFoundGqlBody(opts: {
       keeper: opts.keeper,
       backend: 'docker',
       networkMode: 'NONE',
-      toolMetrics24h: ZERO_TOOL_METRICS,
+      toolMetrics24h: opts.toolMetrics ?? ZERO_TOOL_METRICS,
     }
   } else if (kind === 'ssh_unbound') {
     sandbox = {
@@ -257,7 +263,7 @@ export function keeperSandboxFoundGqlBody(opts: {
       backend: 'remote_ssh',
       bindingState: 'UNBOUND',
       remoteEndpoint: null,
-      toolMetrics24h: ZERO_TOOL_METRICS,
+      toolMetrics24h: opts.toolMetrics ?? ZERO_TOOL_METRICS,
     }
   } else if (kind === 'ssh_bound') {
     sandbox = {
@@ -280,7 +286,7 @@ export function keeperSandboxFoundGqlBody(opts: {
       session: {
         keeper: opts.keeper,
         lastDispatch: null,
-        toolMetrics24h: ZERO_TOOL_METRICS,
+        toolMetrics24h: opts.toolMetrics ?? ZERO_TOOL_METRICS,
       },
     }
   } else {
@@ -295,7 +301,7 @@ export function keeperSandboxFoundGqlBody(opts: {
       volume: { __typename: 'SandboxWorkVolumeDeclared', name: `vol-${opts.keeper}` },
       agentSocket: { __typename: 'SandboxSocketPresent', pathBasename: 'agent.sock' },
       shimParity: { __typename: 'SandboxShimMatched', buildIdentity: 'sha-1' },
-      toolMetrics24h: ZERO_TOOL_METRICS,
+      toolMetrics24h: opts.toolMetrics ?? ZERO_TOOL_METRICS,
     }
   }
   return {

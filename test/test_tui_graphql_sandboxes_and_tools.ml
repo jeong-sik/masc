@@ -70,6 +70,7 @@ let with_workspace f =
   ignore (Workspace.init config ~agent_name:None : string);
   Fun.protect
     ~finally:(fun () ->
+      Tool_metrics_store.reset_for_testing ();
       ignore (Workspace.reset config);
       Graphql_sandboxes.For_testing.clear_caches ();
       Graphql_runtime_tools_usage.For_testing.reset_caches ();
@@ -253,6 +254,17 @@ let test_keeper_sandbox_live_roundtrip () =
     | Error _ -> Alcotest.fail "Authz_zone.read failed"
   in
   let authz_state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+  (* Pass the persisted dispositions through the actual GraphQL request.
+     An unattributed call affects coverage, not the selected Keeper's count. *)
+  let masc_root = Config_dir_resolver.masc_root ~base_path in
+  let ts = Time_compat.now () -. 1. in
+  List.iter (fun (record_id, caller, disposition, duration_ms) ->
+    Tool_metrics_store.insert ~masc_root ~result_bytes:5 ~failure_class:None ?caller
+      {record_id; ts; tool_name = "read"; disposition; duration_ms}
+    |> ok_or_fail "insert tool event")
+    ["c1", Some "dock-1", "deferred", 2.;
+     "c2", Some "dock-1", "failed", 4.;
+     "c3", None, "completed", 8.];
   (* 1. Found Docker keeper *)
   let dock_json =
     exec_get_path ~config ~authz_state
@@ -264,7 +276,15 @@ let test_keeper_sandbox_live_roundtrip () =
    with
    | Wire_infra.Keeper_sandbox_found
        { keeper = "dock-1"; sandbox = Wire_infra.Sandbox_docker d; _ } ->
-       Alcotest.(check string) "docker keeper name" "dock-1" d.keeper
+       Alcotest.(check string) "docker keeper name" "dock-1" d.keeper;
+       (match d.metrics_24h with
+        | Tools_measured m ->
+            Alcotest.(check bool) "partial attribution" true (m.coverage = Attributed_only);
+            Alcotest.(check (list int)) "Keeper outcomes" [2; 1; 1; 1]
+              [m.calls; m.failures; m.deferred; m.failure_classes.unclassified];
+            Alcotest.(check (option (float 0.))) "peak belongs to this Keeper" (Some 4.)
+              (Masc_tui_core.Observed.to_option m.max_ms)
+        | Tools_unobserved _ -> Alcotest.fail "lost stored calls")
    | Wire_infra.Keeper_sandbox_found _ | Wire_infra.Keeper_sandbox_pending _
    | Wire_infra.Keeper_sandbox_not_found _
    | Wire_infra.Keeper_sandbox_invalid_name _

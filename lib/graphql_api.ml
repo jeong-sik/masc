@@ -17920,8 +17920,9 @@ let wrap_skill_catalog = function
   | Skill_catalog_view.Ready ready -> skill_catalog_as_ready ready
   | Skill_catalog_view.Unready state -> skill_catalog_as_unready state
 
-let schema : ctx Schema.schema =
-  Schema.schema ~query_name:"Query" ~mutation_name:"Mutation"
+let execution =
+  Graphql_execution.create ~introspection:Introspection_only
+    ~query_name:"Query" ~mutation_name:"Mutation"
     ~mutations:
       (patchbay_mutation_fields @ storage_mutation_fields @ save_wiki_page_mutation_fields
       @ web_push_mutation_fields)
@@ -19859,7 +19860,7 @@ let schema_meta : Graphql_schema_meta.t =
   match Graphql_parser.parse Graphql_schema_meta.introspection_query with
   | Error err -> invalid_arg ("internal introspection parse failed: " ^ err)
   | Ok doc ->
-      (match Schema.execute schema Introspection_only doc with
+      (match Schema.execute (Graphql_execution.full_schema execution) Introspection_only doc with
        | Ok (`Response json) ->
            Graphql_schema_meta.of_introspection_response json
        | Ok (`Stream _) -> invalid_arg "internal introspection returned stream"
@@ -20032,62 +20033,28 @@ let rec is_pure_planning_selection_set ~frag_map ~visiting
                 | _ -> false)))
     selections
 
-let cacheable_root_fields_of_operation (doc : Graphql_parser.document)
-    (op : Graphql_parser.operation) : string list =
-  match op.optype with
-  | Graphql_parser.Mutation | Graphql_parser.Subscription -> []
-  | Graphql_parser.Query ->
-      let frag_map = collect_doc_fragments doc in
-      let rec walk ~visiting acc = function
-        | [] -> Some acc
-        | sel :: rest -> (
-            match sel with
-            | Graphql_parser.Field f -> (
-                match f.name with
-                | "__typename" -> walk ~visiting acc rest
-                | ("workspaceMemoryLedger" | "workspaceMemoryContext"
-                  | "harnessHealth") as name
-                  when is_can_read_state_query_field name ->
-                    walk ~visiting (StringSet.add name acc) rest
-                | "planning"
-                  when is_can_read_state_query_field "planning"
-                       && is_pure_planning_selection_set ~frag_map
-                            ~visiting:StringSet.empty f.selection_set ->
-                    walk ~visiting (StringSet.add "planning" acc) rest
-                | _ -> None)
-            | Graphql_parser.InlineFragment inf -> (
-                match inf.type_condition with
-                | None | Some "Query" -> (
-                    match walk ~visiting acc inf.selection_set with
-                    | None -> None
-                    | Some acc' -> walk ~visiting acc' rest)
-                | Some _ -> None)
-            | Graphql_parser.FragmentSpread spread -> (
-                if StringSet.mem spread.name visiting then None
-                else
-                  match StringMap.find_opt spread.name frag_map with
-                  | None -> None
-                  | Some (frag : Graphql_parser.fragment) ->
-                      if String.equal frag.type_condition "Query" then
-                        match
-                          walk
-                            ~visiting:(StringSet.add spread.name visiting)
-                            acc frag.selection_set
-                        with
-                        | None -> None
-                        | Some acc' -> walk ~visiting acc' rest
-                      else None))
-      in
-      (match walk ~visiting:StringSet.empty StringSet.empty op.selection_set with
-       | None -> []
-       | Some fields -> StringSet.elements fields)
+let prepare_operation ~cacheable doc op =
+  let frag_map = collect_doc_fragments doc in
+  let cacheable_field (f : Graphql_parser.field) =
+    cacheable &&
+    match f.name with
+    | "workspaceMemoryLedger" | "workspaceMemoryContext" | "harnessHealth" ->
+        is_can_read_state_query_field f.name
+    | "planning" ->
+        is_can_read_state_query_field f.name
+        && is_pure_planning_selection_set ~frag_map ~visiting:StringSet.empty f.selection_set
+    | _ -> false
+  in
+  Graphql_execution.prepare execution ~cacheable:cacheable_field
+    ~find_fragment:(fun name -> StringMap.find_opt name frag_map) op
 
-type validated_doc_entry = {
-  vdc_seq : int;
-  vdc_doc : Graphql_parser.document;
-  vdc_op : Graphql_parser.operation;
-  vdc_cacheable_root_fields : string list;
+type validated_document = {
+  document : Graphql_parser.document;
+  operation : Graphql_parser.operation;
+  plan : ctx Graphql_execution.plan;
 }
+
+type validated_doc_entry = { vdc_seq : int; validated : validated_document }
 
 type validated_doc_cache_state = {
   vdc_next_seq : int;
@@ -20097,20 +20064,14 @@ type validated_doc_cache_state = {
 let validated_doc_cache : validated_doc_cache_state Atomic.t =
   Atomic.make { vdc_next_seq = 0; vdc_entries = ValidatedDocCacheMap.empty }
 
-let rec cache_validated_doc (key : Validated_doc_cache_key.t) doc op
-    cacheable_root_fields =
+let rec cache_validated_doc (key : Validated_doc_cache_key.t) validated =
   let cur = Atomic.get validated_doc_cache in
   if ValidatedDocCacheMap.mem key cur.vdc_entries then ()
   else
     let seq = cur.vdc_next_seq in
     let with_entry =
       ValidatedDocCacheMap.add key
-        {
-          vdc_seq = seq;
-          vdc_doc = doc;
-          vdc_op = op;
-          vdc_cacheable_root_fields = cacheable_root_fields;
-        }
+        { vdc_seq = seq; validated }
         cur.vdc_entries
     in
     let entries =
@@ -20134,7 +20095,7 @@ let rec cache_validated_doc (key : Validated_doc_cache_key.t) doc op
     in
     let next = { vdc_next_seq = seq + 1; vdc_entries = entries } in
     if not (Atomic.compare_and_set validated_doc_cache cur next) then
-      cache_validated_doc key doc op cacheable_root_fields
+      cache_validated_doc key validated
 
 let parse_and_validate_cached ~allow_mutations ?operation_name query =
   let cacheable = String.length query <= validated_doc_cache_max_query_bytes in
@@ -20151,7 +20112,7 @@ let parse_and_validate_cached ~allow_mutations ?operation_name query =
     else None
   with
   | Some entry ->
-      Ok (entry.vdc_doc, entry.vdc_op, entry.vdc_cacheable_root_fields)
+      Ok entry.validated
   | None -> (
       match parse_query_safe query with
       | Error err -> Error err
@@ -20162,13 +20123,10 @@ let parse_and_validate_cached ~allow_mutations ?operation_name query =
           with
           | Error err -> Error err
           | Ok op ->
-              let cacheable_root_fields =
-                if cacheable then cacheable_root_fields_of_operation doc op
-                else []
-              in
-              if cacheable then
-                cache_validated_doc key doc op cacheable_root_fields;
-              Ok (doc, op, cacheable_root_fields)))
+              let plan = prepare_operation ~cacheable doc op in
+              let validated = { document = doc; operation = op; plan } in
+              if cacheable then cache_validated_doc key validated;
+              Ok validated))
 
 let is_small_json_within ~budget (json : Yojson.Basic.t) : bool =
   let rec go acc (v : Yojson.Basic.t) =
@@ -20481,7 +20439,7 @@ let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_p
   | Ok raw_vars ->
       (match parse_and_validate_cached ~allow_mutations ?operation_name query with
        | Error err -> error_http_response `Bad_request err
-       | Ok (doc, op, cacheable_root_fields) ->
+       | Ok { document = doc; operation = op; plan } ->
            (match
               Graphql_schema_meta.validate_variables schema_meta op
                 raw_vars
@@ -20493,6 +20451,7 @@ let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_p
                    through to normal execution so error formatting and
                    skipped-field semantics stay identical. *)
                 let response_cache_key =
+                  let cacheable_root_fields = Graphql_execution.response_cache_fields plan in
                   match cacheable_root_fields with
                   | [] -> None
                   | _ :: _ ->
@@ -20542,6 +20501,7 @@ let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_p
                          ?models_metrics ?reads_keeper ?board_reader
                          ?authz_state ?observer_instance_id ()
                      in
+                     let schema = Graphql_execution.schema_for_execution plan in
                      let result =
                        match variables with
                        | [] -> Schema.execute schema ctx ?operation_name doc

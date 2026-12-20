@@ -33,7 +33,7 @@ val too_complex_reason_tag :
 val validate_paths :
   ?requires_existing_dir:bool ->
   ?sandbox:Masc_exec.Sandbox_target.t ->
-  ?extra_roots:string list ->
+  ?host_extra_roots:string list ->
   workdir:string ->
   Masc_exec.Shell_ir.t ->
   (unit, string) result
@@ -46,13 +46,14 @@ val validate_paths :
     within the Keeper's own root in the guest or on the endpoint
     ([workspace_root], where the command runs) is also accepted, and for
     [Ssh] so is a path within one of the endpoint's [allowed_paths]; callers
-    may also supply [extra_roots] (for example, the Keeper's own host sandbox
-    root when [workdir] is a subdirectory inside it). Every other target (and
-    an omitted [sandbox]) keeps the default workdir + [/tmp] boundary. *)
+    may also supply [host_extra_roots] (verified after symlink resolution via
+    {!Exec_policy.Paths.resolve_path}, e.g. the Keeper's own host sandbox root
+    when [workdir] is a subdirectory inside it). Every other target (and an
+    omitted [sandbox]) keeps the default workdir + [/tmp] boundary. *)
 
 val dispatch :
   ?allow_pipes:bool ->
-  ?extra_roots:string list ->
+  ?host_extra_roots:string list ->
   workdir:string ->
   sandbox:Masc_exec.Sandbox_target.t ->
   ?base_host_env:string array ->

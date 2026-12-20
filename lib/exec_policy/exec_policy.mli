@@ -39,6 +39,7 @@ val existing_sibling_dirs_hint : ?workdir:string -> string -> string option
 val validate_shell_ir_paths :
   ?requires_existing_dir:bool ->
   ?workdir:string ->
+  ?host_extra_roots:string list ->
   extra_roots:string list ->
   Masc_exec.Shell_ir.t ->
   (unit, string) result

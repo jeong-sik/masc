@@ -811,15 +811,12 @@ let handle_tool_execute_typed
            [~sandbox] — handing the effect-built IR to the box unchanged ran
            the real call and reported its exit as an observation. *)
         let host_keeper_root = Keeper_sandbox.host_root_abs_of_meta ~config meta in
-        let keeper_extra_roots sandbox =
-          match sandbox with
-          | Masc_exec.Sandbox_target.Docker _ ->
-            [ host_keeper_root; Keeper_sandbox.container_root meta.name ]
+        let keeper_host_extra_roots = function
           | Masc_exec.Sandbox_target.Host
+          | Masc_exec.Sandbox_target.Docker _ -> [ host_keeper_root ]
           | Masc_exec.Sandbox_target.Micro_vm _
           | Masc_exec.Sandbox_target.Ssh _
-          | Masc_exec.Sandbox_target.Delegated _ ->
-            [ host_keeper_root ]
+          | Masc_exec.Sandbox_target.Delegated _ -> []
         in
         let observation =
           Keeper_tool_execute_observe.create
@@ -842,7 +839,7 @@ let handle_tool_execute_typed
                     ~command:"[gate observation]";
                   let prior_receipt_count = List.length (current_shim_receipts ()) in
                   let result = Keeper_tooling.Execute_shell_ir.dispatch
-                    ~extra_roots:(keeper_extra_roots sandbox)
+                    ~host_extra_roots:(keeper_host_extra_roots sandbox)
                     ~workdir:cwd
                     ~sandbox
                     ~timeout_sec
@@ -1101,7 +1098,7 @@ let handle_tool_execute_typed
           in
           let dispatch_unboxed () =
             Keeper_tooling.Execute_shell_ir.dispatch
-              ~extra_roots:(keeper_extra_roots dispatch_sandbox)
+              ~host_extra_roots:(keeper_host_extra_roots dispatch_sandbox)
               ~workdir:cwd
               ~sandbox:dispatch_sandbox
               ~timeout_sec

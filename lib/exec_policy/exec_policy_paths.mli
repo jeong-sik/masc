@@ -29,9 +29,15 @@ val extra_root_path :
     reads both ask it. *)
 
 val validate_path :
-  ?workdir:string -> extra_roots:string list -> string -> bool
+  ?workdir:string ->
+  ?host_extra_roots:string list ->
+  extra_roots:string list ->
+  string ->
+  bool
 (** Resolve symlinks and validate only objective cwd/host-sandbox containment.
     No caller identity or product metadata is accepted at this boundary.
+    [host_extra_roots] are additional roots on this host, checked after
+    {!resolve_path} so symlinks pointing outside them are rejected.
     [extra_roots] are further allowed roots on the machine the command runs
     on (for an ssh target, the Keeper's root on the endpoint and the
     endpoint's declared [allowed_paths]; for a microVM target, the Keeper's

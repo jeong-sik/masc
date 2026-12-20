@@ -715,15 +715,11 @@ let id_of_sha256 sha256 =
 let describe_sha256_shape raw =
   let len = String.length raw in
   let all_lower_hex = len > 0 && String.for_all is_lower_hex_char raw in
-  let all_ci_hex =
-    len > 0
-    && String.for_all (fun c -> is_lower_hex_char c || (c >= 'A' && c <= 'F')) raw
-  in
-  if all_lower_hex && len <> 64
-  then
-    Printf.sprintf
-      "got %d-char hex (not a 64-char SHA-256 handle; SHA-1/git OIDs are 40-char)"
-      len
+  let all_ci_hex = len > 0 && String.for_all is_hex_char raw in
+  if all_lower_hex && len = 40
+  then "got 40-char hex (not a 64-char SHA-256 handle; SHA-1/git OIDs are 40-char)"
+  else if all_lower_hex && len <> 64
+  then Printf.sprintf "got %d-char hex (expected 64-char SHA-256 handle)" len
   else if all_ci_hex && len = 64
   then "got 64-char hex with uppercase letters (use lowercase hex)"
   else if all_ci_hex

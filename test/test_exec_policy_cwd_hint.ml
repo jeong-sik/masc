@@ -564,26 +564,33 @@ let test_subst_child_redirect_is_jailed () =
 ;;
 
 let test_execute_shell_ir_extra_roots_allow_sibling_worktrees () =
-  with_temp_tree (fun keeper_root ->
+  (* Allocate under cwd rather than default /tmp so Linux CI does not satisfy
+     the /tmp default whitelist vacuously. *)
+  let keeper_root =
+    Filename.temp_dir ~temp_dir:(Sys.getcwd ()) "masc_keeper_root_" ""
+  in
+  Fun.protect ~finally:(fun () -> rm_rf keeper_root) (fun () ->
     let repo_dir = Filename.concat keeper_root "masc" in
     let sibling_dir = Filename.concat keeper_root "wt-sibling" in
+    let evil_link = Filename.concat keeper_root "evil-link" in
     Unix.mkdir repo_dir 0o755;
     Unix.mkdir sibling_dir 0o755;
+    Unix.symlink "/etc" evil_link;
     let docker_target =
       Masc_exec.Sandbox_target.docker
         ~image:"masc-test:latest"
         ~runner:dummy_runner
         ()
     in
-    let validate ?(extra_roots = []) ir =
+    let validate ?(host_extra_roots = []) ir =
       Keeper_tooling.Execute_shell_ir.validate_paths
         ~sandbox:docker_target
-        ~extra_roots
+        ~host_extra_roots
         ~workdir:repo_dir
         ir
     in
     (match
-       validate ~extra_roots:[ keeper_root ]
+       validate ~host_extra_roots:[ keeper_root ]
          (stage ~bin_name:"git" ~workdir:repo_dir [ "worktree"; "add"; "../wt-sibling" ])
      with
      | Ok () -> ()
@@ -594,16 +601,26 @@ let test_execute_shell_ir_extra_roots_allow_sibling_worktrees () =
          (stage ~bin_name:"cd" ~workdir:repo_dir [ "../wt-sibling" ])
      with
      | Error _ -> ()
-     | Ok () -> Alcotest.fail "without extra_roots, sibling worktree must stay rejected");
+     | Ok () -> Alcotest.fail "without host_extra_roots, sibling worktree must stay rejected");
     (match
-       validate ~extra_roots:[ keeper_root ]
+       validate ~host_extra_roots:[ keeper_root ]
          (stage ~bin_name:"cd" ~workdir:repo_dir [ "../wt-sibling" ])
      with
      | Ok () -> ()
      | Error msg ->
        Alcotest.failf "cd into sibling worktree under keeper_root must be allowed, got: %s" msg);
     (match
-       validate ~extra_roots:[ keeper_root ]
+       validate ~host_extra_roots:[ keeper_root ]
+         (stage ~bin_name:"cd" ~workdir:repo_dir [ "../evil-link" ])
+     with
+     | Error msg ->
+       Alcotest.(check bool)
+         "symlink inside keeper_root pointing outside is blocked"
+         true
+         (String_util.contains_substring_ci msg outside_whitelist_prefix)
+     | Ok () -> Alcotest.fail "symlink escape through host_extra_roots must stay blocked");
+    (match
+       validate ~host_extra_roots:[ keeper_root ]
          (stage ~bin_name:"cd" ~workdir:repo_dir [ "../.." ])
      with
      | Error msg ->

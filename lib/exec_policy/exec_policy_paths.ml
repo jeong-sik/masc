@@ -60,7 +60,7 @@ let is_within_extra_root ?workdir ~extra_roots path =
     When unset, allow /tmp, cwd subtree, and the documented sandbox workspace
     root from [Host_config.sandbox_workspace_root]. In both cases a path
     within one of [extra_roots] is also allowed. *)
-let validate_path ?workdir ~extra_roots path =
+let validate_path ?workdir ?(host_extra_roots = []) ~extra_roots path =
   let resolved = resolve_path ?base_dir:workdir path in
   let within_default_boundary =
     match workdir with
@@ -75,4 +75,11 @@ let validate_path ?workdir ~extra_roots path =
         || is_within_dir ~dir:(resolve_path cwd) resolved
         || is_within_dir ~dir:(resolve_path cfg.sandbox_workspace_root) resolved
   in
-  within_default_boundary || is_within_extra_root ?workdir ~extra_roots path
+  let within_host_extra_roots =
+    List.exists
+      (fun root -> is_within_dir ~dir:(resolve_path root) resolved)
+      host_extra_roots
+  in
+  within_default_boundary
+  || within_host_extra_roots
+  || is_within_extra_root ?workdir ~extra_roots path

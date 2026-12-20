@@ -1,11 +1,5 @@
-(** See .mli for contract.
-
-    The current Docker invocation mirrors the hardened-Execute sandbox in
-    [keeper_tool_command_runtime.ml] (read-only rootfs, no caps, no network) with the
-    playground mounted read-only and the default read program reduced to a
-    single [cat]. The argv assembly is duplicated rather than shared so a
-    future surgical change to either path does not need to wade through the
-    other's flags. *)
+(** Read and search use the same exit contract on guest and endpoint lanes.
+    The one-shot Docker container mounts the playground read-only. *)
 
 open Keeper_meta_contract
 open Keeper_types_profile
@@ -319,7 +313,10 @@ let resolve_read_dispatch ~turn_sandbox_factory ~(meta : keeper_meta) ~cwd =
 
 (* Docker launch policy is independent of result selection. Reusable and
    one-shot containers both run with the sandbox environment and split pipes. *)
-let run_docker ~base_path ~exits ~head_program ~timeout_sec ~capture argv =
+let run_docker ~base_path ~exits ~head_program ~timeout_sec ~capture request launch =
+  let open Result.Syntax in
+  let module Guest = Keeper_sandbox_read_docker in
+  let* argv = launch ~command_argv:(Guest.argv request) in
   let run = Keeper_turn_sandbox_runtime_run_argv.run_argv_with_status_split in
   let status, stdout, stderr =
     match capture with
@@ -328,11 +325,16 @@ let run_docker ~base_path ~exits ~head_program ~timeout_sec ~capture argv =
       status, Ok stdout, stderr
     | Bytes { stdout_limit } ->
       let capture_dir = Common.masc_dir_from_base_path ~base_path in
-      let (status, _, _), stdout =
+      let (status, _, stderr), stdout =
         Process_output_capture.with_stdout_bytes ?stdout_limit ~capture_dir
           (fun output_capture -> run ~output_capture ~timeout_sec argv)
       in
-      status, stdout, ""
+      status, stdout, stderr
+  in
+  let* status, stderr =
+    Guest.observe request ~status ~stderr
+    |> Result.map_error (fun detail ->
+      Printf.sprintf "docker_%s_read_transport_failed: %s" head_program detail)
   in
   match selected_output ~exits status, stdout with
   | Some Status_only, _ -> Ok (status, "")
@@ -403,10 +405,12 @@ let run_captured ?read_authority ?turn_sandbox_factory
           | Some reason -> Error reason
           | None -> Error message))
     | Ok (Turn_runtime { runtime; _ }) ->
-      let* argv = Keeper_turn_sandbox_runtime.exec_argv ~validate_cached_container:true
-          ~timeout_sec runtime ~cwd ~command_argv in
-      docker argv
+      let* request = Keeper_sandbox_read_docker.prepare ~exits command_argv in
+      docker request (fun ~command_argv ->
+        Keeper_turn_sandbox_runtime.exec_argv ~validate_cached_container:true
+          ~timeout_sec runtime ~cwd ~command_argv)
     | Ok Docker_fallback ->
+      let* request = Keeper_sandbox_read_docker.prepare ~exits command_argv in
       match
         Keeper_sandbox_image_resolver.for_keeper ~base_path:config.Workspace.base_path meta
       with
@@ -442,20 +446,11 @@ let run_captured ?read_authority ?turn_sandbox_factory
           with
           | Error err -> Error ("docker_read_failed: secret_projection: " ^ err)
           | Ok secret_projection ->
-          let argv =
-            build_docker_argv
-              ~image
-              ~container_name
-              ~base_path:config.base_path
-              ~host_root
-              ~croot
-              ~uid
-              ~gid
-              ~seccomp_args
-              ~secret_args:secret_projection.docker_args
-              ~command_argv
-          in
-          Eio_guard.protect ~finally:secret_projection.cleanup (fun () -> docker argv)
+          Eio_guard.protect ~finally:secret_projection.cleanup (fun () ->
+            docker request (fun ~command_argv ->
+              Ok (build_docker_argv ~image ~container_name ~base_path:config.base_path
+                ~host_root ~croot ~uid ~gid ~seccomp_args
+                ~secret_args:secret_projection.docker_args ~command_argv)))
 
 let run_command_bytes ?read_authority ?turn_sandbox_factory ?(ok_exit_codes = [ 0 ])
     ~config ~meta ~command_argv ~timeout_sec () =
@@ -656,7 +651,8 @@ let run_confined_read ?read_authority ?turn_sandbox_factory ~config ~(meta : kee
 
 let read_file ?read_authority ?turn_sandbox_factory ?(start_line = 1) ~config ~(meta : keeper_meta)
     ~host_path ~(max_bytes : int) ~(timeout_sec : float) () : (string, read_error) result =
-  match confined_path_of_host_impl ~read_authority ~config ~meta ~host_path with
+  if max_bytes < 0 then Error (Read_failed "negative read byte limit")
+  else match confined_path_of_host_impl ~read_authority ~config ~meta ~host_path with
   | Error detail -> Error (Read_failed detail)
   | Ok confined ->
     let profile_label =

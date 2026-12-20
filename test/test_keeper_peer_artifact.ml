@@ -59,9 +59,7 @@ let with_env key value f =
 let with_fake_docker_emitting ~bytes f =
   let dir = temp_dir () in
   let docker = Filename.concat dir "docker" in
-  write_file
-    docker
-    (Printf.sprintf
+  write_file docker (Sandbox_read_fixture.guest_payload (Printf.sprintf
        "#!/bin/sh\n\
         case \"$1\" in\n\
         \  info) printf '[]\\n'; exit 0;;\n\
@@ -69,7 +67,7 @@ let with_fake_docker_emitting ~bytes f =
         \  run) printf '%%*s' %d '' | tr ' ' 'x'; exit 0;;\n\
         \  *) exit 2;;\n\
         esac\n"
-       bytes);
+       bytes));
   Unix.chmod docker 0o755;
   let path =
     match Sys.getenv_opt "PATH" with

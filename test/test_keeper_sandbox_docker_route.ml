@@ -571,7 +571,7 @@ printf 'unexpected docker invocation\\n' >&2\n\
 exit 2\n"
 
 let test_rg_no_match_remains_successful_in_docker_route () =
-  with_fake_docker fake_docker_rg_no_match_script @@ fun () ->
+  with_fake_docker (Sandbox_read_fixture.guest_payload fake_docker_rg_no_match_script) @@ fun () ->
   setup ~sandbox:Keeper_types_profile_sandbox.Docker
   @@ fun ~config ~meta ~playground ->
   Masc_test_deps.write_sandbox_image_catalog

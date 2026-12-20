@@ -65,19 +65,34 @@ let of_json json =
    enforce. Traverse containers here so nested required/additionalProperties
    and leaf enum/type constraints use the same validation path as host tools. *)
 let schema_keys = ["type"; "properties"; "required"; "additionalProperties"; "items";
-  "enum"; "const"; "description"; "title"; "minimum"; "maximum";
-  "exclusiveMinimum"; "exclusiveMaximum"; "minLength"; "maxLength"; "minItems"; "maxItems"; "oneOf"]
+  "enum"; "const"; "description"; "title"; "oneOf"] @ Tool_input_bounds.keyword_names
 type object_policy = Closed_objects | Declared_objects
 let rec schema_node ~object_policy schema =
   let* fields = object_ schema in let* () = unique fields in
-  let* () = if List.for_all (fun (key, _) -> List.mem key schema_keys) fields then Ok ()
-    else Error "action schema declares an unsupported JSON Schema keyword" in
+  let* () =
+    match List.find_opt (fun (key, _) -> not (List.mem key schema_keys)) fields with
+    | None -> Ok ()
+    | Some (key, _) ->
+      Error (Printf.sprintf "action schema declares an unsupported JSON Schema keyword %S" key)
+  in
+  let* () =
+    match Tool_input_bounds.malformed_declaration ~path:"schema" fields with
+    | None -> Ok ()
+    | Some defect -> Error defect.message
+  in
   let* () = match List.assoc_opt "enum" fields with
     | None | Some (`List _) -> Ok () | Some _ -> Error "schema enum must be an array" in
   let* () = match List.assoc_opt "oneOf" fields with
     | None -> Ok ()
     | Some (`List (_ :: _ as branches)) ->
-        let* _ = traverse (schema_node ~object_policy) branches in Ok ()
+        let rec check index = function
+          | [] -> Ok ()
+          | branch :: rest ->
+            (match schema_node ~object_policy branch with
+             | Error detail -> Error (Printf.sprintf "oneOf[%d]: %s" index detail)
+             | Ok () -> check (index + 1) rest)
+        in
+        check 0 branches
     | Some _ -> Error "schema oneOf requires a nonempty array of supported schemas" in
   let* kind = text fields "type" in
   match kind with
@@ -102,9 +117,15 @@ let rec schema_node ~object_policy schema =
             if List.length names = List.length (List.sort_uniq String.compare names) then Ok ()
             else Error "duplicate schema required member"
         | _ -> Error "schema required must be an array" in
-      let* _ = traverse (fun (_, schema) -> schema_node ~object_policy schema) properties in Ok ()
+      let* _ = traverse (fun (key, schema) ->
+        match schema_node ~object_policy schema with
+        | Ok () -> Ok ()
+        | Error detail -> Error (Printf.sprintf "property %S: %s" key detail)) properties in
+      Ok ()
   | "array" -> (match List.assoc_opt "items" fields with
-      | Some schema -> schema_node ~object_policy schema | None -> Error "action array schema requires items")
+      | Some schema -> Result.map_error (fun detail -> "items: " ^ detail)
+                         (schema_node ~object_policy schema)
+      | None -> Error "action array schema requires items")
   | "string" | "integer" | "number" | "boolean" -> Ok ()
   | _ -> Error "unsupported action schema type"
 let validate_schema schema =

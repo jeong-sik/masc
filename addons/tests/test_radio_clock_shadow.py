@@ -16,7 +16,7 @@ from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from air import AirEngine
 from clock_decider import Decider
 from clock_log import Fault, Pair, Unreadable, read
-from clock_model import Action, Air, Deadline, Request, names_line
+from clock_model import Action, Air, Deadline, Head, Request, names_line
 from clock_report import Row, report
 from clock_shadow import LOG_NAME, ClockShadow
 from clock_state import taken, world
@@ -55,6 +55,42 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         path = self.home / "state" / LOG_NAME
         rows = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
         return [row for row in rows if row["channel"] == channel]
+
+    def test_observation_keeps_queue_order_and_membership_in_the_same_read(self):
+        writer = RadioStore(self.home / "state")
+        self.addCleanup(writer.close)
+        old = writer.enqueue_segment(kind=SegmentKind.VOICE, duration=5, now=self.now)
+        with self.store.observe_queue("main") as (ids, items):
+            new = writer.enqueue_segment(kind=SegmentKind.VOICE, duration=5, now=self.now)
+            self.assertEqual(ids, {old["id"]})
+            self.assertEqual([row["id"] for row in items], [old["id"]])
+        with self.store.transaction():
+            with self.store.observe_queue("main") as (ids, items):
+                self.assertEqual(ids, {old["id"], new["id"]})
+                self.assertEqual(next(items)["id"], old["id"])
+            self.assertTrue(self.store.db.in_transaction)
+        self.assertFalse(self.store.db.in_transaction)
+
+    async def test_decision_and_observed_start_find_the_playable_head_after_a_stale_page(self):
+        track = self.store.upsert_track(track_id="ABCDEFGHIJK", source=TrackSource.YOUTUBE,
+                                        artist="하늘", title="먼 바다", seconds=221)
+        station = self.air.config.station
+        channel = next(ch for ch in station.channels if ch.id == "main")
+        for i in range(100):
+            self.store.enqueue_segment(channel=channel.id, kind=SegmentKind.VOICE, text="old", duration=5,
+                                       speaker="host-b", programme_key="prior", now=self.now - i)
+        song = self.store.enqueue_segment(channel=channel.id, kind=SegmentKind.TRACK, speaker="host-a",
+                                          track_id=track["id"], duration=221, now=self.now)
+        before = self.store.db.total_changes
+        reading = world(self.air, channel, station, self.now, None, None)
+        self.assertEqual(self.store.db.total_changes, before)
+        self.assertIs(reading.world.head, Head.READY)
+        shadow = self.air.shadow
+        shadow.before(self.air, channel, station, self.now, None)
+        self.store.start_segment(song["id"], self.now)
+        shadow.after(self.air, channel.id, self.now)
+        event = (await self.lines())[-1]
+        self.assertEqual((event["started"]["air"], event["python"]), ("song", "queue"))
 
     async def test_a_presenter_line_is_recorded_with_the_model_choice_and_the_state(self):
         await self.air.speak(actor="host-a", channel="main", text="오늘 첫 곡 전에 한마디 할게요.", consent=True)

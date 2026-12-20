@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, BinaryIO
 from clock_decider import Decider, Unanswered
 from clock_log import crosses_timed_minute
 from clock_model import Action, Deadline, Refusal, Request, World
-from clock_state import QUEUE_LOOKAHEAD, playing, taken, world
+from clock_state import playing, taken, world
 from programme_music import MusicKind
 
 if TYPE_CHECKING:
@@ -172,11 +172,10 @@ class ClockShadow:
         try:
             kept = self._cut_short(air, ch.id, ended)
             reading = world(air, ch, st, now, ended, kept)
-            queued = frozenset(seg["id"] for seg in air.store.queued_segments(ch.id, limit=QUEUE_LOOKAHEAD))
             request = Request(reading.served, reading.world)
             self._asked[ch.id] = Asked(
                 reading.served, reading.world, reading.asked_ahead, reading.bound,
-                air.store.current_segment(ch.id) or kept, queued,
+                reading.before, reading.queued,
                 asyncio.create_task(self.decider.ask(request, st.decide_timeout_seconds)))
         except Exception as exc:  # noqa: BLE001
             self._error(now, ch.id, "read", exc)

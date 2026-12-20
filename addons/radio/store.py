@@ -20,7 +20,7 @@ Patchbay outbox:
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
 from functools import lru_cache
 import json
@@ -29,6 +29,7 @@ import math
 import os
 from itertools import islice
 from pathlib import Path
+from typing import overload
 import sqlite3
 import stat
 import time
@@ -1886,9 +1887,8 @@ class RadioStore:
 
     # ---- Segments (Per-Channel Timeline) ----
 
-    def _row_to_segment(self, row: sqlite3.Row | None) -> dict | None:
-        if row is None:
-            return None
+    @staticmethod
+    def _segment_fields(row: sqlite3.Row) -> dict:
         seg = dict(row)
         seg.pop("start_seq", None)
         # Only untimed station IDs and reel clips are transparent to queue
@@ -1897,6 +1897,18 @@ class RadioStore:
         if seg["started_at"] is not None and seg["ends_at"] is not None:
             seg["duration"] = max(0.0, seg["ends_at"] - seg["started_at"])
         seg["is_panel"] = bool(seg["is_panel"])
+        return seg
+
+    @overload
+    def _row_to_segment(self, row: sqlite3.Row) -> dict: ...
+
+    @overload
+    def _row_to_segment(self, row: None) -> None: ...
+
+    def _row_to_segment(self, row: sqlite3.Row | None) -> dict | None:
+        if row is None:
+            return None
+        seg = self._segment_fields(row)
         if seg.get("track_id"):
             seg["track"] = self.get_track(seg["track_id"])
         else:
@@ -2013,6 +2025,27 @@ class RadioStore:
 
     def queued_segments(self, channel: str = "main", limit: int = 20, *, offset: int = 0,
                         only_ids: tuple[str, ...] | None = None) -> list[dict]:
+        rows = self._ordered_queue(channel, limit=max(1, min(int(limit), 100)), offset=offset, only_ids=only_ids)
+        return [self._row_to_segment(row) for row in rows]
+
+    @contextmanager
+    def observe_queue(self, channel: str) -> Iterator[tuple[frozenset[str], Iterator[dict]]]:
+        """Read membership and the inspected prefix in one SQLite snapshot, without catalog hydration."""
+        cid = slug(channel, "channel")
+        self.db.execute("SAVEPOINT clock_queue")
+        try:
+            ids = frozenset(row[0] for row in self.db.execute(
+                "SELECT id FROM segments WHERE channel = ? AND status = ?", (cid, SegmentStatus.QUEUED.value)))
+            if not ids:
+                yield ids, iter(())
+                return
+            with closing(self._ordered_queue(cid)) as rows:
+                yield ids, map(self._segment_fields, rows)
+        finally:
+            self.db.execute("RELEASE SAVEPOINT clock_queue")
+
+    def _ordered_queue(self, channel: str, *, limit: int | None = None, offset: int = 0,
+                       only_ids: tuple[str, ...] | None = None) -> sqlite3.Cursor:
         cid = slug(channel, "channel")
         subset = "AND s.id IN (SELECT value FROM json_each(?))" if only_ids is not None else ""
         params = (json.dumps(only_ids),) if only_ids is not None else ()
@@ -2023,7 +2056,9 @@ class RadioStore:
         # After an upgrade an older player may already have moved past it.
         # Only insertion order distinguishes consecutive admissions with
         # identical timestamps. The question is always inserted before its reply.
-        rows = self.db.execute(
+        page = "" if limit is None else "LIMIT ? OFFSET ?"
+        bounds = () if limit is None else (limit, offset)
+        return self.db.execute(
             f"""
             SELECT s.* FROM segments s
             LEFT JOIN panel_asks a ON s.is_panel = 1 AND a.reply_segment_id = s.id
@@ -2038,13 +2073,12 @@ class RadioStore:
             WHERE s.channel = ? AND s.status = ? {subset}
             ORDER BY (s.id = (SELECT value FROM meta WHERE key=?)) DESC,
                      COALESCE(q.rowid, s.rowid), s.rowid
-            LIMIT ? OFFSET ?
+            {page}
             """,
             (AskState.ANSWERED.value, SegmentStatus.QUEUED.value, SegmentStatus.PLAYING.value,
              SegmentStatus.FINISHED.value, cid, cid, SegmentStatus.QUEUED.value, *params,
-             f"panel_reserve_song:{cid}", max(1, min(int(limit), 100)), offset),
-        ).fetchall()
-        return [self._row_to_segment(r) for r in rows]
+             f"panel_reserve_song:{cid}", *bounds),
+        )
 
     def queued_ownership(self, channel: str) -> list[dict]:
         """Read the queue in admission order without audio, text or track metadata."""

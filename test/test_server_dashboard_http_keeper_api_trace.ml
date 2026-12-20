@@ -1847,6 +1847,16 @@ let test_purge_keeps_every_message () =
         paths, so a copy over the session dir puts the source back. *)
      (match result.backup_path with
       | Some backup_dir ->
+        let expected_root =
+          Filename.concat
+            (Filename.concat config.Workspace.base_path "artifacts")
+            "checkpoint-purge-backups"
+        in
+        check string "backup is placed under artifacts/checkpoint-purge-backups"
+          expected_root (Filename.dirname backup_dir);
+        check (list string) "no purge backup written inside runtime root" []
+          (Sys.readdir (Workspace.masc_dir config) |> Array.to_list
+           |> List.filter (String.starts_with ~prefix:"backups-checkpoint-purge-"));
         check string "the backup holds the source head" original
           (Fs_compat.load_file (Store.agent_core_checkpoint_path ~session_dir:backup_dir ~session_id:trace_id))
       | None -> fail "an applied purge names its backup");

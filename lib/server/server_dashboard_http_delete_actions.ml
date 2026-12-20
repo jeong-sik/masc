@@ -557,13 +557,69 @@ let purge_keeper_identity_and_secrets config keeper_name =
        Ok ())
 ;;
 
+let path_is_absent_blocking path =
+  match Unix.lstat path with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> true
+  | _ -> false
+;;
+
+let unlink_lock_if_unheld ~lock_path ~target_path =
+  try
+    Eio_guard.run_in_systhread ~label:"dashboard-delete-unlink-lock" (fun () ->
+      match
+        File_lock_eio.unlink_if_unheld
+          ~lock_path
+          ~target_absent:(fun () -> path_is_absent_blocking target_path)
+      with
+      | File_lock_eio.Stale_lock_removed -> Ok Path_removed
+      | File_lock_eio.Stale_lock_already_absent -> Ok Path_absent
+      | File_lock_eio.Stale_lock_kept_target_present ->
+        Log.Keeper.debug
+          "[dashboard_purge] kept lock because target exists path=%s"
+          lock_path;
+        Ok Path_absent
+      | File_lock_eio.Stale_lock_kept_held ->
+        Log.Keeper.debug
+          "[dashboard_purge] kept lock because lock is held path=%s"
+          lock_path;
+        Ok Path_absent
+      | File_lock_eio.Stale_lock_cleanup_failed detail ->
+        Log.Keeper.warn
+          "[dashboard_purge] lock cleanup failed path=%s: %s"
+          lock_path
+          detail;
+        Error (Printf.sprintf "unlink lock failed for %s: %s" lock_path detail))
+  with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn -> Error (path_error "systhread unlink lock" lock_path exn)
+;;
+
+let rec unlink_locks_if_unheld = function
+  | [] -> Ok ()
+  | lock_path :: rest ->
+    let target_path =
+      match Filename.chop_suffix_opt ~suffix:File_lock_eio.lock_suffix lock_path with
+      | Some target -> target
+      | None -> lock_path
+    in
+    (match unlink_lock_if_unheld ~lock_path ~target_path with
+     | Error _ as error -> error
+     | Ok outcome ->
+       Log.Misc.debug
+         "[dashboard_purge] lock path=%s outcome=%s"
+         lock_path
+         (match outcome with Path_absent -> "kept_or_absent" | Path_removed -> "removed");
+       unlink_locks_if_unheld rest)
+;;
+
 (* Exact per-Keeper sidecars in [config/keepers/] that sit outside the
    typed artifact plan or are leftover locks/quarantine files. Matching is by
    exact [keeper_name ^ suffix] (or [Keeper_memory_os_current.rejected_base]
    against those exact bases), never by arbitrary prefix, because keeper names
    may contain dots (e.g. purging [foo] must never touch [foo.bar.*]).
    [<keeper>.toml.lock] is intentionally excluded here so each manifest lock
-   holder unlinks it only after releasing the lock. *)
+   holder unlinks it only via [File_lock_eio.unlink_if_unheld] after releasing
+   the lock. *)
 let keeper_config_sidecar_base_suffixes =
   [ Keeper_librarian_context.filename_suffix
   ; Keeper_librarian_context_recall.filename_suffix
@@ -649,7 +705,14 @@ let cleanup_keeper_config_sidecars ~keepers_dir ~keeper_name =
       |> List.sort_uniq String.compare
       |> List.map (Filename.concat keepers_dir)
     in
-    remove_paths_strict targets
+    let lock_targets, non_lock_targets =
+      List.partition
+        (fun path -> Filename.check_suffix path File_lock_eio.lock_suffix)
+        targets
+    in
+    (match remove_paths_strict non_lock_targets with
+     | Error _ as error -> error
+     | Ok () -> unlink_locks_if_unheld lock_targets)
 ;;
 
 let purge_keeper_root_logs config keeper_name =
@@ -934,7 +997,8 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
                   (match outcome with
                    | Path_removed -> Keeper_row_broadcast.roster_changed ()
                    | Path_absent -> ());
-                  Result.map (fun _ -> outcome) (remove_path_strict lock_path))
+                  Result.map (fun _ -> outcome)
+                    (unlink_lock_if_unheld ~lock_path ~target_path:path))
              | Keeper_chat_store_artifact ->
                Keeper_discord_passive_inbox.purge ~base_path:config.Workspace.base_path
                  ~keeper_name ~remove_transcript:(fun () ->

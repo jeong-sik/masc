@@ -63,7 +63,7 @@ purge again.
    same lifecycle key used by boot, writes and reads back a byte-exact backup
    (see [Backup and rollback](#backup-and-rollback)), then installs only
    against the exact checkpoint source reference it read. The backup is
-   `<masc-dir>/backups-checkpoint-purge-<trace>-<source sha256>/`.
+   `<base-path>/artifacts/checkpoint-purge-backups/backups-checkpoint-purge-<trace>-<source sha256>/`.
 4. Keep the displayed backup directory until the Keeper completes a healthy
    turn.
 

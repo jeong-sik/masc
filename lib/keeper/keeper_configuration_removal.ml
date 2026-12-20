@@ -213,14 +213,31 @@ let release_reservation_protected token =
     Eio.Cancel.protect (fun () -> Keeper_lifecycle_reservation.release token)
   | Fs_compat.Non_eio -> Keeper_lifecycle_reservation.release token
 
-let remove_manifest_lock_if_present lock_path =
-  match Unix.unlink lock_path with
-  | () -> ()
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
-  | exception Unix.Unix_error (code, fn, arg) ->
+let path_is_absent path =
+  match Unix.lstat path with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> true
+  | _ -> false
+
+let remove_manifest_lock_if_present ~manifest_path lock_path =
+  match
+    File_lock_eio.unlink_if_unheld
+      ~lock_path
+      ~target_absent:(fun () -> path_is_absent manifest_path)
+  with
+  | File_lock_eio.Stale_lock_removed
+  | File_lock_eio.Stale_lock_already_absent -> ()
+  | File_lock_eio.Stale_lock_kept_target_present ->
+    Log.Keeper.debug
+      "configuration removal: manifest lock kept because target exists path=%s"
+      lock_path
+  | File_lock_eio.Stale_lock_kept_held ->
+    Log.Keeper.debug
+      "configuration removal: manifest lock kept because lock is held path=%s"
+      lock_path
+  | File_lock_eio.Stale_lock_cleanup_failed detail ->
     Log.Keeper.warn
-      "configuration removal: manifest lock cleanup failed path=%s %s(%s): %s"
-      lock_path fn arg (Unix.error_message code)
+      "configuration removal: manifest lock cleanup failed path=%s: %s"
+      lock_path detail
 
 let with_authority config keeper_name f = protect (fun () ->
   match Keeper_shutdown_intake_fence.run_durable_intake_if_open
@@ -239,7 +256,8 @@ let with_authority config keeper_name f = protect (fun () ->
            folds it into the result, the way
            [keeper_paused_work_source_terminal_transaction] carries the same
            outcome into its error. *)
-        let lock_path = manifest_path config keeper_name ^ File_lock_eio.lock_suffix in
+        let manifest = manifest_path config keeper_name in
+        let lock_path = manifest ^ File_lock_eio.lock_suffix in
         let release_outcome = ref None in
         let result =
           Fun.protect
@@ -258,7 +276,7 @@ let with_authority config keeper_name f = protect (fun () ->
         let settled = settle_reservation_release ~keeper_name !release_outcome result in
         (match settled with
          | Ok receipt when receipt.state = Removed ->
-           remove_manifest_lock_if_present lock_path
+           remove_manifest_lock_if_present ~manifest_path:manifest lock_path
          | Ok _ | Error _ -> ());
         settled) with
   | Intake_committed result -> result

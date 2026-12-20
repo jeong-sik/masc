@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import sys
 
-from targeted_suites import enumerate_suites
+from targeted_suites import enumerate_suite_sources
 
 
 MODULE_ROOTS = {"bin", "lib", "packages", "test", "tools"}
@@ -65,19 +65,18 @@ def select_suites(repo_root, changed_paths):
         for suite in INTEGRATION_DEPENDENCIES.get(module, ())
     }
     selected = {}
-    for suite in enumerate_suites(repo_root, system="linux"):
-        # Root test suite names are unqualified; nested ones use their path.
-        source = Path(f"{suite}.ml") if "/" in suite else Path("test", f"{suite}.ml")
+    for suite, sources in enumerate_suite_sources(repo_root, system="linux").items():
         reasons = set()
-        if source in changed or source.with_suffix(".mli") in changed:
-            reasons.add("changed test")
         if suite in declared:
             reasons.add(f"{declared[suite]} (declared integration dependency)")
-        absolute_source = repo_root / source
-        if modules and absolute_source.is_file():
-            reasons.update(modules.intersection(module_references(
-                absolute_source.read_text(encoding="utf-8")
-            )))
+        for source in sources:
+            if source in changed or source.with_suffix(".mli") in changed:
+                reasons.add("changed test")
+            absolute_source = repo_root / source
+            if modules and absolute_source.is_file():
+                reasons.update(modules.intersection(module_references(
+                    absolute_source.read_text(encoding="utf-8")
+                )))
         if reasons:
             selected[suite] = sorted(reasons)
     return selected

@@ -48,6 +48,8 @@ _SKIP_DIR_NAMES = frozenset(
     }
 )
 _VAR_RE = re.compile(r"%\{")
+_TARGET_VAR_RE = re.compile(r"%\{(?:exe|dep):([^}]+)\}")
+_ROOT_VARS = ("%{project_root}/", "%{workspace_root}/")
 _SANDBOX_SOURCE_MARKERS = ("live_sandbox_image_tag", "MASC_TEST_ALLOW_REAL_DOCKER")
 
 
@@ -131,7 +133,7 @@ def _parse(tokens: list[_Token]) -> list[Sexp]:
     return walk(0)
 
 
-def _fields(form: list[Sexp], head: str) -> list[list[Sexp]]:
+def fields(form: list[Sexp], head: str) -> list[list[Sexp]]:
     return [
         field
         for field in form[1:]
@@ -139,11 +141,11 @@ def _fields(form: list[Sexp], head: str) -> list[list[Sexp]]:
     ]
 
 
-def _atoms(form: list[Sexp]) -> list[str]:
+def atoms(form: list[Sexp]) -> list[str]:
     return [item for item in form[1:] if isinstance(item, str)]
 
 
-def _included_forms(path: str, ancestors: tuple[str, ...] = ()) -> Iterator[list[Sexp]]:
+def included_forms(path: str, ancestors: tuple[str, ...] = ()) -> Iterator[list[Sexp]]:
     """Yield every top-level list form of `path` and each file it literally includes."""
     real = os.path.realpath(path)
     if real in ancestors:
@@ -161,9 +163,49 @@ def _included_forms(path: str, ancestors: tuple[str, ...] = ()) -> Iterator[list
         target = form[1] if len(form) == 2 else None
         if not isinstance(target, str) or _VAR_RE.search(target):
             raise StanzaError(f"unsupported include in {real}: {form}")
-        yield from _included_forms(
+        yield from included_forms(
             os.path.join(os.path.dirname(real), target), (*ancestors, real)
         )
+
+
+def literal_target(path: str, suite_dir: str) -> str | None:
+    """PATH as the stanza directory sees it, or None when only Dune can name it.
+
+    A root variable becomes the way back from SUITE_DIR to the checkout root,
+    because the caller prefixes every target with SUITE_DIR. Any other variable
+    stays with Dune: guessing it would hand `dune build` a literal '%{...}',
+    which fails the preparation build of every suite in the dispatch.
+    """
+    if not _VAR_RE.search(path):
+        return path
+    for var in _ROOT_VARS:
+        rest = path[len(var):]
+        if path.startswith(var) and not _VAR_RE.search(rest):
+            return os.path.join(
+                os.path.relpath(".", suite_dir), rest
+            )
+    return None
+
+
+def variable_targets(form: Sexp) -> list[str]:
+    """Paths named by %{exe:PATH} or %{dep:PATH} anywhere in a form."""
+    if isinstance(form, str):
+        return _TARGET_VAR_RE.findall(form)
+    return [path for item in form for path in variable_targets(item)]
+
+
+def stanza_targets(form: list[Sexp], suite_dir: str) -> list[str]:
+    targets: list[str] = []
+    for deps in fields(form, "deps"):
+        for item in atoms(deps):
+            target = literal_target(item, suite_dir)
+            if target is not None:
+                targets.append(target)
+    for path in variable_targets(form):
+        target = literal_target(path, suite_dir)
+        if target is not None:
+            targets.append(target)
+    return list(dict.fromkeys(targets))
 
 
 def host_dune_system() -> str:
@@ -238,7 +280,7 @@ def _eval_enabled_if(expr: Sexp, *, system: str) -> bool | None:
 
 def stanza_enabled(form: list[Sexp], *, system: str) -> bool:
     """Evaluate `(enabled_if ...)` fields on a stanza; unknown predicates stay enabled."""
-    for ef in _fields(form, "enabled_if"):
+    for ef in fields(form, "enabled_if"):
         if len(ef) != 2:
             continue
         verdict = _eval_enabled_if(ef[1], system=system)
@@ -270,27 +312,42 @@ def discover_dune_dirs(repo_root: pathlib.Path) -> list[str]:
     return sorted(set(dirs))
 
 
-def _stanza_test_names(form: list[Sexp]) -> list[str]:
+def _declared_names(form: list[Sexp], kind: str) -> list[str]:
     if not form or not isinstance(form[0], str):
         return []
-    head = form[0]
-    if head == "test":
-        return [nm for field in _fields(form, "name") for nm in _atoms(field)]
-    if head == "tests":
-        return [nm for field in _fields(form, "names") for nm in _atoms(field)]
+    if form[0] == kind:
+        return [name for field in fields(form, "name") for name in atoms(field)]
+    if form[0] == kind + "s":
+        return [name for field in fields(form, "names") for name in atoms(field)]
     return []
 
 
-def enumerate_suites(
+def stanza_test_names(form: list[Sexp]) -> list[str]:
+    return _declared_names(form, "test")
+
+
+def enumerate_suite_sources(
     repo_root: pathlib.Path,
     *,
     system: str,
-) -> list[str]:
-    """Enumerate all runnable `@runtest` suites in deterministic sorted order."""
-    suites: set[str] = set()
+) -> dict[str, tuple[pathlib.Path, ...]]:
+    """A test owns its driver and any sibling executable it explicitly runs.
+
+    Dune may build those entry points from separate modules. Track their
+    direct references without adding helpers to the runnable suite list or
+    following transitive library dependencies.
+    """
+    suites: dict[str, tuple[pathlib.Path, ...]] = {}
     for rel_dir in discover_dune_dirs(repo_root):
         dune_file = repo_root / rel_dir / "dune"
-        forms = list(_included_forms(str(dune_file)))
+        forms = list(included_forms(str(dune_file)))
+        directory = pathlib.Path(rel_dir)
+        helpers = {
+            f"{name}.exe": directory / f"{name}.ml"
+            for form in forms
+            for name in _declared_names(form, "executable")
+            if pathlib.Path(name).name == name and stanza_enabled(form, system=system)
+        }
         rule_enabled: dict[str, bool] = {}
         bundle_refs: set[str] = set()
 
@@ -303,25 +360,30 @@ def enumerate_suites(
                     continue
                 # A `(test)`/`(tests)` stanza defaults to the `runtest` alias;
                 # skip stanzas explicitly moved to a custom non-`runtest` alias.
-                alias_fields = _fields(form, "alias")
+                alias_fields = fields(form, "alias")
                 if alias_fields and not any(
-                    "runtest" in _atoms(af) for af in alias_fields
+                    "runtest" in atoms(af) for af in alias_fields
                 ):
                     continue
-                for nm in _stanza_test_names(form):
-                    suites.add(nm if rel_dir == "test" else f"{rel_dir}/{nm}")
+                companions = tuple(
+                    helpers[key] for target in stanza_targets(form, rel_dir)
+                    if (key := os.path.normpath(target)) in helpers
+                ) if helpers else ()
+                for nm in stanza_test_names(form):
+                    suite = nm if rel_dir == "test" else f"{rel_dir}/{nm}"
+                    suites[suite] = (directory / f"{nm}.ml", *companions)
             elif rel_dir == "test" and head == "rule":
                 enabled = stanza_enabled(form, system=system)
-                for af in _fields(form, "alias"):
-                    for alias_name in _atoms(af):
+                for af in fields(form, "alias"):
+                    for alias_name in atoms(af):
                         if alias_name.startswith("runtest-"):
                             stem = alias_name[len("runtest-") :]
                             rule_enabled[stem] = rule_enabled.get(stem, False) or enabled
             elif rel_dir == "test" and head == "alias":
-                is_runtest = any("runtest" in _atoms(nf) for nf in _fields(form, "name"))
+                is_runtest = any("runtest" in atoms(nf) for nf in fields(form, "name"))
                 if not is_runtest or not stanza_enabled(form, system=system):
                     continue
-                for df in _fields(form, "deps"):
+                for df in fields(form, "deps"):
                     for item in df[1:]:
                         if (
                             isinstance(item, list)
@@ -335,9 +397,18 @@ def enumerate_suites(
         if rel_dir == "test":
             for stem in bundle_refs:
                 if rule_enabled.get(stem, False):
-                    suites.add(stem)
+                    suites.setdefault(stem, (directory / f"{stem}.ml",))
 
-    return sorted(suites)
+    return dict(sorted(suites.items()))
+
+
+def enumerate_suites(
+    repo_root: pathlib.Path,
+    *,
+    system: str,
+) -> list[str]:
+    """Enumerate all runnable suites in deterministic sorted order."""
+    return list(enumerate_suite_sources(repo_root, system=system))
 
 
 def declared_test_names_in_dir(repo_root: pathlib.Path, rel_dir: str) -> set[str]:
@@ -346,8 +417,8 @@ def declared_test_names_in_dir(repo_root: pathlib.Path, rel_dir: str) -> set[str
     if not dune_file.is_file():
         return set()
     names: set[str] = set()
-    for form in _included_forms(str(dune_file)):
-        names.update(_stanza_test_names(form))
+    for form in included_forms(str(dune_file)):
+        names.update(stanza_test_names(form))
     return names
 
 
@@ -357,10 +428,10 @@ def declared_runtest_aliases(repo_root: pathlib.Path) -> list[str]:
     if not dune_file.is_file():
         return []
     aliases: set[str] = set()
-    for form in _included_forms(str(dune_file)):
+    for form in included_forms(str(dune_file)):
         if form and form[0] == "rule":
-            for af in _fields(form, "alias"):
-                for alias_name in _atoms(af):
+            for af in fields(form, "alias"):
+                for alias_name in atoms(af):
                     if alias_name.startswith("runtest-"):
                         aliases.add(alias_name[len("runtest-") :])
     return sorted(aliases)

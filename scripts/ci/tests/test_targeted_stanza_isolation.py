@@ -55,6 +55,16 @@ class TargetedStanzaIsolation(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(), expected)
 
+    def test_quoted_parentheses_leave_following_dependencies_in_their_stanza(self):
+        self.inc.write_text("""
+(test (name member)
+ (action (run %{test} "("))
+ (deps provider.exe))
+(test (name other) (action (run %{test} ")")) (deps child.exe))
+""")
+        self.assert_targets("member", ["test/provider.exe"])
+        self.assert_targets("other", ["test/child.exe"])
+
     def test_each_name_gets_only_its_own_stanza_targets(self):
         # A per-suite include often declares sibling tests and alias rules
         # too. Their deps belong to their own runs, so a name read from the

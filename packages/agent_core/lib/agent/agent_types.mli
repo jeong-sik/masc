@@ -74,8 +74,9 @@ type narrower_model_input =
     Sending a narrower body stays in the same provider attempt.
 
     If a step returns [Error e], the turn returns [e] and records the prior
-    request's evidence. If a new body is identical or cannot be admitted,
-    the prior refusal itself answers and no later step runs. *)
+    request's evidence. An identical body or a validation or measurement
+    failure ends the turn with the prior refusal. A new size refusal may
+    advance to the next step. *)
 type model_input_candidates =
   { request : Llm_provider.Types.message list
   ; narrower : narrower_model_input list

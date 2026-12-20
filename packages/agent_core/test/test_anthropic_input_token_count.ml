@@ -2314,6 +2314,13 @@ let test_body_only_http_size_refusal_triggers_narrower ~stream http_error () =
 (* P0-1a: a streaming ContextOverflow AFTER emitting a stream event must NOT
    invoke narrower (post-generation / post-effect boundary). *)
 let test_stream_overflow_after_event_asks_no_narrower () =
+  let start = MessageStart { id = "started"; model = "mock"; usage = None } in
+  let delta = ContentBlockDelta { index = 0; delta = TextDelta "partial generated output" } in
+  let delivered = ref [] in
+  let on_event event =
+    delivered := event :: !delivered;
+    if event = start then failwith "listener failed on the buffered header"
+  in
   Eio_main.run
   @@ fun env ->
   Eio.Switch.run
@@ -2329,9 +2336,8 @@ let test_stream_overflow_after_event_asks_no_narrower () =
       ; complete_stream =
           (fun ?on_telemetry:_ ~on_event _ ->
             incr sent;
-            on_event
-              (Types.ContentBlockDelta
-                 { index = 0; delta = Types.TextDelta "partial generated output" });
+            on_event start;
+            on_event delta;
             Error
               (Http_client.ProviderFailure
                  { kind = Http_client.Context_overflow { limit = Some 512 }
@@ -2355,11 +2361,13 @@ let test_stream_overflow_after_event_asks_no_narrower () =
            [ (fun _ -> Ok (Some "second-stream-body")) ])
       ()
   in
-  (match Agent_core.Agent.run_stream ~sw ~on_event:(fun _ -> ()) agent "partial stream" with
+  (match Agent_core.Agent.run_stream ~sw ~on_event agent "partial stream" with
    | Error (Agent_core.Error.Api (Retry.ContextOverflow _)) -> ()
    | Error error -> fail (Agent_core.Error.to_string error)
    | Ok _ -> fail "post-event overflow unexpectedly succeeded");
   check int "stream was attempted once" 1 !sent;
+  check bool "header and first generated delta both reached the listener" true
+    (List.filter (fun e -> e = start || e = delta) (List.rev !delivered) = [start; delta]);
   check int "no narrower asked after stream event emitted" 0 (List.length !asked)
 ;;
 
@@ -2480,7 +2488,7 @@ let test_stream_overflow_after_connected_invokes_narrower () =
    buffered pre-generation refusal frames from the answering attempt ARE
    flushed in exact order to on_event. *)
 let test_stream_buffered_refusal_events_flushed_when_narrowing_exhausted () =
-  let run_case ~narrower_steps =
+  let run_case ~listener ~narrower_steps =
     Eio_main.run
     @@ fun env ->
     Eio.Switch.run
@@ -2533,7 +2541,9 @@ let test_stream_buffered_refusal_events_flushed_when_narrowing_exhausted () =
     (match
        Agent_core.Agent.run_stream
          ~sw
-         ~on_event:(fun ev -> delivered := ev :: !delivered)
+         ~on_event:(fun ev ->
+           delivered := ev :: !delivered;
+           match ev with MessageStart _ -> listener () | _ -> ())
          agent
          "exhausted refusal flush"
      with
@@ -2554,8 +2564,14 @@ let test_stream_buffered_refusal_events_flushed_when_narrowing_exhausted () =
       [ "connected"; "start:refused-1"; "sse_error:prompt is too long" ]
       tags
   in
-  run_case ~narrower_steps:[ (fun _ -> Ok None) ];
-  run_case ~narrower_steps:[ (fun _ -> Ok (Some "unchanged-body")) ]
+  List.iter (fun listener ->
+    run_case ~listener ~narrower_steps:[ (fun _ -> Ok None) ];
+    run_case ~listener ~narrower_steps:[ (fun _ -> Ok (Some "unchanged-body")) ])
+    [ ignore; (fun () -> failwith "listener failed on the buffered header") ];
+  let exception Cancel_header in
+  (match run_case ~listener:(fun () -> raise (Eio.Cancel.Cancelled Cancel_header)) ~narrower_steps:[] with
+   | exception Eio.Cancel.Cancelled Cancel_header -> ()
+   | () -> fail "cancellation did not reach the caller")
 ;;
 
 (* P0-1a: identical serialized body from narrower terminates immediately without
@@ -2614,7 +2630,7 @@ let test_identical_narrower_body_terminates_immediately () =
 
 module Projection = Agent_core.Agent.Execution_projection
 
-let with_recorded_request run =
+let with_recorded_requests run =
   let exception Finished in
   Eio_main.run
   @@ fun env ->
@@ -2662,15 +2678,78 @@ let with_recorded_request run =
          let projection =
            projection_value (Agent_core.Agent.open_execution_projection ~runtime ~dir locator)
          in
-         match projection_value (Projection.provider_requests projection ()) with
-         | [ { Projection.ordinal = 0; provenance = Some provenance; _ } ] ->
-           check_request provenance
-         | requests ->
-           failf "expected one provider attempt with request evidence, got %d rows"
-             (List.length requests));
+         check_request (projection_value (Projection.provider_requests projection ())));
     Eio.Switch.fail sw Finished
   with
   | Finished -> ()
+;;
+
+let with_recorded_request run =
+  with_recorded_requests
+  @@ fun ~sw ~net ~execution_store ->
+  let check_request = run ~sw ~net ~execution_store in
+  function
+  | [ { Projection.ordinal = 0; provenance = Some provenance; _ } ] -> check_request provenance
+  | requests ->
+    failf "expected one provider attempt with request evidence, got %d rows" (List.length requests)
+;;
+
+let test_buffered_listener_failure_cannot_reopen_retry () =
+  with_recorded_requests
+  @@ fun ~sw ~net ~execution_store ->
+  let module Agent = Agent_core.Agent in
+  let pc = body_only_provider_config ~stream:true in
+  let calls = ref 0 and lookups = ref 0 and approvals = ref 0 in
+  let lookup =
+    Agent_core.Tool.create ~name:"lookup" ~description:"Read a value" ~parameters:[]
+      (fun _ ->
+         incr lookups;
+         Ok { Agent_core.Types.content = "saved"; content_blocks = None; _meta = None })
+  in
+  let start = MessageStart { id = "partial"; model = pc.model_id; usage = None } in
+  let delta = ContentBlockDelta { index = 0; delta = TextDelta "published" } in
+  let transport =
+    Llm_transport.custom
+      { complete_sync = (fun _ -> fail "expected a stream")
+      ; complete_stream =
+          (fun ?on_telemetry:_ ~on_event _ ->
+             incr calls;
+             match !calls with
+             | 1 -> Ok { response with stop_reason = StopToolUse;
+                         content = [ ToolUse { id = "use"; name = "lookup"; input = `Assoc [] } ] }
+             | 2 ->
+               on_event start;
+               on_event delta;
+               Error (Http_client.NetworkError { kind = Connection_reset; message = "lost" })
+             | _ -> Ok response)
+      }
+  in
+  let agent =
+    Agent.create ~net ~tools:[lookup] ~media_store:(Agent_core.History.Memory_store.create ())
+      ~config:(agent_config_of_provider pc)
+      ~options:{ Agent.default_options with provider_config = Some pc; transport = Some transport }
+      ~context_fit_admission:Agent.Body_only ()
+  in
+  let seen = ref [] in
+  let on_event frame =
+    if frame = start || frame = delta then seen := frame :: !seen;
+    if frame = start then failwith "header observer failed"
+  in
+  let result =
+    Agent.Advanced.run_blocks ~sw ~execution_store ~api_strategy:(Agent.Stream { on_event; on_telemetry = None })
+      ~on_tool_boundary:(fun _ -> Agent.Advanced.Continue)
+      ~allow_model_retry:(fun ~turn:_ -> incr approvals; true)
+      agent [ Text "look up a value" ]
+  in
+  check int "one tool round" 1 !lookups;
+  check int "no retry approval after generated content" 0 !approvals;
+  check int "the second request was not replayed" 2 !calls;
+  check bool "the consumer received the first delta once" true (List.rev !seen = [start; delta]);
+  (match result with
+   | Error (Agent_core.Error.Api (Retry.NetworkError { kind = Connection_reset; _ })) -> ()
+   | Error error -> fail (Agent_core.Error.to_string error)
+   | Ok _ -> fail "partial response retried");
+  fun requests -> check int "two durable provider attempts" 2 (List.length requests)
 ;;
 
 (* When the third of three requests fits, the turn's journal keeps one
@@ -3228,6 +3307,10 @@ let () =
             "buffered pre-generation refusal frames flush when narrowing is exhausted or identical"
             `Quick
             test_stream_buffered_refusal_events_flushed_when_narrowing_exhausted
+        ; test_case
+            "a throwing header listener cannot permit a retry after a tool round and first delta"
+            `Quick
+            test_buffered_listener_failure_cannot_reopen_retry
         ; test_case
             "identical narrower body terminates immediately without loop"
             `Quick

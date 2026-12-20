@@ -66,6 +66,12 @@ let recorded_exception text =
     ~effect_disposition:Tool_result.Proven_pre_effect text
 ;;
 
+(* What every execution of this handler ends with, one cut short by an
+   exception included. The roots the projection stored are handed to the
+   execution's owner, so that a stored answer lives as long as the
+   execution does, however the call ended. *)
+let keep ~retained execution = Keeper_tool_execution.with_retained_artifacts retained execution
+
 (* How a failure of a read reaches the model and how it is recorded: what it
    says, and whether the same read may answer later. [later] is the model's
    [recoverable], and decides the class the execution is recorded under: a
@@ -114,7 +120,7 @@ let execution ~retained ~may_answer_later (projection : Tools.call_projection) =
     | None -> execution
     | Some reference -> Keeper_tool_execution.with_model_artifact reference execution
   in
-  Keeper_tool_execution.with_retained_artifacts retained execution
+  keep ~retained execution
 ;;
 
 let text_answer text : Mcp_client.tool_result =
@@ -237,7 +243,7 @@ let handle ~(config : Workspace.config) ~keeper_name ?transport ?clock ~inline_c
           | Answer.Failed failure -> shown (failed failure)))
   in
   Cancel_safe.protect
-    ~on_exn:(fun exn -> recorded_exception (exception_words ~redacted exn))
+    ~on_exn:(fun exn -> keep ~retained:!retained (recorded_exception (exception_words ~redacted exn)))
     @@ fun () ->
   match Call.admit ~base_path ~keeper_name args with
   | Error message -> refused message

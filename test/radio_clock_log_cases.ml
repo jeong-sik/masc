@@ -199,7 +199,7 @@ let replay_before_counting quiet () =
   Alcotest.(check int) "false agreement not counted" 1 (count result.counts Matched);
   Alcotest.(check int) "moved" 1 (count result.counts Drift);
   Alcotest.(check int) "observations" 2 (total result.counts);
-  let expected = Disagreement ("main", ending, { recorded = A_queue; current = A_song; observed = A_queue }) in
+  let expected = Disagreement ("main", ending, { status = Drift; recorded = A_queue; current = A_song; observed = A_queue }) in
   Alcotest.(check bool) "drift retains the source" true (result.issues = [ 3, expected ]);
   Alcotest.(check bool) "drift does not extend the span" true
     (List.map (fun c -> c.span) result.channels = [ Some { first = 0.; last = 0. } ]);
@@ -226,8 +226,56 @@ let malformed quiet () =
   Alcotest.(check int) "bad observations" 2 (Report.count result.counts Report.Unreadable);
   Alcotest.(check (list int)) "physical lines including gaps" [ 3; 6 ] (List.map fst result.issues)
 
+let report_cli quiet () =
+  let run ?(json = true) path expected =
+    let flags = if json then [ "--json" ] else [] in
+    let args = Array.of_list ("masc-radio-decide" :: "--report" :: path :: flags) in
+    let ic = Unix.open_process_args_in "../bin/masc_radio_decide.exe" args in
+    let contents = In_channel.input_all ic in
+    (match Unix.close_process_in ic with
+     | Unix.WEXITED code -> Alcotest.(check int) "exit code" expected code
+     | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> Alcotest.fail "report program interrupted");
+    contents
+  in
+  let open Yojson.Safe.Util in
+  let ending = float_of_int Report.required_hours *. 3600. in
+  let good = entry (answer quiet) ^ entry ~time:ending (pair quiet "silence") in
+  let fail = entry (pair ~model:(`String "queue") ~extra:[ "started", started "queue" ] quiet "queue") in
+  let path = with_file good (fun path ->
+    let summary = Yojson.Safe.from_string (run path 0) in
+    Alcotest.(check bool) "met" true (summary |> member "met" |> to_bool);
+    Alcotest.(check int) "unique explained" 1 (summary |> member "counts" |> member "explained" |> to_int);
+    Alcotest.(check int) "all applicable reasons" 3
+      (summary |> member "rules" |> to_list
+       |> List.fold_left (fun n rule -> n + (rule |> member "hits" |> to_int)) 0);
+    let channel = summary |> member "channels" |> index 0 in
+    Alcotest.(check (float 0.)) "span" ending (channel |> member "span" |> member "last" |> to_float);
+    ignore (run ~json:false path 0);
+    path)
+  in
+  ignore (run path 2);
+  List.iter (fun reason ->
+    let no_answer = answer ~model:(`Assoc [ "unanswered", `String reason ]) quiet in
+    with_file (good ^ "\n" ^ entry ~time:11. no_answer) (fun path ->
+      let summary = Yojson.Safe.from_string (run path 1) in
+      let issue = summary |> member "issues" |> index 0 in
+      Alcotest.(check int) "missing executable source line" 4 (issue |> member "line" |> to_int);
+      Alcotest.(check string) "recorded reason" reason (issue |> member "status" |> to_string);
+      Alcotest.(check string) "affected channel" "main" (issue |> member "channel" |> to_string);
+      Alcotest.(check (float 0.)) "failure at" 11. (issue |> member "at" |> to_float)))
+    [ "not_runnable"; "other_names" ];
+  with_file (good ^ "\n" ^ fail) (fun path ->
+    let summary = Yojson.Safe.from_string (run path 1) in
+    let issue = summary |> member "issues" |> index 0 in
+    Alcotest.(check int) "physical line" 4 (issue |> member "line" |> to_int);
+    Alcotest.(check string) "status" "drift" (issue |> member "status" |> to_string);
+    Alcotest.(check string) "new assessment" "song" (issue |> member "current" |> to_string);
+    Alcotest.(check string) "stored choice" "queue" (issue |> member "recorded" |> to_string);
+    Alcotest.(check bool) "not met" false (summary |> member "met" |> to_bool))
+
 let cases quiet =
-  [ Alcotest.test_case "only answer spans count per channel" `Quick (coverage quiet);
+  [ Alcotest.test_case "the report command verifies every answer" `Quick (report_cli quiet);
+    Alcotest.test_case "only answer spans count per channel" `Quick (coverage quiet);
     Alcotest.test_case "replay before counting a recorded choice" `Quick (replay_before_counting quiet);
     Alcotest.test_case "physical lines and incomplete appends" `Quick (malformed quiet);
     Alcotest.test_case "strict JSON, names and whole seconds" `Quick (exact_json quiet);

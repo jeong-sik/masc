@@ -1219,14 +1219,32 @@ model's choice changes. A segment that changed between two ticks, such as a
 missing, and the program starts again. A program built from another version
 names other keys on its first line and is never asked.
 
-`python3 clock_report.py <state folder>/clock-shadow.jsonl` reads the log.
-For each line where the two choices differ, it names the rows of the RFC's §6.1
-table that describe it. It lists every difference no row describes, every state the
-model refused, every state error and every line it cannot read. It exits with
-status 0 only when there are none and the model's answers span at least
-72 hours on each channel in the log. Only recorded answers count toward
-that span. A log of changes cannot establish continuous availability or
-show channels that never appeared.
+Set `STATE` to the station's state folder and use the same executable. The report
+reads the file through its length at open. It sends no requests to the station.
+
+```sh
+masc-radio-decide --report "$STATE/clock-shadow.jsonl"
+masc-radio-decide --report "$STATE/clock-shadow.jsonl" --json
+```
+
+The report replays each stored request with the current Rocq-extracted clock.
+A changed choice (`drift`) fails the check even if the old model and the
+station agreed. Only reproduced answers contribute to the first and last
+answer times for each channel. One difference can match several rules from
+§6.1. Each such difference counts once under `explained`. The JSON output includes the
+per-channel totals, observation spans, all rule counts and the original line
+numbers for unresolved observations.
+
+The command exits 0 when every known channel spans at least 72 hours and
+every difference is explained. It exits 1 for insufficient observations,
+unexplained differences, replay drift, a refused or unreadable observation,
+a state error, or a missing or incompatible executable reported by the station.
+It exits 2 for a usage or file error. The change log alone cannot establish
+continuous service or identify channels that never appeared.
+
+The package's `clock-material.toml` maps station play categories and segment
+kinds to the material on air. The observer and report use the same table.
+Run a report from the same package revision when judging a recorded run.
 
 If every notice is resting, a ready presenter or guest can speak immediately.
 The station may be quiet while it waits. Start with an interval shorter than

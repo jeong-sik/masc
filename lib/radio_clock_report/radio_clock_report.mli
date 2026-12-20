@@ -25,11 +25,12 @@ type channel = { name : string; counts : counts; span : span option }
 (** [span] is absent when no recorded action on this channel reproduced. *)
 
 type occurrences = { hits : int; first_line : int }
-type difference = { observed : action; recorded : action; current : action }
+type difference = { status : status; observed : action; recorded : action; current : action }
 type issue =
   | Invalid of string
   | State_error of string * float * string
   | Refusal of string * float * string
+  | Unavailable of string * float * Radio_clock_log.unavailable
   | Disagreement of string * float * difference
 
 type failure =

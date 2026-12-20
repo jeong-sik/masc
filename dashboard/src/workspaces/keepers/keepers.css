@@ -1525,6 +1525,7 @@
   align-self: stretch;
   padding-left: var(--sp-3);
   border-left: 2px solid var(--line-1);
+  --card-fill: transparent;
   min-width: 0;
 }
 
@@ -1544,6 +1545,7 @@
 /* A subgroup sits in a message's turn trace, so it is a box inside a card. */
 .kp-tool-subgroup {
   border-radius: var(--card-inset-radius);
+  --subbar-underlay: var(--card-inset-bg);
   background: var(--card-inset-bg);
 }
 
@@ -2441,13 +2443,14 @@ details[open] > .kp-sub-summary::before {
   overflow-x: clip;
 }
 
-/* The bar covers the rows scrolling under it, so it paints the box over its card over the page. */
+/* The bar covers the rows scrolling under it, so it paints the box over its underlay and card over the page. */
 .ap-shell[data-mobile="true"] .kp-chat-list .kp-block-subbar {
   position: sticky;
   top: 0;
   z-index: 1;
   background:
     linear-gradient(var(--card-inset-bg), var(--card-inset-bg)),
+    linear-gradient(var(--subbar-underlay, transparent), var(--subbar-underlay, transparent)),
     linear-gradient(var(--card-fill, var(--card-bg)), var(--card-fill, var(--card-bg))),
     var(--bg-0);
 }

@@ -99,6 +99,30 @@ const PENDING_FIELDS_COUNT = 51
 
 const RULES = stylesheetRules(resolve(process.cwd(), 'src'))
 
+// On mobile (#60936/#60937), tool calls inside an opened activity group or turn subgroup render
+// as hairline-parted rows rather than nested boxes. Keep those exact rules out of INSET_SHAPE and
+// lock their declarations separately so no other rule inherits this exemption.
+const MOBILE_TOOL_ROW_SELECTOR =
+  '.ap-shell[data-mobile="true"] .kp-chat-list :is(.kp-activity-group, .kp-tool-subgroup) .kp-hierarchy-rail > .kp-block-card--tool'
+const MOBILE_TOOL_ROW_SELECTORS: ReadonlySet<string> = new Set([
+  MOBILE_TOOL_ROW_SELECTOR,
+  `${MOBILE_TOOL_ROW_SELECTOR}:last-child`,
+])
+const MOBILE_TOOL_ROW_SHAPE: Shape = [
+  [BORDER_RADIUS, ['0']],
+  [BORDER_COLOR, [tokenVar('line-1')]],
+  [BORDER_WIDTH_OR_STYLE, ['0 0 1px', '0']],
+  [/^background(?:-color)?$/, ['transparent']],
+  [/^box-shadow$/, ACCENT],
+  ...NOTHING_ELSE,
+]
+const INSET_BOX_RULES = RULES.filter(
+  (rule) => !(rule.file === 'workspaces/keepers/keepers.css' && MOBILE_TOOL_ROW_SELECTORS.has(rule.selector)),
+)
+const MOBILE_TOOL_ROW_RULES = RULES.filter(
+  (rule) => rule.file === 'workspaces/keepers/keepers.css' && MOBILE_TOOL_ROW_SELECTORS.has(rule.selector),
+)
+
 const CARD_NAME = /\.([a-z][a-z0-9-]*-card)(?![\w-])/g
 const FIELD_NAME = /\.([a-z][a-z0-9-]*-(?:input|textarea|select|field))(?![\w-])/g
 
@@ -121,9 +145,11 @@ describe('one card and one field shape (design-system card-* and field-* tokens)
   it('draws every migrated card, inner box and field only from its tokens', () => {
     expect([
       ...shapeViolations(RULES, CARDS, CARD_SHAPE),
-      ...shapeViolations(RULES, INSETS, INSET_SHAPE),
+      ...shapeViolations(INSET_BOX_RULES, INSETS, INSET_SHAPE),
+      ...shapeViolations(MOBILE_TOOL_ROW_RULES, ['kp-block-card--tool'], MOBILE_TOOL_ROW_SHAPE),
       ...shapeViolations(RULES, FIELDS, FIELD_SHAPE),
     ]).toEqual([])
+    expect(MOBILE_TOOL_ROW_RULES.map((rule) => rule.selector).sort()).toEqual([...MOBILE_TOOL_ROW_SELECTORS].sort())
   })
 
   it('gives every migrated base class a rule of its own that takes its corners and fill', () => {
@@ -148,5 +174,29 @@ describe('one card and one field shape (design-system card-* and field-* tokens)
     expect([...fields].filter((n) => !FIELDS.includes(n) && !PENDING_FIELDS.has(n)).sort()).toEqual([])
     expect([...PENDING_FIELDS].filter((n) => !fields.has(n)).sort()).toEqual([])
     expect(PENDING_FIELDS.size).toBe(PENDING_FIELDS_COUNT)
+  })
+
+  it('matches the mobile sticky tool subbar underlay across all four tool-box paths', () => {
+    expect(missingBaseRules(RULES, ['kp-activity-single'], '--card-fill', 'transparent')).toEqual([])
+    expect(missingBaseRules(RULES, ['kp-activity-group'], '--card-fill', tokenVar('card-bg-quiet'))).toEqual([])
+    expect(missingBaseRules(RULES, ['kp-msg'], '--card-fill', tokenVar('card-bg'))).toEqual([])
+    expect(missingBaseRules(RULES, ['kp-tool-subgroup'], '--subbar-underlay', tokenVar('card-inset-bg'))).toEqual([])
+
+    const subbarRules = RULES.filter(
+      (rule) => rule.selector === '.ap-shell[data-mobile="true"] .kp-chat-list .kp-block-subbar',
+    )
+    const backgrounds = subbarRules.flatMap((rule) =>
+      rule.declarations
+        .filter(([property]) => property === 'background' || property === 'background-color')
+        .map(([, value]) => value.replace(/\s+/g, ' ').trim()),
+    )
+    expect(backgrounds).toEqual([
+      [
+        `linear-gradient(${tokenVar('card-inset-bg')}, ${tokenVar('card-inset-bg')})`,
+        `linear-gradient(var(--subbar-underlay, transparent), var(--subbar-underlay, transparent))`,
+        `linear-gradient(var(--card-fill, ${tokenVar('card-bg')}), var(--card-fill, ${tokenVar('card-bg')}))`,
+        tokenVar('bg-0'),
+      ].join(', '),
+    ])
   })
 })

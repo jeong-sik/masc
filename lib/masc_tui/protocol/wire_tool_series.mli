@@ -42,6 +42,10 @@ type summary = {
   series : series;
 }
 
+val failure_percent : calls:int -> failures:int -> deferred:int -> float option
+(** Deferred operations have no final outcome. No settled calls means
+    no failure rate. *)
+
 val path : bucket:[ `Hour | `Day ] -> since_hours:int -> ?tool:string -> unit -> string
 (** The GraphQL request for fleet or named tool usage. *)
 

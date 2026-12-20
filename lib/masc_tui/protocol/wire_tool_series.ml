@@ -61,6 +61,11 @@ let path ~bucket ~since_hours ?tool () =
   Tool_series_summary_graphql_query.get_path ~bucket:width
     ~since_hours:(max 1 since_hours) ~tool_name:(normalized_tool_filter tool)
 
+let failure_percent ~calls ~failures ~deferred =
+  if calls <= 0 || deferred < 0 || deferred >= calls || failures < 0
+     || failures > calls - deferred then None
+  else Some (100. *. Float.of_int failures /. Float.of_int (calls - deferred))
+
 let valid_latency x = Float.is_finite x && x >= 0.
 
 let bucket (b : G.bucket) =

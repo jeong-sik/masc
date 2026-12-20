@@ -147,6 +147,47 @@ let series_requests cmds =
     | Cmd.Http_get { req = Cmd.Get_tool_series query; _ } -> Some query
     | _ -> None)
 
+let test_idle_latency () =
+  let module S = Masc_tui_ui.Chart.Series in
+  let sample = summary 10 in
+  let active p95_ms = Wire_tool_series.Series_active {calls=10; failures=0; deferred=0; p95_ms} in
+  let report last = { sample with series = { sample.series with buckets =
+      [{ start_unix=0.; activity=active 40. }; { start_unix=3600.; activity=last }] } } in
+  let day = live (initial ()) (report Series_idle) in
+  let buckets =
+    match Runtime_store.velocity_series_24h day.runtime with
+    | Velocity_tool_calls_and_p95 buckets -> buckets
+    | Velocity_empty | Velocity_calls_and_spend _ | Velocity_tokens _ ->
+        Alcotest.fail "expected daily tool data"
+  in
+  let stats metric buckets =
+    let cur, peak, avg = S.stats ~observed_at:t1 (Tool_usage.samples metric buckets) in
+    Observed.to_option cur, Observed.to_option peak, Observed.to_option avg
+  in
+  let value = Alcotest.(option (float 0.)) in
+  let check label current peak average =
+    Alcotest.(check (triple value value value)) label (current, peak, average)
+  in
+  check "count the idle interval" (Some 0.) (Some 10.) (Some 5.) (stats Calls buckets);
+  check "failures were observed" (Some 0.) (Some 0.) (Some 0.) (stats Failures buckets);
+  check "idle latency is absent" None (Some 40.) (Some 40.) (stats Latency_p95 buckets);
+  check "zero latency was measured" (Some 0.) (Some 40.) (Some 20.)
+    (stats Latency_p95 (report (active 0.)).series.buckets);
+  let current, peak, avg = S.stats ~observed_at:t2 [|S.sample Float.nan; S.Absent; S.Unread|] in
+  Alcotest.(check bool) "a gap supplies no current or history" true
+    (match current, peak, avg with Observed.Unreported, Absent, Absent -> true | _ -> false)
+
+let test_settled_rates () =
+  let check label expected ~calls ~failures ~deferred =
+    Alcotest.(check (option (float 0.))) label expected
+      (Wire_tool_series.failure_percent ~calls ~failures ~deferred)
+  in
+  check "idle" None ~calls:0 ~failures:0 ~deferred:0;
+  check "still in progress" None ~calls:3 ~failures:0 ~deferred:3;
+  check "all settled calls succeeded" (Some 0.) ~calls:3 ~failures:0 ~deferred:1;
+  check "one of two settled calls failed" (Some 50.) ~calls:3 ~failures:1 ~deferred:1;
+  check "impossible totals" None ~calls:3 ~failures:2 ~deferred:2
+
 let test_copy_usage () =
   let copy m =
     let _, cmds = Update.execute_action ~now:t2 m Keymap.Copy_selected in
@@ -241,6 +282,8 @@ let () =
       [ test_case "selected and daily windows" `Quick test_windows
       ; test_case "the selected tool owns both outcomes" `Quick test_detail
       ; test_case "notice during an active read" `Quick test_notice_while_running
+      ; test_case "idle and zero latency" `Quick test_idle_latency
+      ; test_case "settled failure rate" `Quick test_settled_rates
       ; test_case "copy the selected report" `Quick test_copy_usage
       ; test_case "notice after a coalesced GET started" `Quick test_followup_behind_hidden_notice
       ; test_case "leave stream before delivery" `Quick test_leave_before_delivery

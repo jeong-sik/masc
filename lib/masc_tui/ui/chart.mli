@@ -83,6 +83,16 @@ module Series : sig
     delta_pct : float option;
   }
 
+  val sample : float -> sample
+  (** Zero is measured. Invalid, negative and non-finite inputs are absent. *)
+
+  val stats :
+    observed_at:Masc_tui_core.Clock.Mono.t ->
+    sample array -> float Observed.t * float Observed.t * float Observed.t
+  (** Current, peak and average of the samples, before display resampling.
+      Only the last slot can be current. Missing slots do not contribute
+      to the peak or the denominator. *)
+
   val sample_dot_level :
     dots:int -> floor:float -> ceiling:float -> sample -> int
   (** Map one sample onto [[0..dots]]: [Unread]/[Absent] -> [0] (blank),

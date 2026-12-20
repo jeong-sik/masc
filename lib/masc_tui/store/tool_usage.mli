@@ -25,6 +25,10 @@ val observation : request -> t -> slot
 val selected_summary : t -> slot
 val detail : tool:string -> t -> slot
 val bucket_count : slot -> int
+type metric = Calls | Failures | Latency_p95
+val samples : metric -> Wire_tool_series.bucket list -> Masc_tui_ui.Chart.Series.sample array
+(** An idle bucket has two measured counts and no latency sample. *)
+
 val reserve : read:Observed.read -> request -> t -> t
 val leave_detail : t -> t
 

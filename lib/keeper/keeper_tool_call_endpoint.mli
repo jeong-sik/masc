@@ -50,11 +50,12 @@ type read_route =
   }
 
 type read_plan = private
-  { workspace_root : string option
+  { named : string option  (** As in {!read_route}, known before preflight. *)
+  ; workspace_root : string option
   ; declared_lookup :
       path:string -> cwd:string option ->
       (Keeper_sandbox_remote_lane.declared_lookup, string) result
-  ; acquire : unit -> (read_route, refusal) result
+  ; acquire : unit -> (Keeper_sandbox_remote_lane.read_authority option, refusal) result
   }
 
 val plan_read :
@@ -65,7 +66,7 @@ val plan_read :
   (read_plan, refusal) result
 (** Select the exact declaration or an already captured authority. File reads
     can check their target against this selection before [acquire] runs any
-    SSH preflight. Only the acquired route may be used for dispatch. *)
+    SSH preflight. Only the acquired authority may be used for dispatch. *)
 
 val read_route :
   config:Workspace.config ->

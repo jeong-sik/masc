@@ -312,22 +312,38 @@ let named_endpoint ~runtime_config ~keeper_name ~home requested =
     else Ok endpoint
 ;;
 
+type call_endpoint =
+  { declaration : Exec_ssh_endpoint.t
+  ; named : string option
+  }
+
 (* Only the caller's manifest and runtime.toml are read: a call that names
    nothing resolves exactly as {!resolve_endpoint} does, and no other
    Keeper's declaration decides either path. *)
-let resolve_call_endpoint ~base_path ~keeper_name ~requested =
+let select_call_endpoint ~base_path ~keeper_name ~requested =
   let unavailable result =
     Result.map_error (fun detail -> Endpoint_unavailable detail) result
   in
   match requested with
-  | None -> unavailable (resolve_endpoint ~base_path ~keeper_name)
+  | None ->
+    let* declaration = unavailable (resolve_endpoint ~base_path ~keeper_name) in
+    Ok { declaration; named = None }
   | Some requested ->
     let* home = unavailable (home_endpoint_name ~base_path ~keeper_name) in
     let* runtime_config =
       unavailable (read_runtime_config ~base_path ~context:("endpoint " ^ requested))
     in
-    named_endpoint ~runtime_config ~keeper_name ~home requested
-    |> Result.map_error (fun detail -> Endpoint_refused detail)
+    let* declaration =
+      named_endpoint ~runtime_config ~keeper_name ~home requested
+      |> Result.map_error (fun detail -> Endpoint_refused detail)
+    in
+    let named = if String.equal requested home then None else Some requested in
+    Ok { declaration; named }
+;;
+
+let resolve_call_endpoint ~base_path ~keeper_name ~requested =
+  select_call_endpoint ~base_path ~keeper_name ~requested
+  |> Result.map (fun selection -> selection.declaration)
 ;;
 
 type check_box_refusal =

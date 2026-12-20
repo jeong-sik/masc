@@ -1545,12 +1545,15 @@ sandbox_profile = "remote_ssh"
       ~path:"/app/drift_monitor/windowing.py" ~max_bytes:4096 ()
   with
   | Ok _ -> Alcotest.fail "a path no endpoint could declare was read"
-  | Error message ->
-    let message = Keeper_sandbox_read_backend.read_error_to_string message in
+  | Error (Keeper_sandbox_read_backend.Read_failed message) ->
     Alcotest.(check bool) "the endpoint error leads" false
       (String.starts_with ~prefix:"path_outside_sandbox" message);
     Alcotest.(check bool) "the tree refusal follows" true
       (contains ~needle:"(the keeper's tree also refused the path: path_outside_sandbox" message)
+  | Error error ->
+    Alcotest.failf "expected a backend failure, got %s"
+      (Keeper_sandbox_read_backend.read_error_to_string error)
+;;
 
 let test_failed_endpoint_preflight_keeps_original_error_and_tree_refusal () =
   (* Only a declared root outside the tree can reach preflight. *)
@@ -1582,13 +1585,15 @@ esac
       ~path:"/app/drift_monitor/windowing.py" ~max_bytes:4096 ()
   with
   | Ok _ -> Alcotest.fail "a read continued after the endpoint preflight failed"
-  | Error error ->
-    let message = Keeper_sandbox_read_backend.read_error_to_string error in
+  | Error (Keeper_sandbox_read_backend.Read_failed message) ->
     Alcotest.(check bool) "the original preflight failure survives" true
       (String_util.contains_substring message "original-preflight-failure");
     Alcotest.(check bool) "the tree refusal remains attached" true
       (String_util.contains_substring message
          "(the keeper's tree also refused the path: path_outside_sandbox")
+  | Error error ->
+    Alcotest.failf "expected a backend failure, got %s"
+      (Keeper_sandbox_read_backend.read_error_to_string error)
 ;;
 
 (* Exercise the public result producers through real endpoint dispatch, with
@@ -1870,6 +1875,43 @@ let test_read_and_grep_reach_the_endpoint_the_call_names () =
     check_refused "a Grep on a captured authority naming an endpoint"
       ~needle:"endpoint_fixed_for_this_read"
       (grep ~read_authority ~meta (named "far-root"))
+
+let test_source_refusal_precedes_endpoint_preflight () =
+  let base, config, meta = named_endpoint_reader () in
+  Fun.protect ~finally:(fun () -> cleanup_fixture_dir base) @@ fun () ->
+  with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "true" @@ fun () ->
+  with_logged_ssh ~base ~shim:"#!/bin/sh\nexit 1\n" @@ fun ~take_argv ->
+  List.iter (fun path ->
+    let args = `Assoc
+        [ "path", `String path; "endpoint", `String "far-root"; "include_source", `Bool true ] in
+    let result = Masc.Keeper_tool_filesystem_runtime.handle_read_file_with_outcome
+        ~fits_ceiling:(fun _ -> true) ~turn_sandbox_factory:None ~config ~meta ~args in
+    Alcotest.(check bool) "a source outside this workspace is a caller refusal" true
+      (result.disposition = Tool_result.Failed Tool_result.Policy_rejection);
+    Alcotest.(check string) "no SSH preflight" "" (take_argv ()))
+    [ "read-target.txt"; "/opt/far-data/read-target.txt" ]
+;;
+
+let test_read_plan_pins_the_home_decision () =
+  let base, config, meta = named_endpoint_reader () in
+  Fun.protect ~finally:(fun () -> cleanup_fixture_dir base) @@ fun () ->
+  let plan () =
+    match Masc.Keeper_tool_call_endpoint.plan_read ~config ~meta
+            ~args:(`Assoc [ "endpoint", `String "far-root" ]) None with
+    | Error refusal -> Alcotest.fail refusal.detail
+    | Ok plan -> plan
+  in
+  let first = plan () in
+  write_file (Filename.concat base ".masc/config/keepers/remote-reader.toml")
+    {|[keeper]
+instructions = "remote read test"
+sandbox_profile = "remote_ssh"
+remote_endpoint = "far-root"
+|};
+  Alcotest.(check (option string)) "new call runs at home" None (plan ()).named;
+  Alcotest.(check (option string)) "selected call still names another workspace"
+    (Some "far-root") first.named
+;;
 
 (* The preflight of a call that names an endpoint asks that endpoint, and its
    failure is the endpoint's: a dependency failure, not the caller's mistake. *)
@@ -4126,6 +4168,10 @@ let run_tests ~clock ~fs ~net () =
             (test_read_and_grep_report_the_endpoint_profile ~fs ~net);
           Alcotest.test_case "Read and Grep reach the endpoint the call names" `Quick
             test_read_and_grep_reach_the_endpoint_the_call_names;
+          Alcotest.test_case "source outside this workspace refuses before preflight" `Quick
+            test_source_refusal_precedes_endpoint_preflight;
+          Alcotest.test_case "a Read plan keeps its home decision across manifest changes" `Quick
+            test_read_plan_pins_the_home_decision;
           Alcotest.test_case "a named endpoint that fails its preflight is unavailable" `Quick
             test_a_named_endpoint_that_fails_its_preflight_is_unavailable;
           Alcotest.test_case "read of a declared path asks the endpoint for that path"

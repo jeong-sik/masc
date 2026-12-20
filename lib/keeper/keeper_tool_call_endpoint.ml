@@ -28,11 +28,11 @@ let requested_of_call args =
   |> Result.map_error (fun detail -> { class_ = Tool_result.Policy_rejection; detail })
 ;;
 
-let resolve ~(config : Workspace.config) ~(meta : keeper_meta) ~requested =
+let select ~(config : Workspace.config) ~(meta : keeper_meta) ~requested =
   match meta.sandbox_profile, requested with
   | Remote_ssh, _ ->
     (match
-       Keeper_sandbox_ssh.resolve_call_endpoint
+       Keeper_sandbox_ssh.select_call_endpoint
          ~base_path:config.base_path
          ~keeper_name:meta.name
          ~requested
@@ -44,6 +44,11 @@ let resolve ~(config : Workspace.config) ~(meta : keeper_meta) ~requested =
        Error { class_ = Tool_result.Policy_rejection; detail })
   | (Docker | Micro_vm), None -> Ok None
   | (Docker | Micro_vm), Some requested -> Error (requires_remote_ssh ~meta requested)
+;;
+
+let resolve ~config ~meta ~requested =
+  select ~config ~meta ~requested
+  |> Result.map (Option.map (fun selection -> selection.Keeper_sandbox_ssh.declaration))
 ;;
 
 (* A call that spells out the Keeper's own endpoint runs where a call that
@@ -67,11 +72,12 @@ type read_route =
   }
 
 type read_plan =
-  { workspace_root : string option
+  { named : string option
+  ; workspace_root : string option
   ; declared_lookup :
       path:string -> cwd:string option ->
       (Keeper_sandbox_remote_lane.declared_lookup, string) result
-  ; acquire : unit -> (read_route, refusal) result
+  ; acquire : unit -> (Keeper_sandbox_remote_lane.read_authority option, refusal) result
   }
 
 let plan_read ~config ~(meta : keeper_meta) ~args captured =
@@ -81,11 +87,12 @@ let plan_read ~config ~(meta : keeper_meta) ~args captured =
   match captured, requested with
   | Some authority, None ->
     Ok
-      { workspace_root = Some (Lane.read_authority_workspace_root authority)
+      { named = None
+      ; workspace_root = Some (Lane.read_authority_workspace_root authority)
       ; declared_lookup = (fun ~path ~cwd ->
           Lane.with_read_authority_endpoint authority ~config ~meta (fun _ ->
             Ok (Lane.read_authority_declared_lookup_of_args authority ~path ~cwd)))
-      ; acquire = (fun () -> Ok { authority = captured; named = None })
+      ; acquire = (fun () -> Ok captured)
       }
   | Some _, Some requested ->
     Error
@@ -96,32 +103,36 @@ let plan_read ~config ~(meta : keeper_meta) ~args captured =
             requested
       }
   | None, _ ->
-    let* declaration = resolve ~config ~meta ~requested in
-    match declaration with
+    let* selection = select ~config ~meta ~requested in
+    match selection with
     | None ->
       Ok
-        { workspace_root = None
+        { named = None
+        ; workspace_root = None
         ; declared_lookup = (fun ~path:_ ~cwd:_ -> Ok Lane.Not_an_endpoint_spelling)
-        ; acquire = (fun () -> Ok { authority = None; named = None })
+        ; acquire = (fun () -> Ok None)
         }
-    | Some declaration ->
-      let named = another_endpoint ~base_path:config.base_path ~keeper_name:meta.name requested in
+    | Some { declaration; named } ->
       let workspace_root =
         Keeper_sandbox_remote.keeper_root ~remote_root:declaration.remote_root ~keeper_name:meta.name in
       Ok
-        { workspace_root = Some workspace_root
+        { named
+        ; workspace_root = Some workspace_root
         ; declared_lookup = (fun ~path ~cwd ->
             Ok (Lane.declared_lookup_of_endpoint declaration ~path ~cwd))
         ; acquire = (fun () ->
             Lane.ssh_read_authority ~config ~meta declaration
-            |> Result.map (fun authority -> { authority = Some authority; named })
+            |> Result.map Option.some
             |> Result.map_error (fun detail ->
               { class_ = Tool_result.Dependency_unavailable; detail }))
         }
 ;;
 
 let read_route ~config ~meta ~args captured =
-  Result.bind (plan_read ~config ~meta ~args captured) (fun plan -> plan.acquire ())
+  let open Result.Syntax in
+  let* plan = plan_read ~config ~meta ~args captured in
+  let+ authority = plan.acquire () in
+  { authority; named = plan.named }
 ;;
 
 type write_route =
@@ -138,7 +149,12 @@ let write_route ?turn_sandbox_factory ?approved_endpoint_matches ~(config : Work
       result
   in
   let* requested = requested_of_call args in
-  let* declaration = resolve ~config ~meta ~requested in
+  let* selection = select ~config ~meta ~requested in
+  let declaration, named =
+    match selection with
+    | None -> None, None
+    | Some { declaration; named } -> Some declaration, named
+  in
   let* () =
     match approved_endpoint_matches, declaration with
     | None, (Some _ | None) -> Ok ()
@@ -160,10 +176,7 @@ let write_route ?turn_sandbox_factory ?approved_endpoint_matches ~(config : Work
       let cwd = Keeper_sandbox.host_root_abs_of_meta ~config meta in
       unavailable (Keeper_sandbox_remote_lane.endpoint ?turn_sandbox_factory ~config ~meta ~cwd ())
   in
-  Ok
-    { endpoint
-    ; named = another_endpoint ~base_path:config.base_path ~keeper_name:meta.name requested
-    }
+  Ok { endpoint; named }
 ;;
 
 let host_tree_write ~(meta : keeper_meta) ~args =

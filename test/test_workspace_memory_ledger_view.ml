@@ -470,6 +470,45 @@ let test_missing_world_facts_cannot_displace_the_curator () =
     View.summary ~base_path |> require |> check_summary "unchanged curator" value)
 ;;
 
+let test_invalid_first_write_keeps_the_curator () =
+  with_base (fun base_path ->
+    let value = ledger [ "Keep the classified value" ] in
+    Ledger.save ~base_path value |> require;
+    let invalid label = function
+      | Error (World_store.Invalid_state _) ->
+        Alcotest.(check bool) label true
+          (Ledger.read_source ~base_path = Ok Curator_ledger
+           && not (Sys.file_exists (World_store.db_path ~base_path)))
+      | Ok _ | Error (Db_unavailable _) -> Alcotest.fail (label ^ " should reject the request")
+    in
+    let proposal : World.proposal = { keeper_id = "writer"; source_fact_ids = [] } in
+    let fact claim provenance =
+      World_store.upsert_fact ~base_path ~now:100. ~actor:"writer"
+        ~fact_id:"one" ~claim ~scope:"workspace" ~category:Fact ~facets:[]
+        ~provenance ~lifecycle:Working
+    in
+    invalid "empty claim" (fact " " (Proposed_by proposal));
+    let second = { proposal with keeper_id = "writer-b" } in
+    List.iter
+      (fun proposals ->
+         let provenance = World.Proposed_by_keepers proposals in
+         invalid "invalid proposers" (fact "first" provenance))
+      [ []; [proposal]; [proposal; proposal]; [second; proposal]; [proposal; second; second] ];
+    let promo scope claim : Masc.Librarian_lifecycle.world_promotion =
+      { scope; claim; category = Fact; facets = []; source_fact_ids = []; receipt = None }
+    in
+    let submit items =
+      World_store.apply_promotion_batch ~base_path ~now:100. ~keeper_id:"writer"
+        ~shared_claim:(fun ~keeper_id:_ ~source_fact_ids:_ ->
+          Alcotest.fail "a rejected batch began matching shared claims")
+        items
+    in
+    invalid "empty promotion batch" (submit []);
+    invalid "second claim" (submit [promo "workspace" "valid"; promo "workspace" " "]);
+    invalid "wrong private owner" (submit [promo "keeper:other" "private"]);
+    View.summary ~base_path |> require |> check_summary "kept all existing claims" value)
+;;
+
 let test_world_database_presence_tells_unreadable_from_absent () =
   with_base (fun base_path ->
     let presence () =
@@ -825,4 +864,6 @@ let () = Alcotest.run "workspace memory ledger view"
       Alcotest.test_case "the world routes answer by database state" `Quick
         test_world_routes_answer_by_database_state;
       Alcotest.test_case "failed fact updates cannot replace the Curator" `Quick
-        test_missing_world_facts_cannot_displace_the_curator ] ]
+        test_missing_world_facts_cannot_displace_the_curator;
+      Alcotest.test_case "rejected inputs never create the World store" `Quick
+        test_invalid_first_write_keeps_the_curator ] ]

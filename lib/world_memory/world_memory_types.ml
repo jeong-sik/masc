@@ -150,6 +150,19 @@ let proposal_of_fields fields =
   | _ -> Error "invalid proposal"
 ;;
 
+let validate_provenance provenance =
+  let rec ordered (prev : proposal) = function
+    | [] -> true
+    | (next : proposal) :: rest ->
+      String.compare prev.keeper_id next.keeper_id < 0 && ordered next rest
+  in
+  match provenance with
+  | Proposed_by _ -> Ok ()
+  | Proposed_by_keepers (first :: (_ :: _ as rest)) when ordered first rest -> Ok ()
+  | Proposed_by_keepers _ ->
+    Error "proposed_by_keepers needs two or more Keepers in Keeper id order"
+;;
+
 let provenance_of_json = function
   | `Assoc fields ->
     (match List.assoc_opt "kind" fields with
@@ -165,12 +178,8 @@ let provenance_of_json = function
             | _ :: _ -> Error "invalid proposal"
           in
           Result.bind (decode [] items) (fun proposals ->
-            let keepers = List.map (fun (p : proposal) -> p.keeper_id) proposals in
-            match proposals with
-            | _ :: _ :: _ when List.equal String.equal keepers (List.sort_uniq String.compare keepers) ->
-              Ok (Proposed_by_keepers proposals)
-            | [] | [ _ ] | _ :: _ :: _ ->
-              Error "proposed_by_keepers needs two or more Keepers in Keeper id order")
+            let provenance = Proposed_by_keepers proposals in
+            Result.map (fun () -> provenance) (validate_provenance provenance))
         | _ -> Error "invalid proposed_by_keepers provenance")
      | _ -> Error "unknown provenance kind")
   | _ -> Error "provenance must be a JSON object"

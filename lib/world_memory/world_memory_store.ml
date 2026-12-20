@@ -1889,33 +1889,24 @@ let fact_matches_incoming
   && prev.lifecycle = lifecycle
 ;;
 
-let validate_upsert_fields ~scope ~claim ~facets =
-  let* scope = scope_of_string scope |> Result.map_error (fun e -> Invalid_state e) in
-  let* sorted_facets = validate_facets facets |> Result.map_error (fun e -> Invalid_state e) in
-  let redacted_claim = Keeper_secret_redaction.redact_text Keeper_secret_redaction.empty claim in
-  let* claim = validate_claim redacted_claim |> Result.map_error (fun e -> Invalid_state e) in
-  Ok (scope, claim, sorted_facets)
+let prepare_fact ~scope ~claim ~facets ~provenance =
+  World_memory_write.fact ~scope ~claim ~facets ~provenance
+  |> Result.map_error (fun e -> Invalid_state e)
 ;;
 
-let upsert_fact_in_tx
-      ?promotion
-      db
-      ~now
-      ~actor
-      ~fact_id
-      ~claim
-      ~category
-      ~facets
-      ~scope
-      ~provenance
-      ~lifecycle
+let upsert_prepared_in_tx
+      ?promotion db ~now ~actor ~fact_id ~category ~lifecycle
+      ({ content = { scope; claim; facets = sorted_facets }
+       ; provenance; encoded_provenance = prov_json } : World_memory_write.fact)
   =
-  let* scope, claim, sorted_facets = validate_upsert_fields ~scope ~claim ~facets in
   let* existing = get_fact_on_db db ~fact_id in
-  let prov_json = Yojson.Safe.to_string (provenance_to_json provenance) in
-  (* A provenance is written only in a shape every reader decodes. *)
-  let* (_ : provenance) =
-    provenance_of_json (provenance_to_json provenance) |> Result.map_error (fun e -> Invalid_state e)
+  let* () =
+    match existing with
+    | Some prev when prev.lifecycle <> lifecycle && is_active_lifecycle prev.lifecycle ->
+      transition_lifecycle ~from:prev.lifecycle ~to_:lifecycle
+      |> Result.map (fun _ -> ())
+      |> Result.map_error (fun err -> Invalid_state (invalid_lifecycle_transition_to_string err))
+    | Some _ | None -> Ok ()
   in
   match existing with
   | Some prev when not (is_active_lifecycle prev.lifecycle) ->
@@ -1923,12 +1914,6 @@ let upsert_fact_in_tx
       (Invalid_state
          (Printf.sprintf "cannot mutate terminal world fact %s (%s)"
             fact_id (lifecycle_to_string prev.lifecycle)))
-  | Some prev
-    when prev.lifecycle <> lifecycle
-         && Result.is_error (transition_lifecycle ~from:prev.lifecycle ~to_:lifecycle) ->
-    (match transition_lifecycle ~from:prev.lifecycle ~to_:lifecycle with
-     | Error err -> Error (Invalid_state (invalid_lifecycle_transition_to_string err))
-     | Ok _ -> Error (Invalid_state "unreachable lifecycle transition"))
   | Some prev
     when fact_matches_incoming prev ~claim ~category ~sorted_facets ~scope ~prov_json ~lifecycle ->
     (* Idempotent no-op guard: skip UPDATE, FTS rewrite, revision++ and
@@ -2016,6 +2001,13 @@ let upsert_fact_in_tx
     Ok fact
 ;;
 
+(* A join can introduce new facets or new proposers inside the transaction. *)
+let upsert_joined_in_tx
+      ?promotion db ~now ~actor ~fact_id ~claim ~category ~facets ~scope ~provenance ~lifecycle =
+  let* prepared = prepare_fact ~scope ~claim ~facets ~provenance in
+  upsert_prepared_in_tx ?promotion db ~now ~actor ~fact_id ~category ~lifecycle prepared
+;;
+
 let upsert_fact
       ~base_path
       ~now
@@ -2029,11 +2021,11 @@ let upsert_fact
       ~lifecycle
   =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    let* prepared = prepare_fact ~scope ~claim ~facets ~provenance in
     let* res =
       open_db ~access:Create_if_missing ~base_path (fun db ->
         with_write_tx db (fun db ->
-          upsert_fact_in_tx db ~now ~actor ~fact_id ~claim ~category ~facets ~scope ~provenance
-            ~lifecycle))
+          upsert_prepared_in_tx db ~now ~actor ~fact_id ~category ~lifecycle prepared))
     in
     match res with
     | Some fact -> Ok fact
@@ -2624,11 +2616,9 @@ let higher_lifecycle a b = if lifecycle_rank b > lifecycle_rank a then b else a
 let join_same_text_in_tx db ~now ~keeper_id ~receipt ~(target : world_fact) ~facets ~source_fact_ids =
   let provenance = merge_provenance ~existing:target.provenance ~keeper_id ~source_fact_ids in
   let lifecycle =
-    if List.length (keepers_of_provenance provenance) >= 2
-    then higher_lifecycle target.lifecycle Canonical
-    else target.lifecycle
+    higher_lifecycle target.lifecycle (World_memory_write.reached provenance ~corroborated:false)
   in
-  upsert_fact_in_tx ~promotion:(keeper_id, receipt) db ~now ~actor:("librarian:" ^ keeper_id)
+  upsert_joined_in_tx ~promotion:(keeper_id, receipt) db ~now ~actor:("librarian:" ^ keeper_id)
     ~fact_id:target.fact_id ~claim:target.claim ~category:target.category
     ~facets:(union_facets_preserving_existing ~existing:target.facets ~incoming:facets)
     ~scope:(scope_to_string target.scope) ~provenance ~lifecycle
@@ -2680,11 +2670,7 @@ let join_shared_claim_in_tx ?promotion db ~now ~actor ~scope ~claim ~facets ~cat
      | [] -> Ok None
      | first :: rest ->
        let provenance = List.fold_left add_proposal (Proposed_by first) rest in
-       let reached =
-         if List.length (keepers_of_provenance provenance) >= 2 then Canonical
-         else if shared.corroborated then Consolidated
-         else Working
-       in
+       let reached = World_memory_write.reached provenance ~corroborated:shared.corroborated in
        let lifecycle =
          List.fold_left
            (fun lifecycle (f : world_fact) -> higher_lifecycle lifecycle f.lifecycle)
@@ -2705,7 +2691,7 @@ let join_shared_claim_in_tx ?promotion db ~now ~actor ~scope ~claim ~facets ~cat
          | None -> category
        in
        let* fact =
-         upsert_fact_in_tx ?promotion db ~now ~actor ~fact_id ~claim ~category ~facets
+         upsert_joined_in_tx ?promotion db ~now ~actor ~fact_id ~claim ~category ~facets
            ~scope:(scope_to_string scope) ~provenance ~lifecycle
        in
        let reason = "joined shared ledger claim " ^ shared.claim_id in
@@ -2726,17 +2712,6 @@ let join_shared_claim_in_tx ?promotion db ~now ~actor ~scope ~claim ~facets ~cat
        Ok (Some (fact, edges)))
 ;;
 
-let promotion_receipt (promo : Librarian_lifecycle.world_promotion) =
-  Option.bind promo.receipt (fun receipt ->
-    match receipt.sources with
-    | [] -> None
-    | _ :: _ ->
-      let source_ids =
-        List.map (fun (source : Librarian_lifecycle.world_promotion_source) -> source.memory_id)
-          receipt.sources in
-      if List.equal String.equal promo.source_fact_ids source_ids then Some receipt else None)
-;;
-
 let apply_promotion_batch ~base_path ~now ~keeper_id ~shared_claim (promotions : Librarian_lifecycle.world_promotion list) =
   if List.length promotions > max_promotion_batch_size
   then
@@ -2747,38 +2722,18 @@ let apply_promotion_batch ~base_path ~now ~keeper_id ~shared_claim (promotions :
   else
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
       let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name:keeper_id in
+      let* promotions =
+        World_memory_write.promotions ~keeper_id ~redaction promotions
+        |> Result.map_error (fun e -> Invalid_state e)
+      in
       let* res =
         open_db ~access:Create_if_missing ~base_path (fun db ->
           with_write_tx db (fun db ->
             let rec apply_promos acc joined_edges = function
               | [] -> Ok (List.rev acc, List.rev joined_edges)
-              | (promo : Librarian_lifecycle.world_promotion) :: rest ->
-                let* scope =
-                  scope_of_string promo.scope |> Result.map_error (fun e -> Invalid_state e)
-                in
-                let* () =
-                  match private_scope_owner scope with
-                  | Some owner
-                    when not
-                           (String.equal
-                              (Keeper_id.Keeper_name.to_string owner)
-                              keeper_id) ->
-                    Error
-                      (Invalid_state
-                         (Printf.sprintf "keeper %s cannot promote into private scope %s"
-                            keeper_id (scope_to_string scope)))
-                  | Some _ | None -> Ok ()
-                in
-                let* promo_facets =
-                  validate_facets promo.facets |> Result.map_error (fun e -> Invalid_state e)
-                in
-                (* One order for a proposal's sources, so re-promoting the same
-                   batch rewrites nothing. *)
-                let source_fact_ids = List.sort_uniq String.compare promo.source_fact_ids in
-                let redacted_claim = Keeper_secret_redaction.redact_text redaction promo.claim in
-                let* claim =
-                  validate_claim redacted_claim |> Result.map_error (fun e -> Invalid_state e)
-                in
+              | (promo : World_memory_write.promotion) :: rest ->
+                let { World_memory_write.scope; claim; facets = promo_facets } = promo.content in
+                let source_fact_ids = promo.source_fact_ids in
                 let shared =
                   if is_private_scope scope then None
                   else shared_claim ~keeper_id ~source_fact_ids
@@ -2786,7 +2741,7 @@ let apply_promotion_batch ~base_path ~now ~keeper_id ~shared_claim (promotions :
                 match shared with
                 | Some shared ->
                   let* joined =
-                    join_shared_claim_in_tx ~promotion:(keeper_id, promotion_receipt promo) db ~now
+                    join_shared_claim_in_tx ~promotion:(keeper_id, promo.receipt) db ~now
                       ~actor:("librarian:" ^ keeper_id) ~scope ~claim ~facets:promo_facets
                       ~category:promo.category
                       ~proposal:(Some { keeper_id; source_fact_ids })
@@ -2806,7 +2761,7 @@ let apply_promotion_batch ~base_path ~now ~keeper_id ~shared_claim (promotions :
                  with
                  | Some target ->
                    let* joined =
-                     join_same_text_in_tx db ~now ~keeper_id ~receipt:(promotion_receipt promo)
+                     join_same_text_in_tx db ~now ~keeper_id ~receipt:(promo.receipt)
                        ~target ~facets:promo_facets ~source_fact_ids
                    in
                    apply_promos (joined :: acc) joined_edges rest
@@ -2839,16 +2794,8 @@ let apply_promotion_batch ~base_path ~now ~keeper_id ~shared_claim (promotions :
                          merge_provenance ~existing:prev.provenance ~keeper_id
                            ~source_fact_ids
                        in
-                       let distinct_keepers = keepers_of_provenance merged_prov in
-                       let next_life =
-                         match prev.lifecycle with
-                         | Working ->
-                           if List.length distinct_keepers >= 2 then Canonical else Working
-                         | Consolidated ->
-                           if List.length distinct_keepers >= 2 then Canonical else Consolidated
-                         | Canonical -> Canonical
-                         | Superseded | Molted -> prev.lifecycle
-                       in
+                       let reached = World_memory_write.reached merged_prov ~corroborated:false in
+                       let next_life = higher_lifecycle prev.lifecycle reached in
                        let merged_facets =
                          union_facets_preserving_existing ~existing:prev.facets
                            ~incoming:promo_facets
@@ -2856,7 +2803,7 @@ let apply_promotion_batch ~base_path ~now ~keeper_id ~shared_claim (promotions :
                        merged_prov, next_life, merged_facets, prev.category
                    in
                    let* upserted =
-                     upsert_fact_in_tx ~promotion:(keeper_id, promotion_receipt promo) db
+                     upsert_joined_in_tx ~promotion:(keeper_id, promo.receipt) db
                        ~now ~actor:("librarian:" ^ keeper_id)
                        ~fact_id ~claim ~category ~facets ~scope:(scope_to_string scope)
                        ~provenance ~lifecycle

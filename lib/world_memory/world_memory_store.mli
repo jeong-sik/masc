@@ -297,7 +297,8 @@ val sync_index_batch
   -> index_sync_input list
   -> (int * int * world_digest * bool, store_error) result
 
-(** Atomically apply a batch of per-Keeper [Promote_to_world] proposals in ONE
+(** Validate a nonempty batch of per-Keeper [Promote_to_world] proposals
+    before opening the database or calling [shared_claim]. Apply them in ONE
     off-domain SQLite WAL transaction: skips terminal ([Superseded] /
     [Molted]) facts without resurrection and commits the updated
     {!world_digest}. Facts that share a facet tag stay separate facts; only

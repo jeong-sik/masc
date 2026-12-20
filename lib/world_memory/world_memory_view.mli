@@ -49,7 +49,7 @@ val recent_limit : int
 (** The Keepers whose proposals support the fact, in provenance order. *)
 val supporting_keepers : World_memory_types.world_fact -> string list
 
-(** How many Keepers support the fact, at least one. *)
+(** The number of recorded proposers in the validated provenance. *)
 val support_count : World_memory_types.world_fact -> int
 
 (** [Missing] when {!World_memory_store.presence} is [Absent], else the

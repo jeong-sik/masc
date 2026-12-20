@@ -47,10 +47,7 @@ let error_to_string = function
       "video_inspection_timeout: %s did not finish within %.0f seconds; the runtime did not complete inspection"
       program timeout_sec
   | Command_failed {program;status;detail} ->
-    let status = match status with
-      | Unix.WEXITED code -> Printf.sprintf "exit=%d" code
-      | Unix.WSIGNALED signal -> Printf.sprintf "signal=%d" signal
-      | Unix.WSTOPPED signal -> Printf.sprintf "stopped=%d" signal in
+    let status = Process_exit_text.label status in
     Printf.sprintf "video_inspection_failed: %s %s: %s" program status detail
   | Invalid_output detail -> "video_inspection_invalid_output: " ^ detail
   | Storage_failed detail -> "video_inspection_storage_failed: " ^ detail

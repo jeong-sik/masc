@@ -38,17 +38,13 @@ type logs = { stdout : Tool_output.artifact_ref; stderr : Tool_output.artifact_r
 
 let log_stream_name = function Process_output_capture.Stdout -> "stdout" | Stderr -> "stderr"
 
-let status_text = function
-  | Unix.WEXITED code -> Printf.sprintf "exit=%d" code
-  | WSIGNALED signal -> Printf.sprintf "signal=%d" signal
-  | WSTOPPED signal -> Printf.sprintf "stopped=%d" signal
 let error_to_string = function
   | Invalid_spec detail -> "invalid owned job: " ^ detail
   | Image_refused error -> Keeper_sandbox_image_resolver.error_to_string error
   | Preparation_refused detail -> "owned job preparation refused: " ^ detail
   | Process_refused {operation; refusal} -> operation ^ ": " ^ Process_eio.spawn_refusal_to_string refusal
   | Command_failed {operation; status; stdout; stderr} ->
-    Printf.sprintf "%s %s; stdout=%s; stderr=%s" operation (status_text status) stdout stderr
+    Printf.sprintf "%s %s; stdout=%s; stderr=%s" operation (Process_exit_text.label status) stdout stderr
   | Response_rejected {operation; detail} -> operation ^ ": " ^ detail
   | Log_capture_incomplete {stream; path; byte_length} ->
     Printf.sprintf "owned job %s capture did not reach EOF: %s (%d bytes)" (log_stream_name stream) path byte_length

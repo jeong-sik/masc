@@ -23,3 +23,8 @@ let of_status = function
   | Unix.WEXITED code -> Printf.sprintf "exited with status %d" code
   | Unix.WSIGNALED signal -> "was killed by " ^ signal_name signal
   | Unix.WSTOPPED signal -> "was stopped by " ^ signal_name signal
+
+let label = function
+  | Unix.WEXITED code -> Printf.sprintf "exit=%d" code
+  | Unix.WSIGNALED signal -> Printf.sprintf "signal=%d" signal
+  | Unix.WSTOPPED signal -> Printf.sprintf "stopped=%d" signal

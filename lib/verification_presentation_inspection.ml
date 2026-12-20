@@ -22,10 +22,7 @@ let error_to_string = function
     "presentation_dependency_unavailable: open presentation tools in masc setup, or run masc prerequisite-actions presentation-tools; "
     ^ String.concat "; " details
   | Command_failed {program;status;detail} ->
-    let status = match status with
-      | Unix.WEXITED code -> Printf.sprintf "exit=%d" code
-      | Unix.WSIGNALED signal -> Printf.sprintf "signal=%d" signal
-      | Unix.WSTOPPED signal -> Printf.sprintf "stopped=%d" signal in
+    let status = Process_exit_text.label status in
     Printf.sprintf "presentation_inspection_failed: %s %s: %s" program status detail
   | Invalid_document detail -> "presentation_invalid_document: " ^ detail
   | Invalid_output detail -> "presentation_inspection_invalid_output: " ^ detail

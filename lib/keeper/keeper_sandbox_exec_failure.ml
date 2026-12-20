@@ -22,11 +22,7 @@
 
 open Keeper_meta_contract
 
-let status_label = function
-  | Unix.WEXITED n -> Printf.sprintf "exit=%d" n
-  | Unix.WSIGNALED n -> Printf.sprintf "signal=%d" n
-  | Unix.WSTOPPED n -> Printf.sprintf "stopped=%d" n
-;;
+let status_label = Process_exit_text.label
 
 let payload_failure_message ~prefix ~status ~stderr =
   Printf.sprintf "%s (%s): %s" prefix (status_label status)

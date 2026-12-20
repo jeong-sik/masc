@@ -404,10 +404,15 @@ type keeper_sandbox_read =
   | Keeper_sandbox_invalid_name of { keeper : string; message : string }
   | Keeper_sandbox_unavailable of { message : string }
 
-let sb_nonblank ~field s =
+let sb_field at field =
+  match at with
+  | None -> field
+  | Some parent -> parent ^ "." ^ field
+
+let sb_nonblank ?at ~field s =
   let trimmed = String.trim s in
   if String.equal trimmed "" then
-    Error (Printf.sprintf "sandbox.%s must not be blank" field)
+    Error (Printf.sprintf "sandbox.%s must not be blank" (sb_field at field))
   else Ok trimmed
 
 let sb_nonblank_opt = function
@@ -416,9 +421,9 @@ let sb_nonblank_opt = function
       let trimmed = String.trim s in
       if String.equal trimmed "" then None else Some trimmed
 
-let sb_nonneg_int ~field n =
+let sb_nonneg_int ?at ~field n =
   if n >= 0 then Ok n
-  else Error (Printf.sprintf "sandbox.%s must be non-negative: %d" field n)
+  else Error (Printf.sprintf "sandbox.%s must be non-negative: %d" (sb_field at field) n)
 
 let sb_finite_float ~field f =
   if Float.is_finite f then Ok f
@@ -456,7 +461,7 @@ let sb_parse_optional_json ~field = function
       with Yojson.Json_error msg ->
         Error (Printf.sprintf "sandbox.%s invalid JSON: %s" field msg))
 
-module Fleet_sb = struct
+module Sandbox = struct
   module G = Sandboxes_graphql_t
 
   let decode_probe_freshness (ps : G.sandbox_probe_state) =
@@ -636,11 +641,11 @@ module Fleet_sb = struct
         failure_classes;
       }
 
-  let decode_microvm_guest ~observed_at (g : G.sandbox_microvm_guest) =
-    let* keeper = sb_nonblank ~field:"microvmGuests[].keeper" g.mg_keeper in
-    let* backend = sb_nonblank ~field:"microvmGuests[].backend" g.mg_backend in
+  let decode_microvm_guest ~at ~observed_at (g : G.sandbox_microvm_guest) =
+    let* keeper = sb_nonblank ~at ~field:"keeper" g.mg_keeper in
+    let* backend = sb_nonblank ~at ~field:"backend" g.mg_backend in
     let* guest_name =
-      sb_nonblank ~field:"microvmGuests[].guestName" g.guest_name
+      sb_nonblank ~at ~field:"guestName" g.guest_name
     in
     let* agent_socket = decode_socket g.agent_socket in
     let* shim_parity = decode_shim_parity g.shim_parity in
@@ -693,23 +698,23 @@ module Fleet_sb = struct
         keepers = a.acct_keepers;
       }
 
-  let decode_ssh_keeper_session ~observed_at (s : G.sandbox_ssh_keeper_session) =
-    let* keeper = sb_nonblank ~field:"keeperSessions[].keeper" s.ks_keeper in
+  let decode_ssh_keeper_session ~at ~observed_at (s : G.sandbox_ssh_keeper_session) =
+    let* keeper = sb_nonblank ~at ~field:"keeper" s.ks_keeper in
     let* last_dispatch = decode_dispatch_record s.ks_last_dispatch in
     let* metrics_24h = decode_metrics ~observed_at s.ks_metrics in
     Ok { keeper; last_dispatch; metrics_24h }
 
-  let decode_ssh_pool ~observed_at (p : G.sandbox_ssh_pool) =
-    let* pool_name = sb_nonblank ~field:"sshPools[].poolName" p.pool_name in
-    let* host = sb_nonblank ~field:"sshPools[].host" p.host in
+  let decode_ssh_pool ~at ~observed_at (p : G.sandbox_ssh_pool) =
+    let* pool_name = sb_nonblank ~at ~field:"poolName" p.pool_name in
+    let* host = sb_nonblank ~at ~field:"host" p.host in
     let* () =
       if p.port < 1 || p.port > 65535 then
         Error (Printf.sprintf "invalid ssh pool port %d" p.port)
       else Ok ()
     in
-    let* unix_user = sb_nonblank ~field:"sshPools[].unixUser" p.pool_unix_user in
+    let* unix_user = sb_nonblank ~at ~field:"unixUser" p.pool_unix_user in
     let* max_sessions =
-      sb_nonneg_int ~field:"sshPools[].maxSessions" p.pool_max_sessions
+      sb_nonneg_int ~at ~field:"maxSessions" p.pool_max_sessions
     in
     let* reachability = decode_ssh_reachability p.reachability in
     let* accounts =
@@ -717,7 +722,7 @@ module Fleet_sb = struct
     in
     let* keeper_sessions =
       decode_list "keeperSessions"
-        (decode_ssh_keeper_session ~observed_at)
+        (decode_ssh_keeper_session ~at:"keeperSessions[]" ~observed_at)
         p.keeper_sessions
     in
     let* metrics_24h = decode_metrics ~observed_at p.pool_metrics in
@@ -738,10 +743,10 @@ module Fleet_sb = struct
         metrics_24h;
       }
 
-  let decode_ssh_unbound_keeper ~observed_at (u : G.sandbox_ssh_unbound_keeper) =
-    let* keeper = sb_nonblank ~field:"sshUnboundKeepers[].keeper" u.ub_keeper in
+  let decode_ssh_unbound_keeper ~at ~observed_at (u : G.sandbox_ssh_unbound_keeper) =
+    let* keeper = sb_nonblank ~at ~field:"keeper" u.ub_keeper in
     let* backend =
-      sb_nonblank ~field:"sshUnboundKeepers[].backend" u.ub_backend
+      sb_nonblank ~at ~field:"backend" u.ub_backend
     in
     let* metrics_24h = decode_metrics ~observed_at u.ub_metrics in
     Ok
@@ -753,9 +758,9 @@ module Fleet_sb = struct
         metrics_24h;
       }
 
-  let decode_docker_keeper ~observed_at (d : G.sandbox_docker_keeper) =
-    let* keeper = sb_nonblank ~field:"dockerKeepers[].keeper" d.dk_keeper in
-    let* backend = sb_nonblank ~field:"dockerKeepers[].backend" d.dk_backend in
+  let decode_docker_keeper ~at ~observed_at (d : G.sandbox_docker_keeper) =
+    let* keeper = sb_nonblank ~at ~field:"keeper" d.dk_keeper in
+    let* backend = sb_nonblank ~at ~field:"backend" d.dk_backend in
     let* metrics_24h = decode_metrics ~observed_at d.dk_metrics in
     Ok
       {
@@ -769,312 +774,6 @@ module Fleet_sb = struct
     let* scope = sb_nonblank ~field:"unobservedReasons[].scope" u.scope in
     let* reason = sb_nonblank ~field:"unobservedReasons[].reason" u.ur_reason in
     Ok { scope; reason }
-end
-
-module Keeper_sb = struct
-  module G = Keeper_sandbox_graphql_t
-
-  let decode_probe_freshness (ps : G.sandbox_probe_state) =
-    let* ts =
-      match ps.measured_at_unix with
-      | Some f -> sb_finite_float ~field:"probeState.measuredAtUnix" f
-      | None -> Error "sandbox.probeState.measuredAtUnix is required"
-    in
-    match ps.probe_kind with
-    | G.Pk_fresh -> Ok (Probe_fresh ts)
-    | G.Pk_warming -> Ok (Probe_warming ts)
-    | G.Pk_stale -> Ok (Probe_stale ts)
-    | G.Pk_error ->
-        let detail =
-          match sb_nonblank_opt ps.probe_error with
-          | Some d -> d
-          | None -> "sandbox probe error"
-        in
-        Ok (Probe_error { measured_at_unix = ts; detail })
-
-  let decode_socket = function
-    | G.SandboxSocketPresent s ->
-        Ok (Socket_present { path_basename = sb_nonblank_opt (Some s.present_basename) })
-    | G.SandboxSocketAbsent s ->
-        Ok (Socket_absent { path_basename = sb_nonblank_opt (Some s.absent_basename) })
-    | G.SandboxSocketNonSocket s ->
-        Ok (Socket_non_socket { file_kind = sb_nonblank_opt (Some s.file_kind) })
-    | G.SandboxSocketUnreadable s ->
-        let _ : bool = s.unreadable in
-        Ok (Socket_unreadable { detail = None })
-
-  let decode_shim_parity = function
-    | G.SandboxShimMatched s ->
-        let* id = sb_nonblank ~field:"shimParity.buildIdentity" s.build_identity in
-        Ok (Shim_matched id)
-    | G.SandboxShimMismatch s ->
-        let* shim_identity =
-          sb_nonblank ~field:"shimParity.shimIdentity" s.shim_identity
-        in
-        Ok
-          (Shim_mismatch
-             {
-               shim_identity;
-               server_identity = sb_nonblank_opt s.server_identity;
-             })
-    | G.SandboxShimUndeclared s ->
-        let _ : bool = s.undeclared in
-        Ok Shim_undeclared
-    | G.SandboxShimUnavailable s ->
-        let detail =
-          match sb_nonblank_opt (Some s.shim_detail) with
-          | Some d -> d
-          | None -> "unavailable"
-        in
-        Ok (Shim_unavailable detail)
-
-  let decode_volume = function
-    | G.SandboxWorkVolumeDeclared v ->
-        let* name = sb_nonblank ~field:"volume.name" v.vol_name in
-        Ok (Volume_declared name)
-    | G.SandboxWorkVolumeInvalid v ->
-        let detail =
-          match sb_nonblank_opt (Some v.vol_detail) with
-          | Some d -> d
-          | None -> "invalid volume"
-        in
-        Ok (Volume_invalid detail)
-
-  let map_network_mode = function
-    | G.Nm_inherit -> Net_inherit
-    | G.Nm_none -> Net_none
-    | G.Nm_policy -> Net_policy
-
-  let map_presence = function
-    | G.Gp_probe_pending -> "probe_pending"
-    | G.Gp_running -> "running"
-    | G.Gp_stopped -> "stopped"
-    | G.Gp_present -> "present"
-    | G.Gp_absent -> "absent"
-    | G.Gp_unavailable -> "unavailable"
-
-  let map_binding_state = function
-    | G.Sb_unbound -> "unbound"
-    | G.Sb_endpoint_unknown -> "endpoint_unknown"
-
-  let map_process_status = function
-    | G.Ps_exited -> "exited"
-    | G.Ps_signaled -> "signaled"
-    | G.Ps_stopped -> "stopped"
-
-  let map_dispatch_failure = function
-    | G.Df_local_timeout -> "local_timeout"
-    | G.Df_remote_timeout -> "remote_timeout"
-    | G.Df_transport_failed -> "transport_failed"
-    | G.Df_shim_refused -> "shim_refused"
-    | G.Df_trailer_disagreement -> "trailer_disagreement"
-
-  let decode_dispatch_record = function
-    | None -> Ok `Null
-    | Some (G.SandboxPayloadFinished r) ->
-        let* at_unix = sb_finite_float ~field:"lastDispatch.atUnix" r.pf_at_unix in
-        Ok
-          (`Assoc
-             ([
-                ("kind", `String "payload_finished");
-                ("at_unix", `Float at_unix);
-                ("process_status", `String (map_process_status r.process_status));
-              ]
-             @
-             match r.code with
-             | None -> []
-             | Some c -> [ ("code", `Int c) ]))
-    | Some (G.SandboxDispatchFailed r) ->
-        let* at_unix = sb_finite_float ~field:"lastDispatch.atUnix" r.df_at_unix in
-        Ok
-          (`Assoc
-             [
-               ("kind", `String "dispatch_failed");
-               ("at_unix", `Float at_unix);
-               ("failure", `String (map_dispatch_failure r.failure));
-               ("detail", `String r.df_detail);
-             ])
-
-  let decode_failure_classes (fc : G.sandbox_tool_failure_classes) =
-    let* dependency_unavailable =
-      sb_nonneg_int ~field:"failureClasses.dependencyUnavailable"
-        fc.dependency_unavailable
-    in
-    let* runtime_failure =
-      sb_nonneg_int ~field:"failureClasses.runtimeFailure" fc.runtime_failure
-    in
-    let* policy_rejection =
-      sb_nonneg_int ~field:"failureClasses.policyRejection" fc.policy_rejection
-    in
-    let* workflow_rejection =
-      sb_nonneg_int ~field:"failureClasses.workflowRejection"
-        fc.workflow_rejection
-    in
-    let* operator_cancelled =
-      sb_nonneg_int ~field:"failureClasses.operatorCancelled"
-        fc.operator_cancelled
-    in
-    Ok
-      {
-        dependency_unavailable;
-        runtime_failure;
-        policy_rejection;
-        workflow_rejection;
-        operator_cancelled;
-      }
-
-  let decode_metrics ~observed_at (tm : G.sandbox_tool_metrics_24h) =
-    let* calls = sb_nonneg_int ~field:"toolMetrics24h.calls" tm.calls in
-    let* failures = sb_nonneg_int ~field:"toolMetrics24h.failures" tm.failures in
-    let* failure_unclassified =
-      sb_nonneg_int ~field:"toolMetrics24h.failureUnclassified"
-        tm.failure_unclassified
-    in
-    let* p50_ms =
-      sb_observed_float ~observed_at ~field:"toolMetrics24h.p50Ms" tm.p50_ms
-    in
-    let* p95_ms =
-      sb_observed_float ~observed_at ~field:"toolMetrics24h.p95Ms" tm.p95_ms
-    in
-    let* max_ms =
-      sb_observed_float ~observed_at ~field:"toolMetrics24h.maxMs" tm.max_ms
-    in
-    let* failure_classes = decode_failure_classes tm.failure_classes in
-    Ok
-      {
-        calls;
-        failures;
-        failure_unclassified;
-        p50_ms;
-        p95_ms;
-        max_ms;
-        failure_classes;
-      }
-
-  let decode_microvm_guest ~observed_at (g : G.sandbox_microvm_guest) =
-    let* keeper = sb_nonblank ~field:"sandbox.keeper" g.mg_keeper in
-    let* backend = sb_nonblank ~field:"sandbox.backend" g.mg_backend in
-    let* guest_name = sb_nonblank ~field:"sandbox.guestName" g.guest_name in
-    let* agent_socket = decode_socket g.agent_socket in
-    let* shim_parity = decode_shim_parity g.shim_parity in
-    let* volume = decode_volume g.volume in
-    let* metrics_24h = decode_metrics ~observed_at g.mg_metrics in
-    Ok
-      {
-        keeper;
-        backend;
-        guest_name;
-        presence = map_presence g.presence;
-        agent_socket;
-        shim_parity;
-        network_mode = map_network_mode g.mg_network_mode;
-        cpus = sb_observed_int ~observed_at g.guest_size.cpus;
-        memory_mib = sb_observed_int ~observed_at g.guest_size.memory_mib;
-        volume;
-        metrics_24h;
-      }
-
-  let decode_ssh_reachability = function
-    | G.SandboxSshProbePending p ->
-        let _ : bool = p.ssh_pending in
-        Ok Ssh_probe_pending
-    | G.SandboxSshReachable r ->
-        let* rtt_ms = sb_nonneg_float ~field:"reachability.rttMs" r.rtt_ms in
-        let* measured_at_unix =
-          sb_finite_float ~field:"reachability.measuredAtUnix"
-            r.reach_measured_at_unix
-        in
-        Ok (Ssh_reachable { rtt_ms; measured_at_unix })
-    | G.SandboxSshUnreachable u ->
-        let* measured_at_unix =
-          sb_finite_float ~field:"reachability.measuredAtUnix"
-            u.unreach_measured_at_unix
-        in
-        Ok (Ssh_unreachable { detail = u.unreach_detail; measured_at_unix })
-
-  let decode_ssh_account ~observed_at (a : G.sandbox_ssh_account) =
-    let* unix_user = sb_nonblank ~field:"accounts[].unixUser" a.acct_unix_user in
-    let* max_sessions =
-      sb_nonneg_int ~field:"accounts[].maxSessions" a.acct_max_sessions
-    in
-    Ok
-      {
-        unix_user;
-        active_sessions =
-          sb_unobserved_session_count ~observed_at a.acct_active_sessions;
-        max_sessions;
-        keepers = a.acct_keepers;
-      }
-
-  let decode_ssh_keeper_session ~observed_at (s : G.sandbox_ssh_keeper_session) =
-    let* keeper = sb_nonblank ~field:"session.keeper" s.ks_keeper in
-    let* last_dispatch = decode_dispatch_record s.ks_last_dispatch in
-    let* metrics_24h = decode_metrics ~observed_at s.ks_metrics in
-    Ok { keeper; last_dispatch; metrics_24h }
-
-  let decode_ssh_pool ~observed_at (p : G.sandbox_ssh_pool) =
-    let* pool_name = sb_nonblank ~field:"pool.poolName" p.pool_name in
-    let* host = sb_nonblank ~field:"pool.host" p.host in
-    let* () =
-      if p.port < 1 || p.port > 65535 then
-        Error (Printf.sprintf "invalid ssh pool port %d" p.port)
-      else Ok ()
-    in
-    let* unix_user = sb_nonblank ~field:"pool.unixUser" p.pool_unix_user in
-    let* max_sessions =
-      sb_nonneg_int ~field:"pool.maxSessions" p.pool_max_sessions
-    in
-    let* reachability = decode_ssh_reachability p.reachability in
-    let* accounts =
-      decode_list "accounts" (decode_ssh_account ~observed_at) p.accounts
-    in
-    let* keeper_sessions =
-      decode_list "keeperSessions"
-        (decode_ssh_keeper_session ~observed_at)
-        p.keeper_sessions
-    in
-    let* metrics_24h = decode_metrics ~observed_at p.pool_metrics in
-    Ok
-      {
-        pool_name;
-        host;
-        port = p.port;
-        unix_user;
-        remote_root = p.remote_root;
-        private_home = p.private_home;
-        max_sessions;
-        active_sessions =
-          sb_unobserved_session_count ~observed_at p.pool_active_sessions;
-        reachability;
-        accounts;
-        keeper_sessions;
-        metrics_24h;
-      }
-
-  let decode_ssh_unbound_keeper ~observed_at (u : G.sandbox_ssh_unbound_keeper) =
-    let* keeper = sb_nonblank ~field:"sandbox.keeper" u.ub_keeper in
-    let* backend = sb_nonblank ~field:"sandbox.backend" u.ub_backend in
-    let* metrics_24h = decode_metrics ~observed_at u.ub_metrics in
-    Ok
-      {
-        keeper;
-        backend;
-        binding_state = map_binding_state u.binding_state;
-        remote_endpoint = sb_nonblank_opt u.remote_endpoint;
-        metrics_24h;
-      }
-
-  let decode_docker_keeper ~observed_at (d : G.sandbox_docker_keeper) =
-    let* keeper = sb_nonblank ~field:"sandbox.keeper" d.dk_keeper in
-    let* backend = sb_nonblank ~field:"sandbox.backend" d.dk_backend in
-    let* metrics_24h = decode_metrics ~observed_at d.dk_metrics in
-    Ok
-      {
-        keeper;
-        backend;
-        network_mode = map_network_mode d.dk_network_mode;
-        metrics_24h;
-      }
 end
 
 let decode_sandboxes_fleet_read ~observed_at json =
@@ -1103,7 +802,7 @@ let decode_sandboxes_fleet_read ~observed_at json =
       in
       Ok (Sandboxes_fleet_unavailable { message })
   | Sandboxes_graphql_t.SandboxFleetSnapshot snap ->
-      let* probe_state = Fleet_sb.decode_probe_freshness snap.fleet_probe_state in
+      let* probe_state = Sandbox.decode_probe_freshness snap.fleet_probe_state in
       let sum = snap.summary in
       let* microvm_declared =
         sb_nonneg_int ~field:"summary.microvmDeclared" sum.microvm_declared
@@ -1137,26 +836,26 @@ let decode_sandboxes_fleet_read ~observed_at json =
       in
       let* microvm_guests =
         decode_list "microvmGuests"
-          (Fleet_sb.decode_microvm_guest ~observed_at)
+          (Sandbox.decode_microvm_guest ~at:"microvmGuests[]" ~observed_at)
           snap.microvm_guests
       in
       let* ssh_pools =
         decode_list "sshPools"
-          (Fleet_sb.decode_ssh_pool ~observed_at)
+          (Sandbox.decode_ssh_pool ~at:"sshPools[]" ~observed_at)
           snap.ssh_pools
       in
       let* ssh_unbound_keepers =
         decode_list "sshUnboundKeepers"
-          (Fleet_sb.decode_ssh_unbound_keeper ~observed_at)
+          (Sandbox.decode_ssh_unbound_keeper ~at:"sshUnboundKeepers[]" ~observed_at)
           snap.ssh_unbound_keepers
       in
       let* docker_keepers =
         decode_list "dockerKeepers"
-          (Fleet_sb.decode_docker_keeper ~observed_at)
+          (Sandbox.decode_docker_keeper ~at:"dockerKeepers[]" ~observed_at)
           snap.docker_keepers
       in
       let* fleet_metrics_24h =
-        Fleet_sb.decode_metrics ~observed_at snap.fleet_metrics
+        Sandbox.decode_metrics ~observed_at snap.fleet_metrics
       in
       let* volume_gc_report =
         sb_parse_optional_json ~field:"volumeGcReportJson"
@@ -1166,7 +865,7 @@ let decode_sandboxes_fleet_read ~observed_at json =
         sb_parse_optional_json ~field:"hostStorageJson" snap.host_storage_json
       in
       let* unobserved_reasons =
-        decode_list "unobservedReasons" Fleet_sb.decode_unobserved_reason
+        decode_list "unobservedReasons" Sandbox.decode_unobserved_reason
           snap.unobserved_reasons
       in
       Ok
@@ -1213,10 +912,10 @@ let decode_sandboxes_snapshot ~observed_at json =
 
 let decode_keeper_sandbox_read ~observed_at json =
   let* normalized = Planning_graphql_normalize.extract_normalized_data json in
-  let* (root : Keeper_sandbox_graphql_t.query_root) =
+  let* (root : Sandboxes_graphql_t.keeper_sandbox_query_root) =
     try
       Ok
-        (Keeper_sandbox_graphql_j.read_query_root
+        (Sandboxes_graphql_j.read_keeper_sandbox_query_root
            (Yojson.Safe.init_lexer ())
            (Lexing.from_string (Yojson.Safe.to_string normalized)))
     with
@@ -1225,53 +924,53 @@ let decode_keeper_sandbox_read ~observed_at json =
     | Yojson.Json_error msg ->
         Error ("keeperSandbox GraphQL JSON error: " ^ msg)
   in
-  match root.Keeper_sandbox_graphql_t.keeper_sandbox with
-  | Keeper_sandbox_graphql_t.KeeperSandboxPending p ->
+  match root.Sandboxes_graphql_t.keeper_sandbox with
+  | Sandboxes_graphql_t.KeeperSandboxPending p ->
       Ok
         (Keeper_sandbox_pending
            { keeper = p.pend_keeper; message = p.pend_message })
-  | Keeper_sandbox_graphql_t.KeeperSandboxNotFound n ->
+  | Sandboxes_graphql_t.KeeperSandboxNotFound n ->
       Ok
         (Keeper_sandbox_not_found
            { keeper = n.nf_keeper; message = n.nf_message })
-  | Keeper_sandbox_graphql_t.KeeperSandboxInvalidName i ->
+  | Sandboxes_graphql_t.KeeperSandboxInvalidName i ->
       Ok
         (Keeper_sandbox_invalid_name
            { keeper = i.inv_keeper; message = i.inv_message })
-  | Keeper_sandbox_graphql_t.KeeperSandboxUnavailable u ->
+  | Sandboxes_graphql_t.KeeperSandboxUnavailable u ->
       let message =
         match sb_nonblank_opt (Some u.ks_unavail_message) with
         | Some m -> m
         | None -> "keeper sandbox unavailable"
       in
       Ok (Keeper_sandbox_unavailable { message })
-  | Keeper_sandbox_graphql_t.KeeperSandboxFound f ->
+  | Sandboxes_graphql_t.KeeperSandboxFound f ->
       let* keeper = sb_nonblank ~field:"keeperSandbox.keeper" f.found_keeper in
       let* probe_state =
         match f.found_probe_state with
         | None -> Ok None
         | Some ps ->
-            let* decoded = Keeper_sb.decode_probe_freshness ps in
+            let* decoded = Sandbox.decode_probe_freshness ps in
             Ok (Some decoded)
       in
       let* sandbox =
         match f.sandbox with
-        | Keeper_sandbox_graphql_t.SandboxMicrovmGuest g ->
-            let* decoded = Keeper_sb.decode_microvm_guest ~observed_at g in
+        | Sandboxes_graphql_t.SandboxMicrovmGuest g ->
+            let* decoded = Sandbox.decode_microvm_guest ~at:"sandbox" ~observed_at g in
             Ok (Sandbox_microvm decoded)
-        | Keeper_sandbox_graphql_t.SandboxSshBoundKeeper b ->
+        | Sandboxes_graphql_t.SandboxSshBoundKeeper b ->
             let* _ = sb_nonblank ~field:"sandbox.keeper" b.sbk_keeper in
             let* _ = sb_nonblank ~field:"sandbox.backend" b.sbk_backend in
-            let* pool = Keeper_sb.decode_ssh_pool ~observed_at b.pool in
+            let* pool = Sandbox.decode_ssh_pool ~at:"pool" ~observed_at b.pool in
             let* session =
-              Keeper_sb.decode_ssh_keeper_session ~observed_at b.session
+              Sandbox.decode_ssh_keeper_session ~at:"session" ~observed_at b.session
             in
             Ok (Sandbox_ssh_keeper { session; pool = Some pool })
-        | Keeper_sandbox_graphql_t.SandboxSshUnboundKeeper u ->
-            let* decoded = Keeper_sb.decode_ssh_unbound_keeper ~observed_at u in
+        | Sandboxes_graphql_t.SandboxSshUnboundKeeper u ->
+            let* decoded = Sandbox.decode_ssh_unbound_keeper ~at:"sandbox" ~observed_at u in
             Ok (Sandbox_ssh_unbound decoded)
-        | Keeper_sandbox_graphql_t.SandboxDockerKeeper d ->
-            let* decoded = Keeper_sb.decode_docker_keeper ~observed_at d in
+        | Sandboxes_graphql_t.SandboxDockerKeeper d ->
+            let* decoded = Sandbox.decode_docker_keeper ~at:"sandbox" ~observed_at d in
             Ok (Sandbox_docker decoded)
       in
       Ok (Keeper_sandbox_found { keeper; probe_state; sandbox })

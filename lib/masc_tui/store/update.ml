@@ -1025,7 +1025,7 @@ let reserve_sandbox_view_reads ~now (m : Model.t) flat_cmds =
             (Fleet_store.selected_keeper_summary m.fleet)
         else if Nav.equal_workspace m.nav.workspace Nav.Infra
                 && Nav.equal_infra_tab m.infra.active_tab Nav.Infra_sandboxes then
-          Infra_store.selected_sandbox_keeper m.infra
+          Model.selected_sandbox_keeper m
         else None
       in
       let reserve infra = function

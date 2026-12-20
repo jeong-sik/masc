@@ -115,11 +115,6 @@ let confirm_pending_txs_from_history ~now ~keeper
       else acc)
     drafts (Drafts.pending_txs_for_keeper ~keeper drafts)
 
-let refresh_sandboxes_fallback ~now (m : Model.t) =
-  if m.infra.sandboxes_fallback_404 then
-    { m with infra = Model.sandboxes_from_roster ~now m }
-  else m
-
 let addon_preview_matches_active (m : Model.t) manifest_path =
   match Runtime_store.selected_addon_catalog_entry m.runtime with
   | Some (Wire_runtime.Catalog_package { manifest_path = cur; _ }) ->
@@ -380,10 +375,17 @@ let apply_http_reply ~now (m : Model.t) reply =
       | None, Some name -> Drafts.set_active_keeper name m.drafts
       | Some _, _ | None, None -> m.drafts
     in
+    let from_roster = match m.infra.sandboxes with
+      | Observed.Absent -> true
+      | Observed.Value _ | Observed.Loading _ | Observed.Failed _ | Observed.Unreported -> false
+    in
+    let infra =
+      if from_roster then Infra_store.apply_missing_sandbox_route ~fleet m.infra
+      else m.infra
+    in
     let next =
-      { m with fleet; runtime; drafts }
+      { m with fleet; runtime; drafts; infra }
       |> Update_nav.sync_config_for_keeper_view
-      |> refresh_sandboxes_fallback ~now
       |> Model.sync_effective_scorecard ~now
     in
     (* A roster change can mean a finished turn, which leaves the Context
@@ -396,7 +398,15 @@ let apply_http_reply ~now (m : Model.t) reply =
         && Option.is_none next.nav.inspector
         && Option.is_some fleet.selected_keeper
       then View_fetches.fetches_for_current_view next
-      else View_fetches.overlay_fetches next
+      else
+        let detail =
+          if from_roster && Nav.equal_workspace next.nav.workspace Nav.Infra
+             && not (Option.equal String.equal (Model.selected_sandbox_keeper m)
+                       (Model.selected_sandbox_keeper next))
+          then View_fetches.sandbox_detail_fetch next
+          else []
+        in
+        detail @ View_fetches.overlay_fetches next
     in
     (next, cmds)
   in
@@ -2980,15 +2990,8 @@ let apply_http_reply ~now (m : Model.t) reply =
         ~source:(Health.Source_runtime "exact") ~ko:"교차 검증 레인 조회"
         ~en:"Exact lanes fetch" err
   | Msg.Reply_tool_series (Ok series) ->
-      let next =
-        {
-          m with
-          runtime =
-            Runtime_store.apply_tool_series ~observed_at:now series m.runtime;
-        }
-        |> refresh_sandboxes_fallback ~now
-      in
-      (next, [])
+      let runtime = Runtime_store.apply_tool_series ~observed_at:now series m.runtime in
+      ({ m with runtime }, [])
   | Msg.Reply_tool_series (Error err) ->
       read_err_reply
         ~fail:
@@ -3015,7 +3018,7 @@ let apply_http_reply ~now (m : Model.t) reply =
                 ~observed_at:now summary m.runtime
             else m.runtime
       in
-      let next = { m with runtime } |> refresh_sandboxes_fallback ~now in
+      let next = { m with runtime } in
       (next, [])
   | Msg.Reply_tool_series_summary { tool; since_hours = _; result = Error err } ->
       read_err_reply

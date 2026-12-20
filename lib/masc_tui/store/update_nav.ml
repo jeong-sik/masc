@@ -4721,7 +4721,7 @@ let enter_plan (m : Model.t) : enter_plan =
       | Nav.Infra -> (
           match m.infra.active_tab with
           | Nav.Infra_sandboxes -> (
-              match Infra_store.selected_sandbox_keeper m.infra with
+              match Model.selected_sandbox_keeper m with
               | Some _ -> Enter_toggle_zoom
               | None -> Enter_noop)
           | Nav.Infra_code ->
@@ -8444,7 +8444,7 @@ let infra_detail_max_scroll (m : Model.t) =
   let zoomed = Model.is_zoomed_active m in
   match m.infra.active_tab with
   | Nav.Infra_sandboxes -> (
-      match Infra_store.selected_sandbox_keeper m.infra with
+      match Model.selected_sandbox_keeper m with
       | None -> 0
       | Some kp -> (
           let right_rect =
@@ -8829,7 +8829,7 @@ let clamp_for_pane (m : Model.t) =
               {
                 m with
                 infra =
-                  Infra_store.move_selection ~pane_index:eff_pane ~viewport_rows
+                  Infra_store.move_selection ~fleet:m.fleet ~pane_index:eff_pane ~viewport_rows
                     ~max_detail_scroll ~delta:0 m.infra;
               }
           | Nav.Pulse | Nav.Keepers -> m))

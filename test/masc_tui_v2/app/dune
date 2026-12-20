@@ -4,6 +4,7 @@
  (name test_app)
  (modules test_app)
  (libraries
+  tui_sandbox_fixture
   masc_tui_core
   masc_tui_term
   masc_tui_keymap

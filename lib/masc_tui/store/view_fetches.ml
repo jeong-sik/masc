@@ -217,6 +217,11 @@ let internal_agent_run_fetches (m : Model.t) =
     (tab_reqs @ detail_reqs)
   |> Rbac_policy.filter_cmds m.auth_session
 
+let sandbox_needs_roster (m : Model.t) =
+  match m.infra.sandboxes with
+  | Observed.Absent -> needs_read ~force:false m m.fleet.keepers
+  | Observed.Unreported | Observed.Loading _ | Observed.Failed _ | Observed.Value _ -> false
+
 let sandbox_detail_fetch ?keeper (m : Model.t) =
   let target =
     match Model.active_inspector m with
@@ -231,7 +236,7 @@ let sandbox_detail_fetch ?keeper (m : Model.t) =
               (fun (k : Wire_fleet.keeper_summary) -> k.name)
               (Fleet_store.selected_keeper_summary m.fleet)
         | Nav.Infra when Nav.equal_infra_tab m.infra.active_tab Nav.Infra_sandboxes ->
-            Infra_store.selected_sandbox_keeper m.infra
+            Model.selected_sandbox_keeper m
         | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Runtime | Nav.Infra ->
             None)
   in
@@ -241,6 +246,12 @@ let sandbox_detail_fetch ?keeper (m : Model.t) =
          && Infra_store.keeper_sandbox_needed ~force:false ~keeper:target m.infra ->
       Rbac_policy.filter_cmds m.auth_session
         [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_keeper_sandbox { keeper = target } } ]
+  | None when Option.is_none keeper && Option.is_none (Model.active_inspector m)
+              && Nav.equal_workspace m.nav.workspace Nav.Infra
+              && Nav.equal_infra_tab m.infra.active_tab Nav.Infra_sandboxes
+              && sandbox_needs_roster m ->
+      Rbac_policy.filter_cmds m.auth_session
+        [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_keepers_roster } ]
   | Some _ | None -> []
 
 let needs_keeper_turn ~force ~keeper (m : Model.t) =
@@ -1628,14 +1639,21 @@ let fetches_for_workspace ~force (m : Model.t) =
       match m.infra.active_tab with
       | Nav.Infra_sandboxes ->
           let keeper_req =
-            match Infra_store.selected_sandbox_keeper m.infra with
+            match Model.selected_sandbox_keeper m with
             | Some keeper
               when Infra_store.keeper_sandbox_needed ~force ~keeper m.infra ->
                 [ Cmd.Get_keeper_sandbox { keeper } ]
             | Some _ | None -> []
           in
+          let refresh =
+            match m.infra.sandboxes with
+            | Observed.Absent -> force
+            | (Observed.Unreported | Observed.Loading _ | Observed.Failed _
+              | Observed.Value _) as read -> needs_fetch ~force read
+          in
           ([]
-          |> add_if (needs_fetch ~force m.infra.sandboxes) Cmd.Get_sandboxes)
+          |> add_if (sandbox_needs_roster m) Cmd.Get_keepers_roster
+          |> add_if refresh Cmd.Get_sandboxes)
           @ keeper_req
       | Nav.Infra_repos_changes -> (
           let base_reqs =

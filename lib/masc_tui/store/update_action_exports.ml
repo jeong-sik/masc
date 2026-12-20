@@ -290,7 +290,7 @@ let copy_selected ~now (m : Model.t) =
             | Nav.Infra -> (
                 match m.infra.active_tab with
                 | Nav.Infra_sandboxes ->
-                    Infra_store.selected_sandbox_keeper m.infra
+                    Model.selected_sandbox_keeper m
                 | Nav.Infra_repos_changes ->
                     Option.map
                       (fun (r : Wire_infra.repository) -> r.url)
@@ -659,7 +659,7 @@ let open_external ~now (m : Model.t) =
                   | Some repo -> (m, [ Cmd.Open_external_url repo.url ])
                   | None -> open_url_or_notice None)
               | Nav.Infra_sandboxes -> (
-                  match Infra_store.selected_sandbox_keeper m.infra with
+                  match Model.selected_sandbox_keeper m with
                   | Some name ->
                       Update_nav.jump_to_keeper ~preserve_return:true
                         ~tab:Nav.Keeper_work_sandbox m name
@@ -741,7 +741,7 @@ let open_external ~now (m : Model.t) =
                   let infra =
                     m.infra
                     |> Infra_store.set_tab Nav.Infra_sandboxes
-                    |> Infra_store.select_sandbox_by_keeper name
+                    |> Infra_store.select_sandbox_by_keeper ~fleet:m.fleet name
                   in
                   Update_nav.jump_to_workspace ~pane_index:1 ~return_from:m
                     { m with infra } Nav.Infra

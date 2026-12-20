@@ -1281,12 +1281,8 @@ let test_identity_check_waits_for_a_starting_server () =
 (* 4. 409 workspace_mismatch recovery without loop *)
 let test_workspace_mismatch_recovery () =
   let initial = Model.initial ~auth_session:Rbac.admin_session () in
-  let infra =
-    Infra_store.apply_sandboxes_fallback ~observed_at:t0 ~wall_unix:0.
-      ~keepers:[] ~sandbox_profiles:[ ("alpha", Wire_fleet.Profile_docker) ]
-      ~tool_series_totals:None initial.infra
-  in
-  let fleet = Option.get (Infra_store.sandbox_snapshot infra) in
+  let fleet = Tui_sandbox_fixture.fleet [ "alpha" ] in
+  let infra = Infra_store.apply_sandboxes ~observed_at:t0 fleet initial.infra in
   let prior : Wire_infra.keeper_sandbox_response =
     { keeper = "alpha";
       probe_state = None;
@@ -1398,7 +1394,7 @@ let test_workspace_mismatch_recovery () =
   Alcotest.(check bool) "workspace mismatch clears previous Sandbox observations"
     true
     (Option.is_none (Infra_store.sandbox_snapshot m1.infra)
-     && not m1.infra.sandboxes_fallback_404
+     && m1.infra.sandboxes = Observed.unreported
      && Option.is_none (Fleet_store.sandbox_profile_of ~keeper:"alpha" m1.fleet)
      && Option.is_none
           (Infra_store.keeper_sandbox_read_for ~keeper:"alpha" m1.infra
@@ -1494,7 +1490,7 @@ let test_workspace_mismatch_recovery () =
       (Msg.Http_reply { epoch = after_failure.epoch; reply = unavailable })
   in
   Alcotest.(check (option string)) "roster fallback cannot reconstruct a previous workspace's Keeper"
-    None (Infra_store.selected_sandbox_keeper fallback.infra)
+    None (Model.selected_sandbox_keeper fallback)
 
 (* 5. Subscriptions.plan bounded across all 6 workspaces + zero idle polling *)
 let test_subscriptions_bounded_and_zero_polling () =
@@ -3548,35 +3544,60 @@ let test_v25_data_pipeline_and_settings_2pane () =
   in
   Alcotest.(check int) "sandbox roster fallback records no incident" 0
     (Incidents.count m4.incidents);
+  let check_unmeasured label (m : Model.t) =
+    Alcotest.(check bool) label true
+      (Option.is_none (Infra_store.sandbox_snapshot m.infra)
+       && Option.is_none (Infra_store.fleet_sandbox_for ~keeper:k_masc.name m.infra))
+  in
+  let update (m : Model.t) reply =
+    fst (Update.step ~now:t2 m (Msg.Http_reply { epoch = m.epoch; reply }))
+  in
+  let unavailable = update m4 (Msg.Reply_sandboxes
+      (Ok (Wire_infra.Sandboxes_fleet_unavailable { message = "not available" }))) in
+  let revived = update unavailable (Msg.Reply_tool_series (Ok ts)) in
+  Alcotest.(check bool) "tool activity cannot overwrite a failed inventory read" true
+    (Observed.is_failed revived.infra.sandboxes);
+  let pending = update m4 (Msg.Reply_sandboxes (Ok Wire_infra.Sandboxes_fleet_pending)) in
+  check_unmeasured "pending probes stay unmeasured after a tool read"
+    (update pending (Msg.Reply_tool_series (Ok ts)));
+  check_unmeasured "a roster profile carries no measurements" m4;
   Alcotest.(check int) "Candle ledger 404 records its read failure" 1
     (Incidents.count m5.incidents);
   Alcotest.(check int) "unauthorized runtime metrics add no incident"
     (Incidents.count m5.incidents) (Incidents.count m6.incidents);
-  (match Infra_store.sandbox_snapshot m6.infra with
-  | Some sb ->
-      Alcotest.(check int) "fallback microvm_declared = 1" 1 sb.microvm_declared;
-      Alcotest.(check int) "fallback fleet_metrics_24h.calls = 120" 120
-        sb.fleet_metrics_24h.calls
-  | None -> Alcotest.fail "expected fallback sandboxes snapshot");
-  let stale = Model.mark_all_domains_stale m6 in
+  let profile (m : Model.t) =
+    match (Infra_store.sandbox_view ~fleet:m.fleet m.infra).selected with
+    | Some (_, Infra_store.Declared { keeper; profile }) when String.equal keeper k_masc.name ->
+        Some profile
+    | Some _ | None -> None
+  in
+  Alcotest.(check bool) "404 exposes only a current profile" true
+    (profile m4 = Some Wire_fleet.Profile_microvm);
+  Alcotest.(check bool) "a stale roster cannot supply an assignment" true
+    (Option.is_none (profile (Model.mark_all_domains_stale m4)));
   let ssh_extras : Wire_fleet.keeper_row_extras = {
     sandbox_profile = Some Wire_fleet.Profile_remote_ssh; balance_milli = None;
     pulse = None; diagnostics = None;
   } in
-  let rebuilt, _ =
-    Update.step ~now:t1 stale
-      (Msg.Http_reply
-         { epoch = stale.epoch; reply = Msg.Reply_keeper_row { keeper = k_masc.name; observer_instance_id = "roster-owner"; started_at = t1;
-             result = Ok (Wire_fleet.Listed (k_masc, ssh_extras), extras.candle_summary) } })
+  let refresh ~started_at m row =
+    update m
+      (Msg.Reply_keeper_row { keeper = k_masc.name; observer_instance_id = "roster-owner";
+          started_at; result = Ok (Wire_fleet.Listed (k_masc, row), extras.candle_summary) })
   in
-  let check_fallback_activity (m : Model.t) expected_calls =
-    let snapshot = Option.get (Infra_store.sandbox_snapshot m.infra) in
-    Alcotest.(check int) "fallback uses fresh tool activity" expected_calls
-      snapshot.fleet_metrics_24h.calls;
-    Alcotest.(check string) "profile without current roster has unobserved binding"
-      "unobserved" (List.hd snapshot.ssh_unbound_keepers).binding_state
+  let rebuilt = refresh ~started_at:t1 m4 ssh_extras in
+  check_unmeasured "a new profile cannot supply an SSH binding" rebuilt;
+  Alcotest.(check bool) "the declaration follows the accepted named read" true
+    (profile rebuilt = Some Wire_fleet.Profile_remote_ssh);
+  let cleared = refresh ~started_at:t2 rebuilt { ssh_extras with sandbox_profile = None } in
+  Alcotest.(check bool) "a removed profile vanishes on the named read" true
+    (Option.is_none (profile cleared));
+  let full =
+    update rebuilt
+      (roster_reply ~started_at:t2 ~extras:{ extras with sandbox_profiles = [] }
+         (Ok (roster_of [ k_masc ])))
   in
-  check_fallback_activity rebuilt 0;
+  Alcotest.(check bool) "the full page can remove a profile" true
+    (Option.is_none (profile full));
   let ts_summary : Wire_runtime.tool_series_summary =
     {
       tool_filter = None;
@@ -3601,7 +3622,9 @@ let test_v25_data_pipeline_and_settings_2pane () =
     Update.step ~now:t2 rebuilt
       (Msg.Sse_event { epoch = rebuilt.epoch; event = Msg.Sse_tool_series ts_summary })
   in
-  check_fallback_activity series_seen 120;
+  check_unmeasured "a tool stream cannot supply SSH measurements" series_seen;
+  Alcotest.(check bool) "tool updates leave the current declaration intact" true
+    (profile series_seen = Some Wire_fleet.Profile_remote_ssh);
   Alcotest.(check bool) "the Candle ledger stays failed after 404" true
     (Observed.is_failed m6.work.candle_ledger);
   let mm : Wire_runtime.models_metrics_snapshot =
@@ -6894,9 +6917,9 @@ let test_nav_fix7_symmetric_viewport_scrolling_all_stores () =
     |> Infra_store.set_tab Nav.Infra_repos_changes
     |> Infra_store.apply_repositories ~observed_at:t0 repos15
   in
-  let inf_deep = Infra_store.move_selection ~viewport_rows:vr ~delta:10 inf0 in
+  let inf_deep = Infra_store.move_selection ~fleet:Fleet_store.empty ~viewport_rows:vr ~delta:10 inf0 in
   Alcotest.(check int) "Infra scroll_offset = 6" 6 inf_deep.scroll_offset;
-  let inf_up1 = Infra_store.move_selection ~viewport_rows:vr ~delta:(-1) inf_deep in
+  let inf_up1 = Infra_store.move_selection ~fleet:Fleet_store.empty ~viewport_rows:vr ~delta:(-1) inf_deep in
   Alcotest.(check int) "Infra Up inside window keeps scroll_offset = 6" 6
     inf_up1.scroll_offset;
 
@@ -10378,12 +10401,7 @@ let test_sandbox_fleet_denial_clears_selected_rows () =
   let m = Model.initial ~auth_session:Rbac.admin_session () in
   let health = sample_health () in
   let m = { m with server_identity = { m.server_identity with health = Some health } } in
-  let roster_fallback =
-    Infra_store.apply_sandboxes_fallback ~observed_at:t0 ~wall_unix:0.
-      ~keepers:[] ~sandbox_profiles:[ ("alpha", Wire_fleet.Profile_docker) ]
-      ~tool_series_totals:None m.infra
-  in
-  let fleet = Option.get (Infra_store.sandbox_snapshot roster_fallback) in
+  let fleet = Tui_sandbox_fixture.fleet [ "alpha" ] in
   let reply (m : Model.t) reply =
     fst (Update.step ~now:t1 m (Msg.Http_reply { epoch = m.epoch; reply }))
   in
@@ -10408,7 +10426,7 @@ let test_sandbox_fleet_denial_clears_selected_rows () =
     |> Infra_store.keeper_sandbox_detail |> Option.is_some
   in
   Alcotest.(check (option string)) "named denial keeps the authorized fleet row"
-    (Some "alpha") (Infra_store.selected_sandbox_keeper named_denied.infra);
+    (Some "alpha") (Model.selected_sandbox_keeper named_denied);
   Alcotest.(check bool) "named denial clears its cached detail" false
     (has_detail named_denied);
   let check_fleet_denial (m : Model.t) status =
@@ -10417,9 +10435,7 @@ let test_sandbox_fleet_denial_clears_selected_rows () =
         (Msg.Http_reply { epoch = m.epoch; reply = Msg.Reply_sandboxes (Error (http status)) })
     in
     Alcotest.(check (option string)) "fleet denial clears the selected row" None
-      (Infra_store.selected_sandbox_keeper denied.infra);
-    Alcotest.(check bool) "fleet denial disables roster reconstruction" false
-      denied.infra.sandboxes_fallback_404;
+      (Model.selected_sandbox_keeper denied);
     Alcotest.(check bool) "fleet denial is a terminal failure" true
       (match denied.infra.sandboxes with
       | Observed.Failed { retryable = false; _ } -> true
@@ -10439,7 +10455,16 @@ let test_sandbox_fleet_denial_clears_selected_rows () =
   let both_denied = check_fleet_denial named_denied 403 in
   Alcotest.(check bool) "both denied sources leave no detail" false
     (has_detail both_denied);
-  ignore (check_fleet_denial { m with infra = roster_fallback } 403 : Model.t)
+  let roster = Fleet_store.apply_keepers ~observed_at:t0 [sample_keeper "alpha"] m.fleet in
+  let fallback =
+    reply { m with fleet =
+              { roster with sandbox_profiles =
+                  Fleet_store.String_map.singleton "alpha" Wire_fleet.Profile_docker } }
+      (Msg.Reply_sandboxes (Error (http 404)))
+  in
+  Alcotest.(check (option string)) "a declared profile is selectable on older servers"
+    (Some "alpha") (Model.selected_sandbox_keeper fallback);
+  ignore (check_fleet_denial fallback 403 : Model.t)
 
 let test_sandbox_probe_reopens_named_absence () =
   let initial = Model.initial ~auth_session:Rbac.admin_session () in
@@ -10555,12 +10580,7 @@ let test_sandbox_infra_probe_reads_selected_detail_with_fleet () =
       nav = { base.nav with workspace = Nav.Infra };
       infra = { base.infra with active_tab = Nav.Infra_sandboxes } }
   in
-  let roster =
-    Infra_store.apply_sandboxes_fallback ~observed_at:t0 ~wall_unix:0.
-      ~keepers:[] ~sandbox_profiles:[ ("alpha", Wire_fleet.Profile_docker) ]
-      ~tool_series_totals:None initial.infra
-  in
-  let fleet = Option.get (Infra_store.sandbox_snapshot roster) in
+  let fleet = Tui_sandbox_fixture.fleet [ "alpha" ] in
   let detail : Wire_infra.keeper_sandbox_response =
     { keeper = "alpha";
       probe_state = None;
@@ -10609,7 +10629,7 @@ let test_sandbox_infra_probe_reads_selected_detail_with_fleet () =
     (named_requests after_fleet);
   let failed, after_503 = reply ~now:t2 pending (fleet_error 503) in
   Alcotest.(check (option string)) "Fleet 503 keeps the previously authorized selection"
-    (Some "alpha") (Infra_store.selected_sandbox_keeper failed.infra);
+    (Some "alpha") (Model.selected_sandbox_keeper failed);
   Alcotest.(check (list string)) "Fleet 503 leaves the existing detail read in flight" []
     (named_requests after_503);
   let refreshed, _ = reply ~now:t2 failed settled_detail in
@@ -10637,20 +10657,14 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
       infra = Infra_store.set_tab Nav.Infra_sandboxes base.infra }
   in
   let reply_for names =
-    let roster =
-      Infra_store.apply_sandboxes_fallback ~observed_at:t0 ~wall_unix:0.
-        ~keepers:[]
-        ~sandbox_profiles:
-          (List.map (fun name -> (name, Wire_fleet.Profile_docker)) names)
-        ~tool_series_totals:None base.infra
-    in
-    Msg.Reply_sandboxes (Ok (Wire_infra.Sandboxes_fleet_ready (Option.get (Infra_store.sandbox_snapshot roster))))
+    Msg.Reply_sandboxes
+      (Ok (Wire_infra.Sandboxes_fleet_ready (Tui_sandbox_fixture.fleet names)))
   in
   let reply ~now (m : Model.t) names =
     Update.step ~now m (Msg.Http_reply { epoch = m.epoch; reply = reply_for names })
   in
   let target (m : Model.t) =
-    { m with infra = Infra_store.select_sandbox_by_keeper "alpha" m.infra }
+    { m with infra = Infra_store.select_sandbox_by_keeper ~fleet:m.fleet "alpha" m.infra }
   in
   let named_reads commands =
     Cmd.flatten commands
@@ -10667,9 +10681,9 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
   in
   let assert_waiting (m : Model.t) commands =
     Alcotest.(check (option string)) "explicit target waits for its own row" None
-      (Infra_store.selected_sandbox_keeper m.infra);
+      (Model.selected_sandbox_keeper m);
     Alcotest.(check bool) "list has no highlighted sandbox" true
-      (Option.is_none (Infra_store.sandbox_view m.infra).selected);
+      (Option.is_none (Infra_store.sandbox_view ~fleet:m.fleet m.infra).selected);
     Alcotest.(check (list string)) "no read for another sandbox" []
       (named_reads (commands @ View_fetches.fetches_for_current_view m));
     Alcotest.(check bool) "no named or fleet probe while waiting" true
@@ -10678,12 +10692,40 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
     Alcotest.(check bool) "no settings overlay for another target" true
       (Option.is_none edited.nav.overlay)
   in
+  let no_route =
+    Msg.Reply_sandboxes (Error (Msg.Http_error { status = 404; body = ""; api_error = None }))
+  in
+  let settle (m : Model.t) reply =
+    Update.step ~now:t1 m (Msg.Http_reply { epoch = m.epoch; reply })
+  in
+  let roster_reads cmds =
+    Cmd.flatten cmds |> List.filter (function
+      | Cmd.Http_get { req = Cmd.Get_keepers_roster; _ } -> true | _ -> false)
+  in
+  let waiting_roster, asks = settle (target base) no_route in
+  Alcotest.(check int) "an older server needs a roster when Infra opens first" 1
+    (List.length (roster_reads asks));
+  Alcotest.(check int) "an in-flight roster coalesces subsequent 404s" 0
+    (List.length (roster_reads (snd (settle waiting_roster no_route))));
+  let extras : Wire_fleet.keeper_roster_extras =
+    { sandbox_profiles = [ "alpha", Wire_fleet.Profile_remote_ssh ];
+      diagnostics = []; candle_balances_milli = []; candle_summary = None;
+      turn_pulses = []; roster_total = Some 1; roster_truncated = false }
+  in
+  let listed, asks =
+    settle waiting_roster
+      (roster_reply ~started_at:t1 ~extras (Ok (roster_of [sample_keeper "alpha"])))
+  in
+  Alcotest.(check (list string)) "newly visible declaration requests just the named detail"
+    [ "alpha" ] (named_reads asks);
+  Alcotest.(check bool) "no measurements are fabricated for the declared SSH profile"
+    true (Option.is_none (Infra_store.resolve_sandbox ~keeper:"alpha" listed.infra));
   let waiting, reads = reply ~now:t0 (target base) [ "beta" ] in
   assert_waiting waiting reads;
   let warm, _ = reply ~now:t0 base [ "beta" ] in
   let targeted = target warm in
   let clamped =
-    { targeted with infra = Infra_store.move_selection ~delta:0 targeted.infra }
+    { targeted with infra = Infra_store.move_selection ~fleet:targeted.fleet ~delta:0 targeted.infra }
   in
   assert_waiting clamped [];
   let missing =
@@ -10816,7 +10858,7 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
     true (Option.is_none (Infra_store.resolve_sandbox ~keeper:"alpha" also_gone.infra));
   let available, reads = reply ~now:t1 waiting [ "beta"; "alpha" ] in
   Alcotest.(check (option string)) "matching row becomes selected" (Some "alpha")
-    (Infra_store.selected_sandbox_keeper available.infra);
+    (Model.selected_sandbox_keeper available);
   Alcotest.(check (list string)) "only the intended detail is fetched" [ "alpha" ]
     (named_reads reads);
   Alcotest.(check bool) "probe runs on the intended keeper" true
@@ -10824,10 +10866,10 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
   let disappeared, reads = reply ~now:t2 available [ "beta" ] in
   assert_waiting disappeared reads;
   let browsing =
-    { disappeared with infra = Infra_store.move_selection ~delta:1 disappeared.infra }
+    { disappeared with infra = Infra_store.move_selection ~fleet:disappeared.fleet ~delta:1 disappeared.infra }
   in
   Alcotest.(check (option string)) "explicit movement selects a browse row" (Some "beta")
-    (Infra_store.selected_sandbox_keeper browsing.infra);
+    (Model.selected_sandbox_keeper browsing);
   Alcotest.(check bool) "probe follows the selected browse row" true
     (probes browsing = [ `Keeper "beta" ])
 
@@ -11354,7 +11396,7 @@ let test_infra_changes_follow_the_selected_repository () =
            (fun (n : Masc_tui_ui.Diff.numbered) -> (n.old_line, n.new_line))
            (Infra_store.change_preview_rows fc)
      | None -> []);
-  let inf2 = Infra_store.move_selection ~pane_index:0 ~delta:1 inf1 in
+  let inf2 = Infra_store.move_selection ~fleet:Fleet_store.empty ~pane_index:0 ~delta:1 inf1 in
   Alcotest.(check (option string)) "the cursor is on docs" (Some "docs")
     (Option.map
        (fun (r : Wire_infra.repository) -> r.id)
@@ -11442,7 +11484,7 @@ let test_infra_changes_follow_the_selected_repository () =
   Alcotest.(check (list string))
     "the panel keeps masc's answer while the docs read is out"
     [ "lib/a.ml"; "lib/b.ml" ]
-    (paths (Infra_store.move_selection ~pane_index:0 ~delta:(-1) m_moved.infra));
+    (paths (Infra_store.move_selection ~fleet:Fleet_store.empty ~pane_index:0 ~delta:(-1) m_moved.infra));
   let _, cmds_doc = Update_nav.set_active_filter_query "doc" m_docs in
   Alcotest.(check (list string))
     "a filter edit that keeps the cursor asks for nothing" []
@@ -17693,7 +17735,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
     m0.infra
     |> Infra_store.set_tab Nav.Infra_activity_logs
     |> Infra_store.apply_log_snapshot [ mk_log 3; mk_log 2; mk_log 1 ]
-    |> Infra_store.move_selection ~pane_index:0 ~delta:1
+    |> Infra_store.move_selection ~fleet:Fleet_store.empty ~pane_index:0 ~delta:1
   in
   Alcotest.(check int) "UX-32 logs starts at index 1 (seq 2)" 1
     inf_logs.selected_index;
@@ -35642,10 +35684,8 @@ let () =
               let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:36 ~lang:Say.Lang_en () in
               let step_k m ev = Update.step ~now:t0 m (Msg.Key_event ev) in
               let infra_with_alpha =
-                Infra_store.apply_sandboxes_fallback ~observed_at:t0 ~wall_unix:0.
-                  ~keepers:[]
-                  ~sandbox_profiles:[ ("alpha", Wire_fleet.Profile_microvm) ]
-                  ~tool_series_totals:None
+                Infra_store.apply_sandboxes ~observed_at:t0
+                  (Tui_sandbox_fixture.fleet [ "alpha" ])
                   (Infra_store.set_tab Nav.Infra_sandboxes base.infra)
               in
               let m_sb =

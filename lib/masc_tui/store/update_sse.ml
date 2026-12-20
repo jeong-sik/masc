@@ -1832,12 +1832,7 @@ let apply_sse_event ~now (m : Model.t) = function
         Runtime_store.apply_live_tool_series_summary ~observed_at:now summary
           m.runtime
       in
-      let m = { m with runtime } in
-      let infra =
-        if m.infra.sandboxes_fallback_404 then Model.sandboxes_from_roster ~now m
-        else m.infra
-      in
-      ({ m with infra }, [])
+      ({ m with runtime }, [])
 
 let apply_sse_freshness ~now ~stream ~freshness (m : Model.t) =
   let current_view_stream =

@@ -490,7 +490,7 @@ and confirm_palette ~now (m : Model.t) =
               let infra =
                 m_closed.infra
                 |> Infra_store.set_tab Nav.Infra_sandboxes
-                |> Infra_store.select_sandbox_by_keeper keeper
+                |> Infra_store.select_sandbox_by_keeper ~fleet:m_closed.fleet keeper
               in
               let m' = { m_closed with infra } in
               let zoomed =
@@ -1640,7 +1640,7 @@ and execute_action ~now (m : Model.t) action =
                   && Nav.equal_infra_tab m.infra.active_tab Nav.Infra_sandboxes
                 then
                   (let target =
-                     match Infra_store.selected_sandbox_keeper m.infra,
+                     match Model.selected_sandbox_keeper m,
                            m.infra.sandbox_target with
                      | Some name, _ -> Some (Wire_config.Target_keeper name)
                      | None, Infra_store.Browse_sandboxes ->

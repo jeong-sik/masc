@@ -3106,9 +3106,8 @@ let test_keeper_sandbox_current_epoch_survives_late_reply () =
 let test_fleet_sandbox_current_denial_survives_late_reply () =
   let model = Model.initial ~auth_session:Rbac.admin_session () in
   let now = Clock.Mono.zero in
-  let infra = Infra_store.apply_sandboxes_fallback ~observed_at:now ~wall_unix:0.
-      ~keepers:[] ~sandbox_profiles:["previous", Masc_tui_protocol.Wire_fleet.Profile_docker]
-      ~tool_series_totals:None model.infra in
+  let infra = Infra_store.apply_sandboxes ~observed_at:now
+      (Tui_sandbox_fixture.fleet ["previous"]) model.infra in
   Alcotest.(check (option int)) "previous fleet row is present" (Some 1)
     (Option.map (fun (snapshot : Masc_tui_protocol.Wire_infra.sandboxes_snapshot) ->
          snapshot.docker_keepers_count) (Infra_store.sandbox_snapshot infra));

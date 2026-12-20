@@ -2145,63 +2145,20 @@ let test_p1_5_infra_sandboxes_404_fallback_honesty () =
     List.map (fun (k : Wire_fleet.keeper_summary) -> (k.name, Wire_fleet.Profile_microvm))
       keepers
   in
-  let infra =
-    Infra_store.empty
-    |> Infra_store.set_tab Nav.Infra_sandboxes
-    |> Infra_store.apply_sandboxes_fallback ~observed_at:now_mono
-         ~wall_unix:now_unix ~keepers ~sandbox_profiles:profiles
-         ~tool_series_totals:None
+  let fleet = Fleet_store.apply_keepers ~observed_at:now_mono keepers Fleet_store.empty in
+  let fleet =
+    { fleet with sandbox_profiles = Fleet_store.String_map.of_list profiles }
   in
-  (match Infra_store.sandbox_snapshot infra with
-  | None -> Alcotest.fail "expected fallback sandboxes snapshot"
-  | Some snap ->
-      Alcotest.(check int) "19 microVM guests synthesized" 19 snap.microvm_declared;
-      Alcotest.(check int)
-        "microvm_running = 0 when agent_socket = Socket_absent (never 5/19)" 0
-        snap.microvm_running;
-      List.iter
-        (fun (g : Wire_infra.microvm_guest) ->
-          Alcotest.(check bool) "fallback shim_parity = Shim_undeclared" true
-            (g.shim_parity = Wire_infra.Shim_undeclared);
-          Alcotest.(check bool)
-            "fallback presence is NOT 'running' when Socket_absent" false
-            (String.equal g.presence "running"))
-        snap.microvm_guests);
-  List.iter
-    (fun lang ->
-      let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ~lang () in
-      let m =
-        {
-          m0 with
-          freshness = { m0.freshness with last_wall_unix = now_unix };
-          infra;
-        }
-      in
-      let g =
-        render_into ~cols:140 ~rows:40 (fun ~cache ~rect gr ->
-            Screen_infra.render ~model:m ~cache ~rect gr)
-      in
-      assert_grid_invariants ~label:("P1-5/InfraFallback/" ^ Say.lang_code lang) g;
-      (* Zoomed Infra_sandboxes *)
-      let m_zoom_sb =
-        {
-          m with
-          nav =
-            {
-              m.nav with
-              workspace = Nav.Infra;
-              zoomed = true;
-              pane_index = 0;
-            };
-          infra = Infra_store.set_tab Nav.Infra_sandboxes m.infra;
-        }
-      in
-      let g_zoom =
-        render_into ~cols:140 ~rows:40 (fun ~cache ~rect gr ->
-            Screen_infra.render ~model:m_zoom_sb ~cache ~rect gr)
-      in
-      assert_grid_invariants ~label:("P1-5/SandboxZoom/" ^ Say.lang_code lang) g_zoom)
-    [ Say.Lang_ko; Say.Lang_en ]
+  let infra = Infra_store.apply_missing_sandbox_route ~fleet Infra_store.empty in
+  let view = Infra_store.sandbox_view ~fleet infra in
+  Alcotest.(check int) "every declared profile remains selectable"
+    (List.length keepers) (List.length view.entries);
+  Alcotest.(check bool) "Keeper health cannot supply a socket observation" true
+    (Option.is_none (Infra_store.sandbox_snapshot infra)
+     && List.for_all (function
+            | Infra_store.Declared { profile = Wire_fleet.Profile_microvm; _ } -> true
+            | Infra_store.Declared _ | Infra_store.Reported _ -> false)
+          view.entries)
 
 let test_p0_1_p0_2_runtime_spend_provenance_mtd_and_dual_usd () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ~lang:Say.Lang_ko () in
@@ -3360,7 +3317,7 @@ let () =
             "P1-7 Fleet_store.fleet_health_counts SSOT & offline vs failing separation"
             `Quick test_p1_7_fleet_health_counts_ssot;
           Alcotest.test_case
-            "P1-5 Infra 404 fallback Shim_undeclared guests, 0 running & grid invariants"
+            "P1-5 an absent fleet route supplies declarations without telemetry"
             `Quick test_p1_5_infra_sandboxes_404_fallback_honesty;
           Alcotest.test_case
             "P0-1/P0-2 Spend 24h provenance, MTD & completed-month windows, grid invariants"

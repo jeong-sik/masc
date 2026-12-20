@@ -3,9 +3,9 @@
 
     Scope of extracted OCaml code:
     - [dispatch_outcome], [all_dispatch_outcomes], and [outcome_of_option]
-    - [tool_surface], [all_tool_surfaces], and [classify_tool_surface]
+    - [tool_surface], [all_tool_surfaces], and [observer_for_surface]
     - [pre_hook_decision], [sample_pre_hook_decisions], [run_pre_hook_chain],
-      and [execute_dispatch_core]
+      [execute_selected] and [execute_dispatch_core]
     - [response_stop_class], [all_response_stop_classes], and
       [tool_execution_admitted] for canonical response admission
 
@@ -15,11 +15,10 @@
       Scope boundary: the proof-only chain model captures the
       [dispatch_structured] contract where pre-hook short-circuit skips
       observers ([ObserversAfterHandler]) and a handler is always present.
-      Current production [Tool_dispatch.dispatch_with_handler] is governed by
-      extracted [execute_dispatch_core] and invokes
-      [notify_dispatch_observers] unconditionally after completion for both
-      [Handled] (including pre-hook [Reject]) and [No_handler]
-      ([handler = None]).
+      In the product, [execute_selected] handles endpoint refusal, hooks
+      and an optional result. [execute_dispatch_core] instantiates it for
+      a direct or selected total handler. [observer_for_surface] gives
+      observer ownership to the Keeper bridge or the local dispatcher.
     - Unbounded lane/channel/operation mechanization of continuation correlation
       plus correlation-drift and provenance-as-authorization refutations.
     - Unbounded-turn mechanization of the turn-evidence chain plus missing-leg
@@ -51,21 +50,13 @@ Inductive tool_surface : Type :=
 Definition all_tool_surfaces : list tool_surface :=
   [ Surface_mcp; Surface_keeper; Surface_internal ].
 
-(** Explicit match on both boolean flags so extracted OCaml compiles without
-    fragile-match warnings under [-w +4+32+69 -w +33+37 -warn-error +a]. *)
-Definition classify_tool_surface
-    (has_masc_or_transport_prefix has_keeper_prefix : bool) : tool_surface :=
-  match has_masc_or_transport_prefix with
-  | true =>
-    match has_keeper_prefix with
-    | true => Surface_mcp
-    | false => Surface_mcp
-    end
-  | false =>
-    match has_keeper_prefix with
-    | true => Surface_keeper
-    | false => Surface_internal
-    end
+(** The caller selects the entry point. A tool's spelling cannot select
+    who observes its result. *)
+Inductive observer_owner := Dispatch_here | Keeper_bridge.
+Definition observer_for_surface (surface : tool_surface) : observer_owner :=
+  match surface with
+  | Surface_mcp | Surface_internal => Dispatch_here
+  | Surface_keeper => Keeper_bridge
   end.
 
 Inductive pre_hook_decision (A R : Type) : Type :=
@@ -102,23 +93,32 @@ Fixpoint run_pre_hook_chain {A R H : Type}
 Definition select_handler {H : Type} (direct : option H) (tag : H) : H :=
   match direct with Some h => h | None => tag end.
 
-Definition execute_dispatch_core {A R H : Type}
+(** A tag the endpoint refuses is settled before argument inspection.
+    An admitted tag can still return no result. Only an admitted call
+    whose hooks all continued may enter [run]. *)
+Definition execute_selected {A R H : Type}
+    (before_arguments : option R)
     (eval_hook : H -> A -> pre_hook_decision A R)
-    (hooks : list H)
-    (initial_args : A)
-    (run_handler : option (A -> R))
+    (hooks : list H) (initial_args : A) (run : A -> option R)
     : option R * dispatch_outcome :=
   let res :=
-    match run_pre_hook_chain eval_hook initial_args hooks with
-    | (Some err, _) => Some err
-    | (None, coerced_args) =>
-      match run_handler with
-      | Some f => Some (f coerced_args)
-      | None => None
+    match before_arguments with
+    | Some refusal => Some refusal
+    | None =>
+      match run_pre_hook_chain eval_hook initial_args hooks with
+      | (Some err, _) => Some err
+      | (None, prepared) => run prepared
       end
     end
-  in
-  (res, outcome_of_option res).
+  in (res, outcome_of_option res).
+
+Definition execute_dispatch_core {A R H : Type}
+    (eval_hook : H -> A -> pre_hook_decision A R)
+    (hooks : list H) (initial_args : A) (run_handler : option (A -> R))
+    : option R * dispatch_outcome :=
+  execute_selected None eval_hook hooks initial_args
+    (fun prepared =>
+       match run_handler with Some f => Some (f prepared) | None => None end).
 
 (** Only a response whose final reason actually enters the tool-execution
     branch may retain ToolUse in its canonical transcript. Provider-specific
@@ -160,7 +160,7 @@ Theorem selected_dispatch {A R H : Type}
            match direct with Some run => run prepared | None => tagged prepared end
          end), Outcome_handled).
 Proof.
-  unfold execute_dispatch_core. destruct (run_pre_hook_chain _ _ _) as [[r|] prepared];
+  unfold execute_dispatch_core, execute_selected. destruct (run_pre_hook_chain _ _ _) as [[r|] prepared];
     destruct direct; reflexivity.
 Qed.
 
@@ -212,15 +212,43 @@ Proof.
     + exists None; reflexivity.
 Qed.
 
-Theorem classify_tool_surface_partition_iff :
-  (forall m k, classify_tool_surface m k = Surface_mcp <-> m = true) /\
-  (forall m k, classify_tool_surface m k = Surface_keeper <-> (m = false /\ k = true)) /\
-  (forall m k, classify_tool_surface m k = Surface_internal <-> (m = false /\ k = false)).
+Theorem observer_owner_iff : forall surface,
+  (observer_for_surface surface = Keeper_bridge <-> surface = Surface_keeper) /\
+  (observer_for_surface surface = Dispatch_here <->
+    surface = Surface_internal \/ surface = Surface_mcp).
+Proof. intros []; simpl; intuition discriminate. Qed.
+
+Theorem selected_endpoint_refusal {A R H : Type}
+    (eval : H -> A -> pre_hook_decision A R) refusal hooks args run :
+  execute_selected (Some refusal) eval hooks args run =
+    (Some refusal, Outcome_handled).
+Proof. reflexivity. Qed.
+
+Theorem selected_no_handler_iff {A R H : Type}
+    (eval : H -> A -> pre_hook_decision A R) before hooks args run :
+  execute_selected before eval hooks args run = (None, Outcome_no_handler) <->
+  before = None /\ exists prepared,
+    run_pre_hook_chain eval args hooks = (None, prepared) /\ run prepared = None.
 Proof.
-  split; [| split]; intros [] []; simpl; split; intros H;
-    try discriminate; try reflexivity;
-    try (split; reflexivity);
-    destruct H as [Hm Hk]; discriminate.
+  unfold execute_selected. destruct before as [refused|].
+  - split; [discriminate|intros [E _]; discriminate].
+  - destruct (run_pre_hook_chain eval args hooks) as [[refused|] prepared].
+    + split; [discriminate|intros [_ [a [E _]]]; discriminate].
+    + split.
+      * intros E. inversion E; subst. split; [reflexivity|exists prepared; auto].
+      * intros [_ [a [E Missing]]]. inversion E; subst. rewrite Missing. reflexivity.
+Qed.
+
+Theorem selected_after_hooks {A R H : Type}
+    (eval : H -> A -> pre_hook_decision A R) hooks args run :
+  execute_selected None eval hooks args run =
+  match run_pre_hook_chain eval args hooks with
+  | (Some err, _) => (Some err, Outcome_handled)
+  | (None, prepared) => (run prepared, outcome_of_option (run prepared))
+  end.
+Proof.
+  unfold execute_selected.
+  destruct (run_pre_hook_chain eval args hooks) as [[refused|] prepared]; reflexivity.
 Qed.
 
 Theorem run_pre_hook_chain_app_short_circuit_and_threading :
@@ -315,7 +343,7 @@ Theorem execute_dispatch_core_outcome_and_handler_skip_laws :
        execute_dispatch_core eval hooks a0 (Some f) = (Some (f a_final), Outcome_handled)).
 Proof.
   intros A R H eval hooks a0.
-  unfold execute_dispatch_core.
+  unfold execute_dispatch_core, execute_selected.
   split; [| split; [| split]].
   - intros h; simpl; reflexivity.
   - intros h.

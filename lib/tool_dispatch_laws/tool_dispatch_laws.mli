@@ -14,7 +14,11 @@ type tool_surface =
 
 val all_tool_surfaces : tool_surface list
 
-val classify_tool_surface : bool -> bool -> tool_surface
+type observer_owner =
+| Dispatch_here
+| Keeper_bridge
+
+val observer_for_surface : tool_surface -> observer_owner
 
 type ('a, 'r) pre_hook_decision =
 | Hook_pass
@@ -29,6 +33,10 @@ val run_pre_hook_chain :
   option * 'a1
 
 val select_handler : 'a1 option -> 'a1 -> 'a1
+
+val execute_selected :
+  'a2 option -> ('a3 -> 'a1 -> ('a1, 'a2) pre_hook_decision) -> 'a3 list ->
+  'a1 -> ('a1 -> 'a2 option) -> 'a2 option * dispatch_outcome
 
 val execute_dispatch_core :
   ('a3 -> 'a1 -> ('a1, 'a2) pre_hook_decision) -> 'a3 list -> 'a1 -> ('a1 ->

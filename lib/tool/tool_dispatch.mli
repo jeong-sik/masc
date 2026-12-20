@@ -153,8 +153,20 @@ val guarded_dispatch
 
     Owns the injected span wrapper ({!set_span_wrapper}, registered with
     [Tool_telemetry.with_span] at the composition root), the pre-hook chain,
-    handler lookup, exception capture, result transformation, and observer
+    handler lookup, exception capture, and observer
     fan-out. [None] means that the token has no directly registered handler. *)
+
+val guarded_mcp_dispatch :
+  route:route -> args:Yojson.Safe.t -> span_wrapper:span_wrapper ->
+  before_arguments:(module_tag -> name:string -> start_time:Tool_timing.started ->
+                    Tool_result.result option) ->
+  handler:(module_tag -> start_time:Tool_timing.started -> args:Yojson.Safe.t ->
+           Tool_result.result option) ->
+  Tool_result.result option
+(** The registered MCP endpoint checks whether this tag is available before
+    reading arguments. A refusal still reaches the observers. An admitted
+    call passes only prepared arguments to the tag implementation. The
+    endpoint supplies its own tracing wrapper, including before server boot. *)
 
 val guarded_keeper_dispatch :
   route:route -> args:Yojson.Safe.t -> tag_handler:handler -> Tool_result.result

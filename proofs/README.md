@@ -922,19 +922,24 @@ records, changed declarations and cross-producer reads.
 ### Dispatch and task transitions
 
 [Registered](tool_dispatch/Composition.v) covers two consumers of
-`Tool_dispatch_laws.run_pre_hook_chain`.
+`Tool_dispatch_laws.execute_selected`. The entry point supplies a surface.
+`observer_for_surface` assigns one owner for completed outcomes, including
+refusals and missing handlers. `test_tool_mcp_dispatch` replaces the hooks
+during a call and checks which observers receive the result.
 
 * The Keeper Wiki descriptor selects a direct implementation or a
-  registered module tag. The token and tag come from the same lookup.
+  registered module tag. The token, tag, input schema and handler binding
+  come from the same lookup.
   The selected function receives the prepared arguments on acceptance.
   The Agent Core bridge delivers the result to dispatch observers once,
   including on refusal. A missing span result cannot request a replay.
   This assumes the span wrapper itself calls the body once.
-* The MCP executor routes `masc_transition` to `Mod_task`. After endpoint
-  admission, `Mcp_server_eio_execute.dispatch_by_tag` runs the hooks,
-  judges access on their output and passes those arguments to
+* The MCP executor routes `masc_transition` to `Mod_task`.
+  `Tool_dispatch.guarded_mcp_dispatch` checks the selected endpoint
+  before argument preparation. `Mcp_server_eio_execute.dispatch_by_tag`
+  judges access on the prepared arguments and passes them to
   `Task.Tool.dispatch`. The actor comes from the authenticated context.
-  `Registered.mcp_transition` characterizes arrival at a lifecycle
+  `Registered.endpoint_task` characterizes arrival at a lifecycle
   decision for that Task. `mcp_authority` rules out taking over a held
   Task and marking unfinished work done by an agent action. The ordinary
   Keeper Task descriptor calls `dispatch_for_keeper` separately.

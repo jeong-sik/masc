@@ -892,7 +892,35 @@ let run_serialized_turn
   | Eio.Mutex.Poisoned _ -> Error (acp_error_to_core_error Acp.Client_closed)
 ;;
 
+let inactive_turn_closed_response () : Runtime_official_client_mcp_http.tool_response =
+  { Runtime_official_client_mcp_http.outcome =
+      { Runtime_official_client_mcp.success = false
+      ; content =
+          Yojson.Safe.to_string
+            (`Assoc
+                [ "execution", `String "not_started"
+                ; "reason", `String "turn_closed"
+                ])
+      ; content_blocks = None
+      }
+  ; stop = None
+  ; after_response_sent = ignore
+  }
+;;
+
 let start_mcp_bridge ~driver ~keeper_name ~sw ~env ~pinned_tool_specs ~turn_slot ~turn_slot_mutex =
+  let pinned_tool_names = Hashtbl.create (List.length pinned_tool_specs) in
+  List.iter
+    (function
+      | `Assoc fields ->
+        (match List.assoc_opt "name" fields with
+         | Some (`String name) -> Hashtbl.replace pinned_tool_names name ()
+         | Some
+             ( `Null | `Bool _ | `Int _ | `Intlit _ | `Float _
+             | `Assoc _ | `List _ )
+         | None -> ())
+      | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> ())
+    pinned_tool_specs;
   Runtime_official_client_mcp_http.start
     ~sw
     ~net:(Eio.Stdenv.net env)
@@ -908,14 +936,20 @@ let start_mcp_bridge ~driver ~keeper_name ~sw ~env ~pinned_tool_specs ~turn_slot
     ~tool_execution_mode:(fun ~name ~arguments ->
       let binding = with_slot_lock turn_slot_mutex (fun () -> !turn_slot) in
       match binding with
-      | None -> None
+      | None ->
+        if Hashtbl.mem pinned_tool_names name
+        then Some Agent_core.Tool_contract.Serial
+        else None
       | Some b ->
         find_tool b.tools name
         |> Option.map (fun (tool : Host.dynamic_tool) -> tool.execution_mode arguments))
     ~call_tool:(fun ~name ~call_id ~arguments ->
       let binding = with_slot_lock turn_slot_mutex (fun () -> !turn_slot) in
       match binding with
-      | None -> None
+      | None ->
+        if Hashtbl.mem pinned_tool_names name
+        then Some (inactive_turn_closed_response ())
+        else None
       | Some b ->
         find_tool b.tools name
         |> Option.map (fun (tool : Host.dynamic_tool) ->
@@ -3294,7 +3328,6 @@ let run_without_lifecycle
                   })))
         else Ok ()
       in
-      Runtime_official_client_mcp_http.begin_turn entry.bridge;
       let caps = Acp.capabilities entry.client in
       let use_meta_append =
         profile.system_prompt_channel = Acp.Meta_antigravity_append
@@ -3591,6 +3624,7 @@ let run_without_lifecycle
       (match native_posture with
        | Runtime_native_tools.Native_full -> observe_effect_unavailable ()
        | Runtime_native_tools.Native_none | Runtime_native_tools.Native_read -> ());
+      Runtime_official_client_mcp_http.begin_turn entry.bridge;
       with_slot_lock entry.turn_slot_mutex (fun () ->
         entry.turn_slot :=
           Some

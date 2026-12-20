@@ -146,6 +146,7 @@ let compare_cursor a b =
    continuation, even after the original anchor leaves the reader's window.
    Only requests without an anchor start in the new order. *)
 let legacy_prefix = "v1:"
+let sequence_prefix = "v2:"
 
 let legacy_timestamp hex =
   match Int64.of_string_opt ("0x" ^ hex) with
@@ -158,7 +159,12 @@ let decode_key raw =
   let c_ordering, timestamp, start =
     if String.starts_with ~prefix:legacy_prefix raw then
       Lexical_v1, legacy_timestamp, String.length legacy_prefix
-    else Sequence, Relay.decode_float_bits_hex, 0
+    else if String.starts_with ~prefix:sequence_prefix raw then
+      Sequence, Relay.decode_float_bits_hex, String.length sequence_prefix
+    else
+      (* The initial Relay encoder wrapped the old order in a fixed-width
+         timestamp without a version tag. *)
+      Lexical_v1, Relay.decode_float_bits_hex, 0
   in
   let separator from =
     match String.index_from_opt raw from ':' with
@@ -176,7 +182,7 @@ let decode_key raw =
 let encode_key c =
   let stamp =
     match c.c_ordering with
-    | Sequence -> Relay.encode_float_bits_hex c.c_observed_at
+    | Sequence -> sequence_prefix ^ Relay.encode_float_bits_hex c.c_observed_at
     | Lexical_v1 ->
         legacy_prefix ^ Printf.sprintf "%Lx" (Int64.bits_of_float c.c_observed_at)
   in

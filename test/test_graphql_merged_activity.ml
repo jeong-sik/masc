@@ -104,6 +104,8 @@ let test_cursor_roundtrip_and_invalid () =
     ; Base64.encode_string "mergedActivity:8000000000000000:1:fork:1"
     ; Base64.encode_string "mergedActivity:0000000000000000:01:fork:1"
     ; Base64.encode_string "other:0000000000000000:1:fork:1"
+    ; Base64.encode_string "mergedActivity:v3:0000000000000000:4:log:99"
+    ; Base64.encode_string "mergedActivity:v2:0000000000000000:4:log:01"
     ]
 
 let test_page_anchor_and_zero () =
@@ -161,7 +163,11 @@ let test_log_sequence_order () =
   let after = Option.get first.page_info.end_cursor in
   Alcotest.(check (list string)) "numeric anchor evicted"
     [ "log:99"; "log:12"; "log:9"; "log:2" ] (ids (read ~after 6 evicted));
-  let legacy = read ~after:"v1:0:4:log:99" 2 snapshot in
+  let tagged_anchor = "v1:0:4:log:99" in
+  let initial_relay = Base64.encode_string "mergedActivity:0000000000000000:4:log:99" in
+  let legacy = read ~after:tagged_anchor 2 snapshot in
+  Alcotest.(check (list string)) "untagged Relay anchors keep lexical order"
+    (ids legacy) (ids (read ~after:initial_relay 2 snapshot));
   Alcotest.(check (list string)) "in-flight lexical page"
     [ "log:9"; "log:2" ] (ids legacy);
   let after = Option.get legacy.page_info.end_cursor in

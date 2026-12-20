@@ -10,8 +10,10 @@ val prune_shared_jsonl_stores :
   days:int -> masc_root:string -> int
 (** Prune every shared retention-covered JSONL store in one fold: the
     date-split stores of {!Dated_jsonl.Store.all} by their own rules (with
-    [days] as the operator window), then by mtime the flat [logs/] day
-    files, keeper-scoped trajectories and [keeper_chat_events], flat
+    [days] as the operator window), then by mtime the flat [logs/] files
+    ([.jsonl], [.jsonl.<n>], [.log], [.log.<n>]) recursively to bounded depth
+    (removing owner-owned empty child directories under [logs/], never [logs/]
+    itself), keeper-scoped trajectories and [keeper_chat_events], flat
     [messages/] JSON files and [keeper_scoped_flat_stores]. [masc_root] is
     [<base>/.masc]. Both the startup pass and the 24h periodic pass call
     exactly this function so the covered-store set cannot drift. One admitted

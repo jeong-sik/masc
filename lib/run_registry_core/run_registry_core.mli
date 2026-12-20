@@ -215,6 +215,30 @@ module Make (Payload : Payload) : sig
   (** Same durable registration as {!register}, returning the exact retained
       entry and any evicted ids so projection owners can update incrementally. *)
 
+  val register_if_absent
+    :  t
+    -> id:string
+    -> started_at:float
+    -> registration:Payload.registration
+    -> [ `Registered | `Already_exists ]
+  (** Atomically check the current retained in-memory state under the mutation
+      lock before appending. Returns [`Already_exists] without appending to
+      the JSONL log or altering memory when [id] is already retained; otherwise
+      appends and publishes the registration and returns [`Registered].
+      Completed entries evicted beyond [completed_retention] are no longer in
+      retained state (use {!reconcile_current} when full-log uniqueness is
+      required). Historical {!replay} of logs containing duplicate rows is
+      unaffected. *)
+
+  val register_if_absent_with_delta
+    :  t
+    -> id:string
+    -> started_at:float
+    -> registration:Payload.registration
+    -> [ `Registered of mutation_delta | `Already_exists ]
+  (** Same duplicate-refusing registration as {!register_if_absent}, returning
+      the {!mutation_delta} when registered. *)
+
   val complete
     :  t
     -> id:string

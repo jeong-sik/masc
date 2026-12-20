@@ -6,12 +6,11 @@
 
 module Retention_directory = Fs_compat.Retention_directory
 
-(* A flat-store file is [<name>.jsonl] or a numeric rotation sibling
-   [<name>.jsonl.<n>] (runtime-manifests rotate whole files to [.jsonl.1],
-   which a plain [.jsonl] suffix check would keep forever). Any other
-   extension is never removed. *)
-let is_flat_jsonl_file name =
-  Filename.check_suffix name ".jsonl"
+(* A flat-store file matches [<name><ext>] or a numeric rotation sibling
+   [<name><ext>.<n>] (runtime-manifests rotate whole files to [.jsonl.1], and
+   process logs rotate to [.log.1]). Any other extension is never removed. *)
+let has_numeric_rotation_suffix ~ext name =
+  Filename.check_suffix name ext
   ||
   match String.rindex_opt name '.' with
   | None -> false
@@ -19,7 +18,12 @@ let is_flat_jsonl_file name =
     let rot = String.sub name (dot + 1) (String.length name - dot - 1) in
     rot <> ""
     && String.for_all (fun c -> c >= '0' && c <= '9') rot
-    && Filename.check_suffix (String.sub name 0 dot) ".jsonl"
+    && Filename.check_suffix (String.sub name 0 dot) ext
+
+let is_flat_jsonl_file name = has_numeric_rotation_suffix ~ext:".jsonl" name
+
+let is_flat_log_or_jsonl_file name =
+  is_flat_jsonl_file name || has_numeric_rotation_suffix ~ext:".log" name
 
 (* Decisions use the observed mtime, and deletion remains relative to its
    held parent even if any pathname above it is replaced. Matching leaves are
@@ -33,6 +37,62 @@ let prune_flat_files_in ~matches ~days directory =
     Retention_directory.names directory
     |> List.filter matches
     |> Retention_directory.remove_regular_files ~older_than:cutoff directory
+
+let logs_prune_max_depth = 4
+
+let is_owned_dir_nofollow ~expected_uid path =
+  match Unix.lstat path with
+  | stat -> stat.Unix.st_kind = Unix.S_DIR && stat.Unix.st_uid = expected_uid
+  | exception Unix.Unix_error _ -> false
+
+(* Prune [.jsonl], [.jsonl.<n>], [.log], and [.log.<n>] regular files under
+   [logs/] up to [max_depth] nested directory levels via held descriptors,
+   then remove owner-owned child directories that are empty after pruning.
+   Never removes [logs/] itself, never follows symlinks, and ignores
+   [ENOTEMPTY]/[EEXIST]/[ENOENT]/[ENOTDIR]/[ELOOP] races. Returns the number
+   of regular files removed. *)
+let prune_logs_tree ~cutoff ~expected_uid ~max_depth ~dir_path directory =
+  let rec walk ~depth ~dir_path directory =
+    let before_names = Retention_directory.names directory in
+    let matching = List.filter is_flat_log_or_jsonl_file before_names in
+    let files_removed =
+      Retention_directory.remove_regular_files ~older_than:cutoff directory matching
+    in
+    if depth >= max_depth
+    then files_removed, files_removed = List.length before_names
+    else
+      let total_removed, removed_children =
+        Retention_directory.fold_children directory ~init:(files_removed, 0)
+          ~f:(fun (count, empty_dirs) name child ->
+            let child_path = Filename.concat dir_path name in
+            if not (is_owned_dir_nofollow ~expected_uid child_path)
+            then count, empty_dirs
+            else
+              let nested, child_empty =
+                walk ~depth:(depth + 1) ~dir_path:child_path child
+              in
+              let dir_removed =
+                if child_empty && is_owned_dir_nofollow ~expected_uid child_path
+                then
+                  (match Retention_directory.remove_empty_child_checked directory name with
+                   | true -> 1
+                   | false -> 0
+                   | exception
+                       Unix.Unix_error
+                         ( ( Unix.ENOTEMPTY
+                           | Unix.EEXIST
+                           | Unix.ENOENT
+                           | Unix.ENOTDIR
+                           | Unix.ELOOP )
+                         , _
+                         , _ ) -> 0)
+                else 0
+              in
+              count + nested, empty_dirs + dir_removed)
+      in
+      total_removed, files_removed + removed_children = List.length before_names
+  in
+  fst (walk ~depth:0 ~dir_path directory)
 
 let prune_flat_jsonl_in ~days = prune_flat_files_in ~matches:is_flat_jsonl_file ~days
 
@@ -106,7 +166,21 @@ let prune_shared_jsonl_stores ~days ~masc_root =
     let flat_other_removed =
       if days <= 0 then 0
       else
-        Retention_directory.descend held [ Common.logs_dirname ] (prune_flat_jsonl_in ~days)
+        (* NDT-OK: file retention is explicitly measured against wall-clock mtime. *)
+        let cutoff =
+          Unix.gettimeofday () -. (float_of_int days *. Masc_time_constants.day)
+        in
+        let expected_uid = Unix.geteuid () in
+        let logs_dir =
+          Filename.concat
+            (Filename.concat
+               (Fs_compat.realpath (Filename.dirname masc_root))
+               (Filename.basename masc_root))
+            Common.logs_dirname
+        in
+        Retention_directory.descend held [ Common.logs_dirname ]
+          (prune_logs_tree ~cutoff ~expected_uid ~max_depth:logs_prune_max_depth
+             ~dir_path:logs_dir)
         + prune_children [ "trajectories" ]
         + prune_children [ Keeper_chat_event_log.events_dirname ]
         + prune_children [ Keeper_chat_event_log.turn_events_dirname ]

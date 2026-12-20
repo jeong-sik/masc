@@ -239,6 +239,49 @@ let a_relative_base_path_is_refused () =
   | Error (Setup.Base_path_not_absolute _) -> ()
   | Ok _ -> fail "a relative base path was used"
 
+let operator_registration () = with_workspace (fun ~base_path ~docker:_ ~state ->
+  let home = Unix.realpath base_path in
+  let local = Filename.concat home ".local" in
+  let bin = Filename.concat local "bin" in
+  List.iter (fun path -> Unix.mkdir path 0o700) [local; bin];
+  let executable = Filename.concat bin "masc" in
+  let command = Filename.concat bin "masc-operator-addon-setup" in
+  let selection = command ^ ".workspace" in
+  let wanted = Filename.concat home "target space" in
+  let receipt = Filename.concat wanted "registered" in
+  Unix.mkdir wanted 0o700;
+  write executable "";
+  let run executable base_path =
+    Setup.refresh_operator_addons ~home ~executable ~base_path
+  in
+  let ok = function Ok () -> () | Error message -> fail message in
+  let refused = function Error _ -> () | Ok () -> fail "untrusted registration accepted" in
+  write command
+    "#!/bin/sh\nset -eu\ntest \"$1\" = --base-path\ntest -z \"${MASC_TEST_DOCKER_STATE:-}\"\nprintf %s \"$2\" > \"$2/registered\"\n";
+  Unix.chmod command 0o700;
+  ok (run executable wanted);
+  check bool "without registration" false (Sys.file_exists receipt);
+  write selection (Unix.realpath wanted ^ "\n");
+  Unix.chmod selection 0o600;
+  ok (run executable state);
+  ok (run command wanted);
+  check bool "other workspace" false (Sys.file_exists (Filename.concat state "registered"));
+  check bool "other prefix" false (Sys.file_exists receipt);
+  Unix.chmod command 0o755;
+  refused (run executable wanted);
+  Unix.chmod command 0o700;
+  Unix.chmod selection 0o644;
+  refused (run executable wanted);
+  Unix.chmod selection 0o600;
+  check bool "no handoff on permission error" false (Sys.file_exists receipt);
+  ok (run executable wanted);
+  check string "one argument, selected workspace" (Unix.realpath wanted) (read receipt);
+  write command "#!/bin/sh\nexit 42\n";
+  refused (run executable wanted);
+  Unix.unlink command;
+  Unix.symlink executable command;
+  refused (run executable wanted))
+
 let () =
   run "Carried_addon_setup"
     [ ( "setup",
@@ -252,4 +295,6 @@ let () =
             declared_installs_what_the_declarations_name;
           test_case "declared writes the worker packages with no declaration" `Quick
             declared_writes_the_worker_packages_with_no_declaration;
-          test_case "a relative base path is refused" `Quick a_relative_base_path_is_refused ] ) ]
+          test_case "a relative base path is refused" `Quick a_relative_base_path_is_refused;
+          test_case "the installed binary refreshes its private registered workspace" `Quick
+            operator_registration ] ) ]

@@ -75,6 +75,12 @@ val run :
 
 val error_message : error -> string
 
+val refresh_operator_addons :
+  home:string -> executable:string -> base_path:string -> (unit, string) result
+(** CLI only. Use the account database's home and this process's executable.
+    Refresh the operator's registered workspace after installing the built-in
+    packages. An absent registration or another installation is a no-op. *)
+
 val report_line : report -> string
 (** One line naming the package and what happened to it. *)
 

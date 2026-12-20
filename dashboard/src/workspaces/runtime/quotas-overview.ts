@@ -169,7 +169,7 @@ function TurnEconomicsCard(props: {
           <span className="qo-card-kicker">1턴 평균 토큰 · 24h</span>
         </div>
         <div className="qo-card-value mono tnum">—</div>
-        <p className="qo-card-sub">최근 24시간 실행된 턴이 없어요.</p>
+        <p className="qo-card-sub">최근 24시간 실행된 턴이 없습니다.</p>
       </article>
     `
   }
@@ -283,7 +283,7 @@ function KeeperCapacityCard(props: {
           <span className="qo-card-kicker">7일 최소 동시 가동 Keeper</span>
         </div>
         <div className="qo-card-value mono tnum">—</div>
-        <p className="qo-card-sub">최근 24시간 턴 기록이 없어 계산할 수 없어요.</p>
+        <p className="qo-card-sub">최근 24시간 턴 기록이 없어 계산할 수 없습니다.</p>
       </article>
     `
   }
@@ -791,7 +791,7 @@ function LimitsSection(props: {
       `}
     >
       ${view.pools.length === 0 && view.silent.length === 0
-        && html`<p className="qo-note">사용량을 보고하는 계정이 없어요.</p>`}
+        && html`<p className="qo-note">사용량을 보고하는 계정이 없습니다.</p>`}
 
       ${usablePools.length > 0 && html`
         <div className="qo-pool-group">

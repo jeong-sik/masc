@@ -206,7 +206,7 @@ describe('the turns running now on the now tab (RFC quotas D2)', () => {
 
   it('says when nothing runs, which turns it could not read, and when the read failed', () => {
     draw({ turns: turnsOf([['resting', { status: 'ok', active: null }], ['lost', { status: 'unavailable', active: null }]]) })
-    expect(host.querySelector('[data-testid="qo-now-running-none"]')?.textContent).toBe('지금 도는 턴이 없어요.')
+    expect(host.querySelector('[data-testid="qo-now-running-none"]')?.textContent).toBe('지금 도는 턴이 없습니다.')
     expect(host.querySelector('[data-testid="qo-now-running-head"]')?.textContent).toBe('턴 0')
     expect(host.querySelector('[data-testid="qo-now-running-unread"]')?.textContent?.replace(/\s+/g, ' ').trim())
       .toBe('턴을 읽지 못한 Keeper 1 · lost')

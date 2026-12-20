@@ -75,13 +75,13 @@ export function computeTurnEconomics(
   keeperCosts: KeeperCostsPayload | null,
 ): TurnEconomics {
   if (metrics === null) {
-    return { kind: 'unavailable', reason: '24시간 런타임 기록이 아직 로드되지 않았어요.' }
+    return { kind: 'unavailable', reason: '24시간 런타임 기록이 아직 로드되지 않았습니다.' }
   }
   if (metrics.state !== 'ready') {
     return { kind: 'unavailable', reason: metrics.reason }
   }
   if (!Number.isFinite(metrics.windowMinutes) || metrics.windowMinutes <= 0) {
-    return { kind: 'unavailable', reason: '런타임 기록의 조회 창 길이가 유효하지 않아요.' }
+    return { kind: 'unavailable', reason: '런타임 기록의 조회 창 길이가 유효하지 않습니다.' }
   }
   const totals = tokenTotals(metrics.runtimes)
   if (totals.turns <= 0) {
@@ -708,11 +708,11 @@ export function computeSevenDayCapacity(params: {
   if (metrics === null || economics.kind === 'unavailable') {
     return {
       kind: 'unavailable',
-      reason: economics.kind === 'unavailable' ? economics.reason : '24시간 런타임 기록이 없어요.',
+      reason: economics.kind === 'unavailable' ? economics.reason : '24시간 런타임 기록이 없습니다.',
     }
   }
   if (!Number.isFinite(metrics.windowMinutes) || metrics.windowMinutes <= 0) {
-    return { kind: 'unavailable', reason: '런타임 기록의 조회 창 길이가 유효하지 않아요.' }
+    return { kind: 'unavailable', reason: '런타임 기록의 조회 창 길이가 유효하지 않습니다.' }
   }
   if (economics.kind === 'no_turns') {
     return { kind: 'no_turns' }
@@ -917,7 +917,7 @@ export function computeSevenDayCapacity(params: {
       kind: 'uncalibrated',
       usablePoolCount: pools.filter((p) => p.status !== 'exhausted').length,
       sevenDayWindowUnits,
-      reason: '창 사용률 변화와 턴 기록이 겹치는 표본이 아직 없어요.',
+      reason: '창 사용률 변화와 턴 기록이 겹치는 표본이 아직 없습니다.',
     }
   }
 

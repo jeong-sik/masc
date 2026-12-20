@@ -425,7 +425,7 @@ function resolvedRead(obs: Observed<RuntimeResolvedPayload>): OverviewRead<Runti
       return { kind: 'loading' }
     case 'failed':
       // The tab's alert says why.
-      return { kind: 'unread', text: '런타임 목록을 읽지 못했어요.' }
+      return { kind: 'unread', text: '런타임 목록을 읽지 못했습니다.' }
     case 'absent':
     case 'unreported':
       return { kind: 'unread', text: formatObserved(obs) }

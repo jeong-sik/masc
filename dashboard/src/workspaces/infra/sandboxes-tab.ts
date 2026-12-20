@@ -11,7 +11,8 @@
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { html } from '../../lib/html'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { isImeComposing } from '../../lib/keyboard'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import { fetchSandboxFleet } from '../../api/sandboxes-relay'
 import {
   apiMutate,
@@ -35,8 +36,14 @@ import {
   type Unobserved,
 } from './sandboxes-model'
 import {
+  bindingWord,
+  formatSshHost,
+  guestSpecWord,
   microVmSegments,
+  networkWord,
+  presenceWord,
   probeWord,
+  reachabilityWord,
   reasonWord,
   runningCountKnown,
   runningGuests,
@@ -47,7 +54,8 @@ import {
   volumeGcWord,
   wordKey,
 } from './sandboxes-words'
-import { DockerTable, MicroVmTable, SshPoolTable, UnboundTable, WordPill, WordText } from './sandboxes-tables'
+import { DockerTable, MicroVmTable, SshPoolTable, UnboundTable, WordPill, WordText, socketCellWord } from './sandboxes-tables'
+import { matchesFilter, normalizeFilterQuery, useSlashSearchFocus } from './sandboxes-keyboard'
 import { formatUnixTs, type WorkspaceInspectPayload, type WorkspaceViewProps } from './types'
 import './sandboxes.css'
 import { HOST_STORAGE_PATH, ROUTE, keeperPath } from '../../routes/paths'
@@ -263,6 +271,8 @@ export function SandboxesTab(props: WorkspaceViewProps) {
   const [errorBanner, setErrorBanner] = useState<string | null>(null)
   const [shimOpenPref, setShimOpenPref] = useState<boolean | null>(null)
   const [volumeGcOpen, setVolumeGcOpen] = useState(false)
+  const [filterQuery, setFilterQuery] = useState('')
+  const filterInputRef = useRef<HTMLInputElement>(null)
   const mountedRef = useRef(true)
   useEffect(() => {
     mountedRef.current = true
@@ -330,6 +340,83 @@ export function SandboxesTab(props: WorkspaceViewProps) {
 
   const read = canReadSandboxes && obs.kind === 'value' ? obs.data : null
   const fleet = read !== null && !('observation' in read) ? read : null
+  const filterActive = normalizeFilterQuery(filterQuery) !== ''
+  useSlashSearchFocus(filterInputRef, fleet !== null)
+  const filteredGuests = useMemo(() => {
+    if (!fleet) return []
+    return fleet.guests.filter((guest) => {
+      const presence = presenceWord(guest)
+      const socket = socketCellWord(guest)
+      const shim = shimWord(guest.shim)
+      const spec = guestSpecWord(guest)
+      return matchesFilter(filterQuery, [
+        guest.keeper,
+        guest.guestName,
+        presence.text,
+        presence.raw,
+        socket.text,
+        socket.raw,
+        shim.text,
+        shim.raw,
+        spec.text,
+        spec.raw,
+      ])
+    })
+  }, [fleet, filterQuery])
+  const filteredPools = useMemo(() => {
+    if (!fleet) return []
+    return fleet.pools.filter((pool) => {
+      const reach = reachabilityWord(pool)
+      return matchesFilter(filterQuery, [
+        pool.name,
+        formatSshHost(pool),
+        pool.host,
+        pool.user,
+        pool.remoteRoot,
+        pool.note,
+        reach.text,
+        reach.raw,
+        ...(pool.keepers ?? []),
+      ])
+    })
+  }, [fleet, filterQuery])
+  const filteredDocker = useMemo(() => {
+    if (!fleet) return []
+    return fleet.docker.filter((row) => {
+      const network = networkWord(row.network)
+      return matchesFilter(filterQuery, [
+        row.keeper,
+        network.text,
+        network.raw,
+      ])
+    })
+  }, [fleet, filterQuery])
+  const filteredUnbound = useMemo(() => {
+    if (!fleet) return []
+    return fleet.unbound.filter((row) => {
+      const binding = bindingWord(row)
+      return matchesFilter(filterQuery, [
+        row.keeper,
+        binding.text,
+        binding.raw,
+        row.endpoint,
+      ])
+    })
+  }, [fleet, filterQuery])
+  const totalCount = fleet
+    ? fleet.guests.length + fleet.pools.length + fleet.docker.length + fleet.unbound.length
+    : 0
+  const matchedCount = filteredGuests.length + filteredPools.length + filteredDocker.length + filteredUnbound.length
+  const handleFilterKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== 'Escape' || isImeComposing(event)) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (filterQuery !== '') {
+      setFilterQuery('')
+    } else {
+      event.currentTarget.blur()
+    }
+  }
   const { route } = props
   const storageFirst = route.query.section === 'storage'
   const storageHeading = useRef<HTMLHeadingElement>(null)
@@ -422,15 +509,67 @@ export function SandboxesTab(props: WorkspaceViewProps) {
             <div className="ap-error" role="alert">프로브 오류: ${fleet.probe.error}</div>
           `}
           ${shimFirst && shim}
-          <${UnboundTable} keepers=${fleet.unbound} onOpen=${openKeeperSandboxConfig} onOpenRuntime=${openRuntime} />
+          <div className="sbx-filter-bar" role="search" aria-label="샌드박스 필터" data-testid="sandbox-filter-bar">
+            <div className="sbx-filter-query-wrap">
+              <input
+                ref=${filterInputRef}
+                type="search"
+                className="ap-input sbx-filter-query"
+                data-testid="sandbox-filter-input"
+                data-shortcut-search="true"
+                aria-label="샌드박스 필터"
+                placeholder="게스트, Keeper, SSH 풀, 상태, 사양으로 필터"
+                value=${filterQuery}
+                onInput=${(e: SyntheticEvent<HTMLInputElement>) => setFilterQuery(e.currentTarget.value)}
+                onKeyDown=${handleFilterKeyDown}
+              />
+              <kbd className="ap-kbd sbx-filter-kbd" aria-hidden="true">/</kbd>
+            </div>
+            ${filterActive
+              ? html`
+                  <span className="sbx-filter-count mono tnum" role="status" data-testid="sandbox-filter-count">
+                    ${matchedCount} / ${totalCount}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-ghost sbx-filter-clear"
+                    data-testid="sandbox-filter-clear"
+                    onClick=${() => {
+                      setFilterQuery('')
+                      filterInputRef.current?.focus()
+                    }}
+                  >
+                    지우기
+                  </button>
+                `
+              : html`
+                  <span className="sbx-filter-count mono tnum" data-testid="sandbox-filter-count">
+                    전체 ${totalCount}
+                  </span>
+                `}
+          </div>
+          <${UnboundTable} keepers=${filteredUnbound} onOpen=${openKeeperSandboxConfig} onOpenRuntime=${openRuntime} />
 
           <${SandboxTiles} fleet=${fleet} />
           ${!shimFirst && shim}
           <${UnobservedList} items=${fleet.unobserved} />
 
-          <${MicroVmTable} guests=${fleet.guests} onOpen=${openKeeperSandboxConfig} />
-          <${SshPoolTable} pools=${fleet.pools} endpointsUnread=${sshEndpointsUnread(fleet)} onOpen=${openKeeperSandboxConfig} />
-          <${DockerTable} keepers=${fleet.docker} onOpen=${openKeeperSandboxConfig} />
+          <${MicroVmTable}
+            guests=${filteredGuests}
+            onOpen=${openKeeperSandboxConfig}
+            emptyText=${filterActive ? '검색 결과 없음' : undefined}
+          />
+          <${SshPoolTable}
+            pools=${filteredPools}
+            endpointsUnread=${sshEndpointsUnread(fleet)}
+            onOpen=${openKeeperSandboxConfig}
+            emptyText=${filterActive ? '검색 결과 없음' : undefined}
+          />
+          <${DockerTable}
+            keepers=${filteredDocker}
+            onOpen=${openKeeperSandboxConfig}
+            emptyText=${filterActive ? '검색 결과 없음' : undefined}
+          />
 
           ${!storageFirst && storage}
           <${VolumeGcSection}

@@ -9,6 +9,7 @@ import { type ReactNode, useMemo } from 'react'
 import { DataTable, type DataTableColumn } from '../../components/primitives'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { findSameValueColumns } from './same-value-columns'
+import { sortByPriority, toneRank } from './sandboxes-keyboard'
 import type { DockerKeeper, MicroVmGuest, SshPool, UnboundKeeper } from './sandboxes-model'
 import {
   bindingWord,
@@ -137,11 +138,24 @@ function ConfigButton(props: { readonly keeper: string | null; readonly label: s
  *  its place. */
 /** The socket word with its code, file name and kind behind it, so a folded
  *  column keeps what each row's cell says on hover. */
-function socketCellWord(guest: MicroVmGuest): Word {
+export function socketCellWord(guest: MicroVmGuest): Word {
   const word = socketWord(guest)
   const parts = [word.raw, guest.socket?.pathBasename ?? null, guest.socket?.fileKind ?? null]
     .filter((part): part is string => part !== null)
   return { ...word, raw: parts.length > 0 ? parts.join(' · ') : null }
+}
+
+export function microVmRowToneRank(guest: MicroVmGuest): number {
+  return Math.min(
+    toneRank(presenceWord(guest).tone),
+    toneRank(socketWord(guest).tone),
+    toneRank(shimWord(guest.shim).tone),
+    toneRank(guestSpecWord(guest).tone),
+  )
+}
+
+export function dockerRowToneRank(row: DockerKeeper): number {
+  return toneRank(networkWord(row.network).tone)
 }
 
 function microVmColumns(onOpen: (keeper: string) => void): readonly SandboxColumn<MicroVmGuest>[] {
@@ -193,14 +207,19 @@ function microVmColumns(onOpen: (keeper: string) => void): readonly SandboxColum
   ]
 }
 
-export function MicroVmTable(props: { readonly guests: readonly MicroVmGuest[]; readonly onOpen: (keeper: string) => void }) {
+export function MicroVmTable(props: {
+  readonly guests: readonly MicroVmGuest[]
+  readonly onOpen: (keeper: string) => void
+  readonly emptyText?: string
+}) {
   const columns = useMemo(() => microVmColumns(props.onOpen), [props.onOpen])
+  const sortedGuests = useMemo(() => sortByPriority(props.guests, microVmRowToneRank), [props.guests])
   return html`
     <${SandboxTable}
       title="MicroVM 게스트"
-      rows=${props.guests}
+      rows=${sortedGuests}
       columns=${columns}
-      emptyText="선언된 게스트 없음"
+      emptyText=${props.emptyText ?? '선언된 게스트 없음'}
       getRowId=${(guest: MicroVmGuest, index: number) => guest.guestName ?? guest.keeper ?? `vm-${index}`}
       maxHeight=${320}
       testId="sandbox-microvm"
@@ -309,6 +328,7 @@ export function SshPoolTable(props: {
   /** The server could not read the endpoint settings: no pools is not none. */
   readonly endpointsUnread: boolean
   readonly onOpen: (keeper: string) => void
+  readonly emptyText?: string
 }) {
   const columns = useMemo(() => sshPoolColumns(props.onOpen), [props.onOpen])
   return html`
@@ -316,7 +336,7 @@ export function SshPoolTable(props: {
       title="SSH 풀"
       rows=${props.pools}
       columns=${columns}
-      emptyText=${props.endpointsUnread ? '엔드포인트 설정을 읽지 못해 알 수 없음' : '등록된 풀 없음'}
+      emptyText=${props.emptyText ?? (props.endpointsUnread ? '엔드포인트 설정을 읽지 못해 알 수 없음' : '등록된 풀 없음')}
       getRowId=${(pool: SshPool, index: number) => pool.name ?? `ssh-${index}`}
       maxHeight=${300}
       testId="sandbox-ssh-pools"
@@ -406,14 +426,19 @@ function dockerColumns(onOpen: (keeper: string) => void): readonly SandboxColumn
   ]
 }
 
-export function DockerTable(props: { readonly keepers: readonly DockerKeeper[]; readonly onOpen: (keeper: string) => void }) {
+export function DockerTable(props: {
+  readonly keepers: readonly DockerKeeper[]
+  readonly onOpen: (keeper: string) => void
+  readonly emptyText?: string
+}) {
   const columns = useMemo(() => dockerColumns(props.onOpen), [props.onOpen])
+  const sortedKeepers = useMemo(() => sortByPriority(props.keepers, dockerRowToneRank), [props.keepers])
   return html`
     <${SandboxTable}
       title="Docker Keeper"
-      rows=${props.keepers}
+      rows=${sortedKeepers}
       columns=${columns}
-      emptyText="Docker 샌드박스를 쓰는 Keeper 없음"
+      emptyText=${props.emptyText ?? 'Docker 샌드박스를 쓰는 Keeper 없음'}
       getRowId=${(row: DockerKeeper, index: number) => row.keeper ?? `docker-${index}`}
       maxHeight=${280}
       testId="sandbox-docker"

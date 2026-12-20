@@ -276,9 +276,9 @@ function TokensBody(props: {
         initialSort=${{ id: 'hour', desc: true }}
       />
     `}
-    ${undivided > 0 && html`<p className="qo-note">캐시 읽기가 입력보다 많다고 보고해 나누지 못한 기록 ${undivided}건은 나뉘지 않음에 넣었어요.</p>`}
-    ${hours.kind === 'hours' && hours.outside > 0 && html`<p className="qo-note">창 밖 시간의 기록 ${hours.outside}건은 그리지 않았어요.</p>`}
-    ${props.metrics.unattributedEntries > 0 && html`<p className="qo-note">런타임을 확인할 수 없는 기록 ${props.metrics.unattributedEntries}건은 런타임별 목록에 없어요.</p>`}
+    ${undivided > 0 && html`<p className="qo-note">캐시 읽기가 입력보다 많다고 보고해 나누지 못한 기록 ${undivided}건은 나뉘지 않음에 넣었습니다.</p>`}
+    ${hours.kind === 'hours' && hours.outside > 0 && html`<p className="qo-note">창 밖 시간의 기록 ${hours.outside}건은 그리지 않았습니다.</p>`}
+    ${props.metrics.unattributedEntries > 0 && html`<p className="qo-note">런타임을 확인할 수 없는 기록 ${props.metrics.unattributedEntries}건은 런타임별 목록에 없습니다.</p>`}
     ${ranks.top.length > 0 && html`
       <div className="qo-ranks" role="list" aria-label="런타임별 입력">
         ${ranks.top.map((row) => html`<${RuntimeRankRow} key=${row.runtimeId} row=${row} max=${ranks.maxInput} formatRuntimeName=${props.formatRuntimeName} />`)}

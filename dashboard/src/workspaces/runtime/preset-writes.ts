@@ -42,7 +42,7 @@ sessionEpoch.subscribe(epoch => {
   const before = writeFeedback.peek()
   if (before.epoch === epoch) return
   if (before.active !== null) {
-    pushShellToast('세션이 바뀌어서 보내던 프리셋 요청의 결과를 확인하지 못했어요. 프리셋 목록을 다시 확인해 주세요.', 'warning')
+    pushShellToast('세션이 바뀌어서 보내던 프리셋 요청의 결과를 확인하지 못했습니다. 프리셋 목록을 다시 확인해 주세요.', 'warning')
   }
   writeFeedback.value = idleFeedback(epoch)
 })

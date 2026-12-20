@@ -318,7 +318,7 @@ function Section({ title, count, children }: { title: string; count: number; chi
   return html`
     <section className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
       <h4 style=${{ margin: 0, fontSize: 'var(--fs-13)' }}>${title} (${count})</h4>
-      ${count === 0 ? html`<div className="dtable-absent">없어요.</div>` : children}
+      ${count === 0 ? html`<div className="dtable-absent">없습니다.</div>` : children}
     </section>
   `
 }
@@ -356,12 +356,12 @@ function Overrides({ preset, catalog }: { preset: PresetSnapshot; catalog: Promp
     </${Section}>
     ${catalog === null && html`
       <div role="status" data-testid="preset-clears-unknown" style=${{ ...noteStyle, color: 'var(--warn-fg)' }}>
-        지금 쓰는 override 를 아직 읽지 못해서, 복원하면 어떤 override 가 지워지는지 알 수 없어요.
+        지금 쓰는 override 를 아직 읽지 못해서, 복원하면 어떤 override 가 지워지는지 알 수 없습니다.
       </div>
     `}
     ${cleared.length > 0 && html`
       <div role="status" data-testid="preset-clears" style=${{ ...noteStyle, color: 'var(--warn-fg)' }}>
-        복원하면 지금 쓰는 override ${cleared.length}개를 지우고 파일 텍스트로 돌아가요: <span className="mono">${cleared.map(p => p.key).join(', ')}</span>
+        복원하면 지금 쓰는 override ${cleared.length}개를 지우고 파일 텍스트로 돌아갑니다: <span className="mono">${cleared.map(p => p.key).join(', ')}</span>
       </div>
     `}
   `
@@ -386,7 +386,7 @@ function Body({ show, catalog }: { show: PresetShow; catalog: PromptCatalog | nu
       `)}
     </${Section}>
     <${Section} title="Runtime 배정" count=${preset.assignments.length}>
-      <div style=${noteStyle}>복원하면 runtime.toml 의 배정을 이 목록으로 맞춰요. 여기 없는 Keeper 의 배정은 지워요.</div>
+      <div style=${noteStyle}>복원하면 runtime.toml 의 배정을 이 목록으로 맞춥니다. 여기 없는 Keeper 의 배정은 삭제합니다.</div>
       <div style=${{ display: 'grid', gridTemplateColumns: 'minmax(8rem, max-content) 1fr', gap: 'var(--sp-0) var(--sp-3)', fontSize: 'var(--fs-12)' }}>
         ${preset.assignments.map(a => html`<${Fragment} key=${a.keeper}><span className="mono">${a.keeper}</span><span className="mono" style=${{ overflowWrap: 'anywhere' }}>${a.runtime}</span><//>`)}
       </div>
@@ -397,7 +397,7 @@ function Body({ show, catalog }: { show: PresetShow; catalog: PromptCatalog | nu
           <div style=${{ display: 'flex', gap: 'var(--sp-1)', alignItems: 'center', flexWrap: 'wrap' }}>
             <span className="mono">${l.id}</span>
             <${Chip} tone=${l.enabled ? 'ok' : 'neutral'}>${l.enabled ? '켜짐' : '꺼짐'}</${Chip}>
-            ${!l.available && html`<${Chip} tone="warn" title="이 runtime 에 없는 lane 이라 복원해도 바꾸지 않아요">없는 lane</${Chip}>`}
+            ${!l.available && html`<${Chip} tone="warn" title="이 runtime 에 없는 lane 이라 복원해도 바꾸지 않습니다">없는 lane</${Chip}>`}
           </div>
           <div className="mono" style=${{ ...noteStyle, overflowWrap: 'anywhere' }}>slots: ${l.slots.join(', ') || '—'}</div>
           <div style=${noteStyle}>max_output_tokens: ${laneSetting(l.max_output_tokens)} · thinking: ${laneSetting(l.thinking)}</div>
@@ -448,10 +448,10 @@ export function PresetDetail({ name, catalog, promptDrafts, canEdit, busy, onRes
           </div>
           <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', overflowWrap: 'anywhere' }}>${show.directory}</div>
         `}
-        ${obs.kind === 'failed' && html`<div role="alert" className="ap-error">프리셋을 읽지 못했어요: ${obs.error.message}</div>`}
+        ${obs.kind === 'failed' && html`<div role="alert" className="ap-error">프리셋을 읽지 못했습니다: ${obs.error.message}</div>`}
         ${obs.kind === 'loading' && html`<div className="dtable-absent">프리셋 불러오는 중…</div>`}
-        ${obs.kind === 'absent' && html`<div role="alert" className="ap-error" data-testid="preset-absent">이 프리셋을 읽지 못했어요${obs.reason === undefined ? '.' : `: ${obs.reason}`}</div>`}
-        ${obs.kind === 'unreported' && html`<div role="alert" className="ap-error">서버가 이 프리셋을 알려 주지 않았어요${obs.reason === undefined ? '.' : `: ${obs.reason}`}</div>`}
+        ${obs.kind === 'absent' && html`<div role="alert" className="ap-error" data-testid="preset-absent">이 프리셋을 읽지 못했습니다${obs.reason === undefined ? '.' : `: ${obs.reason}`}</div>`}
+        ${obs.kind === 'unreported' && html`<div role="alert" className="ap-error">서버가 이 프리셋을 알려 주지 않았습니다${obs.reason === undefined ? '.' : `: ${obs.reason}`}</div>`}
         ${canEdit && html`
           <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
             <button type="button" className="btn-primary" data-testid="preset-restore" disabled=${busy || show === null} onClick=${() => setPending('restore')}>
@@ -465,11 +465,11 @@ export function PresetDetail({ name, catalog, promptDrafts, canEdit, busy, onRes
         ${pending === 'restore' && html`
           <div className="ap-inline-panel" data-testid="preset-restore-confirm" role="alert">
             <span style=${noteStyle}>
-              지금 상태를 <span className="mono">${AUTOSAVE_PRESET}</span> 에 저장하고(이전 <span className="mono">${AUTOSAVE_PRESET}</span> 는 덮어써요) <span className="mono">${name}</span> 을 적용해요.
-              프롬프트 override 와 Runtime 배정은 이 프리셋대로 맞추고, Keeper instructions 는 각 Keeper 를 다시 올릴 때 적용돼요.
-              ${isAutosave && html`<br />Keeper instructions 와 lane 은 이 프리셋에 있는 것만 다시 써요. 마지막 복원이 새로 준 instructions 와 새로 더한 lane 은 남아요.`}
+              지금 상태를 <span className="mono">${AUTOSAVE_PRESET}</span>에 저장하고(이전 <span className="mono">${AUTOSAVE_PRESET}</span>는 덮어씁니다) <span className="mono">${name}</span>을 적용합니다.
+              프롬프트 override 와 Runtime 배정은 이 프리셋대로 맞추고, Keeper instructions 는 각 Keeper 를 다시 올릴 때 적용됩니다.
+              ${isAutosave && html`<br />Keeper instructions 와 lane 은 이 프리셋에 있는 것만 다시 씁니다. 마지막 복원이 새로 준 instructions 와 새로 더한 lane 은 남습니다.`}
               ${promptDrafts.length > 0 && html`
-                <br /><span data-testid="preset-restore-drafts">「프롬프트」 화면에서 저장하지 않은 초안 ${promptDrafts.length}개는 그대로 남아요(<span className="mono">${promptDrafts.join(', ')}</span>). 복원한 뒤 그 초안을 저장하면 복원한 override 를 덮어써요.</span>
+                <br /><span data-testid="preset-restore-drafts">「프롬프트」 화면에서 저장하지 않은 초안 ${promptDrafts.length}개는 그대로 남습니다(<span className="mono">${promptDrafts.join(', ')}</span>). 복원한 뒤 그 초안을 저장하면 복원한 override 를 덮어씁니다.</span>
               `}
             </span>
             <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
@@ -480,7 +480,7 @@ export function PresetDetail({ name, catalog, promptDrafts, canEdit, busy, onRes
         `}
         ${pending === 'delete' && html`
           <div className="ap-inline-panel ap-inline-panel--err" data-testid="preset-delete-confirm" role="alert">
-            <span style=${{ ...noteStyle, color: 'var(--err-fg)' }}><span className="mono">${name}</span> 프리셋 디렉터리를 지워요. 되돌릴 수 없어요.</span>
+            <span style=${{ ...noteStyle, color: 'var(--err-fg)' }}><span className="mono">${name}</span> 프리셋 디렉터리를 삭제합니다. 되돌릴 수 없습니다.</span>
             <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
               <button type="button" className="btn-primary ap-danger-solid" data-testid="preset-delete-go" disabled=${busy} onClick=${() => void run('delete')}>삭제</button>
               <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => setPending(null)}>취소</button>

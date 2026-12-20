@@ -28,7 +28,8 @@
 
 import { announceRuntimeTomlWritten, announceRuntimeTomlWriteUncertain } from '../../lib/runtime-toml-source-generation'
 import { html } from '../../lib/html'
-import { useEffect, useLayoutEffect, useState, type SyntheticEvent } from 'react'
+import { isEditableTarget, isImeComposing, isUnmodifiedKeyDown } from '../../lib/keyboard'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react'
 import { graphql } from 'relay-runtime'
 import type {
   PresetsPanelListingQuery,
@@ -73,7 +74,7 @@ import { failureOutcome } from './write-outcome'
 export const PRESET_LISTING_CACHE_KEY = 'runtime:presets'
 
 /** Added to a success toast when a list read after the write failed. */
-const LISTS_UNREAD = ' 목록은 다시 읽지 못했어요.'
+const LISTS_UNREAD = ' 목록은 다시 읽지 못했습니다.'
 
 const presetsPanelListingQuery = graphql`
   query PresetsPanelListingQuery {
@@ -153,9 +154,12 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
   const epoch = sessionEpoch.value
   const obs = resourceCache.observe<PresetListing>(PRESET_LISTING_CACHE_KEY).value
   const [selected, setSelected] = useState<string | null>(null)
+  const [filterQuery, setFilterQuery] = useState('')
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [unreadableDelete, setUnreadableDelete] = useState<string | null>(null)
+  const filterInputRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
   // Kept outside this component: the answer can arrive after the operator
   // left the Presets view, and the form's own fields are gone by then.
   const { busy, taken } = presetWriteState(epoch)
@@ -173,8 +177,61 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
   }, [selected])
 
   const listing = obs.kind === 'value' ? obs.data : null
+  const normalizedFilter = filterQuery.trim().toLowerCase()
+  const filterActive = normalizedFilter !== ''
+  const visiblePresets = useMemo(() => {
+    if (listing === null) return []
+    if (normalizedFilter === '') return listing.presets
+    const tokens = normalizedFilter.split(/\s+/)
+    return listing.presets.filter((p) => {
+      const haystack = [p.name, p.description, ...p.override_keys, ...p.keepers].join(' ').toLowerCase()
+      return tokens.every((token) => haystack.includes(token))
+    })
+  }, [listing, normalizedFilter])
   const trimmed = name.trim()
   const nameOk = isValidPresetName(trimmed)
+
+  useEffect(() => {
+    if (!canReadPresets) return
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || isImeComposing(event)) return
+      if (document.querySelector('[aria-modal="true"], dialog[open]') !== null) return
+      if (isEditableTarget(event.target)) return
+      if (event.key === '/' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+        const input = filterInputRef.current
+        if (!input) return
+        event.preventDefault()
+        input.focus()
+        if (input.value !== '') input.select()
+        return
+      }
+      if (!isUnmodifiedKeyDown(event) || visiblePresets.length === 0) return
+      if (event.code !== 'KeyJ' && event.code !== 'KeyK') return
+      event.preventDefault()
+      const currentIdx = selected === null ? -1 : visiblePresets.findIndex((p) => p.name === selected)
+      const nextIdx = event.code === 'KeyJ'
+        ? (currentIdx === -1 ? 0 : Math.min(visiblePresets.length - 1, currentIdx + 1))
+        : (currentIdx === -1 ? visiblePresets.length - 1 : Math.max(0, currentIdx - 1))
+      const nextPreset = visiblePresets[nextIdx]
+      if (!nextPreset || nextPreset.name === selected) return
+      setSelected(nextPreset.name)
+      const rowButton = listRef.current?.querySelectorAll<HTMLButtonElement>('[data-preset-row]')[nextIdx]
+      rowButton?.scrollIntoView?.({ block: 'nearest' })
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [canReadPresets, visiblePresets, selected])
+
+  const handleFilterKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== 'Escape' || isImeComposing(event)) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (filterQuery !== '') {
+      setFilterQuery('')
+    } else {
+      event.currentTarget.blur()
+    }
+  }
 
   /** Resolves to whether the lists could be read again: the presets, and the prompts when asked. */
   const reread = async (alsoPrompts: boolean): Promise<boolean> => {
@@ -194,15 +251,15 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
     const failure = res.ok ? null : failureOutcome(res.error.kind)
     // A refusal changed nothing; any other answer may have.
     const read = failure === 'refused' ? null : await reread(alsoPrompts)
-    const readNote = read === true ? '목록을 다시 읽었어요.' : '목록도 다시 읽지 못했어요.'
+    const readNote = read === true ? '목록을 다시 읽었습니다.' : '목록도 다시 읽지 못했습니다.'
     if (res.ok) return { kind: 'done', value: res.value, listsRead: read === true }
     switch (failureOutcome(res.error.kind)) {
       case 'refused':
-        return { kind: 'refused', why: `하지 못했어요: ${res.error.message}` }
+        return { kind: 'refused', why: `실행하지 못했습니다: ${res.error.message}` }
       case 'applied':
-        return { kind: 'unreadable', why: `서버가 요청을 받았지만 답을 읽지 못했어요 (${res.error.message}). ${readNote}` }
+        return { kind: 'unreadable', why: `서버가 요청을 받았지만 응답을 읽지 못했습니다 (${res.error.message}). ${readNote}` }
       case 'unknown':
-        return { kind: 'unknown', why: `결과를 알 수 없어요 (${res.error.message}). ${readNote}` }
+        return { kind: 'unknown', why: `결과를 알 수 없습니다 (${res.error.message}). ${readNote}` }
     }
   }
 
@@ -213,14 +270,14 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
     if (epoch !== sessionEpoch.peek()) return
     if (!res.ok && res.error.kind === 'conflict_cas') {
       finishWrite(epoch, { taken: target })
-      pushShellToast(`${target.name} 프리셋이 이미 있어서 저장하지 않았어요. 「프리셋」에서 덮어쓸지 골라 주세요.`, 'warning')
+      pushShellToast(`${target.name} 프리셋이 이미 있어 저장하지 않았습니다. 「프리셋」에서 덮어쓸지 선택하세요.`, 'warning')
       return
     }
     const out = await settle(res, false)
     if (epoch !== sessionEpoch.peek()) return
     if (out.kind === 'done') {
       finishWrite(epoch)
-      pushShellToast(`${out.value.preset.name} 프리셋에 지금 상태를 ${replace ? '덮어썼어요' : '저장했어요'}.${out.listsRead ? '' : LISTS_UNREAD}`, 'success')
+      pushShellToast(`${out.value.preset.name} 프리셋에 지금 상태를 ${replace ? '덮어썼습니다' : '저장했습니다'}.${out.listsRead ? '' : LISTS_UNREAD}`, 'success')
     } else {
       endUnsettled(epoch, { target: target.name, action: '저장' }, out)
       if (out.kind !== 'unreadable') return
@@ -250,7 +307,7 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
     const report = out.value.report
     finishWrite(epoch, { report })
     const summary = restoreSummary(report)
-    pushShellToast(`${report.restored}: ${summary.text}. 이전 상태는 ${report.autosave} 에 있어요.${out.listsRead ? '' : LISTS_UNREAD}`, summary.tone)
+    pushShellToast(`${report.restored}: ${summary.text}. 이전 상태는 ${report.autosave}에 있습니다.${out.listsRead ? '' : LISTS_UNREAD}`, summary.tone)
   }
 
   const remove = async (target: string) => {
@@ -263,7 +320,7 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
     if (epoch !== sessionEpoch.peek()) return
     if (out.kind === 'done') {
       finishWrite(epoch)
-      pushShellToast(`${out.value.deleted} 프리셋을 지웠어요.${out.listsRead ? '' : LISTS_UNREAD}`, 'success')
+      pushShellToast(`${out.value.deleted} 프리셋을 삭제했습니다.${out.listsRead ? '' : LISTS_UNREAD}`, 'success')
     } else {
       endUnsettled(epoch, { target, action: '삭제' }, out)
       if (out.kind !== 'unreadable') return
@@ -278,7 +335,40 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
         <${RefreshButton} onRefresh=${() => reread(true)} />
       </div>
       <div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>
-        프롬프트 override, Keeper instructions, Runtime 배정과 exact-output lane 을 한 이름으로 저장하고 되돌려요.
+        프롬프트 override, Keeper instructions, Runtime 배정과 exact-output lane 을 한 이름으로 저장하고 되돌립니다.
+      </div>
+      <div role="search" aria-label="프리셋 필터" data-testid="preset-filter-bar"
+        style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap', minWidth: 0 }}>
+        <input
+          ref=${filterInputRef}
+          type="search"
+          data-testid="preset-filter-input"
+          data-shortcut-search="true"
+          aria-label="프리셋 필터"
+          placeholder="프리셋 이름, 설명, 키, Keeper 로 필터 (/)"
+          value=${filterQuery}
+          onInput=${(e: SyntheticEvent<HTMLInputElement>) => setFilterQuery(e.currentTarget.value)}
+          onKeyDown=${handleFilterKeyDown}
+          style=${{ ...fieldStyle, flex: '1 1 10rem', minWidth: 0 }}
+        />
+        ${listing !== null && html`
+          <span className="mono tnum" data-testid="preset-filter-count"
+            role=${filterActive ? 'status' : undefined}
+            style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', whiteSpace: 'nowrap' }}>
+            ${filterActive ? `${visiblePresets.length} / ${listing.presets.length}` : `전체 ${listing.presets.length}`}
+          </span>
+        `}
+        ${filterActive && html`
+          <button
+            type="button"
+            className="btn-ghost btn-compact"
+            data-testid="preset-filter-clear"
+            onClick=${() => {
+              setFilterQuery('')
+              filterInputRef.current?.focus()
+            }}
+          >지우기</button>
+        `}
       </div>
       ${canEdit && html`
         <form
@@ -295,10 +385,10 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
               style=${{ ...fieldStyle, minWidth: 0, flex: '2 1 12rem' }} />
             <button type="submit" className="btn-primary" data-testid="preset-save" disabled=${busy || !nameOk}>지금 상태 저장</button>
           </div>
-          ${trimmed !== '' && !nameOk && html`<div style=${{ fontSize: 'var(--fs-11)', color: 'var(--warn-fg)' }}>이름에는 영문, 숫자, 점, 밑줄, 하이픈만 쓸 수 있어요.</div>`}
+          ${trimmed !== '' && !nameOk && html`<div style=${{ fontSize: 'var(--fs-11)', color: 'var(--warn-fg)' }}>이름에는 영문, 숫자, 점, 밑줄, 하이픈만 쓸 수 있습니다.</div>`}
           ${taken !== null && html`
             <div className="ap-inline-panel ap-inline-panel--err" role="alert" data-testid="preset-taken">
-              <span style=${{ fontSize: 'var(--fs-12)', color: 'var(--err-fg)' }}><span className="mono">${taken.name}</span> 프리셋이 이미 있어요. 지금 상태로 덮어쓸까요?</span>
+              <span style=${{ fontSize: 'var(--fs-12)', color: 'var(--err-fg)' }}><span className="mono">${taken.name}</span> 프리셋이 이미 있습니다. 지금 상태로 덮어쓰시겠습니까?</span>
               <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
                 <button type="button" className="btn-primary ap-danger-solid" data-testid="preset-replace" disabled=${busy} onClick=${() => void save(taken, true)}>덮어쓰기</button>
                 <button type="button" className="btn-ghost" disabled=${busy} onClick=${() => dismissTaken(epoch)}>취소</button>
@@ -307,7 +397,7 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
           `}
         </form>
       `}
-      ${obs.kind === 'failed' && html`<div role="alert" className="ap-error">프리셋 목록을 읽지 못했어요: ${obs.error.message}</div>`}
+      ${obs.kind === 'failed' && html`<div role="alert" className="ap-error">프리셋 목록을 읽지 못했습니다: ${obs.error.message}</div>`}
       ${listing !== null && listing.unreadable.length > 0 && html`
         <div role="alert" className="ap-error" data-testid="presets-unreadable">
           <div>읽지 못한 프리셋 ${listing.unreadable.length}개</div>
@@ -324,19 +414,21 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
           `)}
         </div>
       `}
-      <div role="list" aria-label="프리셋 목록" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', overflowY: 'auto', minHeight: 0 }}>
+      <div ref=${listRef} role="list" aria-label="프리셋 목록" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', overflowY: 'auto', minHeight: 0 }}>
         ${listing === null
-          ? html`<div className="dtable-absent">${obs.kind === 'loading' ? '프리셋 불러오는 중…' : '프리셋 목록이 없어요.'}</div>`
+          ? html`<div className="dtable-absent">${obs.kind === 'loading' ? '프리셋 불러오는 중…' : '프리셋 목록이 없습니다.'}</div>`
           : listing.presets.length === 0
-            ? html`<div className="dtable-absent">저장한 프리셋이 없어요.</div>`
-            : listing.presets.map(p => html`
+            ? html`<div className="dtable-absent">저장한 프리셋이 없습니다.</div>`
+            : visiblePresets.length === 0
+              ? html`<div className="dtable-absent" data-testid="preset-filter-empty">필터와 일치하는 프리셋이 없습니다.</div>`
+              : visiblePresets.map(p => html`
               <div key=${p.name} role="listitem">
-                <button type="button" className="btn-ghost" aria-current=${p.name === selected ? 'true' : undefined}
+                <button type="button" className="btn-ghost" data-preset-row=${p.name} aria-current=${p.name === selected ? 'true' : undefined}
                   onClick=${() => (p.name === selected ? void loadPresetShow(p.name, 'manual') : setSelected(p.name))}
                   style=${{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: 'var(--sp-0)', width: '100%', textAlign: 'left', background: p.name === selected ? 'var(--bg-4)' : undefined }}>
                   <span style=${{ display: 'flex', gap: 'var(--sp-1)', alignItems: 'center', flexWrap: 'wrap' }}>
                     <span className="mono" style=${{ fontSize: 'var(--fs-12)', overflowWrap: 'anywhere' }}>${p.name}</span>
-                    ${p.name === AUTOSAVE_PRESET && html`<${Chip} tone="info" title="복원은 그 직전 상태를 이 이름으로 저장해요">복원할 때마다 덮어씀</${Chip}>`}
+                    ${p.name === AUTOSAVE_PRESET && html`<${Chip} tone="info" title="복원은 그 직전 상태를 이 이름으로 저장합니다">복원할 때마다 덮어씀</${Chip}>`}
                   </span>
                   <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', overflowWrap: 'anywhere' }}>${p.description}</span>
                   <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
@@ -363,7 +455,7 @@ export function PresetsPanel({ canEdit, catalog, onPromptsChanged }: PresetsPane
       detail=${detail}
       hasSelection=${selected !== null}
       selectionKey=${selected}
-      emptyDetail=${html`<div className="wka-card dtable-absent">목록에서 프리셋을 고르면 그 프리셋이 바꿀 것을 모두 보여 줘요.</div>`}
+      emptyDetail=${html`<div className="wka-card dtable-absent">목록에서 프리셋을 선택하면 해당 프리셋이 변경할 항목을 모두 표시합니다.</div>`}
     />
   `
 }

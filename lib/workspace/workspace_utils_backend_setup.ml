@@ -62,14 +62,24 @@ let parse_gitdir_to_main_root gitdir_line =
   | _ -> None
 
 (** Find git root from a path, handling worktrees
-    - If .git is a directory → this is the main repo
+    - If .git is a directory containing HEAD → this is the main repo
+    - If .git is a directory without HEAD → keep searching parent directories
+      (e.g. an empty /tmp/.git placeholder created by bubblewrap)
     - If .git is a file → this is a worktree, find main repo
     - If no .git found → search parent directories *)
 let rec find_git_root path =
+  let parent_root () =
+    let parent = Filename.dirname path in
+    if parent = path then None  (* Reached filesystem root *)
+    else find_git_root parent
+  in
   let git_path = Filename.concat path ".git" in
   if Sys.file_exists git_path then begin
     if Sys.is_directory git_path then
-      Some path  (* Main repository *)
+      if Sys.file_exists (Filename.concat git_path "HEAD") then
+        Some path  (* Main repository *)
+      else
+        parent_root ()  (* Placeholder .git directory without HEAD *)
     else begin
       (* Worktree: .git is a file pointing to main repo *)
       match read_git_file git_path with
@@ -79,11 +89,8 @@ let rec find_git_root path =
            | None -> Some path)  (* Fallback to current if parse fails *)
       | None -> Some path
     end
-  end else begin
-    let parent = Filename.dirname path in
-    if parent = path then None  (* Reached filesystem root *)
-    else find_git_root parent
-  end
+  end else
+    parent_root ()
 
 let normalize_base_path path =
   let trimmed = Env_config_core.normalize_masc_base_path_input path in

@@ -69,11 +69,33 @@ val probe_mcp_server_name : string
     them it may read and write again. A Keeper's turn refuses the workspace's
     [.masc], the user's MASC config directory and the account home, and
     reopens the Keeper's own HOME; the turn's workspace roots are always
-    reopened. *)
+    reopened. On both Linux and macOS, when the nearest of these folders
+    holding the client's {!executable_folder} is a refused folder [R]:
+    - if [executable_folder] equals [R], starting the client fails with
+      [Invalid_config] before spawning rather than reopening [R];
+    - if [executable_folder] lies strictly inside [R], [R] is replaced by deny
+      entries for its siblings along the directory spine down to
+      [executable_folder] (plus Codex runtime state entries when [R] is a
+      Codex home), leaving [executable_folder] read-only under [:workspace]. *)
 type full_shell_boundary =
   { refused : string list
   ; reopened : string list
   }
+
+val executable_folder : string -> string
+(** [executable_folder real_path] is the folder of the client's install that
+    the full profile carves out when a refused folder strictly holds it (on
+    both Linux and macOS). On Linux Codex's file-system sandbox helper runs
+    the client's own executable inside bubblewrap, and under
+    [extends = ":workspace"] a denied parent directory hides a ["read"] child.
+    If a refused folder equals this folder, starting the client fails with
+    [Invalid_config] before spawning instead of reopening the refused folder.
+    [real_path] is the real path the client is started by.
+    - The standalone installer's [releases/<version>/bin/codex]: the version
+      folder, which holds [codex-package.json] and the tools the client runs.
+    - npm's [node_modules/@openai/codex/bin/codex.js]: the [@openai] folder,
+      which holds the platform package with the native executable.
+    - Any other path is the executable itself: its folder. *)
 
 type config =
   { cli_path : string

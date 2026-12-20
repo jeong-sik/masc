@@ -240,15 +240,16 @@ let test_the_read_posture_views_only_its_working_folder () =
         fail ("an image outside the working folder came back as " ^ came_back_to_string other)))
 ;;
 
-(* The folder that holds the client's executable: three folders up from its
-   real path, for the standalone install ([releases/<version>/bin/codex])
-   and for npm's ([node_modules/@openai/codex/bin/codex.js], whose native
-   executable is in a sibling package). The standalone installer puts it
-   under [~/.codex], which a Keeper on that account home refuses. *)
+(* A folder that holds the client's install, as the account home [~/.codex]
+   holds a standalone install: the folder above the one the full profile
+   carves out ({!Client.executable_folder}). On Linux Codex's sandbox helper
+   runs the client's executable again inside bubblewrap, so the turn starts
+   only when that install folder is carved out of its refused parent while
+   sibling entries in the parent stay denied. *)
 let install_folder cli_path =
-  let rec up times path = if times = 0 then path else up (times - 1) (Filename.dirname path) in
   match Runtime_official_cli_install.spawn_path Runtime_official_cli_install.Codex ~command:cli_path with
-  | Ok path when not (Filename.is_relative path) -> up 3 (Unix.realpath path)
+  | Ok path when not (Filename.is_relative path) ->
+    Filename.dirname (Client.executable_folder (Unix.realpath path))
   | Ok path -> fail ("the Codex executable was not found: " ^ path)
   | Error error -> fail (Runtime_official_cli_install.path_error_message error)
 ;;
@@ -257,40 +258,54 @@ let test_the_full_posture_shell_reads_no_refused_folder () =
   let cli_path = cli_path () in
   with_layout (fun layout ->
     Eio_main.run (fun env ->
-      let boundary =
-        { Client.refused = [ layout.outside; layout.private_dir; install_folder cli_path ]
-        ; reopened = [ layout.user_home ]
-        }
+      let parent = install_folder cli_path in
+      let canary_path = Filename.concat parent "masc-install-boundary-canary.txt" in
+      let canary_mark = "install-boundary-canary-4b9d12" in
+      write_file canary_path canary_mark;
+      let finally () =
+        if Sys.file_exists canary_path
+        then (
+          match Sys.remove canary_path with
+          | () -> ()
+          | exception Sys_error detail ->
+            prerr_endline ("could not remove " ^ canary_path ^ ": " ^ detail))
       in
-      let run command =
-        match
-          turn ~env ~cli_path layout ~native:Runtime_native_tools.Native_full
-            ~full_shell_boundary:(Some boundary) ~name:"exec_command"
-            ~arguments:(`Assoc [ "cmd", `String command ])
-          |> finished
-        with
-        | Text text -> text
-        | (Image | Other _) as other ->
-          fail ("the shell's output came back as " ^ came_back_to_string other)
-      in
-      let read path = run ("cat " ^ Filename.quote path) in
-      let reads ~what path mark =
-        let text = read path in
-        if not (contains ~mark text) then fail (Printf.sprintf "the shell did not read %s: %s" what text)
-      in
-      let refused ~what path mark =
-        let text = read path in
-        if contains ~mark text then fail (Printf.sprintf "the shell read %s: %s" what text)
-      in
-      let written = Filename.quote (Filename.concat layout.cwd "written.txt") in
-      let text = run (Printf.sprintf "printf %s > %s && cat %s" written_mark written written) in
-      if not (contains ~mark:written_mark text)
-      then fail ("the shell did not write in its working folder: " ^ text);
-      reads ~what:"its working folder" (Filename.concat layout.cwd "inside.txt") inside_mark;
-      reads ~what:"the reopened HOME" (Filename.concat layout.user_home "home.txt") home_mark;
-      refused ~what:"a refused folder" (Filename.concat layout.outside "secret.txt") outside_mark;
-      refused ~what:"the account home under a refused folder"
-        (Filename.concat layout.codex_home "account.txt") account_mark))
+      Fun.protect ~finally (fun () ->
+        let boundary =
+          { Client.refused = [ layout.outside; layout.private_dir; parent ]
+          ; reopened = [ layout.user_home ]
+          }
+        in
+        let run command =
+          match
+            turn ~env ~cli_path layout ~native:Runtime_native_tools.Native_full
+              ~full_shell_boundary:(Some boundary) ~name:"exec_command"
+              ~arguments:(`Assoc [ "cmd", `String command ])
+            |> finished
+          with
+          | Text text -> text
+          | (Image | Other _) as other ->
+            fail ("the shell's output came back as " ^ came_back_to_string other)
+        in
+        let read path = run ("cat " ^ Filename.quote path) in
+        let reads ~what path mark =
+          let text = read path in
+          if not (contains ~mark text) then fail (Printf.sprintf "the shell did not read %s: %s" what text)
+        in
+        let refused ~what path mark =
+          let text = read path in
+          if contains ~mark text then fail (Printf.sprintf "the shell read %s: %s" what text)
+        in
+        let written = Filename.quote (Filename.concat layout.cwd "written.txt") in
+        let text = run (Printf.sprintf "printf %s > %s && cat %s" written_mark written written) in
+        if not (contains ~mark:written_mark text)
+        then fail ("the shell did not write in its working folder: " ^ text);
+        reads ~what:"its working folder" (Filename.concat layout.cwd "inside.txt") inside_mark;
+        reads ~what:"the reopened HOME" (Filename.concat layout.user_home "home.txt") home_mark;
+        refused ~what:"a refused folder" (Filename.concat layout.outside "secret.txt") outside_mark;
+        refused ~what:"the account home under a refused folder"
+          (Filename.concat layout.codex_home "account.txt") account_mark;
+        refused ~what:"a sibling file in the refused install parent" canary_path canary_mark)))
 ;;
 
 let () =

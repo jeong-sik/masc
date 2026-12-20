@@ -57,8 +57,11 @@ let test_unprotected_body_and_owned_bodies_survive () =
     let archived_bytes = Fs_compat.load_file original_path in
     (match Owner.settle ~store ~date:"2026-10-27" record with
      | Ok () -> () | Error error -> Alcotest.fail (Owner.settle_error_to_string error));
+    Alcotest.(check bool) "settled empty scope dir removed" false
+      (exists (Filename.dirname original_path));
     (* What a settle interrupted after its record move leaves: the body still
        beside the scope. *)
+    Fs_compat.mkdir_p (Filename.dirname original_path);
     get (Fs_compat.save_file_atomic_strict original_path archived_bytes);
     stage_orphan store ~scope:"orphan-scope" orphan;
     let report = run store in
@@ -74,7 +77,9 @@ let test_unprotected_body_and_owned_bodies_survive () =
     Alcotest.(check bool) "an interrupted settle's body remains" true (exists original_path);
     (match Owner.settle ~store ~date:"2026-10-27" record with
      | Ok () -> () | Error error -> Alcotest.fail (Owner.settle_error_to_string error));
-    Alcotest.(check bool) "retrying the settle removes that body" false (exists original_path))
+    Alcotest.(check bool) "retrying the settle removes that body" false (exists original_path);
+    Alcotest.(check bool) "retrying the settle removes its empty scope dir" false
+      (exists (Filename.dirname original_path)))
 
 (* Settled records are never read: a settled record that would refuse the
    inventory changes nothing, with or without an unprotected live body. *)

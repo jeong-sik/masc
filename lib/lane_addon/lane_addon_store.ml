@@ -1457,8 +1457,8 @@ let tool_request_body_inventory_all t =
       let root = Filename.concat (Fs_compat.owned_inventory_root_path anchor) (Filename.basename t.root) in
       let directory = Filename.concat root tool_request_bodies_directory in
       let result = inventory_directory ~owner_uid ~parent:anchor ~path:directory (fun scopes names ->
-        let rec scan_scopes acc empty_scopes = function
-          | [] -> Ok (List.rev acc, List.rev empty_scopes)
+        let rec scan_scopes acc = function
+          | [] -> Ok (List.rev acc)
           | scope_directory :: rest ->
             if not (String_util.is_lowercase_sha256_hex scope_directory) then
               Error "unknown directory in original request body namespace"
@@ -1478,32 +1478,53 @@ let tool_request_body_inventory_all t =
                     if not (String.equal content_digest request_digest) then
                       Error "original request body does not match its digest"
                     else scan_files ({scope_directory;request_digest;snapshot} :: acc) tail in
-                let* acc = scan_files acc names in
-                Ok (acc, names = [])) in
-              let* acc, is_empty = require_inventory scope in
-              let empty_scopes =
-                if is_empty then scope_directory :: empty_scopes else empty_scopes
-              in
-              scan_scopes acc empty_scopes rest in
-        scan_scopes [] [] names) in
+                scan_files acc names) in
+              let* acc = require_inventory scope in
+              scan_scopes acc rest in
+        scan_scopes [] names) in
       Ok result) |> owned_result in
     let* result = result in
-    match result with
-    | None -> Ok []
-    | Some (entries, empty_scopes) ->
-      let directory = Filename.concat t.root tool_request_bodies_directory in
-      let removed_any =
-        List.fold_left (fun removed scope_directory ->
-          let path = Filename.concat directory scope_directory in
-          if remove_empty_directory path then (
-            forget_synced_directory_tree t path;
-            true
-          ) else removed)
-          false empty_scopes
+    match result with None -> Ok [] | Some value -> Ok value)
+
+let prune_empty_tool_request_body_scopes t =
+  inventory_blocking ~label:"addon-prune-empty-body-scopes" (fun () ->
+    let directory = Filename.concat t.root tool_request_bodies_directory in
+    match Unix.lstat directory with
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok 0
+    | { Unix.st_kind = (Unix.S_REG | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK); _ } ->
+      Error ("original request body directory is not a directory: " ^ directory)
+    | { Unix.st_kind = Unix.S_DIR; _ } ->
+      let owner_uid = Unix.geteuid () in
+      let entries =
+        Sys.readdir directory
+        |> Array.to_list
+        |> List.filter String_util.is_lowercase_sha256_hex
+        |> List.sort String.compare
       in
-      if removed_any then
+      let removed_count = ref 0 in
+      let result =
+        List.fold_left
+          (fun acc scope_directory ->
+             let* () = acc in
+             let path = Filename.concat directory scope_directory in
+             with_tool_request_owner_directory_serialization t ~directory_name:scope_directory
+               (fun () ->
+                  match Unix.lstat path with
+                  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
+                  | { Unix.st_kind = Unix.S_DIR; st_uid; _ } when st_uid = owner_uid ->
+                    if remove_empty_directory path then (
+                      forget_synced_directory_tree t path;
+                      Stdlib.incr removed_count);
+                    Ok ()
+                  | { Unix.st_kind = (Unix.S_DIR | S_REG | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK); _ } ->
+                    Ok ()))
+          (Ok ())
+          entries
+      in
+      if !removed_count > 0 then
         sync_existing_parent ~sync_parent:sync_parent_directory directory;
-      Ok entries)
+      let* () = result in
+      Ok !removed_count)
 
 let host_result_directory ~instance_id = Filename.concat "host-results" (digest instance_id)
 let host_result_path ~instance_id ~request_id =

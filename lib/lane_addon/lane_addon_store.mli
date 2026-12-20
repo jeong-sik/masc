@@ -355,9 +355,13 @@ val tool_request_body_inventory_all : t -> (tool_request_body_entry list, string
     their content digests with bounded-memory streaming. Body contents are not
     parsed. Incomplete owned regular atomic staging entries are preserved.
     A malformed name, digest mismatch or unsafe or changing entry rejects the
-    entire inventory. After the complete read succeeds, empty scope directories
-    are removed with [rmdir] (never recursively) and the bodies directory is
-    synced once if any directory was removed. *)
+    entire inventory. *)
+val prune_empty_tool_request_body_scopes : t -> (int, string) result
+(** Remove empty 64-hex scope directories under [tool-request-bodies] using
+    [rmdir] (never recursively). Returns [Ok 0] when [tool-request-bodies] is
+    absent. Acquires each scope's owner directory serializer before checking
+    and removing it, and syncs the [tool-request-bodies] parent once if any
+    directory was removed. *)
 val save_sampling_request : t -> instance_id:string -> request_id:string ->
   Yojson.Safe.t -> (unit, string) result
 val save_sampling_outcome : t -> instance_id:string -> request_id:string ->

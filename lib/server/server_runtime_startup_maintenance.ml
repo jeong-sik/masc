@@ -997,7 +997,7 @@ let startup_sweep_orphan_hygiene (state : Mcp_server.server_state) =
   let config = Mcp_server.workspace_config state in
   let base_path = config.base_path in
   let days = Env_config_runtime_services.Maintenance.jsonl_retention_days () in
-  let atomic, locks, shutdown_res, verifier_res, temp =
+  let atomic, locks, shutdown_res, verifier_res, addon_body_scopes_res, temp =
     Systhread_host.run ~label:"orphan-hygiene-sweep" (fun () ->
       let atomic = sweep_atomic_orphans ~base_path in
       let locks = sweep_stale_durable_locks ~base_path in
@@ -1008,8 +1008,15 @@ let startup_sweep_orphan_hygiene (state : Mcp_server.server_state) =
           ()
       in
       let verifier_res = prune_settled_verifier_executions ~base_path ~days () in
+      let addon_body_scopes_res =
+        let masc_dir = Common.masc_dir_from_base_path ~base_path in
+        let store =
+          Lane_addon_store.create ~root:(Lane_addon_store.directory ~masc_dir)
+        in
+        Lane_addon_store.prune_empty_tool_request_body_scopes store
+      in
       let temp = sweep_stale_temp_orphans () in
-      atomic, locks, shutdown_res, verifier_res, temp)
+      atomic, locks, shutdown_res, verifier_res, addon_body_scopes_res, temp)
   in
   let shutdown_ops, shutdown_dirs =
     match shutdown_res with
@@ -1029,6 +1036,15 @@ let startup_sweep_orphan_hygiene (state : Mcp_server.server_state) =
         detail;
       0
   in
+  let addon_empty_body_scopes =
+    match addon_body_scopes_res with
+    | Ok count -> count
+    | Error detail ->
+      Log.Server.warn
+        "startup orphan hygiene: addon empty body scopes prune skipped: %s"
+        detail;
+      0
+  in
   List.iter
     (fun failure ->
        Log.Server.warn
@@ -1038,7 +1054,7 @@ let startup_sweep_orphan_hygiene (state : Mcp_server.server_state) =
   Log.Server.info
     "startup orphan hygiene: atomic_deleted=%d atomic_preserved=%d atomic_failures=%d \
      locks_removed=%d locks_kept_held=%d locks_failed=%d shutdown_ops=%d shutdown_dirs=%d \
-     verifier_exec_dirs=%d temp_files=%d temp_dirs=%d temp_skipped_live=%d temp_failed=%d"
+     verifier_exec_dirs=%d addon_empty_body_scopes=%d temp_files=%d temp_dirs=%d temp_skipped_live=%d temp_failed=%d"
     atomic.deleted
     atomic.preserved
     (List.length atomic.failures)
@@ -1048,6 +1064,7 @@ let startup_sweep_orphan_hygiene (state : Mcp_server.server_state) =
     shutdown_ops
     shutdown_dirs
     verifier_dirs
+    addon_empty_body_scopes
     temp.removed_files
     temp.removed_dirs
     temp.skipped_live

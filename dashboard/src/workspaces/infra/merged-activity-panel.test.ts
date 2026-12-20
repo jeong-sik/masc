@@ -1,8 +1,10 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, waitFor } from '@testing-library/react'
+import { act, fireEvent, waitFor } from '@testing-library/react'
+import { renderInShell } from '../../test-support/relay-shell'
 import { h } from '../../lib/html'
 import { resetAuthStateForTests, resetObserverStateForTests } from '../../core'
+import { bumpSessionEpoch } from '../../core/auth'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { MergedActivityPanel } from './merged-activity-panel'
 
@@ -10,6 +12,35 @@ function jsonResponse(body: unknown): Response {
   return new Response(JSON.stringify(body), {
     status: 200,
     headers: { 'content-type': 'application/json' },
+  })
+}
+
+function variablesOf(input: RequestInfo | URL, init?: RequestInit): Record<string, unknown> {
+  const queryVars = new URL(String(input), 'http://localhost').searchParams.get('variables')
+  return queryVars !== null
+    ? JSON.parse(queryVars) as Record<string, unknown>
+    : (JSON.parse(String(init?.body ?? '{}')) as { variables?: Record<string, unknown> }).variables ?? {}
+}
+
+function activityPage(name: string, next = true, fieldsJson = '{}'): Response {
+  return jsonResponse({
+    data: {
+      mergedActivityConnection: {
+        generatedAt: 1_760_000_100, totalLoaded: 2,
+        edges: [{
+          cursor: name,
+          node: {
+            __typename: 'MergedActivityEntry',
+            entryId: name, source: 'CONNECTOR', severity: 'INFO', observedAt: 1_760_000_090,
+            keeper: null, title: 'row ' + name, detailCode: null, correlationId: null, routeHref: null,
+            fieldsJson,
+          },
+        }],
+        pageInfo: { hasNextPage: next, endCursor: name },
+        sourceCounts: [{ source: 'CONNECTOR', count: 2 }],
+        degradedSources: ['external_activity:window_truncated'],
+      },
+    },
   })
 }
 
@@ -28,14 +59,8 @@ describe('MergedActivityPanel', () => {
     const requests: Record<string, unknown>[] = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
-      if (!url.includes('MergedActivityRelayQuery')) return jsonResponse({})
-      const parsedUrl = new URL(url, 'http://localhost')
-      const queryVars = parsedUrl.searchParams.get('variables')
-      const vars =
-        queryVars !== null
-          ? (JSON.parse(queryVars) as Record<string, unknown>)
-          : ((JSON.parse(String(init?.body ?? '{}')) as { variables?: Record<string, unknown> })
-              .variables ?? {})
+      if (!url.includes('MergedActivityRelay')) return jsonResponse({})
+      const vars = variablesOf(input, init)
       requests.push(vars)
       const isForkOnly = Array.isArray(vars.sources) && vars.sources[0] === 'FORK_WALK'
       const isSecondPage = vars.after === 'cur-1'
@@ -51,6 +76,7 @@ describe('MergedActivityPanel', () => {
                   {
                     cursor: 'cur-2',
                     node: {
+                      __typename: 'MergedActivityEntry',
                       entryId: 'wh:1',
                       source: 'PATCHBAY_ADDON',
                       severity: 'WARN',
@@ -68,6 +94,7 @@ describe('MergedActivityPanel', () => {
                   {
                     cursor: 'cur-1',
                     node: {
+                      __typename: 'MergedActivityEntry',
                       entryId: 'conn:1',
                       source: 'CONNECTOR',
                       severity: 'INFO',
@@ -82,8 +109,8 @@ describe('MergedActivityPanel', () => {
                   },
                 ],
             pageInfo: {
-              hasNextPage: !isSecondPage,
-              endCursor: isSecondPage ? 'cur-2' : 'cur-1',
+              hasNextPage: !isSecondPage && !isForkOnly,
+              endCursor: isForkOnly ? null : isSecondPage ? 'cur-2' : 'cur-1',
             },
             sourceCounts: isForkOnly
               ? [
@@ -106,15 +133,15 @@ describe('MergedActivityPanel', () => {
       })
     })
 
-    const view = render(h(MergedActivityPanel, {}))
+    const view = renderInShell(h(MergedActivityPanel, {}))
 
     await waitFor(() => {
       expect(view.getAllByTestId('merged-activity-row')).toHaveLength(1)
+      expect(view.getByTestId('merged-source-CONNECTOR').textContent).toContain('(1)')
     })
     expect(view.getByTestId('merged-activity-degraded').textContent).toContain('관리자 권한 필요')
     expect(view.getByTestId('merged-activity-degraded').textContent).toContain('최근 100건 창만 표시됨')
     expect(view.getByText('discord · general (message/received)')).toBeTruthy()
-    expect(view.getByTestId('merged-source-CONNECTOR').textContent).toContain('(1)')
 
     await act(async () => {
       fireEvent.click(view.getByTestId('merged-activity-load-more'))
@@ -134,5 +161,105 @@ describe('MergedActivityPanel', () => {
     // Unfiltered counts from the ALL view must stay intact while a source tab is selected.
     expect(view.getByTestId('merged-source-ALL').textContent).toContain('(2)')
     expect(view.getByTestId('merged-source-CONNECTOR').textContent).toContain('(1)')
+  })
+
+  it('never labels rows from a previous filter as the answer to a failed read', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const vars = variablesOf(input, init)
+      return vars.sources
+        ? jsonResponse({ errors: [{ message: 'source unavailable' }], data: null })
+        : activityPage('old')
+    })
+    const view = renderInShell(h(MergedActivityPanel, {}))
+    await view.findByText('row old')
+    fireEvent.click(view.getByTestId('merged-source-FORK_WALK'))
+    await view.findByTestId('merged-activity-error')
+    expect(view.queryByTestId('merged-activity-row')).toBeNull()
+    expect(view.queryByTestId('merged-activity-load-more')).toBeNull()
+    expect(view.queryByTestId('merged-activity-empty')).toBeNull()
+    expect(view.queryByTestId('merged-activity-degraded')).toBeNull()
+  })
+
+  it('shows invalid detail only on the affected row', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => activityPage('detail', false, '{'))
+    const view = renderInShell(h(MergedActivityPanel, {}))
+    await view.findByText('row detail')
+    expect(view.queryByRole('alert')).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: '세부' }))
+    expect(view.getByRole('alert')).toBeTruthy()
+    expect(view.getByText('row detail')).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: '접기' }))
+    expect(view.queryByRole('alert')).toBeNull()
+  })
+
+  it('keeps earlier edges on a later error, then retries that cursor once', async () => {
+    const pages: unknown[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const vars = variablesOf(input, init)
+      if (!vars.after) return activityPage('first')
+      pages.push(vars.after)
+      return pages.length === 1
+        ? jsonResponse({ errors: [{ message: 'more unavailable' }], data: null })
+        : activityPage('second', false)
+    })
+    const view = renderInShell(h(MergedActivityPanel, {}))
+    fireEvent.click(await view.findByTestId('merged-activity-load-more'))
+    await view.findByTestId('merged-activity-error')
+    expect(view.getByText('row first')).toBeTruthy()
+    fireEvent.click(view.getByTestId('merged-activity-load-more'))
+    await view.findByText('row second')
+    expect(view.getByText('row first')).toBeTruthy()
+    expect(pages).toEqual(['first', 'first'])
+    expect(view.queryByTestId('merged-activity-error')).toBeNull()
+    expect(view.queryByTestId('merged-activity-load-more')).toBeNull()
+  })
+
+  it('drops an old page after refreshing the same filters', async () => {
+    let reads = 0
+    const pending: ((r: Response) => void)[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const vars = variablesOf(input, init)
+      if (vars.after) return new Promise<Response>(resolve => { pending.push(resolve) })
+      reads += 1
+      return activityPage('first-' + reads)
+    })
+    const view = renderInShell(h(MergedActivityPanel, {}))
+    fireEvent.click(await view.findByTestId('merged-activity-load-more'))
+    await waitFor(() => expect(pending).toHaveLength(1))
+    fireEvent.click(view.getByRole('button', { name: '새로고침' }))
+    await view.findByText('row first-2')
+    await act(async () => { pending[0]!(activityPage('late', false)) })
+    expect(view.queryByText('row first-1')).toBeNull()
+    expect(view.queryByText('row late')).toBeNull()
+    expect(view.getAllByTestId('merged-activity-row')).toHaveLength(1)
+    expect(view.getByTestId('merged-activity-load-more')).toBeTruthy()
+  })
+
+  it('scopes pagination and counts to the submitted search, Keeper and session', async () => {
+    const pages: Record<string, unknown>[] = []
+    let phase = 'start'
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const vars = variablesOf(input, init)
+      pages.push(vars)
+      if (vars.after) return activityPage('tail', false)
+      return activityPage(phase)
+    })
+    const view = renderInShell(h(MergedActivityPanel, {}))
+    await view.findByText('row start')
+    phase = 'filtered'
+    fireEvent.input(view.getByLabelText('Keeper 필터'), { target: { value: ' atlas ' } })
+    fireEvent.input(view.getByLabelText('통합 활동 검색'), { target: { value: ' Case ' } })
+    fireEvent.click(view.getByRole('button', { name: '적용' }))
+    await view.findByText('row filtered')
+    expect(view.queryByText('row start')).toBeNull()
+    fireEvent.click(view.getByTestId('merged-activity-load-more'))
+    await view.findByText('row tail')
+    expect(pages.at(-1)).toMatchObject({ keeper: 'atlas', search: 'Case', after: 'filtered', sources: null })
+    phase = 'new-session'
+    await act(async () => { bumpSessionEpoch() })
+    await view.findByText('row new-session')
+    expect(view.queryByText('row filtered')).toBeNull()
+    expect(view.queryByText('row tail')).toBeNull()
+    expect(view.getAllByTestId('merged-activity-row')).toHaveLength(1)
   })
 })

@@ -158,6 +158,14 @@ let current_vote_for_post store ~voter ~post_id =
 let current_vote_for_comment store ~voter ~comment_id =
   current_vote store comments ~voter ~id:comment_id
 
+type receipt = {
+  score : int;
+  vote : Board_vote_key.t;
+  direction : vote_direction;
+  target_author : Agent_id.t;
+  parent : post option;
+}
+
 type staged_cast = Duplicate_cast of board_error | Cast_at of float
 
 (* Stage and publish under separate state locks within one persistence
@@ -207,7 +215,8 @@ let cast store content ~reader ~voter ~id ~direction =
       let score = content.publish store key row transition ~ts in
       Hashtbl.replace store.vote_log vote_key (direction, ts);
       content.changed store key;
-      Ok score
+      let parent = Hashtbl.find_opt store.posts (Post_id.to_string admission.post_id) in
+      Ok { score; vote; direction; target_author = content.author row; parent }
 
 let vote store ~reader ~voter ~post_id ~direction =
   cast store posts ~reader ~voter ~id:post_id ~direction

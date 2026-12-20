@@ -20,6 +20,17 @@ val vote_direction_of_string_opt : string -> vote_direction option
 
 val vote_log_path : store -> string
 
+type receipt = private {
+  score : int;
+  vote : Board_vote_key.t;
+  direction : vote_direction;
+  target_author : Agent_id.t;
+  parent : post option;
+}
+(** Capture event identity and content while the new score is published.
+    A missing parent suppresses the signal. Hooks run after acknowledgement
+    and outside both store locks. *)
+
 val current_vote_for_post :
   store -> voter:string -> post_id:string ->
   (vote_direction option, board_error) Result.t
@@ -28,7 +39,7 @@ val current_vote_for_post :
     consulting cached targets or vote identities. *)
 val vote :
   store -> reader:Board_access.reader -> voter:string -> post_id:string -> direction:vote_direction ->
-  (int, board_error) Result.t
+  (receipt, board_error) Result.t
 (** Rejects self-votes (where normalized [voter] equals the post author) with
     [Validation_error] after readership admission. *)
 val current_vote_for_comment :
@@ -38,7 +49,7 @@ val current_vote_for_comment :
     returns [Comment_not_found]. The vote-source rule is the same as for posts. *)
 val vote_comment :
   store -> reader:Board_access.reader -> voter:string -> comment_id:string -> direction:vote_direction ->
-  (int, board_error) Result.t
+  (receipt, board_error) Result.t
 (** Rejects self-votes (where normalized [voter] equals the comment author)
     with [Validation_error] after readership admission. *)
 

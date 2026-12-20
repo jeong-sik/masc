@@ -3,6 +3,15 @@ include Board_voting
 
 open Result.Syntax
 
+(* The public store API reports the score. Only the dispatcher sends events. *)
+let vote store ~reader ~voter ~post_id ~direction =
+  Result.map (fun result -> result.Board_voting.score)
+    (Board_voting.vote store ~reader ~voter ~post_id ~direction)
+
+let vote_comment store ~reader ~voter ~comment_id ~direction =
+  Result.map (fun result -> result.Board_voting.score)
+    (Board_voting.vote_comment store ~reader ~voter ~comment_id ~direction)
+
 let reload_votes store =
   match Board_store_load.load_persisted_votes store with
   | Ok rows -> Ok rows

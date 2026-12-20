@@ -64,10 +64,6 @@ class Action(StrEnum):
     NEWS = "news"
     READ = "read"
 
-    @property
-    def starts(self) -> bool:
-        return self not in (Action.CONTINUE, Action.STOP, Action.SILENCE)
-
 
 def action_of(started: Air) -> Action:
     match started:

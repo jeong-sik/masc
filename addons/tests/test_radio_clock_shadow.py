@@ -137,21 +137,35 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([(row["python"], row["model"]) for row in (await self.lines())],
                          [("queue", "queue"), ("continue", "queue")])
 
+    async def test_choice_and_material_come_from_one_station_play(self):
+        shadow = self.air.shadow
+        station = self.air.config.station
+        channel = next(ch for ch in station.channels if ch.id == "main")
+        shadow.before(self.air, channel, station, self.now, None)
+        current = {"id": "clip", "kind": SegmentKind.SPOT, "title": "weather", "channel": "main",
+                   "ends_at": self.now + 30, "is_panel": False}
+        plays = [(name, None, PlayPurpose.TRANSITION) for name in ("weather", "original", "bumper")]
+        with (patch.object(self.store, "current_segment", return_value=current),
+              patch.object(self.store, "station_play", side_effect=plays)):
+            shadow.after(self.air, channel.id, self.now)
+        item, = await self.lines()
+        self.assertEqual((item["python"], item["started"]["air"], item["started"]["station"]),
+                         ("report", "report", "weather"))
+
     async def test_countdown_is_recorded_only_when_it_changes_a_difference(self):
         shadow = self.air.shadow
         station = self.air.config.station
         channel = next(ch for ch in station.channels if ch.id == "main")
         reading = world(self.air, channel, station, self.now, None, None)
-        with (patch.object(shadow.decider, "ask", return_value=Action.REPORT),
-              patch("clock_shadow.taken", return_value=Action.SONG)):
+        with patch.object(shadow.decider, "ask", return_value=Action.REPORT):
             for left in (199, 198, 200, 201):
                 state = replace(reading.world, left=left, song=200, report=30)
                 tick = replace(reading, world=state, bound=Deadline.TIMED_MINUTE, asked_ahead=False)
                 with patch("clock_shadow.world", return_value=tick):
                     shadow.before(self.air, channel, station, self.now, None)
-                    current = {"id": "song", "kind": SegmentKind.TRACK, "title": "track", "ends_at": self.now + 200}
-                    with (patch.object(self.store, "current_segment", return_value=current),
-                          patch("clock_shadow.playing", return_value=Air.SONG)):
+                    current = {"id": "song", "kind": SegmentKind.TRACK, "title": "track", "is_panel": False,
+                               "channel": channel.id, "ends_at": self.now + 200}
+                    with patch.object(self.store, "current_segment", return_value=current):
                         shadow.after(self.air, channel.id, self.now)
                 await shadow.settled()
                 self.now += 1
@@ -344,14 +358,15 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
     def test_the_clock_choice_is_read_from_the_segment_before_and_after(self):
         playing = {"id": "a", "ends_at": self.now + 30}
         ended = {"id": "a", "ends_at": self.now - 1}
-        queued = {"id": "b", "ends_at": self.now + 30, "is_panel": 0}
+        queued = {"id": "b", "ends_at": self.now + 30, "is_panel": 0, "channel": "main",
+                  "kind": SegmentKind.VOICE}
         reply = {**queued, "is_panel": 1}
-        self.assertIs(taken(self.air, playing, playing, self.now, frozenset()), Action.CONTINUE)
-        self.assertIs(taken(self.air, playing, None, self.now, frozenset()), Action.STOP)
-        self.assertIs(taken(self.air, ended, None, self.now, frozenset()), Action.SILENCE)
-        self.assertIs(taken(self.air, None, None, self.now, frozenset()), Action.SILENCE)
-        self.assertIs(taken(self.air, None, queued, self.now, frozenset({"b"})), Action.QUEUE)
-        self.assertIs(taken(self.air, playing, reply, self.now, frozenset({"b"})), Action.PANEL)
+        self.assertIs(taken(self.air, playing, playing, self.now, frozenset()).action, Action.CONTINUE)
+        self.assertIs(taken(self.air, playing, None, self.now, frozenset()).action, Action.STOP)
+        self.assertIs(taken(self.air, ended, None, self.now, frozenset()).action, Action.SILENCE)
+        self.assertIs(taken(self.air, None, None, self.now, frozenset()).action, Action.SILENCE)
+        self.assertIs(taken(self.air, None, queued, self.now, frozenset({"b"})).action, Action.QUEUE)
+        self.assertIs(taken(self.air, playing, reply, self.now, frozenset({"b"})).action, Action.PANEL)
 
 
 if __name__ == "__main__":

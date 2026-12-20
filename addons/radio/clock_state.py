@@ -16,7 +16,7 @@ import math
 from pathlib import Path
 import tomllib
 from types import MappingProxyType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from clock_model import Action, Air, Deadline, Head, Occurrence, Panel, Regime, Slot, World, action_of
 from models import PlaybackMode, PlayPurpose, SegmentKind, SlotFormat, SegmentStatus
@@ -84,13 +84,18 @@ def station_air(kind: SegmentKind, category: str, slot: float | None, purpose: P
     return Air.READING if slot is None and reading == "unslotted" else material.air
 
 
-def playing(air: AirEngine, seg: dict) -> Air:
-    """What a started segment is, from what the station recorded when it started it."""
+class Playback(NamedTuple):
+    air: Air
+    station: str | None
+
+
+def playing(air: AirEngine, seg: dict) -> Playback:
+    """Keep the category that actually determined the recorded material."""
     play = air.store.station_play(seg["id"])
     result = _playing(air, seg, play)
     if play is None and result not in _station_material().unlabelled[seg["kind"]]:
         raise ValueError("segment kind disagrees with unlabelled material")
-    return result
+    return Playback(result, play[0] if play else None)
 
 
 def _playing(air: AirEngine, seg: dict, play: tuple[str, float | None, PlayPurpose] | None) -> Air:
@@ -113,7 +118,12 @@ def _playing(air: AirEngine, seg: dict, play: tuple[str, float | None, PlayPurpo
     return Air.QUEUE
 
 
-def taken(air: AirEngine, before: dict | None, after: dict | None, now: float, queued: frozenset[str]) -> Action:
+class Choice(NamedTuple):
+    action: Action
+    started: Playback | None
+
+
+def taken(air: AirEngine, before: dict | None, after: dict | None, now: float, queued: frozenset[str]) -> Choice:
     """What the Python clock did on this tick, from the segment at its decision point and after it.
 
     An item taken from the queue is the model's `queue`, or `panel` for a guest's reply,
@@ -121,12 +131,13 @@ def taken(air: AirEngine, before: dict | None, after: dict | None, now: float, q
     """
     live = before is not None and not elapsed(before, now)
     if after is None:
-        return Action.STOP if live else Action.SILENCE
+        return Choice(Action.STOP if live else Action.SILENCE, None)
     if live and before is not None and after["id"] == before["id"]:
-        return Action.CONTINUE
+        return Choice(Action.CONTINUE, None)
+    started = playing(air, after)
     if after["id"] in queued:
-        return Action.PANEL if after["is_panel"] else Action.QUEUE
-    return action_of(playing(air, after))
+        return Choice(Action.PANEL if after["is_panel"] else Action.QUEUE, started)
+    return Choice(action_of(started.air), started)
 
 
 def _regime(air: AirEngine, ch: ChannelConfig, st: StationConfig, show: ShowSlot | None, now: float) -> Regime:
@@ -304,8 +315,8 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
     host = air.effective_host(ch, now, tz)[0]
     key = air._programme_key(ch, now)
     cur = air.store.current_segment(ch.id)
-    on_air = (playing(air, cur) if cur is not None and not elapsed(cur, now)
-              else playing(air, kept) if kept is not None else Air.NOTHING)
+    on_air = (playing(air, cur).air if cur is not None and not elapsed(cur, now)
+              else playing(air, kept).air if kept is not None else Air.NOTHING)
     listener = _listener(air, ch, st, show, slot_start, now)
     # The programme's first item can differ from the next playable one.
     # Capture both from one cursor, retaining at most one item for each.

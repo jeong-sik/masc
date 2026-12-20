@@ -4125,10 +4125,14 @@ describe('workspaces/runtime', () => {
     }, { timeout: 3000 })
     expect(missing.textContent).toContain('gone')
     expect(privateCalls).toEqual([])
+    expect(container.querySelector('.la-admin')).toBeNull()
+    expect(container.querySelector('[data-testid="addon-declaration"]')).toBeNull()
+    expect(container.querySelector('.la-schedule')).toBeNull()
     fireEvent.click(container.querySelector('button[data-instance-id="other"]')!)
     await vi.waitFor(() => expect(privateCalls).toEqual([
       { mode: 'describe', instance_id: 'other', expected_incarnation: 'other' },
     ]))
+    expect(container.querySelector('.la-admin')).not.toBeNull()
   })
 
   it('opens retained history for an undeclared retained instance id deep link', async () => {

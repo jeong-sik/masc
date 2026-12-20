@@ -515,8 +515,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const addressedInstanceId = (() => {
     if (props.entityId === undefined) return undefined
     if (!addressedDeclaration) {
-      return allKnownInstances.find((i) => i.addon_id === props.entityId)?.instance_id
-        ?? allKnownInstances.find((i) => i.instance_id === props.entityId)?.instance_id
+      return allKnownInstances.find((i) => i.instance_id === props.entityId)?.instance_id
+        ?? allKnownInstances.find((i) => i.addon_id === props.entityId)?.instance_id
     }
     return addressedDeclaration.instance_id
       ?? modules.find((m) => m.declared && m.id === addressedDeclaration.id)?.instance?.instance_id
@@ -669,11 +669,21 @@ export function AddonsTab(props: WorkspaceViewProps) {
         : null
   // A stopped declaration can still have grants to revoke. Media controls
   // additionally require the addressed declaration's current instance.
-  const selectionMatches = explicitTarget ?? (props.entityId === undefined
-    || (addressedDeclared && selectedModule?.installationId === props.entityId))
+  // An add-on ID alone can refer to several workers, or be the ID of a removed
+  // installation. It is useful for browsing, never for choosing a mutation target.
+  const exactWorker = !addressedDeclared && !settingsLink && props.entityId !== undefined
+    && props.entityId === selectedInstance?.instance_id
+  const selectionMatches = !showPast && (explicitTarget ?? (props.entityId === undefined || exactWorker
+    || (addressedDeclared && selectedModule?.installationId === props.entityId)))
   const playerTarget = selectionMatches && selectedModule !== null && selectedInstance !== null
-    && (explicitTarget !== null || props.entityId === undefined
+    && (explicitTarget !== null || props.entityId === undefined || exactWorker
       || addressedDeclaration?.instance_id === selectedInstance.instance_id)
+  const currentWorker = (id: string) => playerTarget && !rackError && isEpochCurrent(epoch)
+    && selectedInstance?.instance_id === id && selectedAttached
+  useEffect(() => {
+    setDetachConfirm(null)
+    setRestartConfirm(null)
+  }, [epoch, selectedInstance?.instance_id, selectedInstance?.incarnation, playerTarget, !!rackError])
   const selectedSchema = selectedAttached ? actionSchemaOf(selectedInstance?.action_schema) : null
   const offer = workshopOffer(selectedSchema)
   const candidateSchema = offer ? offer.otherActions : selectedSchema
@@ -681,8 +691,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const advancedSchema = unsupportedConsent ? null : candidateSchema
   const routesThroughHost = selectedModule?.isWebhookPackage === true ||
     (selectedInstance?.package?.action_tool != null && (selectedModule?.webhookActions.includes(selectedInstance.package.action_tool) ?? false))
-  const workshopTarget = !showPast && !routesThroughHost && selectedModule !== null && selectedInstance !== null &&
-    (playerTarget || (explicitTarget === null && !addressedDeclared && addressedInstanceId === selectedInstance.instance_id))
+  const workshopTarget = !routesThroughHost && playerTarget
   const workshopUnavailable = !canWriteWorkspaceContent(session) ? '읽기 전용 공간에서는 이전 작업만 확인할 수 있어요.'
     : rackError ? '연결 상태를 새로 읽지 못했어요. 목록을 새로고침하세요.'
     : selectedModule?.enabled === false ? '플러그인이 꺼져 있어요. 연결과 설정에서 켤 수 있어요.'
@@ -694,7 +703,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     : !workshopTarget || !selectedInstance || !isServingWorker(selectedInstance)
       || selectedModule?.enabled === false || restartRequest !== null
       ? '실행할 플러그인이 준비되지 않았습니다. 목록에서 대상을 다시 확인하세요.' : null
-  const selectedLiveMusicStudio = !rackError && detailVisible && selectedInstance !== null
+  const selectedLiveMusicStudio = playerTarget && !rackError && detailVisible && selectedInstance !== null
     && selectedInstance.addon_id === 'music-studio' && isServingWorker(selectedInstance)
   const music = useMusicInstallation(true, selectedLiveMusicStudio)
   const selectedActiveMusicLane = selectedLiveMusicStudio
@@ -800,7 +809,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }
 
   const handleDetach = async (instanceId: string) => {
-    if (!hasAdminAddonAccess()) return
+    if (!hasAdminAddonAccess() || !currentWorker(instanceId)) return
     const startEpoch = currentSessionEpoch()
     const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/detach', { instance_id: instanceId })
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
@@ -821,7 +830,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }
 
   const handleRestart = async (instanceId: string) => {
-    if (!hasAdminAddonAccess() || restartSendingRef.current !== null) return
+    if (!hasAdminAddonAccess() || !currentWorker(instanceId) || restartSendingRef.current !== null) return
     restartSendingRef.current = instanceId
     setRestartSending(instanceId)
     const startEpoch = currentSessionEpoch()
@@ -844,7 +853,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }
 
   const handleObserve = async (instanceId: string) => {
-    if (!hasAddonMemberAccess()) return
+    if (!canWriteWorkspaceContent(authSession.peek()) || !currentWorker(instanceId)) return
     const startEpoch = currentSessionEpoch()
     const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/observe', { instance_id: instanceId })
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
@@ -856,7 +865,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }
 
   const handleInvokeAction = async (inst: LaneAddonInstanceRow, action: Record<string, unknown>) => {
-    if (commandUnavailable || !canWriteWorkspaceContent(authSession.peek()) || !isEpochCurrent(epoch)) return
+    if (commandUnavailable || !canWriteWorkspaceContent(authSession.peek()) || !currentWorker(inst.instance_id)) return
     if (unsupportedConsent || isReviewScope(action.confirm)) {
       setBanner({ kind: 'err', text: '외부 검토와 제출은 질문 작업실에서 범위를 확인한 뒤 의뢰하세요.' })
       return
@@ -903,7 +912,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
   // The server reads the body with `decode_ask_answer` (server_routes_http_routes_lane_addons.ml) and requires CanAdmin.
   const handleAnswerAddonAsk = async (ask: LaneAddonAskRow, answers: AskAnswers) => {
-    if (!hasAdminAddonAccess()) return
+    if (!hasAdminAddonAccess() || !selectionMatches || rackError || !isEpochCurrent(epoch)) return
+    if (selectedModule?.installationId && selectedModule.installationId !== ask.declaration_id) return
     const startEpoch = currentSessionEpoch()
     const key = addonAskKey(ask)
     setSendingAsks((prev) => new Set(prev).add(key))
@@ -1061,11 +1071,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
     }
   }
 
-  const selectedSource = selectedAttached && !rackError ? machineStreamSources.find((source) => source.addonId === selectedInstance.addon_id) : undefined
+  const selectedSource = playerTarget && selectedAttached && !rackError ? machineStreamSources.find((source) => source.addonId === selectedInstance.addon_id) : undefined
   const hasSelection = selectedModule !== null || selectedInstance !== null
   const showMachineStreamCard = (addonsObs.kind === 'value' && !showPast && !hasSelection) || selectedSource !== undefined || spectator !== null
   const scopedMachineSources = visibleMachineStreamSources(hasSelection, machineStreamSources, selectedSource, spectator)
-  const browser = selectedModule !== null && isRunning(selectedModule) && selectedModule.enabled !== false
+  const browser = playerTarget && selectedModule !== null && isRunning(selectedModule) && selectedModule.enabled !== false
     ? selectedModule.browser : null
   // A commit for a known, running non-browser worker changes its readings.
   // While viewing a browser, keep the shared cache invalidated, and read those
@@ -1166,7 +1176,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       </div>
 
       ${props.entityId && addonsObs.kind === 'value' && html`
-        ${!addressedDeclared
+        ${exactWorker ? null : !addressedDeclared
           ? (needsRetainedForLink && retainedObs.kind === 'loading'
             ? html`<div className="dtable-absent" role="status" data-testid="addon-address-loading">
                 보관된 Add-on 이력을 확인하는 중…
@@ -1257,7 +1267,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
             : html`<${AddonRackView} rack=${filteredRack} configuration=${configuration} subscriptions=${subscriptions}
                 completeRack=${rack ?? undefined} diagram=${diagram} stale=${!!rackError}
                 subscriptionsReadAt=${subscriptionsObs.kind === 'value' ? subscriptionsObs.updatedAt : null}
-                subscriptionEditing=${subscriptionEditing}
+                subscriptionEditing=${selectionMatches ? subscriptionEditing : null}
                 allowQuestions=${canWriteWorkspaceContent(session) && !rackError}
                 selectedModuleId=${selectedModule?.id ?? null}
                 kbdActiveModuleId=${kbdModuleId}
@@ -1337,12 +1347,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const previewCatalogEntry = preview !== null && catalog !== null
     ? catalogPackages(catalog).find((entry) => entry.manifest_path === preview.manifest_path) ?? null
     : null
-  const moduleFacts = !rackError && selectedModule !== null && rack !== null && html`
+  const moduleFacts = !rackError && selectionMatches && selectedModule !== null && rack !== null && html`
     <${AddonModuleFacts} module=${selectedModule} rack=${rack} subscriptions=${subscriptions} subscriptionEditing=${subscriptionEditing}
       pendingRun=${selectedDeclaredRun !== null && selectedDeclaredRun !== selectedModule.runId ? selectedDeclaredRun : null} />
   `
 
-  const declarationCard = selectedModule !== null && rack !== null && selectedModule.sourcePath !== null && selectedModule.enabled !== null && canAdminAddons && html`
+  const declarationCard = selectionMatches && selectedModule !== null && rack !== null && selectedModule.sourcePath !== null && selectedModule.enabled !== null && canAdminAddons && html`
     <${AddonDeclarationCard}
       key=${declarationKey}
       sourcePath=${selectedModule.sourcePath}
@@ -1379,7 +1389,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     <${AddonSetup} key=${JSON.stringify([epoch, workshopEndpoint.value, selectedModule.id, selectedInstance?.incarnation])} module=${selectedModule}
       epoch=${epoch} admin=${canAdminAddons} settings=${settingsFirst} workshop=${!!offer && !routesThroughHost} />
   `
-  const observeButton = !rackError && (playerTarget || workshopTarget) && selectedInstance && isServingWorker(selectedInstance)
+  const observeButton = !rackError && playerTarget && selectedInstance && isServingWorker(selectedInstance)
     && canWriteWorkspaceContent(session) && restartRequest === null && selectedModule?.enabled !== false && html`
       <button type="button" className="btn-ghost" title="이 플러그인에 최신 정보를 요청합니다"
         onClick=${() => void handleObserve(selectedInstance.instance_id)}>상태 갱신</button>
@@ -1391,7 +1401,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     panel.querySelector('summary')?.focus()
     panel.scrollIntoView?.({ block: 'nearest' })
   }
-  const commands = !rackError && selectedInstance && !routesThroughHost && advancedSchema && html`
+  const commands = !rackError && workshopTarget && selectedInstance && advancedSchema && html`
     <${AddonSection} key=${`commands:${selectedInstance.instance_id}`} title=${offer ? '제작 관리 명령' : '작업 실행'}
       hint=${offer ? '담당자 배정 해제나 재개 등 이미 접수된 작업을 관리합니다.' : '실행할 작업을 고르고 필요한 값을 입력합니다.'}>
       <${LaneAddonActionForm} key=${JSON.stringify([epoch, selectedInstance.instance_id, selectedInstance.incarnation])}
@@ -1754,6 +1764,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
           설정을 찾을 수 없습니다. 목록에서 설치를 다시 선택하세요.
         </div>
       `}
+      ${!selectionMatches && !showPast && selectedModule && html`
+        <p className="la-notice" role="status">원래 선택한 대상을 찾지 못해 아래 항목은 미리보기만 가능합니다. 작업하려면 목록에서 대상을 선택하세요.</p>
+      `}
       ${selectedModule && rack && !workshopVisible && html`
         <${AddonOverview} module=${selectedModule} rack=${rack} rows=${rows} stale=${!!rackError}
           title=${workerName} settings=${settingsFirst} actions=${!rackError && selectedInstance && html`
@@ -1800,7 +1813,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
             </div>
           `}
       `}
-      ${asksObs.kind === 'value' && scopedAsks.visible.length > 0 && html`
+      ${selectionMatches && asksObs.kind === 'value' && scopedAsks.visible.length > 0 && html`
         <div className="wka-card" data-testid="lane-addon-asks-panel" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderColor: 'var(--warn-border)' }}>
           <div className="wka-h">
             <h2>열린 Add-on 질문 (${scopedAsks.visible.length})</h2>
@@ -1897,7 +1910,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       </p>`}
       ${!offer && commands}
       ${!settingsFirst && preferences}
-      ${!rackError && selectedModule?.installationId && html`
+      ${!rackError && selectionMatches && selectedModule?.installationId && html`
         <div className="la-schedule">
           <${AddonSchedulesCard} key=${`schedules:${epoch}:${selectedModule.installationId}`}
             installationId=${selectedModule.installationId} canAdmin=${canAdminAddons} />
@@ -1935,7 +1948,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
               ${moduleFacts}
             <//>
           `}
-          ${canAdminAddons && (playerTarget || workshopTarget) && selectedInstance && (canRestart(selectedInstance) || selectedAttached) && html`
+          ${canAdminAddons && playerTarget && selectedInstance && (canRestart(selectedInstance) || selectedAttached) && html`
             <${AddonSection} key=${`manage:${selectedInstance.instance_id}`}
               title=${removesRegistration ? '다시 시작과 등록 해제' : '워커 종료'} hint="진행 중인 작업에 영향을 줄 수 있습니다.">
               <div className="la-admin">

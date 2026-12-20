@@ -2500,8 +2500,10 @@ let test_sampling_blob_read_preserves_canonical_failure () = with_fixture (fun _
   let store = Store.create ~root:(Filename.concat dir "canonical-read") in
   let bytes = "retained sampling outcome" in
   let reference = require (Store.write_blob store bytes) in
+  let hash = Store.digest bytes in
+  let shard = String.sub hash 0 2 in
   let canonical = Filename.concat (Store.root store)
-    (Filename.concat "evidence" (Store.digest bytes ^ ".json")) in
+    (Filename.concat "evidence" (Filename.concat shard (hash ^ ".json"))) in
   Unix.unlink canonical;
   Unix.mkdir canonical 0o700;
   ignore (require (Store.write_sampling_blob store bytes));
@@ -2534,7 +2536,16 @@ let test_sampling_blob_read_preserves_canonical_failure () = with_fixture (fun _
   Unix.symlink directory directory;
   Fun.protect ~finally:(fun () -> Unix.unlink directory; Unix.rename saved directory) (fun () ->
     check bool "unreadable canonical parent returns an error without recovery" true
-      (Result.is_error (Store.read_blob store reference))))
+      (Result.is_error (Store.read_blob store reference)));
+  (* Legacy flat path remains readable when no sharded copy exists. *)
+  let legacy_bytes = "legacy flat evidence payload" in
+  let legacy_hash = Store.digest legacy_bytes in
+  let legacy_path = Filename.concat (Store.root store)
+    (Filename.concat "evidence" (legacy_hash ^ ".json")) in
+  write legacy_path legacy_bytes;
+  let legacy_ref = Store.blob_reference legacy_bytes in
+  check string "legacy flat blob stays readable via fallback" legacy_bytes
+    (require (Store.read_blob store legacy_ref)))
 
 let test_sampling_publication_requires_readable_address () = with_fixture (fun _ _ dir _ ->
   let module Store = Masc.Lane_addon_store in

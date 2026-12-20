@@ -25,20 +25,20 @@ val blob_reference : string -> Lane_addon_types.evidence
 (** Content-addressed reference without writing. It may be used to measure a
     complete acquisition envelope; publish it only after [write_blob] succeeds. *)
 val write_blob : t -> string -> (Lane_addon_types.evidence, string) result
-(** Publish every original byte durably as [evidence/<sha256>.json], named
-    [lane-evidence:<sha256>]; the returned address uses the digest already
-    computed for the published leaf. *)
+(** Publish every original byte durably as [evidence/<h0..1>/<sha256>.json],
+    named [lane-evidence:<sha256>]; reads fall back to legacy flat
+    [evidence/<sha256>.json] files. *)
 val png_blob_reference : string -> Lane_addon_types.evidence
 (** [lane-png:<sha256>] of a PNG file, without writing. *)
 val write_png_blob : t -> string -> (Lane_addon_types.evidence, string) result
-(** Publish one complete PNG file as [evidence/<sha256>.png], named
+(** Publish one complete PNG file as [evidence/<h0..1>/<sha256>.png], named
     [lane-png:<sha256>]. Bytes that are not a complete PNG are refused. *)
 val wav_blob_reference : string -> Lane_addon_types.evidence
 (** [lane-wav:<sha256>] of a WAV file, without writing. *)
 val write_wav_blob : t -> string -> (Lane_addon_types.evidence, string) result
-(** Publish one mono 16-bit PCM WAV file as [evidence/<sha256>.wav], named
-    [lane-wav:<sha256>]. Bytes that {!Machine_observation_packet.Wav.read}
-    refuses are refused. *)
+(** Publish one mono 16-bit PCM WAV file as [evidence/<h0..1>/<sha256>.wav],
+    named [lane-wav:<sha256>]. Bytes that
+    {!Machine_observation_packet.Wav.read} refuses are refused. *)
 val write_sampling_blob : t -> string -> (Lane_addon_types.evidence, string) result
 (** Publish a terminal sampling blob, using an independently writable recovery
     directory if the ordinary blob location fails. Both readers resolve the

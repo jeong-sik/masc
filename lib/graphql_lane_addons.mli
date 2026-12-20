@@ -39,7 +39,7 @@ val make_fields :
   authorize:('ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result) ->
   ('ctx, unit) Gql_field_error.Schema.field list
 (** [make_fields ~authorize] returns:
-    - [Query.laneAddons(instanceId: String)] ([CanReadState])
+    - [Query.laneAddons(instanceId: String, includeRetained: Boolean)] ([CanReadState])
     - [Query.laneAddonAsks(expectedBasePath: String, expectedMascRoot: String, includeResolved: Boolean)] ([CanReadState])
     - [Query.laneAddonPackageCatalog(checkImages: Boolean)] ([CanReadState])
     - [Query.laneAddonPackagePreview(manifestPath: String!)] ([CanReadState])

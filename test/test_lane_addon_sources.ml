@@ -347,7 +347,7 @@ let test_machine_source_requires_current_worker () = with_store (fun dir store -
   let screen_ref = member "screen" capture |> own_reference in
   let sha256 = Option.get screen_ref.sha256 in
   check string "the capture names the screen as a PNG blob" ("lane-png:" ^ sha256) screen_ref.uri;
-  let stored = Filename.concat (Filename.concat (Store.root store) "evidence") (sha256 ^ ".png") in
+  let stored = Filename.concat (Filename.concat (Filename.concat (Store.root store) "evidence") (String.sub sha256 0 2)) (sha256 ^ ".png") in
   check bool "the stored screen blob is a .png file that starts with the PNG signature" true
     (String.starts_with ~prefix:Rgb_png.signature (In_channel.with_open_bin stored In_channel.input_all));
   check bool "the screen's format and size stay in the observation JSON" true
@@ -436,7 +436,7 @@ let test_wav_blob_is_a_wav_file () = with_store (fun _dir store ->
   let reference = require (Store.write_wav_blob store tone) in
   check string "a WAV blob is named lane-wav" ("lane-wav:" ^ sha256) reference.Types.uri;
   check bool "the name is the one computed without writing" true (Store.wav_blob_reference tone = reference);
-  let path = Filename.concat (Filename.concat (Store.root store) "evidence") (sha256 ^ ".wav") in
+  let path = Filename.concat (Filename.concat (Filename.concat (Store.root store) "evidence") (String.sub sha256 0 2)) (sha256 ^ ".wav") in
   check string "the stored file is the WAV file" tone (In_channel.with_open_bin path In_channel.input_all);
   check bool "a WAV blob is not read as a PNG" true (Result.is_error (Store.read_png_blob store reference));
   let refused label bytes = check bool label true (Result.is_error (Store.write_wav_blob store bytes)) in
@@ -460,8 +460,16 @@ let test_machine_sound_travels_as_a_wav_blob () = with_store (fun _dir store ->
       "subject_id", `String "load-1"; "clock", `Null; "actor", `Null;
       "fields", `Assoc ["machine_live", `Assoc ["state", `String "changed"]];
       "evidence", `List []; "related_ids", `List []]]; "coverage", `List []] in
-  let wavs () = Sys.readdir (Filename.concat (Store.root store) "evidence") |> Array.to_list
-    |> List.filter (fun name -> Filename.check_suffix name ".wav") in
+  let wavs () =
+    let rec walk acc dir =
+      Array.fold_left (fun acc name ->
+        let full = Filename.concat dir name in
+        if Sys.is_directory full then walk acc full
+        else if Filename.check_suffix name ".wav" then name :: acc
+        else acc)
+        acc (Sys.readdir dir)
+    in
+    walk [] (Filename.concat (Store.root store) "evidence") in
   let observe sound =
     let encoded = require (P.encode ~screen:None ~sound packet) in
     let output = require (Masc.Lane_addon_packet.decode ~store encoded) in

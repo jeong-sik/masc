@@ -332,8 +332,17 @@ let retained_sequences_grow_only_with_new_records () = with_store (fun root stor
   let newest = List.hd !snapshots and oldest = List.hd (List.rev !snapshots) in
   let node_size snapshot = String.length (unwrap (Store.read_blob store snapshot.Store.reference)) in
   check int "node growth is only the count's decimal width" 2 (node_size newest - node_size oldest);
+  let count_files dir =
+    let rec walk acc path =
+      Array.fold_left (fun acc entry ->
+        let full = Filename.concat path entry in
+        if Sys.is_directory full then walk acc full else acc + 1)
+        acc (Sys.readdir path)
+    in
+    walk 0 dir
+  in
   check int "one immutable node per input plus the empty root" 129
-    (Array.length (Sys.readdir (Filename.concat root "sequences")));
+    (count_files (Filename.concat root "sequences"));
   let late = unwrap (Store.retain_jsonl store ~history:"machine-A" ~entry_count:1
     ~newest_first:[1] ~encode:(fun _ -> fail "late capture encoded history")) in
   check bool "out-of-order capture gets its original prefix" true (late = oldest);
@@ -341,7 +350,7 @@ let retained_sequences_grow_only_with_new_records () = with_store (fun root stor
     ~newest_first:!entries ~encode) in
   check bool "restored saved inputs share content, not machine incarnation" true (restored = newest);
   check int "restore does not duplicate already retained nodes" 129
-    (Array.length (Sys.readdir (Filename.concat root "sequences")));
+    (count_files (Filename.concat root "sequences"));
   let cold = Store.create ~root in
   let expected = List.rev !entries |> List.map encode |> String.concat "" in
   check string "all records survive a cold reader" expected (unwrap (Store.read_jsonl cold newest.reference)))

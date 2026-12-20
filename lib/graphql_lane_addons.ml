@@ -2039,8 +2039,12 @@ let make_fields ~authorize =
   in
   [ Schema.io_field "laneAddons"
       ~typ:(Schema.non_null addons_result_typ)
-      ~args:Arg.[ Arg.arg "instanceId" ~typ:Arg.string ]
-      ~resolve:(fun info () instance_id ->
+      ~args:
+        Arg.
+          [ Arg.arg "instanceId" ~typ:Arg.string
+          ; Arg.arg "includeRetained" ~typ:Arg.bool
+          ]
+      ~resolve:(fun info () instance_id include_retained ->
         match authorize info.ctx ~parent:"Query" ~field:"laneAddons" with
         | Error err -> Error err
         | Ok auth -> (
@@ -2050,8 +2054,40 @@ let make_fields ~authorize =
             | Some _ | None -> (
                 match run_inspect auth ~instance_id with
                 | Error err -> Error err
-                | Ok (Ok snap) -> Ok (addons_as_snapshot snap)
-                | Ok (Error msg) -> Ok (addons_as_unavailable msg))))
+                | Ok (Error msg) -> Ok (addons_as_unavailable msg)
+                | Ok (Ok snap) ->
+                    let include_retained =
+                      Option.value ~default:true include_retained
+                    in
+                    let snap =
+                      if include_retained || Option.is_some instance_id then snap
+                      else
+                        let live_instances =
+                          List.filter
+                            (fun (i : instance_view) ->
+                              i.iv_runtime_presence = Larp_live)
+                            snap.sn_instances
+                        in
+                        let live_prefixes =
+                          List.map
+                            (fun (i : instance_view) -> i.iv_instance_id ^ "/")
+                            live_instances
+                        in
+                        let live_rows =
+                          List.filter
+                            (fun (r : Lane_addon_types.row) ->
+                              List.exists
+                                (fun prefix ->
+                                  String.starts_with ~prefix r.id)
+                                live_prefixes)
+                            snap.sn_rows
+                        in
+                        { snap with
+                          sn_instances = live_instances
+                        ; sn_rows = live_rows
+                        }
+                    in
+                    Ok (addons_as_snapshot snap))))
   ; Schema.io_field "laneAddonAsks"
       ~typ:(Schema.non_null asks_result_typ)
       ~args:

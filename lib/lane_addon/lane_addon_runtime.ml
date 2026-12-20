@@ -3453,7 +3453,21 @@ let inventory_issue_message (issue : inventory_issue) =
 let configuration_application m ~(reading : configuration_reading)
     ~(inventory : inventory option) (d : Lane_addon_config.declaration) =
   match inventory with
-  | None -> Lane_addon_application.Unknown ["Application tracking requires operator access"]
+  | None ->
+      let live_running =
+        Hashtbl.to_seq_values m.entries
+        |> Seq.exists (fun (e : entry) ->
+          e.running && e.started && not e.stopping
+          && match e.configuration with
+             | Some owner -> owner.id = d.id || owner.source_path = d.source_path
+             | None -> false)
+      in
+      let status_note =
+        if not d.enabled then "비활성 선언 (상세 실행 이력은 운영자 권한 필요)"
+        else if live_running then "활성 워커 실행 중 (세부 이력은 운영자 권한 필요)"
+        else "실행 이력 요약 (전체 추적은 운영자 권한 필요)"
+      in
+      Lane_addon_application.Unknown [status_note]
   | Some inventory ->
       let workers = inventory.instances |> List.filter_map (fun (item : inventory_instance) ->
         match item.configuration with

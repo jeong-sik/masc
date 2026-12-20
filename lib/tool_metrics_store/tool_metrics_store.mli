@@ -40,6 +40,10 @@ val iter_all :
   f:(row -> (unit, string) result) ->
   (int, string) result
 
+(** Summary, recent and series readers treat a missing database as empty.
+    A broken link, an invalid parent, or a file that cannot be read returns
+    [Error]. A nonpositive recent limit needs no database access. *)
+
 val read_recent :
   masc_root:string ->
   ?since_ts:float ->
@@ -85,8 +89,8 @@ val observe_series :
   ?tool_name:string -> unit -> (series_observation, string) result
 (** The series and its exact next row-admission/expiry or bucket-label
     deadline, read from one SQLite snapshot. A missing database yields an
-    empty series with the next bucket deadline. This retains no connection
-    or timer after returning; a mounted streaming caller owns the deadline.
+    empty series with the next bucket deadline. The reader may pool a
+    connection. A mounted streaming caller owns the deadline and timer.
     Like {!read_series}, run this off the Eio event loop. *)
 
 val summary : masc_root:string -> (summary, string) result

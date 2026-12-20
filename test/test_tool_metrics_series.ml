@@ -932,6 +932,44 @@ let test_read_series_without_a_database_is_empty_and_creates_none () =
       (Sys.file_exists (Tool_metrics_store.database_path ~masc_root)))
 ;;
 
+let test_unreadable_store_is_not_an_empty_window () =
+  with_masc_root (fun ~masc_root ->
+    let window =
+      window_exn ~since:utc_midnight ~until:(utc_midnight +. hour) ~width:S.Hour ~offset:0
+    in
+    let require_error label result =
+      match result with
+      | Error _ -> ()
+      | Ok _ -> Alcotest.failf "%s hid the path failure" label
+    in
+    let check_broken () =
+      let module Store = Tool_metrics_store in
+      require_error "series" (Store.read_series ~masc_root ~window ());
+      require_error "recent" (Store.read_recent ~masc_root ~n:1 ());
+      require_error "summary" (Store.summary ~masc_root)
+    in
+    (* Prime an absent-store cache entry before the path becomes invalid. *)
+    ignore (read_series_exn ~masc_root ~window ());
+    Out_channel.with_open_bin masc_root (fun _ -> ());
+    check_broken ();
+    Sys.remove masc_root;
+    let dangling path =
+      Unix.symlink (path ^ ".missing") path;
+      Fun.protect ~finally:(fun () -> Unix.unlink path) check_broken
+    in
+    dangling masc_root;
+    Unix.mkdir masc_root 0o700;
+    let path = Tool_metrics_store.database_path ~masc_root in
+    dangling path;
+    Unix.mkdir path 0o700;
+    check_broken ();
+    Unix.rmdir path;
+    insert_exn ~masc_root ~record_id:"after-repair" ~ts:utc_midnight
+      ~tool_name:"read" ~disposition:"completed" 10.;
+    let series = read_series_exn ~masc_root ~window () in
+    Alcotest.(check int) "the repaired store is observed" 1 series.total.call_count)
+;;
+
 let sliding_exn ~span_s ~until ~width ~offset =
   match S.sliding_window ~span_s ~until ~width ~utc_offset_min:offset with
   | Ok window -> window
@@ -1133,6 +1171,8 @@ let () =
             test_read_series_without_a_database_is_empty_and_creates_none
         ; Alcotest.test_case "deadline follows actual filtered rows without new writes" `Quick
             test_snapshot_deadlines_follow_actual_filtered_rows
+        ; Alcotest.test_case "a blocked store never returns an empty read" `Quick
+            test_unreadable_store_is_not_an_empty_window
         ; Alcotest.test_case "missing store has only a bucket deadline" `Quick
             test_missing_store_observation_has_only_bucket_deadline
         ; Alcotest.test_case "read_series caches within deadline and invalidates on insert" `Quick

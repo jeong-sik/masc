@@ -24,6 +24,11 @@
 
 val read :
   base_path:string -> keeper_name:string -> token_env:string -> (string, string) result
-(** The key's value, or the words that refuse it. The words name the entry
-    and say what to do, so the model can tell the operator. A refusal is the
-    caller's to record as a policy rejection: nothing was sent. *)
+(** The key's value, or the words that refuse it. When the commands of this
+    Keeper's runtime do not receive the entry, the words say what to do: set
+    the entry in this Keeper's own secrets and, on a remote_ssh Keeper, that
+    a shared entry reaches the commands only when the endpoint's allowlist
+    lists the name. They are the same whether the shared store holds the
+    entry or not, so a refusal tells this Keeper nothing about what the
+    shared store holds. A refusal is the caller's to record as a policy
+    rejection: nothing was sent. *)

@@ -443,7 +443,8 @@ let test_a_read_without_a_key_is_refused_and_names_the_entry () =
   seed_keeper ~base_path ();
   let transport, sent = recording (fun () -> ok 200 "{}") in
   check str "a docker Keeper holds no key"
-    "This Keeper holds no ACME_API_KEY: set `ACME_API_KEY` in this Keeper's secrets."
+    "This Keeper's commands do not receive ACME_API_KEY, so set `ACME_API_KEY` in this Keeper's \
+     own secrets."
     (refused (handle ~base_path ~transport (read "whoami" ())));
   set_key ~base_path Projection.Keeper_secret "";
   check str "a key that is set but empty"
@@ -453,9 +454,9 @@ let test_a_read_without_a_key_is_refused_and_names_the_entry () =
   seed_keeper ~base_path ~profile:"remote_ssh" ~remote_endpoint:"box" ();
   seed_endpoint ~base_path ~env_allowlist:[];
   check str "a remote_ssh Keeper is told where a shared entry has to be listed"
-    "This Keeper holds no ACME_API_KEY: set `ACME_API_KEY` in this Keeper's secrets. This \
-     Keeper's commands run on a remote_ssh endpoint, which receives a shared entry only when \
-     its env_allowlist lists the name."
+    "This Keeper's commands do not receive ACME_API_KEY, so set `ACME_API_KEY` in this Keeper's \
+     own secrets. On a remote_ssh Keeper a shared entry reaches the commands only when the \
+     endpoint's env_allowlist lists the name."
     (refused (handle ~base_path ~transport (read "whoami" ())));
   check int "nothing was sent" 0 (sent_count sent)
 ;;
@@ -648,13 +649,22 @@ let test_the_key_is_the_one_this_keepers_commands_receive () =
   seed_endpoint ~base_path ~env_allowlist:[ "TERM" ];
   set_key ~base_path Projection.Shared_secret key;
   let transport, sent = recording (fun () -> ok 200 "{}") in
-  check bool "a shared key the endpoint does not list is refused, and the refusal says why" true
-    (contains
-       ~needle:
-         "ACME_API_KEY is set in the shared secrets. This Keeper's commands run on a remote_ssh \
-          endpoint, which receives a shared entry only when its env_allowlist lists the name, \
-          and it does not list this one."
-       (refused (handle ~base_path ~transport (read "whoami" ()))));
+  let refusal_with_shared_entry = refused (handle ~base_path ~transport (read "whoami" ())) in
+  check str "a shared key the endpoint does not list is refused, and the refusal says what to do"
+    "This Keeper's commands do not receive ACME_API_KEY, so set `ACME_API_KEY` in this Keeper's \
+     own secrets. On a remote_ssh Keeper a shared entry reaches the commands only when the \
+     endpoint's env_allowlist lists the name."
+    refusal_with_shared_entry;
+  (* The same words when the store holds no entry at all. A refusal tells
+     this Keeper nothing about what the shared store holds or about what the
+     endpoint's allowlist lacks. *)
+  unset_key ~base_path Projection.Shared_secret;
+  check str "the same words whether the shared store holds the entry or not"
+    refusal_with_shared_entry (refused (handle ~base_path ~transport (read "whoami" ())));
+  check bool "nothing of the shared store or of the allowlist" true
+    (absent ~needle:"shared secrets" refusal_with_shared_entry
+    && absent ~needle:"does not list" refusal_with_shared_entry);
+  set_key ~base_path Projection.Shared_secret key;
   check int "nothing was sent" 0 (sent_count sent);
   set_key ~base_path Projection.Keeper_secret own_value;
   ignore (completed (handle ~base_path ~transport (read "whoami" ())));
@@ -669,9 +679,10 @@ let test_the_key_is_the_one_this_keepers_commands_receive () =
   seed_keeper ~base_path ~profile:"microvm" ();
   set_key ~base_path Projection.Shared_secret key;
   let transport, sent = recording (fun () -> ok 200 "{}") in
-  check bool "a shared key is refused for a micro_vm Keeper" true
-    (contains ~needle:"a micro_vm Keeper's commands receive no secret entry"
-       (refused (handle ~base_path ~transport (read "whoami" ()))));
+  check str "a shared key is refused for a micro_vm Keeper"
+    "This Keeper's commands do not receive ACME_API_KEY, so set `ACME_API_KEY` in this Keeper's \
+     own secrets."
+    (refused (handle ~base_path ~transport (read "whoami" ())));
   check int "nothing was sent" 0 (sent_count sent);
   set_key ~base_path Projection.Keeper_secret own_value;
   ignore (completed (handle ~base_path ~transport (read "whoami" ())));

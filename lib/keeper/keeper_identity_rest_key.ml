@@ -73,26 +73,41 @@ let shared_received ~base_path ~keeper_name ~token_env =
   | Named endpoint ->
     (match Keeper_sandbox_ssh.admitted_secret_name ~endpoint token_env with
      | true -> Ok ()
-     | false ->
-       Error
-         (Printf.sprintf
-            "%s is set in the shared secrets. This Keeper's commands run on a remote_ssh \
-             endpoint, which receives a shared entry only when its env_allowlist lists the \
-             name, and it does not list this one. Add the name to the endpoint's \
-             env_allowlist, or set `%s` in this Keeper's own secrets."
-            token_env token_env))
-  | No_name ->
+     | false -> Error ())
+  | No_name | Unknown _ -> Error ()
+
+(* What to do when the commands of this Keeper's runtime do not receive the
+   entry: set it in the Keeper's own secrets, which are read on every
+   runtime. On a remote_ssh Keeper a shared entry has a second way, through
+   the endpoint's allowlist. The words say only that. Whether the shared
+   store holds the entry, and whether the allowlist lists its name, is not
+   this Keeper's to learn from a refusal, so the words are the same whether
+   the store holds it or not. *)
+let not_received ~base_path ~keeper_name ~token_env =
+  let second_way =
+    match commands_receive ~base_path ~keeper_name with
+    | Named _ ->
+      " On a remote_ssh Keeper a shared entry reaches the commands only when the \
+       endpoint's env_allowlist lists the name."
+    | Every_name | No_name | Unknown _ -> ""
+  in
+  Printf.sprintf "This Keeper's commands do not receive %s, so set `%s` in this Keeper's own secrets.%s"
+    token_env token_env second_way
+
+(* The value of an entry the read may use, when a header can carry it. *)
+let usable ~token_env value =
+  if String.trim value = "" then
+    Error (Printf.sprintf "%s is set in this Keeper's secrets but is empty: put the key there." token_env)
+  else if String.exists (fun c -> Char.Ascii.is_control c) value then
+    (* The secret store refuses a value with CR, LF or NUL and admits any
+       other control character. A header line cannot carry one, so the key
+       is refused here, before anything is sent. *)
     Error
       (Printf.sprintf
-         "%s is set in the shared secrets, and a micro_vm Keeper's commands receive no secret \
-          entry. Set `%s` in this Keeper's own secrets."
-         token_env token_env)
-  | Unknown detail ->
-    Error
-      (Printf.sprintf
-         "%s is set in the shared secrets, and whether this Keeper's commands receive it cannot \
-          be told: %s. Set `%s` in this Keeper's own secrets."
-         token_env detail token_env)
+         "%s holds a control character, which cannot travel in an HTTP header. Put the key in \
+          this Keeper's secrets without one."
+         token_env)
+  else Ok value
 
 let read ~base_path ~keeper_name ~token_env =
   match reserved token_env with
@@ -101,33 +116,12 @@ let read ~base_path ~keeper_name ~token_env =
     (match Projection.env_entry_for_keeper ~base_path ~keeper_name token_env with
      | Error detail ->
        Error (Printf.sprintf "This Keeper's secrets cannot be read, so %s cannot be read: %s" token_env detail)
-     | Ok None ->
-       (* Where the entry has to go for this Keeper's commands to receive
-          it is worth saying only where that is not simply its own
-          secrets. *)
-       let where =
-         match commands_receive ~base_path ~keeper_name with
-         | Named _ ->
-           " This Keeper's commands run on a remote_ssh endpoint, which receives a shared entry \
-            only when its env_allowlist lists the name."
-         | Every_name | No_name | Unknown _ -> ""
-       in
-       Error (Printf.sprintf "This Keeper holds no %s: set `%s` in this Keeper's secrets.%s" token_env token_env where)
-     | Ok (Some { value; _ }) when String.trim value = "" ->
-       Error (Printf.sprintf "%s is set in this Keeper's secrets but is empty: put the key there." token_env)
-     | Ok (Some { value; _ }) when String.exists (fun c -> Char.Ascii.is_control c) value ->
-       (* The secret store refuses a value with CR, LF or NUL and admits any
-          other control character. A header line cannot carry one, so the key
-          is refused here, before anything is sent. *)
-       Error
-         (Printf.sprintf
-            "%s holds a control character, which cannot travel in an HTTP header. Put the key \
-             in this Keeper's secrets without one."
-            token_env)
+     | Ok None -> Error (not_received ~base_path ~keeper_name ~token_env)
      | Ok (Some { value; scope }) ->
        (match scope with
-        | Projection.Keeper_secret -> Ok value
+        | Projection.Keeper_secret -> usable ~token_env value
         | Projection.Shared_secret ->
           (match shared_received ~base_path ~keeper_name ~token_env with
-           | Ok () -> Ok value
-           | Error message -> Error message)))
+           | Ok () -> usable ~token_env value
+           | Error () -> Error (not_received ~base_path ~keeper_name ~token_env))))
+;;

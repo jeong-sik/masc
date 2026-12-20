@@ -51,6 +51,11 @@ let catalog_models client =
 let model_json (model : Runtime_client_models.model) =
   `Assoc
     [ "id", `String model.id
+    ; "api_name", `String model.api_name
+    ; ( "reasoning_effort"
+      , match model.reasoning_effort with
+        | Some effort -> `String (Llm_provider.Reasoning_effort.to_string effort)
+        | None -> `Null )
     ; "max_context", `Int model.max_context
     ; ( "supports_image_input"
       , match model.supports_image_input with

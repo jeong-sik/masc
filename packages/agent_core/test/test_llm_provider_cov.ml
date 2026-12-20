@@ -1285,17 +1285,17 @@ let test_for_model_id_claude_sonnet_5 () =
 ;;
 
 let test_for_model_id_gpt5 () =
-  match Capabilities.for_model_id "gpt-5" with
+  match Capabilities.for_model_id "gpt-6.2-sol" with
   | Some c ->
-    Alcotest.(check (option int)) "1050K context" (Some 1_050_000) c.max_context_tokens
-  | None -> Alcotest.fail "expected Some for gpt-5"
+    Alcotest.(check (option int)) "500K context" (Some 500_000) c.max_context_tokens
+  | None -> Alcotest.fail "expected Some for gpt-6.2-sol"
 ;;
 
 let test_for_model_id_gpt41 () =
-  match Capabilities.for_model_id "gpt-4.1" with
+  match Capabilities.for_model_id "gpt-6.3-astra" with
   | Some c ->
-    Alcotest.(check (option int)) "1M context" (Some 1_000_000) c.max_context_tokens
-  | None -> Alcotest.fail "expected Some for gpt-4.1"
+    Alcotest.(check (option int)) "272K context" (Some 272_000) c.max_context_tokens
+  | None -> Alcotest.fail "expected Some for gpt-6.3-astra"
 ;;
 
 let test_for_model_id_gpt4o () =

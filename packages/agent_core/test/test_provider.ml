@@ -62,14 +62,14 @@ let test_pricing_sonnet () =
 ;;
 
 let test_pricing_gpt55 () =
-  let p = declared_pricing "gpt-5.5" in
-  Alcotest.(check (float 0.001)) "input/M" 5.0 p.input_per_million;
-  Alcotest.(check (float 0.001)) "output/M" 30.0 p.output_per_million;
+  let p = declared_pricing "gpt-6.2-sol" in
+  Alcotest.(check (float 0.001)) "input/M" 2.0 p.input_per_million;
+  Alcotest.(check (float 0.001)) "output/M" 10.0 p.output_per_million;
   Alcotest.(check (option (float 0.001)))
     "cache_write"
-    (Some 1.0)
+    (Some 1.25)
     p.cache_write_multiplier;
-  Alcotest.(check (option (float 0.001))) "cache_read" (Some 0.1) p.cache_read_multiplier
+  Alcotest.(check (option (float 0.001))) "cache_read" (Some 0.05) p.cache_read_multiplier
 ;;
 
 (* A model that declares base prices and no cache multipliers stays priced,

@@ -16,6 +16,10 @@ type long_context_pricing =
 type model_entry =
   { model_id : Model_identifiers.Model_id.t
   ; suggested_clients : suggested_client list
+  ; suggested_client_efforts : Reasoning_effort.t list
+    (** Optional effort rungs offered as distinct selectable profiles for
+        official clients in [suggested_clients]. Empty means offer the bare
+        model unparameterized. *)
   ; base_label : Capability_preset.t option
     (** Explicit model capability preset. Absence retains the existing
         provider-scoped or bare-row inheritance rules; unknown labels cannot

@@ -1031,18 +1031,18 @@ let derived_sibling_image_targets_of_runtime (rt : Runtime_instance.t)
          | Llm_provider.Provider_kind.Gemini ->
            [ Derived_sibling_in_turn
                { source_runtime = rt
-               ; model_id = "gemini-2.5-flash-image"
+               ; model_id = "gemini-3.1-flash-image"
                ; provider_id = "gemini-image"
                ; contract = Llm_provider.Capabilities.In_turn_gemini_modalities
-               ; label = pid ^ ".gemini-2.5-flash-image"
+               ; label = pid ^ ".gemini-3.1-flash-image"
                }
            ; Derived_sibling_images_endpoint
                { source_runtime = rt
-               ; model_id = "imagen-3.0-generate-002"
+               ; model_id = "imagen-4.0-generate-001"
                ; provider_id = "gemini-image"
                ; request_path = ""
                ; dialect = Llm_provider.Capabilities.Gemini_imagen_predict
-               ; label = pid ^ ".imagen-3.0-generate-002"
+               ; label = pid ^ ".imagen-4.0-generate-001"
                }
            ]
          | Llm_provider.Provider_kind.Glm ->
@@ -1060,20 +1060,20 @@ let derived_sibling_image_targets_of_runtime (rt : Runtime_instance.t)
             | Some "openrouter.ai" ->
               [ Derived_sibling_in_turn
                   { source_runtime = rt
-                  ; model_id = "google/gemini-2.5-flash-image"
+                  ; model_id = "google/gemini-3.1-flash-image"
                   ; provider_id = "openrouter-image"
                   ; contract = Llm_provider.Capabilities.In_turn_openai_chat_modalities
-                  ; label = pid ^ ".google/gemini-2.5-flash-image"
+                  ; label = pid ^ ".google/gemini-3.1-flash-image"
                   }
               ]
             | Some "api.openai.com" ->
               [ Derived_sibling_images_endpoint
                   { source_runtime = rt
-                  ; model_id = "gpt-image-1"
+                  ; model_id = "gpt-image-2"
                   ; provider_id = "openai-image"
                   ; request_path = "/images/generations"
                   ; dialect = Llm_provider.Capabilities.Openai_images_v1
-                  ; label = pid ^ ".gpt-image-1"
+                  ; label = pid ^ ".gpt-image-2"
                   }
               ]
             | Some ("api.z.ai" | "open.bigmodel.cn") ->
@@ -1126,7 +1126,7 @@ let image_generator_candidates_of
         | Some t -> [ t ]
         | None -> derived_sibling_image_targets_of_runtime rt)
      | None ->
-       (* Also match a derived sibling label such as "openai.gpt-image-1". *)
+       (* Also match a derived sibling label such as "openai.gpt-image-2". *)
        runtimes
        |> List.concat_map derived_sibling_image_targets_of_runtime
        |> List.filter (fun t -> String.equal (image_generator_target_label t) req_id)

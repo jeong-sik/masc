@@ -22,6 +22,7 @@ type named_provider = {id:string; display_name:string; model_key:string; origin:
   reasoning_effort:Llm_provider.Reasoning_effort.t option; wizard_default:bool option}
 type t = {choice:choice; model:string; context:int; tools:bool; streaming:bool;
   supports_image_input:bool option;
+  reasoning_effort:Llm_provider.Reasoning_effort.t option;
   transport:transport; canonical_spec:string; declared_provider_id:string option; requested_provider_id:string option;
   named_provider:named_provider option}
 type error = Invalid_spec of string
@@ -149,7 +150,7 @@ let[@warning "+9"] transport_json transport =
       |> fun fields -> `Assoc fields
 
 let[@warning "+9"] canonical_spec_of
-      ({ choice; model; context; tools; streaming; supports_image_input; transport;
+      ({ choice; model; context; tools; streaming; supports_image_input; reasoning_effort; transport;
          canonical_spec = _; declared_provider_id = _; requested_provider_id = _;
          named_provider } : t)
   =
@@ -158,10 +159,16 @@ let[@warning "+9"] canonical_spec_of
     "max_context",`Int context; "tools",`Bool tools; "streaming",`Bool streaming;
     "transport", transport_json transport]
     @ (match supports_image_input with None -> [] | Some value -> ["supports_image_input", `Bool value])
-    @ (match named_provider with None -> [] | Some named -> ["provider_id", `String named.id;
-        "model_key", `String named.model_key;
-        "reasoning_effort", (match named.reasoning_effort with None -> `Null
-          | Some effort -> `String (Llm_provider.Reasoning_effort.to_string effort))])))
+    @ (match named_provider with
+       | Some named -> ["provider_id", `String named.id;
+           "model_key", `String named.model_key;
+           "reasoning_effort", (match named.reasoning_effort with None -> `Null
+             | Some effort -> `String (Llm_provider.Reasoning_effort.to_string effort))]
+       | None ->
+           (match reasoning_effort with
+            | None -> []
+            | Some effort ->
+              ["reasoning_effort", `String (Llm_provider.Reasoning_effort.to_string effort)]))))
 
 let of_json ?home_dir = function
   | `Assoc fields when List.length fields = List.length (List.sort_uniq String.compare (List.map fst fields)) ->
@@ -180,7 +187,7 @@ let of_json ?home_dir = function
           "provider_declared";"reasoning_effort";"wizard_default"] else [])
       @ (if http choice then ["endpoint";"api_key_env";"credential_file";"provider_kind";"request_path"] else ["command"])
       @ (match choice with
-        | Claude_code | Codex -> ["account_home"]
+        | Claude_code | Codex -> ["account_home"; "reasoning_effort"]
         | Ollama | Llama_cpp | Vllm | Openai_compatible | Messages | Gemini | Vertex_gemini
         | Mistral_vibe | Kimi_acp | Antigravity_acp -> [])
       @ (match choice with
@@ -189,6 +196,11 @@ let of_json ?home_dir = function
         | Ollama | Llama_cpp | Vllm | Openai_compatible | Messages | Gemini | Vertex_gemini
         | Claude_code | Codex -> []) in
     let* () = if List.for_all (fun (key,_) -> List.mem key allowed) fields then Ok () else invalid "unexpected fields" in
+    let* reasoning_effort = match List.assoc_opt "reasoning_effort" fields with
+      | None | Some `Null -> Ok None
+      | Some (`String value) -> (match Llm_provider.Reasoning_effort.of_string value with
+          | Some effort -> Ok (Some effort) | None -> invalid "reasoning_effort")
+      | Some _ -> invalid "reasoning_effort" in
     let* named_provider = if not named then Ok None else (
       let* () = if List.mem_assoc "existing_provider_id" fields then invalid "provider selection" else Ok () in
       let* id = required fields "provider_id" in
@@ -202,11 +214,6 @@ let of_json ?home_dir = function
       let* display_name = required fields "provider_display_name" in
       let* model_key = required fields "model_key" in
       let* declared = bool fields "provider_declared" in
-      let* reasoning_effort = match List.assoc_opt "reasoning_effort" fields with
-        | None | Some `Null -> Ok None
-        | Some (`String value) -> (match Llm_provider.Reasoning_effort.of_string value with
-            | Some effort -> Ok (Some effort) | None -> invalid "reasoning_effort")
-        | Some _ -> invalid "reasoning_effort" in
       let* wizard_default = match List.assoc_opt "wizard_default" fields with
         | None -> Ok None | Some (`Bool value) -> Ok (Some value)
         | Some _ -> invalid "wizard_default" in
@@ -308,7 +315,7 @@ let of_json ?home_dir = function
         | Claude_code | Codex ->
           Ok None in
       Ok (Client {command;oauth;account_home})) in
-    let parsed = {choice;model;context;tools;streaming;supports_image_input;transport;
+    let parsed = {choice;model;context;tools;streaming;supports_image_input;reasoning_effort;transport;
       canonical_spec="";declared_provider_id=None;requested_provider_id;named_provider} in
     Ok {parsed with canonical_spec = canonical_spec_of parsed}
   | _ -> invalid "object or duplicate fields"
@@ -381,7 +388,9 @@ let same_selection left right =
       && a.reasoning_effort=b.reasoning_effort && a.wizard_default=b.wizard_default
     | None, Some _ | Some _, None -> false
   in
-  left.canonical_spec=right.canonical_spec && same_named_selection left.named_provider right.named_provider
+  left.canonical_spec=right.canonical_spec
+  && left.reasoning_effort=right.reasoning_effort
+  && same_named_selection left.named_provider right.named_provider
 let connection_matches spec (provider : Runtime_schema.provider) =
   let credential_matches expected = match expected, provider.credentials with
     | None, None -> true
@@ -495,8 +504,12 @@ let render ?include_provider ?wizard_default spec =
     | None,Some named -> Option.value named.wizard_default ~default:false in
   let provider = provider_id spec in
   let hash = answers_hash (Yojson.Safe.to_string (`List [`String provider; `String spec.canonical_spec])) in
+  let model_stem = match spec.reasoning_effort with
+    | None -> model_id_text spec.model
+    | Some effort ->
+      model_id_text spec.model ^ "-" ^ Llm_provider.Reasoning_effort.to_string effort in
   let model_key = match spec.named_provider with
-    | None -> model_id_text spec.model ^ "_" ^ hash
+    | None -> model_stem ^ "_" ^ hash
     | Some named -> provider ^ "-" ^ named.model_key in
   let runtime_id = provider ^ "." ^ model_key in
   let display_name = match spec.named_provider with None -> provider | Some named -> named.display_name in
@@ -536,10 +549,13 @@ let render ?include_provider ?wizard_default spec =
     | Some (File_reference path) -> table [Runtime_toml_namespace.(key Providers);provider;"credentials"] ["type",`String "file";"path",`String path]
     | Some (Env_reference name) -> table [Runtime_toml_namespace.(key Providers);provider;"credentials"] ["type",`String "env";"key",`String name]
     | None -> "") in
-  let reasoning = match spec.named_provider with
-    | Some {reasoning_effort=Some effort;_} -> ["thinking-support",`Bool true;
+  let effective_effort = match spec.named_provider with
+    | Some {reasoning_effort = Some _ as effort; _} -> effort
+    | None | Some {reasoning_effort = None; _} -> spec.reasoning_effort in
+  let reasoning = match effective_effort with
+    | Some effort -> ["thinking-support",`Bool true;
         "reasoning-effort",`String (Llm_provider.Reasoning_effort.to_string effort)]
-    | None | Some {reasoning_effort=None;_} -> [] in
+    | None -> [] in
   let model_fields = ["api-name",`String spec.model;"tools-support",`Bool spec.tools;"streaming",`Bool spec.streaming]
     @ (match spec.named_provider with
        | None -> [Runtime_number_key.(name Max_context),`Int spec.context]

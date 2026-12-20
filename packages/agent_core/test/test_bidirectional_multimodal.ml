@@ -283,11 +283,6 @@ let test_models_toml_image_output_contracts () =
       caps.image_output
   in
   check_row "gemini-image" "gemini-3.1-flash-image" Cap.In_turn_gemini_modalities;
-  check_row "gemini-image" "gemini-2.5-flash-image" Cap.In_turn_gemini_modalities;
-  check_row
-    "gemini-image"
-    "imagen-3.0-generate-002"
-    (Cap.Endpoint_images_api Cap.Gemini_imagen_predict);
   check_row
     "gemini-image"
     "imagen-4.0-generate-001"
@@ -298,20 +293,16 @@ let test_models_toml_image_output_contracts () =
     (Cap.Endpoint_images_api Cap.Openai_images_v1);
   check_row
     "openai-image"
-    "gpt-image-1"
+    "gpt-image-2.6-flare"
+    (Cap.Endpoint_images_api Cap.Openai_images_v1);
+  check_row
+    "openai-image"
+    "gpt-image-2.6-sunburst"
     (Cap.Endpoint_images_api Cap.Openai_images_v1);
   check_row
     "zai-image"
     "glm-image"
     (Cap.Endpoint_images_api Cap.Zai_images_v4);
-  check_row
-    "zai-image"
-    "cogview-4-250304"
-    (Cap.Endpoint_images_api Cap.Zai_images_v4);
-  check_row
-    "openrouter-image"
-    "google/gemini-2.5-flash-image"
-    Cap.In_turn_openai_chat_modalities;
   check_row
     "openrouter-image"
     "google/gemini-3.1-flash-image"
@@ -1126,7 +1117,7 @@ let test_image_gen_dialects_pure () =
     PC.make
       ~kind:PC.Gemini
       ~provider_id:"gemini-image"
-      ~model_id:"imagen-3.0-generate-002"
+      ~model_id:"imagen-4.0-generate-001"
       ~base_url:"https://generativelanguage.googleapis.com/v1beta"
       ~request_path:""
       ~model_capabilities_override:
@@ -1204,7 +1195,7 @@ let test_image_gen_dialects_pure () =
   check
     string
     "imagen predict url"
-    "https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict"
+    "https://generativelanguage.googleapis.com/v1beta/models/imagen-4.0-generate-001:predict"
     (Image_gen.request_url ~dialect:Cap.Gemini_imagen_predict ~config:imagen_cfg);
   check
     (option string)

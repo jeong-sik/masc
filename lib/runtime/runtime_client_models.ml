@@ -10,6 +10,8 @@ type client =
 
 type model =
   { id : string
+  ; api_name : string
+  ; reasoning_effort : Llm_provider.Reasoning_effort.t option
   ; max_context : int
   ; supports_image_input : bool option
   }
@@ -59,6 +61,15 @@ let context ?(prefer_bare = false) model entries =
     |> List.sort_uniq Int.compare in
   match contexts with [ context ] -> Some context | [] | _ :: _ -> None
 
+let client_efforts ~prefer_bare model entries =
+  let values = exact_entries ~prefer_bare model entries
+    |> List.map (fun (entry : Catalog.model_entry) -> entry.suggested_client_efforts)
+    |> List.sort_uniq (List.compare Llm_provider.Reasoning_effort.compare) in
+  match values with
+  | [ efforts ] -> Some efforts
+  | [] -> Some []
+  | _ :: _ :: _ -> None
+
 let models client catalog =
   let entries = entries client catalog in
   (* Bare rows describe the native Codex client; a provider-scoped row is a
@@ -70,7 +81,19 @@ let models client catalog =
   entries
   |> List.map (fun (entry : Catalog.model_entry) -> Model_id.to_string entry.model_id)
   |> List.sort_uniq String.compare
-  |> List.filter_map (fun id ->
-       Option.map (fun max_context ->
-           { id; max_context; supports_image_input = image_input ~prefer_bare id entries })
-         (context ~prefer_bare id entries))
+  |> List.concat_map (fun api_name ->
+       match context ~prefer_bare api_name entries, client_efforts ~prefer_bare api_name entries with
+       | Some max_context, Some efforts ->
+         let supports_image_input = image_input ~prefer_bare api_name entries in
+         (match efforts with
+          | [] ->
+            [ { id = api_name; api_name; reasoning_effort = None; max_context; supports_image_input } ]
+          | _ :: _ ->
+            List.map (fun effort ->
+              { id = api_name ^ "-" ^ Llm_provider.Reasoning_effort.to_string effort
+              ; api_name
+              ; reasoning_effort = Some effort
+              ; max_context
+              ; supports_image_input
+              }) efforts)
+       | None, _ | _, None -> [])

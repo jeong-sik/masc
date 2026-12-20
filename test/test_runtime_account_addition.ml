@@ -23,8 +23,18 @@ wizard-default = true
 |}
 
 let catalog =
-  [ { M.id = "claude-opus-5-5"; max_context = 1_000_000; supports_image_input = Some true }
-  ; { M.id = "claude-sonnet-5-5"; max_context = 1_000_000; supports_image_input = None }
+  [ { M.id = "claude-opus-5-5"
+    ; api_name = "claude-opus-5-5"
+    ; reasoning_effort = None
+    ; max_context = 1_000_000
+    ; supports_image_input = Some true
+    }
+  ; { M.id = "claude-sonnet-5-5"
+    ; api_name = "claude-sonnet-5-5"
+    ; reasoning_effort = None
+    ; max_context = 1_000_000
+    ; supports_image_input = None
+    }
   ]
 
 let new_home = "/srv/accounts/claude-new"
@@ -147,6 +157,81 @@ let test_a_selection_outside_the_catalog_is_refused () =
   Alcotest.(check string) "a home that is not absolute" "invalid"
     (refusal (addition ~account_home:"accounts/claude" [ "claude-opus-5-5" ]))
 
+let test_codex_catalog_offers_only_6_2_sol_and_6_3_astra_low_medium_high () =
+  let codex_catalog =
+    match Llm_provider.Model_catalog.load_default () with
+    | Ok catalog -> M.models M.Codex catalog
+    | Error detail -> Alcotest.fail detail
+  in
+  Alcotest.(check (list string)) "codex offers only 6.2-sol and 6.3-astra low/medium/high"
+    [ "gpt-6.2-sol"; "gpt-6.3-astra-low"; "gpt-6.3-astra-medium"; "gpt-6.3-astra-high" ]
+    (List.map (fun (model : M.model) -> model.id) codex_catalog);
+  let addition =
+    match
+      A.make ~client:M.Codex ~account_home:"/srv/accounts/codex-new" ~catalog:codex_catalog
+        [ "gpt-6.2-sol"; "gpt-6.3-astra-low"; "gpt-6.3-astra-medium"; "gpt-6.3-astra-high" ]
+    with
+    | Ok addition -> addition
+    | Error error -> Alcotest.fail (A.error_message error)
+  in
+  let config = parsed (added_text addition existing) in
+  let provider_id = A.provider_id addition in
+  let bindings =
+    List.filter (fun (b : Runtime_schema.binding) -> String.equal b.provider_id provider_id)
+      config.bindings
+  in
+  let resolved =
+    List.map (fun (b : Runtime_schema.binding) ->
+      let model =
+        List.find (fun (m : Runtime_schema.model_spec) -> String.equal m.id b.model_id)
+          config.models
+      in
+      model.api_name, model.reasoning_effort)
+      bindings
+  in
+  Alcotest.(check (list (pair string (option string))))
+    "each profile keeps the raw api-name and requested effort"
+    [ "gpt-6.2-sol", None
+    ; "gpt-6.3-astra", Some "low"
+    ; "gpt-6.3-astra", Some "medium"
+    ; "gpt-6.3-astra", Some "high"
+    ]
+    (List.map (fun (api_name, effort) ->
+       api_name, Option.map Llm_provider.Reasoning_effort.to_string effort) resolved)
+
+let test_conflicting_suggested_client_efforts_drop_the_row () =
+  let raw =
+    {|[[models]]
+model_id = "claude-opus-5-5"
+provider_name = "p1"
+suggested_clients = ["claude_code"]
+max_context_tokens = 200000
+
+[[models]]
+model_id = "claude-sonnet-5-5"
+provider_name = "p1"
+suggested_clients = ["claude_code"]
+suggested_client_efforts = ["low"]
+max_context_tokens = 200000
+
+[[models]]
+model_id = "claude-sonnet-5-5"
+provider_name = "p2"
+suggested_clients = ["claude_code"]
+suggested_client_efforts = ["high"]
+max_context_tokens = 200000
+|}
+  in
+  let catalog =
+    match Llm_provider.Model_catalog.of_toml_string ~source:"conflicting client efforts" raw with
+    | Ok catalog -> M.models M.Claude_code catalog
+    | Error detail -> Alcotest.fail detail
+  in
+  Alcotest.(check (list string))
+    "a model whose rows disagree on suggested_client_efforts is omitted"
+    [ "claude-opus-5-5" ]
+    (List.map (fun (model : M.model) -> model.id) catalog)
+
 let () =
   Alcotest.run "runtime_account_addition"
     [ ( "add"
@@ -159,5 +244,9 @@ let () =
             test_a_model_table_written_by_hand_is_named
         ; Alcotest.test_case "a selection outside the catalog is refused" `Quick
             test_a_selection_outside_the_catalog_is_refused
+        ; Alcotest.test_case "codex catalog offers only 6.2-sol and 6.3-astra low/medium/high" `Quick
+            test_codex_catalog_offers_only_6_2_sol_and_6_3_astra_low_medium_high
+        ; Alcotest.test_case "conflicting suggested_client_efforts drop the row" `Quick
+            test_conflicting_suggested_client_efforts_drop_the_row
         ] )
     ]

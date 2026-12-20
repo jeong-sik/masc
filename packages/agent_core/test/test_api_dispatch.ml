@@ -85,8 +85,8 @@ let test_pricing_known_models () =
   check (float 0.01) "opus input" 4.0 p_opus.input_per_million;
   let p_gpt4o = declared_pricing "gpt" in
   check (float 0.01) "gpt4o input" 2.5 p_gpt4o.input_per_million;
-  let p_mini = declared_pricing "gpt-mini" in
-  check (float 0.01) "mini input" 0.15 p_mini.input_per_million;
+  let p_mini = declared_pricing "gpt-6.2-sol" in
+  check (float 0.01) "sol input" 2.0 p_mini.input_per_million;
   (* The case needs a row priced at zero that declares no cache multipliers,
      so that Some {0.;0.;None;None} is distinguishable from the None the
      assertion below expects. "qwen3.5-35b" was that row and left the

@@ -490,6 +490,7 @@ supports_tools = true
 model_id = "family-v1"
 supports_tools = false
 suggested_clients = ["codex"]
+suggested_client_efforts = ["low", "medium", "high"]
 |} in
   List.iter (fun declarations ->
     let catalog = catalog_of_toml ~source:"exact catalog identity" (owner ^ declarations) in
@@ -508,7 +509,8 @@ suggested_clients = ["codex"]
     let row = match lookup "family-v1" with
       | Some row -> row | None -> Alcotest.fail "declared row absent" in
     Alcotest.(check bool) "suggestion metadata remains explicit" true
-      (row.suggested_clients = [Model_catalog.Codex]);
+      (row.suggested_clients = [Model_catalog.Codex]
+       && row.suggested_client_efforts = [Reasoning_effort.Low; Reasoning_effort.Medium; Reasoning_effort.High]);
     let visible = Model_catalog.model_entries_for_provider catalog
       ~provider:(Declared_provider "owner-alias") in
     Alcotest.(check (list string)) "enumeration and lookup share exact ownership" ["family"]
@@ -522,6 +524,10 @@ let test_retired_prefix_keys_and_invalid_client_tags_are_rejected () =
     [ "[[models]]\nid_prefix = \"legacy\"\n"
     ; "[[models]]\nmodel_id = \"m\"\nsuggested_clients = [\"unknown\"]\n"
     ; "[[models]]\nmodel_id = \"m\"\nsuggested_clients = [\"codex\", \"codex\"]\n"
+    ; "[[models]]\nmodel_id = \"m\"\nsuggested_clients = [\"codex\"]\nsuggested_client_efforts = []\n"
+    ; "[[models]]\nmodel_id = \"m\"\nsuggested_client_efforts = [\"low\"]\n"
+    ; "[[models]]\nmodel_id = \"m\"\nsuggested_clients = [\"codex\"]\nsuggested_client_efforts = [\"bogus\"]\n"
+    ; "[[models]]\nmodel_id = \"m\"\nsuggested_clients = [\"codex\"]\nsuggested_client_efforts = [\"low\", \"low\"]\n"
     ; "[[providers]]\ncapabilities_base = \"models_only\"\nid=\"owner\"\nkind=\"anthropic\"\nbase_url=\"https://example.invalid\"\nrequest_path=\"/v1/messages\"\nauth=\"none\"\nserves_bare_rows=[\"family\"]\n"
     ]
 ;;

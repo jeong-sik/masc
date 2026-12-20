@@ -423,6 +423,8 @@ def catalog_models(binary, choice):
         # The binary's client catalog owns the window: its rows are verified
         # client metadata, so the wizard trusts the stated context as-is.
         return [dict(id=row['id'], label=row.get('label', row['id']), context=row['max_context'],
+                     api_name=row.get('api_name') or row['id'],
+                     reasoning_effort=row.get('reasoning_effort'),
                      supports_image_input=row.get('supports_image_input'),
                      release=row.get('release'))
                 for row in rows if isinstance(row, dict) and model_text(row.get('id'))
@@ -527,7 +529,10 @@ def select_model(binary, choice, endpoint='', api_key_env='', timeout=10):
                 context = int(answer)
             else:
                 print('Enter the documented token count using digits greater than zero, without commas or units; or q to cancel.', file=sys.stderr)
-    result = dict(model=model, max_context=context)
+    api_model = (selected.get('api_name') or model) if selected else model
+    result = dict(model=api_model, max_context=context)
+    if selected and isinstance(selected.get('reasoning_effort'), str):
+        result['reasoning_effort'] = selected['reasoning_effort']
     if selected and type(selected.get('supports_image_input')) is bool:
         result['supports_image_input'] = selected['supports_image_input']
     return result
@@ -1586,7 +1591,7 @@ def source_models(binary, source, timeout, refresh=False, base_path=None):
     for row in rows:
         # Rejoin even catalog suggestions through this connection's publisher;
         # never retain evidence from an unrelated transport-compatible source.
-        row['release'] = release_metadata(source, row['id'])
+        row['release'] = release_metadata(source, row.get('api_name') or row['id'])
     rows.sort(key=lambda row: (not bool(row.get('existing')), not recently_released(row)))
     return rows, origin
 
@@ -1671,16 +1676,19 @@ def resolve_model_spec(source, model, timeout, binary=None, base_path=None):
         while not positive_integer(context):
             answer = ask_text('Configured context tokens (for example, 8192 only if your server declares that limit)')
             context = int(answer) if answer.isascii() and answer.isdigit() else None
-    spec = dict(choice=choice, model=model['id'], max_context=context, tools=True,
+    api_model = model.get('api_name') or model['id']
+    spec = dict(choice=choice, model=api_model, max_context=context, tools=True,
                 streaming=choice in ('claude_code', 'codex',
                                      'mistral_vibe', 'kimi_acp', 'antigravity_acp'))
+    if isinstance(model.get('reasoning_effort'), str):
+        spec['reasoning_effort'] = model['reasoning_effort']
     if type(image_input) is bool:
         spec['supports_image_input'] = image_input
     if choice in ('claude_code', 'codex') and binary:
         # Refresh may provide context without media metadata. Join only the
         # selected native client's exact model, leaving unknowns undeclared.
         catalog = next((row for row in catalog_models(binary, choice)
-                        if row['id'] == model['id']), None)
+                        if row['id'] == model['id'] or row.get('api_name') == api_model), None)
         if catalog and type(catalog.get('supports_image_input')) is bool:
             spec['supports_image_input'] = catalog['supports_image_input']
     if CHOICES[choice][1] is None:

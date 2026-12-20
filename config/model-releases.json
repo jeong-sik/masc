@@ -58,39 +58,6 @@
     },
     {
       "publisher": "openai",
-      "model_id": "gpt-5.6-sol",
-      "release": {
-        "status": "official_release",
-        "released_on": "2026-07-09",
-        "kind": "general_availability",
-        "source_url": "https://openai.com/index/gpt-5-6/",
-        "checked_on": "2026-09-10"
-      }
-    },
-    {
-      "publisher": "openai",
-      "model_id": "gpt-5.6-terra",
-      "release": {
-        "status": "official_release",
-        "released_on": "2026-07-09",
-        "kind": "general_availability",
-        "source_url": "https://openai.com/index/gpt-5-6/",
-        "checked_on": "2026-09-10"
-      }
-    },
-    {
-      "publisher": "openai",
-      "model_id": "gpt-5.6-luna",
-      "release": {
-        "status": "official_release",
-        "released_on": "2026-07-09",
-        "kind": "general_availability",
-        "source_url": "https://openai.com/index/gpt-5-6/",
-        "checked_on": "2026-09-10"
-      }
-    },
-    {
-      "publisher": "openai",
       "model_id": "gpt-6-astra",
       "release": {
         "status": "official_release",
@@ -131,6 +98,39 @@
         "kind": "general_availability",
         "source_url": "https://openai.com/products/release-notes/",
         "checked_on": "2026-10-27"
+      }
+    },
+    {
+      "publisher": "openai",
+      "model_id": "gpt-6.2-sol",
+      "release": {
+        "status": "official_release",
+        "released_on": "2026-11-17",
+        "kind": "general_availability",
+        "source_url": "https://openai.com/products/release-notes/",
+        "checked_on": "2026-12-20"
+      }
+    },
+    {
+      "publisher": "openai",
+      "model_id": "gpt-6.2-astra",
+      "release": {
+        "status": "official_release",
+        "released_on": "2026-11-17",
+        "kind": "general_availability",
+        "source_url": "https://openai.com/products/release-notes/",
+        "checked_on": "2026-12-20"
+      }
+    },
+    {
+      "publisher": "openai",
+      "model_id": "gpt-6.3-astra",
+      "release": {
+        "status": "official_release",
+        "released_on": "2026-12-11",
+        "kind": "general_availability",
+        "source_url": "https://openai.com/products/release-notes/",
+        "checked_on": "2026-12-20"
       }
     },
     {

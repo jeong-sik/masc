@@ -285,25 +285,28 @@ let test_lookup_claude_sonnet () =
 ;;
 
 let test_lookup_gpt5 () =
-  match Capabilities.for_model_id "gpt-5.4" with
+  match Capabilities.for_model_id "gpt-6.2-sol" with
   | Some c ->
-    check (option int) "context 1.05M" (Some 1_050_000) c.max_context_tokens;
+    check (option int) "context 500K" (Some 500_000) c.max_context_tokens;
     check (option int) "output 128K" (Some 128_000) c.max_output_tokens;
     check bool "structured output" true c.supports_structured_output;
     check
       (option (list string))
-      "gpt-5.4 accepted reasoning efforts"
-      (Some [ "none"; "minimal"; "low"; "medium"; "high"; "xhigh" ])
+      "gpt-6.2-sol accepted reasoning efforts"
+      (Some [ "low"; "medium"; "high"; "xhigh"; "max"; "ultra" ])
       (accepted_reasoning_effort_strings c);
-    (match Capabilities.for_model_id "gpt-5" with
-     | Some gpt5 ->
+    (match Capabilities.for_model_id "gpt-6.3-astra" with
+     | Some astra ->
+       check (option int) "context 272K" (Some 272_000) astra.max_context_tokens;
+       check (option int) "output 128K" (Some 128_000) astra.max_output_tokens;
+       check bool "audio input" true astra.supports_audio_input;
        check
          (option (list string))
-         "gpt-5 accepted reasoning efforts"
-         (Some [ "minimal"; "low"; "medium"; "high" ])
-         (accepted_reasoning_effort_strings gpt5)
-     | None -> fail "should match bare gpt-5")
-  | None -> fail "should match gpt-5"
+         "gpt-6.3-astra accepted reasoning efforts"
+         (Some [ "low"; "medium"; "high" ])
+         (accepted_reasoning_effort_strings astra)
+     | None -> fail "should match bare gpt-6.3-astra")
+  | None -> fail "should match gpt-6.2-sol"
 ;;
 
 let test_lookup_gemini () =
@@ -1353,16 +1356,16 @@ let test_frontier_grouped_tool_thinking_provider_contracts () =
       , No_structured_output
       , Replay_every_turn
       , Delta_reasoning_details_stream )
-    ; ( "OpenAI GPT-5.5"
+    ; ( "OpenAI GPT-6.2 Sol"
       , Direct_model
-      , "gpt-5.5"
+      , "gpt-6.2-sol"
       , Extended_thinking
       , Response_format_json_schema
       , Replay_not_required
       , Delta_stream "reasoning" )
-    ; ( "OpenAI GPT-5.4 mini"
+    ; ( "OpenAI GPT-6.3 Astra"
       , Direct_model
-      , "gpt-5.4-mini"
+      , "gpt-6.3-astra"
       , Extended_thinking
       , Response_format_json_schema
       , Replay_not_required

@@ -34,7 +34,7 @@ For an existing workspace:
    ```toml
    [runtime.lanes.reviewer-failover]
    candidates = [
-     "codex_subscription.codex-gpt-6-1-sol-high",
+     "codex_subscription.codex-gpt-6-3-astra-high",
      "glm-coding.glm-5-4",
      "antigravity_acp.acp-agy-gemini-3-8-flash-high",
    ]

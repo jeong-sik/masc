@@ -455,247 +455,42 @@ cache_write_multiplier = 1.25
 cache_read_multiplier = 0.1
 
 # OpenAI Models
-# OpenAI Responses API reasoning.effort reference, checked 2026-06-29:
-# gpt-5.1+ rows may declare none/minimal/low/medium/high/xhigh; the bare
-# gpt-5 row predates gpt-5.1 and therefore omits none/xhigh here.
+# Bare rows describe native Codex CLI suggestions. Only current Codex models
+# carry suggested_clients = ["codex"]; older 4.x/5.x/6.0/6.1 bare rows are
+# removed while HTTP provider-scoped rows stay under their own provider_name.
 [[models]]
-# Exact gpt-5.6 declaration; runtime effort/slot aliases are not model IDs.
-# Earlier prefix inheritance reached gpt-5, whose accepted_reasoning_efforts
-# omitted both "none" and "xhigh". Values mirror the
-# declared gpt-5.5 sibling; no per-token rate is published for subscription
-# serving, so pricing is omitted as on gpt-5.3-codex-spark.
-model_id = "gpt-5.6"
-suggested_clients = ["codex"]
-base = "openai_chat_extended"
-max_context_tokens = 1050000
-max_output_tokens = 128000
-accepted_reasoning_efforts = ["none", "low", "medium", "high", "xhigh", "max"]
-
-[[models]]
-model_id = "gpt-5.4-mini"
-suggested_clients = ["codex"]
-base = "openai_chat_extended"
-max_context_tokens = 1050000
-max_output_tokens = 128000
-accepted_reasoning_efforts = ["none", "minimal", "low", "medium", "high", "xhigh"]
-input_per_million = 0.75
-output_per_million = 4.5
-cache_write_multiplier = 1.0
-cache_read_multiplier = 0.1
-
-# 2026-09-07: codex 구독의 5.6 행들. 운영자가 runtime.toml 바인딩을 먼저
-# 추가했는데 카탈로그 행이 없어 부트가 "degraded catalog mode"(uncatalogued
-# runtime 2개)로 강등됐다 — 강등 모드에서는 케퍼빌리티 조회 경로 전체가 달라져
-# 다른 모델(openai-responses 라인)의 effort 계약 조회까지 비어 나왔다(#34033).
-# 가격은 developers.openai.com 2026-09-07: sol $4/$20, terra $2/$12, luna 는
-# #34066 의 openai-responses 행에 이미 있다(구독 레인은 이 행과 api-name 을
-# 공유한다).
-# Codex CLI cache (2026-09-30) now advertises ultra for Sol and Terra.
-# The provider-scoped openai-responses rows keep their own probed ladders.
-# These effort lists belong to HTTP capability validation.
-# Native Codex admits effort from its model/list advertisement; Claude uses
-# its CLI vocabulary. Native effort is independent of these bare ladders.
-[[models]]
-model_id = "gpt-5.6-sol"
-suggested_clients = ["codex"]
-base = "openai_chat_extended"
-max_context_tokens = 1050000
-max_output_tokens = 128000
-accepted_reasoning_efforts = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
-input_per_million = 4.0
-output_per_million = 20.0
-cache_write_multiplier = 1.25
-cache_write_12h_multiplier = 2.5
-cache_read_multiplier = 0.1
-
-[[models]]
-model_id = "gpt-5.6-terra"
-suggested_clients = ["codex"]
-base = "openai_chat_extended"
-max_context_tokens = 1050000
-max_output_tokens = 128000
-accepted_reasoning_efforts = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
-input_per_million = 2.0
-output_per_million = 12.0
-cache_write_multiplier = 1.25
-cache_write_12h_multiplier = 2.5
-cache_read_multiplier = 0.1
-
-# Codex model/list snapshot, refreshed 2026-10-27: GPT-6.1 Sol advertises
-# low..ultra and a 500000-token context window (up from 272000 on 2026-09-29).
-# Keep its own ladder so the official client host preserves ultra instead of
-# snapping it to an older model.
-# https://learn.chatgpt.com/docs/config-file/config-reference#configtoml
-[[models]]
-model_id = "gpt-6.1-sol"
+model_id = "gpt-6.2-sol"
 suggested_clients = ["codex"]
 base = "openai_chat_extended"
 max_context_tokens = 500000
+max_output_tokens = 128000
 accepted_reasoning_efforts = ["low", "medium", "high", "xhigh", "max", "ultra"]
+input_per_million = 2.0
+output_per_million = 10.0
+long_context_threshold_tokens = 272000
+long_input_per_million = 4.0
+long_output_per_million = 15.0
+cache_write_multiplier = 1.25
+cache_write_12h_multiplier = 2.5
+cache_read_multiplier = 0.05
 
-# Codex cache, 2026-09-30: Astra shares the six-level ladder and default
-# context of 6.1 Sol. A bare row keeps it from falling to generic gpt.
 [[models]]
-model_id = "gpt-6-astra"
+model_id = "gpt-6.3-astra"
 suggested_clients = ["codex"]
+suggested_client_efforts = ["low", "medium", "high"]
 base = "openai_chat_extended"
+supports_audio_input = true
 max_context_tokens = 272000
-accepted_reasoning_efforts = ["low", "medium", "high", "xhigh", "max", "ultra"]
-
-# 2026-09-23: GPT-6 Sol and Luna (announced 2026-09-22) joined the codex CLI
-# cache that day. This project's OpenAI key has no model access for either id,
-# but /v1/responses still answered the reasoning.effort parameter check:
-# "'minimal' is not supported with the 'gpt-6-sol' model. Supported values
-# are: 'none', 'low', 'medium', 'high', 'xhigh', and 'max'" -- the same text
-# for luna. So both take none and refuse minimal, like the 5.6 rows above and
-# unlike gpt-6-astra, whose row omits none. Prices and cache rates are the
-# OpenRouter listing of the same ids (openrouter.ai /models, 2026-09-23):
-# sol $2/$10, luna $0.1/$0.5, cache write 1.25x / read 0.1x on both.
-[[models]]
-model_id = "gpt-6-sol"
-suggested_clients = ["codex"]
-base = "openai_chat_extended"
-max_context_tokens = 1050000
 max_output_tokens = 128000
-# Codex cache 2026-09-30 adds ultra; the direct Responses observations
-# above establish the earlier values, not direct API support for ultra.
-accepted_reasoning_efforts = ["none", "low", "medium", "high", "xhigh", "max", "ultra"]
-input_per_million = 2.0
-output_per_million = 10.0
+accepted_reasoning_efforts = ["low", "medium", "high"]
+input_per_million = 8.0
+output_per_million = 40.0
+long_context_threshold_tokens = 272000
+long_input_per_million = 16.0
+long_output_per_million = 60.0
 cache_write_multiplier = 1.25
 cache_write_12h_multiplier = 2.5
-cache_read_multiplier = 0.1
-
-[[models]]
-model_id = "gpt-6-luna"
-suggested_clients = ["codex"]
-base = "openai_chat_extended"
-max_context_tokens = 1050000
-max_output_tokens = 128000
-accepted_reasoning_efforts = ["none", "low", "medium", "high", "xhigh", "max"]
-input_per_million = 0.1
-output_per_million = 0.5
-cache_write_multiplier = 1.25
-cache_write_12h_multiplier = 2.5
-cache_read_multiplier = 0.1
-
-# gpt-5.5 had no row and fell to "gpt-5", whose ladder stops at high, so a
-# codex binding at xhigh went out as high. The codex CLI lists low..xhigh for
-# it (~/.codex/models_cache.json, 2026-09-22); window, ceiling and price as the
-# openrouter openai/gpt-5.5 row.
-[[models]]
-model_id = "gpt-5.5"
-suggested_clients = ["codex"]
-base = "openai_chat_extended"
-max_context_tokens = 1050000
-max_output_tokens = 128000
-accepted_reasoning_efforts = ["low", "medium", "high", "xhigh"]
-input_per_million = 5.0
-output_per_million = 30.0
-cache_write_multiplier = 1.0
-cache_read_multiplier = 0.1
-
-[[models]]
-model_id = "gpt-5.4"
-suggested_clients = ["codex"]
-base = "openai_chat_extended"
-max_context_tokens = 1050000
-max_output_tokens = 128000
-accepted_reasoning_efforts = ["none", "minimal", "low", "medium", "high", "xhigh"]
-input_per_million = 2.5
-output_per_million = 15.0
-cache_write_multiplier = 1.0
-cache_read_multiplier = 0.1
-
-[[models]]
-model_id = "gpt-5.3-codex"
-suggested_clients = ["codex"]
-base = "openai_chat_extended"
-max_context_tokens = 1050000
-max_output_tokens = 128000
-accepted_reasoning_efforts = ["none", "minimal", "low", "medium", "high", "xhigh"]
-input_per_million = 1.75
-output_per_million = 14.0
-cache_write_multiplier = 1.0
-cache_read_multiplier = 0.1
-
-[[models]]
-model_id = "gpt-5"
-suggested_clients = ["codex"]
-base = "openai_chat_extended"
-max_context_tokens = 1050000
-max_output_tokens = 128000
-accepted_reasoning_efforts = ["minimal", "low", "medium", "high"]
-input_per_million = 5.0
-output_per_million = 30.0
-cache_write_multiplier = 1.0
-cache_read_multiplier = 0.1
-
-[[models]]
-model_id = "gpt-5.2"
-suggested_clients = ["codex"]
-base = "openai_chat"
-max_context_tokens = 1000000
-max_output_tokens = 32000
-input_per_million = 1.75
-output_per_million = 14.0
-cache_write_multiplier = 1.0
-cache_read_multiplier = 0.1
-
-[[models]]
-model_id = "gpt-4.1"
-suggested_clients = ["codex"]
-base = "openai_chat"
-max_context_tokens = 1000000
-max_output_tokens = 32000
-input_per_million = 2.0
-output_per_million = 8.0
-cache_write_multiplier = 1.0
-cache_read_multiplier = 1.0
-
-[[models]]
-model_id = "gpt-mini"
-suggested_clients = ["codex"]
-base = "openai_chat"
-max_context_tokens = 128000
-max_output_tokens = 16384
-input_per_million = 0.15
-output_per_million = 0.6
-cache_write_multiplier = 1.0
-cache_read_multiplier = 1.0
-
-[[models]]
-model_id = "gpt-4o-mini"
-suggested_clients = ["codex"]
-base = "openai_chat"
-max_context_tokens = 128000
-max_output_tokens = 16384
-input_per_million = 0.15
-output_per_million = 0.6
-cache_write_multiplier = 1.0
-cache_read_multiplier = 1.0
-
-[[models]]
-model_id = "gpt-4o"
-suggested_clients = ["codex"]
-base = "openai_chat"
-max_context_tokens = 128000
-max_output_tokens = 16384
-input_per_million = 2.5
-output_per_million = 10.0
-cache_write_multiplier = 1.0
-cache_read_multiplier = 1.0
-
-[[models]]
-model_id = "gpt-4"
-suggested_clients = ["codex"]
-base = "openai_chat"
-max_context_tokens = 128000
-max_output_tokens = 16384
-input_per_million = 2.5
-output_per_million = 10.0
-cache_write_multiplier = 1.0
-cache_read_multiplier = 1.0
+cache_read_multiplier = 0.05
 
 [[models]]
 model_id = "gpt"
@@ -1555,7 +1350,6 @@ supports_native_streaming = true
 
 [[models]]
 model_id = "gpt-oss:20b"
-suggested_clients = ["codex"]
 base = "ollama_cloud"
 max_context_tokens = 131072
 supports_tools = true
@@ -1574,7 +1368,6 @@ supports_native_streaming = true
 # existing rows use the Ollama tag form ("gpt-oss:120b"), which does not prefix
 # the hyphenated subscription id, so that id resolves to no row at all.
 model_id = "gpt-oss-120b"
-suggested_clients = ["codex"]
 base = "ollama_cloud"
 max_context_tokens = 131072
 supports_tools = true
@@ -1588,7 +1381,6 @@ supports_native_streaming = true
 
 [[models]]
 model_id = "gpt-oss:120b"
-suggested_clients = ["codex"]
 base = "ollama_cloud"
 max_context_tokens = 131072
 supports_tools = true
@@ -2548,19 +2340,19 @@ task = "image_generation"
 image_output = "openai_images_v1"
 
 [[models]]
-model_id = "gpt-image-1"
+model_id = "gpt-image-2.6-flare"
+provider_name = "openai-image"
+task = "image_generation"
+image_output = "openai_images_v1"
+
+[[models]]
+model_id = "gpt-image-2.6-sunburst"
 provider_name = "openai-image"
 task = "image_generation"
 image_output = "openai_images_v1"
 
 [[models]]
 model_id = "glm-image"
-provider_name = "zai-image"
-task = "image_generation"
-image_output = "zai_images_v4"
-
-[[models]]
-model_id = "cogview-4-250304"
 provider_name = "zai-image"
 task = "image_generation"
 image_output = "zai_images_v4"
@@ -2584,29 +2376,10 @@ task = "image_generation"
 image_output = "in_turn_gemini_modalities"
 
 [[models]]
-model_id = "gemini-2.5-flash-image"
-provider_name = "gemini-image"
-task = "image_generation"
-image_output = "in_turn_gemini_modalities"
-
-[[models]]
-model_id = "imagen-3.0-generate-002"
-provider_name = "gemini-image"
-task = "image_generation"
-image_output = "gemini_imagen_predict"
-
-[[models]]
 model_id = "imagen-4.0-generate-001"
 provider_name = "gemini-image"
 task = "image_generation"
 image_output = "gemini_imagen_predict"
-
-[[models]]
-model_id = "google/gemini-2.5-flash-image"
-provider_name = "openrouter-image"
-base = "openai_chat_extended"
-task = "image_generation"
-image_output = "in_turn_openai_chat_modalities"
 
 [[models]]
 model_id = "google/gemini-3.1-flash-image"
@@ -2623,14 +2396,7 @@ supports_multimodal_inputs = false
 supports_image_input = false
 
 [[models]]
-model_id = "tts-1"
-provider_name = "openai-speech"
-task = "speech"
-supports_multimodal_inputs = false
-supports_image_input = false
-
-[[models]]
-model_id = "gemini-3.1-flash-tts-preview"
+model_id = "gemini-3.8-flash-tts"
 provider_name = "gemini-speech"
 task = "speech"
 
@@ -2748,7 +2514,6 @@ capabilities_base = "openai_chat"
 # conservative values these rows started at.
 [[models]]
 model_id = "gpt-5.6-luna"
-suggested_clients = ["codex"]
 base = "openai_chat_extended"
 provider_name = "openai-responses"
 image_output = "in_turn_openai_responses_tool"
@@ -2782,7 +2547,6 @@ cache_read_multiplier = 0.1
 # of input on both, which is what the multipliers below already say.
 [[models]]
 model_id = "gpt-5.6-sol"
-suggested_clients = ["codex"]
 base = "openai_chat_extended"
 provider_name = "openai-responses"
 image_output = "in_turn_openai_responses_tool"
@@ -2807,7 +2571,6 @@ cache_read_multiplier = 0.1
 
 [[models]]
 model_id = "gpt-5.6-terra"
-suggested_clients = ["codex"]
 base = "openai_chat_extended"
 provider_name = "openai-responses"
 image_output = "in_turn_openai_responses_tool"
@@ -2835,7 +2598,6 @@ cache_read_multiplier = 0.1
 # https://developers.openai.com/api/docs/models/gpt-6-sol
 [[models]]
 model_id = "gpt-6-sol"
-suggested_clients = ["codex"]
 base = "openai_chat_extended"
 provider_name = "openai-responses"
 image_output = "in_turn_openai_responses_tool"
@@ -2852,7 +2614,6 @@ cache_read_multiplier = 0.1
 
 [[models]]
 model_id = "gpt-6-astra"
-suggested_clients = ["codex"]
 base = "openai_chat_extended"
 provider_name = "openai-responses"
 image_output = "in_turn_openai_responses_tool"
@@ -2895,9 +2656,8 @@ cache_read_multiplier = 0.1
 #   effort none     400 같은 문양('none' is not supported) — none·minimal 은 이
 #                    표면에서 못 쓴다. Codex model/list 캐시(~/.codex/models_cache.json)의
 #                    ultra·기본 창 272000 도 CLI 쪽 값이다(gpt-6-sol 행의 2026-09-23
-#                    기록과 같은 결론). bare 행은 일부러 넣지 않는다: 이 행은 HTTP
-#                    responses 런타임용이고(gpt-5.6-luna 와 같은 scoped-only 구도),
-#                    codex native 가 6.2 를 실을 때 bare 행을 그때 넣는다.
+#                    기록과 같은 결론). 이 행은 HTTP responses 런타임(1.05M 창)용이며,
+#                    Codex CLI(500K 창)는 위의 bare gpt-6.2-sol 행이 담당한다.
 [[models]]
 model_id = "gpt-6.2-sol"
 suggested_clients = ["codex"]
@@ -2929,12 +2689,41 @@ cache_read_multiplier = 0.05
 
 [[models]]
 model_id = "gpt-6.2-astra"
+base = "openai_chat_extended"
+provider_name = "openai-responses"
+image_output = "in_turn_openai_responses_tool"
+responses_system_prompt_carrier = "developer_message"
+supports_explicit_cache_opt_out = true
+ignored_sampling_parameters = ["temperature", "top_p"]
+thinking_control_format = "reasoning_effort"
+accepted_reasoning_efforts = ["low", "medium", "high", "xhigh", "max"]
+supports_reasoning = true
+max_context_tokens = 1050000
+max_output_tokens = 128000
+supports_tools = true
+supports_tool_choice = false
+supports_required_tool_choice = false
+supports_named_tool_choice = false
+supports_parallel_tool_calls = true
+supports_native_streaming = true
+input_per_million = 8.0
+output_per_million = 40.0
+long_context_threshold_tokens = 272000
+long_input_per_million = 16.0
+long_output_per_million = 60.0
+cache_write_multiplier = 1.25
+cache_write_12h_multiplier = 2.5
+cache_read_multiplier = 0.05
+
+[[models]]
+model_id = "gpt-6.3-astra"
 suggested_clients = ["codex"]
 base = "openai_chat_extended"
 provider_name = "openai-responses"
 image_output = "in_turn_openai_responses_tool"
 responses_system_prompt_carrier = "developer_message"
 supports_explicit_cache_opt_out = true
+supports_audio_input = true
 ignored_sampling_parameters = ["temperature", "top_p"]
 thinking_control_format = "reasoning_effort"
 accepted_reasoning_efforts = ["low", "medium", "high", "xhigh", "max"]
@@ -3133,7 +2922,7 @@ base_url = "https://openrouter.ai/api/v1"
 request_path = "/chat/completions"
 auth = "api-key"
 capabilities_base = "openai_chat_extended"
-default_model = "google/gemini-2.5-flash-image"
+default_model = "google/gemini-3.1-flash-image"
 
 [[providers]]
 id = "openai-speech"
@@ -3212,7 +3001,7 @@ base_url = "https://generativelanguage.googleapis.com/v1beta"
 request_path = "/interactions"
 auth = "api-key"
 capabilities_base = "gemini"
-default_model = "gemini-3.1-flash-tts-preview"
+default_model = "gemini-3.8-flash-tts"
 
 [[providers]]
 id = "xai"
@@ -3566,14 +3355,6 @@ input_per_million = 0.0
 output_per_million = 0.0
 
 # Extra Aliased and Specific Model Rules
-[[models]]
-model_id = "gpt-5.3-codex-spark"
-suggested_clients = ["codex"]
-base = "openai_chat_extended"
-max_context_tokens = 1050000
-max_output_tokens = 128000
-accepted_reasoning_efforts = ["none", "minimal", "low", "medium", "high", "xhigh"]
-
 [[models]]
 model_id = "glm-coding-plan:glm-5-turbo"
 base = "glm"

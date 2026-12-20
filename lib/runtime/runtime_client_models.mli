@@ -11,6 +11,8 @@ type client =
 
 type model =
   { id : string
+  ; api_name : string
+  ; reasoning_effort : Llm_provider.Reasoning_effort.t option
   ; max_context : int  (** The one positive context the catalog declares. *)
   ; supports_image_input : bool option
       (** An explicit catalog declaration, or the base preset's. [None] when

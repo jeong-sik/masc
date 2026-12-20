@@ -126,7 +126,8 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         state = first["world"]
         self.assertEqual((state["regime"], state["slot"], state["head"], state["air"], state["panel"]),
                          ("live", "hosted", "ready", "nothing", "none"))
-        self.assertIn('"head":"ready"', self.asked.read_text().splitlines()[0])
+        sent = json.loads(self.asked.read_bytes().splitlines()[0])
+        self.assertEqual(sent, {"served": first["served"], "world": first["world"]})
 
     async def test_a_pair_is_recorded_once_until_it_changes(self):
         await self.air.speak(actor="host-a", channel="main", text="잠깐 이야기하고 갈게요.", consent=True)

@@ -155,8 +155,11 @@ class Request:
     def __post_init__(self) -> None:
         _seconds(self.served, "served")
 
+    def as_json(self) -> dict[str, object]:
+        return {"served": self.served, "world": self.world.as_json()}
+
     def line(self) -> str:
-        return json.dumps({"served": self.served, "world": self.world.as_json()}, separators=(",", ":"))
+        return json.dumps(self.as_json(), separators=(",", ":"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,6 +167,59 @@ class Refusal:
     """The decider read the line and refused it, or answered something this side cannot read."""
 
     reason: str
+
+
+class Unanswered(StrEnum):
+    STARTING = "starting"
+    LATE = "late"
+    EXITED = "exited"
+    OTHER_NAMES = "other_names"
+    NOT_RUNNABLE = "not_runnable"
+
+
+@dataclass(frozen=True, slots=True)
+class Start:
+    id: str
+    kind: str
+    title: str | None
+    air: Air
+    station: str | None
+
+    def as_json(self) -> dict[str, object]:
+        return {"id": self.id, "kind": self.kind, "title": self.title, "air": self.air.value,
+                "station": self.station}
+
+
+@dataclass(frozen=True, slots=True)
+class Observation:
+    """What the station did on a single model request."""
+    choice: Action
+    bound: Deadline
+    started: Start | None
+    cut: str | None
+    asked_ahead: bool
+
+    def record(self, request: Request, model: Action | Refusal | Unanswered, *,
+               at: float, channel: str) -> dict[str, object]:
+        if isinstance(model, Refusal):
+            answer = {"refused": model.reason}
+        elif isinstance(model, Unanswered):
+            answer = {"unanswered": model.value}
+        else:
+            answer = model.value
+        row = {**request.as_json(), "at": at, "channel": channel, "model": answer,
+               "bound": self.bound.value, "python": self.choice.value}
+        if self.started is not None:
+            row["started"] = self.started.as_json()
+        if self.cut is not None:
+            row["cut"] = self.cut
+        if self.asked_ahead:
+            row["asked_ahead"] = True
+        return row
+
+
+def log_line(event: dict[str, object]) -> bytes:
+    return (json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
 
 
 def names() -> dict[str, list[str]]:

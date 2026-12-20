@@ -6,8 +6,8 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
-from clock_decider import Decider, Unanswered
-from clock_model import (Action, Air, Head, Occurrence, Panel, Refusal, Regime, Request, Slot, World, answer,
+from clock_decider import Decider
+from clock_model import (Action, Air, Head, Occurrence, Panel, Refusal, Regime, Request, Slot, Unanswered, World, answer,
                          names_line, same_names)
 
 

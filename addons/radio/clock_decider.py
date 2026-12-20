@@ -11,19 +11,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from enum import StrEnum
 
-from clock_model import Action, Refusal, Request, answer, same_names
+from clock_model import Action, Refusal, Request, Unanswered, answer, same_names
 
 LOG = logging.getLogger("radio.clock")
-
-
-class Unanswered(StrEnum):
-    STARTING = "starting"
-    LATE = "late"
-    EXITED = "exited"
-    OTHER_NAMES = "other_names"
-    NOT_RUNNABLE = "not_runnable"
 
 
 class Decider:

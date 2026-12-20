@@ -2,6 +2,7 @@ open Alcotest
 
 type response =
   { status : int
+  ; headers : (string * string) list
   ; body : string
   }
 
@@ -20,26 +21,27 @@ let config_fields bridge =
   endpoint, authorization
 ;;
 
-let rec read_headers reader content_length =
+let rec read_headers reader content_length acc =
   let line = Eio.Buf_read.line reader in
   if String.equal line "\r" || String.equal line ""
-  then content_length
+  then content_length, List.rev acc
   else
-    let content_length =
-      match String.index_opt line ':' with
-      | None -> content_length
-      | Some index ->
-        let name =
-          String.sub line 0 index |> String.trim |> String.lowercase_ascii
-        in
-        if not (String.equal name "content-length")
-        then content_length
-        else
-          String.sub line (index + 1) (String.length line - index - 1)
-          |> String.trim
-          |> int_of_string
-    in
-    read_headers reader content_length
+    match String.index_opt line ':' with
+    | None -> read_headers reader content_length acc
+    | Some index ->
+      let name =
+        String.sub line 0 index |> String.trim |> String.lowercase_ascii
+      in
+      let value =
+        String.sub line (index + 1) (String.length line - index - 1)
+        |> String.trim
+      in
+      let content_length =
+        if String.equal name "content-length"
+        then int_of_string value
+        else content_length
+      in
+      read_headers reader content_length ((name, value) :: acc)
 ;;
 
 let request
@@ -47,6 +49,8 @@ let request
       ?(accept = Some "application/json, text/event-stream")
       ?origin
       ?protocol_version
+      ?session_id
+      ?(extra_headers = [])
       ~sw
       ~net
       ~endpoint
@@ -71,6 +75,8 @@ let request
     @ optional_header "Accept" accept
     @ optional_header "Origin" origin
     @ optional_header "MCP-Protocol-Version" protocol_version
+    @ optional_header "Mcp-Session-Id" session_id
+    @ List.map (fun (name, value) -> Printf.sprintf "%s: %s" name value) extra_headers
     @ [ Printf.sprintf "Content-Length: %d" (String.length body)
       ; "Connection: close"
       ]
@@ -90,8 +96,8 @@ let request
     | _version :: code :: _ -> int_of_string code
     | _ -> failf "invalid HTTP status line: %S" status_line
   in
-  let content_length = read_headers reader 0 in
-  { status; body = Eio.Buf_read.take content_length reader }
+  let content_length, headers = read_headers reader 0 [] in
+  { status; headers; body = Eio.Buf_read.take content_length reader }
 ;;
 
 let json_request id method_ params =
@@ -1075,6 +1081,155 @@ let test_reinitialize_without_protocol_header_from_ready () =
   check int "tool executed once" 1 !calls
 ;;
 
+let test_concurrent_per_call_sessions_isolate_handshakes_and_delete () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  Eio.Time.with_timeout_exn env#clock 10.0 (fun () ->
+    let protocol_version = "2025-11-25" in
+    let calls = ref 0 in
+    let tool_specs () =
+      [ `Assoc
+          [ "name", `String "masc_probe"
+          ; "description", `String "Probe"
+          ; "inputSchema", `Assoc [ "type", `String "object" ]
+          ]
+      ]
+    in
+    let call_tool ~name ~call_id:_ ~arguments:_ =
+      if String.equal name "masc_probe"
+      then (
+        incr calls;
+        Some
+          { Runtime_official_client_mcp_http.outcome =
+              { Runtime_official_client_mcp.success = true
+              ; content = "SESSION_OK"
+              ; content_blocks = None
+              }
+          ; stop = None
+          ; after_response_sent = ignore
+          })
+      else None
+    in
+    let bridge =
+      Runtime_official_client_mcp_http.start
+        ~sw
+        ~net:env#net
+        ~secure_random:env#secure_random
+        ~server_name:"masc"
+        ~tool_specs
+        ~tool_execution_mode:(fun ~name:_ ~arguments:_ ->
+          Some Agent_core.Tool_contract.Concurrent)
+        ~call_tool
+        ()
+    in
+    let endpoint, authorization = config_fields bridge in
+    let expect_session_id label (resp : response) =
+      match List.assoc_opt "mcp-session-id" resp.headers with
+      | Some sid when sid <> "" -> sid
+      | Some _ | None -> failf "%s: missing Mcp-Session-Id header" label
+    in
+    let init ?session_id id =
+      let body =
+        json_request
+          id
+          "initialize"
+          (`Assoc
+             [ "protocolVersion", `String protocol_version
+             ; "clientInfo", `Assoc [ "name", `String "vibe-test"; "version", `String "1" ]
+             ; "capabilities", `Assoc []
+             ])
+      in
+      let resp = request ?session_id ~sw ~net:env#net ~endpoint ~authorization body in
+      check int "initialize status" 200 resp.status;
+      expect_session_id "initialize" resp
+    in
+    let notify ?session_id () =
+      request
+        ~protocol_version
+        ?session_id
+        ~sw
+        ~net:env#net
+        ~endpoint
+        ~authorization
+        {|{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}|}
+    in
+    let call ?session_id ?extra_headers id =
+      request
+        ~protocol_version
+        ?session_id
+        ?extra_headers
+        ~sw
+        ~net:env#net
+        ~endpoint
+        ~authorization
+        (json_request id "tools/call"
+           (`Assoc [ "name", `String "masc_probe"; "arguments", `Assoc [] ]))
+    in
+    let delete sid =
+      request
+        ~method_:"DELETE"
+        ~protocol_version
+        ~session_id:sid
+        ~sw
+        ~net:env#net
+        ~endpoint
+        ~authorization
+        ""
+    in
+    (* Case 1: Interleaved initialize must not demote a Ready peer session or
+       leak Ready into the uninitialized peer session. *)
+    let sid_a = init 1 in
+    check int "session A initialized" 202 (notify ~session_id:sid_a ()).status;
+    let sid_b = init 2 in
+    check bool "distinct session IDs A/B" false (String.equal sid_a sid_b);
+    check int "session A remains callable after session B initialize" 200
+      (call ~session_id:sid_a 3).status;
+    check int "session B premature tools/call rejected" 400
+      (call ~session_id:sid_b 4).status;
+    (* Case 2: Overlapping initialize calls complete their own handshakes and
+       execute tools/call concurrently without phase clobbering. *)
+    let sid_c = init 10 in
+    let sid_d = init 11 in
+    check bool "distinct session IDs C/D" false (String.equal sid_c sid_d);
+    check int "session C initialized" 202 (notify ~session_id:sid_c ()).status;
+    check int "session D initialized" 202 (notify ~session_id:sid_d ()).status;
+    let done_c, resolve_c = Eio.Promise.create () in
+    let done_d, resolve_d = Eio.Promise.create () in
+    Eio.Fiber.fork ~sw (fun () ->
+      Eio.Promise.resolve resolve_c (call ~session_id:sid_c 12));
+    Eio.Fiber.fork ~sw (fun () ->
+      Eio.Promise.resolve resolve_d (call ~session_id:sid_d 13));
+    check int "concurrent tools/call on session C" 200 (Eio.Promise.await done_c).status;
+    check int "concurrent tools/call on session D" 200 (Eio.Promise.await done_d).status;
+    (* Case 3: DELETE retires only the named session; unknown/invalid IDs fail
+       explicitly with 404/400. *)
+    check int "DELETE live session A" 204 (delete sid_a).status;
+    check int "POST to deleted session A returns 404" 404
+      (call ~session_id:sid_a 20).status;
+    check int "DELETE deleted session A returns 404" 404 (delete sid_a).status;
+    check int "session C survives session A deletion" 200
+      (call ~session_id:sid_c 21).status;
+    check int "unknown Mcp-Session-Id returns 404" 404
+      (call ~session_id:"nonexistent-session" 22).status;
+    check int "duplicate Mcp-Session-Id returns 400" 400
+      (call ~extra_headers:[ "Mcp-Session-Id", sid_c; "Mcp-Session-Id", sid_d ] 23).status;
+    check int "invalid Mcp-Session-Id with space returns 400" 400
+      (call ~session_id:"bad session" 24).status;
+    (* Case 4: Named initialize leaves the Ready headerless fallback session
+       intact, and DELETE of the fallback session resets it. *)
+    let sid_default = init 30 in
+    check int "headerless default session initialized" 202 (notify ()).status;
+    let sid_named = init ~session_id:sid_default 31 in
+    check bool "named initialize mints a distinct session ID" false
+      (String.equal sid_default sid_named);
+    check int "headerless default session survives named initialize" 200
+      (call 32).status;
+    check int "DELETE fallback session" 204 (delete sid_default).status;
+    check int "headerless call after fallback DELETE fails" 400
+      (call 33).status;
+    check int "only valid tools/call requests executed" 5 !calls)
+;;
+
 let test_begin_turn_reopens_admission_and_resets_host_stop () =
   Eio_main.run
   @@ fun env ->
@@ -1161,6 +1316,10 @@ let () =
             "re-initialize without protocol header succeeds from Ready"
             `Quick
             test_reinitialize_without_protocol_header_from_ready
+        ; test_case
+            "concurrent per-call sessions isolate handshakes and DELETE"
+            `Quick
+            test_concurrent_per_call_sessions_isolate_handshakes_and_delete
         ; test_case
             "begin_turn reopens admission and resets host_stop for persistent ACP bridge"
             `Quick

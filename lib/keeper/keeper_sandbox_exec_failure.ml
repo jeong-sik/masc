@@ -2,6 +2,27 @@
 
 let status_label = Process_exit_text.label
 
+type docker_output =
+  | Command_output of string
+  | Read_text of string
+  | Read_bytes of string
+
+let docker_exec_error ~head_program ~status ~output =
+  match status with
+  | Unix.WEXITED code ->
+    let detail =
+      match output with
+      | Command_output out -> Keeper_sandbox_runtime.docker_failure_output_for_log out
+      | Read_text out -> Exec_policy.truncate_for_log out
+      | Read_bytes bytes ->
+        Printf.sprintf "binary_bytes=%d sha256=%s" (String.length bytes)
+          Agent_core_sha256.(digest_string bytes |> to_hex)
+    in
+    Printf.sprintf "docker_%s_failed: exit=%d output=%s" head_program code detail
+  | Unix.WSIGNALED signal -> Printf.sprintf "docker_%s_signaled: signal=%d" head_program signal
+  | Unix.WSTOPPED signal -> Printf.sprintf "docker_%s_stopped: signal=%d" head_program signal
+;;
+
 let payload_failure_message ~prefix ~status ~stderr =
   Printf.sprintf "%s (%s): %s" prefix (status_label status)
     (Exec_policy.truncate_for_log (Observability_redact.redact_text (String.trim stderr)))

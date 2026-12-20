@@ -481,21 +481,11 @@ let run_command_with_capture ?read_authority ?turn_sandbox_factory
                | Some _ | None -> out
              in
              Ok (st, body)
-           | Unix.WEXITED code ->
-             Error
-               (Printf.sprintf
-                  "docker_%s_failed: exit=%d output=%s"
-                  head_program code
-                  (match max_bytes with
-                   | Some _ -> Exec_policy.truncate_for_log out
-                   | None -> Printf.sprintf "binary_bytes=%d sha256=%s"
-                       (String.length out) Agent_core_sha256.(digest_string out |> to_hex)))
-           | Unix.WSIGNALED n ->
-             Error
-               (Printf.sprintf "docker_%s_signaled: signal=%d" head_program n)
-           | Unix.WSTOPPED n ->
-             Error
-               (Printf.sprintf "docker_%s_stopped: signal=%d" head_program n))
+           | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
+             let output : Keeper_sandbox_exec_failure.docker_output =
+               match max_bytes with Some _ -> Read_text out | None -> Read_bytes out in
+             Error (Keeper_sandbox_exec_failure.docker_exec_error
+                      ~head_program ~status:st ~output))
 
 let run_command_with_status ?read_authority ?turn_sandbox_factory ?(ok_exit_codes=[0])
     ~config ~meta ~command_argv ~max_bytes ~timeout_sec () =

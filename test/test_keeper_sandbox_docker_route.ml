@@ -2614,6 +2614,18 @@ let test_execute_rewrites_host_path_command_for_docker () =
   Alcotest.(check bool) "command no longer leaks host playground path" false
     (response_mentions raw "output" playground)
 
+let test_binary_read_failure_keeps_only_metadata () =
+  let binary = "private payload\000\255" in
+  let digest = Agent_core_sha256.(digest_string binary |> to_hex) in
+  let error = Keeper_sandbox_exec_failure.docker_exec_error
+      ~head_program:"cat" ~status:(Unix.WEXITED 7) ~output:(Read_bytes binary) in
+  Alcotest.(check bool) "raw bytes withheld" false
+    (String_util.contains_substring error "private payload");
+  Alcotest.(check bool) "digest of the full byte sequence" true
+    (String_util.contains_substring error digest);
+  Alcotest.(check bool) "byte count" true
+    (String_util.contains_substring error ("binary_bytes=" ^ string_of_int (String.length binary)))
+
 let test_docker_mount_failure_message_preserves_path () =
   let mount_path =
     "/host_mnt/Users/worker/ws/.masc/playground/docker/repos/masc/.worktrees/"
@@ -2899,6 +2911,8 @@ let () =
           Alcotest.test_case
             "docker Execute rewrites host paths before exec"
             `Quick test_execute_rewrites_host_path_command_for_docker;
+          Alcotest.test_case "binary read failure withholds the payload"
+            `Quick test_binary_read_failure_keeps_only_metadata;
           Alcotest.test_case
             "docker mount failure preserves full path"
             `Quick test_docker_mount_failure_message_preserves_path;

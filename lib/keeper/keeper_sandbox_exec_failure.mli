@@ -4,6 +4,17 @@
 val status_label : Unix.process_status -> string
 (** Alias of {!Process_exit_text.label} for existing callers. *)
 
+type docker_output =
+  | Command_output of string
+  | Read_text of string
+  | Read_bytes of string
+
+val docker_exec_error :
+  head_program:string -> status:Unix.process_status -> output:docker_output -> string
+(** Explain a failed command after the caller has applied its accepted exit
+    codes. Binary data contributes only its byte length and digest. Command
+    output keeps the mount-specific log allowance. *)
+
 val payload_failure_message :
   prefix:string -> status:Unix.process_status -> stderr:string -> string
 (** The error a maintenance payload that exited non-zero reports:

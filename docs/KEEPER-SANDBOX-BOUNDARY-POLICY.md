@@ -1,6 +1,6 @@
 # Keeper Sandbox Boundary Policy
 
-Last updated: 2026-11-05
+Last updated 2026-12-20
 
 ## Goal
 
@@ -19,7 +19,8 @@ failure just because a keeper uses the Docker backend.
 | `Keeper_sandbox_shell_ir_target` | Backend target construction for typed Shell IR dispatch | Tool-surface ownership, command parsing, `tool_execute` policy |
 | `Keeper_sandbox_runner` | Effective sandbox profile and the backend name a write reports (`sandbox_backend_via`) | Git/remote workflow semantics, tool input validation, command parsing ownership |
 | `Keeper_sandbox_docker` | Docker runtime setup, mounts, network mode, command execution, Docker result envelope | Generic command classification or cwd policy ownership |
-| `Keeper_sandbox_exec_failure` | Sandbox backend failure messages and registry recording | Tool-surface naming, command classification, shell-specific policy |
+| `Keeper_sandbox_exec_failure` | Render command, text read and binary read failures. Binary output contributes its byte count and digest. | Registry writes, tool naming and shell policy |
+| `Keeper_registry_error_recording` | Store errors reported by the operation that owns the attempt, including failed starts in `Keeper_sandbox_control` | Interpreting process output or choosing a retry |
 
 ## Deterministic Rules
 

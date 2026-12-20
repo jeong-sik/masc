@@ -2,9 +2,8 @@
 
 Ordinary Tool execution already supports declared `Concurrent` calls. Calls
 whose producer resolves exact occupied resources also support disjoint effects
-in parallel. This change removes an unnecessary join inside that scoped region.
-Composition has its own dependency executor; this guide describes ordinary
-Agent Core Tool batches, not a new Composition or provider request policy.
+in parallel. The planner describes dependencies and the executor dispatches ready
+calls. Composition has its own dependency executor.
 
 ## Before and after
 
@@ -24,9 +23,21 @@ Consider three prepared calls in input order:
 Ignoring setup and scheduling overhead, the old completion bound is
 `max(A, B) + C`; the new bound is `max(A, B + C)`. These are dependency formulas,
 not measured durations. There is no benefit when the actual critical path is
-unchanged. Explicit predecessor edges, promises and waiting fibers add overhead;
-the conflict graph may retain quadratically many edges in a dense region.
-Neither that overhead nor an overall latency improvement has been measured here.
+unchanged. A dense conflict graph can still have quadratically many edges.
+
+## Declared concurrency limits
+
+The minimum declared limit in a scoped group bounds running handlers through
+observer settlement. Undeclared groups retain their existing parallelism.
+For input A(X), B(X), C(Y) with two slots, A and C can start. B waits on A's
+settlement without taking a worker. Counting B as a worker could block C
+indefinitely if A needed C to make progress.
+
+The coordinator keeps each waiting call on its first unsettled predecessor.
+On settlement it resumes checking that call's remaining edges. All initial
+roots are queued before newly ready successors. The coordinator drains
+available settlements before dispatching more work, so a queued successor
+can lose admission if an observer fails while capacity is occupied.
 
 Every earlier conflicting call is a predecessor, including one that is itself
 waiting. Settlement includes the existing observers and journal boundaries, not
@@ -55,13 +66,14 @@ wave coordinates. They describe the plan, not a record of simultaneous execution
 or a requirement to join every earlier wave. Hooks and projections must use actual
 invocation lifecycle evidence to infer start/finish order.
 
-## Evidence and next measurements
+## Checking execution
 
-The authored feature scenarios cover a multi-resource successor chain overlapping
+The Agent Core resource-scoped execution tests cover a multi-resource successor chain overlapping
 an unrelated root, suppression after a known peer failure, preservation of a
 successor started before a later failure, and cancellation of predecessor waiters.
-They have not been executed for this change. Parser and whitespace checks alone
-do not establish type correctness, execution behavior or native/model speedup.
+The bounded scenario uses actual dependencies between handlers. A regression
+that consumes a slot while waiting prevents the independent handler from
+releasing its peer.
 
 A future matched comparison should freeze the same Tool inputs, resource
 bindings, hooks, persistence and provider conditions. Join actual start/finish

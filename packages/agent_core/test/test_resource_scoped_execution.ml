@@ -46,7 +46,8 @@ let scope ?(access = Tool_contract.Resource_scope.Write) ?(ancestors = []) key =
 
 let call name = Llm_provider.Types.ToolUse { id = "occurrence-" ^ name; name; input = `Assoc [] }
 
-let execute env ?(hooks = Hooks.empty) ?(turn_count = 4) ?on_tool_execution_finished tools calls =
+let execute env ?(hooks = Hooks.empty) ?(turn_count = 4) ?before_tool_execution
+    ?on_tool_execution_finished tools calls =
   let agent = Agent.create ~media_store:(Agent_core.History.Memory_store.create ()) ~config:(default_config ~model:"fixture")
       ~net:(Eio.Stdenv.net env) ~tools () in
   let options = Agent.options agent in
@@ -54,7 +55,7 @@ let execute env ?(hooks = Hooks.empty) ?(turn_count = 4) ?on_tool_execution_fini
     ~tools:(Tool_set.to_list (Agent.tools agent)) ~hooks
     ~event_bus:options.event_bus ~tracer:options.tracer
     ~agent_name:(Agent.state agent).config.name ~turn_count
-    ~usage:(Agent.state agent).usage ?on_tool_execution_finished calls
+    ~usage:(Agent.state agent).usage ?before_tool_execution ?on_tool_execution_finished calls
 ;;
 
 let results = function
@@ -889,6 +890,96 @@ let test_plain_concurrency_uses_the_smallest_declared_limit () =
   check bool "all-undeclared batches retain concurrent execution" true (Atomic.get maximum > 1)
 ;;
 
+let test_blocked_call_leaves_capacity_for_an_independent_root () =
+  Eio_main.run @@ fun env ->
+  let peer_started, signal_peer = Eio.Promise.create () in
+  let first_started, signal_first = Eio.Promise.create () in
+  let first_finished = ref false in
+  let make name key run =
+    prepared_tool ~max_concurrency:2 ~name (fun ~sw:_ _ ->
+      Ok (Some (Tool.scoped_call ~scope:(scope key) (fun _ _ ->
+        run ();
+        output name))))
+      (fun _ -> fail "scope preparation lost")
+  in
+  let first = make "first" "x" (fun () ->
+      Eio.Promise.resolve signal_first ();
+      Eio.Promise.await peer_started) in
+  let waiting = make "waiting" "x" (fun () ->
+      check bool "predecessor observers settled" true !first_finished) in
+  let peer = make "peer" "y" (fun () ->
+      Eio.Promise.await first_started;
+      Eio.Promise.resolve signal_peer ()) in
+  let on_tool_execution_finished ~invocation:_ ~tool_name ~content:_ ~is_error:_ =
+    if String.equal tool_name "first" then first_finished := true
+  in
+  let rows = execute env ~on_tool_execution_finished [first; waiting; peer]
+      (List.map call ["first"; "waiting"; "peer"]) |> results in
+  check (list string) "a blocked conflict leaves the other slot free"
+    ["first"; "waiting"; "peer"] (contents rows);
+  check (list int) "hook coordinates stay in the original plan" [0; 1; 0]
+    (List.map (fun (row : Agent_tools.tool_execution_result) ->
+       (Tool_contract.Invocation.schedule row.invocation).batch_index) rows)
+;;
+
+let test_ready_successor_stops_on_settled_peer_failure () =
+  Eio_main.run @@ fun env ->
+  let effects = ref [] in
+  let make name key =
+    prepared_tool ~max_concurrency:1 ~name (fun ~sw:_ _ ->
+      Ok (Some (Tool.scoped_call ~scope:(scope key) (fun _ _ ->
+        effects := name :: !effects;
+        output name))))
+      (fun _ -> fail "scope preparation lost")
+  in
+  let on_tool_execution_finished ~invocation:_ ~tool_name ~content:_ ~is_error:_ =
+    if String.equal tool_name "fatal" then raise Exit
+  in
+  let tools = [make "first" "x"; make "fatal" "y"; make "child" "x"; make "root" "z"] in
+  (match execute env ~on_tool_execution_finished tools
+           (List.map call ["first"; "fatal"; "child"; "root"]) with
+   | Error {Agent_tools.completed_results;cause=Agent_tools.Observer_failure {exception_=Exit;_};_} ->
+     check (list string) "all roots retain their real settlements"
+       ["first"; "fatal"; "root"] (contents completed_results)
+   | Ok _ | Error _ -> fail "observer failure was lost");
+  check (list string) "a queued successor loses admission after a fatal failure"
+    ["first"; "fatal"; "root"] (List.rev !effects)
+;;
+
+let test_cancelled_at_admission_skips_prepared_effect () =
+  Eio_main.run @@ fun env ->
+  let released = ref 0 and effects = ref 0 in
+  let tool = prepared_tool ~name:"single" (fun ~sw _ ->
+    Eio.Switch.on_release sw (fun () -> incr released);
+    Ok (Some (Tool.scoped_call ~scope:(scope "x") (fun _ _ ->
+      incr effects;
+      output "single"))))
+      (fun _ -> fail "scope preparation lost") in
+  (match Eio.Cancel.sub (fun ctx ->
+      let before_tool_execution () = Eio.Cancel.cancel ctx Exit in
+      execute env ~before_tool_execution [tool] [call "single"]) with
+   | exception Eio.Cancel.Cancelled Exit -> ()
+   | Ok _ | Error _ -> fail "cancelled caller reached execution");
+  check int "the cancelled prepared effect never starts" 0 !effects;
+  check int "the single prepared resource closes" 1 !released
+;;
+
+let test_worker_cancellation_preserves_reason () =
+  Eio_main.run @@ fun env ->
+  let released = ref 0 and later = ref 0 in
+  let make name body = prepared_tool ~name (fun ~sw _ ->
+    Eio.Switch.on_release sw (fun () -> incr released);
+    Ok (Some (Tool.scoped_call ~scope:(scope "shared") (fun _ _ -> body (); output name))))
+      (fun _ -> fail "scope preparation lost") in
+  let parent = make "parent" (fun () -> raise (Eio.Cancel.Cancelled Exit)) in
+  let child = make "child" (fun () -> incr later) in
+  (match execute env [parent;child] (List.map call ["parent";"child"]) with
+   | exception Eio.Cancel.Cancelled Exit -> ()
+   | Ok _ | Error _ -> fail "worker cancellation was lost");
+  check int "the dependent effect never starts" 0 !later;
+  check int "all prepared resources close" 2 !released
+;;
+
 let test_scoped_concurrency_limit_preserves_order_without_overlap () =
   Eio_main.run @@ fun env ->
   let active = Atomic.make 0 and maximum = Atomic.make 0 and effects = ref [] in
@@ -937,5 +1028,13 @@ let () =
       ; test_case "legacy scoped constructor compatibility" `Quick test_legacy_scoped_constructor_compatibility
       ; test_case "concurrency limit validation and wrappers" `Quick test_concurrency_limit_validation_and_wrappers
       ; test_case "plain concurrency uses smallest declared limit" `Quick test_plain_concurrency_uses_the_smallest_declared_limit
+      ; test_case "a blocked conflict leaves capacity for a ready peer" `Quick
+          test_blocked_call_leaves_capacity_for_an_independent_root
+      ; test_case "settled peer failure stops a queued successor" `Quick
+          test_ready_successor_stops_on_settled_peer_failure
+      ; test_case "cancelled admission cannot start a singleton effect" `Quick
+          test_cancelled_at_admission_skips_prepared_effect
+      ; test_case "worker cancellation preserves its original cause" `Quick
+          test_worker_cancellation_preserves_reason
       ; test_case "scoped concurrency limit preserves order" `Quick test_scoped_concurrency_limit_preserves_order_without_overlap
       ] ]

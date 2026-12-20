@@ -3,8 +3,6 @@
     These functions are parameterized by explicit fields rather than Agent.t
     to avoid circular module dependencies (Agent_tools is compiled before Agent). *)
 
-open Types
-
 (* Tool calls come from the provider response and tool outputs are provider
    blocks; they enter history only through [Agent_turn.make_tool_results]. *)
 open Llm_provider.Types
@@ -55,10 +53,6 @@ type scheduled_tool_use =
   ; preparation_exception : (exn * Printexc.raw_backtrace) option
   ; restored_invocation : restored_invocation option
   }
-
-type scoped_settlement =
-  | Scoped_settled of scheduled_tool_outcome
-  | Scoped_not_started
 
 module Tool_map = Map.Make (String)
 
@@ -1453,6 +1447,66 @@ let execute_scheduled_tool
     outcome ()
 ;;
 
+(* The coordinator owns every queue and result slot. A dependency waiter
+   lives only on its first unsettled edge, never in a worker. The remaining
+   predecessor list is a suffix of the verified plan, not a second graph. *)
+let run_ready_tools ~limit ~run (nodes : _ Agent_tool_batch_plan.scoped_node list) =
+  Eio.Switch.run @@ fun sw ->
+  match nodes with
+  | [] -> []
+  | [ node ] -> [ run node ]
+  | _ :: _ :: _ ->
+    let count = List.length nodes in
+    let capacity = match limit with None -> count | Some n -> min count n in
+    let ready = Queue.create () in
+    let waiting = Array.make count [] in
+    let results = Array.make count None in
+    let rec enqueue node = function
+      | [] -> Queue.add node ready
+      | index :: rest ->
+        if Option.is_some results.(index) then enqueue node rest
+        else waiting.(index) <- (node, rest) :: waiting.(index)
+    in
+    List.iter (fun (node : _ Agent_tool_batch_plan.scoped_node) ->
+      enqueue node node.predecessors) nodes;
+    (* Every running call publishes once. No worker waits for the coordinator
+       to receive its result, including when the handler finishes inline. *)
+    let completed = Eio.Stream.create capacity in
+    let rec drive running failed =
+      (* Drain settlements before admitting a successor. In particular a
+         queued observer failure must win over a newly available slot. *)
+      match Eio.Stream.take_nonblocking completed with
+      | Some settlement -> settle running failed settlement
+      | None when running < capacity && not (Queue.is_empty ready) ->
+        let node = Queue.take ready in
+        (match node.predecessors with
+         | _ :: _ when failed -> drive running failed
+         | [] | _ :: _ ->
+           Eio.Switch.check sw;
+           Eio.Fiber.fork ~sw (fun () ->
+             (* Re-raise cancellation in the coordinator. Failing a child
+                switch with Cancelled would wrap the original reason twice. *)
+             match run node with
+             | result -> Eio.Stream.add completed (Ok (node.local_index, result))
+             | exception (Eio.Cancel.Cancelled _ as ex) ->
+               Eio.Stream.add completed (Error (ex, Printexc.get_raw_backtrace ())));
+           drive (running + 1) failed)
+      | None when running > 0 -> settle running failed (Eio.Stream.take completed)
+      | None -> Array.fold_right (fun slot rows ->
+          match slot with Some row -> row :: rows | None -> rows) results []
+    and settle running failed = function
+      | Error (ex, trace) -> Printexc.raise_with_backtrace ex trace
+      | Ok (index, (result : scheduled_tool_outcome)) ->
+        results.(index) <- Some result;
+        let failed = failed || Option.is_some result.failure in
+        if not failed then
+          List.iter (fun (node, rest) -> enqueue node rest) (List.rev waiting.(index));
+        waiting.(index) <- [];
+        drive (running - 1) failed
+    in
+    drive 0 false
+;;
+
 let execute_tools
       ~context
       ~tools
@@ -1546,42 +1600,14 @@ let execute_tools
     |> Agent_tool_batch_plan.effective_limit
   in
   let run_scoped ~batch_index (group : scheduled_tool_use Agent_tool_batch_plan.scoped_group) =
-    let outcomes = Array.of_list (List.map (fun _ -> Eio.Promise.create ()) group.nodes) in
-    let known_failure : execution_failure_cause option Atomic.t = Atomic.make None in
-    let run_node (node : scheduled_tool_use Agent_tool_batch_plan.scoped_node) =
-      let predecessors = List.map (fun index ->
-          let outcome, _ = outcomes.(index) in
-          Eio.Promise.await outcome) node.predecessors in
-      let predecessor_stopped = List.exists (function
-        | Scoped_not_started -> true
-        | Scoped_settled outcome -> Option.is_some outcome.failure) predecessors in
-      (* Roots are the same admitted concurrent cohort as before. Successors
-         acquire admission only after their actual resource predecessors and
-         complete observers settle. Never start a new successor after a known
-         failure; an already-started effect still settles under the Eio scope. *)
-      let admitted = match node.predecessors with
-        | [] -> true
-        | _ :: _ -> not predecessor_stopped && Option.is_none (Atomic.get known_failure) in
-      let outcome =
-        if admitted then
-          let batch_size = Agent_tool_batch_plan.Index_map.find
-              node.batch_offset group.batch_sizes in
-          let schedule = hook_schedule_of_tool_use
-              ~batch_index:(batch_index + node.batch_offset) ~batch_size node.value in
-          let result = run_one ~schedule node.value in
-          Option.iter (fun failure ->
-            ignore (Atomic.compare_and_set known_failure None (Some failure) : bool)) result.failure;
-          Scoped_settled result
-        else Scoped_not_started
-      in
-      let _, resolve = outcomes.(node.local_index) in
-      Eio.Promise.resolve resolve outcome;
-      outcome
+    let limit =
+      concurrency_limit (List.map (fun node -> node.Agent_tool_batch_plan.value) group.nodes)
     in
-    Eio.Fiber.List.map
-      ?max_fibers:(concurrency_limit (List.map (fun node -> node.Agent_tool_batch_plan.value) group.nodes))
-      run_node group.nodes
-    |> List.filter_map (function Scoped_settled outcome -> Some outcome | Scoped_not_started -> None)
+    run_ready_tools ~limit group.nodes ~run:(fun node ->
+      let batch_size = Agent_tool_batch_plan.Index_map.find node.batch_offset group.batch_sizes in
+      let schedule = hook_schedule_of_tool_use
+          ~batch_index:(batch_index + node.batch_offset) ~batch_size node.value in
+      run_one ~schedule node.value)
   in
   let rec run_batches batch_index completed completion = function
     | [] -> Ok { completed_results = ordered_results completed; completion }

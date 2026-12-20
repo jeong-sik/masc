@@ -6879,7 +6879,7 @@ enum RuntimeMetricsUnavailableCause {
 type RuntimeObservablesSnapshot {
   lastWriteUnixtime: Float
   ageSeconds: Float
-  providerDiagnosticFailuresTotal: Int
+  providerDiagnosticFailuresTotal: String
   consoleSink: RuntimeConsoleSinkMetrics!
   transitionAudit: RuntimeTransitionAuditMetrics!
   fd: RuntimeFdMetrics!

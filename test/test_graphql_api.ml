@@ -2052,6 +2052,12 @@ let test_runtime_observables_query_and_coverage () =
       if Sys.file_exists blob_link then Unix.unlink blob_link)
     (fun () ->
       Masc.Otel_runtime_observables.For_testing.reset_store_cache ();
+      let before =
+        exec_ok ~config ~allow_mutations:false
+          "{ runtimeObservables { providerDiagnosticFailuresTotal } }" in
+      let fields = Yojson.Safe.Util.(before |> member "data" |> member "runtimeObservables" |> to_assoc) in
+      Alcotest.(check bool) "the provider counter is present but unobserved before startup" true
+        (List.assoc_opt "providerDiagnosticFailuresTotal" fields = Some `Null);
       ignore
         (Masc.Otel_runtime_observables.For_testing.write_samples_to_store
            ~elapsed:(fun () -> 50.0) ~wall_time:(fun () -> 50.0)

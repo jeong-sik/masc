@@ -355,6 +355,47 @@ let test_http_quota_observations_distinguish_payment () =
       [None; Some 60.])
 ;;
 
+let test_credit_balance_exhausted_and_anthropic_prose_400 () =
+  let module Window = Runtime_quota_window in
+  let candidate =
+    Runtime_candidate_backpressure.create_candidate
+      ~binding:(Runtime_candidate_backpressure.Http_binding_unavailable "credit-fixture")
+  in
+  let scope = Window.scope_of_credential ~provider_id:"credit-fixture" None in
+  let openai_body =
+    Llm_provider.Http_client.Received
+      {|{"error":{"type":"insufficient_quota","code":"credit_balance_exhausted","message":"Credit balance exhausted"}}|}
+  in
+  let anthropic_prose_400 =
+    Llm_provider.Http_client.Received
+      {|{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits."}}|}
+  in
+  Fun.protect ~finally:Window.reset_for_testing (fun () ->
+    List.iter (fun code ->
+      Window.reset_for_testing ();
+      let now = Unix.gettimeofday () in
+      Runtime_candidate_standing.observe_http_error ~now ~candidate ~quota_scope:scope
+        (Llm_provider.Http_client.HttpError
+           { code; body = openai_body; retry_after_header = None });
+      match Window.spent ~scope ~now with
+      | Some { cause = Window.Refused Window.Provider_quota_refused; rest = Window.Observed_until _ } ->
+        ()
+      | Some { cause = Window.Refused Window.Payment_refused | Window.Usage_read; _ }
+      | Some { cause = Window.Refused Window.Provider_quota_refused; rest = Window.Reset_stated _ }
+      | None ->
+        Alcotest.failf "HTTP %d credit_balance_exhausted must record Provider_quota_refused" code)
+      [ 400; 403; 422; 429 ];
+    Window.reset_for_testing ();
+    let now = Unix.gettimeofday () in
+    Runtime_candidate_standing.observe_http_error ~now ~candidate ~quota_scope:scope
+      (Llm_provider.Http_client.HttpError
+         { code = 400; body = anthropic_prose_400; retry_after_header = None });
+    Alcotest.(check bool) "Anthropic prose-only 400 does not exhaust quota window" false
+      (Window.is_exhausted ~scope ~now);
+    Alcotest.(check bool) "Anthropic prose-only 400 records no spent quota" true
+      (Option.is_none (Window.spent ~scope ~now)))
+;;
+
 let () =
   Alcotest.run "runtime_candidate_backpressure"
     [ ( "candidate backpressure"
@@ -394,6 +435,8 @@ let () =
             test_observe_http_error_promotes_429_budget_exhausted_to_hard_quota
         ; Alcotest.test_case "only HTTP 402 records a payment refusal" `Quick
             test_http_quota_observations_distinguish_payment
+        ; Alcotest.test_case "credit_balance_exhausted marks quota across 400/403/422/429 while Anthropic prose-only 400 does not" `Quick
+            test_credit_balance_exhausted_and_anthropic_prose_400
         ] )
     ]
 ;;

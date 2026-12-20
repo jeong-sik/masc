@@ -187,7 +187,10 @@ let claude (error : Runtime_claude_code.error) : 'rejection Outcome.unanswered =
      | false, false -> Refused (Sized Input_too_large)
      | true, false | false, true | true, true -> Refused (Sized Window_reached))
   | Turn_failed_with_observation
-      { api_error_cause = Some (Authentication_failed | Billing_error); _ } ->
+      { api_error_cause =
+          Some (Authentication_failed | Billing_error | Oauth_org_not_allowed)
+      ; _
+      } ->
     Silent Unavailable
   | Turn_failed_with_observation { api_error_cause = Some Rate_limit; _ } ->
     Silent Busy

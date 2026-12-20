@@ -416,39 +416,48 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
            ; detail = _
            } ->
          if (not tool_effect_attempted) && (not response_emitted)
-         then (
-           match api_error_status with
-           | Some 402 ->
+         then
+           if Option.equal Int.equal api_error_status (Some 401)
+           then
              observe
-               (Runtime_candidate_standing.Hard_quota
-                  { source = Runtime_quota_window.Payment_refused; resets_at = None })
-           | Some 429 ->
-             observe (Runtime_candidate_standing.Rate_limited { retry_after = None })
-           | Some 401 ->
-             observe (Runtime_candidate_standing.Credential_refused { noted_at = Time_compat.now () })
-           | Some 403 ->
-             (match api_error_cause with
-              | Some Runtime_claude_code.Billing_error ->
-                observe
-                  (Runtime_candidate_standing.Hard_quota
-                     { source = Runtime_quota_window.Payment_refused; resets_at = None })
-              | Some
-                  ( Runtime_claude_code.Authentication_failed
-                  | Runtime_claude_code.Rate_limit
-                  | Runtime_claude_code.Other_api_error_cause )
-              | None -> ())
-           | None ->
-             (match api_error_cause with
-              | Some Runtime_claude_code.Billing_error ->
-                observe
-                  (Runtime_candidate_standing.Hard_quota
-                     { source = Runtime_quota_window.Payment_refused; resets_at = None })
-              | Some Runtime_claude_code.Rate_limit ->
-                observe (Runtime_candidate_standing.Rate_limited { retry_after = None })
-              | Some Runtime_claude_code.Authentication_failed ->
-                observe (Runtime_candidate_standing.Credential_refused { noted_at = Time_compat.now () })
-              | Some Runtime_claude_code.Other_api_error_cause | None -> ())
-           | Some _ -> ())
+               (Runtime_candidate_standing.Credential_refused { noted_at = Time_compat.now () })
+           else (
+             match api_error_cause, api_error_status with
+             | ( Some
+                   ( Runtime_claude_code.Billing_error
+                   | Runtime_claude_code.Oauth_org_not_allowed )
+               , (None | Some _) ) ->
+               observe
+                 (Runtime_candidate_standing.Hard_quota
+                    { source = Runtime_quota_window.Payment_refused; resets_at = None })
+             | ( ( Some
+                     ( Runtime_claude_code.Authentication_failed
+                     | Runtime_claude_code.Rate_limit
+                     | Runtime_claude_code.Other_api_error_cause )
+                 | None )
+               , Some 402 ) ->
+               observe
+                 (Runtime_candidate_standing.Hard_quota
+                    { source = Runtime_quota_window.Payment_refused; resets_at = None })
+             | ( ( Some
+                     ( Runtime_claude_code.Authentication_failed
+                     | Runtime_claude_code.Rate_limit
+                     | Runtime_claude_code.Other_api_error_cause )
+                 | None )
+               , Some 429 ) ->
+               observe (Runtime_candidate_standing.Rate_limited { retry_after = None })
+             | Some Runtime_claude_code.Rate_limit, None ->
+               observe (Runtime_candidate_standing.Rate_limited { retry_after = None })
+             | Some Runtime_claude_code.Authentication_failed, None ->
+               observe
+                 (Runtime_candidate_standing.Credential_refused { noted_at = Time_compat.now () })
+             | (Some Runtime_claude_code.Other_api_error_cause | None), None -> ()
+             | ( ( Some
+                     ( Runtime_claude_code.Authentication_failed
+                     | Runtime_claude_code.Rate_limit
+                     | Runtime_claude_code.Other_api_error_cause )
+                 | None )
+               , Some _ ) -> ())
        | Runtime_claude_code.Subscription_required _ ->
          observe (Runtime_candidate_standing.Credential_refused { noted_at = Time_compat.now () })
        | Runtime_claude_code.Startup_refused { reason; api_error_status; detail = _ } ->
@@ -486,27 +495,32 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
       | Runtime_codex_app_server.Turn_failed
           {codex_error_info=Some Runtime_codex_app_server.Codex_error_info.Rate_limit_exceeded; _} ->
         observe (Runtime_candidate_standing.Rate_limited {retry_after=None})
-      | Runtime_codex_app_server.Turn_failed
-          {codex_error_info=Some
-            (Runtime_codex_app_server.Codex_error_info.Usage_limit_exceeded
-            | Runtime_codex_app_server.Codex_error_info.Session_budget_exceeded); _} ->
-        observe (Runtime_candidate_standing.Hard_quota
-          {source=Runtime_quota_window.Provider_quota_refused; resets_at=None})
       | Runtime_codex_app_server.Subscription_required _
       | Runtime_codex_app_server.Turn_failed
           {codex_error_info=Some Runtime_codex_app_server.Codex_error_info.Unauthorized; _} ->
         observe (Runtime_candidate_standing.Credential_refused {noted_at=Time_compat.now ()})
-      | Runtime_codex_app_server.Account_read_failed _
-      | Runtime_codex_app_server.Turn_failed {codex_error_info=None; _}
+      (* [Usage_limit_exceeded] and [Session_budget_exceeded] are handled by
+         [refused_for_spent_usage] above, which records [Hard_quota]. *)
       | Runtime_codex_app_server.Turn_failed
           {codex_error_info=Some
-            (Runtime_codex_app_server.Codex_error_info.Cyber_policy
-            | Misalignment_policy_violation
-            | Internal_server_error | Bad_request | Thread_rollback_failed
-            | Sandbox_error | Server_overloaded | Other | Http_connection_failed _
-            | Response_stream_connection_failed _ | Response_stream_disconnected _
-            | Response_too_many_failed_attempts _ | Active_turn_not_steerable _
-            | Unrecognized _); _}
+            (Runtime_codex_app_server.Codex_error_info.Usage_limit_exceeded
+            | Runtime_codex_app_server.Codex_error_info.Session_budget_exceeded
+            | Runtime_codex_app_server.Codex_error_info.Cyber_policy
+            | Runtime_codex_app_server.Codex_error_info.Misalignment_policy_violation
+            | Runtime_codex_app_server.Codex_error_info.Internal_server_error
+            | Runtime_codex_app_server.Codex_error_info.Bad_request
+            | Runtime_codex_app_server.Codex_error_info.Thread_rollback_failed
+            | Runtime_codex_app_server.Codex_error_info.Sandbox_error
+            | Runtime_codex_app_server.Codex_error_info.Server_overloaded
+            | Runtime_codex_app_server.Codex_error_info.Other
+            | Runtime_codex_app_server.Codex_error_info.Http_connection_failed _
+            | Runtime_codex_app_server.Codex_error_info.Response_stream_connection_failed _
+            | Runtime_codex_app_server.Codex_error_info.Response_stream_disconnected _
+            | Runtime_codex_app_server.Codex_error_info.Response_too_many_failed_attempts _
+            | Runtime_codex_app_server.Codex_error_info.Active_turn_not_steerable _
+            | Runtime_codex_app_server.Codex_error_info.Unrecognized _); _}
+      | Runtime_codex_app_server.Account_read_failed _
+      | Runtime_codex_app_server.Turn_failed {codex_error_info=None; _}
       | Runtime_codex_app_server.Invalid_config _ | Spawn_refused _
       | Reasoning_effort_admission_failed _
       | Pre_tool_hook_not_in_force _

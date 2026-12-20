@@ -50,10 +50,14 @@ let claude_error_is_binding_rest : Runtime_claude_code.error -> bool = function
       ; detail = _
       } ->
     if tool_effect_attempted || response_emitted
+       || Option.equal Int.equal api_error_status (Some 401)
     then false
     else (
       match api_error_cause with
-      | Some (Runtime_claude_code.Billing_error | Runtime_claude_code.Rate_limit) -> true
+      | Some
+          ( Runtime_claude_code.Billing_error
+          | Runtime_claude_code.Oauth_org_not_allowed
+          | Runtime_claude_code.Rate_limit ) -> true
       | Some
           ( Runtime_claude_code.Authentication_failed
           | Runtime_claude_code.Other_api_error_cause )

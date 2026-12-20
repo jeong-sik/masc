@@ -463,6 +463,7 @@ let emit_stream_event on_stream_event event =
 type api_error_cause =
   | Authentication_failed
   | Billing_error
+  | Oauth_org_not_allowed
   | Rate_limit
   | Other_api_error_cause
 
@@ -1577,15 +1578,28 @@ let assistant_origin ~stage fields =
   match List.assoc_opt "is_api_error_message" fields with
   | None | Some (`Bool false) -> Ok Model_response
   | Some (`Bool true) ->
+    let* api_error_code = optional_string stage "api_error_code" fields in
+    let code_cause =
+      match api_error_code with
+      | Some "oauth_not_allowed_for_organization" -> Some Oauth_org_not_allowed
+      | Some _ | None -> None
+    in
     (match List.assoc_opt "error" fields with
-     | None | Some `Null -> Ok (Api_error_diagnostic None)
+     | None | Some `Null -> Ok (Api_error_diagnostic code_cause)
      | Some (`String "authentication_failed") ->
        Ok (Api_error_diagnostic (Some Authentication_failed))
      | Some (`String "billing_error") ->
        Ok (Api_error_diagnostic (Some Billing_error))
+     | Some (`String "oauth_org_not_allowed") ->
+       Ok (Api_error_diagnostic (Some Oauth_org_not_allowed))
      | Some (`String "rate_limit") ->
        Ok (Api_error_diagnostic (Some Rate_limit))
-     | Some (`String _) -> Ok (Api_error_diagnostic (Some Other_api_error_cause))
+     | Some (`String _) ->
+       Ok
+         (Api_error_diagnostic
+            (match code_cause with
+             | Some _ as cause -> cause
+             | None -> Some Other_api_error_cause))
      | Some _ -> protocol_error stage "field \"error\" must be a string or null")
   | Some _ -> protocol_error stage "field \"is_api_error_message\" must be a boolean"
 ;;
@@ -2474,6 +2488,20 @@ let parse_result_body ~phase ~header ~rate_limits ~api_error_cause
     | Post_initialize -> None
   in
   let* api_error_status = optional_int stage "api_error_status" fields in
+  let* api_error_code = optional_string stage "api_error_code" fields in
+  let api_error_cause =
+    match api_error_code, api_error_cause with
+    | Some "oauth_not_allowed_for_organization", (None | Some Other_api_error_cause) ->
+      Some Oauth_org_not_allowed
+    | ( (Some _ | None)
+      , ( Some
+            ( Authentication_failed
+            | Billing_error
+            | Oauth_org_not_allowed
+            | Rate_limit
+            | Other_api_error_cause )
+        | None ) ) -> api_error_cause
+  in
   let* terminal_reason = optional_string stage "terminal_reason" fields in
   let terminal_reason = Option.map terminal_reason_of_wire terminal_reason in
   let* errors = optional_string_list stage "errors" fields in
@@ -2560,7 +2588,21 @@ let parse_result_body ~phase ~header ~rate_limits ~api_error_cause
   | Pre_initialize, true, None
   | Pre_initialize, false, (Some _ | None)
   | Post_initialize, (true | false), (Some _ | None) ->
-    (match quota_block ~api_error_status rate_limits with
+    let block =
+      match quota_block ~api_error_status rate_limits, api_error_cause with
+      | Some Rate_throttled, Some (Billing_error | Oauth_org_not_allowed)
+        when is_error && (not tool_effect_attempted) && (not response_emitted) ->
+        None
+      | ( (Some (Quota_spent _ | Rate_throttled) | None) as block
+        , ( Some
+              ( Authentication_failed
+              | Billing_error
+              | Oauth_org_not_allowed
+              | Rate_limit
+              | Other_api_error_cause )
+          | None ) ) -> block
+    in
+    (match block with
      | Some block ->
        Error
          (Quota_blocked

@@ -1087,6 +1087,7 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
               , (Some _ | None)
               , ( Some
                     ( Runtime_claude_code.Billing_error
+                    | Runtime_claude_code.Oauth_org_not_allowed
                     | Runtime_claude_code.Rate_limit
                     | Runtime_claude_code.Other_api_error_cause )
                 | None ) ->

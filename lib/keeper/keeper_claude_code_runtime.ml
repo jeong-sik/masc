@@ -573,8 +573,10 @@ let claude_error_to_core_error ?response_clock ?account = function
       ; _
       }
   | Runtime_claude_code.Turn_failed_with_observation
-      { api_error_cause = Some Runtime_claude_code.Billing_error
-      ; api_error_status = (None | Some 403)
+      { api_error_cause =
+          Some
+            ( Runtime_claude_code.Billing_error
+            | Runtime_claude_code.Oauth_org_not_allowed )
       ; tool_effect_attempted = false
       ; response_emitted = false
       ; detail
@@ -637,6 +639,7 @@ let claude_error_to_core_error ?response_clock ?account = function
           Some
             ( Runtime_claude_code.Authentication_failed
             | Runtime_claude_code.Billing_error
+            | Runtime_claude_code.Oauth_org_not_allowed
             | Runtime_claude_code.Rate_limit
             | Runtime_claude_code.Other_api_error_cause )
           | None
@@ -648,6 +651,7 @@ let claude_error_to_core_error ?response_clock ?account = function
       ; api_error_cause =
           Some
             ( Runtime_claude_code.Billing_error
+            | Runtime_claude_code.Oauth_org_not_allowed
             | Runtime_claude_code.Rate_limit
             | Runtime_claude_code.Other_api_error_cause )
           | None

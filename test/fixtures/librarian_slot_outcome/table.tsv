@@ -156,7 +156,7 @@ runtime_claude_code.mli	error	Turn_transport_interrupted	-	Silent Lost	transport
 runtime_claude_code.mli	error	Context_window_exceeded	tool_effect_attempted = false and response_emitted = false	Refused (Sized Input_too_large)	the client typed an overflow and nothing was generated
 runtime_claude_code.mli	error	Context_window_exceeded	tool_effect_attempted = true or response_emitted = true	Refused (Sized Window_reached)	generation had started, so the input fit
 runtime_claude_code.mli	error	Turn_failed	-	Silent Lost	a string; not read
-runtime_claude_code.mli	error	Turn_failed_with_observation	api_error_cause = Some Authentication_failed or Billing_error	Silent Unavailable	the login or billing account was refused
+runtime_claude_code.mli	error	Turn_failed_with_observation	api_error_cause = Some Authentication_failed, Billing_error, or Oauth_org_not_allowed	Silent Unavailable	the login, billing, or OAuth org account was refused
 runtime_claude_code.mli	error	Turn_failed_with_observation	api_error_cause = Some Rate_limit	Silent Busy	the provider rate-limited the turn
 runtime_claude_code.mli	error	Turn_failed_with_observation	api_error_cause = None or Some Other_api_error_cause	Silent Lost	the status is carried and not read here (see the note)
 runtime_claude_code.mli	error	Startup_refused	reason = Org_config_refused	Silent Unavailable	the organization refused the sign-in before the session started

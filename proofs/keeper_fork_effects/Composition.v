@@ -126,3 +126,92 @@ Proof.
 Qed.
 
 End Log.
+
+(** On the single-reply path, unrelated tool effects must not change
+    whether the channel transcript speaks, reports uncertainty or leaves
+    the original message to the Keeper's own turn. *)
+Module Delivery.
+Section OneReply.
+Context {D R P E : Type}.
+Variable is_reply : E -> bool.
+Variable verified : D -> R -> bool.
+(** The adapter supplies the draft and delivery token for the same effect.
+    A receipt category alone cannot authenticate a posted message. *)
+Variable draft_of : E -> D.
+Variable token_of : E -> R.
+
+(** The runner sends these three cases to the fork store. Only a
+    successful [reply_step] produces a settlement the join may project. *)
+Definition receipt_action (e : E) (problem : P) (r : J.receipt) : H.action D R P :=
+  match r with
+  | J.Confirmed => H.Confirm (token_of e)
+  | J.Unknown_receipt => H.Unknown problem
+  | J.Not_applied => H.Reject problem
+  end.
+
+Lemma one_receipt journal e r :
+  filter (fun item : E * J.receipt => is_reply (fst item)) journal = [(e, r)] ->
+  forall seen, J.has_reply is_reply seen journal <-> r = seen.
+Proof.
+  intros Honly seen. unfold J.has_reply. split.
+  - intros (effect & Hin & Hreply).
+    assert (Hin' : In (effect, seen)
+        (filter (fun item : E * J.receipt => is_reply (fst item)) journal)).
+    { apply filter_In. auto. }
+    rewrite Honly in Hin'. destruct Hin' as [Heq | []]. congruence.
+  - intros <-. exists e.
+    assert (Hin : In (e, r)
+        (filter (fun item : E * J.receipt => is_reply (fst item)) journal)).
+    { rewrite Honly. left. reflexivity. }
+    now apply filter_In in Hin.
+Qed.
+
+Theorem one_reply_preserves_destination
+    (outcome : @J.outcome D P E) e r problem original :
+  filter (fun item => is_reply (fst item)) (J.outcome_journal outcome) = [(e, r)] ->
+  H.reply_step verified (H.Dispatching (draft_of e)) (receipt_action e problem r) =
+    Some (H.Ready original) ->
+  let target := J.after_join is_reply J.Channel outcome in
+  (target = J.Answer_confirmed <->
+    H.channel_history verified original = Some (H.Spoken (draft_of e))) /\
+  (target = J.Answer_unknown <-> H.channel_history verified original = Some H.Reply_unknown) /\
+  (target = J.Hand_to_turn <-> H.handed_back (H.Joined original) = true).
+Proof.
+  intros Honly Hstep. cbn zeta.
+  destruct (J.after_join_channel is_reply outcome) as [Hyes [Hunknown Hback]].
+  rewrite Hyes, Hunknown, Hback.
+  setoid_rewrite (one_receipt _ _ _ Honly).
+  destruct r; unfold H.reply_step, H.check_reply in Hstep; cbn [receipt_action H.step] in Hstep.
+  - destruct (verified (draft_of e) (token_of e)) eqn:Hv; [|discriminate].
+    inversion Hstep; subst. cbn [H.channel_history H.handed_back H.settled].
+    rewrite Hv. intuition congruence.
+  - inversion Hstep; subst. cbn [H.channel_history H.handed_back H.settled].
+    intuition congruence.
+  - inversion Hstep; subst. cbn [H.channel_history H.handed_back H.settled].
+    intuition congruence.
+Qed.
+
+(** The proposed journal sees only a category. This counterexample is why
+    the store's successful transition is a premise above. Neither a spoken
+    line nor a hand-back may be inferred from a mismatched token. *)
+Theorem unverified_confirmation_refused
+    (outcome : @J.outcome D P E) e :
+  filter (fun item => is_reply (fst item)) (J.outcome_journal outcome) = [(e, J.Confirmed)] ->
+  verified (draft_of e) (token_of e) = false ->
+  let d := draft_of e in
+  let token := token_of e in
+  J.after_join is_reply J.Channel outcome = J.Answer_confirmed /\
+  @H.check_reply D R P verified (H.Dispatching d) (H.Confirm token) = H.Bad_receipt /\
+  @H.reply_step D R P verified (H.Dispatching d) (H.Confirm token) = None /\
+  @H.channel_history D R P verified (H.Applied d token) = None /\
+  @H.handed_back D R P (H.Joined (H.Applied d token)) = false.
+Proof.
+  intros Honly Hv. cbn zeta.
+  destruct (J.after_join_channel is_reply outcome) as [Hyes _].
+  rewrite Hyes, (one_receipt _ _ _ Honly).
+  unfold H.reply_step, H.check_reply. cbn [H.channel_history H.handed_back H.settled].
+  rewrite Hv. repeat split.
+Qed.
+
+End OneReply.
+End Delivery.

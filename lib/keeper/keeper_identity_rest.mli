@@ -56,6 +56,13 @@ val failure_of : Keeper_rest_answer.failure -> shown:string option -> failure
     redacted and cut by the caller; [None] when nothing of it is to be
     shown. This redacts nothing itself. *)
 
+val exception_words : redacted:(string -> string) -> exn -> string
+(** The words an exception caught inside [handle] is recorded with: the
+    exception's own text through [redacted], cut as a failure's body is.
+    Should [redacted] raise, the exception is named and its words left out,
+    since they may hold the key: a second exception must not leave
+    [handle]. *)
+
 type transport =
   url:string ->
   headers:(string * string) list ->

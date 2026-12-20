@@ -149,7 +149,7 @@ not_a_field = true
 
 (* The Keeper's file. A docker Keeper names no endpoint; a remote_ssh Keeper
    names one that runtime.toml declares. *)
-let seed_keeper ~base_path ?(profile = "docker") ?remote_endpoint () =
+let seed_keeper ~base_path ?(keeper_name = keeper) ?(profile = "docker") ?remote_endpoint () =
   let endpoint =
     match remote_endpoint with
     | None -> ""
@@ -162,7 +162,7 @@ let seed_keeper ~base_path ?(profile = "docker") ?remote_endpoint () =
       profile endpoint
   in
   let image = if String.equal profile "remote_ssh" then "" else "\nsandbox_image = \"base\"" in
-  write_file (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path keeper) (text ^ image)
+  write_file (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path keeper_name) (text ^ image)
 ;;
 
 (* The runtime's endpoint registry: one endpoint, admitting [env_allowlist]. *)
@@ -186,8 +186,8 @@ let seed_endpoint ~base_path ~env_allowlist =
          })
 ;;
 
-let set_entry ~base_path scope ~name ~value =
-  match Projection.set_env_entry ~base_path ~keeper_name:keeper ~scope ~name ~value with
+let set_entry ~base_path ?(keeper_name = keeper) scope ~name ~value =
+  match Projection.set_env_entry ~base_path ~keeper_name ~scope ~name ~value with
   | Ok () -> ()
   | Error message -> Alcotest.failf "could not store an entry: %s" message
 ;;
@@ -209,8 +209,9 @@ let switch_off ~base_path =
   | Error message -> Alcotest.failf "could not throw the switch: %s" message
 ;;
 
-let handle ~base_path ?transport ?clock ?(ceiling = fun () -> inline_ceiling_bytes) args =
-  Rest.handle ~config:(Masc.Workspace.default_config base_path) ~keeper_name:keeper ?transport ?clock
+let handle ~base_path ?(keeper_name = keeper) ?transport ?clock
+    ?(ceiling = fun () -> inline_ceiling_bytes) args =
+  Rest.handle ~config:(Masc.Workspace.default_config base_path) ~keeper_name ?transport ?clock
     ~inline_ceiling_bytes:ceiling ~args ()
 ;;
 
@@ -1126,6 +1127,111 @@ let test_an_exception_inside_the_handler_is_recorded_as_proving_no_effect () =
   check bool "one raised before the answer is shown too" true (contains ~needle:"no ceiling" message)
 ;;
 
+(* ---- rules the cases above do not fail for ---- *)
+
+(* The fingerprint a Gate approval is bound to does not follow the [rest]
+   table. A REST read asks for no approval, so a changed description of a
+   read must not make the service's approvals void. *)
+let test_the_approval_fingerprint_does_not_follow_the_rest_table () =
+  let loaded contents =
+    match Keeper_oauth_provider.load ~file_name:"acme" ~contents with
+    | Error error ->
+        Alcotest.failf "declaration rejected: %s" (Keeper_oauth_provider.error_to_string error)
+    | Ok provider -> provider
+  in
+  let without_rest =
+    String.concat "\n"
+      [ {|id = "acme"|}
+      ; {|label = "Acme"|}
+      ; {|mcp_url = "https://mcp.acme.test/mcp"|}
+      ; {|access_token_env = "ACME_ACCESS_TOKEN"|}
+      ; {|expires_at_env = "ACME_ACCESS_TOKEN_EXPIRES_AT"|}
+      ; {|refresh_token_file = "/home/keeper/.acme/refresh_token"|}
+      ; {|renew_before_sec = 600|}
+      ]
+  in
+  check bool "two declarations that differ only in their [rest] table have one fingerprint" true
+    (Masc.Keeper_identity_tools.provider_authority_sha256 (loaded (declaration ()))
+     = Masc.Keeper_identity_tools.provider_authority_sha256 (loaded without_rest))
+;;
+
+(* The key is read from the store once per call, and the value in the header
+   is the value scrubbed from the answer. The service changes the stored key
+   while it answers and echoes the key it was sent. Were the handler to read
+   the store again to scrub with, it would scrub the new key, and the one it
+   sent would reach the model: the redaction does not hold it any more. *)
+let test_the_key_is_read_from_the_store_once_per_call () =
+  with_declarations @@ fun base_path _clock ->
+  seed_keeper ~base_path ();
+  set_key ~base_path Projection.Keeper_secret key;
+  let sent_value = ref "" in
+  let transport ~url:_ ~headers ~timeout_sec:_ =
+    (match headers with [ (_name, value) ] -> sent_value := value | _ -> ());
+    set_key ~base_path Projection.Keeper_secret "a-key-stored-while-answering-0123456789";
+    Ok { Http.status = 200; headers = []; body = "the key as it was sent: " ^ !sent_value }
+  in
+  let execution = completed (handle ~base_path ~transport (read "whoami" ())) in
+  check (Alcotest.list str) "the model reads the answer with the key it was sent scrubbed"
+    [ "the key as it was sent: Bearer [REDACTED]" ] (blocks_of execution)
+;;
+
+(* A failure's body holds another secret of the Keeper and the key. The
+   model reads neither. *)
+let test_a_failure_s_body_holds_neither_another_secret_nor_the_key () =
+  with_declarations @@ fun base_path _clock ->
+  seed_keeper ~base_path ();
+  set_key ~base_path Projection.Keeper_secret key;
+  set_entry ~base_path Projection.Keeper_secret ~name:"ANOTHER_SECRET" ~value:another_secret;
+  let transport, _sent =
+    recording (fun () -> ok 404 (Printf.sprintf "sent with %s and with %s" key another_secret))
+  in
+  check str "both are scrubbed from the body the model is shown"
+    ("The service answered 404. The service said: sent with " ^ scrubbed ^ " and with " ^ scrubbed)
+    (not_answered (handle ~base_path ~transport (read "whoami" ())))
+;;
+
+(* The Keeper named base has the shared directory for its own, and its entry
+   is read there. *)
+let test_the_keeper_named_base_reads_its_own_entry () =
+  with_declarations @@ fun base_path _clock ->
+  seed_keeper ~base_path ~keeper_name:"base" ();
+  set_entry ~base_path ~keeper_name:"base" Projection.Shared_secret ~name:"ACME_API_KEY" ~value:key;
+  let transport, sent = recording (fun () -> ok 200 "{}") in
+  ignore (completed (handle ~base_path ~keeper_name:"base" ~transport (read "whoami" ())));
+  check header "the entry in the shared directory is this Keeper's own" ("Authorization", "Bearer " ^ key)
+    (sent_header sent)
+;;
+
+(* A Keeper whose declaration does not read: which names its commands
+   receive cannot be told, so a shared key is refused. Its own entry is read
+   all the same, because it is the Keeper's own. *)
+let test_a_keeper_whose_declaration_does_not_read_is_refused_for_a_shared_key () =
+  with_declarations @@ fun base_path _clock ->
+  (* No Keeper file is written. *)
+  let transport, sent = recording (fun () -> ok 200 "{}") in
+  set_key ~base_path Projection.Shared_secret key;
+  check str "a shared key is refused, and the refusal says what to do"
+    "This Keeper's commands do not receive ACME_API_KEY, so set `ACME_API_KEY` in this Keeper's \
+     own secrets."
+    (refused (handle ~base_path ~transport (read "whoami" ())));
+  check int "nothing was sent" 0 (sent_count sent);
+  set_key ~base_path Projection.Keeper_secret own_value;
+  ignore (completed (handle ~base_path ~transport (read "whoami" ())));
+  check header "its own entry is read all the same" ("Authorization", "Bearer " ^ own_value)
+    (sent_header sent)
+;;
+
+(* The words of an exception the handler caught, when the redaction itself
+   raises. The words may hold the key and cannot be cleaned, so they are left
+   out, and no second exception leaves the handler. *)
+let test_the_words_of_an_exception_when_the_redaction_raises () =
+  check str "the exception's text, redacted" {|cleaned: Failure("a library broke")|}
+    (Rest.exception_words ~redacted:(fun text -> "cleaned: " ^ text) (Failure "a library broke"));
+  check str "the exception's name alone, when the redaction raises"
+    "Failure inside masc: its words are left out, and nothing was changed on the service"
+    (Rest.exception_words ~redacted:(fun _ -> failwith "the redaction broke") (Failure key))
+;;
+
 let () =
   Alcotest.run "keeper_identity_rest"
     [ ( "admission",
@@ -1192,6 +1298,20 @@ let () =
             test_a_compressed_answer_keeps_nothing_of_its_body
         ; Alcotest.test_case "an exception inside the handler is recorded as proving no effect" `Quick
             test_an_exception_inside_the_handler_is_recorded_as_proving_no_effect
+        ] )
+    ; ( "rules",
+        [ Alcotest.test_case "the approval fingerprint does not follow the [rest] table" `Quick
+            test_the_approval_fingerprint_does_not_follow_the_rest_table
+        ; Alcotest.test_case "the key is read from the store once per call" `Quick
+            test_the_key_is_read_from_the_store_once_per_call
+        ; Alcotest.test_case "a failure's body holds neither another secret nor the key" `Quick
+            test_a_failure_s_body_holds_neither_another_secret_nor_the_key
+        ; Alcotest.test_case "the Keeper named base reads its own entry" `Quick
+            test_the_keeper_named_base_reads_its_own_entry
+        ; Alcotest.test_case "a Keeper whose declaration does not read is refused for a shared key" `Quick
+            test_a_keeper_whose_declaration_does_not_read_is_refused_for_a_shared_key
+        ; Alcotest.test_case "the words of an exception when the redaction raises" `Quick
+            test_the_words_of_an_exception_when_the_redaction_raises
         ] )
     ]
 ;;

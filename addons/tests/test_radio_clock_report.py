@@ -56,6 +56,15 @@ class ReadTests(unittest.TestCase):
                      line(started={"air": "elsewhere", "station": None})):
             self.assertIsInstance(read_line(1, text), Unreadable, text)
 
+    def test_invalid_log_entries_cannot_overwrite_an_answer_or_hide_in_a_tick_change(self):
+        raw = line()
+        for value in (raw.replace('"model":', '"model":"queue","model":'),
+                      raw.replace('"left":', '"left":1,"left":'),
+                      line(between_ticks={}), line(channel=""), line(cut=False),
+                      line(asked_ahead=1), line(at=float("nan")), line(at=float("inf")),
+                      line(at=10**500), line(at=1e40)):
+            self.assertIsInstance(read_line(42, value), Unreadable, value)
+
 
 class RowTests(unittest.TestCase):
     def test_the_same_choice_and_an_unanswered_model_are_not_differences(self):
@@ -130,6 +139,20 @@ class MainTests(unittest.TestCase):
                     json.dumps({"at": later, "channel": "main", "state_error": "KeyError", "step": "read"}),
                     line(model={"unanswered": "other_names"}, at=later), "{"):
             self.assertEqual(self.run_main(line(), bad)[0], 1, bad)
+
+    def test_only_answers_in_the_same_channel_establish_the_three_day_span(self):
+        later = START + GATE_HOURS * 3600
+        for reason in ("starting", "late", "exited"):
+            missing = {"unanswered": reason}
+            self.assertEqual(self.run_main(line(), line(at=later, model=missing))[0], 1)
+            self.assertEqual(self.run_main(line(model=missing), line(at=later))[0], 1)
+            self.assertEqual(self.run_main(line(), line(model=missing), line(at=later))[0], 0)
+            self.assertEqual(self.run_main(line(), line(channel="other", model=missing), line(at=later))[0], 1)
+        self.assertEqual(self.run_main(line(), line(at=later, channel="other"))[0], 1)
+        self.assertEqual(self.run_main(line(), line(at=later), line(at=later, channel="other"))[0], 1)
+        # Asynchronous record tasks may finish in a different order.
+        self.assertEqual(self.run_main(line(at=later), line(channel="other"), line(),
+                                       line(at=later, channel="other"))[0], 0)
 
     def test_a_log_without_answers_or_days_does_not_pass(self):
         later = START + GATE_HOURS * 3600

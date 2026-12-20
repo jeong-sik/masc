@@ -40,7 +40,7 @@ class ClockModelTests(unittest.TestCase):
     def test_an_answer_is_an_action_or_a_refusal(self):
         self.assertIs(answer('{"action":"song"}'), Action.SONG)
         self.assertEqual(answer('{"error":"request has no served"}'), Refusal("request has no served"))
-        for line in ('{"action":"dance"}', '{"action":"song","error":"x"}', "[]", "song", ""):
+        for line in ('{"action":"report","action":"song"}', '{"action":"dance"}', '{"action":"song","error":"x"}', "[]", "song", ""):
             with self.subTest(line=line):
                 self.assertIsInstance(answer(line), Refusal)
 

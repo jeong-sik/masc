@@ -1223,7 +1223,10 @@ names other keys on its first line and is never asked.
 For each line where the two choices differ, it names the rows of the RFC's §6.1
 table that describe it. It lists every difference no row describes, every state the
 model refused, every state error and every line it cannot read. It exits with
-status 0 only when there are none.
+status 0 only when there are none and the model's answers span at least
+72 hours on each channel in the log. Only recorded answers count toward
+that span. A log of changes cannot establish continuous availability or
+show channels that never appeared.
 
 If every notice is resting, a ready presenter or guest can speak immediately.
 The station may be quiet while it waits. Start with an interval shorter than

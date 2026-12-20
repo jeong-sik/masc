@@ -790,7 +790,8 @@ let read_provider_usage_history ~config ~now ~days =
       | None -> Standalone_history.read ~config ~now ~days)
 
 type request =
-  { catalog : dashboard_tools_result Lazy.t
+  { config : Workspace.config
+  ; catalog : dashboard_tools_result Lazy.t
   ; surface : string -> effective_keeper_surface_view
   ; history : int -> provider_usage_history_result
   }
@@ -834,7 +835,7 @@ let create_request config =
   let history days =
     read_provider_usage_history ~config ~now:(Lazy.force now) ~days
   in
-  { catalog; surface = memoize surface; history = memoize history }
+  { config; catalog; surface = memoize surface; history = memoize history }
 
 let check_keeper_surface_access ~(auth : authorized) ~keeper_name =
   match auth.authz_state with

@@ -847,12 +847,16 @@ let make_fields (type ctx)
        field:string ->
        (authorized, Gql_field_error.t) result) :
     (ctx, unit) Schema.field list =
+  let source_values =
+    List.map
+      (fun v -> Schema.enum_value (source_name v) ~value:v)
+      all_of_source
+  in
   let source_typ =
-    Schema.enum "MergedActivitySource"
-      ~values:
-        (List.map
-           (fun v -> Schema.enum_value (source_name v) ~value:v)
-           all_of_source)
+    Schema.enum "MergedActivitySource" ~values:source_values
+  in
+  let source_arg =
+    Arg.enum "MergedActivitySource" ~values:source_values
   in
   let severity_typ =
     Schema.enum "MergedActivitySeverity"
@@ -861,8 +865,8 @@ let make_fields (type ctx)
            (fun v -> Schema.enum_value (severity_name v) ~value:v)
            all_of_severity)
   in
-  let fork_view_typ =
-    Schema.enum "KeeperForkView"
+  let fork_view_arg =
+    Arg.enum "KeeperForkView"
       ~values:
         (List.map
            (fun v -> Schema.enum_value (fork_view_name v) ~value:v)
@@ -1135,7 +1139,7 @@ let make_fields (type ctx)
           ; Arg.arg "first" ~typ:Arg.int
           ; Arg.arg "keeper" ~typ:Arg.string
           ; Arg.arg "search" ~typ:Arg.string
-          ; Arg.arg "sources" ~typ:(Arg.list (Arg.non_null source_typ))
+          ; Arg.arg "sources" ~typ:(Arg.list (Arg.non_null source_arg))
           ]
       ~resolve:(fun info () after first keeper search sources ->
         let* auth =
@@ -1148,7 +1152,7 @@ let make_fields (type ctx)
         Arg.
           [ Arg.arg "keeper" ~typ:Arg.string
           ; Arg.arg "limitPerKeeper" ~typ:Arg.int
-          ; Arg.arg "view" ~typ:fork_view_typ
+          ; Arg.arg "view" ~typ:fork_view_arg
           ]
       ~resolve:(fun info () keeper limit_per_keeper view ->
         let* auth =

@@ -82,6 +82,57 @@ let () =
                    | Some (Called _) | None -> false))
                 report.never_called))
         ] );
+      ( "publication",
+        [ test_case "backend identity and sample population survive publication" `Quick (fun () ->
+            Tool_metrics.clear ();
+            Fun.protect ~finally:Tool_metrics.clear (fun () ->
+              let record name duration_ms =
+                Tool_metrics.record (make_completed ~name ~duration_ms)
+              in
+              record "backend" 0.;
+              record "backend" Float.nan;
+              record "alias" Float.infinity;
+              let public_names _ = ["alias"] in
+              let json = Tool_unified.summary_report ~public_names () in
+              Tool_metrics.clear ();
+              let report = Result.get_ok (Tool_unified.of_json json) in
+              let find key =
+                Option.get (Tool_unified.lookup report key) |> Tool_unified.measurement
+              in
+              let measured = (find "backend").stats and missing = (find "alias").stats in
+              check int "every invocation" 2 measured.call_count;
+              check int "measured samples" 1 (Tool_metrics.duration_observed_count measured);
+              check (float 0.) "measured zero" 0. (Option.get measured.latency).p95_ms;
+              check int "independent key" 1 missing.call_count;
+              check bool "no duration" true (Option.is_none missing.latency);
+              let unused = (find (List.hd report.never_called).name).stats in
+              check int "visible but uncalled" 0 unused.call_count;
+              check bool "only published usage" true (Yojson.Safe.equal json (Tool_unified.to_json report))));
+          test_case "invalid usage cannot become an observed zero" `Quick (fun () ->
+            Tool_metrics.clear ();
+            Fun.protect ~finally:Tool_metrics.clear (fun () ->
+              Tool_metrics.record (make_completed ~name:"measured" ~duration_ms:1.);
+              let report = Tool_unified.summary_report () in
+              let open Yojson.Safe.Util in
+              let replace key value json =
+                `Assoc ((key, value) :: List.remove_assoc key (to_assoc json))
+              in
+              let row = member "by_tool" report |> to_list |> List.hd in
+              let refused label json =
+                check bool label true (Result.is_error (Tool_unified.of_json json))
+              in
+              let update rows = replace "by_tool" (`List rows) report in
+              List.iter (fun (key, value) -> refused key (update [replace key value row]))
+                [ "failure_count", `Int 1; "deferred_count", `Int (-1)
+                ; "success_count", `Int max_int; "duration_observed_count", `Int 2
+                ; "mean_ms", `Float Float.infinity; "p50_ms", `Null; "p99_ms", `Float 0.
+                ; "p95_ms", `Float Float.nan ];
+              refused "missing total" (replace "total_calls" `Null report);
+              refused "contradictory total" (replace "total_calls" (`Int 2) report);
+              refused "duplicate observation" (update [row; row]);
+              let unused = member "never_called" report |> to_list in
+              refused "reported twice" (replace "never_called" (`List (row :: List.tl unused)) report)))
+        ] );
       ( "summary_report",
         [
           test_case "report uses the selected catalog through a visibility change" `Quick (fun () ->

@@ -284,16 +284,18 @@ let all_stats () =
       all_stats_cache := Some snapshot;
       snapshot)
 
+let duration_observed_count (s : tool_stats) =
+  match s.latency with None -> 0 | Some sample -> sample.observed_count
+
 let fields (s : tool_stats) =
   let timing f =
     match s.latency with None -> `Null | Some sample -> `Float (f sample)
   in
-  let observed = match s.latency with None -> 0 | Some sample -> sample.observed_count in
   [ ("call_count", `Int s.call_count)
   ; ("success_count", `Int s.success_count)
   ; ("deferred_count", `Int s.deferred_count)
   ; ("failure_count", `Int s.failure_count)
-  ; ("duration_observed_count", `Int observed)
+  ; ("duration_observed_count", `Int (duration_observed_count s))
   ; ("p50_ms", timing (fun t -> t.p50_ms))
   ; ("p95_ms", timing (fun t -> t.p95_ms))
   ; ("p99_ms", timing (fun t -> t.p99_ms))

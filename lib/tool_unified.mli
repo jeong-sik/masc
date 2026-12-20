@@ -29,7 +29,14 @@ val lookup : t -> string -> observation option
     An explicit zero is only available for a visible tool in [never_called].
     A missing name has no observation. *)
 
+val measurement : observation -> measured
+(** An explicit [Never_called] projects to zero outcomes with no latency. *)
+
 val to_json : t -> Yojson.Safe.t
+val of_json : Yojson.Safe.t -> (t, string) result
+(** Restore the complete usage index from a published report. Repeated
+    identities, contradictory counts and invalid latency populations fail.
+    Public names and the top-20 projection never contribute observations. *)
 
 val summary_report :
   ?inventory:Tool_dispatch.Snapshot.t ->

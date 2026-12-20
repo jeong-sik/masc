@@ -221,7 +221,7 @@ let test_fallback_preview_cannot_establish_absence () =
   with_fake_cli (fun ~script ~calls ->
     script ~status:0 ~stdout:"[]" ~stderr:"";
     Process_eio.reset_for_testing ();
-    expect_error (Inventory.Output_unavailable Inventory.Capture_failed) (read Backend.Apple_container);
+    expect_error (Inventory.Output_unavailable Process_output_capture.Stdout_unavailable) (read Backend.Apple_container);
     Alcotest.(check string) "fallback did run the canonical listing"
       "list\n--all\n--format\njson\n" (calls ());
     script ~status:1 ~stdout:"[]" ~stderr:"private failure";
@@ -255,6 +255,41 @@ let test_cli_helper_retains_complete_stdout_for_nonzero_child () =
     | Ok (status, actual) ->
       Alcotest.(check bool) "actual nonzero termination retained" true (status = Unix.WEXITED 7);
       Alcotest.(check bool) "stdout remains complete and excludes stderr" true (stdout = actual))
+;;
+
+let test_bounded_stdout () =
+  with_fake_cli (fun ~script ~calls:_ ->
+    let payload = String.make (Sys.io_buffer_size + 1) 'x' in
+    let run stdout_limit = Cli.read_with_environment ~timeout_sec:5.
+      ~stdout_limit ~env:[| "PATH=" ^ Sys.getenv "PATH" |] ~cwd:(Sys.getcwd ())
+      ~argv:["container"; "inspect"; guest] () in
+    script ~status:0 ~stdout:payload ~stderr:(String.make (String.length payload) 'y');
+    (match run (String.length payload) with
+     | Ok (Unix.WEXITED 0, bytes) -> Alcotest.(check bool) "exact stdout" true (bytes = payload)
+     | Ok _ -> Alcotest.fail "unexpected exit"
+     | Error e -> Alcotest.fail (Cli.error_message e));
+    (match run (String.length payload - 1) with
+     | Error { Cli.reason = Process_output_capture.Stdout_limit_exceeded; status = Some (Unix.WEXITED 0) } -> ()
+     | Error e -> Alcotest.fail (Cli.error_message e)
+     | Ok _ -> Alcotest.fail "partial capture accepted"))
+;;
+
+let test_missing_temp_parent_prevents_dispatch () =
+  with_fake_cli (fun ~script ~calls ->
+    let previous = Filename.get_temp_dir_name () in
+    let directory = Filename.temp_dir "masc-unavailable-output-" "" in
+    let parent = Filename.concat directory "missing" in
+    Fun.protect ~finally:(fun () ->
+      Filename.set_temp_dir_name previous;
+      Fs_compat.remove_tree directory) (fun () ->
+      Filename.set_temp_dir_name (Filename.concat parent "tmp");
+      script ~status:0 ~stdout:"[]" ~stderr:"";
+      (match Cli.read ~timeout_sec:5. ~argv:["container"; "inspect"; guest] with
+       | Error { status = None; _ } -> ()
+       | Error failure -> Alcotest.fail (Cli.error_message failure)
+       | Ok _ -> Alcotest.fail "CLI ran without reserving output");
+      Alcotest.(check string) "no effect attempted" "" (calls ());
+      Alcotest.(check bool) "no host path created" false (Sys.file_exists parent)))
 ;;
 
 let test_cancelled_cli_call_removes_private_capture_directory () =
@@ -309,6 +344,8 @@ let () =
           test_actual_full_inventory_read_exposes_scope_without_filtering
       ; Alcotest.test_case "shared CLI reader retains complete nonzero stdout" `Quick
           test_cli_helper_retains_complete_stdout_for_nonzero_child
+      ; Alcotest.test_case "bounded inventory requires every stdout byte" `Quick test_bounded_stdout
+      ; Alcotest.test_case "missing temporary parent is not created" `Quick test_missing_temp_parent_prevents_dispatch
       ; Alcotest.test_case "cancelled CLI reader removes private capture" `Quick
           test_cancelled_cli_call_removes_private_capture_directory
       ; Alcotest.test_case "unsupported and invalid queries never execute" `Quick

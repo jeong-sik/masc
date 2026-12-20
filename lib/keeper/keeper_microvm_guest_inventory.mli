@@ -15,22 +15,12 @@ type invalid_inventory = Keeper_microvm_inventory_json.invalid_inventory =
   | Conflicting_identity
   | Duplicate_guest_name
 
-type unavailable_output = Keeper_microvm_cli_output.unavailable_output =
-  | Capture_directory_unavailable
-  | Capture_incomplete
-  | Capture_failed
-  | Capture_limit_exceeded
-  | Capture_unreadable
-  | Capture_permissions_invalid
-  | Capture_length_mismatch
-  | Capture_cleanup_failed
-
 type error =
   | Unsupported of Keeper_microvm_backend.t
   | Invalid_guest_name
   | Command_failed of Unix.process_status
   | Invalid_inventory of invalid_inventory
-  | Output_unavailable of unavailable_output
+  | Output_unavailable of Process_output_capture.stdout_error
 
 type scoping_labels = Keeper_microvm_inventory_json.scoping_labels =
   { component : string
@@ -78,8 +68,8 @@ val read :
 (** Run the backend's canonical full, unfiltered listing. Only Apple is
     supported here; other backends explicitly refuse without executing a CLI.
     Every row must have a consistent nonempty identity and names must be unique.
-    Require authoritative stdout EOF from the canonical process capture, then
-    read its complete owned 0600 file and verify the recorded byte length.
+    Reserve an unlinked private descriptor before dispatch. Require confirmed
+    stdout EOF and verify that the captured length matches the byte count.
     Bounded previews and fallback execution cannot establish absence.
     A failed call or unreadable inventory never means [Absent]. Cancellation
     propagates. No raw stdout, stderr or JSON values enter returned errors.

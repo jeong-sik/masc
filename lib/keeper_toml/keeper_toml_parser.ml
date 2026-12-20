@@ -59,23 +59,6 @@ let rec toml_value_of_otoml = function
     Toml_table_array (List.map toml_value_of_otoml values)
 ;;
 
-let valid_bare_key key =
-  String.length key > 0
-  && String.for_all
-       (function
-         | 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '-' -> true
-         | _ -> false)
-       key
-;;
-
-let canonical_key key =
-  if valid_bare_key key then key else Otoml.string_of_path [ key ]
-;;
-
-let string_of_path path =
-  String.concat "." (List.map canonical_key path)
-;;
-
 let rec flatten_table path fields =
   List.concat_map
     (fun (key, value) ->
@@ -88,31 +71,12 @@ let rec flatten_table path fields =
         | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
         | Otoml.TomlLocalTime _ | Otoml.TomlArray _
         | Otoml.TomlTableArray _ ) as value ->
-        [ string_of_path path, toml_value_of_otoml value ])
+        [ Toml_line_editor.render_path path, toml_value_of_otoml value ])
     fields
 ;;
 
-let normalize_source_with_single_line_break content =
-  (* TOML defines CRLF and LF as equivalent newlines. Otoml 1.0.5 preserves
-     CRLF bytes inside multiline strings, so normalize only CRLF boundaries
-     before semantic parsing. *)
-  content
-  |> String.split_on_char '\n'
-  |> List.map String_util.strip_trailing_cr
-  |> String.concat "\n"
-  |> Otoml_strings.normalize
-;;
-
-let normalize_source content =
-  fst (normalize_source_with_single_line_break content)
-;;
-
-let normalize_editor_source content =
-  let normalized, single_line_break = normalize_source_with_single_line_break content in
-  if single_line_break then
-    Error "A single-line TOML string cannot contain a physical newline; use triple quotes for multiline text"
-  else Ok normalized
-;;
+let normalize_source = Otoml_strings.normalize_source
+let normalize_editor_source = Otoml_strings.normalize_editor_source
 
 let of_otoml = function
   | Otoml.TomlTable fields -> Ok (flatten_table [] fields)

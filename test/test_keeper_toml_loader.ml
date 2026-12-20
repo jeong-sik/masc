@@ -154,6 +154,8 @@ let test_editor_newline_validation_does_not_change_manifest_reader () =
   let source = "[keeper]\ninstructions = \"first\\\n  second\"\n" in
   check bool "editor refuses a malformed single-line string" true
     (Result.is_error (L.normalize_editor_source source));
+  check bool "the writer enforces the same refusal" true
+    (Result.is_error (L.edit_keeper_fields_in_content source [ "instructions", L.Remove ]));
   match L.parse_toml source with
   | Error error -> fail error
   | Ok doc ->
@@ -359,6 +361,103 @@ let test_failed_batch_preserves_file () =
     ; "[other]\nname = \"not the requested table\"\n" ]
 ;;
 
+let test_ordered_edits () =
+  let source = "[keeper]\nname = 'k'\ntools.native = 'read'\n# outside\n[other]\nkeep = 1" in
+  let change fields =
+    match L.edit_keeper_fields_in_content source fields with
+    | Error detail -> fail detail
+    | Ok result -> result
+  in
+  let edited =
+    change
+      [ "tools.native", L.Remove
+      ; "tools.masc_enabled", L.Set (L.Toml_bool true)
+      ; "tools.native", L.Set (L.Toml_string "none")
+      ; "tools.masc_enabled", L.Set (L.Toml_bool false)
+      ; "name", L.Remove
+      ; "name", L.Remove
+      ]
+  in
+  let doc = match L.parse_toml edited with Ok doc -> doc | Error error -> fail error in
+  check (option string) "removed then set" (Some "none") (L.toml_string_opt doc "keeper.tools.native");
+  check (option bool) "last value wins" (Some false) (L.toml_bool_opt doc "keeper.tools.masc_enabled");
+  check (option string) "double removal" None (L.toml_string_opt doc "keeper.name");
+  check bool "outside bytes untouched" true
+    (String.ends_with ~suffix:"# outside\n[other]\nkeep = 1" edited);
+  check string "empty edit checks the original without rewriting" source (change [])
+;;
+
+let test_invalid_key_never_removes_a_prefix () =
+  let source = "[keeper]\nname = 'keep'\n" in
+  List.iter (fun field ->
+    check bool ("reject " ^ field) true
+      (Result.is_error (L.edit_keeper_fields_in_content source [ field, L.Remove ])))
+    [ "name] #"; {|"name"] #|}; "'name' trailing"; "name\n"; "name."; "name. .key" ];
+  check bool "even an empty batch requires a valid document" true
+    (Result.is_error (L.edit_keeper_fields_in_content "[keeper]\nx = [\n" []));
+  let quoted = {|"name] #"|} in
+  match L.edit_keeper_fields_in_content source [ quoted, L.Set (L.Toml_string "new") ] with
+  | Error detail -> fail detail
+  | Ok result ->
+    let parsed = Otoml.Parser.from_string result in
+    check string "original survived" "keep" (Otoml.find parsed Otoml.get_string ["keeper"; "name"]);
+    check string "quoted punctuation" "new" (Otoml.find parsed Otoml.get_string ["keeper"; "name] #"])
+;;
+
+let test_create_and_update_keep_exact_values () =
+  with_temp_toml "" (fun path ->
+    Sys.remove path;
+    let require = function
+      | Ok () -> ()
+      | Error error -> fail (Fs_compat.atomic_replace_failure_to_string error)
+    in
+    let fields x =
+      [ "price", L.Toml_float x
+      ; "tools.prices", L.Toml_array [ L.Toml_float x; L.Toml_float 1e-8 ]
+      ; "details", L.Toml_inline_table [ "value.dot", L.Toml_float x ]
+      ; "date", L.Toml_local_date "2026-01-02"
+      ; "time", L.Toml_local_time "06:32:01.999"
+      ; "local", L.Toml_local_datetime "2026-01-02T06:32:01"
+      ; "offset", L.Toml_offset_datetime "2026-01-02T06:32:01+09:00"
+      ]
+    in
+    let check_saved expected =
+      let doc = Otoml.Parser.from_string (In_channel.with_open_bin path In_channel.input_all) in
+      let exact label x actual =
+        if Float.is_nan x then check bool label true (Float.is_nan actual)
+        else check int64 label (Int64.bits_of_float x) (Int64.bits_of_float actual)
+      in
+      exact "scalar" expected (Otoml.find doc Otoml.get_float ["keeper"; "price"]);
+      exact "inline" expected (Otoml.find doc Otoml.get_float ["keeper"; "details"; "value.dot"]);
+      match Otoml.find doc Fun.id ["keeper"; "tools"; "prices"] with
+      | Otoml.TomlArray [ Otoml.TomlFloat x; Otoml.TomlFloat y ] ->
+        exact "array" expected x;
+        exact "small exponent" 1e-8 y
+      | _ -> fail "saved array changed shape"
+    in
+    let price = 1.23456789123456 in
+    require (L.create_keeper_toml_file_strict_staged ~path (fields price));
+    check_saved price;
+    List.iter (fun x ->
+      require (L.edit_keeper_toml_fields_strict_staged ~path
+        (List.map (fun (key, value) -> key, L.Set value) (fields x)));
+      check_saved x)
+      [0.; -0.; min_float; max_float; infinity; neg_infinity; nan])
+;;
+
+let test_create_refuses_invalid_fields () =
+  with_temp_toml "" (fun path ->
+    Sys.remove path;
+    List.iter (fun fields ->
+      check bool "invalid creation is refused" true
+        (Result.is_error (L.create_keeper_toml_file_strict_staged ~path fields));
+      check bool "no file staged" false (Sys.file_exists path))
+      [ [ "date", L.Toml_local_date "false" ]
+      ; [ "name] #", L.Toml_string "invalid" ]
+      ; [ "illegal", L.Toml_array [ L.Toml_table [] ] ]
+      ; [ "tools", L.Toml_bool false; "tools.native", L.Toml_string "none" ] ])
+;;
+
 let () =
   run
     "Keeper_toml_loader"
@@ -368,6 +467,10 @@ let () =
             "update field in target table"
             `Quick
             test_update_field_in_content_preserves_table
+        ; test_case "edits are applied in order" `Quick test_ordered_edits
+        ; test_case "invalid keys cannot remove a prefix" `Quick test_invalid_key_never_removes_a_prefix
+        ; test_case "create and update keep exact values" `Quick test_create_and_update_keep_exact_values
+        ; test_case "invalid creation leaves no file" `Quick test_create_refuses_invalid_fields
         ; test_case "inline fields preserve siblings" `Quick test_inline_keeper_fields
         ; test_case "inline root and quoted paths" `Quick test_inline_root_and_quoted_paths
         ; test_case "failed batch leaves file untouched" `Quick test_failed_batch_preserves_file

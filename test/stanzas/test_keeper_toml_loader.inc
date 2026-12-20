@@ -7,4 +7,4 @@
  ; the module that names it. #31230 removed the wrapper that used to spell it
  ; for callers, which is the right direction -- the dependency was always
  ; there and is now written down.
- (libraries alcotest masc.fs_compat masc.keeper_toml))
+ (libraries alcotest masc.fs_compat masc.keeper_toml otoml))

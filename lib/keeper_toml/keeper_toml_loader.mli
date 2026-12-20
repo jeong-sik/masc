@@ -1,8 +1,8 @@
 (** Keeper_toml_loader -- Otoml-backed parser for keeper configuration.
 
     Reads TOML files and produces a flat key-value document.
-    TOML 1.0 syntax is owned by Otoml; keeper-specific typed accessors and the
-    comment-preserving line editor remain here.
+    Otoml reads TOML 1.0 syntax. This module provides Keeper-specific
+    accessors and delegates source edits to {!Toml_line_editor}.
 
     The conversion from TOML to keeper_profile_defaults is done in
     {!Keeper_types_profile} to avoid circular dependencies. *)
@@ -41,6 +41,8 @@ val edit_keeper_toml_fields_strict_staged :
   (string * toml_edit) list ->
   (unit, Fs_compat.atomic_replace_failure) result
 
+(** Start with an empty Keeper table, then run the same ordered edits and
+    semantic read-back as an update before staging a new file. *)
 val create_keeper_toml_file_strict_staged :
   path:string ->
   (string * toml_value) list ->

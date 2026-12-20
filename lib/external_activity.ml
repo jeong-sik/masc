@@ -286,8 +286,9 @@ let write_row ~base_path ~owner ~key ~at ?receipt_id ?detail ?source ?webhook_ru
   (* Provider event ids can recur in different workspaces. The reader
      still authorizes on the frozen owner alone. *)
   let webhook_run = if service = "webhook" then webhook_run else None in
+  (* The run indexes the first observation without changing delivery identity. *)
   let event_key = digest ([visibility; service; kind; key]
-    @ Option.to_list tenant_id @ Option.to_list webhook_run) in
+    @ Option.to_list tenant_id) in
   let valid_scope = match owner, event with
     | Installation, Chat _ -> false
     | Installation, Webhook _ -> true

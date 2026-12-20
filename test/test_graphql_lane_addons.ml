@@ -424,6 +424,48 @@ secret_name = "first"
 identity = { kind = "installation" }
 |}
        manifest_path);
+  External_activity.observe ~base_path ~owner:Installation ~key:"receipt"
+    ~at:12. ~webhook_run:"dispatch"
+    (Webhook { installation = "console"; binding = "incoming"; delivery = Received });
+  let check_receipts ~change_revision =
+    let module Schema = Gql_field_error.Schema in
+    let authorize request ~parent:_ ~field:_ =
+      Ok { Graphql_lane_addons.request
+         ; caller = Masc_test_deps.operator_caller ()
+         ; access = Lane_addon_sources.Operator_configuration } in
+    let receipt_readers _ =
+      if change_revision then
+        Out_channel.with_open_gen [Open_wronly; Open_append; Open_text] 0o600
+          decl_path (fun out -> output_string out "\n# changed after inspection\n");
+      Ok [External_activity.Installation] in
+    let schema =
+      Schema.schema (Graphql_lane_addons.make_fields ~authorize ~receipt_readers ()) in
+    let doc = match Graphql_parser.parse {|
+      { laneAddonWebhookReceipts(installationId: "console", runId: "dispatch") {
+        observedAt direction status httpStatus
+      } }
+    |} with Ok doc -> doc | Error detail -> Alcotest.fail detail in
+    let result = match Schema.execute schema (Graphql_lane_addons.create_request config) doc with
+      | Ok (`Response json) | Error json ->
+          Yojson.Safe.from_string (Yojson.Basic.to_string json)
+      | Ok (`Stream _) -> Alcotest.fail "unexpected stream" in
+    let rows = result |> member "data" |> member "laneAddonWebhookReceipts" in
+    if change_revision then (
+      Alcotest.(check bool) "changed revision returns no data" true (rows = `Null);
+      Alcotest.(check (option string)) "changed revision forbidden" (Some "FORBIDDEN")
+        (extension_code (List.hd (error_list result))))
+    else (
+      Alcotest.(check int) "no receipt query errors" 0 (List.length (error_list result));
+      match to_list rows with
+      | [row] ->
+          Alcotest.(check (float 0.001)) "receipt time" 12.
+            (member "observedAt" row |> to_float);
+          Alcotest.(check string) "receipt status" "received"
+            (member "status" row |> to_string)
+      | _ -> Alcotest.fail "expected one receipt")
+  in
+  check_receipts ~change_revision:false;
+  check_receipts ~change_revision:true;
   let query =
     Printf.sprintf
       {|{

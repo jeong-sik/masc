@@ -36,11 +36,17 @@ let webhook_run_scope () =
   count 0 (read "reports" "desk");
   check int "empty lookup leaves storage absent" 0 (Array.length (Sys.readdir directory));
   A.observe ~base_path ~owner:Installation ~key:"legacy" ~at:1. (webhook Received);
+  A.observe ~base_path ~owner:Installation ~key:"legacy" ~at:5. ~webhook_run:"desk" (webhook Received);
   A.observe ~base_path ~owner:Installation ~key:"one" ~at:2. ~webhook_run:"desk" (webhook Received);
   A.observe ~base_path ~owner:Installation ~key:"one" ~at:3. ~webhook_run:"other" (webhook Received);
   A.observe ~base_path ~owner:keeper ~key:"private" ~at:4. ~webhook_run:"desk" (webhook Received);
   count 1 (read "reports" "desk");
-  count 1 (read "reports" "other");
+  count 0 (read "reports" "other");
+  let page = match A.page ~base_path ~readers:[A.Installation] ~before:None with
+    | Ok page -> page
+    | Error _ -> fail "activity lookup failed" in
+  check int "legacy retry and run replacement keep the first rows" 2
+    (List.length (entries page));
   count 0 (read "neighbor" "desk");
   count 0 (read ~readers:[] "reports" "desk");
   count 0 (read ~readers:[other] "reports" "desk");

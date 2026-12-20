@@ -6548,6 +6548,7 @@ type Query {
   goalConfirmation(expectedBasePath: String, expectedMascRoot: String, goalId: String!): GoalConfirmationResult!
   configSchema(keeper: String, target: String!): ConfigSchemaResult!
   taskInspection(taskId: String!): TaskInspectionResult!
+  laneAddonWebhookReceipts(installationId: String!, runId: String!): [LaneAddonWebhookReceipt!]
   laneAddons(instanceId: String, includeRetained: Boolean): LaneAddonsResult!
   laneAddonAsks(expectedBasePath: String, expectedMascRoot: String, includeResolved: Boolean): LaneAddonAsksResult!
   laneAddonPackageCatalog(checkImages: Boolean): LaneAddonPackageCatalogResult!
@@ -6555,7 +6556,6 @@ type Query {
   laneAddonDeclaration(sourcePath: String!): LaneAddonDeclarationResult!
   laneAddonSlice(laneId: String, runId: String, since: Float, until: Float): LaneAddonSliceResult!
   laneAddonActionStatus(instanceId: String!, requestId: String!): LaneAddonActionStatusResult!
-  laneAddonWebhookReceipts(installationId: String!, runId: String!): [LaneAddonWebhookReceipt!]
   mergedActivityConnection(after: String, first: Int, keeper: String, search: String, sources: [MergedActivitySource!]): MergedActivityConnection!
   keeperForksFleet(keeper: String, limitPerKeeper: Int, view: KeeperForkView): KeeperForksFleetSnapshot!
   webPushKey: String!

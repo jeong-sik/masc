@@ -34,6 +34,7 @@ type ('held, 'next) can_acquire =
 type 'rank token = {
   depth : int;
   witness : 'rank;
+  mutable active : bool;
 }
 
 type acquisition_step = {
@@ -42,8 +43,19 @@ type acquisition_step = {
   depth : int;
 }
 
-let root = { depth = 0; witness = Unheld_witness }
-let current_depth (token : _ token) = token.depth
+let run_unheld f =
+  let root = { depth = 0; witness = Unheld_witness; active = true } in
+  Fun.protect ~finally:(fun () -> root.active <- false) (fun () -> f root)
+;;
+
+let check_active token =
+  if not token.active then invalid_arg "Lock_hierarchy: inactive token"
+;;
+
+let current_depth token =
+  check_active token;
+  token.depth
+;;
 
 let target_of_proof : type h n. (h, n) can_acquire -> rank_name * n = function
   | From_unheld_to_l1 -> Rank_l1_intake, L1_intake_witness
@@ -59,13 +71,19 @@ let target_of_proof : type h n. (h, n) can_acquire -> rank_name * n = function
 ;;
 
 let with_lock ~held ~proof ~resource_id critical =
+  let next_depth = current_depth held + 1 in
   let _held_witness = held.witness in
   let rank, next_witness = target_of_proof proof in
-  let next_depth = held.depth + 1 in
-  let next_token = { depth = next_depth; witness = next_witness } in
-  let outcome = critical next_token in
-  let step = { rank; resource_id; depth = next_depth } in
-  outcome, step
+  let next_token = { depth = next_depth; witness = next_witness; active = true } in
+  held.active <- false;
+  Fun.protect
+    ~finally:(fun () ->
+      next_token.active <- false;
+      held.active <- true)
+    (fun () ->
+      let outcome = critical next_token in
+      let step = { rank; resource_id; depth = next_depth } in
+      outcome, step)
 ;;
 
 let step_to_yojson step =

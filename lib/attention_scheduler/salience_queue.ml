@@ -110,7 +110,7 @@ let error_to_string = function
   | Empty_topic_key -> "topic_key must not be empty"
   | Empty_evidence_id -> "evidence_id must not be empty"
   | Duplicate_evidence_id id ->
-    Printf.sprintf "evidence_id %S already exists in another topic envelope" id
+    Printf.sprintf "evidence_id %S already exists in the queue" id
   | Invalid_salience_bps bps ->
     Printf.sprintf "salience %d bps lies outside 0..10000" bps
   | Negative_tick tick -> Printf.sprintf "observed_tick %d is negative" tick
@@ -222,40 +222,22 @@ let rebuild_envelope_from_items ~lane ~topic_key (items : stimulus list) =
 ;;
 
 let merge_stimulus (stim : stimulus) (env : digest_envelope) =
-  let already_present =
-    List.exists
-      (fun (existing : stimulus) ->
-         String.equal existing.evidence_id stim.evidence_id)
-      env.retained_items
-  in
-  let items =
-    if already_present then env.retained_items else env.retained_items @ [ stim ]
-  in
-  let evidence_ids =
-    if already_present then env.evidence_ids else env.evidence_ids @ [ stim.evidence_id ]
-  in
-  { lane = env.lane
-  ; topic_key = env.topic_key
-  ; wake_mode = stronger_wake_mode env.wake_mode stim.wake_mode
-  ; occurrence_count = List.length items
+  { env with
+    wake_mode = stronger_wake_mode env.wake_mode stim.wake_mode
+  ; occurrence_count = env.occurrence_count + 1
   ; first_observed_tick = Int.min env.first_observed_tick stim.observed_tick
   ; last_observed_tick = Int.max env.last_observed_tick stim.observed_tick
   ; max_base_salience_bps =
       Int.max env.max_base_salience_bps stim.base_salience_bps
   ; latest_summary = stim.summary
-  ; evidence_ids
-  ; retained_items = items
+  ; evidence_ids = env.evidence_ids @ [ stim.evidence_id ]
+  ; retained_items = env.retained_items @ [ stim ]
   }
 ;;
 
-let exists_in_other_envelope (stim : stimulus) envelopes =
+let evidence_id_exists id envelopes =
   List.exists
-    (fun (env : digest_envelope) ->
-       let same_bucket =
-         same_lane env.lane stim.lane && String.equal env.topic_key stim.topic_key
-       in
-       (not same_bucket)
-       && List.exists (String.equal stim.evidence_id) env.evidence_ids)
+    (fun (env : digest_envelope) -> List.exists (String.equal id) env.evidence_ids)
     envelopes
 ;;
 
@@ -288,7 +270,7 @@ let enqueue (stim : stimulus) queue =
   then Error (Invalid_salience_bps stim.base_salience_bps)
   else if stim.observed_tick < 0
   then Error (Negative_tick stim.observed_tick)
-  else if exists_in_other_envelope stim queue.envelopes
+  else if evidence_id_exists stim.evidence_id queue.envelopes
   then Error (Duplicate_evidence_id stim.evidence_id)
   else Ok { queue with envelopes = upsert_envelope stim queue.envelopes }
 ;;

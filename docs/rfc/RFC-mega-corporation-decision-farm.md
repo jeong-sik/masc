@@ -17,6 +17,8 @@ related: ["goal-candle-ledger", "keeper-reaction-and-queue"]
 - **적용 차원**: `Horizon {N, N+1, N+2, N+3, ..., N+M} x K Keepers x Q Priority-Coalesced Queues x P Proactive Loops`
 - **표기 규약**: **[사실]** 은 저장소 코드와 라이브 런타임 텔레메트리에서 직접 채증한 수치이며, **[제안]** 은 이 RFC 와 동반 구현 스택이 도입하는 결정론적 설계다.
 
+> **구현 범위** — 이 PR은 §6의 Horizon N 기반 라이브러리와 foundation 시험을 포함한다. Horizon N+1~N+3, SQLite WAL 연동, §5의 헌법 개정은 후속 계획이다.
+
 ## 1. 적대적 감사 (Adversarial Audit): 현행 MASC 의 12대 구조적 병목
 
 현행 MASC 는 타입 안전성(`-w +4+32+69 -warn-error +a`)과 불변식 문화(`docs/constitution.xml`)라는 훌륭한 골격을 갖추었으나, 메가 코퍼레이션 규모의 의사결정 Farm 으로 확장하는 순간 아래 12가지 병목에서 즉시 파산한다.
@@ -41,19 +43,20 @@ related: ["goal-candle-ledger", "keeper-reaction-and-queue"]
 추측성 엔지니어링을 배제하고 모든 하위 설계를 검증된 연구와 [Andrej Karpathy](https://karpathy.ai/)의 시스템 통찰 위에 세운다.
 
 1. **LLM OS 와 문맥 창 = 유한한 워킹 RAM**: [Andrej Karpathy](https://karpathy.ai/)가 제시하고 [Towards an Agent Operating System](https://arxiv.org/html/2607.25076v1) 및 [LLM OS 커널 연구](https://arxiv.org/html/2406.17809v2)가 정식화했듯, LLM 은 CPU 이고 Context Window 는 극도로 비싸고 유한한 **L1/RAM 페이지**다. `PROMPT-MAP.md` 에서 드러난 도구 스키마 `43.4%` 점유는 OS 커널이 사용자 프로세스 메모리의 절반을 시스템 콜 테이블로 낭비하는 것과 같다. 따라서 모든 자원(도구, 기억, 알림)은 **Demand Paging** 과 **Salience Coalescing** 을 거쳐 페이지 인(Page-in)되어야 한다.
-2. **System 1 / System 2 와 "생각하기 위한 토큰(Tokens to Think)"**: [Karpathy 의 State of GPT 강연](https://cedricchee.com/blog/karpathy-state-of-gpt-presentation/) 및 [Tree of Thoughts (Yao et al., NeurIPS 2023)](https://arxiv.org/abs/2305.10601)가 증명했듯, 트랜스포머는 단일 순방향 패스에 과도한 도약을 강요받으면 환각한다. 저지연 상태 분류·살리언스 필터링·라우팅은 경량 결정론/소형 슬롯(**System-1**)이 전담하고, 전략 수립·반증 탐색·자본 배분은 다중 분기 탐색과 Fusion 심의(**System-2**)가 전담해야 한다. 또한 [들쭉날쭉한 지능(Jagged Intelligence)](https://arxiv.org/html/2504.10405v1)을 보완하기 위해 산술·회계·잠금 순서는 100% OCaml/Zarith 정적 코어가 집행한다.
+2. **System 1 / System 2 와 "생각하기 위한 토큰(Tokens to Think)"**: [Karpathy 의 State of GPT 강연](https://cedricchee.com/blog/karpathy-state-of-gpt-presentation/) 및 [Tree of Thoughts (Yao et al., NeurIPS 2023)](https://arxiv.org/abs/2305.10601)가 증명했듯, 트랜스포머는 단일 순방향 패스에 과도한 도약을 강요받으면 환각한다. 저지연 상태 분류·살리언스 필터링·라우팅은 경량 결정론/소형 슬롯(**System-1**)이 전담하고, 전략 수립·반증 탐색·자본 배분은 다중 분기 탐색과 Fusion 심의(**System-2**)가 전담해야 한다. 또한 [들쭉날쭉한 지능(Jagged Intelligence)](https://arxiv.org/html/2504.10405v1)을 보완하기 위해 산술·회계는 OCaml/Zarith 코어에서 처리하고 잠금 순서는 §3.1의 스코프에서 검사한다.
 3. **기억의 컴파일 (`Raw Sources -> Wiki -> Schema`) 과 양시성 그래프**: [Karpathy 의 LLM Wiki 아키텍처](https://aaif.io/blog/karpathys-llm-wiki-as-agent-memory)는 원시 로그를 매번 검색(RAG)하는 대신 백그라운드 큐레이터가 구조화된 위키와 스키마로 지속 컴파일할 것을 요구한다. 여기에 [Stanford Generative Agents (Park et al., 2023)](https://arxiv.org/abs/2304.03442)의 `Recency x Importance x Relevance` 반성 루프와 [Zep / Graphiti 양시성(Bi-Temporal) 지식 그래프 (2025)](https://arxiv.org/abs/2501.13956)의 `(t_valid, t_invalid, t_created, t_expired)` 간선 모델을 결합해 모순 없는 시간 맥락을 보장한다.
 4. **이중 원장(Two-Ledger) 가상 기업 경제**: [Virtual Agent Economies (Tomasev et al., 2025)](https://arxiv.org/abs/2509.10147), 하이에크적 가격 신호를 활용한 [Economy of Minds](https://arxiv.org/html/2606.02859v2), 그리고 멀티에이전트 트랜잭션 원가 회계를 정립한 [The Two-Ledger Model](https://arxiv.org/abs/2611.06989) 및 [Token Economics](https://arxiv.org/abs/2605.09104)에 기반하여, **물리적 추론 원가 원장(Observational USD/Token Ledger)** 과 **내생적 자본·주식 원장(Candle Corporate & Equity Ledger)** 을 분리한다. 이로써 헌법의 `forbidden#budget_gate` 를 완벽히 준수하면서도, 법인 간 자본 배분·현상금·배당·주가 발견이라는 실제 시장 메커니즘을 작동시킨다.
-5. **OCaml 5.5 극한 활용과 Jane Street OxCaml 도입 경로**: [OxCaml](https://oxcaml.org/)이 증명한 [모드 시스템(Modes)](https://oxcaml.org/documentation/modes/intro/), [Locality 기반 스택 할당](https://blog.janestreet.com/oxidizing-ocaml-locality/), [Uniqueness/Linearity 소유권](https://oxcaml.org/documentation/uniqueness/intro/), [행동 타입과 모드 교차(Mode Crossing, ICFP '26)](https://iris-project.org/pdfs/2026-icfp-modecrossing.pdf), [데이터 레이스 없는 멀티코어 병렬성](https://oxcaml.org/documentation/tutorials/intro-to-parallelism-part-1/)을 정적 불변식의 북극성으로 삼는다. 현행 OCaml `5.5.2` 트리에서는 GADT·유령 타입(Phantom Types)·비공개 생성자(`private`)로 동일한 선형 소유권과 잠금 순서를 인코딩하고, 핫 루프 할당을 줄여 향후 OxCaml 스위치 전환 시 무마찰로 이행한다.
+5. **OCaml 5.5 극한 활용과 Jane Street OxCaml 도입 경로**: [OxCaml](https://oxcaml.org/)이 증명한 [모드 시스템(Modes)](https://oxcaml.org/documentation/modes/intro/), [Locality 기반 스택 할당](https://blog.janestreet.com/oxidizing-ocaml-locality/), [Uniqueness/Linearity 소유권](https://oxcaml.org/documentation/uniqueness/intro/), [행동 타입과 모드 교차(Mode Crossing, ICFP '26)](https://iris-project.org/pdfs/2026-icfp-modecrossing.pdf), [데이터 레이스 없는 멀티코어 병렬성](https://oxcaml.org/documentation/tutorials/intro-to-parallelism-part-1/)을 정적 불변식의 북극성으로 삼는다. 현행 OCaml `5.5.2` 트리에서는 GADT로 rank 전이를 제한하고 실행 중 토큰 유효 구간을 검사한다. OxCaml을 통한 정적 소유권 검사는 후속 검토 대상이다.
 6. **원격 SSH 다중 테넌시와 Firecracker MicroVM**: 컨테이너 데몬 공유의 취약성을 넘어 [Firecracker microVM](https://firecracker-microvm.github.io/) 및 [AWS Lambda MicroVM 기반 멀티테넌트 에이전트 샌드박스 아키텍처](https://aws.amazon.com/blogs/compute/running-self-hosted-ai-agent-sandboxes-with-aws-lambda-microvms/)의 스냅샷 복원·커널 격리 모델을 채택하고, 원격 기기가 먼저인 환경에서는 사용자 공간(User-space) 네임스페이스 격리형 **RemoteSSH** 를 1순위로 둔다.
 
 ## 3. 25대 요구사항 전수 해결 아키텍처
 
 ### 3.1 [요구사항 1, 4, 19] 정적 잠금 계층(GADT) + SQLite WAL + 무손실 주의력 큐
 
-1. **컴파일 타임 잠금 순서 증명 (`lib/attention_scheduler/lock_hierarchy.mli`)**:
+1. **스코프 안의 잠금 순서 검사 (`lib/attention_scheduler/lock_hierarchy.mli`)**:
    - 잠금 계층을 4단계 유령 타입으로 고정한다: `L1_intake` (큐 수락) `<` `L2_lifecycle` (Keeper 오너/Turn FSM) `<` `L3_storage_wal` (SQLite WAL / CAS 원장 커밋) `<` `L4_cell_atomic` (원자적 상태 셀).
-   - 상위 잠금 토큰 `'held token` 을 보유한 코드가 하위 잠금을 획득하려면 반드시 GADT 증거 `('held, 'target) can_acquire` 를 제시해야 한다. 역방향 전이는 생성자가 존재하지 않아 컴파일 타임에 거절된다.
+   - GADT 증거 `('held, 'target) can_acquire`는 주어진 토큰의 rank가 증가하는 전이만 허용한다. `run_unheld`로 연 하나의 순차 스코프에서 `with_lock`은 가장 안쪽의 활성 토큰만 받는다. 자식 콜백 동안 부모 토큰을 정지시키고, 정상 반환이나 예외 뒤에는 자식을 만료시키고 부모를 복구한다. 만료되거나 정지된 토큰 사용은 실행 중 거절한다.
+   - 이 API는 실제 잠금을 획득하지 않는다. 호출자는 잠금이 없는 상태에서 스코프를 시작하고 한 도메인의 순차 흐름 안에서 토큰을 사용한다. 별도 스코프 사이의 순서는 검사하지 않는다.
 2. **파일 I/O 병목 타파 (JSONL 재스캔 -> SQLite WAL + CAS Content-Addressed Blobs)**:
    - [SQLite 원자적 커밋 및 WAL 모드](https://www.sqlite.org/atomiccommit.html)를 핫 인덱스 계층의 단일 표준으로 삼는다(`lib/sqlite_file` 확장).
    - `task-1651` 의 `83 MB` 체크포인트 전체 읽기 병목은 **체크포인트 헤더 프로젝션 테이블(`turn_head_summary`, `< 4 KB`)** 로 분리해 TUI 와 스케줄러가 본문 블롭을 열지 않고 상수 시간에 다음 턴 토큰 예측치를 읽게 한다.
@@ -130,7 +133,7 @@ related: ["goal-candle-ledger", "keeper-reaction-and-queue"]
 
 ## 6. Phase N 즉시 구현 범위 (본 워크트리 수록 모듈)
 
-1. **`lib/attention_scheduler/lock_hierarchy.{mli,ml}`**: 4계층(`L1_intake < L2_lifecycle < L3_storage_wal < L4_cell_atomic`) GADT 정적 잠금 순서 증명기 및 획득 감사 추적기.
+1. **`lib/attention_scheduler/lock_hierarchy.{mli,ml}`**: 4계층(`L1_intake < L2_lifecycle < L3_storage_wal < L4_cell_atomic`) GADT rank 전이, 토큰 유효 구간 검사 및 감사 기록.
 2. **`lib/attention_scheduler/salience_queue.{mli,ml}`**: 5-Lane(`Q0`..`Q4`) x `Wake_now | Wake_at_tick | Carry_only` x `Paused_quarantine` x 토픽별 무손실 다이제스트 응집(`occurrence_count`, 전체 `evidence_ids` 보존) x 턴 주의력 예산 슬라이서.
 3. **`lib/candle_exchange/candle_exchange.{mli,ml}`**: `Zarith` 완전 정수 복식부기 원장, 코퍼레이션 설립(`incorporate`), 가격-시간 우선 지정가 주식 호가창(`place_limit_order`, 에스크로 원자성 및 매수 차액 즉시 환급 포함), `Largest_remainder` 주주 배당(`distribute_dividend`), 지분율 정족수 의결(`check_governance_quorum`).
 4. **`lib/farm_charter/farm_charter.{mli,ml}` & `docs/examples/corporation-farm/corporation_farm.toml`**: 코드 내 매직 넘버와 하드코딩 프롬프트 문자열을 배제한 엄격한(`strict_parse_no_default`) TOML 법인 농장 설정 파서.

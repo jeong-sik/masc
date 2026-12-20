@@ -94,6 +94,8 @@ val request_quarantine_requeue : operator_id:string -> t -> (t, error) result
 val complete_quarantine_requeue : t -> (t, error) result
 
 val enqueue : stimulus -> t -> (t, error) result
+(** Rejects a duplicate ID anywhere in the queue with [Duplicate_evidence_id],
+    including within the same lane and topic. The queue is unchanged. *)
 
 val find_stimulus_by_id : evidence_id:string -> t -> stimulus option
 val consume_stimulus_by_id : evidence_id:string -> t -> stimulus option * t

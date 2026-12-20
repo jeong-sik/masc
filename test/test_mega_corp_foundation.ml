@@ -36,26 +36,27 @@ let default_policy : Queue.policy =
 ;;
 
 let test_lock_hierarchy_strict_descent () =
-  Alcotest.check Alcotest.int "root starts at depth 0" 0 (Lock.current_depth Lock.root);
   let (inner_depth, wal_step, cell_step), intake_step =
-    Lock.with_lock
-      ~held:Lock.root
-      ~proof:Lock.From_unheld_to_l1
-      ~resource_id:"queue:goo-yang-bong"
-      (fun l1 ->
-         let (d, cell_s), wal_s =
-           Lock.with_lock
-             ~held:l1
-             ~proof:Lock.L1_to_l3
-             ~resource_id:"sqlite:wal"
-             (fun l3 ->
-                Lock.with_lock
-                  ~held:l3
-                  ~proof:Lock.L3_to_l4
-                  ~resource_id:"cell:head"
-                  (fun l4 -> Lock.current_depth l4))
-         in
-         d, wal_s, cell_s)
+    Lock.run_unheld (fun root ->
+      Alcotest.check Alcotest.int "root starts at depth 0" 0 (Lock.current_depth root);
+      Lock.with_lock
+        ~held:root
+        ~proof:Lock.From_unheld_to_l1
+        ~resource_id:"queue:goo-yang-bong"
+        (fun l1 ->
+           let (d, cell_s), wal_s =
+             Lock.with_lock
+               ~held:l1
+               ~proof:Lock.L1_to_l3
+               ~resource_id:"sqlite:wal"
+               (fun l3 ->
+                  Lock.with_lock
+                    ~held:l3
+                    ~proof:Lock.L3_to_l4
+                    ~resource_id:"cell:head"
+                    Lock.current_depth)
+           in
+           d, wal_s, cell_s))
   in
   Alcotest.check Alcotest.int "nested depth reaches 3" 3 inner_depth;
   Alcotest.check
@@ -74,6 +75,66 @@ let test_lock_hierarchy_strict_descent () =
     "serialized audit step carries rank"
     true
     (String.length json_text > 10)
+;;
+
+let test_lock_hierarchy_token_lifetime () =
+  let inactive = Invalid_argument "Lock_hierarchy: inactive token" in
+  let escaped_root =
+    Lock.run_unheld (fun root ->
+      let (), cell_step =
+        Lock.with_lock ~held:root ~proof:Lock.From_unheld_to_l4 ~resource_id:"cell"
+          (fun _ ->
+             Alcotest.check_raises "root cannot restart a descent under l4" inactive
+               (fun () ->
+                  ignore (Lock.with_lock ~held:root ~proof:Lock.From_unheld_to_l1
+                            ~resource_id:"intake" (fun _ -> Alcotest.fail "inverted callback"))))
+      in
+      Alcotest.check Alcotest.int "cell audit depth" 1 cell_step.depth;
+      let escaped, _ =
+        Lock.with_lock ~held:root ~proof:Lock.From_unheld_to_l3 ~resource_id:"wal"
+          Fun.id
+      in
+      Alcotest.check_raises "returned child has expired" inactive (fun () ->
+        ignore (Lock.with_lock ~held:escaped ~proof:Lock.L3_to_l4
+                  ~resource_id:"cell" (fun _ -> Alcotest.fail "expired callback")));
+      Alcotest.check_raises "exception propagates" Exit (fun () ->
+        ignore (Lock.with_lock ~held:root ~proof:Lock.From_unheld_to_l3
+                  ~resource_id:"wal" (fun _ -> raise Exit)));
+      Alcotest.check Alcotest.int "root restored after exception" 0 (Lock.current_depth root);
+      root)
+  in
+  Alcotest.check_raises "returned root has expired" inactive (fun () ->
+    ignore (Lock.current_depth escaped_root))
+;;
+
+let test_salience_rejects_duplicate_in_same_bucket () =
+  let q =
+    unwrap_ok Queue.error_to_string
+      (Queue.create ~keeper_id:"keeper" ~posture:Queue.Active_owner)
+  in
+  let original : Queue.stimulus =
+    { lane = Queue.Q0_interrupt
+    ; topic_key = "board:alert"
+    ; evidence_id = "a"
+    ; wake_mode = Queue.Carry_only
+    ; base_salience_bps = 100
+    ; observed_tick = 1
+    ; summary = "original"
+    }
+  in
+  let q = unwrap_ok Queue.error_to_string (Queue.enqueue original q) in
+  let duplicate =
+    { original with wake_mode = Queue.Wake_now; base_salience_bps = 9_000
+    ; observed_tick = 20; summary = "duplicate" }
+  in
+  (match Queue.enqueue duplicate q with
+   | Error (Queue.Duplicate_evidence_id "a") -> ()
+   | Error other -> Alcotest.fail (Queue.error_to_string other)
+   | Ok _ -> Alcotest.fail "same-bucket duplicate must not update the envelope");
+  Alcotest.check Alcotest.bool "original evidence is retained" true
+    (Queue.find_stimulus_by_id ~evidence_id:"a" q = Some original);
+  Alcotest.check Alcotest.int "no wake from the duplicate" 0
+    (Queue.actionable_wake_count ~current_tick:20 ~boundary_reached:false q)
 ;;
 
 let test_salience_coalesces_61_duplicate_board_signals () =
@@ -407,12 +468,16 @@ let () =
             "GADT strict lock descent"
             `Quick
             test_lock_hierarchy_strict_descent
+        ; Alcotest.test_case "only the live innermost token can descend" `Quick
+            test_lock_hierarchy_token_lifetime
         ] )
     ; ( "salience_queue"
       , [ Alcotest.test_case
             "61 duplicate board signals coalesce losslessly with per-ID consume"
             `Quick
             test_salience_coalesces_61_duplicate_board_signals
+        ; Alcotest.test_case "duplicate evidence in the same bucket is rejected" `Quick
+            test_salience_rejects_duplicate_in_same_bucket
         ; Alcotest.test_case
             "paused owner quarantine recovers via Requeue_requested"
             `Quick

@@ -1,14 +1,11 @@
-(** Compile-time lock-order hierarchy for Sync-Async-Storage-Cell coordination.
-
-    Every mutating path across Keepers, Multi-Queues, SQLite WAL commits and
-    in-memory atomic cells acquires locks strictly from outer to inner rank:
+(** Scoped ordering and audit for
     [unheld -> l1_intake -> l2_lifecycle -> l3_storage_wal -> l4_cell_atomic].
 
-    Holding an ['a token] allows acquiring a ['b token] only when a value of
-    [('a, 'b) can_acquire] exists. Reverse transitions have no constructor, so
-    lock-order inversion is rejected by the OCaml type checker before any
-    fiber runs. Under a future OxCaml switch, ['rank token] maps directly to
-    ['rank token @ unique local]. *)
+    The GADT admits only increasing rank transitions from the supplied token.
+    Runtime checks require the innermost live token of that scope. This module
+    acquires no physical locks and does not track locks held outside the
+    scope. Callers must keep tokens within one domain and one sequential
+    control flow. *)
 
 type unheld = private Unheld_witness
 type l1_intake = private L1_intake_witness
@@ -46,10 +43,13 @@ type acquisition_step = {
   depth : int;
 }
 
-val root : unheld token
-(** Entry capability held by a fiber that currently holds no MASC lock. *)
+val run_unheld : (unheld token -> 'a) -> 'a
+(** Starts an independent scope. Call only when no lock in this hierarchy is
+    held. The root expires when the callback returns or raises. Separate
+    scopes are not checked against each other. *)
 
 val current_depth : _ token -> int
+(** Raises [Invalid_argument] for a suspended or expired token. *)
 
 val with_lock :
   held:'held token ->
@@ -57,7 +57,10 @@ val with_lock :
   resource_id:string ->
   ('next token -> 'a) ->
   'a * acquisition_step
-(** Runs a critical section at rank ['next] and returns the audit step alongside
-    the section's result. *)
+(** Runs the callback with a logical token at rank ['next] and returns its
+    result with an audit step. Raises [Invalid_argument] before invoking the
+    callback if [held] is suspended or expired. During the callback, [held]
+    is suspended. On return or exception, the child token expires and [held]
+    becomes usable again. *)
 
 val step_to_yojson : acquisition_step -> Yojson.Safe.t

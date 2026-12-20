@@ -12,6 +12,11 @@
   const ON_AIR_TIMEOUT_MS = 12000;
 
   const params = new URLSearchParams(window.location.search);
+  const isMiniPopup = params.get("mini") === "1";
+  if (isMiniPopup) {
+    document.body?.classList?.add?.("is-mini");
+    window.RadioPlayer?.setMiniMode?.(true);
+  }
   let activeChannel = (params.get("ch") && SLUG_RE.test(params.get("ch"))) ? params.get("ch") : "";
   let stationCapabilities = { stage: false, apple_music: false, spotify_soloist: false, local_channel: null };
   // Operator-only listener counts. A new key per page load: a tab opened from
@@ -1740,6 +1745,29 @@
   if (spotifyBtn) {
     spotifyBtn.addEventListener("click", () => {
       window.RadioPlayer?.syncSoloist(activeChannel || undefined);
+    });
+  }
+
+  for (const id of ["mini-player-btn", "dock-mini-btn"]) {
+    const miniBtn = $(id);
+    if (miniBtn) {
+      miniBtn.addEventListener("click", async () => {
+        const res = await window.RadioPlayer?.openMiniPlayer?.(activeChannel || undefined);
+        if (res?.stoppedOpener) {
+          const tuneBtn = $("tune");
+          if (tuneBtn) {
+            tuneBtn.textContent = window.RadioListening?.tuneLabel?.(false) || "Tune In";
+            tuneBtn.classList?.remove?.("is-tuned");
+          }
+        }
+      });
+    }
+  }
+
+  const dockCloseBtn = $("dock-close-btn");
+  if (dockCloseBtn) {
+    dockCloseBtn.addEventListener("click", () => {
+      window.RadioPlayer?.undock?.();
     });
   }
 

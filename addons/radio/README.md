@@ -520,6 +520,16 @@ scrolling the frame out of view never hijacks playback to a station substitute;
 YouTube waits in `offscreen` mode until the frame is visible again, and
 returning to view immediately unlocks back to the live original.
 
+Scrolling past the video booth while watching YouTube docks `#video-booth`
+as a fixed corner frame (`320x200`, keeping the stage `>= 200x200` so the
+player stays active without reloading) with a compact title header, Pop out,
+and per-segment Undock button. Listeners can also open an always-on-top
+**Mini player**: Chromium uses the Document Picture-in-Picture API (linking
+`/dial.css` with zero inline styles and moving `#video-booth` into the PiP
+window so playback continues when the main window is occluded, restoring on
+`pagehide`), while other browsers fall back to a compact `/?mini=1&ch=<channel>`
+popup and stop playback in the opener tab so audio never plays twice.
+
 When Apple Music is enabled, **Automatic** mode ranks connected subscriptions
 (Apple Music when authorized, Spotify desktop Soloist when connected, direct
 station masters) ahead of YouTube whether the tab is visible or hidden.

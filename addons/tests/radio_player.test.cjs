@@ -11876,3 +11876,271 @@ test("visibility recovery immediately breaks out of station_fallback when YouTub
   await flush();
   assert.deepEqual(r.loads, [7]);
 });
+
+function makeClassList() {
+  const set = new Set();
+  return {
+    add: c => set.add(c),
+    remove: c => set.delete(c),
+    contains: c => set.has(c),
+    toggle(c, force) {
+      if (force === undefined) {
+        if (set.has(c)) { set.delete(c); return false; }
+        set.add(c); return true;
+      }
+      if (force) set.add(c); else set.delete(c);
+      return Boolean(force);
+    },
+  };
+}
+
+test("scroll dock activates .is-docked below 50% slot visibility, keeps videoVisible true, and undocks per segment", async t => {
+  let slotObserver;
+  const boothClasses = makeClassList();
+  const slotClasses = makeClassList();
+  const boothSlot = { classList: slotClasses, appendChild() {} };
+  const booth = {
+    classList: boothClasses,
+    parentElement: boothSlot,
+    querySelector: () => null,
+    shadowRoot: null,
+  };
+  const ytStage = {
+    hidden: true,
+    getBoundingClientRect: () => ({ left: 0, top: 480, right: 320, bottom: 680, width: 320, height: 200 }),
+  };
+  const r = viewReceiver(t, { timers: {
+    IntersectionObserver: class {
+      constructor(fn) { slotObserver = fn; }
+      observe(el) { if (el === boothSlot) this._isSlot = true; }
+    },
+    innerWidth: 390,
+    innerHeight: 700,
+  } });
+  const stage = r.elements["yt-stage"];
+  // Attach booth/slot via fresh receiver with slot DOM.
+  const elements = {
+    "video-booth": booth,
+    "video-booth-slot": boothSlot,
+    "dock-bar": { hidden: true },
+    "dock-title": { textContent: "" },
+    "yt-stage": ytStage,
+    "yt-mount": { textContent: "", appendChild() {} },
+    "yt-player": { id: "yt-player" },
+    tune: { textContent: "", classList: makeClassList() },
+  };
+  const observers = [];
+  const doc = {
+    visibilityState: "visible",
+    documentElement: { lang: "en" },
+    head: { appendChild() {} },
+    body: { classList: makeClassList() },
+    getElementById: id => elements[id] || null,
+    createElement: tag => ({ tagName: tag, classList: makeClassList(), style: {}, appendChild() {}, addEventListener() {} }),
+    addEventListener() {},
+  };
+  ytStage.ownerDocument = doc;
+  const loads = [];
+  const win = {
+    location: { origin: "http://127.0.0.1:8080", protocol: "http:" },
+    innerWidth: 390,
+    innerHeight: 700,
+    visualViewport: { offsetLeft: 0, offsetTop: 0, width: 390, height: 700, addEventListener() {} },
+    IntersectionObserver: class {
+      constructor(fn) { this.fn = fn; observers.push(this); }
+      observe(el) { this.target = el; }
+    },
+    addEventListener() {},
+    setTimeout,
+    clearTimeout,
+    YT: { PlayerState: { PLAYING: 1, PAUSED: 2, BUFFERING: 3, ENDED: 0 }, Player: class {
+      constructor(_el, opts) { setImmediate(() => opts.events.onReady()); }
+      loadVideoById({ startSeconds }) { loads.push(startSeconds); }
+      stopVideo() {}
+      destroy() {}
+    } },
+  };
+  doc.defaultView = win;
+  const docked = receiver({ ...win, document: doc, YT: win.YT });
+  t.after(() => docked.radio.stop());
+  docked.radio.sync(track("dock-song", onScreenSong()));
+  await flush();
+  await flush();
+  const obs = observers.find(o => o.target === boothSlot);
+  assert.ok(obs, "IntersectionObserver watches #video-booth-slot");
+  obs.fn([{ intersectionRatio: 0.25 }]);
+  assert.equal(docked.radio.isDocked(), true);
+  assert.equal(elements["dock-bar"].hidden, false);
+  assert.equal(docked.radio.videoVisible(), true);
+  docked.radio.undock();
+  assert.equal(docked.radio.isDocked(), false);
+  assert.equal(elements["dock-bar"].hidden, true);
+  // Keep unused references silenced cleanly.
+  assert.ok(slotObserver || stage);
+  assert.ok(loads.length >= 1);
+});
+
+test("Document PiP keeps YouTube playing via ownerDocument.defaultView when opener is hidden and restores on pagehide", async t => {
+  const boothClasses = makeClassList();
+  const slotClasses = makeClassList();
+  const movedTo = [];
+  const shadowSlot = { tagName: "SLOT" };
+  const ytStageChildren = [shadowSlot];
+  const boothSlot = {
+    classList: slotClasses,
+    appendChild(node) { node.parentElement = boothSlot; ytStage.ownerDocument = mainDoc; movedTo.push("slot"); },
+  };
+  const ytMountChildren = [];
+  const ytMountEl = {
+    id: "yt-mount",
+    set textContent(v) { if (v === "") ytMountChildren.length = 0; },
+    get textContent() { return ""; },
+    appendChild(child) { ytMountChildren.push(child); },
+  };
+  const booth = {
+    classList: boothClasses,
+    parentElement: boothSlot,
+    querySelector: sel => (sel === "#yt-mount" ? ytMountEl : null),
+    shadowRoot: null,
+  };
+  const ytStage = {
+    hidden: true,
+    children: ytStageChildren,
+    set textContent(v) { if (v === "") ytStageChildren.length = 0; },
+    get textContent() { return ""; },
+    appendChild(child) { ytStageChildren.push(child); },
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 320, bottom: 200, width: 320, height: 200 }),
+  };
+  const pipLinks = [];
+  const pipListeners = {};
+  const pipBodyChildren = [];
+  const pipDoc = {
+    visibilityState: "visible",
+    head: { appendChild(el) { pipLinks.push(el); } },
+    body: { className: "", appendChild(el) { pipBodyChildren.push(el); } },
+    getElementById(id) {
+      if (id === "yt-mount") return ytMountEl;
+      if (id === "yt-player") return ytMountChildren.find(c => c.id === "yt-player") || null;
+      if (id === "dock-title") return elements["dock-title"];
+      return null;
+    },
+    createElement(tag) {
+      return {
+        tagName: tag, id: "", className: "", textContent: "",
+        ownerDocument: pipDoc,
+        appendChild(child) { if (child === booth) { booth.parentElement = this; ytStage.ownerDocument = pipDoc; movedTo.push("pip"); } },
+        addEventListener() {},
+      };
+    },
+    addEventListener() {},
+  };
+  const pipLoads = [];
+  const pipTargets = [];
+  const pipWin = {
+    document: pipDoc,
+    closed: false,
+    innerWidth: 360,
+    innerHeight: 360,
+    addEventListener(name, fn) { pipListeners[name] = fn; },
+    focus() {},
+    close() { pipWin.closed = true; },
+    YT: { PlayerState: { PLAYING: 1, PAUSED: 2, BUFFERING: 3, ENDED: 0 }, Player: class {
+      constructor(el, opts) { pipTargets.push(el); setImmediate(() => opts.events.onReady()); }
+      loadVideoById({ startSeconds }) { pipLoads.push(startSeconds); }
+      stopVideo() {}
+      destroy() { ytMountChildren.length = 0; }
+    } },
+  };
+  pipDoc.defaultView = pipWin;
+  const elements = {
+    "video-booth": booth,
+    "video-booth-slot": boothSlot,
+    "dock-bar": { hidden: true },
+    "dock-title": { textContent: "" },
+    "yt-stage": ytStage,
+    "yt-mount": ytMountEl,
+  };
+  ytMountChildren.push({ id: "yt-player", ownerDocument: null });
+  const mainDoc = {
+    visibilityState: "visible",
+    documentElement: { lang: "en" },
+    head: { appendChild() {} },
+    body: { classList: makeClassList() },
+    getElementById(id) {
+      if (id === "yt-player") return ytStage.ownerDocument === mainDoc ? (ytMountChildren.find(c => c.id === "yt-player") || null) : null;
+      if (id === "yt-mount") return ytStage.ownerDocument === mainDoc ? ytMountEl : null;
+      return elements[id] || null;
+    },
+    createElement: tag => ({ tagName: tag, id: "", ownerDocument: mainDoc, classList: makeClassList(), style: {}, appendChild() {}, addEventListener() {} }),
+    addEventListener() {},
+  };
+  ytStage.ownerDocument = mainDoc;
+  ytMountChildren[0].ownerDocument = mainDoc;
+  const mainWin = {
+    location: { origin: "http://127.0.0.1:8080", protocol: "http:" },
+    innerWidth: 390,
+    innerHeight: 700,
+    documentPictureInPicture: { requestWindow: async () => pipWin },
+    addEventListener() {},
+    setTimeout,
+    clearTimeout,
+    YT: { PlayerState: { PLAYING: 1, PAUSED: 2, BUFFERING: 3, ENDED: 0 }, Player: class {
+      constructor(_el, opts) { setImmediate(() => opts.events.onReady()); }
+      loadVideoById() {}
+      stopVideo() {}
+      destroy() { ytMountChildren.length = 0; }
+    } },
+  };
+  mainDoc.defaultView = mainWin;
+  const r = receiver({ ...mainWin, document: mainDoc, YT: mainWin.YT });
+  t.after(() => r.radio.stop());
+  r.radio.sync(track("pip-song", onScreenSong()));
+  await flush();
+  await flush();
+  const res = await r.radio.openMiniPlayer("main");
+  assert.equal(res.mode, "pip");
+  assert.equal(r.radio.isMiniPlayerOpen(), true);
+  assert.equal(pipLinks.length, 1);
+  assert.match(pipLinks[0].href, /\/dial\.css$/);
+  assert.equal(pipLinks[0].style, undefined);
+  assert.ok(movedTo.includes("pip"));
+  // Shadow DOM <slot> stays intact and #yt-player is created inside pipDoc's #yt-mount!
+  assert.equal(ytStage.children.length, 1);
+  assert.equal(ytStage.children[0], shadowSlot);
+  assert.equal(ytMountChildren.length, 1);
+  assert.equal(ytMountChildren[0].id, "yt-player");
+  assert.equal(ytMountChildren[0].ownerDocument, pipDoc);
+  // Opener window occluded while PiP window remains visible!
+  mainDoc.visibilityState = "hidden";
+  assert.equal(r.radio.videoVisible(), true);
+  await flush();
+  await flush();
+  assert.ok(pipLoads.length >= 1);
+  assert.equal(pipTargets[0], ytMountChildren[0]);
+  // Restore booth back to slot on pagehide; <slot> stays intact and player remounts in mainDoc!
+  pipListeners.pagehide();
+  await flush();
+  await flush();
+  assert.equal(r.radio.isMiniPlayerOpen(), false);
+  assert.equal(movedTo.at(-1), "slot");
+  assert.equal(ytStage.children.length, 1);
+  assert.equal(ytStage.children[0], shadowSlot);
+  assert.equal(ytMountChildren.length, 1);
+  assert.equal(ytMountChildren[0].ownerDocument, mainDoc);
+});
+
+test("popup fallback opens /?mini=1&ch= and stops opener playback", async t => {
+  const opened = [];
+  const r = viewReceiver(t, { timers: {
+    open(url, name, features) { opened.push({ url, name, features }); return { closed: false }; },
+  } });
+  r.radio.sync(track("popup-song", onScreenSong()));
+  await flush();
+  assert.equal(r.radio.isTuned(), true);
+  const res = await r.radio.openMiniPlayer("lounge");
+  assert.equal(res.mode, "popup");
+  assert.equal(res.stoppedOpener, true);
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0].url, "/?mini=1&ch=lounge");
+  assert.equal(r.radio.isTuned(), false);
+});

@@ -53,6 +53,7 @@
             <button type="button" id="preferred-player" class="btn-secondary" aria-expanded="false" aria-controls="player-panel">
               <span id="player-caption">Player</span> <span id="player-current">Automatic</span>
             </button>
+            <button type="button" id="mini-player-btn" class="btn-secondary">Mini player</button>
             <button type="button" id="listen-help" class="btn-secondary" aria-expanded="false" aria-controls="listen-guide">How to listen</button>
           </div>
           <button type="button" id="hear" class="btn-primary full" hidden>Unmute Audio</button>
@@ -66,18 +67,28 @@
           </div>
         </div>
 
-        <div id="video-booth">
-          <template shadowrootmode="open">
-            <div id="yt-stage" part="stage" hidden><slot></slot></div>
-            <dialog id="report-dialog" part="dialog" aria-label="보도 영상">
-              <slot name="report"></slot>
-            </dialog>
-          </template>
-          <div id="yt-mount"><div id="yt-player"></div></div>
-          <h3 slot="report" id="report-heading"></h3>
-          <div slot="report" id="report-frame"></div>
-          <button slot="report" type="button" id="report-replay" class="btn-secondary" hidden>이 구간 재생</button>
-          <button slot="report" type="button" id="report-back" class="btn-secondary">영상 닫기</button>
+        <div id="video-booth-slot">
+          <div id="video-booth">
+            <template shadowrootmode="open">
+              <div id="dock-bar" part="dock" hidden><slot name="dock"></slot></div>
+              <div id="yt-stage" part="stage" hidden><slot></slot></div>
+              <dialog id="report-dialog" part="dialog" aria-label="보도 영상">
+                <slot name="report"></slot>
+              </dialog>
+            </template>
+            <div slot="dock" class="dock-header">
+              <span id="dock-title" class="dock-title"></span>
+              <div class="dock-actions">
+                <button type="button" id="dock-mini-btn" class="dock-btn">Pop out</button>
+                <button type="button" id="dock-close-btn" class="dock-btn">Undock</button>
+              </div>
+            </div>
+            <div id="yt-mount"><div id="yt-player"></div></div>
+            <h3 slot="report" id="report-heading"></h3>
+            <div slot="report" id="report-frame"></div>
+            <button slot="report" type="button" id="report-replay" class="btn-secondary" hidden>이 구간 재생</button>
+            <button slot="report" type="button" id="report-back" class="btn-secondary">영상 닫기</button>
+          </div>
         </div>
 
         <div class="now-playing">

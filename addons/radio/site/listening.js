@@ -150,6 +150,12 @@
     controls.lang = lang;
     element("player-caption").textContent = language ? "재생기" : "Player";
     help.textContent = language ? "듣는 법" : "How to listen";
+    const miniBtn = element("mini-player-btn");
+    if (miniBtn) miniBtn.textContent = language ? "미니 플레이어" : "Mini player";
+    const dockMiniBtn = element("dock-mini-btn");
+    if (dockMiniBtn) dockMiniBtn.textContent = language ? "팝업" : "Pop out";
+    const dockCloseBtn = element("dock-close-btn");
+    if (dockCloseBtn) dockCloseBtn.textContent = language ? "닫기" : "Undock";
     updateHear(false);
     const list = element("listen-steps");
     list.textContent = "";

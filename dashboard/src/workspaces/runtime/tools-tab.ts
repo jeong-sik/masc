@@ -74,6 +74,7 @@ import {
   markViewSynced,
   observerSseInstanceId,
   resourceCache,
+  RETAINED_VALUE_NOTE,
   saveKeeperOAuthClient,
   sessionEpoch,
   startKeeperGithubDeviceFlow,
@@ -1138,7 +1139,8 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
         : '연결 가능한 OAuth 제공자가 없습니다.'
 
   const activeSeries = canReadMember && seriesObs.kind === 'value' ? seriesObs.data : null
-  const live = activeSeries !== null && stream?.value === activeSeries
+  const refreshError = canReadMember && seriesObs.kind === 'value' ? seriesObs.refreshError : undefined
+  const live = !refreshError && !!stream?.live && stream.value === activeSeries
   const snapshotError = canReadMember && !activeSeries ? snapshotUnavailableReason(seriesObs) : null
   const seriesSource = !canReadMember ? '○ MEMBER ONLY'
     : live ? '● LIVE SSE (tool-metrics)'
@@ -1521,6 +1523,9 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
         <div role="alert" className="ap-error">
           ${banner.text}
         </div>
+      `}
+      ${refreshError && html`
+        <div role="status" className="ap-error">도구 시계열 · ${RETAINED_VALUE_NOTE} · ${refreshError.message}</div>
       `}
       ${stream?.error && html`
         <div role="alert" className="ap-error">

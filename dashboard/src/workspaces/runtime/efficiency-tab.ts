@@ -108,7 +108,7 @@ import {
 } from './types'
 import type { LaneRunsResponse } from '../../api/dashboard-exact-lane-runs'
 import { laneRunPassReading } from './lane-run-view'
-import { aggregateModelBuckets, cacheBucketCoverageLabel, modelCostCoverage, pairedCacheCoverage } from './efficiency-model'
+import { aggregateModelBuckets, cacheBucketCoverageLabel, matchesModelWindow, modelCostCoverage, pairedCacheCoverage } from './efficiency-model'
 import { ROUTE } from '../../routes/paths'
 import { CACHE_STATS_CHANGE_TOPICS, cacheStatsRead, readCacheStatsAfterChange } from './cache-stats-reads'
 
@@ -489,8 +489,10 @@ function mapRelayCachedInput(
 
 function mapModelsMetricsData(
   data: EfficiencyTabModelsMetricsQuery$data['modelsMetrics'] | null | undefined,
+  expected: ReturnType<typeof windowToModelsParams>,
 ): Result<ModelsMetricsPayload, ApiError> {
-  if (!data || !Array.isArray(data.models)) {
+  if (!data || !Array.isArray(data.models)
+    || data.models.some(m => !m || !Array.isArray(m.buckets) || m.buckets.includes(null))) {
     return err({
       kind: 'decode',
       status: 200,
@@ -499,7 +501,7 @@ function mapModelsMetricsData(
       retryable: false,
     })
   }
-  return ok({
+  const snapshot: ModelsMetricsPayload = {
     window_minutes: data.windowMinutes,
     bucket_minutes: data.bucketMinutes,
     total_entries: data.totalEntries,
@@ -519,7 +521,7 @@ function mapModelsMetricsData(
       error_count: m.errorCount,
       total_cost_usd: m.totalCostUsd ?? null,
       total_tool_calls: m.totalToolCalls,
-      buckets: (Array.isArray(m.buckets) ? m.buckets : []).map((b: EfficiencyTabModelsMetricsQuery$data['modelsMetrics']['models'][number]['buckets'][number]) => ({
+      buckets: m.buckets.map((b: EfficiencyTabModelsMetricsQuery$data['modelsMetrics']['models'][number]['buckets'][number]) => ({
         ts_start: b.tsStart,
         entry_count: b.entryCount,
         success_count: b.successCount,
@@ -534,6 +536,11 @@ function mapModelsMetricsData(
         output_tokens: b.outputTokens ?? null,
       })),
     })),
+  }
+  if (matchesModelWindow(snapshot, expected)) return ok(snapshot)
+  return err({
+    kind: 'decode', status: 200, code: 'invalid_models_metrics',
+    message: '요청한 기간과 모델별 구간 집계가 맞지 않습니다.', retryable: false,
   })
 }
 
@@ -639,20 +646,8 @@ function mapEfficiencyKeeperCosts(
 }
 
 function decodeLiveModels(raw: unknown): ModelsMetricsPayload | null {
-  const expected = windowToModelsParams('24h')
   const data = decodeModelsMetricsPayload(raw)
-  if (data.window_minutes !== expected.windowMinutes || data.bucket_minutes !== expected.bucketMinutes
-    || !Number.isSafeInteger(data.total_entries) || !Number.isSafeInteger(data.total_error_entries)
-    || data.total_error_entries < 0 || data.total_entries < data.total_error_entries) return null
-  let entries = data.total_entries
-  let errors = data.total_error_entries
-  for (const model of data.models) {
-    if (!Number.isSafeInteger(model.entry_count) || !Number.isSafeInteger(model.error_count)
-      || model.error_count < 0 || model.entry_count < model.error_count) return null
-    entries -= model.entry_count
-    errors -= model.error_count
-  }
-  return entries === 0 && errors === 0 ? data : null
+  return matchesModelWindow(data, windowToModelsParams('24h')) ? data : null
 }
 
 function windowToModelsParams(win: TimeWindow): { windowMinutes: number; bucketMinutes: number } {
@@ -742,7 +737,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
             { signal },
           )
           if (!res.ok) return res
-          return mapModelsMetricsData(res.value.modelsMetrics)
+          return mapModelsMetricsData(res.value.modelsMetrics, params)
         },
         { ttlMs: 20_000, topics: ['model_metrics', 'telemetry'], reason },
       ),
@@ -853,7 +848,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
     }
   }, [series.key, epoch, session.kind, canReadMember, adminLocked])
 
-  const live = !!stream?.value
+  const live = !!stream?.live
   const effectiveModels = !canReadMember
     ? null
     : stream?.value ?? (modelsObs.kind === 'value' ? modelsObs.data : null)
@@ -1119,6 +1114,11 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
         </div>
       </header>
 
+      ${canReadMember && toolSeriesObs.kind === 'value' && toolSeriesObs.refreshError && html`
+        <div role="status" className="ap-error">
+          도구 시계열 · ${RETAINED_VALUE_NOTE} · ${toolSeriesObs.refreshError.message}
+        </div>
+      `}
       ${stream?.error && html`
         <div className="ap-error" role="alert">실시간 모델 지표 오류: ${stream?.error}</div>
       `}

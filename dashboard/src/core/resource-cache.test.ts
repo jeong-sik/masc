@@ -73,6 +73,37 @@ describe('core/resource-cache & Observed<T>', () => {
     expect(cache.peek('a')).toEqual(observedValue(1, nowMs))
   })
 
+  it('holds a denial across a queued read and rejects older frames after a decode failure', async () => {
+    const epoch = currentSessionEpoch()
+    const observedAt = (value: number) => value
+    const key = 'ordered'
+    const frame = (at: number) => cache.acceptFrame(key, epoch, at, observedAt)
+    let finish!: (result: Result<number, ApiError>) => void
+    const loader = () => new Promise<Result<number, ApiError>>(resolve => { finish = resolve })
+    const denied: ApiError = { kind: 'forbidden', status: 403, code: null, message: 'denied', retryable: false }
+    const malformed: ApiError = { ...denied, kind: 'decode', status: 200, message: 'invalid' }
+    const initial = cache.fetch(key, loader, { observedAt })
+    expect(frame(20)).toBe(true)
+    cache.invalidateKey(key)
+    const next = cache.fetch(key, loader, { reason: 'sse', observedAt })
+    finish(err(denied))
+    await initial
+    expect(frame(25)).toBe(false)
+    finish(err(malformed))
+    await next
+    expect(frame(26)).toBe(false)
+    const retry = cache.fetch(key, loader, { observedAt })
+    expect(frame(27)).toBe(false)
+    finish(ok(30))
+    await retry
+    expect(frame(31)).toBe(true)
+    await cache.fetch(key, async () => err(malformed), { observedAt, reason: 'manual' })
+    expect(frame(30)).toBe(false)
+    expect(cache.peek(key)).toEqual(observedFailed(malformed))
+    expect(frame(32)).toBe(true)
+    expect(cache.peek(key)).toEqual(observedValue(32, nowMs))
+  })
+
   it('formats Observed<T> honestly without conflating absent/unreported with zero', () => {
     expect(formatObserved(observedValue(0))).toBe('0')
     expect(formatObserved(observedValue(42), (n) => `${n}ms`)).toBe('42ms')

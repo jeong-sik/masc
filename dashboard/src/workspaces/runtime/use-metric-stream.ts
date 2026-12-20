@@ -12,9 +12,12 @@ interface Stream<T> {
   readonly accept?: (epoch: number, value: T) => boolean
 }
 
-type Reading<T> =
-  | { readonly owner: Stream<T>; readonly value: T; readonly error: null }
-  | { readonly owner: Stream<T>; readonly value: null; readonly error: string }
+interface Reading<T> {
+  readonly owner: Stream<T>
+  readonly value: T | null
+  readonly error: string | null
+  readonly live: boolean
+}
 
 /** A successful handshake only grants a connection. A live reading requires
  * an accepted frame from this session, Observer instance and request. */
@@ -29,7 +32,7 @@ export function useMetricStream<T>(
     if (!owner.instance) return
     const handle = acquireViewStream(owner.view, signal => {
       const clear = () => setReading(prior => prior?.owner === owner ? null : prior)
-      const fail = (error: string) => setReading({ owner, error, value: null })
+      const fail = (error: string) => setReading({ owner, error, value: null, live: false })
       const receive = (data: unknown) => {
         if (isJsonRecord(data) && typeof data.error === 'string' && data.error.trim()) {
           fail(data.error.trim())
@@ -42,7 +45,7 @@ export function useMetricStream<T>(
             return
           }
           if (owner.accept && !owner.accept(owner.epoch, value)) return
-          setReading({ owner, value, error: null })
+          setReading({ owner, value, error: null, live: true })
         } catch (error) {
           fail(error instanceof Error ? error.message : String(error))
         }
@@ -52,7 +55,9 @@ export function useMetricStream<T>(
         (status, detail) => {
           if (signal.aborted || status === 'open') return
           if (status === 'error') fail(detail || '실시간 연결을 확인할 수 없습니다.')
-          else setReading(prior => prior?.owner === owner && prior.error === null ? null : prior)
+          // A server may finish after sending a usable, partial observation.
+          // The last accepted answer is still a snapshot, including zero.
+          else setReading(prior => prior?.owner === owner && prior.live ? { ...prior, live: false } : prior)
         },
       )
       return clear

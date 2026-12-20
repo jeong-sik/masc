@@ -52,7 +52,7 @@ import { RuntimeWorkspace, type WorkspaceInspectPayload } from './index'
 import { blue, browserRack } from './addon-browser.test-fixture'
 import { ProviderAccountsTab } from '../account/provider-accounts-tab'
 import { HostProvidersPanel } from '../settings/host-providers-panel'
-import { aggregateModelBuckets, cacheBucketCoverageLabel, modelCostCoverage, pairedCacheCoverage } from './efficiency-model'
+import { aggregateModelBuckets, cacheBucketCoverageLabel, matchesModelWindow, modelCostCoverage, pairedCacheCoverage } from './efficiency-model'
 import {
   formatLocalReleaseTime,
   formatReleaseSummary,
@@ -107,12 +107,18 @@ function isGraphqlOp(url: string, opName: string): boolean {
   return url.includes('/graphql') && url.includes(opName)
 }
 
-function emptyModelsMetricsGql(): Response {
+function modelWindow(url: string): { windowMinutes: number, bucketMinutes: number } {
+  const value = new URL(url, window.location.origin).searchParams.get('variables')
+  if (!value) throw new Error('Missing modelsMetrics variables')
+  const { windowMinutes, bucketMinutes } = JSON.parse(value)
+  return { windowMinutes, bucketMinutes }
+}
+
+function emptyModelsMetricsGql(url: string): Response {
   return jsonResponse({
     data: {
       modelsMetrics: {
-        windowMinutes: 1440,
-        bucketMinutes: 60,
+        ...modelWindow(url),
         totalEntries: 0,
         totalErrorEntries: 0,
         models: [],
@@ -268,6 +274,27 @@ function runtimeRow(id: string, providerId: string, overrides: Partial<RuntimeRe
 }
 
 describe('Models metrics cache-pair decoding', () => {
+  it('conserves model outcomes by bucket, including rested turns and ledger-only rows', () => {
+    const window = { windowMinutes: 1440, bucketMinutes: 60 }
+    const count = { entry_count: 2, error_count: 0, success_count: 1 }
+    const first = { ts_start: 3600, ...count }
+    const usage = { ts_start: 7200, entry_count: 0, error_count: 0, success_count: 0 }
+    function accepts(buckets: unknown[]) {
+      const payload = decodeModelsMetricsPayload({
+        window_minutes: 1440, bucket_minutes: 60, total_entries: 2, total_error_entries: 0,
+        models: [{ model_id: 'lane-a', ...count, buckets }],
+      })
+      return matchesModelWindow(payload, window)
+    }
+    expect(accepts([first, usage])).toBe(true)
+    expect(accepts([{ ...first, entry_count: 99 }])).toBe(false)
+    expect(accepts([{ ...first, success_count: 2 }])).toBe(false)
+    expect(accepts([{ ...first, error_count: 1 }])).toBe(false)
+    expect(accepts([{ ...first, ts_start: 3601 }])).toBe(false)
+    expect(accepts([first, usage, usage])).toBe(false)
+    expect(accepts([usage, first])).toBe(false)
+  })
+
   it('applies one paired-cache contract to model and bucket rows', () => {
     const result = decodeModelsMetricsPayload({ models: [
       {
@@ -1095,7 +1122,7 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) return emptyModelsMetricsGql()
+      if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) return emptyModelsMetricsGql(url)
       if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
       if (isGraphqlOp(url, 'EfficiencyTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
       if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) return emptyKeeperEfficiencyGql()
@@ -1147,11 +1174,12 @@ describe('workspaces/runtime', () => {
         })
       }
       if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) {
+        const params = modelWindow(url)
+        const first = Date.UTC(2026, 11, 1) / 1000
         return jsonResponse({
           data: {
             modelsMetrics: {
-              windowMinutes: 1440,
-              bucketMinutes: 60,
+              ...params,
               totalEntries: 24,
               totalErrorEntries: 1,
               models: [{
@@ -1170,8 +1198,8 @@ describe('workspaces/runtime', () => {
                 totalCostUsd: 1.25,
                 totalToolCalls: 15,
                 buckets: [
-                  { tsStart: 1_700_000_000, entryCount: 12, successCount: 12, errorCount: 0, p50LatencyMs: 800, p95LatencyMs: 1200, errorRate: 0, totalCostUsd: 0.6, cacheHitRatio: 0.75, cachedInput: null, inputTokens: 5000, outputTokens: 1200 },
-                  { tsStart: 1_700_003_600, entryCount: 12, successCount: 11, errorCount: 1, p50LatencyMs: 840, p95LatencyMs: 1400, errorRate: 0.08, totalCostUsd: 0.65, cacheHitRatio: 0.78, cachedInput: { inputTokens: 1000, cacheReadTokens: 780, sampleCount: 3 }, inputTokens: 5000, outputTokens: 1300 },
+                  { tsStart: first, entryCount: 12, successCount: 12, errorCount: 0, p50LatencyMs: 800, p95LatencyMs: 1200, errorRate: 0, totalCostUsd: 0.6, cacheHitRatio: 0.75, cachedInput: null, inputTokens: 5000, outputTokens: 1200 },
+                  { tsStart: first + params.bucketMinutes * 60, entryCount: 12, successCount: 11, errorCount: 1, p50LatencyMs: 840, p95LatencyMs: 1400, errorRate: 0.08, totalCostUsd: 0.65, cacheHitRatio: 0.78, cachedInput: { inputTokens: 1000, cacheReadTokens: 780, sampleCount: 3 }, inputTokens: 5000, outputTokens: 1300 },
                 ],
               }],
             },
@@ -5041,7 +5069,7 @@ describe('workspaces/runtime', () => {
         return jsonResponse(providerUsageHistoryFromLegacy({ state: 'unavailable', reason: 'disabled' }))
         }
         if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) {
-          return emptyModelsMetricsGql()
+          return emptyModelsMetricsGql(url)
         }
         if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) {
           return jsonResponse(toolSeriesGqlBody(url))
@@ -5228,7 +5256,7 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) return emptyModelsMetricsGql()
+      if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) return emptyModelsMetricsGql(url)
       if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
       if (isGraphqlOp(url, 'EfficiencyTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
       if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) return emptyKeeperEfficiencyGql()
@@ -5988,7 +6016,7 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) return emptyModelsMetricsGql()
+      if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) return emptyModelsMetricsGql(url)
       if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
       if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) return emptyKeeperEfficiencyGql()
       return jsonResponse({})
@@ -7019,7 +7047,7 @@ describe('workspaces/runtime', () => {
   }
 
   function mockEfficiencyAuxUrl(url: string): Response | null {
-    if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) return emptyModelsMetricsGql()
+    if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) return emptyModelsMetricsGql(url)
     if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
     if (isGraphqlOp(url, 'EfficiencyTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
     if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) return emptyKeeperEfficiencyGql()

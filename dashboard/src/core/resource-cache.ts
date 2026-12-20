@@ -10,7 +10,7 @@
  *   older read is still out, waits for that read and starts when it ends: a
  *   link slower than the change notices still answers. The older read draws a
  *   value, marked stale, and leaves a failure or an absence to the read that
- *   follows it. The waiting read replaces the older read once that read has
+ *   follows it. Access denials apply immediately. The waiting read replaces the older read once it has
  *   been out for `DEFAULT_GET_TIMEOUT_MS`: the server gives up on a dashboard
  *   request before then, so a read still out will not answer. `reason:
  *   'manual'`, and the first read after `invalidateAll` (the change stream
@@ -180,6 +180,9 @@ interface CacheEntry<T> {
   inFlightGen: number
   /** A new or cleared entry has no reader until a fetch starts. */
   epoch: number | null
+  /** Neither a loading indicator nor a failed read erases stream admission or order. */
+  observedAt: number | null
+  denied: boolean
   inFlight: Promise<Observed<T>> | null
   abortController: AbortController | null
   /** When the read in flight started, by `now()`. */
@@ -238,6 +241,8 @@ export class ResourceCache {
         invalidationGen: 0,
         inFlightGen: -1,
         epoch: null,
+        observedAt: null,
+        denied: false,
         inFlight: null,
         abortController: null,
         readStartedAt: 0,
@@ -310,15 +315,12 @@ export class ResourceCache {
 
   /** Publish a checked frame for an existing read. A frame cannot recreate
    * a cleared key, retire a pending invalidation, or cancel an HTTP read.
-   * A later HTTP response and a frame use the same server-time ordering. */
+   * A later HTTP response and a frame use the same server-time ordering.
+   * A new frame cannot override a denied read. */
   acceptFrame<T>(key: string, epoch: number, value: T, observedAt: (value: T) => number): boolean {
     const entry = this.entries.get(key) as CacheEntry<T> | undefined
     if (!entry || epoch !== entry.epoch || !isEpochCurrent(epoch)) return false
-    const current = entry.state.peek()
-    if (current.kind === 'failed' && (
-      current.error.kind === 'unauthorized' || current.error.kind === 'forbidden'
-      || current.error.status === 401 || current.error.status === 403
-    )) return false
+    if (entry.denied) return false
     const next = this.publish(entry, value, !entry.invalidated, observedAt)
     return next.kind === 'value' && next.data === value
   }
@@ -329,11 +331,18 @@ export class ResourceCache {
     const prior = entry.state.peek()
     if (observedAt && value !== null) {
       const at = observedAt(value)
-      if (!Number.isFinite(at) || (prior.kind === 'value' && at < observedAt(prior.data))) return prior
+      if (!Number.isFinite(at) || (entry.observedAt !== null && at < entry.observedAt)) {
+        if (prior.kind !== 'loading') return prior
+        const missing = observedUnreported<T>('이전 관측보다 오래된 응답입니다.')
+        entry.state.value = missing
+        return missing
+      }
+      entry.observedAt = at
     }
     const ts = this.now()
     if (current) {
       entry.updatedAt = ts
+      entry.denied = false
       entry.invalidated = false
     }
     if (value === null && prior.kind === 'absent' && prior.reason === undefined) return prior
@@ -477,10 +486,20 @@ export class ResourceCache {
           return entry.state.peek()
         }
         const stillCurrentGen = fetchGen === entry.invalidationGen
+        // Permission loss revokes delivery immediately, including while a
+        // follow-up waits. Only a fresh successful read can admit it again.
+        if (!result.ok && (result.error.kind === 'forbidden' || result.error.kind === 'unauthorized'
+          || result.error.status === 401 || result.error.status === 403)) {
+          entry.denied = true
+          return publishFailure({ ...result.error, retryable: false })
+        }
         if ((result.ok ? result.value === null : result.error.kind !== 'aborted') && followed()) {
           return entry.state.peek()
         }
-        if (result.ok) return this.publish(entry, result.value, stillCurrentGen, opts.observedAt)
+        if (result.ok) {
+          if (entry.denied && !stillCurrentGen) return entry.state.peek()
+          return this.publish(entry, result.value, stillCurrentGen, opts.observedAt)
+        }
         if (result.error.kind === 'aborted' || result.error.kind === 'epoch_stale') {
           return entry.state.peek()
         }
@@ -655,6 +674,8 @@ export class ResourceCache {
     entry.replaceReadOut = null
     entry.updatedAt = 0
     entry.epoch = null
+    entry.observedAt = null
+    entry.denied = false
     entry.invalidated = true
     entry.invalidationGen += 1
     try {

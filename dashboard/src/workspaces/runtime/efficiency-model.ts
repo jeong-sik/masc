@@ -1,4 +1,52 @@
+import { SECONDS_PER_MINUTE } from '../../lib/format-time'
 import type { ModelsMetricsPayload } from './types'
+
+interface OutcomeCounts {
+  readonly entry_count: number
+  readonly success_count: number
+  readonly error_count: number
+}
+
+const count = (n: number) => Number.isSafeInteger(n) && n >= 0
+
+// Rested turns are neither success nor error. Ledger-only buckets can
+// report spend with zero turns. Both are legitimate observations.
+function validOutcomes(m: OutcomeCounts): boolean {
+  return count(m.entry_count) && count(m.success_count) && count(m.error_count)
+    && m.success_count <= m.entry_count - m.error_count
+}
+
+export function matchesModelWindow(
+  data: ModelsMetricsPayload,
+  expected: { readonly windowMinutes: number; readonly bucketMinutes: number },
+): boolean {
+  if (data.window_minutes !== expected.windowMinutes || data.bucket_minutes !== expected.bucketMinutes
+    || !count(data.total_entries) || !count(data.total_error_entries)) return false
+  const width = expected.bucketMinutes * SECONDS_PER_MINUTE
+  let entries = data.total_entries
+  let errors = data.total_error_entries
+  for (const model of data.models) {
+    if (!validOutcomes(model) || !model.buckets.length || typeof model.model_id !== 'string') return false
+    entries -= model.entry_count
+    errors -= model.error_count
+    if (entries < 0 || errors < 0) return false
+    let turns = model.entry_count
+    let succeeded = model.success_count
+    let failed = model.error_count
+    let previous = -Infinity
+    for (const bucket of model.buckets) {
+      const t = bucket.ts_start
+      if (!Number.isSafeInteger(t) || t % width !== 0 || t <= previous || !validOutcomes(bucket)) return false
+      previous = t
+      turns -= bucket.entry_count
+      succeeded -= bucket.success_count
+      failed -= bucket.error_count
+      if (turns < 0 || succeeded < 0 || failed < 0) return false
+    }
+    if (turns !== 0 || succeeded !== 0 || failed !== 0) return false
+  }
+  return entries === 0 && errors === 0
+}
 
 interface AggregatedModelBucket {
   readonly ts: number

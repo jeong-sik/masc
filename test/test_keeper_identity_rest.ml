@@ -854,6 +854,32 @@ let test_bytes_that_are_not_text_are_kept_as_an_artifact_and_read_by_address () 
     (List.for_all (fun block -> absent ~needle:"MCP" block) blocks)
 ;;
 
+(* The service's Content-Type reaches the model, a person and the store as
+   the type and subtype alone. What it wrote in the parameters goes nowhere,
+   and a service may write anything there. *)
+let test_a_byte_answer_s_content_type_reaches_the_model_as_its_type_and_subtype_alone () =
+  with_declarations @@ fun base_path _clock ->
+  seed_keeper ~base_path ();
+  set_key ~base_path Projection.Keeper_secret key;
+  let transport, _sent =
+    recording
+      (fun () ->
+         ok ~headers:[ ("Content-Type", Printf.sprintf {|application/octet-stream; name="%s"|} key) ] 200 "bytes")
+  in
+  let execution = completed (handle ~base_path ~transport (read "whoami" ())) in
+  let blocks = blocks_of execution in
+  check str "the resource is described by its type and subtype"
+    {|REST read resource reference: {"uri":"whoami","mimeType":"application/octet-stream"}|}
+    (List.hd blocks);
+  check bool "the parameter, which holds the key, is in no block" true
+    (List.for_all (fun block -> absent ~needle:key block) blocks);
+  check bool "nor in what a person reads" true (absent ~needle:key execution.Execution.raw_output);
+  List.iteri
+    (fun index bytes ->
+       check bool (Printf.sprintf "stored %d holds no key" index) true (absent ~needle:key bytes))
+    (stored ~base_path execution)
+;;
+
 let test_a_body_with_no_content_type_is_text_and_an_empty_body_is_empty_text () =
   with_declarations @@ fun base_path _clock ->
   seed_keeper ~base_path ();
@@ -1060,6 +1086,8 @@ let () =
             test_a_long_answer_is_stored_and_its_beginning_is_given_to_the_model
         ; Alcotest.test_case "bytes that are not text are kept as an artifact and read by address" `Quick
             test_bytes_that_are_not_text_are_kept_as_an_artifact_and_read_by_address
+        ; Alcotest.test_case "a byte answer's content type reaches the model as its type and subtype alone" `Quick
+            test_a_byte_answer_s_content_type_reaches_the_model_as_its_type_and_subtype_alone
         ; Alcotest.test_case "a key the redaction does not hold is still scrubbed" `Quick
             test_a_key_the_redaction_does_not_hold_is_still_scrubbed
         ; Alcotest.test_case "a body with no content type is text and an empty body is empty text" `Quick

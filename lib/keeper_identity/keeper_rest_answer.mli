@@ -40,7 +40,16 @@ type body =
       (** text/* with HTML, JSON, XML, a body with no content type, and an
           empty body, which is empty text. *)
   | Bytes of { content_type : string; bytes : string }
-      (** Any other body, as the service wrote its content type. *)
+      (** Any other body. [content_type] is what {!media_type} makes of the
+          service's content type: its type and subtype alone, or
+          [application/octet-stream]. *)
+
+val media_type : string -> string
+(** The type and the subtype of a content type, lowercased and without its
+    parameters, when both are tokens of RFC 9110. Anything else, including a
+    value with no type or no subtype, is [application/octet-stream]. The
+    parameters are dropped unread: a service may write anything in them, so
+    only this much of a content type is shown or stored. *)
 
 type way_failure =
   | Body_over_limit of { limit : int }

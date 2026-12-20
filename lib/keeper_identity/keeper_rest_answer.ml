@@ -125,6 +125,37 @@ let is_text_type base =
   || String.equal base "application/xml"
   || String.ends_with ~suffix:"+xml" base
 
+(* What a body that is not text is named by when neither its type nor its
+   subtype is a token, or when there is none. *)
+let fallback_media_type = "application/octet-stream"
+
+let is_token_char c =
+  Char.Ascii.is_alphanum c || String.exists (Char.equal c) Keeper_rest_surface.token_punctuation
+
+(* What names a body that is not text, and all of it that reaches the model
+   and the store: the type and the subtype of its Content-Type, lowercased
+   and without the parameters, when both are tokens of RFC 9110. Anything
+   else is {!fallback_media_type}. The parameters are dropped unread: a
+   service may write anything in them, a key included. *)
+let media_type content_type =
+  let essence =
+    match String.split_on_char ';' content_type with
+    | essence :: _ -> String.trim essence
+    | [] -> ""
+  in
+  match String.index_opt essence '/' with
+  | None -> fallback_media_type
+  | Some slash ->
+      let type_ = String.sub essence 0 slash in
+      let subtype = String.sub essence (slash + 1) (String.length essence - slash - 1) in
+      if
+        String.length type_ >= 1
+        && String.length subtype >= 1
+        && String.for_all is_token_char type_
+        && String.for_all is_token_char subtype
+      then String.lowercase_ascii type_ ^ "/" ^ String.lowercase_ascii subtype
+      else fallback_media_type
+
 let body_of ~content_type bytes =
   if String.equal bytes "" then Text ""
   else
@@ -132,7 +163,8 @@ let body_of ~content_type bytes =
      | None -> Text bytes
      | Some declared ->
        let base = content_type_base declared in
-       if String.equal base "" || is_text_type base then Text bytes else Bytes { content_type = declared; bytes })
+       if String.equal base "" || is_text_type base then Text bytes
+       else Bytes { content_type = media_type declared; bytes })
 
 (* The value of the Retry-After a 429 carries, as the response wrote it. It
    is not cut here: the caller redacts it first, as it does a body, and cuts

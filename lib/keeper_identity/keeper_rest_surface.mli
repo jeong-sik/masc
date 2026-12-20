@@ -83,6 +83,11 @@ type t = private {
       (** In declaration order, one or more. *)
 }
 
+val token_punctuation : string
+(** The punctuation a token of RFC 9110 holds beside letters and digits. An
+    HTTP field name is made of them, and so are the type and the subtype of
+    a media type. *)
+
 val parse : Otoml.t -> (t, error) result
 (** [parse table] reads the value a declaration has under [rest]. A value
     that is not a table is refused. *)

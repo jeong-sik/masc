@@ -226,13 +226,17 @@ let handle ~(config : Workspace.config) ~keeper_name ?transport ?clock ~inline_c
           | Answer.Answered (Answer.Text body) -> shown (Ok (text_answer (redacted body)))
           | Answer.Answered (Answer.Bytes { content_type; bytes }) ->
             (* Bytes the model cannot read as text are kept as a byte artifact
-               it reads by address, as an attached service's image document is. *)
+               it reads by address, as an attached service's image document
+               is. The type is the type and subtype alone ({Answer.media_type}),
+               and it is redacted like everything else the service wrote. *)
             shown
               (Ok
                  (Keeper_identity_tools.read_answer_of_contents
                     [ Mcp_client_offer.Blob
-                        { uri = name; mime_type = Some content_type
-                        ; base64 = Base64.encode_string (redacted bytes); annotations = None
+                        { uri = name
+                        ; mime_type = Some (redacted content_type)
+                        ; base64 = Base64.encode_string (redacted bytes)
+                        ; annotations = None
                         }
                     ]))
           | Answer.Failed failure -> shown (failed failure)))

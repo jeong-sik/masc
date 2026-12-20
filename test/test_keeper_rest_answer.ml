@@ -151,9 +151,30 @@ let test_a_body_is_text_or_bytes_by_its_content_type () =
   check str "a stream of bytes" "bytes application/octet-stream"
     (kind ~content_type:"application/octet-stream" "x");
   check str "a document" "bytes application/pdf" (kind ~content_type:"application/pdf" "x");
+  check str "the parameters are not part of what a body is named by" "bytes image/png"
+    (kind ~content_type:{|image/png; name="a b"|} "x");
   check bool "an empty body is empty text, whatever its type" true
     (Answer.outcome_of (Ok { Http.status = 200; headers = [ ("content-type", "image/png") ]; body = "" })
      = Answer.Answered (Answer.Text ""))
+;;
+
+(* What names a body that is not text: the type and the subtype alone, and
+   only when both are tokens. The parameters are dropped unread, since a
+   service may write anything in them. *)
+let test_a_content_type_is_named_by_its_type_and_subtype_alone () =
+  let named = Answer.media_type in
+  check str "the parameters are dropped" "application/octet-stream"
+    (named {|application/octet-stream; name="a key"|});
+  check str "lowercased, whatever the case" "application/json" (named "Application/JSON; charset=UTF-8");
+  check str "the punctuation of a token stays" "application/sk-abc_1.2~3+4!#" (named "application/sk-abc_1.2~3+4!#");
+  check str "the space before a parameter is not part of the type" "text/plain" (named "text/plain ; x=1");
+  List.iter
+    (fun declared ->
+       check str (Printf.sprintf "%S is not a type and a subtype" declared) "application/octet-stream"
+         (named declared))
+    [ ""; "application"; "/json"; "application/"; "application//x"; "application/a/b"
+    ; {|application/a"b|}; "application/a\\b"; "appli cation/json"; "application/json;x"
+    ]
 ;;
 
 let test_retry_after_is_read_for_a_rate_limit_alone_and_cut_after_it_is_redacted () =
@@ -253,6 +274,8 @@ let () =
     ; ( "body",
         [ Alcotest.test_case "a body is text or bytes by its content type" `Quick
             test_a_body_is_text_or_bytes_by_its_content_type
+        ; Alcotest.test_case "a content type is named by its type and subtype alone" `Quick
+            test_a_content_type_is_named_by_its_type_and_subtype_alone
         ; Alcotest.test_case "Retry-After is read for a rate limit alone and cut after it is redacted" `Quick
             test_retry_after_is_read_for_a_rate_limit_alone_and_cut_after_it_is_redacted
         ; Alcotest.test_case "a failure's body reaches the model only as its first 512 bytes" `Quick

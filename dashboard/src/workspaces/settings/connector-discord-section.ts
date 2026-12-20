@@ -160,7 +160,7 @@ function gatewayBadgeOf(
   gatewayState: GatewayState | null,
   botTokenPresent: boolean,
   botUserName: string,
-  rowConnected: boolean,
+  status: GateConnectorRow['status'],
 ): StatusBadge {
   if (discordDisabled) {
     return { label: '꺼짐 (설정에서 비활성화됨)', tone: 'warn' }
@@ -169,7 +169,9 @@ function gatewayBadgeOf(
     return { label: '설정 오류', tone: 'warn' }
   }
   if (gatewayState === null) {
-    return rowConnected ? { label: '연결됨', tone: 'ok' } : { label: '미설정', tone: 'warn' }
+    if (status === 'unavailable') return { label: '응답 불가 · 확인 필요', tone: 'warn' }
+    if (status === 'stale') return { label: '응답 지연', tone: 'warn' }
+    return status === 'connected' ? { label: '연결됨', tone: 'ok' } : { label: '미설정', tone: 'warn' }
   }
   if (!botTokenPresent && gatewayState === 'disconnected') {
     return { label: '미설정', tone: 'warn' }
@@ -491,7 +493,7 @@ export function DiscordConnectorSection({
     gateway?.gateway_state ?? null,
     tokenPresent,
     directory?.bot_user_name ?? '',
-    row.connected,
+    row.status,
   )
   const directoryBadge = !discordDisabled && configInvalidReason === null && directory
     ? directoryBadgeOf(directory.guild_count, directory.directory_state)

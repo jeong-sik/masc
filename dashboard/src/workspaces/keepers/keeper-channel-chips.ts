@@ -8,7 +8,8 @@
 
 import { html } from '../../lib/html'
 import { IdentityMark } from '../../components/common/identity-mark'
-import type { ChannelConnection, KeeperChannel } from './keeper-channel-bindings'
+import type { ChannelConnection } from '../../api/schemas/gate-connectors'
+import type { KeeperChannel } from './keeper-channel-bindings'
 import './keeper-channel-chips.css'
 
 /** What the mark adds about a connector that is not connected; nothing when it is. */

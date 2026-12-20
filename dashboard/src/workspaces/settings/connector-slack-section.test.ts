@@ -55,7 +55,6 @@ function sampleSlackRow(overrides: Partial<GateConnectorRow> = {}): GateConnecto
     display_name: 'Slack',
     channel: 'slack',
     status: 'connected',
-    connected: true,
     error: '',
     enabled: true,
     bindings: null,
@@ -638,7 +637,6 @@ describe('SlackConnectorSection', () => {
     const disabledRow: GateConnectorRow = {
       ...base,
       status: 'offline',
-      connected: false,
       error: 'Slack connector disabled by [slack] enabled=false',
       gateway: {
         ...base.gateway!,
@@ -724,7 +722,6 @@ describe('SlackConnectorSection', () => {
     const invalidConfigRow: GateConnectorRow = {
       ...base,
       status: 'offline',
-      connected: false,
       enabled: false,
       error: invalidReason,
       gateway: {
@@ -806,7 +803,6 @@ describe('SlackConnectorSection', () => {
     const disabledRow: GateConnectorRow = {
       ...base,
       status: 'offline',
-      connected: false,
       error: '',
       gateway: { ...base.gateway!, enabled: false, config_state: { state: 'disabled' }, gateway_state: 'disconnected' },
     }
@@ -908,7 +904,7 @@ describe('SlackConnectorSection', () => {
     const onMutated = vi.fn()
     const base = sampleSlackRow()
     const row: GateConnectorRow = {
-      ...base, status: 'offline', connected: false, gateway: { ...base.gateway!, enabled: false, config_state: { state: 'disabled' } },
+      ...base, status: 'offline', gateway: { ...base.gateway!, enabled: false, config_state: { state: 'disabled' } },
     }
     const view = render(html`
       <${SlackConnectorSection}
@@ -935,7 +931,6 @@ describe('SlackConnectorSection', () => {
     const disabledRow: GateConnectorRow = {
       ...base,
       status: 'offline',
-      connected: false,
       error: 'Slack connector disabled by [slack] enabled=false',
       gateway: { ...base.gateway!, enabled: false, config_state: { state: 'disabled' }, gateway_state: 'disconnected' },
     }

@@ -13,6 +13,7 @@
  */
 
 import { useEffect } from 'react'
+import { decodeChannelConnection, type ChannelConnection } from '../../api/schemas/gate-connectors'
 import { graphql } from 'relay-runtime'
 import type {
   KeeperChannelBindingsQuery,
@@ -69,13 +70,6 @@ const SIGNED_OUT = 'signed_out'
 /** How long a read answers a workspace that opens again without asking the server. */
 const BINDINGS_TTL_MS = 60_000
 
-/**
- * Whether the connector can carry a message now, as the server judges it (`Channel_gate_connector.connection`).
- * `offline` is a connector that is not set up to run; `unavailable` is one whose transport is up while it
- * cannot do its job; `stale` is one whose liveness the server has not heard of lately.
- */
-export type ChannelConnection = 'connected' | 'unavailable' | 'disconnected' | 'offline' | 'stale'
-
 /** One connector a Keeper is bound through, with how many of each kind of target lead to the Keeper. */
 export interface KeeperChannel {
   readonly connectorId: string
@@ -102,23 +96,6 @@ export interface KeeperChannelBindings {
 
 type Payload = KeeperChannelBindingsQuery$data['gateConnectors']
 type ConnectorPayload = Payload[number]
-
-function decodeConnection(row: ConnectorPayload): Result<ChannelConnection, string> {
-  switch (row.connection) {
-    case 'CONNECTED':
-      return ok('connected')
-    case 'CONNECTED_UNAVAILABLE':
-      return ok('unavailable')
-    case 'DISCONNECTED':
-      return ok('disconnected')
-    case 'OFFLINE':
-      return ok('offline')
-    case 'STALE':
-      return ok('stale')
-    default:
-      return err(`${row.connectorId}: unknown GateConnectorConnectionState ${row.connection}`)
-  }
-}
 
 type TargetCounts = { channels: number; servers: number }
 
@@ -150,7 +127,7 @@ export function decodeKeeperChannelBindings(payload: Payload): Result<KeeperChan
     byKeeper.set(keeperName, channels)
   }
   for (const row of payload) {
-    const connection = decodeConnection(row)
+    const connection = decodeChannelConnection(row.connection, row.connectorId)
     if (!connection.ok) return connection
     for (const app of row.gateway?.slackApps?.apps ?? []) {
       if (app.keeperName.trim() === '') {

@@ -89,6 +89,7 @@ import {
   type KeeperOAuthFlowHandle,
 } from '../../core'
 import { DataTable, RefreshButton, SplitHandle, UPlotChart, useSplitSize, type DataTableColumn, type UPlotSeriesSpec } from '../../components/primitives'
+import { ChannelConnectionPill } from '../../components/common/channel-connection'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { fetchGateConnectorsResponseGql } from '../../api/gate-connectors-read'
 import type { GateConnectorsResponse } from '../../api/schemas/gate-connectors'
@@ -1907,9 +1908,7 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
                     <article key=${c.connector_id} className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
                       <div className="wka-h">
                         <h3>${c.display_name} (${c.channel})</h3>
-                        <span className="mono" style=${{ fontSize: 'var(--fs-11)', color: c.connected ? 'var(--ok-fg)' : 'var(--warn-fg)' }}>
-                          ${c.connected ? 'connected' : c.status}
-                        </span>
+                        <${ChannelConnectionPill} state=${c.status} />
                       </div>
                       ${c.error && html`<div style=${{ fontSize: 'var(--fs-11)', color: 'var(--err-fg)' }}>${c.error}</div>`}
                       ${c.gateway && html`

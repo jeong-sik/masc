@@ -117,7 +117,7 @@ describe('KeeperMessengerCard', () => {
       .toBe('#/settings/connectors?connector=discord&keeper=sangsu')
 
     const telegramRow = within(card).getByRole('group', { name: 'Telegram' })
-    expect(within(telegramRow).getByText('확인 필요').getAttribute('data-tone')).toBe('warn')
+    expect(within(telegramRow).getByText('연결 끊김').getAttribute('data-tone')).toBe('warn')
     expect(telegramRow.textContent).toContain('채널 1곳')
     expect(within(telegramRow).getByRole('link', { name: '관리 →' }).getAttribute('href'))
       .toBe('#/settings/connectors?connector=telegram&keeper=sangsu')

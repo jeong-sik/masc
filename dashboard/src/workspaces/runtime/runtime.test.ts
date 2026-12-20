@@ -1688,7 +1688,7 @@ describe('workspaces/runtime', () => {
             },
             {
               connector_id: 'telegram', display_name: 'Telegram', channel: 'telegram',
-              status: 'connected', connected: true, error: '', binding_store_read_ok: true, enabled: true,
+              status: 'offline', connected: true, error: '', binding_store_read_ok: true, enabled: true,
               configured_bindings: [{ channel_id: '-100', keeper_name: 'luna' }],
             },
           ]),
@@ -1713,6 +1713,9 @@ describe('workspaces/runtime', () => {
       expect(card('Slack')).toBeDefined()
       expect(card('Telegram')).toBeDefined()
     })
+    // Telegram's socket is up but the connector cannot deliver messages.
+    expect(card('Telegram')?.querySelector('[data-connection="unavailable"]')?.getAttribute('data-tone')).toBe('warn')
+    expect(card('Slack')?.querySelector('[data-connection="connected"]')?.getAttribute('data-tone')).toBe('ok')
     const buttons = (name: string) => Array.from(card(name)?.querySelectorAll('button') ?? []).map((b) => b.textContent?.trim())
     const bindingButtons = (name: string) => buttons(name).filter((label) => label === 'Unbind' || label?.includes('바인딩'))
     expect(bindingButtons('Telegram')).toEqual(['Unbind', '+ 채널 바인딩'])

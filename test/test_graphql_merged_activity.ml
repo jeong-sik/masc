@@ -110,15 +110,15 @@ let test_page_anchor_and_zero () =
   let older = { head with mae_observed_at = -1.; mae_entry_id = "conn:older" } in
   let items = List.sort compare_entry_desc [ older; anchor; head; fork ] in
   let select ?after first rows =
-    match page ~first ?after rows with
-    | Ok conn -> conn
+    match prepare_page ~first ?after () with
+    | Ok select_page -> select_page rows
     | Error msg -> Alcotest.fail msg
   in
   let empty = select 0 items in
   Alcotest.(check int) "no edges requested" 0 (List.length empty.edges);
   Alcotest.(check bool) "zero still has next page" true empty.page_info.has_next_page;
   Alcotest.(check (option string)) "empty page has no start" None empty.page_info.start_cursor;
-  Alcotest.(check bool) "negative refused" true (Result.is_error (page ~first:(-1) items));
+  Alcotest.(check bool) "negative refused" true (Result.is_error (prepare_page ~first:(-1) ()));
   let start = select 2 items in
   Alcotest.(check (option string)) "first tied id" (Some (encode_cursor head))
     start.page_info.start_cursor;

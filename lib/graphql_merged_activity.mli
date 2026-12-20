@@ -69,11 +69,13 @@ val decode_cursor : string -> (cursor, string) result
 
 val compare_entry_desc : entry -> entry -> int
 
-val page :
-  ?first:int -> ?after:string -> entry list ->
-  (entry Graphql_relay_connection.connection, string) result
-(** Slice a snapshot ordered by [compare_entry_desc]. Accepts existing v1
-    anchors as well as opaque Relay cursors. *)
+val prepare_page :
+  ?first:int -> ?after:string -> unit ->
+  (entry list -> entry Graphql_relay_connection.connection, string) result
+(** Validate the request before opening any stores. The returned function
+    expects a snapshot sorted by [compare_entry_desc] with a unique key
+    (timestamp, source, entry id) for every entry. Existing v1 anchors and
+    opaque Relay cursors are accepted. *)
 
 type authorized =
   { config : Workspace.config

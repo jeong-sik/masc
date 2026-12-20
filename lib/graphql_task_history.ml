@@ -47,17 +47,10 @@ let connection_of_events ~has_next_page (events : History.event list) : connecti
         })
       events
   in
-  let cursor_of = function
-    | [] -> None
-    | (edge : History.event Graphql_relay_connection.edge) :: _ -> Some edge.cursor
-  in
   { edges
   ; page_info =
-      { has_next_page
-      ; has_previous_page = false
-      ; start_cursor = cursor_of edges
-      ; end_cursor = cursor_of (List.rev edges)
-      }
+      Graphql_relay_connection.page_info ~has_next_page ~has_previous_page:false
+        edges
   ; problem = None
   }
 ;;
@@ -177,13 +170,10 @@ let connection_typ ~page_info_typ =
   in
   Schema.obj "TaskHistoryConnection"
     ~fields:
-      [ Schema.field "edges"
-          ~typ:(Schema.non_null (Schema.list (Schema.non_null edge_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : connection) -> c.edges)
-      ; Schema.field "pageInfo" ~typ:(Schema.non_null page_info_typ) ~args:Arg.[]
-          ~resolve:(fun _ (c : connection) -> c.page_info)
-      ; Schema.field "problem" ~typ:problem_typ ~args:Arg.[]
-          ~resolve:(fun _ (c : connection) -> Option.map wrap_problem c.problem)
-      ]
+      (Graphql_relay_fields.page_fields ~edge_typ ~page_info_typ
+         ~edges:(fun (c : connection) -> c.edges)
+         ~page_info:(fun c -> c.page_info)
+       @ [ Schema.field "problem" ~typ:problem_typ ~args:Arg.[]
+             ~resolve:(fun _ (c : connection) -> Option.map wrap_problem c.problem)
+         ])
 ;;

@@ -19,6 +19,10 @@ type 'a edge = {
   cursor : string;
 }
 
+val page_info :
+  has_next_page:bool -> has_previous_page:bool -> 'a edge list -> page_info
+(** Derive both cursors from the edges actually returned to the client. *)
+
 type 'a connection = {
   edges : 'a edge list;
   page_info : page_info;

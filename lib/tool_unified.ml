@@ -123,6 +123,7 @@ let ranks_agree ~count p50 p95 p99 mean =
   let agree left right a b = Float.equal a b || rank left ~count <> rank right ~count in
   agree P50 P95 p50 p95 && agree P95 P99 p95 p99
   && (count <> 1 || Float.equal p50 mean)
+  && (rank P99 ~count <> Some (count - 1) || mean <= p99)
 ;;
 
 (* Only [by_tool] and [never_called] can provide observations. The
@@ -189,7 +190,7 @@ let of_json json =
     decode_list key decode values
   in
   let* () = keys "tool_usage"
-      ["metrics_source"; "catalog_usage"; "total_calls"; "distinct_tools_called"; "top_20";
+      ["non_public_call_log"; "metrics_source"; "catalog_usage"; "total_calls"; "distinct_tools_called"; "top_20";
        "by_tool"; "never_called_count"; "never_called"; "tool_distribution"; "registered_count"]
       json in
   let* by_tool = rows "by_tool" measured in

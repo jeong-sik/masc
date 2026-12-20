@@ -130,6 +130,8 @@ let () =
               let duplicate key value json = `Assoc (to_assoc json @ [key, value]) in
               refused "two names" (update [duplicate "name" (`String "other") row]);
               refused "two totals" (duplicate "total_calls" (`Int 0) report);
+              check bool "server usage source metadata" true
+                (Result.is_ok (Tool_unified.of_json (replace "non_public_call_log" (`Assoc []) report)));
               refused "missing total" (replace "total_calls" `Null report);
               refused "contradictory total" (replace "total_calls" (`Int 2) report);
               refused "duplicate observation" (update [row; row]);
@@ -149,7 +151,15 @@ let () =
               for i = 1 to 100 do
                 record (if i = 100 then Float.max_float else float_of_int i);
                 let report = Tool_unified.summary_report () in
-                check bool "observed ranks" true (Result.is_ok (Tool_unified.of_json report))
+                check bool "observed ranks" true (Result.is_ok (Tool_unified.of_json report));
+                if i = 2 then (
+                  let fields = Yojson.Safe.Util.to_assoc report in
+                  let row = List.hd (Yojson.Safe.Util.to_list (List.assoc "by_tool" fields)) in
+                  let invalid = `Assoc (("mean_ms", `Float 99.) ::
+                    List.remove_assoc "mean_ms" (Yojson.Safe.Util.to_assoc row)) in
+                  let changed = `Assoc (("by_tool", `List [invalid]) :: List.remove_assoc "by_tool" fields) in
+                  check bool "mean exceeds observed maximum" true
+                    (Result.is_error (Tool_unified.of_json changed)))
               done))
         ] );
       ( "summary_report",

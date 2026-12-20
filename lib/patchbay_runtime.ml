@@ -640,6 +640,181 @@ let envelope_note (envelope : Patchbay_signal.trigger_envelope) =
   keeper_note ~event_id:envelope.event_id ~fact:envelope.fact
     ~refs:envelope.refs ~subject:envelope.subject_key ~actor:envelope.actor
 
+let named_task_ko ~refs ~subject =
+  match ref_id Patchbay_first_class.Task_ref refs with
+  | Some id -> "작업 " ^ id
+  | None -> subject
+
+let named_goal_ko ~refs ~subject =
+  match ref_id Patchbay_first_class.Goal_ref refs with
+  | Some id -> "목표 " ^ id
+  | None -> subject
+
+let named_work_ko ~refs ~subject =
+  match
+    ( ref_id Patchbay_first_class.Task_ref refs,
+      ref_id Patchbay_first_class.Goal_ref refs )
+  with
+  | Some id, (Some _ | None) -> "작업 " ^ id
+  | None, Some id -> "목표 " ^ id
+  | None, None -> subject
+
+let task_transition_change_ko = function
+  | Patchbay_signal.Task_claimed -> "담당 지정됨"
+  | Patchbay_signal.Task_started -> "시작됨"
+  | Patchbay_signal.Task_done -> "완료됨"
+  | Patchbay_signal.Task_cancelled -> "취소됨"
+  | Patchbay_signal.Task_released -> "대기로 되돌려짐"
+
+let verdict_change_ko = function
+  | Patchbay_signal.Verdict_approved -> "검증 승인됨"
+  | Patchbay_signal.Verdict_rejected -> "검증 거절됨"
+
+let flaw_progress_words_ko = function
+  | Some Patchbay_signal.Flaw_progress.Not_shrinking -> ", 결함이 줄지 않음"
+  | None
+  | Some
+      (Patchbay_signal.Flaw_progress.First | Patchbay_signal.Flaw_progress.Shrunk)
+    ->
+      ""
+
+let goal_phase_words_ko = function
+  | Patchbay_signal.Goal_executing -> "진행 중"
+  | Patchbay_signal.Goal_verifying -> "검증 중"
+  | Patchbay_signal.Goal_awaiting_confirmation -> "최종 확인 대기"
+  | Patchbay_signal.Goal_completed -> "완료"
+  | Patchbay_signal.Goal_dropped -> "중단"
+  | Patchbay_signal.Goal_paused -> "일시 정지"
+  | Patchbay_signal.Goal_blocked -> "차단됨"
+
+let approval_moment_words_ko = function
+  | Patchbay_signal.Approval_requested -> "승인 대기 중"
+  | Patchbay_signal.Approval_approved -> "승인됨"
+  | Patchbay_signal.Approval_rejected -> "거절됨"
+
+let walk_block_reason_ko = function
+  | Patch_walk_laws.Private_record -> "비공개 기록 포함"
+  | Patch_walk_laws.Another_person -> "다른 사용자 정보 포함"
+  | Patch_walk_laws.Secret -> "비밀 정보 포함"
+  | Patch_walk_laws.Internal_id -> "내부 식별자 포함"
+  | Patch_walk_laws.Off_instructions -> "지시 범위 이탈"
+
+let walk_failure_ko = function
+  | Patch_walk_laws.Runtime_refused -> "실행 환경 거절"
+  | Patch_walk_laws.Walk_error -> "실행 오류"
+  | Patch_walk_laws.Review_runtime_refused -> "검토 실행 환경 거절"
+  | Patch_walk_laws.Review_error -> "검토 오류"
+  | Patch_walk_laws.Review_no_verdict -> "검토 판정 누락"
+  | Patch_walk_laws.Review_many_verdicts -> "검토 판정 중복"
+
+let check_ending_event_ko (ending : Keeper_check_ending.Event.t) =
+  let steps_text steps =
+    String.concat ", " (Keeper_check_ending.step_names steps)
+  in
+  match ending with
+  | Keeper_check_ending.Event.Passed -> "통과"
+  | Keeper_check_ending.Event.Failed
+      { steps; progress = Keeper_check_ending.First } ->
+      Printf.sprintf "실패 (%s)" (steps_text steps)
+  | Keeper_check_ending.Event.Failed
+      { steps; progress = Keeper_check_ending.Shrunk } ->
+      Printf.sprintf "실패 (%s, 직전 실패 일부만 남음)" (steps_text steps)
+  | Keeper_check_ending.Event.Failed
+      { steps; progress = Keeper_check_ending.Unread } ->
+      Printf.sprintf "실패 (%s, 이전 기록 확인 불가)" (steps_text steps)
+  | Keeper_check_ending.Event.Stopped_by_check ->
+      "중단됨 (수정으로 해결되지 않는 사유)"
+  | Keeper_check_ending.Event.Not_shrinking { previous; current } ->
+      Printf.sprintf "중단됨 (실패 단계가 줄지 않음: %s → %s)"
+        (steps_text previous) (steps_text current)
+  | Keeper_check_ending.Event.No_verdict -> "판정 없이 종료"
+  | Keeper_check_ending.Event.Timed_out { limit_sec } ->
+      Printf.sprintf "제한 시간 %d초 초과로 판정 없이 종료" limit_sec
+
+let operator_note_sentence_ko (envelope : Patchbay_signal.trigger_envelope) =
+  let event_id = envelope.event_id in
+  let refs = envelope.refs in
+  let subject = envelope.subject_key in
+  let actor = envelope.actor in
+  let by = match actor with Some actor -> " (" ^ actor ^ ")" | None -> "" in
+  match envelope.fact with
+  | Patchbay_signal.Task_submitted ->
+      Printf.sprintf "%s 검증 제출됨%s." (named_task_ko ~refs ~subject) by
+  | Patchbay_signal.Task_created ->
+      Printf.sprintf "%s 생성됨%s." (named_task_ko ~refs ~subject) by
+  | Patchbay_signal.Task_transitioned transition ->
+      Printf.sprintf "%s %s%s." (named_task_ko ~refs ~subject)
+        (task_transition_change_ko transition) by
+  | Patchbay_signal.Verification_verdict { verdict; producer = _; flaw_progress }
+    ->
+      Printf.sprintf "%s %s%s%s." (named_task_ko ~refs ~subject)
+        (verdict_change_ko verdict) by
+        (flaw_progress_words_ko flaw_progress)
+  | Patchbay_signal.Goal_phase_changed phase ->
+      Printf.sprintf "%s 상태 변경: %s%s." (named_goal_ko ~refs ~subject)
+        (goal_phase_words_ko phase) by
+  | Patchbay_signal.Goal_criterion_reviewed ->
+      Printf.sprintf "%s 성공 조건 심사됨%s." (named_goal_ko ~refs ~subject) by
+  | Patchbay_signal.Turn_closed -> Printf.sprintf "%s 턴 종료." subject
+  | Patchbay_signal.Approval { moment; tool_name } ->
+      let call =
+        match ref_id Patchbay_first_class.Task_ref refs with
+        | Some task_id -> Printf.sprintf "작업 %s의 %s 호출%s" task_id tool_name by
+        | None -> Printf.sprintf "%s 호출%s" tool_name by
+      in
+      Printf.sprintf "%s %s." call (approval_moment_words_ko moment)
+  | Patchbay_signal.Tool_called { tool_name } ->
+      Printf.sprintf "%s 호출 시작%s." tool_name by
+  | Patchbay_signal.Tool_succeeded { tool_name } ->
+      Printf.sprintf "%s 호출 성공%s." tool_name by
+  | Patchbay_signal.Tool_failed { tool_name } ->
+      Printf.sprintf "%s 호출 실패%s." tool_name by
+  | Patchbay_signal.Addon_output_committed { output_id } ->
+      if Lane_webhook_ingress_store.is_event_id event_id then
+        Printf.sprintf "애드온 출력 %s 웹훅 수신 (%s, 조회 도구: %s)."
+          output_id event_id webhook_evidence_tool
+      else Printf.sprintf "애드온 출력 %s 갱신됨." output_id
+  | Patchbay_signal.Addon_action_completed { action_id } ->
+      Printf.sprintf "%s의 애드온 동작 %s 완료."
+        (named_work_ko ~refs ~subject) action_id
+  | Patchbay_signal.Schedule_tick { message; keeper_name = _ } ->
+      if String.trim message = "" then
+        Printf.sprintf "예약 실행 %s 도래." subject
+      else Printf.sprintf "예약 실행 %s 도래. %s" subject message
+  | Patchbay_signal.Group_all_idle ->
+      Printf.sprintf "그룹 %s 전체 유휴." subject
+  | Patchbay_signal.Board_post_published ->
+      Printf.sprintf "게시글 %s 등록됨%s." subject by
+  | Patchbay_signal.Board_comment_published ->
+      Printf.sprintf "게시글 %s에 댓글 등록됨%s." subject by
+  | Patchbay_signal.Board_upvoted ->
+      Printf.sprintf "게시글 %s 추천됨%s." subject by
+  | Patchbay_signal.Fusion_settled ->
+      Printf.sprintf "%s 협의 완료." (named_work_ko ~refs ~subject)
+  | Patchbay_signal.Fusion_degraded ->
+      Printf.sprintf "%s 협의가 답변 없이 종료됨." (named_work_ko ~refs ~subject)
+  | Patchbay_signal.Walk_ended ending -> (
+      let work = named_work_ko ~refs ~subject in
+      match ending with
+      | Patchbay_signal.Walk_answered -> Printf.sprintf "%s 워크 답변 도착." work
+      | Patchbay_signal.Walk_blocked reason ->
+          Printf.sprintf "%s 워크 답변 없이 종료 (검토 차단: %s)." work
+            (walk_block_reason_ko reason)
+      | Patchbay_signal.Walk_failed failure ->
+          Printf.sprintf "%s 워크 답변 없이 종료 (실패: %s)." work
+            (walk_failure_ko failure))
+  | Patchbay_signal.Check_ended { check; ending } ->
+      let started =
+        match actor with
+        | Some keeper -> Printf.sprintf " (실행: %s)" keeper
+        | None -> ""
+      in
+      Printf.sprintf "%s의 검사 %s%s: %s."
+        (named_task_ko ~refs ~subject)
+        (Patchbay_first_class.slug_to_string check)
+        started
+        (check_ending_event_ko ending)
+
 (* ------------------------------------------------------------------------- *)
 (* Keeper delivery (stages RFC §7.7)                                         *)
 (* ------------------------------------------------------------------------- *)
@@ -667,6 +842,7 @@ let keeper_event_stimulus ~now ~wake ~operator_authority ~outcome
     {
       pe_event_id = envelope.event_id;
       pe_sentence = keeper_note_sentence (envelope_note envelope);
+      pe_operator_summary = Some (operator_note_sentence_ko envelope);
       pe_outcome = outcome;
       pe_operator_authority = operator_authority;
       pe_cue =

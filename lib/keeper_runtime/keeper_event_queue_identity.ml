@@ -616,18 +616,21 @@ let compare_stimulus_payload (left : stimulus_payload) (right : stimulus_payload
            (String.compare l.pe_sentence r.pe_sentence)
            (fun () ->
               compare_chain
-                (Option.compare String.compare l.pe_outcome r.pe_outcome)
+                (Option.compare String.compare l.pe_operator_summary r.pe_operator_summary)
                 (fun () ->
                    compare_chain
-                     (Bool.compare l.pe_operator_authority r.pe_operator_authority)
+                     (Option.compare String.compare l.pe_outcome r.pe_outcome)
                      (fun () ->
-                        Option.compare
-                          (fun (a : patchbay_cue) (b : patchbay_cue) ->
-                             compare_chain
-                               (String.compare a.cue_installation_id b.cue_installation_id)
-                               (fun () -> String.compare a.cue_output_id b.cue_output_id))
-                          l.pe_cue
-                          r.pe_cue))))
+                        compare_chain
+                          (Bool.compare l.pe_operator_authority r.pe_operator_authority)
+                          (fun () ->
+                             Option.compare
+                               (fun (a : patchbay_cue) (b : patchbay_cue) ->
+                                  compare_chain
+                                    (String.compare a.cue_installation_id b.cue_installation_id)
+                                    (fun () -> String.compare a.cue_output_id b.cue_output_id))
+                               l.pe_cue
+                               r.pe_cue)))))
   | ( ( Board_signal _
       | Board_routing_pending _
       | Board_attention _

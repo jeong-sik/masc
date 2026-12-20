@@ -378,6 +378,7 @@ let test_every_kind_of_queue_entry () =
     ; ( queued (Patchbay_event
            { pe_event_id = "event-1"
            ; pe_sentence = "a sentence"
+           ; pe_operator_summary = None
            ; pe_outcome = None
            ; pe_operator_authority = false
            ; pe_cue = None

@@ -936,6 +936,154 @@ let test_every_fact_reads_as_work () =
           (fun (id, _urgency, sentence) -> (id, sentence))
           (queued_events ~config "gamma")))
 
+let test_operator_summary_and_waiting_inventory_ko () =
+  let module Inventory = Masc.Server_keeper_waiting_inventory in
+  let module State = Keeper_event_queue_state in
+  let webhook_id = "webhook:" ^ String.make 64 'a' in
+  let mk_envelope ~event_id ~fact ~subject_key ~refs ~actor : S.trigger_envelope =
+    { event_id
+    ; source = FC.Mod_tasks
+    ; subject_key
+    ; fact
+    ; refs = List.map (fun (kind, id) -> { FC.kind; id; revision_digest = "rev" }) refs
+    ; actor
+    }
+  in
+  let webhook_env =
+    mk_envelope ~event_id:webhook_id
+      ~fact:(S.Addon_output_committed { output_id = "inbox" })
+      ~subject_key:"run-1/inst-1:inbox"
+      ~refs:[ (FC.Addon_output_ref, "run-1/inst-1:inbox") ]
+      ~actor:None
+  in
+  let expected_webhook =
+    Printf.sprintf "애드온 출력 inbox 웹훅 수신 (%s, 조회 도구: masc_lane_evidence)."
+      webhook_id
+  in
+  Alcotest.(check string) "webhook Korean summary preserves event id and tool name"
+    expected_webhook
+    (Patchbay_runtime.operator_note_sentence_ko webhook_env);
+  let delivered_cases =
+    [ ( mk_envelope ~event_id:"ev-ko-task" ~fact:S.Task_submitted
+          ~subject_key:"task-7" ~refs:[ (FC.Task_ref, "task-7") ] ~actor:(Some "ana")
+      , "Task task-7 was submitted for verification by ana."
+      , "작업 task-7 검증 제출됨 (ana)." )
+    ; ( mk_envelope ~event_id:"ev-ko-goal"
+          ~fact:(S.Goal_phase_changed S.Goal_verifying)
+          ~subject_key:"goal-3" ~refs:[ (FC.Goal_ref, "goal-3") ] ~actor:(Some "ana")
+      , "Goal goal-3 moved to verifying by ana."
+      , "목표 goal-3 상태 변경: 검증 중 (ana)." )
+    ; ( mk_envelope ~event_id:"ev-ko-addon-action"
+          ~fact:(S.Addon_action_completed { action_id = "lint" })
+          ~subject_key:"task-42" ~refs:[ (FC.Task_ref, "task-42") ] ~actor:None
+      , "Add-on action lint finished for Task task-42. Check whether there is work for you."
+      , "작업 task-42의 애드온 동작 lint 완료." )
+    ; ( mk_envelope ~event_id:"ev-ko-walk-answered"
+          ~fact:(S.Walk_ended S.Walk_answered)
+          ~subject_key:"task-9" ~refs:[ (FC.Task_ref, "task-9") ] ~actor:None
+      , "A walk about Task task-9 answered. Check whether there is work for you."
+      , "작업 task-9 워크 답변 도착." )
+    ; ( mk_envelope ~event_id:"ev-ko-walk-blocked"
+          ~fact:(S.Walk_ended (S.Walk_blocked Patch_walk_laws.Private_record))
+          ~subject_key:"task-9" ~refs:[ (FC.Task_ref, "task-9") ] ~actor:None
+      , "A walk about Task task-9 ended without an answer: its reviewer blocked the draft (private_record). Check whether there is work for you."
+      , "작업 task-9 워크 답변 없이 종료 (검토 차단: 비공개 기록 포함)." )
+    ; ( mk_envelope ~event_id:"ev-ko-walk-failed"
+          ~fact:(S.Walk_ended (S.Walk_failed Patch_walk_laws.Review_no_verdict))
+          ~subject_key:"task-9" ~refs:[ (FC.Task_ref, "task-9") ] ~actor:None
+      , "A walk about Task task-9 ended without an answer: it failed (review_no_verdict). Check whether there is work for you."
+      , "작업 task-9 워크 답변 없이 종료 (실패: 검토 판정 누락)." )
+    ]
+  in
+  with_workspace @@ fun ~base_path ~config_root:_ ~config ->
+  List.iter
+    (fun (envelope, _, _) ->
+      match
+        Patchbay_runtime.deliver_to_keeper ~config ~now:t0 ~keeper_name:"gamma"
+          ~wake:FC.Wake_carry ~cable_id:"c-ko" ~operator_authority:false
+          envelope
+      with
+      | Patchbay_passage.Delivered _ -> ()
+      | Patchbay_passage.Already_held _ | Patchbay_passage.Refused _
+      | Patchbay_passage.Not_delivered _ ->
+          Alcotest.failf "%s was not queued" envelope.event_id)
+    delivered_cases;
+  let queue =
+    match Masc.Keeper_registry_event_queue.snapshot_result ~base_path "gamma" with
+    | Ok queue -> queue
+    | Error detail -> Alcotest.fail detail
+  in
+  let by_event_id rows =
+    List.sort (fun (a, _) (b, _) -> String.compare a b) rows
+  in
+  let observed_pairs =
+    List.filter_map
+      (fun stimulus ->
+        Option.map
+          (fun (event : Keeper_event_queue.patchbay_event) ->
+            (event.pe_event_id, (event.pe_sentence, event.pe_operator_summary)))
+          (Keeper_event_queue.patchbay_event stimulus))
+      (Keeper_event_queue.to_list queue)
+  in
+  Alcotest.(check (list (pair string (pair string (option string)))))
+    "keeper prompt sentence stays English while operator summary is Korean"
+    (by_event_id
+       (List.map
+          (fun ((env : S.trigger_envelope), sentence, summary) ->
+            (env.event_id, (sentence, Some summary)))
+          delivered_cases))
+    (by_event_id observed_pairs);
+  let rows =
+    Inventory.For_testing.rows_for_queue_snapshot
+      ~keeper_name:"gamma"
+      ~source:Inventory.Event_queue_pending
+      ~next_action:Inventory.Keeper_drain_event_queue
+      (State.pending_selections (State.with_pending queue State.empty))
+  in
+  let expected_whats =
+    List.map
+      (fun (_, _, summary) -> "패치베이 케이블 사건 · " ^ summary ^ " (낮은 우선순위)")
+      delivered_cases
+    |> List.sort String.compare
+  in
+  let observed_whats =
+    List.map (fun (row : Inventory.waiting_row) -> row.what) rows
+    |> List.sort String.compare
+  in
+  Alcotest.(check (list string))
+    "waiting inventory renders Korean operator summaries"
+    expected_whats observed_whats;
+  let legacy_event : Keeper_event_queue.patchbay_event =
+    { pe_event_id = "ev-legacy"
+    ; pe_sentence = "Task legacy-1 was created."
+    ; pe_operator_summary = None
+    ; pe_outcome = None
+    ; pe_operator_authority = false
+    ; pe_cue = None
+    }
+  in
+  let legacy_stimulus : Keeper_event_queue.stimulus =
+    { post_id = Keeper_event_queue.patchbay_event_post_id legacy_event
+    ; urgency = Keeper_event_queue.Normal
+    ; arrived_at = t0
+    ; payload = Keeper_event_queue.Patchbay_event legacy_event
+    }
+  in
+  let legacy_rows =
+    Inventory.For_testing.rows_for_queue_snapshot
+      ~keeper_name:"gamma"
+      ~source:Inventory.Event_queue_pending
+      ~next_action:Inventory.Keeper_drain_event_queue
+      (State.pending_selections
+         (State.with_pending
+            (Keeper_event_queue.enqueue Keeper_event_queue.empty legacy_stimulus)
+            State.empty))
+  in
+  Alcotest.(check (list string))
+    "missing operator summary falls back to pe_sentence"
+    [ "패치베이 케이블 사건 · Task legacy-1 was created." ]
+    (List.map (fun (row : Inventory.waiting_row) -> row.what) legacy_rows)
+
 (* A server always installs the patchbay. With no patch written, a finished
    Keeper turn routes nothing: the Keeper's queue gets no row. *)
 let test_installed_runtime_without_patches_writes_nothing () =
@@ -3769,6 +3917,9 @@ let () =
         ; Alcotest.test_case
             "a queue storage failure keeps the Task outbox row until recovered"
             `Quick test_a_queue_storage_failure_keeps_the_task_outbox_row
+        ; Alcotest.test_case
+            "Korean operator summaries render in waiting inventory without altering prompts"
+            `Quick test_operator_summary_and_waiting_inventory_ko
         ; Alcotest.test_case
             "a Fusion refusal does not stall later Task rows for other Keepers"
             `Quick test_a_fusion_refusal_does_not_stall_later_task_rows

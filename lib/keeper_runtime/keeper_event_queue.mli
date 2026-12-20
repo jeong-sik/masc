@@ -376,6 +376,7 @@ and task_outcome = {
 and patchbay_event = {
   pe_event_id : string;
   pe_sentence : string;
+  pe_operator_summary : string option;
   pe_outcome : string option;
   pe_operator_authority : bool;
   pe_cue : patchbay_cue option;
@@ -385,6 +386,10 @@ and patchbay_event = {
     and who did it, as worded when the event was routed; it names no cable,
     jack or patch, and it is not part of the identity. A webhook delivery's
     sentence names the Add-on output and the event id its body is read by.
+    [pe_operator_summary] is the optional Korean summary rendered to operators
+    in the waiting inventory, kept apart from [pe_sentence] so Keeper prompts
+    stay unchanged; [None] falls back to [pe_sentence]. It is not part of the
+    identity.
     [pe_outcome] is what a deliberation concluded when the event is its end,
     and the reason a group check run ended with when the event is its end and
     it has one. It is [None] for any other event. A model or a check wrote it

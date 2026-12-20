@@ -471,6 +471,11 @@ val register_active_config : Workspace.config -> unit
 (** Record the active server workspace configuration observed by process-wide
     tool-dispatch and turn-finished observers. *)
 
+val operator_note_sentence_ko : Patchbay_signal.trigger_envelope -> string
+(** One natural Korean operator summary of [envelope] for waiting inventory
+    display, kept apart from the English Keeper prompt sentence. Preserves
+    tool names and signed webhook event IDs. *)
+
 (** {2 Board} *)
 
 val observe_board_signal :

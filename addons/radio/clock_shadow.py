@@ -9,6 +9,7 @@ the segment on air changed between two ticks, which is a tool's cut or start.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
 import contextlib
 from dataclasses import dataclass
 import logging
@@ -74,7 +75,7 @@ def _at_boundary(output: BinaryIO, encoded: bytes, *, fault: bool) -> bytes:
 
 
 class ClockShadow:
-    """Three calls per channel tick: `between` at its start, `before` at the decision point, `after` at its end.
+    """Observe each channel tick around the decision point where `before` asks the model.
 
     The shadow only observes. A fault in it is recorded once and never stops the tick,
     so each call catches every exception. The tick never waits for the decider:
@@ -94,7 +95,35 @@ class ClockShadow:
         # Only `AirEngine._music_exit` moves a playing segment's end earlier.
         self._first_end: dict[str, tuple[str, float | None]] = {}
         self._asked: dict[str, Asked] = {}
-        self._records: set[asyncio.Task[None]] = set()
+        self._records: set[asyncio.Task[object]] = set()
+
+    def _discard(self, asked: Asked | None) -> None:
+        """An answer without an observation cannot be attributed to a later tick."""
+        if asked is None:
+            return
+        task = asked.answer
+        task.cancel()
+        self._records.add(task)
+        task.add_done_callback(self._retired)
+
+    def _retired(self, task: asyncio.Task[object]) -> None:
+        self._records.discard(task)
+        if not task.cancelled():
+            # The answer may already have failed before observation was lost.
+            task.exception()
+
+    @contextlib.contextmanager
+    def observing(self, air: AirEngine, channel: str, now: float) -> Iterator[None]:
+        """Own the question until the channel finishes, fails or is cancelled."""
+        self.between(air, channel, now)
+        try:
+            yield
+        except (Exception, asyncio.CancelledError) as exc:
+            self._discard(self._asked.pop(channel, None))
+            self._error(now, channel, "tick", exc)
+            raise
+        else:
+            self.after(air, channel, now)
 
     def _write(self, line: dict[str, object]) -> None:
         encoded = log_line(line)
@@ -126,7 +155,7 @@ class ClockShadow:
             del self._gaps[channel]
             self._last[channel] = key
 
-    def _error(self, now: float, channel: str, step: str, exc: Exception) -> None:
+    def _error(self, now: float, channel: str, step: str, exc: Exception | asyncio.CancelledError) -> None:
         key = f"error:{step}:{type(exc).__name__}"
         if self._last.get(channel) != key and channel not in self._gaps:
             LOG.warning("Clock shadow could not %s on %s (%s)", step, channel, type(exc).__name__)
@@ -167,7 +196,7 @@ class ClockShadow:
 
     def before(self, air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float, ended: dict | None) -> None:
         """At the decision point, after what had to end has ended: build the state and send it."""
-        self._asked.pop(ch.id, None)
+        self._discard(self._asked.pop(ch.id, None))
         try:
             kept = self._cut_short(air, ch.id, ended)
             reading = world(air, ch, st, now, ended, kept)
@@ -196,6 +225,7 @@ class ClockShadow:
             cut = asked.before["id"] if asked.before is not None and python is not Action.CONTINUE else None
             observation = Observation(python, asked.bound, item, cut, asked.asked_ahead)
         except Exception as exc:  # noqa: BLE001
+            self._discard(asked)
             self._error(now, channel, "record", exc)
             return
         task = asyncio.create_task(self._record(channel, asked, observation, now))
@@ -225,11 +255,14 @@ class ClockShadow:
     async def settled(self) -> None:
         """Wait until every answer already asked for is written."""
         while self._records:
-            await asyncio.gather(*self._records, return_exceptions=True)
+            # Cancelling a waiter must not cancel the records. A completed
+            # task can still have its removal callback waiting for a turn.
+            done, _ = await asyncio.wait(self._records)
+            self._records.difference_update(done)
 
     async def close(self) -> None:
         for asked in self._asked.values():
-            asked.answer.cancel()
+            self._discard(asked)
         self._asked.clear()
         await self.settled()
         await self.decider.close()

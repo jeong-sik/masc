@@ -129,6 +129,102 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         sent = json.loads(self.asked.read_bytes().splitlines()[0])
         self.assertEqual(sent, {"served": first["served"], "world": first["world"]})
 
+    async def test_an_interrupted_tick_reaps_its_answer_and_keeps_the_original_failure(self):
+        shadow = self.air.shadow
+        entered, retired = asyncio.Event(), asyncio.Event()
+
+        async def pending(request, timeout):
+            entered.set()
+            try:
+                await asyncio.Future()
+            finally:
+                retired.set()
+
+        async def interrupted(channel, station, now):
+            shadow.before(self.air, channel, station, now, None)
+            await entered.wait()
+            raise LookupError("no playout")
+
+        with (patch.object(shadow.decider, "ask", pending),
+              patch.object(self.air, "_tick_channel", interrupted)):
+            with self.assertRaisesRegex(LookupError, "no playout"):
+                await self.air.tick()
+            await shadow.settled()
+        self.assertTrue(retired.is_set())
+        gap, = await self.lines()
+        self.assertEqual((gap["state_error"], gap["step"]), ("LookupError", "tick"))
+        self.now += 1
+        await self.air.tick()
+        self.assertIn("model", (await self.lines())[-1])
+
+    async def test_cancelling_a_tick_does_not_publish_an_unobserved_choice(self):
+        shadow = self.air.shadow
+        entered = asyncio.Event()
+
+        async def pending(channel, station, now):
+            shadow.before(self.air, channel, station, now, None)
+            entered.set()
+            await asyncio.Future()
+
+        with patch.object(self.air, "_tick_channel", pending):
+            tick = asyncio.create_task(self.air.tick())
+            await entered.wait()
+            tick.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await tick
+        gap, = await self.lines()
+        self.assertEqual((gap["state_error"], gap["step"]), ("CancelledError", "tick"))
+        self.assertNotIn("model", gap)
+
+    async def test_record_failure_retires_the_outstanding_decision(self):
+        shadow = self.air.shadow
+        station = self.air.config.station
+        channel = next(ch for ch in station.channels if ch.id == "main")
+        entered, retired = asyncio.Event(), asyncio.Event()
+
+        async def pending(request, timeout):
+            entered.set()
+            try:
+                await asyncio.Future()
+            finally:
+                retired.set()
+
+        with patch.object(shadow.decider, "ask", pending):
+            shadow.before(self.air, channel, station, self.now, None)
+            await entered.wait()
+            with patch("clock_shadow.taken", side_effect=ValueError("lost start")):
+                shadow.after(self.air, channel.id, self.now)
+            await shadow.settled()
+        self.assertTrue(retired.is_set())
+        fault, = await self.lines()
+        self.assertEqual((fault["state_error"], fault["step"]), ("ValueError", "record"))
+
+    async def test_cancelling_a_waiter_keeps_the_observation(self):
+        shadow = self.air.shadow
+        station = self.air.config.station
+        channel = next(ch for ch in station.channels if ch.id == "main")
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def delayed(request, timeout):
+            entered.set()
+            await release.wait()
+            return Action.QUEUE
+
+        with patch.object(shadow.decider, "ask", delayed):
+            shadow.before(self.air, channel, station, self.now, None)
+            shadow.after(self.air, channel.id, self.now)
+            await entered.wait()
+            waiter = asyncio.create_task(shadow.settled())
+            try:
+                await asyncio.sleep(0)
+                waiter.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await waiter
+            finally:
+                release.set()
+        record, = await self.lines()
+        self.assertEqual(record["model"], "queue")
+
     async def test_a_pair_is_recorded_once_until_it_changes(self):
         await self.air.speak(actor="host-a", channel="main", text="잠깐 이야기하고 갈게요.", consent=True)
         await self.air.tick()

@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<3f42fc68582ea32b69a9ec459db4d03a>>
+ * @generated SignedSource<<91501d40bd9887a022a407ab085c17dc>>
  * @lightSyntaxTransform
  */
 
@@ -8,11 +8,13 @@
 // @ts-nocheck
 
 import { ConcreteRequest } from 'relay-runtime';
+export type DashboardToolBoundary = "INTERNAL_CORE" | "LANE_ADDON_EXPORT" | "PUBLIC_MCP" | "SPAWNED_AGENT_MCP" | "%future added value";
 export type ToolsTabDashboardToolsQuery$variables = Record<PropertyKey, never>;
 export type ToolsTabDashboardToolsQuery$data = {
   readonly dashboardTools: {
     readonly __typename: "DashboardToolsReady";
     readonly tools: ReadonlyArray<{
+      readonly boundary: DashboardToolBoundary;
       readonly description: string;
       readonly domain: string | null | undefined;
       readonly family: string | null | undefined;
@@ -95,6 +97,13 @@ v1 = [
                 "args": null,
                 "kind": "ScalarField",
                 "name": "family",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "boundary",
                 "storageKey": null
               }
             ],
@@ -187,16 +196,16 @@ return {
     "selections": (v1/*:: as any*/)
   },
   "params": {
-    "cacheID": "7f60b5c89f634a0574c0524920752a6f",
+    "cacheID": "35da180f94306ae16a4ec5d3123f109b",
     "id": null,
     "metadata": {},
     "name": "ToolsTabDashboardToolsQuery",
     "operationKind": "query",
-    "text": "query ToolsTabDashboardToolsQuery {\n  dashboardTools {\n    __typename\n    ... on DashboardToolsReady {\n      tools {\n        name\n        description\n        domain\n        family\n      }\n      usageByTool {\n        name\n        publicNames\n        callCount\n        deferredCount\n        failureCount\n        p95Ms\n      }\n    }\n    ... on DashboardToolsWarming {\n      staleReason\n    }\n  }\n}\n"
+    "text": "query ToolsTabDashboardToolsQuery {\n  dashboardTools {\n    __typename\n    ... on DashboardToolsReady {\n      tools {\n        name\n        description\n        domain\n        family\n        boundary\n      }\n      usageByTool {\n        name\n        publicNames\n        callCount\n        deferredCount\n        failureCount\n        p95Ms\n      }\n    }\n    ... on DashboardToolsWarming {\n      staleReason\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "4230bbe2f16c7c32716639fa8968f2e6";
+(node as any).hash = "79b4f42842617e3175a4881bd9cf90d1";
 
 export default node;

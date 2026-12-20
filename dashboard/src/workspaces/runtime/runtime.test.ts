@@ -1549,7 +1549,7 @@ describe('workspaces/runtime', () => {
           data: {
             dashboardTools: {
               __typename: 'DashboardToolsReady',
-              tools: [{ name: 'masc_board_post', description: 'Post to board', domain: null, family: null }],
+              tools: [{ name: 'masc_board_post', description: 'Post to board', domain: null, family: null, boundary: 'PUBLIC_MCP' }],
               usageByTool: [],
             },
           },
@@ -4539,9 +4539,9 @@ describe('workspaces/runtime', () => {
     const decoded = mapDashboardToolsCatalog({
       __typename: 'DashboardToolsReady',
       tools: [
-        { name: 'Execute', description: 'Run shell', domain: null, family: 'sandbox' },
-        { name: 'Read', description: 'Read file', domain: 'fs', family: null },
-        { name: 'DeferredOnly', description: '', domain: null, family: null },
+        { name: 'Execute', description: 'Run shell', domain: null, family: 'sandbox', boundary: 'SPAWNED_AGENT_MCP' },
+        { name: 'Read', description: 'Read file', domain: 'fs', family: null, boundary: 'INTERNAL_CORE' },
+        { name: 'DeferredOnly', description: '', domain: null, family: null, boundary: 'PUBLIC_MCP' },
       ],
       usageByTool: [
         {

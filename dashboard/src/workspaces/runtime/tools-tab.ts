@@ -125,6 +125,13 @@ import {
 import { mapRelayAgentStatus } from './runtime-relay'
 import { ToolQualityPanel, loadToolQuality } from './tool-quality'
 import {
+  TOOL_BOUNDARIES,
+  ToolBoundaryBadge,
+  parseToolBoundary,
+  toolBoundaryLabel,
+  type ToolBoundary,
+} from './tool-boundary-badge'
+import {
   MCP_CLIENTS_CHANGE_TOPICS,
   mcpClientsRead,
   preloadToolsTabMcpClients,
@@ -737,6 +744,7 @@ const toolsTabDashboardToolsQuery = graphql`
           description
           domain
           family
+          boundary
         }
         usageByTool {
           name
@@ -858,6 +866,18 @@ export function mapDashboardToolsCatalog(
         const settledCalls = joined ? Math.max(0, joined.calls - joined.deferredCount) : 0
         const failureRate = joined && settledCalls > 0 ? (joined.failureCount / settledCalls) * 100 : null
         const p95Ms = joined ? joined.p95Ms : null
+        let boundary: ToolBoundary
+        try {
+          boundary = parseToolBoundary(typeof item.boundary === 'string' ? item.boundary : '')
+        } catch (error) {
+          return err({
+            kind: 'decode',
+            status: 200,
+            code: 'invalid_dashboard_tools',
+            message: error instanceof Error ? error.message : '알 수 없는 도구 경계 값입니다.',
+            retryable: false,
+          })
+        }
         rows.push({
           name,
           description: typeof item.description === 'string' && item.description.length > 0 ? item.description : null,
@@ -868,6 +888,7 @@ export function mapDashboardToolsCatalog(
           p95_ms: p95Ms,
           domain: typeof item.domain === 'string' && item.domain.length > 0 ? item.domain : undefined,
           family: typeof item.family === 'string' && item.family.length > 0 ? item.family : undefined,
+          boundary,
         })
       }
       return ok({ rows, isWarming: false })
@@ -908,6 +929,7 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
     setSection(openConnectors ? 'connectors' : 'catalog')
   }, [openConnectors])
   const [search, setSearch] = useState('')
+  const [boundaryFilter, setBoundaryFilter] = useState<'ALL' | ToolBoundary>('ALL')
   const [liveSeries, setLiveSeries] = useState<ToolMetricsSeriesPayload | null>(null)
   const [streamLive, setStreamLive] = useState(false)
   const [streamDecodeError, setStreamDecodeError] = useState<string | null>(null)
@@ -1333,24 +1355,48 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
   const decodedCatalog = toolsObs.kind === 'value' ? toolsObs.data : EMPTY_DASHBOARD_TOOLS_CATALOG
   const toolRows = useMemo(() => {
     const all = decodedCatalog.rows
+    const byBoundary = boundaryFilter === 'ALL'
+      ? all
+      : all.filter((t) => t.boundary === boundaryFilter)
     const q = search.trim().toLowerCase()
-    if (!q) return all
-    return all.filter((t) => t.name.toLowerCase().includes(q) || (t.description ?? '').toLowerCase().includes(q))
-  }, [decodedCatalog, search])
+    if (!q) return byBoundary
+    return byBoundary.filter((t) => t.name.toLowerCase().includes(q) || (t.description ?? '').toLowerCase().includes(q))
+  }, [decodedCatalog, search, boundaryFilter])
+
+  const boundaryCounts = useMemo(() => {
+    const counts: Record<ToolBoundary, number> = {
+      INTERNAL_CORE: 0,
+      PUBLIC_MCP: 0,
+      SPAWNED_AGENT_MCP: 0,
+      LANE_ADDON_EXPORT: 0,
+    }
+    for (const row of decodedCatalog.rows) {
+      if (row.boundary) counts[row.boundary] += 1
+    }
+    return counts
+  }, [decodedCatalog.rows])
 
   const toolColumns = useMemo<readonly DataTableColumn<DashboardToolRow>[]>(() => [
     {
       id: 'name',
       header: '도구 이름',
-      width: '34%',
+      width: '28%',
       sortable: true,
       sortValue: (r) => r.name,
       cell: (r) => html`<span className="mono" title=${r.name} style=${{ fontSize: 'var(--fs-12)' }}>${r.name}</span>`,
     },
     {
+      id: 'boundary',
+      header: '경계',
+      width: '18%',
+      sortable: true,
+      sortValue: (r) => r.boundary ?? '',
+      cell: (r) => (r.boundary ? html`<${ToolBoundaryBadge} boundary=${r.boundary} />` : '미보고'),
+    },
+    {
       id: 'desc',
       header: '설명',
-      width: '18%',
+      width: '14%',
       cell: (r) => {
         const description = r.description
         return description ? html`
@@ -1365,7 +1411,7 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
     {
       id: 'calls',
       header: '호출 수',
-      width: '16%',
+      width: '13%',
       numeric: true,
       sortable: true,
       observed: (r) => toObservedNumber(r.calls, true),
@@ -1374,7 +1420,7 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
     {
       id: 'failRate',
       header: '실패율',
-      width: '16%',
+      width: '13%',
       numeric: true,
       sortable: true,
       observed: (r) => toObservedNumber(r.failure_rate, true),
@@ -1383,7 +1429,7 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
     {
       id: 'p95',
       header: 'p95',
-      width: '16%',
+      width: '14%',
       numeric: true,
       sortable: true,
       observed: (r) => toObservedNumber(r.p95_ms, true),
@@ -1727,14 +1773,39 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
       <div className="ap-tab-body" ...${viewTabs.panel}>
       ${section === 'catalog' && html`
         <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}>
-          <input
-            type="search"
-            aria-label="도구 검색"
-            placeholder="도구 이름 / 설명 검색…"
-            value=${search}
-            onInput=${(e: SyntheticEvent) => setSearch((e.target as HTMLInputElement).value)}
-            style=${{ maxWidth: '320px', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
-          />
+          <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-2)', alignItems: 'center' }}>
+            <input
+              type="search"
+              aria-label="도구 검색"
+              placeholder="도구 이름 / 설명 검색…"
+              value=${search}
+              onInput=${(e: SyntheticEvent) => setSearch((e.target as HTMLInputElement).value)}
+              style=${{ flex: '0 1 320px', minWidth: '200px', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
+            />
+            <div role="group" aria-label="도구 경계 필터" style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
+              <button
+                type="button"
+                data-testid="tool-boundary-filter-ALL"
+                aria-pressed=${boundaryFilter === 'ALL' ? 'true' : 'false'}
+                className=${boundaryFilter === 'ALL' ? 'btn-primary btn-compact' : 'btn-ghost btn-compact'}
+                onClick=${() => setBoundaryFilter('ALL')}
+              >
+                전체 (${decodedCatalog.rows.length})
+              </button>
+              ${TOOL_BOUNDARIES.map((b) => html`
+                <button
+                  key=${b}
+                  type="button"
+                  data-testid=${`tool-boundary-filter-${b}`}
+                  aria-pressed=${boundaryFilter === b ? 'true' : 'false'}
+                  className=${boundaryFilter === b ? 'btn-primary btn-compact' : 'btn-ghost btn-compact'}
+                  onClick=${() => setBoundaryFilter(b)}
+                >
+                  ${toolBoundaryLabel(b)} (${boundaryCounts[b]})
+                </button>
+              `)}
+            </div>
+          </div>
           ${catalogFamilies.length > 0 && html`
             <details className="ap-disclosure" data-testid="tools-catalog-secondary-details">
               <summary className="ap-disclosure-trigger">

@@ -53,6 +53,7 @@ import { exactRunTokenLines } from './exact-run-usage'
 import { DataTable, StructuredPayloadView, VirtualList, type DataTableColumn } from '../../components/primitives'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { KeeperBadge } from '../../components/keeper-badge'
+import { KeeperForksFleetStrip } from '../keepers/keeper-forks-fleet-strip'
 import { announceRuntimeTomlWriteUncertain, runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
 import type { KeeperRuntimeAssignmentRevision } from '../../types'
 import { pushShellToast } from '../../shell/shell-state'
@@ -1449,6 +1450,7 @@ export function LanesTab(props: WorkspaceViewProps) {
               ${canReadMember && probeObs.kind === 'failed' ? `런타임 프로브 조회 실패: ${probeObs.error.message}` : ''}
             </div>
           `}
+          <${KeeperForksFleetStrip} />
           ${limitedAdmission.length > 0 && html`
             <section className="wka-card" aria-label="제공자 동시 요청 슬롯">
               <div style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>

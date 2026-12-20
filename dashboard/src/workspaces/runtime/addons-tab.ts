@@ -679,7 +679,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
     : selectedModule?.enabled === false ? '플러그인이 꺼져 있어요. 연결과 설정에서 켤 수 있어요.'
     : !workshopTarget || !selectedInstance || !isServingWorker(selectedInstance) || restartRequest !== null
       ? '지금은 의뢰를 받지 못해요. 플러그인 상태를 확인해 주세요.' : null
-  const workshopVisible = !!offer && workshopTarget && !settingsLink
+  const settingsFirst = settingsLink && selectedModule === linkedModule
+  const workshopVisible = !!offer && workshopTarget && !settingsFirst
   const selectedLiveMusicStudio = !rackError && detailVisible && selectedInstance !== null
     && selectedInstance.addon_id === 'music-studio' && isServingWorker(selectedInstance)
   const music = useMusicInstallation(true, selectedLiveMusicStudio)
@@ -1311,13 +1312,13 @@ export function AddonsTab(props: WorkspaceViewProps) {
       pendingRun=${selectedDeclaredRun !== null && selectedDeclaredRun !== selectedModule.runId ? selectedDeclaredRun : null} />
   `
 
-  const settingsFirst = settingsLink && selectedModule === linkedModule
   const declarationCard = selectedModule !== null && rack !== null && selectedModule.sourcePath !== null && selectedModule.enabled !== null && canAdminAddons && html`
     <${AddonDeclarationCard}
       key=${declarationKey}
       sourcePath=${selectedModule.sourcePath}
       installationId=${selectedModule.installationId ?? undefined}
       isWebhookPackage=${selectedModule.isWebhookPackage}
+      guided=${!!offer && !routesThroughHost}
       settingsLink=${settingsLink}
       enabled=${selectedModule.enabled}
       listedRevision=${selectedModule.sourceRevision}
@@ -1346,7 +1347,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
   const guide = !rackError && selectionMatches && selectedModule && html`
     <${AddonSetup} key=${JSON.stringify([epoch, workshopEndpoint.value, selectedModule.id, selectedInstance?.incarnation])} module=${selectedModule}
-      epoch=${epoch} admin=${canAdminAddons} settings=${settingsLink} workshop=${!!offer && !routesThroughHost} />
+      epoch=${epoch} admin=${canAdminAddons} settings=${settingsFirst} workshop=${!!offer && !routesThroughHost} />
   `
   const detailPane = html`
     <div style=${{ padding: 'var(--sp-3)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', minWidth: 0 }}>
@@ -1710,7 +1711,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ${settingsFirst && (isAdmin ? declarationCard
         : html`<div role="status" className="wka-card">Add-on 설정은 관리자만 열 수 있습니다.</div>`)}
 
-      <${WorkshopDetails} folded=${workshopVisible} panel=${workshopPanel}
+      <${WorkshopDetails} folded=${workshopVisible} settings=${settingsFirst && !!offer && !routesThroughHost} panel=${workshopPanel}
         guide=${guide} power=${declarationCard}>
       ${isAdmin && detailVisible && playerTarget && selectedInstance && radioVoiceCandidate(selectedInstance) && html`
         <${AddonRadioVoices} key=${JSON.stringify([epoch, selectedInstance.instance_id, selectedInstance.incarnation])}

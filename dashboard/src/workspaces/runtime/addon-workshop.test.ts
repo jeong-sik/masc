@@ -15,7 +15,7 @@ const schema = (permission = scope) => ({
   type: 'object', oneOf: [
     { type: 'object', additionalProperties: false, properties: { kind: { type: 'string', const: 'poll' } } },
     { type: 'object', additionalProperties: false, required: ['kind', 'topic', 'confirm'], properties: {
-      kind: { type: 'string', const: 'ask' }, topic: { type: 'string', minLength: 1, maxLength: 100 },
+      kind: { type: 'string', const: 'ask' }, topic: { type: 'string', minLength: 1, maxLength: 100, description: 'How does a pulley work?' },
       confirm: { type: 'string', enum: ['decline', permission] },
     } },
   ],
@@ -185,6 +185,38 @@ it('recovers the rejected question without discarding a new draft or confusing r
   fireEvent.click(page.getByRole('button', { name: /다른 질문 이어 쓰기/ }))
   expect((page.getByRole('textbox') as HTMLTextAreaElement).value).toBe(draft)
   expect(posts).toHaveLength(1)
+})
+
+it('loads an editable example only on an empty form and leaves the cost decision to the user', () => {
+  const page = render(form())
+  fireEvent.click(page.getByRole('button', { name: '예시 질문 넣기' }))
+  const input = page.getByRole('textbox') as HTMLTextAreaElement
+  expect(input.value).toBe('How does a pulley work?')
+  expect(document.activeElement).toBe(input)
+  expect(page.queryByRole('button', { name: '예시 질문 넣기' })).toBeNull()
+  expect(posts).toEqual([])
+})
+
+it('returns to the unsent draft after inspecting more than one refused receipt', async () => {
+  submit = async () => json({}, 503)
+  lookup = async () => json({}, 404)
+  const page = render(form())
+  const questions = ['first', 'second']
+  for (const question of questions) {
+    review(page.container, question)
+    consent(page.container)
+    fireEvent.click(await page.findByRole('button', { name: '새 질문' }))
+  }
+  fireEvent.input(page.getByRole('textbox'), { target: { value: 'not yet sent' } })
+  lookup = async request => json(envelope(request, 'failed_before_effect', { refused: 'scope_changed' }))
+  for (const question of questions) {
+    fireEvent.click(page.getByRole('button', { name: new RegExp(`^${question}.*기존 요청 확인`) }))
+    fireEvent.click(await page.findByRole('button', { name: '다시 확인하기' }))
+    expect((page.getByRole('textbox') as HTMLTextAreaElement).value).toBe(question)
+  }
+  fireEvent.click(page.getByRole('button', { name: /다른 질문 이어 쓰기.*not yet sent/ }))
+  expect((page.getByRole('textbox') as HTMLTextAreaElement).value).toBe('not yet sent')
+  expect(posts.map(item => item.action.topic)).toEqual(questions)
 })
 
 it('keeps the active workspace receipt when adding a different target and drops it when the endpoint moves', async () => {

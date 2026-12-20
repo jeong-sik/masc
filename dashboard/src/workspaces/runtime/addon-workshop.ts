@@ -11,24 +11,29 @@ const stageNames = { waiting: '대기', assigned: '배정됨', processing: '처�
 const milestones = { started: '접수', review: '검수', repair: '수정', filed: '결과' }
 const deliveries = { pending: '알림 대기', reserved: '발송 확인 전', queued: '전송 대기열 접수', posted: '발송 확인' }
 
-export function WorkshopDetails({ folded, panel, guide, power, children }: {
+export function WorkshopDetails({ folded, settings, panel, guide, power, children }: {
   readonly folded: boolean
+  readonly settings: boolean
   readonly panel: RefObject<HTMLDetailsElement | null>
   readonly guide: ReactNode
   readonly power: ReactNode
   readonly children: ReactNode
 }) {
-  if (!folded) return children
+  if (!folded && !settings) return children
+  const advanced = html`
+    <details className=${settings ? 'lw-guide lw-advanced' : 'lw-advanced'}>
+      <summary>고급 설정과 실행 기록</summary>
+      <div className="lw-stack">${children}</div>
+    </details>
+  `
+  if (settings) return advanced
   return html`
     <details className="lw-guide" ref=${panel}>
       <summary>연결과 설정</summary>
       <div className="lw-shell">
         ${guide}
         ${power}
-        <details className="lw-advanced">
-          <summary>고급 설정과 실행 기록</summary>
-          <div className="lw-stack">${children}</div>
-        </details>
+        ${advanced}
       </div>
     </details>
   `
@@ -101,7 +106,7 @@ export function AddonWorkshop(props: Props) {
   const confirm = useRef<HTMLHeadingElement>(null)
   const status = useRef<HTMLHeadingElement>(null)
   const [draft, setDraft] = useState('')
-  const [pausedDraft, setPausedDraft] = useState<string | null>(null)
+  const [pausedDrafts, setPausedDrafts] = useState<readonly string[]>([])
   const [reviewing, setReviewing] = useState(false)
   const { offer, instance, enabled } = props
   const { attempt, submit, reading, check, clear, unresolved, restore } = useQuestionRequest(props)
@@ -125,12 +130,17 @@ export function AddonWorkshop(props: Props) {
   }, [editing, reviewing, attempt?.receipt.state])
   function edit(reset: boolean) {
     if (reset) {
-      setDraft(pausedDraft ?? '')
-      setPausedDraft(null)
+      setDraft(pausedDrafts[0] ?? '')
+      setPausedDrafts(pausedDrafts.slice(1))
     } else if (attempt) setDraft(attempt.request.action.topic)
     clear(ended)
     focusInput.current = true
     setReviewing(false)
+  }
+
+  function swapDraft(next: string) {
+    setPausedDrafts(current => [...new Set([...current, draft])].filter(text => text.trim() && text !== next))
+    setDraft(next)
   }
 
   function receiptText() {
@@ -162,12 +172,19 @@ export function AddonWorkshop(props: Props) {
         ${editing ? html`
           <form onSubmit=${(e: FormEvent) => { e.preventDefault(); if (canReview) setReviewing(true) }}>
             <h2><label htmlFor=${inputId}>${offer.title}</label></h2>
-            <p>${offer.intro}</p>
-            ${pausedDraft && html`<button type="button" className="lw-link" onClick=${() => {
-              setDraft(pausedDraft)
-              setPausedDraft(draft)
+            <div className="lw-row">
+              <p>${offer.intro}</p>
+              ${enabled && !draft && offer.example && Array.from(offer.example).length <= offer.max && html`
+                <button type="button" className="lw-link" onClick=${() => {
+                  setDraft(offer.example ?? '')
+                  textarea.current?.focus()
+                }}>예시 질문 넣기</button>
+              `}
+            </div>
+            ${pausedDrafts.map(text => html`<button type="button" key=${text} className="lw-link" onClick=${() => {
+              swapDraft(text)
               textarea.current?.focus()
-            }}>작성하던 다른 질문 이어 쓰기</button>`}
+            }}>작성하던 다른 질문 이어 쓰기 · ${text}</button>`)}
             <div className="lw-compose">
               <textarea id=${inputId} ref=${textarea} rows=${3} value=${draft} disabled=${!enabled}
                 placeholder=${offer.example ?? '궁금한 내용을 입력하세요'} required
@@ -220,8 +237,7 @@ export function AddonWorkshop(props: Props) {
         <h3>접수 확인이 필요한 질문</h3>
         <ul className="lw-list">${unresolved.map(item => html`<li key=${item.request.request_id}>
           <button type="button" onClick=${() => {
-            setPausedDraft(draft || pausedDraft)
-            setDraft(item.request.action.topic)
+            swapDraft(item.request.action.topic)
             restore(item)
           }}>
             <span>${item.request.action.topic}</span>

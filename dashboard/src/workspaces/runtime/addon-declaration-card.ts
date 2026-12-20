@@ -14,7 +14,7 @@
  */
 
 import { html } from '../../lib/html'
-import { useEffect, useId, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type SyntheticEvent } from 'react'
 import { Webhook } from 'lucide-react'
 import { apiGet, apiMutate, currentSessionEpoch, isEpochCurrent } from '../../core'
 import { pushShellToast } from '../../shell/shell-state'
@@ -77,6 +77,7 @@ export interface AddonDeclarationCardProps {
   /** True when the selected installation runs the carried `webhook` package. */
   readonly isWebhookPackage?: boolean
   readonly settingsLink?: boolean
+  readonly guided?: boolean
   /** The declaration's `enabled` as the server last applied it. A saved file is applied on the server's next pass. */
   readonly enabled: boolean
   /** The revision of the file as the server last read it, from the list; null when the list carries none. */
@@ -104,6 +105,19 @@ function savedText(receipt: DeclarationReceipt): string {
     ? '파일이 이미 같은 내용이에요.'
     : '저장했어요. 서버가 설정을 다시 읽으면 반영돼요.'
   return receipt.unconfirmed === null ? written : `${written} 디스크에 남았는지는 확인하지 못했어요: ${receipt.unconfirmed}`
+}
+
+function WiringOptions({ guided, children }: { readonly guided: boolean; readonly children: ReactNode }) {
+  if (!guided) return children
+  return html`
+    <details className="lw-advanced">
+      <summary>실행 묶음과 입력 변경</summary>
+      <div className="lw-stack">
+        <small>묶음을 옮기면 다른 플러그인과의 연결이 바뀔 수 있어요. 옮기기 전에 변경될 연결을 확인하세요.</small>
+        ${children}
+      </div>
+    </details>
+  `
 }
 
 export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
@@ -371,7 +385,8 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
   const ports = (open ? read : seen?.document)?.webhookPorts
   const hasWebhooks = ports != null && ports.length > 0
   const showWebhooks = hasWebhooks || props.isWebhookPackage === true
-  const heading = showWebhooks ? 'Webhook 설정' : '선언 파일'
+  const guided = props.guided === true && !showWebhooks
+  const heading = showWebhooks ? 'Webhook 설정' : guided ? '플러그인 사용 설정' : '선언 파일'
   const seenRevision = seen?.document.sourceRevision ?? null
   const effectiveInstallationId = props.installationId ?? seen?.document.installationId ?? null
 
@@ -475,7 +490,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
               if (busy) return
               if (open) { setOpen(false); setNotice(null) }
               else void openEditor(e.currentTarget)
-            }}>${showWebhooks ? 'TOML ' : ''}${open ? '닫기' : '열기'}</button>
+            }}>${showWebhooks || guided ? 'TOML ' : ''}${open ? '닫기' : '열기'}</button>
         </div>
       </div>
       ${notice !== null && html`
@@ -514,6 +529,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
           </span>
         </div>
       `}
+      <${WiringOptions} guided=${guided}>
       <div className="rack-declaration-run" data-testid="addon-declaration-run">
         <span>묶음 <span className="mono">${runNow ?? '기록 없음'}</span></span>
         ${runNow !== null && props.run.applied !== null && runNow !== props.run.applied && html`
@@ -554,6 +570,7 @@ export function AddonDeclarationCard(props: AddonDeclarationCardProps) {
       ${recordRows !== null && !hideBindingRecords && html`
         <${AddonRecordsSection} rows=${recordRows} locked=${inputsLocked} onChange=${changeInput} />
       `}
+      </${WiringOptions}>
     </section>
   `
 }

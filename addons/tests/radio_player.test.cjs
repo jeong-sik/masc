@@ -12387,6 +12387,66 @@ test("browser resolveBrowserAppleSong handles 10s MV tail, compound artist fallb
   assert.deepEqual(played, ["7001", "7002", "7003"]);
 });
 
+test("browser resolveBrowserAppleSong handles Official/(Mixed), leading artist quotes, and reversed YouTube titles", async t => {
+  const terms = [];
+  const played = [];
+  const r = viewReceiver(t, { timers: {
+    fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+    MusicKit: { configure: async () => ({
+      isAuthorized: true,
+      storefrontId: "kr",
+      addEventListener() {},
+      authorize() {},
+      api: {
+        async music(_path, params) {
+          terms.push(params.term);
+          if (params.term === "Slowdive Sugar For The Pill") {
+            return { data: { results: { songs: { data: [
+              { id: "8099", attributes: { name: "Sugar for the Pill (Remix)", artistName: "Slowdive", durationInMillis: 294000, playParams: { id: "8099" } } },
+              { id: "8001", attributes: { name: "Sugar for the Pill", artistName: "Slowdive", durationInMillis: 271000, playParams: { id: "8001" } } },
+            ] } } } };
+          }
+          if (params.term === "Henry Mancini Moon River") {
+            return { data: { results: { songs: { data: [
+              { id: "8002", attributes: { name: "Moon River", artistName: "Henry Mancini", durationInMillis: 162000, playParams: { id: "8002" } } },
+            ] } } } };
+          }
+          if (params.term === "Beach House Space Song") {
+            return { data: { results: { songs: { data: [
+              { id: "8003", attributes: { name: "Space Song", artistName: "Beach House", durationInMillis: 320500, playParams: { id: "8003" } } },
+            ] } } } };
+          }
+          return { data: { results: { songs: { data: [] } } } };
+        },
+      },
+      async setQueue({ song }) { played.push(song); },
+      play() {},
+      seekToTime() {},
+      stop() {},
+    }) },
+  } });
+  r.radio.setCapabilities({ apple_music: true });
+  await flush(); await flush();
+
+  // (a) Slowdive Official + (Mixed) matches studio (8001, delta 23s) and rejects Remix (8099)
+  r.radio.sync(track("slowdive-seg", { source: "youtube", video: "E".repeat(11), artist: "Slowdive Official", title: "Sugar For The Pill (Mixed)", seconds: 294 }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(played, ["8001"]);
+  assert.ok(terms.includes("Slowdive Sugar For The Pill"));
+
+  // (b) Redundant leading artist + quotes: Henry Mancini "Moon River" (Official Visualizer)
+  r.radio.sync(track("moon-seg", { source: "youtube", video: "F".repeat(11), artist: "Henry Mancini", title: 'Henry Mancini "Moon River" (Official Visualizer)', seconds: 163 }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(played, ["8001", "8002"]);
+  assert.ok(terms.includes("Henry Mancini Moon River"));
+
+  // (c) Reversed <Title> - <Artist> YouTube title: Space Song - Beach House (OFFICIAL AUDIO)
+  r.radio.sync(track("space-seg", { source: "youtube", video: "G".repeat(11), artist: "Space Song", title: "Beach House (OFFICIAL AUDIO)", seconds: 321 }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(played, ["8001", "8002", "8003"]);
+  assert.ok(terms.includes("Beach House Space Song"));
+});
+
 test("withBrowserApple propagates actual Apple durationInMillis/1000 for mkNaturalEndSeq", async t => {
   const calls = [];
   const r = viewReceiver(t, { timers: {

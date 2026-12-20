@@ -28,11 +28,16 @@ from search import (
     RESOLUTION_OK_TTL,
     RESOLUTION_SINGLE_SOURCE_TTL,
     TrackSearcher,
+    _artist_aliases,
+    _artist_matches,
+    _clean_artist_label,
     _core_title_key,
     _duration_close,
     _editions_compatible,
+    _extract_bilingual_inner_title,
     _extract_youtube_meta,
     _matches_cross_service,
+    _strip_leading_artist,
 )
 from store import RadioStore
 from web import build_app
@@ -670,20 +675,281 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             "album": "Palette", "release_year": 2017, "isrc": ISRC,
             "url": f"https://music.apple.com/kr/song/{APPLE_ID}", "duration_measured": True,
         }
-        sp_conflict = {
+        # Compatible reissue with divergent ISRC within <= 5s keeps both providers.
+        sp_reissue = {
             "id": SPOTIFY_TRACK, "source": "spotify",
             "artist": "IU", "title": "Palette", "seconds": 220,
-            "album": "Other", "release_year": 2017, "isrc": "KRDIFF000002",
+            "album": "Compilation", "release_year": 2018, "isrc": "KRDIFF000002",
             "url": f"https://open.spotify.com/track/{SPOTIFY_TRACK.split(':')[-1]}", "duration_measured": True,
         }
         with (
             patch.object(self.search, "_search_apple_catalog_sync", return_value=[apple_match]),
-            patch.object(self.search, "_search_spotify_api_sync", return_value=[sp_conflict]),
+            patch.object(self.search, "_search_spotify_api_sync", return_value=[sp_reissue]),
             patch.object(self.search, "_lookup_spotify_by_isrc_sync", return_value=[]),
             patch.object(self.search, "has_spotify_credentials", return_value=True),
         ):
             res = await self.search.resolve_track_bundle_async(YT_ID, country="KR")
-        self.assertEqual([t["id"] for t in res], [APPLE_TRACK, YT_ID])
+        self.assertEqual([t["id"] for t in res], [APPLE_TRACK, SPOTIFY_TRACK, YT_ID])
+
+        # Divergent ISRC differing by > 5s drops the farther candidate.
+        yt_far = "FARISRC0001"
+        apple_far_id = "1440857792"
+        apple_far = {
+            **apple_match,
+            "id": f"apple:{apple_far_id}",
+            "apple_song": apple_far_id,
+            "isrc": "KRFAR2400009",
+            "url": f"https://music.apple.com/kr/song/{apple_far_id}",
+        }
+        self.store.upsert_track(
+            track_id=yt_far, source=TrackSource.YOUTUBE, artist="IU", title="Palette",
+            seconds=217, channel="IU - Topic",
+        )
+        sp_far = {**sp_reissue, "id": "spotify:track:5555555555555555555555", "seconds": 224}
+        with (
+            patch.object(self.search, "_search_apple_catalog_sync", return_value=[apple_far]),
+            patch.object(self.search, "_search_spotify_api_sync", return_value=[sp_far]),
+            patch.object(self.search, "_lookup_spotify_by_isrc_sync", return_value=[]),
+            patch.object(self.search, "has_spotify_credentials", return_value=True),
+        ):
+            res_far = await self.search.resolve_track_bundle_async(yt_far, country="KR")
+        self.assertEqual([t["id"] for t in res_far], [f"apple:{apple_far_id}", yt_far])
+
+    async def test_catalog_normalization_v2_overnight_cases_and_guards(self):
+        # Pure helper checks (2A, 2B, 2C, 2E)
+        self.assertEqual(_clean_artist_label("Slowdive Official"), "Slowdive")
+        self.assertEqual(_clean_artist_label("IU - Topic"), "IU")
+        self.assertEqual(_clean_artist_label("Artist VEVO"), "Artist")
+        self.assertEqual(_artist_aliases("이지금 [IU Official]"), ["IU"])
+        self.assertTrue(_artist_matches("Slowdive Official", "Slowdive"))
+        self.assertTrue(_artist_matches("이지금 [IU Official]", "IU"))
+        self.assertFalse(_artist_matches("Artist [Official]", "Official"))
+        self.assertEqual(
+            _strip_leading_artist("Henry Mancini", 'Henry Mancini "Moon River" (Official Visualizer)'),
+            "Moon River",
+        )
+        self.assertEqual(
+            _strip_leading_artist("Henry Mancini", 'Henry Mancini "Moon River" (Live)'),
+            "Moon River (Live)",
+        )
+        self.assertEqual(_strip_leading_artist("Bad Company", "Bad Company"), "Bad Company")
+        self.assertEqual(
+            _strip_leading_artist("Bad Company", "Bad Company (Official Audio)"),
+            "Bad Company (Official Audio)",
+        )
+        self.assertEqual(_strip_leading_artist("Henry Mancini", "Henry Mancini 'Don't'"), "Don't")
+        self.assertEqual(
+            _strip_leading_artist("Henry Mancini", "Henry Mancini 'Don't' (Official Audio)"),
+            "Don't",
+        )
+        self.assertEqual(_strip_leading_artist("Henry Mancini", "Henry Mancini 'Don't"), "'Don't")
+        self.assertEqual(
+            _extract_bilingual_inner_title("Meaning of you (너의 의미 (feat. 김창완))"),
+            "너의 의미",
+        )
+        self.assertEqual(
+            _extract_bilingual_inner_title("Song (너의 의미 (feat. A (B)))"),
+            "너의 의미",
+        )
+        self.assertIsNone(_extract_bilingual_inner_title("Palette (라이브)"))
+        # Linear-time regression guards against adversarial artist noise strings.
+        for bad, expected in (
+            ("a" * 5000 + " " * 5000 + "x", "a" * 5000 + " " * 5000 + "x"),
+            ("A" + " " * 2000 + "Official" + " " * 2000 + "x", "A" + " " * 2000 + "Official" + " " * 2000 + "x"),
+            ("a" + " Official" * 2000, "a"),
+            ("[" * 5000 + "a", "[" * 5000 + "a"),
+        ):
+            t0 = time.perf_counter()
+            self.assertEqual(_clean_artist_label(bad), expected)
+            self.assertEqual(_artist_aliases(bad), [])
+            self.assertLess(time.perf_counter() - t0, 0.2)
+
+        # 1. GAFwrXOsL68: Reversed <Title> - <Artist> YouTube fallback (321s vs 320.5s)
+        self.store.upsert_track(
+            track_id="GAFwrXOsL68", source=TrackSource.YOUTUBE,
+            artist="Space Song", title="Beach House (OFFICIAL AUDIO)", seconds=321, channel="IndieVault",
+        )
+        ap_space = {
+            "id": "apple:200000001", "apple_song": "200000001", "source": "apple_music",
+            "artist": "Beach House", "title": "Space Song", "seconds": 321,
+            "album": "Depression Cherry", "release_year": 2015, "isrc": "USBBB1500001",
+            "url": "https://music.apple.com/kr/song/200000001", "duration_measured": True,
+        }
+        with (
+            patch.object(self.search, "_search_apple_catalog_sync", return_value=[ap_space]),
+            patch.object(self.search, "_search_spotify_api_sync", return_value=[]),
+            patch.object(self.search, "_lookup_spotify_by_isrc_sync", return_value=[]),
+        ):
+            res_space = await self.search.resolve_track_bundle_async("GAFwrXOsL68", country="KR")
+        self.assertIn("apple:200000001", [t["id"] for t in res_space])
+
+        # Topic channel must NOT trigger reversed <Title> - <Artist> fallback.
+        self.store.upsert_track(
+            track_id="TOPICREV001", source=TrackSource.YOUTUBE,
+            artist="Space Song", title="Beach House (OFFICIAL AUDIO)", seconds=321, channel="Space Song - Topic",
+        )
+        with (
+            patch.object(self.search, "_search_apple_catalog_sync", return_value=[ap_space]),
+            patch.object(self.search, "_search_spotify_api_sync", return_value=[]),
+        ):
+            res_topic = await self.search.resolve_track_bundle_async("TOPICREV001", country="KR")
+        self.assertEqual([t["id"] for t in res_topic], ["TOPICREV001"])
+
+        # 2. CYcSiHRPYKA: Henry Mancini "Moon River" leading artist + KR localized ISRC bridge
+        self.store.upsert_track(
+            track_id="CYcSiHRPYKA", source=TrackSource.YOUTUBE,
+            artist="Henry Mancini", title='Henry Mancini "Moon River" (Official Visualizer)',
+            seconds=163, channel="Henry Mancini Official",
+        )
+        ap_moon = {
+            "id": "apple:200000002", "apple_song": "200000002", "source": "apple_music",
+            "artist": "Henry Mancini", "title": "Moon River", "seconds": 162,
+            "album": "Breakfast at Tiffany's", "release_year": 1961, "isrc": "USMRC6100002",
+            "url": "https://music.apple.com/kr/song/200000002", "duration_measured": True,
+        }
+        sp_moon = {
+            "id": "spotify:track:6666666666666666666666", "source": "spotify",
+            "artist": "헨리 맨시니", "title": "문 리버", "seconds": 162,
+            "album": "티파니에서 아침을", "release_year": 1961, "isrc": "USMRC6100002",
+            "url": "https://open.spotify.com/track/6666666666666666666666", "duration_measured": True,
+        }
+        with (
+            patch.object(self.search, "_search_apple_catalog_sync", return_value=[ap_moon]),
+            patch.object(self.search, "_search_spotify_api_sync", return_value=[]),
+            patch.object(self.search, "_lookup_spotify_by_isrc_sync", return_value=[sp_moon]),
+        ):
+            res_moon = await self.search.resolve_track_bundle_async("CYcSiHRPYKA", country="KR")
+        self.assertEqual(
+            {t["id"] for t in res_moon},
+            {"CYcSiHRPYKA", "apple:200000002", "spotify:track:6666666666666666666666"},
+        )
+
+        # 3. UYsOVrrDwNE: The Delfonics compilation ISRC divergence + Spotify->Apple clean fallback
+        self.store.upsert_track(
+            track_id="UYsOVrrDwNE", source=TrackSource.YOUTUBE,
+            artist="The Delfonics", title="Didn't I (Blow Your Mind This Time) (Official Audio)",
+            seconds=199, channel="The Delfonics - Topic",
+        )
+        sp_delf = {
+            "id": "spotify:track:7777777777777777777777", "source": "spotify",
+            "artist": "The Delfonics", "title": "Didn't I (Blow Your Mind This Time)", "seconds": 199,
+            "album": "Compilation", "release_year": 2005, "isrc": "FR6V82593539",
+            "url": "https://open.spotify.com/track/7777777777777777777777", "duration_measured": True,
+        }
+        ap_delf = {
+            "id": "apple:200000003", "apple_song": "200000003", "source": "apple_music",
+            "artist": "The Delfonics", "title": "Didn't I (Blow Your Mind This Time)", "seconds": 199,
+            "album": "The Delfonics", "release_year": 1970, "isrc": "USAR19700271",
+            "url": "https://music.apple.com/kr/song/200000003", "duration_measured": True,
+        }
+        ap_delf_queries: list[str] = []
+
+        def fake_ap_delf(q_term, _lim, _cc):
+            ap_delf_queries.append(q_term)
+            return [ap_delf] if q_term == "The Delfonics Didn't I (Blow Your Mind This Time)" else []
+
+        with (
+            patch.object(self.search, "_search_apple_catalog_sync", side_effect=fake_ap_delf),
+            patch.object(self.search, "_search_spotify_api_sync", return_value=[sp_delf]),
+            patch.object(self.search, "_lookup_apple_by_isrc_sync", return_value=[]),
+        ):
+            res_delf = await self.search.resolve_track_bundle_async("UYsOVrrDwNE", country="KR")
+        self.assertEqual(
+            {t["id"] for t in res_delf},
+            {"UYsOVrrDwNE", "apple:200000003", "spotify:track:7777777777777777777777"},
+        )
+        self.assertIn("The Delfonics Didn't I (Blow Your Mind This Time)", ap_delf_queries)
+
+        # 4. 0lHSzO-fUHU: Slowdive Official + (Mixed) Tier-2 exact match (294s vs 271s) while Remix rejects
+        self.store.upsert_track(
+            track_id="0lHSzO-fUHU", source=TrackSource.YOUTUBE,
+            artist="Slowdive Official", title="Sugar For The Pill (Mixed)",
+            seconds=294, channel="Slowdive Official",
+        )
+        ap_slow_remix = {
+            "id": "apple:200000099", "apple_song": "200000099", "source": "apple_music",
+            "artist": "Slowdive", "title": "Sugar for the Pill (Remix)", "seconds": 294,
+            "album": "Remix", "release_year": 2017, "isrc": "GBREM1700099",
+            "url": "https://music.apple.com/kr/song/200000099", "duration_measured": True,
+        }
+        ap_slow = {
+            "id": "apple:200000004", "apple_song": "200000004", "source": "apple_music",
+            "artist": "Slowdive", "title": "Sugar for the Pill", "seconds": 271,
+            "album": "Slowdive", "release_year": 2017, "isrc": "GBSLD1700004",
+            "url": "https://music.apple.com/kr/song/200000004", "duration_measured": True,
+        }
+        with (
+            patch.object(self.search, "_search_apple_catalog_sync", return_value=[ap_slow_remix, ap_slow]),
+            patch.object(self.search, "_search_spotify_api_sync", return_value=[]),
+            patch.object(self.search, "_lookup_spotify_by_isrc_sync", return_value=[]),
+        ):
+            res_slow = await self.search.resolve_track_bundle_async("0lHSzO-fUHU", country="KR")
+        self.assertIn("apple:200000004", [t["id"] for t in res_slow])
+        self.assertNotIn("apple:200000099", [t["id"] for t in res_slow])
+
+        # 5. LajvR3lH1cg: 이지금 [IU Official] + bilingual Meaning of you (너의 의미 (feat. 김창완))
+        self.store.upsert_track(
+            track_id="LajvR3lH1cg", source=TrackSource.YOUTUBE,
+            artist="이지금 [IU Official]", title="Meaning of you (너의 의미 (feat. 김창완))",
+            seconds=195, channel="이지금 [IU Official]",
+        )
+        ap_iu = {
+            "id": "apple:200000005", "apple_song": "200000005", "source": "apple_music",
+            "artist": "IU", "title": "너의 의미 (feat. 김창완)", "seconds": 195,
+            "album": "꽃갈피", "release_year": 2014, "isrc": "KRAIU1400005",
+            "url": "https://music.apple.com/kr/song/200000005", "duration_measured": True,
+        }
+        iu_queries: list[str] = []
+
+        def fake_ap_iu(q_term, _lim, _cc):
+            iu_queries.append(q_term)
+            return [ap_iu] if q_term == "IU 너의 의미" else []
+
+        with (
+            patch.object(self.search, "_search_apple_catalog_sync", side_effect=fake_ap_iu),
+            patch.object(self.search, "_search_spotify_api_sync", return_value=[]),
+            patch.object(self.search, "_lookup_spotify_by_isrc_sync", return_value=[]),
+        ):
+            res_iu = await self.search.resolve_track_bundle_async("LajvR3lH1cg", country="KR")
+        self.assertIn("apple:200000005", [t["id"] for t in res_iu])
+        self.assertIn("IU 너의 의미", iu_queries)
+
+        # Negative test: John Coltrane - Naima (430s vs 265s) must reject
+        self.store.upsert_track(
+            track_id="NAIMA000001", source=TrackSource.YOUTUBE,
+            artist="John Coltrane", title="Naima", seconds=430, channel="JazzChannel",
+        )
+        ap_naima = {
+            "id": "apple:200000097", "apple_song": "200000097", "source": "apple_music",
+            "artist": "John Coltrane", "title": "Naima", "seconds": 265,
+            "album": "Giant Steps", "release_year": 1960, "isrc": "USJAZ6000097",
+            "url": "https://music.apple.com/kr/song/200000097", "duration_measured": True,
+        }
+        with (
+            patch.object(self.search, "_search_apple_catalog_sync", return_value=[ap_naima]),
+            patch.object(self.search, "_search_spotify_api_sync", return_value=[]),
+        ):
+            res_naima = await self.search.resolve_track_bundle_async("NAIMA000001", country="KR")
+        self.assertEqual([t["id"] for t in res_naima], ["NAIMA000001"])
+
+        # Negative/preservation test: self-titled song Bad Company - Bad Company stays intact
+        self.store.upsert_track(
+            track_id="BADCO000001", source=TrackSource.YOUTUBE,
+            artist="Bad Company", title="Bad Company", seconds=290, channel="Bad Company - Topic",
+        )
+        ap_badco = {
+            "id": "apple:200000006", "apple_song": "200000006", "source": "apple_music",
+            "artist": "Bad Company", "title": "Bad Company", "seconds": 290,
+            "album": "Bad Company", "release_year": 1974, "isrc": "USBC74000006",
+            "url": "https://music.apple.com/kr/song/200000006", "duration_measured": True,
+        }
+        with (
+            patch.object(self.search, "_search_apple_catalog_sync", return_value=[ap_badco]),
+            patch.object(self.search, "_search_spotify_api_sync", return_value=[]),
+            patch.object(self.search, "_lookup_spotify_by_isrc_sync", return_value=[]),
+        ):
+            res_badco = await self.search.resolve_track_bundle_async("BADCO000001", country="KR")
+        self.assertIn("apple:200000006", [t["id"] for t in res_badco])
 
     async def test_same_recording_arg_rejected_and_legacy_draft_revises_cleanly(self):
         self.store.upsert_track(

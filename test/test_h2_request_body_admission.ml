@@ -31,7 +31,7 @@ let listener_port = 8935
 
 let authority = Printf.sprintf "%s:%d" listener_host listener_port
 
-let max_bytes = Masc.Http_server_eio.Request.max_body_bytes
+let max_bytes = Masc.Http_server_eio.Request.max_body_bytes ()
 
 type reply = { status : int; content_type : string option; body : string }
 

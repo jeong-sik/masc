@@ -19,6 +19,7 @@ type registry_section =
   | Dashboard_section
   | Operations_section
   | Runtime_section
+  | Process_section
 
 let registry_section : Keeper_runtime_setting_registry.category -> registry_section =
   function
@@ -33,6 +34,7 @@ let registry_section : Keeper_runtime_setting_registry.category -> registry_sect
   | Maintenance -> Storage_section
   | Operator -> Operations_section
   | Otel | Lane_addons | Voice | Host_pressure -> Runtime_section
+  | Shutdown -> Process_section
 ;;
 
 let registry_entries section =
@@ -83,37 +85,14 @@ let runtime_entries =
     entry ~default:"info" Log.level_env_key "Log level override";
     entry ~default:"debug" Log.routine_level_env_key
       "Routine telemetry log level override (debug|info|warn|error|off)";
-    entry ~default:"52428800" "MASC_TELEMETRY_MAX_BYTES"
-      "Telemetry JSONL byte cap. Positive values override; non-positive \
-       disables byte-cap pruning.";
   ]
 
 let transport_entries =
   [
-    entry ~default:"1048576" "MASC_WS_MAX_INBOUND_FRAME_BYTES"
-      "Maximum inbound WebSocket frame payload size accepted before the \
-       session is closed with WebSocket close code 1009. 0 disables the \
-       frame-size gate.";
-    entry ~default:"2097152" "MASC_WS_MAX_INBOUND_MESSAGE_BYTES"
-      "Maximum accumulated inbound WebSocket message payload size across \
-       fragments before the session is closed with WebSocket close code 1009. \
-       0 disables the message-size gate.";
     Env_config_runtime.Transport.h2_snapshot_entry;
   ]
 
 let channel_gate_entries = declared_entries "channel"
-
-(* The sandbox limits the registry holds (pids, nofile, memory, tmpfs) come in
-   through [registry_entries]; these are the sandbox switches it does not. *)
-let keeper_sandbox_entries =
-  [
-    entry ~default:"" "MASC_KEEPER_SANDBOX_SECCOMP_PROFILE"
-      "Optional seccomp profile path for hardened keeper containers";
-    entry ~default:"false" "MASC_KEEPER_SANDBOX_REQUIRE_ROOTLESS"
-      "Fail closed unless Docker reports rootless mode";
-    entry ~default:"false" "MASC_KEEPER_SANDBOX_REQUIRE_USERNS"
-      "Fail closed unless Docker reports userns support";
-  ]
 
 let local_runtime_entries =
   [
@@ -132,16 +111,6 @@ let path_entries =
        BasePath must be given the same value";
   ]
 
-let shutdown_entries =
-  [
-    entry ~default:"(none)" "MASC_SHUTDOWN_CLEANUP_TIMEOUT"
-      "Cleanup timeout during shutdown (seconds)";
-    entry ~default:"(none)" "MASC_SHUTDOWN_FORCE_TIMEOUT"
-      "Force exit timeout during shutdown (seconds)";
-    entry ~default:"(none)" "MASC_SHUTDOWN_NOTIFY_DELAY"
-      "Delay between the SSE shutdown notice and the cleanup hooks (seconds)";
-  ]
-
 let category_specs () =
   [
     ( "server"
@@ -156,12 +125,11 @@ let category_specs () =
       @ registry_entries Runtime_section
       @ declared_entries "runtime" );
     "inference", local_runtime_entries;
-    ( "keeper"
-    , registry_entries Keeper_section @ keeper_sandbox_entries );
+    "keeper", registry_entries Keeper_section;
     "dashboard", registry_entries Dashboard_section;
     "operations", registry_entries Operations_section;
     "channel", channel_gate_entries;
-    "process", shutdown_entries;
+    "process", registry_entries Process_section;
     "web_search", registry_entries Web_search_section;
     "session", registry_entries Session_section;
   ]

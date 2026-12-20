@@ -89,6 +89,24 @@ module Maintenance : sig
   val jsonl_retention_days : unit -> int
   (** [maintenance.jsonl_retention_days]: days of dated JSONL day files kept
       under [.masc], 1 or more. One window for every prune. *)
+
+  val runtime_manifest_retention_days_env : string
+  val runtime_manifest_retention_days_toml_key : string
+
+  val runtime_manifest_retention_days : unit -> Env_config_core.retention
+  (** [maintenance.runtime_manifest_retention_days]: days of Keeper runtime
+      manifest JSONL trace files kept; [0] retains everything forever. *)
+end
+
+(** {1 Telemetry} *)
+
+module Telemetry : sig
+  val max_bytes_env : string
+  val max_bytes_toml_key : string
+
+  val max_bytes : unit -> int
+  (** [metrics.telemetry_max_bytes]: byte cap for the date-sharded telemetry
+      JSONL store; [<= 0] disables byte-cap pruning. *)
 end
 
 (** {1 Operator snapshot cache} *)
@@ -118,6 +136,23 @@ module Operator : sig
 
   val cache_background_revalidate : bool
   (** Module-init snapshot of {!cache_background_revalidate_live}. *)
+
+  val refresh_interval_env : string
+  val refresh_interval_toml_key : string
+  val refresh_interval_min_sec : float
+  val refresh_interval_max_sec : float
+
+  val refresh_interval_sec : unit -> float
+  (** [operator.refresh_interval_sec]: failure-only retry cadence for operator
+      snapshot and digest loops, clamped to
+      [[refresh_interval_min_sec, refresh_interval_max_sec]]. *)
+
+  val keeper_list_cache_ttl_env : string
+  val keeper_list_cache_ttl_toml_key : string
+
+  val keeper_list_cache_ttl_sec : unit -> float
+  (** [operator.keeper_list_cache_ttl_sec]: TTL in seconds for the Keeper list
+      cache, non-negative. *)
 end
 
 (** {1 Host pressure} *)

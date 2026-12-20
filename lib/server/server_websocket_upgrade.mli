@@ -29,8 +29,8 @@ val respond_and_drive_upgrade :
 
 val max_inbound_frame_bytes : unit -> int
 (** Maximum single inbound WebSocket frame payload size
-    ([MASC_WS_MAX_INBOUND_FRAME_BYTES]).  [0] disables the frame gate. *)
+    (TOML [transport.ws_max_inbound_frame_bytes]).  [0] disables the frame gate. *)
 
 val max_inbound_message_bytes : unit -> int
 (** Maximum accumulated inbound WebSocket message size across fragments
-    ([MASC_WS_MAX_INBOUND_MESSAGE_BYTES]).  [0] disables the message gate. *)
+    (TOML [transport.ws_max_inbound_message_bytes]).  [0] disables the message gate. *)

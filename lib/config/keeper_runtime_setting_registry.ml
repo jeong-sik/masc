@@ -59,6 +59,7 @@ type category =
   | Session
   | Voice
   | Dashboard
+  | Shutdown
 
 type default =
   | Shown of string
@@ -579,6 +580,39 @@ let all =
       ~category:Operator
       "Maximum bytes the IDE workspace file endpoint serves in one response"
   ; shipped_file_setting
+      ~range:
+        (float_range
+           ~min:Env_config_runtime_services.Operator.refresh_interval_min_sec
+           ~max:Env_config_runtime_services.Operator.refresh_interval_max_sec
+           ())
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float (Env_config_runtime_services.Operator.refresh_interval_sec ())))
+      ~env_name:Env_config_runtime_services.Operator.refresh_interval_env
+      ~toml_key:Env_config_runtime_services.Operator.refresh_interval_toml_key
+      ~value_kind:(Float Number_unit.Seconds_between)
+      ~consumers:
+        [ "Server_dashboard_http_core_operator.operator_refresh_interval_s"
+        ; "Server_dashboard_http_core_snapshot_refresh"
+        ; "Server_dashboard_http_core_digest_refresh"
+        ]
+      ~category:Operator
+      "Failure-only retry interval for operator snapshot and digest loops, in seconds"
+  ; shipped_file_setting
+      ~range:(float_range ~min:0.0 ())
+      ~effective:
+        (Reader
+           (fun () ->
+              display_file_float
+                (Env_config_runtime_services.Operator.keeper_list_cache_ttl_sec ())))
+      ~env_name:Env_config_runtime_services.Operator.keeper_list_cache_ttl_env
+      ~toml_key:Env_config_runtime_services.Operator.keeper_list_cache_ttl_toml_key
+      ~value_kind:(Float Number_unit.Seconds)
+      ~consumers:[ "Keeper_tool_surface_ops.keeper_list_cache_ttl_s" ]
+      ~category:Operator
+      "TTL in seconds for the Keeper list cache; 0 disables reuse"
+  ; shipped_file_setting
       ~range:(float_range ~min:0.5 ~max:60.0 ())
       ~effective:
         (Reader
@@ -859,6 +893,16 @@ let all =
       ~category:Metrics
       "Date-sharded Keeper metric byte target (0 keeps all; oldest completed files pruned)"
   ; shipped_file_setting
+      ~range:(int_range ~min:0 ())
+      ~effective:
+        (Reader (fun () -> display_int (Env_config_runtime_services.Telemetry.max_bytes ())))
+      ~env_name:Env_config_runtime_services.Telemetry.max_bytes_env
+      ~toml_key:Env_config_runtime_services.Telemetry.max_bytes_toml_key
+      ~value_kind:(Integer Number_unit.Bytes)
+      ~consumers:[ "Telemetry_eio.telemetry_max_bytes" ]
+      ~category:Metrics
+      "Telemetry JSONL byte cap; positive overrides, 0 (or non-positive) disables byte-cap pruning"
+  ; shipped_file_setting
       ~effective:(Reader (fun () -> display_bool (Env_config_keeper.KeeperMemoryOs.recall_enabled ())))
       ~env_name:Env_config_keeper.KeeperMemoryOs.recall_env_key
       ~toml_key:Env_config_keeper.KeeperMemoryOs.recall_toml_key
@@ -969,6 +1013,24 @@ let all =
       ~consumers:[ "Keeper peer artifact export" ]
       ~category:Media
       "Maximum bytes a Keeper may hand to a peer as one exported artifact"
+  ; shipped_file_setting
+      ~range:(int_range ~min:1 ())
+      ~effective:(Reader (fun () -> display_int (Env_config_runtime.Attachments.max_bytes ())))
+      ~env_name:Env_config_runtime.Attachments.max_bytes_env
+      ~toml_key:Env_config_runtime.Attachments.max_bytes_toml_key
+      ~value_kind:(Integer Number_unit.Bytes)
+      ~consumers:[ "Attachment_store.max_bytes" ]
+      ~category:Media
+      "Maximum non-video attachment payload size in bytes"
+  ; shipped_file_setting
+      ~range:(int_range ~min:1 ())
+      ~effective:(Reader (fun () -> display_int (Env_config_runtime.Attachments.max_video_bytes ())))
+      ~env_name:Env_config_runtime.Attachments.max_video_bytes_env
+      ~toml_key:Env_config_runtime.Attachments.max_video_bytes_toml_key
+      ~value_kind:(Integer Number_unit.Bytes)
+      ~consumers:[ "Attachment_store.max_video_bytes" ]
+      ~category:Media
+      "Maximum video attachment payload size in bytes"
   ; oauth_setting ~meaning:Keeper_oauth.validate_name Keeper_oauth.registration_name String Fun.id
       "Default name for dynamic OAuth registration when a service declares none"
   ; oauth_setting ~meaning:Keeper_oauth.validate_callback_path Keeper_oauth.callback_path String Fun.id
@@ -1429,6 +1491,20 @@ let all =
       ~category:Maintenance
       "Schedule runner due-row poll interval (seconds, floor 1.0); stale_after is derived as interval x4"
   ; shipped_file_setting
+      ~range:(int_range ~min:0 ())
+      ~effective:
+        (Reader
+           (fun () ->
+              match Env_config_runtime_services.Maintenance.runtime_manifest_retention_days () with
+              | Env_config_core.Retain_forever -> "0"
+              | Env_config_core.Prune_after_days days -> display_int days))
+      ~env_name:Env_config_runtime_services.Maintenance.runtime_manifest_retention_days_env
+      ~toml_key:Env_config_runtime_services.Maintenance.runtime_manifest_retention_days_toml_key
+      ~value_kind:(Integer Number_unit.Days)
+      ~consumers:[ "Keeper_runtime_manifest_housekeeping.retention_days" ]
+      ~category:Maintenance
+      "Days of Keeper runtime manifest JSONL trace files kept; 0 keeps all forever"
+  ; shipped_file_setting
       ~range:(int_range ~min:1 ())
       ~effective:
         (Reader
@@ -1525,6 +1601,36 @@ let all =
       ~category:Transport
       "Largest inbound connector message in bytes; floored at 1"
   ; shipped_file_setting
+      ~range:(int_range ~min:1 ())
+      ~effective:(Reader (fun () -> display_int (Env_config_runtime.Transport.max_body_bytes ())))
+      ~env_name:Env_config_runtime.Transport.max_body_bytes_env
+      ~toml_key:Env_config_runtime.Transport.max_body_bytes_toml_key
+      ~value_kind:(Integer Number_unit.Bytes)
+      ~consumers:[ "Http_server_eio.Request.max_body_bytes"; "Http_reqd.read_body" ]
+      ~category:Transport
+      "Maximum HTTP request body size in bytes"
+  ; shipped_file_setting
+      ~range:(int_range ~min:0 ())
+      ~effective:
+        (Reader (fun () -> display_int (Env_config_runtime.Transport.ws_max_inbound_frame_bytes ())))
+      ~env_name:Env_config_runtime.Transport.ws_max_inbound_frame_bytes_env
+      ~toml_key:Env_config_runtime.Transport.ws_max_inbound_frame_bytes_toml_key
+      ~value_kind:(Integer Number_unit.Bytes)
+      ~consumers:[ "Server_websocket_upgrade.max_inbound_frame_bytes" ]
+      ~category:Transport
+      "Maximum inbound WebSocket frame payload size accepted before close code 1009; 0 disables"
+  ; shipped_file_setting
+      ~range:(int_range ~min:0 ())
+      ~effective:
+        (Reader
+           (fun () -> display_int (Env_config_runtime.Transport.ws_max_inbound_message_bytes ())))
+      ~env_name:Env_config_runtime.Transport.ws_max_inbound_message_bytes_env
+      ~toml_key:Env_config_runtime.Transport.ws_max_inbound_message_bytes_toml_key
+      ~value_kind:(Integer Number_unit.Bytes)
+      ~consumers:[ "Server_websocket_upgrade.max_inbound_message_bytes" ]
+      ~category:Transport
+      "Maximum accumulated inbound WebSocket message payload size across fragments before close code 1009; 0 disables"
+  ; shipped_file_setting
       ~range:(float_range ~min:30.0 ~max:600.0 ())
       ~effective:
         (Reader
@@ -1560,6 +1666,36 @@ let all =
       ~consumers:[ "Server_mcp_transport_http_session.reap_stale_sessions" ]
       ~category:Session
       "Seconds a transport session is kept after its SSE stream closes"
+  ; shipped_setting
+      ~range:(float_range ~min:0.0 ())
+      ~effective:
+        (Reader (fun () -> display_file_float (Env_config_runtime.Shutdown.notify_delay_sec ())))
+      ~env_name:Env_config_runtime.Shutdown.notify_delay_sec_env
+      ~toml_key:Env_config_runtime.Shutdown.notify_delay_sec_toml_key
+      ~value_kind:(Float Number_unit.Seconds)
+      ~consumers:[ "Shutdown.config_from_env_result"; "bin/main_eio.ml" ]
+      ~category:Shutdown
+      "Delay between the SSE shutdown notice and the cleanup hooks (seconds)"
+  ; shipped_setting
+      ~range:(float_above 0.0)
+      ~effective:
+        (Reader (fun () -> display_file_float (Env_config_runtime.Shutdown.cleanup_timeout_sec ())))
+      ~env_name:Env_config_runtime.Shutdown.cleanup_timeout_sec_env
+      ~toml_key:Env_config_runtime.Shutdown.cleanup_timeout_sec_toml_key
+      ~value_kind:(Float Number_unit.Seconds)
+      ~consumers:[ "Shutdown.config_from_env_result"; "bin/main_eio.ml" ]
+      ~category:Shutdown
+      "Cleanup timeout during shutdown (seconds)"
+  ; shipped_setting
+      ~range:(float_above 0.0)
+      ~effective:
+        (Reader (fun () -> display_file_float (Env_config_runtime.Shutdown.force_timeout_sec ())))
+      ~env_name:Env_config_runtime.Shutdown.force_timeout_sec_env
+      ~toml_key:Env_config_runtime.Shutdown.force_timeout_sec_toml_key
+      ~value_kind:(Float Number_unit.Seconds)
+      ~consumers:[ "Shutdown.config_from_env_result"; "bin/main_eio.ml" ]
+      ~category:Shutdown
+      "Force exit timeout during shutdown (seconds)"
   ; shipped_file_setting
       ~range:(float_range ~min:1.0 ())
       ~effective:
@@ -1823,6 +1959,38 @@ let all =
       ~consumers:[ "Keeper_sandbox_remote" ]
       ~category:Sandbox
       "Free KiB an SSH endpoint's remote root needs"
+  ; shipped_file_setting
+      ~effective:(Reader Env_config_sandbox.Hardening.seccomp_profile)
+      ~env_name:Env_config_sandbox.Hardening.seccomp_profile_env
+      ~toml_key:Env_config_sandbox.Hardening.seccomp_profile_toml_key
+      ~value_kind:String
+      ~consumers:[ "Env_config_sandbox.Hardening"; "Keeper_sandbox_runtime" ]
+      ~category:Sandbox
+      "Optional seccomp profile path for hardened keeper containers"
+  ; shipped_file_setting
+      ~effective:(Reader (fun () -> display_bool (Env_config_sandbox.Hardening.require_rootless ())))
+      ~env_name:Env_config_sandbox.Hardening.require_rootless_env
+      ~toml_key:Env_config_sandbox.Hardening.require_rootless_toml_key
+      ~value_kind:Boolean
+      ~consumers:[ "Env_config_sandbox.Hardening"; "Keeper_sandbox_runtime" ]
+      ~category:Sandbox
+      "Fail closed unless Docker reports rootless mode"
+  ; shipped_file_setting
+      ~effective:(Reader (fun () -> display_bool (Env_config_sandbox.Hardening.require_userns ())))
+      ~env_name:Env_config_sandbox.Hardening.require_userns_env
+      ~toml_key:Env_config_sandbox.Hardening.require_userns_toml_key
+      ~value_kind:Boolean
+      ~consumers:[ "Env_config_sandbox.Hardening"; "Keeper_sandbox_runtime" ]
+      ~category:Sandbox
+      "Fail closed unless Docker reports userns support"
+  ; shipped_setting
+      ~effective:(Reader (fun () -> display_bool (Env_config_sandbox.Preflight.enabled ())))
+      ~env_name:Env_config_sandbox.Preflight.enabled_env
+      ~toml_key:Env_config_sandbox.Preflight.enabled_toml_key
+      ~value_kind:Boolean
+      ~consumers:[ "Env_config_sandbox.Preflight"; "Keeper_sandbox_runtime" ]
+      ~category:Sandbox
+      "Master switch for keeper_up and diagnostics sandbox preflight checks"
   ; setting
       ~effective:(Reader (fun () -> display_string_option (Env_config_secret_refs.op_path ())))
       ~env_name:Env_config_secret_refs.op_store_name
@@ -2218,6 +2386,7 @@ let category_label = function
   | Session -> "session"
   | Voice -> "voice"
   | Dashboard -> "dashboard"
+  | Shutdown -> "shutdown"
 ;;
 
 let json_of_int_opt = function

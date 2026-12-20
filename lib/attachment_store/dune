@@ -17,6 +17,7 @@
   eio
   masc.agent_core.digest
   masc_compression
+  masc_config
   masc_core
   masc.media_format
   masc_process

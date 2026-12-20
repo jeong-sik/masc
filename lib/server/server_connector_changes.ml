@@ -92,7 +92,7 @@ let serve ~sw ~clock ~owner ~provider ~authorized (selected : Wire.request) reqd
     let ending = Keeper_catalog_watch.run ~clock ~heartbeat_s:Headers.sse_ping_interval_s
         ~opening_timeout_s:deadline_s ~authorized ~heartbeat ~prepare
         ~transport:(Mcp_client_listen.http ~clock ~idle_timeout_sec:Float.infinity)
-        ~max_frame_bytes:H.Request.max_body_bytes ~resources:selected.resources ~on_event in
+        ~max_frame_bytes:(H.Request.max_body_bytes ()) ~resources:selected.resources ~on_event in
     ignore (send "end" (`Assoc ["reason", `String (Wire.ending ending)]))
   in
   Response.serve ~sw response (fun () ->

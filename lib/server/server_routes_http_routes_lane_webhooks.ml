@@ -19,7 +19,7 @@ let receive request reqd =
   | _,None -> failure request reqd `Service_unavailable "workspace unavailable"
   | [installation_id;binding_id],Some state when installation_id<>"" && binding_id<>"" ->
       let config = Mcp_server.workspace_config state in
-      H.Request.read_body_async_with_limit reqd ~max_bytes:H.Request.max_body_bytes
+      H.Request.read_body_async_with_limit reqd ~max_bytes:(H.Request.max_body_bytes ())
         ~on_error:(function
           | H.Request.Too_large _ -> failure request reqd `Payload_too_large "request too large"
           | Internal _ -> failure request reqd `Bad_request "request body unavailable")

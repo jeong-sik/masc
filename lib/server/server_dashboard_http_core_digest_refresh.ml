@@ -46,7 +46,7 @@ let start_operator_digest_refresh_loop ~state ~sw ~clock ~mono_clock =
         if Server_observation_refresh.affects Operator_digest input then Owner.invalidate owner);
     publish_owed ();
     let latest_attempt = ref None in
-    let interval_s = Server_dashboard_http_core_operator.operator_refresh_interval_s in
+    let interval_s = Server_dashboard_http_core_operator.operator_refresh_interval_s () in
     Proactive_refresh.start_on_change_or_deadline ~sw ~clock ~changes
       ~config:{(Proactive_refresh.default_config ~label:"operator_digest" ~interval_s) with
         timeout_s = interval_s *. 0.8; warm_delay_s = 0.0; change_read_spacing_s = interval_s;

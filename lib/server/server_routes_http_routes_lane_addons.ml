@@ -894,7 +894,7 @@ let operator_control state _actor request reqd =
     | true, (Agent_credential | Player_credential | No_credential) ->
         reply ~status:`Forbidden (error_json "operator credential required")
     | true, Operator_credential ->
-        Http.Request.read_body_async_with_limit reqd ~max_bytes:Http.Request.max_body_bytes
+        Http.Request.read_body_async_with_limit reqd ~max_bytes:(Http.Request.max_body_bytes ())
           ~on_error:(function
             | Http.Request.Too_large _ -> reply ~status:`Payload_too_large (error_json "private operator request too large")
             | Http.Request.Internal _ -> reply ~status:`Internal_server_error (error_json "private operator operation unavailable"))

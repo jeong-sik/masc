@@ -17,9 +17,12 @@ type config = {
 }
 
 let default_config = {
-  notify_delay_s = 0.2;
-  cleanup_timeout_s = 3.0;
-  force_timeout_s = 10.0;
+  notify_delay_s =
+    Shipped_runtime_toml.float Env_config_runtime.Shutdown.notify_delay_sec_toml_key;
+  cleanup_timeout_s =
+    Shipped_runtime_toml.float Env_config_runtime.Shutdown.cleanup_timeout_sec_toml_key;
+  force_timeout_s =
+    Shipped_runtime_toml.float Env_config_runtime.Shutdown.force_timeout_sec_toml_key;
 }
 
 type config_field =
@@ -28,9 +31,14 @@ type config_field =
   | Force_timeout
 
 let config_field_env_name = function
-  | Notify_delay -> "MASC_SHUTDOWN_NOTIFY_DELAY"
-  | Cleanup_timeout -> "MASC_SHUTDOWN_CLEANUP_TIMEOUT"
-  | Force_timeout -> "MASC_SHUTDOWN_FORCE_TIMEOUT"
+  | Notify_delay -> Env_config_runtime.Shutdown.notify_delay_sec_env
+  | Cleanup_timeout -> Env_config_runtime.Shutdown.cleanup_timeout_sec_env
+  | Force_timeout -> Env_config_runtime.Shutdown.force_timeout_sec_env
+
+let config_field_toml_key = function
+  | Notify_delay -> Env_config_runtime.Shutdown.notify_delay_sec_toml_key
+  | Cleanup_timeout -> Env_config_runtime.Shutdown.cleanup_timeout_sec_toml_key
+  | Force_timeout -> Env_config_runtime.Shutdown.force_timeout_sec_toml_key
 
 type config_error =
   | Invalid_config_number of { field : config_field; raw_value : string }
@@ -53,9 +61,9 @@ let config_error_to_string = function
         (config_field_env_name field) value
 
 let config_from_env_result () =
-  let get_duration field ~default ~positive =
-    match Sys.getenv_opt (config_field_env_name field) with
-    | None -> Ok default
+  let get_duration field ~positive =
+    match Env_config_core.raw_value_opt (config_field_env_name field) with
+    | None -> Ok (Shipped_runtime_toml.float (config_field_toml_key field))
     | Some raw_value ->
         (match float_of_string_opt raw_value with
          | None -> Error (Invalid_config_number { field; raw_value })
@@ -68,18 +76,9 @@ let config_from_env_result () =
          | Some value -> Ok value)
   in
   let open Result.Syntax in
-  let* notify_delay_s =
-    get_duration Notify_delay ~default:default_config.notify_delay_s
-      ~positive:false
-  in
-  let* cleanup_timeout_s =
-    get_duration Cleanup_timeout ~default:default_config.cleanup_timeout_s
-      ~positive:false
-  in
-  let* force_timeout_s =
-    get_duration Force_timeout ~default:default_config.force_timeout_s
-      ~positive:true
-  in
+  let* notify_delay_s = get_duration Notify_delay ~positive:false in
+  let* cleanup_timeout_s = get_duration Cleanup_timeout ~positive:true in
+  let* force_timeout_s = get_duration Force_timeout ~positive:true in
   Ok { notify_delay_s; cleanup_timeout_s; force_timeout_s }
 
 (** {1 Process deadline supervision} *)

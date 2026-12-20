@@ -61,7 +61,7 @@ let empty_json_cache () =
   }
 let keeper_list_cache = Atomic.make (empty_json_cache ())
 let cache_ttl_seconds env_var ~default =
-  match Sys.getenv_opt env_var with
+  match Env_config_core.raw_value_opt env_var with
   | None -> default
   | Some raw ->
       let trimmed = String.trim raw in
@@ -87,7 +87,11 @@ let cache_ttl_seconds env_var ~default =
            emit_failure "invalid_float";
            default)
 let keeper_list_cache_ttl_s () =
-  cache_ttl_seconds "MASC_KEEPER_LIST_CACHE_TTL_S" ~default:2.0
+  cache_ttl_seconds
+    Env_config_runtime_services.Operator.keeper_list_cache_ttl_env
+    ~default:
+      (Shipped_runtime_toml.float
+         Env_config_runtime_services.Operator.keeper_list_cache_ttl_toml_key)
 let invalidate_json_cache cache_ref =
   Atomic.set cache_ref (empty_json_cache ())
 let invalidate_keeper_list_cache () = invalidate_json_cache keeper_list_cache

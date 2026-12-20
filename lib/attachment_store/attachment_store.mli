@@ -31,14 +31,17 @@ val default_max_bytes : int
 
 val max_bytes : unit -> int
 (** Effective maximum non-video attachment size in bytes, reading
-    [MASC_ATTACHMENT_MAX_BYTES] when set to a positive integer. *)
+    [Env_config_runtime.Attachments.max_bytes] (TOML [attachments.max_bytes]
+    with shipped default {!default_max_bytes}). *)
 
 val default_max_video_bytes : int
 (** Default maximum video attachment size in bytes (50 MiB). *)
 
 val max_video_bytes : unit -> int
 (** Effective maximum video attachment size in bytes, reading
-    [MASC_ATTACHMENT_MAX_VIDEO_BYTES] when set to a positive integer. *)
+    [Env_config_runtime.Attachments.max_video_bytes] (TOML
+    [attachments.max_video_bytes] with shipped default
+    {!default_max_video_bytes}). *)
 
 val default_ephemeral_max_entries : int
 (** Default maximum ephemeral pins retained per keeper (500). *)

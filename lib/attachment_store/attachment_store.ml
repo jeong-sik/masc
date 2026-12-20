@@ -35,19 +35,9 @@ let quantize_thumb_px px =
   find thumb_px_buckets
 ;;
 
-let positive_env_int_or ~default var_name =
-  match Sys.getenv_opt var_name with
-  | None -> default
-  | Some raw ->
-    (match int_of_string_opt (String.trim raw) with
-     | Some n when n > 0 -> n
-     | Some _ | None -> default)
-;;
+let max_bytes () = Env_config_runtime.Attachments.max_bytes ()
 
-let max_bytes () = positive_env_int_or ~default:default_max_bytes "MASC_ATTACHMENT_MAX_BYTES"
-
-let max_video_bytes () =
-  positive_env_int_or ~default:default_max_video_bytes "MASC_ATTACHMENT_MAX_VIDEO_BYTES"
+let max_video_bytes () = Env_config_runtime.Attachments.max_video_bytes ()
 ;;
 
 type origin =

@@ -738,7 +738,7 @@ let test_access_and_preconditions () = with_gateway (fun ~base_path ~worker ~pla
   let h1, h2 = both gateway ~auth:admin doc in
   check string "H1 reads every posted byte" large_source (field_string "content" (json h1));
   check string "H2 reads every posted byte" large_source (field_string "content" (json h2));
-  let oversize = String.make (Http.Request.max_body_bytes + 1) 'x' in
+  let oversize = String.make (Http.Request.max_body_bytes () + 1) 'x' in
   let rejected = both gateway ~auth:admin ~meth:`POST ~body:oversize list in
   pair_status "oversize body rejected by both transports" 413 rejected;
   let h1, h2 = both gateway ~auth:admin doc in

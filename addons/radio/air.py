@@ -9,8 +9,8 @@ with concurrent web streams.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import asynccontextmanager, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -2023,28 +2023,29 @@ class AirEngine:
             return 0
         return sum(self._matches_programme(seg, ch, key, now) for seg in self.store.queued_ownership(ch.id))
 
-    def queued_air(self, ch: ChannelConfig, now: float, limit: int, *, offset: int = 0) -> list[dict]:
+    @contextmanager
+    def _programme_queue(self, ch: ChannelConfig, now: float) -> Iterator[Iterator[dict]]:
         key = self._programme_key(ch, now)
-        if key is None or limit <= 0:
+        if key is None:
+            yield iter(())
+            return
+        with self.store.playout_queue(ch.id) as queue:
+            yield (seg for seg in queue if self._matches_programme(seg, ch, key, now))
+
+    def queued_air(self, ch: ChannelConfig, now: float, limit: int, *, offset: int = 0) -> list[dict]:
+        if limit <= 0:
             return []
-        # A handoff can invalidate a whole page before the next clock tick.
-        # Offsets count only what this programme can actually play.
+        # A handoff can invalidate a whole page. Only playable items count towards the offset.
         result = []
-        cursor = 0
-        while True:
-            batch = self.store.queued_segments(ch.id, limit=100, offset=cursor)
-            for seg in batch:
-                if not self._matches_programme(seg, ch, key, now):
-                    continue
+        with self._programme_queue(ch, now) as queue:
+            for seg in queue:
                 if offset:
                     offset -= 1
                     continue
                 result.append(seg)
                 if len(result) == limit:
-                    return result
-            if len(batch) < 100:
-                return result
-            cursor += len(batch)
+                    break
+        return self.store.with_tracks(result)
 
     def _closed_reviewed_question(self, seg: dict, key: str | None) -> bool:
         if not key or seg["programme_key"] != key or not seg["thread_id"] or seg["is_panel"]:
@@ -2181,13 +2182,14 @@ class AirEngine:
         cur = self._scheduled_segment(ch, now) if active else None
         earliest = self.music.next_handoff(cur, now)
         first = None
-        for segment in self.queued_air(ch, now, limit=100) if active else ():
-            if not segment["is_panel"] or segment["kind"] != SegmentKind.VOICE:
-                first = segment
-                break
-            if not self._voice_ready(segment):
-                break
-            earliest += segment["duration"]
+        with self._programme_queue(ch, now) if active else nullcontext(()) as queue:
+            for segment in queue:
+                if not segment["is_panel"] or segment["kind"] != SegmentKind.VOICE:
+                    first = segment
+                    break
+                if not self._voice_ready(segment):
+                    break
+                earliest += segment["duration"]
         ready = bool(first and first["kind"] == SegmentKind.VOICE
                      and not first["is_panel"] and first["speaker"] == host
                      and (not ch.shows or earliest + first["duration"] <= end)
@@ -2273,9 +2275,8 @@ class AirEngine:
         ):
             return
         inserted = None
-        offset = 0
-        while batch := self.store.queued_segments(ch.id, limit=100, offset=offset):
-            for seg in batch:
+        with self.store.playout_queue(ch.id) as queue:
+            for seg in queue:
                 cut += seg["duration"]
                 if inserted is not None:
                     # Only protect requests which would have finished on time
@@ -2295,7 +2296,6 @@ class AirEngine:
                     ):
                         raise ValueError("The reply overlaps the guest's shift on another channel")
                     inserted = seg["duration"]
-            offset += len(batch)
         if inserted is None:
             raise ValueError("Panel turn is no longer queued")
 
@@ -2470,10 +2470,9 @@ class AirEngine:
         key = self._programme_key(ch, now)
         _, _, end = ch.current_show(now, self.config.station.tz())
         cut = self.music.next_handoff(self._scheduled_segment(ch, now), now)
-        offset = 0
         question_seen = False
-        while batch := self.store.queued_segments(ch.id, limit=100, offset=offset):
-            for line in batch:
+        with self.store.playout_queue(ch.id) as queue:
+            for line in queue:
                 if not self._matches_programme(line, ch, key, now):
                     continue
                 if (line["thread_id"] != ask["thread_id"] or not self._voice_ready(line)
@@ -2491,7 +2490,6 @@ class AirEngine:
                     return question_seen and done + 1.0 + AIR_TICK_SECONDS < end
                 question_seen = line["id"] == ask["ask_segment_id"]
                 cut = done
-            offset += len(batch)
         return False
 
     def _answer_ready(self, question: dict, ch: ChannelConfig, key: str | None, now: float,
@@ -4432,11 +4430,12 @@ class AirEngine:
         if reserved and start <= latest and not fits(start + reserved):
             # Retired rows can survive until the next clock tick. Only
             # inspect the queue when it could change the answer.
-            offset = 0
             key = self._programme_key(ch, now)
             skipped = set()
-            while start <= latest and (batch := self.store.queued_segments(ch.id, limit=100, offset=offset)):
-                for item in batch:
+            with self.store.playout_queue(ch.id) as queue:
+                for item in queue:
+                    if start > latest:
+                        break
                     if item["id"] in skipped:
                         continue
                     # At its projected start an introduction can lose both parts.
@@ -4453,7 +4452,6 @@ class AirEngine:
                         # Playout cancels a song whose introduction never aired.
                         if song := self.store.queued_song_after(ch.id, item["id"]):
                             skipped.add(song)
-                offset += len(batch)
         else:
             start += reserved
         # A goodbye can end on the hour. An introduction or question needs

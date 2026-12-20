@@ -785,6 +785,20 @@ id = "cinema" """))
         await self.air.tick(self.now)
         self.assertEqual(self.store.get_shift_by_id(shift_id)["status"], "superseded")
 
+    def test_playout_page_has_its_own_track_data_after_the_programme_filter(self):
+        ch = self.config.station.channel("main")
+        for _ in range(101):
+            self.store.enqueue_segment(channel=ch.id, kind=SegmentKind.TRACK, speaker="host-b", duration=5,
+                                       track_id=self.track["id"], programme_key="prior", now=self.now)
+        songs = [self.store.enqueue_segment(channel=ch.id, kind=SegmentKind.TRACK, speaker="host-a", duration=5,
+                                            track_id=self.track["id"], now=self.now) for _ in range(3)]
+        inserted = self.store.db.total_changes
+        page = self.air.queued_air(ch, self.now, limit=2, offset=1)
+        self.assertEqual(page, songs[1:])
+        page[0]["track"]["title"] = "edited locally"
+        self.assertEqual(page[1]["track"], self.track)
+        self.assertEqual(self.store.db.total_changes, inserted)
+
     async def test_status_can_inspect_later_queue_entries_without_writing(self):
         # Stale items still participate in the revision, not in visible offsets.
         for i in range(101):

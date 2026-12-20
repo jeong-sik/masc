@@ -1344,6 +1344,12 @@ class RadioStore:
 
     # ---- Tracks (Shared Verified Catalog) ----
 
+    @overload
+    def _row_to_track(self, row: sqlite3.Row) -> dict: ...
+
+    @overload
+    def _row_to_track(self, row: None) -> None: ...
+
     def _row_to_track(self, row: sqlite3.Row | None) -> dict | None:
         if row is None:
             return None
@@ -1493,13 +1499,16 @@ class RadioStore:
                 choices[tid]["channel"] = row["channel"]
         return choices
 
-    def tracks_by_id(self, ids: list[str]) -> dict[str, dict]:
+    def _track_rows(self, ids: list[str]) -> dict[str, sqlite3.Row]:
         if not ids:
             return {}
         rows = self.db.execute(
             "SELECT * FROM tracks WHERE id IN (SELECT value FROM json_each(?))", (json.dumps(ids),),
         )
-        return {row["id"]: self._row_to_track(row) for row in rows}
+        return {row["id"]: row for row in rows}
+
+    def tracks_by_id(self, ids: list[str]) -> dict[str, dict]:
+        return {key: self._row_to_track(row) for key, row in self._track_rows(ids).items()}
 
     def _recording_sets(self, tracks: list[dict], groups: tuple[Recording, ...]):
         """Resolve each declaration once, at catalog length even during a clipped slot."""
@@ -2026,7 +2035,19 @@ class RadioStore:
     def queued_segments(self, channel: str = "main", limit: int = 20, *, offset: int = 0,
                         only_ids: tuple[str, ...] | None = None) -> list[dict]:
         rows = self._ordered_queue(channel, limit=max(1, min(int(limit), 100)), offset=offset, only_ids=only_ids)
-        return [self._row_to_segment(row) for row in rows]
+        return self.with_tracks([self._segment_fields(row) for row in rows])
+
+    @contextmanager
+    def playout_queue(self, channel: str) -> Iterator[Iterator[dict]]:
+        """Stream scheduling fields in air order. Close the cursor even when the caller stops early."""
+        with closing(self._ordered_queue(channel)) as rows:
+            yield map(self._segment_fields, rows)
+
+    def with_tracks(self, segments: list[dict]) -> list[dict]:
+        """Attach catalog data only to the requested page."""
+        tracks = self._track_rows([seg["track_id"] for seg in segments if seg["track_id"]])
+        # Each occurrence owns its decoded track, even if a request repeats the same song.
+        return [{**seg, "track": self._row_to_track(tracks.get(seg["track_id"]))} for seg in segments]
 
     @contextmanager
     def observe_queue(self, channel: str) -> Iterator[tuple[frozenset[str], Iterator[dict]]]:
@@ -2039,8 +2060,8 @@ class RadioStore:
             if not ids:
                 yield ids, iter(())
                 return
-            with closing(self._ordered_queue(cid)) as rows:
-                yield ids, map(self._segment_fields, rows)
+            with self.playout_queue(cid) as segments:
+                yield ids, segments
         finally:
             self.db.execute("RELEASE SAVEPOINT clock_queue")
 

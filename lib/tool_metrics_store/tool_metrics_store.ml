@@ -683,11 +683,45 @@ let count_and_latest_ts db =
           Error
             (sqlite_error db "read tool metrics summary completion" rc))
 
+type database_entry =
+  | Missing
+  | Regular of Unix.stats
+  | Linked
+
+(* Only a genuinely absent database represents an empty history. ENOENT
+   beneath a broken directory link also needs checking. A valid link is
+   readable, but the adjacent WAL paths may belong to its target. *)
+let inspect_database path =
+  let rec check_parent child =
+    let parent = Filename.dirname child in
+    if String.equal parent child then Error "missing filesystem root"
+    else
+      match Unix.lstat parent with
+      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> check_parent parent
+      | stat ->
+        let target = if stat.st_kind = Unix.S_LNK then Unix.stat parent else stat in
+        if target.st_kind = Unix.S_DIR then Ok Missing
+        else Error "tool metrics database parent is not a directory"
+  in
+  try
+    match Unix.lstat path with
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> check_parent path
+    | { Unix.st_kind = Unix.S_REG; _ } as stat -> Ok (Regular stat)
+    | { Unix.st_kind = Unix.S_LNK; _ } when (Unix.stat path).st_kind = Unix.S_REG ->
+      Ok Linked
+    | { Unix.st_kind = Unix.(S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK); _ } ->
+      Error "tool metrics database is not a regular file"
+  with Unix.Unix_error (error, operation, _) ->
+    Error (Printf.sprintf "inspect tool metrics database (%s): %s" operation
+             (Unix.error_message error))
+;;
+
 let summary ~masc_root =
   let path = database_path ~masc_root in
-  if not (Sys.file_exists path)
-  then Ok { path; exists = false; entry_count = 0; latest_ts = None }
-  else
+  let* entry = inspect_database path in
+  match entry with
+  | Missing -> Ok { path; exists = false; entry_count = 0; latest_ts = None }
+  | Regular _ | Linked ->
     with_store ~masc_root (fun store ->
       let dv_before = read_data_version store.db in
       let hit =
@@ -723,9 +757,10 @@ let read_recent_with_caller ~masc_root ?caller ?since_ts ?until_ts ~n () =
   then Ok []
   else
     let path = database_path ~masc_root in
-    if not (Sys.file_exists path)
-    then Ok []
-    else
+    let* entry = inspect_database path in
+    match entry with
+    | Missing -> Ok []
+    | Regular _ | Linked ->
       with_store ~masc_root (fun store ->
         (* Optional-bound OR predicates force an index scan even when the
            requested window has no rows. Keep each supplied range visible to
@@ -1035,12 +1070,10 @@ let inspect_optional_regular path =
   | { Unix.st_kind = Unix.(S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK); _ } -> None
 ;;
 
-let inspect_series_fp db_path =
-  match Unix.lstat db_path with
-  | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> Some Db_absent
-  | exception Unix.Unix_error _ -> None
-  | { Unix.st_kind = Unix.(S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK); _ } -> None
-  | { Unix.st_kind = Unix.S_REG; _ } as stats ->
+let inspect_series_fp db_path = function
+  | Missing -> Some Db_absent
+  | Linked -> None
+  | Regular stats ->
     let db_stat = File_version_cache.Strict.version_of_stats stats in
     (match read_file_slice ~offset:24 ~len:4 db_path with
      | Some db_change_counter when String.length db_change_counter = 4 ->
@@ -1123,7 +1156,8 @@ let observe_series_with_callers ~masc_root ~window ?tool_name ~max_callers () =
     masc_root, width, utc_offset_s, bucket_count, tool_name, max_callers
   in
   let gen_before = Atomic.get write_generation_counter in
-  let fp_before = inspect_series_fp path in
+  let* entry = inspect_database path in
+  let fp_before = inspect_series_fp path entry in
   let cached =
     match fp_before with
     | None -> None
@@ -1167,9 +1201,9 @@ let observe_series_with_callers ~masc_root ~window ?tool_name ~max_callers () =
       , Tool_metrics_series.next_change_at window ~oldest_sample ~next_sample )
     in
     let observed =
-      if not (Sys.file_exists path)
-      then Ok (finish None)
-      else
+      match entry with
+      | Missing -> Ok (finish None)
+      | Regular _ | Linked ->
         with_read_only_db ~path (fun db ->
           let* () = exec db ~operation:"begin series observation" "BEGIN" in
           let result =
@@ -1198,7 +1232,7 @@ let observe_series_with_callers ~masc_root ~window ?tool_name ~max_callers () =
      | Ok (series, oldest_sample, next_sample, next_change_at) ->
        (match fp_before with
         | Some fp when Int.equal (Atomic.get write_generation_counter) gen_before ->
-          (match inspect_series_fp path with
+          (match Option.bind (Result.to_option (inspect_database path)) (inspect_series_fp path) with
            | Some fp_after when same_series_fp fp fp_after ->
              Stdlib.Mutex.protect series_cache_mu (fun () ->
                if Int.equal (Atomic.get write_generation_counter) gen_before

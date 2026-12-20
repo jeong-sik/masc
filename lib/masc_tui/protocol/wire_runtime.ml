@@ -2833,12 +2833,10 @@ let decode_tools_dashboard ~observed_at json =
                 List.concat_map (fun (_, ps, _, _, _, _) -> ps) rows
                 |> List.sort_uniq String.compare
               in
-              let completed = max 0 (calls - deferred) in
               let rate_obs =
-                if completed > 0 then
-                  Observed.known ~observed_at
-                    (float_of_int failures *. 100.0 /. float_of_int completed)
-                else Observed.absent
+                match Wire_tool_series.failure_percent ~calls ~failures ~deferred with
+                | Some pct -> Observed.known ~observed_at pct
+                | None -> Observed.absent
               in
               ( Observed.known ~observed_at calls,
                 failures,

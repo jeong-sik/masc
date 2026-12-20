@@ -111,6 +111,39 @@ module Series = struct
     delta_pct : float option;
   }
 
+  let is_nonneg_finite v = Float.is_finite v && v >= 0.0
+
+  let sample v =
+    if not (is_nonneg_finite v) then Absent
+    else if v = 0.0 then Zero
+    else Value v
+
+  let stats ~observed_at samples =
+    let known = Observed.known ~observed_at in
+    let current =
+      let n = Array.length samples in
+      if n = 0 then Observed.absent
+      else match samples.(n - 1) with
+        | Unread -> Observed.unreported
+        | Zero -> known 0.
+        | Value v when is_nonneg_finite v -> known v
+        | Absent | Value _ -> Observed.absent
+    in
+    let peak = ref 0. and avg = ref 0. and count = ref 0 in
+    let add v =
+      incr count;
+      peak := Float.max !peak v;
+      avg := !avg +. ((v -. !avg) /. Float.of_int !count)
+    in
+    Array.iter
+      (function
+        | Zero -> add 0.
+        | Value v when is_nonneg_finite v -> add v
+        | Value _ | Unread | Absent -> ())
+      samples;
+    if !count = 0 then current, Observed.absent, Observed.absent
+    else current, known !peak, known !avg
+
   let sample_dot_level ~dots ~floor ~ceiling sample =
     let dots = Int.max 2 dots in
     match sample with
@@ -137,8 +170,6 @@ module Series = struct
     | Absent, (Absent | Unread) -> Absent
     | Unread, Absent -> Absent
     | Unread, Unread -> Unread
-
-  let is_nonneg_finite v = Float.is_finite v && v >= 0.0
 
   let interpolate_pair ~t a b =
     match (a, b) with

@@ -58,8 +58,8 @@ type velocity_series_kind =
   | Velocity_calls_and_spend of (float * float * float option) list
       (** [(ts_start, entry_count, total_cost_usd)] chronological buckets.
           Missing cost is [None]; the bucket and call count remain present. *)
-  | Velocity_tool_calls_and_p95 of (float * float * float) list
-      (** [(ts_start, call_count, p95_ms)] chronological buckets *)
+  | Velocity_tool_calls_and_p95 of Wire_tool_series.bucket list
+      (** Retain idle intervals without inventing a latency. *)
   | Velocity_empty
 
 type keeper_spend_row = {

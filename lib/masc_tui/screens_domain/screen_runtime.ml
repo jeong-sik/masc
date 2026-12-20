@@ -2071,43 +2071,6 @@ let render_quotas_credits ~(model : Model.t) ~cache ~(rect : Rect.t)
 
 (* --- 2. Sub-Tab 2: Efficiency & Spend (4-KPI Strip + Real btop Braille Charts) --- *)
 
-let series_stats samples =
-  let cur = ref Observed.absent in
-  let peak = ref None in
-  let sum = ref 0.0 in
-  let cnt = ref 0 in
-  Array.iter
-    (fun s ->
-      match s with
-      | Chart.Series.Value v when Float.is_finite v ->
-          cur := Observed.known ~observed_at:Clock.Mono.zero v;
-          peak :=
-            (match !peak with Some p -> Some (Float.max p v) | None -> Some v);
-          sum := !sum +. v;
-          incr cnt
-      | Chart.Series.Zero ->
-          cur := Observed.known ~observed_at:Clock.Mono.zero 0.0;
-          peak := (match !peak with Some p -> Some p | None -> Some 0.0);
-          incr cnt
-      | Chart.Series.Unread | Chart.Series.Absent | Chart.Series.Value _ -> ())
-    samples;
-  let peak_obs =
-    match !peak with
-    | Some p -> Observed.known ~observed_at:Clock.Mono.zero p
-    | None -> Observed.absent
-  in
-  let avg_obs =
-    if !cnt > 0 then
-      Observed.known ~observed_at:Clock.Mono.zero (!sum /. float_of_int !cnt)
-    else Observed.absent
-  in
-  (!cur, peak_obs, avg_obs)
-
-let float_to_sample v =
-  if not (Float.is_finite v) then Chart.Series.Absent
-  else if v <= 0.0 then Chart.Series.Zero
-  else Chart.Series.Value v
-
 let draw_efficiency_kpi_strip ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     ~bp ~lang ~(model : Model.t) ~(rt : Runtime_store.t)
     (spend_rows : Runtime_store.keeper_spend_row list) =
@@ -2333,23 +2296,13 @@ let build_cache_hit_samples ~(rt : Runtime_store.t) =
                    in
                    if pct <= 0.0 then Chart.Series.Zero
                    else Chart.Series.Value pct
-               | Some _, Some _ -> Chart.Series.Zero
+               | Some _, Some _ -> Chart.Series.Absent
                | None, _ | _, None -> Chart.Series.Absent)
              eff.velocity)
     | Some _ | None ->
         if is_observed_loading rt.models_metrics || is_observed_loading rt.efficiency
         then [| Chart.Series.Unread |]
         else [| Chart.Series.Absent |]
-
-let max_sample_value (arr : Chart.Series.sample array) =
-  Array.fold_left
-    (fun acc s ->
-      match s with
-      | Chart.Series.Value v when Float.is_finite v && v > acc -> v
-      | Chart.Series.Value _ | Chart.Series.Zero | Chart.Series.Absent
-      | Chart.Series.Unread ->
-          acc)
-    0.0 arr
 
 let render_efficiency_spend ~(model : Model.t) ~cache ~(rect : Rect.t)
     ~(theme : Theme.t) ~bp grid =
@@ -2360,6 +2313,7 @@ let render_efficiency_spend ~(model : Model.t) ~cache ~(rect : Rect.t)
         Runtime_store.sync_keeper_companies ks model.runtime
     | Some _ | None -> model.runtime
   in
+  let series_stats = Chart.Series.stats ~observed_at:model.freshness.last_mono in
   let spend_rows = Runtime_store.keeper_spend_rows rt in
   let kpi_h = if rect.h >= 24 then 4 else 3 in
   let charts_ratio = if rect.h >= 34 then 0.48 else 0.44 in
@@ -2490,8 +2444,8 @@ let render_efficiency_spend ~(model : Model.t) ~cache ~(rect : Rect.t)
   let dual_title, dual_subtitle, dual_scale, upper_series, lower_series =
     match vel_kind with
     | Runtime_store.Velocity_tokens pts ->
-        let up = Array.of_list (List.map (fun (_, u, _) -> float_to_sample u) pts) in
-        let dn = Array.of_list (List.map (fun (_, _, l) -> float_to_sample l) pts) in
+        let up = Array.of_list (List.map (fun (_, u, _) -> Chart.Series.sample u) pts) in
+        let dn = Array.of_list (List.map (fun (_, _, l) -> Chart.Series.sample l) pts) in
         let uc, upk, uavg = series_stats up in
         let lc, lpk, lavg = series_stats dn in
         ( Say.make ~ko:"토큰 속도 (이중 반전)"
@@ -2519,20 +2473,20 @@ let render_efficiency_spend ~(model : Model.t) ~cache ~(rect : Rect.t)
             delta_pct = None;
           } )
     | Runtime_store.Velocity_calls_and_spend pts ->
-        let up = Array.of_list (List.map (fun (_, u, _) -> float_to_sample u) pts) in
+        let up = Array.of_list (List.map (fun (_, u, _) -> Chart.Series.sample u) pts) in
         let dn_raw =
           Array.of_list
             (List.map
                (fun (_, _, cost) ->
                  match cost with
-                 | Some value -> float_to_sample value
+                 | Some value -> Chart.Series.sample value
                  | None -> Chart.Series.Absent)
                pts)
         in
         let uc, upk, uavg = series_stats up in
         let lc, lpk, lavg = series_stats dn_raw in
-        let max_u = max_sample_value up in
-        let max_l = max_sample_value dn_raw in
+        let max_u = Option.value ~default:0. (Observed.to_option upk) in
+        let max_l = Option.value ~default:0. (Observed.to_option lpk) in
         let top_max =
           Chart.Scale.nice_ceiling (if max_u > 0.0 then max_u else 1.0)
         in
@@ -2568,13 +2522,18 @@ let render_efficiency_spend ~(model : Model.t) ~cache ~(rect : Rect.t)
             avg = lavg;
             delta_pct = None;
           } )
-    | Runtime_store.Velocity_tool_calls_and_p95 pts ->
-        let up = Array.of_list (List.map (fun (_, u, _) -> float_to_sample u) pts) in
-        let dn_raw = Array.of_list (List.map (fun (_, _, l) -> float_to_sample l) pts) in
+    | Runtime_store.Velocity_tool_calls_and_p95 buckets ->
+        let series_stats =
+          match Observed.observed_at (Runtime_store.daily_tool_usage rt) with
+          | Some observed_at -> Chart.Series.stats ~observed_at
+          | None -> series_stats
+        in
+        let up = Tool_usage.samples Calls buckets in
+        let dn_raw = Tool_usage.samples Latency_p95 buckets in
         let uc, upk, uavg = series_stats up in
         let lc, lpk, lavg = series_stats dn_raw in
-        let max_u = max_sample_value up in
-        let max_l = max_sample_value dn_raw in
+        let max_u = Option.value ~default:0. (Observed.to_option upk) in
+        let max_l = Option.value ~default:0. (Observed.to_option lpk) in
         let top_max =
           Chart.Scale.nice_ceiling (if max_u > 0.0 then max_u else 1.0)
         in
@@ -3991,7 +3950,12 @@ let format_bucket_ts ~tz_offset_sec ~bucket_width ts_unix =
       let m = mp + (if mp < 10 then 3 else -9) in
       Printf.sprintf "%02d-%02d" m d
 
-let draw_tool_series_analytics ~table_focused ~grid ~cache
+let failure_percent_text ~calls ~failures ~deferred =
+  match Wire_tool_series.failure_percent ~calls ~failures ~deferred with
+  | Some pct -> Printf.sprintf "%.1f%%" pct
+  | None -> "—"
+
+let draw_tool_series_analytics ~table_focused ~grid ~cache ~observed_at
     ~(rect : Rect.t) ~(theme : Theme.t) ~bp ~(model : Model.t)
     ~(summary : Wire_tool_series.summary) =
   let lang = model.lang in
@@ -4001,11 +3965,7 @@ let draw_tool_series_analytics ~table_focused ~grid ~cache
   let total_calls, total_fail, total_def, p50_opt, p95_opt =
     summary.total_calls, summary.total_failures, summary.total_deferred, summary.p50_ms, summary.p95_ms
   in
-  let fail_pct =
-    if total_calls > 0 then
-      float_of_int total_fail /. float_of_int total_calls *. 100.0
-    else 0.0
-  in
+  let fail_pct = failure_percent_text ~calls:total_calls ~failures:total_fail ~deferred:total_def in
   let strip_rect, main_rect =
     match Layout.split_v rect [ Layout.Fixed 1; Layout.Flex 1 ] with
     | [ a; b ] -> (a, b)
@@ -4033,7 +3993,7 @@ let draw_tool_series_analytics ~table_focused ~grid ~cache
     | None -> "—"
   in
   let totals_hint =
-    Printf.sprintf "[w] · %d calls · %d fail (%.1f%%) · %d def · p50 %s · p95 %s"
+    Printf.sprintf "[w] · %d calls · %d fail (%s) · %d def · p50 %s · p95 %s"
       total_calls total_fail fail_pct total_def p50_s p95_s
   in
   ignore
@@ -4052,27 +4012,15 @@ let draw_tool_series_analytics ~table_focused ~grid ~cache
   in
   let chart_win = Tool_usage.chart_window (Tool_usage.window rt.tool_usage) in
   if not (Rect.is_empty charts_rect) then begin
-    let mk_samples extract =
-      Array.of_list
-        (List.map
-           (fun (b : Wire_tool_series.bucket) ->
-             match b.activity with
-             | Wire_tool_series.Series_idle -> Chart.Series.Zero
-             | Wire_tool_series.Series_active { calls; failures; deferred; p95_ms } ->
-                 let v = extract ~calls ~failures ~deferred ~p95_ms in
-                 if v <= 0.0 then Chart.Series.Zero else Chart.Series.Value v)
-           buckets)
-    in
-    let calls_s = mk_samples (fun ~calls ~failures:_ ~deferred:_ ~p95_ms:_ -> float_of_int calls) in
-    let fail_s = mk_samples (fun ~calls:_ ~failures ~deferred:_ ~p95_ms:_ -> float_of_int failures) in
-    let p95_s_arr = mk_samples (fun ~calls:_ ~failures:_ ~deferred:_ ~p95_ms -> p95_ms) in
+    let calls_s = Tool_usage.samples Calls buckets in
+    let p95_s_arr = Tool_usage.samples Latency_p95 buckets in
     let draw_curve_card ~rect:cr ~title ~unit ~gradient samples =
       let inner =
         Card.draw ~cache grid ~rect:cr ~theme (H.card_spec (Say.resolve lang title))
       in
       let content = H.pad_content ~bp inner in
       if not (Rect.is_empty content) then begin
-        let cur, peak, avg = series_stats samples in
+        let cur, peak, avg = Chart.Series.stats ~observed_at samples in
         let spec : Chart.Spec.t =
           {
             title;
@@ -4112,7 +4060,8 @@ let draw_tool_series_analytics ~table_focused ~grid ~cache
             ~unit:Format_val.Count ~gradient:Chart.Gradient.Cool_flow calls_s;
           draw_curve_card ~rect:c2
             ~title:(Say.make ~ko:"실패" ~en:"Failed")
-            ~unit:Format_val.Count ~gradient:Chart.Gradient.Warm_flow fail_s;
+            ~unit:Format_val.Count ~gradient:Chart.Gradient.Warm_flow
+            (Tool_usage.samples Failures buckets);
           draw_curve_card ~rect:c3
             ~title:(Say.make ~ko:"지연 p95" ~en:"Latency p95")
             ~unit:Format_val.Milliseconds ~gradient:Chart.Gradient.Thermal
@@ -4233,13 +4182,8 @@ let draw_tool_series_analytics ~table_focused ~grid ~cache
           let c, f, p95_s, fp_s, fp_fg, ratio =
             match b.activity with
             | Wire_tool_series.Series_idle ->
-                ("0", "0", "—", "0.0%", Some (Color.of_rgb theme.text_muted), 0.0)
-            | Wire_tool_series.Series_active { calls; failures; p95_ms; _ } ->
-                let fp =
-                  if calls > 0 then
-                    float_of_int failures /. float_of_int calls *. 100.0
-                  else 0.0
-                in
+                ("0", "0", "—", "—", Some (Color.of_rgb theme.text_muted), 0.0)
+            | Wire_tool_series.Series_active { calls; failures; p95_ms; deferred } ->
                 let fg =
                   if failures > 0 then Some (Color.of_rgb theme.status_attention)
                   else Some (Color.of_rgb theme.text_muted)
@@ -4247,7 +4191,7 @@ let draw_tool_series_analytics ~table_focused ~grid ~cache
                 ( Int.to_string calls
                 , Int.to_string failures
                 , Format_val.format_value Format_val.Milliseconds p95_ms
-                , Printf.sprintf "%.1f%%" fp
+                , failure_percent_text ~calls ~failures ~deferred
                 , fg
                 , float_of_int calls /. float_of_int max_calls )
           in
@@ -4912,11 +4856,11 @@ let render_tools_usage ~(model : Model.t) ~cache ~(rect : Rect.t)
   match rt.tools_subview with
   | Runtime_store.Tools_usage_calls -> (
       let slot = Runtime_store.selected_tool_usage rt in
-      match Observed.to_option slot with
-      | Some summary ->
+      match slot with
+      | Observed.Value { data = summary; observed_at; _ } ->
           draw_tool_series_analytics ~table_focused:(Model.body_has_focus model)
-            ~grid ~cache ~rect:body_rect ~theme ~bp ~model ~summary
-      | None ->
+            ~grid ~cache ~rect:body_rect ~theme ~bp ~model ~observed_at ~summary
+      | Observed.Unreported | Observed.Loading _ | Observed.Absent | Observed.Failed _ ->
           let inner =
             Card.draw ~cache grid ~rect:body_rect ~theme
               (H.card_spec
@@ -7528,11 +7472,11 @@ let render_inspector
         end;
         if not (Rect.is_empty series_rect) then begin
           let slot = Tool_usage.detail ~tool:tool_name rt.tool_usage in
-          match Observed.to_option slot with
-          | Some summary ->
+          match slot with
+          | Observed.Value { data = summary; observed_at; _ } ->
               draw_tool_series_analytics ~table_focused:(Model.pane_focused model 1)
-                ~grid ~cache ~rect:series_rect ~theme ~bp ~model ~summary
-          | None ->
+                ~grid ~cache ~rect:series_rect ~theme ~bp ~model ~observed_at ~summary
+          | Observed.Unreported | Observed.Loading _ | Observed.Absent | Observed.Failed _ ->
               let inner =
                 Card.draw ~cache grid ~rect:series_rect ~theme
                   (H.card_spec ~focused:(Model.pane_focused model 1)

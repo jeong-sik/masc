@@ -96,6 +96,23 @@ let bucket_count (slot : slot) =
   | Some report -> List.length report.series.buckets
   | None -> 0
 
+type metric = Calls | Failures | Latency_p95
+
+let samples metric buckets =
+  let module S = Masc_tui_ui.Chart.Series in
+  let data = Array.make (List.length buckets) S.Absent in
+  List.iteri
+    (fun i (b : Wire_tool_series.bucket) ->
+      data.(i) <-
+        match metric, b.activity with
+        | (Calls | Failures), Series_idle -> S.Zero
+        | Latency_p95, Series_idle -> S.Absent
+        | Calls, Series_active s -> S.sample (Float.of_int s.calls)
+        | Failures, Series_active s -> S.sample (Float.of_int s.failures)
+        | Latency_p95, Series_active s -> S.sample s.p95_ms)
+    buckets;
+  data
+
 let assign t owner next =
   match owner with
   | `Daily -> { t with day = next }

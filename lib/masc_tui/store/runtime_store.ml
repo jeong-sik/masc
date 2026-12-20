@@ -43,7 +43,7 @@ type usability_partition = {
 type velocity_series_kind =
   | Velocity_tokens of (float * float * float) list
   | Velocity_calls_and_spend of (float * float * float option) list
-  | Velocity_tool_calls_and_p95 of (float * float * float) list
+  | Velocity_tool_calls_and_p95 of Wire_tool_series.bucket list
   | Velocity_empty
 
 type keeper_spend_row = {
@@ -1964,14 +1964,7 @@ let velocity_series_24h t =
     else
       match Observed.to_option (daily_tool_usage t) with
       | Some { series = ts; _ } when ts.buckets <> [] ->
-          Velocity_tool_calls_and_p95
-            (List.map
-               (fun (b : Wire_tool_series.bucket) ->
-                 match b.activity with
-                 | Wire_tool_series.Series_idle -> (b.start_unix, 0.0, 0.0)
-                 | Wire_tool_series.Series_active { calls; p95_ms; _ } ->
-                     (b.start_unix, Float.of_int calls, p95_ms))
-               ts.buckets)
+          Velocity_tool_calls_and_p95 ts.buckets
       | Some _ | None -> Velocity_empty
 
 let sync_keeper_companies (ks : Wire_fleet.keeper_summary list) t =

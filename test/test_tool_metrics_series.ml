@@ -1007,10 +1007,19 @@ let test_store_follows_workspace_selection () =
     Unix.symlink a masc_root;
     Fun.protect ~finally:(fun () -> Unix.unlink masc_root) (fun () ->
       check_reads masc_root [ "first" ];
-      let next = masc_root ^ "-next" in
-      Unix.symlink b next;
-      Unix.rename next masc_root;
+      let select target =
+        let next = masc_root ^ "-next" in
+        Unix.symlink target next;
+        Unix.rename next masc_root
+      in
+      select b;
+      let switched = read_series_exn ~masc_root ~window () in
+      Alcotest.(check int) "warm series follows first" 2 switched.total.call_count;
       check_reads masc_root [ "second"; "third" ];
+      select a;
+      let switched_back = Store.summary ~masc_root |> get in
+      Alcotest.(check int) "warm summary follows first" 1 switched_back.entry_count;
+      select b;
       insert masc_root "fourth";
       check_reads masc_root [ "fourth"; "second"; "third" ];
       check_reads a [ "first" ];
@@ -1126,7 +1135,77 @@ let test_read_series_caches_within_deadline_and_invalidates_on_insert () =
     Alcotest.(check int) "insert invalidates series cache immediately" 2 s3.total.call_count)
 ;;
 
+(* POSIX file locks are process-scoped. Exercise another process, not
+   just a second SQLite connection using this process's own lock table. *)
+let writer_arg = "--try-tool-metrics-writer"
+
+let try_writer path =
+  let db = Sqlite3.db_open ~mode:`NO_CREATE path in
+  let status =
+    let rc = Sqlite3.exec db "BEGIN IMMEDIATE" in
+    if rc = Sqlite3.Rc.BUSY then 0
+    else if rc = Sqlite3.Rc.OK then (
+      ignore (Sqlite3.exec db "ROLLBACK" : Sqlite3.Rc.t);
+      1)
+    else failwith (Sqlite3.Rc.to_string rc)
+  in
+  if not (Sqlite3.db_close db) then failwith "close child";
+  exit status
+;;
+
+let check_writer_exclusion path label =
+  let argv = [| Sys.executable_name; writer_arg; path |] in
+  let pid = Unix.create_process Sys.executable_name argv Unix.stdin Unix.stdout Unix.stderr in
+  let rec wait () =
+    match Unix.waitpid [] pid with
+    | exception Unix.Unix_error (Unix.EINTR, _, _) -> wait ()
+    | _, Unix.WEXITED 0 -> ()
+    | _, Unix.WEXITED 1 -> Alcotest.failf "%s admitted a second writer" label
+    | _, (Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) ->
+      Alcotest.failf "%s writer process failed" label
+  in
+  wait ()
+;;
+
+let test_series_preserves_writer_exclusion () =
+  with_masc_root (fun ~masc_root ->
+    let window =
+      window_exn ~since:utc_midnight ~until:(utc_midnight +. hour) ~width:S.Hour ~offset:0
+    in
+    insert_exn ~masc_root ~record_id:"locked" ~ts:utc_midnight ~tool_name:"read"
+      ~disposition:"completed" 1.;
+    let path = Tool_metrics_store.database_path ~masc_root in
+    let writer = Sqlite3.db_open ~mode:`NO_CREATE path in
+    Fun.protect ~finally:(fun () ->
+      ignore (Sqlite3.exec writer "ROLLBACK" : Sqlite3.Rc.t);
+      ignore (Sqlite3.db_close writer : bool)) (fun () ->
+      let rc = Sqlite3.exec writer "BEGIN IMMEDIATE" in
+      if not (Sqlite3.Rc.is_success rc) then Alcotest.fail (Sqlite3.Rc.to_string rc);
+      check_writer_exclusion path "writer transaction";
+      ignore (read_series_exn ~masc_root ~window ());
+      ignore (read_series_exn ~masc_root ~window ());
+      check_writer_exclusion path "reading a series during the transaction"))
+;;
+
+let test_series_observes_independent_commits () =
+  with_masc_root (fun ~masc_root ->
+    let window =
+      window_exn ~since:utc_midnight ~until:(utc_midnight +. hour) ~width:S.Hour ~offset:0
+    in
+    let read () = read_series_exn ~masc_root ~window () in
+    insert_exn ~masc_root ~record_id:"initial" ~ts:utc_midnight ~tool_name:"read"
+      ~disposition:"completed" 1.;
+    let first = read () in
+    insert_unsized_row_exn ~masc_root ~record_id:"other" ~ts:utc_midnight ~tool_name:"read" 7.;
+    let updated = read () in
+    Alcotest.(check int) "one original row" 1 first.total.call_count;
+    Alcotest.(check int) "independent write becomes visible" 2 updated.total.call_count;
+    Alcotest.(check bool) "updated buckets can be reused" true (updated.buckets == (read ()).buckets))
+;;
+
 let () =
+  if Array.length Sys.argv = 3 && String.equal Sys.argv.(1) writer_arg
+  then try_writer Sys.argv.(2);
   Alcotest.run
     "Tool_metrics_series"
     [ ( "window"
@@ -1224,6 +1303,10 @@ let () =
             test_store_follows_workspace_selection
         ; Alcotest.test_case "missing store has only a bucket deadline" `Quick
             test_missing_store_observation_has_only_bucket_deadline
+        ; Alcotest.test_case "series reads preserve writer exclusion" `Quick
+            test_series_preserves_writer_exclusion
+        ; Alcotest.test_case "series reads observe independent commits" `Quick
+            test_series_observes_independent_commits
         ; Alcotest.test_case "read_series caches within deadline and invalidates on insert" `Quick
             test_read_series_caches_within_deadline_and_invalidates_on_insert
         ] )

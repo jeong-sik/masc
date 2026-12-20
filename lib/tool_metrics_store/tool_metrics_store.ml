@@ -19,7 +19,7 @@ type summary_cache = {
   mutable latest_ts : float option;
 }
 
-module File = Tool_metrics_file
+module File = Sqlite_database_file
 
 type store = {
   file : File.t;
@@ -359,50 +359,35 @@ let open_store ~masc_root ~selected =
          argument
          (Unix.error_message error))
 
-type ro_handle = {
-  ro_file : File.t;
-  ro_db : Sqlite3.db;
-}
+type series_cache_key =
+  Tool_metrics_series.width * int * int * string option * int option
 
-let ro_pool_mu = Stdlib.Mutex.create ()
-let ro_pool : (string, ro_handle list) Hashtbl.t = Hashtbl.create 4
-let ro_pool_max_per_path = 4
-let ro_pool_max_paths = 32
+type cached_series =
+  { since : float
+  ; until : float
+  ; first_index : int
+  ; oldest_sample : float option
+  ; next_sample : float option
+  ; series : Tool_metrics_series.t
+  }
 
-let drain_ro_pool_for_path path =
-  let handles =
-    Stdlib.Mutex.protect ro_pool_mu (fun () ->
-      match Hashtbl.find_opt ro_pool path with
-      | None -> []
-      | Some hs ->
-        Hashtbl.remove ro_pool path;
-        hs)
-  in
-  List.iter (fun h -> ignore (close_db h.ro_db : bool)) handles
-
-let drain_ro_pool () =
-  let handles =
-    Stdlib.Mutex.protect ro_pool_mu (fun () ->
-      let acc =
-        Hashtbl.fold (fun _ hs acc -> List.rev_append hs acc) ro_pool []
-      in
-      Hashtbl.clear ro_pool;
-      acc)
-  in
-  List.iter (fun h -> ignore (close_db h.ro_db : bool)) handles
+(* A month-long scan never holds [store_lock]. The cache uses the same
+   journal policy as the writer, with an independent connection per scan. *)
+let series_cache : (series_cache_key, cached_series) Sqlite_read_cache.t =
+  Sqlite_read_cache.create ~storage:(Sqlite_file.Owned sqlite_journal)
+    ~capacity:32 ~max_idle_per_path:4 ~configure:apply_tuning_pragmas
+;;
 
 let close_current_store_locked () =
   match !current_store with
   | None -> ()
   | Some store ->
-    let old_path = database_path ~masc_root:store.masc_root in
     current_store := None;
     finalize_quietly store.insert_caller_stmt;
     finalize_quietly store.insert_class_stmt;
     finalize_quietly store.insert_size_stmt;
     finalize_quietly store.insert_event_stmt;
-    ignore (close_db store.db : bool);
-    drain_ro_pool_for_path old_path
+    ignore (close_db store.db : bool)
 
 let get_or_open_locked ~masc_root ~selected =
   match !current_store, selected with
@@ -417,7 +402,7 @@ let get_or_open_locked ~masc_root ~selected =
 
 let with_store ?if_missing ~masc_root f =
   Cross_context_mutex.with_lock store_lock (fun () ->
-    let* selected = File.inspect (database_path ~masc_root) in
+    let* selected = File.inspect ~follow:true (database_path ~masc_root) in
     match selected, if_missing with
     | None, Some answer -> Ok answer
     | Some _, _ | None, None ->
@@ -433,49 +418,8 @@ let with_store ?if_missing ~masc_root f =
              argument
              (Unix.error_message error)))
 
-let write_generation_counter = Atomic.make 0
-let write_generation () = Atomic.get write_generation_counter
-
-type sqlite_fp =
-  { db_stat : File_version_cache.Strict.version
-  ; db_change_counter : string
-  ; wal_stat : File_version_cache.Strict.version option
-  ; wal_salts : string option
-  ; shm_stat : File_version_cache.Strict.version option
-  ; shm_hdr : string option
-  ; journal_stat : File_version_cache.Strict.version option
-  }
-
-type series_fp =
-  | Db_absent
-  | Db_present of sqlite_fp
-
-type series_cache_key =
-  string * Tool_metrics_series.width * int * int * string option * int option
-
-type cached_series =
-  { write_gen : int
-  ; fp : series_fp
-  ; since : float
-  ; until : float
-  ; first_index : int
-  ; bucket_count : int
-  ; oldest_sample : float option
-  ; next_sample : float option
-  ; series : Tool_metrics_series.t
-  }
-
-let series_cache_max_entries = 32
-let series_cache_mu = Stdlib.Mutex.create ()
-let series_cache : (series_cache_key, cached_series) Hashtbl.t = Hashtbl.create 16
-
-let clear_series_cache () =
-  Stdlib.Mutex.protect series_cache_mu (fun () -> Hashtbl.clear series_cache)
-
 let reset_for_testing () =
-  Atomic.incr write_generation_counter;
-  clear_series_cache ();
-  drain_ro_pool ();
+  Sqlite_read_cache.clear series_cache;
   Cross_context_mutex.with_lock store_lock close_current_store_locked
 
 (* Runs [f] between BEGIN and COMMIT on the connection [with_store] holds, so
@@ -486,9 +430,7 @@ let in_transaction db ~operation f =
   match f () with
   | Ok value ->
     (match exec db ~operation:(operation ^ ": commit") "COMMIT" with
-     | Ok () ->
-       Atomic.incr write_generation_counter;
-       Ok value
+     | Ok () -> Ok value
      | Error _ as error ->
        rollback ();
        error)
@@ -508,9 +450,6 @@ let run_cached_insert db statement ~operation ~bind_operation values =
   Fun.protect ~finally:reset (fun () ->
     let* () = bind_all db statement ~operation:bind_operation values in
     expect_done db statement ~operation)
-
-let read_data_version db =
-  single_int db ~operation:"read SQLite data_version" "PRAGMA data_version"
 
 let insert ~masc_root ~result_bytes ~failure_class ?caller row =
   if result_bytes < 0
@@ -573,7 +512,7 @@ let insert ~masc_root ~result_bytes ~failure_class ?caller row =
       (if inserted then
          match store.summary_cache with
          | Some cached ->
-           (match read_data_version store.db with
+           (match Sqlite_read_cache.data_version store.db with
             | Ok dv when dv = cached.data_version ->
               cached.entry_count <- cached.entry_count + 1;
               cached.latest_ts <-
@@ -695,7 +634,7 @@ let summary ~masc_root =
   let path = database_path ~masc_root in
   with_store ~masc_root ~if_missing:{ path; exists = false; entry_count = 0; latest_ts = None }
     (fun store ->
-      let dv_before = read_data_version store.db in
+      let dv_before = Sqlite_read_cache.data_version store.db in
       let hit =
         match store.summary_cache, dv_before with
         | Some cached, Ok dv when dv = cached.data_version -> Some cached
@@ -706,7 +645,7 @@ let summary ~masc_root =
         Ok { path; exists = true; entry_count = cached.entry_count; latest_ts = cached.latest_ts }
       | None ->
         let* entry_count, latest_ts = count_and_latest_ts store.db in
-        (match dv_before, read_data_version store.db with
+        (match dv_before, Sqlite_read_cache.data_version store.db with
          | Ok dv1, Ok dv2 when dv1 = dv2 ->
            store.summary_cache <- Some { data_version = dv2; entry_count; latest_ts }
          | Ok _, Ok _ | Ok _, Error _ | Error _, (Ok _ | Error _) ->
@@ -782,96 +721,6 @@ let read_recent_with_caller ~masc_root ?caller ?since_ts ?until_ts ~n () =
 let read_recent ~masc_root ?since_ts ?until_ts ~n () =
   read_recent_with_caller ~masc_root ?since_ts ?until_ts ~n ()
   |> Result.map (List.map fst)
-
-let checkout_ro_handle ~path ~file =
-  let rec take_matching stale = function
-    | [] -> None, stale
-    | h :: rest ->
-      if File.same h.ro_file file then Some h, (List.rev_append stale rest)
-      else take_matching (h :: stale) rest
-  in
-  let found, to_close =
-    Stdlib.Mutex.protect ro_pool_mu (fun () ->
-      match Hashtbl.find_opt ro_pool path with
-      | None -> None, []
-      | Some hs ->
-        let found, remaining = take_matching [] hs in
-        let keep, close =
-          List.partition (fun h -> File.same h.ro_file file) remaining
-        in
-        if keep = [] then Hashtbl.remove ro_pool path
-        else Hashtbl.replace ro_pool path keep;
-        found, close)
-  in
-  List.iter (fun h -> ignore (close_db h.ro_db : bool)) to_close;
-  found
-
-let return_ro_handle ~path handle =
-  if not (File.current ~path handle.ro_file) then ignore (close_db handle.ro_db : bool)
-  else
-    let to_close =
-      Stdlib.Mutex.protect ro_pool_mu (fun () ->
-        let evicted =
-          if Hashtbl.length ro_pool >= ro_pool_max_paths && not (Hashtbl.mem ro_pool path) then begin
-            let acc = Hashtbl.fold (fun _ hs acc -> List.rev_append hs acc) ro_pool [] in
-            Hashtbl.clear ro_pool;
-            acc
-          end else []
-        in
-        let existing = Option.value ~default:[] (Hashtbl.find_opt ro_pool path) in
-        if List.length existing >= ro_pool_max_per_path then
-          handle :: evicted
-        else begin
-          Hashtbl.replace ro_pool path (handle :: existing);
-          evicted
-        end)
-    in
-    List.iter (fun h -> ignore (close_db h.ro_db : bool)) to_close
-
-(* The series is read on a connection of its own. A scan over a month of rows
-   then neither holds [store_lock] nor makes [insert] wait, and WAL mode lets
-   the reader run beside the writer. Reusing warm read-only handles per file
-   inode avoids cold SQLite page-cache / schema re-parses on every request.
-   Every handle opens through Sqlite_file.open_reader
-   with the journal the writer sets (#36195). *)
-let with_read_only_db ~path ~file f =
-  let handle_res =
-    match checkout_ro_handle ~path ~file with
-    | Some h -> Ok h
-    | None ->
-      let* opened_as = File.path_for_open ~path (Some file) in
-      (match Sqlite_file.open_reader (Sqlite_file.Owned sqlite_journal) opened_as with
-       | Error detail -> Error ("open read-only database: " ^ detail)
-       | Ok db ->
-         (match File.verify ~path ~opened_as ~expected:(Some file) with
-          | Error _ as error -> ignore (close_db db : bool); error
-          | Ok ro_file ->
-            match apply_tuning_pragmas db with
-            | () -> Ok { ro_file; ro_db = db }
-            | exception Sqlite3.Error detail ->
-              ignore (close_db db : bool);
-              Error ("SQLite read: " ^ detail)
-            | exception exn ->
-              ignore (close_db db : bool);
-              raise exn))
-  in
-  match handle_res with
-  | Error _ as err -> err
-  | Ok handle ->
-    (match f handle.ro_db with
-     | Ok _ as ok ->
-       return_ro_handle ~path handle;
-       ok
-     | Error _ as err ->
-       ignore (close_db handle.ro_db : bool);
-       err
-     | exception Sqlite3.Error detail ->
-       ignore (close_db handle.ro_db : bool);
-       Error ("SQLite read: " ^ detail)
-     | exception exn ->
-       ignore (close_db handle.ro_db : bool);
-       raise exn)
-;;
 
 (* Calls [f] for every row [statement] yields and returns how many rows it
    yielded. *)
@@ -960,118 +809,6 @@ let read_series_rows db ~window ?tool_name add =
       add sample))
 ;;
 
-let same_sqlite_fp a b =
-  File_version_cache.Strict.same_version a.db_stat b.db_stat
-  && String.equal a.db_change_counter b.db_change_counter
-  && Option.equal File_version_cache.Strict.same_version a.wal_stat b.wal_stat
-  && Option.equal String.equal a.wal_salts b.wal_salts
-  && Option.equal File_version_cache.Strict.same_version a.shm_stat b.shm_stat
-  && Option.equal String.equal a.shm_hdr b.shm_hdr
-  && Option.equal File_version_cache.Strict.same_version a.journal_stat b.journal_stat
-;;
-
-let same_series_fp a b =
-  match a, b with
-  | Db_absent, Db_absent -> true
-  | Db_present x, Db_present y -> same_sqlite_fp x y
-  | Db_absent, Db_present _ | Db_present _, Db_absent -> false
-;;
-
-let read_file_slice ~offset ~len path =
-  match Unix.openfile path [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 with
-  | exception Unix.Unix_error _ -> None
-  | fd ->
-    Fun.protect
-      ~finally:(fun () -> try Unix.close fd with Unix.Unix_error _ -> ())
-      (fun () ->
-         match Unix.fstat fd with
-         | exception Unix.Unix_error _ -> None
-         | { Unix.st_kind = Unix.S_REG; st_size; _ } ->
-           if st_size < offset + len
-           then Some ""
-           else (
-             match Unix.lseek fd offset Unix.SEEK_SET with
-             | exception Unix.Unix_error _ -> None
-             | _ ->
-               let buf = Bytes.create len in
-               let rec fill pos rem =
-                 if rem = 0
-                 then Some (Bytes.unsafe_to_string buf)
-                 else (
-                   match Unix.read fd buf pos rem with
-                   | 0 -> None
-                   | n -> fill (pos + n) (rem - n)
-                   | exception Unix.Unix_error (Unix.EINTR, _, _) -> fill pos rem
-                   | exception Unix.Unix_error _ -> None)
-               in
-               fill 0 len)
-         | { Unix.st_kind = Unix.(S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK); _ } ->
-           None)
-;;
-
-let inspect_optional_regular path =
-  match Unix.lstat path with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Some None
-  | exception Unix.Unix_error _ -> None
-  | { Unix.st_kind = Unix.S_REG; _ } as stats ->
-    Some (Some (File_version_cache.Strict.version_of_stats stats))
-  | { Unix.st_kind = Unix.(S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK); _ } -> None
-;;
-
-let inspect_series_fp db_path = function
-  | None -> Some Db_absent
-  | Some file ->
-    Option.bind (File.direct_stats file) (fun stats ->
-    let db_stat = File_version_cache.Strict.version_of_stats stats in
-    (match read_file_slice ~offset:24 ~len:4 db_path with
-     | Some db_change_counter when String.length db_change_counter = 4 ->
-       let wal_path = db_path ^ "-wal" in
-       let shm_path = db_path ^ "-shm" in
-       let journal_path = db_path ^ "-journal" in
-       (match
-          ( inspect_optional_regular wal_path
-          , inspect_optional_regular shm_path
-          , inspect_optional_regular journal_path )
-        with
-        | Some wal_stat, Some shm_stat, Some journal_stat ->
-          let wal_salts_ok =
-            match wal_stat with
-            | None -> Some None
-            | Some _ ->
-              (match read_file_slice ~offset:16 ~len:8 wal_path with
-               | Some s -> Some (Some s)
-               | None -> None)
-          in
-          let shm_hdr_ok =
-            match wal_stat, shm_stat with
-            | Some _, None -> None
-            | None, None -> Some None
-            | (Some _ | None), Some _ ->
-              (match read_file_slice ~offset:0 ~len:96 shm_path with
-               | Some s when String.length s = 96 ->
-                 let h1 = String.sub s 0 48 in
-                 let h2 = String.sub s 48 48 in
-                 if String.equal h1 h2 then Some (Some h1) else None
-               | Some "" when Option.is_none wal_stat -> Some (Some "")
-               | Some _ | None -> None)
-          in
-          (match wal_salts_ok, shm_hdr_ok with
-           | Some wal_salts, Some shm_hdr ->
-             Some
-               (Db_present
-                  { db_stat
-                  ; db_change_counter
-                  ; wal_stat
-                  ; wal_salts
-                  ; shm_stat
-                  ; shm_hdr
-                  ; journal_stat
-                  })
-           | (Some _ | None), (Some _ | None) -> None)
-        | (Some _ | None), (Some _ | None), (Some _ | None) -> None)
-     | Some _ | None -> None))
-;;
-
 type series_observation = {
   series : Tool_metrics_series.t;
   next_change_at : float;
@@ -1099,109 +836,54 @@ let observe_series_with_callers ~masc_root ~window ?tool_name ~max_callers () =
   let since, until, width, utc_offset_s, first_index, bucket_count =
     Tool_metrics_series.window_shape window
   in
-  let path = database_path ~masc_root in
-  let key : series_cache_key =
-    masc_root, width, utc_offset_s, bucket_count, tool_name, max_callers
+  let valid cached =
+    Int.equal cached.first_index first_index
+    && since >= cached.since
+    && until >= cached.until
+    && Option.fold ~none:true ~some:(fun ts -> since <= ts) cached.oldest_sample
+    && Option.fold ~none:true ~some:(fun ts -> until <= ts) cached.next_sample
   in
-  let gen_before = Atomic.get write_generation_counter in
-  let* entry = File.inspect path in
-  let fp_before = inspect_series_fp path entry in
-  let cached =
-    match fp_before with
-    | None -> None
-    | Some fp ->
-      Stdlib.Mutex.protect series_cache_mu (fun () ->
-        match Hashtbl.find_opt series_cache key with
-        | Some entry
-          when Int.equal entry.write_gen gen_before
-               && same_series_fp entry.fp fp
-               && Int.equal entry.first_index first_index
-               && Int.equal entry.bucket_count bucket_count
-               && since >= entry.since
-               && until >= entry.until
-               && (match entry.oldest_sample with
-                   | None -> true
-                   | Some ts -> since <= ts)
-               && (match entry.next_sample with
-                   | None -> true
-                   | Some ts -> until <= ts) ->
-          Some
-            { series = { entry.series with Tool_metrics_series.window }
-            ; next_change_at =
-                Tool_metrics_series.next_change_at
-                  window
-                  ~oldest_sample:entry.oldest_sample
-                  ~next_sample:entry.next_sample
-            }
-        | Some _ | None -> None)
+  let finish builder oldest_sample next_sample =
+    { since; until; first_index; oldest_sample; next_sample
+    ; series = Tool_metrics_series.finish ~max_callers builder }
   in
-  match cached with
-  | Some obs -> Ok obs
-  | None ->
+  let load db =
     let builder = Tool_metrics_series.builder window in
     let oldest = ref None in
-    let finish next_sample =
-      let series = Tool_metrics_series.finish ~max_callers builder in
-      let oldest_sample = !oldest in
-      ( series
-      , oldest_sample
-      , next_sample
-      , Tool_metrics_series.next_change_at window ~oldest_sample ~next_sample )
+    let* () = exec db ~operation:"begin series observation" "BEGIN" in
+    let rows =
+      let* _ =
+        read_series_rows db ~window ?tool_name (fun sample ->
+          let* () = Tool_metrics_series.add builder sample in
+          oldest := Some (match !oldest with None -> sample.ts | Some ts -> min ts sample.ts);
+          Ok ())
+      in
+      first_future_sample db ~until ?tool_name ()
     in
-    let observed =
-      match entry with
-      | None -> Ok (finish None)
-      | Some file ->
-        with_read_only_db ~path ~file (fun db ->
-          let* () = exec db ~operation:"begin series observation" "BEGIN" in
-          let result =
-            let* _ =
-              read_series_rows db ~window ?tool_name (fun sample ->
-                let* () = Tool_metrics_series.add builder sample in
-                oldest :=
-                  Some (match !oldest with None -> sample.ts | Some ts -> min ts sample.ts);
-                Ok ())
-            in
-            let* next_sample = first_future_sample db ~until ?tool_name () in
-            Ok (finish next_sample)
-          in
-          match result with
-          | Ok _ ->
-            let* () = exec db ~operation:"finish series observation" "COMMIT" in
-            result
-          | Error _ ->
-            ignore (exec db ~operation:"rollback series observation" "ROLLBACK");
-            result)
-    in
-    (match observed with
-     | Error _ as err ->
-       Stdlib.Mutex.protect series_cache_mu (fun () -> Hashtbl.remove series_cache key);
-       err
-     | Ok (series, oldest_sample, next_sample, next_change_at) ->
-       (match fp_before with
-        | Some fp when Int.equal (Atomic.get write_generation_counter) gen_before ->
-          (match Option.bind (Result.to_option (File.inspect path)) (inspect_series_fp path) with
-           | Some fp_after when same_series_fp fp fp_after ->
-             Stdlib.Mutex.protect series_cache_mu (fun () ->
-               if Int.equal (Atomic.get write_generation_counter) gen_before
-               then (
-                 if not (Hashtbl.mem series_cache key)
-                    && Hashtbl.length series_cache >= series_cache_max_entries
-                 then Hashtbl.clear series_cache;
-                 Hashtbl.replace series_cache key
-                   { write_gen = gen_before
-                   ; fp
-                   ; since
-                   ; until
-                   ; first_index
-                   ; bucket_count
-                   ; oldest_sample
-                   ; next_sample
-                   ; series
-                   }))
-           | Some _ | None -> ())
-        | Some _ | None -> ());
-       Ok { series; next_change_at })
+    match rows with
+    | Ok next ->
+      let* () = exec db ~operation:"finish series observation" "COMMIT" in
+      Ok (finish builder !oldest next)
+    | Error _ as error ->
+      ignore (exec db ~operation:"rollback series observation" "ROLLBACK");
+      error
+  in
+  let path = database_path ~masc_root in
+  let* entry = File.inspect ~follow:true path in
+  let* observed =
+    match entry with
+    | None -> Ok (finish (Tool_metrics_series.builder window) None None)
+    | Some file ->
+      let key = width, utc_offset_s, bucket_count, tool_name, max_callers in
+      Sqlite_read_cache.read series_cache ~path ~file ~key ~valid
+        ~cacheable:(Fun.const true) ~error:Fun.id ~load
+  in
+  Ok
+    { series = { observed.series with Tool_metrics_series.window }
+    ; next_change_at =
+        Tool_metrics_series.next_change_at window
+          ~oldest_sample:observed.oldest_sample ~next_sample:observed.next_sample
+    }
 ;;
 
 let read_series ~masc_root ~window ?tool_name ?max_callers () =

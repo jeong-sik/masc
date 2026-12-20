@@ -14,8 +14,6 @@ type summary = {
 }
 
 val database_path : masc_root:string -> string
-val write_generation : unit -> int
-(** Monotonic counter incremented after each committed write or reset. *)
 val insert :
   masc_root:string ->
   result_bytes:int ->

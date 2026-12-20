@@ -119,10 +119,10 @@ let mk_ask ~ask_id ~keeper_name ~asked_at ?context ?source_turn_ref ?task_id
     ?(continuation =
       ok_or_fail "continuation"
         (Keeper_continuation_channel.dashboard ~thread_id:"thread-gate-1"))
-    ~questions () =
+    ?discord_origin ~questions () =
   match
     Keeper_ask.ask ~ask_id ~keeper_name ~questions ?context ?source_turn_ref
-      ?task_id ?goal_id ~continuation ~asked_at ()
+      ?task_id ?goal_id ~continuation ?discord_origin ~asked_at ()
   with
   | Ok a -> a
   | Error err -> Alcotest.fail (Keeper_ask.invalid_ask_to_string err)
@@ -210,25 +210,36 @@ let test_keeper_asks_name_where_the_answer_returns () =
   let open Yojson.Safe.Util in
   with_workspace @@ fun ~base_path ~config ->
   let channel = ok_or_fail "channel" in
+  (* A question asked in a Discord conversation carries who may answer there;
+     [Keeper_ask.ask] refuses one without it, and one with it elsewhere. *)
   let routes =
     [ ( "KEEPER"
-      , channel (Keeper_continuation_channel.keeper ~keeper_name:"alpha") )
+      , channel (Keeper_continuation_channel.keeper ~keeper_name:"alpha")
+      , None )
     ; ( "SLACK_DIRECT_MESSAGE"
       , channel
           (Keeper_continuation_channel.slack_direct_message
              ~sender_team_id:(Some "T1") ~direct_messages_team_id:"T1"
              ~team_id:(Some "T1") ~channel_id:"D1" ~thread_ts:None
-             ~user_id:"U1") )
+             ~user_id:"U1")
+      , None )
     ; ( "SLACK_CONVERSATION"
       , channel
           (Keeper_continuation_channel.slack ~sender_team_id:(Some "T1")
              ~team_id:(Some "T1") ~channel_id:"C1"
-             ~thread_ts:(Some "1765960000.000100") ~user_id:"U1") )
-    ; ("ELSEWHERE", Keeper_continuation_channel.unrouted "no origin")
+             ~thread_ts:(Some "1765960000.000100") ~user_id:"U1")
+      , None )
+    ; ( "DISCORD_CONVERSATION"
+      , channel
+          (Keeper_continuation_channel.discord ~guild_id:(Some "G1")
+             ~channel_id:"D1" ~parent_channel_id:None ~thread_id:None
+             ~user_id:"U1" ())
+      , Some (Masc.Discord_ask_origin.Triggered_by "U1") )
+    ; ("ELSEWHERE", Keeper_continuation_channel.unrouted "no origin", None)
     ]
   in
   List.iter
-    (fun (expected, continuation) ->
+    (fun (expected, continuation, discord_origin) ->
       let question =
         mk_question ~id:"q1" ~header:"Deploy" ~prompt:"Deploy now?"
           ~mode:Keeper_ask.Single ~free_text:Keeper_ask.Choices_only
@@ -237,7 +248,7 @@ let test_keeper_asks_name_where_the_answer_returns () =
       ok_or_fail "record_ask"
         (Keeper_ask_store.record_ask ~base_path
            (mk_ask ~ask_id:expected ~keeper_name:"alpha" ~asked_at:1000.0
-              ~continuation ~questions:[ question ] ())))
+              ~continuation ?discord_origin ~questions:[ question ] ())))
     routes;
   let rows =
     exec_ok ~config ~reads_keeper:(fun k -> k = "alpha")
@@ -246,7 +257,7 @@ let test_keeper_asks_name_where_the_answer_returns () =
     |> member "data" |> member "keeperAsks" |> member "asks" |> to_list
   in
   Alcotest.(check (list (pair string string))) "each route is named"
-    (List.sort compare (List.map (fun (name, _) -> name, name) routes))
+    (List.sort compare (List.map (fun (name, _, _) -> name, name) routes))
     (List.sort compare
        (List.map
           (fun row ->

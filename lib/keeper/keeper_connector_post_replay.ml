@@ -1,3 +1,25 @@
+(* The field names of a connector post's approved input. The encoders, the
+   decoder and each form's allowed list name them from here, so the ordinary
+   post form and the question post form cannot spell one field two ways.
+   The file fields ([attachment_ids], [as_voice_message]) are
+   {!Keeper_surface_post}'s. *)
+module Field = struct
+  let connector = "connector"
+  let channel_id = "channel_id"
+  let content = "content"
+  let mention_user_ids = "mention_user_ids"
+  let reply_to_message_id = "reply_to_message_id"
+  let thread_ts = "thread_ts"
+  let blocks = "blocks"
+  let native_route = "native_route"
+  let ask_id = "ask_id"
+end
+
+let reply_fields = function
+  | None -> []
+  | Some message_id -> [ Field.reply_to_message_id, `String message_id ]
+;;
+
 let connector_post_gate_input ~connector ~channel_id ~content ~mention_user_ids
     ?thread_ts ?blocks ?reply_to_message_id
     ?(discord_files = Keeper_surface_post.Text_only)
@@ -5,17 +27,12 @@ let connector_post_gate_input ~connector ~channel_id ~content ~mention_user_ids
   let thread_ts_fields =
     match thread_ts with
     | None -> []
-    | Some thread_ts -> [ "thread_ts", `String thread_ts ]
+    | Some thread_ts -> [ Field.thread_ts, `String thread_ts ]
   in
   let block_fields =
     match blocks with
     | None -> []
-    | Some blocks -> [ "blocks", `List blocks ]
-  in
-  let reply_fields =
-    match reply_to_message_id with
-    | None -> []
-    | Some message_id -> [ "reply_to_message_id", `String message_id ]
+    | Some blocks -> [ Field.blocks, `List blocks ]
   in
   (* No fields for a text-only post, so its approved input is the one it was
      before files existed. *)
@@ -29,15 +46,31 @@ let connector_post_gate_input ~connector ~channel_id ~content ~mention_user_ids
       Keeper_surface_post.slack_files_to_fields slack_files
   in
   `Assoc
-    ([ "connector", `String connector
-     ; "channel_id", `String channel_id
-     ; "content", `String content
-     ; "mention_user_ids", Json_util.json_string_list mention_user_ids
+    ([ Field.connector, `String connector
+     ; Field.channel_id, `String channel_id
+     ; Field.content, `String content
+     ; Field.mention_user_ids, Json_util.json_string_list mention_user_ids
      ]
      @ thread_ts_fields
      @ block_fields
-     @ reply_fields
+     @ reply_fields reply_to_message_id
      @ attachment_fields)
+;;
+
+(* Marks a question post. Only [discord_ask_post_gate_input] writes it, and
+   keeper_surface_post refuses it in a Keeper's arguments, so an approved
+   input with it was made by masc's question path. *)
+let ask_id_field = Field.ask_id
+
+let discord_ask_post_gate_input ~ask_id ~channel_id ~content ?reply_to_message_id () =
+  `Assoc
+    ([ Field.connector, `String Keeper_surface_post.discord_label
+     ; Field.channel_id, `String channel_id
+     ; Field.content, `String content
+     ; Field.mention_user_ids, `List []
+     ]
+     @ reply_fields reply_to_message_id
+     @ [ Field.ask_id, `String ask_id ])
 ;;
 
 type connector_post_replay =
@@ -49,6 +82,13 @@ type connector_post_replay =
       ; content : string
       ; mention_user_ids : string list
       ; files : Keeper_surface_post.discord_files
+      ; reply_to_message_id : string option
+      }
+  | Replay_discord_ask_post of
+      { input : Yojson.Safe.t
+      ; ask_id : string
+      ; channel_id : string
+      ; content : string
       ; reply_to_message_id : string option
       }
   | Replay_slack_post of
@@ -143,19 +183,19 @@ let connector_post_replay_of_gate_input input =
   match input with
   | `Assoc fields ->
     let open Result.Syntax in
-    let* connector = required_string "connector" fields in
+    let* connector = required_string Field.connector fields in
     let connector_kind =
       Keeper_continuation_channel.kind_of_channel_word connector
     in
-    let* channel_id = required_string "channel_id" fields in
-    let* content = required_string "content" fields in
+    let* channel_id = required_string Field.channel_id fields in
+    let* content = required_string Field.content fields in
     (* [connector_post_gate_input] always writes the list (empty when there
        are no mentions), so an absent field is a malformed request. *)
-    let* mention_user_ids = required_string_list "mention_user_ids" fields in
+    let* mention_user_ids = required_string_list Field.mention_user_ids fields in
     let* validated_mention_user_ids =
       Keeper_surface_post.user_mentions_of_args
         ~surface:connector
-        (`Assoc [ "mention_user_ids", Json_util.json_string_list mention_user_ids ])
+        (`Assoc [ Field.mention_user_ids, Json_util.json_string_list mention_user_ids ])
     in
     let* mention_user_ids =
       if validated_mention_user_ids = mention_user_ids then Ok mention_user_ids
@@ -177,8 +217,8 @@ let connector_post_replay_of_gate_input input =
          false)
     then (
       let* () = reject_unknown
-        ~allowed:["connector";"channel_id";"content";"mention_user_ids";"native_route"] fields in
-      let* route = match List.filter (fun (name,_) -> name="native_route") fields with
+        ~allowed:[Field.connector;Field.channel_id;Field.content;Field.mention_user_ids;Field.native_route] fields in
+      let* route = match List.filter (fun (name,_) -> String.equal name Field.native_route) fields with
         | [(_,value)] -> Keeper_native_origin_reply.of_yojson value
         | [] | _::_ -> Error "approved native post requires one exact native_route" in
       if connector_kind <> Keeper_continuation_channel.kind_of_channel_word (Keeper_native_origin_reply.connector route)
@@ -187,49 +227,72 @@ let connector_post_replay_of_gate_input input =
       else Ok (Replay_native_post {input;route;content}))
     else if connector_kind = Keeper_continuation_channel.Kind_discord
     then (
-      let* () =
-        reject_unknown
-          ~allowed:
-            [ "connector"; "channel_id"; "content"; "mention_user_ids"
-            ; "attachment_ids"; "as_voice_message"; "reply_to_message_id"
-            ]
-          fields
-      in
-      let* reply_to_message_id = optional_string "reply_to_message_id" fields in
-      let* validated_reply =
-        Keeper_surface_post.reply_to_message_id_of_args
-          ~surface:connector
-          (`Assoc
-              (Option.to_list
-                 (Option.map (fun id -> "reply_to_message_id", `String id) reply_to_message_id)))
-      in
-      let* () =
-        if validated_reply = reply_to_message_id then Ok ()
+      let reply_to_message_id () =
+        let* reply_to_message_id = optional_string Field.reply_to_message_id fields in
+        let* validated_reply =
+          Keeper_surface_post.reply_to_message_id_of_args
+            ~surface:connector
+            (`Assoc (reply_fields reply_to_message_id))
+        in
+        if validated_reply = reply_to_message_id then Ok reply_to_message_id
         else Error "approved connector_post reply_to_message_id is not canonical"
       in
-      let* files =
-        Keeper_surface_post.discord_files_of_fields fields
-        |> Result.map_error (fun detail -> "approved connector_post " ^ detail)
-      in
-      Ok
-        (Replay_discord_post
-           { input; channel_id; content; mention_user_ids; files; reply_to_message_id }))
+      if List.mem_assoc Field.ask_id fields
+      then (
+        (* A question post: what [discord_ask_post_gate_input] writes and
+           nothing else. *)
+        let* () =
+          reject_unknown
+            ~allowed:
+              [ Field.connector; Field.channel_id; Field.content; Field.mention_user_ids
+              ; Field.reply_to_message_id; Field.ask_id
+              ]
+            fields
+        in
+        let* ask_id = required_string Field.ask_id fields in
+        let* () =
+          match mention_user_ids with
+          | [] -> Ok ()
+          | _ :: _ -> Error "approved question post must mention no one"
+        in
+        let* reply_to_message_id = reply_to_message_id () in
+        Ok
+          (Replay_discord_ask_post
+             { input; ask_id; channel_id; content; reply_to_message_id }))
+      else (
+        let* () =
+          reject_unknown
+            ~allowed:
+              ([ Field.connector; Field.channel_id; Field.content; Field.mention_user_ids
+               ; Field.reply_to_message_id
+               ]
+               @ Keeper_surface_post.discord_file_keys)
+            fields
+        in
+        let* reply_to_message_id = reply_to_message_id () in
+        let* files =
+          Keeper_surface_post.discord_files_of_fields fields
+          |> Result.map_error (fun detail -> "approved connector_post " ^ detail)
+        in
+        Ok
+          (Replay_discord_post
+             { input; channel_id; content; mention_user_ids; files; reply_to_message_id })))
     else if connector_kind = Keeper_continuation_channel.Kind_slack
     then (
       let* () =
         reject_unknown
           ~allowed:
-            [ "connector"
-            ; "channel_id"
-            ; "thread_ts"
-            ; "content"
-            ; "blocks"
-            ; "mention_user_ids"
+            [ Field.connector
+            ; Field.channel_id
+            ; Field.thread_ts
+            ; Field.content
+            ; Field.blocks
+            ; Field.mention_user_ids
             ; "attachment_ids"
             ]
           fields
       in
-      let* thread_ts = optional_string "thread_ts" fields in
+      let* thread_ts = optional_string Field.thread_ts fields in
       let* files =
         Keeper_surface_post.slack_files_of_fields fields
         |> Result.map_error (fun detail -> "approved connector_post " ^ detail)
@@ -237,7 +300,7 @@ let connector_post_replay_of_gate_input input =
       match
         List.filter_map
           (fun (name, value) ->
-             if String.equal name "blocks" then Some value else None)
+             if String.equal name Field.blocks then Some value else None)
           fields
       with
       | [ `List blocks ] ->
@@ -274,7 +337,7 @@ let connector_post_replay_of_gate_input input =
 
 let connector_post_replay_target = function
   | Replay_native_post {route;_} -> Keeper_surface_post.To_native route
-  | Replay_discord_post { channel_id; _ } ->
+  | Replay_discord_post { channel_id; _ } | Replay_discord_ask_post { channel_id; _ } ->
     Keeper_surface_post.To_discord { channel_id }
   | Replay_slack_post { channel_id; thread_ts; blocks; files; _ } ->
     Keeper_surface_post.To_slack
@@ -316,6 +379,15 @@ let connector_post_call_summary replay =
     in
     Option.map
       (fun summary -> summary ^ files)
+      (line ~connector:Keeper_surface_post.discord_label ~channel_id ~content)
+  | Replay_discord_ask_post { ask_id; channel_id; content; reply_to_message_id; _ } ->
+    let channel_id =
+      match reply_to_message_id with
+      | None -> channel_id
+      | Some message_id -> Printf.sprintf "%s reply to %s" channel_id message_id
+    in
+    Option.map
+      (fun summary -> Printf.sprintf "%s (question %s)" summary ask_id)
       (line ~connector:Keeper_surface_post.discord_label ~channel_id ~content)
   | Replay_slack_post { channel_id; content; files; _ } ->
     let files_suffix =

@@ -56,6 +56,13 @@ type connector_post_replay = Keeper_connector_post_replay.connector_post_replay 
       ; files : Keeper_surface_post.discord_files
       ; reply_to_message_id : string option
       }
+  | Replay_discord_ask_post of
+      { input : Yojson.Safe.t
+      ; ask_id : string
+      ; channel_id : string
+      ; content : string
+      ; reply_to_message_id : string option
+      }
   | Replay_slack_post of
       { input : Yojson.Safe.t
       ; channel_id : string

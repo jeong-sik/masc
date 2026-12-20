@@ -872,7 +872,7 @@ let test_large_connector_post_preserves_exact_durable_request () =
       [ "U123ABC" ] mention_user_ids;
     Alcotest.check Alcotest.bool "text-only slack post has no files" true
       (files = Masc.Keeper_surface_post.Slack_text_only)
-  | Ok (Replay_native_post _ | Replay_discord_post _) ->
+  | Ok (Replay_native_post _ | Replay_discord_post _ | Replay_discord_ask_post _) ->
     Alcotest.fail "Slack request decoded as Discord"
   | Error detail -> Alcotest.fail detail
 ;;
@@ -900,7 +900,7 @@ let test_slack_connector_post_retains_thread_ts () =
       "thread coordinate retained"
       (Some "1700000000.000100")
       thread_ts
-  | Ok (Replay_native_post _ | Replay_discord_post _) ->
+  | Ok (Replay_native_post _ | Replay_discord_post _ | Replay_discord_ask_post _) ->
     Alcotest.fail "Slack request decoded as Discord"
   | Error detail -> Alcotest.fail detail
 ;;
@@ -926,7 +926,7 @@ let test_slack_connector_post_retains_attachment_ids () =
   | Ok (Replay_slack_post { files; _ }) ->
     Alcotest.check Alcotest.bool "attachment_ids retained on Slack replay" true
       (files = Masc.Keeper_surface_post.Slack_files (att_id, []))
-  | Ok (Replay_native_post _ | Replay_discord_post _) ->
+  | Ok (Replay_native_post _ | Replay_discord_post _ | Replay_discord_ask_post _) ->
     Alcotest.fail "Slack request decoded as another connector"
   | Error detail -> Alcotest.fail detail
 ;;

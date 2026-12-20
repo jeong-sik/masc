@@ -788,11 +788,12 @@ Proof.
 Qed.
 End Wake.
 
-(** A pending Slack approval can only arrive in its own selected cohort. *)
-Definition allow_peek (slack_batch slack_grant : bool) :=
-  negb (slack_batch || slack_grant).
+(** A pending Slack or Discord approval can only arrive in its own selected
+    cohort. *)
+Definition allow_peek (conversation_batch conversation_grant : bool) :=
+  negb (conversation_batch || conversation_grant).
 
-Theorem peek_has_no_slack a b : allow_peek a b = true -> a = false /\ b = false.
+Theorem peek_has_no_conversation a b : allow_peek a b = true -> a = false /\ b = false.
 Proof. destruct a,b; simpl; intuition discriminate. Qed.
 
 (** A panel question is sealed once. A worker read can become obsolete

@@ -83,6 +83,11 @@ type invalid_ask =
   | Keeper_name_blank
   | No_questions
   | Duplicate_question_ids of string list
+  | Discord_origin_missing
+      (** The answer returns to a Discord conversation, and nothing says who
+          there may answer. *)
+  | Discord_origin_outside_discord
+      (** A Discord origin on a question whose answer returns elsewhere. *)
 
 type ask = private {
   ask_id : string;
@@ -100,6 +105,11 @@ type ask = private {
   continuation : Keeper_continuation_channel.t;
       (** Where the answer is delivered back. [Unrouted] records that the
           origin could not be determined rather than picking a default. *)
+  discord_origin : Discord_ask_origin.t option;
+      (** Who may answer in Discord. [Some] exactly when [continuation] is a
+          Discord conversation. The record carries it because who may answer
+          is the answer's authority, and the Discord message that shows the
+          question is only a projection of this record. *)
   asked_at : float;
 }
 
@@ -112,9 +122,12 @@ val ask :
   ?task_id:string ->
   ?goal_id:string ->
   continuation:Keeper_continuation_channel.t ->
+  ?discord_origin:Discord_ask_origin.t ->
   asked_at:float ->
   unit ->
   (ask, invalid_ask) result
+(** Refuses a Discord [continuation] without [discord_origin], and a
+    [discord_origin] with any other [continuation]. *)
 
 (** {1 Answers} *)
 

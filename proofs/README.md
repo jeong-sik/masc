@@ -255,14 +255,15 @@ goes on after the join (`unknown_send_wakes_room`).
 [Grant](keeper_fork/Composition.v) follows a resolved approval that still
 waits in the queue. A [heartbeat](../lib/keeper/keeper_heartbeat_loop.ml) turn
 that took no approval's row looks only at the first ready one. It carries that
-approval when the warm-up is over, the approval is not a Slack one, and none
-of the turn's rows came from Slack or reports a finished fork. When the turn
+approval when the warm-up is over, the approval is not a Slack or Discord one,
+and none of the turn's rows came from a Slack or Discord conversation or
+reports a finished fork. When the turn
 completes, stops at a checkpoint or fails after the provider answered, it
 records the approvals that it carried. An approved call with no recorded
 outcome yet is left out, and any other end records none (`recorded_iff`).
 `borrowed_iff` says exactly when such a turn records that first approval.
-`slack_approval_needs_its_row` shows that a heartbeat turn records a Slack
-approval only when it took that approval's own row. `carried` and `recorded`
+`conversation_approval_needs_its_row` shows that a heartbeat turn records a
+Slack or Discord approval only when it took that approval's own row. `carried` and `recorded`
 are written by hand too, and were checked against the code only by reading.
 
 The timeline proof models a growing history. A new pocket preserves the

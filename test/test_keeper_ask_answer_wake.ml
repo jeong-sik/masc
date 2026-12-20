@@ -445,28 +445,51 @@ let answer_as_the_route ~base_path ~keeper_name ~ask_id ~now =
 (* One question from a running turn: the real tool handler records it, the
    answer route commits the pointer, and the turn that pointer wakes reads its
    channel from the pointer alone. *)
-let ask_result_in_turn ~config ~keeper_name ?continuation_channel () =
+(* [turn_kind] is what the run sets before its first request: a Discord
+   chat operation's turn is [Direct], a turn the event queue woke is
+   [Autonomous]. *)
+let ask_call_in_turn ~config ~keeper_name ?continuation_channel ?turn_kind () =
   let publication_recovery : Keeper_publication_recovery_availability.turn_context =
     { provider = Keeper_publication_recovery_availability.non_runtime_provider; keeper_name } in
+  let source_context () =
+    Option.map
+      (fun turn_kind ->
+         { Keeper_tool_call_log_context.empty_turn_context with turn_kind = Some turn_kind })
+      turn_kind in
   let handler = Keeper_tools_agent_core_handler.make_keeper_tool_handler ~principal:None
       ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
       ~name:"masc_ask" ~input_schema:Tool_schemas_operator_surface.ask.Masc_domain.input_schema
       ~config ~meta ~publication_recovery
       ~ctx_snapshot:(Keeper_context_runtime.create ~eio:false ~system_prompt:"Ask channel fixture")
-      ~keeper_turn_id:(fun () -> Some 1)
+      ~keeper_turn_id:(fun () -> Some 1) ~source_context
       ?continuation_channel () in
-  let result = handler (`Assoc
+  handler (`Assoc
       [ "questions", `List [ `Assoc
           [ "header", `String "deploy"; "prompt", `String "Deploy now?"; "mode", `String "single"
           ; "choices", `List [ `Assoc [ "label", `String "yes" ]; `Assoc [ "label", `String "no" ] ]
-          ] ] ]) in
+          ] ] ])
+;;
+
+let ask_result_in_turn ~config ~keeper_name ?continuation_channel ?turn_kind () =
+  let result = ask_call_in_turn ~config ~keeper_name ?continuation_channel ?turn_kind () in
   check bool "the question is recorded" true (Tool_result.is_success result);
   Tool_result.message result |> Yojson.Safe.from_string
 ;;
 
-let ask_in_turn ~config ~keeper_name ?continuation_channel () =
-  ask_result_in_turn ~config ~keeper_name ?continuation_channel ()
+let ask_in_turn ~config ~keeper_name ?continuation_channel ?turn_kind () =
+  ask_result_in_turn ~config ~keeper_name ?continuation_channel ?turn_kind ()
   |> Yojson.Safe.Util.member "ask_id" |> Yojson.Safe.Util.to_string
+;;
+
+let ask_status_row ~config ~keeper_name ~ask_id =
+  let status = Mcp_tool_runtime_ask.handle_ask_status ~tool_name:"masc_ask_status"
+      ~start_time:(Tool_timing.start ())
+      { Mcp_tool_runtime_ask.config; agent_name = keeper_name
+      ; arguments = `Assoc [ "ask_id", `String ask_id ] }
+    |> Option.get |> Tool_result.message |> Yojson.Safe.from_string in
+  match Yojson.Safe.Util.(status |> member "asks" |> to_list) with
+  | [ row ] -> row
+  | rows -> fail (Printf.sprintf "expected one status row, got %d" (List.length rows))
 ;;
 
 let channel_after_answer ~base_path ~keeper_name ~ask_id =
@@ -508,9 +531,10 @@ let test_an_answer_returns_to_the_slack_conversation_that_asked () =
          "keeper_surface_post with surface slack")
 ;;
 
-(* Only a Slack answer gets a turn of its conversation alone, so only a Slack
-   conversation is recorded; these answers come back as the Keeper's own
-   work, the delegated turn's to the Keeper that asked and not its caller. *)
+(* Only a Slack or Discord answer gets a turn of its conversation alone, so
+   only those conversations are recorded; these answers come back as the
+   Keeper's own work, the delegated turn's to the Keeper that asked and not
+   its caller. *)
 let test_an_answer_from_elsewhere_returns_to_the_keeper () =
   with_persistence @@ fun config ensure_keeper ->
   ensure_keeper "alpha";
@@ -526,9 +550,6 @@ let test_an_answer_from_elsewhere_returns_to_the_keeper () =
     [ "a turn with no channel", None
     ; "a dashboard turn"
       , Some (Keeper_continuation_channel.dashboard ~thread_id:"dashboard-thread" |> Result.get_ok)
-    ; "a Discord turn"
-      , Some (Keeper_continuation_channel.discord ~guild_id:(Some "1") ~channel_id:"2"
-                ~parent_channel_id:None ~thread_id:None ~user_id:"3" () |> Result.get_ok)
     ; "a turn another Keeper delegated"
       , Some (Keeper_continuation_channel.keeper ~keeper_name:"beta" |> Result.get_ok)
     ; "an unrouted turn", Some (Keeper_continuation_channel.unrouted "no originating connector")
@@ -583,8 +604,12 @@ let test_a_question_asked_in_slack_goes_to_that_thread_through_the_gate () =
   holding_every_post config @@ fun () ->
   with_slack_app ~keeper_name:"alpha" @@ fun () ->
   let open Yojson.Safe.Util in
+  (* A chat turn, as the Slack connector starts one: its kind is set, so a
+     Discord origin read off this conversation would refuse the question. *)
   let result =
-    ask_result_in_turn ~config ~keeper_name:"alpha" ~continuation_channel:(slack_thread ()) () in
+    ask_result_in_turn ~config ~keeper_name:"alpha" ~continuation_channel:(slack_thread ())
+      ~turn_kind:Turn_record.Direct () in
+  check bool "no Discord post for a Slack question" true (member "discord_post" result = `Null);
   let outcome = member "slack_post" result in
   if member "state" outcome <> `String "waiting_for_approval" then
     fail ("the post does not wait for an operator: " ^ Yojson.Safe.to_string outcome);
@@ -626,14 +651,170 @@ let test_a_question_asked_elsewhere_is_not_posted () =
   ignore (Masc_test_deps.init_unified_tool_registry ());
   holding_every_post config @@ fun () ->
   with_slack_app ~keeper_name:"alpha" @@ fun () ->
-  List.iter (fun (asked_from, continuation_channel) ->
-      let result = ask_result_in_turn ~config ~keeper_name:"alpha" ?continuation_channel () in
-      check bool asked_from true (Yojson.Safe.Util.member "slack_post" result = `Null))
-    [ "a turn with no channel", None
-    ; "a dashboard turn"
-      , Some (Keeper_continuation_channel.dashboard ~thread_id:"dashboard-thread" |> Result.get_ok)
-    ];
+  List.iter (fun turn_kind ->
+      List.iter (fun (asked_from, continuation_channel) ->
+          let result =
+            ask_result_in_turn ~config ~keeper_name:"alpha" ?continuation_channel ~turn_kind () in
+          check bool (asked_from ^ ": no Slack post") true
+            (Yojson.Safe.Util.member "slack_post" result = `Null);
+          check bool (asked_from ^ ": no Discord post") true
+            (Yojson.Safe.Util.member "discord_post" result = `Null))
+        [ "a turn with no channel", None
+        ; "a dashboard turn"
+          , Some (Keeper_continuation_channel.dashboard ~thread_id:"dashboard-thread" |> Result.get_ok)
+        ])
+    [ Turn_record.Direct; Turn_record.Autonomous ];
   check int "no post waits" 0 (List.length (pending_posts ~base_path:config.Workspace.base_path))
+;;
+
+(* A Discord conversation that asked: a reply to the message that led to the
+   question, in a channel bound to the asking Keeper. *)
+let discord_channel_id = "123456789012345678"
+let discord_asker = "623456789012345678"
+let discord_message = "400000000000000001"
+
+let discord_conversation () =
+  Keeper_continuation_channel.discord ~guild_id:(Some "523456789012345678")
+    ~channel_id:discord_channel_id ~parent_channel_id:None ~thread_id:None
+    ~reply_to_message_id:discord_message ~user_id:discord_asker ()
+  |> Result.get_ok
+;;
+
+let with_discord_binding config f =
+  let base_path = config.Workspace.base_path in
+  Masc_test_deps.with_workspace base_path @@ fun () ->
+  let dir = Common.connector_state_dir_of_base ~base_path Common.Connector_discord in
+  Fs_compat.mkdir_p dir;
+  Fs_compat.save_file (Filename.concat dir Common.connector_bindings_filename)
+    (Yojson.Safe.to_string
+       (Channel_gate_discord_binding.encode
+          [ { Channel_gate_discord_binding.target = Channel discord_channel_id
+            ; keeper_name = "alpha"
+            ; stance = Channel_gate_discord_binding.default_stance
+            } ]));
+  f ()
+;;
+
+(* A trigger-passed Discord chat turn records its conversation and the person
+   who called the Keeper; the operator's answer on the dashboard wakes a turn
+   in that channel. *)
+let test_an_answer_returns_to_the_discord_conversation_that_asked () =
+  with_persistence @@ fun config ensure_keeper ->
+  ensure_keeper "alpha";
+  ignore (Masc_test_deps.init_unified_tool_registry ());
+  let base_path = config.Workspace.base_path in
+  Masc_test_deps.with_workspace base_path @@ fun () ->
+  let conversation = discord_conversation () in
+  let ask_id =
+    ask_in_turn ~config ~keeper_name:"alpha" ~continuation_channel:conversation
+      ~turn_kind:Turn_record.Direct () in
+  let row = ask_status_row ~config ~keeper_name:"alpha" ~ask_id in
+  check bool "the status names the Discord conversation" true
+    (Yojson.Safe.equal (Yojson.Safe.Util.member "continuation" row)
+       (Keeper_continuation_channel.to_yojson conversation));
+  check bool "and the person who called the Keeper" true
+    (Yojson.Safe.equal (Yojson.Safe.Util.member "discord_origin" row)
+       (Discord_ask_origin.to_yojson (Discord_ask_origin.Triggered_by discord_asker)));
+  match channel_after_answer ~base_path ~keeper_name:"alpha" ~ask_id with
+  | None -> fail "the woken turn has no channel"
+  | Some channel ->
+    check bool "the woken turn is in the Discord channel that asked" true
+      (Keeper_continuation_channel.same_route channel conversation);
+    check bool "and hears how to post there" true
+      (String_util.contains_substring
+         (Keeper_wake_reply_delivery.render ~origin_channel:(Some channel))
+         "keeper_surface_post with surface discord")
+;;
+
+(* A turn the event queue woke was not called by anyone in Discord, and a
+   turn whose kind the run never set names no one: that question is refused
+   rather than recorded with a guessed origin. *)
+let test_a_woken_turn_asks_in_discord_for_no_one () =
+  with_persistence @@ fun config ensure_keeper ->
+  ensure_keeper "alpha";
+  ignore (Masc_test_deps.init_unified_tool_registry ());
+  let base_path = config.Workspace.base_path in
+  Masc_test_deps.with_workspace base_path @@ fun () ->
+  let ask_id =
+    ask_in_turn ~config ~keeper_name:"alpha" ~continuation_channel:(discord_conversation ())
+      ~turn_kind:Turn_record.Autonomous () in
+  check bool "a woken turn's question names no one" true
+    (Yojson.Safe.equal
+       (Yojson.Safe.Util.member "discord_origin" (ask_status_row ~config ~keeper_name:"alpha" ~ask_id))
+       (Discord_ask_origin.to_yojson Discord_ask_origin.Not_triggered));
+  let unknown =
+    ask_call_in_turn ~config ~keeper_name:"alpha" ~continuation_channel:(discord_conversation ()) () in
+  check bool "a turn of unknown kind cannot ask in Discord" false (Tool_result.is_success unknown);
+  check int "only the woken turn's question is on record" 1
+    (Keeper_ask_store.open_ask_count ~base_path ~keeper_name:"alpha")
+;;
+
+(* masc posts the question, not the Keeper. With every post held for an
+   operator, it waits in the question-post form: the approval carries the
+   question's id, and nothing was sent. The approval reads back as a question
+   post with the same text. *)
+let test_a_question_asked_in_discord_goes_to_that_channel_through_the_gate () =
+  with_persistence @@ fun config ensure_keeper ->
+  ensure_keeper "alpha";
+  ignore (Masc_test_deps.init_unified_tool_registry ());
+  let base_path = config.Workspace.base_path in
+  holding_every_post config @@ fun () ->
+  with_discord_binding config @@ fun () ->
+  let open Yojson.Safe.Util in
+  let result =
+    ask_result_in_turn ~config ~keeper_name:"alpha" ~continuation_channel:(discord_conversation ())
+      ~turn_kind:Turn_record.Direct () in
+  let ask_id = result |> member "ask_id" |> to_string in
+  let outcome = member "discord_post" result in
+  if member "state" outcome <> `String "waiting_for_approval" then
+    fail ("the post does not wait for an operator: " ^ Yojson.Safe.to_string outcome);
+  check bool "and for which approval" true (member "approval_id" outcome <> `Null);
+  check bool "the Slack field stays out" true (member "slack_post" result = `Null);
+  let text = "질문이 있어요. 대시보드에서 답해 주세요.\n\n**deploy**\n\nDeploy now?\n\n- yes\n- no" in
+  (match pending_posts ~base_path with
+   | [ input ] ->
+     check string "to the conversation that asked" discord_channel_id
+       (input |> member "channel_id" |> to_string);
+     check string "as a reply to the message that led to it" discord_message
+       (input |> member "reply_to_message_id" |> to_string);
+     check string "the question as it was recorded" text (input |> member "content" |> to_string);
+     check string "marked as that question's post" ask_id (input |> member "ask_id" |> to_string);
+     check bool "naming no one" true (input |> member "mention_user_ids" = `List []);
+     (match Keeper_connector_post_replay.connector_post_replay_of_gate_input input with
+      | Ok (Keeper_connector_post_replay.Replay_discord_ask_post replay) ->
+        check string "the approval reads back as that question's post" ask_id replay.ask_id;
+        check string "with the same text" text replay.content;
+        check (option string) "and the same reply" (Some discord_message) replay.reply_to_message_id
+      | Ok
+          ( Keeper_connector_post_replay.Replay_native_post _
+          | Keeper_connector_post_replay.Replay_discord_post _
+          | Keeper_connector_post_replay.Replay_slack_post _ ) ->
+        fail "the approval reads back as a Keeper's own post"
+      | Error detail -> fail detail)
+   | inputs -> fail (Printf.sprintf "expected one held post, got %d" (List.length inputs)));
+  check int "the question is open meanwhile" 1
+    (Keeper_ask_store.open_ask_count ~base_path ~keeper_name:"alpha")
+;;
+
+let test_a_question_discord_cannot_show_is_still_recorded () =
+  with_persistence @@ fun config ensure_keeper ->
+  ensure_keeper "alpha";
+  ignore (Masc_test_deps.init_unified_tool_registry ());
+  let base_path = config.Workspace.base_path in
+  holding_every_post config @@ fun () ->
+  Masc_test_deps.with_workspace base_path @@ fun () ->
+  let open Yojson.Safe.Util in
+  let outcome =
+    ask_result_in_turn ~config ~keeper_name:"alpha" ~continuation_channel:(discord_conversation ())
+      ~turn_kind:Turn_record.Direct ()
+    |> member "discord_post" in
+  check string "the Keeper hears that nothing was posted" "not_posted"
+    (outcome |> member "state" |> to_string);
+  check bool "and why" true (outcome |> member "detail" |> to_string |> String.trim <> "");
+  check int "no one is asked to approve a post that cannot go" 0
+    (List.length (pending_posts ~base_path));
+  check int "the question is on record" 1
+    (Keeper_ask_store.open_ask_count ~base_path ~keeper_name:"alpha")
 ;;
 
 let test_the_message_shows_the_whole_question () =
@@ -1298,6 +1479,14 @@ let () =
             test_a_question_slack_cannot_show_is_still_recorded
         ; test_case "a question asked elsewhere is not posted" `Quick
             test_a_question_asked_elsewhere_is_not_posted
+        ; test_case "an answer returns to the Discord conversation that asked" `Quick
+            test_an_answer_returns_to_the_discord_conversation_that_asked
+        ; test_case "a woken turn asks in Discord for no one" `Quick
+            test_a_woken_turn_asks_in_discord_for_no_one
+        ; test_case "a question asked in Discord goes to that channel through the Gate" `Quick
+            test_a_question_asked_in_discord_goes_to_that_channel_through_the_gate
+        ; test_case "a question Discord cannot show is still recorded" `Quick
+            test_a_question_discord_cannot_show_is_still_recorded
         ; test_case "the message shows the whole question" `Quick
             test_the_message_shows_the_whole_question
         ; test_case "the Keeper hears what became of the post" `Quick

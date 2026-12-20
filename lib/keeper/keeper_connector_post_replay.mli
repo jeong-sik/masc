@@ -9,6 +9,18 @@ type connector_post_replay =
       ; files : Keeper_surface_post.discord_files
       ; reply_to_message_id : string option
       }
+  | Replay_discord_ask_post of
+      { input : Yojson.Safe.t
+      ; ask_id : string
+      ; channel_id : string
+      ; content : string
+      ; reply_to_message_id : string option
+      }
+      (** masc's post of a recorded question to the Discord conversation its
+          answer returns to (RFC a-keeper-asks-in-discord-and-edits-its-own-post
+          D2). It is not a Keeper's post: [ask_id] marks it, and only
+          {!discord_ask_post_gate_input} writes that field. It mentions no one
+          and carries no file. *)
   | Replay_slack_post of
       { input : Yojson.Safe.t
       ; channel_id : string
@@ -29,8 +41,20 @@ val connector_post_gate_input :
     add the fields {!Keeper_surface_post.discord_files_to_fields} /
     {!Keeper_surface_post.slack_files_to_fields} name; a text-only post has
     none. *)
+val ask_id_field : string
+(** The field that marks a question post's approved input. A Keeper's own
+    post never carries it. *)
+
+val discord_ask_post_gate_input :
+  ask_id:string -> channel_id:string -> content:string ->
+  ?reply_to_message_id:string -> unit -> Yojson.Safe.t
+(** The approved input of a question post: a Discord post with no mention and
+    no file, and the [ask_id] of the question it shows. *)
+
 val connector_post_replay_of_gate_input :
   Yojson.Safe.t -> (connector_post_replay, string) result
+(** A Discord input with an [ask_id] is a question post and is read only in
+    the {!discord_ask_post_gate_input} form. *)
 val connector_post_replay_target :
   connector_post_replay -> Keeper_surface_post.post_target
 val connector_post_call_summary : connector_post_replay -> string option

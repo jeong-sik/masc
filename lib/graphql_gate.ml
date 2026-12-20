@@ -35,12 +35,15 @@ type ask_scope =
    dashboard cannot see that conversation, and one that is not a direct message
    has other readers. The route marks only direct messages: a channel, a group
    DM and the app's Home tab all come without the mark, so they share one name.
-   [masc_ask] records only the asking Keeper or a Slack conversation; any other
-   route a row holds is named as such rather than shown as one of those. *)
+   A Discord route carries no such mark, so every Discord conversation is named
+   as one with other readers. [masc_ask] records only the asking Keeper, a Slack
+   conversation or a Discord conversation; any other route a row holds is named
+   as such rather than shown as one of those. *)
 type ask_returns_to =
   | Returns_to_keeper
   | Returns_to_slack_direct_message
   | Returns_to_slack_conversation
+  | Returns_to_discord_conversation
   | Returns_elsewhere
 
 let ask_returns_to (ask : Keeper_ask.ask) =
@@ -50,7 +53,8 @@ let ask_returns_to (ask : Keeper_ask.ask) =
       Returns_to_slack_direct_message
   | Keeper_continuation_channel.Slack { direct_messages_team_id = None; _ } ->
       Returns_to_slack_conversation
-  | Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Discord _
+  | Keeper_continuation_channel.Discord _ -> Returns_to_discord_conversation
+  | Keeper_continuation_channel.Dashboard _
   | Keeper_continuation_channel.Telegram _ | Keeper_continuation_channel.Imessage _
   | Keeper_continuation_channel.Gate _ | Keeper_continuation_channel.Unrouted _ ->
       Returns_elsewhere
@@ -1727,6 +1731,8 @@ let make_fields (type ctx)
         ; Schema.enum_value "SLACK_DIRECT_MESSAGE"
             ~value:Returns_to_slack_direct_message
         ; Schema.enum_value "SLACK_CONVERSATION" ~value:Returns_to_slack_conversation
+        ; Schema.enum_value "DISCORD_CONVERSATION"
+            ~value:Returns_to_discord_conversation
         ; Schema.enum_value "ELSEWHERE" ~value:Returns_elsewhere
         ]
   in

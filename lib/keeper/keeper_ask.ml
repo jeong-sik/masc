@@ -86,6 +86,8 @@ type invalid_ask =
   | Keeper_name_blank
   | No_questions
   | Duplicate_question_ids of string list
+  | Discord_origin_missing
+  | Discord_origin_outside_discord
 
 type ask = {
   ask_id : string;
@@ -96,30 +98,53 @@ type ask = {
   task_id : string option;
   goal_id : string option;
   continuation : Keeper_continuation_channel.t;
+  discord_origin : Discord_ask_origin.t option;
   asked_at : float;
 }
 
+(* Who may answer in Discord belongs to a question that returns to Discord,
+   and to no other. *)
+let check_discord_origin continuation discord_origin =
+  match (continuation, discord_origin) with
+  | Keeper_continuation_channel.Discord _, Some _ -> Ok ()
+  | Keeper_continuation_channel.Discord _, None -> Error Discord_origin_missing
+  | ( ( Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Slack _
+      | Keeper_continuation_channel.Telegram _ | Keeper_continuation_channel.Imessage _
+      | Keeper_continuation_channel.Gate _ | Keeper_continuation_channel.Keeper _
+      | Keeper_continuation_channel.Unrouted _ ),
+      None ) ->
+      Ok ()
+  | ( ( Keeper_continuation_channel.Dashboard _ | Keeper_continuation_channel.Slack _
+      | Keeper_continuation_channel.Telegram _ | Keeper_continuation_channel.Imessage _
+      | Keeper_continuation_channel.Gate _ | Keeper_continuation_channel.Keeper _
+      | Keeper_continuation_channel.Unrouted _ ),
+      Some _ ) ->
+      Error Discord_origin_outside_discord
+
 let ask ~ask_id ~keeper_name ~questions ?context ?source_turn_ref ?task_id ?goal_id
-    ~continuation ~asked_at () =
+    ~continuation ?discord_origin ~asked_at () =
   if is_blank ask_id then Error Ask_id_blank
   else if is_blank keeper_name then Error Keeper_name_blank
   else if questions = [] then Error No_questions
   else
     match duplicates_of (List.map (fun q -> q.question_id) questions) with
+    | _ :: _ as dups -> Error (Duplicate_question_ids dups)
     | [] ->
-        Ok
-          {
-            ask_id;
-            keeper_name;
-            questions;
-            context;
-            source_turn_ref;
-            task_id;
-            goal_id;
-            continuation;
-            asked_at;
-          }
-    | dups -> Error (Duplicate_question_ids dups)
+        Result.map
+          (fun () ->
+            {
+              ask_id;
+              keeper_name;
+              questions;
+              context;
+              source_turn_ref;
+              task_id;
+              goal_id;
+              continuation;
+              discord_origin;
+              asked_at;
+            })
+          (check_discord_origin continuation discord_origin)
 
 (* {1 Answers} *)
 
@@ -312,6 +337,10 @@ let invalid_ask_to_string = function
   | Keeper_name_blank -> "keeper_name is blank"
   | No_questions -> "ask carries no questions"
   | Duplicate_question_ids ids -> "duplicate question_id: " ^ String.concat ", " ids
+  | Discord_origin_missing ->
+      "a question asked in a Discord conversation needs its Discord origin"
+  | Discord_origin_outside_discord ->
+      "a Discord origin belongs only to a question asked in a Discord conversation"
 
 let invalid_answer_to_string = function
   | Unknown_question { question_id } -> "unknown question_id: " ^ question_id
@@ -353,6 +382,11 @@ let source_turn_ref_option_field json =
   match member "source_turn_ref" json with
   | None | Some `Null -> Ok None
   | Some value -> Ids.Turn_ref.of_yojson value |> Result.map Option.some
+
+let discord_origin_option_field json =
+  match member "discord_origin" json with
+  | None | Some `Null -> Ok None
+  | Some value -> Discord_ask_origin.of_yojson value |> Result.map Option.some
 
 let float_field key json =
   match member key json with
@@ -455,6 +489,8 @@ let ask_to_json a =
       ("task_id", string_option_to_json a.task_id);
       ("goal_id", string_option_to_json a.goal_id);
       ("continuation", Keeper_continuation_channel.to_yojson a.continuation);
+      ("discord_origin", (match a.discord_origin with
+        | None -> `Null | Some origin -> Discord_ask_origin.to_yojson origin));
       ("asked_at", `Float a.asked_at);
     ]
 
@@ -469,10 +505,11 @@ let ask_of_json json =
   let* goal_id = string_option_field "goal_id" json in
   let* continuation_json = raw_field "continuation" json in
   let* continuation = Keeper_continuation_channel.of_yojson continuation_json in
+  let* discord_origin = discord_origin_option_field json in
   let* asked_at = float_field "asked_at" json in
   Result.map_error invalid_ask_to_string
     (ask ~ask_id ~keeper_name ~questions ?context ?source_turn_ref ?task_id ?goal_id ~continuation
-       ~asked_at ())
+       ?discord_origin ~asked_at ())
 
 let response_to_json = function
   | Chose { choice_ids } ->

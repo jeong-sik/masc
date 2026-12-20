@@ -295,10 +295,8 @@ let all_stats () =
       all_stats_cache := Some snapshot;
       snapshot)
 
-let to_json (s : tool_stats) =
-  `Assoc
-    [ ("tool_name", `String s.tool_name)
-    ; ("call_count", `Int s.call_count)
+let fields (s : tool_stats) =
+    [ ("call_count", `Int s.call_count)
     ; ("success_count", `Int s.success_count)
     ; ("deferred_count", `Int s.deferred_count)
     ; ("failure_count", `Int s.failure_count)
@@ -307,6 +305,9 @@ let to_json (s : tool_stats) =
     ; ("p99_ms", `Float s.p99_ms)
     ; ("mean_ms", `Float s.mean_ms)
     ]
+
+let to_json (s : tool_stats) =
+  `Assoc (("tool_name", `String s.tool_name) :: fields s)
 
 let all_to_json () =
   `List (List.map to_json (all_stats ()))

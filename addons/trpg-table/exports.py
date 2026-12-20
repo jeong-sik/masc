@@ -6,7 +6,7 @@ scene, its character and the round; one call declares."""
 from __future__ import annotations
 
 from designs import Designs, Noted, Proposed
-from endings import Then, ending_to_json
+from endings import Then, decision_name, ending_to_json
 from events import Chose, HeldBack, Option
 from rules import Character, Check
 from rulesets import DEFAULT_NAME, RULESETS, Difficulty, difficulty_to_json
@@ -235,7 +235,7 @@ def view(table: Table | None, caller: str) -> dict[str, object]:
         "you": None if mine is None else _member(table, mine, declared),
         "scene": None if table.scene is None else _scene(table.scene),
         "tracks": tracks_to_json(*tracks_of(table)), "last_result": None if not table.results else result_of(table.results[-1]),
-        "decided": None if table.decided is None else table.decided.value,
+        "decided": decision_name(table.decided),
         "party": [_member(table, member, declared) for member in table.characters],
         "declarations": [_declaration(d) for d in table.declarations if d.round_no == table.round_no],
         "waiting_for": list(table.waiting_for()),

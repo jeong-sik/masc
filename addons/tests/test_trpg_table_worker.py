@@ -66,14 +66,25 @@ class Worker:
         self.watchdog.daemon = True
         self.watchdog.start()
         self.next_id = 0
-        self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
-                                "clientInfo": {"name": "test", "version": "1"}})
+        try:
+            self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                    "clientInfo": {"name": "test", "version": "1"}})
+        except BaseException:
+            self.close()
+            raise
 
     def close(self) -> None:
         self.watchdog.cancel()
-        assert self.process.stdin
-        self.process.stdin.close()
-        self.process.wait(timeout=DEADLINE_SECONDS)
+        # Restart cases can close once before unittest runs its cleanup.
+        # Drain and close both output pipes while waiting for the worker.
+        if self.process.stdout is not None and self.process.stdout.closed:
+            return
+        try:
+            self.process.communicate(timeout=DEADLINE_SECONDS)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.communicate()
+            raise
 
     def rpc(self, method: str, params: dict) -> dict:
         self.next_id += 1

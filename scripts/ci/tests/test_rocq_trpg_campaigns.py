@@ -35,7 +35,6 @@ try:
     import rounds
     import rules
     import rulesets
-    import table
 finally:
     del sys.path[:2]
 
@@ -164,8 +163,12 @@ class TrpgCampaignsComparisonTest(unittest.TestCase):
     def test_closed_round_selects_the_same_ending_and_points(self):
         asked, expected = [], []
         reached = set()
-        for ruleset in rulesets.RULESETS.values():
-            tracks, points = ruleset.tracks, ruleset.points
+        # Exercise distinct track lengths even when the shipped table
+        # crosses both at the same value. A swapped limit must be visible.
+        lopsided = rulesets.ruleset_to_json(rulesets.DEFAULT)
+        lopsided["tracks"] = {"goal": 6, "danger": 4, "idle": 2}
+        for rs in (*rulesets.RULESETS.values(), rulesets.ruleset_of("lopsided", lopsided)):
+            tracks, points = rs.tracks, rs.points
             for n, standing, rolls, goal, danger in product(
                     NUMBERS, lists(2), lists(2),
                     (tracks.goal - 1, tracks.goal, tracks.goal + 1),
@@ -173,11 +176,11 @@ class TrpgCampaignsComparisonTest(unittest.TestCase):
                 question = line("R", str(n), str(tracks.goal), str(tracks.danger), str(goal), str(danger),
                                 ";", str(points.goal), str(points.success), str(points.survivor),
                                 ";", *flags(rolls), ";", *flags(standing))
-                decision = rounds.decided(tracks, standing, goal, danger)
-                reached.add(decision)
-                ending = table.ending_of(decision) if decision is not None else None
-                if ending is not None:
-                    self.assertIsNone(table.ending_problem(decision, ending))
+                ending = rounds.decided(tracks, standing, goal, danger)
+                reached.add(ending)
+                for candidate in ENDINGS:
+                    allowed = candidate == ending if ending is not None else not isinstance(candidate, endings.RoundEnding)
+                    self.assertEqual(endings.ending_problem(ending, candidate) is None, allowed)
                 request = campaigns.Finish(ending) if ending is not None else campaigns.Play()
                 after = campaigns.transition(campaigns.Playing(n), request)
                 answer = state_words(after)
@@ -185,7 +188,7 @@ class TrpgCampaignsComparisonTest(unittest.TestCase):
                     answer.append(str(campaigns.score(points, rolls, standing, after.ending)))
                 asked.append(question)
                 expected.append(line(question, "->", *answer))
-        self.assertEqual(reached, {None, *rounds.Decision})
+        self.assertEqual(reached, {None, endings.GoalMet(), endings.GoalMissed(), endings.PartyDown()})
         self.assertEqual(self.ask(asked), expected)
 
     def test_every_tally_scores_as_the_proved_points(self):

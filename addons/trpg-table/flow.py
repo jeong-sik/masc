@@ -26,7 +26,7 @@ from endings import Broken, Cause, Ending, StoppedByOperator, Then, said
 from records import InvalidResult, LogError
 from rules import Abilities, Character, Check, Member, Ruleset, abilities_problem, character, check, kept
 from rulesets import DEFAULT_NAME as DEFAULT_RULESET, RULESETS, Difficulty
-from table import Log, Pending, Table, advance, ending_of, step
+from table import Log, Pending, Table, advance, step
 from tally import SHOWN, Tally, tally_of
 from themes import DEFAULT_THEME, THEMES
 import events as e
@@ -103,7 +103,7 @@ def ending(table: Table, otherwise: Ending) -> Ending:
     """How a campaign ends when it ends now: as its tracks or its party
     decided, or else [otherwise]. Once the end is decided, every road that
     ends the campaign ends it that way."""
-    return otherwise if table.decided is None else ending_of(table.decided)
+    return otherwise if table.decided is None else table.decided
 
 
 def narration_refused(pending: Pending, reason: str, now: float) -> Lines:
@@ -116,7 +116,7 @@ def narration_refused(pending: Pending, reason: str, now: float) -> Lines:
 def decided_refusal(table: Table) -> str:
     """Why nothing is played once the end is decided: the epilogue is all
     that is left."""
-    decided = "" if table.decided is None else f" as {said(ending_of(table.decided))}"
+    decided = "" if table.decided is None else f" as {said(table.decided)}"
     return f"the campaign is decided{decided}: only its epilogue is left"
 
 
@@ -580,7 +580,7 @@ class Flow:
             case n.EpilogueDraft(narration, epilogue):
                 if table.decided is None:
                     raise InvalidResult("an epilogue is read only once the end is decided")
-                return (e.Epilogue(target, narration, epilogue, now), e.Ended(ending_of(table.decided), now))
+                return (e.Epilogue(target, narration, epilogue, now), e.Ended(table.decided, now))
             case str(reason):
                 return narration_refused(table.pending, reason, now)
             case _:
@@ -673,5 +673,5 @@ class Flow:
         if self.fits(n.request(asked, self.prompts.narrate, self.fits)):
             return (requested,)
         if asked.decided is not None:
-            return (requested, e.Ended(ending_of(asked.decided), now))
+            return (requested, e.Ended(asked.decided, now))
         return (requested, e.Ended(Broken(Cause.NARRATION_REQUEST_UNFIT), now))

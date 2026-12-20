@@ -10,9 +10,9 @@ difficulty and item stay with the scene."""
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import Enum
 from typing import TypeAlias, assert_never
 
+from endings import GoalMet, GoalMissed, PartyDown, RoundEnding
 from rules import Range, Ruleset, Tracks
 
 
@@ -47,14 +47,6 @@ class HeldBack:
 # TypeAlias, not a type statement: the Rocq comparison tests import this module under the verifier
 # image's Python 3.11 (proofs/verify.sh), which reads no type statement.
 Taken: TypeAlias = Rolled | HeldBack
-
-
-class Decision(Enum):
-    """The ending the tracks decide."""
-
-    GOAL_MET = "goal_met"
-    GOAL_MISSED = "goal_missed"
-    PARTY_DOWN = "party_down"
 
 
 def _succeeded(pick: int, taken: Taken) -> bool:
@@ -148,15 +140,15 @@ def fair(ruleset: Ruleset, offers: tuple[Offer, ...], taken: tuple[Taken, ...]) 
     return all(allowed.holds(value) for allowed, value in stakes) and picks
 
 
-def decided(tracks: Tracks, standing: tuple[bool, ...], goal: int, danger: int) -> Decision | None:
+def decided(tracks: Tracks, standing: tuple[bool, ...], goal: int, danger: int) -> RoundEnding | None:
     """The ending once a round's result is counted, from whether each
     character stands and the two tracks: the party being down comes first,
     then the goal, then the danger. A campaign without characters is never
     down."""
     if standing and not any(standing):
-        return Decision.PARTY_DOWN
+        return PartyDown()
     if goal >= tracks.goal:
-        return Decision.GOAL_MET
+        return GoalMet()
     if danger >= tracks.danger:
-        return Decision.GOAL_MISSED
+        return GoalMissed()
     return None

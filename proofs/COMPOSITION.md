@@ -67,7 +67,7 @@ transactions. An end-to-end property needs a theorem relating those values.
 
 | Decision suites | Witness | Product boundary |
 | --- | --- | --- |
-| `trpg_rules`, `trpg_campaigns` | [ending_of_round](trpg_campaigns/Composition.v) | The standing seats and the tracks decide which ending a closed round can write. An empty party can meet its goal. A nonempty party with no survivors earns only successful checks even if it filled both tracks. The campaign comparison runs both extractions against `rounds.decided`, `table.ending_of`, `campaigns.transition` and `campaigns.score`. Operator stops and broken campaigns have separate inputs. |
+| `trpg_rules`, `trpg_campaigns` | [ending_of_round](trpg_campaigns/Composition.v) | Given the supplied seats and track values, empty seats bypass `PartyDown`. A nonempty party with no survivors takes precedence over both tracks and scores only successful checks. The comparison joins both extractions and exercises `rounds.decided`, `endings.ending_problem`, `campaigns.transition` and `campaigns.score`. It does not establish that gameplay reaches every such input or that the log writes immediately. |
 
 ## Reading and writing memory
 

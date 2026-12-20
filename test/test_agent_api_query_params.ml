@@ -57,10 +57,6 @@ let signed_int_reads_both_signs_and_rejects_the_rest () =
 
 let tool_name_result = result (option string) string
 
-(* The response cache trims every value and reads an empty one as absent, and
-   the scan filters on the name as sent. A name the cache would change must be
-   refused, or " " and an absent filter share one cache entry while the scan
-   matches no row for " ". *)
 let tool_name_is_kept_as_sent_or_refused () =
   check tool_name_result "absent" (Ok None) (A.tool_name_param None);
   check tool_name_result "plain" (Ok (Some "Execute")) (A.tool_name_param (Some "Execute"));

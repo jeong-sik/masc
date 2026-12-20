@@ -1,20 +1,5 @@
 let stream_path = "/api/v1/tool-metrics/series/stream"
 
-type snapshot = {
-  json : Yojson.Safe.t;
-  next_change_at : float;
-}
-
-let read_snapshot ~config ~(request : Server_dashboard_http_agent_api.tool_series_request) ~now =
-  let open Result.Syntax in
-  let* window = Server_dashboard_http_agent_api.tool_series_window request ~until:now in
-  let* observed = Tool_metrics_store.observe_series ~masc_root:(Workspace.masc_dir config)
-      ~window ?tool_name:request.tool_name () in
-  Ok { json = Tool_metrics_series.to_json ~generated_at:now ?tool_name:request.tool_name
-        ~public_names:Keeper_tool_descriptor_resolution.public_names_for_internal observed.series
-     ; next_change_at = observed.next_change_at }
-;;
-
 let observation_dataset = Workspace_dataset_event.dataset_name
     (Workspace_dataset_event.Dashboard_observation { topic = `Tool_metrics; scope = `Workspace })
 
@@ -60,8 +45,10 @@ let serve ~sw ~clock ~owner ~request ~may_read reqd =
         | Closed | Stalled -> false) in
       let rec deliver () =
         if current () && not (Server_sse_response.is_closed output) then
-          let result = Pool_work.submit (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-            read_snapshot ~config ~request ~now:(Time_compat.now ()))) in
+          let result =
+            Server_dashboard_http_agent_api.tool_series_snapshot
+              ~config ~request ~clock:Time_compat.now
+          in
           match result with
           | Error detail -> ignore (send (Sse_wire.format_event_yojson (`Assoc ["error", `String detail])))
           | Ok snapshot -> if send (Sse_wire.format_event_yojson snapshot.json) then wait snapshot.next_change_at
@@ -74,11 +61,7 @@ let serve ~sw ~clock ~owner ~request ~may_read reqd =
               (fun () -> Eio.Time.sleep clock remaining; `Deadline)) in
         if not (current ()) then () else match action with
         | `Closed -> ()
-        | `Changed -> deliver ()
-        | `Deadline ->
-            Dashboard_cache.invalidate
-              (Server_dashboard_http_agent_api.tool_series_cache_key config request);
-            deliver ()
+        | `Changed | `Deadline -> deliver ()
       in
       Eio.Fiber.first
         (fun () -> Server_observer_scope.await_stream_replaced owner)

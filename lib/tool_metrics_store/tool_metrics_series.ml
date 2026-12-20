@@ -34,6 +34,7 @@ let seconds_of_width = function
 ;;
 
 let minutes_per_hour = 60
+let default_since_hours = Masc_time_constants.(day_int / hour_int)
 let max_window_days = 31
 let max_window_s = Float.of_int max_window_days *. Masc_time_constants.day
 let max_utc_offset_hours = 14

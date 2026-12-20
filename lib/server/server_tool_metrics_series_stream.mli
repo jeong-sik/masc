@@ -5,18 +5,6 @@
 
 val stream_path : string
 
-type snapshot = {
-  json : Yojson.Safe.t;
-  next_change_at : float;
-}
-
-val read_snapshot :
-  config:Masc.Workspace.config ->
-  request:Server_dashboard_http_agent_api.tool_series_request ->
-  now:float -> (snapshot, string) result
-(** Uses the same query/window and wire projection as the REST series route.
-    Runs synchronously; production callers submit it as CPU pool work. *)
-
 val is_invalidation : Masc.Sse.external_event -> bool
 (** Pure recognition of the typed, workspace-admitted metric invalidation.
     Instance selection belongs to {!Masc.Sse.subscribe_external}. *)

@@ -139,6 +139,30 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(isinstance(row, Pair) and row.channel == "main" for row in later))
         self.assertFalse(any(isinstance(row, Fault) for row in later))
 
+    async def test_recovery_finishes_only_the_matching_fault_when_just_its_newline_was_lost(self):
+        class LostNewline(io.FileIO):
+            def write(self, data):
+                if len(data) == 1:
+                    raise OSError(errno.ENOSPC, "disk full")
+                return super().write(data[:-1])
+
+        for i, prefix in enumerate((b"", b"{}\n", b"broken")):
+            with self.subTest(prefix=prefix):
+                folder = self.home / str(i)
+                folder.mkdir()
+                shadow = ClockShadow(Decider("unused"), folder)
+                shadow.path.write_bytes(prefix)
+                # Inject the failure after opening. The incomplete prefix case
+                # checks that an arbitrary matching suffix cannot count as a fault.
+                shadow._file = LostNewline(shadow.path, "a+")
+                shadow._error(self.now, "main", "record", OSError("write"))
+                await shadow.close()
+                rows = read(shadow.path)
+                faults = [row for row in rows if isinstance(row, Fault)]
+                self.assertEqual(len(faults), 1)
+                self.assertEqual((faults[0].channel, faults[0].at), ("main", self.now))
+                self.assertTrue(shadow.path.read_bytes().endswith(b"\n"))
+
     async def test_reopening_a_truncated_log_starts_a_new_line_without_inventing_a_fault(self):
         shadow = self.air.shadow
         shadow.path.write_bytes(b'{"at":1,"channel":"main"')

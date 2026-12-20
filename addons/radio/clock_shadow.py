@@ -54,6 +54,26 @@ def _model(answer: Action | Refusal | Unanswered) -> str | dict[str, str]:
 type Choice = tuple[Action, Action | Refusal | Unanswered, dict[str, object] | None]
 
 
+def _at_boundary(output: BinaryIO, encoded: bytes, *, fault: bool) -> bytes:
+    """After a restart or failed append, keep a damaged tail separate from the next observation."""
+    end = output.seek(0, os.SEEK_END)
+    if not end:
+        return encoded
+    size = min(end, len(encoded) if fault else 1)
+    output.seek(-size, os.SEEK_END)
+    tail = output.read(size)
+    if len(tail) != size:
+        raise OSError("could not read clock log boundary")
+    if tail.endswith(b"\n"):
+        return encoded
+    if fault:
+        body = encoded[:-1]
+        # All of a pending fault except its newline may already be present.
+        if (end == len(body) and tail == body) or tail == b"\n" + body:
+            return b"\n"
+    return b"\n" + encoded
+
+
 class ClockShadow:
     """Three calls per channel tick: `between` at its start, `before` at the decision point, `after` at its end.
 
@@ -82,13 +102,8 @@ class ClockShadow:
         output = self._file
         try:
             if output is None:
-                # An earlier append, even in another worker lifetime, may
-                # have stopped mid-codepoint. Preserve that damaged line.
                 output = self.path.open("a+b", buffering=0)
-                if output.seek(0, os.SEEK_END):
-                    output.seek(-1, os.SEEK_END)
-                    if output.read(1) != b"\n":
-                        encoded = b"\n" + encoded
+                encoded = _at_boundary(output, encoded, fault="state_error" in line)
                 self._file = output
             remaining = memoryview(encoded)
             while remaining:

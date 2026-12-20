@@ -134,6 +134,9 @@ export async function fetchMergedActivityRelay(
   if (!res.ok) return res
   try {
     const conn = res.value.mergedActivityConnection
+    if (conn == null) {
+      throw new Error('mergedActivityConnection 응답 필드가 없습니다. 서버 버전을 확인해 주세요.')
+    }
     const entries: MergedActivityEntry[] = conn.edges.map((edge, idx) => {
       const node = edge.node
       let parsed: unknown = {}

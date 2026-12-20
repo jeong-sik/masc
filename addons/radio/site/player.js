@@ -133,12 +133,18 @@
   let mkPlaying = false;
   let mkQueueChange = null;
   let mkOwner = null;
+  let mkNaturalEndSeq = null;
+  let mkFailedSeq = null;
   const BROWSER_APPLE_CACHE_MAX = 64;
   const browserAppleCache = new Map();
   const browserAppleResolved = new Map();
   const browserAppleInflight = new Map();
+  const CROSS_SERVICE_MAX_DELTA_SECONDS = 5;
+  const YOUTUBE_CATALOG_MAX_DELTA_SECONDS = 15;
+  const ISRC_MAX_DELTA_SECONDS = 15;
+  const YOUTUBE_EXTENDED_TAIL_MAX_DELTA_SECONDS = 45;
   const EDITION_PATTERNS = [
-    /(?:\blive\b|라이브)/i,
+    /(?:\blive\b|\bunplugged\b|라이브)/i,
     /(?:\bcover\b|커버)/i,
     /(?:\bkaraoke\b|\bmr\b|노래방)/i,
     /(?:\bremix\b|리믹스)/i,
@@ -146,7 +152,12 @@
     /(?:\binstrumental\b|\binst\.?\b|반주)/i,
     /(?:\bsped\s+up\b|\bnightcore\b|\bslowed\b)/i,
   ];
-  const NOISE_BRACKET_RE = /[\(\[\{]\s*(?:official(?:\s+(?:music\s+)?video|\s+audio|\s+lyric(?:\s+video)?|\s+visualizer|\s+m\/?v)?|m\/?v|audio|lyrics?|lyric\s+video|visualizer|hd|hq|4k|(?:feat|ft)\.?\s+[^\)\]]+)\s*[\)\]\}]/gi;
+  const UNPLUGGED_RE = /\bunplugged\b/i;
+  const DERIVATIVE_ONLY_RE = /(?:\bcover\b|커버|\bkaraoke\b|\bmr\b|노래방|\bsped\s+up\b|\bnightcore\b|\bslowed\b)/i;
+  const NOISE_BRACKET_RE = /[\(\[\{]\s*(?:official(?:\s+(?:music\s+)?video|\s+audio|\s+lyric(?:\s+video)?|\s+visualizer|\s+m\/?v)?|m\/?v|audio|lyrics?|lyric\s+video|visualizer|hd|hq|4k|(?:feat|ft)\.?\s+[^\)\]]+|(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?|(?:theme\s+)?from\s+[^\)\]]+|original(?:\s+12["”']?|\s+album|\s+single)?\s+(?:mix|version)|(?:album|single|radio)\s+version|mtv\s+unplugged(?:\s+in\s+[^\)\]]*)?)\s*[\)\]\}]/gi;
+  const DASH_QUALIFIER_RE = /\s+[-–—]\s+(?:(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?|(?:theme\s+)?from\s+.+|original(?:\s+12["”']?|\s+album|\s+single)?\s+(?:mix|version)|(?:album|single|radio)\s+version|mtv\s+unplugged(?:\s+in\s+.+)?)$/i;
+  const LIVE_DASH_TAIL_RE = /\s+[-–—]\s+(?:live(?:\s+acoustic)?|acoustic|unplugged|mtv\s+unplugged)(?:\s+(?:at|in)\s+.+)?$/i;
+  const TRAILING_PAREN_RE = /\s*[\(\[\{][^\)\]\}]*[\)\]\}]\s*$/;
   const FEAT_TAIL_RE = /\s+(?:feat|ft)\.?\s+.+$/i;
   const ARTIST_SPLIT_RE = /\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|\s+x\s+|\/)\s*/i;
   const NON_WORD_RE = /[^\p{L}\p{N}\s]+/gu;
@@ -186,9 +197,19 @@
     || booth?.querySelector?.("#yt-mount")
     || (!booth && ytStage ? ytStage : null);
   let pipWindow = null;
+  let pipBadgeEl = null;
   let pipTitleEl = null;
   let pipStatusEl = null;
+  let pipVuCanvas = null;
+  let pipTuneBtn = null;
   let pipMuteBtn = null;
+  let pipUiTimer = null;
+  let sysPipCanvas = null;
+  let sysPipVideo = null;
+  let sysPipStream = null;
+  let sysPipTimer = null;
+  let sysPipActive = false;
+  let sysPipListenersBound = false;
   let isPopupMini = false;
   let dockDismissedFor = null;
   let slotVisibleRatio = 1;
@@ -284,12 +305,63 @@
 
   function stripTitleNoise(text) {
     if (typeof text !== "string") return "";
-    return normKey(text.replace(NOISE_BRACKET_RE, " ").replace(FEAT_TAIL_RE, ""));
+    return normKey(
+      text
+        .replace(NOISE_BRACKET_RE, " ")
+        .replace(DASH_QUALIFIER_RE, "")
+        .replace(FEAT_TAIL_RE, "")
+    );
   }
 
-  function editionMarkers(text) {
-    if (typeof text !== "string" || !text) return "";
-    return EDITION_PATTERNS.map((re, i) => (re.test(text) ? String(i) : "")).filter(Boolean).join(",");
+  function editionMarkerSet(text) {
+    const out = new Set();
+    if (typeof text !== "string" || !text) return out;
+    EDITION_PATTERNS.forEach((re, i) => { if (re.test(text)) out.add(i); });
+    return out;
+  }
+
+  function editionsCompatible(refText, candText) {
+    const mr = editionMarkerSet(refText);
+    const mc = editionMarkerSet(candText);
+    if (mr.size === mc.size && [...mr].every(x => mc.has(x))) return true;
+    if (UNPLUGGED_RE.test(refText || "") || UNPLUGGED_RE.test(candText || "")) {
+      const ok = s => (s.size === 1 && s.has(0)) || (s.size === 2 && s.has(0) && s.has(4));
+      return ok(mr) && ok(mc);
+    }
+    return false;
+  }
+
+  function coreTitleKey(text, stripLiveTags = false) {
+    if (typeof text !== "string") return "";
+    let cleaned = text
+      .replace(NOISE_BRACKET_RE, " ")
+      .replace(DASH_QUALIFIER_RE, "")
+      .replace(FEAT_TAIL_RE, "")
+      .trim();
+    if (stripLiveTags) cleaned = cleaned.replace(LIVE_DASH_TAIL_RE, "").trim();
+    for (;;) {
+      const m = cleaned.match(TRAILING_PAREN_RE);
+      if (!m) break;
+      const marks = editionMarkerSet(m[0]);
+      const canStrip = marks.size === 0
+        || (stripLiveTags && [...marks].every(i => i === 0 || i === 4));
+      if (!canStrip) break;
+      cleaned = cleaned.slice(0, m.index).trim();
+    }
+    return normKey(cleaned);
+  }
+
+  function cleanFallbackTitle(text) {
+    let cleaned = String(text || "")
+      .replace(NOISE_BRACKET_RE, " ")
+      .replace(DASH_QUALIFIER_RE, "")
+      .trim();
+    for (;;) {
+      const next = cleaned.replace(TRAILING_PAREN_RE, "").trim();
+      if (next === cleaned) break;
+      cleaned = next;
+    }
+    return cleaned.replace(/\s+/g, " ").trim();
   }
 
   function artistMatches(ref, cand) {
@@ -352,7 +424,7 @@
             const attrs = item?.attributes;
             if (!APPLE_SONG_RE.test(sid) || sid === excludeSongId || !attrs?.playParams) continue;
             if (segSeconds !== null && Number.isFinite(attrs.durationInMillis)
-                && Math.abs(attrs.durationInMillis / 1000 - segSeconds) > 5) continue;
+                && Math.abs(attrs.durationInMillis / 1000 - segSeconds) > ISRC_MAX_DELTA_SECONDS) continue;
             resolved = sid;
             break;
           }
@@ -361,25 +433,72 @@
       if (!resolved) {
         const refArtist = typeof seg.track.artist === "string" ? seg.track.artist.trim() : "";
         const refTitle = typeof seg.track.title === "string" ? seg.track.title.trim() : "";
-        if (refArtist && refTitle && segSeconds !== null && !editionMarkers(refTitle)) {
-          try {
-            const resp = await mkInstance.api.music(`/v1/catalog/${storefront}/search`, {
-              types: "songs", term: `${refArtist} ${refTitle}`, limit: 5,
-            });
-            const items = resp?.data?.results?.songs?.data || resp?.results?.songs?.data || [];
-            for (const item of Array.isArray(items) ? items : []) {
-              const sid = String(item?.id || "");
-              const attrs = item?.attributes;
-              if (!APPLE_SONG_RE.test(sid) || sid === excludeSongId || !attrs?.playParams) continue;
-              if (!Number.isFinite(attrs.durationInMillis)
-                  || Math.abs(attrs.durationInMillis / 1000 - segSeconds) > 5) continue;
-              if (editionMarkers(attrs.name || "") !== editionMarkers(refTitle)) continue;
-              if (!artistMatches(refArtist, attrs.artistName || "")) continue;
-              if (stripTitleNoise(attrs.name || "") !== stripTitleNoise(refTitle)) continue;
-              resolved = sid;
-              break;
-            }
-          } catch (_) {}
+        if (refArtist && refTitle && segSeconds !== null && !DERIVATIVE_ONLY_RE.test(refTitle)) {
+          const cleanBaseTitle = cleanFallbackTitle(refTitle);
+          const artistParts = refArtist.replace(/ - Topic$/i, "").split(ARTIST_SPLIT_RE).map(p => p.trim()).filter(Boolean);
+          const rawTerms = [`${refArtist} ${refTitle}`];
+          if (cleanBaseTitle) rawTerms.push(`${refArtist} ${cleanBaseTitle}`);
+          if (artistParts.length >= 2) {
+            rawTerms.push(`${artistParts[artistParts.length - 1]} ${cleanBaseTitle || refTitle}`);
+            rawTerms.push(`${artistParts[0]} ${cleanBaseTitle || refTitle}`);
+          }
+          const seenTerms = new Set();
+          const terms = [];
+          for (const term of rawTerms) {
+            const key = term.toLowerCase().replace(/\s+/g, " ").trim();
+            if (!key || seenTerms.has(key)) continue;
+            seenTerms.add(key);
+            terms.push(term);
+            if (terms.length >= 3) break; // primary + up to 2 fallback terms
+          }
+          const refExact = stripTitleNoise(refTitle);
+          const refCore = coreTitleKey(refTitle);
+          const refLiveCore = coreTitleKey(refTitle, true);
+          const refHasEdition = editionMarkerSet(refTitle).size > 0;
+          const pickBest = list => {
+            if (!list.length) return null;
+            list.sort((a, b) => (a.rank - b.rank) || (a.delta - b.delta));
+            return list[0].id;
+          };
+          const tier2 = [];
+          for (const term of terms) {
+            const tier1 = [];
+            try {
+              const resp = await mkInstance.api.music(`/v1/catalog/${storefront}/search`, {
+                types: "songs", term, limit: 5,
+              });
+              const items = resp?.data?.results?.songs?.data || resp?.results?.songs?.data || [];
+              for (const item of Array.isArray(items) ? items : []) {
+                const sid = String(item?.id || "");
+                const attrs = item?.attributes;
+                if (!APPLE_SONG_RE.test(sid) || sid === excludeSongId || !attrs?.playParams) continue;
+                if (!Number.isFinite(attrs.durationInMillis)) continue;
+                const candTitle = attrs.name || "";
+                if (!editionsCompatible(refTitle, candTitle)) continue;
+                if (!artistMatches(refArtist, attrs.artistName || "")) continue;
+                const delta = Math.abs(attrs.durationInMillis / 1000 - segSeconds);
+                const exactTitle = Boolean(refExact && stripTitleNoise(candTitle) === refExact);
+                if (delta <= YOUTUBE_CATALOG_MAX_DELTA_SECONDS && exactTitle) {
+                  tier1.push({ rank: 0, delta, id: sid });
+                  continue;
+                }
+                if (delta <= CROSS_SERVICE_MAX_DELTA_SECONDS && refCore && refCore === coreTitleKey(candTitle)) {
+                  tier1.push({ rank: 1, delta, id: sid });
+                  continue;
+                }
+                if (delta <= YOUTUBE_EXTENDED_TAIL_MAX_DELTA_SECONDS) {
+                  if (exactTitle) {
+                    tier2.push({ rank: 0, delta, id: sid });
+                  } else if (refHasEdition && refLiveCore && refLiveCore === coreTitleKey(candTitle, true)) {
+                    tier2.push({ rank: 1, delta, id: sid });
+                  }
+                }
+              }
+            } catch (_) {}
+            resolved = pickBest(tier1);
+            if (resolved) break;
+          }
+          if (!resolved) resolved = pickBest(tier2);
         }
       }
       setBounded(browserAppleCache, cacheKey, resolved);
@@ -1218,11 +1337,14 @@
 
   function stopAll(keepBuffer = false) {
     pausedInterval = null;
+    mkNaturalEndSeq = null;
+    mkFailedSeq = null;
     // Stop can be followed by Tune In before the return poll finishes.
     // Keep rejecting the old card until sync receives its replacement.
     retireAudio(keepBuffer);
     stopVaultVideo();
     refreshVisibleMeter();
+    syncPipUi();
   }
 
   function loadYouTubeAPI() {
@@ -2039,6 +2161,19 @@
               window.RadioPlayer.sync(lastSyncOnAir, drift, { force: true });
             }
           });
+          instance.addEventListener("playbackStateDidChange", () => {
+            if (activeSource === "apple_music" && mkOwner === seq && mkPlaying) {
+              const st = instance.playbackState;
+              const dur = instance.currentPlaybackDuration;
+              const live = lastSyncOnAir?.playing || lastSyncOnAir?.stage;
+              const pos = live ? playbackClock(live).position() : NaN;
+              if (st === 10 || st === 5
+                  || (Number.isFinite(dur) && dur > 0 && Number.isFinite(pos)
+                    && pos >= dur - 1.5 && instance.isPlaying === false)) {
+                mkNaturalEndSeq = seq;
+              }
+            }
+          });
         } catch (_) {}
       }
       applyVolume();
@@ -2094,7 +2229,7 @@
     embedStage.hidden = false;
   }
 
-  async function playAppleMusic(songId, clock, mySeq, triedStorefrontFallback = false) {
+  async function playAppleMusic(songId, clock, mySeq, triedStorefrontFallback = false, appleSeconds = null) {
     if (!APPLE_SONG_RE.test(songId)) return;
     stopVoice();
     stopDirectAudio();
@@ -2116,6 +2251,11 @@
       stopAppleMusic();
       return;
     }
+    if (Number.isFinite(appleSeconds) && appleSeconds > 0 && latestClock().position() >= appleSeconds - 0.5) {
+      mkNaturalEndSeq = mySeq;
+      stopAppleMusic();
+      return;
+    }
     // A new tab may already have a MusicKit grant. Only the explicit
     // Connect action can request one from the listener.
     if (capabilities.apple_music && !mkInstance) {
@@ -2123,6 +2263,7 @@
       if (!current()) return;
     }
     mkPlaying = false;
+    let mkAttemptFailed = false;
     if (isAppleMusicReady() && !appleUnavailable(songId)) {
       mkOwner = mySeq;
       const superseded = () => {
@@ -2181,15 +2322,17 @@
         }
         pausedInterval = null;
         mkPlaying = true;
+        mkFailedSeq = null;
         return;
       } catch (_) {
         if (superseded()) return;
+        mkAttemptFailed = isAppleMusicReady();
         stopAppleMusic();
         const seg = lastSyncOnAir?.playing;
         if (!triedStorefrontFallback && seg?.id === activeSegId && isAppleMusicReady()) {
           const fallbackId = await resolveBrowserAppleSong(seg, { excludeSongId: songId });
           if (fallbackId && fallbackId !== songId && current()) {
-            return playAppleMusic(fallbackId, latestClock(), mySeq, true);
+            return playAppleMusic(fallbackId, latestClock(), mySeq, true, appleSeconds);
           }
         }
         // Authorization does not guarantee playback for this recording.
@@ -2205,6 +2348,7 @@
       }
     }
     if (current()) {
+      if (mkAttemptFailed) mkFailedSeq = mySeq;
       if (mkPlaying || mkOwner !== null) stopAppleMusic();
       mountAppleEmbedIframe(songId);
     }
@@ -2380,6 +2524,8 @@
         && (!ytLastSeek?.pending || gestureSeq === seq);
     }
     if (activeSource === "apple_music") {
+      if (mkNaturalEndSeq === seq) return false;
+      if (mkFailedSeq === seq) return true;
       return Boolean(mkInitPromise) || (mkOwner !== null && (!mkPlaying || mkInstance?.isPlaying === false));
     }
     if (activeSource === "soundcloud") return !scPlaying && Boolean(scWidget || embedStage?.hidden);
@@ -3297,16 +3443,300 @@
     return [tr?.artist, tr?.title].filter(Boolean).join(" – ") || document.title || "Live Radio";
   }
 
-  function syncPipUi() {
-    if (!pipWindow) return;
-    if (pipTitleEl) pipTitleEl.textContent = currentTrackLabel();
-    if (pipStatusEl) {
-      const statusEl = document.getElementById("listening-status");
-      pipStatusEl.textContent = statusEl?.textContent || (tuned ? "LIVE" : "");
+  function formatMmSs(sec) {
+    const s = Math.max(0, Math.floor(Number.isFinite(sec) ? sec : 0));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${m}:${String(r).padStart(2, "0")}`;
+  }
+
+  function currentPipMeta() {
+    const seg = lastSyncOnAir?.playing || lastSyncOnAir?.stage || null;
+    const ch = lastSyncOnAir?.channel;
+    const chName = ch?.name || ch?.id || activeChannelId || "MASC Radio";
+    const tr = seg?.track || null;
+    const title = tr?.title || seg?.title || currentTrackLabel();
+    const sub = tr?.artist || seg?.speaker || ch?.show || "";
+    const pos = seg ? Math.max(0, playbackClock(seg).position()) : 0;
+    const total = seg && Number.isFinite(seg.duration) && seg.duration > 0
+      ? seg.duration
+      : (tr && Number.isFinite(tr.seconds) && tr.seconds > 0 ? tr.seconds : 0);
+    const sourceLabel = ({
+      youtube: "YouTube", spotify: "Spotify", apple_music: "Apple Music",
+      soundcloud: "SoundCloud", voice: "Voice", station: "Station",
+      local: "Local", vault: "Vault",
+    })[activeSource] || (tuned ? "LIVE" : "STANDBY");
+    const badge = tuned ? (activeSource ? `LIVE · ${sourceLabel}` : "LIVE") : "STANDBY";
+    return { chName, title, sub, pos, total, badge, sourceLabel };
+  }
+
+  function wrapCanvasLines(ctx2d, text, maxWidth, maxLines) {
+    const raw = String(text || "").trim();
+    if (!raw) return [""];
+    const measure = typeof ctx2d.measureText === "function"
+      ? s => ctx2d.measureText(s).width
+      : s => s.length * 14;
+    const words = raw.split(/\s+/);
+    const lines = [];
+    let current = "";
+    const pushCharWrapped = token => {
+      for (const ch of token) {
+        const next = current + ch;
+        if (current && measure(next) > maxWidth) {
+          lines.push(current);
+          current = ch;
+          if (lines.length >= maxLines) return;
+        } else {
+          current = next;
+        }
+      }
+    };
+    for (const word of words) {
+      if (lines.length >= maxLines) break;
+      const candidate = current ? `${current} ${word}` : word;
+      if (!current && measure(word) > maxWidth) {
+        pushCharWrapped(word);
+      } else if (measure(candidate) <= maxWidth) {
+        current = candidate;
+      } else {
+        lines.push(current);
+        current = "";
+        if (lines.length >= maxLines) break;
+        if (measure(word) > maxWidth) pushCharWrapped(word);
+        else current = word;
+      }
     }
-    if (pipMuteBtn) {
+    if (lines.length < maxLines && current) lines.push(current);
+    return lines.slice(0, maxLines);
+  }
+
+  function updateMediaSession(meta) {
+    const ms = window.navigator?.mediaSession;
+    if (!ms) return;
+    try {
+      if (typeof window.MediaMetadata === "function") {
+        ms.metadata = new window.MediaMetadata({
+          title: meta.title,
+          artist: meta.sub || meta.chName,
+          album: meta.chName,
+        });
+      }
+      ms.playbackState = tuned ? "playing" : "paused";
+      if (typeof ms.setActionHandler === "function") {
+        ms.setActionHandler("play", () => { if (!tuned) window.RadioPlayer?.toggleTune?.(); });
+        ms.setActionHandler("pause", () => { if (tuned) window.RadioPlayer?.toggleTune?.(); });
+      }
+    } catch (_) {}
+  }
+
+  function drawVuBars(ctx2d, x0, y0, w, h, bars, gap) {
+    const barW = (w - gap * (bars + 1)) / bars;
+    const nowSec = performance.now() / 1000;
+    const active = tuned && !muted && !outputSilent();
+    const baseLevel = active ? (smoothedLevel > 0.01 ? smoothedLevel : 0.44) : 0;
+    for (let i = 0; i < bars; i += 1) {
+      const wave = active
+        ? (smoothedLevel > 0.01 ? 1 : (0.42 + 0.58 * Math.abs(Math.sin(nowSec * 3.8 + i * 0.55))))
+        : 0;
+      const lvl = Math.max(0.08, Math.min(1, baseLevel * wave));
+      const barH = Math.round(lvl * h);
+      const x = x0 + gap + i * (barW + gap);
+      const y = y0 + h - barH;
+      ctx2d.fillStyle = !active ? "#1f2937" : (i >= bars - 4 ? "#e04f4f" : i >= bars - 9 ? "#e2a84b" : "#4ec07a");
+      ctx2d.fillRect(x, y, Math.max(2, barW), barH);
+    }
+  }
+
+  function drawPipVuCanvas() {
+    if (!pipVuCanvas) return;
+    const hideForYt = activeSource === "youtube" && Boolean(ytStage && !ytStage.hidden);
+    pipVuCanvas.hidden = hideForYt;
+    if (hideForYt || typeof pipVuCanvas.getContext !== "function") return;
+    const ctx2d = pipVuCanvas.getContext("2d");
+    if (!ctx2d) return;
+    const w = pipVuCanvas.width || 320;
+    const h = pipVuCanvas.height || 72;
+    ctx2d.clearRect?.(0, 0, w, h);
+    ctx2d.fillStyle = "#0b0f17";
+    ctx2d.fillRect(0, 0, w, h);
+    const meta = currentPipMeta();
+    drawVuBars(ctx2d, 0, 6, w, h - 30, 24, 3);
+    const frac = meta.total > 0 ? Math.max(0, Math.min(1, meta.pos / meta.total)) : 0;
+    const barY = h - 18;
+    ctx2d.fillStyle = "#263042";
+    ctx2d.fillRect(8, barY, w - 16, 4);
+    ctx2d.fillStyle = "#e2a84b";
+    ctx2d.fillRect(8, barY, Math.round((w - 16) * frac), 4);
+    ctx2d.fillStyle = "#98a2b3";
+    ctx2d.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx2d.fillText?.(`${formatMmSs(meta.pos)} / ${meta.total > 0 ? formatMmSs(meta.total) : "--:--"}`, 8, h - 3);
+  }
+
+  function canUseSystemVideoPip() {
+    if (typeof document.createElement !== "function") return false;
+    const c = sysPipCanvas || document.createElement("canvas");
+    const v = sysPipVideo || document.createElement("video");
+    const hasCanvas = Boolean(c && typeof c.getContext === "function" && typeof c.captureStream === "function");
+    const hasVideoPip = Boolean(
+      v && (
+        typeof v.requestPictureInPicture === "function"
+        || (typeof v.webkitSupportsPresentationMode === "function" && v.webkitSupportsPresentationMode("picture-in-picture"))
+      )
+    );
+    return hasCanvas && hasVideoPip;
+  }
+
+  function isSystemPipOpen() {
+    if (sysPipActive) return true;
+    if (sysPipVideo && document.pictureInPictureElement === sysPipVideo) return true;
+    if (sysPipVideo && sysPipVideo.webkitPresentationMode === "picture-in-picture") return true;
+    return false;
+  }
+
+  function syncMiniButtonState() {
+    const miniBtn = document.getElementById("mini-player-btn");
+    if (miniBtn && typeof miniBtn.setAttribute === "function") {
+      const open = Boolean((pipWindow && !pipWindow.closed) || isSystemPipOpen());
+      miniBtn.setAttribute("aria-pressed", open ? "true" : "false");
+    }
+  }
+
+  function stopSystemPipTimer() {
+    if (sysPipTimer !== null) {
+      window.clearInterval?.(sysPipTimer);
+      sysPipTimer = null;
+    }
+  }
+
+  function startSystemPipTimer() {
+    stopSystemPipTimer();
+    if (typeof window.setInterval === "function") {
+      sysPipTimer = window.setInterval(() => {
+        drawSystemPipCard();
+      }, 250);
+    }
+  }
+
+  function ensureSystemPipElements() {
+    if (!sysPipCanvas) {
+      sysPipCanvas = document.createElement("canvas");
+      sysPipCanvas.width = 640;
+      sysPipCanvas.height = 360;
+    }
+    if (!sysPipVideo) {
+      sysPipVideo = document.createElement("video");
+      sysPipVideo.className = "pip-proxy-video";
+      sysPipVideo.muted = true;
+      sysPipVideo.playsInline = true;
+      sysPipVideo.setAttribute?.("playsinline", "");
+      sysPipVideo.width = 320;
+      sysPipVideo.height = 180;
+      if (typeof document.body?.appendChild === "function") {
+        document.body.appendChild(sysPipVideo);
+      }
+    }
+    if (!sysPipListenersBound && typeof sysPipVideo.addEventListener === "function") {
+      sysPipListenersBound = true;
+      sysPipVideo.addEventListener("leavepictureinpicture", () => {
+        stopSystemPipTimer();
+        sysPipActive = false;
+        syncMiniButtonState();
+      });
+      sysPipVideo.addEventListener("webkitpresentationmodechanged", () => {
+        if (sysPipVideo?.webkitPresentationMode === "picture-in-picture") {
+          sysPipActive = true;
+          startSystemPipTimer();
+        } else {
+          stopSystemPipTimer();
+          sysPipActive = false;
+        }
+        syncMiniButtonState();
+      });
+    }
+  }
+
+  function drawSystemPipCard() {
+    if (!sysPipCanvas || typeof sysPipCanvas.getContext !== "function") return;
+    const ctx2d = sysPipCanvas.getContext("2d");
+    if (!ctx2d) return;
+    const w = sysPipCanvas.width || 640;
+    const h = sysPipCanvas.height || 360;
+    const meta = currentPipMeta();
+    ctx2d.clearRect?.(0, 0, w, h);
+    ctx2d.fillStyle = "#0b0f17";
+    ctx2d.fillRect(0, 0, w, h);
+    ctx2d.fillStyle = tuned ? "#e04f4f" : "#2a303d";
+    ctx2d.fillRect(0, 0, w, 6);
+    // Live pill badge
+    ctx2d.fillStyle = tuned ? "rgba(224, 79, 79, 0.25)" : "rgba(152, 162, 179, 0.16)";
+    ctx2d.fillRect(28, 28, 210, 30);
+    ctx2d.fillStyle = tuned ? "#ff9a9a" : "#98a2b3";
+    ctx2d.font = "bold 14px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx2d.fillText?.(meta.badge, 40, 48);
+    // Channel name
+    ctx2d.fillStyle = "#e2a84b";
+    ctx2d.font = "600 18px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx2d.fillText?.(String(meta.chName || ""), 28, 92);
+    // Wrapped track/segment title
+    ctx2d.fillStyle = "#eceff4";
+    ctx2d.font = "700 30px -apple-system, BlinkMacSystemFont, sans-serif";
+    const lines = wrapCanvasLines(ctx2d, meta.title, w - 56, 2);
+    lines.forEach((line, idx) => ctx2d.fillText?.(line, 28, 134 + idx * 38));
+    // Artist / speaker
+    ctx2d.fillStyle = "#98a2b3";
+    ctx2d.font = "500 20px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx2d.fillText?.(String(meta.sub || ""), 28, 134 + Math.max(1, lines.length) * 38 + 4);
+    // VU bars
+    drawVuBars(ctx2d, 28, 238, w - 56, 56, 28, 4);
+    // Progress bar + elapsed/total time
+    const frac = meta.total > 0 ? Math.max(0, Math.min(1, meta.pos / meta.total)) : 0;
+    ctx2d.fillStyle = "#263042";
+    ctx2d.fillRect(28, 310, w - 56, 8);
+    ctx2d.fillStyle = "#e2a84b";
+    ctx2d.fillRect(28, 310, Math.round((w - 56) * frac), 8);
+    ctx2d.fillStyle = "#cbd5e1";
+    ctx2d.font = "16px ui-monospace, SFMono-Regular, Menlo, monospace";
+    const timeText = `${formatMmSs(meta.pos)} / ${meta.total > 0 ? formatMmSs(meta.total) : "--:--"}`;
+    ctx2d.fillText?.(timeText, 28, 342);
+    updateMediaSession(meta);
+  }
+
+  function primeSystemPip() {
+    if (window.documentPictureInPicture?.requestWindow) return false;
+    if (!canUseSystemVideoPip()) return false;
+    ensureSystemPipElements();
+    drawSystemPipCard();
+    if (!sysPipStream) {
+      sysPipStream = sysPipCanvas.captureStream(15);
+      sysPipVideo.srcObject = sysPipStream;
+    }
+    try { sysPipVideo.play?.()?.catch?.(() => {}); } catch (_) {}
+    return true;
+  }
+
+  function syncPipUi() {
+    if (pipWindow && !pipWindow.closed) {
+      const meta = currentPipMeta();
       const isKo = listening?.isKorean;
-      pipMuteBtn.textContent = muted ? (isKo ? "음소거 해제" : "Unmute") : (isKo ? "음소거" : "Mute");
+      if (pipBadgeEl) {
+        pipBadgeEl.textContent = meta.badge;
+        pipBadgeEl.className = tuned ? "pip-badge" : "pip-badge is-standby";
+      }
+      if (pipTitleEl) pipTitleEl.textContent = currentTrackLabel();
+      if (pipStatusEl) {
+        const statusEl = document.getElementById("listening-status");
+        pipStatusEl.textContent = statusEl?.textContent || (tuned ? "LIVE" : "");
+      }
+      if (pipTuneBtn) {
+        pipTuneBtn.textContent = tuned ? (isKo ? "정지" : "Stop") : (isKo ? "듣기" : "Tune In");
+      }
+      if (pipMuteBtn) {
+        pipMuteBtn.textContent = muted ? (isKo ? "음소거 해제" : "Unmute") : (isKo ? "음소거" : "Mute");
+      }
+      drawPipVuCanvas();
+    }
+    if (isSystemPipOpen()) {
+      drawSystemPipCard();
     }
   }
 
@@ -3346,77 +3776,156 @@
   function restoreFromPip() {
     const win = pipWindow;
     if (!win) return;
+    if (pipUiTimer !== null) {
+      window.clearInterval?.(pipUiTimer);
+      pipUiTimer = null;
+    }
     pipWindow = null;
+    pipBadgeEl = null;
     pipTitleEl = null;
     pipStatusEl = null;
+    pipVuCanvas = null;
+    pipTuneBtn = null;
     pipMuteBtn = null;
     if (booth && boothSlot && booth.parentElement !== boothSlot) {
       boothSlot.appendChild(booth);
     }
     updateDockState();
+    syncMiniButtonState();
     remountYouTubeForWindow(window);
+  }
+
+  function closeMiniPlayer() {
+    restoreFromPip();
+    if (sysPipVideo) {
+      if (document.pictureInPictureElement === sysPipVideo && typeof document.exitPictureInPicture === "function") {
+        try { document.exitPictureInPicture()?.catch?.(() => {}); } catch (_) {}
+      } else if (sysPipVideo.webkitPresentationMode === "picture-in-picture"
+          && typeof sysPipVideo.webkitSetPresentationMode === "function") {
+        try { sysPipVideo.webkitSetPresentationMode("inline"); } catch (_) {}
+      }
+    }
+    stopSystemPipTimer();
+    sysPipActive = false;
+    syncMiniButtonState();
   }
 
   async function openMiniPlayer(channel) {
     if (pipWindow && !pipWindow.closed) {
       try { pipWindow.focus?.(); } catch (_) {}
-      return { mode: "pip", active: true };
+      return { mode: "pip", active: true, stoppedOpener: false };
     }
     if (typeof window.documentPictureInPicture?.requestWindow === "function" && booth) {
-      const win = await window.documentPictureInPicture.requestWindow({ width: 360, height: 360 });
-      pipWindow = win;
-      const doc = win.document;
-      if (doc.head && doc.createElement) {
-        const link = doc.createElement("link");
-        link.rel = "stylesheet";
-        link.href = new URL("/dial.css", window.location?.origin || "http://127.0.0.1").href;
-        doc.head.appendChild(link);
+      let win = null;
+      try {
+        win = await window.documentPictureInPicture.requestWindow({ width: 360, height: 380 });
+      } catch (_) {
+        win = null;
       }
-      if (doc.body) doc.body.className = "pip-body";
-      const shell = doc.createElement("div");
-      shell.className = "pip-shell";
-      const head = doc.createElement("div");
-      head.className = "pip-head";
-      pipTitleEl = doc.createElement("p");
-      pipTitleEl.className = "pip-title";
-      pipStatusEl = doc.createElement("p");
-      pipStatusEl.className = "pip-status";
-      head.appendChild(pipTitleEl);
-      head.appendChild(pipStatusEl);
-      shell.appendChild(head);
-      booth.classList?.remove?.("is-docked");
-      boothSlot?.classList?.remove?.("has-docked");
-      if (dockBar) dockBar.hidden = true;
-      shell.appendChild(booth);
-      const actions = doc.createElement("div");
-      actions.className = "pip-actions";
-      const isKo = listening?.isKorean;
-      pipMuteBtn = doc.createElement("button");
-      pipMuteBtn.type = "button";
-      pipMuteBtn.className = "btn-secondary";
-      pipMuteBtn.addEventListener?.("click", () => {
-        window.RadioPlayer?.toggleMute?.();
+      if (win) {
+        pipWindow = win;
+        const doc = win.document;
+        if (doc.head && doc.createElement) {
+          const link = doc.createElement("link");
+          link.rel = "stylesheet";
+          link.href = new URL("/dial.css", window.location?.origin || "http://127.0.0.1").href;
+          doc.head.appendChild(link);
+        }
+        if (doc.body) doc.body.className = "pip-body";
+        const shell = doc.createElement("div");
+        shell.className = "pip-shell";
+        const head = doc.createElement("div");
+        head.className = "pip-head";
+        pipBadgeEl = doc.createElement("span");
+        pipBadgeEl.className = "pip-badge";
+        pipTitleEl = doc.createElement("p");
+        pipTitleEl.className = "pip-title";
+        pipStatusEl = doc.createElement("p");
+        pipStatusEl.className = "pip-status";
+        head.appendChild(pipBadgeEl);
+        head.appendChild(pipTitleEl);
+        head.appendChild(pipStatusEl);
+        shell.appendChild(head);
+        booth.classList?.remove?.("is-docked");
+        boothSlot?.classList?.remove?.("has-docked");
+        if (dockBar) dockBar.hidden = true;
+        shell.appendChild(booth);
+        pipVuCanvas = doc.createElement("canvas");
+        pipVuCanvas.className = "pip-vu";
+        pipVuCanvas.width = 320;
+        pipVuCanvas.height = 72;
+        shell.appendChild(pipVuCanvas);
+        const actions = doc.createElement("div");
+        actions.className = "pip-actions";
+        const isKo = listening?.isKorean;
+        pipTuneBtn = doc.createElement("button");
+        pipTuneBtn.type = "button";
+        pipTuneBtn.className = "btn-secondary";
+        pipTuneBtn.addEventListener?.("click", () => {
+          window.RadioPlayer?.toggleTune?.();
+          syncPipUi();
+        });
+        pipMuteBtn = doc.createElement("button");
+        pipMuteBtn.type = "button";
+        pipMuteBtn.className = "btn-secondary";
+        pipMuteBtn.addEventListener?.("click", () => {
+          window.RadioPlayer?.toggleMute?.();
+          syncPipUi();
+        });
+        const backBtn = doc.createElement("button");
+        backBtn.type = "button";
+        backBtn.className = "btn-secondary";
+        backBtn.textContent = isKo ? "탭으로 돌아가기" : "Return to tab";
+        backBtn.addEventListener?.("click", () => {
+          restoreFromPip();
+          try { win.close?.(); } catch (_) {}
+        });
+        actions.appendChild(pipTuneBtn);
+        actions.appendChild(pipMuteBtn);
+        actions.appendChild(backBtn);
+        shell.appendChild(actions);
+        doc.body?.appendChild?.(shell);
         syncPipUi();
-      });
-      const backBtn = doc.createElement("button");
-      backBtn.type = "button";
-      backBtn.className = "btn-secondary";
-      backBtn.textContent = isKo ? "탭으로 돌아가기" : "Return to tab";
-      backBtn.addEventListener?.("click", () => {
-        restoreFromPip();
-        try { win.close?.(); } catch (_) {}
-      });
-      actions.appendChild(pipMuteBtn);
-      actions.appendChild(backBtn);
-      shell.appendChild(actions);
-      doc.body?.appendChild?.(shell);
-      syncPipUi();
-      doc.addEventListener?.("visibilitychange", refreshVideoView);
-      win.addEventListener?.("resize", refreshVideoView);
-      win.addEventListener?.("scroll", refreshVideoView, { passive: true });
-      win.addEventListener?.("pagehide", restoreFromPip, { once: true });
-      remountYouTubeForWindow(win);
-      return { mode: "pip", active: true };
+        if (pipUiTimer !== null) window.clearInterval?.(pipUiTimer);
+        if (typeof window.setInterval === "function") {
+          pipUiTimer = window.setInterval(syncPipUi, 250);
+        }
+        doc.addEventListener?.("visibilitychange", refreshVideoView);
+        win.addEventListener?.("resize", refreshVideoView);
+        win.addEventListener?.("scroll", refreshVideoView, { passive: true });
+        win.addEventListener?.("pagehide", restoreFromPip, { once: true });
+        syncMiniButtonState();
+        remountYouTubeForWindow(win);
+        return { mode: "pip", active: true, stoppedOpener: false };
+      }
+    }
+    if (canUseSystemVideoPip()) {
+      if (isSystemPipOpen()) {
+        return { mode: "video-pip", active: true, stoppedOpener: false };
+      }
+      try {
+        ensureSystemPipElements();
+        drawSystemPipCard();
+        if (!sysPipStream) {
+          sysPipStream = sysPipCanvas.captureStream(15);
+          sysPipVideo.srcObject = sysPipStream;
+        }
+        if (sysPipVideo.paused !== false) {
+          try { await sysPipVideo.play?.(); } catch (_) {}
+        }
+        if (typeof sysPipVideo.requestPictureInPicture === "function") {
+          await sysPipVideo.requestPictureInPicture();
+        } else {
+          sysPipVideo.webkitSetPresentationMode("picture-in-picture");
+        }
+        sysPipActive = true;
+        startSystemPipTimer();
+        syncMiniButtonState();
+        return { mode: "video-pip", active: true, stoppedOpener: false };
+      } catch (_) {
+        stopSystemPipTimer();
+        sysPipActive = false;
+      }
     }
     const ch = encodeURIComponent(channel || activeChannelId || "main");
     const popupUrl = `/?mini=1&ch=${ch}`;
@@ -3861,8 +4370,9 @@
     frameVisible,
     videoVisible,
     openMiniPlayer,
-    closeMiniPlayer: restoreFromPip,
-    isMiniPlayerOpen: () => Boolean(pipWindow && !pipWindow.closed),
+    primeMiniPlayer: primeSystemPip,
+    closeMiniPlayer,
+    isMiniPlayerOpen: () => Boolean((pipWindow && !pipWindow.closed) || isSystemPipOpen()),
     isDocked: () => Boolean(booth?.classList?.contains?.("is-docked")),
     undock() {
       dockDismissedFor = activeSegId;
@@ -4071,10 +4581,14 @@
         }
         ensureAudioContext();
         startMeterLoop();
+        if (!window.documentPictureInPicture?.requestWindow && canUseSystemVideoPip()) {
+          primeSystemPip();
+        }
       } else {
         flushPendingAfterVoice(seq);
         stopAll();
       }
+      syncPipUi();
       return tuned;
     },
     stop(options) {
@@ -4132,6 +4646,7 @@
       muted = !muted;
       rememberListening();
       updateOutput(wasSilent);
+      syncPipUi();
       return muted;
     },
     unmuteNow() {
@@ -4192,6 +4707,7 @@
       } else {
         resync();
       }
+      syncPipUi();
       return muted;
     },
     musicExit(event) {
@@ -4210,6 +4726,13 @@
       if (part?.id === id && id === activeSegId) programmeDeck?.update(programmeSlot(part));
     },
     sync(onAir, extraDriftSec, opts) {
+      const res = syncImpl(onAir, extraDriftSec, opts);
+      syncPipUi();
+      return res;
+    },
+  };
+
+  function syncImpl(onAir, extraDriftSec, opts) {
       if (window.RadioReport?.session?.active()) return;
       if (expiredSongCards.has(onAir) || (awaitingFirstSnapshot && onAir && snapshotBeforeReturn === onAir)) return;
       observeProgramme(onAir);
@@ -4720,7 +5243,8 @@
         playSpotify(spId, clock, mySeq, `seg:${seg.id}`, route?.primary !== false, retrySoloist);
       } else if (apId) {
         activeSource = "apple_music";
-        playAppleMusic(apId, clock, mySeq);
+        const appleSeconds = tr?.source === "apple_music" && Number.isFinite(tr.seconds) ? tr.seconds : null;
+        playAppleMusic(apId, clock, mySeq, false, appleSeconds);
       } else if (scUrl) {
         activeSource = "soundcloud";
         playSoundCloud(scUrl, clock, mySeq);
@@ -4733,6 +5257,5 @@
         stopVoice();
         stopTrackDecks();
       }
-    },
-  };
+  }
 })();

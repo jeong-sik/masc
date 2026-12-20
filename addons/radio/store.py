@@ -1683,12 +1683,18 @@ class RadioStore:
         now: float | None = None,
         ok_ttl: float = 86400.0,
         retry_ttl: float = 900.0,
+        single_source_ttl: float | None = None,
     ) -> bool:
         rec = self.get_resolution(track_id)
         if rec is None:
             return False
         ts = time.time() if now is None else now
-        ttl = ok_ttl if rec["status"] in ("resolved", "single_source") else retry_ttl
+        if rec["status"] == "resolved":
+            ttl = ok_ttl
+        elif rec["status"] == "single_source":
+            ttl = single_source_ttl if single_source_ttl is not None else min(ok_ttl, 3600.0)
+        else:
+            ttl = retry_ttl
         return (ts - float(rec["checked_at"])) < ttl
 
     def auto_sources(self, tracks: list[dict], access: RecordingAccess, *,

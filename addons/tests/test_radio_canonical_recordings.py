@@ -25,8 +25,12 @@ from air import AirEngine
 from models import LiveConfig, PlaybackMode, SegmentKind, TrackSource, normalize_isrc
 from reserve_music import MusicReserve
 from search import (
+    RESOLUTION_OK_TTL,
+    RESOLUTION_SINGLE_SOURCE_TTL,
     TrackSearcher,
+    _core_title_key,
     _duration_close,
+    _editions_compatible,
     _extract_youtube_meta,
     _matches_cross_service,
 )
@@ -205,6 +209,20 @@ class SchemaAndStoreTests(unittest.TestCase):
                 store.record_resolution(APPLE_TRACK, "resolved", now=1000.0)
                 self.assertTrue(store.is_resolution_fresh(APPLE_TRACK, now=1000.0 + 3600.0))
                 self.assertFalse(store.is_resolution_fresh(APPLE_TRACK, now=1000.0 + 90000.0))
+
+                store.record_resolution(YT_ID, "single_source", now=1000.0)
+                self.assertTrue(
+                    store.is_resolution_fresh(
+                        YT_ID, now=1000.0 + 3599.0, ok_ttl=RESOLUTION_OK_TTL, single_source_ttl=RESOLUTION_SINGLE_SOURCE_TTL
+                    )
+                )
+                self.assertFalse(
+                    store.is_resolution_fresh(
+                        YT_ID, now=1000.0 + 3600.0, ok_ttl=RESOLUTION_OK_TTL, single_source_ttl=RESOLUTION_SINGLE_SOURCE_TTL
+                    )
+                )
+                # Default single_source TTL also caps at 1h when single_source_ttl is omitted.
+                self.assertFalse(store.is_resolution_fresh(YT_ID, now=1000.0 + 3601.0))
 
                 store.record_resolution(SPOTIFY_TRACK, "error", now=1000.0)
                 self.assertTrue(store.is_resolution_fresh(SPOTIFY_TRACK, now=1000.0 + 600.0))
@@ -453,9 +471,188 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
         self.store.upsert_track(
             track_id=YT_ID, source=TrackSource.YOUTUBE, artist="IU", title="Palette (Live)", seconds=217
         )
-        res = await self.search.resolve_track_bundle_async(YT_ID, country="KR")
+        with (
+            patch.object(self.search, "_search_apple_catalog_sync", return_value=[]),
+            patch.object(self.search, "_search_spotify_api_sync", return_value=[]),
+        ):
+            res = await self.search.resolve_track_bundle_async(YT_ID, country="KR")
         self.assertEqual([t["id"] for t in res], [YT_ID])
         self.assertEqual(self.store.get_resolution(YT_ID)["status"], "single_source")
+
+    async def test_cover_youtube_seed_skips_catalog_search_and_is_single_source(self):
+        cover_id = "COVER000001"
+        self.store.upsert_track(
+            track_id=cover_id, source=TrackSource.YOUTUBE, artist="IU", title="Palette (Cover)", seconds=217
+        )
+        with (
+            patch.object(self.search, "_search_apple_catalog_sync") as ap_mock,
+            patch.object(self.search, "_search_spotify_api_sync") as sp_mock,
+        ):
+            res = await self.search.resolve_track_bundle_async(cover_id, country="KR")
+        self.assertEqual([t["id"] for t in res], [cover_id])
+        self.assertEqual(self.store.get_resolution(cover_id)["status"], "single_source")
+        ap_mock.assert_not_called()
+        sp_mock.assert_not_called()
+
+    async def test_wave6_live_failed_youtube_tracks_resolve_correctly(self):
+        # 1. uXymCnWk9LI: 188s vs 178s (10s MV end-card tolerance in Tier 1)
+        self.store.upsert_track(
+            track_id="uXymCnWk9LI", source=TrackSource.YOUTUBE, artist="Artist A", title="Track A", seconds=188
+        )
+        ap_a = {
+            "id": "apple:100000001", "apple_song": "100000001", "source": "apple_music",
+            "artist": "Artist A", "title": "Track A", "seconds": 178,
+            "album": "A", "release_year": 2024, "isrc": "KRAAA2400001",
+            "url": "https://music.apple.com/kr/song/100000001", "duration_measured": True,
+        }
+        with (
+            patch.object(self.search, "_search_apple_catalog_sync", return_value=[ap_a]),
+            patch.object(self.search, "_search_spotify_api_sync", return_value=[]),
+            patch.object(self.search, "_lookup_spotify_by_isrc_sync", return_value=[]),
+        ):
+            res = await self.search.resolve_track_bundle_async("uXymCnWk9LI", country="KR")
+        self.assertIn("apple:100000001", [t["id"] for t in res])
+        self.assertEqual(self.store.get_resolution("uXymCnWk9LI")["status"], "resolved")
+
+        # 2. _2qsU8FGU_E: 259s vs 250s (9s tolerance in Tier 1)
+        self.store.upsert_track(
+            track_id="_2qsU8FGU_E", source=TrackSource.YOUTUBE, artist="Artist B", title="Track B", seconds=259
+        )
+        ap_b = {
+            "id": "apple:100000002", "apple_song": "100000002", "source": "apple_music",
+            "artist": "Artist B", "title": "Track B", "seconds": 250,
+            "album": "B", "release_year": 2024, "isrc": "KRBBB2400002",
+            "url": "https://music.apple.com/kr/song/100000002", "duration_measured": True,
+        }
+        with (
+            patch.object(self.search, "_search_apple_catalog_sync", return_value=[ap_b]),
+            patch.object(self.search, "_search_spotify_api_sync", return_value=[]),
+            patch.object(self.search, "_lookup_spotify_by_isrc_sync", return_value=[]),
+        ):
+            res = await self.search.resolve_track_bundle_async("_2qsU8FGU_E", country="KR")
+        self.assertIn("apple:100000002", [t["id"] for t in res])
+
+        # 3. 39Qdzx_Ge-g: localized KR title + fallback query + Spotify ISRC bridge (10s delta)
+        self.store.upsert_track(
+            track_id="39Qdzx_Ge-g", source=TrackSource.YOUTUBE,
+            artist="Shigeru Umebayashi", title="Yumeji's Theme (화양연화)", seconds=142,
+        )
+        self.assertEqual(_core_title_key("Yumeji's Theme (화양연화)"), "yumejistheme")
+        self.assertEqual(
+            _core_title_key("Yumeji's Theme - Theme from 'In the Mood for Love'"),
+            "yumejistheme",
+        )
+        ap_c = {
+            "id": "apple:100000003", "apple_song": "100000003", "source": "apple_music",
+            "artist": "Shigeru Umebayashi",
+            "title": "Yumeji's Theme - Theme from 'In the Mood for Love'",
+            "seconds": 145, "album": "In the Mood for Love", "release_year": 2000,
+            "isrc": "JPCCC0000003", "url": "https://music.apple.com/kr/song/100000003",
+            "duration_measured": True,
+        }
+        sp_c = {
+            "id": "spotify:track:4444444444444444444444", "source": "spotify",
+            "artist": "Shigeru Umebayashi", "title": "화양연화 메인 테마",
+            "seconds": 152, "album": "In the Mood for Love", "release_year": 2000,
+            "isrc": "JPCCC0000003",
+            "url": "https://open.spotify.com/track/4444444444444444444444",
+            "duration_measured": True,
+        }
+        ap_queries: list[str] = []
+
+        def fake_ap_c(q_term, _lim, _cc):
+            ap_queries.append(q_term)
+            return [] if "화양연화" in q_term else [ap_c]
+
+        with (
+            patch.object(self.search, "_search_apple_catalog_sync", side_effect=fake_ap_c),
+            patch.object(self.search, "_search_spotify_api_sync", return_value=[]),
+            patch.object(self.search, "_lookup_spotify_by_isrc_sync", return_value=[sp_c]),
+        ):
+            res = await self.search.resolve_track_bundle_async("39Qdzx_Ge-g", country="KR")
+        self.assertEqual(
+            {t["id"] for t in res},
+            {"39Qdzx_Ge-g", "apple:100000003", "spotify:track:4444444444444444444444"},
+        )
+        self.assertIn("Shigeru Umebayashi Yumeji's Theme", ap_queries)
+
+        # 4. O3_ua2bdx4w: compound artist fallback + Original 12" Mix noise strip
+        self.store.upsert_track(
+            track_id="O3_ua2bdx4w", source=TrackSource.YOUTUBE,
+            artist="Nile Rodgers & CHIC", title='Good Times (Original 12" Mix)', seconds=487,
+        )
+        ap_d = {
+            "id": "apple:100000004", "apple_song": "100000004", "source": "apple_music",
+            "artist": "CHIC", "title": "Good Times", "seconds": 495,
+            "album": "Risque", "release_year": 1979, "isrc": "USDDD7900004",
+            "url": "https://music.apple.com/kr/song/100000004", "duration_measured": True,
+        }
+        chic_queries: list[str] = []
+
+        def fake_ap_d(q_term, _lim, _cc):
+            chic_queries.append(q_term)
+            return [ap_d] if q_term == "CHIC Good Times" else []
+
+        with (
+            patch.object(self.search, "_search_apple_catalog_sync", side_effect=fake_ap_d),
+            patch.object(self.search, "_search_spotify_api_sync", return_value=[]),
+            patch.object(self.search, "_lookup_spotify_by_isrc_sync", return_value=[]),
+        ):
+            res = await self.search.resolve_track_bundle_async("O3_ua2bdx4w", country="KR")
+        self.assertIn("apple:100000004", [t["id"] for t in res])
+        self.assertIn("CHIC Good Times", chic_queries)
+
+        # 5. fregObNcHC8: MTV Unplugged <-> Live Acoustic Tier-2 (43s applause tail <= 45s)
+        # while studio vs live and cover vs original still reject.
+        self.assertTrue(
+            _editions_compatible(
+                "The Man Who Sold The World (MTV Unplugged)",
+                "The Man Who Sold the World (Live Acoustic)",
+            )
+        )
+        self.assertFalse(
+            _editions_compatible(
+                "The Man Who Sold The World",
+                "The Man Who Sold The World (MTV Unplugged)",
+            )
+        )
+        self.assertFalse(
+            _editions_compatible(
+                "The Man Who Sold The World",
+                "The Man Who Sold The World (Cover)",
+            )
+        )
+        self.store.upsert_track(
+            track_id="fregObNcHC8", source=TrackSource.YOUTUBE,
+            artist="Nirvana", title="The Man Who Sold The World (MTV Unplugged)", seconds=218,
+        )
+        ap_studio = {
+            "id": "apple:100000099", "apple_song": "100000099", "source": "apple_music",
+            "artist": "Nirvana", "title": "The Man Who Sold The World", "seconds": 218,
+            "album": "Studio", "release_year": 1994, "isrc": "USSTU9400099",
+            "url": "https://music.apple.com/kr/song/100000099", "duration_measured": True,
+        }
+        ap_cover = {
+            "id": "apple:100000098", "apple_song": "100000098", "source": "apple_music",
+            "artist": "Nirvana", "title": "The Man Who Sold The World (Cover)", "seconds": 218,
+            "album": "Cover", "release_year": 1994, "isrc": "USCOV9400098",
+            "url": "https://music.apple.com/kr/song/100000098", "duration_measured": True,
+        }
+        ap_live = {
+            "id": "apple:100000005", "apple_song": "100000005", "source": "apple_music",
+            "artist": "Nirvana", "title": "The Man Who Sold the World (Live Acoustic)", "seconds": 261,
+            "album": "MTV Unplugged", "release_year": 1994, "isrc": "USEEE9400005",
+            "url": "https://music.apple.com/kr/song/100000005", "duration_measured": True,
+        }
+        with (
+            patch.object(self.search, "_search_apple_catalog_sync", return_value=[ap_studio, ap_cover, ap_live]),
+            patch.object(self.search, "_search_spotify_api_sync", return_value=[]),
+            patch.object(self.search, "_lookup_spotify_by_isrc_sync", return_value=[]),
+        ):
+            res = await self.search.resolve_track_bundle_async("fregObNcHC8", country="KR")
+        self.assertIn("apple:100000005", [t["id"] for t in res])
+        self.assertNotIn("apple:100000099", [t["id"] for t in res])
+        self.assertNotIn("apple:100000098", [t["id"] for t in res])
 
     async def test_youtube_seed_resolves_isrc_bundle_with_conflict_guard(self):
         self.store.upsert_track(

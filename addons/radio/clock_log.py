@@ -28,6 +28,13 @@ class Started:
     air: Air
     station: str | None
 
+    def matches(self, choice: Action) -> bool:
+        # A queued item can play news or a song. If the material itself
+        # identifies a panel or queue start, it must be the same one.
+        material = action_of(self.air)
+        return (choice is material or (choice in (Action.QUEUE, Action.PANEL)
+                                       and material not in (Action.QUEUE, Action.PANEL)))
+
 
 @dataclass(frozen=True, slots=True)
 class Pair:
@@ -129,9 +136,13 @@ def _model_of(value: object) -> Action | Refusal | Unanswered | None:
             return None
 
 
-def _started_of(value: object) -> Started | None:
+def _started_of(value: object, cut: object) -> Started | None:
     match value:
         case {"air": str(air), "station": str() | None as station, **rest} if rest.keys() <= {"id", "kind", "title"}:
+            if "id" in rest:
+                segment_id = rest["id"]
+                if not isinstance(segment_id, str) or not segment_id.strip() or segment_id == cut:
+                    return None
             kind = _member(Air, air)
             return None if kind is None or kind is Air.NOTHING else Started(kind, station)
         case _:
@@ -165,7 +176,7 @@ def read_line(number: int, text: str) -> Line:
             return Fault(number, when, channel, error)
         case {"served": served, "world": world, "bound": bound, "python": str(python), "model": model, **extra}:
             if (extra.keys() - {"started", "cut", "asked_ahead"}
-                    or ("cut" in extra and not (isinstance(extra["cut"], str) and extra["cut"]))
+                    or ("cut" in extra and not (isinstance(extra["cut"], str) and extra["cut"].strip()))
                     or ("asked_ahead" in extra and not isinstance(extra["asked_ahead"], bool))):
                 return Unreadable(number, "invalid pair evidence")
             state, chosen, answered = world_of(world), _member(Action, python), _model_of(model)
@@ -178,10 +189,8 @@ def read_line(number: int, text: str) -> Line:
                 return Unreadable(number, "cut disagrees with the clock choice")
             started = None
             if chosen.starts:
-                started = _started_of(extra["started"])
-                # A queue or panel start records the material that played. This can be news or a song.
-                if (started is None
-                        or (chosen not in (Action.QUEUE, Action.PANEL) and action_of(started.air) is not chosen)):
+                started = _started_of(extra["started"], extra.get("cut"))
+                if started is None or not started.matches(chosen):
                     return Unreadable(number, "material on air disagrees with the start")
             return Pair(number, when, channel, served_, state, bound_, chosen, answered, started,
                         "cut" in rest, rest.get("asked_ahead") is True)

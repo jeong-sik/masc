@@ -71,6 +71,12 @@ class ReadTests(unittest.TestCase):
                      line(python="stop"), line(python="continue", cut="a")):
             self.assertIsInstance(read_line(1, text), Unreadable)
         self.assertIsInstance(read_line(1, line(python="stop", cut="a")), Pair)
+        for bad_id in (1, None, " ", "same"):
+            start = {"id": bad_id, "air": "queue", "station": None}
+            self.assertIsInstance(read_line(1, line(python="queue", cut="same", started=start)), Unreadable)
+        for choice, kind in (("queue", "panel"), ("panel", "queue")):
+            start = {"id": "next", "air": kind, "station": None}
+            self.assertIsInstance(read_line(1, line(python=choice, started=start)), Unreadable)
         for change in ({"was": None, "now": None}, {"was": "a", "now": "a", "air": "news"},
                        {"was": "a", "now": None, "air": "news"}, {"was": None, "now": "a", "air": None},
                        {"was": "a", "now": "b", "air": "nothing"}, {"was": "a", "now": None, "model": "song"}):

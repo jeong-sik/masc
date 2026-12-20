@@ -9,11 +9,13 @@ the segment on air changed between two ticks, which is a tool's cut or start.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from dataclasses import dataclass
 import json
 import logging
+import os
 from pathlib import Path
-from typing import TYPE_CHECKING, TextIO
+from typing import TYPE_CHECKING, BinaryIO
 
 from clock_decider import Decider, Unanswered
 from clock_log import crosses_timed_minute
@@ -52,6 +54,26 @@ def _model(answer: Action | Refusal | Unanswered) -> str | dict[str, str]:
 type Choice = tuple[Action, Action | Refusal | Unanswered, dict[str, object] | None]
 
 
+def _at_boundary(output: BinaryIO, encoded: bytes, *, fault: bool) -> bytes:
+    """After a restart or failed append, keep a damaged tail separate from the next observation."""
+    end = output.seek(0, os.SEEK_END)
+    if not end:
+        return encoded
+    size = min(end, len(encoded) if fault else 1)
+    output.seek(-size, os.SEEK_END)
+    tail = output.read(size)
+    if len(tail) != size:
+        raise OSError("could not read clock log boundary")
+    if tail.endswith(b"\n"):
+        return encoded
+    if fault:
+        body = encoded[:-1]
+        # All of a pending fault except its newline may already be present.
+        if (end == len(body) and tail == body) or tail == b"\n" + body:
+            return b"\n"
+    return b"\n" + encoded
+
+
 class ClockShadow:
     """Three calls per channel tick: `between` at its start, `before` at the decision point, `after` at its end.
 
@@ -63,9 +85,11 @@ class ClockShadow:
     def __init__(self, decider: Decider, state_dir: Path) -> None:
         self.decider = decider
         self.path = state_dir / LOG_NAME
-        self._file: TextIO | None = None
+        self._file: BinaryIO | None = None
         # The last line written per channel: a pair of choices or an error.
         self._last: dict[str, Choice | str] = {}
+        # The first failure per channel during an outage of the shared log.
+        self._gaps: dict[str, tuple[str, dict[str, object]]] = {}
         self._after: dict[str, str | None] = {}
         # Each channel's segment on air and its end when this shadow first saw it.
         # Only `AirEngine._music_exit` moves a playing segment's end earlier.
@@ -74,21 +98,43 @@ class ClockShadow:
         self._records: set[asyncio.Task[None]] = set()
 
     def _write(self, line: dict[str, object]) -> None:
-        if self._file is None:
-            self._file = self.path.open("a", encoding="utf-8")
-        self._file.write(json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n")
-        self._file.flush()
+        encoded = (json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+        output = self._file
+        try:
+            if output is None:
+                output = self.path.open("a+b", buffering=0)
+                encoded = _at_boundary(output, encoded, fault="state_error" in line)
+                self._file = output
+            remaining = memoryview(encoded)
+            while remaining:
+                written = output.write(remaining)
+                if not written:
+                    raise OSError("clock log write made no progress")
+                remaining = remaining[written:]
+        except OSError:
+            self._file = None
+            if output is not None:
+                with contextlib.suppress(OSError):
+                    output.close()
+            raise
+
+    def _flush_gaps(self) -> None:
+        """Publish missing evidence ahead of subsequent observations, including on another channel."""
+        while self._gaps:
+            channel = next(iter(self._gaps))
+            key, line = self._gaps[channel]
+            self._write(line)
+            del self._gaps[channel]
+            self._last[channel] = key
 
     def _error(self, now: float, channel: str, step: str, exc: Exception) -> None:
         key = f"error:{step}:{type(exc).__name__}"
-        if self._last.get(channel) == key:
-            return
-        LOG.warning("Clock shadow could not %s on %s (%s)", step, channel, type(exc).__name__)
-        try:
-            self._write({"at": now, "channel": channel, "state_error": type(exc).__name__, "step": step})
-            self._last[channel] = key
-        except OSError:
-            self._last.pop(channel, None)
+        if self._last.get(channel) != key and channel not in self._gaps:
+            LOG.warning("Clock shadow could not %s on %s (%s)", step, channel, type(exc).__name__)
+            line: dict[str, object] = {"at": now, "channel": channel, "state_error": type(exc).__name__, "step": step}
+            self._gaps[channel] = (key, line)
+        with contextlib.suppress(OSError):
+            self._flush_gaps()
 
     def _see(self, channel: str, segment: dict | None) -> None:
         if segment is not None and self._first_end.get(channel, ("", None))[0] != segment["id"]:
@@ -109,6 +155,7 @@ class ClockShadow:
     def between(self, air: AirEngine, channel: str, now: float) -> None:
         """At the start of the tick: record a segment that changed since the last tick ended."""
         try:
+            self._flush_gaps()
             current = air.store.current_segment(channel)
             self._see(channel, current)
             now_id = current["id"] if current else None
@@ -163,6 +210,7 @@ class ClockShadow:
     async def _record(self, channel: str, asked: Asked, python: Action, line: dict[str, object], now: float) -> None:
         try:
             model = await asked.answer
+            self._flush_gaps()
             # Retain the countdown only where a change can alter §6.1's verdict.
             evidence = None
             if model is not python:
@@ -188,6 +236,13 @@ class ClockShadow:
         self._asked.clear()
         await self.settled()
         await self.decider.close()
+        try:
+            self._flush_gaps()
+        except OSError:
+            LOG.warning("Clock log closed with unpublished failures on %s", ", ".join(self._gaps))
         if self._file is not None:
-            self._file.close()
+            try:
+                self._file.close()
+            except OSError as exc:
+                LOG.warning("Could not close clock log (%s)", type(exc).__name__)
             self._file = None

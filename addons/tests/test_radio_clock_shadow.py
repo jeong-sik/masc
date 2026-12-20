@@ -2,6 +2,8 @@
 
 import asyncio
 from dataclasses import replace
+import errno
+import io
 import json
 from pathlib import Path
 import sys
@@ -13,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from air import AirEngine
 from clock_decider import Decider
-from clock_log import read
+from clock_log import Fault, Pair, Unreadable, read
 from clock_model import Action, Air, Deadline, Request, names_line
 from clock_report import Row, report
 from clock_shadow import LOG_NAME, ClockShadow
@@ -98,6 +100,79 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.rows[Row.FREE_TIMED_MINUTE], (1,))
         self.assertEqual([pair.world.left for pair in result.unexplained], [200])
 
+    async def test_partial_write_then_disk_full_preserves_the_gap_on_its_own_line(self):
+        shadow = self.air.shadow
+        original = Path.open
+        cut = None
+        full = True
+
+        class Partial(io.FileIO):
+            def write(self, data):
+                nonlocal cut
+                if cut is None:
+                    # Stop inside the first UTF-8 character of the title.
+                    cut = bytes(data).split("곡".encode(), 1)[0] + "곡".encode()[:1]
+                    return super().write(cut)
+                if full:
+                    raise OSError(errno.ENOSPC, "disk full")
+                return super().write(data)
+
+        def open_log(path, mode, *args, **kwargs):
+            if path != shadow.path:
+                return original(path, mode, *args, **kwargs)
+            raw = Partial(path, "a+")
+            return raw if "b" in mode else io.TextIOWrapper(io.BufferedWriter(raw))
+
+        at = self.now
+        with patch.object(Path, "open", open_log):
+            with self.assertRaises(OSError) as caught:
+                shadow._write({"title": "곡" * io.DEFAULT_BUFFER_SIZE})
+            shadow._error(at, "main", "record", caught.exception)
+        full = False
+        self.now += 1
+        await self.air.tick()
+        await shadow.settled()
+        self.assertEqual(shadow.path.read_bytes().split(b"\n", 1)[0], cut)
+        damaged, failure, *later = read(shadow.path)
+        self.assertIsInstance(damaged, Unreadable)
+        self.assertEqual(failure, Fault(2, at, "main", "OSError"))
+        self.assertTrue(any(isinstance(row, Pair) and row.channel == "main" for row in later))
+        self.assertFalse(any(isinstance(row, Fault) for row in later))
+
+    async def test_recovery_finishes_only_the_matching_fault_when_just_its_newline_was_lost(self):
+        class LostNewline(io.FileIO):
+            def write(self, data):
+                if len(data) == 1:
+                    raise OSError(errno.ENOSPC, "disk full")
+                return super().write(data[:-1])
+
+        for i, prefix in enumerate((b"", b"{}\n", b"broken")):
+            with self.subTest(prefix=prefix):
+                folder = self.home / str(i)
+                folder.mkdir()
+                shadow = ClockShadow(Decider("unused"), folder)
+                shadow.path.write_bytes(prefix)
+                # Inject the failure after opening. The incomplete prefix case
+                # checks that an arbitrary matching suffix cannot count as a fault.
+                shadow._file = LostNewline(shadow.path, "a+")
+                shadow._error(self.now, "main", "record", OSError("write"))
+                await shadow.close()
+                rows = read(shadow.path)
+                faults = [row for row in rows if isinstance(row, Fault)]
+                self.assertEqual(len(faults), 1)
+                self.assertEqual((faults[0].channel, faults[0].at), ("main", self.now))
+                self.assertTrue(shadow.path.read_bytes().endswith(b"\n"))
+
+    async def test_reopening_a_truncated_log_starts_a_new_line_without_inventing_a_fault(self):
+        shadow = self.air.shadow
+        shadow.path.write_bytes(b'{"at":1,"channel":"main"')
+        await self.air.tick()
+        await shadow.settled()
+        damaged, *later = read(shadow.path)
+        self.assertIsInstance(damaged, Unreadable)
+        self.assertEqual({row.channel for row in later if isinstance(row, Pair)}, {"main", "cinema"})
+        self.assertFalse(any(isinstance(row, Fault) for row in later))
+
     async def test_failed_write_leaves_the_same_fault_recordable(self):
         shadow = self.air.shadow
         with patch("clock_shadow.world", side_effect=KeyError("state")):
@@ -106,6 +181,40 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
             self.now += 1
             await self.air.tick()
         self.assertEqual([row.get("state_error") for row in await self.lines()], ["KeyError"])
+
+    async def test_write_gap_is_visible_before_the_next_successful_choice(self):
+        shadow = self.air.shadow
+        with patch.object(shadow, "_write", side_effect=OSError("no space")):
+            await self.air.tick()
+            await shadow.settled()
+        first = self.now
+        self.now += 1
+        await self.air.tick()
+        rows = await self.lines()
+        self.assertEqual(rows[0].get("state_error"), "OSError")
+        self.assertEqual(rows[0]["at"], first)
+        self.assertIn("model", rows[1])
+        self.assertEqual({row.channel for row in report(read(shadow.path)).faults}, {"main", "cinema"})
+
+    async def test_write_gap_is_visible_when_the_next_record_is_a_tool_cut(self):
+        shadow = self.air.shadow
+        await self.air.speak(actor="host-a", channel="main", text="오늘 소식입니다.", consent=True)
+        with patch.object(shadow, "_write", side_effect=OSError("no space")):
+            await self.air.tick()
+            await shadow.settled()
+        await self.air.control(actor=None, command=ControlCommand.STOP, channel="main")
+        shadow.between(self.air, "main", self.now + 1)
+        rows = await self.lines()
+        self.assertEqual(rows[0].get("state_error"), "OSError")
+        self.assertIn("between_ticks", rows[1])
+
+    async def test_shutdown_attempts_to_record_a_gap_without_another_tick(self):
+        shadow = self.air.shadow
+        with patch.object(shadow, "_write", side_effect=OSError("no space")):
+            await self.air.tick()
+            await shadow.settled()
+        await shadow.close()
+        self.assertEqual([row.get("state_error") for row in await self.lines()], ["OSError"])
 
     async def test_a_tool_cut_between_ticks_is_recorded_and_the_stop_holds_the_channel(self):
         await self.air.speak(actor="host-a", channel="main", text="이 말은 끝까지 못 갑니다.", consent=True)

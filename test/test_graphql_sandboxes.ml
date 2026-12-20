@@ -511,7 +511,13 @@ note = "selected"
     (Yojson.Safe.equal warm_pool (member "pool" remote));
   Alcotest.(check bool) "bound detail has the corresponding session" true
     (Yojson.Safe.equal (member "keeper_sessions" warm_pool |> to_list |> lookup "remote")
-       (member "session" remote))
+       (member "session" remote));
+  write_file runtime "[exec.ssh.endpoints.dev]\nhost = 42\n";
+  let detail = get "remote" in
+  Alcotest.(check string) "REST retains the endpoint on catalog failure" "dev"
+    (member "remote_endpoint" detail |> to_string);
+  Alcotest.(check string) "REST distinguishes catalog failure from a missing name"
+    "catalog_unavailable" (member "binding_state" detail |> to_string)
 
 let sample_server_snapshot =
   let open Sandbox_fleet_types in

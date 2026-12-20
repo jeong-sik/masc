@@ -5,6 +5,7 @@ import {
   type SandboxFleetRelayResult,
 } from './sandboxes-model'
 import {
+  bindingWord,
   guestSpecWord,
   microVmSegments,
   networkWord,
@@ -85,6 +86,22 @@ describe('decodeSandboxFleetResult', () => {
       raw: 'backend=apple_container · network_mode=inherit',
     })
     expect(fleet.sshKeepers).toBe(3)
+  })
+
+  it('distinguishes an unreadable endpoint catalog from an absent assignment or missing name', () => {
+    const fleet = fleetOf({
+      sshUnboundKeepers: [
+        { keeper: 'a', bindingState: 'UNBOUND', remoteEndpoint: null },
+        { keeper: 'b', bindingState: 'ENDPOINT_UNKNOWN', remoteEndpoint: 'build' },
+        { keeper: 'c', bindingState: 'CATALOG_UNAVAILABLE', remoteEndpoint: 'build' },
+      ],
+    })
+    expect(fleet.unbound.map(u => [u.binding, u.endpoint])).toEqual([
+      [{ kind: 'known', code: 'unbound' }, null],
+      [{ kind: 'known', code: 'endpoint_unknown' }, 'build'],
+      [{ kind: 'known', code: 'catalog_unavailable' }, 'build'],
+    ])
+    expect(bindingWord(fleet.unbound[2]!)).toMatchObject({ tone: 'warn', text: '엔드포인트 설정을 읽지 못함' })
   })
 
   it('shows unknown enum/backend/scope codes in warning tone, never coerced to a known state', () => {

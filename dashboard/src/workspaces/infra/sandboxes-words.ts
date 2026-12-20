@@ -208,6 +208,7 @@ export function formatSshHost(pool: SshPool): string {
 const BINDING_WORDS: Record<BindingState, Wording> = {
   unbound: { text: '연결 안 됨', tone: 'warn' },
   endpoint_unknown: { text: '설정에 없는 엔드포인트', tone: 'bad' },
+  catalog_unavailable: { text: '엔드포인트 설정을 읽지 못함', tone: 'warn' },
 }
 
 export function bindingWord(keeper: UnboundKeeper): Word {

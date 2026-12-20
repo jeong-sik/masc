@@ -40,6 +40,7 @@ type sandbox_network_mode = [
 type sandbox_ssh_binding_state = [
   | Sb_unbound <json name="UNBOUND">
   | Sb_endpoint_unknown <json name="ENDPOINT_UNKNOWN">
+  | Sb_catalog_unavailable <json name="CATALOG_UNAVAILABLE">
 ] <ocaml repr="classic">
 
 type sandbox_process_status = [

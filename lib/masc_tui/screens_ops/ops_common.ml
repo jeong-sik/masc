@@ -446,7 +446,7 @@ let turn_lane_label = function
 type resolved_sandbox =
   | Sandbox_vm of Theme.status_token
   | Sandbox_ssh of Theme.status_token
-  | Sandbox_ssh_unbound of Theme.status_token
+  | Sandbox_ssh_unbound of string * Theme.status_token
   | Sandbox_docker of Theme.status_token
   | Sandbox_other of string * Theme.status_token
   | Sandbox_none
@@ -494,19 +494,16 @@ let resolve_infra_sandbox (infra : Infra_store.t) name =
               in
               Sandbox_ssh tone
           | None ->
-              if
-                List.exists
-                  (fun (u : Wire_infra.ssh_unbound_keeper) ->
-                    String.equal u.keeper name)
-                  snap.ssh_unbound_keepers
-              then Sandbox_ssh_unbound Theme.Status_attention
-              else if
-                List.exists
-                  (fun (d : Wire_infra.docker_keeper) ->
-                    String.equal d.keeper name)
-                  snap.docker_keepers
-              then Sandbox_docker Theme.Status_active
-              else Sandbox_none))
+              match List.find_opt
+                      (fun (u : Wire_infra.ssh_unbound_keeper) -> String.equal u.keeper name)
+                      snap.ssh_unbound_keepers with
+              | Some u -> Sandbox_ssh_unbound (u.binding_state, Theme.Status_attention)
+              | None ->
+                  if List.exists
+                       (fun (d : Wire_infra.docker_keeper) -> String.equal d.keeper name)
+                       snap.docker_keepers
+                  then Sandbox_docker Theme.Status_active
+                  else Sandbox_none))
 
 let resolve_keeper_sandbox ~(model : Model.t) name =
   match resolve_infra_sandbox model.infra name with
@@ -528,7 +525,7 @@ let resolve_keeper_sandbox ~(model : Model.t) name =
 let sandbox_short_tag = function
   | Sandbox_vm tone -> ("vm", tone)
   | Sandbox_ssh tone -> ("ssh", tone)
-  | Sandbox_ssh_unbound tone -> ("ssh!", tone)
+  | Sandbox_ssh_unbound (_, tone) -> ("ssh!", tone)
   | Sandbox_docker tone -> ("dkr", tone)
   | Sandbox_other (s, tone) -> (s, tone)
   | Sandbox_none ->
@@ -537,7 +534,7 @@ let sandbox_short_tag = function
 let sandbox_long_label = function
   | Sandbox_vm tone -> ("apple_container", tone)
   | Sandbox_ssh tone -> ("remote_ssh", tone)
-  | Sandbox_ssh_unbound tone -> ("remote_ssh (unbound)", tone)
+  | Sandbox_ssh_unbound (state, tone) -> ("remote_ssh (" ^ state ^ ")", tone)
   | Sandbox_docker tone -> ("docker", tone)
   | Sandbox_other (s, tone) -> (s, tone)
   | Sandbox_none ->

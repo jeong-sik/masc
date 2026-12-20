@@ -4,7 +4,7 @@
  * posts to `/api/v1/infra/sandboxes/probe`.
  *
  * What needs a hand comes first: a disk warning, a failed probe, a shim that
- * differs from the server, and SSH Keepers with no endpoint. The counts, the
+ * differs from the server, and SSH Keepers with unresolved assignments. The counts, the
  * tables and the reports follow (RFC runtime-and-infra-screens D5).
  */
 
@@ -275,6 +275,8 @@ export function SandboxesTab(props: WorkspaceViewProps) {
     onNavigate(`${keeperPath(keeper, 'config')}?section=sandbox`)
   }, [onNavigate])
 
+  const openRuntime = useCallback(() => onNavigate(ROUTE.runtimeConfig), [onNavigate])
+
   const loadSandboxes = (reason: 'mount' | 'manual' = 'mount') => {
     if (!canAccessAdmin(authSession.peek())) return Promise.resolve()
     return resourceCache.fetch<SandboxFleetRead>(
@@ -420,7 +422,7 @@ export function SandboxesTab(props: WorkspaceViewProps) {
             <div className="ap-error" role="alert">프로브 오류: ${fleet.probe.error}</div>
           `}
           ${shimFirst && shim}
-          <${UnboundTable} keepers=${fleet.unbound} onOpen=${openKeeperSandboxConfig} />
+          <${UnboundTable} keepers=${fleet.unbound} onOpen=${openKeeperSandboxConfig} onOpenRuntime=${openRuntime} />
 
           <${SandboxTiles} fleet=${fleet} />
           ${!shimFirst && shim}

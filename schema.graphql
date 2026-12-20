@@ -7335,6 +7335,7 @@ type SandboxSshAccount {
 enum SandboxSshBindingState {
   UNBOUND
   ENDPOINT_UNKNOWN
+  CATALOG_UNAVAILABLE
 }
 
 type SandboxSshBoundKeeper {

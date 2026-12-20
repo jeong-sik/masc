@@ -452,6 +452,8 @@ function bindingStateWire(state: SandboxSshBindingState): string {
       return 'unbound'
     case 'ENDPOINT_UNKNOWN':
       return 'endpoint_unknown'
+    case 'CATALOG_UNAVAILABLE':
+      return 'catalog_unavailable'
     case '%future added value':
       return 'unknown'
     default: {

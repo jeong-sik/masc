@@ -59,9 +59,13 @@ type tool_metrics_24h =
   ; tm_failure_classes : failure_classes
   }
 
-type ssh_binding_state =
-  | Sb_unbound
-  | Sb_endpoint_unknown
+type ssh_binding_state = Sb_unbound | Sb_endpoint_unknown | Sb_catalog_unavailable
+
+type ssh_endpoint_gap =
+  | Endpoint_unknown
+  | Catalog_unavailable
+
+type unresolved_endpoint = { name : string; gap : ssh_endpoint_gap }
 
 type ssh_reachability =
   | Ssh_probe_pending
@@ -159,8 +163,9 @@ type microvm_guest =
 type ssh_unbound_keeper =
   { su_keeper : string
   ; su_backend : string
-  ; su_binding_state : ssh_binding_state
-  ; su_remote_endpoint : string option
+  ; su_endpoint : unresolved_endpoint option
+      (** [None] means the Keeper names no endpoint. A declared endpoint
+          always retains both its name and the reason it could not bind. *)
   ; su_tool_metrics_24h : tool_metrics_24h
   }
 

@@ -324,13 +324,13 @@ export function SshPoolTable(props: {
   `
 }
 
-// ── SSH Keepers with no endpoint ────────────────────────────────────────
+// ── SSH Keepers with unresolved assignments ────────────────────────────────────────
 
 function endpointWord(keeper: UnboundKeeper): Word {
   return { text: keeper.endpoint ?? '미지정', tone: 'muted', raw: null }
 }
 
-function unboundColumns(onOpen: (keeper: string) => void): readonly SandboxColumn<UnboundKeeper>[] {
+function unboundColumns(onOpen: (keeper: string) => void, onOpenRuntime: () => void): readonly SandboxColumn<UnboundKeeper>[] {
   return [
     {
       id: 'keeper',
@@ -354,25 +354,29 @@ function unboundColumns(onOpen: (keeper: string) => void): readonly SandboxColum
     {
       id: 'actions',
       header: '설정',
-      cell: (row) => html`<${ConfigButton} keeper=${row.keeper} label="키퍼 설정 →" onOpen=${onOpen} />`,
+      cell: (row) => row.binding.kind === 'known' && row.binding.code === 'catalog_unavailable'
+        ? html`<button type="button" className="btn-ghost v2-sandbox-row-btn" onClick=${onOpenRuntime}>runtime.toml →</button>`
+        : html`<${ConfigButton} keeper=${row.keeper} label="키퍼 설정 →" onOpen=${onOpen} />`,
     },
   ]
 }
 
-/** Drawn only while there is a Keeper to bind: an empty list needs no line. */
-export function UnboundTable(props: { readonly keepers: readonly UnboundKeeper[]; readonly onOpen: (keeper: string) => void }) {
-  const columns = useMemo(() => unboundColumns(props.onOpen), [props.onOpen])
+export function UnboundTable(props: {
+  readonly keepers: readonly UnboundKeeper[]
+  readonly onOpen: (keeper: string) => void
+  readonly onOpenRuntime: () => void
+}) {
+  const columns = useMemo(() => unboundColumns(props.onOpen, props.onOpenRuntime), [props.onOpen, props.onOpenRuntime])
   if (props.keepers.length === 0) return null
   return html`
     <${SandboxTable}
-      title="엔드포인트 없는 SSH Keeper"
+      title="SSH 연결 설정 확인"
       rows=${props.keepers}
       columns=${columns}
       emptyText="없음"
       getRowId=${(row: UnboundKeeper, index: number) => row.keeper ?? `unbound-${index}`}
       maxHeight=${240}
       testId="sandbox-ssh-unbound"
-      headExtra=${html`<span className="v2-sync-pill v2-sync-pill--warn">엔드포인트 연결 필요</span>`}
     />
   `
 }

@@ -20,6 +20,21 @@ let empty_tool_metrics : tool_metrics_24h =
   ; tm_failure_classes = empty_failure_classes
   }
 
+let ssh_binding_code = function
+  | Sb_unbound -> "unbound"
+  | Sb_endpoint_unknown -> "endpoint_unknown"
+  | Sb_catalog_unavailable -> "catalog_unavailable"
+
+(* The GraphQL encoder compares enum values by physical identity. Return a
+   constant constructor even for a declaration that carries an endpoint. *)
+let binding_state u =
+  match u.su_endpoint with
+  | None -> Sb_unbound
+  | Some { gap = Endpoint_unknown; _ } -> Sb_endpoint_unknown
+  | Some { gap = Catalog_unavailable; _ } -> Sb_catalog_unavailable
+
+let remote_endpoint u = Option.map (fun ep -> ep.name) u.su_endpoint
+
 let read_24h_tool_series ~now ~base_path =
   let masc_root = Config_dir_resolver.masc_root ~base_path in
   match
@@ -352,11 +367,13 @@ let build ~base_path ~probe ~endpoints ?apple_inventory ?tool_series ?(volume_gc
                 }
                 :: !docker_keepers))
     keeper_names;
-  let ssh_pools, ssh_total_max, ssh_total_keepers, ssh_missing_endpoint =
+  (* Consume each configured group once. What remains is every declared
+     assignment we could not join, including when the catalog itself failed. *)
+  let ssh_pools, ssh_total_max, ssh_total_keepers, gap =
     match endpoints with
     | Error detail ->
         add_unobserved "remote_ssh_endpoints" detail;
-        ([], 0, 0, [])
+        ([], 0, 0, Catalog_unavailable)
     | Ok endpoints ->
         let total_max = ref 0 in
         let total_keepers = ref 0 in
@@ -366,7 +383,9 @@ let build ~base_path ~probe ~endpoints ?apple_inventory ?tool_series ?(volume_gc
               total_max := !total_max + ep.max_concurrent_sessions;
               let assigned_keepers =
                 match Hashtbl.find_opt ssh_keepers_by_endpoint ep.name with
-                | Some lst -> List.sort String.compare lst
+                | Some lst ->
+                    Hashtbl.remove ssh_keepers_by_endpoint ep.name;
+                    List.sort String.compare lst
                 | None -> []
               in
               total_keepers := !total_keepers + List.length assigned_keepers;
@@ -422,29 +441,20 @@ let build ~base_path ~probe ~endpoints ?apple_inventory ?tool_series ?(volume_gc
               })
             endpoints
         in
-        let declared = Hashtbl.create (List.length pools) in
-        List.iter (fun pool -> Hashtbl.replace declared pool.sp_pool_name ()) pools;
-        let missing =
-          Hashtbl.fold
-            (fun endpoint keepers acc ->
-              if Hashtbl.mem declared endpoint then acc
-              else
-                List.map (fun k -> (k, (Sb_endpoint_unknown, Some endpoint)))
-                  keepers
-                @ acc)
-            ssh_keepers_by_endpoint []
-        in
-        (pools, !total_max, !total_keepers, missing)
+        (pools, !total_max, !total_keepers, Endpoint_unknown)
   in
   let ssh_unbound_keepers =
-    (List.map (fun k -> (k, (Sb_unbound, None))) !ssh_keepers_unbound
-     @ ssh_missing_endpoint)
+    let unbound = List.map (fun k -> k, None) !ssh_keepers_unbound in
+    Hashtbl.fold
+      (fun name keepers acc ->
+         let endpoint = Some { name; gap } in
+         List.fold_left (fun rows k -> (k, endpoint) :: rows) acc keepers)
+      ssh_keepers_by_endpoint unbound
     |> List.sort (fun (a, _) (b, _) -> String.compare a b)
-    |> List.map (fun (k, (su_binding_state, su_remote_endpoint)) ->
+    |> List.map (fun (k, su_endpoint) ->
            { su_keeper = k
            ; su_backend = Sandbox_profile.sandbox_profile_to_string Remote_ssh
-           ; su_binding_state
-           ; su_remote_endpoint
+           ; su_endpoint
            ; su_tool_metrics_24h = metrics_for_keeper k
            })
   in

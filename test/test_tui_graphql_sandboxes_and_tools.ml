@@ -194,6 +194,50 @@ let test_sandboxes_live_roundtrip () =
     (expect_err "Worker denied Query.sandboxes"
        (Wire_infra.decode_sandboxes_fleet_read ~observed_at denied_json))
 
+let test_failed_ssh_catalog () =
+  with_workspace @@ fun ~base_path ~config ->
+  seed_keeper_toml ~base_path ~name:"named" ~profile:"remote_ssh"
+    ~remote_endpoint:"assigned" ();
+  seed_keeper_toml ~base_path ~name:"no-endpoint" ~profile:"remote_ssh" ();
+  Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[ "named"; "no-endpoint" ]
+  @@ fun fx ->
+  let authz_state =
+    match Authz_zone.read fx.zone with
+    | Ok snapshot -> (snapshot :> Authz_zone.snapshot).Authz_zone.state
+    | Error _ -> Alcotest.fail "Authz_zone.read failed"
+  in
+  let runtime = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
+  write_file runtime "[exec.ssh.endpoints.assigned]\nhost = 42\n";
+  let fleet_json = exec_get_path ~config Wire_infra.infra_sandboxes_path in
+  let rows =
+    match ok_or_fail "decode failed catalog"
+            (Wire_infra.decode_sandboxes_fleet_read ~observed_at fleet_json) with
+    | Wire_infra.Sandboxes_fleet_ready snap ->
+        Alcotest.(check int) "declared remote Keepers remain visible" 2
+          snap.ssh_unbound_keepers_count;
+        Alcotest.(check bool) "catalog failure is reported" true
+          (List.exists (fun (r : Wire_infra.unobserved_reason) ->
+              String.equal r.scope "remote_ssh_endpoints") snap.unobserved_reasons);
+        snap.ssh_unbound_keepers
+    | Wire_infra.Sandboxes_fleet_pending | Wire_infra.Sandboxes_fleet_unavailable _ ->
+        Alcotest.fail "expected local declarations"
+  in
+  List.iter (fun (name, binding, endpoint) ->
+    let row = List.find (fun (r : Wire_infra.ssh_unbound_keeper) -> r.keeper = name) rows in
+    Alcotest.(check string) "reason" binding row.binding_state;
+    Alcotest.(check (option string)) "original assignment" endpoint row.remote_endpoint;
+    let detail = exec_get_path ~config ~authz_state
+        (Wire_infra.infra_sandbox_keeper_path ~keeper:name) in
+    (match ok_or_fail "decode detail after catalog failure"
+             (Wire_infra.decode_keeper_sandbox_read ~observed_at detail) with
+     | Wire_infra.Keeper_sandbox_found { sandbox = Wire_infra.Sandbox_ssh_unbound r; _ } ->
+         Alcotest.(check bool) "list and detail agree" true (r = row)
+     | Wire_infra.Keeper_sandbox_found _ | Wire_infra.Keeper_sandbox_pending _
+     | Wire_infra.Keeper_sandbox_not_found _ | Wire_infra.Keeper_sandbox_invalid_name _
+     | Wire_infra.Keeper_sandbox_unavailable _ ->
+         Alcotest.fail "expected the remote declaration"))
+    [ "named", "catalog_unavailable", Some "assigned"; "no-endpoint", "unbound", None ]
+
 let test_keeper_sandbox_live_roundtrip () =
   with_workspace @@ fun ~base_path ~config ->
   seed_keeper_toml ~base_path ~name:"dock-1" ~profile:"docker" ();
@@ -426,6 +470,8 @@ let () =
       , [ Alcotest.test_case
             "Query.sandboxes live roundtrip (Ready/Pending/Unavailable/RBAC)"
             `Quick test_sandboxes_live_roundtrip
+        ; Alcotest.test_case "failed endpoint catalog keeps all declared assignments"
+            `Quick test_failed_ssh_catalog
         ; Alcotest.test_case
             "Query.keeperSandbox live roundtrip (Found/NotFound/InvalidName/Pending/Unavailable/RBAC)"
             `Quick test_keeper_sandbox_live_roundtrip

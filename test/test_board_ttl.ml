@@ -326,6 +326,84 @@ let test_sweep_cascades_an_expired_post_to_its_comments () =
   Alcotest.(check int) "the reply's reaction went with it" 0
     (Hashtbl.length store.reactions)
 
+(* Retained threads can predate a lower write-time cap. Build their rows
+   with the same index, dirty flags and counts as a committed reply. *)
+let insert_filler_comment store (post : post) =
+  let post_id = Post_id.to_string post.id in
+  let author = Result.get_ok (Agent_id.of_string "commenter") in
+  let comment =
+    { patchbay_work = None
+    ; id = Comment_id.generate ()
+    ; post_id = post.id
+    ; parent_id = None
+    ; author
+    ; content = "permanent reply"
+    ; audience = None
+    ; created_at = Unix.gettimeofday ()
+    ; expires_at = 0.0
+    ; votes_up = 0
+    ; votes_down = 0
+    ; attachment_ids = []
+    }
+  in
+  let comment_key = Comment_id.to_string comment.id in
+  Hashtbl.add store.comments comment_key comment;
+  let existing =
+    Hashtbl.find_opt store.comments_by_post post_id
+    |> Option.value ~default:[]
+  in
+  Hashtbl.replace store.comments_by_post post_id (comment_key :: existing);
+  let current_post = Hashtbl.find store.posts post_id in
+  Hashtbl.replace store.posts post_id
+    { current_post with
+      reply_count = current_post.reply_count + 1
+    ; updated_at = comment.created_at
+    };
+  mark_dirty_post store post_id;
+  mark_dirty_comment store comment_key;
+  invalidate_post_caches store;
+  invalidate_comment_caches store;
+  comment_key
+;;
+
+let test_shared_expiry_budget () =
+  let store = create_store ~base_path:(Env_config_core.base_path ()) () in
+  load_sources store;
+  let thread content = get_created (create_post store ~author:"writer" ~content
+      ~post_kind:Human_post ()) in
+  let first = thread "first" and second = thread "second" in
+  let empty = thread "empty" and permanent = thread "permanent" in
+  let id (post : post) = Post_id.to_string post.id in
+  let limit = Limits.sweeper_batch_size in
+  List.iter (fun parent ->
+    for _ = 1 to limit do ignore (insert_filler_comment store parent) done;
+    (* A missing lookup index must not allow an early parent removal. *)
+    Hashtbl.remove store.comments_by_post (id parent))
+    [first; second];
+  let ordinary = insert_filler_comment store permanent in
+  let comment = Hashtbl.find store.comments ordinary in
+  Hashtbl.replace store.comments ordinary {comment with expires_at = 1.0};
+  List.iter (fun parent ->
+    let key = id parent in
+    let row = Hashtbl.find store.posts key in
+    Hashtbl.replace store.posts key {row with expires_at = 1.0})
+    [empty; first; second];
+  Alcotest.(check (pair int int)) "a childless post and one full batch" (2, limit)
+    (sweep store);
+  Alcotest.(check bool) "childless post is gone" false (Hashtbl.mem store.posts (id empty));
+  Hashtbl.iter (fun _ (c : comment) ->
+    Alcotest.(check bool) "every retained reply still has a parent" true
+      (Hashtbl.mem store.posts (Post_id.to_string c.post_id))) store.comments;
+  Alcotest.(check (pair int int)) "the other thread consumes the next batch" (1, limit)
+    (sweep store);
+  Alcotest.(check bool) "standalone expiry waits for capacity" true
+    (Hashtbl.mem store.comments ordinary);
+  Alcotest.(check (pair int int)) "standalone reply expires" (0, 1) (sweep store);
+  Alcotest.(check int) "surviving post count follows the primary table" 0
+    (Hashtbl.find store.posts (id permanent)).reply_count;
+  Alcotest.(check int) "no dangling reply index" 0 (Hashtbl.length store.comments_by_post)
+;;
+
 let test_sweep_drains_a_post_larger_than_two_comment_batches () =
   let store = create_store
       ~base_path:(Env_config_core.base_path ()) () in
@@ -340,56 +418,9 @@ let test_sweep_drains_a_post_larger_than_two_comment_batches () =
   in
   let post_id = Post_id.to_string post.id in
   let comment_count = (2 * Limits.sweeper_batch_size) + 1 in
-  (* task-1758/#39356 comment cap (wool-nova FAIL issuecomment-5860167607,
-     P1): [add_comment] now refuses once a post holds
-     [Limits.comment_count_cap] live comments, so this fixture (more than
-     two sweeper batches) can no longer be built through the public write
-     path -- comment_count here already exceeds the default cap. The cap
-     only blocks the *next write*; it never trims comments already in the
-     store, so a thread this large legitimately exists whenever it grew
-     before the cap took effect (or the cap was raised then lowered).
-     Insert the filler rows directly at the same invariants [add_comment]'s
-     commit step keeps (index entry, bumped reply_count, dirty marks,
-     cache invalidation) and skip only the cap check, so this test keeps
-     exercising the sweeper's batching, not the write-time guard. *)
-  let insert_filler_comment () =
-    let author = unwrap (Agent_id.of_string "commenter") in
-    let comment =
-      { patchbay_work = None
-      ; id = Comment_id.generate ()
-      ; post_id = post.id
-      ; parent_id = None
-      ; author
-      ; content = "permanent reply"
-      ; audience = None
-      ; created_at = Unix.gettimeofday ()
-      ; expires_at = 0.0
-      ; votes_up = 0
-      ; votes_down = 0
-      ; attachment_ids = []
-      }
-    in
-    let comment_key = Comment_id.to_string comment.id in
-    Hashtbl.add store.comments comment_key comment;
-    let existing =
-      Hashtbl.find_opt store.comments_by_post post_id
-      |> Option.value ~default:[]
-    in
-    Hashtbl.replace store.comments_by_post post_id (comment_key :: existing);
-    let current_post = Hashtbl.find store.posts post_id in
-    Hashtbl.replace store.posts post_id
-      { current_post with
-        reply_count = current_post.reply_count + 1
-      ; updated_at = comment.created_at
-      };
-    mark_dirty_post store post_id;
-    mark_dirty_comment store comment_key;
-    invalidate_post_caches store;
-    invalidate_comment_caches store;
-    comment_key
-  in
+  (* #39356 caps new writes. A retained thread can exceed the new cap. *)
   let comment_ids =
-    List.init comment_count (fun _ -> insert_filler_comment ())
+    List.init comment_count (fun _ -> insert_filler_comment store post)
   in
   (* The large retained thread must exist in canonical Comments before new
      votes/reactions can use it as a target. Keep the cap-bypass setup, then
@@ -679,6 +710,8 @@ let () =
           Alcotest.test_case "sweep cascades an expired post to its comments"
             `Quick
             (with_eio test_sweep_cascades_an_expired_post_to_its_comments);
+          Alcotest.test_case "expired threads share one reply budget without an index"
+            `Quick (with_eio test_shared_expiry_budget);
           Alcotest.test_case "sweep drains a post larger than two comment batches"
             `Quick
             (with_eio test_sweep_drains_a_post_larger_than_two_comment_batches);

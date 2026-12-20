@@ -293,18 +293,8 @@ let apply_post store ~deleted_post ~deleted_comments =
        match remaining with
        | [] -> Hashtbl.remove store.comments_by_post post_id
        | _ :: _ -> Hashtbl.replace store.comments_by_post post_id remaining);
-    let removed = function
-      | Reaction_post_target pid -> String.equal (Post_id.to_string pid) post_id
-      | Reaction_comment_target cid -> String_set.mem (Comment_id.to_string cid) comments
-    in
-    let votes = Hashtbl.fold (fun key _ keys ->
-      match Board_vote_key.of_string key with
-      | Some vote when removed (Board_vote_key.target vote) -> key :: keys
-      | None | Some _ -> keys) store.vote_log [] in
-    let reactions = Hashtbl.fold (fun key (reaction : reaction) keys ->
-      if removed reaction.target then key :: keys else keys) store.reactions [] in
-    List.iter (Hashtbl.remove store.vote_log) votes;
-    List.iter (Hashtbl.remove store.reactions) reactions;
+    ignore (Board_content_removal.remove_dependents store
+              { posts = String_set.singleton post_id; comments });
     invalidate_post_caches store;
     invalidate_comment_caches store;
     Ok ())

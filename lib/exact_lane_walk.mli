@@ -82,7 +82,10 @@ type ('slot, 'value, 'failure, 'stop) walk_result =
 
     {b Order.} Before every step the walk splits the slots that remain at
     [now ()] with {!Runtime_candidate_standing.split_exact}, reading each
-    slot's [quota_scope_of] and [candidate_backpressure_of]. A slot the
+    slot's [quota_scope_of] and [candidate_backpressure_of]. Equal slot
+    values at distinct positions are separate visits. A failed visit leaves
+    the surviving positions in declaration order for the next observation,
+    including positions that were resting at the previous observation. A slot the
     split holds is passed as [Held] and not called in this walk. A slot
     resting on a rest MASC chose waits behind every slot nothing rests: the
     walk chooses among the resting slots only when no slot nothing rests

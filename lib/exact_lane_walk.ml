@@ -73,7 +73,7 @@ let front ~seats slots =
   scan [] slots
 ;;
 
-let rec ahead_of called = function
+let[@tail_mod_cons] rec ahead_of called = function
   | [] -> []
   | (placed, (_ : Provider_admission.seat_source)) :: more ->
     if same_place placed called then [] else placed :: ahead_of called more
@@ -103,6 +103,24 @@ let choose ~seats first rest =
      | Every_one_seated more ->
        let called, seat = Provider_admission.take_first_seat (first, first_source) more in
        { called; full = ahead_of called ((first, first_source) :: more); seat = Some seat })
+;;
+
+(* Both the split and the search for a seat preserve declaration order.
+   Consume the two ordered subsequences once, by position. In particular,
+   when a refusal is visited before any seat opens, [full] is empty and
+   every earlier busy slot survives. Reuse the suffix after the last pass. *)
+let after_failure remaining choice held =
+  let[@tail_mod_cons] rec remove full held = function
+    | [] -> []
+    | placed :: rest as slots ->
+      match full, held with
+      | [], [] when placed.place > choice.called.place -> slots
+      | first :: more, _ when same_place placed first -> remove more held rest
+      | _, (first, _) :: more when same_place placed first -> remove full more rest
+      | _ when same_place placed choice.called -> remove full held rest
+      | _ -> placed :: remove full held rest
+  in
+  remove choice.full held remaining
 ;;
 
 (* A full slot was not asked anything. Its account was busy, which says
@@ -176,10 +194,6 @@ let walk
       let choice = choose ~seats first rest in
       let full = List.map (fun placed -> Seats_full placed.slot) choice.full in
       let passed = List.rev_append full passed in
-      let gone = (choice.called :: choice.full) @ List.map fst held in
-      let remaining =
-        List.filter (fun placed -> not (List.exists (same_place placed) gone)) remaining
-      in
       let slot = choice.called.slot in
       (match
          visit_called
@@ -192,7 +206,9 @@ let walk
        | Error stop | Ok (Stop stop) -> Stopped { slot; stop; passed = List.rev passed }
        | Ok (Answer value) -> Answered { slot; value; passed = List.rev passed }
        | Ok (Advance failure) ->
-         step ~remaining ~last_failure:(Some failure) ~passed:(pass passed (Failed { slot; failure })))
+         let passed = pass passed (Failed { slot; failure }) in
+         let remaining = after_failure remaining choice held in
+         step ~remaining ~last_failure:(Some failure) ~passed)
   in
   step
     ~remaining:(List.mapi (fun place slot -> { place; slot }) slots)

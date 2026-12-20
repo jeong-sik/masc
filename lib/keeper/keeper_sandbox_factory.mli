@@ -58,6 +58,12 @@ val create :
 (** Create an empty factory.  [default_network_override], when supplied,
     is applied to every runtime created via {!resolve}. *)
 
+val execution_profile :
+  t -> Keeper_types_profile_sandbox.sandbox_profile * Keeper_types_profile_sandbox.network_mode
+(** The profile and selected network used by {!resolve}, including an override.
+    Read the frozen turn choice without resolving an image, locking or
+    creating a runtime. SSH runs on the endpoint's own network. *)
+
 val resolve :
   t ->
   cwd:string ->

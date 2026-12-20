@@ -416,25 +416,25 @@ export function WikiEmbedPicker({
           <button
             type="button"
             ...${sourceTabs.tab('wiki')}
-            className="kn-chip"
+            className="btn-ghost btn-sm"
             data-testid="wiki-embed-tab-wiki"
             onClick=${() => setTab('wiki')}
           >
             위키
             ${wikiPages.kind === 'ready' && html`
-              <span className="kn-chip-count">${wikiPages.pages.length}</span>
+              <span className="kn-count">${wikiPages.pages.length}</span>
             `}
           </button>
           <button
             type="button"
             ...${sourceTabs.tab('artifact')}
-            className="kn-chip"
+            className="btn-ghost btn-sm"
             data-testid="wiki-embed-tab-artifact"
             onClick=${() => setTab('artifact')}
           >
             아티팩트
             ${artifacts.length > 0 && html`
-              <span className="kn-chip-count">${artifacts.length}</span>
+              <span className="kn-count">${artifacts.length}</span>
             `}
           </button>
         </div>

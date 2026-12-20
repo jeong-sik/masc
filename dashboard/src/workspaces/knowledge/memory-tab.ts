@@ -1293,7 +1293,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
         : html`
             <div className="kn-chips">
               ${r.supportingKeepers.slice(0, 4).map((k) => html`<${KeeperBadge} key=${k} id=${k} />`)}
-              ${r.supportingKeepers.length > 4 && html`<span className="kn-chip-count">+${r.supportingKeepers.length - 4}</span>`}
+              ${r.supportingKeepers.length > 4 && html`<span className="kn-count">+${r.supportingKeepers.length - 4}</span>`}
             </div>
           `,
     },
@@ -1640,18 +1640,18 @@ export function MemoryTab(props: WorkspaceViewProps) {
       ${(world || diffData) && html`
         <div className="kn-chips" ...${sectionTabs.list} aria-label="World Memory 상세 섹션">
           ${world && html`
-            <button type="button" ...${sectionTabs.tab('claims')} className="kn-chip" onClick=${() => setSection('claims')}>
-              Claims <span className="kn-chip-count">${world.claims.length}</span>
+            <button type="button" ...${sectionTabs.tab('claims')} className="btn-ghost btn-sm" onClick=${() => setSection('claims')}>
+              Claims <span className="kn-count">${world.claims.length}</span>
             </button>
-            <button type="button" ...${sectionTabs.tab('conflicts')} className="kn-chip" onClick=${() => setSection('conflicts')}>
-              Active Conflicts <span className="kn-chip-count">${world.activeConflicts.length}</span>
+            <button type="button" ...${sectionTabs.tab('conflicts')} className="btn-ghost btn-sm" onClick=${() => setSection('conflicts')}>
+              Active Conflicts <span className="kn-count">${world.activeConflicts.length}</span>
             </button>
           `}
-          <button type="button" ...${sectionTabs.tab('diff')} className="kn-chip" onClick=${() => setSection('diff')}>
+          <button type="button" ...${sectionTabs.tab('diff')} className="btn-ghost btn-sm" onClick=${() => setSection('diff')}>
             Temporal Diff (${activeWin})
           </button>
-          ${world && html`<button type="button" ...${sectionTabs.tab('writers')} className="kn-chip" onClick=${() => setSection('writers')}>
-            Librarian Writers <span className="kn-chip-count">${world.writers.length}</span>
+          ${world && html`<button type="button" ...${sectionTabs.tab('writers')} className="btn-ghost btn-sm" onClick=${() => setSection('writers')}>
+            Librarian Writers <span className="kn-count">${world.writers.length}</span>
           </button>`}
         </div>
 
@@ -1705,14 +1705,14 @@ export function MemoryTab(props: WorkspaceViewProps) {
           <section className="kn-section" aria-label="Temporal Memory Diff">
             <div className="kn-toolbar">
               <div className="kn-chips" role="group" aria-label="Diff 유형">
-                <button type="button" className="kn-chip" aria-pressed=${diffSubTab === 'added'} onClick=${() => setDiffSubTab('added')}>
-                  Added <span className="kn-chip-count">${diffData ? diffData.counts.added : '—'}</span>
+                <button type="button" className="btn-ghost btn-sm" aria-pressed=${diffSubTab === 'added'} onClick=${() => setDiffSubTab('added')}>
+                  Added <span className="kn-count">${diffData ? diffData.counts.added : '—'}</span>
                 </button>
-                <button type="button" className="kn-chip" aria-pressed=${diffSubTab === 'updated'} onClick=${() => setDiffSubTab('updated')}>
-                  Updated <span className="kn-chip-count">${diffData ? diffData.counts.updated : '—'}</span>
+                <button type="button" className="btn-ghost btn-sm" aria-pressed=${diffSubTab === 'updated'} onClick=${() => setDiffSubTab('updated')}>
+                  Updated <span className="kn-count">${diffData ? diffData.counts.updated : '—'}</span>
                 </button>
-                <button type="button" className="kn-chip" aria-pressed=${diffSubTab === 'retracted'} onClick=${() => setDiffSubTab('retracted')}>
-                  Retracted <span className="kn-chip-count">${diffData ? diffData.counts.retracted : '—'}</span>
+                <button type="button" className="btn-ghost btn-sm" aria-pressed=${diffSubTab === 'retracted'} onClick=${() => setDiffSubTab('retracted')}>
+                  Retracted <span className="kn-count">${diffData ? diffData.counts.retracted : '—'}</span>
                 </button>
               </div>
               ${diffData && (diffData.counts.incompleteBatches > 0 || diffData.counts.abortedBatches > 0) && html`

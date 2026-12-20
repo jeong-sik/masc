@@ -72,18 +72,23 @@
 }
 
 .dpv-format-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 7px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--color-brass-border);
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 100%;
+  min-width: 0;
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border-radius: var(--chip-radius);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: none;
+  font-family: var(--chip-font-family);
+  font-size: var(--chip-font-size);
+  font-weight: var(--chip-font-weight);
+  line-height: var(--chip-h);
   background: var(--color-accent-soft);
   color: var(--color-accent-fg);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-2xs);
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  line-height: 1.4;
 }
 
 .dpv-card-filename {

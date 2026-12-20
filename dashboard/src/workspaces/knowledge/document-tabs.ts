@@ -234,7 +234,7 @@ export function DocumentTabs({
                   />
                 `}
                 <span className="kn-doc-tab-title">${tab.title}</span>
-                ${tab.badge && html`<span className="kn-doc-tab-badge">${tab.badge}</span>`}
+                ${tab.badge && html`<span className="kn-doc-tab-note">${tab.badge}</span>`}
               </button>
               <button
                 type="button"

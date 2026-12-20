@@ -1180,9 +1180,9 @@ function SynthTransportBar({
         ${player.playbackSpeed}x
       </button>
       ${player.tempo !== null && html`
-        <span className="rich-synth-badge mono">♩=${player.tempo}</span>
+        <span className="rich-synth-badge">♩=${player.tempo}</span>
       `}
-      ${label && html`<span className="rich-synth-badge mono">${label}</span>`}
+      ${label && html`<span className="rich-synth-badge">${label}</span>`}
       ${player.error && html`
         <div className="rich-synth-error" role="alert" data-testid="alphatab-synth-error">
           ${player.error}
@@ -1270,7 +1270,7 @@ export function AlphaTexScoreView({ source, showSourceToggle = true }: AlphaTexS
     return html`
       <div className="rich-code-card is-error" data-kind="alphatex" data-testid="alphatex-error-card">
         <div className="rich-code-toolbar">
-          <span className="rich-code-badge mono">ALPHATEX · 오류</span>
+          <span className="rich-code-badge">ALPHATEX · 오류</span>
         </div>
         <div className="rich-code-error" role="alert">
           <div><strong>AlphaTex 구문 오류:</strong> ${parseError?.message ?? '악보를 해석하지 못했습니다.'}</div>
@@ -1289,7 +1289,7 @@ export function AlphaTexScoreView({ source, showSourceToggle = true }: AlphaTexS
     <div className="rich-code-card" data-kind="alphatex" data-testid="alphatex-card">
       <div className="rich-code-toolbar">
         <div className="rich-code-toolbar-left">
-          <span className="rich-code-badge mono">ALPHATEX</span>
+          <span className="rich-code-badge">ALPHATEX</span>
           ${score.title && html`<span className="rich-code-title">${score.title}</span>`}
         </div>
         <div className="rich-code-toolbar-right">

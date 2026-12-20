@@ -154,13 +154,13 @@ export function WorldMemoryKeeperComparison(props: KeeperComparisonProps) {
         </div>`}
       </div>
       <div className="wk-comparison-views" role="group" aria-label="관계 근거 종류">
-        <button type="button" className="mg-cat-chip" aria-pressed=${activeView === 'shared'} onClick=${() => chooseView('shared')}>
+        <button type="button" className="mg-cat-btn" aria-pressed=${activeView === 'shared'} onClick=${() => chooseView('shared')}>
           공동 기여 ${evidence && html`<strong>${evidence.sharedClaimIds.length.toLocaleString()}</strong>`}
         </button>
-        <button type="button" className="mg-cat-chip" aria-pressed=${activeView === 'relations'} onClick=${() => chooseView('relations')}>
+        <button type="button" className="mg-cat-btn" aria-pressed=${activeView === 'relations'} onClick=${() => chooseView('relations')}>
           기억 관계 ${evidence && html`<strong>${evidence.relations.length.toLocaleString()}</strong>`}
         </button>
-        <button type="button" className="mg-cat-chip" aria-pressed=${activeView === 'direct'} onClick=${() => chooseView('direct')}>직접 요청</button>
+        <button type="button" className="mg-cat-btn" aria-pressed=${activeView === 'direct'} onClick=${() => chooseView('direct')}>직접 요청</button>
       </div>
       ${activeView === 'direct' ? html`
         <${WorldMemoryDirectRequestComparison} pair=${directPair ?? pair} onChange=${setDirectPair}

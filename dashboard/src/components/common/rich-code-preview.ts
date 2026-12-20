@@ -299,7 +299,7 @@ function PeleDiagramView({
     return html`
       <div ref=${hostRef} className="rich-code-card is-error" data-kind="diagram" data-testid="pele-error-card">
         <div className="rich-code-toolbar">
-          <span className="rich-code-badge mono">${badgeLabel} · 오류</span>
+          <span className="rich-code-badge">${badgeLabel} · 오류</span>
         </div>
         <div className="rich-code-error" role="alert">
           <strong>다이어그램 렌더링 오류:</strong> ${renderError ?? '유효하지 않은 다이어그램 문법입니다.'}
@@ -313,7 +313,7 @@ function PeleDiagramView({
     <div ref=${hostRef} className="rich-code-card" data-kind="diagram" data-testid="pele-diagram-card">
       <div className="rich-code-toolbar">
         <div className="rich-code-toolbar-left">
-          <span className="rich-code-badge mono">${badgeLabel}</span>
+          <span className="rich-code-badge">${badgeLabel}</span>
         </div>
         <div className="rich-code-toolbar-right">
           <button
@@ -416,7 +416,7 @@ export function RichCodePreviewCard({
       return html`
         <div className="rich-code-card is-error" data-kind="chart" data-testid="chart-error-card">
           <div className="rich-code-toolbar">
-            <span className="rich-code-badge mono">CHART · JSON 오류</span>
+            <span className="rich-code-badge">CHART · JSON 오류</span>
           </div>
           <div className="rich-code-error" role="alert">
             유효한 차트 JSON(<code>series</code> 배열 포함)이 아닙니다. 원본 코드를 표시합니다.
@@ -518,7 +518,7 @@ export function HighlightedCodeBlock({
     >
       <div className="rich-code-toolbar">
         <div className="rich-code-toolbar-left">
-          <span className="rich-code-badge mono">${badge}</span>
+          <span className="rich-code-badge">${badge}</span>
           <span className="rich-code-line-count mono">${foldable ? formatByteSize(bytes) + ' · ' : ''}${plainLines.length}줄</span>
         </div>
         <div className="rich-code-toolbar-right">

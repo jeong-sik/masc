@@ -582,7 +582,7 @@ describe('workspaces/knowledge', () => {
 
     // No redundant in-page L1 sub-tab bar; hearth strip caps to top 6 + select dropdown
     expect(container.querySelector('.kn-subbar')).toBeNull()
-    expect(container.querySelectorAll('.kn-hearth-strip .kn-chip')).toHaveLength(7) // '전체 Hearth' + top 6
+    expect(container.querySelectorAll('.kn-hearth-strip .btn-ghost')).toHaveLength(7) // '전체 Hearth' + top 6
     expect(container.querySelector('select.kn-hearth-select')).not.toBeNull()
 
     // Zero-count emojis are collapsed behind [+☺] trigger (only 👍 is inline!)
@@ -901,7 +901,7 @@ describe('workspaces/knowledge', () => {
     expect(buttons.includes('+ 새 글')).toBe(true)
     expect(buttons.includes('답글')).toBe(true)
     expect(container.querySelector('form.kn-reply-form')).not.toBeNull()
-    expect(container.querySelector<HTMLButtonElement>('.kn-comment .kn-react-pill')?.disabled).toBe(false)
+    expect(container.querySelector<HTMLButtonElement>('.kn-comment .kn-reactions .btn-ghost')?.disabled).toBe(false)
     // Worker cannot see Admin-only Pin/Delete controls
     expect(buttons.some((t) => t === '고정' || t === '삭제')).toBe(false)
 
@@ -2612,7 +2612,7 @@ describe('workspaces/knowledge', () => {
     expect(container.querySelector('.md-detail')!.textContent).toContain('Body of the linked page')
 
     // A backlink followed from the page is read where the page was.
-    container.querySelector<HTMLButtonElement>('.md-detail .kn-chips .kn-chip')!.click()
+    container.querySelector<HTMLButtonElement>('.md-detail .kn-chips .btn-ghost')!.click()
     await flushUi()
     expect(shownPane()).toBe('detail')
     expect(container.querySelector('.md-detail')!.textContent).toContain('Body of the page that links to it')

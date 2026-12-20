@@ -319,17 +319,19 @@
 .kn-status-pill {
   display: inline-flex;
   align-items: center;
-  gap: var(--sp-1);
-  height: 22px;
-  padding: 0 var(--sp-2);
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--line-2);
-  background: var(--bg-1);
-  color: var(--fg-2);
-  font-size: var(--fs-11);
-  line-height: 1;
+  gap: var(--chip-gap);
+  vertical-align: middle;
   min-width: 0;
   max-width: 100%;
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border-radius: var(--chip-radius);
+  background: var(--chip-bg);
+  color: var(--chip-fg);
+  font-family: var(--chip-font-family);
+  font-size: var(--chip-font-size);
+  font-weight: var(--chip-font-weight);
+  line-height: var(--chip-h);
 }
 
 .kn-status-pill-text {
@@ -341,13 +343,11 @@
 }
 
 .kn-status-pill--info {
-  border-color: var(--info-border);
   background: var(--info-soft);
   color: var(--info-fg);
 }
 
 .kn-status-pill--warn {
-  border-color: var(--warn-border);
   background: var(--warn-soft);
   color: var(--warn-fg);
 }
@@ -384,12 +384,13 @@
   display: none;
 }
 
-.kn-hearth-strip .kn-chip {
+.kn-hearth-strip .btn-ghost {
   flex: none;
   white-space: nowrap;
 }
 
-.kn-hearth-strip .kn-chip:focus-visible {
+/* The strip scrolls sideways and clips, so a focus ring inside it is drawn inward, as in .vlist. */
+.kn-hearth-strip :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
@@ -435,32 +436,7 @@
   flex: 1 1 auto;
 }
 
-.kn-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-1);
-  padding: var(--sp-1) var(--sp-2);
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--line-1);
-  background: var(--bg-1);
-  color: var(--fg-2);
-  font-size: var(--fs-12);
-  cursor: pointer;
-}
-
-.kn-chip:hover {
-  background: var(--bg-3);
-  color: var(--fg-1);
-}
-
-.kn-chip[aria-pressed="true"] {
-  background: var(--bg-4);
-  border-color: var(--line-3);
-  color: var(--fg-1);
-  font-weight: 600;
-}
-
-.kn-chip-count {
+.kn-count {
   display: inline-block;
   min-width: 2ch;
   text-align: right;
@@ -629,26 +605,31 @@
 }
 
 .kn-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-1);
-  padding: 0 var(--sp-2);
-  border-radius: var(--radius-pill);
-  font-size: var(--fs-11);
-  font-weight: 600;
-  line-height: 1.6;
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 100%;
+  min-width: 0;
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border-radius: var(--chip-radius);
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
-  border: 1px solid var(--line-1);
-  background: var(--bg-2);
-  color: var(--fg-2);
+  flex: none;
+  font-family: var(--chip-font-family);
+  font-size: var(--chip-font-size);
+  font-weight: var(--chip-font-weight);
+  line-height: var(--chip-h);
+  background: var(--chip-bg);
+  color: var(--chip-fg);
 }
 
-.kn-badge--ok { background: var(--ok-soft); border-color: var(--ok-border); color: var(--ok-fg); }
-.kn-badge--info { background: var(--info-soft); border-color: var(--info-border); color: var(--info-fg); }
-.kn-badge--warn { background: var(--warn-soft); border-color: var(--warn-border); color: var(--warn-fg); }
-.kn-badge--err { background: var(--err-soft); border-color: var(--err-border); color: var(--err-fg); }
-.kn-badge--stalled { background: var(--stalled-soft); border-color: var(--stalled-border); color: var(--stalled-fg); }
-.kn-badge--idle { background: var(--idle-soft); border-color: var(--idle-border); color: var(--idle-fg); }
+.kn-badge--ok { background: var(--ok-soft); color: var(--ok-fg); }
+.kn-badge--info { background: var(--info-soft); color: var(--info-fg); }
+.kn-badge--warn { background: var(--warn-soft); color: var(--warn-fg); }
+.kn-badge--err { background: var(--err-soft); color: var(--err-fg); }
+.kn-badge--stalled { background: var(--stalled-soft); color: var(--stalled-fg); }
+.kn-badge--idle { background: var(--idle-soft); color: var(--idle-fg); }
 
 .kn-section {
   display: flex;
@@ -715,25 +696,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-1);
-}
-
-.kn-react-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-1);
-  padding: var(--sp-1) var(--sp-2);
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--line-1);
-  background: var(--bg-2);
-  color: var(--fg-1);
-  font-size: var(--fs-12);
-  cursor: pointer;
-}
-
-.kn-react-pill[aria-pressed="true"] {
-  border-color: var(--info-border);
-  background: var(--info-soft);
-  color: var(--info-fg);
 }
 
 .kn-react-picker {

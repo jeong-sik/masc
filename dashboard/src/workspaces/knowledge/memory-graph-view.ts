@@ -362,7 +362,7 @@ function FormationTreePane({
                 return html`
                   <li key=${node.id} ref=${selected ? selectedRef : undefined} className="mg-tree-item" data-tree-node-id=${node.id}>
                     <div className="mg-tree-item-head">
-                      <div className="mg-cat-chips">
+                      <div className="mg-cat-row">
                         <span className="mono">${node.tag}</span>
                         <span className="kn-badge">${node.badge}</span>
                         ${highlightedClaimIds && html`
@@ -1752,11 +1752,11 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
             }}>${replacementRoute ? '지도에서 선택 위치로' : '선택 위치로'}</button>
             <button type="button" className="mg-zoom-btn" disabled=${!selectedNode} onClick=${revealInspector}>기억 상세</button>
           </div>` : html`
-          <div className="mg-cat-chips" role="group" aria-label="카테고리 필터">
+          <div className="mg-cat-row" role="group" aria-label="카테고리 필터">
             ${props.availableCategories && props.availableCategories.length > 0 && props.onCategoryFilterChange && tab === 'categories' && html`
               <button
                 type="button"
-                className="mg-cat-chip"
+                className="mg-cat-btn"
                 aria-pressed=${!props.activeCategoryFilter}
                 onClick=${() => props.onCategoryFilterChange?.(null)}
               >
@@ -1766,7 +1766,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                 <button
                   key=${c.category}
                   type="button"
-                  className=${`mg-cat-chip ${c.pendingMolt ? 'mg-cat-chip--molt' : ''}`}
+                  className=${`mg-cat-btn ${c.pendingMolt ? 'mg-cat-btn--molt' : ''}`}
                   aria-pressed=${props.activeCategoryFilter === c.category}
                   onClick=${() => props.onCategoryFilterChange?.(props.activeCategoryFilter === c.category ? null : c.category)}
                 >
@@ -2033,10 +2033,10 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                               </g>
                             `}
                           ` : html`<rect x="0" y="0" width="5" height=${node.h} rx="2" className=${`mg-node-accent--${nodeTone}`} />`}
-                          <text x=${isAtlas ? 22 : 14} y=${isDependencyMap ? 15 : 20} className="mg-node-tag">
+                          <text x=${isAtlas ? 22 : 14} y=${isDependencyMap ? 15 : 20} className="mg-node-kind">
                             ${isAtlas ? node.category.replaceAll('_', ' ') : isDependencyMap ? node.category : `${node.tag} · ${node.category}`}
                           </text>
-                          ${!isDependencyMap && html`<text x=${node.w - 10} y="20" textAnchor="end" className="mg-node-badge">${node.badge}</text>`}
+                          ${!isDependencyMap && html`<text x=${node.w - 10} y="20" textAnchor="end" className="mg-node-note">${node.badge}</text>`}
                           ${titleLines ? html`
                             <text x="14" y=${isDependencyMap ? 33 : 44} className="mg-node-title">${titleLines[0]}</text>
                             ${titleLines[1] && html`<text x="14" y=${isDependencyMap ? 49 : 62} className="mg-node-title">${titleLines[1]}</text>`}
@@ -2159,14 +2159,14 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
             </div>
             <div className="mg-zoom-bar">
               ${props.onTogglePinnedClaim && selectedNode.kind === 'claim' && html`
-                <button type="button" className="mg-cat-chip" data-testid="world-scope-pin"
+                <button type="button" className="mg-cat-btn" data-testid="world-scope-pin"
                   aria-pressed=${props.pinnedClaimIds?.has(selectedNode.rawId) === true}
                   onClick=${() => props.onTogglePinnedClaim?.(selectedNode.rawId)}>
                   기억 고정
                 </button>
               `}
               ${selectedNode.kind === 'claim' && props.worldSelection?.onCopyClaim && html`
-                <button type="button" className="mg-cat-chip"
+                <button type="button" className="mg-cat-btn"
                   onClick=${() => props.worldSelection?.onCopyClaim?.(selectedNode.rawId)}>기억 링크 복사</button>
               `}
               ${props.onSelectForRetract && selectedNode.kind === 'fact' && selectedNode.status !== 'consumed' && html`
@@ -2201,7 +2201,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
               </button>
             `}
             ${selectedNode.keepers.length > 0 && html`
-              <div className="mg-cat-chips">
+              <div className="mg-cat-row">
                 ${selectedNode.keepers.map((k) => html`<${KeeperBadge} key=${k} id=${k} />`)}
               </div>
             `}

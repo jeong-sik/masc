@@ -284,6 +284,15 @@ describe('one card and one field shape (design-system card-* and field-* tokens)
     expect(borders.filter((t) => t.value !== 'transparent').map((t) => `${t.name}: ${t.value}`)).toEqual([])
   })
 
+  it('shows a chosen ghost tab the way it shows a pressed ghost toggle', () => {
+    const fillOf = (selector: string) => RULES
+      .filter((rule) => rule.selector.split(',').map((part) => part.trim()).includes(selector))
+      .flatMap((rule) => rule.declarations.filter(([property]) => property === 'background').map(([, value]) => value))
+    const pressed = fillOf('.btn-ghost[aria-pressed="true"]')
+    expect(pressed).toEqual([tokenVar('button-ghost-bg-pressed')])
+    expect(fillOf('.btn-ghost[aria-selected="true"]')).toEqual(pressed)
+  })
+
   it('gives every migrated base class a rule of its own that takes its corners and fill', () => {
     expect([
       ...missingBaseRules(RULES, CARDS, 'border-radius', tokenVar('card-radius')),

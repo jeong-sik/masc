@@ -747,12 +747,12 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
                 `
               })}
             </div>
-            <div className="mg-cat-chips" role="group" aria-label="카테고리 필터 칩">
+            <div className="mg-cat-row" role="group" aria-label="카테고리 필터">
               ${categoryBuckets.map((b) => html`
                 <button
                   key=${b.category}
                   type="button"
-                  className=${`mg-cat-chip ${b.pendingMolt ? 'mg-cat-chip--molt' : ''}`}
+                  className=${`mg-cat-btn ${b.pendingMolt ? 'mg-cat-btn--molt' : ''}`}
                   aria-pressed=${categoryFilter === b.category}
                   onClick=${() => setCategoryFilter((cur) => cur === b.category ? null : b.category)}
                 >

@@ -465,14 +465,6 @@
 .wc-coverage { margin: 0.4rem 0; color: var(--fg-2); font-size: 0.75rem; }
 .wc-matrix-period .wc-coverage { margin-inline-end: auto; }
 
-.wm-provenance .kn-badge {
-  padding-inline: 0;
-  color: var(--fg-2);
-  background: transparent;
-  border: 0;
-  font-variant-numeric: tabular-nums;
-}
-
 .wm-totals.ov-kpis {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.25rem), 1fr));
   gap: 0.75rem 1.6rem;

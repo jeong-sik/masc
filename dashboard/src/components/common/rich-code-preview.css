@@ -40,16 +40,23 @@
 }
 
 .rich-code-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 7px;
-  border-radius: var(--r-0, 4px);
-  border: 1px solid var(--line-2, var(--color-border-default));
-  background: var(--bg-3, var(--color-bg-panel-alt));
-  color: var(--fg-2, var(--color-fg-secondary));
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 100%;
+  min-width: 0;
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border-radius: var(--chip-radius);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: none;
+  font-family: var(--chip-font-family);
+  font-size: var(--chip-font-size);
+  font-weight: var(--chip-font-weight);
+  line-height: var(--chip-h);
+  background: var(--chip-bg);
+  color: var(--chip-fg);
 }
 
 .rich-code-title {
@@ -230,11 +237,23 @@
 }
 
 .rich-synth-badge {
-  font-size: 11px;
-  padding: 2px 6px;
-  border-radius: var(--r-0, 4px);
-  background: var(--bg-3, var(--color-bg-panel-alt));
-  color: var(--fg-2, var(--color-fg-secondary));
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 100%;
+  min-width: 0;
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border-radius: var(--chip-radius);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: none;
+  font-family: var(--chip-font-family);
+  font-size: var(--chip-font-size);
+  font-weight: var(--chip-font-weight);
+  line-height: var(--chip-h);
+  background: var(--chip-bg);
+  color: var(--chip-fg);
 }
 
 .rich-synth-error {

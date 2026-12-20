@@ -291,7 +291,7 @@
   vertical-align: middle;
 }
 
-.kn-doc-tab-badge {
+.kn-doc-tab-note {
   font-family: var(--font-mono);
   font-size: var(--fs-11);
   color: var(--fg-3);
@@ -740,7 +740,7 @@
   gap: var(--sp-2);
 }
 
-.kn-draft-export-chip {
+.kn-draft-export-item {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;

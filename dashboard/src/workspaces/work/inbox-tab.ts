@@ -53,7 +53,7 @@ import { resourceCache, type FetchReason, type Observed } from '../../core/resou
 import { apiGet, apiMutate } from '../../core/transport'
 import { ok } from '../../lib/result'
 import { decodeScheduleFailures, scheduleFailuresPath } from './schedule-observation'
-import { isMobileViewport, isPhoneOnItsSide, refreshPendingHitl, rereadHitlAfterDecision, visibleInboxAsk } from '../../shell/shell-state'
+import { isMobileViewport, refreshPendingHitl, rereadHitlAfterDecision, visibleInboxAsk } from '../../shell/shell-state'
 import { decodeAskAnswerRefusal, readAskAnswerRecorded } from '../../api/keeper-asks'
 import { readOpenKeeperAsks } from '../../api/keeper-asks-read'
 import { askReturnNote } from '../../lib/ask-return-note'
@@ -1555,7 +1555,7 @@ export function InboxTab(props: WorkspaceViewProps) {
       ${shownSources.map((source) => html`<${Fragment} key=${source}>${renderSourceAlert(inboxReads[source].label,
         observations[source], source === 'channel_gate' ? gate?.queueError : null)}<//>`)}
       <${VirtualList}
-        scrollParent=${isPhoneOnItsSide.value}
+        scrollParent=${mobile}
         items=${filteredEntries}
         estimateSize=${76}
         height="100%"

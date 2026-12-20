@@ -77,7 +77,7 @@ let with_workspace f =
   @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let config = make_workspace () in
-  Fun.protect ~finally:(fun () -> rm_rf config.base_path) (fun () -> f env config)
+  Fun.protect ~finally:(fun () -> rm_rf config.base_path) (fun () -> f config)
 ;;
 
 let with_second_workspace f =
@@ -205,29 +205,18 @@ let last_candidates (config : Workspace.config) =
       (List.rev (Candle_ledger.events view))
 
 
-let await_within env label predicate =
-  let clock = Eio.Stdenv.clock env in
-  match
-    Eio.Time.with_timeout clock 10. (fun () ->
-      while not (predicate ()) do
-        Eio.Time.sleep clock 0.02
-      done;
-      Ok ())
-  with
-  | Ok () -> ()
-  | Error `Timeout -> failf "%s did not happen within 10s" label
-;;
+let idle = Candle_payout_worker.For_testing.await_idle
 
 (* {1 Tests} *)
 
 let test_the_worker_settles_a_waiting_payout_when_it_starts () =
   with_workspace
-  @@ fun env config ->
+  @@ fun config ->
   enable_candle config;
   seed_payout config ~goal_id:"goal-1";
   Eio.Switch.run (fun sw ->
     Candle_payout_worker.start ~appraise ~sw ~config ();
-    await_within env "the payout being settled" (fun () -> settled config));
+    idle ());
   check
     (list string)
     "Candidates, then Unattributed"
@@ -237,16 +226,16 @@ let test_the_worker_settles_a_waiting_payout_when_it_starts () =
 
 let test_a_wake_makes_the_worker_look_again () =
   with_workspace
-  @@ fun env config ->
+  @@ fun config ->
   enable_candle config;
   Eio.Switch.run (fun sw ->
     Candle_payout_worker.start ~appraise ~sw ~config ();
     (* The start-up pass finds nothing waiting. Seeding before it ran would let
        that pass settle the payout and leave the wake unproven. *)
-    await_within env "the start-up pass" Candle_payout_worker.For_testing.idle;
+    idle ();
     seed_payout config ~goal_id:"goal-2";
     Candle_payout_worker.wake ();
-    await_within env "the payout being settled" (fun () -> settled config));
+    idle ());
   check
     (list string)
     "Candidates, then Unattributed"
@@ -256,12 +245,12 @@ let test_a_wake_makes_the_worker_look_again () =
 
 let test_the_worker_does_nothing_while_candle_is_off () =
   with_workspace
-  @@ fun env config ->
+  @@ fun config ->
   seed_payout config ~goal_id:"goal-3";
   Eio.Switch.run (fun sw ->
     Candle_payout_worker.start ~appraise ~sw ~config ();
     Candle_payout_worker.wake ();
-    await_within env "the woken pass" Candle_payout_worker.For_testing.idle);
+    idle ());
   check (list string) "nothing was added" [ "snapshot"; "payout_owed" ] (kinds config)
 ;;
 
@@ -270,14 +259,14 @@ let test_the_worker_does_nothing_while_candle_is_off () =
    candidate, and a payout with a Keeper to pay is not closed. *)
 let test_a_payout_with_a_keeper_to_pay_gets_candidates_and_keeps_waiting () =
   with_workspace
-  @@ fun env config ->
+  @@ fun config ->
   enable_candle config;
   write_backlog config [ make_task ~id:"task-1" (done_by "keeper-a" "2026-09-25T00:00:00Z") ];
   write_keeper config "keeper-a";
   seed_payout config ~goal_id:"goal-4" ~linked_task_ids:[ "task-1" ];
   Eio.Switch.run (fun sw ->
     Candle_payout_worker.start ~appraise ~sw ~config ();
-    await_within env "the Candidates row" (fun () -> List.mem "candidates" (kinds config)));
+    idle ());
   check
     (list string)
     "Candidates, and no row that closes the payout"
@@ -291,7 +280,7 @@ let test_a_payout_with_a_keeper_to_pay_gets_candidates_and_keeps_waiting () =
 ;;
 
 let test_detached_appraiser_still_preserves_holds_and_other_goals_advance () =
-  with_workspace @@ fun env config ->
+  with_workspace @@ fun config ->
   enable_candle config;
   write_backlog config
     [make_task ~id:"task-held" (done_by "keeper-a" "2026-09-20T01:00:00Z");
@@ -309,23 +298,22 @@ let test_detached_appraiser_still_preserves_holds_and_other_goals_advance () =
       Error (Candle_appraisal.Invalid_response "fixture rejects after dispatch") in
     Eio.Switch.run (fun sw ->
       Candle_payout_worker.start ~appraise:reject ~sw ~config ();
-      await_within env "observations while detached" (fun () ->
-        let rows = kinds config in
-        List.mem "candidate_window_held" rows && List.mem "candidates" rows
-        && Candle_payout_worker.For_testing.idle ());
+      idle ();
+      let rows = kinds config in
+      check bool "held window while detached" true (List.mem "candidate_window_held" rows);
+      check bool "observations while detached" true (List.mem "candidates" rows);
       check (list string) "detached appraiser gets no calls" [] !calls;
       available := true;
       Candle_payout_worker.pulse ();
-      await_within env "normal Goal is appraised" (fun () ->
-        !calls <> [] && Candle_payout_worker.For_testing.idle ());
+      idle ();
       check (list string) "only normal Goal reaches the appraiser" ["goal-normal"] !calls;
       Candle_payout_worker.pulse ();
-      await_within env "unchanged rejected appraisal remains idle" Candle_payout_worker.For_testing.idle;
+      idle ();
       check (list string) "held Goal and rejected normal Goal do not loop" ["goal-normal"] !calls))
 ;;
 
 let test_contended_task_lock_does_not_block_prepared_or_taskless_goals () =
-  with_workspace @@ fun env config ->
+  with_workspace @@ fun config ->
   enable_candle config;
   write_keeper config "keeper-a";
   write_backlog config
@@ -350,8 +338,9 @@ let test_contended_task_lock_does_not_block_prepared_or_taskless_goals () =
       | Ok () -> () | Error error -> fail (Masc_domain.masc_error_to_string error));
     Eio.Promise.await locked;
     Candle_payout_worker.start ~appraise:reject ~sw ~config ();
-    await_within env "prepared appraisal and taskless payout despite held lock" (fun () ->
-      !calls = ["ready"] && settled config && Candle_payout_worker.For_testing.idle ());
+    idle ();
+    check (list string) "prepared appraisal despite held lock" ["ready"] !calls;
+    check bool "taskless payout despite held lock" true (settled config);
     check bool "locked Goal did not acquire a candidate row" false
       (match Candle_ledger.read ~base_path:config.base_path with
        | Error error -> fail (Candle_ledger.read_error_to_string error)
@@ -362,7 +351,7 @@ let test_contended_task_lock_does_not_block_prepared_or_taskless_goals () =
 ;;
 
 let test_cancelled_task_lease_is_released_before_retry () =
-  with_workspace @@ fun _env config ->
+  with_workspace @@ fun config ->
   (match config.Workspace_utils_backend_setup.backend with
    | Workspace_utils_backend_setup.FileSystem _ -> ()
    | Memory _ -> fail "this scenario requires the filesystem lease");
@@ -392,7 +381,7 @@ let test_cancelled_task_lease_is_released_before_retry () =
 ;;
 
 let test_inflight_task_commit_precedes_candidate_observation () =
-  with_workspace @@ fun env config ->
+  with_workspace @@ fun config ->
   enable_candle config;
   write_keeper config "keeper-a";
   write_backlog config [make_task ~id:"task-race" Masc_domain.Todo];
@@ -410,20 +399,19 @@ let test_inflight_task_commit_precedes_candidate_observation () =
       Eio.Promise.resolve signal_committed ());
     Eio.Promise.await entered;
     Candle_payout_worker.start ~appraise ~sw ~config ();
-    await_within env "contended initial scan" Candle_payout_worker.For_testing.idle;
+    idle ();
     check (list string) "no stale candidate is committed during the Task write"
       ["snapshot";"payout_owed"] (kinds config);
     Eio.Promise.resolve signal_release ();
     Eio.Promise.await committed;
     Candle_payout_worker.pulse ();
-    await_within env "boundary observed after Task commit" (fun () ->
-      List.mem "candidate_window_held" (kinds config) && Candle_payout_worker.For_testing.idle ());
+    idle ();
     check (list string) "the committed boundary is held, without a terminal payout"
       ["snapshot";"payout_owed";"candidate_window_held"] (kinds config))
 ;;
 
 let test_policy_edit_releases_a_rejected_owner () =
-  with_workspace @@ fun env config ->
+  with_workspace @@ fun config ->
   enable_candle config;
   write_backlog config [make_task ~id:"task-policy" (done_by "keeper-a" "2026-09-25T00:00:00Z")];
   write_keeper config "keeper-a";
@@ -434,20 +422,22 @@ let test_policy_edit_releases_a_rejected_owner () =
     Error (Candle_appraisal.Invalid_response "fixture rejects the captured policy") in
   Eio.Switch.run (fun sw ->
     Candle_payout_worker.start ~appraise:reject ~sw ~config ();
-    await_within env "first rejected appraisal" (fun () -> !calls = 1 && Candle_payout_worker.For_testing.idle ());
+    idle ();
+    check int "first rejected appraisal" 1 !calls;
     Candle_payout_worker.pulse ();
-    await_within env "unchanged policy pulse" Candle_payout_worker.For_testing.idle;
+    idle ();
     check int "unchanged policy does not release rejection" 1 !calls;
     enable_candle ~medium_criteria:"Revised connected feature" config;
     Candle_payout_worker.pulse ();
-    await_within env "policy edit retries the original obligation" (fun () -> !calls = 2 && Candle_payout_worker.For_testing.idle ());
+    idle ();
+    check int "policy edit retries the original obligation" 2 !calls;
     Candle_payout_worker.pulse ();
-    await_within env "second unchanged policy pulse" Candle_payout_worker.For_testing.idle;
+    idle ();
     check int "rejected retry does not become a pulse loop" 2 !calls)
 ;;
 
 let test_retry_event_survives_temporarily_unpreparable_candidates () =
-  with_workspace @@ fun env config ->
+  with_workspace @@ fun config ->
   enable_candle config;
   write_backlog config [make_task ~id:"task-event" (done_by "keeper-a" "2026-09-25T00:00:00Z")];
   write_keeper config "keeper-a";
@@ -457,7 +447,8 @@ let test_retry_event_survives_temporarily_unpreparable_candidates () =
     incr calls; Error (Candle_appraisal.Invalid_response "fixture rejects appraisal") in
   Eio.Switch.run (fun sw ->
     Candle_payout_worker.start ~appraise:reject ~sw ~config ();
-    await_within env "initial rejection" (fun () -> !calls = 1 && Candle_payout_worker.For_testing.idle ());
+    idle ();
+    check int "initial rejection" 1 !calls;
     let path = Candle_ledger.path ~base_path:config.base_path in
     let original = In_channel.with_open_bin path In_channel.input_all in
     let conflict = match Candle_ledger.read ~base_path:config.base_path with
@@ -471,21 +462,21 @@ let test_retry_event_survives_temporarily_unpreparable_candidates () =
     (match Candle_ledger.update ~base_path:config.base_path (fun _ -> Ok ([conflict], ())) with
      | Ok () -> () | Error error -> fail (Candle_ledger.update_error_to_string Fun.id error));
     Candle_payout_worker.wake ();
-    await_within env "event while Snapshot conflicts" Candle_payout_worker.For_testing.idle;
+    idle ();
     check int "conflict prevents dispatch" 1 !calls;
     (* Simulate an operator repairing the conflicting fixture while the worker
        is idle; the same retained event must authorize the next pulse. *)
     Out_channel.with_open_bin path (fun channel -> Out_channel.output_string channel original);
     Candle_payout_worker.pulse ();
-    await_within env "repaired evidence resumes the requested retry" (fun () ->
-      !calls = 2 && Candle_payout_worker.For_testing.idle ()))
+    idle ();
+    check int "repaired evidence resumes the requested retry" 2 !calls)
 ;;
 
 (* A start for the base path that already runs, and a start for another base
    path while one runs, are refused. The refused base path's payout waits. *)
 let test_a_start_while_a_worker_runs_is_refused () =
   with_workspace
-  @@ fun env config ->
+  @@ fun config ->
   with_second_workspace
   @@ fun other ->
   enable_candle config;
@@ -496,9 +487,10 @@ let test_a_start_while_a_worker_runs_is_refused () =
     Candle_payout_worker.start ~appraise ~sw ~config ();
     Candle_payout_worker.start ~appraise ~sw ~config ();
     Candle_payout_worker.start ~appraise ~sw ~config:other ();
-    await_within env "the first base path's payout" (fun () -> settled config);
+    idle ();
+    check bool "the first base path's payout" true (settled config);
     Candle_payout_worker.wake ();
-    await_within env "the woken pass" Candle_payout_worker.For_testing.idle);
+    idle ());
   check (list string) "the other base path was not served" [ "snapshot"; "payout_owed" ] (kinds other)
 ;;
 
@@ -506,7 +498,7 @@ let test_a_start_while_a_worker_runs_is_refused () =
    ever run. *)
 let test_a_worker_can_start_again_once_its_switch_has_ended () =
   with_workspace
-  @@ fun env config ->
+  @@ fun config ->
   with_second_workspace
   @@ fun other ->
   enable_candle config;
@@ -515,17 +507,19 @@ let test_a_worker_can_start_again_once_its_switch_has_ended () =
   seed_payout other ~goal_id:"goal-8";
   Eio.Switch.run (fun sw ->
     Candle_payout_worker.start ~appraise ~sw ~config ();
-    await_within env "the first payout" (fun () -> settled config));
+    idle ();
+    check bool "the first payout" true (settled config));
   Eio.Switch.run (fun sw ->
     Candle_payout_worker.start ~appraise ~sw ~config:other ();
-    await_within env "the second payout" (fun () -> settled other))
+    idle ();
+    check bool "the second payout" true (settled other))
 ;;
 
 (* Corrupt contributor evidence must remain retryable. Exercise the actual
    archive decoder and payout pass, then repair the same row and retry. *)
 let test_unreadable_contributor_waits_for_repair () =
   List.iter (fun damaged_assignee ->
-    with_workspace @@ fun _env config ->
+    with_workspace @@ fun config ->
     enable_candle config;
     write_keeper config "keeper-a";
     seed_payout config ~goal_id:"goal-corrupt" ~linked_task_ids:[ "task-corrupt" ];
@@ -569,7 +563,7 @@ let test_unreadable_contributor_waits_for_repair () =
 ;;
 
 let test_partial_real_task_read_retains_a_boundary_observation () =
-  with_workspace @@ fun _env config ->
+  with_workspace @@ fun config ->
   enable_candle config;
   write_keeper config "keeper-a";
   write_backlog config [make_task ~id:"task-boundary" (done_by "keeper-a" "2026-09-20T01:00:00Z")];
@@ -600,7 +594,7 @@ let test_partial_real_task_read_retains_a_boundary_observation () =
 ;;
 
 let test_partial_archive_observation_survives_unreadable_links_and_other_row () =
-  with_workspace @@ fun _env config ->
+  with_workspace @@ fun config ->
   enable_candle config;
   write_keeper config "keeper-a";
   write_backlog config [];
@@ -630,7 +624,7 @@ let test_partial_archive_observation_survives_unreadable_links_and_other_row () 
 
 let test_boundary_survives_unreadable_assignee_and_duplicate_task_rows () =
   List.iter (fun duplicate ->
-    with_workspace @@ fun _env config ->
+    with_workspace @@ fun config ->
     enable_candle config;
     write_keeper config "keeper-a";
     let assignee = if duplicate then "keeper-a" else "" in
@@ -661,7 +655,7 @@ let test_boundary_survives_unreadable_assignee_and_duplicate_task_rows () =
 ;;
 
 let test_damaged_archive_row_retains_independent_payout_fields () =
-  with_workspace @@ fun _env config ->
+  with_workspace @@ fun config ->
   enable_candle config;
   write_keeper config "keeper-a";
   write_backlog config [];
@@ -686,7 +680,7 @@ let test_damaged_archive_row_retains_independent_payout_fields () =
 
 let test_damaged_backlog_preserves_uncertain_boundary () =
   List.iter (fun boundary_in_archive ->
-  with_workspace @@ fun _env config ->
+  with_workspace @@ fun config ->
   enable_candle config;
   write_keeper config "keeper-a";
   let boundary = make_task ~id:"task-boundary" (done_by "keeper-a" "2026-09-20T01:00:00Z") in
@@ -724,7 +718,7 @@ let test_damaged_backlog_preserves_uncertain_boundary () =
 
 let test_duplicate_payout_fields_retain_each_observation () =
   List.iter (fun archive ->
-    with_workspace @@ fun _env config ->
+    with_workspace @@ fun config ->
     enable_candle config;
     write_keeper config "keeper-a";
     write_keeper config "keeper-b";
@@ -769,7 +763,7 @@ let test_duplicate_payout_fields_retain_each_observation () =
 ;;
 
 let test_goal_observation_reads_off_and_ledger_independently () =
-  with_workspace @@ fun _env config ->
+  with_workspace @@ fun config ->
   let read () = Candle_goal_observation_reader.read ~base_path:config.base_path ~goal_id:"goal-observed" in
   (match read () with
    | {Candle_goal_observation.configuration=Off; ledger=Missing} -> ()

@@ -166,10 +166,6 @@ module For_testing = struct
          | Some owner -> not owner.in_flight
          | None -> true
 
-  let idle () = match Atomic.get active with
-    | None -> true
-    | Some runtime -> settled runtime None
-
   let await_idle ?goal_id () =
     match Atomic.get active with
     | None -> invalid_arg "no running Candle payout worker"

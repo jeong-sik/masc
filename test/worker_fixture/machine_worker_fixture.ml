@@ -160,7 +160,10 @@ max_reply_bytes = %d
 
 
 let with_dos ~clock ~sw ~base_path f =
-  with_worker ~machine:"dos" ~create:Dos_addon_worker.create ~clock ~sw ~base_path f
+  with_worker ~machine:"dos"
+    ~create:(fun ~base_path ~max_reply_bytes ~slot_cap () ->
+      Dos_addon_worker.create ~base_path ~max_reply_bytes ~slot_cap ())
+    ~clock ~sw ~base_path f
 
 let with_msx ?other_backend ~clock ~sw ~base_path f =
   with_worker ?other_backend ~machine:"msx"

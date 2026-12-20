@@ -79,6 +79,9 @@ let staged_owner_prefix = "owner."
 let native_identity owner =
   Yojson.Safe.to_string (`List [ `String owner.installation; `String owner.package ])
 
+let native_entry_name owner =
+  Agent_core_sha256.(to_hex (digest_string ("native:" ^ native_identity owner)))
+
 (* Private to the host's user. A directory made under a setgid parent can carry
    the setgid bit, which an exact 0700 would refuse in the host's own tree. *)
 let native_directory_requirement =
@@ -146,7 +149,7 @@ let ensure_native_directory ~root owner =
   else
     let identity = native_identity owner in
     let base = Filename.concat root native_state_directory in
-    let entry = Filename.concat base Agent_core_sha256.(to_hex (digest_string ("native:" ^ identity))) in
+    let entry = Filename.concat base (native_entry_name owner) in
     let owner_file = Filename.concat entry native_state_owner_file in
     let state = Filename.concat entry native_state_worker_directory in
     try

@@ -352,10 +352,11 @@ let write_file path contents =
 (* The worker over in-process pipes, as the host sees it. [setup] runs first,
    inside the same cleanup, so whatever it leaves behind -- a held machine, the
    activity observer, the workspace -- is removed even when it fails. *)
-let with_worker_after ~base_path setup run_client =
+let with_worker_after ?(capture_sound = true) ~base_path setup run_client =
   Dos_lane.install_activity_observer (Some (fun () -> Machine_configuration.Enabled));
   Fun.protect ~finally:(fun () ->
     eject_whoever_holds ~default:"fixture";
+    Dos_lane.install_sound_keep None;
     Dos_lane.install_activity_observer None;
     remove_owned_tree base_path) (fun () ->
     let prepared = setup () in
@@ -365,7 +366,8 @@ let with_worker_after ~base_path setup run_client =
           let request_source, request_sink = Eio_unix.pipe sw in
           let response_source, response_sink = Eio_unix.pipe sw in
           Eio.Fiber.first
-            (fun () -> Mcp_protocol_eio.Server.run (Dos_addon_worker.create ~base_path ~max_reply_bytes ~slot_cap ())
+            (fun () -> Mcp_protocol_eio.Server.run
+              (Dos_addon_worker.create ~capture_sound ~base_path ~max_reply_bytes ~slot_cap ())
               ~stdin:request_source ~stdout:response_sink ~clock:(Eio.Stdenv.clock env) ())
             (fun () ->
               let transport = Transport.create ~stdin:response_source ~stdout:request_sink
@@ -714,6 +716,46 @@ let test_the_input_tools_list_include_frame () =
       (List.sort String.compare (List.map (fun (tool : S.tool) -> tool.name)
         (List.filter lists_include_frame machine_tools))))
 
+(* PIT channel 2 tone at ~1000 Hz, speaker on, wait for key, speaker off, exit. *)
+let tone_com =
+  "\xb0\xb6\xe6\x43"
+  ^ "\xb8\xa9\x04\xe6\x42\x88\xe0\xe6\x42"
+  ^ "\xe4\x61\x0c\x03\xe6\x61"
+  ^ "\xb4\x00\xcd\x16"
+  ^ "\xe4\x61\x24\xfc\xe6\x61"
+  ^ "\xcd\x20"
+
+let test_capture_sound_false_emits_no_wav_artifact () =
+  let base_path = Filename.temp_dir "dos-addon-worker-no-sound-" "" in
+  let setup () =
+    let programs = Filename.concat (dos_of ~base_path) "programs" in
+    mkdir_p programs;
+    write_file (Filename.concat programs "tone.com") tone_com
+  in
+  with_worker_after ~capture_sound:false ~base_path setup (fun client () ->
+    let call, _snapshot = worker_call client in
+    let loaded = call ~controller:free "masc_dos_load" (`Assoc ["program", `String "tone.com"]) in
+    check bool "tone program loads" false (loaded.is_error = Some true);
+    let holder = {C.observed_holder = Some "fixture"; release = None; handoff_target = None} in
+    let stepped = call ~controller:holder "masc_dos_step" (`Assoc ["steps", `Int 50_000]) in
+    check bool "tone program steps" false (stepped.is_error = Some true);
+    let observed = unwrap (Client.call_tool client ~name:"lane_observe"
+      ~arguments:(`Assoc ["binding", `Assoc []; "sources", `List []]) ()) in
+    check bool "lane_observe succeeds" false (observed.is_error = Some true);
+    screen_png observed;
+    let live = live_observation observed in
+    check bool "machine_live.sound is off" true
+      (Yojson.Safe.Util.member "sound" live = `Assoc ["kind", `String "off"]);
+    let artifacts = Yojson.Safe.Util.(data observed |> member "artifacts" |> to_list) in
+    check bool "no audio/wav artifact is emitted" false
+      (List.exists
+         (fun artifact -> Yojson.Safe.Util.(artifact |> member "mime_type" |> to_string) = "audio/wav")
+         artifacts);
+    match Dos_lane.live_with_sound () with
+    | Some (_, _, clip) ->
+        check int "zero pending samples kept when capture_sound=false" 0 (Dos_lane.sound_samples clip)
+    | None -> fail "loaded machine is observed")
+
 let () = run "DOS standalone Add-on worker"
   ["stdio", [test_case "host admission, handoff, recovery and PNG" `Quick test_stdio_controller;
              test_case "only directed handoffs emit Board events" `Quick
@@ -723,6 +765,8 @@ let () = run "DOS standalone Add-on worker"
                test_an_input_call_returns_the_screen_only_when_asked;
              test_case "the input tools list include_frame" `Quick
                test_the_input_tools_list_include_frame;
+             test_case "capture_sound=false emits screen packet with no WAV artifact" `Quick
+               test_capture_sound_false_emits_no_wav_artifact;
              test_case "a worker start resumes the autosave" `Quick
                test_a_worker_start_resumes_the_autosave;
              test_case "a worker start survives an autosave that will not restore" `Quick

@@ -1,6 +1,7 @@
 (** Standalone DOS worker. The host owns identity, credential admission and
     Board publication; this process owns machine state and tool execution. *)
 val create :
+  ?capture_sound:bool ->
   base_path:string ->
   max_reply_bytes:int ->
   slot_cap:Machine_checkpoint.slot_cap ->
@@ -12,6 +13,12 @@ val create :
     {!Dos_lane.resume_mark_path}). Otherwise, or when the autosave does not
     restore, it starts with no machine and keeps serving; a failed restore is
     named in every no-machine answer.
+
+    [capture_sound] defaults to [true]. When [false], the worker installs
+    {!Dos_lane.install_sound_keep} [(Some 0)] so waiting PCM samples are
+    discarded without buffering, skips {!Dos_lane.live_with_sound} and WAV
+    encoding, and emits {!Machine_observation_packet.Sound.off} (no
+    [lane-wav:] artifact).
 
     [max_reply_bytes] is the host's limit on one reply line, the package's
     [resources.max_reply_bytes]. An observation keeps the newest samples of

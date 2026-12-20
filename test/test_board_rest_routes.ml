@@ -872,17 +872,31 @@ let test_board_write_routes_reject_foreign_workspace () =
       [ "post_id", `String post_id; "direction", `String "up" ]
     ; "/api/v1/tools/masc_board_comment_vote", 200,
       [ "comment_id", `String comment_id; "direction", `String "up" ] ] in
+  let foreign_base = `Assoc
+      [ "base_path", `String (base_path ^ "/foreign-base")
+      ; "masc_root", `String (Unix.realpath (Masc.Workspace.masc_dir config)) ] in
   List.iter (fun (path, _, fields) ->
-    List.iter (fun workspace ->
-      let status, _ = post path workspace fields in
-      check int (path ^ " rejects unbound workspace") 400 status)
-      [expected (base_path ^ "/foreign-root"); `Null]) writes;
+    List.iter (fun (workspace, reason) ->
+      let status, answer = post path workspace fields in
+      check int (path ^ " rejects unbound workspace") 400 status;
+      let open Yojson.Safe.Util in
+      check bool "write refused" false (answer |> member "ok" |> to_bool);
+      check string "reports the workspace refusal"
+        (Masc.Workspace.expected_workspace_error_message reason)
+        (answer |> member "message" |> to_string))
+      [ expected (base_path ^ "/foreign-root"), Masc.Workspace.Workspace_precondition_failed
+      ; foreign_base, Masc.Workspace.Workspace_precondition_failed
+      ; `Null, Masc.Workspace.Invalid_workspace_precondition ]) writes;
   check bool "refused post has no effect" true
     (Option.is_none (board_post_by_title "workspace guarded write"));
   (match Masc.Board_dispatch.get_comments ~reader:Masc_board_handlers.Board_access.Operator ~post_id with
    | Ok [comment] -> check string "refused comment has no effect" comment_id
        (Masc.Board.Comment_id.to_string comment.id)
    | Ok _ -> fail "refused comment changed the seed comment set"
+   | Error error -> fail (Masc.Board.show_board_error error));
+  (match Masc.Board_dispatch.current_vote_for_post ~reader:Masc_board_handlers.Board_access.Operator ~voter:admin_actor ~post_id with
+   | Ok None -> ()
+   | Ok (Some _) -> fail "refused workspace changed the post vote"
    | Error error -> fail (Masc.Board.show_board_error error));
   (match Masc.Board_dispatch.current_vote_for_comment ~reader:Masc_board_handlers.Board_access.Operator ~voter:admin_actor ~comment_id with
    | Ok None -> ()
@@ -891,6 +905,10 @@ let test_board_write_routes_reject_foreign_workspace () =
   List.iter (fun (path, status, fields) ->
     let actual, _ = post path current fields in
     check int (path ^ " accepts matching workspace") status actual) writes;
+  (match Masc.Board_dispatch.current_vote_for_post ~reader:Masc_board_handlers.Board_access.Operator ~voter:admin_actor ~post_id with
+   | Ok (Some Masc.Board.Up) -> ()
+   | Ok (Some Masc.Board.Down) | Ok None -> fail "matching workspace did not store post vote"
+   | Error error -> fail (Masc.Board.show_board_error error));
   match Masc.Board_dispatch.current_vote_for_comment ~reader:Masc_board_handlers.Board_access.Operator ~voter:admin_actor ~comment_id with
   | Ok (Some Masc.Board.Up) -> ()
   | Ok (Some Masc.Board.Down) | Ok None -> fail "matching workspace did not store comment vote"
@@ -1115,6 +1133,37 @@ let test_board_write_routes_use_authenticated_actor () =
   check int "unauthenticated board post is refused" 401 unauth_status;
   check bool "refused unauthenticated post was not stored" true
     (Option.is_none (board_post_by_title "unauthenticated dashboard post"));
+  let check_self_vote path key target ~cast ~read ~worker_vote =
+    let direction = Masc.Board.Up in
+    let refusal =
+      match cast ~voter:admin_actor ~direction with
+      | Error (Masc.Board.Validation_error _ as error) -> Board_tool_format.board_error_to_string error
+      | Error error -> fail (Masc.Board.show_board_error error)
+      | Ok _ -> failf "%s accepted an author vote" path
+    in
+    let status, answer = post_json path
+        [ key, `String target; "direction", `String "up"; "voter", `String worker_actor ] in
+    check int (path ^ " refuses the author") 400 status;
+    check bool "refusal reported" false Yojson.Safe.Util.(answer |> member "ok" |> to_bool);
+    check string "same refusal as the Board" refusal
+      Yojson.Safe.Util.(answer |> member "message" |> to_string);
+    let stored voter =
+      match read ~voter with
+      | Ok vote -> vote
+      | Error error -> fail (Masc.Board.show_board_error error)
+    in
+    check bool "author has no vote" true (Option.is_none (stored admin_actor));
+    check bool "peer vote unchanged" true (stored worker_actor = Some worker_vote)
+  in
+  let reader = Masc_board_handlers.Board_access.Operator in
+  check_self_vote "/api/v1/tools/masc_board_vote" "post_id" post_id
+    ~cast:(Masc.Board_dispatch.vote ~reader ~post_id)
+    ~read:(Masc.Board_dispatch.current_vote_for_post ~reader ~post_id)
+    ~worker_vote:Masc.Board.Up;
+  check_self_vote "/api/v1/tools/masc_board_comment_vote" "comment_id" comment_id
+    ~cast:(Masc.Board_dispatch.vote_comment ~reader ~comment_id)
+    ~read:(Masc.Board_dispatch.current_vote_for_comment ~reader ~comment_id)
+    ~worker_vote:Masc.Board.Down;
   let worker_status, _ =
     post_json ~headers:worker "/api/v1/tools/masc_board_post"
       [ "title", `String "worker PAT dashboard actor"

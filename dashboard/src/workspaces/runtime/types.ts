@@ -38,6 +38,7 @@ import {
   type LaneRunsResponse,
 } from '../../api/dashboard-exact-lane-runs'
 import { holdsCallsBack } from './standing-view'
+import type { ToolBoundary } from './tool-boundary-badge'
 import { fetchRuntimeResolvedRelay } from './runtime-resolved-relay'
 import type {
   RuntimeProviderAdmission,
@@ -692,6 +693,7 @@ export interface DashboardToolRow {
   readonly p95_ms?: number | null
   readonly domain?: string
   readonly family?: string
+  readonly boundary?: ToolBoundary
 }
 
 export interface LaneAddonReadingSpec {

@@ -1208,6 +1208,22 @@ let test_consumer_dialect_is_inherited () =
   check bool "draft 7 tuple" true (accepts d7 tuple (`List [`Int 1]));
   check bool "draft 7 tail" false (accepts d7 tuple (`List [`Int 1; `Int 2]))
 
+let test_original_package_alternatives_keep_projection_rules () =
+  let malformed = `Assoc ["type", `String "string"; "description", `Bool false] in
+  let obj fields = `Assoc ["type", `String "object"; "properties", `Assoc fields;
+                           "additionalProperties", `Bool false] in
+  let union = `Assoc ["type", `String "object";
+                      "oneOf", `List [obj ["x", malformed]; obj []]] in
+  let array = `Assoc ["type", `String "array"; "items", malformed] in
+  let accepts schema output =
+    let wire = `Assoc ["status", `String "answered"; "output", output; "slot", `String "test"] in
+    Result.is_ok (Exact.final_of_json ~schema wire) in
+  check bool "the omitted option still rules out its branch" true (accepts union (`Assoc []));
+  check bool "a malformed declaration cannot accept a value" false
+    (accepts union (`Assoc ["x", `String "ok"]));
+  check bool "no array item was projected" true (accepts array (`List []));
+  check bool "a present item was projected" false (accepts array (`List [`String "ok"]))
+
 let test_wide_consumer_limit_survives_proof_roundtrip () =
   with_root (fun root ->
     let store = Store.create ~root in
@@ -2380,6 +2396,8 @@ let () =
             test_consumer_compositions
         ; test_case "consumer assertions inherit the declared dialect" `Quick
             test_consumer_dialect_is_inherited
+        ; test_case "package answers keep the original property projection" `Quick
+            test_original_package_alternatives_keep_projection_rules
         ; test_case "a 64-bit consumer limit keeps an original proof readable" `Quick
             test_wide_consumer_limit_survives_proof_roundtrip
         ; test_case "request schema wire is canonical" `Quick test_request_schema_canonical_wire

@@ -1028,6 +1028,19 @@ let union_schema_messages_name_constraints_not_values () =
   check bool "empty union is not an advertised enforceable schema" true
     (Result.is_error (Lane_addon_action.validate_value_schema (union [])))
 
+let invalid_property_descriptions_refused_before_admission () =
+  let schema description = `Assoc [
+    "type", `String "object"; "additionalProperties", `Bool false;
+    "properties", `Assoc ["x", `Assoc ["type", `String "string"; "description", description]]] in
+  let prepare description =
+    let input = schema description in
+    let tool = Mcp_protocol.Mcp_types.tool_of_yojson (`Assoc [
+      "name", `String "describe"; "inputSchema", input; "outputSchema", input]) |> unwrap in
+    Lane_addon_tool_hooks.prepare ~hooks:[Validate_input; Validate_output] tool in
+  check bool "invalid metadata on an optional field" true (Result.is_error (prepare (`Bool false)));
+  check bool "null has an empty description" true (Result.is_ok (prepare `Null));
+  check bool "ordinary description" true (Result.is_ok (prepare (`String "optional")))
+
 let prepared_hooks_check_nested_alternatives_and_siblings () =
   let branch tag = `Assoc ["type", `String "string"; "const", `String tag] in
   let schema = `Assoc [
@@ -1831,6 +1844,8 @@ let () = run "Lane Add-on declarative composition"
      test_case "invalid values remain errors" `Quick reject_invalid_values;
      test_case "optional and nested constraints are readable at declaration" `Quick
        invalid_bounds_refused_at_declaration;
+     test_case "hook preparation checks property descriptions" `Quick
+       invalid_property_descriptions_refused_before_admission;
      test_case "prepared hooks enforce nested branches and siblings" `Quick
        prepared_hooks_check_nested_alternatives_and_siblings;
      test_case "union schema messages name constraints, not values" `Quick union_schema_messages_name_constraints_not_values;

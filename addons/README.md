@@ -141,6 +141,14 @@ also return a JSON text projection. DOS uses the MCP SDK and returns structured
 content without duplicating its artifact bytes in text. The host negotiates
 protocol revision 2025-06-18. Package-specific processing remains in each worker.
 
+`world.tools.hooks` selects validation when the host publishes the exports.
+For `validate_input` provide an input schema. For `validate_output` provide
+an output schema and return `structuredContent` on success. The host checks
+the selected declarations before publication and validates each value
+against those same declarations. Use strings for property descriptions.
+The host treats a null description as omitted. A malformed declaration can
+block publication even when its offending field is optional.
+
 A granted Exact request schema supplements the package baseline.
 The host checks primitive constraints, object and array shape, bounds and
 `allOf`, `anyOf` and `oneOf`. Exact integer comparisons preserve wide JSON

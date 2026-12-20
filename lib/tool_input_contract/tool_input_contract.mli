@@ -76,6 +76,9 @@ type rejection =
 (** The failed tool result a rejection is reported as. *)
 val rejection_result : rejection -> Tool_result.result
 
+val schema_unusable_message : name:string -> string -> string
+(** Render an unusable schema at either a tool or nested property boundary. *)
+
 type schema_shape =
   { properties : string list
   ; required : string list

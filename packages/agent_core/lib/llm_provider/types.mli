@@ -130,6 +130,10 @@ val exact_object_fields
 
 val json_schema_type_to_param_type_result : string -> (param_type, string) result
 
+(** Read a single property description with the parameter projection's rules.
+    An omitted or null description projects to the empty string. *)
+val property_description : Yojson.Safe.t -> (string, string) result
+
 (** Derive the parameter view of a JSON Schema. Keeps only the parts a
     {!tool_param} can carry — name, one representable type, description, and
     required — which is why it is a projection of the schema and not a

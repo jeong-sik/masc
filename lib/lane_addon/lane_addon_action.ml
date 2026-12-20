@@ -80,6 +80,7 @@ let rec schema_node ~object_policy schema =
     | None -> Ok ()
     | Some defect -> Error defect.message
   in
+  let* _ = Agent_core.Types.property_description schema in
   let* () = match List.assoc_opt "enum" fields with
     | None | Some (`List _) -> Ok () | Some _ -> Error "schema enum must be an array" in
   let* () = match List.assoc_opt "oneOf" fields with
@@ -221,7 +222,7 @@ let rec validate_node ?(include_input = true) ~name schema value =
   let wrapper = `Assoc ["type", `String "object"; "properties", `Assoc ["value", property];
     "required", `List [`String "value"]; "additionalProperties", `Bool false] in
   let* () = check_arguments ~include_input ~schema:wrapper ~name ~args:(`Assoc ["value", value]) in
-  nested_alternatives ~name fields value
+  nested_constraints ~name fields value
 
 and alternatives ~name fields value =
   match List.assoc_opt "oneOf" fields with
@@ -247,19 +248,30 @@ and alternatives ~name fields value =
     count 0 0 [] branches
   | Some _ -> Error "schema oneOf requires an array"
 
-and nested_alternatives ~name fields value =
-  let visit schema value =
+and nested_constraints ~name fields value =
+  (* Old package proofs can contain a malformed property description.
+     A visited object projected every declared field, even absent options.
+     An empty array never projected its item. Keep those branch decisions
+     without projecting whole subtrees again. *)
+  let description property =
+    match Agent_core.Types.property_description property with
+    | Ok _ -> Ok ()
+    | Error detail -> Error (Tool_input_contract.schema_unusable_message ~name detail)
+  in
+  let visit ~project_item schema value =
     let* fields = object_ schema in
     let* () = alternatives ~name fields value in
-    nested_alternatives ~name fields value
+    let* () = if project_item then description schema else Ok () in
+    nested_constraints ~name fields value
   in
   match value with
   | `Assoc values ->
     (match List.assoc_opt "properties" fields with
      | Some (`Assoc properties) ->
+       let* () = check_each (fun (_, child) -> description child) properties in
        check_each (fun (key, value) ->
          match List.assoc_opt key properties with
-         | Some child -> visit child value
+         | Some child -> visit ~project_item:false child value
          | None ->
            (match List.assoc_opt "additionalProperties" fields with
             | Some (`Bool true) -> Ok ()
@@ -267,9 +279,12 @@ and nested_alternatives ~name fields value =
      | None when List.mem_assoc "oneOf" fields -> Ok ()
      | None | Some _ -> Error "object action requires declared properties")
   | `List values ->
-    (match List.assoc_opt "items" fields with
-     | Some schema -> check_each (visit schema) values
-     | None -> Error "array action requires declared items")
+    (match List.assoc_opt "items" fields, values with
+     | Some _, [] -> Ok ()
+     | Some schema, first :: rest ->
+       let* () = visit ~project_item:true schema first in
+       check_each (visit ~project_item:false schema) rest
+     | None, _ -> Error "array action requires declared items")
   | _ -> Ok ()
 
 let validate_value_schema schema =

@@ -13,8 +13,9 @@ import contextlib
 from dataclasses import dataclass
 import json
 import logging
+import os
 from pathlib import Path
-from typing import TYPE_CHECKING, TextIO
+from typing import TYPE_CHECKING, BinaryIO
 
 from clock_decider import Decider, Unanswered
 from clock_log import crosses_timed_minute
@@ -64,7 +65,7 @@ class ClockShadow:
     def __init__(self, decider: Decider, state_dir: Path) -> None:
         self.decider = decider
         self.path = state_dir / LOG_NAME
-        self._file: TextIO | None = None
+        self._file: BinaryIO | None = None
         # The last line written per channel: a pair of choices or an error.
         self._last: dict[str, Choice | str] = {}
         # The first failure per channel during an outage of the shared log.
@@ -77,10 +78,30 @@ class ClockShadow:
         self._records: set[asyncio.Task[None]] = set()
 
     def _write(self, line: dict[str, object]) -> None:
-        if self._file is None:
-            self._file = self.path.open("a", encoding="utf-8")
-        self._file.write(json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n")
-        self._file.flush()
+        encoded = (json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+        output = self._file
+        try:
+            if output is None:
+                # An earlier append, even in another worker lifetime, may
+                # have stopped mid-codepoint. Preserve that damaged line.
+                output = self.path.open("a+b", buffering=0)
+                if output.seek(0, os.SEEK_END):
+                    output.seek(-1, os.SEEK_END)
+                    if output.read(1) != b"\n":
+                        encoded = b"\n" + encoded
+                self._file = output
+            remaining = memoryview(encoded)
+            while remaining:
+                written = output.write(remaining)
+                if not written:
+                    raise OSError("clock log write made no progress")
+                remaining = remaining[written:]
+        except OSError:
+            self._file = None
+            if output is not None:
+                with contextlib.suppress(OSError):
+                    output.close()
+            raise
 
     def _flush_gaps(self) -> None:
         """Publish missing evidence ahead of subsequent observations, including on another channel."""

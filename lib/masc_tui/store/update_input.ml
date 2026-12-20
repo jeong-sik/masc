@@ -878,18 +878,29 @@ let dispatch_queue_context_overlay_key ~now (m : Model.t)
 
 let dispatch_help_overlay_key ~now (m : Model.t)
     (norm : Keymap.Input.key_event) =
-  let norm = Keymap.replay_ime_event norm in
   match norm.key with
-  | Keymap.Input.Char "?" when is_printable_key norm ->
+  | Keymap.Input.Char "?"
+    when is_printable_key norm
+         && String.equal (String.trim m.nav.help_filter_query) "" ->
       Some (Update_actions.execute_action ~now m Keymap.Open_help)
-  | Keymap.Input.Char "j" when is_printable_key norm ->
-      Some (Update_actions.execute_action ~now m (Keymap.Move Keymap.Down))
-  | Keymap.Input.Char "k" when is_printable_key norm ->
-      Some (Update_actions.execute_action ~now m (Keymap.Move Keymap.Up))
-  | Keymap.Input.Char "g" when is_printable_key norm ->
-      Some (Update_actions.execute_action ~now m (Keymap.Move Keymap.Home))
-  | Keymap.Input.Char "G" when is_printable_key norm ->
-      Some (Update_actions.execute_action ~now m (Keymap.Move Keymap.End))
+  | Keymap.Input.Char "/" when is_printable_key norm ->
+      Some (Update_actions.execute_action ~now m Keymap.Focus_filter)
+  | Keymap.Input.Backspace when (not norm.mods.ctrl) && not norm.mods.alt ->
+      let q = Update_nav.drop_last_utf8 m.nav.help_filter_query in
+      Some
+        ( {
+            m with
+            nav = { m.nav with help_filter_query = q; help_scroll_offset = 0 };
+          }
+        , [] )
+  | Keymap.Input.Char s when is_printable_key norm ->
+      let q = m.nav.help_filter_query ^ s in
+      Some
+        ( {
+            m with
+            nav = { m.nav with help_filter_query = q; help_scroll_offset = 0 };
+          }
+        , [] )
   | Keymap.Input.Char _
   | Keymap.Input.Enter
   | Keymap.Input.Tab
@@ -4739,7 +4750,7 @@ let apply_paste ~now (m : Model.t) text =
               Config_store.append_edit_char (strip_newlines text) m.config;
           }
         , [] )
-    | Some (Nav.Settings _ | Nav.Incidents) when m.nav.filter_focused ->
+    | Some (Nav.Settings _ | Nav.Incidents | Nav.Help) when m.nav.filter_focused ->
         let q = Update_nav.current_filter_query m ^ strip_newlines text in
         Update_nav.set_active_filter_query q m
     | Some Nav.Ask_answer -> (

@@ -277,7 +277,7 @@ let focus_filter (m : Model.t) =
   if Model.is_too_small_viewport m.viewport then (m, [])
   else
     match m.nav.overlay with
-    | Some (Nav.Settings _ | Nav.Incidents) ->
+    | Some (Nav.Settings _ | Nav.Incidents | Nav.Help) ->
         ( {
             m with
             nav = { m.nav with filter_focused = true };
@@ -290,7 +290,6 @@ let focus_filter (m : Model.t) =
         | Nav.Inline_action _
         | Nav.Ask_answer
         | Nav.Account
-        | Nav.Help
         | Nav.System_gate _ ) ->
         (m, [])
     | None ->
@@ -384,6 +383,9 @@ let open_help (m : Model.t) =
               m.nav with
               overlay = m.nav.return_overlay;
               return_overlay = None;
+              help_filter_query = "";
+              help_scroll_offset = 0;
+              filter_focused = false;
             };
         }
       , [] )

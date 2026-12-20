@@ -466,8 +466,8 @@ let scope_rank = function
 let equal_scope a b = Int.equal (scope_rank a) (scope_rank b)
 
 let category_rank = function
-  | Cat_navigation -> 0
-  | Cat_actions -> 1
+  | Cat_actions -> 0
+  | Cat_navigation -> 1
   | Cat_overlays -> 2
   | Cat_composer -> 3
   | Cat_approval -> 4
@@ -487,11 +487,11 @@ let all_scopes =
   ]
 
 let all_categories =
-  [ Cat_navigation; Cat_actions; Cat_overlays; Cat_composer; Cat_approval ]
+  [ Cat_actions; Cat_navigation; Cat_overlays; Cat_composer; Cat_approval ]
 
 let category_title = function
+  | Cat_actions -> Say.make ~ko:"현재 화면 단축키" ~en:"Current Screen Actions"
   | Cat_navigation -> Say.make ~ko:"탐색" ~en:"Navigation"
-  | Cat_actions -> Say.make ~ko:"작업 및 화면 단축키" ~en:"Actions & Screen Keys"
   | Cat_overlays -> Say.make ~ko:"오버레이 및 전환" ~en:"Overlays & Pickers"
   | Cat_composer -> Say.make ~ko:"컴포저" ~en:"Composer"
   | Cat_approval -> Say.make ~ko:"빠른 승인 및 질문" ~en:"Fast Approval & Ask"
@@ -1645,6 +1645,16 @@ let contextual_help_entries ~lang =
       slash_twin = None;
       action = Move Down;
     };
+    {
+      keys = [ "Alt+M" ];
+      desc =
+        Say.resolve lang
+          (Say.make
+             ~ko:"[설정 / 키퍼 설정] 핵심·변경값 ↔ 전체 기본값 포함 전환"
+             ~en:"[Settings / Keeper Config] Toggle Changed & Active vs All incl. Defaults");
+      slash_twin = None;
+      action = Open_settings;
+    };
   ]
 
 let help_entries ~scope_chain ~lang =
@@ -1853,6 +1863,45 @@ let compact_help_group ~lang (grp : help_group) : help_group =
 
 let compact_help_entries ~scope_chain ~lang =
   help_entries ~scope_chain ~lang |> List.map (compact_help_group ~lang)
+
+let contains_ci ~needle haystack =
+  let n = String.lowercase_ascii needle in
+  let h = String.lowercase_ascii haystack in
+  let nlen = String.length n and hlen = String.length h in
+  if nlen = 0 then true
+  else if nlen > hlen then false
+  else
+    let rec loop i =
+      if i + nlen > hlen then false
+      else if String.equal (String.sub h i nlen) n then true
+      else loop (i + 1)
+    in
+    loop 0
+
+let help_entry_matches_query ~needle (e : help_entry) =
+  List.exists (contains_ci ~needle) e.keys
+  || contains_ci ~needle e.desc
+  ||
+  match e.slash_twin with
+  | Some s -> contains_ci ~needle s
+  | None -> false
+
+let filter_help_groups ~query groups =
+  let q = String.trim query in
+  if String.equal q "" then groups
+  else
+    List.filter_map
+      (fun (g : help_group) ->
+        let entries =
+          List.filter (help_entry_matches_query ~needle:q) g.entries
+        in
+        match entries with [] -> None | _ -> Some { g with entries })
+      groups
+
+let help_entry_count groups =
+  List.fold_left
+    (fun acc (g : help_group) -> acc + List.length g.entries)
+    0 groups
 
 let palette_commands ~lang =
   List.fold_left

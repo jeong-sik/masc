@@ -119,7 +119,31 @@ let close ~now overlay (m : Model.t) =
   | Nav.Incidents -> incidents m
   | Nav.Inline_action kind -> inline_action kind m
   | Nav.Ask_answer -> ask_answer m
-  | Nav.Help -> restore_overlay m
+  | Nav.Help ->
+      if not (String.equal (String.trim m.nav.help_filter_query) "") then
+        ( {
+            m with
+            nav =
+              {
+                m.nav with
+                help_filter_query = "";
+                help_scroll_offset = 0;
+                filter_focused = false;
+              };
+          }
+        , [] )
+      else
+        restore_overlay
+          {
+            m with
+            nav =
+              {
+                m.nav with
+                help_filter_query = "";
+                help_scroll_offset = 0;
+                filter_focused = false;
+              };
+          }
   | Nav.Palette | Nav.Queue_context _ | Nav.System_gate Nav.Media_viewer ->
       close_and_sync ~overlay:None ~return_overlay:None
         { m with image_inspector = None; ask_modal = preserved_ask m }

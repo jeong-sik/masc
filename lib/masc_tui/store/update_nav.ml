@@ -914,6 +914,19 @@ let open_overlay (m : Model.t) overlay =
     | Nav.System_gate _ ->
         m.nav.help_scroll_offset
   in
+  let help_filter_query =
+    match overlay with
+    | Nav.Help -> ""
+    | Nav.Palette
+    | Nav.Account
+    | Nav.Settings _
+    | Nav.Incidents
+    | Nav.Queue_context _
+    | Nav.Inline_action _
+    | Nav.Ask_answer
+    | Nav.System_gate _ ->
+        m.nav.help_filter_query
+  in
   let queue_scroll_offset =
     match overlay with
     | Nav.Queue_context _ -> 0
@@ -966,6 +979,7 @@ let open_overlay (m : Model.t) overlay =
       sidebar_focused = false;
       sidebar_open = close_drawer_if_floating m;
       help_scroll_offset;
+      help_filter_query;
       queue_scroll_offset;
       btw_scroll_offset = 0;
       palette_scroll_offset = 0;
@@ -1920,13 +1934,13 @@ let current_filter_query (m : Model.t) =
   match m.nav.overlay with
   | Some Nav.Incidents -> m.incidents.filter_query
   | Some (Nav.Settings _) -> m.config.search_query
+  | Some Nav.Help -> m.nav.help_filter_query
   | Some
       ( Nav.Palette
       | Nav.Queue_context _
       | Nav.Inline_action _
       | Nav.Ask_answer
       | Nav.Account
-      | Nav.Help
       | Nav.System_gate _ )
   | None ->
       if Model.is_artifact_doc_search_active m then
@@ -1987,13 +2001,17 @@ let set_active_filter_query q (m : Model.t) =
         { m with incidents = Incidents.set_filter q m.incidents }
     | Some (Nav.Settings _) ->
         { m with config = Config_store.set_search_query q m.config }
+    | Some Nav.Help ->
+        {
+          m with
+          nav = { m.nav with help_filter_query = q; help_scroll_offset = 0 };
+        }
     | Some
         ( Nav.Palette
         | Nav.Queue_context _
         | Nav.Inline_action _
         | Nav.Ask_answer
         | Nav.Account
-        | Nav.Help
         | Nav.System_gate _ )
     | None ->
         if Model.is_artifact_doc_search_active m then

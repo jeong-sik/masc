@@ -11,7 +11,7 @@ so does a refused state, a state error or a line this reader cannot read.
 
 The exit status is 0 only when the stage 1 condition is met: every difference
 explained, nothing refused or unreadable, no state error, answers from the
-model and 72 hours of log. It is 1 otherwise, with the reasons printed.
+model spanning 72 hours on each channel seen in the log. It is 1 otherwise, with the reasons printed.
 """
 
 from __future__ import annotations
@@ -134,13 +134,22 @@ def explains(row: Row, pair: Pair, model: Action) -> bool:
 
 
 @dataclass(frozen=True, slots=True)
+class Answers:
+    first: float
+    last: float
+    count: int
+
+    @property
+    def hours(self) -> float:
+        return (self.last - self.first) / 3600
+
+
+@dataclass(frozen=True, slots=True)
 class Report:
     lines: int
-    first: float | None
-    last: float | None
     same: int
-    different: int
-    answered: Mapping[str, int]
+    answered: Mapping[str, Answers]
+    missing: tuple[str, ...]
     unanswered: Mapping[Unanswered, int]
     rows: Mapping[Row, tuple[int, ...]]
     unexplained: tuple[Pair, ...]
@@ -150,8 +159,8 @@ class Report:
     between: int
 
     @property
-    def hours(self) -> float:
-        return 0.0 if self.first is None or self.last is None else (self.last - self.first) / 3600
+    def different(self) -> int:
+        return sum(span.count for span in self.answered.values()) - self.same
 
     def failures(self) -> tuple[str, ...]:
         """Why the log does not yet meet the stage 1 condition. Empty when it does."""
@@ -163,20 +172,25 @@ class Report:
             (bool(self.unreadable), f"{len(self.unreadable)} unreadable lines"),
             (never > 0, f"{never} lines where the model could not be asked at all"),
             (not self.answered, "no line the model answered"),
-            (self.hours < GATE_HOURS, f"{self.hours:.1f} of {GATE_HOURS} hours"),
         )
-        return tuple(reason for failed, reason in checks if failed)
+        failures = [reason for failed, reason in checks if failed]
+        failures.extend(f"{channel}: no line the model answered" for channel in self.missing)
+        failures.extend(f"{channel}: {span.hours:.1f} of {GATE_HOURS} hours between answers"
+                        for channel, span in self.answered.items() if span.hours < GATE_HOURS)
+        return tuple(failures)
 
 
 def report(lines: list[Line]) -> Report:
-    times = [line.at for line in lines if isinstance(line, Pair | Fault)]
+    channels: set[str] = set()
     rows: dict[Row, list[int]] = {row: [] for row in Row}
     unanswered: Counter[Unanswered] = Counter()
-    answered: Counter[str] = Counter()
+    answered: dict[str, Answers] = {}
     same = 0
     unexplained: list[Pair] = []
     refused: list[Pair] = []
     for line in lines:
+        if not isinstance(line, Unreadable):
+            channels.add(line.channel)
         if not isinstance(line, Pair):
             continue
         match line.model:
@@ -184,11 +198,13 @@ def report(lines: list[Line]) -> Report:
                 unanswered[reason] += 1
             case Refusal():
                 refused.append(line)
-            case Action() as model if model is line.python:
-                same += 1
-                answered[line.channel] += 1
             case Action() as model:
-                answered[line.channel] += 1
+                span = answered.get(line.channel)
+                answered[line.channel] = (Answers(line.at, line.at, 1) if span is None
+                                          else Answers(min(line.at, span.first), max(line.at, span.last), span.count + 1))
+                if model is line.python:
+                    same += 1
+                    continue
                 matched = [row for row in Row if explains(row, line, model)]
                 for row in matched:
                     rows[row].append(line.number)
@@ -197,8 +213,8 @@ def report(lines: list[Line]) -> Report:
             case _:
                 assert_never(line.model)
     return Report(
-        lines=len(lines), first=min(times, default=None), last=max(times, default=None), same=same,
-        different=sum(answered.values()) - same, answered=MappingProxyType(dict(answered)),
+        lines=len(lines), same=same, answered=MappingProxyType(answered),
+        missing=tuple(sorted(channels - answered.keys())),
         unanswered=MappingProxyType(dict(unanswered)),
         rows=MappingProxyType({row: tuple(numbers) for row, numbers in rows.items()}),
         unexplained=tuple(unexplained), refused=tuple(refused),
@@ -208,8 +224,8 @@ def report(lines: list[Line]) -> Report:
     )
 
 
-def _when(at: float | None) -> str:
-    return "-" if at is None else datetime.fromtimestamp(at, UTC).strftime("%Y-%m-%d %H:%M:%SZ")
+def _when(at: float) -> str:
+    return datetime.fromtimestamp(at, UTC).strftime("%Y-%m-%d %H:%M:%SZ")
 
 
 def _pair(pair: Pair) -> str:
@@ -222,10 +238,11 @@ def _pair(pair: Pair) -> str:
 def render(result: Report) -> str:
     differences = sum(len(numbers) for numbers in result.rows.values())
     out = [
-        f"{result.lines} lines, {_when(result.first)} to {_when(result.last)} ({result.hours:.1f} hours)",
-        "A line is written when the pair of choices changes, or when what explains a difference may change.",
-        f"answered by the model: same {result.same}, different {result.different}; per channel "
-        + ", ".join(f"{channel} {count}" for channel, count in sorted(result.answered.items())),
+        f"{result.lines} lines. Each interval spans the first and last answer recorded for that channel.",
+        "The log records changes and cannot establish continuous uptime.",
+        f"answered by the model: same {result.same}, different {result.different}",
+        *(f"  {channel} {span.count} from {_when(span.first)} to {_when(span.last)} ({span.hours:.1f} hours)"
+          for channel, span in sorted(result.answered.items())),
         f"model unanswered {sum(result.unanswered.values())} "
         + ", ".join(f"{reason.value} {count}" for reason, count in sorted(result.unanswered.items())),
         f"between ticks {result.between}",

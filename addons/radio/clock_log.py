@@ -7,12 +7,12 @@ values are not the model's is `Unreadable`, never a default.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from enum import StrEnum
-import json
 from pathlib import Path
 
 from clock_decider import Unanswered
-from clock_model import Action, Air, Deadline, Head, Occurrence, Panel, Refusal, Regime, Slot, World
+from clock_model import Action, Air, Deadline, Head, Occurrence, Panel, Refusal, Regime, Slot, World, decode
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +41,7 @@ class Pair:
 @dataclass(frozen=True, slots=True)
 class Between:
     number: int
+    channel: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,7 +70,14 @@ def _whole(value: object) -> int | None:
 
 
 def _time(value: object) -> float | None:
-    return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    try:
+        at = float(value)
+        datetime.fromtimestamp(at, UTC)
+        return at
+    except (OverflowError, ValueError, OSError):
+        return None
 
 
 def _lengths_valid(*values: object) -> bool:
@@ -126,23 +134,29 @@ def _started_of(value: object) -> Started | None:
 
 def read_line(number: int, text: str) -> Line:
     try:
-        value: object = json.loads(text)
-    except ValueError:
-        return Unreadable(number, "not JSON")
+        value = decode(text)
+    except (ValueError, RecursionError):
+        return Unreadable(number, "invalid or ambiguous JSON")
     match value:
-        case {"between_ticks": dict()}:
-            return Between(number)
-        case {"at": at, "channel": str(channel), **rest}:
+        case {"at": at, "channel": str(channel), **rest} if channel:
             pass
         case _:
             return Unreadable(number, "no time or channel")
     when = _time(at)
     if when is None:
-        return Unreadable(number, "no time or channel")
+        return Unreadable(number, "invalid time")
     match rest:
-        case {"state_error": str(error)}:
+        case {"between_ticks": {"was": str() | None, "now": str() | None} as change} if len(rest) == 1:
+            if change.get("air") is not None and _member(Air, change["air"]) is None:
+                return Unreadable(number, "unknown air between ticks")
+            return Between(number, channel)
+        case {"state_error": str(error)} if rest.keys() <= {"state_error", "step"}:
             return Fault(number, when, channel, error)
-        case {"served": served, "world": world, "bound": bound, "python": str(python), "model": model}:
+        case {"served": served, "world": world, "bound": bound, "python": str(python), "model": model, **extra}:
+            if (extra.keys() - {"started", "cut", "asked_ahead"}
+                    or ("cut" in extra and not (isinstance(extra["cut"], str) and extra["cut"]))
+                    or ("asked_ahead" in extra and not isinstance(extra["asked_ahead"], bool))):
+                return Unreadable(number, "invalid pair evidence")
             state, chosen, answered = world_of(world), _member(Action, python), _model_of(model)
             served_, bound_ = _whole(served), _member(Deadline, bound)
             if state is None or chosen is None or answered is None or served_ is None or bound_ is None:
@@ -159,5 +173,12 @@ def read_line(number: int, text: str) -> Line:
 
 
 def read(path: Path) -> list[Line]:
-    with path.open(encoding="utf-8") as log:
-        return [read_line(number, text) for number, text in enumerate(log, start=1) if text.strip()]
+    lines: list[Line] = []
+    with path.open("rb") as log:
+        for number, raw in enumerate(log, start=1):
+            if raw.strip():
+                try:
+                    lines.append(read_line(number, raw.decode("utf-8")))
+                except UnicodeDecodeError:
+                    lines.append(Unreadable(number, "invalid UTF-8"))
+    return lines

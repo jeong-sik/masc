@@ -160,11 +160,27 @@ def names_line() -> str:
     return json.dumps({"names": names()}, separators=(",", ":"))
 
 
+def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("repeated key")
+    return fields
+
+
+def _invalid_number(name: str) -> None:
+    raise ValueError(name)
+
+
+def decode(line: str) -> object:
+    """Use the same unambiguous JSON for the greeting, the answer and the log."""
+    return json.loads(line, object_pairs_hook=_unique, parse_constant=_invalid_number)
+
+
 def same_names(line: str) -> bool:
     """True when the decider's first line names exactly the keys and values this side writes."""
     try:
-        return json.loads(line) == {"names": names()}
-    except ValueError:
+        return decode(line) == {"names": names()}
+    except (ValueError, RecursionError):
         return False
 
 
@@ -173,8 +189,8 @@ _ACTIONS = {action.value: action for action in Action}
 
 def answer(line: str) -> Action | Refusal:
     try:
-        reply: object = json.loads(line)
-    except ValueError:
+        reply: object = decode(line)
+    except (ValueError, RecursionError):
         return Refusal("the answer is not JSON")
     if isinstance(reply, dict) and len(reply) == 1:
         match next(iter(reply.items())):

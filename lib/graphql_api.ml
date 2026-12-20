@@ -212,6 +212,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "dashboardTools", Holds Masc_domain.CanReadState)
   ; ("Query", "providerUsageHistory", Holds Masc_domain.CanAdmin)
   ; ("Query", "laneAddons", Holds Masc_domain.CanReadState)
+  ; ("Query", "laneAddonWebhookReceipts", Holds Masc_domain.CanReadState)
   ; ("Query", "laneAddonAsks", Holds Masc_domain.CanReadState)
   ; ("Query", "laneAddonPackageCatalog", Holds Masc_domain.CanReadState)
   ; ("Query", "laneAddonPackagePreview", Holds Masc_domain.CanReadState)
@@ -15674,7 +15675,15 @@ let ops_core_query_fields =
     ~goal_typ ~task_typ ~goal_store_unavailable_typ
 
 let lane_addons_query_fields =
-  Graphql_lane_addons.make_fields ~authorize:(fun ctx ~parent ~field ->
+  Graphql_lane_addons.make_fields
+    ~receipt_readers:(fun ctx ->
+      match authorize_entry ctx ~parent:"Query" ~field:"laneAddonWebhookReceipts" with
+      | Error err -> Error err
+      | Ok live ->
+          Graphql_merged_activity.webhook_receipt_readers
+            { config = live.workspace_config; caller = live.caller
+            ; reads_keeper = live.reads_keeper; authz_state = live.authz_state })
+    ~authorize:(fun ctx ~parent ~field ->
     match authorize_entry ctx ~parent ~field with
     | Error msg -> Error msg
     | Ok live ->
@@ -15682,7 +15691,7 @@ let lane_addons_query_fields =
           { Graphql_lane_addons.request = live.lane_addons_request
           ; caller = live.caller
           ; access = patchbay_read_access_of_live live
-          })
+          }) ()
 
 let merged_activity_query_fields =
   Graphql_merged_activity.make_fields ~page_info_typ ~authorize:(fun ctx ~parent ~field ->

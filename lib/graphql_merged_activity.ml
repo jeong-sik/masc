@@ -190,6 +190,17 @@ let external_activity_readers ~(auth : authorized) ~keeper_names =
     (External_activity.Installation :: owners, notes)
   else (owners, notes)
 
+let webhook_receipt_readers auth =
+  match require_keeper_scope ~auth ~keeper_filter:None with
+  | Error _ as error -> error
+  | Ok (reads_keeper, keeper_filter) ->
+      if Option.is_none auth.authz_state then
+        Error (Gql_field_error.Failed "Webhook receipt authority unavailable")
+      else
+        match readable_keeper_names ~config:auth.config ~reads_keeper ~keeper_filter with
+        | Error _ -> Error (Gql_field_error.Failed "Webhook receipt authority unavailable")
+        | Ok keeper_names -> Ok (fst (external_activity_readers ~auth ~keeper_names))
+
 (* ------------------------------------------------------------------------- *)
 (* Source mappers (content-free, closed variants)                            *)
 (* ------------------------------------------------------------------------- *)

@@ -515,6 +515,11 @@ sources=[]
     let status,ack = post body in
     check int "acknowledge original receipt" 202 status;
     check string "first reception" "retained" (response_field "state" ack);
+    await clock (fun () ->
+      match External_activity.webhook_receipts ~base_path ~installation_id:installation
+              ~run_id:"webhook-world" ~readers:[Installation] with
+      | Ok [row] -> row.direction = "INBOUND" && row.status = "received" && row.http_status = None
+      | Ok _ | Error _ -> false);
     let event_id = response_field "event_id" ack in
     let admin = Masc_test_rbac_fixture.admin_headers fx in
     let status,history = send ~meth:"GET" ~path:("/api/v1/lane-webhook-receipts/" ^ event_id ^ "/body")

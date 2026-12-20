@@ -35,6 +35,9 @@ type authorized =
   ; authz_state : Authz_state.t option
   }
 
+val webhook_receipt_readers :
+  authorized -> (External_activity.owner list, Gql_field_error.t) result
+
 val make_fields :
   page_info_typ:('ctx, Graphql_relay_connection.page_info option) Gql_field_error.Schema.typ ->
   authorize:

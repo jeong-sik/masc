@@ -2011,7 +2011,18 @@ let run_package_preview ~config ~manifest_path =
 (* Field constructor                                                         *)
 (* ------------------------------------------------------------------------- *)
 
-let make_fields ~authorize =
+let make_fields ?(receipt_readers = fun _ ->
+    Error (Gql_field_error.Forbidden "Webhook receipt authority unavailable")) ~authorize () =
+  let receipt_typ = Schema.obj "LaneAddonWebhookReceipt" ~fields:
+    [ Schema.field "observedAt" ~typ:(Schema.non_null Schema.float) ~args:Arg.[]
+        ~resolve:(fun _ (row : External_activity.webhook_receipt) -> row.observed_at)
+    ; Schema.field "direction" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
+        ~resolve:(fun _ (row : External_activity.webhook_receipt) -> row.direction)
+    ; Schema.field "status" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
+        ~resolve:(fun _ (row : External_activity.webhook_receipt) -> row.status)
+    ; Schema.field "httpStatus" ~typ:Schema.int ~args:Arg.[]
+        ~resolve:(fun _ (row : External_activity.webhook_receipt) -> row.http_status)
+    ] in
   let ( addons_result_typ
       , addons_as_snapshot
       , addons_as_unavailable
@@ -2037,7 +2048,47 @@ let make_fields ~authorize =
       , action_as_unavailable ) =
     make_types ()
   in
-  [ Schema.io_field "laneAddons"
+  [ Schema.io_field "laneAddonWebhookReceipts"
+      ~typ:(Schema.list (Schema.non_null receipt_typ))
+      ~args:Arg.[ arg "installationId" ~typ:(non_null string);
+                  arg "runId" ~typ:(non_null string) ]
+      ~resolve:(fun info () installation_id run_id ->
+        let open Result.Syntax in
+        let* auth = authorize info.ctx ~parent:"Query" ~field:"laneAddonWebhookReceipts" in
+        let denied () = Error (Gql_field_error.Forbidden "Webhook receipt scope unavailable") in
+        let* snapshot = run_inspect auth ~instance_id:None in
+        match snapshot with
+        | Error _ -> Error (Gql_field_error.Failed "Webhook receipt scope unavailable")
+        | Ok {sn_configuration = Some configuration; _} when configuration.cv_complete ->
+            (match List.filter (fun d -> d.dsv_declaration_id = installation_id)
+                     configuration.cv_declarations with
+             | [d] when d.dsv_run_id = Some run_id
+                     && (d.dsv_webhook_outputs <> [] || d.dsv_webhook_actions <> []) ->
+                 Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                   let* readers = receipt_readers info.ctx in
+                   if readers = [] then denied ()
+                   else
+                     let base_path = auth.request.config.Workspace.base_path in
+                     let resolved = Config_dir_resolver.resolve_for_base_path ~base_path in
+                     let current = Lane_addon_config.load ~workspace:base_path
+                       ~packages:(Config_dir_resolver.packages_dir ~base_path)
+                       ~directory:(Lane_addon_config.directory ~config_root:resolved.config_root.path) in
+                     if not current.complete then
+                       Error (Gql_field_error.Failed "Webhook receipt scope unavailable")
+                     else
+                       match List.filter (fun (decl : Lane_addon_config.declaration) ->
+                         decl.id = installation_id) current.declarations with
+                       | [decl] when decl.run_id = run_id
+                                  && d.dsv_source_revision = Some decl.source_revision
+                                  && d.dsv_desired_revision = Some decl.revision ->
+                           (match External_activity.webhook_receipts
+                             ~base_path ~installation_id ~run_id ~readers with
+                            | Ok rows -> Ok (Some rows)
+                            | Error _ -> Error (Gql_field_error.Failed "Webhook receipts unavailable"))
+                       | _ -> denied ())
+             | _ -> denied ())
+        | Ok _ -> Error (Gql_field_error.Failed "Webhook receipt scope unavailable"))
+  ; Schema.io_field "laneAddons"
       ~typ:(Schema.non_null addons_result_typ)
       ~args:
         Arg.

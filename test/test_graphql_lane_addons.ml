@@ -163,7 +163,7 @@ let test_inspect_unavailable_is_request_scoped () =
        ; access = Lane_addon_sources.Operator_configuration
        }
   in
-  let schema = Schema.schema (Graphql_lane_addons.make_fields ~authorize) in
+  let schema = Schema.schema (Graphql_lane_addons.make_fields ~authorize ()) in
   let doc =
     match Graphql_parser.parse
       "{ a: laneAddons { __typename } b: laneAddons { __typename } }"
@@ -424,6 +424,52 @@ secret_name = "first"
 identity = { kind = "installation" }
 |}
        manifest_path);
+  (match Lane_addon_runtime.reconcile_configuration ~config ~directory:decl_dir with
+   | Ok _ -> ()
+   | Error detail -> Alcotest.fail detail);
+  External_activity.observe ~base_path ~owner:Installation ~key:"receipt"
+    ~at:12. ~webhook_run:"dispatch"
+    (Webhook { installation = "console"; binding = "incoming"; delivery = Received });
+  let check_receipts ~change_revision =
+    let module Schema = Gql_field_error.Schema in
+    let authorize request ~parent:_ ~field:_ =
+      Ok { Graphql_lane_addons.request
+         ; caller = Masc_test_deps.operator_caller ()
+         ; access = Lane_addon_sources.Operator_configuration } in
+    let receipt_readers _ =
+      if change_revision then
+        Out_channel.with_open_gen [Open_wronly; Open_append; Open_text] 0o600
+          decl_path (fun out -> output_string out "\n# changed after inspection\n");
+      Ok [External_activity.Installation] in
+    let schema =
+      Schema.schema (Graphql_lane_addons.make_fields ~authorize ~receipt_readers ()) in
+    let doc = match Graphql_parser.parse {|
+      { laneAddonWebhookReceipts(installationId: "console", runId: "dispatch") {
+        observedAt direction status httpStatus
+      } }
+    |} with Ok doc -> doc | Error detail -> Alcotest.fail detail in
+    let result = match Schema.execute schema (Graphql_lane_addons.create_request config) doc with
+      | Ok (`Response json) | Error json ->
+          Yojson.Safe.from_string (Yojson.Basic.to_string json)
+      | Ok (`Stream _) -> Alcotest.fail "unexpected stream" in
+    let rows = result |> member "data" |> member "laneAddonWebhookReceipts" in
+    if change_revision then (
+      Alcotest.(check bool) "changed revision returns no data" true (rows = `Null);
+      Alcotest.(check (option string)) "changed revision forbidden" (Some "FORBIDDEN")
+        (extension_code (List.hd (error_list result))))
+    else (
+      if error_list result <> [] then
+        Alcotest.failf "receipt query failed: %s" (Yojson.Safe.to_string result);
+      match to_list rows with
+      | [row] ->
+          Alcotest.(check (float 0.001)) "receipt time" 12.
+            (member "observedAt" row |> to_float);
+          Alcotest.(check string) "receipt status" "received"
+            (member "status" row |> to_string)
+      | _ -> Alcotest.fail "expected one receipt")
+  in
+  check_receipts ~change_revision:false;
+  check_receipts ~change_revision:true;
   let query =
     Printf.sprintf
       {|{
@@ -505,11 +551,26 @@ identity = { kind = "installation" }
     "FORBIDDEN extension code" (Some "FORBIDDEN")
     (extension_code (List.hd errs))
 
+let test_missing_webhook_scope () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  let result = exec_ok ~config {|
+    { laneAddonWebhookReceipts(installationId: "foreign", runId: "unknown") {
+        observedAt direction status httpStatus
+      } }
+  |} in
+  Alcotest.(check bool) "no receipt data" true
+    (result |> member "data" |> member "laneAddonWebhookReceipts" = `Null);
+  Alcotest.(check bool) "missing or unauthorized scope produces a field error" true
+    (error_list result <> [])
+
 let () =
   Alcotest.run "Graphql_lane_addons"
     [ ( "queries"
       , [ Alcotest.test_case "laneAddons empty and missing instance" `Quick
             test_lane_addons_empty_and_missing_instance
+        ; Alcotest.test_case "Webhook query refuses an unknown scope" `Quick
+            test_missing_webhook_scope
         ; Alcotest.test_case "unavailable inspection is request-scoped" `Quick
             test_inspect_unavailable_is_request_scoped
         ; Alcotest.test_case "laneAddonAsks lifecycle and workspace precondition"

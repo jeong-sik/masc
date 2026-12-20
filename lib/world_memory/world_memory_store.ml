@@ -343,6 +343,16 @@ let with_read_tx db f =
 (* The writer creates this file with this journal and readers open it with it. *)
 let sqlite_journal = Sqlite_file.Wal
 
+let ensure_query_indexes db =
+  exec_ok db "create world query indexes"
+    {|CREATE INDEX IF NOT EXISTS idx_world_edges_to_fact
+        ON world_edges(to_fact_id);
+      CREATE INDEX IF NOT EXISTS idx_world_edges_created_seq
+        ON world_edges(created_seq);
+      CREATE INDEX IF NOT EXISTS idx_world_facts_updated_seq
+        ON world_facts(updated_seq);|}
+;;
+
 let init_schema db =
   let* () = exec_ok db "pragma busy_timeout" "PRAGMA busy_timeout=5000;" in
   let* () = exec_ok db "pragma foreign_keys" "PRAGMA foreign_keys=ON;" in
@@ -351,11 +361,16 @@ let init_schema db =
   if ready
   then (
     let* () = ensure_change_evidence_table db in
+    let* () = ensure_query_indexes db in
     let* has_history = schema_table_present db "world_fact_history" in
     let* has_sources = fact_promotion_sources_present db in
     if has_history && has_sources then Ok ()
     else with_write_tx db ensure_fact_history_storage_in_tx)
   else (
+    (* auto_vacuum must be set before the first table is created so SQLite
+       persists INCREMENTAL (2) in the header; on an already populated database
+       this pragma is a silent no-op. *)
+    let* () = exec_ok db "pragma auto_vacuum" "PRAGMA auto_vacuum=INCREMENTAL;" in
     let* () =
       Sqlite_file.set_journal db sqlite_journal
       |> Result.map_error (fun error ->
@@ -441,6 +456,7 @@ let init_schema db =
       in
       let* () = ensure_change_evidence_table db in
       let* () = ensure_fact_history_storage_in_tx db in
+      let* () = ensure_query_indexes db in
       exec_ok db "create world_memory_fts"
         "CREATE VIRTUAL TABLE IF NOT EXISTS world_memory_fts USING \
          fts5(entry_type UNINDEXED, target_id UNINDEXED, title, body, facets, tokenize='trigram');"))

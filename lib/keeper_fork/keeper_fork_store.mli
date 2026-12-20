@@ -24,6 +24,12 @@ val open_store : directory:string -> (t, error) result
 (** Creates the private database under the existing workspace runtime
     directory. An open handle refuses a replaced file. *)
 
+val maintain : t -> ?pages:int -> unit -> (unit, error) result
+(** Run bounded, non-destructive SQLite maintenance outside any explicit
+    transaction: [PRAGMA incremental_vacuum(<max 1 pages>)],
+    [PRAGMA wal_checkpoint(PASSIVE)], and [PRAGMA optimize]. Never deletes
+    fork tickets or events. *)
+
 type claims = private { first : float; last : float; count : int; returned : float option }
 (** [returned] is the last reservation's release back to Waiting. It
     remains visible through cancellation and clears on the next claim. *)

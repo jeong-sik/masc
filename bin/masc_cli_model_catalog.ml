@@ -21,6 +21,11 @@ let runtime_model_list_cmd =
              `List
                (List.map (fun (model : Runtime_client_models.model) ->
                     `Assoc [ "id", `String model.id
+                           ; "api_name", `String model.api_name
+                           ; "reasoning_effort",
+                             (match model.reasoning_effort with
+                              | Some effort -> `String (Llm_provider.Reasoning_effort.to_string effort)
+                              | None -> `Null)
                            ; "label", `String model.id
                            ; "max_context", `Int model.max_context
                            ; "supports_image_input",
@@ -31,7 +36,7 @@ let runtime_model_list_cmd =
                                ~publisher:(match client with
                                  | Runtime_client_models.Claude_code -> "anthropic"
                                  | Codex -> "openai")
-                               ~model_id:model.id ])
+                               ~model_id:model.api_name ])
                   (Runtime_client_models.models client catalog)))
       | None, Some provider_id -> Runtime_wizard_inventory.provider_model_rows provider_id
     in

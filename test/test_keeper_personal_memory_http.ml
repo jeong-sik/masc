@@ -706,7 +706,7 @@ supports-image-output = %b
     Runtime.init_default ~config_path |> require_ok Fun.id
   in
   let configure ~image_output =
-    install_model ~image_output (if image_output then "gpt-image-1" else "fixture-vision-reader")
+    install_model ~image_output (if image_output then "gpt-image-2" else "fixture-vision-reader")
   in
   let state = Option.get (Server_auth.For_testing.snapshot_server_state ()) in
   let room keeper = "/api/v1/keepers/" ^ keeper ^ "/memory-scenes/chapel" in

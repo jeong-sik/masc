@@ -1056,108 +1056,28 @@ display-name = "Codex ChatGPT Subscription"
 protocol = "codex-app-server"
 command = "codex"
 
-[models.codex-gpt-5-6]
-api-name = "gpt-5.6-sol"
-max-context = 1050000
+[models.codex-gpt-6-2-sol]
+api-name = "gpt-6.2-sol"
+max-context = 500000
 tools-support = true
 streaming = true
-reasoning-effort = "low"
 
-[models.codex-gpt-5-6.capabilities]
+[models.codex-gpt-6-2-sol.capabilities]
 supports-image-input = true
 
-[codex_subscription.codex-gpt-5-6]
+[codex_subscription.codex-gpt-6-2-sol]
 wizard-default = true
 
-[models.codex-gpt-6-1-sol]
-api-name = "gpt-6.1-sol"
-max-context = 500000
-tools-support = true
-streaming = true
-efforts = ["low", "medium", "high", "xhigh", "max", "ultra"]
-
-[models.codex-gpt-6-1-sol.capabilities]
-supports-image-input = true
-
-[models.codex-gpt-6-1-terra]
-api-name = "gpt-6.1-terra"
-max-context = 500000
-tools-support = true
-streaming = true
-efforts = ["low", "medium", "high", "xhigh", "max", "ultra"]
-
-[models.codex-gpt-6-1-terra.capabilities]
-supports-image-input = true
-
-[models.codex-gpt-6-astra]
-api-name = "gpt-6-astra"
+[models.codex-gpt-6-3-astra]
+api-name = "gpt-6.3-astra"
 max-context = 272000
 tools-support = true
 streaming = true
-efforts = ["low", "medium", "high", "xhigh", "max", "ultra"]
+efforts = ["low", "medium", "high"]
 
-[models.codex-gpt-6-astra.capabilities]
+[models.codex-gpt-6-3-astra.capabilities]
 supports-image-input = true
-
-[models.codex-gpt-6-sol]
-api-name = "gpt-6-sol"
-max-context = 1050000
-tools-support = true
-streaming = true
-efforts = ["low", "medium", "high", "xhigh", "max", "ultra"]
-
-[models.codex-gpt-6-sol.capabilities]
-supports-image-input = true
-
-[models.codex-gpt-6-luna]
-api-name = "gpt-6-luna"
-max-context = 1050000
-tools-support = true
-streaming = true
-efforts = ["low", "medium", "high", "xhigh", "max"]
-
-[models.codex-gpt-6-luna.capabilities]
-supports-image-input = true
-
-[models.codex-gpt-5-6-sol]
-api-name = "gpt-5.6-sol"
-max-context = 1050000
-tools-support = true
-streaming = true
-efforts = ["medium", "high", "xhigh", "max", "ultra"]
-
-[models.codex-gpt-5-6-sol.capabilities]
-supports-image-input = true
-
-[models.codex-gpt-5-6-terra]
-api-name = "gpt-5.6-terra"
-max-context = 1050000
-tools-support = true
-streaming = true
-efforts = ["low", "medium", "high", "xhigh", "max", "ultra"]
-
-[models.codex-gpt-5-6-terra.capabilities]
-supports-image-input = true
-
-[models.codex-gpt-5-6-luna]
-api-name = "gpt-5.6-luna"
-max-context = 1050000
-tools-support = true
-streaming = true
-efforts = ["low", "medium", "high", "xhigh", "max"]
-
-[models.codex-gpt-5-6-luna.capabilities]
-supports-image-input = true
-
-[models.codex-gpt-5-5]
-api-name = "gpt-5.5"
-max-context = 1050000
-tools-support = true
-streaming = true
-efforts = ["low", "medium", "high", "xhigh"]
-
-[models.codex-gpt-5-5.capabilities]
-supports-image-input = true
+supports-audio-input = true
 
 [models.deepseek-v4-pro]
 api-name = "deepseek-v4-pro"
@@ -1816,7 +1736,7 @@ candidates = [
 # runtime; declaring another candidate does not authorize duplicate execution.
 [runtime.lanes.reviewer-failover]
 candidates = [
-  "codex_subscription.codex-gpt-6-1-sol-high",
+  "codex_subscription.codex-gpt-6-3-astra-high",
   "glm-coding.glm-5-4",
   "antigravity_acp.acp-agy-gemini-3-8-flash-high",
 ]
@@ -2609,16 +2529,8 @@ supports-image-input = true
 
 [model_sets.codex]
 models = [
-  "codex-gpt-5-6",
-  { model = "codex-gpt-5-6-sol", efforts = ["medium", "high", "xhigh", "max", "ultra"] },
-  { model = "codex-gpt-5-6-terra", efforts = ["low", "medium", "high", "xhigh", "max", "ultra"] },
-  { model = "codex-gpt-6-astra", efforts = ["low", "medium", "high", "xhigh", "max", "ultra"] },
-  { model = "codex-gpt-6-sol", efforts = ["low", "medium", "high", "xhigh", "max", "ultra"] },
-  { model = "codex-gpt-6-luna", efforts = ["low", "medium", "high", "xhigh", "max"] },
-  { model = "codex-gpt-5-6-luna", efforts = ["low", "medium", "high", "xhigh", "max"] },
-  { model = "codex-gpt-5-5", efforts = ["low", "medium", "high", "xhigh"] },
-  { model = "codex-gpt-6-1-sol", efforts = ["low", "medium", "high", "xhigh", "max", "ultra"] },
-  { model = "codex-gpt-6-1-terra", efforts = ["low", "medium", "high", "xhigh", "max", "ultra"] },
+  "codex-gpt-6-2-sol",
+  { model = "codex-gpt-6-3-astra", efforts = ["low", "medium", "high"] },
 ]
 
 # ── ACP v1 runtimes ──────────────────────────────────────────────────────────

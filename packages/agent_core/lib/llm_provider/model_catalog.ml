@@ -17,6 +17,7 @@ type long_context_pricing =
 type model_entry =
   { model_id : Model_identifiers.Model_id.t
   ; suggested_clients : suggested_client list
+  ; suggested_client_efforts : Reasoning_effort.t list
   ; base_label : Capability_preset.t option
   ; provider_name : string option
   ; max_context_tokens : int option
@@ -158,6 +159,8 @@ let with_model_overrides catalog declarations =
   let replace previous (entry : Capability_manifest.entry) : model_entry =
     { model_id = entry.model_id
     ; suggested_clients = (match previous with Some row -> row.suggested_clients | None -> [])
+    ; suggested_client_efforts =
+        (match previous with Some row -> row.suggested_client_efforts | None -> [])
     ; base_label = entry.base_label
     ; provider_name = None
     ; max_context_tokens = entry.max_context_tokens
@@ -457,6 +460,7 @@ let anthropic_thinking_control_opt ~entry_id key toml =
 let known_entry_keys =
   [ "model_id"
   ; "suggested_clients"
+  ; "suggested_client_efforts"
   ; "base"
   ; "provider_name"
   ; "max_context_tokens"
@@ -567,6 +571,28 @@ let parse_entry entry_toml =
           Error (Printf.sprintf "model entry %S has duplicate suggested client %S" entry_id name)
         else parse (client :: seen) rest in
     parse [] (Option.value names ~default:[])
+  in
+  let* suggested_client_efforts =
+    let* names = string_list_field ~entry_id "suggested_client_efforts" entry_toml in
+    match names with
+    | None -> Ok []
+    | Some [] ->
+      Error (Printf.sprintf "model entry %S field \"suggested_client_efforts\" must not be empty" entry_id)
+    | Some (_ :: _) when suggested_clients = [] ->
+      Error (Printf.sprintf "model entry %S declares \"suggested_client_efforts\" without \"suggested_clients\"" entry_id)
+    | Some names ->
+      let rec parse seen = function
+        | [] -> Ok (List.rev seen)
+        | name :: rest ->
+          let* effort = match Reasoning_effort.of_string name with
+            | Some effort when String.equal name (Reasoning_effort.to_string effort) -> Ok effort
+            | Some _ | None ->
+              Error (Printf.sprintf
+                "model entry %S has unknown suggested client effort %S" entry_id name) in
+          if List.mem effort seen then
+            Error (Printf.sprintf "model entry %S has duplicate suggested client effort %S" entry_id name)
+          else parse (effort :: seen) rest in
+      parse [] names
   in
   let* base_label_raw =
     canonical_string_opt
@@ -828,6 +854,7 @@ let parse_entry entry_toml =
   Ok
     { model_id
     ; suggested_clients
+    ; suggested_client_efforts
     ; base_label
     ; provider_name
     ; max_context_tokens

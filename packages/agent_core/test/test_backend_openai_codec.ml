@@ -3044,12 +3044,12 @@ let test_responses_build_request_round_trips_tool_result_items () =
   let config =
     Provider_config.make
       ~kind:OpenAI_compat
-      ~model_id:"gpt-5.5"
+      ~model_id:"gpt-6.2-sol"
       ~base_url:"https://api.openai.com"
       ~request_path:"/v1/responses"
       ~enable_thinking:true
       ~max_tokens:128
-      ~model_capabilities_override:(require_model_capabilities "gpt-5.5")
+      ~model_capabilities_override:(require_model_capabilities "gpt-6.2-sol")
       ()
   in
   let tool =
@@ -3088,7 +3088,7 @@ let test_responses_build_request_round_trips_tool_result_items () =
     Responses.build_request ~config ~messages ~tools:[ tool ] ()
     |> Yojson.Safe.from_string
   in
-  check_string "model" "gpt-5.5" (member "model" body |> to_string);
+  check_string "model" "gpt-6.2-sol" (member "model" body |> to_string);
   check_int "max output" 128 (member "max_output_tokens" body |> to_int);
   check_bool
     "generic reasoning does not request encrypted content"
@@ -3119,10 +3119,10 @@ let test_responses_build_request_defaults_tool_strict_to_false () =
   let config =
     Provider_config.make
       ~kind:OpenAI_compat
-      ~model_id:"gpt-5.5"
+      ~model_id:"gpt-6.2-sol"
       ~base_url:"https://api.openai.com"
       ~request_path:"/v1/responses"
-      ~model_capabilities_override:(require_model_capabilities "gpt-5.5")
+      ~model_capabilities_override:(require_model_capabilities "gpt-6.2-sol")
       ()
   in
   let non_strict_default_tool =

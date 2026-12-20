@@ -31,7 +31,8 @@ val of_json : ?home_dir:string -> Yojson.Safe.t -> (t, error) result
 (** [home_dir] resolves an explicit current-user [~/] Antigravity reference;
     ordinary HTTP File references must already be absolute. Claude Code,
     Codex and Muse accept an absolute [account_home]. Muse requires this
-    selection. Account paths retain their exact spelling in the connection
+    selection. [Claude_code] and [Codex] also accept optional
+    [reasoning_effort]. Account paths retain their exact spelling in the connection
     identity and rendered provider. Omission keeps ambient selection for Claude
     Code and Codex. Optional [supports_image_input] is an explicit boolean
     model declaration; omission leaves image support undeclared. HTTP [request_path]

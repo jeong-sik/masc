@@ -34,15 +34,10 @@ let subscription_model_rows =
        "claude-sonnet-5" prefixes it, so it needs its own row. *)
   ; "claude-sonnet-5-5", "claude-sonnet-5-5"
   ; "claude-haiku-5-5", "claude-haiku-5-5"
-  ; "gpt-5.6-sol", "gpt-5.6-sol"
-  ; "gpt-5.6-terra", "gpt-5.6-terra"
-  ; "gpt-5.6-luna", "gpt-5.6"
-  ; "gpt-5.5", "gpt-5.5"
-  ; "gpt-6-sol", "gpt-6-sol"
-  ; "gpt-6.1-sol", "gpt-6.1-sol"
-  ; "gpt-6-astra", "gpt-6-astra"
-  ; "gpt-6-luna", "gpt-6-luna"
-  ; "gpt-5.3-codex-spark", "gpt-5.3-codex-spark"
+  ; "gpt-6.2-sol", "gpt-6.2-sol"
+  ; "gpt-6.3-astra", "gpt-6.3-astra"
+  ; "gpt-6.3-astra-high", "gpt-6.3-astra"
+  ; "gpt-6.3-astra-low", "gpt-6.3-astra"
   ; "claude-opus-5-5-high", "claude-opus-5-5"
   ; "claude-opus-5-5-medium", "claude-opus-5-5"
   ; "claude-opus-5-5-low", "claude-opus-5-5"
@@ -363,14 +358,13 @@ let subscription_model_efforts =
   ; Some "openai-responses", "gpt-5.6-luna", [ "none"; "low"; "medium"; "high"; "xhigh"; "max" ]
   ; Some "openai-responses", "gpt-6-sol", [ "none"; "low"; "medium"; "high"; "xhigh"; "max" ]
   ; Some "openai-responses", "gpt-6-astra", [ "low"; "medium"; "high"; "xhigh"; "max" ]
-  ; None, "gpt-5.3-codex-spark", [ "none"; "minimal"; "low"; "medium"; "high"; "xhigh" ]
+  ; Some "openai-responses", "gpt-6.3-astra", [ "low"; "medium"; "high"; "xhigh"; "max" ]
     (* These bare rows belong to HTTP request capability validation.
        Native Codex model/effort admission reads the client's advertisement;
        native Claude uses its own CLI vocabulary. Neither consults these
        unrelated HTTP ladders to choose its requested effort. *)
-  ; None, "gpt-5.6-sol", [ "none"; "minimal"; "low"; "medium"; "high"; "xhigh"; "max"; "ultra" ]
-  ; None, "gpt-5.6-terra", [ "none"; "minimal"; "low"; "medium"; "high"; "xhigh"; "max"; "ultra" ]
-  ; None, "gpt-5.5", [ "low"; "medium"; "high"; "xhigh" ]
+  ; None, "gpt-6.2-sol", [ "low"; "medium"; "high"; "xhigh"; "max"; "ultra" ]
+  ; None, "gpt-6.3-astra", [ "low"; "medium"; "high" ]
     (* Probed on /v1/responses 2026-09-23: sol and luna answer 400 for
        "minimal" with "Supported values are: 'none', 'low', 'medium', 'high',
        'xhigh', and 'max'". Opus 5.5's ladder is the platform model page's
@@ -378,10 +372,6 @@ let subscription_model_efforts =
   ; None, "claude-opus-5-5", [ "low"; "medium"; "high"; "xhigh"; "max" ]
   ; None, "claude-sonnet-5-5", [ "low"; "medium"; "high"; "xhigh"; "max" ]
   ; None, "claude-haiku-5-5", [ "low"; "medium"; "high"; "xhigh"; "max" ]
-  ; None, "gpt-6-sol", [ "none"; "low"; "medium"; "high"; "xhigh"; "max" ; "ultra" ]
-  ; None, "gpt-6.1-sol", [ "low"; "medium"; "high"; "xhigh"; "max"; "ultra" ]
-  ; None, "gpt-6-astra", [ "low"; "medium"; "high"; "xhigh"; "max"; "ultra" ]
-  ; None, "gpt-6-luna", [ "none"; "low"; "medium"; "high"; "xhigh"; "max" ]
   ; None, "gemini-4-neon", [ "low"; "medium"; "high"; "xhigh" ]
   ; None, "gemini-4-hydrogen", [ "low"; "medium"; "high"; "xhigh" ]
   ; None, "gemini-4-carbon", [ "low"; "medium"; "high" ]
@@ -514,12 +504,13 @@ let test_openai_rows_price_12h_cache_writes () =
         (Some 2.5) entry.cache_write_12h_multiplier
   in
   List.iter (fun (provider, model_id) -> check provider model_id)
-    [ None, "gpt-5.6-sol"
-    ; None, "gpt-6-sol"
+    [ None, "gpt-6.2-sol"
+    ; None, "gpt-6.3-astra"
     ; Some "openai-responses", "gpt-5.6-luna"
     ; Some "openai-responses", "gpt-6-astra"
     ; Some "openai-responses", "gpt-6.2-sol"
     ; Some "openai-responses", "gpt-6.2-astra"
+    ; Some "openai-responses", "gpt-6.3-astra"
     ];
   List.iter
     (fun (model_id, expected_input, expected_output) ->
@@ -538,6 +529,7 @@ let test_openai_rows_price_12h_cache_writes () =
          | None -> failf "%s has no long-context tier" model_id))
     [ "gpt-6.2-sol", 4.0, 15.0
     ; "gpt-6.2-astra", 16.0, 60.0
+    ; "gpt-6.3-astra", 16.0, 60.0
     ];
   match
     Model_catalog.lookup_for_provider_reference catalog
@@ -1522,6 +1514,7 @@ let test_openai_responses_developer_carrier_and_opt_out_declarations () =
     ; "gpt-6-astra"
     ; "gpt-6.2-sol"
     ; "gpt-6.2-astra"
+    ; "gpt-6.3-astra"
     ];
   (* OpenRouter GPT-5.6/6 Chat Completions rows declare supports_explicit_cache_opt_out
      while keeping Responses_instructions (Chat Completions wire). *)
@@ -1752,12 +1745,30 @@ let test_vendor_docs_ssot_catalog_alignment () =
          entry.max_output_tokens);
     (match
        Model_catalog.lookup catalog
-         (Llm_provider.Model_identifiers.Model_id.of_string_exn "gpt-6.1-sol")
+         (Llm_provider.Model_identifiers.Model_id.of_string_exn "gpt-6.2-sol")
      with
-     | None -> fail "missing bare gpt-6.1-sol row"
+     | None -> fail "missing bare gpt-6.2-sol row"
      | Some entry ->
-       check (option int) "gpt-6.1-sol context is 500000" (Some 500_000)
-         entry.max_context_tokens);
+       check (option int) "gpt-6.2-sol context is 500000" (Some 500_000)
+         entry.max_context_tokens;
+       check bool "gpt-6.2-sol has no effort split" true
+         (entry.suggested_client_efforts = []));
+    (match
+       Model_catalog.lookup catalog
+         (Llm_provider.Model_identifiers.Model_id.of_string_exn "gpt-6.3-astra")
+     with
+     | None -> fail "missing bare gpt-6.3-astra row"
+     | Some entry ->
+       check (option int) "gpt-6.3-astra context is 272000" (Some 272_000)
+         entry.max_context_tokens;
+       check (option bool) "gpt-6.3-astra supports audio input" (Some true)
+         entry.supports_audio_input;
+       check bool "gpt-6.3-astra suggests low, medium, high" true
+         (entry.suggested_client_efforts
+          = [ Llm_provider.Reasoning_effort.Low
+            ; Llm_provider.Reasoning_effort.Medium
+            ; Llm_provider.Reasoning_effort.High
+            ]));
     List.iter
       (fun model_id ->
          match
@@ -1834,7 +1845,6 @@ let test_text_only_catalog_rows_and_mistral_medium_35 () =
       ; Some "deepseek-responses", "deepseek-v4-flash"
       ; Some "opencode_go", "mimo-v2.6-flash"
       ; Some "cohere", "command-r-plus"
-      ; Some "openai-speech", "tts-1"
       ; Some "openai-speech", "gpt-4o-mini-tts"
       ; None, "qwen3"
       ; None, "qwen3.6"

@@ -42,12 +42,16 @@ let choice_of_client = function
 let spec ~client ~account_home (model : Runtime_client_models.model) =
   `Assoc
     ([ "choice", `String (Runtime_setup_spec.choice_name (choice_of_client client))
-     ; "model", `String model.id
+     ; "model", `String model.api_name
      ; "max_context", `Int model.max_context
      ; "tools", `Bool true
      ; "streaming", `Bool true
      ; "account_home", `String account_home
      ]
+     @ (match model.reasoning_effort with
+        | Some effort ->
+          [ "reasoning_effort", `String (Llm_provider.Reasoning_effort.to_string effort) ]
+        | None -> [])
      @
      match model.supports_image_input with
      | Some value -> [ "supports_image_input", `Bool value ]

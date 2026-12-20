@@ -113,7 +113,7 @@ max-context = 32000
 supports-image-input = false
 
 [models.img]
-api-name = "gpt-image-1"
+api-name = "gpt-image-2"
 max-context = 32000
 [models.img.capabilities]
 supports-image-output = true
@@ -459,7 +459,7 @@ supports-image-output = false
     (List.length targets >= 2);
   let labels = List.map Runtime_agent.image_generator_target_label targets in
   check bool "sibling OpenAI image model derived" true
-    (List.exists (fun l -> String_util.contains_substring l "gpt-image-1") labels);
+    (List.exists (fun l -> String_util.contains_substring l "gpt-image-2") labels);
 
   with_temp_dir "private-generator-selection-" (fun root ->
     let previous = Runtime.For_testing.snapshot () in
@@ -477,13 +477,13 @@ supports-image-output = false
       None (selection toml);
     let with_painter = toml ^ {|
 [models.painter]
-api-name = "gpt-image-1"
+api-name = "gpt-image-2"
 max-context = 32000
 [models.painter.capabilities]
 supports-image-output = true
 [openai.painter]
 |} in
-    let painter = Some ["openai.painter"; "openai"; "gpt-image-1"] in
+    let painter = Some ["openai.painter"; "openai"; "gpt-image-2"] in
     check (option (list string)) "a configured image-output model is automatically available"
       painter (selection with_painter);
     let pin id = with_painter ^ Printf.sprintf "\n[runtime.media]\nimage_generator = %S\n" id in
@@ -1565,7 +1565,7 @@ type = "inline"
 value = "fixture-key-2"
 
 [models.img]
-api-name = "gpt-image-1"
+api-name = "gpt-image-2"
 max-context = 32000
 [models.img.capabilities]
 supports-image-output = true

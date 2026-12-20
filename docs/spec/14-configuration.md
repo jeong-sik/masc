@@ -304,9 +304,9 @@ An account the operator signed in to through a client row is added to
 runtime.toml with the models the operator chooses:
 
 - `GET /api/v1/setup/host-accounts/models/<integration_id>` lists the catalog
-  models of the row's client, each with `id`, `max_context` and
-  `supports_image_input`. The catalog suggests them. No account was asked, so
-  `account_availability_verified` is `false`.
+  models of the row's client, each with `id`, `api_name`, `reasoning_effort`,
+  `max_context` and `supports_image_input`. The catalog suggests them. No
+  account was asked, so `account_availability_verified` is `false`.
 - `POST /api/v1/setup/host-accounts/add` takes exactly `login_id` and
   `models`. The login must be the caller's and complete with an
   `authenticated` observation; a reference alone is not a sign-in. The server

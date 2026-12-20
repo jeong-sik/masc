@@ -304,7 +304,7 @@ let test_the_routes_answer_the_operator () =
                   check string ("no such home at " ^ path) "404" (post path (home_body ~models "missing"));
                   check string ("a body without its fields at " ^ path) "400"
                     (post path {|{"client":"codex"}|}))
-               [ check_path, []; add_path, [ "gpt-5.6" ]; remove_path, [] ];
+               [ check_path, []; add_path, [ catalog_model ]; remove_path, [] ];
              (* The unused home gets past every check of the request and stops
                 where its client would be asked: this process has no
                 environment to start it in. *)
@@ -417,7 +417,12 @@ let test_a_home_removed_before_the_lock_is_not_added () =
   let addition =
     match
       Runtime_account_addition.make ~client:Runtime_client_models.Codex ~account_home:home
-        ~catalog:[ { Runtime_client_models.id = "gpt-6"; max_context = 400_000; supports_image_input = None } ]
+        ~catalog:[ { Runtime_client_models.id = "gpt-6"
+                   ; api_name = "gpt-6"
+                   ; reasoning_effort = None
+                   ; max_context = 400_000
+                   ; supports_image_input = None
+                   } ]
         [ "gpt-6" ]
     with
     | Ok addition -> addition

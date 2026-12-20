@@ -153,7 +153,7 @@ let test_openai_chat_request_degrades_undeclared_document () =
            (Printf.sprintf "%s: placeholder names the media type" model_id)
            true
            (contains ~needle:"application/pdf" serialized))
-    [ "gpt-5.2"; "glm-5"; "qwen3:8b" ]
+    [ "gpt-6.2-sol"; "glm-5"; "qwen3:8b" ]
 ;;
 
 let test_ollama_native_rejects_document () =
@@ -177,7 +177,7 @@ let test_ollama_native_rejects_document () =
    unrelated turn. This is the retroactive-liveness regression the reject era
    introduced (a document in history rejected every subsequent request). *)
 let test_history_document_does_not_sink_later_turn () =
-  let config = openai_config "gpt-5.2" in
+  let config = openai_config "gpt-6.2-sol" in
   let messages =
     [ user_message [ Types.Text "here is a doc"; document_block ]
     ; { (user_message [ Types.Text "(assistant replied)" ]) with role = Types.Assistant }
@@ -318,7 +318,7 @@ let test_anthropic_and_gemini_declare_document_input () =
          (Capabilities.for_model_id model_id
           |> Option.map (fun (c : Capabilities.capabilities) -> c.supports_document_input)
          ))
-    [ "claude-opus-5-5", true; "gemini-3.5-flash", true; "gpt-5.2", false ]
+    [ "claude-opus-5-5", true; "gemini-3.5-flash", true; "gpt-6.2-sol", false ]
 ;;
 
 let test_catalog_row_can_declare_document_input () =
@@ -388,17 +388,17 @@ let test_openai_chat_image_and_audio_unchanged () =
 let test_openai_chat_request_image_and_audio_unchanged () =
   (* The image case pins a model that declares image input, so the part
      must pass through byte-identical. The audio case pins a model
-     (gpt-5.2) that declares no audio input: since #35252 the serializer
+     (gpt-6.2-sol) that declares no audio input: since #35252 the serializer
      degrades user-direct audio exactly like user-direct images for such
      models, so the honest expectation is the omission placeholder, not
      the input_audio part. *)
-  let config = openai_config "gpt-5.2" in
+  let config = openai_config "gpt-6.2-sol" in
   let messages = [ user_message [ Types.Text "prefix"; image_block ] ] in
   check
     json
     "request body unchanged (image, capability declared)"
     (`Assoc
-        [ "model", `String "gpt-5.2"
+        [ "model", `String "gpt-6.2-sol"
         ; ( "messages"
           , `List
               [ `Assoc
@@ -420,7 +420,7 @@ let test_openai_chat_request_image_and_audio_unchanged () =
     json
     "request body degraded (audio, no capability declared)"
     (`Assoc
-        [ "model", `String "gpt-5.2"
+        [ "model", `String "gpt-6.2-sol"
         ; ( "messages"
           , `List
               [ `Assoc

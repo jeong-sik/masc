@@ -401,6 +401,16 @@ class ModelSelection(unittest.TestCase):
             selected = SETUP.select_model('/fixture/masc', 'codex')
         self.assertEqual(selected, dict(model='gpt-6-astra', max_context=272000))
 
+    def test_effort_qualified_codex_model_keeps_raw_api_name_and_effort(self):
+        def cli(argv, **kwargs):
+            return subprocess.CompletedProcess(argv, 0, json.dumps(
+                {'models': [dict(id='gpt-6.3-astra-high', api_name='gpt-6.3-astra',
+                                 reasoning_effort='high', label='gpt-6.3-astra-high',
+                                 max_context=272000)]}), '')
+        with patch('subprocess.run', side_effect=cli), patch('sys.stdin', io.StringIO('1\n')), contextlib.redirect_stderr(io.StringIO()):
+            selected = SETUP.select_model('/fixture/masc', 'codex')
+        self.assertEqual(selected, dict(model='gpt-6.3-astra', max_context=272000, reasoning_effort='high'))
+
     def test_fresh_codex_uses_client_catalog_before_rendering_connection(self):
         # The vendor CLI is never driven from the wizard: one runtime-model-list
         # call answers. Environment isolation around the vendor CLI is verified
@@ -1740,28 +1750,41 @@ class InstalledModelCatalog(unittest.TestCase):
         assert BINARY is not None
         result=subprocess.run([BINARY,'runtime-model-list','codex'],check=True,capture_output=True,text=True)
         models=json.loads(result.stdout)['models']
-        self.assertNotIn('gpt-5.6-luna', {row['id'] for row in models},
-                         'an API-only context row is not native Codex context evidence')
-        astra=next(row for row in models if row['id']=='gpt-6-astra')
-        self.assertEqual(astra['max_context'],272000)
-        result=subprocess.run([BINARY,'runtime-model-info','gpt-6-astra','--client','codex'],check=True,capture_output=True,text=True)
+        self.assertEqual(
+            [row['id'] for row in models],
+            ['gpt-6.2-sol', 'gpt-6.3-astra-low', 'gpt-6.3-astra-medium', 'gpt-6.3-astra-high'])
+        astra_high=next(row for row in models if row['id']=='gpt-6.3-astra-high')
+        self.assertEqual(astra_high['api_name'],'gpt-6.3-astra')
+        self.assertEqual(astra_high['reasoning_effort'],'high')
+        self.assertEqual(astra_high['max_context'],272000)
+        sol=next(row for row in models if row['id']=='gpt-6.2-sol')
+        self.assertEqual(sol['api_name'],'gpt-6.2-sol')
+        self.assertIsNone(sol['reasoning_effort'])
+        self.assertEqual(sol['max_context'],500000)
+        result=subprocess.run([BINARY,'runtime-model-info','gpt-6.3-astra','--client','codex'],check=True,capture_output=True,text=True)
         self.assertEqual(json.loads(result.stdout)['max_context'],272000)
-        result=subprocess.run([BINARY,'runtime-model-info','gpt-6-astra','--provider','openai-responses'],
+        result=subprocess.run([BINARY,'runtime-model-info','gpt-6.3-astra','--provider','openai-responses'],
+                              check=True,capture_output=True,text=True)
+        self.assertEqual(json.loads(result.stdout)['max_context'],1050000)
+        result=subprocess.run([BINARY,'runtime-model-info','gpt-6.2-sol','--client','codex'],check=True,capture_output=True,text=True)
+        self.assertEqual(json.loads(result.stdout)['max_context'],500000)
+        result=subprocess.run([BINARY,'runtime-model-info','gpt-6.2-sol','--provider','openai-responses'],
                               check=True,capture_output=True,text=True)
         self.assertEqual(json.loads(result.stdout)['max_context'],1050000)
         result=subprocess.run([BINARY,'runtime-model-list','--provider','openai-responses'],
                               check=True,capture_output=True,text=True)
         provider_models=json.loads(result.stdout)['models']
-        provider_astra=next(row for row in provider_models if row['id']=='gpt-6-astra')
+        provider_astra=next(row for row in provider_models if row['id']=='gpt-6.3-astra')
         self.assertEqual(provider_astra['max_context'],1050000)
         provider_luna=next(row for row in provider_models if row['id']=='gpt-5.6-luna')
         self.assertEqual(provider_luna['max_context'],1050000)
         result=subprocess.run([BINARY,'runtime-model-info','gpt-5.6-luna','--provider','openai-responses'],
                               check=True,capture_output=True,text=True)
         self.assertEqual(json.loads(result.stdout)['max_context'],1050000)
-        fallback=subprocess.run([BINARY,'runtime-model-info','gpt-5.6-luna','--client','codex'],
-                                check=True,capture_output=True,text=True)
-        self.assertEqual(json.loads(fallback.stdout)['max_context'],1050000)
+        removed=subprocess.run([BINARY,'runtime-model-info','gpt-5.6-luna','--client','codex'],
+                               capture_output=True,text=True)
+        self.assertNotEqual(removed.returncode,0)
+        self.assertEqual(removed.stdout,'')
         unknown=subprocess.run([BINARY,'runtime-model-info','gpt-unknown-fixture','--client','codex'],capture_output=True,text=True)
         self.assertNotEqual(unknown.returncode,0)
         self.assertEqual(unknown.stdout,'')

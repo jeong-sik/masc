@@ -1787,7 +1787,8 @@ let test_official_client_declarations_load () =
          then failf "the official-client declarations did not produce %s" expected)
       [ "claude_code.claude-code-sonnet"
       ; "claude_code.claude-code-opus-5-5-high"
-      ; "codex_subscription.codex-gpt-5-6"
+      ; "codex_subscription.codex-gpt-6-2-sol"
+      ; "codex_subscription.codex-gpt-6-3-astra-high"
       ; "antigravity_acp.acp-agy-gemini-4-argon-high"
       ; "antigravity_acp.acp-agy-gemini-4-carbon-high"
       ; "antigravity_acp.acp-agy-gemini-4-hydrogen-xhigh"
@@ -1999,13 +2000,8 @@ let test_seed_codex_profiles_preserve_advertised_efforts () =
     let cases =
       List.map
         (fun effort ->
-           "codex-gpt-6-1-sol-" ^ Effort.to_string effort, "gpt-6.1-sol", effort)
-        [ Effort.Low; Effort.Medium; Effort.High; Effort.XHigh; Effort.Max; Effort.Ultra ]
-      @ [ "codex-gpt-6-astra-ultra", "gpt-6-astra", Effort.Ultra
-        ; "codex-gpt-6-sol-ultra", "gpt-6-sol", Effort.Ultra
-        ; "codex-gpt-5-6-sol-ultra", "gpt-5.6-sol", Effort.Ultra
-        ; "codex-gpt-5-6-terra-ultra", "gpt-5.6-terra", Effort.Ultra
-        ]
+           "codex-gpt-6-3-astra-" ^ Effort.to_string effort, "gpt-6.3-astra", effort)
+        [ Effort.Low; Effort.Medium; Effort.High ]
     in
     List.iter
       (fun (profile, api_name, effort) ->
@@ -2355,14 +2351,10 @@ let test_repo_runtime_toml_vendor_ssot_alignment () =
        | Some model ->
          check (option int) (model_id ^ " max-context matches models.toml")
            (Some expected_ctx) model.max_context)
-    [ "codex-gpt-5-6", 1050000
-    ; "codex-gpt-6-sol-high", 1050000
-    ; "codex-gpt-6-luna-high", 1050000
-    ; "codex-gpt-5-6-sol-high", 1050000
-    ; "codex-gpt-5-6-terra-high", 1050000
-    ; "codex-gpt-5-6-luna-high", 1050000
-    ; "codex-gpt-5-5-high", 1050000
-    ; "codex-gpt-6-1-sol-high", 500000
+    [ "codex-gpt-6-2-sol", 500000
+    ; "codex-gpt-6-3-astra-low", 272000
+    ; "codex-gpt-6-3-astra-medium", 272000
+    ; "codex-gpt-6-3-astra-high", 272000
     ]
 ;;
 
@@ -7545,7 +7537,7 @@ let test_wizard_provider_models_share_catalog_authority () =
     let model_id row = Yojson.Safe.Util.(row |> member "id" |> to_string) in
     let native = rows "claude" in
     check bool "Claude wizard cannot offer a foreign bare GPT model" false
-      (List.exists (fun row -> model_id row = "gpt-6-sol") native);
+      (List.exists (fun row -> model_id row = "gpt-6.2-sol") native);
     (match List.find_opt (fun row -> model_id row = "claude-fable-5") native with
      | None -> fail "native Claude model must be offerable from its bare row"
      | Some row ->
@@ -7903,7 +7895,7 @@ let test_repo_runtime_toml_codex_and_kimi_acp_vision_declarations () =
            (Printf.sprintf "config/runtime.toml [models.%s] supports-image-input=true" model_id)
            (Some true)
            img)
-    [ "codex-gpt-5-6"
+    [ "codex-gpt-6-2-sol"
     ; "acp-kimi-k3"
     ; "acp-kimi-k3-256k"
     ; "acp-kimi-for-coding"

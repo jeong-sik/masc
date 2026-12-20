@@ -2200,10 +2200,10 @@ let test_comment_vote_read_observes_one_state () =
   Alcotest.(check bool) "the later read observes the new direction" true
     (read () = Ok (Some Board.Down));
   let hidden = Masc_board_handlers.Board_access.Anonymous in
-  Alcotest.(check bool) "hidden post stays absent before parsing the voter" true
+  Alcotest.(check bool) "hidden post stays absent without exposing the voter error" true
     (Board_dispatch.current_vote_for_post ~reader:hidden ~voter:"" ~post_id
       = Error (Board.Post_not_found post_id));
-  Alcotest.(check bool) "hidden parent hides the comment before parsing the voter" true
+  Alcotest.(check bool) "hidden parent hides the comment without exposing the voter error" true
     (Board_dispatch.current_vote_for_comment ~reader:hidden ~voter:"" ~comment_id
       = Error (Board.Comment_not_found comment_id));
   let exception Reader_unavailable in

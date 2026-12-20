@@ -120,6 +120,29 @@ let inline_block_identity () =
   Alcotest.(check bool) "the other copy cannot stand in for the removed occurrence" true
     (ok (I.retain ~original_content:reply ~content:shortened ~retained_indices:[1;2;3] witness) = None)
 
+let unchanged_metadata () =
+  let module I = Inline_content_replay in
+  let content = [Text "a"; Thinking {content="b";signature=None}; Text "a"] in
+  let inline = I.metadata (ok (I.make ~content ~raw_content:"a<think>b</think>a"
+      ~block_indices:[0;1;2])) in
+  let native = Replay.metadata
+      [group (Message Commentary) 1; group Reasoning 1; group (Message Null) 1] in
+  let left = "other", `Int 1 and right = "other", `Int 2 in
+  let reverse_fields = function `Assoc fields -> `Assoc (List.rev fields) | value -> value in
+  let responses = match snd native with
+    | `List groups -> fst native, `List (List.map reverse_fields groups)
+    | _ -> Alcotest.fail "native metadata must contain a list" in
+  let metadata = [left; responses; right; (fst inline, reverse_fields (snd inline))] in
+  let message = make_message ~role:Assistant ~metadata content in
+  let checked = ok (Message_replay.check message) in
+  let restore keep_inline = Message_replay.unchanged ~keep_inline checked in
+  Alcotest.(check bool) "canonical carriers and unrelated duplicate fields" true
+    (restore true = {message with metadata=[inline;left;native;right]});
+  Alcotest.(check bool) "policy clears just the inline carrier" true
+    (restore false = {message with metadata=[left;native;right]});
+  rejected "original evidence cannot be checked against edited blocks"
+    (Message_replay.check {message with content=[Text "edited"]})
+
 let chat_control () =
   let response : api_response =
     {id="chat";model="fixture";unreadable_tool_uses = []; stop_reason=EndTurn;content;usage=None;telemetry=None} in
@@ -135,4 +158,5 @@ let () = Alcotest.run "Responses replay carrier" ["carrier",[
   Alcotest.test_case "admission remap" `Quick admission_remap;
   Alcotest.test_case "validation and native grouping agree" `Quick validation_and_partition_agree;
   Alcotest.test_case "inline block positions and channel runs" `Quick inline_block_identity;
+  Alcotest.test_case "unchanged metadata stays canonical" `Quick unchanged_metadata;
   Alcotest.test_case "Chat control" `Quick chat_control]]

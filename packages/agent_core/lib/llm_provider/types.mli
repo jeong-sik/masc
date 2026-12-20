@@ -811,6 +811,23 @@ module Response_replay : sig
   val retain_metadata : original_content:'source content_block_with list -> content:'source content_block_with list -> retained_indices:int list -> (string * Yojson.Safe.t) list -> ((string * Yojson.Safe.t) list, string) result
 end
 
+(** Bound to exactly one history row. Validation checks both carrier formats
+    and their roles in wire error order. The original occurrence mapping may
+    only be reused when all blocks survive unchanged. *)
+module Message_replay : sig
+  type 'source t = private
+    { message : 'source message_with
+    ; inline : Inline_content_replay.t option
+    ; groups : Response_replay.t option
+    }
+
+  val check : 'source message_with -> ('source t, string) result
+
+  (** Preserve the canonical metadata order used by {!Response_replay.retain_metadata}.
+      A policy can forbid the inline carrier even on a text-only message. *)
+  val unchanged : keep_inline:bool -> 'source t -> 'source message_with
+end
+
 type reported_model =
   | Provider_reported_model of string
   | Provider_model_not_reported

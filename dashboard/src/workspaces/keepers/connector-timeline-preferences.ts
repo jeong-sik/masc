@@ -20,6 +20,7 @@ interface View {
   readonly columns?: ColumnMode | 'stream'
   readonly scale?: TimeScale
   readonly compact: boolean
+  readonly focused?: boolean
   readonly clock: 'received' | 'occurred'
   readonly webhooks: WebhookVisibility
   readonly patches: PatchVisibility
@@ -76,6 +77,7 @@ const day = Schema.optional(Schema.String.pipe(Schema.filter(value =>
 // expanded records and URL targets never become browser preferences.
 const storedView = Schema.decodeUnknownSync(Schema.Struct({
   compact: Schema.Boolean,
+  focused: Schema.optional(Schema.Boolean),
   work: Schema.optional(Schema.Boolean),
   columns: Schema.optional(Schema.Literal('stream', 'keeper', 'account', 'service', 'runtime')),
   scale: Schema.optional(Schema.Literal('second', 'minute', 'ten_minutes', 'hour')),

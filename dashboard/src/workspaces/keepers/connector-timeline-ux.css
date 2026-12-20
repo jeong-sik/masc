@@ -1,0 +1,149 @@
+/* Connector Timeline Spatial & Keyboard UX.
+ * Semantic OKLCH variables only; zero raw hex or off-grid spacing literals. */
+
+/* ── Sticky day headers for continuous vertical context ── */
+.ct-day {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--bg-0);
+  padding-block: var(--sp-1);
+  margin-block: var(--sp-2);
+}
+
+/* ── Active filter chip row remains visible even in compact focused mode ── */
+.ct-view[data-focused="true"] .ct-picked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  flex: 0 0 100%;
+  order: 30;
+  margin-top: 0;
+}
+
+/* ── Desktop 1-line compact primary bar when focused ── */
+/* Out-specify connector-timeline.css's `.ct-view[data-focused="true"] :is(.ct-flows, .ct-options, ...)` */
+:where(.ap-shell:not([data-mobile="true"])) .ct-view[data-focused="true"] .ct-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  padding-block: var(--sp-2);
+}
+
+:where(.ap-shell:not([data-mobile="true"])) .ct-view[data-focused="true"] .ct-controls .ct-title,
+:where(.ap-shell:not([data-mobile="true"])) .ct-view[data-focused="true"] .ct-controls .ct-display,
+:where(.ap-shell:not([data-mobile="true"])) .ct-view[data-focused="true"] .ct-controls .ct-options {
+  display: contents;
+}
+
+:where(.ap-shell:not([data-mobile="true"])) .ct-view[data-focused="true"] .ct-controls .ct-flows {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  order: 2;
+}
+
+:where(.ap-shell:not([data-mobile="true"])) .ct-view[data-focused="true"] .ct-controls :is(.ct-search, .ct-layout, .ct-density) {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+:where(.ap-shell:not([data-mobile="true"])) .ct-view[data-focused="true"] .ct-controls .ct-title h2,
+:where(.ap-shell:not([data-mobile="true"])) .ct-view[data-focused="true"] .ct-controls .ct-count,
+:where(.ap-shell:not([data-mobile="true"])) .ct-view[data-focused="true"] .ct-controls .ct-waiting {
+  order: 1;
+}
+
+:where(.ap-shell:not([data-mobile="true"])) .ct-view[data-focused="true"] .ct-controls .ct-search {
+  order: 3;
+  flex: 1 1 12rem;
+  min-width: 10rem;
+}
+
+:where(.ap-shell:not([data-mobile="true"])) .ct-view[data-focused="true"] .ct-controls .ct-layout {
+  order: 4;
+}
+
+:where(.ap-shell:not([data-mobile="true"])) .ct-view[data-focused="true"] .ct-controls .ct-density {
+  order: 5;
+}
+
+:where(.ap-shell:not([data-mobile="true"])) .ct-view[data-focused="true"] .ct-controls .ct-actions {
+  order: 10;
+  margin-inline-start: auto;
+}
+
+:where(.ap-shell:not([data-mobile="true"])) .ct-view[data-focused="true"] .ct-controls .ct-panel {
+  flex: 0 0 100%;
+  order: 20;
+}
+
+:where(.ap-shell:not([data-mobile="true"])) .ct-view[data-focused="true"] .ct-controls :is(.ct-advanced, .ct-more-filters, .ct-by-work, .ct-summary, .ct-scope-switch) {
+  display: none;
+}
+
+/* Keep Patchbay action links pinned to line 1 right edge on desktop. */
+:where(.ap-shell:not([data-mobile="true"])) .ct-row[data-flow="patch"] .ct-line {
+  flex-wrap: nowrap;
+  align-items: center;
+  min-width: 0;
+}
+
+:where(.ap-shell:not([data-mobile="true"])) .ct-row[data-flow="patch"] .ct-line .ct-destination,
+:where(.ap-shell:not([data-mobile="true"])) .ct-row[data-flow="patch"] .ct-line .ct-operation {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ct-line .ct-patch-open {
+  flex-shrink: 0;
+  white-space: nowrap;
+  margin-inline-start: auto;
+}
+
+/* ── Keyboard cursor & shortcut badge ── */
+[data-ct-nav-index] {
+  padding-inline: var(--sp-2);
+}
+
+[data-kbd-cursor="true"] {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+}
+
+.ct-focus-label {
+  font-size: var(--fs-12);
+}
+
+.ct-focus-key {
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-xs);
+  padding-inline: var(--sp-1);
+}
+
+:where(:root:has(.ap-shell[data-mobile="true"])) .ct-focus {
+  min-height: var(--mobile-touch-target-min);
+  min-width: var(--mobile-touch-target-min);
+}
+
+:where(:root:has(.ap-shell[data-mobile="true"])) .ct-focus-key {
+  display: none;
+}
+
+:where(:root:has(.ap-shell[data-mobile="true"])) .ct-view[data-focused="true"] .ct-title button.ct-by-work {
+  font-size: var(--fs-12);
+  gap: var(--sp-1);
+}

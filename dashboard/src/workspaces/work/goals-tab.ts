@@ -96,7 +96,7 @@ import {
   type GoalsTabProps,
   type VerificationListRead,
 } from './goals-tab-reads'
-import { isImeComposing } from '../../lib/keyboard'
+import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
 
 interface GoalListRead {
   readonly goals: readonly GoalItem[]
@@ -936,6 +936,7 @@ export function GoalsTab(props: GoalsTabProps) {
           />
           <input
             type="search"
+            data-shortcut-search="true"
             className="wk-input wk-filter-search"
             placeholder=${mobile ? '목표 검색' : '목표 제목, ID, 측정 조건 검색…'}
             value=${query}
@@ -1116,6 +1117,38 @@ export function GoalsTab(props: GoalsTabProps) {
           `}
     </div>
   `
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || isImeComposing(event)) return
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+      if (isEditableTarget(event.target)) return
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
+      if (filteredGoals.length === 0) return
+
+      const currentIdx = selectedGoal ? filteredGoals.findIndex((g) => g.id === selectedGoal.id) : -1
+      const inList = event.target instanceof Element && Boolean(event.target.closest('.vlist'))
+      if (event.code === 'KeyJ' || (!inList && event.key === 'ArrowDown')) {
+        event.preventDefault()
+        const next = filteredGoals[Math.min(filteredGoals.length - 1, currentIdx + 1)]
+        if (next) setSelectedGoalId(next.id)
+        return
+      }
+      if (event.code === 'KeyK' || (!inList && event.key === 'ArrowUp')) {
+        event.preventDefault()
+        const next = filteredGoals[currentIdx <= 0 ? 0 : currentIdx - 1]
+        if (next) setSelectedGoalId(next.id)
+        return
+      }
+      if (event.key === 'Enter' && selectedGoal
+        && !(event.target instanceof Element && event.target.closest('button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"]'))) {
+        event.preventDefault()
+        setSelectedGoalId(selectedGoal.id)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [filteredGoals, selectedGoal])
 
   const detailPane = selectedGoal
     ? html`

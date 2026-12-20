@@ -336,7 +336,9 @@ describe('Timeline on a phone', () => {
       window.localStorage.setItem(key, JSON.stringify({ compact: false, webhooks: 'all', filters: { flow: 'tool' } }))
       expect(folded(undefined, true)).toBe('false')
       await act(async () => { viewportWidth.value = 1024 })
-      expect(folded()).toBe('false')
+      expect(folded()).toBe('true')
+      window.localStorage.setItem(key, JSON.stringify({ compact: false, focused: false, webhooks: 'all', filters: {} }))
+      expect(folded(undefined, true)).toBe('false')
     } finally {
       window.localStorage.removeItem(key)
       await act(async () => { viewportWidth.value = width })

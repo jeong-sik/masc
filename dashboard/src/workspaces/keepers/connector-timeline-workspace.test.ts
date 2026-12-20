@@ -439,7 +439,7 @@ describe('Keeper workspace connector timeline', () => {
   })
 
   it('finds the first pending decision in a lane even when newer events fill the visible page', async () => {
-    const recent = Array.from({ length: 18 }, (_, i) => ({
+    const recent = Array.from({ length: 44 }, (_, i) => ({
       ...incoming, keeper: 'studio', ts: 700 - i, id: i.toString(16).padStart(64, '0'),
     }))
     network({

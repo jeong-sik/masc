@@ -280,7 +280,7 @@ let operator_registration () = with_workspace (fun ~base_path ~docker:_ ~state -
   let releases = Filename.concat bin ".masc-releases" in
   Unix.mkdir releases 0o700;
   let release body =
-    let dir = Filename.concat releases (Digestif.SHA256.(to_hex (digest_string body))) in
+    let dir = Filename.concat releases (Agent_core_sha256.(to_hex (digest_string body))) in
     Unix.mkdir dir 0o700;
     write (Filename.concat dir "release.json") body;
     let path = Filename.concat dir "masc" in

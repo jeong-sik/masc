@@ -205,7 +205,7 @@ let refresh_operator_addons ~home ~executable ~base_path =
       info.st_kind = Unix.S_REG && info.st_uid = uid && info.st_perm land 0o022 = 0 &&
       String.equal (Filename.basename release)
         (In_channel.with_open_bin receipt In_channel.input_all
-         |> Digestif.SHA256.digest_string |> Digestif.SHA256.to_hex)))
+         |> Agent_core_sha256.digest_string |> Agent_core_sha256.to_hex)))
   in
   let rec wait pid =
     match Unix.waitpid [] pid with

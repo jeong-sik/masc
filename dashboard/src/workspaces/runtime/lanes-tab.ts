@@ -93,9 +93,13 @@ import {
 import { laneRunCompletionGap, persistenceStateLabel } from './lane-run-view'
 import { causeBadgeStyle } from './quota-rest-groups'
 import { holdsCallsBack, standingBadge } from './standing-view'
+import { contextWindowLabel, runtimeIdentityParts, standingTone } from './runtime-info-format'
+import { buildRoutingOverviewModel, type RoutingQuickEditTarget } from './routing-overview-model'
+import { RoutingOverviewTable } from './routing-overview-table'
 import { LATER_READINESS, runtimeAnswers, runtimeTargetOffer, targetChoiceLabel, targetNotAnsweringReason } from './runtime-target-offer'
 import { probeRefreshLabel, probeStatusView, probeTonePillStyle } from './probe-status-view'
 import { isImeComposing } from '../../lib/keyboard'
+import './runtime-info-clarity.css'
 
 const lanesTabRuntimeProbeQuery = graphql`
   query LanesTabRuntimeProbeQuery($force: Boolean) {
@@ -507,6 +511,7 @@ export function LanesTab(props: WorkspaceViewProps) {
   const sourceRead = useRef<AbortController | null>(null)
   const previewRequest = useRef<AbortController | null>(null)
   const inspectRequest = useRef<AbortController | null>(null)
+  const laneConfigRef = useRef<HTMLElement | null>(null)
   const configWriteRef = useRef<{ readonly epoch: number } | null>(null)
   const mountedRef = useRef(true)
   useEffect(() => {
@@ -815,6 +820,11 @@ export function LanesTab(props: WorkspaceViewProps) {
 
   const probePartition = useMemo(
     () => partitionProbeRows(resolvedData, probeData),
+    [resolvedData, probeData],
+  )
+
+  const routingOverviewModel = useMemo(
+    () => buildRoutingOverviewModel(resolvedData, probeData),
     [resolvedData, probeData],
   )
 
@@ -1396,6 +1406,53 @@ export function LanesTab(props: WorkspaceViewProps) {
     `
   }
 
+  const handleRoutingQuickEdit = (target: RoutingQuickEditTarget) => {
+    if (!canAdminLocalConfig) return
+    setLaneConfigOpen(true)
+    switch (target.kind) {
+      case 'default_route':
+        setDefaultRouteInput(resolvedData?.default_route ?? '')
+        break
+      case 'spare_lane':
+        setSpareLaneDraft(resolvedData?.spare_lane ?? '')
+        break
+      case 'media_overrides':
+        break
+      case 'edit_lane': {
+        setLaneDeleteConfirm(null)
+        discardLanePreview()
+        const existing = declaredTomlLanes.find(
+          (lane) => lane.kind === target.laneKind && lane.id === target.laneId,
+        )
+        setLaneEditor({
+          mode: 'edit',
+          kind: target.laneKind,
+          id: target.laneId,
+          candidates: [...target.candidates],
+          newCandidate: '',
+          maxOutputTokens:
+            existing?.kind === 'exact_output' && existing.maxOutputTokens
+              ? String(existing.maxOutputTokens)
+              : '',
+          maxOutputTokensEdited: false,
+        })
+        break
+      }
+      case 'assign_keeper':
+        setAssignKeeper(target.keeper)
+        setAssignRuntime(target.currentTarget)
+        break
+      default: {
+        const unreachable: never = target
+        return unreachable
+      }
+    }
+    const el = laneConfigRef.current
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+  }
+
   const renderRoutingTargetBadge = (id: string, testId: string) =>
     routingTargets.some((target) => target.id === id && target.kind === 'lane')
       ? null
@@ -1458,22 +1515,34 @@ export function LanesTab(props: WorkspaceViewProps) {
                 <button type="button" className="btn-ghost" onClick=${() => void loadResolved('manual')}>슬롯 새로 고침</button>
               </div>
               <p className="ap-muted">
-                한도가 걸렸거나 요청이 오가는 런타임만 보여요. 제공자 종류, 엔드포인트, 자격 증명이 같은 런타임은 슬롯을 같이 써요.
-                ${resolvedObs.kind === 'value' && resolvedObs.stale ? ' 이전 조회 결과예요.' : ''}
+                한도가 설정되었거나 요청이 오가는 런타임만 표시합니다. 제공자 종류, 엔드포인트, 자격 증명이 같은 런타임은 슬롯을 공유합니다.
+                ${resolvedObs.kind === 'value' && resolvedObs.stale ? ' 이전 조회 결과입니다.' : ''}
               </p>
-              <div style=${{ maxHeight: '16rem', overflow: 'auto' }}>
-                <table>
-                  <thead><tr><th>런타임</th><th>설정 한도</th><th>사용</th><th>빈 슬롯</th><th>대기</th></tr></thead>
+              <div className="dtable-wrap ap-scroll-shadow-x" style=${{ maxHeight: '16rem', overflow: 'auto' }}>
+                <table className="dtable rt-slot-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">런타임</th>
+                      <th scope="col" className="is-num">설정 한도</th>
+                      <th scope="col" className="is-num">사용</th>
+                      <th scope="col" className="is-num">빈 슬롯</th>
+                      <th scope="col" className="is-num">대기</th>
+                    </tr>
+                  </thead>
                   <tbody>
-                    ${limitedAdmission.map(({ runtime_id, admission }) => html`
-                      <tr key=${runtime_id}>
-                        <td className="mono">${runtime_id}</td>
-                        <td>${admission.enforced_for_runtime ? admission.declared_max ?? '미관측' : '미적용'}</td>
-                        ${admission.snapshot
-                          ? html`<td>${admission.snapshot.active} / ${admission.snapshot.max_slots}</td><td>${admission.snapshot.available}</td><td>${admission.snapshot.queue_length}</td>`
-                          : html`<td colSpan="3">미관측</td>`}
-                      </tr>
-                    `)}
+                    ${limitedAdmission.map(({ runtime_id, admission }) => {
+                      const saturated = admission.snapshot !== null
+                        && (admission.snapshot.available === 0 || admission.snapshot.queue_length > 0)
+                      return html`
+                        <tr key=${runtime_id} data-saturated=${saturated ? 'true' : undefined}>
+                          <td className="mono" data-label="런타임">${runtime_id}</td>
+                          <td className="is-num tnum" data-label="설정 한도">${admission.enforced_for_runtime ? admission.declared_max ?? '미관측' : '미적용'}</td>
+                          ${admission.snapshot
+                            ? html`<td className="is-num tnum" data-label="사용">${admission.snapshot.active} / ${admission.snapshot.max_slots}</td><td className="is-num tnum" data-label="빈 슬롯">${admission.snapshot.available}</td><td className="is-num tnum" data-label="대기">${admission.snapshot.queue_length}</td>`
+                            : html`<td colSpan="3" data-label="상태">미관측</td>`}
+                        </tr>
+                      `
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -1487,10 +1556,20 @@ export function LanesTab(props: WorkspaceViewProps) {
                   ? (resolvedData?.default_route ?? '없음')
                   : formatObserved(resolvedObs)}
               </div>
+              ${resolvedObs.kind === 'value' && resolvedData?.default_runtime && (() => {
+                const defaultRt = resolvedData.default_runtime
+                const identity = runtimeIdentityParts(defaultRt.id, defaultRt)
+                return html`
+                  <div className="rt-kpi-sub" data-testid="default-route-kpi-sub">
+                    <span className="rt-kpi-dot" data-tone=${standingTone(defaultRt.standing)} aria-hidden="true"></span>
+                    <span>${identity.primaryModel}${identity.providerLabel !== null ? ` · ${identity.providerLabel}` : ''}</span>
+                  </div>
+                `
+              })()}
             </div>
             <div className="ov-kpi">
               <div className="ov-kpi-k">활성 레인 프로브 (실패)</div>
-              <div className=${`ov-kpi-v ${probeObs.kind === 'failed' || resolvedObs.kind === 'failed' ? 'bad' : probeObs.kind === 'value' ? (activeFailed > 0 ? 'bad' : 'ok') : ''}`}>
+              <div className=${`ov-kpi-v tnum ${probeObs.kind === 'failed' || resolvedObs.kind === 'failed' ? 'bad' : probeObs.kind === 'value' ? (activeFailed > 0 ? 'bad' : 'ok') : ''}`}>
                 ${probeObs.kind === 'value'
                   ? `${probePartition.active.length} (${activeFailed})`
                   : canReadMember
@@ -1500,7 +1579,7 @@ export function LanesTab(props: WorkspaceViewProps) {
             </div>
             <div className="ov-kpi">
               <div className="ov-kpi-k">외부 레인 프로브 (격리)</div>
-              <div className=${`ov-kpi-v ${probeObs.kind === 'failed' ? 'bad' : probeObs.kind === 'value' && outsideFailed > 0 ? 'warn' : ''}`}>
+              <div className=${`ov-kpi-v tnum ${probeObs.kind === 'failed' ? 'bad' : probeObs.kind === 'value' && outsideFailed > 0 ? 'warn' : ''}`}>
                 ${probeObs.kind === 'value'
                   ? `${probePartition.outside.length} (${outsideFailed})`
                   : canReadMember
@@ -1510,7 +1589,7 @@ export function LanesTab(props: WorkspaceViewProps) {
             </div>
             <div className="ov-kpi">
               <div className="ov-kpi-k">선언된 페일오버 레인</div>
-              <div className=${`ov-kpi-v ${resolvedObs.kind === 'failed' ? 'bad' : ''}`}>
+              <div className=${`ov-kpi-v tnum ${resolvedObs.kind === 'failed' ? 'bad' : ''}`}>
                 ${resolvedObs.kind === 'value'
                   ? (resolvedData?.lanes?.length ?? 0)
                   : formatObserved(resolvedObs)}
@@ -1518,8 +1597,15 @@ export function LanesTab(props: WorkspaceViewProps) {
             </div>
           </section>
 
+          <${RoutingOverviewTable}
+            model=${routingOverviewModel}
+            loading=${resolvedObs.kind === 'loading'}
+            failed=${resolvedObs.kind === 'failed'}
+            onQuickEdit=${canAdminLocalConfig ? handleRoutingQuickEdit : undefined}
+          />
+
           <!-- Default-Collapsed Routing & Lane CRUD Configuration (keeps Virtualized Probes above the fold) -->
-          <section className="ap-disclosure" data-testid="lane-config-disclosure" aria-label="라우팅 및 레인 설정">
+          <section ref=${laneConfigRef} className="ap-disclosure" data-testid="lane-config-disclosure" aria-label="라우팅 및 레인 설정">
             <button
               type="button"
               className="ap-disclosure-trigger"
@@ -2183,7 +2269,7 @@ export function LanesTab(props: WorkspaceViewProps) {
               >
                 <span>대역</span>
                 <span>RUNTIME ID</span>
-                <span>제공자 / 모델</span>
+                <span>모델 / 제공자</span>
                 <span>프로브 · 상태</span>
                 <span style=${{ textAlign: 'right' }}>HTTP</span>
                 <span style=${{ textAlign: 'right' }}>지연</span>
@@ -2252,13 +2338,21 @@ export function LanesTab(props: WorkspaceViewProps) {
                         ${renderCapabilityChips(resolveRuntimeMediaCapabilities(rt), `probe-${r.runtime_id}`)}
                       </span>
                       <span style=${{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: providerAttention ? 'var(--warn-fg)' : 'var(--fg-2)' }}>
-                        ${providerDisplayName && modelId
-                          ? html`${providerDisplayName} · <span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${modelId}</span>`
-                          : providerDisplayName
-                            ? providerDisplayName
-                            : modelId
-                              ? html`<span className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${modelId}</span>`
-                              : '—'}
+                        ${(() => {
+                          const ctxLabel = contextWindowLabel(rt?.effective_max_context, null)
+                          const transportTag = r.transport.toUpperCase()
+                          const tag = ctxLabel !== null ? `${ctxLabel} · ${transportTag}` : transportTag
+                          if (modelId && providerDisplayName) {
+                            return html`<span style=${{ color: providerAttention ? 'var(--warn-fg)' : 'var(--fg-1)', fontWeight: 600 }}>${modelId}</span> · ${providerDisplayName} <span className="mono" style=${{ fontSize: 'var(--fs-10)', color: 'var(--fg-3)' }}>${tag}</span>`
+                          }
+                          if (modelId) {
+                            return html`<span style=${{ color: providerAttention ? 'var(--warn-fg)' : 'var(--fg-1)', fontWeight: 600 }}>${modelId}</span> <span className="mono" style=${{ fontSize: 'var(--fs-10)', color: 'var(--fg-3)' }}>${tag}</span>`
+                          }
+                          if (providerDisplayName) {
+                            return html`${providerDisplayName} <span className="mono" style=${{ fontSize: 'var(--fs-10)', color: 'var(--fg-3)' }}>${tag}</span>`
+                          }
+                          return html`— <span className="mono" style=${{ fontSize: 'var(--fs-10)', color: 'var(--fg-3)' }}>${tag}</span>`
+                        })()}
                       </span>
                       <span style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-1)', minWidth: 0, overflow: 'hidden' }}>
                         <span title=${r.status} style=${{ ...probeTonePillStyle(probeStatusView(r.status).tone), padding: 'var(--sp-0) var(--sp-2)', borderRadius: 'var(--radius-pill)', fontSize: 'var(--fs-11)', whiteSpace: 'nowrap' }}>
@@ -2279,6 +2373,14 @@ export function LanesTab(props: WorkspaceViewProps) {
                             }}
                           >
                             ${liveness.label}
+                          </span>
+                        `}
+                        ${!liveness && rt?.standing.state === 'verified' && html`
+                          <span
+                            className="rt-probe-verified"
+                            data-testid=${`probe-verified-${r.runtime_id}`}
+                          >
+                            확인됨
                           </span>
                         `}
                       </span>

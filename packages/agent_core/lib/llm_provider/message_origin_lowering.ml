@@ -130,41 +130,48 @@ let anthropic_message_header policy message =
   | Native_assistant -> ["role",`String "assistant"]
 ;;
 
-let validate_placement policy ~(message_of : _ -> _ Types.message_with) messages =
+let indexed messages = List.mapi (fun index message -> index, message) messages
+
+(* Each validation error refers to the input occurrence, even when one
+   or more earlier context groups have expired. *)
+let validate_placement policy ~(message_of : _ -> _ Types.message_with) rows =
   match policy with
   | Preserve_positions | Omit_historical_system_context | Initial_system_native_tools
   | Initial_system_tool_response_media -> Ok ()
   | Turn_scoped_system_context ->
-    let rec group index = function
-      | row :: rest when is_turn_scoped_context policy (message_of row) ->
+    let context row = is_turn_scoped_context policy (message_of row) in
+    let rec group = function
+      | (message_index, row) :: rest when context row ->
         let message = message_of row in
         (match message.role, message.content with
-         | (Assistant | Tool), _ -> Error (Invalid_control_role {message_index=index;role=message.role})
-         | (User | System), [] -> Error (Non_text_control {message_index=index})
+         | (Assistant | Tool), _ -> Error (Invalid_control_role {message_index; role=message.role})
+         | (User | System), [] -> Error (Non_text_control {message_index})
          | (User | System), _ :: _ ->
-           Result.bind (text_content ~message_index:index message.content) (fun _ -> group (index+1) rest))
-      | rest -> Ok (index,rest)
+           Result.bind (text_content ~message_index message.content) (fun _ -> group rest))
+      | rest -> Ok rest
     in
-    let rec loop previous index = function
+    let rec loop previous = function
       | [] -> Ok ()
-      | row :: rest when is_turn_scoped_context policy (message_of row) ->
+      | ((message_index, row) :: _ as run) when context row ->
         (match previous with
          | Some Native_user ->
-           Result.bind (group index (row :: rest)) (fun (next_index,remaining) ->
-             match remaining with
+           Result.bind (group run) (function
              | [] -> Ok ()
-             | next :: _ ->
+             | (_, next) :: _ as remaining ->
                (match native_role policy (message_of next) with
-                | Native_assistant -> loop (Some Native_system) next_index remaining
-                | Native_user | Native_system -> Error (Context_must_precede_assistant {message_index=index})))
-         | None | Some (Native_assistant | Native_system) -> Error (Context_must_follow_user {message_index=index}))
-      | row :: rest -> loop (Some (native_role policy (message_of row))) (index+1) rest
+                | Native_assistant -> loop (Some Native_system) remaining
+                | Native_user | Native_system -> Error (Context_must_precede_assistant {message_index})))
+         | None | Some (Native_assistant | Native_system) -> Error (Context_must_follow_user {message_index}))
+      | (_, row) :: rest -> loop (Some (native_role policy (message_of row))) rest
     in
-    loop None 0 messages
+    loop None rows
 ;;
 
 let validate_turn_scoped_contexts policy messages =
-  validate_placement policy ~message_of:Fun.id messages
+  match policy with
+  | Turn_scoped_system_context -> validate_placement policy ~message_of:Fun.id (indexed messages)
+  | Preserve_positions | Omit_historical_system_context | Initial_system_native_tools
+  | Initial_system_tool_response_media -> Ok ()
 ;;
 
 (* A turn-scoped context row is current only inside its own turn: after the
@@ -176,7 +183,9 @@ let validate_turn_scoped_contexts policy messages =
    and stops the lane (#49549). A group the wire can carry keeps its place
    and its prefix. Placement is read from native roles, so a group followed
    by a tool-result span is as spent as one followed by a fresh caller. *)
-let keep_placed_turn_scoped_contexts policy ~message_of rows =
+let keep_placed_turn_scoped_contexts policy ~message_of messages =
+  let rows = indexed messages in
+  let message_of (_, row) = message_of row in
   match policy with
   | Preserve_positions | Omit_historical_system_context | Initial_system_native_tools
   | Initial_system_tool_response_media -> rows
@@ -203,14 +212,21 @@ let keep_placed_turn_scoped_contexts policy ~message_of rows =
     loop [] None rows
 ;;
 
-let indexed messages = List.mapi (fun index message -> index, message) messages
-
 let split_rows rows =
   { source_indices = List.map fst rows; messages = List.map snd rows }
 ;;
 
 let drop_expired_turn_scoped_contexts policy messages =
-  indexed messages |> keep_placed_turn_scoped_contexts policy ~message_of:snd |> split_rows
+  keep_placed_turn_scoped_contexts policy ~message_of:Fun.id messages |> split_rows
+;;
+
+let checked_contexts policy ~message_of rows =
+  let retained = keep_placed_turn_scoped_contexts policy ~message_of rows in
+  Result.map (fun () -> retained) (validate_placement policy ~message_of retained)
+;;
+
+let project_turn_scoped_contexts policy messages =
+  Result.map split_rows (checked_contexts policy ~message_of:Fun.id messages)
 ;;
 
 type ('row, 'source) placement =
@@ -236,8 +252,8 @@ let place policy ~(message_of : _ -> _ Types.message_with) rows =
        transmitted carrier as history: a role rewritten here would be stored.
        A spent group — one the composition cannot place inside its own turn —
        lowers away before validation, so a leftover row refuses no request. *)
-    let retained = keep_placed_turn_scoped_contexts policy ~message_of rows in
-    Result.bind (validate_placement policy ~message_of retained) (fun () -> keep retained)
+    Result.bind (checked_contexts policy ~message_of rows)
+      (fun retained -> keep (List.map snd retained))
   | Initial_system_native_tools | Initial_system_tool_response_media ->
     (* The last caller and any later assistant close earlier recoveries. *)
     let rec frontier index latest = function
@@ -326,8 +342,8 @@ let lower policy messages =
   match policy with
   | Preserve_positions ->
     Ok { messages; source_indices = List.mapi (fun index _ -> index) messages }
-  | Omit_historical_system_context | Turn_scoped_system_context
-  | Initial_system_native_tools | Initial_system_tool_response_media ->
+  | Turn_scoped_system_context -> project_turn_scoped_contexts policy messages
+  | Omit_historical_system_context | Initial_system_native_tools | Initial_system_tool_response_media ->
     Result.map (fun { initial_system; retained } ->
       split_rows (match initial_system with None -> retained | Some row -> row :: retained))
       (place policy ~message_of:snd (indexed messages))

@@ -130,3 +130,10 @@ val drop_expired_turn_scoped_contexts
   :  policy
   -> 'source Types.message_with list
   -> 'source lowered
+
+(** Remove spent context groups and validate only the retained groups. Error
+    indices and surviving rows both refer to the input to this pass. *)
+val project_turn_scoped_contexts
+  :  policy
+  -> 'source Types.message_with list
+  -> ('source lowered, error) result

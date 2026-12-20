@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+import errno
 import hashlib
 import json
 import logging
 from pathlib import Path
+import re
 
 from models import PlaybackMode, read_private_file, slug
 from voice import voice_stamp
@@ -134,22 +136,22 @@ class WeatherDesk:
             return None
         return clip
 
-    async def refresh(self, air, home: Path, *, fetch=fetch_observations, render=None):
+    async def refresh(self, air, home: Path, *, fetch=fetch_observations, render=None) -> bool:
         self.home = home
         now = air.clock()
         self._reconcile()
         if now < self.next_check or not self.channels or air.store.mode() != PlaybackMode.LIVE:
-            return
+            return False
         if not air.breaks or air.breaks.suspended:
-            return
+            return False
         if not any(c.enabled and c.id in self.channels for c in air.config.station.channels):
-            return
-        self.next_check = now + 120
+            return False
         requested = self.channels
         raw = await fetch()
         report = parse_observations(raw, air.clock())
+        self.next_check = now + 120
         if self.latest and report.observed <= self.latest.report.observed:
-            return
+            return True
 
         def eligible():
             self._reconcile()
@@ -182,20 +184,81 @@ class WeatherDesk:
                     air.report_ready(channel, "weather")
 
         if not eligible():
-            return
+            return True
         if render is None:
             audio = await prepare(air.voice, report, eligible, publish=publish)
         else:
             audio = await render(air.voice, report, eligible)
         publish(audio)
+        return True
+
+
+def next_weather_retry_delay_s(
+    consecutive_failures: int,
+    *,
+    base_s: float = 15.0,
+    max_s: float = 300.0,
+) -> float:
+    """Return exponential retry delay: 0->15, 1->30, 2->60, 3->120, 4->240, 5+->300."""
+    if consecutive_failures <= 0 or base_s <= 0:
+        return base_s
+    if base_s >= max_s:
+        return max_s
+    delay = base_s
+    for _ in range(consecutive_failures):
+        delay *= 2
+        if delay >= max_s:
+            return max_s
+    return delay
+
+
+_PATH_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9_.-])"
+    r"(?:[A-Za-z]:[\\/]|~[\\/]|\\|/)[^\s'\"()\[\]{}<>,;:]+"
+)
+
+
+def _sanitize_error_detail(exc: Exception, *, limit: int = 160) -> str:
+    if isinstance(exc, OSError):
+        code = errno.errorcode.get(exc.errno) if exc.errno is not None else None
+        return (code or "io_error")[: max(0, limit)]
+    cleaned = "".join(
+        " " if ord(ch) < 0x20 or ord(ch) == 0x7F else ch for ch in str(exc)
+    )
+    collapsed = _PATH_TOKEN_RE.sub("<path>", " ".join(cleaned.split()))
+    if len(collapsed) <= limit:
+        return collapsed
+    return collapsed[: max(0, limit)]
 
 
 async def weather_loop(air, home):
     if not home:
         return
+    consecutive_failures = 0
     while True:
         try:
-            await air.weather.refresh(air, home)
+            did_fetch = await air.weather.refresh(air, home)
+        except asyncio.CancelledError:
+            raise
         except Exception as exc:
-            LOG.warning("Weather update unavailable (%s)", type(exc).__name__)
-        await asyncio.sleep(15)
+            consecutive_failures += 1
+            delay = next_weather_retry_delay_s(consecutive_failures)
+            detail = _sanitize_error_detail(exc)
+            if detail:
+                LOG.warning(
+                    "Weather update unavailable (%s: %s); retrying in %.0fs",
+                    type(exc).__name__,
+                    detail,
+                    delay,
+                )
+            else:
+                LOG.warning(
+                    "Weather update unavailable (%s); retrying in %.0fs",
+                    type(exc).__name__,
+                    delay,
+                )
+        else:
+            if did_fetch:
+                consecutive_failures = 0
+            delay = next_weather_retry_delay_s(0)
+        await asyncio.sleep(delay)

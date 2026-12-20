@@ -5027,8 +5027,8 @@ let pulse_hero_metrics_with ?company_count ?scorecard m =
   in
   let tool_error_rate_pct =
     from_daily (fun s ->
-      if s.total_calls = 0 then None
-      else Some (100. *. float_of_int s.total_failures /. float_of_int s.total_calls))
+      Wire_tool_series.failure_percent ~calls:s.total_calls ~failures:s.total_failures
+        ~deferred:s.total_deferred)
   in
   let p95_latency_ms = from_daily (fun s -> s.p95_ms) in
   let microvm_count, ssh_count, docker_count =

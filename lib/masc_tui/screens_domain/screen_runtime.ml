@@ -2523,6 +2523,11 @@ let render_efficiency_spend ~(model : Model.t) ~cache ~(rect : Rect.t)
             delta_pct = None;
           } )
     | Runtime_store.Velocity_tool_calls_and_p95 buckets ->
+        let series_stats =
+          match Observed.observed_at (Runtime_store.daily_tool_usage rt) with
+          | Some observed_at -> Chart.Series.stats ~observed_at
+          | None -> series_stats
+        in
         let up = Tool_usage.samples Calls buckets in
         let dn_raw = Tool_usage.samples Latency_p95 buckets in
         let uc, upk, uavg = series_stats up in

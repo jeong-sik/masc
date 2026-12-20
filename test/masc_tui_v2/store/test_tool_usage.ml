@@ -188,6 +188,22 @@ let test_settled_rates () =
   check "one of two settled calls failed" (Some 50.) ~calls:3 ~failures:1 ~deferred:1;
   check "impossible totals" None ~calls:3 ~failures:2 ~deferred:2
 
+let test_pulse_rate () =
+  let sample = summary 3 in
+  let check label expected ~failures ~deferred =
+    let report = { sample with
+      total_failures = failures; total_deferred = deferred;
+      failure_classes = { sample.failure_classes with runtime_failure = failures };
+      series = { sample.series with buckets = [
+        { start_unix = 0.; activity = Series_active
+            { calls = 3; failures; deferred; p95_ms = 30. } } ] } } in
+    let hero = Model.pulse_hero_metrics (live (initial ()) report) in
+    Alcotest.(check (option (float 0.))) label expected
+      (Observed.to_option hero.tool_error_rate_pct)
+  in
+  check "Pulse reports one of two completed calls" (Some 50.) ~failures:1 ~deferred:1;
+  check "Pulse has no settled calls" None ~failures:0 ~deferred:3
+
 let test_copy_usage () =
   let copy m =
     let _, cmds = Update.execute_action ~now:t2 m Keymap.Copy_selected in
@@ -284,6 +300,7 @@ let () =
       ; test_case "notice during an active read" `Quick test_notice_while_running
       ; test_case "idle and zero latency" `Quick test_idle_latency
       ; test_case "settled failure rate" `Quick test_settled_rates
+      ; test_case "settled failure rate on Pulse" `Quick test_pulse_rate
       ; test_case "copy the selected report" `Quick test_copy_usage
       ; test_case "notice after a coalesced GET started" `Quick test_followup_behind_hidden_notice
       ; test_case "leave stream before delivery" `Quick test_leave_before_delivery

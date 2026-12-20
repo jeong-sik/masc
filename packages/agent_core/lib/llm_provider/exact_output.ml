@@ -1348,16 +1348,17 @@ let seat_for_candidate
       | [] -> []
       | (step : flow_candidate_step) :: rest -> if step == candidate then rest else after rest
     in
-    let later =
-      List.filter_map
-        (fun (step : flow_candidate_step) ->
+    let later () =
+      after flow.candidates
+      |> List.to_seq
+      |> Seq.filter_map (fun (step : flow_candidate_step) ->
            match target_seats ~admission_class:flow.admission_class step.admitted_target with
            | Ok source -> Some (Some step, source)
            | Error (_ : target_selection_error) -> None)
-        (after flow.candidates)
+      |> fun sources -> sources ()
     in
     (match
-       Provider_admission.take_first_seat
+       Provider_admission.take_first_seat_seq
          (None, Provider_admission.Endpoint_seats target.config)
          later
      with

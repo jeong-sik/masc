@@ -53,29 +53,9 @@ type 'slot placed =
 
 let same_place a b = Int.equal a.place b.place
 
-(* The slots with seats ahead of the first slot refused before its seat,
-   in order. *)
-type 'slot front =
-  | Reaches_refused of
-      { seated : ('slot placed * Provider_admission.seat_source) list
-      ; refused : 'slot placed
-      }
-  | Every_one_seated of ('slot placed * Provider_admission.seat_source) list
-
-let front ~seats slots =
-  let rec scan seated = function
-    | [] -> Every_one_seated (List.rev seated)
-    | placed :: more ->
-      (match seats placed.slot with
-       | Seats_of source -> scan ((placed, source) :: seated) more
-       | Refused_before_seat -> Reaches_refused { seated = List.rev seated; refused = placed })
-  in
-  scan [] slots
-;;
-
 let[@tail_mod_cons] rec ahead_of called = function
   | [] -> []
-  | (placed, (_ : Provider_admission.seat_source)) :: more ->
+  | placed :: more ->
     if same_place placed called then [] else placed :: ahead_of called more
 ;;
 
@@ -88,21 +68,27 @@ type 'slot choice =
   }
 
 let choose ~seats first rest =
-  match seats first.slot with
-  | Refused_before_seat -> { called = first; full = []; seat = None }
-  | Seats_of first_source ->
-    (match front ~seats rest with
-     | Reaches_refused { seated; refused } ->
-       let seated = (first, first_source) :: seated in
-       (match Provider_admission.try_first_seat seated with
-        | Some (called, seat) -> { called; full = ahead_of called seated; seat = Some seat }
-        (* The refused slot sends nothing, so it is visited now. It passes
-           no busy slot ahead of it: they were asked nothing, stay in the
-           walk, and a later step waits for their seats. *)
-        | None -> { called = refused; full = []; seat = None })
-     | Every_one_seated more ->
-       let called, seat = Provider_admission.take_first_seat (first, first_source) more in
-       { called; full = ahead_of called ((first, first_source) :: more); seat = Some seat })
+  let refused called = { called; full = []; seat = None } in
+  let source (placed : _ placed) =
+    match seats placed.slot with
+    | Seats_of source -> Ok (placed, source)
+    | Refused_before_seat -> Error placed
+  in
+  match source first with
+  | Error placed -> refused placed
+  | Ok initial ->
+    let rec later slots () =
+      match slots with
+      | [] -> Seq.Nil
+      | slot :: more -> Seq.Cons (source slot, later more)
+    in
+    match Provider_admission.take_first_seat_until initial (later rest) with
+    | Ok (called, seat) ->
+      { called; full = ahead_of called (first :: rest); seat = Some seat }
+    | Error placed ->
+      (* A pre-seat refusal sends nothing. Busy earlier slots remain
+         eligible for the next step. *)
+      refused placed
 ;;
 
 (* Both the split and the search for a seat preserve declaration order.

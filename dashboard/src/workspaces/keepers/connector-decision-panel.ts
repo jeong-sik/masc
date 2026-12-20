@@ -90,7 +90,7 @@ function Ask({ row, controls, ask }: Props & { ask: TimelineAsk }) {
       update=${(next?: Answer) => controls.answer(row.id, ask.askedAt, q.questionId, next)} />`)}
   </div>`
   if (res.__typename !== 'KeeperAskOpen') {
-    return html`<details onToggle=${(event: { currentTarget: HTMLDetailsElement }) => setExpanded(event.currentTarget.open)}>
+    return html`<details className="ct-ask-record" onToggle=${(event: { currentTarget: HTMLDetailsElement }) => setExpanded(event.currentTarget.open)}>
       <summary>${when(ask.askedAt)} 요청 · ${res.__typename === 'KeeperAskAnswered'
         ? `${res.answeredQuestionIds.length}개 답변 기록 · 질문과 선택 보기` : '질문 철회 · 질문 보기'}</summary>
       ${res.__typename === 'KeeperAskWithdrawn' && html`<p>철회 사유 · ${res.reason}</p>`}

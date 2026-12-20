@@ -90,11 +90,6 @@ type prompts_presets_section =
   | Sec_params
   | Sec_async_requests
 
-type tools_window =
-  | Tools_win_24h
-  | Tools_win_7d
-  | Tools_win_14d
-
 type tool_family_group = {
   family : string;
   tools : Wire_runtime.tool_catalog_entry list;
@@ -169,9 +164,7 @@ type t = {
   browser_scene : (int * Wire_runtime.browser_scene_snapshot) Observed.t;
   browser_screenshot : (int * Wire_runtime.browser_screenshot_meta) Observed.t;
   browser_last_receipt : Wire_runtime.browser_op_receipt Observed.t;
-  tool_series : Wire_runtime.tool_series Observed.t;
-  tool_series_summary : Wire_runtime.tool_series_summary Observed.t;
-  tool_detail_series : (string * Wire_runtime.tool_series_summary) Observed.t;
+  tool_usage : Tool_usage.t;
   tools_dashboard : Wire_runtime.tools_dashboard_snapshot Observed.t;
   tools_catalog : Wire_runtime.tool_summary list Observed.t;
   tool_quality : Wire_runtime.tool_quality_snapshot Observed.t;
@@ -214,7 +207,6 @@ type t = {
   pp_selected_index : int;
   pp_scroll_offset : int;
   tools_subview : tools_subview;
-  tools_window : tools_window;
   tools_surface_keeper_idx : int;
   tools_catalog_selected_index : int;
   tools_catalog_scroll_offset : int;
@@ -305,27 +297,6 @@ let equal_prompts_presets_section a b =
   | Sec_async_requests, (Sec_prompts | Sec_presets | Sec_params) ->
       false
 
-let equal_tools_window a b =
-  match a, b with
-  | Tools_win_24h, Tools_win_24h
-  | Tools_win_7d, Tools_win_7d
-  | Tools_win_14d, Tools_win_14d ->
-      true
-  | Tools_win_24h, (Tools_win_7d | Tools_win_14d)
-  | Tools_win_7d, (Tools_win_24h | Tools_win_14d)
-  | Tools_win_14d, (Tools_win_24h | Tools_win_7d) ->
-      false
-
-let tools_window_params = function
-  | Tools_win_24h -> (`Hour, 24)
-  | Tools_win_7d -> (`Day, 168)
-  | Tools_win_14d -> (`Day, 336)
-
-let tools_window_label = function
-  | Tools_win_24h -> "24h"
-  | Tools_win_7d -> "7d"
-  | Tools_win_14d -> "14d"
-
 let empty =
   {
     active_tab = Nav.Runtime_quotas_credits;
@@ -358,9 +329,7 @@ let empty =
     browser_scene = Observed.absent;
     browser_screenshot = Observed.absent;
     browser_last_receipt = Observed.absent;
-    tool_series = Observed.unreported;
-    tool_series_summary = Observed.unreported;
-    tool_detail_series = Observed.absent;
+    tool_usage = Tool_usage.empty;
     tools_dashboard = Observed.unreported;
     tools_catalog = Observed.unreported;
     tool_quality = Observed.unreported;
@@ -401,7 +370,6 @@ let empty =
     pp_selected_index = 0;
     pp_scroll_offset = 0;
     tools_subview = Tools_usage_calls;
-    tools_window = Tools_win_24h;
     tools_surface_keeper_idx = 0;
     tools_catalog_selected_index = 0;
     tools_catalog_scroll_offset = 0;
@@ -493,18 +461,9 @@ let cycle_prompts_presets_section ?(delta = 1) t =
   set_prompts_presets_section next t
 
 let cycle_tools_window t =
-  let tools_window =
-    match t.tools_window with
-    | Tools_win_24h -> Tools_win_7d
-    | Tools_win_7d -> Tools_win_14d
-    | Tools_win_14d -> Tools_win_24h
-  in
   {
     t with
-    tools_window;
-    tool_series = Observed.invalidate t.tool_series;
-    tool_series_summary = Observed.invalidate t.tool_series_summary;
-    tool_detail_series = Observed.invalidate t.tool_detail_series;
+    tool_usage = Tool_usage.cycle t.tool_usage;
     tool_quality = Observed.invalidate t.tool_quality;
     tool_quality_absent = false;
     gate_tool_events = Observed.invalidate t.gate_tool_events;
@@ -794,44 +753,9 @@ let apply_exact_lane_runs ~observed_at runs t =
       Observed.settle (Observed.answer ~observed_at runs) t.exact_lane_runs;
   }
 
-let apply_tool_series ~observed_at series t =
-  {
-    t with
-    tool_series =
-      Observed.settle (Observed.answer ~observed_at series) t.tool_series;
-  }
-
-let apply_tool_series_summary ?(update_24h = true) ~observed_at
-    (summary : Wire_runtime.tool_series_summary) t =
-  {
-    t with
-    tool_series_summary =
-      Observed.settle (Observed.answer ~observed_at summary) t.tool_series_summary;
-    tool_series =
-      if update_24h then
-        Observed.settle (Observed.answer ~observed_at summary.series) t.tool_series
-      else t.tool_series;
-  }
-
-let apply_live_tool_series_summary ~observed_at
-    (summary : Wire_runtime.tool_series_summary) t =
-  let _, current_hours = tools_window_params t.tools_window in
-  {
-    t with
-    tool_series =
-      Observed.settle (Observed.answer ~observed_at summary.series) t.tool_series;
-    tool_series_summary =
-      if Int.equal current_hours 24 then
-        Observed.settle (Observed.answer ~observed_at summary) t.tool_series_summary
-      else t.tool_series_summary;
-  }
-
-let apply_tool_detail_series ~observed_at ~tool summary t =
-  {
-    t with
-    tool_detail_series =
-      Observed.settle (Observed.answer ~observed_at (tool, summary)) t.tool_detail_series;
-  }
+let daily_tool_usage t = Tool_usage.observation Tool_usage.daily t.tool_usage
+let selected_tool_usage t = Tool_usage.selected_summary t.tool_usage
+let map_tool_usage f t = { t with tool_usage = f t.tool_usage }
 
 let apply_tools_dashboard ~observed_at
     (snap : Wire_runtime.tools_dashboard_snapshot) t =
@@ -1974,19 +1898,9 @@ let keeper_spend_table_window t =
       | Some _ | None -> Spend_window_none)
 
 let tool_series_totals t =
-  match Observed.to_option t.tool_series with
+  match Observed.to_option (daily_tool_usage t) with
   | None -> None
-  | Some ts ->
-      let calls, fails, latest_p95 =
-        List.fold_left
-          (fun (c, f, p95) (b : Wire_runtime.tool_series_bucket) ->
-            match b.activity with
-            | Wire_runtime.Series_idle -> (c, f, p95)
-            | Wire_runtime.Series_active { calls = bc; failures = bf; p95_ms; _ } ->
-                (c + bc, f + bf, Some p95_ms))
-          (0, 0, None) ts.buckets
-      in
-      Some (calls, fails, latest_p95)
+  | Some s -> Some (s.total_calls, s.total_failures, s.p95_ms)
 
 let cache_hit_series_24h t =
   let from_buckets (buckets : Wire_runtime.aggregated_metrics_bucket list) =
@@ -2048,8 +1962,8 @@ let velocity_series_24h t =
              (b.ts_start, Float.of_int b.entry_count, b.total_cost_usd))
            buckets)
     else
-      match Observed.to_option t.tool_series with
-      | Some ts when ts.buckets <> [] ->
+      match Observed.to_option (daily_tool_usage t) with
+      | Some { series = ts; _ } when ts.buckets <> [] ->
           Velocity_tool_calls_and_p95
             (List.map
                (fun (b : Wire_runtime.tool_series_bucket) ->
@@ -2981,15 +2895,7 @@ let move_selection ?now_unix ?(pane_index = 0) ?viewport_rows ?max_detail_scroll
   | Nav.Runtime_tools_usage -> (
       match t.tools_subview with
       | Tools_usage_calls ->
-          let buckets_n =
-            match
-              ( Observed.to_option t.tool_series_summary
-              , Observed.to_option t.tool_series )
-            with
-            | Some s, _ -> List.length s.series.buckets
-            | None, Some ts -> List.length ts.buckets
-            | None, None -> 0
-          in
+          let buckets_n = Tool_usage.bucket_count (selected_tool_usage t) in
           let max_scroll =
             match max_detail_scroll with
             | Some ms -> max 0 ms
@@ -3362,9 +3268,7 @@ let mark_stale_all t =
     browser_scene = Observed.invalidate t.browser_scene;
     browser_screenshot = Observed.invalidate t.browser_screenshot;
     browser_last_receipt = Observed.invalidate t.browser_last_receipt;
-    tool_series = Observed.invalidate t.tool_series;
-    tool_series_summary = Observed.invalidate t.tool_series_summary;
-    tool_detail_series = Observed.invalidate t.tool_detail_series;
+    tool_usage = Tool_usage.invalidate t.tool_usage;
     tools_dashboard = Observed.invalidate t.tools_dashboard;
     tools_catalog = Observed.invalidate t.tools_catalog;
     tool_quality = Observed.invalidate t.tool_quality;

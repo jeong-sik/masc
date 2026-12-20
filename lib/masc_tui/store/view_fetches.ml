@@ -938,27 +938,16 @@ let fetches_for_inspector ~force (m : Model.t) =
            (verification_requests_read m.work))
       @ extra
   | Some (Nav.Tool_inspector tool_name) ->
-      let bucket, since_hours =
-        Runtime_store.tools_window_params m.runtime.tools_window
+      let usage = m.runtime.tool_usage in
+      let reqs =
+        [] |> add_if (needs_fetch ~force m.runtime.tools_dashboard)
+                (Cmd.Get_tools_catalog { keeper = None })
       in
-      let series_needed =
-        match m.runtime.tool_detail_series with
-        | Observed.Value { data = t_name, _; freshness = Observed.Fresh; _ } ->
-            force || not (String.equal t_name tool_name)
-        | Observed.Loading _
-        | Observed.Value { freshness = Observed.Stale; _ }
-        | Observed.Absent
-        | Observed.Unreported
-        | Observed.Failed _ ->
-            true
-      in
-      []
-      |> add_if
-           (needs_fetch ~force m.runtime.tools_dashboard)
-           (Cmd.Get_tools_catalog { keeper = None })
-      |> add_if series_needed
-           (Cmd.Get_tool_series_filtered
-              { bucket; since_hours; tool = Some tool_name })
+      (match Tool_usage.for_tool usage tool_name with
+       | None -> reqs
+       | Some query ->
+           add_if (needs_read ~force m (Tool_usage.observation query usage))
+             (Cmd.Get_tool_series query) reqs)
   | Some (Nav.Skill_inspector _) ->
       []
       |> add_if (needs_fetch ~force m.runtime.skills) Cmd.Get_skills
@@ -1060,8 +1049,8 @@ let fetches_for_workspace ~force (m : Model.t) =
       |> candle_ledger_reqs ~force m
       |> add_if (needs_sandbox_fleet ~force m) Cmd.Get_sandboxes
       |> add_if
-           (needs_fetch ~force m.runtime.tool_series)
-           (Cmd.Get_tool_series { bucket = `Hour; since_hours = 24 })
+           (needs_read ~force m (Runtime_store.daily_tool_usage m.runtime))
+           (Cmd.Get_tool_series Tool_usage.daily)
       |> add_if
            (needs_fetch ~force m.runtime.models_metrics)
            (Cmd.Get_models_metrics
@@ -1421,8 +1410,8 @@ let fetches_for_workspace ~force (m : Model.t) =
                (needs_fetch ~force m.runtime.runtime_metrics)
                Cmd.Get_runtime_metrics
           |> add_if
-               (needs_fetch ~force m.runtime.tool_series)
-               (Cmd.Get_tool_series { bucket = `Hour; since_hours = 24 })
+               (needs_read ~force m (Runtime_store.daily_tool_usage m.runtime))
+               (Cmd.Get_tool_series Tool_usage.daily)
           |> add_if
                (needs_fetch ~force m.runtime.efficiency)
                (Cmd.Get_efficiency)
@@ -1444,9 +1433,8 @@ let fetches_for_workspace ~force (m : Model.t) =
                (Cmd.Get_runtime_probe { force = false })
           |> add_failover_run_reads ~force m.runtime
       | Nav.Runtime_tools_usage ->
-          let bucket, since_hours =
-            Runtime_store.tools_window_params m.runtime.tools_window
-          in
+          let query = Tool_usage.selected m.runtime.tool_usage in
+          let since_hours = Tool_usage.hours query.window in
           let keeper_names =
             match Observed.to_option m.fleet.keepers with
             | Some ks ->
@@ -1577,9 +1565,8 @@ let fetches_for_workspace ~force (m : Model.t) =
           in
           ([]
           |> add_if
-               (needs_fetch ~force m.runtime.tool_series_summary)
-               (Cmd.Get_tool_series_filtered
-                  { bucket; since_hours; tool = None })
+               (needs_read ~force m (Runtime_store.selected_tool_usage m.runtime))
+               (Cmd.Get_tool_series query)
           |> add_if
                (needs_fetch ~force m.runtime.tools_dashboard)
                (Cmd.Get_tools_catalog { keeper = surface_keeper })

@@ -8408,15 +8408,7 @@ let runtime_detail_max_scroll (m : Model.t) =
             in
             max 0 (total_lines - rc.h)
       | Runtime_store.Tools_usage_calls ->
-          let buckets_n =
-            match
-              ( Observed.to_option m.runtime.tool_series_summary
-              , Observed.to_option m.runtime.tool_series )
-            with
-            | Some s, _ -> List.length s.series.buckets
-            | None, Some ts -> List.length ts.buckets
-            | None, None -> 0
-          in
+          let buckets_n = Tool_usage.bucket_count (Runtime_store.selected_tool_usage m.runtime) in
           tool_series_buckets_max_scroll ~bp ~model:m ~rect:body_rect ~buckets_n
       | Runtime_store.Tools_catalog_tree -> 0)
   | Nav.Runtime_addons_browser when m.runtime.addon_catalog_mode -> (

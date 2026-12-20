@@ -863,6 +863,12 @@ let initial ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_ko)
 
 let active_inspector m = m.nav.inspector
 
+let inspected_tool m =
+  match active_inspector m with
+  | Some (Nav.Tool_inspector name) -> Some name
+  | None | Some (Nav.Skill_inspector _ | Nav.Verification_inspector _
+                | Nav.Exact_run_inspector _ | Nav.File_inspector _) -> None
+
 let active_machine_view m =
   if
     Nav.equal_workspace m.nav.workspace Nav.Runtime
@@ -4991,12 +4997,6 @@ let effective_scorecard m : Wire_fleet.daily_scorecard =
 
 let pulse_hero_metrics_with ?company_count ?scorecard m =
   let sc = match scorecard with Some s -> s | None -> effective_scorecard m in
-  let obs_at =
-    match m.fleet.shell with
-    | Observed.Value { observed_at; _ } -> observed_at
-    | Observed.Loading _ | Observed.Absent | Observed.Unreported | Observed.Failed _ ->
-        Clock.Mono.zero
-  in
   let keepers =
     match Observed.to_option m.fleet.keepers with Some ks -> ks | None -> []
   in
@@ -5017,46 +5017,20 @@ let pulse_hero_metrics_with ?company_count ?scorecard m =
     | Some n -> n
     | None -> Fleet_store.company_count m.fleet
   in
-  let tool_calls_24h, tool_error_rate_pct, p95_latency_ms =
-    match Runtime_store.tool_series_totals m.runtime with
-    | Some (calls, fails, p95_opt) when calls > 0 ->
-        let err_pct = 100.0 *. Float.of_int fails /. Float.of_int calls in
-        let p95 =
-          match p95_opt with
-          | Some ms -> Observed.known ~observed_at:obs_at ms
-          | None -> Observed.unreported
-        in
-        ( Observed.known ~observed_at:obs_at calls
-        , Observed.known ~observed_at:obs_at err_pct
-        , p95 )
-    | Some _ | None -> (
-        match Infra_store.sandbox_snapshot m.infra with
-        | Some sb when sb.fleet_metrics_24h.calls > 0 ->
-            let calls = sb.fleet_metrics_24h.calls in
-            let fails = sb.fleet_metrics_24h.failures in
-            let err_pct = 100.0 *. Float.of_int fails /. Float.of_int calls in
-            ( Observed.known ~observed_at:obs_at calls
-            , Observed.known ~observed_at:obs_at err_pct
-            , sb.fleet_metrics_24h.p95_ms )
-        | Some _ | None -> (
-            match Observed.to_option m.runtime.models_metrics with
-            | Some mm when mm.total_entries > 0 ->
-                let err_pct =
-                  100.0
-                  *. Float.of_int mm.total_error_entries
-                  /. Float.of_int mm.total_entries
-                in
-                let p95 =
-                  match mm.fleet_p95_latency_ms with
-                  | Some ms -> Observed.known ~observed_at:obs_at ms
-                  | None -> Observed.unreported
-                in
-                ( Observed.known ~observed_at:obs_at mm.total_entries
-                , Observed.known ~observed_at:obs_at err_pct
-                , p95 )
-            | Some _ | None ->
-                (Observed.unreported, Observed.unreported, Observed.unreported)))
+  let daily = Runtime_store.daily_tool_usage m.runtime in
+  let tool_calls_24h = Observed.map (fun (s : Wire_runtime.tool_series_summary) -> s.total_calls) daily in
+  let from_daily f =
+    Observed.bind daily (fun summary ->
+      match f summary with
+      | None -> Observed.unreported
+      | Some value -> Observed.map (fun _ -> value) daily)
   in
+  let tool_error_rate_pct =
+    from_daily (fun s ->
+      if s.total_calls = 0 then None
+      else Some (100. *. float_of_int s.total_failures /. float_of_int s.total_calls))
+  in
+  let p95_latency_ms = from_daily (fun s -> s.p95_ms) in
   let microvm_count, ssh_count, docker_count =
     match Infra_store.sandbox_snapshot m.infra with
     | Some sb ->
@@ -5189,8 +5163,7 @@ let rest_live_view_observed_at m =
           latest_observed_at
             [
               observed_at_opt m.runtime.tools_dashboard;
-              observed_at_opt m.runtime.tool_series;
-              observed_at_opt m.runtime.tool_series_summary;
+              observed_at_opt (Runtime_store.selected_tool_usage m.runtime);
             ]
       | Nav.Runtime_quotas_credits
       | Nav.Runtime_failover_lanes
@@ -5292,14 +5265,14 @@ let active_view_ssot_mode m =
                 observed_at_opt m.work.verifications;
               ];
         }
-  | Some (Nav.Tool_inspector _) ->
+  | Some (Nav.Tool_inspector tool) ->
       Synced_snapshot
         {
           observer = m.freshness.observer;
           observed_at =
             latest_observed_at
               [
-                observed_at_opt m.runtime.tool_detail_series;
+                observed_at_opt (Tool_usage.detail ~tool m.runtime.tool_usage);
                 observed_at_opt m.runtime.tools_dashboard;
               ];
         }

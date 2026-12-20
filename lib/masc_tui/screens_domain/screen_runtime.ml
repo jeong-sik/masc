@@ -2219,19 +2219,7 @@ let draw_efficiency_kpi_strip ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           in
           ( Format_val.format_value Format_val.Count (float_of_int calls)
           , p95_s )
-      | None -> (
-          match Observed.to_option rt.models_metrics with
-          | Some m ->
-              let p95_s =
-                match m.fleet_p95_latency_ms with
-                | Some ms ->
-                    "p95 " ^ Format_val.format_value Format_val.Milliseconds ms
-                | None -> Printf.sprintf "%d err" m.total_error_entries
-              in
-              ( Format_val.format_value Format_val.Count
-                  (float_of_int m.total_entries)
-              , p95_s )
-          | None -> (Glyph.to_utf8 Glyph.Missing_absent, ""))
+      | None -> (Glyph.to_utf8 Glyph.Missing_absent, "")
     in
     let models_n =
       match Observed.to_option rt.models_metrics with
@@ -2628,7 +2616,7 @@ let render_efficiency_spend ~(model : Model.t) ~cache ~(rect : Rect.t)
           if
             is_observed_loading rt.models_metrics
             || is_observed_loading rt.efficiency
-            || is_observed_loading rt.tool_series
+            || is_observed_loading (Runtime_store.daily_tool_usage rt)
           then [| Chart.Series.Unread |]
           else [| Chart.Series.Absent |]
         in
@@ -4005,27 +3993,13 @@ let format_bucket_ts ~tz_offset_sec ~bucket_width ts_unix =
 
 let draw_tool_series_analytics ~table_focused ~grid ~cache
     ~(rect : Rect.t) ~(theme : Theme.t) ~bp ~(model : Model.t)
-    ~(series : Wire_runtime.tool_series)
-    ~(summary : Wire_runtime.tool_series_summary option) =
+    ~(summary : Wire_runtime.tool_series_summary) =
   let lang = model.lang in
   let rt = model.runtime in
+  let series = summary.series in
   let buckets = series.buckets in
   let total_calls, total_fail, total_def, p50_opt, p95_opt =
-    match summary with
-    | Some s ->
-        (s.total_calls, s.total_failures, s.total_deferred, s.p50_ms, s.p95_ms)
-    | None ->
-        (* A per-bucket quantile does not determine a window quantile. *)
-        let c, f, d =
-          List.fold_left
-            (fun (c, f, d) (b : Wire_runtime.tool_series_bucket) ->
-              match b.activity with
-              | Wire_runtime.Series_idle -> c, f, d
-              | Wire_runtime.Series_active { calls; failures; deferred; _ } ->
-                  c + calls, f + failures, d + deferred)
-            (0, 0, 0) buckets
-        in
-        c, f, d, None, None
+    summary.total_calls, summary.total_failures, summary.total_deferred, summary.p50_ms, summary.p95_ms
   in
   let fail_pct =
     if total_calls > 0 then
@@ -4041,16 +4015,12 @@ let draw_tool_series_analytics ~table_focused ~grid ~cache
     List.map
       (fun w ->
         {
-          H.label = Runtime_store.tools_window_label w;
-          active = Runtime_store.equal_tools_window rt.tools_window w;
+          H.label = Chart.Time_window.label (Tool_usage.chart_window w);
+          active = Tool_usage.window rt.tool_usage = w;
           tone = Some Theme.Status_active;
           glyph = None;
         })
-      [
-        Runtime_store.Tools_win_24h;
-        Runtime_store.Tools_win_7d;
-        Runtime_store.Tools_win_14d;
-      ]
+      [ Tool_usage.Last_24h; Last_7d; Last_14d ]
   in
   let p50_s =
     match p50_opt with
@@ -4080,12 +4050,7 @@ let draw_tool_series_analytics ~table_focused ~grid ~cache
       | _ -> (Rect.empty, main_rect)
     else (Rect.empty, main_rect)
   in
-  let chart_win =
-    match rt.tools_window with
-    | Runtime_store.Tools_win_24h -> Chart.Time_window.Last_24h
-    | Runtime_store.Tools_win_7d -> Chart.Time_window.Last_7d
-    | Runtime_store.Tools_win_14d -> Chart.Time_window.Last_14d
-  in
+  let chart_win = Tool_usage.chart_window (Tool_usage.window rt.tool_usage) in
   if not (Rect.is_empty charts_rect) then begin
     let mk_samples extract =
       Array.of_list
@@ -4166,7 +4131,7 @@ let draw_tool_series_analytics ~table_focused ~grid ~cache
       | _ -> ()
   end;
   let tbl_rect, err_rect =
-    if Option.is_some summary && bottom_rect.w >= 86 then
+    if bottom_rect.w >= 86 then
       let ratio =
         Model.effective_split_ratio_for_width ~total_w:bottom_rect.w ~base:0.62
           model
@@ -4316,32 +4281,29 @@ let draw_tool_series_analytics ~table_focused ~grid ~cache
     in
     let ec = H.pad_content ~bp err_inner in
     if not (Rect.is_empty ec) then begin
-      match summary with
-      | None -> ()
-      | Some s ->
-          let breakdown = Tool_failure_display.of_series s in
-          let y = ref ec.y and bot = Rect.bottom ec in
-          if !y + 2 <= bot then begin
-            let bar_r = Rect.make ~x:ec.x ~y:!y ~w:ec.w ~h:2 in
-            let spec =
-              Tool_failure_display.chart
-                ~title:(Say.make ~ko:"실패 원인" ~en:"Failure Classes") breakdown
-            in
-            ignore
-              (Chart.draw grid ~rect:bar_r ~theme ~caps:H.default_caps ~lang
-                 ~show_title:false spec);
-            y := !y + 3
-          end;
-          let items = Tool_failure_display.rows ~compact:false breakdown in
-          List.iter
-            (fun (lbl, cnt, tone) ->
-              if !y < bot then begin
-                H.put_kv ~grid ~clip:ec ~x:ec.x ~y:!y ~max_w:ec.w ~theme
-                  ~key_w:22 ~key:lbl ~value_style:(H.status_style ~theme tone)
-                  (Int.to_string cnt);
-                incr y
-              end)
-            items
+      let breakdown = Tool_failure_display.of_series summary in
+      let y = ref ec.y and bot = Rect.bottom ec in
+      if !y + 2 <= bot then begin
+        let bar_r = Rect.make ~x:ec.x ~y:!y ~w:ec.w ~h:2 in
+        let spec =
+          Tool_failure_display.chart
+            ~title:(Say.make ~ko:"실패 원인" ~en:"Failure Classes") breakdown
+        in
+        ignore
+          (Chart.draw grid ~rect:bar_r ~theme ~caps:H.default_caps ~lang
+             ~show_title:false spec);
+        y := !y + 3
+      end;
+      let items = Tool_failure_display.rows ~compact:false breakdown in
+      List.iter
+        (fun (lbl, cnt, tone) ->
+          if !y < bot then begin
+            H.put_kv ~grid ~clip:ec ~x:ec.x ~y:!y ~max_w:ec.w ~theme
+              ~key_w:22 ~key:lbl ~value_style:(H.status_style ~theme tone)
+              (Int.to_string cnt);
+            incr y
+          end)
+        items
     end
   end
 
@@ -4949,22 +4911,19 @@ let render_tools_usage ~(model : Model.t) ~cache ~(rect : Rect.t)
        pills);
   match rt.tools_subview with
   | Runtime_store.Tools_usage_calls -> (
-      match (Observed.to_option rt.tool_series_summary, Observed.to_option rt.tool_series) with
-      | Some s, _ ->
+      let slot = Runtime_store.selected_tool_usage rt in
+      match Observed.to_option slot with
+      | Some summary ->
           draw_tool_series_analytics ~table_focused:(Model.body_has_focus model)
-            ~grid ~cache ~rect:body_rect ~theme ~bp ~model ~series:s.series
-            ~summary:(Some s)
-      | None, Some series when Runtime_store.equal_tools_window rt.tools_window Runtime_store.Tools_win_24h ->
-          draw_tool_series_analytics ~table_focused:(Model.body_has_focus model)
-            ~grid ~cache ~rect:body_rect ~theme ~bp ~model ~series ~summary:None
-      | None, (Some _ | None) ->
+            ~grid ~cache ~rect:body_rect ~theme ~bp ~model ~summary
+      | None ->
           let inner =
             Card.draw ~cache grid ~rect:body_rect ~theme
               (H.card_spec
                  (Say.resolve lang (Say.make ~ko:"도구 사용량" ~en:"Tool Usage")))
           in
           H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp inner)
-            ~theme ~lang rt.tool_series_summary)
+            ~theme ~lang slot)
   | Runtime_store.Tools_catalog_tree ->
       render_tools_catalog_tree ~grid ~cache ~rect:body_rect ~theme ~bp ~model
   | Runtime_store.Tools_keeper_skills ->
@@ -7568,12 +7527,12 @@ let render_inspector
             all_lines
         end;
         if not (Rect.is_empty series_rect) then begin
-          match Observed.to_option rt.tool_detail_series with
-          | Some (tn, summary) when String.equal tn tool_name ->
+          let slot = Tool_usage.detail ~tool:tool_name rt.tool_usage in
+          match Observed.to_option slot with
+          | Some summary ->
               draw_tool_series_analytics ~table_focused:(Model.pane_focused model 1)
-                ~grid ~cache ~rect:series_rect ~theme ~bp ~model
-                ~series:summary.series ~summary:(Some summary)
-          | _ ->
+                ~grid ~cache ~rect:series_rect ~theme ~bp ~model ~summary
+          | None ->
               let inner =
                 Card.draw ~cache grid ~rect:series_rect ~theme
                   (H.card_spec ~focused:(Model.pane_focused model 1)
@@ -7582,7 +7541,7 @@ let render_inspector
                            ~en:"Per-Tool Time Series")))
               in
               H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp inner)
-                ~theme ~lang rt.tool_detail_series
+                ~theme ~lang slot
         end
     | `Skill ref_s ->
         let inner =

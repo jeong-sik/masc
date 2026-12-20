@@ -2746,34 +2746,33 @@ let percent_decoded s =
   loop 0
 
 let test_tool_series_readers_each_receive_the_latest_reply () =
-  let raw = Cmd.Get_tool_series { bucket = `Hour; since_hours = 24 } in
-  let summary = Cmd.Get_tool_series_filtered { bucket = `Hour; since_hours = 24; tool = None } in
-  let raw_path = Cmd.get_request_path raw and summary_path = Cmd.get_request_path summary in
-  let decoded_raw_path = percent_decoded raw_path
+  let daily = Cmd.Get_tool_series Tool_usage.daily in
+  let weekly = Tool_usage.cycle Tool_usage.empty in
+  let named = Option.get (Tool_usage.for_tool weekly "tool_execute") in
+  let summary = Cmd.Get_tool_series named in
+  let day_path = Cmd.get_request_path daily and summary_path = Cmd.get_request_path summary in
+  let decoded_day_path = percent_decoded day_path
   and decoded_summary_path = percent_decoded summary_path in
-  Alcotest.(check bool) "both chart and summary read distinct GraphQL queries" true
-    (String.starts_with ~prefix:"/graphql?query=" raw_path
-     && String.starts_with ~prefix:"/graphql?query=" summary_path
-     && not (String.equal decoded_raw_path decoded_summary_path));
+  Alcotest.(check string) "Pulse and the daily aggregate issue the same GET"
+    day_path (Cmd.get_request_path (Cmd.Get_tool_series (Tool_usage.selected Tool_usage.empty)));
+  Alcotest.(check string) "the inspected tool and period reach the query"
+    (Masc_tui_protocol.Wire_runtime.tool_series_filtered_path ~bucket:`Day ~since_hours:168 ~tool:"tool_execute" ())
+    summary_path;
   let first, first_arrived = Eio.Promise.create () and second, second_arrived = Eio.Promise.create () in
-  let release_raw, finish_raw = Eio.Promise.create () and release_summary, finish_summary = Eio.Promise.create () in
+  let release_daily, finish_daily = Eio.Promise.create () and release_summary, finish_summary = Eio.Promise.create () in
   let calls = ref 0 in
   let respond ~meth ~path:received =
     Alcotest.(check string) "GET" "GET" meth;
     incr calls;
     let generation = !calls in
     (match generation with
-     | 1 -> Eio.Promise.resolve first_arrived (); Eio.Promise.await release_raw
+     | 1 -> Eio.Promise.resolve first_arrived (); Eio.Promise.await release_daily
      | 2 -> Eio.Promise.resolve second_arrived (); Eio.Promise.await release_summary
      | _ -> ());
     let generated_at = `Float (Float.of_int generation) in
     let decoded_received = percent_decoded received in
-    if String.equal decoded_received decoded_raw_path then
-      (200, `Assoc [ "data", `Assoc [ "toolSeries", `Assoc [
-        "generatedAt", generated_at;
-        "buckets", `List [`Assoc [ "start", `Float 0.; "callCount", `Int 0; "failureCount", `Int 0;
-                                   "deferredCount", `Int 0; "p95Ms", `Null ]] ] ] ])
-    else if String.equal decoded_received decoded_summary_path then
+    if String.equal decoded_received decoded_day_path
+       || String.equal decoded_received decoded_summary_path then
       (200, `Assoc [ "data", `Assoc [ "toolSeries", `Assoc [
         "generatedAt", generated_at;
         "total", `Assoc [
@@ -2800,20 +2799,18 @@ let test_tool_series_readers_each_receive_the_latest_reply () =
     let stats = Ui_bus.stats bus in
     if stats.queued_snapshots + stats.total_coalesced_snapshots < n then
       (Eio.Time.sleep clock 0.001; wait_for_publications n) in
-  get raw; Eio.Promise.await first;
+  get daily; Eio.Promise.await first;
   get summary; Eio.Promise.await second;
-  List.iter get [raw; raw; summary; summary];
-  Eio.Promise.resolve finish_raw (); wait_for_publications 2;
+  List.iter get [daily; daily; summary; summary];
+  Eio.Promise.resolve finish_daily (); wait_for_publications 2;
   Eio.Promise.resolve finish_summary (); wait_for_publications 4;
-  Alcotest.(check int) "one original and one follow-up per decoder" 4 !calls;
+  Alcotest.(check int) "one original and one follow-up per query" 4 !calls;
   let replies = Ui_bus.drain bus |> List.filter_map (function
-    | Ui_bus.Snapshot (_, Msg.Http_reply {reply = Msg.Reply_tool_series (Ok s); _}) ->
-      Some ("raw", s.generated_at_unix)
-    | Ui_bus.Snapshot (_, Msg.Http_reply {reply = Msg.Reply_tool_series_summary {result = Ok s; _}; _}) ->
-      Some ("summary", s.series.generated_at_unix)
+    | Ui_bus.Snapshot (_, Msg.Http_reply {reply = Msg.Reply_tool_series {result = Ok s; _}; _}) ->
+      Some (Option.value ~default:"all" s.tool_filter, s.series.generated_at_unix)
     | _ -> None) in
   Alcotest.(check (list (pair string (float 0.)))) "both latest replies survive until the first drain"
-    ["raw", 3.; "summary", 4.] replies
+    ["all", 3.; "tool_execute", 4.] replies
 
 let test_planning_retains_completed_tasks_across_refresh () =
   let module W = Masc_tui_protocol.Wire_work in
@@ -5947,7 +5944,7 @@ let () =
             `Quick test_remote_editor_escape_hatch_blocked;
           Alcotest.test_case "bus_key hash invariant, batch log stream & health readiness"
             `Quick test_bus_key_hash_and_stream_frames;
-          Alcotest.test_case "raw and summary tool series each deliver their latest reply before drain"
+          Alcotest.test_case "daily and named tool series deliver their latest reply before drain"
             `Quick test_tool_series_readers_each_receive_the_latest_reply;
           Alcotest.test_case "Planning keeps ordered Goal and Task receipts across refreshes"
             `Quick test_planning_retains_completed_tasks_across_refresh;

@@ -106,11 +106,6 @@ type prompts_presets_section =
   | Sec_params
   | Sec_async_requests
 
-type tools_window =
-  | Tools_win_24h
-  | Tools_win_7d
-  | Tools_win_14d
-
 type tool_family_group = {
   family : string;
   tools : Wire_runtime.tool_catalog_entry list;
@@ -185,9 +180,7 @@ type t = {
   browser_scene : (int * Wire_runtime.browser_scene_snapshot) Observed.t;
   browser_screenshot : (int * Wire_runtime.browser_screenshot_meta) Observed.t;
   browser_last_receipt : Wire_runtime.browser_op_receipt Observed.t;
-  tool_series : Wire_runtime.tool_series Observed.t;
-  tool_series_summary : Wire_runtime.tool_series_summary Observed.t;
-  tool_detail_series : (string * Wire_runtime.tool_series_summary) Observed.t;
+  tool_usage : Tool_usage.t;
   tools_dashboard : Wire_runtime.tools_dashboard_snapshot Observed.t;
   tools_catalog : Wire_runtime.tool_summary list Observed.t;
   tool_quality : Wire_runtime.tool_quality_snapshot Observed.t;
@@ -232,7 +225,6 @@ type t = {
   pp_selected_index : int;
   pp_scroll_offset : int;
   tools_subview : tools_subview;
-  tools_window : tools_window;
   tools_surface_keeper_idx : int;
   tools_catalog_selected_index : int;
   tools_catalog_scroll_offset : int;
@@ -277,9 +269,6 @@ type t = {
 }
 
 val equal_tools_subview : tools_subview -> tools_subview -> bool
-val equal_tools_window : tools_window -> tools_window -> bool
-val tools_window_params : tools_window -> [ `Hour | `Day ] * int
-val tools_window_label : tools_window -> string
 val cycle_tools_subview : t -> t
 val set_tools_subview : tools_subview -> t -> t
 val cycle_tools_window : t -> t
@@ -347,22 +336,9 @@ val apply_runtime_probe :
   observed_at:Clock.Mono.t -> Wire_runtime.runtime_probe_snapshot -> t -> t
 val apply_exact_lane_runs :
   observed_at:Clock.Mono.t -> Wire_runtime.exact_lane_run list -> t -> t
-val apply_tool_series :
-  observed_at:Clock.Mono.t -> Wire_runtime.tool_series -> t -> t
-val apply_tool_series_summary :
-  ?update_24h:bool ->
-  observed_at:Clock.Mono.t ->
-  Wire_runtime.tool_series_summary ->
-  t ->
-  t
-val apply_live_tool_series_summary :
-  observed_at:Clock.Mono.t -> Wire_runtime.tool_series_summary -> t -> t
-val apply_tool_detail_series :
-  observed_at:Clock.Mono.t ->
-  tool:string ->
-  Wire_runtime.tool_series_summary ->
-  t ->
-  t
+val daily_tool_usage : t -> Tool_usage.slot
+val selected_tool_usage : t -> Tool_usage.slot
+val map_tool_usage : (Tool_usage.t -> Tool_usage.t) -> t -> t
 val apply_tools_dashboard :
   observed_at:Clock.Mono.t -> Wire_runtime.tools_dashboard_snapshot -> t -> t
 
@@ -518,8 +494,7 @@ val keeper_spend_table_window : t -> spend_table_window
     ([Query.keeperEfficiency]) is never mislabeled as 24h. *)
 
 val tool_series_totals : t -> (int * int * float option) option
-(** [(total_calls, total_failures, latest_or_max_p95_ms)] across the 24h tool
-    series buckets. *)
+(** The reported daily call count, failures and whole-window p95. *)
 
 val cache_hit_series_24h : t -> (float * float option) list
 (** Chronological hourly [(ts_start, cache_hit_pct)] series from
@@ -529,7 +504,7 @@ val velocity_series_24h : t -> velocity_series_kind
 (** Chronological 24h dual-inverted throughput series for [Efficiency & Spend]:
     prefers real hourly input/output tokens when present, falling back cleanly
     to hourly calls & USD spend from [models_metrics], then hourly tool calls &
-    p95 latency from [tool_series]. *)
+    p95 latency from {!daily_tool_usage}. *)
 
 val sync_keeper_companies : Wire_fleet.keeper_summary list -> t -> t
 (** Sync keeper -> resolved company lookup table from the authoritative fleet

@@ -1074,7 +1074,14 @@ let make_rich_model ~lang ~cols ~rows =
              started_at_unix = now_unix -. 60.0;
            };
          ]
-    |> Runtime_store.apply_tool_series ~observed_at:now_mono tool_series
+    |> Runtime_store.map_tool_usage
+         (Tool_usage.publish ~observed_at:now_mono
+            { tool_filter = None; series = tool_series;
+              total_calls = 4260; total_failures = 36; total_deferred = 24;
+              p50_ms = None; p95_ms = None;
+              failure_classes = { dependency_unavailable = 0; policy_rejection = 0;
+                runtime_failure = 0; workflow_rejection = 0;
+                operator_cancelled = 0; unclassified = 36 } })
     |> (fun (rt : Runtime_store.t) ->
          {
            rt with

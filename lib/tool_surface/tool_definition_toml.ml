@@ -1067,7 +1067,7 @@ let load_tree ~read ~files =
     | rel :: _ when not (String.equal (Filename.dirname rel) "tools")
                     || not (String.equal rel ("tools/" ^ Filename.basename rel)) ->
       Error (sprintf "tool definitions must sit directly under tools/: %s" rel)
-    | rel :: _ when not (Filename.check_suffix rel ".toml") ->
+    | rel :: _ when not (String.equal (Filename.extension rel) ".toml") ->
       Error (sprintf "unexpected file in the embedded tool definition tree: %s" rel)
     | rel :: rest ->
       let name = Filename.remove_extension (Filename.basename rel) in

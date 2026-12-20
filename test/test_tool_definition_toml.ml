@@ -923,6 +923,13 @@ let test_validate_embedded () =
     ]
   in
   let read rel = List.assoc_opt rel embedded in
+  List.iter
+    (fun name ->
+       check bool "a dotfile without an extension has no tool name" true
+         (Result.is_error
+            (Tool_definition_toml.load_tree ~files:["tools/" ^ name]
+               ~read:(fun _ -> Some (minimal name)))))
+    [".toml"; "..toml"];
   (match
      Tool_definition_toml.load_tree ~read ~files:(List.map fst embedded)
    with

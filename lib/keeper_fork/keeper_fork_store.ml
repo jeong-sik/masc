@@ -326,6 +326,9 @@ let initialize staged =
     |> Result.map_error (fun e -> Unavailable (Sqlite_file.journal_error_to_string e)) in
   let build () =
     let* () = journal Delete in
+    (* auto_vacuum must be set before the first table is created so SQLite
+       persists INCREMENTAL (2) in the header. *)
+    let* () = exec db "PRAGMA auto_vacuum=INCREMENTAL" in
     let* () = exec db "PRAGMA synchronous=FULL" in
     let* () = transact db ~write:true (fun db -> exec db schema) in
     (* Only a closed main file can be published. Switch modes after
@@ -401,6 +404,16 @@ let open_store ~directory =
       let* () = check_schema db in
       let* () = transact db ~write:true install_positions in
       Ok t))
+;;
+
+let default_maintenance_pages = 256
+
+let maintain t ?(pages = default_maintenance_pages) () =
+  let pages = max 1 pages in
+  use t ~write:true (fun db ->
+    let* () = exec db (Printf.sprintf "PRAGMA incremental_vacuum(%d)" pages) in
+    let* () = exec db "PRAGMA wal_checkpoint(PASSIVE)" in
+    exec db "PRAGMA optimize")
 ;;
 
 let read t f = use t ~write:false (fun db -> transact db ~write:false f)

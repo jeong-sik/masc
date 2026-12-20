@@ -436,6 +436,189 @@ let station ~base_path ~open_db ~child:_ =
   | _ -> Alcotest.fail "expected exactly two durable results"
 ;;
 
+let sqlite_exec file stmt =
+  let h = Sqlite3.db_open file in
+  Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close h : bool))
+    (fun () -> Sqlite3.Rc.check (Sqlite3.exec h stmt))
+;;
+
+let sqlite_query_int64 file sql =
+  let h = Sqlite3.db_open file in
+  Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close h : bool)) (fun () ->
+    let stmt = Sqlite3.prepare h sql in
+    Fun.protect ~finally:(fun () -> ignore (Sqlite3.finalize stmt : Sqlite3.Rc.t)) (fun () ->
+      let rc, values =
+        Sqlite3.fold stmt ~init:[] ~f:(fun acc data ->
+          match data.(0) with
+          | Sqlite3.Data.INT n -> n :: acc
+          | Sqlite3.Data.(NONE | NULL | FLOAT _ | TEXT _ | BLOB _) ->
+            Alcotest.failf "expected integer result from %s" sql)
+      in
+      Sqlite3.Rc.check rc;
+      match values with
+      | [ n ] -> n
+      | _ -> Alcotest.failf "expected exactly one row from %s" sql))
+;;
+
+let sqlite_indexes file =
+  let h = Sqlite3.db_open file in
+  Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close h : bool)) (fun () ->
+    let stmt = Sqlite3.prepare h "SELECT name FROM sqlite_master WHERE type = 'index'" in
+    Fun.protect ~finally:(fun () -> ignore (Sqlite3.finalize stmt : Sqlite3.Rc.t)) (fun () ->
+      let rc, names =
+        Sqlite3.fold stmt ~init:[] ~f:(fun acc data ->
+          match data.(0) with
+          | Sqlite3.Data.TEXT name -> name :: acc
+          | Sqlite3.Data.(NONE | NULL | INT _ | FLOAT _ | BLOB _) -> acc)
+      in
+      Sqlite3.Rc.check rc;
+      names))
+;;
+
+let world_memory_indexes_and_auto_vacuum ~base_path ~open_db:_ ~child:_ =
+  let module WM = Masc.World_memory_store in
+  let module WT = Masc.World_memory_types in
+  let scope_str = "workspace" in
+  let scope = require (WT.scope_of_string scope_str) in
+  let wm_ok label = function
+    | Ok v -> v
+    | Error err -> Alcotest.failf "%s: %s" label (WM.error_to_string err)
+  in
+  let upsert ~now ~claim =
+    let fact_id = WT.fact_id_of_claim ~scope ~claim in
+    ignore
+      (wm_ok claim
+         (WM.upsert_fact ~base_path ~now ~actor:"wm-index-test" ~fact_id ~claim
+            ~category:Masc.Keeper_memory_os_types.Fact ~facets:[ "ops" ]
+            ~scope:scope_str
+            ~provenance:(WT.Proposed_by { keeper_id = "wm-index-test"; source_fact_ids = [] })
+            ~lifecycle:WT.Canonical));
+    fact_id
+  in
+  let f1 = upsert ~now:100. ~claim:"world memory index fact one" in
+  let f2 = upsert ~now:101. ~claim:"world memory index fact two" in
+  ignore
+    (wm_ok "add edge"
+       (WM.add_edge ~base_path ~now:102. ~actor:"wm-index-test"
+          ~from_fact_id:f2 ~to_fact_id:f1 ~kind:WT.Refines ~reason:"refines fact one"));
+  let db_file = WM.db_path ~base_path in
+  Alcotest.(check int64) "world_memory auto_vacuum is INCREMENTAL (2)" 2L
+    (sqlite_query_int64 db_file "PRAGMA auto_vacuum");
+  let expected_indexes =
+    [ "idx_world_edges_to_fact"
+    ; "idx_world_edges_created_seq"
+    ; "idx_world_facts_updated_seq"
+    ]
+  in
+  let check_indexes label =
+    let present = sqlite_indexes db_file in
+    List.iter
+      (fun name ->
+         check (Printf.sprintf "%s: %s exists" label name) (List.mem name present))
+      expected_indexes
+  in
+  check_indexes "fresh db";
+  sqlite_exec db_file
+    "DROP INDEX idx_world_edges_to_fact;\
+     DROP INDEX idx_world_edges_created_seq;\
+     DROP INDEX idx_world_facts_updated_seq;";
+  ignore (upsert ~now:103. ~claim:"world memory index fact three");
+  check_indexes "reopened existing db";
+  Alcotest.(check int64) "facts preserved on index backfill" 3L
+    (sqlite_query_int64 db_file "SELECT COUNT(*) FROM world_facts");
+  Alcotest.(check int64) "edges preserved on index backfill" 1L
+    (sqlite_query_int64 db_file "SELECT COUNT(*) FROM world_edges")
+;;
+
+let fork_sqlite_auto_vacuum_and_maintain ~base_path ~open_db ~child:_ =
+  let db = open_db () in
+  let row = submit db "keep-me" in
+  let file = Filename.concat (Filename.concat base_path ".masc") S.database_filename in
+  Alcotest.(check int64) "fork db auto_vacuum is INCREMENTAL (2)" 2L
+    (sqlite_query_int64 file "PRAGMA auto_vacuum");
+  let forks_before = sqlite_query_int64 file "SELECT COUNT(*) FROM forks" in
+  let events_before = sqlite_query_int64 file "SELECT COUNT(*) FROM fork_events" in
+  Alcotest.(check int64) "one fork ticket recorded" 1L forks_before;
+  stored (S.maintain db ~pages:16 ());
+  stored (S.maintain db ());
+  Alcotest.(check int64) "maintain keeps all fork tickets" forks_before
+    (sqlite_query_int64 file "SELECT COUNT(*) FROM forks");
+  Alcotest.(check int64) "maintain keeps all fork events" events_before
+    (sqlite_query_int64 file "SELECT COUNT(*) FROM fork_events");
+  check "maintained fork row remains readable" (Option.is_some (stored (S.get db ~keeper ~id:row.id)))
+;;
+
+let runner_pulse_maintains_without_deleting_rows ~base_path ~open_db ~child:_ =
+  let db = open_db () in
+  let submitted = submit db "pulse-keep" in
+  let running = Option.get (stored (S.claim db ~keeper ~trace ~now:2.)) in
+  let ready =
+    stored
+      (S.change db ~now:3. running
+         (S.Propose { text = "ok"; runtime = "fixture"; input_tokens = None; output_tokens = None }))
+  in
+  let joined = stored (S.change db ~now:4. ready (S.Acknowledge (Option.get (S.receipt ready)))) in
+  check "fork joined before runner pulse" (Option.is_some joined.joined && submitted.id = joined.id);
+  let file = Filename.concat (Filename.concat base_path ".masc") S.database_filename in
+  let forks_before = sqlite_query_int64 file "SELECT COUNT(*) FROM forks" in
+  let events_before = sqlite_query_int64 file "SELECT COUNT(*) FROM fork_events" in
+  let io_calls = ref 0 and fail_next_io = ref false and errors = ref [] in
+  let io : R.io =
+    { run =
+        (fun f ->
+          let result =
+            if !fail_next_io then (
+              fail_next_io := false;
+              let parked = file ^ ".parked" in
+              Unix.rename file parked;
+              Fun.protect ~finally:(fun () -> Unix.rename parked file) f)
+            else f ()
+          in
+          incr io_calls;
+          result)
+    }
+  in
+  let hooks : R.hooks =
+    { now = Unix.gettimeofday
+    ; io
+    ; active_owner = (fun ~keeper:_ -> Some { trace; uid = None; current = (fun () -> true) })
+    ; capture = (fun _ -> Alcotest.fail "unexpected capture")
+    ; panel = (fun ~owner:_ ~same_station:_ _ -> Alcotest.fail "unexpected panel")
+    ; prepare = (fun ~owner:_ _ -> Alcotest.fail "unexpected prepare")
+    ; deliver = (fun _ ~receipt:_ -> Alcotest.fail "unexpected deliver")
+    ; observe = (fun _ -> None)
+    ; error = (fun ~keeper:_ detail -> errors := detail :: !errors)
+    }
+  in
+  let wait_for count =
+    while !io_calls < count do
+      Eio.Fiber.yield ()
+    done;
+    Eio.Fiber.yield ()
+  in
+  Eio.Switch.run (fun sw ->
+    let runner = R.start ~sw db hooks in
+    wait_for 2;
+    Alcotest.(check int) "initial pulse invokes maintain and owners" 2 !io_calls;
+    R.signal runner;
+    wait_for 3;
+    Alcotest.(check int) "signal skips maintain and invokes only owners" 3 !io_calls;
+    R.pulse runner;
+    wait_for 5;
+    Alcotest.(check int) "pulse invokes maintain and owners" 5 !io_calls;
+    Alcotest.(check int) "healthy pulse emits no errors" 0 (List.length !errors);
+    fail_next_io := true;
+    R.pulse runner;
+    wait_for 7;
+    Alcotest.(check int) "failed maintain reports once and discovery continues" 1 (List.length !errors));
+  Alcotest.(check int64) "runner pulse keeps all fork tickets" forks_before
+    (sqlite_query_int64 file "SELECT COUNT(*) FROM forks");
+  Alcotest.(check int64) "runner pulse keeps all fork events" events_before
+    (sqlite_query_int64 file "SELECT COUNT(*) FROM fork_events");
+  check "fork row remains readable and joined"
+    (Option.is_some (load db joined.id).joined && stored (S.pending db) = [])
+;;
+
 let () = match Array.to_list Sys.argv with
 | [_;"--station"] -> with_workspace station ()
 | [_;"--fork-emit";root] -> Eio_main.run (fun _ -> emit root)
@@ -447,5 +630,8 @@ let () = match Array.to_list Sys.argv with
                 case "independent admission before earlier sibling" reverse;
                 case "late confirmation after outbox retirement" late_confirmation;
                 case "producer restart with pending parent" (lost_ack ~consumed:false);
-                case "producer restart after consumption" (lost_ack ~consumed:true)]]
+                case "producer restart after consumption" (lost_ack ~consumed:true)];
+     "sqlite", [case "world memory auto_vacuum and query indexes" world_memory_indexes_and_auto_vacuum;
+                case "fork store auto_vacuum and non-destructive maintain" fork_sqlite_auto_vacuum_and_maintain;
+                case "runner pulse maintains best-effort without deleting rows" runner_pulse_maintains_without_deleting_rows]]
 ;;

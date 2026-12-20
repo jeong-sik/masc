@@ -47,11 +47,10 @@
 곡명과 길이가 같거나 예전 자동 검색 결과가 남아 있어도 다른 음원으로 전환하지 않습니다.
 설정을 읽지 못하거나 원곡 길이를 확인할 수 없으면 대체 음원은 제외합니다.
 
-진행자도 곡을 고를 때 같은 녹음을 함께 적을 수 있습니다(`same_recording`).
-Apple Music 과 YouTube 에서 하나씩, 검색에 나온 곡만 적습니다.
-방송국은 그 곡이 나가는 동안에만 이 짝을 씁니다.
-길이 차이는 `[station]` 의 `same_recording_seconds`(기본 1초)까지 받습니다.
-Apple Music 을 연결한 청취자는 YouTube 곡 대신 이 짝을 듣습니다.
+서버는 Apple Music Catalog API(ISRC), Spotify Web API(`external_ids.isrc`), YouTube 공식/Topic(`yt-dlp` 구조화 메타데이터)을 백그라운드에서 자동 연결해 `recording_links`와 `recording_resolutions`에 저장합니다.
+라이브·커버·노래방·리믹스·어쿠스틱·인스트루멘털 같은 판본은 제외하고, 실측 길이 차이가 5초 이내인 경우에만 같은 녹음으로 묶습니다.
+자동 연결은 `local`·`vault` 파일을 노출하지 않으며, 운영자의 명시적 `[[recordings]]` 설정이 있으면 그 설정이 우선합니다.
+`/on-air` 응답은 외부 API를 기다리지 않고 백그라운드 조회만 예약하며, 연결이 완료되면 `alternatives_ready` 이벤트로 알립니다.
 
 **방송국 음원**은 방송국이 제공하는 음원을 먼저 찾습니다. 다른 연주곡을 대신 틀 때는 지금 들리는
 제목과 원래 곡을 함께 표시합니다. 이 선택은 내 재생기에만 적용됩니다.

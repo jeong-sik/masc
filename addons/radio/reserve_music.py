@@ -409,6 +409,8 @@ class MusicReserve:
                 continue
             pick = self.prepared.pop(ch.id, None) or self.aside.get(ch.id)
             self.aside.pop(ch.id, None)
+            if pick and pick.recording and pick.recording.track_id:
+                air._notify_track_queued(pick.recording.track_id)
             # A presenter who speaks often closes each opening within seconds.
             # Voice one introduction and keep it for the next opening it fits.
             if pick and (again := self._reopen(air, ch, pick, opening, now)):
@@ -567,6 +569,7 @@ class MusicReserve:
             store.record_station_play(started, "reserve", None, opening.deadline)
             if opening.question:
                 store.reserve_before_panel(ch.id, opening.question, track["id"])
+        air._notify_track_queued(song.track_id)
         return started
 
 

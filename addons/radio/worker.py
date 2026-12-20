@@ -110,7 +110,6 @@ from daily_studio import daily_loop
 from traffic import traffic_loop
 from weather_desk import weather_loop
 from store import LIVE_ONLY_SIGNALS, MAX_SEED_BYTES, RadioStore
-import same_recording
 from voice import DialogueChime, DialogueModel, DialogueVoices, HandoverTone, VoiceSynthesizer
 from voice_desk import VoiceDesk
 
@@ -156,13 +155,6 @@ ALLOW_STATION_MUSIC = {
         "scripted picks and replacements. A wording edit keeps "
         "the choice. After reselect, opt in again for the new recording if appropriate."
     ),
-}
-SAME_RECORDING = {
-    "type": "array", "items": {**STR, "maxLength": same_recording.ID_MAX_LEN},
-    "minItems": 1, "maxItems": same_recording.MAX_IDS,
-    "description": "Catalog IDs from radio_search of this same recording on Apple Music or YouTube, one per "
-                   "service. Apple Music listeners hear it in place of your pick. Omit live, video or "
-                   "remastered versions unless you are sure they are this recording.",
 }
 BREAK_NOTE = {
     **STR, "maxLength": 600,
@@ -340,7 +332,6 @@ TOOL_SPECS = {
                 "panel_report": PANEL_REPORT,
                 "listen_for": {**STR, "maxLength": 180}, "drop_listen_for": BOOL,
                 "break_note": BREAK_NOTE, "drop_invitation": BOOL, "drop_track": BOOL, "replacement_track_id": STR,
-                "same_recording": SAME_RECORDING,
                 "allow_station_music": ALLOW_STATION_MUSIC, "self_review": SELF_REVIEW},
                ("script_id", "revision", "text", "consent")),
     ),
@@ -461,7 +452,6 @@ TOOL_SPECS = {
             "consent": BOOL,
             "channel": STR,
             "track_id": STR,
-            "same_recording": SAME_RECORDING,
             "listen_for": {**STR, "maxLength": 180},
             "break_note": BREAK_NOTE,
             "self_review": SELF_REVIEW,
@@ -484,7 +474,6 @@ TOOL_SPECS = {
         "An intro accepts {song} and {previous_song} as in radio_speak and requires consent=true.",
         closed({
             "track_id": STR,
-            "same_recording": SAME_RECORDING,
             "channel": STR,
             "queue_revision": QUEUE_REVISION,
             "intro": {**STR, "maxLength": 600},
@@ -563,7 +552,6 @@ TOOL_SPECS = {
             "consent": BOOL,
             "text": {**STR, "maxLength": 600},
             "track_id": STR,
-            "same_recording": SAME_RECORDING,
             "listen_for": {**STR, "maxLength": 180},
             "reason": {**STR, "maxLength": 160},
         }, ("offer_id", "decision")),
@@ -1223,9 +1211,10 @@ class RadioWorker:
             raise Refusal("channel_disabled", "The channel is disabled")
         self.air.check_queue(actor, ch_id, float(self.air.clock()), revision)
         if compare is None:
-            choices = self._song_choices(tracks, files, ch_id)
-            return {"query": q, "channel": ch_id, "count": len(tracks),
-                    "tracks": [choices[t["id"]] for t in tracks]}
+            if self._can_cross_link():
+                await self._cross_link_top(tracks[:5], st.country)
+            unified = self._unified_song_choices(tracks, files, ch_id)
+            return {"query": q, "channel": ch_id, "count": len(unified), "tracks": unified}
         # The faster search may now have an obsolete label, play count
         # or reservation. Project both pages from the same final read.
         now = float(self.air.clock())
@@ -1249,12 +1238,15 @@ class RadioWorker:
             preferred = {tid for tid, sources in options.items() if sources}
         first, second = [pool.select(query, page, fresh, preferred, missing, lim)
                          for query, page, pool in zip(queries, pages, pools)]
-        choices = self._song_choices(first + second, files, ch_id)
+        if self._can_cross_link():
+            await self._cross_link_top((first + second)[:6], st.country)
+        first_choices = self._unified_song_choices(first, files, ch_id)
+        second_choices = self._unified_song_choices(second, files, ch_id)
 
         def response(query, rows):
-            return {"query": query, "count": len(rows), "tracks": [choices[t["id"]] for t in rows]}
+            return {"query": query, "count": len(rows), "tracks": rows}
 
-        result = {"channel": ch_id, **response(q, first), "comparison": response(compare, second)}
+        result = {"channel": ch_id, **response(q, first_choices), "comparison": response(compare, second_choices)}
         ch = station.channel(ch_id)
         if actor and (context := self.air.scripts.music_context(ch, actor, now)):
             # Returning from a guest can make an existing offer readable
@@ -1265,6 +1257,96 @@ class RadioWorker:
                     context["music_offer"] = offer
             result["music_context"] = context
         return result
+
+    def _can_cross_link(self) -> bool:
+        return bool(
+            self.search.allow_live_network
+            and (self.search.has_apple_credentials() or self.search.has_spotify_credentials() or self.search.yt_dlp)
+        )
+
+    async def _cross_link_top(self, tracks: list[dict], country: str, *, timeout: float = 4.0) -> None:
+        todo = [
+            t["id"]
+            for t in tracks
+            if t.get("source") in (TrackSource.APPLE_MUSIC, TrackSource.SPOTIFY, TrackSource.YOUTUBE)
+            and not self.store.is_resolution_fresh(t["id"])
+        ]
+        if not todo:
+            return
+        unavailable = self.config.recording_access.unavailable_youtube_embeds
+        try:
+            await asyncio.wait_for(
+                asyncio.gather(
+                    *(
+                        self.search.resolve_track_bundle_async(
+                            tid, country=country, unavailable_youtube=unavailable
+                        )
+                        for tid in dict.fromkeys(todo)
+                    ),
+                    return_exceptions=True,
+                ),
+                timeout=timeout,
+            )
+        except TimeoutError:
+            LOG.debug("Cross-linking top search candidates timed out after %.1fs", timeout)
+
+    def _unified_song_choices(self, tracks: list[dict], files: AutomaticFiles, channel: str) -> list[dict]:
+        if not tracks:
+            return []
+        ids = [t["id"] for t in tracks]
+        keys = self.store.recording_keys_by_track(ids)
+        linked = self.store.linked_recordings_by_track(ids)
+        groups: list[list[dict]] = []
+        group_index: dict[str, int] = {}
+        for tr in tracks:
+            rkey = keys.get(tr["id"])
+            if rkey is not None and rkey in group_index:
+                groups[group_index[rkey]].append(tr)
+            else:
+                if rkey is not None:
+                    group_index[rkey] = len(groups)
+                groups.append([tr])
+        all_rows: dict[str, dict] = {t["id"]: t for t in tracks}
+        for sibs in linked.values():
+            for sib in sibs:
+                all_rows.setdefault(sib["id"], sib)
+        sources = self.store.auto_sources(list(all_rows.values()), self.config.recording_access, file_ready=files.ready)
+        plays = airplay.selections(self.store, self.config.station, channel, float(self.air.clock()), tracks)
+        unified: list[dict] = []
+        for group in groups:
+            primary = group[0]
+            sibs = linked.get(primary["id"], [])
+            members = list(group) + [s for s in sibs if s["id"] not in {g["id"] for g in group}]
+            recordings: dict[str, str] = {}
+            isrc: str | None = primary.get("isrc")
+            album: str = primary.get("album") or ""
+            release_year = primary.get("release_year")
+            merged_auto: list[str] = []
+            for m in members:
+                if m["source"] not in recordings:
+                    recordings[m["source"]] = m["id"]
+                if not isrc and m.get("isrc"):
+                    isrc = m["isrc"]
+                if not album and m.get("album"):
+                    album = m["album"]
+                if release_year is None and m.get("release_year") is not None:
+                    release_year = m["release_year"]
+                for src in sources.get(m["id"], ()):
+                    if src not in merged_auto:
+                        merged_auto.append(src)
+            entry = {
+                **keeper_track(primary),
+                "album": album,
+                "isrc": isrc,
+                "providers": sorted(recordings.keys()),
+                "recordings": dict(sorted(recordings.items())),
+                "auto_sources": merged_auto,
+                "airplay": plays[primary["id"]],
+            }
+            if release_year is not None:
+                entry["release_year"] = release_year
+            unified.append(entry)
+        return unified
 
     def _song_choices(self, tracks: list[dict], files: AutomaticFiles, channel: str) -> dict[str, dict]:
         sources = self.store.auto_sources(tracks, self.config.recording_access, file_ready=files.ready)
@@ -2791,9 +2873,8 @@ class RadioWorker:
             note = fields(args["self_review"], SELF_REVIEW["required"])
             self_review = {"voice_segment_id": token(note["voice_segment_id"]),
                            "observation": plain(note["observation"]), "change": plain(note["change"])}
-        allow_station_music = (require_bool(args["allow_station_music"], "allow_station_music")
+        allow_station_music: bool | None = (require_bool(args["allow_station_music"], "allow_station_music")
                                if "allow_station_music" in args else None)
-        same = same_recording.parse_ids(args["same_recording"]) if "same_recording" in args else None
         revision = require_str(args["queue_revision"], "queue_revision") if "queue_revision" in args else None
 
         st = self.config.station
@@ -2854,7 +2935,6 @@ class RadioWorker:
                     drop_listen_for=require_bool(args.get("drop_listen_for", False), "drop_listen_for"),
                     replacement_track_id=require_str(args["replacement_track_id"], "replacement_track_id")
                     if "replacement_track_id" in args else None,
-                    same_recording=same,
                 )
             else:
                 result = self.air.scripts.cancel(actor, sid, revision)
@@ -2946,7 +3026,7 @@ class RadioWorker:
                     panel_reply_id=token(args["panel_reply_id"]) if "panel_reply_id" in args else None,
                     self_review=self_review,
                     break_note=break_note, report=report, allow_station_music=allow_station_music,
-                    queue_revision=revision, same_recording=same,
+                    queue_revision=revision,
                     mark_effect=mark_effect,
                 )
 
@@ -2960,7 +3040,7 @@ class RadioWorker:
                     actor=actor, track_id=track_id, channel=ch_id, intro=intro, queue_revision=revision,
                     break_note=break_note, allow_station_music=allow_station_music,
                     delivery=Delivery(require_enum(args["delivery"], "delivery", set(Delivery))) if "delivery" in args else None,
-                    consent=consent, request_id=request_id, same_recording=same, mark_effect=mark_effect,
+                    consent=consent, request_id=request_id, mark_effect=mark_effect,
                 )
 
             case "radio_inbox":
@@ -3035,7 +3115,6 @@ class RadioWorker:
                     track_id=track_id,
                     listen_for=listen_for,
                     reason=reason,
-                    same_recording=same,
                     mark_effect=mark_effect,
                 )
 
@@ -3980,12 +4059,19 @@ async def run_station(args, sock):
         if config.seed_library_path and config.seed_library_path.exists():
             store.seed_library(config.seed_library_path)
 
+        apple_origin = (
+            (args.origin or f"http://127.0.0.1:{args.web_port}")
+            if args.web_port
+            else config.station.outlet
+        )
         search = TrackSearcher(
             store,
             music_dir=args.music_dir,
             allow_youtube=not args.no_youtube,
             allow_live_network=True,
             spotify_toml=args.spotify_toml or config.spotify_path,
+            apple_token_file=args.apple_music_token_file,
+            apple_origin=apple_origin,
         )
         if args.music_dir:
             await search.scan_local_music_async()
@@ -4033,6 +4119,30 @@ async def run_station(args, sock):
             vault_file_fn=hub.vault.file_path_async,
             spotify_sync=spotify if args.local_audio else None,
         )
+        def _on_track_queued(track_id: str) -> None:
+            if not search.allow_live_network or store.is_resolution_fresh(track_id):
+                return
+            if not (search.has_apple_credentials() or search.has_spotify_credentials() or search.yt_dlp):
+                return
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                return
+
+            async def _resolve() -> None:
+                try:
+                    await search.resolve_track_bundle_async(
+                        track_id,
+                        country=config.station.country,
+                        unavailable_youtube=config.recording_access.unavailable_youtube_embeds,
+                    )
+                except Exception:
+                    LOG.debug("Queued track resolution failed for %s", track_id, exc_info=True)
+
+            task = loop.create_task(_resolve())
+            search._bg_tasks.add(task)
+            task.add_done_callback(search._bg_tasks.discard)
+
         air = AirEngine(
             store,
             config,
@@ -4046,6 +4156,7 @@ async def run_station(args, sock):
             wired_outputs=wired_outputs,
             installation=args.installation,
             stage_active_fn=hub.stage.has_audio,
+            on_track_queued=_on_track_queued,
         )
         sync_feeds(air, args.data_dir)
         await air.music.refresh()
@@ -4059,6 +4170,15 @@ async def run_station(args, sock):
         worker = RadioWorker(store, config, search, air, hub=hub, max_reply_bytes=args.max_reply_bytes,
                              receiver=receiver)
         air.reconcile_on_boot()
+        for ch in config.station.channels:
+            if not ch.enabled:
+                continue
+            cur = store.current_segment(ch.id)
+            if cur and cur.get("track_id"):
+                _on_track_queued(cur["track_id"])
+            for qseg in store.queued_segments(ch.id, limit=20):
+                if qseg.get("track_id"):
+                    _on_track_queued(qseg["track_id"])
 
         if args.web_port:
             try:
@@ -4120,6 +4240,11 @@ async def run_station(args, sock):
                     await air.shutdown()
                 except Exception as exc:
                     LOG.warning("Air engine shutdown failed: %s", exc)
+            if search is not None:
+                try:
+                    await search.cancel_background_tasks()
+                except Exception as exc:
+                    LOG.warning("Search background task shutdown failed: %s", exc)
         finally:
             try:
                 if spotify is not None:

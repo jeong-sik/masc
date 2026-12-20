@@ -127,26 +127,11 @@ let supersede_edge g ~old_edge_id ~replacement ~superseded_at =
              (match validate_edge g replacement with
               | Error _ as err -> err
               | Ok next_edge ->
-                  let closed_valid_to =
-                    match old_edge.valid_to with
-                    | Some vt
-                      when Int64.compare vt next_edge.valid_from <= 0 ->
-                        Some vt
-                    | Some _ | None ->
-                        if
-                          Int64.compare
-                            next_edge.valid_from
-                            old_edge.valid_from
-                          >= 0
-                        then Some next_edge.valid_from
-                        else Some old_edge.valid_from
-                  in
+                  (* Preserve old_edge.valid_to verbatim so historical queries
+                     at observed_at < superseded_at still observe the original
+                     world-validity interval. *)
                   let retired_old =
-                    {
-                      old_edge with
-                      valid_to = closed_valid_to;
-                      superseded_at = Some superseded_at;
-                    }
+                    { old_edge with superseded_at = Some superseded_at }
                   in
                   let edges =
                     g.edges
@@ -162,7 +147,55 @@ let supersede_edge g ~old_edge_id ~replacement ~superseded_at =
                         :: g.supersession_links;
                     }))
 
-let is_edge_active_at ~valid_at ~observed_at (e : edge) =
+let build_supersession_index supersession_links =
+  List.fold_left
+    (fun acc (newer_id, older_id) ->
+      let existing =
+        match String_map.find_opt older_id acc with
+        | None -> []
+        | Some ids -> ids
+      in
+      String_map.add older_id (newer_id :: existing) acc)
+    String_map.empty
+    supersession_links
+
+let supersession_upper_bound g supersession_index ~observed_at (e : edge) =
+  let min_opt a b =
+    match (a, b) with
+    | None, x | x, None -> x
+    | Some x, Some y -> Some (if Int64.compare x y <= 0 then x else y)
+  in
+  let rec walk visited bound current =
+    match current.superseded_at with
+    | None -> bound
+    | Some st ->
+        if Int64.compare observed_at st < 0 then bound
+        else
+          let next_ids =
+            match String_map.find_opt current.edge_id supersession_index with
+            | None -> []
+            | Some ids -> ids
+          in
+          List.fold_left
+            (fun acc next_id ->
+              if String_set.mem next_id visited then acc
+              else
+                match String_map.find_opt next_id g.edges with
+                | None -> acc
+                | Some next_edge ->
+                    let candidate =
+                      if Int64.compare next_edge.valid_from e.valid_from >= 0
+                      then next_edge.valid_from
+                      else e.valid_from
+                    in
+                    let acc = min_opt acc (Some candidate) in
+                    walk (String_set.add next_id visited) acc next_edge)
+            bound
+            next_ids
+  in
+  walk (String_set.singleton e.edge_id) None e
+
+let is_edge_active_at ~valid_at ~observed_at ~supersession_bound (e : edge) =
   let valid_started = Int64.compare e.valid_from valid_at <= 0 in
   let valid_not_ended =
     match e.valid_to with
@@ -171,16 +204,24 @@ let is_edge_active_at ~valid_at ~observed_at (e : edge) =
   in
   let recorded_by_then = Int64.compare e.recorded_at observed_at <= 0 in
   let not_superseded_by_then =
-    match e.superseded_at with
+    match supersession_bound with
     | None -> true
-    | Some st -> Int64.compare observed_at st < 0
+    | Some bound -> Int64.compare valid_at bound < 0
   in
   valid_started && valid_not_ended && recorded_by_then && not_superseded_by_then
 
 let query_active_as_of g ~valid_at ~observed_at =
+  let supersession_index = build_supersession_index g.supersession_links in
   String_map.bindings g.edges
   |> List.filter_map (fun (_id, e) ->
-       if is_edge_active_at ~valid_at ~observed_at e then Some e else None)
+       let supersession_bound =
+         if Int64.compare e.recorded_at observed_at <= 0 then
+           supersession_upper_bound g supersession_index ~observed_at e
+         else None
+       in
+       if is_edge_active_at ~valid_at ~observed_at ~supersession_bound e then
+         Some e
+       else None)
 
 let bfs_neighborhood g ~root_id ~max_hops ~valid_at ~observed_at =
   let active_edges = query_active_as_of g ~valid_at ~observed_at in

@@ -7,8 +7,12 @@
     - World validity interval: `[valid_from, valid_to)`
     - Ledger transaction interval: `[recorded_at, superseded_at)`
 
-    Conflicting or updated knowledge never overwrites prior edges; `supersede_edge`
-    closes the prior belief and links the replacement via an explicit lineage. *)
+    Conflicting or updated knowledge never overwrites prior edges or their
+    original `[valid_from, valid_to)` interval; `supersede_edge` records
+    `superseded_at` and links the replacement via an explicit lineage.
+    `query_active_as_of` applies the replacement's validity bound only when
+    `observed_at >= superseded_at` (following chained supersessions that are
+    likewise in effect at `observed_at`). *)
 
 type node_kind =
   | Node_corporation

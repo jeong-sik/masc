@@ -140,6 +140,11 @@ and patchbay_event = {
   pe_sentence : string;
   (* What happened to which Task or Goal and who did it, as written when the
      event was routed. Not part of the row's identity. *)
+  pe_operator_summary : string option;
+  (* Natural Korean operator summary for waiting inventory display, kept apart
+     from the English [pe_sentence] the Keeper reads. [None] for rows written
+     before this field existed or constructed without one. Not part of the
+     row's identity. *)
   pe_outcome : string option;
   (* What a deliberation concluded, or the reason a check ended with, when
      the event is that end. Not part of the row's identity. *)

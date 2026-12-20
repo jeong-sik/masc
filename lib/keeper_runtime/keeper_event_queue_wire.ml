@@ -359,7 +359,7 @@ let payload_to_yojson = function
             (Masc_domain.completion_authority_actor outcome.to_authority) )
       ]
   | Patchbay_event event ->
-    `Assoc
+    let base_fields =
       [ "kind", `String "patchbay_event"
       ; "event_id", `String event.pe_event_id
       ; "sentence", `String event.pe_sentence
@@ -374,6 +374,13 @@ let payload_to_yojson = function
                  ])
             event.pe_cue )
       ]
+    in
+    let fields =
+      match event.pe_operator_summary with
+      | None -> base_fields
+      | Some summary -> base_fields @ [ "operator_summary", `String summary ]
+    in
+    `Assoc fields
 
 let continuation_channel_field fields =
   let* json = required_field ~context:"stimulus.payload" "channel" fields in
@@ -866,6 +873,14 @@ let payload_of_yojson json =
     let* cr_channel = Keeper_continuation_channel.of_yojson channel in
     Ok (Check_run_finished { cr_run_id; cr_sentence; cr_channel })
   | "patchbay_event" ->
+    let* operator_summary, fields =
+      match List.filter (fun (name, _) -> String.equal name "operator_summary") fields with
+      | [] -> Ok (None, fields)
+      | [ _, `Null ] -> Ok (None, List.remove_assoc "operator_summary" fields)
+      | [ _, `String value ] -> Ok (Some value, List.remove_assoc "operator_summary" fields)
+      | [ _, _ ] -> Error (Printf.sprintf "%s.operator_summary must be a string or null" context)
+      | _ :: _ :: _ -> Error (Printf.sprintf "%s has duplicate field operator_summary" context)
+    in
     let* () =
       exact_fields ~context
         ~expected:
@@ -893,6 +908,7 @@ let payload_of_yojson json =
       (Patchbay_event
          { pe_event_id = event_id
          ; pe_sentence = sentence
+         ; pe_operator_summary = operator_summary
          ; pe_outcome = outcome
          ; pe_operator_authority = operator_authority
          ; pe_cue = cue

@@ -501,7 +501,7 @@ let test_fork_delivery_protects_one_source () =
       let carried =
         let event : Q.patchbay_event =
           { pe_event_id = "webhook:" ^ String.make 64 'd'; pe_sentence = "queued for the next tick"
-          ; pe_outcome=None; pe_operator_authority=false; pe_cue=None } in
+          ; pe_operator_summary=None; pe_outcome=None; pe_operator_authority=false; pe_cue=None } in
         Q.{post_id=patchbay_event_post_id event; urgency=Low; arrived_at=5.;
            payload=Patchbay_event event} in
       (match Keeper_registry_event_queue.enqueue_stimulus_once_durable_result
@@ -624,7 +624,7 @@ let test_panel_claim_survives_ordinary_redelivery () =
     let store = Store.open_store ~directory |> Result.get_ok in
     let panel event : Q.stimulus =
       {post_id="webhook:" ^ event; urgency=Immediate; arrived_at=1.;
-       payload=Patchbay_event {pe_event_id=event; pe_sentence="one invitation"; pe_cue=None;
+       payload=Patchbay_event {pe_event_id=event; pe_sentence="one invitation"; pe_operator_summary=None; pe_cue=None;
                               pe_operator_authority=false; pe_outcome=None}} in
     let event = "webhook:" ^ String.make 64 'a' in
     let source = panel event and regular = panel ("webhook:" ^ String.make 64 'b') in
@@ -797,6 +797,7 @@ let test_patchbay_during_proactive_warmup () =
     let event : Q.patchbay_event =
       { pe_event_id = "webhook:" ^ String.make 64 id
       ; pe_sentence = "The add-on live committed an output."
+      ; pe_operator_summary = None
       ; pe_outcome = None
       ; pe_operator_authority = false
       ; pe_cue
@@ -2334,7 +2335,7 @@ let test_checkpoint_preserves_results_and_services_successors () =
       ; Q.Task_outcome {to_task_id="approved-task";to_verification_id="approved";
                         to_producer=keeper_name;to_authority=authority}
       ; Q.Patchbay_event {pe_event_id="original-event";pe_sentence="original sentence";
-                         pe_outcome=None;pe_operator_authority=false;pe_cue=None} ] in
+                         pe_operator_summary=None;pe_outcome=None;pe_operator_authority=false;pe_cue=None} ] in
     let originals = List.mapi (fun index payload ->
       let post_id = Printf.sprintf "original-%d" index in
       let source : Q.stimulus = {post_id;urgency=Immediate;arrived_at=1.;payload} in

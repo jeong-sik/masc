@@ -235,6 +235,7 @@ let test_patchbay_event_opens_a_turn_by_its_cable_wake () =
     let event : Keeper_event_queue.patchbay_event =
       { pe_event_id = "ev-1"
       ; pe_sentence = "Task task-1 was submitted for verification by ana."
+      ; pe_operator_summary = None
       ; pe_outcome = None
       ; pe_operator_authority = false
       ; pe_cue = None

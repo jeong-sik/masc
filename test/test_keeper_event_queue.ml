@@ -472,6 +472,7 @@ let test_patchbay_event_wire_and_identity () =
   let event =
     { pe_event_id = "event-1"
     ; pe_sentence = "Task task-1 was approved by owner."
+    ; pe_operator_summary = Some "작업 task-1 검증 승인됨 (owner)."
     ; pe_outcome = Some "ship it"
     ; pe_operator_authority = true
     ; pe_cue = Some { cue_installation_id = "live"; cue_output_id = "return" }
@@ -496,6 +497,10 @@ let test_patchbay_event_wire_and_identity () =
       (string_field "event_id" payload);
     Alcotest.(check string) "wire sentence" event.pe_sentence
       (string_field "sentence" payload);
+    Alcotest.(check (option string)) "wire operator summary" event.pe_operator_summary
+      (match json_field "operator_summary" payload with
+       | Some (`String value) -> Some value
+       | _ -> None);
     Alcotest.(check bool) "wire operator authority" true
       (json_field "operator_authority" payload = Some (`Bool true));
     (match stimulus_of_yojson encoded with
@@ -506,6 +511,30 @@ let test_patchbay_event_wire_and_identity () =
      | Ok restored ->
        Alcotest.(check bool) "restart keeps the row and its urgency" true
          (to_list restored = [ source ])
+     | Error detail -> Alcotest.fail detail);
+    let without_summary_source =
+      { source with payload = Patchbay_event { event with pe_operator_summary = None } }
+    in
+    let without_summary_encoded = stimulus_to_yojson without_summary_source in
+    let without_summary_payload = match json_field "payload" without_summary_encoded with
+      | Some payload -> payload
+      | None -> Alcotest.fail "patchbay event without summary has no payload" in
+    Alcotest.(check bool) "None omits operator_summary on wire" true
+      (json_field "operator_summary" without_summary_payload = None);
+    (match stimulus_of_yojson without_summary_encoded with
+     | Ok decoded ->
+       Alcotest.(check bool) "omitted operator_summary decodes as None" true
+         (decoded = without_summary_source)
+     | Error detail -> Alcotest.fail detail);
+    let with_null_summary =
+      rewrite_payload_fields ~kind:"patchbay_event" ~label:"null operator_summary"
+        (fun fields -> ("operator_summary", `Null) :: List.remove_assoc "operator_summary" fields)
+        encoded
+    in
+    (match stimulus_of_yojson with_null_summary with
+     | Ok decoded ->
+       Alcotest.(check bool) "null operator_summary decodes as None" true
+         (decoded = without_summary_source)
      | Error detail -> Alcotest.fail detail);
     List.iter (fun (label, change) ->
       let malformed = rewrite_payload_fields ~kind:"patchbay_event" ~label change encoded in
@@ -518,12 +547,27 @@ let test_patchbay_event_wire_and_identity () =
       ; "a missing cue", List.remove_assoc "cue"
       ; "a cable id", (fun fields -> ("cable_id", `String "cable-1") :: fields)
       ; "a second sentence", (fun fields -> ("sentence", `String "other") :: fields)
+      ; "a non-string operator summary int",
+        (fun fields -> ("operator_summary", `Int 42) :: List.remove_assoc "operator_summary" fields)
+      ; "a non-string operator summary bool",
+        (fun fields -> ("operator_summary", `Bool true) :: List.remove_assoc "operator_summary" fields)
+      ; "a non-string operator summary array",
+        (fun fields -> ("operator_summary", `List []) :: List.remove_assoc "operator_summary" fields)
+      ; "a non-string operator summary object",
+        (fun fields -> ("operator_summary", `Assoc []) :: List.remove_assoc "operator_summary" fields)
+      ; "a duplicate operator summary",
+        (fun fields -> ("operator_summary", `String "duplicate") :: fields)
       ])
     [ Immediate; Normal; Low ];
   let reworded =
     { (row Low) with
       arrived_at = 2.
-    ; payload = Patchbay_event { event with pe_sentence = "Reworded." }
+    ; payload =
+        Patchbay_event
+          { event with
+            pe_sentence = "Reworded."
+          ; pe_operator_summary = Some "다른 문구."
+          }
     }
   in
   Alcotest.(check bool) "another wake and another wording are the same event" true

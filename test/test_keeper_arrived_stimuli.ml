@@ -513,6 +513,7 @@ let test_a_steer_row_admitted_during_a_turn_is_shown () =
         (Queue.Patchbay_event
            { pe_event_id = event_id
            ; pe_sentence = "The add-on live committed output return."
+           ; pe_operator_summary = None
            ; pe_outcome = None
            ; pe_operator_authority = false
            ; pe_cue = cue

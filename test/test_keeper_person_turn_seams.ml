@@ -752,6 +752,7 @@ let test_a2_2_person_turn_seams () =
             Eq.Patchbay_event
               { pe_event_id = "ev-1"
               ; pe_sentence = "Task task-1 was submitted for verification by ana."
+              ; pe_operator_summary = None
               ; pe_outcome = None
               ; pe_operator_authority = operator_authority
               ; pe_cue = None

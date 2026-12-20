@@ -1029,6 +1029,7 @@ let test_patchbay_event_has_own_prompt_layer () =
   let queued : Keeper_event_queue.patchbay_event =
     { pe_event_id = "ev-42"
     ; pe_sentence = sentence
+    ; pe_operator_summary = None
     ; pe_outcome = Some outcome
     ; pe_operator_authority = false
     ; pe_cue = None

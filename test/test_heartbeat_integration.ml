@@ -1515,6 +1515,7 @@ let test_fresh_lane_serves_immediate_patchbay_before_warmup () =
   let event : Keeper_event_queue.patchbay_event =
     { pe_event_id = "webhook:" ^ String.make 64 'b'
     ; pe_sentence = "The add-on live committed output desk."
+    ; pe_operator_summary = None
     ; pe_outcome = None
     ; pe_operator_authority = false
     ; pe_cue = None

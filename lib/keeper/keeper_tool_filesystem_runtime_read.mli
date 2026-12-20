@@ -14,7 +14,8 @@
     containment check to the first kind.
     [read_sandbox_raw_prefix] reads the first bytes of a file through the
     sandbox backend. Where a read reaches is settled by
-    {!Keeper_tool_call_endpoint.read_route}.
+    {!Keeper_tool_call_endpoint.plan_read}. A file outside both the tree and
+    the selected roots is refused before SSH preflight.
     [handle_read_file] runs one Read for a read authority and returns its tool
     outcome. [handle_read_file_with_outcome] and
     [handle_read_file_with_authority] fix that argument.

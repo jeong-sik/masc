@@ -66,11 +66,27 @@ type read_route =
   ; named : string option
   }
 
-let read_route ~config ~meta ~args captured =
+type read_plan =
+  { workspace_root : string option
+  ; declared_lookup :
+      path:string -> cwd:string option ->
+      (Keeper_sandbox_remote_lane.declared_lookup, string) result
+  ; acquire : unit -> (read_route, refusal) result
+  }
+
+let plan_read ~config ~(meta : keeper_meta) ~args captured =
   let open Result.Syntax in
+  let module Lane = Keeper_sandbox_remote_lane in
   let* requested = requested_of_call args in
   match captured, requested with
-  | Some _, None -> Ok { authority = captured; named = None }
+  | Some authority, None ->
+    Ok
+      { workspace_root = Some (Lane.read_authority_workspace_root authority)
+      ; declared_lookup = (fun ~path ~cwd ->
+          Lane.with_read_authority_endpoint authority ~config ~meta (fun _ ->
+            Ok (Lane.read_authority_declared_lookup_of_args authority ~path ~cwd)))
+      ; acquire = (fun () -> Ok { authority = captured; named = None })
+      }
   | Some _, Some requested ->
     Error
       { class_ = Tool_result.Policy_rejection
@@ -81,16 +97,31 @@ let read_route ~config ~meta ~args captured =
       }
   | None, _ ->
     let* declaration = resolve ~config ~meta ~requested in
-    let named =
-      another_endpoint ~base_path:config.base_path ~keeper_name:meta.name requested
-    in
-    (match declaration with
-     | None -> Ok { authority = None; named }
-     | Some declaration ->
-       Keeper_sandbox_remote_lane.ssh_read_authority ~config ~meta declaration
-       |> Result.map (fun authority -> { authority = Some authority; named })
-       |> Result.map_error (fun detail ->
-         { class_ = Tool_result.Dependency_unavailable; detail }))
+    match declaration with
+    | None ->
+      Ok
+        { workspace_root = None
+        ; declared_lookup = (fun ~path:_ ~cwd:_ -> Ok Lane.Not_an_endpoint_spelling)
+        ; acquire = (fun () -> Ok { authority = None; named = None })
+        }
+    | Some declaration ->
+      let named = another_endpoint ~base_path:config.base_path ~keeper_name:meta.name requested in
+      let workspace_root =
+        Keeper_sandbox_remote.keeper_root ~remote_root:declaration.remote_root ~keeper_name:meta.name in
+      Ok
+        { workspace_root = Some workspace_root
+        ; declared_lookup = (fun ~path ~cwd ->
+            Ok (Lane.declared_lookup_of_endpoint declaration ~path ~cwd))
+        ; acquire = (fun () ->
+            Lane.ssh_read_authority ~config ~meta declaration
+            |> Result.map (fun authority -> { authority = Some authority; named })
+            |> Result.map_error (fun detail ->
+              { class_ = Tool_result.Dependency_unavailable; detail }))
+        }
+;;
+
+let read_route ~config ~meta ~args captured =
+  Result.bind (plan_read ~config ~meta ~args captured) (fun plan -> plan.acquire ())
 ;;
 
 type write_route =

@@ -143,11 +143,14 @@ let resolve_read_file_cwd ~(config : Workspace.config) ~(meta : keeper_meta) ~cw
    which is already the endpoint's own name. *)
 type read_file_target =
   | Keeper_tree_file of Keeper_alerting_path.confined_path
-  | Declared_endpoint_file of string
+  | Declared_endpoint_file of
+      { path : string
+      ; tree_refusal : Keeper_alerting_path.path_refusal
+      }
 
 let read_file_target_path = function
   | Keeper_tree_file confined -> Keeper_alerting_path.confined_host_path confined
-  | Declared_endpoint_file path -> path
+  | Declared_endpoint_file { path; _ } -> path
 ;;
 
 (* The host containment check guards a name in the keeper's bookkeeping tree.
@@ -161,18 +164,16 @@ let check_read_file_target ~config ~meta = function
 ;;
 
 let resolve_read_file_target
-      ?endpoint_error
-      ~read_authority
+      ~(plan : (Keeper_tool_call_endpoint.read_plan, Keeper_tool_call_endpoint.refusal) result)
       ~(config : Workspace.config)
       ~(meta : keeper_meta)
       ~(args : Yojson.Safe.t)
       ~(raw_path : string)
       ()
   =
-  let args, raw_path = match read_authority with
-    | None -> args, raw_path
-    | Some authority ->
-      let remote_workspace_root = Keeper_sandbox_remote_lane.read_authority_workspace_root authority in
+  let args, raw_path = match plan with
+    | Error _ | Ok { workspace_root = None; _ } -> args, raw_path
+    | Ok { workspace_root = Some remote_workspace_root; _ } ->
       ( Keeper_workspace_namespace.project_file_args ~remote_workspace_root ~config ~meta args
       , Keeper_workspace_namespace.project_input ~remote_workspace_root ~config ~meta raw_path ) in
   let cwd = string_opt_nonempty "cwd" args in
@@ -193,32 +194,29 @@ let resolve_read_file_target
       (* Only what the keeper's own tree refused may be a path under the
          endpoint's declared roots (#38593). Everything the tree accepts keeps
          the meaning it had, however a declared root is spelled. *)
-      let unresolved_or refused =
-        match endpoint_error with
-        | Some endpoint_error ->
-          Keeper_alerting_path.endpoint_unresolved ~tree_refusal:refusal ~endpoint_error
-        | None -> refused
-      in
-      (match
-         (match read_authority with
-          | None -> Keeper_sandbox_remote_lane.declared_endpoint_lookup_of_args ~config ~meta ~path:raw_path ~cwd
-          | Some authority ->
-            Keeper_sandbox_remote_lane.with_read_authority_endpoint authority ~config ~meta
-              (fun _ -> Ok (Keeper_sandbox_remote_lane.read_authority_declared_lookup_of_args authority ~path:raw_path ~cwd)))
-       with
-       | Ok (Keeper_sandbox_remote_lane.Declared_path endpoint_path) -> Ok (Declared_endpoint_file endpoint_path)
-       | Ok Keeper_sandbox_remote_lane.Not_an_endpoint_spelling ->
-         Error (Read_path_error (unresolved_or refusal))
-       | Ok (Keeper_sandbox_remote_lane.Outside_declared_roots { declared_roots }) ->
-         Error
-           (Read_path_error
-              (unresolved_or
-                 (Keeper_alerting_path.outside_declared_roots ~tree_refusal:refusal ~declared_roots)))
-       | Error resolution_error ->
-         let endpoint_error = Option.value endpoint_error ~default:resolution_error in
-         Error
-           (Read_path_error
-              (Keeper_alerting_path.endpoint_unresolved ~tree_refusal:refusal ~endpoint_error))))
+      let lookup = match plan with
+        | Error { detail; _ } -> Error detail
+        | Ok plan -> plan.declared_lookup ~path:raw_path ~cwd in
+      match lookup with
+      | Ok (Keeper_sandbox_remote_lane.Declared_path path) ->
+        Ok (Declared_endpoint_file { path; tree_refusal = refusal })
+      | Ok Keeper_sandbox_remote_lane.Not_an_endpoint_spelling -> Error (Read_path_error refusal)
+      | Ok (Keeper_sandbox_remote_lane.Outside_declared_roots { declared_roots }) ->
+        Error (Read_path_error
+          (Keeper_alerting_path.outside_declared_roots ~tree_refusal:refusal ~declared_roots))
+      | Error endpoint_error ->
+        Error (Read_path_error
+          (Keeper_alerting_path.endpoint_unresolved ~tree_refusal:refusal ~endpoint_error)))
+;;
+
+let acquire_target (plan : Keeper_tool_call_endpoint.read_plan) target =
+  match plan.acquire (), target with
+  | Ok route, _ -> Ok route
+  | Error error, Keeper_tree_file _ -> Error error
+  | Error error, Declared_endpoint_file { tree_refusal; _ } ->
+    let refusal = Keeper_alerting_path.endpoint_unresolved
+        ~tree_refusal ~endpoint_error:error.detail in
+    Error { error with detail = refusal.message }
 ;;
 
 (* A Read that did not return content says whose it is to fix: a path, limit
@@ -236,17 +234,9 @@ type read_file_attempt =
 
 let read_sandbox_raw_prefix ?read_authority ?turn_sandbox_factory ~config ~meta ~path ?cwd ~max_bytes () =
   let args = `Assoc (match cwd with None -> [] | Some cwd -> [ "cwd", `String cwd ]) in
-  let* read_authority =
-    match Keeper_tool_call_endpoint.read_route ~config ~meta ~args read_authority with
-    | Ok { Keeper_tool_call_endpoint.authority; named = _ } -> Ok authority
-    | Error { Keeper_tool_call_endpoint.detail; class_ = _ } ->
-      (match resolve_read_file_target ~endpoint_error:detail ~read_authority:None ~config ~meta ~args ~raw_path:path () with
-       | Error (Read_path_error refusal) ->
-         Error (Keeper_sandbox_read_backend.Read_refused refusal.Keeper_alerting_path.message)
-       | Ok _ -> Error (Keeper_sandbox_read_backend.Read_failed detail))
-  in
+  let plan = Keeper_tool_call_endpoint.plan_read ~config ~meta ~args read_authority in
   let* read_target =
-    resolve_read_file_target ~read_authority ~config ~meta ~args ~raw_path:path ()
+    resolve_read_file_target ~plan ~config ~meta ~args ~raw_path:path ()
     |> Result.map_error (fun (Read_path_error refusal) ->
            Keeper_sandbox_read_backend.Read_refused refusal.Keeper_alerting_path.message)
   in
@@ -254,6 +244,11 @@ let read_sandbox_raw_prefix ?read_authority ?turn_sandbox_factory ~config ~meta 
     check_read_file_target ~config ~meta read_target
     |> Result.map_error (fun (refusal : Keeper_alerting_path.path_refusal) ->
            Keeper_sandbox_read_backend.Read_refused refusal.message)
+  in
+  let* { Keeper_tool_call_endpoint.authority = read_authority; _ } =
+    Result.bind plan (fun selected -> acquire_target selected read_target)
+    |> Result.map_error (fun (refusal : Keeper_tool_call_endpoint.refusal) ->
+      Keeper_sandbox_read_backend.Read_failed refusal.detail)
   in
   Keeper_sandbox_read_backend.read_raw_prefix ?read_authority ?turn_sandbox_factory ~config ~meta
     ~host_path:(read_file_target_path read_target) ~max_bytes
@@ -270,10 +265,10 @@ let handle_read_file
   =
   (* The endpoint this read reaches is settled here, once: the call's own
      [endpoint] argument, or the authority its caller captured. *)
-  match Keeper_tool_call_endpoint.read_route ~config ~meta ~args read_authority with
+  match Keeper_tool_call_endpoint.plan_read ~config ~meta ~args read_authority with
   | Error { Keeper_tool_call_endpoint.class_; detail } ->
     Keeper_tool_execution.failure ~class_ (error_json detail)
-  | Ok { Keeper_tool_call_endpoint.authority = read_authority; named } ->
+  | Ok plan ->
   let path = Safe_ops.json_string ~default:"" "path" args in
   let max_bytes =
     Safe_ops.json_int ~default:read_file_default_max_bytes "max_bytes" args
@@ -283,7 +278,7 @@ let handle_read_file
   let read_target =
     let* window = read_line_window_of_args args |> Result.map_error (fun e -> `Arguments e) in
     let* include_source = include_source_of_args args |> Result.map_error (fun e -> `Arguments e) in
-    let* target = resolve_read_file_target ~read_authority ~config ~meta ~args ~raw_path:path ()
+    let* target = resolve_read_file_target ~plan:(Ok plan) ~config ~meta ~args ~raw_path:path ()
       |> Result.map_error (fun (Read_path_error refusal) -> `Path refusal) in
     Ok (window, target, include_source)
   in
@@ -297,6 +292,10 @@ let handle_read_file
       ~class_:refusal.Keeper_alerting_path.failure_class
       (error_json refusal.message)
   | Ok (window, read_target, include_source) ->
+    match acquire_target plan read_target with
+    | Error { Keeper_tool_call_endpoint.class_; detail } ->
+      Keeper_tool_execution.failure ~class_ (error_json detail)
+    | Ok { Keeper_tool_call_endpoint.authority = read_authority; named } ->
     let target = read_file_target_path read_target in
     let visible_target = match meta.sandbox_profile, read_target, read_authority with
       | Docker, Keeper_tree_file confined, _ ->

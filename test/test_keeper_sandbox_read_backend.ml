@@ -1505,15 +1505,21 @@ let test_undeclared_endpoint_root_stays_refused () =
     (Result.is_error
        (Keeper_sandbox_read_backend.container_path_of_host ~config ~meta
           ~host_path:"/app/drift_monitor/windowing.py"));
-  match
-    Masc.Keeper_tool_filesystem_runtime.read_sandbox_raw_prefix ~config ~meta
-      ~path:"/app/drift_monitor/windowing.py" ~max_bytes:4096 ()
-  with
-  | Ok _ -> Alcotest.fail "an undeclared endpoint path was read"
-  | Error message ->
-    Alcotest.(check bool) "Read names the refusal" true
-      (String.starts_with ~prefix:"path_outside_sandbox"
-         (Keeper_sandbox_read_backend.read_error_to_string message))
+  let called = Filename.concat base "ssh-called" in
+  let spy = Printf.sprintf "#!/bin/sh\necho contacted >> %s\nexit 1\n" (Filename.quote called) in
+  with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "true" @@ fun () ->
+  with_fake_ssh spy @@ fun () ->
+  let path = "/app/drift_monitor/windowing.py" in
+  (match Masc.Keeper_tool_filesystem_runtime.read_sandbox_raw_prefix
+           ~config ~meta ~path ~max_bytes:4096 () with
+   | Error (Keeper_sandbox_read_backend.Read_refused _) -> ()
+   | Ok _ | Error _ -> Alcotest.fail "expected a path refusal before preflight");
+  let result = Masc.Keeper_tool_filesystem_runtime.handle_read_file_with_outcome
+      ~fits_ceiling:(fun _ -> true) ~turn_sandbox_factory:None ~config ~meta
+      ~args:(`Assoc ["path", `String path]) in
+  Alcotest.(check bool) "Read refuses the path as policy" true
+    (result.disposition = Tool_result.Failed Tool_result.Policy_rejection);
+  Alcotest.(check bool) "neither read asked the endpoint" false (Sys.file_exists called)
 
 (* The keeper names no remote_endpoint, so whether /app is a declared root
    cannot be known. That is the operator's to fix and leads the refusal; the
@@ -1547,7 +1553,8 @@ sandbox_profile = "remote_ssh"
       (contains ~needle:"(the keeper's tree also refused the path: path_outside_sandbox" message)
 
 let test_failed_endpoint_preflight_keeps_original_error_and_tree_refusal () =
-  let base, config, meta = remote_reader_with_allowed_paths ~allowed_paths:(fun _ -> []) in
+  (* Only a declared root outside the tree can reach preflight. *)
+  let base, config, meta = remote_reader_with_allowed_paths ~allowed_paths:(fun _ -> ["/app"]) in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
   let probe =
     Exec_ssh_protocol.render_probe

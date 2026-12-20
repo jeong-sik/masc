@@ -49,6 +49,24 @@ type read_route =
             ({!Keeper_sandbox_ssh.is_own_endpoint}). *)
   }
 
+type read_plan = private
+  { workspace_root : string option
+  ; declared_lookup :
+      path:string -> cwd:string option ->
+      (Keeper_sandbox_remote_lane.declared_lookup, string) result
+  ; acquire : unit -> (read_route, refusal) result
+  }
+
+val plan_read :
+  config:Workspace.config ->
+  meta:Keeper_meta_contract.keeper_meta ->
+  args:Yojson.Safe.t ->
+  Keeper_sandbox_remote_lane.read_authority option ->
+  (read_plan, refusal) result
+(** Select the exact declaration or an already captured authority. File reads
+    can check their target against this selection before [acquire] runs any
+    SSH preflight. Only the acquired route may be used for dispatch. *)
+
 val read_route :
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->

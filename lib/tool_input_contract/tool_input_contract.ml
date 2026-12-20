@@ -527,6 +527,10 @@ let refuses_fieldless_arguments = function
   | External_export -> false
 ;;
 
+let schema_unusable_message ~name detail =
+  Printf.sprintf "Tool '%s' input schema cannot be validated: %s" name detail
+;;
+
 let check_arguments ~contract ~(schema : Yojson.Safe.t option) ~name ~args =
   let prepared_args = match contract with
     | Host_tool -> strip_internal_marker_args args
@@ -611,7 +615,7 @@ let check_arguments ~contract ~(schema : Yojson.Safe.t option) ~name ~args =
               | Error detail ->
                 reject
                   (Schema_unusable { detail })
-                  (Printf.sprintf "Tool '%s' input schema cannot be validated: %s" name detail)
+                  (schema_unusable_message ~name detail)
               | Ok authoritative ->
                 (* Declared ranges are checked only once agent core has accepted
                    the declared types, so a mistyped value reports its type

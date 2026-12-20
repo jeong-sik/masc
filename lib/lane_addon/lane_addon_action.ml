@@ -80,6 +80,7 @@ let rec schema_node ~object_policy schema =
     | None -> Ok ()
     | Some defect -> Error defect.message
   in
+  let* _ = Agent_core.Types.property_description schema in
   let* () = match List.assoc_opt "enum" fields with
     | None | Some (`List _) -> Ok () | Some _ -> Error "schema enum must be an array" in
   let* () = match List.assoc_opt "oneOf" fields with
@@ -200,59 +201,92 @@ let alternative_label index schema =
       | [] -> Printf.sprintf "Alternative %d" (index + 1)
       | _ :: _ -> String.concat " · " constants
 
+let rec check_each f = function
+  | [] -> Ok ()
+  | item :: rest ->
+    match f item with
+    | Error _ as error -> error
+    | Ok () -> check_each f rest
+
+(* The host value check descends through properties and array items once,
+   including closed objects and required fields. Its top-level tool oneOf
+   convention is presence-based. Package alternatives instead count all
+   successful value checks and keep branch diagnostics free of input. *)
 let rec validate_node ?(include_input = true) ~name schema value =
   let* fields = object_ schema in
-  let* () = match List.assoc_opt "oneOf" fields with
-    | None -> Ok ()
-    | Some (`List branches) ->
-        let matches, failures =
-          List.mapi (fun index branch ->
-            (* Branch diagnostics describe constraints without echoing the same input. *)
-            match validate_node ~include_input:false ~name branch value with
-            | Ok () -> Either.Left ()
-            | Error reason -> Either.Right (index, branch, reason)) branches
-          |> List.partition_map Fun.id in
-        let expected = name ^ " must match exactly one schema alternative" in
-        (match matches with
-         | [()] -> Ok ()
-         | [] ->
-             let details = List.map (fun (index, branch, reason) ->
-               Printf.sprintf "%s: %s" (alternative_label index branch) reason) failures in
-             Error (String.concat "\n" (expected :: details))
-         | _ :: _ :: _ ->
-             Error (Printf.sprintf "%s (%d matched)" expected (List.length matches)))
-    | Some _ -> Error "schema oneOf requires an array" in
-  let schema = `Assoc (List.remove_assoc "oneOf" fields) in
-  (* The outer value property preserves this node's type/enum/range contract,
-     including scalar and array nodes. It avoids synthetic string matching. *)
-  let wrapper = `Assoc ["type", `String "object"; "properties", `Assoc ["value", schema];
+  let* () = alternatives ~name fields value in
+  let property =
+    if List.mem_assoc "oneOf" fields then `Assoc (List.remove_assoc "oneOf" fields)
+    else schema
+  in
+  let wrapper = `Assoc ["type", `String "object"; "properties", `Assoc ["value", property];
     "required", `List [`String "value"]; "additionalProperties", `Bool false] in
-  (* Alternative probes are schema calculations, not dispatched tool calls.
-     Only the caller owns the final refusal and its observation. *)
   let* () = check_arguments ~include_input ~schema:wrapper ~name ~args:(`Assoc ["value", value]) in
+  nested_constraints ~name fields value
+
+and alternatives ~name fields value =
+  match List.assoc_opt "oneOf" fields with
+  | None -> Ok ()
+  | Some (`List branches) ->
+    let rec count index matched failures = function
+      | [] ->
+        let expected = name ^ " must match exactly one schema alternative" in
+        (match matched with
+         | 1 -> Ok ()
+         | 0 ->
+           let details = List.rev_map (fun (index, branch, reason) ->
+             Printf.sprintf "%s: %s" (alternative_label index branch) reason) failures in
+           Error (String.concat "\n" (expected :: details))
+         | _ -> Error (Printf.sprintf "%s (%d matched)" expected matched))
+      | branch :: rest ->
+        match validate_node ~include_input:false ~name branch value with
+        | Ok () -> count (index + 1) (matched + 1) [] rest
+        | Error reason ->
+          let failures = if matched = 0 then (index, branch, reason) :: failures else [] in
+          count (index + 1) matched failures rest
+    in
+    count 0 0 [] branches
+  | Some _ -> Error "schema oneOf requires an array"
+
+and nested_constraints ~name fields value =
+  (* Old package proofs can contain a malformed property description.
+     A visited object projected every declared field, even absent options.
+     An empty array never projected its item. Keep those branch decisions
+     without projecting whole subtrees again. *)
+  let description property =
+    match Agent_core.Types.property_description property with
+    | Ok _ -> Ok ()
+    | Error detail -> Error (Tool_input_contract.schema_unusable_message ~name detail)
+  in
+  let visit ~project_item schema value =
+    let* fields = object_ schema in
+    let* () = alternatives ~name fields value in
+    let* () = if project_item then description schema else Ok () in
+    nested_constraints ~name fields value
+  in
   match value with
-  | `Assoc _ when List.mem_assoc "oneOf" fields && not (List.mem_assoc "properties" fields) -> Ok ()
   | `Assoc values ->
-      let* () = match List.assoc_opt "properties" fields,
-                      List.assoc_opt "additionalProperties" fields with
-        | Some (`Assoc []),Some (`Bool true) ->
-            (* This is an explicitly open JSON object, not a no-argument tool.
-               The wrapper above already checks its type/enum/const/ranges;
-               canonicalization checks every contained JSON value. *)
-            Ok ()
-        | _ -> check_arguments ~include_input ~schema ~name ~args:value in
-      (match List.assoc_opt "properties" fields with
-       | Some (`Assoc properties) ->
-           let* _ = traverse (fun (key, value) -> match List.assoc_opt key properties with
-             | Some schema -> validate_node ~include_input ~name schema value
-             | None -> (match List.assoc_opt "additionalProperties" fields with
-                 | Some (`Bool true) -> Ok ()
-                 | None | Some _ -> Error ("unknown action field: " ^ key))) values in Ok ()
-       | _ -> Error "object action requires declared properties")
-  | `List values -> (match List.assoc_opt "items" fields with
-      | Some schema -> let* _ = traverse (validate_node ~include_input ~name schema) values in Ok ()
-      | None -> Error "array action requires declared items")
+    (match List.assoc_opt "properties" fields with
+     | Some (`Assoc properties) ->
+       let* () = check_each (fun (_, child) -> description child) properties in
+       check_each (fun (key, value) ->
+         match List.assoc_opt key properties with
+         | Some child -> visit ~project_item:false child value
+         | None ->
+           (match List.assoc_opt "additionalProperties" fields with
+            | Some (`Bool true) -> Ok ()
+            | Some _ | None -> Error ("unknown action field: " ^ key))) values
+     | None when List.mem_assoc "oneOf" fields -> Ok ()
+     | None | Some _ -> Error "object action requires declared properties")
+  | `List values ->
+    (match List.assoc_opt "items" fields, values with
+     | Some _, [] -> Ok ()
+     | Some schema, first :: rest ->
+       let* () = visit ~project_item:true schema first in
+       check_each (visit ~project_item:false schema) rest
+     | None, _ -> Error "array action requires declared items")
   | _ -> Ok ()
+
 let validate_value_schema schema =
   let* _ = canonical schema in
   schema_node ~object_policy:Declared_objects schema

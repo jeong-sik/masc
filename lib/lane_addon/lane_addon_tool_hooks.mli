@@ -8,6 +8,8 @@ val hook_of_string : string -> hook option
 val selection_of_json : Yojson.Safe.t -> (hook list, string) result
 type t
 val prepare : hooks:hook list -> Mcp_protocol.Mcp_types.tool -> (t, string) result
+(** Validate each selected schema at publication. Calls reuse these immutable
+    declarations and check only the supplied value. *)
 val before_call : t -> Yojson.Safe.t -> (unit, string) result
 (** Pure validation, including a returned [Error]: no validation logs, counters
     or span events are emitted. The caller maps input refusal to [Host_refusal]

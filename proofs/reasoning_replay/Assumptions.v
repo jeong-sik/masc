@@ -2,6 +2,7 @@
     line per theorem below: none of them may depend on any axiom. *)
 
 From MascReasoningReplay Require Import ReasoningReplayLaws.
+From MascReasoningReplay Require Composition.
 
 Print Assumptions newest_caller_correct.
 Print Assumptions last_caller_at.
@@ -25,3 +26,10 @@ Print Assumptions opaque_state_never_sends_reasoning_text.
 Print Assumptions latest_turn_selection_within_all_history.
 Print Assumptions all_history_selection_within_every_message.
 Print Assumptions required_messages_are_selected.
+
+Print Assumptions Composition.verified_boundary.
+Print Assumptions Composition.verified_position.
+Print Assumptions Composition.verified_required_replay.
+Print Assumptions Composition.earlier_source_may_change.
+Print Assumptions Composition.appended_caller_closes_exchange.
+Print Assumptions Composition.placed_prompt_position.

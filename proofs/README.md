@@ -2707,12 +2707,19 @@ lose reasoning from another source whatever the obligation, so
 `Exclude_unselected`, which Keeper turns use, a row that replays nothing
 never refuses a source change; `Reject_incompatible` still refuses it.
 
+`newest_caller` selects the first caller in the newest-first history.
+`position_at` locates a message relative to that caller using its original
+index. [Composition](reasoning_replay/Composition.v) connects a restored
+`Prompt.verify` binding to this boundary when both see the same classified
+occurrences and no later caller has superseded it. The proofs cover
+filtering control messages, prepending a non-caller header and appending
+another caller. They also relate this boundary to what the continuity check
+allows the projection to send.
+
 `Reasoning_replay_decision` maps Agent Core's types onto the extraction.
-These stay in OCaml: turning the catalog row's `reasoning_replay` and the
-later dialect steps into a policy (`Reasoning_dialect`), comparing a stored
-source with the target (`rotation_admits`), finding the latest caller query,
-the caller's own exclusion, and giving the check and the projection the same
-request tools.
+OCaml still chooses the policy from the catalog and dialect, compares a
+stored source with the target, classifies callers, assigns indices and
+supplies the exclusion and request tools to the check and projection.
 
 ### TRPG campaigns
 

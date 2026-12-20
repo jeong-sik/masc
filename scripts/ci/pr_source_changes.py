@@ -90,7 +90,8 @@ ROCQ_COMPARED_RULESETS = "addons/trpg-table/rulesets/"
 RADIO_PACKAGE = "addons/radio/"
 RADIO_TESTS = ("addons/tests/test_radio_web.py", "addons/tests/test_radio_receiver_version.py")
 RADIO_TEST_FIXTURES = "addons/tests/radio_"
-RADIO_READ = ("addons/protocol.py", "scripts/install-radio.py", "scripts/radio-ctl.py")
+RADIO_READ = ("addons/protocol.py", "scripts/install-radio.py", "scripts/radio-ctl.py",
+              "scripts/ci/run_tests_without_skips.py")
 
 
 @dataclass(frozen=True, slots=True)

@@ -94,6 +94,7 @@ class RadioWebInputs(unittest.TestCase):
             "addons/tests/radio_player.test.cjs",
             "addons/tests/radio_report.test.cjs",
             "addons/tests/radio_ci_requirements.txt",
+            "scripts/ci/run_tests_without_skips.py",
             "scripts/install-radio.py",
             "scripts/radio-ctl.py",
             ".github/workflows/pr-type-check.yml",

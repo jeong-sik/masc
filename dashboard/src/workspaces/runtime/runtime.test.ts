@@ -1,3 +1,4 @@
+import { toolSeriesGqlBody } from '../../test-support/tool-series-graphql'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { OBSERVER_INSTANCE_HEADER } from '../../lib/observer-protocol'
 // @vitest-environment jsdom
@@ -173,36 +174,6 @@ function emptyDashboardToolsGql(): Response {
         __typename: 'DashboardToolsReady',
         tools: [],
         usageByTool: [],
-      },
-    },
-  })
-}
-
-function emptyToolSeriesGql(): Response {
-  return jsonResponse({
-    data: {
-      toolSeries: {
-        generatedAt: 1_700_003_600,
-        windowSince: 1_699_920_000,
-        total: {
-          callCount: 0,
-          failureCount: 0,
-          failureClasses: {
-            dependencyUnavailable: 0,
-            policyRejection: 0,
-            runtimeFailure: 0,
-            workflowRejection: 0,
-            operatorCancelled: 0,
-          },
-          failureUnclassifiedCount: 0,
-          deferredCount: 0,
-          totalMs: 0,
-          p50Ms: null,
-          p95Ms: null,
-          maxMs: null,
-        },
-        buckets: [],
-        topByTime: [],
       },
     },
   })
@@ -1125,7 +1096,7 @@ describe('workspaces/runtime', () => {
         })
       }
       if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) return emptyModelsMetricsGql()
-      if (isGraphqlOp(url, 'EfficiencyTabToolSeriesQuery') || isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
+      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
       if (isGraphqlOp(url, 'EfficiencyTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
       if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) return emptyKeeperEfficiencyGql()
       return jsonResponse({})
@@ -1138,7 +1109,14 @@ describe('workspaces/runtime', () => {
     })
     expect(container.querySelector(`[data-testid="${badge}"]`)).not.toBeNull()
 
+    const other = subroute === 'efficiency' ? 'tools' : 'efficiency'
+    const snapshots = () => workerUrls.filter(url => isGraphqlOp(url, 'RuntimeToolSeriesQuery'))
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute=${other} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await vi.waitFor(() => expect(activeViewStreamKey.value).toBe(`runtime-${other}`))
+    expect(snapshots()).toHaveLength(1)
+
     setTimeWindow('7d')
+    await vi.waitFor(() => expect(snapshots()).toHaveLength(2))
     await vi.waitFor(() => {
       expect(activeViewStreamKey.value).toBeNull()
     })
@@ -1203,28 +1181,8 @@ describe('workspaces/runtime', () => {
       if (isProviderUsageHistoryGqlUrl(url)) {
         return jsonResponse(providerUsageHistoryFromLegacy({ days: 1, generated_at: 1_700_003_600, sampling: 'latest_provider_report_per_utc_day', unreadable_reports: 0, reported_no_windows: [], points: [] }))
       }
-      if (isGraphqlOp(url, 'EfficiencyTabToolSeriesQuery')) {
-        return jsonResponse({
-          data: {
-            toolSeries: {
-              generatedAt: 1_700_003_600,
-              windowSince: 1_699_920_000,
-              total: {
-                callCount: 10,
-                failureCount: 1,
-                failureClasses: { dependencyUnavailable: 0, policyRejection: 0, runtimeFailure: 1, workflowRejection: 0, operatorCancelled: 0 },
-                failureUnclassifiedCount: 0,
-                deferredCount: 0,
-                totalMs: 1200,
-                p50Ms: 90,
-                p95Ms: 210,
-                maxMs: 300,
-              },
-              buckets: [],
-              topByTime: [],
-            },
-          },
-        })
+      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) {
+        return jsonResponse(toolSeriesGqlBody(url, 10, 1))
       }
       if (isGraphqlOp(url, 'DashboardExactLaneRunsPageQuery')) {
         return jsonResponse({
@@ -1528,28 +1486,8 @@ describe('workspaces/runtime', () => {
         toolStreamCalls.push({ url, instanceHeader: hdrs[OBSERVER_INSTANCE_HEADER] })
         return pendingSseResponse(hdrs[OBSERVER_INSTANCE_HEADER]!)
       }
-      if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) {
-        return jsonResponse({
-          data: {
-            toolSeries: {
-              generatedAt: 1_700_003_600,
-              windowSince: 1_699_920_000,
-              total: {
-                callCount: 5,
-                failureCount: 0,
-                failureClasses: { dependencyUnavailable: 0, policyRejection: 0, runtimeFailure: 0, workflowRejection: 0, operatorCancelled: 0 },
-                failureUnclassifiedCount: 0,
-                deferredCount: 0,
-                totalMs: 500,
-                p50Ms: 80,
-                p95Ms: 120,
-                maxMs: 150,
-              },
-              buckets: [],
-              topByTime: [],
-            },
-          },
-        })
+      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) {
+        return jsonResponse(toolSeriesGqlBody(url, 5))
       }
       if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) {
         return jsonResponse({
@@ -4951,7 +4889,7 @@ describe('workspaces/runtime', () => {
       if (isGraphqlOp(url, 'SetupInventoryReadQuery')) {
         return jsonResponse({ data: { setupInventory: { defaultRuntimeId: null, integrations: 'oops', accountEmails: [] } } })
       }
-      if (isGraphqlOp(url, 'EfficiencyTabToolSeriesQuery') || isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) {
+      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) {
         return jsonResponse({ data: { toolSeries: { generatedAt: 1_700_003_600, windowSince: 1_699_920_000, total: null, buckets: {}, topByTime: [] } } })
       }
       return jsonResponse({})
@@ -5049,8 +4987,8 @@ describe('workspaces/runtime', () => {
         if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) {
           return emptyModelsMetricsGql()
         }
-        if (isGraphqlOp(url, 'EfficiencyTabToolSeriesQuery')) {
-          return emptyToolSeriesGql()
+        if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) {
+          return jsonResponse(toolSeriesGqlBody(url))
         }
         if (isGraphqlOp(url, 'EfficiencyTabKeeperCostsQuery')) {
           return emptyQuotasKeeperCostsGql()
@@ -5235,7 +5173,7 @@ describe('workspaces/runtime', () => {
         })
       }
       if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) return emptyModelsMetricsGql()
-      if (isGraphqlOp(url, 'EfficiencyTabToolSeriesQuery') || isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
+      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
       if (isGraphqlOp(url, 'EfficiencyTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
       if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) return emptyKeeperEfficiencyGql()
       if (isProviderUsageHistoryGqlUrl(url)) {
@@ -5995,7 +5933,7 @@ describe('workspaces/runtime', () => {
         })
       }
       if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) return emptyModelsMetricsGql()
-      if (isGraphqlOp(url, 'EfficiencyTabToolSeriesQuery')) return emptyToolSeriesGql()
+      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
       if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) return emptyKeeperEfficiencyGql()
       return jsonResponse({})
     }) as typeof fetch
@@ -6196,7 +6134,7 @@ describe('workspaces/runtime', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       seenUrls.push(url)
-      if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
+      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
       if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         return jsonResponse({
@@ -6280,7 +6218,7 @@ describe('workspaces/runtime', () => {
     const gqlCalls: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
+      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
       if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         gqlCalls.push(url)
@@ -6309,7 +6247,7 @@ describe('workspaces/runtime', () => {
     const gqlCalls: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
+      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
       if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         gqlCalls.push(url)
@@ -6362,7 +6300,7 @@ describe('workspaces/runtime', () => {
       let gqlCallCount = 0
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input)
-        if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
+        if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
         if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
         if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
           gqlCallCount += 1
@@ -6418,7 +6356,7 @@ describe('workspaces/runtime', () => {
     let gqlCallCount = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
+      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
       if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         gqlCallCount += 1
@@ -6467,7 +6405,7 @@ describe('workspaces/runtime', () => {
     const clientId = 'TWNwQ2xpZW50OmxpdmUtMDE='
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
+      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
       if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         gqlCallCount += 1
@@ -6507,7 +6445,7 @@ describe('workspaces/runtime', () => {
     let resolveSecond!: (response: Response) => void
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
+      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
       if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         gqlCallCount += 1
@@ -6556,7 +6494,7 @@ describe('workspaces/runtime', () => {
       let gqlCallCount = 0
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input)
-        if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
+        if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
         if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
         if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
           gqlCallCount += 1
@@ -6633,7 +6571,7 @@ describe('workspaces/runtime', () => {
     let resolveSecond!: (response: Response) => void
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
+      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
       if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         gqlCallCount += 1
@@ -6718,7 +6656,7 @@ describe('workspaces/runtime', () => {
     let gqlCallCount = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
+      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
       if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         gqlCallCount += 1
@@ -6772,7 +6710,7 @@ describe('workspaces/runtime', () => {
     let gqlCallCount = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
+      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
       if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         gqlCallCount += 1
@@ -6818,7 +6756,7 @@ describe('workspaces/runtime', () => {
     let gqlCallCount = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
+      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
       if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         gqlCallCount += 1
@@ -6890,7 +6828,7 @@ describe('workspaces/runtime', () => {
     let gqlCallCount = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
+      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
       if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         gqlCallCount += 1
@@ -6926,7 +6864,7 @@ describe('workspaces/runtime', () => {
     let resolveFirst!: (response: Response) => void
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
+      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
       if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         gqlCallCount += 1
@@ -6964,7 +6902,7 @@ describe('workspaces/runtime', () => {
     const transportGet = vi.spyOn(transport, 'apiGet')
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) return emptyToolSeriesGql()
+      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
       if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
       if (url.startsWith('/graphql') && url.includes('ToolsTabMcpClientsQuery')) {
         return jsonResponse(makeMcpClientsPayload({ name: 'timed-client' }))
@@ -7026,7 +6964,7 @@ describe('workspaces/runtime', () => {
 
   function mockEfficiencyAuxUrl(url: string): Response | null {
     if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) return emptyModelsMetricsGql()
-    if (isGraphqlOp(url, 'EfficiencyTabToolSeriesQuery')) return emptyToolSeriesGql()
+    if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
     if (isGraphqlOp(url, 'EfficiencyTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
     if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) return emptyKeeperEfficiencyGql()
     if (isProviderUsageHistoryGqlUrl(url)) return jsonResponse(providerUsageHistoryFromLegacy({ points: [] }))
@@ -7607,10 +7545,10 @@ describe('workspaces/runtime', () => {
     const seriesVars: Array<{ bucket?: string; sinceHours?: number; utcOffsetMin?: number }> = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (isGraphqlOp(url, 'ToolsTabToolSeriesQuery')) {
+      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) {
         const rawVars = new URL(url, window.location.origin).searchParams.get('variables') ?? '{}'
         seriesVars.push(JSON.parse(rawVars) as { bucket?: string; sinceHours?: number; utcOffsetMin?: number })
-        return emptyToolSeriesGql()
+        return jsonResponse(toolSeriesGqlBody(url))
       }
       if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
       return jsonResponse({})

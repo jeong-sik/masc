@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { toolSeriesGqlBody } from '../test-support/tool-series-graphql'
 import {
   isKeepersRosterGqlUrl,
   makeKeepersRosterGqlEnvelope,
@@ -149,36 +150,6 @@ function emptyDashboardToolsGql() {
         __typename: 'DashboardToolsReady',
         tools: [],
         usageByTool: [],
-      },
-    },
-  }
-}
-
-function emptyToolSeriesGql() {
-  return {
-    data: {
-      toolSeries: {
-        generatedAt: 1_700_003_600,
-        windowSince: 1_699_920_000,
-        total: {
-          callCount: 0,
-          failureCount: 0,
-          failureClasses: {
-            dependencyUnavailable: 0,
-            policyRejection: 0,
-            runtimeFailure: 0,
-            workflowRejection: 0,
-            operatorCancelled: 0,
-          },
-          failureUnclassifiedCount: 0,
-          deferredCount: 0,
-          totalMs: 0,
-          p50Ms: null,
-          p95Ms: null,
-          maxMs: null,
-        },
-        buckets: [],
-        topByTime: [],
       },
     },
   }
@@ -1582,8 +1553,8 @@ candidates = ["safe.model"]
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (graphqlOp(url) === 'ToolsTabToolSeriesQuery') {
-        return jsonResponse(emptyToolSeriesGql())
+      if (graphqlOp(url) === 'RuntimeToolSeriesQuery') {
+        return jsonResponse(toolSeriesGqlBody(url))
       }
       if (graphqlOp(url) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       if (isKeepersRosterGqlUrl(url)) {
@@ -1761,7 +1732,7 @@ candidates = ["safe.model"]
           ],
         })
       }
-      if (graphqlOp(url) === 'ToolsTabToolSeriesQuery') return jsonResponse(emptyToolSeriesGql())
+      if (graphqlOp(url) === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(url))
       if (graphqlOp(url) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
@@ -1814,7 +1785,7 @@ candidates = ["safe.model"]
         requests.push(JSON.parse(String(init.body)))
         return jsonResponse({ authorize_url: 'https://example.invalid/authorize', attempt_id: 'attempt-1', expires_in: 600 })
       }
-      if (graphqlOp(url) === 'ToolsTabToolSeriesQuery') return jsonResponse(emptyToolSeriesGql())
+      if (graphqlOp(url) === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(url))
       if (graphqlOp(url) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
@@ -1896,7 +1867,7 @@ candidates = ["safe.model"]
           ],
         })
       }
-      if (graphqlOp(url) === 'ToolsTabToolSeriesQuery') return jsonResponse(emptyToolSeriesGql())
+      if (graphqlOp(url) === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(url))
       if (graphqlOp(url) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
@@ -1954,7 +1925,7 @@ candidates = ["safe.model"]
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isKeepersRosterGqlUrl(url)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [{ name: 'sangsu' }] }))
-      if (graphqlOp(url) === 'ToolsTabToolSeriesQuery') return jsonResponse(emptyToolSeriesGql())
+      if (graphqlOp(url) === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(url))
       if (graphqlOp(url) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       if (url.startsWith('/api/v1/keepers/oauth/attached-tools?')) {
         return jsonResponse({ keeper: 'sangsu', callback: { url: callback }, providers: [{
@@ -2049,7 +2020,7 @@ candidates = ["safe.model"]
         if (++reads === 1) return jsonResponse({ error: { message: 'service unavailable' } }, 503)
         return new Promise<Response>(resolve => { answer = resolve })
       }
-      if (graphqlOp(url.toString()) === 'ToolsTabToolSeriesQuery') return jsonResponse(emptyToolSeriesGql())
+      if (graphqlOp(url.toString()) === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(url))
       if (graphqlOp(url.toString()) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
@@ -2081,7 +2052,7 @@ candidates = ["safe.model"]
           { provider: 'notion', provider_label: 'Notion', attached: true, enabled: true, tools: ['a'], accounts: [held('default')] },
         ] })
       }
-      if (graphqlOp(url.toString()) === 'ToolsTabToolSeriesQuery') return jsonResponse(emptyToolSeriesGql())
+      if (graphqlOp(url.toString()) === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(url))
       if (graphqlOp(url.toString()) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
@@ -2116,7 +2087,7 @@ candidates = ["safe.model"]
         reads.push(url.searchParams.get('keeper')!)
         return jsonResponse({ providers: [] })
       }
-      if (graphqlOp(url.toString()) === 'ToolsTabToolSeriesQuery') return jsonResponse(emptyToolSeriesGql())
+      if (graphqlOp(url.toString()) === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(url))
       if (graphqlOp(url.toString()) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
@@ -2149,7 +2120,7 @@ candidates = ["safe.model"]
         reads.push(url.searchParams.get('keeper')!)
         return jsonResponse({ providers: [] })
       }
-      if (graphqlOp(url.toString()) === 'ToolsTabToolSeriesQuery') return jsonResponse(emptyToolSeriesGql())
+      if (graphqlOp(url.toString()) === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(url))
       if (graphqlOp(url.toString()) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
@@ -2235,7 +2206,7 @@ candidates = ["safe.model"]
       }
       if (url.endsWith('/identity-switch')) switches.push(url)
       if (url === '/api/v1/keepers/oauth/disconnect') disconnected.push(JSON.parse(String(init?.body)).keeper)
-      if (graphqlOp(url) === 'ToolsTabToolSeriesQuery') return jsonResponse(emptyToolSeriesGql())
+      if (graphqlOp(url) === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(url))
       if (graphqlOp(url) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
@@ -2276,7 +2247,7 @@ candidates = ["safe.model"]
       if (url === '/api/v1/keepers/alpha/oauth-login') {
         return jsonResponse({ authorize_url: 'https://example.invalid/authorize', attempt_id: 'attempt-alpha' })
       }
-      if (graphqlOp(url) === 'ToolsTabToolSeriesQuery') return jsonResponse(emptyToolSeriesGql())
+      if (graphqlOp(url) === 'RuntimeToolSeriesQuery') return jsonResponse(toolSeriesGqlBody(url))
       if (graphqlOp(url) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       return jsonResponse({})
     }) as typeof fetch
@@ -2327,8 +2298,8 @@ candidates = ["safe.model"]
     // 1) Configured Keepers with unreadable groups can still appear in the picker.
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (graphqlOp(url) === 'ToolsTabToolSeriesQuery') {
-        return jsonResponse(emptyToolSeriesGql())
+      if (graphqlOp(url) === 'RuntimeToolSeriesQuery') {
+        return jsonResponse(toolSeriesGqlBody(url))
       }
       if (graphqlOp(url) === 'ToolsTabDashboardToolsQuery') return jsonResponse(emptyDashboardToolsGql())
       if (isKeepersRosterGqlUrl(url)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [] }))

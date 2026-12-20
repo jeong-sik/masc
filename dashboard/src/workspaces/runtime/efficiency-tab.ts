@@ -47,10 +47,8 @@ import type {
   EfficiencyTabKeeperCostsQuery,
   EfficiencyTabKeeperCostsQuery$data,
 } from '../../__generated__/EfficiencyTabKeeperCostsQuery.graphql'
-import type {
-  EfficiencyTabToolSeriesQuery,
-  EfficiencyTabToolSeriesQuery$data,
-} from '../../__generated__/EfficiencyTabToolSeriesQuery.graphql'
+import { toolFailurePercent } from '../../lib/tool-series'
+import { runtimeToolSeries } from '../../api/runtime-tool-series'
 import type uPlot from 'uplot'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { useStoreRead, type UnansweredRead } from '../../core/relay-store-read'
@@ -107,8 +105,6 @@ import {
   type KeeperCostsPayload,
   type KeeperEfficiencyPayload,
   type ModelsMetricsPayload,
-  type ToolMetricStat,
-  type ToolMetricsSeriesPayload,
   type WorkspaceViewProps,
 } from './types'
 import type { LaneRunsResponse } from '../../api/dashboard-exact-lane-runs'
@@ -643,139 +639,11 @@ function mapEfficiencyKeeperCosts(
   })
 }
 
-const efficiencyTabToolSeriesQuery = graphql`
-  query EfficiencyTabToolSeriesQuery(
-    $bucket: ToolSeriesWidth!
-    $sinceHours: Int
-    $utcOffsetMin: Int
-  ) {
-    toolSeries(
-      bucket: $bucket
-      sinceHours: $sinceHours
-      utcOffsetMin: $utcOffsetMin
-    ) {
-      generatedAt
-      windowSince
-      total {
-        callCount
-        failureCount
-        failureClasses {
-          dependencyUnavailable
-          policyRejection
-          runtimeFailure
-          workflowRejection
-          operatorCancelled
-        }
-        failureUnclassifiedCount
-        deferredCount
-        totalMs
-        p50Ms
-        p95Ms
-        maxMs
-      }
-      buckets {
-        start
-        callCount
-        failureCount
-        failureClasses {
-          dependencyUnavailable
-          policyRejection
-          runtimeFailure
-          workflowRejection
-          operatorCancelled
-        }
-        failureUnclassifiedCount
-        deferredCount
-        totalMs
-        p50Ms
-        p95Ms
-        maxMs
-      }
-      topByTime {
-        name
-        usage {
-          callCount
-          failureCount
-          failureClasses {
-            dependencyUnavailable
-            policyRejection
-            runtimeFailure
-            workflowRejection
-            operatorCancelled
-          }
-          failureUnclassifiedCount
-          deferredCount
-          totalMs
-          p50Ms
-          p95Ms
-          maxMs
-        }
-      }
-    }
-  }
-`
-
-type RelayEfficiencyToolStat = EfficiencyTabToolSeriesQuery$data['toolSeries']['total']
-
-function mapEfficiencyToolStat(s: RelayEfficiencyToolStat): ToolMetricStat {
-  return {
-    call_count: s.callCount,
-    failure_count: s.failureCount,
-    failure_classes: {
-      dependency_unavailable: s.failureClasses.dependencyUnavailable,
-      policy_rejection: s.failureClasses.policyRejection,
-      runtime_failure: s.failureClasses.runtimeFailure,
-      workflow_rejection: s.failureClasses.workflowRejection,
-      operator_cancelled: s.failureClasses.operatorCancelled,
-    },
-    failure_unclassified_count: s.failureUnclassifiedCount,
-    deferred_count: s.deferredCount,
-    total_ms: s.totalMs,
-    p50_ms: s.p50Ms ?? null,
-    p95_ms: s.p95Ms ?? null,
-    max_ms: s.maxMs ?? null,
-  }
-}
-
-function mapEfficiencyToolSeries(
-  data: EfficiencyTabToolSeriesQuery$data['toolSeries'] | null | undefined,
-  bucket: 'hour' | 'day',
-): Result<ToolMetricsSeriesPayload, ApiError> {
-  if (!data || !data.total || !Array.isArray(data.buckets) || !Array.isArray(data.topByTime)) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'invalid_tool_series',
-      message: 'Query.toolSeries: "buckets" 는 배열이어야 합니다.',
-      retryable: false,
-    })
-  }
-  return ok({
-    generated_at: data.generatedAt,
-    window: {
-      since: data.windowSince,
-      until: data.generatedAt,
-      bucket,
-      bucket_seconds: bucket === 'hour' ? 3600 : 86_400,
-    },
-    tool: null,
-    total: mapEfficiencyToolStat(data.total),
-    buckets: data.buckets.map((b) => ({
-      start: b.start,
-      ...mapEfficiencyToolStat(b),
-    })),
-    top_by_time: data.topByTime.map((row) => ({
-      name: row.name,
-      ...mapEfficiencyToolStat(row.usage),
-    })),
-  })
-}
-
-function windowToModelsParams(win: TimeWindow): { windowMinutes: number; bucketMinutes: number; sinceHours: number; bucket: 'hour' | 'day' } {
+function windowToModelsParams(win: TimeWindow): { windowMinutes: number; bucketMinutes: number } {
   switch (win) {
-    case '24h': return { windowMinutes: 1440, bucketMinutes: 60, sinceHours: 24, bucket: 'hour' }
-    case '7d': return { windowMinutes: 10_080, bucketMinutes: 360, sinceHours: 168, bucket: 'day' }
-    case '30d': return { windowMinutes: 10_080, bucketMinutes: 720, sinceHours: 720, bucket: 'day' }
+    case '24h': return { windowMinutes: 1440, bucketMinutes: 60 }
+    case '7d': return { windowMinutes: 10_080, bucketMinutes: 360 }
+    case '30d': return { windowMinutes: 10_080, bucketMinutes: 720 }
   }
 }
 
@@ -829,10 +697,9 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
   }>(() => ({ epoch, summary: null }))
   const cacheSummary = canReadMember && cacheSummaryState.epoch === epoch ? cacheSummaryState.summary : null
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const utcOffsetMin = localUtcOffsetMin()
+  const series = runtimeToolSeries(win, localUtcOffsetMin())
 
   const modelsKey = `runtime:models-metrics:${win}`
-  const toolSeriesKey = `runtime:tool-series-snap:${win}`
   const exactRunsKey = 'runtime:exact-runs-snap'
   const costsKey = 'runtime:keeper-costs:24h'
   const effKey = 'runtime:keeper-efficiency'
@@ -840,7 +707,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
   const modelsObs = resourceCache.observe<ModelsMetricsPayload>(modelsKey).value
   const historyObs = readProviderUsageHistory(providerDays)
   const historyAdminOnly = !canReadOperatorAccounts(session)
-  const toolSeriesObs = resourceCache.observe<ToolMetricsSeriesPayload>(toolSeriesKey).value
+  const toolSeriesObs = series.current.value
   const exactObs = resourceCache.observe<LaneRunsResponse>(exactRunsKey).value
   const costsObs = resourceCache.observe<KeeperCostsPayload>(costsKey).value
   const effObs = resourceCache.observe<KeeperEfficiencyPayload>(effKey).value
@@ -867,23 +734,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
         },
         { ttlMs: 20_000, topics: ['model_metrics', 'telemetry'], reason },
       ),
-      resourceCache.fetch<ToolMetricsSeriesPayload>(
-        toolSeriesKey,
-        async (signal) => {
-          const res = await fetchRelayQuery<EfficiencyTabToolSeriesQuery>(
-            efficiencyTabToolSeriesQuery,
-            {
-              bucket: params.bucket === 'hour' ? 'HOUR' : 'DAY',
-              sinceHours: params.sinceHours,
-              utcOffsetMin,
-            },
-            { signal },
-          )
-          if (!res.ok) return res
-          return mapEfficiencyToolSeries(res.value.toolSeries, params.bucket)
-        },
-        { ttlMs: 20_000, topics: ['tool_metrics', 'telemetry'], reason },
-      ),
+      series.load(reason),
       // Server enforces keeper_costs_max_window_minutes = 1440 (rejects >1440)
       resourceCache.fetch<KeeperCostsPayload>(
         costsKey,
@@ -942,7 +793,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
     setLiveMetrics(null)
     setStreamError(null)
     void loadSnapshots('mount')
-  }, [win, epoch, session.kind, canReadMember, adminLocked])
+  }, [series.key, epoch, session.kind, canReadMember, adminLocked])
 
   // Strict 2+1 SSE invariant (#26 SRE #3):
   // Acquire single view-scoped SSE ONLY on '24h' once observer x-masc-sse-instance-id is populated.
@@ -1026,7 +877,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
       unsubResync()
       if (debounceTimerRef.current !== null) clearTimeout(debounceTimerRef.current)
     }
-  }, [win, epoch, session.kind, canReadMember, adminLocked])
+  }, [series.key, epoch, session.kind, canReadMember, adminLocked])
 
   const effectiveModels = !canReadMember
     ? null
@@ -1077,11 +928,10 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
     const ts: number[] = []
     const errRate: (number | null)[] = []
     const callsScaled: number[] = []
-    for (const b of toolSeriesObs.data.buckets ?? []) {
+    for (const b of toolSeriesObs.data.buckets) {
       ts.push(b.start)
-      const settled = Math.max(0, b.call_count - (b.deferred_count ?? 0))
-      const rate = settled > 0 ? Number(((b.failure_count / settled) * 100).toFixed(1)) : null
-      errRate.push(rate)
+      const rate = toolFailurePercent(b)
+      errRate.push(rate === null ? null : Number(rate.toFixed(1)))
       callsScaled.push(Number((b.call_count / 10).toFixed(1)))
     }
     return [ts, errRate, callsScaled]

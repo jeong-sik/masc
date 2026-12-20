@@ -775,6 +775,8 @@ let test_only_tools_and_mcp_skip_the_fsync () =
     (Managed_asset_sync.asset_write Managed_asset_sync.Prompts);
   check write "identity" Managed_asset_sync.Fsync_each_file
     (Managed_asset_sync.asset_write Managed_asset_sync.Identity);
+  check write "themes" Managed_asset_sync.Fsync_each_file
+    (Managed_asset_sync.asset_write Managed_asset_sync.Themes);
   check write "tools" Managed_asset_sync.Rename_only
     (Managed_asset_sync.asset_write Managed_asset_sync.Tools);
   check write "mcp" Managed_asset_sync.Rename_only
@@ -902,6 +904,59 @@ let test_identity_domain_hard_cut_upgrade_and_file_overrides () =
          check string "managed file reset to v2"
            (List.assoc "identity/figma.toml" v2) (read_file figma)
        | other -> failf "unexpected fourth edits count=%d" (List.length other)))
+
+let test_themes_domain_hard_cut_and_preserve_edit () =
+  with_temp_prompts_dir (fun dir ->
+      let assets =
+        [ "themes/midnight.toml", "surface_0 = \"#0B121A\"\n"
+        ; "themes/dracula.toml", "surface_0 = \"#282A36\"\n"
+        ; "themes/nord.toml", "surface_0 = \"#2E3440\"\n"
+        ]
+      in
+      let dracula = Filename.concat dir "dracula.toml" in
+      let nord = Filename.concat dir "nord.toml" in
+      let midnight = Filename.concat dir "midnight.toml" in
+      let legacy = Filename.concat dir "legacy_base16.toml" in
+      let base16 = "name = \"Old\"\nlight = false\n[palette]\nbase00 = \"#000000\"\n" in
+      write_file dracula base16;
+      write_file nord base16;
+      write_file legacy base16;
+      let preserve =
+        Managed_asset_sync.File_overrides (fun ~file:_ ~embedded:_ ~edited:_ ->
+          Managed_asset_sync.Override_not_promotable
+            { reason = "themes have no separate override store; pass --themes-dir to customize" })
+      in
+      let run edit_layer =
+        Managed_asset_sync.sync
+          ~domain:Managed_asset_sync.Themes
+          ~edit_layer
+          ~read:(fun rel -> List.assoc_opt rel assets)
+          ~files:(List.map fst assets)
+          ~dest_dir:dir
+          ()
+      in
+      let first = run preserve in
+      check (list (pair string string)) "first pass failed" [] first.Managed_asset_sync.failed;
+      check (list string) "missing midnight copied" [ "themes/midnight.toml" ]
+        first.Managed_asset_sync.copied;
+      check (list string) "obsolete dracula and nord overwritten"
+        [ "themes/dracula.toml"; "themes/nord.toml" ]
+        (List.sort String.compare first.Managed_asset_sync.overwritten);
+      check string "midnight seeded" (List.assoc "themes/midnight.toml" assets) (read_file midnight);
+      check string "dracula converged" (List.assoc "themes/dracula.toml" assets) (read_file dracula);
+      check string "nord converged" (List.assoc "themes/nord.toml" assets) (read_file nord);
+      check string "unshipped legacy file left untouched" base16 (read_file legacy);
+      let _, schema, _ = runtime_manifest dir in
+      check string "themes manifest schema" "masc.theme-managed-assets.v1" schema;
+      let edited = "surface_0 = \"#101010\"\n" in
+      write_file midnight edited;
+      let second = run preserve in
+      (match edits second with
+       | [ "themes/midnight.toml", Managed_asset_sync.Preserved_not_promotable { preserved_at; _ } ] ->
+         check string "post-sync edit preserved beside file" edited (read_file preserved_at);
+         check string "midnight reset to embedded copy"
+           (List.assoc "themes/midnight.toml" assets) (read_file midnight)
+       | other -> failf "unexpected theme edits count=%d" (List.length other)))
 
 (* A manifest under a schema no domain writes reads as no manifest:
    nothing is retired, every differing file is overwritten, and the
@@ -1363,6 +1418,8 @@ let () =
             test_second_save_during_file_promotion;
           test_case "identity domain hard-cut, upgrade, and File_overrides promotion" `Quick
             test_identity_domain_hard_cut_upgrade_and_file_overrides;
+          test_case "themes domain hard-cut replaces obsolete files and preserves edits" `Quick
+            test_themes_domain_hard_cut_and_preserve_edit;
           test_case "an old-schema manifest reads as none" `Quick
             test_an_old_schema_manifest_reads_as_none;
           test_case "a manifest without digests retires and judges nothing edited"

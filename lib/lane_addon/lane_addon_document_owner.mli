@@ -23,7 +23,8 @@ val reassign : root:string -> source_path:string -> keeper:string ->
     exact observed bytes. Call [complete] after rereading those bytes. *)
 
 val revoke : root:string -> source_path:string -> (unit, string) result
-(** Supersede Keeper authority when operator configuration becomes shared or operator-only. *)
+(** Supersede Keeper authority when operator configuration becomes shared or
+    operator-only. Leaves the store untouched when no ownership ledger exists. *)
 
 val dirname : string
 (** The directory declaration owners sit in below the Lane add-on store. *)

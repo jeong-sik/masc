@@ -205,6 +205,26 @@ let test_load_overrides_duplicate_key () =
       | None -> ()
       | Some _ -> Alcotest.fail "a file with a duplicate key must keep the built-in palette")
 
+let test_load_overrides_obsolete_base16 () =
+  with_themes_dir (fun dir ->
+      let base16 = "name = \"Legacy\"\nlight = false\n[palette]\nbase00 = \"#000000\"\n" in
+      write_file dir "dracula.toml" base16;
+      write_file dir "nord.toml" base16;
+      write_file dir "midnight.toml" "surface_0 = \"#010203\"\n";
+      let warnings =
+        Theme_file.load_overrides ~base_path:"/tmp/ignored" ~themes_dir:(Some dir)
+      in
+      Alcotest.(check int) "obsolete base16 dracula and nord each warn" 2
+        (List.length warnings);
+      Alcotest.(check int) "valid midnight still applies" 0x010203
+        (Theme.of_preset Theme.Midnight).surface_0;
+      Alcotest.(check int) "obsolete dracula keeps built-in"
+        (Theme.builtin_palette Theme.Dracula).surface_0
+        (Theme.of_preset Theme.Dracula).surface_0;
+      Alcotest.(check int) "obsolete nord keeps built-in"
+        (Theme.builtin_palette Theme.Nord).surface_0
+        (Theme.of_preset Theme.Nord).surface_0)
+
 (* The files in config/themes/ are the editable copies of the built-in
    palettes. A file that differs from [Theme.builtin_palette] makes the default
    colors depend on whether the user copied the directory. The test runs in
@@ -238,6 +258,8 @@ let () =
           Alcotest.test_case "load overrides files" `Quick test_load_overrides_files;
           Alcotest.test_case "load overrides duplicate key" `Quick
             test_load_overrides_duplicate_key;
+          Alcotest.test_case "load overrides obsolete base16" `Quick
+            test_load_overrides_obsolete_base16;
           Alcotest.test_case "seed files match built-in" `Quick
             test_seed_files_match_builtin;
         ] );

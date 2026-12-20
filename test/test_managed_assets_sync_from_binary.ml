@@ -67,6 +67,8 @@ let () =
         ; test_case "identity-client-setup" `Quick
             (syncs_without_failure ~label:"identity-client-setup"
                ~domain:Sync.Identity_client_setup)
+        ; test_case "themes" `Quick
+            (syncs_without_failure ~label:"themes" ~domain:Sync.Themes)
         ] )
     ]
 ;;

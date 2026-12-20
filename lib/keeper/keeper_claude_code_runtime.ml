@@ -574,26 +574,12 @@ let claude_error_to_core_error ?response_clock ?account = function
       }
   | Runtime_claude_code.Turn_failed_with_observation
       { api_error_cause = Some Runtime_claude_code.Billing_error
+      ; api_error_status = (None | Some (402 | 403))
       ; tool_effect_attempted = false
       ; response_emitted = false
       ; detail
       ; _
       } ->
-    Agent_core.Error.Provider
-      (Llm_provider.Error.HardQuota
-         { provider = "claude_code"; retry_after = None; detail })
-  | Runtime_claude_code.Turn_failed_with_observation
-      { api_error_status = Some 403
-      ; tool_effect_attempted = false
-      ; response_emitted = false
-      ; detail
-      ; _
-      }
-    when (match account with
-          | Some acc ->
-            Option.is_none
-              (Runtime_official_account.key_file (Runtime_account_access.account acc))
-          | None -> false) ->
     Agent_core.Error.Provider
       (Llm_provider.Error.HardQuota
          { provider = "claude_code"; retry_after = None; detail })

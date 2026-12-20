@@ -409,13 +409,14 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
        | Runtime_claude_code.Quota_blocked { block; _ } ->
          observe (claude_quota_standing block)
        | Runtime_claude_code.Turn_failed_with_observation
-           { api_error_cause = Some Runtime_claude_code.Billing_error
+           { api_error_status = Some 402
            ; tool_effect_attempted = false
            ; response_emitted = false
            ; _
            }
        | Runtime_claude_code.Turn_failed_with_observation
-           { api_error_status = Some 402
+           { api_error_cause = Some Runtime_claude_code.Billing_error
+           ; api_error_status = (None | Some (402 | 403))
            ; tool_effect_attempted = false
            ; response_emitted = false
            ; _
@@ -425,6 +426,13 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
               { source = Runtime_quota_window.Payment_refused; resets_at = None })
        | Runtime_claude_code.Turn_failed_with_observation
            { api_error_cause = Some Runtime_claude_code.Rate_limit
+           ; api_error_status = (None | Some 429)
+           ; tool_effect_attempted = false
+           ; response_emitted = false
+           ; _
+           }
+       | Runtime_claude_code.Turn_failed_with_observation
+           { api_error_status = Some 429
            ; tool_effect_attempted = false
            ; response_emitted = false
            ; _
@@ -432,9 +440,10 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
          observe (Runtime_candidate_standing.Rate_limited { retry_after = None })
        | Runtime_claude_code.Subscription_required _
        | Runtime_claude_code.Startup_refused { reason = Runtime_claude_code.Org_config_refused; _ }
-       | Runtime_claude_code.Startup_refused { api_error_status = Some (401 | 403); _ }
+       | Runtime_claude_code.Startup_refused { api_error_status = Some 401; _ }
        | Runtime_claude_code.Turn_failed_with_observation
            { api_error_cause = Some Runtime_claude_code.Authentication_failed
+           ; api_error_status = None
            ; tool_effect_attempted = false
            ; response_emitted = false
            ; _
@@ -446,27 +455,6 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
            ; _
            } ->
          observe (Runtime_candidate_standing.Credential_refused { noted_at = Time_compat.now () })
-       | Runtime_claude_code.Turn_failed_with_observation
-           { api_error_status = Some 403
-           ; tool_effect_attempted = false
-           ; response_emitted = false
-           ; _
-           } ->
-         observe (Runtime_candidate_standing.Credential_refused { noted_at = Time_compat.now () });
-         (match execution with
-          | Runtime_execution.Claude_code claude_exec ->
-            (match Runtime_account_access.authorize Runtime_account_access.Operator_call claude_exec.account_home with
-             | Ok acc ->
-               (match Runtime_official_account.key_file (Runtime_account_access.account acc) with
-                | None ->
-                  observe
-                    (Runtime_candidate_standing.Hard_quota
-                       { source = Runtime_quota_window.Payment_refused; resets_at = None })
-                | Some (_ : string) -> ())
-             | Error _ -> ())
-          | Runtime_execution.Agent_core _
-          | Runtime_execution.Codex_app_server _
-          | Runtime_execution.Acp _ -> ())
        | Runtime_claude_code.Invalid_config _ | Runtime_claude_code.Spawn_refused _
        | Runtime_claude_code.Protocol_error _
        | Runtime_claude_code.Unsupported_control_request _
@@ -500,10 +488,10 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
         observe (Runtime_candidate_standing.Hard_quota
           {source=Runtime_quota_window.Provider_quota_refused; resets_at=None})
       | Runtime_codex_app_server.Subscription_required _
-      | Runtime_codex_app_server.Account_read_failed _
       | Runtime_codex_app_server.Turn_failed
           {codex_error_info=Some Runtime_codex_app_server.Codex_error_info.Unauthorized; _} ->
         observe (Runtime_candidate_standing.Credential_refused {noted_at=Time_compat.now ()})
+      | Runtime_codex_app_server.Account_read_failed _
       | Runtime_codex_app_server.Turn_failed {codex_error_info=None; _}
       | Runtime_codex_app_server.Turn_failed
           {codex_error_info=Some

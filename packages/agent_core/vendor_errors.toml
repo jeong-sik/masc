@@ -148,6 +148,7 @@ http_types = [
   "insufficient_quota",
   "billing_error",
   "billing_api_budget_exhausted",
+  "credit_balance_exhausted",
   "quota_exceeded",
   "key_limit_exceeded",
   "usage_limit_exceeded",

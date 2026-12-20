@@ -665,14 +665,21 @@ type tool_visibility = Visibility_default | Visibility_hidden
 val tool_visibility_to_wire : tool_visibility -> string
 (** ["default"] / ["hidden"], the server's [Tool_catalog.visibility_to_string]. *)
 
+type tool_observation = {
+  observed_at : Clock.Mono.t;
+  calls : int;
+  failures : int;
+  deferred : int;
+  duration_observed_count : int;
+  p95_ms : float option;
+}
+
 type tool_catalog_entry = {
   name : string;
+  backend_name : string;
   description : string option;
   public_names : string list;
-  calls_count : int Observed.t;
-  failure_count : int;
-  failure_rate_pct : float Observed.t;
-  p95_ms : float option;
+  observation : tool_observation option;
   direct_call_allowed : bool option;
   surfaces : string list;
   domain : string option;
@@ -683,6 +690,13 @@ type tool_catalog_entry = {
       (** From [requiredPermission], read with
           {!Masc_domain.permission_of_string}. *)
 }
+
+(** Each alias refers to its backend's observation. No usage is
+    [Unreported]. Zero observed calls are known; no settled outcome
+    or no measured duration gives [Absent] for that statistic. *)
+val tool_calls : tool_catalog_entry -> int Observed.t
+val tool_failure_percent : tool_catalog_entry -> float Observed.t
+val tool_p95 : tool_catalog_entry -> float Observed.t
 
 type effective_keeper_tool_entry = {
   name : string;

@@ -2612,7 +2612,7 @@ let test_wire_observer_dataset_names () =
       {|{"type":"tui_v2_dataset_changed"}|};
     ]
 
-(* RFC a-notice-names-the-read-that-changed §4.5: a [dashboard_observation]
+(* RFC a-notice-names-the-read-that-changed `4.5: a [dashboard_observation]
    notice whose topic this build does not know is told apart from a malformed
    one, under either frame type and with any scope. It keeps the name for the
    ledger. A known topic with a malformed scope, a blank topic, a topic that is
@@ -6622,7 +6622,7 @@ let test_account_cost_state_credit_and_quota () =
     (a2.credential_state = Some Wire_runtime.Credential_client_managed);
   Alcotest.(check string) "claude_code 100% + overage cost_state"
     "Overage active" (Format_val.format_cost a2.cost_state ~lang:Say.Lang_en);
-  (* RFC operator-quota-under-accounts §4.2: each account names where its
+  (* RFC operator-quota-under-accounts `4.2: each account names where its
      credential lives and which runtimes use it. *)
   Alcotest.(check bool) "openai names its environment variable" true
     (a0.credential_source = Wire_runtime.Source_env "OPENAI_API_KEY");
@@ -11458,6 +11458,8 @@ let test_tools_dashboard_access_fields () =
   let mk_tool ~name ~visibility ~permission =
     `Assoc
       [ "name", `String name
+      ; "backendToolName", `String name
+      ; "usage", `Null
       ; "description", `String ""
       ; "directCallAllowed", `Null
       ; "visibility", visibility
@@ -11468,19 +11470,17 @@ let test_tools_dashboard_access_fields () =
       ; "docRefs", `List []
       ]
   in
-  let wrap_ready tools =
+  let wrap_ready ?(calls = 0) tools =
     `Assoc
       [ ( "data"
         , `Assoc
             [ ( "dashboardTools"
               , `Assoc
                   [ "__typename", `String "DashboardToolsReady"
-                  ; "totalCalls", `Int 0
-                  ; "distinctToolsCalled", `Int 0
+                  ; "totalCalls", `Int calls
+                  ; "distinctToolsCalled", `Int (if calls = 0 then 0 else 1)
                   ; "registeredCount", `Int (List.length tools)
                   ; "tools", `List tools
-                  ; "usageByTool", `List []
-                  ; "neverCalled", `List []
                   ; "effectiveKeeperSurface", `Null
                   ; "volumeGcSummary", `Null
                   ; "keeperCleanupSummary", `Null
@@ -11488,6 +11488,27 @@ let test_tools_dashboard_access_fields () =
             ] )
       ]
   in
+  let tool name measured p95 =
+    let row = mk_tool ~name ~visibility:`Null ~permission:`Null |> Yojson.Safe.Util.to_assoc in
+    let usage = `Assoc ["publicNames", `List []; "callCount", `Int 3; "failureCount", `Int 1;
+                        "deferredCount", `Int 1; "durationObservedCount", `Int measured; "p95Ms", p95] in
+    `Assoc (("usage", usage) :: ("backendToolName", `String "owner")
+      :: List.remove_assoc "usage" (List.remove_assoc "backendToolName" row))
+  in
+  let read rows = Wire_runtime.decode_tools_dashboard ~observed_at:t0 (wrap_ready ~calls:3 rows) in
+  let zero = tool "alias" 1 (`Float 0.) and unknown = tool "owner" 0 `Null in
+  let alias = List.hd (expect_ok "measured" (read [zero])).entries in
+  Alcotest.(check (option (float 0.))) "a real zero p95" (Some 0.)
+    (Observed.to_option (Wire_runtime.tool_p95 alias));
+  Alcotest.(check (option (float 0.))) "a deferred call leaves the denominator" (Some 50.)
+    (Observed.to_option (Wire_runtime.tool_failure_percent alias));
+  let owner = List.hd (expect_ok "untimed" (read [unknown])).entries in
+  Alcotest.(check bool) "calls remain known without a percentile" true
+    (Observed.to_option (Wire_runtime.tool_calls owner) = Some 3
+     && Wire_runtime.tool_p95 owner = Observed.absent);
+  List.iter (fun rows -> ignore (expect_err "contradictory usage" (read rows)))
+    [[zero; zero]; [zero; unknown]; [tool "alias" 4 (`Float 1.)]; [tool "alias" 0 (`Float 1.)];
+     [tool "alias" 1 `Null]; [tool "alias" 1 (`Float (-1.))]];
   let dash =
     expect_ok "decode_tools_dashboard with per-tool access fields"
       (Wire_runtime.decode_tools_dashboard

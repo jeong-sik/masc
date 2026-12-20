@@ -50,7 +50,18 @@ type dashboard_effective_keeper_surface = [
   | DashboardEffectiveKeeperSurfaceUnavailable <json name="DashboardEffectiveKeeperSurfaceUnavailable"> of dashboard_effective_keeper_surface_unavailable
 ] <ocaml repr="classic">
 
+type dashboard_tool_usage_row = {
+  tu_public_names <json name="publicNames"> : string list;
+  call_count <json name="callCount"> : int;
+  deferred_count <json name="deferredCount"> : int;
+  failure_count <json name="failureCount"> : int;
+  duration_observed_count <json name="durationObservedCount"> : int;
+  p95_ms <json name="p95Ms"> : float nullable;
+}
+
 type dashboard_tool_inventory_entry = {
+  backend_tool_name <json name="backendToolName"> : string;
+  ti_usage <json name="usage"> : dashboard_tool_usage_row nullable;
   ti_name <json name="name"> : string;
   ti_description <json name="description"> : string;
   direct_call_allowed <json name="directCallAllowed"> : bool nullable;
@@ -62,27 +73,11 @@ type dashboard_tool_inventory_entry = {
   doc_refs <json name="docRefs"> : string list;
 }
 
-type dashboard_tool_usage_row = {
-  tu_name <json name="name"> : string;
-  tu_public_names <json name="publicNames"> : string list;
-  call_count <json name="callCount"> : int;
-  deferred_count <json name="deferredCount"> : int;
-  failure_count <json name="failureCount"> : int;
-  p95_ms <json name="p95Ms"> : float nullable;
-}
-
-type dashboard_tool_named_entry = {
-  tn_name <json name="name"> : string;
-  tn_public_names <json name="publicNames"> : string list;
-}
-
 type dashboard_tools_ready = {
   total_calls <json name="totalCalls"> : int;
   distinct_tools_called <json name="distinctToolsCalled"> : int;
   registered_count <json name="registeredCount"> : int;
   tools : dashboard_tool_inventory_entry list;
-  usage_by_tool <json name="usageByTool"> : dashboard_tool_usage_row list;
-  never_called <json name="neverCalled"> : dashboard_tool_named_entry list;
   ready_surface <json name="effectiveKeeperSurface"> : dashboard_effective_keeper_surface nullable;
   volume_gc_summary <json name="volumeGcSummary"> : string nullable;
   keeper_cleanup_summary <json name="keeperCleanupSummary"> : string nullable;

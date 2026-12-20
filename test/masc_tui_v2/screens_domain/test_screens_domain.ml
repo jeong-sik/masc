@@ -2379,6 +2379,10 @@ let test_wave2_tools_artifacts_board_renders () =
                "registeredCount": 2,
                "tools": [
                  { "name": "masc_board_post",
+                   "backendToolName": "masc_board_post",
+                   "usage": { "publicNames": ["board_post"], "callCount": 99,
+                               "deferredCount": 0, "failureCount": 1,
+                               "durationObservedCount": 99, "p95Ms": 45.0 },
                    "description": "Post to board",
                    "directCallAllowed": true,
                    "visibility": "default",
@@ -2388,6 +2392,8 @@ let test_wave2_tools_artifacts_board_renders () =
                    "surfaces": ["keeper", "mcp"],
                    "docRefs": [] },
                  { "name": "keeper_memory_search",
+                   "backendToolName": "keeper_memory_search",
+                   "usage": null,
                    "description": "Search memory",
                    "directCallAllowed": true,
                    "visibility": "default",
@@ -2397,15 +2403,6 @@ let test_wave2_tools_artifacts_board_renders () =
                    "surfaces": ["keeper"],
                    "docRefs": [] }
                ],
-               "usageByTool": [
-                 { "name": "masc_board_post",
-                   "publicNames": ["board_post"],
-                   "callCount": 99,
-                   "deferredCount": 0,
-                   "failureCount": 1,
-                   "p95Ms": 45.0 }
-               ],
-               "neverCalled": [],
                "effectiveKeeperSurface": {
                  "__typename": "DashboardEffectiveKeeperSurfaceAvailable",
                  "keeperName": "e-masc-the-leader",

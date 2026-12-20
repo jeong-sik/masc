@@ -308,11 +308,35 @@ let test_declared_domains () =
   Alcotest.(check bool) "an empty publication replaces the catalog" true
     (Runtime_store.filtered_tool_catalog_entries emptied = [])
 
+let test_alias_totals () =
+  let snapshot = Tui_tools_fixture.snapshot ~observed_at:t0 ["backend", "", 3, 1] in
+  let owner = List.hd snapshot.entries in
+  let alias = {owner with name = "Read"; family = Some "files"} in
+  let hidden = {owner with name = "private"; backend_name = "hidden"; observation = None} in
+  let grouped ?(query = "") entries =
+    let state = Runtime_store.apply_tools_dashboard ~observed_at:t0
+        {snapshot with entries} {Runtime_store.empty with filter_query = query} in
+    let group = List.hd (Runtime_store.grouped_tools_catalog state) in
+    group.total_calls, List.length (Runtime_store.filtered_tool_catalog_entries state)
+  in
+  let open Runtime_store in
+  Alcotest.(check bool) "one backend across two families" true
+    (grouped [owner; alias] = (Observed_calls 3, 2));
+  Alcotest.(check bool) "both labels are searchable by their owner" true
+    (grouped ~query:"backend" [hidden; alias; owner] = (Observed_calls 3, 2));
+  Alcotest.(check bool) "selecting an alias retains its owner's usage" true
+    (grouped ~query:"read" [alias; owner] = (Observed_calls 3, 1));
+  Alcotest.(check bool) "partially observed group" true
+    (grouped [owner; alias; hidden] = (Partial_calls 3, 3));
+  Alcotest.(check bool) "unobserved group" true
+    (grouped [hidden] = (Unreported_calls, 1))
+
 let () =
   let open Alcotest in
   run "tool usage"
     [ "ownership",
       [ test_case "catalog follows declared domains" `Quick test_declared_domains
+      ; test_case "backend totals preserve aliases and omissions" `Quick test_alias_totals
       ; test_case "selected and daily windows" `Quick test_windows
       ; test_case "the selected tool owns both outcomes" `Quick test_detail
       ; test_case "notice during an active read" `Quick test_notice_while_running

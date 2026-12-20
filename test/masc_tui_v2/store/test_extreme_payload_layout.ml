@@ -357,10 +357,11 @@ let test_tool_inspector_wrap_fold_and_unreadable_access () =
       required_permission =
         Wire_runtime.Field_unreadable "unknown permission token foo_bar";
       visibility = Wire_runtime.Field_reported Wire_runtime.Visibility_default;
-      calls_count = Observed.known ~observed_at:t0 42;
-      failure_count = 1;
-      failure_rate_pct = Observed.known ~observed_at:t0 2.4;
-      p95_ms = Some 45.0;
+      backend_name = "masc_extreme_tool";
+      observation = Some {
+        observed_at = t0; calls = 42; failures = 1; deferred = 0;
+        duration_observed_count = 42; p95_ms = Some 45.0;
+      };
     }
   in
   let schema : Wire_runtime.mcp_tool_schema_entry =

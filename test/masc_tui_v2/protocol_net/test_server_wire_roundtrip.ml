@@ -804,6 +804,7 @@ let test_tools_catalog_roundtrip () =
                     `List
                       [
                         tool "masc_status";
+                        `Assoc ["name", `String "Status"; "backend_tool_name", `String "masc_status"];
                         tool never_called_name;
                         tool "not_in_the_usage_report";
                       ] );
@@ -826,18 +827,22 @@ let test_tools_catalog_roundtrip () =
             | Some t -> t
             | None -> Alcotest.fail (name ^ " missing from catalog")
           in
-          let status = find "masc_status" in
+          let status = find "masc_status" and alias = find "Status" in
+          Alcotest.(check bool) "one observation under both names" true
+            (alias.backend_name = status.name && alias.observation = status.observation);
+          Alcotest.(check (option (float 0.))) "p95 below the top twenty" (Some 30.)
+            (Observed.to_option (Wire_runtime.tool_p95 alias));
           Alcotest.(check (option int))
             "a tool past the top 20 reports its call count" (Some 2)
-            (Observed.to_option status.calls_count);
+            (Observed.to_option (Wire_runtime.tool_calls status));
           Alcotest.(check (option (float 0.001)))
             "failure rate from failure_count / call_count" (Some 50.0)
-            (Observed.to_option status.failure_rate_pct);
+            (Observed.to_option (Wire_runtime.tool_failure_percent status));
           Alcotest.(check (option int)) "a never-called tool counts 0" (Some 0)
-            (Observed.to_option (find never_called_name).calls_count);
+            (Observed.to_option (Wire_runtime.tool_calls (find never_called_name)));
           Alcotest.(check bool) "a tool the report never names stays Unreported"
             true
-            (match (find "not_in_the_usage_report").calls_count with
+            (match Wire_runtime.tool_calls (find "not_in_the_usage_report") with
             | Observed.Unreported -> true
             | Observed.Loading _ | Observed.Value _ | Observed.Absent
             | Observed.Failed _ ->

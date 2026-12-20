@@ -1,16 +1,12 @@
-open Masc_tui_core
 open Masc_tui_protocol
 
 let snapshot ~observed_at tools : Wire_runtime.tools_dashboard_snapshot =
   let entry (name, description, calls, failures) : Wire_runtime.tool_catalog_entry =
-    let failure_rate_pct =
-      match Wire_tool_series.failure_percent ~calls ~failures ~deferred:0 with
-      | Some rate -> Observed.known ~observed_at rate
-      | None -> Observed.absent
+    let observation : Wire_runtime.tool_observation =
+      { observed_at; calls; failures; deferred = 0; duration_observed_count = 0; p95_ms = None }
     in
-    { name; description = Some description; public_names = []
-    ; calls_count = Observed.known ~observed_at calls; failure_count = failures
-    ; failure_rate_pct; p95_ms = None; direct_call_allowed = None
+    { name; backend_name = name; description = Some description; public_names = []
+    ; observation = Some observation; direct_call_allowed = None
     ; surfaces = []; domain = None; family = None; doc_refs = []
     ; visibility = Field_not_reported; required_permission = Field_not_reported }
   in

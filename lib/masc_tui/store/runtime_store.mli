@@ -111,10 +111,12 @@ type tool_family_group = {
   tools : Wire_runtime.tool_catalog_entry list;
 }
 
+type catalog_calls = Unreported_calls | Observed_calls of int | Partial_calls of int
+
 type tool_domain_group = {
   domain : string option;
   families : tool_family_group list;
-  total_calls : int;
+  total_calls : catalog_calls;
 }
 
 (** The picture the screen route last answered for a machine view (#49804).
@@ -553,6 +555,8 @@ val company_spend_rollups : t -> company_spend_row list
 val filtered_lanes : t -> Wire_runtime.failover_lane list
 val filtered_tool_catalog_entries : t -> Wire_runtime.tool_catalog_entry list
 val grouped_tools_catalog : t -> tool_domain_group list
+(** Each selected backend contributes at most once, across every family
+    and alias. Partial calls are a lower bound over reported backends. *)
 val tools_catalog_display_entries : t -> Wire_runtime.tool_catalog_entry list
 val selected_tool_catalog_entry : t -> Wire_runtime.tool_catalog_entry option
 val filtered_connectors : t -> Wire_runtime.connector_row list

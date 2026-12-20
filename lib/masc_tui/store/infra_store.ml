@@ -159,24 +159,28 @@ type file_peek_read = {
 type sandbox_target = Browse_sandboxes | Target_keeper of string
 
 type sandbox_entry = Wire_infra.keeper_sandbox_detail
+
+type sandbox_row =
+  | Reported of sandbox_entry
+  | Declared of { keeper : string; profile : Wire_fleet.keeper_sandbox_profile }
+
 type sandbox_fallback_source = Fleet_snapshot | Keeper_roster
 
 type sandbox_inventory = {
   snapshot : Wire_infra.sandboxes_snapshot;
-  rows : sandbox_entry list;
+  rows : sandbox_row list;
   by_keeper : (string, int * sandbox_entry) Hashtbl.t;
 }
 
 type sandbox_view = {
-  entries : sandbox_entry list;
-  selected : (int * sandbox_entry) option;
+  entries : sandbox_row list;
+  selected : (int * sandbox_row) option;
   filtered_out : bool;
 }
 
 type t = {
   active_tab : Nav.infra_tab;
   sandboxes : sandbox_inventory Observed.t;
-  sandboxes_fallback_404 : bool;
   keeper_sandboxes : keeper_sandbox_read String_map.t;
   repositories : Wire_infra.repository list Observed.t;
   repository_pulls : Wire_infra.repository_pulls_snapshot Observed.t;
@@ -215,7 +219,6 @@ let empty =
   {
     active_tab = Nav.Infra_sandboxes;
     sandboxes = Observed.unreported;
-    sandboxes_fallback_404 = false;
     keeper_sandboxes = String_map.empty;
     repositories = Observed.unreported;
     repository_pulls = Observed.unreported;
@@ -332,9 +335,11 @@ let inventory (snapshot : Wire_infra.sandboxes_snapshot) =
       if not (Hashtbl.mem by_keeper keeper) then
         Hashtbl.add by_keeper keeper (index, row))
     rows;
-  { snapshot; rows; by_keeper }
+  { snapshot; rows = List.map (fun row -> Reported row) rows; by_keeper }
 
-let sandbox_entry_keeper = Wire_infra.sandbox_keeper
+let sandbox_row_keeper = function
+  | Reported entry -> Wire_infra.sandbox_keeper entry
+  | Declared { keeper; _ } -> keeper
 
 let sandbox_observation t = Observed.map (fun inventory -> inventory.snapshot) t.sandboxes
 
@@ -348,18 +353,17 @@ let indexed_sandbox ~keeper t =
 
 let fleet_sandbox_for ~keeper t = Option.map snd (indexed_sandbox ~keeper t)
 
-let entry_search_haystack = function
+let reported_search_haystack = function
   | Wire_infra.Sandbox_microvm g -> g.keeper ^ " " ^ g.guest_name ^ " " ^ g.backend
   | Wire_infra.Sandbox_ssh_keeper { pool = p; session = ks } -> ks.keeper ^ " " ^ p.pool_name ^ " " ^ p.host ^ " ssh"
   | Wire_infra.Sandbox_ssh_unbound u -> u.keeper ^ " " ^ u.backend ^ " ssh"
   | Wire_infra.Sandbox_docker d -> d.keeper ^ " " ^ d.backend ^ " docker"
 
-let sandbox_view t =
-  let all_entries =
-    match Observed.to_option t.sandboxes with
-    | Some inventory -> inventory.rows
-    | None -> []
-  in
+let entry_search_haystack = function
+  | Reported entry -> reported_search_haystack entry
+  | Declared { keeper; profile } -> keeper ^ " " ^ Wire_fleet.sandbox_profile_label profile
+
+let select_rows ?index all_entries t =
   let query = String.trim t.filter_query in
   let entries =
     if String.equal query "" then all_entries
@@ -373,34 +377,56 @@ let sandbox_view t =
     | Browse_sandboxes ->
         let index = clamp_index (List.length entries) t.selected_index in
         Option.map (fun entry -> index, entry) (List.nth_opt entries index)
-    | Target_keeper keeper when String.equal query "" -> indexed_sandbox ~keeper t
-    | Target_keeper keeper ->
-        List.find_mapi
-          (fun index entry ->
-            if String.equal keeper (sandbox_entry_keeper entry) then Some (index, entry)
-            else None)
-          entries
+    | Target_keeper keeper -> (
+        match index with
+        | Some table when String.equal query "" ->
+            Option.map (fun (i, row) -> i, Reported row) (Hashtbl.find_opt table keeper)
+        | None | Some _ ->
+            List.find_mapi
+              (fun i row ->
+                if String.equal keeper (sandbox_row_keeper row) then Some (i, row)
+                else None)
+              entries)
   in
   { entries; selected; filtered_out = entries = [] && all_entries <> [] }
 
-let selected_sandbox_keeper t =
-  Option.map (fun (_, entry) -> sandbox_entry_keeper entry) (sandbox_view t).selected
+let inventory_view inventory = select_rows ~index:inventory.by_keeper inventory.rows
 
-let align_sandbox_target t =
+let sandbox_view ~(fleet : Fleet_store.t) t =
+  match t.sandboxes with
+  | Observed.Value { data; _ } -> inventory_view data t
+  | Observed.Absent ->
+      let rows =
+        match fleet.keepers with
+        | Observed.Value { data; freshness = Observed.Fresh; _ } ->
+            List.filter_map
+              (fun (k : Wire_fleet.keeper_summary) ->
+                match Fleet_store.sandbox_profile_of ~keeper:k.name fleet with
+                | Some (Wire_fleet.Profile_microvm | Profile_docker | Profile_remote_ssh as profile) ->
+                    Some (Declared { keeper = k.name; profile })
+                | None | Some (Profile_other _) -> None)
+              data
+        | Observed.Value { freshness = Observed.Stale; _ } | Observed.Loading _
+        | Observed.Absent | Observed.Failed _ | Observed.Unreported -> []
+      in
+      select_rows rows t
+  | Observed.Unreported | Observed.Loading _ | Observed.Failed _ -> select_rows [] t
+
+let selected_sandbox_keeper ~fleet t =
+  Option.map (fun (_, row) -> sandbox_row_keeper row) (sandbox_view ~fleet t).selected
+
+let align_sandbox_target ~view t =
   match t.sandbox_target with
   | Browse_sandboxes -> t
   | Target_keeper _ ->
-      (match (sandbox_view t).selected with
+      (match (view t).selected with
       | None -> t
       | Some (selected_index, _) ->
           let scroll_offset = Store_scroll.adjust_scroll ~scroll:t.scroll_offset selected_index in
           { t with selected_index; scroll_offset })
 
-let set_inventory ~observed_at ~from_roster inventory t =
-  let sandboxes =
-    Observed.settle (Observed.answer ~observed_at inventory) t.sandboxes
-  in
-  align_sandbox_target { t with sandboxes; sandboxes_fallback_404 = from_roster }
+let apply_missing_sandbox_route ~fleet t =
+  align_sandbox_target ~view:(sandbox_view ~fleet) { t with sandboxes = Observed.absent }
 
 let keeper_sandbox_detail read =
   match read.observation with
@@ -445,7 +471,7 @@ let matches_inventory inventory (response : Wire_infra.keeper_sandbox_response) 
 
 let apply_sandboxes ~observed_at sandboxes t =
   let inventory = inventory sandboxes in
-  let previous = if t.sandboxes_fallback_404 then None else Observed.to_option t.sandboxes in
+  let previous = Observed.to_option t.sandboxes in
   (* The named and list routes project the same measured snapshot. A
      Keeper can move away and back between two identical assignments. *)
   let advanced =
@@ -479,152 +505,8 @@ let apply_sandboxes ~observed_at sandboxes t =
     { observation; pending; retained = if replaced then None else read.retained }
   in
   let keeper_sandboxes = String_map.mapi reconcile t.keeper_sandboxes in
-  set_inventory ~observed_at ~from_roster:false inventory { t with keeper_sandboxes }
-
-let empty_tool_metrics_24h : Wire_infra.tool_metrics_24h =
-  {
-    calls = 0;
-    failures = 0;
-    failure_unclassified = 0;
-    p50_ms = Observed.unreported;
-    p95_ms = Observed.unreported;
-    max_ms = Observed.unreported;
-    failure_classes =
-      {
-        dependency_unavailable = 0;
-        runtime_failure = 0;
-        policy_rejection = 0;
-        workflow_rejection = 0;
-        operator_cancelled = 0;
-      };
-  }
-
-let apply_sandboxes_fallback ~observed_at ~wall_unix
-    ~(keepers : Wire_fleet.keeper_summary list) ~sandbox_profiles
-    ~tool_series_totals t =
-  let running_tbl = Hashtbl.create 32 in
-  List.iter
-    (fun (k : Wire_fleet.keeper_summary) ->
-      Hashtbl.replace running_tbl k.name (k.keepalive_running && not k.paused))
-    keepers;
-  let microvms = ref [] in
-  let ssh_unbound = ref [] in
-  let dockers = ref [] in
-  List.iter
-    (fun (keeper, prof) ->
-      match prof with
-      | Wire_fleet.Profile_microvm ->
-          (* Without /api/v1/infra/sandboxes we have no live agent socket
-             observation: NEVER report presence="running" or increment
-             microvm_running while agent_socket is Socket_absent. *)
-          let guest : Wire_infra.microvm_guest =
-            {
-              keeper;
-              backend = "apple_container";
-              guest_name = "masc-" ^ keeper;
-              presence = "unobserved";
-              agent_socket = Wire_infra.Socket_absent { path_basename = None };
-              shim_parity = Wire_infra.Shim_undeclared;
-              network_mode = Wire_infra.Net_inherit;
-              cpus = Observed.unreported;
-              memory_mib = Observed.unreported;
-              volume = Wire_infra.Volume_declared ("masc-vol-" ^ keeper);
-              metrics_24h = empty_tool_metrics_24h;
-            }
-          in
-          microvms := guest :: !microvms
-      | Wire_fleet.Profile_remote_ssh ->
-          let binding_state =
-            match Hashtbl.find_opt running_tbl keeper with
-            | Some true -> "active"
-            | Some false -> "idle"
-            | None -> "unobserved"
-          in
-          let row : Wire_infra.ssh_unbound_keeper =
-            {
-              keeper;
-              backend = "remote_ssh";
-              binding_state;
-              remote_endpoint = None;
-              metrics_24h = empty_tool_metrics_24h;
-            }
-          in
-          ssh_unbound := row :: !ssh_unbound
-      | Wire_fleet.Profile_docker ->
-          let row : Wire_infra.docker_keeper =
-            {
-              keeper;
-              backend = "docker";
-              network_mode = Wire_infra.Net_none;
-              metrics_24h = empty_tool_metrics_24h;
-            }
-          in
-          dockers := row :: !dockers
-      | Wire_fleet.Profile_other _ -> ())
-    sandbox_profiles;
-  let fleet_metrics_24h =
-    match tool_series_totals with
-    | None -> empty_tool_metrics_24h
-    | Some (calls, failures, p95_opt) ->
-        let p95_ms =
-          match p95_opt with
-          | Some v -> Observed.known ~observed_at v
-          | None -> Observed.unreported
-        in
-        {
-          empty_tool_metrics_24h with
-          calls;
-          failures;
-          failure_unclassified = failures;
-          p95_ms;
-        }
-  in
-  let microvm_guests =
-    List.sort
-      (fun (a : Wire_infra.microvm_guest) b -> String.compare a.keeper b.keeper)
-      !microvms
-  in
-  let ssh_unbound_keepers =
-    List.sort
-      (fun (a : Wire_infra.ssh_unbound_keeper) b ->
-        String.compare a.keeper b.keeper)
-      !ssh_unbound
-  in
-  let docker_keepers =
-    List.sort
-      (fun (a : Wire_infra.docker_keeper) b -> String.compare a.keeper b.keeper)
-      !dockers
-  in
-  let snapshot : Wire_infra.sandboxes_snapshot =
-    {
-      probe_state = Wire_infra.Probe_stale wall_unix;
-      microvm_declared = List.length microvm_guests;
-      microvm_running = 0;
-      microvm_sockets_present = 0;
-      microvm_shim_mismatch = 0;
-      ssh_pools_count = 0;
-      ssh_keepers_count = List.length ssh_unbound_keepers;
-      ssh_unbound_keepers_count = List.length ssh_unbound_keepers;
-      ssh_active_sessions = Observed.unreported;
-      ssh_max_sessions = 0;
-      docker_keepers_count = List.length docker_keepers;
-      microvm_guests;
-      ssh_pools = [];
-      ssh_unbound_keepers;
-      docker_keepers;
-      fleet_metrics_24h;
-      volume_gc_report = None;
-      host_storage = None;
-      unobserved_reasons =
-        [
-          {
-            scope = "infra_sandboxes";
-            reason = "derived_from_gate_keepers_404_fallback";
-          };
-        ];
-    }
-  in
-  set_inventory ~observed_at ~from_roster:true (inventory snapshot) t
+  let sandboxes = Observed.settle (Observed.answer ~observed_at inventory) t.sandboxes in
+  align_sandbox_target ~view:(inventory_view inventory) { t with sandboxes; keeper_sandboxes }
 
 let keeper_sandbox_read_for ~keeper t =
   match String_map.find_opt keeper t.keeper_sandboxes with
@@ -639,13 +521,11 @@ let resolve_sandbox ~keeper t =
   | Some (reply, _) ->
       (match reply.probe_state, Observed.to_option t.sandboxes with
        | Some probe, Some inventory
-         when not t.sandboxes_fallback_404
-              && measured_at probe < measured_at inventory.snapshot.probe_state ->
+         when measured_at probe < measured_at inventory.snapshot.probe_state ->
            Option.map (fun row -> row, Some Fleet_snapshot) (fleet_sandbox_for ~keeper t)
        | (Some _ | None), (Some _ | None) -> Some (reply.sandbox, None))
   | None ->
-      let source = if t.sandboxes_fallback_404 then Keeper_roster else Fleet_snapshot in
-      Option.map (fun row -> row, Some source) (fleet_sandbox_for ~keeper t)
+      Option.map (fun row -> row, Some Fleet_snapshot) (fleet_sandbox_for ~keeper t)
 
 let keeper_sandbox_notice_rows ~has_displayed_rows read =
   match read.pending, read.observation with
@@ -685,9 +565,7 @@ let set_keeper_sandbox ~keeper ?(retain_detail = false) observation t =
   let read = keeper_sandbox_read_for ~keeper t in
   let recheck = Option.exists (fun r -> r.check_binding) read.pending in
   let checked =
-    if t.sandboxes_fallback_404 then observation
-    else
-      match Observed.to_option t.sandboxes, observation with
+    match Observed.to_option t.sandboxes, observation with
       | Some inventory, Observed.Value { data = (response : Wire_infra.keeper_sandbox_response); _ }
         when (recheck || Option.is_some response.probe_state)
              && not (matches_inventory inventory response) -> Observed.unreported
@@ -724,7 +602,6 @@ let clear_sandbox_observations t =
   {
     t with
     sandboxes = Observed.unreported;
-    sandboxes_fallback_404 = false;
     keeper_sandboxes = String_map.empty;
   }
 
@@ -1088,8 +965,8 @@ let filtered_repositories t =
             loaded_activity_matches ~needle:q ~repo_id:r.id t)
           all
 
-let select_sandbox_by_keeper keeper t =
-  align_sandbox_target
+let select_sandbox_by_keeper ~fleet keeper t =
+  align_sandbox_target ~view:(sandbox_view ~fleet)
     { t with
       sandbox_target = Target_keeper keeper;
       filter_query = "";
@@ -1297,7 +1174,7 @@ let lsp_symbol_rows t =
   | Some (Wire_infra.Lsp_symbols symbols) -> flatten_symbols 0 symbols
   | Some (Wire_infra.Lsp_locations _ | Wire_infra.Lsp_hover_text _) | None -> []
 
-let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t =
+let move_selection ~fleet ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t =
   match t.active_tab with
   | Nav.Infra_sandboxes ->
       if pane_index = 1 then
@@ -1305,7 +1182,7 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
           match max_detail_scroll with
           | Some ms -> max 0 ms
           | None -> (
-              match selected_sandbox_keeper t with
+              match selected_sandbox_keeper ~fleet t with
               | Some kp ->
                   let vis = max 1 (Option.value viewport_rows ~default:8) in
                   max 0 (sandbox_inspector_event_count ~keeper:kp t - vis)
@@ -1317,7 +1194,7 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
         in
         { t with detail_scroll_offset }
       else (
-        let view = sandbox_view t in
+        let view = sandbox_view ~fleet t in
         match view.entries with
         | [] -> t
         | _ :: _ ->

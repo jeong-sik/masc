@@ -93,7 +93,7 @@ let draw_sandbox_inspector_body ?(scroll = 0) ~(layout : Inspection.layout) ~gri
     =
   if Rect.is_empty inner then ()
   else
-    let keeper = Infra_store.sandbox_entry_keeper entry in
+    let keeper = Wire_infra.sandbox_keeper entry in
     let company = keeper_company_of ~model keeper in
     let pad_x = H.pad_x ~bp inner in
     let bg = Color.of_rgb theme.surface_1 in
@@ -108,10 +108,6 @@ let draw_sandbox_inspector_body ?(scroll = 0) ~(layout : Inspection.layout) ~gri
               , Wire_infra.classify_guest_presence g.presence )
             with
             | Wire_infra.Socket_absent _, Wire_infra.Presence_unobserved ->
-                Say.resolve lang (Say.make ~ko:"미관측" ~en:"unobserved")
-            | ( Wire_infra.Socket_absent _
-              , (Wire_infra.Presence_running | Wire_infra.Presence_other _) )
-              when model.infra.sandboxes_fallback_404 ->
                 Say.resolve lang (Say.make ~ko:"미관측" ~en:"unobserved")
             | Wire_infra.Socket_absent _, Wire_infra.Presence_running ->
                 Say.resolve lang
@@ -503,7 +499,7 @@ let draw_sandbox_inspector_body ?(scroll = 0) ~(layout : Inspection.layout) ~gri
 
 let draw_sandbox_inspector ?(scroll = 0) ~grid ~cache ~(rect : Rect.t)
     ~(theme : Theme.t) ~bp ~lang ~(model : Model.t)
-    (entry_opt : Infra_store.sandbox_entry option)
+    (entry_opt : Infra_store.sandbox_row option)
     (obs : Wire_infra.sandboxes_snapshot Observed.t) ~focused =
   let module U = Masc_tui_screens_core.Render_util in
   let inf = model.infra in
@@ -511,19 +507,23 @@ let draw_sandbox_inspector ?(scroll = 0) ~grid ~cache ~(rect : Rect.t)
     match entry_opt with
     | None -> None
     | Some selected ->
-        let keeper = Infra_store.sandbox_entry_keeper selected in
+        let keeper = Infra_store.sandbox_row_keeper selected in
         let read = Infra_store.keeper_sandbox_read_for ~keeper inf in
-        Option.map (fun (entry, source) -> entry, read, source)
-          (Infra_store.resolve_sandbox ~keeper inf)
+        match Infra_store.resolve_sandbox ~keeper inf with
+        | Some (entry, source) -> Some (Infra_store.Reported entry, read, source)
+        | None -> Some (selected, read, Some Infra_store.Keeper_roster)
   in
   let subtitle =
     match (resolved_entry_opt, inf.sandbox_target) with
-    | Some (entry, _, _), _ -> Some (Infra_store.sandbox_entry_keeper entry)
+    | Some (entry, _, _), _ -> Some (Infra_store.sandbox_row_keeper entry)
     | None, Infra_store.Target_keeper keeper -> Some keeper
     | None, Infra_store.Browse_sandboxes -> None
   in
   let badge =
-    if focused || inf.show_raw_json then
+    if (focused || inf.show_raw_json)
+       && (match resolved_entry_opt with
+           | Some (Infra_store.Reported _, _, _) -> true
+           | Some (Infra_store.Declared _, _, _) | None -> false) then
       Some
         (H.make_badge
            ~tone:
@@ -566,7 +566,15 @@ let draw_sandbox_inspector ?(scroll = 0) ~grid ~cache ~(rect : Rect.t)
         | Infra_store.Target_keeper _,
           (Observed.Loading _ | Observed.Absent | Observed.Unreported | Observed.Failed _) ->
             H.draw_observed_placeholder ~grid ~rect ~theme ~lang obs)
-    | Some (entry, read, fallback) ->
+    | Some (Infra_store.Declared { profile; _ }, read, fallback) ->
+        let rect = H.pad_content ~bp inner in
+        let notice_h = U.draw_sandbox_detail_notice grid ~rect ~theme ~lang ~read ~fallback in
+        let _, rect = Rect.split_v rect ~top_h:notice_h in
+        let profile = Wire_fleet.sandbox_profile_label profile in
+        H.draw_empty_notice ~grid ~rect ~theme
+          (Say.resolve lang (Say.make
+             ~ko:("등록 프로필 · " ^ profile) ~en:("Declared profile · " ^ profile)))
+    | Some (Infra_store.Reported entry, read, fallback) ->
         let notice_h =
           U.draw_sandbox_detail_notice grid ~rect:(H.pad_content ~bp inner)
             ~theme ~lang ~read ~fallback
@@ -759,7 +767,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
            else if has_shim_unavail then
              H.make_badge ~glyph:Glyph.Live_failing ~tone:Theme.Status_critical
                (Say.resolve lang (Say.make ~ko:"심 불가" ~en:"shim unavail"))
-           else if inf.sandboxes_fallback_404 || all_shim_undeclared then
+           else if all_shim_undeclared then
              H.make_badge ~glyph:Glyph.Missing_absent
                ~tone:Theme.Status_historical
                (Say.resolve lang (Say.make ~ko:"심 미보고" ~en:"shim unreported"))
@@ -811,17 +819,13 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
            end;
            if !y < bot then begin
              let vt, vg, vtxt =
-               if inf.sandboxes_fallback_404 then
+               if invalid_vols = [] then
                  ( Theme.Status_historical
                  , Glyph.Missing_absent
                  , Say.resolve lang
-                     (Say.make ~ko:"소켓·심 미관측"
-                        ~en:"sockets/shim unobserved") )
-               else if invalid_vols = [] then
-                 ( Theme.Status_ok
-                 , Glyph.Live_healthy
-                 , Say.resolve lang
-                     (Say.make ~ko:"ext4 볼륨 정상" ~en:"ext4 volumes clean") )
+                     (Say.make
+                       ~ko:(Printf.sprintf "선언된 볼륨 %d개" (List.length snap.microvm_guests))
+                       ~en:(Printf.sprintf "%d volumes declared" (List.length snap.microvm_guests))) )
                else
                  let names =
                    invalid_vols
@@ -830,7 +834,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                  in
                  ( Theme.Status_attention
                  , Glyph.Warning_triangle
-                 , Printf.sprintf "%d ext4: %s" (List.length invalid_vols) names )
+                 , Printf.sprintf "%d invalid volumes · %s" (List.length invalid_vols) names )
              in
              ignore
                (H.put_clipped ~grid ~clip:i1 ~x:i1.x ~y:!y ~max_w:i1.w
@@ -1193,9 +1197,16 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
               (Say.resolve lang (Say.make ~ko:"샌드박스 풀" ~en:"Sandbox Pools")))
          |> H.pad_content ~bp
        in
-       H.draw_observed_placeholder ~grid ~rect:ci ~theme ~lang obs);
+       (match obs with
+        | Observed.Absent ->
+            H.draw_empty_notice ~grid ~rect:ci ~theme
+              (Say.resolve lang
+                 (Say.make ~ko:"서버에 측정 목록이 없어 키퍼의 등록 프로필만 표시합니다"
+                    ~en:"No fleet telemetry route. Showing declared Keeper profiles."))
+        | Observed.Loading _ | Observed.Unreported | Observed.Failed _ | Observed.Value _ ->
+            H.draw_observed_placeholder ~grid ~rect:ci ~theme ~lang obs));
   (* Bottom Main Split: 58% Left 8-Column Fleet Table / 42% Right 4-Section Inspector *)
-  let view = Infra_store.sandbox_view inf in
+  let view = Infra_store.sandbox_view ~fleet:model.fleet inf in
   let entries = view.entries in
   let sel_entry = Option.map snd view.selected in
   let tbl_rect, insp_rect =
@@ -1323,9 +1334,15 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
       in
       let rows =
         List.map
-          (fun entry ->
-            match entry with
-            | Wire_infra.Sandbox_microvm g ->
+          (function
+            | Infra_store.Declared { keeper; profile } ->
+                { Table.id = keeper;
+                  cells =
+                    [ "keeper", Table.text_cell keeper
+                    ; "backend", Table.text_cell (Wire_fleet.sandbox_profile_label profile)
+                    ; "status", Table.text_cell ~fg:(Color.of_rgb theme.text_muted)
+                        (Say.resolve lang (Say.make ~ko:"등록" ~en:"declared")) ] }
+            | Infra_store.Reported (Wire_infra.Sandbox_microvm g) ->
                 let sg, st, sl = socket_status_display g.agent_socket in
                 let host_pool =
                   if String.equal (String.trim g.guest_name) "" then "local-vm"
@@ -1370,7 +1387,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                       ("fail24", fail_cell g.metrics_24h);
                     ];
                 }
-            | Wire_infra.Sandbox_ssh_keeper { pool; session = ks } ->
+            | Infra_store.Reported (Wire_infra.Sandbox_ssh_keeper { pool; session = ks }) ->
                 let rg, rt_tok, st_lbl, rtt_s =
                   match pool.reachability with
                   | Wire_infra.Ssh_reachable { rtt_ms; _ } ->
@@ -1406,7 +1423,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                       ("fail24", fail_cell ks.metrics_24h);
                     ];
                 }
-            | Wire_infra.Sandbox_ssh_unbound u ->
+            | Infra_store.Reported (Wire_infra.Sandbox_ssh_unbound u) ->
                 {
                   Table.id = u.keeper;
                   cells =
@@ -1441,7 +1458,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                       ("fail24", fail_cell u.metrics_24h);
                     ];
                 }
-            | Wire_infra.Sandbox_docker d ->
+            | Infra_store.Reported (Wire_infra.Sandbox_docker d) ->
                 {
                   Table.id = d.keeper;
                   cells =

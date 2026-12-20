@@ -744,7 +744,7 @@ let dispatch_incidents_overlay_key ~now (m : Model.t)
               let infra =
                 m.infra
                 |> Infra_store.set_tab Nav.Infra_sandboxes
-                |> Infra_store.select_sandbox_by_keeper name
+                |> Infra_store.select_sandbox_by_keeper ~fleet:m.fleet name
               in
               let m' = { m with infra } in
               let zoomed =

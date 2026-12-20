@@ -14,6 +14,7 @@
  (name test_store)
  (modules test_store)
  (libraries
+  tui_sandbox_fixture
   masc.sse_wire
   masc.keeper_portrait
   masc_tui_core

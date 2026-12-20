@@ -142,20 +142,24 @@ type file_peek_read = {
 type sandbox_target = Browse_sandboxes | Target_keeper of string
 
 type sandbox_entry = Wire_infra.keeper_sandbox_detail
+
+type sandbox_row =
+  | Reported of sandbox_entry
+  | Declared of { keeper : string; profile : Wire_fleet.keeper_sandbox_profile }
+
 type sandbox_fallback_source = Fleet_snapshot | Keeper_roster
 
 type sandbox_inventory
 
 type sandbox_view = {
-  entries : sandbox_entry list;
-  selected : (int * sandbox_entry) option;
+  entries : sandbox_row list;
+  selected : (int * sandbox_row) option;
   filtered_out : bool;
 }
 
 type t = {
   active_tab : Nav.infra_tab;
   sandboxes : sandbox_inventory Observed.t;
-  sandboxes_fallback_404 : bool;
   keeper_sandboxes : keeper_sandbox_read String_map.t;
       (** One slot per keeper the sandbox route was asked about. *)
   repositories : Wire_infra.repository list Observed.t;
@@ -208,17 +212,9 @@ val resolve_sandbox :
 
 val apply_sandboxes :
   observed_at:Clock.Mono.t -> Wire_infra.sandboxes_snapshot -> t -> t
-val apply_sandboxes_fallback :
-  observed_at:Clock.Mono.t ->
-  wall_unix:float ->
-  keepers:Wire_fleet.keeper_summary list ->
-  sandbox_profiles:(string * Wire_fleet.keeper_sandbox_profile) list ->
-  tool_series_totals:(int * int * float option) option ->
-  t ->
-  t
-(** Synthesize a truthful fallback {!Wire_infra.sandboxes_snapshot} from
-    keeper [meta.sandbox_profile] and 24h [tool_series] totals when
-    [/api/v1/infra/sandboxes] returns HTTP 404 on older servers. *)
+val apply_missing_sandbox_route : fleet:Fleet_store.t -> t -> t
+(** HTTP 404 on the fleet route permits a view of declared profiles. It
+    carries neither measurements nor a timestamp for an inventory. *)
 val keeper_sandbox_for :
   keeper:string -> t -> Wire_infra.keeper_sandbox_response Observed.t
 (** [keeper]'s slot. [Unreported] until the route answers for [keeper]. *)
@@ -318,13 +314,13 @@ val log_filter_text : t -> string
 
 val toggle_raw_json : t -> t
 
-val sandbox_entry_keeper : sandbox_entry -> string
-val sandbox_view : t -> sandbox_view
+val sandbox_row_keeper : sandbox_row -> string
+val sandbox_view : fleet:Fleet_store.t -> t -> sandbox_view
 (** One projection supplies the visible rows and selection to both the renderer
     and the actions. An unlisted explicit target has no selected row. *)
 val filtered_repositories : t -> Wire_infra.repository list
-val selected_sandbox_keeper : t -> string option
-val select_sandbox_by_keeper : string -> t -> t
+val selected_sandbox_keeper : fleet:Fleet_store.t -> t -> string option
+val select_sandbox_by_keeper : fleet:Fleet_store.t -> string -> t -> t
 val selected_repository : t -> Wire_infra.repository option
 
 val selected_repo_activity :
@@ -355,6 +351,7 @@ val sandbox_inspector_event_count : keeper:string -> t -> int
     tail pane for [keeper]. *)
 
 val move_selection :
+  fleet:Fleet_store.t ->
   ?pane_index:int ->
   ?viewport_rows:int ->
   ?max_detail_scroll:int ->

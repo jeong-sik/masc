@@ -312,6 +312,8 @@ type keeper_sandbox_profile =
   | Profile_docker
   | Profile_other of string
 
+val sandbox_profile_label : keeper_sandbox_profile -> string
+
 type candle_supply = {
   issued_milli : string;
   burned_milli : string;

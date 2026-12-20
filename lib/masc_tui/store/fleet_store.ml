@@ -1305,7 +1305,7 @@ let apply_roster_extras (extras : Wire_fleet.keeper_roster_extras) t =
   let sandbox_profiles =
     List.fold_left
       (fun acc (name, prof) -> String_map.add name prof acc)
-      t.sandbox_profiles extras.sandbox_profiles
+      String_map.empty extras.sandbox_profiles
   in
   let candle_balances_milli =
     List.fold_left
@@ -1409,11 +1409,9 @@ let patch_roster_row keeper row t =
     | Unreadable unreadable -> None, Some unreadable, None, None
     | Declared_only declared -> None, None, Some declared, None
     | Not_listed -> None, None, None, None in
-  (* Execution also supplies sandbox profiles. The Gate owns its balances. *)
-  let patch_extra field ~retain map =
+  let patch_extra field map =
     match Option.bind extras field with
     | Some value -> String_map.add keeper value map
-    | None when retain && Option.is_some summary -> map
     | None -> String_map.remove keeper map in
   { t with
     keepers = Observed.map (replace_roster_member
@@ -1422,13 +1420,13 @@ let patch_roster_row keeper row t =
       (fun (u : Wire_fleet.unreadable_keeper) -> u.name) keeper unreadable t.unreadable_keepers;
     declared_keepers = replace_roster_member
       (fun (d : Wire_fleet.declared_keeper) -> d.name) keeper declared t.declared_keepers;
-    sandbox_profiles = patch_extra (fun ex -> ex.sandbox_profile) ~retain:true t.sandbox_profiles;
+    sandbox_profiles = patch_extra (fun ex -> ex.sandbox_profile) t.sandbox_profiles;
     candle_balances_milli = (match t.candle_summary_fallback with
       | Some (Wire_fleet.Candle_ready _) ->
-          patch_extra (fun ex -> ex.balance_milli) ~retain:false t.candle_balances_milli
+          patch_extra (fun ex -> ex.balance_milli) t.candle_balances_milli
       | None | Some (Candle_off | Candle_disabled _) -> String_map.empty);
-    turn_pulses = patch_extra (fun ex -> ex.pulse) ~retain:false t.turn_pulses;
-    keeper_diagnostics = patch_extra (fun ex -> ex.diagnostics) ~retain:false t.keeper_diagnostics }
+    turn_pulses = patch_extra (fun ex -> ex.pulse) t.turn_pulses;
+    keeper_diagnostics = patch_extra (fun ex -> ex.diagnostics) t.keeper_diagnostics }
 
 (* Missing Candle is a different Gate projection from an authorized read of
    an off or disabled ledger. Only a ready ledger supplies keeper balances. *)
@@ -1510,7 +1508,8 @@ let observe_roster ~observer_instance_id ~started_at ~observed_at (roster : Wire
                    declared_keepers = roster.declared } in
       let next = match extras with
         | Some ex -> apply_roster_extras ex next
-        | None -> { next with roster_total = None; roster_truncated = false } in
+        | None -> { next with roster_total = None; roster_truncated = false;
+                              sandbox_profiles = String_map.empty } in
       let candle_summary_fallback = gate_candle order in
       let candle_balances_milli = match candle_summary_fallback with
         | Some (Wire_fleet.Candle_ready _) -> next.candle_balances_milli

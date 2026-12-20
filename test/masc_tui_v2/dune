@@ -1,5 +1,10 @@
 (include_subdirs no)
 
+(library
+ (name tui_sandbox_fixture)
+ (modules tui_sandbox_fixture)
+ (libraries masc_tui_core masc_tui_protocol))
+
 (test
  (name test_core_term)
  (modules test_core_term)

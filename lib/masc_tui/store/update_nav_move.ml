@@ -3003,10 +3003,10 @@ let apply_move (m : Model.t) dir =
                       Infra_store.active_code_file_path m.infra
                     in
                     let prev_sandbox_keeper =
-                      Infra_store.selected_sandbox_keeper m.infra
+                      Model.selected_sandbox_keeper m
                     in
                     let infra0 =
-                      Infra_store.move_selection ~pane_index ~viewport_rows
+                      Infra_store.move_selection ~fleet:m.fleet ~pane_index ~viewport_rows
                         ?max_detail_scroll ~delta:eff_delta m.infra
                     in
                     if
@@ -3023,7 +3023,7 @@ let apply_move (m : Model.t) dir =
                       && pane_index = 0
                       && not
                            (Option.equal String.equal prev_sandbox_keeper
-                              (Infra_store.selected_sandbox_keeper infra0))
+                              (Infra_store.selected_sandbox_keeper ~fleet:m.fleet infra0))
                     then
                       let next_m = { m with infra = infra0 } in
                       (next_m, View_fetches.fetches_for_current_view next_m)

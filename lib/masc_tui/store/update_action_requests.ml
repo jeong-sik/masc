@@ -1211,7 +1211,7 @@ let probe_sandbox ~now (m : Model.t) =
           | Nav.Infra
             when Nav.equal_infra_tab m.infra.active_tab Nav.Infra_sandboxes
             -> (
-              match Infra_store.selected_sandbox_keeper m.infra,
+              match Model.selected_sandbox_keeper m,
                      m.infra.sandbox_target with
               | Some k, _ -> Some (`Keeper k, k)
               | None, Infra_store.Browse_sandboxes -> Some (`All, "all")

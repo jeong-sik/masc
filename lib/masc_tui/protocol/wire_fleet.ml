@@ -432,6 +432,12 @@ type keeper_sandbox_profile =
   | Profile_docker
   | Profile_other of string
 
+let sandbox_profile_label = function
+  | Profile_microvm -> "microvm"
+  | Profile_remote_ssh -> "remote_ssh"
+  | Profile_docker -> "docker"
+  | Profile_other label -> label
+
 type candle_supply = {
   issued_milli : string;
   burned_milli : string;

@@ -61,7 +61,7 @@ let sandboxes ~now
   | Error err -> (
       match err with
       | Msg.Http_error { status = 404; _ } ->
-          finish_fleet_sandboxes (Model.sandboxes_from_roster ~now m) m
+          finish_fleet_sandboxes (Infra_store.apply_missing_sandbox_route ~fleet:m.fleet m.infra) m
       | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
       | Msg.Decode_error _ ->
           Update_reply_failure.read_err_reply ~now
@@ -70,9 +70,7 @@ let sandboxes ~now
                 (on_infra (fun (x : Infra_store.t) ->
                    let retain = sandbox_read_can_retain err in
                    let last = if retain then x.sandboxes else Observed.unreported in
-                   { x with
-                     sandboxes = settle_failed_read last;
-                     sandboxes_fallback_404 = retain && x.sandboxes_fallback_404 })))
+                   { x with sandboxes = settle_failed_read last })))
             ~source:(Health.Source_sandbox "fleet") ~ko:"샌드박스 조회"
             ~en:"Sandboxes fetch" err m)
 

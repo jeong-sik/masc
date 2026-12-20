@@ -32,7 +32,9 @@ from typing import Callable, Mapping, cast
 from urllib.parse import parse_qsl, urlsplit
 
 from designs import Designs, ProposalId
-from frames import UNOPENED, Frames, Listed, Missing, Page, Readable, Unreadable
+from frames import (UNOPENED, Drawing, Drawn, Frames, Listed, Missing, Page, Readable, Refused, Unasked, Unreadable,
+                    Unserved)
+from pictures import picture_to_json
 from projection import WIDEST_TIME, row
 from screen import layout, next_designs, opened_from, picked
 
@@ -55,6 +57,10 @@ PAGE_LIMIT = 100
 # The query that names a campaign by its number, on the page and its frames.
 CAMPAIGN = "campaign"
 AFTER, BEFORE, LIMIT = "after", "before", "limit"
+EDITION, ROUND = "edition", "round"
+EDITION_GONE = 409
+# An edition the worker names is its reader, 16 hex digits, a dot and a count, or "c" and a campaign's number.
+EDITION_MOST = 64
 # Seconds between the comments that keep a quiet stream open.
 KEEPALIVE_SECONDS = 15.0
 # Seconds a worker waits before it tries a port it could not take again.
@@ -259,6 +265,22 @@ def _campaign(query: dict[str, int]) -> bool:
     return query.get(CAMPAIGN, 1) >= 1
 
 
+def _picture(query: str) -> tuple[str, int] | None:
+    """The query as an edition and a round from 1, and nothing else."""
+    try:
+        pairs = parse_qsl(query, keep_blank_values=True, strict_parsing=True) if query else []
+    except ValueError:
+        return None
+    if sorted(name for name, _ in pairs) != [EDITION, ROUND]:
+        return None
+    named = dict(pairs)
+    edition, round_no = named[EDITION], _count(named[ROUND])
+    if round_no is None or round_no < 1 or not (0 < len(edition) <= EDITION_MOST and edition.isascii()
+                                                 and edition.isprintable()):
+        return None
+    return edition, round_no
+
+
 def _numbers(query: str, names: frozenset[str]) -> dict[str, int] | None:
     """The query as exactly [names], each a count. Anything else is no query."""
     try:
@@ -376,6 +398,28 @@ class _Handler(BaseHTTPRequestHandler):
                 case Page(edition, total, frames):
                     return self.answer(200, {"edition": edition, "total": total, "frames": list(frames),
                                              "unopened": list(UNOPENED)})
+                case Unreadable(reason):
+                    return self.answer(500, {"problem": reason})
+                case Missing(number):
+                    return self.answer(404, {"problem": f"no campaign {number} ended before the last one opened"})
+        if split.path == "/api/pictures":
+            asked = _picture(split.query)
+            if asked is None:
+                return self.answer(400, {"problem": "edition is the one the frames came in, and round a number from 1"})
+            edition, round_no = asked
+            # A round's picture may be answered after the frames that show it were read: the page asks again.
+            match self.watch.frames.picture(edition, round_no):
+                case Drawing():
+                    return self.answer(200, {"kind": "drawing"})
+                case Drawn(shapes):
+                    return self.answer(200, {"kind": "drawn", **picture_to_json(shapes)})
+                case Refused(reason):
+                    return self.answer(200, {"kind": "refused", "reason": reason})
+                case Unasked(number):
+                    return self.answer(404, {"problem": f"no picture of round {number} was asked"})
+                case Unserved(named):
+                    # Not 404: the page that asked holds an edition gone, and loads anew (screen.mjs).
+                    return self.answer(EDITION_GONE, {"problem": f"the screen serves no edition {named}"})
                 case Unreadable(reason):
                     return self.answer(500, {"problem": reason})
                 case Missing(number):

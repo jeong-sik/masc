@@ -166,7 +166,7 @@ the deck until a read of it works.
 A campaign is opened under a theme, and its first line keeps the theme.
 The `theme` input of `trpg_open` lists the themes there are.
 `screen/themes.json` holds them once: what each one looks like (paper, inks,
-the cells of a bar, the mark of a rule, a motif and the dice), and which one a
+the cells of a bar, the mark of a rule and the dice), and which one a
 campaign that names none is played under. The worker offers the names it
 reads there, and the page draws by the same file.
 
@@ -197,10 +197,11 @@ the next campaign opens. A replay shows the tally as the table did.
 A picker lists every campaign, the last first, each named in its own
 language with its ending and score. Picking an ended campaign opens
 `/?campaign=<n>`: the same page, reading that campaign's frames. An ended
-campaign never changes, so its page follows no stream; going live goes to
-the page of the campaign opened last. The worker reads an ended campaign's
-log with a reader of its own, on the screen's thread, and keeps only the
-campaign read last.
+campaign gains no line but the answers to its last pictures, so its page
+follows no stream; going live goes to the page of the campaign opened last.
+The worker reads an ended campaign's log with a reader of its own, on the
+screen's thread, and keeps only the campaign read last, reading again only
+the lines its log gained.
 
 The frames the worker serves are one edition of the log. Every start of the
 worker begins another, and so does each campaign opened, the first too, and
@@ -235,8 +236,9 @@ machine, the port needs a tunnel of its own; this package opens none.
 | `/` | The page: `screen/index.html` and its modules |
 | `/?campaign=<n>` | The same page, for campaign `n` |
 | `/api/campaigns?[before=<n>&]limit=<count>` | The campaigns numbered below `n`, or all, the last first: each one's `number`, its label in its language and the line on the proposal it opened from (`opened`); how many there are, the number of the campaign opened last (`current`), the lines on the campaign that opens next (`designs`), and the count of list changes it is of (`listed`). A page names where the next one starts by a number, so a campaign that opens between two pages moves none. The tallies themselves are `trpg_table`'s |
-| `/api/layout` | How the lines are laid out: their columns, the runs of code points that take two, the letters of a rule and of a bar, and `limit`, the most frames one request gives |
+| `/api/layout` | How the lines are laid out: their columns, the runs of code points that take two, the letters of a rule and of a bar, the grid a picture is drawn on (`picture`), and `limit`, the most frames one request gives |
 | `/api/frames?after=<n>&limit=<count>[&campaign=<n>]` | The frames after line `n`, their edition, and how many lines the log holds: of the campaign opened last, or of an ended campaign `campaign` names; a campaign that did not end before the last opened is 404 |
+| `/api/pictures?edition=<e>&round=<n>` | What the picture of round `n` came to in edition `e`, by the lines read by then: `drawing`, `drawn` with its `shapes`, or `refused` with its `reason`. A round asked no picture is 404; an edition the worker no longer serves is 409, and an ended campaign's page loads anew on it |
 | `/api/live?after=<n>` | An event stream: `table` names the edition, how many lines it holds, the page served and how many times the list changed, then `frame` sends each frame, `list` the count when the list changes, and `problem` says why the log cannot be read; `Last-Event-ID` resumes it |
 | `/themes.json` | What each theme looks like, and the default one: `screen/themes.json` |
 
@@ -418,8 +420,13 @@ max_output_tokens = 8192
 
 [runtime.addon_exact_lanes.trpg-table.draw]
 slots = ["<runtime id>.<model id>"]
-max_output_tokens = 16384
+max_output_tokens = 32768
 ```
+
+A picture's answer is a few thousand letters, but a model that thinks before
+it answers spends most of the share on thinking: measured, each picture it
+answered took 8,570 to 13,964 tokens, and one in ten ran out at 16384 before
+answering.
 
 The declaration the installer writes runs two model outputs at once
 (`max_exact_in_flight = 2`), so a picture never holds the next narration
@@ -456,6 +463,17 @@ picture beside the narration as the `draw` exact output.
   picture and when it was asked, or null) and `picture_last_refused` (the
   round, reason, and time of the latest refused picture of the campaign, or
   null).
+- The screen draws the picture of the scene above its lines: the grid's
+  cells are painted on a small canvas, then scaled up four times without
+  smoothing, so each cell stays a square of one colour. A frame names only
+  the round of its scene's picture (`picture`, null in a campaign that draws
+  none); the page asks `/api/pictures` what that picture came to by then,
+  and keeps the answer once it is drawn or refused. One still drawn is asked
+  for again each time its scene is shown, on an ended campaign's page too. A
+  picture may come after the next scene is told, and a replay still shows it
+  with its own scene.
+  While a picture is drawn its place says so, and a refused one says why.
+  A theme draws nothing behind the lines.
 
 ## What a restart costs
 

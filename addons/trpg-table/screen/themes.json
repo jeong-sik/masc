@@ -6,7 +6,6 @@
       "inks": { "white": "#aaaaaa", "grey": "#666666", "cyan": "#55ffff", "yellow": "#ffff55", "green": "#55ff55", "red": "#ff5555" },
       "bar": "#aaaaaa",
       "frame": null,
-      "motif": "none",
       "die": { "face": "#d9d9d9", "facet": "#bfbfbf", "edge": "#3a3a3a", "numeral": "#1c1c1c" }
     },
     "dungeon": {
@@ -14,7 +13,6 @@
       "inks": { "white": "#cfc8bc", "grey": "#6e655a", "cyan": "#ffb000", "yellow": "#ffe08a", "green": "#9ad14f", "red": "#ff6a3d" },
       "bar": "#ffb000",
       "frame": null,
-      "motif": "torch",
       "die": { "face": "#eadfc6", "facet": "#d6c5a0", "edge": "#4a3f2a", "numeral": "#2a2216" }
     },
     "sea": {
@@ -22,7 +20,6 @@
       "inks": { "white": "#dbe9f2", "grey": "#5f8394", "cyan": "#7fffd4", "yellow": "#cfefff", "green": "#7fffd4", "red": "#ff9a62" },
       "bar": "#7fffd4",
       "frame": "≈",
-      "motif": "waves",
       "die": { "face": "#d1a84e", "facet": "#b98c35", "edge": "#3a2a10", "numeral": "#1f1707" }
     },
     "space": {
@@ -30,7 +27,6 @@
       "inks": { "white": "#e4daf5", "grey": "#7a6c9c", "cyan": "#c9a0ff", "yellow": "#ffd6f6", "green": "#7fd0ff", "red": "#ff6fb5" },
       "bar": "#c9a0ff",
       "frame": "·",
-      "motif": "stars",
       "die": { "face": "#22345c", "facet": "#182647", "edge": "#7fd0ff", "numeral": "#eef6ff" }
     }
   }

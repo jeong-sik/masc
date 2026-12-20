@@ -20,7 +20,8 @@ or the ground, then what stands in it, and the nearest things last.
   x {{width}}. A `rect` covers `w` cells across from `x` and `h` cells down
   from `y`, and ends at the edges at most.
 - `rect`, `ellipse` and `polygon` are filled with `fill`. `polyline` and
-  `line` are one cell wide in `stroke`.
+  `line` are one cell wide in `stroke`, through the cells their points
+  touch: a point on the right or bottom edge touches the last cell.
 - A colour is written `#rrggbb`, such as `#3a2a1c`.
 - Use {{shapes}} shapes at most, and {{points}} points at most in each
   `polygon` or `polyline`. A few large shapes read better than many small

@@ -348,7 +348,7 @@ class Codec(unittest.TestCase):
                 e.PicturesChosen(),
                 e.PictureRequested("draw-c-1-1", 1, 3.0),
                 e.PictureDrawn("draw-c-1-1", 1, (Rect(0, 0, 160, 60, "#0b1a2e"), Ellipse(130, 22, 8, 8, "#f4e9b0"),
-                                                 Polygon(((20, 89), (60, 40), (100, 89)), "#3a3a46"),
+                                                 Polygon(((20, 90), (60, 40), (100, 90)), "#3a3a46"),
                                                  Polyline(((0, 70), (159, 75)), "#ffffff"), Line(1, 2, 3, 4, "#000000")),
                                3.5),
                 e.PictureRefused("draw-c-1-2", 2, "the host answered timed out", 12.5)]

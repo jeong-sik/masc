@@ -27,6 +27,7 @@ from flow import Flow, Prompts, Refused  # noqa: E402
 from rules import Range, Tracks  # noqa: E402
 from rulesets import DEFAULT, Difficulty  # noqa: E402
 from frames import Frames, Missing, Page, Unreadable  # noqa: E402
+from pictures import GRID_HEIGHT, GRID_WIDTH  # noqa: E402
 
 from screen import EMPTY, FULL, RULE, WIDTH, lines, wide_letters  # noqa: E402
 from themes import FILE  # noqa: E402
@@ -330,7 +331,7 @@ class Served(unittest.TestCase):
         status, body = self.json("/api/layout")
         self.assertEqual((status, body), (200, {
             "columns": WIDTH, "wide": [list(run) for run in wide_letters()], "rule": RULE, "full": FULL, "empty": EMPTY,
-            "limit": PAGE_LIMIT}))
+            "picture": {"width": GRID_WIDTH, "height": GRID_HEIGHT}, "limit": PAGE_LIMIT}))
         # Hangul syllables are wide, and a box-drawing rule is not.
         self.assertTrue(any(first <= ord("가") <= last for first, last in body["wide"]))
         self.assertFalse(any(first <= ord(RULE) <= last for first, last in body["wide"]))

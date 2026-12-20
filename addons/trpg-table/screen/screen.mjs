@@ -15,7 +15,7 @@
 import {
   CELL_HEIGHT, CELL_WIDTH, DIE_GAP, DIE_SIZE, DIE_TOP, FRAME_MS, MARGIN_X, MARGIN_Y, ROLL_MS, SPEEDS, TOLD_HEIGHT,
   TOLD_TOP, arrived, campaignOf, campaignPage, cells, coloured, cssOf, deck, face, framesPath, live, pause, play,
-  rebased, rolled, rolls, screenSize, seek, step, themeOf, tick, trayColumns, unit, wideBy, withSpeed,
+  picturesPath, rebased, rolled, rolls, screenSize, seek, step, themeOf, tick, trayColumns, wideBy, withSpeed,
 } from './play.mjs'
 
 /** @typedef {import('./play.mjs').Frame} Frame */
@@ -26,13 +26,23 @@ import {
 /** @typedef {import('./play.mjs').Theme} Theme */
 /** @typedef {import('./play.mjs').Themes} Themes */
 /** @typedef {import('./play.mjs').Deck} Deck */
+/** @typedef {import('./play.mjs').Shape} Shape */
+/** @typedef {import('./play.mjs').Box} Box */
+/** @typedef {import('./play.mjs').Grid} Grid */
 /**
  * A die with the colours the lines under it have under a theme.
  * @typedef {{ die: Die, told: Coloured[] }} Cast
  */
+/** @typedef {import('./play.mjs').Pictured} Pictured */
 /**
- * What the canvas shows: lines, laid out as the package said, and dice, under one theme.
- * @typedef {{ layout: Layout, theme: Theme, lines: Coloured[], dice: Cast[] }} Picture
+ * The picture of a scene as the canvas shows it: its shapes, or words in its place: none before the
+ * first scene, while it is drawn, and why it was refused.
+ * @typedef {{ kind: 'drawn', shapes: Shape[] } | { kind: 'said', words: string, why: string | null }} Art
+ */
+/**
+ * What the canvas shows: the picture of its scene, or null in a campaign that draws none; lines,
+ * laid out as the package said; and dice; under one theme.
+ * @typedef {{ layout: Layout, theme: Theme, art: Art | null, lines: Coloured[], dice: Cast[] }} Picture
  */
 // What frames.py and watch.py write.
 /** @typedef {{ edition: string, total: number, frames: Frame[], unopened: Line[] }} FramePage */
@@ -59,8 +69,12 @@ const BAR_HEIGHT = 10
 const EMPTY_ALPHA = 0.22
 /** A read that came back without its frame was answered before the log had it, and is made once more. */
 const READS_PER_FRAME = 2
-const STARS = 140
-const STAR_SEED = 20261216
+/** What the worker answers a picture asked of an edition it no longer serves (watch.py). */
+const EDITION_GONE = 409
+/** From a cell's top left corner to its middle, where a line one cell wide runs. */
+const HALF_CELL = 0.5
+/** The most lines a reason takes under its words in a picture's box; a longer one is cut, ending in …. */
+const WHY_LINES = 8
 /** The name of this page, as the worker that served it wrote it in. What the page reads later may come from another. */
 const PAGE = document.body.dataset.page
 /**
@@ -73,10 +87,12 @@ const CAMPAIGN = campaignOf(window.location.search)
 const WORDS = {
   ko: { live: '실시간', replay: '다시 보기', first: '처음', back: '한 칸 뒤로', play: '재생', pause: '멈춤',
     forward: '한 칸 앞으로', toLive: '실시간으로', speed: '빠르기', frame: '장면', waiting: '캠페인이 아직 열리지 않았습니다',
-    reconnecting: '다시 잇는 중', deck: '다시 보기 조작', campaign: '캠페인' },
+    reconnecting: '다시 잇는 중', deck: '다시 보기 조작', campaign: '캠페인', drawing: '장면을 그리는 중',
+    unpictured: '이 장면의 그림은 없습니다', unread: '그림을 읽지 못했습니다' },
   en: { live: 'Live', replay: 'Replay', first: 'First', back: 'One back', play: 'Play', pause: 'Pause',
     forward: 'One forward', toLive: 'Go live', speed: 'Speed', frame: 'Frame', waiting: 'No campaign is open yet',
-    reconnecting: 'Reconnecting', deck: 'Replay controls', campaign: 'Campaign' },
+    reconnecting: 'Reconnecting', deck: 'Replay controls', campaign: 'Campaign', drawing: 'Drawing the scene',
+    unpictured: 'This scene has no picture', unread: 'The picture could not be read' },
 }
 
 /**
@@ -280,52 +296,189 @@ async function frameAt(seq, limit, wanted = () => true) {
   return frames.get(seq) ?? null
 }
 
-/** A fixed sequence, so the stars of a theme stand in the same places at every draw. */
-function drawMotif(/** @type {CanvasRenderingContext2D} */ context, /** @type {Theme} */ theme, /** @type {number} */ width,
-  /** @type {number} */ bottom) {
-  if (theme.motif === 'torch') {
-    for (const x of [0, width]) {
-      const glow = context.createRadialGradient(x, bottom / 2, 0, x, bottom / 2, width * 0.42)
-      glow.addColorStop(0, 'rgba(255,150,0,0.16)')
-      glow.addColorStop(1, 'rgba(255,150,0,0)')
-      context.fillStyle = glow
-      context.fillRect(0, 0, width, bottom)
+/**
+ * What each round's picture came to, of the edition held, by the round: drawn or refused. One still
+ * drawn is not kept, and is asked for again each time its scene is shown.
+ * @type {Map<number, Pictured>}
+ */
+const pictures = new Map()
+
+/** What the picture of round [round] came to, as the page knows it or as the worker answers now. */
+async function picturedOf(/** @type {number} */ round) {
+  const held = edition
+  if (held === null) throw new Error('the page holds no edition to ask a picture of')
+  const kept = pictures.get(round)
+  if (kept !== undefined) return kept
+  const response = await fetch(picturesPath(held, round))
+  if (!response.ok) {
+    // The worker serves another edition: it started again. An ended campaign's page follows no stream to
+    // name the new one, and loads anew, as a read of its frames does.
+    if (response.status === EDITION_GONE && CAMPAIGN !== null) window.location.reload()
+    throw new Error(/** @type {Problem} */ (await response.json()).problem)
+  }
+  const pictured = /** @type {Pictured} */ (await response.json())
+  // The frames held were dropped for another edition while the picture was asked.
+  if (edition === held && pictured.kind !== 'drawing') pictures.set(round, pictured)
+  return pictured
+}
+
+/** The picture of the scene [frame] shows, as the canvas shows it, or null when its campaign draws none. */
+async function artOf(/** @type {Frame} */ frame) {
+  if (frame.picture === null) return null
+  const named = frame.language === 'ko' ? WORDS.ko : WORDS.en
+  const said = (/** @type {string} */ text, /** @type {string | null} */ why) =>
+    /** @type {Art} */ ({ kind: 'said', words: text, why })
+  // Before the first scene the place of the picture stands empty, so the lines do not move when it comes.
+  if (frame.picture.round === null) return said('', null)
+  /** @type {Pictured} */
+  let pictured
+  try {
+    pictured = await picturedOf(frame.picture.round)
+  } catch (error) {
+    // The scene is shown all the same: its picture's place says why it holds none, and the next draw asks again.
+    return said(named.unread, error instanceof Error ? error.message : String(error))
+  }
+  switch (pictured.kind) {
+    case 'drawn':
+      return /** @type {Art} */ ({ kind: 'drawn', shapes: pictured.shapes })
+    case 'drawing':
+      return said(named.drawing, null)
+    case 'refused':
+      return said(named.unpictured, pictured.reason)
+    default:
+      throw new Error(`the page draws no picture ${/** @type {{ kind: string }} */ (pictured).kind}`)
+  }
+}
+
+/** The grid a scene's picture is painted on before it is scaled up, made once it is needed. */
+let grid = /** @type {OffscreenCanvas | null} */ (null)
+
+/** Paints [shapes] on [context] in order, each later one over the ones before, on a grid of whole cells. */
+function paint(/** @type {OffscreenCanvasRenderingContext2D} */ context, /** @type {Shape[]} */ shapes,
+  /** @type {Grid} */ size) {
+  // A point sits on the grid's lines (pictures.py), and a filled shape's corners are drawn there.
+  const trace = (/** @type {[number, number][]} */ points) => {
+    context.beginPath()
+    points.forEach(([x, y], index) => {
+      if (index === 0) context.moveTo(x, y)
+      else context.lineTo(x, y)
+    })
+  }
+  // A line one cell wide runs through the middle of the cell each point touches: the one right of and below it, or
+  // the last one for a point on the right or bottom edge. Its square ends cover its first and last cells whole.
+  const touched = (/** @type {[number, number]} */ [x, y]) => /** @type {[number, number]} */ (
+    [Math.min(x, size.width - 1) + HALF_CELL, Math.min(y, size.height - 1) + HALF_CELL])
+  const strokeThrough = (/** @type {[number, number][]} */ points, /** @type {string} */ colour) => {
+    const middles = points.map(touched)
+    const [x, y] = middles[0]
+    if (middles.every(([across, down]) => across === x && down === y)) {
+      // A canvas strokes nothing of no length, as a line from 159 to the edge at 160 is: its one cell is filled.
+      context.fillStyle = colour
+      context.fillRect(x - HALF_CELL, y - HALF_CELL, 1, 1)
+      return
     }
-  } else if (theme.motif === 'waves') {
-    context.save()
-    context.strokeStyle = theme.inks.grey
-    context.globalAlpha = 0.5
-    for (let band = 0; band < 3; band++) {
-      context.beginPath()
-      for (let x = 0; x <= width; x += 4) {
-        // Three bands in the line under the text.
-        const y = bottom - 4 - band * 5 + Math.sin(x / 26 + band) * 2
-        if (x === 0) context.moveTo(x, y)
-        else context.lineTo(x, y)
-      }
-      context.stroke()
+    trace(middles)
+    context.strokeStyle = colour
+    context.stroke()
+  }
+  context.lineWidth = 1
+  context.lineCap = 'square'
+  for (const shape of shapes) {
+    switch (shape.kind) {
+      case 'rect':
+        context.fillStyle = shape.fill
+        context.fillRect(shape.x, shape.y, shape.w, shape.h)
+        break
+      case 'ellipse':
+        context.fillStyle = shape.fill
+        context.beginPath()
+        context.ellipse(shape.cx, shape.cy, shape.rx, shape.ry, 0, 0, 2 * Math.PI)
+        context.fill()
+        break
+      case 'polygon':
+        trace(shape.points)
+        context.closePath()
+        context.fillStyle = shape.fill
+        context.fill()
+        break
+      case 'polyline':
+        strokeThrough(shape.points, shape.stroke)
+        break
+      case 'line':
+        strokeThrough([[shape.x1, shape.y1], [shape.x2, shape.y2]], shape.stroke)
+        break
+      default:
+        throw new Error(`the page draws no shape ${/** @type {{ kind: string }} */ (shape).kind}`)
     }
-    context.restore()
-  } else if (theme.motif === 'stars') {
-    for (let star = 0; star < STARS; star++) {
-      const at = (/** @type {number} */ n) => unit(STAR_SEED + star * 8 + n)
-      context.fillStyle = at(0) < 0.25 ? theme.inks.cyan : theme.inks.grey
-      context.globalAlpha = 0.25 + at(1) * 0.5
-      context.fillRect(Math.floor(at(2) * width), Math.floor(at(3) * bottom), at(4) < 0.12 ? 2 : 1, 1)
+  }
+}
+
+/**
+ * The picture of the scene in [box]: its shapes painted on the grid and
+ * scaled up cell by cell, so every cell stays a square of one colour. In its
+ * place, while it is drawn or when it was refused, the words that say so.
+ */
+function drawArt(/** @type {CanvasRenderingContext2D} */ context, /** @type {Theme} */ theme, /** @type {Box} */ box,
+  /** @type {Grid} */ size, /** @type {Art} */ art) {
+  if (art.kind === 'drawn') {
+    if (grid === null || grid.width !== size.width || grid.height !== size.height) {
+      grid = new OffscreenCanvas(size.width, size.height)
     }
-    context.globalAlpha = 1
-  } else if (theme.motif !== 'none') throw new Error(`the page draws no motif ${theme.motif}`)
+    const cells = grid.getContext('2d')
+    if (cells === null) throw new Error('the browser gives this page no canvas to paint a picture on')
+    cells.clearRect(0, 0, size.width, size.height)
+    paint(cells, art.shapes, size)
+    context.imageSmoothingEnabled = false
+    context.drawImage(grid, box.left, box.top, box.width, box.height)
+    context.imageSmoothingEnabled = true
+  } else {
+    context.font = LABEL_FONT
+    const why = art.why === null ? [] : wrapped(context, art.why, box.width - 2 * CELL_WIDTH, WHY_LINES)
+    // The words and the lines of the reason under them sit in the middle of the box.
+    const middle = box.left + box.width / 2
+    const first = box.top + box.height / 2 - why.length * CELL_HEIGHT / 2
+    context.textAlign = 'center'
+    context.textBaseline = 'middle'
+    context.fillStyle = theme.inks.grey
+    context.font = WIDE_FONT
+    context.fillText(art.words, middle, first)
+    context.font = LABEL_FONT
+    why.forEach((line, index) => context.fillText(line, middle, first + (index + 1) * CELL_HEIGHT))
+    context.textAlign = 'left'
+  }
+  context.strokeStyle = theme.inks.grey
+  context.lineWidth = 1
+  context.strokeRect(box.left - 0.5, box.top - 0.5, box.width + 1, box.height + 1)
+}
+
+/** [text] in lines no wider than [width] in [context]'s font, at most [most] of them: a longer text ends in …. A
+ * reason may hold a model's answer with no spaces, so a line breaks between any two letters. */
+function wrapped(/** @type {CanvasRenderingContext2D} */ context, /** @type {string} */ text, /** @type {number} */ width,
+  /** @type {number} */ most) {
+  /** @type {string[]} */
+  const lines = []
+  let line = ''
+  for (const letter of text) {
+    if (line === '' || context.measureText(line + letter).width <= width) {
+      line += letter
+      continue
+    }
+    if (lines.length === most - 1) return [...lines, `${Array.from(line).slice(0, -1).join('')}…`]
+    lines.push(line)
+    line = letter
+  }
+  return line === '' ? lines : [...lines, line]
 }
 
 function drawLines(/** @type {CanvasRenderingContext2D} */ context,
-  /** @type {Picture} */ { layout: { wide, rule, full, empty }, theme, lines }) {
+  /** @type {Picture} */ { layout: { wide, rule, full, empty }, theme, lines }, /** @type {number} */ top) {
   const isWide = wideBy(wide)
   context.textBaseline = 'middle'
   context.textAlign = 'center'
   // A screen sets the font thousands of times; it is set again only when it changes.
   let font = ''
   lines.forEach((line, index) => {
-    const middle = MARGIN_Y + (index + 0.5) * CELL_HEIGHT
+    const middle = top + (index + 0.5) * CELL_HEIGHT
     for (const { char, code, column } of cells(line.text, isWide)) {
       if (char === ' ') continue
       const left = MARGIN_X + column * CELL_WIDTH
@@ -445,10 +598,10 @@ function drawTray(context, dice, theme, { width, linesBottom, rowHeight }, tumbl
  * gives the page no canvas, or the picture holds what the page cannot draw.
  */
 function draw(/** @type {Picture} */ picture, /** @type {Map<Die, ReturnType<typeof face>>} */ tumbling) {
-  const { theme, lines, dice } = picture
+  const { theme, art, lines, dice } = picture
   paints += 1
-  const size = screenSize(picture.layout.columns, lines.length, dice)
-  const { width, height, linesBottom } = size
+  const size = screenSize(picture.layout.columns, lines.length, dice, art === null ? null : picture.layout.picture)
+  const { width, height, box, linesTop, linesBottom } = size
   const ratio = Math.max(1, Math.min(2, window.devicePixelRatio || 1))
   const pixels = { width: Math.round(width * ratio), height: Math.round(height * ratio) }
   // A rolling die draws sixty times a second: the canvas is sized again only when the screen grows or shrinks.
@@ -463,8 +616,8 @@ function draw(/** @type {Picture} */ picture, /** @type {Map<Die, ReturnType<typ
   // The paper covers the whole canvas, so nothing of the draw before shows through.
   context.fillStyle = theme.paper
   context.fillRect(0, 0, width, height)
-  drawMotif(context, theme, width, linesBottom)
-  drawLines(context, picture)
+  if (art !== null && box !== null) drawArt(context, theme, box, picture.layout.picture, art)
+  drawLines(context, picture, linesTop)
   if (dice.length > 0) {
     context.strokeStyle = theme.inks.grey
     context.lineWidth = 1
@@ -486,9 +639,9 @@ function draw(/** @type {Picture} */ picture, /** @type {Map<Die, ReturnType<typ
  * The picture of [lines] and [dice] under [theme]. An ink the theme does not
  * have is an error, in a line and under a die alike.
  */
-function pictureOf(/** @type {Layout} */ laid, /** @type {Theme} */ theme, /** @type {Line[]} */ lines,
-  /** @type {Die[]} */ dice) {
-  return { layout: laid, theme, lines: coloured(theme, lines),
+function pictureOf(/** @type {Layout} */ laid, /** @type {Theme} */ theme, /** @type {Art | null} */ art,
+  /** @type {Line[]} */ lines, /** @type {Die[]} */ dice) {
+  return { layout: laid, theme, art, lines: coloured(theme, lines),
     dice: dice.map((die) => ({ die, told: coloured(theme, die.told) })) }
 }
 
@@ -521,7 +674,7 @@ function drew(picture, tumbling) {
  */
 function blank() {
   if (layout !== null && themes !== null) {
-    drew(pictureOf(layout, themeOf(themes, themes.default), [], []), new Map())
+    drew(pictureOf(layout, themeOf(themes, themes.default), null, [], []), new Map())
   }
 }
 
@@ -547,11 +700,13 @@ async function show(/** @type {number} */ seq) {
     const known = await readThemes()
     if (seq > 0) {
       frame = await frameAt(seq, laid.limit, current)
-      if (frame !== null) found = pictureOf(laid, themeOf(known, frame.theme), frame.lines, frame.dice)
+      if (frame !== null) {
+        found = pictureOf(laid, themeOf(known, frame.theme), await artOf(frame), frame.lines, frame.dice)
+      }
     } else {
       // The unopened table comes with a read of the frames. No campaign names its theme.
       if (unopened.length === 0) await readFrom(0, laid.limit)
-      found = pictureOf(laid, themeOf(known, known.default), unopened, [])
+      found = pictureOf(laid, themeOf(known, known.default), null, unopened, [])
     }
   } catch (error) {
     if (!current()) return
@@ -713,6 +868,7 @@ function follow() {
     if (held !== null) {
       frames.clear()
       reading.clear()
+      pictures.clear()
     }
     edition = named.edition
     // A new edition after another is a campaign opened or a worker started again: the list may have

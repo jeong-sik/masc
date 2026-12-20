@@ -99,7 +99,8 @@ export const DATASET_READS: ReadsByName = {
   repositories: [],
   candle_ledger: [],
   candle_shop_receipts: [],
-  backlog: ['goals', 'tasks'],
+  // `Query.verificationRequests` names each request's Task and says when the backlog was not read.
+  backlog: ['goals', 'tasks', 'verification_requests'],
   verification_requests: ['verification_requests', 'goals', 'tasks'],
   keeper_metrics: [],
   harness_verdicts: [],

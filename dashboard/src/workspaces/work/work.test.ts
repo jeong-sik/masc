@@ -963,7 +963,7 @@ describe('workspaces/work', () => {
       // A change arrives: its read waits for the reread.
       let answer!: (response: Response) => void
       goalsReply = () => new Promise<Response>((resolve) => { answer = resolve })
-      resourceCache.invalidateTopics(['goal'])
+      resourceCache.invalidateTopics(['goals'])
       void refreshGoalList('sse')
       await flushUi()
       expect(reads.goals).toBe(2)
@@ -1269,11 +1269,16 @@ describe('workspaces/work', () => {
       off()
     }
 
-    async function notify(...names: string[]) {
+    // `Query.planning` follows the goals dataset alone. Every notice that names the verification list
+    // names the Goals too: the requests name their Tasks, which the Goals link.
+    const goalsNotice = { type: 'workspace_dataset_changed', dataset: 'goals' }
+    const verificationNotice = { type: 'workspace_dataset_changed', dataset: 'verification_requests' }
+
+    async function notify(...notices: object[]) {
       const delivered = new Promise<void>(resolve => {
         const off = subscribeObserverFrames(() => { off(); resolve() })
       })
-      events.enqueue(new TextEncoder().encode(names.map(name => `event: ${name}\ndata: {}\n\n`).join('')))
+      events.enqueue(new TextEncoder().encode(notices.map(notice => `data: ${JSON.stringify(notice)}\n\n`).join('')))
       await delivered
     }
 
@@ -1291,15 +1296,15 @@ describe('workspaces/work', () => {
       await vi.waitFor(() => expect(resourceCache.peek('work:goals:verification')).toMatchObject({ kind: 'value' }))
     }
 
-    it.each(['fresh connection', 'projection change', 'leave before refresh'] as const)(
+    it.each(['fresh connection', 'verification change', 'leave before refresh'] as const)(
       'observes changes during the first read: %s', async (visit) => {
         if (visit !== 'fresh connection') await connect()
         mount()
         if (visit === 'fresh connection') await connect()
-        else await notify('goal_projection_changed')
+        else await notify(verificationNotice)
         if (visit === 'leave before refresh') {
           render(null, { container })
-          await notify('goal_projection_changed')
+          await notify(verificationNotice)
           releaseMount()
           stopObserverStream()
           await observer
@@ -1316,12 +1321,13 @@ describe('workspaces/work', () => {
 
     it('refreshes each visible list on its first change and coalesces repeated changes', async () => {
       await openGoals()
-      await notify('goals')
+      await notify(goalsNotice)
       expect(reads).toEqual({ goals: 2, verification: 1 })
-      await notify('verification')
+      // The verification list reads at its first change; the Goals' second change waits.
+      await notify(verificationNotice)
       expect(reads).toEqual({ goals: 2, verification: 2 })
-      await notify('goals')
-      await notify('goals')
+      await notify(goalsNotice)
+      await notify(goalsNotice)
       expect(reads).toEqual({ goals: 2, verification: 2 })
       await vi.runOnlyPendingTimersAsync()
       await vi.waitFor(() => expect(container.textContent).toContain('Goal revision 3'))
@@ -1331,18 +1337,18 @@ describe('workspaces/work', () => {
     it('makes one verification read for duplicate frames when the response is absent', async () => {
       await openGoals()
       verificationStatus = 404
-      await notify('verification', 'verification')
+      await notify(verificationNotice, verificationNotice)
       await vi.waitFor(() => expect(resourceCache.peek('work:goals:verification')).toMatchObject({ kind: 'absent' }))
       await vi.runOnlyPendingTimersAsync()
-      expect(reads).toEqual({ goals: 1, verification: 2 })
+      expect(reads).toEqual({ goals: 2, verification: 2 })
     })
 
     it('shows a slow Goal read while the next change is waiting to refresh it', async () => {
       await openGoals()
       nextGoalReply = new Promise<void>(resolve => { releaseUpdate = resolve })
-      await notify('goals')
+      await notify(goalsNotice)
       await vi.advanceTimersByTimeAsync(400)
-      await notify('goals')
+      await notify(goalsNotice)
       await vi.advanceTimersByTimeAsync(200)
       expect(reads.goals).toBe(2)
       releaseUpdate!()
@@ -1792,6 +1798,54 @@ describe('workspaces/work', () => {
     expect(shownTaskHistory(container)).toEqual(['step-100'])
   })
 
+  it('keeps the tool approvals and asks current through raw Keeper events that name neither list', async () => {
+    const reads = { approvals: 0, asks: 0 }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (isKeeperToolApprovalsRead(url)) {
+        reads.approvals += 1
+        return jsonResponse({ data: keeperToolApprovalsData([{ approvalId: 'ap-raw', keeper: 'k1' }]) })
+      }
+      if (isKeeperAsksOpenRead(url)) {
+        reads.asks += 1
+        return jsonResponse({ data: gqlKeeperAsksListData() })
+      }
+      if (isDashboardGateRead(url)) return jsonResponse({ data: gqlDashboardGateData() })
+      return jsonResponse({ goals: [] })
+    })
+
+    let events!: ReadableStreamDefaultController<Uint8Array>
+    const stream = new ReadableStream<Uint8Array>({ start: (controller) => { events = controller } })
+    const observer = startObserverStream({
+      autoReconnect: false,
+      fetchImpl: async () => new Response(stream, { headers: observerHeaders }),
+    })
+    try {
+      await flushUi()
+      render(html`<${RoutedScreen} screen=${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      await flushUi()
+      expect(reads).toEqual({ approvals: 1, asks: 1 })
+
+      // These name a Keeper, not a wait or an ask. The server sends `tool_approval_waits` or `keeper_asks`
+      // when one of those lists changes, so these frames mark neither list and read neither again.
+      const raw = ['keeper_waiting_inventory_changed', 'keeper_tool_approval_mode_changed', 'approval:summary_updated']
+      const delivered = new Promise<void>((resolve) => {
+        let left = raw.length
+        const off = subscribeObserverFrames(() => { if (--left === 0) { off(); resolve() } })
+      })
+      events.enqueue(new TextEncoder().encode(raw.map((type) =>
+        `event: ${type}\ndata: ${JSON.stringify({ type, keeper_name: 'k1', name: 'k1' })}\n\n`).join('')))
+      await delivered
+      await flushUi()
+      expect(resourceCache.peek('work:inbox:tool-approvals')).toMatchObject({ kind: 'value', stale: false })
+      expect(resourceCache.peek('work:inbox:keeper-asks')).toMatchObject({ kind: 'value', stale: false })
+      expect(reads).toEqual({ approvals: 1, asks: 1 })
+    } finally {
+      events.close()
+      await observer
+    }
+  })
+
   it('skips observer reads for a rejected Inbox source until an explicit read succeeds', async () => {
     let rejectApprovals = true
     let approvalReads = 0
@@ -1828,8 +1882,12 @@ describe('workspaces/work', () => {
       expect(container.textContent).toContain('도구 승인 조회 불가')
 
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      // The notices that name the two lists. A Keeper's waiting inventory names neither.
+      const notices = ['tool_approval_waits', 'keeper_asks'].map((topic) => ({
+        type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic, scope: ['keeper', 'k1'],
+      }))
       const notify = async () => {
-        events.enqueue(new TextEncoder().encode('event: keeper_waiting_inventory_changed\ndata: {}\n\n'))
+        events.enqueue(new TextEncoder().encode(notices.map((notice) => `data: ${JSON.stringify(notice)}\n\n`).join('')))
         await Promise.resolve()
         await Promise.resolve()
         await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
@@ -3447,8 +3505,8 @@ describe('workspaces/work', () => {
     await openInbox()
     expect(allOpen()).toBe('0')
     render(html`<div />`, { container })
-    // A tool approval notice comes while the Inbox is closed: nothing reads it.
-    resourceCache.invalidateTopic('approval')
+    // The server's tool approval notice comes while the Inbox is closed: nothing reads it.
+    resourceCache.invalidateTopic('tool_approval_waits')
     await openInbox()
     expect(approvalCalls).toBe(2)
     expect(allOpen()).toBe('—')

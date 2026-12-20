@@ -38,7 +38,8 @@ import {
   activeWorkspaceId, authSession, canAccessMemberWorkspace, canManageWorkspaceContent,
   canWriteWorkspaceContent, currentSessionEpoch, isEpochCurrent, isSharedWorkspaceReadOnly,
 } from '../../core/auth'
-import { extractObserverTopics, markViewSynced, subscribeObserverFrames } from '../../core/observer'
+import { markViewSynced } from '../../core/observer'
+import { followReads } from '../../core/observer-notice'
 import { useLateRead } from '../../core/late-read'
 import {
   formatObserved, observedAbsent, observedFailed, observedLoading, observedUnreported, observedValue,
@@ -60,7 +61,6 @@ import { isMobileViewport, isPhoneOnItsSide, pushShellToast, rereadHitlAfterDeci
 import { createButtonFace, refreshIcon } from '../../components/common/list-head-buttons'
 import {
   GOAL_PHASES,
-  asNonEmptyString,
   availableGoalActions,
   callMcpToolViaCore,
   decodeGoalConfirmation,
@@ -68,7 +68,6 @@ import {
   goalPhaseIsOpen,
   goalPhaseLabel,
   goalPhaseTone,
-  isRecord,
   readWorkspacePrecondition,
   toExpectedWorkspaceBody,
   validateNewGoalInput,
@@ -82,8 +81,8 @@ import {
 import { ROUTE, connectorTimelinePath, entityPath } from '../../routes/paths'
 import { TASK_STATUS_COPY } from '../../lib/copy'
 import {
+  GOAL_READS,
   goalListKey,
-  goalTopics,
   goalsAnswerHoldsList,
   goalsAnswerWithoutListError,
   goalsTabOperation,
@@ -584,18 +583,14 @@ export function GoalsTab(props: GoalsTabProps) {
   const confirmationCurrent = selectedConfirmationRead?.kind === 'ready'
     && selectedConfirmationRead.source === goalObservation && goalsCurrent
 
-  useEffect(() => subscribeObserverFrames((frame) => {
-    if (!currentConfirmation || !isEpochCurrent(epoch)) return
-    const topics = extractObserverTopics(frame)
-    if (!topics.some((topic) => goalTopics.includes(topic))) return
-    const data = isRecord(frame.data) ? frame.data : null
-    const payload = isRecord(data?.payload) ? data.payload : data
-    const goalId = asNonEmptyString(payload?.goal_id)
-    if (!goalId || goalId === currentConfirmation.goalId) {
-      const revision = asNonEmptyString(payload?.criterion_revision) ?? asNonEmptyString(payload?.revision)
-      setLiveConfirmRev(revision ?? `${currentConfirmation.criterionRevision}:sse-${Date.now()}`)
-    }
-  }), [currentConfirmation, epoch])
+  // A Goal notice names no Goal, so any of them may have changed the evidence being confirmed.
+  useEffect(() => {
+    if (!currentConfirmation) return undefined
+    return followReads(GOAL_READS, (_due, cause) => {
+      if (cause !== 'changed' || !isEpochCurrent(epoch)) return
+      setLiveConfirmRev(`${currentConfirmation.criterionRevision}:sse-${Date.now()}`)
+    })
+  }, [currentConfirmation, epoch])
   const verification = selectedGoal?.verification
   const timing = verification?.state === 'current' ? verification.timing : undefined
   const observedTiming = goalsCurrent && (

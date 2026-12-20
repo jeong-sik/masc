@@ -72,6 +72,7 @@ describe('noticeNamesFor', () => {
     // Topics and datasets alike.
     ['the goals', ['goals'], ['backlog', 'goals', 'verification_requests']],
     ['the Task lists', ['tasks'], ['backlog', 'verification_requests']],
+    ['the verification requests', ['verification_requests'], ['backlog', 'verification_requests']],
     ['the schedule ledger', ['schedules'], ['keeper_queue', 'scheduled_automation']],
   ])('names the notices that name %s', (_label, reads, names) => {
     expect([...noticeNamesFor(reads)].sort()).toEqual(names)

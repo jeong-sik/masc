@@ -29,9 +29,7 @@ import {
   authSession, canAccessMemberWorkspace, currentSessionEpoch, isEpochCurrent, isSharedWorkspaceReadOnly,
   sessionEpoch, type AuthSession,
 } from '../../core/auth'
-import {
-  extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync,
-} from '../../core/observer'
+import { followReads, noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { fetchRelayQuery, getRelayEnvironment } from '../../core/relay-environment'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import type { ApiError } from '../../core/transport'
@@ -50,8 +48,13 @@ import {
 
 export const goalListKey = 'work:goals:list'
 export const verificationListKey = 'work:goals:verification'
-export const goalTopics: readonly string[] = ['goal', 'goals', 'goal_updated', 'planning']
-const verificationTopics: readonly string[] = ['verification', 'verification_requests', 'backlog', 'task', 'tasks']
+/** `Query.planning`: the Goal projection. */
+export const GOAL_READS: readonly ServerRead[] = ['goals']
+const VERIFICATION_READS: readonly ServerRead[] = ['verification_requests']
+/** Each list's cache topics: the notices that name its read, and the name this dashboard's own writes
+ *  invalidate (`goals`, `verification`). */
+const goalTopics: readonly string[] = ['goals', ...noticeNamesFor(GOAL_READS)]
+const verificationTopics: readonly string[] = ['verification', ...noticeNamesFor(VERIFICATION_READS)]
 /** How long an answer is taken as current when nothing has invalidated it. */
 const READ_TTL_MS = 10_000
 
@@ -486,29 +489,29 @@ export function useGoalsTabReads(): GoalsTabOpening {
       goalUpdates.schedule()
       verificationUpdates.schedule()
     }
-    const invalidateReads = () => {
+    const stopFollowing = followReads([...GOAL_READS, ...VERIFICATION_READS], (due, cause) => {
+      // The handshake of a stream that may be behind has marked every cached answer stale.
+      if (cause === 'maybe_behind') {
+        refreshBoth()
+        return
+      }
       if (!isEpochCurrent(epoch)) return
-      resourceCache.invalidateKey(goalListKey)
-      resourceCache.invalidateKey(verificationListKey)
-    }
-    const unsubscribe = subscribeObserverFrames((frame) => {
-      const topics = extractObserverTopics(frame)
-      if (topics.some((topic) => goalTopics.includes(topic))) goalUpdates.schedule()
-      if (topics.some((topic) => verificationTopics.includes(topic))) verificationUpdates.schedule()
-    })
-    const unsubscribeReconnect = subscribeObserverReconnect(refreshBoth)
-    const unsubscribeResync = subscribeObserverResync((reason) => {
-      invalidateReads()
-      if (reason === 'observer_resync_required') refreshBoth()
+      // A name this build does not know marks no cached answer, so each due list is marked here.
+      if (due.some((read) => GOAL_READS.includes(read))) {
+        resourceCache.invalidateKey(goalListKey)
+        goalUpdates.schedule()
+      }
+      if (due.some((read) => VERIFICATION_READS.includes(read))) {
+        resourceCache.invalidateKey(verificationListKey)
+        verificationUpdates.schedule()
+      }
     })
     // Observe changes before starting the reads they can invalidate. A read
     // the opening event already started is joined or, within its TTL, kept.
     if (isEpochCurrent(epoch)) void startGoalsTabReads('mount')
     return () => {
       openGoalsTabs -= 1
-      unsubscribe()
-      unsubscribeReconnect()
-      unsubscribeResync()
+      stopFollowing()
       goalUpdates.cancel()
       verificationUpdates.cancel()
     }

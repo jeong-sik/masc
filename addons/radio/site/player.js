@@ -182,7 +182,9 @@
   if (template && !booth.shadowRoot) booth.attachShadow({ mode: "open" }).append(template.content);
   const dockBar = (booth?.shadowRoot || document).getElementById("dock-bar");
   const ytStage = (booth?.shadowRoot || document).getElementById("yt-stage");
-  const ytMount = () => document.getElementById("yt-mount") || ytStage;
+  const ytMount = () => stageDoc().getElementById?.("yt-mount")
+    || booth?.querySelector?.("#yt-mount")
+    || (!booth && ytStage ? ytStage : null);
   let pipWindow = null;
   let pipTitleEl = null;
   let pipStatusEl = null;
@@ -1273,11 +1275,15 @@
     if (ytPlayer === p) {
       ytPlayer = null;
     }
-    if (ytStage && !document.getElementById("yt-player")) {
-      const mount = document.createElement("div");
-      mount.id = "yt-player";
-      ytMount().textContent = "";
-      ytMount().appendChild(mount);
+    if (ytStage) {
+      const doc = stageDoc();
+      const container = ytMount();
+      if (container && !doc.getElementById?.("yt-player")) {
+        const mount = doc.createElement("div");
+        mount.id = "yt-player";
+        container.textContent = "";
+        container.appendChild(mount);
+      }
     }
   }
 
@@ -1657,12 +1663,13 @@
     const pending = loadYouTubeAPI().then((YT) => new Promise((resolve, reject) => {
       if (pending !== ytInitPromise) return reject(new Error("YouTube initialization retired"));
       const doc = targetWin?.document || stageDoc();
-      let target = doc.getElementById?.("yt-player") || document.getElementById("yt-player");
-      if (!target && ytStage) {
+      const container = ytMount();
+      let target = doc.getElementById?.("yt-player") || null;
+      if (!target && container) {
         target = doc.createElement("div");
         target.id = "yt-player";
-        ytMount().textContent = "";
-        ytMount().appendChild(target);
+        container.textContent = "";
+        container.appendChild(target);
       }
       if (!target) {
         ytInitPromise = null;
@@ -3312,7 +3319,7 @@
     booth.classList?.toggle?.("is-docked", shouldDock);
     boothSlot?.classList?.toggle?.("has-docked", shouldDock);
     if (dockBar) dockBar.hidden = !shouldDock;
-    const dockTitle = document.getElementById("dock-title");
+    const dockTitle = stageDoc().getElementById?.("dock-title");
     if (dockTitle && shouldDock) dockTitle.textContent = currentTrackLabel();
     syncPipUi();
     return shouldDock;

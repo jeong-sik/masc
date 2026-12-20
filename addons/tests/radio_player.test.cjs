@@ -11984,18 +11984,31 @@ test("Document PiP keeps YouTube playing via ownerDocument.defaultView when open
   const boothClasses = makeClassList();
   const slotClasses = makeClassList();
   const movedTo = [];
+  const shadowSlot = { tagName: "SLOT" };
+  const ytStageChildren = [shadowSlot];
   const boothSlot = {
     classList: slotClasses,
-    appendChild(node) { node.parentElement = boothSlot; movedTo.push("slot"); },
+    appendChild(node) { node.parentElement = boothSlot; ytStage.ownerDocument = mainDoc; movedTo.push("slot"); },
+  };
+  const ytMountChildren = [];
+  const ytMountEl = {
+    id: "yt-mount",
+    set textContent(v) { if (v === "") ytMountChildren.length = 0; },
+    get textContent() { return ""; },
+    appendChild(child) { ytMountChildren.push(child); },
   };
   const booth = {
     classList: boothClasses,
     parentElement: boothSlot,
-    querySelector: () => null,
+    querySelector: sel => (sel === "#yt-mount" ? ytMountEl : null),
     shadowRoot: null,
   };
   const ytStage = {
     hidden: true,
+    children: ytStageChildren,
+    set textContent(v) { if (v === "") ytStageChildren.length = 0; },
+    get textContent() { return ""; },
+    appendChild(child) { ytStageChildren.push(child); },
     getBoundingClientRect: () => ({ left: 0, top: 0, right: 320, bottom: 200, width: 320, height: 200 }),
   };
   const pipLinks = [];
@@ -12005,10 +12018,16 @@ test("Document PiP keeps YouTube playing via ownerDocument.defaultView when open
     visibilityState: "visible",
     head: { appendChild(el) { pipLinks.push(el); } },
     body: { className: "", appendChild(el) { pipBodyChildren.push(el); } },
-    getElementById: () => null,
+    getElementById(id) {
+      if (id === "yt-mount") return ytMountEl;
+      if (id === "yt-player") return ytMountChildren.find(c => c.id === "yt-player") || null;
+      if (id === "dock-title") return elements["dock-title"];
+      return null;
+    },
     createElement(tag) {
       return {
-        tagName: tag, className: "", textContent: "",
+        tagName: tag, id: "", className: "", textContent: "",
+        ownerDocument: pipDoc,
         appendChild(child) { if (child === booth) { booth.parentElement = this; ytStage.ownerDocument = pipDoc; movedTo.push("pip"); } },
         addEventListener() {},
       };
@@ -12016,6 +12035,7 @@ test("Document PiP keeps YouTube playing via ownerDocument.defaultView when open
     addEventListener() {},
   };
   const pipLoads = [];
+  const pipTargets = [];
   const pipWin = {
     document: pipDoc,
     closed: false,
@@ -12025,10 +12045,10 @@ test("Document PiP keeps YouTube playing via ownerDocument.defaultView when open
     focus() {},
     close() { pipWin.closed = true; },
     YT: { PlayerState: { PLAYING: 1, PAUSED: 2, BUFFERING: 3, ENDED: 0 }, Player: class {
-      constructor(_el, opts) { setImmediate(() => opts.events.onReady()); }
+      constructor(el, opts) { pipTargets.push(el); setImmediate(() => opts.events.onReady()); }
       loadVideoById({ startSeconds }) { pipLoads.push(startSeconds); }
       stopVideo() {}
-      destroy() {}
+      destroy() { ytMountChildren.length = 0; }
     } },
   };
   pipDoc.defaultView = pipWin;
@@ -12038,19 +12058,24 @@ test("Document PiP keeps YouTube playing via ownerDocument.defaultView when open
     "dock-bar": { hidden: true },
     "dock-title": { textContent: "" },
     "yt-stage": ytStage,
-    "yt-mount": { textContent: "", appendChild() {} },
-    "yt-player": { id: "yt-player" },
+    "yt-mount": ytMountEl,
   };
+  ytMountChildren.push({ id: "yt-player", ownerDocument: null });
   const mainDoc = {
     visibilityState: "visible",
     documentElement: { lang: "en" },
     head: { appendChild() {} },
     body: { classList: makeClassList() },
-    getElementById: id => elements[id] || null,
-    createElement: tag => ({ tagName: tag, classList: makeClassList(), style: {}, appendChild() {}, addEventListener() {} }),
+    getElementById(id) {
+      if (id === "yt-player") return ytStage.ownerDocument === mainDoc ? (ytMountChildren.find(c => c.id === "yt-player") || null) : null;
+      if (id === "yt-mount") return ytStage.ownerDocument === mainDoc ? ytMountEl : null;
+      return elements[id] || null;
+    },
+    createElement: tag => ({ tagName: tag, id: "", ownerDocument: mainDoc, classList: makeClassList(), style: {}, appendChild() {}, addEventListener() {} }),
     addEventListener() {},
   };
   ytStage.ownerDocument = mainDoc;
+  ytMountChildren[0].ownerDocument = mainDoc;
   const mainWin = {
     location: { origin: "http://127.0.0.1:8080", protocol: "http:" },
     innerWidth: 390,
@@ -12063,7 +12088,7 @@ test("Document PiP keeps YouTube playing via ownerDocument.defaultView when open
       constructor(_el, opts) { setImmediate(() => opts.events.onReady()); }
       loadVideoById() {}
       stopVideo() {}
-      destroy() {}
+      destroy() { ytMountChildren.length = 0; }
     } },
   };
   mainDoc.defaultView = mainWin;
@@ -12079,17 +12104,29 @@ test("Document PiP keeps YouTube playing via ownerDocument.defaultView when open
   assert.match(pipLinks[0].href, /\/dial\.css$/);
   assert.equal(pipLinks[0].style, undefined);
   assert.ok(movedTo.includes("pip"));
+  // Shadow DOM <slot> stays intact and #yt-player is created inside pipDoc's #yt-mount!
+  assert.equal(ytStage.children.length, 1);
+  assert.equal(ytStage.children[0], shadowSlot);
+  assert.equal(ytMountChildren.length, 1);
+  assert.equal(ytMountChildren[0].id, "yt-player");
+  assert.equal(ytMountChildren[0].ownerDocument, pipDoc);
   // Opener window occluded while PiP window remains visible!
   mainDoc.visibilityState = "hidden";
   assert.equal(r.radio.videoVisible(), true);
   await flush();
   await flush();
   assert.ok(pipLoads.length >= 1);
-  // Restore booth back to slot on pagehide.
-  ytStage.ownerDocument = mainDoc;
+  assert.equal(pipTargets[0], ytMountChildren[0]);
+  // Restore booth back to slot on pagehide; <slot> stays intact and player remounts in mainDoc!
   pipListeners.pagehide();
+  await flush();
+  await flush();
   assert.equal(r.radio.isMiniPlayerOpen(), false);
   assert.equal(movedTo.at(-1), "slot");
+  assert.equal(ytStage.children.length, 1);
+  assert.equal(ytStage.children[0], shadowSlot);
+  assert.equal(ytMountChildren.length, 1);
+  assert.equal(ytMountChildren[0].ownerDocument, mainDoc);
 });
 
 test("popup fallback opens /?mini=1&ch= and stops opener playback", async t => {

@@ -495,15 +495,14 @@ let parse
       ; masc_tools_enabled
       }
     in
-    match
-      load_declarative_materialization_defaults_or_merged
-        ~base_path:ctx.config.base_path
-        ~name
-        ~toml_edits:(Patch.edits patch)
-    with
-    | Error error ->
-      Error (tool_result_error ~class_:Tool_result.Policy_rejection (keeper_toml_load_error_to_string error))
-    | Ok { profile_defaults; manifest_snapshot = declarative_manifest_snapshot } ->
+    let profile_error error =
+      tool_result_error ~class_:Tool_result.Policy_rejection (keeper_toml_load_error_to_string error)
+    in
+    let requested_edits = Patch.edits patch in
+    match assess_declarative_materialization ~base_path:ctx.config.base_path
+            ~name ~toml_edits:requested_edits with
+    | Error error -> Error (profile_error error)
+    | Ok { provisional = { profile_defaults; _ }; finish_repair } ->
     let effective_masc_tools_enabled =
       Patch.apply patch.masc_tools_enabled profile_defaults.masc_tools_enabled
     in
@@ -530,10 +529,10 @@ let parse
     | None ->
     (* Person Keepers materialize restrictive defaults only after
        validating both explicit values and inherited defaults. *)
-    let patch =
-      if not is_person_keeper then patch
+    let patch, final_edits =
+      if not is_person_keeper then patch, requested_edits
       else
-        { patch with
+        let adjusted = { patch with
           masc_tools_enabled =
             (match effective_masc_tools_enabled with
              | None -> Patch.Store false
@@ -542,8 +541,12 @@ let parse
             (match effective_native_posture with
              | None -> Patch.Store Runtime_native_tools.Native_none
              | Some _ -> patch.native_tool_posture)
-        }
+        } in
+        adjusted, Patch.edits adjusted
     in
+    match finish_repair final_edits with
+    | Error error -> Error (profile_error error)
+    | Ok { profile_defaults; manifest_snapshot = declarative_manifest_snapshot } ->
     let profile_defaults =
       { profile_defaults with
         microvm_backend = Patch.apply patch.microvm_backend profile_defaults.microvm_backend

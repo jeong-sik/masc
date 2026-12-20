@@ -3199,6 +3199,56 @@ sandbox_image = "masc-keeper-sandbox:local"
   | Error _ -> ()
 ;;
 
+let test_repair_checks_the_final_edits_on_the_same_bytes () =
+  with_test_context @@ fun ctx ->
+  let base_path = ctx.config.Workspace.base_path in
+  let name = "final-repair" in
+  let current =
+    {|[keeper]
+name = "final-repair"
+instructions = "original"
+sandbox_profile = "docker"
+sandbox_image = "masc-keeper-sandbox:local"
+|}
+  in
+  let path = write_keeper_toml ctx name current in
+  let module Patch = Keeper_manifest_patch in
+  let requested = { Patch.empty with sandbox_image = Patch.Store "ocaml" } in
+  let defaults =
+    { Patch.empty with
+      masc_tools_enabled = Patch.Store false
+    ; native_tool_posture = Patch.Store Runtime_native_tools.Native_none
+    }
+  in
+  let require = function
+    | Ok value -> value
+    | Error error -> fail (Keeper_types_profile.keeper_toml_load_error_to_string error)
+  in
+  let assessment =
+    require (Keeper_types_profile.assess_declarative_materialization ~base_path ~name
+               ~toml_edits:(Patch.edits requested))
+  in
+  let initial = assessment.provisional in
+  check (option bool) "no implicit default before policy" None initial.profile_defaults.masc_tools_enabled;
+  (* The preview is not a new base. The final edits still need the repair. *)
+  check bool "a final proposal missing the repair is refused" true
+    (Result.is_error (assessment.finish_repair (Patch.edits defaults)));
+  let concurrent = "[keeper]\nname = 'final-repair'\ninstructions = 'another writer'\n" in
+  ignore (write_keeper_toml ctx name concurrent);
+  let final = { defaults with sandbox_image = requested.sandbox_image } in
+  let assessed = require (assessment.finish_repair (Patch.edits final)) in
+  check (option bool) "restrictive MASC default assessed" (Some false)
+    assessed.profile_defaults.masc_tools_enabled;
+  check bool "restrictive native default assessed" true
+    (assessed.profile_defaults.native_tool_posture = Some Runtime_native_tools.Native_none);
+  check (option string) "original instructions retained" (Some "original")
+    assessed.profile_defaults.instructions;
+  check bool "the original revision is the commit precondition" true
+    (initial.manifest_snapshot = assessed.manifest_snapshot);
+  check string "assessment leaves the other writer alone" concurrent
+    (In_channel.with_open_bin path In_channel.input_all)
+;;
+
 (* End to end: the commit writes the assessed merge -- the repaired bytes on
    disk pass the same strict load, so assessment and write cannot disagree. *)
 let test_commit_writes_the_assessed_merge () =
@@ -3508,6 +3558,10 @@ let () =
             "merged assessment snapshots the disk bytes"
             `Quick
             test_or_merged_assesses_the_patch
+        ; test_case
+            "final policy edits are checked against the original bytes"
+            `Quick
+            test_repair_checks_the_final_edits_on_the_same_bytes
         ; test_case
             "commit writes the assessed merge"
             `Quick

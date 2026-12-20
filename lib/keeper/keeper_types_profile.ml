@@ -384,73 +384,66 @@ type declarative_materialization_defaults =
   ; manifest_snapshot : declarative_manifest_snapshot
   }
 
-let load_declarative_materialization_defaults ~base_path name =
+type materialization_assessment =
+  { provisional : declarative_materialization_defaults
+  ; finish_repair :
+      (string * Keeper_toml_loader.toml_edit) list ->
+      (declarative_materialization_defaults, keeper_toml_load_error) result
+  }
+
+let assess_declarative_materialization ~base_path ~name ~toml_edits =
+  let unchanged provisional =
+    Ok { provisional; finish_repair = (fun _ -> Ok provisional) }
+  in
   match keeper_toml_path_opt_for_base_path ~base_path name with
   | None ->
-    Ok
+    unchanged
       { profile_defaults = empty_keeper_profile_defaults
       ; manifest_snapshot = Declarative_manifest_missing
       }
   | Some path ->
-    (match Safe_ops.read_file_safe path with
-     | Error detail ->
-       Error
-         { keeper_path = path
-         ; failing_path = path
-         ; kind = Read_error
-         ; detail
-         }
-     | Ok bytes ->
-       (match materialization_defaults_of_content ~path bytes with
-        | Error _ as error -> error
-        | Ok profile_defaults ->
-          Ok
-            { profile_defaults
-            ; manifest_snapshot =
-                Declarative_manifest_present
-                  { path
-                  ; sha256 = Agent_core_sha256.(digest_string bytes |> to_hex)
-                  }
-            }))
+    match Safe_ops.read_file_safe path with
+    | Error detail ->
+      Error { keeper_path = path; failing_path = path; kind = Read_error; detail }
+    | Ok current ->
+      let manifest_snapshot =
+        Declarative_manifest_present
+          { path; sha256 = Agent_core_sha256.(digest_string current |> to_hex) }
+      in
+      let validate content =
+        Result.map (fun profile_defaults -> { profile_defaults; manifest_snapshot })
+          (materialization_defaults_of_content ~path content)
+      in
+      match validate current with
+      | Ok loaded -> unchanged loaded
+      | Error _ as failure when toml_edits = [] -> failure
+      | Error load_error ->
+        (* The first attempted repair preserves the original error when
+           there is no editable document. A policy-adjusted repair has to
+           stand on its own, including any remaining defect it introduces. *)
+        let merge ~on_uneditable edits =
+          match Keeper_toml_loader.edit_keeper_fields_in_content current edits with
+          | Error detail -> Error (on_uneditable detail)
+          | Ok content -> validate content
+        in
+        Result.map (fun provisional ->
+          let finish_repair final_edits =
+            if final_edits = toml_edits then Ok provisional
+            else merge final_edits ~on_uneditable:(fun detail ->
+              { keeper_path = path; failing_path = path; kind = Profile_error; detail })
+          in
+          { provisional; finish_repair })
+          (merge ~on_uneditable:(fun _ -> load_error) toml_edits)
+;;
 
-(* A configuration the current build refuses must still be repairable through
-   the API that writes it: the refusal is about the file on disk, and the
-   call carries its replacement. When the strict load fails, apply this
-   call's field edits to the current bytes and validate the merged content
-   with the same strict reader -- the write path applies these same edits to
-   these same bytes, so a merged file that validates here is the file the
-   commit writes (a concurrent write still loses the revision check there).
-   A merged file that validates proceeds; one that does not is refused with
-   the merged error, which names a defect in the proposed end state -- the
-   patch's own fault, or a remaining broken field the patch did not touch --
-   never a stale defect the patch already repairs. When no merged content
-   can be formed at all (unreadable file, uneditable content), the original
-   load error stands. The snapshot still hashes the bytes on disk: the
-   merged content exists only in memory until the commit writes it. *)
 let load_declarative_materialization_defaults_or_merged ~base_path ~name ~toml_edits =
-  match load_declarative_materialization_defaults ~base_path name with
-  | Ok _ as ok -> ok
-  | Error load_error ->
-    (match keeper_toml_path_opt_for_base_path ~base_path name with
-     | None -> Error load_error
-     | Some path ->
-       (match Safe_ops.read_file_safe path with
-        | Error _ -> Error load_error
-        | Ok current ->
-          (match Keeper_toml_loader.edit_keeper_fields_in_content current toml_edits with
-           | Error _ -> Error load_error
-           | Ok merged ->
-             (match materialization_defaults_of_content ~path merged with
-              | Error _ as merged_error -> merged_error
-              | Ok profile_defaults ->
-                Ok
-                  { profile_defaults
-                  ; manifest_snapshot =
-                      Declarative_manifest_present
-                        { path
-                        ; sha256 = Agent_core_sha256.(digest_string current |> to_hex)
-                        }
-                  }))))
+  Result.map (fun assessment -> assessment.provisional)
+    (assess_declarative_materialization ~base_path ~name ~toml_edits)
+;;
+
+let load_declarative_materialization_defaults ~base_path name =
+  load_declarative_materialization_defaults_or_merged ~base_path ~name ~toml_edits:[]
+;;
 
 type keeper_toml_config_error = {
   keeper_name : string;

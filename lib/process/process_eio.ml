@@ -642,17 +642,22 @@ let run_unix_stages ~deadline ~timeout_sec ~capture_stderr ~first ~rest =
     if error = Unix.ENOENT then Error (Executable_not_found executable, exn)
     else Error (Spawn_failed { executable; error }, exn)
   | Error (Not_started exn) -> failed exn ""
-  | Error (After_start (exn, stderr)) -> failed exn stderr
+  | Error (After_start { during_spawn = None; cause; stderr }) -> failed cause stderr
+  | Error (After_start { during_spawn = Some program; cause; stderr }) ->
+    let label = Filename.quote program in
+    log_argv_error ~label cause;
+    let reason = Printf.sprintf "cannot start %s: %s" label (reason_of_exn_for_output cause) in
+    Ok (Unix.WEXITED 127, Untruncated_stdout "", process_error_output ~label ~reason ~stderr ())
   | Ok { completion; stdout; stderr } ->
     let stdout = captured_stdout stdout in
     match completion with
     | Finished statuses -> Ok (pipeline_status statuses, stdout, stderr)
-    | Timed_out ->
+    | Timed_out origin ->
       let stderr =
         match timeout_sec with
         | None -> stderr
         | Some timeout_sec ->
-          observe_process_timeout argv ~timeout_sec ~origin:Timeout_origin.Command;
+          observe_process_timeout argv ~timeout_sec ~origin;
           if String.trim (stdout_preview stdout) = "" && String.trim stderr = "" then
             process_error_output ~label ~reason:(Printf.sprintf "timeout after %.2fs" timeout_sec) ()
           else stderr

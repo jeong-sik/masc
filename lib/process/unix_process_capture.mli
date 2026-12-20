@@ -13,7 +13,7 @@ type stage =
 
 type completion =
   | Finished of Unix.process_status list
-  | Timed_out
+  | Timed_out of Timeout_origin.t
 
 type capture =
   { completion : completion
@@ -23,7 +23,7 @@ type capture =
 
 type failure =
   | Not_started of exn
-  | After_start of exn * string
+  | After_start of { during_spawn : string option; cause : exn; stderr : string }
 
 val run :
   deadline:Monotonic_deadline.t option ->

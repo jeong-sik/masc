@@ -10,7 +10,7 @@ type stage =
 
 type completion =
   | Finished of Unix.process_status list
-  | Timed_out
+  | Timed_out of Timeout_origin.t
 
 type capture =
   { completion : completion
@@ -20,7 +20,7 @@ type capture =
 
 type failure =
   | Not_started of exn
-  | After_start of exn * string
+  | After_start of { during_spawn : string option; cause : exn; stderr : string }
 
 (* A later allocation may reuse the same fd number. Its previous owner
    must forget it before closing, even if the close itself fails. *)
@@ -35,6 +35,11 @@ let close handle =
 type child = { owner : Owner.t; mutable status : Unix.process_status option }
 type reader = { source : handle; into : Exec_buffer.t; producer : child }
 type writer = { sink : handle; data : string; mutable offset : int; consumer : child }
+
+external prepare_input : Unix.file_descr -> unit = "masc_foreground_prepare_input"
+external write_input : Unix.file_descr -> string -> int -> int = "masc_foreground_write_input"
+external wait_io : Unix.file_descr array -> Unix.file_descr array -> float -> unit
+  = "masc_foreground_wait"
 
 let rec read_once chunk ({ source; into; _ } as reader) =
   match Unix.read source.fd chunk 0 (Bytes.length chunk) with
@@ -54,7 +59,7 @@ let drain_remainder chunk reader =
 
 let write_once writer =
   let { sink; data; offset; _ } = writer in
-  match Unix.write_substring sink.fd data offset (String.length data - offset) with
+  match write_input sink.fd data offset with
   | count ->
     writer.offset <- offset + count;
     if writer.offset = String.length data then close sink
@@ -85,7 +90,7 @@ let pump ~deadline children readers writers =
     if not !live then Finished (Array.to_list (Array.map finish children))
     else if Option.exists Monotonic_deadline.passed deadline then (
       Array.iter (fun child -> ignore (finish child : Unix.process_status)) children;
-      Timed_out)
+      Timed_out Timeout_origin.Command)
     else (
       let inputs = List.filter_map (fun reader ->
         if Option.is_some reader.producer.status then drain_remainder chunk reader;
@@ -98,16 +103,12 @@ let pump ~deadline children readers writers =
         | None -> poll_seconds
         | Some limit -> Float.min poll_seconds (Monotonic_deadline.remaining_seconds limit)
       in
-      (* One transfer per ready end before polling again. A continuous
-         stdout stream cannot starve stdin, stderr or deadline checks. *)
-      (match Unix.select inputs outputs [] wait with
-       | ready, writable, _ ->
-         List.iter (fun reader ->
-           if reader.source.live && List.mem reader.source.fd ready then
-             ignore (read_once chunk reader : bool)) readers;
-         List.iter (fun writer ->
-           if writer.sink.live && List.mem writer.sink.fd writable then write_once writer) writers
-       | exception Unix.Unix_error (Unix.EINTR, _, _) -> ());
+      wait_io (Array.of_list inputs) (Array.of_list outputs) wait;
+      (* Nonblocking transfers keep work per live stream bounded even
+         when a continuous stream and a blocked writer share the pump. *)
+      List.iter (fun reader ->
+        if reader.source.live then ignore (read_once chunk reader : bool)) readers;
+      List.iter (fun writer -> if writer.sink.live then write_once writer) writers;
       step ())
   in
   let completion = step () in
@@ -120,7 +121,7 @@ let run ~deadline ~capture_stderr ~first ~rest =
   let count = Array.length stages in
   let children = Array.init count (fun _ -> { owner = Owner.create (); status = None }) in
   let handles = ref [] and readers = ref [] and writers = ref [] in
-  let started = ref false in
+  let started = ref false and during_spawn = ref None in
   let pipe () =
     let r, w = Unix.pipe ~cloexec:true () in
     let source = { fd = r; live = true } and sink = { fd = w; live = true } in
@@ -138,16 +139,23 @@ let run ~deadline ~capture_stderr ~first ~rest =
     if String.equal data "" then close sink
     else (
       Unix.set_nonblock sink.fd;
+      prepare_input sink.fd;
       writers := { sink; data; offset = 0; consumer } :: !writers);
     source
   in
-  let cleanup () =
-    List.iter close !handles;
+  let stop_children () =
     let first_error = ref None in
     Array.iter (fun child ->
       try Owner.close child.owner with exn ->
         if Option.is_none !first_error then first_error := Some exn) children;
-    Option.iter raise !first_error
+    Option.iter raise !first_error;
+    (* A later spawn can fail after an earlier stage wrote diagnostics.
+       Retain those bytes before closing its pipe. *)
+    if !started && List.exists (fun reader -> reader.source.live) !readers then
+      List.iter (drain_remainder (Bytes.create Process_preview.chunk_size)) !readers
+  in
+  let cleanup () =
+    Fun.protect ~finally:(fun () -> List.iter close !handles) stop_children
   in
   let stdout = Process_preview.create () in
   let errors =
@@ -171,19 +179,30 @@ let run ~deadline ~capture_stderr ~first ~rest =
       let out = if i = count - 1 then output else snd links.(i) in
       let err = if capture_stderr then Some (capture children.(i) errors.(i)) else None in
       input, out, err) stages in
-    Array.iteri (fun i stage ->
-      let input, out, err = endpoints.(i) in
-      let stderr_fd = match err with None -> Unix.stderr | Some stream -> stream.fd in
-      Owner.spawn ?cwd:stage.cwd children.(i).owner stage.program
-        (stage.program :: stage.arguments) stage.env input.fd out.fd stderr_fd;
-      started := true;
-      close input;
-      close out;
-      Option.iter close err) stages;
-    let completion = pump ~deadline children !readers !writers in
+    let rec launch i =
+      if i = count then pump ~deadline children !readers !writers
+      else if Option.exists Monotonic_deadline.passed deadline then (
+        stop_children ();
+        Timed_out Timeout_origin.Spawn)
+      else (
+        let stage = stages.(i) in
+        let input, out, err = endpoints.(i) in
+        let stderr_fd = match err with None -> Unix.stderr | Some stream -> stream.fd in
+        during_spawn := Some stage.program;
+        Owner.spawn ?cwd:stage.cwd children.(i).owner stage.program
+          (stage.program :: stage.arguments) stage.env input.fd out.fd stderr_fd;
+        started := true;
+        during_spawn := None;
+        close input;
+        close out;
+        Option.iter close err;
+        launch (i + 1))
+    in
+    let completion = launch 0 in
     Ok { completion; stdout; stderr = stderr () }
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
-  | exn when !started -> Error (After_start (exn, stderr ()))
+  | cause when !started ->
+    Error (After_start { during_spawn = !during_spawn; cause; stderr = stderr () })
   | exn -> Error (Not_started exn)
 ;;

@@ -984,7 +984,7 @@ let test_unix_pipeline_stops_on_spawn_failure () =
   let status, _, stderr = unix_pipeline ~timeout_sec:2.
       [ stage_with_input [ "/bin/sleep"; "10" ]; stage_with_input [ missing_program ]; suffix ] in
   check bool "failure is not a successful pipeline" true (status = Unix.WEXITED 127);
-  check bool "diagnosis retained" true (String.length stderr > 0);
+  check bool "diagnosis identifies the failed stage" true (contains stderr missing_program);
   check string "no effects past the failed spawn" ""
     (In_channel.with_open_bin marker In_channel.input_all)
 ;;
@@ -1189,6 +1189,30 @@ let observed_pipe_capacity () =
           if length = 1 then total else fill total 1
       in
       fill 0 (String.length chunk))
+;;
+
+let test_unix_pipeline_input_can_close_early () =
+  let previous = Sys.signal Sys.sigpipe Sys.Signal_default in
+  Fun.protect ~finally:(fun () -> Sys.set_signal Sys.sigpipe previous) @@ fun () ->
+  let data = String.make (observed_pipe_capacity () + 1) 'x' in
+  let stage = stage_with_input ~stdin:(From_string data)
+      [ "/bin/sh"; "-c"; "exec 0<&-; printf done" ] in
+  let status, stdout, _ = unix_pipeline ~timeout_sec:5. [ stage ] in
+  check bool "the parent survives a closed input" true (status = Unix.WEXITED 0);
+  check string "the child can finish without accepting the input" "done" stdout
+;;
+
+let test_unix_pipeline_expired_before_dispatch () =
+  let marker = Filename.temp_file "pipeline-deadline-" "" in
+  Fun.protect ~finally:(fun () -> Sys.remove marker) @@ fun () ->
+  let command = stage_with_input
+      [ "/bin/sh"; "-c"; "printf effect >> \"$1\""; "fixture"; marker ] in
+  (* A positive budget smaller than one monotonic tick is already expired
+     when the first stage would be submitted. *)
+  let status, _, _ = unix_pipeline ~timeout_sec:Float.min_float [ command ] in
+  check bool "pipeline timed out" true (status = Process_eio.timed_out_status);
+  check string "no effect before admission" ""
+    (In_channel.with_open_bin marker In_channel.input_all)
 ;;
 
 let test_unix_pipeline_drains_stderr_while_feeding_input () =
@@ -2059,6 +2083,10 @@ let () =
           test_case "stderr ordering, status and completion callbacks" `Quick
             test_unix_pipeline_preserves_streams_and_callbacks;
           test_case "timeout reaps both stages" `Quick test_unix_pipeline_timeout_owns_all_stages;
+          test_case "input can close early with default SIGPIPE" `Quick
+            test_unix_pipeline_input_can_close_early;
+          test_case "expired before first dispatch" `Quick
+            test_unix_pipeline_expired_before_dispatch;
           test_case "stderr and input can each exceed a pipe" `Quick
             test_unix_pipeline_drains_stderr_while_feeding_input;
           test_case "spawn failure never launches the suffix" `Quick

@@ -44,4 +44,4 @@
   threads)
  (foreign_stubs
   (language c)
-  (names posix_spawn_stubs process_memory_stubs file_lock_stubs)))
+  (names posix_spawn_stubs process_memory_stubs file_lock_stubs unix_process_capture_stubs)))

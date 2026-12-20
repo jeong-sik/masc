@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, render } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { cleanup, fireEvent, render } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
-import { splitForTail, ValueOnOneLine } from './settings-summary'
+import { SettingsSummary, splitForTail, ValueOnOneLine } from './settings-summary'
 
 const TEAM_A = '/Users/operator/.config/masc/credentials/team-a.json'
 const TEAM_B = '/Users/operator/.config/masc/credentials/team-b.json'
@@ -67,5 +67,84 @@ describe('a changed value on one line', () => {
     const view = render(html`<${ValueOnOneLine} text="debug" className="set-change-after" spokenPrefix="" />`)
     expect(view.container.querySelector('.set-change-after')!.textContent).toBe('debug')
     expect(view.container.querySelector('.sr-only')).toBeNull()
+  })
+
+  it('hides dot-path keys on summary cards by default and reveals them when showKeyPath is true', () => {
+    const categories = [{
+      id: 'general',
+      label: '일반 · UI',
+      fields: [{
+        table: 'server',
+        key: 'log_level',
+        full_key: 'server.log_level',
+        label: '로그 레벨',
+        kind: { type: 'enum' as const, values: ['info', 'debug'] },
+        current_value: 'debug',
+        default_value: 'info',
+        provenance: 'project' as const,
+        value_state: 'written_unlike_shipped' as const,
+        shipped_value: 'info',
+        reload_scope: 'hot_reload' as const,
+        secret: false,
+        writable: true,
+        description: '',
+        env_var: null,
+        unit: null,
+      }],
+    }]
+    const onOpen = vi.fn()
+    const hidden = render(html`<${SettingsSummary} categories=${categories} onOpenField=${onOpen} />`)
+    expect(hidden.container.querySelector('.set-change-key')).toBeNull()
+    const openBtn = hidden.container.querySelector<HTMLButtonElement>('.set-summary-open')!
+    expect(openBtn.getAttribute('title')).toBe('일반 · UI · server.log_level')
+    expect(hidden.container.querySelector('.set-copy-key-btn')?.getAttribute('aria-label')).toBe('server.log_level 키 경로 복사')
+    fireEvent.click(openBtn)
+    expect(onOpen).toHaveBeenCalledWith('general', 'server.log_level')
+
+    const shown = render(html`<${SettingsSummary} categories=${categories} onOpenField=${onOpen} showKeyPath=${true} />`)
+    expect(shown.container.querySelector('.set-change-key')?.textContent).toBe('일반 · UI · server.log_level')
+
+    const providerView = render(html`<${SettingsSummary}
+      categories=${[{
+        id: 'providers',
+        label: '프로바이더 · 모델',
+        fields: [{
+          ...categories[0]!.fields[0]!,
+          table: 'providers.glm-coding',
+          key: 'display_name',
+          full_key: 'providers.glm-coding.display_name',
+          label: 'Display Name',
+          kind: { type: 'string' as const },
+          current_value: 'Z.AI Coding',
+          default_value: 'GLM Coding Plan',
+          shipped_value: 'GLM Coding Plan',
+        }],
+      }]}
+      onOpenField=${onOpen}
+    />`)
+    expect(providerView.container.querySelector('.set-change-category')?.textContent).toBe('프로바이더 · 모델 · glm-coding')
+    expect(providerView.container.querySelector('.set-change-key')).toBeNull()
+
+    const nestedModelView = render(html`<${SettingsSummary}
+      categories=${[{
+        id: 'providers',
+        label: '프로바이더 · 모델',
+        fields: [{
+          ...categories[0]!.fields[0]!,
+          table: 'models.deepseek-v4-pro.capabilities',
+          key: 'tool_call',
+          full_key: 'models.deepseek-v4-pro.capabilities.tool_call',
+          label: 'Tool Call',
+          kind: { type: 'boolean' as const },
+          current_value: true,
+          default_value: false,
+          shipped_value: false,
+        }],
+      }]}
+      onOpenField=${onOpen}
+    />`)
+    expect(nestedModelView.container.querySelector('.set-change-category')?.textContent)
+      .toBe('프로바이더 · 모델 · deepseek-v4-pro · capabilities')
+    expect(nestedModelView.container.querySelector('.set-change-key')).toBeNull()
   })
 })

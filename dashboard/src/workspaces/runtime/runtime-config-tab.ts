@@ -43,7 +43,10 @@ export function RuntimeConfigTab({ route }: { readonly route: ResolvedRoute }) {
 type ConfigSection = 'toml' | 'params'
 
 function RuntimeConfiguration({ route, epoch }: { readonly route: ResolvedRoute; readonly epoch: number }) {
-  const configIsActive = route.workspace === 'observability' && route.subroute === 'config'
+  const inObservabilityConfig = route.workspace === 'observability' && route.subroute === 'config'
+  const inSettings = route.workspace === 'settings'
+    && (route.query.section === 'toml' || route.query.section === 'params')
+  const configIsActive = inObservabilityConfig || inSettings
   const openParams = configIsActive && route.query.section === 'params'
   const [section, setSection] = useState<ConfigSection>(openParams ? 'params' : 'toml')
   const [opened, setOpened] = useState({ toml: !openParams, params: openParams })
@@ -63,7 +66,11 @@ function RuntimeConfiguration({ route, epoch }: { readonly route: ResolvedRoute;
         onChange=${(next: ConfigSection) => {
           setSection(next)
           setOpened((previous) => previous[next] ? previous : { ...previous, [next]: true })
-          if (configIsActive) navigate(next === 'params' ? `${ROUTE.runtimeConfig}?section=params` : ROUTE.runtimeConfig)
+          if (inSettings) {
+            navigate(next === 'params' ? `${ROUTE.settings}?section=params` : `${ROUTE.settings}?section=toml`)
+          } else if (inObservabilityConfig) {
+            navigate(next === 'params' ? `${ROUTE.runtimeConfig}?section=params` : ROUTE.runtimeConfig)
+          }
         }} />
     </div>
     ${opened.toml && html`

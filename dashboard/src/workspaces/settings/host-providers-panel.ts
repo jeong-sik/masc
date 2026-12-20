@@ -338,7 +338,7 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
       setSaving(false)
       if (!res.ok) {
         setBanner(res.outcomeUncertain
-          ? '설정이 반영됐는지 확인하지 못했어요. 다시 시도하기 전에 현재 목록을 확인하세요.'
+          ? '설정이 반영됐는지 확인하지 못했습니다. 다시 시도하기 전에 현재 목록을 확인하세요.'
           : keyForm.mode === 'connect_new'
             ? `키 연결 실패: ${res.error.message}`
             : `모델 추가 실패: ${res.error.message}`)
@@ -379,7 +379,7 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
     setSaving(false)
     if (!res.ok) {
       setBanner(res.outcomeUncertain
-        ? '자격 증명이 저장됐는지 확인하지 못했어요. 다시 저장하기 전에 현재 설정을 확인하세요.'
+        ? '자격 증명이 저장됐는지 확인하지 못했습니다. 다시 저장하기 전에 현재 설정을 확인하세요.'
         : `키 저장 실패: ${res.error.message}`)
       reloadSourceRevision()
       if (res.outcomeUncertain) {
@@ -448,7 +448,7 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
         </div>
       </div>
       <p style=${{ margin: 0, fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>
-        이 서버의 모든 공용 Keeper lane 과 판단 레인이 쓰는 키와 CLI 로그인이에요. 내 개인 구독·BYOK 는 Account → 제공자 계정에서 따로 이어요.
+        이 서버의 모든 공용 Keeper lane 과 판단 레인이 쓰는 키와 CLI 로그인입니다. 내 개인 구독·BYOK 는 Account → 제공자 계정에서 따로 연결합니다.
       </p>
       <nav className="set-provider-links" aria-label="런타임 관련 화면">
         <button type="button" className="btn-ghost" onClick=${() => onNavigate(ROUTE.runtimeLanes)}>모델 레인 배정 →</button>

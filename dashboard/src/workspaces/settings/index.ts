@@ -20,7 +20,7 @@
  * - Export World Config (GET /api/v1/world/configuration/export).
  */
 
-import { ChevronDown, ChevronRight, Lock } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, Copy, Lock, Plus } from 'lucide-react'
 import { html } from '../../lib/html'
 import { readFailureMessage } from '../../lib/read-failure'
 import {
@@ -48,7 +48,7 @@ import {
 import { currentUiLang, tCommon } from '../../lib/copy'
 import { isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { ROUTE, settingsConnectorsPath, sharedStoragePath } from '../../routes/paths'
-import { SETTINGS_CONNECTORS } from '../../routes/router'
+import { SETTINGS_CONNECTORS, type ResolvedRoute } from '../../routes/router'
 import { EmptyState, ErrorState, LoadingState } from '../../components/common/feedback-state'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
@@ -81,12 +81,13 @@ import { SharedStoragePanel } from './shared-storage-panel'
 import { type FieldDraft, forgetSettingsDrafts, settingsDrafts, updateSettingsDrafts } from './settings-drafts'
 import { useConfigActionFocus } from './use-config-action-focus'
 import {
-  FIELD_GROUP_ORDER,
+  PRIMARY_FIELD_GROUP_ORDER,
   changedFieldCount,
   fieldGroupOf,
   fieldGroupOpensFirst,
   fieldGroupTitle,
   groupFields,
+  isDotKeyQuery,
   type FieldGroupId,
 } from './settings-field-groups'
 import {
@@ -101,6 +102,7 @@ import { NumberPicture, NumberUnitSuffix } from './settings-number-units'
 import './settings-fields.css'
 import { announceRuntimeTomlWritten } from '../../lib/runtime-toml-source-generation'
 import { NO_RUNTIME_ASSIGNMENT_LABEL, RuntimeTargetSelect } from '../runtime/runtime-target-select'
+import { RuntimeConfigTab } from '../runtime/runtime-config-tab'
 import {
   CANONICAL_SETTINGS_CATEGORIES,
   organizeCategoriesIntoSeven,
@@ -125,6 +127,14 @@ const connectorsTab = {
   id: SETTINGS_CONNECTORS.subroute, label: SETTINGS_CONNECTORS.label, href: '#' + SETTINGS_CONNECTORS.path,
 } as const
 const storageTab = { id: 'storage', label: 'Storage · 공유 폴더', href: `#${sharedStoragePath()}` } as const
+const ADVANCED_SECTION_ID = 'toml'
+const PARAMS_SECTION_ID = 'params'
+const advancedTab: CategoryChoice = {
+  id: ADVANCED_SECTION_ID,
+  label: '고급 · TOML / 실시간 파라미터',
+  title: 'runtime.toml 편집 및 실시간 파라미터',
+  dividerBefore: true,
+}
 
 interface ConfigPreview {
   readonly target: string
@@ -159,6 +169,8 @@ function mapSectionToCategoryId(rawSection: string | undefined): string | null {
   if (s === 'sandbox' || s === 'ssh' || s === 'docker') return 'sandbox'
   if (s === 'voice' || s === 'integrations' || s === 'gate') return 'voice'
   if (s === 'board' || s === 'memory' || s === 'candle' || s === 'board_memory_candle') return 'board_memory_candle'
+  if (s === 'toml' || s === 'runtime.toml' || s === 'config') return ADVANCED_SECTION_ID
+  if (s === 'params' || s === 'parameters') return PARAMS_SECTION_ID
   return s
 }
 
@@ -199,6 +211,11 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const [activeCategoryId, setActiveCategoryId] = useState<string>(() => resolveInitialCategoryId(routeQuery.section))
   const [searchQuery, setSearchQuery] = useState<string>(() => resolveInitialSearchKey(routeQuery.key))
   const [viewMode, setViewMode] = useState<SettingsViewMode>('cards')
+  const [showKeyPaths, setShowKeyPaths] = useState<boolean>(false)
+  const [copiedKey, setCopiedKey] = useState<string | null>(null)
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [optionalOpenByCat, setOptionalOpenByCat] = useState<Readonly<Record<string, boolean>>>({})
+  const [optionalQueryByCat, setOptionalQueryByCat] = useState<Readonly<Record<string, string>>>({})
   // Keyed by target, category and group, so opening a group on one page
   // does not open it on every page.
   const [openGroups, setOpenGroups] = useState<Readonly<Record<string, boolean>>>({})
@@ -260,8 +277,16 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
     }
   }, [])
+
+  const copyFieldKey = (fullKey: string) => {
+    void navigator.clipboard?.writeText(fullKey).catch(() => {})
+    setCopiedKey(fullKey)
+    if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
+    copyTimerRef.current = setTimeout(() => setCopiedKey(null), 1500)
+  }
 
   const loadSchema = (reason: 'mount' | 'manual' = 'mount') => {
     if (!canAccessAdmin(authSession.peek())) return Promise.resolve()
@@ -340,6 +365,15 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   )
   const isSlashMode = slashTrigger !== null && slashTrigger.start === 0
   const effectiveSearchQuery = isSlashMode ? '' : searchQuery.trim()
+  const keyPathsVisible = showKeyPaths || isDotKeyQuery(effectiveSearchQuery)
+  const advancedSelected = !adminLocked
+    && target === 'runtime'
+    && (activeCategoryId === ADVANCED_SECTION_ID || activeCategoryId === PARAMS_SECTION_ID)
+    && !effectiveSearchQuery
+  const runtimeConfigRoute = useMemo<ResolvedRoute>(() => ({
+    ...props.route,
+    query: { ...routeQuery, section: activeCategoryId === PARAMS_SECTION_ID ? 'params' : 'toml' },
+  }), [props.route, routeQuery, activeCategoryId])
 
   const visibleFields = useMemo(() => {
     const q = effectiveSearchQuery.toLowerCase()
@@ -630,6 +664,26 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         selectCategory(storageTab.id)
       },
     })
+    if (!adminLocked && target === 'runtime') {
+      navItems.push(
+        {
+          id: 'cat:toml',
+          label: '/toml',
+          description: '고급 · runtime.toml 원문 편집',
+          category: 'Categories',
+          keywords: ['toml', 'runtime.toml', '고급', '원문'],
+          onSelect: () => selectCategory(ADVANCED_SECTION_ID),
+        },
+        {
+          id: 'cat:params',
+          label: '/params',
+          description: '고급 · 실시간 파라미터',
+          category: 'Categories',
+          keywords: ['params', 'parameters', '실시간', '파라미터'],
+          onSelect: () => selectCategory(PARAMS_SECTION_ID),
+        },
+      )
+    }
     if (canInspectConnectors) navItems.unshift({
       id: 'cat:connectors',
       label: '/connectors',
@@ -665,6 +719,17 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         },
       },
       {
+        id: 'action:keys',
+        label: '/keys',
+        description: showKeyPaths ? '키 경로 숨기기' : '키 경로 표시',
+        category: 'Actions',
+        keywords: ['key', 'path', 'dot', '키', '경로'],
+        onSelect: () => {
+          setShowKeyPaths((v) => !v)
+          setSearchQuery('')
+        },
+      },
+      {
         id: 'action:diff',
         label: '/diff',
         description: '저장하면 바뀌는 것 보기',
@@ -693,7 +758,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     }
     return [...navItems, ...actionItems]
   }, [categories, staged, stagedCount, hasInvalidNumber, busy, schemaData, canExportWorldConfig, uiLang,
-    canInspectConnectors, canInspectStorage, selectCategory, target])
+    canInspectConnectors, canInspectStorage, selectCategory, target, adminLocked, showKeyPaths])
 
   const slashOpen = isSlashMode && !slashDismissed
   const slashMatches = useMemo(
@@ -719,19 +784,36 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     const topTabs: CategoryChoice[] = []
     if (canInspectConnectors) topTabs.push(connectorsTab)
     if (canInspectStorage) topTabs.push(storageTab)
-    return [...topTabs, ...summary, ...choices]
+    const bottomTabs: CategoryChoice[] = !adminLocked && target === 'runtime' ? [advancedTab] : []
+    return [...topTabs, ...summary, ...choices, ...bottomTabs]
   }, [adminLocked, categories, staged, uiLang, canInspectConnectors, canInspectStorage, target])
 
   const fieldIdentity = (field: ConfigField) => {
     const id = fieldId(field.full_key)
     const hasControl = staged[field.full_key]?.op !== 'remove'
     const title = field.label || field.key
+    const showKey = keyPathsVisible && title !== field.full_key
+    const srKey = !showKey && title !== field.full_key
+    const copied = copiedKey === field.full_key
     return html`
       <div className="set-field-identity">
-        ${hasControl
-          ? html`<label id=${`${id}-label`} className="set-field-title" htmlFor=${id}>${title}</label>`
-          : html`<div id=${`${id}-label`} className="set-field-title">${title}</div>`}
-        ${title !== field.full_key && html`
+        <div className="set-field-identity-row">
+          ${hasControl
+            ? html`<label id=${`${id}-label`} className="set-field-title" htmlFor=${id} title=${field.full_key}>${title}${srKey && html`<span className="sr-only"> ${field.full_key}</span>`}</label>`
+            : html`<div id=${`${id}-label`} className="set-field-title" title=${field.full_key}>${title}${srKey && html`<span className="sr-only"> ${field.full_key}</span>`}</div>`}
+          <button
+            type="button"
+            className="btn-ghost btn-sm set-copy-key-btn"
+            title=${`${field.full_key} 복사`}
+            aria-label=${`${field.full_key} 키 경로 복사`}
+            onClick=${() => copyFieldKey(field.full_key)}
+          >
+            ${copied
+              ? html`<${Check} size=${12} aria-hidden="true" />`
+              : html`<${Copy} size=${12} aria-hidden="true" />`}
+          </button>
+        </div>
+        ${showKey && html`
           <div id=${`${id}-key`} className="mono set-field-key">${field.full_key}</div>
         `}
       </div>
@@ -752,7 +834,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       : undefined
     const control = {
       id,
-      'aria-labelledby': (field.label || field.key) === field.full_key ? `${id}-label` : `${id}-label ${id}-key`,
+      'aria-labelledby': !keyPathsVisible || (field.label || field.key) === field.full_key
+        ? `${id}-label`
+        : `${id}-label ${id}-key`,
       'aria-invalid': invalidNumber || undefined,
       'aria-describedby': [unitId, errId, !compact && field.description && `${id}-help`].filter(Boolean).join(' ') || undefined,
     }
@@ -1037,9 +1121,10 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     : html`<div className="set-field-list">${fields.map(renderFieldRow)}</div>`
 
   // A folded group draws nothing, so a category of thousands of model fields
-  // costs only its open groups.
-  const renderFieldGroups = (groups: ReadonlyMap<FieldGroupId, readonly ConfigField[]>) =>
-    FIELD_GROUP_ORDER.map((id) => {
+  // costs only its open groups. Empty optional slots stay behind a quiet
+  // "+ 선택 항목 추가" disclosure until requested.
+  const renderFieldGroups = (groups: ReadonlyMap<FieldGroupId, readonly ConfigField[]>) => {
+    const primarySections = PRIMARY_FIELD_GROUP_ORDER.map((id) => {
       const fields = groups.get(id) ?? []
       if (fields.length === 0) return null
       const open = isGroupOpen(id)
@@ -1060,6 +1145,66 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         </section>
       `
     })
+    const optionalFields = groups.get('optional') ?? []
+    if (optionalFields.length === 0) return primarySections
+    const catKey = JSON.stringify([target, activeCategory?.id ?? null])
+    const pickerOpen = optionalOpenByCat[catKey] ?? false
+    const pickerQuery = optionalQueryByCat[catKey] ?? ''
+    const trimmedPickerQuery = pickerQuery.trim().toLowerCase()
+    const stagedOptional = optionalFields.filter((f) => f.full_key in staged)
+    const hiddenCount = optionalFields.length - stagedOptional.length
+    const filteredOptional = trimmedPickerQuery
+      ? optionalFields.filter((f) =>
+          `${f.full_key} ${f.label ?? ''} ${f.key} ${f.description}`.toLowerCase().includes(trimmedPickerQuery))
+      : optionalFields
+    return html`
+      ${primarySections}
+      ${!pickerOpen && stagedOptional.length > 0 && html`
+        <section className="set-field-group" data-testid="settings-group-optional-staged">
+          <div className="set-field-group-head">
+            <span>편집 중인 선택 항목</span>
+            <span className="mono tnum set-field-group-count">${stagedOptional.length}</span>
+          </div>
+          ${renderFields(stagedOptional, '편집 중인 선택 항목')}
+        </section>
+      `}
+      <section className="set-optional-picker" data-testid="settings-optional-picker">
+        <button
+          type="button"
+          className="set-optional-toggle"
+          aria-expanded=${pickerOpen ? 'true' : 'false'}
+          data-testid="settings-optional-toggle"
+          onClick=${() => setOptionalOpenByCat((prev) => ({ ...prev, [catKey]: !pickerOpen }))}
+        >
+          <${Plus} size=${14} aria-hidden="true" />
+          <span>${pickerOpen
+            ? `선택 항목 접기 (${optionalFields.length}개)`
+            : `선택 항목 추가 (${hiddenCount}개)`}</span>
+        </button>
+        ${pickerOpen && html`
+          <div className="set-optional-body">
+            <div className="set-optional-toolbar">
+              <input
+                type="search"
+                className="ap-input set-optional-search"
+                aria-label="선택 항목 검색"
+                placeholder="선택 항목 검색…"
+                value=${pickerQuery}
+                onInput=${(e: SyntheticEvent) => {
+                  const next = (e.target as HTMLInputElement).value
+                  setOptionalQueryByCat((prev) => ({ ...prev, [catKey]: next }))
+                }}
+              />
+              <span className="mono tnum set-optional-count">${filteredOptional.length} / ${optionalFields.length}개</span>
+            </div>
+            ${filteredOptional.length > 0
+              ? renderFields(filteredOptional, '선택 항목')
+              : html`<${EmptyState} compact message="일치하는 선택 항목이 없습니다." />`}
+          </div>
+        `}
+      </section>
+    `
+  }
 
   const onSearchKeyDown = (event: ReactKeyboardEvent) => {
     if (!isUnmodifiedKeyDown(event)) return
@@ -1141,6 +1286,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
               ref=${searchRef}
               type="search"
               role="combobox"
+              data-shortcut-search="true"
               className="ap-input set-search"
               aria-label="설정 키 검색"
               aria-autocomplete="list"
@@ -1295,9 +1441,11 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           ? connectorsTab.id
           : storageSelected
             ? storageTab.id
-            : effectiveSearchQuery
-              ? ''
-              : summaryOpen ? SETTINGS_SUMMARY_ID : activeCategory?.id ?? ''}
+            : advancedSelected
+              ? advancedTab.id
+              : effectiveSearchQuery
+                ? ''
+                : summaryOpen ? SETTINGS_SUMMARY_ID : activeCategory?.id ?? ''}
         onSelect=${selectCategory}
       />
 
@@ -1324,7 +1472,16 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
           />`
         : storageSelected
           ? html`<${SharedStoragePanel} keeper=${routeQuery.keeper} />`
-          : html`
+          : advancedSelected
+            ? html`
+              <section className="set-card-b set-inspector set-advanced-panel" aria-label="고급 런타임 설정" data-testid="settings-advanced-panel">
+                <div className="wka-h set-inspector-head">
+                  <h2>${advancedTab.label}</h2>
+                </div>
+                <${RuntimeConfigTab} route=${runtimeConfigRoute} />
+              </section>
+            `
+            : html`
       <section className="set-card-b set-inspector" aria-label="속성 인스펙터">
         <div className="wka-h set-inspector-head">
           <h2>
@@ -1333,6 +1490,16 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
               : activeCategory ? settingsCategoryLabel(activeCategory.id, activeCategory.title) : summaryOpen ? '요약' : '설정'}
           </h2>
           <div className="set-inspector-actions">
+            <button
+              type="button"
+              className="btn-ghost btn-sm set-key-path-toggle"
+              aria-pressed=${showKeyPaths ? 'true' : 'false'}
+              data-testid="settings-toggle-key-paths"
+              title="각 설정의 TOML 키 경로를 카드와 요약에 함께 표시합니다."
+              onClick=${() => setShowKeyPaths((v) => !v)}
+            >
+              키 경로 표시
+            </button>
             ${!(summaryOpen && !effectiveSearchQuery) && html`
               <${SegmentedControl}
                 ariaLabel="설정 보기 방식"
@@ -1359,7 +1526,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         ${(target === 'runtime' && activeCategory?.id === 'voice' && !effectiveSearchQuery) && html`
           <nav className="flex flex-wrap gap-2" aria-label="연동 설정">
             <a className="btn-ghost" href=${`#${ROUTE.settingsConnectors}`}>커넥터 및 바인딩</a>
-            <a className="btn-ghost" href=${`#${ROUTE.runtimeConfig}?section=params`}>실시간 파라미터</a>
+            <a className="btn-ghost" href=${`#${ROUTE.settings}?section=params`}>실시간 파라미터</a>
           </nav>
         `}
 
@@ -1373,7 +1540,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         `}
 
         ${summaryOpen && !effectiveSearchQuery && schemaObs.kind === 'value' && html`
-          <${SettingsSummary} categories=${summaryCategories} onOpenField=${openChangedField} />
+          <${SettingsSummary} categories=${summaryCategories} onOpenField=${openChangedField} showKeyPath=${keyPathsVisible} />
         `}
 
         ${schemaObs.kind === 'value' && visibleFields.length === 0 && !(summaryOpen && !effectiveSearchQuery) && html`

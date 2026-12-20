@@ -1109,170 +1109,45 @@ esac\n\
 printf 'unexpected docker invocation\\n' >&2\n\
 exit 2\n"
 
-let fake_docker_stale_streaming_retry_script =
-  "#!/bin/sh\n\
-log_file=\"$(dirname \"$0\")/docker.log\"\n\
-inspect_count_file=${KEEPER_DOCKER_INSPECT_COUNT:-}\n\
-exec_count_file=${KEEPER_DOCKER_EXEC_COUNT:-}\n\
-state_inspect_count_file=\"$(dirname \"$0\")/stale-state-inspect.count\"\n\
-if [ -n \"$log_file\" ]; then\n\
-  printf '%s\\n' \"$*\" >> \"$log_file\"\n\
-fi\n\
-read_count() {\n\
-  if [ -n \"$1\" ] && [ -f \"$1\" ]; then\n\
-    cat \"$1\"\n\
-  else\n\
-    printf '0'\n\
-  fi\n\
-}\n\
-write_count() {\n\
-  if [ -n \"$1\" ]; then\n\
-    printf '%s' \"$2\" > \"$1\"\n\
-  fi\n\
-}\n\
-case \"$1\" in\n\
-  info)\n\
-    printf '[]\\n'\n\
-    exit 0\n\
-    ;;\n\
-  image)\n\
-    if [ \"$2\" = \"inspect\" ] && [ \"$3\" = \"alpine:test\" ]; then\n\
-      printf '[]\\n'\n\
-      exit 0\n\
-    fi\n\
-    printf 'missing image\\n' >&2\n\
-    exit 1\n\
-    ;;\n\
-  run)\n\
-    printf 'runtime-container\\n'\n\
-    exit 0\n\
-    ;;\n\
-  ps)\n\
-    # The failed state inspect is followed by an exact-name inventory probe.\n\
-    # Empty successful output proves that the cached container disappeared.\n\
-    exit 0\n\
-    ;;\n\
-  inspect)\n\
-    case \"$3\" in\n\
-      *State.Running*)\n\
-        state_count=$(read_count \"$state_inspect_count_file\")\n\
-        state_count=$((state_count + 1))\n\
-        write_count \"$state_inspect_count_file\" \"$state_count\"\n\
-        if [ \"$state_count\" = \"1\" ]; then\n\
-          printf 'no such container\\n' >&2\n\
-          exit 1\n\
-        fi\n\
-        printf 'true\\n'\n\
-        exit 0\n\
-        ;;\n\
-    esac\n\
-    count=$(read_count \"$inspect_count_file\")\n\
-    count=$((count + 1))\n\
-    write_count \"$inspect_count_file\" \"$count\"\n\
-    if [ \"$count\" = \"2\" ]; then\n\
-      printf 'synthetic opaque state inspection failure\\n' >&2\n\
-      exit 1\n\
-    fi\n\
-    printf 'runtime-container-id\\n'\n\
-    exit 0\n\
-    ;;\n\
-  exec)\n\
-    exec_count=$(read_count \"$exec_count_file\")\n\
-    exec_count=$((exec_count + 1))\n\
-    write_count \"$exec_count_file\" \"$exec_count\"\n\
-    inspect_count=$(read_count \"$inspect_count_file\")\n\
-    if [ \"$exec_count\" = \"2\" ] && [ \"$inspect_count\" -lt 2 ]; then\n\
-      printf 'synthetic opaque exec failure\\n' >&2\n\
-      exit 127\n\
-    fi\n\
-    printf 'exec ok\\n'\n\
-    exit 0\n\
-    ;;\n\
-  rm)\n\
-    printf 'removed\\n'\n\
-    exit 0\n\
-    ;;\n\
-esac\n\
-printf 'unexpected docker invocation\\n' >&2\n\
-exit 2\n"
-
-let fake_docker_stopped_streaming_retry_script =
-  "#!/bin/sh\n\
-log_file=\"$(dirname \"$0\")/docker.log\"\n\
-state_dir=$(dirname \"$0\")\n\
-run_count_file=\"$state_dir/stopped-run.count\"\n\
-exec_count_file=\"$state_dir/stopped-exec.count\"\n\
-state_inspect_count_file=\"$state_dir/stopped-state-inspect.count\"\n\
-if [ -n \"$log_file\" ]; then\n\
-  printf '%s\\n' \"$*\" >> \"$log_file\"\n\
-fi\n\
-read_count() {\n\
-  if [ -f \"$1\" ]; then\n\
-    cat \"$1\"\n\
-  else\n\
-    printf '0'\n\
-  fi\n\
-}\n\
-write_count() {\n\
-  if [ -n \"$1\" ]; then\n\
-    printf '%s' \"$2\" > \"$1\"\n\
-  fi\n\
-}\n\
-case \"$1\" in\n\
-  info)\n\
-    printf '[]\\n'\n\
-    exit 0\n\
-    ;;\n\
-  image)\n\
-    if [ \"$2\" = \"inspect\" ] && [ \"$3\" = \"alpine:test\" ]; then\n\
-      printf '[]\\n'\n\
-      exit 0\n\
-    fi\n\
-    printf 'missing image\\n' >&2\n\
-    exit 1\n\
-    ;;\n\
-  run)\n\
-    count=$(read_count \"$run_count_file\")\n\
-    count=$((count + 1))\n\
-    write_count \"$run_count_file\" \"$count\"\n\
-    printf 'runtime-container\\n'\n\
-    exit 0\n\
-    ;;\n\
-  start)\n\
-    printf 'started\\n'\n\
-    exit 0\n\
-    ;;\n\
-  inspect)\n\
-    case \"$3\" in\n\
-      *State.Running*)\n\
-    count=$(read_count \"$state_inspect_count_file\")\n\
-    count=$((count + 1))\n\
-    write_count \"$state_inspect_count_file\" \"$count\"\n\
-    if [ \"$count\" = \"1\" ]; then\n\
-      printf 'false\\n'\n\
-    else\n\
-      printf 'true\\n'\n\
-    fi\n\
-    exit 0\n\
-    ;;\n\
-    esac\n\
-    printf 'runtime-container-id\\n'\n\
-    exit 0\n\
-    ;;\n\
-  exec)\n\
-    exec_count=$(read_count \"$exec_count_file\")\n\
-    exec_count=$((exec_count + 1))\n\
-    write_count \"$exec_count_file\" \"$exec_count\"\n\
-    printf 'exec ok\\n'\n\
-    exit 0\n\
-    ;;\n\
-  rm)\n\
-    printf 'removed\\n'\n\
-    exit 0\n\
-    ;;\n\
-esac\n\
-printf 'unexpected docker invocation\\n' >&2\n\
-exit 2\n"
+(* A completed command can stop or lose its container before the next
+   inspection. Its effect already happened. The fake shares only files next
+   to its executable, just like a provider outside the scrubbed command env. *)
+let fake_docker_recovery_script = {|#!/bin/sh
+set -eu
+base=$(dirname "$0")
+state=$(cat "$base/state")
+case "$1" in
+  info|image) echo '[]' ;;
+  inspect)
+    case "$state" in
+      running) echo true ;;
+      stopped) echo false ;;
+      absent|unknown) exit 1 ;;
+    esac ;;
+  ps) [ "$state" = absent ] ;;
+  start|run)
+    echo "$1" >> "$base/events"
+    echo running > "$base/state"
+    echo runtime-container ;;
+  exec)
+    for command do :; done
+    if [ "$command" = stage ]; then
+      echo stage >> "$base/events"
+      echo input
+      exit 0
+    fi
+    if [ "$command" = pipeline ]; then cat >/dev/null; fi
+    echo "$command" >> "$base/events"
+    [ "$state" = running ] || exit 126
+    if [ "$command" = next ]; then echo ready; exit 0; fi
+    cat "$base/after" > "$base/state"
+    echo delivered
+    echo diagnostic >&2
+    exit "$(cat "$base/status")" ;;
+  rm) echo removed ;;
+  *) exit 2 ;;
+esac
+|}
 
 let fake_docker_streaming_script =
   "#!/bin/sh\n\
@@ -3310,55 +3185,84 @@ let test_typed_guest_target_leaves_image_preflight_to_runtime_creation () =
     1
     image_inspects
 
-let test_streaming_exec_validates_cached_container_before_retry () =
-  with_fake_docker fake_docker_stale_streaming_retry_script @@ fun () ->
+type submission = Buffered | Streamed | Captured | Pipeline
+type after_effect = Container_absent | Container_stopped | Probe_unavailable
+
+let test_container_recovery ~after ~status submission () =
+  with_fake_docker fake_docker_recovery_script @@ fun () ->
   with_env "MASC_KEEPER_SANDBOX_SECCOMP_PROFILE" "" @@ fun () ->
   with_env "MASC_KEEPER_SANDBOX_REQUIRE_ROOTLESS" "false" @@ fun () ->
   with_env "MASC_KEEPER_SANDBOX_REQUIRE_USERNS" "false" @@ fun () ->
   let base, config, meta = setup_config "acme-sandbox" in
-  let inspect_count_path = Filename.concat base "inspect.count" in
-  let exec_count_path = Filename.concat base "exec.count" in
   let host_root = Keeper_sandbox.host_root_abs_of_meta ~config meta in
-  let host_config_dir =
-    Filename.concat (Filename.concat base Common.masc_dirname) "config"
-  in
   ensure_dir host_root;
-  ensure_dir host_config_dir;
-  with_env "KEEPER_DOCKER_INSPECT_COUNT" inspect_count_path @@ fun () ->
-  with_env "KEEPER_DOCKER_EXEC_COUNT" exec_count_path @@ fun () ->
-  let runtime = Keeper_turn_sandbox_runtime.create ~config ~meta ~image:(Ok "alpine:test") () in
+  ensure_dir (Filename.concat (Filename.concat base Common.masc_dirname) "config");
+  let file = Filename.concat (Filename.dirname (Sys.getenv "MASC_TEST_FAKE_DOCKER_PATH")) in
+  write_file (file "state") "running";
+  write_file (file "after")
+    (match after with
+     | Container_absent -> "absent"
+     | Container_stopped -> "stopped"
+     | Probe_unavailable -> "unknown");
+  write_file (file "status") (string_of_int status);
+  let module Runtime = Keeper_turn_sandbox_runtime in
+  let runtime = Runtime.create ~config ~meta ~image:(Ok "alpine:test") () in
   Fun.protect ~finally:(fun () ->
-    Keeper_turn_sandbox_runtime.cleanup runtime;
+    Runtime.cleanup runtime;
     cleanup_dir base) @@ fun () ->
-  (match
-     Keeper_turn_sandbox_runtime.run_exec_with_status_split
-       ~timeout_sec:5.0
-       runtime
-       ~cwd:host_root
-       ~command_argv:[ "cat"; "/tmp/first" ]
-   with
-   | Error msg -> Alcotest.failf "expected initial exec success, got %s" msg
-   | Ok (Unix.WEXITED 0, out, _) ->
-       Alcotest.(check string) "initial exec output" "exec ok\n" out
-   | Ok _ -> Alcotest.fail "expected initial exec exit 0");
-  let stderr_chunks = ref [] in
-  (match
-     Keeper_turn_sandbox_runtime.run_exec_with_status_split
-       ~on_stderr_chunk:(fun chunk -> stderr_chunks := chunk :: !stderr_chunks)
-       ~timeout_sec:5.0
-       runtime
-       ~cwd:host_root
-       ~command_argv:[ "cat"; "/tmp/second" ]
-   with
-   | Error msg -> Alcotest.failf "expected retried exec success, got %s" msg
-   | Ok (Unix.WEXITED 0, out, _) ->
-       Alcotest.(check string) "retried exec output" "exec ok\n" out
-   | Ok _ -> Alcotest.fail "expected retried exec exit 0");
-  let streamed_stderr = String.concat "" (List.rev !stderr_chunks) in
-  Alcotest.(check bool)
-    "stale container error is not streamed"
-    false
-    (String_util.contains_substring streamed_stderr "synthetic opaque state inspection failure")
+  let stdout = Buffer.create 16 and stderr = Buffer.create 16 in
+  let invoke ?on_stdout_chunk ?on_stderr_chunk command =
+    Runtime.run_exec_with_status_split ?on_stdout_chunk ?on_stderr_chunk
+      ~timeout_sec:5.0 runtime ~cwd:host_root ~command_argv:[command] in
+  let dispatched, effects =
+    match submission with
+    | Buffered -> invoke "commit", "commit\n"
+    | Streamed ->
+      invoke ~on_stdout_chunk:(Buffer.add_string stdout)
+        ~on_stderr_chunk:(Buffer.add_string stderr) "commit", "commit\n"
+    | Captured ->
+      let capture_dir = Filename.concat base "capture" in
+      let result = Runtime.run_exec_with_output_files ~timeout_sec:5.0 ~capture_dir
+          runtime ~cwd:host_root ~command_argv:["commit"] in
+      let read = function
+        | Process_output_capture.Complete_file {path;_} -> read_file path
+        | Incomplete_file _ | Capture_failed _ -> Alcotest.fail "capture incomplete" in
+      let observed = Result.map (fun (exit, out, err, files) ->
+        let files : Process_output_capture.files = Option.get files in
+        Alcotest.(check string) "original file stdout" "delivered\n" (read files.stdout);
+        Alcotest.(check string) "original file stderr" "diagnostic\n" (read files.stderr);
+        exit, out, err) result in
+      observed, "commit\n"
+    | Pipeline ->
+      let stage command : Runtime.exec_pipeline_stage = {command_argv=[command];cwd=None} in
+      Runtime.run_exec_pipeline_with_status
+        ~on_stdout_chunk:(Buffer.add_string stdout) ~on_stderr_chunk:(Buffer.add_string stderr)
+        ~timeout_sec:5.0 runtime ~cwd:host_root ~stages:[stage "stage";stage "pipeline"],
+      "stage\npipeline\n" in
+  let events () = read_file (file "events") in
+  Alcotest.(check string) "each submitted stage runs once" effects (events ());
+  (match dispatched with
+   | Ok (Unix.WEXITED code, out, err) ->
+     Alcotest.(check int) "original status" status code;
+     Alcotest.(check string) "original stdout" "delivered\n" out;
+     Alcotest.(check string) "original stderr" "diagnostic\n" err
+   | Ok _ -> Alcotest.fail "expected an exit status"
+   | Error detail -> Alcotest.failf "lost the submitted outcome: %s" detail);
+  (match submission with
+   | Buffered | Captured -> ()
+   | Streamed | Pipeline ->
+     Alcotest.(check string) "one stdout delivery" "delivered\n" (Buffer.contents stdout);
+     Alcotest.(check string) "one stderr delivery" "diagnostic\n" (Buffer.contents stderr));
+  let next = invoke "next" in
+  match after, next with
+  | Probe_unavailable, Error _ ->
+    Alcotest.(check string) "unavailable state blocks the next call" effects (events ())
+  | (Container_absent | Container_stopped), Ok (Unix.WEXITED 0, "ready\n", _) ->
+    let recovered = if after = Container_stopped then "start" else "run" in
+    Alcotest.(check string) "recover before the next command"
+      (effects ^ recovered ^ "\nnext\n") (events ())
+  | _, Error detail -> Alcotest.failf "recovery failed: %s" detail
+  | _, Ok _ -> Alcotest.fail "next call ran against an unconfirmed container"
 
 let test_streaming_exec_preserves_split_stderr () =
   with_fake_docker fake_docker_turn_runtime_script @@ fun () ->
@@ -3479,52 +3383,6 @@ let test_streaming_pipeline_forwards_timeout_to_split_exec () =
     ""
     (String.concat "" (List.rev !stdout_chunks));
   ()
-
-let test_streaming_exec_restarts_stopped_container_before_exec () =
-  with_fake_docker fake_docker_stopped_streaming_retry_script @@ fun () ->
-  with_env "MASC_KEEPER_SANDBOX_SECCOMP_PROFILE" "" @@ fun () ->
-  with_env "MASC_KEEPER_SANDBOX_REQUIRE_ROOTLESS" "false" @@ fun () ->
-  with_env "MASC_KEEPER_SANDBOX_REQUIRE_USERNS" "false" @@ fun () ->
-  let base, config, meta = setup_config "acme-sandbox" in
-  let host_root = Keeper_sandbox.host_root_abs_of_meta ~config meta in
-  let host_config_dir =
-    Filename.concat (Filename.concat base Common.masc_dirname) "config"
-  in
-  ensure_dir host_root;
-  ensure_dir host_config_dir;
-  let runtime = Keeper_turn_sandbox_runtime.create ~config ~meta ~image:(Ok "alpine:test") () in
-  Fun.protect ~finally:(fun () ->
-    Keeper_turn_sandbox_runtime.cleanup runtime;
-    cleanup_dir base) @@ fun () ->
-  (match
-     Keeper_turn_sandbox_runtime.run_exec_with_status_split
-       ~timeout_sec:5.0
-       runtime
-       ~cwd:host_root
-       ~command_argv:[ "cat"; "/tmp/first" ]
-   with
-   | Error msg -> Alcotest.failf "expected initial exec success, got %s" msg
-   | Ok (Unix.WEXITED 0, out, _) ->
-       Alcotest.(check string) "initial exec output" "exec ok\n" out
-   | Ok _ -> Alcotest.fail "expected initial exec exit 0");
-  let stderr_chunks = ref [] in
-  (match
-     Keeper_turn_sandbox_runtime.run_exec_with_status_split
-       ~on_stderr_chunk:(fun chunk -> stderr_chunks := chunk :: !stderr_chunks)
-       ~timeout_sec:5.0
-       runtime
-       ~cwd:host_root
-       ~command_argv:[ "cat"; "/tmp/second" ]
-   with
-   | Error msg -> Alcotest.failf "expected restarted exec success, got %s" msg
-   | Ok (Unix.WEXITED 0, out, _) ->
-       Alcotest.(check string) "restarted exec output" "exec ok\n" out
-   | Ok _ -> Alcotest.fail "expected restarted exec exit 0");
-  let streamed_stderr = String.concat "" (List.rev !stderr_chunks) in
-  Alcotest.(check bool)
-    "stopped container error is not streamed"
-    false
-    (String_util.contains_substring streamed_stderr "synthetic opaque stopped-container exec failure")
 
 let test_streaming_exec_surfaces_process_failure_once () =
   with_fake_docker fake_docker_streaming_script @@ fun () ->
@@ -4313,9 +4171,14 @@ let run_tests ~clock ~fs ~net () =
           Alcotest.test_case
             "typed target leaves image preflight to runtime creation"
             `Quick test_typed_guest_target_leaves_image_preflight_to_runtime_creation;
-          Alcotest.test_case
-            "streaming exec validates cached container before retry"
-            `Quick test_streaming_exec_validates_cached_container_before_retry;
+          Alcotest.test_case "buffered exec recovers an absent container before the next call"
+            `Quick (test_container_recovery ~after:Container_absent ~status:127 Buffered);
+          Alcotest.test_case "streamed exec recovers a stopped container before the next call"
+            `Quick (test_container_recovery ~after:Container_stopped ~status:126 Streamed);
+          Alcotest.test_case "a failed later probe cannot discard the files"
+            `Quick (test_container_recovery ~after:Probe_unavailable ~status:127 Captured);
+          Alcotest.test_case "no pipeline stage repeats after a stop"
+            `Quick (test_container_recovery ~after:Container_stopped ~status:127 Pipeline);
           Alcotest.test_case
             "streaming exec preserves split stderr"
             `Quick test_streaming_exec_preserves_split_stderr;
@@ -4325,9 +4188,6 @@ let run_tests ~clock ~fs ~net () =
           Alcotest.test_case
             "streaming pipeline forwards timeout to split exec"
             `Quick test_streaming_pipeline_forwards_timeout_to_split_exec;
-          Alcotest.test_case
-            "streaming exec restarts stopped container before exec"
-            `Quick test_streaming_exec_restarts_stopped_container_before_exec;
           Alcotest.test_case
             "streaming exec surfaces process failure once"
             `Quick test_streaming_exec_surfaces_process_failure_once;

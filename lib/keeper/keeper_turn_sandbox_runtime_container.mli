@@ -1,10 +1,9 @@
 (** How the runtime names, asks about and stops the container or guest of a
     turn: whether a runtime is a microvm and which backend it declares, the
     Docker exec prefix and the refusal of a microvm guest, whether a container
-    runs, the state probe of a microvm guest, what a failed exec
-    leads to, the guest name and the egress proxy port bound for it, the
-    binding of a registered identity snapshot, and the stop and delete of a
-    guest.
+    runs, the state probe of a microvm guest, the guest name and its egress
+    proxy port, the binding of a registered identity snapshot, and the stop
+    and delete of a guest.
 
     [Keeper_turn_sandbox_runtime] includes this module. *)
 
@@ -36,18 +35,6 @@ val probe_microvm_container_state :
 
 val inspect_container_running :
   ?timeout_sec:float -> string -> (unit, string) result
-
-type failed_exec_recovery =
-  | Preserve_failed_exec
-  | Restart_failed_exec
-  | Failed_exec_state_probe_error of string
-
-val failed_exec_recovery :
-  ?timeout_sec:float ->
-  t -> failed_exec_recovery
-
-val failed_exec_state_probe_error :
-  status:Unix.process_status -> output:string -> string -> string
 
 val microvm_container_name :
   config:Workspace_utils_backend_setup.config ->

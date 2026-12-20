@@ -415,9 +415,9 @@ val run_exec_with_status_split :
   cwd:string ->
   command_argv:string list ->
   (Unix.process_status * string * string, string) result
-(** Execute [command_argv] inside the turn-scoped container and return split
-    stdout/stderr without applying success-code policy. This is the argv-level
-    entrypoint used by Shell IR dispatch. *)
+(** Check the cached container before dispatch. Once submitted, the command
+    runs once. Its status and both streams go back to Shell IR even if the
+    container subsequently stops. *)
 
 val run_exec_with_output_files :
   ?stdin_content:string ->
@@ -429,12 +429,9 @@ val run_exec_with_output_files :
   cwd:string ->
   command_argv:string list ->
   (Unix.process_status * string * string * Process_output_capture.files option, string) result
-(** The same execution and container recovery path as
-    {!run_exec_with_status_split}, with fresh private output files per actual
-    process attempt. Capture errors never alter the command's status or cause
-    a retry. The returned files belong to the final attempt; prior attempt
-    files are retained under [capture_dir]. Cancellation closes and retains
-    partial files before propagating. *)
+(** The same single dispatch as {!run_exec_with_status_split}, with private
+    output files from that submission. Capture errors preserve the process
+    status. Cancellation closes and retains partial files before propagating. *)
 
 type exec_pipeline_stage = {
   command_argv : string list;
@@ -451,7 +448,8 @@ val run_exec_pipeline_with_status :
   (Unix.process_status * string * string, string) result
 (** Execute [stages] as a streaming argv pipeline inside the turn-scoped
     container. Each stage is a separate [docker exec -i] process and adjacent
-    stages are connected by host-side process pipes. *)
+    stages are connected by host-side process pipes. The runtime checks one
+    container before launch. No stage is replayed on a later status. *)
 
 val teardown_keeper_sandbox_by_name :
   ?timeout_sec:float ->

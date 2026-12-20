@@ -1,7 +1,9 @@
 (** Running a command in the Docker container of a turn: the argv of an exec
     with the paths rewritten to the container, the runners that return split
     output or write it to files, the exec pipeline and its stage, and the
-    runner that checks the exit code and cuts the output.
+    runner that checks the exit code and cuts the output. Command and pipeline
+    runners recover a stale container before submission. A program's exit
+    status never authorizes a second execution.
 
     [Keeper_turn_sandbox_runtime] includes this module. *)
 

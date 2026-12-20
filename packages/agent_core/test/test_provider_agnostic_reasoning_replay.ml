@@ -193,7 +193,7 @@ let test_repeated_caller_boundary () =
       [Thinking {content=id;signature=None}; ToolUse {id;name="lookup";input=`Assoc []}] in
   let quote = {caller with origin=Outside_context} in
   let history = [caller; command "old"; message Tool [tool_result "old"];
-                 caller; quote; command "current"; message Tool [tool_result "current"]] in
+                 caller; quote; command "current"; message Tool [tool_result "current"]; quote] in
   match project ~target ~policy history with
   | Error error -> Alcotest.fail (Reasoning_history_projection.error_to_string error)
   | Ok projection ->

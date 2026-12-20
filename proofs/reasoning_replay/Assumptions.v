@@ -3,6 +3,10 @@
 
 From MascReasoningReplay Require Import ReasoningReplayLaws.
 
+Print Assumptions newest_caller_correct.
+Print Assumptions last_caller_at.
+Print Assumptions latest_caller_iff.
+Print Assumptions filter_preserves_boundary.
 Print Assumptions unbounded_iff.
 Print Assumptions open_exchange_iff.
 Print Assumptions closed_prior_iff.

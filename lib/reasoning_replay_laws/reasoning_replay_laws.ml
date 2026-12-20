@@ -30,6 +30,16 @@ let position_at earlier index = function
 | Some caller -> if earlier caller index then Open_exchange else Closed_prior
 | None -> Unbounded
 
+(** val newest_caller : ('a1 -> 'a2 option) -> 'a1 list -> 'a2 option **)
+
+let rec newest_caller coordinate = function
+| [] -> None
+| row :: rest ->
+  let current = coordinate row in
+  (match current with
+   | Some _ -> current
+   | None -> newest_caller coordinate rest)
+
 type 'a stored_source =
 | Source_absent
 | Source_invalid

@@ -10,6 +10,7 @@ Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "reasoning_replay_laws.ml"
+  newest_caller
   position_at
   effective_policy
   selects_text

@@ -17,14 +17,16 @@
     - Comparing a stored source with the target ([rotation_admits]), which
       gives [Source_compatible] or [Source_incompatible] here.
     - Classifying source metadata ([Absent], [Invalid], [Duplicate]).
-    - Finding the latest caller query and comparing canonical coordinates.
+    - Mapping message role and origin to caller coordinates and comparing
+      the host indices. The search and the relative position are extracted.
     - The caller's own exclusion ([preserve_thinking = Some false]) and
       reasoning blocks the target wire cannot carry.
     - How a provider treats a request: DeepSeek's thinking-mode docs say a
       tools request without every earlier turn's [reasoning_content] gets a
       400 (api-docs.deepseek.com/guides/thinking_mode/, read 2026-12-18). *)
 
-From Stdlib Require Import Bool.
+From Stdlib Require Import Bool List.
+Import ListNotations.
 
 (** The replay policy a request applies, after the catalog row's override.
     [Provider_opaque_state] keeps provider-held handles and never sends
@@ -78,6 +80,109 @@ Section Coordinate.
     position_at index (Some caller) = Closed_prior <-> earlier caller index = false.
   Proof. cbn. destruct (earlier caller index); split; congruence. Qed.
 End Coordinate.
+
+(** The wire and the continuity check both read canonical coordinates.
+    Each caller supersedes every earlier occurrence, including an earlier
+    caller with the same payload. A row without a coordinate is transparent. *)
+Fixpoint latest_from {Row Index : Type} (coordinate : Row -> option Index)
+    (prior : option Index) (rows : list Row) : option Index :=
+  match rows with
+  | [] => prior
+  | row :: rest =>
+    let current := coordinate row in
+    latest_from coordinate
+      (match current with Some _ => current | None => prior end) rest
+  end.
+
+(** The validator already accumulates the rows newest first. Stop at the
+    first caller in that accumulator and never allocate a reversed copy. *)
+Fixpoint newest_caller {Row Index : Type} (coordinate : Row -> option Index)
+    (rows : list Row) : option Index :=
+  match rows with
+  | [] => None
+  | row :: rest =>
+    let current := coordinate row in
+    match current with
+    | Some _ => current
+    | None => newest_caller coordinate rest
+    end
+  end.
+
+Section Caller.
+  Context {Row Index : Type}.
+  Variable coordinate : Row -> option Index.
+
+  Definition latest_caller (rows : list Row) := latest_from coordinate None rows.
+
+  Lemma latest_append left right prior :
+    latest_from coordinate prior (left ++ right) = latest_from coordinate (latest_from coordinate prior left) right.
+  Proof.
+    revert prior. induction left as [|row rest IH]; intro prior; cbn.
+    - reflexivity.
+    - apply IH.
+  Qed.
+
+  Theorem newest_caller_correct rows :
+    newest_caller coordinate (rev rows) = latest_caller rows.
+  Proof.
+    induction rows using rev_ind.
+    - reflexivity.
+    - rewrite rev_app_distr. unfold latest_caller in *.
+      rewrite latest_append. cbn. destruct (coordinate x); auto.
+  Qed.
+
+  Lemma controls_preserve_boundary rows prior :
+    Forall (fun row => coordinate row = None) rows ->
+    latest_from coordinate prior rows = prior.
+  Proof.
+    intro H. induction H as [|row rows Hrow _ IH]; cbn; [reflexivity|].
+    now rewrite Hrow.
+  Qed.
+
+  Theorem last_caller_at prefix row suffix index :
+    coordinate row = Some index ->
+    Forall (fun next => coordinate next = None) suffix ->
+    latest_caller (prefix ++ row :: suffix) = Some index.
+  Proof.
+    intros Hcaller Htail. unfold latest_caller. rewrite latest_append.
+    cbn. rewrite Hcaller. now apply controls_preserve_boundary.
+  Qed.
+
+  Theorem latest_caller_iff rows index :
+    latest_caller rows = Some index <->
+    exists prefix row suffix,
+      rows = prefix ++ row :: suffix /\ coordinate row = Some index /\
+      Forall (fun next => coordinate next = None) suffix.
+  Proof.
+    split.
+    - induction rows using rev_ind.
+      + discriminate.
+      + unfold latest_caller at 1. rewrite latest_append. cbn.
+        destruct (coordinate x) as [i|] eqn:E.
+        * intro H. exists rows, x, []. split; [reflexivity|].
+          split; [congruence|constructor].
+        * intro H. apply IHrows in H.
+          destruct H as [prefix [row [suffix [-> [Hcaller Htail]]]]].
+          exists prefix, row, (suffix ++ [x]). split.
+          -- now rewrite <- app_assoc.
+          -- split; [exact Hcaller|].
+             apply Forall_app. split; [exact Htail|]. repeat constructor; assumption.
+    - intros [prefix [row [suffix [-> [Hcaller Htail]]]]].
+      now apply last_caller_at.
+  Qed.
+
+  Theorem filter_preserves_boundary keep rows :
+    (forall row i, coordinate row = Some i -> keep row = true) ->
+    latest_caller (filter keep rows) = latest_caller rows.
+  Proof.
+    intro all_callers. unfold latest_caller. generalize (@None Index).
+    induction rows as [|row rest IH]; intro prior; cbn; [reflexivity|].
+    destruct (keep row) eqn:K; cbn.
+    - apply IH.
+    - destruct (coordinate row) as [i|] eqn:E; [|apply IH].
+      rewrite (all_callers row i E) in K. discriminate.
+  Qed.
+End Caller.
 
 (** The stored source of an assistant message that carries reasoning.
     [Source_invalid] covers a malformed and a duplicated source stamp. An

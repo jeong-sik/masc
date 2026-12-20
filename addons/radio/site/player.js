@@ -157,8 +157,9 @@
   const UNPLUGGED_RE = /\bunplugged\b/i;
   const DERIVATIVE_ONLY_RE = /(?:\bcover\b|커버|\bkaraoke\b|\bmr\b|노래방|\bsped\s+up\b|\bnightcore\b|\bslowed\b)/i;
   const NOISE_BRACKET_RE = /[\(\[\{]\s*(?:official(?:\s+(?:music\s+)?video|\s+audio|\s+lyric(?:\s+video)?|\s+visualizer|\s+m\/?v)?|m\/?v|audio|lyrics?|lyric\s+video|visualizer|hd|hq|4k|(?:feat|ft)\.?\s+[^\)\]\}]+|(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?|(?:theme\s+)?from\s+[^\)\]\}]+|original(?:\s+12["”']?|\s+album|\s+single)?\s+(?:mix|version)|(?:album|single|radio)\s+version|mtv\s+unplugged(?:\s+in\s+[^\)\]\}]*)?|mixed)\s*[\)\]\}]/gi;
-  const ARTIST_NOISE_SUFFIX_RE = /\s*(?:-\s*topic|\bofficial(?:\s+(?:channel|music|artist\s+channel|youtube))?|\bvevo)\s*$/i;
-  const ARTIST_BRACKET_ALIAS_RE = /[\(\[\{]([^\)\]\}]*)[\)\]\}]/g;
+  const ARTIST_BRACKET_PAIRS = { "(": ")", "[": "]", "{": "}" };
+  const ARTIST_SINGLE_NOISE_WORDS = new Set(["official", "vevo"]);
+  const ARTIST_OFFICIAL_SUFFIX_WORDS = new Set(["channel", "music", "youtube"]);
   const CJK_HANGUL_RE = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]/;
   const FEAT_PREFIX_RE = /^(?:feat|ft)\.?\s/i;
   const OUTER_QUOTE_PAIRS = [['"', '"'], ["\u201c", "\u201d"], ["'", "'"], ["\u300c", "\u300d"]];
@@ -358,24 +359,83 @@
     return normKey(cleaned);
   }
 
+  function prevWordToken(text, end) {
+    let i = end;
+    while (i > 0 && /\s/.test(text[i - 1])) i -= 1;
+    if (i === 0) return null;
+    const tokEnd = i;
+    while (i > 0 && /[\p{L}\p{N}_]/u.test(text[i - 1])) i -= 1;
+    if (i === tokEnd) return null;
+    return [text.slice(i, tokEnd).toLowerCase(), i, tokEnd];
+  }
+
   function cleanArtistLabel(text) {
-    let cleaned = String(text || "").trim();
-    for (;;) {
-      const next = cleaned.replace(ARTIST_NOISE_SUFFIX_RE, "").trim();
-      if (next === cleaned) break;
-      cleaned = next;
+    const raw = String(text || "").trim();
+    let end = raw.length;
+    while (end > 0) {
+      while (end > 0 && /\s/.test(raw[end - 1])) end -= 1;
+      const tok = prevWordToken(raw, end);
+      if (!tok) break;
+      const [word, wStart] = tok;
+      if (ARTIST_SINGLE_NOISE_WORDS.has(word)) {
+        end = wStart;
+        continue;
+      }
+      if (word === "topic") {
+        let j = wStart;
+        while (j > 0 && /\s/.test(raw[j - 1])) j -= 1;
+        if (j > 0 && raw[j - 1] === "-") {
+          end = j - 1;
+          continue;
+        }
+      }
+      if (ARTIST_OFFICIAL_SUFFIX_WORDS.has(word)) {
+        const prev = prevWordToken(raw, wStart);
+        if (prev && prev[0] === "official") {
+          end = prev[1];
+          continue;
+        }
+        if (word === "channel" && prev && prev[0] === "artist") {
+          const prev2 = prevWordToken(raw, prev[1]);
+          if (prev2 && prev2[0] === "official") {
+            end = prev2[1];
+            continue;
+          }
+        }
+      }
+      break;
     }
-    return cleaned;
+    return raw.slice(0, end).trim();
+  }
+
+  function splitArtistBrackets(text) {
+    const raw = String(text || "").trim();
+    const baseParts = [];
+    const aliases = [];
+    const noCloser = new Set();
+    let i = 0;
+    while (i < raw.length) {
+      const ch = raw[i];
+      const closer = ARTIST_BRACKET_PAIRS[ch];
+      if (closer && !noCloser.has(closer)) {
+        const end = raw.indexOf(closer, i + 1);
+        if (end !== -1) {
+          const alias = cleanArtistLabel(raw.slice(i + 1, end));
+          if (alias) aliases.push(alias);
+          baseParts.push(" ");
+          i = end + 1;
+          continue;
+        }
+        noCloser.add(closer);
+      }
+      baseParts.push(ch);
+      i += 1;
+    }
+    return [baseParts.join(""), aliases];
   }
 
   function artistAliases(text) {
-    const raw = String(text || "").trim();
-    const out = [];
-    for (const m of raw.matchAll(ARTIST_BRACKET_ALIAS_RE)) {
-      const alias = cleanArtistLabel(m[1]);
-      if (alias) out.push(alias);
-    }
-    return out;
+    return splitArtistBrackets(text)[1];
   }
 
   function escapeRegExp(text) {
@@ -386,9 +446,10 @@
     const rawTitle = String(title || "").trim();
     if (!rawTitle) return "";
     const prefixes = [];
-    const base = cleanArtistLabel(String(artist || "").replace(ARTIST_BRACKET_ALIAS_RE, " "));
+    const [withoutBrackets, aliases] = splitArtistBrackets(artist);
+    const base = cleanArtistLabel(withoutBrackets);
     const full = cleanArtistLabel(artist);
-    for (const cand of [full, base, ...artistAliases(artist)]) {
+    for (const cand of [full, base, ...aliases]) {
       if (cand && !prefixes.includes(cand)) prefixes.push(cand);
     }
     prefixes.sort((a, b) => b.length - a.length);
@@ -400,7 +461,18 @@
       if (!rest) continue;
       for (const [opener, closer] of OUTER_QUOTE_PAIRS) {
         if (rest.startsWith(opener)) {
-          const endIdx = rest.indexOf(closer, opener.length);
+          let searchFrom = opener.length;
+          let endIdx = -1;
+          for (;;) {
+            const candEnd = rest.indexOf(closer, searchFrom);
+            if (candEnd === -1) break;
+            const after = candEnd + closer.length;
+            if (after === rest.length || /\s/.test(rest[after]) || "([{,.;:!?".includes(rest[after])) {
+              endIdx = candEnd;
+              break;
+            }
+            searchFrom = after;
+          }
           if (endIdx > opener.length) {
             const inner = rest.slice(opener.length, endIdx).trim();
             const tail = rest.slice(endIdx + closer.length).trim();
@@ -438,9 +510,11 @@
       pos = closeIdx + 1;
       if (!innerRaw || FEAT_PREFIX_RE.test(innerRaw)) continue;
       if (!CJK_HANGUL_RE.test(innerRaw) || editionMarkerSet(innerRaw).size > 0) continue;
-      let inner = innerRaw.replace(NOISE_BRACKET_RE, " ").replace(FEAT_TAIL_RE, "").trim();
+      let inner = stripTrailingBalancedParens(innerRaw);
+      inner = inner.replace(NOISE_BRACKET_RE, " ").replace(FEAT_TAIL_RE, "").trim();
       for (;;) {
-        const next = inner.replace(TRAILING_PAREN_RE, "").trim();
+        let next = inner.replace(TRAILING_PAREN_RE, "").trim();
+        if (next === inner) next = stripTrailingBalancedParens(inner);
         if (next === inner) break;
         inner = next;
       }
@@ -482,9 +556,7 @@
   }
 
   function artistParts(text) {
-    const raw = String(text || "").trim();
-    const aliases = artistAliases(raw);
-    const withoutBrackets = raw.replace(ARTIST_BRACKET_ALIAS_RE, " ");
+    const [withoutBrackets, aliases] = splitArtistBrackets(text);
     const parts = [];
     for (const cand of [cleanArtistLabel(withoutBrackets), ...aliases]) {
       for (const chunk of cand.split(ARTIST_SPLIT_RE)) {
@@ -576,8 +648,8 @@
         const isYouTube = seg.track.source === "youtube";
         if (refArtist && refTitle && segSeconds !== null && !DERIVATIVE_ONLY_RE.test(refTitle)) {
           const effectiveTitle = stripLeadingArtist(refArtist, refTitle);
-          const cleanArtistBase = cleanArtistLabel(refArtist.replace(ARTIST_BRACKET_ALIAS_RE, " ")) || cleanArtistLabel(refArtist);
-          const aliases = artistAliases(refArtist);
+          const [artistWithoutBrackets, aliases] = splitArtistBrackets(refArtist);
+          const cleanArtistBase = cleanArtistLabel(artistWithoutBrackets) || cleanArtistLabel(refArtist);
           const aliasOrArtist = aliases[0] || cleanArtistBase || refArtist;
           const swappedArtist = (isYouTube && !isTopic)
             ? cleanArtistLabel(refTitle.replace(NOISE_BRACKET_RE, " "))

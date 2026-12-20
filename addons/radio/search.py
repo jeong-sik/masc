@@ -97,10 +97,9 @@ _NOISE_BRACKET_RE = re.compile(
     r"|mixed"
     r")\s*[\)\]\}]"
 )
-_ARTIST_NOISE_SUFFIX_RE = re.compile(
-    r"(?i)\s*(?:-\s*topic|\bofficial(?:\s+(?:channel|music|artist\s+channel|youtube))?|\bvevo)\s*$"
-)
-_ARTIST_BRACKET_ALIAS_RE = re.compile(r"[\(\[\{]([^\)\]\}]*)[\)\]\}]")
+_ARTIST_BRACKET_PAIRS: dict[str, str] = {"(": ")", "[": "]", "{": "}"}
+_ARTIST_SINGLE_NOISE_WORDS = frozenset({"official", "vevo"})
+_ARTIST_OFFICIAL_SUFFIX_WORDS = frozenset({"channel", "music", "youtube"})
 _CJK_HANGUL_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]")
 _FEAT_PREFIX_RE = re.compile(r"(?i)^(?:feat|ft)\.?\s")
 _OUTER_QUOTE_PAIRS: tuple[tuple[str, str], ...] = (
@@ -291,24 +290,83 @@ def _core_title_key(text: str, *, strip_live_tags: bool = False) -> str:
     return _norm_key(cleaned)
 
 
+def _prev_word_token(text: str, end: int) -> tuple[str, int, int] | None:
+    """Return (lowercased_token, start, new_end) walking strictly left in O(len)."""
+    i = end
+    while i > 0 and text[i - 1].isspace():
+        i -= 1
+    if i == 0:
+        return None
+    tok_end = i
+    while i > 0 and (text[i - 1].isalnum() or text[i - 1] == "_"):
+        i -= 1
+    if i == tok_end:
+        return None
+    return text[i:tok_end].casefold(), i, tok_end
+
+
 def _clean_artist_label(text: str) -> str:
-    cleaned = (text or "").strip()
-    while True:
-        nxt = _ARTIST_NOISE_SUFFIX_RE.sub("", cleaned).strip()
-        if nxt == cleaned:
+    raw = (text or "").strip()
+    end = len(raw)
+    while end > 0:
+        while end > 0 and raw[end - 1].isspace():
+            end -= 1
+        tok = _prev_word_token(raw, end)
+        if tok is None:
             break
-        cleaned = nxt
-    return cleaned
+        word, w_start, _ = tok
+        if word in _ARTIST_SINGLE_NOISE_WORDS:
+            end = w_start
+            continue
+        if word == "topic":
+            j = w_start
+            while j > 0 and raw[j - 1].isspace():
+                j -= 1
+            if j > 0 and raw[j - 1] == "-":
+                end = j - 1
+                continue
+        if word in _ARTIST_OFFICIAL_SUFFIX_WORDS:
+            prev = _prev_word_token(raw, w_start)
+            if prev is not None and prev[0] == "official":
+                end = prev[1]
+                continue
+            if word == "channel" and prev is not None and prev[0] == "artist":
+                prev2 = _prev_word_token(raw, prev[1])
+                if prev2 is not None and prev2[0] == "official":
+                    end = prev2[1]
+                    continue
+        break
+    return raw[:end].strip()
+
+
+def _split_artist_brackets(text: str) -> tuple[str, list[str]]:
+    raw = (text or "").strip()
+    base_parts: list[str] = []
+    aliases: list[str] = []
+    no_closer: set[str] = set()
+    i = 0
+    n = len(raw)
+    while i < n:
+        ch = raw[i]
+        closer = _ARTIST_BRACKET_PAIRS.get(ch)
+        if closer is not None and closer not in no_closer:
+            end = raw.find(closer, i + 1)
+            if end != -1:
+                alias = _clean_artist_label(raw[i + 1 : end])
+                if alias:
+                    aliases.append(alias)
+                base_parts.append(" ")
+                i = end + 1
+                continue
+            no_closer.add(closer)
+        base_parts.append(ch)
+        i += 1
+    return "".join(base_parts), aliases
 
 
 def _artist_aliases(text: str) -> list[str]:
-    raw = (text or "").strip()
-    out: list[str] = []
-    for match in _ARTIST_BRACKET_ALIAS_RE.finditer(raw):
-        alias = _clean_artist_label(match.group(1))
-        if alias:
-            out.append(alias)
-    return out
+    _, aliases = _split_artist_brackets(text)
+    return aliases
 
 
 def _strip_leading_artist(artist: str, title: str) -> str:
@@ -316,9 +374,10 @@ def _strip_leading_artist(artist: str, title: str) -> str:
     if not raw_title:
         return ""
     prefixes: list[str] = []
-    base = _clean_artist_label(_ARTIST_BRACKET_ALIAS_RE.sub(" ", artist or ""))
+    without_brackets, aliases = _split_artist_brackets(artist or "")
+    base = _clean_artist_label(without_brackets)
     full = _clean_artist_label(artist or "")
-    for cand in (full, base, *_artist_aliases(artist or "")):
+    for cand in (full, base, *aliases):
         if cand and cand not in prefixes:
             prefixes.append(cand)
     prefixes.sort(key=len, reverse=True)
@@ -334,7 +393,17 @@ def _strip_leading_artist(artist: str, title: str) -> str:
             continue
         for opener, closer in _OUTER_QUOTE_PAIRS:
             if rest.startswith(opener):
-                end_idx = rest.find(closer, len(opener))
+                search_from = len(opener)
+                end_idx = -1
+                while True:
+                    cand_end = rest.find(closer, search_from)
+                    if cand_end == -1:
+                        break
+                    after = cand_end + len(closer)
+                    if after == len(rest) or rest[after].isspace() or rest[after] in "([{,.;:!?":
+                        end_idx = cand_end
+                        break
+                    search_from = after
                 if end_idx > len(opener):
                     inner = rest[len(opener) : end_idx].strip()
                     tail = rest[end_idx + len(closer) :].strip()
@@ -377,10 +446,13 @@ def _extract_bilingual_inner_title(text: str) -> str | None:
             continue
         if not _CJK_HANGUL_RE.search(inner_raw) or _edition_markers(inner_raw):
             continue
-        inner = _NOISE_BRACKET_RE.sub(" ", inner_raw)
+        inner = _strip_trailing_balanced_parens(inner_raw)
+        inner = _NOISE_BRACKET_RE.sub(" ", inner)
         inner = _FEAT_TAIL_RE.sub("", inner).strip()
         while True:
             nxt = _TRAILING_PAREN_RE.sub("", inner).strip()
+            if nxt == inner:
+                nxt = _strip_trailing_balanced_parens(inner)
             if nxt == inner:
                 break
             inner = nxt
@@ -422,9 +494,7 @@ def _clean_fallback_title(text: str) -> str:
 
 
 def _artist_parts(text: str) -> set[str]:
-    raw = (text or "").strip()
-    aliases = _artist_aliases(raw)
-    without_brackets = _ARTIST_BRACKET_ALIAS_RE.sub(" ", raw)
+    without_brackets, aliases = _split_artist_brackets(text)
     parts: set[str] = set()
     for cand in (_clean_artist_label(without_brackets), *aliases):
         for chunk in _ARTIST_SPLIT_RE.split(cand):
@@ -1812,8 +1882,8 @@ class TrackSearcher:
             artist_q = _clean_artist_label(channel_label) if is_topic else track["artist"]
             raw_title = str(track.get("title") or "")
             effective_title = _strip_leading_artist(artist_q, raw_title)
-            clean_artist_base = _clean_artist_label(_ARTIST_BRACKET_ALIAS_RE.sub(" ", artist_q)) or _clean_artist_label(artist_q)
-            aliases = _artist_aliases(artist_q)
+            artist_without_brackets, aliases = _split_artist_brackets(artist_q)
+            clean_artist_base = _clean_artist_label(artist_without_brackets) or _clean_artist_label(artist_q)
             alias_or_artist = aliases[0] if aliases else clean_artist_base or artist_q
             swapped_artist = _clean_artist_label(_NOISE_BRACKET_RE.sub(" ", raw_title)) if not is_topic else ""
             swapped_title = _clean_artist_label(track["artist"]) if not is_topic else ""

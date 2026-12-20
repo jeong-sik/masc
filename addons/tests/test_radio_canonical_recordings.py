@@ -737,11 +737,32 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             _strip_leading_artist("Bad Company", "Bad Company (Official Audio)"),
             "Bad Company (Official Audio)",
         )
+        self.assertEqual(_strip_leading_artist("Henry Mancini", "Henry Mancini 'Don't'"), "Don't")
+        self.assertEqual(
+            _strip_leading_artist("Henry Mancini", "Henry Mancini 'Don't' (Official Audio)"),
+            "Don't",
+        )
+        self.assertEqual(_strip_leading_artist("Henry Mancini", "Henry Mancini 'Don't"), "'Don't")
         self.assertEqual(
             _extract_bilingual_inner_title("Meaning of you (너의 의미 (feat. 김창완))"),
             "너의 의미",
         )
+        self.assertEqual(
+            _extract_bilingual_inner_title("Song (너의 의미 (feat. A (B)))"),
+            "너의 의미",
+        )
         self.assertIsNone(_extract_bilingual_inner_title("Palette (라이브)"))
+        # Linear-time regression guards against adversarial artist noise strings.
+        for bad, expected in (
+            ("a" * 5000 + " " * 5000 + "x", "a" * 5000 + " " * 5000 + "x"),
+            ("A" + " " * 2000 + "Official" + " " * 2000 + "x", "A" + " " * 2000 + "Official" + " " * 2000 + "x"),
+            ("a" + " Official" * 2000, "a"),
+            ("[" * 5000 + "a", "[" * 5000 + "a"),
+        ):
+            t0 = time.perf_counter()
+            self.assertEqual(_clean_artist_label(bad), expected)
+            self.assertEqual(_artist_aliases(bad), [])
+            self.assertLess(time.perf_counter() - t0, 0.2)
 
         # 1. GAFwrXOsL68: Reversed <Title> - <Artist> YouTube fallback (321s vs 320.5s)
         self.store.upsert_track(

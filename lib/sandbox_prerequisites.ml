@@ -118,15 +118,19 @@ let searxng_settings ~secret_key =
 
 (* The container serves plain HTTP on [searxng_container_port], at its root,
    and Docker publishes it on this computer only. So a start serves one kind of
-   URL: http, on an IPv4 loopback address, with its port written out, which is
-   the port published, and no path. *)
+   URL: http, on an IPv4 loopback address or "localhost" (case-insensitive,
+   mapped to 127.0.0.1), with its port written out, which is the port
+   published, and no path. *)
 let searxng_address_of_url url =
   let uri = Uri.of_string url in
   match Option.map String.lowercase_ascii (Uri.scheme uri), Uri.host uri, Uri.port uri, Uri.path uri with
   | Some "http", Some host, Some port, ("" | "/") when port >= 1 && port <= 65535 ->
-    (match Ipaddr.V4.of_string host with
-     | Ok host when Ipaddr.V4.Prefix.mem host Ipaddr.V4.Prefix.loopback -> Some { host; port }
-     | Ok (_ : Ipaddr.V4.t) | Error (`Msg (_ : string)) -> None)
+    if String.equal (String.lowercase_ascii host) "localhost" then
+      Some { host = Ipaddr.V4.localhost; port }
+    else
+      (match Ipaddr.V4.of_string host with
+       | Ok host when Ipaddr.V4.Prefix.mem host Ipaddr.V4.Prefix.loopback -> Some { host; port }
+       | Ok (_ : Ipaddr.V4.t) | Error (`Msg (_ : string)) -> None)
   | (Some _ | None), (Some _ | None), (Some _ | None), (_ : string) -> None
 
 let searxng_binding_matches ~allow_wildcard address binding =

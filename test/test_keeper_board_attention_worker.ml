@@ -4221,6 +4221,145 @@ let test_settle_completed_snapshot_terminalizes_a_partition_whose_candidate_was_
       "the terminalized partition was offered for settlement again (infinite retry)"
 ;;
 
+(* CORE-P1-07 recovery: when a Pending candidate was re-recorded behind a
+   lingering Settled receipt for the same (keeper_name, context_key,
+   candidate_id), the worker drain seam releases the Settled receipt while
+   preserving the Pending candidate so it is judged and cleaned instead of
+   staying mutually pinned forever. *)
+let test_mutual_pin_re_recorded_pending_behind_settled_recovers_on_drain () =
+  with_temp_base "board-attention-worker-mutual-pin-recovery" @@ fun base_path ->
+  let original = record ~base_path (candidate ~id:"candidate-mutual-pin" ~recorded_at:1.0 ()) in
+  let _selected, _completed_judgment = complete_next ~base_path J.Not_relevant in
+  (match (load_one_candidate ~base_path).status, (load_one_partition ~base_path).state with
+   | A.Consumed _, P.Settled _ -> ()
+   | (A.Pending _ | A.Judged _ | A.Consumed _ | A.Judgment_failed _), _ ->
+     Alcotest.fail "fixture did not reach Consumed + Settled");
+  (* Simulate the pre-fix state: the Consumed candidate row was removed while
+     the Settled receipt stayed on disk, then the event was re-recorded as
+     Pending with a later recorded_at. *)
+  Sys.remove (A.ledger_path ~base_path ~keeper_name:"alpha");
+  let re_recorded = { original with recorded_at = 99.0 } in
+  (match A.record ~base_path re_recorded with
+   | A.Recorded _ -> ()
+   | A.Duplicate _ -> Alcotest.fail "expected re-recorded Pending row after removal"
+   | A.Record_error detail -> Alcotest.fail detail);
+  (match (load_one_candidate ~base_path).status, (load_one_partition ~base_path).state with
+   | A.Pending _, P.Settled _ -> ()
+   | (A.Pending _ | A.Judged _ | A.Consumed _ | A.Judgment_failed _), _ ->
+     Alcotest.fail "fixture did not enter the Pending + Settled mutual pin");
+  let candidates =
+    ok
+      "drain seam releases the pinned Settled receipt"
+      (W.For_testing.prunes_and_read ~base_path ~keeper_name:"alpha" ())
+  in
+  (match candidates with
+   | [ { A.candidate_id; status = A.Pending _; _ } ]
+     when String.equal candidate_id original.candidate_id -> ()
+   | _ -> Alcotest.fail "Pending candidate did not survive mutual-pin recovery");
+  Alcotest.(check int)
+    "the pinned Settled receipt was released"
+    0
+    (List.length (ok "load partitions after recovery" (P.load ~base_path ~keeper_name:"alpha")));
+  let judged = ref 0 in
+  let execute ~before_visit ~on_advance:_ prepared =
+    incr judged;
+    let attempt = provenance ("recovery-" ^ A.(prepared.candidate_id)) in
+    walk_recorded "bind recovery attempt" (before_visit (P.Http_visit attempt));
+    Ok (judgment attempt J.Not_relevant)
+  in
+  (match ok "judge recovered candidate" (process ~base_path ~prepare:(fun c -> Ok c) ~execute) with
+   | W.Judgment_completed { candidate_id; _ }
+     when String.equal candidate_id original.candidate_id -> ()
+   | W.Judgment_completed _ | W.Idle | W.Contended _ | W.Rescan_later _
+   | W.Candidate_already_consumed _ | W.Judgment_deferred _ | W.Partition_blocked _
+   | W.Partition_failed _ | W.Registry_fenced ->
+     Alcotest.fail "recovered candidate was not judged");
+  Alcotest.(check int) "recovered candidate was judged once" 1 !judged;
+  Masc.Keeper_registry.set_board_cursor ~base_path "alpha" 50.0 (Some "cursor-post");
+  drain ~base_path;
+  let remaining_candidates, remaining_partitions = read_candidate_and_roots ~base_path in
+  Alcotest.(check int) "Consumed candidate pruned after Settled receipt dropped" 0
+    (List.length remaining_candidates);
+  Alcotest.(check int) "Settled receipt pruned first" 0
+    (List.length remaining_partitions)
+;;
+
+(* CORE-P1-07 prevention: when the partition receipt prune fails, the combined
+   prune must not drop a Consumed candidate row behind the cursor, because its
+   Settled receipt may still remain on disk and a late record would re-insert
+   Pending into a mutual pin. *)
+let test_combined_prune_keeps_consumed_row_when_partition_prune_fails () =
+  with_temp_base "board-attention-worker-prune-fail-keeps-consumed" @@ fun base_path ->
+  let original = record ~base_path (candidate ~id:"candidate-prune-order" ~recorded_at:1.0 ()) in
+  let _selected, _completed_judgment = complete_next ~base_path J.Not_relevant in
+  Masc.Keeper_registry.set_board_cursor ~base_path "alpha" 50.0 (Some "cursor-post");
+  let partition_ledger = P.ledger_path ~base_path ~keeper_name:"alpha" in
+  Sys.remove partition_ledger;
+  Sys.mkdir partition_ledger 0o700;
+  let candidates =
+    ok
+      "drain seam tolerates partition prune failure without pruning candidate"
+      (W.For_testing.prunes_and_read ~base_path ~keeper_name:"alpha" ())
+  in
+  (match candidates with
+   | [ { A.candidate_id; status = A.Consumed _; _ } ]
+     when String.equal candidate_id original.candidate_id -> ()
+   | _ -> Alcotest.fail "Consumed candidate was pruned despite partition prune failure");
+  match A.record ~base_path { original with recorded_at = 99.0 } with
+  | A.Duplicate { status = A.Consumed _; _ } -> ()
+  | A.Duplicate _ | A.Recorded _ | A.Record_error _ ->
+    Alcotest.fail "late record did not deduplicate against retained Consumed row"
+;;
+
+(* CORE-P1-07 fail-closed guards: the combined prune must still keep Settled
+   receipts when the candidate ledger holds rejected rows or when the candidate
+   already holds a recorded judgment. *)
+let test_combined_prune_keeps_judged_and_rejected_ledger_receipts_closed () =
+  (with_temp_base "board-attention-worker-combined-prune-rejected" @@ fun base_path ->
+   let original = record ~base_path (candidate ~id:"candidate-rejected-pin" ~recorded_at:1.0 ()) in
+   let _selected, _completed_judgment = complete_next ~base_path J.Not_relevant in
+   Sys.remove (A.ledger_path ~base_path ~keeper_name:"alpha");
+   (match A.record ~base_path { original with recorded_at = 99.0 } with
+    | A.Recorded _ -> ()
+    | A.Duplicate _ | A.Record_error _ -> Alcotest.fail "expected Pending fixture row");
+   let out = open_out_gen [ Open_append ] 0o600 (A.ledger_path ~base_path ~keeper_name:"alpha") in
+   output_string out "not a candidate row\n";
+   close_out out;
+   (match ok "combined prune with rejected row"
+            (P.prune_settled_and_consumed_behind_cursor ~base_path ~keeper_name:"alpha" (50.0, None))
+    with
+    | 0, Ok 0 -> ()
+    | receipts, Ok candidates ->
+      Alcotest.failf "expected (0, Ok 0), got (%d, Ok %d)" receipts candidates
+    | _, Error detail -> Alcotest.fail detail);
+   match (load_one_partition ~base_path).state with
+   | P.Settled _ -> ()
+   | P.Ready | P.Running _ | P.Completed _ | P.Failed _ | P.Blocked _ ->
+     Alcotest.fail "Settled receipt was dropped despite rejected candidate row");
+  with_temp_base "board-attention-worker-combined-prune-judged" @@ fun base_path ->
+  let original = record ~base_path (candidate ~id:"candidate-judged-pin" ~recorded_at:1.0 ()) in
+  let _selected, completed_judgment = complete_next ~base_path J.Relevant in
+  ignore
+    (ok "settle partition"
+       (P.settle ~now:4.0 ~base_path ~partition:(load_one_partition ~base_path))
+     : P.t);
+  ignore
+    (recorded "record judgment"
+       (A.record_judgment ~base_path original completed_judgment)
+     : A.candidate);
+  (match ok "combined prune with Judged candidate"
+           (P.prune_settled_and_consumed_behind_cursor ~base_path ~keeper_name:"alpha" (50.0, None))
+   with
+   | 0, Ok 0 -> ()
+   | receipts, Ok candidates ->
+     Alcotest.failf "expected (0, Ok 0), got (%d, Ok %d)" receipts candidates
+   | _, Error detail -> Alcotest.fail detail);
+  match (load_one_candidate ~base_path).status, (load_one_partition ~base_path).state with
+  | A.Judged _, P.Settled _ -> ()
+  | (A.Pending _ | A.Judged _ | A.Consumed _ | A.Judgment_failed _), _ ->
+    Alcotest.fail "Settled receipt of a Judged candidate was dropped"
+;;
+
 let () =
   Alcotest.run
     "keeper_board_attention_worker"
@@ -4485,6 +4624,18 @@ let () =
             "the drain keeps a root blocked when the ledger holds an unreadable row"
             `Quick
             test_drain_keeps_a_root_blocked_when_the_ledger_holds_an_unreadable_row
+        ; Alcotest.test_case
+            "re-recorded Pending behind a Settled receipt recovers on drain"
+            `Quick
+            test_mutual_pin_re_recorded_pending_behind_settled_recovers_on_drain
+        ; Alcotest.test_case
+            "combined prune keeps Consumed row when partition prune fails"
+            `Quick
+            test_combined_prune_keeps_consumed_row_when_partition_prune_fails
+        ; Alcotest.test_case
+            "combined prune keeps Settled receipts for Judged and rejected ledgers"
+            `Quick
+            test_combined_prune_keeps_judged_and_rejected_ledger_receipts_closed
         ] )
     ]
 ;;

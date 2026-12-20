@@ -910,13 +910,26 @@ let ensure_current_roots ~base_path ~keeper_name candidates =
 
 type settled_receipt_gate =
   | Keep_all_settled
-  | Drop_unless_open of Id_set.t (* candidate ids still non-terminal *)
+  | Drop_unless_open of
+      { open_candidates : Id_set.t (* candidate ids still non-terminal *)
+      ; released_pending_roots : Id_set.t
+          (* [Settled] root ids whose matching [(keeper_name, context_key,
+             candidate_id)] candidate is [Pending] on the drain seam *)
+      }
 
 let settled_receipt_droppable gate (partition : t) =
   match gate with
   | Keep_all_settled -> false
-  | Drop_unless_open open_candidates ->
-    not (Id_set.mem partition.candidate_id open_candidates)
+  | Drop_unless_open { open_candidates; released_pending_roots } ->
+    Id_set.mem partition.partition_id released_pending_roots
+    || not (Id_set.mem partition.candidate_id open_candidates)
+;;
+
+let is_released_pending_root gate (partition : t) =
+  match gate with
+  | Keep_all_settled -> false
+  | Drop_unless_open { released_pending_roots; _ } ->
+    Id_set.mem partition.partition_id released_pending_roots
 ;;
 
 (* #41422: a settled receipt is droppable unless its candidate is still
@@ -927,8 +940,14 @@ let settled_receipt_droppable gate (partition : t) =
    or one already pruned from the candidate ledger by the cursor-gated
    cleanup, adds nothing durable to the receipt, so the receipt goes with it.
    An unreadable candidate ledger keeps every receipt: nothing here loses the
-   durable judgment record. The caller holds the partition mutation lock. *)
-let settled_receipt_gate ~base_path ~keeper_name view =
+   durable judgment record. The caller holds the partition mutation lock.
+   When [release_pending_mutual_pin] is set (only on the worker drain seam
+   that prunes receipts before candidates), a [Settled] receipt whose matching
+   [(keeper_name, context_key, candidate_id)] row is [Pending] is released so
+   a pre-existing mutual pin cannot strand the candidate forever; [Judged] and
+   [Judgment_failed] receipts remain protected, and any already-delivered
+   [Relevant] event is deduplicated by the event queue's [event_id]. *)
+let settled_receipt_gate ~release_pending_mutual_pin ~base_path ~keeper_name view =
   let has_settled =
     List.exists
       (fun (partition : t) ->
@@ -938,7 +957,9 @@ let settled_receipt_gate ~base_path ~keeper_name view =
       view
   in
   if not has_settled
-  then Drop_unless_open Id_set.empty
+  then
+    Drop_unless_open
+      { open_candidates = Id_set.empty; released_pending_roots = Id_set.empty }
   else
     match Candidate.load_candidates_with_rejections ~base_path ~keeper_name with
     | Error _ | Ok (_, _ :: _) ->
@@ -946,15 +967,39 @@ let settled_receipt_gate ~base_path ~keeper_name view =
          candidate may be non-terminal, so every receipt stays. *)
       Keep_all_settled
     | Ok (candidates, []) ->
-      Drop_unless_open
-        (Id_set.of_list
-           (List.filter_map
-              (fun (candidate : Candidate.candidate) ->
-                 match candidate.status with
-                 | Candidate.Consumed _ -> None
-                 | Candidate.Pending _ | Candidate.Judged _
-                 | Candidate.Judgment_failed _ -> Some candidate.candidate_id)
-              candidates))
+      let open_candidates, released_pending_roots =
+        List.fold_left
+          (fun (open_candidates, released_pending_roots)
+               (candidate : Candidate.candidate) ->
+             match candidate.status with
+             | Candidate.Consumed _ -> open_candidates, released_pending_roots
+             | Candidate.Judged _ | Candidate.Judgment_failed _ ->
+               Id_set.add candidate.candidate_id open_candidates, released_pending_roots
+             | Candidate.Pending _ ->
+               let open_candidates =
+                 Id_set.add candidate.candidate_id open_candidates
+               in
+               let released_pending_roots =
+                 if (not release_pending_mutual_pin)
+                    || not (String.equal candidate.keeper_name keeper_name)
+                 then released_pending_roots
+                 else
+                   match Candidate.Context_key.of_candidate candidate with
+                   | Ok context_key ->
+                     let partition_id =
+                       root_id
+                         ~keeper_name
+                         ~context_key
+                         ~candidate_id:candidate.candidate_id
+                     in
+                     Id_set.add partition_id released_pending_roots
+                   | Error _ -> released_pending_roots
+               in
+               open_candidates, released_pending_roots)
+          (Id_set.empty, Id_set.empty)
+          candidates
+      in
+      Drop_unless_open { open_candidates; released_pending_roots }
 ;;
 
 let recover_for_process_start ~now ~base_path ~keeper_name =
@@ -978,7 +1023,13 @@ let recover_for_process_start ~now ~base_path ~keeper_name =
         let* current = apply_rows (empty_view snapshot.cursor) rows in
         let* () = validate_keeper_identity ~keeper_name current in
         let view = view_partitions current in
-        let settled_receipt_gate = settled_receipt_gate ~base_path ~keeper_name view in
+        let settled_receipt_gate =
+          settled_receipt_gate
+            ~release_pending_mutual_pin:false
+            ~base_path
+            ~keeper_name
+            view
+        in
         let* recovered, latest =
           view
           |> List.fold_left
@@ -1029,6 +1080,112 @@ let recover_for_process_start ~now ~base_path ~keeper_name =
   )
 ;;
 
+(* Caller holds [entry.mutation_mutex]. Returns the number of dropped receipts
+   and the candidate id of every partition row that remains on disk (including
+   any unpruned [Settled] receipt). *)
+let prune_settled_receipts_locked
+      ~release_pending_mutual_pin
+      ~mark_attempt
+      ~entry
+      ~ledger_path
+      ~base_path
+      ~keeper_name
+  =
+  let* cached = read_view_blocking ledger_path in
+  let* () = validate_keeper_identity ~keeper_name cached in
+  let any_settled =
+    Id_map.exists
+      (fun _ (partition : t) ->
+         match partition.state with
+         | Settled _ -> true
+         | Ready | Running _ | Completed _ | Failed _ | Blocked _ -> false)
+      cached.by_id
+  in
+  if not any_settled
+  then
+    Ok
+      ( 0
+      , Id_map.fold
+          (fun _ (partition : t) ids -> partition.candidate_id :: ids)
+          cached.by_id
+          [] )
+  else
+    (* The rewrite must carry every row and confirmation, so it reads the
+       whole ledger rather than the cached view. *)
+    match
+      Fs_compat.read_private_jsonl_durable_locked_result ledger_path ~after:None
+      |> snapshot_result ~ledger_path
+    with
+    | Error error -> Error error
+    | Ok snapshot ->
+      let* rows, confirmations = parse snapshot.bytes in
+      let* current = apply_rows (empty_view snapshot.cursor) rows in
+      let* () = validate_keeper_identity ~keeper_name current in
+      let view = view_partitions current in
+      let gate =
+        settled_receipt_gate
+          ~release_pending_mutual_pin
+          ~base_path
+          ~keeper_name
+          view
+      in
+      let kept_rev, released_pending_rev =
+        List.fold_left
+          (fun (kept, released_pending) (partition : t) ->
+             match partition.state with
+             | Settled { settled_at }
+               when settled_receipt_droppable gate partition ->
+               let released_pending =
+                 if is_released_pending_root gate partition
+                 then
+                   (partition.partition_id, partition.candidate_id, settled_at)
+                   :: released_pending
+                 else released_pending
+               in
+               kept, released_pending
+             | Settled _ | Ready | Running _ | Completed _ | Failed _ | Blocked _ ->
+               partition :: kept, released_pending)
+          ([], [])
+          view
+      in
+      let kept = List.rev kept_rev in
+      let released_pending = List.rev released_pending_rev in
+      let surviving_ids =
+        List.map (fun (partition : t) -> partition.candidate_id) kept
+      in
+      let removed = List.length view - List.length kept in
+      if removed = 0
+      then (
+        Atomic.set entry.cached (Some current);
+        Ok (0, surviving_ids))
+      else (
+        mark_attempt ();
+        match
+          Fs_compat.rewrite_private_jsonl_durable_locked_at_cursor_result
+            ledger_path
+            ~expected:snapshot.cursor
+            (serialize kept ^ serialize_confirmations confirmations)
+          |> cursor_result ~ledger_path
+        with
+        | Error error ->
+          Atomic.set entry.cached None;
+          Error error
+        | Ok cursor ->
+          let* compacted = apply_rows (empty_view cursor) kept in
+          Atomic.set entry.cached (Some compacted);
+          List.iter
+            (fun (partition_id, candidate_id, settled_at) ->
+               Log.Keeper.warn
+                 ~keeper_name
+                 "board_attention_settled_receipt_released_for_pending keeper=%s partition=%s candidate=%s settled_at=%.6f"
+                 keeper_name
+                 partition_id
+                 candidate_id
+                 settled_at)
+            released_pending;
+          Ok (removed, surviving_ids))
+;;
+
 (* Startup recovery is not the only place a settled receipt can go: a Keeper
    that stays up drains for its whole run, and each judgment it settles would
    otherwise leave one row until the next restart. This applies the same gate
@@ -1040,61 +1197,47 @@ let prune_settled_receipts ~base_path ~keeper_name =
   run_blocking "board-attention-partition-settled-prune" (fun () ->
     let entry = cache_entry ledger_path in
     Stdlib.Mutex.protect entry.mutation_mutex (fun () ->
-      let* cached = read_view_blocking ledger_path in
-      let* () = validate_keeper_identity ~keeper_name cached in
-      let any_settled =
-        Id_map.exists
-          (fun _ (partition : t) ->
-             match partition.state with
-             | Settled _ -> true
-             | Ready | Running _ | Completed _ | Failed _ | Blocked _ -> false)
-          cached.by_id
+      Result.map
+        fst
+        (prune_settled_receipts_locked
+           ~release_pending_mutual_pin:false
+           ~mark_attempt
+           ~entry
+           ~ledger_path
+           ~base_path
+           ~keeper_name)))
+  )
+;;
+
+(* Hold [entry.mutation_mutex] across both prunes (lock order: partition then
+   candidate, matching [ensure_current_roots]). Dropping [Settled] receipts
+   first while retaining every surviving partition row's candidate ensures a
+   [Consumed] row is never removed while its [Settled] receipt remains on disk,
+   so a late [Candidate.record] cannot re-insert [Pending] into a mutual pin. *)
+let prune_settled_and_consumed_behind_cursor ~base_path ~keeper_name cursor =
+  Keeper_board_attention_change.with_attempt ~base_path ~keeper_name
+    ~source:Keeper_board_attention_change.Partition (fun mark_attempt ->
+  let ledger_path = path ~base_path ~keeper_name in
+  run_blocking "board-attention-partition-and-candidate-prune" (fun () ->
+    let entry = cache_entry ledger_path in
+    Stdlib.Mutex.protect entry.mutation_mutex (fun () ->
+      let* receipts_removed, surviving_candidate_ids =
+        prune_settled_receipts_locked
+          ~release_pending_mutual_pin:true
+          ~mark_attempt
+          ~entry
+          ~ledger_path
+          ~base_path
+          ~keeper_name
       in
-      if not any_settled
-      then Ok 0
-      else
-        (* The rewrite must carry every row and confirmation, so it reads the
-           whole ledger rather than the cached view. *)
-        match
-          Fs_compat.read_private_jsonl_durable_locked_result ledger_path ~after:None
-          |> snapshot_result ~ledger_path
-        with
-        | Error error -> Error error
-        | Ok snapshot ->
-          let* rows, confirmations = parse snapshot.bytes in
-          let* current = apply_rows (empty_view snapshot.cursor) rows in
-          let* () = validate_keeper_identity ~keeper_name current in
-          let view = view_partitions current in
-          let gate = settled_receipt_gate ~base_path ~keeper_name view in
-          let kept =
-            List.filter
-              (fun (partition : t) ->
-                 match partition.state with
-                 | Settled _ -> not (settled_receipt_droppable gate partition)
-                 | Ready | Running _ | Completed _ | Failed _ | Blocked _ -> true)
-              view
-          in
-          let removed = List.length view - List.length kept in
-          if removed = 0
-          then (
-            Atomic.set entry.cached (Some current);
-            Ok 0)
-          else (
-            mark_attempt ();
-            match
-              Fs_compat.rewrite_private_jsonl_durable_locked_at_cursor_result
-                ledger_path
-                ~expected:snapshot.cursor
-                (serialize kept ^ serialize_confirmations confirmations)
-              |> cursor_result ~ledger_path
-            with
-            | Error error ->
-              Atomic.set entry.cached None;
-              Error error
-            | Ok cursor ->
-              let* compacted = apply_rows (empty_view cursor) kept in
-              Atomic.set entry.cached (Some compacted);
-              Ok removed)))
+      let candidate_result =
+        Candidate.prune_consumed_behind_cursor
+          ~base_path
+          ~keeper_name
+          ~open_partition_candidates:surviving_candidate_ids
+          cursor
+      in
+      Ok (receipts_removed, candidate_result)))
   )
 ;;
 

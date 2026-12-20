@@ -72,7 +72,14 @@ let complete ~base_path ~worker_epoch candidate partition (judged : Jev.judged) 
     let* delivery = Candidate.apply_judgment_and_deliver ~base_path
       ~keeper_name:candidate.keeper_name ~candidate_id:candidate.candidate_id ~judgment in
     (match delivery with
-     | Candidate.Delivered (_ : Candidate.candidate) | Candidate.Candidate_absent ->
+     | Candidate.Candidate_absent ->
+       Log.Keeper.error ~keeper_name:candidate.keeper_name
+         "Board attention candidate permanently absent from the ledger; settling partition without delivery partition=%s candidate=%s"
+         completed.partition_id
+         candidate.candidate_id;
+       let* _ = Partition.settle ~now:(Time_compat.now ()) ~base_path ~partition:completed in
+       Ok ()
+     | Candidate.Delivered (_ : Candidate.candidate) ->
        let* _ = Partition.settle ~now:(Time_compat.now ()) ~base_path ~partition:completed in
        Ok ()
      | Candidate.Judgment_conflict

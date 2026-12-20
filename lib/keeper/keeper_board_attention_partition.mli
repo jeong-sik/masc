@@ -224,6 +224,23 @@ val prune_settled_receipts :
     fenced on the ledger cursor, so a concurrent append fails it and the next
     drain retries. *)
 
+val prune_settled_and_consumed_behind_cursor :
+  base_path:string ->
+  keeper_name:string ->
+  float * string option ->
+  (int * (int, string) result, string) result
+(** Run the settled-receipt prune and {!Candidate.prune_consumed_behind_cursor}
+    together under the partition mutation lock (lock order: partition then
+    candidate). [Settled] receipts are dropped first; every surviving
+    partition row (including any unpruned [Settled] receipt) protects its
+    candidate row from pruning, preventing a late {!Candidate.record} from
+    re-inserting [Pending] behind a lingering [Settled] receipt. Also releases
+    a [Settled] receipt whose matching [(keeper_name, context_key, candidate_id)]
+    candidate is already [Pending] on a fully decoded ledger so pre-existing
+    mutual pins recover without losing an undelivered obligation. Returns
+    [(receipts_removed, candidate_prune_result)]; an [Error] means the
+    partition prune failed and the candidate prune did not run. *)
+
 val claim_ready_exact :
   now:float ->
   worker_epoch:Worker_epoch.t ->

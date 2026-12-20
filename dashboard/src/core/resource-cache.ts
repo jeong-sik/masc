@@ -23,7 +23,7 @@
 
 import { batch, computed, signal, type ReadonlySignal, type Signal } from '@preact/signals-react'
 import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
-import type { Result } from '../lib/result'
+import { err, type Result } from '../lib/result'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from './auth'
 import type { ApiError } from './transport'
 
@@ -466,15 +466,7 @@ export class ResourceCache {
         try {
           result = await loader(controller.signal)
         } catch (cause) {
-          if (
-            !isEpochCurrent(startEpoch)
-            || controller.signal.aborted
-            || entry.abortController !== controller
-            || followed()
-          ) {
-            return entry.state.peek()
-          }
-          return publishFailure({
+          result = err({
             kind: 'network',
             status: null,
             code: 'loader_threw',

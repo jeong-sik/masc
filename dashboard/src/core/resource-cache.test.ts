@@ -126,6 +126,11 @@ describe('core/resource-cache & Observed<T>', () => {
     expect(cache.acceptFrame(key, epoch, 0)).toBe(true)
     finish(ok(1))
     expect(await out).toEqual(observedValue(0, nowMs))
+    let reject!: (cause: unknown) => void
+    const broken = cache.fetch<number>(key, () => new Promise((_, fail) => { reject = fail }), { reason: 'manual' })
+    expect(cache.acceptFrame(key, epoch, 0)).toBe(true)
+    reject(new Error('late loader exception'))
+    expect(await broken).toEqual(observedValue(0, nowMs))
     expect(await cache.fetch(key, async () => ok(2), { reason: 'manual' })).toEqual(observedValue(2, nowMs))
     const denied: ApiError = { kind: 'forbidden', status: 403, code: null, message: 'denied', retryable: false }
     const check = cache.fetch<number>(key, () => new Promise(resolve => { finish = resolve }), { reason: 'manual' })

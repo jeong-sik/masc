@@ -62,3 +62,60 @@ Section Radio.
     exact (R.only_ambience_is_cut (R.abstract served w)).
   Qed.
 End Radio.
+
+(** The actual station comparison only accounts for an explanation if
+    the fresh decision agrees with the stored model choice. The named
+    rows describe recorded facts. They cannot prove an unseen cause. *)
+Section Station.
+  Variable same : R.action -> R.action -> bool.
+  Hypothesis equality : forall x y, same x y = true <-> x = y.
+  Variable served : nat.
+  Variable w : R.world.
+  Variable obs : R.observation.
+  Variable recorded aired : R.action.
+  Let explain := fun _ : unit => R.explanations served w obs aired recorded.
+  Let check := S.assess same (R.clock served w) recorded aired explain.
+
+  Theorem accepted_station_iff :
+    S.accepted check = true <->
+    R.clock served w = recorded /\ (recorded = aired \/
+      exists r, R.describes (R.due_of served (R.w_occurrence w)) w obs aired recorded r = true).
+  Proof.
+    unfold check. rewrite S.accepted_iff by exact equality. unfold explain.
+    setoid_rewrite <- R.explanations_iff.
+    destruct (R.explanations served w obs aired recorded) as [|r rs].
+    - split.
+      + intros [E [D|N]]; [auto|contradiction].
+      + intros [E [D|[r H]]]; [auto|contradiction].
+    - split.
+      + intros [E _]. split; [assumption|]. right. exists r. now left.
+      + intros [E _]. split; [assumption|]. right. discriminate.
+  Qed.
+
+  Theorem exact_explanations r rs :
+    check = S.Explained r rs ->
+    R.clock served w = recorded /\ recorded <> aired /\ NoDup (r :: rs) /\
+    forall row, In row (r :: rs) <->
+       R.describes (R.due_of served (R.w_occurrence w)) w obs aired recorded row = true.
+  Proof.
+    unfold check. rewrite S.explained_iff by exact equality.
+    intros [E [D rows]]. unfold explain in rows. rewrite <- rows.
+    split; [exact E|]. split; [exact D|]. split.
+    - apply R.explanations_distinct.
+    - intro row. apply R.explanations_iff.
+  Qed.
+
+  Theorem uncovered_difference :
+    check = S.Unexplained <->
+    R.clock served w = recorded /\ recorded <> aired /\
+    forall row, R.describes (R.due_of served (R.w_occurrence w)) w obs aired recorded row <> true.
+  Proof.
+    unfold check. rewrite S.unexplained_iff by exact equality. unfold explain.
+    setoid_rewrite <- R.explanations_iff.
+    destruct (R.explanations served w obs aired recorded) as [|r rs].
+    - simpl. intuition.
+    - split.
+      + intros [_ [_ E]]. discriminate.
+      + intros [_ [_ E]]. exfalso. apply (E r). now left.
+  Qed.
+End Station.

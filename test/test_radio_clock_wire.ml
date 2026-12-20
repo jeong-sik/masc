@@ -125,21 +125,51 @@ let python_names () =
 let verify_shadow () =
   let open Radio_clock_laws in
   let open Shadow_comparison_laws in
-  let request =
-    match W.request_of_line (line quiet) with Ok row -> row | Error err -> Alcotest.fail err
+  let compare ?(served = 4) name state recorded observed evidence expected =
+    let request =
+      match W.request_of_line (line ~served state) with Ok row -> row | Error err -> Alcotest.fail err
+    in
+    let verdict = W.assess request ~recorded ~observed ~evidence in
+    Alcotest.(check bool) name true (verdict = expected)
   in
-  let check name recorded observed explain expected pass =
-    let verdict = W.assess request ~recorded ~observed ~explain in
-    Alcotest.(check bool) name true (verdict = expected);
-    Alcotest.(check bool) "accepted" pass (accepted verdict)
-  in
-  let unexpected () = Alcotest.fail "unexpected explanation" in
-  check "false agreement" A_queue A_queue unexpected (Drift A_song) false;
-  check "a reason cannot mask drift" A_queue A_timed unexpected (Drift A_song) false;
-  check "replayed agreement" A_song A_song unexpected Matched true;
-  check "unexplained" A_song A_timed (fun () -> []) Unexplained false;
-  check "retain every reason in order" A_song A_timed
-    (fun () -> [ 1; 2 ]) (Explained (1, [ 2 ])) true
+  let plain = { started = M_other; cut = false; asked_ahead = false; timed_deadline = false } in
+  let id = { plain with started = M_id } in
+  let due = set [ ("occurrence", notice 5 true) ] in
+  compare "false agreement" quiet A_queue A_queue plain (Drift A_song);
+  compare "a notice cannot mask drift" quiet A_queue A_timed id (Drift A_song);
+  compare "new occurrence" due A_timed A_timed plain Matched;
+  compare "same occurrence already served" ~served:5 due A_timed A_timed plain (Drift A_song);
+  compare "paid occurrence cannot be free" due A_timed A_queue plain Unexplained;
+  compare "preserve all matching rows" quiet A_song A_silence plain
+    (Explained (Notice_fills, [ Reserve_deferred; Turn_kept_for_request ]));
+  compare "an ID when a song fits" quiet A_song A_timed id (Explained (Notice_fills, []));
+  compare "news in the queue" (set [ ("occurrence", notice 5 true); ("head", `String "ready") ])
+    A_timed A_queue { plain with started = M_news }
+    (Explained (Timed_waits_for_news, [ Head_before_timed ]));
+  let music = set [ ("air", `String "song"); ("head", `String "ready") ] in
+  compare "music with no cut" music A_continue A_queue plain Unexplained;
+  compare "music interrupted" music A_continue A_queue { plain with cut = true }
+    (Explained (Music_cut_for_line, []));
+  let weather = set [ ("report", `Int 40) ] in
+  compare "no question" weather A_report A_song plain Unexplained;
+  compare "question asked in advance" weather A_report A_song { plain with asked_ahead = true }
+    (Explained (Report_waits, []));
+  compare "a timed deadline alone cannot explain a song that fits"
+    weather A_report A_song { plain with timed_deadline = true } Unexplained;
+  let minute = { plain with timed_deadline = true } in
+  List.iter (fun length ->
+    compare "missing or fitting song cannot exceed the minute"
+      (set [ ("report", `Int 40); ("song", length) ]) A_report A_song minute Unexplained)
+    [ `Null; `Int 300 ];
+  compare "one second over" (set [ ("report", `Int 40); ("song", `Int 301) ])
+    A_report A_song minute (Explained (Free_timed_minute, []));
+  compare "queue playback cannot claim song overrun" quiet A_song A_queue minute Unexplained;
+  compare "reading beyond the minute" (set [ ("part", `Int max_int); ("song", `Null) ])
+    A_ambience A_read minute (Explained (Free_timed_minute, []));
+  let tight = set [ ("left", `Int 10) ] in
+  compare "slot end" tight A_ambience A_song plain Unexplained;
+  compare "timed minute" tight A_ambience A_song { plain with timed_deadline = true }
+    (Explained (Free_timed_minute, []))
 
 let () =
   Alcotest.run "radio_clock_wire"

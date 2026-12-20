@@ -1,7 +1,13 @@
 
+val negb : bool -> bool
+
+
+
 module Nat :
  sig
  end
+
+val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
 
 type regime =
 | RG_live
@@ -95,3 +101,48 @@ val abstract : int -> world -> state
 val clock : int -> world -> action
 
 val timed_slot : int -> world -> int option
+
+type material =
+| M_other
+| M_id
+| M_interlude
+| M_news
+
+type observation = { started : material; cut : bool; asked_ahead : bool;
+                     timed_deadline : bool }
+
+type reason =
+| Notice_fills
+| Interlude_at_notice
+| Free_timed_minute
+| Reserve_deferred
+| Music_cut_for_line
+| Fill_while_panel_waits
+| Song_after_decline
+| Notices_after_answer
+| Timed_waits_for_turn
+| Station_audio_for_listener
+| Timed_waits_for_news
+| Turn_kept_for_request
+| Opening_blocked
+| Report_waits
+| Notice_for_part
+| Book_first
+| Head_before_timed
+| Edited_news_unused
+
+val all_reasons : reason list
+
+val fills : action -> bool
+
+val holds : action -> bool
+
+val aired_length : world -> action -> int option
+
+val crosses_minute : world -> observation -> action -> bool
+
+val describes :
+  minute_due -> world -> observation -> action -> action -> reason -> bool
+
+val explanations :
+  int -> world -> observation -> action -> action -> reason list

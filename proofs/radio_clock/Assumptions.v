@@ -25,3 +25,13 @@ Print Assumptions bug_turn_lock.
 Print Assumptions bug_reclaim.
 Print Assumptions bug_forgotten_occurrence.
 Print Assumptions bug_split_introduction.
+
+Print Assumptions reasons_complete.
+Print Assumptions reasons_distinct.
+Print Assumptions explanations_iff.
+Print Assumptions explanations_distinct.
+Print Assumptions cut_requires_music.
+Print Assumptions report_requires_window.
+Print Assumptions paid_due_is_not_free.
+Print Assumptions crosses_minute_iff.
+Print Assumptions untimed_free_row_requires_overrun.

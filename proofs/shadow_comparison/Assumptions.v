@@ -12,3 +12,6 @@ Print Assumptions unrepeatable_choice.
 Print Assumptions accepted_timed.
 Print Assumptions accepted_fits.
 Print Assumptions accepted_noninterrupting.
+Print Assumptions accepted_station_iff.
+Print Assumptions exact_explanations.
+Print Assumptions uncovered_difference.

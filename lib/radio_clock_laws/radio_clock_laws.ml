@@ -1,7 +1,23 @@
 
+(** val negb : bool -> bool **)
+
+let negb = function
+| true -> false
+| false -> true
+
+
+
 module Nat =
  struct
  end
+
+(** val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list **)
+
+let filter f =
+  let rec filter0 = function
+  | [] -> []
+  | x :: l0 -> if f x then x :: (filter0 l0) else filter0 l0
+  in filter0
 
 type regime =
 | RG_live
@@ -271,3 +287,566 @@ let timed_slot served w =
   | A_song -> None
   | A_news -> None
   | A_read -> None
+
+type material =
+| M_other
+| M_id
+| M_interlude
+| M_news
+
+type observation = { started : material; cut : bool; asked_ahead : bool;
+                     timed_deadline : bool }
+
+type reason =
+| Notice_fills
+| Interlude_at_notice
+| Free_timed_minute
+| Reserve_deferred
+| Music_cut_for_line
+| Fill_while_panel_waits
+| Song_after_decline
+| Notices_after_answer
+| Timed_waits_for_turn
+| Station_audio_for_listener
+| Timed_waits_for_news
+| Turn_kept_for_request
+| Opening_blocked
+| Report_waits
+| Notice_for_part
+| Book_first
+| Head_before_timed
+| Edited_news_unused
+
+(** val all_reasons : reason list **)
+
+let all_reasons =
+  Notice_fills :: (Interlude_at_notice :: (Free_timed_minute :: (Reserve_deferred :: (Music_cut_for_line :: (Fill_while_panel_waits :: (Song_after_decline :: (Notices_after_answer :: (Timed_waits_for_turn :: (Station_audio_for_listener :: (Timed_waits_for_news :: (Turn_kept_for_request :: (Opening_blocked :: (Report_waits :: (Notice_for_part :: (Book_first :: (Head_before_timed :: (Edited_news_unused :: [])))))))))))))))))
+
+(** val fills : action -> bool **)
+
+let fills = function
+| A_continue -> false
+| A_stop -> false
+| A_silence -> false
+| A_ambience -> false
+| A_opening -> false
+| A_timed -> false
+| A_queue -> false
+| A_panel -> false
+| A_report -> true
+| A_song -> true
+| A_news -> true
+| A_read -> true
+
+(** val holds : action -> bool **)
+
+let holds = function
+| A_continue -> false
+| A_stop -> false
+| A_silence -> true
+| A_ambience -> true
+| A_opening -> false
+| A_timed -> false
+| A_queue -> false
+| A_panel -> false
+| A_report -> false
+| A_song -> false
+| A_news -> false
+| A_read -> false
+
+(** val aired_length : world -> action -> int option **)
+
+let aired_length w = function
+| A_continue -> None
+| A_stop -> None
+| A_silence -> None
+| A_ambience -> None
+| A_opening -> None
+| A_timed -> None
+| A_queue -> None
+| A_panel -> None
+| A_report -> None
+| A_song -> w.w_song
+| A_news -> None
+| A_read -> w.w_part
+
+(** val crosses_minute : world -> observation -> action -> bool **)
+
+let crosses_minute w obs aired =
+  (&&) obs.timed_deadline
+    (match aired_length w aired with
+     | Some seconds -> negb ((<=) seconds w.w_left)
+     | None -> false)
+
+(** val describes :
+    minute_due -> world -> observation -> action -> action -> reason -> bool **)
+
+let describes minute0 w obs aired candidate row =
+  let notice =
+    match aired with
+    | A_continue -> false
+    | A_stop -> false
+    | A_silence -> false
+    | A_ambience -> false
+    | A_opening -> false
+    | A_timed ->
+      (match obs.started with
+       | M_other -> false
+       | M_id -> true
+       | M_interlude -> false
+       | M_news -> false)
+    | A_queue -> false
+    | A_panel -> false
+    | A_report -> false
+    | A_song -> false
+    | A_news -> false
+    | A_read -> false
+  in
+  let pending =
+    match minute0 with
+    | MD_none -> false
+    | MD_notice -> true
+    | MD_paid -> true
+  in
+  let fill_or_hold = (||) (fills candidate) (holds candidate) in
+  (match row with
+   | Notice_fills ->
+     (||) ((&&) ((&&) notice (negb pending)) fill_or_hold)
+       (match aired with
+        | A_continue -> false
+        | A_stop -> false
+        | A_silence ->
+          (match candidate with
+           | A_continue -> fills candidate
+           | A_stop -> fills candidate
+           | A_silence -> fills candidate
+           | A_ambience -> true
+           | A_opening -> fills candidate
+           | A_timed -> fills candidate
+           | A_queue -> fills candidate
+           | A_panel -> fills candidate
+           | A_report -> fills candidate
+           | A_song -> fills candidate
+           | A_news -> fills candidate
+           | A_read -> fills candidate)
+        | A_ambience -> false
+        | A_opening -> false
+        | A_timed -> false
+        | A_queue -> false
+        | A_panel -> false
+        | A_report -> false
+        | A_song -> false
+        | A_news -> false
+        | A_read -> false)
+   | Interlude_at_notice ->
+     (match aired with
+      | A_continue -> false
+      | A_stop -> false
+      | A_silence -> false
+      | A_ambience -> false
+      | A_opening -> false
+      | A_timed -> false
+      | A_queue -> false
+      | A_panel -> false
+      | A_report -> false
+      | A_song ->
+        (match obs.started with
+         | M_other -> false
+         | M_id -> false
+         | M_interlude ->
+           (match candidate with
+            | A_continue -> fill_or_hold
+            | A_stop -> fill_or_hold
+            | A_silence -> fill_or_hold
+            | A_ambience -> fill_or_hold
+            | A_opening -> fill_or_hold
+            | A_timed -> pending
+            | A_queue -> fill_or_hold
+            | A_panel -> fill_or_hold
+            | A_report -> fill_or_hold
+            | A_song -> fill_or_hold
+            | A_news -> fill_or_hold
+            | A_read -> fill_or_hold)
+         | M_news -> false)
+      | A_news -> false
+      | A_read -> false)
+   | Free_timed_minute ->
+     (match candidate with
+      | A_continue -> (&&) (crosses_minute w obs aired) fill_or_hold
+      | A_stop -> (&&) (crosses_minute w obs aired) fill_or_hold
+      | A_silence -> (&&) (crosses_minute w obs aired) fill_or_hold
+      | A_ambience -> (&&) (crosses_minute w obs aired) fill_or_hold
+      | A_opening -> (&&) (crosses_minute w obs aired) fill_or_hold
+      | A_timed ->
+        (match minute0 with
+         | MD_none -> (&&) (crosses_minute w obs aired) fill_or_hold
+         | MD_notice -> true
+         | MD_paid -> (&&) (crosses_minute w obs aired) fill_or_hold)
+      | A_queue -> (&&) (crosses_minute w obs aired) fill_or_hold
+      | A_panel -> (&&) (crosses_minute w obs aired) fill_or_hold
+      | A_report -> (&&) (crosses_minute w obs aired) fill_or_hold
+      | A_song -> (&&) (crosses_minute w obs aired) fill_or_hold
+      | A_news -> (&&) (crosses_minute w obs aired) fill_or_hold
+      | A_read -> (&&) (crosses_minute w obs aired) fill_or_hold)
+   | Reserve_deferred ->
+     (match aired with
+      | A_continue -> false
+      | A_stop -> false
+      | A_silence ->
+        (match candidate with
+         | A_continue -> false
+         | A_stop -> false
+         | A_silence -> false
+         | A_ambience -> false
+         | A_opening -> false
+         | A_timed -> false
+         | A_queue -> false
+         | A_panel -> false
+         | A_report -> false
+         | A_song -> true
+         | A_news -> false
+         | A_read -> false)
+      | A_ambience -> false
+      | A_opening -> false
+      | A_timed -> false
+      | A_queue -> false
+      | A_panel -> false
+      | A_report -> false
+      | A_song -> false
+      | A_news -> false
+      | A_read -> false)
+   | Music_cut_for_line ->
+     (match w.w_air with
+      | PL_nothing -> false
+      | PL_ambience -> false
+      | PL_opening -> false
+      | PL_queue -> false
+      | PL_panel -> false
+      | PL_song ->
+        (match candidate with
+         | A_continue ->
+           (match aired with
+            | A_continue -> false
+            | A_stop -> false
+            | A_silence -> false
+            | A_ambience -> false
+            | A_opening -> false
+            | A_timed -> false
+            | A_queue -> obs.cut
+            | A_panel -> obs.cut
+            | A_report -> false
+            | A_song -> false
+            | A_news -> false
+            | A_read -> false)
+         | A_stop -> false
+         | A_silence -> false
+         | A_ambience -> false
+         | A_opening -> false
+         | A_timed -> false
+         | A_queue -> false
+         | A_panel -> false
+         | A_report -> false
+         | A_song -> false
+         | A_news -> false
+         | A_read -> false)
+      | PL_timed -> false
+      | PL_news -> false
+      | PL_reading -> false
+      | PL_report -> false)
+   | Fill_while_panel_waits ->
+     (match w.w_panel with
+      | PA_none -> false
+      | PA_waiting ->
+        (&&)
+          ((||) notice
+            (match aired with
+             | A_continue -> false
+             | A_stop -> false
+             | A_silence -> false
+             | A_ambience -> false
+             | A_opening -> false
+             | A_timed -> false
+             | A_queue -> false
+             | A_panel -> false
+             | A_report -> true
+             | A_song -> false
+             | A_news -> false
+             | A_read -> false))
+          (match candidate with
+           | A_continue -> holds candidate
+           | A_stop -> holds candidate
+           | A_silence -> holds candidate
+           | A_ambience -> holds candidate
+           | A_opening -> holds candidate
+           | A_timed -> true
+           | A_queue -> holds candidate
+           | A_panel -> holds candidate
+           | A_report -> holds candidate
+           | A_song -> holds candidate
+           | A_news -> holds candidate
+           | A_read -> holds candidate)
+      | PA_answer_ready -> false
+      | PA_pickup -> false)
+   | Song_after_decline ->
+     (match w.w_panel with
+      | PA_none -> false
+      | PA_waiting -> false
+      | PA_answer_ready -> false
+      | PA_pickup ->
+        (match aired with
+         | A_continue -> false
+         | A_stop -> false
+         | A_silence -> false
+         | A_ambience -> false
+         | A_opening -> false
+         | A_timed -> false
+         | A_queue -> false
+         | A_panel -> false
+         | A_report -> false
+         | A_song -> holds candidate
+         | A_news -> false
+         | A_read -> false))
+   | Notices_after_answer ->
+     (match w.w_panel with
+      | PA_none -> false
+      | PA_waiting -> false
+      | PA_answer_ready -> false
+      | PA_pickup -> (&&) notice (holds candidate))
+   | Timed_waits_for_turn ->
+     (match candidate with
+      | A_continue -> false
+      | A_stop -> false
+      | A_silence -> false
+      | A_ambience -> false
+      | A_opening -> false
+      | A_timed ->
+        (match w.w_panel with
+         | PA_none -> w.w_listener
+         | PA_waiting -> true
+         | PA_answer_ready -> w.w_listener
+         | PA_pickup -> true)
+      | A_queue -> false
+      | A_panel -> false
+      | A_report -> false
+      | A_song -> false
+      | A_news -> false
+      | A_read -> false)
+   | Station_audio_for_listener ->
+     (&&)
+       ((&&) w.w_listener
+         ((||) notice
+           (match aired with
+            | A_continue -> false
+            | A_stop -> false
+            | A_silence -> false
+            | A_ambience -> false
+            | A_opening -> false
+            | A_timed -> false
+            | A_queue -> false
+            | A_panel -> false
+            | A_report -> false
+            | A_song -> true
+            | A_news -> false
+            | A_read -> false)))
+       (holds candidate)
+   | Timed_waits_for_news ->
+     (match candidate with
+      | A_continue -> false
+      | A_stop -> false
+      | A_silence -> false
+      | A_ambience -> false
+      | A_opening -> false
+      | A_timed ->
+        (match aired with
+         | A_continue -> false
+         | A_stop -> false
+         | A_silence -> false
+         | A_ambience -> false
+         | A_opening -> false
+         | A_timed -> false
+         | A_queue ->
+           (match w.w_head with
+            | HD_none -> false
+            | HD_ready ->
+              (match obs.started with
+               | M_other -> false
+               | M_id -> false
+               | M_interlude -> false
+               | M_news -> true)
+            | HD_continues -> false)
+         | A_panel -> false
+         | A_report -> false
+         | A_song -> false
+         | A_news -> false
+         | A_read -> false)
+      | A_queue -> false
+      | A_panel -> false
+      | A_report -> false
+      | A_song -> false
+      | A_news -> false
+      | A_read -> false)
+   | Turn_kept_for_request ->
+     (match aired with
+      | A_continue -> false
+      | A_stop -> false
+      | A_silence -> (&&) (negb w.w_listener) (fills candidate)
+      | A_ambience -> false
+      | A_opening -> false
+      | A_timed -> false
+      | A_queue -> false
+      | A_panel -> false
+      | A_report -> false
+      | A_song -> false
+      | A_news -> false
+      | A_read -> false)
+   | Opening_blocked ->
+     (match candidate with
+      | A_continue -> false
+      | A_stop -> false
+      | A_silence -> false
+      | A_ambience -> false
+      | A_opening ->
+        (match aired with
+         | A_continue -> false
+         | A_stop -> false
+         | A_silence -> true
+         | A_ambience -> false
+         | A_opening -> false
+         | A_timed -> true
+         | A_queue -> true
+         | A_panel -> false
+         | A_report -> false
+         | A_song -> false
+         | A_news -> false
+         | A_read -> false)
+      | A_timed -> false
+      | A_queue -> false
+      | A_panel -> false
+      | A_report -> false
+      | A_song -> false
+      | A_news -> false
+      | A_read -> false)
+   | Report_waits ->
+     (match candidate with
+      | A_continue -> false
+      | A_stop -> false
+      | A_silence -> false
+      | A_ambience -> false
+      | A_opening -> false
+      | A_timed -> false
+      | A_queue -> false
+      | A_panel -> false
+      | A_report ->
+        (match aired with
+         | A_continue -> false
+         | A_stop -> false
+         | A_silence -> obs.asked_ahead
+         | A_ambience -> false
+         | A_opening -> false
+         | A_timed -> obs.asked_ahead
+         | A_queue -> false
+         | A_panel -> false
+         | A_report -> false
+         | A_song -> obs.asked_ahead
+         | A_news -> false
+         | A_read -> false)
+      | A_song -> false
+      | A_news -> false
+      | A_read -> false)
+   | Notice_for_part ->
+     (match w.w_slot with
+      | SL_hosted -> false
+      | SL_reading -> (&&) notice (holds candidate)
+      | SL_hostless -> false)
+   | Book_first ->
+     (match aired with
+      | A_continue -> false
+      | A_stop -> false
+      | A_silence -> false
+      | A_ambience -> false
+      | A_opening -> false
+      | A_timed -> false
+      | A_queue -> false
+      | A_panel -> false
+      | A_report -> false
+      | A_song -> false
+      | A_news -> false
+      | A_read ->
+        (match candidate with
+         | A_continue -> false
+         | A_stop -> false
+         | A_silence -> false
+         | A_ambience -> false
+         | A_opening -> false
+         | A_timed -> false
+         | A_queue -> false
+         | A_panel -> false
+         | A_report -> true
+         | A_song -> true
+         | A_news -> true
+         | A_read -> false))
+   | Head_before_timed ->
+     (match candidate with
+      | A_continue -> false
+      | A_stop -> false
+      | A_silence -> false
+      | A_ambience -> false
+      | A_opening -> false
+      | A_timed ->
+        (match aired with
+         | A_continue -> false
+         | A_stop -> false
+         | A_silence -> false
+         | A_ambience -> false
+         | A_opening -> false
+         | A_timed -> false
+         | A_queue ->
+           (match w.w_head with
+            | HD_none -> false
+            | HD_ready -> true
+            | HD_continues -> false)
+         | A_panel -> false
+         | A_report -> false
+         | A_song -> false
+         | A_news -> false
+         | A_read -> false)
+      | A_queue -> false
+      | A_panel -> false
+      | A_report -> false
+      | A_song -> false
+      | A_news -> false
+      | A_read -> false)
+   | Edited_news_unused ->
+     (match candidate with
+      | A_continue -> false
+      | A_stop -> false
+      | A_silence -> false
+      | A_ambience -> false
+      | A_opening -> false
+      | A_timed -> false
+      | A_queue -> false
+      | A_panel -> false
+      | A_report -> false
+      | A_song -> false
+      | A_news ->
+        (match aired with
+         | A_continue -> false
+         | A_stop -> false
+         | A_silence -> true
+         | A_ambience -> false
+         | A_opening -> false
+         | A_timed -> true
+         | A_queue -> false
+         | A_panel -> false
+         | A_report -> false
+         | A_song -> false
+         | A_news -> false
+         | A_read -> false)
+      | A_read -> false))
+
+(** val explanations :
+    int -> world -> observation -> action -> action -> reason list **)
+
+let explanations served w obs aired candidate =
+  filter (describes (due_of served w.w_occurrence) w obs aired candidate)
+    all_reasons

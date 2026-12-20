@@ -641,6 +641,7 @@ val initial :
   t
 
 val active_inspector : t -> Nav.inspector option
+val inspected_tool : t -> string option
 val active_machine_view : t -> Runtime_store.machine_view option
 
 val drawer_queue :

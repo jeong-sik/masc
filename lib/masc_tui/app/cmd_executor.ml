@@ -1437,8 +1437,7 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_schedule_page { generation; _ }
   | Cmd.Get_schedule_history { generation; _ } ->
       scoped (Printf.sprintf "#schedule-%d" generation)
-  | Cmd.Get_tool_series _ -> scoped "#tool-series"
-  | Cmd.Get_tool_series_filtered _ -> scoped "#tool-series-filtered"
+  | Cmd.Get_tool_series _
   | Cmd.Get_planning | Cmd.Get_verifications _ | Cmd.Get_asks _
   | Cmd.Get_tool_approvals | Cmd.Get_gate_pending | Cmd.Get_artifacts _
   | Cmd.Get_workspace_file _ ->
@@ -2294,26 +2293,9 @@ let rec execute_get t ~epoch req =
                    ~decode:Wire_runtime.decode_exact_lane_runs)
             in
             Msg.Http_reply { epoch; reply }
-        | Cmd.Get_tool_series { bucket; since_hours = _ } ->
-            let reply =
-              Msg.Reply_tool_series
-                (fetch_and_decode_get t ~path
-                   ~decode:(Wire_runtime.decode_tool_series_chart ~bucket_width:bucket))
-            in
-            Msg.Http_reply { epoch; reply }
-        | Cmd.Get_tool_series_filtered { bucket; since_hours; tool } ->
-            let reply =
-              Msg.Reply_tool_series_summary
-                {
-                  tool;
-                  since_hours;
-                  result =
-                    fetch_and_decode_get t ~path
-                      ~decode:
-                        (Wire_runtime.decode_tool_series_summary_graphql
-                           ~bucket_width:bucket ?tool_filter:tool);
-                }
-            in
+        | Cmd.Get_tool_series query ->
+            let result = fetch_and_decode_get t ~path ~decode:(Tool_usage.decode query) in
+            let reply = Msg.Reply_tool_series { query; started_at = requested_at; result } in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_tools_catalog { keeper } ->
             let reply =

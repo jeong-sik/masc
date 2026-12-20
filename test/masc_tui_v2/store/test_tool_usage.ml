@@ -1,0 +1,165 @@
+open Masc_tui_core
+open Masc_tui_keymap
+open Masc_tui_protocol
+open Masc_tui_store
+
+let t0 = Clock.Mono.of_ns 1_000_000_000L
+let t1 = Clock.Mono.of_ns 2_000_000_000L
+let t2 = Clock.Mono.of_ns 3_000_000_000L
+
+let initial () =
+  let m = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:30 () in
+  { m with nav = { m.nav with workspace = Nav.Runtime }
+  ; runtime = Runtime_store.set_tab Nav.Runtime_tools_usage m.runtime }
+
+let summary ?tool ?(width = `Hour) ?(generated = 7200.) calls : Wire_runtime.tool_series_summary =
+  { tool_filter = tool; total_calls = calls; total_failures = 0; total_deferred = 0
+  ; p50_ms = Some 7.; p95_ms = Some 30.
+  ; failure_classes = { dependency_unavailable = 0; policy_rejection = 0;
+      runtime_failure = 0; workflow_rejection = 0; operator_cancelled = 0; unclassified = 0 }
+  ; series = { generated_at_unix = generated; bucket_width = width; utc_offset_min = 0
+      ; buckets =
+          [ { start_unix = 0.; activity = Series_active
+                { calls = calls - 1; failures = 0; deferred = 0; p95_ms = 30. } }
+          ; { start_unix = (if width = `Hour then 3600. else 86400.)
+            ; activity = Series_active { calls = 1; failures = 0; deferred = 0; p95_ms = 2. } } ] } }
+
+let apply ?(started_at = t0) ?(now = t1) (m : Model.t) query result =
+  fst (Update.step ~now m (Msg.Http_reply
+      { epoch = m.epoch; reply = Msg.Reply_tool_series {query; started_at; result} }))
+
+let live (m : Model.t) report =
+  fst (Update.step ~now:t1 m (Msg.Sse_event {epoch = m.epoch; event = Msg.Sse_tool_series report}))
+
+let error = Error (Msg.Http_error {status = 503; body = "unavailable"; api_error = None})
+let cycle (m : Model.t) = { m with runtime = Runtime_store.cycle_tools_window m.runtime }
+
+let check_calls label expected (slot : Tool_usage.slot) =
+  Alcotest.(check (option int)) label expected
+    (Option.map (fun (s : Wire_runtime.tool_series_summary) -> s.total_calls)
+       (Observed.to_option slot))
+
+let test_windows () =
+  let day = apply (initial ()) Tool_usage.daily (Ok (summary 100)) in
+  let week = cycle day in
+  check_calls "daily calls do not become weekly calls" None (Runtime_store.selected_tool_usage week.runtime);
+  let read = Tool_usage.selected week.runtime.tool_usage in
+  let weekly = apply week read (Ok (summary ~width:`Day 700)) in
+  let longer = cycle weekly in
+  check_calls "changing between daily buckets drops the old period" None
+    (Runtime_store.selected_tool_usage longer.runtime);
+  let current = Tool_usage.selected longer.runtime.tool_usage in
+  let newer = apply longer current (Ok (summary ~width:`Day 1450)) in
+  let late = apply (apply newer read error) read (Ok (summary ~width:`Day 750)) in
+  let held = Runtime_store.selected_tool_usage late.runtime in
+  check_calls "late success cannot replace a different window" (Some 1450) held;
+  Alcotest.(check bool) "late failure does not mark the current answer stale"
+    false (Observed.is_stale held);
+  let live = live late (summary ~generated:7210. 120) in
+  check_calls "a live daily summary leaves the fortnight intact" (Some 1450)
+    (Runtime_store.selected_tool_usage live.runtime);
+  check_calls "the next day view reuses the actual live total" (Some 120)
+    (Runtime_store.selected_tool_usage (cycle live).runtime)
+
+let test_detail () =
+  let base = initial () in
+  let selected = { base with nav = { base.nav with inspector = Some (Nav.Tool_inspector "new") } } in
+  let for_tool name = Option.get (Tool_usage.for_tool base.runtime.tool_usage name) in
+  let newer = apply selected (for_tool "new") (Ok (summary ~tool:"new" 40)) in
+  let old = for_tool "old" in
+  let late = apply (apply newer old error) old (Ok (summary ~tool:"old" 15)) in
+  let report = Tool_usage.detail ~tool:"new" late.runtime.tool_usage in
+  check_calls "the inspected tool owns the result" (Some 40) report;
+  Alcotest.(check bool) "a different tool cannot fail this read" false (Observed.is_stale report);
+  let week = cycle late in
+  check_calls "same tool, different period" None (Tool_usage.detail ~tool:"new" week.runtime.tool_usage);
+  Alcotest.(check bool) "empty inspector cannot read the fleet as a tool" true
+    (Option.is_none (Tool_usage.for_tool base.runtime.tool_usage " "))
+
+let test_order () =
+  let base = live (initial ()) (summary ~generated:7300. 100) in
+  let old = apply ~now:t2 base Tool_usage.daily (Ok (summary 65)) in
+  let stale_error = apply ~now:t2 old Tool_usage.daily error in
+  let m = live stale_error (summary ~generated:7290. 90) in
+  let report = Runtime_store.daily_tool_usage m.runtime in
+  check_calls "a superseded read or old stream cannot replace a newer answer" (Some 100) report;
+  Alcotest.(check bool) "the newer observation stays fresh" false (Observed.is_stale report);
+  let hero = Model.pulse_hero_metrics m in
+  Alcotest.(check (option (float 0.))) "the window p95 differs from its last bucket"
+    (Some 30.) (Observed.to_option hero.p95_latency_ms);
+  let failed = apply ~started_at:t1 ~now:t2 m Tool_usage.daily error in
+  let hero = Model.pulse_hero_metrics failed in
+  Alcotest.(check bool) "a current failure marks the held count stale" true
+    (Observed.is_stale hero.tool_calls_24h);
+  Alcotest.(check bool) "the latency retains the same observation time" true
+    (Option.equal Clock.Mono.equal (Some t1) (Observed.observed_at hero.p95_latency_ms))
+
+let test_service_order () =
+  let older = summary ~generated:7300. 100 in
+  let fresher = summary ~generated:7310. 120 in
+  let apply_report m report = apply ~now:t2 m Tool_usage.daily (Ok report) in
+  let read_first = live (apply_report (initial ()) fresher) older in
+  let live_first = apply_report (live (initial ()) older) fresher in
+  let late = apply ~started_at:t2 ~now:t2
+      (live (initial ()) fresher) Tool_usage.daily (Ok older) in
+  List.iter (fun (m : Model.t) ->
+    check_calls "the later server observation wins either delivery order" (Some 120)
+      (Runtime_store.daily_tool_usage m.runtime)) [read_first; live_first; late]
+
+let test_coalesced_order () =
+  let older = apply ~now:t2 (initial ()) Tool_usage.daily (Ok (summary 10)) in
+  (* The follow-up starts in the executor before the UI drains the first reply. *)
+  let newer = apply ~started_at:t1 ~now:t2 older Tool_usage.daily (Ok (summary ~generated:7300. 80)) in
+  check_calls "the follow-up owns the latest result" (Some 80)
+    (Runtime_store.daily_tool_usage newer.runtime);
+  let restored = apply ~started_at:t1 ~now:t2
+      (apply ~now:t2 (initial ()) Tool_usage.daily error) Tool_usage.daily (Ok (summary 100)) in
+  check_calls "a later read repairs the delayed failure" (Some 100)
+    (Runtime_store.daily_tool_usage restored.runtime)
+
+let key k = Msg.Key_event { key = k; mods = {ctrl = false; alt = false; shift = false} }
+
+let series_requests cmds =
+  Cmd.flatten cmds |> List.filter_map (function
+    | Cmd.Http_get { req = Cmd.Get_tool_series query; _ } -> Some query
+    | _ -> None)
+
+let test_selection () =
+  let select m = Update.step ~now:t1 m (key (Keymap.Input.Char "w")) in
+  let day = apply (initial ()) Tool_usage.daily (Ok (summary 100)) in
+  let week, cmds = select day in
+  let check_week request =
+    Alcotest.(check int) "the request spans the selected week" 168
+      (Tool_usage.hours request.Tool_usage.window)
+  in
+  (match series_requests cmds with
+   | [request] -> check_week request
+   | _ -> Alcotest.fail "expected one weekly aggregate");
+  Alcotest.(check bool) "an admitted read owns its empty slot" true
+    (Observed.is_loading (Runtime_store.selected_tool_usage week.runtime));
+  let shown = { day with nav = { day.nav with inspector = Some (Nav.Tool_inspector "bash") } } in
+  let named, cmds = select shown in
+  let query =
+    match List.find_opt (fun (q : Tool_usage.request) -> Option.is_some q.tool)
+            (series_requests cmds) with
+    | Some query -> query
+    | None -> Alcotest.fail "expected a tool-scoped read"
+  in
+  check_week query;
+  Alcotest.(check (option string)) "the query retains the inspected tool" (Some "bash") query.tool;
+  let closed, _ = Update.step ~now:t2 named (key Keymap.Input.Escape) in
+  let late = apply ~started_at:t1 ~now:t2 closed query (Ok (summary ~width:`Day ~tool:"bash" 60)) in
+  Alcotest.(check bool) "a closed read cannot stall the next inspection" true
+    (match Tool_usage.detail ~tool:"bash" late.runtime.tool_usage with
+     | Observed.Unreported -> true | _ -> false)
+
+let () =
+  let open Alcotest in
+  run "tool usage"
+    [ "ownership",
+      [ test_case "selected and daily windows" `Quick test_windows
+      ; test_case "the selected tool owns both outcomes" `Quick test_detail
+      ; test_case "shared endpoint order" `Quick test_service_order
+      ; test_case "executor order survives the UI drain" `Quick test_coalesced_order
+      ; test_case "window key and inspector closure" `Quick test_selection
+      ; test_case "an older read meets a newer live signal" `Quick test_order ] ]

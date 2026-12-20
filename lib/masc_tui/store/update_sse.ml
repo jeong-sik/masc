@@ -458,9 +458,7 @@ let reread_tool_metrics (m : Model.t) =
   let runtime =
     {
       m.runtime with
-      tool_series = Observed.invalidate m.runtime.tool_series;
-      tool_series_summary =
-        Observed.invalidate m.runtime.tool_series_summary;
+      tool_usage = Tool_usage.invalidate m.runtime.tool_usage;
       tool_quality = Observed.invalidate m.runtime.tool_quality;
       tools_catalog = Observed.invalidate m.runtime.tools_catalog;
       tools_dashboard = Observed.invalidate m.runtime.tools_dashboard;
@@ -478,17 +476,11 @@ let reread_tool_metrics (m : Model.t) =
         let surface_keeper =
           Runtime_store.selected_tools_surface_keeper ~keeper_names runtime
         in
-        let bucket, since_hours =
-          Runtime_store.tools_window_params runtime.tools_window
-        in
         let series_cmds =
-          if not (Int.equal since_hours 24) then
-            [
-              get_cmd e
-                (Cmd.Get_tool_series_filtered
-                   { bucket; since_hours; tool = None });
-            ]
-          else []
+          match Tool_usage.window runtime.tool_usage with
+          | Last_24h -> []
+          | Last_7d | Last_14d ->
+              [ get_cmd e (Cmd.Get_tool_series (Tool_usage.selected runtime.tool_usage)) ]
         in
         get_cmd e (Cmd.Get_tools_catalog { keeper = surface_keeper })
         :: series_cmds
@@ -1829,8 +1821,7 @@ let apply_sse_event ~now (m : Model.t) = function
       , [] )
   | Msg.Sse_tool_series summary ->
       let runtime =
-        Runtime_store.apply_live_tool_series_summary ~observed_at:now summary
-          m.runtime
+        Runtime_store.map_tool_usage (Tool_usage.publish ~observed_at:now summary) m.runtime
       in
       ({ m with runtime }, [])
 

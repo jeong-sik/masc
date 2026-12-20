@@ -1586,10 +1586,8 @@ let apply_move (m : Model.t) dir =
                     | _ -> Rect.empty
                   in
                   let buckets_n =
-                    match Observed.to_option m.runtime.tool_detail_series with
-                    | Some (tn, s) when String.equal tn tool_name ->
-                        List.length s.series.buckets
-                    | Some _ | None -> 0
+                    Tool_usage.bucket_count
+                      (Tool_usage.detail ~tool:tool_name m.runtime.tool_usage)
                   in
                   let max_scroll =
                     tool_series_buckets_max_scroll ~bp ~model:m

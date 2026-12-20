@@ -467,10 +467,9 @@ type http_reply =
       (Wire_runtime.runtime_probe_snapshot, http_error) result
   | Reply_exact_lane_runs of
       (Wire_runtime.exact_lane_run list, http_error) result
-  | Reply_tool_series of (Wire_runtime.tool_series, http_error) result
-  | Reply_tool_series_summary of {
-      tool : string option;
-      since_hours : int;
+  | Reply_tool_series of {
+      query : Tool_usage.request;
+      started_at : Clock.Mono.t;
       result : (Wire_runtime.tool_series_summary, http_error) result;
     }
   | Reply_tools_dashboard of {

@@ -127,7 +127,6 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_models_metrics _
   | Cmd.Get_runtime_probe _
   | Cmd.Get_tool_series _
-  | Cmd.Get_tool_series_filtered _
   | Cmd.Get_tool_quality _
   | Cmd.Get_skills
   | Cmd.Get_presets

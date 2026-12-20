@@ -130,12 +130,7 @@ type get_request =
     }
   | Get_runtime_probe of { force : bool }
   | Get_exact_lane_runs of { limit : int }
-  | Get_tool_series of { bucket : [ `Hour | `Day ]; since_hours : int }
-  | Get_tool_series_filtered of {
-      bucket : [ `Hour | `Day ];
-      since_hours : int;
-      tool : string option;
-    }
+  | Get_tool_series of Tool_usage.request
   | Get_tools_catalog of { keeper : string option }
   | Get_skills
   | Get_connectors

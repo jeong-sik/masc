@@ -122,12 +122,7 @@ type get_request =
     }
   | Get_runtime_probe of { force : bool }
   | Get_exact_lane_runs of { limit : int }
-  | Get_tool_series of { bucket : [ `Hour | `Day ]; since_hours : int }
-  | Get_tool_series_filtered of {
-      bucket : [ `Hour | `Day ];
-      since_hours : int;
-      tool : string option;
-    }
+  | Get_tool_series of Tool_usage.request
   | Get_tools_catalog of { keeper : string option }
   | Get_skills
   | Get_connectors
@@ -887,10 +882,7 @@ let get_request_path = function
       Wire_runtime.setup_login_status_path owner ~login_id
   | Get_runtime_probe { force } -> Wire_runtime.runtime_probe_path ~force ()
   | Get_exact_lane_runs { limit } -> Wire_runtime.exact_lane_runs_path ~limit
-  | Get_tool_series { bucket; since_hours } ->
-      Wire_runtime.tool_series_path ~bucket ~since_hours
-  | Get_tool_series_filtered { bucket; since_hours; tool } ->
-      Wire_runtime.tool_series_filtered_path ~bucket ~since_hours ?tool ()
+  | Get_tool_series query -> Tool_usage.path query
   | Get_tools_catalog { keeper } -> Wire_runtime.dashboard_tools_path ?keeper ()
   | Get_skills -> Wire_runtime.skills_path
   | Get_connectors -> Wire_runtime.connectors_path
@@ -1683,7 +1675,6 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_runtime_probe _
   | Get_exact_lane_runs _
   | Get_tool_series _
-  | Get_tool_series_filtered _
   | Get_tools_catalog _
   | Get_skills
   | Get_browser_lane

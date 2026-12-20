@@ -1146,6 +1146,11 @@ let reserve_first_reads ~now (m : Model.t) flat_cmds =
                        chat_histories =
                          Fleet_store.String_map.add keeper history
                            m.fleet.chat_histories } })
+         | Cmd.Get_tool_series query ->
+             let runtime =
+               Runtime_store.map_tool_usage (Tool_usage.reserve ~read query) m.runtime
+             in
+             { m with runtime }
          | Cmd.Get_keeper_sandbox { keeper } ->
              (* Refresh can invalidate the selection before this pass.
                 The authorized command still owns the response. *)
@@ -1312,6 +1317,12 @@ let step_unguarded ~now (m : Model.t) msg =
       if view_stream_changed then
         { next0 with freshness = { next0.freshness with view_stream = None } }
       else next0
+  in
+  let next =
+    if m.nav.inspector == next.nav.inspector
+       || Option.equal String.equal (Model.inspected_tool m) (Model.inspected_tool next)
+    then next
+    else { next with runtime = Runtime_store.map_tool_usage Tool_usage.leave_detail next.runtime }
   in
   let raw_final_cmds =
     if next == m then cmds

@@ -226,7 +226,6 @@ let has_get_health cmds =
               | Cmd.Get_runtime_probe _
               | Cmd.Get_exact_lane_runs _
               | Cmd.Get_tool_series _
-              | Cmd.Get_tool_series_filtered _
               | Cmd.Get_tools_catalog _
               | Cmd.Get_skills
               | Cmd.Get_connectors
@@ -3419,7 +3418,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
   Alcotest.(check bool) "Pulse fetches runtime/metrics" true
     (has_path Wire_runtime.runtime_metrics_path);
   Alcotest.(check bool) "Pulse fetches the tool series (GraphQL)" true
-    (has_path (Wire_runtime.tool_series_path ~bucket:`Hour ~since_hours:24));
+    (has_path (Tool_usage.path Tool_usage.daily));
   Alcotest.(check bool) "Pulse fetches candle/ledger (GraphQL)" true
     (has_path (Wire_work.candle_ledger_path ~limit:50 ()));
   (* 3. Sandbox fallback, Candle read failure and runtime metrics denial. *)
@@ -3516,10 +3515,32 @@ let test_v25_data_pipeline_and_settings_2pane () =
         ];
     }
   in
+  let ts_summary : Wire_runtime.tool_series_summary =
+    {
+      tool_filter = None;
+      total_calls = 120;
+      total_failures = 3;
+      total_deferred = 0;
+      p50_ms = None;
+      p95_ms = Some 640.;
+      failure_classes =
+        {
+          dependency_unavailable = 0;
+          policy_rejection = 0;
+          runtime_failure = 0;
+          workflow_rejection = 0;
+          operator_cancelled = 0;
+          unclassified = 3;
+        };
+      series = ts;
+    }
+  in
+  let series_reply =
+    Msg.Reply_tool_series
+      { query = Tool_usage.daily; started_at = t0; result = Ok ts_summary }
+  in
   let m3, _ =
-    Update.step ~now:t0 m2
-      (Msg.Http_reply
-         { epoch = m2.epoch; reply = Msg.Reply_tool_series (Ok ts) })
+    Update.step ~now:t0 m2 (Msg.Http_reply { epoch = m2.epoch; reply = series_reply })
   in
   let err_404 =
     Msg.Http_error { status = 404; body = "not found"; api_error = None }
@@ -3554,12 +3575,12 @@ let test_v25_data_pipeline_and_settings_2pane () =
   in
   let unavailable = update m4 (Msg.Reply_sandboxes
       (Ok (Wire_infra.Sandboxes_fleet_unavailable { message = "not available" }))) in
-  let revived = update unavailable (Msg.Reply_tool_series (Ok ts)) in
+  let revived = update unavailable series_reply in
   Alcotest.(check bool) "tool activity cannot overwrite a failed inventory read" true
     (Observed.is_failed revived.infra.sandboxes);
   let pending = update m4 (Msg.Reply_sandboxes (Ok Wire_infra.Sandboxes_fleet_pending)) in
   check_unmeasured "pending probes stay unmeasured after a tool read"
-    (update pending (Msg.Reply_tool_series (Ok ts)));
+    (update pending series_reply);
   check_unmeasured "a roster profile carries no measurements" m4;
   Alcotest.(check int) "Candle ledger 404 records its read failure" 1
     (Incidents.count m5.incidents);
@@ -3598,26 +3619,6 @@ let test_v25_data_pipeline_and_settings_2pane () =
   in
   Alcotest.(check bool) "the full page can remove a profile" true
     (Option.is_none (profile full));
-  let ts_summary : Wire_runtime.tool_series_summary =
-    {
-      tool_filter = None;
-      total_calls = 120;
-      total_failures = 0;
-      total_deferred = 0;
-      p50_ms = None;
-      p95_ms = None;
-      failure_classes =
-        {
-          dependency_unavailable = 0;
-          policy_rejection = 0;
-          runtime_failure = 0;
-          workflow_rejection = 0;
-          operator_cancelled = 0;
-          unclassified = 0;
-        };
-      series = ts;
-    }
-  in
   let series_seen, _ =
     Update.step ~now:t2 rebuilt
       (Msg.Sse_event { epoch = rebuilt.epoch; event = Msg.Sse_tool_series ts_summary })
@@ -3664,6 +3665,20 @@ let test_v25_data_pipeline_and_settings_2pane () =
       (Msg.Http_reply
          { epoch = m6.epoch; reply = Msg.Reply_models_metrics (Ok mm) })
   in
+  let counts usage =
+    let runtime = { m7.runtime with tool_usage = usage } in
+    let hero = Model.pulse_hero_metrics { m7 with runtime } in
+    Observed.to_option hero.tool_calls_24h, Observed.to_option hero.p95_latency_ms
+  in
+  let idle : Wire_runtime.tool_series_summary =
+    { ts_summary with total_calls = 0; total_failures = 0; p95_ms = None;
+      failure_classes = { ts_summary.failure_classes with unclassified = 0 };
+      series = { ts with buckets = [ { start_unix = 1795250000.; activity = Series_idle } ] } }
+  in
+  Alcotest.(check (pair (option int) (option (float 0.)))) "model entries do not measure tool calls"
+    (None, None) (counts Tool_usage.empty);
+  Alcotest.(check (pair (option int) (option (float 0.)))) "observed zero survives nonempty model metrics"
+    (Some 0, None) (counts (Tool_usage.publish ~observed_at:t1 idle Tool_usage.empty));
   let hero = Model.pulse_hero_metrics m7 in
   Alcotest.(check (option int)) "hero turns_24h = 10" (Some 10)
     (Observed.to_option hero.turns_24h);
@@ -24831,13 +24846,13 @@ let test_layer2_pane_scroll_nav_wayfinding () =
       base.runtime
       |> Runtime_store.set_tab Nav.Runtime_tools_usage
       |> Runtime_store.set_tools_subview Runtime_store.Tools_usage_calls
-      |> Runtime_store.apply_tool_series_summary ~observed_at:t0 summary
+      |> Runtime_store.map_tool_usage (Tool_usage.publish ~observed_at:t0 summary)
     in
     { base with nav = { base.nav with workspace = Nav.Runtime }; runtime }
   in
   let m_tu_dn, _ = step_k m_tools_usage (key Keymap.Input.Down) in
   Alcotest.(check bool)
-    "#5b: Tools_usage_calls scrolls using tool_series_summary even when tool_series is Unreported"
+    "#5b: Tools_usage_calls scrolls using the selected report"
     true (m_tu_dn.runtime.scroll_offset > 0);
   let m_tu_clamped = Update_nav.clamp_for_pane m_tu_dn in
   Alcotest.(check int)
@@ -24848,8 +24863,12 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:30 () in
     let runtime =
       base.runtime
-      |> Runtime_store.apply_tool_detail_series ~observed_at:t0 ~tool:"bash"
-           summary
+      |> Runtime_store.map_tool_usage (fun usage ->
+        let query = Option.get (Tool_usage.for_tool usage "bash") in
+        match Tool_usage.receive ~started_at:t0 ~observed_at:t0 ~inspector:(Some "bash")
+                query (Ok {summary with tool_filter = Some "bash"}) usage with
+        | Received next -> next
+        | Ignored | Failed _ -> Alcotest.fail "the inspected tool did not receive its report")
     in
     {
       base with
@@ -37781,66 +37800,6 @@ let () =
                 "transport-suspended tool reopens and settles on observer handoff"
                 true
                 (state_of "scope-1-block-1" = Fleet_store.Tool_settled);
-              (* 3. 7d tool series summary does not overwrite 24h baseline; live SSE updates 24h summary *)
-              let mk_summary calls : Wire_runtime.tool_series_summary =
-                {
-                  tool_filter = None;
-                  total_calls = calls;
-                  total_failures = 0;
-                  total_deferred = 0;
-                  p50_ms = None;
-                  p95_ms = None;
-                  failure_classes =
-                    {
-                      dependency_unavailable = 0;
-                      policy_rejection = 0;
-                      runtime_failure = 0;
-                      workflow_rejection = 0;
-                      operator_cancelled = 0;
-                      unclassified = 0;
-                    };
-                  series =
-                    {
-                      generated_at_unix = 1_795_254_000.0;
-                      bucket_width = `Hour;
-                      utc_offset_min = 0;
-                      buckets =
-                        [
-                          {
-                            start_unix = 1_795_250_400.0;
-                            activity =
-                              Wire_runtime.Series_active
-                                { calls; failures = 0; deferred = 0; p95_ms = 5.0 };
-                          };
-                        ];
-                    };
-                }
-              in
-              let s24 = mk_summary 10 in
-              let s7d = mk_summary 500 in
-              let s24_live = mk_summary 15 in
-              let rt_24 =
-                Runtime_store.apply_tool_series_summary ~update_24h:true
-                  ~observed_at:t0 s24 m0.runtime
-              in
-              let rt_7d =
-                Runtime_store.apply_tool_series_summary ~update_24h:false
-                  ~observed_at:t1 s7d rt_24
-              in
-              Alcotest.(check (option int))
-                "7d summary keeps 24h tool_series baseline intact" (Some 10)
-                (Option.map (fun (c, _, _) -> c)
-                   (Runtime_store.tool_series_totals rt_7d));
-              let rt_live =
-                Runtime_store.apply_live_tool_series_summary ~observed_at:t1
-                  s24_live rt_24
-              in
-              Alcotest.(check (option int))
-                "live 24h SSE updates tool_series_summary on 24h window"
-                (Some 15)
-                (Option.map
-                   (fun (s : Wire_runtime.tool_series_summary) -> s.total_calls)
-                   (Observed.to_option rt_live.tool_series_summary));
               (* 4. Tool_approval_mode_changed dispatches Get_tool_approval_modes *)
               let m_modes, cmds_modes =
                 Update.step ~now:t1 m0

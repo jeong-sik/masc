@@ -2982,49 +2982,18 @@ let apply_http_reply ~now (m : Model.t) reply =
                { x with exact_lane_runs = settle_failed_read x.exact_lane_runs })))
         ~source:(Health.Source_runtime "exact") ~ko:"교차 검증 레인 조회"
         ~en:"Exact lanes fetch" err
-  | Msg.Reply_tool_series (Ok series) ->
-      let runtime = Runtime_store.apply_tool_series ~observed_at:now series m.runtime in
-      ({ m with runtime }, [])
-  | Msg.Reply_tool_series (Error err) ->
-      read_err_reply
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_runtime (fun (x : Runtime_store.t) ->
-               { x with tool_series = settle_failed_read x.tool_series })))
-        ~source:(Health.Source_runtime "tools") ~ko:"도구 시계열 조회"
-        ~en:"Tool series fetch" err
-  | Msg.Reply_tool_series_summary { tool; since_hours; result = Ok summary } ->
-      let _, expected_hours =
-        Runtime_store.tools_window_params m.runtime.tools_window
-      in
-      let runtime =
-        match tool with
-        | Some t_name ->
-            if Int.equal since_hours expected_hours then
-              Runtime_store.apply_tool_detail_series ~observed_at:now
-                ~tool:t_name summary m.runtime
-            else m.runtime
-        | None ->
-            if Int.equal since_hours expected_hours then
-              Runtime_store.apply_tool_series_summary
-                ~update_24h:(Int.equal since_hours 24)
-                ~observed_at:now summary m.runtime
-            else m.runtime
-      in
-      let next = { m with runtime } in
-      (next, [])
-  | Msg.Reply_tool_series_summary { tool; since_hours = _; result = Error err } ->
-      read_err_reply
-        ~fail:
-          (fun { settle_failed_read } ->
-            (on_runtime (fun (x : Runtime_store.t) ->
-               match tool with
-               | Some _ ->
-                   { x with tool_detail_series = settle_failed_read x.tool_detail_series }
-               | None ->
-                   { x with tool_series_summary = settle_failed_read x.tool_series_summary })))
-        ~source:(Health.Source_runtime "tools") ~ko:"도구 시계열 요약 조회"
-        ~en:"Tool series summary fetch" err
+  | Msg.Reply_tool_series { query; started_at; result } ->
+      let inspector = Model.inspected_tool m in
+      let set usage (runtime : Runtime_store.t) = { runtime with tool_usage = usage } in
+      (match Tool_usage.receive ~started_at ~observed_at:now ~inspector query result
+               m.runtime.tool_usage with
+       | Ignored -> (m, [])
+       | Received usage -> ({ m with runtime = set usage m.runtime }, [])
+       | Failed (error, apply) ->
+           read_err_reply
+             ~fail:(fun { settle_failed_read } -> on_runtime (set (apply settle_failed_read)))
+             ~source:(Health.Source_runtime "tools") ~ko:"도구 시계열 조회"
+             ~en:"Tool series fetch" error)
   | Msg.Reply_tools_dashboard { keeper = req_keeper; result = Ok snap } ->
       if snap.is_warming then
         ( {

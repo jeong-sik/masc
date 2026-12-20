@@ -510,10 +510,12 @@ let test_a_read_reaches_the_declared_address_with_the_key_in_its_header () =
   let execution =
     completed
       (handle ~base_path ~transport
-         (read "list_things" ~arguments:(`Assoc [ ("account_id", `String "12/34") ]) ()))
+         (read "list_things" ~arguments:(`Assoc [ ("account_id", `String "12+34") ]) ()))
   in
+  (* A slash in a path argument is refused, so the value holds a plus, which
+     must reach the service escaped. *)
   check str "the address is the declaration's, with the argument encoded into its place"
-    "https://127.0.0.1:9/v2/accounts/12%2F34/things" (sent_address sent);
+    "https://127.0.0.1:9/v2/accounts/12%2B34/things" (sent_address sent);
   check str "one header: the key, under the declared name" ("Bearer " ^ key) (sent_header sent);
   check bool "the timeout is the attached services'" true
     (match List.rev !sent with
@@ -919,7 +921,7 @@ let test_a_retry_after_is_redacted_before_it_is_cut () =
   let transport, _sent = recording (fun () -> ok ~headers:[ ("Retry-After", String.make 60 'x' ^ key) ] 429 "") in
   let message = not_answered (handle ~base_path ~transport (read "whoami" ())) in
   check str "the key is scrubbed first, and only then is the value cut to 64 bytes"
-    ("The service answered 429 and asks to wait. It asks to wait: Retry-After " ^ String.make 60 'x' ^ "[REDA.")
+    ("The service answered 429 and asks to wait. It asks to wait: Retry-After " ^ String.make 60 'x' ^ "[RED.")
     message;
   check bool "no part of the key reaches the model's text" true
     (absent ~needle:(String.sub key 0 4) message && absent ~needle:(String.sub key 26 4) message)

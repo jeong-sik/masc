@@ -37,7 +37,7 @@ let error_to_string ~read error =
   | Dot_path_value name -> Printf.sprintf "the path argument %s must not be . or .." name
   | Not_one_segment name ->
     Printf.sprintf
-      "the path argument %s must be one segment of the path: it must not hold / or \\\\" name
+      "the path argument %s must be one segment of the path: it must not hold / or \\" name
 
 (* The first name an earlier one already has. *)
 let rec first_duplicate seen = function

@@ -70,12 +70,12 @@ let with_case f =
        let store = Lane_addon_store.create ~root:(Filename.concat base_path "lane-addons") in
        f ~sw ~net ~clock ~base_path ~store)
 
-let publish ?(lane_id = lane_id) ?(cli_slots = []) ?runtime_observations ~base_path targets =
+let publish ?(lane_id = lane_id) ?(cli_slots = []) ?runtime_observations ?supports_image_input ~base_path targets =
   ignore
     (F.publish_registry ~lane_id ?runtime_observations
        ~slot_ids:(List.map (fun (target : F.target_fixture) -> target.id) targets)
        ~official_clients:cli_slots
-       (F.resolver_snapshot ~source:base_path targets)
+       (F.resolver_snapshot ?supports_image_input ~source:base_path targets)
      : Runtime_exact_output_registry.t)
 
 let publish_responses ?body_timeouts ~base_path targets =
@@ -1027,6 +1027,49 @@ let counted_cli_runner () =
   in
   cli_calls, cli_runner
 
+let test_picture_review_uses_only_image_targets ~history () =
+  with_case (fun ~sw ~net ~clock ~base_path ~store ->
+    let server = F.start_server ~sw ~net ~clock (F.Reply (F.openai_response question)) in
+    let first = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC" in
+    let next = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" in
+    let cli_calls, cli_runner = counted_cli_runner () in
+    let runner = Server_lane_addon_exact.For_testing.runner ~base_path ~cli_runner in
+    let configure supports_image_input =
+      publish ~base_path ~supports_image_input ~cli_slots:[F.cli_primary_runtime]
+        [{F.id="reader"; base_url=server.base_url}] in
+    let run images =
+      let inline data = `Assoc ["data", `String data; "media_type", `String "image/png"] in
+      let messages =
+        history
+        @ [ `Assoc ["role", `String "user"; "text", `String "What moved?";
+                    "images", `List (List.map inline images)] ] in
+      run_request ~runner ~messages ~base_path ~store "reading" in
+    configure false;
+    (match run [first; next] with
+     | Exact.Not_final (Exact.Provider_refused (Exact.Provider_configuration_refused _)) -> ()
+     | _ -> fail "no target can see the images yet");
+    check int "no HTTP request without image input" 0 (F.post_count server);
+    configure true;
+    check bool "the original pictures can now be judged" true (answered_by (run [first; next]) <> None);
+    check bool "the answer is retained for the same pictures" true (answered_by (run [first; next]) <> None);
+    check bool "a changed picture needs a new request" true (run [first; first] = Exact.Final Exact.Request_id_reused);
+    check bool "a reversed pair needs a new request" true (run [next; first] = Exact.Final Exact.Request_id_reused);
+    check int "no text-only CLI substitute" 0 !cli_calls;
+    match F.request_bodies server with
+    | [body] ->
+      let open Yojson.Safe.Util in
+      let parts =
+        Yojson.Safe.from_string body |> member "messages" |> index (1 + List.length history)
+        |> member "content" |> to_list in
+      (match parts with
+       | caption :: pictures ->
+         check string "question" "What moved?" (caption |> member "text" |> to_string);
+         check (list string) "the provider receives both inline images in order"
+           (List.map (fun data -> "data:image/png;base64," ^ data) [first; next])
+           (List.map (fun part -> part |> member "image_url" |> member "url" |> to_string) pictures)
+       | [] -> fail "image turn missing")
+    | bodies -> failf "expected one HTTP request, got %d" (List.length bodies))
+
 (* A lane with only a CLI slot has nothing a conversation can use. The
    request stays open, and a configuration event can select a capable HTTP
    slot. The same request then answers without rewriting its retained body
@@ -1549,6 +1592,11 @@ let () =
         ; test_case "an off lane sends nothing" `Quick test_an_off_lane_sends_nothing
         ; test_case "the cli tail answers after the http slots" `Quick test_the_cli_tail_answers_after_the_http_slots
         ; test_case "HTTP preserves conversation roles" `Quick test_http_preserves_conversation_roles
+        ; test_case "picture evidence stays with the request through reconfiguration and replay" `Quick
+            (test_picture_review_uses_only_image_targets ~history:[])
+        ; test_case "earlier assistant history cannot hide later picture evidence" `Quick
+            (test_picture_review_uses_only_image_targets
+               ~history:[user "Check the next pair."; assistant "Ready."])
         ; test_case "CLI refuses assistant history before dispatch" `Quick test_cli_refuses_assistant_without_dispatch
         ; test_case "a conversation on a CLI lane waits for configuration" `Quick
             test_a_conversation_on_a_cli_lane_waits_for_configuration

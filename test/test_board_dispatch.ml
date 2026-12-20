@@ -2110,20 +2110,121 @@ let vote_signals_seen () =
   Board_dispatch.set_board_signal_hook (fun signal -> seen := signal :: !seen);
   fun () -> List.rev !seen
 
+let test_nonpublic_votes_schedule_maintenance () =
+  let module Persist = Masc_board_handlers.Board_core_persist in
+  let reader = Masc_board_handlers.Board_access.Operator in
+  let thread = get_created (Board_dispatch.create_post ~author:"owner"
+      ~content:"thread" ~visibility:Board.Internal ~post_kind:Board.Human_post ()) in
+  let post_id = Board.Post_id.to_string thread.id in
+  let reply = Result.get_ok (Board_dispatch.add_comment ~reader ~post_id
+      ~author:"reply-author" ~content:"reply" ()) in
+  let comment_id = Board.Comment_id.to_string reply.id in
+  let store = Board_dispatch.backend () in
+  let voter = "peer" and direction = Board.Down in
+  let scheduled vote =
+    (* A single sweep and flush can fill this test store's inbox. No
+       consumer runs here. Start each cast with all slots available. *)
+    while Option.is_some (Eio.Stream.take_nonblocking store.flusher_inbox) do () done;
+    Persist.reset_sweep_schedule_for_test store;
+    ignore (Result.get_ok (vote ()));
+    let sweep, flush = Persist.sweep_schedule_timestamps_for_test store in
+    sweep > 0., flush > 0.
+  in
+  let post = scheduled (fun () -> Board_dispatch.vote ~reader ~post_id ~voter ~direction) in
+  let comment = scheduled (fun () -> Board_dispatch.vote_comment ~reader ~comment_id ~voter ~direction) in
+  Alcotest.(check (pair (pair bool bool) (pair bool bool)))
+    "both votes reserve sweep and flush" ((true,true),(true,true)) (post,comment)
+
+let test_vote_stream_rechecks_visibility () =
+  let reader = Masc_board_handlers.Board_access.Operator in
+  let create visibility =
+    let post = get_created (Board_dispatch.create_post ~author:"first-owner"
+        ~content:"thread" ~visibility ~post_kind:Board.Human_post ()) in
+    Board.Post_id.to_string post.id
+  in
+  let internal = create Board.Internal and visible = create Board.Public in
+  let events = ref [] in
+  Board_dispatch.set_board_sse_hook (fun event -> events := event :: !events);
+  let cast post_id =
+    match Board_dispatch.vote ~reader ~voter:"worker" ~post_id ~direction:Board.Up with
+    | Ok _ -> ()
+    | Error e -> Alcotest.fail (Board.show_board_error e)
+  in
+  cast internal;
+  Alcotest.(check bool) "internal vote is redacted" true
+    (!events = [Board_dispatch.Board_changed]);
+  let removed = ref false in
+  Board_dispatch.set_board_signal_hook (fun { Board_dispatch.signal; _ } ->
+    match signal.kind with
+    | Board_dispatch.Board_vote_cast _ ->
+      let result = Board_dispatch.delete_post
+          ~authorization:Board.Operator_deletion ~post_id:visible in
+      removed := Result.is_ok result;
+      events := []
+    | _ -> ());
+  cast visible;
+  Alcotest.(check bool) "post deleted before public stream" true !removed;
+  Alcotest.(check bool) "removed post vote is redacted" true
+    (!events = [Board_dispatch.Board_changed])
+
+let test_vote_before_author_transfer () =
+  let module Hooks = Masc_board_handlers.Board_metrics_hooks in
+  let reader = Masc_board_handlers.Board_access.Operator in
+  let post = get_created (Board_dispatch.create_post ~author:"first-owner"
+      ~content:"original thread" ~visibility:Board.Public ~post_kind:Board.Human_post ()) in
+  let post_id = Board.Post_id.to_string post.id in
+  let observed = ref [] in
+  Board_dispatch.set_board_signal_hook (fun addressed ->
+    let signal = addressed.Board_dispatch.signal in
+    match signal.kind with
+    | Board_dispatch.Board_vote_cast vote ->
+      observed := (vote.target_author, signal.content) :: !observed
+    | _ -> ());
+  let quiet : Hooks.observer =
+    { observe_persist_lock_acquire_sec = ignore
+    ; observe_persist_lock_held_sec = ignore
+    ; inc_dispatch_flusher_start_outcome = (fun () -> ()) }
+  in
+  (* A second writer wins the interval after the vote releases persistence
+     and before its dispatcher runs. Perform the real edit at that boundary. *)
+  let transfer () =
+    Hooks.set_observer quiet;
+    match Board_dispatch.update_post ~post_id ~editor:"first-owner"
+            ~content:"transferred thread" ~new_author:"next-owner" () with
+    | Ok _ -> ()
+    | Error e -> Alcotest.fail (Board.show_board_error e)
+  in
+  Hooks.set_observer { quiet with observe_persist_lock_held_sec = (fun _ -> transfer ()) };
+  Fun.protect ~finally:(fun () -> Hooks.set_observer quiet) (fun () ->
+    match Board_dispatch.vote ~reader ~voter:"peer" ~post_id ~direction:Board.Up with
+    | Ok score -> Alcotest.(check int) "vote committed" 1 score
+    | Error e -> Alcotest.fail (Board.show_board_error e));
+  let current = Result.get_ok (Board_dispatch.get_post ~reader ~post_id) in
+  Alcotest.(check string) "the edit took effect" "next-owner" (Board.Agent_id.to_string current.author);
+  Alcotest.(check (list (pair string string))) "signal belongs to the vote's publication"
+    ["first-owner", "original thread"] !observed
+
 let test_board_signal_vote_cast_on_post () =
   let post =
     match
       Board_dispatch.create_post ~author:"vote-author" ~title:"Vote parent"
-        ~content:"vote parent content" ~post_kind:Board.Human_post ()
+        ~content:"vote parent content" ~visibility:Board.Public ~post_kind:Board.Human_post ()
     with
     | Error e -> Alcotest.fail (Board.Post_publication_failure.to_string e)
     | Ok post -> post
   in
   let post_id = Board.Post_id.to_string post.id in
+  let announced = ref [] in
+  Board_dispatch.set_board_sse_hook (function
+    | Board_dispatch.Post_voted { post_id; voter; _ } ->
+      announced := (post_id, voter) :: !announced
+    | _ -> ());
   let signals = vote_signals_seen () in
-  (match Board_dispatch.vote ~reader:Masc_board_handlers.Board_access.Operator ~voter:"voter-one" ~post_id ~direction:Board.Up with
+  (match Board_dispatch.vote ~reader:Masc_board_handlers.Board_access.Operator ~voter:"  voter-one " ~post_id:(" " ^ post_id ^ " ") ~direction:Board.Up with
    | Error e -> Alcotest.fail (Board.show_board_error e)
    | Ok _ -> ());
+  Alcotest.(check (list (pair string string))) "SSE uses the ledger identities"
+    [post_id, "voter-one"] !announced;
   (match signals () with
    | [ addressed ] ->
      let signal = addressed.Board_dispatch.signal in
@@ -2157,7 +2258,7 @@ let test_board_signal_vote_cast_on_comment_names_comment_author () =
   let post =
     match
       Board_dispatch.create_post ~author:"vote-post-author" ~title:"Comment vote parent"
-        ~content:"comment vote parent content" ~post_kind:Board.Human_post ()
+        ~content:"comment vote parent content" ~visibility:Board.Public ~post_kind:Board.Human_post ()
     with
     | Error e -> Alcotest.fail (Board.Post_publication_failure.to_string e)
     | Ok post -> post
@@ -2172,12 +2273,19 @@ let test_board_signal_vote_cast_on_comment_names_comment_author () =
     | Ok comment -> comment
   in
   let comment_id = Board.Comment_id.to_string comment.id in
+  let announced = ref [] in
+  Board_dispatch.set_board_sse_hook (function
+    | Board_dispatch.Comment_voted { comment_id; voter; _ } ->
+      announced := (comment_id, voter) :: !announced
+    | _ -> ());
   let signals = vote_signals_seen () in
   (match
-     Board_dispatch.vote_comment ~reader:Masc_board_handlers.Board_access.Operator ~voter:"voter-two" ~comment_id ~direction:Board.Down
+     Board_dispatch.vote_comment ~reader:Masc_board_handlers.Board_access.Operator ~voter:"  voter-two " ~comment_id:(" " ^ comment_id ^ " ") ~direction:Board.Down
    with
    | Error e -> Alcotest.fail (Board.show_board_error e)
    | Ok _ -> ());
+  Alcotest.(check (list (pair string string))) "SSE uses the ledger identities"
+    [comment_id, "voter-two"] !announced;
   match signals () with
   | [ addressed ] ->
     let signal = addressed.Board_dispatch.signal in
@@ -3899,6 +4007,12 @@ let () =
         (with_eio test_board_sse_reaction_changed);
       Alcotest.test_case "board signal reaction_changed resolves comment parent" `Quick
         (with_eio test_board_signal_reaction_changed_resolves_comment_parent);
+      Alcotest.test_case "internal votes schedule Board maintenance" `Quick
+        (with_eio test_nonpublic_votes_schedule_maintenance);
+      Alcotest.test_case "vote stream respects later deletion and nonpublic posts" `Quick
+        (with_eio test_vote_stream_rechecks_visibility);
+      Alcotest.test_case "a later authorship transfer cannot retarget the vote" `Quick
+        (with_eio test_vote_before_author_transfer);
       Alcotest.test_case "board signal vote_cast on post" `Quick
         (with_eio test_board_signal_vote_cast_on_post);
       Alcotest.test_case "board signal vote_cast on comment names comment author" `Quick

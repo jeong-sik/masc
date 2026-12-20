@@ -987,34 +987,62 @@ let emit_vote_board_signal ~target ~target_author ~voter ~direction
     ; audience = Board.audience_for_vote
     }
 
-let vote ~reader ~voter ~post_id ~direction =
+(* The Keeper signal describes the successful write. A hook can yield or
+   change the Board, so check visibility separately for the public stream. *)
+let announce_vote store (receipt : Board_voting.receipt) =
+  let target = Board_vote_key.target receipt.vote in
+  let voter = Board.Agent_id.to_string (Board_vote_key.voter receipt.vote) in
+  let target_author = Board.Agent_id.to_string receipt.target_author in
+  let direction = receipt.direction in
+  let id = Board.reaction_target_id_to_string target in
+  let signal_target, event =
+    match target with
+    | Board.Reaction_post_target _ ->
+      Vote_on_post id, Post_voted { post_id = id; voter; direction }
+    | Board.Reaction_comment_target _ ->
+      Vote_on_comment id, Comment_voted { comment_id = id; voter; direction }
+  in
+  (match receipt.parent with
+   | Some post ->
+     emit_vote_board_signal ~target:signal_target ~target_author ~voter ~direction post
+   | None ->
+     log_signal_skip ~op:"vote signal" ~read:"parent at publication" ~id
+       "parent unavailable");
+  let visibility =
+    match receipt.parent with
+    | Some { visibility = Board.Public; id = parent_id; _ } ->
+      let post_id = Board.Post_id.to_string parent_id in
+      (match target with
+       | Board.Reaction_post_target _ -> visibility_of_post store ~post_id
+       | Board.Reaction_comment_target _ ->
+         match Board.get_comment store ~comment_id:id with
+         | Ok comment when comment.post_id = parent_id -> visibility_of_post store ~post_id
+         | Ok _ | Error _ -> None)
+    | Some { visibility = (Unlisted | Internal | Direct); _ } | None -> None
+  in
+  emit_board_sse_event ~visibility event
+
+let dispatch_vote ~op ~target ~voter ~id cast =
+  let store = backend () in
   let result =
     let open Result.Syntax in
-    let store = backend () in
-    let* () = Board_write_target.prepare store (Post post_id) in
-        (match Board.vote store ~reader ~voter ~post_id ~direction with
-         | Ok _score as ok ->
-             (match Board.read_post store ~post_id with
-              | Ok post ->
-                  emit_vote_board_signal
-                    ~target:(Vote_on_post (Board.Post_id.to_string post.id))
-                    ~target_author:(Board.Agent_id.to_string post.author)
-                    ~voter ~direction post
-              | Error e ->
-                  log_signal_skip ~op:"vote signal" ~read:"read_post" ~id:post_id
-                    (Board_types.show_board_read_error e));
-             ok
-         | Error _ as err -> err)
+    let* () = Board_write_target.prepare store target in
+    cast store
   in
-  (match result with
-   | Ok _score ->
-       let store = backend () in
-       emit_board_sse_event ~visibility:(visibility_of_post store ~post_id)
-         (Post_voted { post_id; voter; direction })
-   | Error e ->
-       log_board_error ~op:"vote"
-         ~ids:(Printf.sprintf "post_id=%s voter=%s" post_id voter) e);
-  result
+  match result with
+  | Ok receipt ->
+    (* Maintain the source even when the notification needs no read. *)
+    Board_core_persist.maybe_sweep store;
+    announce_vote store receipt;
+    Ok receipt.score
+  | Error error as refused ->
+    log_board_error ~op ~ids:(Printf.sprintf "target=%s voter=%s" id voter) error;
+    refused
+
+let vote ~reader ~voter ~post_id ~direction =
+  dispatch_vote ~op:"vote" ~target:(Board_write_target.Post post_id)
+    ~voter ~id:post_id (fun store ->
+      Board_voting.vote store ~reader ~voter ~post_id ~direction)
 
 let current_vote_for_comment ~reader ~voter ~comment_id =
   let store = backend () in
@@ -1026,43 +1054,9 @@ let current_vote_for_comment ~reader ~voter ~comment_id =
     | Ok _ -> Board.current_vote_for_comment store ~voter ~comment_id
 
 let vote_comment ~reader ~voter ~comment_id ~direction =
-  let result =
-    let open Result.Syntax in
-    let store = backend () in
-    let* () = Board_write_target.prepare store (Comment comment_id) in
-        (match Board.vote_comment store ~reader ~voter ~comment_id ~direction with
-         | Ok _score as ok ->
-             (match Board.get_comment store ~comment_id with
-              | Error e ->
-                  log_signal_skip ~op:"comment vote signal" ~read:"get_comment"
-                    ~id:comment_id (Board_types.show_board_error e)
-              | Ok comment ->
-                  let post_id = Board.Post_id.to_string comment.post_id in
-                  (match Board.read_post store ~post_id with
-                   | Ok post ->
-                       emit_vote_board_signal
-                         ~target:
-                           (Vote_on_comment (Board.Comment_id.to_string comment.id))
-                         ~target_author:(Board.Agent_id.to_string comment.author)
-                         ~voter ~direction post
-                   | Error e ->
-                       log_signal_skip ~op:"comment vote signal" ~read:"read_post"
-                         ~id:post_id (Board_types.show_board_read_error e)));
-             ok
-         | Error _ as err -> err)
-  in
-  (match result with
-   | Ok _score ->
-       let store = backend () in
-       let visibility = match Board.get_comment store ~comment_id with
-         | Ok comment -> visibility_of_post store ~post_id:(Board.Post_id.to_string comment.post_id)
-         | Error _ -> None in
-       emit_board_sse_event ~visibility
-         (Comment_voted { comment_id; voter; direction })
-   | Error e ->
-       log_board_error ~op:"vote_comment"
-         ~ids:(Printf.sprintf "comment_id=%s voter=%s" comment_id voter) e);
-  result
+  dispatch_vote ~op:"vote_comment" ~target:(Board_write_target.Comment comment_id)
+    ~voter ~id:comment_id (fun store ->
+      Board_voting.vote_comment store ~reader ~voter ~comment_id ~direction)
 
 let post_for_reaction_target store ~target_type ~target_id =
   match target_type with

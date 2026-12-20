@@ -415,6 +415,12 @@ let run_best_effort
                              working)
                        with
                        | Ok () -> ()
+                       | Error detail
+                         when Keeper_librarian_context_recall.is_nothing_readable_error detail ->
+                         Log.Keeper.debug
+                           ~keeper_name:keeper_id
+                           "working context reference publication skipped (no readable pocket): %s"
+                           detail
                        | Error detail ->
                          Log.Keeper.warn
                            ~keeper_name:keeper_id

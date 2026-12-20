@@ -728,12 +728,84 @@ let test_undecodable_retained_record_does_not_stop_settlement () = with_store @@
   check (list bool) "removing a record that does not decode is reported, a settled one is not"
     [true; true; false] (List.map reported [alone; mixed; settled])
 
+let test_confirmed_empty_queue_settles_without_llm_and_keeps_pending_board_routing () =
+  with_store @@ fun base_path ->
+  let config = Workspace.default_config base_path in
+  ignore (Workspace.init config ~agent_name:None : string);
+  Fun.protect ~finally:(fun () -> Keeper_registry.For_testing.clear ()) @@ fun () ->
+  let keeper_name = "empty-queue-settle" in
+  let meta = Masc_test_deps.meta_of_json_fixture
+      (`Assoc ["name", `String keeper_name; "trace_id", `String ("trace-" ^ keeper_name)]) |> ok in
+  Keeper_meta_store.replace_snapshot config meta |> ok;
+  ignore (Keeper_registry.For_testing.register ~base_path keeper_name meta);
+  let chat_path = Keeper_chat_operation_store.path_for_keeper
+      ~keepers_runtime_dir:(Common.keepers_runtime_dir_of_base ~base_path) ~keeper_name in
+  Fs_compat.mkdir_p (Filename.dirname chat_path);
+  (match Keeper_chat_operation_store.open_or_create ~path:chat_path with
+   | Ok store -> ignore (Keeper_chat_operation_store.close store)
+   | Error error -> fail (Keeper_chat_operation_store.error_to_string error));
+  Keeper_event_queue_persistence.persist ~base_path ~keeper_name Keeper_event_queue.empty;
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  Fs_compat.mkdir_p keepers_dir;
+  let schedule_source : Context.source =
+    { reference = "event:ack-schedule:1"
+    ; content = Keeper_event_queue.stimulus_to_yojson
+        { post_id = "ack-schedule"
+        ; urgency = Normal
+        ; arrived_at = 10.
+        ; payload = Schedule_due
+            { occurrence_id = "ack-schedule"
+            ; schedule_instance_id = "inst-1"
+            ; schedule_id = "sched-1"
+            ; due_at = 10.
+            ; title = None
+            ; message = "old wake"
+            ; payload_digest = "digest-1"
+            ; result_delivery = None
+            }
+        }
+    } in
+  ignore (ok (Context.commit ~keepers_dir ~keeper_id:keeper_name ~expected_version:None
+      ~sources:[schedule_source] [pocket [schedule_source.reference] "OLD_SCHEDULE" ["follow up"]]));
+  let captured = Keeper_librarian_context_io.capture_with_queue_state ~base_path ~keepers_dir ~keeper_name in
+  check bool "empty live queues are confirmed empty before filtering" true captured.pending_queue_empty;
+  check bool "stored snapshot still has a pocket" true captured.stored_has_pockets;
+  check (result bool string) "settles stale pocket deterministically" (Ok true)
+    (Keeper_working_context_pass.For_testing.settle_confirmed_empty_if_needed
+       ~base_path ~keepers_dir ~keeper_name captured);
+  let after = ok (Context.read ~keepers_dir ~keeper_id:keeper_name) |> Option.get in
+  check int "stored pockets settled to empty" 0 (List.length after.pockets);
+  let board_stimulus : Keeper_event_queue.board_stimulus =
+    { kind = Post_created; author = "author"; title = "PENDING"; content = "BODY"
+    ; hearth = None; updated_at = Some 20.; audience = Audience_targets [keeper_name] } in
+  let pending_board : Keeper_event_queue.stimulus =
+    { post_id = "pending-board"; urgency = Normal; arrived_at = 20.
+    ; payload = Board_routing_pending board_stimulus } in
+  Keeper_event_queue_persistence.persist ~base_path ~keeper_name
+    (Keeper_event_queue.enqueue Keeper_event_queue.empty pending_board);
+  let pending_source =
+    match Keeper_registry_event_queue.pending_selections_result ~base_path keeper_name |> ok with
+    | [selection] -> Context.source_of_event selection
+    | selections -> fail (Printf.sprintf "expected one pending event, got %d" (List.length selections)) in
+  ignore (ok (Context.commit ~keepers_dir ~keeper_id:keeper_name
+      ~expected_version:(Some (Context.version after))
+      ~sources:[pending_source] [pocket [pending_source.reference] "KEEP_PENDING" []]));
+  let captured2 = Keeper_librarian_context_io.capture_with_queue_state ~base_path ~keepers_dir ~keeper_name in
+  check bool "withheld Board_routing_pending row prevents empty-queue settlement" false
+    captured2.pending_queue_empty;
+  check (result bool string) "does not erase stored pocket while Board row is pending" (Ok false)
+    (Keeper_working_context_pass.For_testing.settle_confirmed_empty_if_needed
+       ~base_path ~keepers_dir ~keeper_name captured2);
+  let preserved = ok (Context.read ~keepers_dir ~keeper_id:keeper_name) |> Option.get in
+  check int "pending pocket remains stored" 1 (List.length preserved.pockets)
+
 let () =
   Prompt_registry.set_markdown_dir (Masc_test_deps.source_path "config/prompts");
   run "Librarian working contexts"
   ["scenarios", [
     test_case "capture rechecks Direct readership and retained mixed contexts" `Quick test_capture_rechecks_direct_readers_and_retained_context;
     test_case "an undecodable retained record does not stop settlement" `Quick test_undecodable_retained_record_does_not_stop_settlement;
+    test_case "confirmed empty queue settles without LLM and keeps pending board routing" `Quick test_confirmed_empty_queue_settles_without_llm_and_keeps_pending_board_routing;
     test_case "source reassignment preserves distinct context identities" `Quick test_source_reassignment_does_not_collide_with_merged_identity;
     test_case "split source does not collide with an untouched context" `Quick test_split_source_does_not_collide_with_untouched_context;
     test_case "exact source retraction is atomic and preserves unaffected pockets" `Quick test_exact_source_retraction_preserves_and_reconsiders;

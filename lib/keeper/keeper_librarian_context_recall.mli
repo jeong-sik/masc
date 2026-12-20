@@ -8,6 +8,9 @@ val filename_suffix : string
 val path : keepers_dir:string -> keeper_name:string -> string
 val publish : base_path:string -> keepers_dir:string -> keeper_name:string ->
   Keeper_librarian_context.snapshot -> (unit, string) result
+val is_nothing_readable_error : string -> bool
+(** True when {!publish} returned its closed refusal because stored pockets
+    exist and none is readable by this Keeper now. *)
 (** Publish after a successful context commit, on the Librarian IO worker.
     The artifact is historical context: sources and execution progress must be
     revalidated before acting. Failure never changes original input authority.

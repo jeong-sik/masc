@@ -63,20 +63,35 @@ let with_current ~keepers_dir ~keeper_name (snapshot : Context.snapshot) publish
    the capture withholds from the Librarian are the ones withheld here. *)
 type shown =
   | Nothing_stored
-  | Nothing_readable
+  | Nothing_readable of { authority_unavailable : bool }
   | Readable of Context.snapshot
 
 let shown ~base_path ~keeper_name (snapshot : Context.snapshot) =
   match snapshot.pockets with
   | [] -> Nothing_stored
   | _ :: _ ->
-    let readable, _ =
+    let readable, withheld_reasons =
       Readership.shown (Readership.reader ~base_path ~keeper_name) snapshot in
     (match readable.pockets with
-     | [] -> Nothing_readable
+     | [] ->
+       let authority_unavailable =
+         List.exists
+           (function
+             | Readership.Schedule_history_unavailable
+             | Rejection_authority_unavailable -> true
+             | Board_source_unreadable
+             | Event_source_undecodable
+             | Invalid_event_time
+             | Invalid_verdict
+             | Superseded_rejection
+             | Schedule_superseded -> false)
+           withheld_reasons
+       in
+       Nothing_readable { authority_unavailable }
      | _ :: _ -> Readable readable)
 
 let nothing_readable = "no stored working context pocket is readable by this Keeper now"
+let is_nothing_readable_error detail = String.equal detail nothing_readable
 
 (* Unobserved sources cannot authorize next steps. The live Keeper receives
    admitted original inputs separately; this artifact supplies context only. *)
@@ -96,7 +111,7 @@ let publish ~base_path ~keepers_dir ~keeper_name (snapshot : Context.snapshot) =
   let* readable = match shown ~base_path ~keeper_name snapshot with
     | Nothing_stored -> Ok snapshot
     | Readable readable -> Ok readable
-    | Nothing_readable -> Error nothing_readable in
+    | Nothing_readable _ -> Error nothing_readable in
   let file = path ~keepers_dir ~keeper_name in
   let* body = artifact_body readable in
   try
@@ -161,7 +176,12 @@ let render_with ~before_retain ?(before_retire = fun () -> ())
   | Ok (Some current) ->
     match shown ~base_path ~keeper_name current with
     | Nothing_stored -> empty ()
-    | Nothing_readable -> unavailable nothing_readable
+    | Nothing_readable { authority_unavailable = true } -> unavailable nothing_readable
+    | Nothing_readable { authority_unavailable = false } ->
+      Log.Keeper.debug ~keeper_name
+        "working context recall unavailable (withheld by readership); original intake continues: %s"
+        nothing_readable;
+      notice Prompt_names.keeper_context_librarian_unavailable
     | Readable readable_context ->
       (* The body is managed guidance over the readable pockets. Guidance that
          does not render is an explicit Error, as it is for the notices, and

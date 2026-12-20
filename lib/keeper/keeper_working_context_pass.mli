@@ -80,4 +80,13 @@ module For_testing : sig
     -> unit
   (** Submit on the real memory lane and observe the selected owner without a
       provider call. *)
+
+  val settle_confirmed_empty_if_needed
+    :  base_path:string
+    -> keepers_dir:string
+    -> keeper_name:string
+    -> Keeper_librarian_context_io.captured
+    -> (bool, string) result
+  (** Settle a stored working context to empty when both authoritative pending
+      queues were read cleanly and hold zero entries. *)
 end

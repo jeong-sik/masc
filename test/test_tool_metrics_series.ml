@@ -967,7 +967,54 @@ let test_unreadable_store_is_not_an_empty_window () =
     insert_exn ~masc_root ~record_id:"after-repair" ~ts:utc_midnight
       ~tool_name:"read" ~disposition:"completed" 10.;
     let series = read_series_exn ~masc_root ~window () in
-    Alcotest.(check int) "the repaired store is observed" 1 series.total.call_count)
+    Alcotest.(check int) "the repaired store is observed" 1 series.total.call_count;
+    (* Read access may survive chmod for a privileged test runner. *)
+    let original = (Unix.stat path).st_perm in
+    Fun.protect ~finally:(fun () -> Unix.chmod path original) (fun () ->
+      Unix.chmod path 0;
+      match Unix.access path [ Unix.R_OK ] with
+      | () -> ()
+      | exception Unix.Unix_error (Unix.EACCES, _, _) -> check_broken ()))
+;;
+
+let test_store_follows_workspace_selection () =
+  with_masc_root (fun ~masc_root ->
+    let module Store = Tool_metrics_store in
+    let window =
+      window_exn ~since:utc_midnight ~until:(utc_midnight +. hour) ~width:S.Hour ~offset:0
+    in
+    let a = masc_root ^ "-a" and b = masc_root ^ "-b" in
+    let insert masc_root record_id =
+      insert_exn ~masc_root ~record_id ~ts:utc_midnight
+        ~tool_name:record_id ~disposition:"completed" 1.
+    in
+    let get = function Ok x -> x | Error e -> Alcotest.fail e in
+    let check_reads path expected =
+      let observed = Store.read_recent ~masc_root:path ~n:10 () |> get in
+      Alcotest.(check (list string)) "recent rows belong to the selected database"
+        expected (List.map (fun (row : Store.row) -> row.record_id) observed
+                  |> List.sort String.compare);
+      let summary = Store.summary ~masc_root:path |> get in
+      Alcotest.(check int) "summary uses the same file" (List.length expected) summary.entry_count;
+      let series = read_series_exn ~masc_root:path ~window () in
+      Alcotest.(check int) "series uses the same file" (List.length expected) series.total.call_count
+    in
+    insert a "first";
+    insert b "second";
+    insert b "third";
+    (* Switch the workspace link only. Both database files and all their
+       sidecars stay in place, including while connections are open. *)
+    Unix.symlink a masc_root;
+    Fun.protect ~finally:(fun () -> Unix.unlink masc_root) (fun () ->
+      check_reads masc_root [ "first" ];
+      let next = masc_root ^ "-next" in
+      Unix.symlink b next;
+      Unix.rename next masc_root;
+      check_reads masc_root [ "second"; "third" ];
+      insert masc_root "fourth";
+      check_reads masc_root [ "fourth"; "second"; "third" ];
+      check_reads a [ "first" ];
+      check_reads b [ "fourth"; "second"; "third" ]))
 ;;
 
 let sliding_exn ~span_s ~until ~width ~offset =
@@ -1173,6 +1220,8 @@ let () =
             test_snapshot_deadlines_follow_actual_filtered_rows
         ; Alcotest.test_case "a blocked store never returns an empty read" `Quick
             test_unreadable_store_is_not_an_empty_window
+        ; Alcotest.test_case "all readers and writes follow the workspace selection" `Quick
+            test_store_follows_workspace_selection
         ; Alcotest.test_case "missing store has only a bucket deadline" `Quick
             test_missing_store_observation_has_only_bucket_deadline
         ; Alcotest.test_case "read_series caches within deadline and invalidates on insert" `Quick

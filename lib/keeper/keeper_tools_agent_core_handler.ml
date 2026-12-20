@@ -185,10 +185,10 @@ let make_keeper_tool_handler
              ~deferred_kind:None)
         observe_execution_evidence;
       let output_text = Tool_result.message validation_result in
-      let duration_ms = 0 in
+      let duration_ms = Keeper_timing.integer_ms (Tool_result.duration_ms validation_result) in
       let disposition = Tool_result.string_of_disposition validation_result in
       let ts = Time_compat.now () in
-      let error_text = Tool_result.message validation_result in
+      let error_text = output_text in
       Keeper_registry.record_tool_use
         ~base_path:config.base_path
         meta.name

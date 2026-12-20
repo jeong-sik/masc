@@ -476,7 +476,7 @@ let violation_reason = function
   | Validation_raised _ -> "validation_exception"
 ;;
 
-let rejection_result (rejection : rejection) =
+let rejection_result ~start_time (rejection : rejection) =
   let class_ = violation_class rejection.violation in
   let data =
     match rejection.violation with
@@ -509,15 +509,13 @@ let rejection_result (rejection : rejection) =
        | None -> `Assoc base_data
        | Some schema -> `Assoc (("schema_shape", schema_shape_json schema) :: base_data))
   in
-  Tool_result.Failed
-    { Tool_result.effect_disposition = Tool_result.Effect_outcome_unknown
-    ; class_
-    ; message = rejection.message
-    ; data_source = Tool_result.Explicit_data data
-    ; metadata = None
-    ; tool_name = rejection.tool_name
-    ; duration_ms = 0.0
-    }
+  Tool_result.make_err
+    ~tool_name:rejection.tool_name
+    ~class_
+    ~start_time
+    ~effect_disposition:Tool_result.Proven_pre_effect
+    ~data
+    rejection.message
 ;;
 
 type argument_contract = Host_tool | Declared_schema | External_export

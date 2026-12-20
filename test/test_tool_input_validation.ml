@@ -108,6 +108,31 @@ let test_required_present () =
   | Reject r -> Alcotest.fail (Printf.sprintf "Expected Pass, got Reject: %s"
       (Yojson.Safe.to_string (Tool_result.data r)))
 
+let test_validation_is_before_the_tool_effect () =
+  let schema = make_schema ~required:["name"] ["name", "string"] in
+  let args = `Assoc [] in
+  let require_pre_effect name (result : Tool_result.result) = match result with
+    | Tool_result.Failed failure ->
+      Alcotest.(check string) "attributed to backend" name failure.tool_name;
+      Alcotest.(check bool) "handler did not start" true
+        (failure.effect_disposition = Tool_result.Proven_pre_effect);
+      Alcotest.(check bool) "finite measured interval" true
+        (Float.is_finite failure.duration_ms && failure.duration_ms >= 0.)
+    | Tool_result.Completed _ | Tool_result.Deferred _ ->
+      Alcotest.fail "missing field was admitted"
+  in
+  (match Tool_input_validation.validate_args ~schema ~name:"Visible"
+           ~internal_name:"internal" ~args () with
+   | Error result -> require_pre_effect "internal" result
+   | Ok _ -> Alcotest.fail "invalid descriptor input");
+  Tool_dispatch.clear_hooks ();
+  Fun.protect ~finally:Tool_dispatch.clear_hooks (fun () ->
+    Tool_input_validation.register_pre_hook ();
+    match Tool_dispatch.run_pre_hooks
+            ~schema:(Tool_dispatch.Host_schema (Some schema)) ~name:"internal" ~args with
+    | Some result, _ -> require_pre_effect "internal" result
+    | None, _ -> Alcotest.fail "invalid host input")
+
 let test_required_missing () =
   let schema = make_schema ~required:["name"; "workspace"] [("name", "string"); ("workspace", "string")] in
   let args = `Assoc [("name", `String "alice")] in
@@ -3000,6 +3025,8 @@ let () =
       Alcotest.test_case "oneOf distinguishes empty collections from absent fields" `Quick
         test_oneof_empty_array_presence;
       Alcotest.test_case "present" `Quick test_required_present;
+      Alcotest.test_case "validation precedes the tool effect" `Quick
+        test_validation_is_before_the_tool_effect;
       Alcotest.test_case "missing" `Quick test_required_missing;
       Alcotest.test_case "missing multiple" `Quick test_required_missing_multiple;
       Alcotest.test_case "no required fields" `Quick test_no_required_fields;

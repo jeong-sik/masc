@@ -750,6 +750,29 @@ describe('workspaces/infra', () => {
     ])
   })
 
+  it('opens runtime settings for a catalog failure with an existing Keeper assignment', async () => {
+    const navigateTo = vi.fn()
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (!isSandboxesFleetGqlUrl(String(input))) return jsonResponse({})
+      return sandboxesGqlResponse({
+        probe_state: { kind: 'fresh', measured_at_unix: 1_700_000_301 },
+        summary: { ssh_keepers: 0 },
+        ssh_unbound_keepers: [{
+          keeper: 'builder', backend: 'remote_ssh', binding_state: 'catalog_unavailable', remote_endpoint: 'team-dev',
+        }],
+        unobserved_reasons: [{ scope: 'remote_ssh_endpoints', reason: 'runtime.toml unavailable' }],
+      })
+    }) as typeof fetch
+    render(html`<${RoutedScreen} screen=${InfraWorkspace} subroute="sandboxes" onNavigate=${navigateTo} onInspect=${vi.fn()} />`, { container })
+    const table = () => container.querySelector('[data-testid="sandbox-ssh-unbound"]')
+    await vi.waitFor(() => expect(table()?.textContent).toContain('team-dev'))
+    expect(table()?.textContent).toContain('엔드포인트 설정을 읽지 못함')
+    const action = table()?.querySelector<HTMLButtonElement>('button.v2-sandbox-row-btn')
+    expect(action?.textContent).toContain('runtime.toml')
+    action?.click()
+    expect(navigateTo).toHaveBeenCalledWith('/observability/config')
+  })
+
   it('names the endpoint a Keeper asks for when the endpoint settings do not have it', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       if (!isSandboxesFleetGqlUrl(String(input))) return jsonResponse({})

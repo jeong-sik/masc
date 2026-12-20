@@ -329,7 +329,7 @@ let draw_sandbox_inspector_body ?(scroll = 0) ~grid ~(inner : Rect.t)
        | Infra_store.Entry_ssh_unbound u ->
            put_row
              (Say.resolve lang (Say.make ~ko:"백엔드" ~en:"Backend"))
-             (u.backend ^ " (unbound)");
+             u.backend;
            put_row
              ~value_style:(H.status_style ~theme Theme.Status_attention)
              (Say.resolve lang (Say.make ~ko:"바인딩" ~en:"Binding"))
@@ -908,6 +908,16 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
   (* Top 3 Peer Summary Cards *)
   (match inf.sandboxes with
    | Observed.Value { data = snap; _ } ->
+       let catalog_unavailable =
+         List.exists
+           (fun (reason : Wire_infra.unobserved_reason) ->
+              String.equal reason.scope "remote_ssh_endpoints")
+           snap.unobserved_reasons
+       in
+       let catalog_notice =
+         Say.resolve lang
+           (Say.make ~ko:"SSH 설정을 읽지 못함" ~en:"SSH catalog unavailable")
+       in
        let invalid_vols =
          List.filter
            (fun (g : Wire_infra.microvm_guest) -> volume_is_invalid g.volume)
@@ -1063,10 +1073,12 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
          end;
          (* Card 2: remote_ssh Shared Pools — real observed RTT, ZERO synthetic sparklines *)
          let ssh_badge =
-           if snap.ssh_unbound_keepers_count > 0 then
+           if catalog_unavailable then
+             H.make_badge ~glyph:Glyph.Warning_triangle ~tone:Theme.Status_attention catalog_notice
+           else if snap.ssh_unbound_keepers_count > 0 then
              H.make_badge ~glyph:Glyph.Warning_triangle
                ~tone:Theme.Status_attention
-               (Printf.sprintf "%d unbound" snap.ssh_unbound_keepers_count)
+               (Printf.sprintf "%d unresolved" snap.ssh_unbound_keepers_count)
            else
              H.make_badge ~glyph:Glyph.Live_healthy ~tone:Theme.Status_ok
                (Printf.sprintf "%d pools" snap.ssh_pools_count)
@@ -1074,7 +1086,8 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
          let i2 =
            Card.draw ~cache grid ~rect:c2 ~theme
              (H.card_spec ~badge:ssh_badge
-                (Printf.sprintf "remote_ssh Pools (%d)" snap.ssh_keepers_count))
+                (if catalog_unavailable then "remote_ssh Pools"
+                 else Printf.sprintf "remote_ssh Pools (%d)" snap.ssh_keepers_count))
            |> H.pad_content ~bp
          in
          if not (Rect.is_empty i2) then begin
@@ -1170,7 +1183,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
              ignore
                (H.put_clipped ~grid ~clip:i2 ~x:i2.x ~y:!y ~max_w:i2.w
                   ~style:(H.status_style ~theme Theme.Status_attention)
-                  (Printf.sprintf "%s %d unbound keepers"
+                  (Printf.sprintf "%s %d unresolved keepers"
                      (Glyph.to_utf8 Glyph.Warning_triangle)
                      snap.ssh_unbound_keepers_count))
          end;
@@ -1340,12 +1353,14 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                  snap.ssh_pools
              in
              let prefix =
-               Printf.sprintf "SSH(%d/%d): " snap.ssh_keepers_count
-                 snap.ssh_unbound_keepers_count
+               if catalog_unavailable then ""
+               else Printf.sprintf "SSH(%d/%d): " snap.ssh_keepers_count
+                      snap.ssh_unbound_keepers_count
              in
              let suffix = Printf.sprintf " · Docker %d" snap.docker_keepers_count in
              let pools_s =
-               if pool_tokens = [] then Glyph.to_utf8 Glyph.Missing_absent
+               if catalog_unavailable then catalog_notice
+               else if pool_tokens = [] then Glyph.to_utf8 Glyph.Missing_absent
                else String.concat " · " pool_tokens
              in
              let hs_opt = Wire_infra.host_storage_of_snapshot snap in
@@ -1646,7 +1661,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                       ("network", Table.text_cell "ssh");
                       ( "shim_acct"
                       , Table.text_cell ~fg:(Color.of_rgb theme.text_muted)
-                          ~attrs:Attr.italic "unbound" );
+                          ~attrs:Attr.italic (Glyph.to_utf8 Glyph.Missing_absent) );
                       ("fail24", fail_cell u.metrics_24h);
                     ];
                 }

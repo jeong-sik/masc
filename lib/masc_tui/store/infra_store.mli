@@ -117,15 +117,19 @@ type code_state = {
   git_scroll_offset : int;
 }
 
-type keeper_sandbox_read = {
+type sandbox_request
+
+type keeper_sandbox_read = private {
   observation : Wire_infra.keeper_sandbox_response Observed.t;
   retained : (Wire_infra.keeper_sandbox_response * Clock.Mono.t) option;
-  requested_at : Clock.Mono.t option;
-  invalidated_during_read : bool;
+  pending : sandbox_request option;
 }
-(** The latest settlement, a retained detail after a failed refresh, and the
-    dispatch time of the pending read. The invalidation flag carries a newer
-    sandbox dataset notification across that read's settlement. *)
+(** A read carries any later dataset invalidation and inventory transition
+    until it settles. A changed binding can confirm the same target or
+    contradict a late answer. *)
+
+val sandbox_requested_at : keeper_sandbox_read -> Clock.Mono.t option
+val sandbox_read_changed : keeper_sandbox_read -> bool
 
 (** The File inspector's read. Loading and failure belong to this file, so
     one file's state never shows under another file's title. *)
@@ -199,7 +203,7 @@ val sandbox_snapshot : t -> Wire_infra.sandboxes_snapshot option
 val fleet_sandbox_for : keeper:string -> t -> sandbox_entry option
 val resolve_sandbox :
   keeper:string -> t -> (sandbox_entry * sandbox_fallback_source option) option
-(** Prefer the named detail, then the matching inventory entry. The source is
+(** Prefer the newest measured detail, favoring the named read on ties. The source is
     present when the inventory supplied the row. *)
 
 val apply_sandboxes :

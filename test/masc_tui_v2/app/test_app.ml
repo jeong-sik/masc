@@ -3035,7 +3035,7 @@ let sandbox_outcome ~requested ~returned typename =
       ~current_response:(200, body) { model with infra }
   in
   let read = Infra_store.keeper_sandbox_read_for ~keeper:requested settled.infra in
-  Alcotest.(check bool) "request settled" true (Option.is_none read.requested_at);
+  Alcotest.(check bool) "request settled" true (Option.is_none read.pending);
   read.observation
 
 let test_keeper_sandbox_typed_outcomes () =
@@ -3099,7 +3099,7 @@ let test_keeper_sandbox_current_epoch_survives_late_reply () =
   let settled = settle_sandbox_after_late_reply ~req:(Cmd.Get_keeper_sandbox { keeper }) ~current_response:(200, body) pending in
   let read = Infra_store.keeper_sandbox_read_for ~keeper settled.infra in
   Alcotest.(check bool) "the late old failure cannot strand the new read" true
-    (Option.is_none read.requested_at
+    (Option.is_none read.pending
      && Option.exists (fun (detail : Masc_tui_protocol.Wire_infra.keeper_sandbox_response) ->
          String.equal detail.keeper keeper) (Observed.to_option read.observation))
 

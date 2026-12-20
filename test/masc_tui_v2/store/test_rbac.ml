@@ -872,15 +872,37 @@ let test_dual_mode_keepers_and_account_flows () =
              (function Cmd.Get_keepers_roster -> true | _ -> false)
              cmds_pk));
 
-  (* Pane 0 [']'] on Fleet_personal cycles fleet_mode to Fleet_companies and fetches operator roster *)
-  let m_pk_p0 = { m_pk with nav = { m_pk.nav with pane_index = 0 } } in
-  let m_fleet, cmds_fleet =
-    Update.step ~now:t0 m_pk_p0 (Msg.Key_event (char_key "]"))
+  (* The account overlay was opened on Pulse. The operator roster request
+     belongs to this epoch even while the personal pane is selected. *)
+  let requests_roster = has_get_req (function Cmd.Get_keepers_roster -> true | _ -> false) in
+  let check_operator_read label (m : Model.t) key =
+    let enter state = Update.step ~now:t0 state (Msg.Key_event (char_key key)) in
+    let entered, commands = enter m in
+    Alcotest.(check bool) (label ^ " selects Fleet companies") true
+      (Nav.equal_keepers_fleet_mode entered.fleet.fleet_mode Nav.Fleet_companies);
+    Alcotest.(check bool) (label ^ " shares the authorized Pulse request") true
+      (requests_roster cmds_acct && Observed.is_loading entered.fleet.keepers
+       && not (requests_roster commands));
+    let roster : Wire_fleet.keepers_roster =
+      { keepers = []; unreadable = []; declared = [] }
+    in
+    let settled, _ =
+      Update.step ~now:t1 entered
+        (Msg.Http_reply
+           { epoch = m_acct.epoch;
+             reply = Msg.Reply_keepers_roster
+               { started_at = t0; result = Ok (roster, None, Some "operator") } })
+    in
+    Alcotest.(check bool) (label ^ " accepts the operator answer") true
+      (Observed.is_value settled.fleet.keepers);
+    let cold, commands =
+      enter { m with fleet = { m.fleet with keepers = Observed.unreported } }
+    in
+    Alcotest.(check bool) (label ^ " requests the missing operator roster") true
+      (requests_roster commands && Observed.is_loading cold.fleet.keepers)
   in
-  Alcotest.(check bool) "pane 0 ] cycles Fleet_personal -> Fleet_companies" true
-    (Nav.equal_keepers_fleet_mode m_fleet.fleet.fleet_mode Nav.Fleet_companies);
-  Alcotest.(check bool) "Fleet_companies fetches operator Get_keepers_roster" true
-    (has_get_req (function Cmd.Get_keepers_roster -> true | _ -> false) cmds_fleet);
+  let m_pk_p0 = { m_pk with nav = { m_pk.nav with pane_index = 0 } } in
+  check_operator_read "pane 0 ]" m_pk_p0 "]";
 
   (* Pane 1 [']'] on Fleet_personal cycles personal keeper conversations without leaving Fleet_personal *)
   let pk_list =
@@ -978,15 +1000,7 @@ let test_dual_mode_keepers_and_account_flows () =
              true
          | _ -> false)
        cmds_compact_current);
-  let m_compact_fleet, cmds_compact_fleet =
-    Update.step ~now:t0 m_compact_current (Msg.Key_event (char_key "F"))
-  in
-  Alcotest.(check bool) "compact F selects Fleet companies" true
-    (Nav.equal_keepers_fleet_mode m_compact_fleet.fleet.fleet_mode
-       Nav.Fleet_companies);
-  Alcotest.(check bool) "compact F requests the operator roster" true
-    (has_get_req (function Cmd.Get_keepers_roster -> true | _ -> false)
-       cmds_compact_fleet);
+  check_operator_read "compact F" m_compact_current "F";
 
   (* Runtime token swap: [t] -> type -> [Enter] emits Set_bearer_token, wipes draft, re-probes /health *)
   let m_tok_edit, _ =

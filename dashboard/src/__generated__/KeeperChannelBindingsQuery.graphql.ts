@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<bd1af2036aac3efd898d514ee9d0c73a>>
+ * @generated SignedSource<<a669c193e9d548a1f8b1f792cb470133>>
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,7 @@
 // @ts-nocheck
 
 import { ConcreteRequest } from 'relay-runtime';
-export type GateConnectorConnection = "CONNECTED" | "CONNECTED_UNAVAILABLE" | "DISCONNECTED" | "OFFLINE" | "STALE" | "%future added value";
+export type GateConnectorConnectionState = "CONNECTED" | "CONNECTED_UNAVAILABLE" | "DISCONNECTED" | "OFFLINE" | "STALE" | "%future added value";
 export type GateConnectorSlackAppPhase = "CLOSED" | "OPEN" | "REFUSED" | "VERIFYING" | "%future added value";
 export type GateConnectorTargetKind = "CHANNEL" | "SERVER" | "%future added value";
 export type KeeperChannelBindingsQuery$variables = Record<PropertyKey, never>;
@@ -28,7 +28,7 @@ export type KeeperChannelBindingsQuery$data = {
       // value in case none of the concrete values match.
       readonly __typename: "%other";
     } | null | undefined;
-    readonly connection: GateConnectorConnection;
+    readonly connection: GateConnectorConnectionState;
     readonly connectorId: string;
     readonly displayName: string;
     readonly gateway: {

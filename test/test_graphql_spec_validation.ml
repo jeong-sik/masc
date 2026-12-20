@@ -282,9 +282,30 @@ let test_introspection_meta_validation () =
   let json = Yojson.Safe.from_string resp.body in
   Alcotest.(check bool) "Playground IntrospectionQuery has no errors" true
     (member "errors" json = `Null);
+  let schema = json |> member "data" |> member "__schema" in
   Alcotest.(check string) "Playground IntrospectionQuery queryType.name" "Query"
-    (json |> member "data" |> member "__schema" |> member "queryType"
-     |> member "name" |> to_string)
+    (schema |> member "queryType" |> member "name" |> to_string);
+  (* Relay reserves the Connection suffix for paginated objects. Reuse the
+     complete introspection response, including types outside the dashboard. *)
+  schema |> member "types" |> to_list |> List.iter (fun typ ->
+    let name = typ |> member "name" |> to_string in
+    if String.ends_with ~suffix:"Connection" name then begin
+      Alcotest.(check string) (name ^ " kind") "OBJECT" (typ |> member "kind" |> to_string);
+      let field_type key =
+        typ |> member "fields" |> to_list
+        |> List.find_opt (fun field -> member "name" field = `String key)
+        |> function
+        | Some field -> member "type" field
+        | None -> Alcotest.failf "%s lacks %s" name key
+      in
+      let edges = field_type "edges" in
+      let list_type = if member "kind" edges = `String "NON_NULL" then member "ofType" edges else edges in
+      Alcotest.(check string) (name ^ ".edges") "LIST" (member "kind" list_type |> to_string);
+      let info = field_type "pageInfo" in
+      Alcotest.(check string) (name ^ ".pageInfo required") "NON_NULL" (member "kind" info |> to_string);
+      Alcotest.(check string) (name ^ ".pageInfo") "PageInfo"
+        (info |> member "ofType" |> member "name" |> to_string)
+    end)
 
 (* 3. GraphQL October 2021 §6.1.2 runtime variable coercion *)
 let test_section_6_variable_coercion () =

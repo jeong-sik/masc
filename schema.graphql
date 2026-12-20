@@ -1557,7 +1557,7 @@ type GateApprovalQueueUnavailable {
 type GateConnector {
   connectorId: String!
   displayName: String!
-  connection: GateConnectorConnection!
+  connection: GateConnectorConnectionState!
   error: String
   bindings: GateConnectorBindings
   gateway: GateConnectorGateway
@@ -1598,7 +1598,7 @@ type GateConnectorConfigState {
   reason: String
 }
 
-enum GateConnectorConnection {
+enum GateConnectorConnectionState {
   CONNECTED
   CONNECTED_UNAVAILABLE
   DISCONNECTED
@@ -2935,7 +2935,7 @@ type KeeperGroupsUnavailable {
   detail: String!
 }
 
-type KeeperIdentityConnection {
+type KeeperIdentityAttachment {
   providerId: String!
   providerLabel: String!
   state: KeeperIdentityConnectionState!
@@ -2950,7 +2950,7 @@ enum KeeperIdentityConnectionState {
 
 type KeeperIdentityConnections {
   keeper: String!
-  connections: [KeeperIdentityConnection!]!
+  connections: [KeeperIdentityAttachment!]!
 }
 
 type KeeperLastFailure {

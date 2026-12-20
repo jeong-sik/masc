@@ -135,7 +135,7 @@ let make_field ~read =
            all_state_kinds)
   in
   let connection_typ =
-    Schema.obj "KeeperIdentityConnection"
+    Schema.obj "KeeperIdentityAttachment"
       ~fields:
         [ Schema.field "providerId"
             ~typ:(Schema.non_null Schema.string)

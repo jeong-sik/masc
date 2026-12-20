@@ -15,6 +15,12 @@ from clock_decider import Unanswered
 from clock_model import Action, Air, Deadline, Head, Occurrence, Panel, Refusal, Regime, Slot, World, decode
 
 
+def crosses_timed_minute(world: World, bound: Deadline, choice: Action) -> bool:
+    """The time-dependent part of §6.1 used both when recording and when reading a choice."""
+    length = world.song if choice is Action.SONG else world.part if choice is Action.READ else None
+    return bound is Deadline.TIMED_MINUTE and length is not None and length > world.left
+
+
 @dataclass(frozen=True, slots=True)
 class Started:
     """What the Python clock started, as the shadow named it."""

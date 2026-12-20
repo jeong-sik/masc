@@ -839,22 +839,24 @@ let test_dashboard_delete_preserves_applied_pending_and_refused () =
 let test_board_write_routes_reject_foreign_workspace () =
   with_authenticated_activity_router
     ~prefix:"board-write-workspace-"
-  @@ fun ~fx:_ ~base_path ~config ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor ~admin_get:_ ~admin_post ~worker:_ ~worker_actor:_ ->
+  @@ fun ~fx:_ ~base_path ~config ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor ~admin_get:_ ~admin_post ~worker ~worker_actor:_ ->
   with_board_store ~base_path @@ fun () ->
   let expected root = `Assoc
       [ "base_path", `String (Unix.realpath config.Masc.Workspace.base_path)
       ; "masc_root", `String root ] in
   let current = expected (Unix.realpath (Masc.Workspace.masc_dir config)) in
-  let post path workspace fields =
-    dispatch_json ~router ~headers:admin_post ~path ~extra_headers:[]
+  let post ?(headers = admin_post) path workspace fields =
+    dispatch_json ~router ~headers ~path ~extra_headers:[]
       ~body:(Yojson.Safe.to_string (`Assoc (("expected_workspace", workspace) :: fields))) () in
-  let status, _ = post "/api/v1/tools/masc_board_post" current
+  (* Seed post and comment as [worker] so [admin_post]'s vote checks below are
+     peer votes rather than self-votes rejected under #61096. *)
+  let status, _ = post ~headers:worker "/api/v1/tools/masc_board_post" current
       [ "title", `String "workspace seed"; "body", `String "seed" ] in
   check int "matching workspace creates post" 201 status;
   let seed = match board_post_by_title "workspace seed" with
     | Some post -> post | None -> fail "seed post missing" in
   let post_id = Masc.Board.Post_id.to_string seed.id in
-  let status, _ = post "/api/v1/tools/masc_board_comment" current
+  let status, _ = post ~headers:worker "/api/v1/tools/masc_board_comment" current
       [ "post_id", `String post_id; "content", `String "workspace seed comment" ] in
   check int "matching workspace creates comment" 201 status;
   let comment_id = match Masc.Board_dispatch.get_comments ~reader:Masc_board_handlers.Board_access.Operator ~post_id with
@@ -1037,8 +1039,10 @@ let test_board_write_routes_use_authenticated_actor () =
   let comment_id = Masc.Board.Comment_id.to_string comment.id in
   check string "comment author" admin_actor
     (Masc.Board.Agent_id.to_string comment.author);
+  (* Cast votes as [worker] on [admin_actor]'s post and comment because #61096
+     rejects self-votes. *)
   let status, _ =
-    post_json "/api/v1/tools/masc_board_vote"
+    post_json ~headers:worker "/api/v1/tools/masc_board_vote"
       [ "post_id", `String post_id
       ; "direction", `String "up"
       ; "voter", `String "forged-body-actor"
@@ -1046,7 +1050,7 @@ let test_board_write_routes_use_authenticated_actor () =
   in
   check int "post vote accepted" 200 status;
   let status, _ =
-    post_json "/api/v1/tools/masc_board_comment_vote"
+    post_json ~headers:worker "/api/v1/tools/masc_board_comment_vote"
       [ "comment_id", `String comment_id
       ; "direction", `String "down"
       ; "voter", `String "forged-body-actor"
@@ -1054,7 +1058,7 @@ let test_board_write_routes_use_authenticated_actor () =
   in
   check int "comment vote accepted" 200 status;
   (match
-     Masc.Board_dispatch.current_vote_for_post ~reader:Masc_board_handlers.Board_access.Operator ~voter:admin_actor ~post_id
+     Masc.Board_dispatch.current_vote_for_post ~reader:Masc_board_handlers.Board_access.Operator ~voter:worker_actor ~post_id
    with
    | Ok (Some Masc.Board.Up) -> ()
    | Ok (Some Masc.Board.Down) | Ok None -> fail "canonical post vote was not stored"
@@ -1066,8 +1070,14 @@ let test_board_write_routes_use_authenticated_actor () =
    | Ok (Some _) -> fail "forged header actor owns the post vote"
    | Error error -> fail (Masc.Board.show_board_error error));
   (match
+     Masc.Board_dispatch.current_vote_for_post ~reader:Masc_board_handlers.Board_access.Operator ~voter:"forged-body-actor" ~post_id
+   with
+   | Ok None -> ()
+   | Ok (Some _) -> fail "forged body actor owns the post vote"
+   | Error error -> fail (Masc.Board.show_board_error error));
+  (match
      Masc.Board_dispatch.current_vote_for_comment ~reader:Masc_board_handlers.Board_access.Operator
-       ~voter:admin_actor
+       ~voter:worker_actor
        ~comment_id
    with
    | Ok (Some Masc.Board.Down) -> ()
@@ -1080,6 +1090,14 @@ let test_board_write_routes_use_authenticated_actor () =
    with
    | Ok None -> ()
    | Ok (Some _) -> fail "forged header actor owns the comment vote"
+   | Error error -> fail (Masc.Board.show_board_error error));
+  (match
+     Masc.Board_dispatch.current_vote_for_comment ~reader:Masc_board_handlers.Board_access.Operator
+       ~voter:"forged-body-actor"
+       ~comment_id
+   with
+   | Ok None -> ()
+   | Ok (Some _) -> fail "forged body actor owns the comment vote"
    | Error error -> fail (Masc.Board.show_board_error error));
   let unauth_status, _ =
     dispatch_json ~router ~headers:[]

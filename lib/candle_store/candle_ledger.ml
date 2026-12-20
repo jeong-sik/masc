@@ -22,6 +22,7 @@ type view =
 
 let events view = view.rows.events
 let history view = view.rows.history
+let goal_events view ~goal_id = History.events (history view) ~goal_id
 let is_missing view = Fs_compat.Private_jsonl_cursor.is_missing view.cursor
 
 type read_error =

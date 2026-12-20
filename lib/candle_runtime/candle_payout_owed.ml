@@ -26,7 +26,7 @@ let write ~now (config : Workspace_utils_backend_setup.config) goal verdict conf
            ~request_id:verdict.Goal_verification.request_id
            ~verification_run_id:verdict.verification_run_id
            ~passed_at:verdict.recorded_at
-           (Candle_ledger.events view)
+           (Candle_ledger.goal_events view ~goal_id:goal.id)
        with
        | None -> Ok ([], false)
        | Some passed_at ->

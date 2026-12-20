@@ -1664,25 +1664,27 @@ id = "lounge"''',
         self.assertFalse(reply.get("isError"), reply)
         return reply["structuredContent"]
 
-    async def test_a_relief_host_names_the_same_recording_only_when_it_plays_a_song(self):
+    async def test_a_relief_host_uses_server_linked_recordings_without_manual_field(self):
         apple = "apple:1440857781"
         self.store.upsert_track(track_id=apple, source=TrackSource.APPLE_MUSIC, artist="Test Artist",
-                                title="Test Anthem", seconds=260)
+                                title="Test Anthem", seconds=260, isrc="USTEST260001")
+        self.store.link_recordings("isrc:USTEST260001", [self.track["id"], apple], isrc="USTEST260001")
         await self.air.tick()
         self.clock.advance(95)
         await self.air.tick()
         offer, = self.store.open_standby_offers(channel="main")
-        declined = await self._keeper("relief-e", "radio_standby_reply", {
-            "offer_id": offer["id"], "decision": "decline", "same_recording": [apple]})
-        self.assertTrue(declined.get("isError"), declined)
-        self.assertEqual(self.store.get_standby_offer(offer["id"])["state"], StandbyState.OPEN.value)
+        rejected = await self._keeper("relief-e", "radio_standby_reply", {
+            "offer_id": offer["id"], "decision": "accept", "consent": True,
+            "text": "잠깐 인사드려요. {song} 같이 들어요.", "track_id": self.track["id"],
+            "same_recording": [apple]})
+        self.assertTrue(rejected.get("isError"), rejected)
         reply = await self._keeper("relief-e", "radio_standby_reply", {
             "offer_id": offer["id"], "decision": "accept", "consent": True,
-            "text": "잠깐 인사드려요. {song} 같이 들어요.", "track_id": self.track["id"], "same_recording": [apple]})
+            "text": "잠깐 인사드려요. {song} 같이 들어요.", "track_id": self.track["id"]})
         self.assertFalse(reply.get("isError"), reply)
-        self.assertEqual(reply["structuredContent"]["same_recording"], {"accepted": [apple], "refused": []})
-        self.assertEqual(self.store.declared_recordings(reply["structuredContent"]["track_segment"]["id"],
-                                                        self.track["id"]), (apple,))
+        self.assertNotIn("same_recording", reply["structuredContent"])
+        alts = [t["id"] for t, _ in self.store.other_recordings(self.track, self.config.recording_access)]
+        self.assertEqual(alts, [apple])
 
     async def test_accepted_relief_stays_busy_through_intro_and_track(self):
         await self.air.tick()

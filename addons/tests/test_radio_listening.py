@@ -239,15 +239,13 @@ console.log(JSON.stringify({sources: [...sources], fallback: next.substitute ? "
             self.assertEqual(json.loads(result), {"sources": expected, "fallback": fallback})
 
     @unittest.skipUnless(shutil.which("node"), "requires the browser player")
-    async def test_a_hosts_same_recording_word_plays_on_apple_in_a_hidden_tab(self):
-        # RFC #60543: the page plays a host's word as it plays [[recordings]].
-        from same_recording import check, take
+    async def test_linked_recording_plays_on_apple_in_a_hidden_tab(self):
+        # Server-resolved recording_links play on Apple Music as [[recordings]] do.
         self.config_file.write_text(MULTI_CHANNEL_TOML)
         self.store.finish_segment(self.seg["id"], SegmentStatus.CANCELLED, self.now)
         video = self.store.get_track("ZYXWVUTSRQP")
-        seg = self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id=video["id"], duration=190, now=self.now)
-        word = check(take(video), [SONG], {SONG: take(self.store.tracks_by_id([SONG])[SONG])}, 1)
-        self.store.record_pick(seg["id"], video["id"], word, "host-a", self.now)
+        self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id=video["id"], duration=190, now=self.now)
+        self.store.link_recordings("isrc:KRTEST000001", [video["id"], SONG], isrc="KRTEST000001", now=self.now)
         await self.air.tick()
         current = await self.on_air()
         self.assertEqual([t["id"] for t in current["track"]["alternatives"]], [SONG])

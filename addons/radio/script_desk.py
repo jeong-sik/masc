@@ -1227,7 +1227,7 @@ class ScriptDesk:
                listen_for: str | None, *, break_note: str | None = None, drop_invitation: bool = False,
                drop_listen_for: bool = False, drop_track: bool = False, replacement_track_id: str | None = None,
                allow_station_music: bool | None = None, self_review: dict | None = None,
-               report: dict | None = None, same_recording: Sequence[str] | None = None) -> dict:
+               report: dict | None = None) -> dict:
         if consent is not True:
             raise ValueError("Consent is required for the revised wording")
         now = float(self.air.clock())
@@ -1256,9 +1256,7 @@ class ScriptDesk:
             else:
                 cue = spoken(listen_for, 180) if listen_for is not None else copy["listen_for"]
             replacing = Verdict(row["decision"]) == Verdict.RESELECT
-            if same_recording is not None and not replacing:
-                raise ValueError("same_recording goes with replacement_track_id on a reselect")
-            word = None
+            copy.pop("same_recording", None)
             if drop_track:
                 if replacing or not copy["track_id"] or copy["request_id"]:
                     raise ValueError("Only a regular rewrite of a presenter pick may drop its song")
@@ -1288,11 +1286,7 @@ class ScriptDesk:
                 copy.pop("allow_station_music", None)
                 copy.update(track_id=replacement_track_id, recording=_recording(track), listen_for=None)
                 copy.pop("music_offer", None)
-                # A word about the rejected song never follows the replacement.
                 copy.pop("same_recording", None)
-                if same_recording:
-                    word = self.air.same_recording_word(track, same_recording)
-                    copy["same_recording"] = list(same_recording)
             elif replacement_track_id is not None:
                 raise ValueError("Only an editorial reselect decision can change the song")
             if proposal := self._music_origin(row, copy, now):
@@ -1361,7 +1355,7 @@ class ScriptDesk:
             result = self._summary(updated)
         if "newsroom" not in copy and "panel_reply" not in copy:
             self.air.host_copy_submitted(row["channel"], row["author"], now)
-        return {**result, "same_recording": word.public()} if word else result
+        return result
 
     def cancel(self, actor: str | None, script_id: str, revision: int) -> dict:
         with self.store.transaction():

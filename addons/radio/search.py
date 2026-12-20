@@ -20,6 +20,7 @@ import logging
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -40,9 +41,11 @@ from models import (
     apple_song_id,
     identity,
     load_spotify_toml,
+    normalize_isrc,
     normalize_text,
     plain,
     public_track,
+    read_private_file,
     soundcloud_track_url,
     spotify_track_uri,
     video_id,
@@ -59,6 +62,31 @@ YOUTUBE_QUERY_TIMEOUT = 12.0
 DISCOVER_CACHE_TTL = 300.0
 MAX_CACHE_ENTRIES = 128
 MAX_HTTP_BYTES = 512 * 1024
+CROSS_SERVICE_MAX_DELTA_SECONDS = 5
+RESOLUTION_OK_TTL = 86400.0
+RESOLUTION_RETRY_TTL = 900.0
+JWT_RE = re.compile(r"[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
+
+_EDITION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("live", re.compile(r"(?i)(?:\blive\b|라이브)")),
+    ("cover", re.compile(r"(?i)(?:\bcover\b|커버)")),
+    ("karaoke", re.compile(r"(?i)(?:\bkaraoke\b|\bmr\b|노래방)")),
+    ("remix", re.compile(r"(?i)(?:\bremix\b|리믹스)")),
+    ("acoustic", re.compile(r"(?i)(?:\bacoustic\b|어쿠스틱)")),
+    ("instrumental", re.compile(r"(?i)(?:\binstrumental\b|\binst\.?\b|반주)")),
+    ("sped_up", re.compile(r"(?i)(?:\bsped\s+up\b|\bnightcore\b|\bslowed\b)")),
+)
+_NOISE_BRACKET_RE = re.compile(
+    r"(?i)[\(\[\{]\s*(?:"
+    r"official(?:\s+(?:music\s+)?video|\s+audio|\s+lyric(?:\s+video)?|\s+visualizer|\s+m/?v)?"
+    r"|m/?v|audio|lyrics?|lyric\s+video|visualizer|hd|hq|4k"
+    r"|(?:feat|ft)\.?\s+[^\)\]\}]+"
+    r")\s*[\)\]\}]"
+)
+_FEAT_TAIL_RE = re.compile(r"(?i)\s+(?:feat|ft)\.?\s+.+$")
+_ARTIST_SPLIT_RE = re.compile(r"(?i)\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|\s+x\s+|/)\s*")
+_NON_WORD_RE = re.compile(r"[^\w\s]+", re.UNICODE)
+_YEAR_RE = re.compile(r"(\d{4})")
 
 
 _SEPARATORS = (" - ", " – ", " — ", " | ")
@@ -152,6 +180,130 @@ class ComparisonPool:
         return _page(_ranked(_query_label(query), available, preferred), limit, self.uploads)
 
 
+def _parse_year(value: object) -> int | None:
+    if type(value) is int and 1900 <= value <= 2100:
+        return value
+    if isinstance(value, str):
+        m = _YEAR_RE.match(value.strip())
+        if m:
+            y = int(m.group(1))
+            if 1900 <= y <= 2100:
+                return y
+    return None
+
+
+def _normalize_origin(value: str | None) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip().rstrip("/")
+    if not cleaned:
+        return None
+    parsed = urllib.parse.urlsplit(cleaned)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return None
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
+def _edition_markers(text: str) -> frozenset[str]:
+    if not text:
+        return frozenset()
+    return frozenset(name for name, pat in _EDITION_PATTERNS if pat.search(text))
+
+
+def _norm_key(text: str) -> str:
+    lowered = normalize_text(text)
+    if not lowered:
+        return ""
+    stripped = _NON_WORD_RE.sub(" ", lowered)
+    return " ".join(stripped.split())
+
+
+def _strip_title_noise(text: str) -> str:
+    cleaned = _NOISE_BRACKET_RE.sub(" ", text or "")
+    cleaned = _FEAT_TAIL_RE.sub("", cleaned)
+    return _norm_key(cleaned)
+
+
+def _artist_parts(text: str) -> set[str]:
+    raw = (text or "").replace(" - Topic", "").strip()
+    parts = {_norm_key(p) for p in _ARTIST_SPLIT_RE.split(raw)}
+    return {p for p in parts if p}
+
+
+def _artist_matches(ref: str, cand: str) -> bool:
+    nr, nc = _norm_key(ref.replace(" - Topic", "")), _norm_key(cand.replace(" - Topic", ""))
+    if not nr or not nc:
+        return False
+    if nr == nc:
+        return True
+    pr, pc = _artist_parts(ref), _artist_parts(cand)
+    if not pr or not pc:
+        return False
+    return bool(pr & pc)
+
+
+def _title_matches(ref: str, cand: str) -> bool:
+    nr, nc = _strip_title_noise(ref), _strip_title_noise(cand)
+    return bool(nr and nc and nr == nc)
+
+
+def _duration_close(sec_a: int | None, sec_b: int | None, *, max_delta: int = CROSS_SERVICE_MAX_DELTA_SECONDS) -> bool:
+    if type(sec_a) is not int or type(sec_b) is not int or sec_a <= 0 or sec_b <= 0:
+        return False
+    return abs(sec_a - sec_b) <= max_delta
+
+
+def _matches_cross_service(
+    ref_artist: str,
+    ref_title: str,
+    ref_sec: int | None,
+    cand_artist: str,
+    cand_title: str,
+    cand_sec: int | None,
+    *,
+    ref_raw_title: str = "",
+    cand_raw_title: str = "",
+    max_delta: int = CROSS_SERVICE_MAX_DELTA_SECONDS,
+) -> bool:
+    if not _duration_close(ref_sec, cand_sec, max_delta=max_delta):
+        return False
+    if _edition_markers(f"{ref_title} {ref_raw_title}") != _edition_markers(f"{cand_title} {cand_raw_title}"):
+        return False
+    return _artist_matches(ref_artist, cand_artist) and _title_matches(ref_title, cand_title)
+
+
+def _extract_youtube_meta(item: dict) -> tuple[str, str, str, int | None, str] | None:
+    raw_title = str(item.get("title") or "").strip()
+    uploader = str(item.get("channel") or item.get("uploader") or "").strip()
+    track_field = item.get("track")
+    artist_field = item.get("artist")
+    artists_field = item.get("artists")
+    if isinstance(track_field, str) and track_field.strip():
+        title = track_field.strip()
+        if isinstance(artist_field, str) and artist_field.strip():
+            artist = artist_field.strip()
+        elif isinstance(artists_field, list):
+            names = [a.strip() for a in artists_field if isinstance(a, str) and a.strip()]
+            artist = ", ".join(names) if names else (uploader.replace(" - Topic", "").strip() or "Unknown Artist")
+        else:
+            artist = uploader.replace(" - Topic", "").strip() or "Unknown Artist"
+    elif raw_title:
+        artist, title = _split_artist_title(raw_title, uploader)
+    else:
+        return None
+    raw_album = item.get("album")
+    album = raw_album.strip() if isinstance(raw_album, str) and raw_album.strip() else ""
+    year = _parse_year(item.get("release_year") or item.get("release_date"))
+    try:
+        clean_artist = plain(artist, 120)
+        clean_title = plain(title, 180)
+        clean_album = plain(album, 180) if album else ""
+        clean_uploader = plain(uploader, 120) if uploader else ""
+    except ValueError:
+        return None
+    return clean_artist, clean_title, clean_album, year, clean_uploader
+
+
 def _split_artist_title(raw_title: str, uploader: str) -> tuple[str, str]:
     cleaned_uploader = uploader.replace(" - Topic", "").strip()
     for sep in _SEPARATORS:
@@ -212,13 +364,18 @@ def _itunes_storefronts(country: str | None) -> tuple[str, ...]:
     return (cc, "US")
 
 
+def _apple_storefronts(country: str | None) -> tuple[str, ...]:
+    cc = _safe_country(country).lower()
+    return tuple(dict.fromkeys((cc, "kr", "us")))
+
+
 def _safe_millis_to_seconds(millis: object, default: int = 210) -> int:
     seconds = _measured_seconds(millis)
     return default if seconds is None else seconds
 
 
 def _measured_seconds(millis: object) -> int | None:
-    """None when the service gave no usable length. A host's same_recording word is checked against it."""
+    """None when the service gave no usable length."""
     if type(millis) in (int, float) and math.isfinite(millis) and millis > 0:
         return max(30, min(int(round(float(millis) / 1000.0)), 1200))
     return None
@@ -304,6 +461,8 @@ class TrackSearcher:
         allow_youtube: bool = True,
         allow_live_network: bool | None = None,
         spotify_toml: Path | None = None,
+        apple_token_file: Path | None = None,
+        apple_origin: str | None = None,
     ):
         self.store = store
         self.music_dir = music_dir.resolve() if music_dir and music_dir.exists() else None
@@ -312,6 +471,8 @@ class TrackSearcher:
         self.allow_youtube = allow_youtube
         self.allow_live_network = allow_youtube if allow_live_network is None else bool(allow_live_network)
         self.spotify_toml = Path(spotify_toml) if spotify_toml else None
+        self.apple_token_file = Path(apple_token_file) if apple_token_file else None
+        self.apple_origin = _normalize_origin(apple_origin)
         self._yt_cache: dict[str, tuple[float, list[dict]]] = {}
         self._spotify_cache: dict[str, tuple[float, list[dict]]] = {}
         self._apple_cache: dict[str, tuple[float, list[dict]]] = {}
@@ -321,6 +482,11 @@ class TrackSearcher:
         self._spotify_stamp_seen: tuple[int, ...] | None = None
         self._spotify_gen: int = 0
         self._spotify_lock = threading.Lock()
+        self._apple_token_cache: tuple[tuple[int, ...] | None, str | None] = (None, None)
+        self._apple_lock = threading.Lock()
+        self._unmeasured_ids: set[str] = set()
+        self._inflight_bundles: dict[str, asyncio.Task[list[dict]]] = {}
+        self._bg_tasks: set[asyncio.Task[object]] = set()
 
     def _prune_cache(self, cache: dict[str, tuple[float, _Cached]], ttl: float, now: float):
         expired = [k for k, (ts, _) in cache.items() if now - ts > ttl]
@@ -471,17 +637,11 @@ class TrackSearcher:
                 continue
             if not (MIN_TRACK_SECONDS <= sec <= MAX_TRACK_SECONDS):
                 continue
+            parsed_meta = _extract_youtube_meta(item)
+            if parsed_meta is None:
+                continue
+            clean_artist, clean_title, clean_album, release_year, clean_uploader = parsed_meta
             raw_title = str(item.get("title") or "").strip()
-            uploader = str(item.get("channel") or item.get("uploader") or "").strip()
-            if not raw_title:
-                continue
-            artist, title = _split_artist_title(raw_title, uploader)
-            try:
-                clean_artist = plain(artist, 120)
-                clean_title = plain(title, 180)
-                clean_uploader = plain(uploader, 120) if uploader else ""
-            except ValueError:
-                continue
             seen.add(vid)
             candidates.append({
                 "id": vid,
@@ -489,6 +649,10 @@ class TrackSearcher:
                 "title": clean_title,
                 "seconds": sec,
                 "channel": clean_uploader,
+                "album": clean_album,
+                "release_year": release_year,
+                "raw_title": raw_title,
+                "duration_measured": True,
             })
         # Cache the bounded provider batch. Mixed queries rank after checking
         # the current channel's queue, which may change while we await a reply.
@@ -506,10 +670,16 @@ class TrackSearcher:
                         title=cand["title"],
                         seconds=cand["seconds"],
                         channel=cand.get("channel") or "",
+                        album=cand.get("album") or "",
+                        release_year=cand.get("release_year"),
                         tags=["youtube", "search"],
                         added_by=actor,
                     )
                     if tr:
+                        if cand.get("duration_measured") is False:
+                            self._unmeasured_ids.add(tr["id"])
+                        else:
+                            self._unmeasured_ids.discard(tr["id"])
                         tracks.append(tr)
                 except ValueError:
                     continue
@@ -536,6 +706,10 @@ class TrackSearcher:
             "title": clean_title,
             "seconds": 210,
             "channel": clean_author,
+            "album": "",
+            "release_year": None,
+            "raw_title": raw_title.strip(),
+            "duration_measured": False,
         }
 
     def _verify_youtube_url_sync(self, vid: str) -> dict | None:
@@ -554,12 +728,28 @@ class TrackSearcher:
                 )
                 if proc.returncode == 0 and proc.stdout.strip():
                     parsed = json.loads(proc.stdout.splitlines()[0])
-                    if isinstance(parsed, dict) and parsed.get("duration") is not None:
-                        val = float(parsed["duration"])
-                        if math.isfinite(val):
-                            d = int(round(val))
-                            if MIN_TRACK_SECONDS <= d <= MAX_TRACK_SECONDS:
-                                meta["seconds"] = d
+                    if isinstance(parsed, dict):
+                        extracted = _extract_youtube_meta(parsed)
+                        if extracted is not None:
+                            clean_artist, clean_title, clean_album, release_year, clean_uploader = extracted
+                            meta["artist"] = clean_artist
+                            meta["title"] = clean_title
+                            if clean_album:
+                                meta["album"] = clean_album
+                            if release_year is not None:
+                                meta["release_year"] = release_year
+                            if clean_uploader:
+                                meta["channel"] = clean_uploader
+                        raw_t = parsed.get("title")
+                        if isinstance(raw_t, str) and raw_t.strip():
+                            meta["raw_title"] = raw_t.strip()
+                        if parsed.get("duration") is not None:
+                            val = float(parsed["duration"])
+                            if math.isfinite(val):
+                                d = int(round(val))
+                                if MIN_TRACK_SECONDS <= d <= MAX_TRACK_SECONDS:
+                                    meta["seconds"] = d
+                                    meta["duration_measured"] = True
             except (OSError, subprocess.SubprocessError, ValueError, OverflowError, json.JSONDecodeError):
                 pass
         return meta
@@ -660,65 +850,282 @@ class TrackSearcher:
                 return self._spotify_token[0]
         return None
 
-    def _search_spotify_api_sync(self, query: str, limit: int, country: str = "US") -> list[dict]:
+    def _apple_token_stamp(self) -> tuple[int, ...] | None:
+        if self.apple_token_file is None:
+            return None
+        try:
+            st = self.apple_token_file.lstat()
+            pst = self.apple_token_file.parent.lstat()
+            return (
+                st.st_ino, st.st_mode, st.st_uid, st.st_nlink, st.st_mtime_ns, st.st_ctime_ns, st.st_size,
+                pst.st_ino, pst.st_mode, pst.st_uid,
+            )
+        except OSError:
+            return None
+
+    def _apple_access_token_sync(self) -> str | None:
+        if self.apple_token_file is None:
+            return None
+        stamp = self._apple_token_stamp()
+        if stamp is None:
+            with self._apple_lock:
+                self._apple_token_cache = (None, None)
+            return None
+        with self._apple_lock:
+            cached_stamp, cached_tok = self._apple_token_cache
+            if stamp == cached_stamp:
+                return cached_tok
+        tok: str | None = None
+        try:
+            raw = read_private_file(self.apple_token_file, max_bytes=8192, secret=True).decode("ascii").strip()
+            if JWT_RE.fullmatch(raw):
+                tok = raw
+        except FileNotFoundError:
+            tok = None
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
+            LOG.warning("Could not read Apple Music token file safely: %s", type(exc).__name__)
+            tok = None
+        with self._apple_lock:
+            self._apple_token_cache = (stamp, tok)
+        return tok
+
+    def has_apple_credentials(self) -> bool:
+        return bool(self.apple_origin and self._apple_access_token_sync())
+
+    def _apple_get_json_sync(self, url: str) -> dict | None:
+        if not isinstance(url, str) or not url.startswith("https://api.music.apple.com/"):
+            return None
+        tok = self._apple_access_token_sync()
+        origin = self.apple_origin
+        if not tok or not origin:
+            return None
+        req = urllib.request.Request(
+            url,
+            headers={"User-Agent": "MASC-Radio/1.0 (+https://github.com/jeong-sik/masc)"},
+        )
+        req.add_unredirected_header("Authorization", f"Bearer {tok}")
+        req.add_unredirected_header("Origin", origin)
+        try:
+            with _NO_REDIRECT_OPENER.open(req, timeout=6.0) as resp:
+                if getattr(resp, "status", 200) != 200:
+                    return None
+                raw = resp.read(MAX_HTTP_BYTES + 1)
+                if len(raw) > MAX_HTTP_BYTES:
+                    return None
+                data = json.loads(raw.decode("utf-8", errors="replace"))
+                return data if isinstance(data, dict) else None
+        except urllib.error.HTTPError as exc:
+            if exc.code == 401:
+                with self._apple_lock:
+                    if self._apple_token_cache[1] == tok:
+                        self._apple_token_cache = (None, None)
+            return None
+        except (OSError, HTTPException, ValueError):
+            return None
+
+    @staticmethod
+    def _parse_apple_song_item(item: object, cc: str) -> dict | None:
+        if not isinstance(item, dict):
+            return None
+        sid = str(item.get("id") or "")
+        if not APPLE_SONG_RE.fullmatch(sid):
+            return None
+        attrs = item.get("attributes")
+        if not isinstance(attrs, dict):
+            return None
+        artist = attrs.get("artistName")
+        title = attrs.get("name")
+        if not (isinstance(artist, str) and isinstance(title, str)):
+            return None
+        sec = _measured_seconds(attrs.get("durationInMillis"))
+        if sec is None:
+            return None
+        raw_album = attrs.get("albumName")
+        raw_url = attrs.get("url")
+        if isinstance(raw_url, str) and raw_url.startswith("https://music.apple.com/"):
+            clean_url = raw_url
+        else:
+            clean_url = f"https://music.apple.com/{cc}/song/{sid}"
+        try:
+            clean_artist = plain(artist, 120)
+            clean_title = plain(title, 180)
+            clean_album = plain(raw_album, 180) if isinstance(raw_album, str) and raw_album.strip() else ""
+        except ValueError:
+            return None
+        return {
+            "id": f"apple:{sid}",
+            "apple_song": sid,
+            "source": TrackSource.APPLE_MUSIC.value,
+            "artist": clean_artist,
+            "title": clean_title,
+            "seconds": sec,
+            "album": clean_album,
+            "release_year": _parse_year(attrs.get("releaseDate")),
+            "isrc": normalize_isrc(attrs.get("isrc")),
+            "url": clean_url,
+            "duration_measured": True,
+        }
+
+    def _search_apple_catalog_sync(self, query: str, limit: int, country: str = "KR") -> list[dict] | None:
+        if not self.has_apple_credentials():
+            return None
+        saw_ok = False
+        lim = max(1, min(limit, 12))
+        for cc in _apple_storefronts(country):
+            params = urllib.parse.urlencode({"types": "songs", "limit": lim, "term": query})
+            data = self._apple_get_json_sync(f"https://api.music.apple.com/v1/catalog/{cc}/search?{params}")
+            if data is None:
+                continue
+            saw_ok = True
+            songs = ((data.get("results") or {}).get("songs") or {}).get("data") or []
+            out = [parsed for item in songs if (parsed := self._parse_apple_song_item(item, cc)) is not None]
+            if out:
+                return out
+        return [] if saw_ok else None
+
+    def _lookup_apple_song_sync(self, aid: str, country: str = "KR") -> dict | None:
+        if not self.has_apple_credentials() or not APPLE_SONG_RE.fullmatch(aid):
+            return None
+        for cc in _apple_storefronts(country):
+            data = self._apple_get_json_sync(f"https://api.music.apple.com/v1/catalog/{cc}/songs/{aid}")
+            if data is None:
+                continue
+            for item in data.get("data") or []:
+                parsed = self._parse_apple_song_item(item, cc)
+                if parsed is not None and parsed["apple_song"] == aid:
+                    return parsed
+        return None
+
+    def _lookup_apple_by_isrc_sync(self, isrc: str, country: str = "KR") -> list[dict]:
+        clean_isrc = normalize_isrc(isrc)
+        if not clean_isrc or not self.has_apple_credentials():
+            return []
+        for cc in _apple_storefronts(country):
+            params = urllib.parse.urlencode({"filter[isrc]": clean_isrc})
+            data = self._apple_get_json_sync(f"https://api.music.apple.com/v1/catalog/{cc}/songs?{params}")
+            if data is None:
+                continue
+            out = [
+                parsed
+                for item in data.get("data") or []
+                if (parsed := self._parse_apple_song_item(item, cc)) is not None
+                and parsed["isrc"] == clean_isrc
+            ]
+            if out:
+                return out
+        return []
+
+    def _search_apple_music_sync(self, query: str, limit: int, country: str = "KR") -> list[dict]:
+        if self.has_apple_credentials():
+            catalog = self._search_apple_catalog_sync(query, limit, country)
+            if catalog is not None:
+                return catalog
+        return self._discover_itunes_sync(query, limit, country)
+
+    @staticmethod
+    def _parse_spotify_track_item(item: object) -> dict | None:
+        if not isinstance(item, dict):
+            return None
+        suri = spotify_track_uri(item.get("uri", ""))
+        if not suri:
+            return None
+        raw_title = item.get("name")
+        if not isinstance(raw_title, str) or not raw_title.strip():
+            return None
+        artists = item.get("artists") or []
+        artist_names = [a.get("name", "").strip() for a in artists if isinstance(a, dict) and isinstance(a.get("name"), str)]
+        raw_artist = ", ".join(a for a in artist_names if a) or "Spotify Artist"
+        measured = _measured_seconds(item.get("duration_ms"))
+        sec = 210 if measured is None else measured
+        album_obj = item.get("album") if isinstance(item.get("album"), dict) else {}
+        raw_album = album_obj.get("name")
+        ext_ids = item.get("external_ids") if isinstance(item.get("external_ids"), dict) else {}
+        try:
+            clean_artist = plain(raw_artist, 120)
+            clean_title = plain(raw_title, 180)
+            clean_album = plain(raw_album, 180) if isinstance(raw_album, str) and raw_album.strip() else ""
+        except ValueError:
+            return None
+        return {
+            "id": suri,
+            "source": TrackSource.SPOTIFY.value,
+            "artist": clean_artist,
+            "title": clean_title,
+            "seconds": sec,
+            "album": clean_album,
+            "release_year": _parse_year(album_obj.get("release_date")),
+            "isrc": normalize_isrc(ext_ids.get("isrc")),
+            "url": f"https://open.spotify.com/track/{suri.split(':')[-1]}",
+            "duration_measured": measured is not None,
+        }
+
+    def _spotify_get_json_sync(self, url: str) -> dict | None:
+        if not isinstance(url, str) or not url.startswith("https://api.spotify.com/"):
+            return None
         tok = self._spotify_access_token_sync()
         if not tok:
-            return []
-        params = urllib.parse.urlencode({
-            "q": query,
-            "type": "track",
-            "limit": max(1, min(limit, 12)),
-            "market": _safe_country(country),
-        })
+            return None
         req = urllib.request.Request(
-            f"https://api.spotify.com/v1/search?{params}",
+            url,
             headers={"User-Agent": "MASC-Radio/1.0"},
         )
         req.add_unredirected_header("Authorization", f"Bearer {tok}")
         try:
             with _NO_REDIRECT_OPENER.open(req, timeout=6.0) as resp:
                 if getattr(resp, "status", 200) != 200:
-                    return []
+                    return None
                 raw = resp.read(MAX_HTTP_BYTES + 1)
                 if len(raw) > MAX_HTTP_BYTES:
-                    return []
+                    return None
                 data = json.loads(raw.decode("utf-8", errors="replace"))
+                return data if isinstance(data, dict) else None
         except urllib.error.HTTPError as exc:
             if exc.code == 401:
                 with self._spotify_lock:
                     if self._spotify_token is not None and self._spotify_token[0] == tok:
                         self._spotify_token = None
-            return []
+            return None
         except (OSError, urllib.error.URLError, json.JSONDecodeError, ValueError):
+            return None
+
+    def _search_spotify_api_sync(self, query: str, limit: int, country: str = "US") -> list[dict]:
+        params = urllib.parse.urlencode({
+            "q": query,
+            "type": "track",
+            "limit": max(1, min(limit, 12)),
+            "market": _safe_country(country),
+        })
+        data = self._spotify_get_json_sync(f"https://api.spotify.com/v1/search?{params}")
+        if not data:
             return []
-        items = ((data.get("tracks") or {}).get("items") or []) if isinstance(data, dict) else []
-        out: list[dict] = []
-        for item in items:
-            if not isinstance(item, dict):
-                continue
-            suri = spotify_track_uri(item.get("uri", ""))
-            if not suri:
-                continue
-            raw_title = item.get("name")
-            artists = item.get("artists") or []
-            artist_names = [a.get("name", "").strip() for a in artists if isinstance(a, dict) and isinstance(a.get("name"), str)]
-            raw_artist = ", ".join(a for a in artist_names if a) or "Spotify Artist"
-            sec = _safe_millis_to_seconds(item.get("duration_ms"))
-            if not isinstance(raw_title, str) or not raw_title.strip():
-                continue
-            try:
-                clean_artist = plain(raw_artist, 120)
-                clean_title = plain(raw_title, 180)
-            except ValueError:
-                continue
-            out.append({
-                "id": suri,
-                "artist": clean_artist,
-                "title": clean_title,
-                "seconds": sec,
-                "url": f"https://open.spotify.com/track/{suri.split(':')[-1]}",
-            })
-        return out
+        items = (data.get("tracks") or {}).get("items") or []
+        return [parsed for item in items if (parsed := self._parse_spotify_track_item(item)) is not None]
+
+    def _verify_spotify_api_sync(self, suri: str) -> dict | None:
+        tid = suri.split(":")[-1]
+        data = self._spotify_get_json_sync(f"https://api.spotify.com/v1/tracks/{tid}")
+        return self._parse_spotify_track_item(data) if data else None
+
+    def _lookup_spotify_by_isrc_sync(self, isrc: str, country: str = "KR") -> list[dict]:
+        clean_isrc = normalize_isrc(isrc)
+        if not clean_isrc:
+            return []
+        params = urllib.parse.urlencode({
+            "q": f"isrc:{clean_isrc}",
+            "type": "track",
+            "limit": 3,
+            "market": _safe_country(country),
+        })
+        data = self._spotify_get_json_sync(f"https://api.spotify.com/v1/search?{params}")
+        if not data:
+            return []
+        items = (data.get("tracks") or {}).get("items") or []
+        return [
+            parsed
+            for item in items
+            if (parsed := self._parse_spotify_track_item(item)) is not None
+            and parsed["isrc"] == clean_isrc
+        ]
 
     def _verify_spotify_oembed_sync(self, suri: str) -> dict | None:
         tid = suri.split(":")[-1]
@@ -746,10 +1153,18 @@ class TrackSearcher:
             "artist": clean_artist,
             "title": clean_title,
             "seconds": 210,
+            "album": "",
+            "release_year": None,
+            "isrc": None,
             "url": track_url,
+            "duration_measured": False,
         }
 
     def _verify_apple_lookup_sync(self, aid: str, country: str = "US") -> dict | None:
+        if self.has_apple_credentials():
+            catalog = self._lookup_apple_song_sync(aid, country)
+            if catalog is not None:
+                return catalog
         for cc in _itunes_storefronts(country):
             url = "https://itunes.apple.com/lookup?" + urllib.parse.urlencode({
                 "id": aid, "entity": "song", "country": cc,
@@ -767,19 +1182,26 @@ class TrackSearcher:
                 millis = item.get("trackTimeMillis")
                 if not (isinstance(artist, str) and isinstance(title, str)):
                     continue
+                raw_album = item.get("collectionName")
                 try:
                     clean_artist = plain(artist, 120)
                     clean_title = plain(title, 180)
+                    clean_album = plain(raw_album, 180) if isinstance(raw_album, str) and raw_album.strip() else ""
                 except ValueError:
                     continue
                 if (sec := _measured_seconds(millis)) is None:
                     continue
                 return {
                     "id": f"apple:{aid}",
+                    "apple_song": aid,
                     "artist": clean_artist,
                     "title": clean_title,
                     "seconds": sec,
+                    "album": clean_album,
+                    "release_year": _parse_year(item.get("releaseDate")),
+                    "isrc": None,
                     "url": f"https://music.apple.com/us/song/{aid}",
+                    "duration_measured": True,
                 }
         return None
 
@@ -824,10 +1246,17 @@ class TrackSearcher:
                         title=cand["title"],
                         seconds=int(cand["seconds"]),
                         url=cand["url"],
+                        isrc=cand.get("isrc"),
+                        album=cand.get("album") or "",
+                        release_year=cand.get("release_year"),
                         tags=["spotify"],
                         added_by=actor,
                     )
                     if saved:
+                        if cand.get("duration_measured") is False:
+                            self._unmeasured_ids.add(saved["id"])
+                        else:
+                            self._unmeasured_ids.discard(saved["id"])
                         out.append(saved)
                 except ValueError:
                     continue
@@ -848,14 +1277,317 @@ class TrackSearcher:
                         title=cand["title"],
                         seconds=int(cand["seconds"]),
                         url=cand.get("url") or f"https://music.apple.com/us/song/{sid}",
+                        isrc=cand.get("isrc"),
+                        album=cand.get("album") or "",
+                        release_year=cand.get("release_year"),
                         tags=["apple-music"],
                         added_by=actor,
                     )
                     if saved:
+                        if cand.get("duration_measured") is False:
+                            self._unmeasured_ids.add(saved["id"])
+                        else:
+                            self._unmeasured_ids.discard(saved["id"])
                         out.append(saved)
                 except ValueError:
                     continue
         return out
+
+    async def cancel_background_tasks(self) -> None:
+        tasks = list(self._bg_tasks)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    def _is_measured(self, track: dict) -> bool:
+        return track["id"] not in self._unmeasured_ids and type(track.get("seconds")) is int and track["seconds"] > 0
+
+    @staticmethod
+    def _pick_youtube_match(
+        ref_artist: str,
+        ref_title: str,
+        ref_sec: int,
+        candidates: list[dict],
+        unavailable_youtube: frozenset[str],
+    ) -> dict | None:
+        matched: list[tuple[int, int, dict]] = []
+        for cand in candidates:
+            if cand["id"] in unavailable_youtube or cand.get("duration_measured") is False:
+                continue
+            if not _matches_cross_service(
+                ref_artist, ref_title, ref_sec,
+                cand["artist"], cand["title"], cand.get("seconds"),
+                cand_raw_title=cand.get("raw_title", ""),
+            ):
+                continue
+            channel_norm = _norm_key(cand.get("channel") or "")
+            artist_norm = _norm_key(ref_artist)
+            rank = 0 if channel_norm == _norm_key(f"{ref_artist} topic") else (1 if channel_norm == artist_norm else 2)
+            delta = abs(int(cand["seconds"]) - int(ref_sec))
+            matched.append((rank, delta, cand))
+        if not matched:
+            return None
+        matched.sort(key=lambda item: (item[0], item[1]))
+        return matched[0][2]
+
+    @staticmethod
+    def _pick_catalog_match(
+        ref_artist: str,
+        ref_title: str,
+        ref_sec: int,
+        candidates: list[dict],
+        *,
+        ref_raw_title: str = "",
+        preferred_isrc: str | None = None,
+    ) -> dict | None:
+        matched: list[tuple[int, int, dict]] = []
+        for cand in candidates:
+            if cand.get("duration_measured") is False:
+                continue
+            if preferred_isrc and cand.get("isrc") == preferred_isrc and _duration_close(ref_sec, cand.get("seconds")):
+                return cand
+            if not _matches_cross_service(
+                ref_artist, ref_title, ref_sec,
+                cand["artist"], cand["title"], cand.get("seconds"),
+                ref_raw_title=ref_raw_title,
+            ):
+                continue
+            has_isrc = 0 if cand.get("isrc") else 1
+            delta = abs(int(cand["seconds"]) - int(ref_sec))
+            matched.append((has_isrc, delta, cand))
+        if not matched:
+            return None
+        matched.sort(key=lambda item: (item[0], item[1]))
+        return matched[0][2]
+
+    async def resolve_track_bundle_async(
+        self,
+        track_id: str,
+        *,
+        country: str = "KR",
+        actor: str | None = None,
+        force: bool = False,
+        unavailable_youtube: frozenset[str] = frozenset(),
+    ) -> list[dict]:
+        """Resolve canonical multi-provider siblings for one track with in-flight deduplication."""
+        if not isinstance(track_id, str) or not track_id:
+            return []
+        existing_task = self._inflight_bundles.get(track_id)
+        if existing_task is not None and not existing_task.done():
+            return await asyncio.shield(existing_task)
+
+        task = asyncio.create_task(
+            self._resolve_track_bundle_impl(
+                track_id,
+                country=_safe_country(country),
+                actor=actor,
+                force=force,
+                unavailable_youtube=unavailable_youtube,
+            )
+        )
+        self._inflight_bundles[track_id] = task
+        self._bg_tasks.add(task)
+
+        def _cleanup(done: asyncio.Task[list[dict]]) -> None:
+            self._bg_tasks.discard(done)
+            if self._inflight_bundles.get(track_id) is done:
+                self._inflight_bundles.pop(track_id, None)
+
+        task.add_done_callback(_cleanup)
+        return await asyncio.shield(task)
+
+    async def _resolve_track_bundle_impl(
+        self,
+        track_id: str,
+        *,
+        country: str,
+        actor: str | None,
+        force: bool,
+        unavailable_youtube: frozenset[str],
+    ) -> list[dict]:
+        track = self.store.get_track(track_id)
+        if track is None:
+            return []
+        if not force and self.store.is_resolution_fresh(
+            track_id, ok_ttl=RESOLUTION_OK_TTL, retry_ttl=RESOLUTION_RETRY_TTL
+        ):
+            return self.store.linked_recordings(track_id) or [track]
+
+        src = track["source"]
+        if src in (TrackSource.LOCAL, TrackSource.VAULT, TrackSource.SOUNDCLOUD):
+            self.store.record_resolution(track_id, "single_source")
+            return [track]
+
+        if not self.allow_live_network:
+            return self.store.linked_recordings(track_id) or [track]
+
+        existing_siblings = self.store.linked_recordings(track_id)
+        bundle_ids: list[str] = [track_id]
+        seen_sources: set[str] = {src}
+        isrc = normalize_isrc(track.get("isrc"))
+        for sib in existing_siblings:
+            if sib["id"] not in bundle_ids:
+                bundle_ids.append(sib["id"])
+            seen_sources.add(sib["source"])
+            if not isrc:
+                isrc = normalize_isrc(sib.get("isrc"))
+
+        had_error = False
+
+        if src in (TrackSource.APPLE_MUSIC, TrackSource.SPOTIFY):
+            # Enrich missing ISRC on the seed track first.
+            if not isrc:
+                try:
+                    if src == TrackSource.APPLE_MUSIC and self.has_apple_credentials():
+                        aid = track_id.removeprefix("apple:")
+                        meta = await asyncio.to_thread(self._lookup_apple_song_sync, aid, country)
+                        if meta:
+                            isrc = normalize_isrc(meta.get("isrc"))
+                            self._commit_apple_candidates([meta], actor)
+                            track = self.store.get_track(track_id) or track
+                    elif src == TrackSource.SPOTIFY and self.has_spotify_credentials():
+                        meta = await asyncio.to_thread(self._verify_spotify_api_sync, track_id)
+                        if meta:
+                            isrc = normalize_isrc(meta.get("isrc"))
+                            self._commit_spotify_candidates([meta], actor)
+                            track = self.store.get_track(track_id) or track
+                except Exception as exc:
+                    LOG.debug("Seed ISRC lookup failed for %s: %s", track_id, exc)
+                    had_error = True
+
+            if isrc:
+                async def _find_other_apple():
+                    if TrackSource.APPLE_MUSIC in seen_sources or not self.has_apple_credentials():
+                        return None
+                    rows = await asyncio.to_thread(self._lookup_apple_by_isrc_sync, isrc, country)
+                    return rows[0] if rows else None
+
+                async def _find_other_spotify():
+                    if TrackSource.SPOTIFY in seen_sources or not self.has_spotify_credentials():
+                        return None
+                    rows = await asyncio.to_thread(self._lookup_spotify_by_isrc_sync, isrc, country)
+                    return rows[0] if rows else None
+
+                apple_res, spotify_res = await asyncio.gather(
+                    _find_other_apple(), _find_other_spotify(), return_exceptions=True
+                )
+                if isinstance(apple_res, Exception):
+                    had_error = True
+                elif apple_res and _duration_close(track.get("seconds"), apple_res.get("seconds")):
+                    saved = self._commit_apple_candidates([apple_res], actor)
+                    if saved:
+                        bundle_ids.append(saved[0]["id"])
+                        seen_sources.add(TrackSource.APPLE_MUSIC)
+                if isinstance(spotify_res, Exception):
+                    had_error = True
+                elif spotify_res and _duration_close(track.get("seconds"), spotify_res.get("seconds")):
+                    saved = self._commit_spotify_candidates([spotify_res], actor)
+                    if saved:
+                        bundle_ids.append(saved[0]["id"])
+                        seen_sources.add(TrackSource.SPOTIFY)
+
+            if TrackSource.YOUTUBE not in seen_sources and self.allow_youtube and self.yt_dlp and self._is_measured(track):
+                try:
+                    yt_query = f"{track['artist']} {track['title']} Topic"
+                    yt_cands = await self._fetch_youtube_candidates(yt_query, 5, mixed=True)
+                    winner = self._pick_youtube_match(
+                        track["artist"], track["title"], int(track["seconds"]), yt_cands, unavailable_youtube
+                    )
+                    if winner is not None:
+                        saved = self._commit_youtube_candidates([winner], actor)
+                        if saved:
+                            bundle_ids.append(saved[0]["id"])
+                            seen_sources.add(TrackSource.YOUTUBE)
+                except Exception as exc:
+                    LOG.debug("YouTube sibling lookup failed for %s: %s", track_id, exc)
+                    had_error = True
+
+        elif src == TrackSource.YOUTUBE:
+            if _edition_markers(track.get("title") or ""):
+                self.store.record_resolution(track_id, "single_source")
+                return [track]
+            if not self._is_measured(track):
+                self.store.record_resolution(track_id, "single_source")
+                return [track]
+            channel_label = str(track.get("channel") or "").strip()
+            artist_q = channel_label.removesuffix(" - Topic").strip() if channel_label.endswith(" - Topic") else track["artist"]
+            query = f"{artist_q} {track['title']}".strip()
+
+            async def _search_apple():
+                if TrackSource.APPLE_MUSIC in seen_sources or not self.has_apple_credentials():
+                    return None
+                return await asyncio.to_thread(self._search_apple_catalog_sync, query, 5, country)
+
+            async def _search_spotify():
+                if TrackSource.SPOTIFY in seen_sources or not self.has_spotify_credentials():
+                    return None
+                return await asyncio.to_thread(self._search_spotify_api_sync, query, 5, country)
+
+            apple_res, spotify_res = await asyncio.gather(
+                _search_apple(), _search_spotify(), return_exceptions=True
+            )
+            apple_match: dict | None = None
+            spotify_match: dict | None = None
+            if isinstance(apple_res, Exception):
+                had_error = True
+            elif isinstance(apple_res, list):
+                apple_match = self._pick_catalog_match(
+                    artist_q, track["title"], int(track["seconds"]), apple_res
+                )
+            if isinstance(spotify_res, Exception):
+                had_error = True
+            elif isinstance(spotify_res, list):
+                preferred = apple_match.get("isrc") if apple_match else None
+                spotify_match = self._pick_catalog_match(
+                    artist_q, track["title"], int(track["seconds"]), spotify_res, preferred_isrc=preferred
+                )
+
+            if apple_match and apple_match.get("isrc") and not spotify_match and TrackSource.SPOTIFY not in seen_sources and self.has_spotify_credentials():
+                try:
+                    by_isrc = await asyncio.to_thread(self._lookup_spotify_by_isrc_sync, apple_match["isrc"], country)
+                    if by_isrc and _duration_close(track["seconds"], by_isrc[0].get("seconds")):
+                        spotify_match = by_isrc[0]
+                except Exception:
+                    had_error = True
+            elif spotify_match and spotify_match.get("isrc") and not apple_match and TrackSource.APPLE_MUSIC not in seen_sources and self.has_apple_credentials():
+                try:
+                    by_isrc = await asyncio.to_thread(self._lookup_apple_by_isrc_sync, spotify_match["isrc"], country)
+                    if by_isrc and _duration_close(track["seconds"], by_isrc[0].get("seconds")):
+                        apple_match = by_isrc[0]
+                except Exception:
+                    had_error = True
+
+            if (apple_match and spotify_match
+                    and apple_match.get("isrc") and spotify_match.get("isrc")
+                    and apple_match["isrc"] != spotify_match["isrc"]):
+                if abs(int(spotify_match["seconds"]) - int(track["seconds"])) < abs(int(apple_match["seconds"]) - int(track["seconds"])):
+                    apple_match = None
+                else:
+                    spotify_match = None
+
+            if apple_match:
+                isrc = isrc or normalize_isrc(apple_match.get("isrc"))
+                saved = self._commit_apple_candidates([apple_match], actor)
+                if saved:
+                    bundle_ids.append(saved[0]["id"])
+                    seen_sources.add(TrackSource.APPLE_MUSIC)
+            if spotify_match:
+                isrc = isrc or normalize_isrc(spotify_match.get("isrc"))
+                saved = self._commit_spotify_candidates([spotify_match], actor)
+                if saved:
+                    bundle_ids.append(saved[0]["id"])
+                    seen_sources.add(TrackSource.SPOTIFY)
+
+        unique_ids = list(dict.fromkeys(bundle_ids))
+        if len(unique_ids) >= 2:
+            recording_key = f"isrc:{isrc}" if isrc else f"track:{track_id}"
+            self.store.link_recordings(recording_key, unique_ids, isrc=isrc)
+            for tid in unique_ids:
+                self.store.record_resolution(tid, "resolved")
+        else:
+            self.store.record_resolution(track_id, "error" if had_error else "single_source")
+        return self.store.linked_recordings(track_id) or [track]
 
     async def _mixed_catalog(
         self, rows: list[dict], label: str, shortlist: int, vault: MediaVault | None,
@@ -926,14 +1658,18 @@ class TrackSearcher:
             if is_explicit_yt_url:
                 return []
 
-        # Direct Spotify URI / URL lookup (verifies live via public zero-auth Spotify oEmbed!)
+        # Direct Spotify URI / URL lookup (prefer Web API when creds exist, else oEmbed)
         direct_sp = spotify_track_uri(q)
         if direct_sp and source in ("all", "spotify"):
             existing = self.store.get_track(direct_sp)
             if existing:
                 return annotate([existing])
             if self.allow_live_network:
-                meta = await asyncio.to_thread(self._verify_spotify_oembed_sync, direct_sp)
+                meta = None
+                if self.has_spotify_credentials():
+                    meta = await asyncio.to_thread(self._verify_spotify_api_sync, direct_sp)
+                if meta is None:
+                    meta = await asyncio.to_thread(self._verify_spotify_oembed_sync, direct_sp)
                 if meta:
                     committed = self._commit_spotify_candidates([meta], actor)
                     return annotate(committed)
@@ -1049,7 +1785,7 @@ class TrackSearcher:
             cached_ap = self._apple_cache.get(ap_key)
             if cached_ap and now - cached_ap[0] <= YOUTUBE_CACHE_TTL:
                 return [dict(c) for c in cached_ap[1]]
-            cands = await asyncio.to_thread(self._discover_itunes_sync, q, lim, safe_cc)
+            cands = await asyncio.to_thread(self._search_apple_music_sync, q, lim, safe_cc)
             if cands:
                 self._apple_cache[ap_key] = (now, [dict(c) for c in cands])
             return cands
@@ -1248,6 +1984,8 @@ class TrackSearcher:
                     continue
                 raw_tid = item.get("trackId")
                 apple_sid = str(raw_tid) if isinstance(raw_tid, int) and not isinstance(raw_tid, bool) and APPLE_SONG_RE.fullmatch(str(raw_tid)) else None
+                raw_album = item.get("collectionName")
+                clean_album = plain(raw_album, 180) if isinstance(raw_album, str) and raw_album.strip() else ""
                 out.append({
                     "id": None,
                     "video": None,
@@ -1257,10 +1995,13 @@ class TrackSearcher:
                     "artist": clean_artist,
                     "title": clean_title,
                     "seconds": sec,
+                    "album": clean_album,
+                    "release_year": _parse_year(item.get("releaseDate")),
                     "channel": "",
                     "url": f"https://music.apple.com/us/song/{apple_sid}" if apple_sid else "",
                     "store": "Apple Music" if apple_sid else "iTunes",
                     "ref": f"{clean_artist} - {clean_title}",
+                    "duration_measured": True,
                 })
             if out:
                 return out

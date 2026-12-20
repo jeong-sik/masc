@@ -33,6 +33,7 @@ SLUG_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 BINDING_SAFE_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}")
 KEY_RE = re.compile(r"[0-9a-f]{64}")
 VIDEO_RE = re.compile(r"[A-Za-z0-9_-]{11}")
+ISRC_RE = re.compile(r"[A-Z0-9]{12}")
 SPOTIFY_URI_RE = re.compile(r"spotify:track:([A-Za-z0-9]{22})")
 SPOTIFY_URL_RE = re.compile(r"(?:/intl-[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*)?/track/([A-Za-z0-9]{22})")
 PRIVATE_RE = re.compile(r"(?i)(?:https?://|www\.|://|/Users/|/home/|(?:\d[ -]?){9}|[A-Za-z0-9_-]{44})")
@@ -461,6 +462,13 @@ def playing_at(segment: dict | None, now: float) -> bool:
             and segment.get("ends_at") is not None and segment["started_at"] <= now < segment["ends_at"])
 
 
+def normalize_isrc(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip().replace("-", "").upper()
+    return cleaned if ISRC_RE.fullmatch(cleaned) else None
+
+
 def public_track(track: dict | None) -> dict | None:
     if track is None:
         return None
@@ -497,6 +505,12 @@ def public_track(track: dict | None) -> dict | None:
     for extra in ("provider", "store", "ref"):
         if extra in track and track[extra] is not None:
             out[extra] = track[extra]
+    if isrc := normalize_isrc(track.get("isrc")):
+        out["isrc"] = isrc
+    if isinstance(track.get("album"), str) and track["album"]:
+        out["album"] = track["album"]
+    if type(track.get("release_year")) is int and 1900 <= track["release_year"] <= 2100:
+        out["release_year"] = track["release_year"]
     return out
 
 

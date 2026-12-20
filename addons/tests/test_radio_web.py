@@ -3067,6 +3067,11 @@ run().then(() => console.log("SCRIPT_HISTORY_UI_OK")).catch((e) => { console.err
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("SCRIPT_HISTORY_UI_OK", proc.stdout)
 
+    def test_csp_with_apple_allows_musickit_mse_and_workers(self):
+        from web import CSP_WITH_APPLE
+        self.assertIn("connect-src 'self' https://*.apple.com https://*.mzstatic.com", CSP_WITH_APPLE)
+        self.assertIn("worker-src 'self' blob:", CSP_WITH_APPLE)
+
 
 if __name__ == "__main__":
     unittest.main()

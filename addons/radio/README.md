@@ -485,20 +485,17 @@ recordings before adding their IDs. If the configuration cannot be read or
 the original duration is unknown, the receiver omits the alternatives.
 Removing a group withdraws its alternatives on the next live update.
 
-A host can also name the same recording when picking a song. `radio_speak`,
-`radio_play`, `radio_standby_reply` and a reselect in `radio_script_revise`
-take `same_recording`: one or two catalog IDs from `radio_search`, at most one
-Apple Music ID and one YouTube ID. The station keeps the list with that pick
-only. It accepts an ID that is in the catalog, belongs to another service
-than the pick and differs from it by at most `same_recording_seconds` whole
-seconds (`[station]`, default 1, at most 10). The reply lists the accepted IDs
-and each refused ID with its reason. The receiver offers the accepted IDs for
-that slot after any `[[recordings]]` group, which keeps its own service. A
-host's list never opens a local or vault file. It is withdrawn with the groups
-when the configuration cannot be read. To see how hosts use it, run
-`python3 same_recording_report.py <state>/radio.sqlite3` from the add-on
-folder. It counts named copies, refusals by reason and Apple Music listening
-by Apple-connected receivers over the last 72 hours.
+The station also resolves canonical multi-provider recording links server-side
+into SQLite (`recording_links` and `recording_resolutions`), linking Apple Music
+Catalog API (ISRC), Spotify Web API (`external_ids.isrc`), and YouTube
+Official/Topic uploads (`yt-dlp` structured metadata) with edition/live/cover
+exclusion and a 5-second measured duration guard. Search results collapse
+linked rows into one unified entry with `providers` and `recordings`. Queued,
+active, and boot-recovered tracks resolve in the background without blocking
+`/on-air`; when new siblings land, the station emits `alternatives_ready`.
+Server-resolved links never expose `local` or `vault` files and are offered
+after any explicit `[[recordings]]` override, which keeps its own service.
+They are withdrawn when the configuration cannot be read.
 
 Local and vault IDs are also supported. For a local file, point `--music-dir`
 at the approved directory when installing the worker. For each local ID add
@@ -509,8 +506,8 @@ That digest also applies when the public player opens the local ID directly.
 The receiver skips `[[recordings]]` alternatives whose duration in whole seconds
 differs from the scheduled recording, even if a handover cuts the slot short.
 A standalone provider stage cue
-uses the same `[[recordings]]` selection until a segment takes precedence. It
-has no segment, so it never carries a host's `same_recording` list.
+uses the same `[[recordings]]` and server-resolved `recording_links` selection
+until a segment takes precedence.
 The active slot opens only its own alternatives. A similar title alone never
 grants access to local files. The operator approves the audio they serve. The station
 does not download or proxy subscription streams.

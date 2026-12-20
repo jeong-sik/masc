@@ -38,7 +38,6 @@ from listener_tally import ListenerTally
 from protocol import webhook_event_id
 from reading_clock import ReadingCue, ReadingEnd, ReadingPlay, ReadingRole
 from song_rotation import rotation_title
-import same_recording
 from models import (
     APPLE_SONG_RE,
     KEY_RE,
@@ -65,6 +64,7 @@ from models import (
     directory,
     handle,
     identity,
+    normalize_isrc,
     normalize_text,
     plain,
     read_private_file,
@@ -149,11 +149,28 @@ CREATE TABLE IF NOT EXISTS tracks (
     local_path TEXT,
     tags_json TEXT NOT NULL DEFAULT '[]',
     added_by TEXT,
-    added_at REAL NOT NULL
+    added_at REAL NOT NULL,
+    isrc TEXT,
+    album TEXT NOT NULL DEFAULT '',
+    release_year INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_tracks_added ON tracks(added_at DESC);
 CREATE INDEX IF NOT EXISTS idx_tracks_source_added ON tracks(source, added_at DESC);
 CREATE INDEX IF NOT EXISTS idx_tracks_song ON tracks(artist COLLATE NOCASE, title COLLATE NOCASE);
+
+CREATE TABLE IF NOT EXISTS recording_links (
+    recording_key TEXT NOT NULL,
+    track_id TEXT NOT NULL PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+    isrc TEXT,
+    resolved_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_recording_links_key ON recording_links(recording_key);
+
+CREATE TABLE IF NOT EXISTS recording_resolutions (
+    track_id TEXT PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,
+    checked_at REAL NOT NULL,
+    status TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS segments (
     id TEXT PRIMARY KEY,
@@ -916,6 +933,16 @@ class RadioStore:
             # 1: a private panel invitation or story cue known to be unsent.
             # A row written before this column may have reached the transport.
             self.db.execute("ALTER TABLE signals ADD COLUMN reserved INTEGER NOT NULL DEFAULT 0")
+        tracks = {r["name"] for r in self.db.execute("PRAGMA table_info(tracks)")}
+        if "isrc" not in tracks:
+            self.db.execute("ALTER TABLE tracks ADD COLUMN isrc TEXT")
+        if "album" not in tracks:
+            self.db.execute("ALTER TABLE tracks ADD COLUMN album TEXT NOT NULL DEFAULT ''")
+        if "release_year" not in tracks:
+            self.db.execute("ALTER TABLE tracks ADD COLUMN release_year INTEGER")
+        self.db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_tracks_isrc ON tracks(isrc) WHERE isrc IS NOT NULL"
+        )
 
     def configure_returns(self, station: StationConfig, outputs: set[str]):
         """A named return line may be shared by a host and panelist with the same handle."""
@@ -1342,6 +1369,9 @@ class RadioStore:
         local_path: str | None = None,
         tags: list[str] | None = None,
         added_by: str | None = None,
+        isrc: str | None = None,
+        album: str = "",
+        release_year: int | None = None,
         now: float | None = None,
     ) -> dict:
         if not isinstance(source, TrackSource):
@@ -1398,6 +1428,9 @@ class RadioStore:
         clean_channel = plain(channel, 120) if channel else ""
         clean_tags = [plain(t, 40) for t in (tags or []) if isinstance(t, str) and t.strip()][:16]
         clean_added_by = handle(added_by) if added_by else None
+        clean_isrc = normalize_isrc(isrc)
+        clean_album = plain(album, 180) if isinstance(album, str) and album.strip() else ""
+        clean_year = release_year if (type(release_year) is int and 1900 <= release_year <= 2100) else None
         ts = time.time() if now is None else now
 
         with self.transaction():
@@ -1405,8 +1438,8 @@ class RadioStore:
                 """
                 INSERT INTO tracks(
                     id, source, artist, title, seconds, channel, url,
-                    local_path, tags_json, added_by, added_at
-                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    local_path, tags_json, added_by, added_at, isrc, album, release_year
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     artist = excluded.artist,
                     title = excluded.title,
@@ -1414,7 +1447,10 @@ class RadioStore:
                     channel = CASE WHEN excluded.channel != '' THEN excluded.channel ELSE tracks.channel END,
                     url = CASE WHEN excluded.url != '' THEN excluded.url ELSE tracks.url END,
                     local_path = COALESCE(excluded.local_path, tracks.local_path),
-                    tags_json = CASE WHEN excluded.tags_json != '[]' THEN excluded.tags_json ELSE tracks.tags_json END
+                    tags_json = CASE WHEN excluded.tags_json != '[]' THEN excluded.tags_json ELSE tracks.tags_json END,
+                    isrc = COALESCE(excluded.isrc, tracks.isrc),
+                    album = CASE WHEN excluded.album != '' THEN excluded.album ELSE tracks.album END,
+                    release_year = COALESCE(excluded.release_year, tracks.release_year)
                 -- Queued and playing segments resolve the catalog by ID. Keep
                 -- their recording stable until every channel has released it.
                 WHERE NOT EXISTS (
@@ -1426,6 +1462,7 @@ class RadioStore:
                     clean_id, source.value, clean_artist, clean_title, seconds,
                     clean_channel, clean_url, clean_local,
                     json.dumps(clean_tags, ensure_ascii=False), clean_added_by, ts,
+                    clean_isrc, clean_album, clean_year,
                 ),
             )
         return self.get_track(clean_id)
@@ -1481,36 +1518,178 @@ class RadioStore:
     def other_recordings(
         self, track: dict, access: RecordingAccess, *, segment_id: str | None = None,
     ) -> Iterator[tuple[dict, str | None]]:
-        """The station's [[recordings]] group, then the host's word for this segment's pick."""
+        """Explicit [[recordings]] overrides, then server-resolved recording_links siblings."""
         others = [(other, pin) for _, takes in self._recording_sets([track], access.alternatives)
                   for other, pin in takes
                   if other["id"] != track["id"] and other["id"] not in access.unavailable_youtube_embeds]
-        if (segment_id is not None and access.same_recording_seconds is not None
-                and (ids := self.declared_recordings(segment_id, track["id"]))):
-            # Recheck against today's catalog: a row can be gone or remeasured.
-            catalog = self.tracks_by_id(list(ids))
-            word = same_recording.check(same_recording.take(track), ids,
-                                        {tid: same_recording.take(row) for tid, row in catalog.items()},
-                                        access.same_recording_seconds)
-            # The operator's group already answers for the services it can play.
-            covered = {other["source"] for other, _ in others}
-            others += [(catalog[tid], None) for tid in word.accepted
-                       if catalog[tid]["source"] not in covered and tid not in access.unavailable_youtube_embeds]
+        covered = {other["source"] for other, _ in others}
+        covered.add(track["source"])
+        if access.same_recording_seconds is not None:
+            for other in self.linked_recordings(track["id"]):
+                src = other["source"]
+                if (other["id"] == track["id"] or src in covered
+                        or src in (TrackSource.LOCAL, TrackSource.VAULT)
+                        or other["id"] in access.unavailable_youtube_embeds):
+                    continue
+                others.append((other, None))
+                covered.add(src)
         yield from others
 
-    def record_pick(self, segment_id: str, track_id: str, word: same_recording.Declaration,
-                    declared_by: str, now: float):
-        public = word.public()
-        self.db.execute(
-            "INSERT INTO pick_recordings VALUES (?,?,?,?,?,?)",
-            (segment_id, track_id, json.dumps(public["accepted"]), json.dumps(public["refused"]), declared_by, now),
-        )
+    def link_recordings(
+        self,
+        recording_key: str,
+        track_ids: Iterable[str],
+        *,
+        isrc: str | None = None,
+        now: float | None = None,
+    ) -> int:
+        if not isinstance(recording_key, str) or not recording_key.strip():
+            raise ValueError("recording_key must be a non-empty string")
+        clean_key = recording_key.strip()[:160]
+        clean_isrc = normalize_isrc(isrc)
+        ts = time.time() if now is None else now
+        unique_ids = list(dict.fromkeys(tid for tid in track_ids if isinstance(tid, str) and tid))
+        if not unique_ids:
+            return 0
+        with self.transaction():
+            existing = {
+                row[0] for row in self.db.execute(
+                    "SELECT id FROM tracks WHERE id IN (SELECT value FROM json_each(?))",
+                    (json.dumps(unique_ids),),
+                )
+            }
+            linked = 0
+            for tid in unique_ids:
+                if tid not in existing:
+                    continue
+                self.db.execute(
+                    """
+                    INSERT INTO recording_links(recording_key, track_id, isrc, resolved_at)
+                    VALUES(?, ?, ?, ?)
+                    ON CONFLICT(track_id) DO UPDATE SET
+                        recording_key = excluded.recording_key,
+                        isrc = COALESCE(excluded.isrc, recording_links.isrc),
+                        resolved_at = excluded.resolved_at
+                    """,
+                    (clean_key, tid, clean_isrc, ts),
+                )
+                linked += 1
+        return linked
 
-    def declared_recordings(self, segment_id: str, track_id: str) -> tuple[str, ...]:
+    def linked_recordings(self, track_id: str) -> list[dict]:
+        if not isinstance(track_id, str) or not track_id:
+            return []
         row = self.db.execute(
-            "SELECT accepted_json FROM pick_recordings WHERE segment_id=? AND track_id=?", (segment_id, track_id),
+            "SELECT recording_key FROM recording_links WHERE track_id = ?",
+            (track_id,),
         ).fetchone()
-        return tuple(json.loads(row[0])) if row else ()
+        if row is None:
+            return []
+        key = row["recording_key"]
+        rows = self.db.execute(
+            """
+            SELECT t.* FROM recording_links rl
+            JOIN tracks t ON t.id = rl.track_id
+            WHERE rl.recording_key = ?
+            ORDER BY CASE t.source
+                WHEN 'apple_music' THEN 0
+                WHEN 'spotify' THEN 1
+                WHEN 'youtube' THEN 2
+                WHEN 'soundcloud' THEN 3
+                WHEN 'vault' THEN 4
+                ELSE 5
+            END, t.id ASC
+            """,
+            (key,),
+        ).fetchall()
+        return [self._row_to_track(r) for r in rows]
+
+    def recording_keys_by_track(self, track_ids: Iterable[str]) -> dict[str, str]:
+        ids = list(dict.fromkeys(tid for tid in track_ids if isinstance(tid, str) and tid))
+        if not ids:
+            return {}
+        rows = self.db.execute(
+            "SELECT track_id, recording_key FROM recording_links WHERE track_id IN (SELECT value FROM json_each(?))",
+            (json.dumps(ids),),
+        ).fetchall()
+        return {row["track_id"]: row["recording_key"] for row in rows}
+
+    def linked_recordings_by_track(self, track_ids: Iterable[str]) -> dict[str, list[dict]]:
+        keys = self.recording_keys_by_track(track_ids)
+        if not keys:
+            return {}
+        unique_keys = sorted(set(keys.values()))
+        rows = self.db.execute(
+            """
+            SELECT rl.recording_key, t.* FROM recording_links rl
+            JOIN tracks t ON t.id = rl.track_id
+            WHERE rl.recording_key IN (SELECT value FROM json_each(?))
+            ORDER BY CASE t.source
+                WHEN 'apple_music' THEN 0
+                WHEN 'spotify' THEN 1
+                WHEN 'youtube' THEN 2
+                WHEN 'soundcloud' THEN 3
+                WHEN 'vault' THEN 4
+                ELSE 5
+            END, t.id ASC
+            """,
+            (json.dumps(unique_keys),),
+        ).fetchall()
+        by_key: dict[str, list[dict]] = {}
+        for row in rows:
+            d = dict(row)
+            rkey = d.pop("recording_key")
+            d.pop("fallback_video", None)
+            try:
+                d["tags"] = json.loads(d.pop("tags_json") or "[]")
+            except json.JSONDecodeError:
+                d["tags"] = []
+            d["video"] = d["id"] if d["source"] == TrackSource.YOUTUBE else None
+            by_key.setdefault(rkey, []).append(d)
+        return {tid: list(by_key.get(rkey, ())) for tid, rkey in keys.items()}
+
+    def record_resolution(self, track_id: str, status: str, now: float | None = None) -> None:
+        if not isinstance(track_id, str) or not track_id or not isinstance(status, str) or not status:
+            return
+        ts = time.time() if now is None else now
+        with self.transaction():
+            exists = self.db.execute("SELECT 1 FROM tracks WHERE id = ?", (track_id,)).fetchone()
+            if exists is None:
+                return
+            self.db.execute(
+                """
+                INSERT INTO recording_resolutions(track_id, checked_at, status)
+                VALUES(?, ?, ?)
+                ON CONFLICT(track_id) DO UPDATE SET
+                    checked_at = excluded.checked_at,
+                    status = excluded.status
+                """,
+                (track_id, ts, status[:32]),
+            )
+
+    def get_resolution(self, track_id: str) -> dict | None:
+        if not isinstance(track_id, str) or not track_id:
+            return None
+        row = self.db.execute(
+            "SELECT track_id, checked_at, status FROM recording_resolutions WHERE track_id = ?",
+            (track_id,),
+        ).fetchone()
+        return dict(row) if row is not None else None
+
+    def is_resolution_fresh(
+        self,
+        track_id: str,
+        *,
+        now: float | None = None,
+        ok_ttl: float = 86400.0,
+        retry_ttl: float = 900.0,
+    ) -> bool:
+        rec = self.get_resolution(track_id)
+        if rec is None:
+            return False
+        ts = time.time() if now is None else now
+        ttl = ok_ttl if rec["status"] in ("resolved", "single_source") else retry_ttl
+        return (ts - float(rec["checked_at"])) < ttl
 
     def auto_sources(self, tracks: list[dict], access: RecordingAccess, *,
                      file_ready: Callable[[dict, str | None], bool], ranking: bool = False) -> dict[str, list[str]]:
@@ -1526,19 +1705,26 @@ class RadioStore:
 
         pins = access.local_pins
         result = {t["id"]: [t["source"]] if eligible(t, pins.get(t["id"]), direct=True) else [] for t in tracks}
-        if not access.alternatives:
-            return result
-        # Mixed search can preview an upload at a different length. Its old
-        # catalog row cannot safely back another result if the upload is saved.
-        # Uncommitted uploads never confer a new recording grant.
-        lengths = {t["id"]: t.get("seconds") for t in tracks}
-        for ids, takes in self._recording_sets(tracks, access.alternatives):
-            sources = dict.fromkeys(
-                t["source"] for t, pin in takes
-                if lengths.get(t["id"], t["seconds"]) == t["seconds"] and eligible(t, pin)
-            )
-            for tid in ids:
-                result[tid].extend(src for src in sources if src not in result[tid])
+        if access.alternatives:
+            # Mixed search can preview an upload at a different length. Its old
+            # catalog row cannot safely back another result if the upload is saved.
+            # Uncommitted uploads never confer a new recording grant.
+            lengths = {t["id"]: t.get("seconds") for t in tracks}
+            for ids, takes in self._recording_sets(tracks, access.alternatives):
+                sources = dict.fromkeys(
+                    t["source"] for t, pin in takes
+                    if lengths.get(t["id"], t["seconds"]) == t["seconds"] and eligible(t, pin)
+                )
+                for tid in ids:
+                    result[tid].extend(src for src in sources if src not in result[tid])
+        if access.same_recording_seconds is not None and tracks:
+            linked = self.linked_recordings_by_track([t["id"] for t in tracks])
+            for t in tracks:
+                for sib in linked.get(t["id"], ()):
+                    if (sib["source"] == TrackSource.YOUTUBE
+                            and sib["id"] not in access.unavailable_youtube_embeds
+                            and TrackSource.YOUTUBE not in result[t["id"]]):
+                        result[t["id"]].append(TrackSource.YOUTUBE)
         return result
 
     def list_tracks(self, *, query: str = "", source: str | None = None, limit: int = 40,

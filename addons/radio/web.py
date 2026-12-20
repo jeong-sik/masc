@@ -113,7 +113,8 @@ CSP_WITH_APPLE = (
     "frame-src https://www.youtube.com https://www.youtube-nocookie.com https://open.spotify.com https://*.music.apple.com https://w.soundcloud.com; "
     "img-src 'self' data: https://i.ytimg.com https://i.scdn.co https://*.mzstatic.com; "
     "media-src 'self' blob: https://*.apple.com https://*.mzstatic.com; "
-    "connect-src 'self' https://*.apple.com; "
+    "connect-src 'self' https://*.apple.com https://*.mzstatic.com; "
+    "worker-src 'self' blob:; "
     "style-src 'self'; "
     "object-src 'none'; "
     "base-uri 'none'; "
@@ -319,6 +320,50 @@ def build_app(
     # follows it and reports which copy it holds.
     page = site_digest(site_files())
     apple_csp_cache: dict[str, object] = {"stamp": None, "csp": CSP}
+    inflight_resolutions: set[str] = set()
+    resolution_tasks: set[asyncio.Task[object]] = set()
+
+    def schedule_resolution(cid: str, track_id: str | None) -> None:
+        if not track_id or not isinstance(track_id, str):
+            return
+        if track_id.startswith(("local:", "vault:", "sc:")):
+            return
+        if not search.allow_live_network or track_id in inflight_resolutions:
+            return
+        if not (search.has_apple_credentials() or search.has_spotify_credentials() or search.yt_dlp):
+            return
+        if store.is_resolution_fresh(track_id):
+            return
+        inflight_resolutions.add(track_id)
+
+        async def _run() -> None:
+            try:
+                before = {t["id"] for t in store.linked_recordings(track_id)}
+                await search.resolve_track_bundle_async(
+                    track_id,
+                    country=config.station.country,
+                    unavailable_youtube=config.recording_access.unavailable_youtube_embeds,
+                )
+                after = {t["id"] for t in store.linked_recordings(track_id)}
+                if after != before and len(after) >= 2:
+                    air.notify_change(cid, "alternatives_ready")
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                LOG.debug("Background bundle resolution failed for %s", track_id, exc_info=True)
+            finally:
+                inflight_resolutions.discard(track_id)
+
+        task = asyncio.create_task(_run())
+        resolution_tasks.add(task)
+        task.add_done_callback(resolution_tasks.discard)
+
+    async def _cleanup_resolutions(_app: web.Application) -> None:
+        tasks = list(resolution_tasks)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     def current_csp() -> str:
         if apple_token_file is None:
@@ -785,6 +830,7 @@ def build_app(
                                 store.other_recordings(track, access, segment_id=segment_id)]
                 if alternatives:
                     track["alternatives"] = alternatives
+                schedule_resolution(cid, track.get("id"))
                 live_slot = music_slot(cid, current)
                 if permits_interval(live_slot):
                     if live_slot.fallback is not None:
@@ -808,6 +854,10 @@ def build_app(
                         current[key] = interval.public()
                     elif checks.checking(config.data_dir, live_slot):
                         current["station_music_pending"] = True
+        for qseg in store.queued_segments(cid, limit=5):
+            if qseg.get("track_id"):
+                schedule_resolution(cid, qseg["track_id"])
+                break
         if spotify_active and spotify is not None and cid == air.local_channel:
             if ended := spotify.ended_native_attempt():
                 payload["soloist_ended"] = ended
@@ -1726,6 +1776,7 @@ def build_app(
     app.router.add_post("/spotify/stop", handle_spotify_stop)
     app.router.add_post("/agent/request", handle_agent_submit)
     app.router.add_get("/agent/request/{ticket}", handle_agent_status)
+    app.on_cleanup.append(_cleanup_resolutions)
 
     return app
 

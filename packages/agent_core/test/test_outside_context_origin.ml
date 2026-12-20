@@ -65,6 +65,28 @@ let test_every_policy_keeps_it_in_place () =
     policies
 ;;
 
+let test_placement_preserves_occurrences () =
+  let module Lower = Message_origin_lowering in
+  let old = message ~origin:Historical_system_context User [Text "expired"] in
+  let system = message System [Text "policy"] in
+  let rows = [0, caller; 1, old; 2, system; 3, caller; 4, outside] in
+  let place policy =
+    match Lower.place policy ~message_of:snd rows with
+    | Error error -> Alcotest.fail (Lower.error_to_string error)
+    | Ok placement -> placement
+  in
+  let a = place Initial_system_native_tools in
+  Alcotest.(check (list int)) "both equal callers keep their evidence" [0;3;4]
+    (List.map fst a.retained);
+  (match a.initial_system with
+   | Some (2, {role=System; origin=Agent_instruction; content=[Text "policy"]; metadata=[]; _}) -> ()
+   | _ -> Alcotest.fail "expected a new System row attributed to the first control");
+  let b = place Omit_historical_system_context in
+  Alcotest.(check bool) "no consolidated row" true (Option.is_none b.initial_system);
+  Alcotest.(check (list int)) "the original System row keeps its coordinate" [0;2;3;4]
+    (List.map fst b.retained)
+;;
+
 let test_it_is_not_the_callers_query () =
   List.iter
     (fun policy ->
@@ -884,6 +906,8 @@ let () =
             "every policy sends it in place as user text"
             `Quick
             test_every_policy_keeps_it_in_place
+        ; Alcotest.test_case "equal caller rows keep their own coordinates" `Quick
+            test_placement_preserves_occurrences
         ; Alcotest.test_case "it is not the caller's query" `Quick test_it_is_not_the_callers_query
         ; Alcotest.test_case
             "turn-scoped Anthropic sends it as user"

@@ -40,26 +40,39 @@ type 'source lowered =
         retain their exact occurrence coordinates. *)
   }
 
+(** Only a conversational User opens a new caller turn. *)
+val is_caller_query : 'source Types.message_with -> bool
+
+(** Placement keeps each original row with its evidence. The optional initial
+    System message is the sole synthesized row. Its index names the first
+    contributing control in the original sequence. *)
+type ('row, 'source) placement =
+  { initial_system : (int * 'source Types.message_with) option
+  ; retained : 'row list
+  }
+
+(** [message_of] must be a pure projection of each input row. *)
+val place
+  :  policy
+  -> message_of:('row -> 'source Types.message_with)
+  -> 'row list
+  -> (('row, 'source) placement, error) result
+
 (** Lowering reads roles, origins and block kinds, never media. *)
 type t = Types.media_source lowered
 
-(** [Turn_scoped_system_context] keeps every message, including its role, and
-    requires typed current/historical context to form a text-only group after a
-    native user and before an assistant or request end; a group the
-    composition cannot place that way is spent and lowers away
-    ({!drop_expired_turn_scoped_contexts}). Such context is native
-    System through {!anthropic_message_header}, not through its stored role.
+(** [Turn_scoped_system_context] keeps the stored role of each retained
+    message. A text-only context group must follow a native user and precede
+    an assistant or the request end. Spent groups are removed before validation
+    ({!drop_expired_turn_scoped_contexts}). The wire System role comes from
+    {!anthropic_message_header}.
 
-    Initial-system policies consolidate controls into a single initial frame. Fresh system context and
-    agent instructions are active. Historical system context is quoted data;
-    a recovery instruction is active only after both the latest Conversation User
-    and the latest assistant response. Outside context is not a control: it
-    stays in place as user text.
-    Plain System messages remain system instructions. A template request needs
-    an actual caller query; controls never manufacture one.
-
-    Native Ollama tool images belong to ToolResult. A synthetic native media
-    followup has no owning result identity and is rejected, not guessed. *)
+    Initial-system policies consolidate System and agent instructions into a
+    single initial frame. They leave fresh system and outside context in place
+    and omit historical system context. A recovery instruction is active only
+    after both the latest caller and the latest assistant. Earlier recoveries
+    are quoted for reference. Controls cannot supply the required caller query.
+    Native Ollama tool followups must be text. Tool images belong to ToolResult. *)
 val lower : policy -> 'source Types.message_with list -> ('source lowered, error) result
 
 (** Quote ordinary caller text and outside context as a JSON string at the

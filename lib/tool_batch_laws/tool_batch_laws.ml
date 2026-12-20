@@ -262,9 +262,9 @@ type 'a admission =
 | Isolated_terminal of 'a
 | Refused_mix of 'a list
 
-(** val admit : ('a1 -> bool) -> 'a1 list -> 'a1 admission **)
+(** val terminal_admission : ('a1 -> bool) -> 'a1 list -> 'a1 admission **)
 
-let admit terminal scheduled =
+let terminal_admission terminal scheduled =
   (fun z s n -> if n = 0 then z () else s (n - 1))
     (fun _ -> Ordinary_calls scheduled)
     (fun n ->
@@ -297,7 +297,7 @@ let plan_admission conflict resource_scopes execution_mode_of = function
 
 let create conflict terminal resource_scopes execution_mode_of scheduled =
   plan_admission conflict resource_scopes execution_mode_of
-    (admit terminal scheduled)
+    (terminal_admission terminal scheduled)
 
 (** val effective_limit : int option list -> int option **)
 

@@ -98,13 +98,13 @@ let test_execution_batches_and_terminal_admission () =
 let test_admission_precedes_resource_planning () =
   let unavailable _ = fail "terminal admission reached resource planning" in
   let plan = plan_admission conflict unavailable unavailable in
-  (match plan (admit terminal [ "scoped"; "terminal" ]) with
+  (match plan (terminal_admission terminal [ "scoped"; "terminal" ]) with
    | Rejected_terminal_mix [ "scoped"; "terminal" ] -> ()
    | _ -> fail "mixed terminal must be refused in provider order");
-  (match plan (admit terminal [ "terminal" ]) with
+  (match plan (terminal_admission terminal [ "terminal" ]) with
    | Plan_admitted [Serial_batch "terminal"] -> ()
    | _ -> fail "terminal isolation was lost");
-  let decision = admit terminal [ "parent"; "descendant"; "sibling" ] in
+  let decision = terminal_admission terminal [ "parent"; "descendant"; "sibling" ] in
   let ready = plan_admission conflict resource_scopes execution_mode_of decision in
   match ready with
   | Plan_admitted [Scoped_batch group] ->

@@ -86,7 +86,7 @@ type 'a admission =
 | Isolated_terminal of 'a
 | Refused_mix of 'a list
 
-val admit : ('a1 -> bool) -> 'a1 list -> 'a1 admission
+val terminal_admission : ('a1 -> bool) -> 'a1 list -> 'a1 admission
 
 val plan_admission :
   ('a2 -> 'a2 -> bool) -> ('a1 -> 'a2 list option) -> ('a1 -> execution_mode)

@@ -2,7 +2,7 @@
     admission, dependency edges, wave sizes and execution partitions. *)
 
 let admit ~completion scheduled =
-  Tool_batch_laws.admit
+  Tool_batch_laws.terminal_admission
     (fun call ->
        match completion call with
        | Tool_contract.Continue_after_success -> false

@@ -188,7 +188,7 @@ Arguments Ordinary_calls {A} _.
 Arguments Isolated_terminal {A} _.
 Arguments Refused_mix {A} _.
 
-Definition admit {A : Type} (terminal : A -> bool) (scheduled : list A) : admission A :=
+Definition terminal_admission {A : Type} (terminal : A -> bool) (scheduled : list A) : admission A :=
   match terminal_count terminal scheduled, scheduled with
   | 0, _ => Ordinary_calls scheduled
   | 1, [only] => Isolated_terminal only
@@ -209,7 +209,7 @@ Definition create {A R : Type}
     (conflict : R -> R -> bool) (terminal : A -> bool)
     (resource_scopes : A -> option (list R))
     (execution_mode_of : A -> execution_mode) (scheduled : list A) : plan A R :=
-  plan_admission conflict resource_scopes execution_mode_of (admit terminal scheduled).
+  plan_admission conflict resource_scopes execution_mode_of (terminal_admission terminal scheduled).
 
 Fixpoint effective_limit (limits : list (option nat)) : option nat :=
   match limits with
@@ -556,14 +556,14 @@ Theorem create_without_terminal_admitted :
     terminal_count terminal scheduled = 0 ->
     @create A R conflict terminal resource_scopes execution_mode_of scheduled =
       Plan_admitted (@execution_batches A R conflict resource_scopes execution_mode_of scheduled).
-Proof. intros. unfold create, admit. rewrite H. reflexivity. Qed.
+Proof. intros. unfold create, terminal_admission. rewrite H. reflexivity. Qed.
 
 Theorem create_single_terminal_serial :
   forall A R conflict terminal resource_scopes execution_mode_of only,
     terminal_count terminal [only] = 1 ->
     @create A R conflict terminal resource_scopes execution_mode_of [only] =
       Plan_admitted [Serial_batch only].
-Proof. intros. unfold create, admit. rewrite H. reflexivity. Qed.
+Proof. intros. unfold create, terminal_admission. rewrite H. reflexivity. Qed.
 
 Theorem create_multiple_terminals_rejected :
   forall A R conflict terminal resource_scopes execution_mode_of scheduled,
@@ -572,7 +572,7 @@ Theorem create_multiple_terminals_rejected :
       Rejected_terminal_mix scheduled.
 Proof.
   intros A R conflict terminal resource_scopes execution_mode_of scheduled Hcount.
-  unfold create, admit. destruct (terminal_count terminal scheduled) as [| [| count]] eqn:E;
+  unfold create, terminal_admission. destruct (terminal_count terminal scheduled) as [| [| count]] eqn:E;
     try lia. destruct scheduled; reflexivity.
 Qed.
 
@@ -584,7 +584,7 @@ Theorem create_terminal_with_siblings_rejected :
       Rejected_terminal_mix scheduled.
 Proof.
   intros A R conflict terminal resource_scopes execution_mode_of scheduled Hcount Hlength.
-  unfold create, admit. rewrite Hcount. destruct scheduled as [|first [|second rest]]; simpl in Hlength;
+  unfold create, terminal_admission. rewrite Hcount. destruct scheduled as [|first [|second rest]]; simpl in Hlength;
     try lia. reflexivity.
 Qed.
 
@@ -593,7 +593,7 @@ Theorem create_values_preserved :
     plan_values (@create A R conflict terminal resource_scopes execution_mode_of scheduled) = scheduled.
 Proof.
   intros A R conflict terminal resource_scopes execution_mode_of scheduled.
-  unfold create, admit. destruct (terminal_count terminal scheduled) as [| [| count]] eqn:E.
+  unfold create, terminal_admission. destruct (terminal_count terminal scheduled) as [| [| count]] eqn:E.
   - simpl. apply execution_batches_values.
   - destruct scheduled as [|only [|next rest]]; reflexivity.
   - reflexivity.

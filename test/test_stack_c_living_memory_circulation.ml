@@ -817,7 +817,7 @@ let test_stack_c_tool_blob_scope_classification () =
   in
   WM_curator.enqueue_index_sync curator;
   WM_curator.flush curator;
-  check bool "C3 world_memory.db exists" true (WM_store.exists ~base_path:root);
+  check bool "C3 world_memory.db is present" true (WM_store.presence ~base_path:root = Present);
   check bool "C1 compaction.db exists" true
     (Sys.file_exists (Compaction.db_path ~keepers_dir ~keeper_id:"keeper-scope"));
   check bool "C2 memory-archive.jsonl exists" true
@@ -877,7 +877,7 @@ let test_world_memory_red_team_security_hardening () =
   let db_file = WM_store.db_path ~base_path:root in
   Fs_compat.mkdir_p (Filename.dirname db_file);
   Out_channel.with_open_bin db_file (fun _ -> ());
-  check bool "0-byte world_memory.db reports exists = false" false (WM_store.exists ~base_path:root);
+  check bool "an unwritten world database is absent" true (WM_store.presence ~base_path:root = Absent);
   check bool "0-byte list_facts returns Ok []" true
     (WM_store.list_facts ~base_path:root () = Ok []);
   check bool "0-byte search_fts returns Ok []" true
@@ -1496,6 +1496,79 @@ let test_world_provenance_keeps_one_proposal_per_keeper () =
     (pairs (WM_types.scrub_provenance_for_workspace_reader again))
 ;;
 
+let test_world_reader_selection () =
+  Eio_main.run @@ fun env ->
+  let old_fs = Fs_compat.get_fs_opt () in
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Fun.protect ~finally:(fun () ->
+    match old_fs with None -> Fs_compat.clear_fs () | Some fs -> Fs_compat.set_fs fs)
+  @@ fun () ->
+  with_temp_dir @@ fun base_path ->
+  let module Ledger = Masc.Workspace_memory_ledger in
+  let module Reader = Masc.Keeper_workspace_memory_read in
+  let state = Mcp_eio.For_testing.create_state ~base_path () in
+  let config = Masc.Mcp_server.workspace_config state in
+  ignore (Masc.Workspace.init config ~agent_name:(Some "reader"));
+  let db = WM_store.db_path ~base_path in
+  (match Ledger.save ~base_path Ledger.empty with
+   | Error detail -> fail detail
+   | Ok () -> ());
+  let index = `Assoc ["view", `String "index"] in
+  let resource uri =
+    Resource.handle_read_resource_eio ~caller:Resource.Operator_admin state (`Int 1)
+      (Some (`Assoc ["uri", `String uri]))
+  in
+  let claims = "masc://world-memory/claims" and log = "masc://world-memory/log" in
+  check bool "absent World permits a curator read" true
+    ((Reader.handle ~base_path ~args:index).disposition = Tool_result.Completed ());
+  let blocked () =
+    let check_unavailable = function
+      | Ledger.Unavailable _ -> ()
+      | Ledger.Available _ | Ledger.Missing -> fail "blocked World selected another ledger"
+    in
+    check_unavailable (Ledger.observe ~base_path);
+    check_unavailable (Ledger.observe_with_briefing_template ~briefing_template:"" ~base_path);
+    check bool "Keeper fails on blocked World" true
+      ((Reader.handle ~base_path ~args:index).disposition =
+       Tool_result.Failed Tool_result.Dependency_unavailable);
+    let evaluate ~state:_ ~questions:_ = fail "unavailable evidence reached evaluation" in
+    check bool "host recall reports the store failure" true
+      (Result.is_error
+         (Masc.Keeper_workspace_memory_host_recall.For_testing.collect_from_store
+            ~base_path ~is_excluded:(Fun.const false) ~evaluate ~purpose:(`String "test")));
+    List.iter (fun uri ->
+      let open Yojson.Safe.Util in
+      check int uri (-32603) (resource uri |> member "error" |> member "code" |> to_int))
+      [ claims; log ]
+  in
+  Sys.mkdir db 0o700;
+  blocked ();
+  Sys.rmdir db;
+  for i = 1 to 7 do
+    let claim = Printf.sprintf "Orchid record %d" i in
+    let scope = WM_types.Shared "workspace" in
+    let fact_id = WM_types.fact_id_of_claim ~scope ~claim in
+    let fact = WM_store.upsert_fact ~base_path ~now:(Float.of_int i) ~actor:"curator"
+      ~fact_id ~claim ~category:Types.Fact ~facets:[] ~scope:"workspace"
+      ~provenance:(Proposed_by { keeper_id = "writer"; source_fact_ids = [] })
+      ~lifecycle:Working in
+    match fact with Ok _ -> () | Error e -> fail (WM_store.error_to_string e)
+  done;
+  let original = (Unix.stat db).st_perm in
+  Fun.protect ~finally:(fun () -> Unix.chmod db original) (fun () ->
+    Unix.chmod db 0;
+    match Unix.access db [ Unix.R_OK ] with
+    | () -> ()
+    | exception Unix.Unix_error (Unix.EACCES, _, _) -> blocked ());
+  let search = Reader.handle ~base_path ~args:(`Assoc ["query", `String "Orchid"]) in
+  let open Yojson.Safe.Util in
+  check int "the workspace tool returns at most five lexical matches" 5
+    (Option.get search.data |> member "workspace_memory" |> member "matches" |> to_list |> List.length);
+  check bool "incompatible selectors are rejected" true
+    ((Reader.handle ~base_path ~args:(`Assoc ["id", `String "id"; "query", `String "Orchid"])).disposition
+     = Tool_result.Failed Tool_result.Policy_rejection)
+;;
+
 let () =
   run "stack_c_living_memory_circulation"
     [ ( "e2e"
@@ -1513,6 +1586,8 @@ let () =
             test_world_facts_fold_when_the_ledger_classifies
         ; test_case "a World fact keeps one proposal per Keeper" `Quick
             test_world_provenance_keeps_one_proposal_per_keeper
+        ; test_case "unavailable World cannot silently select the Curator" `Quick
+            test_world_reader_selection
         ] )
     ]
 ;;

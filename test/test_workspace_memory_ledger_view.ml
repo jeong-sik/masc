@@ -454,11 +454,17 @@ let test_world_database_presence_tells_unreadable_from_absent () =
       | Present -> "present"
       | Unreadable _ -> "unreadable"
     in
-    Alcotest.(check string) "no folder" "absent" (presence ());
+    let fold () =
+      World_store.fold_shared_claims ~base_path ~now:100.
+        ~shared_claim:(fun ~keeper_id:_ ~source_fact_ids:_ -> None)
+    in
+    Alcotest.(check bool) "no fold before the first write" true (fold () = Ok ([], false));
+    Alcotest.(check string) "fold creates no database" "absent" (presence ());
     let db = Masc.World_memory_store.db_path ~base_path in
     let parent = Filename.dirname db in
     close_out (open_out parent);
     Alcotest.(check string) "invalid parent" "unreadable" (presence ());
+    Alcotest.(check bool) "blocked fold is not reported as a no-op" true (Result.is_error (fold ()));
     (match World_store.read_snapshot ~base_path () with
      | Error (Db_unavailable _) -> ()
      | Error _ | Ok _ -> Alcotest.fail "blocked world read became an empty snapshot");
@@ -490,8 +496,8 @@ let test_world_database_presence_tells_unreadable_from_absent () =
     Sys.mkdir db 0o755;
     Alcotest.(check string) "a folder where the database should be" "unreadable"
       (presence ());
-    Alcotest.(check bool) "an unreadable database is not 'exists'" false
-      (Masc.World_memory_store.exists ~base_path))
+    Alcotest.(check bool) "an unreadable database cannot select a replacement" true
+      (Result.is_error (Ledger.read_source ~base_path)))
 
 (* The routes' answer for the three database states: a database that cannot be
    looked at is a 503, and an absent one is an empty world and an empty diff. *)

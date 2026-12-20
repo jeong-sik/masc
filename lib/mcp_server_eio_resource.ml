@@ -1233,6 +1233,16 @@ let posted_only uri =
   |> Option.value ~default:false
 ;;
 
+let read_world_resource ~base_path ~world ~curator =
+  let data =
+    match Workspace_memory_ledger.read_source ~base_path with
+    | Error detail -> Error (Mcp_error_code.Internal_error, detail)
+    | Ok World_database -> world ()
+    | Ok Curator_ledger -> curator ()
+  in
+  Result.map (fun json -> Some (`Text ("application/json", Yojson.Safe.pretty_to_string json))) data
+;;
+
 let handle_read_resource_eio ?(caller = Anonymous_reader) ?keeper_caller state id params =
   match params with
   | None -> make_error_typed ~id Mcp_error_code.Invalid_params "Missing params"
@@ -1615,21 +1625,15 @@ let handle_read_resource_eio ?(caller = Anonymous_reader) ?keeper_caller state i
                with
                | Error err -> Error err
                | Ok () ->
-                 if World_memory_store.exists ~base_path:config.base_path then
-                   (match read_world_memory_mvcc_claims_json ~caller ~base_path:config.base_path with
-                    | Ok json -> Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string json)))
-                    | Error err -> Error err)
-                 else
-                   let briefing_template =
-                     (Prompt_registry.resolve_prompt Prompt_names.workspace_memory_briefing).effective
-                   in
-                   (match
-                      run_blocking_resource_result (fun () ->
-                        read_world_memory_claims_json ~caller ~briefing_template
-                          ~base_path:config.base_path ())
-                    with
-                    | Ok json -> Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string json)))
-                    | Error err -> Error err))
+                 let base_path = config.base_path in
+                 read_world_resource ~base_path
+                   ~world:(fun () -> read_world_memory_mvcc_claims_json ~caller ~base_path)
+                   ~curator:(fun () ->
+                     let briefing_template =
+                       (Prompt_registry.resolve_prompt Prompt_names.workspace_memory_briefing).effective
+                     in
+                     run_blocking_resource_result (fun () ->
+                       read_world_memory_claims_json ~caller ~briefing_template ~base_path ())))
           | World_memory_digest ->
               (match
                  authorize_world_memory_caller ~require_admin:false
@@ -1674,17 +1678,12 @@ let handle_read_resource_eio ?(caller = Anonymous_reader) ?keeper_caller state i
                    min max_world_memory_log_limit
                      (max 1 (Mcp_server.int_query_param uri "limit" ~default:default_world_memory_log_limit))
                  in
-                 if World_memory_store.exists ~base_path:config.base_path then
-                   (match read_world_memory_mvcc_log_json ~since_seq ~limit ~base_path:config.base_path with
-                    | Ok json -> Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string json)))
-                    | Error err -> Error err)
-                 else
-                   (match
-                      run_blocking_resource_result (fun () ->
-                        read_world_memory_log_json ~since_seq ~limit ~base_path:config.base_path)
-                    with
-                    | Ok json -> Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string json)))
-                    | Error err -> Error err))
+                 let base_path = config.base_path in
+                 read_world_resource ~base_path
+                   ~world:(fun () -> read_world_memory_mvcc_log_json ~since_seq ~limit ~base_path)
+                   ~curator:(fun () ->
+                     run_blocking_resource_result (fun () ->
+                       read_world_memory_log_json ~since_seq ~limit ~base_path)))
           | Keeper_memory keeper ->
               (match read_keeper_memory_json ~config ~caller ~keeper_caller ~keeper with
                | Ok None -> Ok None

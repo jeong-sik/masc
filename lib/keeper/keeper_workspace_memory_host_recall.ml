@@ -130,9 +130,21 @@ let read_world_phase ~base_path () =
   Ok { summary; detail; world_fact }
 ;;
 
-let phase_reader ~base_path =
-  if World_memory_store.exists ~base_path then read_world_phase ~base_path
-  else read_curator_phase ~base_path
+let start_read ~base_path =
+  let module Ledger = Workspace_memory_ledger in
+  let* selected = Ledger.read_source ~base_path in
+  let read =
+    match selected with
+    | World_database -> read_world_phase ~base_path
+    | Curator_ledger -> read_curator_phase ~base_path
+  in
+  let* initial = read () in
+  let read_phase () =
+    let* current = Ledger.read_source ~base_path in
+    if current = selected then read ()
+    else Error "shared memory source changed during recall"
+  in
+  Ok (initial, read_phase)
 ;;
 
 let collect_with ~is_excluded ~initial ~read_phase ~evaluate ~purpose =
@@ -345,10 +357,9 @@ let prepare ~config ~keeper_id ~purpose =
     let projection = { payload = `Null; selected_world_facts = []; rendered = without_evidence text } in
     {projection=Atomic.make projection;validate=(fun _ -> Ok ());
     retain=(fun ~reason:_ ~payload:_ -> Error "no selected memory")} in
-  let read_phase = phase_reader ~base_path:config.Workspace.base_path in
-  match read_phase () with
+  match start_read ~base_path:config.Workspace.base_path with
   | Error _ -> empty "\n\nShared memory is unavailable; no selected evidence was retrieved."
-  | Ok initial ->
+  | Ok (initial, read_phase) ->
     let open Yojson.Safe.Util in
     if member "status" initial.summary = `String "missing"
        || (member "claims" initial.summary = `List [] && member "conflicts" initial.summary = `List [])
@@ -373,8 +384,7 @@ module For_testing = struct
     collect_fixture ~is_excluded ~summary ~detail_snapshot:(fun () -> detail) ~evaluate ~purpose
 
   let collect_from_store_with_evidence ~base_path ~is_excluded ~evaluate ~purpose =
-    let read_phase = phase_reader ~base_path in
-    let* initial = read_phase () in
+    let* initial, read_phase = start_read ~base_path in
     collect_with ~is_excluded ~initial ~read_phase ~evaluate ~purpose
 
   let collect_from_store ~base_path ~is_excluded ~evaluate ~purpose =

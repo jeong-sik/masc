@@ -36,25 +36,31 @@ type child = { owner : Owner.t; mutable status : Unix.process_status option }
 type reader = { source : handle; into : Exec_buffer.t; producer : child }
 type writer = { sink : handle; data : string; mutable offset : int; consumer : child }
 
+external queued_bytes : Unix.file_descr -> int = "masc_foreground_queued_bytes"
 external prepare_input : Unix.file_descr -> unit = "masc_foreground_prepare_input"
 external write_input : Unix.file_descr -> string -> int -> int = "masc_foreground_write_input"
 external wait_io : Unix.file_descr array -> Unix.file_descr array -> float -> unit
   = "masc_foreground_wait"
 
-let rec read_once chunk ({ source; into; _ } as reader) =
-  match Unix.read source.fd chunk 0 (Bytes.length chunk) with
-  | 0 -> close source; false
-  | count -> Exec_buffer.add_bytes into chunk 0 count; true
-  | exception Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK), _, _) -> false
-  | exception Unix.Unix_error (Unix.EINTR, _, _) -> read_once chunk reader
+let rec read_once chunk limit ({ source; into; _ } as reader) =
+  match Unix.read source.fd chunk 0 limit with
+  | 0 -> close source; 0
+  | count -> Exec_buffer.add_bytes into chunk 0 count; count
+  | exception Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK), _, _) -> 0
+  | exception Unix.Unix_error (Unix.EINTR, _, _) -> read_once chunk limit reader
 ;;
 
 let drain_remainder chunk reader =
-  (* The leader has exited and the owner has signalled its group. An
-     escaped descendant holding the pipe must not keep the parent waiting. *)
+  (* Drain only the bytes already queued at release. A descendant which
+     left the group can keep writing indefinitely after the leader exits. *)
   if reader.source.live then (
-    while read_once chunk reader do () done;
-    close reader.source)
+    let rec drain remaining =
+      if remaining > 0 then (
+        let n = read_once chunk (min (Bytes.length chunk) remaining) reader in
+        if n > 0 then drain (remaining - n))
+    in
+    Fun.protect ~finally:(fun () -> close reader.source) (fun () ->
+      drain (queued_bytes reader.source.fd)))
 ;;
 
 let write_once writer =
@@ -107,7 +113,7 @@ let pump ~deadline children readers writers =
       (* Nonblocking transfers keep work per live stream bounded even
          when a continuous stream and a blocked writer share the pump. *)
       List.iter (fun reader ->
-        if reader.source.live then ignore (read_once chunk reader : bool)) readers;
+        if reader.source.live then ignore (read_once chunk (Bytes.length chunk) reader : int)) readers;
       List.iter (fun writer -> if writer.sink.live then write_once writer) writers;
       step ())
   in

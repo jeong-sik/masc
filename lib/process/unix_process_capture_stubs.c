@@ -11,6 +11,7 @@
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
+#include <sys/ioctl.h>
 #include <time.h>
 #include <unistd.h>
 #include <caml/alloc.h>
@@ -47,6 +48,18 @@ CAMLprim value masc_foreground_wait(value reads, value writes, value seconds)
   CAMLreturn(Val_unit);
 }
 
+/* Take a finite drain boundary after the group has been released. */
+CAMLprim value masc_foreground_queued_bytes(value v_fd)
+{
+  CAMLparam1(v_fd);
+  int bytes, rc;
+  do {
+    rc = ioctl(Int_val(v_fd), FIONREAD, &bytes);
+  } while (rc < 0 && errno == EINTR);
+  if (rc < 0) uerror("FIONREAD", Nothing);
+  CAMLreturn(Val_int(bytes));
+}
+
 /* Only the writer feeding a literal input needs this protection. Changing
    SIGPIPE disposition for the whole process also changes unrelated children. */
 CAMLprim value masc_foreground_prepare_input(value v_fd)
@@ -77,7 +90,10 @@ CAMLprim value masc_foreground_write_input(value v_fd, value data, value v_offse
   }
 #endif
   /* Never release the runtime with a pointer into the OCaml heap. */
-  ssize_t n = write(Int_val(v_fd), String_val(data) + offset, length - offset);
+  /* Darwin rejects a write count above INT_MAX even on a nonblocking pipe. */
+  mlsize_t remaining = length - offset;
+  size_t requested = remaining > INT_MAX ? INT_MAX : remaining;
+  ssize_t n = write(Int_val(v_fd), String_val(data) + offset, requested);
   int error = n < 0 ? errno : 0;
 #ifndef __APPLE__
   if (error == EPIPE && !sigismember(&pending, SIGPIPE)) {

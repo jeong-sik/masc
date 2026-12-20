@@ -959,7 +959,7 @@ let test_slack_connector_post_keeps_blocks_with_attachment_ids () =
       | Masc.Keeper_surface_post.To_dashboard
       | Masc.Keeper_surface_post.To_discord _ ->
         Alcotest.fail "terminal target lost the blocks shared with the file")
-   | Ok (Replay_native_post _ | Replay_discord_post _) ->
+   | Ok (Replay_native_post _ | Replay_discord_post _ | Replay_discord_ask_post _) ->
      Alcotest.fail "Slack request decoded as another connector"
    | Error detail -> Alcotest.fail detail);
   match

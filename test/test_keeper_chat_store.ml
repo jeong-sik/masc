@@ -953,8 +953,9 @@ let test_direct_owner_context_excludes_connector_turns () =
               ~user_blocks ~attachments:[] ()
             |> Result.get_ok
           in
-          KT.For_testing.direct_owner_conversation_context
+          KT.For_testing.direct_owner_conversation
             ~config ~meta ~direct_message ~operation_start
+          |> MS.render_recent_direct_conversation_context
         in
         let owner_context = context ~direct_reply:true ~channel:"" () in
         Alcotest.(check bool) "admitted input is supplied separately" false

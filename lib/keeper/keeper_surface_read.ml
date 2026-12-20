@@ -47,6 +47,8 @@ let row_identity (m : Store.chat_message) =
        (Some _ | None) -> Outside_text_laws.Unknown_writer, None)
 ;;
 
+let user_line_writer m = fst (row_identity m)
+
 let row_writer ~facts ~principal (m : Store.chat_message) =
   match m.role with
   | Store.Role.Assistant | Store.Role.System | Store.Role.Request_failure | Store.Role.Tool ->

@@ -85,12 +85,14 @@ module For_testing : sig
   val resolve_direct_turn_runtime_id : meta:Keeper_meta_contract.keeper_meta ->
     resume_lane:Keeper_turn_driver.deferred_runtime_lane option ->
     gate_resume:Keeper_direct_gate_continuation.admission option -> (string, string) result
-  val direct_owner_conversation_context :
+  val direct_owner_conversation :
     config:Workspace.config ->
     meta:Keeper_meta_contract.keeper_meta ->
     direct_message:Keeper_invocation_contract.direct_message ->
     operation_start:Keeper_turn_driver.operation_start ->
-    string
+    Keeper_world_observation_message_scope.recent_direct_line list
+  (** The recent conversation an owner's direct turn shows, read once before
+      its writers go on the session record. *)
 
   val surface_context_to_instructions : Yojson.Safe.t -> string option
   (** Format a dashboard co-view context object ({ label, route, scene, fields })

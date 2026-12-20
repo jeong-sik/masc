@@ -663,6 +663,82 @@ let test_lane_writers_follow_the_rows_shown () =
        ; L.Discord_account "555"
        ])
 
+let shown identity = Yojson.Safe.to_string (Masc.Outside_text_writer.identity_to_json identity)
+
+let owner_speaker : Store.speaker =
+  { speaker_id = None; speaker_name = None; speaker_authority = Store.Owner }
+
+(* The recent conversation a direct turn shows names each user line's writer.
+   A Fusion judgement is anyone's: its row keeps no record of what the
+   deliberation read. The Keeper's own lines and tool names add none (RFC
+   a-turn-that-read-others-text-asks-before-acting-outward §3.5, §7 item 8). *)
+let test_the_recent_conversation_names_its_user_lines_writers () =
+  let module MS = Masc.Keeper_world_observation_message_scope in
+  let module D = Keeper_chat_delivery_identity in
+  let person =
+    match Authz_types.User_id.of_string "owner-1" with
+    | Ok person -> person
+    | Error _ -> failf "the fixture user id was rejected"
+  in
+  let request_id name =
+    match D.Request_id.of_string name with
+    | Ok id -> id
+    | Error detail -> failf "the fixture request id was rejected: %s" detail
+  in
+  let delivered delivery_key row =
+    { row with
+      Store.delivery_provenance = Some { D.delivery_key; transcript_slot = D.Terminal_result }
+    }
+  in
+  let owner_line dashboard_sender text =
+    { (msg ~ts:1.0 ~lane:"dashboard" ~speaker:owner_speaker ~role:Store.Role.User text) with
+      Store.dashboard_sender }
+  in
+  let slack_line =
+    { (msg ~ts:2.0 ~speaker:(external_speaker "U1") ~role:Store.Role.User "from slack") with
+      Store.surface =
+        Some
+          (Masc.Surface_ref.Slack
+             { team_id = Some "T1"; channel_id = "C1"; channel_name = None; thread_ts = None })
+    ; sender_workspace_id = Some "T1"
+    }
+  in
+  let fusion_line =
+    delivered (D.Fusion_run (request_id "fusion-1"))
+      (msg ~ts:4.0 ~role:Store.Role.Assistant "Fusion deliberation: ship it")
+  in
+  let reply_line =
+    delivered (D.Operation (request_id "kmsg-1")) (msg ~ts:3.0 ~role:Store.Role.Assistant "답")
+  in
+  let tool_line =
+    { (msg ~ts:5.0 ~role:Store.Role.Tool "{}") with Store.tool_call_name = Some "Read" }
+  in
+  let keeper_speaker : Store.speaker =
+    { speaker_id = Some "luna"; speaker_name = None; speaker_authority = Store.Keeper }
+  in
+  let rows =
+    [ owner_line (Some person) "질문"
+    ; slack_line
+    ; reply_line
+    ; fusion_line
+    ; tool_line
+    ; msg ~ts:6.0 ~speaker:keeper_speaker ~role:Store.Role.User "from a keeper"
+    ; owner_line None "no sender"
+    ]
+  in
+  let lines = MS.recent_direct_conversation_of_messages rows in
+  check (list string) "every line is shown"
+    [ "user"; "user"; "assistant"; "assistant"; "tool_call"; "user"; "user" ]
+    (List.map (fun (line : MS.recent_direct_line) -> MS.direct_line_role_to_label line.role) lines);
+  check (list string) "the writers, in order"
+    [ shown (L.Masc_person person)
+    ; shown (L.Slack_account (Some "T1", "U1"))
+    ; shown L.Unknown_writer
+    ; shown L.Unknown_writer
+    ; shown L.Unknown_writer
+    ]
+    (List.map shown (MS.writers lines))
+
 (* mode = "messages" on Slack: a channel's page has the fields of a
    thread's but names no thread, and keeps Slack's newest-first order. *)
 let test_channel_result_names_no_thread () =
@@ -800,5 +876,7 @@ let () =
             test_page_writers_take_in_the_people_who_reacted;
           test_case "a lane's writers follow the rows it shows" `Quick
             test_lane_writers_follow_the_rows_shown;
+          test_case "the recent conversation names its user lines' writers" `Quick
+            test_the_recent_conversation_names_its_user_lines_writers;
         ] );
     ]

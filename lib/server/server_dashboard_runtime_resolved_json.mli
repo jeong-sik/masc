@@ -8,6 +8,10 @@
     Settings surface consumes; it replaces the dashboard's divergent
     [Query.runtimeDefaults] projections. *)
 
+val of_view : generated_at_iso:string -> Runtime_resolved_view.t -> Yojson.Safe.t
+(** Serialize a captured view. Publishing a new answer or reloading the
+    runtime after capture cannot change the document. *)
+
 val build_at : now:float -> generated_at_iso:string -> config:Workspace.config -> Yojson.Safe.t
 (** Render every runtime's quota and rate-limit state at the same observation
     time, including the provider-declared Retry-After boundary. Admission

@@ -139,6 +139,46 @@ let noted_rate_limit candidate =
     noted_at, retry_after
   | Some { rate_limit = None; _ } | None -> fail "the rate limit was not kept"
 
+let test_captured_view_is_stable_across_an_answer () =
+  with_runtime @@ fun runtime scope ->
+  let module Json = Server_dashboard_runtime_resolved_json in
+  let candidate = runtime.Runtime_instance.candidate_backpressure in
+  let generated_at_iso = "2026-12-09T00:00:00Z" in
+  Backpressure.note_rate_limit_at ~noted_at:10. ~candidate ~retry_after:(Some 5.);
+  Backpressure.note_failed_attempt_at ~noted_at:11. ~candidate
+    ~failure:Backpressure.Network_transient ~recorded_by:(Backpressure.keeper_recorder ~keeper_name:"beta");
+  Runtime_credential_refusal.note_refused ~scope ~at:11. Runtime_credential_refusal.Credential_rejected;
+  Runtime_quota_window.note_observed_exhausted_at ~scope ~now:11.
+    ~source:Runtime_quota_window.Payment_refused;
+  let view = Runtime_resolved_view.load ~now:12. ~config:(config ()) in
+  Runtime_candidate_standing.observe_at ~now:13. ~candidate:(Some candidate)
+    ~quota_scope:(Some scope) (Runtime_candidate_standing.Answered { started_at = Some 12. });
+  let open Yojson.Safe.Util in
+  let saved = Json.of_view ~generated_at_iso view |> as_sent in
+  let original = member "default_runtime" saved in
+  let listed id =
+    saved |> member "runtimes" |> to_list
+    |> List.find (fun row -> member "id" row = `String id)
+  in
+  check bool "default and listed row agree" true (Yojson.Safe.equal original (listed runtime_id));
+  check (float 0.) "raw provider wait" 15. (member "rate_limit_resets_at" original |> to_number);
+  check string "recording Keeper" "beta"
+    (original |> member "failed_attempt" |> member "recorded_by" |> to_string);
+  check bool "answer came later" true (member "last_success" original = `Null);
+  List.iter (fun row ->
+    check (float 0.) "scope refusal" 11. (member "credential_refused_at" row |> to_number);
+    check string "quota" "payment_refused"
+      (row |> member "quota_rest" |> member "cause" |> to_string))
+    [ original; listed sibling_id ];
+  let current = row ~now:13. () in
+  check_standing "new read sees the answer" "verified" current;
+  List.iter (fun field -> check bool field true (member field current = `Null))
+    [ "credential_refused_at"; "quota_rest"; "rate_limit_resets_at"; "failed_attempt" ];
+  check bool "no remaining rate limit" false (member "rate_limited" current |> to_bool);
+  let comparison = Json.standing ~now:13. ~config:(config ()) in
+  List.iter (fun key -> check bool key false (List.mem_assoc key (to_assoc comparison)))
+    [ "provider_admission"; "exact_lanes" ]
+
 let test_unseen_runtime_is_unverified () =
   with_runtime @@ fun _ _ ->
   let json = row ~now:0. () in
@@ -322,6 +362,8 @@ let () =
     [ ( "standing"
       , [ test_case "a runtime nothing called is unverified" `Quick
             test_unseen_runtime_is_unverified
+        ; test_case "a captured view stays consistent when a later answer clears the stores"
+            `Quick test_captured_view_is_stable_across_an_answer
         ; test_case "an answer verifies and is kept" `Quick test_an_answer_verifies_and_is_kept
         ; test_case "a failed attempt blocks" `Quick test_a_failed_attempt_blocks
         ; test_case "a stated wait defers until it ends" `Quick

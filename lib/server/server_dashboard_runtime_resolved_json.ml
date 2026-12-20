@@ -13,6 +13,8 @@
    - #36: this is the one place an operator can see the resolved
      runtime/model actually in effect. *)
 
+module View = Runtime_resolved_view
+
 let string_opt_json = Json_util.string_opt_to_json
 let int_opt_json = Json_util.int_opt_to_json
 
@@ -24,48 +26,26 @@ type purpose =
   | Read
   | Standing_comparison
 
-(* The rate limit this process holds for a runtime, and the moment the
-   provider's own Retry-After ends it when that is still ahead of [now]. *)
-let runtime_rate_limit ~now observed : bool * float option =
-  match observed with
-  | Some
-      { Runtime_candidate_backpressure.rate_limit =
-          Some (Runtime_candidate_backpressure.Unknown_scope_rate_limit { noted_at; retry_after })
-      ; failed_attempt = _
-      } ->
-    let resets_at =
-      match Keeper_runtime_failure_route.usable_retry_after retry_after with
-      | Some wait when Float.compare (noted_at +. wait) now > 0 -> Some (noted_at +. wait)
-      | Some _ | None -> None
-    in
-    true, resets_at
-  | Some { Runtime_candidate_backpressure.rate_limit = None; failed_attempt = _ } | None ->
-    false, None
+(* Timed limits in the view have already passed the active-wait test.
+   Keep their original provider deadline even if a later floor wins. *)
+let runtime_rate_limit = function
+  | Some (Runtime_candidate_backpressure.Unknown_scope_rate_limit { noted_at; retry_after }) ->
+    true, Option.map (( +. ) noted_at) retry_after
+  | None -> false, None
 ;;
 
-(* The last attempt on a runtime that failed without answering. The lane walk
-   reads it to try this runtime after the candidates that answered, except in
-   the walk of the Keeper that recorded it; only an answer
-   clears it. *)
-let runtime_failed_attempt_json observed : Yojson.Safe.t =
-  match observed with
-  | Some
-      { Runtime_candidate_backpressure.failed_attempt =
-          Some
-            (Runtime_candidate_backpressure.Failed_attempt
-               { noted_at; failure; recorded_by })
-      ; rate_limit = _
-      } ->
+let runtime_failed_attempt_json : Runtime_candidate_backpressure.failed_attempt option -> Yojson.Safe.t =
+  function
+  | Some (Runtime_candidate_backpressure.Failed_attempt { noted_at; failure; recorded_by }) ->
     `Assoc
       [ "noted_at", `Float noted_at
       ; "failure", `String (Runtime_candidate_backpressure.attempt_failure_to_wire_name failure)
       ; "recorded_by", `String (Runtime_candidate_backpressure.recorder_keeper_name recorded_by)
       ]
-  | Some { Runtime_candidate_backpressure.failed_attempt = None; rate_limit = _ } | None -> `Null
+  | None -> `Null
 ;;
 
-let runtime_resolution_json ~purpose ~now (rt : Runtime_instance.t) : Yojson.Safe.t =
-  let view = Runtime_resolved_view.runtime_of ~now rt in
+let runtime_resolution_json ~purpose (view : View.runtime) : Yojson.Safe.t =
   let exact_slot_kind = Runtime_schema.exact_slot_kind_key view.exact_slot_kind in
   (* Life state: the quota window says whether the
      provider side of this runtime is currently refusing work (2026-09-12
@@ -76,9 +56,8 @@ let runtime_resolution_json ~purpose ~now (rt : Runtime_instance.t) : Yojson.Saf
      fallback cap after it was noted, and the next success on the scope
      clears it sooner. A numeric "remaining" is not honest: providers do not
      expose it. *)
-  let quota_scope = Runtime_instance.quota_scope_of_runtime rt in
   let quota_rest =
-    match view.Runtime_resolved_view.quota_rest with
+    match view.quota_rest with
     | None -> `Null
     | Some { Runtime_quota_window.cause; rest } ->
       let reset_stated, until =
@@ -92,41 +71,17 @@ let runtime_resolution_json ~purpose ~now (rt : Runtime_instance.t) : Yojson.Saf
         ; "until", `Float until
         ]
   in
-  (* The provider refused this runtime's credential and no call on it has
-     been answered since. It is not a rest: nothing waits on it. It stays
-     until a call on the same credential is answered, so a replaced
-     credential that nothing has called yet still shows. The other refusals
-     of the scope are not a refused credential; the standing of the Quotas
-     RFC shows them (A1), so this field leaves them out. *)
-  let credential_refused_at =
-    match Runtime_credential_refusal.refused ~scope:quota_scope with
-    | Some (Runtime_credential_refusal.Credential_rejected, at) -> Some at
-    | Some
-        ( ( Runtime_credential_refusal.Refused_without_reason
-          | Runtime_credential_refusal.Every_request_refused )
-        , (_ : float) )
-    | None -> None
-  in
-  (* A rate limit is a separate fact from the quota window: it is this
-     process's own observation of a 429 on this runtime. The provider's stated
-     Retry-After deadline or a successful answer clears it. A limit without a
-     stated wait stays until success and has no [rate_limit_resets_at]. *)
-  let observed =
-    Runtime_candidate_backpressure.candidate_backpressure ~now
-      ~candidate:rt.candidate_backpressure
-  in
-  let rate_limited, rate_limit_resets_at = runtime_rate_limit ~now observed in
+  let rate_limited, rate_limit_resets_at = runtime_rate_limit view.rate_limit in
   let evidence_fields =
     match purpose with
     | Read ->
       [ ( "last_success"
-        , Runtime_standing.answered_to_json view.Runtime_resolved_view.last_answered )
+        , Runtime_standing.answered_to_json view.last_answered )
       ]
     | Standing_comparison -> []
   in
-  let media_caps = Runtime_instance.effective_media_capabilities rt in
-  let supports_image_input = view.Runtime_resolved_view.supports_image_input in
-  let supports_image_output = view.Runtime_resolved_view.supports_image_output in
+  let supports_image_input = view.supports_image_input in
+  let supports_image_output = view.supports_image_output in
   let capabilities_json =
     `Assoc
       [ "supports_image_input", `Bool supports_image_input
@@ -136,48 +91,33 @@ let runtime_resolution_json ~purpose ~now (rt : Runtime_instance.t) : Yojson.Saf
       ; ( "image_output_contract"
         , `String
             (Llm_provider.Capabilities.image_output_contract_to_string
-               media_caps.image_output) )
+               view.image_output_contract) )
       ]
   in
   `Assoc
-    ([ "id", `String rt.id
-    ; "provider", `String view.Runtime_resolved_view.provider
+    ([ "id", `String view.runtime_id
+    ; "provider", `String view.provider
       (* The [providers.<id>] table this binding belongs to. The display name
          above is prose; an editor that opens the provider's table needs the
          key. *)
-    ; "provider_id", `String view.Runtime_resolved_view.provider_id
-    ; "model", `String view.Runtime_resolved_view.model
+    ; "provider_id", `String view.provider_id
+    ; "model", `String view.model
     ; "supports_image_input", `Bool supports_image_input
     ; "supports_image_output", `Bool supports_image_output
     ; "vision_input", `Bool supports_image_input
     ; "image_output", `Bool supports_image_output
     ; "capabilities", capabilities_json
-    ; ( "declared_image_input"
-      , Json_util.bool_opt_to_json
-          (Option.bind rt.model.capabilities (fun caps -> caps.Runtime_schema.supports_image_input)) )
-    ; ( "declared_image_output"
-      , Json_util.bool_opt_to_json
-          (Option.bind rt.model.capabilities (fun caps -> caps.Runtime_schema.supports_image_output)) )
-    ; ( "api_max_concurrent"
-      , Json_util.int_opt_to_json
-          (match rt.execution with
-           | Runtime_execution.Agent_core _ -> rt.binding.max_concurrent
-           | Codex_app_server _ | Claude_code _ | Acp _ -> None) )
+    ; "declared_image_input", Json_util.bool_opt_to_json view.declared_image_input
+    ; "declared_image_output", Json_util.bool_opt_to_json view.declared_image_output
+    ; "api_max_concurrent", int_opt_json view.api_max_concurrent
     ; "exact_slot_kind", `String exact_slot_kind
-      (* An exact HTTP slot on this runtime would be refused on save: its
-         provider declares no exact-body-timeout-s (rule 3, #38779). The
-         lane pickers read this instead of discovering it from the 400. *)
-    ; ( "exact_body_deadline_missing"
-      , `Bool
-          (Runtime.exact_slot_lacks_body_deadline
-             ~target_source:(Runtime.exact_output_target_source ())
-             rt) )
-    ; "effective_max_context", `Int view.Runtime_resolved_view.effective_max_context
+    ; "exact_body_deadline_missing", `Bool view.exact_body_deadline_missing
+    ; "effective_max_context", `Int view.effective_max_context
     ; ( "max_context_source"
       , `String
           (Runtime_instance.max_context_source_to_string
-             view.Runtime_resolved_view.max_context_source) )
-    ; "max_output_tokens", int_opt_json view.Runtime_resolved_view.max_output_tokens
+             view.max_context_source) )
+    ; "max_output_tokens", int_opt_json view.max_output_tokens
       (* The effort this binding declares. Bindings of one model that differ
          only in effort share provider, model and context, so without it the
          picker draws them as identical rows. [null] is an unset effort, not
@@ -188,44 +128,40 @@ let runtime_resolution_json ~purpose ~now (rt : Runtime_instance.t) : Yojson.Saf
          while Codex consults the client's model/effort advertisement.
          Actual client results remain the execution evidence. Surfacing
          admitted effort belongs to the detail view. *)
-    ; "model_table_id", `String view.Runtime_resolved_view.model_table_id
+    ; "model_table_id", `String view.model_table_id
     ; ( "declared_reasoning_effort"
-      , match view.Runtime_resolved_view.declared_reasoning_effort with
+      , match view.declared_reasoning_effort with
         | Some effort -> `String effort
         | None -> `Null )
-    ; "is_local", `Bool view.Runtime_resolved_view.is_local
-    ; "is_default", `Bool view.Runtime_resolved_view.is_default
+    ; "is_local", `Bool view.is_local
+    ; "is_default", `Bool view.is_default
     ; ( "credential_state"
-      , `String (Runtime_credential_state.to_wire view.Runtime_resolved_view.credential_state) )
+      , `String (Runtime_credential_state.to_wire view.credential_state) )
     ; "quota_rest", quota_rest
     ; ( "credential_refused_at"
-      , match credential_refused_at with Some t -> `Float t | None -> `Null )
+      , match view.credential_refused_at with Some t -> `Float t | None -> `Null )
     ; "rate_limited", `Bool rate_limited
     ; ( "rate_limit_resets_at"
       , match rate_limit_resets_at with Some t -> `Float t | None -> `Null )
-    ; "failed_attempt", runtime_failed_attempt_json observed
-    ; "standing", Runtime_standing.to_json view.Runtime_resolved_view.standing
+    ; "failed_attempt", runtime_failed_attempt_json view.failed_attempt
+    ; "standing", Runtime_standing.to_json view.standing
     ]
     @ evidence_fields)
 ;;
 
-let lane_json ((lane : Runtime_lane.t), (origin : Runtime_dispatch_lanes.origin)) : Yojson.Safe.t =
+let lane_json (lane : View.lane) : Yojson.Safe.t =
   `Assoc
-    [ "id", `String (Runtime_lane.id lane)
-    ; "runtime_ids", Json_util.json_string_list (Runtime_lane.ordered_candidates lane)
-    ; "order", `String (Runtime_lane.order_to_string (Runtime_lane.order lane))
+    [ "id", `String lane.lane_id
+    ; "runtime_ids", Json_util.json_string_list lane.runtime_ids
+    ; "order", `String (Runtime_lane.order_to_string lane.order)
     ; ( "declared"
-      , `Bool (match origin with Runtime_dispatch_lanes.Declared -> true | From_assignment -> false) )
+      , `Bool (match lane.origin with Runtime_dispatch_lanes.Declared -> true | From_assignment -> false) )
     ]
 ;;
 
-let resolved_assignment_json
-    (resolution : [ `Lane of Runtime_lane.t | `Unavailable of Runtime.missing_catalog_model | `Missing ])
-  : Yojson.Safe.t
-  =
-  match resolution with
-  | `Lane lane -> `Assoc [ "kind", `String "lane"; "id", `String (Runtime_lane.id lane) ]
-  | `Unavailable missing ->
+let resolved_assignment_json : View.assignment_resolution -> Yojson.Safe.t = function
+  | View.Assignment_lane id -> `Assoc [ "kind", `String "lane"; "id", `String id ]
+  | View.Assignment_unavailable missing ->
       `Assoc
         [ "kind", `String "unavailable"
         ; "id", `String missing.runtime_id
@@ -237,22 +173,15 @@ let resolved_assignment_json
             ; "model_id", `String missing.model_id
             ]
         ]
-  | `Missing -> `Assoc [ "kind", `String "missing"; "id", `Null ]
+  | View.Assignment_missing -> `Assoc [ "kind", `String "missing"; "id", `Null ]
 ;;
 
-let assignment_json (snapshot : Runtime.dashboard_runtime_resolved_snapshot) (keeper_name : string) : Yojson.Safe.t =
-  let assignment_source, runtime_id =
-    Runtime_dispatch_lanes.assignment_target snapshot keeper_name
-  in
-  let resolved =
-    match runtime_id with
-    | Some id -> resolved_assignment_json (snapshot.rs_resolve_assignment id)
-    | None -> `Assoc [ "kind", `String "missing"; "id", `Null ]
-  in
+let assignment_json (assignment : View.assignment) : Yojson.Safe.t =
   `Assoc
-    [ "keeper", `String keeper_name
-    ; "assignment_source", `String (Runtime_dispatch_lanes.assignment_source_to_wire assignment_source)
-    ; "resolved", resolved
+    [ "keeper", `String assignment.keeper
+    ; "assignment_source",
+      `String (Runtime_dispatch_lanes.assignment_source_to_wire assignment.assignment_source)
+    ; "resolved", resolved_assignment_json assignment.resolved
     ]
 ;;
 
@@ -261,22 +190,21 @@ let assignment_json (snapshot : Runtime.dashboard_runtime_resolved_snapshot) (ke
    reader that knows only [lanes] would put an account only an Exact lane
    uses in no lane. A registry that cannot be read is said, never shown as no
    lanes. *)
-let exact_lanes_json : ((string * string list) list, string) result -> Yojson.Safe.t =
-  function
-  | Ok lanes ->
+let exact_lanes_json : View.exact_lanes -> Yojson.Safe.t = function
+  | View.Exact_lanes_read lanes ->
     `Assoc
       [ "state", `String "read"
       ; ( "lanes"
         , `List
             (List.map
-               (fun (id, runtime_ids) ->
+               (fun { View.exact_lane_id; exact_runtime_ids } ->
                   `Assoc
-                    [ "id", `String id
-                    ; "runtime_ids", Json_util.json_string_list runtime_ids
+                    [ "id", `String exact_lane_id
+                    ; "runtime_ids", Json_util.json_string_list exact_runtime_ids
                     ])
                lanes) )
       ]
-  | Error reason -> `Assoc [ "state", `String "unavailable"; "reason", `String reason ]
+  | View.Exact_lanes_unavailable reason -> `Assoc [ "state", `String "unavailable"; "reason", `String reason ]
 ;;
 
 (* Provider-reported usage windows ([Runtime_provider_usage_window]), served
@@ -359,60 +287,37 @@ let account_json (account : Runtime_accounts_view.account) : Yojson.Safe.t =
     ] @ report_fields)
 ;;
 
-let build_projection ~purpose ~now ~generated_at_iso ~(config : Workspace.config) : Yojson.Safe.t =
-  (* One read of the loaded state: a reload between two reads could pair a
-     default runtime with a list that no longer holds it. *)
-  let snapshot = Runtime.dashboard_runtime_resolved_snapshot () in
-  let default_route = snapshot.rs_default_route in
-  let default = snapshot.rs_default_runtime in
-  let runtimes = snapshot.rs_runtimes in
-  (* The keeper directory is listed once too: the lanes an assignment
-     implies and the assignment rows then name the same fleet. *)
-  let keeper_names = Runtime_dispatch_lanes.all_keeper_names ~snapshot ~config in
-  let admission_fields =
-    match purpose with
-    | Read ->
-      let rows =
-        List.filter_map
-          (fun (rt : Runtime_instance.t) ->
-             match Server_dashboard_http_runtime_info.runtime_admission_json rt with
-             | `Null -> None
-             | observation ->
-               Some (`Assoc ["runtime_id", `String rt.id; "admission", observation]))
-          runtimes
-      in
-      [ "provider_admission", `List rows ]
-    | Standing_comparison -> []
-  in
-  (* The Exact lanes' makeup is not a standing, and the registry reads as
-     unavailable while a replacement holds its fence: in the comparison it
-     would announce a standing change that did not happen. A config commit
-     re-reads this document through the [Runtime_config] event. *)
-  let exact_lane_fields =
-    match purpose with
-    | Read ->
-      [ "exact_lanes", exact_lanes_json (Standalone_lane_projection.lane_runtime_ids ()) ]
-    | Standing_comparison -> []
-  in
+let admission_rows runtimes =
+  List.filter_map
+    (fun (rt : View.runtime) ->
+       Option.map
+         (fun admission ->
+            `Assoc
+              [ "runtime_id", `String rt.runtime_id
+              ; "admission", Server_dashboard_http_runtime_info.admission_json admission
+              ])
+         rt.admission)
+    runtimes
+;;
+
+let projection_json ~purpose ~generated_at_iso ~additional (view : _ View.projection) : Yojson.Safe.t =
+  let render = runtime_resolution_json ~purpose in
   `Assoc
     ([ "generated_at_iso", `String generated_at_iso
-    ; "source", `String "/api/v1/runtime/resolved"
-    ; "config_path", string_opt_json snapshot.rs_config_path
-    ; "default_route", string_opt_json default_route
-    ; "spare_lane", string_opt_json (Option.map Runtime_lane.id snapshot.rs_spare_lane)
-    ; ( "default_runtime"
-      , match default with
-        | Some rt -> runtime_resolution_json ~purpose ~now rt
-        | None -> `Null )
-    ; "runtimes", `List (List.map (runtime_resolution_json ~purpose ~now) runtimes)
-    ; ( "media"
-      , `Assoc
-          [ "vision_reader", string_opt_json snapshot.rs_media.vision_reader
-          ; "image_generator", string_opt_json snapshot.rs_media.image_generator
-          ] )
-    ; "lanes", `List (List.map lane_json (Runtime_dispatch_lanes.dispatchable_lanes ~keeper_names snapshot))
-    ; "assignments", `List (List.map (assignment_json snapshot) keeper_names)
-    ] @ exact_lane_fields @ admission_fields)
+     ; "source", `String "/api/v1/runtime/resolved"
+     ; "config_path", string_opt_json view.config_path
+     ; "default_route", string_opt_json view.default_route
+     ; "spare_lane", string_opt_json view.spare_lane
+     ; "default_runtime", Option.fold ~none:`Null ~some:render view.default_runtime
+     ; "runtimes", `List (List.map render view.runtimes)
+     ; ( "media"
+       , `Assoc
+           [ "vision_reader", string_opt_json view.media.vision_reader
+           ; "image_generator", string_opt_json view.media.image_generator
+           ] )
+     ; "lanes", `List (List.map lane_json view.lanes)
+     ; "assignments", `List (List.map assignment_json view.assignments)
+     ] @ additional)
 ;;
 
 (* The admin account read (RFC operator-quota-under-accounts §4.2), written
@@ -427,8 +332,16 @@ let build_accounts ~generated_at_iso : Yojson.Safe.t =
     ]
 ;;
 
+let of_view ~generated_at_iso (view : View.t) =
+  projection_json ~purpose:Read ~generated_at_iso
+    ~additional:
+      [ "exact_lanes", exact_lanes_json view.exact_lanes
+      ; "provider_admission", `List (admission_rows view.runtimes)
+      ]
+    view
+
 let build_at ~now ~generated_at_iso ~config =
-  build_projection ~purpose:Read ~now ~generated_at_iso ~config
+  of_view ~generated_at_iso (View.load ~now ~config)
 
 let build ~generated_at_iso ~config =
   build_at ~now:(Time_compat.now ()) ~generated_at_iso ~config
@@ -436,14 +349,20 @@ let build ~generated_at_iso ~config =
 (* Sampled admission counters and a newer answer do not constitute a
    standing change. *)
 let standing ~now ~config =
-  build_projection ~purpose:Standing_comparison ~now ~generated_at_iso:"" ~config
+  projection_json ~purpose:Standing_comparison ~generated_at_iso:"" ~additional:[]
+    (View.load_for_comparison ~now ~config)
 
 let next_standing_change_at ~now =
   let snapshot = Runtime.dashboard_runtime_resolved_snapshot () in
-  Option.to_list snapshot.rs_default_runtime @ snapshot.rs_runtimes
-  |> List.filter_map (fun (rt : Runtime_instance.t) ->
-       Runtime_standing.next_change ~now ~rest_sec:Keeper_turn_driver.rate_limit_rest_sec
-         ~scope:(Runtime_instance.quota_scope_of_runtime rt)
-         rt.candidate_backpressure)
-  |> List.fold_left (fun earliest at -> Some (Option.fold earliest ~none:at ~some:(Float.min at))) None
+  let visit earliest (rt : Runtime_instance.t) =
+    match Runtime_standing.next_change ~now ~rest_sec:Keeper_turn_driver.rate_limit_rest_sec
+            ~scope:(Runtime_instance.quota_scope_of_runtime rt) rt.candidate_backpressure with
+    | None -> earliest
+    | Some at -> Some (Option.fold earliest ~none:at ~some:(Float.min at))
+  in
+  let earliest = List.fold_left visit None snapshot.rs_runtimes in
+  match snapshot.rs_default_runtime with
+  | Some entry when not (List.exists (fun (rt : Runtime_instance.t) -> String.equal rt.id entry.id)
+                          snapshot.rs_runtimes) -> visit earliest entry
+  | Some _ | None -> earliest
 ;;

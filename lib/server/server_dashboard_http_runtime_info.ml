@@ -1437,25 +1437,22 @@ let runtime_parameter_policy_json (rt : Runtime_instance.t) =
     ]
 ;;
 
-let runtime_admission_json (rt : Runtime_instance.t) =
-  match Runtime_admission.of_runtime rt with
-  | None -> `Null
-  | Some admission ->
-    `Assoc
-      [ "scope", `String (Runtime_admission.scope_to_wire admission.scope)
-      ; "declared_max", Json_util.int_opt_to_json admission.declared_max
-      ; "enforced_for_runtime", `Bool admission.enforced_for_runtime
-      ; ( "snapshot"
-        , match admission.slots with
-          | None -> `Null
-          | Some slots ->
-            `Assoc
-              [ "max_slots", `Int slots.max_slots
-              ; "active", `Int slots.active
-              ; "available", `Int slots.available
-              ; "queue_length", `Int slots.queue_length
-              ] )
-      ]
+let admission_json (admission : Runtime_admission.t) =
+  `Assoc
+    [ "scope", `String (Runtime_admission.scope_to_wire admission.scope)
+    ; "declared_max", Json_util.int_opt_to_json admission.declared_max
+    ; "enforced_for_runtime", `Bool admission.enforced_for_runtime
+    ; ( "snapshot"
+      , match admission.slots with
+        | None -> `Null
+        | Some slots ->
+          `Assoc
+            [ "max_slots", `Int slots.max_slots
+            ; "active", `Int slots.active
+            ; "available", `Int slots.available
+            ; "queue_length", `Int slots.queue_length
+            ] )
+    ]
 ;;
 
 let runtime_inventory_entry_json ~default_id (rt : Runtime_instance.t) =
@@ -1542,7 +1539,8 @@ let runtime_inventory_entry_json ~default_id (rt : Runtime_instance.t) =
     ; "effective_capabilities", effective_capabilities_json rt
     ; "parameter_policy", runtime_parameter_policy_json rt
     ; "request_config", runtime_request_config_json rt
-    ; "provider_admission", runtime_admission_json rt
+    ; ( "provider_admission"
+      , Option.fold ~none:`Null ~some:admission_json (Runtime_admission.of_runtime rt) )
     ; ( "verification"
       , if is_official_client_runtime
         then

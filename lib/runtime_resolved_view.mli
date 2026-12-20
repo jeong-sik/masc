@@ -1,9 +1,7 @@
 (** The runtime state the Runtime screen reads, as typed values: each
     runtime's credential, admission and standing, the lanes dispatch can walk
-    and the media overrides. [Query.runtimeResolved] renders {!load}. The REST
-    document [/api/v1/runtime/resolved] reads each runtime's fields from
-    {!runtime_of} and its lanes from the same [Runtime_dispatch_lanes], so the
-    two answer one state the same way. *)
+    and the media overrides. Both [Query.runtimeResolved] and
+    [/api/v1/runtime/resolved] render {!load}. *)
 
 type transport =
   | Http
@@ -34,6 +32,11 @@ type runtime =
   ; credential_state : Runtime_credential_state.t
   ; supports_image_input : bool
   ; supports_image_output : bool
+  ; image_output_contract : Llm_provider.Capabilities.image_output_contract
+  ; declared_image_input : bool option
+  ; declared_image_output : bool option
+  ; api_max_concurrent : int option
+  ; exact_body_deadline_missing : bool
   ; standing : Runtime_standing.standing
   ; last_answered : Runtime_candidate_backpressure.answered option
   ; admission : Runtime_admission.t option
@@ -42,6 +45,8 @@ type runtime =
   ; max_output_tokens : int option
   ; is_default : bool
   ; quota_rest : Runtime_quota_window.spent option
+  ; credential_refused_at : float option
+  ; rate_limit : Runtime_candidate_backpressure.rate_limit option
   ; failed_attempt : Runtime_candidate_backpressure.failed_attempt option
   }
 
@@ -81,7 +86,7 @@ type assignment =
   ; resolved : assignment_resolution
   }
 
-type t =
+type 'registry projection =
   { config_path : string option
   ; default_route : string option
   ; spare_lane : string option
@@ -91,13 +96,20 @@ type t =
   ; runtimes : runtime list
   ; lanes : lane list
   ; media : Runtime_schema.media_overrides
-  ; exact_lanes : exact_lanes
+  ; exact_lanes : 'registry
   ; assignments : assignment list
   }
+
+type t = exact_lanes projection
 
 val runtime_of : now:float -> Runtime_instance.t -> runtime
 (** One read of a runtime: its credential state is read once and the standing
     is proved from it, with the Keeper walk's rate-limit rest. *)
 
 val load : now:float -> config:Workspace.config -> t
-(** One read of the loaded runtime state. *)
+(** One read of the loaded runtime state. The default reuses its list
+    row. Siblings share quota and credential refusal observations. *)
+
+val load_for_comparison : now:float -> config:Workspace.config -> unit projection
+(** Same runtime and assignment facts, without reading the Exact registry
+    or sampling admission counters. Used to decide standing broadcasts. *)

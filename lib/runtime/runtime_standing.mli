@@ -40,7 +40,7 @@ val reader :
   now:float -> rest_sec:(retry_after:float option -> float) ->
   (key_missing:bool -> scope:Runtime_quota_window.scope ->
    Runtime_candidate_backpressure.candidate -> runtime_reading)
-(** Create a reader for one response. Each scope's quota window and
+(** Create a reader for one response on a single domain. Each scope's quota window and
     refusal are read once, while each runtime supplies its own key state.
     A row's rate evidence, failure and answer share one candidate read.
     Separate stores do not form a transaction. *)

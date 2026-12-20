@@ -3,11 +3,12 @@ type disposition =
   | Deferred
   | Failed
 
-let disposition_of_string = function
-  | "completed" -> Ok Completed
-  | "deferred" -> Ok Deferred
-  | "failed" -> Ok Failed
-  | other -> Error ("unknown tool metric disposition: " ^ other)
+let disposition_of_string value =
+  match Tool_result.unit_disposition_of_string value with
+  | Ok (Completed ()) -> Ok Completed
+  | Ok (Deferred ()) -> Ok Deferred
+  | Ok (Failed ()) -> Ok Failed
+  | Error _ as error -> error
 ;;
 
 type width =
@@ -85,7 +86,7 @@ let window ~since ~until ~width ~utc_offset_min =
   then Error "window must end after it starts"
   else if until -. since > max_window_s
   then Error (Printf.sprintf "window is longer than %d days" max_window_days)
-  else if abs utc_offset_min > max_utc_offset_min
+  else if utc_offset_min < -max_utc_offset_min || utc_offset_min > max_utc_offset_min
   then Error (Printf.sprintf "utc offset is beyond %d hours" max_utc_offset_hours)
   else (
     let width_s = seconds_of_width width in
@@ -419,9 +420,11 @@ let classed_without_failing (sample : sample) =
   | (Completed | Deferred), None | Failed, (Some _ | None) -> false
 ;;
 
-let add builder (sample : sample) =
-  let shape = builder.shape in
-  if not (Float.is_finite sample.duration_ms) || sample.duration_ms < 0.0
+let validate_sample (sample : sample) =
+  if sample.tool_name = "" then Error "tool metric has no tool name"
+  else if not (Float.is_finite sample.ts) || sample.ts < 0.
+  then Error (Printf.sprintf "invalid timestamp for tool %s" sample.tool_name)
+  else if not (Float.is_finite sample.duration_ms) || sample.duration_ms < 0.0
   then
     Error
       (Printf.sprintf
@@ -441,9 +444,14 @@ let add builder (sample : sample) =
       (Printf.sprintf
          "tool %s carries a failure class but did not fail"
          sample.tool_name)
-  else if (not (Float.is_finite sample.ts))
-          || sample.ts < shape.since
-          || sample.ts >= shape.until
+  else Ok ()
+;;
+
+let add builder (sample : sample) =
+  let open Result.Syntax in
+  let* () = validate_sample sample in
+  let shape = builder.shape in
+  if sample.ts < shape.since || sample.ts >= shape.until
   then
     Error
       (Printf.sprintf

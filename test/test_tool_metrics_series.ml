@@ -75,6 +75,8 @@ let test_window_rejects_what_it_cannot_chart () =
     "longer than the limit"
     (ask utc_midnight (utc_midnight +. (Float.of_int (S.max_window_days + 1) *. day)));
   rejected "offset east of +14h" (ask ~offset:((14 * 60) + 1) utc_midnight (utc_midnight +. hour));
+  rejected "offset outside the range, including min_int"
+    (ask ~offset:min_int utc_midnight (utc_midnight +. hour));
   rejected "offset west of -14h" (ask ~offset:(-((14 * 60) + 1)) utc_midnight (utc_midnight +. hour));
   let longest = utc_midnight +. (Float.of_int S.max_window_days *. day) in
   match ask utc_midnight longest with

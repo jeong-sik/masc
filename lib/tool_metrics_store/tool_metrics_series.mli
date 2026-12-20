@@ -99,6 +99,10 @@ type sample =
   ; caller : string option
   }
 
+val validate_sample : sample -> (unit, string) result
+(** Validate the event and its annotations before a store write or a series
+    update. The series additionally checks the query window. *)
+
 type builder
 
 val builder : window -> builder

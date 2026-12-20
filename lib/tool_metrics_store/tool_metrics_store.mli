@@ -29,8 +29,8 @@ val insert :
     nothing is stored for it, so it reads back as a caller that was not
     observed. [failure_class] is [None] for a call that did not fail and
     for a failure that carried no class. A class belongs to a failed call only;
-    {!Tool_metrics_series.add} refuses a sample that breaks that. It returns
-    [Error] for a negative [result_bytes]. *)
+    {!Tool_metrics_series.validate_sample} rejects malformed events before
+    the transaction. A rejected event cannot write metadata. *)
 val prune : masc_root:string -> retention_days:int -> (int, string) result
 (** Delete rows older than [retention_days] (when [retention_days > 0]) and,
     after committing, run best-effort bounded [PRAGMA incremental_vacuum],

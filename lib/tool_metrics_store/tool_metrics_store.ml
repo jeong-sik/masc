@@ -307,15 +307,20 @@ let configure db =
 let prepare_store_statements db =
   let* insert_event_stmt =
     prepare db ~operation:"prepare insert tool metric"
-      "INSERT OR IGNORE INTO tool_metric_events \
+      "INSERT INTO tool_metric_events \
        (record_id, ts, tool_name, disposition, duration_ms) \
-       VALUES (?1, ?2, ?3, ?4, ?5)"
+       VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(record_id) DO NOTHING"
   in
   let* insert_size_stmt =
     match
       prepare db ~operation:"prepare insert tool metric result size"
-        "INSERT OR IGNORE INTO tool_metric_result_sizes (record_id, result_bytes) \
-         VALUES (?1, ?2)"
+        (* A fresh event cannot inherit orphan annotations. Check both
+           optional tables while claiming the mandatory size row. A size
+           already present fails the primary key constraint. *)
+        "INSERT INTO tool_metric_result_sizes (record_id, result_bytes) \
+         SELECT ?1, ?2 \
+         WHERE NOT EXISTS (SELECT 1 FROM tool_metric_callers WHERE record_id = ?1) \
+           AND NOT EXISTS (SELECT 1 FROM tool_metric_failure_classes WHERE record_id = ?1)"
     with
     | Ok s -> Ok s
     | Error _ as err -> finalize_quietly insert_event_stmt; err
@@ -323,7 +328,7 @@ let prepare_store_statements db =
   let* insert_class_stmt =
     match
       prepare db ~operation:"prepare insert tool metric failure class"
-        "INSERT OR IGNORE INTO tool_metric_failure_classes \
+        "INSERT INTO tool_metric_failure_classes \
          (record_id, failure_class) VALUES (?1, ?2)"
     with
     | Ok s -> Ok s
@@ -334,7 +339,7 @@ let prepare_store_statements db =
   in
   match
     prepare db ~operation:"prepare insert tool metric caller"
-      "INSERT OR IGNORE INTO tool_metric_callers (record_id, caller) \
+      "INSERT INTO tool_metric_callers (record_id, caller) \
        VALUES (?1, ?2)"
   with
   | Ok insert_caller_stmt ->
@@ -501,26 +506,38 @@ let run_cached_insert db statement ~operation ~bind_operation values =
     expect_done db statement ~operation)
 
 let insert ~masc_root ~result_bytes ~failure_class ?caller row =
-  if result_bytes < 0
-  then Error (Printf.sprintf "tool metric %s has a negative result size" row.record_id)
-  else
-    with_store ~masc_root (fun store ->
-      let* inserted =
-        in_transaction store.db ~operation:"insert tool metric" (fun () ->
-          let* () =
-            run_cached_insert
-              store.db
-              store.insert_event_stmt
-              ~operation:"insert tool metric"
-              ~bind_operation:"bind tool metric row"
-              [ Sqlite3.Data.TEXT row.record_id
-              ; Sqlite3.Data.FLOAT row.ts
-              ; Sqlite3.Data.TEXT row.tool_name
-              ; Sqlite3.Data.TEXT row.disposition
-              ; Sqlite3.Data.FLOAT row.duration_ms
-              ]
-          in
-          let event_inserted = Sqlite3.changes store.db > 0 in
+  let* disposition = Tool_metrics_series.disposition_of_string row.disposition in
+  let* () =
+    Tool_metrics_series.validate_sample
+      { ts = row.ts
+      ; tool_name = row.tool_name
+      ; disposition
+      ; duration_ms = row.duration_ms
+      ; result_bytes = Some result_bytes
+      ; failure_class
+      ; caller
+      }
+  in
+  with_store ~masc_root (fun store ->
+    let* inserted =
+      in_transaction store.db ~operation:"insert tool metric" (fun () ->
+        let* () =
+          run_cached_insert
+            store.db
+            store.insert_event_stmt
+            ~operation:"insert tool metric"
+            ~bind_operation:"bind tool metric row"
+            [ Sqlite3.Data.TEXT row.record_id
+            ; Sqlite3.Data.FLOAT row.ts
+            ; Sqlite3.Data.TEXT row.tool_name
+            ; Sqlite3.Data.TEXT row.disposition
+            ; Sqlite3.Data.FLOAT row.duration_ms
+            ]
+        in
+        (* A replay owns none of the original event's annotations, including
+           the fact that its caller or failure class was unobserved. *)
+        if Sqlite3.changes store.db = 0 then Ok false
+        else (
           let* () =
             run_cached_insert
               store.db
@@ -530,6 +547,10 @@ let insert ~masc_root ~result_bytes ~failure_class ?caller row =
               [ Sqlite3.Data.TEXT row.record_id
               ; Sqlite3.Data.INT (Int64.of_int result_bytes)
               ]
+          in
+          let* () =
+            if Sqlite3.changes store.db = 1 then Ok ()
+            else Error "a tool metric annotation exists without its event"
           in
           let* () =
             match failure_class with
@@ -556,21 +577,21 @@ let insert ~masc_root ~result_bytes ~failure_class ?caller row =
                 ~bind_operation:"bind tool metric caller"
                 [ Sqlite3.Data.TEXT row.record_id; Sqlite3.Data.TEXT caller ]
           in
-          Ok event_inserted)
-      in
-      (if inserted then
-         match store.summary_cache with
-         | Some cached ->
-           (match Sqlite_read_cache.data_version store.db with
-            | Ok dv when dv = cached.data_version ->
-              cached.entry_count <- cached.entry_count + 1;
-              cached.latest_ts <-
-                (match cached.latest_ts with
-                 | None -> Some row.ts
-                 | Some prev -> Some (Float.max prev row.ts))
-            | Ok _ | Error _ -> store.summary_cache <- None)
-         | None -> ());
-      Ok ())
+          Ok true))
+    in
+    (if inserted then
+       match store.summary_cache with
+       | Some cached ->
+         (match Sqlite_read_cache.data_version store.db with
+          | Ok dv when dv = cached.data_version ->
+            cached.entry_count <- cached.entry_count + 1;
+            cached.latest_ts <-
+              (match cached.latest_ts with
+               | None -> Some row.ts
+               | Some prev -> Some (Float.max prev row.ts))
+          | Ok _ | Error _ -> store.summary_cache <- None)
+       | None -> ());
+    Ok ())
 
 let prune ~masc_root ~retention_days =
   if retention_days <= 0

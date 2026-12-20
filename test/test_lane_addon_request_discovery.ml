@@ -574,13 +574,36 @@ let test_settling_again_removes_a_body_left_after_the_record_moved () = with_sto
   let record = listed store "original" in
   let body_bytes = Fs_compat.load_file (own_body root "original") in
   settled_ok (settle store record);
+  Alcotest.(check bool) "removing the last body removes its empty scope dir" false
+    (Sys.file_exists (Filename.dirname (own_body root "original")));
   (* What a settle interrupted between the record move and the body removal
      leaves: the record under the date, the body still beside the scope. *)
+  Fs_compat.mkdir_p (Filename.dirname (own_body root "original"));
   save (own_body root "original") body_bytes;
   Alcotest.(check int) "the scope no longer lists it" 0 (List.length (owned (Owner.discover ~store ~scope)));
   settled_ok (settle store record);
   Alcotest.(check bool) "the body is gone from beside the scope" false (Sys.file_exists (own_body root "original"));
+  Alcotest.(check bool) "the empty scope dir is removed on retry too" false
+    (Sys.file_exists (Filename.dirname (own_body root "original")));
   Alcotest.(check (list string)) "and the day still keeps no body" ["records"] (settled_day_entries root "original"))
+
+let test_body_inventory_removes_empty_scope_dirs_and_keeps_staged () = with_store (fun root store ->
+  retain_own store "live";
+  let bodies_root = Filename.concat root "tool-request-bodies" in
+  let empty_scope_dir = Filename.concat bodies_root (Store.digest "settled-empty-scope") in
+  let staged_scope_dir = Filename.concat bodies_root (Store.digest "staged-scope") in
+  let staged_file = Filename.concat staged_scope_dir ".atomic_incomplete.tmp" in
+  Unix.mkdir empty_scope_dir 0o700;
+  Unix.mkdir staged_scope_dir 0o700;
+  save staged_file "incomplete unpublished bytes";
+  let entries = get (Store.tool_request_body_inventory_all store) in
+  let expected_digest = get (Owner.request_digest (request_of "live")) in
+  Alcotest.(check (list string)) "live body is inventoried" [expected_digest]
+    (List.map (fun (entry : Store.tool_request_body_entry) -> entry.request_digest) entries);
+  Alcotest.(check bool) "empty scope dir is removed" false (Sys.file_exists empty_scope_dir);
+  Alcotest.(check bool) "staged scope dir is kept" true (Sys.file_exists staged_scope_dir);
+  Alcotest.(check bool) "staged atomic orphan is kept" true (Sys.file_exists staged_file);
+  Alcotest.(check bool) "live body remains on disk" true (Sys.file_exists (own_body root "live")))
 
 (* The record moves first, so a settle that cannot move it moves nothing:
    the original stays whole in its scope, never a record without its body. *)
@@ -878,6 +901,8 @@ let () =
   Alcotest.test_case "a changed record is not settled" `Quick test_a_changed_record_is_not_settled;
   Alcotest.test_case "settling again removes a body left after the record moved" `Quick
     test_settling_again_removes_a_body_left_after_the_record_moved;
+  Alcotest.test_case "body inventory removes empty scope dirs and preserves staged entries" `Quick
+    test_body_inventory_removes_empty_scope_dirs_and_keeps_staged;
   Alcotest.test_case "a settle that cannot move the record moves nothing" `Quick
     test_a_settle_that_cannot_move_the_record_moves_nothing;
   Alcotest.test_case "a date that is not a day and a missing original are refused" `Quick

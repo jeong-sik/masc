@@ -1061,8 +1061,6 @@ let read_startup_tool_request ~owner_uid held name =
       let input = Unix.in_channel_of_descr copy in
       let json = Fun.protect ~finally:(fun () -> close_in input)
         (fun () -> Yojson.Safe.from_channel input) in
-      Unix.fsync file;
-      Unix.fsync parent;
       Ok json)) |> owned_result in
   result
 let inspect_staged_tool_request ~owner_uid held name =
@@ -1175,14 +1173,26 @@ let move_into_archive t ~source ~target =
 (* Unlinks a request body.
    Remove one settled original's body, or find it gone. An unlink may have
    happened before its directory sync failed, so a body already gone still
-   syncs its first surviving parent. *)
+   syncs its first surviving parent. Empty scope directories are removed with
+   [rmdir] (never recursively) so settled scopes do not accumulate. *)
+let remove_empty_directory directory =
+  try
+    Unix.rmdir directory;
+    true
+  with
+  | Unix.Unix_error ((Unix.ENOTEMPTY | Unix.ENOENT | Unix.EEXIST), _, _) -> false
 let remove_settled_body t ~source =
   let source = Filename.concat t.root source in
-  let sync () = sync_existing_parent ~sync_parent:sync_parent_directory (Filename.dirname source) in
+  let scope_dir = Filename.dirname source in
+  let finish () =
+    if remove_empty_directory scope_dir then
+      forget_synced_directory_tree t scope_dir;
+    sync_existing_parent ~sync_parent:sync_parent_directory scope_dir
+  in
   match Unix.lstat source with
-  | stat when owned_regular_file stat -> Unix.unlink source; sync (); Ok ()
+  | stat when owned_regular_file stat -> Unix.unlink source; finish (); Ok ()
   | _ -> Error ("an original request body to settle is not a regular file this process owns: " ^ source)
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> sync (); Ok ()
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> finish (); Ok ()
 let settle_tool_request t ~scope ~date ~request_id ~request_digest ~check_record =
   let* () = settled_day date in
   let* outcome = with_tool_request_settlement_barrier t (fun () ->
@@ -1446,9 +1456,9 @@ let tool_request_body_inventory_all t =
       let owner_uid = Unix.geteuid () in
       let root = Filename.concat (Fs_compat.owned_inventory_root_path anchor) (Filename.basename t.root) in
       let directory = Filename.concat root tool_request_bodies_directory in
-      let result = inventory_directory ~owner_uid ~parent:anchor ~path:directory (fun scopes names ->
-        let rec scan_scopes acc = function
-          | [] -> Ok (List.rev acc)
+      let* observed = inventory_directory ~owner_uid ~parent:anchor ~path:directory (fun scopes names ->
+        let rec scan_scopes acc empty_scopes = function
+          | [] -> Ok (List.rev acc, List.rev empty_scopes)
           | scope_directory :: rest ->
             if not (String_util.is_lowercase_sha256_hex scope_directory) then
               Error "unknown directory in original request body namespace"
@@ -1468,11 +1478,30 @@ let tool_request_body_inventory_all t =
                     if not (String.equal content_digest request_digest) then
                       Error "original request body does not match its digest"
                     else scan_files ({scope_directory;request_digest;snapshot} :: acc) tail in
-                scan_files acc names) in
-              let* acc = require_inventory scope in
-              scan_scopes acc rest in
-        scan_scopes [] names) in
-      Ok result) |> owned_result in
+                let* acc = scan_files acc names in
+                Ok (acc, names = [])) in
+              let* acc, is_empty = require_inventory scope in
+              let empty_scopes =
+                if is_empty then scope_directory :: empty_scopes else empty_scopes
+              in
+              scan_scopes acc empty_scopes rest in
+        scan_scopes [] [] names) in
+      match observed with
+      | None -> Ok None
+      | Some (entries, empty_scopes) ->
+        let removed_any =
+          List.fold_left (fun removed scope_directory ->
+            let path = Filename.concat directory scope_directory in
+            if remove_empty_directory path then (
+              forget_synced_directory_tree t
+                (Filename.concat (Filename.concat t.root tool_request_bodies_directory) scope_directory);
+              true
+            ) else removed)
+            false empty_scopes
+        in
+        if removed_any then
+          sync_existing_parent ~sync_parent:sync_parent_directory directory;
+        Ok (Some entries)) |> owned_result in
     let* result = result in
     match result with None -> Ok [] | Some value -> Ok value)
 

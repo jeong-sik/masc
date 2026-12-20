@@ -14,7 +14,9 @@ val enqueue : base_path:string -> ?caller:string -> Tool_result.result -> unit
     crashes; host power-loss durability is outside this contract.
     [base_path] is the workspace owner, retained unchanged in its after-write
     observation. The SQLite path is resolved from that owner here. [caller]
-    is the Keeper that made the call, when there is one. *)
+    is the Keeper that made the call, when there is one. When {!hydrate} has
+    armed retention for [base_path], a call once the 24-hour maintenance
+    interval has elapsed runs best-effort pruning and SQLite maintenance. *)
 
 type hydrate_report = {
   loaded_records : int;
@@ -25,9 +27,16 @@ val hydrate :
   base_path:string ->
   retention_days:int ->
   (hydrate_report, string) result
-(** Delete rows older than [retention_days], then replace the in-memory
-    aggregate with the retained rows. Call before installing live producers. *)
+(** Delete rows older than [retention_days], arm periodic 24-hour maintenance
+    pruning for [base_path] when [retention_days > 0], then replace the
+    in-memory aggregate with the retained rows. Call before installing live
+    producers. *)
 
 val reset_for_testing : unit -> unit
-(** Close the cached database handle. Tests must call this only after all
-    concurrent users have stopped. *)
+(** Close the cached database handle and clear periodic maintenance state.
+    Tests must call this only after all concurrent users have stopped. *)
+
+module For_testing : sig
+  val maintenance_interval_s : float
+  val maybe_run_maintenance : base_path:string -> now:float -> unit
+end

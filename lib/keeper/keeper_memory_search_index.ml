@@ -526,6 +526,10 @@ let init_persistent_schema db =
   if ready
   then Ok ()
   else (
+    (* auto_vacuum must be set before the first table is created so SQLite
+       persists INCREMENTAL (2) in the header; on an already populated database
+       this pragma is a silent no-op. *)
+    let* () = exec_ok db "pragma auto_vacuum" "PRAGMA auto_vacuum=INCREMENTAL;" in
     let* () =
       Sqlite_file.set_journal db sqlite_journal
       |> Result.map_error (fun error ->
@@ -590,10 +594,30 @@ let with_transaction db ~begin_op ~begin_sql f =
     Printexc.raise_with_backtrace exn bt
 ;;
 
+let incremental_vacuum_pages = 256
+let incremental_vacuum_sql = Printf.sprintf "PRAGMA incremental_vacuum(%d);" incremental_vacuum_pages
+
+let run_post_rebuild_maintenance db ~keeper_id =
+  (match exec_ok db "incremental_vacuum" incremental_vacuum_sql with
+   | Ok () -> ()
+   | Error err ->
+     Log.Keeper.debug
+       ~keeper_name:keeper_id
+       "memory search index incremental_vacuum skipped: %s"
+       (error_to_string err));
+  match exec_ok db "wal_checkpoint" "PRAGMA wal_checkpoint(PASSIVE);" with
+  | Ok () -> ()
+  | Error err ->
+    Log.Keeper.debug
+      ~keeper_name:keeper_id
+      "memory search index wal_checkpoint skipped: %s"
+      (error_to_string err)
+;;
+
 let sync_facts_in_transaction db ?revision ~expected_sha (facts : Keeper_memory_os_types.fact list) =
   let* stored = read_stored_meta db in
   match stored with
-  | Some (_, sha) when String.equal sha expected_sha -> Ok (List.length facts)
+  | Some (_, sha) when String.equal sha expected_sha -> Ok (List.length facts, false)
   | (Some _ | None) as prior ->
     let stored_revision =
       match revision, prior with
@@ -640,13 +664,28 @@ let sync_facts_in_transaction db ?revision ~expected_sha (facts : Keeper_memory_
            let* () = check db "bind sha" (Sqlite3.bind stmt 2 (Sqlite3.Data.TEXT expected_sha)) in
            step_done db "upsert fts_meta" stmt)
     in
-    Ok count
+    Ok (count, true)
 ;;
 
-let sync_facts_on_db db ?revision (facts : Keeper_memory_os_types.fact list) =
+let sync_facts_on_db db ~keeper_id ?revision (facts : Keeper_memory_os_types.fact list) =
   let expected_sha = facts_content_sha256 facts in
-  with_transaction db ~begin_op:"begin immediate" ~begin_sql:"BEGIN IMMEDIATE;" (fun () ->
-    sync_facts_in_transaction db ?revision ~expected_sha facts)
+  let* count, rebuilt =
+    with_transaction db ~begin_op:"begin immediate" ~begin_sql:"BEGIN IMMEDIATE;" (fun () ->
+      sync_facts_in_transaction db ?revision ~expected_sha facts)
+  in
+  if rebuilt then run_post_rebuild_maintenance db ~keeper_id;
+  Ok count
+;;
+
+let ensure_private_file path =
+  match
+    Unix.openfile
+      path
+      [ Unix.O_CREAT; Unix.O_EXCL; Unix.O_WRONLY; Unix.O_CLOEXEC ]
+      0o600
+  with
+  | fd -> Unix.close fd
+  | exception Unix.Unix_error (Unix.EEXIST, _, _) -> ()
 ;;
 
 let open_persistent_db ~keepers_dir ~keeper_id f =
@@ -656,12 +695,16 @@ let open_persistent_db ~keepers_dir ~keeper_id f =
   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
   | exception exn -> Error (Index_unavailable (Printexc.to_string exn))
   | () ->
-    (match Sqlite3.db_open path with
-     | exception Sqlite3.Error detail -> Error (Index_unavailable detail)
-     | db ->
-       with_database db (fun db ->
-         let* () = init_persistent_schema db in
-         f db))
+    (match ensure_private_file path with
+     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+     | exception exn -> Error (Index_unavailable (Printexc.to_string exn))
+     | () ->
+       (match Sqlite3.db_open ~mode:`NO_CREATE path with
+        | exception Sqlite3.Error detail -> Error (Index_unavailable detail)
+        | db ->
+          with_database db (fun db ->
+            let* () = init_persistent_schema db in
+            f db)))
 ;;
 
 let sync_snapshot ~keepers_dir ~keeper_id (snapshot : Keeper_memory_os_current_types.t) =
@@ -672,7 +715,7 @@ let sync_snapshot ~keepers_dir ~keeper_id (snapshot : Keeper_memory_os_current_t
   let facts = List.filter Keeper_memory_os_types.is_ordinary snapshot.facts in
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     open_persistent_db ~keepers_dir ~keeper_id (fun db ->
-      sync_facts_on_db db ~revision:snapshot.revision facts))
+      sync_facts_on_db db ~keeper_id ~revision:snapshot.revision facts))
 ;;
 
 let query_persistent_db db ~query ~limit =
@@ -806,10 +849,14 @@ let rank_cached_facts ~keepers_dir ~keeper_id ~query (facts : Keeper_memory_os_t
   | Ok (Some (Some hits)) -> Ok hits
   | Ok (Some None) | Ok None | Error _ ->
     open_persistent_db ~keepers_dir ~keeper_id (fun db ->
-      with_transaction db ~begin_op:"begin immediate" ~begin_sql:"BEGIN IMMEDIATE;" (fun () ->
-        let* (_ : int) = sync_facts_in_transaction db ~expected_sha facts in
-        let* rows = query_persistent_db db ~query ~limit:(List.length facts) in
-        Ok (List.map (fun (ordinal, hit) -> ordinal, hit.score) rows)))
+      let* hits, rebuilt =
+        with_transaction db ~begin_op:"begin immediate" ~begin_sql:"BEGIN IMMEDIATE;" (fun () ->
+          let* (_ : int), rebuilt = sync_facts_in_transaction db ~expected_sha facts in
+          let* rows = query_persistent_db db ~query ~limit:(List.length facts) in
+          Ok (List.map (fun (ordinal, hit) -> ordinal, hit.score) rows, rebuilt))
+      in
+      if rebuilt then run_post_rebuild_maintenance db ~keeper_id;
+      Ok hits)
 ;;
 
 let rank_persistent_for_facts ~keepers_dir ~keeper_id ~query (facts : Keeper_memory_os_types.fact list) =

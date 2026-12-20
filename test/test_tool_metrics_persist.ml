@@ -456,6 +456,50 @@ let test_summary_cache_tracks_inserts_prunes_and_external_writes () =
     Alcotest.(check int) "ignored invalid inserts do not change count" 5 s8.entry_count;
     Alcotest.(check (option (float 0.01))) "ignored invalid inserts do not poison latest_ts" (Some (now +. 200.0)) s8.latest_ts)
 
+let test_private_mode_auto_vacuum_and_periodic_maintenance () =
+  with_tmp_dir (fun base_path ->
+    let root = masc_root base_path in
+    let report =
+      P.hydrate ~base_path ~retention_days:30
+      |> get_ok "hydrate arms periodic maintenance"
+    in
+    Alcotest.(check int) "fresh store prunes nothing" 0 report.pruned_records;
+    let db_path = Tool_metrics_store.database_path ~masc_root:root in
+    Alcotest.(check int)
+      "database file created with mode 0600"
+      0o600
+      ((Unix.stat db_path).Unix.st_perm land 0o777);
+    Alcotest.(check (option string))
+      "auto_vacuum is INCREMENTAL (2)"
+      (Some "2")
+      (first_text ~masc_root:root "PRAGMA auto_vacuum");
+    let now = Unix.gettimeofday () in
+    Tool_metrics_store.insert
+      ~masc_root:root
+      ~result_bytes:0
+      ~failure_class:None
+      { record_id = "expired-periodic"
+      ; ts = now -. (31.0 *. P.For_testing.maintenance_interval_s)
+      ; tool_name = "alpha"
+      ; disposition = "completed"
+      ; duration_ms = 1.0
+      }
+    |> get_ok "insert expired row";
+    P.For_testing.maybe_run_maintenance ~base_path ~now:(now +. 60.0);
+    Alcotest.(check int)
+      "before 24h interval expires row is retained"
+      1
+      (Tool_metrics_store.summary ~masc_root:root
+       |> get_ok "summary before interval").entry_count;
+    P.For_testing.maybe_run_maintenance
+      ~base_path
+      ~now:(now +. P.For_testing.maintenance_interval_s +. 1.0);
+    Alcotest.(check int)
+      "after 24h interval expires row is pruned"
+      0
+      (Tool_metrics_store.summary ~masc_root:root
+       |> get_ok "summary after interval").entry_count)
+
 let test_write_failure_does_not_raise () =
   with_tmp_dir (fun base_path ->
     let masc_path = Filename.concat base_path ".masc" in
@@ -594,6 +638,9 @@ let () =
           ; eio_test
               "summary cache tracks inserts, prunes, and external writes"
               test_summary_cache_tracks_inserts_prunes_and_external_writes
+          ; eio_test
+              "database uses mode 0600, incremental auto_vacuum, and 24h maintenance"
+              test_private_mode_auto_vacuum_and_periodic_maintenance
           ; eio_test
               "storage failure does not change tool completion"
               test_write_failure_does_not_raise

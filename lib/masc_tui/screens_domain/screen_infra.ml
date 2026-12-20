@@ -666,9 +666,16 @@ type sandbox_summary_layout = {
   top_height : int;
 }
 
-let tool_metrics_need_notice = function
-  | Wire_infra.Tools_unobserved _ -> true
-  | Wire_infra.Tools_measured m -> m.failures > 0 || m.coverage = Attributed_only
+(* Storage is always attached by the server. Keep fleet observation
+   problems independent of whether any disk or GC details are present. *)
+let compact_notices (snap : Wire_infra.sandboxes_snapshot) =
+  let scopes = match snap.unobserved_reasons with
+    | [] -> []
+    | reasons -> [`Scopes (List.length reasons)]
+  in
+  if Wire_infra.tool_metrics_need_notice snap.fleet_metrics_24h then
+    `Tools snap.fleet_metrics_24h :: scopes
+  else scopes
 
 let sandbox_summary_layout ~wide ~catalog_unavailable
     (snap : Wire_infra.sandboxes_snapshot) =
@@ -682,13 +689,9 @@ let sandbox_summary_layout ~wide ~catalog_unavailable
     | Some hs -> Wire_infra.host_storage_is_alert hs
     | None -> false
   in
-  let has_storage =
-    has_storage_alert
-    || Option.is_some snap.host_storage
-    || Option.is_some snap.volume_gc_report
-    || tool_metrics_need_notice snap.fleet_metrics_24h
-    || snap.docker_keepers_count > 0
-    || snap.unobserved_reasons <> []
+  let has_disk = Option.is_some snap.host_storage || Option.is_some snap.volume_gc_report in
+  let notices = compact_notices snap in
+  let has_storage = has_disk || snap.docker_keepers_count > 0 || notices <> []
   in
   let quiet_empty_groups =
     (if has_microvm then []
@@ -725,7 +728,8 @@ let sandbox_summary_layout ~wide ~catalog_unavailable
       let compact_lines =
         (if has_microvm then 1 else 0)
         + (if has_ssh_or_docker then 1 else 0)
-        + (if has_storage then 1 else 0)
+        + (if has_disk then 1 else 0)
+        + List.length notices
         + quiet_h
       in
       2 + Int.max 1 compact_lines
@@ -841,7 +845,7 @@ let sandbox_table_columns_for ~(entries : Infra_store.sandbox_row list) :
         | Infra_store.Reported entry | Infra_store.Retained entry ->
             let m = Inspection.metrics entry in
             let fail24 =
-              fail24 || tool_metrics_need_notice m
+              fail24 || Wire_infra.tool_metrics_need_notice m
               || (match m with
                  | Tools_measured measurement -> measurement.calls > 0
                  | Tools_unobserved _ -> false)
@@ -1441,16 +1445,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                                      |> List.map (fun (k, v) -> k ^ "=" ^ v)
                                      |> String.concat " ")
                                  , H.secondary_style ~theme () )
-                         | None ->
-                             if tool_metrics_need_notice snap.fleet_metrics_24h then
-                               let total, tone = Inspection.summary ~lang snap.fleet_metrics_24h in
-                               Some (total, H.status_style ~theme tone)
-                             else if snap.unobserved_reasons <> [] then
-                               Some
-                                 ( Printf.sprintf "Unobserved: %d scopes"
-                                     (List.length snap.unobserved_reasons)
-                                 , H.whisper_style ~theme () )
-                             else None))
+                         | None -> None))
                in
                match storage_line_opt with
                | None -> ()
@@ -1459,6 +1454,21 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                      (H.put_clipped ~grid ~clip:ci ~x:ci.x ~y:!y ~max_w:ci.w
                         ~style txt);
                    incr y
+           in
+           let draw_notices () =
+             List.iter (fun notice ->
+               if !y < bot then begin
+                 let txt, style = match notice with
+                   | `Tools metrics ->
+                     let text, tone = Inspection.summary ~lang metrics in
+                     text, H.status_style ~theme tone
+                   | `Scopes count ->
+                     Printf.sprintf "Unobserved: %d scopes" count, H.whisper_style ~theme ()
+                 in
+                 ignore (H.put_clipped ~grid ~clip:ci ~x:ci.x ~y:!y ~max_w:ci.w ~style txt);
+                 incr y
+               end)
+               (compact_notices snap)
            in
            let draw_compact_quiet () =
              if layout.quiet_empty_groups <> [] && !y < bot then begin
@@ -1475,12 +1485,14 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
              if layout.storage_first then
                [
                  draw_compact_storage;
+                 draw_notices;
                  draw_compact_vm;
                  draw_compact_ssh;
                  draw_compact_quiet;
                ]
              else
                [
+                 draw_notices;
                  draw_compact_vm;
                  draw_compact_ssh;
                  draw_compact_storage;

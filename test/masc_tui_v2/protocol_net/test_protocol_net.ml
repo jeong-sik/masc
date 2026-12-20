@@ -2295,13 +2295,22 @@ let test_wire_infra () =
   (match (List.hd sb.ssh_unbound_keepers).metrics_24h with
   | Wire_infra.Tools_unobserved Caller_omitted -> ()
   | _ -> Alcotest.fail "omitted caller became a measurement");
-  (match (List.hd sb.docker_keepers).metrics_24h with
-  | Wire_infra.Tools_measured { calls = 0; _ } -> ()
+  let idle = (List.hd sb.docker_keepers).metrics_24h in
+  (match idle with
+  | Wire_infra.Tools_measured ({ calls = 0; _ } as m) ->
+    Alcotest.(check bool) "an attributed-only zero remains uncertain" true
+      (Wire_infra.tool_metrics_need_notice (Tools_measured { m with coverage = Attributed_only }))
   | _ -> Alcotest.fail "idle caller was lost");
+  Alcotest.(check bool) "a measured idle caller needs no notice" false
+    (Wire_infra.tool_metrics_need_notice idle);
+  Alcotest.(check bool) "a read failure needs attention" true
+    (Wire_infra.tool_metrics_need_notice (Tools_unobserved Read_failed));
   let guest = List.hd sb.microvm_guests in
   Alcotest.(check bool) "network_mode policy" true (guest.network_mode = Wire_infra.Net_policy);
   Alcotest.(check bool) "nullable cpus -> Absent" true
     (Observed.equal Int.equal guest.cpus Observed.absent);
+  Alcotest.(check bool) "observed failures need attention" true
+    (Wire_infra.tool_metrics_need_notice guest.metrics_24h);
   (match guest.metrics_24h with
    | Wire_infra.Tools_measured m ->
        Alcotest.(check int) "deferred" 3 m.deferred;

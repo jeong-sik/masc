@@ -135,6 +135,9 @@ type tool_metrics_24h =
   | Tools_measured of tool_measurement
   | Tools_unobserved of tool_absence
 
+val tool_metrics_need_notice : tool_metrics_24h -> bool
+(** Failure or missing coverage is independent of the host storage status. *)
+
 type guest_presence = Sandboxes_graphql_t.sandbox_guest_presence
 type ssh_binding_state = Sandboxes_graphql_t.sandbox_ssh_binding_state
 

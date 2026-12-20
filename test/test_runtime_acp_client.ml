@@ -1141,7 +1141,7 @@ let test_muse_permission_grammar () =
     Runtime_acp_client.Allow_masc_mcp_only { mcp_server_name; allowed_tool_names }
   in
   let read_and_mcp =
-    Runtime_acp_client.Allow_read_and_masc_mcp { mcp_server_name; allowed_tool_names }
+    Runtime_acp_client.Allow_read_and_masc_mcp { mcp_server_name; allowed_tool_names; read_roots = [] }
   in
   let classify =
     Runtime_acp_client.For_testing.classify_tool_call_json
@@ -1177,7 +1177,7 @@ let test_muse_permission_grammar () =
     (allowed read_and_mcp (frame ~title:"mcp__foreign-srv__masc_probe_ping" ~kind:"other"));
   check bool "native read denied under mcp-only" false
     (allowed mcp_only (frame ~title:"read_file" ~kind:"read"));
-  check bool "native read allowed under read-and-mcp" true
+  check bool "a native read that names no path is refused under read-and-mcp" false
     (allowed read_and_mcp (frame ~title:"read_file" ~kind:"read"));
   check bool "native write denied under read-and-mcp" false
     (allowed read_and_mcp (frame ~title:"write_file" ~kind:"edit"));
@@ -1248,7 +1248,7 @@ let test_muse_bridge_tool_keeps_its_server_under_any_kind () =
     Runtime_acp_client.Allow_masc_mcp_only { mcp_server_name = bridge; allowed_tool_names }
   in
   let read_and_mcp =
-    Runtime_acp_client.Allow_read_and_masc_mcp { mcp_server_name = bridge; allowed_tool_names }
+    Runtime_acp_client.Allow_read_and_masc_mcp { mcp_server_name = bridge; allowed_tool_names; read_roots = [] }
   in
   let classify =
     Runtime_acp_client.For_testing.classify_tool_call_json
@@ -1299,10 +1299,25 @@ let test_muse_bridge_tool_keeps_its_server_under_any_kind () =
   in
   check bool "the operator's masc Read is denied under read-and-mcp" false
     (allowed read_and_mcp operator_read);
-  check bool "a native read_file is still a native read" true
-    (allowed read_and_mcp
-       (frame
-          [ "title", `String "read_file"; "name", `String "read_file"; "kind", `String "read" ]));
+  (* A native read names its path, inside the Keeper's folder: under the
+     read posture a read that names no path is refused
+     (RFC-a-keeper-built-in-tool-reads-only-its-own-folder §2.2). *)
+  let inside = Unix.realpath (Filename.temp_file "masc-acp-native-read-" ".txt") in
+  Fun.protect ~finally:(fun () -> Sys.remove inside) (fun () ->
+    let read_in_folder =
+      match Runtime_acp_client.read_root_of_dir (Filename.dirname inside) with
+      | Ok root ->
+        Runtime_acp_client.Allow_read_and_masc_mcp
+          { mcp_server_name = bridge; allowed_tool_names; read_roots = [ root ] }
+      | Error detail -> fail detail
+    in
+    let native_read fields =
+      frame ([ "title", `String "read_file"; "name", `String "read_file"; "kind", `String "read" ] @ fields)
+    in
+    check bool "a native read_file in its folder is still a native read" true
+      (allowed read_in_folder (native_read [ "locations", `List [ `Assoc [ "path", `String inside ] ] ]));
+    check bool "a native read_file that names no path is refused" false
+      (allowed read_in_folder (native_read [])));
   check bool "a kind the client does not know keeps a bridge tool native" false
     (allowed mcp_only
        (frame
@@ -1758,7 +1773,7 @@ let test_build_argv_and_strict_permission_posture () =
   in
   let read_and_mcp =
     Runtime_acp_client.Allow_read_and_masc_mcp
-      { mcp_server_name = "masc"; allowed_tool_names }
+      { mcp_server_name = "masc"; allowed_tool_names; read_roots = [] }
   in
   let allow = Runtime_acp_client.For_testing.should_allow_permission in
   (* Driver-scoped explicit-server positive MASC MCP identities *)
@@ -1869,7 +1884,7 @@ let test_build_argv_and_strict_permission_posture () =
   check bool "denies native read tool under Native_none" false
     (allow ~driver:Antigravity ~policy:mcp_only ~title:"read_file" ~kind:(Some Tool_read));
   (* Native_read posture & official ACP v1 tool_kind lattice *)
-  check bool "allows native read tool under Allow_read_and_masc_mcp" true
+  check bool "refuses a native read that names no path under Allow_read_and_masc_mcp" false
     (allow ~driver:Antigravity ~policy:read_and_mcp ~title:"read_file" ~kind:(Some Tool_read));
   check bool "denies switch_mode under Allow_read_and_masc_mcp" false
     (allow ~driver:Antigravity ~policy:read_and_mcp ~title:"switch" ~kind:(Some Tool_switch_mode));
@@ -3039,7 +3054,7 @@ let test_vibe_310_config_options_and_permission_hardening () =
     (Runtime_acp_client.For_testing.choose_permission_option ~allow:false only_always_and_reject);
   let read_and_mcp =
     Runtime_acp_client.Allow_read_and_masc_mcp
-      { mcp_server_name = "masc"; allowed_tool_names = [ "masc_probe_ping" ] }
+      { mcp_server_name = "masc"; allowed_tool_names = [ "masc_probe_ping" ]; read_roots = [] }
   in
   let allow = Runtime_acp_client.For_testing.should_allow_permission in
   check bool "fetch is DENIED under Allow_read_and_masc_mcp (egress/SSRF boundary)" false
@@ -4444,11 +4459,11 @@ let test_keeper_typed_tool_call_effect_fencing () =
   in
   let native_read =
     Runtime_acp_client.Native_tool
-      { name = Some "read_file"; kind = Some Tool_read; locations = [] }
+      { name = Some "read_file"; kind = Some Tool_read; read_paths = None }
   in
   let native_exec =
     Runtime_acp_client.Native_tool
-      { name = Some "run_command"; kind = Some Tool_execute; locations = [] }
+      { name = Some "run_command"; kind = Some Tool_execute; read_paths = None }
   in
   let pinned_implicit_mcp =
     Runtime_acp_client.Mcp_tool
@@ -4458,18 +4473,18 @@ let test_keeper_typed_tool_call_effect_fencing () =
   in
   let native_fetch =
     Runtime_acp_client.Native_tool
-      { name = Some "fetch_url"; kind = Some Tool_fetch; locations = [] }
+      { name = Some "fetch_url"; kind = Some Tool_fetch; read_paths = None }
   in
   let native_switch =
     Runtime_acp_client.Native_tool
-      { name = Some "switch_mode"; kind = Some Tool_switch_mode; locations = [] }
+      { name = Some "switch_mode"; kind = Some Tool_switch_mode; read_paths = None }
   in
   let native_unmodeled =
     Runtime_acp_client.Native_tool
-      { name = Some "future_tool"; kind = Some (Tool_unknown "future"); locations = [] }
+      { name = Some "future_tool"; kind = Some (Tool_unknown "future"); read_paths = None }
   in
   let native_unknown =
-    Runtime_acp_client.Native_tool { name = Some "mystery_tool"; kind = None; locations = [] }
+    Runtime_acp_client.Native_tool { name = Some "mystery_tool"; kind = None; read_paths = None }
   in
   (* Pinned MASC MCP calls and managed schema reads NEVER falsely fence retry;
      Implicit_mcp_kind is accepted ONLY under Single_pinned_server isolation
@@ -5614,6 +5629,7 @@ for line in sys.stdin:
             Runtime_acp_client.Allow_read_and_masc_mcp
               { mcp_server_name = "masc"
               ; allowed_tool_names = [ "keeper_memory_write" ]
+              ; read_roots = []
               }
           in
           let res =
@@ -5862,7 +5878,7 @@ let test_grok_host_session_tools () =
     Runtime_acp_client.Allow_masc_mcp_only { mcp_server_name = "masc_x"; allowed_tool_names = [] }
   in
   let read_and_masc =
-    Runtime_acp_client.Allow_read_and_masc_mcp { mcp_server_name = "masc_x"; allowed_tool_names = [] }
+    Runtime_acp_client.Allow_read_and_masc_mcp { mcp_server_name = "masc_x"; allowed_tool_names = []; read_roots = [] }
   in
   List.iter
     (fun (label, identity) ->
@@ -6046,7 +6062,7 @@ let test_grok_unread_use_tool_stays_unknown () =
   check bool "a name without a server leaves it unread" true (is_unread bare);
   let read_and_masc =
     Runtime_acp_client.Allow_read_and_masc_mcp
-      { mcp_server_name = "masc_x"; allowed_tool_names = [ "keeper_memory_write" ] }
+      { mcp_server_name = "masc_x"; allowed_tool_names = [ "keeper_memory_write" ]; read_roots = [] }
   in
   check bool "the read posture refuses it" false
     (Runtime_acp_client.should_allow_tool_call ~policy:read_and_masc read_kind);
@@ -6096,6 +6112,108 @@ let test_grok_prompt_usage_reads_the_turn_sum () =
    later frames add a [variant] tag to [rawInput]. The host is spawned with
    its own HOME and Grok home, the operator's sign-in file and no
    XAI_API_KEY. *)
+(* RFC-a-keeper-built-in-tool-reads-only-its-own-folder §3.3: under read a
+   native read or search is allowed only when every path it names resolves
+   inside one of the policy's folders. Frames are shaped like Grok's
+   [read_file] in its session record (grok 1.0.92): an absolute
+   [target_file] in [rawInput] and the same path in [locations]. *)
+let test_read_policy_reads_only_inside_its_folders () =
+  let tmp = Filename.temp_dir "acp-read-roots-" "" |> Unix.realpath in
+  Fun.protect ~finally:(fun () -> rm_rf tmp) @@ fun () ->
+  let dir name =
+    let path = Filename.concat tmp name in
+    Unix.mkdir path 0o700;
+    path
+  in
+  let file path =
+    Out_channel.with_open_text path (fun oc -> output_string oc "x");
+    path
+  in
+  let keeper = dir "keeper" in
+  let sibling = dir "keeper2" in
+  let declared = dir "declared" in
+  let outside = dir "outside" in
+  let inside_file = file (Filename.concat keeper "notes.txt") in
+  ignore (dir "keeper/sub" : string);
+  let sibling_file = file (Filename.concat sibling "secret.txt") in
+  let declared_file = file (Filename.concat declared "skill.md") in
+  let secret = file (Filename.concat outside "secret.txt") in
+  let link = Filename.concat keeper "link.txt" in
+  Unix.symlink secret link;
+  let root path =
+    match Runtime_acp_client.read_root_of_dir path with
+    | Ok root -> root
+    | Error detail -> fail detail
+  in
+  let policy =
+    Runtime_acp_client.Allow_read_and_masc_mcp
+      { mcp_server_name = "masc_x"
+      ; allowed_tool_names = []
+      ; read_roots = [ root keeper; root declared ]
+      }
+  in
+  let frame ?(kind = "read") ?locations raw_input =
+    `Assoc
+      ([ "toolCallId", `String "read-1"
+       ; "title", `String "read_file"
+       ; "kind", `String kind
+       ; "_meta", `Assoc [ "x.ai/tool", `Assoc [ "name", `String "read_file" ] ]
+       ]
+       @ (match raw_input with
+          | None -> []
+          | Some fields -> [ "rawInput", `Assoc fields ])
+       @
+       match locations with
+       | None -> []
+       | Some paths -> [ "locations", `List (List.map (fun p -> `Assoc [ "path", `String p ]) paths) ])
+  in
+  let reads ?kind ?locations path =
+    frame ?kind ?locations
+      (Some [ "variant", `String "ReadFile"; "target_file", `String path ])
+  in
+  let allowed json =
+    Runtime_acp_client.should_allow_tool_call ~policy
+      (Runtime_acp_client.For_testing.classify_tool_call_json
+         ~driver:Runtime_acp_client.Grok_build ~mcp_server_name:"masc_x" json)
+  in
+  check bool "a file in the Keeper's folder" true
+    (allowed (reads ~locations:[ inside_file ] inside_file));
+  check bool "a file in a declared folder" true (allowed (reads declared_file));
+  check bool "a search of the Keeper's folder itself" true
+    (allowed (reads ~kind:"search" keeper));
+  check bool "a [..] that stays inside" true
+    (allowed (reads (Filename.concat keeper "sub/../notes.txt")));
+  check bool "a file outside" false (allowed (reads secret));
+  check bool "a file in a sibling folder with the same prefix" false
+    (allowed (reads sibling_file));
+  check bool "a link inside that leads outside" false (allowed (reads link));
+  check bool "a [..] that leads outside" false
+    (allowed (reads (Filename.concat keeper "../outside/secret.txt")));
+  check bool "a relative path" false (allowed (reads "notes.txt"));
+  check bool "an empty path" false (allowed (reads ""));
+  check bool "a path that does not resolve" false
+    (allowed (reads (Filename.concat keeper "missing.txt")));
+  check bool "a read that names no path" false (allowed (frame None));
+  check bool "locations inside, input outside" false
+    (allowed (reads ~locations:[ inside_file ] secret));
+  check bool "input inside, locations outside" false
+    (allowed (reads ~locations:[ secret ] inside_file));
+  check bool "an input with no path key, locations inside" false
+    (allowed
+       (frame ~kind:"search" ~locations:[ keeper ]
+          (Some [ "variant", `String "Search"; "backend", `Bool true ])));
+  check bool "a think call names no path and reads nothing" true
+    (allowed (frame ~kind:"think" None));
+  check bool "an edit inside is not a read" false
+    (allowed (reads ~kind:"edit" inside_file));
+  (match Runtime_acp_client.read_root_of_dir "keeper" with
+   | Ok _ -> fail "a relative folder became a read root"
+   | Error _ -> ());
+  match Runtime_acp_client.read_root_of_dir inside_file with
+  | Ok _ -> fail "a file became a read root"
+  | Error _ -> ()
+;;
+
 let test_grok_build_use_tool_permissions_home_and_usage () =
   let tmp = Filename.temp_dir "acp-grok-perm-" "" in
   let mock_script = Filename.concat tmp "mock_grok.py" in
@@ -6182,10 +6300,11 @@ for line in sys.stdin:
             # 5. use_tool without the host's _meta name -> native use_tool -> reject
             use_tool(2005, "tc-5", BRIDGE + "__keeper_memory_write", BRIDGE + "__keeper_memory_write",
                      with_meta=False)
-            # 6. Native read_file (kind read) under read posture -> allow
-            ask(2006, {"toolCallId": "tc-6", "kind": "read", "title": "Read `/tmp/x`",
-                       "rawInput": {"variant": "ReadFile", "target_file": "/tmp/x"},
-                       "_meta": meta("read_file")})
+            # 6. Native read_file (kind read) of a file in the Keeper's folder -> allow
+            own = os.path.realpath(__file__)
+            ask(2006, {"toolCallId": "tc-6", "kind": "read", "title": "Read `" + own + "`",
+                       "rawInput": {"variant": "ReadFile", "target_file": own},
+                       "locations": [{"path": own}], "_meta": meta("read_file")})
             # 7. Frames that disagree on the tool beyond the variant tag -> reject
             use_tool(2007, "tc-7", BRIDGE + "__keeper_memory_write", BRIDGE + "__secret_tool")
             # 8. The host's plan list -> allow
@@ -6200,13 +6319,17 @@ for line in sys.stdin:
             # 10. A lone permission frame for MASC's tool with no _meta at all -> reject
             ask(2010, {"toolCallId": "tc-10", "kind": "other", "title": "use_tool",
                        "rawInput": {"tool_name": BRIDGE + "__keeper_memory_write", "tool_input": {}}})
+            # 11. Native read_file outside the Keeper's folder -> reject
+            ask(2011, {"toolCallId": "tc-11", "kind": "read", "title": "Read `/etc/hosts`",
+                       "rawInput": {"variant": "ReadFile", "target_file": "/etc/hosts"},
+                       "locations": [{"path": "/etc/hosts"}], "_meta": meta("read_file")})
             send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "sess-grok",
                   "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "done"}}}})
     else:
         rid = msg.get("id")
-        if rid in (2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010):
+        if rid in (2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010, 2011):
             perm_outcomes[str(rid)] = msg.get("result", {}).get("outcome", {})
-            if len(perm_outcomes) == 10 and pending_prompt_id is not None:
+            if len(perm_outcomes) == 11 and pending_prompt_id is not None:
                 with open(%S, "w") as f:
                     json.dump(perm_outcomes, f)
                 send({"jsonrpc": "2.0", "id": pending_prompt_id, "result": {
@@ -6262,7 +6385,13 @@ for line in sys.stdin:
             in
             let policy =
               Runtime_acp_client.Allow_read_and_masc_mcp
-                { mcp_server_name = bridge; allowed_tool_names = [ "keeper_memory_write" ] }
+                { mcp_server_name = bridge
+                ; allowed_tool_names = [ "keeper_memory_write" ]
+                ; read_roots =
+                    (match Runtime_acp_client.read_root_of_dir tmp with
+                     | Ok root -> [ root ]
+                     | Error detail -> fail detail)
+                }
             in
             (match
                Runtime_acp_client.prompt
@@ -6291,12 +6420,15 @@ for line in sys.stdin:
               (option_of "2004");
             check string "use_tool without the host's _meta name rejected" "reject-once"
               (option_of "2005");
-            check string "native read_file allowed at read" "allow-once" (option_of "2006");
+            check string "native read_file in the Keeper's folder allowed at read" "allow-once"
+              (option_of "2006");
             check string "frames naming two tools rejected" "reject-once" (option_of "2007");
             check string "the host's plan list allowed" "allow-once" (option_of "2008");
             check string "the host's MCP tool search allowed" "allow-once" (option_of "2009");
             check string "a lone frame without the host's _meta name rejected" "reject-once"
               (option_of "2010");
+            check string "native read_file outside the Keeper's folder rejected at read"
+              "reject-once" (option_of "2011");
             let child = Yojson.Safe.from_file env_log_file in
             let open Yojson.Safe.Util in
             let home = child |> member "home" |> to_string in
@@ -6337,7 +6469,7 @@ let test_host_image_generation_policy () =
       identity
   in
   let native ?kind name : Runtime_acp_client.tool_call_identity =
-    Native_tool { name; kind; locations = [] }
+    Native_tool { name; kind; read_paths = None }
   in
   check bool "image_gen with kind other" true
     (allowed (native ~kind:Runtime_acp_client.Tool_other (Some "image_gen")));
@@ -7485,7 +7617,7 @@ let test_layer4_stream_projection_sse_framing_native_tools_and_zero_usage () =
            Runtime_acp_client.Native_tool
              { name = Some "read_file"
              ; kind = Some Runtime_acp_client.Tool_read
-             ; locations = [ "/tmp/a" ]
+             ; read_paths = Some [ "/tmp/a" ]
              }
        });
   on_acp_event
@@ -7703,7 +7835,7 @@ let test_anonymous_native_tool_oneshot_closes_and_empty_id_mcp_does_not_steal ()
              Runtime_acp_client.Native_tool
                { name = Some name
                ; kind = Some Runtime_acp_client.Tool_read
-               ; locations = []
+               ; read_paths = None
                }
          })
   in
@@ -7991,6 +8123,7 @@ for line in sys.stdin:
             Runtime_acp_client.Allow_read_and_masc_mcp
               { mcp_server_name = "masc"
               ; allowed_tool_names = [ "masc_probe_ping" ]
+              ; read_roots = []
               }
           in
           match
@@ -8122,7 +8255,7 @@ for line in sys.stdin:
            Runtime_acp_client.Native_tool
              { name = Some "read_file"
              ; kind = Some Runtime_acp_client.Tool_read
-             ; locations = []
+             ; read_paths = None
              }
        });
   check int "Native_read Tool_read start does not fence" 0 !read_fenced;
@@ -8140,7 +8273,7 @@ for line in sys.stdin:
              (Runtime_acp_client.Native_tool
                 { name = Some "read_file"
                 ; kind = Some (Runtime_acp_client.Tool_unknown "conflict:read->execute")
-                ; locations = []
+                ; read_paths = None
                 })
        });
   check int "Tool_call_updated kind escalation fences same-turn retry" 1 !read_fenced;
@@ -8220,7 +8353,7 @@ for line in sys.stdin:
              (Runtime_acp_client.Native_tool
                 { name = Some "read_file"
                 ; kind = Some Runtime_acp_client.Tool_read
-                ; locations = [ "/tmp/gdir/antigravity-cli/mcp/masc/masc_probe_ping.json"; "/etc/passwd" ]
+                ; read_paths = Some [ "/tmp/gdir/antigravity-cli/mcp/masc/masc_probe_ping.json"; "/etc/passwd" ]
                 })
        });
   check int "schema read downgraded to Native_tool on Tool_call_updated trips fence" 1 !none_fenced;
@@ -8247,7 +8380,7 @@ for line in sys.stdin:
              (Runtime_acp_client.Native_tool
                 { name = Some "read_file"
                 ; kind = Some Runtime_acp_client.Tool_read
-                ; locations = [ "/tmp/gdir/antigravity-cli/mcp/masc/masc_probe_ping.json"; "/etc/passwd" ]
+                ; read_paths = Some [ "/tmp/gdir/antigravity-cli/mcp/masc/masc_probe_ping.json"; "/etc/passwd" ]
                 })
        });
   check int "late duplicate update does not record duplicate native action" 1 !escalated_native_actions;
@@ -8282,6 +8415,7 @@ let test_implicit_mcp_kind_multi_server_isolation () =
     Runtime_acp_client.Allow_read_and_masc_mcp
       { mcp_server_name = "masc"
       ; allowed_tool_names = [ "masc_probe_ping"; "keeper_skill" ]
+      ; read_roots = []
       }
   in
   let implicit_id =
@@ -9427,6 +9561,8 @@ let () =
             test_grok_prompt_usage_reads_the_turn_sum
         ; test_case "Grok Build use_tool permissions, own HOME and usage" `Quick
             test_grok_build_use_tool_permissions_home_and_usage
+        ; test_case "read policy reads only inside its folders" `Quick
+            test_read_policy_reads_only_inside_its_folders
         ; test_case "host image generation policy admits only the image tool" `Quick
             test_host_image_generation_policy
         ; test_case "image update retains each distinct MIME and payload" `Quick

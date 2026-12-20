@@ -152,6 +152,14 @@ module For_testing : sig
   (** [Native_none] is [Isolated_per_spawn]. [Native_read] and [Native_full]
       are the [Keeper_folder] {!Keeper_native_cwd.resolve} gives for [Acp]. *)
 
+  val declared_skills_dirs
+    :  config_dir:string option
+    -> base_path:string
+    -> Runtime_execution.acp_client
+    -> (string list, Agent_core.Error.t) result
+  (** The [skills-dirs] that exist, sorted once each. Error when one sits
+      inside [<base-path>/.masc] or [config_dir], or holds one of them. *)
+
   val recovery_failure_of_acp_error
     :  Runtime_acp_client.error
     -> Keeper_official_client_session_store.recovery_failure

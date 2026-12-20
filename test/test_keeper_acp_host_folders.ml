@@ -388,6 +388,50 @@ let test_the_keepers_folder_stays host_switch () =
       check bool "the Keeper's folder stays" true (exists keeper_folder)))
 ;;
 
+(* RFC-a-keeper-built-in-tool-reads-only-its-own-folder §2.2: a declared
+   folder is read without asking, so one inside a MASC private folder, or
+   holding one, is refused before the host starts. *)
+let test_declared_folders_stay_out_of_private_folders () =
+  let root = Filename.temp_dir "acp-declared-" "" |> Unix.realpath in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) @@ fun () ->
+  let mk path =
+    Unix.mkdir path 0o700;
+    path
+  in
+  let base_path = mk (Filename.concat root "base") in
+  let masc_dir = mk (Common.masc_dir_from_base_path ~base_path) in
+  let config_dir = mk (Filename.concat root "config") in
+  let skills = mk (Filename.concat root "skills") in
+  let declared skills_dirs =
+    Keeper_acp_runtime.For_testing.declared_skills_dirs ~config_dir:(Some config_dir)
+      ~base_path
+      { driver = Runtime_acp_client.Mistral_vibe
+      ; cli_path = "vibe"
+      ; args = []
+      ; strip_env = []
+      ; skills_dirs
+      ; model = Runtime_acp_client.keep_cli_default
+      ; effort = None
+      ; mode = None
+      ; contributor_mode = Runtime_acp_client.default_contributor_mode
+      ; oauth_source = None
+      }
+  in
+  (match declared [ skills; skills ] with
+   | Ok dirs -> check (list string) "a folder outside them is kept once" [ skills ] dirs
+   | Error error -> failf "a folder outside them: %s" (Agent_core.Error.to_string error));
+  List.iter
+    (fun (label, dir) ->
+       match declared [ skills; dir ] with
+       | Error (_ : Agent_core.Error.t) -> ()
+       | Ok (_ : string list) -> failf "%s was accepted" label)
+    [ "a folder in <base-path>/.masc", mk (Filename.concat masc_dir "skills")
+    ; "a folder in the MASC user folder", mk (Filename.concat config_dir "skills")
+    ; "a folder holding <base-path>/.masc", base_path
+    ; "a folder holding the MASC user folder", root
+    ]
+;;
+
 let events marker =
   In_channel.with_open_bin (marker ^ ".events") In_channel.input_lines
   |> List.map (fun line -> Scanf.sscanf line "%s %f" (fun name at -> name, at))
@@ -662,6 +706,10 @@ let () =
                 (test_recovered_session host_switch)
             ] ))
        [ Root_switch; Turn_switch ]
+     @ [ "declared folders"
+         , [ test_case "declared folders stay out of private folders" `Quick
+               test_declared_folders_stay_out_of_private_folders
+           ] ]
      @ [ "writer", [test_case "cancel during input admission" `Quick test_cancelled_admission]
        ; "stop", [ test_case "a late 429 cannot replace the host stop" `Quick
                      test_stop_precedes_cancelled_result ] ])

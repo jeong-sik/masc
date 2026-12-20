@@ -332,7 +332,7 @@ type tool_call_identity =
   | Native_tool of
       { name : string option
       ; kind : tool_kind option
-      ; locations : string list
+      ; read_paths : string list option
       }
 
 type tool_call_status =
@@ -404,15 +404,36 @@ type permission_policy =
   | Allow_read_and_masc_mcp of
       { mcp_server_name : string
       ; allowed_tool_names : string list
+      ; read_roots : read_root list
       }
   | Allow_host_image_generation
   | Deny_all
 
-let permission_policy_of_posture ~mcp_server_name ~allowed_tool_names = function
+(* An absolute directory as [Unix.realpath] gives it, so a call's resolved
+   path is compared with it component by component. *)
+and read_root = string
+
+let read_root_of_dir dir =
+  if Filename.is_relative dir || String.contains dir '\000'
+  then Error (Printf.sprintf "the read folder %S is not an absolute path" dir)
+  else (
+    match Unix.realpath dir with
+    | exception Unix.Unix_error (error, _, _) ->
+      Error (Printf.sprintf "the read folder %s: %s" dir (Unix.error_message error))
+    | canonical ->
+      (match (Unix.stat canonical).Unix.st_kind with
+       | exception Unix.Unix_error (error, _, _) ->
+         Error (Printf.sprintf "the read folder %s: %s" dir (Unix.error_message error))
+       | Unix.S_DIR -> Ok canonical
+       | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK ->
+         Error (Printf.sprintf "the read folder %s is not a directory" dir)))
+;;
+
+let permission_policy_of_posture ~mcp_server_name ~allowed_tool_names ~read_roots = function
   | Runtime_native_tools.Native_none ->
     Allow_masc_mcp_only { mcp_server_name; allowed_tool_names }
   | Runtime_native_tools.Native_read ->
-    Allow_read_and_masc_mcp { mcp_server_name; allowed_tool_names }
+    Allow_read_and_masc_mcp { mcp_server_name; allowed_tool_names; read_roots }
   | Runtime_native_tools.Native_full -> Allow_all
 ;;
 
@@ -1487,7 +1508,7 @@ let classify_tool_call ~driver ?managed_schema_root ?mcp_server_name (wire : too
          | Some _ as n -> n
          | None -> wire.title)
     in
-    Native_tool { name; kind = wire.kind; locations = wire.locations }
+    Native_tool { name; kind = wire.kind; read_paths = extract_schema_read_paths wire }
   in
   (* The proxy name Antigravity carries for its structured MCP call.
      Parsed once to a closed sum; downstream branches never compare the
@@ -1533,7 +1554,7 @@ let classify_tool_call ~driver ?managed_schema_root ?mcp_server_name (wire : too
       Native_tool
         { name = Some grok_use_tool_name
         ; kind = Some (Tool_unknown grok_unread_use_tool_kind)
-        ; locations = wire.locations
+        ; read_paths = extract_schema_read_paths wire
         }
     in
     match qualified with
@@ -1730,6 +1751,46 @@ let is_host_image_generation_call = function
   | Host_session_tool _ -> false
 ;;
 
+(* A path a [Native_read] host may read: absolute, resolvable, and inside
+   one of its folders once resolved, so a link or [..] that leads out is
+   refused. A relative path or one that does not resolve is refused: MASC
+   cannot tell what the host would open. *)
+let read_path_within ~read_roots raw =
+  (not (Filename.is_relative raw))
+  && (not (String.contains raw '\000'))
+  &&
+  match Unix.realpath raw with
+  | exception Unix.Unix_error _ -> false
+  | canonical ->
+    List.exists
+      (fun root -> Runtime_antigravity_policy.path_is_within ~root canonical)
+      read_roots
+;;
+
+(* A [think] call reads nothing. A read or search call is allowed when it
+   names at least one path and every path it names is inside; one that
+   names none, or whose input carries a path key MASC cannot read, is
+   refused. *)
+let native_read_allowed ~read_roots ~kind read_paths =
+  match kind with
+  | Some Tool_think -> true
+  | Some (Tool_read | Tool_search) ->
+    (match read_paths with
+     | Some (_ :: _ as paths) -> List.for_all (read_path_within ~read_roots) paths
+     | Some [] | None -> false)
+  | Some
+      ( Tool_edit
+      | Tool_delete
+      | Tool_move
+      | Tool_execute
+      | Tool_fetch
+      | Tool_switch_mode
+      | Tool_other
+      | Tool_vendor_mcp
+      | Tool_unknown _ )
+  | None -> false
+;;
+
 let should_allow_tool_call
       ?(server_isolation = Shared_or_multi_server)
       ~policy
@@ -1769,12 +1830,12 @@ let should_allow_tool_call
   | Allow_masc_mcp_only { mcp_server_name; allowed_tool_names } ->
     matches_pinned ~mcp_server_name ~allowed_tool_names identity
     || is_host_session_tool identity
-  | Allow_read_and_masc_mcp { mcp_server_name; allowed_tool_names } ->
+  | Allow_read_and_masc_mcp { mcp_server_name; allowed_tool_names; read_roots } ->
     matches_pinned ~mcp_server_name ~allowed_tool_names identity
     || is_host_session_tool identity
     ||
     (match identity with
-     | Native_tool { kind; _ } -> is_read_only_tool_kind kind
+     | Native_tool { kind; read_paths; _ } -> native_read_allowed ~read_roots ~kind read_paths
      | Mcp_tool _ | Managed_mcp_schema_read _ | Host_session_tool _ -> false)
 ;;
 

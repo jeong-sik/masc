@@ -497,3 +497,169 @@ Qed.
 Theorem bug_split_introduction :
   decide song_after_introduction = A_queue /\ decide_split song_after_introduction = A_timed.
 Proof. split; reflexivity. Qed.
+
+(** ---- Stage 1 evidence, RFC #60381 §6.1 ----
+
+    These rows describe a difference only after the recorded choice
+    has been replayed successfully. Station labels and the deadline
+    that won a tie are known to the host, not to [clock]. *)
+
+Inductive material := M_other | M_id | M_interlude | M_news.
+
+Record observation := {
+  started : material;
+  cut : bool;
+  asked_ahead : bool;
+  crosses_minute : bool
+}.
+
+Inductive reason :=
+| Notice_fills | Interlude_at_notice | Free_timed_minute | Reserve_deferred
+| Music_cut_for_line | Fill_while_panel_waits | Song_after_decline
+| Notices_after_answer | Timed_waits_for_turn | Station_audio_for_listener
+| Timed_waits_for_news | Turn_kept_for_request | Opening_blocked
+| Report_waits | Notice_for_part | Book_first | Head_before_timed
+| Edited_news_unused.
+
+Definition all_reasons :=
+  [Notice_fills; Interlude_at_notice; Free_timed_minute; Reserve_deferred;
+   Music_cut_for_line; Fill_while_panel_waits; Song_after_decline;
+   Notices_after_answer; Timed_waits_for_turn; Station_audio_for_listener;
+   Timed_waits_for_news; Turn_kept_for_request; Opening_blocked;
+   Report_waits; Notice_for_part; Book_first; Head_before_timed;
+   Edited_news_unused].
+
+Definition fills a :=
+  match a with A_report | A_song | A_news | A_read => true | _ => false end.
+Definition holds a :=
+  match a with A_ambience | A_silence => true | _ => false end.
+
+Definition describes (minute : minute_due) (w : world) (obs : observation)
+    (aired candidate : action) (row : reason) :=
+  let notice := match aired, started obs with A_timed, M_id => true | _, _ => false end in
+  let pending := match minute with MD_none => false | _ => true end in
+  let fill_or_hold := fills candidate || holds candidate in
+  match row with
+  | Notice_fills =>
+      (notice && negb pending && fill_or_hold) ||
+      match aired with
+      | A_silence => match candidate with A_ambience => true | _ => fills candidate end
+      | _ => false
+      end
+  | Interlude_at_notice =>
+      match aired, started obs, candidate with
+      | A_song, M_interlude, A_timed => pending
+      | A_song, M_interlude, _ => fill_or_hold
+      | _, _, _ => false
+      end
+  | Free_timed_minute =>
+      match candidate, minute with
+      | A_timed, MD_notice => true
+      | _, _ => crosses_minute obs && fill_or_hold
+      end
+  | Reserve_deferred =>
+      match aired, candidate with A_silence, A_song => true | _, _ => false end
+  | Music_cut_for_line =>
+      match w_air w, candidate, aired with
+      | PL_song, A_continue, (A_queue | A_panel) => cut obs
+      | _, _, _ => false
+      end
+  | Fill_while_panel_waits =>
+      match w_panel w with
+      | PA_waiting =>
+          (notice || match aired with A_report => true | _ => false end) &&
+          match candidate with A_timed => true | _ => holds candidate end
+      | _ => false
+      end
+  | Song_after_decline =>
+      match w_panel w, aired with PA_pickup, A_song => holds candidate | _, _ => false end
+  | Notices_after_answer =>
+      match w_panel w with PA_pickup => notice && holds candidate | _ => false end
+  | Timed_waits_for_turn =>
+      match candidate, w_panel w with
+      | A_timed, (PA_waiting | PA_pickup) => true
+      | A_timed, _ => w_listener w
+      | _, _ => false
+      end
+  | Station_audio_for_listener =>
+      w_listener w && (notice || match aired with A_song => true | _ => false end)
+        && holds candidate
+  | Timed_waits_for_news =>
+      match candidate, aired, w_head w, started obs with
+      | A_timed, A_queue, HD_ready, M_news => true
+      | _, _, _, _ => false
+      end
+  | Turn_kept_for_request =>
+      match aired with A_silence => negb (w_listener w) && fills candidate | _ => false end
+  | Opening_blocked =>
+      match candidate, aired with
+      | A_opening, (A_silence | A_timed | A_queue) => true
+      | _, _ => false
+      end
+  | Report_waits =>
+      match candidate, aired with
+      | A_report, (A_silence | A_timed | A_song) => asked_ahead obs
+      | _, _ => false
+      end
+  | Notice_for_part =>
+      match w_slot w with SL_reading => notice && holds candidate | _ => false end
+  | Book_first =>
+      match aired, candidate with
+      | A_read, (A_report | A_song | A_news) => true
+      | _, _ => false
+      end
+  | Head_before_timed =>
+      match candidate, aired, w_head w with
+      | A_timed, A_queue, HD_ready => true
+      | _, _, _ => false
+      end
+  | Edited_news_unused =>
+      match candidate, aired with
+      | A_news, (A_silence | A_timed) => true
+      | _, _ => false
+      end
+  end.
+
+Definition explanations served w obs aired candidate :=
+  filter (describes (due_of served (w_occurrence w)) w obs aired candidate) all_reasons.
+
+Theorem reasons_complete r : In r all_reasons.
+Proof. destruct r; cbv; tauto. Qed.
+
+Theorem reasons_distinct : NoDup all_reasons.
+Proof. repeat constructor; simpl; intuition discriminate. Qed.
+
+Theorem explanations_iff served w obs aired candidate r :
+  In r (explanations served w obs aired candidate) <->
+  describes (due_of served (w_occurrence w)) w obs aired candidate r = true.
+Proof. unfold explanations. rewrite filter_In. pose proof (reasons_complete r). tauto. Qed.
+
+Theorem explanations_distinct served w obs aired candidate :
+  NoDup (explanations served w obs aired candidate).
+Proof. apply NoDup_filter. apply reasons_distinct. Qed.
+
+Theorem cut_requires_music served w obs aired candidate :
+  In Music_cut_for_line (explanations served w obs aired candidate) ->
+  w_air w = PL_song /\ candidate = A_continue /\ cut obs = true /\
+  (aired = A_queue \/ aired = A_panel).
+Proof.
+  rewrite explanations_iff. unfold describes.
+  destruct (w_air w); try discriminate. destruct candidate; try discriminate.
+  destruct aired; intuition discriminate.
+Qed.
+
+Theorem report_requires_window served w obs aired candidate :
+  In Report_waits (explanations served w obs aired candidate) ->
+  asked_ahead obs = true /\ candidate = A_report.
+Proof.
+  rewrite explanations_iff. unfold describes.
+  destruct candidate; try discriminate. destruct aired; intuition discriminate.
+Qed.
+
+Theorem paid_due_is_not_free served w obs aired :
+  due_of served (w_occurrence w) = MD_paid ->
+  ~ In Free_timed_minute (explanations served w obs aired A_timed).
+Proof.
+  intro D. rewrite explanations_iff, D. unfold describes.
+  destruct (crosses_minute obs); discriminate.
+Qed.

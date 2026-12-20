@@ -26,10 +26,10 @@ val assess :
   request ->
   recorded:Radio_clock_laws.action ->
   observed:Radio_clock_laws.action ->
-  explain:(unit -> 'reason list) ->
-  (Radio_clock_laws.action, 'reason) Shadow_comparison_laws.outcome
+  evidence:Radio_clock_laws.observation ->
+  (Radio_clock_laws.action, Radio_clock_laws.reason) Shadow_comparison_laws.outcome
 (** Replay the model on the stored request before comparing the recorded
-    choice to what aired. Only a reproducible difference needs an explanation. *)
+    choice to what aired. Only a reproducible difference invokes §6.1. *)
 
 val answer : string -> string
 (** [answer line] is the reply to one request line: [{"action": name}],

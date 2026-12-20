@@ -95,18 +95,10 @@ let keeper_hitl_max_concurrent_per_keeper () : int =
   Runtime_params.get keeper_hitl_max_concurrent_per_keeper_rp
 
 (* How long a held tool call waits for an operator before the gate times it
-   out (design D3, task-1665). Moved verbatim from the inline literal at
-   [server_routes_http_keeper_stream.ml] so operators can tune it without a
-   rebuild; the product default stays 180.0.
-
-   180.0 is NOT a measured value: it predates any answered/timed-out
-   observation. The keeper_hitl_gate health section now accumulates those
-   counters, and the decision to replace the constant with a typed condition
-   (e.g. "wait only while an operator pane holds the stream") is deferred
-   until that evidence exists. The [5.0, 3600.0] clamp is likewise a
-   misuse guard, not a measured bound -- the floor keeps a typo from
-   denying every held call instantly, the ceiling keeps a typo from
-   pinning a provider connection for an afternoon. *)
+   out (design D3, task-1665). Default is 0.0 (unbounded durable wait — no
+   wall-clock expiry); operators can tune a positive bound in seconds without a
+   rebuild. The [0.0, 3600.0] clamp keeps values non-negative and prevents a
+   typo from pinning an opt-in timed wait arbitrarily long. *)
 let keeper_tool_approval_timeout_sec_rp =
   _rp_float ~key:"keeper.hitl.tool_approval_timeout_sec"
     ~default:(fun () -> 0.0)

@@ -1,25 +1,6 @@
 open Sandbox_fleet_types
 module Sandbox_profile = Keeper_types_profile_sandbox
 
-let empty_failure_classes : failure_classes =
-  { fc_dependency_unavailable = 0
-  ; fc_runtime_failure = 0
-  ; fc_policy_rejection = 0
-  ; fc_workflow_rejection = 0
-  ; fc_operator_cancelled = 0
-  }
-
-let empty_tool_metrics : tool_metrics_24h =
-  { tm_calls = 0
-  ; tm_deferred = 0
-  ; tm_failures = 0
-  ; tm_failure_unclassified = 0
-  ; tm_p50_ms = None
-  ; tm_p95_ms = None
-  ; tm_max_ms = None
-  ; tm_failure_classes = empty_failure_classes
-  }
-
 let ssh_binding_code = function
   | Sb_unbound -> "unbound"
   | Sb_endpoint_unknown -> "endpoint_unknown"
@@ -133,72 +114,6 @@ let dispatch_of_remote = function
       in
       Some (Dr_dispatch_failed { at_unix = at; failure; detail })
 
-let metrics_of_stat (st : Tool_metrics_series.stat) : tool_metrics_24h =
-  { tm_calls = st.call_count
-  ; tm_deferred = st.deferred_count
-  ; tm_failures = st.failure_count
-  ; tm_failure_unclassified = st.failure_unclassified_count
-  ; tm_p50_ms = st.p50_ms
-  ; tm_p95_ms = st.p95_ms
-  ; tm_max_ms = st.max_ms
-  ; tm_failure_classes =
-      { fc_dependency_unavailable = st.failure_classes.dependency_unavailable
-      ; fc_runtime_failure = st.failure_classes.runtime_failure
-      ; fc_policy_rejection = st.failure_classes.policy_rejection
-      ; fc_workflow_rejection = st.failure_classes.workflow_rejection
-      ; fc_operator_cancelled = st.failure_classes.operator_cancelled
-      }
-  }
-
-let combine_caller_stats (stats : Tool_metrics_series.stat list) :
-    tool_metrics_24h =
-  let calls = ref 0 in
-  let deferred = ref 0 in
-  let failures = ref 0 in
-  let unclassified = ref 0 in
-  let dep_unavail = ref 0 in
-  let runtime_fail = ref 0 in
-  let policy_rej = ref 0 in
-  let workflow_rej = ref 0 in
-  let op_cancel = ref 0 in
-  let max_ms = ref None in
-  List.iter
-    (fun (st : Tool_metrics_series.stat) ->
-      calls := !calls + st.call_count;
-      deferred := !deferred + st.deferred_count;
-      failures := !failures + st.failure_count;
-      unclassified := !unclassified + st.failure_unclassified_count;
-      dep_unavail := !dep_unavail + st.failure_classes.dependency_unavailable;
-      runtime_fail := !runtime_fail + st.failure_classes.runtime_failure;
-      policy_rej := !policy_rej + st.failure_classes.policy_rejection;
-      workflow_rej := !workflow_rej + st.failure_classes.workflow_rejection;
-      op_cancel := !op_cancel + st.failure_classes.operator_cancelled;
-      match (st.max_ms, !max_ms) with
-      | Some m, None -> max_ms := Some m
-      | Some m, Some prev when Float.compare m prev > 0 -> max_ms := Some m
-      | Some _, Some _ | None, _ -> ())
-    stats;
-  let p50_ms, p95_ms =
-    match stats with
-    | [ single ] -> (single.p50_ms, single.p95_ms)
-    | [] | _ :: _ :: _ -> (None, None)
-  in
-  { tm_calls = !calls
-  ; tm_deferred = !deferred
-  ; tm_failures = !failures
-  ; tm_failure_unclassified = !unclassified
-  ; tm_p50_ms = p50_ms
-  ; tm_p95_ms = p95_ms
-  ; tm_max_ms = !max_ms
-  ; tm_failure_classes =
-      { fc_dependency_unavailable = !dep_unavail
-      ; fc_runtime_failure = !runtime_fail
-      ; fc_policy_rejection = !policy_rej
-      ; fc_workflow_rejection = !workflow_rej
-      ; fc_operator_cancelled = !op_cancel
-      }
-  }
-
 type endpoints =
   ((Keeper_sandbox_ssh.configured_endpoint * ssh_reachability) list, string) result
 
@@ -257,21 +172,21 @@ let build ~base_path ~probe ~endpoints ?apple_inventory ?tool_series ?(volume_gc
   let caller_metrics_tbl = Hashtbl.create 16 in
   let fleet_tool_metrics =
     match tool_series with
-    | None -> empty_tool_metrics
+    | None -> Tool_metrics_series.empty_stat
     | Some (Error msg) ->
         add_unobserved "tool_metrics" msg;
-        empty_tool_metrics
+        Tool_metrics_series.empty_stat
     | Some (Ok (series : Tool_metrics_series.t)) ->
         List.iter
           (fun (cu : Tool_metrics_series.caller_usage) ->
             Hashtbl.replace caller_metrics_tbl cu.caller cu.usage)
           series.Tool_metrics_series.by_caller;
-        metrics_of_stat series.Tool_metrics_series.total
+        series.total
   in
   let metrics_for_keeper name =
     match Hashtbl.find_opt caller_metrics_tbl name with
-    | Some st -> metrics_of_stat st
-    | None -> empty_tool_metrics
+    | Some st -> st
+    | None -> Tool_metrics_series.empty_stat
   in
   (match apple_inventory with
    | Some (Error detail) -> add_unobserved "apple_container" detail
@@ -413,9 +328,10 @@ let build ~base_path ~probe ~endpoints ?apple_inventory ?tool_series ?(volume_gc
                   assigned_keepers
               in
               let pool_stats =
-                assigned_keepers
-                |> List.filter_map (Hashtbl.find_opt caller_metrics_tbl)
-                |> combine_caller_stats
+                List.fold_left
+                  (fun stats session ->
+                    Tool_metrics_series.merge_disjoint stats session.sks_tool_metrics_24h)
+                  Tool_metrics_series.empty_stat keeper_sessions
               in
               { sp_pool_name = ep.name
               ; sp_host = ep.host

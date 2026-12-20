@@ -321,6 +321,41 @@ let empty_stat =
   }
 ;;
 
+let maximum compare a b =
+  match a, b with
+  | None, _ -> b
+  | Some _, None -> a
+  | Some x, Some y -> if compare x y >= 0 then a else b
+;;
+
+let merge_disjoint a b =
+  if a.call_count = 0 then b
+  else if b.call_count = 0 then a
+  else
+    let x = a.failure_classes and y = b.failure_classes in
+    { call_count = a.call_count + b.call_count
+    ; failure_count = a.failure_count + b.failure_count
+    ; failure_classes =
+        { dependency_unavailable = x.dependency_unavailable + y.dependency_unavailable
+        ; runtime_failure = x.runtime_failure + y.runtime_failure
+        ; policy_rejection = x.policy_rejection + y.policy_rejection
+        ; workflow_rejection = x.workflow_rejection + y.workflow_rejection
+        ; operator_cancelled = x.operator_cancelled + y.operator_cancelled
+        }
+    ; failure_unclassified_count = a.failure_unclassified_count + b.failure_unclassified_count
+    ; deferred_count = a.deferred_count + b.deferred_count
+    ; total_ms = a.total_ms +. b.total_ms
+    ; p50_ms = None
+    ; p95_ms = None
+    ; max_ms = maximum Float.compare a.max_ms b.max_ms
+    ; long_count = a.long_count + b.long_count
+    ; long_total_ms = a.long_total_ms +. b.long_total_ms
+    ; result_observed_count = a.result_observed_count + b.result_observed_count
+    ; result_bytes_total = a.result_bytes_total + b.result_bytes_total
+    ; result_bytes_max = maximum Int.compare a.result_bytes_max b.result_bytes_max
+    }
+;;
+
 let stat_of_accumulator accumulator =
   if accumulator.calls = 0
   then empty_stat

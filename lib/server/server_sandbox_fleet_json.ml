@@ -49,26 +49,16 @@ let ssh_reachability_to_json = function
       ]
 ;;
 
-let failure_classes_to_json (fc : failure_classes) =
-  `Assoc
-    [ "dependency_unavailable", `Int fc.fc_dependency_unavailable
-    ; "runtime_failure", `Int fc.fc_runtime_failure
-    ; "policy_rejection", `Int fc.fc_policy_rejection
-    ; "workflow_rejection", `Int fc.fc_workflow_rejection
-    ; "operator_cancelled", `Int fc.fc_operator_cancelled
-    ]
-;;
-
 let stat_to_json (st : tool_metrics_24h) =
   `Assoc
-    [ "calls", `Int st.tm_calls
-    ; "deferred", `Int st.tm_deferred
-    ; "failures", `Int st.tm_failures
-    ; "failure_unclassified", `Int st.tm_failure_unclassified
-    ; "p50_ms", Json_util.float_opt_to_json st.tm_p50_ms
-    ; "p95_ms", Json_util.float_opt_to_json st.tm_p95_ms
-    ; "max_ms", Json_util.float_opt_to_json st.tm_max_ms
-    ; "failure_classes", failure_classes_to_json st.tm_failure_classes
+    [ "calls", `Int st.call_count
+    ; "deferred", `Int st.deferred_count
+    ; "failures", `Int st.failure_count
+    ; "failure_unclassified", `Int st.failure_unclassified_count
+    ; "p50_ms", Json_util.float_opt_to_json st.p50_ms
+    ; "p95_ms", Json_util.float_opt_to_json st.p95_ms
+    ; "max_ms", Json_util.float_opt_to_json st.max_ms
+    ; "failure_classes", Tool_metrics_series.failure_classes_json st.failure_classes
     ]
 ;;
 

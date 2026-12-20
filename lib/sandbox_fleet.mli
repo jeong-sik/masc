@@ -3,8 +3,6 @@
 
 open Sandbox_fleet_types
 
-val empty_tool_metrics : tool_metrics_24h
-
 val ssh_binding_code : ssh_binding_state -> string
 val binding_state : ssh_unbound_keeper -> ssh_binding_state
 val remote_endpoint : ssh_unbound_keeper -> string option

@@ -40,24 +40,7 @@ type guest_size =
   ; gs_memory_mib : int option
   }
 
-type failure_classes =
-  { fc_dependency_unavailable : int
-  ; fc_runtime_failure : int
-  ; fc_policy_rejection : int
-  ; fc_workflow_rejection : int
-  ; fc_operator_cancelled : int
-  }
-
-type tool_metrics_24h =
-  { tm_calls : int
-  ; tm_deferred : int
-  ; tm_failures : int
-  ; tm_failure_unclassified : int
-  ; tm_p50_ms : float option
-  ; tm_p95_ms : float option
-  ; tm_max_ms : float option
-  ; tm_failure_classes : failure_classes
-  }
+type tool_metrics_24h = Tool_metrics_series.stat
 
 type ssh_binding_state = Sb_unbound | Sb_endpoint_unknown | Sb_catalog_unavailable
 

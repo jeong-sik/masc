@@ -417,24 +417,24 @@ let make_fields ~authorize =
         [ Schema.field "dependencyUnavailable"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
-            ~resolve:(fun _ (fc : failure_classes) ->
-              fc.fc_dependency_unavailable)
+            ~resolve:(fun _ (fc : Tool_metrics_series.failure_class_counts) ->
+              fc.dependency_unavailable)
         ; Schema.field "runtimeFailure"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
-            ~resolve:(fun _ (fc : failure_classes) -> fc.fc_runtime_failure)
+            ~resolve:(fun _ (fc : Tool_metrics_series.failure_class_counts) -> fc.runtime_failure)
         ; Schema.field "policyRejection"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
-            ~resolve:(fun _ (fc : failure_classes) -> fc.fc_policy_rejection)
+            ~resolve:(fun _ (fc : Tool_metrics_series.failure_class_counts) -> fc.policy_rejection)
         ; Schema.field "workflowRejection"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
-            ~resolve:(fun _ (fc : failure_classes) -> fc.fc_workflow_rejection)
+            ~resolve:(fun _ (fc : Tool_metrics_series.failure_class_counts) -> fc.workflow_rejection)
         ; Schema.field "operatorCancelled"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
-            ~resolve:(fun _ (fc : failure_classes) -> fc.fc_operator_cancelled)
+            ~resolve:(fun _ (fc : Tool_metrics_series.failure_class_counts) -> fc.operator_cancelled)
         ]
   in
   let tool_metrics_typ =
@@ -443,36 +443,36 @@ let make_fields ~authorize =
         [ Schema.field "calls"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
-            ~resolve:(fun _ (m : tool_metrics_24h) -> m.tm_calls)
+            ~resolve:(fun _ (m : tool_metrics_24h) -> m.call_count)
         ; Schema.field "deferred"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
-            ~resolve:(fun _ (m : tool_metrics_24h) -> m.tm_deferred)
+            ~resolve:(fun _ (m : tool_metrics_24h) -> m.deferred_count)
         ; Schema.field "failures"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
-            ~resolve:(fun _ (m : tool_metrics_24h) -> m.tm_failures)
+            ~resolve:(fun _ (m : tool_metrics_24h) -> m.failure_count)
         ; Schema.field "failureUnclassified"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
             ~resolve:(fun _ (m : tool_metrics_24h) ->
-              m.tm_failure_unclassified)
+              m.failure_unclassified_count)
         ; Schema.field "p50Ms"
             ~typ:Schema.float
             ~args:Arg.[]
-            ~resolve:(fun _ (m : tool_metrics_24h) -> m.tm_p50_ms)
+            ~resolve:(fun _ (m : tool_metrics_24h) -> m.p50_ms)
         ; Schema.field "p95Ms"
             ~typ:Schema.float
             ~args:Arg.[]
-            ~resolve:(fun _ (m : tool_metrics_24h) -> m.tm_p95_ms)
+            ~resolve:(fun _ (m : tool_metrics_24h) -> m.p95_ms)
         ; Schema.field "maxMs"
             ~typ:Schema.float
             ~args:Arg.[]
-            ~resolve:(fun _ (m : tool_metrics_24h) -> m.tm_max_ms)
+            ~resolve:(fun _ (m : tool_metrics_24h) -> m.max_ms)
         ; Schema.field "failureClasses"
             ~typ:(Schema.non_null failure_classes_typ)
             ~args:Arg.[]
-            ~resolve:(fun _ (m : tool_metrics_24h) -> m.tm_failure_classes)
+            ~resolve:(fun _ (m : tool_metrics_24h) -> m.failure_classes)
         ]
   in
   let ssh_reach_pending_typ =

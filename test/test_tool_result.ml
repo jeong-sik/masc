@@ -25,14 +25,11 @@ let register_test_tool ~tool_name ~handler =
 ;;
 
 let test_wall_clock_changes_do_not_retime_a_call () =
-  let previous = Eio_context.get_clock_opt () in
+  Alcotest.(check bool) "standalone test has no ambient wall clock" false
+    (Time_compat.has_clock ());
   let clock = Eio_mock.Clock.make () in
   Time_compat.set_clock (clock :> float Eio.Time.clock_ty Eio.Resource.t);
-  Fun.protect
-    ~finally:(fun () ->
-      match previous with
-      | None -> Time_compat.clear_clock ()
-      | Some clock -> Time_compat.set_clock clock)
+  Fun.protect ~finally:Time_compat.clear_clock
     (fun () ->
       let step (epoch, adjusted) =
         Eio_mock.Clock.set_time clock epoch;

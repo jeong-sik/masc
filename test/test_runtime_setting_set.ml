@@ -507,6 +507,11 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
         ; "maintenance.full_health_refresh_timeout_sec", "20.1234567"
         ; "maintenance.schedule_runner_interval_sec", "15.1234567"
         ; "one_password.read_timeout_sec", "15.1234567"
+        ; "operator.refresh_interval_sec", "60.1234567"
+        ; "operator.keeper_list_cache_ttl_sec", "2.1234567"
+        ; "shutdown.notify_delay_sec", "0.2234567"
+        ; "shutdown.cleanup_timeout_sec", "3.1234567"
+        ; "shutdown.force_timeout_sec", "10.1234567"
         ]
       in
       let registered = R.toml_settings |> List.filter_map (fun row ->
@@ -621,7 +626,17 @@ let test_float_settings_reach_their_boot_consumers_exactly () =
       exact "full health refresh timeout" 20.1234567
         (Env_config_runtime.Dashboard.full_health_refresh_timeout_sec_live ());
       exact "schedule runner interval" 15.1234567
-        (Env_config_runtime_services.ScheduleRunner.interval_sec_live ())))
+        (Env_config_runtime_services.ScheduleRunner.interval_sec_live ());
+      exact "operator refresh interval" 60.1234567
+        (Env_config_runtime_services.Operator.refresh_interval_sec ());
+      exact "keeper list cache TTL" 2.1234567
+        (Env_config_runtime_services.Operator.keeper_list_cache_ttl_sec ());
+      exact "shutdown notify delay" 0.2234567
+        (Env_config_runtime.Shutdown.notify_delay_sec ());
+      exact "shutdown cleanup timeout" 3.1234567
+        (Env_config_runtime.Shutdown.cleanup_timeout_sec ());
+      exact "shutdown force timeout" 10.1234567
+        (Env_config_runtime.Shutdown.force_timeout_sec ())))
 ;;
 
 (* RFC-0482 §3.2: a command that saves through the running server edits the

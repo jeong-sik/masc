@@ -84,7 +84,7 @@ import { err, ok } from '../../lib/result'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { VirtualList } from '../../components/primitives/virtual-list'
+import { VirtualList, type VirtualListHandle } from '../../components/primitives/virtual-list'
 import { isMobileViewport, isPhoneOnItsSide, pushShellToast } from '../../shell/shell-state'
 import { createButtonFace, refreshIcon } from '../../components/common/list-head-buttons'
 import {
@@ -108,6 +108,7 @@ import {
   type WorkspaceViewProps,
 } from './types'
 import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 
 const KBD_INTERACTIVE_ENTER_SELECTOR =
   'button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"]'
@@ -1001,7 +1002,9 @@ export function BoardTab(props: WorkspaceViewProps) {
   const kbdCursorRef = useRef<number | null>(null)
   kbdCursorRef.current = kbdCursorIndex
   const foldedFeedRef = useRef<readonly FoldedBoardEntry[]>([])
-  const boardListWrapRef = useRef<HTMLDivElement>(null)
+  const boardMasterRef = useRef<HTMLDivElement>(null)
+  const boardListRef = useRef<VirtualListHandle | null>(null)
+  useShortcutSearchTarget(boardMasterRef)
 
   const COMMENT_PAGE_LIMIT = 40
   const MAX_RENDERED_COMMENTS = 40
@@ -1930,18 +1933,10 @@ export function BoardTab(props: WorkspaceViewProps) {
       if (action === null) return
       const items = foldedFeedRef.current
       if (items.length === 0) return
-      const activeRowEl = document.activeElement instanceof Element
-        ? document.activeElement.closest('.vlist-row[data-index]')
-        : null
-      const activeIdx = activeRowEl && boardListWrapRef.current?.contains(activeRowEl)
-        ? Number(activeRowEl.getAttribute('data-index'))
-        : Number.NaN
       const selectedIdx = items.findIndex((entry) => entry.head.id === selectedPostIdRef.current)
-      const currentIdx = Number.isInteger(activeIdx) && activeIdx >= 0 && activeIdx < items.length
-        ? activeIdx
-        : kbdCursorRef.current !== null && kbdCursorRef.current >= 0 && kbdCursorRef.current < items.length
-          ? kbdCursorRef.current
-          : selectedIdx
+      const currentIdx = kbdCursorRef.current !== null && kbdCursorRef.current >= 0 && kbdCursorRef.current < items.length
+        ? kbdCursorRef.current
+        : selectedIdx
       if (action === 'enter') {
         const targetIdx = currentIdx >= 0 ? currentIdx : 0
         const entry = items[targetIdx]
@@ -1956,13 +1951,7 @@ export function BoardTab(props: WorkspaceViewProps) {
         : Math.max(0, Math.min(items.length - 1, currentIdx + action))
       event.preventDefault()
       setKbdCursorIndex(nextIdx)
-      const rowBtn = boardListWrapRef.current?.querySelector<HTMLButtonElement>(
-        `.vlist-row[data-index="${nextIdx}"] .kn-row-btn`,
-      )
-      if (rowBtn) {
-        rowBtn.scrollIntoView?.({ block: 'nearest' })
-        rowBtn.focus()
-      }
+      boardListRef.current?.focusIndex(nextIdx)
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
@@ -1978,6 +1967,7 @@ export function BoardTab(props: WorkspaceViewProps) {
         className="kn-row-btn kn-board-row"
         data-selected=${selectedPostId === p.id ? 'true' : 'false'}
         data-kbd-cursor=${index === kbdCursorIndex ? 'true' : undefined}
+        onFocus=${() => setKbdCursorIndex(index)}
         onClick=${() => {
           setKbdCursorIndex(index)
           setSelectedPostId(p.id)
@@ -2034,7 +2024,7 @@ export function BoardTab(props: WorkspaceViewProps) {
       <${RefreshButton} onRefresh=${refreshByHand} icon=${refreshIcon(mobile)} />
     `
     return html`
-    <div className="kn-pane-col">
+    <div ref=${boardMasterRef} className="kn-pane-col">
       ${mobile ? html`<h2 className="sr-only">Board (${foldedFeed.length})</h2>` : html`
         <div className="kn-pane-head">
           <h2 className="kn-pane-title">Board <span className="kn-count">(${foldedFeed.length})</span></h2>
@@ -2206,19 +2196,18 @@ export function BoardTab(props: WorkspaceViewProps) {
       ${loading && bundle.posts.length === 0
         ? html`<div className="kn-detail-pad"><span className="dtable-absent">게시글 불러오는 중…</span></div>`
         : html`
-            <div ref=${boardListWrapRef} style=${{ flex: '1 1 0%', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-              <${VirtualList}
-                scrollParent=${isPhoneOnItsSide.value}
-                items=${foldedFeed}
-                estimateSize=${84}
-                height="100%"
-                ariaLabel="게시판 목록"
-                keyboardNavigation=${true}
-                getItemKey=${getBoardRowKey}
-                empty=${html`<div className="kn-detail-pad"><span className="dtable-absent">${emptyText}</span></div>`}
-                renderItem=${renderBoardRow}
-              />
-            </div>
+            <${VirtualList}
+              navRef=${boardListRef}
+              scrollParent=${isPhoneOnItsSide.value}
+              items=${foldedFeed}
+              estimateSize=${84}
+              height="100%"
+              ariaLabel="게시판 목록"
+              keyboardNavigation=${true}
+              getItemKey=${getBoardRowKey}
+              empty=${html`<div className="kn-detail-pad"><span className="dtable-absent">${emptyText}</span></div>`}
+              renderItem=${renderBoardRow}
+            />
           `}
     </div>
   `

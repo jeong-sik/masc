@@ -5,7 +5,9 @@
 import { html } from '../../lib/html'
 import {
   type ReactNode,
+  type RefObject,
   useCallback,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
@@ -23,7 +25,7 @@ import {
   type ScrollToOptions,
   type VirtualItem,
 } from '@tanstack/virtual-core'
-import { keyboardNavigationIndex } from '../../lib/keyboard'
+import { isEditableTarget, isUnmodifiedKeyDown, keyboardNavigationIndex } from '../../lib/keyboard'
 
 const HEIGHT_100_STYLE = Object.freeze({ height: '100%' })
 
@@ -207,6 +209,11 @@ export function useVirtualList<TScrollElement extends Element = HTMLDivElement>(
   }
 }
 
+export interface VirtualListHandle {
+  /** Mounts `index` via `rangeExtractor` if offscreen, scrolls it into view, and focuses its row button. */
+  readonly focusIndex: (index: number) => void
+}
+
 export interface VirtualListProps<T> {
   readonly items: readonly T[]
   readonly estimateSize: number | ((index: number) => number)
@@ -219,6 +226,8 @@ export interface VirtualListProps<T> {
   readonly ariaLabel?: string
   /** Items render one enabled button directly inside each row. */
   readonly keyboardNavigation?: boolean
+  /** Imperative handle for moving keyboard focus into the list through `rangeExtractor` and `focusMove`. */
+  readonly navRef?: RefObject<VirtualListHandle | null>
   /**
    * Scrolls in its parent instead of on its own: what sits above the list in
    * the parent scrolls away with it, and there is one scroller, not one inside
@@ -270,7 +279,16 @@ interface RowLocation {
 }
 
 interface RowFocusMove extends RowLocation {
-  readonly from: HTMLButtonElement
+  readonly from: HTMLButtonElement | null
+}
+
+function virtualListNavIndex(event: ReactKeyboardEvent, index: number, count: number): number | null {
+  const base = keyboardNavigationIndex(event, 'vertical', index, count)
+  if (base !== null) return base
+  if (index < 0 || index >= count || !isUnmodifiedKeyDown(event) || isEditableTarget(event.target)) return null
+  if (event.code === 'KeyJ') return Math.min(count - 1, index + 1)
+  if (event.code === 'KeyK') return Math.max(0, index - 1)
+  return null
 }
 
 function listRowButton(button: EventTarget | null, list: HTMLDivElement | null): HTMLButtonElement | null {
@@ -324,7 +342,7 @@ export function VirtualList<T>(props: VirtualListProps<T>) {
     return extra.length === 0 ? indices : [...new Set([...indices, ...extra])].sort((a, b) => a - b)
   }, [focusedIndex, moveIndex])
 
-  const { virtualItems, totalSize, getScrollOffset, measureElement: measureRowElement } = useVirtualList({
+  const { virtualItems, totalSize, scrollToIndex, getScrollOffset, measureElement: measureRowElement } = useVirtualList({
     count: props.items.length,
     getScrollElement,
     estimateSize,
@@ -334,6 +352,14 @@ export function VirtualList<T>(props: VirtualListProps<T>) {
     rangeExtractor: props.keyboardNavigation ? rangeExtractor : undefined,
     scrollMargin,
   })
+
+  useImperativeHandle(props.navRef, () => ({
+    focusIndex(index: number) {
+      if (!props.keyboardNavigation || props.items.length === 0) return
+      const clamped = Math.max(0, Math.min(props.items.length - 1, Math.trunc(index)))
+      setFocusMove({ from: null, index: clamped, key: getItemKey(clamped) })
+    },
+  }), [props.keyboardNavigation, props.items.length, getItemKey])
 
   // Turning scrollParent on or off (a phone turned on its side) moves the
   // scroll to the other element. The virtualizer carries its last offset over
@@ -371,11 +397,17 @@ export function VirtualList<T>(props: VirtualListProps<T>) {
       previousButton.focus({ preventScroll: true })
     }
     if (focusMove === null) return
-    if (ownerDocument?.hasFocus() && ownerDocument.activeElement === focusMove.from && moveIndex >= 0) {
+    const canMove = focusMove.from === null
+      ? Boolean(ownerDocument?.hasFocus())
+      : Boolean(ownerDocument?.hasFocus() && ownerDocument.activeElement === focusMove.from)
+    if (canMove && moveIndex >= 0) {
       const rows = scrollRef.current?.firstElementChild?.children
       const row = Array.from(rows ?? []).find(element => element.getAttribute('data-index') === String(moveIndex))
       const button = row?.firstElementChild
-      if (button instanceof HTMLButtonElement && !button.disabled) button.focus()
+      if (button instanceof HTMLButtonElement && !button.disabled) {
+        scrollToIndex(moveIndex, { align: 'auto' })
+        button.focus()
+      }
     }
     setFocusMove(null)
   })
@@ -384,7 +416,7 @@ export function VirtualList<T>(props: VirtualListProps<T>) {
     const from = listRowButton(event.target, scrollRef.current)
     if (from === null) return
     const index = Number(from.parentElement?.dataset.index)
-    const next = keyboardNavigationIndex(event, 'vertical', index, props.items.length)
+    const next = virtualListNavIndex(event, index, props.items.length)
     if (next === null) return
     event.preventDefault()
     if (next !== index) setFocusMove({ from, index: next, key: getItemKey(next) })
@@ -416,7 +448,7 @@ export function VirtualList<T>(props: VirtualListProps<T>) {
       className=${`vlist ${props.className ?? ''}`.trim()}
       role=${showEmpty ? undefined : 'list'}
       aria-label=${showEmpty ? undefined : props.ariaLabel}
-      aria-keyshortcuts=${props.keyboardNavigation && props.items.length > 0 ? 'ArrowUp ArrowDown Home End' : undefined}
+      aria-keyshortcuts=${props.keyboardNavigation && props.items.length > 0 ? 'ArrowUp ArrowDown Home End j k' : undefined}
       data-scroll-parent=${scrollParent ? 'true' : undefined}
       style=${containerStyle}
       onKeyDown=${props.keyboardNavigation ? onRowKeyDown : undefined}

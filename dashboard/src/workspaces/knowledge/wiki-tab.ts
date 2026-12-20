@@ -49,7 +49,7 @@ import type { WikiPageDetail_inline$key } from '../../__generated__/WikiPageDeta
 import { wikiTabSaveMutation } from './wiki-relay'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { VirtualList } from '../../components/primitives/virtual-list'
+import { VirtualList, type VirtualListHandle } from '../../components/primitives/virtual-list'
 import { computeMarkdownLineDiff } from './wiki-diff'
 import { formatRelativeTime } from '../../lib/format-time'
 import { dataTransferHasFiles, WORKSPACE_MEDIA_ACCEPT, useWorkspaceMediaComposer } from '../../lib/use-workspace-media-composer'
@@ -74,6 +74,7 @@ import {
   type WorkspaceViewProps,
 } from './types'
 import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 
 const KBD_INTERACTIVE_ENTER_SELECTOR =
   'button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"]'
@@ -288,7 +289,8 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
   kbdCursorRef.current = kbdCursorIndex
   const displayedPagesRef = useRef<readonly WikiPageListNode[]>([])
   const filterBarRef = useRef<HTMLDivElement>(null)
-  const wikiListWrapRef = useRef<HTMLDivElement>(null)
+  const wikiListRef = useRef<VirtualListHandle | null>(null)
+  useShortcutSearchTarget(filterBarRef)
   const creatingNewRef = useRef(creatingNew)
   creatingNewRef.current = creatingNew
   const draftsBySlugRef = useRef(draftsBySlug)
@@ -745,18 +747,10 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
       if (action === null) return
       const items = displayedPagesRef.current
       if (items.length === 0) return
-      const activeRowEl = document.activeElement instanceof Element
-        ? document.activeElement.closest('.vlist-row[data-index]')
-        : null
-      const activeIdx = activeRowEl && wikiListWrapRef.current?.contains(activeRowEl)
-        ? Number(activeRowEl.getAttribute('data-index'))
-        : Number.NaN
       const selectedIdx = items.findIndex((page) => page.slug === selectedSlugRef.current)
-      const currentIdx = Number.isInteger(activeIdx) && activeIdx >= 0 && activeIdx < items.length
-        ? activeIdx
-        : kbdCursorRef.current !== null && kbdCursorRef.current >= 0 && kbdCursorRef.current < items.length
-          ? kbdCursorRef.current
-          : selectedIdx
+      const currentIdx = kbdCursorRef.current !== null && kbdCursorRef.current >= 0 && kbdCursorRef.current < items.length
+        ? kbdCursorRef.current
+        : selectedIdx
       if (action === 'enter') {
         const targetIdx = currentIdx >= 0 ? currentIdx : 0
         const page = items[targetIdx]
@@ -771,13 +765,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
         : Math.max(0, Math.min(items.length - 1, currentIdx + action))
       event.preventDefault()
       setKbdCursorIndex(nextIdx)
-      const rowBtn = wikiListWrapRef.current?.querySelector<HTMLButtonElement>(
-        `.vlist-row[data-index="${nextIdx}"] .kn-row-btn`,
-      )
-      if (rowBtn) {
-        rowBtn.scrollIntoView?.({ block: 'nearest' })
-        rowBtn.focus()
-      }
+      wikiListRef.current?.focusIndex(nextIdx)
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
@@ -885,10 +873,10 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
             : loadError && !wikiIndex
               ? null
               : html`
-                  <div ref=${wikiListWrapRef} style=${{ flex: '1 1 0%', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-                    <${VirtualList}
-                      scrollParent=${isPhoneOnItsSide.value}
-                      items=${displayedPages}
+                  <${VirtualList}
+                    navRef=${wikiListRef}
+                    scrollParent=${isPhoneOnItsSide.value}
+                    items=${displayedPages}
                     estimateSize=${76}
                     height="100%"
                     ariaLabel="Wiki 페이지 목록"
@@ -901,6 +889,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
                         className="kn-row-btn"
                         data-selected=${!creatingNew && selectedSlug === p.slug ? 'true' : 'false'}
                         data-kbd-cursor=${index === kbdCursorIndex ? 'true' : undefined}
+                        onFocus=${() => setKbdCursorIndex(index)}
                         onClick=${() => {
                           setKbdCursorIndex(index)
                           selectWikiTab(p.slug)
@@ -919,7 +908,6 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
                       </button>
                     `}
                   />
-                  </div>
                 ${hasNext && html`
                   <button type="button" className="btn-ghost kn-load-more" disabled=${isLoadingNext} onClick=${loadNextPage}>
                     ${isLoadingNext ? '다음 페이지 불러오는 중…' : '다음 페이지'}

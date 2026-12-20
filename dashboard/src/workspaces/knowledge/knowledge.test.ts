@@ -3257,6 +3257,14 @@ describe('workspaces/knowledge', () => {
       expect(container.querySelectorAll('.kn-board-row').length).toBe(2)
     })
     expect(container.querySelector('input[type="search"][data-shortcut-search="true"]')).not.toBeNull()
+    const boardSearch = container.querySelector<HTMLInputElement>('input[type="search"][data-shortcut-search="true"]')!
+
+    // "/" focuses the Board search input, then blur back to body.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }))
+    })
+    expect(document.activeElement).toBe(boardSearch)
+    act(() => boardSearch.blur())
 
     // Composing IME keydown must be ignored.
     act(() => {
@@ -3306,5 +3314,66 @@ describe('workspaces/knowledge', () => {
     await vi.waitFor(() => {
       expect(container.querySelector('input[type="search"][data-shortcut-search="true"]')).not.toBeNull()
     })
+  })
+
+  it('mounts and focuses offscreen BoardTab rows via VirtualList on repeated KeyJ/KeyK', async () => {
+    const viewportSpy = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('vlist') ? 240 : 0
+    })
+    try {
+      authSession.value = makeSignedInSession({ role: 'admin' })
+      const posts = Array.from({ length: 60 }, (_, i) => gqlBoardPostRow({
+        postId: `p-virt-${i}`,
+        title: `Post ${i}`,
+        body: `Body ${i}`,
+        author: 'alpha',
+        hearth: 'ops',
+        createdAtIso: new Date(Date.UTC(2026, 10, 26, 0, i, 0)).toISOString(),
+        replyCount: 0,
+      }))
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const gql = parseGraphqlOp(input, init)
+        if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
+        if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
+        if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts(posts)
+        if (gql?.op === 'BoardTabPostQuery') {
+          const picked = posts.find((p) => p.postId === gql.vars.id) ?? posts[0]!
+          return gqlBoardPostFound(picked, [])
+        }
+        return jsonResponse({})
+      }) as typeof fetch
+
+      render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="board" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      await vi.waitFor(() => {
+        expect(container.querySelectorAll('.vlist-row').length).toBeGreaterThan(0)
+      })
+      const rowButton = (index: number) =>
+        container.querySelector<HTMLButtonElement>(`.vlist-row[data-index="${index}"] > button`)
+      expect(rowButton(20)).toBeNull()
+
+      // First KeyJ enters the VirtualList through navRef.focusIndex; subsequent KeyJ presses
+      // route through VirtualList.onRowKeyDown and mount row 20 even though it started unmounted.
+      for (let step = 0; step < 20; step++) {
+        act(() => {
+          const target = document.activeElement instanceof HTMLButtonElement ? document.activeElement : window
+          target.dispatchEvent(new KeyboardEvent('keydown', { key: 'ㅓ', code: 'KeyJ', bubbles: true, cancelable: true }))
+        })
+      }
+      await vi.waitFor(() => {
+        expect(rowButton(20)).not.toBeNull()
+        expect(document.activeElement).toBe(rowButton(20))
+      })
+      expect(rowButton(20)?.getAttribute('data-kbd-cursor')).toBe('true')
+      expect(container.querySelectorAll('.vlist-row').length).toBeLessThan(35)
+
+      act(() => {
+        document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ㅏ', code: 'KeyK', bubbles: true, cancelable: true }))
+      })
+      await vi.waitFor(() => {
+        expect(document.activeElement).toBe(rowButton(19))
+      })
+    } finally {
+      viewportSpy.mockRestore()
+    }
   })
 })

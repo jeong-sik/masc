@@ -12,6 +12,7 @@
  */
 
 import { html } from '../../lib/html'
+import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { fetchKeeperRosterNamesGql } from '../../api/keeper-roster-names'
 import { readFailureMessage } from '../../lib/read-failure'
@@ -1689,9 +1690,11 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
 
   const skillsList = skillsObs.kind === 'value' ? (skillsObs.data.snapshot?.skills ?? []) : []
   const connectorsList = connectorsObs.kind === 'value' ? connectorsObs.data.connectors : []
+  const rootRef = useRef<HTMLDivElement>(null)
+  useShortcutSearchTarget(rootRef)
 
   return html`
-    <div className="ov" data-testid="runtime-tools-tab">
+    <div ref=${rootRef} className="ov" data-testid="runtime-tools-tab">
       <header className="ov-head">
         <div>
           <h1>도구 · 스킬 · 연결</h1>

@@ -62,6 +62,7 @@ import {
 } from '../../lib/artifact-html-foundation'
 import { formatRelativeTime } from '../../lib/format-time'
 import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { containsWorkspaceMediaRef } from '../../lib/keeper-media'
 
 const KBD_INTERACTIVE_ENTER_SELECTOR =
@@ -94,7 +95,7 @@ import { KeeperBadge } from '../../components/keeper-badge'
 import { LinkedItemAbsent, MasterDetail } from '../../components/primitives/master-detail'
 import { PopoverMenu } from '../../components/primitives/popover-menu'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { VirtualList } from '../../components/primitives/virtual-list'
+import { VirtualList, type VirtualListHandle } from '../../components/primitives/virtual-list'
 import { isMobileViewport, isPhoneOnItsSide, pushShellToast } from '../../shell/shell-state'
 import { refreshIcon } from '../../components/common/list-head-buttons'
 import { ArtifactShareControl } from './artifact-share'
@@ -208,7 +209,9 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const selectedIdRef = useRef<string | null>(selectedId)
   selectedIdRef.current = selectedId
   const filteredRef = useRef<readonly PublishedArtifactItem[]>([])
-  const artifactsListWrapRef = useRef<HTMLDivElement>(null)
+  const artifactsMasterRef = useRef<HTMLDivElement>(null)
+  const artifactsListRef = useRef<VirtualListHandle | null>(null)
+  useShortcutSearchTarget(artifactsMasterRef)
   const [openTabIds, setOpenTabIds] = useState<readonly string[]>(() => (props.entityId ? [props.entityId] : []))
   const [editingDraftIds, setEditingDraftIds] = useState<Readonly<Record<string, boolean>>>({})
   const [importedDraftsById, setImportedDraftsById] = useState<Readonly<Record<string, DraftFullView>>>({})
@@ -549,18 +552,10 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       if (action === null) return
       const items = filteredRef.current
       if (items.length === 0) return
-      const activeRowEl = document.activeElement instanceof Element
-        ? document.activeElement.closest('.vlist-row[data-index]')
-        : null
-      const activeIdx = activeRowEl && artifactsListWrapRef.current?.contains(activeRowEl)
-        ? Number(activeRowEl.getAttribute('data-index'))
-        : Number.NaN
       const selectedIdx = items.findIndex((item) => item.id === selectedIdRef.current)
-      const currentIdx = Number.isInteger(activeIdx) && activeIdx >= 0 && activeIdx < items.length
-        ? activeIdx
-        : kbdCursorRef.current !== null && kbdCursorRef.current >= 0 && kbdCursorRef.current < items.length
-          ? kbdCursorRef.current
-          : selectedIdx
+      const currentIdx = kbdCursorRef.current !== null && kbdCursorRef.current >= 0 && kbdCursorRef.current < items.length
+        ? kbdCursorRef.current
+        : selectedIdx
       if (action === 'enter') {
         const targetIdx = currentIdx >= 0 ? currentIdx : 0
         const item = items[targetIdx]
@@ -575,13 +570,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
         : Math.max(0, Math.min(items.length - 1, currentIdx + action))
       event.preventDefault()
       setKbdCursorIndex(nextIdx)
-      const rowBtn = artifactsListWrapRef.current?.querySelector<HTMLButtonElement>(
-        `.vlist-row[data-index="${nextIdx}"] .kn-row-btn`,
-      )
-      if (rowBtn) {
-        rowBtn.scrollIntoView?.({ block: 'nearest' })
-        rowBtn.focus()
-      }
+      artifactsListRef.current?.focusIndex(nextIdx)
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
@@ -823,7 +812,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     />
   `
   const masterPane = html`
-    <div className="kn-pane-col">
+    <div ref=${artifactsMasterRef} className="kn-pane-col">
       ${mobile ? html`<h2 className="sr-only">Artifacts (${filtered.length})</h2>` : html`
       <div className="kn-pane-head">
         <h2 className="kn-pane-title">Artifacts <span className="kn-count">(${filtered.length})</span></h2>
@@ -970,30 +959,31 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       ${loading && bundle.artifacts.length === 0
         ? html`<div className="kn-detail-pad"><span className="dtable-absent">아티팩트 불러오는 중…</span></div>`
         : html`
-            <div ref=${artifactsListWrapRef} style=${{ flex: '1 1 0%', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-              <${VirtualList}
-                scrollParent=${isPhoneOnItsSide.value}
-                items=${filtered}
-                estimateSize=${76}
-                height="100%"
-                ariaLabel="발행된 아티팩트 목록"
-                keyboardNavigation=${true}
-                getItemKey=${(a: PublishedArtifactItem) => a.id}
-                empty=${html`<div className="kn-detail-pad"><span className="dtable-absent">발행된 HTML/Markdown 아티팩트가 없습니다.</span></div>`}
-                renderItem=${(a: PublishedArtifactItem, index: number) => {
-                  const checkState = resolveCheckState(a)
-                  const isChecked = checkState?.kind === 'known' && checkState.check?.checked === true
-                  return html`
-                    <button
-                      type="button"
-                      className="kn-row-btn"
-                      data-selected=${selectedId === a.id ? 'true' : 'false'}
-                      data-kbd-cursor=${index === kbdCursorIndex ? 'true' : undefined}
-                      onClick=${() => {
-                        setKbdCursorIndex(index)
-                        openArtifactTab(a.id)
-                      }}
-                    >
+            <${VirtualList}
+              navRef=${artifactsListRef}
+              scrollParent=${isPhoneOnItsSide.value}
+              items=${filtered}
+              estimateSize=${76}
+              height="100%"
+              ariaLabel="발행된 아티팩트 목록"
+              keyboardNavigation=${true}
+              getItemKey=${(a: PublishedArtifactItem) => a.id}
+              empty=${html`<div className="kn-detail-pad"><span className="dtable-absent">발행된 HTML/Markdown 아티팩트가 없습니다.</span></div>`}
+              renderItem=${(a: PublishedArtifactItem, index: number) => {
+                const checkState = resolveCheckState(a)
+                const isChecked = checkState?.kind === 'known' && checkState.check?.checked === true
+                return html`
+                  <button
+                    type="button"
+                    className="kn-row-btn"
+                    data-selected=${selectedId === a.id ? 'true' : 'false'}
+                    data-kbd-cursor=${index === kbdCursorIndex ? 'true' : undefined}
+                    onFocus=${() => setKbdCursorIndex(index)}
+                    onClick=${() => {
+                      setKbdCursorIndex(index)
+                      openArtifactTab(a.id)
+                    }}
+                  >
                     <div className="kn-row-top">
                       <span className="kn-row-title">${mobile && hasUnsavedBlocks(dirtyBlocksByArtifactId, a.id) && html`<${UnsavedRowMark} testId=${`row-dirty-${a.id}`} />`}${a.title}</span>
                       <div className="kn-row-badges">
@@ -1015,7 +1005,6 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
                 `
               }}
             />
-            </div>
           `}
     </div>
   `

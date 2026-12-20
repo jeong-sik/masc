@@ -31,6 +31,7 @@
 
 import { html } from '../../lib/html'
 import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 
 const KBD_INTERACTIVE_ENTER_SELECTOR =
@@ -271,6 +272,8 @@ export function PromptsTab(_props: WorkspaceViewProps) {
   const selectedKeyRef = useRef<string | null>(selectedKey)
   selectedKeyRef.current = selectedKey
   const rowsRef = useRef<readonly PromptEntry[]>([])
+  const rootRef = useRef<HTMLDivElement>(null)
+  useShortcutSearchTarget(rootRef)
   const listRef = useRef<HTMLDivElement>(null)
   const { drafts, writes } = promptEditsFor(epoch)
   const [section, setSection] = useState<Section>('prompts')
@@ -495,7 +498,7 @@ export function PromptsTab(_props: WorkspaceViewProps) {
   }
 
   return html`
-    <div className="ov ov--split" data-testid="runtime-prompts-tab">
+    <div ref=${rootRef} className="ov ov--split" data-testid="runtime-prompts-tab">
       <header className="ov-head" style=${{ flexShrink: 0 }}>
         <div>
           <h1>공유 프롬프트</h1>

@@ -11,6 +11,7 @@
 
 import { html } from '../../lib/html'
 import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 
 const KBD_INTERACTIVE_ENTER_SELECTOR =
@@ -87,6 +88,8 @@ export function ReposTab(props: WorkspaceViewProps) {
   const [selectedRepoId, setSelectedRepoId] = useState<string | null>(null)
   const [query, setQuery] = useState('')
   const [showAddForm, setShowAddForm] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
+  useShortcutSearchTarget(rootRef)
   const tableWrapRef = useRef<HTMLDivElement>(null)
   const kbdCursorRef = useRef<number | null>(null)
   const [scanning, setScanning] = useState(false)
@@ -315,7 +318,7 @@ export function ReposTab(props: WorkspaceViewProps) {
   }
 
   return html`
-    <div className="ov" data-testid="infra-repos-tab">
+    <div ref=${rootRef} className="ov" data-testid="infra-repos-tab">
       <header className="ov-head">
         ${title}
         <div className="rp-head-actions">

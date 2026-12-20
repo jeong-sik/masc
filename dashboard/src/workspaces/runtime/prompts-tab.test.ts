@@ -552,6 +552,10 @@ describe('Runtime → Prompts', () => {
       expect(listKeys()).toEqual(['keeper.first', 'keeper.second'])
     })
     expect(container.querySelector('input[type="search"][data-shortcut-search="true"]')).not.toBeNull()
+    const promptSearch = container.querySelector<HTMLInputElement>('input[type="search"][data-shortcut-search="true"]')!
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }))
+    expect(document.activeElement).toBe(promptSearch)
+    promptSearch.blur()
 
     // Composing IME keydown must be ignored.
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', code: 'KeyJ', isComposing: true, bubbles: true, cancelable: true }))

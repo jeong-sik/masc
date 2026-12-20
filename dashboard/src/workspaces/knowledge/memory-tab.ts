@@ -18,6 +18,7 @@ import type {
   MemoryTabWorldMemoryQuery$data,
 } from '../../__generated__/MemoryTabWorldMemoryQuery.graphql'
 import { html } from '../../lib/html'
+import { useShortcutSearchTarget } from '../../lib/shortcut-search'
 import { err, ok, type Result } from '../../lib/result'
 import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import {
@@ -668,6 +669,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
   const [section, setSection] = useState<MemorySection>('claims')
   const [claimQuery, setClaimQuery] = useState('')
   const memoryRootRef = useRef<HTMLDivElement>(null)
+  useShortcutSearchTarget(memoryRootRef)
   const visibleSection = world === null ? 'diff' : section
   const sectionTabs = useManualTabs(visibleSection)
   const [diffSubTab, setDiffSubTab] = useState<'added' | 'updated' | 'retracted'>('added')

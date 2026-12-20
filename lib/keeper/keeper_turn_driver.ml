@@ -492,7 +492,12 @@ type release_basis =
   | Stated_by_provider
   | Bounded_by_masc
 
-let release_bases = [ Stated_by_provider; Bounded_by_masc ]
+let release_basis_of_owner = function
+  | Runtime_standing_laws.By_provider -> Stated_by_provider
+  | Runtime_standing_laws.By_masc -> Bounded_by_masc
+;;
+
+let release_bases = List.map release_basis_of_owner Runtime_standing_laws.all_until_bys
 
 let release_basis_to_wire = function
   | Stated_by_provider -> "stated_by_provider"
@@ -541,64 +546,15 @@ type next_dispatch =
       ; basis : wait_basis
       }
 
-(* One store's rest on a runtime path, and who set the time it ends. A rate
-   limit ends at the provider's stated wait, or at the throttle floor after it
-   was noted. A quota window the provider or its usage read dated ends at that
-   reset. A quota observation ends at the fallback cap after it was noted. The
-   walk order holds the path back until exactly that time
-   (RFC-provider-path-rest §3.3). *)
-type path_rest_part =
-  { ends_at : float
-  ; set_by : release_basis
-  }
-
-let path_rest_parts ~now (runtime : Runtime_instance.t) =
-  let rate_limit_rest =
-    Runtime_candidate_backpressure.rate_limits ~now ~candidate:runtime.candidate_backpressure
-    |> List.map (fun (Runtime_candidate_backpressure.Unknown_scope_rate_limit { noted_at; retry_after }) ->
-      (* A short hint expires at the provider time. The retry minimum
-         belongs to the failed turn, not to unrelated walks. *)
-      let seconds, set_by =
-        match retry_after with
-        | Some hint -> hint, Stated_by_provider
-        | None -> rate_limit_rest_sec ~retry_after, Bounded_by_masc
-      in
-      { ends_at = noted_at +. seconds; set_by })
-  in
-  let quota_rest =
-    match
-      Runtime_quota_window.rest ~scope:(Runtime_instance.quota_scope_of_runtime runtime) ~now
-    with
-    | None -> []
-    | Some (Runtime_quota_window.Reset_stated resets_at) ->
-      [ { ends_at = resets_at; set_by = Stated_by_provider } ]
-    | Some (Runtime_quota_window.Observed_until rests_until) ->
-      [ { ends_at = rests_until; set_by = Bounded_by_masc } ]
-  in
-  rate_limit_rest @ quota_rest
-;;
-
-(* When one runtime path is released, read from the same two stores the walk
-   order reads (RFC-provider-path-rest §3.3). The order holds every rest back
-   until exactly the time [path_rest_parts] gives it, so at the release the
-   walk promotes the path again, and the wait and the ordering evidence end at
-   the same moment. The latest rest gives the release and who set it. A failed
-   attempt is not a rest: it demotes the path until the candidate answers and
-   never makes a dispatch wait (RFC-0458 §3.4). *)
+(* The same extracted deferral as Quotas owns both the release and
+   its basis. A failed attempt alone only demotes a candidate. *)
 let runtime_path_rest ~now (runtime : Runtime_instance.t) =
-  let latest =
-    List.fold_left
-      (fun held part ->
-         match held with
-         | Some held when Float.compare held.ends_at part.ends_at >= 0 -> Some held
-         | Some _ | None -> Some part)
-      None
-      (path_rest_parts ~now runtime)
-  in
-  match latest with
-  | Some { ends_at; set_by } when Float.compare now ends_at < 0 ->
-    Path_resting { release_at = ends_at; release_basis = set_by }
-  | Some _ | None -> Path_serving
+  match Runtime_candidate_standing.path_release ~now
+      ~scope:(Runtime_instance.quota_scope_of_runtime runtime)
+      ~candidate:runtime.candidate_backpressure with
+  | Some (release_at, owner) ->
+    Path_resting { release_at; release_basis = release_basis_of_owner owner }
+  | None -> Path_serving
 ;;
 
 let model_retry_same_account (current : Runtime_instance.t) (candidate : Runtime_instance.t) =
@@ -730,18 +686,18 @@ let assignment_next_dated_release ~now ~spill assignment_id =
   match assignment_walk_order ~now ~walk:Every_mark_demotes ~spill assignment_id with
   | Error (Assignment_missing | Catalog_unavailable _) -> None
   | Ok { order; _ } ->
-    List.concat_map
-      (fun runtime_id ->
+    List.fold_left
+      (fun earliest runtime_id ->
          match Runtime.get_runtime_by_id runtime_id with
-         | None -> []
-         | Some runtime -> path_rest_parts ~now runtime)
-      order
-    |> List.fold_left
-         (fun earliest { ends_at; set_by = _ } ->
-            if Float.compare ends_at now > 0
-            then Some (Option.fold earliest ~none:ends_at ~some:(Float.min ends_at))
-            else earliest)
-         None
+         | None -> earliest
+         | Some runtime ->
+           let next =
+             Runtime_candidate_standing.next_path_change ~now
+               ~scope:(Runtime_instance.quota_scope_of_runtime runtime)
+               ~candidate:runtime.candidate_backpressure
+           in
+           Runtime_standing_laws.earlier (fun a b -> Float.compare a b < 0) earliest next)
+      None order
 ;;
 
 let response_deadline ~observed_at ~retry_class ~retry_after =
@@ -2195,7 +2151,7 @@ let dedupe_runtimes_preserve_order runtimes =
    per-attempt projection turns the image into a reading for the runtime that
    runs the turn. The set is held in the same quota and backpressure order the
    lane itself uses ([Runtime_candidate_standing.order]), and a candidate whose
-   path rests until a known time ([path_rest_parts]: a rate limit, or a quota
+   path rests until a known time ([runtime_path_rest]: a rate limit, or a quota
    window its provider or usage read dated) is left out until that time: the
    reroute and the image walk lead with a serving candidate, and when no
    serving candidate takes the image the decision is [No_capable_runtime], so
@@ -2222,10 +2178,9 @@ let modality_reroute_candidates ~now ~walk ~deferred_runtime_lane ~first_candida
          ~candidate_backpressure_of:(fun (runtime : Runtime_instance.t) ->
            Some runtime.Runtime_instance.candidate_backpressure)
     |> List.filter (fun runtime ->
-      not
-        (List.exists
-           (fun { ends_at; set_by = _ } -> Float.compare now ends_at < 0)
-           (path_rest_parts ~now runtime)))
+      match runtime_path_rest ~now runtime with
+      | Path_serving -> true
+      | Path_resting _ -> false)
 
 (* The media walk (every serving lane candidate that takes the media, live ones
    first), then the rest of the lane in its given order as the degrade tail,

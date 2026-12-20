@@ -56,7 +56,7 @@ let cell_of backpressure answered =
   Runtime_candidate_backpressure_state.to_law_cell ?success backpressure
 
 let runtime ~now ~rest_sec { facts; rest } candidate =
-  let backpressure, answered = Backpressure.display_evidence ~now ~candidate ~rest_sec in
+  let backpressure, answered = Backpressure.release_evidence ~now ~candidate ~rest_sec in
   ( L.runtime_standing lt (rate_rest_end ~rest_sec) now facts rest
       (cell_of backpressure answered)
   , answered )

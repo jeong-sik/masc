@@ -226,11 +226,14 @@ let payment_answered (scope, observed) =
   in
   if cleared then Runtime_candidate_backpressure.notify_rest_recorded ()
 
+(* Capture the immutable entry while pruning under the mutex. Project it
+   outside the lock without allocating an intermediate [spent] record. *)
+let live ~scope ~now = Stdlib.Mutex.protect mu (fun () -> live_entry ~scope ~now)
+
 let active_until ~scope ~now =
-  Stdlib.Mutex.protect mu (fun () ->
-    match live_entry ~scope ~now with
-    | None | Some (Observed _) -> None
-    | Some (Until { resets_at; cause = _ }) -> Some resets_at)
+  match live ~scope ~now with
+  | None | Some (Observed _) -> None
+  | Some (Until { resets_at; cause = _ }) -> Some resets_at
 
 type rest =
   | Reset_stated of float
@@ -241,15 +244,14 @@ type spent =
   ; rest : rest
   }
 
-let spent ~scope ~now =
-  Stdlib.Mutex.protect mu (fun () ->
-    match live_entry ~scope ~now with
-    | None -> None
-    | Some (Until { resets_at; cause }) -> Some { cause; rest = Reset_stated resets_at }
-    | Some (Observed { rests_until; cause; _ }) -> Some { cause; rest = Observed_until rests_until })
+let project_live ~scope ~now project =
+  match live ~scope ~now with
+  | None -> None
+  | Some (Until { resets_at; cause }) -> Some (project cause (Reset_stated resets_at))
+  | Some (Observed { rests_until; cause; _ }) -> Some (project cause (Observed_until rests_until))
 
-let rest ~scope ~now =
-  Option.map (fun window -> window.rest) (spent ~scope ~now)
+let spent ~scope ~now = project_live ~scope ~now (fun cause rest -> { cause; rest })
+let rest ~scope ~now = project_live ~scope ~now (fun _ rest -> rest)
 
 let standing_rest { cause; rest } =
   let module L = Runtime_standing_laws in
@@ -269,7 +271,7 @@ let standing_rest { cause; rest } =
    an observation whose rest has not passed. Prunes a passed entry the way
    [active_until] does. *)
 let is_exhausted ~scope ~now =
-  Stdlib.Mutex.protect mu (fun () -> Option.is_some (live_entry ~scope ~now))
+  Option.is_some (live ~scope ~now)
 
 let cause_to_wire_name = function
   | Refused Payment_refused -> "payment_refused"

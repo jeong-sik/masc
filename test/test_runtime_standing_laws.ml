@@ -244,6 +244,41 @@ let test_undated_and_provider_wait () =
   check_case 61. 60. 12. (Some (71., "provider"));
   check_case 62. 60. 12. (Some (72., "provider"))
 
+let test_path_release_and_changes () =
+  let module Q = Runtime_quota_window in
+  let rest_sec = Standing.rate_limit_rest_sec in
+  let floor = rest_sec ~retry_after:None in
+  let make id =
+    Q.scope_of_provider_row ~provider_id:id, B.create_candidate ~binding:B.Official_client_binding
+  in
+  let scope, candidate = make "scope-tie" in
+  let ends = base +. floor in
+  B.note_rate_limit_at ~noted_at:base ~candidate ~retry_after:None;
+  Q.note_exhausted ~scope ~resets_at:ends ~source:Q.Provider_quota_refused;
+  let release = Standing.path_release ~now:base ~scope ~candidate in
+  let reading = Runtime_standing.read_scope ~now:base ~key_missing:false ~scope in
+  let row, _ = Runtime_standing.runtime ~now:base ~rest_sec reading candidate in
+  check bool "provider scope wins equal local floor" true (release = Some (ends, L.By_provider));
+  check bool "Quotas agrees" true (release = row.st_until);
+  check bool "tie ends exactly" true (Standing.path_release ~now:ends ~scope ~candidate = None);
+  let overlapping id seconds =
+    let scope, candidate = make id in
+    B.note_rate_limit_at ~candidate ~noted_at:base ~retry_after:(Some seconds);
+    B.note_rate_limit_at ~candidate ~noted_at:base ~retry_after:None;
+    let provider = base +. seconds in
+    let early, late = Float.min provider ends, Float.max provider ends in
+    let owner = if provider < ends then L.By_masc else L.By_provider in
+    let change now = Standing.next_path_change ~now ~scope ~candidate in
+    let release now = Standing.path_release ~now ~scope ~candidate in
+    check (option (float 0.)) "first expiry" (Some early) (change base);
+    check bool "last expiry sets the owner" true (release base = Some (late, owner));
+    check (option (float 0.)) "later expiry" (Some late) (change early);
+    check bool "still held" true (release early = Some (late, owner));
+    check bool "fully released" true (release late = None && change late = None)
+  in
+  overlapping "shorter" 0.1;
+  overlapping "longer" (floor +. 1.)
+
 let test_split_reads_once () =
   let c = B.create_candidate ~binding:(B.Http_binding_unavailable "snapshot") in
   let observed = ref 0 and scoped = ref 0 in
@@ -445,6 +480,7 @@ let () =
         ; test_case "provider waits match all retained observations" `Quick
             test_wait_projection_after_publication
         ; test_case "mixed provider wait and local floor" `Quick test_undated_and_provider_wait
+        ; test_case "path release and intermediate expiries" `Quick test_path_release_and_changes
         ; test_case "one read per exact candidate" `Quick test_split_reads_once
         ; test_case "a read cannot revive delayed rate evidence" `Quick test_read_cannot_reopen_an_older_floor
         ; test_case "ignore unusable observation times" `Quick test_bad_stamp_cannot_block

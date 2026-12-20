@@ -25,6 +25,20 @@ val rate_limit_rest_sec : retry_after:float option -> float
 (** Shared rate policy for Keeper and Exact walks. The extracted decision
     respects shorter provider deadlines even if a retry uses a minimum. *)
 
+val path_release :
+  now:float -> scope:Runtime_quota_window.scope ->
+  candidate:Runtime_candidate_backpressure.candidate ->
+  (float * Runtime_standing_laws.until_by) option
+(** End and owner of the last rest on one Keeper path. A scope reset wins
+    a tie with the candidate rate wait, as in Quotas. Failed attempts and
+    credential status alone never impose a timed rest. *)
+
+val next_path_change :
+  now:float -> scope:Runtime_quota_window.scope ->
+  candidate:Runtime_candidate_backpressure.candidate -> float option
+(** Earliest future expiry across the quota window, provider wait and
+    local throttle. This may precede {!path_release}. *)
+
 val order :
   now:float -> policy:policy ->
   quota_scope_of:('a -> Runtime_quota_window.scope option) ->

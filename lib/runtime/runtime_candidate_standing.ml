@@ -12,17 +12,20 @@ type policy =
       }
 
 module Window = Runtime_quota_window
+module State = Runtime_candidate_backpressure_state
 open Runtime_standing_time
 
 let law_walk_start = function
   | Fresh_walk_by recorder -> L.Fresh_walk_by recorder
   | Every_mark_demotes -> L.Every_mark_demotes
 
+let scope_rest ~now ~scope = Option.map Window.standing_rest (Window.spent ~scope ~now)
+
 let with_inputs decide ~now ~quota_scope_of ~candidate_backpressure_of candidate =
   let rest =
     match quota_scope_of candidate with
     | None -> None
-    | Some scope -> Option.map Window.standing_rest (Window.spent ~scope ~now)
+    | Some scope -> scope_rest ~now ~scope
   in
   let cell =
     match candidate_backpressure_of candidate with
@@ -30,7 +33,7 @@ let with_inputs decide ~now ~quota_scope_of ~candidate_backpressure_of candidate
     | Some candidate ->
       match Backpressure.candidate_backpressure ~now ~candidate with
       | None -> L.empty_cell
-      | Some observed -> Runtime_candidate_backpressure_state.to_law_cell observed
+      | Some observed -> State.to_law_cell observed
   in
   decide now rest cell
 
@@ -42,6 +45,21 @@ let rate_limit_rest_sec ~retry_after =
     ~cap_sec:(Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec ())
     ~retry_class:Keeper_runtime_failure_route.Rate_limited
     ~retry_after_hint:retry_after
+
+let rate_end = rate_rest_end ~rest_sec:rate_limit_rest_sec
+
+let path_release ~now ~scope ~candidate =
+  let current, _ = Backpressure.release_evidence ~now ~candidate ~rest_sec:rate_limit_rest_sec in
+  let rest = scope_rest ~now ~scope in
+  Option.map snd (L.deferral lt rate_end now rest (State.to_law_cell current))
+
+let next_path_change ~now ~scope ~candidate =
+  let limits = Backpressure.rate_limits ~now ~candidate in
+  let quota = Option.map (fun r -> r.L.sr_until) (scope_rest ~now ~scope) in
+  List.fold_left (fun next limit ->
+    let cell = State.to_law_cell { State.empty with rate_limit = Some limit } in
+    let expiry = Option.map fst (L.rate_rest_at lt rate_end now cell) in
+    L.earlier lt next expiry) quota limits
 
 let order ~now ~policy ~quota_scope_of ~candidate_backpressure_of candidates =
   let (Keeper_walk { start = walk; rest_sec }) = policy in
@@ -83,7 +101,7 @@ type 'a exact_split =
    demotion must classify the same evidence. Keep declaration order
    within each group, including repeated visits. *)
 let split_exact ~now ~quota_scope_of ~candidate_backpressure_of candidates =
-  let place = L.Exact.place lt (rate_rest_end ~rest_sec:rate_limit_rest_sec) in
+  let place = L.Exact.place lt rate_end in
   let classify candidate =
     with_inputs place ~now ~quota_scope_of ~candidate_backpressure_of candidate in
   let rec split ready resting held = function

@@ -141,11 +141,12 @@ val standing_evidence :
     dashboard tracks the provider expiry even when a later local floor
     controls the displayed release. Process memory only. *)
 
-val display_evidence :
+val release_evidence :
   now:float -> candidate:candidate -> rest_sec:(retry_after:float option -> float) ->
   candidate_backpressure * answered option
 (** Same read, choosing the later of a provider wait and a local floor.
-    A tie keeps the provider. The chosen evidence is for reporting only. *)
+    A tie keeps the provider. Quotas and the Keeper path use this winner.
+    Earlier changes still use {!standing_evidence} or {!rate_limits}. *)
 
 val install_rest_observer : (unit -> unit) -> unit
 (** Install a process-local callback notified whenever candidate backpressure,

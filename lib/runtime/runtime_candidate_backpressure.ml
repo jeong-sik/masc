@@ -221,7 +221,7 @@ let evidence ~now ~candidate project =
 let standing_evidence ~now ~candidate =
   evidence ~now ~candidate (Waits.project provider_limit)
 
-let display_evidence ~now ~candidate ~rest_sec =
+let release_evidence ~now ~candidate ~rest_sec =
   let floor_end (Unknown_scope_rate_limit { noted_at; retry_after }) =
     match retry_after with
     | None -> Some (noted_at +. rest_sec ~retry_after:None)

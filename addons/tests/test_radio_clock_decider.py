@@ -130,6 +130,74 @@ class DeciderProcessTests(unittest.IsolatedAsyncioTestCase):
         await decider.start()
         self.assertIs(await decider.ask(Request(0, world()), TIMEOUT), Unanswered.EXITED)
 
+    async def test_concurrent_starts_share_one_handshake(self):
+        decider = Decider(self.program(self.ANSWERS))
+        spawn = asyncio.create_subprocess_exec
+        children = []
+
+        async def launch(*args, **kwargs):
+            child = await spawn(*args, **kwargs)
+            children.append(child)
+            return child
+
+        try:
+            with patch("clock_decider.asyncio.create_subprocess_exec", launch):
+                await asyncio.gather(decider.start(), decider.start())
+            self.assertEqual(len(children), 1)
+            self.assertIs(await decider.ask(Request(0, world()), TIMEOUT), Action.SONG)
+        finally:
+            await decider.close()
+            for child in children:
+                if child.returncode is None:
+                    child.kill()
+                    await child.communicate()
+
+    async def test_close_cannot_publish_an_in_flight_start_or_launch_another(self):
+        decider = Decider(self.program(self.ANSWERS))
+        spawn = asyncio.create_subprocess_exec
+        launched = asyncio.Event()
+        release = asyncio.Event()
+
+        async def launch(*args, **kwargs):
+            child = await spawn(*args, **kwargs)
+            launched.set()
+            await release.wait()
+            return child
+
+        self.addAsyncCleanup(decider.close)
+        with patch("clock_decider.asyncio.create_subprocess_exec", launch):
+            start = asyncio.create_task(decider.start())
+            await asyncio.wait_for(launched.wait(), TIMEOUT)
+            close = asyncio.create_task(decider.close())
+            release.set()
+            await asyncio.wait_for(asyncio.gather(close, start), TIMEOUT)
+        self.assertIs(await decider.ask(Request(0, world()), TIMEOUT), Unanswered.EXITED)
+
+    async def test_a_silent_handshake_can_be_retried(self):
+        path = self.program("sys.stdin.read()")
+        decider = Decider(path)
+        self.addAsyncCleanup(decider.close)
+        await asyncio.wait_for(decider.start(timeout=0.01), TIMEOUT)
+        # The next launch of the same command supplies a complete greeting.
+        Path(path).write_bytes(Path(self.program(self.ANSWERS)).read_bytes())
+        await asyncio.wait_for(decider.start(timeout=TIMEOUT), TIMEOUT)
+        self.assertIs(await decider.ask(Request(0, world()), TIMEOUT), Action.SONG)
+
+    async def test_retiring_an_oversized_reply_drains_the_stopped_child(self):
+        flood = self.program("print(NAMES, flush=True)\nsys.stdin.readline()\n"
+                             "while True:\n    sys.stdout.write(NAMES)")
+        decider = Decider(flood)
+        self.addAsyncCleanup(decider.close)
+        await decider.start()
+        self.assertIs(await decider.ask(Request(0, world()), TIMEOUT), Unanswered.EXITED)
+        await asyncio.wait_for(decider.close(), TIMEOUT)
+
+    async def test_a_truncated_greeting_does_not_open_the_pipe(self):
+        decider = Decider(self.program("sys.stdout.write(NAMES)"))
+        self.addAsyncCleanup(decider.close)
+        await decider.start()
+        self.assertIs(await decider.ask(Request(0, world()), TIMEOUT), Unanswered.NOT_RUNNABLE)
+
     async def test_the_answer_comes_back_after_the_names(self):
         decider = Decider(self.program(self.ANSWERS))
         self.assertIs(await decider.ask(Request(0, world()), TIMEOUT), Unanswered.STARTING)

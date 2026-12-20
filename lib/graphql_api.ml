@@ -2801,31 +2801,7 @@ let artifact_checks_as_unavailable =
 (* Relay Cursor Connections (https://relay.dev/graphql/connections.htm)      *)
 (* ------------------------------------------------------------------------- *)
 
-let page_info_typ : (ctx, Graphql_relay_connection.page_info option) Schema.typ
-    =
-  Schema.obj "PageInfo"
-    ~fields:
-      [ Schema.field "hasNextPage"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : Graphql_relay_connection.page_info) ->
-            p.has_next_page)
-      ; Schema.field "hasPreviousPage"
-          ~typ:(Schema.non_null Schema.bool)
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : Graphql_relay_connection.page_info) ->
-            p.has_previous_page)
-      ; Schema.field "startCursor"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : Graphql_relay_connection.page_info) ->
-            p.start_cursor)
-      ; Schema.field "endCursor"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (p : Graphql_relay_connection.page_info) ->
-            p.end_cursor)
-      ]
+let page_info_typ = Graphql_relay_fields.page_info ()
 
 let make_timed_id_key_codec ~prefix :
     (float * string) Graphql_relay_connection.key_codec =
@@ -2874,22 +2850,8 @@ let make_connection_typ ~prefix ?total_count_doc
   let edge_typ = Graphql_relay_fields.edge ~prefix node_typ in
   Schema.obj (prefix ^ "Connection")
     ~fields:
-      [ Schema.field "edges"
-          ~typ:(Schema.non_null (Schema.list (Schema.non_null edge_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : 'a Graphql_relay_connection.connection) ->
-            c.edges)
-      ; Schema.field "pageInfo"
-          ~typ:(Schema.non_null page_info_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : 'a Graphql_relay_connection.connection) ->
-            c.page_info)
-      ; Schema.field "totalCount" ?doc:total_count_doc
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : 'a Graphql_relay_connection.connection) ->
-            c.total_count)
-      ]
+      (Graphql_relay_fields.counted_fields ?total_count_doc ~edge_typ
+         ~page_info_typ ())
 
 (* A registry can break timestamp ties by registration sequence. That
    sequence is absent from the cursor, so use the codec's order on both
@@ -3972,49 +3934,12 @@ let entity_graph : entity_graph_types =
       in
       let task_edge_typ =
         recurse.obj "TaskEdge" ~fields:(fun self ->
-            [ Schema.field "cursor"
-                ~typ:(Schema.non_null Schema.string)
-                ~args:Arg.[]
-                ~resolve:(fun _
-                              (e : Masc_domain.task Graphql_relay_connection.edge) ->
-                  e.cursor)
-            ; Schema.field "node"
-                ~typ:(Schema.non_null self.eg_task_typ)
-                ~args:Arg.[]
-                ~resolve:(fun _
-                              (e : Masc_domain.task Graphql_relay_connection.edge) ->
-                  e.node)
-            ])
+            Graphql_relay_fields.edge_fields self.eg_task_typ)
       in
       let eg_task_connection_typ =
         recurse.obj "TaskConnection" ~fields:(fun _self ->
-            [ Schema.field "edges"
-                ~typ:
-                  (Schema.non_null (Schema.list (Schema.non_null task_edge_typ)))
-                ~args:Arg.[]
-                ~resolve:(fun _
-                              (c :
-                                Masc_domain.task
-                                Graphql_relay_connection.connection) ->
-                  c.edges)
-            ; Schema.field "pageInfo"
-                ~typ:(Schema.non_null page_info_typ)
-                ~args:Arg.[]
-                ~resolve:(fun _
-                              (c :
-                                Masc_domain.task
-                                Graphql_relay_connection.connection) ->
-                  c.page_info)
-            ; Schema.field "totalCount"
-                ~doc:"Count of tasks in this backlog snapshot."
-                ~typ:(Schema.non_null Schema.int)
-                ~args:Arg.[]
-                ~resolve:(fun _
-                              (c :
-                                Masc_domain.task
-                                Graphql_relay_connection.connection) ->
-                  c.total_count)
-            ])
+            Graphql_relay_fields.counted_fields ~edge_typ:task_edge_typ
+              ~page_info_typ ~total_count_doc:"Count of tasks in this backlog snapshot." ())
       in
       let eg_goal_verification_review_run_typ =
         recurse.obj (node_type_name Goal_verification_review_run_node)

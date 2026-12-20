@@ -127,6 +127,18 @@ type 'a window = {
   removed_after : bool;
 }
 
+let page_info ~has_next_page ~has_previous_page edges =
+  let rec last_cursor = function
+    | [] -> None
+    | [edge] -> Some edge.cursor
+    | _ :: rest -> last_cursor rest
+  in
+  { has_next_page
+  ; has_previous_page
+  ; start_cursor = (match edges with [] -> None | edge :: _ -> Some edge.cursor)
+  ; end_cursor = last_cursor edges
+  }
+
 let page ~first ~last ~total_count ~cursor window =
   let limit size = function None -> size | Some n -> min size n in
   let front = limit window.length first in
@@ -140,21 +152,14 @@ let page ~first ~last ~total_count ~cursor window =
         { node; cursor } :: emit (index + 1) rest
   in
   let edges = emit skip (List.drop skip window.rows) in
-  let rec last_cursor = function
-    | [] -> None
-    | [edge] -> Some edge.cursor
-    | _ :: rest -> last_cursor rest
-  in
   let has_more removed = function
     | None -> removed
     | Some n -> window.length > n
   in
   let page_info =
-    { has_next_page = has_more window.removed_after first
-    ; has_previous_page = has_more window.removed_before last
-    ; start_cursor = (match edges with [] -> None | edge :: _ -> Some edge.cursor)
-    ; end_cursor = last_cursor edges
-    }
+    page_info
+      ~has_next_page:(has_more window.removed_after first)
+      ~has_previous_page:(has_more window.removed_before last) edges
   in
   { edges; page_info; total_count }
 

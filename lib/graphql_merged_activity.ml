@@ -153,14 +153,10 @@ let prepare_page ?(first = 80) ?after () =
         Ok (Some (Relay.encode_key_cursor cursor_codec key))
     | None | Some _ -> Ok after
   in
-  Relay.prepare_keyset ~codec:cursor_codec ~first:(min first 200) ?after ()
-
-let apply_page selection items =
-  Relay.apply_keyset selection ~key_of:cursor_of_entry items
-
-let page ?first ?after items =
-  let* selection = prepare_page ?first ?after () in
-  Ok (apply_page selection items)
+  let* selection =
+    Relay.prepare_keyset ~codec:cursor_codec ~first:(min first 200) ?after ()
+  in
+  Ok (Relay.apply_keyset selection ~key_of:cursor_of_entry)
 
 type authorized =
   { config : Workspace.config
@@ -703,7 +699,7 @@ let count_by_source entries =
 
 let read_merged_activity ~(auth : authorized) ~first ~after ~sources ~keeper
     ~search : (connection_view, Gql_field_error.t) result =
-  let* selection =
+  let* select_page =
     prepare_page ?first ?after ()
     |> Result.map_error (fun msg -> Gql_field_error.Failed msg)
   in
@@ -828,7 +824,7 @@ let read_merged_activity ~(auth : authorized) ~first ~after ~sources ~keeper
         in
         let counts = count_by_source filtered in
         { mc_generated_at = Time_compat.now ()
-        ; mc_page = apply_page selection filtered
+        ; mc_page = select_page filtered
         ; mc_source_counts = counts
         ; mc_degraded_sources = List.rev !degraded
         })
@@ -933,7 +929,7 @@ let make_fields (type ctx) ~page_info_typ
   let connection_typ =
     Schema.obj "MergedActivityConnection"
       ~fields:
-        [ Schema.field "generatedAt"
+        ([ Schema.field "generatedAt"
             ~typ:(Schema.non_null Schema.float)
             ~args:Arg.[]
             ~resolve:(fun _ (c : connection_view) -> c.mc_generated_at)
@@ -941,15 +937,11 @@ let make_fields (type ctx) ~page_info_typ
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
             ~resolve:(fun _ (c : connection_view) -> c.mc_page.total_count)
-        ; Schema.field "edges"
-            ~typ:(Schema.non_null (Schema.list (Schema.non_null edge_typ)))
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : connection_view) -> c.mc_page.edges)
-        ; Schema.field "pageInfo"
-            ~typ:(Schema.non_null page_info_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (c : connection_view) -> c.mc_page.page_info)
-        ; Schema.field "sourceCounts"
+        ]
+        @ Graphql_relay_fields.page_fields ~edge_typ ~page_info_typ
+            ~edges:(fun c -> c.mc_page.edges)
+            ~page_info:(fun c -> c.mc_page.page_info)
+        @ [ Schema.field "sourceCounts"
             ~typ:
               (Schema.non_null (Schema.list (Schema.non_null source_count_typ)))
             ~args:Arg.[]
@@ -958,7 +950,7 @@ let make_fields (type ctx) ~page_info_typ
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
             ~resolve:(fun _ (c : connection_view) -> c.mc_degraded_sources)
-        ]
+        ])
   in
   let fork_row_typ =
     Schema.obj "KeeperForkSummaryRow"

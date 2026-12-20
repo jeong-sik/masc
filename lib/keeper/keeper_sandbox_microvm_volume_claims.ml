@@ -78,7 +78,7 @@ let apple_claims_inventory ~run ~timeout_sec =
   | ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status), _, _ ->
     Error
       ("microvm_volume_claims_inventory_failed: container list "
-       ^ Keeper_sandbox_exec_failure.status_label status)
+       ^ Process_exit_text.label status)
 ;;
 
 let apple_claims_helper_absent ~run ~timeout_sec ~keeper_name =
@@ -178,7 +178,7 @@ let add_apple_work_volume_claim ~run ~timeout_sec ~keeper_name ~volume_name ~ima
           (Printf.sprintf
              "microvm_volume_claim_helper_failed: %s (%s; %s)"
              (volume_claim_helper_name ~keeper_name)
-             (Keeper_sandbox_exec_failure.status_label status)
+             (Process_exit_text.label status)
              (output_for_log ~stdout ~stderr))
 ;;
 
@@ -261,7 +261,7 @@ let release_apple_work_volume_claim ~run ~timeout_sec ~keeper_name ~volume_name 
          unverified
            (Printf.sprintf
               "the claims helper failed (%s; %s), so the claim's release is unconfirmed"
-              (Keeper_sandbox_exec_failure.status_label failure_status)
+              (Process_exit_text.label failure_status)
               (output_for_log ~stdout ~stderr)))
     | Ok owners ->
       (match (status, report) with
@@ -302,6 +302,6 @@ let release_apple_work_volume_claim ~run ~timeout_sec ~keeper_name ~volume_name 
            (Printf.sprintf
               "microvm_volume_claim_helper_failed: %s (%s; %s)"
               (volume_claim_helper_name ~keeper_name)
-              (Keeper_sandbox_exec_failure.status_label status)
+              (Process_exit_text.label status)
               (output_for_log ~stdout ~stderr)))
 ;;

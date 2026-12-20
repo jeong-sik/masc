@@ -120,7 +120,7 @@ let classify_guest_probe_for backend ~container_name ~inspect ~listing =
            "microvm_guest_state_unknown: %s inspect %s did not answer (%s): %s; %s"
            (Backend.cli_name backend)
            container_name
-           (Keeper_sandbox_exec_failure.status_label inspect_status)
+           (Process_exit_text.label inspect_status)
            (Keeper_sandbox_runtime.docker_failure_output_for_log inspect_output)
            reason)
     in
@@ -141,7 +141,7 @@ let classify_guest_probe_for backend ~container_name ~inspect ~listing =
        unknown
          (Printf.sprintf
             "the listing failed too (%s): %s"
-            (Keeper_sandbox_exec_failure.status_label status)
+            (Process_exit_text.label status)
             (output_for_log ~stdout ~stderr)))
 ;;
 
@@ -172,7 +172,7 @@ let list_live_containers_for_with ~run backend ~base_path ~keeper_name ~timeout_
               Ok ({ container with running = Some running } :: rest)
             | ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status), out, err ->
               Error (Printf.sprintf "nerdctl inventory state for %s failed (%s): %s"
-                       container.id (Keeper_sandbox_exec_failure.status_label status)
+                       container.id (Process_exit_text.label status)
                        (output_for_log ~stdout:out ~stderr:err))) containers (Ok [])
         | Labelled_json_array _ ->
           (match Yojson.Safe.from_string stdout with
@@ -184,7 +184,7 @@ let list_live_containers_for_with ~run backend ~base_path ~keeper_name ~timeout_
        Error
          (Printf.sprintf
             "microvm container list failed (%s): %s"
-            (Keeper_sandbox_exec_failure.status_label status)
+            (Process_exit_text.label status)
             (output_for_log ~stdout ~stderr)))
 ;;
 
@@ -231,7 +231,7 @@ let sweep_one_backend backend ~base_path ~timeout_sec ~is_pid_alive ~run_argv li
       candidates
   | ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status), detail ->
     Log.Keeper.warn "microvm abandoned guest inventory failed backend=%s status=%s: %s"
-      (Backend.to_string backend) (Keeper_sandbox_exec_failure.status_label status) detail;
+      (Backend.to_string backend) (Process_exit_text.label status) detail;
     { removed = []; failed = [] }
 ;;
 

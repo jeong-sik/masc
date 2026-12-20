@@ -201,9 +201,9 @@ let remove_apple_volume_helper ~run ~timeout_sec ~remove_timeout_sec ~name ~help
        | Ok Inventory.Absent -> Ok ()
        | Ok Inventory.Present ->
          Error (Printf.sprintf "%s container %s remains after removal (%s)"
-           helper name (Keeper_sandbox_exec_failure.status_label removal_status)))
+           helper name (Process_exit_text.label removal_status)))
   | Ok (((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status), _stdout) ->
-    unconfirmed (Keeper_sandbox_exec_failure.status_label status)
+    unconfirmed (Process_exit_text.label status)
 ;;
 
 type discard_read_failure =
@@ -257,7 +257,7 @@ let discard_read_failure_message = function
   | Discard_backend_unsupported backend -> "discard observation unsupported for " ^ Backend.to_string backend
   | Discard_volume_name_invalid detail -> detail
   | Discard_inspect_unavailable error -> Keeper_microvm_cli_output.error_message error
-  | Discard_inspect_failed status -> "volume inspect " ^ Keeper_sandbox_exec_failure.status_label status
+  | Discard_inspect_failed status -> "volume inspect " ^ Process_exit_text.label status
   | Discard_inspect_invalid_json -> "volume inspect returned invalid JSON"
   | Discard_inspect_invalid failure -> Keeper_volume_filesystem.inspect_failure_to_string failure
   | Discard_volume_mismatch {expected; actual} -> Printf.sprintf "volume inspect named %S, expected %S" actual expected

@@ -231,7 +231,7 @@ let image_present_result_for backend ~name ~image = function
          (phase_label failure.phase)
          image
          failure.reason
-         (Keeper_sandbox_exec_failure.status_label failure.status)
+         (Process_exit_text.label failure.status)
          (output_for_log ~stdout:failure.stdout ~stderr:failure.stderr)
          (Backend.cli_name backend))
 ;;

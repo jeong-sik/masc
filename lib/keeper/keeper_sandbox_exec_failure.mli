@@ -1,8 +1,8 @@
-(** Sandbox backend exec failure formatting + recording. *)
-
-open Keeper_meta_contract
+(** Format a sandbox backend failure without loading or updating a Keeper
+    registry. The operation that owns a failed attempt records its outcome. *)
 
 val status_label : Unix.process_status -> string
+(** Alias of {!Process_exit_text.label} for existing callers. *)
 
 val payload_failure_message :
   prefix:string -> status:Unix.process_status -> stderr:string -> string
@@ -37,13 +37,3 @@ val docker_run_failure_message :
 
 val docker_failure_message :
   image:string -> status:Unix.process_status -> output:string -> string
-
-val record_docker_failure :
-  config:Workspace.config ->
-  meta:keeper_meta ->
-  image:string ->
-  container_kind:Keeper_sandbox_runtime.container_kind ->
-  network_label:string ->
-  status:Unix.process_status ->
-  output:string ->
-  unit

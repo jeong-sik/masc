@@ -113,9 +113,14 @@ type observation =
       ; building : (Workspace_memory_briefing.pass option, string) result
       }
 
+type read_source = World_database | Curator_ledger
+
+val read_source : base_path:string -> (read_source, string) result
+(** Select the Curator only when the World store is absent. A blocked path
+    is a failed observation and must not switch the source of evidence. *)
+
 val observe : base_path:string -> observation
-(** Observe World Memory when its SQLite store exists. Otherwise observe
-    the file-backed Curator ledger. *)
+(** Observe the selected source. Read failures return [Unavailable]. *)
 
 val observe_curator : base_path:string -> observation
 (** Observe only the file-backed Curator ledger. Its generation can be

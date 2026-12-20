@@ -2,13 +2,22 @@ let failure ~failure_class detail =
   Keeper_tool_execution.failure_data ~class_:failure_class ~message:detail
     (`Assoc ["ok", `Bool false; "error", `String detail])
 
-let scrub_fact_for_workspace_reader (fact : World_memory_types.world_fact) =
-  World_memory_types.scrub_fact_for_workspace_reader fact
-;;
+type selector = Inventory | Index | Briefing | Search of string | Detail of string
+
+let selector = function
+  | `Assoc [] -> Some Inventory
+  | `Assoc [ "view", `String "index" ] -> Some Index
+  | `Assoc [ "view", `String "briefing" ] -> Some Briefing
+  | `Assoc [ "query", `String query ] when String.trim query <> "" -> Some (Search query)
+  | `Assoc [ "id", `String id ] when String.trim id <> "" -> Some (Detail id)
+  | _ -> None
+
+(* Both storage backends implement keeper_workspace_memory_read.toml. *)
+let search_limit = 5
 
 let is_shared_workspace_scope scope = not (World_memory_types.is_private_scope scope)
 
-let handle_mvcc ~base_path ~args =
+let handle_mvcc ~base_path selection =
   let ok_data json =
     Keeper_tool_execution.success_data
       (`Assoc [ "ok", `Bool true; "backend", `String "sqlite_wal_mvcc"; "workspace_memory", json ])
@@ -16,8 +25,8 @@ let handle_mvcc ~base_path ~args =
   let err_of e =
     failure ~failure_class:Tool_result.Dependency_unavailable (World_memory_store.error_to_string e)
   in
-  match args with
-  | `Assoc [] ->
+  match selection with
+  | Inventory ->
     (match World_memory_store.read_snapshot ~include_inactive:false ~base_path () with
      | Ok { facts; entries; digest = digest_opt; _ } ->
        let shared_facts =
@@ -42,14 +51,14 @@ let handle_mvcc ~base_path ~args =
               , Option.fold ~none:`Null ~some:World_memory_types.world_digest_to_json digest_opt )
             ])
      | Error e -> err_of e)
-  | `Assoc [ "view", `String "index" ] ->
+  | Index ->
     (match World_memory_store.read_snapshot ~include_inactive:false ~base_path () with
      | Ok { facts; entries; _ } ->
        let shared_facts =
          facts
          |> List.filter (fun (f : World_memory_types.world_fact) ->
               is_shared_workspace_scope f.scope)
-         |> List.map scrub_fact_for_workspace_reader
+         |> List.map World_memory_types.scrub_fact_for_workspace_reader
        in
        ok_data
          (`Assoc
@@ -58,7 +67,7 @@ let handle_mvcc ~base_path ~args =
             ; "index", `List (List.map World_memory_types.index_entry_to_json entries)
             ])
      | Error e -> err_of e)
-  | `Assoc [ "view", `String "briefing" ] ->
+  | Briefing ->
     (match World_memory_store.latest_digest ~base_path with
      | Ok None -> ok_data (`Assoc [ "status", `String "pending"; "briefing", `Null ])
      | Ok (Some digest) ->
@@ -68,8 +77,8 @@ let handle_mvcc ~base_path ~args =
             ; "briefing", World_memory_types.world_digest_to_json digest
             ])
      | Error e -> err_of e)
-  | `Assoc [ "query", `String query ] when String.trim query <> "" ->
-    (match World_memory_store.search_fts ~base_path ~query ~limit:10 with
+  | Search query ->
+    (match World_memory_store.search_fts ~base_path ~query ~limit:search_limit with
      | Ok hits ->
        ok_data
          (`Assoc
@@ -79,7 +88,7 @@ let handle_mvcc ~base_path ~args =
             ; "matches", `List (List.map World_memory_types.search_hit_to_json hits)
             ])
      | Error e -> err_of e)
-  | `Assoc [ "id", `String id ] when String.trim id <> "" ->
+  | Detail id ->
     (match
        World_memory_store.read_fact_with_edges ~include_inactive:false
          ~visible_scope:is_shared_workspace_scope ~base_path ~fact_id:id ()
@@ -88,7 +97,7 @@ let handle_mvcc ~base_path ~args =
      | Ok (Some (fact, _edges)) when not (is_shared_workspace_scope fact.scope) ->
        ok_data (`Assoc [ "found", `Bool false; "id", `String id ])
      | Ok (Some (fact, edges)) ->
-       let scrubbed = scrub_fact_for_workspace_reader fact in
+       let scrubbed = World_memory_types.scrub_fact_for_workspace_reader fact in
        ok_data
          (`Assoc
             [ "found", `Bool true
@@ -96,44 +105,29 @@ let handle_mvcc ~base_path ~args =
             ; "edges", `List (List.map World_memory_types.world_edge_to_json edges)
             ])
      | Error e -> err_of e)
-  | _ ->
-    failure ~failure_class:Tool_result.Policy_rejection
-      "Expected {}, a nonblank query, a nonblank id, or view=index|briefing; use one selector"
+
+let handle_curator ~base_path selection =
+  let module View = Workspace_memory_ledger_view in
+  let read () =
+    match selection with
+    | Inventory -> View.inventory ~base_path ()
+    | Index -> View.summary ~base_path
+    | Briefing -> View.briefing ~base_path ()
+    | Search query -> View.search ~base_path ~query ~limit:search_limit
+    | Detail id -> View.detail ~base_path ~id
+  in
+  match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ read with
+  | Ok json -> Keeper_tool_execution.success_data
+      (`Assoc ["ok", `Bool true; "workspace_memory", json])
+  | Error detail -> failure ~failure_class:Tool_result.Dependency_unavailable detail
 
 let handle ~base_path ~args =
-  if World_memory_store.exists ~base_path
-  then handle_mvcc ~base_path ~args
-  else
-    match args with
-    | `Assoc [] ->
-      (match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-         Workspace_memory_ledger_view.inventory ~base_path ()) with
-       | Ok json -> Keeper_tool_execution.success_data
-           (`Assoc ["ok", `Bool true; "workspace_memory", json])
-       | Error detail -> failure ~failure_class:Tool_result.Dependency_unavailable detail)
-    | `Assoc ["view", `String "index"] ->
-      (match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-         Workspace_memory_ledger_view.summary ~base_path) with
-       | Ok json -> Keeper_tool_execution.success_data
-           (`Assoc ["ok", `Bool true; "workspace_memory", json])
-       | Error detail -> failure ~failure_class:Tool_result.Dependency_unavailable detail)
-    | `Assoc ["view", `String "briefing"] ->
-      (match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-         Workspace_memory_ledger_view.briefing ~base_path ()) with
-       | Ok json -> Keeper_tool_execution.success_data
-           (`Assoc ["ok", `Bool true; "workspace_memory", json])
-       | Error detail -> failure ~failure_class:Tool_result.Dependency_unavailable detail)
-    | `Assoc ["query", `String query] when String.trim query <> "" ->
-      (match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-         Workspace_memory_ledger_view.search ~base_path ~query ~limit:5) with
-       | Ok json -> Keeper_tool_execution.success_data
-           (`Assoc ["ok", `Bool true; "workspace_memory", json])
-       | Error detail -> failure ~failure_class:Tool_result.Dependency_unavailable detail)
-    | `Assoc ["id", `String id] when String.trim id <> "" ->
-      (match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-         Workspace_memory_ledger_view.detail ~base_path ~id) with
-       | Ok json -> Keeper_tool_execution.success_data
-           (`Assoc ["ok", `Bool true; "workspace_memory", json])
-       | Error detail -> failure ~failure_class:Tool_result.Dependency_unavailable detail)
-    | _ -> failure ~failure_class:Tool_result.Policy_rejection
-        "Expected {}, a nonblank query, a nonblank id, or view=index|briefing; use one selector"
+  match selector args with
+  | None ->
+    failure ~failure_class:Tool_result.Policy_rejection
+      "Expected {}, a nonblank query, a nonblank id, or view=index|briefing; use one selector"
+  | Some selection ->
+    match Workspace_memory_ledger.read_source ~base_path with
+    | Ok World_database -> handle_mvcc ~base_path selection
+    | Ok Curator_ledger -> handle_curator ~base_path selection
+    | Error detail -> failure ~failure_class:Tool_result.Dependency_unavailable detail

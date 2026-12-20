@@ -633,13 +633,25 @@ let resolve_briefing_template () =
 let observe_curator ~base_path =
   observe_curator_with_template ~resolve_template:resolve_briefing_template ~base_path
 
+type read_source = World_database | Curator_ledger
+
+let read_source ~base_path =
+  match World_memory_store.presence ~base_path with
+  | Present -> Ok World_database
+  | Absent -> Ok Curator_ledger
+  | Unreadable detail -> Error (World_memory_store.error_to_string (Db_unavailable detail))
+
+let observe_selected ~resolve_template ~base_path =
+  match read_source ~base_path with
+  | Ok World_database -> observe_world_memory ~base_path
+  | Ok Curator_ledger -> observe_curator_with_template ~resolve_template ~base_path
+  | Error detail -> Unavailable detail
+
 let observe_with_briefing_template ~briefing_template ~base_path =
-  if World_memory_store.exists ~base_path then observe_world_memory ~base_path
-  else observe_curator_with_template ~resolve_template:(fun () -> briefing_template) ~base_path
+  observe_selected ~resolve_template:(fun () -> briefing_template) ~base_path
 
 let observe ~base_path =
-  if World_memory_store.exists ~base_path then observe_world_memory ~base_path
-  else observe_curator ~base_path
+  observe_selected ~resolve_template:resolve_briefing_template ~base_path
 
 (* Reconciliation *)
 

@@ -104,10 +104,17 @@ let workspace =
     ; excluded M.Blob_store Tool_blob_store.dirname
     ; excluded M.Sweep_record Tool_blob_maintenance.dirname
     ; excluded M.Other_media_store Keeper_memory_postcard_store.dirname
+    ; excluded M.Other_media_store Keeper_memory_postcard_store.scenes_dirname
     ; excluded M.Other_media_store Attachment_store.dirname
     ; excluded M.Truncated_copies (Common.keeper_runtime_store_dirname Common.Keeper_trajectories)
+      (* Runtime diagnostic logs may carry formatted or truncated previews; no
+         reader resolves blobs from logs/. *)
+    ; excluded M.Truncated_copies Common.logs_dirname
     ; excluded M.Operator_config Config_dir_resolver.config_dirname
     ; excluded M.Repository_mirror Config_dir_resolver.repos_dirname
+      (* Per-Keeper sandbox bundles and git clones; references inside are user
+         or repository text, not MASC tool-blob ownership. *)
+    ; excluded M.Repository_mirror Playground_paths.dirname
     ; finder_metadata
     ; unpublished_writes
     ; M.Names
@@ -123,6 +130,9 @@ let workspace =
     ; no_reference (Board.persisted_filename Board.Reactions)
     ; no_reference (Board.persisted_filename Board.Sub_boards)
     ; no_reference (Board.persisted_filename Board.Votes)
+      (* Records only deletion decision ids and target post/comment/sub-board
+         ids; its [.lock] sidecar matches via [derived]. *)
+    ; no_reference (Board.persisted_filename Board.Deletion)
     ; no_reference Common.auth_dirname
       (* The folder of the persons of a multi-account installation holds their
          logins, keys, Keeper conversations and the homes of their official
@@ -160,6 +170,7 @@ let workspace =
     ; no_reference Goal_measurement.filename
     ; no_reference Goal_verification.verifications_filename
     ; no_reference Goal_verification_run_registry.storage_filename
+    ; no_reference Goal_criterion_review.filename
       (* A request record names the text bodies it stored whole by their
          content address. The sweep counts those references: a body no record
          names any more becomes a candidate. The record also carries the
@@ -170,6 +181,9 @@ let workspace =
     ; no_reference Workspace_verification_store.evidence_body_directory
     ; no_reference Verification_run_registry.storage_filename
     ; no_reference Exact_lane_run_registry.storage_filename
+      (* Exact-lane inputs embed Librarian working contexts, HITL tool inputs,
+         and Board attention requests, which can carry tool blob references. *)
+    ; payload_tree Exact_lane_run_registry.payload_dirname
     ; no_reference Fusion_run_registry.storage_filename
       (* A row names its deliverable by content address only. The bundle goes
          to the checker box and is never put in the blob store: a submission
@@ -190,6 +204,23 @@ let workspace =
     ; no_reference Keeper_external_attention.dirname
     (* External_activity stores metadata and webhook event IDs, not blob handles. *)
     ; no_reference "external-activity.sqlite3"
+    ; no_reference Lane_webhook_ingress_store.database_filename
+    ; no_reference Keeper_fork_store.database_filename
+    ; no_reference Keeper_isolated_walk.forks_dirname
+      (* Operator-owned shared-folder declarations and S3 credentials. *)
+    ; no_reference Keeper_storage.registry_dirname
+      (* Tool results are joined by [execution_id], never inline blob handles;
+         [Attachment_emitted] carries [att_<64hex>] references. *)
+    ; attachment_only Keeper_chat_event_log.events_dirname
+    ; attachment_only Keeper_chat_event_log.turn_events_dirname
+    ; no_reference Keeper_input_marker.file_name
+    ; no_reference Keeper_host_exchange.dirname
+    ; no_reference Common.patchbay_dirname
+    ; no_reference Server_tls_material.tls_dirname
+    ; no_reference Verifier_review_execution.dirname
+    ; no_reference Web_push_file.dir_name
+    ; no_reference Common.connectors_dirname
+    ; no_reference Common.cache_dirname
     ; no_reference Keeper_identity_tools.identity_dirname
     ; no_reference Keeper_efficiency.cache_dirname
     ; no_reference Keeper_volume_repair.store_dirname

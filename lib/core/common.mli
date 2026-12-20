@@ -27,6 +27,16 @@ val current_tasks_dirname : string
 val logs_dirname : string
 (** Runtime log directory under the MASC state root. *)
 
+val cache_dirname : string
+(** Ephemeral host render/cache directory under the MASC state root. *)
+
+val patchbay_dirname : string
+(** Patchbay receipt, walk-answer, walk-receipt, and walk-run directory under
+    the MASC state root. *)
+
+val connectors_dirname : string
+(** Directory holding per-channel connector state under the MASC state root. *)
+
 val owner_lease_dirname : string
 (** Directory beside [<base_path>/.masc] that holds the BasePath owner lease
     when no lease root is configured. Value is [".masc-owner"]. *)

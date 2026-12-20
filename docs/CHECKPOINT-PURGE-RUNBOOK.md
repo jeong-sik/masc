@@ -87,7 +87,7 @@ purge again.
 
    ```sh
    masc-checkpoint-purge --keeper <keeper-name> --base <base-path> --apply
-   # backup: {runtime-root}/backups-checkpoint-purge-<trace>-<ts>Z
+   # backup: <base-path>/artifacts/checkpoint-purge-backups/backups-checkpoint-purge-<trace>-<ts>Z
    ```
 4. **Verify fixpoint.** Re-run the dry-run; expect `+0.0%` and zero rule
    counts.

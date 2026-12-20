@@ -12,10 +12,11 @@ let ( let* ) = Result.bind
 let empty = { selected_version_id = None; versions = [] }
 
 let dirname = "memory-postcards"
+let scenes_dirname = "memory-scenes"
 
 let media_scope ~base_path ~keeper ~collection ~memory_id =
   let root = Common.masc_dir_from_base_path ~base_path in
-  let name = match collection with Postcards -> dirname | Scenes -> "memory-scenes" in
+  let name = match collection with Postcards -> dirname | Scenes -> scenes_dirname in
   let directory = Filename.concat (Filename.concat root name) keeper in
   { root; directory; database = Filename.concat directory "editions.sqlite3"; memory_id; collection }
 

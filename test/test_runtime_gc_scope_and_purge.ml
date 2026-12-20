@@ -1,0 +1,306 @@
+open Alcotest
+
+module Workspace = Masc.Workspace
+module Shutdown = Masc.Keeper_shutdown_types
+module B = Tool_blob_store
+module O = Tool_output
+module M = Tool_blob_maintenance
+module S = Tool_blob_sweep
+module Att = Attachment_store
+module Board = Masc_board_handlers.Board_paths
+
+let scope = Server_tool_blob_scope.scope
+
+let write path text =
+  Fs_compat.mkdir_p (Filename.dirname path);
+  Fs_compat.save_file path text
+;;
+
+let gif_with_rgb r g b =
+  Printf.sprintf
+    "GIF89a\x01\x00\x01\x00\x80\x00\x00%c%c%c\xff\xff\xff\x00\x00\x00\x21\xf9\x04\x01\x00\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00\x3b"
+    (Char.chr r)
+    (Char.chr g)
+    (Char.chr b)
+;;
+
+let with_temp_root prefix f =
+  Adopted_workspace.with_adopted None @@ fun () ->
+  Eio_main.run @@ fun _env ->
+  let base_path = Filename.temp_dir prefix "" |> Unix.realpath in
+  Config_dir_resolver.reset ();
+  Fun.protect
+    ~finally:(fun () ->
+      Config_dir_resolver.reset ();
+      Fs_compat.remove_tree base_path)
+    (fun () ->
+      Fs_compat.mkdir_p (Common.masc_dir_from_base_path ~base_path);
+      f base_path)
+;;
+
+let with_base_path prefix f =
+  with_temp_root prefix @@ fun base_path ->
+  let config = Workspace.default_config base_path in
+  let (_ : string) = Workspace.init config ~agent_name:None in
+  let resolved_base = config.Workspace.base_path in
+  Fs_compat.mkdir_p
+    (Filename.dirname
+       (Config_dir_resolver.runtime_toml_path_for_base_path
+          ~base_path:resolved_base));
+  f config resolved_base
+;;
+
+let test_scope_classifies_all_added_root_entries () =
+  with_temp_root "gc-scope-roots-" @@ fun base_path ->
+  let masc_dir = Common.masc_dir_from_base_path ~base_path in
+  let files =
+    [ Masc.Lane_webhook_ingress_store.database_filename
+    ; Masc.Lane_webhook_ingress_store.database_filename ^ Common.sqlite_wal_suffix
+    ; Keeper_fork_store.database_filename
+    ; Keeper_fork_store.database_filename ^ Common.sqlite_shm_suffix
+    ; Masc.Goal_criterion_review.filename
+    ; Masc.Goal_criterion_review.filename ^ Common.recovery_mirror_suffix
+    ; Board.persisted_filename Board.Deletion
+    ; Board.persisted_filename Board.Deletion ^ File_lock_eio.lock_suffix
+    ; Masc.Keeper_input_marker.file_name
+    ]
+  in
+  let dirs =
+    [ Masc.Keeper_isolated_walk.forks_dirname
+    ; Masc.Keeper_storage.registry_dirname
+    ; Common.logs_dirname
+    ; Masc.Exact_lane_run_registry.payload_dirname
+    ; Masc.Keeper_chat_event_log.events_dirname
+    ; Masc.Keeper_chat_event_log.turn_events_dirname
+    ; Masc.Keeper_memory_postcard_store.scenes_dirname
+    ; Masc.Keeper_host_exchange.dirname
+    ; Common.patchbay_dirname
+    ; Playground_paths.dirname
+    ; Server_tls_material.tls_dirname
+    ; Masc.Verifier_review_execution.dirname
+    ; Web_push_file.dir_name
+    ; Common.connectors_dirname
+    ; Common.cache_dirname
+    ]
+  in
+  List.iter (fun name -> write (Filename.concat masc_dir name) "") files;
+  List.iter (fun name -> Fs_compat.mkdir_p (Filename.concat masc_dir name)) dirs;
+  match M.unclassified_entries ~base_path scope with
+  | Ok entries ->
+    check
+      (list string)
+      "all added active roots and derived sidecars are classified"
+      []
+      (List.map M.unclassified_entry_to_string entries)
+  | Error err -> fail (M.error_to_string err)
+;;
+
+let test_exact_lane_payloads_keep_tool_blobs_live () =
+  with_temp_root "gc-scope-exact-payloads-" @@ fun base_path ->
+  let store = B.create ~base_path in
+  let (O.Stored live) = B.put store ~bytes:"exact lane live blob" ~mime:"text/plain" in
+  let (O.Stored _orphan) = B.put store ~bytes:"exact lane orphan blob" ~mime:"text/plain" in
+  let masc_dir = Common.masc_dir_from_base_path ~base_path in
+  let payload_path =
+    List.fold_left
+      Filename.concat
+      masc_dir
+      [ Masc.Exact_lane_run_registry.payload_dirname; "run-1"; "input-abc.json" ]
+  in
+  write
+    payload_path
+    (Yojson.Safe.to_string
+       (`Assoc [ "output_ref", `String (O.encode_for_agent_core (O.Stored live)) ]));
+  match S.observe ~base_path ~scope with
+  | Error err -> fail (S.error_to_string err)
+  | Ok report ->
+    check (list string) "no unclassified entries" [] report.S.unclassified;
+    check int "live blob in exact-lane payload is protected" 1 report.S.live_digests;
+    check int "both blobs observed" 2 report.S.blobs;
+    check int "only orphan becomes candidate" 1 report.S.candidates
+;;
+
+let test_chat_and_turn_events_protect_attachments_without_blob_parse () =
+  with_temp_root "gc-scope-event-attachments-" @@ fun base_path ->
+  let store = Att.create ~base_path in
+  let m_chat =
+    Att.put
+      ~origin:Att.User_upload
+      ~created_by:"op"
+      ~retention:Att.Durable
+      store
+      ~bytes:(gif_with_rgb 255 0 0)
+    |> Result.get_ok
+  in
+  let m_turn =
+    Att.put
+      ~origin:Att.User_upload
+      ~created_by:"op"
+      ~retention:Att.Durable
+      store
+      ~bytes:(gif_with_rgb 0 255 0)
+    |> Result.get_ok
+  in
+  let m_orphan =
+    Att.put
+      ~origin:Att.User_upload
+      ~created_by:"op"
+      ~retention:Att.Durable
+      store
+      ~bytes:(gif_with_rgb 0 0 255)
+    |> Result.get_ok
+  in
+  let masc_dir = Common.masc_dir_from_base_path ~base_path in
+  let chat_log =
+    List.fold_left
+      Filename.concat
+      masc_dir
+      [ Masc.Keeper_chat_event_log.events_dirname; "k1"; "op1.jsonl" ]
+  in
+  let turn_log =
+    List.fold_left
+      Filename.concat
+      masc_dir
+      [ Masc.Keeper_chat_event_log.turn_events_dirname; "k1"; "t1.jsonl" ]
+  in
+  write
+    chat_log
+    (Printf.sprintf
+       "{\"type\":\"text_delta\",\"text\":\"[masc:blob \"}\n\
+        {\"type\":\"attachment_emitted\",\"attachment_id\":\"%s\"}\n"
+       m_chat.Att.id);
+  write
+    turn_log
+    (Printf.sprintf
+       "{\"type\":\"attachment_emitted\",\"attachment_id\":\"%s\"}\n"
+       m_turn.Att.id);
+  (match S.observe ~base_path ~scope with
+   | Error err -> fail (S.error_to_string err)
+   | Ok report ->
+     check (list string) "event logs stay classified cleanly" [] report.S.unclassified);
+  match S.scan_attachment_reachability ~base_path ~scope with
+  | Error err -> fail err
+  | Ok reach ->
+    check int "total attachment blobs" 3 reach.S.total_blobs;
+    check bool "chat event attachment stays live" true
+      (Set_util.StringSet.mem m_chat.Att.sha256 reach.S.live_sha256s);
+    check bool "turn event attachment stays live" true
+      (Set_util.StringSet.mem m_turn.Att.sha256 reach.S.live_sha256s);
+    check bool "orphan attachment is unreferenced" true
+      (Set_util.StringSet.mem m_orphan.Att.sha256 reach.S.unreferenced_sha256s)
+;;
+
+let test_purge_cleans_config_keeper_sidecars_and_preserves_dotted_sibling () =
+  with_base_path "purge-config-sidecars-" @@ fun config base_path ->
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let purged = "foo" in
+  let sibling = "foo.bar" in
+  let purged_files =
+    [ purged ^ ".toml"
+    ; purged ^ ".toml.lock"
+    ; purged ^ ".memory-epoch.json"
+    ; purged ^ ".memory-epoch.json.lock"
+    ; purged ^ ".librarian-range-commit.json"
+    ; purged ^ ".librarian-range-commit.json.lock"
+    ; purged ^ ".librarian-range-commit.json.rejected-1700000000"
+    ; purged ^ ".memory-current.json.rejected-1700000000-1"
+    ; purged ^ ".canonical-turns.db"
+    ; purged ^ ".canonical-turns.db-wal"
+    ; purged ^ ".canonical-turns.db-shm"
+    ; purged ^ ".canonical-turns.db-journal"
+    ; purged ^ ".canonical-turns.db.lock"
+    ; purged ^ ".turn-boundaries.jsonl"
+    ; purged ^ ".memory-admission.json.lock"
+    ; purged ^ ".memory-os-aggregate.lock"
+    ; purged ^ ".working-context.json.lock"
+    ; purged ^ ".compaction.db.lock"
+    ]
+    |> List.map (Filename.concat keepers_dir)
+  in
+  let purged_vision = Filename.concat keepers_dir (purged ^ ".vision") in
+  let sibling_files =
+    [ sibling ^ ".toml"
+    ; sibling ^ ".toml.lock"
+    ; sibling ^ ".memory-epoch.json"
+    ; sibling ^ ".librarian-range-commit.json"
+    ; sibling ^ ".turn-boundaries.jsonl"
+    ]
+    |> List.map (Filename.concat keepers_dir)
+  in
+  let sibling_vision = Filename.concat keepers_dir (sibling ^ ".vision") in
+  List.iter (fun path -> write path "data") purged_files;
+  write (Filename.concat purged_vision "frame.png") "img";
+  List.iter (fun path -> write path "keep") sibling_files;
+  write (Filename.concat sibling_vision "keep.png") "img";
+  (match
+     Server_dashboard_http_delete_actions.For_testing.purge_keeper_artifacts
+       config
+       ~keeper_name:purged
+       ~remove_configuration:true
+       { Shutdown.requested_name = purged }
+   with
+   | Ok () -> ()
+   | Error detail -> failf "purge failed: %s" detail);
+  List.iter
+    (fun path -> check bool (path ^ " removed") false (Sys.file_exists path))
+    (purged_vision :: purged_files);
+  List.iter
+    (fun path -> check bool (path ^ " preserved") true (Sys.file_exists path))
+    (sibling_vision :: sibling_files)
+;;
+
+let test_configuration_removal_cleans_manifest_lock () =
+  with_base_path "config-removal-lock-" @@ fun config base_path ->
+  Eio.Switch.run @@ fun sw ->
+  (match Masc.Keeper_owner_registry.install_from_store ~sw ~operation_runner:None config with
+   | Ok _ -> ()
+   | Error error -> fail (Masc.Keeper_owner_registry.install_error_to_string error));
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let keeper_name = "declared-only" in
+  let manifest_path = Filename.concat keepers_dir (keeper_name ^ ".toml") in
+  let lock_path = manifest_path ^ File_lock_eio.lock_suffix in
+  write manifest_path "[keeper]\nautoboot = false\n";
+  match
+    Masc.Keeper_configuration_removal.submit
+      ~config
+      ~keeper_name
+      ~actor:"operator"
+      ~cleanup:(fun _ -> Ok ())
+  with
+  | Error error -> fail (Masc.Keeper_configuration_removal.error_to_string error)
+  | Ok receipt ->
+    check bool "receipt reached Removed" true
+      (receipt.Masc.Keeper_configuration_removal.state = Masc.Keeper_configuration_removal.Removed);
+    check bool "manifest removed" false (Sys.file_exists manifest_path);
+    check bool "manifest lock removed" false (Sys.file_exists lock_path)
+;;
+
+let () =
+  run
+    "runtime_gc_scope_and_purge"
+    [ ( "tool_blob_scope"
+      , [ test_case
+            "classifies all added active roots and derived sidecars"
+            `Quick
+            test_scope_classifies_all_added_root_entries
+        ; test_case
+            "exact-lane payloads keep referenced tool blobs live"
+            `Quick
+            test_exact_lane_payloads_keep_tool_blobs_live
+        ; test_case
+            "chat and turn event logs protect attachments without blob parsing"
+            `Quick
+            test_chat_and_turn_events_protect_attachments_without_blob_parse
+        ] )
+    ; ( "keeper_purge"
+      , [ test_case
+            "cleans config/keepers sidecars and preserves dotted sibling"
+            `Quick
+            test_purge_cleans_config_keeper_sidecars_and_preserves_dotted_sibling
+        ; test_case
+            "configuration removal removes manifest lock on Removed"
+            `Quick
+            test_configuration_removal_cleans_manifest_lock
+        ] )
+    ]
+;;

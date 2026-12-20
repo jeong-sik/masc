@@ -49,7 +49,9 @@ Options:
   --no-clear-tool-results  keep ToolResult payloads
   -h, --help               print this help
 
-The runtime root is {workspace}/.masc. Backups are stored in it.
+The runtime root is {workspace}/.masc. Backups are stored outside it under
+{workspace}/artifacts/checkpoint-purge-backups/ so they never block tool-blob
+sweep classification.
 
 --apply requires the keeper to be stopped (masc_keeper_down); a live keeper
 overwrites the purge on its next save. It also requires that no server owns
@@ -167,10 +169,13 @@ let print_report ~keeper_name ~trace ~checkpoint_path computed =
   | Writer.No_log -> print_endline "turn log: none"
   | Writer.Named_below below -> Printf.printf "turn log: names the messages below %d\n" below
 
-let install ~session_dir ~trace ~runtime_root computed =
+let install ~base_path ~session_dir ~trace computed =
+  let backup_root =
+    Filename.concat (Filename.concat base_path "artifacts") "checkpoint-purge-backups"
+  in
   let backup_dir =
     Filename.concat
-      runtime_root
+      backup_root
       (Printf.sprintf "backups-checkpoint-purge-%s-%s" trace (timestamp_utc ()))
   in
   (* The head and the objects it names, as the session holds them: copying
@@ -179,7 +184,7 @@ let install ~session_dir ~trace ~runtime_root computed =
      Store.back_up_canonical
        ~session_dir
        ~session_id:trace
-       ~ownership_root:runtime_root
+       ~ownership_root:base_path
        ~backup_dir
        ~content:computed.source_ref.sha256
    with
@@ -394,7 +399,7 @@ let () =
           (Agent_core.Checkpoint.to_string computed.checkpoint)
           (Agent_core.Checkpoint.to_string computed.purged)
       then print_endline "nothing to purge: the checkpoint is left as it is"
-      else install ~session_dir ~trace ~runtime_root computed
+      else install ~base_path ~session_dir ~trace computed
     in
     match
       Masc.Keeper_turn_log_reset.run

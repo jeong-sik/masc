@@ -33,6 +33,8 @@ type error =
   | Conflict of string
 val error_to_string : error -> string
 val authority : Masc_domain.completion_authority
+val filename : string
+(** ["goal_criterion_reviews.json"], directly under [.masc]. *)
 val path : Workspace_utils.config -> string
 val load : Workspace_utils.config -> (record list, error) result
 val current_for_goal : record list -> Goal_store.goal -> record option

@@ -13,6 +13,9 @@ type kind = Guest | Fork | Patch
 type walk_base = private string
 type resolved_walk_base
 
+val forks_dirname : string
+(** ["keeper-fork-walks"], directly under [.masc]. *)
+
 val base : root -> walk_id:string -> (walk_base, string) result
 val leftover_walk_bases : root -> (walk_base list, string) result
 val throwaway_keeper_name : kind -> walk_base -> string

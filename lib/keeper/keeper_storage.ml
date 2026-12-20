@@ -365,6 +365,8 @@ let overlaps_config config path stat =
   | None -> false
 ;;
 
+let registry_dirname = "storage"
+
 (* This is the server's own directory, separate from both the Docker config
    mount and the Keeper exchange folders. Reads never provision it. *)
 let with_registry ~base_path ~create ~absent run =
@@ -372,7 +374,7 @@ let with_registry ~base_path ~create ~absent run =
   try
     let root = Common.masc_dir_from_base_path ~base_path:(Unix.realpath base_path) in
     if not (owned_dir (Unix.lstat root)) then Error Registry_unavailable else
-    let registry = Filename.concat root "storage" in
+    let registry = Filename.concat root registry_dirname in
     if create then (
       match Unix.mkdir registry 0o700 with
       | () -> Keeper_fs_durable_directory.fsync_directory root
@@ -917,7 +919,7 @@ let presets ?home_dir ?xdg_data_home ?external_roots ~base_path () =
     let root_stat = Unix.lstat root in
     if not (owned_dir root_stat) then Error Registry_unavailable else
     let config = config_directory ~base_path in
-    let registry = Filename.concat root "storage" in
+    let registry = Filename.concat root registry_dirname in
     let* folders =
       match Unix.lstat registry with
       | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok []

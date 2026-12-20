@@ -49,13 +49,15 @@ let private_directory path =
   let st = Unix.lstat path in
   st.st_kind = Unix.S_DIR && st.st_uid = Unix.geteuid () && st.st_perm land 0o077 = 0
 
+let dirname = "keeper-exchange"
+
 let prepare ~base_path ~keeper =
   if Result.is_error (Keeper_id.Keeper_name.of_string keeper) then Error Invalid_name else
   Systhread_host.run ~label:__FUNCTION__ @@ fun () ->
   try
   let base_path = Unix.realpath base_path in
   let root = Common.masc_dir_from_base_path ~base_path in
-  let rooms = Filename.concat root "keeper-exchange" in
+  let rooms = Filename.concat root dirname in
   let directory = Filename.concat rooms keeper in
     let root_stat = Unix.lstat root in
     if root_stat.st_kind = Unix.S_DIR && root_stat.st_uid = Unix.geteuid ()
@@ -270,7 +272,7 @@ let send_private t ~name ~content =
   | Some fs ->
     try
       Eio.Path.with_open_dir Eio.Path.(fs / t.root) @@ fun state ->
-      with_private_child state "keeper-exchange" @@ fun exchange ->
+      with_private_child state dirname @@ fun exchange ->
       with_private_child exchange t.keeper @@ fun room ->
       with_private_child room "from-keeper" @@ fun outbox ->
       let held = Eio.Path.stat ~follow:true outbox in

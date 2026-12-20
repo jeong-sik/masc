@@ -557,21 +557,104 @@ let purge_keeper_identity_and_secrets config keeper_name =
        Ok ())
 ;;
 
+(* Exact per-Keeper sidecars in [config/keepers/] that sit outside the
+   typed artifact plan or are leftover locks/quarantine files. Matching is by
+   exact [keeper_name ^ suffix] (or [Keeper_memory_os_current.rejected_base]
+   against those exact bases), never by arbitrary prefix, because keeper names
+   may contain dots (e.g. purging [foo] must never touch [foo.bar.*]).
+   [<keeper>.toml.lock] is intentionally excluded here so each manifest lock
+   holder unlinks it only after releasing the lock. *)
+let keeper_config_sidecar_base_suffixes =
+  [ Keeper_librarian_context.filename_suffix
+  ; Keeper_librarian_context_recall.filename_suffix
+  ; Keeper_memory_os_current_layout.suffix
+  ; Keeper_memory_source_current.suffix
+  ; Keeper_memory_os_events.suffix
+  ; Librarian_log_store.suffix
+  ; Librarian_log_store.archive_suffix
+  ; Keeper_memory_digest.suffix
+  ; Keeper_memory_search_index.db_suffix
+  ; Keeper_compaction.db_suffix
+  ; Keeper_canonical_turn_store.db_suffix
+  ; ".memory-epoch.json"
+  ; ".librarian-range-commit.json"
+  ; ".turn-boundaries.jsonl"
+  ]
+;;
+
+let keeper_config_sidecar_exact_suffixes =
+  let lock = File_lock_eio.lock_suffix in
+  let base_locks =
+    List.map (fun suffix -> suffix ^ lock) keeper_config_sidecar_base_suffixes
+  in
+  Keeper_vision_tool.vision_store_suffix
+  :: ".memory-epoch.json"
+  :: ".librarian-range-commit.json"
+  :: ".turn-boundaries.jsonl"
+  :: ".memory-admission.json.lock"
+  :: ".memory-os-aggregate.lock"
+  :: Librarian_writer.lock_suffix
+  :: base_locks
+  |> List.sort_uniq String.compare
+;;
+
+let is_keeper_config_sidecar_entry ~keeper_name entry =
+  let exact_names =
+    List.map (fun suffix -> keeper_name ^ suffix) keeper_config_sidecar_exact_suffixes
+  in
+  let base_names =
+    List.map (fun suffix -> keeper_name ^ suffix) keeper_config_sidecar_base_suffixes
+  in
+  if List.exists (String.equal entry) exact_names
+  then true
+  else (
+    let candidate =
+      match Filename.chop_suffix_opt ~suffix:File_lock_eio.lock_suffix entry with
+      | Some base -> base
+      | None -> entry
+    in
+    match Keeper_memory_os_current.rejected_base candidate with
+    | Some base -> List.exists (String.equal base) base_names
+    | None -> false)
+;;
+
+let list_dir_entries_or_empty ~label dir =
+  try
+    Eio_guard.run_in_systhread ~label (fun () ->
+      match Unix.opendir dir with
+      | handle ->
+        Fun.protect
+          ~finally:(fun () -> Unix.closedir handle)
+          (fun () ->
+             let rec read acc =
+               match Unix.readdir handle with
+               | "." | ".." -> read acc
+               | name -> read (name :: acc)
+               | exception End_of_file -> Ok (List.rev acc)
+             in
+             read [])
+      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok [])
+  with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn -> Error (path_error "readdir" dir exn)
+;;
+
+let cleanup_keeper_config_sidecars ~keepers_dir ~keeper_name =
+  match list_dir_entries_or_empty ~label:"keeper-purge-config-sidecars" keepers_dir with
+  | Error _ as error -> error
+  | Ok entries ->
+    let targets =
+      entries
+      |> List.filter (is_keeper_config_sidecar_entry ~keeper_name)
+      |> List.sort_uniq String.compare
+      |> List.map (Filename.concat keepers_dir)
+    in
+    remove_paths_strict targets
+;;
+
 let purge_keeper_root_logs config keeper_name =
   let root = Keeper_fs.keeper_dir config in
-  let entries =
-    try Eio_guard.run_in_systhread ~label:"keeper-purge-log-inventory"
-      (fun () -> match Unix.opendir root with
-        | dir -> Fun.protect ~finally:(fun () -> Unix.closedir dir) (fun () ->
-            let rec read acc = match Unix.readdir dir with
-              | "." | ".." -> read acc
-              | name -> read (name :: acc)
-              | exception End_of_file -> Ok (List.rev acc) in
-            read [])
-        | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok []) with
-    | Eio.Cancel.Cancelled _ as exn -> raise exn
-    | exn -> Error (path_error "readdir" root exn)
-  in
+  let entries = list_dir_entries_or_empty ~label:"keeper-purge-log-inventory" root in
   let belongs_to_keeper basename =
     Keeper_runtime_root_entry.classify_basename basename
     |> List.exists (function
@@ -837,10 +920,21 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
             | Agent_artifact_bundle _ -> ());
            (match (match artifact with
              | Keeper_configuration_artifact ->
-               Runtime.with_manifest_config_lock ~manifest_path:path
-                 ~runtime_config_path:(Config_dir_resolver.runtime_toml_path_for_base_path
-                   ~base_path:config.Workspace.base_path)
-                 (fun () -> remove_path_strict path)
+               let lock_path = path ^ File_lock_eio.lock_suffix in
+               (match
+                  Runtime.with_manifest_config_lock ~manifest_path:path
+                    ~runtime_config_path:(Config_dir_resolver.runtime_toml_path_for_base_path
+                      ~base_path:config.Workspace.base_path)
+                    (fun () -> remove_path_strict path)
+                with
+                | Error _ as error -> error
+                | Ok outcome ->
+                  (* Notify roster change as soon as the manifest is gone so a
+                     retryable lockfile unlink error never suppresses it. *)
+                  (match outcome with
+                   | Path_removed -> Keeper_row_broadcast.roster_changed ()
+                   | Path_absent -> ());
+                  Result.map (fun _ -> outcome) (remove_path_strict lock_path))
              | Keeper_chat_store_artifact ->
                Keeper_discord_passive_inbox.purge ~base_path:config.Workspace.base_path
                  ~keeper_name ~remove_transcript:(fun () ->
@@ -868,9 +962,9 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
                | Keeper_runtime_directory_artifact ->
                  Keeper_fs.invalidate_dir path
                | Keeper_configuration_artifact ->
-                 (match outcome with
-                  | Path_removed -> Keeper_row_broadcast.roster_changed ()
-                  | Path_absent -> ())
+                 (* Broadcast already fired right after manifest removal,
+                    before releasing and unlinking the manifest lockfile. *)
+                 ()
                | Keeper_metrics_store_artifact
                | Keeper_root_logs_artifact
                | Keeper_memory_current_artifact
@@ -907,8 +1001,9 @@ let purge_keeper_artifacts config ~keeper_name ~remove_configuration context =
       let keepers_dir =
         Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.Workspace.base_path
       in
-      Keeper_canonical_turn_store.delete_store ~keepers_dir ~keeper_id:keeper_name
-      |> Result.map_error Keeper_canonical_turn_store.store_error_to_string
+      (match Keeper_canonical_turn_store.delete_store ~keepers_dir ~keeper_id:keeper_name with
+       | Error err -> Error (Keeper_canonical_turn_store.store_error_to_string err)
+       | Ok () -> cleanup_keeper_config_sidecars ~keepers_dir ~keeper_name)
   in
   let keepers_dir =
     Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.Workspace.base_path

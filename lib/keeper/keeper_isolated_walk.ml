@@ -7,14 +7,16 @@ type kind = Guest | Fork | Patch
 
 type walk_base = string
 
+let forks_dirname = "keeper-fork-walks"
+
 let walks_dir = function
   | Forks {base_path} ->
-    Ok (Filename.concat (Common.masc_dir_from_base_path ~base_path) "keeper-fork-walks")
+    Ok (Filename.concat (Common.masc_dir_from_base_path ~base_path) forks_dirname)
   (* Under the Patchbay's own records, never under a Keeper's
      folder: a patch walk writes nothing its host Keeper keeps. *)
   | Patch_walks {base_path} ->
     Ok (Filename.concat
-          (Filename.concat (Common.masc_dir_from_base_path ~base_path) "patchbay")
+          (Filename.concat (Common.masc_dir_from_base_path ~base_path) Common.patchbay_dirname)
           "walk-runs")
   | Slack_guests {base_path; keeper_name} ->
     Keeper_id.Keeper_name.of_string keeper_name

@@ -15,6 +15,9 @@ type error =
       (** Publication cannot be confirmed at the requested location. *)
   | Storage_error of Keeper_storage.error
 
+val dirname : string
+(** ["keeper-exchange"], directly under [.masc]. *)
+
 val valid_component : string -> bool
 (** Single file name syntax. The transfer operations also reject names
     reserved by the host for unpublished writes. *)

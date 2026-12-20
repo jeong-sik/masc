@@ -114,7 +114,7 @@ let plan_read ~config ~(meta : keeper_meta) ~args captured =
         }
     | Some { declaration; named } ->
       let workspace_root =
-        Keeper_sandbox_remote.keeper_root ~remote_root:declaration.remote_root ~keeper_name:meta.name in
+        Keeper_sandbox_remote.openssh_keeper_root declaration ~keeper_name:meta.name in
       Ok
         { named
         ; workspace_root = Some workspace_root

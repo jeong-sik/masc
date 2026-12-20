@@ -37,11 +37,13 @@ type host_mount_alias =
 
 val project_host_mount_aliases :
   aliases:host_mount_alias list -> string -> string
-(** If [path] is absolute and, after lexical normalization, equals or lies
-    below an alias's [container_root] (ignoring blank, relative, or ["/"]
-    roots on either side), rewrite that prefix to the alias's [host_root] so
-    host symlink resolution and existence checks inspect the real mounted
-    tree. Relative paths and non-matching paths are returned unchanged. *)
+(** If [path] is absolute and its raw path begins with an alias's
+    [container_root] without stepping above [container_root] via [..]
+    (ignoring blank, relative, or ["/"] roots on either side), rewrite that
+    prefix to the alias's [host_root] while preserving [..] segments in the
+    suffix so {!resolve_path} resolves host symlinks before applying [..].
+    Relative paths, paths that escape [container_root] at any prefix, and
+    non-matching paths are returned unchanged. *)
 
 val validate_path :
   ?workdir:string ->

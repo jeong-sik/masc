@@ -14,10 +14,21 @@ let normalize_path ?base_dir path =
   in
   Masc_exec.Path_scope.lexical_normalize_abs abs
 
-(** Resolve symlinks in the existing prefix of a path and then append the
-    remaining missing path segments lexically. *)
+(** Resolve symlinks in the existing prefix of a path before collapsing
+    remaining '.' and '..' segments lexically, so [<symlink>/..] follows the
+    symlink target before stepping to its parent. *)
 let resolve_path ?base_dir path =
-  let abs = normalize_path ?base_dir path in
+  let abs =
+    if Filename.is_relative path then
+      let base =
+        match base_dir with
+        | Some dir -> dir
+        | None -> Config_dir_resolver.current_working_dir ()
+      in
+      Filename.concat base path
+    else
+      path
+  in
   Fs_compat.realpath_lenient abs |> normalize_path
 
 (** Check whether [path] is exactly [dir] or a descendant of [dir]. *)
@@ -61,6 +72,27 @@ type host_mount_alias =
   ; host_root : string
   }
 
+let split_nonempty_segments path =
+  String.split_on_char '/' path
+  |> List.filter (fun seg -> not (String.equal seg ""))
+
+let rec drop_prefix_segments prefix segs =
+  match prefix, segs with
+  | [], rest -> Some rest
+  | p :: prest, s :: srest when String.equal p s -> drop_prefix_segments prest srest
+  | _ :: _, ([] | _ :: _) -> None
+
+let suffix_stays_within_root segs =
+  let rec loop depth = function
+    | [] -> true
+    | ("." | "") :: rest -> loop depth rest
+    | ".." :: rest ->
+      let next = depth - 1 in
+      next >= 0 && loop next rest
+    | _ :: rest -> loop (depth + 1) rest
+  in
+  loop 0 segs
+
 let project_host_mount_alias (alias : host_mount_alias) path =
   let raw_container = String.trim alias.container_root in
   let raw_host = String.trim alias.host_root in
@@ -77,17 +109,14 @@ let project_host_mount_alias (alias : host_mount_alias) path =
     if String.equal container_root "/" || String.equal host_root "/"
     then None
     else
-      let lexical = Masc_exec.Path_scope.lexical_normalize_abs path in
-      if String.equal lexical container_root
-      then Some host_root
-      else if String.starts_with ~prefix:(container_root ^ "/") lexical
-      then (
-        let prefix_len = String.length container_root + 1 in
-        let suffix =
-          String.sub lexical prefix_len (String.length lexical - prefix_len)
-        in
-        Some (Filename.concat host_root suffix))
-      else None
+      let container_segs = split_nonempty_segments container_root in
+      let path_segs = split_nonempty_segments path in
+      match drop_prefix_segments container_segs path_segs with
+      | None -> None
+      | Some suffix_segs ->
+        if not (suffix_stays_within_root suffix_segs)
+        then None
+        else Some (List.fold_left Filename.concat host_root suffix_segs)
 
 let project_host_mount_aliases ~aliases path =
   match aliases with

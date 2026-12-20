@@ -7,6 +7,8 @@ import { observerHeaders } from '../fixtures/observer/headers.ts'
 import { toolSeriesGqlBody, toolSeriesStreamBody } from '../src/test-support/tool-series-graphql.ts'
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { once, EventEmitter } from 'node:events'
+import { legendValueText } from '../src/components/primitives/uplot-legend.ts'
 
 const appUrl = process.env.TOOL_SERIES_APP_URL
 if (!appUrl) throw new Error('TOOL_SERIES_APP_URL is required')
@@ -57,7 +59,7 @@ function answerGraphql(route) {
   const failures = sinceHours === 24 ? 1 : sinceHours === 168 ? 4 : 7
   const until = sinceHours === 24 ? liveMetrics.generated_at - 1 : undefined
   const response = toolSeriesGqlBody(route.request().url(), 24, failures, 2, 10, until)
-  snapshots.set(sinceHours, response.data.toolSeries.total.failureCount)
+  snapshots.set(sinceHours, response.data.toolSeries)
   return json(route, response)
 }
 
@@ -72,7 +74,8 @@ function openEventStream(response, headers) {
   })
   response.flushHeaders()
 }
-let metricStream
+const connections = new EventEmitter()
+const active = new Set()
 const streamServer = createServer((request, response) => {
   const url = new URL(request.url, 'http://stream-server')
   if (url.pathname === '/api/v1/auth/events') {
@@ -84,8 +87,9 @@ const streamServer = createServer((request, response) => {
     }
     openEventStream(response, {})
     requests.push({ transport: 'stream', ...Object.fromEntries(url.searchParams) })
-    metricStream = response
-    response.write(`data: ${JSON.stringify(liveMetrics)}\n\n`)
+    active.add(response)
+    response.once('close', () => active.delete(response))
+    connections.emit('connected')
   } else {
     response.writeHead(404).end()
   }
@@ -146,23 +150,56 @@ try {
       && request.utc_offset_min === String(SEOUL_OFFSET_MIN))
   }
 
-  async function waitForMetrics(failures) {
+  // Read uPlot's actual point. The subtitle comes from a different path
+  // and could advance even when setData never updates the chart.
+  async function waitForMetrics(failures, callsAtStart, failuresAtStart) {
     await chart.getByText(new RegExp(`실패 ${failures} · p95`)).waitFor({ timeout: 20_000 })
     await canvas.waitFor({ timeout: 20_000 })
+    await page.mouse.move(0, 0)
+    await chart.locator('.u-over').hover({ position: { x: 1, y: 1 } })
+    for (const [label, amount] of [['도구 호출 수', callsAtStart], ['실패 수', failuresAtStart]]) {
+      const value = chart.locator('.u-legend .u-series').filter({ hasText: label }).locator('.u-value')
+      const expected = legendValueText(amount, undefined)
+      await value.filter({ hasText: new RegExp(`^${expected}$`) }).waitFor({ timeout: 10_000 })
+    }
+    await page.mouse.move(0, 0)
   }
 
-  await badge.filter({ hasText: 'LIVE SSE (tool-metrics)' }).waitFor({ timeout: 20_000 })
-  await waitForMetrics(liveMetrics.total.failure_count)
+  async function checkSnapshot(hours) {
+    const snapshot = snapshots.get(hours)
+    if (!snapshot) throw new Error(`missing snapshot for ${hours}h`)
+    const point = snapshot.buckets[0]
+    await waitForMetrics(snapshot.total.failureCount, point.callCount, point.failureCount)
+  }
+
+  async function sendFrame(response, sample) {
+    if (active.size !== 1 || !active.has(response)) throw new Error('unexpected metrics stream ownership')
+    response.write(`data: ${JSON.stringify(sample)}\r\r`)
+    await badge.filter({ hasText: 'LIVE SSE (tool-metrics)' }).waitFor({ timeout: 20_000 })
+    const point = sample.buckets[0]
+    await waitForMetrics(sample.total.failure_count, point.call_count, point.failure_count)
+  }
+
+  async function initialRead() {
+    await badge.filter({ hasText: 'SNAPSHOT (24h)' }).waitFor({ timeout: 20_000 })
+    await checkSnapshot(24)
+    if (active.size === 0) await once(connections, 'connected', { signal: AbortSignal.timeout(20_000) })
+    const [response] = active
+    await sendFrame(response, liveMetrics)
+    return response
+  }
+
+  const metricStream = await initialRead()
   check(sawRequest('snapshot', 24, 'hour'), '24h chart did not request the hourly snapshot in Asia/Seoul')
   check(sawRequest('stream', 24, 'hour'), '24h chart did not attach its hourly stream to the Observer')
   await shot('tool-series-24h')
 
   // Deliver a second sample over the same open response. The number must change and the badge stay live without another request or time-window selection.
-  const nextFailures = liveMetrics.total.failure_count === 2 ? 1 : 2
+  const nextFailures = [1, 2, 3].find(n =>
+    n !== liveMetrics.total.failure_count && n !== liveMetrics.buckets[0].failure_count)
   const nextSample = toolSeriesStreamBody(SEOUL_OFFSET_MIN, 20, 0, nextFailures, liveMetrics.generated_at + 1)
   const beforeUpdate = requests.length
-  metricStream.write(`data: ${JSON.stringify(nextSample)}\r\r`)
-  await waitForMetrics(nextFailures)
+  await sendFrame(metricStream, nextSample)
   check(requests.length === beforeUpdate, 'a second live frame triggered another metrics request')
   await badge.filter({ hasText: 'LIVE SSE (tool-metrics)' }).waitFor()
 
@@ -171,7 +208,9 @@ try {
     const timeWindow = page.getByRole('group', { name: '시간 창 선택' })
     await timeWindow.getByRole('button', { name: label, exact: true }).click()
     await badge.filter({ hasText: `SNAPSHOT (${label})` }).waitFor({ timeout: 20_000 })
-    await waitForMetrics(snapshots.get(sinceHours))
+    await checkSnapshot(sinceHours)
+    if (active.has(metricStream)) await once(metricStream, 'close', { signal: AbortSignal.timeout(10_000) })
+    check(active.size === 0, 'a daily snapshot retained an active metrics stream')
     check(sawRequest('snapshot', sinceHours, 'day', after), `${label} chart did not request a daily snapshot in Asia/Seoul`)
     check(!requests.slice(after).some(request => request.transport === 'stream'), `${label} chart opened a live stream`)
     await shot(`tool-series-${label}`)
@@ -181,7 +220,7 @@ try {
   await pickSnapshot('30d', 720)
 
   await page.goto(`${appUrl}?theme=light&win=24h${toolsHash}`)
-  await waitForMetrics(liveMetrics.total.failure_count)
+  await initialRead()
   const waitForLightTheme = () => page.waitForFunction(() => {
     const root = document.documentElement
     return root.dataset.theme === 'light' && getComputedStyle(root).colorScheme === 'light'

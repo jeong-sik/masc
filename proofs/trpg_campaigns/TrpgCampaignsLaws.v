@@ -42,11 +42,14 @@ Inductive state : Set :=
 
 (** [Open]: a new campaign. [Finish e]: the campaign ends as [e]. [Play]:
     any other event, a declaration, a round closed, a narration, an
-    operator's answer or a change of what follows the campaign. *)
+    operator's answer or a change of what follows the campaign. [Picture]:
+    the picture of a scene the campaign asked one for, drawn or refused.
+    It comes after the scene, so it may come after the end too. *)
 Inductive request : Set :=
 | Open
 | Finish (e : ending)
-| Play.
+| Play
+| Picture.
 
 (** The state a request leads to, or [None] when the Add-on refuses it. *)
 Definition step (t : state) (r : request) : option state :=
@@ -54,12 +57,15 @@ Definition step (t : state) (r : request) : option state :=
   | Empty, Open => Some (Playing 1)          (* the first campaign *)
   | Empty, Finish _ => None                  (* no campaign to end *)
   | Empty, Play => None                      (* no campaign to play *)
+  | Empty, Picture => None                   (* no scene was asked a picture *)
   | Playing _, Open => None                  (* one campaign at a time *)
   | Playing n, Finish e => Some (Over n e)   (* the end is written once *)
   | Playing n, Play => Some (Playing n)      (* the campaign goes on *)
+  | Playing n, Picture => Some (Playing n)   (* a picture plays nothing *)
   | Over n _, Open => Some (Playing (S n))   (* the next campaign *)
   | Over _ _, Finish _ => None               (* an ended campaign stays ended *)
   | Over _ _, Play => None                   (* an ended campaign takes no event *)
+  | Over n e, Picture => Some (Over n e)     (* the pictures of its scenes *)
   end.
 
 (** A refused request leaves the state as it was. *)
@@ -102,23 +108,30 @@ Proof.
     injection H as <-; reflexivity.
 Qed.
 
-(** C3: an ended campaign keeps its ending; the only request it takes
-    opens the next campaign. *)
-Theorem an_ended_campaign_takes_only_open :
-  forall n e r t', step (Over n e) r = Some t' -> r = Open /\ t' = Playing (S n).
+(** C3: an ended campaign keeps its ending. It takes the next campaign,
+    and the pictures of its own scenes, which leave it ended as it was. *)
+Theorem an_ended_campaign_takes_only_open_or_its_pictures :
+  forall n e r t', step (Over n e) r = Some t' ->
+    (r = Open /\ t' = Playing (S n)) \/ (r = Picture /\ t' = Over n e).
 Proof.
-  intros n e [| e' |] t' H; simpl in H; try discriminate.
-  injection H as <-. split; reflexivity.
+  intros n e [| e' | |] t' H; simpl in H; try discriminate.
+  - injection H as <-. left. split; reflexivity.
+  - injection H as <-. right. split; reflexivity.
 Qed.
 
 (** C3: an empty Add-on takes nothing but a new campaign. *)
 Theorem empty_takes_only_open :
   forall r t', step Empty r = Some t' -> r = Open.
-Proof. intros [| e |] t' H; simpl in H; try discriminate; reflexivity. Qed.
+Proof. intros [| e | |] t' H; simpl in H; try discriminate; reflexivity. Qed.
+
+(** C3: a picture changes no campaign: it neither opens, ends nor plays one. *)
+Theorem a_picture_leaves_the_state :
+  forall t t', step t Picture = Some t' -> t' = t.
+Proof. intros [| n | n e] t' H; simpl in H; try discriminate; injection H as <-; reflexivity. Qed.
 
 (** C7: however requests follow one another, the number never falls. *)
 Lemma next_never_lowers : forall t r, number t <= number (next t r).
-Proof. intros [| n | n e] [| e' |]; simpl; lia. Qed.
+Proof. intros [| n | n e] [| e' | |]; simpl; lia. Qed.
 
 Theorem numbers_never_fall :
   forall rs t, number t <= number (fold_left next rs t).

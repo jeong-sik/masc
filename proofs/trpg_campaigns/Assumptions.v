@@ -7,8 +7,9 @@ From MascTrpgCampaigns Require Composition.
 Print Assumptions playing_refuses_open.
 Print Assumptions empty_and_over_both_open.
 Print Assumptions open_takes_the_next_number.
-Print Assumptions an_ended_campaign_takes_only_open.
+Print Assumptions an_ended_campaign_takes_only_open_or_its_pictures.
 Print Assumptions empty_takes_only_open.
+Print Assumptions a_picture_leaves_the_state.
 Print Assumptions numbers_never_fall.
 Print Assumptions opens_are_fresh.
 Print Assumptions a_stop_or_a_break_opens_nothing.

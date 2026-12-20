@@ -31,6 +31,7 @@ type request =
 | Open
 | Finish of ending
 | Play
+| Picture
 
 val step : state -> request -> state option
 

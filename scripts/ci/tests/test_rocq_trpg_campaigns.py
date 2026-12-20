@@ -42,7 +42,7 @@ ENDINGS = (endings.GoalMet(), endings.GoalMissed(), endings.PartyDown(), endings
            *(endings.Broken(cause) for cause in endings.Cause))
 STATES = (campaigns.Empty(), *(campaigns.Playing(n) for n in NUMBERS),
           *(campaigns.Over(n, ending) for n in NUMBERS for ending in ENDINGS))
-REQUESTS = (campaigns.Open(), campaigns.Play(), *(campaigns.Finish(ending) for ending in ENDINGS))
+REQUESTS = (campaigns.Open(), campaigns.Play(), campaigns.Picture(), *(campaigns.Finish(ending) for ending in ENDINGS))
 # Points tables: none worth anything, the basic ruleset's, and one where each part differs.
 POINTS = (rules.Points(0, 0, 0), rules.Points(100, 5, 20), rules.Points(7, 3, 11))
 # Every list of checks or characters up to this long is asked.
@@ -73,6 +73,8 @@ def request_words(request):
             return ["open"]
         case campaigns.Play():
             return ["play"]
+        case campaigns.Picture():
+            return ["picture"]
         case campaigns.Finish(ending):
             return ["finish", *ending_words(ending)]
     raise AssertionError(request)

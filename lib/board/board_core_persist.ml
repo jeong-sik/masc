@@ -222,16 +222,6 @@ let rebuild_hot_post_index store =
   store.updated_post_index <- updated_index
 ;;
 
-(** Remove [value] from the string list stored at [key] in [tbl]. Removes the key entirely when the list becomes empty. *)
-let remove_from_list_index tbl key value =
-  match Hashtbl.find_opt tbl key with
-  | None -> ()
-  | Some ids ->
-    (match List.filter (fun id -> not (String.equal id value)) ids with
-     | [] -> Hashtbl.remove tbl key
-     | filtered -> Hashtbl.replace tbl key filtered)
-;;
-
 (** Invalidate caches that depend on post data *)
 let invalidate_post_caches store =
   store.karma_cache <- None
@@ -336,7 +326,38 @@ let with_persist_lock_internal ~defer_settlement store f =
 
 let with_persist_lock store f = with_persist_lock_internal ~defer_settlement:false store f
 
-(** {1 Sweeper - Aggressive Cleanup} *)
+(** {1 Expiry} *)
+
+(* Update each surviving thread once, even if the batch drains many of its
+   replies. The primary table supplied the parent, not the lookup index. *)
+let remove_comments_locked store (batch : Board_content_removal.t) =
+  let module By_post = Set_util.StringMap in
+  let removed =
+    String_set.fold (fun id counts ->
+      let comment = Hashtbl.find store.comments id in
+      let parent = Post_id.to_string comment.post_id in
+      Hashtbl.remove store.comments id;
+      mark_dirty_comment store id;
+      if String_set.mem parent batch.posts then counts
+      else By_post.update parent
+          (fun count -> Some (1 + Option.value ~default:0 count)) counts)
+      batch.comments By_post.empty
+  in
+  By_post.iter (fun parent count ->
+    (match Hashtbl.find_opt store.comments_by_post parent with
+     | None -> ()
+     | Some ids ->
+       match List.filter (fun id -> not (String_set.mem id batch.comments)) ids with
+       | [] -> Hashtbl.remove store.comments_by_post parent
+       | ids -> Hashtbl.replace store.comments_by_post parent ids);
+    match Hashtbl.find_opt store.posts parent with
+    | None -> ()
+    | Some post ->
+      Hashtbl.replace store.posts parent { post with reply_count = post.reply_count - count };
+      mark_dirty_post store parent)
+    removed
+;;
+
 let sweep store =
   with_persist_lock store (fun () ->
   with_lock store (fun () ->
@@ -349,149 +370,33 @@ let sweep store =
     | _, _, Error _, _ | _, _, _, Error _ -> 0, 0
     | Ok (), Ok (), Ok (), Ok () ->
     let now = Time_compat.now () in
-    let removed_posts = ref 0 in
-    let removed_comments = ref 0 in
-    let expired_posts =
-      Hashtbl.fold
-        (fun id (post : post) acc ->
-           if
-             Stdlib.Float.compare post.expires_at 0.0 > 0
-             && Stdlib.Float.compare post.expires_at now < 0
-             && !removed_posts < Limits.sweeper_batch_size
-           then (
-             Stdlib.incr removed_posts;
-             id :: acc)
-           else acc)
-        store.posts
-        []
-    in
-    (* Both ordinary expiry and a partial post cascade must update the
-       surviving post's reply count and index before the next snapshot. *)
-    let remove_comment cid =
-      (match Hashtbl.find_opt store.comments cid with
-       | Some c ->
-         let post_key = Post_id.to_string c.post_id in
-         remove_from_list_index store.comments_by_post post_key cid;
-         (match Hashtbl.find_opt store.posts post_key with
-          | Some post ->
-            Hashtbl.replace store.posts post_key
-              { post with reply_count = post.reply_count - 1 };
-            mark_dirty_post store post_key
-          | None -> ())
-       | None -> ());
-      Hashtbl.remove store.comments cid;
-      mark_dirty_comment store cid
-    in
-    (* Drain each expired post's comments within the shared comment batch.
-       Keep the post until its last comment is removed, so even a cascade
-       larger than the batch converges without stranding replies. *)
-    let swept_posts = ref [] in
-    let cascaded_comment_ids = ref [] in
-    List.iter
-      (fun id ->
-         let remaining_budget = Limits.sweeper_batch_size - !removed_comments in
-         let cascade_ids, cascade_count, comments_remain =
-           Hashtbl.fold
-             (fun key (c : comment) (ids, count, remain) ->
-                if not (String.equal (Post_id.to_string c.post_id) id) then
-                  ids, count, remain
-                else if count < remaining_budget then
-                  key :: ids, count + 1, remain
-                else ids, count, true)
-             store.comments
-             ([], 0, false)
-         in
-         List.iter remove_comment cascade_ids;
-         removed_comments := !removed_comments + cascade_count;
-         cascaded_comment_ids := cascade_ids @ !cascaded_comment_ids;
-         if comments_remain then
-           Stdlib.decr removed_posts
-         else (
-           (match Hashtbl.find_opt store.posts id with
-            | Some p ->
-              unindex_post_origin store p;
-              unindex_hot_post store p
-            | None -> ());
-           Hashtbl.remove store.posts id;
-           Hashtbl.remove store.comments_by_post id;
-           swept_posts := id :: !swept_posts;
-           Stdlib.decr store.post_count;
-           mark_dirty_post store id))
-      expired_posts;
-    let expired_comments =
-      Hashtbl.fold
-        (fun id (comment : comment) acc ->
-           if
-             Stdlib.Float.compare comment.expires_at 0.0 > 0
-             && Stdlib.Float.compare comment.expires_at now < 0
-             && !removed_comments < Limits.sweeper_batch_size
-           then (
-             Stdlib.incr removed_comments;
-             id :: acc)
-           else acc)
-        store.comments
-        []
-    in
-    (* [reply_count] is kept by the write that adds a comment and rebuilt
-       from the comments on load; a comment the sweeper removes has to take
-       its count with it, or the post keeps announcing a reply nobody can
-       read until the next restart. Each removal is marked dirty the way
-       [add_comment] marks its write, so the next flush writes the snapshot
-       without the expired rows instead of waiting for an unrelated edit. *)
-    List.iter remove_comment expired_comments;
-    (* Dependent rows die with their target, at the moment the target dies:
-       the expired ids are in hand right here. The previous pass instead
-       scanned for rows whose target is missing from the in-memory tables,
-       which cannot tell a deleted target from one that failed to load or
-       loaded empty; on 2026-09-19 a board that came up with no posts read
-       every vote as an orphan. A row whose target is absent is left alone —
-       [recalculate_vote_counts] never counts it, and the target may still
-       arrive on the next load. *)
+    let batch = Board_content_removal.expired store ~now in
+    remove_comments_locked store batch;
+    String_set.iter (fun id ->
+      let post = Hashtbl.find store.posts id in
+      unindex_post_origin store post;
+      unindex_hot_post store post;
+      Hashtbl.remove store.posts id;
+      Hashtbl.remove store.comments_by_post id;
+      Stdlib.decr store.post_count;
+      mark_dirty_post store id)
+      batch.posts;
+    (* Rows whose target was never loaded must survive for the next read.
+       Only the exact ids removed in this pass authorize dependent removal. *)
     let removed_reactions, removed_votes =
-      if !swept_posts = [] && expired_comments = [] && !cascaded_comment_ids = []
-      then 0, 0
-      else begin
-        let posts = String_set.of_list !swept_posts in
-        let comments =
-          List.fold_left (fun set id -> String_set.add id set)
-            (String_set.of_list expired_comments) !cascaded_comment_ids
-        in
-        let expired = function
-          | Reaction_post_target pid -> String_set.mem (Post_id.to_string pid) posts
-          | Reaction_comment_target cid -> String_set.mem (Comment_id.to_string cid) comments
-        in
-        let expired_reaction_keys =
-          Hashtbl.fold
-            (fun key (reaction : reaction) acc ->
-               if expired reaction.target then key :: acc else acc)
-            store.reactions
-            []
-        in
-        let expired_vote_keys =
-          Hashtbl.fold
-            (fun key _ acc ->
-               match Board_vote_key.of_string key with
-               | Some vote when expired (Board_vote_key.target vote) -> key :: acc
-               | Some _ | None -> acc)
-            store.vote_log
-            []
-        in
-        List.iter (Hashtbl.remove store.reactions) expired_reaction_keys;
-        List.iter (Hashtbl.remove store.vote_log) expired_vote_keys;
-        List.length expired_reaction_keys, List.length expired_vote_keys
-      end
+      Board_content_removal.remove_dependents store batch
     in
     if removed_reactions > 0 || removed_votes > 0 then
       Log.BoardLog.debug
         "sweep removed %d reactions and %d votes of expired targets"
         removed_reactions
         removed_votes;
-    (* The sorted post cache holds post records, so a changed [reply_count]
-       invalidates it as much as a removed post does. *)
-    if !removed_posts > 0 || !removed_comments > 0 then invalidate_post_caches store;
-    if !removed_comments > 0 then invalidate_comment_caches store;
+    let removed_posts = String_set.cardinal batch.posts in
+    let removed_comments = String_set.cardinal batch.comments in
+    if removed_posts > 0 || removed_comments > 0 then invalidate_post_caches store;
+    if removed_comments > 0 then invalidate_comment_caches store;
     store.last_sweep <- now;
-    !removed_posts, !removed_comments))
+    removed_posts, removed_comments))
 ;;
 
 (** Auto-sweep if needed, delegates to flusher actor inbox *)

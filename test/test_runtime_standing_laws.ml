@@ -2,7 +2,7 @@
    quotas-says-who-works-what-is-usable-and-when-limits-free, D4, Layer R).
    [Runtime_candidate_backpressure_state] delegates cell transitions and
    expiry to [Runtime_standing_laws], and [Runtime_candidate_standing.order]
-   places candidates by [Runtime_standing_laws.demotion_at].
+   places candidates by [Runtime_standing_laws.demotion_at] and the extracted stable order.
 
    A materialized candidate also keeps overlapping provider waits. The tests
    below check the wired cell transitions (including rounding boundaries
@@ -89,6 +89,25 @@ let test_rounding_boundary_matches_laws () =
     (Option.is_none (S.observe ~now:ends state).S.rate_limit);
   check bool "no-op observe preserves physical identity" true
     (S.observe ~now:before state == state)
+
+let test_order_observes_each_occurrence_once () =
+  let first = B.create_candidate ~binding:B.Official_client_binding in
+  let second = B.create_candidate ~binding:B.Official_client_binding in
+  let rows = [ "a", first; "b", second; "a", first; "again", second ] in
+  let reads = ref [] in
+  let record side (id, _) = reads := (side, id) :: !reads in
+  let ordered =
+    Standing.order ~now:base
+      ~policy:(Standing.Keeper_walk { start = Standing.Every_mark_demotes; rest_sec })
+      ~quota_scope_of:(fun row -> record "scope" row; None)
+      ~candidate_backpressure_of:(fun row -> record "cell" row; Some (snd row))
+      rows
+  in
+  check (list string) "occurrences keep their order" (List.map fst rows) (List.map fst ordered);
+  check (list (pair string string)) "one observation per occurrence, in order"
+    (List.concat_map (fun (id, _) -> [ "scope", id; "cell", id ]) rows)
+    (List.rev !reads)
+;;
 
 let test_wired_order_follows_demotion_classes () =
   let mk () = B.create_candidate ~binding:(B.Http_binding_unavailable "fixture") in
@@ -421,6 +440,8 @@ let () =
     [ ( "laws"
       , [ test_case "enumerations" `Quick test_enumerations
         ; test_case "rounding boundary matches laws" `Quick test_rounding_boundary_matches_laws
+        ; test_case "one observation per candidate occurrence" `Quick
+            test_order_observes_each_occurrence_once
         ; test_case "wired order follows demotion classes" `Quick
             test_wired_order_follows_demotion_classes
         ; test_case "overlapping waits expose the same standing and walk class" `Quick

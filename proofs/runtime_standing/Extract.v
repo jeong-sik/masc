@@ -8,6 +8,7 @@
 From Stdlib Require Import ExtrOcamlBasic.
 From MascRuntimeStanding Require Import RuntimeStandingLaws.
 
+Extract Inlined Constant List.rev_append => "Stdlib.List.rev_append".
 Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
@@ -16,6 +17,7 @@ Extraction "runtime_standing_laws.ml"
   all_causes
   all_states
   all_demotions
+  CandidateOrder.order
   all_until_bys
   attempt_failure_cause
   scope_rest_cause_cause

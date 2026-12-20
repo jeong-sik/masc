@@ -10,10 +10,10 @@
     limits-free, D4 "판정의 증명":
     - the observation cell of one runtime candidate and the functions that
       add an observation to it (today
-      [lib/runtime/runtime_candidate_backpressure_state.ml]);
-    - the dispatcher's class for a candidate (today
-      [demotion_of_backpressure] and [failed_attempt_demotion] in
-      [lib/runtime/runtime_candidate_standing.ml]);
+      [lib/runtime/runtime_candidate_backpressure_state.ml])
+    - the dispatcher's class and stable order for Keeper candidates
+      ([demotion_at] and [CandidateOrder.order] in
+      [lib/runtime/runtime_candidate_standing.ml])
     - the runtime state, the account state, and the next time a state can
       change.
 
@@ -29,7 +29,7 @@
       of a scope's rest ([Runtime_quota_window.rest]);
     - clock reads, frame reads, and finding a runtime's quota scope. *)
 
-From Stdlib Require Import List Bool Sorted.
+From Stdlib Require Import List Bool Sorted Sorting.Permutation.
 Import ListNotations.
 
 (** The failures a Keeper walk marks on a candidate: it did not answer, and
@@ -78,6 +78,76 @@ Inductive demotion :=
 
 Definition all_demotions : list demotion :=
   [ Not_demoted; Failed_without_rest; Told_to_rest ].
+
+(** Classify each occurrence once, in source order. The accumulator of
+    each class is reversed. The sole order of the classes is [all_demotions].
+    The filter specification below is declarative and is not extracted. *)
+Module CandidateOrder.
+Section Candidates.
+Context {A : Type}.
+Variable classify : A -> demotion.
+
+Definition finish (ready failed resting : list A) : list A :=
+  let bucket d := match d with
+    | Not_demoted => ready
+    | Failed_without_rest => failed
+    | Told_to_rest => resting
+    end in
+  fold_right (fun d tail => rev_append (bucket d) tail) [] all_demotions.
+
+Fixpoint collect (xs ready failed resting : list A) : list A :=
+  match xs with
+  | [] => finish ready failed resting
+  | x :: tail =>
+    match classify x with
+    | Not_demoted => collect tail (x :: ready) failed resting
+    | Failed_without_rest => collect tail ready (x :: failed) resting
+    | Told_to_rest => collect tail ready failed (x :: resting)
+    end
+  end.
+
+Definition order xs := collect xs [] [] [].
+
+Definition selected (wanted : demotion) (x : A) :=
+  match wanted, classify x with
+  | Not_demoted, Not_demoted
+  | Failed_without_rest, Failed_without_rest
+  | Told_to_rest, Told_to_rest => true
+  | _, _ => false
+  end.
+
+Lemma collect_spec xs : forall ready failed resting,
+  collect xs ready failed resting =
+    rev ready ++ filter (selected Not_demoted) xs ++
+    rev failed ++ filter (selected Failed_without_rest) xs ++
+    rev resting ++ filter (selected Told_to_rest) xs.
+Proof.
+  induction xs as [|x xs IH]; intros ready failed resting.
+  - cbn [collect finish all_demotions fold_right filter]. now rewrite !rev_append_rev.
+  - cbn [collect filter]. unfold selected in *.
+    destruct (classify x); rewrite IH; cbn [rev]; now rewrite <- !app_assoc.
+Qed.
+
+Theorem stable_classes xs :
+  order xs =
+    filter (selected Not_demoted) xs ++
+    filter (selected Failed_without_rest) xs ++
+    filter (selected Told_to_rest) xs.
+Proof. unfold order. rewrite collect_spec. reflexivity. Qed.
+
+Theorem keeps_every_occurrence xs : Permutation xs (order xs).
+Proof.
+  rewrite stable_classes. induction xs as [|x xs IH]; [constructor|].
+  cbn [filter]. unfold selected in *. destruct (classify x).
+  - now apply perm_skip.
+  - eapply Permutation_trans; [apply perm_skip; exact IH|].
+    apply Permutation_middle.
+  - eapply Permutation_trans; [apply perm_skip; exact IH|].
+    rewrite !app_assoc. apply Permutation_middle.
+Qed.
+
+End Candidates.
+End CandidateOrder.
 
 (** Who set the end of a rest: the provider stated it (Retry-After, a stated
     reset), or MASC chose it (the floor after a 429 without Retry-After, the

@@ -126,12 +126,31 @@ let () =
                 [ "failure_count", `Int 1; "deferred_count", `Int (-1)
                 ; "success_count", `Int max_int; "duration_observed_count", `Int 2
                 ; "mean_ms", `Float Float.infinity; "p50_ms", `Null; "p99_ms", `Float 0.
-                ; "p95_ms", `Float Float.nan ];
+                ; "p95_ms", `Float Float.nan; "p99_ms", `Float 2.; "mean_ms", `Float 99. ];
+              let duplicate key value json = `Assoc (to_assoc json @ [key, value]) in
+              refused "two names" (update [duplicate "name" (`String "other") row]);
+              refused "two totals" (duplicate "total_calls" (`Int 0) report);
               refused "missing total" (replace "total_calls" `Null report);
               refused "contradictory total" (replace "total_calls" (`Int 2) report);
               refused "duplicate observation" (update [row; row]);
               let unused = member "never_called" report |> to_list in
-              refused "reported twice" (replace "never_called" (`List (row :: List.tl unused)) report)))
+              let with_first entry = replace "never_called" (`List (entry :: List.tl unused)) report in
+              refused "called and never called"
+                (with_first (replace "name" (`String "measured") (List.hd unused)));
+              refused "call count in never called"
+                (with_first (replace "call_count" (`Int 7) (List.hd unused)))));
+          test_case "ranks depend on measured population" `Quick (fun () ->
+            Tool_metrics.clear ();
+            Fun.protect ~finally:Tool_metrics.clear (fun () ->
+              let record duration_ms =
+                Tool_metrics.record (make_completed ~name:"ranks" ~duration_ms)
+              in
+              record Float.nan;
+              for i = 1 to 100 do
+                record (if i = 100 then Float.max_float else float_of_int i);
+                let report = Tool_unified.summary_report () in
+                check bool "observed ranks" true (Result.is_ok (Tool_unified.of_json report))
+              done))
         ] );
       ( "summary_report",
         [

@@ -118,18 +118,40 @@ let measurement = function
     { stats; public_names }
 ;;
 
-(* Read back the server's immutable JSON publication. Neither the current
-   registry nor another metrics snapshot can describe a past publication. *)
+let ranks_agree ~count p50 p95 p99 mean =
+  let open Tool_measurement in
+  let agree left right a b = Float.equal a b || rank left ~count <> rank right ~count in
+  agree P50 P95 p50 p95 && agree P95 P99 p95 p99
+  && (count <> 1 || Float.equal p50 mean)
+;;
+
+(* Only [by_tool] and [never_called] can provide observations. The
+   [top_20] preview and descriptive metadata are deliberately unread. *)
 let of_json json =
   let open Result.Syntax in
   let open Json_decode_fields in
   let count = required_nonnegative_int_field in
+  let keys surface allowed = function
+    | `Assoc fields -> Json_util.reject_unknown_fields ~surface ~allowed fields
+    | _ -> Error (surface ^ " must be an object")
+  in
+  let identity_fields = ["name"; "public_names"] in
+  let measured_fields =
+    "call_count" :: "success_count" :: "deferred_count" :: "failure_count"
+    :: "duration_observed_count" :: "p50_ms" :: "p95_ms" :: "p99_ms" :: "mean_ms"
+    :: identity_fields
+  in
   let identity raw =
     let* name = required_string_field raw "name" in
     let* public_names = require_string_list raw "public_names" in
     Ok {name; public_names}
   in
+  let unused raw =
+    let* () = keys "never_called" identity_fields raw in
+    identity raw
+  in
   let measured raw =
+    let* () = keys "by_tool" measured_fields raw in
     let* {name = tool_name; public_names} = identity raw in
     let* call_count = count raw "call_count" in
     let* success_count = count raw "success_count" in
@@ -147,7 +169,8 @@ let of_json json =
         when observed_count > 0 && observed_count <= call_count
              && Tool_measurement.valid_duration mean_ms
              && Tool_measurement.valid_duration p50_ms
-             && p50_ms <= p95_ms && p95_ms <= p99_ms && Float.is_finite p99_ms ->
+             && p50_ms <= p95_ms && p95_ms <= p99_ms && Float.is_finite p99_ms
+             && ranks_agree ~count:observed_count p50_ms p95_ms p99_ms mean_ms ->
         Ok (Some {Tool_metrics.observed_count; p50_ms; p95_ms; p99_ms; mean_ms})
       | _ -> Error "invalid tool latency population"
     in
@@ -165,18 +188,26 @@ let of_json json =
     let* values = required_list_field json key in
     decode_list key decode values
   in
+  let* () = keys "tool_usage"
+      ["metrics_source"; "catalog_usage"; "total_calls"; "distinct_tools_called"; "top_20";
+       "by_tool"; "never_called_count"; "never_called"; "tool_distribution"; "registered_count"]
+      json in
   let* by_tool = rows "by_tool" measured in
-  let* never_called = rows "never_called" identity in
+  let* never_called = rows "never_called" unused in
   let* registered_count = count json "registered_count" in
   let* total_calls = count json "total_calls" in
   let* distinct = count json "distinct_tools_called" in
   let* never_count = count json "never_called_count" in
   let* dist = required_object_field json "tool_distribution" in
+  let* () = keys "tool_distribution" ["total"; "public"; "visible"; "hidden"] dist in
   let* total = count dist "total" in
   let* public = count dist "public" in
   let* visible = count dist "visible" in
   let* hidden = count dist "hidden" in
   let* usage = required_object_field json "catalog_usage" in
+  let* () = keys "catalog_usage"
+      ["visible_total"; "visible_called"; "visible_without_observed_call"; "hidden_called";
+       "outside_catalog_called"] usage in
   let* visible_total = count usage "visible_total" in
   let* without_calls = count usage "visible_without_observed_call" in
   let* visible_called = count usage "visible_called" in

@@ -1,3 +1,4 @@
+import { isJsonRecord } from './wire-decode'
 import { timeWindowSeconds, type TimeWindow } from '../core/time-window'
 import { SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from './format-time'
 
@@ -48,12 +49,12 @@ export function toolSeriesWindow(win: TimeWindow, utcOffsetMin: number) {
 
 export type ToolSeriesWindow = ReturnType<typeof toolSeriesWindow>
 
-function count(n: number): boolean {
-  return Number.isSafeInteger(n) && n >= 0
+function count(n: unknown): n is number {
+  return typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
 }
 
-function validCounts(c: ToolCallCounts): boolean {
-  return count(c.call_count) && count(c.deferred_count) && count(c.failure_count)
+function validCounts(c: unknown): c is ToolCallCounts {
+  return isJsonRecord(c) && count(c.call_count) && count(c.deferred_count) && count(c.failure_count)
     && c.failure_count <= c.call_count - c.deferred_count
 }
 
@@ -62,43 +63,49 @@ export function toolFailurePercent(c: ToolCallCounts): number | null {
   return settled > 0 && validCounts(c) ? (c.failure_count / settled) * 100 : null
 }
 
-export function validToolStat(s: ToolMetricStat): boolean {
+function duration(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+}
+
+export function validToolStat(s: unknown): s is ToolMetricStat {
+  if (!isJsonRecord(s) || !validCounts(s)) return false
   const { failure_classes: fc, p50_ms: p50, p95_ms: p95, max_ms: peak, total_ms: total } = s
-  if (!fc || !validCounts(s) || !Number.isFinite(total) || total < 0) return false
+  if (!isJsonRecord(fc) || !duration(total)) return false
   const breakdown = [
     fc.dependency_unavailable, fc.policy_rejection, fc.runtime_failure,
     fc.workflow_rejection, fc.operator_cancelled, s.failure_unclassified_count,
   ]
   if (!breakdown.every(count) || breakdown.reduce((sum, n) => sum + n, 0) !== s.failure_count) return false
   if (s.call_count === 0) return total === 0 && p50 === null && p95 === null && peak === null
-  return p50 != null && p95 != null && peak != null
-    && Number.isFinite(p50) && Number.isFinite(p95) && Number.isFinite(peak)
-    && p50 >= 0 && p50 <= p95 && p95 <= peak && peak <= total
+  return duration(p50) && duration(p95) && duration(peak)
+    && p50 <= p95 && p95 <= peak && peak <= total
 }
 
 /** The server returns one row per intersecting bucket, including idle ones.
  * The first and last buckets may be partial. The right edge is exclusive. */
 export function matchesToolSeries(
   request: ToolSeriesWindow,
-  series: ToolMetricsSeriesPayload,
-): boolean {
+  series: unknown,
+): series is ToolMetricsSeriesPayload {
+  if (!isJsonRecord(series)) return false
   const { window: w, buckets, total, generated_at } = series
-  if (series.tool !== null || !w || !Number.isFinite(generated_at)
+  if (series.tool !== null || !isJsonRecord(w) || !duration(generated_at)
     || w.until !== generated_at || w.since !== w.until - request.sinceHours * SECONDS_PER_HOUR
     || w.bucket !== request.bucket || w.bucket_seconds !== request.bucketSeconds
     || w.utc_offset_min !== request.utcOffsetMin || !Array.isArray(buckets) || !buckets.length
-    || !total || !validToolStat(total)) return false
+    || !validToolStat(total)) return false
 
   let { call_count: calls, deferred_count: pending, failure_count: failed } = total
   const offset = w.utc_offset_min * SECONDS_PER_MINUTE
-  let start = Math.floor((Math.floor(w.since) + offset) / w.bucket_seconds) * w.bucket_seconds - offset
+  const width = request.bucketSeconds
+  let start = Math.floor((Math.floor(w.since) + offset) / width) * width - offset
   for (const b of buckets) {
-    if (!b || b.start !== start || start >= w.until || !validCounts(b)) return false
+    if (!isJsonRecord(b) || b.start !== start || start >= w.until || !validCounts(b)) return false
     calls -= b.call_count
     pending -= b.deferred_count
     failed -= b.failure_count
     if (calls < 0 || pending < 0 || failed < 0) return false
-    start += w.bucket_seconds
+    start += width
   }
   return start >= w.until && calls === 0 && pending === 0 && failed === 0
 }

@@ -1,16 +1,17 @@
 import { SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from '../lib/format-time'
 
-export function toolSeriesGqlBody(url: string | URL, calls = 0, failures = 0, deferred = 0) {
+export function toolSeriesGqlBody(url: string | URL, calls = 0, failures = 0, deferred = 0, shiftSeconds = 0) {
   const raw = new URL(url, 'http://localhost').searchParams.get('variables')
   if (!raw) throw new Error('Missing toolSeries variables')
   const { sinceHours, bucket, utcOffsetMin } = JSON.parse(raw)
   const width = bucket === 'HOUR' ? SECONDS_PER_HOUR : SECONDS_PER_DAY
-  const windowSince = Date.UTC(2026, 11, 1) / 1000 - utcOffsetMin * SECONDS_PER_MINUTE
+  const origin = Date.UTC(2026, 11, 1) / 1000 - utcOffsetMin * SECONDS_PER_MINUTE
+  const windowSince = origin + shiftSeconds
   const generatedAt = windowSince + sinceHours * SECONDS_PER_HOUR
   const counts = { callCount: calls, failureCount: failures, deferredCount: deferred }
   const buckets = []
-  for (let start = windowSince; start < generatedAt; start += width) {
-    buckets.push(start === windowSince
+  for (let start = origin; start < generatedAt; start += width) {
+    buckets.push(start === origin
       ? { start, ...counts }
       : { start, callCount: 0, failureCount: 0, deferredCount: 0 })
   }
@@ -29,4 +30,30 @@ export function toolSeriesGqlBody(url: string | URL, calls = 0, failures = 0, de
     },
     buckets,
   } } }
+}
+
+export function toolSeriesStreamBody(offset: number, calls: number, shiftSeconds: number) {
+  const variables = JSON.stringify({ sinceHours: 24, bucket: 'HOUR', utcOffsetMin: offset })
+  const path = '/graphql?variables=' + encodeURIComponent(variables)
+  const { generatedAt, windowSince, buckets, total } = toolSeriesGqlBody(path, calls, 0, 0, shiftSeconds).data.toolSeries
+  return {
+    generated_at: generatedAt,
+    tool: null,
+    window: {
+      since: windowSince, until: generatedAt, bucket: 'hour', bucket_seconds: SECONDS_PER_HOUR,
+      utc_offset_min: offset,
+    },
+    total: {
+      call_count: calls, failure_count: 0, deferred_count: 0, failure_unclassified_count: 0,
+      failure_classes: {
+        dependency_unavailable: 0, policy_rejection: 0, runtime_failure: 0,
+        workflow_rejection: 0, operator_cancelled: 0,
+      },
+      total_ms: total.totalMs, p50_ms: total.p50Ms, p95_ms: total.p95Ms, max_ms: total.maxMs,
+    },
+    buckets: buckets.map(b => ({
+      start: b.start, call_count: b.callCount, failure_count: b.failureCount,
+      deferred_count: b.deferredCount,
+    })),
+  }
 }

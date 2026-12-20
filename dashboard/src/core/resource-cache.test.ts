@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effect } from '@preact/signals-react'
 import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
 import { err, ok, type Result } from '../lib/result'
-import { bumpSessionEpoch, resetAuthStateForTests } from './auth'
+import { bumpSessionEpoch, currentSessionEpoch, resetAuthStateForTests } from './auth'
 import type { ApiError } from './transport'
 import {
   ResourceCache,
@@ -27,6 +27,164 @@ describe('core/resource-cache & Observed<T>', () => {
   afterEach(() => {
     cache.dispose()
     resetAuthStateForTests()
+  })
+
+  it('orders checked frames and reads by the source observation and leaves a queued refresh intact', async () => {
+    const epoch = currentSessionEpoch()
+    const observedAt = (value: number) => value
+    const key = 'measurements'
+    let finish!: (result: Result<number, ApiError>) => void
+    const initial = cache.fetch<number>(key, () => new Promise(resolve => { finish = resolve }), { observedAt })
+    expect(cache.acceptFrame(key, epoch, 20, observedAt)).toBe(true)
+    expect(cache.acceptFrame(key, epoch, 10, observedAt)).toBe(false)
+    expect(cache.acceptFrame(key, epoch, NaN, observedAt)).toBe(false)
+    finish(ok(12))
+    expect(await initial).toEqual(observedValue(20, nowMs))
+
+    const next = cache.fetch<number>(key, () => new Promise(resolve => { finish = resolve }), {
+      observedAt, reason: 'manual',
+    })
+    cache.invalidateKey(key)
+    const follow = vi.fn(async () => ok(40))
+    const pending = cache.fetch(key, follow, { observedAt, reason: 'sse' })
+    expect(cache.acceptFrame(key, epoch, 30, observedAt)).toBe(true)
+    expect(cache.peek(key)).toEqual(observedValue(30, nowMs, true))
+    finish(ok(25))
+    await next
+    expect(await pending).toEqual(observedValue(40, nowMs))
+    expect(follow).toHaveBeenCalledTimes(1)
+    expect(cache.acceptFrame(key, epoch, 35, observedAt)).toBe(false)
+    expect(cache.observeKeepingLastValue(key).peek()).toEqual(observedValue(40, nowMs))
+  })
+
+  it('uses frame order for failures and absence and source time for comparable values', async () => {
+    const epoch = currentSessionEpoch()
+    const observedAt = (value: number) => value
+    const key = 'readings'
+    const malformed: ApiError = { kind: 'decode', status: 200, code: null, message: 'invalid', retryable: false }
+    const missing: ApiError = { ...malformed, kind: 'not_found', status: 404 }
+    const denied: ApiError = { ...malformed, kind: 'forbidden', status: 403 }
+    const read = (answer: Result<number | null, ApiError>, frame: number) => {
+      const pending = cache.fetch<number>(key, async () => answer, { reason: 'manual', observedAt })
+      expect(cache.acceptFrame(key, epoch, frame, observedAt)).toBe(true)
+      return pending
+    }
+    expect(await read(err(malformed), 10)).toEqual(observedValue(10, nowMs))
+    expect(cache.observeKeepingLastValue(key).peek()).toEqual(observedValue(10, nowMs))
+    expect(await read(ok(null), 20)).toEqual(observedValue(20, nowMs))
+    expect(await read(err(missing), 30)).toEqual(observedValue(30, nowMs))
+    expect(await read(ok(50), 40)).toEqual(observedValue(50, nowMs))
+    const rejected = cache.fetch<number>(key, async () => err(malformed), { reason: 'manual', observedAt })
+    expect(cache.acceptFrame(key, epoch, 49, observedAt)).toBe(false)
+    expect(await rejected).toEqual(observedFailed(malformed))
+    expect(await read(err(denied), 60)).toEqual(observedFailed(denied))
+  })
+
+  it.each([401, 403])('a stream %i revokes older reads and retained data until a fresh read', async status => {
+    const epoch = currentSessionEpoch()
+    const key = 'shared'
+    const denied: ApiError = { kind: status === 401 ? 'unauthorized' : 'forbidden', status,
+      code: null, message: 'denied', retryable: false }
+    const observedAt = (n: number) => n
+    const load = (value: number) => cache.fetch(key, async () => ok(value), { observedAt })
+    const pending = load(50)
+    expect(cache.acceptFrame(key, epoch, 10, observedAt)).toBe(true)
+    cache.rejectFrame(key, epoch, { ...denied, kind: 'network', status: 503 })
+    expect(cache.peek(key)).toEqual(observedValue(10, nowMs))
+    cache.rejectFrame(key, epoch, denied)
+    expect(cache.observeKeepingLastValue(key).peek()).toEqual(observedFailed(denied))
+    expect(cache.acceptFrame(key, epoch, 20, observedAt)).toBe(false)
+    expect(await pending).toEqual(observedFailed(denied))
+    expect(cache.acceptFrame(key, epoch, 30, observedAt)).toBe(false)
+    expect(await load(40)).toEqual(observedValue(40, nowMs))
+    expect(cache.acceptFrame(key, epoch, 45, observedAt)).toBe(true)
+    bumpSessionEpoch()
+    await load(1)
+    cache.rejectFrame(key, epoch, denied)
+    expect(cache.peek(key)).toEqual(observedValue(1, nowMs))
+  })
+
+  it('never reinstates a denied, cleared or prior-session entry from a stream', async () => {
+    const epoch = currentSessionEpoch()
+    const observedAt = (value: number) => value
+    const denied: ApiError = { kind: 'forbidden', status: 403, code: null, message: 'denied', retryable: false }
+    await cache.fetch<number>('a', async () => err(denied), { observedAt })
+    expect(cache.acceptFrame('a', epoch, 2, observedAt)).toBe(false)
+    expect(cache.peek('a')).toEqual(observedFailed(denied))
+    cache.clearKey('a')
+    expect(cache.acceptFrame('a', epoch, 3, observedAt)).toBe(false)
+    expect(cache.peek('a')).toEqual(observedLoading())
+    bumpSessionEpoch()
+    await cache.fetch('a', async () => ok(1), { observedAt })
+    expect(cache.acceptFrame('a', epoch, 4, observedAt)).toBe(false)
+    expect(cache.peek('a')).toEqual(observedValue(1, nowMs))
+  })
+
+  it('holds a denial across a queued read and rejects older frames after a decode failure', async () => {
+    const epoch = currentSessionEpoch()
+    const observedAt = (value: number) => value
+    const key = 'ordered'
+    const frame = (at: number) => cache.acceptFrame(key, epoch, at, observedAt)
+    let finish!: (result: Result<number, ApiError>) => void
+    const loader = () => new Promise<Result<number, ApiError>>(resolve => { finish = resolve })
+    const denied: ApiError = { kind: 'forbidden', status: 403, code: null, message: 'denied', retryable: false }
+    const malformed: ApiError = { ...denied, kind: 'decode', status: 200, message: 'invalid' }
+    const initial = cache.fetch(key, loader, { observedAt })
+    expect(frame(20)).toBe(true)
+    cache.invalidateKey(key)
+    const next = cache.fetch(key, loader, { reason: 'sse', observedAt })
+    finish(err(denied))
+    await initial
+    expect(frame(25)).toBe(false)
+    finish(err(malformed))
+    await next
+    expect(frame(26)).toBe(false)
+    const retry = cache.fetch(key, loader, { observedAt })
+    expect(frame(27)).toBe(false)
+    finish(ok(30))
+    await retry
+    expect(frame(31)).toBe(true)
+    await cache.fetch(key, async () => err(malformed), { observedAt, reason: 'manual' })
+    expect(frame(30)).toBe(false)
+    expect(cache.peek(key)).toEqual(observedFailed(malformed))
+    expect(frame(32)).toBe(true)
+    expect(cache.peek(key)).toEqual(observedValue(32, nowMs))
+  })
+
+  it('settles on the denial when the retry is invalidated without a follow-up', async () => {
+    const epoch = currentSessionEpoch()
+    const denied: ApiError = { kind: 'forbidden', status: 403, code: null, message: 'denied', retryable: false }
+    const key = 'denied'
+    await cache.fetch<number>(key, async () => err(denied))
+    let finish!: (answer: Result<number, ApiError>) => void
+    const retry = cache.fetch<number>(key, () => new Promise(resolve => { finish = resolve }))
+    cache.invalidateKey(key)
+    finish(ok(30))
+    expect(await retry).toEqual(observedFailed(denied))
+    expect(cache.isFetching(key)).toBe(false)
+    expect(cache.acceptFrame(key, epoch, 35)).toBe(false)
+  })
+
+  it('keeps untimestamped frames ahead of earlier reads until a later read or denial', async () => {
+    const epoch = currentSessionEpoch()
+    const key = 'models'
+    let finish!: (answer: Result<number, ApiError>) => void
+    const out = cache.fetch<number>(key, () => new Promise(resolve => { finish = resolve }))
+    expect(cache.acceptFrame(key, epoch, 0)).toBe(true)
+    finish(ok(1))
+    expect(await out).toEqual(observedValue(0, nowMs))
+    let reject!: (cause: unknown) => void
+    const broken = cache.fetch<number>(key, () => new Promise((_, fail) => { reject = fail }), { reason: 'manual' })
+    expect(cache.acceptFrame(key, epoch, 0)).toBe(true)
+    reject(new Error('late loader exception'))
+    expect(await broken).toEqual(observedValue(0, nowMs))
+    expect(await cache.fetch(key, async () => ok(2), { reason: 'manual' })).toEqual(observedValue(2, nowMs))
+    const denied: ApiError = { kind: 'forbidden', status: 403, code: null, message: 'denied', retryable: false }
+    const check = cache.fetch<number>(key, () => new Promise(resolve => { finish = resolve }), { reason: 'manual' })
+    expect(cache.acceptFrame(key, epoch, 3)).toBe(true)
+    finish(err(denied))
+    expect(await check).toEqual(observedFailed(denied))
+    expect(cache.acceptFrame(key, epoch, 4)).toBe(false)
   })
 
   it('formats Observed<T> honestly without conflating absent/unreported with zero', () => {

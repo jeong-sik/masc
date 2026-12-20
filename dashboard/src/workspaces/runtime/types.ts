@@ -1,4 +1,4 @@
-import type { ToolMetricsSeriesPayload } from '../../lib/tool-series'
+import { classifyHttpError } from '../../core/transport'
 import { noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout } from '../../lib/observer-protocol'
 import { isWindowCurrentlySpent } from '../../lib/quota-window'
@@ -1282,7 +1282,8 @@ export function localUtcOffsetMin(): number {
 export function decodeModelsMetricsPayload(raw: unknown): ModelsMetricsPayload {
   const ctx = 'GET /api/v1/models/metrics'
   const rec = expectWireRecord(raw, ctx)
-  const rawModels = expectOptionalArrayField<unknown>(rec, 'models', ctx)
+  if (!Array.isArray(rec.models)) throw new Error('모델 목록이 없습니다.')
+  const rawModels: unknown[] = rec.models
   const models = rawModels.map((m, idx) => {
     const mRec = expectWireRecord(m, `${ctx} models[${idx}]`)
     const modelCtx = `${ctx} models[${idx}]`
@@ -1298,13 +1299,6 @@ export function decodeModelsMetricsPayload(raw: unknown): ModelsMetricsPayload {
     }
   })
   return { ...(rec as unknown as ModelsMetricsPayload), models }
-}
-
-export function decodeToolMetricsSeriesPayload(raw: unknown): ToolMetricsSeriesPayload {
-  const ctx = 'GET /api/v1/tool-metrics/series'
-  const rec = expectWireRecord(raw, ctx)
-  const buckets = expectOptionalRecordArrayField<ToolMetricsSeriesPayload['buckets'][number]>(rec, 'buckets', ctx)
-  return { ...(rec as unknown as ToolMetricsSeriesPayload), buckets }
 }
 
 export function decodeKeeperCostsPayload(raw: unknown): KeeperCostsPayload {
@@ -1427,7 +1421,7 @@ export function openViewSseStream(
   url: string,
   signal: AbortSignal,
   onFrame: (frame: ObserverFrame) => void,
-  onStatus?: (status: 'open' | 'error' | 'closed', detail?: string) => void,
+  onStatus?: (status: 'open' | 'error' | 'closed', detail?: string | ApiError) => void,
   fetchImpl: typeof fetch = globalThis.fetch,
 ): void {
   if (!canAccessMemberWorkspace(authSession.peek())) return
@@ -1462,7 +1456,8 @@ export function openViewSseStream(
         })
         if (signal.aborted || !isEpochCurrent(startEpoch)) return
         if (!isSseResponse(res)) {
-          onStatus?.('error', `HTTP ${res.status}`)
+          if (getObserverSseInstanceId() !== sseInstanceId) return
+          onStatus?.('error', classifyHttpError(res.status, null))
           shouldReconnect =
             transientReadStatus(res.status) || (res.status === 200 && !res.body)
         } else {

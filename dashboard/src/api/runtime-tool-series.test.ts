@@ -1,9 +1,10 @@
+import { currentSessionEpoch } from '../core/auth'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resourceCache } from '../core/resource-cache'
 import { resetRelayEnvironmentForTest } from '../core/relay-environment'
 import { setServerBoot } from '../core/server-boot'
 import { toolFailurePercent } from '../lib/tool-series'
-import { toolSeriesGqlBody } from '../test-support/tool-series-graphql'
+import { toolSeriesGqlBody, toolSeriesStreamBody } from '../test-support/tool-series-graphql'
 import { runtimeToolSeries } from './runtime-tool-series'
 
 afterEach(() => {
@@ -37,6 +38,21 @@ describe('runtime tool series', () => {
     resourceCache.invalidateTopics(['tool_metrics'])
     await Promise.all([tools.load('sse'), efficiency.load('sse')])
     expect(fetcher).toHaveBeenCalledTimes(3)
+  })
+
+  it('keeps a deadline-only expiry across tabs and accepts both partial edge buckets', async () => {
+    const fetcher = vi.fn(async (url: string) => Response.json(toolSeriesGqlBody(url, 1, 0, 0, 2)))
+    vi.stubGlobal('fetch', fetcher)
+    const tools = runtimeToolSeries('24h', 345)
+    const first = await tools.load('mount')
+    if (first.kind !== 'value') throw new Error('measurement missing')
+    expect(first.data.buckets).toHaveLength(25)
+    const expired = tools.decodeFrame(toolSeriesStreamBody(345, 0, 10))
+    if (!expired) throw new Error('expiry missing')
+    expect(resourceCache.acceptFrame(tools.key, currentSessionEpoch(), expired, tools.observedAt)).toBe(true)
+    const later = await runtimeToolSeries('24h', 345).load('route')
+    expect(later).toMatchObject({ kind: 'value', data: { total: { call_count: 0 } } })
+    expect(fetcher).toHaveBeenCalledTimes(1)
   })
 
   it.each(['incomplete', 'out-of-order', 'wrong offset', 'wrong span', 'overstated', 'deferred failure'])(

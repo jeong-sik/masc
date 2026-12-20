@@ -1,4 +1,5 @@
-import { toolSeriesGqlBody } from '../../test-support/tool-series-graphql'
+import { runtimeToolSeries } from '../../api/runtime-tool-series'
+import { toolSeriesGqlBody, toolSeriesStreamBody } from '../../test-support/tool-series-graphql'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { OBSERVER_INSTANCE_HEADER } from '../../lib/observer-protocol'
 // @vitest-environment jsdom
@@ -52,7 +53,7 @@ import { RuntimeWorkspace, type WorkspaceInspectPayload } from './index'
 import { blue, browserRack } from './addon-browser.test-fixture'
 import { ProviderAccountsTab } from '../account/provider-accounts-tab'
 import { HostProvidersPanel } from '../settings/host-providers-panel'
-import { aggregateModelBuckets, cacheBucketCoverageLabel, modelCostCoverage, pairedCacheCoverage } from './efficiency-model'
+import { aggregateModelBuckets, cacheBucketCoverageLabel, matchesModelWindow, modelCostCoverage, pairedCacheCoverage } from './efficiency-model'
 import {
   formatLocalReleaseTime,
   formatReleaseSummary,
@@ -107,12 +108,18 @@ function isGraphqlOp(url: string, opName: string): boolean {
   return url.includes('/graphql') && url.includes(opName)
 }
 
-function emptyModelsMetricsGql(): Response {
+function modelWindow(url: string): { windowMinutes: number, bucketMinutes: number } {
+  const value = new URL(url, window.location.origin).searchParams.get('variables')
+  if (!value) throw new Error('Missing modelsMetrics variables')
+  const { windowMinutes, bucketMinutes } = JSON.parse(value)
+  return { windowMinutes, bucketMinutes }
+}
+
+function emptyModelsMetricsGql(url: string): Response {
   return jsonResponse({
     data: {
       modelsMetrics: {
-        windowMinutes: 1440,
-        bucketMinutes: 60,
+        ...modelWindow(url),
         totalEntries: 0,
         totalErrorEntries: 0,
         models: [],
@@ -268,6 +275,27 @@ function runtimeRow(id: string, providerId: string, overrides: Partial<RuntimeRe
 }
 
 describe('Models metrics cache-pair decoding', () => {
+  it('conserves model outcomes by bucket, including rested turns and ledger-only rows', () => {
+    const window = { windowMinutes: 1440, bucketMinutes: 60 }
+    const count = { entry_count: 2, error_count: 0, success_count: 1 }
+    const first = { ts_start: 3600, ...count }
+    const usage = { ts_start: 7200, entry_count: 0, error_count: 0, success_count: 0 }
+    function accepts(buckets: unknown[]) {
+      const payload = decodeModelsMetricsPayload({
+        window_minutes: 1440, bucket_minutes: 60, total_entries: 2, total_error_entries: 0,
+        models: [{ model_id: 'lane-a', ...count, buckets }],
+      })
+      return matchesModelWindow(payload, window)
+    }
+    expect(accepts([first, usage])).toBe(true)
+    expect(accepts([{ ...first, entry_count: 99 }])).toBe(false)
+    expect(accepts([{ ...first, success_count: 2 }])).toBe(false)
+    expect(accepts([{ ...first, error_count: 1 }])).toBe(false)
+    expect(accepts([{ ...first, ts_start: 3601 }])).toBe(false)
+    expect(accepts([first, usage, usage])).toBe(false)
+    expect(accepts([usage, first])).toBe(false)
+  })
+
   it('applies one paired-cache contract to model and bucket rows', () => {
     const result = decodeModelsMetricsPayload({ models: [
       {
@@ -1095,7 +1123,7 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) return emptyModelsMetricsGql()
+      if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) return emptyModelsMetricsGql(url)
       if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
       if (isGraphqlOp(url, 'EfficiencyTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
       if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) return emptyKeeperEfficiencyGql()
@@ -1147,11 +1175,12 @@ describe('workspaces/runtime', () => {
         })
       }
       if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) {
+        const params = modelWindow(url)
+        const first = Date.UTC(2026, 11, 1) / 1000
         return jsonResponse({
           data: {
             modelsMetrics: {
-              windowMinutes: 1440,
-              bucketMinutes: 60,
+              ...params,
               totalEntries: 24,
               totalErrorEntries: 1,
               models: [{
@@ -1170,8 +1199,8 @@ describe('workspaces/runtime', () => {
                 totalCostUsd: 1.25,
                 totalToolCalls: 15,
                 buckets: [
-                  { tsStart: 1_700_000_000, entryCount: 12, successCount: 12, errorCount: 0, p50LatencyMs: 800, p95LatencyMs: 1200, errorRate: 0, totalCostUsd: 0.6, cacheHitRatio: 0.75, cachedInput: null, inputTokens: 5000, outputTokens: 1200 },
-                  { tsStart: 1_700_003_600, entryCount: 12, successCount: 11, errorCount: 1, p50LatencyMs: 840, p95LatencyMs: 1400, errorRate: 0.08, totalCostUsd: 0.65, cacheHitRatio: 0.78, cachedInput: { inputTokens: 1000, cacheReadTokens: 780, sampleCount: 3 }, inputTokens: 5000, outputTokens: 1300 },
+                  { tsStart: first, entryCount: 12, successCount: 12, errorCount: 0, p50LatencyMs: 800, p95LatencyMs: 1200, errorRate: 0, totalCostUsd: 0.6, cacheHitRatio: 0.75, cachedInput: null, inputTokens: 5000, outputTokens: 1200 },
+                  { tsStart: first + params.bucketMinutes * 60, entryCount: 12, successCount: 11, errorCount: 1, p50LatencyMs: 840, p95LatencyMs: 1400, errorRate: 0.08, totalCostUsd: 0.65, cacheHitRatio: 0.78, cachedInput: { inputTokens: 1000, cacheReadTokens: 780, sampleCount: 3 }, inputTokens: 5000, outputTokens: 1300 },
                 ],
               }],
             },
@@ -1474,6 +1503,98 @@ describe('workspaces/runtime', () => {
     await vi.waitFor(() => expect(inspected.length).toBeGreaterThanOrEqual(1))
     expect(inspected[inspected.length - 1]!.kind).toBe('exact_lane_run')
     expect(inspected[inspected.length - 1]!.title).toContain('librarian_exact')
+  })
+
+  it('requires a current metric frame and falls back on malformed or disconnected streams', async () => {
+    const senders: Array<(data: unknown) => void> = []
+    const offset = localUtcOffsetMin()
+    setObserverSseInstanceId('test-first')
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/tool-metrics/series/stream')) {
+        const id = new Headers(init?.headers).get(OBSERVER_INSTANCE_HEADER)!
+        const stream = new ReadableStream<Uint8Array>({
+          start(ctrl) {
+            senders.push(data => ctrl.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(data)}\n\n`)))
+          },
+        })
+        return new Response(stream, { headers: { ...observerHeaders, [OBSERVER_INSTANCE_HEADER]: id } })
+      }
+      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url, 3, 0, 0, 10))
+      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const badge = () => container.querySelector('[data-testid="tools-stream-badge"]')?.textContent
+    const expectReading = async (source: string, count: number) => {
+      await vi.waitFor(() => {
+        expect(badge()).toContain(source)
+        expect(container.textContent).toContain(`총 ${count}회`)
+      })
+    }
+    await vi.waitFor(() => expect(senders).toHaveLength(1))
+    await expectReading('SNAPSHOT', 3)
+    const first = senders[0]!
+    first(toolSeriesStreamBody(offset, 5, 30))
+    await expectReading('LIVE', 5)
+    first(toolSeriesStreamBody(offset, 2, 20))
+    await flushUi(0)
+    await expectReading('LIVE', 5)
+    first(toolSeriesStreamBody(offset + 60, 9, 40))
+    await expectReading('SNAPSHOT', 5)
+    first(toolSeriesStreamBody(offset, 6, 50))
+    await expectReading('LIVE', 6)
+    first({ buckets: [] })
+    await expectReading('SNAPSHOT', 6)
+    first(toolSeriesStreamBody(offset, 7, 60))
+    await expectReading('LIVE', 7)
+    setObserverSseInstanceId('test-next')
+    await vi.waitFor(() => expect(senders).toHaveLength(2))
+    await expectReading('SNAPSHOT', 7)
+    senders[1]!(toolSeriesStreamBody(offset, 1, 1))
+    await flushUi(0)
+    await expectReading('SNAPSHOT', 7)
+    senders[1]!(toolSeriesStreamBody(offset, 8, 65))
+    await expectReading('LIVE', 8)
+    releaseAllViewStreams()
+    await expectReading('SNAPSHOT', 8)
+  })
+
+  it('clears the shared Tools and Efficiency reading on a denied stream reconnect', async () => {
+    const offset = localUtcOffsetMin()
+    const series = runtimeToolSeries('24h', offset)
+    let send!: (data: unknown) => void
+    setObserverSseInstanceId('accepted')
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/tool-metrics/series/stream')) {
+        const id = new Headers(init?.headers).get(OBSERVER_INSTANCE_HEADER)!
+        if (id === 'revoked') return new Response(null, { status: 403 })
+        const stream = new ReadableStream<Uint8Array>({
+          start(ctrl) {
+            send = data => ctrl.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(data)}\n\n`))
+          },
+        })
+        return new Response(stream, { headers: { ...observerHeaders, [OBSERVER_INSTANCE_HEADER]: id } })
+      }
+      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url, 3, 0, 0, 90))
+      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
+      return jsonResponse({})
+    }) as typeof fetch
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await vi.waitFor(() => {
+      expect(send).toBeDefined()
+      expect(series.current.peek().kind).toBe('value')
+    })
+    send(toolSeriesStreamBody(offset, 5, 120))
+    await vi.waitFor(() => expect(series.current.peek()).toMatchObject({ data: { total: { call_count: 5 } } }))
+    setObserverSseInstanceId('revoked')
+    const otherTab = runtimeToolSeries('24h', offset)
+    await vi.waitFor(() => expect(otherTab.current.peek()).toMatchObject({
+      kind: 'failed', error: { kind: 'forbidden', status: 403 },
+    }))
+    expect(resourceCache.observeKeepingLastValue(otherTab.key).peek().kind).toBe('failed')
   })
 
   it('opens a single runtime-tools SSE stream on the Tools tab', async () => {
@@ -4985,7 +5106,7 @@ describe('workspaces/runtime', () => {
         return jsonResponse(providerUsageHistoryFromLegacy({ state: 'unavailable', reason: 'disabled' }))
         }
         if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) {
-          return emptyModelsMetricsGql()
+          return emptyModelsMetricsGql(url)
         }
         if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) {
           return jsonResponse(toolSeriesGqlBody(url))
@@ -5172,7 +5293,7 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) return emptyModelsMetricsGql()
+      if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) return emptyModelsMetricsGql(url)
       if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
       if (isGraphqlOp(url, 'EfficiencyTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
       if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) return emptyKeeperEfficiencyGql()
@@ -5932,7 +6053,7 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) return emptyModelsMetricsGql()
+      if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) return emptyModelsMetricsGql(url)
       if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
       if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) return emptyKeeperEfficiencyGql()
       return jsonResponse({})
@@ -6963,7 +7084,7 @@ describe('workspaces/runtime', () => {
   }
 
   function mockEfficiencyAuxUrl(url: string): Response | null {
-    if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) return emptyModelsMetricsGql()
+    if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) return emptyModelsMetricsGql(url)
     if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url))
     if (isGraphqlOp(url, 'EfficiencyTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
     if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) return emptyKeeperEfficiencyGql()

@@ -129,7 +129,7 @@ let test_validation_is_before_the_tool_effect () =
      let after = Tool_timing.elapsed_ms start_time in
      let sampled = Tool_result.duration_ms result in
      Alcotest.(check bool) "interval runs through validation" true
-       (before <= sampled && sampled <= after);
+       (0. < before && before <= sampled && sampled <= after);
      require_pre_effect "internal" result
    | Ok _ -> Alcotest.fail "missing field was accepted");
   (match Tool_input_validation.validate_args ~schema ~name:"Visible"

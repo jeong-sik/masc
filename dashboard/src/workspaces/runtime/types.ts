@@ -1,3 +1,4 @@
+import type { ToolMetricsSeriesPayload } from '../../lib/tool-series'
 import { noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout } from '../../lib/observer-protocol'
 import { isWindowCurrentlySpent } from '../../lib/quota-window'
@@ -649,38 +650,6 @@ export interface RuntimeProbePayload {
     readonly observations: readonly string[]
     readonly limitations: readonly string[]
   }
-}
-
-export interface ToolMetricStat {
-  readonly call_count: number
-  readonly failure_count: number
-  readonly failure_classes: {
-    readonly dependency_unavailable: number
-    readonly policy_rejection: number
-    readonly runtime_failure: number
-    readonly workflow_rejection: number
-    readonly operator_cancelled: number
-  }
-  readonly failure_unclassified_count: number
-  readonly deferred_count: number
-  readonly total_ms: number
-  readonly p50_ms: number | null
-  readonly p95_ms: number | null
-  readonly max_ms: number | null
-}
-
-export interface ToolMetricsSeriesPayload {
-  readonly generated_at: number
-  readonly window: {
-    readonly since: number
-    readonly until: number
-    readonly bucket: 'hour' | 'day'
-    readonly bucket_seconds: number
-  }
-  readonly tool: string | null
-  readonly total: ToolMetricStat
-  readonly buckets: readonly ({ readonly start: number } & ToolMetricStat)[]
-  readonly top_by_time?: readonly ({ readonly name: string } & ToolMetricStat)[]
 }
 
 export interface DashboardToolRow {
@@ -1335,12 +1304,7 @@ export function decodeToolMetricsSeriesPayload(raw: unknown): ToolMetricsSeriesP
   const ctx = 'GET /api/v1/tool-metrics/series'
   const rec = expectWireRecord(raw, ctx)
   const buckets = expectOptionalRecordArrayField<ToolMetricsSeriesPayload['buckets'][number]>(rec, 'buckets', ctx)
-  const top_by_time = expectOptionalRecordArrayField<NonNullable<ToolMetricsSeriesPayload['top_by_time']>[number]>(
-    rec,
-    'top_by_time',
-    ctx,
-  )
-  return { ...(rec as unknown as ToolMetricsSeriesPayload), buckets, top_by_time }
+  return { ...(rec as unknown as ToolMetricsSeriesPayload), buckets }
 }
 
 export function decodeKeeperCostsPayload(raw: unknown): KeeperCostsPayload {

@@ -1,0 +1,104 @@
+import { timeWindowSeconds, type TimeWindow } from '../core/time-window'
+import { SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from './format-time'
+
+export interface ToolCallCounts {
+  readonly call_count: number
+  readonly failure_count: number
+  readonly deferred_count: number
+}
+
+export interface ToolMetricStat extends ToolCallCounts {
+  readonly failure_classes: {
+    readonly dependency_unavailable: number
+    readonly policy_rejection: number
+    readonly runtime_failure: number
+    readonly workflow_rejection: number
+    readonly operator_cancelled: number
+  }
+  readonly failure_unclassified_count: number
+  readonly total_ms: number
+  readonly p50_ms: number | null
+  readonly p95_ms: number | null
+  readonly max_ms: number | null
+}
+
+export interface ToolMetricsSeriesPayload {
+  readonly generated_at: number
+  readonly window: {
+    readonly since: number
+    readonly until: number
+    readonly bucket: 'hour' | 'day'
+    readonly bucket_seconds: number
+    readonly utc_offset_min: number
+  }
+  readonly tool: string | null
+  readonly total: ToolMetricStat
+  readonly buckets: readonly ({ readonly start: number } & ToolCallCounts)[]
+}
+
+export function toolSeriesWindow(win: TimeWindow, utcOffsetMin: number) {
+  const bucket = win === '24h' ? 'hour' : 'day'
+  return {
+    bucket,
+    bucketSeconds: bucket === 'hour' ? SECONDS_PER_HOUR : SECONDS_PER_DAY,
+    sinceHours: timeWindowSeconds(win) / SECONDS_PER_HOUR,
+    utcOffsetMin,
+  } as const
+}
+
+export type ToolSeriesWindow = ReturnType<typeof toolSeriesWindow>
+
+function count(n: number): boolean {
+  return Number.isSafeInteger(n) && n >= 0
+}
+
+function validCounts(c: ToolCallCounts): boolean {
+  return count(c.call_count) && count(c.deferred_count) && count(c.failure_count)
+    && c.failure_count <= c.call_count - c.deferred_count
+}
+
+export function toolFailurePercent(c: ToolCallCounts): number | null {
+  const settled = c.call_count - c.deferred_count
+  return settled > 0 && validCounts(c) ? (c.failure_count / settled) * 100 : null
+}
+
+export function validToolStat(s: ToolMetricStat): boolean {
+  const { failure_classes: fc, p50_ms: p50, p95_ms: p95, max_ms: peak, total_ms: total } = s
+  if (!fc || !validCounts(s) || !Number.isFinite(total) || total < 0) return false
+  const breakdown = [
+    fc.dependency_unavailable, fc.policy_rejection, fc.runtime_failure,
+    fc.workflow_rejection, fc.operator_cancelled, s.failure_unclassified_count,
+  ]
+  if (!breakdown.every(count) || breakdown.reduce((sum, n) => sum + n, 0) !== s.failure_count) return false
+  if (s.call_count === 0) return total === 0 && p50 === null && p95 === null && peak === null
+  return p50 != null && p95 != null && peak != null
+    && Number.isFinite(p50) && Number.isFinite(p95) && Number.isFinite(peak)
+    && p50 >= 0 && p50 <= p95 && p95 <= peak && peak <= total
+}
+
+/** The server returns one row per intersecting bucket, including idle ones.
+ * The first and last buckets may be partial. The right edge is exclusive. */
+export function matchesToolSeries(
+  request: ToolSeriesWindow,
+  series: ToolMetricsSeriesPayload,
+): boolean {
+  const { window: w, buckets, total, generated_at } = series
+  if (series.tool !== null || !w || !Number.isFinite(generated_at)
+    || w.until !== generated_at || w.since !== w.until - request.sinceHours * SECONDS_PER_HOUR
+    || w.bucket !== request.bucket || w.bucket_seconds !== request.bucketSeconds
+    || w.utc_offset_min !== request.utcOffsetMin || !Array.isArray(buckets) || !buckets.length
+    || !total || !validToolStat(total)) return false
+
+  let { call_count: calls, deferred_count: pending, failure_count: failed } = total
+  const offset = w.utc_offset_min * SECONDS_PER_MINUTE
+  let start = Math.floor((Math.floor(w.since) + offset) / w.bucket_seconds) * w.bucket_seconds - offset
+  for (const b of buckets) {
+    if (!b || b.start !== start || start >= w.until || !validCounts(b)) return false
+    calls -= b.call_count
+    pending -= b.deferred_count
+    failed -= b.failure_count
+    if (calls < 0 || pending < 0 || failed < 0) return false
+    start += w.bucket_seconds
+  }
+  return start >= w.until && calls === 0 && pending === 0 && failed === 0
+}

@@ -670,7 +670,7 @@ export type SandboxToolObservation =
   | {
       readonly state: 'measured'
       readonly coverage: 'all_recorded' | 'attributed_only'
-      readonly stats: import('../runtime/types').ToolMetricStat
+      readonly stats: import('../../lib/tool-series').ToolMetricStat
     }
   | { readonly state: 'unobserved'; readonly reason: 'not_requested' | 'read_failed' | 'caller_omitted' }
 

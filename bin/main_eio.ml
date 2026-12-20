@@ -1988,6 +1988,12 @@ let carried_addon_setup_cmd =
               with package, and always the four masc-addon-worker runs, so a module \
               made in the Dashboard finds its package. The release installer runs it \
               so on every install."
+         ; `P
+             "After package setup, an operator who installed masc in their own \
+              .local/bin can opt one workspace into a separate refresh. The owner-only \
+              masc-operator-addon-setup.workspace file selects that absolute path. \
+              The adjacent owner-only masc-operator-addon-setup executable receives \
+              --base-path and that path. See the Lane Add-on guide."
          ])
     Term.(
       const (fun base_path declared host_packages ->

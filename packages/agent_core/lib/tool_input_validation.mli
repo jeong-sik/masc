@@ -69,6 +69,17 @@ val format_errors_inline
 
 (** {1 Low-level helpers} *)
 
+type property_match =
+  | Matches
+  | Mismatch
+  | Unknown_type
+
+val check_property : schema:Yojson.Safe.t -> Yojson.Safe.t -> property_match
+(** Check the property's own JSON type, enum and const, without walking
+    children. A foreign type that could still match yields [Unknown_type].
+    Tool validation accepts only [Matches]. A partial consumer can keep
+    the distinction when counting alternatives. *)
+
 (** Human-readable description of a JSON value for error messages.
     E.g. [null], [integer(42)], [string("hello")].
     @since 0.120.0 *)

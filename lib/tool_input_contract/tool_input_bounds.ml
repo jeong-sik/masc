@@ -58,71 +58,57 @@ type constraint_failure =
       }
   | Malformed_bound of malformed
 
+type domain = Host_argument | Consumer_shape
+
 type numeric_value =
-  | Numeric_int of int
+  | Numeric_int of Z.t
   | Numeric_float of float
 
-let numeric_of_json : Yojson.Safe.t -> numeric_value option = function
-  | `Int value -> Some (Numeric_int value)
+let integer_literal domain literal =
+  match int_of_string_opt literal, domain with
+  | Some n, _ -> Some (Z.of_int n)
+  | None, Host_argument -> None
+  | None, Consumer_shape ->
+    (try Some (Z.of_string_base 10 literal) with Invalid_argument _ -> None)
+;;
+
+let numeric_of_json domain : Yojson.Safe.t -> numeric_value option = function
+  | `Int value -> Some (Numeric_int (Z.of_int value))
   | `Float value when Float.is_finite value -> Some (Numeric_float value)
-  | `Intlit literal ->
-    (match int_of_string_opt literal with
-     | Some value -> Some (Numeric_int value)
-     | None -> None)
+  | `Intlit literal -> Option.map (fun n -> Numeric_int n) (integer_literal domain literal)
   | `Float _ | `Null | `Bool _ | `String _ | `Assoc _ | `List _ -> None
 ;;
 
-let integer_magnitude_limit = Float.ldexp 1.0 (Sys.int_size - 1)
-
-(* Compare one native integer with one finite float without first rounding
-   the integer to IEEE-754. [float_of_int] loses units above 2^53, which can
-   otherwise make [maximum=9007199254740992.0] accept the integer one above
-   it. OCaml ints occupy [Sys.int_size - 1] value bits; the positive limit is
-   not itself representable as an int, while the negative limit is [min_int]. *)
+(* Compare against the exact integral part of the finite float. Only when
+   it equals the integer can the fractional part decide the result. *)
 let compare_int_float integer floating =
-  if floating >= integer_magnitude_limit
-  then -1
-  else if floating < -.integer_magnitude_limit
-  then 1
-  else
-    let integral_part = int_of_float floating in
-    let comparison = Int.compare integer integral_part in
-    if comparison <> 0
-    then comparison
-    else Float.compare (Float.of_int integer) floating
+  let comparison = Z.compare integer (Z.of_float floating) in
+  if comparison <> 0 then comparison
+  else Float.compare (Float.trunc floating) floating
 ;;
 
 let numeric_compare left right =
   match left, right with
-  | Numeric_int left, Numeric_int right -> Int.compare left right
+  | Numeric_int left, Numeric_int right -> Z.compare left right
   | Numeric_int left, Numeric_float right -> compare_int_float left right
   | Numeric_float left, Numeric_int right -> -(compare_int_float right left)
   | Numeric_float left, Numeric_float right -> Float.compare left right
 ;;
 
 let numeric_to_string = function
-  | Numeric_int value -> string_of_int value
+  | Numeric_int value -> Z.to_string value
   | Numeric_float value -> Printf.sprintf "%g" value
 ;;
 
-let count_bound_of_json : Yojson.Safe.t -> int option = function
-  | `Int value when value >= 0 -> Some value
-  | `Float value
-    when Float.is_integer value
-         && value >= 0.0
-         && value < integer_magnitude_limit -> Some (int_of_float value)
-  | `Intlit literal ->
-    (match int_of_string_opt literal with
-     | Some value when value >= 0 -> Some value
-     | Some _ | None -> None)
-  | `Int _
-  | `Float _
-  | `Null
-  | `Bool _
-  | `String _
-  | `Assoc _
-  | `List _
-  -> None
+let count_bound_of_json domain value =
+  match numeric_of_json domain value with
+  | Some (Numeric_int n) when Z.sign n >= 0 -> Some n
+  | Some (Numeric_float f) when Float.is_integer f && f >= 0. ->
+    let count = Z.of_float f in
+    (match domain with
+     | Host_argument when not (Z.fits_int count) -> None
+     | Host_argument | Consumer_shape -> Some count)
+  | None | Some (Numeric_int _ | Numeric_float _) -> None
 ;;
 
 let schema_value_to_diagnostic_string = function
@@ -148,14 +134,14 @@ let malformed_bound ~path ~keyword ~declared =
 ;;
 
 (* Callers enforce JSON kinds. A numeric bound only applies to numbers. *)
-let numeric_constraint_failure ~path ~keyword ~declared value =
-  match numeric_of_json declared with
+let numeric_constraint_failure domain ~path ~keyword ~declared value =
+  match numeric_of_json domain declared with
   | None -> Some (Malformed_bound (malformed_bound ~path ~keyword:(Numeric_bound keyword) ~declared))
   | Some bound ->
     let out_of_range message =
       Out_of_range { path; keyword = Numeric_bound keyword; declared; message }
     in
-    (match numeric_of_json value with
+    (match numeric_of_json domain value with
      | None ->
        (match value with
         | `Float value when not (Float.is_finite value) ->
@@ -212,7 +198,7 @@ let numeric_constraint_failure ~path ~keyword ~declared value =
                    bound_text))))
 ;;
 
-let count_constraint_failure ~path ~keyword ~declared value =
+let count_constraint_failure domain ~path ~keyword ~declared value =
   let measured =
     match keyword, value with
     | (Min_length | Max_length), `String text -> Some (String_util.utf8_length text)
@@ -222,13 +208,13 @@ let count_constraint_failure ~path ~keyword ~declared value =
   match measured with
   | None -> None
   | Some actual ->
-    (match count_bound_of_json declared with
+    (match count_bound_of_json domain declared with
      | None -> Some (Malformed_bound (malformed_bound ~path ~keyword:(Count_bound keyword) ~declared))
      | Some bound ->
        let violated =
          match keyword with
-         | Min_length | Min_items -> actual < bound
-         | Max_length | Max_items -> actual > bound
+         | Min_length | Min_items -> Z.compare (Z.of_int actual) bound < 0
+         | Max_length | Max_items -> Z.compare (Z.of_int actual) bound > 0
        in
        if not violated
        then None
@@ -242,28 +228,28 @@ let count_constraint_failure ~path ~keyword ~declared value =
               (match keyword with
                | Min_length ->
                  Printf.sprintf
-                   "%s has %d character(s), below minLength %d"
+                   "%s has %d character(s), below minLength %s"
                    path
                    actual
-                   bound
+                   (Z.to_string bound)
                | Max_length ->
                  Printf.sprintf
-                   "%s has %d character(s), above maxLength %d"
+                   "%s has %d character(s), above maxLength %s"
                    path
                    actual
-                   bound
+                   (Z.to_string bound)
                | Min_items ->
                  Printf.sprintf
-                   "%s has %d item(s), below minItems %d"
+                   "%s has %d item(s), below minItems %s"
                    path
                    actual
-                   bound
+                   (Z.to_string bound)
                | Max_items ->
                  Printf.sprintf
-                   "%s has %d item(s), above maxItems %d"
+                   "%s has %d item(s), above maxItems %s"
                    path
                    actual
-                   bound)
+                   (Z.to_string bound))
               }))
 ;;
 
@@ -287,8 +273,8 @@ let first_declared fields check =
 
 let readable keyword declared =
   match keyword with
-  | Numeric_bound _ -> Option.is_some (numeric_of_json declared)
-  | Count_bound _ -> Option.is_some (count_bound_of_json declared)
+  | Numeric_bound _ -> Option.is_some (numeric_of_json Host_argument declared)
+  | Count_bound _ -> Option.is_some (count_bound_of_json Host_argument declared)
 ;;
 
 let malformed_declaration ~path fields =
@@ -297,12 +283,14 @@ let malformed_declaration ~path fields =
     else Some (malformed_bound ~path ~keyword ~declared))
 ;;
 
-let node_failure ~path fields value =
+let node_failure domain ~path fields value =
   first_declared fields (fun keyword declared ->
     match keyword with
-    | Numeric_bound keyword -> numeric_constraint_failure ~path ~keyword ~declared value
-    | Count_bound keyword -> count_constraint_failure ~path ~keyword ~declared value)
+    | Numeric_bound keyword -> numeric_constraint_failure domain ~path ~keyword ~declared value
+    | Count_bound keyword -> count_constraint_failure domain ~path ~keyword ~declared value)
 ;;
+
+let consumer_node_failure = node_failure Consumer_shape
 
 (* Check declarations independently of supplied values. Preserve traversal
    order and stop as soon as the diagnostic to return is known. *)
@@ -330,7 +318,7 @@ let rec first_malformed ~path = function
 let rec first_value_failure ~path schema value =
   match schema with
   | `Assoc fields ->
-    (match node_failure ~path fields value with
+    (match node_failure Host_argument ~path fields value with
      | Some _ as failure -> failure
      | None ->
        match value with
@@ -371,7 +359,7 @@ let bounds_comparable ~schema value =
         allowed (bound_keyword_json_name keyword) (fun declared ->
           readable keyword declared &&
           match keyword, value with
-          | Numeric_bound _, (`Intlit _ | `Float _) -> Option.is_some (numeric_of_json value)
+          | Numeric_bound _, (`Intlit _ | `Float _) -> Option.is_some (numeric_of_json Host_argument value)
           | Numeric_bound _, _ | Count_bound _, _ -> true)) keywords
       && allowed "oneOf" (function
            | `List branches -> List.for_all (fun branch -> supports branch value) branches

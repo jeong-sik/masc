@@ -1125,11 +1125,12 @@ let test_request_schema_is_provider_requirement_not_baseline_replacement () =
      | _ -> fail "required request shape applies even when the baseline permits a missing field");
     check int "one call" 1 !sends)
 
-let accepts_consumer_value ~property value =
+let accepts_consumer_value ?dialect ~property value =
   let output = { Types.name = "author"; request_schema = Types.Consumer_request_schema;
     schema = `Assoc [ "type", `String "object"; "properties", `Assoc [];
                       "additionalProperties", `Bool true ] } in
-  let schema = `Assoc ["type", `String "object"; "properties", `Assoc ["x", property]] in
+  let version = match dialect with None -> [] | Some uri -> ["$schema", `String uri] in
+  let schema = `Assoc (version @ ["type", `String "object"; "properties", `Assoc ["x", property]]) in
   Result.is_ok (Exact.validate_answer ~output (request ~schema "bound") (`Assoc ["x", value]))
 
 let test_consumer_bounds_use_exact_comparison () =
@@ -1138,17 +1139,103 @@ let test_consumer_bounds_use_exact_comparison () =
   let property = `Assoc ["type", `String "number"; "maximum", maximum] in
   check bool "adjacent integers above 2^53 stay distinct" false
     (accepts_consumer_value ~property larger);
-  if Sys.int_size > 53 then
-    check bool "the inclusive endpoint is accepted" true
-      (accepts_consumer_value ~property maximum);
+  check bool "the inclusive endpoint is accepted" true
+    (accepts_consumer_value ~property maximum);
   let property = `Assoc ["type", `String "array"; "items", property] in
   check bool "nested exact-output limits" false
     (accepts_consumer_value ~property (`List [larger]));
   check bool "a malformed maximum never becomes an unlimited request" false
     (accepts_consumer_value ~property:(`Assoc ["maximum", `String "1"]) (`Int 2));
-  check bool "an unsupported integer magnitude is not rounded" false
-    (accepts_consumer_value ~property:(`Assoc ["minimum", `Int 0])
-       (`Intlit "10000000000000000001"))
+  let wide = `Intlit "9223372036854775807" in
+  let high = `Assoc ["maximum", wide] in
+  check bool "a 64-bit consumer bound admits a small integer" true
+    (accepts_consumer_value ~property:high (`Int 1));
+  check bool "large integer endpoint" true (accepts_consumer_value ~property:high wide);
+  check bool "adjacent wide integers" false
+    (accepts_consumer_value ~property:high (`Intlit "9223372036854775808"));
+  check bool "large array maximum does not reject a valid small array" true
+    (accepts_consumer_value ~property:(`Assoc ["maxItems", wide]) (`List [`Int 1]))
+
+let test_consumer_compositions () =
+  let case label expected schema value =
+    let property = Yojson.Safe.from_string schema in
+    check bool label expected (accepts_consumer_value ~property (Yojson.Safe.from_string value))
+  in
+  let sibling = {|{"anyOf":[{"type":"integer"},{"type":"null"}],"minimum":2}|} in
+  case "a union keeps its sibling bound" false sibling "1";
+  case "a nullable numeric bound" true sibling "null";
+  case "all branches apply" false {|{"allOf":[{"type":"integer"},{"maximum":4}]}|} "5";
+  case "exclusive alternatives" false {|{"oneOf":[{"type":"integer"},{"type":"number"}]}|} "1";
+  case "one matching alternative" true {|{"oneOf":[{"type":"integer"},{"type":"number"}]}|} "0.5";
+  case "unsupported keywords do not establish overlap" true
+    {|{"oneOf":[{"type":"string"},{"pattern":"^other"}]}|} {|"text"|};
+  case "a nested foreign keyword does not establish overlap" true
+    {|{"oneOf":[{"type":"array"},{"items":{"$ref":"#/$defs/token"}}]}|} "[1]";
+  case "two confirmed matches still conflict" false
+    {|{"oneOf":[true,{"$ref":"#/$defs/a"},true]}|} "1";
+  case "unknown alternatives cannot bypass an outer type" false
+    {|{"type":"string","anyOf":[{"$ref":"#/$defs/a"}]}|} "null";
+  case "required only applies to objects" true
+    {|{"required":["x"],"anyOf":[{"type":"object"},{"type":"null"}]}|} "null";
+  case "required still applies to an object" false {|{"required":["x"]}|} "{}";
+  case "items does not implicitly declare an array" true {|{"items":false}|} "1";
+  let prefix = {|{"type":"array","prefixItems":[{"type":"integer"}],"items":false}|} in
+  case "a shorter prefix does not imply minItems" true prefix "[]";
+  case "a positional integer precedes the tail" true prefix "[1]";
+  case "a positional schema is checked" false prefix "[false]";
+  case "items only applies after the prefix" false prefix "[1,2]";
+  case "positional and remaining schemas are distinct" true
+    {|{"prefixItems":[{"type":"boolean"}],"items":{"type":"string"}}|} {|[true,"next"]|};
+  case "a boolean item schema is enforced" false {|{"items":false}|} "[1]";
+  case "an additional property has its own constraints" false
+    {|{"additionalProperties":{"minimum":2}}|} {|{"x":1}|};
+  case "invalid empty alternative list" false {|{"oneOf":[]}|} "1"
+
+let test_consumer_dialect_is_inherited () =
+  let d4 = "http://json-schema.org/draft-04/schema#" in
+  let d7 = "http://json-schema.org/draft-07/schema#" in
+  let current = "https://json-schema.org/draft/2020-12/schema" in
+  let accepts dialect property value =
+    accepts_consumer_value ~dialect ~property:(Yojson.Safe.from_string property) value
+  in
+  let minimum = {|{"type":"integer","minimum":1,"exclusiveMinimum":true}|} in
+  check bool "draft 4 boolean minimum" true (accepts d4 minimum (`Int 2));
+  check bool "draft 4 exclusive endpoint" false (accepts d4 minimum (`Int 1));
+  let reference = {|{"$ref":"#/definitions/token","type":"string"}|} in
+  check bool "draft 7 reference ignores siblings" true (accepts d7 reference (`Int 2));
+  check bool "2020-12 reference keeps siblings" false (accepts current reference (`Int 2));
+  let tuple = {|{"type":"array","items":[{"type":"integer"}],"additionalItems":false}|} in
+  check bool "draft 7 tuple" true (accepts d7 tuple (`List [`Int 1]));
+  check bool "draft 7 tail" false (accepts d7 tuple (`List [`Int 1; `Int 2]))
+
+let test_wide_consumer_limit_survives_proof_roundtrip () =
+  with_root (fun root ->
+    let store = Store.create ~root in
+    let baseline = `Assoc ["type", `String "object"; "properties", `Assoc [];
+                           "additionalProperties", `Bool true] in
+    let output = { Types.name = "author"; schema = baseline;
+                   request_schema = Types.Consumer_request_schema } in
+    let package = { package with exact_outputs = [output] } in
+    let schema = Yojson.Safe.from_string
+      {|{"type":"object","properties":{
+        "x":{"type":"integer","maximum":9223372036854775807},
+        "y":{"type":"array","prefixItems":[{"type":"integer"}],"items":false}}}|}
+    in
+    let original = request ~schema "wide-consumer-bound" in
+    let answer = `Assoc ["x", `Int 1; "y", `List [`Int 1]] in
+    let runner, sends, _ = counting_runner store (ref [Answer answer]) in
+    let run store =
+      require (Exact.run ~authorize_request ~store ~declaration_id ~package ~runner original)
+    in
+    check bool "answer admitted" true (answered_with answer (run store));
+    let reopened = Store.create ~root in
+    (match require (Exact.read_original_execution ~store:reopened ~declaration_id
+                      ~schema ~attempt_ordinal:1 original) with
+     | Exact.Completed_original { outcome = Exact.Call_ended (Exact.Answered _); _ } -> ()
+     | Exact.No_completed_original | Exact.Completed_original _ ->
+       fail "valid original answer with a wide consumer limit became unreadable");
+    check bool "retained answer is deliverable" true (answered_with answer (run reopened));
+    check int "no repeat dispatch" 1 !sends)
 
 let test_request_schema_canonical_wire () =
   let make schema = `Assoc ["kind",`String "exact_output";"request_id",`String "canonical";
@@ -2289,6 +2376,12 @@ let () =
         ; test_case "provider schema cannot weaken the package baseline" `Quick test_request_schema_is_provider_requirement_not_baseline_replacement
         ; test_case "consumer bounds preserve native integer precision" `Quick
             test_consumer_bounds_use_exact_comparison
+        ; test_case "consumer alternatives keep sibling and nested constraints" `Quick
+            test_consumer_compositions
+        ; test_case "consumer assertions inherit the declared dialect" `Quick
+            test_consumer_dialect_is_inherited
+        ; test_case "a 64-bit consumer limit keeps an original proof readable" `Quick
+            test_wide_consumer_limit_survives_proof_roundtrip
         ; test_case "request schema wire is canonical" `Quick test_request_schema_canonical_wire
         ; test_case "unknown outcome survives schema grant changes" `Quick test_unknown_is_preserved_before_schema_grant_refusal
         ; test_case "host observes original terminal without replay or package delivery" `Quick test_observe_missing_and_original_terminal_without_another_call

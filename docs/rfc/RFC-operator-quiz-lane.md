@@ -325,9 +325,12 @@ slots = ["ollama_cloud.ollama-cloud-deepseek-v4-1-flash"]
 - a package output may grant `request_schema = true` explicitly. A canonical
   request `schema` then supplies the model requirement while the package baseline
   remains enforced. Shared HTTP/CLI candidate validation, retained delivery and
-  the browser worker receipt use the same partial required-key/primitive/anyOf
-  guard; the consuming SDK validates the complete dialect before acting. The
-  request schema participates in the digest and the grant in worker identity.
+  the browser worker receipt use the same partial shape check. The host checks
+  declared types, object and array constraints, bounds, enum, const and
+  allOf/anyOf/oneOf with their sibling constraints. An unverified extension
+  cannot establish a second oneOf match. The consuming SDK validates the
+  complete dialect before acting. The request schema participates in the
+  digest and the grant in worker identity.
   Revoking it refuses delivery without overwriting a retained answer or unknown
   outcome. Installation selection preserves package authority.
 

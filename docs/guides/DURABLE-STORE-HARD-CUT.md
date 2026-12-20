@@ -335,6 +335,14 @@ record, its proof file and the slot observations of its request. A record
 stored at a path its own IDs do not name, a proof file that no record names and
 a slot observation the startup sweep cannot read are each refused alone.
 
+For a granted consumer schema, the same partial shape guard checks
+provider answers, retained delivery and version 2 execution proofs.
+An older answer that exceeded a rounded integer maximum, matched multiple
+known `oneOf` alternatives or violated a condition next to `anyOf` can now
+fail the store check. Check those records against their original schema
+before deciding how to handle a refusal. This check neither repairs a
+proof nor repeats a provider call.
+
 Proof files and slot observations name the store root they were written
 under. When one names another root than the check reads, the scan fails
 (`scan_failed`) with both roots and prints no `fresh state` line: the

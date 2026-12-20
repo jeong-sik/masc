@@ -177,8 +177,8 @@ end
 
 module Executor = struct
   (** Shared executor worker-domain count override.
-      Env: [MASC_EXECUTOR_DOMAIN_COUNT]. Default: unset, use {!Domain_pool}'s
-      host-aware recommendation.
+      TOML [operator.executor_domain_count] (file-owned once boot load runs).
+      Default: unset/0, use {!Domain_pool}'s host-aware recommendation.
       @category Concurrency
       @ops_class operator *)
   (* [get_int_nonneg] keeps the clamp: a negative override reads as the

@@ -66,9 +66,9 @@ module ScheduleRunner : sig
   val interval_toml_key : string
 
   val interval_sec_live : unit -> float
-  (** [maintenance.schedule_runner_interval_sec] (env:
-      [MASC_SCHEDULE_RUNNER_INTERVAL_SEC]). Floor [1.0]. Re-readable so
-      boot-time [runtime.toml] overrides reach callers. *)
+  (** [maintenance.schedule_runner_interval_sec] (file-owned once boot load
+      runs). Floor [1.0]. Re-readable so boot-time [runtime.toml] overrides
+      reach callers. *)
 
   val interval_sec : float
   (** Module-init snapshot of {!interval_sec_live}. Poll cadence of the schedule

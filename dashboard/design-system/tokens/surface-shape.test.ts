@@ -59,7 +59,7 @@ const INSET_SHAPE: Shape = [
 ]
 
 /** Input fields: the ink tint over the surface beneath; focus colours the border and shows the ring. */
-const FIELDS: readonly string[] = ['kp-textarea', 'ap-input', 'ap-select', 'ap-textarea']
+const FIELDS: readonly string[] = ['kp-textarea']
 const FIELD_SHAPE: Shape = [
   [BORDER_RADIUS, [tokenVar('field-radius')]],
   [BORDER_COLOR, [tokenVar('input-border-focus')]],
@@ -68,6 +68,63 @@ const FIELD_SHAPE: Shape = [
   [/^box-shadow$/, [tokenVar('focus-ring')]],
   ...NOTHING_ELSE,
 ]
+
+/** Shared empty input controls keep a resting >= 3:1 edge token (WCAG 1.4.11). */
+const CONTROL_FIELDS: readonly string[] = ['ap-input', 'ap-select', 'ap-textarea']
+const CONTROL_FIELD_SHAPE: Shape = [
+  [BORDER_RADIUS, [tokenVar('field-radius')]],
+  [BORDER_COLOR, [tokenVar('input-border-focus')]],
+  [BORDER_WIDTH_OR_STYLE, [`1px solid ${tokenVar('input-edge-border')}`]],
+  [/^background(?:-color)?$/, [tokenVar('field-bg'), tokenVar('field-bg-hover'), tokenVar('input-bg-focus')]],
+  [/^box-shadow$/, [tokenVar('focus-ring')]],
+  ...NOTHING_ELSE,
+]
+const ALL_MIGRATED_FIELDS: readonly string[] = [...FIELDS, ...CONTROL_FIELDS]
+
+type Rgb = readonly [number, number, number]
+
+function oklchToSrgb(value: string): Rgb {
+  const match = value.match(/^oklch\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\)$/)
+  if (!match) throw new Error(`Expected oklch() token value, got: ${value}`)
+  const L = Number(match[1])
+  const C = Number(match[2])
+  const H = Number(match[3]) * (Math.PI / 180)
+  const a = C * Math.cos(H)
+  const b = C * Math.sin(H)
+  const l_ = L + 0.3963377774 * a + 0.2158037573 * b
+  const m_ = L - 0.1055613458 * a - 0.0638541728 * b
+  const s_ = L - 0.0894841775 * a - 1.2914855480 * b
+  const l = l_ ** 3
+  const m = m_ ** 3
+  const s = s_ ** 3
+  const lin: Rgb = [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s,
+  ]
+  const encode = (c: number): number => {
+    const clamped = Math.max(0, Math.min(1, c))
+    return clamped <= 0.0031308 ? 12.92 * clamped : 1.055 * clamped ** (1 / 2.4) - 0.055
+  }
+  return [encode(lin[0]), encode(lin[1]), encode(lin[2])]
+}
+
+function relativeLuminance(srgb: Rgb): number {
+  const decode = (c: number): number => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+  return 0.2126 * decode(srgb[0]) + 0.7152 * decode(srgb[1]) + 0.0722 * decode(srgb[2])
+}
+
+function contrastRatio(a: Rgb, b: Rgb): number {
+  const la = relativeLuminance(a)
+  const lb = relativeLuminance(b)
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05)
+}
+
+function parseFgMixAlpha(value: string): { readonly token: string; readonly alpha: number } {
+  const match = value.match(/^color-mix\(in oklch,\s*var\(--([a-z0-9-]+)\)\s+([\d.]+)%,\s*transparent\)$/)
+  if (!match) throw new Error(`Expected color-mix() token value, got: ${value}`)
+  return { token: match[1]!, alpha: Number(match[2]) / 100 }
+}
 
 /** The shared ghost button: a tint of the ink, or a tone's fill; its border is a transparent 1px. */
 const BUTTONS: readonly string[] = ['btn-ghost']
@@ -148,17 +205,49 @@ const FIELD_NAME = /\.([a-z][a-z0-9-]*-(?:input|textarea|select|field))(?![\w-])
 describe('one card and one field shape (design-system card-* and field-* tokens)', () => {
   it('names only tokens the design system defines', () => {
     const defined = new Set([...source.raw, ...source.semantic].map((t) => t.name))
-    const named = [CARD_SHAPE, INSET_SHAPE, FIELD_SHAPE, BUTTON_SHAPE].flatMap(shapeTokens)
+    const named = [CARD_SHAPE, INSET_SHAPE, FIELD_SHAPE, CONTROL_FIELD_SHAPE, BUTTON_SHAPE].flatMap(shapeTokens)
     expect(named.filter((name) => name !== CARD_FILL && !defined.has(name))).toEqual([])
   })
 
-  it('colours the card, field and ghost button borders in each high-contrast theme', () => {
+  it('colours the card, field, input-edge and ghost button borders in each high-contrast theme', () => {
     const contrast = source.themes.filter((theme) => theme.id.startsWith('high-contrast-'))
     expect(contrast.length).toBe(2)
     for (const theme of contrast) {
       const value = (name: string): string | undefined => theme.tokens.find((t) => t.name === name)?.value
-      expect([theme.id, value('card-border'), value('field-border'), value('button-ghost-border')])
-        .toEqual([theme.id, tokenVar('line-2'), tokenVar('line-2'), tokenVar('line-2')])
+      expect([
+        theme.id,
+        value('card-border'),
+        value('field-border'),
+        value('input-edge-border'),
+        value('button-ghost-border'),
+      ]).toEqual([theme.id, tokenVar('line-2'), tokenVar('line-2'), tokenVar('line-2'), tokenVar('line-2')])
+    }
+  })
+
+  it('gives shared empty input edges >= 3:1 sRGB WCAG 1.4.11 contrast on dark and light bg-0/bg-1/bg-2', () => {
+    const light = source.themes.find((theme) => theme.id === 'light')
+    expect(light).toBeDefined()
+    const lookup = (theme: 'dark' | 'light', name: string): string => {
+      if (theme === 'light') {
+        const hit = light!.tokens.find((t) => t.name === name)
+        if (hit) return hit.value
+      }
+      const hit = [...source.raw, ...source.semantic].find((t) => t.name === name)
+      if (!hit) throw new Error(`Missing token ${name} for theme ${theme}`)
+      return hit.value
+    }
+    for (const theme of ['dark', 'light'] as const) {
+      const { token, alpha } = parseFgMixAlpha(lookup(theme, 'input-edge-border'))
+      const fg = oklchToSrgb(lookup(theme, token))
+      for (const panel of ['bg-0', 'bg-1', 'bg-2'] as const) {
+        const bg = oklchToSrgb(lookup(theme, panel))
+        const composited: Rgb = [
+          fg[0] * alpha + bg[0] * (1 - alpha),
+          fg[1] * alpha + bg[1] * (1 - alpha),
+          fg[2] * alpha + bg[2] * (1 - alpha),
+        ]
+        expect(contrastRatio(composited, bg), `${theme} ${panel}`).toBeGreaterThanOrEqual(3.0)
+      }
     }
   })
 
@@ -168,6 +257,7 @@ describe('one card and one field shape (design-system card-* and field-* tokens)
       ...shapeViolations(INSET_BOX_RULES, INSETS, INSET_SHAPE),
       ...shapeViolations(MOBILE_TOOL_ROW_RULES, ['kp-block-card--tool'], MOBILE_TOOL_ROW_SHAPE),
       ...shapeViolations(RULES, FIELDS, FIELD_SHAPE),
+      ...shapeViolations(RULES, CONTROL_FIELDS, CONTROL_FIELD_SHAPE),
       ...shapeViolations(RULES, BUTTONS, BUTTON_SHAPE),
     ]).toEqual([])
     expect(MOBILE_TOOL_ROW_RULES.map((rule) => rule.selector).sort()).toEqual([...MOBILE_TOOL_ROW_SELECTORS].sort())
@@ -185,10 +275,11 @@ describe('one card and one field shape (design-system card-* and field-* tokens)
       ...missingBaseRules(RULES, CARDS, 'background', tokenVar(CARD_FILL)),
       ...missingBaseRules(RULES, INSET_BASES, 'border-radius', tokenVar('card-inset-radius')),
       ...missingBaseRules(RULES, INSET_BASES, 'background', tokenVar('card-inset-bg')),
-      ...missingBaseRules(RULES, FIELDS, 'border-radius', tokenVar('field-radius')),
+      ...missingBaseRules(RULES, ALL_MIGRATED_FIELDS, 'border-radius', tokenVar('field-radius')),
       ...missingBaseRules(RULES, ['kp-textarea', 'ap-input'], 'background', tokenVar('field-bg')),
       // A select draws its chevron as a background image, so its fill is the colour alone.
       ...missingBaseRules(RULES, ['ap-select', 'ap-textarea'], 'background-color', tokenVar('field-bg')),
+      ...missingBaseRules(RULES, CONTROL_FIELDS, 'border', `1px solid ${tokenVar('input-edge-border')}`),
     ]).toEqual([])
   })
 
@@ -200,7 +291,7 @@ describe('one card and one field shape (design-system card-* and field-* tokens)
     expect(PENDING_CARDS.size).toBe(PENDING_CARDS_COUNT)
 
     const fields = classNamesMatching(RULES, FIELD_NAME)
-    expect([...fields].filter((n) => !FIELDS.includes(n) && !PENDING_FIELDS.has(n)).sort()).toEqual([])
+    expect([...fields].filter((n) => !ALL_MIGRATED_FIELDS.includes(n) && !PENDING_FIELDS.has(n)).sort()).toEqual([])
     expect([...PENDING_FIELDS].filter((n) => !fields.has(n)).sort()).toEqual([])
     expect(PENDING_FIELDS.size).toBe(PENDING_FIELDS_COUNT)
   })

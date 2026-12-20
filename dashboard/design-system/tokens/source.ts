@@ -279,6 +279,7 @@ export const semantic: ReadonlyArray<TokenBase> = (() => {
   out.push(t('field-radius', 'var(--radius-lg)', 'role', 'dimension', 'input field corners'))
   out.push(t('field-bg', mix('fg-1', 6), 'role', 'color', 'an input field: a tint of the ink over the surface beneath'))
   out.push(t('field-border', 'transparent', 'role', 'color', 'input field border; a high-contrast theme colours it'))
+  out.push(t('input-edge-border', mix('fg-1', 38), 'role', 'color', 'resting edge of shared empty inputs, selects and textareas (>= 3:1 WCAG 1.4.11 on dark bg-0/bg-1/bg-2)'))
   out.push(t('field-bg-hover', mix('fg-1', 10), 'role', 'color', 'an input field under the pointer'))
   out.push(t('enter-duration', 'var(--t-fast)', 'semantic', 'duration', 'overlay & dialog enter transition duration'))
   out.push(t('enter-easing', 'var(--ease-out)', 'semantic', 'easing', 'overlay & dialog enter transition curve'))
@@ -421,6 +422,7 @@ const lightTokens: ReadonlyArray<TokenBase> = (() => {
     t('card-bg', mix('fg-1', 6), 'role', 'color'),
     t('card-bg-quiet', mix('fg-1', 4), 'role', 'color'),
     t('card-bg-raised', mix('fg-1', 9), 'role', 'color'),
+    t('input-edge-border', mix('fg-1', 48), 'role', 'color', 'resting edge of shared empty inputs, selects and textareas (>= 3:1 WCAG 1.4.11 on light bg-0/bg-1/bg-2)'),
     t('fg-1', 'oklch(0.200 0.010 70)', 'raw', 'color', 'primary archival ink'),
     t('fg-2', 'oklch(0.340 0.010 70)', 'raw', 'color'),
     t('fg-3', 'oklch(0.425 0.009 70)', 'raw', 'color', 'AA-safe muted labels on warm archival paper'),
@@ -463,6 +465,7 @@ const highContrastDarkTokens: ReadonlyArray<TokenBase> = Object.freeze([
   t('line-2', 'oklch(0.740 0.004 70)', 'raw', 'color'),
   t('card-border', 'var(--line-2)', 'role', 'color'),
   t('field-border', 'var(--line-2)', 'role', 'color'),
+  t('input-edge-border', 'var(--line-2)', 'role', 'color'),
   t('button-ghost-border', 'var(--line-2)', 'role', 'color'),
   t('button-danger-border', 'var(--err-border)', 'role', 'color'),
   t('button-ok-border', 'var(--ok-border)', 'role', 'color'),
@@ -500,6 +503,7 @@ const highContrastLightTokens: ReadonlyArray<TokenBase> = Object.freeze([
   t('line-2', 'oklch(0.280 0.004 70)', 'raw', 'color'),
   t('card-border', 'var(--line-2)', 'role', 'color'),
   t('field-border', 'var(--line-2)', 'role', 'color'),
+  t('input-edge-border', 'var(--line-2)', 'role', 'color'),
   t('button-ghost-border', 'var(--line-2)', 'role', 'color'),
   t('button-danger-border', 'var(--err-border)', 'role', 'color'),
   t('button-ok-border', 'var(--ok-border)', 'role', 'color'),

@@ -1995,7 +1995,7 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
 .ap-input {
   min-height: var(--btn-h);
   padding: var(--sp-1) var(--sp-3);
-  border: 1px solid var(--field-border);
+  border: 1px solid var(--input-edge-border);
   border-radius: var(--field-radius);
   background: var(--field-bg);
   color: var(--fg-1);

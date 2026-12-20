@@ -1490,7 +1490,7 @@
 .ap-select,
 .ap-textarea {
   min-width: 0;
-  border: 1px solid var(--field-border);
+  border: 1px solid var(--input-edge-border);
   border-radius: var(--field-radius);
   background-color: var(--field-bg);
   color: var(--input-fg);

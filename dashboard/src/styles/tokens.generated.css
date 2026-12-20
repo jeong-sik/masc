@@ -229,6 +229,7 @@
   --field-radius: var(--radius-lg);
   --field-bg: color-mix(in oklch, var(--fg-1) 6%, transparent);
   --field-border: transparent;
+  --input-edge-border: color-mix(in oklch, var(--fg-1) 38%, transparent);
   --field-bg-hover: color-mix(in oklch, var(--fg-1) 10%, transparent);
   --enter-duration: var(--t-fast);
   --enter-easing: var(--ease-out);
@@ -341,6 +342,7 @@
   --card-bg: color-mix(in oklch, var(--fg-1) 6%, transparent);
   --card-bg-quiet: color-mix(in oklch, var(--fg-1) 4%, transparent);
   --card-bg-raised: color-mix(in oklch, var(--fg-1) 9%, transparent);
+  --input-edge-border: color-mix(in oklch, var(--fg-1) 48%, transparent);
   --fg-1: oklch(0.200 0.010 70);
   --fg-2: oklch(0.340 0.010 70);
   --fg-3: oklch(0.425 0.009 70);
@@ -390,6 +392,7 @@
   --line-2: oklch(0.740 0.004 70);
   --card-border: var(--line-2);
   --field-border: var(--line-2);
+  --input-edge-border: var(--line-2);
   --button-ghost-border: var(--line-2);
   --button-danger-border: var(--err-border);
   --button-ok-border: var(--ok-border);
@@ -429,6 +432,7 @@
     --line-2: oklch(0.740 0.004 70);
     --card-border: var(--line-2);
     --field-border: var(--line-2);
+    --input-edge-border: var(--line-2);
     --button-ghost-border: var(--line-2);
     --button-danger-border: var(--err-border);
     --button-ok-border: var(--ok-border);
@@ -468,6 +472,7 @@
   --line-2: oklch(0.280 0.004 70);
   --card-border: var(--line-2);
   --field-border: var(--line-2);
+  --input-edge-border: var(--line-2);
   --button-ghost-border: var(--line-2);
   --button-danger-border: var(--err-border);
   --button-ok-border: var(--ok-border);
@@ -507,6 +512,7 @@
     --line-2: oklch(0.280 0.004 70);
     --card-border: var(--line-2);
     --field-border: var(--line-2);
+    --input-edge-border: var(--line-2);
     --button-ghost-border: var(--line-2);
     --button-danger-border: var(--err-border);
     --button-ok-border: var(--ok-border);
@@ -631,6 +637,7 @@
   --color-card-bg-raised: var(--card-bg-raised);
   --color-field-bg: var(--field-bg);
   --color-field-border: var(--field-border);
+  --color-input-edge-border: var(--input-edge-border);
   --color-field-bg-hover: var(--field-bg-hover);
   --color-status-ok: var(--color-status-ok);
   --color-status-warn: var(--color-status-warn);

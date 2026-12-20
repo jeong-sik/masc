@@ -37,7 +37,20 @@ let with_sink sink f =
   Fun.protect ~finally:(fun () -> Atomic.set _sink previous) f
 ;;
 
-let emit lvl ctx fmt = Printf.ksprintf (fun msg -> (Atomic.get _sink) lvl ~ctx msg) fmt
+let delivery_failures = Atomic.make 0
+let delivery_failure_count () = Atomic.get delivery_failures
+
+let emit lvl ctx fmt =
+  Printf.ksprintf
+    (fun msg ->
+       try (Atomic.get _sink) lvl ~ctx msg with
+       | exn ->
+         Reserved_exn.reraise_if_reserved exn;
+         (* A failed sink cannot report its own failure. Keep only the
+            count and leave stream delivery and retry decisions intact. *)
+         Atomic.incr delivery_failures)
+    fmt
+;;
 let debug ctx fmt = emit Debug ctx fmt
 let info ctx fmt = emit Info ctx fmt
 let warn ctx fmt = emit Warn ctx fmt

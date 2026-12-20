@@ -828,6 +828,25 @@ let test_custom_stream_wire_observer_and_telemetry_exceptions_are_nonfatal () =
             !diagnostics))
 ;;
 
+let test_listener_and_diagnostic_failure () =
+  let failures = Diag.delivery_failure_count () in
+  let delivered = ref [] in
+  let observe (event : Types.sse_event) =
+    delivered := event :: !delivered;
+    if event = Connected then failwith "listener failed"
+  in
+  let emit = Complete_stream.emit_stream_event observe in
+  Diag.with_sink (fun _ ~ctx:_ _ -> failwith "sink failed")
+    (fun () -> emit Connected; emit MessageStop);
+  check bool "later frames still arrive" true (!delivered = [ MessageStop; Connected ]);
+  check int "one lost diagnostic" (failures + 1) (Diag.delivery_failure_count ());
+  let cancelled = Eio.Cancel.Cancelled (Failure "closing stream") in
+  check_raises "sink cancellation propagates" cancelled
+    (fun () -> Diag.with_sink (fun _ ~ctx:_ _ -> raise cancelled) (fun () -> emit Connected));
+  check int "cancellation is not a delivery failure" (failures + 1)
+    (Diag.delivery_failure_count ())
+;;
+
 let () =
   run
     "complete_ext"
@@ -885,6 +904,8 @@ let () =
             "custom stream wire rejection is typed and nonfatal"
             `Quick
             test_custom_stream_wire_rejection_is_typed_nonfatal
+        ; test_case "listener and sink failures leave later events deliverable" `Quick
+            test_listener_and_diagnostic_failure
         ; test_case
             "custom stream observer diagnostics are nonfatal"
             `Quick

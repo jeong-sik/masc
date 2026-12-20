@@ -4006,7 +4006,7 @@ let format_bucket_ts ~tz_offset_sec ~bucket_width ts_unix =
 let draw_tool_series_analytics ~table_focused ~grid ~cache
     ~(rect : Rect.t) ~(theme : Theme.t) ~bp ~(model : Model.t)
     ~(series : Wire_runtime.tool_series)
-    ~(summary : Wire_runtime.tool_series_summary option) ~show_err_classes =
+    ~(summary : Wire_runtime.tool_series_summary option) =
   let lang = model.lang in
   let rt = model.runtime in
   let buckets = series.buckets in
@@ -4015,16 +4015,17 @@ let draw_tool_series_analytics ~table_focused ~grid ~cache
     | Some s ->
         (s.total_calls, s.total_failures, s.total_deferred, s.p50_ms, s.p95_ms)
     | None ->
-        let c, f, d, max_p95 =
+        (* A per-bucket quantile does not determine a window quantile. *)
+        let c, f, d =
           List.fold_left
-            (fun (c, f, d, mp) (b : Wire_runtime.tool_series_bucket) ->
+            (fun (c, f, d) (b : Wire_runtime.tool_series_bucket) ->
               match b.activity with
-              | Wire_runtime.Series_idle -> (c, f, d, mp)
-              | Wire_runtime.Series_active { calls; failures; deferred; p95_ms } ->
-                  (c + calls, f + failures, d + deferred, Float.max mp p95_ms))
-            (0, 0, 0, 0.0) buckets
+              | Wire_runtime.Series_idle -> c, f, d
+              | Wire_runtime.Series_active { calls; failures; deferred; _ } ->
+                  c + calls, f + failures, d + deferred)
+            (0, 0, 0) buckets
         in
-        (c, f, d, None, if max_p95 > 0.0 then Some max_p95 else None)
+        c, f, d, None, None
   in
   let fail_pct =
     if total_calls > 0 then
@@ -4165,7 +4166,7 @@ let draw_tool_series_analytics ~table_focused ~grid ~cache
       | _ -> ()
   end;
   let tbl_rect, err_rect =
-    if show_err_classes && bottom_rect.w >= 86 then
+    if Option.is_some summary && bottom_rect.w >= 86 then
       let ratio =
         Model.effective_split_ratio_for_width ~total_w:bottom_rect.w ~base:0.62
           model
@@ -4275,8 +4276,7 @@ let draw_tool_series_analytics ~table_focused ~grid ~cache
                   else 0.0
                 in
                 let fg =
-                  if fp >= 10.0 then Some (Color.of_rgb theme.status_critical)
-                  else if fp > 0.0 then Some (Color.of_rgb theme.status_attention)
+                  if failures > 0 then Some (Color.of_rgb theme.status_attention)
                   else Some (Color.of_rgb theme.text_muted)
                 in
                 ( Int.to_string calls
@@ -4312,78 +4312,27 @@ let draw_tool_series_analytics ~table_focused ~grid ~cache
       Card.draw ~cache grid ~rect:err_rect ~theme
         (H.card_spec
            (Say.resolve lang
-              (Say.make ~ko:"오류 분류 (4+2 클래스)" ~en:"Failure Classes")))
+              (Say.make ~ko:"실패 원인" ~en:"Failure Classes")))
     in
     let ec = H.pad_content ~bp err_inner in
     if not (Rect.is_empty ec) then begin
-      let fc_opt =
-        match summary with
-        | Some s ->
-            let fc = s.failure_classes in
-            Some
-              ( fc.policy_rejection
-              , fc.workflow_rejection
-              , fc.dependency_unavailable
-              , fc.runtime_failure
-              , fc.operator_cancelled
-              , fc.unclassified )
-        | None -> (
-            match Infra_store.sandbox_snapshot model.infra with
-            | Some sb ->
-                let fc = sb.fleet_metrics_24h.failure_classes in
-                Some
-                  ( fc.policy_rejection
-                  , fc.workflow_rejection
-                  , fc.dependency_unavailable
-                  , fc.runtime_failure
-                  , 0
-                  , 0 )
-            | None -> None)
-      in
-      match fc_opt with
-      | None ->
-          H.draw_observed_placeholder ~grid ~rect:ec ~theme ~lang
-            model.infra.sandboxes
-      | Some (pr, wr, du, rf, oc, uc) ->
+      match summary with
+      | None -> ()
+      | Some s ->
+          let breakdown = Tool_failure_display.of_series s in
           let y = ref ec.y and bot = Rect.bottom ec in
           if !y + 2 <= bot then begin
             let bar_r = Rect.make ~x:ec.x ~y:!y ~w:ec.w ~h:2 in
-            let spec : Chart.Spec.t =
-              {
-                title = Say.make ~ko:"오류 분류" ~en:"Failure Classes";
-                hotkey_hint = None;
-                kind =
-                  Chart.Spec.Stacked_bar
-                    {
-                      segments =
-                        [
-                          (Say.literal "policy", float_of_int pr, Theme.Status_attention);
-                          (Say.literal "workflow", float_of_int wr, Theme.Status_active);
-                          (Say.literal "dep_unavail", float_of_int du, Theme.Status_historical);
-                          (Say.literal "runtime", float_of_int rf, Theme.Status_critical);
-                        ];
-                      total_label =
-                        Say.literal
-                          (Printf.sprintf "%d err" (pr + wr + du + rf + oc + uc));
-                      unit = Format_val.Count;
-                    };
-              }
+            let spec =
+              Tool_failure_display.chart
+                ~title:(Say.make ~ko:"실패 원인" ~en:"Failure Classes") breakdown
             in
             ignore
               (Chart.draw grid ~rect:bar_r ~theme ~caps:H.default_caps ~lang
                  ~show_title:false spec);
             y := !y + 3
           end;
-          let items =
-            [
-              ("policy_rejection", pr, Theme.Status_attention);
-              ("workflow_rejection", wr, Theme.Status_active);
-              ("dependency_unavailable", du, Theme.Status_historical);
-              ("runtime_failure", rf, Theme.Status_critical);
-              ("operator_cancelled", oc, Theme.Status_historical);
-              ("unclassified", uc, Theme.Status_historical);
-            ]
-          in
+          let items = Tool_failure_display.rows ~compact:false breakdown in
           List.iter
             (fun (lbl, cnt, tone) ->
               if !y < bot then begin
@@ -4569,7 +4518,6 @@ let render_tools_catalog_tree ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   in
                   let fail_fg =
                     match Observed.to_option t.failure_rate_pct with
-                    | Some f when f >= 10.0 -> Some (Color.of_rgb theme.status_critical)
                     | Some f when f > 0.0 -> Some (Color.of_rgb theme.status_attention)
                     | Some _ | None -> Some (Color.of_rgb theme.text_muted)
                   in
@@ -5005,19 +4953,18 @@ let render_tools_usage ~(model : Model.t) ~cache ~(rect : Rect.t)
       | Some s, _ ->
           draw_tool_series_analytics ~table_focused:(Model.body_has_focus model)
             ~grid ~cache ~rect:body_rect ~theme ~bp ~model ~series:s.series
-            ~summary:(Some s) ~show_err_classes:true
-      | None, Some series ->
+            ~summary:(Some s)
+      | None, Some series when Runtime_store.equal_tools_window rt.tools_window Runtime_store.Tools_win_24h ->
           draw_tool_series_analytics ~table_focused:(Model.body_has_focus model)
             ~grid ~cache ~rect:body_rect ~theme ~bp ~model ~series ~summary:None
-            ~show_err_classes:true
-      | None, None ->
+      | None, (Some _ | None) ->
           let inner =
             Card.draw ~cache grid ~rect:body_rect ~theme
               (H.card_spec
                  (Say.resolve lang (Say.make ~ko:"도구 사용량" ~en:"Tool Usage")))
           in
           H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp inner)
-            ~theme ~lang rt.tool_series)
+            ~theme ~lang rt.tool_series_summary)
   | Runtime_store.Tools_catalog_tree ->
       render_tools_catalog_tree ~grid ~cache ~rect:body_rect ~theme ~bp ~model
   | Runtime_store.Tools_keeper_skills ->
@@ -7626,7 +7573,6 @@ let render_inspector
               draw_tool_series_analytics ~table_focused:(Model.pane_focused model 1)
                 ~grid ~cache ~rect:series_rect ~theme ~bp ~model
                 ~series:summary.series ~summary:(Some summary)
-                ~show_err_classes:true
           | _ ->
               let inner =
                 Card.draw ~cache grid ~rect:series_rect ~theme

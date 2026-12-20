@@ -38269,6 +38269,26 @@ let () =
                   mk_log ~seq:3 ~keeper:"bob" ~message:"request timeout";
                 ]
               in
+              let other =
+                { (mk_log ~seq:4 ~keeper:"bob" ~message:"report") with
+                  module_name = "docker"; source = "sandbox" }
+              in
+              let unattributed = { other with seq = 5; keeper = None } in
+              let with_events =
+                { (Infra_store.apply_log_snapshot (other :: unattributed :: entries) Infra_store.empty)
+                  with activity_events =
+                    [ { Infra_store.at_unix = 1_800_000_000.; keeper = Some "alice";
+                        kind = Infra_store.Activity_tool_call; summary = "call"; detail = None } ] }
+              in
+              Alcotest.(check int) "a Keeper without logs cannot inherit another sandbox's events"
+                0 (Infra_store.sandbox_inspector_event_count ~keeper:"missing" with_events);
+              Alcotest.(check int) "sandbox inspection uses exact owner identity"
+                2 (Infra_store.sandbox_inspector_event_count ~keeper:"alice" with_events);
+              Alcotest.(check bool) "every retained event belongs to the requested Keeper"
+                true (Infra_store.sandbox_inspector_events ~keeper:"alice" with_events
+                      |> List.for_all (function
+                          | Infra_store.Entry_event ev -> ev.keeper = Some "alice"
+                          | Infra_store.Entry_log log -> log.keeper = Some "alice"));
               let seqs s =
                 List.map
                   (fun (e : Wire_infra.system_log_entry) -> e.seq)

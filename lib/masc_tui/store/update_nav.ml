@@ -5382,111 +5382,6 @@ let split_dive_with_json_store ~bp ~(model : Model.t) ~(show_raw_json : bool)
   else if show_raw_json then (Rect.empty, rect)
   else (rect, Rect.empty)
 
-let json_of_metrics_store (m : Wire_infra.tool_metrics_24h) : Yojson.Safe.t =
-  let opt_float obs =
-    match Observed.to_option obs with Some f -> `Float f | None -> `Null
-  in
-  let fc = m.failure_classes in
-  `Assoc
-    [
-      ("calls", `Int m.calls);
-      ("failures", `Int m.failures);
-      ("failure_unclassified", `Int m.failure_unclassified);
-      ("p50_ms", opt_float m.p50_ms);
-      ("p95_ms", opt_float m.p95_ms);
-      ("max_ms", opt_float m.max_ms);
-      ( "failure_classes"
-      , `Assoc
-          [
-            ("dependency_unavailable", `Int fc.dependency_unavailable);
-            ("runtime_failure", `Int fc.runtime_failure);
-            ("policy_rejection", `Int fc.policy_rejection);
-            ("workflow_rejection", `Int fc.workflow_rejection);
-            ("operator_cancelled", `Int fc.operator_cancelled);
-          ] );
-    ]
-
-type sandbox_entry_info = {
-  backend_rows : int;
-  json : Yojson.Safe.t;
-}
-
-let sandbox_entry_info_of_detail
-    (detail : Wire_infra.keeper_sandbox_detail) : sandbox_entry_info =
-  match detail with
-  | Wire_infra.Sandbox_microvm g ->
-      {
-        backend_rows = 5;
-        json =
-          `Assoc
-            [
-              ("keeper", `String g.keeper);
-              ("backend", `String g.backend);
-              ("guest_name", `String g.guest_name);
-              ("presence", `String g.presence);
-              ("socket", `String "socket");
-              ("shim_parity", `String "shim");
-              ("network_mode", `String "net");
-              ("volume", `String "vol");
-              ("metrics_24h", json_of_metrics_store g.metrics_24h);
-            ];
-      }
-  | Wire_infra.Sandbox_ssh_keeper { session = ks; pool } ->
-      let has_dispatch =
-        match ks.last_dispatch with `Assoc (_ :: _) -> true | _ -> false
-      in
-      {
-        backend_rows = 5 + if has_dispatch then 1 else 0;
-        json =
-          `Assoc
-            [
-              ("keeper", `String ks.keeper);
-              ("pool", `String pool.pool_name);
-              ("host", `String pool.host);
-              ("port", `Int pool.port);
-              ("unix_user", `String pool.unix_user);
-              ("remote_root", `String pool.remote_root);
-              ("last_dispatch", ks.last_dispatch);
-              ("metrics_24h", json_of_metrics_store ks.metrics_24h);
-            ];
-      }
-  | Wire_infra.Sandbox_ssh_unbound u ->
-      {
-        backend_rows = 3 + if Option.is_some u.remote_endpoint then 1 else 0;
-        json =
-          `Assoc
-            [
-              ("keeper", `String u.keeper);
-              ("backend", `String u.backend);
-              ("binding_state", `String u.binding_state);
-              ( "remote_endpoint"
-              , match u.remote_endpoint with Some ep -> `String ep | None -> `Null );
-              ("metrics_24h", json_of_metrics_store u.metrics_24h);
-            ];
-      }
-  | Wire_infra.Sandbox_docker d ->
-      {
-        backend_rows = 2;
-        json =
-          `Assoc
-            [
-              ("keeper", `String d.keeper);
-              ("backend", `String d.backend);
-              ("network_mode", `String "net");
-              ("metrics_24h", json_of_metrics_store d.metrics_24h);
-            ];
-      }
-
-let sandbox_entry_info_for_keeper ~keeper inf =
-  Option.map (fun (entry, _) -> sandbox_entry_info_of_detail entry)
-    (Infra_store.resolve_sandbox ~keeper inf)
-
-let sandbox_inspector_rem_rows ~inner_h (info : sandbox_entry_info) =
-  let band_h = if inner_h >= 8 then 2 else 1 in
-  let content_h = max 0 (inner_h - band_h) in
-  let spacer_rows = if content_h >= 17 then 3 else 0 in
-  max 0 (content_h - (6 + spacer_rows + info.backend_rows))
-
 let btw_max_scroll (m : Model.t) =
   let body_opt =
     match m.drafts.btw with
@@ -8580,11 +8475,9 @@ let infra_detail_max_scroll (m : Model.t) =
           let inner = ui_card_inner right_rect in
           if Rect.is_empty inner then 0
           else
-            match
-              sandbox_entry_info_for_keeper ~keeper:kp m.infra
-            with
+            match Infra_store.resolve_sandbox ~keeper:kp m.infra with
             | None -> 0
-            | Some info ->
+            | Some (entry, _) ->
                 let read = Infra_store.keeper_sandbox_read_for ~keeper:kp m.infra in
                 let content = ui_pad_content ~bp inner in
                 let notice_h =
@@ -8599,18 +8492,12 @@ let infra_detail_max_scroll (m : Model.t) =
                   if Rect.is_empty content then 0
                   else
                     let lines =
-                      Masc_tui_ui.Json_tree.flatten ~max_depth:5
-                        ~redact_secrets:true info.json
+                      Sandbox_inspection.json_lines entry
                     in
                     max 0 (List.length lines - content.h)
                 else
-                  let eff_h =
-                    if zoomed && inner.h >= 10 then max 0 (inner.h - 3)
-                    else inner.h
-                  in
-                  let rem_rows =
-                    sandbox_inspector_rem_rows ~inner_h:eff_h info
-                  in
+                  let layout = Sandbox_inspection.layout ~zoomed ~height:inner.h entry in
+                  let rem_rows = layout.event_capacity in
                   if rem_rows <= 0 then 0
                   else
                     max 0

@@ -5,6 +5,7 @@ open Masc_tui_protocol
 open Masc_tui_store
 
 module H = Domain_helpers
+module Inspection = Sandbox_inspection
 
 let cached_code_lexer_mu = Stdlib.Mutex.create ()
 let cached_code_lexer_rows :
@@ -26,11 +27,6 @@ let cached_rows_of_source ~(path : string) ~(revision : string) ~(content : stri
       rows
 
 (* --- 1. Sandbox Helpers & Canonical 8-Column Mapping --- *)
-
-let network_mode_label = function
-  | Wire_infra.Net_inherit -> "inherit"
-  | Wire_infra.Net_none -> "none"
-  | Wire_infra.Net_policy -> "policy"
 
 let socket_status_display = function
   | Wire_infra.Socket_present _ -> (Glyph.Live_healthy, Theme.Status_ok, "live")
@@ -85,12 +81,6 @@ let log_level_badge = function
   | Wire_infra.Log_info -> ("INF", Theme.Status_ok)
   | Wire_infra.Log_debug -> ("DBG", Theme.Status_historical)
 
-let entry_metrics = function
-  | Wire_infra.Sandbox_microvm g -> g.metrics_24h
-  | Wire_infra.Sandbox_ssh_keeper { session = ks; _ } -> ks.metrics_24h
-  | Wire_infra.Sandbox_ssh_unbound u -> u.metrics_24h
-  | Wire_infra.Sandbox_docker d -> d.metrics_24h
-
 let keeper_company_of ~(model : Model.t) keeper =
   match Fleet_store.find_keeper ~name:keeper model.fleet with
   | Some k when not (String.equal (String.trim k.company) "") -> k.company
@@ -98,8 +88,7 @@ let keeper_company_of ~(model : Model.t) keeper =
       Option.value ~default:"ungrouped"
         (Wire_fleet.classify_company_single ~group:None keeper)
 
-(* Rich 4-Section Inspector Body — zero nested Card.draw (reused in Sandboxes tab & Sandbox Dive!) *)
-let draw_sandbox_inspector_body ?(scroll = 0) ~grid ~(inner : Rect.t)
+let draw_sandbox_inspector_body ?(scroll = 0) ~(layout : Inspection.layout) ~grid ~(inner : Rect.t)
     ~(theme : Theme.t) ~bp ~lang ~(model : Model.t) (entry : Infra_store.sandbox_entry)
     =
   if Rect.is_empty inner then ()
@@ -159,10 +148,10 @@ let draw_sandbox_inspector_body ?(scroll = 0) ~grid ~(inner : Rect.t)
               (Option.value ~default:"unbound" u.remote_endpoint) )
       | Wire_infra.Sandbox_docker d ->
           ( Printf.sprintf "%s live · docker" (Glyph.to_utf8 Glyph.Live_healthy)
-          , Printf.sprintf "%s · %s" company (network_mode_label d.network_mode)
+          , Printf.sprintf "%s · %s" company (Inspection.network_mode d.network_mode)
           )
     in
-    let band_h = if inner.h >= 8 then 2 else 1 in
+    let band_h = layout.band_height in
     Card.draw_section_band ~pad_x grid
       ~rect:(Rect.make ~x:inner.x ~y:inner.y ~w:inner.w ~h:band_h)
       ~theme ~left_title:keeper ~right_meta:right_status
@@ -177,7 +166,6 @@ let draw_sandbox_inspector_body ?(scroll = 0) ~grid ~(inner : Rect.t)
     else
       let y = ref content.y in
       let bottom = Rect.bottom content in
-      let use_spacers = content.h >= 17 in
       let body_x = content.x in
       let body_w = content.w in
       let key_w = if body_w >= 34 then 10 else 8 in
@@ -188,269 +176,234 @@ let draw_sandbox_inspector_body ?(scroll = 0) ~grid ~(inner : Rect.t)
           incr y
         end
       in
-      let begin_section label =
-        if use_spacers && !y < bottom then incr y;
-        if !y < bottom then begin
-          H.draw_divider ~grid ~rect:content ~y:!y ~theme ~label ();
+      let m = Inspection.metrics entry in
+      let draw_row = function
+      | Inspection.Spacer -> incr y
+      | Heading section ->
+          let label =
+            match section with
+            | Inspection.Resources -> Say.make ~ko:"리소스 · 연결" ~en:"Resources and connection"
+            | Metrics -> Say.make ~ko:"24시간 도구 실행" ~en:"Tool calls in 24 hours"
+            | Events -> Say.make ~ko:"최근 로그 · 이벤트" ~en:"Recent logs and events"
+          in
+          H.draw_divider ~grid ~rect:content ~y:!y ~theme ~label:(Say.resolve lang label) ();
           incr y
-        end
-      in
-      (* Section 2: Resource & Connection Specs *)
-      begin_section
-        (Say.resolve lang
-           (Say.make ~ko:"리소스 · 연결 스펙" ~en:"Resource & Connection"));
-      (match entry with
-       | Wire_infra.Sandbox_microvm g ->
-           put_row
-             (Say.resolve lang (Say.make ~ko:"호스트/VM" ~en:"Host/VM"))
-             (Printf.sprintf "%s (%s)" g.guest_name g.backend);
-           let sg, st, sl = socket_status_display g.agent_socket in
-           let sock_detail =
-             match g.agent_socket with
-             | Wire_infra.Socket_present { path_basename = Some b }
-             | Wire_infra.Socket_absent { path_basename = Some b } ->
-                 " · " ^ b
-             | Wire_infra.Socket_present { path_basename = None }
-             | Wire_infra.Socket_absent { path_basename = None } ->
-                 ""
-             | Wire_infra.Socket_non_socket { file_kind = Some fk } -> " · " ^ fk
-             | Wire_infra.Socket_non_socket { file_kind = None } -> ""
-             | Wire_infra.Socket_unreadable { detail = Some d } -> " · " ^ d
-             | Wire_infra.Socket_unreadable { detail = None } -> ""
-           in
-           put_row
-             ~value_style:(H.status_style ~theme st)
-             (Say.resolve lang (Say.make ~ko:"소켓" ~en:"Socket"))
-             (Printf.sprintf "%s %s%s" (Glyph.to_utf8 sg) sl sock_detail);
-           let shg, sht, shl =
-             shim_parity_display ~lang g.shim_parity
-           in
-           put_row
-             ~value_style:(H.status_style ~theme sht)
-             (Say.resolve lang (Say.make ~ko:"심/패리티" ~en:"Shim"))
-             (Printf.sprintf "%s %s" (Glyph.to_utf8 shg) shl);
-           let ram_s =
-             let v =
-               Format_val.format_observed Format_val.Count
-                 (Observed.map float_of_int g.memory_mib)
-                 ~lang
-             in
-             if Observed.is_value g.memory_mib then v ^ " MiB" else v
-           in
-           put_row
-             (Say.resolve lang (Say.make ~ko:"네트워크" ~en:"Network"))
-             (Printf.sprintf "%s · CPU %s · RAM %s"
-                (network_mode_label g.network_mode)
-                (Format_val.format_observed Format_val.Count
-                   (Observed.map float_of_int g.cpus)
-                   ~lang)
-                ram_s);
-           let vol_style, vol_txt =
-             match g.volume with
-             | Wire_infra.Volume_declared name ->
-                 ( H.status_style ~theme Theme.Status_ok
-                 , Glyph.to_utf8 Glyph.Live_healthy ^ " " ^ name )
-             | Wire_infra.Volume_invalid reason ->
-                 ( H.status_style ~theme ~attrs:Attr.bold Theme.Status_attention
-                 , Glyph.to_utf8 Glyph.Warning_triangle ^ " ext4: " ^ reason )
-           in
-           put_row ~value_style:vol_style
-             (Say.resolve lang (Say.make ~ko:"볼륨" ~en:"Volume"))
-             vol_txt
-       | Wire_infra.Sandbox_ssh_keeper { pool; session = ks } ->
-           put_row
-             (Say.resolve lang (Say.make ~ko:"호스트/풀" ~en:"Host/Pool"))
-             (Printf.sprintf "%s (%s:%d)" pool.pool_name pool.host pool.port);
-           put_row
-             (Say.resolve lang (Say.make ~ko:"네트워크" ~en:"Network"))
-             "ssh";
-           put_row
-             (Say.resolve lang (Say.make ~ko:"계정" ~en:"Account"))
-             (Printf.sprintf "%s · %s%s" pool.unix_user pool.remote_root
-                (if pool.private_home then " (priv)" else ""));
-           let r_style, r_txt =
-             match pool.reachability with
-             | Wire_infra.Ssh_reachable { rtt_ms; _ } ->
-                 ( H.status_style ~theme Theme.Status_ok
-                 , Printf.sprintf "%s reachable · %s"
-                     (Glyph.to_utf8 Glyph.Live_healthy)
-                     (Format_val.format_value Format_val.Milliseconds rtt_ms) )
-             | Wire_infra.Ssh_unreachable { detail; _ } ->
-                 ( H.status_style ~theme Theme.Status_critical
-                 , Glyph.to_utf8 Glyph.Live_failing ^ " " ^ detail )
-             | Wire_infra.Ssh_probe_pending ->
-                 ( H.status_style ~theme Theme.Status_active
-                 , Glyph.to_utf8 Glyph.Transport_reconnecting ^ " probing" )
-           in
-           put_row ~value_style:r_style "SSH" r_txt;
-           if !y < bottom then begin
-             let sess_lbl =
-               Say.resolve lang (Say.make ~ko:"풀 세션" ~en:"Sessions")
-             in
-             let active_opt = Observed.to_option pool.active_sessions in
-             let sess_txt =
-               let active_s =
-                 Format_val.format_observed Format_val.Count
-                   (Observed.map float_of_int pool.active_sessions)
-                   ~lang
-               in
-               if Observed.is_value pool.active_sessions then
-                 Printf.sprintf "%s/%d" active_s pool.max_sessions
-               else if pool.max_sessions > 0 then
-                 Printf.sprintf "%s (max %d)" active_s pool.max_sessions
-               else active_s
-             in
-             let bw = 10 in
-             let draw_bar =
-               Option.is_some active_opt && pool.max_sessions > 0 && body_w >= 38
-             in
-             let kv_max_w =
-               if draw_bar then Int.max 0 (body_w - bw - 1) else body_w
-             in
-             H.put_kv ~grid ~clip:content ~x:body_x ~y:!y ~max_w:kv_max_w
-               ~theme ~key_w ~key:sess_lbl sess_txt;
-             (match active_opt with
-              | Some a when draw_bar ->
-                  ignore
-                    (Chart.draw_ratio_bar_run ~clip:content grid
-                       ~x:(Rect.right content - bw) ~y:!y ~width:bw ~theme ~bg
-                       ~unicode:true ~gradient:Chart.Gradient.Thermal
-                       ~ratio:(float_of_int a /. float_of_int pool.max_sessions))
-              | Some _ | None -> ());
-             incr y
-           end;
-           let disp = H.json_kv_summary ks.last_dispatch in
-           if disp <> [] then
-             put_row
-               (Say.resolve lang (Say.make ~ko:"최근 디스패치" ~en:"Dispatch"))
-               (disp |> H.safe_take 3
-               |> List.map (fun (k, v) -> k ^ "=" ^ v)
-               |> String.concat " · ")
-       | Wire_infra.Sandbox_ssh_unbound u ->
-           put_row
-             (Say.resolve lang (Say.make ~ko:"백엔드" ~en:"Backend"))
-             u.backend;
-           put_row
-             ~value_style:(H.status_style ~theme Theme.Status_attention)
-             (Say.resolve lang (Say.make ~ko:"바인딩" ~en:"Binding"))
-             u.binding_state;
-           put_row
-             (Say.resolve lang (Say.make ~ko:"네트워크" ~en:"Network"))
-             "ssh";
-           (match u.remote_endpoint with
-            | Some ep ->
-                put_row
-                  (Say.resolve lang (Say.make ~ko:"엔드포인트" ~en:"Endpoint"))
-                  ep
-            | None -> ())
-       | Wire_infra.Sandbox_docker d ->
-           put_row
-             (Say.resolve lang (Say.make ~ko:"백엔드" ~en:"Backend"))
-             d.backend;
-           put_row
-             (Say.resolve lang (Say.make ~ko:"네트워크" ~en:"Network"))
-             (network_mode_label d.network_mode));
-      (* Section 3: 24h Tool Execution Summary *)
-      let m = entry_metrics entry in
-      begin_section
-        (Say.resolve lang
-           (Say.make ~ko:"24h 도구 실행 요약" ~en:"24h Tool Execution"));
-      if !y < bottom then begin
-        let fail_rate =
-          if m.calls > 0 then
-            float_of_int m.failures /. float_of_int m.calls
-          else 0.0
-        in
-        let fail_tone =
-          if m.failures = 0 then Theme.Status_ok
-          else if fail_rate >= 0.1 then Theme.Status_critical
-          else Theme.Status_attention
-        in
-        let calls_s =
-          Printf.sprintf "%d calls · %d fail (%.1f%%)" m.calls m.failures
-            (fail_rate *. 100.0)
-        in
-        let bw = 8 in
-        let draw_bar = m.calls > 0 && body_w >= 48 in
-        H.put_kv ~grid ~clip:content ~x:body_x ~y:!y
-          ~max_w:(if draw_bar then body_w - bw - 1 else body_w)
-          ~theme ~key_w
-          ~key:(Say.resolve lang (Say.make ~ko:"호출/실패" ~en:"Calls/Fail"))
-          ~value_style:(H.status_style ~theme fail_tone) calls_s;
-        if draw_bar then begin
+      | Guest g ->
+          put_row
+            (Say.resolve lang (Say.make ~ko:"호스트/VM" ~en:"Host/VM"))
+            (Printf.sprintf "%s (%s)" g.guest_name g.backend)
+      | Socket status ->
+          let sg, st, sl = socket_status_display status in
+          let sock_detail =
+            match status with
+            | Wire_infra.Socket_present { path_basename = Some b }
+            | Wire_infra.Socket_absent { path_basename = Some b } ->
+                " · " ^ b
+            | Wire_infra.Socket_present { path_basename = None }
+            | Wire_infra.Socket_absent { path_basename = None } ->
+                ""
+            | Wire_infra.Socket_non_socket { file_kind = Some fk } -> " · " ^ fk
+            | Wire_infra.Socket_non_socket { file_kind = None } -> ""
+            | Wire_infra.Socket_unreadable { detail = Some d } -> " · " ^ d
+            | Wire_infra.Socket_unreadable { detail = None } -> ""
+          in
+          put_row
+            ~value_style:(H.status_style ~theme st)
+            (Say.resolve lang (Say.make ~ko:"소켓" ~en:"Socket"))
+            (Printf.sprintf "%s %s%s" (Glyph.to_utf8 sg) sl sock_detail)
+      | Shim parity ->
+          let shg, sht, shl =
+            shim_parity_display ~lang parity
+          in
+          put_row
+            ~value_style:(H.status_style ~theme sht)
+            (Say.resolve lang (Say.make ~ko:"심/패리티" ~en:"Shim"))
+            (Printf.sprintf "%s %s" (Glyph.to_utf8 shg) shl)
+      | Allocation g ->
+          let ram_s =
+            let v =
+              Format_val.format_observed Format_val.Count
+                (Observed.map float_of_int g.memory_mib)
+                ~lang
+            in
+            if Observed.is_value g.memory_mib then v ^ " MiB" else v
+          in
+          put_row
+            (Say.resolve lang (Say.make ~ko:"네트워크" ~en:"Network"))
+            (Printf.sprintf "%s · CPU %s · RAM %s"
+               (Inspection.network_mode g.network_mode)
+               (Format_val.format_observed Format_val.Count
+                  (Observed.map float_of_int g.cpus)
+                  ~lang)
+               ram_s)
+      | Volume volume ->
+          let vol_style, vol_txt =
+            match volume with
+            | Wire_infra.Volume_declared name ->
+                ( H.status_style ~theme Theme.Status_historical
+                , name )
+            | Wire_infra.Volume_invalid reason ->
+                ( H.status_style ~theme ~attrs:Attr.bold Theme.Status_attention
+                , Glyph.to_utf8 Glyph.Warning_triangle ^ " " ^ reason )
+          in
+          put_row ~value_style:vol_style
+            (Say.resolve lang (Say.make ~ko:"볼륨" ~en:"Volume"))
+            vol_txt
+      | Pool pool ->
+          put_row
+            (Say.resolve lang (Say.make ~ko:"호스트/풀" ~en:"Host/Pool"))
+            (Printf.sprintf "%s (%s:%d)" pool.pool_name pool.host pool.port)
+      | Account pool ->
+          put_row
+            (Say.resolve lang (Say.make ~ko:"계정" ~en:"Account"))
+            (Printf.sprintf "%s · %s%s" pool.unix_user pool.remote_root
+               (if pool.private_home then " (priv)" else ""))
+      | Reachability reachability ->
+          let r_style, r_txt =
+            match reachability with
+            | Wire_infra.Ssh_reachable { rtt_ms; _ } ->
+                ( H.status_style ~theme Theme.Status_ok
+                , Printf.sprintf "%s reachable · %s"
+                    (Glyph.to_utf8 Glyph.Live_healthy)
+                    (Format_val.format_value Format_val.Milliseconds rtt_ms) )
+            | Wire_infra.Ssh_unreachable { detail; _ } ->
+                ( H.status_style ~theme Theme.Status_critical
+                , Glyph.to_utf8 Glyph.Live_failing ^ " " ^ detail )
+            | Wire_infra.Ssh_probe_pending ->
+                ( H.status_style ~theme Theme.Status_active
+                , Glyph.to_utf8 Glyph.Transport_reconnecting ^ " probing" )
+          in
+          put_row ~value_style:r_style "SSH" r_txt
+      | Sessions pool ->
+          if !y < bottom then begin
+            let sess_lbl =
+              Say.resolve lang (Say.make ~ko:"풀 세션" ~en:"Sessions")
+            in
+            let active_opt = Observed.to_option pool.active_sessions in
+            let sess_txt =
+              let active_s =
+                Format_val.format_observed Format_val.Count
+                  (Observed.map float_of_int pool.active_sessions)
+                  ~lang
+              in
+              if Observed.is_value pool.active_sessions then
+                Printf.sprintf "%s/%d" active_s pool.max_sessions
+              else if pool.max_sessions > 0 then
+                Printf.sprintf "%s (max %d)" active_s pool.max_sessions
+              else active_s
+            in
+            let bw = 10 in
+            let draw_bar =
+              Option.is_some active_opt && pool.max_sessions > 0 && body_w >= 38
+            in
+            let kv_max_w =
+              if draw_bar then Int.max 0 (body_w - bw - 1) else body_w
+            in
+            H.put_kv ~grid ~clip:content ~x:body_x ~y:!y ~max_w:kv_max_w
+              ~theme ~key_w ~key:sess_lbl sess_txt;
+            (match active_opt with
+             | Some a when draw_bar ->
+                 ignore
+                   (Chart.draw_ratio_bar_run ~clip:content grid
+                      ~x:(Rect.right content - bw) ~y:!y ~width:bw ~theme ~bg
+                      ~unicode:true ~gradient:Chart.Gradient.Thermal
+                      ~ratio:(float_of_int a /. float_of_int pool.max_sessions))
+             | Some _ | None -> ());
+            incr y
+          end
+      | Dispatch dispatch ->
+          let disp = H.json_kv_summary dispatch in
+          if disp <> [] then
+            put_row
+              (Say.resolve lang (Say.make ~ko:"최근 디스패치" ~en:"Dispatch"))
+              (disp
+              |> List.map (fun (k, v) -> k ^ "=" ^ v)
+              |> String.concat " · ")
+      | Backend backend ->
+          put_row (Say.resolve lang (Say.make ~ko:"백엔드" ~en:"Backend")) backend
+      | Binding state ->
+          put_row ~value_style:(H.status_style ~theme Theme.Status_attention)
+            (Say.resolve lang (Say.make ~ko:"바인딩" ~en:"Binding")) state
+      | Endpoint name ->
+          put_row (Say.resolve lang (Say.make ~ko:"엔드포인트" ~en:"Endpoint")) name
+      | Network mode ->
+          put_row (Say.resolve lang (Say.make ~ko:"네트워크" ~en:"Network"))
+            (Inspection.network_mode mode)
+      | Calls ->
+          let fail_rate =
+            if m.calls > 0 then
+              float_of_int m.failures /. float_of_int m.calls
+            else 0.0
+          in
+          let fail_tone =
+            if m.calls = 0 then Theme.Status_historical
+            else if m.failures = 0 then Theme.Status_ok else Theme.Status_attention
+          in
+          let calls_s =
+            Printf.sprintf "%d calls · %d fail (%.1f%%)" m.calls m.failures
+              (fail_rate *. 100.0)
+          in
+          let bw = 8 in
+          let draw_bar = m.calls > 0 && body_w >= 48 in
+          H.put_kv ~grid ~clip:content ~x:body_x ~y:!y
+            ~max_w:(if draw_bar then body_w - bw - 1 else body_w)
+            ~theme ~key_w
+            ~key:(Say.resolve lang (Say.make ~ko:"호출/실패" ~en:"Calls/Fail"))
+            ~value_style:(H.status_style ~theme fail_tone) calls_s;
+          if draw_bar then begin
+            ignore
+              (Chart.draw_ratio_bar_run ~clip:content grid
+                 ~x:(Rect.right content - bw) ~y:!y ~width:bw ~theme ~bg
+                 ~unicode:true ~gradient:Chart.Gradient.Thermal ~ratio:fail_rate)
+          end;
+          incr y
+      | Latency ->
+          put_row
+            (Say.resolve lang (Say.make ~ko:"지연시간" ~en:"Latency"))
+            (Printf.sprintf "p50 %s · p95 %s · max %s"
+               (Format_val.format_observed Format_val.Milliseconds m.p50_ms ~lang)
+               (Format_val.format_observed Format_val.Milliseconds m.p95_ms ~lang)
+               (Format_val.format_observed Format_val.Milliseconds m.max_ms ~lang))
+      | Failures ->
+          let buckets = Tool_failure_display.(rows ~compact:true (of_sandbox m)) in
           ignore
-            (Chart.draw_ratio_bar_run ~clip:content grid
-               ~x:(Rect.right content - bw) ~y:!y ~width:bw ~theme ~bg
-               ~unicode:true ~gradient:Chart.Gradient.Thermal ~ratio:fail_rate)
-        end;
-        incr y
-      end;
-      put_row
-        (Say.resolve lang (Say.make ~ko:"지연시간" ~en:"Latency"))
-        (Printf.sprintf "p50 %s · p95 %s · max %s"
-           (Format_val.format_observed Format_val.Milliseconds m.p50_ms ~lang)
-           (Format_val.format_observed Format_val.Milliseconds m.p95_ms ~lang)
-           (Format_val.format_observed Format_val.Milliseconds m.max_ms ~lang));
-      if !y < bottom then begin
-        let fc = m.failure_classes in
-        let buckets =
-          [
-            ("dep", fc.dependency_unavailable, Theme.Status_attention);
-            ("rt", fc.runtime_failure, Theme.Status_critical);
-            ("pol", fc.policy_rejection, Theme.Status_attention);
-            ("wf", fc.workflow_rejection, Theme.Status_active);
-            ("cancel", fc.operator_cancelled, Theme.Status_historical);
-          ]
-        in
-        ignore
-          (H.put_clipped ~grid ~clip:content ~x:body_x ~y:!y ~max_w:key_w
-             ~style:(H.secondary_style ~theme ())
-             (Say.resolve lang (Say.make ~ko:"오류 분류" ~en:"Failures")));
-        let cx = ref (body_x + key_w + 1) in
-        let right_e = Rect.right content in
-        List.iteri
-          (fun i (lbl, cnt, tone) ->
-            if !cx < right_e then begin
-              if i > 0 then begin
-                let sep = " · " in
-                let sw =
-                  H.put_clipped ~grid ~clip:content ~x:!cx ~y:!y
-                    ~max_w:(right_e - !cx)
-                    ~style:(H.whisper_style ~theme ~italic:false ())
-                    sep
+            (H.put_clipped ~grid ~clip:content ~x:body_x ~y:!y ~max_w:key_w
+               ~style:(H.secondary_style ~theme ())
+               (Say.resolve lang (Say.make ~ko:"오류 분류" ~en:"Failures")));
+          let cx = ref (body_x + key_w + 1) in
+          let right_e = Rect.right content in
+          List.iteri
+            (fun i (lbl, cnt, tone) ->
+              if !cx < right_e then begin
+                if i > 0 then begin
+                  let sep = " · " in
+                  let sw =
+                    H.put_clipped ~grid ~clip:content ~x:!cx ~y:!y
+                      ~max_w:(right_e - !cx)
+                      ~style:(H.whisper_style ~theme ~italic:false ())
+                      sep
+                  in
+                  cx := !cx + sw
+                end;
+                let st =
+                  if cnt > 0 then H.status_style ~theme ~attrs:Attr.bold tone
+                  else H.whisper_style ~theme ~italic:false ()
                 in
-                cx := !cx + sw
-              end;
-              let st =
-                if cnt > 0 then H.status_style ~theme ~attrs:Attr.bold tone
-                else H.whisper_style ~theme ~italic:false ()
-              in
-              let adv =
-                H.put_clipped ~grid ~clip:content ~x:!cx ~y:!y
-                  ~max_w:(right_e - !cx) ~style:st
-                  (Printf.sprintf "%s %d" lbl cnt)
-              in
-              cx := !cx + adv
-            end)
-          buckets;
-        incr y
-      end;
-      (* Section 4: Recent Logs & Sandbox Events (fills remaining space — kills 70% void!) *)
-      begin_section
-        (Say.resolve lang
-           (Say.make ~ko:"최근 로그 · 이벤트" ~en:"Recent Logs & Events"));
-      let rem_rows = Int.max 0 (bottom - !y) in
+                let adv =
+                  H.put_clipped ~grid ~clip:content ~x:!cx ~y:!y
+                    ~max_w:(right_e - !cx) ~style:st
+                    (Printf.sprintf "%s %d" lbl cnt)
+                in
+                cx := !cx + adv
+              end)
+            buckets;
+          incr y
+      in
+      List.iter (fun row -> if !y < bottom then draw_row row) layout.rows;
+      let rem_rows = layout.event_capacity in
       if rem_rows > 0 then begin
-        let display_logs =
-          Infra_store.sandbox_inspector_logs ~keeper model.infra
-        in
-        let keeper_acts =
-          List.filter
-            (fun (ev : Infra_store.activity_row) ->
-              match ev.keeper with Some k -> String.equal k keeper | None -> false)
-            model.infra.activity_events
-        in
-        if display_logs = [] && keeper_acts = [] then begin
+        let combined = Infra_store.sandbox_inspector_events ~keeper model.infra in
+        if combined = [] then begin
           let empty_box =
             Rect.make ~x:body_x ~y:!y ~w:body_w ~h:rem_rows
           in
@@ -461,8 +414,8 @@ let draw_sandbox_inspector_body ?(scroll = 0) ~grid ~(inner : Rect.t)
                ~y:empty_box.y ~max_w:(Int.max 0 (empty_box.w - 2))
                ~style:(H.whisper_style ~theme ())
                (Say.resolve lang
-                  (Say.make ~ko:"최근 24h 샌드박스 오류/이벤트 없음"
-                     ~en:"No sandbox errors or events in last 24h")));
+                  (Say.make ~ko:"이 키퍼의 기록이 없습니다"
+                     ~en:"No retained records for this Keeper")));
           if rem_rows >= 2 then
             let empty_hint =
               if Model.is_zoomed_active model then
@@ -484,10 +437,6 @@ let draw_sandbox_inspector_body ?(scroll = 0) ~grid ~(inner : Rect.t)
           let box = Rect.make ~x:body_x ~y:!y ~w:body_w ~h:rem_rows in
           Cell_grid.fill_rect ~clip:content grid ~rect:box
             ~style:(H.whisper_style ~theme ~bg:log_bg_rgb ()) ();
-          let combined =
-            List.map (fun e -> `Log e) display_logs
-            @ List.map (fun ev -> `Act ev) keeper_acts
-          in
           let skip =
             Int.min
               (Int.max 0 (List.length combined - rem_rows))
@@ -496,7 +445,7 @@ let draw_sandbox_inspector_body ?(scroll = 0) ~grid ~(inner : Rect.t)
           let ly = ref !y in
           List.iter
             (function
-              | `Log (e : Wire_infra.system_log_entry) ->
+              | Infra_store.Entry_log e ->
                   if !ly < bottom then begin
                     let lvl_s, tone = log_level_badge e.level in
                     Card.draw_left_rail ~bg:log_bg ~tone grid ~x:box.x ~y:!ly
@@ -527,7 +476,7 @@ let draw_sandbox_inspector_body ?(scroll = 0) ~grid ~(inner : Rect.t)
                          (H.sanitize_single_line e.message));
                     incr ly
                   end
-              | `Act (ev : Infra_store.activity_row) ->
+              | Infra_store.Entry_event ev ->
                   if !ly < bottom then begin
                     Card.draw_left_rail ~bg:log_bg ~tone:Theme.Status_active grid
                       ~x:box.x ~y:!ly ~h:1 ~theme;
@@ -545,88 +494,12 @@ let draw_sandbox_inspector_body ?(scroll = 0) ~grid ~(inner : Rect.t)
                       (H.put_clipped ~grid ~clip:box ~x:(box.x + 3 + aw) ~y:!ly
                          ~max_w:(Int.max 0 (Rect.right box - (box.x + 4 + aw)))
                          ~style:(H.secondary_style ~theme ~bg:log_bg_rgb ())
-                         ev.summary);
+                         (H.sanitize_single_line ev.summary));
                     incr ly
                   end)
             (Store_scroll.drop skip combined |> H.safe_take rem_rows)
         end
       end
-
-let json_of_metrics (m : Wire_infra.tool_metrics_24h) : Yojson.Safe.t =
-  let opt_float obs =
-    match Observed.to_option obs with Some f -> `Float f | None -> `Null
-  in
-  let fc = m.failure_classes in
-  `Assoc
-    [
-      ("calls", `Int m.calls);
-      ("failures", `Int m.failures);
-      ("failure_unclassified", `Int m.failure_unclassified);
-      ("p50_ms", opt_float m.p50_ms);
-      ("p95_ms", opt_float m.p95_ms);
-      ("max_ms", opt_float m.max_ms);
-      ( "failure_classes"
-      , `Assoc
-          [
-            ("dependency_unavailable", `Int fc.dependency_unavailable);
-            ("runtime_failure", `Int fc.runtime_failure);
-            ("policy_rejection", `Int fc.policy_rejection);
-            ("workflow_rejection", `Int fc.workflow_rejection);
-            ("operator_cancelled", `Int fc.operator_cancelled);
-          ] );
-    ]
-
-let json_of_sandbox_entry = function
-  | Wire_infra.Sandbox_microvm g ->
-      let _, _, sock_s = socket_status_display g.agent_socket in
-      let _, _, shim_s = shim_parity_display g.shim_parity in
-      let vol_s =
-        match g.volume with
-        | Wire_infra.Volume_declared v -> v
-        | Wire_infra.Volume_invalid err -> "invalid: " ^ err
-      in
-      `Assoc
-        [
-          ("keeper", `String g.keeper);
-          ("backend", `String g.backend);
-          ("guest_name", `String g.guest_name);
-          ("presence", `String g.presence);
-          ("socket", `String sock_s);
-          ("shim_parity", `String shim_s);
-          ("network_mode", `String (network_mode_label g.network_mode));
-          ("volume", `String vol_s);
-          ("metrics_24h", json_of_metrics g.metrics_24h);
-        ]
-  | Wire_infra.Sandbox_ssh_keeper { pool = p; session = ks } ->
-      `Assoc
-        [
-          ("keeper", `String ks.keeper);
-          ("pool", `String p.pool_name);
-          ("host", `String p.host);
-          ("port", `Int p.port);
-          ("unix_user", `String p.unix_user);
-          ("remote_root", `String p.remote_root);
-          ("last_dispatch", ks.last_dispatch);
-          ("metrics_24h", json_of_metrics ks.metrics_24h);
-        ]
-  | Wire_infra.Sandbox_ssh_unbound u ->
-      `Assoc
-        [
-          ("keeper", `String u.keeper);
-          ("backend", `String u.backend);
-          ("binding_state", `String u.binding_state);
-          ( "remote_endpoint"
-          , match u.remote_endpoint with Some ep -> `String ep | None -> `Null );
-          ("metrics_24h", json_of_metrics u.metrics_24h);
-        ]
-  | Wire_infra.Sandbox_docker d ->
-      `Assoc
-        [
-          ("keeper", `String d.keeper);
-          ("backend", `String d.backend);
-          ("network_mode", `String (network_mode_label d.network_mode));
-          ("metrics_24h", json_of_metrics d.metrics_24h);
-        ]
 
 let draw_sandbox_inspector ?(scroll = 0) ~grid ~cache ~(rect : Rect.t)
     ~(theme : Theme.t) ~bp ~lang ~(model : Model.t)
@@ -701,57 +574,24 @@ let draw_sandbox_inspector ?(scroll = 0) ~grid ~cache ~(rect : Rect.t)
         let _, inner = Rect.split_v inner ~top_h:notice_h in
         if inf.show_raw_json then
           let lines =
-            Json_tree.flatten ~max_depth:5 ~redact_secrets:true
-              (json_of_sandbox_entry entry)
+            Inspection.json_lines entry
           in
           ignore
             (Json_tree.draw grid ~rect:(H.pad_content ~bp inner) ~theme ~scroll
                lines)
-        else if zoomed && inner.h >= 10 then begin
-          let top_rect, body_rect =
-            match Layout.split_v inner [ Layout.Fixed 3; Layout.Flex 1 ] with
-            | [ a; b ] -> (a, b)
-            | _ -> (inner, Rect.empty)
-          in
-          let metrics = entry_metrics entry in
-          let fc = metrics.failure_classes in
-          let err_spec : Chart.Spec.t =
-            {
-              title =
-                Say.make ~ko:"24h 도구 오류 분류" ~en:"24h Tool Failure Classes";
-              hotkey_hint = None;
-              kind =
-                Chart.Spec.Stacked_bar
-                  {
-                    segments =
-                      [
-                        ( Say.literal "dep"
-                        , float_of_int fc.dependency_unavailable
-                        , Theme.Status_historical );
-                        ( Say.literal "runtime"
-                        , float_of_int fc.runtime_failure
-                        , Theme.Status_critical );
-                        ( Say.literal "policy"
-                        , float_of_int fc.policy_rejection
-                        , Theme.Status_attention );
-                        ( Say.literal "workflow"
-                        , float_of_int fc.workflow_rejection
-                        , Theme.Status_active );
-                      ];
-                    total_label = Say.make ~ko:"24h 실패" ~en:"24h Failures";
-                    unit = Format_val.Count;
-                  };
-            }
-          in
-          ignore
-            (Chart.draw grid ~rect:(H.pad_content ~bp top_rect) ~theme
-               ~caps:H.default_caps ~lang ~show_title:false err_spec);
-          draw_sandbox_inspector_body ~scroll ~grid ~inner:body_rect ~theme ~bp
-            ~lang ~model entry
-        end
         else
-          draw_sandbox_inspector_body ~scroll ~grid ~inner ~theme ~bp ~lang ~model
-            entry
+          let layout = Inspection.layout ~zoomed ~height:inner.h entry in
+          let top_rect, body_rect = Rect.split_v inner ~top_h:layout.chart_height in
+          if layout.chart_height > 0 then begin
+            let failures = Tool_failure_display.of_sandbox (Inspection.metrics entry) in
+            let title = Say.make ~ko:"24시간 도구 실패 원인" ~en:"Tool failures in 24 hours" in
+            ignore
+              (Chart.draw grid ~rect:(H.pad_content ~bp top_rect) ~theme
+                 ~caps:H.default_caps ~lang ~show_title:false
+                 (Tool_failure_display.chart ~title failures))
+          end;
+          draw_sandbox_inspector_body ~layout ~scroll ~grid ~inner:body_rect
+            ~theme ~bp ~lang ~model entry
 
 let format_storage_gib (bytes : int64) =
   let gib = Int64.to_float bytes /. 1073741824.0 in
@@ -1226,21 +1066,20 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
              incr y
            end;
            if !y < bot then begin
-             let fc = snap.fleet_metrics_24h.failure_classes in
-             let has_err =
-               fc.dependency_unavailable > 0
-               || fc.runtime_failure > 0
-               || fc.policy_rejection > 0
-             in
+             let metrics = snap.fleet_metrics_24h in
              let style =
-               if has_err then H.status_style ~theme Theme.Status_attention
+               if metrics.failures > 0 then H.status_style ~theme Theme.Status_attention
                else H.whisper_style ~theme ()
              in
+             let classes =
+               Tool_failure_display.(rows ~compact:true (of_sandbox metrics))
+               |> List.filter_map (fun (label, count, _) ->
+                    if count = 0 then None else Some (Printf.sprintf "%s %d" label count))
+             in
+             let total = Printf.sprintf "24h Fail %d" metrics.failures in
              ignore
                (H.put_clipped ~grid ~clip:i3 ~x:i3.x ~y:!y ~max_w:i3.w ~style
-                  (Printf.sprintf "24h Fail: dep %d · rt %d · pol %d"
-                     fc.dependency_unavailable fc.runtime_failure
-                     fc.policy_rejection));
+                  (String.concat " · " (total :: classes)));
              incr y
            end;
            if snap.unobserved_reasons <> [] && !y < bot then
@@ -1479,14 +1318,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
         if m.failures <= 0 then
           Table.text_cell ~fg:(Color.of_rgb theme.text_muted) txt
         else
-          let rate =
-            if m.calls > 0 then float_of_int m.failures /. float_of_int m.calls
-            else 1.0
-          in
-          let fg =
-            if rate >= 0.1 then Color.of_rgb theme.status_critical
-            else Color.of_rgb theme.status_attention
-          in
+          let fg = Color.of_rgb theme.status_attention in
           Table.text_cell ~fg ~attrs:Attr.bold txt
       in
       let rows =
@@ -1533,7 +1365,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                              g.metrics_24h.p50_ms ~lang) );
                       ("host_pool", Table.text_cell host_pool);
                       ( "network"
-                      , Table.text_cell (network_mode_label g.network_mode) );
+                      , Table.text_cell (Inspection.network_mode g.network_mode) );
                       ("shim_acct", shim_cell);
                       ("fail24", fail_cell g.metrics_24h);
                     ];
@@ -1635,7 +1467,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                              d.metrics_24h.p50_ms ~lang) );
                       ("host_pool", Table.text_cell "local-docker");
                       ( "network"
-                      , Table.text_cell (network_mode_label d.network_mode) );
+                      , Table.text_cell (Inspection.network_mode d.network_mode) );
                       ("shim_acct", Table.text_cell "docker");
                       ("fail24", fail_cell d.metrics_24h);
                     ];

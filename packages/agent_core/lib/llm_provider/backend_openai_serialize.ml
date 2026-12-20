@@ -727,6 +727,22 @@ let typed_history_projection
     messages
 ;;
 
+(* [Inline_content_replay.of_metadata] has already verified strictly
+   increasing indices against this content. Only those occurrences move to
+   the scalar carrier. Keep any interleaved tool and side-channel blocks. *)
+let outside_carrier blocks positions =
+  let rec loop index kept remaining blocks =
+    match remaining, blocks with
+    | [], _ -> List.rev_append kept blocks
+    | _, [] -> List.rev kept
+    | next :: rest, _ :: tail when next = index ->
+      loop (index + 1) kept rest tail
+    | _ :: _, block :: tail ->
+      loop (index + 1) (block :: kept) remaining tail
+  in
+  loop 0 [] positions blocks
+;;
+
 let render_history_projection
       ?(content_inline_reasoning = Capabilities.No_content_inline_reasoning)
       ?(control_lowering = Message_origin_lowering.Preserve_positions)
@@ -761,9 +777,7 @@ let render_history_projection
            | Capabilities.Content_chunks -> None in
          let wire_message = match inline_replay with
            | None -> msg
-           | Some replay -> {msg with content=List.filter_map (fun (index,block) ->
-               if List.mem index replay.Inline_content_replay.block_indices then None else Some block)
-               (List.mapi (fun index block -> index,block) msg.content)} in
+           | Some replay -> {msg with content=outside_carrier msg.content replay.block_indices} in
          let tool_calls = tool_calls_to_openai_json wire_message.content in
          let chunk_carrier = content_inline_reasoning = Capabilities.Content_chunks in
          let include_reasoning =

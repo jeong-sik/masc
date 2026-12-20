@@ -62,6 +62,23 @@ let test_text_before_and_between_tags () =
   check "all three stretches of reply" "before middleafter" text
 ;;
 
+let test_chunk_rollback_preserves_positions () =
+  let state = Split.create () in
+  let bytes label expected actual = Alcotest.(check bool) label true (expected = actual) in
+  bytes "retain only the opening fragment" [Split.Text "a"] (Split.feed_segments state "a<th");
+  let before = Split.snapshot state in
+  ignore (Split.feed_segments state "ink>discarded</thi");
+  Split.restore state before;
+  bytes "empty reasoning preserves separate occurrences"
+    [Split.Text "b"; Split.Text "c"; Split.Reasoning "생각"]
+    (Split.feed_segments state "ink></think>b<think></think>c<think>생각</thi");
+  let within = Split.snapshot state in
+  bytes "complete close tag" [Split.Text "d"] (Split.feed_segments state "nk>d");
+  Split.restore state within;
+  bytes "partial close remains inside reasoning" [Split.Reasoning "</thi"] (Split.flush_segments state);
+  bytes "flush consumes the held prefix once" [] (Split.flush_segments state)
+;;
+
 let () =
   Alcotest.run
     "inline_reasoning_split"
@@ -69,6 +86,8 @@ let () =
       , [ Alcotest.test_case "whole block" `Quick test_whole_block
         ; Alcotest.test_case "untagged text is untouched" `Quick
             test_untagged_text_is_untouched
+        ; Alcotest.test_case "rollback and segment identity" `Quick
+            test_chunk_rollback_preserves_positions
         ; Alcotest.test_case "tag split across deltas" `Quick
             test_tag_split_across_deltas
         ; Alcotest.test_case "lone angle bracket is reply text" `Quick

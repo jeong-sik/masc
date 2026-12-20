@@ -2182,16 +2182,63 @@ let count_cache_of_json json =
     rows
 ;;
 
+let live_and_pruned_count_cache_rows () =
+  let snapshot = count_cache_rows () in
+  let live, dead =
+    List.partition (fun (row_path, _) -> Sys.file_exists row_path) snapshot
+  in
+  if dead <> [] then
+    Stdlib.Mutex.protect file_count_cache_mu (fun () ->
+      List.iter
+        (fun (row_path, dead_entry) ->
+           match Hashtbl.find_opt file_count_cache row_path with
+           | Some current when current == dead_entry ->
+             Hashtbl.remove file_count_cache row_path
+           | Some _ | None -> ())
+        dead);
+  live
+;;
+
+let load_existing_count_cache_rows ~path =
+  try
+    let content = Fs_compat.load_file path in
+    count_cache_of_json (Yojson.Safe.from_string content)
+    |> List.filter (fun (row_path, _) -> Sys.file_exists row_path)
+  with
+  | Yojson.Json_error _ | Sys_error _ | Unix.Unix_error _ -> []
+;;
+
+let merge_count_cache_rows ~disk ~memory =
+  let tbl = Hashtbl.create (List.length disk + List.length memory) in
+  List.iter (fun (row_path, entry) -> Hashtbl.replace tbl row_path entry) disk;
+  List.iter (fun (row_path, entry) -> Hashtbl.replace tbl row_path entry) memory;
+  Hashtbl.fold (fun row_path entry acc -> (row_path, entry) :: acc) tbl []
+;;
+
 let count_cache_filename = "dated-jsonl-count-cache.json"
 
 let save_count_cache ~path =
-  match count_cache_rows () with
-  | [] -> Ok ()
+  let memory_rows = live_and_pruned_count_cache_rows () in
+  let disk_exists = Sys.file_exists path in
+  let disk_rows =
+    if disk_exists then load_existing_count_cache_rows ~path else []
+  in
+  let rows = merge_count_cache_rows ~disk:disk_rows ~memory:memory_rows in
+  match rows with
+  | [] when not disk_exists -> Ok ()
   | rows ->
     (match Fs_compat.mkdir_p (Filename.dirname path) with
      | () ->
-       Fs_compat.save_file_atomic_rename_only path
-         (Yojson.Safe.to_string (count_cache_to_json rows))
+       let payload = Yojson.Safe.to_string (count_cache_to_json rows) in
+       (match
+          Fs_compat.write_file_atomic_strict_staged path ~write:(fun oc ->
+            Unix.fchmod (Unix.descr_of_out_channel oc) 0o600;
+            output_string oc payload;
+            flush oc)
+        with
+        | Ok () -> Ok ()
+        | Error failure ->
+          Error (Fs_compat.atomic_replace_failure_to_string failure))
      | exception Sys_error detail -> Error detail
      | exception Unix.Unix_error (error, operation, argument) ->
        Error (Printf.sprintf "%s(%s): %s" operation argument (Unix.error_message error)))
@@ -2203,7 +2250,10 @@ let load_count_cache ~path =
   else (
     try
       let content = Fs_compat.load_file path in
-      let rows = count_cache_of_json (Yojson.Safe.from_string content) in
+      let rows =
+        count_cache_of_json (Yojson.Safe.from_string content)
+        |> List.filter (fun (row_path, _) -> Sys.file_exists row_path)
+      in
       install_count_cache_rows rows;
       Ok (List.length rows)
     with

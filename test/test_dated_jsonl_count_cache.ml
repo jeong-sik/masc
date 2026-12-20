@@ -513,6 +513,147 @@ let test_prepare_for_directory_removal_evicts_older_day_files () =
   check int "eviction covers older day files too" 3 (Dated_jsonl.count_entries t)
 ;;
 
+let saved_count_rows path =
+  match Yojson.Safe.from_file path with
+  | `Assoc fields ->
+    (match List.assoc_opt "rows" fields with
+     | Some (`List rows) ->
+       List.map
+         (function
+           | `Assoc row ->
+             let row_path =
+               match List.assoc_opt "path" row with
+               | Some (`String p) -> p
+               | _ -> fail "expected string path field"
+             in
+             let row_count =
+               match List.assoc_opt "count" row with
+               | Some (`Int c) -> c
+               | _ -> fail "expected int count field"
+             in
+             row_path, row_count
+           | _ -> fail "expected count row object")
+         rows
+     | _ -> fail "expected rows list")
+  | _ -> fail "expected versioned count cache object"
+;;
+
+let replace_saved_count_for_path file ~target_path ~count =
+  let updated =
+    match Yojson.Safe.from_file file with
+    | `Assoc fields ->
+      (match List.assoc_opt "rows" fields with
+       | Some (`List rows) ->
+         let rows =
+           List.map
+             (function
+               | `Assoc row
+                 when List.assoc_opt "path" row = Some (`String target_path) ->
+                 `Assoc
+                   (("count", `Int count) :: List.remove_assoc "count" row)
+               | other -> other)
+             rows
+         in
+         `Assoc (("rows", `List rows) :: List.remove_assoc "rows" fields)
+       | _ -> fail "expected rows list")
+    | _ -> fail "expected versioned count cache object"
+  in
+  Yojson.Safe.to_file file updated
+;;
+
+let test_save_and_load_prune_deleted_files_and_write_0600 () =
+  Dated_jsonl.reset_count_cache_for_testing ();
+  let location = temp_store "count_cache_prune" in
+  let base = Dated_jsonl.Store.dir location in
+  write_to_day base ~ym:"2026-05" ~day:"01" 3;
+  write_to_day base ~ym:"2026-05" ~day:"02" 2;
+  let day1 = Filename.concat (Filename.concat base "2026-05") "01.jsonl" in
+  let day2 = Filename.concat (Filename.concat base "2026-05") "02.jsonl" in
+  let t = Dated_jsonl.open_store location in
+  check int "warm count across both days" 5 (Dated_jsonl.count_entries t);
+  let cache_file = Filename.concat (tmpdir "count_cache_prune_file") "counts.json" in
+  (match Dated_jsonl.save_count_cache ~path:cache_file with
+   | Ok () -> ()
+   | Error detail -> failf "save failed: %s" detail);
+  check int "saved count cache mode is 0o600" 0o600
+    ((Unix.stat cache_file).Unix.st_perm land 0o777);
+  Sys.remove day2;
+  Dated_jsonl.reset_count_cache_for_testing ();
+  (match Dated_jsonl.load_count_cache ~path:cache_file with
+   | Ok loaded -> check int "deleted row pruned on load" 1 loaded
+   | Error detail -> failf "load failed: %s" detail);
+  write_to_day base ~ym:"2026-05" ~day:"03" 4;
+  let day3 = Filename.concat (Filename.concat base "2026-05") "03.jsonl" in
+  check int "warm count across live day1 and day3" 7 (Dated_jsonl.count_entries t);
+  Sys.remove day3;
+  let cache_file2 = Filename.concat (tmpdir "count_cache_prune_file2") "counts.json" in
+  (match Dated_jsonl.save_count_cache ~path:cache_file2 with
+   | Ok () -> ()
+   | Error detail -> failf "save pruned failed: %s" detail);
+  check int "pruned count cache mode is 0o600" 0o600
+    ((Unix.stat cache_file2).Unix.st_perm land 0o777);
+  check (list (pair string int)) "deleted row pruned on save"
+    [ day1, 3 ] (saved_count_rows cache_file2)
+;;
+
+let test_save_count_cache_preserves_valid_siblings_and_survives_corrupt_disk () =
+  Dated_jsonl.reset_count_cache_for_testing ();
+  let loc_a = temp_store "count_cache_sibling_a" in
+  let base_a = Dated_jsonl.Store.dir loc_a in
+  write_to_day base_a ~ym:"2026-05" ~day:"01" 4;
+  write_to_day base_a ~ym:"2026-05" ~day:"02" 1;
+  let day_a = Filename.concat (Filename.concat base_a "2026-05") "01.jsonl" in
+  let dead_sibling = Filename.concat (Filename.concat base_a "2026-05") "02.jsonl" in
+  let ta = Dated_jsonl.open_store loc_a in
+  check int "store a warm count" 5 (Dated_jsonl.count_entries ta);
+  let cache_file = Filename.concat (tmpdir "count_cache_sibling_file") "counts.json" in
+  (match Dated_jsonl.save_count_cache ~path:cache_file with
+   | Ok () -> ()
+   | Error detail -> failf "initial save failed: %s" detail);
+  Sys.remove dead_sibling;
+  (* Simulate another process that never visited store a. *)
+  Dated_jsonl.reset_count_cache_for_testing ();
+  let loc_b = temp_store "count_cache_sibling_b" in
+  let base_b = Dated_jsonl.Store.dir loc_b in
+  write_to_day base_b ~ym:"2026-06" ~day:"01" 6;
+  let day_b = Filename.concat (Filename.concat base_b "2026-06") "01.jsonl" in
+  let tb = Dated_jsonl.open_store loc_b in
+  check int "store b warm count" 6 (Dated_jsonl.count_entries tb);
+  (match Dated_jsonl.save_count_cache ~path:cache_file with
+   | Ok () -> ()
+   | Error detail -> failf "sibling merge save failed: %s" detail);
+  check int "merged count cache mode is 0o600" 0o600
+    ((Unix.stat cache_file).Unix.st_perm land 0o777);
+  let merged =
+    saved_count_rows cache_file
+    |> List.sort (fun (p1, _) (p2, _) -> String.compare p1 p2)
+  in
+  let expected =
+    [ day_a, 4; day_b, 6 ]
+    |> List.sort (fun (p1, _) (p2, _) -> String.compare p1 p2)
+  in
+  check (list (pair string int))
+    "live unvisited sibling kept and deleted sibling pruned"
+    expected merged;
+  (* In-memory row wins when both disk and memory carry the same path. *)
+  replace_saved_count_for_path cache_file ~target_path:day_b ~count:9999;
+  (match Dated_jsonl.save_count_cache ~path:cache_file with
+   | Ok () -> ()
+   | Error detail -> failf "overwrite save failed: %s" detail);
+  let rows_after_win = saved_count_rows cache_file in
+  check (option int) "in-memory row wins on matching path" (Some 6)
+    (List.assoc_opt day_b rows_after_win);
+  (* Corrupt disk cache is ignored on save and replaced cleanly at 0o600. *)
+  Out_channel.with_open_bin cache_file (fun oc -> output_string oc "{not json");
+  (match Dated_jsonl.save_count_cache ~path:cache_file with
+   | Ok () -> ()
+   | Error detail -> failf "save over corrupt disk cache failed: %s" detail);
+  check int "repaired count cache mode is 0o600" 0o600
+    ((Unix.stat cache_file).Unix.st_perm land 0o777);
+  check (list (pair string int)) "corrupt cache replaced with live memory row"
+    [ day_b, 6 ] (saved_count_rows cache_file)
+;;
+
 let () =
   Alcotest.run
     "dated_jsonl_count_cache"
@@ -548,6 +689,12 @@ let () =
             test_unversioned_cache_rows_are_ignored
         ; test_case "prepare_for_directory_removal evicts older day files" `Quick
             test_prepare_for_directory_removal_evicts_older_day_files
+        ; test_case "save and load prune deleted files and write 0o600" `Quick
+            test_save_and_load_prune_deleted_files_and_write_0600
+        ; test_case
+            "save preserves valid sibling rows and survives corrupt disk"
+            `Quick
+            test_save_count_cache_preserves_valid_siblings_and_survives_corrupt_disk
         ; test_case
             "directory recreation forgets old file identity"
             `Quick

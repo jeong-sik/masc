@@ -130,7 +130,7 @@ let reap_proc_with_clock ~sw clock proc =
       (Printexc.to_string exn);
     escalate_to_sigkill ()
 
-let drain_chunk_size = 4096
+let drain_chunk_size = Process_preview.chunk_size
 
 (* Read [r] to EOF and drop the bytes. The cancellation path reads for one
    reason only: to notice the child letting go of the pipe. Nothing it says

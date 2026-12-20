@@ -260,7 +260,7 @@ type spawn_refusal =
       }
       (** A [Unix_error] before the child existed, with its errno: the
           fallback's [posix_spawnp] refusing the program ([EACCES], [E2BIG],
-          [ENOEXEC], ...), pipe, fork or capture-file setup failing on
+          [ENOEXEC], ...), pipe or fork setup failing on
           either path, or the eio path's cwd open failing with an errno eio
           does not map to [Eio.Fs.E] ([ENOTDIR], [ELOOP], [EMFILE], ...).
           On both paths an argument or environment entry that holds a NUL
@@ -527,7 +527,10 @@ val run_argv_pipeline_with_status_split :
     stdout; stderr is captured from every stage in stage order. When callback
     arguments are supplied on the Eio path, they are invoked for chunks read
     from the final stdout pipe and per-stage stderr pipes while the pipeline is
-    still running. *)
+    still running. Unix also connects adjacent stages directly and uses
+    one deadline for the pipeline. Literal input replaces a link on both
+    paths. File redirections require Eio. Unix callbacks receive the final
+    bounded previews at completion. *)
 
 type detached_handle = Process_eio_detached.detached_handle = {
   pid : int;

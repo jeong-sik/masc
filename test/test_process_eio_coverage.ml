@@ -77,8 +77,7 @@ let test_capture_leaves_small_stdout_untouched () =
   run_and_check ();
   with_runtime_reset run_and_check
 
-let test_eio_pipeline_preserves_streams_and_callbacks () =
-  with_runtime_reset @@ fun () ->
+let check_pipeline_preserves_streams_and_callbacks () =
   let payload = String.make 12_288 'x' ^ "\nfinal bytes\n" in
   let stages =
     [ Process_eio.plumbed_stage ~env:None ~cwd:None
@@ -116,6 +115,13 @@ let test_eio_pipeline_preserves_streams_and_callbacks () =
   in
   check (list char) "stderr callbacks preserve every byte independent of arrival order"
     (sorted_bytes expected_stderr) (sorted_bytes (Buffer.contents stderr_chunks))
+
+let test_eio_pipeline_preserves_streams_and_callbacks () =
+  with_runtime_reset check_pipeline_preserves_streams_and_callbacks
+
+let test_unix_pipeline_preserves_streams_and_callbacks () =
+  Process_eio.reset_for_testing ();
+  check_pipeline_preserves_streams_and_callbacks ()
 
 let test_run_argv_fallback_preserves_env () =
   let output =
@@ -909,6 +915,80 @@ let test_fallback_cwd_applies_to_each_execution_path () =
    | Ok output -> check_output "per-stage cwd" output (expected ^ "\n" ^ Unix.realpath second));
   check string "parent cwd is unchanged" parent_cwd (Sys.getcwd ())
 
+let stage_with_input ?(stdin = Process_eio.Plumbed) argv =
+  { (Process_eio.plumbed_stage ~argv ~env:None ~cwd:None) with stdin }
+;;
+
+let unix_pipeline ?timeout_sec ?on_stdout_chunk ?on_stderr_chunk stages =
+  Process_eio.reset_for_testing ();
+  match Process_eio.run_argv_pipeline_with_status_split
+          ?timeout_sec ?on_stdout_chunk ?on_stderr_chunk stages with
+  | Ok result -> result
+  | Error detail -> fail detail
+;;
+
+let test_unix_pipeline_carries_literals () =
+  let literal bytes = stage_with_input ~stdin:(From_string bytes) [ "/bin/cat" ] in
+  let cat = stage_with_input [ "/bin/cat" ] in
+  let check_input label expected stages =
+    let _, stdout, _ = unix_pipeline ~timeout_sec:5. stages in
+    check string label expected stdout
+  in
+  check_input "a first stage can have binary input" "one\000two" [ literal "one\000two"; cat ];
+  check_input "an explicit input replaces a link" "override"
+    [ literal "left"; literal "override"; cat ];
+  check_input "empty input still replaces the link" ""
+    [ stage_with_input [ "/bin/echo"; "before" ]; literal "" ]
+;;
+
+let test_unix_pipeline_never_feeds_a_preview () =
+  let bytes = Common.max_process_capture_head_bytes + Common.max_process_capture_tail_bytes + 1 in
+  let producer = stage_with_input [ "head"; "-c"; string_of_int bytes; "/dev/zero" ] in
+  let counter = stage_with_input [ "wc"; "-c" ] in
+  let status, stdout, _ = unix_pipeline ~timeout_sec:10. [ producer; counter ] in
+  check bool "both stages completed" true (status = Unix.WEXITED 0);
+  check int "consumer saw exact bytes beyond the preview" bytes (int_of_string (String.trim stdout))
+;;
+
+let test_unix_pipeline_starts_the_consumer_before_waiting () =
+  let fifo = Filename.temp_file "process-ack-" "" in
+  Sys.remove fifo;
+  Unix.mkfifo fifo 0o600;
+  Fun.protect ~finally:(fun () -> Sys.remove fifo) @@ fun () ->
+  let sender = stage_with_input [ "/bin/cat"; fifo ] in
+  let receiver =
+    stage_with_input [ "/bin/sh"; "-c"; "printf go > \"$1\"; cat"; "fixture"; fifo ]
+  in
+  let status, stdout, _ = unix_pipeline ~timeout_sec:2. [ sender; receiver ] in
+  check bool "producer and consumer completed" true (status = Unix.WEXITED 0);
+  check string "consumer acknowledged the producer" "go" stdout
+;;
+
+let test_unix_pipeline_timeout_owns_all_stages () =
+  let sleepy = stage_with_input
+      [ "/bin/sh"; "-c"; "printf '%s\\n' $$ >&2; exec /bin/sleep 10" ] in
+  let status, _, stderr = unix_pipeline ~timeout_sec:1. [ sleepy; sleepy ] in
+  check bool "one pipeline timeout" true (status = Process_eio.timed_out_status);
+  let pids = String.split_on_char '\n' (String.trim stderr) |> List.map int_of_string in
+  check int "both stages wrote their identities" 2 (List.length pids);
+  List.iter (fun pid ->
+    match Unix.waitpid [ Unix.WNOHANG ] pid with
+    | exception Unix.Unix_error (Unix.ECHILD, _, _) -> ()
+    | _ -> failf "pipeline returned with child %d still owned" pid) pids
+;;
+
+let test_unix_pipeline_stops_on_spawn_failure () =
+  let marker = Filename.temp_file "pipeline-after-failure-" "" in
+  Fun.protect ~finally:(fun () -> Sys.remove marker) @@ fun () ->
+  let suffix = stage_with_input [ "/bin/sh"; "-c"; "printf x >> \"$1\""; "fixture"; marker ] in
+  let status, _, stderr = unix_pipeline ~timeout_sec:2.
+      [ stage_with_input [ "/bin/sleep"; "10" ]; stage_with_input [ missing_program ]; suffix ] in
+  check bool "failure is not a successful pipeline" true (status = Unix.WEXITED 127);
+  check bool "diagnosis identifies the failed stage" true (contains stderr missing_program);
+  check string "no effects past the failed spawn" ""
+    (In_channel.with_open_bin marker In_channel.input_all)
+;;
+
 let test_fallback_unavailable_cwd_refuses_before_execution () =
   with_fallback_cwd_fixture @@ fun ~first ~second:_ ~ordinary_file ->
   let check_refusal (cwd, expected_error) =
@@ -1109,6 +1189,43 @@ let observed_pipe_capacity () =
           if length = 1 then total else fill total 1
       in
       fill 0 (String.length chunk))
+;;
+
+let test_unix_pipeline_input_can_close_early () =
+  let previous = Sys.signal Sys.sigpipe Sys.Signal_default in
+  Fun.protect ~finally:(fun () -> Sys.set_signal Sys.sigpipe previous) @@ fun () ->
+  let data = String.make (observed_pipe_capacity () + 1) 'x' in
+  let stage = stage_with_input ~stdin:(From_string data)
+      [ "/bin/sh"; "-c"; "exec 0<&-; printf done" ] in
+  let status, stdout, _ = unix_pipeline ~timeout_sec:5. [ stage ] in
+  check bool "the parent survives a closed input" true (status = Unix.WEXITED 0);
+  check string "the child can finish without accepting the input" "done" stdout
+;;
+
+let test_unix_pipeline_expired_before_dispatch () =
+  let marker = Filename.temp_file "pipeline-deadline-" "" in
+  Fun.protect ~finally:(fun () -> Sys.remove marker) @@ fun () ->
+  let command = stage_with_input
+      [ "/bin/sh"; "-c"; "printf effect >> \"$1\""; "fixture"; marker ] in
+  (* A positive budget smaller than one monotonic tick is already expired
+     when the first stage would be submitted. *)
+  let status, _, _ = unix_pipeline ~timeout_sec:Float.min_float [ command ] in
+  check bool "pipeline timed out" true (status = Process_eio.timed_out_status);
+  check string "no effect before admission" ""
+    (In_channel.with_open_bin marker In_channel.input_all)
+;;
+
+let test_unix_pipeline_drains_stderr_while_feeding_input () =
+  let bytes = observed_pipe_capacity () + 1 in
+  let payload = String.make bytes 'x' in
+  let writer = stage_with_input ~stdin:(From_string payload)
+      [ "/bin/sh"; "-c"; "head -c \"$1\" /dev/zero >&2; cat"; "fixture"; string_of_int bytes ]
+  in
+  let status, stdout, stderr = unix_pipeline ~timeout_sec:5.
+      [ writer; stage_with_input [ "/bin/cat" ] ] in
+  check bool "both stages completed" true (status = Unix.WEXITED 0);
+  check bool "input survives backpressure" true (String.equal payload stdout);
+  check bool "all stderr is drained" true (String.equal stderr (String.make bytes '\000'))
 ;;
 
 (* The child records its own execution before closing stdin without reading,
@@ -1956,6 +2073,24 @@ let () =
       ( "capture owner",
         [ test_case "pipeline preserves streams and callbacks" `Quick
             test_eio_pipeline_preserves_streams_and_callbacks ] );
+      ( "unix pipeline",
+        [ test_case "literal sources override links including empty bytes" `Quick
+            test_unix_pipeline_carries_literals;
+          test_case "the capture bound applies only to final output" `Quick
+            test_unix_pipeline_never_feeds_a_preview;
+          test_case "the consumer can acknowledge a live producer" `Quick
+            test_unix_pipeline_starts_the_consumer_before_waiting;
+          test_case "stderr ordering, status and completion callbacks" `Quick
+            test_unix_pipeline_preserves_streams_and_callbacks;
+          test_case "timeout reaps both stages" `Quick test_unix_pipeline_timeout_owns_all_stages;
+          test_case "input can close early with default SIGPIPE" `Quick
+            test_unix_pipeline_input_can_close_early;
+          test_case "expired before first dispatch" `Quick
+            test_unix_pipeline_expired_before_dispatch;
+          test_case "stderr and input can each exceed a pipe" `Quick
+            test_unix_pipeline_drains_stderr_while_feeding_input;
+          test_case "spawn failure never launches the suffix" `Quick
+            test_unix_pipeline_stops_on_spawn_failure ] );
       ( "fallback cwd",
         [ test_case "each execution path uses its requested directory" `Quick
             test_fallback_cwd_applies_to_each_execution_path;

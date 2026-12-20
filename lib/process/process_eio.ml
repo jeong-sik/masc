@@ -100,22 +100,14 @@ let reset_for_testing () =
    status and the stream tail (where failures report) stay exact, making peak
    memory O(head + tail) instead of O(output). Elided bytes are reported by
    [Exec_buffer.render]'s truncation marker, never dropped silently. *)
-let create_capture () =
-  Exec_buffer.create
-    ~head_cap:Common.max_process_capture_head_bytes
-    ~tail_cap:Common.max_process_capture_tail_bytes
+let create_capture = Process_preview.create
 
-type captured_stdout =
+type captured_stdout = Process_preview.t =
   | Untruncated_stdout of string
   | Truncated_stdout of string
 
-let captured_stdout buf =
-  let preview = Exec_buffer.render buf in
-  if Exec_buffer.bytes_dropped buf = 0 then Untruncated_stdout preview
-  else Truncated_stdout preview
-
-let stdout_preview = function
-  | Untruncated_stdout stdout | Truncated_stdout stdout -> stdout
+let captured_stdout = Process_preview.of_buffer
+let stdout_preview = Process_preview.text
 
 exception Explicit_process_timeout of float
 
@@ -228,10 +220,6 @@ let log_pipe_fallback ~label exn =
     label (Printexc.to_string exn)
 ;;
 
-let close_quietly fd =
-  try Unix.close fd with
-  | Unix.Unix_error _ -> () (* intentional: best-effort cleanup *)
-
 (* Everything the two spawn paths can raise before a child process exists,
    read from the sources rather than guessed:
 
@@ -267,8 +255,8 @@ let close_quietly fd =
      [Unix_error (errno, "posix_spawnp", executable)];
      [ENOENT] is the program not found, anything else ([EACCES], [E2BIG],
      [ENOEXEC], [ENOMEM], ...) is [Spawn_failed] with that errno.
-   - the pipe and stderr capture file are [Unix.pipe] / [Unix.openfile];
-     a [Unix_error] there before the spawn is [Spawn_failed] too.
+   - stdin, stdout and captured stderr are pipes. A [Unix_error] creating
+     them before the first spawn is [Spawn_failed] too.
    Without [posix_spawn] the fallback's child exits 127 (spawn.c:91); no
    target of this repo builds that way. *)
 type cwd_error =
@@ -559,365 +547,23 @@ let with_stdio ?context ?env ?cwd ~on_stderr_chunk ~on_stdout_tail argv callback
 
 let empty_argv_exn = Invalid_argument "Process_eio: argv is empty"
 
-(* Raised at the foreground spawn boundary in [with_unix_capture] so the
-   handler at its bottom can route the refusal without inspecting the
-   [Unix_error] function-name string. The original exception rides along for
-   the callers that still render it as text. *)
-exception Refused_at_spawn of spawn_refusal * exn
-
 let fallback_cwd ~runtime cwd =
   match runtime with
-  | None -> cwd
+  | None -> Ok cwd
   | Some runtime ->
-      let path = effective_cwd runtime.cwd_default cwd in
-      match Eio.Path.with_open_dir path (fun _ -> Eio.Path.native_exn path) with
-      | native -> Some native
-      | exception (Eio.Io (error, _) as exn) ->
-          raise (Refused_at_spawn
-            (Cwd_unavailable
-               { cwd = Format.asprintf "%a" Eio.Path.pp path
-               ; error = Eio_cwd_error error }, exn))
+    let path = effective_cwd runtime.cwd_default cwd in
+    match Eio.Path.with_open_dir path (fun _ -> Eio.Path.native_exn path) with
+    | native -> Ok (Some native)
+    | exception (Eio.Io (error, _) as exn) ->
+      Error
+        ( Cwd_unavailable
+            { cwd = Format.asprintf "%a" Eio.Path.pp path; error = Eio_cwd_error error }
+        , exn )
+;;
 
 let output_for_status = Process_eio_stderr.output_for_status
 let process_error_output = Process_eio_stderr.process_error_output
 let reason_of_exn_for_output = Process_eio_stderr.reason_of_exn_for_output
-let create_stderr_tempfile = Process_eio_stderr.create_stderr_tempfile
-let remove_temp_file_quietly = Process_eio_stderr.remove_temp_file_quietly
-let captured_stderr_or_empty = Process_eio_stderr.captured_stderr_or_empty
-
-(* [on_refusal], when given, receives every failure that happens before a
-   child exists ({!spawn_refusal}) together with the exception that reported
-   it; nothing ran. When absent those cases go through [on_error] rendered as
-   text, which is what the tuple-returning runners do. *)
-let with_unix_capture ~runtime ?env ?cwd ?stdin_content ?(capture_stderr = false)
-    ?timeout_sec ?on_refusal
-    (argv : string list)
-    ~(on_error : string -> string -> 'a)
-    ~(on_success : Unix.process_status -> captured_stdout -> string -> 'a) : 'a =
-  let timeout_sec = validate_timeout_sec timeout_sec in
-  (* Both readings are taken in this process, so the interval between them is
-     the interval that elapsed. Off the wall clock it was not: a forward NTP
-     step retired this deadline early and killed a running command, and the
-     drain that follows was cut with it, so the tool's output came back
-     truncated under a timeout it never hit. A backward step withheld the
-     deadline and the wait sat. Taken where the wall-clock reading it replaces
-     was, so the budget still covers the spawn and not only the run. *)
-  let deadline =
-    Option.map (fun seconds -> Monotonic_deadline.after ~seconds) timeout_sec
-  in
-  match argv with
-  | [] ->
-    (match on_refusal with
-     | Some refuse -> refuse Empty_argv empty_argv_exn
-     | None -> on_error "empty argv" "")
-  | prog :: _ ->
-    (* Set once the foreground owner has spawned its child. A [Unix_error]
-       before that is a refusal; after it the child is running and the error
-       is the capture's. *)
-    let spawned = ref false in
-    let owner = Unix_foreground_process.create () in
-    let stdout_r_ref = ref None in
-    let stdout_w_ref = ref None in
-    let stderr_fd_ref = ref None in
-    let stderr_path_ref = ref None in
-    let stdin_r_ref = ref None in
-    let stdin_w_ref = ref None in
-    let cleanup_files () =
-      Option.iter close_quietly !stdin_r_ref;
-      stdin_r_ref := None;
-      Option.iter close_quietly !stdin_w_ref;
-      stdin_w_ref := None;
-      Option.iter close_quietly !stdout_r_ref;
-      stdout_r_ref := None;
-      Option.iter close_quietly !stdout_w_ref;
-      stdout_w_ref := None;
-      Option.iter close_quietly !stderr_fd_ref;
-      stderr_fd_ref := None;
-      Option.iter
-        remove_temp_file_quietly
-        !stderr_path_ref;
-      stderr_path_ref := None
-    in
-    let cleanup () =
-      Fun.protect ~finally:cleanup_files (fun () ->
-        Unix_foreground_process.close owner)
-    in
-    (try
-       let env = default_env env in
-       let stdout_r, stdout_w = Unix.pipe ~cloexec:true () in
-       stdout_r_ref := Some stdout_r;
-       stdout_w_ref := Some stdout_w;
-       (* stderr is captured into a temp file and read back after [waitpid]
-          completes so the parent never blocks the child on an unread stderr
-          pipe in Unix fallback mode. *)
-       let stderr_fd =
-         if capture_stderr
-         then (
-           let path, fd = create_stderr_tempfile () in
-           stderr_path_ref := Some path;
-           stderr_fd_ref := Some fd;
-           fd)
-         else
-           Unix.stderr
-       in
-       let stdin_fd, stdin_w = Unix.pipe ~cloexec:true () in
-       stdin_r_ref := Some stdin_fd;
-       stdin_w_ref := Some stdin_w;
-       (* A child given no input reads end of input at once, so it never
-          holds this process's own stdin (#46850). *)
-       (match stdin_content with
-        | None ->
-          close_quietly stdin_w;
-          stdin_w_ref := None
-        | Some _ -> ());
-       let () =
-         try
-           let cwd = fallback_cwd ~runtime cwd in
-           Unix_foreground_process.spawn ?cwd owner prog argv env stdin_fd stdout_w stderr_fd
-         with
-         | Unix_foreground_process.Directory_unavailable { cwd; error } ->
-             raise (Refused_at_spawn
-               (Cwd_unavailable { cwd; error = Native_cwd_error error },
-                Unix.Unix_error (error, "open process cwd", cwd)))
-         | Unix.Unix_error (Unix.ENOENT, _, _) as exn ->
-             raise (Refused_at_spawn (Executable_not_found prog, exn))
-       in
-       spawned := true;
-       Option.iter close_quietly !stdin_r_ref;
-       stdin_r_ref := None;
-       Option.iter close_quietly !stdout_w_ref;
-       stdout_w_ref := None;
-       (* The child inherited the descriptor during spawn; the parent no longer
-          needs its copy once the process exits. *)
-       Option.iter close_quietly !stderr_fd_ref;
-       stderr_fd_ref := None;
-       (match !stdout_r_ref with
-        | None ->
-            (* stdout pipe already consumed — treat as error *)
-            cleanup ();
-            on_error "stdout pipe unavailable during Unix fallback capture" ""
-        | Some stdout_r ->
-            (* Do NOT null [stdout_r_ref] here. read/select below can raise
-               exceptions outside the narrow EAGAIN/EWOULDBLOCK/EINTR catch
-               (EBADF on racing close, ENFILE under host fd pressure, etc.);
-               the [exn] arm at the bottom of the [try] calls [cleanup ()]
-               which relies on [stdout_r_ref] still being [Some] to close
-               the pipe. Nulling here orphans the fd → host ENFILE storm
-               trigger (2026-05-19 01:26Z, 13:01Z). The ref is nulled on
-               the success path AFTER [close_quietly] below; [close_quietly]
-               is idempotent so double-close from cleanup is harmless. *)
-            let kill_and_wait status_ref =
-              status_ref := Some (Unix_foreground_process.terminate owner)
-            in
-            let waitpid_nohang () = Unix_foreground_process.poll owner in
-            let stdout_buf = create_capture () in
-            let chunk = Bytes.create 4096 in
-            let read_available () =
-              let rec loop () =
-                try
-                  match Unix.read stdout_r chunk 0 (Bytes.length chunk) with
-                  | 0 -> `Eof
-                  | n ->
-                      Exec_buffer.add_bytes stdout_buf chunk 0 n;
-                      loop ()
-                with
-                | Unix.Unix_error
-                    ((Unix.EAGAIN | Unix.EWOULDBLOCK), _, _) ->
-                    `Would_block
-                | Unix.Unix_error (Unix.EINTR, _, _) -> loop ()
-              in
-              loop ()
-            in
-            let deadline_reached () =
-              match deadline with
-              | None -> false
-              | Some deadline -> Monotonic_deadline.passed deadline
-            in
-            let select_wait () =
-              match deadline with
-              | None -> 0.05
-              | Some deadline ->
-                min 0.05 (Monotonic_deadline.remaining_seconds deadline)
-            in
-            let timed_out = ref false in
-            let status_ref = ref None in
-            let stdout_eof = ref false in
-            let stdin_offset = ref 0 in
-            let stdin_closed = ref (Option.is_none !stdin_w_ref) in
-            let close_stdin () =
-              Option.iter close_quietly !stdin_w_ref;
-              stdin_w_ref := None;
-              stdin_closed := true
-            in
-            let write_stdin_available stdin_w content =
-              try
-                let remaining = String.length content - !stdin_offset in
-                if remaining = 0
-                then close_stdin ()
-                else (
-                  let written =
-                    Unix.write_substring stdin_w content !stdin_offset remaining
-                  in
-                  stdin_offset := !stdin_offset + written;
-                  if !stdin_offset = String.length content then close_stdin ())
-              with
-              | Unix.Unix_error
-                  ((Unix.EAGAIN | Unix.EWOULDBLOCK | Unix.EINTR), _, _) ->
-                ()
-              | Unix.Unix_error ((Unix.EPIPE | Unix.ECONNRESET), _, _) ->
-                close_stdin ()
-            in
-            Unix.set_nonblock stdout_r;
-            Option.iter Unix.set_nonblock !stdin_w_ref;
-            (match stdin_content, !stdin_w_ref with
-             | Some "", Some _ -> close_stdin ()
-             | Some _, Some _ | None, None -> ()
-             | None, Some _ | Some _, None -> close_stdin ());
-            while (not (!stdout_eof && !stdin_closed)) && not !timed_out do
-              if Option.is_none !status_ref then
-                status_ref := waitpid_nohang ();
-              if Option.is_some !status_ref then begin
-                close_stdin ();
-                (* The foreground leader is already gone and its group has
-                   been signalled. Preserve bytes it left buffered, then stop
-                   waiting for a descendant's inherited descriptor. *)
-                (* See group cleanup above: EOF and a remaining inherited pipe both end this drain. *)
-                ignore (read_available () : [ `Eof | `Would_block ]);
-                stdout_eof := true
-              end else if deadline_reached () then begin
-                timed_out := true;
-                close_stdin ();
-                kill_and_wait status_ref;
-                ignore (read_available () : [ `Eof | `Would_block ])
-              end else begin
-                let read_fds = if !stdout_eof then [] else [ stdout_r ] in
-                let write_fds =
-                  match !stdin_w_ref with
-                  | Some stdin_w -> [ stdin_w ]
-                  | None -> []
-                in
-                let readable, writable =
-                  try
-                    let ready_read, ready_write, _ =
-                      Unix.select read_fds write_fds [] (select_wait ())
-                    in
-                    ready_read <> [], ready_write
-                  with Unix.Unix_error (Unix.EINTR, _, _) -> false, []
-                in
-                if readable then (
-                  match read_available () with
-                  | `Eof -> stdout_eof := true
-                  | `Would_block -> ());
-                (match stdin_content, writable with
-                 | Some content, stdin_w :: _ ->
-                   write_stdin_available stdin_w content
-                 | Some _, [] | None, _ -> ())
-              end
-            done;
-            while (not !timed_out) && Option.is_none !status_ref do
-              match waitpid_nohang () with
-              | Some status -> status_ref := Some status
-              | None ->
-                  if deadline_reached () then begin
-                    timed_out := true;
-                    kill_and_wait status_ref
-                  end else
-                    (try
-                       let _ready = Unix.select [] [] [] (select_wait ()) in
-                       ()
-                     with Unix.Unix_error (Unix.EINTR, _, _) -> ())
-            done;
-            close_quietly stdout_r;
-            stdout_r_ref := None;
-            let status =
-              if !timed_out then timed_out_status
-              else
-                match !status_ref with
-                | Some status -> status
-                | None -> Unix_foreground_process.terminate owner
-            in
-            let stdout = captured_stdout stdout_buf in
-            let stderr = captured_stderr_or_empty !stderr_path_ref in
-            let timeout_event =
-              if !timed_out then timeout_sec else None
-            in
-            let stderr =
-              match timeout_event with
-              | Some timeout_sec
-                when String.trim (stdout_preview stdout) = "" && String.trim stderr = "" ->
-                process_error_output
-                  ~label:(String.concat " " (List.map Filename.quote argv))
-                  ~reason:(Printf.sprintf "timeout after %.2fs" timeout_sec)
-                  ()
-              | Some _ | None -> stderr
-            in
-            (match timeout_event with
-             | Some timeout_sec ->
-               (* Spawn returned an owned child; this timeout is reported
-                  against that running command. *)
-               observe_process_timeout argv
-                 ~timeout_sec
-                 ~origin:Timeout_origin.Command
-             | None -> ());
-            cleanup ();
-            on_success status stdout stderr)
-     with
-     | Eio.Cancel.Cancelled _ as exn ->
-         cleanup ();
-         raise exn
-     | Refused_at_spawn (refusal, exn) ->
-         let stderr = captured_stderr_or_empty !stderr_path_ref in
-         cleanup ();
-         (match on_refusal with
-          | Some refuse -> refuse refusal exn
-          | None -> on_error (reason_of_exn_for_output exn) stderr)
-     | Unix.Unix_error (error, _, _) as exn when not !spawned ->
-         let stderr = captured_stderr_or_empty !stderr_path_ref in
-         cleanup ();
-         (match on_refusal with
-          | Some refuse -> refuse (Spawn_failed { executable = prog; error }) exn
-          | None -> on_error (reason_of_exn_for_output exn) stderr)
-     | exn ->
-         let stderr = captured_stderr_or_empty !stderr_path_ref in
-         cleanup ();
-         on_error (reason_of_exn_for_output exn) stderr)
-
-let run_unix_argv_fallback ~runtime ?timeout_sec ?env ?stdin_content (argv : string list) : string =
-  let label = String.concat " " (List.map Filename.quote argv) in
-  with_unix_capture ~runtime ?env ?timeout_sec ?stdin_content argv
-    ~on_error:(fun reason stderr ->
-      Log.Misc.error "[Process_eio] Unix fallback error: %s — %s" label reason;
-      process_error_output ~label ~reason ~stderr ())
-    ~on_success:(fun status stdout stderr ->
-      output_for_status ~status ~stdout:(stdout_preview stdout) ~stderr)
-
-let run_unix_argv_with_status_split_fallback ~runtime ?timeout_sec ?env ?cwd ?stdin_content
-    (argv : string list) :
-    Unix.process_status * string * string =
-  let label = String.concat " " (List.map Filename.quote argv) in
-  with_unix_capture ~runtime ?env ?cwd ?timeout_sec ?stdin_content ~capture_stderr:true argv
-    ~on_error:(fun reason stderr ->
-      Log.Misc.error "[Process_eio] Unix fallback error: %s — %s" label reason;
-      (Unix.WEXITED 127, "", process_error_output ~label ~reason ~stderr ()))
-    ~on_success:(fun status stdout stderr ->
-      (status, stdout_preview stdout, stderr))
-
-(* Preserve the stdout capture extent and return pre-child failures as
-   [Error (refusal, exn)] so the caller owns how to report them. *)
-let run_unix_argv_with_status_split_fallback_resolving ~runtime ?timeout_sec ?env ?cwd ?stdin_content
-    (argv : string list) :
-    (Unix.process_status * captured_stdout * string, spawn_refusal * exn) result =
-  let label = String.concat " " (List.map Filename.quote argv) in
-  with_unix_capture ~runtime ?env ?cwd ?timeout_sec ?stdin_content ~capture_stderr:true argv
-    ~on_refusal:(fun refusal exn -> Error (refusal, exn))
-    ~on_error:(fun reason stderr ->
-      Log.Misc.error "[Process_eio] Unix fallback error: %s — %s" label reason;
-      Ok
-        (Unix.WEXITED 127, Untruncated_stdout "",
-         process_error_output ~label ~reason ~stderr ()))
-    ~on_success:(fun status stdout stderr -> Ok (status, stdout, stderr))
-
-(** ── Eio-native process execution (global refs) ─────────────────── *)
 
 let child_exit_grace_seconds = Eio_process_capture.child_exit_grace_seconds
 
@@ -958,19 +604,6 @@ let plumbed_stage ~argv ~env ~cwd =
    caller sees; it never escapes this module. *)
 exception Pipeline_redirect_failed of string
 
-let stage_holds_a_file { stdin; stdout; stderr; _ } =
-  let source_is_a_file =
-    match stdin with
-    | Plumbed | From_string _ -> false
-    | Read_from _ -> true
-  in
-  let sink_is_a_file = function
-    | Captured -> false
-    | Written_to _ -> true
-  in
-  source_is_a_file || sink_is_a_file stdout || sink_is_a_file stderr
-;;
-
 let pipeline_status statuses =
   List.fold_left
     (fun acc status ->
@@ -980,17 +613,90 @@ let pipeline_status statuses =
     (Unix.WEXITED 0)
     statuses
 
-let argv_error_output ~label exn =
+(* Translate once at the runner boundary. File redirects require Eio.
+   A literal, including an empty one, always overrides the preceding pipe. *)
+let unix_stage ~runtime ~env ~cwd ~input = function
+  | [] -> Error (Empty_argv, empty_argv_exn)
+  | program :: arguments ->
+    let open Result.Syntax in
+    let+ cwd = fallback_cwd ~runtime cwd in
+    { Unix_process_capture.program; arguments; env = default_env env; cwd; input }
+;;
+
+let run_unix_stages ~deadline ~timeout_sec ~capture_stderr ~first ~rest =
+  let module Capture = Unix_process_capture in
+  let argv = first.Capture.program :: first.arguments in
+  let label = String.concat " " (List.map Filename.quote argv) in
+  let failed exn stderr =
+    log_argv_error ~label exn;
+    Ok (Unix.WEXITED 127, Untruncated_stdout "",
+        process_error_output ~label ~reason:(reason_of_exn_for_output exn) ~stderr ())
+  in
+  match Capture.run ~deadline ~capture_stderr ~first ~rest with
+  | Error (Capture.Not_started (Unix_foreground_process.Directory_unavailable { cwd; error })) ->
+    Error
+      ( Cwd_unavailable { cwd; error = Native_cwd_error error }
+      , Unix.Unix_error (error, "open process cwd", cwd) )
+  | Error (Not_started (Unix.Unix_error (error, _, _) as exn)) ->
+    let executable = first.program in
+    if error = Unix.ENOENT then Error (Executable_not_found executable, exn)
+    else Error (Spawn_failed { executable; error }, exn)
+  | Error (Not_started exn) -> failed exn ""
+  | Error (After_start { during_spawn = None; cause; stderr }) -> failed cause stderr
+  | Error (After_start { during_spawn = Some program; cause; stderr }) ->
+    let label = Filename.quote program in
+    log_argv_error ~label cause;
+    let reason = Printf.sprintf "cannot start %s: %s" label (reason_of_exn_for_output cause) in
+    Ok (Unix.WEXITED 127, Untruncated_stdout "", process_error_output ~label ~reason ~stderr ())
+  | Ok { completion; stdout; stderr } ->
+    let stdout = captured_stdout stdout in
+    match completion with
+    | Finished statuses -> Ok (pipeline_status statuses, stdout, stderr)
+    | Timed_out origin ->
+      let stderr =
+        match timeout_sec with
+        | None -> stderr
+        | Some timeout_sec ->
+          observe_process_timeout argv ~timeout_sec ~origin;
+          if String.trim (stdout_preview stdout) = "" && String.trim stderr = "" then
+            process_error_output ~label ~reason:(Printf.sprintf "timeout after %.2fs" timeout_sec) ()
+          else stderr
+      in
+      Ok (timed_out_status, stdout, stderr)
+;;
+
+let unix_deadline timeout_sec =
+  Option.map (fun seconds -> Monotonic_deadline.after ~seconds) timeout_sec
+;;
+
+let run_unix_argv ~runtime ~capture_stderr ?timeout_sec ?env ?cwd ?stdin_content argv =
+  let open Result.Syntax in
+  let deadline = unix_deadline timeout_sec in
+  let* first = unix_stage ~runtime ~env ~cwd ~input:stdin_content argv in
+  run_unix_stages ~deadline ~timeout_sec ~capture_stderr ~first ~rest:[]
+;;
+
+let argv_error_output ~phase_ref ~label exn =
   (* A reader may close a pipe deliberately after receiving enough bytes.
      Keep the failure shape and lower only its logging severity. *)
   let reason =
-    if Eio_process_capture.is_downstream_pipe_closed exn then (
+    if not (in_spawn_phase phase_ref) && Eio_process_capture.is_downstream_pipe_closed exn then (
       Log.Misc.debug "[Process_eio] argv pipe closed by reader: %s — %s"
         label (Printexc.to_string exn);
       "pipe closed by reader")
     else (
       log_argv_error ~label exn;
       reason_of_exn_for_output exn)
+  in
+  process_error_output ~label ~reason ()
+;;
+
+let refusal_output ~label (refusal, exn) =
+  let reason =
+    match refusal with
+    | Empty_argv -> "empty argv"
+    | Executable_not_found _ | Spawn_failed _ | Child_setup_failed _ | Cwd_unavailable _
+    | Send_buffer_refused _ -> reason_of_exn_for_output exn
   in
   process_error_output ~label ~reason ()
 ;;
@@ -1004,7 +710,15 @@ let run_stdout ?timeout_sec ?env ?stdin_content argv =
   in
   Exec_tap.record ~kind ~argv ?env ();
   with_runtime @@ fun runtime ->
-  let fallback () = run_unix_argv_fallback ~runtime ?timeout_sec ?env ?stdin_content argv in
+  let fallback () =
+    match run_unix_argv ~runtime ~capture_stderr:false ?timeout_sec ?env ?stdin_content argv with
+    | Ok (status, stdout, stderr) ->
+      output_for_status ~status ~stdout:(stdout_preview stdout) ~stderr
+    | Error (refusal, exn) ->
+      let label = String.concat " " (List.map Filename.quote argv) in
+      log_argv_error ~label exn;
+      refusal_output ~label (refusal, exn)
+  in
   match runtime with
   | None -> fallback ()
   | Some { proc_mgr; clock; cwd_default } ->
@@ -1029,7 +743,7 @@ let run_stdout ?timeout_sec ?env ?stdin_content argv =
     | Initial_pipe_unavailable cause ->
       log_pipe_fallback ~label cause;
       fallback ()
-    | exn -> argv_error_output ~label exn
+    | exn -> argv_error_output ~phase_ref ~label exn
 ;;
 
 let run_argv ?timeout_sec ?env argv = run_stdout ?timeout_sec ?env argv
@@ -1043,16 +757,6 @@ let notify_buffered callback bytes =
   | Some f when not (String.equal bytes "") ->
     Eio_process_capture.invoke_output_chunk_callback f bytes
   | Some _ | None -> ()
-;;
-
-let split_refusal_output ~label (refusal, exn) =
-  let reason =
-    match refusal with
-    | Empty_argv -> "empty argv"
-    | Executable_not_found _ | Spawn_failed _ | Child_setup_failed _ | Cwd_unavailable _
-    | Send_buffer_refused _ -> reason_of_exn_for_output exn
-  in
-  process_error_output ~label ~reason ()
 ;;
 
 (* A split run preserves both the capture extent and any refusal before
@@ -1082,7 +786,7 @@ let run_split ?timeout_sec ?env ?cwd ?stdin_content
     | Allow_unix_fallback ->
       unavailable "Unix fallback provides retained output without authoritative pipe EOF";
       let outcome =
-        run_unix_argv_with_status_split_fallback_resolving
+        run_unix_argv ~capture_stderr:true
           ~runtime ?timeout_sec ?env ?cwd ?stdin_content argv
       in
       (match outcome with
@@ -1092,7 +796,7 @@ let run_split ?timeout_sec ?env ?cwd ?stdin_content
        | Error refusal ->
          Option.iter (fun callback ->
            Eio_process_capture.invoke_output_chunk_callback callback
-             (split_refusal_output ~label refusal)) on_stderr_chunk);
+             (refusal_output ~label refusal)) on_stderr_chunk);
       outcome
   in
   match runtime, argv with
@@ -1141,7 +845,7 @@ let run_split ?timeout_sec ?env ?cwd ?stdin_content
             { cwd = Format.asprintf "%a" Eio.Path.pp cwd
             ; error = Eio_cwd_error (Eio.Fs.E error) }
         , exn )
-    | exn -> Ok (Unix.WEXITED 127, Untruncated_stdout "", argv_error_output ~label exn)
+    | exn -> Ok (Unix.WEXITED 127, Untruncated_stdout "", argv_error_output ~phase_ref ~label exn)
 ;;
 
 let split_tuple argv = function
@@ -1149,7 +853,7 @@ let split_tuple argv = function
   | Error ((_, exn) as refusal) ->
     let label = String.concat " " (List.map Filename.quote argv) in
     log_argv_error ~label exn;
-    Unix.WEXITED 127, Untruncated_stdout "", split_refusal_output ~label refusal
+    Unix.WEXITED 127, Untruncated_stdout "", refusal_output ~label refusal
 ;;
 
 let split_preview (status, stdout, stderr) = status, stdout_preview stdout, stderr
@@ -1230,7 +934,7 @@ let run_argv_with_stdin_held_open_and_status_split
         in
         timed_out_status, stdout, stderr
       | Eio.Cancel.Cancelled _ as exn -> raise exn
-      | exn when Eio_process_capture.is_downstream_pipe_closed exn ->
+      | exn when not (in_spawn_phase phase_ref) && Eio_process_capture.is_downstream_pipe_closed exn ->
         Log.Misc.debug "[Process_eio] held-open stdin pipe closed by reader: %s — %s"
           label (Printexc.to_string exn);
         ( Unix.WEXITED 127
@@ -1387,49 +1091,32 @@ let run_argv_pipeline_with_status_split ?timeout_sec
     (Unix.process_status * string * string, string) result =
   let timeout_sec = validate_timeout_sec timeout_sec in
   with_runtime @@ fun runtime ->
-  let fallback_buffered () =
-    let rec chain prev_stdout = function
-      | [] -> (Unix.WEXITED 0, prev_stdout, "")
-      | [ { argv; env; cwd; _ } ] ->
-          run_unix_argv_with_status_split_fallback ~runtime ?timeout_sec ?env
-            ?cwd ~stdin_content:prev_stdout argv
-      | { argv; env; cwd; _ } :: rest ->
-          let status, stdout, stderr =
-            run_unix_argv_with_status_split_fallback ~runtime ?timeout_sec
-              ?env ?cwd ~stdin_content:prev_stdout argv
-          in
-          let result_status, result_stdout, result_stderr = chain stdout rest in
-          let final_status = pipeline_status [ status; result_status ] in
-          (final_status, result_stdout, stderr ^ result_stderr)
+  let without_eio () =
+    let deadline = unix_deadline timeout_sec in
+    let rec prepare acc = function
+      | [] ->
+        (match List.rev acc with
+         | [] -> Ok (Unix.WEXITED 0, "", "")
+         | first :: rest ->
+           let result = run_unix_stages ~deadline ~timeout_sec ~capture_stderr:true ~first ~rest in
+           Ok (split_tuple (first.program :: first.arguments) result |> split_preview))
+      | { argv; env; cwd; stdin; stdout; stderr } :: remaining ->
+        let next input =
+          match unix_stage ~runtime ~env ~cwd ~input argv with
+          | Ok stage -> prepare (stage :: acc) remaining
+          | Error _ as refusal -> Ok (split_tuple argv refusal |> split_preview)
+        in
+        match stdin, stdout, stderr with
+        | Plumbed, Captured, Captured -> next None
+        | From_string data, Captured, Captured -> next (Some data)
+        | Read_from _, _, _ | _, Written_to _, _ | _, _, Written_to _ ->
+          Error "a pipeline stage names a file, which needs the Eio runtime"
     in
-    let result =
-      match stages with
-      | [] -> (Unix.WEXITED 0, "", "")
-      | [ { argv; env; cwd; _ } ] ->
-          run_unix_argv_with_status_split_fallback ~runtime ?timeout_sec ?env ?cwd argv
-      | { argv; env; cwd; _ } :: rest ->
-          let status, stdout, stderr =
-            run_unix_argv_with_status_split_fallback ~runtime ?timeout_sec ?env ?cwd argv
-          in
-          let result_status, result_stdout, result_stderr = chain stdout rest in
-          let final_status = pipeline_status [ status; result_status ] in
-          (final_status, result_stdout, stderr ^ result_stderr)
-    in
-    let _status, stdout, stderr = result in
+    let open Result.Syntax in
+    let+ ((_, stdout, stderr) as result) = prepare [] stages in
     notify_buffered on_stdout_chunk stdout;
     notify_buffered on_stderr_chunk stderr;
     result
-  in
-  let holds_files = List.exists stage_holds_a_file stages in
-  let without_eio () =
-    (* The buffered fallback chains stages through strings and has no way to
-       hand a child a file. Running it anyway would drop the redirect. *)
-    if holds_files
-    then
-      Error
-        "a pipeline stage names a file, which needs the Eio runtime this \
-         process has not initialized"
-    else Ok (fallback_buffered ())
   in
   match runtime with
   | None -> without_eio ()

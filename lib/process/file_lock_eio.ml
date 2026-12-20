@@ -323,7 +323,7 @@ let acquire_flock_fd ?clock lock_path =
   let rec acquire_current_inode remaining =
     let fd =
       acquire_flock_retry_cooperative ?clock ~lock_path
-        ~mode:sidecar_flags ~perm:0o644
+        ~mode:sidecar_flags ~perm:0o600
         ~caller:"File_lock_eio" ()
     in
     let current =
@@ -385,7 +385,7 @@ let with_lock_canonical ?clock canonical f =
     let lock_path = lock_file_path canonical in
     let dir = Filename.dirname lock_path in
     if not (Sys.file_exists dir) then
-      (try Unix.mkdir dir 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+      (try Unix.mkdir dir 0o700 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
     let fd = acquire_flock_fd ?clock lock_path in
     Fun.protect
       ~finally:(fun () -> release_flock_fd fd)
@@ -462,7 +462,7 @@ let open_durable_lock_file ~execution_context lock_path =
     try
       Ok
         (let fd =
-           openfile_no_eintr lock_path sidecar_flags 0o644
+           openfile_no_eintr lock_path sidecar_flags 0o600
          in
          Atomic.set opened_fd (Some fd);
          fd)

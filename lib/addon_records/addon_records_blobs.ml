@@ -16,7 +16,7 @@ let path blobs digest =
 let not_kept digest = `Log_error ("the log names " ^ digest ^ " and it is not kept")
 
 let write_file path text =
-  Disk.using path [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o666
+  Disk.using path [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o600
     ~missing:(fun () -> Error (Disk.io "open" path Unix.ENOENT))
     (fun descriptor -> Disk.write_all descriptor text; Ok (Unix.fsync descriptor))
 

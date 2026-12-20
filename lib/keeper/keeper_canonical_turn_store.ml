@@ -369,7 +369,20 @@ let with_db ~access ~keepers_dir ~keeper_id f =
         | Write_existing -> open_writer ~mode:`NO_CREATE ()
         | Write_or_create ->
           Fs_compat.mkdir_p keepers_dir;
-          open_writer ()
+          (match
+             Unix.openfile
+               path
+               [ Unix.O_CREAT; Unix.O_EXCL; Unix.O_WRONLY; Unix.O_CLOEXEC ]
+               0o600
+           with
+           | fd ->
+             Unix.close fd;
+             open_writer ~mode:`NO_CREATE ()
+           | exception Unix.Unix_error (Unix.EEXIST, _, _) ->
+             open_writer ~mode:`NO_CREATE ()
+           | exception Unix.Unix_error (code, fn, arg) ->
+             Error
+               (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code)))
       with
       | Error detail -> Error (Sqlite_error { operation = "db_open"; detail })
       | Ok db ->
@@ -1319,7 +1332,7 @@ let record_compaction_watermark
       if not (Sys.file_exists path)
       then Ok None
       else (
-        match Sqlite3.db_open path with
+        match Sqlite3.db_open ~mode:`NO_CREATE path with
         | exception (Sqlite3.Error detail | Sqlite3.SqliteError detail) ->
           Error (Sqlite_error { operation = "record_compaction_watermark.db_open"; detail })
         | db ->

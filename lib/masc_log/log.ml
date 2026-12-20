@@ -434,7 +434,7 @@ module Ring = struct
 
   let ensure_dir dir =
     if not (Sys.file_exists dir) then
-      protect ~default:() (fun () -> Sys.mkdir dir 0o755)
+      protect ~default:() (fun () -> Sys.mkdir dir 0o700)
 
   let close_sink () =
     match !file_channel with
@@ -486,7 +486,7 @@ module Ring = struct
     let fd =
       Unix.openfile path
         [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_APPEND; Unix.O_NONBLOCK ]
-        0o644 in
+        0o600 in
     Unix.clear_nonblock fd;
     let oc = Unix.out_channel_of_descr fd in
     match seal_regular_file_tail path oc with

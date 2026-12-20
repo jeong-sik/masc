@@ -690,6 +690,91 @@ let test_sweep_stale_durable_locks_respects_held_and_targets () =
   Alcotest.(check bool) "board lock preserved fail-closed when roster corrupt" true
     (Sys.file_exists uncertain_bac_lock)
 
+let test_sweep_stale_durable_locks_agents_and_runs () =
+  let base_path = fresh_dir "masc_stale_fences" in
+  let outside = fresh_dir "masc_stale_fences_outside" in
+  let masc_root = Common.masc_dir_from_base_path ~base_path in
+  let locks_dir = Filename.concat masc_root Config_dir_resolver.locks_dirname in
+  let agents_dir = Filename.concat masc_root Workspace_utils_paths_backend.agents_dirname in
+  let locks_agents_dir =
+    Filename.concat locks_dir Workspace_utils_paths_backend.agents_dirname
+  in
+  let runs_dir = Filename.concat masc_root Masc.Run_eio.runs_dirname in
+  let locks_runs_dir = Filename.concat locks_dir Masc.Run_eio.runs_dirname in
+  List.iter Fs_compat.mkdir_p [ agents_dir; locks_agents_dir; runs_dir; locks_runs_dir ];
+  (* Agent fences *)
+  let dead_agent_fence = Filename.concat locks_agents_dir "dead.json.fence" in
+  let live_agent_file = Filename.concat agents_dir "live.json" in
+  let live_agent_fence = Filename.concat locks_agents_dir "live.json.fence" in
+  let leased_agent_lease = Filename.concat locks_agents_dir "leased.json" in
+  let leased_agent_fence = Filename.concat locks_agents_dir "leased.json.fence" in
+  let held_agent_fence = Filename.concat locks_agents_dir "held.json.fence" in
+  Fs_compat.save_file dead_agent_fence "";
+  Fs_compat.save_file live_agent_file "{}";
+  Fs_compat.save_file live_agent_fence "";
+  Fs_compat.save_file leased_agent_lease "{}";
+  Fs_compat.save_file leased_agent_fence "";
+  Fs_compat.save_file held_agent_fence "";
+  (* Run lock directories *)
+  let dead_run_lock_dir = Filename.concat locks_runs_dir "dead-run" in
+  let dead_run_fence = Filename.concat dead_run_lock_dir "run.json.fence" in
+  let empty_run_lock_dir = Filename.concat locks_runs_dir "empty-orphan" in
+  let live_run_dir = Filename.concat runs_dir "live-run" in
+  let live_run_lock_dir = Filename.concat locks_runs_dir "live-run" in
+  let live_run_fence = Filename.concat live_run_lock_dir "run.json.fence" in
+  let leased_run_lock_dir = Filename.concat locks_runs_dir "leased-run" in
+  let leased_run_lease = Filename.concat leased_run_lock_dir "run.json" in
+  let leased_run_fence = Filename.concat leased_run_lock_dir "run.json.fence" in
+  let held_run_lock_dir = Filename.concat locks_runs_dir "held-run" in
+  let held_run_fence = Filename.concat held_run_lock_dir "run.json.fence" in
+  let outside_fence = Filename.concat outside "keep.fence" in
+  let symlink_run_lock_dir = Filename.concat locks_runs_dir "link-run" in
+  List.iter
+    Fs_compat.mkdir_p
+    [ dead_run_lock_dir
+    ; empty_run_lock_dir
+    ; live_run_dir
+    ; live_run_lock_dir
+    ; leased_run_lock_dir
+    ; held_run_lock_dir
+    ];
+  Fs_compat.save_file dead_run_fence "";
+  Fs_compat.save_file live_run_fence "";
+  Fs_compat.save_file leased_run_lease "{}";
+  Fs_compat.save_file leased_run_fence "";
+  Fs_compat.save_file held_run_fence "";
+  Fs_compat.save_file outside_fence "";
+  Unix.symlink outside symlink_run_lock_dir;
+  let report =
+    match
+      File_lock_eio.with_durable_lock ~lock_path:held_agent_fence (fun () ->
+        match
+          File_lock_eio.with_durable_lock ~lock_path:held_run_fence (fun () ->
+            SM.sweep_stale_durable_locks ~base_path)
+        with
+        | Ok r -> r
+        | Error err -> Alcotest.fail (File_lock_eio.durable_lock_error_to_string err))
+    with
+    | Ok r -> r
+    | Error err -> Alcotest.fail (File_lock_eio.durable_lock_error_to_string err)
+  in
+  Alcotest.(check int) "3 orphan lock artifacts removed" 3 report.removed;
+  Alcotest.(check int) "2 held fences kept" 2 report.kept_held;
+  Alcotest.(check int) "4 live/leased targets kept" 4 report.kept_target_present;
+  Alcotest.(check int) "0 lock cleanup failures" 0 report.failed;
+  Alcotest.(check bool) "dead agent fence removed" false (Sys.file_exists dead_agent_fence);
+  Alcotest.(check bool) "live agent fence kept" true (Sys.file_exists live_agent_fence);
+  Alcotest.(check bool) "leased agent fence kept" true (Sys.file_exists leased_agent_fence);
+  Alcotest.(check bool) "held agent fence kept" true (Sys.file_exists held_agent_fence);
+  Alcotest.(check bool) "dead run fence removed" false (Sys.file_exists dead_run_fence);
+  Alcotest.(check bool) "dead run lock dir removed" false (Sys.file_exists dead_run_lock_dir);
+  Alcotest.(check bool) "empty orphan run lock dir removed" false (Sys.file_exists empty_run_lock_dir);
+  Alcotest.(check bool) "live run lock dir kept" true (Sys.file_exists live_run_fence);
+  Alcotest.(check bool) "leased run fence kept" true (Sys.file_exists leased_run_fence);
+  Alcotest.(check bool) "held run fence kept" true (Sys.file_exists held_run_fence);
+  Alcotest.(check bool) "held run lock dir kept" true (Sys.file_exists held_run_lock_dir);
+  Alcotest.(check bool) "symlink run lock dir untouched" true (Sys.file_exists outside_fence)
+
 let test_sweep_stale_temp_orphans_pid_and_age_safety () =
   let temp_dir = fresh_dir "masc_temp_sweep" in
   let outside = fresh_dir "masc_temp_outside" in
@@ -1126,6 +1211,8 @@ let () =
             test_sweep_atomic_orphans_removes_dead_stage_and_preserves_flocked;
           Alcotest.test_case "stale durable locks respect held locks and live targets" `Quick
             test_sweep_stale_durable_locks_respects_held_and_targets;
+          Alcotest.test_case "stale durable locks prune orphan agent fences and run lock dirs" `Quick
+            test_sweep_stale_durable_locks_agents_and_runs;
           Alcotest.test_case "stale temp orphans respect live pids, age barrier, and symlinks" `Quick
             test_sweep_stale_temp_orphans_pid_and_age_safety;
           Alcotest.test_case "startup_sweep_orphan_hygiene completes inside Systhread_host.run without Eio effects" `Quick

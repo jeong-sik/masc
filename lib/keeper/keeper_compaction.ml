@@ -878,10 +878,31 @@ let with_db ~create ~keepers_dir ~keeper_id f =
     if not open_now
     then Ok None
     else (
+      let* () =
+        if create
+        then (
+          match
+            Unix.openfile
+              path
+              [ Unix.O_CREAT; Unix.O_EXCL; Unix.O_WRONLY; Unix.O_CLOEXEC ]
+              0o600
+          with
+          | fd ->
+            Unix.close fd;
+            Ok ()
+          | exception Unix.Unix_error (Unix.EEXIST, _, _) -> Ok ()
+          | exception Unix.Unix_error (code, fn, arg) ->
+            Error
+              (Sqlite_error
+                 { operation = "precreate_db"
+                 ; detail = Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code)
+                 }))
+        else Ok ()
+      in
       match
         if create
         then (
-          try Ok (Sqlite3.db_open path) with
+          try Ok (Sqlite3.db_open ~mode:`NO_CREATE path) with
           | Sqlite3.Error detail | Sqlite3.SqliteError detail -> Error detail)
         else Sqlite_file.open_reader (Sqlite_file.Owned sqlite_journal) path
       with

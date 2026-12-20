@@ -642,6 +642,8 @@ let test_streaming_atomic_replace_preserves_bytes () =
     (!callback_context = Some Fs_compat.Non_eio);
   check string "every streamed byte is published" (String.concat "" chunks)
     (Fs_compat.load_file target);
+  check int "streamed replacement file is owner-only" 0o600
+    ((Unix.stat target).Unix.st_perm land 0o777);
   check (list string) "successful replacement removes its stage" [ "runs.jsonl" ]
     (Sys.readdir base |> Array.to_list)
 ;;

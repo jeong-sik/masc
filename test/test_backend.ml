@@ -191,6 +191,48 @@ let test_memory_backend () =
   Alcotest.(check bool) "memory not exists after delete" false
     (Backend.Memory.exists backend "key1")
 
+(** Test private creation modes for backend directories, payloads, and lock sidecars *)
+let test_private_creation_modes () =
+  Eio_main.run @@ fun env ->
+  let fs = Eio.Stdenv.fs env in
+  let tmp_dir = make_test_dir () in
+  let root = Filename.concat tmp_dir "private-masc" in
+  let config = { Backend.base_path = root; node_id = "test_node" } in
+  let backend = Backend.FileSystem.create ~fs config in
+  let perm path = (Unix.stat path).Unix.st_perm land 0o777 in
+  Fun.protect
+    ~finally:(fun () -> try rm_rf tmp_dir with _ -> ())
+    (fun () ->
+      Alcotest.(check int) "backend root dir is owner-only" 0o700 (perm root);
+      (match Backend.FileSystem.set backend "tasks:item.json" "{}" with
+       | Ok () -> ()
+       | Error e -> Alcotest.failf "set failed: %s" (Backend.show_error e));
+      Alcotest.(check int) "nested subdir is owner-only" 0o700
+        (perm (Filename.concat root "tasks"));
+      Alcotest.(check int) "set payload file is owner-only" 0o600
+        (perm (Filename.concat (Filename.concat root "tasks") "item.json"));
+      (match Backend.FileSystem.set_with_file_version backend "tasks:versioned.json" "{}" with
+       | Ok _ -> ()
+       | Error e -> Alcotest.failf "set_with_file_version failed: %s" (Backend.show_error e));
+      Alcotest.(check int) "versioned payload file is owner-only" 0o600
+        (perm (Filename.concat (Filename.concat root "tasks") "versioned.json"));
+      (match Backend.FileSystem.set_if_not_exists backend "tasks:once.json" "{}" with
+       | Ok true -> ()
+       | Ok false -> Alcotest.fail "set_if_not_exists returned false"
+       | Error e -> Alcotest.failf "set_if_not_exists failed: %s" (Backend.show_error e));
+      Alcotest.(check int) "exclusive payload file is owner-only" 0o600
+        (perm (Filename.concat (Filename.concat root "tasks") "once.json"));
+      (match Backend.FileSystem.atomic_update backend "updates:state.json" ~f:(fun _ -> "{}") with
+       | Ok "{}" -> ()
+       | Ok other -> Alcotest.failf "unexpected atomic_update result: %s" other
+       | Error e -> Alcotest.failf "atomic_update failed: %s" (Backend.show_error e));
+      let updates_dir = Filename.concat root "updates" in
+      let state_path = Filename.concat updates_dir "state.json" in
+      Alcotest.(check int) "atomic_update parent dir is owner-only" 0o700 (perm updates_dir);
+      Alcotest.(check int) "atomic_update file is owner-only" 0o600 (perm state_path);
+      Alcotest.(check int) "atomic_update lock file is owner-only" 0o600
+        (perm (state_path ^ ".lock")))
+
 (** Test health check *)
 let test_health_check () =
   with_eio_env @@ fun backend ->
@@ -219,5 +261,6 @@ let () =
     ];
     "health", [
       Alcotest.test_case "health check" `Quick test_health_check;
+      Alcotest.test_case "private creation modes" `Quick test_private_creation_modes;
     ];
   ]

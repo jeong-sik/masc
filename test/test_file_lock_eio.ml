@@ -45,7 +45,9 @@ let test_with_lock_without_eio () =
   in
   check string "result" "ok" result;
   check int "single call" 1 !calls;
-  check bool "lock file created" true (Sys.file_exists (path ^ ".lock"))
+  check bool "lock file created" true (Sys.file_exists (path ^ ".lock"));
+  check int "lock file is owner-only" 0o600
+    ((Unix.stat (path ^ ".lock")).Unix.st_perm land 0o777)
 
 let test_acquire_flock_retry_without_eio () =
   with_temp_path @@ fun path ->
@@ -488,6 +490,33 @@ let test_unlink_if_unheld_preserves_bsd_flock_liveness_holder () =
        | File_lock_eio.Stale_lock_cleanup_failed _ ->
          fail "unlink_if_unheld must remove stale lock once liveness flock is released")
 
+let test_private_lock_and_parent_dir_modes () =
+  let base =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "masc-lock-modes-%d-%f" (Unix.getpid ()) (Unix.gettimeofday ()))
+  in
+  Unix.mkdir base 0o700;
+  let lock_parent = Filename.concat base "locks" in
+  let target = Filename.concat lock_parent "item" in
+  let durable_lock = Filename.concat lock_parent "durable.lock" in
+  Fun.protect
+    ~finally:(fun () ->
+      cleanup_if_exists (target ^ ".lock");
+      cleanup_if_exists durable_lock;
+      cleanup_if_exists lock_parent;
+      cleanup_if_exists base)
+    (fun () ->
+      File_lock_eio.with_lock target (fun () -> ());
+      check int "lock parent directory is owner-only" 0o700
+        ((Unix.stat lock_parent).Unix.st_perm land 0o777);
+      check int "sidecar lock file is owner-only" 0o600
+        ((Unix.stat (target ^ ".lock")).Unix.st_perm land 0o777);
+      match File_lock_eio.with_durable_lock ~lock_path:durable_lock (fun () -> ()) with
+      | Error err -> fail (File_lock_eio.durable_lock_error_to_string err)
+      | Ok () ->
+        check int "durable lock file is owner-only" 0o600
+          ((Unix.stat durable_lock).Unix.st_perm land 0o777))
+
 let () =
   Fresh.run_requested_case pipe_cases;
   run "file_lock_eio"
@@ -501,6 +530,8 @@ let () =
           test_case "reject nonblocking lock pipe" `Quick (fun () ->
             Fresh.check pipe_cases `Try ~within_s:5. ~contract:"try-lock waited on FIFO");
           test_case "works without Eio context" `Quick test_with_lock_without_eio;
+          test_case "private lock and parent directory modes" `Quick
+            test_private_lock_and_parent_dir_modes;
           test_case "acquire_flock_retry works without Eio context" `Quick
             test_acquire_flock_retry_without_eio;
           test_case "works inside Eio context" `Quick test_with_lock_inside_eio;

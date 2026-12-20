@@ -79,11 +79,14 @@ type stale_lock_sweep_report =
   }
 
 val sweep_stale_durable_locks : base_path:string -> stale_lock_sweep_report
-(** Sweep unheld, target-absent durable [.lock] files across
+(** Sweep unheld, target-absent durable [.lock] and [.fence] files across
     [antigravity-*.prepare.lock], [board_attention_candidates/*.jsonl.lock],
-    [artifact_drafts/*.json.lock], and [traces/*.checkpoint.lock] using
-    {!File_lock_eio.unlink_if_unheld}. Never unlinks a held lock or a lock
-    whose target or declared Keeper still exists. *)
+    [artifact_drafts/*.json.lock], [traces/*.checkpoint.lock],
+    [locks/agents/*.fence], and [locks/runs/<id>] (removing unheld orphan
+    [.fence]/[.lock] files and empty orphan directories when [runs/<id>] is
+    absent) using {!File_lock_eio.unlink_if_unheld}. Never unlinks a held lock
+    or a lock whose target, companion lease record, or declared Keeper still
+    exists. *)
 
 type temp_orphan_sweep_report =
   { removed_files : int

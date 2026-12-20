@@ -565,6 +565,8 @@ let test_world_database_presence_tells_unreadable_from_absent () =
      | Error error -> Alcotest.fail (Masc.World_memory_store.error_to_string error)
      | Ok _ -> ());
     Alcotest.(check string) "a written database" "present" (presence ());
+    Alcotest.(check int) "world_memory db is owner-only" 0o600
+      ((Unix.stat db).Unix.st_perm land 0o777);
     List.iter
       (fun suffix -> if Sys.file_exists (db ^ suffix) then Sys.remove (db ^ suffix))
       [ ""; "-wal"; "-shm"; "-journal" ];

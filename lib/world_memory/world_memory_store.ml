@@ -455,12 +455,28 @@ let open_db ~access ~base_path f =
     let* v = f db in
     Ok (Some v)
   in
-  let writer ?mode () =
-    match Sqlite3.db_open ?mode path with
+  let precreate_private () =
+    match
+      Unix.openfile
+        path
+        [ Unix.O_CREAT; Unix.O_EXCL; Unix.O_WRONLY; Unix.O_CLOEXEC ]
+        0o600
+    with
+    | fd ->
+      Unix.close fd;
+      Ok ()
+    | exception Unix.Unix_error (Unix.EEXIST, _, _) -> Ok ()
+    | exception Unix.Unix_error (code, fn, arg) ->
+      Error
+        (Db_unavailable
+           (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code)))
+  in
+  let writer ~require_existing_schema () =
+    match Sqlite3.db_open ~mode:`NO_CREATE path with
     | exception (Sqlite3.Error detail | Sqlite3.SqliteError detail) -> Error (Db_unavailable detail)
     | db ->
       with_db db (fun db ->
-        let* () = match mode with Some `NO_CREATE -> require_schema db | None -> Ok () in
+        let* () = if require_existing_schema then require_schema db else Ok () in
         let* () = init_schema db in
         run db)
   in
@@ -480,13 +496,18 @@ let open_db ~access ~base_path f =
        with_db db (fun db ->
          let* () = require_schema db in
          run db))
-  | Write { mode = Update_existing; _ }, Present -> writer ~mode:`NO_CREATE ()
-  | Write { mode = Create_if_missing; _ }, Present -> writer ()
+  | Write { mode = Update_existing; _ }, Present ->
+    writer ~require_existing_schema:true ()
+  | Write { mode = Create_if_missing; _ }, Present ->
+    let* () = precreate_private () in
+    writer ~require_existing_schema:false ()
   | Write { mode = Create_if_missing; _ }, Absent ->
     (match Fs_compat.mkdir_p (Filename.dirname path) with
      | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
      | exception exn -> Error (Db_unavailable (Printexc.to_string exn))
-     | () -> writer ())
+     | () ->
+       let* () = precreate_private () in
+       writer ~require_existing_schema:false ())
 ;;
 
 let update_existing ~name ~base_path ~now ~actor ~if_absent f =

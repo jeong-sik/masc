@@ -277,7 +277,7 @@ let save_file_atomic_strict_staged ~save_file path content =
 
 let write_temp_channel ~write path =
   let fd =
-    Unix.openfile path [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC; Unix.O_CLOEXEC ] 0o666
+    Unix.openfile path [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC; Unix.O_CLOEXEC ] 0o600
   in
   let channel =
     try Unix.out_channel_of_descr fd with

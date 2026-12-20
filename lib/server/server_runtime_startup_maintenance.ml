@@ -679,28 +679,172 @@ let sweep_stale_durable_locks ~base_path =
         entries
   in
   (* 4. traces/<session>.checkpoint.lock (File_lock_eio-owned) *)
-  let traces_dir = Filename.concat masc_root Workspace_init.traces_dirname in
-  match list_dir_entries_nofollow traces_dir with
-  | Error _ -> report
-  | Ok entries ->
-    List.fold_left
-      (fun acc name ->
-         if Filename.check_suffix name ".checkpoint.lock"
-         then (
-           let session = Filename.chop_suffix name ".checkpoint.lock" in
-           if session = ""
+  let report =
+    let traces_dir = Filename.concat masc_root Workspace_init.traces_dirname in
+    match list_dir_entries_nofollow traces_dir with
+    | Error _ -> report
+    | Ok entries ->
+      List.fold_left
+        (fun acc name ->
+           if Filename.check_suffix name ".checkpoint.lock"
+           then (
+             let session = Filename.chop_suffix name ".checkpoint.lock" in
+             if session = ""
+             then acc
+             else
+               let lock_path = Filename.concat traces_dir name in
+               let target_path = Filename.concat traces_dir session in
+               record_lock_outcome
+                 acc
+                 (File_lock_eio.unlink_if_unheld
+                    ~lock_path
+                    ~target_absent:(fun () -> path_is_absent target_path)))
+           else acc)
+        report
+        entries
+  in
+  let locks_dir = Filename.concat masc_root Config_dir_resolver.locks_dirname in
+  let locks_dir_is_real =
+    match Unix.lstat locks_dir with
+    | stat -> stat.Unix.st_kind = Unix.S_DIR
+    | exception Unix.Unix_error _ -> false
+  in
+  if not locks_dir_is_real
+  then report
+  else (
+    let is_safe_leaf name =
+      name <> "" && name <> "." && name <> ".." && not (String.contains name '/')
+    in
+    (* 5. locks/agents/<target>.fence (File_lock_eio-owned durable lease fence) *)
+    let report =
+      let locks_agents_dir =
+        Filename.concat locks_dir Workspace_utils_paths_backend.agents_dirname
+      in
+      let agents_dir =
+        Filename.concat masc_root Workspace_utils_paths_backend.agents_dirname
+      in
+      match list_dir_entries_nofollow locks_agents_dir with
+      | Error _ -> report
+      | Ok entries ->
+        List.fold_left
+          (fun acc name ->
+             if Filename.check_suffix name ".fence"
+             then (
+               let target_name = Filename.chop_suffix name ".fence" in
+               if not (is_safe_leaf target_name)
+               then acc
+               else
+                 let lock_path = Filename.concat locks_agents_dir name in
+                 let target_path = Filename.concat agents_dir target_name in
+                 let lease_path = Filename.concat locks_agents_dir target_name in
+                 record_lock_outcome
+                   acc
+                   (File_lock_eio.unlink_if_unheld
+                      ~lock_path
+                      ~target_absent:(fun () ->
+                        path_is_absent target_path && path_is_absent lease_path)))
+             else acc)
+          report
+          entries
+    in
+    (* 6. locks/runs/<id> (File_lock_eio-owned durable lease fences and empty
+          orphan directories when runs/<id> does not exist) *)
+    let locks_runs_dir = Filename.concat locks_dir Run_eio.runs_dirname in
+    let runs_dir = Filename.concat masc_root Run_eio.runs_dirname in
+    let sweep_run_lock_file ~target_run ~parent_dir acc child =
+      let suffix_opt =
+        if Filename.check_suffix child ".fence"
+        then Some ".fence"
+        else if Filename.check_suffix child ".lock"
+        then Some ".lock"
+        else None
+      in
+      match suffix_opt with
+      | None -> acc
+      | Some suffix ->
+        let base = Filename.chop_suffix child suffix in
+        if not (is_safe_leaf base)
+        then acc
+        else
+          let lock_path = Filename.concat parent_dir child in
+          let lease_path = Filename.concat parent_dir base in
+          record_lock_outcome
+            acc
+            (File_lock_eio.unlink_if_unheld
+               ~lock_path
+               ~target_absent:(fun () ->
+                 path_is_absent target_run && path_is_absent lease_path))
+    in
+    match list_dir_entries_nofollow locks_runs_dir with
+    | Error _ -> report
+    | Ok entries ->
+      List.fold_left
+        (fun acc entry_name ->
+           if not (is_safe_leaf entry_name)
            then acc
-           else
-             let lock_path = Filename.concat traces_dir name in
-             let target_path = Filename.concat traces_dir session in
-             record_lock_outcome
-               acc
-               (File_lock_eio.unlink_if_unheld
-                  ~lock_path
-                  ~target_absent:(fun () -> path_is_absent target_path)))
-         else acc)
-      report
-      entries
+           else (
+             let lock_entry = Filename.concat locks_runs_dir entry_name in
+             match Unix.lstat lock_entry with
+             | exception Unix.Unix_error (Unix.ENOENT, _, _) -> acc
+             | exception Unix.Unix_error _ -> { acc with failed = acc.failed + 1 }
+             | stat ->
+               (match stat.Unix.st_kind with
+                | Unix.S_DIR ->
+                  let target_run = Filename.concat runs_dir entry_name in
+                  if not (path_is_absent target_run)
+                  then { acc with kept_target_present = acc.kept_target_present + 1 }
+                  else (
+                    match list_dir_entries_nofollow lock_entry with
+                    | Error _ -> { acc with failed = acc.failed + 1 }
+                    | Ok children ->
+                      let acc =
+                        List.fold_left
+                          (sweep_run_lock_file ~target_run ~parent_dir:lock_entry)
+                          acc
+                          children
+                      in
+                      if path_is_absent target_run
+                      then (
+                        match list_dir_entries_nofollow lock_entry with
+                        | Ok [] ->
+                          (match Unix.lstat lock_entry with
+                           | s when s.Unix.st_kind = Unix.S_DIR ->
+                             (match Unix.rmdir lock_entry with
+                              | () ->
+                                if children = []
+                                then { acc with removed = acc.removed + 1 }
+                                else acc
+                              | exception
+                                  Unix.Unix_error
+                                    ((Unix.ENOENT | Unix.ENOTEMPTY | Unix.EEXIST), _, _) ->
+                                acc
+                              | exception Unix.Unix_error _ ->
+                                { acc with failed = acc.failed + 1 })
+                           | _ -> acc
+                           | exception Unix.Unix_error _ -> acc)
+                        | Ok (_ :: _) -> acc
+                        | Error _ -> { acc with failed = acc.failed + 1 })
+                      else acc)
+                | Unix.S_REG ->
+                  let suffix_opt =
+                    if Filename.check_suffix entry_name ".fence"
+                    then Some ".fence"
+                    else if Filename.check_suffix entry_name ".lock"
+                    then Some ".lock"
+                    else None
+                  in
+                  (match suffix_opt with
+                   | None -> acc
+                   | Some suffix ->
+                     let base = Filename.chop_suffix entry_name suffix in
+                     if not (is_safe_leaf base)
+                     then acc
+                     else
+                       let target_run = Filename.concat runs_dir base in
+                       sweep_run_lock_file ~target_run ~parent_dir:locks_runs_dir acc entry_name)
+                | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> acc)))
+        report
+        entries)
 ;;
 
 type temp_orphan_sweep_report =

@@ -14100,177 +14100,7 @@ let keeper_cost_row_typ =
           ~resolve:(fun _ (r : Keeper_cost_view.keeper_row) -> r.cache_hit_pct)
       ]
 
-(* The tool-call series as [Tool_metrics_series] holds it, with per-bucket and
-   window totals, failure-class counts, and top tools by time. The bucket width
-   and viewer clock offset are what the caller asked for, so the answer does
-   not repeat them. *)
-let tool_series_width_name = function
-  | Tool_metrics_series.Hour -> "HOUR"
-  | Tool_metrics_series.Day -> "DAY"
-
-let tool_series_width_arg_typ =
-  Arg.enum "ToolSeriesWidth"
-    ~values:
-      (List.map
-         (fun v -> Schema.enum_value (tool_series_width_name v) ~value:v)
-         Tool_metrics_series.all_of_width)
-
-let tool_series_failure_classes_typ =
-  Schema.obj "ToolSeriesFailureClasses"
-    ~fields:
-      [ Schema.field "dependencyUnavailable"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : Tool_metrics_series.failure_class_counts) ->
-            c.dependency_unavailable)
-      ; Schema.field "policyRejection"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : Tool_metrics_series.failure_class_counts) ->
-            c.policy_rejection)
-      ; Schema.field "runtimeFailure"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : Tool_metrics_series.failure_class_counts) ->
-            c.runtime_failure)
-      ; Schema.field "workflowRejection"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : Tool_metrics_series.failure_class_counts) ->
-            c.workflow_rejection)
-      ; Schema.field "operatorCancelled"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (c : Tool_metrics_series.failure_class_counts) ->
-            c.operator_cancelled)
-      ]
-
-let tool_series_stat_typ =
-  Schema.obj "ToolSeriesStat"
-    ~fields:
-      [ Schema.field "callCount"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : Tool_metrics_series.stat) -> s.call_count)
-      ; Schema.field "failureCount"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : Tool_metrics_series.stat) -> s.failure_count)
-      ; Schema.field "failureClasses"
-          ~typ:(Schema.non_null tool_series_failure_classes_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : Tool_metrics_series.stat) -> s.failure_classes)
-      ; Schema.field "failureUnclassifiedCount"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : Tool_metrics_series.stat) ->
-            s.failure_unclassified_count)
-      ; Schema.field "deferredCount"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : Tool_metrics_series.stat) -> s.deferred_count)
-      ; Schema.field "totalMs"
-          ~typ:(Schema.non_null Schema.float)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : Tool_metrics_series.stat) -> s.total_ms)
-      ; Schema.field "p50Ms" ~typ:Schema.float ~args:Arg.[]
-          ~resolve:(fun _ (s : Tool_metrics_series.stat) -> s.p50_ms)
-      ; Schema.field "p95Ms" ~typ:Schema.float ~args:Arg.[]
-          ~resolve:(fun _ (s : Tool_metrics_series.stat) -> s.p95_ms)
-      ; Schema.field "maxMs" ~typ:Schema.float ~args:Arg.[]
-          ~resolve:(fun _ (s : Tool_metrics_series.stat) -> s.max_ms)
-      ]
-
-let tool_series_tool_usage_typ =
-  Schema.obj "ToolSeriesToolUsage"
-    ~fields:
-      [ Schema.field "name"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (u : Tool_metrics_series.tool_usage) -> u.name)
-      ; Schema.field "usage"
-          ~typ:(Schema.non_null tool_series_stat_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (u : Tool_metrics_series.tool_usage) -> u.usage)
-      ]
-
-let tool_series_bucket_typ =
-  Schema.obj "ToolSeriesBucket"
-    ~fields:
-      [ Schema.field "start"
-          ~typ:(Schema.non_null Schema.float)
-          ~args:Arg.[]
-          ~resolve:(fun _ (b : Tool_metrics_series.bucket) -> b.start)
-      ; Schema.field "callCount"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (b : Tool_metrics_series.bucket) ->
-            b.summary.call_count)
-      ; Schema.field "failureCount"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (b : Tool_metrics_series.bucket) ->
-            b.summary.failure_count)
-      ; Schema.field "deferredCount"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (b : Tool_metrics_series.bucket) ->
-            b.summary.deferred_count)
-      ; Schema.field "p95Ms" ~typ:Schema.float ~args:Arg.[]
-          ~resolve:(fun _ (b : Tool_metrics_series.bucket) -> b.summary.p95_ms)
-      ; Schema.field "failureClasses"
-          ~typ:(Schema.non_null tool_series_failure_classes_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (b : Tool_metrics_series.bucket) ->
-            b.summary.failure_classes)
-      ; Schema.field "failureUnclassifiedCount"
-          ~typ:(Schema.non_null Schema.int)
-          ~args:Arg.[]
-          ~resolve:(fun _ (b : Tool_metrics_series.bucket) ->
-            b.summary.failure_unclassified_count)
-      ; Schema.field "totalMs"
-          ~typ:(Schema.non_null Schema.float)
-          ~args:Arg.[]
-          ~resolve:(fun _ (b : Tool_metrics_series.bucket) ->
-            b.summary.total_ms)
-      ; Schema.field "p50Ms" ~typ:Schema.float ~args:Arg.[]
-          ~resolve:(fun _ (b : Tool_metrics_series.bucket) -> b.summary.p50_ms)
-      ; Schema.field "maxMs" ~typ:Schema.float ~args:Arg.[]
-          ~resolve:(fun _ (b : Tool_metrics_series.bucket) -> b.summary.max_ms)
-      ]
-
-let tool_series_typ =
-  Schema.obj "ToolSeries"
-    ~fields:
-      [ Schema.field "generatedAt"
-          ~typ:(Schema.non_null Schema.float)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : Tool_metrics_series.t) ->
-            snd (Tool_metrics_series.window_bounds s.window))
-      ; Schema.field "buckets"
-          ~typ:
-            (Schema.non_null
-               (Schema.list (Schema.non_null tool_series_bucket_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : Tool_metrics_series.t) -> s.buckets)
-      ; Schema.field "windowSince"
-          ~typ:(Schema.non_null Schema.float)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : Tool_metrics_series.t) ->
-            fst (Tool_metrics_series.window_bounds s.window))
-      ; Schema.field "total"
-          ~typ:(Schema.non_null tool_series_stat_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : Tool_metrics_series.t) -> s.total)
-      ; Schema.field "topByTime"
-          ~typ:
-            (Schema.non_null
-               (Schema.list (Schema.non_null tool_series_tool_usage_typ)))
-          ~args:Arg.[]
-          ~resolve:(fun _ (s : Tool_metrics_series.t) -> s.top_by_time)
-      ]
-
-(* The REST route reads the last 24 hours when no span is given. *)
+let tool_series_types = Graphql_tool_series.make ()
 
 (* The per-model inference metrics as [Model_inference_metrics.aggregate] holds
    them. Only the fields the TUI Models view reads are listed; the dashboard
@@ -15620,7 +15450,8 @@ let keepers_query_fields =
           })
 
 let sandboxes_query_fields =
-  Graphql_sandboxes.make_fields ~tool_series_stat_typ ~authorize:(fun ctx ~parent ~field ->
+  Graphql_sandboxes.make_fields ~tool_series_stat_typ:tool_series_types.stat
+    ~authorize:(fun ctx ~parent ~field ->
     match authorize_entry ctx ~parent ~field with
     | Error msg -> Error msg
     | Ok live ->
@@ -19486,10 +19317,10 @@ let execution =
                | Some read ->
                    Ok (read ~force:(Option.value force ~default:false))))
     ; Schema.io_field "toolSeries"
-        ~typ:(Schema.non_null tool_series_typ)
+        ~typ:(Schema.non_null tool_series_types.series)
         ~args:
           Arg.
-            [ Arg.arg "bucket" ~typ:(Arg.non_null tool_series_width_arg_typ)
+            [ Arg.arg "bucket" ~typ:(Arg.non_null Graphql_tool_series.width_arg)
             ; Arg.arg "sinceHours" ~typ:Arg.int
             ; Arg.arg "utcOffsetMin" ~typ:Arg.int
             ; Arg.arg "toolName" ~typ:Arg.string

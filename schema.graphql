@@ -8531,12 +8531,12 @@ type ToolSeriesBucket {
   start: Float!
   callCount: Int!
   failureCount: Int!
-  deferredCount: Int!
-  p95Ms: Float
   failureClasses: ToolSeriesFailureClasses!
   failureUnclassifiedCount: Int!
+  deferredCount: Int!
   totalMs: Float!
   p50Ms: Float
+  p95Ms: Float
   maxMs: Float
 }
 

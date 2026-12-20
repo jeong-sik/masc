@@ -1602,7 +1602,7 @@ let apply_move (m : Model.t) dir =
                   in
                   let buckets_n =
                     Tool_usage.bucket_count
-                      (Tool_usage.detail ~tool:tool_name m.runtime.tool_usage)
+                      (Runtime_store.tool_detail ~name:tool_name m.runtime)
                   in
                   let max_scroll =
                     tool_series_buckets_max_scroll ~bp ~model:m

@@ -6531,15 +6531,7 @@ let tool_inspector_lines ~width ~theme (m : Model.t) ~tool_name :
   let rt = m.runtime in
   let lang = m.lang in
   let folded = Model.equal_fold_mode m.nav.inspector_fold Model.Fold_compact in
-  let entry_opt =
-    match Observed.to_option rt.tools_dashboard with
-    | Some d ->
-        List.find_opt
-          (fun (e : Wire_runtime.tool_catalog_entry) ->
-            String.equal e.name tool_name)
-          d.entries
-    | None -> None
-  in
+  let entry_opt = Runtime_store.tool_entry ~name:tool_name rt in
   let schema_opt = Runtime_store.mcp_tool_schema_for ~name:tool_name rt in
   let lines = ref [] in
   let push ?(tone = Line_plain) s = lines := styled_line ~tone s :: !lines in

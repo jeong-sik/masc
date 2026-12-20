@@ -1016,8 +1016,8 @@ let tool_reads ~force ~daily_stream (m : Model.t) =
   in
   let catalog keeper = add_if (needs_fetch ~force rt.tools_dashboard) (Cmd.Get_tools_catalog { keeper }) in
   match Model.active_inspector m with
-  | Some (Nav.Tool_inspector tool) ->
-      (match Tool_usage.for_tool usage tool with
+  | Some (Nav.Tool_inspector name) ->
+      (match Tool_usage.for_tool usage (Runtime_store.tool_backend ~name rt) with
        | None -> []
        | Some query -> catalog None (series query))
   | Some (Nav.Skill_inspector _ | Nav.Exact_run_inspector _ | Nav.File_inspector _

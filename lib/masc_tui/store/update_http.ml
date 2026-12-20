@@ -2983,7 +2983,7 @@ let apply_http_reply ~now (m : Model.t) reply =
         ~source:(Health.Source_runtime "exact") ~ko:"교차 검증 레인 조회"
         ~en:"Exact lanes fetch" err
   | Msg.Reply_tool_series { query; started_at; result } ->
-      let inspector = Model.inspected_tool m in
+      let inspector = Model.inspected_tool_backend m in
       let set usage (runtime : Runtime_store.t) = { runtime with tool_usage = usage } in
       (match Tool_usage.receive ~started_at ~observed_at:now ~inspector query result
                m.runtime.tool_usage with
@@ -3040,13 +3040,19 @@ let apply_http_reply ~now (m : Model.t) reply =
                 { snap with effective_keeper_surface = prev_surf })
         | None -> snap
       in
-      ( {
-          m with
-          runtime =
-            Runtime_store.apply_tools_dashboard ~observed_at:now guarded_snap
-              m.runtime;
-        }
-      , [] )
+      let runtime = Runtime_store.apply_tools_dashboard ~observed_at:now guarded_snap m.runtime in
+      let next = { m with runtime } in
+      (* The catalog and an exact-name series can arrive in either order.
+         A new binding invalidates the old slot before the new read is reserved. *)
+      let follow =
+        match Model.inspected_tool_backend m, Model.inspected_tool_backend next with
+        | Some before, Some after when not (String.equal before after) ->
+          (match Tool_usage.for_tool runtime.tool_usage after with
+           | Some query -> [Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_tool_series query }]
+           | None -> [])
+        | _ -> []
+      in
+      next, follow
   | Msg.Reply_tools_dashboard { keeper = _; result = Error err } ->
       read_err_reply
         ~fail:

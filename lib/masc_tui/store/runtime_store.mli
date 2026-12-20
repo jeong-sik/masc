@@ -565,6 +565,16 @@ val company_spend_rollups : t -> company_spend_row list
 (** Company/group spend & call rollup derived from {!keeper_spend_rows}. *)
 
 val filtered_lanes : t -> Wire_runtime.failover_lane list
+val tool_entry : name:string -> t -> Wire_runtime.tool_catalog_entry option
+(** Look up the published name independently of the current text filter. *)
+
+val tool_backend : name:string -> t -> string
+(** The backend of a published label. A direct MCP invocation outside
+    the inventory is already addressed by its exact tool name. *)
+
+val tool_detail : name:string -> t -> Tool_usage.slot
+(** Read the selected metrics window under the backend name. *)
+
 val filtered_tool_catalog_entries : t -> Wire_runtime.tool_catalog_entry list
 val tool_catalog : t -> tool_catalog
 (** Group and order the current selection once. Each backend contributes

@@ -7470,15 +7470,7 @@ let render_inspector
     in
     match target with
     | `Tool tool_name ->
-        let entry_opt =
-          match Observed.to_option rt.tools_dashboard with
-          | Some d ->
-              List.find_opt
-                (fun (e : Wire_runtime.tool_catalog_entry) ->
-                  String.equal e.name tool_name)
-                d.entries
-          | None -> None
-        in
+        let entry_opt = Runtime_store.tool_entry ~name:tool_name rt in
         let top_h = Model.tool_inspector_top_height ~body_h:body.h in
         let meta_rect, series_rect =
           match
@@ -7523,7 +7515,7 @@ let render_inspector
             all_lines
         end;
         if not (Rect.is_empty series_rect) then begin
-          let slot = Tool_usage.detail ~tool:tool_name rt.tool_usage in
+          let slot = Runtime_store.tool_detail ~name:tool_name rt in
           match slot with
           | Observed.Value { data = summary; observed_at; _ } ->
               draw_tool_series_analytics ~table_focused:(Model.pane_focused model 1)

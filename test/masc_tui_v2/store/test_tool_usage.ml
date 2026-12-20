@@ -342,6 +342,12 @@ let test_tool_selection () =
        tools_subview = Runtime_store.Tools_catalog_tree} in
   let name s = Option.map (fun (row : Wire_runtime.tool_catalog_entry) -> row.name)
       (Runtime_store.selected_tool_catalog_entry s) in
+  let shrink = Tui_tools_fixture.snapshot ~observed_at:t1
+      ["one", "", 1, 0; "two", "", 3, 0] in
+  let reduced = Runtime_store.apply_tools_dashboard ~observed_at:t1 shrink
+      {state with tools_catalog_selected_index = 2} in
+  Alcotest.(check (option string)) "one key after inventory reduction" (Some "two")
+    (name (Runtime_store.move_selection ~delta:(-1) reduced));
   let next = Runtime_store.move_selection ~delta:1 state in
   Alcotest.(check (option string)) "select in group" (Some "one") (name next);
   Alcotest.(check (option string)) "move to the next domain" (Some "three")
@@ -350,6 +356,49 @@ let test_tool_selection () =
     (name {next with filter_query = "two"});
   Alcotest.(check (option string)) "no matching tool" None (name {next with filter_query = "other"})
 
+let test_inspector_backend () =
+  let open Runtime_store in
+  let base = initial () in
+  let shown =
+    {base with nav = {base.nav with inspector = Some (Nav.Tool_inspector "Write")}}
+  in
+  let publish (m : Model.t) backend =
+    let catalog = Tui_tools_fixture.snapshot ~observed_at:t1 ["Write", "", 3, 1] in
+    let entry = { (List.hd catalog.entries) with backend_name = backend } in
+    let result = Ok {catalog with entries = [entry]} in
+    Update.step ~now:t1 m (Msg.Http_reply
+      {epoch = m.epoch; reply = Msg.Reply_tools_dashboard { keeper = None; result }})
+  in
+  let expect_read owner cmds =
+    match series_requests cmds with
+    | [query] ->
+      Alcotest.(check (option string)) "selected metric owner" (Some owner) query.tool;
+      query
+    | _ -> Alcotest.fail "expected one read for the current backend"
+  in
+  let old = expect_read "Write" (View_fetches.fetches_for_current_view shown) in
+  let alias, follow = publish shown "write_file" in
+  let first = expect_read "write_file" follow in
+  let detail (m : Model.t) = tool_detail ~name:"Write" m.runtime in
+  Alcotest.(check bool) "the catalog started a replacement" true (Observed.is_loading (detail alias));
+  let arrived = apply ~started_at:t1 ~now:t2 alias first (Ok (summary ~tool:"write_file" 3)) in
+  let late = apply ~now:t2 arrived old (Ok (summary ~tool:"Write" 99)) in
+  check_calls "ignore exact-name result for a projection" (Some 3) (detail late);
+  let same, cmds = publish late "write_file" in
+  Alcotest.(check bool) "no repeat GET for an unchanged owner" true (series_requests cmds = []);
+  let other, cmds = publish same "save_file" in
+  let second = expect_read "save_file" cmds in
+  let late_error = apply ~started_at:t1 ~now:t2 other first error in
+  Alcotest.(check bool) "old failure cannot settle a new binding" true
+    (Observed.is_loading (detail late_error));
+  let current = apply ~started_at:t1 ~now:t2 late_error second (Ok (summary ~tool:"save_file" 4)) in
+  check_calls "the replacement is visible" (Some 4) (detail current);
+  let filtered = {current with runtime = {current.runtime with filter_query = "elsewhere"}} in
+  let _, cmds = Update.step ~now:t2 filtered (key (Keymap.Input.Char "w")) in
+  let weekly = expect_read "save_file" cmds in
+  Alcotest.(check int) "the selected period uses the same backend" 168
+    (Tool_usage.hours weekly.window)
+
 let () =
   let open Alcotest in
   run "tool usage"
@@ -357,6 +406,7 @@ let () =
       [ test_case "catalog follows declared domains" `Quick test_declared_domains
       ; test_case "backend totals preserve aliases and omissions" `Quick test_alias_totals
       ; test_case "catalog selection follows grouping and filtering" `Quick test_tool_selection
+      ; test_case "an open alias follows its backend across catalog refreshes" `Quick test_inspector_backend
       ; test_case "selected and daily windows" `Quick test_windows
       ; test_case "the selected tool owns both outcomes" `Quick test_detail
       ; test_case "notice during an active read" `Quick test_notice_while_running

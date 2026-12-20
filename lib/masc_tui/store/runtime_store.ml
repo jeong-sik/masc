@@ -2320,6 +2320,19 @@ let filtered_lanes t =
         || List.exists (fun rid -> contains_ci ~needle:q rid) l.runtime_ids)
       lanes
 
+let tool_entry ~name t =
+  Option.bind (Observed.to_option t.tools_dashboard) (fun dashboard ->
+    List.find_opt (fun (entry : Wire_runtime.tool_catalog_entry) -> String.equal entry.name name)
+      dashboard.entries)
+
+let tool_backend ~name t =
+  match tool_entry ~name t with
+  | Some entry -> entry.backend_name
+  | None -> name
+
+let tool_detail ~name t =
+  Tool_usage.detail ~tool:(tool_backend ~name t) t.tool_usage
+
 let filtered_tool_catalog_entries t =
   let entries = match Observed.to_option t.tools_dashboard with
     | Some dashboard -> dashboard.entries
@@ -2443,14 +2456,16 @@ let locate_tool ~index groups =
   in
   domain 0 index groups
 
-let tool_catalog_at t index =
+let tool_catalog_after_move t ~delta =
   let entries = filtered_tool_catalog_entries t in
   let count = List.length entries in
   let groups = group_tools entries in
-  let selected = locate_tool ~index:(clamp_index count index) groups in
-  { groups; count; selected }
+  let current = clamp_index count t.tools_catalog_selected_index in
+  let index = clamp_index count (current + delta) in
+  let selected = locate_tool ~index groups in
+  index, { groups; count; selected }
 
-let tool_catalog t = tool_catalog_at t t.tools_catalog_selected_index
+let tool_catalog t = snd (tool_catalog_after_move t ~delta:0)
 
 let selected_tool_catalog_entry t =
   Option.map (fun selected -> selected.entry) (tool_catalog t).selected
@@ -2992,9 +3007,7 @@ let move_selection ?now_unix ?(pane_index = 0) ?viewport_rows ?max_detail_scroll
           in
           { t with scroll_offset }
       | Tools_catalog_tree ->
-          let index = t.tools_catalog_selected_index + delta in
-          let catalog = tool_catalog_at t index in
-          let tools_catalog_selected_index = clamp_index catalog.count index in
+          let tools_catalog_selected_index, catalog = tool_catalog_after_move t ~delta in
           let header_row, vis_row =
             match catalog.selected with
             | Some item -> item.header_row, item.item_row

@@ -865,9 +865,9 @@ let initial ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_ko)
 
 let active_inspector m = m.nav.inspector
 
-let inspected_tool m =
+let inspected_tool_backend m =
   match active_inspector m with
-  | Some (Nav.Tool_inspector name) -> Some name
+  | Some (Nav.Tool_inspector name) -> Some (Runtime_store.tool_backend ~name m.runtime)
   | None | Some (Nav.Skill_inspector _ | Nav.Verification_inspector _
                 | Nav.Exact_run_inspector _ | Nav.File_inspector _) -> None
 
@@ -5283,7 +5283,7 @@ let active_view_ssot_mode m =
           observed_at =
             latest_observed_at
               [
-                observed_at_opt (Tool_usage.detail ~tool m.runtime.tool_usage);
+                observed_at_opt (Runtime_store.tool_detail ~name:tool m.runtime);
                 observed_at_opt m.runtime.tools_dashboard;
               ];
         }

@@ -1319,8 +1319,10 @@ let step_unguarded ~now (m : Model.t) msg =
       else next0
   in
   let next =
-    if m.nav.inspector == next.nav.inspector
-       || Option.equal String.equal (Model.inspected_tool m) (Model.inspected_tool next)
+    if (m.nav.inspector == next.nav.inspector
+        && m.runtime.tools_dashboard == next.runtime.tools_dashboard)
+       || Option.equal String.equal
+            (Model.inspected_tool_backend m) (Model.inspected_tool_backend next)
     then next
     else { next with runtime = Runtime_store.map_tool_usage Tool_usage.leave_detail next.runtime }
   in

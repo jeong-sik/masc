@@ -832,7 +832,8 @@ export function TopBar(): ReactElement {
     </header>
       ${addonMenu.length > 0 && html`
         <details ref=${addonShortcuts} className="ap-addon-menu" data-testid="addon-instance-menu"
-          onKeyDown=${(event: KeyboardEvent) => {
+          onKeyDown=${(event: ReactKeyboardEvent) => {
+            if (event.code === 'KeyJ' || event.code === 'KeyK') event.stopPropagation()
             if (event.key === 'Escape' && addonShortcuts.current?.open) {
               event.stopPropagation()
               closeShortcuts()
@@ -847,7 +848,7 @@ export function TopBar(): ReactElement {
                 const path = entityPath(ROUTE.lanesAddons, entry.installationId)
                 const active = route.entityId === entry.installationId
                 const duplicate = installations.some(other => other.installationId !== entry.installationId && other.title === entry.title)
-                const label = !entry.enabled ? '사용 중지' : entry.live ? '연결됨' : '연결 대기'
+                const label = !entry.enabled ? '사용 중지' : entry.live ? '실행 중' : '실행 미확인'
                 return html`
                   <a
                     key=${entry.installationId}

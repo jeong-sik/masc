@@ -17,6 +17,7 @@ import { computed, type ReadonlySignal } from '@preact/signals-react'
 import { resourceCache } from '../core'
 import {
   LANE_ADDONS_CACHE_KEY,
+  isServingWorker,
   type LaneAddonConfiguration,
   type LaneAddonsPayload,
 } from '../workspaces/runtime/types'
@@ -83,7 +84,7 @@ export function laneAddonCategoryLabel(category: LaneAddonCategoryOrNone): strin
  * server reports before it has read the folder, yields no entries. A missing
  * or blank title shows the declaration id.
  */
-export function laneAddonMenuEntries(configuration: LaneAddonConfiguration | null): LaneAddonMenuEntry[] {
+export function laneAddonMenuEntries(configuration: LaneAddonConfiguration | null, serving?: ReadonlySet<string>): LaneAddonMenuEntry[] {
   if (configuration === null) return []
   return configuration.declarations.map((declaration) => ({
     installationId: declaration.id,
@@ -91,7 +92,7 @@ export function laneAddonMenuEntries(configuration: LaneAddonConfiguration | nul
     title: declaration.title === null || declaration.title.trim() === '' ? declaration.id : declaration.title,
     uiCategory: readLaneAddonCategory(declaration.ui_category),
     enabled: declaration.enabled,
-    live: declaration.instance_id !== null,
+    live: declaration.enabled && declaration.instance_id !== null && serving?.has(declaration.instance_id) === true,
   }))
 }
 
@@ -141,8 +142,11 @@ export const laneAddonMenu: ReadonlySignal<readonly LaneAddonMenuGroup[]> = comp
   (): readonly LaneAddonMenuGroup[] => {
     const observed = resourceCache.observe<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY).value
     switch (observed.kind) {
-      case 'value':
-        return groupLaneAddonMenuEntries(laneAddonMenuEntries(observed.data.configuration))
+      case 'value': {
+        const serving = observed.refreshError ? undefined
+          : new Set(observed.data.instances.filter(isServingWorker).map(instance => instance.instance_id))
+        return groupLaneAddonMenuEntries(laneAddonMenuEntries(observed.data.configuration, serving))
+      }
       case 'loading':
       case 'absent':
       case 'unreported':

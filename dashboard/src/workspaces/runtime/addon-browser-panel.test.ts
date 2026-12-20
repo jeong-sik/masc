@@ -310,6 +310,7 @@ describe('Add-ons browser connections', () => {
   })
 
   it('follows the same menu link again after a rack pick, without reading any tabs', async () => {
+    rack = { ...rack, instances: rack.instances.map(item => ({ ...item, stopping: false })) }
     resetRouterForTests(entityPath(ROUTE.lanesAddons, 'browser'))
     render(html`<${TopBar} />`)
     open('browser')
@@ -317,6 +318,7 @@ describe('Add-ons browser connections', () => {
     const links = screen.getByTestId('addon-instance-menu')
     fireEvent.click(links.querySelector('summary')!)
     const link = within(links).getByRole('link', { name: /Browser/ })
+    expect(link.querySelector('.is-live')).not.toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /Green/ }))
     rack = browserRack(2)
     await act(async () => { await readLaneAddons('manual') })

@@ -1674,7 +1674,17 @@ describe('Proposal A+ Shell components', () => {
     const librarian = menu.querySelector('[data-subtab="addon:librarian"]') as HTMLAnchorElement
     expect(librarian.getAttribute('href')).toBe('#/lanes/addons/librarian')
     expect(librarian.getAttribute('data-addon-instance')).toBe('worker-a')
-    expect(librarian.querySelector('.is-live')).not.toBeNull()
+    // A declaration with no matching serving worker cannot claim the plugin is running.
+    expect(librarian.querySelector('.is-live')).toBeNull()
+    const leaked = vi.fn()
+    window.addEventListener('keydown', leaked)
+    try {
+      fireEvent.keyDown(librarian, { code: 'KeyJ' })
+      fireEvent.keyDown(librarian, { code: 'KeyK' })
+      expect(leaked).not.toHaveBeenCalled()
+    } finally {
+      window.removeEventListener('keydown', leaked)
+    }
     const plain = menu.querySelector('[data-subtab="addon:plain"]') as HTMLAnchorElement
     expect(plain.querySelector('.is-live')).toBeNull()
     // No entry is current until an installation address is open.

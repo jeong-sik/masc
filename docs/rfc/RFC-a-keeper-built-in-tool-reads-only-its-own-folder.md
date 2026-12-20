@@ -130,8 +130,9 @@ masc 가 넘기는 인자는 이렇다.
 - Linux 는 층 2 의 CI 측정(`test/codex_read_boundary`, `test/codex_asks_first`)이 잰다. 아래는 AppArmor 프로필을 불러온 run 50506412842 의 결과다.
   - `read` 프로필 시험과 `codex_asks_first` 는 통과했다.
   - `full` 에서 Codex 실행 파일이 든 폴더를 `deny` 하면 `thread/start` 가 끝난다(`bwrap: execvp <실행 파일>: Permission denied`). Codex 는 AGENTS.md 를 읽으려고 자기 실행 파일을 bubblewrap 안에서 다시 실행한다. 거절한 폴더는 그 안에서 보이지 않는다.
-  - 그래서 Linux 에서는 B1 이 성립하지 않는다. 독립 실행 파일 설치(`~/.codex/packages`)와 기본 계정 홈(`~/.codex`)을 같이 쓰는 Yolo Keeper 는 턴을 시작하지 못했다.
-  - 이제 `full` 프로필은 거절 폴더 안의 Codex 설치 폴더를 다시 읽는다(§3.2).
+  - `extends = ":workspace"` 아래에서 `codex-cli 0.179.0` 의 `bwrap.rs` 는 `"deny"` 부모 아래 `"read"` 항목을 무시하고, `"write"` 자손이 없는 `"deny"` 폴더 전체에 `--perms 000 --tmpfs` 를 덮는다(run 50627606397). 따라서 부모를 `"deny"` 로 두고 설치 폴더에 `"read"` 만 덧붙이는 방식도 `execvp ...: Permission denied` 로 실패했다.
+  - 또한 `codex-cli 0.179.0` 의 `bwrap` 는 쓰기 가능한 `:tmpdir`(`/tmp`) 아래 빈 `/tmp/.git` 자리 표시자를 만든다. `find_git_root` 가 `.git` 폴더의 존재만 보면 `/tmp/build_*` 가 `/tmp` git root 로 잡힌다(run 50627606397).
+  - 그래서 `full` 프로필은 거절 폴더가 설치 폴더를 엄밀히 품을 때 경로 척추의 형제 항목을 개별 `"deny"` 로 바꾸어 설치 폴더를 비워 두고(Linux·macOS 동일 적용), 실행 파일이 거절 폴더에 바로 들어 있으면 띄우기 전에 `Invalid_config` 로 거절한다(§3.2). `find_git_root` 는 `.git` 폴더 안에 `HEAD` 가 있을 때만 git root 로 인정한다. 새 head 의 real-Codex CI 측정(`test/codex_read_boundary`, 형제 canary 거절 포함)은 아직 대기 중이다.
 
 ### 1.3 ACP 호스트
 
@@ -225,11 +226,17 @@ Codex `full` 의 거절 목록은 세 폴더뿐이다. 서버가 쓰는 비밀 �
   - `<base-path>/.masc`, MASC 사용자 폴더, 계정 홈(CODEX_HOME)을 `"deny"` 로 둔다. 계정 홈을 막아도 클라이언트는 돈다(A6). 셸은 로그인 파일을 읽지 못한다(A6b).
   - `":workspace_roots" = "write"`(S2). 더 구체적인 항목이 이긴다.
   - Keeper HOME(MASC 사용자 폴더 안)도 `"write"` 로 다시 연다. 셸이 돌리는 도구가 HOME 에 캐시와 설정을 둔다.
-  - Codex 설치 폴더를 감싸는 가장 가까운 항목이 거절 폴더면, 그 설치 폴더를 `"read"` 로 다시 연다(§1.2). Linux 에서는 샌드박스 도우미가 Codex 실행 파일을 bubblewrap 안에서 다시 실행한다. 실행 파일은 비밀이 아니고, 거절 폴더의 나머지는 그대로 막힌다.
+  - Codex 설치 폴더를 감싸는 가장 가까운 항목이 거절 폴더 `R` 이면(Linux·macOS 동일 적용):
+    - 설치 폴더가 `R` 과 같으면(실행 파일이 `R` 바로 안에 있으면) `R` 을 다시 열지 않고 클라이언트를 띄우기 전에 `Invalid_config` 로 거절한다. `R` 을 열면 `auth.json`·`config.toml` 같은 형제 파일이 드러난다.
+    - 설치 폴더가 `R` 안에 엄밀히 들어 있으면 `R` 에서 설치 폴더로 내려가는 디렉터리 척추를 따라 `R` 을 형제 `"deny"` 항목들로 바꾼다(§1.2). `extends = ":workspace"` 아래에서 `bwrap.rs` 는 `"deny"` 부모 안 `"read"` 를 무시하므로, 설치 폴더는 별도 `"read"` 나 `"write"` 항목 없이 `:workspace` 의 기본 읽기 전용 상태로 남긴다.
+    - 척추의 각 디렉터리 `D` 에서 `Sys.readdir D` 로 형제를 읽고, 설치 폴더로 이어지는 자식과 `reopened` 와 정확히 같은 항목만 건너뛴다. `reopened` 자손을 엄밀히 품는 형제는 `bwrap.rs` 가 `"deny"` 아래 `"write"` 자손을 여므로 `"deny"` 로 둔다.
+    - `Unix.S_LNK` 항목은 `Unix.lstat` 뒤 `Unix.realpath` 가 `R` 안이고 설치 폴더 밖이며 설치 폴더를 품지 않을 때만 푼 경로로 넣는다(`ENOENT`/`ENOTDIR` 끊긴 링크는 무시해 `bwrap` 실패나 `R` 밖 가림을 피한다). 척추 디렉터리나 항목을 읽지 못하면 `Invalid_config` 로 실패한다.
+    - `R` 이 Codex 홈(`account.home`, `isolated_home`)이면 시작 뒤 생기는 상태 파일·폴더도 막도록 `auth.json`, `config.toml`, `sessions`, `archived_sessions`, `history.jsonl`, `log`, `memories`, `sqlite`, `shell_snapshots` 도 `"deny"` 목록에 함께 넣는다.
     - 설치 폴더는 실제 경로로 정한다. 독립 설치(`releases/<버전>/bin/codex`)는 `codex-package.json` 이 있는 버전 폴더다. 그 폴더에 셸 도구(`codex-path/rg`)도 있다.
     - npm 설치(`node_modules/@openai/codex/bin/codex.js`)는 `@openai` 폴더다. 네이티브 실행 파일이 든 플랫폼 패키지(`@openai/codex-<플랫폼>`)가 그 안에 있다.
     - 그 밖의 실행 파일은 자기 폴더다.
-    - 가장 가까운 항목이 다시 연 폴더(`"write"`)면 더하지 않는다. `"read"` 를 더하면 쓰기를 빼앗는다.
+    - 가장 가까운 항목이 다시 연 폴더(`"write"`)면 그대로 둔다.
+    - 이 규칙의 real-Codex CI 측정(형제 canary 파일 거절 포함)은 새 head 에서 다시 확인해야 한다.
   - 거절 목록이 없는 `full` 은 설정 오류로 시작하지 않는다.
 - `thread/start` 의 `permissions` 로 이 이름을 고른다.
 - 프로그램이 정한 `none`(먼저 묻는 훅이 있는 턴)도 `masc-keeper-read` 를 쓴다.

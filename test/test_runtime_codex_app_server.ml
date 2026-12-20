@@ -3098,37 +3098,148 @@ let test_executable_folder_names_the_install () =
       (Runtime_codex_app_server.executable_folder other))
 ;;
 
-(* On Linux Codex's sandbox helper runs the client's executable again inside
-   the sandbox, so the full profile reads its folder again when the nearest
-   folder of the boundary that holds it is a refused one, and only then. The
-   fixture client lies in the temporary directory. *)
+let write_capturing_fixture ~argv_path path =
+  with_fixture
+    [init_result; account_chatgpt; thread_result; turn_result; item_completed; turn_completed]
+    (fun generated ->
+      let original = In_channel.with_open_bin generated In_channel.input_all in
+      let lines = String.split_on_char '\n' original in
+      let instrumented = match lines with
+        | shebang :: warmup :: rest ->
+          String.concat "\n" (shebang :: warmup ::
+            ("printf '%s\\n' \"$@\" > " ^ shell_quote argv_path) :: rest)
+        | _ -> fail "invalid fixture script" in
+      Fs_compat.mkdir_p (Filename.dirname path);
+      Out_channel.with_open_bin path (fun output -> output_string output instrumented);
+      Unix.chmod path 0o700;
+      warm_fresh_executable path)
+;;
+
+(* Under [extends = ":workspace"], Linux bubblewrap ignores "read" entries
+   under "deny" parents, so the full profile carves a strictly contained
+   executable folder out along the directory spine (on both Linux and macOS)
+   and refuses an executable lying directly inside a refused folder before
+   spawning. *)
 let test_full_profile_reads_a_refused_executable_folder_again () =
-  with_account_home @@ fun account_home ->
-  let folder = Unix.realpath (Filename.get_temp_dir_name ()) in
-  let above = Filename.dirname folder in
-  let quoted path = "\"" ^ path ^ "\"" in
-  let full_filesystem = "permissions.masc-keeper-full.filesystem=" in
-  let profile entries = Some (full_filesystem ^ "{" ^ String.concat "," entries ^ "}") in
-  let run refused reopened =
-    let result, argv =
-      run_capturing_client_argv ~account_home ~native:Runtime_native_tools.Native_full
-        ~full_shell_boundary:(Some { Runtime_codex_app_server.refused; reopened }) ()
-    in
-    check_posture_admission Runtime_native_tools.Native_full result;
-    List.find_opt (String.starts_with ~prefix:full_filesystem) argv
+  let root = Unix.realpath (Filename.temp_dir "masc-codex-boundary-" "") in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) @@ fun () ->
+  let argv_path = Filename.concat root "argv.txt" in
+  let touch path =
+    Fs_compat.mkdir_p (Filename.dirname path);
+    Out_channel.with_open_bin path (fun (_ : out_channel) -> ())
   in
-  check (option string) "a refused folder that holds the client reads its folder again"
-    (profile [ quoted above ^ {|="deny"|}; {|":workspace_roots"="write"|}; quoted folder ^ {|="read"|} ])
-    (run [ above ] []);
-  check (option string) "a refused folder that is the client's folder is read"
-    (profile [ {|":workspace_roots"="write"|}; quoted folder ^ {|="read"|} ])
-    (run [ folder ] []);
-  check (option string) "a reopened folder nearer the client keeps it writable"
-    (profile [ quoted above ^ {|="deny"|}; {|":workspace_roots"="write"|}; quoted folder ^ {|="write"|} ])
-    (run [ above ] [ folder ]);
-  check (option string) "a refused folder that does not hold the client adds nothing"
-    (profile [ {|"/fixture/refused"="deny"|}; {|":workspace_roots"="write"|} ])
-    (run [ "/fixture/refused" ] [])
+  let refused_parent = Filename.concat root "refused_parent" in
+  let secret_txt = Filename.concat refused_parent "secret.txt" in
+  let secret_dir = Filename.concat refused_parent "secret_dir" in
+  let linked_target = Filename.concat secret_dir "linked.txt" in
+  let reopened_container = Filename.concat refused_parent "reopened_container" in
+  let reopened_child = Filename.concat reopened_container "kept" in
+  let pkg = Filename.concat refused_parent "pkg" in
+  let pkg_bin = Filename.concat pkg "bin/fixture_codex" in
+  let outside_file = Filename.concat root "outside/secret.txt" in
+  let direct_folder = Filename.concat root "direct_folder" in
+  let direct_bin = Filename.concat direct_folder "fixture_codex" in
+  let refused_account_home = Filename.concat root "account_home" in
+  let acct_secret = Filename.concat refused_account_home "secret.txt" in
+  let acct_pkg = Filename.concat refused_account_home "pkg" in
+  let acct_bin = Filename.concat acct_pkg "bin/fixture_codex" in
+  List.iter touch
+    [ secret_txt
+    ; linked_target
+    ; Filename.concat pkg "codex-package.json"
+    ; outside_file
+    ; acct_secret
+    ; Filename.concat acct_pkg "codex-package.json"
+    ];
+  Fs_compat.mkdir_p reopened_child;
+  write_capturing_fixture ~argv_path pkg_bin;
+  write_capturing_fixture ~argv_path direct_bin;
+  write_capturing_fixture ~argv_path acct_bin;
+  Unix.symlink (Filename.concat root "does-not-exist")
+    (Filename.concat refused_parent "dangling_link");
+  Unix.symlink outside_file (Filename.concat refused_parent "outside_link");
+  Unix.symlink linked_target (Filename.concat refused_parent "inside_link");
+  Unix.symlink pkg_bin (Filename.concat refused_parent "exec_link");
+  let quoted path = "\"" ^ path ^ "\"" in
+  let deny path = quoted path ^ {|="deny"|} in
+  let write path = quoted path ^ {|="write"|} in
+  let full_filesystem = "permissions.masc-keeper-full.filesystem=" in
+  let profile_entries argv =
+    match List.find_opt (String.starts_with ~prefix:full_filesystem) argv with
+    | None -> fail "missing full profile filesystem override"
+    | Some line ->
+      let prefix_len = String.length full_filesystem + 1 in
+      let inner = String.sub line prefix_len (String.length line - prefix_len - 1) in
+      String.split_on_char ',' inner
+  in
+  let run_at ~account_home ~cli_path refused reopened =
+    if Sys.file_exists argv_path then Sys.remove argv_path;
+    let result =
+      run_fixture ~account_home ~native:Runtime_native_tools.Native_full
+        ~full_shell_boundary:(Some { Runtime_codex_app_server.refused; reopened })
+        cli_path
+    in
+    let argv =
+      if Sys.file_exists argv_path
+      then Some (In_channel.with_open_bin argv_path In_channel.input_lines)
+      else None
+    in
+    result, argv
+  in
+  let run_ok ~account_home ~cli_path refused reopened =
+    match run_at ~account_home ~cli_path refused reopened with
+    | result, Some argv ->
+      check_posture_admission Runtime_native_tools.Native_full result;
+      profile_entries argv
+    | result, None ->
+      check_posture_admission Runtime_native_tools.Native_full result;
+      fail "expected client argv to be captured"
+  in
+  let run_refused ~label ~account_home ~cli_path refused =
+    match run_at ~account_home ~cli_path refused [] with
+    | Error (Runtime_codex_app_server.Invalid_config _), argv ->
+      check bool (label ^ " stops before spawning") true (Option.is_none argv)
+    | Ok _, _ -> fail (label ^ " must fail with Invalid_config")
+    | Error error, _ -> fail (Runtime_codex_app_server.error_to_string error)
+  in
+  with_account_home @@ fun account_home ->
+  let carved_expected =
+    List.sort_uniq String.compare [ reopened_container; secret_txt; secret_dir; linked_target ]
+  in
+  check (list string) "a refused parent carves out the executable folder along its spine"
+    (List.map deny carved_expected @ [ {|":workspace_roots"="write"|} ])
+    (run_ok ~account_home ~cli_path:pkg_bin [ refused_parent ] []);
+  check (list string) "a sibling strictly containing a reopened descendant stays denied"
+    (List.map deny carved_expected @ [ {|":workspace_roots"="write"|}; write reopened_child ])
+    (run_ok ~account_home ~cli_path:pkg_bin [ refused_parent ] [ reopened_child ]);
+  check (list string) "a reopened folder nearer the client keeps it writable"
+    [ deny refused_parent; {|":workspace_roots"="write"|}; write pkg ]
+    (run_ok ~account_home ~cli_path:pkg_bin [ refused_parent ] [ pkg ]);
+  check (list string) "a refused folder that does not hold the client adds nothing"
+    [ {|"/fixture/refused"="deny"|}; {|":workspace_roots"="write"|} ]
+    (run_ok ~account_home ~cli_path:pkg_bin [ "/fixture/refused" ] []);
+  run_refused ~label:"an executable directly inside a refused folder"
+    ~account_home ~cli_path:direct_bin [ direct_folder ];
+  run_refused ~label:"a nested refused folder equal to the executable folder"
+    ~account_home ~cli_path:pkg_bin [ refused_parent; pkg ];
+  let expected_account_denied =
+    List.sort_uniq String.compare
+      (acct_secret
+       :: List.map (Filename.concat refused_account_home)
+            [ "auth.json"
+            ; "config.toml"
+            ; "sessions"
+            ; "archived_sessions"
+            ; "history.jsonl"
+            ; "log"
+            ; "memories"
+            ; "sqlite"
+            ; "shell_snapshots"
+            ])
+  in
+  check (list string) "a carved Codex home also denies runtime state entries"
+    (List.map deny expected_account_denied @ [ {|":workspace_roots"="write"|} ])
+    (run_ok ~account_home:refused_account_home ~cli_path:acct_bin [ refused_account_home ] [])
 ;;
 
 (* A client on the account home turns off each MCP server the account's
@@ -9659,7 +9770,7 @@ let () =
             test_client_argv_carries_posture_and_sub_agent_overrides
         ; test_case "the executable folder names the install" `Quick
             test_executable_folder_names_the_install
-        ; test_case "the full profile reads a refused executable folder again" `Quick
+        ; test_case "the full profile carves a refused executable folder" `Quick
             test_full_profile_reads_a_refused_executable_folder_again
         ; test_case "readiness home turns account apps off once" `Quick
             test_readiness_home_turns_account_apps_off_once

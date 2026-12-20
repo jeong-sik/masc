@@ -488,7 +488,7 @@ export function PatchbayCablesSvg(props: PatchbayCablesSvgProps) {
             <circle className="pb-plug-dot" cx=${fmt(item.to.x)} cy=${fmt(item.to.y)} r="3.2" />
 
             ${(item.isSelected || item.isHovered) && html`
-              <g className="pb-cable-tag" transform=${`translate(${fmt(item.mid.x)}, ${fmt(item.mid.y)})`}>
+              <g className="pb-cable-label" transform=${`translate(${fmt(item.mid.x)}, ${fmt(item.mid.y)})`}>
                 <rect x=${fmt(-tagW / 2)} y="-10" width=${fmt(tagW)} height="20" rx="4" />
                 <text textAnchor="middle" dominantBaseline="central">${tagText}</text>
               </g>

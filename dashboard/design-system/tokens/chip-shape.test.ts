@@ -20,22 +20,21 @@ import.meta.glob('../../src/**/*.css', { eager: true })
 const CHIPS: readonly string[] = [
   'kp-pill', 'pulse-pill', 'kp-status-label', 'kpt-badge', 'ap-badge', 'ap-fast-pill',
   'ap-otab-badge', 'ap-rail-badge', 'ap-subtab-badge', 'ap-pill', 'att-audio-badge',
-  'att-card-badge', 'rack-wh-chip', 'rack-wh-pill', 'set-pill', 'up-preview-chip', 'v2-sync-pill', 'kb-chip',
+  'att-card-badge', 'rack-wh-chip', 'rack-wh-pill', 'set-pill', 'up-preview-chip', 'v2-sync-pill',
+  'kb-chip', 'ln-pill', 'pb-pop-badge', 'pb-lock-tag', 'pb-unsaved-tag', 'pb-custom-badge',
+  'pb-wt-tag', 'pb-wt-pill', 'pb-wh-badge', 'pb-wh-proto-tag', 'pb-wh-proto-chip',
 ]
 
 /** Chip classes that still draw their own shape. */
 const PENDING: ReadonlySet<string> = new Set([
   'att-chip', 'chat-preview-tag', 'conn-oauth-keeper-chip', 'dpv-format-badge', 'hem-format-badge',
-  'hst-badge', 'kgb-chip', 'kn-badge', 'kn-chip', 'kn-doc-tab-badge',
-  'kn-draft-export-chip', 'kn-react-pill', 'kn-status-pill', 'kst-badge', 'kst-exit-pill',
-  'kst-status-pill', 'ln-pill', 'masc-badge', 'masc-embed-badge', 'mg-cat-chip', 'mg-node-badge',
-  'mg-node-tag', 'pb-cable-tag', 'pb-custom-badge', 'pb-flow-chip', 'pb-goal-tag', 'pb-lock-tag',
-  'pb-more-chip', 'pb-pop-badge', 'pb-unsaved-tag', 'pb-wh-badge', 'pb-wh-proto-chip',
-  'pb-wh-proto-tag', 'pb-wiz-tunnel-badge', 'pb-wt-pill', 'pb-wt-tag', 'qo-meta-chip', 'qo-pill',
+  'hst-badge', 'kgb-chip', 'kn-badge', 'kn-chip', 'kn-doc-tab-badge', 'kn-draft-export-chip',
+  'kn-react-pill', 'kn-status-pill', 'kst-badge', 'kst-exit-pill', 'kst-status-pill', 'masc-badge',
+  'masc-embed-badge', 'mg-cat-chip', 'mg-node-badge', 'mg-node-tag', 'qo-meta-chip', 'qo-pill',
   'qo-wchip', 'rich-code-badge', 'rich-synth-badge', 'rp-chip', 'rt-cap-chip', 'sbx-pill',
   'storage-account-pill', 'storage-keeper-chip', 'wk-badge', 'wk-chip', 'wk-status-pill',
 ])
-const PENDING_COUNT = 49
+const PENDING_COUNT = 34
 
 /**
  * The only values a chip may give its shape. A chip has no border to color, and the `font`

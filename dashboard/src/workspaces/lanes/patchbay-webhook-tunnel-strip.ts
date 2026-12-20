@@ -176,7 +176,7 @@ export function PatchbayWebhookTunnelStrip() {
     return html`
       <div className="pb-wiz-tunnel-panel" data-testid="pb-wh-tunnel-strip" data-state="running">
         <div className="pb-wiz-tunnel-head">
-          <span className="pb-wiz-tunnel-badge" data-tone="ok">
+          <span className="pb-wiz-tunnel-state" data-tone="ok">
             <${CheckCircle2} size=${13} aria-hidden="true" />
             공개 HTTPS 터널 실행 중${label !== undefined ? ` (${label})` : ''}
           </span>
@@ -198,7 +198,7 @@ export function PatchbayWebhookTunnelStrip() {
   if (status.effectiveSource === 'configured' && status.effectivePublicOrigin !== null) {
     return html`
       <div className="pb-wiz-tunnel-panel" data-testid="pb-wh-tunnel-strip" data-state="configured">
-        <span className="pb-wiz-tunnel-badge" data-tone="ok">
+        <span className="pb-wiz-tunnel-state" data-tone="ok">
           <${CheckCircle2} size=${13} aria-hidden="true" />
           설정된 공개 HTTPS 주소를 씁니다
         </span>

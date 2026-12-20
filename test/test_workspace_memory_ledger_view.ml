@@ -530,10 +530,16 @@ let test_world_routes_answer_by_database_state () =
         Alcotest.(check string) (label ^ " names the store") "store_unavailable"
           (json |> member "error" |> member "code" |> to_string)
     in
-    check_unavailable "world" (Route.world_json ~config ());
-    check_unavailable "diff"
-      (Route.diff_json ~config ~scope:Route.Scope_world
-         ~range:(Route.Range_window Route.Window_24h) ()))
+    let check_both why =
+      check_unavailable ("world " ^ why) (Route.world_json ~config ());
+      check_unavailable ("diff " ^ why)
+        (Route.diff_json ~config ~scope:Route.Scope_world
+           ~range:(Route.Range_window Route.Window_24h) ())
+    in
+    check_both "invalid file";
+    Sys.rmdir (World_store.db_path ~base_path);
+    change_history_fixture ~base_path "CREATE TABLE unrelated(id INTEGER)";
+    check_both "missing schema")
 
 let world_endpoint ~base_path ?(now = 1000.) range =
   let module Route = Server_dashboard_http_memory_v2 in

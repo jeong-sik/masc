@@ -133,6 +133,11 @@ let schema_table_present db table =
 
 let schema_initialized db = schema_table_present db "world_memory_fts"
 
+let require_schema db =
+  let* ready = schema_initialized db in
+  if ready then Ok () else Error (Invalid_state "world memory schema is not initialized")
+;;
+
 let ensure_change_evidence_table db =
   let* exists = schema_table_present db "world_change_evidence" in
   if exists then Ok ()
@@ -461,12 +466,9 @@ let open_db ~create_if_missing ~base_path f =
       | Error detail -> Error (Db_unavailable detail)
       | Ok db ->
         with_db db (fun db ->
-          let* ready = schema_initialized db in
-          if not ready
-          then Ok None
-          else
-            let* v = f db in
-            Ok (Some v))))
+          let* () = require_schema db in
+          let* v = f db in
+          Ok (Some v))))
   else (
     let dir = Filename.dirname path in
     match Fs_compat.mkdir_p dir with
@@ -1440,11 +1442,9 @@ let history_reader ~page ~limit ~project =
   let load db =
     let* snapshot, changes =
       with_read_tx db (fun db ->
-        let* ready = schema_initialized db in
-        if not ready then Error (Invalid_state "world memory schema is not initialized")
-        else
-          let* snapshot = read_snapshot_on_db ~include_inactive:true db in
-          Ok (snapshot, read_changes_on_db db ~page ~limit))
+        let* () = require_schema db in
+        let* snapshot = read_snapshot_on_db ~include_inactive:true db in
+        Ok (snapshot, read_changes_on_db db ~page ~limit))
     in
     Ok (project snapshot changes, Result.is_ok changes)
   in

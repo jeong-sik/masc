@@ -579,30 +579,22 @@ let test_sandbox_usage () =
 
 let sample_server_snapshot =
   let open Sandbox_fleet_types in
-  let empty = Tool_metrics_series.empty_stat in
   let parity = Shim_matched { build_identity = "abc123def" } in
-  let measured stats : tool_metrics_24h =
-    Measured {coverage = All_recorded; stats}
-  in
-  let guest_metrics =
-    { empty with call_count = 10; deferred_count = 1; failure_count = 2; failure_unclassified_count = 0
-    ; p50_ms = Some 12.5; p95_ms = Some 48.; max_ms = Some 99.
-    ; failure_classes =
-        { empty.failure_classes with dependency_unavailable = 1; runtime_failure = 1 }
-    }
-  in
-  let remote_metrics =
-    { empty with call_count = 3; failure_count = 1
-    ; p50_ms = Some 220.; p95_ms = Some 1200.; max_ms = Some 1200.
-    ; failure_classes = { empty.failure_classes with runtime_failure = 1 }
-    }
+  let module Usage = Sandbox_tool_metrics in
+  let events name dispositions = List.map (fun outcome -> Some name, outcome) dispositions in
+  let usage =
+    let open Tool_metrics_series in
+    observed_calls
+      (events "mv-live" (Deferred :: Failed :: Failed :: List.init 7 (fun _ -> Completed))
+       @ events "ssh-live" [Completed; Failed; Completed])
+    |> fun series -> Usage.source (Some (Ok series))
   in
   let guest =
     { mg_keeper = "mv-live"; mg_backend = "apple-container"; mg_guest_name = "masc-mv-live"
     ; mg_presence = Gp_running; mg_agent_socket = Sock_present "agent.sock"
     ; mg_shim_parity = parity; mg_network_mode = Keeper_types_profile_sandbox.Network_policy
     ; mg_guest_size = { gs_cpus = Some 2; gs_memory_mib = Some 2048 }
-    ; mg_volume = Vol_declared "masc-work-mv-live"; mg_tool_metrics_24h = measured guest_metrics
+    ; mg_volume = Vol_declared "masc-work-mv-live"; mg_tool_metrics_24h = Usage.keeper usage "mv-live"
     }
   in
   let session =
@@ -610,7 +602,7 @@ let sample_server_snapshot =
     ; sks_last_dispatch =
         Some (Dr_dispatch_failed
                 { at_unix = 1700000118.; failure = Df_remote_timeout; detail = "timed out" })
-    ; sks_tool_metrics_24h = measured remote_metrics
+    ; sks_tool_metrics_24h = Usage.keeper usage "ssh-live"
     }
   in
   let pool =
@@ -628,7 +620,7 @@ let sample_server_snapshot =
     ; sp_accounts =
         [ { sa_unix_user = "masc"; sa_active_sessions = None; sa_max_sessions = 4
           ; sa_keepers = [ session.sks_keeper ] } ]
-    ; sp_keeper_sessions = [ session ]; sp_tool_metrics_24h = measured remote_metrics
+    ; sp_keeper_sessions = [ session ]; sp_tool_metrics_24h = Usage.pool usage [session.sks_keeper]
     }
   in
   { fs_probe_state = { phase = Probe_fresh; measured_at = 1700000123.5 }
@@ -641,7 +633,7 @@ let sample_server_snapshot =
   ; fs_ssh_unbound_keepers = []; fs_docker_keepers = []
   ; fs_volume_gc_report_json = `Assoc [ "reclaimed_volumes", `Int 2 ]
   ; fs_host_storage_json = `Assoc [ "level", `String "normal" ]
-  ; fs_tool_metrics_24h = measured (Tool_metrics_series.merge_disjoint guest_metrics remote_metrics)
+  ; fs_tool_metrics_24h = Usage.fleet usage
   ; fs_unobserved_reasons = []
   }
 
@@ -802,8 +794,8 @@ let test_server_reader_hook_states_and_selection () =
               toolMetrics24h {
                 __typename
                 ... on SandboxToolMeasurement {
-                  coverage stats { callCount deferredCount failureCount
-                    failureClasses { dependencyUnavailable runtimeFailure } }
+                  coverage stats { callCount deferredCount failureCount failureUnclassifiedCount
+                    totalMs maxMs failureClasses { dependencyUnavailable runtimeFailure } }
                 }
                 ... on SandboxToolUnobserved { reason }
               }
@@ -839,9 +831,11 @@ let test_server_reader_hook_states_and_selection () =
       Alcotest.(check string) "complete fleet" "ALL_RECORDED"
         (usage |> member "coverage" |> to_string);
       let stats = usage |> member "stats" in
-      Alcotest.(check (list int)) "fleet call outcomes" [13; 1; 3]
+      Alcotest.(check (list int)) "fleet call outcomes" [13; 1; 3; 3]
         (List.map (fun field -> stats |> member field |> to_int)
-           ["callCount"; "deferredCount"; "failureCount"]);
+           ["callCount"; "deferredCount"; "failureCount"; "failureUnclassifiedCount"]);
+      Alcotest.(check (list (float 0.))) "fleet latencies" [78.; 12.]
+        (List.map (fun field -> stats |> member field |> to_float) ["totalMs"; "maxMs"]);
       Alcotest.(check string) "probe kind FRESH" "FRESH"
         (snap |> member "probeState" |> member "kind" |> to_string);
       Alcotest.(check string) "shimParity matched buildIdentity" "abc123def"

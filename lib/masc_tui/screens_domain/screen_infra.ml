@@ -1570,6 +1570,12 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
               else if settled = 0 then Say.resolve lang (Say.make ~ko:"보류" ~en:"deferred")
               else Printf.sprintf "%d/%d" m.failures settled
             in
+            let text =
+              match m.coverage with
+              | All_recorded -> text
+              | Attributed_only ->
+                  Say.resolve lang (Say.make ~ko:"일부" ~en:"part") ^ " " ^ text
+            in
             if m.failures = 0 then
               Table.text_cell ~fg:(Color.of_rgb theme.text_muted) text
             else Table.text_cell ~fg:(Color.of_rgb theme.status_attention) ~attrs:Attr.bold text

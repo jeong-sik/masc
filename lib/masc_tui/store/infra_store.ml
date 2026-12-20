@@ -132,10 +132,13 @@ let empty_code_state =
     git_scroll_offset = 0;
   }
 
+type probe_mark = { measured : float; previous : bool }
+
 type sandbox_request = {
   sent_at : Clock.Mono.t;
   dataset_changed : bool;
   check_binding : bool;
+  discarded : probe_mark option;
 }
 
 type keeper_sandbox_read = {
@@ -398,17 +401,25 @@ let inventory_is_previous t =
 
 type probe_order = Earlier | Same_failed | Same_current | Later | Undated
 
-let named_probe_order probe inventory =
+let probe_mark inventory =
+  let probe = inventory.snapshot.probe_state in
+  { measured = measured_at probe; previous = previous_probe probe }
+
+let named_probe_order probe mark =
   match probe with
   | None -> Undated
   | Some named ->
-      let fleet = inventory.snapshot.probe_state in
       (* A failed refresh retains the last successful timestamp. *)
-      let order = Float.compare (measured_at named) (measured_at fleet) in
+      let order = Float.compare (measured_at named) mark.measured in
       if order < 0 then Earlier
       else if order > 0 then Later
-      else if previous_probe fleet then Same_failed
+      else if mark.previous then Same_failed
       else Same_current
+
+let superseded mark (reply : Wire_infra.keeper_sandbox_response) =
+  match named_probe_order reply.probe_state mark with
+  | Earlier | Same_failed -> true
+  | Same_current | Later | Undated -> false
 
 (* Only the measured timestamp can give a list row priority over an
    independent named observation. Pending and failed reads can retain
@@ -421,7 +432,8 @@ let named_observation ~keeper t =
       | None -> None
       | Some (reply, _) ->
           let order =
-            Option.fold ~none:Undated ~some:(named_probe_order reply.probe_state)
+            Option.fold ~none:Undated
+              ~some:(fun inventory -> named_probe_order reply.probe_state (probe_mark inventory))
               (Observed.to_option t.sandboxes)
           in
           match order with
@@ -553,7 +565,7 @@ let same_binding a b =
       false
 
 let matches_inventory inventory (response : Wire_infra.keeper_sandbox_response) =
-  named_probe_order response.probe_state inventory = Later
+  named_probe_order response.probe_state (probe_mark inventory) = Later
   || Option.exists
        (fun (_, row) -> same_binding response.sandbox row)
        (Hashtbl.find_opt inventory.by_keeper response.keeper)
@@ -616,15 +628,24 @@ let discard_sandbox_inventory t =
     match Observed.to_option t.sandboxes with
     | None -> t.keeper_sandboxes
     | Some inventory ->
+        let mark = probe_mark inventory in
+        (* A reply already in flight can still belong to this measurement.
+           Preserve the ordering evidence without retaining fleet data. *)
+        let remember request =
+          match request.discarded with
+          | Some prev when prev.measured > mark.measured
+                      || (Float.equal prev.measured mark.measured && prev.previous) -> request
+          | None | Some _ -> { request with discarded = Some mark }
+        in
         String_map.map
           (fun read ->
-            match keeper_sandbox_detail read with
-            | None -> read
-            | Some (reply, _) ->
-                match named_probe_order reply.probe_state inventory with
-                | Earlier | Same_failed ->
-                    { read with observation = invalidate_sandbox_observation read.observation }
-                | Same_current | Later | Undated -> read)
+            let observation =
+              match keeper_sandbox_detail read with
+              | Some (reply, _) when superseded mark reply ->
+                  invalidate_sandbox_observation read.observation
+              | None | Some _ -> read.observation
+            in
+            { read with observation; pending = Option.map remember read.pending })
           t.keeper_sandboxes
   in
   { t with sandboxes = Observed.unreported; keeper_sandboxes }
@@ -683,9 +704,14 @@ let set_keeper_sandbox ~keeper ?(retain_detail = false) observation t =
       | (Some _ | None), (Observed.Value _ | Observed.Absent | Observed.Unreported
         | Observed.Loading _ | Observed.Failed _) -> observation
   in
+  let invalidate request =
+    request.dataset_changed
+    || (match request.discarded, Observed.to_option checked with
+        | Some mark, Some reply -> superseded mark reply
+        | None, _ | Some _, None -> false)
+  in
   let observation =
-    if Option.exists (fun r -> r.dataset_changed) read.pending then
-      invalidate_sandbox_observation checked
+    if Option.exists invalidate read.pending then invalidate_sandbox_observation checked
     else checked
   in
   let retained =
@@ -698,7 +724,7 @@ let request_keeper_sandbox ~keeper ~now t =
   let read = keeper_sandbox_read_for ~keeper t in
   if Option.is_some read.pending then t
   else
-    let pending = Some { sent_at = now; dataset_changed = false; check_binding = false } in
+    let pending = Some { sent_at = now; dataset_changed = false; check_binding = false; discarded = None } in
     update_keeper_sandbox_read ~keeper { read with pending } t
 
 let detach_keeper_sandbox_reads t =

@@ -10964,10 +10964,22 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
   let current_lost, _ = settle current no_route in
   Alcotest.(check bool) "an independent newer named observation survives route loss" false
     (retained current_lost);
-  let later, _ = detail failed_after
-    (Wire_infra.Keeper_sandbox_found
+  let newest =
+    Wire_infra.Keeper_sandbox_found
       { keeper = "alpha"; probe_state = Some (Wire_infra.Probe_fresh 40.);
-        sandbox = Wire_infra.Sandbox_docker row }) in
+        sandbox = Wire_infra.Sandbox_docker row }
+  in
+  List.iter (fun status ->
+    let lost, _ = settle failed_before
+        (Msg.Reply_sandboxes (Error (Msg.Http_error { status; body = ""; api_error = None })))
+    in
+    let late, _ = detail lost same_assignment in
+    Alcotest.(check bool) "route loss cannot revive a pending reading of the failed probe"
+      true (retained late);
+    let fresh, _ = detail lost newest in
+    Alcotest.(check bool) "a newer reading stays current even across route loss"
+      false (retained fresh)) [404; 403];
+  let later, _ = detail failed_after newest in
   Alcotest.(check bool) "a later measurement supersedes the old probe error" false
     (retained later);
   let not_found = Wire_infra.Keeper_sandbox_not_found { keeper = "alpha"; message = "old" } in

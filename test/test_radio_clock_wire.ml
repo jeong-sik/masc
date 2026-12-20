@@ -132,7 +132,7 @@ let verify_shadow () =
     let verdict = W.assess request ~recorded ~observed ~evidence in
     Alcotest.(check bool) name true (verdict = expected)
   in
-  let plain = { started = M_other; cut = false; asked_ahead = false; crosses_minute = false } in
+  let plain = { started = M_other; cut = false; asked_ahead = false; timed_deadline = false } in
   let id = { plain with started = M_id } in
   let due = set [ ("occurrence", notice 5 true) ] in
   compare "false agreement" quiet A_queue A_queue plain (Drift A_song);
@@ -154,9 +154,21 @@ let verify_shadow () =
   compare "no question" weather A_report A_song plain Unexplained;
   compare "question asked in advance" weather A_report A_song { plain with asked_ahead = true }
     (Explained (Report_waits, []));
+  compare "a timed deadline alone cannot explain a song that fits"
+    weather A_report A_song { plain with timed_deadline = true } Unexplained;
+  let minute = { plain with timed_deadline = true } in
+  List.iter (fun length ->
+    compare "missing or fitting song cannot exceed the minute"
+      (set [ ("report", `Int 40); ("song", length) ]) A_report A_song minute Unexplained)
+    [ `Null; `Int 300 ];
+  compare "one second over" (set [ ("report", `Int 40); ("song", `Int 301) ])
+    A_report A_song minute (Explained (Free_timed_minute, []));
+  compare "queue playback cannot claim song overrun" quiet A_song A_queue minute Unexplained;
+  compare "reading beyond the minute" (set [ ("part", `Int max_int); ("song", `Null) ])
+    A_ambience A_read minute (Explained (Free_timed_minute, []));
   let tight = set [ ("left", `Int 10) ] in
   compare "slot end" tight A_ambience A_song plain Unexplained;
-  compare "timed minute" tight A_ambience A_song { plain with crosses_minute = true }
+  compare "timed minute" tight A_ambience A_song { plain with timed_deadline = true }
     (Explained (Free_timed_minute, []))
 
 let () =

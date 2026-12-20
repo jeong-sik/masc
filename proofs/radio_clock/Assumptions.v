@@ -33,3 +33,5 @@ Print Assumptions explanations_distinct.
 Print Assumptions cut_requires_music.
 Print Assumptions report_requires_window.
 Print Assumptions paid_due_is_not_free.
+Print Assumptions crosses_minute_iff.
+Print Assumptions untimed_free_row_requires_overrun.

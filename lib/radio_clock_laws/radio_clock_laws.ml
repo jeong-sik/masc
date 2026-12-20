@@ -295,7 +295,7 @@ type material =
 | M_news
 
 type observation = { started : material; cut : bool; asked_ahead : bool;
-                     crosses_minute : bool }
+                     timed_deadline : bool }
 
 type reason =
 | Notice_fills
@@ -353,6 +353,30 @@ let holds = function
 | A_song -> false
 | A_news -> false
 | A_read -> false
+
+(** val aired_length : world -> action -> int option **)
+
+let aired_length w = function
+| A_continue -> None
+| A_stop -> None
+| A_silence -> None
+| A_ambience -> None
+| A_opening -> None
+| A_timed -> None
+| A_queue -> None
+| A_panel -> None
+| A_report -> None
+| A_song -> w.w_song
+| A_news -> None
+| A_read -> w.w_part
+
+(** val crosses_minute : world -> observation -> action -> bool **)
+
+let crosses_minute w obs aired =
+  (&&) obs.timed_deadline
+    (match aired_length w aired with
+     | Some seconds -> negb ((<=) seconds w.w_left)
+     | None -> false)
 
 (** val describes :
     minute_due -> world -> observation -> action -> action -> reason -> bool **)
@@ -448,22 +472,22 @@ let describes minute0 w obs aired candidate row =
       | A_read -> false)
    | Free_timed_minute ->
      (match candidate with
-      | A_continue -> (&&) obs.crosses_minute fill_or_hold
-      | A_stop -> (&&) obs.crosses_minute fill_or_hold
-      | A_silence -> (&&) obs.crosses_minute fill_or_hold
-      | A_ambience -> (&&) obs.crosses_minute fill_or_hold
-      | A_opening -> (&&) obs.crosses_minute fill_or_hold
+      | A_continue -> (&&) (crosses_minute w obs aired) fill_or_hold
+      | A_stop -> (&&) (crosses_minute w obs aired) fill_or_hold
+      | A_silence -> (&&) (crosses_minute w obs aired) fill_or_hold
+      | A_ambience -> (&&) (crosses_minute w obs aired) fill_or_hold
+      | A_opening -> (&&) (crosses_minute w obs aired) fill_or_hold
       | A_timed ->
         (match minute0 with
-         | MD_none -> (&&) obs.crosses_minute fill_or_hold
+         | MD_none -> (&&) (crosses_minute w obs aired) fill_or_hold
          | MD_notice -> true
-         | MD_paid -> (&&) obs.crosses_minute fill_or_hold)
-      | A_queue -> (&&) obs.crosses_minute fill_or_hold
-      | A_panel -> (&&) obs.crosses_minute fill_or_hold
-      | A_report -> (&&) obs.crosses_minute fill_or_hold
-      | A_song -> (&&) obs.crosses_minute fill_or_hold
-      | A_news -> (&&) obs.crosses_minute fill_or_hold
-      | A_read -> (&&) obs.crosses_minute fill_or_hold)
+         | MD_paid -> (&&) (crosses_minute w obs aired) fill_or_hold)
+      | A_queue -> (&&) (crosses_minute w obs aired) fill_or_hold
+      | A_panel -> (&&) (crosses_minute w obs aired) fill_or_hold
+      | A_report -> (&&) (crosses_minute w obs aired) fill_or_hold
+      | A_song -> (&&) (crosses_minute w obs aired) fill_or_hold
+      | A_news -> (&&) (crosses_minute w obs aired) fill_or_hold
+      | A_read -> (&&) (crosses_minute w obs aired) fill_or_hold)
    | Reserve_deferred ->
      (match aired with
       | A_continue -> false

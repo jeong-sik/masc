@@ -510,7 +510,7 @@ Record observation := {
   started : material;
   cut : bool;
   asked_ahead : bool;
-  crosses_minute : bool
+  timed_deadline : bool
 }.
 
 Inductive reason :=
@@ -534,6 +534,28 @@ Definition fills a :=
 Definition holds a :=
   match a with A_ambience | A_silence => true | _ => false end.
 
+Definition aired_length (w : world) (aired : action) : option nat :=
+  match aired with A_song => w_song w | A_read => w_part w | _ => None end.
+
+Definition crosses_minute (w : world) (obs : observation) aired :=
+  timed_deadline obs &&
+  match aired_length w aired with
+  | None => false
+  | Some seconds => negb (Nat.leb seconds (w_left w))
+  end.
+
+Theorem crosses_minute_iff w obs aired :
+  crosses_minute w obs aired = true <->
+  timed_deadline obs = true /\ exists n, aired_length w aired = Some n /\ w_left w < n.
+Proof.
+  unfold crosses_minute. rewrite andb_true_iff.
+  destruct (aired_length w aired) as [n|].
+  - rewrite negb_true_iff, Nat.leb_gt.
+    split; [intros [D H]; split; [exact D|exists n; auto] |
+            intros [D [k [E H]]]; injection E as E; subst; auto].
+  - split; [intros [_ E]|intros [_ [k [E _]]]]; discriminate.
+Qed.
+
 Definition describes (minute : minute_due) (w : world) (obs : observation)
     (aired candidate : action) (row : reason) :=
   let notice := match aired, started obs with A_timed, M_id => true | _, _ => false end in
@@ -555,7 +577,7 @@ Definition describes (minute : minute_due) (w : world) (obs : observation)
   | Free_timed_minute =>
       match candidate, minute with
       | A_timed, MD_notice => true
-      | _, _ => crosses_minute obs && fill_or_hold
+      | _, _ => crosses_minute w obs aired && fill_or_hold
       end
   | Reserve_deferred =>
       match aired, candidate with A_silence, A_song => true | _, _ => false end
@@ -661,5 +683,15 @@ Theorem paid_due_is_not_free served w obs aired :
   ~ In Free_timed_minute (explanations served w obs aired A_timed).
 Proof.
   intro D. rewrite explanations_iff, D. unfold describes.
-  destruct (crosses_minute obs); discriminate.
+  destruct (crosses_minute w obs aired); discriminate.
+Qed.
+
+Theorem untimed_free_row_requires_overrun served w obs aired candidate :
+  In Free_timed_minute (explanations served w obs aired candidate) ->
+  candidate <> A_timed ->
+  timed_deadline obs = true /\ exists n, aired_length w aired = Some n /\ w_left w < n.
+Proof.
+  rewrite explanations_iff. unfold describes.
+  intros H N. apply crosses_minute_iff.
+  destruct candidate; try contradiction; apply andb_true_iff in H; exact (proj1 H).
 Qed.

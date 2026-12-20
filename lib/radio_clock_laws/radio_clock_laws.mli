@@ -109,7 +109,7 @@ type material =
 | M_news
 
 type observation = { started : material; cut : bool; asked_ahead : bool;
-                     crosses_minute : bool }
+                     timed_deadline : bool }
 
 type reason =
 | Notice_fills
@@ -136,6 +136,10 @@ val all_reasons : reason list
 val fills : action -> bool
 
 val holds : action -> bool
+
+val aired_length : world -> action -> int option
+
+val crosses_minute : world -> observation -> action -> bool
 
 val describes :
   minute_due -> world -> observation -> action -> action -> reason -> bool

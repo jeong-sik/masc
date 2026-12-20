@@ -3,40 +3,7 @@ module Arg = Schema.Arg
 module Relay = Graphql_relay_connection
 open Result.Syntax
 
-type source =
-  | Mas_connector
-  | Mas_fork_walk
-  | Mas_patchbay_addon
-  | Mas_hitl
-  | Mas_system_log
-[@@deriving enumerate]
-
-let source_name = function
-  | Mas_connector -> "CONNECTOR"
-  | Mas_fork_walk -> "FORK_WALK"
-  | Mas_patchbay_addon -> "PATCHBAY_ADDON"
-  | Mas_hitl -> "HITL"
-  | Mas_system_log -> "SYSTEM_LOG"
-
-let source_rank = function
-  | Mas_connector -> 0
-  | Mas_fork_walk -> 1
-  | Mas_patchbay_addon -> 2
-  | Mas_hitl -> 3
-  | Mas_system_log -> 4
-
-type severity =
-  | Mal_debug
-  | Mal_info
-  | Mal_warn
-  | Mal_error
-[@@deriving enumerate]
-
-let severity_name = function
-  | Mal_debug -> "DEBUG"
-  | Mal_info -> "INFO"
-  | Mal_warn -> "WARN"
-  | Mal_error -> "ERROR"
+include Graphql_activity_page
 
 type fork_view =
   | Kfv_recent
@@ -50,113 +17,6 @@ let fork_view_name = function
 let fork_report_view = function
   | Kfv_recent -> Keeper_fork_report.Recent
   | Kfv_outstanding -> Keeper_fork_report.Outstanding
-
-type entry =
-  { mae_entry_id : string
-  ; mae_source : source
-  ; mae_severity : severity
-  ; mae_observed_at : float
-  ; mae_keeper : string option
-  ; mae_title : string
-  ; mae_detail_code : string option
-  ; mae_correlation_id : string option
-  ; mae_route_href : string option
-  ; mae_fields_json : string
-  }
-
-type cursor =
-  { c_observed_at : float
-  ; c_source_rank : int
-  ; c_entry_id : string
-  }
-
-let cursor_of_entry e =
-  { c_observed_at = e.mae_observed_at
-  ; c_source_rank = source_rank e.mae_source
-  ; c_entry_id = e.mae_entry_id
-  }
-
-let compare_keys_desc at_a rank_a id_a at_b rank_b id_b =
-  match Float.compare at_b at_a with
-  | 0 -> (
-      match Int.compare rank_a rank_b with
-      | 0 -> String.compare id_b id_a
-      | order -> order)
-  | order -> order
-
-let compare_entry_desc a b =
-  compare_keys_desc a.mae_observed_at (source_rank a.mae_source) a.mae_entry_id
-    b.mae_observed_at (source_rank b.mae_source) b.mae_entry_id
-
-let compare_cursor a b =
-  compare_keys_desc a.c_observed_at a.c_source_rank a.c_entry_id
-    b.c_observed_at b.c_source_rank b.c_entry_id
-
-let invalid_cursor = "invalid mergedActivityConnection cursor"
-
-let decode_key ~timestamp raw =
-  let separator start =
-    match String.index_from_opt raw start ':' with
-    | None -> Error invalid_cursor
-    | Some at -> Ok at
-  in
-  let* first = separator 0 in
-  let* second = separator (first + 1) in
-  let* c_observed_at = timestamp (String.sub raw 0 first) in
-  let rank = String.sub raw (first + 1) (second - first - 1) in
-  let c_entry_id = String.sub raw (second + 1) (String.length raw - second - 1) in
-  match int_of_string_opt rank with
-  | Some c_source_rank
-    when String.equal (Int.to_string c_source_rank) rank
-         && List.exists (fun s -> source_rank s = c_source_rank) all_of_source
-         && not (String.equal c_entry_id "") ->
-      Ok { c_observed_at; c_source_rank; c_entry_id }
-  | Some _ | None -> Error invalid_cursor
-
-let cursor_codec : cursor Relay.key_codec =
-  { prefix = "mergedActivity"
-  ; encode_key =
-      (fun c ->
-        Relay.encode_float_bits_hex c.c_observed_at ^ ":"
-        ^ Int.to_string c.c_source_rank ^ ":" ^ c.c_entry_id)
-  ; decode_key = decode_key ~timestamp:Relay.decode_float_bits_hex
-  ; equal_key = (fun a b -> compare_cursor a b = 0)
-  ; compare_key = compare_cursor
-  }
-
-let encode_cursor e = Relay.encode_key_cursor cursor_codec (cursor_of_entry e)
-
-(* Existing dashboard pages can hold an anchor issued before the Relay
-   migration. Accept exactly the old encoder's unpadded lowercase bits. *)
-let legacy_prefix = "v1:"
-
-let decode_legacy_cursor raw =
-  let timestamp hex =
-    match Int64.of_string_opt ("0x" ^ hex) with
-    | Some bits when String.equal hex (Printf.sprintf "%Lx" bits) ->
-        let t = Int64.float_of_bits bits in
-        if Float.is_finite t then Ok t else Error invalid_cursor
-    | Some _ | None -> Error invalid_cursor
-  in
-  let start = String.length legacy_prefix in
-  decode_key ~timestamp (String.sub raw start (String.length raw - start))
-
-let decode_cursor raw =
-  if String.starts_with ~prefix:legacy_prefix raw then decode_legacy_cursor raw
-  else Relay.decode_key_cursor cursor_codec raw
-
-let prepare_page ?(first = 80) ?after () =
-  let* after =
-    match after with
-    | Some raw when String.starts_with ~prefix:legacy_prefix raw ->
-        let* key = decode_legacy_cursor raw in
-        Ok (Some (Relay.encode_key_cursor cursor_codec key))
-    | None | Some _ -> Ok after
-  in
-  let* selection =
-    Relay.prepare_keyset ~codec:cursor_codec ~first:(min first 200) ?after ()
-  in
-  Ok (Relay.apply_keyset selection ~key_of:cursor_of_entry)
 
 type authorized =
   { config : Workspace.config
@@ -368,9 +228,6 @@ let activity_entry_of_json json : entry option =
       let receipt_id = opt_string "receipt_id" json in
       let http_status = opt_int "http_status" json in
       let is_webhook = String.equal service "webhook" in
-      let mae_source =
-        if is_webhook then Mas_patchbay_addon else Mas_connector
-      in
       let mae_title =
         if is_webhook then
           match installation with
@@ -403,8 +260,7 @@ let activity_entry_of_json json : entry option =
              ])
       in
       Some
-        { mae_entry_id = (if is_webhook then "wh:" else "conn:") ^ id
-        ; mae_source
+        { mae_identity = (if is_webhook then Webhook_receipt id else Connector_receipt id)
         ; mae_severity = severity_of_activity_state state
         ; mae_observed_at = ts
         ; mae_keeper = keeper
@@ -435,8 +291,7 @@ let settlement_entry_of_json json : entry option =
              ])
       in
       Some
-        { mae_entry_id = "hitl:" ^ id
-        ; mae_source = Mas_hitl
+        { mae_identity = Settlement_id id
         ; mae_severity = severity_of_settlement outcome
         ; mae_observed_at = ts
         ; mae_keeper = keeper
@@ -498,8 +353,7 @@ let fork_entry_of_row ~keeper (row : fork_row_view) : entry =
          ; Option.map (fun v -> ("installation", `String v)) row.kfr_installation
          ])
   in
-  { mae_entry_id = Printf.sprintf "fork:%s:%s" keeper row.kfr_fork_id
-  ; mae_source = Mas_fork_walk
+  { mae_identity = Fork_id (keeper ^ ":" ^ row.kfr_fork_id)
   ; mae_severity = severity_of_fork_result row.kfr_result
   ; mae_observed_at = observed_at
   ; mae_keeper = Some keeper
@@ -532,8 +386,7 @@ let log_entry_of_ring (e : Log.Ring.entry) : entry option =
         else Printf.sprintf "[%s] %s" e.module_name e.message
       in
       Some
-        { mae_entry_id = "log:" ^ string_of_int e.seq
-        ; mae_source = Mas_system_log
+        { mae_identity = Log_sequence e.seq
         ; mae_severity = severity_of_log_level e.level
         ; mae_observed_at = observed_at
         ; mae_keeper = e.keeper_name
@@ -691,7 +544,7 @@ let count_by_source entries =
     (fun s ->
       let count =
         List.fold_left
-          (fun acc e -> if e.mae_source = s then acc + 1 else acc)
+          (fun acc e -> if source e.mae_identity = s then acc + 1 else acc)
           0 entries
       in
       { msc_source = s; msc_count = count })
@@ -763,7 +616,7 @@ let read_merged_activity ~(auth : authorized) ~first ~after ~sources ~keeper
                 add_degraded "external_activity:window_truncated";
               opt_list "entries" json
               |> List.filter_map activity_entry_of_json
-              |> List.filter (fun e -> wants e.mae_source)
+              |> List.filter (fun e -> wants (source e.mae_identity))
               |> add_entries);
         if need_hitl && readers <> [] then (
           match
@@ -820,7 +673,6 @@ let read_merged_activity ~(auth : authorized) ~first ~after ~sources ~keeper
         let filtered =
           !entries
           |> List.filter (matches_filters ~keeper_filter ~search_filter)
-          |> List.sort compare_entry_desc
         in
         let counts = count_by_source filtered in
         { mc_generated_at = Time_compat.now ()
@@ -873,11 +725,11 @@ let make_fields (type ctx) ~page_info_typ
         [ Schema.field "entryId"
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
-            ~resolve:(fun _ (e : entry) -> e.mae_entry_id)
+            ~resolve:(fun _ (e : entry) -> entry_id e.mae_identity)
         ; Schema.field "source"
             ~typ:(Schema.non_null source_typ)
             ~args:Arg.[]
-            ~resolve:(fun _ (e : entry) -> e.mae_source)
+            ~resolve:(fun _ (e : entry) -> source e.mae_identity)
         ; Schema.field "severity"
             ~typ:(Schema.non_null severity_typ)
             ~args:Arg.[]

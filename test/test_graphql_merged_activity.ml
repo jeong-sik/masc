@@ -60,8 +60,7 @@ let extension_code err =
       None
 
 let sample : Graphql_merged_activity.entry =
-    { mae_entry_id = "conn:abc:123"
-    ; mae_source = Mas_connector
+    { mae_identity = Connector_receipt "abc:123"
     ; mae_severity = Mal_info
     ; mae_observed_at = 1_760_000_000.25
     ; mae_keeper = Some "sangsu"
@@ -76,8 +75,9 @@ let test_cursor_roundtrip_and_invalid () =
   let encoded = Graphql_merged_activity.encode_cursor sample in
   (match Graphql_merged_activity.decode_cursor encoded with
    | Ok c ->
-       Alcotest.(check string) "entry id preserved" "conn:abc:123" c.c_entry_id;
-       Alcotest.(check int) "rank preserved" 0 c.c_source_rank;
+       Alcotest.(check string) "entry id preserved" "conn:abc:123"
+         (Graphql_merged_activity.entry_id c.c_identity);
+       Alcotest.(check bool) "source preserved" true (c.c_identity = sample.mae_identity);
        Alcotest.(check (float 0.0001))
          "timestamp preserved" 1_760_000_000.25 c.c_observed_at
    | Error msg -> Alcotest.failf "expected valid cursor, got error: %s" msg);
@@ -96,18 +96,24 @@ let test_cursor_roundtrip_and_invalid () =
     ; "v1:0:00:conn:1"
     ; "v1:0:0:"
     ; "v1:0:5:conn:1"
+    ; "v1:0:0:log:1"
+    ; "v1:0:4:log:+1"
+    ; "v1:0:4:log:01"
+    ; "v1:0:4:log:-1"
     ; "v1:7ff0000000000000:0:conn:1"
     ; Base64.encode_string "mergedActivity:8000000000000000:1:fork:1"
     ; Base64.encode_string "mergedActivity:0000000000000000:01:fork:1"
     ; Base64.encode_string "other:0000000000000000:1:fork:1"
+    ; Base64.encode_string "mergedActivity:v3:0000000000000000:4:log:99"
+    ; Base64.encode_string "mergedActivity:v2:0000000000000000:4:log:01"
     ]
 
 let test_page_anchor_and_zero () =
   let open Graphql_merged_activity in
-  let head = { sample with mae_observed_at = 0.; mae_entry_id = "conn:z" } in
+  let head = { sample with mae_observed_at = 0.; mae_identity = Connector_receipt "z" } in
   let anchor = { sample with mae_observed_at = 0. } in
-  let fork = { anchor with mae_source = Mas_fork_walk; mae_entry_id = "fork:k:a" } in
-  let older = { head with mae_observed_at = -1.; mae_entry_id = "conn:older" } in
+  let fork = { anchor with mae_identity = Fork_id "k:a" } in
+  let older = { head with mae_observed_at = -1.; mae_identity = Connector_receipt "older" } in
   let items = List.sort compare_entry_desc [ older; anchor; head; fork ] in
   let select ?after first rows =
     match prepare_page ~first ?after () with
@@ -131,12 +137,43 @@ let test_page_anchor_and_zero () =
           let next = select ~after 1 rows in
           Alcotest.(check int) "total before slicing" (List.length rows) next.total_count;
           Alcotest.(check (list string)) "tied timestamp survives anchor eviction"
-            [ fork.mae_entry_id ]
-            (List.map (fun e -> e.Graphql_relay_connection.node.mae_entry_id) next.edges);
+            [ entry_id fork.mae_identity ]
+            (List.map (fun e -> entry_id e.Graphql_relay_connection.node.mae_identity) next.edges);
           Alcotest.(check bool) "page before" true next.page_info.has_previous_page;
           Alcotest.(check bool) "page after" true next.page_info.has_next_page)
         [ items; [ head; fork; older ] ])
     [ encode_cursor anchor; "v1:0:0:conn:abc:123" ]
+
+let test_log_sequence_order () =
+  let open Graphql_merged_activity in
+  let log seq = { sample with mae_observed_at = 0.; mae_identity = Log_sequence seq } in
+  let snapshot = List.map log [ 100; 9; 12; 99; 2; 101 ] in
+  let read ?after n rows =
+    match prepare_page ~first:n ?after () with
+    | Ok select -> select rows
+    | Error msg -> Alcotest.fail msg
+  in
+  let ids (page : entry Graphql_relay_connection.connection) =
+    List.map (fun edge -> entry_id edge.Graphql_relay_connection.node.mae_identity) page.edges
+  in
+  let first = read 2 snapshot in
+  Alcotest.(check (list string)) "log sequence, newest first"
+    [ "log:101"; "log:100" ] (ids first);
+  let evicted = List.map log [ 101; 9; 12; 99; 2 ] in
+  let after = Option.get first.page_info.end_cursor in
+  Alcotest.(check (list string)) "numeric anchor evicted"
+    [ "log:99"; "log:12"; "log:9"; "log:2" ] (ids (read ~after 6 evicted));
+  let tagged_anchor = "v1:0:4:log:99" in
+  let initial_relay = Base64.encode_string "mergedActivity:0000000000000000:4:log:99" in
+  let legacy = read ~after:tagged_anchor 2 snapshot in
+  Alcotest.(check (list string)) "untagged Relay anchors keep lexical order"
+    (ids legacy) (ids (read ~after:initial_relay 2 snapshot));
+  Alcotest.(check (list string)) "in-flight lexical page"
+    [ "log:9"; "log:2" ] (ids legacy);
+  let after = Option.get legacy.page_info.end_cursor in
+  let changed = List.map log [ 9; 101; 99; 100; 12 ] in
+  Alcotest.(check (list string)) "opaque continuation keeps the legacy order"
+    [ "log:12"; "log:101"; "log:100" ] (ids (read ~after 6 changed))
 
 let test_empty_workspace_creates_no_store_and_reports_authz () =
   with_workspace @@ fun ~base_path ~config ->
@@ -329,6 +366,8 @@ let () =
             test_cursor_roundtrip_and_invalid
         ; Alcotest.test_case "tied and evicted anchors, old cursors, zero pages" `Quick
             test_page_anchor_and_zero
+        ; Alcotest.test_case "log order through fresh and v1 continuations" `Quick
+            test_log_sequence_order
         ; Alcotest.test_case "empty workspace and authz boundaries" `Quick
             test_empty_workspace_creates_no_store_and_reports_authz
         ; Alcotest.test_case "authoritative tool boundary classification"

@@ -19,24 +19,7 @@
     Non-[Node] object types avoid bare [id] fields so Relay store normalization
     never collides. *)
 
-type source =
-  | Mas_connector
-  | Mas_fork_walk
-  | Mas_patchbay_addon
-  | Mas_hitl
-  | Mas_system_log
-[@@deriving enumerate]
-
-val source_name : source -> string
-
-type severity =
-  | Mal_debug
-  | Mal_info
-  | Mal_warn
-  | Mal_error
-[@@deriving enumerate]
-
-val severity_name : severity -> string
+include module type of struct include Graphql_activity_page end
 
 type fork_view =
   | Kfv_recent
@@ -44,38 +27,6 @@ type fork_view =
 [@@deriving enumerate]
 
 val fork_view_name : fork_view -> string
-
-type entry =
-  { mae_entry_id : string
-  ; mae_source : source
-  ; mae_severity : severity
-  ; mae_observed_at : float
-  ; mae_keeper : string option
-  ; mae_title : string
-  ; mae_detail_code : string option
-  ; mae_correlation_id : string option
-  ; mae_route_href : string option
-  ; mae_fields_json : string
-  }
-
-type cursor =
-  { c_observed_at : float
-  ; c_source_rank : int
-  ; c_entry_id : string
-  }
-
-val encode_cursor : entry -> string
-val decode_cursor : string -> (cursor, string) result
-
-val compare_entry_desc : entry -> entry -> int
-
-val prepare_page :
-  ?first:int -> ?after:string -> unit ->
-  (entry list -> entry Graphql_relay_connection.connection, string) result
-(** Validate the request before opening any stores. The returned function
-    expects a snapshot sorted by [compare_entry_desc] with a unique key
-    (timestamp, source, entry id) for every entry. Existing v1 anchors and
-    opaque Relay cursors are accepted. *)
 
 type authorized =
   { config : Workspace.config

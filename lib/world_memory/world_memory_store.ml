@@ -63,26 +63,19 @@ type presence =
   | Present
   | Unreadable of string
 
-(* A missing path, or a database that was created and never written, is
-   [Absent]. A path that cannot be looked at, or is not a plain file, is
-   [Unreadable]: it must not read as an empty world. *)
+(* A database may have data in its journal before the first checkpoint. *)
+let has_data path file =
+  Sqlite_database_file.size file > 0
+  || regular_nonempty_file (path ^ "-wal")
+  || regular_nonempty_file (path ^ "-journal")
+;;
+
 let presence ~base_path =
   let path = db_path ~base_path in
-  match Unix.lstat path with
-  | st ->
-    (match st.Unix.st_kind with
-     | Unix.S_REG ->
-       if st.Unix.st_size > 0
-          || regular_nonempty_file (path ^ "-wal")
-          || regular_nonempty_file (path ^ "-journal")
-       then Present
-       else Absent
-     | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO
-     | Unix.S_SOCK ->
-       Unreadable (path ^ " is not a regular file"))
-  | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> Absent
-  | exception Unix.Unix_error (err, _, _) ->
-    Unreadable (Printf.sprintf "%s: %s" path (Unix.error_message err))
+  match Sqlite_database_file.inspect ~follow:false path with
+  | Ok (Some file) when has_data path file -> Present
+  | Ok (Some _ | None) -> Absent
+  | Error detail -> Unreadable detail
 ;;
 
 let exists ~base_path =
@@ -139,6 +132,11 @@ let schema_table_present db table =
 ;;
 
 let schema_initialized db = schema_table_present db "world_memory_fts"
+
+let require_schema db =
+  let* ready = schema_initialized db in
+  if ready then Ok () else Error (Invalid_state "world memory schema is not initialized")
+;;
 
 let ensure_change_evidence_table db =
   let* exists = schema_table_present db "world_change_evidence" in
@@ -317,15 +315,11 @@ let ensure_fact_history_storage_in_tx db =
       ) WITHOUT ROWID;|}
 ;;
 
-let write_generation_counter = Atomic.make 0
-let write_generation () = Atomic.get write_generation_counter
-
 let with_write_tx db f =
   let* () = exec_ok db "begin immediate" "BEGIN IMMEDIATE;" in
   match f db with
   | Ok v ->
     let* () = exec_ok db "commit" "COMMIT;" in
-    Atomic.incr write_generation_counter;
     Ok v
   | Error err ->
     ignore (Sqlite3.exec db "ROLLBACK;" : Sqlite3.Rc.t);
@@ -464,19 +458,17 @@ let open_db ~create_if_missing ~base_path f =
   let path = db_path ~base_path in
   if not create_if_missing
   then (
-    if not (exists ~base_path)
-    then Ok None
-    else (
+    match presence ~base_path with
+    | Absent -> Ok None
+    | Unreadable detail -> Error (Db_unavailable detail)
+    | Present -> (
       match Sqlite_file.open_reader (Sqlite_file.Owned sqlite_journal) path with
       | Error detail -> Error (Db_unavailable detail)
       | Ok db ->
         with_db db (fun db ->
-          let* ready = schema_initialized db in
-          if not ready
-          then Ok None
-          else
-            let* v = f db in
-            Ok (Some v))))
+          let* () = require_schema db in
+          let* v = f db in
+          Ok (Some v))))
   else (
     let dir = Filename.dirname path in
     match Fs_compat.mkdir_p dir with
@@ -1442,15 +1434,27 @@ let read_change_log ~base_path ~since_seq ~limit =
   read_change_page ~base_path ~page:(After since_seq) ~limit
 ;;
 
-let read_history_snapshot ~base_path ~page ~limit =
-  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-    let* res =
-      open_db ~create_if_missing:false ~base_path (fun db ->
-        with_read_tx db (fun db ->
-          let* snapshot = read_snapshot_on_db ~include_inactive:true db in
-          Ok (snapshot, read_changes_on_db db ~page ~limit)))
+let history_reader ~page ~limit ~project =
+  let cache =
+    Sqlite_read_cache.create ~storage:(Sqlite_file.Owned sqlite_journal)
+      ~capacity:16 ~max_idle_per_path:1 ~configure:ignore
+  in
+  let load db =
+    let* snapshot, changes =
+      with_read_tx db (fun db ->
+        let* () = require_schema db in
+        let* snapshot = read_snapshot_on_db ~include_inactive:true db in
+        Ok (snapshot, read_changes_on_db db ~page ~limit))
     in
-    Ok (Option.value ~default:(empty_consistent_snapshot, Ok ([], 0)) res))
+    Ok (project snapshot changes, Result.is_ok changes)
+  in
+  fun ~base_path ->
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      let path = db_path ~base_path in
+      Sqlite_read_cache.read cache ~path ~follow:false ~present:(has_data path)
+        ~key:() ~valid:(Fun.const true) ~cacheable:snd
+        ~error:(fun detail -> Db_unavailable detail) ~load
+      |> Result.map (Option.map fst))
 ;;
 
 type public_replacement =

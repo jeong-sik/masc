@@ -456,6 +456,13 @@ let test_world_database_presence_tells_unreadable_from_absent () =
     in
     Alcotest.(check string) "no folder" "absent" (presence ());
     let db = Masc.World_memory_store.db_path ~base_path in
+    let parent = Filename.dirname db in
+    close_out (open_out parent);
+    Alcotest.(check string) "invalid parent" "unreadable" (presence ());
+    (match World_store.read_snapshot ~base_path () with
+     | Error (Db_unavailable _) -> ()
+     | Error _ | Ok _ -> Alcotest.fail "blocked world read became an empty snapshot");
+    Sys.remove parent;
     Sys.mkdir (Filename.dirname db) 0o755;
     close_out (open_out db);
     Alcotest.(check string) "a database nothing was written to" "absent" (presence ());
@@ -523,10 +530,16 @@ let test_world_routes_answer_by_database_state () =
         Alcotest.(check string) (label ^ " names the store") "store_unavailable"
           (json |> member "error" |> member "code" |> to_string)
     in
-    check_unavailable "world" (Route.world_json ~config ());
-    check_unavailable "diff"
-      (Route.diff_json ~config ~scope:Route.Scope_world
-         ~range:(Route.Range_window Route.Window_24h) ()))
+    let check_both why =
+      check_unavailable ("world " ^ why) (Route.world_json ~config ());
+      check_unavailable ("diff " ^ why)
+        (Route.diff_json ~config ~scope:Route.Scope_world
+           ~range:(Route.Range_window Route.Window_24h) ())
+    in
+    check_both "invalid file";
+    Sys.rmdir (World_store.db_path ~base_path);
+    change_history_fixture ~base_path "CREATE TABLE unrelated(id INTEGER)";
+    check_both "missing schema")
 
 let world_endpoint ~base_path ?(now = 1000.) range =
   let module Route = Server_dashboard_http_memory_v2 in
@@ -547,6 +560,43 @@ let world_range a b : Server_dashboard_http_memory_v2.diff_range =
 let publish ~base_path ?(scope = "workspace") now claim =
   let fact_id = World.fact_id_of_claim ~scope:(World.scope_of_string scope |> require) ~claim in
   world_write ~base_path ~fact_id ~scope ~now ~actor:"writer" claim
+
+let test_world_view_rechecks_other_connections () = with_base @@ fun base_path ->
+  let module V = Masc.World_memory_view in
+  let read () =
+    match V.read ~base_path |> require_world with
+    | V.Available v -> v
+    | V.Missing -> Alcotest.fail "the existing database was lost"
+  in
+  let first = publish ~base_path 101. "public" in
+  let original = read () in
+  Alcotest.(check bool) "same projection on a warm read" true (original == read ());
+  let second = publish ~base_path ~scope:"keeper:writer" 102. "personal" in
+  let private_added = read () in
+  Alcotest.(check bool) "new private fact stays private"
+    true (List.map (fun (f : World.world_fact) -> f.fact_id) private_added.facts = [first.fact_id]);
+  (match private_added.log with
+   | Log_available { last_committed_seq; committed_changes_count; _ } ->
+     Alcotest.(check int) "new sequence observed" second.updated_seq last_committed_seq;
+     Alcotest.(check int) "only shared changes" 1 committed_changes_count
+   | Log_unavailable _ -> Alcotest.fail "expected a complete change page");
+  let set_kind kind =
+    change_history_fixture ~base_path (Printf.sprintf
+      "UPDATE world_change_log SET kind = '%s' WHERE seq = %d" kind first.updated_seq)
+  in
+  let kind = World.change_event_kind_to_string World.Fact_upserted in
+  set_kind "invalid";
+  let incomplete = read () in
+  (match incomplete.log with
+   | Log_unavailable _ -> ()
+   | Log_available _ -> Alcotest.fail "a broken change row returned the cached log");
+  Alcotest.(check int) "facts still readable" 1 (List.length incomplete.facts);
+  Alcotest.(check bool) "partial answer was not cached" false (incomplete == read ());
+  set_kind kind;
+  match (read ()).log with
+  | Log_available { committed_changes_count; _ } ->
+    Alcotest.(check int) "repaired change page read" 1 committed_changes_count
+  | Log_unavailable _ -> Alcotest.fail "repair remained hidden"
 
 let test_world_balance () = with_base @@ fun base_path ->
   let open Yojson.Safe.Util in
@@ -740,5 +790,7 @@ let () = Alcotest.run "workspace memory ledger view"
         test_world_history_ends_and_writer_are_retained;
       Alcotest.test_case "an unreadable World database is told from an absent one" `Quick
         test_world_database_presence_tells_unreadable_from_absent;
+      Alcotest.test_case "world cache tracks commits and retries partial history" `Quick
+        test_world_view_rechecks_other_connections;
       Alcotest.test_case "the world routes answer by database state" `Quick
         test_world_routes_answer_by_database_state ] ]

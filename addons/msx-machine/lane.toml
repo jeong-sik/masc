@@ -30,3 +30,6 @@ cpus = 1.0
 memory_bytes = 536870912
 pids = 32
 max_reply_bytes = 4194304
+
+[interface]
+presentation = '''{"description":"MSX 실행 환경의 화면·RAM·디스크·저장 슬롯을 관측하고 제어 도구를 제공합니다."}'''

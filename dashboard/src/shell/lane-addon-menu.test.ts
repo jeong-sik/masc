@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { apiGet, resourceCache, sessionEpoch } from '../core'
-import { decodeLaneAddonsPayload } from '../workspaces/runtime/addon-configuration'
+import { resourceCache, sessionEpoch } from '../core'
+import { laneAddonsRelayData } from '../test-support/lane-addons-graphql'
+import { fetchLaneAddonsRelay } from '../workspaces/runtime/lane-addons-relay'
 import {
   LANE_ADDONS_CACHE_KEY,
   type LaneAddonConfiguration,
@@ -92,7 +93,7 @@ describe('laneAddonMenu', () => {
   const readAsTheAddonsTab = () =>
     resourceCache.fetch(
       LANE_ADDONS_CACHE_KEY,
-      (signal) => apiGet('/api/v1/lane-addons', { signal, decode: decodeLaneAddonsPayload }),
+      (signal) => fetchLaneAddonsRelay({ signal, includeRetained: false }),
       { reason: 'mount' },
     )
 
@@ -105,7 +106,7 @@ describe('laneAddonMenu', () => {
   })
 
   it('lists the groups of the Add-ons tab read and sends no request of its own', async () => {
-    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(json(payload))
+    const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(json(laneAddonsRelayData(payload)))
     expect(laneAddonMenu.value).toEqual([])
     expect(spy).not.toHaveBeenCalled()
     await readAsTheAddonsTab()
@@ -115,7 +116,7 @@ describe('laneAddonMenu', () => {
   })
 
   it('lists no groups once the session epoch changes', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(json(payload))
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(json(laneAddonsRelayData(payload)))
     await readAsTheAddonsTab()
     expect(laneAddonMenu.value).toHaveLength(1)
     sessionEpoch.value += 1
@@ -127,9 +128,68 @@ describe('laneAddonMenu', () => {
       configuration: { ...configuration([]), declarations: [{ ...declaration({}), application: { kind: 'unexpected' } }] },
       instances: [],
     }
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(json(refused))
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(json(laneAddonsRelayData(refused)))
     await readAsTheAddonsTab()
     expect(resourceCache.peek(LANE_ADDONS_CACHE_KEY)?.kind).toBe('failed')
     expect(laneAddonMenu.value).toEqual([])
+  })
+
+  it('strictly rejects malformed Relay fields without silent defaults', async () => {
+    const cases: { readonly name: string; readonly mutate: (data: Record<string, unknown>) => void }[] = [
+      {
+        name: 'APPLIED with blank instanceId',
+        mutate: (data) => {
+          const decl = (((data.laneAddons as Record<string, unknown>).configuration as Record<string, unknown>).declarations as Record<string, unknown>[])[0]!
+          decl.application = { kind: 'APPLIED', instanceId: '  ', messages: [] }
+        },
+      },
+      {
+        name: 'unknown application kind',
+        mutate: (data) => {
+          const decl = (((data.laneAddons as Record<string, unknown>).configuration as Record<string, unknown>).declarations as Record<string, unknown>[])[0]!
+          decl.application = { kind: 'PAUSED', instanceId: null, messages: [] }
+        },
+      },
+      {
+        name: 'non-record packageJson',
+        mutate: (data) => {
+          const decl = (((data.laneAddons as Record<string, unknown>).configuration as Record<string, unknown>).declarations as Record<string, unknown>[])[0]!
+          decl.packageJson = '[]'
+        },
+      },
+      {
+        name: 'non-record non-null fieldsJson',
+        mutate: (data) => {
+          (data.laneAddons as Record<string, unknown>).rows = [{
+            rowId: 'r1', laneId: 'l1', kind: 'VALUE', title: 't', observedAt: 0, subjectId: 's1',
+            clock: null, actor: null, fieldsJson: '["bad"]', evidence: [], relatedIds: [],
+          }]
+        },
+      },
+      {
+        name: 'unknown uiCategory',
+        mutate: (data) => {
+          const decl = (((data.laneAddons as Record<string, unknown>).configuration as Record<string, unknown>).declarations as Record<string, unknown>[])[0]!
+          decl.uiCategory = 'FUTURE_CATEGORY'
+        },
+      },
+      {
+        name: 'unknown row kind',
+        mutate: (data) => {
+          (data.laneAddons as Record<string, unknown>).rows = [{
+            rowId: 'r1', laneId: 'l1', kind: 'FUTURE_KIND', title: 't', observedAt: 0, subjectId: 's1',
+            clock: null, actor: null, fieldsJson: '{}', evidence: [], relatedIds: [],
+          }]
+        },
+      },
+    ]
+    for (const tc of cases) {
+      const body = laneAddonsRelayData(payload) as { data: Record<string, unknown> }
+      tc.mutate(body.data)
+      vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(json(body))
+      const res = await fetchLaneAddonsRelay({ includeRetained: false })
+      expect(res.ok, tc.name).toBe(false)
+      if (!res.ok) expect(res.error.kind, tc.name).toBe('decode')
+    }
   })
 })

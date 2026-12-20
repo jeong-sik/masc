@@ -54,7 +54,7 @@ export function readingValue(reading: LaneAddonReadingSpec, fields: unknown): Re
     case 'text':
       return typeof value === 'string' ? { kind: 'value', text: value } : mismatch
     case 'boolean':
-      return typeof value === 'boolean' ? { kind: 'value', text: String(value) } : mismatch
+      return typeof value === 'boolean' ? { kind: 'value', text: value ? '예' : '아니오' } : mismatch
     case 'number':
       if (typeof value !== 'number') return mismatch
       return hasUnsafeNumber(value)
@@ -76,16 +76,47 @@ export function LaneAddonReadings({ instance, rows }: {
   const presentation = instance.package?.presentation
   const readings = presentation?.readings ?? []
   const description = presentation?.description ?? null
+  const exportedTools = Array.isArray(instance.package?.exported_tools)
+    ? instance.package.exported_tools.filter((t): t is string => typeof t === 'string' && t.trim() !== '')
+    : []
+  const ownedRows = rows.filter(
+    (row) => typeof row.lane_id === 'string' && row.lane_id.startsWith(`${instance.instance_id}/`),
+  )
+  const ownedLaneIds = [...new Set(ownedRows.map((row) => String(row.lane_id)))]
   // Declared order of readings also orders the lanes (lane-addon-interface.md).
   const laneIds = [...new Set(readings.map((reading) => reading.lane_id))]
 
   return html`
-    <section data-testid="addon-readings" aria-label="패키지 readings" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', fontSize: 'var(--fs-12)' }}>
+    <section data-testid="addon-readings" aria-label="모듈 관측 지표" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', fontSize: 'var(--fs-12)' }}>
       ${description && html`<p style=${{ margin: 0, color: 'var(--fg-2)' }}>${description}</p>`}
+      ${exportedTools.length > 0 && readings.length === 0 && html`
+        <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)', alignItems: 'center' }}>
+          <span style=${{ color: 'var(--fg-3)', fontSize: 'var(--fs-11)' }}>내보내는 도구 ${exportedTools.length}개</span>
+          ${exportedTools.slice(0, 12).map((name) => html`
+            <code key=${name} style=${{ fontSize: 'var(--fs-11)', padding: '1px 6px', borderRadius: '4px', background: 'var(--surface-2)' }}>${name}</code>
+          `)}
+          ${exportedTools.length > 12 && html`<span style=${{ color: 'var(--fg-3)', fontSize: 'var(--fs-11)' }}>외 ${exportedTools.length - 12}개</span>`}
+        </div>
+      `}
       ${instance.runtime_presence !== 'live'
         ? html`<div className="dtable-absent">지난 기록이라 현재 관측 행이 없습니다.</div>`
         : readings.length === 0
-          ? html`<div className="dtable-absent">이 패키지는 readings 를 선언하지 않았습니다.</div>`
+          ? ownedRows.length === 0
+            ? html`<div className="dtable-absent">모듈 관측 지표 미선언 · 현재 수집된 실시간 행이 없습니다.</div>`
+            : html`
+                <div data-testid="addon-readings-fallback" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
+                  <div style=${{ color: 'var(--fg-3)', fontSize: 'var(--fs-11)' }}>
+                    실시간 관측 행 ${ownedRows.length}건 · 레인 ${ownedLaneIds.length}개
+                  </div>
+                  ${ownedRows.slice(0, ROWS_PER_LANE).map((row, rowIndex) => html`
+                    <div key=${String(row.id ?? rowIndex)} style=${{ borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-1)' }}>
+                      ${typeof row.lane_id === 'string' && html`<div className="mono" style=${{ color: 'var(--fg-3)', fontSize: 'var(--fs-11)' }}>${row.lane_id}</div>`}
+                      ${typeof row.title === 'string' && html`<div style=${{ fontWeight: 600 }}>${row.title}</div>`}
+                      ${typeof row.observed_at === 'number' && html`<div style=${{ color: 'var(--fg-3)', fontSize: 'var(--fs-11)' }}>${formatTimestampKo(row.observed_at)} 기준</div>`}
+                    </div>
+                  `)}
+                </div>
+              `
           : laneIds.map((laneId) => {
               const laneRows = rows.filter((row) => row.lane_id === `${instance.instance_id}/${laneId}`)
               const shown = laneRows.slice(0, ROWS_PER_LANE)
@@ -256,7 +287,7 @@ export function LaneAddonActionForm({ schema, onSubmit, onInvalid }: {
         : html`
             <select className="ap-select" name=${name} value=${value} onChange=${onInput}>
               <option value="">${required ? '선택…' : '(보내지 않음)'}</option>
-              ${choices.map((choice, i) => html`<option key=${i} value=${String(i)}>${String(choice)}</option>`)}
+              ${choices.map((choice, i) => html`<option key=${i} value=${String(i)}>${typeof choice === 'boolean' ? (choice ? '예' : '아니오') : String(choice)}</option>`)}
             </select>
           `
       : property.type === 'string' || property.type === 'integer' || property.type === 'number'

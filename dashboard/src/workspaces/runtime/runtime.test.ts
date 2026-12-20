@@ -25,7 +25,6 @@ import {
   selectWorkspace,
   setObserverSseInstanceId,
   setTimeWindow,
-  apiGet,
 } from '../../core'
 import * as observer from '../../core/observer'
 import * as transport from '../../core/transport'
@@ -35,6 +34,12 @@ import { refreshMusicInstallation } from '../../api/music'
 import { currentSessionEpoch } from '../../core/auth'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
 import { isRuntimeResolvedGqlUrl, runtimeResolvedGqlBody } from '../../test-support/runtime-resolved-graphql'
+import {
+  isLaneAddonsRelayUrl,
+  laneAddonsIncludeRetainedFromRequest,
+  laneAddonsRelayData,
+} from '../../test-support/lane-addons-graphql'
+import { fetchLaneAddonsRelay } from './lane-addons-relay'
 import {
   gqlGateConnectorNamesEnvelope,
   gqlGateConnectorsEnvelope,
@@ -60,6 +65,8 @@ import {
   formatResetCountdown,
   formatUsd,
   KEEPER_ADDON_SUBSCRIPTIONS_KEY,
+  LANE_ADDONS_CACHE_KEY,
+  LANE_ADDONS_RETAINED_CACHE_KEY,
   localUtcOffsetMin,
   maxUtilizationPct,
   openViewSseStream,
@@ -1983,8 +1990,8 @@ describe('workspaces/runtime', () => {
   it('handles Browser Lane HTTP 503 unattached state gracefully on Addons tab', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url === '/api/v1/lane-addons') {
-        return jsonResponse(browserRack())
+      if (isLaneAddonsRelayUrl(url)) {
+        return jsonResponse(laneAddonsRelayData(browserRack()))
       }
       if (url.startsWith('/api/v1/dashboard/browser-lane/clients')) {
         return jsonResponse({ ok: false, error: 'browser lane addon is not attached' }, 503)
@@ -2021,7 +2028,7 @@ describe('workspaces/runtime', () => {
         companion_revision: { state: 'matches', revision: 'a'.repeat(64) },
         lanes: detached ? [] : [{ instance_id: id, incarnation: id }],
       })
-      if (url === '/api/v1/lane-addons') return jsonResponse({
+      if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData({
         configuration: null, rows: [], coverage: [], instances: [{
           instance_id: id, incarnation: id, addon_id: 'music-studio', run_id: 'music-studio',
           title: 'Music Studio', revision: 'a'.repeat(64), observation_seq: 1, rows_count: 1, action_schema: null,
@@ -2029,7 +2036,7 @@ describe('workspaces/runtime', () => {
             ? { runtime_presence: 'retained', phase: { kind: 'detached' } }
             : { runtime_presence: 'live', stopping: false, phase: { kind: 'attached' } }),
         }],
-      })
+      }))
       return jsonResponse({})
     }) as typeof fetch
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
@@ -2057,7 +2064,7 @@ describe('workspaces/runtime', () => {
         restartBody = JSON.parse(String(init.body))
         return jsonResponse({ instance_id: id, restart_request: { requested_at: 1, held_by: null } })
       }
-      if (url === '/api/v1/lane-addons') return jsonResponse({
+      if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData({
         configuration: null, rows: [], coverage: [], instances: [{
           instance_id: id, incarnation: id, addon_id: 'observer', run_id: 'observer',
           title: 'Observer', revision: 'a'.repeat(64), observation_seq: 1, rows_count: 0, action_schema: null,
@@ -2065,7 +2072,7 @@ describe('workspaces/runtime', () => {
           configuration: { id: 'observer', source_path: '/decl/observer.toml', revision: 'r1' },
           restart_request: restartBody === null ? null : { requested_at: 1, held_by: 'image is not on the host' },
         }],
-      })
+      }))
       return jsonResponse({})
     }) as typeof fetch
     render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -2099,7 +2106,7 @@ describe('workspaces/runtime', () => {
         protocol: 1, installed: true, revision: 'a'.repeat(64), lanes: [{ instance_id: id, incarnation: id }],
         companion_revision: { state: 'matches', revision: 'a'.repeat(64) },
       })
-      if (url === '/api/v1/lane-addons') return jsonResponse({
+      if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData({
         configuration: {
           directory: '/cfg/lane-addons', complete: true, issues: [],
           declarations: [{ id: 'studio-a', source_path: '/cfg/lane-addons/studio-a.toml', enabled: true, instance_id: id, source_revision: 'src', desired_revision: 'rev', application: { kind: 'applied', instance_id: id } }],
@@ -2109,7 +2116,7 @@ describe('workspaces/runtime', () => {
           title: 'Music Studio', revision: 'a'.repeat(64), observation_seq: 1, rows_count: 1, action_schema: null,
           runtime_presence: 'live', stopping: false, phase: { kind: 'attached' },
         }],
-      })
+      }))
       return jsonResponse({})
     }) as typeof fetch
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" entityId="studio-a" onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
@@ -2144,12 +2151,12 @@ describe('workspaces/runtime', () => {
       const id = worker()
       const url = String(input)
       requested.push(url)
-      if (url === '/api/v1/lane-addons') await listGate()
+      if (isLaneAddonsRelayUrl(url)) await listGate()
       if (url === '/api/v1/music/capabilities') return jsonResponse({
         protocol: 1, installed: true, revision: 'a'.repeat(64), lanes: [{ instance_id: id, incarnation: id }],
         companion_revision: { state: 'matches', revision: 'a'.repeat(64) },
       })
-      if (url === '/api/v1/lane-addons') return jsonResponse({
+      if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData({
         configuration: {
           directory: '/cfg/lane-addons', complete: true, issues: [],
           declarations: [{ id: holder, source_path: `/cfg/lane-addons/${holder}.toml`, enabled: true, instance_id: id, source_revision: 'src', desired_revision: 'rev', application: { kind: 'applied', instance_id: id } }],
@@ -2159,7 +2166,7 @@ describe('workspaces/runtime', () => {
           title: 'Music Studio', revision: 'a'.repeat(64), observation_seq: 1, rows_count: 1, action_schema: null,
           runtime_presence: 'live', stopping: false, phase: { kind: 'attached' },
         }],
-      })
+      }))
       return jsonResponse({})
     }) as typeof fetch
   }
@@ -2188,7 +2195,7 @@ describe('workspaces/runtime', () => {
       await vi.waitFor(() => expect(studioAssetLinks()).toHaveLength(1), { timeout: 5000 })
       expect(container.textContent).not.toContain('다른 Add-on 설치')
       // The list is read once the lane is known, not also before it.
-      expect(requested.filter((url) => url === '/api/v1/lane-addons')).toHaveLength(1)
+      expect(requested.filter(isLaneAddonsRelayUrl)).toHaveLength(1)
     } finally {
       render(null, { container })
       restore()
@@ -2205,7 +2212,7 @@ describe('workspaces/runtime', () => {
     try {
       render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" entityId="studio-a" entityTab="studio" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       await vi.waitFor(() => expect(studioAssetLinks()).toHaveLength(1), { timeout: 5000 })
-      const listReads = () => requested.filter((url) => url === '/api/v1/lane-addons').length
+      const listReads = () => requested.filter(isLaneAddonsRelayUrl).length
       const before = listReads()
       // Every text the view paints, even for one frame. Preact may reuse a
       // neighbouring paragraph and only change its text, so added, removed and
@@ -2239,7 +2246,7 @@ describe('workspaces/runtime', () => {
     const lane = musicLaneFetch('studio-a', requested)
     let down = true
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input) === '/api/v1/lane-addons' && down) {
+      if (isLaneAddonsRelayUrl(String(input)) && down) {
         requested.push(String(input))
         return jsonResponse({ error: 'lane add-ons store is down' }, 500)
       }
@@ -2282,7 +2289,7 @@ describe('workspaces/runtime', () => {
       holding = false
       await act(() => held[0]!())
       await vi.waitFor(() => expect(button('그 설치의 Music Studio 열기')).toBeDefined())
-      expect(requested.filter((url) => url === '/api/v1/lane-addons')).toHaveLength(2)
+      expect(requested.filter(isLaneAddonsRelayUrl)).toHaveLength(2)
     } finally {
       render(null, { container })
       restore()
@@ -2293,9 +2300,9 @@ describe('workspaces/runtime', () => {
     const requested: string[] = []
     const lane = musicLaneFetch('studio-a', requested)
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input) === '/api/v1/lane-addons') {
+      if (isLaneAddonsRelayUrl(String(input))) {
         requested.push(String(input))
-        return jsonResponse({ configuration: null, rows: [], coverage: [], instances: [] })
+        return jsonResponse(laneAddonsRelayData({ configuration: null, rows: [], coverage: [], instances: [] }))
       }
       return lane(input, init)
     }) as typeof fetch
@@ -2356,7 +2363,7 @@ describe('workspaces/runtime', () => {
       expect(container.querySelector('.wk-music')).not.toBeNull()
       expect(container.querySelector('[data-testid="runtime-addons-tab"]')).toBeNull()
       // The studio fills the Add-on read the top bar's Add-on menu lists, once the lane is known.
-      await vi.waitFor(() => expect(requested).toContain('/api/v1/lane-addons'))
+      await vi.waitFor(() => expect(requested.some(isLaneAddonsRelayUrl)).toBe(true))
       await act(() => back()!.click())
       expect(currentRoute.value.path).toBe('/lanes/addons/studio-a')
     } finally {
@@ -2374,13 +2381,13 @@ describe('workspaces/runtime', () => {
         companion_revision: { state: 'matches', revision: newRev },
         workspace: { base_path: '/tmp/ws', masc_root: '/tmp/ws/.masc' },
       })
-      if (url === '/api/v1/lane-addons') return jsonResponse({
+      if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData({
         configuration: null, rows: [], coverage: [], instances: [{
           instance_id: 'music-worker', incarnation: 'music-worker', addon_id: 'music-studio', run_id: 'music-studio',
           title: 'Music Studio', revision: oldRev, observation_seq: 1, rows_count: 1, action_schema: null,
           runtime_presence: 'live', stopping: false, phase: { kind: 'attached' },
         }],
-      })
+      }))
       return jsonResponse({})
     }) as typeof fetch
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -2400,13 +2407,13 @@ describe('workspaces/runtime', () => {
 
   it('keeps the public action control on a live Add-on that declares a schema', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input) === '/api/v1/lane-addons') return jsonResponse({
+      if (isLaneAddonsRelayUrl(String(input))) return jsonResponse(laneAddonsRelayData({
         configuration: null, rows: [], coverage: [], instances: [{
           instance_id: 'test-worker', incarnation: 'test-worker', addon_id: 'action-test',
           title: 'Action test', run_id: 'test', revision: '1', observation_seq: 1, rows_count: 1,
           runtime_presence: 'live', phase: { kind: 'attached' }, action_schema: { type: 'object' },
         }],
-      })
+      }))
       return jsonResponse({})
     }) as typeof fetch
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -2426,7 +2433,7 @@ describe('workspaces/runtime', () => {
     const fromPbp = { source_id: 'evidence', kind: 'lane_output', installation_id: 'pbp', output_id: 'runs', selection: 'latest_completed' }
     const refusal = 'host_process execution requires operator configuration'
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input) === '/api/v1/lane-addons') return jsonResponse({
+      if (isLaneAddonsRelayUrl(String(input))) return jsonResponse(laneAddonsRelayData({
         configuration: {
           directory: '/cfg/lane-addons', complete: true, issues: [],
           declarations: [
@@ -2437,7 +2444,7 @@ describe('workspaces/runtime', () => {
           ],
         },
         instances: [worker('pbp', 'game'), worker('review', 'game', [fromPbp]), worker('alone', 'solo', [fromPbp])], rows: [], coverage: [],
-      })
+      }))
       return jsonResponse({})
     }) as typeof fetch
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -2497,10 +2504,10 @@ describe('workspaces/runtime', () => {
           ],
         })
       }
-      if (url === '/api/v1/lane-addons') return jsonResponse({
+      if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData({
         configuration: { directory: '/cfg/lane-addons', complete: true, issues: [], declarations: [declaration('documents', 'w-documents'), declaration('other', 'w-other')] },
         instances: [worker('documents', 'study'), worker('other', 'elsewhere')], rows: [], coverage: [],
-      })
+      }))
       return jsonResponse({})
     }) as typeof fetch
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -2578,7 +2585,7 @@ describe('workspaces/runtime', () => {
         source_revision: server.declaration.revision, desired_revision: null, validation: { valid: true, messages: [] },
         enabled: true, run_id: /^run_id = "([^"]+)"$/m.exec(server.declaration.text)?.[1] ?? null, binding: null,
       })
-      if (url === '/api/v1/lane-addons') return jsonResponse({
+      if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData({
         configuration: {
           directory: '/cfg/lane-addons', complete: true, issues: [],
           declarations: [{ id: 'documents', source_path: '/cfg/lane-addons/documents.toml', enabled: true, instance_id: 'w-documents', source_revision: 'src', desired_revision: 'rev-documents', application: { kind: 'applied', instance_id: 'w-documents' } }],
@@ -2591,7 +2598,7 @@ describe('workspaces/runtime', () => {
           package: { outputs: { changes: {}, summary: {} }, exported_tools: [], contributions: ['observe'], refresh_policy: 'every_hint', model_access: 'disabled' },
         }],
         rows: [], coverage: [],
-      })
+      }))
       return jsonResponse({})
     }) as typeof fetch
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -2710,8 +2717,8 @@ describe('workspaces/runtime', () => {
     const urls: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       urls.push(String(input))
-      return String(input) === '/api/v1/lane-addons'
-        ? jsonResponse({ configuration: { directory: '/cfg/lane-addons', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+      return isLaneAddonsRelayUrl(String(input))
+        ? jsonResponse(laneAddonsRelayData({ configuration: { directory: '/cfg/lane-addons', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] }))
         : jsonResponse({})
     }) as typeof fetch
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -2812,14 +2819,14 @@ describe('workspaces/runtime', () => {
         server.text = String(body.source_text)
         return jsonResponse({ document: documentOf(quizPath, server.text), write: { state, durability: 'durable', detail: null }, application: 'pending_reconciliation' })
       }
-      if (url === '/api/v1/lane-addons' && server.listFails) return jsonResponse({ error: 'unavailable' }, 500)
-      if (url === '/api/v1/lane-addons') return jsonResponse({
+      if (isLaneAddonsRelayUrl(url) && server.listFails) return jsonResponse({ error: 'unavailable' }, 500)
+      if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData({
         configuration: {
           directory: '/cfg/lane-addons', complete: true, issues: [],
           declarations: [listed('quiz', quizPath, server.applied), listed('other', otherPath, otherText)],
         },
         instances: [], rows: [], coverage: [],
-      })
+      }))
       return jsonResponse({})
     }) as typeof fetch
     if (options.settings) resetRouterForTests('/lanes/addons/quiz?view=settings')
@@ -3164,7 +3171,7 @@ describe('workspaces/runtime', () => {
         await readerHeld
         return jsonResponse(file('reader', files.readerRun, files.readerRun === 'rB' ? 'src' : 'ahead'))
       }
-      if (url === '/api/v1/lane-addons') return jsonResponse({
+      if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData({
         configuration: {
           directory: '/cfg/lane-addons', complete: true, issues: [],
           declarations: [
@@ -3181,7 +3188,7 @@ describe('workspaces/runtime', () => {
           package: { outputs: { digest: {} }, exported_tools: [], contributions: ['observe'], refresh_policy: 'every_hint', model_access: 'disabled' },
         }],
         rows: [], coverage: [],
-      })
+      }))
       return jsonResponse({})
     }) as typeof fetch
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -3408,7 +3415,7 @@ describe('workspaces/runtime', () => {
         server.text = String(body.source_text)
         return jsonResponse({ document: documentOf(server.text), write: { state: 'saved', durability: 'durable', detail: null }, application: 'pending_reconciliation' })
       }
-      if (url === '/api/v1/lane-addons') return jsonResponse({
+      if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData({
         configuration: {
           directory: '/cfg/lane-addons', complete: true, issues: [],
           declarations: [listed('consumer', workerSources === undefined ? null : 'i-consumer'), listed('producer', 'i-producer')],
@@ -3418,7 +3425,7 @@ describe('workspaces/runtime', () => {
           ...(workerSources === undefined ? [] : [workerOf('consumer', workerSources, {})]),
         ],
         rows: [], coverage: [],
-      })
+      }))
       return jsonResponse({})
     }) as typeof fetch
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -3776,14 +3783,14 @@ describe('workspaces/runtime', () => {
 
   it('gives the declaration card to an admin session only', async () => {
     authSession.value = makeSignedInSession({ role: 'worker' })
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => String(input) === '/api/v1/lane-addons'
-      ? jsonResponse({
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => isLaneAddonsRelayUrl(String(input))
+      ? jsonResponse(laneAddonsRelayData({
           configuration: {
             directory: '/cfg/lane-addons', complete: true, issues: [],
             declarations: [{ id: 'quiz', source_path: '/cfg/lane-addons/quiz.toml', enabled: true, instance_id: null, desired_revision: 'rev-quiz', application: { kind: 'inactive' } }],
           },
           instances: [], rows: [], coverage: [],
-        })
+        }))
       : jsonResponse({})) as typeof fetch
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-module-facts"]')).not.toBeNull())
@@ -3797,15 +3804,15 @@ describe('workspaces/runtime', () => {
       ({ instance_id: instanceId, addon_id: instanceId, title, revision: 'r1', incarnation: 'i1', run_id: 'run', runtime_presence: presence, phase: { kind: presence === 'live' ? 'attached' : 'retained' }, observation_seq: 1, rows_count: 0, action_schema: null })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/lane-addons')) {
-        return jsonResponse({
+      if (isLaneAddonsRelayUrl(url)) {
+        return jsonResponse(laneAddonsRelayData({
           configuration: {
             directory: '/cfg/lane-addons', complete: true, issues: [],
             declarations: [declaration('librarian', 'worker-a', 'Librarian', 'memory_judgment'), declaration('music-studio', 'worker-b', 'Music Studio', 'voice_media')],
           },
           instances: [instance('worker-a', 'Librarian'), instance('worker-b', 'Music Studio')],
           rows: [], coverage: [],
-        })
+        }))
       }
       if (url.startsWith('/api/v1/dashboard/browser-lane/clients')) {
         return jsonResponse({ ok: false, error: 'browser lane addon is not attached' }, 503)
@@ -3843,14 +3850,14 @@ describe('workspaces/runtime', () => {
       runtime_presence: 'live', phase: { kind: 'attached' }, observation_seq: 1, rows_count: 0, action_schema: null,
       package: { ui_category: 'execution_environment' },
     }
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => String(input) === '/api/v1/lane-addons'
-      ? jsonResponse({
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => isLaneAddonsRelayUrl(String(input))
+      ? jsonResponse(laneAddonsRelayData({
           configuration: {
             directory: '/cfg/lane-addons', complete: true, issues: [],
             declarations: [declaration('studio', 'voice_media'), declaration('plain', null)],
           },
           instances: [attachedByHand], rows: [], coverage: [],
-        })
+        }))
       : jsonResponse({})) as typeof fetch
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     const glyphOf = (moduleId: string) => container.querySelector(`button[data-module-id="${moduleId}"] [data-category-glyph]`)
@@ -3866,10 +3873,10 @@ describe('workspaces/runtime', () => {
     const restore = keepRoute()
     const reads: string[] = []
     let names = ['other', 'old']
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), 'http://localhost')
       if (url.pathname === '/api/v1/lane-addons/declaration') reads.push(url.searchParams.get('source_path')!)
-      if (url.pathname === '/api/v1/lane-addons') return jsonResponse({
+      if (isLaneAddonsRelayUrl(String(input))) return jsonResponse(laneAddonsRelayData({
         configuration: {
           directory: '/cfg', complete: true, issues: [],
           declarations: names.map((name) => ({
@@ -3883,7 +3890,7 @@ describe('workspaces/runtime', () => {
           observation_seq: 1, rows_count: 0, action_schema: null,
         })),
         rows: [], coverage: [],
-      })
+      }, { url: String(input), init }))
       return jsonResponse({})
     }) as typeof fetch
     try {
@@ -3899,7 +3906,7 @@ describe('workspaces/runtime', () => {
         await vi.waitFor(() => expect(reads.at(-1)).toBe('/cfg/other.toml'))
         names = ['old']
         resourceCache.invalidateKey('runtime:lane-addons')
-        await act(async () => { await resourceCache.fetch('runtime:lane-addons', (signal) => apiGet('/api/v1/lane-addons', { signal }), { reason: 'manual' }) })
+        await act(async () => { await resourceCache.fetch('runtime:lane-addons', (signal) => fetchLaneAddonsRelay({ signal, includeRetained: false }), { reason: 'manual' }) })
         await vi.waitFor(() => expect(container.querySelector('button[data-module-id="other"]')).toBeNull())
         expect(editor()).toBeNull()
         expect(container.textContent).toMatch(/other\s*설정을 찾을 수 없습니다/)
@@ -3919,10 +3926,12 @@ describe('workspaces/runtime', () => {
   })
 
   it('opens the past-records list when the addressed installation is retained', async () => {
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    const requestedIncludeRetained: (boolean | undefined)[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/lane-addons')) {
-        return jsonResponse({
+      if (isLaneAddonsRelayUrl(url)) {
+        requestedIncludeRetained.push(laneAddonsIncludeRetainedFromRequest(url, init))
+        return jsonResponse(laneAddonsRelayData({
           configuration: {
             directory: '/cfg/lane-addons', complete: true, issues: [],
             declarations: [
@@ -3937,7 +3946,7 @@ describe('workspaces/runtime', () => {
             { instance_id: 'worker-old', addon_id: 'old-one', title: 'Old', revision: 'r1', incarnation: 'i0', run_id: 'run', runtime_presence: 'retained', phase: { kind: 'retained' }, observation_seq: 1, rows_count: 0, action_schema: null },
           ],
           rows: [], coverage: [],
-        })
+        }, { url, init }))
       }
       if (url.startsWith('/api/v1/dashboard/browser-lane/clients')) {
         return jsonResponse({ ok: false, error: 'browser lane addon is not attached' }, 503)
@@ -3949,13 +3958,15 @@ describe('workspaces/runtime', () => {
       { container },
     )
     await vi.waitFor(() => {
-      const past = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.startsWith('지난 기록'))
+      const past = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.startsWith('과거 분리·실패 이력'))
       expect(past?.getAttribute('aria-pressed')).toBe('true')
     }, { timeout: 3000 })
     await vi.waitFor(() => {
       expect(container.querySelector('button[data-instance-id="worker-old"]')?.getAttribute('aria-pressed')).toBe('true')
     })
     expect(container.querySelector('button[data-instance-id="worker-live"]')).toBeNull()
+    expect(requestedIncludeRetained).toContain(false)
+    expect(requestedIncludeRetained).toContain(true)
   })
 
   it('follows the addressed installation between the live and past lists when the cached value changes', async () => {
@@ -3964,9 +3975,9 @@ describe('workspaces/runtime', () => {
     const instance = (id: string, presence: 'live' | 'retained') =>
       ({ instance_id: id, addon_id: 'one', title: 'One', revision: 'r1', incarnation: 'i1', run_id: 'run', runtime_presence: presence, phase: { kind: presence }, observation_seq: 1, rows_count: 0, action_schema: null })
     let payload: unknown = { configuration: { directory: '/cfg/lane-addons', complete: true, issues: [], declarations: [declaration('one', 'w1')] }, instances: [instance('w1', 'live')], rows: [], coverage: [] }
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/lane-addons')) return jsonResponse(payload)
+      if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData(payload as Parameters<typeof laneAddonsRelayData>[0], { url, init }))
       if (url.startsWith('/api/v1/dashboard/browser-lane/clients')) return jsonResponse({ ok: false, error: 'not attached' }, 503)
       return jsonResponse({})
     }) as typeof fetch
@@ -3974,42 +3985,51 @@ describe('workspaces/runtime', () => {
       html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" entityId="one" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
-    const pressed = () => Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.startsWith('지난 기록'))?.getAttribute('aria-pressed')
+    const pressed = () => Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.startsWith('과거 분리·실패 이력'))?.getAttribute('aria-pressed')
     await vi.waitFor(() => expect(container.querySelector('button[data-instance-id="w1"]')?.getAttribute('aria-pressed')).toBe('true'))
-    expect(pressed()).toBeUndefined()
+    expect(pressed()).toBe('false')
 
-    // The worker's record turns retained inside the same `value`: the address follows it to the past list.
-    resourceCache.invalidateKey('runtime:lane-addons')
+    // The worker's record turns retained: `includeRetained: false` returns no live worker, so the tab lazily fetches retained history.
+    resourceCache.invalidateKey(LANE_ADDONS_CACHE_KEY)
+    resourceCache.invalidateKey(LANE_ADDONS_RETAINED_CACHE_KEY)
     payload = { configuration: { directory: '/cfg/lane-addons', complete: true, issues: [], declarations: [declaration('one', 'w1')] }, instances: [instance('w1', 'retained')], rows: [], coverage: [] }
-    const refreshed = await resourceCache.fetch<{ instances: { runtime_presence: string }[] }>('runtime:lane-addons', (signal) => apiGet('/api/v1/lane-addons', { signal }), { reason: 'manual' })
-    expect(refreshed.kind === 'value' ? refreshed.data?.instances?.[0]?.runtime_presence : refreshed.kind + ': ' + (refreshed.kind === 'failed' ? refreshed.error.message : '')).toBe('retained')
+    const refreshed = await resourceCache.fetch<{ readonly instances: readonly { readonly runtime_presence?: string }[] }>(LANE_ADDONS_CACHE_KEY, (signal) => fetchLaneAddonsRelay({ signal, includeRetained: false }), { reason: 'manual' })
+    expect(refreshed.kind === 'value' ? refreshed.data?.instances : refreshed.kind + ': ' + (refreshed.kind === 'failed' ? refreshed.error.message : '')).toEqual([])
     await vi.waitFor(() => expect(pressed()).toBe('true'))
-    expect(container.querySelector('button[data-instance-id="w1"]')?.getAttribute('aria-pressed')).toBe('true')
+    await vi.waitFor(() => expect(container.querySelector('button[data-instance-id="w1"]')?.getAttribute('aria-pressed')).toBe('true'))
 
     // Detach: the declaration keeps `instance_id: null`; the retained record is still reachable from the address.
-    resourceCache.invalidateKey('runtime:lane-addons')
+    resourceCache.invalidateKey(LANE_ADDONS_CACHE_KEY)
+    resourceCache.invalidateKey(LANE_ADDONS_RETAINED_CACHE_KEY)
     payload = {
       configuration: { directory: '/cfg/lane-addons', complete: true, issues: [],
         declarations: [{ ...declaration('one', null), desired_revision: 'rev' }] },
       instances: [{ ...instance('w1', 'retained'), configuration: { id: 'one', revision: 'rev' } }],
       rows: [], coverage: [],
     }
-    await act(async () => { await resourceCache.fetch('runtime:lane-addons', (signal) => apiGet('/api/v1/lane-addons', { signal }), { reason: 'manual' }) })
+    await act(async () => {
+      await Promise.all([
+        resourceCache.fetch(LANE_ADDONS_CACHE_KEY, (signal) => fetchLaneAddonsRelay({ signal, includeRetained: false }), { reason: 'manual' }),
+        resourceCache.fetch(LANE_ADDONS_RETAINED_CACHE_KEY, (signal) => fetchLaneAddonsRelay({ signal, includeRetained: true }), { reason: 'manual' }),
+      ])
+    })
     await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-address-missing"]')).toBeNull())
     expect(container.querySelector('[data-testid="addon-address-opened"]')?.textContent).toContain('one')
     expect(pressed()).toBe('true')
 
     // Re-attach under a new worker: the address returns to the live list and selects the new instance.
-    resourceCache.invalidateKey('runtime:lane-addons')
+    resourceCache.invalidateKey(LANE_ADDONS_CACHE_KEY)
+    resourceCache.invalidateKey(LANE_ADDONS_RETAINED_CACHE_KEY)
     payload = { configuration: { directory: '/cfg/lane-addons', complete: true, issues: [], declarations: [declaration('one', 'w2')] }, instances: [instance('w2', 'live'), instance('w1', 'retained')], rows: [], coverage: [] }
-    await act(async () => { await resourceCache.fetch('runtime:lane-addons', (signal) => apiGet('/api/v1/lane-addons', { signal }), { reason: 'manual' }) })
+    await act(async () => { await resourceCache.fetch(LANE_ADDONS_CACHE_KEY, (signal) => fetchLaneAddonsRelay({ signal, includeRetained: false }), { reason: 'manual' }) })
     await vi.waitFor(() => expect(pressed()).toBe('false'))
     expect(container.querySelector('button[data-instance-id="w2"]')?.getAttribute('aria-pressed')).toBe('true')
 
     // The declaration disappears: the address is reported missing, not silently redirected.
-    resourceCache.invalidateKey('runtime:lane-addons')
+    resourceCache.invalidateKey(LANE_ADDONS_CACHE_KEY)
+    resourceCache.invalidateKey(LANE_ADDONS_RETAINED_CACHE_KEY)
     payload = { configuration: { directory: '/cfg/lane-addons', complete: true, issues: [], declarations: [] }, instances: [instance('w2', 'live')], rows: [], coverage: [] }
-    await act(async () => { await resourceCache.fetch('runtime:lane-addons', (signal) => apiGet('/api/v1/lane-addons', { signal }), { reason: 'manual' }) })
+    await act(async () => { await resourceCache.fetch(LANE_ADDONS_CACHE_KEY, (signal) => fetchLaneAddonsRelay({ signal, includeRetained: false }), { reason: 'manual' }) })
     await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-address-missing"]')).not.toBeNull())
   })
 
@@ -4027,8 +4047,8 @@ describe('workspaces/runtime', () => {
         privateCalls.push(JSON.parse(String(init?.body)))
         return jsonResponse({ schema: null })
       }
-      if (url.startsWith('/api/v1/lane-addons')) {
-        return jsonResponse({ configuration: { directory: '/cfg/lane-addons', complete: true, issues: [], declarations: [] }, instances: [otherPlayer], rows: [], coverage: [] })
+      if (isLaneAddonsRelayUrl(url)) {
+        return jsonResponse(laneAddonsRelayData({ configuration: { directory: '/cfg/lane-addons', complete: true, issues: [], declarations: [] }, instances: [otherPlayer], rows: [], coverage: [] }, { url, init }))
       }
       if (url.startsWith('/api/v1/dashboard/browser-lane/clients')) {
         return jsonResponse({ ok: false, error: 'browser lane addon is not attached' }, 503)
@@ -4050,6 +4070,74 @@ describe('workspaces/runtime', () => {
     await vi.waitFor(() => expect(privateCalls).toEqual([
       { mode: 'describe', instance_id: 'other', expected_incarnation: 'other' },
     ]))
+  })
+
+  it('opens retained history for an undeclared retained instance id deep link', async () => {
+    const requestedIncludeRetained: (boolean | undefined)[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (isLaneAddonsRelayUrl(url)) {
+        requestedIncludeRetained.push(laneAddonsIncludeRetainedFromRequest(url, init))
+        return jsonResponse(laneAddonsRelayData({
+          configuration: { directory: '/cfg/lane-addons', complete: true, issues: [], declarations: [] },
+          instances: [
+            { instance_id: 'worker-retained-9', addon_id: 'legacy-worker', title: 'Retained Nine', revision: 'r1', incarnation: 'i0', run_id: 'run', runtime_presence: 'retained', phase: { kind: 'retained' }, observation_seq: 3, rows_count: 2, action_schema: null },
+          ],
+          rows: [], coverage: [],
+        }, { url, init }))
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+    render(
+      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" entityId="worker-retained-9" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      { container },
+    )
+    await vi.waitFor(() => {
+      expect(container.querySelector('button[data-instance-id="worker-retained-9"]')?.getAttribute('aria-pressed')).toBe('true')
+    }, { timeout: 3000 })
+    expect(container.querySelector('[data-testid="addon-address-missing"]')).toBeNull()
+    expect(requestedIncludeRetained).toContain(false)
+    expect(requestedIncludeRetained).toContain(true)
+  })
+
+  it('shows explicit loading and error alerts for retained history instead of empty copy', async () => {
+    let failRetained: ((res: Response) => void) | null = null
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (isLaneAddonsRelayUrl(url)) {
+        if (laneAddonsIncludeRetainedFromRequest(url, init) === true) {
+          return new Promise<Response>((resolve) => { failRetained = resolve })
+        }
+        return jsonResponse(laneAddonsRelayData({
+          configuration: { directory: '/cfg/lane-addons', complete: true, issues: [], declarations: [] },
+          instances: [],
+          rows: [], coverage: [],
+        }, { url, init }))
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+    render(
+      html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      { container },
+    )
+    const pastBtn = await vi.waitFor(() => {
+      const btn = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.startsWith('과거 분리·실패 이력'))
+      expect(btn).toBeTruthy()
+      return btn!
+    })
+    fireEvent.click(pastBtn)
+    await vi.waitFor(() => expect(container.textContent).toContain('불러오는 중…'))
+    expect(container.textContent).not.toContain('지난 기록이 없습니다.')
+    await act(async () => {
+      failRetained?.(jsonResponse({ errors: [{ message: '보관 저장소 오류' }] }, 500))
+    })
+    const errEl = await vi.waitFor(() => {
+      const el = container.querySelector('[data-testid="addon-retained-error"]')
+      expect(el).not.toBeNull()
+      return el!
+    })
+    expect(errEl.textContent).toContain('과거 이력 조회 실패')
+    expect(container.textContent).not.toContain('지난 기록이 없습니다.')
   })
 
   it('submits Lane-Addon asks to POST /api/v1/lane-addons/ask-answer with exact {declaration_id,ask_id,answers} and enforces resolveWorkspaceUrl + sessionEpoch on openViewSseStream', async () => {
@@ -4078,8 +4166,8 @@ describe('workspaces/runtime', () => {
           }],
         })
       }
-      if (url.startsWith('/api/v1/lane-addons')) {
-        return jsonResponse({ configuration: null, instances: [], rows: [], coverage: [] })
+      if (isLaneAddonsRelayUrl(url)) {
+        return jsonResponse(laneAddonsRelayData({ configuration: null, instances: [], rows: [], coverage: [] }))
       }
       if (url.startsWith('/api/v1/dashboard/browser-lane/clients')) {
         return jsonResponse({ ok: false, error: 'not attached' }, 503)
@@ -4186,12 +4274,12 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (url === '/api/v1/lane-addons') {
+      if (isLaneAddonsRelayUrl(url)) {
         addonsReads++
-        return jsonResponse({ configuration: null, instances: [], rows: [], coverage: [] })
+        return jsonResponse(laneAddonsRelayData({ configuration: null, instances: [], rows: [], coverage: [] }))
       }
-      if (url.startsWith('/api/v1/lane-addons')) {
-        return jsonResponse({ configuration: null, instances: [], rows: [], coverage: [] })
+      if (isLaneAddonsRelayUrl(url)) {
+        return jsonResponse(laneAddonsRelayData({ configuration: null, instances: [], rows: [], coverage: [] }))
       }
       if (url.startsWith('/api/v1/dashboard/browser-lane/clients')) {
         return jsonResponse({ ok: false, error: 'not attached' }, 503)
@@ -4310,12 +4398,12 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (url === '/api/v1/lane-addons') {
+      if (isLaneAddonsRelayUrl(url)) {
         addonsReads++
-        return jsonResponse({ configuration: null, instances: [], rows: [], coverage: [] })
+        return jsonResponse(laneAddonsRelayData({ configuration: null, instances: [], rows: [], coverage: [] }))
       }
-      if (url.startsWith('/api/v1/lane-addons')) {
-        return jsonResponse({ configuration: null, instances: [], rows: [], coverage: [] })
+      if (isLaneAddonsRelayUrl(url)) {
+        return jsonResponse(laneAddonsRelayData({ configuration: null, instances: [], rows: [], coverage: [] }))
       }
       if (url.startsWith('/api/v1/dashboard/browser-lane/clients')) {
         return jsonResponse({ ok: false, error: 'not attached' }, 503)
@@ -4642,6 +4730,12 @@ describe('workspaces/runtime', () => {
       if (isRuntimeAccountsGqlUrl(url) || isProviderUsageHistoryGqlUrl(url)) {
         return jsonResponse(runtimeAccountsForbiddenGqlBody('admin only'))
       }
+      if (isLaneAddonsRelayUrl(url)) {
+        return jsonResponse(laneAddonsRelayData({ configuration: null, instances: [], rows: [], coverage: [] }))
+      }
+      if (url.startsWith('/api/v1/lane-addons/asks')) {
+        return jsonResponse({ asks: [] })
+      }
       return jsonResponse({})
     }) as typeof fetch
 
@@ -4700,7 +4794,7 @@ describe('workspaces/runtime', () => {
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(25)
     await vi.waitFor(() => expect(container.textContent).toContain('선언된 Add-on이 없습니다.'))
-    expect(container.querySelector('[data-testid="runtime-addons-tab"] [role="group"][aria-label="보기"]')).toBeNull()
+    expect(container.querySelector('[data-testid="runtime-addons-tab"] [role="group"][aria-label="보기"]')).not.toBeNull()
     expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/browser-lane'))).toBe(false)
 
     seenUrls.length = 0
@@ -4710,7 +4804,7 @@ describe('workspaces/runtime', () => {
     render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(25)
     expect(container.querySelector('[data-testid="addons-mode-notice"]')).not.toBeNull()
-    expect(seenUrls.some((u) => u.includes('/api/v1/lane-addons') || u.includes('/api/v1/dashboard/browser-lane'))).toBe(false)
+    expect(seenUrls.some((u) => u.includes('/api/v1/lane-addons') || isLaneAddonsRelayUrl(u) || u.includes('/api/v1/dashboard/browser-lane'))).toBe(false)
   })
 
   it('keeps a worker\'s Quotas off host setup routes and free of key and login controls, and reads nothing signed out', async () => {
@@ -4802,8 +4896,10 @@ describe('workspaces/runtime', () => {
       if (url.startsWith('/api/v1/lane-addons/asks')) {
         return jsonResponse({ asks: 'not-an-array' })
       }
-      if (url.startsWith('/api/v1/lane-addons')) {
-        return jsonResponse(malformedRack ? { instances: 'oops' } : browserRack())
+      if (isLaneAddonsRelayUrl(url)) {
+        return jsonResponse(malformedRack
+          ? { data: { laneAddons: { __typename: 'LaneAddonsSnapshot', configuration: null, instances: [{ rawJson: '"oops"' }], rows: [], coverage: [] } } }
+          : laneAddonsRelayData(browserRack()))
       }
       if (url.startsWith('/api/v1/dashboard/browser-lane/clients')) {
         return jsonResponse({ ok: true, data: { clients: {}, inventoryComplete: true, inventoryIssues: [] } })
@@ -5020,8 +5116,10 @@ describe('workspaces/runtime', () => {
       if (isProviderUsageHistoryGqlUrl(url)) {
         return jsonResponse(providerUsageHistoryFromLegacy({ state: 'unavailable', reason: 'disabled' }))
       }
-      if (url === '/api/v1/lane-addons') {
-        return jsonResponse(malformedRack ? { instances: [null], rows: [], coverage: [] } : browserRack())
+      if (isLaneAddonsRelayUrl(url)) {
+        return jsonResponse(malformedRack
+          ? { data: { laneAddons: { __typename: 'LaneAddonsSnapshot', configuration: null, instances: [{ rawJson: 'null' }], rows: [], coverage: [] } } }
+          : laneAddonsRelayData(browserRack()))
       }
       if (url === '/api/v1/lane-addons/asks') {
         return jsonResponse({ asks: [] })
@@ -5192,11 +5290,13 @@ describe('workspaces/runtime', () => {
           }],
         })
       }
-      if (url.startsWith('/api/v1/lane-addons')) {
-        return jsonResponse({
-          instances: [{ instance_id: 'inst-1', addon_id: 'browser', status: 'running' }],
-          catalog: [{ id: 'browser', name: 'Browser', description: 'Browser addon' }],
-        })
+      if (isLaneAddonsRelayUrl(url)) {
+        return jsonResponse(laneAddonsRelayData({
+          configuration: null,
+          instances: [{ instance_id: 'inst-1', addon_id: 'browser', status: 'running' } as never],
+          rows: [],
+          coverage: [],
+        }))
       }
       if (url.startsWith('/api/v1/dashboard/browser-lane/clients')) {
         return jsonResponse({ ok: true, data: { clients: [], inventoryComplete: true, inventoryIssues: [] } })
@@ -5404,7 +5504,7 @@ describe('workspaces/runtime', () => {
       if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) {
         return jsonResponse({ error: 'catalog unavailable' }, 500)
       }
-      if (url === '/api/v1/lane-addons') return jsonResponse(browserRack())
+      if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData(browserRack()))
       if (url.includes('/api/v1/dashboard/browser-lane/clients')) {
         return jsonResponse({
           ok: true,

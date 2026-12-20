@@ -7,6 +7,7 @@ import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { isLogsReadGqlUrl, logsReadData, logsReadVariables } from '../../test-support/logs-read-graphql'
 import { RoutedScreen } from '../../test-support/routed-screen'
+import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
 import { LanesWorkspace } from '../lanes'
 
 afterEach(() => {
@@ -23,13 +24,13 @@ it('retires an open log card when a missing link falls back to the previous inst
   const reads: unknown[] = []
   vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
     const url = new URL(String(input), 'http://localhost')
-    if (url.pathname === '/api/v1/lane-addons') return Response.json({
+    if (isLaneAddonsRelayUrl(url.href)) return Response.json(laneAddonsRelayData({
       configuration: { directory: '/config', complete: true, issues: [], declarations: [{
         id: 'mix', source_path: '/config/mix.toml', enabled: false, instance_id: null,
         desired_revision: 'rev', source_revision: 'src', application: { kind: 'inactive' },
       }] },
       instances: [], rows: [], coverage: [],
-    })
+    }))
     if (url.pathname === '/api/v1/lane-addons/asks') return Response.json({ asks: [] })
     if (isLogsReadGqlUrl(url.href)) {
       reads.push(logsReadVariables(url.href))

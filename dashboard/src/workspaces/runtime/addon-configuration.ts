@@ -1,6 +1,6 @@
 /**
  * Lanes → Add-ons: the Lane Add-on declaration folder as the last
- * configuration pass read it (`configuration` in `GET /api/v1/lane-addons`).
+ * configuration pass read it (`configuration` in `Query.laneAddons`).
  *
  * A file the pass refused before it became a declaration (a manifest the
  * server does not load, a package it does not carry, an unreadable file) is
@@ -13,7 +13,6 @@
 import {
   describeWireType,
   expectNullableStringField,
-  expectOptionalRecordArrayField,
   expectOptionalStringArrayField,
   expectOptionalStringField,
   expectRequiredArrayField,
@@ -27,7 +26,6 @@ import type {
   LaneAddonConfigurationIssue,
   LaneAddonDeclaration,
   LaneAddonInstanceRow,
-  LaneAddonsPayload,
 } from './types'
 
 function expectBooleanField(record: Record<string, unknown>, field: string, context: string): boolean {
@@ -107,19 +105,6 @@ export function decodeLaneAddonConfiguration(raw: unknown, context: string): Lan
       .map((issue, idx) => decodeIssue(issue, `${ctx} issues[${idx}]`)),
     declarations: expectRequiredArrayField<unknown>(record, 'declarations', ctx)
       .map((declaration, idx) => decodeDeclaration(declaration, `${ctx} declarations[${idx}]`)),
-  }
-}
-
-/** The Add-ons tab reads the shared Lane Add-ons resource with this decoder; the shell's Add-on menu reads the same cache entry. */
-export function decodeLaneAddonsPayload(raw: unknown): LaneAddonsPayload {
-  const ctx = 'GET /api/v1/lane-addons'
-  const rec = expectWireRecord(raw, ctx)
-  return {
-    ...(rec as unknown as LaneAddonsPayload),
-    configuration: decodeLaneAddonConfiguration(rec.configuration, ctx),
-    instances: expectOptionalRecordArrayField<LaneAddonInstanceRow>(rec, 'instances', ctx),
-    rows: expectOptionalRecordArrayField<Record<string, unknown>>(rec, 'rows', ctx),
-    coverage: expectOptionalRecordArrayField<Record<string, unknown>>(rec, 'coverage', ctx),
   }
 }
 

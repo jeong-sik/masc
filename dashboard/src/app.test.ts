@@ -16,6 +16,7 @@ import { resetObserverStateForTests } from './core/observer'
 import { serverBoot } from './core/server-boot'
 import { SERVER_BOOT_POLL_MS } from './core/server-boot-watch'
 import { isKeeperToolApprovalsRead, keeperToolApprovalsData } from './test-support/keeper-tool-approvals'
+import { isLaneAddonsRelayUrl, laneAddonsRelayData } from './test-support/lane-addons-graphql'
 import {
   gqlDashboardGateQueueData,
   gqlKeeperAsksListData,
@@ -136,6 +137,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
         })
       }
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
+      if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData({ configuration: null, instances: [], rows: [], coverage: [] }))
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       if (isDashboardGateQueueRead(url)) return jsonResponse({ data: gqlDashboardGateQueueData() })
       if (url.startsWith('/graphql')) {
@@ -325,6 +327,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
         })
       }
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
+      if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData({ configuration: null, instances: [], rows: [], coverage: [] }))
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       if (isDashboardGateQueueRead(url)) return jsonResponse({ data: gqlDashboardGateQueueData() })
       if (url.startsWith('/graphql')) {
@@ -444,6 +447,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
         return new Response(new ReadableStream<Uint8Array>(), { status: 200, headers: observerHeaders })
       }
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
+      if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData({ configuration: null, instances: [], rows: [], coverage: [] }))
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       if (isDashboardGateQueueRead(url)) return jsonResponse({ data: gqlDashboardGateQueueData() })
       if (url.startsWith('/graphql')) {
@@ -558,6 +562,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
         return new Response(new ReadableStream<Uint8Array>(), { status: 200, headers: observerHeaders })
       }
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
+      if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData({ configuration: null, instances: [], rows: [], coverage: [] }))
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       if (isDashboardGateQueueRead(url)) return jsonResponse({ data: gqlDashboardGateQueueData() })
       return jsonResponse({ ok: true })
@@ -631,6 +636,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
         return new Response(new ReadableStream<Uint8Array>(), { status: 200, headers: observerHeaders })
       }
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
+      if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData({ configuration: null, instances: [], rows: [], coverage: [] }))
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       if (isDashboardGateQueueRead(url)) return jsonResponse({ data: gqlDashboardGateQueueData() })
       return jsonResponse({ ok: true })
@@ -704,6 +710,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
         return new Response(new ReadableStream<Uint8Array>(), { status: 200, headers: observerHeaders })
       }
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
+      if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData({ configuration: null, instances: [], rows: [], coverage: [] }))
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       if (isDashboardGateQueueRead(url)) return jsonResponse({ data: gqlDashboardGateQueueData() })
       return jsonResponse({ ok: true })
@@ -774,6 +781,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
         return new Response(new ReadableStream<Uint8Array>(), { status: 200, headers: observerHeaders })
       }
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
+      if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData({ configuration: null, instances: [], rows: [], coverage: [] }))
       if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       if (isDashboardGateQueueRead(url)) return jsonResponse({ data: gqlDashboardGateQueueData() })
       if (url.startsWith('/graphql')) {

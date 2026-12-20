@@ -9,6 +9,7 @@ import { html } from '../../lib/html'
 import { resetShellStateForTests } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { RoutedScreen } from '../../test-support/routed-screen'
+import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
 import { AddonsTab } from './addons-tab'
 
 function jsonRes(body: unknown, status = 200): Response {
@@ -53,14 +54,14 @@ describe('the Add-on questions read', () => {
         asksReads += 1
         return jsonRes({ asks: [] })
       }
-      if (url === '/api/v1/lane-addons') {
+      if (isLaneAddonsRelayUrl(url)) {
         rackReads += 1
-        return jsonRes({
+        return jsonRes(laneAddonsRelayData({
           configuration: { directory: '/ws/.masc/lane-addons', complete: true, issues: [], declarations: [] },
           instances: [],
           rows: [],
           coverage: [],
-        })
+        }))
       }
       if (url.startsWith('/api/v1/lane-addons/subscriptions')) return jsonRes({ revision: 'e'.repeat(64), subscriptions: [] })
       if (url.startsWith('/api/v1/dashboard/browser-lane/clients')) return jsonRes({ ok: false, error: 'not attached' }, 503)

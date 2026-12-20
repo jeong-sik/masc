@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
 import {
   isKeepersRosterGqlUrl,
   isKeepersTurnsGqlUrl,
@@ -935,9 +936,9 @@ function stubServer(server: StubServer = {}): void {
         if (server.tasksDown?.() === true) return new Response('Bad Gateway', { status: 502 })
         return tasksResponse(await (server.tasks?.() ?? []))
       }
+      if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData(server.addons?.() ?? NO_ADDONS))
       return planningResponse(server.planning?.() ?? { __typename: 'PlanningSnapshot', goals: [] })
     }
-    if (url === '/api/v1/lane-addons') return jsonResponse(server.addons?.() ?? NO_ADDONS)
     return jsonResponse({})
   })
 }
@@ -1643,8 +1644,8 @@ describe('WorkflowsTab DOM integration', () => {
       if (isKeepersRosterGqlUrl(url, init)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [] }))
       if (isKeepersTurnsGqlUrl(url, init)) return jsonResponse(makeKeepersTurnsGqlEnvelope({ keepers: [] }))
       if (url.startsWith('/graphql') && asked.includes('TaskSourcesExecutionQuery')) return tasksResponse()
+      if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData(NO_ADDONS))
       if (url.startsWith('/graphql')) return patchbayResponse([])
-      if (url === '/api/v1/lane-addons') return jsonResponse(NO_ADDONS)
       return jsonResponse({})
     })
 
@@ -1736,8 +1737,8 @@ describe('WorkflowsTab DOM integration', () => {
       if (isKeepersRosterGqlUrl(url, init)) return jsonResponse(makeKeepersRosterGqlEnvelope({ keepers: [] }))
       if (isKeepersTurnsGqlUrl(url, init)) return jsonResponse(makeKeepersTurnsGqlEnvelope({ keepers: [] }))
       if (url.startsWith('/graphql') && asked.includes('TaskSourcesExecutionQuery')) return tasksResponse()
+      if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData(NO_ADDONS))
       if (url.startsWith('/graphql')) return patchbayResponse([])
-      if (url === '/api/v1/lane-addons') return jsonResponse(NO_ADDONS)
       return jsonResponse({})
     })
 
@@ -1801,7 +1802,7 @@ describe('WorkflowsTab DOM integration', () => {
         }
         return planningAnswer()
       }
-      if (url === '/api/v1/lane-addons') return jsonResponse(NO_ADDONS)
+      if (isLaneAddonsRelayUrl(url)) return jsonResponse(laneAddonsRelayData(NO_ADDONS))
       return jsonResponse({})
     })
 

@@ -16,5 +16,5 @@ tool = "send"
 max_reply_bytes = 262144
 
 [interface]
-presentation = '''{"description":"Signed webhook ingress and bound HTTP delivery are owned by the MASC host. Read the original host receipt for accepted input or delivery evidence."}'''
+presentation = '''{"description":"서명된 웹훅 수신과 바인딩된 HTTP 전달을 MASC 호스트가 소유합니다. 수락된 입력과 전달 증거는 원본 호스트 영수증에서 확인합니다."}'''
 binding_schema = '''{"type":"object","additionalProperties":false,"required":["sources"],"properties":{"sources":{"type":"array","maxItems":0,"items":{"type":"object","properties":{},"additionalProperties":false}}}}'''

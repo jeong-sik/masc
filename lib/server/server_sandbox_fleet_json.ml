@@ -239,7 +239,7 @@ let fields s =
   ; "ssh_pools", `List (List.map pool s.fs_ssh_pools)
   ; "ssh_unbound_keepers", `List (List.map unbound s.fs_ssh_unbound_keepers)
   ; "docker_keepers", `List (List.map docker s.fs_docker_keepers)
-  ; "volume_gc_report", Option.value ~default:`Null s.fs_volume_gc_report_json
+  ; "volume_gc_report", s.fs_volume_gc_report_json
   ; "tool_metrics_24h", stat_to_json s.fs_tool_metrics_24h
   ; "unobserved_reasons", `List (List.map reason s.fs_unobserved_reasons) ]
 

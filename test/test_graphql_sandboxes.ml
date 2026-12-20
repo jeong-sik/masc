@@ -571,8 +571,8 @@ let sample_server_snapshot =
       ; sum_ssh_max_sessions = 4; sum_docker_keepers = 0 }
   ; fs_shim_parity = parity; fs_microvm_guests = [ guest ]; fs_ssh_pools = [ pool ]
   ; fs_ssh_unbound_keepers = []; fs_docker_keepers = []
-  ; fs_volume_gc_report_json = Some (`Assoc [ "reclaimed_volumes", `Int 2 ])
-  ; fs_host_storage_json = Some (`Assoc [ "level", `String "normal" ])
+  ; fs_volume_gc_report_json = `Assoc [ "reclaimed_volumes", `Int 2 ]
+  ; fs_host_storage_json = `Assoc [ "level", `String "normal" ]
   ; fs_tool_metrics_24h =
       { guest_metrics with tm_calls = 13; tm_failures = 3; tm_max_ms = Some 1200.
       ; tm_failure_classes = { guest_metrics.tm_failure_classes with fc_runtime_failure = 2 } }
@@ -663,6 +663,23 @@ let test_server_reader_hook_states_and_selection () =
       Alcotest.(check string) "next request sees completed refresh" "KeeperSandboxFound"
         (second |> member "named" |> member "__typename" |> to_string);
       Alcotest.(check int) "separate requests retain distinct readings" 2 !reads);
+  let before_gc =
+    { sample_server_snapshot with
+      fs_volume_gc_report_json = Server_sandbox_volume_gc_report.envelope_json ~base_path ()
+    ; fs_host_storage_json = `Null }
+  in
+  Graphql_sandboxes.For_testing.with_server_fleet_reader
+    (Some (fun ~base_path:_ -> Graphql_sandboxes.Server_snapshot before_gc))
+    (fun () ->
+      let fields =
+        exec_ok ~config ~caller:admin_session ~authz_state
+          "{ sandboxes { ... on SandboxFleetSnapshot { volumeGcReportJson hostStorageJson } } }"
+        |> member "data" |> member "sandboxes" |> to_assoc
+      in
+      List.iter (fun name ->
+          Alcotest.(check bool) ("unavailable " ^ name) true
+            (List.assoc name fields = `Null))
+        [ "volumeGcReportJson"; "hostStorageJson" ]);
   (* 3. Full server snapshot selection *)
   Graphql_sandboxes.For_testing.with_server_fleet_reader
     (Some

@@ -224,7 +224,7 @@ let read_profile snapshot keeper_name =
     | Some reason -> Error reason
     | None -> Ok (profile, defaults)
 
-let build ~base_path ~probe ~endpoints ?apple_inventory ?tool_series ?volume_gc_report () =
+let build ~base_path ~probe ~endpoints ?apple_inventory ?tool_series ?(volume_gc_report = `Null) () =
   let snapshot = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
   let keeper_names =
     Keeper_types_profile.snapshot_configured_keeper_names snapshot
@@ -472,7 +472,7 @@ let build ~base_path ~probe ~endpoints ?apple_inventory ?tool_series ?volume_gc_
   ; fs_ssh_unbound_keepers = ssh_unbound_keepers
   ; fs_docker_keepers = docker_list
   ; fs_volume_gc_report_json = volume_gc_report
-  ; fs_host_storage_json = None
+  ; fs_host_storage_json = `Null
   ; fs_tool_metrics_24h = fleet_tool_metrics
   ; fs_unobserved_reasons = List.rev !unobserved
   }
@@ -488,7 +488,7 @@ let host_storage ~base_path =
   Keeper_disk_pressure.measured_json ~masc_root ()
 
 let with_host_storage ~base_path snap =
-  { snap with fs_host_storage_json = Some (host_storage ~base_path) }
+  { snap with fs_host_storage_json = host_storage ~base_path }
 
 let find_keeper_sandbox ~keeper (snap : fleet_snapshot) :
     keeper_sandbox_detail option =

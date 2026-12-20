@@ -1,6 +1,7 @@
 (** The facts in one sandbox observation, shared by the server and the
     standalone reader. The two opaque reports keep their native JSON until
-    a client explicitly selects their serialized representation. *)
+    a client explicitly selects their serialized representation. [`Null]
+    means no measurement is available for this workspace. *)
 
 type probe_phase =
   | Probe_fresh
@@ -196,8 +197,8 @@ type fleet_snapshot =
   ; fs_ssh_pools : ssh_pool list
   ; fs_ssh_unbound_keepers : ssh_unbound_keeper list
   ; fs_docker_keepers : docker_keeper list
-  ; fs_volume_gc_report_json : Yojson.Safe.t option
-  ; fs_host_storage_json : Yojson.Safe.t option
+  ; fs_volume_gc_report_json : Yojson.Safe.t
+  ; fs_host_storage_json : Yojson.Safe.t
   ; fs_tool_metrics_24h : tool_metrics_24h
   ; fs_unobserved_reasons : unobserved_reason list
   }

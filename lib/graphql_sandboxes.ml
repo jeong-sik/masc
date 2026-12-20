@@ -180,6 +180,10 @@ let read_keeper_sandbox ~(auth : authorized) ~keeper :
 (* GraphQL schema builders (polymorphic in ['ctx])                           *)
 (* ------------------------------------------------------------------------- *)
 
+let report_json = function
+  | `Null -> None
+  | value -> Some (Yojson.Safe.to_string value)
+
 let make_fields ~authorize =
   let probe_kind_enum =
     Schema.enum "SandboxProbeKind"
@@ -922,11 +926,11 @@ let make_fields ~authorize =
         ; Schema.field "volumeGcReportJson"
             ~typ:Schema.string
             ~args:Arg.[]
-            ~resolve:(fun _ (s : fleet_snapshot) -> Option.map Yojson.Safe.to_string s.fs_volume_gc_report_json)
+            ~resolve:(fun _ (s : fleet_snapshot) -> report_json s.fs_volume_gc_report_json)
         ; Schema.field "hostStorageJson"
             ~typ:Schema.string
             ~args:Arg.[]
-            ~resolve:(fun _ (s : fleet_snapshot) -> Option.map Yojson.Safe.to_string s.fs_host_storage_json)
+            ~resolve:(fun _ (s : fleet_snapshot) -> report_json s.fs_host_storage_json)
         ; Schema.field "toolMetrics24h"
             ~typ:(Schema.non_null tool_metrics_typ)
             ~args:Arg.[]

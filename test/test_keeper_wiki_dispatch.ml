@@ -22,9 +22,11 @@ let test_wiki () =
   Fun.protect ~finally:(fun () ->
     Keeper_tool_shared_runtime.tag_dispatch_fn := previous;
     Tool_dispatch.clear_hooks ();
+    Tool_registry.reset ();
     ignore (Keeper_registry.unregister_exact entry);
     Fs_compat.remove_tree root) @@ fun () ->
   Tool_dispatch.clear_hooks ();
+  Tool_registry.reset ();
   Tool_dispatch.register_module_tag ~schemas:Tool_wiki.schemas ~tag:Mod_wiki;
   let tool = "masc_wiki_list" in
   let descriptor = match Keeper_tool_descriptor.descriptors_for_internal tool with
@@ -75,7 +77,7 @@ let test_wiki () =
   check (float 0.) "producer sample" 12.75 (Tool_result.duration_ms failure);
   check int "no tool invocation" 0 !calls;
   check bool "validation observer" true (!decisions = [Dispatch_outcome.Handled, Some failure]);
-  let reported =
+  let reported before =
     Sse.get_events_after_for_test before
     |> List.filter_map (fun (delivery : Sse.delivery) ->
       let open Yojson.Safe.Util in
@@ -85,22 +87,54 @@ let test_wiki () =
         Some (member "duration_ms" json |> to_int)
       | _ -> None)
   in
-  check (list int) "validation event uses the measured interval" [12] reported;
+  check (list int) "validation event uses the measured interval" [12] (reported before);
+  let internal_calls () =
+    match Tool_registry.find_stats tool with
+    | Some stats -> stats.agent_internal_count
+    | None -> 0
+  in
+  check int "one internal validation observation" 1 (internal_calls ());
   List.iter (fun refused ->
     reject := refused;
     decisions := [];
     calls := 0;
+    let count = internal_calls () in
+    let before = Sse.current_id () in
     let result = handler (`Assoc []) in
+    check int "one internal execution observation" (count + 1) (internal_calls ());
+    check (list int) "integer event projects the delivered duration"
+      [Keeper_timing.integer_ms (Tool_result.duration_ms result)] (reported before);
     check bool (Tool_result.message result) (not refused) (Tool_result.is_success result);
     check int "tag invocations" (if refused then 0 else 1) !calls;
     check int "one observation" 1 (List.length !decisions);
     match !decisions with
     | [Dispatch_outcome.Handled, Some observed] ->
+      check bool "observer receives the returned value" true (observed == result);
       check bool "typed decision" (not refused) (Tool_result.is_success observed);
       if refused then
         check bool "host refusal" true
           (Tool_result.failure_class observed = Some Tool_result.Workflow_rejection)
-    | _ -> fail "invalid observer delivery") [false; true]
+    | _ -> fail "invalid observer delivery") [false; true];
+  reject := false;
+  decisions := [];
+  let deferred_data = `Assoc ["receipt", `String "waiting"] in
+  Keeper_tool_shared_runtime.tag_dispatch_fn :=
+    (fun ~config:_ ~keeper_name:_ ~agent_name:_ ~tag:_ ~name ~args:_ ->
+      Some (Tool_result.make_deferred ~tool_name:name ~start_time:(Tool_timing.start ())
+              ~data:deferred_data ()));
+  let before = Sse.current_id () in
+  let result = handler (`Assoc []) in
+  check bool "deferred receipt is preserved" true
+    (match result with
+     | Tool_result.Deferred def -> Yojson.Safe.equal def.data deferred_data
+     | Completed _ | Failed _ -> false);
+  check (list int) "one deferred event"
+    [Keeper_timing.integer_ms (Tool_result.duration_ms result)] (reported before);
+  check bool "one deferred result" true
+    (match !decisions with
+      | [Dispatch_outcome.Handled, Some observed] -> observed == result
+      | _ -> false);
+  check int "all four origins counted once" 4 (internal_calls ())
 ;;
 
 let () = run "keeper_wiki_dispatch" [

@@ -66,6 +66,7 @@ import {
   type WorkspaceViewProps,
 } from './types'
 import { isImeComposing } from '../../lib/keyboard'
+import { MergedActivityPanel } from './merged-activity-panel'
 
 type LevelFilter = 'ALL' | TimelineLevel
 type SnapshotState =
@@ -133,7 +134,40 @@ function levelColor(level: TimelineLevel): string {
 
 export function LogsTab(props: WorkspaceViewProps) {
   const epoch = sessionEpoch.value
-  return html`<${LogsTimeline} ...${props} key=${epoch} epoch=${epoch} />`
+  const routeMode = props.route.query.mode === 'merged' ? 'merged' : 'stream'
+  const [viewMode, setViewMode] = useState<'stream' | 'merged'>(routeMode)
+  useEffect(() => {
+    setViewMode(routeMode)
+  }, [routeMode])
+  return html`
+    <div style=${{ display: 'grid', gap: 'var(--sp-2)', minWidth: 0 }}>
+      <div role="tablist" aria-label="활동 로그 보기 방식" style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
+        <button
+          type="button"
+          role="tab"
+          data-testid="logs-mode-stream"
+          aria-selected=${viewMode === 'stream' ? 'true' : 'false'}
+          className=${viewMode === 'stream' ? 'btn-primary btn-compact' : 'btn-ghost btn-compact'}
+          onClick=${() => setViewMode('stream')}
+        >
+          실시간 스트림
+        </button>
+        <button
+          type="button"
+          role="tab"
+          data-testid="logs-mode-merged"
+          aria-selected=${viewMode === 'merged' ? 'true' : 'false'}
+          className=${viewMode === 'merged' ? 'btn-primary btn-compact' : 'btn-ghost btn-compact'}
+          onClick=${() => setViewMode('merged')}
+        >
+          통합 활동 원장 (Total Connector · Merged Log)
+        </button>
+      </div>
+      ${viewMode === 'merged'
+        ? html`<${MergedActivityPanel} key=${`merged:${epoch}`} />`
+        : html`<${LogsTimeline} ...${props} key=${epoch} epoch=${epoch} />`}
+    </div>
+  `
 }
 
 type InstallationRowsState =

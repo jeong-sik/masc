@@ -101,6 +101,8 @@ import {
   type SubscriptionConfig,
 } from './addon-subscriptions'
 import { actionSchemaOf, LaneAddonActionForm, LaneAddonReadings } from './addon-instance-detail'
+import { AddonWorkshop, WorkshopDetails } from './addon-workshop'
+import { costNote, submissionNote, workshopOffer } from './addon-workshop-model'
 import { AddonInstallationLogs } from './addon-installation-logs'
 import { isActiveMusicLane, musicCapability, refreshMusicInstallation, useMusicInstallation } from '../../api/music'
 import { MachineSpectator, machineStreamSources, type MachineStreamSource } from './machine-spectator'
@@ -237,6 +239,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const spectatorPanel = useRef<HTMLElement>(null)
   const spectatorOpener = useRef<HTMLButtonElement | null>(null)
   const [detailVisible, setDetailVisible] = useState(false)
+  const workshopPanel = useRef<HTMLDetailsElement>(null)
   // A retryable failure may leave the last view on screen. It authorizes no controls.
   const addonsObs = resourceCache.observeKeepingLastValue<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY).value
   const retainedObs = resourceCache.observeKeepingLastValue<LaneAddonsPayload>(LANE_ADDONS_RETAINED_CACHE_KEY).value
@@ -662,6 +665,17 @@ export function AddonsTab(props: WorkspaceViewProps) {
     && (explicitTarget !== null || props.entityId === undefined
       || addressedDeclaration?.instance_id === selectedInstance.instance_id)
   const selectedSchema = selectedAttached ? actionSchemaOf(selectedInstance?.action_schema) : null
+  const offer = workshopOffer(selectedSchema)
+  const advancedSchema = offer ? offer.otherActions : selectedSchema
+  const routesThroughHost = selectedModule?.isWebhookPackage === true ||
+    (selectedInstance?.package?.action_tool != null && (selectedModule?.webhookActions.includes(selectedInstance.package.action_tool) ?? false))
+  const workshopTarget = !showPast && !routesThroughHost && selectedModule !== null && selectedInstance !== null &&
+    (playerTarget || (explicitTarget === null && !addressedDeclared && addressedInstanceId === selectedInstance.instance_id))
+  const workshopUnavailable = rackError ? '연결 상태를 새로 읽지 못했어요. 목록을 새로고침하세요.'
+    : selectedModule?.enabled === false ? '플러그인이 꺼져 있어요. 연결과 설정에서 켤 수 있어요.'
+    : !workshopTarget || !selectedInstance || !isServingWorker(selectedInstance) || restartRequest !== null
+      ? '지금은 의뢰를 받지 못해요. 플러그인 상태를 확인해 주세요.' : null
+  const workshopVisible = !!offer && workshopTarget && !settingsLink
   const selectedLiveMusicStudio = !rackError && detailVisible && selectedInstance !== null
     && selectedInstance.addon_id === 'music-studio' && isServingWorker(selectedInstance)
   const music = useMusicInstallation(true, selectedLiveMusicStudio)
@@ -821,6 +835,14 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
   const handleInvokeAction = async (inst: LaneAddonInstanceRow, action: Record<string, unknown>) => {
     if (!hasAddonMemberAccess()) return
+    const scope = workshopOffer(actionSchemaOf(inst.action_schema))?.scope
+    if (scope && (action.kind === 'ask' || action.kind === 'open')) {
+      if (action.kind === 'ask' || workshopUnavailable || !isEpochCurrent(epoch)) {
+        setBanner({ kind: 'err', text: '현재 플러그인의 질문 작업실에서 의뢰 범위를 확인해 주세요.' })
+        return
+      }
+      if (!window.confirm(`${inst.title} · 새 작업을 열까요?\n${String(action.topic ?? '')}\n\n${costNote}\n${submissionNote(scope)}`)) return
+    }
     const startEpoch = currentSessionEpoch()
     const requestId = `req-${Date.now()}`
     const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/actions', {
@@ -1314,6 +1336,18 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
   const detailPane = html`
     <div style=${{ padding: 'var(--sp-3)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', minWidth: 0 }}>
+      ${workshopVisible && selectedInstance && offer && html`
+        <${AddonWorkshop} key=${JSON.stringify([epoch, selectedInstance.instance_id, selectedInstance.incarnation, offer.scope])}
+          instance=${selectedInstance} epoch=${epoch} offer=${offer} rows=${rows}
+          enabled=${canUseAddons && workshopUnavailable === null} unavailable=${workshopUnavailable}
+          refresh=${() => void loadAddons('manual')} showSettings=${() => {
+            const panel = workshopPanel.current
+            if (!panel) return
+            panel.open = true
+            panel.querySelector('summary')?.focus()
+            panel.scrollIntoView?.({ block: 'nearest' })
+          }} />
+      `}
       ${canAdminAddons && createDraft !== null && html`
         <div className="wka-card" data-testid="addon-create-declaration-panel" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
           <div className="wka-h">
@@ -1658,6 +1692,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ${settingsFirst && (isAdmin ? declarationCard
         : html`<div role="status" className="wka-card">Add-on 설정은 관리자만 열 수 있습니다.</div>`)}
 
+      <${WorkshopDetails} folded=${workshopVisible} panel=${workshopPanel}>
       ${isAdmin && detailVisible && playerTarget && selectedInstance && radioVoiceCandidate(selectedInstance) && html`
         <${AddonRadioVoices} key=${JSON.stringify([epoch, selectedInstance.instance_id, selectedInstance.incarnation])}
           instance=${selectedInstance} epoch=${epoch} unavailable=${!!rackError} />
@@ -1764,9 +1799,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
           `}
           ${(browser === null || selectedInstance.package?.presentation?.description || selectedInstance.package?.presentation?.readings?.length)
             ? html`<${LaneAddonReadings} instance=${selectedInstance} rows=${rows} />` : null}
-          ${(selectedModule?.isWebhookPackage === true
-            || (selectedInstance.package?.action_tool != null
-              && (selectedModule?.webhookActions.includes(selectedInstance.package.action_tool) ?? false)))
+          ${routesThroughHost
             ? html`
                 <div className="rack-webhook-route-hint" data-testid="addon-webhook-action-hint">
                   발신 Webhook 액션은 호스트 서명 경계로 보호되어 여기서 직접 실행할 수 없습니다.
@@ -1775,10 +1808,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
                   잭에 연결해 발신하세요.
                 </div>
               `
-            : selectedSchema
+            : advancedSchema
               ? html`<${LaneAddonActionForm}
                   key=${`${epoch}:${selectedInstance.instance_id}:${selectedInstance.incarnation}`}
-                  schema=${selectedSchema}
+                  schema=${advancedSchema}
                   onSubmit=${(action: Record<string, unknown>) => void handleInvokeAction(selectedInstance, action)}
                   onInvalid=${(message: string) => setBanner({ kind: 'err', text: `액션 입력 오류: ${message}` })}
                 />`
@@ -1799,6 +1832,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
         </div>
       `}
 
+      <//>
       ${asksObs.kind === 'failed' && html`
         <div className="ap-error" role="alert">Add-on 질문 조회 실패: ${asksObs.error.message}</div>
       `}

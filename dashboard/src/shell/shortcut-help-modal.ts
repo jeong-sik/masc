@@ -202,6 +202,7 @@ export function ShortcutHelpModal({ workspace, subroute }: ShortcutHelpModalProp
                           <div className="ap-shortcuts-copy">
                             <span className="ap-shortcuts-label">${resolveCopy(entry.label, lang)}</span>
                             <span className="ap-shortcuts-desc">${resolveCopy(entry.description, lang)}</span>
+                            <span className="sr-only"> (${entry.keys.join(' ')})</span>
                           </div>
                           <div className="ap-shortcuts-keys" aria-hidden="true">
                             ${entry.keys.map((keyLabel) => html`

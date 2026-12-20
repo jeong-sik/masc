@@ -770,6 +770,12 @@ export function App(): ReactElement {
         event.preventDefault()
         // A native modal makes the rest of the document, including the palette, inert.
         if (document.querySelector('dialog[open][aria-modal="true"]')) return
+        if (
+          !commandPaletteOpen.peek() &&
+          (shortcutHelpOpen.peek() || document.querySelector('[role="dialog"][aria-modal="true"]'))
+        ) {
+          return
+        }
         toggleCommandPalette()
         return
       }

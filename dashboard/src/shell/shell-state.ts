@@ -349,6 +349,7 @@ export function closeActiveOverlay(): void {
 
 export function openCommandPalette(): void {
   batch(() => {
+    shortcutHelpOpen.value = false
     commandPaletteMounted.value = true
     commandPaletteOpen.value = true
   })

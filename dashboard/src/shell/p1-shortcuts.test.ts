@@ -1,20 +1,22 @@
 // @vitest-environment jsdom
 import { html } from '../lib/html'
-import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { QuickPeekDrawer } from '../components/primitives/quick-peek-drawer'
 import { activeWorkspaceId, authSession, resetAuthStateForTests } from '../core/auth'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../test-support/auth-session'
-import { cycleWorkspaceSubtab, focusCurrentSearchInput } from '../app'
+import { App, cycleWorkspaceSubtab, focusCurrentSearchInput } from '../app'
 import { resetRouterForTests, currentRoute } from '../routes/router'
 import {
   closeCommandPalette,
   closeShortcutHelp,
+  commandPaletteMounted,
   commandPaletteOpen,
   mobileMoreOpen,
   openCommandPalette,
   openShortcutHelp,
   pendingApprovals,
+  resetShellStateForTests,
   shortcutHelpOpen,
 } from './shell-state'
 import { CommandPalette } from './command-palette'
@@ -367,6 +369,110 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
       await Promise.resolve()
     })
     expect(shortcutHelpOpen.peek()).toBe(false)
+  })
+
+  it('exposes shortcut keys in ShortcutHelpModal option accessible text excluding aria-hidden subtrees', async () => {
+    const getAccessibleText = (node: Node): string => {
+      if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? ''
+      if (node.nodeType !== Node.ELEMENT_NODE) return ''
+      const el = node as Element
+      if (el.getAttribute('aria-hidden') === 'true') return ''
+      return Array.from(el.childNodes).map(getAccessibleText).join('')
+    }
+
+    openShortcutHelp()
+    const view = render(html`<${ShortcutHelpModal} workspace="keepers" />`)
+    await act(async () => { await Promise.resolve() })
+
+    const subtabs = view.container.querySelector('[data-shortcut-id="nav-subtabs"][role="option"]')!
+    const search = view.container.querySelector('[data-shortcut-id="nav-search"][role="option"]')!
+    const trunks = view.container.querySelector('[data-shortcut-id="nav-trunks"][role="option"]')!
+
+    expect(subtabs.querySelector('.ap-shortcuts-keys')?.getAttribute('aria-hidden')).toBe('true')
+    const subtabsText = getAccessibleText(subtabs)
+    expect(subtabsText).toContain('[')
+    expect(subtabsText).toContain(']')
+    expect(subtabsText).not.toContain('[ + ]')
+
+    expect(getAccessibleText(search)).toContain('/')
+
+    const trunksText = getAccessibleText(trunks)
+    expect(trunksText).toContain('1 – 5')
+    expect(trunksText).not.toContain('1 + – + 5')
+  })
+
+  it('keeps ShortcutHelpModal as sole modal on Cmd/Ctrl+K in App and restores focus on Escape', async () => {
+    resetShellStateForTests()
+    resetRouterForTests('/lanes')
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/health') {
+        return new Response(JSON.stringify({ version: '0.83.0' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      }
+      return new Response(JSON.stringify({ error: 'unexpected' }), {
+        status: 401,
+        headers: { 'content-type': 'application/json' },
+      })
+    })
+
+    try {
+      let view!: ReturnType<typeof render>
+      await act(async () => {
+        view = render(html`<${App} />`)
+        await Promise.resolve()
+      })
+      const trigger = view.getByTestId('shortcut-help-trigger')
+      trigger.focus()
+      expect(document.activeElement).toBe(trigger)
+
+      await act(async () => {
+        fireEvent.keyDown(trigger, { key: '?', code: 'Slash', shiftKey: true })
+        await import('./shortcut-help-modal')
+        await Promise.resolve()
+      })
+      const dialog = await waitFor(() => view.getByTestId('shortcut-help-dialog'))
+      expect(shortcutHelpOpen.peek()).toBe(true)
+      expect(document.querySelectorAll('[role="dialog"][aria-modal="true"]')).toHaveLength(1)
+      expect(document.querySelector('[role="dialog"][aria-modal="true"]')).toBe(dialog)
+
+      for (const mod of [{ metaKey: true }, { ctrlKey: true }]) {
+        await act(async () => {
+          const target = document.activeElement ?? document
+          expect(fireEvent.keyDown(target, { key: 'k', ...mod })).toBe(false)
+          await Promise.resolve()
+        })
+        expect(commandPaletteOpen.peek()).toBe(false)
+        expect(commandPaletteMounted.peek()).toBe(false)
+        expect(shortcutHelpOpen.peek()).toBe(true)
+        const modals = document.querySelectorAll('[role="dialog"][aria-modal="true"]')
+        expect(modals).toHaveLength(1)
+        expect(modals[0]).toBe(dialog)
+      }
+
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+        await Promise.resolve()
+      })
+      expect(shortcutHelpOpen.peek()).toBe(false)
+      expect(commandPaletteOpen.peek()).toBe(false)
+      expect(document.querySelectorAll('[role="dialog"][aria-modal="true"]')).toHaveLength(0)
+      expect(document.activeElement).toBe(trigger)
+
+      // Programmatic openCommandPalette() closes shortcutHelpOpen for state symmetry.
+      act(() => {
+        openShortcutHelp()
+        openCommandPalette()
+      })
+      expect(shortcutHelpOpen.peek()).toBe(false)
+      expect(commandPaletteOpen.peek()).toBe(true)
+    } finally {
+      fetchSpy.mockRestore()
+      cleanup()
+      resetShellStateForTests()
+    }
   })
 
   it('cycles unlocked L1 subtabs (skipping admin-locked Account tab for worker) and all 5 Keeper L1 groups', () => {

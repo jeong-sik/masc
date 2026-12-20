@@ -563,6 +563,73 @@ let test_a_resting_slot_goes_behind_the_ready_ones_of_either_kind () =
   check visits "visited ready slots first" [ "h1", true; "c2", true; "c1", true ] !visited
 ;;
 
+(* A failure can change the placement of surviving visits. Reusing the
+   previous ready/resting concatenation would lose declaration order here. *)
+let test_advance_keeps_surviving_positions () =
+  Eio_main.run @@ fun _ ->
+  let pressure = Runtime_candidate_backpressure.create_candidate
+      ~binding:Runtime_candidate_backpressure.Official_client_binding in
+  Runtime_candidate_backpressure.note_rate_limit ~candidate:pressure ~retry_after:(Some 600.);
+  let free = scheduler () and busy = taken_elsewhere () in
+  let seats = seats_of free in
+  let repeat = make "again" Walk.Cli seats (Fails { rests = false }) in
+  let held = make ~backpressure:pressure "held" Walk.Http seats Answers in
+  let visited = ref [] and heard = ref [] and moves = ref [] in
+  let deferred = ref (Some (spent_account "changing-standing")) in
+  let called, passed =
+    answered (Walk.walk
+      ~now:Unix.gettimeofday
+      ~quota_scope_of:(fun slot -> if slot.id = "early" then !deferred else None)
+      ~candidate_backpressure_of:(fun slot -> slot.backpressure)
+      ~seats:(fun slot -> slot.seats)
+      ~visit:(visit visited)
+      ~on_advance:(fun ~failed:(id, _) ~next -> moves := (id, next.id) :: !moves; Ok ())
+      ~on_pass:(fun event ->
+        heard := event :: !heard;
+        match event with
+        | Walk.Failed _ -> deferred := None
+        | Walk.Seats_full _ | Walk.Held _ -> ())
+      ~rests:snd
+      [ make "early" Walk.Cli seats (Fails { rests = false })
+      ; make "busy" Walk.Http (seats_of busy) Answers
+      ; held
+      ; make "first" Walk.Http seats (Fails { rests = false })
+      ; repeat; held; repeat
+      ; make "last" Walk.Http seats Answers
+      ])
+  in
+  Slot_scheduler.release busy;
+  check string "final answer" "last" called;
+  check (list string) "each held, full or failed position has one receipt"
+    [ "held held"; "held held"; "full busy"; "failed first"; "failed early";
+      "failed again"; "failed again" ] passed;
+  check (list string) "observations are ordered" passed (passed_names (List.rev !heard));
+  check visits "the previous rest can answer at its own position"
+    [ "first", true; "early", true; "again", true; "again", true; "last", true ] !visited;
+  check (list (pair string string)) "each next visit follows its actual predecessor"
+    [ "first", "early"; "early", "again"; "again", "again"; "again", "last" ]
+    (List.rev !moves);
+  check int "released the visited seat" 0 (active free)
+;;
+
+let test_a_failed_pass_callback_releases_the_seat () =
+  let free = scheduler () and busy = taken_elsewhere () in
+  let visited = ref [] in
+  let on_pass = function
+    | Walk.Seats_full _ -> raise Exit
+    | Walk.Held _ | Walk.Failed _ -> fail "unexpected pass"
+  in
+  (match walk ~on_pass visited
+     [ make "busy" Walk.Http (seats_of busy) Answers
+     ; make "free" Walk.Cli (seats_of free) Answers ] with
+   | exception Exit -> ()
+   | _ -> fail "a failed receipt must stop the visit");
+  check visits "no request sent" [] !visited;
+  check int "released the acquired seat" 0 (active free);
+  check int "the other owner's permit remains" 1 (active busy);
+  Slot_scheduler.release busy
+;;
+
 let () =
   run
     "exact_lane_walk"
@@ -589,6 +656,10 @@ let () =
             "a failed slot moves on and the move is recorded"
             `Quick
             test_a_failed_slot_moves_on_and_the_move_is_recorded
+        ; test_case "advance retains surviving positions and rechecks rest" `Quick
+            test_advance_keeps_surviving_positions
+        ; test_case "failed receipt callback releases the acquired seat" `Quick
+            test_a_failed_pass_callback_releases_the_seat
         ; test_case
             "a refused move stops before the next slot and returns its seat"
             `Quick

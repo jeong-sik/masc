@@ -82,18 +82,22 @@ let finish child =
     status
 ;;
 
-(* Preserve the existing bound between status polls when a leader exits
-   without a readable pipe, for instance when descendants hold all ends. *)
+(* Only a leader without an exit descriptor needs the historical poll
+   interval. It can exit while descendants still hold every pipe end. *)
 let poll_seconds = 0.05
 
-let pump ~deadline children readers writers =
+let pump ~deadline children notifications readers writers =
   let chunk = Bytes.create Process_preview.chunk_size in
   let rec step () =
-    let live = ref false in
-    Array.iter (fun child ->
+    let needs_poll = ref false and exits = ref [] in
+    Array.iteri (fun i child ->
       if Option.is_none child.status then child.status <- Owner.poll child.owner;
-      if Option.is_none child.status then live := true) children;
-    if not !live then Finished (Array.to_list (Array.map finish children))
+      if Option.is_none child.status then
+        match notifications.(i) with
+        | None -> needs_poll := true
+        | Some handle -> exits := handle.fd :: !exits) children;
+    if not !needs_poll && List.is_empty !exits then
+      Finished (Array.to_list (Array.map finish children))
     else if Option.exists Monotonic_deadline.passed deadline then (
       Array.iter (fun child -> ignore (finish child : Unix.process_status)) children;
       Timed_out Timeout_origin.Command)
@@ -105,11 +109,13 @@ let pump ~deadline children readers writers =
         if Option.is_some writer.consumer.status then close writer.sink;
         if writer.sink.live then Some writer.sink.fd else None) writers in
       let wait =
-        match deadline with
-        | None -> poll_seconds
-        | Some limit -> Float.min poll_seconds (Monotonic_deadline.remaining_seconds limit)
+        match !needs_poll, deadline with
+        | false, None -> -1.0
+        | false, Some limit -> Monotonic_deadline.remaining_seconds limit
+        | true, None -> poll_seconds
+        | true, Some limit -> Float.min poll_seconds (Monotonic_deadline.remaining_seconds limit)
       in
-      wait_io (Array.of_list inputs) (Array.of_list outputs) wait;
+      wait_io (Array.of_list (List.rev_append !exits inputs)) (Array.of_list outputs) wait;
       (* Nonblocking transfers keep work per live stream bounded even
          when a continuous stream and a blocked writer share the pump. *)
       List.iter (fun reader ->
@@ -128,11 +134,14 @@ let run ~deadline ~capture_stderr ~first ~rest =
   let children = Array.init count (fun _ -> { owner = Owner.create (); status = None }) in
   let handles = ref [] and readers = ref [] and writers = ref [] in
   let started = ref false and during_spawn = ref None in
+  let track fd =
+    let handle = { fd; live = true } in
+    handles := handle :: !handles;
+    handle
+  in
   let pipe () =
     let r, w = Unix.pipe ~cloexec:true () in
-    let source = { fd = r; live = true } and sink = { fd = w; live = true } in
-    handles := source :: sink :: !handles;
-    source, sink
+    track r, track w
   in
   let capture producer into =
     let source, sink = pipe () in
@@ -186,7 +195,12 @@ let run ~deadline ~capture_stderr ~first ~rest =
       let err = if capture_stderr then Some (capture children.(i) errors.(i)) else None in
       input, out, err) stages in
     let rec launch i =
-      if i = count then pump ~deadline children !readers !writers
+      if i = count then (
+        (* Register before checking status so an exit in between cannot
+           leave the pump waiting for a second notification. *)
+        let notifications = Array.map (fun child ->
+          Option.map track (Owner.open_exit_notification child.owner)) children in
+        pump ~deadline children notifications !readers !writers)
       else if Option.exists Monotonic_deadline.passed deadline then (
         stop_children ();
         Timed_out Timeout_origin.Spawn)

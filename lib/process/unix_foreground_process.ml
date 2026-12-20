@@ -61,6 +61,14 @@ let finish t pid =
     t.state <- Lost;
     raise exn
 
+external exit_notification : int -> Unix.file_descr option
+  = "masc_process_exit_notification"
+
+let open_exit_notification t = locked t (fun () ->
+  match t.state with
+  | Owned -> exit_notification t.pid
+  | Unstarted | Reaped _ | Lost -> None)
+
 let poll t = locked t (fun () ->
   match t.state with
   | Reaped status -> Some status

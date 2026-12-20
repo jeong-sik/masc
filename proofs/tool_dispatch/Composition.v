@@ -159,6 +159,32 @@ Proof.
     + split; [reflexivity|]. split; [assumption|]. exists a; auto.
 Qed.
 
+(** Project only a Task decision from the selected endpoint. Endpoint and
+    hook refusals settle as handled, and an access refusal has no Task.
+    The adapter supplies [allowed] for the prepared arguments and supplies
+    the result of the endpoint check before any hook. *)
+Definition endpoint before hooks initial :=
+  D.execute_selected (option_map Refused before) (observe_hook check) hooks initial
+    (fun a => Some (Tagged (if allowed a then task a else None))).
+
+Theorem endpoint_task before hooks initial id act why result :
+  endpoint before hooks initial =
+    (Some (Tagged (Some (id, act, why, result))), D.Outcome_handled) <->
+  before = None /\ result = decide id act why /\
+    exists prepared, D.run_pre_hook_chain check initial hooks = (None, prepared) /\
+                     allowed prepared = true /\ request prepared = Some (id,act,why).
+Proof.
+  rewrite <- mcp_transition. unfold endpoint. destruct before as [refused|].
+  - split; [discriminate|intros [E _]; discriminate].
+  - simpl option_map. rewrite D.selected_after_hooks, projection.
+    unfold mcp. destruct (D.run_pre_hook_chain check initial hooks) as [[err|] a].
+    + split; [discriminate|intros [_ E]; discriminate].
+    + simpl. destruct (allowed a); split; try discriminate.
+      * intro E. inversion E; auto.
+      * intros [_ E]. now rewrite E.
+      * intros [_ E]. discriminate.
+Qed.
+
 Theorem mcp_authority hooks initial id act why d :
   mcp hooks initial = Some (id,act,why,T.Ok_out d) ->
   (forall owner, T.holder_of Actor Time Ticket Text (lookup id) = Some owner ->

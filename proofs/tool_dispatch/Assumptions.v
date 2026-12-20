@@ -9,7 +9,10 @@ Print Assumptions response_stop_enumeration_complete_and_nodup.
 Print Assumptions tool_execution_admitted_iff_stop_tool_use.
 Print Assumptions non_tool_stop_cannot_execute.
 Print Assumptions outcome_of_option_exact_iff_and_surjective.
-Print Assumptions classify_tool_surface_partition_iff.
+Print Assumptions observer_owner_iff.
+Print Assumptions selected_endpoint_refusal.
+Print Assumptions selected_no_handler_iff.
+Print Assumptions selected_after_hooks.
 Print Assumptions run_pre_hook_chain_app_short_circuit_and_threading.
 Print Assumptions run_pre_hook_chain_reject_prefix_witness_iff.
 Print Assumptions run_pre_hook_chain_all_pass_preserves_initial_args.
@@ -31,6 +34,7 @@ Print Assumptions Composition.Registered.ownership_and_verdict.
 Print Assumptions Composition.Registered.raw_fallthrough_control.
 Print Assumptions Composition.Registered.mcp_projection.
 Print Assumptions Composition.Registered.mcp_transition.
+Print Assumptions Composition.Registered.endpoint_task.
 Print Assumptions Composition.Registered.mcp_authority.
 Print Assumptions Composition.Registered.mcp_refused.
 Print Assumptions Composition.SubmittedArtifact.projection.

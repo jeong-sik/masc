@@ -3687,18 +3687,11 @@
  (modules test_rfc_0085_pr6_host_config_from_env)
  (libraries alcotest masc.config masc.host_config unix))
 
-; Verify the shared MCP dispatch finalizer fires typed observers without
-; changing the handler result.
-
+; Endpoint admission, hook snapshots and typed dispatch observations.
 (test
- (name test_tool_dispatch_emit)
- (modules test_tool_dispatch_emit)
- (libraries
-  alcotest
-  masc.masc_tool_surface
-  masc.masc_tool_dispatch
-  masc.tool_types
-  unix))
+ (name test_tool_mcp_dispatch)
+ (modules test_tool_mcp_dispatch)
+ (libraries alcotest masc.masc_tool_dispatch masc.tool_types masc.masc_types yojson unix))
 
 ; Regression: an AGENT_CORE input-validation failure reaches the dispatch
 ; observers (Tool_metrics) instead of being dropped by the prior

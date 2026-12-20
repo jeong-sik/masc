@@ -24,12 +24,16 @@ type tool_surface =
 let all_tool_surfaces =
   Surface_mcp :: (Surface_keeper :: (Surface_internal :: []))
 
-(** val classify_tool_surface : bool -> bool -> tool_surface **)
+type observer_owner =
+| Dispatch_here
+| Keeper_bridge
 
-let classify_tool_surface has_masc_or_transport_prefix has_keeper_prefix =
-  if has_masc_or_transport_prefix
-  then if has_keeper_prefix then Surface_mcp else Surface_mcp
-  else if has_keeper_prefix then Surface_keeper else Surface_internal
+(** val observer_for_surface : tool_surface -> observer_owner **)
+
+let observer_for_surface = function
+| Surface_mcp -> Dispatch_here
+| Surface_keeper -> Keeper_bridge
+| Surface_internal -> Dispatch_here
 
 type ('a, 'r) pre_hook_decision =
 | Hook_pass
@@ -61,21 +65,31 @@ let select_handler direct tag =
   | Some h -> h
   | None -> tag
 
+(** val execute_selected :
+    'a2 option -> ('a3 -> 'a1 -> ('a1, 'a2) pre_hook_decision) -> 'a3 list ->
+    'a1 -> ('a1 -> 'a2 option) -> 'a2 option * dispatch_outcome **)
+
+let execute_selected before_arguments eval_hook hooks initial_args run =
+  let res =
+    match before_arguments with
+    | Some refusal -> Some refusal
+    | None ->
+      let (o, prepared) = run_pre_hook_chain eval_hook initial_args hooks in
+      (match o with
+       | Some err -> Some err
+       | None -> run prepared)
+  in
+  (res, (outcome_of_option res))
+
 (** val execute_dispatch_core :
     ('a3 -> 'a1 -> ('a1, 'a2) pre_hook_decision) -> 'a3 list -> 'a1 -> ('a1
     -> 'a2) option -> 'a2 option * dispatch_outcome **)
 
 let execute_dispatch_core eval_hook hooks initial_args run_handler =
-  let res =
-    let (o, coerced_args) = run_pre_hook_chain eval_hook initial_args hooks in
-    (match o with
-     | Some err -> Some err
-     | None ->
-       (match run_handler with
-        | Some f -> Some (f coerced_args)
-        | None -> None))
-  in
-  (res, (outcome_of_option res))
+  execute_selected None eval_hook hooks initial_args (fun prepared ->
+    match run_handler with
+    | Some f -> Some (f prepared)
+    | None -> None)
 
 type response_stop_class =
 | Stop_tool_use

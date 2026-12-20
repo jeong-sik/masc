@@ -180,7 +180,7 @@ type observer_id = unit ref
 
     Registered once at server startup via [set_span_wrapper Tool_telemetry.with_span]
     (see [Server_bootstrap_maintenance.start_background_maintenance]). Monomorphic
-    in [Tool_result.result option] because [guarded_dispatch] is the only caller. *)
+    in [Tool_result.result option] for the shared dispatch boundary. *)
 type trace_id = string
 
 type span_wrapper =
@@ -237,127 +237,16 @@ let clear_hooks () =
       span_wrapper = identity_span_wrapper;
     }
 
-let outcome_to_law : Dispatch_outcome.t -> Tool_dispatch_laws.dispatch_outcome = function
-  | Dispatch_outcome.Handled -> Tool_dispatch_laws.Outcome_handled
-  | Dispatch_outcome.No_handler -> Tool_dispatch_laws.Outcome_no_handler
-;;
-
-let outcome_of_law : Tool_dispatch_laws.dispatch_outcome -> Dispatch_outcome.t = function
-  | Tool_dispatch_laws.Outcome_handled -> Dispatch_outcome.Handled
-  | Tool_dispatch_laws.Outcome_no_handler -> Dispatch_outcome.No_handler
-;;
-
 let surface_label_of_law : Tool_dispatch_laws.tool_surface -> string = function
   | Tool_dispatch_laws.Surface_mcp -> "mcp"
   | Tool_dispatch_laws.Surface_keeper -> "keeper"
   | Tool_dispatch_laws.Surface_internal -> "internal"
 ;;
 
-let law_of_surface_label_exn : string -> Tool_dispatch_laws.tool_surface = function
-  | "mcp" -> Tool_dispatch_laws.Surface_mcp
-  | "keeper" -> Tool_dispatch_laws.Surface_keeper
-  | "internal" -> Tool_dispatch_laws.Surface_internal
-  | other -> invalid_arg ("unknown tool surface label: " ^ other)
-;;
-
 let decision_of_pre_hook_action = function
   | Pass -> Tool_dispatch_laws.Hook_pass
   | Proceed new_args -> Tool_dispatch_laws.Hook_proceed new_args
   | Reject result -> Tool_dispatch_laws.Hook_reject result
-;;
-
-let pre_hook_action_of_decision = function
-  | Tool_dispatch_laws.Hook_pass -> Pass
-  | Tool_dispatch_laws.Hook_proceed new_args -> Proceed new_args
-  | Tool_dispatch_laws.Hook_reject result -> Reject result
-;;
-
-let same_decision d1 d2 =
-  match d1 with
-  | Tool_dispatch_laws.Hook_pass ->
-    (match d2 with
-     | Tool_dispatch_laws.Hook_pass -> true
-     | Tool_dispatch_laws.Hook_proceed _ | Tool_dispatch_laws.Hook_reject _ -> false)
-  | Tool_dispatch_laws.Hook_proceed a1 ->
-    (match d2 with
-     | Tool_dispatch_laws.Hook_proceed a2 -> a1 == a2
-     | Tool_dispatch_laws.Hook_pass | Tool_dispatch_laws.Hook_reject _ -> false)
-  | Tool_dispatch_laws.Hook_reject r1 ->
-    (match d2 with
-     | Tool_dispatch_laws.Hook_reject r2 -> r1 == r2
-     | Tool_dispatch_laws.Hook_pass | Tool_dispatch_laws.Hook_proceed _ -> false)
-;;
-
-let same_action a1 a2 =
-  match a1 with
-  | Pass ->
-    (match a2 with
-     | Pass -> true
-     | Proceed _ | Reject _ -> false)
-  | Proceed x1 ->
-    (match a2 with
-     | Proceed x2 -> x1 == x2
-     | Pass | Reject _ -> false)
-  | Reject r1 ->
-    (match a2 with
-     | Reject r2 -> r1 == r2
-     | Pass | Proceed _ -> false)
-;;
-
-let () =
-  assert (
-    List.for_all
-      (fun arm -> Dispatch_outcome.equal (outcome_of_law (outcome_to_law arm)) arm)
-      Dispatch_outcome.all_arms);
-  assert (
-    List.for_all
-      (fun law -> outcome_to_law (outcome_of_law law) = law)
-      Tool_dispatch_laws.all_dispatch_outcomes);
-  assert (
-    List.for_all
-      (fun s -> law_of_surface_label_exn (surface_label_of_law s) = s)
-      Tool_dispatch_laws.all_tool_surfaces);
-  assert (
-    List.for_all
-      (fun lbl -> surface_label_of_law (law_of_surface_label_exn lbl) = lbl)
-      [ "mcp"; "keeper"; "internal" ]);
-  let probe_arg = `String "probe" in
-  let probe_err : Tool_result.result =
-    Tool_result.Failed
-      Tool_result.
-        { effect_disposition = Proven_pre_effect
-        ; class_ = Policy_rejection
-        ; message = ""
-        ; data_source = Message_as_data
-        ; metadata = None
-        ; tool_name = ""
-        ; duration_ms = 0.0
-        }
-  in
-  let sample_decisions =
-    Tool_dispatch_laws.sample_pre_hook_decisions probe_arg probe_err
-  in
-  assert (
-    List.for_all
-      (fun d -> same_decision (decision_of_pre_hook_action (pre_hook_action_of_decision d)) d)
-      sample_decisions);
-  assert (
-    List.for_all
-      (fun a -> same_action (pre_hook_action_of_decision (decision_of_pre_hook_action a)) a)
-      [ Pass; Proceed probe_arg; Reject probe_err ])
-;;
-
-let surface_of_tool_name name =
-  let name = String.lowercase_ascii (String.trim name) in
-  let has_masc_or_transport_prefix =
-    String.starts_with ~prefix:"masc_" name
-    || Tool_transport_prefix.has name
-  in
-  let has_keeper_prefix = String.starts_with ~prefix:"keeper_" name in
-  surface_label_of_law
-    (Tool_dispatch_laws.classify_tool_surface
-       has_masc_or_transport_prefix
-       has_keeper_prefix)
 ;;
 
 let eval_pre_hook ~schema ~name hook current_args =
@@ -412,60 +301,55 @@ let run_dispatch_observers ?already_observed_by outcome result =
     outcome
     result
 
-(** Single dispatch entry. The lifecycle is:
-
-      1. injected span wrapper         (4-tuple emission; identity by default,
-                                         [Tool_telemetry.with_span] at runtime)
-      2. pre-hook chain                (reject / coerce-args)
-      3. registry lookup + handler     (handler exception capture)
-      4. observer fan-out here or at the outer Keeper bridge *)
-let dispatch_with_handler ?force_new_trace_id ~observation ~name ~schema ~surface ~args handler =
+(* A hook may register another observer while preparing arguments.
+   Only the snapshot that began this dispatch can observe its result. *)
+let run_dispatch ?span_wrapper ?force_new_trace_id ~name ~surface decide =
   let hooks = Atomic.get hook_snapshot in
-  let result, _outcome =
-    (* Injected telemetry span wrapper (default identity). The composition
-       root registers [Tool_telemetry.with_span] so this lib stays free of
-       the Otel/Otel_metric_store stack. *)
-    hooks.span_wrapper
-      ?force_new_trace_id
-      ~tool_name:name
-      ~surface
-      (fun _trace_id_thunk ->
-      let wrapped_handler =
-        Option.map
-          (fun h coerced_args ->
-            let start_time = Tool_timing.start () in
-            try h ~name ~args:coerced_args
-            with
-            | Eio.Cancel.Cancelled _ as e -> raise e
-            | exn -> Tool_result.make_err_of_exn ~tool_name:name ~start_time exn)
-          handler
-      in
-      let r, law_outcome =
-        Tool_dispatch_laws.execute_dispatch_core
-          (eval_pre_hook ~schema ~name)
-          hooks.pre_hooks
-          args
-          wrapped_handler
-      in
-      (* Finalization is done inline because [Tool_dispatch] cannot depend on
-         [Tool_dispatch_emit] without creating a dependency cycle.  Observers
-         receive the exact handler result and cannot mutate it. *)
-      let typed_outcome = outcome_of_law law_outcome in
-      (match observation with
-       | `Here -> notify_dispatch_observers hooks.dispatch_observers typed_outcome r
-       | `Keeper_bridge -> ());
-      r, Dispatch_outcome.to_string typed_outcome)
+  let wrap = Option.value span_wrapper ~default:hooks.span_wrapper in
+  let result, _ =
+    wrap ?force_new_trace_id ~tool_name:name ~surface:(surface_label_of_law surface)
+      (fun _trace ->
+        let result, outcome = decide hooks.pre_hooks in
+        let outcome = Dispatch_outcome.of_law outcome in
+        (match Tool_dispatch_laws.observer_for_surface surface with
+         | Dispatch_here -> notify_dispatch_observers hooks.dispatch_observers outcome result
+         | Keeper_bridge -> ());
+        result, Dispatch_outcome.to_string outcome)
   in
   result
 ;;
 
+let dispatch_with_handler ?force_new_trace_id ~name ~schema ~surface ~args handler =
+  run_dispatch ?force_new_trace_id ~name ~surface (fun hooks ->
+    let wrapped_handler =
+      Option.map
+        (fun h prepared ->
+          let start_time = Tool_timing.start () in
+          try h ~name ~args:prepared with
+          | Eio.Cancel.Cancelled _ as exn -> raise exn
+          | exn -> Tool_result.make_err_of_exn ~tool_name:name ~start_time exn)
+        handler in
+    Tool_dispatch_laws.execute_dispatch_core
+      (eval_pre_hook ~schema ~name) hooks args wrapped_handler)
+;;
+
+let guarded_mcp_dispatch ~route ~args ~span_wrapper ~before_arguments ~handler =
+  let declaration, (token : Tool_token.t) = route in
+  let name = token.name in
+  let schema = Host_schema (Some declaration.input_schema) in
+  run_dispatch ~span_wrapper ~force_new_trace_id:true ~name ~surface:Surface_mcp (fun hooks ->
+    let start_time = Tool_timing.start () in
+    let refusal = before_arguments declaration.tag ~name ~start_time in
+    Tool_dispatch_laws.execute_selected refusal (eval_pre_hook ~schema ~name) hooks args
+      (fun args -> handler declaration.tag ~start_time ~args))
+;;
+
 let guarded_dispatch ~(token : Tool_token.t) ~args () : Tool_result.result option =
   let name = token.name in
-  let schema, handler = match entry name with
-    | Some (Routed declaration) -> Some declaration.input_schema, direct declaration.binding
-    | Some (Handler_only handler) -> None, Some handler
+  let schema, handler = match declared name with
+    | Some declaration -> Some declaration.input_schema, direct declaration.binding
     | None -> None, None in
-  dispatch_with_handler ~observation:`Here ~name ~schema:(Host_schema schema) ~surface:(surface_of_tool_name name)
+  dispatch_with_handler ~name ~schema:(Host_schema schema) ~surface:Surface_internal
     ~args handler
 ;;
 
@@ -475,8 +359,8 @@ let guarded_keeper_dispatch ~route ~args ~tag_handler =
   let direct = direct declaration.binding in
   let handler = Tool_dispatch_laws.select_handler direct tag_handler in
   let start_time = Tool_timing.start () in
-  match dispatch_with_handler ~observation:`Keeper_bridge ~force_new_trace_id:(Option.is_none direct)
-          ~name ~schema:(Host_schema (Some (route_schema route))) ~surface:"keeper" ~args (Some handler) with
+  match dispatch_with_handler ~force_new_trace_id:(Option.is_none direct)
+          ~name ~schema:(Host_schema (Some (route_schema route))) ~surface:Surface_keeper ~args (Some handler) with
   | Some result -> result
   | None ->
     (* Both routes are total. A lost span result says nothing about
@@ -487,7 +371,7 @@ let guarded_keeper_dispatch ~route ~args ~tag_handler =
 
 let guarded_external_dispatch ~name ~schema ~args ~handler () =
   let start_time = Tool_timing.start () in
-  match dispatch_with_handler ~observation:`Here ~name ~schema:(External_schema schema) ~surface:"mcp" ~args
+  match dispatch_with_handler ~name ~schema:(External_schema schema) ~surface:Surface_mcp ~args
           (Some handler) with
   | Some result -> result
   | None ->

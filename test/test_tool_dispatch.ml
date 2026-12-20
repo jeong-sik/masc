@@ -100,6 +100,10 @@ let () =
               let tool = "__test_dispatch_handler_only" in
               Tool_dispatch.register ~tool_name:tool ~handler:echo_handler;
               check bool "handler exists" true (Tool_dispatch.is_registered tool);
+              let other = Result.get_ok
+                  (Tool_token.mint_with ~name:tool ~validate:(String.equal tool)) in
+              check bool "a name from another table does not bind the handler" true
+                (Option.is_none (Tool_dispatch.guarded_dispatch ~token:other ~args:`Null ()));
               check bool "handler-only mint rejected" true
                 (Result.is_error (Tool_dispatch.mint_token ~name:tool));
               check bool "handler-only name absent from tag registry" true

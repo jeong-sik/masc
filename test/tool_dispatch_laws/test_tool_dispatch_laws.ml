@@ -44,15 +44,11 @@ let test_outcome_of_option () =
         (List.mem arm produced))
     all_dispatch_outcomes
 
-let test_classify_tool_surface_truth_table () =
-  check surface_t "(true, true) -> mcp priority"
-    Surface_mcp (classify_tool_surface true true);
-  check surface_t "(true, false) -> mcp"
-    Surface_mcp (classify_tool_surface true false);
-  check surface_t "(false, true) -> keeper"
-    Surface_keeper (classify_tool_surface false true);
-  check surface_t "(false, false) -> internal"
-    Surface_internal (classify_tool_surface false false)
+let test_observer_owner () =
+  List.iter (fun surface ->
+    let local = match surface with Surface_keeper -> false | Surface_mcp | Surface_internal -> true in
+    check bool (surface_to_string surface) local (observer_for_surface surface = Dispatch_here))
+    all_tool_surfaces
 
 type hook_op =
   | Op_pass
@@ -190,8 +186,8 @@ let () =
     [ ( "extracted-laws"
       , [ test_case "enumerations" `Quick test_enumerations
         ; test_case "outcome_of_option" `Quick test_outcome_of_option
-        ; test_case "classify_tool_surface_truth_table" `Quick
-            test_classify_tool_surface_truth_table
+        ; test_case "observer_owner" `Quick
+            test_observer_owner
         ; test_case "pre_hook_chain_exhaustive_81" `Quick
             test_pre_hook_chain_exhaustive_81
         ; test_case "execute_dispatch_core_matrix" `Quick

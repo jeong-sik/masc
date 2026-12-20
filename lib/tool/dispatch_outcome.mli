@@ -22,6 +22,9 @@ type t =
           miss).  The string outcome ["no_handler"] maps to this arm. *)
 [@@deriving show, eq]
 
+val of_law : Tool_dispatch_laws.dispatch_outcome -> t
+(** Convert the result already computed by the extracted dispatcher. *)
+
 (** [of_result_option r] is the outcome a handler result denotes:
     [Some _] is {!Handled}, [None] is {!No_handler}.  Every dispatch path
     makes this same decision, so they share it rather than each writing

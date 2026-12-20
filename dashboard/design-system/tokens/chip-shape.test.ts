@@ -24,7 +24,7 @@ const CHIPS: readonly string[] = [
   'kb-chip', 'ln-pill', 'pb-pop-badge', 'pb-lock-tag', 'pb-unsaved-tag', 'pb-custom-badge',
   'pb-wt-tag', 'pb-wt-pill', 'pb-wh-badge', 'pb-wh-proto-tag', 'pb-wh-proto-chip', 'kn-badge',
   'kn-status-pill', 'dpv-format-badge', 'hem-format-badge', 'rich-code-badge', 'rich-synth-badge',
-  'masc-embed-badge', 'rt-meta-chip',
+  'masc-embed-badge', 'rt-meta-chip', 'rt-routing-kind-tag',
 ]
 
 /** Chip classes that still draw their own shape. */

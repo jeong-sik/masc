@@ -25,6 +25,7 @@ describe('tool-boundary-badge', () => {
     expect(() => parseToolBoundary('%future added value')).toThrow('알 수 없는 도구 경계 값')
     expect(() => parseToolBoundary('masc_custom')).toThrow('알 수 없는 도구 경계 값')
     expect(() => parseToolBoundary('')).toThrow('알 수 없는 도구 경계 값')
+    expect(() => parseToolBoundary(['PUBLIC_MCP'])).toThrow()
   })
 
   it('renders the badge with semantic data-boundary attribute', () => {

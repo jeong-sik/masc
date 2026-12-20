@@ -4,6 +4,8 @@ import { err, ok, type Result } from '../../lib/result'
 import { toolFailurePercent, validToolCounts, validToolLatency } from '../../lib/tool-series'
 import { parseToolBoundary, type ToolBoundary } from './tool-boundary-badge'
 
+export const TOOLS_CATALOG_KEY = 'runtime:dashboard-tools'
+
 export interface DashboardToolRow {
   readonly name: string
   readonly backend: string

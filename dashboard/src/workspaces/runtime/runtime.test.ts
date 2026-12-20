@@ -76,7 +76,7 @@ import {
   type RuntimeResolution,
 } from './types'
 import { ToolsTab } from './tools-tab'
-import { mapDashboardToolsCatalog } from './tools-catalog'
+import { mapDashboardToolsCatalog, TOOLS_CATALOG_KEY, type DashboardToolsCatalog } from './tools-catalog'
 import { MCP_CLIENTS_TTL_MS, mcpClientsRead, preloadToolsTabMcpClients } from './mcp-clients-reads'
 import { EfficiencyTab } from './efficiency-tab'
 import { CACHE_STATS_TTL_MS, cacheStatsRead } from './cache-stats-reads'
@@ -1645,6 +1645,29 @@ describe('workspaces/runtime', () => {
     expect(drawer.textContent).toContain('board_write_handler')
     expect(drawer.textContent).toContain('Post to board')
     expect(button.closest('tr')?.textContent).toContain('50.0%')
+    const key = TOOLS_CATALOG_KEY
+    const catalog = resourceCache.observe<DashboardToolsCatalog>(key).peek()
+    if (catalog.kind !== 'value') throw new Error('catalog read failed')
+    const refresh = (backend: string) => act(async () => {
+      await resourceCache.fetch<DashboardToolsCatalog>(key, async () => ({
+        ok: true, value: { ...catalog.data, rows: catalog.data.rows.map(r =>
+          ({ ...r, backend, calls: 4, failure_rate: 100 / 3, p95_ms: 77 })) },
+      }), { reason: 'manual' })
+    })
+    await refresh('board_write_handler')
+    expect(drawer.textContent).toContain('77ms')
+    await refresh('different_handler')
+    expect(drawer.textContent).not.toContain('Post to board')
+    await refresh('board_write_handler')
+    expect(drawer.textContent).toContain('Post to board')
+    await act(async () => {
+      await resourceCache.fetch<DashboardToolsCatalog>(key, async () => ({
+        ok: false, error: { kind: 'forbidden', status: 403, code: null, message: 'denied', retryable: false },
+      }), { reason: 'manual' })
+    })
+    expect(drawer.textContent).not.toContain('Post to board')
+    expect(drawer.textContent).not.toContain('77ms')
+    expect(drawer.textContent).not.toContain('masc_board_post')
     expect(toolStreamCalls).toEqual([
       {
         url: `/api/v1/tool-metrics/series/stream?since_hours=24&bucket=hour&utc_offset_min=${localUtcOffsetMin()}`,

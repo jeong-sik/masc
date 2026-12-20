@@ -17,7 +17,8 @@ const labels: Record<ToolBoundary, string> = {
 
 export const TOOL_BOUNDARIES = Object.keys(labels) as readonly ToolBoundary[]
 
-export function parseToolBoundary(raw: string): ToolBoundary {
+export function parseToolBoundary(raw: unknown): ToolBoundary {
+  if (typeof raw !== 'string') throw new Error('알 수 없는 도구 경계 값입니다.')
   if (Object.hasOwn(labels, raw)) return raw as ToolBoundary
   throw new Error(`알 수 없는 도구 경계 값: ${raw}`)
 }

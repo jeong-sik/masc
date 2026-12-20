@@ -47,6 +47,7 @@ import type {
 } from '../../__generated__/ToolsTabDashboardToolsQuery.graphql'
 import {
   EMPTY_DASHBOARD_TOOLS_CATALOG,
+  TOOLS_CATALOG_KEY,
   mapDashboardToolsCatalog,
   type DashboardToolRow,
   type DashboardToolsCatalog,
@@ -638,11 +639,19 @@ async function fetchDashboardToolsCatalog(signal: AbortSignal): Promise<Result<D
   return mapDashboardToolsCatalog(res.value.dashboardTools)
 }
 
-function ToolObservation({ row }: { row: DashboardToolRow }) {
+function ToolObservation({ name, backend }: Pick<DashboardToolRow, 'name' | 'backend'>) {
+  const catalog = resourceCache.observe<DashboardToolsCatalog>(TOOLS_CATALOG_KEY).value
+  if (catalog.kind === 'failed') return html`<p role="alert">${catalog.error.message}</p>`
+  if (catalog.kind === 'loading') return html`<p role="status">도구 목록을 불러오는 중입니다.</p>`
+  if (catalog.kind !== 'value') return html`<p>현재 도구 목록을 확인할 수 없습니다.</p>`
+  if (catalog.data.isWarming) return html`<p role="status">도구 목록을 준비 중입니다.</p>`
+  const row = catalog.data.rows.find(entry => entry.name === name && entry.backend === backend)
+  if (!row) return html`<p>도구 등록이 변경되었습니다. 목록에서 다시 선택하세요.</p>`
   const rate = row.failure_rate === null ? '미보고' : formatPercent(row.failure_rate)
   return html`
     <section style=${{ display: 'grid', gap: 'var(--sp-4)', minWidth: 0 }}>
       <div>
+        <h3 style=${{ overflowWrap: 'anywhere', marginBottom: 'var(--sp-3)' }}>${name}</h3>
         <div className="ap-eyebrow">실행 도구</div>
         <div className="mono" style=${{ overflowWrap: 'anywhere' }}>${row.backend}</div>
         ${row.name !== row.backend && html`
@@ -809,7 +818,7 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
   const offset = localUtcOffsetMin()
   const series = useMemo(() => runtimeToolSeries(win, offset), [win, offset])
   const seriesObs = series.current.value
-  const toolsObs = resourceCache.observe<DashboardToolsCatalog>('runtime:dashboard-tools').value
+  const toolsObs = resourceCache.observe<DashboardToolsCatalog>(TOOLS_CATALOG_KEY).value
   const skillsObs = resourceCache.observe<SkillsApiPayload>('runtime:skills').value
   const connectorsObs = resourceCache.observe<GateConnectorsResponse>(GATE_CONNECTORS_KEY).value
 
@@ -823,7 +832,7 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
     if (!canAccessMemberWorkspace(cur)) return Promise.resolve(null)
     if (targetSection === 'catalog') {
       return resourceCache.fetch<DashboardToolsCatalog>(
-        'runtime:dashboard-tools',
+        TOOLS_CATALOG_KEY,
         fetchDashboardToolsCatalog,
         { ttlMs: 20_000, topics: ['tools', 'tool_metrics', 'skills', 'async_requests'], reason },
       )
@@ -1089,11 +1098,11 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
       id: 'desc',
       header: '상세',
       width: '14%',
-      cell: (r) => html`
-        <button type="button" className="btn-ghost btn-compact" aria-label=${`${r.name} 관측과 설명`} onClick=${() => onInspect({
-          title: r.name,
+      cell: ({ name, backend }) => html`
+        <button type="button" className="btn-ghost btn-compact" aria-label=${`${name} 관측과 설명`} onClick=${() => onInspect({
+          title: '도구 관측과 설명',
           kind: 'tool-description',
-          render: () => html`<${ToolObservation} row=${r} />`,
+          render: () => html`<${ToolObservation} name=${name} backend=${backend} />`,
         })}>상세</button>
       `,
     },

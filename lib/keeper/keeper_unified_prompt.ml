@@ -874,6 +874,21 @@ let autonomous_input_speaker observation =
        })
 ;;
 
+(* The User message below quotes the scheduled requests and the answered Asks
+   these two reads select ([prepare_prompt_internal]). An Ask answer's
+   [answered_by] is a kind of speaker ({!Keeper_input_speaker.person}), not an
+   account anyone verified; a schedule row names no writer at all. *)
+let autonomous_user_message_writers observation =
+  let scheduled =
+    List.exists Keeper_world_observation.is_scheduled_automation_event
+      observation.Keeper_world_observation.pending_board_events
+  in
+  match scheduled, answered_ask_rows observation with
+  | false, [] -> []
+  | true, ([] | _ :: _) | false, _ :: _ ->
+    Outside_text_laws.entry_writers (Outside_text_laws.Carried_row None)
+;;
+
 module For_testing = struct
   let board_event_fields = board_event_fields
   let scheduled_wake_fields = scheduled_wake_fields

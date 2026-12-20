@@ -873,6 +873,19 @@ let assemble_hooks
                       current_params.extra_system_context
                     ~blocks:(List.rev !recorded_blocks)
                 in
+                (* The writers of every block this request sends go on the
+                   session record before it is sent; a request whose writers
+                   cannot go on it is not sent (RFC
+                   a-turn-that-read-others-text-asks-before-acting-outward §3.5). *)
+                match
+                  Keeper_tool_entry.record_input_writers ~config ~meta
+                    (Keeper_request_writers.of_assembly extra_system_context_assembly)
+                with
+                | Error error ->
+                  Agent_core.Hooks.HookFailed
+                    { stage = Before_turn_params
+                    ; detail = Agent_core.Error.to_string error }
+                | Ok () ->
                 let carries_personal_memory =
                   Keeper_context_assembly.has_connector_personal_memory extra_system_context_assembly
                 in

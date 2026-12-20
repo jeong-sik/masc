@@ -5246,10 +5246,54 @@ let render_tools_usage ~(model : Model.t) ~cache ~(rect : Rect.t)
       in
       let lc = H.pad_content ~bp left_inner in
       if not (Rect.is_empty lc) then begin
-        let sec_bar, list_r =
-          match Layout.split_v lc [ Layout.Fixed 1; Layout.Flex 1 ] with
-          | [ a; b ] -> (a, b)
-          | _ -> (Rect.empty, lc)
+        let focus_status_label () =
+          let hidden = Runtime_store.pp_hidden_default_count rt in
+          if rt.pp_customized_only then
+            if hidden > 0 then
+              Some
+                (Say.resolve lang
+                   (Say.make
+                      ~ko:(Printf.sprintf "+%d 기본값 숨김 · Alt+M" hidden)
+                      ~en:(Printf.sprintf "+%d defaults hidden · Alt+M" hidden)))
+            else None
+          else
+            Some
+              (Say.resolve lang
+                 (Say.make ~ko:"전체 · Alt+M" ~en:"All · Alt+M"))
+        in
+        let focus_status_opt =
+          match rt.pp_section with
+          | Runtime_store.Sec_prompts -> (
+              match rt.prompts_catalog with
+              | Observed.Value _ -> focus_status_label ()
+              | Observed.Loading _
+              | Observed.Absent
+              | Observed.Unreported
+              | Observed.Failed _ ->
+                  None)
+          | Runtime_store.Sec_params -> (
+              match rt.runtime_params with
+              | Observed.Value _ -> focus_status_label ()
+              | Observed.Loading _
+              | Observed.Absent
+              | Observed.Unreported
+              | Observed.Failed _ ->
+                  None)
+          | Runtime_store.Sec_presets | Runtime_store.Sec_async_requests -> None
+        in
+        let sec_bar, focus_bar_opt, list_r =
+          match focus_status_opt with
+          | Some _ when lc.h >= 3 -> (
+              match
+                Layout.split_v lc
+                  [ Layout.Fixed 1; Layout.Fixed 1; Layout.Flex 1 ]
+              with
+              | [ a; f; b ] -> (a, Some f, b)
+              | _ -> (Rect.empty, None, lc))
+          | Some _ | None -> (
+              match Layout.split_v lc [ Layout.Fixed 1; Layout.Flex 1 ] with
+              | [ a; b ] -> (a, None, b)
+              | _ -> (Rect.empty, None, lc))
         in
         let sec_pills =
           [
@@ -5289,6 +5333,12 @@ let render_tools_usage ~(model : Model.t) ~cache ~(rect : Rect.t)
         in
         ignore (H.draw_pills ~grid ~rect:sec_bar ~theme sec_pills);
         let bg = Color.of_rgb theme.surface_1 in
+        (match (focus_bar_opt, focus_status_opt) with
+        | Some focus_r, Some focus_s ->
+            ignore
+              (H.put_clipped ~grid ~clip:focus_r ~x:focus_r.x ~y:focus_r.y
+                 ~max_w:focus_r.w ~style:(Typography.whisper ~bg theme) focus_s)
+        | Some _, None | None, (Some _ | None) -> ());
         let pane0_focused = Model.pane_focused model 0 in
         let draw_list_rows rows =
           if rows = [] then
@@ -5342,10 +5392,14 @@ let render_tools_usage ~(model : Model.t) ~cache ~(rect : Rect.t)
                 let prompt_rows =
                   List.map
                     (fun (p : Wire_runtime.prompt_item) ->
-                      let b = if p.has_override then "[OVR]" else "[DEF]" in
-                      let tone =
-                        if p.has_override then Some Theme.Status_attention
-                        else Some Theme.Status_ok
+                      let b, tone =
+                        if String.equal p.source "missing" then
+                          ("[MISS]", Some Theme.Status_critical)
+                        else if p.has_override && p.override_default_moved then
+                          ("[DRIFT]", Some Theme.Status_attention)
+                        else if p.has_override then
+                          ("[OVR]", Some Theme.Status_attention)
+                        else ("[DEF]", Some Theme.Status_ok)
                       in
                       (b, Printf.sprintf "%s (%dB)" p.key p.char_count, tone))
                     items

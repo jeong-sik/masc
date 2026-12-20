@@ -1650,8 +1650,8 @@ let contextual_help_entries ~lang =
       desc =
         Say.resolve lang
           (Say.make
-             ~ko:"[설정 / 키퍼 설정] 핵심·변경값 ↔ 전체 기본값 포함 전환"
-             ~en:"[Settings / Keeper Config] Toggle Changed & Active vs All incl. Defaults");
+             ~ko:"[설정 / 키퍼 설정 / 프롬프트·파라미터] 핵심·변경값 ↔ 전체 기본값 포함 전환"
+             ~en:"[Settings / Keeper Config / Prompts & Params] Toggle Changed & Active vs All incl. Defaults");
       slash_twin = None;
       action = Open_settings;
     };

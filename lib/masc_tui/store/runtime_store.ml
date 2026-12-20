@@ -203,6 +203,7 @@ type t = {
   preset_detail : (string * Wire_runtime.preset_detail) Observed.t;
   runtime_params : Wire_runtime.runtime_params_snapshot Observed.t;
   runtime_params_absent : bool;
+  pp_customized_only : bool;
   pp_section : prompts_presets_section;
   pp_selected_index : int;
   pp_scroll_offset : int;
@@ -366,6 +367,7 @@ let empty =
     preset_detail = Observed.absent;
     runtime_params = Observed.unreported;
     runtime_params_absent = false;
+    pp_customized_only = true;
     pp_section = Sec_prompts;
     pp_selected_index = 0;
     pp_scroll_offset = 0;
@@ -915,19 +917,44 @@ let apply_skill_editor_preview ~observed_at preview t =
       Observed.settle (Observed.answer ~observed_at preview) t.skill_editor_preview;
   }
 
+let prompt_urgency_rank (p : Wire_runtime.prompt_item) =
+  if String.equal p.source "missing" then 0
+  else if p.has_override && p.override_default_moved then 1
+  else if p.has_override then 2
+  else 3
+
+let focus_prompts ~pp_customized_only ~filter_query
+    (cat : Wire_runtime.prompts_catalog) =
+  let sorted =
+    List.stable_sort
+      (fun a b -> Int.compare (prompt_urgency_rank a) (prompt_urgency_rank b))
+      cat.prompts
+  in
+  let q = String.trim filter_query in
+  if not (String.equal q "") then
+    let matches =
+      List.filter
+        (fun (p : Wire_runtime.prompt_item) ->
+          contains_ci ~needle:q p.key
+          || contains_ci ~needle:q p.category
+          || contains_ci ~needle:q p.description)
+        sorted
+    in
+    (matches, 0)
+  else if not pp_customized_only then (sorted, 0)
+  else
+    let urgent = List.filter (fun p -> prompt_urgency_rank p < 3) sorted in
+    match urgent with
+    | [] -> (sorted, 0)
+    | _ :: _ -> (urgent, List.length sorted - List.length urgent)
+
 let filtered_prompts t =
   match Observed.to_option t.prompts_catalog with
   | None -> []
   | Some cat ->
-      let q = String.trim t.filter_query in
-      if String.equal q "" then cat.prompts
-      else
-        List.filter
-          (fun (p : Wire_runtime.prompt_item) ->
-            contains_ci ~needle:q p.key
-            || contains_ci ~needle:q p.category
-            || contains_ci ~needle:q p.description)
-          cat.prompts
+      fst
+        (focus_prompts ~pp_customized_only:t.pp_customized_only
+           ~filter_query:t.filter_query cat)
 
 let selected_prompt_item t =
   let xs = filtered_prompts t in
@@ -991,19 +1018,48 @@ let select_preset_by_name name t =
         preset_detail = Observed.absent;
       }
 
+let runtime_param_urgency_rank (p : Wire_runtime.runtime_param_item) =
+  if p.has_override then 0 else 1
+
+let focus_runtime_params ~pp_customized_only ~filter_query
+    (rp : Wire_runtime.runtime_params_snapshot) =
+  let sorted =
+    List.stable_sort
+      (fun a b ->
+        Int.compare
+          (runtime_param_urgency_rank a)
+          (runtime_param_urgency_rank b))
+      rp.parameters
+  in
+  let q = String.trim filter_query in
+  if not (String.equal q "") then
+    let matches =
+      List.filter
+        (fun (p : Wire_runtime.runtime_param_item) ->
+          contains_ci ~needle:q p.key
+          || Option.fold ~none:false ~some:(contains_ci ~needle:q)
+               p.description)
+        sorted
+    in
+    (matches, 0)
+  else if not pp_customized_only then (sorted, 0)
+  else
+    let overridden =
+      List.filter
+        (fun (p : Wire_runtime.runtime_param_item) -> p.has_override)
+        sorted
+    in
+    match overridden with
+    | [] -> (sorted, 0)
+    | _ :: _ -> (overridden, List.length sorted - List.length overridden)
+
 let filtered_runtime_params t =
   match Observed.to_option t.runtime_params with
   | None -> []
   | Some rp ->
-      let q = String.trim t.filter_query in
-      if String.equal q "" then rp.parameters
-      else
-        List.filter
-          (fun (p : Wire_runtime.runtime_param_item) ->
-            contains_ci ~needle:q p.key
-            || Option.fold ~none:false ~some:(contains_ci ~needle:q)
-                 p.description)
-          rp.parameters
+      fst
+        (focus_runtime_params ~pp_customized_only:t.pp_customized_only
+           ~filter_query:t.filter_query rp)
 
 let selected_runtime_param t =
   let xs = filtered_runtime_params t in
@@ -1041,6 +1097,68 @@ let clamp_pp_selection t =
     Int.min pp_selected_index (Int.max 0 t.pp_scroll_offset)
   in
   { t with pp_selected_index; pp_scroll_offset }
+
+let pp_hidden_default_count t =
+  match t.pp_section with
+  | Sec_prompts -> (
+      match Observed.to_option t.prompts_catalog with
+      | None -> 0
+      | Some cat ->
+          snd
+            (focus_prompts ~pp_customized_only:t.pp_customized_only
+               ~filter_query:t.filter_query cat))
+  | Sec_params -> (
+      match Observed.to_option t.runtime_params with
+      | None -> 0
+      | Some rp ->
+          snd
+            (focus_runtime_params ~pp_customized_only:t.pp_customized_only
+               ~filter_query:t.filter_query rp))
+  | Sec_presets | Sec_async_requests -> 0
+
+let preserve_pp_selection_in ~keys ~selected_key next =
+  let rec find target i = function
+    | [] -> None
+    | k :: rest ->
+        if String.equal k target then Some i else find target (i + 1) rest
+  in
+  match Option.bind selected_key (fun k -> find k 0 keys) with
+  | Some idx ->
+      {
+        next with
+        pp_selected_index = idx;
+        pp_scroll_offset = Int.min (Int.max 0 next.pp_scroll_offset) idx;
+      }
+  | None ->
+      let clamped = clamp_pp_selection next in
+      { clamped with detail_scroll_offset = 0 }
+
+let toggle_pp_customized_only t =
+  let selected_key =
+    match t.pp_section with
+    | Sec_prompts ->
+        Option.map (fun (p : Wire_runtime.prompt_item) -> p.key)
+          (selected_prompt_item t)
+    | Sec_params ->
+        Option.map (fun (p : Wire_runtime.runtime_param_item) -> p.key)
+          (selected_runtime_param t)
+    | Sec_presets | Sec_async_requests -> None
+  in
+  let next = { t with pp_customized_only = not t.pp_customized_only } in
+  match next.pp_section with
+  | Sec_prompts ->
+      let keys =
+        List.map (fun (p : Wire_runtime.prompt_item) -> p.key)
+          (filtered_prompts next)
+      in
+      preserve_pp_selection_in ~keys ~selected_key next
+  | Sec_params ->
+      let keys =
+        List.map (fun (p : Wire_runtime.runtime_param_item) -> p.key)
+          (filtered_runtime_params next)
+      in
+      preserve_pp_selection_in ~keys ~selected_key next
+  | Sec_presets | Sec_async_requests -> clamp_pp_selection next
 
 let apply_async_requests ~observed_at snap t =
   {

@@ -2010,7 +2010,30 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
                         Cmd.Http_post
                           { epoch = m.epoch; req = Cmd.Post_skills_refresh };
                       ] ))
-                | Some _ | None -> (m, []))
+                | Some _ -> (m, [])
+                | None -> (
+                    match key_char_opt norm.key with
+                    | Some "m"
+                      when norm.mods.alt && (not norm.mods.ctrl)
+                           && Nav.equal_runtime_tab m.runtime.active_tab
+                                Nav.Runtime_tools_usage
+                           && Runtime_store.equal_tools_subview
+                                m.runtime.tools_subview
+                                Runtime_store.Tools_prompts_presets
+                           && (match m.runtime.pp_section with
+                              | Runtime_store.Sec_prompts
+                              | Runtime_store.Sec_params ->
+                                  true
+                              | Runtime_store.Sec_presets
+                              | Runtime_store.Sec_async_requests ->
+                                  false) ->
+                        ( {
+                            m with
+                            runtime =
+                              Runtime_store.toggle_pp_customized_only m.runtime;
+                          }
+                        , [] )
+                    | Some _ | None -> (m, [])))
             | Nav.Keepers -> (
                 match printable_char with
                 | Some "*" -> Update_action_steps.open_wardrobe_gift_windows m

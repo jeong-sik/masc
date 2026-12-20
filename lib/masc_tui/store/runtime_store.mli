@@ -221,6 +221,7 @@ type t = {
   preset_detail : (string * Wire_runtime.preset_detail) Observed.t;
   runtime_params : Wire_runtime.runtime_params_snapshot Observed.t;
   runtime_params_absent : bool;
+  pp_customized_only : bool;
   pp_section : prompts_presets_section;
   pp_selected_index : int;
   pp_scroll_offset : int;
@@ -717,6 +718,18 @@ val equal_prompts_presets_section :
   prompts_presets_section -> prompts_presets_section -> bool
 val set_prompts_presets_section : prompts_presets_section -> t -> t
 val cycle_prompts_presets_section : ?delta:int -> t -> t
+val toggle_pp_customized_only : t -> t
+(** Toggle [pp_customized_only] while preserving the currently selected
+    prompt key (on [Sec_prompts]) or runtime parameter key (on [Sec_params])
+    if it remains visible, clamping [pp_selected_index] and [pp_scroll_offset]
+    cleanly otherwise. *)
+
+val pp_hidden_default_count : t -> int
+(** Count untouched default items currently hidden by [pp_customized_only] in
+    the active section ([Sec_prompts] or [Sec_params]). Returns [0] when
+    [not t.pp_customized_only], when [String.trim t.filter_query <> ""], on
+    [Sec_presets]/[Sec_async_requests], or when zero customized/missing items
+    exist so all defaults are shown via graceful fallback. *)
 val apply_skill_editor_sources :
   observed_at:Clock.Mono.t -> string list -> t -> t
 val apply_skill_editor_tools :

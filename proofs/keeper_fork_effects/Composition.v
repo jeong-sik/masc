@@ -135,6 +135,10 @@ Section OneReply.
 Context {D R P E : Type}.
 Variable is_reply : E -> bool.
 Variable verified : D -> R -> bool.
+(** The adapter supplies the draft and delivery token for the same effect.
+    A receipt category alone cannot authenticate a posted message. *)
+Variable draft_of : E -> D.
+Variable token_of : E -> R.
 
 Definition settlement (d : D) (token : R) (problem : P) (r : J.receipt)
     : H.outcome D R P :=
@@ -162,21 +166,25 @@ Proof.
 Qed.
 
 Theorem one_reply_preserves_destination
-    (outcome : @J.outcome D P E) e r d token problem :
+    (outcome : @J.outcome D P E) e r problem :
   filter (fun item => is_reply (fst item)) (J.outcome_journal outcome) = [(e, r)] ->
-  (r = J.Confirmed -> verified d token = true) ->
+  let d := draft_of e in
+  let token := token_of e in
   let original := settlement d token problem r in
   let target := J.after_join is_reply J.Channel outcome in
-  (target = J.Answer_confirmed <-> H.channel_history verified original = Some (H.Spoken d)) /\
+  (target = J.Answer_confirmed /\
+    @H.reply_step D R P verified (H.Dispatching d) (H.Confirm token) =
+      Some (H.Ready (H.Applied d token)) <->
+    H.channel_history verified original = Some (H.Spoken d)) /\
   (target = J.Answer_unknown <-> H.channel_history verified original = Some H.Reply_unknown) /\
   (target = J.Hand_to_turn <-> H.handed_back (H.Joined original) = true).
 Proof.
-  intros Honly Hverified. cbn zeta.
+  intros Honly. cbn zeta. rewrite H.confirmed_reply_iff.
   destruct (J.after_join_channel is_reply outcome) as [Hyes [Hunknown Hback]].
   rewrite Hyes, Hunknown, Hback.
   setoid_rewrite (one_receipt _ _ _ Honly).
   destruct r; cbn [settlement H.channel_history H.handed_back H.settled].
-  - rewrite Hverified by reflexivity. intuition congruence.
+  - destruct (verified (draft_of e) (token_of e)); intuition congruence.
   - intuition congruence.
   - intuition congruence.
 Qed.

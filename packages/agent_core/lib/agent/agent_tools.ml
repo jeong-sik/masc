@@ -1451,6 +1451,7 @@ let execute_scheduled_tool
    lives only on its first unsettled edge, never in a worker. The remaining
    predecessor list is a suffix of the verified plan, not a second graph. *)
 let run_ready_tools ~limit ~run (nodes : _ Agent_tool_batch_plan.scoped_node list) =
+  Eio.Switch.run @@ fun sw ->
   match nodes with
   | [] -> []
   | [ node ] -> [ run node ]
@@ -1468,7 +1469,6 @@ let run_ready_tools ~limit ~run (nodes : _ Agent_tool_batch_plan.scoped_node lis
     in
     List.iter (fun (node : _ Agent_tool_batch_plan.scoped_node) ->
       enqueue node node.predecessors) nodes;
-    Eio.Switch.run @@ fun sw ->
     (* Every running call publishes once. No worker waits for the coordinator
        to receive its result, including when the handler finishes inline. *)
     let completed = Eio.Stream.create capacity in

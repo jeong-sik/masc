@@ -110,8 +110,8 @@ let started action cut_id label json =
   let* details = D.fields label [ "air"; "station"; "id"; "title"; "kind" ] json in
   let* air = D.read label "air" D.playing details in
   let* station = D.read label "station" (nullable text) details in
-  let* id = optional label "id" nonblank details in
-  let* _ = optional label "kind" text details in
+  let* id = D.read label "id" nonblank details in
+  let* kind = D.read label "kind" text details in
   let* _ = optional label "title" (nullable text) details in
   (* A queued segment can carry a song or news. Its material does not
      change the action that selected it from the queue. *)
@@ -121,8 +121,8 @@ let started action cut_id label json =
     | None -> false
     | Some source -> source = action || (queued action && not (queued source))
   in
-  if not agrees || (id <> None && id = cut_id) then Error "start disagrees with clock choice"
-  else Radio_clock_material.classify action air station
+  if not agrees || Some id = cut_id then Error "start disagrees with clock choice"
+  else Radio_clock_material.classify ~kind action air station
 
 let deadline label value =
   let* name = text label value in

@@ -27,17 +27,20 @@ from store import RadioStore
 class MaterialTests(unittest.TestCase):
     def test_the_slot_and_purpose_distinguish_a_reading_break(self):
         normal = PlayPurpose.TRANSITION
-        self.assertIs(station_air("ad", 0.0, normal), Air.TIMED)
-        self.assertIs(station_air("ad", None, normal), Air.READING)
-        self.assertIs(station_air("campaign", None, normal), Air.READING)
-        self.assertIs(station_air("signal", None, normal), Air.SONG)
-        self.assertIs(station_air("signal", None, PlayPurpose.READING_BREAK), Air.READING)
-        self.assertIs(station_air("weather", None, normal), Air.REPORT)
-        self.assertIs(station_air("handover", None, normal), Air.TIMED)
+        self.assertIs(station_air(SegmentKind.SPOT, "ad", 0.0, normal), Air.TIMED)
+        self.assertIs(station_air(SegmentKind.SPOT, "ad", None, normal), Air.READING)
+        self.assertIs(station_air(SegmentKind.SPOT, "campaign", None, normal), Air.READING)
+        self.assertIs(station_air(SegmentKind.SPOT, "signal", None, normal), Air.SONG)
+        self.assertIs(station_air(SegmentKind.SPOT, "signal", None, PlayPurpose.READING_BREAK), Air.READING)
+        self.assertIs(station_air(SegmentKind.SPOT, "weather", None, normal), Air.REPORT)
+        self.assertIs(station_air(SegmentKind.SPOT, "handover", None, normal), Air.TIMED)
         with self.assertRaises(ValueError):
-            station_air("weather", None, PlayPurpose.READING_BREAK)
+            station_air(SegmentKind.SPOT, "weather", None, PlayPurpose.READING_BREAK)
+        self.assertIs(station_air(SegmentKind.VOICE, "reserve", None, normal), Air.SONG)
+        with self.assertRaises(ValueError):
+            station_air(SegmentKind.TRACK, "handover", None, normal)
         with self.assertRaises(KeyError):
-            station_air("missing", None, normal)
+            station_air(SegmentKind.SPOT, "missing", None, normal)
 
 
 class ClockShadowTests(unittest.IsolatedAsyncioTestCase):

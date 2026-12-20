@@ -34,15 +34,30 @@ def elapsed(seg: dict, now: float) -> bool:
     return seg["ends_at"] is None or now >= seg["ends_at"]
 
 
+@dataclass(frozen=True, slots=True)
+class Material:
+    kind: SegmentKind
+    air: Air
+    reading: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class Classification:
+    station: Mapping[str, Material]
+    unlabelled: Mapping[SegmentKind, frozenset[Air]]
+
+
 @cache
-def _station_material() -> Mapping[str, tuple[Air, str | None]]:
+def _station_material() -> Classification:
     # Shipped with the worker. Load only if the shadow actually observes a
     # station segment. A malformed category is a recorded observation fault.
     with Path(__file__).with_name("clock-material.toml").open("rb") as source:
         entries = tomllib.load(source)
-    result: dict[str, tuple[Air, str | None]] = {}
-    for name, row in entries.items():
-        if not isinstance(row, dict) or row.keys() - {"air", "reading", "material"}:
+    if entries.keys() != {"station", "unlabelled"}:
+        raise ValueError("invalid clock material tables")
+    result: dict[str, Material] = {}
+    for name, row in entries["station"].items():
+        if not isinstance(row, dict) or row.keys() - {"kind", "air", "reading", "material"}:
             raise ValueError(f"invalid clock material {name}")
         air = Air(row["air"])
         reading = row.get("reading")
@@ -51,28 +66,41 @@ def _station_material() -> Mapping[str, tuple[Air, str | None]]:
         tag = row.get("material")
         if tag is not None and (tag, air) not in (("id", Air.TIMED), ("interlude", Air.SONG)):
             raise ValueError(f"invalid material for {name}")
-        result[name] = air, reading
-    return MappingProxyType(result)
+        result[name] = Material(SegmentKind(row["kind"]), air, reading)
+    unlabelled = {SegmentKind(k): frozenset(Air(a) for a in values)
+                  for k, values in entries["unlabelled"].items()}
+    return Classification(MappingProxyType(result), MappingProxyType(unlabelled))
 
 
-def station_air(category: str, slot: float | None, purpose: PlayPurpose) -> Air:
-    air, reading = _station_material()[category]
+def station_air(kind: SegmentKind, category: str, slot: float | None, purpose: PlayPurpose) -> Air:
+    material = _station_material().station[category]
+    if kind != material.kind:
+        raise ValueError(f"unexpected segment kind for {category}")
+    reading = material.reading
     if purpose is PlayPurpose.READING_BREAK:
         if reading != "chapter":
             raise ValueError(f"unexpected reading break {category}")
         return Air.READING
-    return Air.READING if slot is None and reading == "unslotted" else air
+    return Air.READING if slot is None and reading == "unslotted" else material.air
 
 
 def playing(air: AirEngine, seg: dict) -> Air:
     """What a started segment is, from what the station recorded when it started it."""
+    play = air.store.station_play(seg["id"])
+    result = _playing(air, seg, play)
+    if play is None and result not in _station_material().unlabelled[seg["kind"]]:
+        raise ValueError("segment kind disagrees with unlabelled material")
+    return result
+
+
+def _playing(air: AirEngine, seg: dict, play: tuple[str, float | None, PlayPurpose] | None) -> Air:
     store = air.store
     channel = seg["channel"]
     reading_intro = (store.get_meta(f"reading_song:{channel}") or "").split(":", 1)[0]
     if store.reading_play(seg["id"]) is not None or air._is_reading_song(seg) or seg["id"] == reading_intro:
         return Air.READING
-    if (play := store.station_play(seg["id"])) is not None:
-        return station_air(*play)
+    if play is not None:
+        return station_air(seg["kind"], *play)
     if store.segment_news(seg["id"]) is not None or store.segment_roles([seg["id"]]).get(seg["id"]) == "newsroom":
         return Air.NEWS
     if seg["is_panel"]:

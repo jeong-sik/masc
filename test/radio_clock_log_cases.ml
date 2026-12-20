@@ -5,9 +5,16 @@ open Radio_clock_laws
 let json obj = Yojson.Safe.to_string (`Assoc obj)
 let at = [ "at", `Float 1_800_000_000.25; "channel", `String "main-2" ]
 
-let started ?(station = `Null) air =
+let started ?kind ?(station = `Null) air =
+  let kind = match kind, station, air with
+    | Some name, _, _ -> name
+    | None, `Null, "song" -> "track"
+    | None, `Null, ("queue" | "news" | "panel") -> "voice"
+    | None, `String "reserve", _ -> "voice"
+    | _ -> "spot"
+  in
   `Assoc [ "air", `String air; "station", station; "id", `String "new";
-           "kind", `String "track"; "title", `String "오늘의 곡" ]
+           "kind", `String kind; "title", `String "오늘의 곡" ]
 
 let set changes =
   List.map (fun (k, v) -> k, Option.value ~default:v (List.assoc_opt k changes))
@@ -84,14 +91,14 @@ let event_boundaries quiet () =
     [ Starting; Late; Exited; Other_names; Not_runnable ]
 
 let starts_and_cuts quiet () =
-  let start ?station action air =
-    pair ~extra:[ "started", started ?station air ] quiet action
+  let start ?kind ?station action air =
+    pair ~extra:[ "started", started ?kind ?station air ] quiet action
   in
   let material row expected =
     Alcotest.(check bool) "material" true ((observe row).evidence.started = expected)
   in
   material (start "queue" "song") M_other;
-  let untitled = `Assoc [ "air", `String "song"; "station", `Null; "title", `Null ] in
+  let untitled = `Assoc [ "id", `String "track-a"; "kind", `String "track"; "air", `String "song"; "station", `Null; "title", `Null ] in
   material (pair ~extra:[ "started", untitled ] quiet "queue") M_other;
   material (start ~station:(`String "signal") "read" "reading") M_other;
   material (start ~station:(`String "weather") "report" "report") M_other;
@@ -99,6 +106,8 @@ let starts_and_cuts quiet () =
   material (start "panel" "news") M_news;
   material (start "queue" "news") M_news;
   material (start "timed" "timed") M_id;
+  material (start ~kind:"spot" "queue" "queue") M_other;
+  material (start ~station:(`String "reserve") "song" "song") M_other;
   material (start ~station:(`String "handover") "timed" "timed") M_id;
   material (start ~station:(`String "campaign") "timed" "timed") M_other;
   material (start ~station:(`String "gap") "song" "song") M_interlude;
@@ -116,6 +125,9 @@ let starts_and_cuts quiet () =
     [ pair quiet "stop"; pair quiet "continue"; pair music "stop"; pair music "silence";
       pair ~extra:[ cut ] music "continue"; pair ~extra:[ cut ] quiet "silence";
       pair ~extra:[ "cut", `String "　" ] music "stop";
+      start ~kind:"track" "timed" "timed"; start ~kind:"voice" "timed" "timed";
+      start ~kind:"voice" "song" "song"; start ~kind:"track" "queue" "queue";
+      start "report" "report"; start "opening" "opening"; start ~kind:"mystery" "song" "song";
       start ~station:(`String "weather") "song" "song";
       start ~station:(`String "traffic") "queue" "song";
       start ~station:(`String "opening") "timed" "timed";

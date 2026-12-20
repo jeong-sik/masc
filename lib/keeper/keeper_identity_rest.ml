@@ -2,6 +2,7 @@
 
 module Answer = Keeper_rest_answer
 module Call = Keeper_identity_rest_call
+module Key = Keeper_identity_rest_key
 module Surface = Keeper_rest_surface
 module Tools = Keeper_identity_tools
 
@@ -208,27 +209,33 @@ let handle ~(config : Workspace.config) ~keeper_name ?transport ?clock ~inline_c
     let failure = failure_of failure ~shown in
     Error { failure with message = redacted failure.message }
   in
-  let send ~(rest : Surface.t) ~name ~url ~token =
+  let send ~(rest : Surface.t) ~name ~url =
     match resolved ?transport ?clock () with
     | Error message -> refused message
     | Ok transport ->
-      key := Some token;
-      let headers = [ (rest.token_header, rest.token_prefix ^ token) ] in
-      let timeout_sec = Env_config_runtime.Keeper_oauth.request_timeout_sec.read () in
-      (match Answer.outcome_of (transport ~url ~headers ~timeout_sec) with
-       | Answer.Answered (Answer.Text body) -> shown (Ok (text_answer (redacted body)))
-       | Answer.Answered (Answer.Bytes { content_type; bytes }) ->
-         (* Bytes the model cannot read as text are kept as a byte artifact
-            it reads by address, as an attached service's image document is. *)
-         shown
-           (Ok
-              (Keeper_identity_tools.read_answer_of_contents
-                 [ Mcp_client_offer.Blob
-                     { uri = name; mime_type = Some content_type
-                     ; base64 = Base64.encode_string (redacted bytes); annotations = None
-                     }
-                 ]))
-       | Answer.Failed failure -> shown (failed failure))
+      (* The key is read here, last: every check that can refuse the call
+         has passed and the read has a way to the service, so a secret is
+         read only when a request is about to be sent. *)
+      (match Key.read ~base_path ~keeper_name ~token_env:rest.token_env with
+       | Error message -> refused message
+       | Ok token ->
+         key := Some token;
+         let headers = [ (rest.token_header, rest.token_prefix ^ token) ] in
+         let timeout_sec = Env_config_runtime.Keeper_oauth.request_timeout_sec.read () in
+         (match Answer.outcome_of (transport ~url ~headers ~timeout_sec) with
+          | Answer.Answered (Answer.Text body) -> shown (Ok (text_answer (redacted body)))
+          | Answer.Answered (Answer.Bytes { content_type; bytes }) ->
+            (* Bytes the model cannot read as text are kept as a byte artifact
+               it reads by address, as an attached service's image document is. *)
+            shown
+              (Ok
+                 (Keeper_identity_tools.read_answer_of_contents
+                    [ Mcp_client_offer.Blob
+                        { uri = name; mime_type = Some content_type
+                        ; base64 = Base64.encode_string (redacted bytes); annotations = None
+                        }
+                    ]))
+          | Answer.Failed failure -> shown (failed failure)))
   in
   Cancel_safe.protect
     ~on_exn:(fun exn -> recorded_exception (exception_words ~redacted exn))
@@ -237,5 +244,5 @@ let handle ~(config : Workspace.config) ~keeper_name ?transport ?clock ~inline_c
   | Error message -> refused message
   | Ok (Call.Listing rest) ->
     shown (Ok (text_answer (Yojson.Safe.to_string (`List (List.map listed rest.reads)))))
-  | Ok (Call.Reading { rest; name; url; key = token }) -> send ~rest ~name ~url ~token
+  | Ok (Call.Reading { rest; name; url }) -> send ~rest ~name ~url
 ;;

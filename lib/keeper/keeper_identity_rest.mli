@@ -14,8 +14,13 @@
     in the header is the value scrubbed from the answer.
 
     The call is admitted when it is made ({!Keeper_identity_rest_call.admit}):
-    four checks, each decided before any request is sent. A [list] passes the
-    first two and sends nothing.
+    the service is declared with a [rest] table, the switch store reads and
+    an operator has not switched the service off for this Keeper, and for a
+    read the read is declared and the arguments fit. Each is decided before
+    any request is sent. A [list] passes the first two and sends nothing.
+
+    The key is read after these and once the read has a way to the service,
+    so a secret is read only when a request is about to be sent.
 
     What the service answers is redacted before anything else is done with
     it, and only then is it cut, stored or shown through

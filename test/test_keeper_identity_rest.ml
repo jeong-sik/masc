@@ -472,6 +472,36 @@ let test_a_secret_store_that_does_not_read_refuses_the_read () =
   check int "nothing was sent" 0 (sent_count sent)
 ;;
 
+(* The key is read last. Every check that can refuse the call comes first,
+   and the read has to have a way to the service. The secret store is not
+   read for a call that is refused for another reason, and a secret is read
+   only when a request is about to be sent. The store is made unreadable
+   here, so that a read of it shows. *)
+let test_the_key_is_read_only_when_a_request_would_be_sent () =
+  with_declarations @@ fun base_path _clock ->
+  seed_keeper ~base_path ();
+  (* [env] must be a directory of one file per name. *)
+  write_file
+    (Filename.concat (Projection.secret_root ~base_path ~keeper_name:keeper) "env")
+    "NOT_A_DIRECTORY=1\n";
+  let transport, sent = recording (fun () -> ok 200 "{}") in
+  check str "a wrong operation is named, and the store is not read for it"
+    "The service declares no read named \"delete_everything\"; its reads are: list_things, whoami"
+    (refused (handle ~base_path ~transport (read "delete_everything" ())));
+  check str "an argument that does not fit is named, and the store is not read for it either"
+    "the read whoami takes no argument depth; it takes none"
+    (refused
+       (handle ~base_path ~transport
+          (read "whoami" ~arguments:(`Assoc [ ("depth", `String "2") ]) ())));
+  check str "with no way to the service the clock is named, and the store is not read"
+    "this process has no clock to bound the read with; nothing was sent"
+    (refused (handle ~base_path (read "whoami" ())));
+  check bool "with a way to the service the store is read, and its refusal names the entry" true
+    (contains ~needle:"This Keeper's secrets cannot be read, so ACME_API_KEY cannot be read: "
+       (refused (handle ~base_path ~transport (read "whoami" ()))));
+  check int "nothing was sent for any of them" 0 (sent_count sent)
+;;
+
 let test_an_undeclared_read_or_arguments_that_do_not_fit_are_refused_before_any_request () =
   with_declarations @@ fun base_path _clock ->
   seed_keeper ~base_path ();
@@ -980,6 +1010,8 @@ let () =
             test_a_read_without_a_key_is_refused_and_names_the_entry
         ; Alcotest.test_case "a secret store that does not read refuses the read" `Quick
             test_a_secret_store_that_does_not_read_refuses_the_read
+        ; Alcotest.test_case "the key is read only when a request would be sent" `Quick
+            test_the_key_is_read_only_when_a_request_would_be_sent
         ; Alcotest.test_case "an undeclared read or arguments that do not fit are refused before any request" `Quick
             test_an_undeclared_read_or_arguments_that_do_not_fit_are_refused_before_any_request
         ] )

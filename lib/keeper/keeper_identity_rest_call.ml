@@ -2,7 +2,6 @@
 
 module Address = Keeper_rest_address
 module Declarations = Keeper_oauth_declarations
-module Key = Keeper_identity_rest_key
 module Surface = Keeper_rest_surface
 
 (* ---- what a call says ---- *)
@@ -70,7 +69,7 @@ let call (args : Yojson.Safe.t) : (call, string) result =
 
 type admitted =
   | Listing of Surface.t
-  | Reading of { rest : Surface.t; name : string; url : string; key : string }
+  | Reading of { rest : Surface.t; name : string; url : string }
 
 (* Every service that declares REST reads, in declaration order. *)
 let declaring (declarations : Declarations.declaration list) =
@@ -134,9 +133,16 @@ let declared_read (rest : Surface.t) operation =
   | None -> Error (Printf.sprintf "The service declares no read named %S; its reads are: %s" operation takes)
 ;;
 
-(* The four checks of the design's table (section 2.3), each decided before
-   any request is sent, and a refusal that says which one failed. A listing
-   passes the first two and needs neither a key nor a read. *)
+(* Three of the four checks of the design's table (section 2.3), each decided
+   before any request is sent, and a refusal that says which one failed: the
+   service is declared with a [rest] table, it is not switched off, and for a
+   read the read is declared and the arguments fit. A listing passes the
+   first two and needs neither a key nor a read.
+
+   The fourth check, the key, is not made here. It is the caller's and comes
+   last, so that a secret is read only when every other check has passed and
+   a request is about to be sent. A call with a wrong operation and no key
+   names the operation. *)
 let admit ~base_path ~keeper_name args =
   let open Result.Syntax in
   let* asked = call args in
@@ -147,12 +153,11 @@ let admit ~base_path ~keeper_name args =
   match asked with
   | Listing _ -> Ok (Listing rest)
   | Reading { operation; arguments; _ } ->
-    let* key = Key.read ~base_path ~keeper_name ~token_env:rest.token_env in
     let* read = declared_read rest operation in
     let* url =
       Result.map_error
         (Address.error_to_string ~read)
         (Address.address ~rest ~read ~arguments:(`Assoc arguments))
     in
-    Ok (Reading { rest; name = read.name; url; key })
+    Ok (Reading { rest; name = read.name; url })
 ;;

@@ -333,6 +333,42 @@ sources=[{kind="fusion_run",source_id="fusion",run_id=%S}]
     check bool "shared declaration remains readable by other Keepers" true
       (Result.is_ok (read_as "another-keeper")))
 
+let test_revoke_and_complete_without_owner_do_not_create_empty_ledger () =
+  with_fixture (fun _clock config directory _root _started ->
+    let store_root = Filename.concat (Workspace.masc_dir config) "lane-addons" in
+    let owners_dir = Filename.concat store_root Lane_addon_document_owner.dirname in
+    let path_a = Filename.concat directory "unowned-a.toml" in
+    let path_b = Filename.concat directory "unowned-b.toml" in
+    let path_c = Filename.concat directory "owned-c.toml" in
+    let bytes = declaration ~id:"unowned" () in
+    let rev = Lane_addon_store.digest bytes in
+    write path_a bytes;
+    write path_b bytes;
+    write path_c bytes;
+    let ledger path =
+      Filename.concat owners_dir (Lane_addon_store.digest path ^ ".jsonl") in
+    runtime_result (Lane_addon_document_owner.revoke ~root:store_root ~source_path:path_a);
+    check bool "revoking when owners dir is absent creates no directory" false
+      (Sys.file_exists owners_dir);
+    check bool "revoking creates no empty ledger file" false
+      (Sys.file_exists (ledger path_a));
+    check bool "completing without pending admission fails" true
+      (Result.is_error
+         (Lane_addon_document_owner.complete ~root:store_root ~source_path:path_a
+            ~keeper:"editor-keeper" ~source_revision:rev));
+    check bool "failed complete creates no directory" false
+      (Sys.file_exists owners_dir);
+    runtime_result
+      (Lane_addon_document_owner.prepare ~root:store_root ~source_path:path_c
+         ~keeper:"editor-keeper" ~prior_revision:None ~proposed_revision:rev);
+    check bool "prepare creates the owner ledger" true (Sys.file_exists (ledger path_c));
+    runtime_result (Lane_addon_document_owner.revoke ~root:store_root ~source_path:path_b);
+    check bool "revoking unowned path when owners dir exists creates no ledger" false
+      (Sys.file_exists (ledger path_b));
+    runtime_result (Lane_addon_document_owner.revoke ~root:store_root ~source_path:path_c);
+    check bool "revoking existing owner clears active ownership" true
+      (runtime_result (Lane_addon_document_owner.read ~root:store_root ~source_path:path_c) = None))
+
 let test_shared_saves_do_not_claim_keeper_ownership () =
   with_fixture (fun _clock config directory _root _started ->
     let bytes = declaration ~id:"shared-editor" () in
@@ -1316,6 +1352,8 @@ let () = run "Lane declaration editing" ["webhook ingress",[
       test_keeper_manifest_outside_workspace_is_refused_unopened;
   test_case "invalid Ego Space never publishes or attaches" `Quick test_invalid_ego_space_never_publishes_or_attaches;
   test_case "shared and local saves do not claim private ownership" `Quick test_shared_saves_do_not_claim_keeper_ownership;
+  test_case "revoke and complete without an owner ledger create no empty files" `Quick
+      test_revoke_and_complete_without_owner_do_not_create_empty_ledger;
   test_case "Keeper cannot save another owner's Fusion capture" `Quick
       test_keeper_declaration_cannot_capture_another_fusion_owner;
   test_case "only the operator saves record grants" `Quick test_only_the_operator_saves_record_grants;

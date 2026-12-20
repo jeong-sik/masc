@@ -34,18 +34,23 @@ type t = { root : string; entries : entry list }
 val discover :
   base_path:string -> root:string ->
   load_package:(path:string -> (metadata, string) result) -> (t, string) result
-(** Lists the immediate children of [root], the workspace packages folder, and
-    nothing else: a folder whose lane.toml loads is one Package row carrying the
-    package id and revision; a folder whose manifest cannot be read or is refused
-    is one Issue row. The catalog never enumerates workspace folders. A missing
-    [root] is an empty catalog. The root must resolve inside the workspace, and
-    manifests must resolve inside that root before the loader is called. This
-    is a path check, not an atomic filesystem sandbox: the loader
-    opens independently, so a concurrent writer can replace a checked manifest
-    or ancestor before that open, as in the existing preview path.
-    Unreadable/invalid manifests remain issues, not empty-success placeholders.
-    Discovery reads manifests only; whether the engine holds a package's image
-    is a separate question, answered by [record_images]. *)
+(** Lists the immediate non-hidden children of [root], the workspace packages
+    folder, and nothing else: entries whose name starts with ['.'] are skipped;
+    for each folder, [lane.toml] is inspected first and [lane.host.toml] is
+    inspected when [lane.toml] is absent. A folder whose manifest loads is one
+    Package row carrying the package id and revision; a folder whose manifest
+    cannot be read or is refused is one Issue row. Rows stay in sorted folder
+    name order (packages first, issues second) and are not deduplicated by
+    package id, so every installed [manifest_path] remains addressable. The
+    catalog never enumerates workspace folders. A missing [root] is an empty
+    catalog. The root must resolve inside the workspace, and manifests must
+    resolve inside that root before the loader is called. This is a path check,
+    not an atomic filesystem sandbox: the loader opens independently, so a
+    concurrent writer can replace a checked manifest or ancestor before that
+    open, as in the existing preview path. Unreadable/invalid manifests remain
+    issues, not empty-success placeholders. Discovery reads manifests only;
+    whether the engine holds a package's image is a separate question, answered
+    by [record_images]. *)
 
 val record_images : image_state option list -> t -> t
 (** [record_images answers catalog] keeps the engine's answers on the package

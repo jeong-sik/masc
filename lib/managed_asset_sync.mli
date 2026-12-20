@@ -3,12 +3,14 @@
 
     The binary embeds the repo's [config/] tree ([Embedded_config]); the
     runtime copies under [<config-root>/prompts], [<config-root>/tools],
-    [<config-root>/mcp], [<config-root>/identity], and
-    [<config-root>/identity-client-setup] are derived distribution state: every
-    pass converges each one onto its embedded asset. Prompt customization lives
-    in [prompt_overrides.json] and identity customization lives in
-    [<config-root>/identity-overrides/]; tool, MCP, and client-setup
-    definitions have no runtime edit layer. A runtime copy that still holds the
+    [<config-root>/mcp], [<config-root>/identity],
+    [<config-root>/identity-client-setup], and [<config-root>/themes] are
+    derived distribution state: every pass converges each one onto its embedded
+    asset. Prompt customization lives in [prompt_overrides.json] and identity
+    customization lives in [<config-root>/identity-overrides/]; tool, MCP, and
+    client-setup definitions have no runtime edit layer, and theme palettes are
+    customized via [--themes-dir] (post-sync edits under [themes/] are
+    preserved beside the file before reset). A runtime copy that still holds the
     bytes the previous pass wrote (the manifest records their SHA-256) is simply
     stale. One that holds other bytes was edited by an operator: before it is
     overwritten the edit becomes an override or is kept in a file beside it, and
@@ -22,14 +24,15 @@
 
 (** The closed set of embedded subtrees this sync may own. Each carries its
     asset prefix inside the embedded tree ([prompts/] / [tools/] / [mcp/] /
-    [identity/] / [identity-client-setup/]) and the [schema] string written
-    into the runtime directory's [managed-assets.json]. *)
+    [identity/] / [identity-client-setup/] / [themes/]) and the [schema] string
+    written into the runtime directory's [managed-assets.json]. *)
 type domain =
   | Prompts
   | Tools
   | Mcp
   | Identity
   | Identity_client_setup
+  | Themes
 
 (** How a domain's assets reach their runtime files. [Fsync_each_file]
     fsyncs every file and its directory; [Rename_only] writes a temp file
@@ -38,11 +41,11 @@ type asset_write =
   | Fsync_each_file
   | Rename_only
 
-(** [Prompts] and [Identity] keep [Fsync_each_file]: a torn file in a domain
-    with an override promotion layer could otherwise look like an operator edit
-    (#38741). [Tools], [Mcp], and [Identity_client_setup] are [Rename_only]: a
-    torn file differs from the embedded copy and the next pass rewrites it. The
-    runtime manifest is fsynced for every domain. *)
+(** [Prompts], [Identity], and [Themes] keep [Fsync_each_file]: a torn file in
+    a domain with an edit-preservation or override layer could otherwise look
+    like an operator edit (#38741). [Tools], [Mcp], and [Identity_client_setup]
+    are [Rename_only]: a torn file differs from the embedded copy and the next
+    pass rewrites it. The runtime manifest is fsynced for every domain. *)
 val asset_write : domain -> asset_write
 
 (** Result of trying to promote an edited managed file into a domain's
@@ -54,7 +57,8 @@ type override_promotion =
 
 (** Where an operator's edit of a managed runtime file can go. The server
     passes [Prompt_overrides] for {!Prompts}, [File_overrides] for
-    {!Identity}, and [No_edit_layer] for {!Tools}, {!Mcp}, and
+    {!Identity} and {!Themes} (preserving post-sync theme edits beside the
+    file before resetting), and [No_edit_layer] for {!Tools}, {!Mcp}, and
     {!Identity_client_setup}. *)
 type edit_layer =
   | No_edit_layer

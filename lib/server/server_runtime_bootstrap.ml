@@ -1263,6 +1263,21 @@ let bootstrap_identity_assets () =
   Keeper_oauth_declarations.set_runtime_dirs
     { Keeper_oauth_declarations.identity_dir; overrides_dir; client_setup_dir }
 
+(* Converge shipped TUI theme palettes onto the binary's embedded copies so
+   stale pre-manifest base16 files cannot linger after upgrades. Post-sync edits
+   are preserved beside the file instead of discarded. *)
+let bootstrap_theme_assets () =
+  let preserve ~file:_ ~embedded:_ ~edited:_ =
+    Managed_asset_sync.Override_not_promotable
+      { reason = "themes have no separate override store; pass --themes-dir to customize" }
+  in
+  sync_managed_assets_from_binary
+    ~label:"theme"
+    ~domain:Managed_asset_sync.Themes
+    ~edit_layer:(Managed_asset_sync.File_overrides preserve)
+    ~dest_dir:(Config_dir_resolver.themes_dir ())
+    ()
+
 (* A probe reads the prompts; it does not own the runtime directory. The
    server's sync is the only writer there, so the manifest's digests only
    ever describe what this server wrote. The probe unpacks its own
@@ -1325,6 +1340,9 @@ let bootstrap_prompt_state ~boot_stage (state : Mcp_server.server_state) =
   boot_stage "identity_assets.begin";
   bootstrap_identity_assets ();
   boot_stage "identity_assets.end";
+  boot_stage "theme_assets.begin";
+  bootstrap_theme_assets ();
+  boot_stage "theme_assets.end";
   boot_stage "embedded_validation.begin";
   validate_embedded_tool_definitions ();
   validate_embedded_mcp_surface ();

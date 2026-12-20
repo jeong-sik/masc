@@ -173,7 +173,58 @@ let real_manifests () =
        | [] -> true | _ -> false);
     check bool "a packages folder outside the workspace is refused" true
       (Result.is_error (Catalog.discover ~base_path:base ~root:outside ~load_package)))
+let hidden_host_manifest_and_duplicates () =
+  let base = Filename.temp_file "masc-catalog-host-" "" in
+  Sys.remove base; Unix.mkdir base 0o700;
+  Fun.protect ~finally:(fun () -> rm_rf base) (fun () ->
+    let root = Filename.concat base "packages" in
+    Unix.mkdir root 0o700;
+    (* Hidden staging/OS entries are skipped whether files or dirs with manifests. *)
+    write (Filename.concat root ".DS_Store") "ignored";
+    List.iter (fun (name, body) ->
+      let folder = Filename.concat root name in
+      Unix.mkdir folder 0o700;
+      write (Filename.concat folder "lane.toml") body)
+      [".radio.published", manifest; ".radio.previous", "id = ["; ".camera.published", manifest];
+    (* Host-only packages carry lane.host.toml when lane.toml is absent. *)
+    let host_only = Filename.concat root "dos-machine-host-0.2.8" in
+    Unix.mkdir host_only 0o700;
+    write (Filename.concat host_only "lane.host.toml") manifest;
+    let broken_host = Filename.concat root "msx-broken" in
+    Unix.mkdir broken_host 0o700;
+    write (Filename.concat broken_host "lane.host.toml") "id = [";
+    (* When both exist, lane.toml wins and is not masked by lane.host.toml. *)
+    let both_broken = Filename.concat root "both-broken" in
+    Unix.mkdir both_broken 0o700;
+    write (Filename.concat both_broken "lane.toml") "id = [";
+    write (Filename.concat both_broken "lane.host.toml") manifest;
+    (* Distinct version directories sharing the same package id stay ordered and addressable. *)
+    let v1 = Filename.concat root "independent-0.1.0" in
+    let v2 = Filename.concat root "independent-0.2.0" in
+    Unix.mkdir v1 0o700; Unix.mkdir v2 0o700;
+    write (Filename.concat v1 "lane.toml") manifest;
+    write (Filename.concat v2 "lane.toml") manifest;
+    let catalog = Catalog.discover ~base_path:base ~root ~load_package |> ok in
+    let resolved = Unix.realpath root in
+    check (list string) "hidden entries skipped, host manifests discovered, issues grouped after packages"
+      ["package independent-package"; "package independent-package"; "package independent-package";
+       "issue both-broken"; "issue msx-broken"] (names catalog);
+    let package_paths = List.filter_map (function
+      | Catalog.Package {manifest_path; _} -> Some manifest_path
+      | Catalog.Issue _ -> None) catalog.Catalog.entries in
+    check (list string) "package rows stay in sorted folder order with exact manifest paths"
+      [Filename.concat resolved "dos-machine-host-0.2.8/lane.host.toml";
+       Filename.concat resolved "independent-0.1.0/lane.toml";
+       Filename.concat resolved "independent-0.2.0/lane.toml"] package_paths;
+    let issue_paths = List.filter_map (function
+      | Catalog.Package _ -> None
+      | Catalog.Issue {path; _} -> Some path) catalog.Catalog.entries in
+    check (list string) "lane.toml failure is not masked by lane.host.toml"
+      [Filename.concat resolved "both-broken/lane.toml";
+       Filename.concat resolved "msx-broken/lane.host.toml"] issue_paths)
 let () = run "Package catalog manifest integration" ["manifest",[
-  test_case "real parser controls selectable metadata" `Quick real_manifests];
+  test_case "real parser controls selectable metadata" `Quick real_manifests;
+  test_case "hidden dot-entries skipped, lane.host.toml discovered, duplicate ids ordered" `Quick
+    hidden_host_manifest_and_duplicates];
   "images",[
   test_case "engine answers stay on the package rows and travel as the reason on the wire" `Quick images]]

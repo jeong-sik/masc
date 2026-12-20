@@ -103,18 +103,30 @@ let read ~root ~source_path = protect (fun () ->
   | Private_file_failed error -> Error (Fs_compat.Private_jsonl_rows.error_to_string error)
   | Private_file_succeeded_with_cleanup_failure {cleanup_failure;_}
   | Private_file_failed_with_cleanup_failure {cleanup_failure;_} -> Error (cleanup cleanup_failure))
+let apply_decision ~root ~source_path decide bytes =
+  match decode ~root ~source_path bytes with
+  | Error message -> None, Error message
+  | Ok previous -> match decide previous with
+      | Error message -> None, Error message
+      | Ok None -> None, Ok ()
+      | Ok (Some state) -> Some (encode ~root ~source_path state), Ok ()
 let update ~root ~source_path decide = protect (fun () ->
   let root, source_path, path = identity ~root ~source_path in
-  let transaction = Fs_compat.update_private_file_durable_locked_result path (fun bytes ->
-    match decode ~root ~source_path bytes with
-    | Error message -> None, Error message
-    | Ok previous -> match decide previous with
-        | Error message -> None, Error message
-        | Ok None -> None, Ok ()
-        | Ok (Some state) -> Some (encode ~root ~source_path state), Ok ()) in
+  let transaction = Fs_compat.update_private_file_durable_locked_result path
+    (apply_decision ~root ~source_path decide) in
   match transaction with
   | Fs_compat.Private_file_succeeded result -> result
   | Private_file_failed error -> Error (Fs_compat.durable_append_error_to_string error)
+  | Private_file_succeeded_with_cleanup_failure {cleanup_failure;_}
+  | Private_file_failed_with_cleanup_failure {cleanup_failure;_} -> Error (cleanup cleanup_failure))
+let update_existing ~root ~source_path ~on_missing decide = protect (fun () ->
+  let root, source_path, path = identity ~root ~source_path in
+  let transaction = Fs_compat.update_existing_private_file_durable_locked_result path
+    (apply_decision ~root ~source_path decide) in
+  match transaction with
+  | Fs_compat.Private_file_succeeded None -> on_missing ()
+  | Private_file_succeeded (Some result) -> result
+  | Private_file_failed error -> Error (Fs_compat.private_jsonl_transaction_error_to_string error)
   | Private_file_succeeded_with_cleanup_failure {cleanup_failure;_}
   | Private_file_failed_with_cleanup_failure {cleanup_failure;_} -> Error (cleanup cleanup_failure))
 let prepare ~root ~source_path ~keeper:caller ~prior_revision ~proposed_revision =
@@ -135,14 +147,16 @@ let prepare ~root ~source_path ~keeper:caller ~prior_revision ~proposed_revision
     | Some (Owned _ | Pending _ | Reassigned _) ->
         Error "declaration is owned by another caller or admission is unconfirmed"))
 let complete ~root ~source_path ~keeper:caller ~source_revision =
-  update ~root ~source_path (function
-    | Some (Owned owner) when String.equal owner.keeper caller && owner.revision = source_revision -> Ok None
-    | Some (Pending p) when String.equal p.keeper caller && p.proposed = source_revision ->
-        Ok (Some (Owned {keeper=caller;revision=source_revision}))
-    | Some (Reassigned p) when String.equal p.keeper caller && p.revision = source_revision ->
-        Ok (Some (Owned {keeper=caller;revision=source_revision}))
-    | None | Some (Owned _ | Pending _ | Reassigned _ | Revoked) ->
-        Error "declaration ownership has no matching pending admission")
+  update_existing ~root ~source_path
+    ~on_missing:(fun () -> Error "declaration ownership has no matching pending admission")
+    (function
+      | Some (Owned owner) when String.equal owner.keeper caller && owner.revision = source_revision -> Ok None
+      | Some (Pending p) when String.equal p.keeper caller && p.proposed = source_revision ->
+          Ok (Some (Owned {keeper=caller;revision=source_revision}))
+      | Some (Reassigned p) when String.equal p.keeper caller && p.revision = source_revision ->
+          Ok (Some (Owned {keeper=caller;revision=source_revision}))
+      | None | Some (Owned _ | Pending _ | Reassigned _ | Revoked) ->
+          Error "declaration ownership has no matching pending admission")
 let reassign ~root ~source_path ~keeper:caller ~source_revision =
   update ~root ~source_path (function
     | None -> Ok (Some (Pending {keeper=caller;prior=Some source_revision;
@@ -151,6 +165,7 @@ let reassign ~root ~source_path ~keeper:caller ~source_revision =
     | Some (Owned _ | Pending _ | Reassigned _ | Revoked) ->
         Ok (Some (Reassigned {keeper=caller;revision=source_revision})))
 
-let revoke ~root ~source_path = update ~root ~source_path (function
-  | None | Some Revoked -> Ok None
-  | Some (Pending _) | Some (Owned _) | Some (Reassigned _) -> Ok (Some Revoked))
+let revoke ~root ~source_path =
+  update_existing ~root ~source_path ~on_missing:(fun () -> Ok ()) (function
+    | None | Some Revoked -> Ok None
+    | Some (Pending _) | Some (Owned _) | Some (Reassigned _) -> Ok (Some Revoked))

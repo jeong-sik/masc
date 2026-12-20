@@ -7,6 +7,7 @@ type domain =
   | Mcp
   | Identity
   | Identity_client_setup
+  | Themes
 
 let prefix = function
   | Prompts -> "prompts/"
@@ -14,6 +15,7 @@ let prefix = function
   | Mcp -> "mcp/"
   | Identity -> "identity/"
   | Identity_client_setup -> "identity-client-setup/"
+  | Themes -> "themes/"
 ;;
 
 type asset_write =
@@ -23,12 +25,12 @@ type asset_write =
 (* How an asset reaches its runtime file (#37503). A tool, MCP, or client-setup
    file a crash leaves empty or partial differs from the embedded copy, and the
    next pass rewrites it: [No_edit_layer] discards whatever the file holds.
-   Prompt and identity files have an override promotion layer, where a torn
-   file could read as an operator edit (#38741), so both keep the fsync. The
-   manifest is always fsynced (write_runtime_manifest). No [_] arm: a new
-   domain has to choose. *)
+   Prompt, identity, and theme files have an override or edit-preservation layer,
+   where a torn file could read as an operator edit (#38741), so they keep the
+   fsync. The manifest is always fsynced (write_runtime_manifest). No [_] arm:
+   a new domain has to choose. *)
 let asset_write = function
-  | Prompts | Identity -> Fsync_each_file
+  | Prompts | Identity | Themes -> Fsync_each_file
   | Tools | Mcp | Identity_client_setup -> Rename_only
 ;;
 
@@ -57,9 +59,11 @@ let manifest_schema = function
   | Mcp -> "masc.mcp-managed-assets.v1"
   | Identity -> "masc.identity-managed-assets.v1"
   | Identity_client_setup -> "masc.identity-client-setup-managed-assets.v1"
+  | Themes -> "masc.theme-managed-assets.v1"
 ;;
 
-let all_domains = [ Prompts; Tools; Mcp; Identity; Identity_client_setup ]
+let all_domains =
+  [ Prompts; Tools; Mcp; Identity; Identity_client_setup; Themes ]
 
 (* The noun used in operator-facing error messages. *)
 let noun = function
@@ -68,6 +72,7 @@ let noun = function
   | Mcp -> "mcp"
   | Identity -> "identity"
   | Identity_client_setup -> "identity-client-setup"
+  | Themes -> "theme"
 ;;
 
 (* The runtime manifest, named the way the domain sees it. It is the only

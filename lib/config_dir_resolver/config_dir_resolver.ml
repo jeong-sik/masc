@@ -291,6 +291,11 @@ let identity_overrides_dir () =
 let identity_client_setup_dir () =
   Filename.concat (resolve ()).config_root.path Common.identity_client_setup_dirname
 
+(* Same standing as [tools_dir] and [mcp_dir]: created on demand by
+   [Managed_asset_sync.Themes], kept out of the diagnostics record. *)
+let themes_dir () =
+  Filename.concat (resolve ()).config_root.path "themes"
+
 let inputs_for_base_path ~base_path =
   let base_path =
     resolve_workspace_base_path ~cwd:(current_working_dir ()) base_path

@@ -119,6 +119,10 @@ val identity_client_setup_dir : unit -> string
 (** [<config-root>/identity-client-setup] — runtime home of the managed shared
     OAuth client setup guides ([Managed_asset_sync.Identity_client_setup]). *)
 
+val themes_dir : unit -> string
+(** [<config-root>/themes] — runtime home of the managed TUI theme palettes
+    ([Managed_asset_sync.Themes]). Created on demand by the asset sync. *)
+
 val base_path_config_root : cwd:string -> string -> string
 (** [base_path_config_root ~cwd base_path] returns
     [<base_path>/.masc/config] after applying the same base-path normalization

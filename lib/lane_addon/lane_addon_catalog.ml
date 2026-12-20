@@ -43,36 +43,46 @@ let discover ~base_path ~root ~load_package =
   | Some root ->
     let* names = io (fun () -> Sys.readdir root |> Array.to_list |> List.sort String.compare) in
     let issue path message = Issue {path; message} in
+    let manifest_candidates = [ "lane.toml"; "lane.host.toml" ] in
     let manifest folder =
-      let path = Filename.concat folder "lane.toml" in
-      (* lstat distinguishes an absent manifest from a dangling manifest link. *)
-      match (try Ok (Some (Unix.lstat path)) with
-        | Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
-        | Unix.Unix_error (error, operation, _) -> Error (operation ^ ": " ^ Unix.error_message error)) with
-      | Ok None -> Ok None
-      | Error message -> Ok (Some (issue path message))
-      | Ok (Some _) ->
-          let* resolved = io (fun () -> Unix.realpath path) in
-          if not (within ~base:root resolved) then
-            Ok (Some (issue path "Manifest points outside the packages folder"))
-          else
-            let* stat = io (fun () -> Unix.stat resolved) in
-            if stat.Unix.st_kind <> Unix.S_REG then Ok (Some (issue path "Manifest must be a regular file"))
-            else
-              match load_package ~path:resolved with
-              | Ok metadata -> Ok (Some (Package {manifest_path=resolved; metadata; image=None}))
-              | Error message -> Ok (Some (issue path message)) in
-    (* Only folders carrying a manifest can appear as a package or an issue.
-       The catalog never walks the workspace. *)
+      let rec find_manifest = function
+        | [] -> Ok None
+        | filename :: rest ->
+            let path = Filename.concat folder filename in
+            (* lstat distinguishes an absent manifest from a dangling manifest link. *)
+            match (try Ok (Some (Unix.lstat path)) with
+              | Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
+              | Unix.Unix_error (error, operation, _) ->
+                  Error (operation ^ ": " ^ Unix.error_message error)) with
+            | Ok None -> find_manifest rest
+            | Error message -> Ok (Some (issue path message))
+            | Ok (Some _) ->
+                let* resolved = io (fun () -> Unix.realpath path) in
+                if not (within ~base:root resolved) then
+                  Ok (Some (issue path "Manifest points outside the packages folder"))
+                else
+                  let* stat = io (fun () -> Unix.stat resolved) in
+                  if stat.Unix.st_kind <> Unix.S_REG then
+                    Ok (Some (issue path "Manifest must be a regular file"))
+                  else
+                    match load_package ~path:resolved with
+                    | Ok metadata ->
+                        Ok (Some (Package {manifest_path=resolved; metadata; image=None}))
+                    | Error message -> Ok (Some (issue path message)) in
+      find_manifest manifest_candidates in
+    (* Only non-hidden folders carrying a manifest can appear as a package or
+       an issue. The catalog never walks the workspace. *)
     let found = List.filter_map (fun name ->
-      let path = Filename.concat root name in
-      match io (fun () -> Unix.stat path) with
-      | Error _ -> None
-      | Ok stat when stat.Unix.st_kind <> Unix.S_DIR -> None
-      | Ok _ -> (match manifest path with
-        | Ok None -> None
-        | Ok (Some entry) -> Some entry
-        | Error message -> Some (issue path message))) names in
+      if String.starts_with ~prefix:"." name then None
+      else
+        let path = Filename.concat root name in
+        match io (fun () -> Unix.stat path) with
+        | Error _ -> None
+        | Ok stat when stat.Unix.st_kind <> Unix.S_DIR -> None
+        | Ok _ -> (match manifest path with
+          | Ok None -> None
+          | Ok (Some entry) -> Some entry
+          | Error message -> Some (issue path message))) names in
     (* Packages first, refused manifests grouped after them, so every surface
        shows installed packages as one list and rejections as another. *)
     let packages, refused = List.partition (function Package _ -> true | Issue _ -> false) found in

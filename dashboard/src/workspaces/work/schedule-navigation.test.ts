@@ -115,6 +115,19 @@ afterEach(() => {
   resetRouterForTests()
 })
 
+it('says how a row repeats in words, and nothing for a one-shot', async () => {
+  page = {
+    requests: [
+      { ...first, recurrence_kind: 'interval', recurrence_summary: 'every 1800s', recurrence: { kind: 'interval', interval_sec: 1800 } },
+      linked,
+    ],
+  }
+  const view = open('/work/schedules')
+  await waitFor(() => expect(view.container.querySelectorAll('.wk-schedule-row')).toHaveLength(2))
+  expect([...view.container.querySelectorAll('.wk-schedule-recurrence')].map((label) => label.textContent))
+    .toEqual(['30분마다'])
+})
+
 it('reads the linked instance outside the first page, retaining it read-only until a refresh settles', async () => {
   const view = open()
   const edit = await view.findByRole('button', { name: '수정' }) as HTMLButtonElement

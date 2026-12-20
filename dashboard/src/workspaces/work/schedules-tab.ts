@@ -27,7 +27,7 @@ import {
 import { scheduleReadOnlyNotice, scheduleRowChanges, scheduleWriteNotice, writeSchedule } from './schedule-write'
 import {
   isTerminalSchedule, runStatus, scheduleDate,
-  scheduleKey, schedulePagePath, scheduleStatus,
+  scheduleKey, schedulePagePath, scheduleRepeatLabel, scheduleStatus,
   type ScheduleDetail, type ScheduleProjection, type ScheduleRow,
 } from './schedule-observation'
 import { fetchScheduledAutomationDetail } from './schedule-relay'
@@ -365,6 +365,7 @@ function ScheduleLedger({ scope, link, onNavigate }: {
             const day = scheduleDate(at)
             const previous = schedules.rows[index - 1]
             const previousDay = scheduleDate(previous?.nextDueAt ?? previous?.dueAt ?? null)
+            const repeat = scheduleRepeatLabel(s)
             return html`
             ${day && day !== previousDay && html`<div className="wk-schedule-day tnum">${day}</div>`}
             <div className="wk-schedule-list-item">
@@ -381,7 +382,7 @@ function ScheduleLedger({ scope, link, onNavigate }: {
                     ${s.keeperName ? html`<${KeeperBadge} id=${s.keeperName} size="sm" />` : s.target}
                     <${ScheduleBadge} label=${runStatus(s.lastWake, s.queueStatus)} />
                   </span>
-                  ${s.recurrence && html`<span className="wk-schedule-recurrence" title=${s.recurrence}>${s.recurrence}</span>`}
+                  ${repeat && html`<span className="wk-schedule-recurrence" title=${repeat}>${repeat}</span>`}
                 </span>
                 <${ScheduleBadge} label=${scheduleStatus(s.status)} />
               </button>

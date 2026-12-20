@@ -5,7 +5,7 @@ import { StructuredPayloadView } from '../../components/primitives/structured-pa
 import { ShellIcon } from '../../shell/icons'
 import {
   dispatchOutcome, isTerminalSchedule, latestScheduleObservation, observedKeeperReaction, runStatus,
-  scheduleRunFailure, scheduleStatus, scheduleTime, scheduleTimeParts, turnOutcome,
+  scheduleRepeatLabel, scheduleRunFailure, scheduleStatus, scheduleTime, scheduleTimeParts, turnOutcome,
   type ScheduleDetail, type ScheduleLabel, type ScheduleProjection, type ScheduleRow, type ScheduleRun,
 } from './schedule-observation'
 // The badge and clock styles, so a screen outside Work can draw them.
@@ -148,6 +148,7 @@ export function ScheduleOverview({ row, detail, actions }: {
 }) {
   const watch = row.definition?.kind === 'keeper' ? row.definition.watch : null
   const terminal = isTerminalSchedule(row.status)
+  const repeat = scheduleRepeatLabel(row)
   return html`
     <header className="wk-schedule-detail-head">
       <div className="wk-min-w-0">
@@ -164,8 +165,8 @@ export function ScheduleOverview({ row, detail, actions }: {
         <span className="wk-schedule-hero-label">${scheduleDueLabel(row)}</span>
         <${ScheduleClock} at=${row.nextDueAt ?? row.dueAt} />
         ${terminal && html`<span className="wk-schedule-hero-repeat">다음 예정 없음</span>`}
-        ${row.recurrence && html`<span className="wk-schedule-hero-repeat">
-          <${ShellIcon} name="refresh" size=${13} />${row.recurrence}
+        ${repeat && html`<span className="wk-schedule-hero-repeat">
+          <${ShellIcon} name="refresh" size=${13} />${repeat}
         </span>`}
       </div>
       <div className="wk-schedule-calendar" aria-hidden="true">

@@ -179,7 +179,7 @@ describe('Keeper schedules card', () => {
     await waitFor(() => expect(titles(view.container)).toEqual(['Morning brief', 'Inbox sweep']))
     expect(pagesAsked()).toEqual([PAGE_VARS])
     const first = view.container.querySelector('[data-schedule-id="morning-brief"]')
-    expect(first?.querySelector('.kp-schedule-repeat')?.textContent).toBe('every 60s')
+    expect(first?.querySelector('.kp-schedule-repeat')?.textContent).toBe('1분마다')
     expect(first?.querySelector('.wk-badge')?.textContent).toBe('다음 예정')
     expect(first?.querySelector('time')?.getAttribute('datetime')).toBe('1970-01-01T00:04:20.000Z')
     expect(view.container.querySelector('.kp-pill')?.textContent).toBe('활성 2건')

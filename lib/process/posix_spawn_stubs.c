@@ -21,7 +21,11 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/wait.h>
+#if defined(__linux__)
+#include <sys/syscall.h>
+#endif
 #if defined(__APPLE__)
+#include <sys/event.h>
 #include <sys/sysctl.h>
 #include <sys/proc.h>
 #endif
@@ -366,6 +370,35 @@ CAMLprim value masc_open_process_directory(value v_path)
 #if defined(__clang__)
 #pragma clang diagnostic pop
 #endif
+
+/* The descriptor only wakes poll. waitid(WNOWAIT) remains the sole
+   observation before the last process-group signal and waitpid. Older
+   kernels and restricted runtimes can still use the synchronous poll. */
+CAMLprim value masc_process_exit_notification(value v_pid)
+{
+  CAMLparam1(v_pid);
+  CAMLlocal1(result);
+  result = caml_alloc_small(1, 0);
+  int fd = -1;
+#if defined(__APPLE__)
+  fd = kqueue();
+  if (fd >= 0) {
+    struct kevent change;
+    EV_SET(&change, (uintptr_t)Int_val(v_pid), EVFILT_PROC,
+           EV_ADD | EV_ONESHOT, NOTE_EXIT, 0, NULL);
+    if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0 ||
+        kevent(fd, &change, 1, NULL, 0, NULL) < 0) {
+      close(fd);
+      CAMLreturn(Val_none);
+    }
+  }
+#elif defined(__linux__) && defined(SYS_pidfd_open)
+  fd = (int)syscall(SYS_pidfd_open, Int_val(v_pid), 0);
+#endif
+  if (fd < 0) CAMLreturn(Val_none);
+  Field(result, 0) = Val_int(fd);
+  CAMLreturn(result);
+}
 
 /* Observe only. The OCaml owner serializes this with group signalling and
    final waitpid; no PID can be reused between the last signal and reap. */

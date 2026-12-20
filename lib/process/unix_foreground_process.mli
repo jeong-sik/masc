@@ -16,6 +16,12 @@ val spawn :
 exception Directory_unavailable of { cwd : string; error : Unix.error }
 (** The requested directory could not be opened before a child existed. *)
 
+val open_exit_notification : t -> Unix.file_descr option
+(** A caller-owned descriptor to monitor for readability
+    until the next successful {!poll}. Readiness is only a wake-up. It never
+    reaps the leader or decides its status. [None] means continue polling.
+    Close the descriptor on every exit, including cancellation. *)
+
 val poll : t -> Unix.process_status option
 (** [None] means the leader is still running. On exit, clean remaining group
     members and reap the leader before returning its status. *)

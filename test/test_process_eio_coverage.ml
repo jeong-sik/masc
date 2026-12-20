@@ -611,8 +611,22 @@ let test_fallback_owner_preserves_completed_exit_status () =
   let dev_null = Unix.openfile "/dev/null" [ Unix.O_RDWR ] 0 in
   Fun.protect ~finally:(fun () -> Unix.close dev_null) (fun () ->
     Fun.protect ~finally:(fun () -> Unix_foreground_process.close owner) (fun () ->
-      Unix_foreground_process.spawn owner "/bin/sh" [ "/bin/sh"; "-c"; "exit 7" ]
-        (Unix.environment ()) dev_null dev_null dev_null;
+      let input, release = Unix.pipe ~cloexec:true () in
+      let notification =
+        Fun.protect ~finally:(fun () -> Unix.close input; Unix.close release) @@ fun () ->
+        Unix_foreground_process.spawn owner "/bin/sh"
+          [ "/bin/sh"; "-c"; "read line; exit 7" ]
+          (Unix.environment ()) input dev_null dev_null;
+        check bool "still waiting on stdin" true
+          (Unix_foreground_process.poll owner = None);
+        Unix_foreground_process.open_exit_notification owner
+      in
+      (* Releasing stdin lets the child exit. A notification wakes the
+         caller while the owner still has the real wait status to collect. *)
+      Option.iter (fun fd ->
+        Fun.protect ~finally:(fun () -> Unix.close fd) @@ fun () ->
+        check bool "the exit descriptor becomes readable" true (wait_fixture_readable fd))
+        notification;
       let deadline = Monotonic_deadline.after ~seconds:5. in
       let rec await_exit () =
         match Unix_foreground_process.poll owner with
@@ -629,6 +643,8 @@ let test_fallback_owner_preserves_completed_exit_status () =
         (await_exit () = Unix.WEXITED 7);
       check bool "repeated poll retains status" true
         (Unix_foreground_process.poll owner = Some (Unix.WEXITED 7));
+      check bool "a reaped owner cannot start a new watch" true
+        (Option.is_none (Unix_foreground_process.open_exit_notification owner));
       Unix_foreground_process.close owner))
 
 exception Fallback_owner_fixture_failure

@@ -26,7 +26,7 @@ type auth_failure = Server_mcp_transport_http_types.auth_failure =
   ; auth_error_code : string option
   }
 
-type deps = {
+type deps = Server_mcp_transport_http_types.deps = {
   get_origin : Httpun.Request.t -> string;
   cors_headers : string -> (string * string) list;
   auth_token_from_request : Httpun.Request.t -> string option;
@@ -37,6 +37,17 @@ type deps = {
   principal : Auth.request_principal;
   keeper_caller : Keeper_access.caller option;
 }
+
+val respond_mcp_session_forbidden :
+  ?id:Yojson.Safe.t ->
+  deps:deps ->
+  endpoint:string ->
+  Httpun.Request.t ->
+  Http_reqd.t ->
+  session_id:string ->
+  protocol_version:string ->
+  auth_failure ->
+  unit
 
 val mcp_protocol_versions : string list
 val mcp_protocol_version_default : string

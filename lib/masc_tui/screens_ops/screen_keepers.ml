@@ -157,9 +157,7 @@ let keeper_table_row ~(model : Model.t) ~(theme : Theme.t) ~indent_name
           text = Int.to_string trail_n;
           tone = Theme.Status_historical;
         }
-    else
-      Table.text_cell ~fg:(Color.of_rgb theme.text_muted)
-        (Glyph.to_utf8 Glyph.Separator_dot)
+    else Table.text_cell ""
   in
   let name_display = if indent_name then company_indent ^ k.name else k.name in
   let base_task_str = Ops_common.keeper_turn_summary ~model k in
@@ -281,81 +279,106 @@ let keeper_table_row ~(model : Model.t) ~(theme : Theme.t) ~indent_name
       ];
   }
 
-let standard_roster_columns : Table.column list =
+type roster_col_kind =
+  | Col_core
+  | Col_spark
+  | Col_trail
+
+let tagged_standard_roster_columns : (roster_col_kind * Table.column) list =
   [
-    {
-      id = "status";
-      header = Say.make ~ko:"상태" ~en:"St";
-      priority = 0;
-      min_width = 3;
-      max_width = Some 4;
-      weight = 1;
-      align = Table.Center;
-    };
-    {
-      id = "keeper";
-      header = Say.make ~ko:"키퍼" ~en:"Keeper";
-      priority = 0;
-      min_width = keeper_name_cells + String.length company_indent;
-      max_width = Some 24;
-      weight = 3;
-      align = Table.Left;
-    };
-    {
-      id = "task";
-      header = Say.make ~ko:"실시간 턴 · 작업" ~en:"Live Turn / Task";
-      priority = 2;
-      min_width = 14;
-      max_width = Some 28;
-      weight = 3;
-      align = Table.Left;
-    };
-    {
-      id = "ctx";
-      header = Say.make ~ko:"컨텍스트" ~en:"Ctx %";
-      priority = 1;
-      min_width = 10;
-      max_width = Some 16;
-      weight = 2;
-      align = Table.Right;
-    };
-    {
-      id = "infra";
-      header = Say.make ~ko:"격리" ~en:"Env";
-      priority = 3;
-      min_width = 5;
-      max_width = Some 6;
-      weight = 1;
-      align = Table.Center;
-    };
-    {
-      id = "spark";
-      header = Say.make ~ko:"24h 활동" ~en:"24h Pulse";
-      priority = 4;
-      min_width = 8;
-      max_width = Some 14;
-      weight = 2;
-      align = Table.Left;
-    };
-    {
-      id = "next";
-      header = Say.make ~ko:"다음 예약" ~en:"Next due";
-      priority = 4;
-      min_width = 6;
-      max_width = Some 10;
-      weight = 1;
-      align = Table.Right;
-    };
-    {
-      id = "trail";
-      header = Say.make ~ko:"이력" ~en:"Trail";
-      priority = 5;
-      min_width = 4;
-      max_width = Some 6;
-      weight = 1;
-      align = Table.Right;
-    };
+    ( Col_core
+    , {
+        id = "status";
+        header = Say.make ~ko:"상태" ~en:"St";
+        priority = 0;
+        min_width = 3;
+        max_width = Some 4;
+        weight = 1;
+        align = Table.Center;
+      } );
+    ( Col_core
+    , {
+        id = "keeper";
+        header = Say.make ~ko:"키퍼" ~en:"Keeper";
+        priority = 0;
+        min_width = keeper_name_cells + String.length company_indent;
+        max_width = Some 24;
+        weight = 3;
+        align = Table.Left;
+      } );
+    ( Col_core
+    , {
+        id = "task";
+        header = Say.make ~ko:"실시간 턴 · 작업" ~en:"Live Turn / Task";
+        priority = 2;
+        min_width = 14;
+        max_width = Some 28;
+        weight = 3;
+        align = Table.Left;
+      } );
+    ( Col_core
+    , {
+        id = "ctx";
+        header = Say.make ~ko:"컨텍스트" ~en:"Ctx %";
+        priority = 1;
+        min_width = 10;
+        max_width = Some 16;
+        weight = 2;
+        align = Table.Right;
+      } );
+    ( Col_core
+    , {
+        id = "infra";
+        header = Say.make ~ko:"격리" ~en:"Env";
+        priority = 3;
+        min_width = 5;
+        max_width = Some 6;
+        weight = 1;
+        align = Table.Center;
+      } );
+    ( Col_spark
+    , {
+        id = "spark";
+        header = Say.make ~ko:"24h 활동" ~en:"24h Pulse";
+        priority = 4;
+        min_width = 8;
+        max_width = Some 14;
+        weight = 2;
+        align = Table.Left;
+      } );
+    ( Col_core
+    , {
+        id = "next";
+        header = Say.make ~ko:"다음 예약" ~en:"Next due";
+        priority = 4;
+        min_width = 6;
+        max_width = Some 10;
+        weight = 1;
+        align = Table.Right;
+      } );
+    ( Col_trail
+    , {
+        id = "trail";
+        header = Say.make ~ko:"이력" ~en:"Trail";
+        priority = 5;
+        min_width = 4;
+        max_width = Some 6;
+        weight = 1;
+        align = Table.Right;
+      } );
   ]
+
+let roster_columns_for ~width ~has_nonzero_trail ~has_nonzero_spark :
+    Table.column list =
+  List.filter_map
+    (fun (kind, col) ->
+      match kind with
+      | Col_core -> Some col
+      | Col_spark ->
+          if has_nonzero_spark || width >= 104 then Some col else None
+      | Col_trail ->
+          if has_nonzero_trail && width >= 96 then Some col else None)
+    tagged_standard_roster_columns
 
 let pulse_wall_columns : Table.column list =
   [
@@ -877,10 +900,44 @@ let render_full_width_roster grid ~(rect : Rect.t) ~(theme : Theme.t)
       | Some k -> Some k.name
       | None -> None
     in
+    let roster_noise_flags visible_ks =
+      let has_nonzero_trail =
+        List.exists
+          (fun (k : Wire_fleet.keeper_summary) ->
+            Ops_common.keeper_incident_count model.incidents k.name > 0)
+          visible_ks
+      in
+      let has_nonzero_spark =
+        List.exists
+          (fun (k : Wire_fleet.keeper_summary) ->
+            List.exists
+              (fun v -> Float.is_finite v && v > 0.0)
+              (Fleet_store.sparkline_24h ~now_unix:model.freshness.last_wall_unix
+                 ~keeper:k.name model.fleet))
+          visible_ks
+      in
+      (has_nonzero_trail, has_nonzero_spark)
+    in
     match model.fleet.fleet_mode with
     | Nav.Fleet_personal -> ()
     | Nav.Fleet_companies ->
         let groups = company_groups_for_model ~model in
+        let visible_ks =
+          List.concat_map
+            (fun (grp : Wire_fleet.company_group) ->
+              if
+                Fleet_store.String_set.mem grp.company
+                  model.fleet.collapsed_companies
+              then []
+              else grp.keepers)
+            groups
+        in
+        let has_nonzero_trail, has_nonzero_spark =
+          roster_noise_flags visible_ks
+        in
+        let columns =
+          roster_columns_for ~width:rect.w ~has_nonzero_trail ~has_nonzero_spark
+        in
         let rows =
           List.concat_map
             (fun (grp : Wire_fleet.company_group) ->
@@ -921,9 +978,12 @@ let render_full_width_roster grid ~(rect : Rect.t) ~(theme : Theme.t)
           (Table.draw grid ~rect ~theme ~caps:Ops_common.default_caps
              ~lang:model.lang ~scroll:model.fleet.scroll_offset
              ?selected:selected_idx ~focused:(Model.pane_focused model 0)
-             ~col_gap:(Layout.table_col_gap bp) ~columns:standard_roster_columns
-             rows)
+             ~col_gap:(Layout.table_col_gap bp) ~columns rows)
     | Nav.Fleet_attention ->
+        let has_nonzero_trail, has_nonzero_spark = roster_noise_flags ks in
+        let columns =
+          roster_columns_for ~width:rect.w ~has_nonzero_trail ~has_nonzero_spark
+        in
         let counts = count_fleet ~model ks in
         let bucket_h = if rect.h >= 4 then 1 else 0 in
         let bucket_rect, tbl_rect = Rect.split_v rect ~top_h:bucket_h in
@@ -958,7 +1018,9 @@ let render_full_width_roster grid ~(rect : Rect.t) ~(theme : Theme.t)
             end
           end
         end;
-        let rows = List.map (keeper_table_row ~model ~theme ~indent_name:false) ks in
+        let rows =
+          List.map (keeper_table_row ~model ~theme ~indent_name:false) ks
+        in
         let selected_idx =
           match selected_name with
           | None -> None
@@ -974,8 +1036,7 @@ let render_full_width_roster grid ~(rect : Rect.t) ~(theme : Theme.t)
           (Table.draw grid ~rect:tbl_rect ~theme ~caps:Ops_common.default_caps
              ~lang:model.lang ~scroll:model.fleet.scroll_offset
              ?selected:selected_idx ~focused:(Model.pane_focused model 0)
-             ~col_gap:(Layout.table_col_gap bp) ~columns:standard_roster_columns
-             rows)
+             ~col_gap:(Layout.table_col_gap bp) ~columns rows)
     | Nav.Fleet_pulse_wall ->
         let samples = aggregate_pulse_samples ~model ks in
         let chart_h =

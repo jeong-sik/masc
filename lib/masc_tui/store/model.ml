@@ -4857,7 +4857,16 @@ let rebuild_attention m =
     then Attention.sync_selection ~query:m.work.filter_query attention
     else attention
   in
-  { m with attention }
+  let attention_names =
+    List.fold_left
+      (fun acc (entry : Attention.entry) ->
+        match entry.keeper with
+        | Some name -> Fleet_store.String_set.add name acc
+        | None -> acc)
+      Fleet_store.String_set.empty attention.items
+  in
+  let fleet = Fleet_store.set_attention_names attention_names m.fleet in
+  { m with attention; fleet }
 
 let mark_all_domains_stale m =
   {

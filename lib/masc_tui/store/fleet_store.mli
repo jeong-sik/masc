@@ -183,6 +183,10 @@ type t = {
   selected_keeper : string option;
   selected_collapsed_company : string option;
   collapsed_companies : String_set.t;
+  attention_names : String_set.t;
+      (** Keepers currently carrying an open item in {!Attention.t}, kept in
+          sync by [Model.rebuild_attention] so roster sorting and keyboard
+          navigation agree. *)
   chat_histories : Wire_fleet.chat_history_page Observed.t String_map.t;
   chat_queues : chat_queue String_map.t;
   chat_streams : chat_stream_buffer String_map.t;
@@ -370,6 +374,31 @@ val path_rest_for :
   keeper:Wire_fleet.keeper_summary -> t -> Wire_fleet.runtime_path_rest option
 (** Return [Some rest] only when [keeper] is runnable (neither paused nor
     offline) and its walk is actively resting ([rest.status = "resting"]). *)
+
+val roster_priority_rank :
+  has_attention:bool ->
+  ?path_rest:Wire_fleet.runtime_path_rest ->
+  Wire_fleet.keeper_summary ->
+  int
+(** Single SSOT priority tier for ordering Keepers inside fleet roster groups:
+    [0] attention-blocked, [1] failing, [2] degraded/recovering/runnable
+    [path_rest], [3] working/booting/active turn, [4] healthy, [5] idle/paused,
+    [6] offline. *)
+
+val sort_roster_keepers :
+  ?attention_names:String_set.t ->
+  t ->
+  Wire_fleet.keeper_summary list ->
+  Wire_fleet.keeper_summary list
+(** Stably sort Keepers by {!roster_priority_rank} ascending, then name
+    ascending. Defaults to [t.attention_names] when [~attention_names] is
+    omitted. Shared by {!grouped_keepers}, {!companies_nav_rows},
+    {!filtered_keepers}, {!visual_row_for_selection}, {!move_selection}, and
+    {!Masc_tui_screens_ops.Screen_keepers}. *)
+
+val set_attention_names : String_set.t -> t -> t
+(** Replace [t.attention_names] and re-sync selection while keeping the
+    currently selected Keeper name and scroll offset where possible. *)
 
 val turn_pulse : t -> string -> Wire_fleet.turn_pulse option
 (** The named keeper's turn pulse, [None] when the last roster read sent none. *)

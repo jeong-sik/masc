@@ -23187,9 +23187,14 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
            reply = roster_reply (Ok (roster_of [ k_paused; k_offline; k_live ]));
          })
   in
-  (* [a] on paused keeper alpha emits Keeper_resume immediately *)
+  (* Fleet_store.sort_roster_keepers orders this roster as:
+     [0] gamma (healthy, rank 4), [1] alpha (paused, rank 5), [2] beta (offline, rank 6). *)
+  (* Move to paused keeper alpha -> [a] emits Keeper_resume immediately *)
+  let m_alpha, _ =
+    Update.step ~now:t0 m_keepers (Msg.Key_event (key Keymap.Input.Down))
+  in
   let _, resume_cmds =
-    Update.step ~now:t0 m_keepers (Msg.Key_event (char_key "a"))
+    Update.step ~now:t0 m_alpha (Msg.Key_event (char_key "a"))
   in
   Alcotest.(check bool) "[a] on paused keeper emits Keeper_resume" true
     (List.exists
@@ -23211,7 +23216,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
        (Cmd.flatten resume_cmds));
   (* Move to offline keeper beta -> [a] emits Keeper_boot *)
   let m_beta, _ =
-    Update.step ~now:t0 m_keepers (Msg.Key_event (key Keymap.Input.Down))
+    Update.step ~now:t0 m_alpha (Msg.Key_event (key Keymap.Input.Down))
   in
   let _, boot_cmds = Update.step ~now:t0 m_beta (Msg.Key_event (char_key "a")) in
   Alcotest.(check bool) "[a] on offline keeper emits Keeper_boot" true
@@ -23227,10 +23232,8 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
              true
          | _ -> false)
        (Cmd.flatten boot_cmds));
-  (* Move to live keeper gamma -> [x] opens Keeper_lifecycle_form seeded with pause; destructive shutdown requires confirm *)
-  let m_gamma, _ =
-    Update.step ~now:t0 m_beta (Msg.Key_event (key Keymap.Input.Down))
-  in
+  (* Live keeper gamma is initially selected at index 0 -> [x] opens Keeper_lifecycle_form seeded with pause; destructive shutdown requires confirm *)
+  let m_gamma = m_keepers in
   let m_lc_open, _ = Update.step ~now:t0 m_gamma (Msg.Key_event (char_key "x")) in
   (match m_lc_open.nav.overlay with
   | Some (Nav.Inline_action (Nav.Keeper_lifecycle_form { keeper = "gamma" })) -> ()
@@ -25453,7 +25456,13 @@ let test_keeper_lifecycle_controls_and_guards () =
            })
     in
     let m_k, _ = Update.step ~now:t0 m_r (Msg.Key_event (char_key "4")) in
-    m_k
+    (* Fleet_store.sort_roster_keepers orders this roster as:
+       [0] gamma (healthy, rank 4), [1] alpha (paused, rank 5), [2] beta (offline, rank 6).
+       Step Down once so m0 starts on paused keeper alpha. *)
+    let m_alpha, _ =
+      Update.step ~now:t0 m_k (Msg.Key_event (key Keymap.Input.Down))
+    in
+    m_alpha
   in
   let find_post cmds =
     List.find_map

@@ -3279,6 +3279,270 @@ let test_runtime_connectors_slack_config_state () =
   Alcotest.(check bool) "invalid config does not show missing bot token" false
     (contains_sub ~needle:"봇 토큰 없음" ~haystack:invalid_text)
 
+let test_sandbox_d5_progressive_disclosure () =
+  let metrics_zero : Wire_infra.tool_metrics_24h =
+    {
+      calls = 0;
+      failures = 0;
+      failure_unclassified = 0;
+      p50_ms = Observed.unreported;
+      p95_ms = Observed.unreported;
+      max_ms = Observed.unreported;
+      failure_classes =
+        {
+          dependency_unavailable = 0;
+          runtime_failure = 0;
+          policy_rejection = 0;
+          workflow_rejection = 0;
+          operator_cancelled = 0;
+        };
+    }
+  in
+  let empty_snap : Wire_infra.sandboxes_snapshot =
+    {
+      probe_state = Wire_infra.Probe_fresh now_unix;
+      microvm_declared = 0;
+      microvm_running = 0;
+      microvm_sockets_present = 0;
+      microvm_shim_mismatch = 0;
+      ssh_pools_count = 0;
+      ssh_keepers_count = 0;
+      ssh_unbound_keepers_count = 0;
+      ssh_active_sessions = Observed.unreported;
+      ssh_max_sessions = 0;
+      docker_keepers_count = 0;
+      microvm_guests = [];
+      ssh_pools = [];
+      ssh_unbound_keepers = [];
+      docker_keepers = [];
+      fleet_metrics_24h = metrics_zero;
+      volume_gc_report = None;
+      host_storage = None;
+      unobserved_reasons = [];
+    }
+  in
+  let empty_wide =
+    Screen_infra.sandbox_summary_layout ~wide:true ~catalog_unavailable:false
+      empty_snap
+  in
+  let empty_compact =
+    Screen_infra.sandbox_summary_layout ~wide:false ~catalog_unavailable:false
+      empty_snap
+  in
+  Alcotest.(check bool) "empty hides microvm card" false
+    empty_wide.show_microvm_card;
+  Alcotest.(check bool) "empty hides ssh card" false empty_wide.show_ssh_card;
+  Alcotest.(check bool) "empty hides storage card" false
+    empty_wide.show_storage_card;
+  Alcotest.(check bool) "empty has no storage alert lead" false
+    empty_wide.storage_first;
+  Alcotest.(check int) "empty wide collapses to 1 quiet row" 1
+    empty_wide.top_height;
+  Alcotest.(check int) "empty compact collapses to 1 quiet row" 1
+    empty_compact.top_height;
+  Alcotest.(check int) "empty lists 4 quiet empty groups" 4
+    (List.length empty_wide.quiet_empty_groups);
+  let guest : Wire_infra.microvm_guest =
+    {
+      keeper = "alpha";
+      backend = "apple_container";
+      guest_name = "vm-alpha";
+      presence = Masc_tui_protocol.Sandboxes_graphql_t.Gp_running;
+      agent_socket = Wire_infra.Socket_present { path_basename = Some "a.sock" };
+      shim_parity = Wire_infra.Shim_matched "abc123";
+      network_mode = Wire_infra.Net_inherit;
+      cpus = Observed.known ~observed_at:now_mono 2;
+      memory_mib = Observed.known ~observed_at:now_mono 1024;
+      volume = Wire_infra.Volume_declared "vol-alpha";
+      metrics_24h = metrics_zero;
+    }
+  in
+  let ok_storage =
+    `Assoc
+      [ ("status", `String "ok"); ("health_status", `String "healthy") ]
+  in
+  let alert_storage =
+    `Assoc
+      [
+        ("status", `String "ok");
+        ("health_status", `String "exhausted_enospc");
+        ("storage_space_exhaustion_observations_total", `Int 2);
+      ]
+  in
+  let vm_only =
+    Screen_infra.sandbox_summary_layout ~wide:true ~catalog_unavailable:false
+      {
+        empty_snap with
+        microvm_declared = 1;
+        microvm_running = 1;
+        microvm_guests = [ guest ];
+        host_storage = Some ok_storage;
+      }
+  in
+  Alcotest.(check bool) "vm_only shows microvm card" true
+    vm_only.show_microvm_card;
+  Alcotest.(check bool) "vm_only hides empty ssh card" false
+    vm_only.show_ssh_card;
+  Alcotest.(check bool) "vm_only keeps healthy storage after vm" false
+    vm_only.storage_first;
+  Alcotest.(check int) "vm_only lists 3 quiet empty groups" 3
+    (List.length vm_only.quiet_empty_groups);
+  Alcotest.(check int) "vm_only top_height stays 6 (5 card + 1 quiet)" 6
+    vm_only.top_height;
+  let vm_alert =
+    Screen_infra.sandbox_summary_layout ~wide:true ~catalog_unavailable:false
+      {
+        empty_snap with
+        microvm_declared = 1;
+        microvm_running = 1;
+        microvm_guests = [ guest ];
+        host_storage = Some alert_storage;
+      }
+  in
+  Alcotest.(check bool) "ENOSPC alert moves storage card first" true
+    vm_alert.storage_first;
+  let vm_alert_compact =
+    Screen_infra.sandbox_summary_layout ~wide:false ~catalog_unavailable:false
+      {
+        empty_snap with
+        microvm_declared = 1;
+        microvm_running = 1;
+        microvm_guests = [ guest ];
+        host_storage = Some alert_storage;
+      }
+  in
+  Alcotest.(check bool) "compact ENOSPC alert leads with storage" true
+    vm_alert_compact.storage_first;
+  Alcotest.(check int) "compact vm_alert lists 3 quiet empty groups" 3
+    (List.length vm_alert_compact.quiet_empty_groups);
+  Alcotest.(check int) "compact vm_alert reserves 2 borders + storage + vm + quiet"
+    5 vm_alert_compact.top_height;
+  let catalog_unavail_snap : Wire_infra.sandboxes_snapshot =
+    {
+      empty_snap with
+      unobserved_reasons =
+        [
+          {
+            Wire_infra.scope = "remote_ssh_endpoints";
+            reason = "unreadable";
+          };
+        ];
+    }
+  in
+  let catalog_unavail_wide =
+    Screen_infra.sandbox_summary_layout ~wide:true ~catalog_unavailable:true
+      catalog_unavail_snap
+  in
+  let catalog_unavail_compact =
+    Screen_infra.sandbox_summary_layout ~wide:false ~catalog_unavailable:true
+      catalog_unavail_snap
+  in
+  Alcotest.(check bool) "catalog_unavailable keeps ssh card visible" true
+    catalog_unavail_wide.show_ssh_card;
+  Alcotest.(check int) "catalog_unavailable lists only microVM 0 & Docker 0" 2
+    (List.length catalog_unavail_wide.quiet_empty_groups);
+  Alcotest.(check int) "catalog_unavailable compact reserves 2 + ssh + storage + quiet"
+    5 catalog_unavail_compact.top_height;
+  (* Verify render invariants on loaded empty, compact alert, and catalog_unavailable snapshots *)
+  List.iter
+    (fun (label, snap) ->
+      List.iter
+        (fun (cols, rows) ->
+          List.iter
+            (fun lang ->
+              let m0 =
+                Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang
+                  ()
+              in
+              let m =
+                {
+                  m0 with
+                  infra =
+                    m0.infra
+                    |> Infra_store.set_tab Nav.Infra_sandboxes
+                    |> Infra_store.apply_sandboxes ~observed_at:now_mono snap;
+                }
+              in
+              let grid =
+                render_into ~cols ~rows (fun ~cache ~rect g ->
+                    Screen_infra.render ~model:m ~cache ~rect g)
+              in
+              assert_grid_invariants
+                ~label:(Printf.sprintf "%s/%dx%d/%s" label cols rows
+                          (Say.lang_code lang))
+                grid)
+            [ Say.Lang_ko; Say.Lang_en ])
+        [ (140, 40); (90, 28) ])
+    [
+      ("Sandboxes/empty", empty_snap);
+      ( "Sandboxes/vm-alert"
+      , {
+          empty_snap with
+          microvm_declared = 1;
+          microvm_running = 1;
+          microvm_guests = [ guest ];
+          host_storage = Some alert_storage;
+        } );
+      ("Sandboxes/catalog-unavailable", catalog_unavail_snap);
+    ];
+  let col_ids cols = List.map (fun (c : Table.column) -> c.id) cols in
+  Alcotest.(check (list string))
+    "empty entries keep core columns only"
+    [ "keeper"; "backend"; "status" ]
+    (col_ids (Screen_infra.sandbox_table_columns_for ~entries:[]));
+  Alcotest.(check (list string))
+    "declared entries keep core columns only"
+    [ "keeper"; "backend"; "status" ]
+    (col_ids
+       (Screen_infra.sandbox_table_columns_for
+          ~entries:
+            [
+              Infra_store.Declared
+                { keeper = "decl-k"; profile = Wire_fleet.Profile_microvm };
+            ]));
+  Alcotest.(check (list string))
+    "microvm with zero metrics drops rtt and fail24"
+    [ "keeper"; "backend"; "status"; "host_pool"; "network"; "shim_acct" ]
+    (col_ids
+       (Screen_infra.sandbox_table_columns_for
+          ~entries:[ Infra_store.Reported (Wire_infra.Sandbox_microvm guest) ]));
+  let ssh_pool : Wire_infra.ssh_pool =
+    {
+      pool_name = "pool-a";
+      host = "127.0.0.1";
+      port = 22;
+      unix_user = "ops";
+      remote_root = "/srv";
+      private_home = true;
+      max_sessions = 4;
+      active_sessions = Observed.known ~observed_at:now_mono 1;
+      reachability =
+        Wire_infra.Ssh_reachable
+          { rtt_ms = 12.0; measured_at_unix = now_unix };
+      accounts = [];
+      keeper_sessions = [];
+      metrics_24h = metrics_zero;
+    }
+  in
+  let ssh_session : Wire_infra.ssh_keeper_session =
+    {
+      keeper = "ssh-k";
+      last_dispatch = `Null;
+      metrics_24h = { metrics_zero with calls = 5; failures = 1 };
+    }
+  in
+  Alcotest.(check (list string))
+    "reachable ssh with metrics keeps rtt and fail24, drops network"
+    [ "keeper"; "backend"; "status"; "rtt"; "host_pool"; "shim_acct"; "fail24" ]
+    (col_ids
+       (Screen_infra.sandbox_table_columns_for
+          ~entries:
+            [
+              Infra_store.Reported
+                (Wire_infra.Sandbox_ssh_keeper
+                   { session = ssh_session; pool = ssh_pool });
+            ]))
+
 let () =
   Alcotest.run "masc_tui_screens_domain"
     [
@@ -3306,6 +3570,9 @@ let () =
           Alcotest.test_case
             "3 sub-tabs + 3 dives (structured & [J] Json_tree) at 140x40 & 90x28"
             `Quick test_infra_all_tabs_and_dives;
+          Alcotest.test_case
+            "Sandboxes D5 progressive disclosure and empty-column pruning"
+            `Quick test_sandbox_d5_progressive_disclosure;
         ] );
       ( "observed_states"
       , [

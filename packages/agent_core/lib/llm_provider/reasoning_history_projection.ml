@@ -168,16 +168,15 @@ let reasoning_kind = function
   | Text _ | ToolUse _ | ToolReference _ | ToolResult _ | Image _ | Document _ | Audio _ -> None
 ;;
 
-let is_generic_reasoning block =
-  match reasoning_kind block with
-  | Some (Thinking_block | Reasoning_details_block) -> true
-  | Some Redacted_thinking_block | None -> false
+let is_generic_kind = function
+  | Thinking_block | Reasoning_details_block -> true
+  | Redacted_thinking_block -> false
 ;;
 
 let is_reasoning block = Option.is_some (reasoning_kind block)
 let content_has_reasoning content = List.exists is_reasoning content
 let keep_non_reasoning block = not (is_reasoning block)
-let keep_non_generic block = not (is_generic_reasoning block)
+let keep_non_generic block = not (Option.fold ~none:false ~some:is_generic_kind (reasoning_kind block))
 
 type source_change_policy =
   | Reject_incompatible
@@ -277,16 +276,19 @@ let content_has_tool_use content =
 
 let without_reasoning content = Message_replay.filter_blocks ~keep:keep_non_reasoning content
 
-let validate_supported_reasoning ~reasoning_block_supported ~message_index content =
-  let rec loop block_index = function
-    | [] -> Ok ()
+(* Validate only the blocks the codec receives, but count positions in
+   the original message so the caller can locate an unsupported block. *)
+let validate_supported_reasoning ~reasoning_block_supported ~message_index ~strip_generic content =
+  let rec loop block_index removed = function
+    | [] -> Ok removed
     | block :: rest ->
       (match reasoning_kind block with
+       | Some kind when strip_generic && is_generic_kind kind -> loop (block_index + 1) true rest
        | Some block_kind when not (reasoning_block_supported block) ->
          Error (Unsupported_reasoning_block { message_index; block_index; block_kind })
-       | Some _ | None -> loop (block_index + 1) rest)
+       | Some _ | None -> loop (block_index + 1) removed rest)
   in
-  loop 0 content
+  loop 0 false content
 ;;
 
 let find_latest_user_message_index classified_messages =
@@ -405,7 +407,7 @@ let filter_checked {index = message_index; replay; _} keep reason =
 
 (* The replay decision owns both the blocks and their wire carriers. Only
    replay can preserve the scalar. A filtered message may still carry empty
-   native phases. Validate representability after applying the selection. *)
+   native phases. *)
 let project_checked ~reasoning_block_supported ~replay_policy ~decision
     ({index = message_index; replay; _} as row) =
   let module Laws = Reasoning_replay_decision.Laws in
@@ -425,16 +427,11 @@ let project_checked ~reasoning_block_supported ~replay_policy ~decision
       filter_checked row keep_non_reasoning (Some (Replay_policy_excluded replay_policy))
     | Assistant, Laws.Drop_invalid_source -> filter_checked row keep_non_reasoning None
     | Assistant, (Laws.Strip_opaque_text | Laws.Replay_reasoning) ->
-      let selected =
-        if keep_inline || not (List.exists is_generic_reasoning original.content) then retain_checked ~keep_inline replay
-        else filter_checked row keep_non_generic (Some (Replay_policy_excluded replay_policy))
-      in
-      match selected with
-      | Error _ as error -> error
-      | Ok (message, _, _) ->
-        (match validate_supported_reasoning ~reasoning_block_supported ~message_index message.content with
-         | Error _ as error -> error
-         | Ok () -> selected)
+      (match validate_supported_reasoning ~reasoning_block_supported ~message_index
+               ~strip_generic:(not keep_inline) original.content with
+       | Error _ as error -> error
+       | Ok false -> retain_checked ~keep_inline replay
+       | Ok true -> filter_checked row keep_non_generic (Some (Replay_policy_excluded replay_policy)))
 ;;
 
 let project

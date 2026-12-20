@@ -2,6 +2,7 @@
  * Semantic OKLCH variables only; zero raw hex; zero off-grid spacing literals. */
 
 .ap-l2-bar {
+  flex: none;
   display: flex;
   align-items: center;
   gap: var(--sp-2);
@@ -9,11 +10,13 @@
   border-bottom: 1px solid var(--line-1);
   background: var(--bg-1);
   overflow-x: auto;
+  max-width: 100%;
   min-width: 0;
 }
 
 .ap-l2-bar .ap-seg {
   flex: none;
+  max-width: none;
 }
 
 .ap-keeper-l2-bar {
@@ -33,16 +36,22 @@
   gap: var(--sp-2);
   padding: var(--sp-1) var(--sp-3) var(--sp-2);
   overflow-x: auto;
+  max-width: 100%;
   min-width: 0;
 }
 
 .kp-l2-bar .ap-seg {
   flex: none;
+  max-width: none;
 }
 
 :where(:root:has(.ap-shell[data-mobile="true"])) {
   .ap-l2-bar {
     padding: var(--sp-2) var(--sp-3);
+  }
+
+  .ap-keeper-l2-bar {
+    padding: var(--sp-1) var(--sp-3);
   }
 
   .ap-l2-bar .ap-seg-btn,

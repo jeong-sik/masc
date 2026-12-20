@@ -2015,6 +2015,59 @@ describe('Proposal A+ Shell components', () => {
     setUiLang(null)
   })
 
+  it('renders Keeper Detail L2 bar in TopBar on mobile width (390px) for workspace and config routes', async () => {
+    const { setUiLang } = await import('../lib/copy')
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
+    viewportWidth.value = 390
+    setUiLang('ko')
+    document.documentElement.dataset.lang = 'ko'
+
+    try {
+      navigate('/keepers/alpha/work-sandbox')
+      await act(async () => {
+        render(h(TopBar, {}), { container })
+      })
+      const workspaceBar = container.querySelector('[data-testid="keeper-l2-bar"][data-keeper-detail-l2="workspace"]')
+      expect(workspaceBar).not.toBeNull()
+      const filesBtn = container.querySelector('[data-testid="keeper-l2-files"]') as HTMLButtonElement
+      expect(filesBtn).not.toBeNull()
+      expect(filesBtn.textContent).toContain('파일')
+      await act(async () => {
+        fireEvent.click(filesBtn)
+      })
+      expect(currentRoute.value.path).toBe('/keepers/alpha/files')
+      expect(container.querySelector('[data-testid="keeper-l2-files"]')?.getAttribute('aria-checked')).toBe('true')
+
+      await act(async () => {
+        navigate('/keepers/alpha/config')
+      })
+      const configBar = container.querySelector('[data-testid="keeper-l2-bar"][data-keeper-detail-l2="config"]')
+      expect(configBar).not.toBeNull()
+      const promptBtn = container.querySelector('[data-testid="keeper-l2-prompt"]') as HTMLButtonElement
+      const connectionsBtn = container.querySelector('[data-testid="keeper-l2-connections"]') as HTMLButtonElement
+      expect(promptBtn).not.toBeNull()
+      expect(connectionsBtn).not.toBeNull()
+      expect(promptBtn.textContent).toContain('프롬프트')
+      expect(connectionsBtn.textContent).toContain('외부 연결 · 시크릿')
+
+      await act(async () => {
+        fireEvent.click(promptBtn)
+      })
+      expect(currentRoute.value.path).toBe('/keepers/alpha/prompt')
+      expect(container.querySelector('[data-testid="keeper-l2-prompt"]')?.getAttribute('aria-checked')).toBe('true')
+
+      await act(async () => {
+        fireEvent.click(container.querySelector('[data-testid="keeper-l2-connections"]')!)
+      })
+      expect(currentRoute.value.path).toBe('/keepers/alpha/config')
+      expect(currentRoute.value.query.section).toBe('connections')
+      expect(container.querySelector('[data-testid="keeper-l2-connections"]')?.getAttribute('aria-checked')).toBe('true')
+    } finally {
+      delete document.documentElement.dataset.lang
+      setUiLang(null)
+    }
+  })
+
   it('CommandPalette exposes aria-activedescendant tracking the selected option id across ArrowDown', async () => {
     commandPaletteOpen.value = true
     await act(async () => {

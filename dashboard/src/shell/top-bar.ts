@@ -842,7 +842,7 @@ export function TopBar(): ReactElement {
         </nav>
       `}
       ${!tabsInBar && mobileSubtabs}
-      ${!mobile && keeperDetail && route.entityId && (() => {
+      ${keeperDetail && route.entityId && (() => {
         const entityId = route.entityId
         const activeTab = parseKeeperEntityTab(route.entityTab)
         const activeGroup = keeperNavGroupOf(activeTab)

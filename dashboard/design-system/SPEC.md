@@ -245,7 +245,7 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 동
 
 #### 7.1.1 Dashboard Navigation Hierarchy (`L0` → Grouped `L1` → `L2` `<SegmentedControl>`)
 
-대시보드 탐색은 3단계 위계(L0 트렁크 → 그룹 L1 탭 → L2 `<SegmentedControl>`)로 묶이며, 화면 언어(`ko` | `en`) 변경 시 `currentUiLang()` 신호로 즉시 반영된다. 도메인 고유명사(`Keeper`, `Task`, `Goal`, `Board`, `Wiki`, `Add-on`, `Candle`, `Pulse`, `Inbox`, `Slack`)는 영문 표기를 유지한다(§7.4).
+대시보드 탐색은 3단계 위계(L0 트렁크 → 그룹 L1 탭 → L2 `<SegmentedControl>`)로 묶이며, 화면 언어(`ko` | `en`) 변경 시 `currentUiLang()` 신호로 즉시 반영된다. 도메인 고유명사(`Keeper`, `Task`, `Goal`, `Board`, `Wiki`, `Add-on`, `Candle`, `Pulse`, `Inbox`, `Slack`)는 영문 표기를 유지한다(§7.4). §7.1은 TUI `Say.t`와 공유하는 `WORKSPACE_COPY` 용어집(`work`=`작업`, `keepers`=`키퍼`, `knowledge`=`지식`)이며, 아래 표는 대시보드 탐색 크롬(`NAV_TRUNK_COPY`·`NAV_SUBTAB_COPY`)의 표기를 정의한다. 모바일 하단 탭(`NAV_TRUNK_SHORT_COPY`)은 좁은 폭에서 `키퍼`·`지식` 축약형을 사용한다.
 
 **L0 트렁크 / 푸터**
 

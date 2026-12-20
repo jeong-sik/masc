@@ -9308,7 +9308,7 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
     | Cmd.Http_post { req = Cmd.Post_oauth_identity_refresh _; _ } -> true
     | _ -> false
   in
-  let refresh m = snd (Update_action_requests.refresh ~now:t0 m) in
+  let refresh m = snd (Update_actions.execute_action ~now:t0 m Keymap.Refresh) in
   Alcotest.(check bool) "refresh on the work row refreshes work" true
     (has_cmd (refreshes "work") (refresh (select "work" m_two)));
   Alcotest.(check bool) "refresh on the default row refreshes default" true

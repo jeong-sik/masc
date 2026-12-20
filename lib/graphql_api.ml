@@ -10790,11 +10790,7 @@ let runtime_defaults_snapshot_typ =
 (* ------------------------------------------------------------------------- *)
 (* Runtime resolved                                                          *)
 (*                                                                           *)
-(* What the Runtime screen reads from [/api/v1/runtime/resolved]: each       *)
-(* runtime's credential, admission and standing, and the lanes. The REST     *)
-(* builder reads each runtime's fields from                                  *)
-(* [Runtime_resolved_view.runtime_of] and its lanes from the same            *)
-(* [Runtime_dispatch_lanes].                                                 *)
+(* The Runtime screen and REST both render [Runtime_resolved_view.load].    *)
 (* ------------------------------------------------------------------------- *)
 
 let runtime_transport_name = function

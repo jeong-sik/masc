@@ -533,7 +533,7 @@ let prepare_for_name fixture name =
     ensure_plan_initialized fixture;
   if name = "masc_run_plan" then
     ensure_run_initialized fixture;
-  if List.mem name [ "masc_board_get"; "masc_board_comment"; "masc_board_vote"; "masc_board_comment_vote"; "masc_board_delete" ] then
+  if List.mem name [ "masc_board_get"; "masc_board_comment"; "masc_board_comment_vote"; "masc_board_delete" ] then
     ignore (ensure_board_post fixture);
   (* masc_verify_* tools pruned from registry; no preparation needed. *)
   if
@@ -685,6 +685,16 @@ let field_value fixture ~tool_name field_name schema =
               ("goal_id", `String (ensure_goal fixture));
             ];
         ]
+  | "post_id" when tool_name = "masc_board_vote" ->
+      (* The authenticated matrix actor must vote on another author's post. *)
+      (match
+         Masc.Board_dispatch.create_post ~author:"tool-matrix-post-author"
+           ~title:"Tool Matrix Vote" ~content:"tool-matrix-vote-target"
+           ~visibility:Masc.Board.Internal ~post_kind:Masc.Board.Human_post ()
+       with
+       | Ok post -> `String (Masc.Board.Post_id.to_string post.id)
+       | Error error ->
+           failwith (Masc.Board.Post_publication_failure.to_string error))
   | "post_id" | "parent_id" -> `String (ensure_board_post fixture)
   | "name"
     when

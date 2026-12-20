@@ -4,11 +4,6 @@ open Result.Syntax
 type outcome = Settled of string | Superseded of string | Retry_later of { goal_id : string; detail : string } | Rejected of { goal_id : string; detail : string }
 let identity (w : Candle_payout.waiting) : A.identity =
   {goal_id=w.goal_id;request_id=w.request_id;verification_run_id=w.verification_run_id}
-let candidate_tasks (w : Candle_payout.waiting) events =
-  List.find_map (fun (event : E.t) -> match event.body with
-    | (E.Candidates c | E.Candidates_fenced c) when c.goal_id = w.goal_id && c.request_id = w.request_id
-        && c.verification_run_id = w.verification_run_id -> Some c.tasks
-    | E.Half_life_set _ | E.Candidates _ | E.Candidates_fenced _ | E.Candidate_window_held _ | E.Candidate_window_released _ | E.Snapshot _ | E.Payout_owed _ | E.Unattributed _ | E.Paid _ | E.Equipped _ | E.Purchased _ | E.Granted _ | E.Gifted _ | E.Gifted_item _ | E.Payout_failed _ -> None) events
 let call ~(appraise : A.runner) ~identity request =
   let* answer = appraise ~identity request in
   let* decision = A.decode request (A.decision_json answer.decision) |> Result.map_error (fun detail -> A.Invalid_response detail) in
@@ -74,51 +69,50 @@ let validate_due_date (waiting : Candle_payout.waiting) events body =
       Error "settlement does not name the confirmed verifier run"
 let decide ~appraise ~(policy : Candle_config.payout_policy) events (waiting : Candle_payout.waiting) =
   let identity = identity waiting in
-  match Candle_payout.pass_of waiting events, Candle_payout.candidates_of waiting events, candidate_tasks waiting events with
-  | Some _, Some {candidate_keepers=[];_}, Some _ ->
+  match Candle_payout.pass_of waiting events, Candle_payout.candidate_row waiting events with
+  | None, _ -> Error (A.Transport_unavailable "no Snapshot names the confirmed verifier run")
+  | Some _, None -> Error (A.Transport_unavailable "Candidates are not durable yet")
+  | Some pass, Some (candidates, _) ->
     let* () =
       Candle_payout.validate_durable_candidates waiting events
       |> Result.map_error (fun detail -> A.Invalid_response detail)
     in
-    Ok (E.Unattributed {goal_id=waiting.goal_id;request_id=waiting.request_id;
-      verification_run_id=waiting.verification_run_id;reason=E.No_candidates})
-  | Some pass, Some candidates, Some tasks ->
-    let* () =
-      Candle_payout.validate_durable_candidates waiting events
-      |> Result.map_error (fun detail -> A.Invalid_response detail)
-    in
-    let hours = overdue_hours_of pass waiting in
-    (match hours with
-     | Error due_date ->
-       Ok (E.Payout_failed {goal_id=waiting.goal_id;request_id=waiting.request_id;
-                           verification_run_id=waiting.verification_run_id;due_date})
-     | Ok overdue_hours ->
-       let* grade, grade_trace = grade ~appraise ~identity ~policy pass.goal in
-       let* relations = relations ~appraise ~identity pass.goal tasks candidates.candidate_task_ids in
-       let related = related_tasks tasks candidates.candidate_task_keepers relations in
-       let attribution = {E.grade;grade_trace;relations} in
-       match related with
-       | [] ->
-         let reason = if List.for_all (fun (r : A.task_relation) -> r.relation = A.Unrelated) relations
-           then E.All_unrelated attribution else E.No_related_keepers attribution in
-         Ok (E.Unattributed {goal_id=waiting.goal_id;request_id=waiting.request_id;
-                            verification_run_id=waiting.verification_run_id;reason})
-       | _ :: _ ->
-         let keepers = List.sort_uniq String.compare (List.map (fun (t : A.task) -> t.keeper) related) in
-         let request = A.Weights {goal=pass.goal;tasks=related;keepers;weight_max=policy.weight_max} in
-         let* answer = call ~appraise ~identity request in
-         let* weights = match answer.decision with A.Weights_decided weights -> Ok weights
-           | A.Grade_decided _ | A.Relation_decided _ -> Error (A.Invalid_response "appraiser returned the wrong stage") in
-         let* total_milli = match Candle_config.grade_amount_milli policy grade with
-           | Some amount -> Ok amount
-           | None -> Error (A.Invalid_response "grade is not in the captured policy") in
-         let* payment = Candle_payment.make ~distribution:policy.distribution ~identity ~grade
-           ~total_milli ~grade_trace ~relations
-           ~weights_trace:answer.trace ~weight_max:policy.weight_max ~deduction_rate:policy.deduction_rate
-           ~deduction_floor:policy.deduction_floor ~overdue_hours ~weights |> Result.map_error (fun detail -> A.Invalid_response detail) in
-         Ok (E.Paid payment))
-  | None, _, _ -> Error (A.Transport_unavailable "no Snapshot names the confirmed verifier run")
-  | Some _, (None | Some _), None | Some _, None, Some _ -> Error (A.Transport_unavailable "Candidates are not durable yet")
+    if candidates.candidate_keepers = [] then
+      Ok (E.Unattributed {goal_id=waiting.goal_id;request_id=waiting.request_id;
+        verification_run_id=waiting.verification_run_id;reason=E.No_candidates})
+    else
+      let tasks = candidates.tasks in
+      let hours = overdue_hours_of pass waiting in
+      (match hours with
+       | Error due_date ->
+         Ok (E.Payout_failed {goal_id=waiting.goal_id;request_id=waiting.request_id;
+                             verification_run_id=waiting.verification_run_id;due_date})
+       | Ok overdue_hours ->
+         let* grade, grade_trace = grade ~appraise ~identity ~policy pass.goal in
+         let* relations = relations ~appraise ~identity pass.goal tasks candidates.candidate_task_ids in
+         let related = related_tasks tasks candidates.candidate_task_keepers relations in
+         let attribution = {E.grade;grade_trace;relations} in
+         match related with
+         | [] ->
+           let reason = if List.for_all (fun (r : A.task_relation) -> r.relation = A.Unrelated) relations
+             then E.All_unrelated attribution else E.No_related_keepers attribution in
+           Ok (E.Unattributed {goal_id=waiting.goal_id;request_id=waiting.request_id;
+                              verification_run_id=waiting.verification_run_id;reason})
+         | _ :: _ ->
+           let keepers = List.sort_uniq String.compare (List.map (fun (t : A.task) -> t.keeper) related) in
+           let request = A.Weights {goal=pass.goal;tasks=related;keepers;weight_max=policy.weight_max} in
+           let* answer = call ~appraise ~identity request in
+           let* weights = match answer.decision with A.Weights_decided weights -> Ok weights
+             | A.Grade_decided _ | A.Relation_decided _ -> Error (A.Invalid_response "appraiser returned the wrong stage") in
+           let* total_milli = match Candle_config.grade_amount_milli policy grade with
+             | Some amount -> Ok amount
+             | None -> Error (A.Invalid_response "grade is not in the captured policy") in
+           let* payment = Candle_payment.make ~distribution:policy.distribution ~identity ~grade
+             ~total_milli ~grade_trace ~relations
+             ~weights_trace:answer.trace ~weight_max:policy.weight_max ~deduction_rate:policy.deduction_rate
+             ~deduction_floor:policy.deduction_floor ~overdue_hours ~weights |> Result.map_error (fun detail -> A.Invalid_response detail) in
+           Ok (E.Paid payment))
+
 let preparation_error ~at ~events error =
   let invalid error = A.Invalid_response (Candle_balance.error_to_string error) in
   match error with

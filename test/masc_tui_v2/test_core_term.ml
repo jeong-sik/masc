@@ -1156,7 +1156,7 @@ let test_observed_and_format_val () =
   (* Nav converged counts *)
   Alcotest.(check int) "6 workspaces" 6 (List.length Nav.all_workspaces);
   Alcotest.(check int) "6 work tabs" 6 (List.length Nav.all_work_tabs);
-  Alcotest.(check int) "4 knowledge tabs" 4 (List.length Nav.all_knowledge_tabs);
+  Alcotest.(check int) "5 knowledge tabs" 5 (List.length Nav.all_knowledge_tabs);
   Alcotest.(check int) "34 unified menu items" 34 (List.length Nav.all_menu_items);
   List.iteri
     (fun idx (it : Nav.menu_item) ->

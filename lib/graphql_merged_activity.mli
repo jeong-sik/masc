@@ -19,7 +19,7 @@
     Non-[Node] object types avoid bare [id] fields so Relay store normalization
     never collides. *)
 
-include module type of Graphql_activity_page
+include module type of struct include Graphql_activity_page end
 
 type fork_view =
   | Kfv_recent

@@ -3,7 +3,6 @@
 let status_label = Process_exit_text.label
 
 type docker_output =
-  | Command_output of string
   | Read_text of string
   | Read_bytes of string
 
@@ -12,8 +11,7 @@ let docker_exec_error ~head_program ~status ~output =
   | Unix.WEXITED code ->
     let detail =
       match output with
-      | Command_output out -> Keeper_sandbox_runtime.docker_failure_output_for_log out
-      | Read_text out -> Exec_policy.truncate_for_log out
+      | Read_text out -> Keeper_sandbox_runtime.docker_failure_output_for_log out
       | Read_bytes bytes ->
         Printf.sprintf "binary_bytes=%d sha256=%s" (String.length bytes)
           Agent_core_sha256.(digest_string bytes |> to_hex)

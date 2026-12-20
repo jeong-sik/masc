@@ -54,7 +54,7 @@ let backend_read ~turn_sandbox_factory ~config ~(meta : Keeper_meta_contract.kee
       let count = min chunk_bytes (max_bytes - offset) in
       let* status, output = Keeper_sandbox_read_runner.run_command_with_status
           ?turn_sandbox_factory
-          ~ok_exit_codes:(0 :: Keeper_sandbox_read_backend.confined_open_exits)
+          ~exits:Keeper_sandbox_read_backend.confined_exits
           ~config ~meta
           ~command_argv:(chunk_argv ~confined ~offset ~count)
           (* Keep the complete bounded Process_eio capture, including a possible
@@ -74,7 +74,7 @@ let backend_read ~turn_sandbox_factory ~config ~(meta : Keeper_meta_contract.kee
                (Keeper_sandbox_read_backend.read_error_to_string
                   (Keeper_sandbox_read_backend.read_error_of_refusal ~profile_label ~visible_path:confined.path
                      refusal))
-           (* [ok_exit_codes] admits only 0 and the refusal exits. *)
+           (* [confined_exits] admits only 0 and the refusal exits. *)
            | None ->
              Error (Printf.sprintf "upload backend ended with unexpected exit %d" code))
         | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->

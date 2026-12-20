@@ -939,6 +939,7 @@ if [ \"$1\" = \"image\" ] && [ \"$2\" = \"inspect\" ] && [ \"$3\" = \"alpine:tes
 fi\n\
 if [ \"$1\" = \"run\" ]; then\n\
   printf 'no matches\\n'\n\
+  printf 'warning\\n' >&2\n\
   exit 1\n\
 fi\n\
 printf 'unexpected docker invocation\\n' >&2\n\
@@ -1098,6 +1099,9 @@ case \"$1\" in\n\
       *outside-binary*) exit 6 ;;\n\
       *root-moved-binary*) exit 8 ;;\n\
       *failed-search*) printf 'partial'; exit 11 ;;\n\
+      *matched-with-warning*) printf 'path:1:line\\n'; printf 'warning\\n' >&2; exit 0 ;;\n\
+      *no-match-warning*) printf 'warning\\n' >&2; exit 1 ;;\n\
+      *partial-search*) printf 'path:1:line\\n'; printf 'cannot search' >&2; exit 2 ;;\n\
       *binary-status*)\n\
         printf '\\377PNG'\n\
         printf 'partial\\n' >&2\n\
@@ -2886,7 +2890,7 @@ let test_run_command_allows_configured_nonzero_exit () =
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
   match
     Keeper_sandbox_read_backend.run_command_with_status
-      ~ok_exit_codes:[ 0; 1 ] ~config ~meta
+      ~exits:[ 0, Stdout; 1, Stdout ] ~config ~meta
       ~command_argv:[ "rg"; "needle"; "/home/keeper/playground/demo.txt" ]
       ~max_bytes:4096 ~timeout_sec:5.0 ()
   with
@@ -3154,6 +3158,22 @@ let with_turn_runtime_reader f =
     cleanup_dir base) @@ fun () ->
   f ~base ~config ~meta ~host_root ~host_config_dir ~factory
 
+let test_turn_search_streams () =
+  with_turn_runtime_reader @@ fun ~base:_ ~config ~meta ~host_root:_ ~host_config_dir:_ ~factory ->
+  let search arg limit expected_status expected =
+    match Keeper_sandbox_read_backend.run_command_with_status ~turn_sandbox_factory:factory
+        ~config ~meta ~command_argv:[ "rg"; arg ] ~exits:[ 0, Stdout; 1, Stdout; 2, Diagnostic ]
+        ~max_bytes:limit ~timeout_sec:5. () with
+    | Error detail -> Alcotest.fail detail
+    | Ok (status, body) ->
+      Alcotest.(check bool) "original exit" true (status = Unix.WEXITED expected_status);
+      Alcotest.(check string) arg expected body
+  in
+  search "matched-with-warning" 128 0 "path:1:line\n";
+  search "no-match-warning" 128 1 "";
+  search "partial-search" 128 2 "cannot search\npath:1:line\n";
+  search "partial-search" 6 2 "cannot"
+
 let test_turn_raw_reads_leave_no_files () =
   with_turn_runtime_reader @@ fun ~base ~config ~meta ~host_root ~host_config_dir:_ ~factory ->
   let capture_dir = Masc.Keeper_execute_output_files.capture_directory ~base_path:base in
@@ -3191,9 +3211,9 @@ let test_turn_raw_reads_leave_no_files () =
 let test_turn_refusal_without_capture ~restore () =
   let module Read = Keeper_sandbox_read_backend in
   with_turn_runtime_reader @@ fun ~base:_ ~config ~meta ~host_root ~host_config_dir:_ ~factory ->
-  let search () = Read.run_command_with_capture ~turn_sandbox_factory:factory
+  let search () = Read.run_command_bytes ~turn_sandbox_factory:factory
     ~ok_exit_codes:[ 0; 11 ] ~config ~meta ~command_argv:[ "failed-search" ]
-    ~max_bytes:None ~timeout_sec:5. ()
+    ~timeout_sec:5. ()
   in
   (match search () with
    | Ok (Unix.WEXITED 11, bytes) -> Alcotest.(check string) "failed search payload" "partial" bytes
@@ -3720,7 +3740,7 @@ let test_streaming_exec_keeps_sparse_progress_live () =
 (* Differential test ("차등탐지기") for the run_outcome silent-failure fix.
    A transport failure and grep's real "no match" were both Unix.WEXITED 1,
    so a down guest/SSH lane read as an empty search result on the Grep lane
-   (ok_exit_codes = [0;1]). run_outcome makes the two distinguishable, and
+   (both exits select stdout). run_outcome makes the two distinguishable, and
    classify_read_outcome must turn a transport failure into an Error even
    there. *)
 let test_transport_failure_is_error_not_empty () =
@@ -3733,7 +3753,7 @@ let test_transport_failure_is_error_not_empty () =
   in
   match
     Keeper_sandbox_read_backend.classify_read_outcome ~lane:"microvm_remote"
-      ~endpoint_name:"guest" ~ok_exit_codes:[ 0; 1 ] ~max_bytes:4096 outcome
+      ~endpoint_name:"guest" ~exits:[ 0, Stdout; 1, Stdout ] ~max_bytes:4096 outcome
   with
   | Ok _ ->
     Alcotest.fail
@@ -3748,14 +3768,14 @@ let test_real_no_match_is_ok () =
   in
   match
     Keeper_sandbox_read_backend.classify_read_outcome ~lane:"microvm_remote"
-      ~endpoint_name:"guest" ~ok_exit_codes:[ 0; 1 ] ~max_bytes:4096 outcome
+      ~endpoint_name:"guest" ~exits:[ 0, Stdout; 1, Stdout ] ~max_bytes:4096 outcome
   with
   | Ok (_, output) -> Alcotest.(check string) "grep no-match empty output" "" output
   | Error message ->
     Alcotest.failf "grep real no-match (exit 1) should be Ok, got: %s" message
 
 let test_read_lane_still_rejects_exit_1 () =
-  (* Read's ok_exit_codes is [0] only: a real exit 1 stays an error. The fix
+  (* Read accepts only exit zero: a real exit 1 stays an error. The fix
      must not weaken that. *)
   let outcome =
     Masc_exec.Sandbox_target.Ran
@@ -3763,9 +3783,9 @@ let test_read_lane_still_rejects_exit_1 () =
   in
   match
     Keeper_sandbox_read_backend.classify_read_outcome ~lane:"microvm_remote"
-      ~endpoint_name:"guest" ~ok_exit_codes:[ 0 ] ~max_bytes:4096 outcome
+      ~endpoint_name:"guest" ~exits:[ 0, Stdout ] ~max_bytes:4096 outcome
   with
-  | Ok _ -> Alcotest.fail "exit 1 must not be ok when ok_exit_codes = [0]"
+  | Ok _ -> Alcotest.fail "exit 1 must not be ok when only zero is admitted"
   | Error _ -> ()
 
 (* The Grep lane accepts rg's exit 2. rg prints the reason on stderr, and an
@@ -3780,7 +3800,7 @@ let test_accepted_nonzero_exit_keeps_stderr () =
   in
   match
     Keeper_sandbox_read_backend.classify_read_outcome ~lane:"remote_ssh"
-      ~endpoint_name:"guest" ~ok_exit_codes:[ 0; 1; 2 ] ~max_bytes:4096 outcome
+      ~endpoint_name:"guest" ~exits:[ 0, Stdout; 1, Stdout; 2, Diagnostic ] ~max_bytes:4096 outcome
   with
   | Ok (Unix.WEXITED 2, output) ->
     Alcotest.(check bool) "the error text reaches the caller" true
@@ -3796,7 +3816,7 @@ let test_accepted_nonzero_exit_cut_keeps_the_error () =
   in
   match
     Keeper_sandbox_read_backend.classify_read_outcome ~lane:"remote_ssh"
-      ~endpoint_name:"guest" ~ok_exit_codes:[ 0; 1; 2 ] ~max_bytes:64 outcome
+      ~endpoint_name:"guest" ~exits:[ 0, Stdout; 1, Stdout; 2, Diagnostic ] ~max_bytes:64 outcome
   with
   | Ok (_, output) ->
     Alcotest.(check int) "the cut still applies" 64 (String.length output);
@@ -3819,7 +3839,7 @@ let test_exit_zero_and_one_return_stdout_alone () =
        in
        match
          Keeper_sandbox_read_backend.classify_read_outcome ~lane:"remote_ssh"
-           ~endpoint_name:"guest" ~ok_exit_codes:[ 0; 1; 2 ] ~max_bytes:4096 outcome
+           ~endpoint_name:"guest" ~exits:[ 0, Stdout; 1, Stdout; 2, Diagnostic ] ~max_bytes:4096 outcome
        with
        | Ok (_, output) ->
          Alcotest.(check string) (Printf.sprintf "exit %d: stdout only" code) "a.ml:1:match\n" output
@@ -4205,6 +4225,8 @@ let run_tests ~clock ~fs ~net ~restore () =
           Alcotest.test_case "directory exits with its own code" `Quick
             test_read_window_directory_fails;
         ] );
+      ( "search streams", [Alcotest.test_case "turn reports only the requested stream" `Quick
+          test_turn_search_streams] );
       ( "raw_prefix", [Alcotest.test_case "command bounded before binary transport" `Quick
             test_raw_prefix_bounds_command_and_preserves_binary;
           Alcotest.test_case "turn reads release only their transient files" `Quick

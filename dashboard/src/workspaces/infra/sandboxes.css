@@ -194,3 +194,57 @@
   font-size: var(--fs-11);
   color: var(--fg-3);
 }
+
+/* ── Compact 1-line filter bar ── */
+.sbx-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.sbx-filter-query-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.sbx-filter-query {
+  width: 100%;
+  padding-right: calc(var(--sp-6) + var(--sp-2));
+}
+
+.sbx-filter-kbd {
+  position: absolute;
+  right: var(--sp-2);
+  pointer-events: none;
+}
+
+.sbx-filter-count {
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+  white-space: nowrap;
+}
+
+.sbx-filter-clear {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+:where(:root:has(.ap-shell[data-mobile="true"])) {
+  .sbx-filter-query,
+  .sbx-filter-clear {
+    min-height: var(--mobile-touch-target-min);
+  }
+
+  .sbx-filter-kbd {
+    display: none;
+  }
+
+  .sbx-filter-query {
+    padding-right: var(--sp-3);
+  }
+}

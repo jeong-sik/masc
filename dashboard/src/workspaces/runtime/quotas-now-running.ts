@@ -219,7 +219,7 @@ export function NowRunningTurns(props: NowRunningTurnsProps) {
         ? turnsNotice(turns)
         : view !== null && html`
             ${view.rows.length === 0
-              ? html`<p className="qo-now-note" data-testid="qo-now-running-none">지금 도는 턴이 없어요.</p>`
+              ? html`<p className="qo-now-note" data-testid="qo-now-running-none">지금 도는 턴이 없습니다.</p>`
               : html`
                   <ul className="qo-now-running-list" data-testid="qo-now-running-list" role="list">
                     ${groupRunningTurns(view.rows).map((group) => html`

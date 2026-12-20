@@ -457,10 +457,10 @@ describe('Runtime → Prompts → 프리셋', () => {
     await flushUi()
     const listingReads = server.reads('/api/v1/presets')
     click('[data-testid="preset-restore-go"]')
-    await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-refusal"]')?.textContent).toContain('결과를 알 수 없어요'))
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-refusal"]')?.textContent).toContain('결과를 알 수 없습니다'))
     expect(server.reads('/api/v1/presets')).toBeGreaterThan(listingReads)
     expect(runtimeTomlSourceGeneration.peek()).toBe(generation + 1)
-    expect(container.querySelector('[data-testid="preset-refusal"]')?.textContent).toContain('목록을 다시 읽었어요')
+    expect(container.querySelector('[data-testid="preset-refusal"]')?.textContent).toContain('목록을 다시 읽었습니다')
   })
 
   it('says the list could not be read either when the read after an unknown outcome fails', async () => {
@@ -470,8 +470,8 @@ describe('Runtime → Prompts → 프리셋', () => {
     click('[data-testid="preset-restore"]')
     await flushUi()
     click('[data-testid="preset-restore-go"]')
-    await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-refusal"]')?.textContent).toContain('목록도 다시 읽지 못했어요'))
-    expect(shellToasts.value.at(-1)?.message).toContain('결과를 알 수 없어요')
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-refusal"]')?.textContent).toContain('목록도 다시 읽지 못했습니다'))
+    expect(shellToasts.value.at(-1)?.message).toContain('결과를 알 수 없습니다')
   })
 
   it('says in the success toast when the prompt catalog read after a restore fails', async () => {
@@ -483,7 +483,7 @@ describe('Runtime → Prompts → 프리셋', () => {
     click('[data-testid="preset-restore-go"]')
     await vi.waitFor(() => expect(container.querySelector('[data-testid="preset-restore-report"]')).not.toBeNull())
     await vi.waitFor(() => expect(shellToasts.value.at(-1)?.message).toContain('이전 상태는'))
-    expect(shellToasts.value.at(-1)?.message).toContain('목록은 다시 읽지 못했어요')
+    expect(shellToasts.value.at(-1)?.message).toContain('목록은 다시 읽지 못했습니다')
   })
 
   it('says in the success toast when the preset list read after a delete fails', async () => {
@@ -493,8 +493,8 @@ describe('Runtime → Prompts → 프리셋', () => {
     click('[data-testid="preset-delete"]')
     await flushUi()
     click('[data-testid="preset-delete-go"]')
-    await vi.waitFor(() => expect(shellToasts.value.at(-1)?.message).toContain('default 프리셋을 지웠어요'))
-    expect(shellToasts.value.at(-1)?.message).toContain('목록은 다시 읽지 못했어요')
+    await vi.waitFor(() => expect(shellToasts.value.at(-1)?.message).toContain('default 프리셋을 삭제했습니다'))
+    expect(shellToasts.value.at(-1)?.message).toContain('목록은 다시 읽지 못했습니다')
   })
 
   it('restores only after the confirm, reports each surface and reads the prompts again', async () => {
@@ -514,7 +514,7 @@ describe('Runtime → Prompts → 프리셋', () => {
     const report = container.querySelector('[data-testid="preset-restore-report"]')!.textContent!
     expect(report).toContain('keeper TOML not found')
     expect(report).toContain('capability catalog')
-    expect(report).toContain('일부만 복원했어요')
+    expect(report).toContain('일부만 복원했습니다')
     expect(shellToasts.value.at(-1)?.tone).toBe('warning')
     await vi.waitFor(() => expect(server.reads('/api/v1/prompts')).toBe(catalogReads + 1))
     await vi.waitFor(() => expect(server.reads(SHOW_DEFAULT)).toBeGreaterThan(showReads))
@@ -602,5 +602,91 @@ describe('Runtime → Prompts → 프리셋', () => {
     expect(container.querySelector('[data-testid="preset-restore"]')).toBeNull()
     expect(container.querySelector('[data-testid="preset-delete"]')).toBeNull()
     expect(server.posts).toEqual([])
+  })
+
+  it('focuses the preset filter on /, narrows rows, clears and blurs on Escape, and ignores IME/modals', async () => {
+    serve(() => jsonResponse({}))
+    mount()
+    await vi.waitFor(() => expect(container.querySelectorAll('[data-preset-row]')).toHaveLength(3))
+    const input = container.querySelector<HTMLInputElement>('[data-testid="preset-filter-input"]')!
+    expect(input.getAttribute('data-shortcut-search')).toBe('true')
+    expect(container.querySelector('[data-testid="preset-filter-count"]')?.textContent).toBe('전체 3')
+
+    // IME composing / must not steal focus.
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', keyCode: 229, bubbles: true }))
+    expect(document.activeElement).not.toBe(input)
+
+    // Open modal blocks / focus.
+    const modal = document.createElement('div')
+    modal.setAttribute('aria-modal', 'true')
+    document.body.appendChild(modal)
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true }))
+    expect(document.activeElement).not.toBe(input)
+    modal.remove()
+
+    // Unmodified / focuses the filter input.
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true }))
+    expect(document.activeElement).toBe(input)
+
+    // Narrow to "night".
+    input.value = 'night'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushUi()
+    expect(container.querySelectorAll('[data-preset-row]')).toHaveLength(1)
+    expect(container.querySelector('[data-testid="preset-filter-count"]')?.textContent).toBe('1 / 3')
+
+    // First Escape clears the query; second Escape blurs.
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushUi()
+    expect(input.value).toBe('')
+    expect(container.querySelectorAll('[data-preset-row]')).toHaveLength(3)
+    expect(document.activeElement).toBe(input)
+
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushUi()
+    expect(document.activeElement).not.toBe(input)
+  })
+
+  it('steps across saved presets with IME-safe KeyJ/KeyK and loads PresetDetail', async () => {
+    const server = serve(() => jsonResponse({}))
+    mount()
+    await vi.waitFor(() => expect(container.querySelectorAll('[data-preset-row]')).toHaveLength(3))
+
+    const current = () => container.querySelector('[data-preset-row][aria-current="true"]')?.getAttribute('data-preset-row') ?? null
+
+    // IME composing KeyJ is ignored.
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyJ', key: 'j', isComposing: true, bubbles: true }))
+    await flushUi()
+    expect(current()).toBeNull()
+
+    // Typing inside an input ignores KeyJ.
+    const filter = container.querySelector<HTMLInputElement>('[data-testid="preset-filter-input"]')!
+    filter.focus()
+    filter.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyJ', key: 'j', bubbles: true }))
+    await flushUi()
+    expect(current()).toBeNull()
+    filter.blur()
+
+    // KeyJ moves default -> _autosave -> night (clamped at end).
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyJ', key: 'j', bubbles: true }))
+    await vi.waitFor(() => expect(current()).toBe('default'))
+    await vi.waitFor(() => expect(server.reads(SHOW_DEFAULT)).toBeGreaterThanOrEqual(1))
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyJ', key: 'ㅓ', bubbles: true }))
+    await vi.waitFor(() => expect(current()).toBe('_autosave'))
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyJ', key: 'j', bubbles: true }))
+    await vi.waitFor(() => expect(current()).toBe('night'))
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyJ', key: 'j', bubbles: true }))
+    await flushUi()
+    expect(current()).toBe('night')
+
+    // KeyK steps back night -> _autosave -> default.
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyK', key: 'ㅏ', bubbles: true }))
+    await vi.waitFor(() => expect(current()).toBe('_autosave'))
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyK', key: 'k', bubbles: true }))
+    await vi.waitFor(() => expect(current()).toBe('default'))
   })
 })

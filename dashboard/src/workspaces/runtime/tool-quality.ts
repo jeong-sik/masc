@@ -325,13 +325,13 @@ export function ToolQualityBody(props: {
   if (obs.kind === 'failed') {
     return html`
       <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', alignItems: 'flex-start' }}>
-        <div className="ap-error" role="alert" data-testid="tool-quality-failed">도구 호출 품질을 읽지 못했어요: ${obs.error.message}</div>
+        <div className="ap-error" role="alert" data-testid="tool-quality-failed">도구 호출 품질을 읽지 못했습니다: ${obs.error.message}</div>
         ${onRetry && html`<${RefreshButton} onRefresh=${onRetry} label="다시 읽기" />`}
       </div>
     `
   }
   if (obs.kind !== 'value') {
-    return html`<div className="wka-card" role="status" data-testid="tool-quality-absent">도구 호출 품질 기록이 아직 없어요.</div>`
+    return html`<div className="wka-card" role="status" data-testid="tool-quality-absent">도구 호출 품질 기록이 아직 없습니다.</div>`
   }
   const data = obs.data
   const sample = describeToolQualitySample(data)
@@ -342,7 +342,7 @@ export function ToolQualityBody(props: {
   return html`
     <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }} data-testid="tool-quality-body">
       <div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }} data-testid="tool-quality-sample">
-        ${sample} 도구 호출 기준${clamped ? ' (서버가 7일까지만 집계해요)' : ''}${obs.stale ? ' · 새로 읽는 중' : ''}
+        ${sample} 도구 호출 기준${clamped ? ' (서버가 7일까지만 집계합니다)' : ''}${obs.stale ? ' · 새로 읽는 중' : ''}
       </div>
       <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-2)' }}>
         <${Kpi} testId="tool-quality-total" label="호출" value=${formatCompactNumber(data.total)} />
@@ -360,7 +360,7 @@ export function ToolQualityBody(props: {
         maxHeight=${360}
         caption="도구별 호출 품질"
         initialSort=${{ id: 'success_pct' }}
-        emptyLabel="이 기간에 도구 호출이 없어요."
+        emptyLabel="이 기간에 도구 호출이 없습니다."
       />
       ${categories.length > 0 && html`
         <section className="wka-card" data-testid="tool-quality-failures" aria-label="실패 원인">

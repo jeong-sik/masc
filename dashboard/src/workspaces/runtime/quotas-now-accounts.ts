@@ -77,7 +77,7 @@ export function NowLaneLines(props: NowStandingsProps) {
   const openKeepers = () =>
     props.onInspect({
       title: `확인된 계정 없는 Keeper · ${keepers.length}`,
-      subtitle: '배정 lane 에 확인된 계정이 없어요. 뒤로 밀리거나 막힌 계정도 lane 에 다른 후보가 없으면 불러요.',
+      subtitle: '배정 lane 에 확인된 계정이 없습니다. 뒤로 밀리거나 막힌 계정도 lane 에 다른 후보가 없으면 호출합니다.',
       kind: 'keepers_without_verified_account',
       data: { keepers },
       render: () => html`
@@ -89,7 +89,7 @@ export function NowLaneLines(props: NowStandingsProps) {
   const openExactLanes = () =>
     props.onInspect({
       title: `확인된 계정 없는 Exact lane · ${exactLanes.length}`,
-      subtitle: 'Librarian·Verifier 같은 Exact lane 에 확인된 계정이 없어요. 뒤로 밀리거나 막힌 계정도 다른 후보가 없으면 불러요.',
+      subtitle: 'Librarian·Verifier 같은 Exact lane 에 확인된 계정이 없습니다. 뒤로 밀리거나 막힌 계정도 다른 후보가 없으면 호출합니다.',
       kind: 'exact_lanes_without_verified_account',
       data: { lanes: exactLanes },
       render: () => html`
@@ -112,7 +112,7 @@ export function NowLaneLines(props: NowStandingsProps) {
         <p className="qo-keeper-line" data-testid="qo-exact-lane-line">
           <span className="qo-keeper-line-label">Exact lane</span>
           ${exactUnread !== null
-            ? html`<span className="qo-now-note" data-testid="qo-exact-lanes-unread">읽지 못했어요 · ${exactUnread}</span>`
+            ? html`<span className="qo-now-note" data-testid="qo-exact-lanes-unread">읽지 못했습니다 · ${exactUnread}</span>`
             : html`
                 <button
                   type="button"
@@ -235,7 +235,7 @@ function AccountRow(props: {
                 `)}
               </ul>
             `
-          : html`<p className="qo-now-note">이 계정을 쓰는 런타임이 없어요.</p>`}
+          : html`<p className="qo-now-note">이 계정을 쓰는 런타임이 없습니다.</p>`}
       </details>
       ${settingsHref !== null && html`
         <button
@@ -292,7 +292,7 @@ export function NowAccountStandings(props: NowStandingsProps) {
       ${accounts.kind !== 'ready'
         ? readNotice(accounts)
         : accounts.data.length === 0
-          ? html`<p className="qo-now-note">읽은 계정이 없어요.</p>`
+          ? html`<p className="qo-now-note">읽은 계정이 없습니다.</p>`
           : html`
               ${groups.verified.length > 0 && html`
                 <div className="qo-now-group" data-testid="qo-now-verified">
@@ -313,7 +313,7 @@ export function NowAccountStandings(props: NowStandingsProps) {
               ${groups.deferred.length > 0 && html`
                 <details className="qo-now-group" data-testid="qo-now-deferred">
                   <summary className="qo-now-group-head" data-tone="warn">${deferredHead}</summary>
-                  <p className="qo-now-note">lane 에 다른 후보가 없으면 이 시각 전에도 불러요.</p>
+                  <p className="qo-now-note">lane 에 다른 후보가 없으면 이 시각 전에도 호출합니다.</p>
                   ${groups.deferred.map(row)}
                 </details>
               `}
@@ -330,7 +330,7 @@ export function NowAccountStandings(props: NowStandingsProps) {
                   <summary className="qo-now-group-head" data-tone="idle">lane에 안 넣은 계정 ${groups.noLane.length}</summary>
                   ${exactLanesUnread && html`
                     <p className="qo-now-note" data-testid="qo-now-no-lane-keeper-only">
-                      Exact lane 을 읽지 못해 Keeper lane 만 견줬어요.
+                      Exact lane 을 읽지 못해 Keeper lane 만 비교했습니다.
                     </p>
                   `}
                   ${groups.noLane.map(row)}

@@ -940,6 +940,7 @@ let test_bind_fallback_keeps_initialized_cwd_and_capability () =
   with_fallback_cwd_fixture @@ fun ~first ~second ~ordinary_file:_ ->
   Eio_main.run @@ fun env ->
   let calls = Atomic.make 0 in
+  let before_failure = ref ignore in
   let original_mgr = Eio.Stdenv.process_mgr env in
   let module Base = Eio_unix.Process.Make_mgr (struct
     type t = unit
@@ -950,6 +951,7 @@ let test_bind_fallback_keeps_initialized_cwd_and_capability () =
     include Base
     let pipe _ ~sw:_ =
       Atomic.incr calls;
+      !before_failure ();
       raise (Unix.Unix_error (Unix.EADDRINUSE, "bind", "fixture pipe"))
   end in
   let proc_mgr = Eio.Resource.T ((), Eio_unix.Process.Pi.mgr_unix (module Failing)) in
@@ -984,10 +986,17 @@ let test_bind_fallback_keeps_initialized_cwd_and_capability () =
   let status, _, _ = streaming Eio_only in
   check bool "Eio only refuses Unix even before dispatch" true (status = Unix.WEXITED 127);
   let stage argv = Process_eio.plumbed_stage ~argv ~env:None ~cwd:None in
-  match Process_eio.run_argv_pipeline_with_status_split [ stage echo; stage [ "/bin/cat" ] ] with
+  (match Process_eio.run_argv_pipeline_with_status_split [ stage echo; stage [ "/bin/cat" ] ] with
   | Ok (Unix.WEXITED 0, output, _) -> check string "pipeline output" "safe\n" output
   | Ok _ -> fail "pipeline did not recover during pipe setup"
-  | Error detail -> fail detail
+  | Error detail -> fail detail);
+  (* Replacing the process environment while obtaining the initial pipe
+     must not change the working directory of the command in progress. *)
+  before_failure := (fun () ->
+    Process_eio.init ~cwd_default:Eio.Path.(Eio.Stdenv.fs env / second)
+      ~proc_mgr:original_mgr ~clock);
+  check_pwd (Unix.realpath first);
+  check_pwd (Unix.realpath second)
 
 (* The exception is raised only after the child's stdout is read. The child
    writes its marker before stdout, so the first execution is known to have

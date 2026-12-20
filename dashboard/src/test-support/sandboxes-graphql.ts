@@ -110,7 +110,7 @@ function reachabilityFromLegacy(raw: unknown): Record<string, unknown> {
   }
 }
 
-const ZERO_TOOL_METRICS = {
+export const ZERO_TOOL_METRICS = {
   __typename: 'SandboxToolMeasurement',
   coverage: 'ALL_RECORDED',
   stats: {

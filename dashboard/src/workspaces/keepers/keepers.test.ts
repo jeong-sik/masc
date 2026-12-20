@@ -4191,6 +4191,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await waitFor(() => {
       expect(ws.container.textContent).toContain('Audit sandbox')
       expect(ws.container.textContent).toContain('microvm')
+      expect(ws.getByRole('region', { name: /이 Keeper의 도구 호출/ }).textContent).toContain('0건')
       expect(ws.container.textContent).toContain('rg')
     })
 

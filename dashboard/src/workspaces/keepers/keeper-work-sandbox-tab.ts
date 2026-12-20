@@ -4,7 +4,7 @@
  * - Linked tasks assigned to this Keeper
  * - Virtualized paginated `tool-calls?limit=50` `<DataTable>` & `tool-stats`
  * - Operator-Note editor (`GET/POST /api/v1/keepers/:k/operator-note`)
- * - Keeper sandbox status (`GET /api/v1/infra/sandboxes/:k`, V2Envelope)
+ * - Keeper sandbox and attributed tool usage from Query.keeperSandbox
  */
 
 import type { WorkspaceInspectPayload } from '../types'
@@ -35,6 +35,7 @@ import {
 } from './keeper-access'
 import { KeeperReadNotice, useKeeperRead } from './keeper-read'
 import { KeeperForks } from './keeper-forks'
+import { SandboxToolUsage } from './sandbox-tool-usage'
 import { KeeperSandboxTerminal } from './keeper-sandbox-terminal'
 import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
 import {
@@ -223,6 +224,7 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
                           <span className="kp-kv-v">${sandbox.probe_kind}</span>
                         </div>
                       </div>
+                      <${SandboxToolUsage} observation=${sandbox.toolMetrics} />
                       <details className="ap-disclosure kst-sandbox-details" data-testid="keeper-sandbox-details-disclosure">
                         <summary className="ap-disclosure-trigger">
                           <span>샌드박스 세부 동작</span>

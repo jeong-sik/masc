@@ -1,3 +1,4 @@
+import { failureClasses, type FailureClass } from './tool-failure'
 import { isJsonRecord } from './wire-decode'
 import { timeWindowSeconds, type TimeWindow } from '../core/time-window'
 import { SECONDS_PER_DAY, SECONDS_PER_HOUR, SECONDS_PER_MINUTE } from './format-time'
@@ -9,13 +10,7 @@ export interface ToolCallCounts {
 }
 
 export interface ToolMetricStat extends ToolCallCounts {
-  readonly failure_classes: {
-    readonly dependency_unavailable: number
-    readonly policy_rejection: number
-    readonly runtime_failure: number
-    readonly workflow_rejection: number
-    readonly operator_cancelled: number
-  }
+  readonly failure_classes: Readonly<Record<FailureClass, number>>
   readonly failure_unclassified_count: number
   readonly total_ms: number
   readonly p50_ms: number | null
@@ -71,11 +66,13 @@ export function validToolStat(s: unknown): s is ToolMetricStat {
   if (!isJsonRecord(s) || !validCounts(s)) return false
   const { failure_classes: fc, p50_ms: p50, p95_ms: p95, max_ms: peak, total_ms: total } = s
   if (!isJsonRecord(fc) || !duration(total)) return false
-  const breakdown = [
-    fc.dependency_unavailable, fc.policy_rejection, fc.runtime_failure,
-    fc.workflow_rejection, fc.operator_cancelled, s.failure_unclassified_count,
-  ]
-  if (!breakdown.every(count) || breakdown.reduce((sum, n) => sum + n, 0) !== s.failure_count) return false
+  let left = s.failure_count
+  for (const name of failureClasses) {
+    const n = fc[name]
+    if (!count(n) || n > left) return false
+    left -= n
+  }
+  if (left !== s.failure_unclassified_count) return false
   if (s.call_count === 0) return total === 0 && p50 === null && p95 === null && peak === null
   return duration(p50) && duration(p95) && duration(peak)
     && p50 <= p95 && p95 <= peak && peak <= total

@@ -1,9 +1,10 @@
 import { useEffect, useState, type ChangeEvent } from 'react'
 import { RefreshCw } from 'lucide-react'
+import { failureLabels } from '../../lib/tool-failure'
 import { html } from '../../lib/html'
 import { currentSessionEpoch } from '../../core/auth'
 import {
-  fetchActivitySummaryApi, type ActivitySummary, type Attention, type FailureClass, type TurnOutcome,
+  fetchActivitySummaryApi, type ActivitySummary, type Attention, type TurnOutcome,
 } from './activity-summary-api'
 import { TAIL_READ_WIDTH } from './connector-timeline-read'
 import './activity-summary.css'
@@ -25,11 +26,6 @@ const outcomeLabels: Record<TurnOutcome, string> = {
   completed: '완료', errored: '오류', cancelled: '취소', save_failed: '저장 실패', stale_save: '늦은 저장',
   close_missing: '닫힘 기록 없음', process_exited: '프로세스 종료', rolled_over: '다음 턴으로 이어짐',
 }
-const failureLabels: Record<FailureClass, string> = {
-  dependency_unavailable: '외부 서비스 응답 없음', policy_rejection: '정책 거절', runtime_failure: '실행 오류',
-  workflow_rejection: '작업 흐름 거절', operator_cancelled: '운영자 취소',
-}
-
 export interface SummaryRange {
   readonly from: number
   readonly until: number

@@ -1,0 +1,44 @@
+.kp-tool-usage {
+  display: grid;
+  gap: var(--sp-2);
+  padding-block: var(--sp-3);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.kp-tool-usage .kp-card-head {
+  flex-wrap: wrap;
+  color: var(--fg-1);
+}
+
+.kp-tool-usage [role="status"] {
+  color: var(--warn-fg);
+}
+
+.kp-outcome-bar {
+  display: flex;
+  height: var(--sp-2);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.kp-tool-usage [data-outcome="ok"] { --outcome-color: var(--ok-fg); }
+.kp-tool-usage [data-outcome="err"] { --outcome-color: var(--err-fg); }
+.kp-tool-usage [data-outcome="warn"] { --outcome-color: var(--warn-fg); }
+
+.kp-outcome-bar > i {
+  flex-basis: 0;
+  background: var(--outcome-color);
+}
+
+.kp-tool-usage .kp-pill-row [data-outcome]::before {
+  content: "";
+  display: inline-block;
+  width: var(--sp-2);
+  height: var(--sp-2);
+  border-radius: 50%;
+  margin-inline-end: var(--sp-1);
+  background: var(--outcome-color);
+}

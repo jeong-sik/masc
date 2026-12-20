@@ -48,15 +48,27 @@ let descriptor internal =
 
 let test_command_result_follows_network_mode () =
   let execute = descriptor "tool_execute" in
-  let call network_mode = E.of_call ~network_mode execute (`Assoc []) in
-  check "runs_code [workspace]" (call (Some Sandbox.Network_none));
-  check "runs_code [unknown]" (call (Some Sandbox.Network_inherit));
-  check "runs_code [unknown]" (call (Some Sandbox.Network_policy));
-  check "runs_code [unknown]" (call None)
+  let check_source profile mode =
+    let open Sandbox in
+    let expected =
+      match profile, mode with
+      | (Docker | Micro_vm), Network_none -> [L.Workspace]
+      | (Docker | Micro_vm), (Network_inherit | Network_policy)
+      | Remote_ssh, (Network_none | Network_inherit | Network_policy) -> [L.Unknown_writer]
+    in
+    let actual = E.of_call ~sandbox:(profile, mode) execute (`Assoc []) in
+    Alcotest.(check bool)
+      (sandbox_profile_to_string profile ^ " / " ^ network_mode_to_string mode)
+      true
+      (actual = E.Known { effect_kind = E.Before_call L.Runs_code; writers = E.Before_call expected })
+  in
+  List.iter
+    (fun profile -> List.iter (check_source profile) Sandbox.all_network_modes)
+    Sandbox.all_sandbox_profiles
 
 let test_a_dispatch_reads_its_vocabulary () =
   let keeper name = descriptor (Keeper_tool_name.to_string name) in
-  let call d = E.of_call ~network_mode:None d (`Assoc []) in
+  let call d = E.of_call ~sandbox:Sandbox.(Docker, Network_none) d (`Assoc []) in
   check "hands_off []" (call (keeper Keeper_tool_name.Keeper_delegate));
   check "within []" (call (keeper Keeper_tool_name.Keeper_list));
   check "within [unknown]" (call (keeper Keeper_tool_name.Keeper_delegate_status));
@@ -123,7 +135,7 @@ let test_an_input_decides_the_kind () =
     (V.image_read (json [ "path", `String "shots/a.png"; "attachment_id", `String "att_00" ]));
   check "within [unknown]"
     (V.image_read (json [ "path", `String "shots/a.png"; "artifact", `String "00" ]));
-  let call internal fields = E.of_call ~network_mode:None (descriptor internal) (json fields) in
+  let call internal fields = E.of_call ~sandbox:Sandbox.(Docker, Network_none) (descriptor internal) (json fields) in
   check "within [workspace]" (call "keeper_image_read" [ "path", `String "shots/a.png" ]);
   check "within [unknown]" (call "keeper_analyze_image" [ "attachment_id", `String "att_00" ])
 

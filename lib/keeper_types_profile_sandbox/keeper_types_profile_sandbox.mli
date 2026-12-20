@@ -57,6 +57,11 @@ val network_mode_to_string : network_mode -> string
 val network_mode_of_string : string -> network_mode option
 val all_network_modes : network_mode list
 val valid_network_mode_strings : string list
+val command_is_offline : sandbox_profile -> network_mode -> bool
+(** The given sandbox can enforce the absence of networking for this command.
+    An unsupported setting never establishes this, even if the mode is
+    [Network_none]. *)
+
 val default_network_mode_for_profile : sandbox_profile -> network_mode
 
 val network_mode_rejection : sandbox_profile -> network_mode -> string option

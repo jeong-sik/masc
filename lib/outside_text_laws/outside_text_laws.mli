@@ -70,11 +70,6 @@ type ('p, 's) tool_ref =
 | Known of effect_kind * ('p, 's) identity list
 | Unresolved
 
-type network_mode =
-| Network_none
-| Network_inherit
-| Network_policy
-
 type ('p, 's) entry =
 | Installed
 | Spoken of ('p, 's) identity
@@ -192,7 +187,7 @@ val tool_effect : ('a1, 'a2) tool_ref -> effect_kind
 
 val tool_writers : ('a1, 'a2) tool_ref -> ('a1, 'a2) identity list
 
-val command_writers : network_mode option -> ('a1, 'a2) identity list
+val command_writers : bool -> ('a1, 'a2) identity list
 
 val entry_writers : ('a1, 'a2) entry -> ('a1, 'a2) identity list
 

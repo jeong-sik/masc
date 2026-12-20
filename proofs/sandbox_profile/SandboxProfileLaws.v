@@ -123,6 +123,27 @@ Definition network_mode_rejection
     end
   end.
 
+(** Only an admitted network setting can establish that a command runs
+    offline. In particular, a stale [Net_none] on an SSH profile cannot. *)
+Definition command_is_offline (p : sandbox_profile) (m : network_mode) : bool :=
+  match m with
+  | Net_none =>
+    match network_mode_rejection p m with
+    | None => true
+    | Some _ => false
+    end
+  | Net_inherit | Net_policy => false
+  end.
+
+Theorem command_offline_exact : forall p m,
+  command_is_offline p m = true <-> network_mode_rejection p m = None /\ m = Net_none.
+Proof.
+  intros p m. destruct m; simpl.
+  - destruct (network_mode_rejection p Net_none); intuition discriminate.
+  - intuition discriminate.
+  - intuition discriminate.
+Qed.
+
 Definition runs_in_disposable_guest (p : sandbox_profile) : bool :=
   match p with
   | Prof_docker => true

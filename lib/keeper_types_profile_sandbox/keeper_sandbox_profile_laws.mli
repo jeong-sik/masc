@@ -39,6 +39,8 @@ type net_rejection =
 val network_mode_rejection :
   sandbox_profile -> network_mode -> net_rejection option
 
+val command_is_offline : sandbox_profile -> network_mode -> bool
+
 val runs_in_disposable_guest : sandbox_profile -> bool
 
 type tree_location =

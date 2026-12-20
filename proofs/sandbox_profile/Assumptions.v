@@ -6,6 +6,7 @@ From MascSandboxProfile Require Import SandboxProfileLaws.
 Print Assumptions all_enumerations_complete_and_nodup.
 Print Assumptions default_network_mode_characterization_and_self_consistency.
 Print Assumptions network_mode_acceptance_exact_iff.
+Print Assumptions command_offline_exact.
 Print Assumptions network_mode_rejection_causes_exact_iff.
 Print Assumptions remote_ssh_transport_only_isolation_laws.
 Print Assumptions network_policy_requires_micro_vm_iff.

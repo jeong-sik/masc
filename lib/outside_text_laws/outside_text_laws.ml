@@ -99,11 +99,6 @@ type ('p, 's) tool_ref =
 | Known of effect_kind * ('p, 's) identity list
 | Unresolved
 
-type network_mode =
-| Network_none
-| Network_inherit
-| Network_policy
-
 type ('p, 's) entry =
 | Installed
 | Spoken of ('p, 's) identity
@@ -653,15 +648,11 @@ let tool_writers = function
 | Known (_, ws) -> ws
 | Unresolved -> Unknown_writer :: []
 
-(** val command_writers : network_mode option -> ('a1, 'a2) identity list **)
+(** val command_writers : bool -> ('a1, 'a2) identity list **)
 
 let command_writers = function
-| Some n ->
-  (match n with
-   | Network_none -> Workspace :: []
-   | Network_inherit -> Unknown_writer :: []
-   | Network_policy -> Unknown_writer :: [])
-| None -> Unknown_writer :: []
+| true -> Workspace :: []
+| false -> Unknown_writer :: []
 
 (** val entry_writers : ('a1, 'a2) entry -> ('a1, 'a2) identity list **)
 

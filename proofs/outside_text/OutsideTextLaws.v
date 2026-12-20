@@ -122,12 +122,6 @@ Inductive tool_ref (P S : Type) : Type :=
 Arguments Known {P S} eff writers.
 Arguments Unresolved {P S}.
 
-(** The network of the sandbox a command ran in. *)
-Inductive network_mode : Type :=
-| Network_none
-| Network_inherit
-| Network_policy.
-
 (** Every way text enters a session. *)
 Inductive entry (P S : Type) : Type :=
 | Installed                                        (* base prompt, Keeper config, shipped skill *)
@@ -868,13 +862,10 @@ Section Model.
   Definition tool_writers (t : tool_ref P S) : list (identity P S) :=
     match t with Known _ ws => ws | Unresolved => [Unknown_writer] end.
 
-  (** Command output is the workspace's only when the sandbox has no
-      network. *)
-  Definition command_writers (m : option network_mode) : list (identity P S) :=
-    match m with
-    | Some Network_none => [Workspace]
-    | Some Network_inherit | Some Network_policy | None => [Unknown_writer]
-    end.
+  (** The sandbox decides whether its effective network is closed.
+      Every other command may have read another writer's text. *)
+  Definition command_writers (offline : bool) : list (identity P S) :=
+    if offline then [Workspace] else [Unknown_writer].
 
   Definition entry_writers (en : entry P S) : list (identity P S) :=
     match en with
@@ -919,14 +910,10 @@ Section Model.
 
   (** L15. Command output. *)
   Theorem command_output_is_the_workspace_only_offline :
-    forall m,
-      (command_writers m = [Workspace] <-> m = Some Network_none) /\
-      (m <> Some Network_none -> command_writers m = [Unknown_writer]).
-  Proof.
-    intros [[| |]|]; simpl; split;
-      try (split; intro H; solve [reflexivity | discriminate H]);
-      intro H; solve [reflexivity | exfalso; apply H; reflexivity].
-  Qed.
+    forall offline,
+      (command_writers offline = [Workspace] <-> offline = true) /\
+      (offline <> true -> command_writers offline = [Unknown_writer]).
+  Proof. intros []; simpl; intuition discriminate. Qed.
 
   (** ** Principal *)
 
@@ -1589,7 +1576,7 @@ Definition workspace_guard : rule nat :=
   mk_rule 0 [Stranger; Web; Unknown] [Hands_off].
 Theorem bug_networked_command_as_workspace :
   nat_decide 0 (Rules_read [workspace_guard])
-    (Recorded (command_writers (Some Network_inherit))) no_grant me Hands_off = Ask /\
+    (Recorded (command_writers false)) no_grant me Hands_off = Ask /\
   nat_decide 0 (Rules_read [workspace_guard]) (Recorded [Workspace]) no_grant me Hands_off = Run.
 Proof. split; reflexivity. Qed.
 

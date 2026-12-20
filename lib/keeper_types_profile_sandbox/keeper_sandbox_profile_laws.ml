@@ -95,6 +95,16 @@ let network_mode_rejection p m =
      | Net_inherit -> None
      | Net_policy -> Some Rej_remote_ssh_no_network_policy)
 
+(** val command_is_offline : sandbox_profile -> network_mode -> bool **)
+
+let command_is_offline p m = match m with
+| Net_none ->
+  (match network_mode_rejection p m with
+   | Some _ -> false
+   | None -> true)
+| Net_inherit -> false
+| Net_policy -> false
+
 (** val runs_in_disposable_guest : sandbox_profile -> bool **)
 
 let runs_in_disposable_guest = function

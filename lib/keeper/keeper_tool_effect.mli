@@ -26,15 +26,15 @@ type t = Keeper_tool_effect_vocabulary.t =
           cannot read: [Writes_outside] with [{Unknown}] (§3.4). *)
 
 val of_call :
-  network_mode:Keeper_types_profile_sandbox.network_mode option ->
+  sandbox:(Keeper_types_profile_sandbox.sandbox_profile * Keeper_types_profile_sandbox.network_mode) ->
   Keeper_tool_descriptor.t ->
   Yojson.Safe.t ->
   t
 (** The call of a descriptor's tool with the input its handler receives
     ({!Keeper_tool_descriptor.translate_input_for_descriptor}).
-    [network_mode] is the sandbox network of the call: a command's output is
-    the workspace's only when the sandbox has no network, and otherwise
-    whoever answered it ({!Outside_text_laws.command_writers}).
+    [sandbox] contains the effective profile and network mode together.
+    Only {!Keeper_types_profile_sandbox.command_is_offline} establishes
+    workspace authorship of command output ({!Outside_text_laws.command_writers}).
 
     - [keeper_surface_post], [keeper_surface_react] and
       [keeper_surface_slack_session] are [At_handler] in kind: the handler

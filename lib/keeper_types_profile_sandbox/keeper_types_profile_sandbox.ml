@@ -93,6 +93,10 @@ let network_mode_of_string raw =
 let all_network_modes = List.map network_mode_of_laws Laws.all_network_modes
 let valid_network_mode_strings = List.map network_mode_to_string all_network_modes
 
+let command_is_offline profile mode =
+  Laws.command_is_offline (profile_to_laws profile) (network_mode_to_laws mode)
+;;
+
 let default_network_mode_for_profile profile =
   Laws.default_network_mode_for_profile (profile_to_laws profile)
   |> network_mode_of_laws

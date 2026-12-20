@@ -1,6 +1,6 @@
 (** A vote and a reaction refer to the same typed Board target. On disk
     the key is the exact target kind, identifier and voter joined by colons.
-    The voter can itself contain colons. *)
+    The voter's namespace separator is part of its identifier. *)
 open Board_types
 
 type t

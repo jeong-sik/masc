@@ -335,7 +335,7 @@ let test_same_id_distinct_targets () =
   let comment = Board.Comment_id.generate () in
   let raw = Board.Comment_id.to_string comment in
   let post = Result.get_ok (Board.Post_id.of_string raw) in
-  let voter = "keeper:two:parts" in
+  let voter = "keeper:two.parts" in
   List.iter
     (fun (kind, expected) ->
       let wire = String.concat ":" [kind; raw; voter] in

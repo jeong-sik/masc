@@ -425,9 +425,6 @@ let align_sandbox_target ~view t =
           let scroll_offset = Store_scroll.adjust_scroll ~scroll:t.scroll_offset selected_index in
           { t with selected_index; scroll_offset })
 
-let apply_missing_sandbox_route ~fleet t =
-  align_sandbox_target ~view:(sandbox_view ~fleet) { t with sandboxes = Observed.absent }
-
 let keeper_sandbox_detail read =
   match read.observation with
   | Observed.Value { data; observed_at; _ } -> Some (data, observed_at)
@@ -544,22 +541,65 @@ let invalidate_sandbox_observation = function
   | (Observed.Unreported | Observed.Loading _ | Observed.Failed _) as observation ->
       observation
 
-let invalidate_sandboxes ?keeper t =
-  let invalidate read =
-    { read with
-      observation = invalidate_sandbox_observation read.observation;
-      pending = Option.map (fun r -> { r with dataset_changed = true }) read.pending }
+let invalidate_read read =
+  { read with
+    observation = invalidate_sandbox_observation read.observation;
+    pending = Option.map (fun r -> { r with dataset_changed = true }) read.pending }
+
+let apply_missing_sandbox_route ~fleet t =
+  let keeper_sandboxes =
+    match Observed.to_option t.sandboxes with
+    | None -> t.keeper_sandboxes
+    | Some inventory ->
+        String_map.map
+          (fun read ->
+            match keeper_sandbox_detail read with
+            | Some (reply, _) when Option.exists
+                (fun probe -> measured_at probe < measured_at inventory.snapshot.probe_state)
+                reply.probe_state ->
+                { read with observation = invalidate_sandbox_observation read.observation }
+            | Some _ | None -> read)
+          t.keeper_sandboxes
   in
+  align_sandbox_target ~view:(sandbox_view ~fleet)
+    { t with sandboxes = Observed.absent; keeper_sandboxes }
+
+let sync_sandbox_roster ~previous ~fleet t =
+  match t.sandboxes with
+  | Observed.Value _ | Observed.Loading _ | Observed.Unreported | Observed.Failed _ -> t, false
+  | Observed.Absent ->
+      let changed keeper =
+        Fleet_store.sandbox_profile_of ~keeper previous <> Fleet_store.sandbox_profile_of ~keeper fleet
+      in
+      (* A changed declaration is a reason to re-read. Only the new
+         observation can establish the actual backend. *)
+      let keeper_sandboxes =
+        String_map.mapi (fun keeper read ->
+          if changed keeper then invalidate_read read else read) t.keeper_sandboxes
+      in
+      let next = align_sandbox_target ~view:(sandbox_view ~fleet) { t with keeper_sandboxes } in
+      let selected = selected_sandbox_keeper ~fleet next in
+      let refresh =
+        Option.exists changed selected
+        || not (Option.equal String.equal selected (selected_sandbox_keeper ~fleet:previous t))
+      in
+      next, refresh
+
+let invalidate_sandboxes ?keeper t =
   let keeper_sandboxes =
     match keeper with
-    | None -> String_map.map invalidate t.keeper_sandboxes
+    | None -> String_map.map invalidate_read t.keeper_sandboxes
     | Some keeper ->
-        String_map.update keeper (Option.map invalidate) t.keeper_sandboxes
+        String_map.update keeper (Option.map invalidate_read) t.keeper_sandboxes
   in
   { t with sandboxes = invalidate_sandbox_observation t.sandboxes; keeper_sandboxes }
 
 let invalidate_sandbox_list t =
-  { t with sandboxes = invalidate_sandbox_observation t.sandboxes }
+  (* Host storage changes request the fleet directly. Preserve the current
+     roster selection if the route was missing until that request settles. *)
+  match t.sandboxes with
+  | Observed.Value _ -> { t with sandboxes = Observed.invalidate t.sandboxes }
+  | Observed.Absent | Observed.Unreported | Observed.Loading _ | Observed.Failed _ -> t
 
 let set_keeper_sandbox ~keeper ?(retain_detail = false) observation t =
   let read = keeper_sandbox_read_for ~keeper t in
@@ -1583,6 +1623,18 @@ let activity_kind_of_wire = function
   | Activity_event_kind.Keeper_turn _ -> Activity_turn_complete
   | Activity_event_kind.Other _ -> Activity_other
 
+let activity_keeper (ev : Wire_infra.activity_event_item) =
+  match ev.actor_kind with
+  | Some "keeper" -> ev.actor_id
+  (* Keeper_tool_activity and Keeper_turn_helpers use agent actors. An
+     external agent with the same name does not own this Keeper's events. *)
+  | Some "agent" ->
+      (match ev.kind with
+       | Activity_event_kind.Keeper_turn _
+       | Tool_execution Keeper_in_turn_tool_executed -> ev.actor_id
+       | Tool_execution External_tool_called | Other _ -> None)
+  | Some _ | None -> None
+
 let apply_activity_events_backfill (items : Wire_infra.activity_event_item list) t =
   let sorted_items =
     List.sort
@@ -1611,7 +1663,7 @@ let apply_activity_events_backfill (items : Wire_infra.activity_event_item list)
             {
               at_unix = float_of_int ev.ts_ms /. 1000.0;
               kind = activity_kind_of_wire ev.kind;
-              keeper = ev.actor_id;
+              keeper = activity_keeper ev;
               summary;
               detail;
             }

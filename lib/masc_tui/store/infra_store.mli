@@ -215,6 +215,10 @@ val apply_sandboxes :
 val apply_missing_sandbox_route : fleet:Fleet_store.t -> t -> t
 (** HTTP 404 on the fleet route permits a view of declared profiles. It
     carries neither measurements nor a timestamp for an inventory. *)
+val sync_sandbox_roster :
+  previous:Fleet_store.t -> fleet:Fleet_store.t -> t -> t * bool
+(** Recheck a changed declaration on a server with no fleet route. The
+    flag indicates a new selection or profile for the visible detail. *)
 val keeper_sandbox_for :
   keeper:string -> t -> Wire_infra.keeper_sandbox_response Observed.t
 (** [keeper]'s slot. [Unreported] until the route answers for [keeper]. *)

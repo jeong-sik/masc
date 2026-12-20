@@ -375,13 +375,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       | None, Some name -> Drafts.set_active_keeper name m.drafts
       | Some _, _ | None, None -> m.drafts
     in
-    let from_roster = match m.infra.sandboxes with
-      | Observed.Absent -> true
-      | Observed.Value _ | Observed.Loading _ | Observed.Failed _ | Observed.Unreported -> false
-    in
-    let infra =
-      if from_roster then Infra_store.apply_missing_sandbox_route ~fleet m.infra
-      else m.infra
+    let infra, changed_target =
+      Infra_store.sync_sandbox_roster ~previous:m.fleet ~fleet m.infra
     in
     let next =
       { m with fleet; runtime; drafts; infra }
@@ -400,9 +395,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       then View_fetches.fetches_for_current_view next
       else
         let detail =
-          if from_roster && Nav.equal_workspace next.nav.workspace Nav.Infra
-             && not (Option.equal String.equal (Model.selected_sandbox_keeper m)
-                       (Model.selected_sandbox_keeper next))
+          if changed_target && Nav.equal_workspace next.nav.workspace Nav.Infra
           then View_fetches.sandbox_detail_fetch next
           else []
         in

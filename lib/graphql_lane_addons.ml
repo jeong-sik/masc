@@ -2013,7 +2013,7 @@ let run_package_preview ~config ~manifest_path =
 
 let make_fields ?(receipt_readers = fun _ ->
     Error (Gql_field_error.Forbidden "Webhook receipt authority unavailable")) ~authorize () =
-  let receipt_typ = Schema.obj "LaneAddonWebhookReceipt" ~fields:(fun _ ->
+  let receipt_typ = Schema.obj "LaneAddonWebhookReceipt" ~fields:
     [ Schema.field "observedAt" ~typ:(Schema.non_null Schema.float) ~args:Arg.[]
         ~resolve:(fun _ (row : External_activity.webhook_receipt) -> row.observed_at)
     ; Schema.field "direction" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
@@ -2022,7 +2022,7 @@ let make_fields ?(receipt_readers = fun _ ->
         ~resolve:(fun _ (row : External_activity.webhook_receipt) -> row.status)
     ; Schema.field "httpStatus" ~typ:Schema.int ~args:Arg.[]
         ~resolve:(fun _ (row : External_activity.webhook_receipt) -> row.http_status)
-    ]) in
+    ] in
   let ( addons_result_typ
       , addons_as_snapshot
       , addons_as_unavailable

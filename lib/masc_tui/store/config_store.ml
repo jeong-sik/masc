@@ -1581,6 +1581,26 @@ let dirty_count t = String_map.cardinal t.dirty_fields
 let arm_discard_confirm t = { t with discard_confirm_armed = true }
 let disarm_discard_confirm t = { t with discard_confirm_armed = false }
 
+(* Why [v] falls outside a float range, or [None] when it is inside. *)
+let float_range_miss ~lower ~upper v =
+  let below =
+    match lower with
+    | Some (Wire_config.Inclusive lo) when v < lo ->
+        Some (Printf.sprintf "Value %g below minimum %g" v lo)
+    | Some (Wire_config.Exclusive lo) when v <= lo ->
+        Some (Printf.sprintf "Value %g must be above %g" v lo)
+    | Some (Wire_config.Inclusive _ | Wire_config.Exclusive _) | None -> None
+  in
+  match below with
+  | Some _ -> below
+  | None -> (
+      match upper with
+      | Some (Wire_config.Inclusive hi) when v > hi ->
+          Some (Printf.sprintf "Value %g above maximum %g" v hi)
+      | Some (Wire_config.Exclusive hi) when v >= hi ->
+          Some (Printf.sprintf "Value %g must be below %g" v hi)
+      | Some (Wire_config.Inclusive _ | Wire_config.Exclusive _) | None -> None)
+
 let step_field ~delta (f : Wire_config.schema_field) t =
   if not f.writable then
     Error (Printf.sprintf "Field %s is read-only" f.full_key)
@@ -1722,7 +1742,7 @@ let step_field ~delta (f : Wire_config.schema_field) t =
               { table = f.table; key = f.key; value = next_val }
           in
           Ok (stage_patch ~full_key:f.full_key op t, true)
-    | Wire_config.Field_float { min = min_v; max = max_v } ->
+    | Wire_config.Field_float { lower; upper } ->
         let orig_val =
           match f.value with
           | Wire_config.Val_float v -> Some v
@@ -1745,26 +1765,38 @@ let step_field ~delta (f : Wire_config.schema_field) t =
               | Wire_config.Set_string_array _
               | Wire_config.Remove_key _ )
           | None -> (
-              match orig_val with
-              | Some v -> v
-              | None -> Option.value min_v ~default:0.0)
+              match (orig_val, lower) with
+              | Some v, _ -> v
+              | None, Some (Wire_config.Inclusive v | Wire_config.Exclusive v)
+                ->
+                  v
+              | None, None -> 0.0)
         in
         let next_raw =
           Float.round ((current_val +. (Float.of_int delta *. 0.1)) *. 1000.0)
           /. 1000.0
         in
+        (* An end the value may sit on stops the step there. A step onto or
+           past an end the value must stay inside changes nothing. *)
         let next_val =
           let lo =
-            match min_v with Some m -> Float.max m next_raw | None -> next_raw
+            match lower with
+            | Some (Wire_config.Inclusive m) -> Float.max m next_raw
+            | Some (Wire_config.Exclusive _) | None -> next_raw
           in
-          match max_v with Some hi -> Float.min hi lo | None -> lo
+          match upper with
+          | Some (Wire_config.Inclusive hi) -> Float.min hi lo
+          | Some (Wire_config.Exclusive _) | None -> lo
         in
         let matches_orig =
           match orig_val with
           | Some ov -> Float.abs (next_val -. ov) < 1e-6
           | None -> false
         in
-        if matches_orig then Ok (unstage_patch ~full_key:f.full_key t, true)
+        if Option.is_some (float_range_miss ~lower ~upper next_val) then
+          Ok (t, true)
+        else if matches_orig then
+          Ok (unstage_patch ~full_key:f.full_key t, true)
         else
           let op =
             Wire_config.Set_float
@@ -2176,32 +2208,18 @@ let commit_edit_field t =
                             Wire_config.Set_int
                               { table = f.table; key = f.key; value = v })
                           check_max))
-            | Wire_config.Field_float { min = min_v; max = max_v } -> (
+            | Wire_config.Field_float { lower; upper } -> (
                 match float_of_string_opt raw with
                 | None -> Error (Printf.sprintf "Expected number, got %S" raw)
                 | Some v when not (Float.is_finite v) ->
                     Error "Value must be a finite number"
-                | Some v ->
-                    let check_min =
-                      match min_v with
-                      | Some lo when v < lo ->
-                          Error
-                            (Printf.sprintf "Value %g below minimum %g" v lo)
-                      | Some _ | None -> Ok ()
-                    in
-                    let check_max =
-                      match max_v with
-                      | Some hi when v > hi ->
-                          Error
-                            (Printf.sprintf "Value %g above maximum %g" v hi)
-                      | Some _ | None -> Ok ()
-                    in
-                    Result.bind check_min (fun () ->
-                        Result.map
-                          (fun () ->
-                            Wire_config.Set_float
-                              { table = f.table; key = f.key; value = v })
-                          check_max))
+                | Some v -> (
+                    match float_range_miss ~lower ~upper v with
+                    | Some reason -> Error reason
+                    | None ->
+                        Ok
+                          (Wire_config.Set_float
+                             { table = f.table; key = f.key; value = v })))
             | Wire_config.Field_string | Wire_config.Field_text ->
                 Ok
                   (Wire_config.Set_scalar

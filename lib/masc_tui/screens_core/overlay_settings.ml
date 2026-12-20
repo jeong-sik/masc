@@ -308,7 +308,8 @@ let form_field_of_schema_field ~(m : Model.t) (f : Wire_config.schema_field) :
   let validators =
     match f.kind with
     | Wire_config.Field_int { min; max } -> [ Form.Int_range { min; max } ]
-    | Wire_config.Field_float { min; max } -> [ Form.Float_range { min; max } ]
+    | Wire_config.Field_float { lower; upper } ->
+        [ Form.Float_range { lower; upper } ]
     | Wire_config.Field_bool
     | Wire_config.Field_string
     | Wire_config.Field_text

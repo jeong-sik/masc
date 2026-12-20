@@ -51,7 +51,10 @@ type field_value =
 type validator =
   | Required
   | Int_range of { min : int option; max : int option }
-  | Float_range of { min : float option; max : float option }
+  | Float_range of {
+      lower : Shared_types.Config_field_kind.bound option;
+      upper : Shared_types.Config_field_kind.bound option;
+    }
   | Min_length of int
   | Max_length of int
   | Custom of (field_value -> Say.t option)

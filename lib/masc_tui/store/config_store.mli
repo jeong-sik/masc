@@ -215,8 +215,9 @@ val step_field :
   delta:int -> Wire_config.schema_field -> t -> (t * bool, string) result
 (** Step a writable discrete/numeric field by [delta] ([Field_enum] wrap-cycles,
     [Field_bool] toggles, [Field_int] steps by [delta] clamped to bounds,
-    [Field_float] steps by [delta *. 0.1] clamped to bounds, unstaging when
-    returning to the original schema value). Returns [Ok (t, false)] for
+    [Field_float] steps by [delta *. 0.1] stopping on an end the value may
+    sit on and not moving onto or past an end it must stay inside, unstaging
+    when returning to the original schema value). Returns [Ok (t, false)] for
     non-steppable string/list fields and [Error reason] for read-only, secret,
     or structured fields. *)
 

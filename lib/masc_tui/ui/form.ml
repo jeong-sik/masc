@@ -40,7 +40,10 @@ type field_value =
 type validator =
   | Required
   | Int_range of { min : int option; max : int option }
-  | Float_range of { min : float option; max : float option }
+  | Float_range of {
+      lower : Shared_types.Config_field_kind.bound option;
+      upper : Shared_types.Config_field_kind.bound option;
+    }
   | Min_length of int
   | Max_length of int
   | Custom of (field_value -> Say.t option)
@@ -236,23 +239,49 @@ let check_validator value = function
       | Enum_val _
       | Secret_val _ ->
           None)
-  | Float_range { min; max } -> (
+  | Float_range { lower; upper } -> (
       match value with
       | Float_val { parsed = None; _ } ->
           Some (Say.make ~ko:"유효한 실수를 입력하세요" ~en:"Must be a valid number")
       | Float_val { parsed = Some f; _ } -> (
-          match (min, max) with
-          | Some lo, _ when f < lo ->
-              Some
-                (Say.make
-                   ~ko:(Printf.sprintf "최솟값은 %g입니다" lo)
-                   ~en:(Printf.sprintf "Minimum value is %g" lo))
-          | _, Some hi when f > hi ->
-              Some
-                (Say.make
-                   ~ko:(Printf.sprintf "최댓값은 %g입니다" hi)
-                   ~en:(Printf.sprintf "Maximum value is %g" hi))
-          | _ -> None)
+          let below =
+            match lower with
+            | Some (Shared_types.Config_field_kind.Inclusive lo) when f < lo ->
+                Some
+                  (Say.make
+                     ~ko:(Printf.sprintf "최솟값은 %g입니다" lo)
+                     ~en:(Printf.sprintf "Minimum value is %g" lo))
+            | Some (Shared_types.Config_field_kind.Exclusive lo) when f <= lo ->
+                Some
+                  (Say.make
+                     ~ko:(Printf.sprintf "%g보다 커야 합니다" lo)
+                     ~en:(Printf.sprintf "Must be above %g" lo))
+            | Some
+                ( Shared_types.Config_field_kind.Inclusive _
+                | Shared_types.Config_field_kind.Exclusive _ )
+            | None ->
+                None
+          in
+          match below with
+          | Some _ -> below
+          | None -> (
+              match upper with
+              | Some (Shared_types.Config_field_kind.Inclusive hi) when f > hi ->
+                  Some
+                    (Say.make
+                       ~ko:(Printf.sprintf "최댓값은 %g입니다" hi)
+                       ~en:(Printf.sprintf "Maximum value is %g" hi))
+              | Some (Shared_types.Config_field_kind.Exclusive hi) when f >= hi
+                ->
+                  Some
+                    (Say.make
+                       ~ko:(Printf.sprintf "%g보다 작아야 합니다" hi)
+                       ~en:(Printf.sprintf "Must be below %g" hi))
+              | Some
+                  ( Shared_types.Config_field_kind.Inclusive _
+                  | Shared_types.Config_field_kind.Exclusive _ )
+              | None ->
+                  None))
       | Text_val _
       | Multiline_val _
       | Int_val _

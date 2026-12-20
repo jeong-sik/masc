@@ -32,8 +32,23 @@ import { keyConnectableRows, personConnectRows, PersonConnectList } from './pers
 import { LoginPanel } from '../provider-credentials/login-panel'
 import { useProviderLogin } from '../provider-credentials/login-flow'
 import { PersonalKeyForm, type PersonalKeyFormValue } from './personal-key-form'
+import './account-ux.css'
+import {
+  AccountFilterBar,
+  matchesAccountQuery,
+  useAccountListNav,
+  useAccountSlashSearchFocus,
+} from './account-keyboard'
 import { loadProviderAccounts, useProviderAccountsRead } from './provider-accounts-read'
-import { accountName, accountNumbersOf, accountPhrase, listedModel, ProviderAccountList } from './provider-account-list'
+import {
+  accountName,
+  accountNumbersOf,
+  accountPhrase,
+  listedModel,
+  providerAccountRefOf,
+  providerAccountSearchFields,
+  ProviderAccountList,
+} from './provider-account-list'
 
 type Busy = 'save-key' | `verify:${string}` | `remove:${string}`
 
@@ -44,7 +59,10 @@ export function ProviderAccountsTab(): ReactElement {
   const [keyForm, setKeyForm] = useState<PersonalKeyFormValue | null>(null)
   const [busy, setBusy] = useState<Busy | null>(null)
   const [banner, setBanner] = useState<string | null>(null)
+  const [query, setQuery] = useState('')
   const mountedRef = useRef(true)
+  const sectionRef = useRef<HTMLElement | null>(null)
+  const searchInputRef = useRef<HTMLInputElement | null>(null)
 
   useEffect(() => {
     mountedRef.current = true
@@ -77,11 +95,11 @@ export function ProviderAccountsTab(): ReactElement {
     const acctId = (providerAccountId ?? '').trim()
     const account = phraseOf(providerId, acctId)
     if (!acctId) {
-      setBanner(`${account}을 찾지 못해서 검증하지 않았어요.`)
+      setBanner(`${account}을 찾지 못해 검증하지 않았습니다.`)
       return
     }
     if (model === null) {
-      setBanner(`${account}을 검증할 모델을 정해 주세요. 계정 줄의 검증에서 모델을 적어요.`)
+      setBanner(`${account}을 검증할 모델을 지정하세요. 계정 행의 검증에서 모델을 입력합니다.`)
       return
     }
     const startEpoch = currentSessionEpoch()
@@ -107,7 +125,7 @@ export function ProviderAccountsTab(): ReactElement {
     setBusy(null)
     if (!res.ok) {
       if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
-      const msg = `${account}을 ${model} 모델로 검증하지 못했어요: ${res.error.message}`
+      const msg = `${account}을 ${model} 모델로 검증하지 못했습니다: ${res.error.message}`
       setBanner(msg)
       pushShellToast(msg, 'error')
       if (res.error.kind === 'decode' || res.error.kind === 'timeout' || res.error.kind === 'network') {
@@ -123,14 +141,14 @@ export function ProviderAccountsTab(): ReactElement {
         : checked.failure === 'unrecognised'
           ? '모델 검증에 실패했습니다.'
           : `검증 실패 코드: ${checked.failure}`
-      const msg = `${account}이 ${model} 모델 검증을 통과하지 못했어요: ${detail}`
+      const msg = `${account}이 ${model} 모델 검증을 통과하지 못했습니다: ${detail}`
       setBanner(msg)
       pushShellToast(msg, 'error')
       void loadProviderAccounts('manual')
       return
     }
     setBanner(null)
-    pushShellToast(`${account}이 ${model} 모델로 답했어요.`, 'success')
+    pushShellToast(`${account}이 ${model} 모델 응답을 확인했습니다.`, 'success')
     void loadProviderAccounts('manual')
   }
 
@@ -168,7 +186,7 @@ export function ProviderAccountsTab(): ReactElement {
       if (mountedRef.current) {
         setBusy(null)
         setKeyForm(null)
-        setBanner('세션이 만료됐어요. 다시 로그인한 뒤 키를 등록하세요.')
+        setBanner('세션이 만료되었습니다. 다시 로그인한 뒤 키를 등록하세요.')
       }
       void refreshSessionCsrf()
       return
@@ -186,10 +204,10 @@ export function ProviderAccountsTab(): ReactElement {
       pushShellToast(`${providerId} 개인 API 키가 등록되었습니다.`, 'success')
     } else if (uncertain) {
       setKeyForm((form) => form && { ...form, secret: '' })
-      setBanner('개인 API 키가 등록됐는지 확인하지 못했어요. 다시 등록하기 전에 계정 목록을 확인하세요.')
+      setBanner('개인 API 키가 등록됐는지 확인하지 못했습니다. 다시 등록하기 전에 계정 목록을 확인하세요.')
     } else {
       const { reason, accountId } = sent
-      const detail = reason ?? (result.ok ? '응답을 확인하지 못했어요.' : result.error.message)
+      const detail = reason ?? (result.ok ? '응답을 확인하지 못했습니다.' : result.error.message)
       setBanner(`키 저장 실패: ${detail}${accountId ? ` (계정 ${accountId})` : ''}`)
     }
     if (refresh) void loadProviderAccounts('manual')
@@ -205,14 +223,38 @@ export function ProviderAccountsTab(): ReactElement {
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     setBusy(null)
     if (!res.ok) {
-      setBanner(`${account}을 제거하지 못했어요: ${res.error.message}`)
+      setBanner(`${account}을 제거하지 못했습니다: ${res.error.message}`)
       return
     }
-    pushShellToast(`${account}을 제거했어요.`, 'success')
+    pushShellToast(`${account}을 제거했습니다.`, 'success')
     void loadProviderAccounts('manual')
   }
 
   const anyBusy = busy !== null || login.busy !== null
+  const filteredAccounts = useMemo(
+    () => accounts.filter((acc, i) => matchesAccountQuery(query, providerAccountSearchFields(acc, integrations, `acct-${i}`))),
+    [accounts, integrations, query],
+  )
+  const filteredRefs = useMemo(
+    () => filteredAccounts.map((acc, i) => {
+      const pid = acc.integration_id ?? acc.provider ?? acc.provider_account_id ?? acc.id ?? `acct-${i}`
+      return providerAccountRefOf(acc, pid)
+    }),
+    [filteredAccounts],
+  )
+
+  useAccountSlashSearchFocus(searchInputRef, accounts.length > 0)
+  const { cursorKey, clearCursor } = useAccountListNav({
+    keys: filteredRefs,
+    rowAttr: 'data-provider-account-ref',
+    containerRef: sectionRef,
+    enabled: filteredAccounts.length > 0,
+  })
+
+  useEffect(() => {
+    setQuery('')
+    clearCursor()
+  }, [epoch, session.kind, clearCursor])
 
   return html`
     <div className="ap-acct-stack" data-testid="account-provider-accounts">
@@ -247,11 +289,11 @@ export function ProviderAccountsTab(): ReactElement {
         />
       `}
 
-      <section className="ap-card" data-testid="personal-provider-accounts-section">
+      <section ref=${sectionRef} className="ap-card" data-testid="personal-provider-accounts-section">
         <header className="ap-card-head">
           <div>
             <h2 className="ap-card-title">내 제공자 계정 (${accounts.length})</h2>
-            <p className="ap-card-sub">내 Keeper 턴이 쓰는 구독과 API 키예요. 호스트 제공자 키는 관리자가 Settings → Providers & Models 에서 관리해요.</p>
+            <p className="ap-card-sub">개인 Keeper 턴에 쓰는 구독과 API 키입니다. 호스트 키는 Settings → Providers & Models 에서 관리합니다.</p>
           </div>
           <div style=${{ display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
             <button
@@ -274,18 +316,35 @@ export function ProviderAccountsTab(): ReactElement {
           />
         `}
 
+        ${accounts.length > 0 && html`
+          <${AccountFilterBar}
+            inputRef=${searchInputRef}
+            value=${query}
+            onChange=${setQuery}
+            shown=${filteredAccounts.length}
+            total=${accounts.length}
+            label="제공자 계정 필터"
+            placeholder="제공자 계정 필터 (이름, ID, 연결 방식, 상태)"
+            testId="provider-accounts-filter-bar"
+          />
+          <p className="ap-acct-filter-hint">J / K 이동 · / 필터</p>
+        `}
+
         ${accounts.length === 0
           ? (accountsObs.kind === 'failed'
             ? null
             : html`<div className="dtable-absent">${accountsObs.kind === 'loading'
               ? '불러오는 중…'
               : integrationsObs.kind === 'value'
-                ? '연결된 개인 제공자 계정이 없어요. 위 목록에서 구독을 연결해요.'
-                : '연결된 개인 제공자 계정이 없어요.'}</div>`)
-          : html`
+                ? '연결된 개인 제공자 계정이 없습니다. 위 목록에서 구독을 연결하세요.'
+                : '연결된 개인 제공자 계정이 없습니다.'}</div>`)
+          : filteredAccounts.length === 0
+            ? html`<div className="dtable-absent">검색 조건에 맞는 제공자 계정이 없습니다.</div>`
+            : html`
               <${ProviderAccountList}
-                accounts=${accounts}
+                accounts=${filteredAccounts}
                 integrations=${integrations}
+                cursorRef=${cursorKey}
                 onVerify=${(integrationId: string, ref: string | undefined, model: string) => void verify(integrationId, ref, model)}
                 onLogin=${(integrationId: string) => void login.start(integrationId)}
                 onRemove=${(ref: string, integrationId: string) => void removeKey(ref, integrationId)}

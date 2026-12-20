@@ -9,6 +9,7 @@
  * nothing stopped on it says nothing about whether the account answers.
  */
 
+import './account-ux.css'
 import { html } from '../../lib/html'
 import { useState, type ReactElement, type SyntheticEvent } from 'react'
 import {
@@ -51,35 +52,35 @@ function accountTrouble(acc: MultiAccountProviderAccount): AccountTrouble | null
 function removalWords(stop: RemovalStop): string {
   switch (stop) {
     case 'start_given_up':
-      return '제거가 중간에 멈췄어요.'
+      return '제거가 중간에 중단되었습니다.'
     case 'key_not_removed':
-      return '키가 남아 있어서 제거가 끝나지 않았어요.'
+      return '키가 남아 있어 제거가 완료되지 않았습니다.'
     case 'home_not_removed':
-      return '계정 파일이 남아 있어서 제거가 끝나지 않았어요.'
+      return '계정 파일이 남아 있어 제거가 완료되지 않았습니다.'
     case 'unrecognised':
-      return '제거가 끝나지 않았어요.'
+      return '제거가 완료되지 않았습니다.'
   }
 }
 
 function replacementWords(stop: ReplacementStop): string {
   switch (stop) {
     case 'start_given_up':
-      return '키 바꾸기가 중간에 멈췄어요.'
+      return '키 교체가 중간에 중단되었습니다.'
     case 'unrecognised':
-      return '키 바꾸기가 끝나지 않았어요.'
+      return '키 교체가 완료되지 않았습니다.'
   }
 }
 
 function keyWords(key: KeyTrouble): string {
   switch (key) {
     case 'key_missing':
-      return '키 파일이 없어요.'
+      return '키 파일이 없습니다.'
     case 'key_unreadable':
-      return '키 파일을 읽을 수 없어요.'
+      return '키 파일을 읽을 수 없습니다.'
     case 'not_looked_at':
-      return '키 파일을 확인하지 못했어요.'
+      return '키 파일을 확인하지 못했습니다.'
     case 'unrecognised':
-      return '키 상태를 알 수 없어요.'
+      return '키 상태를 알 수 없습니다.'
   }
 }
 
@@ -140,20 +141,45 @@ export function listedModel(integrationId: string, integrations: readonly MultiA
   return integrations.find((i) => i.integration_id === integrationId)?.models[0] ?? null
 }
 
+export function providerAccountRefOf(acc: MultiAccountProviderAccount, fallback: string): string {
+  return refOf(acc) ?? fallback
+}
+
+export function providerAccountSearchFields(
+  acc: MultiAccountProviderAccount,
+  integrations: readonly MultiAccountIntegration[],
+  fallbackId: string,
+): readonly (string | null | undefined)[] {
+  const pid = acc.integration_id ?? acc.provider ?? acc.provider_account_id ?? acc.id ?? fallbackId
+  const kind = ACCOUNT_KINDS.find((k) => k === acc.kind) ?? null
+  const trouble = accountTrouble(acc)
+  return [
+    pid,
+    accountName(pid, integrations),
+    acc.provider_account_id,
+    acc.account_ref,
+    acc.id,
+    kind,
+    kind === null ? null : kindWord(kind),
+    trouble === null ? null : troubleWords(trouble),
+  ]
+}
+
 export interface ProviderAccountListProps {
   readonly accounts: readonly MultiAccountProviderAccount[]
   readonly integrations: readonly MultiAccountIntegration[]
+  readonly cursorRef?: string | null
   readonly onVerify: (integrationId: string, providerAccountId: string | undefined, model: string) => void
   readonly onLogin: (integrationId: string) => void
   readonly onRemove: (accountRef: string, integrationId: string) => void
 }
 
-export function ProviderAccountList({ accounts, integrations, onVerify, onLogin, onRemove }: ProviderAccountListProps): ReactElement {
+export function ProviderAccountList({ accounts, integrations, cursorRef = null, onVerify, onLogin, onRemove }: ProviderAccountListProps): ReactElement {
   // The row whose check is being set up, and the model it will be checked against.
   const [checking, setChecking] = useState<{ readonly ref: string; readonly model: string } | null>(null)
   const numbers = accountNumbersOf(accounts)
   return html`
-    <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+    <div className="ap-provider-list">
       ${accounts.map((acc, i) => {
         const pid = acc.integration_id ?? acc.provider ?? acc.provider_account_id ?? acc.id ?? `acct-${i}`
         const ref = refOf(acc) ?? pid
@@ -162,19 +188,25 @@ export function ProviderAccountList({ accounts, integrations, onVerify, onLogin,
         const trouble = accountTrouble(acc)
         const draft = checking !== null && checking.ref === ref ? checking.model : null
         return html`
-          <div key=${ref} data-testid="provider-account-row" style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', padding: 'var(--sp-2)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)', flexWrap: 'wrap' }}>
+          <div
+            key=${ref}
+            className="ap-provider-row"
+            data-testid="provider-account-row"
+            data-provider-account-ref=${ref}
+            data-kbd-cursor=${cursorRef === ref ? 'true' : undefined}
+          >
             <div>
-              <div style=${{ fontWeight: 600, fontSize: 'var(--fs-13)' }}>${accountName(pid, integrations)}</div>
+              <div className="ap-provider-row-name">${accountName(pid, integrations)}</div>
               ${(kind !== null || trouble !== null) && html`
-                <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+                <div className="ap-provider-row-meta">
                   ${kind !== null && kindWord(kind)}
                   ${number !== null && ` · ${accountNumberWord(number)}`}
                   ${kind !== null && trouble !== null && ' · '}
-                  ${trouble !== null && html`<span style=${{ color: 'var(--warn-fg)' }}>${troubleWords(trouble)}</span>`}
+                  ${trouble !== null && html`<span className="ap-provider-row-trouble">${troubleWords(trouble)}</span>`}
                 </div>
               `}
             </div>
-            <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
+            <div className="ap-provider-row-actions">
               ${draft === null && html`
                 <button
                   type="button"
@@ -186,12 +218,12 @@ export function ProviderAccountList({ accounts, integrations, onVerify, onLogin,
                 <button type="button" className="btn-ghost" onClick=${() => onLogin(pid)}>Re-auth</button>
               `}
               ${acc.kind !== 'login' && html`
-                <button type="button" className="btn-ghost" onClick=${() => onRemove(ref, pid)} style=${{ color: 'var(--err-fg)' }}>제거</button>
+                <button type="button" className="btn-ghost ap-provider-row-remove" onClick=${() => onRemove(ref, pid)}>제거</button>
               `}
             </div>
             ${draft !== null && html`
               <form
-                style=${{ flexBasis: '100%', display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}
+                className="ap-provider-verify-form"
                 onSubmit=${(ev: SyntheticEvent) => {
                   ev.preventDefault()
                   const model = draft.trim()
@@ -200,15 +232,14 @@ export function ProviderAccountList({ accounts, integrations, onVerify, onLogin,
                   onVerify(pid, acc.provider_account_id ?? acc.account_ref, model)
                 }}
               >
-                <span style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>검증할 모델</span>
+                <span className="ap-provider-verify-label">검증할 모델</span>
                 <input
                   type="text"
                   aria-label="검증할 모델"
                   placeholder="모델 이름"
                   value=${draft}
                   onInput=${(e: SyntheticEvent<HTMLInputElement>) => setChecking({ ref, model: e.currentTarget.value })}
-                  className="mono"
-                  style=${{ flex: '1 1 200px', minWidth: 0, minHeight: 'var(--btn-h, 32px)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)', fontSize: 'var(--fs-12)' }}
+                  className="ap-input mono ap-provider-verify-model"
                 />
                 <button type="submit" className="btn-primary" disabled=${!draft.trim()}>검증하기</button>
                 <button type="button" className="btn-ghost" onClick=${() => setChecking(null)}>닫기</button>

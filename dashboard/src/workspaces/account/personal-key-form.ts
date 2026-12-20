@@ -49,7 +49,7 @@ export function PersonalKeyForm(props: PersonalKeyFormProps): ReactElement {
             onChange=${(e: SyntheticEvent) => props.onProvider((e.target as HTMLSelectElement).value)}
             required
           >
-            <option value="" disabled>${keyRows.length === 0 ? 'API 키로 연결할 수 있는 제공자가 없어요' : '제공자를 골라요'}</option>
+            <option value="" disabled>${keyRows.length === 0 ? 'API 키로 연결 가능한 제공자가 없습니다' : '제공자를 선택하세요'}</option>
             ${keyRows.map((row) => html`<option key=${row.integrationId} value=${row.integrationId}>${row.displayName} (${row.integrationId})</option>`)}
           </select>
         </label>

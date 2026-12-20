@@ -212,19 +212,19 @@ export function permissionWords(name: string): string {
 export function toolAnswerWords(check: ToolCheck): string {
   switch (check.answer) {
     case 'allowed':
-      return `쓸 수 있어요. 필요한 권한은 ${check.permission ?? '-'} 이에요.`
+      return `사용 가능합니다. 필요한 권한은 ${check.permission ?? '-'} 입니다.`
     case 'outside_role':
-      return `못 써요. 이 사람의 역할에는 ${check.permission ?? '-'} 권한이 없어요.`
+      return `사용할 수 없습니다. 현재 역할에 ${check.permission ?? '-'} 권한이 없습니다.`
     case 'outside_permission_set': {
       const setLabel = check.permissionSetName ? `권한 묶음(${check.permissionSetName})` : '권한 묶음'
-      return `못 써요. ${setLabel}에 ${check.permission ?? '-'} 권한이 없어요.`
+      return `사용할 수 없습니다. ${setLabel}에 ${check.permission ?? '-'} 권한이 없습니다.`
     }
     case 'unregistered':
-      return '도구 목록(catalog)에 없는 이름이에요. 이름을 확인해 주세요.'
+      return '도구 목록(catalog)에 없는 이름입니다. 이름을 확인하세요.'
     case 'not_acting':
-      return '이 사람은 지금 아무것도 할 수 없어요. 비활성이거나 처리되지 않은 변경이 있어요.'
+      return '현재 아무 작업도 수행할 수 없습니다. 비활성이거나 보류 중인 변경이 있습니다.'
     case 'unrecognised':
-      return '이 화면이 모르는 답이에요.'
+      return '이 화면이 모르는 응답입니다.'
   }
 }
 
@@ -285,8 +285,8 @@ export function MemberAccessPanel({ userId }: { readonly userId: string }): Reac
     <div className="ap-inline-panel ap-inline-panel--col" data-testid="member-access">
       <p data-testid="member-access-acts">
         ${access.acts
-          ? '이 사람은 지금 아래 권한으로 행동할 수 있어요.'
-          : '이 사람은 지금 아무것도 할 수 없어요. 비활성이거나 처리되지 않은 변경이 있어요.'}
+          ? '현재 아래 권한으로 행동할 수 있습니다.'
+          : '현재 아무 작업도 수행할 수 없습니다. 비활성이거나 보류 중인 변경이 있습니다.'}
       </p>
       ${access.permissionSet !== null && html`
         <p
@@ -355,7 +355,7 @@ export function MemberAccessPanel({ userId }: { readonly userId: string }): Reac
         onSubmit=${(e: SyntheticEvent) => { e.preventDefault(); void askTool() }}
       >
         <label className="ap-field ap-field--grow">
-          <span>이 도구를 쓸 수 있나요?</span>
+          <span>도구 사용 가능 여부 확인</span>
           <input
             className="ap-input mono"
             name="tool"
@@ -373,7 +373,7 @@ export function MemberAccessPanel({ userId }: { readonly userId: string }): Reac
           <span className="mono">${check.name}</span>: ${toolAnswerWords(check)}
         </p>
       `}
-      <p className="ap-muted">토큰(PAT)으로 접속하면 그 토큰의 범위가 여기서 더 좁혀질 수 있어요.</p>
+      <p className="ap-muted">토큰(PAT)으로 접속하면 해당 토큰의 범위만큼 추가로 제한됩니다.</p>
     </div>
   `
 }

@@ -23,6 +23,13 @@ import {
 } from 'react'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
+import './account-ux.css'
+import {
+  AccountFilterBar,
+  matchesAccountQuery,
+  useAccountListNav,
+  useAccountSlashSearchFocus,
+} from './account-keyboard'
 import { permissionWords } from './member-access'
 import {
   ALL_EFFECT_NAMES,
@@ -115,8 +122,11 @@ export function PermissionSetsTab(): ReactElement {
   const [busyIds, setBusyIds] = useState<ReadonlySet<string>>(() => new Set())
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [editor, setEditor] = useState<EditorState>(() => emptyEditor())
+  const [query, setQuery] = useState('')
   const mountedRef = useRef(true)
   const loadAbortRef = useRef<AbortController | null>(null)
+  const sectionRef = useRef<HTMLElement | null>(null)
+  const searchInputRef = useRef<HTMLInputElement | null>(null)
 
   const reload = useCallback(async () => {
     loadAbortRef.current?.abort()
@@ -205,7 +215,7 @@ export function PermissionSetsTab(): ReactElement {
     try {
       serializePermissionSetDraft(draft)
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : '입력을 확인해 주세요.')
+      setFormError(err instanceof Error ? err.message : '입력을 확인하세요.')
       return
     }
     const startEpoch = currentSessionEpoch()
@@ -270,15 +280,38 @@ export function PermissionSetsTab(): ReactElement {
   }
 
   const existingAdminPerms = ADMIN_ONLY_PERMISSIONS.filter((name) => editor.permissions.has(name))
+  const filteredSets = sets.filter((record) => matchesAccountQuery(query, [
+    record.name,
+    record.id,
+    ...record.permissions,
+    ...record.permissions.map(permissionWords),
+    ...(record.scope.runtimes === 'all' ? ['모든 Runtime', 'all'] : record.scope.runtimes),
+    ...(record.scope.allowedEffects === 'all'
+      ? ['모든 Effect', 'all']
+      : record.scope.allowedEffects.flatMap((effect) => [effect, EFFECT_WORDS[effect] ?? effect])),
+    ...record.holders,
+  ]))
+
+  useAccountSlashSearchFocus(searchInputRef, !loading && sets.length > 0)
+  const { cursorKey, clearCursor } = useAccountListNav({
+    keys: filteredSets.map((record) => record.id),
+    rowAttr: 'data-permission-set-id',
+    containerRef: sectionRef,
+    enabled: !loading && filteredSets.length > 0,
+  })
+
+  useEffect(() => {
+    setQuery('')
+    clearCursor()
+  }, [epoch, clearCursor])
 
   return html`
-    <section className="ap-card" data-testid="account-permission-sets-tab">
+    <section ref=${sectionRef} className="ap-card" data-testid="account-permission-sets-tab">
       <header className="ap-card-head">
         <div>
           <h2 className="ap-card-title">권한 묶음 (${sets.length})</h2>
           <p className="ap-card-sub">
-            구성원(Member)의 도구 권한과 Runtime·Effect 범위를 역할 안에서 좁히기만 해요.
-            관리자(Admin)에게는 적용되지 않고, 붙이기는 Members 화면에서 해요.
+            구성원(Member)의 권한과 Runtime·Effect 범위를 역할 내에서 제한합니다. 관리자에는 적용되지 않으며, 구성원 화면에서 연결합니다.
           </p>
         </div>
         <div className="ap-acct-actions">
@@ -473,18 +506,39 @@ export function PermissionSetsTab(): ReactElement {
         </div>
       </form>
 
+      ${!loading && sets.length > 0 && html`
+        <${AccountFilterBar}
+          inputRef=${searchInputRef}
+          value=${query}
+          onChange=${setQuery}
+          shown=${filteredSets.length}
+          total=${sets.length}
+          label="권한 묶음 필터"
+          placeholder="권한 묶음 필터 (이름, ID, 권한, 보유자)"
+          testId="permission-sets-filter-bar"
+        />
+        <p className="ap-acct-filter-hint">J / K 이동 · / 필터</p>
+      `}
+
       ${loading
         ? html`<p className="ap-muted">권한 묶음 목록을 불러오는 중…</p>`
         : sets.length === 0
-          ? (error || !loadedOnce ? null : html`<p className="ap-muted">만든 권한 묶음이 아직 없어요.</p>`)
-          : html`
+          ? (error || !loadedOnce ? null : html`<p className="ap-muted">생성된 권한 묶음이 없습니다.</p>`)
+          : filteredSets.length === 0
+            ? html`<p className="ap-muted">검색 조건에 맞는 권한 묶음이 없습니다.</p>`
+            : html`
               <ul className="ap-acct-list">
-                ${sets.map((record) => {
+                ${filteredSets.map((record) => {
                   const busy = busyIds.has(record.id)
                   const heldCount = record.holders.length
                   const isConfirmingDelete = confirmDeleteId === record.id
                   return html`
-                    <li key=${record.id} className="ap-acct-row ap-acct-row--col" data-permission-set-id=${record.id}>
+                    <li
+                      key=${record.id}
+                      className="ap-acct-row ap-acct-row--col"
+                      data-permission-set-id=${record.id}
+                      data-kbd-cursor=${cursorKey === record.id ? 'true' : undefined}
+                    >
                       <div className="ap-acct-row-split">
                         <div>
                           <div className="ap-acct-row-top">
@@ -524,7 +578,7 @@ export function PermissionSetsTab(): ReactElement {
                             type="button"
                             className="btn-ghost ap-danger-btn"
                             disabled=${busy || heldCount > 0}
-                            title=${heldCount > 0 ? '붙은 사람을 먼저 떼야 지울 수 있어요' : '권한 묶음 삭제'}
+                            title=${heldCount > 0 ? '보유자를 먼저 해제해야 삭제할 수 있습니다' : '권한 묶음 삭제'}
                             data-action="open-delete-permission-set"
                             onClick=${() => setConfirmDeleteId((prev) => (prev === record.id ? null : record.id))}
                           >
@@ -535,14 +589,14 @@ export function PermissionSetsTab(): ReactElement {
 
                       ${heldCount > 0 && html`
                         <p className="ap-muted" style=${{ margin: 0, fontSize: 'var(--fs-12)' }}>
-                          붙은 사람을 먼저 떼야 지울 수 있어요 (비활성 구성원 포함).
+                          보유자를 먼저 해제해야 삭제할 수 있습니다 (비활성 구성원 포함).
                         </p>
                       `}
 
                       ${isConfirmingDelete && heldCount === 0 && html`
                         <div className="ap-inline-panel ap-inline-panel--err" data-testid="delete-permission-set-confirm">
                           <span>
-                            권한 묶음 <strong>${record.name}</strong> (<code className="mono">${record.id}</code>) 을(를) 지워요.
+                            권한 묶음 <strong>${record.name}</strong> (<code className="mono">${record.id}</code>) 항목을 삭제합니다.
                           </span>
                           <div className="ap-acct-actions">
                             <button

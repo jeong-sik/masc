@@ -216,7 +216,7 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
     await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="provider-account-row"]')).toHaveLength(2))
     expect(postBodies.filter(request => request.url === '/api/v1/setup/accounts/key')).toHaveLength(1)
     if (outcome === 'receipt lost') {
-      expect(container.textContent).toContain('개인 API 키가 등록됐는지 확인하지 못했어요.')
+      expect(container.textContent).toContain('개인 API 키가 등록됐는지 확인하지 못했습니다.')
       expect(form.querySelector<HTMLInputElement>('input[type="password"]')?.value).toBe('')
     } else if (outcome === 'rollback failed') {
       expect(container.textContent).toContain('The account could not be removed. (계정 pa-key-02)')

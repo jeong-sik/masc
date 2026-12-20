@@ -67,8 +67,18 @@ let render ~(studio : Tui_studio.state) ~(model : Model.t) ~cache ~(rect : Rect.
         Tui_studio.render_alphatex ~bpm:studio.bpm studio.tab_notes
         |> String.split_on_char '\n'
       in
+      let takes_summary =
+        match studio.committed_takes with
+        | [] -> "Takes: 0"
+        | takes ->
+            Printf.sprintf "Takes: %d [%s]" (List.length takes)
+              (String.concat ", " (List.rev takes))
+      in
       let rows =
-        [ Printf.sprintf "Playhead Step: %02d/16  Takes: %d" (studio.playhead_step + 1) (List.length studio.committed_takes) ]
+        [
+          Printf.sprintf "Playhead Step: %02d/16  %s"
+            (studio.playhead_step + 1) takes_summary;
+        ]
         @ seq_lines
         @ [ "" ]
         @ tab_lines

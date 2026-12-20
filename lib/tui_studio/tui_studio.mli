@@ -1,10 +1,11 @@
 (** Modular TUI Studio Sub-Store: Consistent Modal Keymap, DAW Step Sequencer,
     MIDI Transport, and Guitar Tab / `alphaTex` Score Engine.
 
-    Aligns 100% with the canonical `/music` vocabulary in `docs/spec/00-glossary.md`
-    (`Phrase`, `Arrangement`, `Take`, `Region`, `Audition`, and `alphaTex`) while
-    keeping TUI state/update decoupled into a pure `< 500` LOC Elm store instead
-    of bloating `lib/masc_tui/store/update_nav.ml`. *)
+    Standalone TUI session state store mirroring `/music` terms
+    (`Phrase`, `Arrangement`, `Take`, `Region`, `Audition`, and `alphaTex`)
+    from `docs/spec/00-glossary.md` without reusing `/music` runtime types.
+    Keeps TUI state/update decoupled into a pure Elm store instead of bloating
+    `lib/masc_tui/store/update_nav.ml`. *)
 
 type input_mode =
   | Mode_normal
@@ -80,14 +81,27 @@ type studio_effect =
       note : int;
       velocity : int;
     }
+      (** Silent headless MIDI transport note trigger; ignored by the TUI store
+          (no external MIDI hardware output). *)
   | Eff_midi_all_notes_off
+      (** Silent headless MIDI transport panic/stop event; ignored by the TUI
+          store (no external MIDI hardware output). *)
   | Eff_audition_alphatex of string
+      (** TUI state feedback effect indicating an alphaTex score audition
+          request; surfaced as a status toast in `Masc_tui_store.Update`. *)
   | Eff_commit_take of {
       take_id : string;
       alphatex : string;
     }
+      (** TUI state feedback effect emitted after a validated
+          `:commit <take_id>` records a new take; surfaced as a success toast
+          in `Masc_tui_store.Update`. *)
   | Eff_execute_command of string
+      (** TUI state feedback effect for an unrecognized colon command;
+          surfaced as a warning toast in `Masc_tui_store.Update`. *)
   | Eff_status_toast of string
+      (** TUI state feedback effect carrying a status message; surfaced as an
+          info toast in `Masc_tui_store.Update`. *)
 
 val standard_guitar_midi_base : int array
 val standard_guitar_labels : string array

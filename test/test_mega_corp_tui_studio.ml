@@ -36,6 +36,54 @@ let test () =
       commit_effs
   in
   Alcotest.(check bool) "emitted Eff_commit_take with alphaTex" true has_commit_eff;
+  let run_colon st raw =
+    let st, _ = Tui_studio.step_key st (Tui_studio.Key_char ':') in
+    let st =
+      String.fold_left
+        (fun acc c -> fst (Tui_studio.step_key acc (Tui_studio.Key_char c)))
+        st raw
+    in
+    Tui_studio.step_key st Tui_studio.Key_enter
+  in
+  let has_toast expected effs =
+    List.exists
+      (function
+        | Tui_studio.Eff_status_toast msg -> String.equal msg expected
+        | Tui_studio.Eff_midi_trigger _
+        | Tui_studio.Eff_midi_all_notes_off
+        | Tui_studio.Eff_audition_alphatex _
+        | Tui_studio.Eff_commit_take _
+        | Tui_studio.Eff_execute_command _ ->
+            false)
+      effs
+  in
+  let st, empty_effs = run_colon st "commit " in
+  Alcotest.(check int)
+    "empty :commit does not change committed_takes"
+    1
+    (List.length st.committed_takes);
+  Alcotest.(check bool)
+    "empty :commit emits usage toast"
+    true
+    (has_toast "Usage: :commit <take_id>" empty_effs);
+  let st, bare_effs = run_colon st "commit" in
+  Alcotest.(check int)
+    "bare :commit does not change committed_takes"
+    1
+    (List.length st.committed_takes);
+  Alcotest.(check bool)
+    "bare :commit emits usage toast"
+    true
+    (has_toast "Usage: :commit <take_id>" bare_effs);
+  let st, dup_effs = run_colon st "commit take1" in
+  Alcotest.(check int)
+    "duplicate :commit does not duplicate take1"
+    1
+    (List.length st.committed_takes);
+  Alcotest.(check bool)
+    "duplicate :commit emits duplicate toast"
+    true
+    (has_toast "Take already committed: take1" dup_effs);
   let ascii_lines = Tui_studio.render_ascii_tab st.tab_notes in
   Alcotest.(check int) "6 guitar tab strings rendered" 6 (List.length ascii_lines);
   let st, _ = Tui_studio.step_key st Tui_studio.Key_space in

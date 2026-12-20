@@ -294,15 +294,29 @@ let execute_colon_command (st : state) raw_cmd =
       let score = render_alphatex ~bpm:st.bpm st.tab_notes in
       ( { st with mode = Mode_normal },
         [ Eff_audition_alphatex score ] )
-  | [ "commit"; take_id ] ->
-      let score = render_alphatex ~bpm:st.bpm st.tab_notes in
-      ( {
-          st with
-          mode = Mode_normal;
-          transport = Stopped;
-          committed_takes = take_id :: st.committed_takes;
-        },
-        [ Eff_commit_take { take_id; alphatex = score } ] )
+  | [ "commit" ] ->
+      ( { st with mode = Mode_normal },
+        [ Eff_status_toast "Usage: :commit <take_id>" ] )
+  | [ "commit"; raw_take_id ] ->
+      let take_id = String.trim raw_take_id in
+      if String.equal take_id "" then
+        ( { st with mode = Mode_normal },
+          [ Eff_status_toast "Usage: :commit <take_id>" ] )
+      else if List.exists (String.equal take_id) st.committed_takes then
+        ( { st with mode = Mode_normal },
+          [
+            Eff_status_toast
+              (Printf.sprintf "Take already committed: %s" take_id);
+          ] )
+      else
+        let score = render_alphatex ~bpm:st.bpm st.tab_notes in
+        ( {
+            st with
+            mode = Mode_normal;
+            transport = Stopped;
+            committed_takes = take_id :: st.committed_takes;
+          },
+          [ Eff_commit_take { take_id; alphatex = score } ] )
   | _ ->
       ( { st with mode = Mode_normal },
         [ Eff_execute_command cmd ] )

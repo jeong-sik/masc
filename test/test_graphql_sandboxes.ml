@@ -750,9 +750,13 @@ let test_server_reader_hook_states_and_selection () =
   List.iter (fun (tool_series, expected) ->
     let probe = { F.phase = Probe_fresh; measured_at = 90001. } in
     let view = Sandbox_fleet.build ~base_path ~probe ~endpoints:(Ok []) ?tool_series () in
-    let rest = `Assoc (Server_sandbox_fleet_json.fields view) in
-    let metric = rest |> member "microvm_guests" |> to_list |> List.hd
-                      |> member "tool_metrics_24h" in
+    let metric =
+      Server_dashboard_http_infra_sandboxes.build_snapshot_json
+        ~base_path ~now:probe.measured_at ~probe_state:probe.phase ~tool_series ()
+      |> member "data" |> member "microvm_guests" |> to_list
+      |> List.find (fun row -> member "keeper" row |> to_string = "mv-live")
+      |> member "tool_metrics_24h"
+    in
     Alcotest.(check string) "REST reason" (String.lowercase_ascii expected)
       (metric |> member "reason" |> to_string);
     Alcotest.(check bool) "REST has no fabricated zero" false

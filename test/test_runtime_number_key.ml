@@ -261,9 +261,9 @@ let test_the_parser_takes_the_declared_literal () =
     Key.all
 ;;
 
-(* A price feeds the cost of every turn, so an infinite one is refused too.
+(* A price feeds the cost of every turn, so one with no size is refused too.
    The declaration cannot say "finite"; the bound test never writes one.
-   TOML [nan] is not tried: otoml reads it as 0.0. *)
+   otoml reads TOML [nan] as a NaN, so the finite check sees it. *)
 let test_a_price_is_a_finite_number () =
   List.iter
     (fun number ->
@@ -273,7 +273,7 @@ let test_a_price_is_a_finite_number () =
               (Printf.sprintf "%s = %s" (Key.name number) value)
               false
               (takes_effect number Key.Binding value))
-         [ "inf"; "-inf" ])
+         [ "inf"; "-inf"; "nan" ])
     [ Key.Price_input; Key.Price_output ]
 ;;
 

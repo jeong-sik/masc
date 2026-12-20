@@ -1,20 +1,24 @@
 """Operator edits of one-line [station] values. No live station, cloud APIs or device audio."""
 
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import tomllib
 import unittest
+from unittest.mock import AsyncMock, MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 
 from worker import RadioWorker
 from air import AirEngine, LocalPlayback
-from models import LiveConfig
+from models import LiveConfig, SegmentKind, StationConfig
 from search import TrackSearcher
 from station_settings import edit_settings, parse_changes, settings
 from store import RadioStore
-from voice import VoiceSynthesizer
+import voice
+from voice import DialogueModel, DialogueVoices, VoiceSynthesizer
+import voice_buffer
 
 SOURCE = """# station notes stay
 [station]
@@ -127,6 +131,191 @@ class StationSettingsToolTests(unittest.IsolatedAsyncioTestCase):
                                     values=[{"key": "song_cooldown_hours", "integer": 12}])
         self.assertIn("changed", refused["message"])
         self.assertEqual(self.path.read_bytes(), written)
+
+
+STATION_KNOBS = (
+    ("handover_seconds", 240, 30, 900, 360),
+    ("voice_lookahead_seconds", 20, 5, 120, 45),
+    ("tts_http_timeout_seconds", 25, 5, 120, 60),
+    ("dialogue_first_audio_timeout_seconds", 5, 1, 60, 12),
+    ("ffmpeg_encode_timeout_seconds", 20, 5, 120, 55),
+    ("local_tts_timeout_seconds", 45, 5, 900, 180),
+)
+
+
+class StationOperationalKnobsTests(unittest.IsolatedAsyncioTestCase):
+    def test_defaults_and_revision_compatibility_when_omitted_or_equal_default(self):
+        base = StationConfig._parse_station_doc({"station": {"name": "연습실"}})
+        explicit_defaults = StationConfig._parse_station_doc({
+            "station": {"name": "연습실", **{key: default for key, default, *_ in STATION_KNOBS}},
+        })
+        for key, default, *_ in STATION_KNOBS:
+            self.assertEqual(getattr(base, key), default)
+            self.assertEqual(getattr(explicit_defaults, key), default)
+        self.assertEqual(base.revision, explicit_defaults.revision)
+        # Dynamic/schedule overlay paths share _revision_fields() and keep the same identity.
+        self.assertEqual(base._revision_fields(), explicit_defaults._revision_fields())
+        for key, default, *_ in STATION_KNOBS:
+            self.assertNotIn(key, base._revision_fields())
+
+    def test_explicit_overrides_and_out_of_range_rejection(self):
+        base = StationConfig._parse_station_doc({"station": {"name": "연습실"}})
+        for key, default, minimum, maximum, override in STATION_KNOBS:
+            with self.subTest(key=key):
+                for value in (minimum, maximum, override):
+                    parsed = StationConfig._parse_station_doc({"station": {"name": "연습실", key: value}})
+                    self.assertEqual(getattr(parsed, key), value)
+                    if value != default:
+                        self.assertNotEqual(parsed.revision, base.revision)
+                for bad in (minimum - 1, maximum + 1, True, float(override)):
+                    with self.assertRaisesRegex(ValueError, key):
+                        StationConfig._parse_station_doc({"station": {"name": "연습실", key: bad}})
+
+    def test_edit_settings_round_trips_all_new_integer_knobs(self):
+        lines = ["[station]", 'name = "연습실"']
+        for key, default, *_ in STATION_KNOBS:
+            lines.append(f"{key} = {default} # tuned")
+        raw = ("\n".join(lines) + "\n").encode("utf-8")
+        listed = {row["key"]: row for row in settings(raw.decode("utf-8"), tomllib.loads(raw.decode("utf-8")))}
+        for key, default, *_ in STATION_KNOBS:
+            self.assertEqual(listed[key], {"key": key, "kind": "integer", "value": default})
+        changes = parse_changes([{"key": key, "integer": override} for key, *_, override in STATION_KNOBS])
+        updated = edit_settings(raw, changes)
+        parsed = StationConfig._parse_station_doc(tomllib.loads(updated.decode("utf-8")))
+        for key, *_, override in STATION_KNOBS:
+            self.assertEqual(getattr(parsed, key), override)
+            self.assertIn(f"{key} = {override} # tuned", updated.decode("utf-8"))
+        for key, _, minimum, _, _ in STATION_KNOBS:
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, key):
+                edit_settings(raw, parse_changes([{"key": key, "integer": minimum - 1}]))
+
+    async def test_voice_synthesizer_and_dialogue_voices_forward_live_station_timeouts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            station_path = root / "station.toml"
+            station_path.write_text(
+                "[station]\n"
+                'name = "연습실"\n'
+                "tts_http_timeout_seconds = 60\n"
+                "dialogue_first_audio_timeout_seconds = 12\n"
+                "ffmpeg_encode_timeout_seconds = 55\n"
+                "local_tts_timeout_seconds = 180\n",
+                encoding="utf-8",
+            )
+            station_path.chmod(0o600)
+            voices_path = root / "voices.json"
+            voices_path.write_text('{"guest": "guestVoice01"}\n', encoding="utf-8")
+            voices_path.chmod(0o600)
+            config = LiveConfig(root)
+
+            # REST ElevenLabs receives tts_http_timeout_seconds; Flash receives dialogue_first_audio_timeout_seconds.
+            mp3 = (b"\xff\xfb\x90\xc0" + bytes(413)) * 3
+            rest_synth = VoiceSynthesizer(root / "audio", voices_path=voices_path, config=config)
+            rest_synth.ffmpeg = rest_synth.ffprobe = None
+            flash_voices = DialogueVoices(config, DialogueModel.FLASH, audio_dir=root / "audio-flash",
+                                          voices_path=voices_path)
+            def fake_resp():
+                resp = MagicMock()
+                resp.status = 200
+                resp.headers = {}
+                resp.read.return_value = mp3
+                resp.__enter__.return_value = resp
+                return resp
+
+            with (
+                patch.object(VoiceSynthesizer, "_elevenlabs_key", return_value="fixture"),
+                patch("voice.urllib.request.urlopen", side_effect=[fake_resp(), fake_resp()]) as urlopen,
+            ):
+                await rest_synth.synthesize("guest", "안녕하세요.", key="rest")
+                await flash_voices.synthesize("guest", "안녕하세요.", key="flash")
+            self.assertEqual([call.kwargs["timeout"] for call in urlopen.call_args_list], [60.0, 12.0])
+
+            # Turbo forwards both tts_http_timeout_seconds and dialogue_first_audio_timeout_seconds.
+            turbo_voices = DialogueVoices(config, DialogueModel.TURBO, audio_dir=root / "audio-turbo",
+                                          voices_path=voices_path)
+            with (
+                patch.object(VoiceSynthesizer, "_elevenlabs_key", return_value="fixture"),
+                patch("voice._turbo_dialogue", new=AsyncMock(return_value=mp3)) as turbo,
+                patch.object(VoiceSynthesizer, "_master_audio_bytes", return_value=mp3),
+            ):
+                await turbo_voices.synthesize("guest", "안녕하세요.", key="turbo")
+            self.assertEqual(turbo.await_args.kwargs, {"http_timeout": 60.0, "first_audio_timeout": 12.0})
+
+            # Supertonic forwards local_tts_timeout_seconds and ffmpeg_encode_timeout_seconds, and honors hot-reload.
+            audio_st = root / "audio-st"
+            audio_st.mkdir()
+            st_synth = VoiceSynthesizer(
+                audio_st, dialogue_model=DialogueModel.SUPERTONIC, voice_python="/bin/true",
+                voice_model_dir=root, ffmpeg="ffmpeg", config=config,
+            )
+            st_synth.ffprobe = None
+
+            def fake_run(cmd, **_kwargs):
+                if cmd[0] == "ffmpeg":
+                    Path(cmd[-1]).write_bytes(b"ID3")
+                return subprocess.CompletedProcess(cmd, 0, b"RIFF", b"")
+
+            with patch.object(voice.subprocess, "run", side_effect=fake_run) as run:
+                await st_synth.synthesize("guest", "첫 줄입니다.", key="st1")
+                station_path.write_text(
+                    "[station]\n"
+                    'name = "연습실"\n'
+                    "local_tts_timeout_seconds = 240\n"
+                    "ffmpeg_encode_timeout_seconds = 75\n",
+                    encoding="utf-8",
+                )
+                station_path.chmod(0o600)
+                await st_synth.synthesize("guest", "둘째 줄입니다.", key="st2")
+            self.assertEqual([call.kwargs["timeout"] for call in run.call_args_list], [180.0, 55.0, 240.0, 75.0])
+
+    def test_air_and_voice_buffer_honor_handover_and_lookahead_knobs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            station_path = root / "station.toml"
+            station_path.write_text(
+                "[station]\n"
+                'name = "연습실"\n'
+                "timezone = \"UTC\"\n"
+                "handover_seconds = 420\n"
+                "voice_lookahead_seconds = 45\n"
+                "[[shows]]\n"
+                "start_hour = 0\n"
+                "end_hour = 1\n"
+                'title = "첫 방송"\n'
+                'host = "host-a"\n'
+                "[[shows]]\n"
+                "start_hour = 1\n"
+                "end_hour = 2\n"
+                'title = "둘째 방송"\n'
+                'host = "host-b"\n',
+                encoding="utf-8",
+            )
+            station_path.chmod(0o600)
+            config = LiveConfig(root)
+            store = RadioStore(root / "state")
+            self.addCleanup(store.close)
+            now = [3600.0 - 300.0]  # 300s left: inside 420s handover, outside default 240s.
+            air = AirEngine(store, config, VoiceSynthesizer(store.audio_dir, config=config),
+                            local_playback=LocalPlayback(enabled=False), clock=lambda: now[0])
+            ch = config.station.channel("main")
+            incoming = air._incoming_shift(ch, now[0])
+            self.assertIsNotNone(incoming)
+            self.assertEqual(incoming["host"], "host-b")
+
+            # VoiceBuffer._next uses station.voice_lookahead_seconds (45s > default 20s).
+            buf = voice_buffer.VoiceBuffer(air)
+            cur = store.enqueue_segment(
+                channel="main", kind=SegmentKind.TRACK, programme_key="p", duration=60.0,
+                speaker="host-a", speaker_name="A", text="", title="Song", audio_file=None, now=now[0],
+            )
+            store.start_segment(cur["id"], now[0])
+            queued = store.enqueue_segment(
+                channel="main", kind=SegmentKind.VOICE, programme_key="p", duration=10.0,
+                speaker="host-a", speaker_name="A", text="Hi", title="", audio_file="next.mp3", now=now[0],
+            )
+            now[0] += 25.0  # 35s left: inside 45s lookahead, outside default 20s.
+            with patch.object(voice_buffer, "AESGCM", object()):
+                self.assertEqual(buf._next("main"), (queued["id"], "next.mp3"))
 
 
 if __name__ == "__main__":

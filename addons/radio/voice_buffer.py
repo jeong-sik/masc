@@ -9,7 +9,7 @@ from pathlib import Path
 import secrets
 
 from audio_files import AudioStamp, read_voice_safe, stat_voice_safe
-from models import VOICE_LOOKAHEAD_SECONDS, PlaybackMode, SegmentKind, playing_at
+from models import PlaybackMode, SegmentKind, playing_at
 
 try:
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -60,7 +60,7 @@ class VoiceBuffer:
         now = float(self.air.clock())
         if not ch.enabled or not playing_at(current, now):
             return None
-        if not 0 < current["ends_at"] - now <= VOICE_LOOKAHEAD_SECONDS:
+        if not 0 < current["ends_at"] - now <= st.voice_lookahead_seconds:
             return None
         queued = self.store.next_queued(channel)
         if queued:
@@ -82,7 +82,7 @@ class VoiceBuffer:
                     and playing_at(live, float(self.air.clock())) and live["id"] == current["id"]
                     and live["audio_file"] == entry.filename):
                 current["buffer_key"] = entry.key.hex()
-        if current["remaining"] <= VOICE_LOOKAHEAD_SECONDS:
+        if current["remaining"] <= self.air.config.station.voice_lookahead_seconds:
             candidate = self._next(channel)
             if candidate:
                 payload["next_voice_id"] = candidate[0]

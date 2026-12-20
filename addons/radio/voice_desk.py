@@ -14,7 +14,7 @@ from inputs import fields, require_enum
 from local_voice import engine_running
 from protocol import encode_output
 from models import DialogueModel, HANDLE_RE, LiveConfig, SpeechProfile, VoiceRoute, handle, identity, read_private_file, spoken, token
-from voice import DialogueVoices, SpeechTiming, VoiceSynthesizer
+from voice import DialogueVoices, SpeechTiming, VoiceSynthesizer, VoiceTimeouts
 from voice_config import STALE, edit_profile, replace_station
 
 LOG = logging.getLogger("radio.voice_desk")
@@ -124,13 +124,13 @@ class VoiceDesk:
             raise ValueError("Voice catalog exceeds the station operator reply limit")
         return result
 
-    def _render(self, route, speaker, text, language, timing, revision, aliases):
+    def _render(self, route, speaker, text, language, timing, revision, aliases, timeouts):
         # The temp directory belongs to this thread even if the worker is cancelled.
         # Preview never uses the on-air store, shared cache, or a fallback provider.
         with tempfile.TemporaryDirectory(prefix="radio-audition-") as tmp:
             options = {**self.voices.options, "audio_dir": Path(tmp)}
             client = VoiceSynthesizer(dialogue_model=route, local_data_dir=self.config.data_dir,
-                                      voice_snapshot=aliases, **options)
+                                      voice_snapshot=aliases, timeouts=timeouts, **options)
             if _revision(read_private_file(self.config.station_path), client._load_voices()) != revision:
                 raise ValueError(STALE)
             name, seconds = client._synthesize_sync(speaker, text, "", language, timing=timing)
@@ -215,7 +215,10 @@ class VoiceDesk:
         self._id = secrets.token_hex(32)
         mark_effect()
         self._preview = asyncio.create_task(
-            self._audition(route, speaker, text, station.language, timing, revision, aliases)
+            self._audition(
+                route, speaker, text, station.language, timing, revision, aliases,
+                VoiceTimeouts.from_station(station),
+            )
         )
         self._preview.add_done_callback(self._schedule_expiry)
         return {"preview_id": self._id, "state": "pending"}

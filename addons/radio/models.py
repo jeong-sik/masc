@@ -46,6 +46,12 @@ MAX_LOCAL_VOICE_TIMEOUT = 900
 MAX_SUPERTONIC_PRESET = 255 - len(".json")
 AIR_TICK_SECONDS = 0.2
 VOICE_LOOKAHEAD_SECONDS = 20
+# Defaults of handover and voice synthesis timeout knobs in [station].
+HANDOVER_SECONDS = 4 * 60
+TTS_HTTP_TIMEOUT_SECONDS = 25
+DIALOGUE_FIRST_AUDIO_TIMEOUT_SECONDS = 5
+FFMPEG_ENCODE_TIMEOUT_SECONDS = 20
+LOCAL_TTS_TIMEOUT_SECONDS = 45
 # Defaults of `timed_window_seconds` and `timed_rest_seconds` in [station].
 TIMED_WINDOW_SECONDS = 8 * 60
 TIMED_REST_SECONDS = 4 * 3600
@@ -1034,6 +1040,12 @@ class StationConfig:
     # while the presenter is away.
     panel_pickup_hold_seconds: int = PANEL_PICKUP_HOLD_SECONDS
     reading_after_silence_seconds: int = READING_AFTER_SILENCE_SECONDS
+    handover_seconds: int = HANDOVER_SECONDS
+    voice_lookahead_seconds: int = VOICE_LOOKAHEAD_SECONDS
+    tts_http_timeout_seconds: int = TTS_HTTP_TIMEOUT_SECONDS
+    dialogue_first_audio_timeout_seconds: int = DIALOGUE_FIRST_AUDIO_TIMEOUT_SECONDS
+    ffmpeg_encode_timeout_seconds: int = FFMPEG_ENCODE_TIMEOUT_SECONDS
+    local_tts_timeout_seconds: int = LOCAL_TTS_TIMEOUT_SECONDS
     panel_ask_timeout_seconds: int = 120
     panel_buffer_seconds: int = 0
     buffer_panel_after_song: bool = False
@@ -1437,6 +1449,16 @@ class StationConfig:
         for channel in snapshot["channels"]:
             if channel["brief_editor"] is None:
                 channel.pop("brief_editor")
+        for key, default in (
+            ("handover_seconds", HANDOVER_SECONDS),
+            ("voice_lookahead_seconds", VOICE_LOOKAHEAD_SECONDS),
+            ("tts_http_timeout_seconds", TTS_HTTP_TIMEOUT_SECONDS),
+            ("dialogue_first_audio_timeout_seconds", DIALOGUE_FIRST_AUDIO_TIMEOUT_SECONDS),
+            ("ffmpeg_encode_timeout_seconds", FFMPEG_ENCODE_TIMEOUT_SECONDS),
+            ("local_tts_timeout_seconds", LOCAL_TTS_TIMEOUT_SECONDS),
+        ):
+            if snapshot[key] == default:
+                snapshot.pop(key)
         return snapshot
 
     @classmethod
@@ -1468,6 +1490,9 @@ class StationConfig:
             "idle_spot_delay_seconds", "notice_repeat_seconds", "timed_minutes", "timed_window_seconds",
             "timed_rest_seconds", "decide_timeout_seconds", "request_hold_seconds",
             "reading_after_silence_seconds",
+            "handover_seconds", "voice_lookahead_seconds",
+            "tts_http_timeout_seconds", "dialogue_first_audio_timeout_seconds",
+            "ffmpeg_encode_timeout_seconds", "local_tts_timeout_seconds",
             "panel_ask_timeout_seconds", "panel_buffer_seconds", "panel_idle_seconds", "panel_start_seconds",
             "panel_followup_seconds", "panel_review_seconds", "buffer_panel_after_song",
             "panel_pickup_hold_seconds", "review_repeated_questions", "recover_unread_reviews",
@@ -1548,6 +1573,29 @@ class StationConfig:
         )
         reading_after_silence = _strict_int(st.get("reading_after_silence_seconds", READING_AFTER_SILENCE_SECONDS),
                                             "reading_after_silence_seconds", minimum=60, maximum=3600)
+        handover = _strict_int(
+            st.get("handover_seconds", HANDOVER_SECONDS), "handover_seconds", minimum=30, maximum=900,
+        )
+        voice_lookahead = _strict_int(
+            st.get("voice_lookahead_seconds", VOICE_LOOKAHEAD_SECONDS), "voice_lookahead_seconds",
+            minimum=5, maximum=120,
+        )
+        tts_http_timeout = _strict_int(
+            st.get("tts_http_timeout_seconds", TTS_HTTP_TIMEOUT_SECONDS), "tts_http_timeout_seconds",
+            minimum=5, maximum=120,
+        )
+        dialogue_first_audio_timeout = _strict_int(
+            st.get("dialogue_first_audio_timeout_seconds", DIALOGUE_FIRST_AUDIO_TIMEOUT_SECONDS),
+            "dialogue_first_audio_timeout_seconds", minimum=1, maximum=60,
+        )
+        ffmpeg_encode_timeout = _strict_int(
+            st.get("ffmpeg_encode_timeout_seconds", FFMPEG_ENCODE_TIMEOUT_SECONDS),
+            "ffmpeg_encode_timeout_seconds", minimum=5, maximum=120,
+        )
+        local_tts_timeout = _strict_int(
+            st.get("local_tts_timeout_seconds", LOCAL_TTS_TIMEOUT_SECONDS),
+            "local_tts_timeout_seconds", minimum=5, maximum=900,
+        )
         panel_timeout = _strict_int(
             st.get("panel_ask_timeout_seconds", 120), "panel_ask_timeout_seconds", minimum=30, maximum=900,
         )
@@ -1745,6 +1793,12 @@ class StationConfig:
             timed_window_seconds=timed_window, timed_rest_seconds=timed_rest,
             decide_timeout_seconds=float(decide_timeout), request_hold_seconds=request_hold,
             reading_after_silence_seconds=reading_after_silence,
+            handover_seconds=handover,
+            voice_lookahead_seconds=voice_lookahead,
+            tts_http_timeout_seconds=tts_http_timeout,
+            dialogue_first_audio_timeout_seconds=dialogue_first_audio_timeout,
+            ffmpeg_encode_timeout_seconds=ffmpeg_encode_timeout,
+            local_tts_timeout_seconds=local_tts_timeout,
             max_consecutive_spots=max_spots, auto_dj_enabled=auto_dj, one_song_ahead=one_song_ahead,
             trust_cf_headers=trust_cf,
             allow_open_hosting=allow_open, default_host=default_host,

@@ -37,7 +37,7 @@ from media_vault import MediaVault
 from editorial import Preview, awaiting_refresh, editorial_current
 from models import (
     AIR_TICK_SECONDS,
-    VOICE_LOOKAHEAD_SECONDS,
+    HANDOVER_SECONDS,
     AskState,
     BreakState,
     ChannelConfig,
@@ -100,7 +100,6 @@ if TYPE_CHECKING:
     from clock_shadow import ClockShadow
 
 LOG = logging.getLogger("radio.air")
-HANDOVER_SECONDS = 4 * 60
 # At most this many aired turns of one panel conversation, the newest kept.
 # A guest reads them as thread_history and a host as panel_thread.
 THREAD_HISTORY_TURNS = 10
@@ -622,9 +621,10 @@ class AirEngine:
         """Look ahead without creating a shift, claiming a microphone or selecting a song."""
         if not ch.enabled or not ch.shows or self.config.last_error:
             return None
-        tz = self.config.station.tz()
+        st = self.config.station
+        tz = st.tz()
         current, _, cut = ch.current_show(now, tz)
-        if not 0 < cut - now <= HANDOVER_SECONDS:
+        if not 0 < cut - now <= st.handover_seconds:
             return None
         host, booking, start, end = self.effective_host(ch, cut, tz)
         if not host or start != cut or (current and host == self.effective_host(ch, now, tz)[0]):
@@ -1435,13 +1435,14 @@ class AirEngine:
 
     def _covered_handover(self, ch, row, current, now):
         """A host who has spoken in the closing window can leave the remaining cut to the station."""
+        handover = self.config.station.handover_seconds
         return bool(ch.shows and row and row["status"] == ShiftStatus.ON_AIR
                     and row["last_checkin_at"] is not None
-                    and row["slot_end"] - HANDOVER_SECONDS <= now < row["slot_end"]
+                    and row["slot_end"] - handover <= now < row["slot_end"]
                     and (self._idle_notice(current) if current else self._waiting_for_notice(ch, now))
                     and self.store.finished_host_line(
                         row, current["programme_key"] if current else self._programme_key(ch, now),
-                        since=row["slot_end"] - HANDOVER_SECONDS, now=now,
+                        since=row["slot_end"] - handover, now=now,
                     )
                     and not self.listener_has_priority(ch, now)
                     and not self._has_live_question(ch.id, now))
@@ -1585,7 +1586,7 @@ class AirEngine:
         turn = self._host_turns.get(ch.id)
         if (not line or line["kind"] != SegmentKind.TRACK or line["speaker"] != host or line["is_fill"]
                 or (turn and turn.ad_lib_programme == line["programme_key"])
-                or line["ends_at"] >= end - HANDOVER_SECONDS or self.store.next_queued(ch.id)
+                or line["ends_at"] >= end - st.handover_seconds or self.store.next_queued(ch.id)
                 or (self.stage_active_fn and self.stage_active_fn(ch.id, now))
                 or self._has_live_question(ch.id, now) or self.listener_has_priority(ch, now, for_fill=True)
                 or (not reviewing and self.scripts.pending_host_script(ch.id, host, now))):
@@ -1607,7 +1608,7 @@ class AirEngine:
         """Suggest independent checks. A cue never invites a guest or closes a request."""
         st = self.config.station
         show, start, end = ch.current_show(now, st.tz())
-        if ch.shows and (not show or show.format == SlotFormat.READING or end - cut <= HANDOVER_SECONDS):
+        if ch.shows and (not show or show.format == SlotFormat.READING or end - cut <= st.handover_seconds):
             return {}
         cue = {"check_requests": True} if self.store.count_pending_requests(ch.id) else {}
         if not self.prepare_panel or not show or not show.panelists:
@@ -2161,7 +2162,7 @@ class AirEngine:
         if (not self._presenter_on_air(ch, host, shift)
                 or line["kind"] != SegmentKind.VOICE or line["speaker"] != host
                 or line["is_panel"] or line["is_fill"] or line["thread_id"] or not playing_at(line, now)
-                or (ch.shows and line["ends_at"] >= end - HANDOVER_SECONDS)):
+                or (ch.shows and line["ends_at"] >= end - self.config.station.handover_seconds)):
             return False
         if (self.store.next_queued(ch.id) or self.scripts.pending_host_script(ch.id, host, now)
                 or (self.stage_active_fn and self.stage_active_fn(ch.id, now))
@@ -2213,7 +2214,7 @@ class AirEngine:
             state = BreakState.AWAITING_PANEL
         elif holds_fill and self.listener_has_priority(ch, now, for_fill=True, needs_reply=True):
             state = BreakState.LISTENER_REQUEST
-        elif ch.shows and (end - now <= HANDOVER_SECONDS or earliest >= end):
+        elif ch.shows and (end - now <= st.handover_seconds or earliest >= end):
             state = BreakState.HANDOVER
         elif not cur or cur["kind"] != SegmentKind.TRACK:
             state = BreakState.AT_MIC
@@ -2221,7 +2222,7 @@ class AirEngine:
             state = BreakState.UNCOVERED
         else:
             state = BreakState.READY
-            next_cue_at = min(cur["ends_at"], end - HANDOVER_SECONDS) if ch.shows else cur["ends_at"]
+            next_cue_at = min(cur["ends_at"], end - st.handover_seconds) if ch.shows else cur["ends_at"]
         return {
             "state": state,
             "request_holds_fill": holds_fill,
@@ -2333,7 +2334,7 @@ class AirEngine:
         budget = st.panel_followup_seconds if followup else st.panel_buffer_seconds
         elapsed = now - first["created_at"]
         if (not budget or elapsed >= max(budget, st.panel_review_seconds)
-                or (ch.shows and end - now <= HANDOVER_SECONDS)):
+                or (ch.shows and end - now <= st.handover_seconds)):
             return _PanelWindow()
         queue = self.store.queued_ownership(ch.id)
         ordinary = budget - elapsed
@@ -2364,7 +2365,7 @@ class AirEngine:
         voice_seconds = self.store.reserved_seconds(ch.id)
         reserved = voice_seconds + (len(queue) + 1) * AIR_TICK_SECONDS
         if ch.shows:
-            left = min(left, end - now - reserved, end - now - HANDOVER_SECONDS)
+            left = min(left, end - now - reserved, end - now - st.handover_seconds)
         if left <= 0:
             return _PanelWindow()
         replies = set()
@@ -2405,7 +2406,7 @@ class AirEngine:
         # Leave the handover window after the queued lines for that answer,
         # including when the guest moves to a different channel.
         if unanswered and ch.shows:
-            left = min(left, end - now - reserved - HANDOVER_SECONDS)
+            left = min(left, end - now - reserved - st.handover_seconds)
             if left <= 0:
                 return _PanelWindow()
         if latest["state"] == AskState.ANSWERED:
@@ -2424,7 +2425,7 @@ class AirEngine:
             if any(not self.store.preparation_cued(ask, self.wired_outputs, now + wait) for ask in pending):
                 return False
             for guest in guests:
-                until = now + wait + reserved + (HANDOVER_SECONDS if guest in unanswered else 0)
+                until = now + wait + reserved + (st.handover_seconds if guest in unanswered else 0)
                 if self._scheduled_conflict(guest, ch.id, int(now), math.ceil(until)):
                     return False
             return True
@@ -2795,7 +2796,7 @@ class AirEngine:
         show, slot_start, slot_end = ch.current_show(now, tz)
         stage_active = self.stage_active_fn is not None and self.stage_active_fn(ch.id, now)
         self.store.complete_expired_shifts(ch.id, now)
-        if ch.shows and 0 < slot_end - now <= HANDOVER_SECONDS:
+        if ch.shows and 0 < slot_end - now <= st.handover_seconds:
             self._prepare_incoming(ch, now)
         active_host, shift_row, _, _ = self.effective_host(ch, now, tz)
         shift_remaining_sec = max(0, int(slot_end - now))
@@ -2944,7 +2945,7 @@ class AirEngine:
                 )
 
             # The closing cue belongs to this occurrence.
-            if 0 < slot_end - now <= HANDOVER_SECONDS:
+            if 0 < slot_end - now <= st.handover_seconds:
                 ckey = self._shift_cue("close", shift_row)
                 if self._last_shift_closing_key.get(ch.id) != ckey:
                     self._last_shift_closing_key[ch.id] = ckey
@@ -3272,7 +3273,7 @@ class AirEngine:
 
         # A request can arrive midway through a long closing song. Its
         # listener wake starts a fresh wait without a second idle reminder.
-        if (ch.shows and active_host and slot_end - now <= HANDOVER_SECONDS
+        if (ch.shows and active_host and slot_end - now <= st.handover_seconds
                 and not (started_fill or has_queued or has_open_panel)
                 and ch.id not in self._host_silent_since and cur and self._idle_notice(cur)
                 and self.listener_has_priority(ch, now)):
@@ -3584,7 +3585,7 @@ class AirEngine:
                          slot_end: int, books: tuple[Book, ...]) -> bool:
         """Choose the next recording off-queue for receivers to buffer. True when one is planned."""
         boundary = current["ends_at"]
-        if (boundary - now > VOICE_LOOKAHEAD_SECONDS or boundary >= slot_end or self.store.next_queued(ch.id)
+        if (boundary - now > st.voice_lookahead_seconds or boundary >= slot_end or self.store.next_queued(ch.id)
                 or self._timed_spot_due(ch, st, boundary, slot_end, key)):
             return False
         cue = self._reading_cue(ch, books, key, now, playing=current)
@@ -3848,7 +3849,7 @@ class AirEngine:
         # Hint only what will air at this boundary. The station's clips may have changed since the song
         # was chosen, and an hourly ad due at the boundary goes first.
         step = (self._break_step(ch, st, boundary, key, slot_end, books, full=full, playing=current)
-                if boundary - now <= VOICE_LOOKAHEAD_SECONDS and boundary < slot_end
+                if boundary - now <= st.voice_lookahead_seconds and boundary < slot_end
                 and not self._timed_spot_due(ch, st, boundary, slot_end, key) else None)
         if step is None:
             self._break_upcoming.pop(ch.id, None)
@@ -3931,7 +3932,7 @@ class AirEngine:
         if not reel:
             return
         boundary = current["ends_at"]
-        if (reel.suspended or boundary - now > VOICE_LOOKAHEAD_SECONDS
+        if (reel.suspended or boundary - now > st.voice_lookahead_seconds
                 or (ch.shows and boundary >= slot_end)
                 or self.store.next_queued(ch.id)
                 or self.store.count_open_panel_asks(ch.id)):

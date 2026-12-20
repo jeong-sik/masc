@@ -1045,8 +1045,14 @@ let notify_buffered callback bytes =
   | Some _ | None -> ()
 ;;
 
-let reported_split_failure ~label exn =
-  Unix.WEXITED 127, Untruncated_stdout "", argv_error_output ~label exn
+let split_refusal_output ~label (refusal, exn) =
+  let reason =
+    match refusal with
+    | Empty_argv -> "empty argv"
+    | Executable_not_found _ | Spawn_failed _ | Child_setup_failed _ | Cwd_unavailable _
+    | Send_buffer_refused _ -> reason_of_exn_for_output exn
+  in
+  process_error_output ~label ~reason ()
 ;;
 
 (* A split run preserves both the capture extent and any refusal before
@@ -1083,10 +1089,10 @@ let run_split ?timeout_sec ?env ?cwd ?stdin_content
        | Ok (_, stdout, stderr) ->
          notify_buffered on_stdout_chunk (stdout_preview stdout);
          notify_buffered on_stderr_chunk stderr
-       | Error (_, exn) ->
+       | Error refusal ->
          Option.iter (fun callback ->
-           let error = process_error_output ~label ~reason:(reason_of_exn_for_output exn) () in
-           Eio_process_capture.invoke_output_chunk_callback callback error) on_stderr_chunk);
+           Eio_process_capture.invoke_output_chunk_callback callback
+             (split_refusal_output ~label refusal)) on_stderr_chunk);
       outcome
   in
   match runtime, argv with
@@ -1135,14 +1141,15 @@ let run_split ?timeout_sec ?env ?cwd ?stdin_content
             { cwd = Format.asprintf "%a" Eio.Path.pp cwd
             ; error = Eio_cwd_error (Eio.Fs.E error) }
         , exn )
-    | exn -> Ok (reported_split_failure ~label exn)
+    | exn -> Ok (Unix.WEXITED 127, Untruncated_stdout "", argv_error_output ~label exn)
 ;;
 
 let split_tuple argv = function
   | Ok outcome -> outcome
-  | Error (_refusal, exn) ->
+  | Error ((_, exn) as refusal) ->
     let label = String.concat " " (List.map Filename.quote argv) in
-    reported_split_failure ~label exn
+    log_argv_error ~label exn;
+    Unix.WEXITED 127, Untruncated_stdout "", split_refusal_output ~label refusal
 ;;
 
 let split_preview (status, stdout, stderr) = status, stdout_preview stdout, stderr

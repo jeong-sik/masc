@@ -1,11 +1,12 @@
 """Private arrangement requests shared between Studio and their assigned Keeper."""
 from contextlib import closing
 import json
+import os
 from pathlib import Path
 import sqlite3
 from uuid import uuid4
 
-from keeper_access import PAGE_SIZE
+from keeper_access import PAGE_SIZE, enable_wal
 from protocol import encode_output
 
 
@@ -34,19 +35,35 @@ class ArrangementRequests:
 
     def call(self, kind, fields, keeper=None):
         readonly = kind in ("get_arrangement", "list_arrangements", "arrangement_source")
+        def missing_store():
+            if kind == "list_arrangements":
+                return confirmed({"items": [], "total": 0, "offset": fields.get("offset", 0), "next_offset": None})
+            return self.missing(keeper)
         try:
             if readonly:
                 try:
                     self.path.stat()
                 except FileNotFoundError:
-                    if kind == "list_arrangements":
-                        return confirmed({"items": [], "total": 0, "offset": fields.get("offset", 0), "next_offset": None})
-                    return self.missing(keeper)
-                connection = sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)
+                    return missing_store()
+                try:
+                    connection = sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True, timeout=5.0)
+                except sqlite3.OperationalError:
+                    try:
+                        self.path.stat()
+                    except FileNotFoundError:
+                        return missing_store()
+                    raise
             else:
                 self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                connection = sqlite3.connect(self.path)
+                fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+                os.close(fd)
+                connection = sqlite3.connect(self.path, timeout=5.0)
             with closing(connection) as db, db:
+                db.execute("PRAGMA busy_timeout=5000")
+                if not readonly:
+                    enable_wal(db)
+                    db.execute("PRAGMA synchronous=NORMAL")
+                    db.execute("PRAGMA foreign_keys=ON")
                 db.execute("BEGIN" if readonly else "BEGIN IMMEDIATE")
                 if not readonly:
                     db.execute("""CREATE TABLE IF NOT EXISTS requests (

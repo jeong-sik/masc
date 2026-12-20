@@ -1,11 +1,32 @@
 """Workspace-local project grants maintained by the Music Studio operator."""
 from contextlib import closing, contextmanager
+import os
 from pathlib import Path
 import sqlite3
+import time
 
 
 # Matches the project's paged track and library views.
 PAGE_SIZE = 20
+
+
+def enable_wal(db, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            mode = db.execute("PRAGMA journal_mode").fetchone()
+            if mode and str(mode[0]).lower() == "wal":
+                return
+            changed = db.execute("PRAGMA journal_mode=WAL").fetchone()
+            if changed and str(changed[0]).lower() == "wal":
+                return
+        except sqlite3.OperationalError as error:
+            code = getattr(error, "sqlite_errorcode", None)
+            if code is None or (code & 0xFF) not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                raise
+        if time.monotonic() >= deadline:
+            raise sqlite3.OperationalError("Could not enable WAL journal mode")
+        time.sleep(0.01)
 
 
 class KeeperAccess:
@@ -21,14 +42,21 @@ class KeeperAccess:
             return
         # An unavailable or damaged database must never authorize a project.
         # Propagate its error so callers can distinguish it from an empty grant list.
-        with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as db:
+        with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True, timeout=5.0)) as db:
+            db.execute("PRAGMA busy_timeout=5000")
             yield db
 
     def set_access(self, project_id, keeper, enabled):
         if type(enabled) is not bool:
             raise ValueError("Keeper access must be enabled or disabled with a boolean")
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with closing(sqlite3.connect(self.path)) as db, db:
+        fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        os.close(fd)
+        with closing(sqlite3.connect(self.path, timeout=5.0)) as db, db:
+            db.execute("PRAGMA busy_timeout=5000")
+            enable_wal(db)
+            db.execute("PRAGMA synchronous=NORMAL")
+            db.execute("PRAGMA foreign_keys=ON")
             db.execute("BEGIN IMMEDIATE")
             db.execute("""CREATE TABLE IF NOT EXISTS grants (
                 project_id TEXT NOT NULL, keeper TEXT NOT NULL,

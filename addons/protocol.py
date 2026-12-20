@@ -82,8 +82,11 @@ def number(value: Any, field: str) -> float:
 
 
 def decode_json(value: str) -> Any:
+    def reject_constant(token: str) -> Any:
+        raise json.JSONDecodeError(f"Non-finite JSON constant: {token}", value, 0)
+
     try:
-        return json.loads(value)
+        return json.loads(value, parse_constant=reject_constant)
     except json.JSONDecodeError:
         raise
     except RecursionError as error:

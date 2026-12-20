@@ -310,6 +310,36 @@ jobs:
           python3 -I addons/tests/test_radio_web.py -v
           python3 -I addons/tests/test_radio_receiver_version.py -v
 
+  select-ocaml-suites:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      suites: ${{ steps.select.outputs.suites }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Select OCaml suites affected by the pull request
+        id: select
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The merge commit's first parent is this PR's base, including for
+          # a stack member. Select against the same tree the test job runs.
+          suites="$(git diff --name-only --no-renames -z HEAD^1 HEAD \
+            | python3 scripts/ci/pr_targeted_suites.py)"
+          printf 'suites=%s\n' "$suites" >> "$GITHUB_OUTPUT"
+
+  targeted-ocaml:
+    needs: [select-ocaml-suites]
+    if: needs.select-ocaml-suites.outputs.suites != ''
+    uses: ./.github/workflows/test.yml
+    with:
+      minimal: true
+      suite: ${{ needs.select-ocaml-suites.outputs.suites }}
+
   type-check:
     needs: [changes]
     # Skipped here rather than at the workflow level so the check context

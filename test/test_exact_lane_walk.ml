@@ -630,11 +630,93 @@ let test_a_failed_pass_callback_releases_the_seat () =
   Slot_scheduler.release busy
 ;;
 
+let test_only_needed_sources_are_resolved () =
+  let free = scheduler () and busy = taken_elsewhere () in
+  let run first =
+    let classified = ref [] and resolved = ref [] in
+    let walked =
+      Walk.walk
+        ~now:Unix.gettimeofday
+        ~quota_scope_of:(fun slot -> classified := slot :: !classified; None)
+        ~candidate_backpressure_of:(fun _ -> None)
+        ~seats:(fun slot ->
+          resolved := slot :: !resolved;
+          match slot with
+          | `First -> seats_of first
+          | `Refuse -> Walk.Refused_before_seat
+          | `Unused -> fail "resolved a source after choosing the visit")
+        ~visit:(fun slot seat ->
+          match slot with
+          | `First -> check bool "first holds a permit" true (Option.is_some seat); Walk.Answer ()
+          | `Refuse -> check bool "refusal needs no permit" true (Option.is_none seat); Walk.Stop ()
+          | `Unused -> fail "visited an unused fallback")
+        ~on_advance:(fun ~failed:() ~next:_ -> fail "no advance")
+        ~on_pass:(fun _ -> fail "busy before a refusal stays eligible")
+        ~rests:(fun () -> false) [ `First; `Refuse; `Unused ]
+    in
+    check bool "the placement observation remains complete" true
+      (List.rev !classified = [ `First; `Refuse; `Unused ]);
+    walked, List.rev !resolved
+  in
+  (match run free with
+   | Walk.Answered { slot = `First; value = (); passed = [] }, [ `First ] -> ()
+   | _ -> fail "the first free slot ends resolution");
+  (match run busy with
+   | Walk.Stopped { slot = `Refuse; stop = (); passed = [] }, [ `First; `Refuse ] -> ()
+   | _ -> fail "the first pre-seat refusal ends resolution");
+  check int "no waiter on the earlier busy slot" 0 (queued busy);
+  Slot_scheduler.release busy
+;;
+
+let test_cancellation_returns_the_selected_seat () =
+  Eio_main.run @@ fun _ ->
+  let race point =
+    let earlier = taken_elsewhere () and chosen = scheduler () in
+    let reached, signal = Eio.Promise.create () in
+    let block () = Eio.Promise.resolve signal (); Eio.Fiber.await_cancel () in
+    let slots = match point with
+      | `Advance -> [ `Refused; `Chosen ]
+      | `Pass | `Visit -> [ `Busy; `Chosen ]
+    in
+    Eio.Fiber.first
+      (fun () ->
+         let _ = Walk.walk
+           ~now:Unix.gettimeofday ~quota_scope_of:(fun _ -> None)
+           ~candidate_backpressure_of:(fun _ -> None)
+           ~seats:(function
+             | `Refused -> Walk.Refused_before_seat
+             | `Busy -> seats_of earlier
+             | `Chosen -> seats_of chosen)
+           ~on_pass:(function
+             | Walk.Seats_full _ when point = `Pass -> block ()
+             | Walk.Held _ | Walk.Failed _ | Walk.Seats_full _ -> ())
+           ~on_advance:(fun ~failed:() ~next:_ -> block ())
+           ~visit:(fun slot _ ->
+             match slot with
+             | `Refused -> Walk.Advance ()
+             | `Chosen when point = `Visit -> block ()
+             | `Busy | `Chosen -> fail "visited past the cancellation point")
+           ~rests:(fun () -> false) slots
+         in
+         fail "the cancelled walk returned a result")
+      (fun () ->
+         Eio.Promise.await reached;
+         check int "the callback runs under its permit" 1 (active chosen));
+    check int "the selected permit was returned" 0 (active chosen);
+    check int "no waiter after cancellation" 0 (queued chosen);
+    check int "the other owner's permit remains" 1 (active earlier);
+    Slot_scheduler.release earlier
+  in
+  List.iter race [ `Pass; `Advance; `Visit ]
+;;
+
 let () =
   run
     "exact_lane_walk"
     [ ( "seats"
-      , [ test_case
+      , [ test_case "resolve seat sources only up to the chosen visit" `Quick
+            test_only_needed_sources_are_resolved
+        ; test_case
             "a full slot is passed for a free slot of the other kind"
             `Quick
             test_a_full_slot_is_passed_for_a_free_slot_of_the_other_kind
@@ -658,6 +740,8 @@ let () =
             test_a_failed_slot_moves_on_and_the_move_is_recorded
         ; test_case "advance retains surviving positions and rechecks rest" `Quick
             test_advance_keeps_surviving_positions
+        ; test_case "cancellation releases the seat during pass, advance and visit" `Quick
+            test_cancellation_returns_the_selected_seat
         ; test_case "failed receipt callback releases the acquired seat" `Quick
             test_a_failed_pass_callback_releases_the_seat
         ; test_case

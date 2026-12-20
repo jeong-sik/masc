@@ -96,7 +96,9 @@ type ('slot, 'value, 'failure, 'stop) walk_result =
 
     {b Seats.} Among the slots it chooses from, up to the first
     [Refused_before_seat] one, the walk calls the first whose source gives
-    a seat at once ({!Llm_provider.Provider_admission.try_first_seat}).
+    a seat at once ({!Llm_provider.Provider_admission.take_first_seat_until}).
+    It does not resolve a later seat source once a seat is available.
+    Use [visit] and [on_pass] for receipts. [seats] is a lookup only.
     When none does, it visits that refused slot, without a seat. When no
     slot is refused, it waits on the sources of all of them and calls the
     slot whose seat comes first

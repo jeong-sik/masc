@@ -1330,6 +1330,27 @@ let test_asking_without_waiting_takes_the_first_free_source () =
     (Slot_scheduler.snapshot full).Slot_scheduler.queue_length
 ;;
 
+let test_undemanded_sources_are_not_resolved () =
+  let first = owned_scheduler () and next = owned_scheduler () in
+  let never () = fail "resolved a source beyond the chosen seat" in
+  let a = "first", scheduler_source first and b = "next", scheduler_source next in
+  let owner, held = Provider_admission.take_first_seat_seq a never in
+  check string "first is free" "first" owner;
+  Fun.protect ~finally:(fun () -> Provider_admission.release_seat held) (fun () ->
+    let owner, taken = Provider_admission.take_first_seat_seq a (Seq.cons b never) in
+    check string "first full, second free" "next" owner;
+    Provider_admission.release_seat taken;
+    let stop = Seq.cons (Error "before dispatch") never in
+    (match Provider_admission.take_first_seat_until a stop with
+     | Ok (_, unexpected) ->
+       Provider_admission.release_seat unexpected;
+       fail "a refusal cannot acquire a later permit"
+     | Error reason -> check string "typed stop" "before dispatch" reason);
+    check int "the earlier permit is still occupied" 1 (owned_active first);
+    check int "no waiter remains after refusal" 0 (Slot_scheduler.snapshot first).Slot_scheduler.queue_length;
+    check int "second permit returned" 0 (owned_active next))
+;;
+
 let test_a_seat_knows_the_endpoint_that_gave_it () =
   Eio_main.run
   @@ fun _env ->
@@ -1433,7 +1454,9 @@ let () =
             test_complete_dispatch_is_admitted
         ] )
     ; ( "seat"
-      , [ test_case
+      , [ test_case "an acquired seat or refusal ends source resolution" `Quick
+            test_undemanded_sources_are_not_resolved
+        ; test_case
             "a seat is taken at the first endpoint free now"
             `Quick
             test_a_seat_is_taken_at_the_first_endpoint_free_now

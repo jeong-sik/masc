@@ -225,6 +225,23 @@ val take_first_seat
   -> ('owner * seat_source) list
   -> 'owner * seat
 
+(** As {!take_first_seat}, but demand the later sources only after every
+    earlier one was full. The sequence is consumed at most once and stops
+    as soon as a seat is acquired. *)
+val take_first_seat_seq
+  :  'owner * seat_source
+  -> ('owner * seat_source) Seq.t
+  -> 'owner * seat
+
+(** A later source may decline before it can ask for a seat. When reached,
+    [Error reason] ends the search immediately, with no seat held or request
+    queued. End of sequence instead waits on all the full sources, exactly
+    as {!take_first_seat} does. *)
+val take_first_seat_until
+  :  'owner * seat_source
+  -> ('owner * seat_source, 'reason) result Seq.t
+  -> ('owner * seat, 'reason) result
+
 (** The first source of the list, in order, that gives a seat without
     waiting, with the value the caller paired with it; the same question
     {!take_first_seat} asks before it waits. [None] when every source is

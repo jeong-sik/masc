@@ -439,21 +439,34 @@ let ask_now (owner, source) =
     ask { primary = scheduler; endpoint = None } admission_class None
 ;;
 
-let take_first_seat first rest =
-  let rec ask_rest full = function
-    | [] -> Error (List.rev full)
-    | source :: sources ->
-      (match ask_now source with
-       | Ok taken -> Ok taken
-       | Error full_source -> ask_rest (full_source :: full) sources)
-  in
+(* Resolve and try one endpoint at a time. Only the all-full case needs
+   a wait set. A refusal is an explicit stopping point, distinct from the
+   end of the sources. No resolver runs while a seat is held. *)
+let take_first_seat_until first rest =
   match ask_now first with
-  | Ok taken -> taken
+  | Ok taken -> Ok taken
   | Error first_full ->
-    (match ask_rest [] rest with
-     | Ok taken -> taken
-     | Error rest_full -> wait_for_first_seat first_full rest_full)
+    let rec ask more sources =
+      match sources () with
+      | Seq.Nil -> Ok (wait_for_first_seat first_full (List.rev more))
+      | Seq.Cons (Error reason, _) -> Error reason
+      | Seq.Cons (Ok source, tail) ->
+        match ask_now source with
+        | Ok taken -> Ok taken
+        | Error full -> ask (full :: more) tail
+    in
+    ask [] rest
 ;;
+
+type no_refusal = |
+
+let take_first_seat_seq first rest =
+  match take_first_seat_until first (Seq.map Result.ok rest) with
+  | Ok taken -> taken
+  | Error (_ : no_refusal) -> .
+;;
+
+let take_first_seat first rest = take_first_seat_seq first (List.to_seq rest)
 
 let try_first_seat sources =
   let rec ask = function

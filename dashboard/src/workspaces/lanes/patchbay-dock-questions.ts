@@ -218,7 +218,7 @@ export function PatchbayDockQuestions(props: PatchbayDockQuestionsProps) {
             ${needsOptions(question) && html`
               <p id=${`pb-dockq-${question.fieldId}-empty`} className="pb-dockq-note" role="status">
                 ${question.fieldId === 'schedule_id'
-                  ? '선택할 수 있는 예약이 없습니다. 취소한 뒤 예약의 전달 방식이 ‘Patchbay 예약 신호’인지, 조회 권한이 있는지 확인하세요.'
+                  ? '선택할 수 있는 예약이 없습니다. 취소한 뒤 예약의 전달 방식이 ‘패치베이 예약 신호’인지, 조회 권한이 있는지 확인하세요.'
                   : '필수 항목을 선택할 수 없습니다. 취소한 뒤 연결할 대상을 확인하세요.'}
               </p>
             `}

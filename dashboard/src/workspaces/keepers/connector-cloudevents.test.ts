@@ -254,7 +254,7 @@ it('combines the remembered columns with occurrence time and resets the comparis
   const rows = first.container.querySelectorAll('.ct-row')
   expect(rows[1]?.querySelector('time')?.dateTime).toBe(new Date(0).toISOString())
   expect(rows[1]?.textContent).toContain('최초 수신')
-  expect(rows[1]?.querySelector('.ct-status .ct-settings')?.getAttribute('aria-label')).toBe('Webhook 설정 · studio / orders')
+  expect(rows[1]?.querySelector('.ct-status .ct-settings')?.getAttribute('aria-label')).toBe('웹훅 설정 · studio / orders')
   expect(JSON.parse(window.localStorage.getItem('events')!)).toMatchObject({ ...saved, clock: 'occurred' })
   expect(pane.scrollTop).toBe(0)
   expect(pane.scrollLeft).toBe(0)

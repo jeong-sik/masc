@@ -217,7 +217,7 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
       <div className="kp-card-head">
         <h3 style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-1)' }}>
           <${Webhook} size=${16} aria-hidden="true" />
-          Webhook 자격 증명
+          웹훅 자격 증명
           ${state === 'ready' && connections.length > 0 && (unreadyCount === 0
             ? html`<span className="rack-wh-pill" data-tone="ok">준비됨 ${connections.length}</span>`
             : html`<span className="rack-wh-pill" data-tone="err">승인 필요 ${unreadyCount}</span>`)}
@@ -228,10 +228,10 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
               className="btn-primary"
               data-testid="keeper-webhooks-quick-connect"
               href=${`#${patchbayTriggersPath('wizard', null, keeperName)}`}
-            >+ Webhook 연결</a>
+            >+ 웹훅 연결</a>
           `}
           <${RefreshButton}
-            targetLabel="Webhook 자격 증명"
+            targetLabel="웹훅 자격 증명"
             label="새로고침"
             reading=${state === 'loading'}
             onRefresh=${load}
@@ -240,47 +240,47 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
       </div>
 
       ${state === 'loading' && payload === null && html`
-        <div className="kp-empty" role="status">Webhook 연결 확인 중…</div>
+        <div className="kp-empty" role="status">웹훅 연결 확인 중…</div>
       `}
 
       ${state === 'legacy' && html`
         <p className="kp-roster-sub kp-wrap-text" data-testid="keeper-webhooks-legacy">
-          실행 중인 서버가 Keeper Webhook 조회 API를 아직 노출하지 않습니다. 서버 재시작 후 이 Keeper 전용 Webhook 승인 상태를 확인할 수 있습니다.
+          실행 중인 서버가 Keeper 웹훅 조회 API를 아직 노출하지 않습니다. 서버 재시작 후 이 Keeper 전용 웹훅 승인 상태를 확인할 수 있습니다.
         </p>
       `}
 
       ${state === 'forbidden' && html`
         <p className="kp-roster-sub kp-wrap-text" data-testid="keeper-webhooks-forbidden">
-          이 Keeper의 Webhook 자격 증명은 소유자만 조회하고 승인할 수 있습니다.
+          이 Keeper의 웹훅 자격 증명은 소유자만 조회하고 승인할 수 있습니다.
         </p>
       `}
 
       ${state === 'error' && errorMsg !== null && html`
-        <div className="ap-error" role="alert">Webhook 연결 조회 실패: ${errorMsg}</div>
+        <div className="ap-error" role="alert">웹훅 연결 조회 실패: ${errorMsg}</div>
       `}
 
       ${state === 'ready' && payload !== null && !payload.complete && html`
         <div className="rack-wh-banner" data-tone="warn" role="status">
-          일부 Add-on 선언 파일을 읽지 못해 누락된 Webhook 연결이 있을 수 있습니다.
+          일부 애드온 선언 파일을 읽지 못해 누락된 웹훅 연결이 있을 수 있습니다.
         </div>
       `}
 
       ${state === 'ready' && connections.length === 0 && html`
         <p className="kp-roster-sub kp-wrap-text" data-testid="keeper-webhooks-empty">
-          이 Keeper 전용으로 선언된 Webhook 연결이 아직 없습니다.
+          이 Keeper 전용으로 선언된 웹훅 연결이 아직 없습니다.
           ${showQuickConnect
             ? html`
                 <a
                   href=${`#${patchbayTriggersPath('wizard', null, keeperName)}`}
                   style=${{ color: 'var(--info-fg)', textDecoration: 'underline', marginLeft: '4px', marginRight: '4px' }}
-                >+ Webhook 연결</a>
-                에서 이 Keeper를 수신자로 선택할 수 있습니다. 바로 연결로 만든 Webhook은 설치 모듈에 저장되며 Patchbay에서 관리합니다.
-                <a href="#/lanes/addons" style=${{ color: 'var(--info-fg)', textDecoration: 'underline', marginLeft: '4px' }}>Add-ons</a>에서
+                >+ 웹훅 연결</a>
+                에서 이 Keeper를 수신자로 선택할 수 있습니다. 바로 연결로 만든 웹훅은 설치 모듈에 저장되며 패치베이에서 관리합니다.
+                <a href="#/lanes/addons" style=${{ color: 'var(--info-fg)', textDecoration: 'underline', marginLeft: '4px' }}>애드온</a>에서
                 <span className="mono"> identity = { kind = "keeper", keeper = "${keeperName}" } </span>
                 연결을 선언하면 이 목록에서 서명 키를 승인할 수 있습니다.
               `
             : html`
-                관리자가 Add-ons에서
+                관리자가 애드온에서
                 <span className="mono"> identity = { kind = "keeper", keeper = "${keeperName}" } </span>
                 연결을 선언하면 여기서 서명 키를 승인할 수 있습니다.
               `}
@@ -289,7 +289,7 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
 
       ${state === 'ready' && connections.length > 0 && html`
         <div className="rack-webhooks">
-          <ul className="rack-wh-list" aria-label="Keeper Webhook 연결">
+          <ul className="rack-wh-list" aria-label="Keeper 웹훅 연결">
             ${connections.map((conn) => {
               const rowKey = `${conn.installationId}:${conn.bindingId}`
               const protoInfo = webhookGuide(conn.protocol, conn.direction)

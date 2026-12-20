@@ -474,7 +474,7 @@ describe('AddonWebhooksPanel and KeeperWebhooksCard UI flows', () => {
     )
     const getsBeforeRefresh = calls.filter((c) => c === 'GET /api/v1/keepers/maker/webhooks').length
     await act(async () => {
-      fireEvent.click(view.getByRole('button', { name: /Webhook 자격 증명 새로고침/ }))
+      fireEvent.click(view.getByRole('button', { name: /웹훅 자격 증명 새로고침/ }))
     })
     await vi.waitFor(() =>
       expect(calls.filter((c) => c === 'GET /api/v1/keepers/maker/webhooks').length).toBeGreaterThan(getsBeforeRefresh),

@@ -285,6 +285,7 @@ let test_execute_gate_input_tells_ssh_endpoints_apart () =
     ; connect_timeout_sec = 10
     ; max_concurrent_sessions = 8
     ; env_allowlist = []
+    ; tenant = None
     ; private_home = false
     ; allowed_paths = []
     }

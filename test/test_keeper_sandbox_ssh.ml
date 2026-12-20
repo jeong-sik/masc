@@ -125,6 +125,7 @@ let endpoint : Exec_ssh_endpoint.t =
   ; connect_timeout_sec = 1
   ; max_concurrent_sessions = 2
   ; env_allowlist = [ "LANG"; "PATH" ]
+  ; tenant = None
   ; private_home = false
   ; allowed_paths = []
   }
@@ -532,6 +533,7 @@ remote_endpoint = "build-box"
          ; connect_timeout_sec = 1
          ; max_concurrent_sessions = 2
          ; env_allowlist = [ "LANG" ]
+         ; tenant = None
          ; private_home = false
          ; allowed_paths = []
          });

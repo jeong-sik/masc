@@ -33,6 +33,7 @@ let endpoint fixture : Exec_ssh_endpoint.t =
   ; connect_timeout_sec = 2
   ; max_concurrent_sessions = 4
   ; env_allowlist = [ "FOO"; "PATH" ]
+  ; tenant = None
   ; private_home = false
   ; allowed_paths = []
   }

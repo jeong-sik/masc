@@ -134,6 +134,7 @@ let with_workspace ?(private_home = false) ~response_kind f =
       ; known_hosts_file = default_known_hosts_file ~name:"fixture"
       ; remote_root = "/srv/masc/playground"; connect_timeout_sec = 1
       ; max_concurrent_sessions = 1; env_allowlist = []
+      ; tenant = None
       ; private_home
       ; allowed_paths = [] });
   (match Keeper_approval_queue.install_persistence ~base_path with

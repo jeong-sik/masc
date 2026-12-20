@@ -716,8 +716,9 @@ let install_shim ssh ~privilege (endpoint : Exec_ssh_endpoint.t) shim_path =
       run_inherited install
 ;;
 
-let validate_keeper_name keeper =
+let validate_keeper_name ~tenant ~corporation endpoint keeper =
   let keeper = String.trim keeper in
+  let* _ = effective_keeper_root ~tenant ~corporation endpoint keeper in
   let safe_keeper = Workspace_utils.safe_filename keeper in
   if keeper = "" || keeper = "." || keeper = ".."
      || not (String.equal keeper safe_keeper)
@@ -841,6 +842,15 @@ let run base_path endpoint_name shim_path replace_host_key tenant corporation
       Keeper_sandbox_ssh.resolve_endpoint_name ~base_path ~name:endpoint_name
     in
     let* () = validate_endpoint_for_bootstrap endpoint in
+    let* tenant, corporation =
+      match endpoint.tenant with
+      | None -> Ok (tenant, corporation)
+      | Some configured ->
+        if (Option.is_some tenant && tenant <> Some configured.tenant_id)
+           || (Option.is_some corporation && corporation <> configured.corporation_id)
+        then Error "tenant options conflict with the configured endpoint tenant"
+        else Ok (Some configured.tenant_id, configured.corporation_id)
+    in
     (* Validate all local declarations before writing keys or touching the host. *)
     let* keeper_tokens =
       List.fold_left
@@ -850,7 +860,7 @@ let run base_path endpoint_name shim_path replace_host_key tenant corporation
            | Error _ ->
              Error "--github-token-file must be KEEPER=PATH"
            | Ok (keeper, token_file) ->
-             let* keeper = validate_keeper_name keeper in
+             let* keeper = validate_keeper_name ~tenant ~corporation endpoint keeper in
              let* () = require_regular_file token_file in
              Ok ((keeper, token_file) :: parsed))
         (Ok []) keeper_tokens
@@ -860,18 +870,10 @@ let run base_path endpoint_name shim_path replace_host_key tenant corporation
       List.fold_left
         (fun acc keeper ->
            let* names = acc in
-           let* keeper = validate_keeper_name keeper in
+           let* keeper = validate_keeper_name ~tenant ~corporation endpoint keeper in
            Ok (keeper :: names))
         (Ok (List.map fst keeper_tokens)) keepers
       |> Result.map (List.sort_uniq String.compare)
-    in
-    let* () =
-      List.fold_left
-        (fun acc keeper ->
-           let* () = acc in
-           effective_keeper_root ~tenant ~corporation endpoint keeper
-           |> Result.map (fun _ -> ()))
-        (Ok ()) keepers
     in
     let identity_file =
       if Filename.is_relative endpoint.identity_file
@@ -891,14 +893,35 @@ let run base_path endpoint_name shim_path replace_host_key tenant corporation
       Keeper_sandbox_ssh.create ~base_path ~keeper_name:"bootstrap" ~endpoint ()
     in
     let* privilege = observe_remote_privilege ~tenant ssh endpoint in
+    let* () =
+      match endpoint.tenant, privilege with
+      | Some declared, Remote_user_tenant_space { scope = Tenant_user_space { remote_home; _ }; _ } ->
+        if String.equal declared.remote_home remote_home
+        then Ok ()
+        else Error "tenant_remote_home does not match the remote account home"
+      | Some _, (Remote_user_is_root | Remote_user_uses_sudo
+                | Remote_user_tenant_space { scope = Host_global; _ })
+      | None, _ -> Ok ()
+    in
     let* () = install_shim ssh ~privilege endpoint shim_path in
-    (* --probe alone does not load the shim configuration. Execute the framed
-       endpoint check in host-global mode before creating Keeper workspaces. *)
+    (* --probe reports protocol support. A framed request also checks that the
+       selected shim can load its config and reach the matching endpoint root. *)
     let* () =
       match privilege with
       | Remote_user_is_root | Remote_user_uses_sudo ->
         Keeper_sandbox_remote.check_endpoint_preflight ssh
-      | Remote_user_tenant_space _ -> Ok ()
+      | Remote_user_tenant_space { scope = Host_global; _ } ->
+        Error "tenant installation resolved a host-global layout"
+      | Remote_user_tenant_space { scope = Tenant_user_space { tenant_id; remote_home }; _ } ->
+        let* configured =
+          Exec_ssh_endpoint.make_tenant ~endpoint_name:endpoint.name ~tenant_id ~remote_home
+            ~corporation_id:corporation
+        in
+        let* runtime =
+          Keeper_sandbox_ssh.create ~base_path ~keeper_name:"bootstrap"
+            ~endpoint:{ endpoint with tenant = Some configured } ()
+        in
+        Keeper_sandbox_remote.check_endpoint_preflight runtime
     in
     let* () =
       List.fold_left

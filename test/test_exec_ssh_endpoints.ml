@@ -15,16 +15,17 @@ let contains needle haystack =
 
 (* The name is always quoted so invalid characters exercise the registry's own
    name validation instead of dying earlier as TOML syntax errors. *)
-let endpoint_toml name extra =
+let endpoint_toml ?(remote_root = "/srv/masc/playground") name extra =
   Printf.sprintf
     {|
 [exec.ssh.endpoints."%s"]
 host = "builder.local"
 user = "masc-exec"
-remote_root = "/srv/masc/playground"
+remote_root = "%s"
 %s
 |}
     name
+    remote_root
     extra
 
 let parse_cfg toml = Runtime_toml.parse_string toml
@@ -130,6 +131,7 @@ let test_roundtrip_full_fields () =
       ; connect_timeout_sec = 3
       ; max_concurrent_sessions = 2
       ; env_allowlist = [ "PATH"; "HOME" ]
+      ; tenant = None
       ; private_home = true
       ; allowed_paths = [ "/app"; "/srv/data" ]
       }
@@ -140,6 +142,67 @@ let test_roundtrip_full_fields () =
     let decoded = endpoint_exn cfg "build-box" in
     check bool "full-field roundtrip equal" true
       (Exec_ssh_endpoint.equal endpoint decoded)
+
+let test_tenant_roundtrip () =
+  let parse toml =
+    match parse_cfg toml with
+    | Error errors -> fail (render_errors errors)
+    | Ok cfg -> endpoint_exn cfg "dev"
+  in
+  let declaration =
+    {|tenant_id = "north"
+tenant_remote_home = "/home/fixture"
+tenant_corporation = "research"
+|}
+  in
+  let endpoint = parse (endpoint_toml "dev" declaration) in
+  check string "tenant root" "/srv/masc/playground/tenants/north"
+    (Exec_ssh_endpoint.effective_remote_root endpoint);
+  check string "Keeper parent" "/srv/masc/playground/tenants/north/corps/research/keepers"
+    (Exec_ssh_endpoint.keeper_parent endpoint);
+  check bool "roundtrip preserves tenant" true
+    (Exec_ssh_endpoint.equal endpoint (parse (Exec_ssh_endpoint.to_toml endpoint)));
+  let sibling = {|allowed_paths = ["/srv/masc/playground/tenants/south"]|} in
+  match parse_cfg (endpoint_toml "dev" (declaration ^ sibling)) with
+  | Error errors ->
+    check bool "reject shared playground extension" true
+      (contains "tenant allowed_paths" (render_errors errors))
+  | Ok _ -> fail "tenant endpoint accepted a sibling workspace in allowed_paths"
+
+let test_tenant_allowed_paths_with_trailing_slashes () =
+  let root = "/srv/masc/playground" in
+  let declaration =
+    {|tenant_id = "north"
+tenant_remote_home = "/home/fixture"
+|}
+  in
+  List.iter
+    (fun remote_root ->
+       let parse declaration allowed_path =
+         let extra =
+           declaration ^ Printf.sprintf "allowed_paths = [%S]" allowed_path
+         in
+         parse_cfg (endpoint_toml ~remote_root "dev" extra)
+       in
+       let check_rejected reason allowed_path =
+         match parse declaration allowed_path with
+         | Error errors ->
+           check bool "reports the overlap" true (contains reason (render_errors errors))
+         | Ok _ -> failf "accepted %S for tenant endpoint rooted at %S" allowed_path remote_root
+       in
+       check_rejected "tenant allowed_paths" (root ^ "/tenants/south");
+       check_rejected "ancestor of it" "/srv/masc";
+       check_rejected "ancestor of it" root;
+       (match parse declaration (root ^ "-external") with
+        | Ok _ -> ()
+        | Error errors -> fail (render_errors errors));
+       match parse "" (root ^ "/tenants/south") with
+       | Ok cfg ->
+         let endpoint = endpoint_exn cfg "dev" in
+         check string "host-global root keeps its spelling" remote_root
+           endpoint.Exec_ssh_endpoint.remote_root
+       | Error errors -> fail (render_errors errors))
+    [ root; root ^ "/"; root ^ "///" ]
 
 let test_roundtrip_defaults () =
   let endpoint =
@@ -154,6 +217,7 @@ let test_roundtrip_defaults () =
       ; connect_timeout_sec = default_connect_timeout_sec
       ; max_concurrent_sessions = default_max_concurrent_sessions
       ; env_allowlist = []
+      ; tenant = None
       ; private_home = false
       ; allowed_paths = []
       }
@@ -180,6 +244,7 @@ let test_roundtrip_no_stray_name_field () =
       ; connect_timeout_sec = default_connect_timeout_sec
       ; max_concurrent_sessions = default_max_concurrent_sessions
       ; env_allowlist = []
+      ; tenant = None
       ; private_home = false
       ; allowed_paths = []
       }
@@ -418,6 +483,7 @@ let () =
         ] )
     ; ( "roundtrip"
       , [ test_case "full-field roundtrip" `Quick test_roundtrip_full_fields
+        ; test_case "tenant roundtrip and sibling rejection" `Quick test_tenant_roundtrip
         ; test_case "spec defaults roundtrip" `Quick test_roundtrip_defaults
         ; test_case "private_home is declared or false" `Quick
             test_private_home_is_declared_or_false
@@ -441,5 +507,7 @@ let () =
             test_relative_remote_root_rejected
         ; test_case "port bounds" `Quick test_port_bounds
         ; test_case "allowed_paths parse" `Quick test_allowed_paths_parse
+        ; test_case "tenant allowed_paths overlap with trailing slashes" `Quick
+            test_tenant_allowed_paths_with_trailing_slashes
         ] )
     ]

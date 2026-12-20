@@ -44,6 +44,15 @@ val validate_destination : host:string -> user:string -> (unit, string) result
    [known_hosts_file] resolves the same way — consumers join either form onto
    the workspace base (Phase 1 tasks 6/9 contract). *)
 
+type tenant = private
+  { tenant_id : string
+  ; remote_home : string
+  ; corporation_id : string option
+  ; shim_path : string
+  ; shim_config : string
+  }
+[@@deriving show, eq]
+
 type t =
   { name : string  (** Registry key — the [<name>] in the table header. *)
   ; host : string  (** Remote host (required). *)
@@ -56,7 +65,9 @@ type t =
   ; known_hosts_file : string
     (** Pinned host keys (public; may be committed). Default
         [<base>/.masc/ssh/known_hosts.d/<name>], stored base-relative. *)
-  ; remote_root : string  (** Remote playground root (required). *)
+  ; remote_root : string  (** Base playground root from the declaration. *)
+  ; tenant : tenant option
+      (** Optional user-space shim and tenant workspace namespace. *)
   ; connect_timeout_sec : int
     (** Maps to ssh [ConnectTimeout]. Default {!default_connect_timeout_sec}. *)
   ; max_concurrent_sessions : int
@@ -84,6 +95,16 @@ type t =
         Default [[]]. *)
   }
 [@@deriving show, eq]
+
+val make_tenant :
+  endpoint_name:string ->
+  tenant_id:string ->
+  remote_home:string ->
+  corporation_id:string option ->
+  (tenant, string) result
+
+val effective_remote_root : t -> string
+val keeper_parent : t -> string
 
 val same_account : t -> t -> bool
 (** Whether two registry entries reach one remote account: the same host,

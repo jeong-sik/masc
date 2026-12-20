@@ -22,13 +22,13 @@ function variablesOf(input: RequestInfo | URL, init?: RequestInit): Record<strin
     : (JSON.parse(String(init?.body ?? '{}')) as { variables?: Record<string, unknown> }).variables ?? {}
 }
 
-function activityPage(name: string, next = true, fieldsJson = '{}'): Response {
+function activityPage(name: string, next = true, fieldsJson = '{}', cursor = name): Response {
   return jsonResponse({
     data: {
       mergedActivityConnection: {
         generatedAt: 1_760_000_100, totalLoaded: 2,
         edges: [{
-          cursor: name,
+          cursor,
           node: {
             __typename: 'MergedActivityEntry',
             entryId: name, source: 'CONNECTOR', severity: 'INFO', observedAt: 1_760_000_090,
@@ -36,7 +36,7 @@ function activityPage(name: string, next = true, fieldsJson = '{}'): Response {
             fieldsJson,
           },
         }],
-        pageInfo: { hasNextPage: next, endCursor: name },
+        pageInfo: { hasNextPage: next, endCursor: cursor },
         sourceCounts: [{ source: 'CONNECTOR', count: 2 }],
         degradedSources: ['external_activity:window_truncated'],
       },
@@ -214,14 +214,18 @@ describe('MergedActivityPanel', () => {
     expect(view.queryByTestId('merged-activity-load-more')).toBeNull()
   })
 
-  it('drops an old page after refreshing the same filters', async () => {
+  it.each(['same', 'changed'])('cancels late pages on refresh with a %s cursor', async mode => {
     let reads = 0
     const pending: ((r: Response) => void)[] = []
+    const signals: (AbortSignal | null | undefined)[] = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const vars = variablesOf(input, init)
-      if (vars.after) return new Promise<Response>(resolve => { pending.push(resolve) })
+      if (vars.after) {
+        signals.push(init?.signal)
+        return new Promise<Response>(resolve => { pending.push(resolve) })
+      }
       reads += 1
-      return activityPage('first-' + reads)
+      return activityPage('first-' + reads, true, '{}', mode === 'same' ? 'common' : String(reads))
     })
     const view = renderInShell(h(MergedActivityPanel, {}))
     fireEvent.click(await view.findByTestId('merged-activity-load-more'))
@@ -233,6 +237,7 @@ describe('MergedActivityPanel', () => {
     expect(view.queryByText('row late')).toBeNull()
     expect(view.getAllByTestId('merged-activity-row')).toHaveLength(1)
     expect(view.getByTestId('merged-activity-load-more')).toBeTruthy()
+    expect(signals[0]?.aborted).toBe(true)
   })
 
   it('scopes pagination and counts to the submitted search, Keeper and session', async () => {

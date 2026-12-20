@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
-import { usePaginationFragment, usePreloadedQuery, useQueryLoader, useRelayEnvironment, type PreloadedQuery } from 'react-relay'
+import { useFragment, usePreloadedQuery, useQueryLoader, useRelayEnvironment, type PreloadedQuery } from 'react-relay'
 import { graphql } from 'relay-runtime'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import type { MergedActivityRelayQuery } from '../../__generated__/MergedActivityRelayQuery.graphql'
-import type { MergedActivityRelayNextQuery } from '../../__generated__/MergedActivityRelayNextQuery.graphql'
+import activityNextQuery, { type MergedActivityRelayNextQuery } from '../../__generated__/MergedActivityRelayNextQuery.graphql'
 import type {
   MergedActivityRelay_query$data,
   MergedActivityRelay_query$key,
@@ -87,7 +87,7 @@ type Opening =
   | { readonly kind: 'ready'; readonly queryRef: ActivityQueryRef }
 
 /** One mounted opening owns one filter and its retained first page. Changing
- * filters or reloading unmounts the fragment, including any ongoing loadNext. */
+ * filters or reloading unmounts the fragment, cancelling both network reads. */
 export function useActivityOpening({ source, keeper, search }: ActivityFilter): Opening {
   const environment = useRelayEnvironment()
   const [queryRef, load] = useQueryLoader<MergedActivityRelayQuery>(activityQuery)
@@ -117,13 +117,35 @@ export function useActivityOpening({ source, keeper, search }: ActivityFilter): 
 
 export function useActivityPage(queryRef: ActivityQueryRef) {
   const query = usePreloadedQuery<MergedActivityRelayQuery>(activityQuery, queryRef)
-  const { data, hasNext, loadNext, isLoadingNext } =
-    usePaginationFragment<MergedActivityRelayNextQuery, MergedActivityRelay_query$key>(activityFragment, query)
+  const environment = useRelayEnvironment()
+  const { mergedActivityConnection: connection } = useFragment<MergedActivityRelay_query$key>(activityFragment, query)
+  const [after, setAfter] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+
+  // In react-relay 21.0.1, loadNext's Disposable can be empty. An abandoned
+  // read can then overwrite counts or append to a refreshed page with the
+  // same cursor. Subscribe to Relay's generated query with a cancellable
+  // lifetime. The connection handler still owns merging all the edges.
+  useEffect(() => {
+    if (after === null) return
+    const controller = new AbortController()
+    void fetchRelayQuery<MergedActivityRelayNextQuery>(
+      activityNextQuery,
+      { ...queryRef.variables, after },
+      { environment, signal: controller.signal },
+    ).then(reply => {
+      if (controller.signal.aborted) return
+      setAfter(null)
+      if (!reply.ok) setError(reply.error.message)
+    })
+    return () => controller.abort()
+  }, [after, environment, queryRef])
+
+  const next = connection?.pageInfo.hasNextPage ? connection.pageInfo.endCursor : null
   const loadMore = () => {
-    if (!hasNext || isLoadingNext) return
+    if (next == null || after !== null) return
     setError(null)
-    loadNext(PAGE_SIZE, { onComplete: failure => setError(failure?.message ?? null) })
+    setAfter(next)
   }
-  return { connection: data.mergedActivityConnection, hasNext, loadMore, isLoadingNext, error }
+  return { connection, hasNext: next != null, loadMore, isLoadingNext: after !== null, error }
 }

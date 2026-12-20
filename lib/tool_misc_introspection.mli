@@ -4,7 +4,8 @@ type tool_result = Tool_result.result
 
 val tool_inventory_json : Tool_dispatch.Snapshot.t -> Yojson.Safe.t
 (** Includes every built-in inventory row, including non-public entries.
-    The permissions and route flags come from one registry publication. *)
+    The permissions and route flags come from one registry publication.
+    Reuse only if both the registry and the rendered help are unchanged. *)
 
 val dashboard_tools :
   public_names:(string -> string list) -> Yojson.Safe.t * Tool_unified.t

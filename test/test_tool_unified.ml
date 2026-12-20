@@ -164,6 +164,32 @@ let () =
         ] );
       ( "summary_report",
         [
+          test_case "publication shares only the current inventory" `Quick (fun () ->
+              let open Yojson.Safe.Util in
+              let publish () = Masc.Tool_misc_introspection.dashboard_tools
+                  ~public_names:(fun _ -> []) in
+              let initial, _ = publish () in
+              let name = initial |> member "tools" |> to_list
+                  |> List.find (fun row -> member "visibility" row = `String "default")
+                  |> member "name" |> to_string in
+              let visibility inventory =
+                inventory |> member "tools" |> to_list
+                |> List.find (fun row -> member "name" row = `String name)
+                |> member "visibility" |> to_string in
+              let original = Tool_catalog.metadata name in
+              let set = Tool_catalog.For_testing.register_metadata name in
+              Tool_metrics.clear ();
+              Fun.protect ~finally:(fun () -> set original; Tool_metrics.clear ()) (fun () ->
+                Tool_metrics.record (make_completed ~name ~duration_ms:2.);
+                let same, report = publish () in
+                check bool "retain the inventory through new observations" true (same == initial);
+                check int "usage refreshed" 1 report.total_calls;
+                set { original with visibility = Hidden };
+                let fresh, changed = publish () in
+                check string "old publication is immutable" "default" (visibility same);
+                check string "same-size catalog change is visible" "hidden" (visibility fresh);
+                check int "usage sees the same change" (report.distribution.visible - 1)
+                  changed.distribution.visible));
           test_case "report uses the selected catalog through a visibility change" `Quick (fun () ->
               let name = List.find (fun name -> Tool_catalog.is_visible name)
                   (Masc.Config.all_tool_names ()) in

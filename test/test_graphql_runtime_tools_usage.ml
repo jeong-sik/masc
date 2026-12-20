@@ -698,7 +698,7 @@ let () =
     ; ( "dashboardTools"
       , [ test_case "warming snapshot, ready snapshot, and standalone catalog"
             `Quick test_dashboard_tools_warming_ready_and_standalone
-        ; test_case "reuse only the unchanged parts of an immutable publication"
+        ; test_case "reuse the inventory while rejoining live usage and add-on boundaries"
             `Quick test_catalog_publication_changes
         ; test_case "same-operation aliases and fresh next operation"
             `Quick test_request_aliases

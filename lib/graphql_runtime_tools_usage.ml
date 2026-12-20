@@ -316,13 +316,14 @@ let effective_keeper_surface_of_outcome = function
         ; eks_lane_addon_conflicts
         }
 
-(* Both readers use the same typed join. The only reusable inputs are the
-   immutable inventory and metrics trees from the previous publication.
-   The server attaches live summaries outside those trees on every read. *)
-let previous_part previous key part =
+(* Current server reads always produce a new usage report. Only the
+   inventory can be shared across publications. The new root still owns
+   its summaries and every row must be joined to the new measurements. *)
+let previous_inventory previous inventory =
   match previous with
-  | Some (json, Ok (Tools_ready view)) when Json_decode_fields.member key json == part ->
-      Some view
+  | Some (json, Ok (Tools_ready view))
+    when Json_decode_fields.member "tool_inventory" json == inventory ->
+      Some view.dt_tools
   | Some (_, (Ok (Tools_ready _ | Tools_warming _) | Error _)) | None -> None
 
 let ready_tools ~previous ~generated_at ~volume_gc ~keeper_cleanup inv (usage : Tool_unified.t) =
@@ -334,11 +335,10 @@ let ready_tools ~previous ~generated_at ~volume_gc ~keeper_cleanup inv (usage : 
     else Error "tool usage exceeds the GraphQL Int range"
   in
   let* dt_tools =
-    match previous_part previous "tool_inventory" inv with
-    | Some view when view.dt_usage == usage -> Ok view.dt_tools
-    | Some view ->
+    match previous_inventory previous inv with
+    | Some entries ->
         Ok (List.map (fun entry ->
-          {entry with ti_usage = backend_usage usage entry.ti_backend_tool_name}) view.dt_tools)
+          {entry with ti_usage = backend_usage usage entry.ti_backend_tool_name}) entries)
     | None ->
         let open Json_decode_fields in
         let* () = unique_object "tool inventory" inv in
@@ -376,10 +376,7 @@ let decode_dashboard_tools_json ~previous json =
   else
     let open Json_decode_fields in
     let* usage = required_object_field json "tool_usage" in
-    let* dt_usage = match previous_part previous "tool_usage" usage with
-      | Some view -> Ok view.dt_usage
-      | None -> Tool_unified.of_json usage
-    in
+    let* dt_usage = Tool_unified.of_json usage in
     let* inv = required_object_field json "tool_inventory" in
     let dt_volume_gc_summary =
       summary_of_envelope_obj json

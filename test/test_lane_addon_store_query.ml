@@ -7,8 +7,13 @@ let append_observation store ~instance_id ~seq ~sources output =
   Store.append_observation store ~instance_id ~seq ~sources output
   |> Result.map_error Store.observation_write_error_to_string
 let rec remove path =
-  if Sys.is_directory path then (Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path); Unix.rmdir path)
-  else Sys.remove path
+  match (Unix.lstat path).Unix.st_kind with
+  | Unix.S_DIR ->
+    Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
+    Unix.rmdir path
+  | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK ->
+    Unix.unlink path
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
 let with_store f =
   let root = Filename.temp_dir "lane-query-" "" in
   Fun.protect ~finally:(fun () -> remove root) (fun () -> f root (Store.create ~root))
@@ -467,11 +472,19 @@ let demote_to_flat root dir hash ext =
   let shard_dir = Filename.dirname src in
   (try Unix.rmdir shard_dir with Unix.Unix_error (Unix.ENOTEMPTY, _, _) -> ())
 let is_missing path =
-  Fs_compat.exact_path_kind ~follow:false path = Fs_compat.Exact_missing
+  match Unix.lstat path with
+  | _ -> false
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> true
 let is_regular path =
-  Fs_compat.exact_path_kind ~follow:false path = Fs_compat.Exact_kind Unix.S_REG
+  match (Unix.lstat path).Unix.st_kind with
+  | Unix.S_REG -> true
+  | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK -> false
+  | exception Unix.Unix_error _ -> false
 let is_symlink path =
-  Fs_compat.exact_path_kind ~follow:false path = Fs_compat.Exact_kind Unix.S_LNK
+  match (Unix.lstat path).Unix.st_kind with
+  | Unix.S_LNK -> true
+  | Unix.S_REG | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> false
+  | exception Unix.Unix_error _ -> false
 let minimal_wav () =
   let data = "\000\032\000\224" in
   let b = Buffer.create 48 in

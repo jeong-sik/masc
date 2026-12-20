@@ -1456,85 +1456,58 @@ let deliver_failed_roots ~base_path ~keeper_name =
     partitions
 ;;
 
-(* A Consumed candidate whose partition is not yet Settled is still read when
-   that partition settles; without its row the drain blocks the partition on
-   a membership conflict (#48785). Once its candidate is Consumed a partition
-   only moves toward Settled, so reading the partitions before the candidate
-   prune can keep a row one wake too long, never drop it too soon. A [Failed]
-   partition holds its candidate until the failure is delivered and a
-   [Blocked] one holds it for good, so each keeps the row.
-   A Completed partition whose judgment the candidate refused keeps the row
-   for as long as it stays Completed: the owner walk reads it on every pass. *)
-let open_partition_candidates partitions =
-  List.filter_map
-    (fun (partition : Partition.t) ->
-       match partition.state with
-       | Partition.Ready
-       | Partition.Running _
-       | Partition.Completed _
-       | Partition.Failed _
-       | Partition.Blocked _ -> Some partition.candidate_id
-       | Partition.Settled _ -> None)
-    partitions
-;;
-
 (* The prunes-plus-read body the wake shares, so a test can re-run the
    whole seam while landing an owner settlement in the overlap through
-   [?hook]. The hook fires on the line immediately above the first prune —
-   not earlier: leaving even the cursor read between the hook and the prune
-   lets a refactor move the candidate read below the hook (and above the
-   prunes) while the test stays green, which would pin nothing. Production
-   leaves the hook as no-op. *)
+   [?hook] or [?before_receipt_prune]. The hooks fire immediately above the
+   combined prune — not earlier: leaving even the cursor read between the hook
+   and the prune lets a refactor move the candidate read below the hook (and
+   above the prunes) while the test stays green, which would pin nothing.
+   Production leaves the hooks as no-op. *)
 let prunes_and_read ~base_path ~keeper_name ?hook ?before_receipt_prune () =
   let cursor_ts, cursor_post_id =
     Keeper_registry.get_board_cursor ~base_path keeper_name
   in
   (match hook with Some hook -> hook () | None -> ());
-  (* #41422: drop consumed rows the replay gate can never re-mint before
-     roots are ensured, so a long-lived keeper's candidate ledger stays
-     bounded by its unresolved attention instead of its board history. The
-     cursor is the same coordinate the world-observation scanner replays
-     against; the default (0.0, None) of an unregistered keeper keeps every
-     row. A prune failure must not stop judgment work, so it is observed and
-     retried on the next wake. *)
+  (match before_receipt_prune with Some hook -> hook () | None -> ());
+  (* #41422: drop settled receipts and consumed rows the replay gate can never
+     re-mint before roots are ensured, so a long-lived keeper's ledgers stay
+     bounded by its unresolved attention instead of its board history. Both
+     prunes run together under the partition mutation lock, dropping [Settled]
+     receipts first and retaining every candidate row whose partition row
+     (including any surviving [Settled] receipt) remains on disk so a late
+     [Candidate.record] cannot re-insert [Pending] behind a lingering [Settled]
+     receipt. A prune failure must not stop judgment work, so it is observed
+     and retried on the next wake. *)
   (match
-     let* partitions = Partition.load ~base_path ~keeper_name in
-     Candidate.prune_consumed_behind_cursor
+     Partition.prune_settled_and_consumed_behind_cursor
        ~base_path
        ~keeper_name
-       ~open_partition_candidates:(open_partition_candidates partitions)
        (cursor_ts, cursor_post_id)
    with
-   | Ok 0 -> ()
-   | Ok removed ->
-     Log.Keeper.info
-       "board_attention_candidate_pruned keeper=%s removed=%d"
-       keeper_name
-       removed
-   | Error detail ->
-     Log.Keeper.warn
-       "board_attention_candidate_prune_failed keeper=%s detail=%s"
-       keeper_name
-       detail);
-  (* The settled receipts of consumed candidates go on the same wake, so the
-     partition ledger of a Keeper that never restarts stays bounded too. Like
-     the candidate prune, a failure is observed and retried on the next wake.
-     [?before_receipt_prune] fires on the line immediately above this prune,
-     so a test can land a settlement in the gap a candidate read placed
-     between the two prunes defines. Production leaves it as no-op. *)
-  (match before_receipt_prune with Some hook -> hook () | None -> ());
-  (match Partition.prune_settled_receipts ~base_path ~keeper_name with
-   | Ok 0 -> ()
-   | Ok removed ->
-     Log.Keeper.info
-       "board_attention_settled_receipts_pruned keeper=%s removed=%d"
-       keeper_name
-       removed
    | Error detail ->
      Log.Keeper.warn
        "board_attention_settled_receipt_prune_failed keeper=%s detail=%s"
        keeper_name
-       detail);
+       detail
+   | Ok (receipts_removed, candidate_result) ->
+     if receipts_removed > 0
+     then
+       Log.Keeper.info
+         "board_attention_settled_receipts_pruned keeper=%s removed=%d"
+         keeper_name
+         receipts_removed;
+     (match candidate_result with
+      | Ok 0 -> ()
+      | Ok removed ->
+        Log.Keeper.info
+          "board_attention_candidate_pruned keeper=%s removed=%d"
+          keeper_name
+          removed
+      | Error detail ->
+        Log.Keeper.warn
+          "board_attention_candidate_prune_failed keeper=%s detail=%s"
+          keeper_name
+          detail));
   (* The candidate list is read only after both prunes. A list read before
      them can still hold a candidate that an owner settlement (which runs
      without this lock) consumed meanwhile; once the prune dropped that

@@ -271,16 +271,12 @@ module For_testing : sig
     ?before_receipt_prune:(unit -> unit) ->
     unit ->
     (Keeper_board_attention_candidate.candidate list, string) result
-  (** The wake's two prunes followed by the candidate-list read, as one
-      seam. [?hook] fires immediately before the first prune, so a test can
-      land an owner settlement (which runs without the worker lock) in
-      exactly the gap the read position defines — the prune/settlement
-      overlap of #41506. [?before_receipt_prune] fires immediately before
-      the settled-receipt prune, covering a candidate read that sits between
-      the two prunes: a settlement landed there consumed X while the read
-      between the prunes already ran, so the stale list names X as Judged
-      and minting roots over it raises a fresh Ready root over the settled
-      partition. Production passes no hooks. *)
+  (** The wake's settled-receipt and consumed-candidate prunes (executed
+      together under the partition mutation lock, receipts first) followed by
+      the candidate-list read, as one seam. [?hook] and [?before_receipt_prune]
+      fire immediately before the combined prune, so tests can land an owner
+      settlement before the prunes — the prune/settlement overlaps of #41506.
+      Production passes no hooks. *)
 
   val deliver_failed_roots :
     base_path:string ->

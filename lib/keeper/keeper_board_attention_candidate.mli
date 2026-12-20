@@ -530,9 +530,11 @@ val prune_consumed_behind_cursor :
     compares (signal kind and creation coordinate), so a removed row can never
     be re-minted by replay. Consumed rows ahead of the cursor, rows without a
     replay coordinate (reactions, votes), and every other status stay. A
-    Consumed row named in [open_partition_candidates] also stays: its
-    partition is not yet Settled, and settling or blocking that partition
-    reads the row. A ledger with rejected rows is never rewritten.
+    Consumed row named in [open_partition_candidates] also stays: callers
+    include every surviving partition row (open or not-yet-pruned [Settled]),
+    because settling or blocking reads the row and removing a [Consumed] row
+    while its [Settled] receipt remains lets a late [record] re-insert
+    [Pending] into a mutual pin. A ledger with rejected rows is never rewritten.
     Returns the number of removed rows, [0] when nothing changed. *)
 
 val dirname : string

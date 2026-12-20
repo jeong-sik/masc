@@ -739,9 +739,9 @@ let test_searxng_is_started_only_where_the_workspace_says_it_answers () =
       (List.length (searxng_actions ~url:(Some url) host dir));
     check int (url ^ ": a stopped container is not started for it either") 0
       (List.length (searxng_actions ~url:(Some url) ~container:stopped_searxng host dir)))
-    [ "https://127.0.0.1:8888"; "http://localhost:8888"; "http://192.168.0.10:8888"
+    [ "https://127.0.0.1:8888"; "http://192.168.0.10:8888"
     ; "http://127.0.0.1"; "http://[::1]:8888"; "http://search.example:8888"
-    ; "http://127.0.0.1:8888/searxng" ]
+    ; "http://localhost.example:8888"; "http://127.0.0.1:8888/searxng" ]
 
 let test_a_searxng_address_is_http_on_this_computer_with_a_port () =
   let read url = Option.map (fun (address : P.searxng_address) ->
@@ -750,13 +750,18 @@ let test_a_searxng_address_is_http_on_this_computer_with_a_port () =
     (Some ("127.0.0.1", 8888)) (read "http://127.0.0.1:8888");
   check (option (pair string int)) "the scheme is read without case"
     (Some ("127.0.0.1", 8888)) (read "HTTP://127.0.0.1:8888");
+  check (option (pair string int)) "localhost maps to IPv4 loopback"
+    (Some ("127.0.0.1", 8888)) (read "http://localhost:8888");
+  check (option (pair string int)) "localhost is read without case"
+    (Some ("127.0.0.1", 8888)) (read "http://LOCALHOST:8888/");
   check (option (pair string int)) "any address of the loopback network"
     (Some ("127.0.0.2", 8080)) (read "http://127.0.0.2:8080");
   check (option (pair string int)) "a slash after the port is the root"
     (Some ("127.0.0.1", 8888)) (read "http://127.0.0.1:8888/");
   List.iter (fun (what, url) -> check (option (pair string int)) what None (read url))
     [ "https: the container serves plain HTTP", "https://127.0.0.1:8888"
-    ; "a name, which may resolve to ::1 first", "http://localhost:8888"
+    ; "a domain that starts with localhost", "http://localhost.example:8888"
+    ; "a trailing dot after localhost", "http://localhost.:8888"
     ; "another computer", "http://192.168.0.10:8888"
     ; "no port written out", "http://127.0.0.1"
     ; "port zero cannot publish to the requested address", "http://127.0.0.1:0"

@@ -25,8 +25,8 @@ type searxng_container =
     and its SearXNG port, as far as an action can tell. *)
 type searxng_address = private { host : Ipaddr.V4.t; port : int }
 (** Where a started container is published: an IPv4 loopback address of this
-    computer and a port, both from [web_search.searxng_url]. Made only by
-    {!searxng_address_of_url}. *)
+    computer (with ["localhost"] mapped to [127.0.0.1]) and a port, both from
+    [web_search.searxng_url]. Made only by {!searxng_address_of_url}. *)
 type dependency = Sandbox of Sandbox_readiness.backend | Codex_cli | Claude_cli | Antigravity_cli | Vibe_cli | Kimi_cli
   | Pdf_tools | Presentation_tools of {base_path:string} | Whisper_cli
   | Ego_browser
@@ -102,10 +102,10 @@ val searxng_settings : secret_key:string -> string
 
 val searxng_address_of_url : string -> searxng_address option
 (** [Some] for an [http] URL whose host is an IPv4 loopback address
-    (127.0.0.0/8), that writes its port out and has no path. [None] for any
-    other URL: the container serves plain HTTP at its root, Docker publishes
-    it on this computer only, and the published port is the one the URL
-    names. *)
+    (127.0.0.0/8) or ["localhost"] (case-insensitive, mapped to [127.0.0.1]),
+    that writes its port out and has no path. [None] for any other URL: the
+    container serves plain HTTP at its root, Docker publishes it on this
+    computer only, and the published port is the one the URL names. *)
 
 val searxng_binding_issue : url:string option -> searxng_container -> string option
 (** Explain a missing, mismatched or unreadable binding for a stopped or

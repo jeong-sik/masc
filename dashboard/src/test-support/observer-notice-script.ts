@@ -31,10 +31,16 @@ export type ReadBasis = 'computed' | 'declared'
 /** A server worker whose rebuild announces the notice after the step's own notices. */
 export type NoticeVia = 'shell' | 'tools' | 'telemetry'
 
+/**
+ * A server worker that announces a dataset when what it compares changed: a group lamp
+ * (`patchbay_lamp_watch.ml`), or the cable rows that left a Keeper's queue (`patchbay_cable_line_watch.ml`).
+ */
+export type DatasetVia = 'patchbay_lamp' | 'patchbay_cable_line'
+
 export type ScriptFrame =
   | { readonly kind: 'notice'; readonly topic: string; readonly keeper: string | null; readonly via: NoticeVia | null }
   | { readonly kind: 'raw'; readonly event: Readonly<Record<string, unknown>> }
-  | { readonly kind: 'dataset'; readonly dataset: string; readonly keeper: string | null }
+  | { readonly kind: 'dataset'; readonly dataset: string; readonly keeper: string | null; readonly via: DatasetVia | null }
   | { readonly kind: 'board' }
 
 export type Disruption = 'transport_loss' | 'replay_gap_open' | 'replay_gap_close'
@@ -92,6 +98,14 @@ function parseVia(value: unknown, path: string): NoticeVia | null {
   }
 }
 
+function parseDatasetVia(value: unknown, path: string): DatasetVia | null {
+  switch (value) {
+    case undefined: return null
+    case 'patchbay_lamp': case 'patchbay_cable_line': return value
+    default: return fail(path, `names no announcing watcher: ${String(value)}`)
+  }
+}
+
 function parseFrame(value: unknown, path: string): ScriptFrame {
   const frame = record(value, path)
   switch (frame.kind) {
@@ -112,6 +126,7 @@ function parseFrame(value: unknown, path: string): ScriptFrame {
         kind: 'dataset',
         dataset: text(frame.dataset, `${path}.dataset`),
         keeper: frame.keeper === undefined ? null : text(frame.keeper, `${path}.keeper`),
+        via: parseDatasetVia(frame.via, `${path}.via`),
       }
     case 'board':
       return { kind: 'board' }

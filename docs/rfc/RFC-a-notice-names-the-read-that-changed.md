@@ -266,7 +266,7 @@ related: ["tui-rereads-what-the-notice-names", "health-wire-words-are-one-closed
 2. 서버는 입력과 이름의 짝을 `observations` 한 곳에서 빠짐없이 정한다. 와일드카드 갈래를 쓰지 않는다.
 3. 대시보드는 프레임을 한 곳에서 푼다. 서버 이름마다 답이 바뀌는 읽기를 표에 적는다. 표의 이름이 ATD 와 같은지는 시험이 본다(§4.2).
 4. 알림은 projection 이다. 받았다는 확인(ack), 순서, 재시도 의무를 만들지 않는다. 놓친 알림은 「뒤처졌을 수 있다」 handshake 에서 다시 읽어 메운다. 전송 손실과, handshake 가 이미 말한 틈 프레임에서는 따로 읽지 않는다(§3.3, §4.4).
-5. 새로 저장하는 상태는 없다. 서버 메모리에 비교 기준을 두는 곳이 셋 생긴다. L5 Shell 과 L6 램프는 마지막으로 알린 값을 둔다. L6 케이블 줄 감시는 빠진 줄 모음을 둔다(§3.8). 셋 다 파생 값이다. 서버를 다시 띄우거나 workspace scope 를 다시 설치하면 빈 채로 시작한다. 첫 계산이 한 번 알린다. 케이블 줄 감시는 빠진 줄이 있을 때 알린다. 그 감시를 위해 passage 저장소는 기록 전체의 줄 색인도 프로세스 메모리에 둔다. 이 색인도 날 파일에서 다시 쌓는 파생 값이다(§3.8).
+5. 새로 저장하는 상태는 없다. 서버 메모리에 비교 기준을 두는 곳이 셋 생긴다. L5 Shell 과 L6 램프는 마지막으로 알린 값을 둔다. L6 케이블 줄 감시는 빠진 줄 모음과 대기열을 못 읽은 Keeper 모음을 둔다(§3.8). 셋 다 파생 값이다. 서버를 다시 띄우거나 workspace scope 를 다시 설치하면 빈 채로 시작한다. 첫 계산이 한 번 알린다. 케이블 줄 감시는 빠진 줄이나 못 읽은 대기열이 있을 때 알린다. 그 감시를 위해 passage 저장소는 기록 전체의 줄 색인도 프로세스 메모리에 둔다. 이 색인도 날 파일에서 다시 쌓는 파생 값이다(§3.8).
 6. 이름을 바꾸면 hard cut 이다. 옛 이름을 읽는 reader 를 두지 않는다. 서버와 대시보드 번들은 같은 빌드로 나간다. 열려 있던 옛 탭은 §4.5 가 다룬다.
 
 ### 3.2 층 한눈에
@@ -749,11 +749,13 @@ TUI:
   - `rows` 를 같이 쓰지 않는다. `waiting` 은 부를 때마다 `rows` 를 요청한 날로 바꾼다(`patchbay_passage_store.ml:258-278`). 같이 쓰면 ① 을 읽을 때마다 다른 날이 버려진다. 그러면 감시는 그 뒤 계산마다 모든 날 파일을 처음부터 다시 읽는다.
   - 셋째 칸은 `Days.refresh` 와 줄을 푸는 함수(`patchbay_passage_store.ml:72-75`)를 그대로 쓴다. `lines` 의 꼴과 ① 의 줄 수 읽기는 바뀌지 않는다. 대신 늘어난 바이트를 `lines` 와 따로 한 번 더 읽는다.
   - `delivered_rows` 는 추상 타입이라 줄을 꺼낼 수 없다. 색인을 접는 함수를 `patchbay_passage.mli` 에 더한다.
-- 계산마다 빠진 줄 모음을 만든다. 기준에 없던 줄이 있으면 dataset `patchbay`(W)를 알린다. 어느 입력이 계산을 불렀는지는 가르지 않는다.
+- 계산마다 빠진 줄 모음과 대기열을 못 읽은 Keeper 모음을 만든다. 기준에 없던 줄이 있거나 못 읽은 Keeper 모음이 기준과 다르면 dataset `patchbay`(W)를 알린다. 어느 입력이 계산을 불렀는지는 가르지 않는다.
+  - 못 읽은 Keeper 도 알리는 까닭: ① 은 그 Keeper 를 `unreadQueues` 로 이름 대고 그 케이블의 대기 줄 수를 그리지 않는다(`graphql_patchbay.ml` 의 `lines_unread_queues`). 다시 읽히면 대기 줄 수를 다시 그린다.
   - 알림이 나가면 지금 모음을 기준으로 둔다. 새 줄이 없을 때도 지금 모음을 기준으로 둔다.
   - 지운 날 파일의 줄은 다음 계산이 기준에서 뺀다. 그 전까지 기준에 남은 줄은 「기준에 없던 줄이 있는가」의 답을 바꾸지 않는다.
-  - 대기열을 못 읽은 Keeper(`queues_unread`, `graphql_patchbay.ml:984-989`)는 그 계산에서 기준을 바꾸지 않는다. 모르는 대기열을 빈 대기열로 보지 않는다(`docs/constitution.xml:206-210`).
-  - passage 기록을 못 읽으면(`Error`) 그 계산에서 어느 기준도 바꾸지 않고 알리지 않는다. 대기열을 못 읽을 때와 같은 규칙이다. 다시 읽히는 계산이 그사이 빠진 줄을 알린다.
+  - 대기열을 못 읽은 Keeper(`queues_unread`)의 줄은 빠진 줄로도 남은 줄로도 세지 않는다. 모르는 대기열을 빈 대기열로 보지 않는다(`docs/constitution.xml:206-210`). 그 Keeper 는 못 읽게 될 때와 다시 읽힐 때 모음이 바뀌어 한 번씩 알린다. 그래서 그 Keeper 의 옛 기준을 붙들지 않는다.
+  - 계산을 깨우는 입력은 대기열 커밋뿐이다. 커밋 없이 읽기 가능 여부가 바뀌면(registry 를 떠난 Keeper 의 durable 대기열을 못 읽음) 다음 대기열 커밋 때 알린다.
+  - passage 기록을 못 읽으면(`Error`) 그 계산에서 어느 기준도 바꾸지 않고 알리지 않는다. 다시 읽히는 계산이 그사이 빠진 줄을 알린다.
     - 구현은 이 계산을 실패로 끝낸다. 일꾼이 backoff 로 다시 계산한다(`Proactive_refresh.start_on_change`). 그래서 입력이 더 오지 않아도 다시 읽힌다.
 - 그래서 줄이 들어올 때는 라우팅만 알린다. 새 줄은 아직 대기열에 있어 모음이 그대로다. 케이블 줄이 아닌 줄이 들고 나도 모음은 그대로다.
 - 패널 fork 가 바로 가져간 줄은 대기열에 들지 않는다(`patchbay_runtime.ml:884-901`). 이 길은 직접 받은 webhook 이 `Wake_now`·`Wake_steer` 이고 사건이 하나일 때뿐이다(`:882-889`). 그 passage 줄도 `Delivered` 라, 감시는 다음 계산에서 이 줄을 빠진 줄로 보고 한 번 알린다. ① 이 같은 답을 한 번 더 읽을 뿐 놓치는 갱신은 없다. 대기열에 들었다 빠진 줄과 이 줄은 계산하는 때의 상태로 가를 수 없다.
@@ -817,7 +819,7 @@ TUI:
 - OCaml 시험(넣는 단계): 줄이 들어올 때 감시는 알리지 않는다. 감시 계산을 passage 줄 앞에 돌려도 뒤에 돌려도 같다.
 - OCaml 시험(쓰기 순서): 줄을 대기열에 넣고, passage 줄을 적기 전에 뺀다. passage 줄을 적은 뒤 ① 의 질의를 돌리면 그 케이블의 대기 줄 수는 0 이다. 라우팅 알림 뒤의 읽기가 이미 맞다는 뜻이다. 감시의 알림 수는 단언하지 않는다.
 - OCaml 시험: 같은 Keeper 의 대기열에 케이블 줄이 아닌 줄이 들고 나면 `patchbay` 가 나가지 않는다. 운영자 취소로 빼도 같다(`keeper_registry_event_queue.ml:814-827`).
-- OCaml 시험: 대기열을 못 읽은 Keeper 는 기준이 그대로다. 다시 읽히는 계산에서 그사이 빠진 줄을 알린다.
+- OCaml 시험: 대기열을 못 읽게 될 때와 다시 읽힐 때 한 번씩 알린다. 못 읽은 대기열을 빈 대기열로 읽는 코드는 다시 읽힐 때 알리지 않아 실패한다. 그 알림이 실패하면 다음 계산이 보낸다.
 - OCaml 시험: passage 기록을 못 읽은 계산은 알리지 않고 기준도 그대로다. 다시 읽히는 계산에서 그사이 빠진 줄을 알린다.
 - 비교 함수 시험: 기준의 줄 하나가 사라지고(날 파일 삭제) 새로 줄 하나가 빠지면 알린다.
 - 먼저 실패하는 시험(OCaml, 서버 3): passage 날 파일을 지우면 `patchbay` 가 한 번 나간다. 지금은 0번이다(`server_runtime_startup_maintenance.ml:50-62`).
@@ -1031,6 +1033,7 @@ turn 은 반만 있다.
   - `direct_commit` 은 그 생산자가 부르는 이름을 2번 칸과 그대로 견준다.
   - 날 사건의 프레임은 그 사건이 다리를 지나는지로 정한다. Workspace 사건은 다리의 판정 함수에 묻는다(`observer_event_visible_to`, `server_account_dashboard_bridge.ml:137-164`).
   - 조건이 붙은 단계는 L5·L6 의 비교 함수로 본다.
+  - 감시가 내는 프레임은 손으로 적고 `via` 를 붙인다. Shell·도구·telemetry 일꾼의 알림(`via: shell`·`tools`·`telemetry`)과, 램프·케이블 줄 감시의 dataset `patchbay`(`via: patchbay_lamp`·`patchbay_cable_line`)다. 감시는 비교 값이 바뀐 때만 알리고, 이 시험은 감시를 띄우지 않는다. 그래서 `via` 프레임은 1번 칸에서 끌어내지 않는다. 시험은 그 감시가 내는 이름과 범위인지만 본다. 그 알림이 대신하는 답이 바뀌는지는 아래 계산이 본다.
 - 대시보드 하네스가 2번·3번 칸을 쓴다(§5.3).
 - 같은 꼴의 선례가 있다. `test/fixtures/connector-input-formats.json` 을 OCaml(`test/keeper_mcp_form_cases.ml:93`)과 대시보드(`dashboard/src/workspaces/keepers/connector-input.test.ts:71-78`)가 함께 읽는다. OCaml 시험이 `dashboard/` 아래 파일을 읽는 선례도 있다(`test/test_graphql_query_limits.ml:360-380`).
 
@@ -1056,7 +1059,7 @@ turn 은 반만 있다.
 | ③ 도구 승인 | `computed` | L1 의 둘째 PR | 시험이 승인 대기를 만들고 끝낸다(`test/test_graphql_keeper_tool_approvals.ml:33-58`) |
 | ④ Gate 대기열 | `computed` | L1 의 둘째 PR | 시험이 대기열에 올리고(`test/test_graphql_dashboard_gate.ml:318`) 결정을 감사에 적는다(`:565`). `waitingSec` 는 시각 칸이다 |
 | ⑤ Pulse Keepers | `computed` | L1 의 둘째 PR | 시험 registry 에 Keeper 를 올리고(`Keeper_registry.For_testing.register`, `test/test_patchbay_runtime.ml:171-182`) turn 을 열고 닫는다(`keeper_registry.mli:260`, `:350`). 질의 선례는 `test/test_graphql_keepers.ml:107-112` 의 `exec_ok` 다 |
-| ① 패치베이 | `computed` | L6 의 서버 PR | 라우팅과 대기열 정리를 시험 작업 공간에서 한다(`test/test_patchbay_runtime.ml:194-221`). 램프 단계는 서버 1, 케이블 줄 단계는 서버 2, 날 파일 단계는 서버 3 의 PR 이 넣는다. 그 PR 의 감시 시험과 준비가 같다. 그 전까지 ① 은 `declared` 다 |
+| ① 패치베이 | `computed` | L6 대시보드 앞의 서버 PR | 시험 작업 공간이 k1 만 든 그룹과 k2 로 가는 케이블을 선언한다(`test/observer_notice_computed.ml` 의 `declare_patchbay`). 램프 단계는 Phase 를 옮기고, 케이블 줄 단계는 라우팅(`Patchbay_runtime.emit_trigger`), turn 의 줄 정산(`terminalize_pending_turn_completed_result`), 운영자 취소를 실제로 한다. 서버 1·2 의 PR 은 감시 시험만 넣고 이 계산은 넣지 않았다. 날 파일 단계는 각본에 없다 |
 | ② 디스크 | `declared` | 없음 | 답이 파일 시스템 probe 에서 온다(`keeper_disk_pressure.ml:224-236`). 시험이 디스크 단계를 골라 바꿀 길이 resolver 쪽에 없다. 디스크 관찰자는 `read` 를 인자로 받지만(`host_disk_observer.mli:22-30`) resolver 는 그것을 거치지 않는다. 그래서 디스크 단계는 0번 칸이 비고, 1번·2번 칸은 위의 이름 시험만 본다. 계산 시험은 ② 의 질의를 돌리지 않는다. L4 전의 답에는 바이트가 있어 시험 기계의 디스크 쓰기로도 바뀐다(§3.6) |
 
 계산을 넣는 때: 읽기의 계산은 그 읽기의 알림을 처음 끊는 PR 보다 먼저 main 에 들어간다(처음 끊는 층은 §5.5 의 층별 표).
@@ -1104,7 +1107,7 @@ CI 에 남는 빈칸: 서버 `observations` 만 바꾸고 대시보드를 건드
   - 답이 같은 Shell 재빌드
 - **S1 바쁜 1분**: 읽기마다 답을 바꾸는 단계가 정해진 수만큼 있다. 예:
   - 도구 승인 대기 변경 둘(③)
-  - Gate 대기열 등록 하나와 결정 하나(④)
+  - Gate 대기열 등록 하나와 결정 하나(④). 결정은 구성원 `k1` 의 대기열에 답 줄을 넣어, 다음 tick 에 turn 이 열릴 `k1` 의 램프를 BUSY 로 바꾼다(①).
   - 디스크 단계 변경 하나(②)
   - 구성원 램프 변경 둘(①, 그 Keeper 의 행도 바뀌므로 ⑤)
   - 케이블이 `k2` 의 대기열에 줄을 넣는다(①). 라우팅만 알린다(§3.8). S0 의 짝과 같은 Keeper 다.
@@ -1118,7 +1121,7 @@ CI 에 남는 빈칸: 서버 `observations` 만 바꾸고 대시보드를 건드
 - S0 과 S1 의 취소 단계는 짝이다. 같은 Keeper 의 대기열에서 운영자 취소로 줄 하나가 빠진다. 케이블 줄이면 ① 이 바뀌고 아니면 바뀌지 않는다. turn 없이 빼므로 ⑤ 는 둘 다 그대로다. 하네스와 서버가 둘을 가르는지 본다. 이 짝이 S0 에 있어야 「S0 은 다섯 읽기의 답을 바꾸지 않는다」는 정의가 지켜진다.
 - **S2 끊김**: S1 가운데에 둘을 넣는다.
   - 전송 손실(`eof`) 한 번과 그 뒤 다시 연결.
-  - replay gap 한 번. `resumed-after-gap` handshake 와 `replay_gap` 프레임이다(§2.5). 이 틈 동안 `k2` 의 turn 이 케이블 줄을 하나 더 가져간다(①, ⑤).
+  - replay gap 한 번. `resumed-after-gap` handshake 와 `replay_gap` 프레임이다(§2.5). 이 틈 동안 케이블이 `k2` 에 줄을 하나 넣고(①), `k2` 의 turn 이 그 줄을 가져간다(①, ⑤).
 
 ### 5.5 목표
 

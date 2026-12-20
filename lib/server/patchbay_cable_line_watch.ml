@@ -74,9 +74,9 @@ let read ~masc_root ~now ~queue =
            rows
            { gone = String_map.empty; unread = String_set.empty })
 
-type t = { mutable baseline : String_set.t String_map.t }
+type t = { mutable baseline : reading option }
 
-let create () = { baseline = String_map.empty }
+let create () = { baseline = Some { gone = String_map.empty; unread = String_set.empty } }
 
 let has_new_row baseline reading =
   String_map.exists
@@ -86,31 +86,30 @@ let has_new_row baseline reading =
       | None -> not (String_set.is_empty ids))
     reading.gone
 
-(* A Keeper whose queue was read takes this reading's rows; one whose queue
-   was not read keeps its baseline; one no cable row names drops out. *)
-let next_baseline baseline reading =
-  String_set.fold
-    (fun keeper next ->
-      match String_map.find_opt keeper baseline with
-      | Some held -> String_map.add keeper held next
-      | None -> next)
-    reading.unread reading.gone
+(* The patchbay draws the Keepers whose queue it could not read, so a change
+   in them is news too. A queue read again after it was not read also draws
+   its rows again; that change announces whatever its rows. *)
+let is_news baseline reading =
+  match baseline with
+  | None -> true
+  | Some last ->
+      has_new_row last.gone reading
+      || not (String_set.equal last.unread reading.unread)
 
 let offer t reading ~announce : Last_announced.outcome =
-  let next = next_baseline t.baseline reading in
-  if has_new_row t.baseline reading then begin
+  if is_news t.baseline reading then begin
     (* As [Last_announced.offer]: until the notice is out, there is no
        baseline, so a notice that does not go out goes out with the next
        computation. *)
-    t.baseline <- String_map.empty;
+    t.baseline <- None;
     match announce () with
     | Ok () ->
-        t.baseline <- next;
+        t.baseline <- Some reading;
         Last_announced.Announced
     | Error exn -> Last_announced.Not_sent exn
   end
   else begin
-    t.baseline <- next;
+    t.baseline <- Some reading;
     Last_announced.Unchanged
   end
 

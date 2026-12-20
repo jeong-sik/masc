@@ -14,7 +14,10 @@
 
     Of the observers the server installs at boot ([Server_runtime_bootstrap]),
     only the event queue's is here. What the health snapshot, the Patchbay
-    runtime and the activity capture announce on their own is not seen. *)
+    runtime's hooks and the activity capture announce on their own is not
+    seen; routing a step calls itself is. The patchbay watchers are not here
+    either: the script declares their notices (a dataset frame with [via]).
+    This test shows the patchbay answer they stand for moves. *)
 
 open Alcotest
 open Masc
@@ -45,7 +48,8 @@ let enqueue_plain_line { config; _ } keeper =
     (plain_line ())
   |> ok (keeper ^ "'s queue") Fun.id
 
-let cancel_plain_line { config; _ } keeper =
+(* The operator cancels the one line the queue holds, a plain line or a cable's. *)
+let cancel_the_line { config; _ } keeper =
   let base_path = config.base_path in
   match
     Keeper_registry_event_queue.pending_selections_result ~base_path keeper
@@ -55,7 +59,7 @@ let cancel_plain_line { config; _ } keeper =
       let cancellation : Keeper_registry_event_queue.accepted_cancellation =
         { source = line.source
         ; source_incarnation = line.admitted_revision
-        ; operator_operation_id = "cancel-plain-line"
+        ; operator_operation_id = "cancel-the-line"
         ; reason = "the operator cancels the line"
         }
       in
@@ -120,6 +124,64 @@ let resolve_gate_request { config; _ } keeper =
           : Keeper_approval_queue_result.resolution_result)
   | requests -> failf "the Gate holds %d requests, not one of %s" (List.length requests) keeper
 
+(* The script's patchbay ({!declare_patchbay}): k1 is the only member of a group,
+   so its phase moves a lamp; one cable carries a submitted Task to k2. k3's
+   turns are a bystander's. *)
+let lamp_group = "lamps"
+let group_members = [ "k1" ]
+let cable_receiver = "k2"
+
+(* Routing delivers a row to [keeper] through the cable, as a submitted Task
+   sends it. The step names the event. *)
+let deliver_cable_line { config; _ } ~event_id keeper =
+  if not (String.equal keeper cable_receiver) then
+    failf "the cable delivers to %s, not to %s" cable_receiver keeper;
+  let envelope : Patchbay_signal.trigger_envelope =
+    { event_id
+    ; source = Patchbay_first_class.Mod_tasks
+    ; subject_key = "task-" ^ event_id
+    ; fact = Patchbay_signal.Task_submitted
+    ; refs =
+        [ { Patchbay_first_class.kind = Patchbay_first_class.Task_ref
+          ; id = "task-" ^ event_id
+          ; revision_digest = "rev-1"
+          }
+        ]
+    ; actor = Some "submitter"
+    }
+  in
+  let held () =
+    Keeper_registry_event_queue.pending_selections_result ~base_path:config.base_path keeper
+    |> ok (keeper ^ "'s queue") Fun.id |> List.length
+  in
+  let before = held () in
+  check int (keeper ^ " is woken by the one cable") 1
+    (List.length (Patchbay_runtime.emit_trigger ~config ~now:(Time_compat.now ()) envelope));
+  check int (keeper ^ "'s queue holds the cable's row") (before + 1) (held ())
+
+(* A successful turn settles the one row it was given. *)
+let take_the_line { config; _ } keeper =
+  let base_path = config.base_path in
+  match
+    Keeper_registry_event_queue.pending_selections_result ~base_path keeper
+    |> ok (keeper ^ "'s queue") Fun.id
+  with
+  | [ selection ] -> (
+      match
+        Keeper_registry_event_queue.terminalize_pending_turn_completed_result ~base_path keeper
+          ~applied_at:(Time_compat.now ()) ~selection
+        |> ok (keeper ^ "'s turn completion") Fun.id
+      with
+      | Keeper_registry_event_queue.Turn_source_acked (Keeper_registry_event_queue.Acked _) -> ()
+      | Keeper_registry_event_queue.Turn_source_acked
+          (Keeper_registry_event_queue.Already_acked _)
+      | Keeper_registry_event_queue.Turn_selection_withdrawn ->
+          failf "%s's turn did not take its line" keeper
+      | Keeper_registry_event_queue.Turn_source_acked
+          (Keeper_registry_event_queue.Ack_committed_followup_failed { detail; _ }) ->
+          failf "%s's turn took its line, then: %s" keeper detail)
+  | lines -> failf "%s holds %d lines, not one to take" keeper (List.length lines)
+
 let change_phase { config; _ } keeper ~from ~into =
   let event =
     match into with
@@ -141,12 +203,13 @@ let change_phase { config; _ } keeper ~from ~into =
    would call a model. What they make is checked against this copy of the cycle,
    not the cycle. The turn record and the metrics row a real turn writes are not
    made, and the scripts leave them out. *)
-let run_turn { config; owners; _ } keeper =
+let run_turn ?(while_running = ignore) { config; owners; _ } keeper =
   let base_path = config.base_path in
   let turn () =
     let observation_token = Keeper_turn_observation_token.fresh () in
     Keeper_registry.mark_turn_started ~observation_token ~base_path
       ~wake:Keeper_registry_types.Proactive_tick ~turn_id:1 keeper;
+    while_running ();
     Keeper_registry.mark_turn_finished ~observation_token ~base_path keeper;
     Keeper_turn_pulse.record ~base_path ~keeper_name:keeper ~at:(Time_compat.now ())
       ~cause:Keeper_turn_pulse.Scheduled Keeper_turn_pulse.Turn_ok;
@@ -167,7 +230,8 @@ let perform workspace step =
   let keeper = field_text change "keeper" in
   match field_text change "do" with
   | "queue_enqueue_plain" -> enqueue_plain_line workspace keeper
-  | "queue_cancel_by_operator" -> cancel_plain_line workspace keeper
+  | "queue_cancel_by_operator" -> cancel_the_line workspace keeper
+  | "cable_deliver" -> deliver_cable_line workspace ~event_id:(step_id step) keeper
   | "tool_approval_await" -> open_approval_wait workspace keeper
   | "tool_approval_settle" -> settle_approval_wait workspace keeper
   | "gate_submit" -> submit_gate_request workspace keeper
@@ -176,6 +240,8 @@ let perform workspace step =
       change_phase workspace keeper ~from:(field_text change "from")
         ~into:(field_text change "to")
   | "turn" -> run_turn workspace keeper
+  | "turn_takes_line" ->
+      run_turn ~while_running:(fun () -> take_the_line workspace keeper) workspace keeper
   | other -> failf "%s: no change %s in this test" (step_id step) other
 
 (* {2 What came out} *)
@@ -233,6 +299,11 @@ let computed_reads =
     ; operation = "PulseDataKeepersQuery"
     ; variables = `Assoc [ "fresh", `Bool true ]
     ; clock_fields = [ "runtimePathRest"; "candleBalanceMilli" ]
+    }
+  ; { name = "patchbay"
+    ; operation = "PatchbayRelayQuery"
+    ; variables = `Assoc []
+    ; clock_fields = []
     }
   ]
 
@@ -381,8 +452,9 @@ max-concurrent = 1
 |}
 
 (* The row of a manual Keeper gives one reason for its quiet; another's reason
-   moves with the clock ([Keeper_status_runtime.classify_keeper_quiet_reason]). *)
-let keeper_toml =
+   moves with the clock ([Keeper_status_runtime.classify_keeper_quiet_reason]).
+   A member names its group. *)
+let keeper_toml name =
   {|
 [keeper]
 activation_mode = "manual"
@@ -390,6 +462,34 @@ sandbox_profile = "docker"
 sandbox_image = "base"
 instructions = "Test keeper."
 |}
+  ^ if List.mem name group_members then Printf.sprintf "group = %S\n" lamp_group else ""
+
+let group_toml = {|
+[group]
+name = "Lamps"
+description = ""
+instructions = ""
+goals = []
+|}
+
+let cable_patch_toml =
+  Printf.sprintf
+    {|
+[patch]
+name = "Cable line"
+description = ""
+enabled = true
+operator_authority = false
+
+[[cables]]
+id = "c-line"
+from = "domain:tasks.out.task_submitted"
+to = "keeper:%s.in.inbox"
+wake = "carry"
+when = "any"
+exclude_actor = false
+|}
+    cable_receiver
 
 let write_file path text =
   Fs_compat.mkdir_p (Filename.dirname path);
@@ -398,7 +498,8 @@ let write_file path text =
 (* A declared and running Keeper with its own Owner. *)
 let start_keeper ~sw ~(config : Workspace.config) name =
   let base_path = config.base_path in
-  write_file (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path name) keeper_toml;
+  write_file (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path name)
+    (keeper_toml name);
   let meta =
     Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String name ])
     |> ok (name ^ "'s meta") Fun.id
@@ -417,6 +518,13 @@ let start_keeper ~sw ~(config : Workspace.config) name =
   in
   name, owner
 
+(* The group and the cable, written before any Keeper starts. *)
+let declare_patchbay ~base_path =
+  let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path in
+  let in_root dir file = Filename.concat (Filename.concat config_root dir) file in
+  write_file (in_root "groups" (lamp_group ^ ".toml")) group_toml;
+  write_file (in_root "patches" "cable-line.toml") cable_patch_toml
+
 let with_workspace ~keepers f =
   let base_path = Unix.realpath (Masc_test_deps.setup_test_workspace ()) in
   Fun.protect ~finally:(fun () -> Masc_test_deps.cleanup_test_workspace base_path)
@@ -430,6 +538,7 @@ let with_workspace ~keepers f =
   Runtime.init_default ~config_path:runtime_path |> ok "the runtime catalog" Fun.id;
   let config = Workspace.default_config base_path in
   ignore (Workspace.init config ~agent_name:None : string);
+  declare_patchbay ~base_path;
   ignore
     (Keeper_approval_queue.install_persistence ~base_path
      |> ok "the Gate store" Keeper_approval_queue_result.install_error_to_string

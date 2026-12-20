@@ -1,0 +1,13 @@
+(include_subdirs no)
+
+;; Multi-tenant RemoteSSH layout planner, workspace-scoped Firecracker MicroVM
+;; volume naming, and strict sandbox tier selector (RemoteSSH -> MicroVM ->
+;; Docker last). Pure OCaml: zero network, filesystem or clock effects.
+
+(library
+ (name sandbox_tenancy)
+ (public_name masc.sandbox_tenancy)
+ (wrapped true)
+ (flags
+  (:standard -w +4 -w +33 -w +37))
+ (libraries yojson))

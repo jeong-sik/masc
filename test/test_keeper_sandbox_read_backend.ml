@@ -4048,32 +4048,71 @@ let test_fifo_is_refused_without_blocking () =
         Alcotest.(check string) "no byte" "" out)
       [ fifo; link ])
 
-(* A browser upload reads its file in [od] chunks through the same confined
-   open, so a link out of the tree uploads nothing. *)
-let test_browser_upload_chunk_refuses_the_outside_link () =
-  require_proc_fd ();
-  with_symlink_sandbox (fun ~sandbox ~outside ->
-    let link = Filename.concat sandbox "link-out" in
-    Unix.symlink (Filename.concat outside "secret.txt") link;
-    let run path =
-      let argv =
-        Masc.Keeper_browser_upload.chunk_argv
-          ~confined:{ Keeper_sandbox_read_backend.root = sandbox; path }
-          ~offset:0 ~count:64
-      in
-      let ic = Unix.open_process_args_in (List.hd argv) (Array.of_list argv) in
-      let out = In_channel.input_all ic in
-      (Unix.close_process_in ic, out)
-    in
-    let status, out = run link in
-    Alcotest.(check bool) "the outside-root exit" true
-      (status = refusal_exit Keeper_sandbox_read_backend.Outside_root);
-    Alcotest.(check string) "no outside byte" "" out;
-    match run (Filename.concat sandbox "inside.txt") with
-    | Unix.WEXITED 0, out ->
-      Alcotest.(check bool) "the inside file is read as hex" true
-        (String_util.contains_substring out "69 6e")
-    | _, out -> Alcotest.fail ("inside upload chunk failed: " ^ out))
+let upload_limit_probe () =
+  Sys.set_signal Sys.sigxfsz Sys.Signal_default;
+  let module Lease = Browser_lane.Upload_lease in
+  let files = ["item", fun () -> Ok (String.make 1025 'x')] in
+  match Lease.with_staged_files ~files (fun _ -> ()) with
+  | Error (Lease.Snapshot_failed _) -> exit 0
+  | Error (Lease.Read_failed _) | Ok () -> exit 3
+
+let test_upload_limits_before_handoff () =
+  let module Lease = Browser_lane.Upload_lease in
+  let files = ["big", fun () -> Ok (String.make (Lease.max_file_bytes + 1) 'x')] in
+  (match Lease.with_staged_files ~files (fun _ -> Alcotest.fail "oversize handoff") with
+   | Error (Lease.Snapshot_failed _) -> ()
+   | Error (Lease.Read_failed _) | Ok _ -> Alcotest.fail "stager must check the per-file limit");
+  let argv = [| "bash"; "-c"; {|set +o posix && builtin ulimit -S -f 1 && exec "$1" --upload-limit-probe|}
+              ; "probe"; Unix.realpath Sys.executable_name |] in
+  let pid = Unix.create_process "/bin/bash" argv Unix.stdin Unix.stdout Unix.stderr in
+  let rec reap () =
+    match Unix.waitpid [] pid with
+    | _, status -> status
+    | exception Unix.Unix_error (Unix.EINTR, _, _) -> reap ()
+  in
+  let status = reap () in
+  Alcotest.(check bool) ("file limit: " ^ Process_exit_text.label status)
+    true (status = Unix.WEXITED 0)
+
+let test_upload_reads_one_binary_snapshot () =
+  let module Upload = Masc.Keeper_browser_upload in
+  let base, config, meta = setup_config "acme-sandbox" in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+  Masc_test_deps.write_sandbox_image_catalog ~base_path:base [ ("base", "alpine:test") ];
+  let meta = { meta with sandbox_image = Some "base" } in
+  let host_root = Keeper_sandbox.host_root_abs_of_meta ~config meta in
+  ensure_dir host_root;
+  write_file (Filename.concat host_root "snapshot.bin") "not the sandbox response";
+  let source = Filename.concat base "response" in
+  let calls = Filename.concat base "calls" in
+  let script = Printf.sprintf {|#!/bin/sh
+case "$1" in
+  info|image) printf '[]\n';;
+  run) printf x >> %s; cat %s;;
+  *) exit 2;;
+esac
+|} (Filename.quote calls) (Filename.quote source) in
+  with_fake_docker script @@ fun () ->
+  let stage callback =
+    Upload.with_staged_paths ~config ~meta ~paths:[ "snapshot.bin" ] callback
+  in
+  let bytes = String.init (Common.max_process_capture_head_bytes
+      + Common.max_process_capture_tail_bytes + 1) (fun i -> Char.chr (i land 255)) in
+  write_file source bytes;
+  (match stage (function
+     | [ path ] ->
+       Alcotest.(check string) "basename" "snapshot.bin" (Filename.basename path);
+       Alcotest.(check bool) "every sandbox byte" true (String.equal bytes (read_file path));
+       path
+     | _ -> Alcotest.fail "expected one upload") with
+   | Ok path -> Alcotest.(check bool) "snapshot released" false (Sys.file_exists path)
+   | Error (Upload.Path_refused refusal) -> Alcotest.fail refusal.message
+   | Error (Upload.Staging_failed detail | Upload.File_too_large detail) -> Alcotest.fail detail);
+  Alcotest.(check int) "one backend read" 1 (String.length (read_file calls));
+  Unix.truncate source (Upload.max_file_bytes + 1);
+  (match stage (fun _ -> Alcotest.fail "oversized upload reached browser") with
+   | Error (Upload.File_too_large _) -> ()
+   | Error _ | Ok _ -> Alcotest.fail "missing upload size refusal")
 
 (* Every reader shares the open: the byte prefix and the whole-file read
    refuse the same link. *)
@@ -4212,8 +4251,6 @@ let run_tests ~clock ~fs ~net ~restore () =
             test_open_failure_is_open_failed;
           Alcotest.test_case "a FIFO is refused without blocking" `Quick
             test_fifo_is_refused_without_blocking;
-          Alcotest.test_case "a browser upload chunk refuses the outside link" `Quick
-            test_browser_upload_chunk_refuses_the_outside_link;
           Alcotest.test_case "every reader refuses the outside link" `Quick
             test_every_reader_refuses_the_outside_link;
           Alcotest.test_case "reaches lines past the old 200,000-byte prefix" `Quick
@@ -4225,6 +4262,10 @@ let run_tests ~clock ~fs ~net ~restore () =
           Alcotest.test_case "directory exits with its own code" `Quick
             test_read_window_directory_fails;
         ] );
+      ( "browser staging", [Alcotest.test_case "one confined read stages exact binary bytes" `Quick
+          test_upload_reads_one_binary_snapshot;
+        Alcotest.test_case "the stager refuses inherited and per-file limits" `Quick
+          test_upload_limits_before_handoff] );
       ( "search streams", [Alcotest.test_case "turn reports only the requested stream" `Quick
           test_turn_search_streams] );
       ( "raw_prefix", [Alcotest.test_case "command bounded before binary transport" `Quick
@@ -4431,6 +4472,7 @@ let run_tests ~clock ~fs ~net ~restore () =
     ]
 
 let () =
+  if Sys.argv = [| Sys.argv.(0); "--upload-limit-probe" |] then upload_limit_probe ();
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   let clock = Eio.Stdenv.clock env in

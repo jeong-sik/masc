@@ -6549,7 +6549,7 @@ type Query {
   configSchema(keeper: String, target: String!): ConfigSchemaResult!
   taskInspection(taskId: String!): TaskInspectionResult!
   laneAddonWebhookReceipts(installationId: String!, runId: String!): [LaneAddonWebhookReceipt!]
-  laneAddons(instanceId: String, includeRetained: Boolean): LaneAddonsResult!
+  laneAddons(includeRetained: Boolean, instanceId: String): LaneAddonsResult!
   laneAddonAsks(expectedBasePath: String, expectedMascRoot: String, includeResolved: Boolean): LaneAddonAsksResult!
   laneAddonPackageCatalog(checkImages: Boolean): LaneAddonPackageCatalogResult!
   laneAddonPackagePreview(manifestPath: String!): LaneAddonPackagePreviewResult!

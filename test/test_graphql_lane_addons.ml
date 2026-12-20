@@ -424,6 +424,9 @@ secret_name = "first"
 identity = { kind = "installation" }
 |}
        manifest_path);
+  (match Lane_addon_runtime.reconcile_configuration ~config ~directory:decl_dir with
+   | Ok _ -> ()
+   | Error detail -> Alcotest.fail detail);
   External_activity.observe ~base_path ~owner:Installation ~key:"receipt"
     ~at:12. ~webhook_run:"dispatch"
     (Webhook { installation = "console"; binding = "incoming"; delivery = Received });
@@ -455,7 +458,8 @@ identity = { kind = "installation" }
       Alcotest.(check (option string)) "changed revision forbidden" (Some "FORBIDDEN")
         (extension_code (List.hd (error_list result))))
     else (
-      Alcotest.(check int) "no receipt query errors" 0 (List.length (error_list result));
+      if error_list result <> [] then
+        Alcotest.failf "receipt query failed: %s" (Yojson.Safe.to_string result);
       match to_list rows with
       | [row] ->
           Alcotest.(check (float 0.001)) "receipt time" 12.

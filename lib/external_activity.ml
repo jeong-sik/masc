@@ -201,6 +201,17 @@ let has_table db count_query =
 let table_exists db =
   has_table db "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='activity'"
 
+(* auto_vacuum must be set outside a transaction and before the first table is
+   created so SQLite persists INCREMENTAL (2) in the header. *)
+let prepare_auto_vacuum db =
+  let* version = Sql.scalar ~error:storage_failure ~on_cleanup:cleanup db "PRAGMA user_version" in
+  match Sqlite3.Data.to_int64 version with
+  | Some 0L ->
+      let* exists = table_exists db in
+      if exists then Ok ()
+      else exec db ~operation:"set auto_vacuum incremental" "PRAGMA auto_vacuum=INCREMENTAL"
+  | Some _ | None -> Ok ()
+
 let ensure_schema db =
   let* () = exec db ~operation:"begin schema check" "BEGIN IMMEDIATE" in
   let run () =
@@ -224,10 +235,10 @@ let ensure_schema db =
       ignore (exec db ~operation:"rollback schema check" "ROLLBACK" : (unit, error) result);
       err
 
-let with_store ~base_path ~write ~missing f =
+let with_store ~base_path ~write ?(create_file = write) ~missing f =
   let path = Filename.concat (Common.masc_dir_from_base_path ~base_path) "external-activity.sqlite3" in
   let prepare () =
-    (if write then
+    (if create_file then
        match Unix.openfile path [Unix.O_CREAT; Unix.O_EXCL; Unix.O_WRONLY; Unix.O_CLOEXEC] 0o600 with
        | fd -> Unix.close fd
        | exception Unix.Unix_error (Unix.EEXIST, _, _) -> ());
@@ -236,7 +247,7 @@ let with_store ~base_path ~write ~missing f =
   try
     Eio_guard.run_in_systhread ~label:"external-activity" (fun () ->
       let* exists = private_file path in
-      if not (write || exists) then missing
+      if not (create_file || exists) then missing
       else
         Sql.with_database ~label:"external-activity-io" ~before_open:prepare
           ~open_writer:(fun file -> Sqlite3.db_open ~mode:`NO_CREATE file)
@@ -246,6 +257,7 @@ let with_store ~base_path ~write ~missing f =
               if not write then Ok ()
               else
                 let* () = Sqlite_file.configure_lock_wait db |> Result.map_error (fun _ -> Unavailable) in
+                let* () = prepare_auto_vacuum db in
                 let* () = Sqlite_file.set_journal db Delete |> Result.map_error (fun _ -> Unavailable) in
                 (* A chat source belongs to its activity row and goes with it.
                    SQLite ignores the pragma when it was built without
@@ -262,6 +274,49 @@ let with_store ~base_path ~write ~missing f =
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | Unix.Unix_error _ | Sys_error _ | Sqlite3.Error _ | Sqlite3.SqliteError _
   | Sqlite3.DataTypeError _ | Sqlite3.InternalError _ -> Error Unavailable
+
+let incremental_vacuum_pages = 64
+
+let run_post_prune_maintenance db =
+  (match exec db ~operation:"optimize activity" "PRAGMA optimize" with
+   | Ok () -> ()
+   | Error Unavailable | Error Invalid_cursor -> ());
+  match Sql.scalar ~error:storage_failure ~on_cleanup:cleanup db "PRAGMA auto_vacuum" with
+  | Error Unavailable | Error Invalid_cursor -> ()
+  | Ok data ->
+      (match Sqlite3.Data.to_int64 data with
+       | Some 2L ->
+           let sql = Printf.sprintf "PRAGMA incremental_vacuum(%d)" incremental_vacuum_pages in
+           (match exec db ~operation:"incremental vacuum activity" sql with
+            | Ok () -> ()
+            | Error Unavailable | Error Invalid_cursor -> ())
+       | Some _ | None -> ())
+
+let prune ~base_path ~retention_days =
+  if retention_days <= 0 then Ok 0
+  else
+    let cutoff =
+      Time_compat.now () -. Masc_time_constants.days_to_seconds retention_days
+    in
+    if not (Float.is_finite cutoff) then Ok 0
+    else
+      with_store ~base_path ~write:true ~create_file:false ~missing:(Ok 0) (fun db ->
+        let* () = exec db ~operation:"begin prune" "BEGIN IMMEDIATE" in
+        let delete_result =
+          statement db ~operation:"prune activity"
+            "DELETE FROM activity WHERE at < ?" (fun st ->
+              let* () = bind db st [ Sqlite3.Data.FLOAT cutoff ] in
+              let* () = Sql.done_ ~error:storage_failure db st ~operation:"prune activity" in
+              Ok (Sqlite3.changes db))
+        in
+        match delete_result with
+        | Error _ as err ->
+            ignore (exec db ~operation:"rollback prune" "ROLLBACK" : (unit, error) result);
+            err
+        | Ok deleted ->
+            let* () = exec db ~operation:"commit prune" "COMMIT" in
+            run_post_prune_maintenance db;
+            Ok deleted)
 
 let is_webhook_receipt_id value =
   let prefix = "webhook:" in

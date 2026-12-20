@@ -23,8 +23,9 @@ let origin ?(protocol = C.Hmac_sha256_v1) () : S.origin =
     principal_fingerprint = "principal"; authority_revision = "authority";
     configuration_revision = "configuration" }
 
-let admit ?protocol ?(context = Lane_webhook_wire.Plain) ?(body = {|{"status":"ready"}|}) config source =
-  S.admit ~config ~origin:(origin ?protocol ()) ~observed_at:1_700_000_000. ~source ~context ~body
+let admit ?protocol ?(context = Lane_webhook_wire.Plain) ?(body = {|{"status":"ready"}|})
+    ?(observed_at = 1_700_000_000.) config source =
+  S.admit ~config ~origin:(origin ?protocol ()) ~observed_at ~source ~context ~body
 
 let read config event_id =
   match S.owned_body ~config ~access:Lane_addon_sources.Operator_configuration ~event_id with
@@ -45,6 +46,14 @@ let sql path statement =
   let db = Sqlite3.db_open path in
   Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db : bool)) (fun () ->
     if not (Sqlite3.Rc.is_success (Sqlite3.exec db statement)) then fail (Sqlite3.errmsg db))
+
+let query_column path statement =
+  let db = Sqlite3.db_open ~mode:`NO_CREATE path in
+  Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db : bool)) (fun () ->
+    let rows = ref [] in
+    let rc = Sqlite3.exec db ~cb:(fun row _ -> rows := row.(0) :: !rows) statement in
+    if not (Sqlite3.Rc.is_success rc) then fail (Sqlite3.errmsg db);
+    List.rev !rows)
 
 let unnamed_arrivals_are_new_events () = with_inbox (fun ~base_path:_ config ->
   let first, a = stored (admit config (S.Sender Unnamed)) in
@@ -213,6 +222,51 @@ let preflight_reads_every_arrival () = with_inbox (fun ~base_path config ->
     [S.Sender (Named "sender-1"); S.Sender Unnamed; S.Test_signal];
   check (pair int int) "every arrival is read" (3, 0) (counts ()))
 
+let prune_settled_preserves_pending_and_vacuums () = with_inbox (fun ~base_path:_ config ->
+  let path = S.database_path config in
+  check int "missing inbox is a no-op" 0 (stored (S.prune_settled ~config ~retention_days:1));
+  check bool "pruning creates no inbox" false (Sys.file_exists path);
+  let now = Time_compat.now () in
+  let old_at = now -. Masc_time_constants.days_to_seconds 2 in
+  let old_retry_at = old_at +. 10. in
+  let old_settled, _ = stored (admit ~observed_at:old_at config (S.Sender (Named "old-settled"))) in
+  ignore (stored (admit ~observed_at:old_retry_at config (S.Sender (Named "old-settled"))));
+  let old_pending, _ = stored (admit ~observed_at:old_at config (S.Sender (Named "old-pending"))) in
+  ignore (stored (admit ~observed_at:old_retry_at config (S.Sender (Named "old-pending"))));
+  let old_fresh_retry, _ = stored (admit ~observed_at:old_at config (S.Sender (Named "old-fresh-retry"))) in
+  ignore (stored (admit ~observed_at:now config (S.Sender (Named "old-fresh-retry"))));
+  let fresh_settled, _ = stored (admit ~observed_at:now config (S.Sender (Named "fresh-settled"))) in
+  check (list (option string)) "new inbox uses incremental auto_vacuum (2)"
+    [Some "2"] (query_column path "PRAGMA auto_vacuum");
+  List.iter (fun (row : S.row) ->
+    sql path (Printf.sprintf "UPDATE observations SET accepted=1 WHERE event='%s'" row.event_id))
+    [old_settled; old_fresh_retry; fresh_settled];
+  List.iter (fun (row : S.row) ->
+    sql path (Printf.sprintf
+      "INSERT INTO keeper_receivers(event,keeper,principal) VALUES('%s','k1','p1')" row.event_id))
+    [old_settled; old_pending; old_fresh_retry; fresh_settled];
+  check int "retention_days = 0 is a no-op" 0 (stored (S.prune_settled ~config ~retention_days:0));
+  check int "negative retention_days is a no-op" 0 (stored (S.prune_settled ~config ~retention_days:(-1)));
+  check (list (option string)) "disabled retention leaves every observation"
+    [Some "4"] (query_column path "SELECT count(*) FROM observations");
+  check int "old settled observation and its receiver and redelivery are pruned" 3
+    (stored (S.prune_settled ~config ~retention_days:1));
+  let expected_events =
+    List.sort String.compare [old_pending.event_id; old_fresh_retry.event_id; fresh_settled.event_id]
+    |> List.map Option.some
+  in
+  check (list (option string)) "pending, fresh-retry, and fresh observations survive"
+    expected_events (query_column path "SELECT event FROM observations ORDER BY event");
+  check (list (option string)) "surviving receivers stay intact"
+    [Some "3"] (query_column path "SELECT count(*) FROM keeper_receivers");
+  check (list (option string)) "surviving redeliveries stay intact"
+    [Some "2"] (query_column path "SELECT count(*) FROM redeliveries");
+  check (list (option string)) "old pending row remains unaccepted"
+    [Some "0"]
+    (query_column path
+       (Printf.sprintf "SELECT accepted FROM observations WHERE event='%s'" old_pending.event_id));
+  ignore (read config old_pending.event_id))
+
 let cases = [
   test_case "an unnamed arrival is a new event with no delivery ID" `Quick unnamed_arrivals_are_new_events;
   test_case "a sender's delivery ID is retained once" `Quick named_deliveries_are_retried_once;
@@ -223,4 +277,6 @@ let cases = [
   test_case "a stored row cannot change who named it" `Quick stored_source_is_bound;
   test_case "an inbox in another stored format is refused" `Quick other_formats_are_refused;
   test_case "the preflight reads every arrival" `Quick preflight_reads_every_arrival;
+  test_case "pruning settled rows preserves pending work and enables incremental auto_vacuum" `Quick
+    prune_settled_preserves_pending_and_vacuums;
 ]

@@ -181,7 +181,7 @@ CREATE TABLE redeliveries (
 CREATE INDEX pending_observations ON observations(sequence) WHERE accepted=0;
 PRAGMA user_version=%Ld;|} format
 
-type mode = Read | Admit | Acknowledge
+type mode = Read | Admit | Acknowledge | Prune
 let present path =
   match Unix.lstat path with
   | stat when stat.st_kind=Unix.S_REG && stat.st_nlink=1 && stat.st_uid=Unix.geteuid ()
@@ -189,14 +189,29 @@ let present path =
   | _ -> Error (Storage_error "webhook inbox is not an owner-private regular file")
   | exception Unix.Unix_error (Unix.ENOENT,_,_) -> Ok false
 
-let with_db_at ~path ~mode ~missing run =
+(* auto_vacuum must be set outside a transaction and before the first table is
+   created so SQLite persists INCREMENTAL (2) in the header. *)
+let prepare_auto_vacuum db =
+  let* version = Sql.scalar ~error:sql_error ~on_cleanup:cleanup db "PRAGMA user_version" in
+  match Sqlite3.Data.to_int64 version with
+  | Some 0L ->
+      let* tables = Sql.scalar ~error:sql_error ~on_cleanup:cleanup db
+        "SELECT count(*) FROM sqlite_master WHERE type='table'" in
+      (match Sqlite3.Data.to_int64 tables with
+       | Some 0L ->
+           Sql.exec ~error:sql_error db ~operation:"set auto_vacuum incremental"
+             "PRAGMA auto_vacuum=INCREMENTAL"
+       | Some _ | None -> Ok ())
+  | Some _ | None -> Ok ()
+
+let with_db_at ~path ~mode ~missing ?(after_commit = fun _ -> ()) run =
   Eio_guard.run_in_systhread ~label:"lane-webhook-inbox" (fun () ->
     try
       let* exists = present path in
       match mode,exists with
-      | Read,false -> Ok missing
+      | Read,false | Prune,false -> Ok missing
       | Acknowledge,false -> Error (Storage_error "webhook inbox disappeared at handoff")
-      | (Read | Acknowledge),true | Admit,_ ->
+      | (Read | Acknowledge | Prune),true | Admit,_ ->
           let prepare () =
             (if mode=Admit then
                match Unix.openfile path [Unix.O_CREAT;Unix.O_EXCL;Unix.O_WRONLY;Unix.O_CLOEXEC] 0o600 with
@@ -212,6 +227,7 @@ let with_db_at ~path ~mode ~missing run =
             let* () = if write then
               let* () = Sqlite_file.configure_lock_wait db
                 |> Result.map_error (fun detail -> Storage_error detail) in
+              let* () = if mode=Admit then prepare_auto_vacuum db else Ok () in
               let* () = exec ~operation:"require the original webhook for each grant" "PRAGMA foreign_keys=ON" in
               let* () = Sqlite_file.set_journal db Delete |> Result.map_error (fun e ->
                 Storage_error (Sqlite_file.journal_error_to_string e)) in
@@ -224,11 +240,12 @@ let with_db_at ~path ~mode ~missing run =
               | Some 0L ->
                   (match mode with
                    | Admit -> let* () = exec ~operation:"initialize webhook inbox" schema in run db
-                   | Read -> Ok missing
+                   | Read | Prune -> Ok missing
                    | Acknowledge -> Error (Storage_error "webhook inbox disappeared at handoff"))
               | Some version when Int64.equal version format -> run db
               | Some version -> Error (Other_format version) in
             let* () = exec ~operation:"commit webhook inbox" "COMMIT" in
+            after_commit db;
             if write then Keeper_fs_durable_directory.fsync_directory (Filename.dirname path);
             Ok value)
     with
@@ -236,7 +253,73 @@ let with_db_at ~path ~mode ~missing run =
     | Sys_error detail | Sqlite3.Error detail | Sqlite3.SqliteError detail
     | Sqlite3.DataTypeError detail | Sqlite3.InternalError detail -> Error (Storage_error detail))
 
-let with_db ~config = with_db_at ~path:(database_path config)
+let with_db ~config ~mode ~missing ?after_commit run =
+  with_db_at ~path:(database_path config) ~mode ~missing ?after_commit run
+
+let incremental_vacuum_pages = 64
+
+let run_post_prune_maintenance db =
+  let warn_if_error = function
+    | Ok () -> ()
+    | Error err -> Log.Keeper.warn "webhook inbox %s" (error_to_string err) in
+  warn_if_error
+    (Sql.exec ~error:sql_error db ~operation:"optimize webhook inbox" "PRAGMA optimize");
+  match Sql.scalar ~error:sql_error ~on_cleanup:cleanup db "PRAGMA auto_vacuum" with
+  | Error err -> Log.Keeper.warn "webhook inbox %s" (error_to_string err)
+  | Ok data ->
+      (match Sqlite3.Data.to_int64 data with
+       | Some 2L ->
+           let sql = Printf.sprintf "PRAGMA incremental_vacuum(%d)" incremental_vacuum_pages in
+           warn_if_error
+             (Sql.exec ~error:sql_error db ~operation:"incremental vacuum webhook inbox" sql)
+       | Some _ | None -> ())
+
+let delete_count db ~operation sql bindings =
+  Sql.statement ~error:sql_error ~on_cleanup:cleanup db ~operation sql (fun st ->
+    let* () = Sql.bind ~error:sql_error db st bindings in
+    let+ () = Sql.done_ ~error:sql_error db st ~operation in
+    Sqlite3.changes db)
+
+(* Never delete pending observations (accepted=0), nor settled observations
+   that still have a redelivery inside the retention window. *)
+let settled_observation_predicate =
+  "accepted=1 AND at < ? AND NOT EXISTS \
+   (SELECT 1 FROM redeliveries r WHERE r.event=observations.event AND r.at >= ?)"
+
+let prune_settled ~config ~retention_days =
+  if retention_days <= 0 then Ok 0
+  else
+    let cutoff =
+      Time_compat.now () -. Masc_time_constants.days_to_seconds retention_days
+    in
+    if not (Float.is_finite cutoff) then Ok 0
+    else
+      let ran = ref false in
+      let bindings = [ Sqlite3.Data.FLOAT cutoff; Sqlite3.Data.FLOAT cutoff ] in
+      let child_sql table =
+        "DELETE FROM " ^ table ^ " WHERE event IN \
+         (SELECT event FROM observations WHERE " ^ settled_observation_predicate ^ ")"
+      in
+      let parent_sql =
+        "DELETE FROM observations WHERE " ^ settled_observation_predicate
+      in
+      with_db ~config ~mode:Prune ~missing:0
+        ~after_commit:(fun db -> if !ran then run_post_prune_maintenance db)
+        (fun db ->
+           ran := true;
+           let* receivers =
+             delete_count db ~operation:"prune settled webhook receivers"
+               (child_sql "keeper_receivers") bindings
+           in
+           let* redeliveries =
+             delete_count db ~operation:"prune settled webhook redeliveries"
+               (child_sql "redeliveries") bindings
+           in
+           let+ observations =
+             delete_count db ~operation:"prune settled webhook observations"
+               parent_sql bindings
+           in
+           receivers + redeliveries + observations)
 
 let select_columns body =
   "run,installation,binding,output,keeper,authority,configuration,delivery,event,body_digest,revision,previous,receipt,at,"

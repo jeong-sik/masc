@@ -1157,6 +1157,56 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
             | exn ->
               Log.Server.warn
                 "compaction sqlite maintain sweep failed: %s"
+                (Printexc.to_string exn));
+           (try
+              let retention_days =
+                Env_config_runtime_services.Maintenance.jsonl_retention_days ()
+              in
+              match
+                External_activity.prune
+                  ~base_path:(Mcp_server.workspace_config state).base_path
+                  ~retention_days
+              with
+              | Ok 0 -> ()
+              | Ok pruned ->
+                Log.Server.info
+                  "external activity prune: pruned %d row(s) (retention=%dd)"
+                  pruned
+                  retention_days
+              | Error External_activity.Unavailable ->
+                Log.Server.error
+                  "external activity prune failed: store unavailable"
+              | Error External_activity.Invalid_cursor ->
+                Log.Server.error
+                  "external activity prune failed: invalid cursor"
+            with
+            | Eio.Cancel.Cancelled _ as e -> raise e
+            | exn ->
+              Log.Server.error "external activity prune failed: %s"
+                (Printexc.to_string exn));
+           (try
+              let retention_days =
+                Env_config_runtime_services.Maintenance.jsonl_retention_days ()
+              in
+              match
+                Lane_webhook_ingress_store.prune_settled
+                  ~config:(Mcp_server.workspace_config state)
+                  ~retention_days
+              with
+              | Ok 0 -> ()
+              | Ok pruned ->
+                Log.Server.info
+                  "webhook inbox prune: pruned %d row(s) (retention=%dd)"
+                  pruned
+                  retention_days
+              | Error err ->
+                Log.Server.error
+                  "webhook inbox prune failed: %s"
+                  (Lane_webhook_ingress_store.error_to_string err)
+            with
+            | Eio.Cancel.Cancelled _ as e -> raise e
+            | exn ->
+              Log.Server.error "webhook inbox prune failed: %s"
                 (Printexc.to_string exn))
          end;
          (* Dual-write consistency audit of the chat event

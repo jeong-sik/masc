@@ -98,3 +98,13 @@ val inspect : base_path:string -> ((string * (unit, string) result) list, string
 (** Every stored observation under [base_path], labelled, with the verdict of
     the reader admission and evidence use. A file in another stored format is
     one refused entry naming it, and no file is no entries. Opens read-only. *)
+
+val prune_settled : config:Workspace.config -> retention_days:int -> (int, error) result
+(** Removes accepted observations (and their [keeper_receivers] and
+    [redeliveries] rows) older than [retention_days] days that have no
+    redelivery within the retention window, commits, then runs
+    [PRAGMA optimize] and, when [auto_vacuum] is [INCREMENTAL],
+    [PRAGMA incremental_vacuum(64)]. Pending observations ([accepted = 0])
+    and their child rows are never removed. Returns [Ok 0] without creating
+    or modifying the database when [retention_days <= 0], the file is absent,
+    or the file has version 0. *)

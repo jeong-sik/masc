@@ -146,3 +146,10 @@ val observe_gate_identity :
 val gate_identities : base_path:string -> (owner * string) list -> Yojson.Safe.t list
 (** Read labels only for the supplied authorized Gate IDs and private owners.
     Older entries with no corresponding observation have no labels. *)
+
+val prune : base_path:string -> retention_days:int -> (int, error) result
+(** Removes [activity] rows older than [retention_days] days (cascading to
+    [message_sources] when present), commits, then runs [PRAGMA optimize] and,
+    when [auto_vacuum] is [INCREMENTAL], [PRAGMA incremental_vacuum(64)].
+    Returns [Ok 0] without creating or modifying the database when
+    [retention_days <= 0] or the database file does not exist. *)

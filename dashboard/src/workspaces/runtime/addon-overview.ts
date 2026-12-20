@@ -2,7 +2,7 @@ import { type ReactNode, type RefObject } from 'react'
 import { html } from '../../lib/html'
 import { formatTimestampKo } from '../../lib/format-time'
 import { laneAddonCategoryLabel, readLaneAddonCategory } from '../../shell/lane-addon-menu'
-import { readingValue } from './addon-instance-detail'
+import { readingCaption, readingValue } from './addon-instance-detail'
 import { modulesOf, type RackModule, type Rack } from './addon-rack'
 import { isServingWorker } from './types'
 import './addon-overview.css'
@@ -82,7 +82,8 @@ function highlights(module: RackModule, rows: readonly Record<string, unknown>[]
     }
     if (latest) {
       const value = readingValue(spec, latest.fields)
-      if (value.kind === 'value') result.push({ title: spec.label, value: value.text + (spec.unit ? ' ' + spec.unit : ''), at })
+      const { label, suffix } = readingCaption(spec)
+      if (value.kind === 'value') result.push({ title: label, value: value.text + suffix, at })
     }
   }
   return result

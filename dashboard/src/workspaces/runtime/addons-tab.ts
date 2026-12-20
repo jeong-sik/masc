@@ -100,7 +100,8 @@ import {
   type LaneSubscription,
   type SubscriptionConfig,
 } from './addon-subscriptions'
-import { actionSchemaOf, LaneAddonActionForm, LaneAddonReadings } from './addon-instance-detail'
+import { actionSchemaOf, actionVariants, LaneAddonActionForm, LaneAddonReadings } from './addon-instance-detail'
+import { actionGuide } from './addon-action-guide'
 import { AddonWorkshop } from './addon-workshop'
 import { AddonOverview, AddonSection, purposeOf } from './addon-overview'
 import { AddonSetup } from './addon-setup'
@@ -286,6 +287,15 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const [restartSending, setRestartSending] = useState<string | null>(null)
   const [catalog, setCatalog] = useState<PackageCatalogPayload | null>(null)
   const [preview, setPreview] = useState<PackagePreview | null>(null)
+  const formHeading = useRef<HTMLHeadingElement>(null)
+  const catalogHeading = useRef<HTMLHeadingElement>(null)
+  const previewHeading = useRef<HTMLHeadingElement>(null)
+  const creating = createDraft !== null
+  useEffect(() => {
+    const heading = creating ? formHeading.current : preview ? previewHeading.current : catalog ? catalogHeading.current : null
+    heading?.focus({ preventScroll: true })
+    heading?.scrollIntoView?.({ block: 'start' })
+  }, [creating, preview, catalog])
   const [attachRunId, setAttachRunId] = useState('default')
   // `showPast` is derived on every render: a user toggle is an override that
   // lasts only while the same installation address stays open. The address
@@ -759,7 +769,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     // The catalog already asked the engine about this image and got a reason:
     // Attach would only send the request to be refused for that same reason.
     if (target.execution.imageIssue !== null) {
-      setBanner({ kind: 'err', text: `Add-on Attach 불가: 이미지를 확인할 수 없음 · ${target.execution.imageIssue}` })
+      setBanner({ kind: 'err', text: `실행 이미지를 확인할 수 없습니다. ${target.execution.imageIssue}` })
       return
     }
     const manifestPath = target.manifest_path
@@ -776,7 +786,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     })
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     if (!res.ok) {
-      setBanner({ kind: 'err', text: `Add-on Attach 실패: ${res.error.message}` })
+      setBanner({ kind: 'err', text: `플러그인을 실행하지 못했습니다. ${res.error.message}` })
       return
     }
     setBanner(null)
@@ -1019,7 +1029,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       && createDraft.source.kind === 'manifest_path'
       && createDraft.source.manifestPath.trim() === ''
     ) {
-      return 'manifest_path를 입력하세요.'
+      return '플러그인 설명 파일(lane.toml)의 경로를 입력하세요.'
     }
     if (createDraft.sourceText.trim() === '') return '선언 TOML 원문이 비어 있습니다.'
     return null
@@ -1103,13 +1113,21 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }, [canUseAddons, selectedModule?.id, showPast, needsRetainedForLink])
 
   const readyPackageGroups = groupCatalogPackages(readyPackages)
+  const registered = (packageId: string) => (configuration?.declarations ?? []).filter(declaration => {
+    const owner = declaration.package?.id ?? instances.find(item => item.instance_id === declaration.instance_id)?.addon_id
+    return owner === packageId
+  })
+  const sourcePackage = createDraft?.source.kind === 'package' ? createDraft.source.packageName
+    : readyPackages.find(entry => createDraft?.source.kind === 'manifest_path' && entry.manifest_path === createDraft.source.manifestPath)?.id
+  const samePackage = sourcePackage && !createDraft?.tomlEditedByHand ? registered(sourcePackage) : []
   const scopedAsks = scopeAsksForModule(asks ?? [], selectedModule?.installationId ?? null)
 
   const renderReadyPackageRow = (entry: CatalogPackage) => html`
-    <div key=${entry.manifest_path} style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)' }}>
+    <div key=${entry.manifest_path} className="la-package">
       <span style=${{ fontSize: 'var(--fs-12)', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+        <strong>${entry.title}</strong>
         <span className="mono" title=${entry.revision}>${entry.id} @ ${/^[0-9a-f]{24,64}$/i.test(entry.revision) ? `${entry.revision.slice(0, 12)}…` : entry.revision}</span>
-        <span style=${{ color: 'var(--fg-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>${entry.title}</span>
+        ${registered(entry.id).length > 0 && html`<small>같은 패키지 ID로 ${registered(entry.id).length}개 등록됨</small>`}
         <span className="mono" title=${entry.manifest_path} style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>${entry.manifest_path}</span>
         ${preview?.manifest_path === entry.manifest_path && preview.execution.imageIssue && html`
           <span role="status" style=${{ color: 'var(--err-fg)', overflowWrap: 'anywhere' }}>
@@ -1127,7 +1145,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
             style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)', whiteSpace: 'nowrap' }}
             onClick=${() => openCreateDeclaration({ kind: 'manifest_path', baseId: entry.id, manifestPath: entry.manifest_path })}
           >
-            선언 만들기
+            등록 설정
           </button>
         `}
         <button type="button" className="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)', whiteSpace: 'nowrap' }} onClick=${() => void handlePreviewManifest(entry.manifest_path)}>
@@ -1401,9 +1419,13 @@ export function AddonsTab(props: WorkspaceViewProps) {
     panel.querySelector('summary')?.focus()
     panel.scrollIntoView?.({ block: 'nearest' })
   }
+  const examples = advancedSchema && selectedInstance && actionVariants(advancedSchema)
+    ?.map((item, i) => actionGuide(selectedInstance.addon_id, item, i, !!offer))
+    .filter(item => item.translated).slice(0, 3).map(item => item.title)
   const commands = !rackError && workshopTarget && selectedInstance && advancedSchema && html`
     <${AddonSection} key=${`commands:${selectedInstance.instance_id}`} title=${offer ? '제작 관리 명령' : '작업 실행'}
-      hint=${offer ? '담당자 배정 해제나 재개 등 이미 접수된 작업을 관리합니다.' : '실행할 작업을 고르고 필요한 값을 입력합니다.'}>
+      hint=${offer ? '기존 작업의 배정과 검수를 관리하거나 세부 조건으로 의뢰합니다.'
+        : examples?.length ? examples.join(' · ') : '플러그인에 보낼 요청을 작성합니다.'}>
       <${LaneAddonActionForm} key=${JSON.stringify([epoch, selectedInstance.instance_id, selectedInstance.incarnation])}
         schema=${advancedSchema} addon=${selectedInstance.addon_id} workshop=${!!offer} unavailable=${commandUnavailable}
         onSubmit=${(action: Record<string, unknown>) => handleInvokeAction(selectedInstance, action)}
@@ -1426,10 +1448,14 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ${canAdminAddons && createDraft !== null && html`
         <div className="wka-card" data-testid="addon-create-declaration-panel" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
           <div className="wka-h">
-            <h2>새 선언 만들기</h2>
+            <h2 tabIndex=${-1} ref=${formHeading}>플러그인 등록</h2>
             <button type="button" className="btn-ghost" disabled=${createBusy} onClick=${closeCreateDeclaration}>취소</button>
           </div>
-          <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 'var(--sp-2)', fontSize: 'var(--fs-12)' }}>
+          <p className="la-instructions">패키지를 선택하면 설치 ID와 파일 이름을 채웁니다. 다른 플러그인과 결과를 주고받으려면 같은 실행 그룹을 선택하세요.</p>
+          ${samePackage.length > 0 && html`
+            <p className="la-notice la-existing" role="status">이미 등록된 설치 ID는 ${samePackage.map(d => d.id).join(', ')}입니다. 새로 등록하면 같은 이름의 도구가 겹칠 수 있습니다.</p>
+          `}
+          <div className="la-creation">
             <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
               <span>패키지 지정</span>
               <select
@@ -1461,8 +1487,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
                   })
                 }}
               >
-                <option value="manifest_path">manifest_path (경로)</option>
-                <option value="package">package (서버 내장)</option>
+                <option value="manifest_path">파일 경로로 찾기</option>
+                <option value="package">서버 내장 패키지</option>
               </select>
             </label>
             ${createDraft.source.kind === 'package'
@@ -1495,8 +1521,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
                   </label>
                 `
               : html`
-                  <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px', gridColumn: 'span 2' }}>
-                    <span>manifest_path</span>
+                  <label className="la-manifest" style=${{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                    <span>설명 파일 경로 (lane.toml)</span>
                     <input
                       type="text"
                       className="mono"
@@ -1521,7 +1547,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                   </label>
                 `}
             <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <span>설치 id</span>
+              <span>설치 ID</span>
               <input
                 type="text"
                 className="mono"
@@ -1559,7 +1585,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
               />
             </label>
             <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <span>run_id</span>
+              <span>실행 그룹</span>
               <input
                 type="text"
                 className="mono"
@@ -1579,8 +1605,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
               </datalist>
             </label>
           </div>
+          <details className="la-source">
+          <summary>고급 설정 · 자동으로 만든 설정 파일 확인 및 수정</summary>
           <label style=${{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: 'var(--fs-12)' }}>
-            <span>선언 TOML</span>
+            <span>등록할 설정 (TOML)</span>
             <textarea
               rows=${8}
               className="mono"
@@ -1596,6 +1624,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
               style=${{ padding: 'var(--sp-2)', fontSize: 'var(--fs-11)', background: 'var(--bg-0)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)' }}
             />
           </label>
+          </details>
           ${createDraft.tomlEditedByHand && html`
             <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
               <span>TOML을 직접 수정했습니다. 위 항목을 변경해도 원문을 덮어쓰지 않습니다.</span>
@@ -1624,7 +1653,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
           `}
           <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
             <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
-              ${!createBusy && createBlockedReason !== null ? createBlockedReason : '저장 후 서버 설정 패스가 적용되면 모듈에서 입력을 연결할 수 있습니다.'}
+              ${!createBusy && createBlockedReason !== null ? createBlockedReason : '설정 파일을 저장합니다. 서버가 읽고 나면 자동으로 실행될 수 있습니다.'}
             </span>
             <button
               type="button"
@@ -1634,7 +1663,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
               title=${createBlockedReason ?? undefined}
               onClick=${() => void handleCreateDeclaration()}
             >
-              ${createBusy ? '생성 중…' : '선언 생성'}
+              ${createBusy ? '등록 중…' : '설정 저장 및 등록'}
             </button>
           </div>
         </div>
@@ -1643,9 +1672,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ${catalog && html`
         <div className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
           <div className="wka-h">
-            <h2>설치된 패키지 (${readyPackages.length})</h2>
+            <h2 tabIndex=${-1} ref=${catalogHeading}>설치된 패키지 (${readyPackageGroups.length})</h2>
             <button type="button" className="btn-ghost" onClick=${closeCatalog}>닫기</button>
           </div>
+          <p className="la-instructions">등록하지 않은 패키지와 이전 버전도 표시합니다.${canAdminAddons && ' 미리보기에서 세부 정보를 확인하거나 등록 없이 실행할 수 있어요.'}</p>
           <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
             ${readyPackageGroups.map((group) => group.older.length === 0
               ? renderReadyPackageRow(group.primary)
@@ -1654,7 +1684,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                     ${renderReadyPackageRow(group.primary)}
                     <details data-testid="addon-catalog-older-versions" style=${{ marginLeft: 'var(--sp-2)' }}>
                       <summary style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)', cursor: 'pointer' }}>
-                        다른 판 (${group.older.length})
+                        다른 버전 (${group.older.length})
                       </summary>
                       <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', marginTop: 'var(--sp-1)' }}>
                         ${group.older.map(renderReadyPackageRow)}
@@ -1689,11 +1719,14 @@ export function AddonsTab(props: WorkspaceViewProps) {
           `}
           ${preview && html`
             <div style=${{ borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-2)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
-              <div style=${{ fontSize: 'var(--fs-12)', fontWeight: 600 }}>${preview.package.title} (${preview.execution.kind})</div>
+              <h3 tabIndex=${-1} ref=${previewHeading}>미리보기 · ${preview.package.title} (${preview.execution.kind})</h3>
               ${canAdminAddons
                 ? html`
+                    <p className="la-instructions">‘등록 설정’은 서버가 다시 사용할 파일을 만듭니다. ‘등록 없이 실행’은 현재 설정으로 새 워커를 바로 시작합니다.</p>
+                    <details className="la-source" key=${preview.manifest_path}>
+                    <summary>실행에 사용할 입력 · ${bindingText === EMPTY_BINDING_TEXT ? '기본 설정' : '직접 수정한 값 사용'}</summary>
                     <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
-                      <span>binding (JSON)</span>
+                      <span>입력 연결 (JSON) · 등록 없이 실행할 때만 적용</span>
                       <textarea
                         rows=${4}
                         className="mono"
@@ -1705,21 +1738,23 @@ export function AddonsTab(props: WorkspaceViewProps) {
                     </label>
                     ${preview.package.binding_schema !== null && html`
                       <details>
-                        <summary style=${{ fontSize: 'var(--fs-12)', cursor: 'pointer' }}>binding_schema</summary>
+                        <summary style=${{ fontSize: 'var(--fs-12)', cursor: 'pointer' }}>지원하는 입력 형식 보기</summary>
                         <pre className="mono" style=${{ margin: 0, maxHeight: '320px', overflow: 'auto', padding: 'var(--sp-2)', fontSize: 'var(--fs-11)', background: 'var(--bg-0)', borderRadius: 'var(--radius-sm)' }}>${JSON.stringify(preview.package.binding_schema, null, 2)}</pre>
                       </details>
                     `}
-                    <div style=${{ display: 'flex', gap: 'var(--sp-2)', alignItems: 'center' }}>
+                    </details>
+                    <div className="la-toolbar">
+                      <span>실행 그룹</span>
                       <input
                         type="text"
                         value=${attachRunId}
                         onInput=${(e: SyntheticEvent) => setAttachRunId((e.target as HTMLInputElement).value)}
-                        placeholder="run_id"
+                        aria-label="바로 실행할 그룹" placeholder="default"
                         style=${{ flex: 1, minWidth: 0, padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
                       />
                       ${preview.execution.imageIssue !== null && html`
                         <span role="alert" data-testid="addon-attach-image-unverified" style=${{ color: 'var(--err-fg)', fontSize: 'var(--fs-11)', overflowWrap: 'anywhere' }}>
-                          이미지를 확인할 수 없어 Attach 할 수 없습니다 · ${preview.execution.imageIssue}
+                          실행 이미지를 확인할 수 없습니다 · ${preview.execution.imageIssue}
                         </span>
                       `}
                       <button
@@ -1735,22 +1770,22 @@ export function AddonsTab(props: WorkspaceViewProps) {
                           runId: attachRunId,
                         })}
                       >
-                        선언 만들기
+                        등록 설정
                       </button>
                       <button
                         type="button"
                         className="btn-primary"
                         disabled=${preview.execution.imageIssue !== null}
-                        title=${preview.execution.imageIssue === null ? undefined : '이미지를 확인할 수 없어 Attach 할 수 없습니다'}
+                        title=${preview.execution.imageIssue === null ? undefined : '실행 이미지를 확인할 수 없습니다'}
                         onClick=${() => void handleAttach(preview)}
                       >
-                        Attach
+                        등록 없이 실행
                       </button>
                     </div>
                   `
                 : !isAdmin && html`
                     <div className="dtable-absent" data-testid="addon-attach-admin-locked" role="status">
-                      Add-on Attach/Detach는 관리자 전용입니다.
+                      플러그인 등록과 실행은 관리자만 할 수 있습니다.
                     </div>
                   `}
             </div>

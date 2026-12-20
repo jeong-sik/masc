@@ -4377,21 +4377,21 @@ describe('workspaces/runtime', () => {
     ;(await button('패키지 탐색')).click()
     ;(await button('미리보기')).click()
     await write(await bindingInput(), '{"sources": [')
-    ;(await button('Attach')).click()
+    ;(await button('등록 없이 실행')).click()
     await flushUi(30)
     await write(await bindingInput(), '[]')
-    ;(await button('Attach')).click()
+    ;(await button('등록 없이 실행')).click()
     await flushUi(30)
     expect(attachBodies).toEqual([])
 
     await write(await bindingInput(), '{"sources": [], "language": "ko"}')
-    ;(await button('Attach')).click()
+    ;(await button('등록 없이 실행')).click()
     await vi.waitFor(() => expect(attachBodies).toHaveLength(1))
     // A completed Attach closes the preview; the next one opens a fresh preview.
     await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-attach-binding"]')).toBeNull())
 
     ;(await button('미리보기')).click()
-    ;(await button('Attach')).click()
+    ;(await button('등록 없이 실행')).click()
     await vi.waitFor(() => expect(attachBodies).toHaveLength(2))
     expect(attachBodies).toEqual([
       { manifest_path: manifestPath, run_id: 'default', binding: { sources: [], language: 'ko' } },
@@ -4402,7 +4402,7 @@ describe('workspaces/runtime', () => {
     let finishAttachment!: (response: Response) => void
     delayedAttachment = new Promise((resolve) => { finishAttachment = resolve })
     ;(await button('미리보기')).click()
-    ;(await button('Attach')).click()
+    ;(await button('등록 없이 실행')).click()
     await vi.waitFor(() => expect(attachBodies).toHaveLength(3))
 
     ;(await button('미리보기', 1)).click()
@@ -4500,7 +4500,7 @@ describe('workspaces/runtime', () => {
     // Installed rows come first, so the pinned package owns the second preview button.
     ;(await button('미리보기', 1)).click()
     await vi.waitFor(() => expect(container.textContent).toContain('Output statistics (container)'))
-    const attach = await button('Attach')
+    const attach = await button('등록 없이 실행')
     expect(attach.disabled).toBe(true)
     expect(container.querySelector('[data-testid="addon-attach-image-unverified"]')?.textContent).toContain(reason)
     attach.click()
@@ -4509,7 +4509,7 @@ describe('workspaces/runtime', () => {
     // A package whose image the engine confirmed still offers Attach.
     ;(await button('미리보기', 0)).click()
     await vi.waitFor(() => expect(container.textContent).toContain('Ready curator (container)'))
-    expect((await button('Attach')).disabled).toBe(false)
+    expect((await button('등록 없이 실행')).disabled).toBe(false)
   })
 
   it('paces metric retries by the server floor and increasing local backoff until the account changes', async () => {
@@ -5485,7 +5485,7 @@ describe('workspaces/runtime', () => {
       expect(container.querySelector('[data-testid="addon-ask-admin-locked"]')).not.toBeNull()
     })
     const addonBtns = [...container.querySelectorAll('button')].map((b) => b.textContent?.trim() ?? '')
-    expect(addonBtns.some((t) => t.includes('질문 응답 제출') || t === '연결' || t === '해제' || t.includes('Attach') || t.includes('등록 해제') || t.includes('지금 종료'))).toBe(false)
+    expect(addonBtns.some((t) => t.includes('질문 응답 제출') || t === '연결' || t === '해제' || t.includes('등록 없이 실행') || t.includes('등록 해제') || t.includes('지금 종료'))).toBe(false)
 
     seenUrls.length = 0
     render(null, { container })

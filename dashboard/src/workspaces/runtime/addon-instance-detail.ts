@@ -70,6 +70,26 @@ export function readingValue(reading: LaneAddonReadingSpec, fields: unknown): Re
   }
 }
 
+// Translate familiar presentation labels and units only. Keep the original
+// worker values, paths and any custom labels untouched.
+const readingLabels = new Map([
+  ['Graded in the window', '기간 내 채점'], ['Correct', '정답'], ['Incorrect', '오답'], ['Skipped', '건너뜀'],
+  ['Projects', '프로젝트'], ['Surface', '화면'], ['Action', '작업'], ['Outcome', '결과'],
+  ['Mode', '모드'], ['Active channels', '활성 채널'], ['On air', '방송 중'], ['Queued', '대기 중'],
+  ['Scene', '장면'], ['Situation', '상황'], ['Hit points', '체력'],
+  ['Choices, each with the check it rolls and what it risks', '선택지별 판정과 위험'],
+  ['Pending judgments', '판정 대기'], ['Retained results', '보관된 결과'],
+  ['State', '상태'], ['Instrument', '악기'], ['Preset', '프리셋'],
+])
+const readingUnits = new Map([['requests', '건'], ['batches', '묶음'], ['rows', '행'], ['rounds', '라운드'], ['answers', '개']])
+
+export function readingCaption(spec: LaneAddonReadingSpec) {
+  return {
+    label: readingLabels.get(spec.label) ?? spec.label,
+    suffix: spec.unit ? ' ' + (readingUnits.get(spec.unit) ?? spec.unit) : '',
+  }
+}
+
 export function LaneAddonReadings({ instance, rows }: {
   readonly instance: LaneAddonInstanceRow
   readonly rows: readonly Json[]
@@ -135,12 +155,13 @@ export function LaneAddonReadings({ instance, rows }: {
                           <dl style=${{ margin: 0, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 2fr)', gap: 'var(--sp-1)' }}>
                             ${readings.filter((reading) => reading.lane_id === laneId).map((reading) => {
                               const value = readingValue(reading, row.fields)
+                              const { label, suffix } = readingCaption(reading)
                               return html`
                                 <${Fragment} key=${reading.path.join('.')}>
-                                  <dt style=${{ color: 'var(--fg-3)' }}>${reading.label}</dt>
+                                  <dt style=${{ color: 'var(--fg-3)' }}>${label}</dt>
                                   <dd style=${{ margin: 0, whiteSpace: 'pre-wrap' }}>
                                     ${value.kind === 'value'
-                                      ? `${value.text}${reading.unit ? ` ${reading.unit}` : ''}`
+                                      ? value.text + suffix
                                       : `표시 불가 · ${value.reason}`}
                                   </dd>
                                 <//>

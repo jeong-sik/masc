@@ -69,6 +69,31 @@
 .rack-purpose { grid-column: 1 / -1; color: var(--fg-2); font-size: var(--fs-12); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rack-purpose b { font-weight: 600; color: var(--info-fg); margin-right: var(--sp-2); }
 
+.la-creation {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(215px, 100%), 1fr));
+  gap: var(--sp-3);
+  font-size: var(--fs-13);
+}
+.la-creation :is(label, input, select), .la-source textarea { min-width: 0; }
+@container lane-details (min-width: 510px) {
+  .la-manifest { grid-column: span 2; }
+}
+.la-detail .la-existing { border-color: var(--warn-fg); margin: 0; }
+.la-creation :is(input, select), .la-toolbar input { min-height: 36px; }
+.la-source { font-size: var(--fs-13); }
+.la-source summary { color: var(--fg-2); padding-block: var(--sp-2); cursor: pointer; }
+.la-instructions { margin: 0; color: var(--fg-2); font-size: var(--fs-13); }
+.la-detail h2[tabindex], .la-detail h3[tabindex] { scroll-margin-top: 22px; }
+.la-package {
+  display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;
+  gap: var(--sp-2); padding: var(--sp-3); background: var(--bg-2);
+  border-radius: var(--radius-md);
+}
+.la-package strong { font-size: var(--fs-14); }
+.la-package small { color: var(--info-fg); font-size: var(--fs-12); }
+.la-package > span:first-child { flex: 1 1 225px; }
+.la-detail .la-package .btn-ghost { min-height: 34px; }
 .la-command, .la-command label { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
 .la-command { gap: var(--sp-3); font-size: var(--fs-13); }
 .la-command label > span { font-weight: 600; }

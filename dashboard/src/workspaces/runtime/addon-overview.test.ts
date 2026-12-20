@@ -2,6 +2,7 @@ import { afterEach, expect, it } from 'vitest'
 import { cleanup, fireEvent, render } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { AddonOverview, AddonSection, roleOf, status } from './addon-overview'
+import { AddonRackView } from './addon-rack-view'
 import { modulesOf, rackOf, type Rack } from './addon-rack'
 import type { LaneAddonInstanceRow } from './types'
 
@@ -45,6 +46,27 @@ it('attributes a connection only to its two actual ends, and counts each destina
   expect(status(closing)).toBe('종료 중')
   expect(roleOf(module, { ...linked, solo: [module, closing] })).toBe('')
   expect(status({ ...closing, workerHidden: true })).toBe('상세 보기 제한')
+})
+
+it('switches the same two modules to a diagram, dropping live joins for a stopped or stale target', () => {
+  const wire = { kind: 'lane_output', state: 'connected', fromModuleId: module.id, toModuleId: 'target',
+    sourceId: 'source', installationId: 'source', outputId: 'out' } as const
+  const renderRack = (diagram: boolean, stopping = false, stale = false) => {
+    const receiver = { ...module, id: 'target', instance: { ...instance, instance_id: 'receiver', stopping } }
+    const linked: Rack = { ...rack, solo: [module, receiver], shared: [], unplaced: [], cables: [wire] }
+    return html`<${AddonRackView} rack=${linked} configuration=${null} subscriptions=${null} subscriptionsReadAt=${null}
+      subscriptionEditing=${null} selectedModuleId=${module.id} onSelect=${() => {}} diagram=${diagram} stale=${stale} />`
+  }
+  const view = render(renderRack(false))
+  expect(view.container.querySelectorAll('[data-module-id]')).toHaveLength(2)
+  expect(view.container.querySelector('.rack-cables')).toBeNull()
+  view.rerender(renderRack(true))
+  expect(view.container.querySelector('[data-join="connected"]')).toBeTruthy()
+  view.rerender(renderRack(true, true))
+  expect(view.container.querySelector('[data-join="connected"]')).toBeNull()
+  expect(view.container.querySelector('[data-join="inactive"]')).toBeTruthy()
+  view.rerender(renderRack(true, false, true))
+  expect(view.container.querySelector('.rack-cables')).toBeNull()
 })
 
 it('does not carry an expanded control group to a different installation', () => {

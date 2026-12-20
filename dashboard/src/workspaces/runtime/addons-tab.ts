@@ -628,6 +628,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
         const panels = scope.querySelectorAll<HTMLElement>('.rack-module[data-module-id]')
         for (const panel of panels) {
           if (panel.dataset.moduleId === nextModule.id) {
+            if (scope.contains(document.activeElement) && document.activeElement?.closest('.rack-module')
+              && getComputedStyle(panel).visibility !== 'hidden') {
+              panel.focus({ preventScroll: true })
+            }
             panel.scrollIntoView?.({ block: 'nearest' })
             break
           }
@@ -1179,7 +1183,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
           ${retainedObs.kind === 'value' || past.length > 0 ? `과거 분리·실패 이력 (${past.length})` : '과거 분리·실패 이력'}
         </button>
       </div>
-      ${!showPast && diagram && html`<p className="la-diagram-hint">화살표는 결과를 받는 쪽을 가리킵니다. 항목을 선택하면 연결이 강조돼요. 점선은 연결 상태를 확인하세요.</p>`}
+      ${!showPast && diagram && html`<p className="la-diagram-hint">${rackError
+        ? '최신 상태를 읽지 못해 연결선을 숨겼습니다.'
+        : '화살표는 결과를 받는 쪽을 가리킵니다. 항목을 선택하면 연결이 강조돼요. 점선은 연결 상태를 확인하세요.'}</p>`}
 
       ${subscriptionsObs.kind === 'failed' && html`
         <div className="dtable-absent" role="status" data-testid="addon-subscriptions-unread">Keeper 구독을 읽지 못했습니다: ${subscriptionsObs.error.message}</div>

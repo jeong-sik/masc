@@ -36,9 +36,12 @@ export function lampOf(module: RackModule, stale: boolean) {
   return stale ? 'trouble' : module.lamp === 'on' && !serving(module) ? 'busy' : module.lamp
 }
 
-export function roleOf(module: RackModule, rack: Rack) {
+export function servingIds(rack: Rack) {
+  return new Set(modulesOf(rack).filter(serving).map(member => member.id))
+}
+
+export function roleOf(module: RackModule, rack: Rack, active = servingIds(rack)) {
   if (!serving(module)) return ''
-  const active = new Set(modulesOf(rack).filter(serving).map(member => member.id))
   const inputs = new Set<string>(), outputs = new Set<string>()
   for (const wire of rack.cables) {
     if (wire.kind !== 'lane_output' || wire.state !== 'connected' || !wire.fromModuleId) continue

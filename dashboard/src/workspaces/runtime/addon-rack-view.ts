@@ -18,16 +18,17 @@ import { isServingWorker, type LaneAddonConfiguration } from './types'
 import { workshopOffer } from './addon-workshop-model'
 import { actionSchemaOf } from './addon-instance-detail'
 import { restartRequestOf } from './addon-restart'
-import { lampOf, purposeOf, roleOf, status } from './addon-overview'
+import { lampOf, purposeOf, roleOf, servingIds, status } from './addon-overview'
 
 type OutputCable = Extract<RackCable, { kind: 'lane_output' }>
 type JoinState = OutputCable['state']
+type DisplayCable = Omit<OutputCable, 'state'> & { readonly state: JoinState | 'inactive' }
 
 interface DrawnCable {
   readonly key: string
   /** A lane output joins two modules; a subscription joins a module to a Keeper. */
   readonly kind: 'lane_output' | 'subscription'
-  readonly state: JoinState | SubscriptionState
+  readonly state: DisplayCable['state'] | SubscriptionState
   readonly lit: boolean
   readonly from: readonly [number, number]
   readonly to: readonly [number, number]
@@ -58,7 +59,7 @@ function routeCable(origin: DOMRect, source: DOMRect, target: DOMRect, keeper = 
  * their places are read from the DOM after layout and again whenever the rack changes size or what it draws
  * changes: a panel added to a row moves its neighbours without changing the size of the rack.
  */
-function useDrawnCables(cables: readonly OutputCable[], links: readonly SubscriptionLink[], selectedModuleId: string | null, drawnThings: string) {
+function useDrawnCables(cables: readonly DisplayCable[], links: readonly SubscriptionLink[], selectedModuleId: string | null, drawnThings: string) {
   const rackRef = useRef<HTMLDivElement>(null)
   const [drawn, setDrawn] = useState<readonly DrawnCable[]>([])
   const wanted = cables.flatMap((cable) => cable.fromModuleId === null ? [] : [{ ...cable, fromModuleId: cable.fromModuleId }])
@@ -403,12 +404,13 @@ export function AddonRackView(props: AddonRackViewProps) {
   const modules = modulesOf(rack)
   const all = props.completeRack ?? rack
   const allModules = modulesOf(all)
+  const active = servingIds(all)
   const diagram = props.diagram === true
   const panel = (module: RackModule) => {
     const canAsk = !!(props.allowQuestions && acceptsQuestions(module))
     const button = html`
       <${ModulePanel} key=${module.id} module=${module} modules=${allModules} selected=${module.id === props.selectedModuleId}
-        diagram=${diagram} stale=${props.stale === true} role=${props.stale || diagram ? '' : roleOf(module, all)}
+        diagram=${diagram} stale=${props.stale === true} role=${props.stale || diagram ? '' : roleOf(module, all, active)}
         kbdActive=${module.id === props.kbdActiveModuleId} canAsk=${canAsk} onSelect=${props.onSelect} />
     `
     return canAsk && !diagram
@@ -436,15 +438,21 @@ export function AddonRackView(props: AddonRackViewProps) {
   const keepers = subscribedKeepers(links)
   // A subscription that names an installation and run no module of the rack has.
   const dangling = links.filter((link) => link.moduleId === null)
+  const visibleCables = diagram && !props.stale
   const { rackRef, drawn } = useDrawnCables(
-    diagram ? rack.cables.flatMap((cable) => cable.kind === 'lane_output' ? [cable] : []) : [],
-    diagram ? links : [],
+    visibleCables ? rack.cables.flatMap((wire): DisplayCable[] => {
+      if (wire.kind !== 'lane_output') return []
+      if (wire.state !== 'connected') return [wire]
+      return wire.fromModuleId && active.has(wire.fromModuleId) && active.has(wire.toModuleId)
+        ? [wire] : [{ ...wire, state: 'inactive' }]
+    }) : [],
+    visibleCables ? links : [],
     props.selectedModuleId,
     [...modules.map((module) => module.id), ...keepers].join('|'),
   )
   return html`
     <div className="rack" data-view=${diagram ? 'diagram' : 'list'} data-testid="addon-rack" ref=${rackRef}>
-      ${diagram && html`<svg className="rack-cables" aria-hidden="true">
+      ${visibleCables && html`<svg className="rack-cables" aria-hidden="true">
         ${drawn.map(({ key, kind, state, lit, path, from: [x1, y1], to: [x2, y2] }) => html`
           <g key=${key} className="rack-cable" data-lit=${lit}
             data-join=${kind === 'lane_output' ? state : undefined} data-subscription=${kind === 'subscription' ? state : undefined}>

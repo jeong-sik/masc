@@ -67,14 +67,13 @@ let recorded_exception text =
 ;;
 
 (* How a failure of a read reaches the model and how it is recorded: what it
-   says, whether the same read may answer later, and whether the way to the
-   service failed. [later] is the model's [recoverable] and decides the class
-   the model is told. [unavailable] is {!Keeper_rest_answer.way_failed}: such
-   a failure is recorded as a dependency that did not answer, and every other
-   as a runtime failure. *)
-type failure = { message : string; later : bool; unavailable : bool }
+   says, and whether the same read may answer later. [later] is the model's
+   [recoverable], and decides the class the execution is recorded under: a
+   dependency that did not answer when the same read may answer later, and a
+   runtime failure when it cannot. *)
+type failure = { message : string; later : bool }
 
-let describe_failure (tools : Tools.failure_tools) { message; later; _ } =
+let describe_failure (tools : Tools.failure_tools) { message; later } =
   tools.failed ~recoverable:later
     ~error_class:(Some (if later then Agent_core.Types.Transient else Agent_core.Types.Deterministic))
     message
@@ -82,7 +81,7 @@ let describe_failure (tools : Tools.failure_tools) { message; later; _ } =
 
 let failure_of (failure : Answer.failure) ~shown =
   let message, later = Answer.failure_text failure ~shown in
-  { message; later; unavailable = Answer.way_failed failure }
+  { message; later }
 ;;
 
 let describe_retained_failure (tools : Tools.failure_tools) detail =
@@ -91,7 +90,9 @@ let describe_retained_failure (tools : Tools.failure_tools) detail =
     ^ "; nothing was changed on the service" )
 ;;
 
-let execution ~retained ~unavailable (projection : Tools.call_projection) =
+(* [may_answer_later] is false for an answer that came back, and so for one
+   that could not be kept: it is a runtime failure. *)
+let execution ~retained ~may_answer_later (projection : Tools.call_projection) =
   let person text = Keeper_mcp_view.observed_text ~recorded:text projection.Tools.shared_view in
   let execution =
     match projection.Tools.tool_result with
@@ -100,12 +101,12 @@ let execution ~retained ~unavailable (projection : Tools.call_projection) =
         ~content_blocks:output.Agent_core.Types.content_blocks
         (person output.Agent_core.Types.content)
     | Error error ->
-      (* A timeout and a connection failure are the way to the service
-         failing, which is a dependency that did not answer, as it is for a
-         read of an attached service's documents. *)
+      (* When the same read may answer later, the service or the way to it
+         did not answer now: that is a dependency that did not answer, as it
+         is for a read of an attached service's documents. *)
       Keeper_tool_execution.failure
         ~class_:
-          (if unavailable then Tool_result.Dependency_unavailable else Tool_result.Runtime_failure)
+          (if may_answer_later then Tool_result.Dependency_unavailable else Tool_result.Runtime_failure)
         ~effect_disposition:Tool_result.Proven_pre_effect (person error.Agent_core.Types.message)
   in
   let execution =
@@ -184,10 +185,10 @@ let handle ~(config : Workspace.config) ~keeper_name ?transport ?clock ~inline_c
         ~retain_artifacts:(fun roots -> retained := roots)
         ~describe_failure ~describe_retained_failure answer
     in
-    (* An answer that came back and could not be kept failed on the way
-       nowhere: it is a runtime failure. *)
-    let unavailable = match answer with Error failure -> failure.unavailable | Ok _ -> false in
-    execution ~retained:!retained ~unavailable projection
+    (* An answer that came back, kept or not, is not a failure that may
+       answer later. *)
+    let may_answer_later = match answer with Error failure -> failure.later | Ok _ -> false in
+    execution ~retained:!retained ~may_answer_later projection
   in
   (* A failure's words. The service's own body is redacted whole and only
      then cut, so what the cut leaves is never a fragment of the key. The

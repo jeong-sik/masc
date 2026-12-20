@@ -84,12 +84,6 @@ val failure_body : string -> string
     character boundary. Cut a body after it is redacted, never before: a
     token the cut would split must not reach the model as a fragment. *)
 
-val way_failed : failure -> bool
-(** Whether no answer came back because the way to the service failed: a
-    timeout, or a connection that could not be made or an exchange that
-    broke. A caller records such a failure as a dependency that did not
-    answer, and every other failure as a runtime failure. *)
-
 val failure_text : failure -> shown:string option -> string * bool
 (** What the model is told of a failure, and whether the same read may
     answer later: 429, a 5xx, a timeout and a connection failure may; 401,

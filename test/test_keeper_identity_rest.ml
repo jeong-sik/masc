@@ -895,50 +895,42 @@ let test_a_body_with_no_content_type_is_text_and_an_empty_body_is_empty_text () 
 (* ---- failures ---- *)
 
 (* The design's table, one answer each, with whether the same read may
-   answer later. *)
-let test_every_failure_is_recorded_as_proving_no_effect () =
+   answer later. The execution that handle returns is read for the class it
+   is recorded under and for the proof that nothing was changed: a
+   dependency that did not answer when the same read may answer later, and a
+   runtime failure when it cannot. *)
+let test_every_failure_is_recorded_as_proving_no_effect_under_its_class () =
   with_declarations @@ fun base_path _clock ->
   seed_keeper ~base_path ();
   set_key ~base_path Projection.Keeper_secret key;
   let origin : Pool.origin = { Pool.scheme = "https"; host = "127.0.0.1"; port = 9 } in
-  (* The class each failure is recorded under. A timeout and a connection
-     failure are the way to the service failing, which is a dependency that
-     did not answer. Everything else is a runtime failure. *)
-  let runtime = Tool_result.Runtime_failure in
-  let dependency = Tool_result.Dependency_unavailable in
   let cases =
     [ ( "a redirect"
       , ok ~headers:[ ("Location", "https://elsewhere.test/me") ] 301 ""
       , false
-      , runtime
       , [ "301, a redirect. The declared address is wrong." ] )
     ; ( "401"
       , ok 401 {|{"error":"invalid_token"}|}
       , false
-      , runtime
       , [ "The service answered 401: this Keeper's key was refused."; "The service said: {\"error\":\"invalid_token\"}" ] )
     ; ( "403"
       , ok 403 "no folders for you"
       , false
-      , runtime
       , [ "403: the key's scope may be short for this read, or the key was refused."; "The service said: no folders for you" ] )
-    ; ("404", ok 404 "", false, runtime, [ "The service answered 404." ])
+    ; ("404", ok 404 "", false, [ "The service answered 404." ])
     ; ( "429"
       , ok ~headers:[ ("Retry-After", "120"); ("X-Rate-Limit-Remaining", "not-for-the-model") ] 429 "slow down"
       , true
-      , runtime
       , [ "The service answered 429 and asks to wait. It asks to wait: Retry-After 120."
         ; "The service said: slow down"
         ] )
     ; ( "5xx"
       , ok 500 "the server said no"
       , true
-      , runtime
       , [ "The service answered 500. The service said: the server said no" ] )
     ; ( "a timeout"
       , Error (Http.Request_failed (Pool.Timed_out { after_seconds = 12.0 }))
       , true
-      , dependency
       , [ "The service did not answer within 12 seconds." ] )
     ; ( "a connection failure"
       , Error
@@ -949,24 +941,34 @@ let test_every_failure_is_recorded_as_proving_no_effect () =
                 ; retry = Pool.Retry_unblocked
                 }))
       , true
-      , dependency
       , [ "The service could not be reached: TCP connect failed" ] )
     ; ( "an exchange that failed"
       , Error (Http.Request_failed (Pool.Exchange_failed "connection closed"))
       , true
-      , dependency
       , [ "The service could not be reached: connection closed" ] )
     ; ( "a body over the limit"
       , Error (Http.Request_failed (Pool.Body_limit_exceeded { status = 200; limit = Tool_blob_store.max_served_bytes }))
       , false
-      , runtime
       , [ Printf.sprintf "more than %d bytes, the limit of one answer" Tool_blob_store.max_served_bytes ] )
+    ; ( "a request the client did not send"
+      , Error (Http.Request_failed (Pool.Invalid_request (Pool.Negative_body_limit 1)))
+      , false
+      , [ "The request was not sent: max_body_bytes must be non-negative" ] )
+    ; ("no pool", Error Http.Pool_unavailable, false, [ "This process has no HTTP client pool, so the request was not sent." ])
     ]
   in
   List.iter
-    (fun (name, answer, later, class_, phrases) ->
+    (fun (name, answer, later, phrases) ->
        let transport, sent = recording (fun () -> answer) in
-       let message = not_answered_as ~class_ (handle ~base_path ~transport (read "whoami" ())) in
+       let class_ =
+         if later then Tool_result.Dependency_unavailable else Tool_result.Runtime_failure
+       in
+       let execution = handle ~base_path ~transport (read "whoami" ()) in
+       check bool (name ^ ": recorded under the class its row decides") true
+         (execution.Execution.disposition = Tool_result.Failed class_);
+       check bool (name ^ ": proves no effect") true
+         (execution.Execution.failure_effect_disposition = Tool_result.Proven_pre_effect);
+       let message = (failed_with ~class_ execution).Execution.raw_output in
        check bool (name ^ ": whether the same read may answer later") later (later_of answer);
        check int (name ^ ": one request went out") 1 (sent_count sent);
        check bool (name ^ ": no response header but a Retry-After is told") true
@@ -1014,7 +1016,9 @@ let test_a_retry_after_that_is_not_delay_seconds_is_not_shown () =
   set_key ~base_path Projection.Keeper_secret key;
   let said ~retry_after =
     let transport, _sent = recording (fun () -> ok ~headers:[ ("Retry-After", retry_after) ] 429 "") in
-    not_answered (handle ~base_path ~transport (read "whoami" ()))
+    (* A rate limit may answer later, so it is recorded as a dependency that did not answer. *)
+    not_answered_as ~class_:Tool_result.Dependency_unavailable
+      (handle ~base_path ~transport (read "whoami" ()))
   in
   (* 37 other bytes, then the key. *)
   check str "other bytes before the key" "The service answered 429 and asks to wait."
@@ -1098,8 +1102,8 @@ let () =
             test_a_body_with_no_content_type_is_text_and_an_empty_body_is_empty_text
         ] )
     ; ( "failure",
-        [ Alcotest.test_case "every failure is recorded as proving no effect" `Quick
-            test_every_failure_is_recorded_as_proving_no_effect
+        [ Alcotest.test_case "every failure is recorded as proving no effect, under the class its row decides" `Quick
+            test_every_failure_is_recorded_as_proving_no_effect_under_its_class
         ; Alcotest.test_case "a failure's body is redacted before it is cut" `Quick
             test_a_failure_s_body_is_redacted_before_it_is_cut
         ; Alcotest.test_case "a Retry-After that is not delay-seconds is not shown" `Quick

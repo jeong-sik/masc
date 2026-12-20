@@ -37,13 +37,14 @@
     cancellation is not a failure and still unwinds the fiber, as it does
     everywhere in masc. *)
 
-type failure = { message : string; later : bool; unavailable : bool }
+type failure = { message : string; later : bool }
 (** How a failure of a read reaches the model and how it is recorded: what
-    it says, whether the same read may answer later, and whether the way to
-    the service failed. [later] is the model's [recoverable]. A rate limit, a
-    server error, a timeout and a connection failure may answer later. 401,
-    403, any other 4xx, any 3xx and a body over the limit cannot.
-    [unavailable] is {!Keeper_rest_answer.way_failed}. *)
+    it says, and whether the same read may answer later. [later] is the
+    model's [recoverable], and decides the class the execution is recorded
+    under: a dependency that did not answer when the same read may answer
+    later, and a runtime failure when it cannot. A rate limit, a server
+    error, a timeout and a connection failure may answer later. 401, 403,
+    any other 4xx, any 3xx and a body over the limit cannot. *)
 
 val failure_of : Keeper_rest_answer.failure -> shown:string option -> failure
 (** The words of a failure. [shown] is the start of the service's own body,
@@ -105,6 +106,6 @@ val handle :
     policy rejection. A read that answers returns the answer in the
     execution's blocks: text inline, its beginning and a marker when it is
     over [inline_ceiling_bytes], and bytes as an artifact the model reads by
-    address. A read that does not answer is a runtime failure, or a
-    dependency that did not answer when a timeout or a connection failure is
-    why. *)
+    address. A read that does not answer is recorded as a dependency that
+    did not answer when the same read may answer later, and as a runtime
+    failure when it cannot. *)

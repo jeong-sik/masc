@@ -585,6 +585,58 @@ class InstallerAndCliTests(unittest.TestCase):
             with self.assertRaises(self.ctl.RadioCtlError):
                 self.ctl._port(0)
 
+    def test_radio_ctl_response_size_limit(self):
+        self.assertEqual(self.ctl.MAX_RESPONSE_BYTES, 32 * 1024 * 1024)
+        client = object.__new__(self.ctl.RadioOperatorClient)
+        client.port = 8935
+        client.timeout = 10
+        client.headers = {}
+
+        def make_conn(payload: bytes, read_sizes: list[int]):
+            class FakeResponse:
+                status = 200
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *_exc):
+                    return False
+
+                def read(self, size: int = -1) -> bytes:
+                    read_sizes.append(size)
+                    return payload if size < 0 else payload[:size]
+
+            class FakeConnection:
+                def __init__(self, *_args, **_kwargs):
+                    pass
+
+                def request(self, *_args, **_kwargs):
+                    pass
+
+                def getresponse(self):
+                    return FakeResponse()
+
+                def close(self):
+                    pass
+
+            return FakeConnection
+
+        large_valid = json.dumps({"ok": True, "pad": "a" * (2 * 1024 * 1024 + 1024)}).encode("utf-8")
+        self.assertGreater(len(large_valid), 2 * 1024 * 1024)
+        accepted_reads: list[int] = []
+        with patch.object(self.ctl, "HTTPConnection", make_conn(large_valid, accepted_reads)):
+            parsed = client.http("/api/v1/lane-addons")
+        self.assertTrue(parsed["ok"])
+        self.assertEqual(len(parsed["pad"]), 2 * 1024 * 1024 + 1024)
+        self.assertEqual(accepted_reads, [self.ctl.MAX_RESPONSE_BYTES + 1])
+
+        oversized = b"x" * (self.ctl.MAX_RESPONSE_BYTES + 1)
+        rejected_reads: list[int] = []
+        with patch.object(self.ctl, "HTTPConnection", make_conn(oversized, rejected_reads)):
+            with self.assertRaisesRegex(self.ctl.RadioCtlError, "response exceeded size limit"):
+                client.http("/api/v1/lane-addons")
+        self.assertEqual(rejected_reads, [self.ctl.MAX_RESPONSE_BYTES + 1])
+
     def _run_ctl(self, server, *command):
         args = ["radio-ctl", "--base-path", "/work", "--masc-port", "8935", *command]
         with (patch.object(sys, "argv", args), patch.object(self.ctl, "RadioOperatorClient", return_value=server),

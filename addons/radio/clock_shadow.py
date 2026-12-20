@@ -9,6 +9,7 @@ the segment on air changed between two ticks, which is a tool's cut or start.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from dataclasses import dataclass
 import json
 import logging
@@ -66,6 +67,8 @@ class ClockShadow:
         self._file: TextIO | None = None
         # The last line written per channel: a pair of choices or an error.
         self._last: dict[str, Choice | str] = {}
+        # The first failure per channel during an outage of the shared log.
+        self._gaps: dict[str, tuple[str, dict[str, object]]] = {}
         self._after: dict[str, str | None] = {}
         # Each channel's segment on air and its end when this shadow first saw it.
         # Only `AirEngine._music_exit` moves a playing segment's end earlier.
@@ -79,16 +82,23 @@ class ClockShadow:
         self._file.write(json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n")
         self._file.flush()
 
+    def _flush_gaps(self) -> None:
+        """Publish missing evidence ahead of subsequent observations, including on another channel."""
+        while self._gaps:
+            channel = next(iter(self._gaps))
+            key, line = self._gaps[channel]
+            self._write(line)
+            del self._gaps[channel]
+            self._last[channel] = key
+
     def _error(self, now: float, channel: str, step: str, exc: Exception) -> None:
         key = f"error:{step}:{type(exc).__name__}"
-        if self._last.get(channel) == key:
-            return
-        LOG.warning("Clock shadow could not %s on %s (%s)", step, channel, type(exc).__name__)
-        try:
-            self._write({"at": now, "channel": channel, "state_error": type(exc).__name__, "step": step})
-            self._last[channel] = key
-        except OSError:
-            self._last.pop(channel, None)
+        if self._last.get(channel) != key and channel not in self._gaps:
+            LOG.warning("Clock shadow could not %s on %s (%s)", step, channel, type(exc).__name__)
+            line: dict[str, object] = {"at": now, "channel": channel, "state_error": type(exc).__name__, "step": step}
+            self._gaps[channel] = (key, line)
+        with contextlib.suppress(OSError):
+            self._flush_gaps()
 
     def _see(self, channel: str, segment: dict | None) -> None:
         if segment is not None and self._first_end.get(channel, ("", None))[0] != segment["id"]:
@@ -109,6 +119,7 @@ class ClockShadow:
     def between(self, air: AirEngine, channel: str, now: float) -> None:
         """At the start of the tick: record a segment that changed since the last tick ended."""
         try:
+            self._flush_gaps()
             current = air.store.current_segment(channel)
             self._see(channel, current)
             now_id = current["id"] if current else None
@@ -163,6 +174,7 @@ class ClockShadow:
     async def _record(self, channel: str, asked: Asked, python: Action, line: dict[str, object], now: float) -> None:
         try:
             model = await asked.answer
+            self._flush_gaps()
             # Retain the countdown only where a change can alter §6.1's verdict.
             evidence = None
             if model is not python:
@@ -188,6 +200,13 @@ class ClockShadow:
         self._asked.clear()
         await self.settled()
         await self.decider.close()
+        try:
+            self._flush_gaps()
+        except OSError:
+            LOG.warning("Clock log closed with unpublished failures on %s", ", ".join(self._gaps))
         if self._file is not None:
-            self._file.close()
+            try:
+                self._file.close()
+            except OSError as exc:
+                LOG.warning("Could not close clock log (%s)", type(exc).__name__)
             self._file = None

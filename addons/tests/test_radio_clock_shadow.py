@@ -107,6 +107,40 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
             await self.air.tick()
         self.assertEqual([row.get("state_error") for row in await self.lines()], ["KeyError"])
 
+    async def test_write_gap_is_visible_before_the_next_successful_choice(self):
+        shadow = self.air.shadow
+        with patch.object(shadow, "_write", side_effect=OSError("no space")):
+            await self.air.tick()
+            await shadow.settled()
+        first = self.now
+        self.now += 1
+        await self.air.tick()
+        rows = await self.lines()
+        self.assertEqual(rows[0].get("state_error"), "OSError")
+        self.assertEqual(rows[0]["at"], first)
+        self.assertIn("model", rows[1])
+        self.assertEqual({row.channel for row in report(read(shadow.path)).faults}, {"main", "cinema"})
+
+    async def test_write_gap_is_visible_when_the_next_record_is_a_tool_cut(self):
+        shadow = self.air.shadow
+        await self.air.speak(actor="host-a", channel="main", text="오늘 소식입니다.", consent=True)
+        with patch.object(shadow, "_write", side_effect=OSError("no space")):
+            await self.air.tick()
+            await shadow.settled()
+        await self.air.control(actor=None, command=ControlCommand.STOP, channel="main")
+        shadow.between(self.air, "main", self.now + 1)
+        rows = await self.lines()
+        self.assertEqual(rows[0].get("state_error"), "OSError")
+        self.assertIn("between_ticks", rows[1])
+
+    async def test_shutdown_attempts_to_record_a_gap_without_another_tick(self):
+        shadow = self.air.shadow
+        with patch.object(shadow, "_write", side_effect=OSError("no space")):
+            await self.air.tick()
+            await shadow.settled()
+        await shadow.close()
+        self.assertEqual([row.get("state_error") for row in await self.lines()], ["OSError"])
+
     async def test_a_tool_cut_between_ticks_is_recorded_and_the_stop_holds_the_channel(self):
         await self.air.speak(actor="host-a", channel="main", text="이 말은 끝까지 못 갑니다.", consent=True)
         await self.air.tick()

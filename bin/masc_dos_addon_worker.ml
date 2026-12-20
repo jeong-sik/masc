@@ -10,7 +10,7 @@ let () =
     "--max-saved-slots", Arg.Int (fun count -> max_saved_slots := Some count),
     "The most slots a save keeps under names a caller chose";
     "--no-sound", Arg.Clear capture_sound,
-    "Disable PC-speaker sound capture and WAV evidence artifacts"]
+    "Disable retaining/emitting PC-speaker .wav sound observations (drains samples; core audio synthesis continues)"]
     (fun _ -> raise (Arg.Bad "unexpected positional argument"))
     "masc-dos-addon-worker --base-path /state --max-reply-bytes N --max-saved-slots N [--no-sound]";
   let base_path = match !base_path with

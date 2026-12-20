@@ -182,8 +182,10 @@ let rec walk_live_entry ~on_digest path =
                   let* () = acc in
                   walk_live_entry ~on_digest (Filename.concat path name))
                 (Ok ()) names)
-      | Unix.S_REG -> scan_file ~refuse_symlink:false ~on_digest path
-      | Unix.S_LNK | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> Ok ())
+      | Unix.S_REG -> scan_file ~refuse_symlink:true ~on_digest path
+      | Unix.S_LNK -> Error (Printf.sprintf "%s: refusing symlink in live store" path)
+      | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
+          Error (Printf.sprintf "%s: refusing special file in live store" path))
 
 let check_optional_dir path =
   match Unix.lstat path with
@@ -506,7 +508,7 @@ let sync_dir path =
           | exception Unix.Unix_error (err, _, _) ->
               Error (Printf.sprintf "fsync %s: %s" path (Unix.error_message err)))
 
-let prune_unclaimed_native_state ~lane_addons_root ~claimed_declaration_ids =
+let prune_unclaimed_native_state ~lane_addons_root ~claimed_owners =
   let native_state_dir = Filename.concat lane_addons_root native_state_directory in
   let euid = Unix.geteuid () in
   match Unix.lstat native_state_dir with
@@ -527,8 +529,11 @@ let prune_unclaimed_native_state ~lane_addons_root ~claimed_declaration_ids =
         match entries with
         | None -> Ok []
         | Some names ->
-            let claimed = Hashtbl.create (List.length claimed_declaration_ids) in
-            List.iter (fun id -> Hashtbl.replace claimed id ()) claimed_declaration_ids;
+            let claimed = Hashtbl.create (List.length claimed_owners) in
+            List.iter
+              (fun owner ->
+                Hashtbl.replace claimed (Lane_addon_worker_state.native_entry_name owner) ())
+              claimed_owners;
             let unclaimed = List.filter (fun name -> not (Hashtbl.mem claimed name)) names in
             (* Fail closed: validate every unclaimed entry and its owned subtree
                before removing any directory. *)

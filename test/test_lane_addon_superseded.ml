@@ -328,37 +328,115 @@ let test_gc_fail_closed_on_symlink_and_hardlink () =
     Alcotest.(check bool) "valid sibling untouched when hardlink fails closed" true
       (Sys.file_exists p_valid))
 
+let test_gc_fail_closed_on_live_and_shard_symlinks () =
+  let now = 10_000.0 in
+  let old = now -. 600.0 in
+  let valid_dead = make_digest "aa" '8' in
+  let shard_digest = make_digest "bb" '8' in
+  with_temp_root "lane-retained-gc-symlinks-" (fun root ->
+    with_temp_root "lane-retained-gc-outside-" (fun outside ->
+      let p_valid = write_text ~root ("evidence/aa/" ^ valid_dead ^ ".json") "valid" in
+      set_mtime p_valid old;
+      let live_target = write_text ~root:outside "live-target.json" "{}" in
+      let live_link = Filename.concat root "bindings/live-link.json" in
+      mkdir_p (Filename.dirname live_link);
+      Unix.symlink live_target live_link;
+      Alcotest.(check bool) "symlink in live record dir aborts sweep" true
+        (Result.is_error
+           (Gc.sweep_unreachable ~now ~in_flight_grace_sec:300.0 ~lane_addons_root:root ()));
+      Alcotest.(check bool) "valid evidence untouched on live symlink abort" true
+        (Sys.file_exists p_valid);
+      Alcotest.(check bool) "live symlink target untouched" true (Sys.file_exists live_target);
+      Unix.unlink live_link;
+      let outside_shard = Filename.concat outside "shard-bb" in
+      let outside_blob = write_text ~root:outside_shard (shard_digest ^ ".json") "{}" in
+      let p_ref = write_text ~root "bindings/ref.json" shard_digest in
+      let shard_link = Filename.concat root "evidence/bb" in
+      Unix.symlink outside_shard shard_link;
+      Alcotest.(check bool) "symlink evidence shard during closure aborts sweep" true
+        (Result.is_error
+           (Gc.sweep_unreachable ~now ~in_flight_grace_sec:300.0 ~lane_addons_root:root ()));
+      Alcotest.(check bool) "valid evidence untouched on closure shard symlink abort" true
+        (Sys.file_exists p_valid);
+      Alcotest.(check bool) "outside shard blob untouched" true (Sys.file_exists outside_blob);
+      Unix.unlink p_ref;
+      Alcotest.(check bool) "unreferenced symlink evidence shard aborts sweep" true
+        (Result.is_error
+           (Gc.sweep_unreachable ~now ~in_flight_grace_sec:300.0 ~lane_addons_root:root ()));
+      Alcotest.(check bool) "valid evidence untouched on candidate shard symlink abort" true
+        (Sys.file_exists p_valid);
+      Alcotest.(check bool) "outside shard blob still untouched" true
+        (Sys.file_exists outside_blob)))
+
+let create_native_owner ~workspace_root ~installation_id ~package_id =
+  match Lane_addon_worker_state.create_owner ~workspace_root ~installation_id ~package_id with
+  | Ok owner -> owner
+  | Error detail -> Alcotest.fail detail
+
+let ensure_native_state ~root owner =
+  match Lane_addon_worker_state.ensure_native_directory ~root owner with
+  | Ok state_dir -> state_dir
+  | Error detail -> Alcotest.fail detail
+
+let read_text path = In_channel.with_open_bin path In_channel.input_all
+
 let test_prune_unclaimed_native_state () =
   with_temp_root "lane-native-state-gc-" (fun root ->
-    (match Gc.prune_unclaimed_native_state ~lane_addons_root:root ~claimed_declaration_ids:[] with
+    (match Gc.prune_unclaimed_native_state ~lane_addons_root:root ~claimed_owners:[] with
      | Ok removed -> Alcotest.(check (list string)) "absent native-state" [] removed
      | Error detail -> Alcotest.fail detail);
-    ignore (write_text ~root "native-state/claimed-a/state/data" "keep");
-    ignore (write_text ~root "native-state/unclaimed-b/state/data" "drop");
-    ignore (write_text ~root "native-state/unclaimed-c/owner" "drop");
+    let owner_claimed =
+      create_native_owner ~workspace_root:root ~installation_id:"inst-a" ~package_id:"pkg-a"
+    in
+    let owner_b =
+      create_native_owner ~workspace_root:root ~installation_id:"inst-b" ~package_id:"pkg-b"
+    in
+    let owner_c =
+      create_native_owner ~workspace_root:root ~installation_id:"inst-c" ~package_id:"pkg-c"
+    in
+    let claimed_state = ensure_native_state ~root owner_claimed in
+    let b_state = ensure_native_state ~root owner_b in
+    let c_state = ensure_native_state ~root owner_c in
+    let claimed_dir = Filename.dirname claimed_state in
+    let b_dir = Filename.dirname b_state in
+    let c_dir = Filename.dirname c_state in
+    let claimed_name = Lane_addon_worker_state.native_entry_name owner_claimed in
+    let b_name = Lane_addon_worker_state.native_entry_name owner_b in
+    let c_name = Lane_addon_worker_state.native_entry_name owner_c in
+    Alcotest.(check string) "claimed dir uses native_entry_name" claimed_name
+      (Filename.basename claimed_dir);
+    let claimed_owner_file = Filename.concat claimed_dir "owner" in
+    let expected_owner_text = read_text claimed_owner_file in
+    let claimed_data = write_text ~root:claimed_state "data" "keep" in
+    ignore (write_text ~root:b_state "data" "drop-b");
+    ignore (write_text ~root:c_state "data" "drop-c");
+    let expected_removed = List.sort String.compare [ b_name; c_name ] in
     (match
-       Gc.prune_unclaimed_native_state ~lane_addons_root:root
-         ~claimed_declaration_ids:[ "claimed-a" ]
+       Gc.prune_unclaimed_native_state ~lane_addons_root:root ~claimed_owners:[ owner_claimed ]
      with
      | Ok removed ->
-         Alcotest.(check (list string)) "removed unclaimed dirs" [ "unclaimed-b"; "unclaimed-c" ]
-           removed
+         Alcotest.(check (list string)) "removed unclaimed hashed dirs" expected_removed removed
      | Error detail -> Alcotest.fail detail);
-    Alcotest.(check bool) "claimed dir stays" true
-      (Sys.file_exists (Filename.concat root "native-state/claimed-a"));
-    Alcotest.(check bool) "unclaimed-b gone" false
-      (Sys.file_exists (Filename.concat root "native-state/unclaimed-b"));
-    Alcotest.(check bool) "unclaimed-c gone" false
-      (Sys.file_exists (Filename.concat root "native-state/unclaimed-c"));
+    Alcotest.(check bool) "claimed dir stays" true (Sys.file_exists claimed_dir);
+    Alcotest.(check string) "claimed owner file intact" expected_owner_text
+      (read_text claimed_owner_file);
+    Alcotest.(check string) "claimed state payload intact" "keep" (read_text claimed_data);
+    Alcotest.(check bool) "unclaimed b dir gone" false (Sys.file_exists b_dir);
+    Alcotest.(check bool) "unclaimed c dir gone" false (Sys.file_exists c_dir);
     with_temp_root "lane-native-state-outside-" (fun outside ->
-      ignore (write_text ~root "native-state/unclaimed-d/state/data" "keep-on-error");
+      let owner_d =
+        create_native_owner ~workspace_root:root ~installation_id:"inst-d" ~package_id:"pkg-d"
+      in
+      let d_state = ensure_native_state ~root owner_d in
+      let d_dir = Filename.dirname d_state in
+      ignore (write_text ~root:d_state "data" "keep-on-error");
       Unix.symlink outside (Filename.concat root "native-state/evil-link");
       Alcotest.(check bool) "symlink in native-state fails closed" true
         (Result.is_error
            (Gc.prune_unclaimed_native_state ~lane_addons_root:root
-              ~claimed_declaration_ids:[ "claimed-a" ]));
-      Alcotest.(check bool) "unclaimed-d untouched on fail-closed error" true
-        (Sys.file_exists (Filename.concat root "native-state/unclaimed-d"));
+              ~claimed_owners:[ owner_claimed ]));
+      Alcotest.(check bool) "unclaimed d untouched on fail-closed error" true
+        (Sys.file_exists d_dir);
       Alcotest.(check bool) "outside symlink target untouched" true (Sys.file_exists outside)))
 
 let () =
@@ -395,5 +473,7 @@ let () =
             test_gc_fail_closed_on_unreadable_record;
           Alcotest.test_case "fail closed on symlink and hardlink" `Quick
             test_gc_fail_closed_on_symlink_and_hardlink;
+          Alcotest.test_case "fail closed on live and shard symlinks" `Quick
+            test_gc_fail_closed_on_live_and_shard_symlinks;
           Alcotest.test_case "prune unclaimed native-state" `Quick
             test_prune_unclaimed_native_state ] ) ]

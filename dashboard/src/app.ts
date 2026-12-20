@@ -58,6 +58,7 @@ import { getWorkspaceComponent, preloadEntrySubroute, preloadWorkspace, Workspac
 import { WorkspaceLoading } from './workspaces/workspace-loading'
 import { ShellIcon } from './shell/icons'
 import { MobileNav } from './shell/mobile-nav'
+import { readLaneAddons } from './workspaces/runtime/addon-address'
 import { installShellNotifications, refreshShellNotifications } from './shell/notifications/install'
 import { NavRail } from './shell/nav-rail'
 import { ServerBootCard } from './shell/server-boot-view'
@@ -679,6 +680,7 @@ export function App(): ReactElement {
         void startObserverStream()
         void refreshPendingHitl()
         void refreshShellNotifications('mount')
+        void readLaneAddons('mount')
       }
     })
 

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import { html } from '../../lib/html'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
+import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import {
@@ -315,14 +316,14 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
           ],
         })
       }
-      if (url === '/api/v1/lane-addons') {
+      if (isLaneAddonsRelayUrl(url)) {
         addonsReads += 1
-        return jsonRes({
+        return jsonRes(laneAddonsRelayData({
           configuration: { directory: '/ws/.masc/lane-addons', complete: true, issues: [], declarations },
           instances,
           rows: [],
           coverage: [],
-        })
+        }))
       }
       if (url.startsWith('/api/v1/lane-addons/asks')) return jsonRes({ asks: [] })
       if (url.startsWith('/api/v1/lane-addons/subscriptions')) return jsonRes({ revision: 'e'.repeat(64), subscriptions: [] })
@@ -451,14 +452,14 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
           validation: { valid: true, messages: [] },
         })
       }
-      if (url === '/api/v1/lane-addons') {
+      if (isLaneAddonsRelayUrl(url)) {
         addonsReads += 1
-        return jsonRes({
+        return jsonRes(laneAddonsRelayData({
           configuration: { directory: '/ws/.masc/lane-addons', complete: true, issues: [], declarations },
           instances,
           rows: [],
           coverage: [],
-        })
+        }))
       }
       if (url.startsWith('/api/v1/lane-addons/asks')) return jsonRes({ asks: [] })
       if (url.startsWith('/api/v1/lane-addons/subscriptions')) return jsonRes({ revision: 'e'.repeat(64), subscriptions: [] })
@@ -469,8 +470,8 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
     const { container } = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     await vi.waitFor(() => expect(addonsReads).toBeGreaterThan(0))
 
-    // Switch to 지난 기록 first
-    const pastBtn = await within(container).findByRole('button', { name: /지난 기록/ })
+    // Switch to 과거 분리·실패 이력 first
+    const pastBtn = await within(container).findByRole('button', { name: /과거 분리·실패 이력/ })
     fireEvent.click(pastBtn)
     expect(pastBtn.getAttribute('aria-pressed')).toBe('true')
 
@@ -508,9 +509,9 @@ describe('AddonsTab 새 선언 만들기 (Layer 4)', () => {
           ],
         })
       }
-      if (url === '/api/v1/lane-addons') {
+      if (isLaneAddonsRelayUrl(url)) {
         addonsReads += 1
-        return jsonRes({ configuration: null, instances: [], rows: [], coverage: [] })
+        return jsonRes(laneAddonsRelayData({ configuration: null, instances: [], rows: [], coverage: [] }))
       }
       if (url.startsWith('/api/v1/lane-addons/asks')) return jsonRes({ asks: [] })
       if (url.startsWith('/api/v1/dashboard/browser-lane/clients')) return jsonRes({ ok: false, error: 'not attached' }, 503)

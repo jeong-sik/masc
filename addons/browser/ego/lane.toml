@@ -23,6 +23,7 @@ all_lanes = true
 max_reply_bytes = 4194304
 
 [interface]
+presentation = '''{"description":"ego lite 브라우저 작업 공간의 실시간 탭·화면을 관측하고 브라우저 조작 도구를 제공합니다."}'''
 binding_schema = '''{
   "type": "object",
   "properties": {

@@ -8,6 +8,7 @@ import { html } from '../../lib/html'
 import { entityPath, ROUTE } from '../../routes/paths'
 import { navigate, resetRouterForTests } from '../../routes/router'
 import { TopBar } from '../../shell/top-bar'
+import { isLaneAddonsRelayUrl, laneAddonsRelayData, laneAddonsRelayUnavailable } from '../../test-support/lane-addons-graphql'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { readLaneAddons } from './addon-address'
@@ -65,7 +66,7 @@ describe('Add-ons browser connections', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = String(input)
       requests.push(path)
-      if (path === rackPath) return rackUnavailable ? Response.json({ error: 'rack unavailable' }, { status: 502 }) : Response.json(rack)
+      if (isLaneAddonsRelayUrl(path)) return rackUnavailable ? Response.json(laneAddonsRelayUnavailable('rack unavailable')) : Response.json(laneAddonsRelayData(rack))
       if (path === clientsPath) return getClients()
       if (path === readPath) {
         reads.push(JSON.parse(String(init?.body)))
@@ -90,7 +91,10 @@ describe('Add-ons browser connections', () => {
   const open = (entityId?: string) => render(html`
     <${RoutedScreen} screen=${AddonsTab} subroute="addons" entityId=${entityId} onInspect=${inspect} onNavigate=${navigate} />
   `)
-  const count = (path: string) => requests.filter((value) => value === path).length
+  const count = (path: string) =>
+    path === rackPath
+      ? requests.filter(isLaneAddonsRelayUrl).length
+      : requests.filter((value) => value === path).length
   const panel = () => within(screen.getByTestId('browser-lane-section'))
   const button = () => panel().getByRole('button', { name: 'Open Tabs 읽기' })
   const send = async (data: object) => {
@@ -401,7 +405,7 @@ describe('Add-ons browser connections', () => {
     await screen.findByRole('button', { name: 'Open Tabs 읽기' })
     fireEvent.click(screen.getByRole('button', { name: /Blue/ }))
     await retireAddressedWorker()
-    expect(screen.getByRole('button', { name: /지난 기록/ }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByRole('button', { name: /과거 분리·실패 이력/ }).getAttribute('aria-pressed')).toBe('true')
     expect(screen.queryByTestId('browser-lane-section')).toBeNull()
   })
 

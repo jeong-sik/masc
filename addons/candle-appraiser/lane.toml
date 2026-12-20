@@ -41,4 +41,4 @@ max_reply_bytes = 4194304
 
 [interface]
 binding_schema = '''{"type":"object","properties":{"sources":{"type":"array","maxItems":0,"items":{"type":"object","properties":{},"additionalProperties":false}}},"required":["sources"],"additionalProperties":false}'''
-presentation = '''{"description":"Durable Candle judgments; settlement remains host-owned","readings":[{"lane_id":"candle/appraisals","path":["pending"],"label":"Pending judgments","unit":"requests","format":"number"},{"lane_id":"candle/appraisals","path":["finished"],"label":"Retained results","unit":"requests","format":"number"}]}'''
+presentation = '''{"description":"지속 보관되는 Candle 판정 워커이며 정산 권한은 호스트가 소유합니다.","readings":[{"lane_id":"candle/appraisals","path":["pending"],"label":"대기 중인 판정","unit":"건","format":"number"},{"lane_id":"candle/appraisals","path":["finished"],"label":"보관된 결과","unit":"건","format":"number"}]}'''

@@ -818,14 +818,14 @@ export interface LaneAddonsPayload {
 }
 
 /**
- * Resource cache key of the Add-ons tab's `GET /api/v1/lane-addons` read. The
+ * Resource cache key of the Add-ons tab's Relay `Query.laneAddons` read. The
  * shell's Lane Add-on menu reads the same entry instead of sending its own.
  */
 export const LANE_ADDONS_CACHE_KEY = 'runtime:lane-addons'
+export const LANE_ADDONS_RETAINED_CACHE_KEY = 'runtime:lane-addons:retained'
 
-/** The read behind {@link LANE_ADDONS_CACHE_KEY}, and the cache options every
- *  reader of that entry passes, so the entry keeps one TTL and topic set. */
-export const LANE_ADDONS_PATH = '/api/v1/lane-addons'
+/** Cache options every reader of {@link LANE_ADDONS_CACHE_KEY} passes, so the
+ *  entry keeps one TTL and topic set. */
 export const LANE_ADDONS_CACHE_OPTIONS = {
   ttlMs: 15_000,
   topics: ['lane_addon', 'lane_addon_exports_changed'],

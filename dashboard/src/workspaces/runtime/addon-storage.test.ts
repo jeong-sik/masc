@@ -7,6 +7,7 @@ import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { RoutedScreen } from '../../test-support/routed-screen'
+import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
 import { AddonsTab } from './addons-tab'
 
 afterEach(() => {
@@ -61,7 +62,7 @@ it('refreshes the selected installation after a start or stop at the same revisi
   vi.stubGlobal('fetch', async (request: RequestInfo | URL) => {
     const url = new URL(String(request), 'http://localhost')
     const enabled = phase !== 'inactive'
-    if (url.pathname === '/api/v1/lane-addons') return Response.json({
+    if (isLaneAddonsRelayUrl(url.href)) return Response.json(laneAddonsRelayData({
       configuration: { directory: '/config', complete: true, issues: [], declarations: [{
         id: addon.installationId, source_path: '/config/studio.toml', enabled,
         package: { shared_storage: true }, desired_revision: addon.workerRevision,
@@ -69,7 +70,7 @@ it('refreshes the selected installation after a start or stop at the same revisi
         application: phase === 'applied' ? { kind: phase, instance_id: worker.instance_id } : { kind: phase },
       }] },
       rows: [], coverage: [], instances: enabled ? [{ ...worker, observation_seq: sequence }] : [],
-    })
+    }))
     if (url.searchParams.get('operationName') === 'SharedStorageQuery') {
       reads++
       return phase === 'starting' ? oldRead : inventory(phase === 'applied')
@@ -105,14 +106,14 @@ it('keeps grants off a fallback selection and lets an operator revoke a stopped 
   let reads = 0
   vi.stubGlobal('fetch', async (request: RequestInfo | URL) => {
     const url = new URL(String(request), 'http://localhost')
-    if (url.pathname === '/api/v1/lane-addons') return Response.json({
+    if (isLaneAddonsRelayUrl(url.href)) return Response.json(laneAddonsRelayData({
       configuration: { directory: '/config', complete: true, issues: [], declarations: ids.map(id => ({
         id, source_path: `/config/${id}.toml`, enabled: false, instance_id: null,
         desired_revision: 'rev', source_revision: 'src', package: { shared_storage: true },
         application: { kind: 'inactive' },
       })) },
       instances: [], rows: [], coverage: [],
-    })
+    }))
     if (url.searchParams.get('operationName') === 'SharedStorageQuery') {
       reads++
       return Response.json({ data: { sharedStorageAddons: [], sharedStoragePresets: [], sharedStorage: [{

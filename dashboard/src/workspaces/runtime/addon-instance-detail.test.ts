@@ -58,7 +58,8 @@ afterEach(() => {
 describe('readingValue', () => {
   it('keeps zero and false as values and refuses what it cannot show', () => {
     expect(readingValue(reading('number'), { n: 0 })).toEqual({ kind: 'value', text: '0' })
-    expect(readingValue(reading('boolean'), { n: false })).toEqual({ kind: 'value', text: 'false' })
+    expect(readingValue(reading('boolean'), { n: false })).toEqual({ kind: 'value', text: '아니오' })
+    expect(readingValue(reading('boolean'), { n: true })).toEqual({ kind: 'value', text: '예' })
     expect(readingValue(reading('number'), {}).kind).toBe('unavailable')
     expect(readingValue(reading('number'), { n: '3' }).kind).toBe('unavailable')
     expect(readingValue(reading('number'), { n: 2 ** 53 }).kind).toBe('unavailable')

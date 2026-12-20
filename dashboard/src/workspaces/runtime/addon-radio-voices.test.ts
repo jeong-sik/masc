@@ -6,6 +6,7 @@ import { RoutedScreen } from '../../test-support/routed-screen'
 import { html } from '../../lib/html'
 import { resourceCache } from '../../core'
 import { navigate, resetRouterForTests } from '../../routes/router'
+import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
 import { AddonsTab } from './addons-tab'
 import { AddonRadioVoices } from './addon-radio-voices'
 import type { RadioVoices } from './radio-voices'
@@ -211,7 +212,7 @@ it('opens only the addressed Radio in the actual Add-ons detail and uses its cur
   const seen: Record<string, unknown>[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input)
-    if (path === '/api/v1/lane-addons') return Response.json(rack)
+    if (isLaneAddonsRelayUrl(path)) return Response.json(laneAddonsRelayData(rack))
     if (path === '/api/v1/lane-addons/asks') return Response.json({ asks: [] })
     if (path === '/api/v1/lane-addons/subscriptions') return Response.json({ source_revision: null, reader_states: [], subscriptions: [] })
     if (path === '/api/v1/lane-addons/operator') {

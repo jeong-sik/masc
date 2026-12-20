@@ -111,7 +111,7 @@ import type {
   LaneAddonsPayload,
   WorkspaceViewProps,
 } from './types'
-import { isServingWorker, KEEPER_ADDON_SUBSCRIPTIONS_KEY, LANE_ADDONS_CACHE_KEY } from './types'
+import { isServingWorker, KEEPER_ADDON_SUBSCRIPTIONS_KEY, LANE_ADDONS_CACHE_KEY, LANE_ADDONS_RETAINED_CACHE_KEY } from './types'
 import { EMPTY_ASK_DRAFT, withAnswer, type AskAnswerDraft, type AskAnswers, type AskDraft } from '../work/ask-question-editor'
 import { installationAddressOf, readLaneAddons } from './addon-address'
 import { ADDON_SETTINGS_VIEW, addonSettingsPath, entityPath, musicStudioPath, ROUTE } from '../../routes/paths'
@@ -202,6 +202,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const [detailVisible, setDetailVisible] = useState(false)
   // A retryable failure may leave the last view on screen. It authorizes no controls.
   const addonsObs = resourceCache.observeKeepingLastValue<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY).value
+  const retainedObs = resourceCache.observeKeepingLastValue<LaneAddonsPayload>(LANE_ADDONS_RETAINED_CACHE_KEY).value
   const rackError = addonsObs.kind === 'value' ? addonsObs.refreshError : undefined
   const isAdmin = canAccessAdmin(session)
   const canAdminAddons = isAdmin && !rackError
@@ -411,7 +412,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
     addonsObs.kind === 'value' && Array.isArray(addonsObs.data?.instances)
       ? addonsObs.data.instances
       : []
-  const past = instances.filter((i) => i.runtime_presence !== 'live')
+  const pastSource = retainedObs.kind === 'value' ? retainedObs.data.instances : instances
+  const past = pastSource.filter((i) => i.runtime_presence !== 'live')
   const configuration = addonsObs.kind === 'value' ? addonsObs.data.configuration ?? null : null
   const payload = addonsObs.kind === 'value' ? addonsObs.data : null
   const asks = asksObs.kind === 'value' ? asksObs.data.asks : undefined
@@ -911,6 +913,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
     return changed === undefined || !isRunning(changed) || changed.browser !== null
   })
   useEffect(() => {
+    if (canUseAddons && showPast) void readLaneAddons('mount', { includeRetained: true })
+  }, [canUseAddons, showPast])
+
+  useEffect(() => {
     const cached = resourceCache.peek<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY)
     if (canUseAddons && cached?.kind === 'value' && cached.stale) void readLaneAddons('sse')
   }, [canUseAddons, selectedModule?.id, showPast])
@@ -1001,12 +1007,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
           </div>`}
       `}
 
-      ${(showPast || past.length > 0) && html`
-        <div role="group" aria-label="보기" style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
-          <button type="button" className="btn-ghost" aria-pressed=${!showPast} onClick=${() => setShowPast(false)}>현재</button>
-          <button type="button" className="btn-ghost" aria-pressed=${showPast} onClick=${() => setShowPast(true)}>지난 기록 (${past.length})</button>
-        </div>
-      `}
+      <div role="group" aria-label="보기" style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
+        <button type="button" className="btn-ghost" aria-pressed=${!showPast} onClick=${() => setShowPast(false)}>현재</button>
+        <button type="button" className="btn-ghost" aria-pressed=${showPast} onClick=${() => setShowPast(true)}>
+          ${retainedObs.kind === 'value' || past.length > 0 ? `과거 분리·실패 이력 (${past.length})` : '과거 분리·실패 이력 포함'}
+        </button>
+      </div>
 
       ${subscriptionsObs.kind === 'failed' && html`
         <div className="dtable-absent" role="status" data-testid="addon-subscriptions-unread">Keeper 구독을 읽지 못했습니다: ${subscriptionsObs.error.message}</div>

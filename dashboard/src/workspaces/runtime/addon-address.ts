@@ -1,18 +1,24 @@
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
-import { apiGet } from '../../core/transport'
-import { decodeLaneAddonsPayload } from './addon-configuration'
+import { fetchLaneAddonsRelay } from './lane-addons-relay'
 import {
   LANE_ADDONS_CACHE_KEY,
   LANE_ADDONS_CACHE_OPTIONS,
-  LANE_ADDONS_PATH,
+  LANE_ADDONS_RETAINED_CACHE_KEY,
   type LaneAddonsPayload,
 } from './types'
 
-/** Reads `GET /api/v1/lane-addons` into the entry every Add-on view shares. */
-export function readLaneAddons(reason: FetchReason): Promise<Observed<LaneAddonsPayload>> {
+/** Reads `Query.laneAddons(includeRetained)` via Relay into the shared cache entry.
+ *  Defaults to live-only (`includeRetained: false`); pass `{ includeRetained: true }`
+ *  for retained detached/failed history under a separate cache key. */
+export function readLaneAddons(
+  reason: FetchReason,
+  opts?: { readonly includeRetained?: boolean },
+): Promise<Observed<LaneAddonsPayload>> {
+  const includeRetained = opts?.includeRetained ?? false
+  const cacheKey = includeRetained ? LANE_ADDONS_RETAINED_CACHE_KEY : LANE_ADDONS_CACHE_KEY
   return resourceCache.fetch<LaneAddonsPayload>(
-    LANE_ADDONS_CACHE_KEY,
-    (signal) => apiGet<LaneAddonsPayload>(LANE_ADDONS_PATH, { signal, decode: decodeLaneAddonsPayload }),
+    cacheKey,
+    (signal) => fetchLaneAddonsRelay({ signal, includeRetained }),
     { ...LANE_ADDONS_CACHE_OPTIONS, reason },
   )
 }

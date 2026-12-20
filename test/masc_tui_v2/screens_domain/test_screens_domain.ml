@@ -1628,7 +1628,8 @@ let test_knowledge_all_tabs_and_dives () =
                      render_into ~cols ~rows (fun ~cache ~rect g ->
                          Screen_knowledge.render ~model:m_wd ~cache ~rect g)
                    in
-                   assert_grid_invariants ~label:(lbl ^ "/WorldDiff") g_wd))
+                   assert_grid_invariants ~label:(lbl ^ "/WorldDiff") g_wd
+               | Nav.Knowledge_studio -> ()))
             tabs;
           (* Zoomed Knowledge surfaces (Board Post/Comments, Wiki 66/34 Links+Lint, Artifacts) *)
           List.iter

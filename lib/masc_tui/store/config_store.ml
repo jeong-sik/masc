@@ -9,6 +9,17 @@ type settings_pane =
   | Pane_tree
   | Pane_inspector
 
+type focus_mode =
+  | Changed_and_active
+  | All_incl_defaults
+
+type field_counts = {
+  visible_count : int;
+  total_count : int;
+  hidden_count : int;
+  changed_count : int;
+}
+
 type settings_tree_section = {
   section_id : string;
   category : Wire_config.config_category;
@@ -17,6 +28,7 @@ type settings_tree_section = {
   subtitle : string;
   is_catalog_group : bool;
   badge_count : int;
+  changed_count : int;
   dirty_count : int;
   provenance : Wire_config.provenance;
   reload_scope : Wire_config.reload_scope;
@@ -30,6 +42,7 @@ type settings_tree_row =
       collapsed : bool;
       section_count : int;
       field_count : int;
+      changed_count : int;
       dirty_count : int;
     }
   | Tree_models_catalog_toggle of {
@@ -67,6 +80,7 @@ type t = {
   save_state : save_state;
   last_snapshot_id : string option;
   new_keeper_name : string;
+  focus_mode : focus_mode;
   settings_pane : settings_pane;
   selected_section_idx : int;
   tree_scroll_offset : int;
@@ -119,6 +133,7 @@ let empty =
     save_state = Save_idle;
     last_snapshot_id = None;
     new_keeper_name = "";
+    focus_mode = Changed_and_active;
     settings_pane = Pane_inspector;
     selected_section_idx = 0;
     tree_scroll_offset = 0;
@@ -151,6 +166,15 @@ let equal_settings_pane a b =
   match (a, b) with
   | Pane_tree, Pane_tree | Pane_inspector, Pane_inspector -> true
   | Pane_tree, Pane_inspector | Pane_inspector, Pane_tree -> false
+
+let equal_focus_mode a b =
+  match (a, b) with
+  | Changed_and_active, Changed_and_active
+  | All_incl_defaults, All_incl_defaults ->
+      true
+  | Changed_and_active, All_incl_defaults
+  | All_incl_defaults, Changed_and_active ->
+      false
 
 let is_two_pane_width ~cols = cols >= 74
 
@@ -451,6 +475,148 @@ let field_matches_query ?lang ~q (f : Wire_config.schema_field) =
   | Some d -> contains_ci ~needle:q d
   | None -> false
 
+let is_changed_field t (f : Wire_config.schema_field) =
+  String_map.mem f.full_key t.dirty_fields
+  || Wire_config.equal_value_state f.value_state
+       Wire_config.Written_unlike_shipped
+  ||
+  match f.provenance with
+  | Wire_config.Prov_env_override -> true
+  | Wire_config.Prov_default | Wire_config.Prov_global
+  | Wire_config.Prov_project | Wire_config.Prov_keeper ->
+      false
+
+let is_model_capability_field t (f : Wire_config.schema_field) =
+  let is_model =
+    match String_map.find_opt f.full_key t.field_meta with
+    | Some { entity = Wire_config.Entity_model _; _ } -> true
+    | Some
+        {
+          entity =
+            ( Wire_config.Entity_provider _ | Wire_config.Entity_binding _
+            | Wire_config.Entity_lane _ | Wire_config.Entity_exact_lane _
+            | Wire_config.Entity_addon_lane _ | Wire_config.Entity_ssh_pool _
+            | Wire_config.Entity_section _ );
+          _;
+        } ->
+        false
+    | None -> (
+        match split_table_segments f.table with
+        | "models" :: mid :: _ when not (String.equal mid "") -> true
+        | _ -> false)
+  in
+  is_model
+  &&
+  match field_sub_group t f with
+  | Some sg -> String.equal sg "capabilities"
+  | None -> false
+
+let is_field_visible_in_focus t ~category (f : Wire_config.schema_field) =
+  let has_search = not (String.equal (String.trim t.search_query) "") in
+  if has_search then true
+  else
+    match t.focus_mode with
+    | All_incl_defaults -> true
+    | Changed_and_active -> (
+        if is_changed_field t f then true
+        else
+          match t.target with
+          | Wire_config.Target_keeper _ -> (
+              match f.value_state with
+              | Wire_config.Written_unshipped
+              | Wire_config.Written_unlike_shipped ->
+                  true
+              | Wire_config.Optional_unset | Wire_config.Inherited
+              | Wire_config.Written_as_shipped -> (
+                  match f.provenance with
+                  | Wire_config.Prov_keeper -> true
+                  | Wire_config.Prov_default | Wire_config.Prov_global
+                  | Wire_config.Prov_project | Wire_config.Prov_env_override ->
+                      false))
+          | Wire_config.Target_keeper_create -> (
+              match f.value_state with
+              | Wire_config.Optional_unset -> false
+              | Wire_config.Inherited | Wire_config.Written_as_shipped
+              | Wire_config.Written_unlike_shipped
+              | Wire_config.Written_unshipped ->
+                  true)
+          | Wire_config.Target_runtime -> (
+              match f.value_state with
+              | Wire_config.Optional_unset | Wire_config.Inherited
+              | Wire_config.Written_as_shipped ->
+                  false
+              | Wire_config.Written_unlike_shipped -> true
+              | Wire_config.Written_unshipped ->
+                  not
+                    (equal_config_category category
+                       Wire_config.Cat_providers_models
+                    && is_model_capability_field t f)))
+
+let field_focus_rank ~dirty_fields (f : Wire_config.schema_field) =
+  if String_map.mem f.full_key dirty_fields then 0
+  else
+    match f.value_state with
+    | Wire_config.Written_unlike_shipped -> 1
+    | Wire_config.Optional_unset | Wire_config.Inherited
+    | Wire_config.Written_as_shipped | Wire_config.Written_unshipped -> (
+        match f.provenance with
+        | Wire_config.Prov_env_override -> 2
+        | Wire_config.Prov_keeper -> 3
+        | Wire_config.Prov_default | Wire_config.Prov_global
+        | Wire_config.Prov_project -> (
+            match f.value_state with
+            | Wire_config.Written_unshipped -> 3
+            | Wire_config.Written_as_shipped -> 4
+            | Wire_config.Inherited -> 5
+            | Wire_config.Optional_unset -> 6
+            | Wire_config.Written_unlike_shipped -> 1))
+
+let sort_fields_by_priority t fields =
+  List.stable_sort
+    (fun a b ->
+      Int.compare
+        (field_focus_rank ~dirty_fields:t.dirty_fields a)
+        (field_focus_rank ~dirty_fields:t.dirty_fields b))
+    fields
+
+let focus_counts t =
+  match Observed.to_option t.schema with
+  | None ->
+      { visible_count = 0; total_count = 0; hidden_count = 0; changed_count = 0 }
+  | Some schema ->
+      if not (equal_config_target schema.target t.target) then
+        {
+          visible_count = 0;
+          total_count = 0;
+          hidden_count = 0;
+          changed_count = 0;
+        }
+      else
+        let t_no_search = { t with search_query = "" } in
+        let total_count, visible_count, changed_count =
+          List.fold_left
+            (fun acc (s : Wire_config.schema_section) ->
+              List.fold_left
+                (fun (tot, vis, chg) (f : Wire_config.schema_field) ->
+                  let vis' =
+                    if
+                      is_field_visible_in_focus t_no_search ~category:s.category
+                        f
+                    then vis + 1
+                    else vis
+                  in
+                  let chg' = if is_changed_field t f then chg + 1 else chg in
+                  (tot + 1, vis', chg'))
+                acc s.fields)
+            (0, 0, 0) schema.sections
+        in
+        {
+          visible_count;
+          total_count;
+          hidden_count = Int.max 0 (total_count - visible_count);
+          changed_count;
+        }
+
 let tree_sections t =
   match Observed.to_option t.schema with
   | None -> []
@@ -704,10 +870,12 @@ let tree_sections t =
         (fun (cat, f) ->
           let sid, eff_cat, title, subtitle, is_cat = classify_field cat f in
           let matches =
-            String.equal q ""
-            || contains_ci ~needle:q title
-            || contains_ci ~needle:q subtitle
-            || field_matches_query ~q f
+            if String.equal q "" then
+              is_field_visible_in_focus t ~category:eff_cat f
+            else
+              contains_ci ~needle:q title
+              || contains_ci ~needle:q subtitle
+              || field_matches_query ~q f
           in
           if matches then
             match Hashtbl.find_opt groups sid with
@@ -722,7 +890,13 @@ let tree_sections t =
              match Hashtbl.find_opt groups sid with
              | None -> None
              | Some (category, title, subtitle, is_catalog_group, rev_fields) ->
-                 let fields = List.rev rev_fields in
+                 let fields = sort_fields_by_priority t (List.rev rev_fields) in
+                 let changed_count =
+                   List.fold_left
+                     (fun n (f : Wire_config.schema_field) ->
+                       if is_changed_field t f then n + 1 else n)
+                     0 fields
+                 in
                  let dirty_count =
                    List.fold_left
                      (fun n (f : Wire_config.schema_field) ->
@@ -739,6 +913,7 @@ let tree_sections t =
                      subtitle;
                      is_catalog_group;
                      badge_count = List.length fields;
+                     changed_count;
                      dirty_count;
                      provenance = dominant_provenance fields;
                      reload_scope = dominant_reload_scope fields;
@@ -748,6 +923,8 @@ let tree_sections t =
 let visible_tree_rows t =
   let sections = tree_sections t in
   let has_search = not (String.equal (String.trim t.search_query) "") in
+  let has_loaded_schema = Option.is_some (Observed.to_option t.schema) in
+  let is_focused_mode = equal_focus_mode t.focus_mode Changed_and_active in
   List.concat_map
     (fun cat ->
       let cat_sections =
@@ -755,7 +932,10 @@ let visible_tree_rows t =
           (fun (s : settings_tree_section) -> equal_config_category s.category cat)
           sections
       in
-      if has_search && cat_sections = [] then []
+      if
+        cat_sections = []
+        && (has_search || (is_focused_mode && has_loaded_schema))
+      then []
       else
         let cid = Wire_config.config_category_to_string cat in
         let collapsed =
@@ -763,6 +943,9 @@ let visible_tree_rows t =
         in
         let field_count =
           List.fold_left (fun n s -> n + s.badge_count) 0 cat_sections
+        in
+        let changed_count =
+          List.fold_left (fun n s -> n + s.changed_count) 0 cat_sections
         in
         let dirty_count =
           List.fold_left (fun n s -> n + s.dirty_count) 0 cat_sections
@@ -775,6 +958,7 @@ let visible_tree_rows t =
               collapsed;
               section_count = List.length cat_sections;
               field_count;
+              changed_count;
               dirty_count;
             }
         in
@@ -1118,7 +1302,40 @@ let preserve_selection_after_schema_update ~prev_sec_id ~prev_field_key next =
         find 0 fields
     | None -> 0
   in
-  { next1 with selected_field_index = field_idx }
+  let tree_scroll_offset = Int.min next1.tree_scroll_offset sec_idx in
+  let scroll_offset = Int.min next1.scroll_offset field_idx in
+  {
+    next1 with
+    tree_scroll_offset;
+    selected_field_index = field_idx;
+    scroll_offset;
+  }
+
+let set_focus_mode focus_mode t =
+  if equal_focus_mode focus_mode t.focus_mode then t
+  else
+    let prev_sec_id =
+      Option.map (fun s -> s.section_id) (selected_section t)
+    in
+    let prev_field_key =
+      match selected_section t with
+      | Some s ->
+          Option.map
+            (fun (f : Wire_config.schema_field) -> f.full_key)
+            (List.nth_opt s.fields
+               (clamp_index (List.length s.fields) t.selected_field_index))
+      | None -> None
+    in
+    preserve_selection_after_schema_update ~prev_sec_id ~prev_field_key
+      { t with focus_mode }
+
+let toggle_focus_mode t =
+  let next_mode =
+    match t.focus_mode with
+    | Changed_and_active -> All_incl_defaults
+    | All_incl_defaults -> Changed_and_active
+  in
+  set_focus_mode next_mode t
 
 let apply_schema ?field_meta ~observed_at (schema : Wire_config.config_schema) t =
   if equal_config_target schema.target t.target then
@@ -1224,11 +1441,15 @@ let visible_fields t =
       in
       let fields =
         List.concat_map
-          (fun (s : Wire_config.schema_section) -> s.fields)
+          (fun (s : Wire_config.schema_section) ->
+            List.filter
+              (fun f ->
+                is_field_visible_in_focus t ~category:s.category f
+                && (String.equal q "" || field_matches_query ~q f))
+              s.fields)
           sections
       in
-      if String.equal q "" then fields
-      else List.filter (field_matches_query ~q) fields
+      sort_fields_by_priority t fields
 
 let keeper_visible_fields ?lang t =
   match Observed.to_option t.schema with
@@ -1236,14 +1457,18 @@ let keeper_visible_fields ?lang t =
   | Some schema ->
       if not (equal_config_target schema.target t.target) then []
       else
+        let q = String.trim t.search_query in
         let fields =
           List.concat_map
-            (fun (s : Wire_config.schema_section) -> s.fields)
+            (fun (s : Wire_config.schema_section) ->
+              List.filter
+                (fun f ->
+                  is_field_visible_in_focus t ~category:s.category f
+                  && (String.equal q "" || field_matches_query ?lang ~q f))
+                s.fields)
             schema.sections
         in
-        let q = String.trim t.search_query in
-        if String.equal q "" then fields
-        else List.filter (field_matches_query ?lang ~q) fields
+        sort_fields_by_priority t fields
 
 let keeper_selected_field ?lang t =
   let fs = keeper_visible_fields ?lang t in
@@ -1311,6 +1536,8 @@ let general_ui_fallback_schema_fields t : Wire_config.schema_field list =
       value;
       default_value = None;
       provenance = Wire_config.Prov_global;
+      value_state = Wire_config.Written_unshipped;
+      shipped_value = None;
       reload_scope = Wire_config.Hot_reload;
       secret = false;
       writable = true;
@@ -1336,6 +1563,15 @@ let general_ui_fallback_schema_fields t : Wire_config.schema_field list =
       ~kind:Wire_config.Field_string ~value:(Wire_config.Val_string audio_val);
   ]
 
+let has_schema_fields_in_cat cat t =
+  match Observed.to_option t.schema with
+  | None -> false
+  | Some schema ->
+      List.exists
+        (fun (s : Wire_config.schema_section) ->
+          equal_config_category s.category cat && s.fields <> [])
+        schema.sections
+
 let inspector_fields t =
   let base =
     match selected_section_fields t with
@@ -1346,6 +1582,7 @@ let inspector_fields t =
   else if
     Nav.equal_settings_tab t.active_tab Nav.Settings_general_ui
     && String.equal (String.trim t.search_query) ""
+    && not (has_schema_fields_in_cat Wire_config.Cat_general_ui t)
   then general_ui_fallback_schema_fields t
   else []
 

@@ -2371,6 +2371,7 @@ let test_wire_config () =
                   "current_value": { "kind": "secret_state", "configured": true, "masked": "[REDACTED]", "source": "env:OPENROUTER_API_KEY" },
                   "default_value": null,
                   "provenance": "env_override",
+                  "value_state": "inherited",
                   "reload_scope": "hot_reload",
                   "description": "OpenRouter API key"
                 },
@@ -2386,6 +2387,8 @@ let test_wire_config () =
                   "current_value": "8935",
                   "default_value": "8935",
                   "provenance": "project",
+                  "value_state": "written_as_shipped",
+                  "shipped_value": "8935",
                   "reload_scope": "restart_required",
                   "description": "Listen port"
                 }
@@ -2414,7 +2417,7 @@ let test_wire_config () =
             "table": "providers", "key": "api_key", "full_key": "providers.api_key",
             "type": "secret", "secret": true, "writable": true,
             "current_value": "sk-RAW-LEAK", "default_value": null,
-            "provenance": "project", "reload_scope": "hot_reload", "description": "k"
+            "provenance": "project", "value_state": "written_unshipped", "reload_scope": "hot_reload", "description": "k"
           }]
         }]
       }|}
@@ -3333,7 +3336,7 @@ let test_round2_wire_regressions () =
                "type": "secret", "secret": true, "writable": true,
                "current_value": %s,
                "default_value": %s,
-               "provenance": "env_override", "reload_scope": "hot_reload", "description": "API key"
+               "provenance": "env_override", "value_state": "inherited", "reload_scope": "hot_reload", "description": "API key"
              }]
            }]
          }|}
@@ -3592,6 +3595,7 @@ let test_round3_wire_config_unset_sentinels () =
                   "current_value": "lane.primary",
                   "default_value": null,
                   "provenance": "project",
+                  "value_state": "written_unshipped",
                   "reload_scope": "hot_reload",
                   "description": "Default lane"
                 }
@@ -3613,6 +3617,7 @@ let test_round3_wire_config_unset_sentinels () =
                   "current_value": "unset (provider default)",
                   "default_value": "unset (provider default)",
                   "provenance": "default",
+                  "value_state": "inherited",
                   "reload_scope": "restart_required",
                   "description": "Enable thinking"
                 },
@@ -3628,6 +3633,7 @@ let test_round3_wire_config_unset_sentinels () =
                   "current_value": "(none)",
                   "default_value": "(none)",
                   "provenance": "default",
+                  "value_state": "optional_unset",
                   "reload_scope": "restart_required",
                   "description": "Body timeout"
                 },
@@ -3641,6 +3647,7 @@ let test_round3_wire_config_unset_sentinels () =
                   "current_value": "(unset)",
                   "default_value": "5",
                   "provenance": "default",
+                  "value_state": "inherited",
                   "reload_scope": "restart_required",
                   "description": "Batch limit"
                 },
@@ -3654,6 +3661,7 @@ let test_round3_wire_config_unset_sentinels () =
                   "current_value": "(failsafe 30)",
                   "default_value": "(failsafe 30)",
                   "provenance": "default",
+                  "value_state": "inherited",
                   "reload_scope": "restart_required",
                   "description": "Stream idle"
                 }
@@ -3702,7 +3710,7 @@ let test_round3_wire_config_unset_sentinels () =
                    "table": "providers", "key": "api_key", "full_key": "providers.api_key",
                    "type": "secret", "secret": true, "writable": true,
                    "current_value": %S, "default_value": null,
-                   "provenance": "project", "reload_scope": "hot_reload", "description": "k"
+                   "provenance": "project", "value_state": "written_unshipped", "reload_scope": "hot_reload", "description": "k"
                  }]
                }]
              }|}
@@ -4267,6 +4275,8 @@ let test_v25_data_pipeline_decoders () =
       value = Wire_config.Val_string "v";
       default_value = None;
       provenance = Wire_config.Prov_project;
+      value_state = Wire_config.Written_unshipped;
+      shipped_value = None;
       reload_scope = Wire_config.Hot_reload;
       secret = false;
       writable = true;
@@ -11220,6 +11230,95 @@ let test_r2_pr7_closed_sum_decoders () =
     (Result.is_error
        (Wire_config.decode_config_schema_with_meta
           (schema_with [ ("entity_title", `String "glm-5") ])));
+  (* Strict value_state parsing and shipped_value decoding *)
+  List.iter
+    (fun (raw, expected) ->
+      Alcotest.(check bool) ("value_state_of_string " ^ raw) true
+        (Option.equal Wire_config.equal_value_state
+           (Wire_config.value_state_of_string raw)
+           (Some expected));
+      Alcotest.(check string) ("value_state_to_string " ^ raw) raw
+        (Wire_config.value_state_to_string expected))
+    [
+      ("optional_unset", Wire_config.Optional_unset);
+      ("inherited", Wire_config.Inherited);
+      ("written_as_shipped", Wire_config.Written_as_shipped);
+      ("written_unlike_shipped", Wire_config.Written_unlike_shipped);
+      ("written_unshipped", Wire_config.Written_unshipped);
+    ];
+  List.iter
+    (fun bad ->
+      Alcotest.(check bool) ("value_state_of_string rejects " ^ bad) true
+        (Option.is_none (Wire_config.value_state_of_string bad)))
+    [ ""; "unknown"; "WRITTEN_UNSHIPPED"; "modified"; "default" ];
+  let schema_with_vs vs_json shipped_extra =
+    `Assoc
+      [ ("target", `String "runtime"); ("file_exists", `Bool true);
+        ("file_sha256", `String "sha");
+        ( "categories",
+          `List
+            [ `Assoc
+                [ ("id", `String "runtime_providers"); ("title", `String "Providers");
+                  ( "fields",
+                    `List
+                      [ `Assoc
+                          ([ ("table", `String "models.glm-5"); ("key", `String "max_context");
+                             ("full_key", `String "models.glm-5.max_context");
+                             ("type", `String "integer"); ("current_value", `Int 2);
+                             ("default_value", `Null); ("provenance", `String "project");
+                             ("reload_scope", `String "next_turn"); ("secret", `Bool false);
+                             ("writable", `Bool true) ]
+                           @ vs_json @ shipped_extra) ] ) ] ] ) ]
+  in
+  Alcotest.(check bool) "missing value_state fails decode" true
+    (Result.is_error (Wire_config.decode_config_schema (schema_with_vs [] [])));
+  Alcotest.(check bool) "unknown value_state fails decode" true
+    (Result.is_error
+       (Wire_config.decode_config_schema
+          (schema_with_vs [ ("value_state", `String "bogus") ] [])));
+  let decoded_vs =
+    expect_ok "written_unlike_shipped with shipped_value"
+      (Wire_config.decode_config_schema
+         (schema_with_vs
+            [ ("value_state", `String "written_unlike_shipped") ]
+            [ ("shipped_value", `Int 1) ]))
+  in
+  let decoded_f = List.hd (List.hd decoded_vs.sections).fields in
+  Alcotest.(check bool) "decoded value_state matches written_unlike_shipped" true
+    (Wire_config.equal_value_state decoded_f.value_state
+       Wire_config.Written_unlike_shipped);
+  Alcotest.(check bool) "decoded shipped_value matches Val_int 1" true
+    (decoded_f.shipped_value = Some (Wire_config.Val_int 1));
+  (* Secret field must reject raw unredacted string in shipped_value *)
+  let bad_shipped_secret =
+    `Assoc
+      [ ("target", `String "runtime"); ("file_exists", `Bool true);
+        ("file_sha256", `String "sha");
+        ( "categories",
+          `List
+            [ `Assoc
+                [ ("id", `String "runtime_providers"); ("title", `String "Providers");
+                  ( "fields",
+                    `List
+                      [ `Assoc
+                          [ ("table", `String "providers.a"); ("key", `String "api_key");
+                            ("full_key", `String "providers.a.api_key");
+                            ("type", `String "secret"); ("secret", `Bool true);
+                            ("writable", `Bool true);
+                            ( "current_value",
+                              `Assoc
+                                [ ("kind", `String "secret_state");
+                                  ("configured", `Bool false);
+                                  ("masked", `String "");
+                                  ("source", `String "unset") ] );
+                            ("default_value", `Null);
+                            ("provenance", `String "project");
+                            ("value_state", `String "written_unlike_shipped");
+                            ("shipped_value", `String "sk-RAW-SHIPPED-LEAK");
+                            ("reload_scope", `String "hot_reload") ] ] ) ] ] ) ]
+  in
+  Alcotest.(check bool) "raw secret in shipped_value fails decode" true
+    (Result.is_error (Wire_config.decode_config_schema bad_shipped_secret));
 
   (* 4. Wire_knowledge board_sort SSOT & full cycle *)
   let cycled =

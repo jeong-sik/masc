@@ -62,3 +62,24 @@ module Common = struct
   let items_summary n =
     make ~ko:(Printf.sprintf "[%d항목]" n) ~en:(Printf.sprintf "[%d items]" n)
 end
+
+module Settings = struct
+  let changed_and_active =
+    make ~ko:"핵심 · 변경값" ~en:"Changed & Active"
+
+  let all_incl_defaults =
+    make ~ko:"전체 기본값 포함" ~en:"All incl. Defaults"
+
+  let defaults_hidden n =
+    make
+      ~ko:(Printf.sprintf "기본값 접힘 %d개" n)
+      ~en:(Printf.sprintf "%d defaults hidden" n)
+
+  let header_focus_counts ~visible ~total =
+    make
+      ~ko:(Printf.sprintf "[변경·핵심 %d / 전체 %d]" visible total)
+      ~en:(Printf.sprintf "[Changed & Active %d / All %d]" visible total)
+
+  let help_filter_placeholder =
+    make ~ko:"[/] 단축키 검색..." ~en:"[/] Filter help..."
+end

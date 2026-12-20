@@ -286,6 +286,8 @@ let dispatch_settings_overlay_key ~now (m : Model.t)
   | Keymap.Input.Delete -> Some (stage_remove_settings_key ~now m)
   | Keymap.Input.Char "d" when norm.mods.ctrl && not norm.mods.alt ->
       Some (stage_remove_settings_key ~now m)
+  | Keymap.Input.Char "m" when norm.mods.alt && not norm.mods.ctrl ->
+      Some ({ m with config = Config_store.toggle_focus_mode m.config }, [])
   | Keymap.Input.Char "e" when norm.mods.ctrl && not norm.mods.alt ->
       Some (Update_actions.execute_action ~now m Keymap.Open_external_editor)
   | Keymap.Input.Char "o" when is_printable_key norm ->
@@ -2584,6 +2586,8 @@ let dispatch_keeper_config_key ~now (m : Model.t)
                      ~en:"[d] Dry-run diff · [Enter] Edit · [←→] Cycle value")
                   m
               , [] ))
+    | Keymap.Input.Char "m" when norm.mods.alt && not norm.mods.ctrl ->
+        Some ({ m with config = Config_store.toggle_focus_mode m.config }, [])
     | Keymap.Input.Char "s" when norm.mods.ctrl && not norm.mods.alt ->
         Some (save_settings_config ~now m)
     | Keymap.Input.Delete -> (

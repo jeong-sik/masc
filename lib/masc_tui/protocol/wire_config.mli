@@ -65,6 +65,22 @@ type provenance =
   | Prov_keeper
   | Prov_env_override
 
+(** How a field's value stands in the target's own file, matching
+    [Config_schema_projection.value_state]. *)
+type value_state =
+  | Optional_unset
+  | Inherited
+  | Written_as_shipped
+  | Written_unlike_shipped
+  | Written_unshipped
+
+val value_state_of_string : string -> value_state option
+(** Strict parser matching the server's snake_case [value_state] strings;
+    returns [None] on any unknown string. *)
+
+val value_state_to_string : value_state -> string
+val equal_value_state : value_state -> value_state -> bool
+
 type reload_scope = Shared_types.Config_reload_scope.t =
   | Hot_reload
   | Next_turn
@@ -113,6 +129,8 @@ type schema_field = {
   value : field_value;
   default_value : field_value option;
   provenance : provenance;
+  value_state : value_state;
+  shipped_value : field_value option;
   reload_scope : reload_scope;
   secret : bool;
   writable : bool;

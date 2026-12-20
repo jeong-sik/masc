@@ -178,6 +178,22 @@ val inspect_stats
   -> keeper_id:string
   -> (stats, store_error) result
 
+(** Run non-destructive SQLite maintenance on an existing compaction store
+    off-domain via {!Domain_pool_ref.submit_io_or_inline}: [PRAGMA optimize],
+    [PRAGMA incremental_vacuum(vacuum_pages)] when [PRAGMA auto_vacuum] is
+    [INCREMENTAL] ([2]), and [PRAGMA wal_checkpoint(PASSIVE)]. Preserves every
+    committed epoch, anchor, and archived atom (no wall-clock or history
+    pruning). Never creates a missing database; a missing or zero-byte store
+    with no SQLite companions is a no-op [Ok ()]. Returns [Error] when
+    [vacuum_pages <= 0] or when the store is not at the current schema
+    version. *)
+val maintain
+  :  keepers_dir:string
+  -> keeper_id:string
+  -> ?vacuum_pages:int
+  -> unit
+  -> (unit, store_error) result
+
 (** {1 Producers and the consumer} *)
 
 (** [offered] without its synthetic preamble, and how many of its atoms the

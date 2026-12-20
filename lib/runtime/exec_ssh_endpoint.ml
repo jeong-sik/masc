@@ -64,6 +64,15 @@ let validate_destination ~host ~user =
   | Ok () -> validate "user" user
 ;;
 
+type tenant =
+  { tenant_id : string
+  ; remote_home : string
+  ; corporation_id : string option
+  ; shim_path : string
+  ; shim_config : string
+  }
+[@@deriving show, eq]
+
 type t =
   { name : string  (** Registry key — the [<name>] in the table header. *)
   ; host : string  (** Remote host (required). *)
@@ -76,7 +85,9 @@ type t =
   ; known_hosts_file : string
     (** Pinned host keys (public; may be committed). Default
         [<base>/.masc/ssh/known_hosts.d/<name>], stored base-relative. *)
-  ; remote_root : string  (** Remote playground root (required). *)
+  ; remote_root : string  (** Base playground root from the declaration. *)
+  ; tenant : tenant option
+      (** Optional user-space shim and tenant workspace namespace. *)
   ; connect_timeout_sec : int
     (** Maps to ssh [ConnectTimeout]. Default {!default_connect_timeout_sec}. *)
   ; max_concurrent_sessions : int
@@ -96,6 +107,46 @@ type t =
   }
 [@@deriving show, eq]
 
+let make_tenant ~endpoint_name ~tenant_id ~remote_home ~corporation_id =
+  let open Result.Syntax in
+  let* tenant_id = Sandbox_tenancy.validate_slug ~label:"tenant_id" tenant_id in
+  let* remote_home =
+    Sandbox_tenancy.validate_remote_abs_dir ~label:"tenant_remote_home" remote_home
+  in
+  let* corporation_id =
+    match corporation_id with
+    | None -> Ok None
+    | Some id ->
+      Sandbox_tenancy.validate_slug ~label:"tenant_corporation" id
+      |> Result.map Option.some
+  in
+  let scope = Sandbox_tenancy.Tenant_user_space { tenant_id; remote_home } in
+  let* layout = Sandbox_tenancy.plan_ssh_layout ~scope ~endpoint:endpoint_name ~commit:"current" in
+  Ok
+    { tenant_id
+    ; remote_home
+    ; corporation_id
+    ; shim_path = layout.active_shim_link
+    ; shim_config = layout.shim_conf_path
+    }
+;;
+
+let effective_remote_root endpoint =
+  match endpoint.tenant with
+  | None -> endpoint.remote_root
+  | Some tenant ->
+    Filename.concat (Filename.concat endpoint.remote_root "tenants") tenant.tenant_id
+;;
+
+let keeper_parent endpoint =
+  let root = effective_remote_root endpoint in
+  match endpoint.tenant with
+  | None -> root
+  | Some { corporation_id = None; _ } -> Filename.concat root "keepers"
+  | Some { corporation_id = Some id; _ } ->
+    List.fold_left Filename.concat root [ "corps"; id; "keepers" ]
+;;
+
 let same_account (left : t) (right : t) =
   String.equal (String.lowercase_ascii left.host) (String.lowercase_ascii right.host)
   && left.port = right.port
@@ -112,8 +163,19 @@ let string_array values = Otoml.TomlArray (List.map (fun s -> Otoml.TomlString s
     accepts — the endpoint name is the table header key, not a field, and a
     stray [name] entry would fail the whole load. *)
 let toml_of_endpoint (endpoint : t) : Otoml.t =
+  let tenant_fields =
+    match endpoint.tenant with
+    | None -> []
+    | Some tenant ->
+      [ "tenant_id", Otoml.string tenant.tenant_id
+      ; "tenant_remote_home", Otoml.string tenant.remote_home
+      ]
+      @ Option.fold ~none:[]
+          ~some:(fun id -> [ "tenant_corporation", Otoml.string id ])
+          tenant.corporation_id
+  in
   Otoml.TomlTable
-    [ ("host", Otoml.string endpoint.host)
+    ([ ("host", Otoml.string endpoint.host)
     ; ("user", Otoml.string endpoint.user)
     ; ("port", Otoml.integer endpoint.port)
     ; ("identity_file", Otoml.string endpoint.identity_file)
@@ -124,7 +186,7 @@ let toml_of_endpoint (endpoint : t) : Otoml.t =
     ; ("env_allowlist", string_array endpoint.env_allowlist)
     ; ("private_home", Otoml.boolean endpoint.private_home)
     ; ("allowed_paths", string_array endpoint.allowed_paths)
-    ]
+    ] @ tenant_fields)
 
 (** Serialize one endpoint as the standard TOML text of its
     [exec.ssh.endpoints.<name>] table, ready to be a section of runtime.toml.

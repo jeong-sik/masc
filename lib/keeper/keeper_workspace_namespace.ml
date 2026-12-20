@@ -17,8 +17,7 @@ let resolve ~(config : Workspace.config)
     let* endpoint =
       Keeper_sandbox_ssh.resolve_endpoint_name ~base_path:config.base_path ~name
     in
-    Ok (Keeper_sandbox_remote.keeper_root
-      ~remote_root:endpoint.remote_root ~keeper_name:meta.name)
+    Ok (Keeper_sandbox_remote.openssh_keeper_root endpoint ~keeper_name:meta.name)
 
 let project_input ~remote_workspace_root ~(config : Workspace.config)
     ~(meta : Keeper_meta_contract.keeper_meta) path =

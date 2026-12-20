@@ -841,6 +841,15 @@ let run base_path endpoint_name shim_path replace_host_key tenant corporation
       Keeper_sandbox_ssh.resolve_endpoint_name ~base_path ~name:endpoint_name
     in
     let* () = validate_endpoint_for_bootstrap endpoint in
+    let* tenant, corporation =
+      match endpoint.tenant with
+      | None -> Ok (tenant, corporation)
+      | Some configured ->
+        if (Option.is_some tenant && tenant <> Some configured.tenant_id)
+           || (Option.is_some corporation && corporation <> configured.corporation_id)
+        then Error "tenant options conflict with the configured endpoint tenant"
+        else Ok (Some configured.tenant_id, configured.corporation_id)
+    in
     (* Validate all local declarations before writing keys or touching the host. *)
     let* keeper_tokens =
       List.fold_left
@@ -891,14 +900,32 @@ let run base_path endpoint_name shim_path replace_host_key tenant corporation
       Keeper_sandbox_ssh.create ~base_path ~keeper_name:"bootstrap" ~endpoint ()
     in
     let* privilege = observe_remote_privilege ~tenant ssh endpoint in
+    let* () =
+      match endpoint.tenant, privilege with
+      | Some declared, Remote_user_tenant_space { scope = Tenant_user_space { remote_home; _ }; _ }
+        when not (String.equal declared.remote_home remote_home) ->
+        Error "tenant_remote_home does not match the remote account home"
+      | _ -> Ok ()
+    in
     let* () = install_shim ssh ~privilege endpoint shim_path in
-    (* --probe alone does not load the shim configuration. Execute the framed
-       endpoint check in host-global mode before creating Keeper workspaces. *)
+    (* --probe reports protocol support. A framed request also checks that the
+       selected shim can load its config and reach the matching endpoint root. *)
     let* () =
       match privilege with
       | Remote_user_is_root | Remote_user_uses_sudo ->
         Keeper_sandbox_remote.check_endpoint_preflight ssh
-      | Remote_user_tenant_space _ -> Ok ()
+      | Remote_user_tenant_space { scope = Host_global; _ } ->
+        Error "tenant installation resolved a host-global layout"
+      | Remote_user_tenant_space { scope = Tenant_user_space { tenant_id; remote_home }; _ } ->
+        let* configured =
+          Exec_ssh_endpoint.make_tenant ~endpoint_name:endpoint.name ~tenant_id ~remote_home
+            ~corporation_id:corporation
+        in
+        let* runtime =
+          Keeper_sandbox_ssh.create ~base_path ~keeper_name:"bootstrap"
+            ~endpoint:{ endpoint with tenant = Some configured } ()
+        in
+        Keeper_sandbox_remote.check_endpoint_preflight runtime
     in
     let* () =
       List.fold_left

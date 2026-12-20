@@ -524,7 +524,7 @@ let sandbox_endpoint ~base_path ~workspace_root (endpoint : Exec_ssh_endpoint.t)
   ; port = endpoint.port
   ; identity_file = resolve_path ~base_path endpoint.identity_file
   ; known_hosts_file = resolve_path ~base_path endpoint.known_hosts_file
-  ; remote_root = endpoint.remote_root
+  ; remote_root = Exec_ssh_endpoint.effective_remote_root endpoint
   ; workspace_root
   ; connect_timeout_sec = endpoint.connect_timeout_sec
   ; env_allowlist = endpoint.env_allowlist

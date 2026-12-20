@@ -403,7 +403,7 @@ let build_box : Exec_ssh_endpoint.t =
   ; identity_file = ".masc/ssh/build-box.key"
   ; known_hosts_file = ".masc/ssh/known_hosts.d/build-box"
   ; remote_root = "/srv/masc/playground"; connect_timeout_sec = 1
-  ; max_concurrent_sessions = 1; env_allowlist = []; private_home = false
+  ; max_concurrent_sessions = 1; env_allowlist = []; tenant = None; private_home = false
   ; allowed_paths = [] }
 ;;
 
@@ -1762,6 +1762,7 @@ let test_check_box_requests_belong_to_no_keeper () =
     ; identity_file = "key"; known_hosts_file = "hosts"
     ; remote_root = "/srv/masc"; connect_timeout_sec = 1
     ; max_concurrent_sessions = 1; env_allowlist = [ "LANG" ]
+    ; tenant = None
     ; private_home = false; allowed_paths = [] }
   in
   let openssh : Keeper_sandbox_remote.openssh =
@@ -1846,6 +1847,7 @@ let test_openssh_observation_reads_the_dispatch_cache () =
     ; identity_file = "key"; known_hosts_file = "hosts"
     ; remote_root = "/srv/masc"; connect_timeout_sec = 1
     ; max_concurrent_sessions = 1; env_allowlist = [ "LANG" ]
+    ; tenant = None
     ; private_home = false; allowed_paths = [] }
   in
   let openssh : Keeper_sandbox_remote.openssh =
@@ -1916,6 +1918,7 @@ let test_shared_openssh_dispatches_belong_to_their_keepers () =
         ; identity_file = "key"; known_hosts_file = "hosts"
         ; remote_root = "/srv/masc"; connect_timeout_sec = 1
         ; max_concurrent_sessions = 2; env_allowlist = [ "LANG" ]
+        ; tenant = None
         ; private_home = false; allowed_paths = [] }
     ; ssh_bin = cli; identity_file = "key"; known_hosts_file = "hosts" }
   in

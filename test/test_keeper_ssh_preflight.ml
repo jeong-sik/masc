@@ -51,6 +51,8 @@ let stub_main () =
   increment count_path;
   let last = Sys.argv.(Array.length Sys.argv - 1) in
   if String.equal last "masc-exec-shim --probe"
+     || (String.starts_with ~prefix:"env MASC_EXEC_SHIM_CONFIG=" last
+         && String.ends_with ~suffix:" --probe" last)
   then (
     match mode with
     | "unreachable" ->
@@ -204,6 +206,7 @@ let endpoint : Exec_ssh_endpoint.t =
   ; connect_timeout_sec = 1
   ; max_concurrent_sessions = 2
   ; env_allowlist = []
+  ; tenant = None
   ; private_home = false
   ; allowed_paths = []
   }
@@ -388,6 +391,40 @@ let test_reconfigured_endpoint_does_not_inherit_readiness () =
   check (result unit string) "original cache remains its own" (Ok ())
     (Keeper_sandbox_remote.check_preflight state);
   check int "other declarations do not invalidate original evidence" count (invocation_count count_path)
+;;
+
+let test_tenants_keep_readiness_and_workspaces_separate () =
+  with_eio @@ fun () ->
+  with_env "MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC" "60" @@ fun () ->
+  let base_path = temp_dir () in
+  let ssh_bin, count_path = make_stub ~dir:base_path ~mode:"ok" in
+  let state tenant_id =
+    let tenant =
+      match
+        Exec_ssh_endpoint.make_tenant ~endpoint_name:endpoint.name ~tenant_id
+          ~remote_home:base_path ~corporation_id:(Some "research")
+      with
+      | Ok tenant -> tenant
+      | Error error -> fail error
+    in
+    state_for_endpoint ~base_path ~ssh_bin { endpoint with tenant = Some tenant }
+  in
+  let north = state "north" and south = state "south" in
+  let check_tenant id remote =
+    let relative = "tenants/" ^ id ^ "/corps/research/keepers/keeper-a" in
+    check string "Keeper workspace" (Filename.concat endpoint.remote_root relative)
+      (Keeper_sandbox_remote.workspace_root remote);
+    check (result unit string) "tenant is ready" (Ok ())
+      (Keeper_sandbox_remote.check_preflight remote)
+  in
+  Keeper_sandbox_remote.For_testing.clear_preflight_cache ();
+  check_tenant "north" north;
+  check int "north issued its probes" 6 (invocation_count count_path);
+  check_tenant "south" south;
+  check int "south issued independent probes" 12 (invocation_count count_path);
+  check_tenant "north" north;
+  check_tenant "south" south;
+  check int "both tenants reused their own readiness" 12 (invocation_count count_path)
 ;;
 
 let test_zero_ttl_rechecks () =
@@ -639,6 +676,8 @@ let () =
               test_cancelled_waiter_leaves_the_pass_running
           ; test_case "reconfigured endpoint has independent readiness" `Quick
               test_reconfigured_endpoint_does_not_inherit_readiness
+          ; test_case "tenants keep readiness and workspaces separate" `Quick
+              test_tenants_keep_readiness_and_workspaces_separate
           ; test_case "zero TTL rechecks" `Quick test_zero_ttl_rechecks
           ; test_case "named workspace failures during admission" `Quick test_named_failures
           ; test_case "GitHub refusal is scoped to admission" `Quick

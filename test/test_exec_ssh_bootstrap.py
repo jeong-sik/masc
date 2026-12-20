@@ -69,7 +69,8 @@ if mode == "config-error":
 if mode == "malformed":
     print("not a framed response", file=sys.stderr)
     raise SystemExit(0)
-config = dict(line.split("=", 1) for line in pathlib.Path(config_path).read_text().splitlines())
+config_file = pathlib.Path(os.environ.get("MASC_EXEC_SHIM_CONFIG", config_path))
+config = dict(line.split("=", 1) for line in config_file.read_text().splitlines())
 assert request["remote_root"] == config["remote_root"]
 assert request["cwd"] == config["remote_root"]
 assert request["argv"] == ["test", "-d", config["remote_root"]]
@@ -160,11 +161,45 @@ sys.exit(subprocess.run(["/bin/sh", "-c", command], env=env).returncode)
             config = self.remote / ".config/masc/tenants" / tenant / "endpoints/fixture/shim.conf"
             self.assertIn(f"remote_root={tenant_root}\n", config.read_text())
             self.assertEqual(config.stat().st_mode & 0o777, 0o600)
-            self.assertTrue((self.remote / ".local/bin" / f"masc-exec-shim-{tenant}").is_symlink())
+            shim = self.remote / ".local/bin" / f"masc-exec-shim-{tenant}"
+            self.assertTrue(shim.is_symlink())
+            commands = [shlex.split(json.loads(event)[-1])
+                        for event in self.events.read_text().splitlines()]
+            framed = ["env", f"MASC_EXEC_SHIM_CONFIG={config}", str(shim)]
+            self.assertIn(framed, commands)
+            self.assertIn([*framed, "--probe"], commands)
         self.assertFalse(self.config.exists())
         self.assertFalse((self.workspace / "keeper-a").exists())
         for event in self.events.read_text().splitlines():
             self.assertNotIn("sudo", json.loads(event)[-1])
+
+    def test_tenant_framed_preflight_fails_closed(self):
+        (self.remote / "use-fixture-home").touch()
+        for tenant, mode in (("north", "config-error"), ("south", "malformed")):
+            self.shim_mode.write_text(mode)
+            result = self.run_bootstrap("--tenant", tenant, "--keeper", "keeper-a")
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertFalse(
+                (self.workspace / "tenants" / tenant / "keepers/keeper-a").exists()
+            )
+
+    def test_declared_tenant_is_used_without_cli_options(self):
+        (self.remote / "use-fixture-home").touch()
+        path = self.root / ".masc/config/runtime.toml"
+        path.write_text(path.read_text() + 'tenant_id = "north"\n'
+                        + f'tenant_remote_home = {json.dumps(str(self.remote))}\n')
+        result = self.run_bootstrap("--keeper", "keeper-a")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.workspace / "tenants/north/keepers/keeper-a").is_dir())
+        self.assertFalse((self.workspace / "keeper-a").exists())
+
+    def test_incomplete_tenant_declaration_is_rejected_before_ssh(self):
+        path = self.root / ".masc/config/runtime.toml"
+        path.write_text(path.read_text() + 'tenant_id = "north"\n')
+        result = self.run_bootstrap("--keeper", "keeper-a")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("tenant_remote_home", result.stderr)
+        self.assertFalse(self.events.exists())
 
     def test_reinstall_keeps_host_tool_environment(self):
         self.config.write_text(

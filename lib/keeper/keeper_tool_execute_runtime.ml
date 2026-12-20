@@ -430,8 +430,7 @@ let handle_tool_execute_typed
      microVM guest. Execute reports its cwd in that namespace. *)
   let remote_workspace_root = match meta.sandbox_profile with
     | Remote_ssh -> Option.map (fun (endpoint : Exec_ssh_endpoint.t) ->
-        Keeper_sandbox_remote.keeper_root ~remote_root:endpoint.remote_root
-          ~keeper_name:meta.name) endpoint
+        Keeper_sandbox_remote.openssh_keeper_root endpoint ~keeper_name:meta.name) endpoint
     | Micro_vm -> Some (Keeper_sandbox_microvm.keeper_work_root ~keeper_name:meta.name)
     | Docker -> None in
   match

@@ -284,6 +284,7 @@ let shared_endpoint ~allowed_paths =
     ; connect_timeout_sec = 1
     ; max_concurrent_sessions = 1
     ; env_allowlist = []
+    ; tenant = None
     ; private_home = false
     ; allowed_paths
     }

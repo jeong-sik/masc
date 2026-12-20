@@ -130,6 +130,7 @@ let test_roundtrip_full_fields () =
       ; connect_timeout_sec = 3
       ; max_concurrent_sessions = 2
       ; env_allowlist = [ "PATH"; "HOME" ]
+      ; tenant = None
       ; private_home = true
       ; allowed_paths = [ "/app"; "/srv/data" ]
       }
@@ -140,6 +141,32 @@ let test_roundtrip_full_fields () =
     let decoded = endpoint_exn cfg "build-box" in
     check bool "full-field roundtrip equal" true
       (Exec_ssh_endpoint.equal endpoint decoded)
+
+let test_tenant_roundtrip () =
+  let parse toml =
+    match parse_cfg toml with
+    | Error errors -> fail (render_errors errors)
+    | Ok cfg -> endpoint_exn cfg "dev"
+  in
+  let declaration =
+    {|tenant_id = "north"
+tenant_remote_home = "/home/fixture"
+tenant_corporation = "research"
+|}
+  in
+  let endpoint = parse (endpoint_toml "dev" declaration) in
+  check string "tenant root" "/srv/masc/playground/tenants/north"
+    (Exec_ssh_endpoint.effective_remote_root endpoint);
+  check string "Keeper parent" "/srv/masc/playground/tenants/north/corps/research/keepers"
+    (Exec_ssh_endpoint.keeper_parent endpoint);
+  check bool "roundtrip preserves tenant" true
+    (Exec_ssh_endpoint.equal endpoint (parse (Exec_ssh_endpoint.to_toml endpoint)));
+  let sibling = {|allowed_paths = ["/srv/masc/playground/tenants/south"]|} in
+  match parse_cfg (endpoint_toml "dev" (declaration ^ sibling)) with
+  | Error errors ->
+    check bool "reject shared playground extension" true
+      (contains "tenant allowed_paths" (render_errors errors))
+  | Ok _ -> fail "tenant endpoint accepted a sibling workspace in allowed_paths"
 
 let test_roundtrip_defaults () =
   let endpoint =
@@ -154,6 +181,7 @@ let test_roundtrip_defaults () =
       ; connect_timeout_sec = default_connect_timeout_sec
       ; max_concurrent_sessions = default_max_concurrent_sessions
       ; env_allowlist = []
+      ; tenant = None
       ; private_home = false
       ; allowed_paths = []
       }
@@ -180,6 +208,7 @@ let test_roundtrip_no_stray_name_field () =
       ; connect_timeout_sec = default_connect_timeout_sec
       ; max_concurrent_sessions = default_max_concurrent_sessions
       ; env_allowlist = []
+      ; tenant = None
       ; private_home = false
       ; allowed_paths = []
       }
@@ -418,6 +447,7 @@ let () =
         ] )
     ; ( "roundtrip"
       , [ test_case "full-field roundtrip" `Quick test_roundtrip_full_fields
+        ; test_case "tenant roundtrip and sibling rejection" `Quick test_tenant_roundtrip
         ; test_case "spec defaults roundtrip" `Quick test_roundtrip_defaults
         ; test_case "private_home is declared or false" `Quick
             test_private_home_is_declared_or_false

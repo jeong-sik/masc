@@ -193,7 +193,8 @@ let shared_states : (endpoint_identity, shared_state) Hashtbl.t = Hashtbl.create
 let shared_states_mu = Stdlib.Mutex.create ()
 
 let openssh_identity ~base_path (o : openssh) : endpoint_identity =
-  base_path, Openssh o, o.endpoint.remote_root, o.endpoint.env_allowlist,
+  base_path, Openssh o, Exec_ssh_endpoint.effective_remote_root o.endpoint,
+  o.endpoint.env_allowlist,
   o.endpoint.connect_timeout_sec, o.endpoint.max_concurrent_sessions
 ;;
 
@@ -275,8 +276,15 @@ let keeper_root ~remote_root ~keeper_name =
   Filename.concat remote_root (Playground_paths.sanitize_keeper_name keeper_name)
 ;;
 
+let openssh_keeper_root endpoint ~keeper_name =
+  keeper_root ~remote_root:(Exec_ssh_endpoint.keeper_parent endpoint) ~keeper_name
+;;
+
 let per_keeper_workspace_root (t : t) =
-  keeper_root ~remote_root:t.remote_root ~keeper_name:(keeper t).keeper_name
+  let keeper_name = (keeper t).keeper_name in
+  match t.transport with
+  | Openssh o -> openssh_keeper_root o.endpoint ~keeper_name
+  | Docker_exec _ | Microvm _ -> keeper_root ~remote_root:t.remote_root ~keeper_name
 ;;
 let keeper_control_root t = per_keeper_workspace_root t
 let gh_config_dir t = (keeper t).gh_config_dir
@@ -290,7 +298,7 @@ let workspace_root (t : t) =
 ;;
 
 let of_openssh ~base_path ~keeper_name (o : openssh) =
-  let remote_root = o.endpoint.remote_root in
+  let remote_root = Exec_ssh_endpoint.effective_remote_root o.endpoint in
   let identity = openssh_identity ~base_path o in
   { name = o.endpoint.name
   ; transport = Openssh o
@@ -301,7 +309,7 @@ let of_openssh ~base_path ~keeper_name (o : openssh) =
   ; principal =
       Keeper_principal
         { keeper_name
-        ; gh_config_dir = Filename.concat (keeper_root ~remote_root ~keeper_name) ".config/gh"
+        ; gh_config_dir = Filename.concat (openssh_keeper_root o.endpoint ~keeper_name) ".config/gh"
         ; injected_env = []
         }
   ; identity
@@ -473,9 +481,18 @@ let carrier t =
   match t.transport with
   | Openssh o ->
     let prefix = openssh_prefix o in
+    let command =
+      match o.endpoint.tenant with
+      | None -> shim_command
+      | Some tenant ->
+        Printf.sprintf "env %s=%s %s"
+          Exec_ssh_protocol.shim_config_env_var
+          (Filename.quote tenant.shim_config)
+          (Filename.quote tenant.shim_path)
+    in
     Local_process
-      { request = prefix @ [ shim_command ]
-      ; probe = prefix @ [ shim_command ^ " " ^ probe_flag ]
+      { request = prefix @ [ command ]
+      ; probe = prefix @ [ command ^ " " ^ probe_flag ]
       }
   | Docker_exec c ->
     Local_process
@@ -1985,7 +2002,7 @@ let of_check_box ~base_path (o : openssh) : check_box =
   let identity = openssh_identity ~base_path o in
   { name = o.endpoint.name
   ; transport = Openssh o
-  ; remote_root = o.endpoint.remote_root
+  ; remote_root = Exec_ssh_endpoint.effective_remote_root o.endpoint
   ; env_allowlist = o.endpoint.env_allowlist
   ; connect_timeout_sec = o.endpoint.connect_timeout_sec
   ; base_path

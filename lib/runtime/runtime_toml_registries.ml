@@ -15,6 +15,9 @@ let exec_ssh_endpoint_keys =
   ; "max_concurrent_sessions"
   ; "env_allowlist"
   ; "private_home"
+  ; "tenant_id"
+  ; "tenant_remote_home"
+  ; "tenant_corporation"
   ; "allowed_paths"
   ; "note"
   ]
@@ -293,6 +296,28 @@ let parse_exec_ssh_endpoint ~(name : string) (tbl : Otoml.t)
        , Ok private_home
        , Ok allowed_paths
        , Ok () ) ->
+       let open Result.Syntax in
+       let opt key = exact_non_empty_string_opt_field ~path tbl key in
+       let* tenant_id = opt "tenant_id" in
+       let* remote_home = opt "tenant_remote_home" in
+       let* corporation_id = opt "tenant_corporation" in
+       let* tenant =
+         match tenant_id, remote_home, corporation_id with
+         | None, None, None -> Ok None
+         | Some tenant_id, Some remote_home, _ ->
+           let* tenant =
+             Exec_ssh_endpoint.make_tenant ~endpoint_name:name ~tenant_id ~remote_home
+               ~corporation_id
+             |> Result.map_error (error path)
+           in
+           if List.exists
+                (fun value ->
+                  exec_ssh_allowed_path_covers_remote_root ~remote_root:value remote_root)
+                allowed_paths
+           then Error (error path "tenant allowed_paths must stay outside the shared playground root")
+           else Ok (Some tenant)
+         | _ -> Error (error path "tenant_id and tenant_remote_home must be declared together")
+       in
        Ok
          { Exec_ssh_endpoint.name
          ; host
@@ -307,6 +332,7 @@ let parse_exec_ssh_endpoint ~(name : string) (tbl : Otoml.t)
                ~default:(Exec_ssh_endpoint.default_known_hosts_file ~name)
                known_hosts_file
          ; remote_root
+         ; tenant
          ; connect_timeout_sec =
              Option.value
                ~default:Exec_ssh_endpoint.default_connect_timeout_sec

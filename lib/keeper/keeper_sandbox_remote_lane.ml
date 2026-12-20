@@ -100,13 +100,21 @@ let endpoint_root ~(config : Workspace.config) ~(meta : keeper_meta) =
       Keeper_sandbox_ssh.resolve_endpoint
         ~base_path:config.base_path ~keeper_name:meta.name
     in
-    Ok endpoint.remote_root
+    Ok (Exec_ssh_endpoint.effective_remote_root endpoint)
   | Micro_vm -> Ok Keeper_sandbox_microvm.work_volume_guest_root
 ;;
 
 let workspace_root ~(config : Workspace.config) ~(meta : keeper_meta) =
-  let* root = endpoint_root ~config ~meta in
-  Ok (Filename.concat root (Playground_paths.sanitize_keeper_name meta.name))
+  match meta.sandbox_profile with
+  | Remote_ssh ->
+    let* endpoint =
+      Keeper_sandbox_ssh.resolve_endpoint
+        ~base_path:config.base_path ~keeper_name:meta.name
+    in
+    Ok (Keeper_sandbox_remote.openssh_keeper_root endpoint ~keeper_name:meta.name)
+  | Docker | Micro_vm ->
+    let* root = endpoint_root ~config ~meta in
+    Ok (Filename.concat root (Playground_paths.sanitize_keeper_name meta.name))
 ;;
 
 let path_lane (meta : keeper_meta) =

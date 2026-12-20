@@ -128,6 +128,7 @@ val workspace_root : t -> string
 (** The exact request jail/default cwd used by ordinary payloads. *)
 
 val keeper_root : remote_root:string -> keeper_name:string -> string
+val openssh_keeper_root : Exec_ssh_endpoint.t -> keeper_name:string -> string
 (** Pure per-Keeper endpoint root shared by namespace resolution and transport. *)
 
 val keeper_control_root : t -> string

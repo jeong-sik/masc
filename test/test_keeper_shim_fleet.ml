@@ -93,6 +93,7 @@ let endpoint : Exec_ssh_endpoint.t =
   ; identity_file = ".masc/ssh/key"; known_hosts_file = ".masc/ssh/known-hosts"
   ; remote_root = "/srv/masc"; connect_timeout_sec = 1
   ; max_concurrent_sessions = 1; env_allowlist = []
+  ; tenant = None
   ; private_home = false; allowed_paths = [] }
 ;;
 

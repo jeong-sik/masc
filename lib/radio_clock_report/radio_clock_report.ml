@@ -33,7 +33,7 @@ type span = { first : float; last : float }
 type channel = { name : string; counts : counts; span : span option }
 
 type occurrences = { hits : int; first_line : int }
-type difference = { observed : action; recorded : action; current : action }
+type difference = { status : status; observed : action; recorded : action; current : action }
 type issue =
   | Invalid of string
   | State_error of string * float * string
@@ -106,11 +106,13 @@ let classify line ({ channel; at; event } : L.t) acc =
   | L.Pair { answer = L.Refused why; _ } -> note Refused (Refusal (channel, at, why))
   | L.Pair { answer = L.Unanswered why; _ } -> Unanswered why, acc
   | L.Pair { request; observed; evidence; answer = L.Recorded recorded } ->
-      let difference current = Disagreement (channel, at, { observed; recorded; current }) in
+      let difference status current =
+        note status (Disagreement (channel, at, { status; observed; recorded; current }))
+      in
       match Radio_clock_wire.assess request ~recorded ~observed ~evidence with
-      | S.Drift current -> note Drift (difference current)
+      | S.Drift current -> difference Drift current
       | S.Matched -> Matched, acc
-      | S.Unexplained -> note Unexplained (difference recorded)
+      | S.Unexplained -> difference Unexplained recorded
       | S.Explained (first, rest) -> Explained, List.fold_left (remember line) acc (first :: rest)
 
 let observe line (row : L.t) acc =

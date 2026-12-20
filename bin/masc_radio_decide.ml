@@ -1,8 +1,6 @@
-(* Answers the radio worker: one channel state per line in, the action the
-   Rocq-proved clock picks per line out. The first line out names every
-   field and value, so the worker can refuse a program whose names differ
-   from its own. Reads until standard input closes. *)
-let () =
+(* With no arguments the station receives the original line-oriented
+   worker. A report reads the log locally and never asks a live process. *)
+let serve () =
   print_endline Radio_clock_wire.names_line;
   let rec loop () =
     match In_channel.input_line stdin with
@@ -12,3 +10,21 @@ let () =
         loop ()
   in
   loop ()
+
+let report path render =
+  match Radio_clock_report.read path with
+  | Error reason ->
+      Printf.eprintf "Could not read station log %S\n" reason;
+      exit 2
+  | Ok result ->
+      print_string (render result);
+      exit (if result.failures = [] then 0 else 1)
+
+let () =
+  match Sys.argv with
+  | [| _ |] -> serve ()
+  | [| _; "--report"; path |] -> report path Radio_clock_render.text
+  | [| _; "--report"; path; "--json" |] -> report path (fun r -> Radio_clock_render.json r ^ "\n")
+  | _ ->
+      prerr_endline "usage: masc-radio-decide [--report LOG [--json]]";
+      exit 2

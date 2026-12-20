@@ -411,4 +411,4 @@
  (modules masc_radio_decide)
  (public_name masc-radio-decide)
  (package masc)
- (libraries masc.radio_clock_wire))
+ (libraries masc.radio_clock_wire masc.radio_clock_report))

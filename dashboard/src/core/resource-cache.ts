@@ -182,7 +182,8 @@ interface CacheEntry<T> {
   epoch: number | null
   /** Neither a loading indicator nor a failed read erases stream admission or order. */
   observedAt: number | null
-  denied: boolean
+  denied: ApiError | null
+  frameRevision: number
   inFlight: Promise<Observed<T>> | null
   abortController: AbortController | null
   /** When the read in flight started, by `now()`. */
@@ -242,7 +243,8 @@ export class ResourceCache {
         inFlightGen: -1,
         epoch: null,
         observedAt: null,
-        denied: false,
+        denied: null,
+        frameRevision: 0,
         inFlight: null,
         abortController: null,
         readStartedAt: 0,
@@ -316,11 +318,13 @@ export class ResourceCache {
   /** Publish a checked frame for an existing read. A frame cannot recreate
    * a cleared key, retire a pending invalidation, or cancel an HTTP read.
    * A later HTTP response and a frame use the same server-time ordering.
-   * A new frame cannot override a denied read. */
-  acceptFrame<T>(key: string, epoch: number, value: T, observedAt: (value: T) => number): boolean {
+   * Without a server timestamp an HTTP read may replace frames that it
+   * started after. Access denials always take precedence. */
+  acceptFrame<T>(key: string, epoch: number, value: T, observedAt?: (value: T) => number): boolean {
     const entry = this.entries.get(key) as CacheEntry<T> | undefined
     if (!entry || epoch !== entry.epoch || !isEpochCurrent(epoch)) return false
-    if (entry.denied) return false
+    if (entry.denied || value == null || (entry.observedAt !== null && !observedAt)) return false
+    if (!observedAt) entry.frameRevision++
     const next = this.publish(entry, value, !entry.invalidated, observedAt)
     return next.kind === 'value' && next.data === value
   }
@@ -342,7 +346,7 @@ export class ResourceCache {
     const ts = this.now()
     if (current) {
       entry.updatedAt = ts
-      entry.denied = false
+      entry.denied = null
       entry.invalidated = false
     }
     if (value === null && prior.kind === 'absent' && prior.reason === undefined) return prior
@@ -412,6 +416,7 @@ export class ResourceCache {
     entry.replaceReadOut = null
     const controller = new AbortController()
     const fetchGen = entry.invalidationGen
+    const frameRevision = entry.frameRevision
     entry.abortController = controller
     // The replaced read no longer answers for the entry. A state write below
     // that throws then leaves no finished read for later reads to join.
@@ -490,14 +495,15 @@ export class ResourceCache {
         // follow-up waits. Only a fresh successful read can admit it again.
         if (!result.ok && (result.error.kind === 'forbidden' || result.error.kind === 'unauthorized'
           || result.error.status === 401 || result.error.status === 403)) {
-          entry.denied = true
-          return publishFailure({ ...result.error, retryable: false })
+          entry.denied = { ...result.error, retryable: false }
+          return publishFailure(entry.denied)
         }
+        if (frameRevision !== entry.frameRevision) return entry.state.peek()
         if ((result.ok ? result.value === null : result.error.kind !== 'aborted') && followed()) {
           return entry.state.peek()
         }
         if (result.ok) {
-          if (entry.denied && !stillCurrentGen) return entry.state.peek()
+          if (entry.denied && !stillCurrentGen) return publishFailure(entry.denied)
           return this.publish(entry, result.value, stillCurrentGen, opts.observedAt)
         }
         if (result.error.kind === 'aborted' || result.error.kind === 'epoch_stale') {
@@ -675,7 +681,8 @@ export class ResourceCache {
     entry.updatedAt = 0
     entry.epoch = null
     entry.observedAt = null
-    entry.denied = false
+    entry.denied = null
+    entry.frameRevision = 0
     entry.invalidated = true
     entry.invalidationGen += 1
     try {

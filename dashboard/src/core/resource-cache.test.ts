@@ -104,6 +104,37 @@ describe('core/resource-cache & Observed<T>', () => {
     expect(cache.peek(key)).toEqual(observedValue(32, nowMs))
   })
 
+  it('settles on the denial when the retry is invalidated without a follow-up', async () => {
+    const epoch = currentSessionEpoch()
+    const denied: ApiError = { kind: 'forbidden', status: 403, code: null, message: 'denied', retryable: false }
+    const key = 'denied'
+    await cache.fetch<number>(key, async () => err(denied))
+    let finish!: (answer: Result<number, ApiError>) => void
+    const retry = cache.fetch<number>(key, () => new Promise(resolve => { finish = resolve }))
+    cache.invalidateKey(key)
+    finish(ok(30))
+    expect(await retry).toEqual(observedFailed(denied))
+    expect(cache.isFetching(key)).toBe(false)
+    expect(cache.acceptFrame(key, epoch, 35)).toBe(false)
+  })
+
+  it('keeps untimestamped frames ahead of earlier reads until a later read or denial', async () => {
+    const epoch = currentSessionEpoch()
+    const key = 'models'
+    let finish!: (answer: Result<number, ApiError>) => void
+    const out = cache.fetch<number>(key, () => new Promise(resolve => { finish = resolve }))
+    expect(cache.acceptFrame(key, epoch, 0)).toBe(true)
+    finish(ok(1))
+    expect(await out).toEqual(observedValue(0, nowMs))
+    expect(await cache.fetch(key, async () => ok(2), { reason: 'manual' })).toEqual(observedValue(2, nowMs))
+    const denied: ApiError = { kind: 'forbidden', status: 403, code: null, message: 'denied', retryable: false }
+    const check = cache.fetch<number>(key, () => new Promise(resolve => { finish = resolve }), { reason: 'manual' })
+    expect(cache.acceptFrame(key, epoch, 3)).toBe(true)
+    finish(err(denied))
+    expect(await check).toEqual(observedFailed(denied))
+    expect(cache.acceptFrame(key, epoch, 4)).toBe(false)
+  })
+
   it('formats Observed<T> honestly without conflating absent/unreported with zero', () => {
     expect(formatObserved(observedValue(0))).toBe('0')
     expect(formatObserved(observedValue(42), (n) => `${n}ms`)).toBe('42ms')

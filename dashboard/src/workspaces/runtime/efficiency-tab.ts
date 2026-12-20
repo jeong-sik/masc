@@ -800,12 +800,15 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
     void loadSnapshots('mount')
   }, [series.key, epoch, session.kind, canReadMember, adminLocked])
 
+  const acceptModels = useCallback((started: number, value: ModelsMetricsPayload) =>
+    resourceCache.acceptFrame(modelsKey, started, value), [modelsKey])
   const stream = useMetricStream({
     view: 'runtime-efficiency',
     instance: win === '24h' ? sseInstanceId : null,
     epoch,
     path: `/api/v1/models/metrics/stream?window=${params.windowMinutes}&bucket_min=${params.bucketMinutes}`,
     decode: decodeLiveModels,
+    accept: acceptModels,
   })
 
   // Observer SSE debounced invalidation for secondary bands (Panel 3 & Panel 4) — ZERO 2nd view SSE
@@ -848,10 +851,8 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
     }
   }, [series.key, epoch, session.kind, canReadMember, adminLocked])
 
-  const live = !!stream?.live
-  const effectiveModels = !canReadMember
-    ? null
-    : stream?.value ?? (modelsObs.kind === 'value' ? modelsObs.data : null)
+  const effectiveModels = canReadMember && modelsObs.kind === 'value' ? modelsObs.data : null
+  const live = !!stream?.live && stream.value === effectiveModels
   const snapshotError = canReadMember && !effectiveModels ? snapshotUnavailableReason(modelsObs) : null
   const modelsWindowLabel = win === '30d' ? '7d 상한' : win
   const seriesSource = !canReadMember ? '○ MEMBER ONLY'

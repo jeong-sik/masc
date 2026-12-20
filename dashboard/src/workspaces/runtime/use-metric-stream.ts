@@ -9,7 +9,7 @@ interface Stream<T> {
   readonly instance: string | null
   readonly path: string
   readonly decode: (payload: unknown) => T | null
-  readonly accept?: (epoch: number, value: T) => boolean
+  readonly accept: (epoch: number, value: T) => boolean
 }
 
 interface Reading<T> {
@@ -44,7 +44,7 @@ export function useMetricStream<T>(
             fail('요청한 기간과 집계를 확인할 수 없습니다.')
             return
           }
-          if (owner.accept && !owner.accept(owner.epoch, value)) return
+          if (!owner.accept(owner.epoch, value)) return
           setReading({ owner, value, error: null, live: true })
         } catch (error) {
           fail(error instanceof Error ? error.message : String(error))
@@ -55,9 +55,9 @@ export function useMetricStream<T>(
         (status, detail) => {
           if (signal.aborted || status === 'open') return
           if (status === 'error') fail(detail || '실시간 연결을 확인할 수 없습니다.')
-          // A server may finish after sending a usable, partial observation.
-          // The last accepted answer is still a snapshot, including zero.
-          else setReading(prior => prior?.owner === owner && prior.live ? { ...prior, live: false } : prior)
+          // The cache retains the accepted frame on EOF. Only mark the
+          // network delivery as closed. A later HTTP result can replace it.
+          else setReading(prior => prior?.owner === owner && prior.live ? null : prior)
         },
       )
       return clear

@@ -902,10 +902,13 @@ let run base_path endpoint_name shim_path replace_host_key tenant corporation
     let* privilege = observe_remote_privilege ~tenant ssh endpoint in
     let* () =
       match endpoint.tenant, privilege with
-      | Some declared, Remote_user_tenant_space { scope = Tenant_user_space { remote_home; _ }; _ }
-        when not (String.equal declared.remote_home remote_home) ->
-        Error "tenant_remote_home does not match the remote account home"
-      | _ -> Ok ()
+      | Some declared, Remote_user_tenant_space { scope = Tenant_user_space { remote_home; _ }; _ } ->
+        if String.equal declared.remote_home remote_home
+        then Ok ()
+        else Error "tenant_remote_home does not match the remote account home"
+      | Some _, (Remote_user_is_root | Remote_user_uses_sudo
+                | Remote_user_tenant_space { scope = Host_global; _ })
+      | None, _ -> Ok ()
     in
     let* () = install_shim ssh ~privilege endpoint shim_path in
     (* --probe reports protocol support. A framed request also checks that the

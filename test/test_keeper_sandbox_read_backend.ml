@@ -1093,6 +1093,21 @@ case \"$1\" in\n\
     ;;\n\
   exec)\n\
     case \"$*\" in\n\
+      *missing-binary*) exit 3 ;;\n\
+      *not-file-binary*) exit 4 ;;\n\
+      *outside-binary*) exit 6 ;;\n\
+      *root-moved-binary*) exit 8 ;;\n\
+      *failed-search*) printf 'partial'; exit 11 ;;\n\
+      *binary-status*)\n\
+        printf '\\377PNG'\n\
+        printf 'partial\\n' >&2\n\
+        exit 9\n\
+        ;;\n\
+      *binary-body*)\n\
+        printf '\\377PNG'\n\
+        printf 'warning\\n' >&2\n\
+        exit 0\n\
+        ;;\n\
       *stderr-only*)\n\
         printf 'only stderr\\n' >&2\n\
         exit 7\n\
@@ -3119,7 +3134,7 @@ let test_run_command_scrubs_sensitive_env () =
       Alcotest.(check bool) "ANTHROPIC_API_KEY scrubbed" false
         (String_util.contains_substring env_dump "ANTHROPIC_API_KEY=")
 
-let test_turn_runtime_reuses_single_container () =
+let with_turn_runtime_reader f =
   with_fake_docker fake_docker_turn_runtime_script @@ fun () ->
   with_env "MASC_KEEPER_SANDBOX_SECCOMP_PROFILE" "" @@ fun () ->
   with_env "MASC_KEEPER_SANDBOX_REQUIRE_ROOTLESS" "false" @@ fun () ->
@@ -3127,7 +3142,6 @@ let test_turn_runtime_reuses_single_container () =
   let base, config, meta = setup_config "acme-sandbox" in
   Masc_test_deps.write_sandbox_image_catalog ~base_path:base [ ("base", "alpine:test") ];
   let meta = { meta with sandbox_image = Some "base" } in
-  let log_path = fake_docker_log_path () in
   let host_root = Keeper_sandbox.host_root_abs_of_meta ~config meta in
   let host_config_dir =
     Filename.concat (Filename.concat base Common.masc_dirname) "config"
@@ -3138,6 +3152,76 @@ let test_turn_runtime_reuses_single_container () =
   Fun.protect ~finally:(fun () ->
     Keeper_sandbox_factory.cleanup factory;
     cleanup_dir base) @@ fun () ->
+  f ~base ~config ~meta ~host_root ~host_config_dir ~factory
+
+let test_turn_raw_reads_leave_no_files () =
+  with_turn_runtime_reader @@ fun ~base ~config ~meta ~host_root ~host_config_dir:_ ~factory ->
+  let capture_dir = Masc.Keeper_execute_output_files.capture_directory ~base_path:base in
+  ensure_dir capture_dir;
+  let retained = Filename.concat capture_dir "previous.raw" in
+  Out_channel.with_open_bin retained (fun channel -> output_string channel "Execute");
+  let check_ownership () =
+    Alcotest.(check (list string)) "only Execute evidence remains" [ "previous.raw" ]
+      (Sys.readdir capture_dir |> Array.to_list);
+    Alcotest.(check string) "Execute evidence unchanged" "Execute" (read_file retained)
+  in
+  let read path =
+    Keeper_sandbox_read_backend.read_complete_file ~turn_sandbox_factory:factory
+      ~config ~meta ~host_path:(Filename.concat host_root path) ~timeout_sec:5. ()
+  in
+  Alcotest.(check (result string string)) "complete stdout" (Ok "exec ok\n") (read "demo.png");
+  check_ownership ();
+  Alcotest.(check (result string string)) "binary stdout excludes stderr"
+    (Ok "\255PNG") (read "binary-body");
+  check_ownership ();
+  (match read "binary-status" with
+   | Error detail ->
+     Alcotest.(check bool) "failure doesn't leak binary" false (String.contains detail '\255');
+     Alcotest.(check bool) "failed byte count" true (String_util.contains_substring detail "binary_bytes=4")
+   | Ok _ -> Alcotest.fail "failed command returned a file");
+  check_ownership ();
+  (match Keeper_sandbox_read_backend.read_raw_prefix ~turn_sandbox_factory:factory
+           ~config ~meta ~host_path:(Filename.concat host_root "stderr-only")
+           ~max_bytes:4 ~timeout_sec:5. () with
+   | Error (Keeper_sandbox_read_backend.Read_failed _) -> ()
+   | Error detail -> Alcotest.fail (Keeper_sandbox_read_backend.read_error_to_string detail)
+   | Ok _ -> Alcotest.fail "refusal returned bytes");
+  check_ownership ()
+
+let test_turn_refusal_without_capture ~restore () =
+  let module Read = Keeper_sandbox_read_backend in
+  with_turn_runtime_reader @@ fun ~base:_ ~config ~meta ~host_root ~host_config_dir:_ ~factory ->
+  let search () = Read.run_command_with_capture ~turn_sandbox_factory:factory
+    ~ok_exit_codes:[ 0; 11 ] ~config ~meta ~command_argv:[ "failed-search" ]
+    ~max_bytes:None ~timeout_sec:5. ()
+  in
+  (match search () with
+   | Ok (Unix.WEXITED 11, bytes) -> Alcotest.(check string) "failed search payload" "partial" bytes
+   | Error detail -> Alcotest.fail detail
+   | Ok _ -> Alcotest.fail "lost admitted command status");
+  let read path =
+    Read.read_raw_prefix ~turn_sandbox_factory:factory ~config ~meta
+      ~host_path:(Filename.concat host_root path) ~max_bytes:4 ~timeout_sec:5. ()
+  in
+  Fun.protect ~finally:restore @@ fun () ->
+  Process_eio.reset_for_testing ();
+  List.iter (fun (path, refusal) ->
+    match read path, refusal with
+    | Error (Read.Missing_file _), Read.Path_missing
+    | Error (Read.Not_a_file _), Read.Not_a_regular_file
+    | Error (Read.Read_refused _), (Read.Outside_root | Read.Root_moved) -> ()
+    | Error error, _ -> Alcotest.fail (Read.read_error_to_string error)
+    | Ok _, _ -> Alcotest.fail "a refused file returned bytes")
+    [ "missing-binary", Read.Path_missing; "not-file-binary", Read.Not_a_regular_file;
+      "outside-binary", Read.Outside_root; "root-moved-binary", Read.Root_moved ];
+  Alcotest.(check bool) "a preview cannot satisfy a successful read" true
+    (Result.is_error (read "binary-body"));
+  Alcotest.(check bool) "a preview cannot satisfy an admitted Git exit" true
+    (Result.is_error (search ()))
+
+let test_turn_runtime_reuses_single_container () =
+  with_turn_runtime_reader @@ fun ~base:_ ~config ~meta ~host_root:_ ~host_config_dir ~factory ->
+  let log_path = fake_docker_log_path () in
   let run_once () =
     match
       Keeper_sandbox_read_backend.run_command_with_status
@@ -4080,7 +4164,7 @@ let test_path_probe_finds_only_what_exists () =
   Alcotest.(check int) "a name that looks like an option is only a name" missing
     (path_probe_exit "-f")
 
-let run_tests ~clock ~fs ~net () =
+let run_tests ~clock ~fs ~net ~restore () =
   Alcotest.run "Keeper_sandbox_read_backend"
     [
       ( "path_probe_argv",
@@ -4122,7 +4206,11 @@ let run_tests ~clock ~fs ~net () =
             test_read_window_directory_fails;
         ] );
       ( "raw_prefix", [Alcotest.test_case "command bounded before binary transport" `Quick
-            test_raw_prefix_bounds_command_and_preserves_binary] );
+            test_raw_prefix_bounds_command_and_preserves_binary;
+          Alcotest.test_case "turn reads release only their transient files" `Quick
+            test_turn_raw_reads_leave_no_files;
+          Alcotest.test_case "status-only refusal survives Unix fallback" `Quick
+            (test_turn_refusal_without_capture ~restore) ] );
       ( "container_path_of_host",
         [
           Alcotest.test_case "a microvm host path maps to the work volume" `Quick
@@ -4326,8 +4414,10 @@ let () =
   let clock = Eio.Stdenv.clock env in
   Eio_context.set_clock clock;
   Eio_context.set_switch sw;
-  Process_eio.init
-    ~cwd_default:Eio.Path.(Eio.Stdenv.fs env / Sys.getcwd ())
-    ~proc_mgr:(Eio.Stdenv.process_mgr env)
-    ~clock;
-  run_tests ~clock ~fs:(Eio.Stdenv.fs env) ~net:(Eio.Stdenv.net env) ()
+  let restore () =
+    Process_eio.init
+      ~cwd_default:Eio.Path.(Eio.Stdenv.fs env / Sys.getcwd ())
+      ~proc_mgr:(Eio.Stdenv.process_mgr env) ~clock
+  in
+  restore ();
+  run_tests ~restore ~clock ~fs:(Eio.Stdenv.fs env) ~net:(Eio.Stdenv.net env) ()

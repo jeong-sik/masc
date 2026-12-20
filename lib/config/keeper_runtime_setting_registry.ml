@@ -1846,7 +1846,7 @@ let all =
          beats the startup watchdog after each one. A read past its limit
          also waits the child's 2s kill grace, and the watchdog's shortest
          stall is 30s. *)
-      ~range:(float_range ~min_exclusive:0.0 ~max:20.0 ())
+      ~range:(float_above ~max:20.0 0.0)
       ~effective:(Reader (fun () -> display_file_float (Env_config_secret_refs.read_timeout_sec ())))
       ~env_name:Env_config_secret_refs.read_timeout_store_name
       ~toml_key:Env_config_secret_refs.read_timeout_toml_key

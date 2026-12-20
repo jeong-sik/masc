@@ -1136,6 +1136,8 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
                   value = Wire_config.Val_string "lane-primary";
                   default_value = Some (Wire_config.Val_string "lane-primary");
                   provenance = Wire_config.Prov_default;
+                  value_state = Wire_config.Inherited;
+                  shipped_value = None;
                   reload_scope = Wire_config.Hot_reload;
                   secret = false;
                   writable = true;
@@ -3394,6 +3396,8 @@ let mk_keeper_rich_schema ~keeper : Wire_config.config_schema =
       value;
       default_value = Some value;
       provenance = Wire_config.Prov_keeper;
+      value_state = Wire_config.Written_unshipped;
+      shipped_value = None;
       reload_scope = Wire_config.Hot_reload;
       secret;
       writable;
@@ -3824,6 +3828,8 @@ let test_pillar1_keeper_config_and_settings_lr () =
                   value = Wire_config.Val_string "midnight";
                   default_value = Some (Wire_config.Val_string "midnight");
                   provenance = Wire_config.Prov_global;
+                  value_state = Wire_config.Written_unshipped;
+                  shipped_value = None;
                   reload_scope = Wire_config.Hot_reload;
                   secret = false;
                   writable = true;
@@ -3839,6 +3845,8 @@ let test_pillar1_keeper_config_and_settings_lr () =
                   value = Wire_config.Val_string "en";
                   default_value = Some (Wire_config.Val_string "en");
                   provenance = Wire_config.Prov_global;
+                  value_state = Wire_config.Written_unshipped;
+                  shipped_value = None;
                   reload_scope = Wire_config.Hot_reload;
                   secret = false;
                   writable = true;

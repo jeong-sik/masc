@@ -1817,6 +1817,8 @@ let test_knowledge_and_config_store () =
                   value = Wire_config.Val_int 30;
                   default_value = Some (Wire_config.Val_int 30);
                   provenance = Wire_config.Prov_default;
+                  value_state = Wire_config.Inherited;
+                  shipped_value = None;
                   reload_scope = Wire_config.Hot_reload;
                   secret = false;
                   writable = true;
@@ -1828,6 +1830,7 @@ let test_knowledge_and_config_store () =
   in
   let cfg =
     Config_store.empty
+    |> Config_store.set_focus_mode Config_store.All_incl_defaults
     |> Config_store.set_tab Nav.Settings_providers_models
     |> Config_store.apply_schema ~observed_at:t0 schema
   in
@@ -1874,6 +1877,8 @@ let test_config_float_ends_the_value_stays_inside () =
       value;
       default_value = None;
       provenance = Wire_config.Prov_default;
+      value_state = Wire_config.Inherited;
+      shipped_value = None;
       reload_scope = Wire_config.Hot_reload;
       secret = false;
       writable = true;
@@ -1909,6 +1914,7 @@ let test_config_float_ends_the_value_stays_inside () =
   in
   let cfg =
     Config_store.empty
+    |> Config_store.set_focus_mode Config_store.All_incl_defaults
     |> Config_store.set_tab Nav.Settings_providers_models
     |> Config_store.apply_schema ~observed_at:t0 schema
   in
@@ -2440,6 +2446,8 @@ let test_verifier_regressions () =
                   value = Wire_config.Val_bool false;
                   default_value = Some (Wire_config.Val_bool false);
                   provenance = Wire_config.Prov_default;
+                  value_state = Wire_config.Inherited;
+                  shipped_value = None;
                   reload_scope = Wire_config.Hot_reload;
                   secret = false;
                   writable = true;
@@ -2452,6 +2460,7 @@ let test_verifier_regressions () =
   let m_set0 =
     let config =
       Config_store.empty
+      |> Config_store.set_focus_mode Config_store.All_incl_defaults
       |> Config_store.set_tab Nav.Settings_providers_models
       |> Config_store.apply_schema ~observed_at:t0 schema_bool
     in
@@ -2720,6 +2729,8 @@ let test_verifier_regressions () =
                   value = Wire_config.Val_string "claude-opus";
                   default_value = None;
                   provenance = Wire_config.Prov_keeper;
+                  value_state = Wire_config.Written_unshipped;
+                  shipped_value = None;
                   reload_scope = Wire_config.Next_turn;
                   secret = false;
                   writable = true;
@@ -3327,6 +3338,8 @@ let test_round2_store_regressions () =
                   value = Wire_config.Val_string "claude-sonnet";
                   default_value = None;
                   provenance = Wire_config.Prov_keeper;
+                  value_state = Wire_config.Written_unshipped;
+                  shipped_value = None;
                   reload_scope = Wire_config.Next_turn;
                   secret = false;
                   writable = true;
@@ -3810,6 +3823,8 @@ let test_v25_data_pipeline_and_settings_2pane () =
       value;
       default_value = None;
       provenance = Wire_config.Prov_project;
+      value_state = Wire_config.Written_unshipped;
+      shipped_value = None;
       reload_scope = Wire_config.Hot_reload;
       secret = false;
       writable = true;
@@ -4214,6 +4229,8 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
                   value = Wire_config.Val_string "sonnet";
                   default_value = None;
                   provenance = Wire_config.Prov_global;
+                  value_state = Wire_config.Written_unshipped;
+                  shipped_value = None;
                   reload_scope = Wire_config.Hot_reload;
                   secret = false;
                   writable = true;
@@ -13084,6 +13101,8 @@ let test_feature_wave1_store_and_polish_nits () =
                   value = Wire_config.Val_string "default";
                   default_value = None;
                   provenance = Wire_config.Prov_project;
+                  value_state = Wire_config.Written_unshipped;
+                  shipped_value = None;
                   reload_scope = Wire_config.Hot_reload;
                   secret = false;
                   writable = true;
@@ -17458,6 +17477,8 @@ let test_ux_batch3_work_keepers_chat_mouse () =
       value = Wire_config.Val_bool true;
       default_value = Some (Wire_config.Val_bool true);
       provenance = Wire_config.Prov_project;
+      value_state = Wire_config.Written_unshipped;
+      shipped_value = None;
       reload_scope = Wire_config.Hot_reload;
       secret = false;
       writable = true;
@@ -24560,6 +24581,8 @@ let test_layer1_input_esc_focus_traps () =
                   value = Wire_config.Val_string "gpt-5";
                   default_value = Some (Wire_config.Val_string "gpt-5");
                   provenance = Wire_config.Prov_default;
+                  value_state = Wire_config.Inherited;
+                  shipped_value = None;
                   reload_scope = Wire_config.Hot_reload;
                   secret = false;
                   writable = true;
@@ -24573,6 +24596,7 @@ let test_layer1_input_esc_focus_traps () =
     let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
     let config =
       Config_store.empty
+      |> Config_store.set_focus_mode Config_store.All_incl_defaults
       |> Config_store.set_tab Nav.Settings_providers_models
       |> Config_store.apply_schema ~observed_at:t0 schema_str_bool
       |> Config_store.set_pane Config_store.Pane_inspector
@@ -29344,6 +29368,8 @@ let test_config_schema_meta_atomic_replace () =
       value = Wire_config.Val_bool false;
       default_value = None;
       provenance = Wire_config.Prov_project;
+      value_state = Wire_config.Written_unshipped;
+      shipped_value = None;
       reload_scope = Wire_config.Hot_reload;
       secret = false;
       writable = true;
@@ -30114,6 +30140,291 @@ let test_account_standing_wire () =
   Alcotest.(check bool) "an account without standing is refused" true
     (Result.is_error (decode []))
 
+let test_config_focus_mode_visibility_and_counts () =
+  let mk_f ~table ~key ~provenance ~value_state ?(shipped_value = None) () :
+      Wire_config.schema_field =
+    {
+      table;
+      key;
+      full_key = table ^ "." ^ key;
+      label = key;
+      env = None;
+      description = None;
+      kind = Wire_config.Field_string;
+      value = Wire_config.Val_string "v";
+      default_value = None;
+      provenance;
+      value_state;
+      shipped_value;
+      reload_scope = Wire_config.Hot_reload;
+      secret = false;
+      writable = true;
+    }
+  in
+  let f_opt =
+    mk_f ~table:"runtime" ~key:"opt_blank" ~provenance:Wire_config.Prov_default
+      ~value_state:Wire_config.Optional_unset ()
+  in
+  let f_inh =
+    mk_f ~table:"runtime" ~key:"inh_key" ~provenance:Wire_config.Prov_default
+      ~value_state:Wire_config.Inherited ()
+  in
+  let f_same =
+    mk_f ~table:"runtime" ~key:"same_key" ~provenance:Wire_config.Prov_project
+      ~value_state:Wire_config.Written_as_shipped
+      ~shipped_value:(Some (Wire_config.Val_string "v")) ()
+  in
+  let f_unlike =
+    mk_f ~table:"runtime" ~key:"unlike_key" ~provenance:Wire_config.Prov_project
+      ~value_state:Wire_config.Written_unlike_shipped
+      ~shipped_value:(Some (Wire_config.Val_string "shipped")) ()
+  in
+  let f_env =
+    mk_f ~table:"runtime" ~key:"env_key"
+      ~provenance:Wire_config.Prov_env_override
+      ~value_state:Wire_config.Inherited ()
+  in
+  let f_unshipped =
+    mk_f ~table:"runtime" ~key:"custom_key" ~provenance:Wire_config.Prov_project
+      ~value_state:Wire_config.Written_unshipped ()
+  in
+  let f_model_cap =
+    mk_f ~table:"models.opus.capabilities" ~key:"tools_support"
+      ~provenance:Wire_config.Prov_project
+      ~value_state:Wire_config.Written_unshipped ()
+  in
+  let f_provider_cap =
+    mk_f ~table:"providers.alpha.capabilities" ~key:"max_images"
+      ~provenance:Wire_config.Prov_project
+      ~value_state:Wire_config.Written_unshipped ()
+  in
+  let rt_schema : Wire_config.config_schema =
+    {
+      target = Wire_config.Target_runtime;
+      keeper = None;
+      file_exists = true;
+      file_sha256 = "sha-focus";
+      sections =
+        [
+          {
+            id = "routing_failover";
+            category = Wire_config.Cat_routing_failover;
+            title = "Routing";
+            fields = [ f_opt; f_inh; f_same; f_unshipped; f_env; f_unlike ];
+          };
+          {
+            id = "providers_models";
+            category = Wire_config.Cat_providers_models;
+            title = "Providers & Models";
+            fields = [ f_model_cap; f_provider_cap ];
+          };
+        ];
+    }
+  in
+  let cfg_rt =
+    Config_store.empty
+    |> Config_store.set_tab Nav.Settings_routing_failover
+    |> Config_store.apply_schema ~observed_at:t0 rt_schema
+  in
+  Alcotest.(check bool) "default focus_mode is Changed_and_active" true
+    (Config_store.equal_focus_mode cfg_rt.focus_mode
+       Config_store.Changed_and_active);
+  let vis = Config_store.is_field_visible_in_focus cfg_rt in
+  Alcotest.(check bool) "runtime hides Optional_unset" false
+    (vis ~category:Wire_config.Cat_routing_failover f_opt);
+  Alcotest.(check bool) "runtime hides Inherited" false
+    (vis ~category:Wire_config.Cat_routing_failover f_inh);
+  Alcotest.(check bool) "runtime hides Written_as_shipped" false
+    (vis ~category:Wire_config.Cat_routing_failover f_same);
+  Alcotest.(check bool) "runtime shows Written_unlike_shipped" true
+    (vis ~category:Wire_config.Cat_routing_failover f_unlike);
+  Alcotest.(check bool) "runtime shows Prov_env_override" true
+    (vis ~category:Wire_config.Cat_routing_failover f_env);
+  Alcotest.(check bool) "runtime hides unchanged model capability sub-row" false
+    (vis ~category:Wire_config.Cat_providers_models f_model_cap);
+  Alcotest.(check bool) "runtime keeps provider capability row visible" true
+    (vis ~category:Wire_config.Cat_providers_models f_provider_cap);
+  (* Dirty field overrides folding and sorts first *)
+  let cfg_dirty =
+    Config_store.stage_patch ~full_key:f_opt.full_key
+      (Wire_config.Set_scalar
+         { table = f_opt.table; key = f_opt.key; value = "set" })
+      cfg_rt
+  in
+  Alcotest.(check bool) "dirty Optional_unset becomes visible" true
+    (Config_store.is_field_visible_in_focus cfg_dirty
+       ~category:Wire_config.Cat_routing_failover f_opt);
+  let routing_keys =
+    Config_store.visible_fields cfg_dirty
+    |> List.map (fun (f : Wire_config.schema_field) -> f.key)
+  in
+  Alcotest.(check (list string))
+    "priority order: dirty -> unlike -> env -> unshipped"
+    [ "opt_blank"; "unlike_key"; "env_key"; "custom_key" ]
+    routing_keys;
+  (* focus_counts & per-category changed_count *)
+  let counts = Config_store.focus_counts cfg_rt in
+  Alcotest.(check int) "total_count = 8" 8 counts.total_count;
+  Alcotest.(check int) "visible_count = 4" 4 counts.visible_count;
+  Alcotest.(check int) "hidden_count = 4" 4 counts.hidden_count;
+  Alcotest.(check int) "changed_count = 2 (unlike + env)" 2 counts.changed_count;
+  let tree_rows = Config_store.visible_tree_rows cfg_rt in
+  let cat_changed target_cat =
+    List.find_map
+      (function
+        | Config_store.Tree_category { category; changed_count; _ }
+          when category = target_cat ->
+            Some changed_count
+        | Config_store.Tree_category _
+        | Config_store.Tree_section _
+        | Config_store.Tree_models_catalog_toggle _ ->
+            None)
+      tree_rows
+  in
+  Alcotest.(check (option int)) "routing changed_count = 2" (Some 2)
+    (cat_changed Wire_config.Cat_routing_failover);
+  Alcotest.(check (option int)) "providers changed_count = 0" (Some 0)
+    (cat_changed Wire_config.Cat_providers_models);
+  (* Non-empty '/' search bypasses focus folding across defaults & capabilities *)
+  let cfg_search_opt = Config_store.set_search_query "opt_blank" cfg_rt in
+  Alcotest.(check bool) "search reveals Optional_unset" true
+    (Config_store.is_field_visible_in_focus cfg_search_opt
+       ~category:Wire_config.Cat_routing_failover f_opt);
+  let cfg_search_cap = Config_store.set_search_query "tools_support" cfg_rt in
+  Alcotest.(check bool) "search reveals model capability sub-row" true
+    (Config_store.is_field_visible_in_focus cfg_search_cap
+       ~category:Wire_config.Cat_providers_models f_model_cap);
+  (* All_incl_defaults exposes all fields *)
+  let cfg_all = Config_store.toggle_focus_mode cfg_rt in
+  Alcotest.(check bool) "toggle_focus_mode switches to All_incl_defaults" true
+    (Config_store.equal_focus_mode cfg_all.focus_mode
+       Config_store.All_incl_defaults);
+  Alcotest.(check bool) "All_incl_defaults shows Optional_unset" true
+    (Config_store.is_field_visible_in_focus cfg_all
+       ~category:Wire_config.Cat_routing_failover f_opt);
+  (* Target_keeper _ shows Written_unshipped / Prov_keeper and hides Inherited / Optional_unset *)
+  let k_unshipped =
+    mk_f ~table:"keeper" ~key:"instructions" ~provenance:Wire_config.Prov_keeper
+      ~value_state:Wire_config.Written_unshipped ()
+  in
+  let k_inh =
+    mk_f ~table:"keeper" ~key:"max_turns" ~provenance:Wire_config.Prov_default
+      ~value_state:Wire_config.Inherited ()
+  in
+  let k_opt =
+    mk_f ~table:"keeper" ~key:"extra_opt" ~provenance:Wire_config.Prov_default
+      ~value_state:Wire_config.Optional_unset ()
+  in
+  let cfg_k =
+    Config_store.empty
+    |> Config_store.set_target (Wire_config.Target_keeper "alpha")
+    |> Config_store.apply_schema ~observed_at:t0
+         {
+           target = Wire_config.Target_keeper "alpha";
+           keeper = Some "alpha";
+           file_exists = true;
+           file_sha256 = "sha-k";
+           sections =
+             [
+               {
+                 id = "keepers_autonomy";
+                 category = Wire_config.Cat_keepers_companies;
+                 title = "Keeper";
+                 fields = [ k_inh; k_opt; k_unshipped ];
+               };
+             ];
+         }
+  in
+  Alcotest.(check (list string))
+    "Target_keeper keeps Written_unshipped and hides Inherited/Optional_unset"
+    [ "instructions" ]
+    (Config_store.keeper_visible_fields cfg_k
+    |> List.map (fun (f : Wire_config.schema_field) -> f.key));
+  (* Alt+m toggles Settings focus mode in Update.step and does not collide with Keymap *)
+  let overlay_chain =
+    Keymap.scope_chain_of_focus (Nav.Overlay_focused (Nav.Settings Nav.Settings_routing_failover))
+  in
+  let alt_m : Keymap.Input.key_event =
+    {
+      key = Keymap.Input.Char "m";
+      mods = { ctrl = false; alt = true; shift = false };
+    }
+  in
+  Alcotest.(check bool) "Alt+m is unbound in Keymap Overlay_focused chain" true
+    (Option.is_none (Keymap.dispatch ~scope_chain:overlay_chain alt_m));
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
+  let m_set =
+    {
+      m0 with
+      nav =
+        {
+          m0.nav with
+          overlay = Some (Nav.Settings Nav.Settings_routing_failover);
+        };
+      config = cfg_rt;
+    }
+  in
+  let m_toggled, _ = Update.step ~now:t0 m_set (Msg.Key_event alt_m) in
+  Alcotest.(check bool) "Alt+m switches Settings to All_incl_defaults" true
+    (Config_store.equal_focus_mode m_toggled.config.focus_mode
+       Config_store.All_incl_defaults);
+  let m_back, _ = Update.step ~now:t0 m_toggled (Msg.Key_event alt_m) in
+  Alcotest.(check bool) "2nd Alt+m switches Settings back to Changed_and_active"
+    true
+    (Config_store.equal_focus_mode m_back.config.focus_mode
+       Config_store.Changed_and_active);
+  (* Staging/unstaging a lower-ranked field keeps selection on that field after re-sort *)
+  let k_bool =
+    {
+      (mk_f ~table:"keeper" ~key:"paused" ~provenance:Wire_config.Prov_keeper
+         ~value_state:Wire_config.Written_unshipped ())
+      with
+      kind = Wire_config.Field_bool;
+      value = Wire_config.Val_bool false;
+    }
+  in
+  let cfg_k_edit =
+    Config_store.empty
+    |> Config_store.set_target (Wire_config.Target_keeper "alpha")
+    |> Config_store.apply_schema ~observed_at:t0
+         {
+           target = Wire_config.Target_keeper "alpha";
+           keeper = Some "alpha";
+           file_exists = true;
+           file_sha256 = "sha-k-edit";
+           sections =
+             [
+               {
+                 id = "keepers_autonomy";
+                 category = Wire_config.Cat_keepers_companies;
+                 title = "Keeper";
+                 fields = [ k_unshipped; k_bool ];
+               };
+             ];
+         }
+  in
+  let cfg_k_sel1 = { cfg_k_edit with selected_field_index = 1 } in
+  let cfg_k_staged =
+    match Config_store.step_keeper_field ~delta:1 cfg_k_sel1 with
+    | Ok (c, true) -> c
+    | Ok (_, false) | Error _ -> Alcotest.fail "expected Field_bool stage"
+  in
+  Alcotest.(check int) "dirty promotion moves paused to index 0 and keeps cursor on it" 0
+    cfg_k_staged.selected_field_index;
+  Alcotest.(check (option string)) "cursor stays on keeper.paused after staging"
+    (Some "keeper.paused")
+    (Option.map (fun (f : Wire_config.schema_field) -> f.full_key)
+       (Config_store.keeper_selected_field cfg_k_staged));
+  let cfg_k_unstaged =
+    match Config_store.step_keeper_field ~delta:(-1) cfg_k_staged with
+    | Ok (c, true) -> c
+    | Ok (_, false) | Error _ -> Alcotest.fail "expected Field_bool unstage"
+  in
+  Alcotest.(check int) "dirty_count returns to 0 after toggling paused back" 0
+    (Config_store.dirty_count cfg_k_unstaged);
+  Alcotest.(check int) "cursor follows keeper.paused back to index 1" 1
+    cfg_k_unstaged.selected_field_index
+
 let () =
   Alcotest.run "masc_tui_store"
     [
@@ -30263,6 +30574,8 @@ let () =
             test_knowledge_and_config_store;
           Alcotest.test_case "a float end the value stays inside" `Quick
             test_config_float_ends_the_value_stays_inside;
+          Alcotest.test_case "settings focus mode visibility, ordering & counts" `Quick
+            test_config_focus_mode_visibility_and_counts;
         ] );
       ( "regressions"
       , [
@@ -32427,6 +32740,8 @@ let () =
                   value;
                   default_value = None;
                   provenance = Wire_config.Prov_project;
+                  value_state = Wire_config.Written_unshipped;
+                  shipped_value = None;
                   reload_scope = Wire_config.Restart_required;
                   secret;
                   writable;
@@ -32499,6 +32814,8 @@ let () =
                                 Wire_config.Val_string "https://example.test";
                               default_value = None;
                               provenance = Wire_config.Prov_project;
+                              value_state = Wire_config.Written_unshipped;
+                              shipped_value = None;
                               reload_scope = Wire_config.Hot_reload;
                               secret = false;
                               writable = true;

@@ -918,6 +918,18 @@ let draw_grouped_section_form grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang
       in
       let fx = footer_r.x + rpad in
       let fw = Int.max 0 (footer_r.w - (2 * rpad)) in
+      let focused_sf = List.nth_opt schema_fields form_state.focused in
+      let format_wire_value_short = function
+        | Wire_config.Val_bool b -> if b then "true" else "false"
+        | Wire_config.Val_int n -> Int.to_string n
+        | Wire_config.Val_float x -> Printf.sprintf "%g" x
+        | Wire_config.Val_string s -> Printf.sprintf "\"%s\"" s
+        | Wire_config.Val_string_list xs ->
+            Printf.sprintf "[%s]" (String.concat ", " xs)
+        | Wire_config.Val_structured j -> summarize_structured_json ~lang j
+        | Wire_config.Val_secret _ -> "\"[redacted]\""
+        | Wire_config.Val_null -> "(none)"
+      in
       match focused_f with
       | None -> ()
       | Some f ->
@@ -1010,15 +1022,31 @@ let draw_grouped_section_form grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang
                       after_s))
             end
             else if not showed_shortcut_hint_on_y2 then
+              let shipped_hint =
+                match focused_sf with
+                | Some sf
+                  when Wire_config.equal_value_state sf.value_state
+                         Wire_config.Written_unlike_shipped -> (
+                    match sf.shipped_value with
+                    | Some sv ->
+                        let sv_s = format_wire_value_short sv in
+                        Some
+                          (Say.make
+                             ~ko:(Printf.sprintf "기본값(shipped): %s · [Alt+M] 보기 전환" sv_s)
+                             ~en:(Printf.sprintf "Shipped: %s · [Alt+M] Toggle view" sv_s))
+                    | None -> None)
+                | Some _ | None -> None
+              in
               let hint =
-                match theme_preview with
-                | Some _ ->
+                match (shipped_hint, theme_preview) with
+                | Some h, _ -> h
+                | None, Some _ ->
                     Say.make ~ko:"[←→/Enter] 테마 즉시 적용"
                       ~en:"[←→/Enter] Apply theme immediately"
-                | None ->
+                | None, None ->
                     Say.make
-                      ~ko:"[←→] 값 변경 · [Enter] 편집 · [d] Dry-run · [Tab] 트리"
-                      ~en:"[←→] Cycle · [Enter] Edit · [d] Dry-run · [Tab] Tree"
+                      ~ko:"[←→] 값 변경 · [Enter] 편집 · [d] Dry-run · [Alt+M] 보기 · [Tab] 트리"
+                      ~en:"[←→] Cycle · [Enter] Edit · [d] Dry-run · [Alt+M] View · [Tab] Tree"
               in
               ignore
                 (Cell_grid.put_text ~clip:r3 grid ~x:fx ~y:y3
@@ -1120,7 +1148,7 @@ let render_settings_tree_pane grid ~(rect : Rect.t) ~(theme : Theme.t)
         let row_r = Rect.make ~x:body_r.x ~y:py ~w:body_r.w ~h:1 in
         match arr.(idx) with
         | Config_store.Tree_category
-            { category = _; tab; collapsed; section_count; field_count; dirty_count } ->
+            { category = _; tab; collapsed; section_count = _; field_count = _; changed_count; dirty_count } ->
             let is_sel = Int.equal idx effective_sel_idx in
             let rbg =
               Color.of_rgb
@@ -1144,11 +1172,9 @@ let render_settings_tree_pane grid ~(rect : Rect.t) ~(theme : Theme.t)
             let lbl =
               compact_settings_tab_label ~lang ~compact:compact_tree tab
             in
-            let count_n =
-              if field_count > 0 then field_count else section_count
-            in
             let count_s =
-              if count_n > 0 then Printf.sprintf "(%d)" count_n else ""
+              if changed_count > 0 then Printf.sprintf "(%d)" changed_count
+              else ""
             in
             let dirty_s =
               if dirty_count > 0 then Glyph.to_utf8 Glyph.Live_healthy ^ " "
@@ -1257,9 +1283,10 @@ let render_settings_tree_pane grid ~(rect : Rect.t) ~(theme : Theme.t)
                 ( Glyph.to_utf8 Glyph.Live_healthy,
                   Typography.status ~bg:rbg ~bold:true theme
                     Theme.Status_attention )
-              else
-                ( Printf.sprintf "%d" sec.badge_count,
-                  Typography.whisper ~bg:rbg theme )
+              else if sec.changed_count > 0 then
+                ( Printf.sprintf "%d" sec.changed_count,
+                  Typography.status ~bg:rbg theme Theme.Status_attention )
+              else ("", Typography.whisper ~bg:rbg theme)
             in
             let rw = Grapheme.display_width right_str in
             let max_w = Int.max 0 (right_edge - left_x - rw - 1) in
@@ -1407,6 +1434,25 @@ let render_settings_inspector_pane grid ~(rect : Rect.t) ~(theme : Theme.t)
              (Grapheme.truncate_to_width
                 ~max_width:(Int.max 0 (rect.w - (2 * pad_x)))
                 hdr_lbl));
+        let counts = Config_store.focus_counts model.config in
+        if
+          Config_store.equal_focus_mode model.config.focus_mode
+            Config_store.Changed_and_active
+          && counts.hidden_count > 0
+        then begin
+          let hidden_s =
+            Say.resolve lang (Say.Settings.defaults_hidden counts.hidden_count)
+            ^ " · [Alt+M]"
+          in
+          let hw = Grapheme.display_width hidden_s in
+          let min_x = rect.x + pad_x + Grapheme.display_width hdr_lbl + 2 in
+          let hx = Rect.right rect - pad_x - hw in
+          if hx >= min_x then
+            ignore
+              (Cell_grid.put_text ~clip:hdr_r grid ~x:hx ~y:rect.y
+                 ~style:(Typography.whisper ~bg:hdr_bg theme)
+                 hidden_s)
+        end;
         Rect.make ~x:rect.x ~y:(rect.y + 1) ~w:rect.w ~h:(rect.h - 1)
       end
       else rect
@@ -1587,9 +1633,19 @@ let render_settings_inspector_pane grid ~(rect : Rect.t) ~(theme : Theme.t)
                 (Say.make ~ko:"검색어와 일치하는 설정 항목이 없습니다."
                    ~en:"No configuration fields match the search query.")
             else
-              Say.resolve lang
-                (Say.make ~ko:"왼쪽 트리에서 카테고리 또는 엔티티를 선택하세요."
-                   ~en:"Select a category or entity from the left tree.")
+              let counts = Config_store.focus_counts model.config in
+              if
+                Config_store.equal_focus_mode model.config.focus_mode
+                  Config_store.Changed_and_active
+                && counts.hidden_count > 0
+              then
+                Say.resolve lang (Say.Settings.defaults_hidden counts.hidden_count)
+                ^ " · [Alt+M] "
+                ^ Say.resolve lang Say.Settings.all_incl_defaults
+              else
+                Say.resolve lang
+                  (Say.make ~ko:"왼쪽 트리에서 카테고리 또는 엔티티를 선택하세요."
+                     ~en:"Select a category or entity from the left tree.")
       in
       let st =
         match model.config.schema with
@@ -1732,6 +1788,42 @@ let render_settings grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           target_pill
       in
       tx := !tx + tn_adv + 2;
+      (* Focus mode indicator: [변경·핵심 N / 전체 M] vs [전체 기본값 포함 M] *)
+      let counts = Config_store.focus_counts model.config in
+      let focus_pill_txt, focus_pill_st =
+        match model.config.focus_mode with
+        | Config_store.Changed_and_active ->
+            let txt =
+              if counts.total_count > 0 then
+                Say.resolve lang
+                  (Say.Settings.header_focus_counts ~visible:counts.visible_count
+                     ~total:counts.total_count)
+              else
+                "[" ^ Say.resolve lang Say.Settings.changed_and_active ^ "]"
+            in
+            (txt, Typography.accent ~bg:pill_bg ~bold:true theme)
+        | Config_store.All_incl_defaults ->
+            let txt =
+              if counts.total_count > 0 then
+                Printf.sprintf "[%s %d]"
+                  (Say.resolve lang Say.Settings.all_incl_defaults)
+                  counts.total_count
+              else
+                "[" ^ Say.resolve lang Say.Settings.all_incl_defaults ^ "]"
+            in
+            (txt, Typography.structure ~bg:pill_bg theme)
+      in
+      let right_edge = Rect.right inner - pad_x in
+      let focus_max_w = Int.max 0 (right_edge - !tx - 8) in
+      let fp_w = Grapheme.display_width focus_pill_txt in
+      if fp_w > 0 && focus_max_w >= 8 then begin
+        let fp_adv =
+          Cell_grid.put_text ~clip:top_r grid ~x:!tx ~y:inner.y
+            ~style:focus_pill_st
+            (Grapheme.truncate_to_width ~max_width:focus_max_w focus_pill_txt)
+        in
+        tx := !tx + fp_adv + 2
+      end;
       (* Global / Search Pill with live cross-section match count *)
       let q_trimmed = String.trim model.config.search_query in
       let match_sec_count, match_field_count =
@@ -1768,7 +1860,6 @@ let render_settings grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               (Say.make ~ko:"[/] 모든 설정 검색..." ~en:"[/] Search all settings..."),
             whisper_st )
       in
-      let right_edge = Rect.right inner - pad_x in
       let right_dirty_txt =
         if dirty_n > 0 then
           Say.resolve lang

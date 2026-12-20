@@ -16,6 +16,17 @@ type settings_pane =
   | Pane_tree
   | Pane_inspector
 
+type focus_mode =
+  | Changed_and_active
+  | All_incl_defaults
+
+type field_counts = {
+  visible_count : int;
+  total_count : int;
+  hidden_count : int;
+  changed_count : int;
+}
+
 type settings_tree_section = {
   section_id : string;
   category : Wire_config.config_category;
@@ -24,6 +35,7 @@ type settings_tree_section = {
   subtitle : string;
   is_catalog_group : bool;
   badge_count : int;
+  changed_count : int;
   dirty_count : int;
   provenance : Wire_config.provenance;
   reload_scope : Wire_config.reload_scope;
@@ -37,6 +49,7 @@ type settings_tree_row =
       collapsed : bool;
       section_count : int;
       field_count : int;
+      changed_count : int;
       dirty_count : int;
     }
   | Tree_models_catalog_toggle of {
@@ -74,6 +87,7 @@ type t = {
   save_state : save_state;
   last_snapshot_id : string option;
   new_keeper_name : string;
+  focus_mode : focus_mode;
   settings_pane : settings_pane;
   selected_section_idx : int;
   tree_scroll_offset : int;
@@ -92,9 +106,28 @@ val empty : t
 val equal_config_target :
   Wire_config.config_target -> Wire_config.config_target -> bool
 val equal_settings_pane : settings_pane -> settings_pane -> bool
+val equal_focus_mode : focus_mode -> focus_mode -> bool
 val is_two_pane_width : cols:int -> bool
 (** [true] when the Settings modal's inner body width ([cols - 2]) reaches the
     [72]-column threshold for rendering the 2-pane Tree + Property Inspector. *)
+
+val set_focus_mode : focus_mode -> t -> t
+val toggle_focus_mode : t -> t
+(** Switch between {!Changed_and_active} and {!All_incl_defaults}, preserving
+    the currently selected section and field when visible. *)
+
+val is_changed_field : t -> Wire_config.schema_field -> bool
+(** [true] when the field is staged/dirty, [Written_unlike_shipped], or
+    [Prov_env_override]. *)
+
+val is_field_visible_in_focus :
+  t -> category:Wire_config.config_category -> Wire_config.schema_field -> bool
+(** Pure visibility predicate for Settings focus mode. A non-empty
+    [search_query] or {!All_incl_defaults} always shows every field. *)
+
+val focus_counts : t -> field_counts
+(** Total, focus-visible, focus-hidden, and changed field counts for the
+    active target's loaded schema (ignoring [search_query]). *)
 
 val set_tab : Nav.settings_tab -> t -> t
 val cycle_tab : Keymap.cycle_dir -> t -> t

@@ -162,6 +162,50 @@ type provenance =
   | Prov_keeper
   | Prov_env_override
 
+type value_state =
+  | Optional_unset
+  | Inherited
+  | Written_as_shipped
+  | Written_unlike_shipped
+  | Written_unshipped
+
+let value_state_of_string = function
+  | "optional_unset" -> Some Optional_unset
+  | "inherited" -> Some Inherited
+  | "written_as_shipped" -> Some Written_as_shipped
+  | "written_unlike_shipped" -> Some Written_unlike_shipped
+  | "written_unshipped" -> Some Written_unshipped
+  | _ -> None
+
+let value_state_to_string = function
+  | Optional_unset -> "optional_unset"
+  | Inherited -> "inherited"
+  | Written_as_shipped -> "written_as_shipped"
+  | Written_unlike_shipped -> "written_unlike_shipped"
+  | Written_unshipped -> "written_unshipped"
+
+let equal_value_state a b =
+  match (a, b) with
+  | Optional_unset, Optional_unset
+  | Inherited, Inherited
+  | Written_as_shipped, Written_as_shipped
+  | Written_unlike_shipped, Written_unlike_shipped
+  | Written_unshipped, Written_unshipped ->
+      true
+  | ( Optional_unset,
+      ( Inherited | Written_as_shipped | Written_unlike_shipped
+      | Written_unshipped ) )
+  | ( Inherited,
+      ( Optional_unset | Written_as_shipped | Written_unlike_shipped
+      | Written_unshipped ) )
+  | ( Written_as_shipped,
+      ( Optional_unset | Inherited | Written_unlike_shipped | Written_unshipped ) )
+  | ( Written_unlike_shipped,
+      ( Optional_unset | Inherited | Written_as_shipped | Written_unshipped ) )
+  | ( Written_unshipped,
+      ( Optional_unset | Inherited | Written_as_shipped | Written_unlike_shipped ) ) ->
+      false
+
 type reload_scope = Shared_types.Config_reload_scope.t =
   | Hot_reload
   | Next_turn
@@ -208,6 +252,8 @@ type schema_field = {
   value : field_value;
   default_value : field_value option;
   provenance : provenance;
+  value_state : value_state;
+  shipped_value : field_value option;
   reload_scope : reload_scope;
   secret : bool;
   writable : bool;
@@ -506,6 +552,21 @@ let decode_schema_field_with_meta json =
           Ok (Some dv)
   in
   let* provenance = decode_enum ~field:"provenance" provenance_of_string json in
+  let* value_state =
+    decode_enum ~field:"value_state" value_state_of_string json
+  in
+  let* shipped_value =
+    if not (has_field json "shipped_value") then Ok None
+    else
+      match member "shipped_value" json with
+      | `Null -> Ok None
+      | raw_shipped ->
+          let* sv =
+            decode_field_value ~kind ~secret
+              ~allow_display_string:(not is_secret) raw_shipped
+          in
+          Ok (Some sv)
+  in
   let* reload_scope =
     decode_enum ~field:"reload_scope" Shared_types.Config_reload_scope.of_string json
   in
@@ -521,6 +582,8 @@ let decode_schema_field_with_meta json =
       value;
       default_value;
       provenance;
+      value_state;
+      shipped_value;
       reload_scope;
       secret = secret || is_secret_kind kind;
       writable;

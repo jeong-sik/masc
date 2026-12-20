@@ -45,3 +45,13 @@ module Common : sig
   val keys_summary : int -> t
   val items_summary : int -> t
 end
+
+module Settings : sig
+  (** Bilingual UI copy for Settings focus filtering and Help search. *)
+
+  val changed_and_active : t
+  val all_incl_defaults : t
+  val defaults_hidden : int -> t
+  val header_focus_counts : visible:int -> total:int -> t
+  val help_filter_placeholder : t
+end

@@ -179,6 +179,28 @@ val validate_replay : Candle_event.t list -> Candle_event.body -> (unit, string)
     coverage, recipient eligibility and weights are checked as before. A prior
     held-window fact is never bypassed by replay. *)
 
+module History : sig
+  (** Persistent index of Goal-scoped records. The order in which obligations
+      first appeared is independent of the order of Snapshots and retries. *)
+  type t
+
+  val empty : t
+  val replay : t -> Candle_event.t -> (t, string) result
+  (** Extend a read with {!validate_replay}. *)
+
+  val append : t -> Candle_event.t -> (t, string) result
+  (** Extend a proposed write with {!validate_record}. Payment arithmetic
+      and serialization are still checked by the ledger writer. *)
+
+  val events : t -> goal_id:string -> Candle_event.t list
+  (** This Goal's records in file order. Excludes global balance and equipment
+      records, so do not use the result to compute balances. *)
+
+  val map_waiting : t -> (waiting -> Candle_event.t list -> 'a) -> 'a list
+  (** Call the function once per open payout, in {!waiting} order, with
+      only that Goal's records from this snapshot. *)
+end
+
 val decide_candidates :
   goal_created_at:Candle_time.t
   -> confirmed_at:Candle_time.t

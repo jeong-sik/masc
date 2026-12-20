@@ -211,6 +211,28 @@ let test_every_waiting_goal_is_listed_once_in_the_order_it_first_owed () =
     (List.map (fun (w : Candle_payout.waiting) -> w.goal_id, w.request_id) listed)
 ;;
 
+let test_history_orders_obligations_and_scopes_evidence () =
+  let module H = Candle_payout.History in
+  let a = snapshot ~goal_id:"a" () and b = snapshot ~goal_id:"b" () in
+  let first = owed ~goal_id:"b" () and second = owed ~goal_id:"a" () in
+  let revision = owed ~goal_id:"b" ~verification_run_id:"retry" () in
+  let grant = { E.at = at pass_text; body = E.Granted {keeper="k";amount_milli=1;reason="gift"} } in
+  let before = List.fold_left (fun h row -> ok_or_fail (H.replay h row))
+    H.empty [a; b; first; grant; second] in
+  let after = ok_or_fail (H.append before revision) in
+  let visited = ref [] in
+  let pending = H.map_waiting after (fun w rows ->
+    visited := w.goal_id :: !visited;
+    Alcotest.(check bool) "only the Goal's rows in file order" true
+      (rows = if w.goal_id = "b" then [b;first;revision] else [a;second]);
+    w.verification_run_id) in
+  Alcotest.(check (list string)) "visit by first obligation" ["b";"a"] (List.rev !visited);
+  Alcotest.(check (list string)) "current runs" ["retry";"run-1"] pending;
+  Alcotest.(check bool) "the original snapshot is unchanged" true (H.events before ~goal_id:"b" = [b;first]);
+  Alcotest.(check bool) "unrelated terminal row refused" true
+    (Result.is_error (H.append after (unattributed ~goal_id:"unknown" ())))
+;;
+
 let test_a_payout_takes_its_pass_from_the_matching_snapshot () =
   let events =
     [ snapshot ~request_id:"req-0" ~passed_at:"2026-09-27T06:00:00Z" ()
@@ -667,6 +689,8 @@ let () =
             test_the_last_open_payout_is_the_one_that_waits
         ; Alcotest.test_case "every waiting goal is listed once in the order it first owed" `Quick
             test_every_waiting_goal_is_listed_once_in_the_order_it_first_owed
+        ; Alcotest.test_case "payout histories isolate evidence and preserve obligation order" `Quick
+            test_history_orders_obligations_and_scopes_evidence
         ; Alcotest.test_case "a payout takes its pass from the matching snapshot" `Quick
             test_a_payout_takes_its_pass_from_the_matching_snapshot
         ; Alcotest.test_case "a payout finds the candidates written for its request" `Quick

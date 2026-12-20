@@ -3,7 +3,7 @@ rfc: "a-keeper-branch-uses-tools-and-joins-back"
 title: "A Keeper branch uses tools and joins back"
 status: Draft
 created: 2026-12-18
-updated: 2026-12-19
+updated: 2026-12-20
 author: vincent + claude
 supersedes: []
 superseded_by: null
@@ -53,8 +53,8 @@ Keeper 의 턴 기록은 본래 턴과 합류만 써요. 갈래는 직접 쓰지
 | 방 키가 있는 대화 | Slack 스레드와 Discord 채널뿐이에요. Slack DM 과 스레드 없는 글은 방이 없어요 | `lib/keeper/keeper_fork_order.ml` 6~17행 `room` |
 | 도구가 입력마다 밝히는 효과 | `Read_only` 또는 `Effect_possible`. 밝히지 않으면 `Effect_possible` 이에요 | `packages/agent_core/lib/base/tool.mli` 51~56행 |
 | 자원 범위의 충돌 | 둘 다 `Read` 가 아니고, 식별자가 같거나 한쪽이 다른 쪽의 조상일 때만 충돌이에요 | `packages/agent_core/lib/base/tool_contract.ml` 21~27행 |
-| 자원 범위를 실제로 밝히는 도구 | 파일 수정과 파일 쓰기뿐이에요. 대상 파일이 없거나 출처가 맞지 않으면 그 호출은 범위가 없어요 | `lib/keeper/keeper_tools_agent_core_bundle.ml` 605~666행. `scoped_call` 생산처는 이곳 하나예요 |
-| 기억 쓰기 도구의 효과 | `Effect_possible`, 범위 없음 | `lib/keeper/keeper_tool_descriptor.ml` 2077행이 `write_in_process_policy` 를 써요. 그 정책은 1226~1227행에서 `readonly:false` 예요. bundle 505~508행이 이를 `Effect_possible` 로 바꿔요. 범위는 위 줄대로 파일 도구에만 있어요 |
+| 자원 범위를 실제로 밝히는 도구 | 파일 수정과 파일 쓰기뿐이에요. 대상 파일이 없거나 출처가 맞지 않으면 그 호출은 범위가 없어요 | `lib/keeper/keeper_tools_agent_core_bundle.ml` 609~671행. `scoped_call` 생산처는 이곳 하나예요 |
+| 기억 쓰기 도구의 효과 | `Effect_possible`, 범위 없음 | `lib/keeper/keeper_tool_descriptor.ml` 2099행이 `write_in_process_policy` 를 써요. 그 정책은 1232~1233행에서 `readonly:false` 예요. bundle 510~513행이 이를 `Effect_possible` 로 바꿔요. 범위는 위 줄대로 파일 도구에만 있어요 |
 | 기억을 반영하는 쪽 | Keeper 마다 fiber 하나가 `<keeper>.memory.lock` 을 쥐고 받은 순서대로 커밋해요 | `lib/librarian/librarian_writer.mli` 1~9행 |
 | 합류의 쓰는 순서 | 바깥 쓰기를 먼저 하고 `Ready → Joined` 를 나중에 써요. 바깥 쓰기는 턴 기록 두 줄(사용자 메시지와 결과), 원래 메시지 넘김, 부모 Keeper 의 사건 큐 넣기 중 하나예요. 같은 쓰기를 다시 하면 도착지가 같은 키를 찾아요 | `lib/keeper_fork/keeper_fork_runner.ml` 386행 `deliver`, `lib/keeper/keeper_fork_service.ml` 44~94행, `lib/keeper/keeper_fork_transcript.ml` 84~97행 |
 | 옛 lifetime 의 결과 | runner 는 옛 lifetime 의 `Ready` 행을 보내지 않아요. 그 행은 `Ready` 에 남아요. 보내던 중에 바뀌면 턴 기록과 부모 큐는 잠금 안에서 주인을 다시 보고 거절해요 | `keeper_fork_runner.ml` 311행 `current`, 387행, 628~630행. `keeper_fork_transcript.ml` 109~114행, `keeper_fork_service.ml` 50~61행 |
@@ -348,9 +348,9 @@ lifetime 이 바뀌는 동안에는 옛 본래 턴과 새 본래 턴이 함께 �
 |---|---|---|
 | L1 | Rocq 모음, 추출 OCaml, `proofs/suites.tsv` 한 줄 | 없음 |
 | L1b | 방 키에 Slack DM 과 스레드 없는 글을 더해요. 기존 `conversation_key`, `room`, 방 순서 정리를 넓혀요 | 없음 |
-| L2 | 도구에 점유를 줘요. 답 게시(대화 키), 기억 쓰기(`Ordered`), 브라우저(세션), exec(작업 폴더), GitHub PR(저장소·번호). 도구마다 입력과 점유를 맞춰 보는 시험을 둬요 | 없음 |
+| L2 | 도구에 점유를 줘요. 답 게시는 대화 키 `Scoped`, 기억 쓰기와 철회는 `Ordered` 예요. `Execute`, 브라우저, 붙인 서비스의 도구는 `Whole` 로 남아요(§4). 점유는 Keeper 도구 descriptor 의 새 필드가 타입으로 밝히고, 도구 이름 문자열로 고르지 않아요. 답 게시는 `Terminal` 도구라 지금의 `Resource_scoped` prepare 를 쓸 수 없어서 새 필드가 필요해요. 파일 쓰기·수정의 범위는 지금처럼 prepare 가 밝히고, L4 가 두 생산처를 하나의 점유로 합쳐요. 도구마다 입력과 점유를 맞춰 보는 시험을 둬요. L4 전까지는 시험만 이 점유를 읽어요 | 없음 |
 | L3 | fork 저장소에 효과 일지와 점유 표를 더해요. §2.5 의 각 줄을 한 트랜잭션으로 써요 | 없음 |
-| L4 | 본래 턴의 효과 호출이 점유를 받아요. 갈래가 없으면 본래 턴은 기다리지 않아요. 새 lifetime 은 메시지를 받기 전에 lifetime 바뀜을 써요 | 본래 턴 요청·철회·끝, lifetime 바뀜, 초기화 |
+| L4 | 본래 턴의 효과 호출이 점유를 받아요. 본래 턴의 채널 답(어댑터가 올리는 초안과 최종 답)도 그 대화 키의 `Write` 를 잡아요. 갈래가 없으면 본래 턴은 기다리지 않아요. 새 lifetime 은 메시지를 받기 전에 lifetime 바뀜을 써요 | 본래 턴 요청·철회·끝, lifetime 바뀜, 초기화 |
 | L5a | 갈래에 `Read_only` 와 `Ordered` 효과, 답 게시를 열어요 | Intend(`Ordered`, 대화 키) |
 | L5b | 갈래에 `Scoped` 효과를 열어요 | Intend(`Scoped`) |
 | L6 | DM 과 도구가 필요한 메시지도 갈라요. 합류한 결과에 효과 목록을 보여요 | 라우팅 |
@@ -369,7 +369,7 @@ lifetime 이 바뀌는 동안에는 옛 본래 턴과 새 본래 턴이 함께 �
 
 - **점유의 정확성.** 도구가 밝힌 점유가 실제로 만지는 것과 다르면 보장도 틀려요.
   분류와 식별은 도구를 만드는 쪽의 책임이에요(`tool_contract.mli` 의 `conflicts` 설명). L2 의 도구별 시험이 이걸 맡아요.
-- **바깥 시스템.** Slack 이나 GitHub 이 같은 요청을 두 번 받았을 때 한 번만 반영하는지는 증명 밖이에요.
+- **바깥 시스템.** Slack 같은 바깥 시스템이 같은 요청을 두 번 받았을 때 한 번만 반영하는지는 증명 밖이에요.
   증명은 masc 가 같은 효과를 두 번 내지 않는다는 데까지예요.
 - **낡은 읽기.** `Read_only` 호출은 점유를 잡지 않아요. 다른 쪽이 막 바꾼 것을 옛 모습으로 읽을 수 있어요.
 - **모델의 판단.** 두 갈래가 서로 다른 사람에게 엇갈린 말을 할 수 있어요. 합류 뒤 본래 턴이 읽어요.
@@ -380,7 +380,18 @@ lifetime 이 바뀌는 동안에는 옛 본래 턴과 새 본래 턴이 함께 �
   증명은 「충돌하는 다른 쪽이 모두 놓으면 그 사건에서 받는다」까지예요.
 - **지금 fork 보다 답을 못 하는 때가 있어요.** 본래 턴이 `Whole` 을 쥐면 갈래는 답 게시 점유도 받지 못해요.
   지금 fork 는 이때도 답하지만, 본래 턴이 같은 스레드에 글을 올리는 것을 막지 못해요.
-  그래서 L2 가 본래 턴이 자주 쓰는 도구(브라우저, exec, 게시)에 점유를 준 뒤에 L5 를 켜요.
+  그래서 L2 가 답 게시에 점유를 준 뒤에 L5 를 켜요.
+- **`Whole` 로 남는 도구.** 아래 도구는 입력만 보고 무엇을 만지는지 밝힐 수 없어서 L2 에서도 `Whole` 이에요.
+  - `Execute`: 명령의 뜻을 해석하지 않아요(`config/tools/Execute.toml` 6~7행). `intent=request_effect` 는 네트워크 쓰기와 `gh` 로 PR 을 바꾸는 일처럼 작업 폴더 밖의 효과를 내요.
+    Gate 는 실행 전에 일부 입력을 타입으로 관찰로 분류해요(`lib/keeper/keeper_gate_readonly.mli` 의 `Static_observation`). 이 분류를 「점유 없음」으로 쓰려면, 관찰로 분류된 호출이 실제로 쓰지 못한다는 것을 먼저 보여야 해요.
+    `Execute.toml` 20~21행은 auto 가 효과를 허락하지 않는다고 적고, `keeper_tool_execute_runtime.ml` 386~389행은 Gate 가 승인하면 auto 도 효과로 다룬다고 적어요. 이 차이를 정할 때 같이 다뤄요.
+  - 붙인 서비스의 도구: identity 로 붙인 MCP 서버(예: `config/identity/github.toml` 의 GitHub)의 도구는 descriptor 없이 들어와 `Effect_possible` 이에요(`keeper_tools_agent_core_bundle.ml` 738~740행). 남의 스키마의 필드 이름으로 점유를 만들면 추측이 돼서 하지 않아요.
+  - 브라우저: 쿠키와 위치 권한은 프로필의 모든 탭을 바꾸고, 공간 이름은 Keeper 사이에 공유돼요(`config/tools/masc_browser_act.toml` 8~11행). 점유 중재는 Keeper 마다 따로라서 다른 Keeper 의 조작을 막지 못해요. 프로필·공간·탭의 관계와 Keeper 사이 중재를 정한 뒤에 다뤄요.
+  - 방 키가 없는 표면(대시보드, Telegram, iMessage)에 올리는 답도 `Whole` 이에요.
+- **`Whole` 의 값.** 본래 턴은 점유를 턴이 끝날 때 놓아요(§2.3). 그래서 본래 턴이 위 도구를 한 번이라도 부르면, 그 턴이 끝날 때까지 갈래는 답 게시 점유도 받지 못해요.
+  §1 의 47분 사례는 브라우저와 문서 작업 턴이었어요. 그런 턴에서는 L2 만으로 나아지지 않아요.
+  갈래가 `Whole` 을 요청하면 거절돼요(§2.3). 그래서 갈래도 위 도구를 쓰지 못해요. §2.1 의 「같은 도구 목록」은 L5 에서 점유를 밝히는 도구로 줄어요. L6 의 「도구가 필요한 메시지」도 그 도구로 할 수 있는 메시지예요.
+  L5 를 켜기 전에, 본래 턴 가운데 이 도구를 부르는 턴의 비율을 턴 기록에서 재요(§5).
 - **이름의 전제.** 증명은 한 lifetime 이 다른 lifetime 뒤에 다시 시작하지 않는다고 가정해요. 같은 lifetime 을 거듭 쓰는 것은 괜찮아요.
   갈래의 fork 행 id 와 본래 턴 번호도 다시 쓰이지 않는다고 가정해요.
   「lifetime 바뀜」은 registry 가 그 lifetime 을 가리킬 때만 적혀서, 옛 lifetime 은 다시 적히지 않아요. 다시 적히면 그 lifetime 이 다시 열려요. L4 시험이 이 전제를 맡아요.
@@ -406,7 +417,12 @@ lifetime 이 바뀌는 동안에는 옛 본래 턴과 새 본래 턴이 함께 �
 - L1: `bash proofs/verify.sh --with-tests --json` 이 새 모음을 검사해요. 미완성 증명 0, 닫힌 가정, 추출 OCaml 일치예요. PR 에서는 `rocq-proofs` 검사가 같은 일을 해요.
 - 버그 모델 여덟 개가 반례를 정리로 갖는지 봐요.
 - L1b: Slack DM 의 두 메시지가 같은 방으로, 서로 다른 DM 은 다른 방으로 나뉘는지 시험해요.
-- L2: 도구마다 입력과 점유를 맞춰 보는 시험을 둬요. 같은 PR 을 가리키는 두 입력은 충돌하고, 다른 PR 은 충돌하지 않아요.
+- L2: 도구마다 입력과 점유를 맞춰 보는 시험을 둬요.
+  - 같은 스레드나 같은 DM 에 올리는 두 답은 충돌하고, 다른 스레드는 충돌하지 않아요.
+  - 기억 쓰기와 철회는 어떤 입력이든 `Ordered` 예요.
+  - `Execute`, 브라우저, 붙인 서비스의 도구, 방 키가 없는 표면에 올리는 답은 어떤 입력이든 `Whole` 이에요.
+  - 점유를 밝히지 않은 `Effect_possible` 도구는 `Whole`, `Read_only` 도구는 점유가 없어요.
+- L5 앞: 최근 본래 턴 가운데 `Execute`, 브라우저, 붙인 서비스의 도구를 부른 턴의 비율과 그 턴의 길이를 턴 기록에서 재요. 이 비율이 높으면 L5 로 줄어드는 대기 시간이 작아요.
 - L3·L4: 실제 SQLite 와 Eio 로 시험해요.
   - 두 갈래가 같은 파일을 쓰려 하면 하나만 받아요.
   - 효과 의도를 저장한 뒤 프로세스를 끊고 다시 켜도 그 효과를 다시 내지 않아요.
@@ -427,6 +443,8 @@ lifetime 이 바뀌는 동안에는 옛 본래 턴과 새 본래 턴이 함께 �
 4. 기억 쓰기는 `Ordered` 예요(추천).
 5. 증명 위치는 새 모음 `proofs/keeper_fork_effects/` 예요(추천). 기존 `KeeperForkLaws.v` 는 1,721행이라 더 넣지 않아요. L1b 만 기존 모음을 고쳐요.
 6. 옛 lifetime 의 결과는 지금처럼 새 턴 기록에 붙이지 않아요(추천). 붙이려면 주인이 바뀐 뒤 결과를 넘기는 규칙을 새로 증명해야 해요.
+7. `Execute` 는 `Whole` 로 시작해요(추천). Gate 가 실행 전에 `Static_observation` 으로 분류한 입력을 점유 없이 두는 안은, 그 분류가 쓰기를 막는다는 것을 보인 뒤에 다뤄요. 브라우저와 붙인 서비스의 도구도 `Whole` 로 시작해요.
+8. L2 는 L4 와 합치지 않고 따로 올려요(추천). 점유를 만드는 쪽과 쓰는 쪽을 나눠 리뷰해요.
 
 ## 7. 기록
 
@@ -448,3 +466,6 @@ lifetime 이 바뀌는 동안에는 옛 본래 턴과 새 본래 턴이 함께 �
   두 번째 sweep 은 거절 칸의 수락, 결과 종류, 조건 뒤집기, 합류 결정을 바꿨어요. 시작 전 행(`A`, `W`)이 효과를 시작하는 칸이 비어 있었어요.
   두 sweep 의 변이 194개 가운데 191개가 정리를 깨고, 남은 3개는 같은 값을 쓰는 변이예요(#60703 본문).
   호출자 의무 다섯을 `proofs/README.md` 에 더했어요. 채널 메시지 하나에 행 하나, 본래 턴의 점유 묶기, 서버 시작에만 쓰는 Recover, 도구가 자기 Keeper 를 기다리지 않음, lifetime 재사용 금지예요.
+- 2026-12-20: L2 를 코드에 맞췄어요. 답 게시와 기억 쓰기·철회에만 점유를 주고, `Execute`·브라우저·붙인 서비스의 도구는 `Whole` 로 둬요(§4).
+  `Whole` 은 본래 턴이 끝날 때까지 가서, 그런 턴에서는 L2 만으로 대기가 줄지 않는다고 적었어요. L4 는 어댑터가 올리는 본래 턴의 채널 답도 대화 키로 잡아요.
+  답 게시 점유는 DM 방 키가 필요해서 L1b 가 먼저예요. §1 의 어긋난 줄 번호를 고쳤어요.

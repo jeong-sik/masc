@@ -166,16 +166,19 @@ val trajectory_summary_cache_filename : string
 (** The trajectory summary cache's file name below [<base>/.masc]. *)
 
 val save_trajectory_summary_cache : path:string -> (unit, string) result
-(** Writes the per-file (path, boundary, tool_calls, latest_ts) trajectory
-    cache to [path] via a temp-file rename. The cache is never an authority:
-    every row is still validated against its file's current size when used,
-    so a stale or absent file only costs the full read it costs today. *)
+(** Writes the versioned per-file (path, dev, ino, boundary, tool_calls,
+    latest_ts) trajectory cache to [path] via a private [0o600] temp-file
+    rename, pruning entries whose files no longer exist. The cache is never an
+    authority: every row is still validated against its file's current
+    [(dev, ino, size)] when used, so a stale, replaced, or absent file only
+    costs a full read. An empty cache with no existing file writes nothing. *)
 
 val load_trajectory_summary_cache : path:string -> (int, string) result
-(** Loads a cache written by {!save_trajectory_summary_cache}, returning how
-    many rows were read. Rows merge into the in-memory table and never
-    overwrite an entry this process has already advanced further. A missing
-    file is [Ok 0]. *)
+(** Loads a current-version cache written by {!save_trajectory_summary_cache},
+    skipping entries whose files no longer exist, and returning how many live
+    rows were read. Rows merge into the in-memory table and never overwrite an
+    entry this process has already measured for a different [(dev, ino)] or
+    advanced further. A missing file is [Ok 0]. *)
 
 module For_testing : sig
   val trajectory_tool_call_summary_stats :

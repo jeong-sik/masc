@@ -699,14 +699,16 @@ val count_cache_filename : string
 
 val save_count_cache : path:string -> (unit, string) result
 (** Atomically saves descriptor-verified counts and the device, inode, size,
-    and timestamps of the observations that supplied them. An empty cache
-    writes nothing. *)
+    and timestamps of the observations that supplied them at mode [0o600].
+    Prunes entries whose files no longer exist, and preserves valid on-disk
+    sibling rows not currently in memory (in-memory rows win on matching
+    paths). An empty cache with no existing file writes nothing. *)
 
 val load_count_cache : path:string -> (int, string) result
-(** Loads counts written by {!save_count_cache}, returning the number of
-    supported rows read. Restored rows can answer only while the full file
-    observation matches. Rows already in memory win. A missing cache file
-    is [Ok 0]. *)
+(** Loads counts written by {!save_count_cache}, skipping entries whose files
+    no longer exist, and returning the number of supported live rows read.
+    Restored rows can answer only while the full file observation matches.
+    Rows already in memory win. A missing cache file is [Ok 0]. *)
 
 val reset_count_cache_for_testing : unit -> unit
 (** Reset the per-file incremental count cache. Test-only. *)

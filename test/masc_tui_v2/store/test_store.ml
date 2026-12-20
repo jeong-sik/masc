@@ -25246,7 +25246,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
          (Knowledge_store.Window_revs { from_rev = 1; to_rev = 4 }));
 
   (* #17: All 6 keeper tabs map 1:1 in Nav.all_menu_items & Model.active_menu_target *)
-  Alcotest.(check int) "#17: Nav.all_menu_items has 33 items" 33
+  Alcotest.(check int) "#17: Nav.all_menu_items has 34 items" 34
     (List.length Nav.all_menu_items);
   List.iter
     (fun kt ->

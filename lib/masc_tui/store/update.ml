@@ -409,6 +409,30 @@ let apply_voice_event ~now (m : Model.t) = function
       in
       (next, [])
 
+let studio_key (m : Model.t) (ev : Masc_tui_term.Input_decoder.key_event) =
+  let open Masc_tui_term.Input_decoder in
+  if ev.mods.ctrl || ev.mods.alt || Model.sidebar_has_focus m
+     || (ev.mods.shift && equal_key ev.key Tab)
+     || not (Nav.equal_knowledge_tab m.knowledge.active_tab Nav.Knowledge_studio)
+     || not (Nav.equal_focus_scope (Model.active_focus_scope m)
+               (Nav.Workspace_focused Nav.Knowledge))
+     || not (Rbac.is_allowed m.auth_session Rbac.Workspace_read)
+  then None
+  else
+    match ev.key with
+    | Char " " -> Some Tui_studio.Key_space
+    | Char text when String.length text = 1 ->
+        Some (Tui_studio.Key_char text.[0])
+    | Escape -> Some Tui_studio.Key_esc
+    | Enter -> Some Tui_studio.Key_enter
+    | Tab -> Some Tui_studio.Key_tab
+    | Backspace -> Some Tui_studio.Key_backspace
+    | Left -> Some Tui_studio.Key_left
+    | Right -> Some Tui_studio.Key_right
+    | Up -> Some Tui_studio.Key_up
+    | Down -> Some Tui_studio.Key_down
+    | Char _ | Delete | Insert | Home | End | Page_up | Page_down | Function _ -> None
+
 let step_raw ~now (m : Model.t) = function
   | Msg.Boot ->
       ( { m with auth_session = Rbac.Probing_health; last_auth_recheck_mono = None }
@@ -417,7 +441,12 @@ let step_raw ~now (m : Model.t) = function
           Cmd.Voice_cmd Cmd.Probe_capabilities;
         ] )
   | Msg.Key_event ev ->
-      Update_input.apply_key_event ~now (Model.clear_mouse_selection m) ev
+      let m = Model.clear_mouse_selection m in
+      (match studio_key m ev with
+       | None -> Update_input.apply_key_event ~now m ev
+       | Some key ->
+           let studio, _effects = Tui_studio.step_key m.studio key in
+           ({ m with studio }, []))
   | Msg.Paste_text text ->
       Update_input.apply_paste ~now (Model.clear_mouse_selection m) text
   | Msg.Mouse_event ev -> Update_input.apply_mouse ~now m ev

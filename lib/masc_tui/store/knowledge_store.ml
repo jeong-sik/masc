@@ -330,7 +330,7 @@ let doc_tabs_for tab t =
   match tab with
   | Nav.Knowledge_wiki -> t.wiki_doc_tabs
   | Nav.Knowledge_artifacts -> t.artifact_doc_tabs
-  | Nav.Knowledge_board | Nav.Knowledge_memory -> empty_doc_tabs
+  | Nav.Knowledge_board | Nav.Knowledge_memory | Nav.Knowledge_studio -> empty_doc_tabs
 
 let open_doc_tabs_for tab t = (doc_tabs_for tab t).open_tabs
 
@@ -430,7 +430,7 @@ let prune_domain_tabs tab t =
       in
       if artifact_doc_tabs == t.artifact_doc_tabs then t
       else { t with artifact_doc_tabs }
-  | Nav.Knowledge_board | Nav.Knowledge_memory -> t
+  | Nav.Knowledge_board | Nav.Knowledge_memory | Nav.Knowledge_studio -> t
 
 let empty =
   {
@@ -891,7 +891,7 @@ let visual_row_for_selection t ~selected_index =
             else walk (vis_row + 1 + n) (item_idx + n) rest
       in
       walk 0 0 clusters
-  | Nav.Knowledge_artifacts | Nav.Knowledge_memory ->
+  | Nav.Knowledge_artifacts | Nav.Knowledge_memory | Nav.Knowledge_studio ->
       (selected_index, selected_index)
 
 let selected_post t =
@@ -2714,7 +2714,7 @@ let sync_active_doc_tab_to_selection t =
             artifact_doc_tabs =
               { t.artifact_doc_tabs with active = next_active };
           }
-  | Nav.Knowledge_board | Nav.Knowledge_memory -> t
+  | Nav.Knowledge_board | Nav.Knowledge_memory | Nav.Knowledge_studio -> t
 
 let select_wiki_slug ~slug t =
   let base0 = set_tab_raw Nav.Knowledge_wiki t in
@@ -3016,8 +3016,8 @@ let sync_selection_to_doc_tab ~allow_clear_filter (key : doc_tab_key) t =
       sync_wiki_selection_to_slug ~allow_clear_filter slug t
   | Tab_artifact id, Nav.Knowledge_artifacts ->
       sync_artifact_selection_to_id ~allow_clear_filter id t
-  | Tab_wiki _, (Nav.Knowledge_board | Nav.Knowledge_artifacts | Nav.Knowledge_memory)
-  | Tab_artifact _, (Nav.Knowledge_board | Nav.Knowledge_wiki | Nav.Knowledge_memory) ->
+  | Tab_wiki _, (Nav.Knowledge_board | Nav.Knowledge_artifacts | Nav.Knowledge_memory | Nav.Knowledge_studio)
+  | Tab_artifact _, (Nav.Knowledge_board | Nav.Knowledge_wiki | Nav.Knowledge_memory | Nav.Knowledge_studio) ->
       t
 
 let set_tab active_tab t =
@@ -3122,7 +3122,7 @@ let cycle_doc_tab dir t =
         match List.nth_opt tabs.open_tabs next_idx with
         | Some target -> activate_doc_tab target t0
         | None -> t0)
-  | Nav.Knowledge_board | Nav.Knowledge_memory -> t
+  | Nav.Knowledge_board | Nav.Knowledge_memory | Nav.Knowledge_studio -> t
 
 let close_active_doc_tab t =
   match t.active_tab with
@@ -3130,7 +3130,7 @@ let close_active_doc_tab t =
       match active_doc_tab_for t.active_tab t with
       | Some key -> close_doc_tab key t
       | None -> t)
-  | Nav.Knowledge_board | Nav.Knowledge_memory -> t
+  | Nav.Knowledge_board | Nav.Knowledge_memory | Nav.Knowledge_studio -> t
 
 let artifact_detail_for_entry (a : Wire_knowledge.artifact_entry) t =
   match Observed.to_option t.active_artifact_detail with
@@ -3803,6 +3803,7 @@ let active_list_len t =
   | Nav.Knowledge_wiki -> List.length (wiki_display_pages t)
   | Nav.Knowledge_artifacts -> List.length (artifacts_filtered t)
   | Nav.Knowledge_memory -> List.length (memory_left_rows t)
+  | Nav.Knowledge_studio -> 0
 
 let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t =
   match t.active_tab with
@@ -3847,7 +3848,7 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
                       in
                       max 0 (8 + body_lines - vis)
                   | None -> 0)
-              | Nav.Knowledge_memory -> 0)
+              | Nav.Knowledge_memory | Nav.Knowledge_studio -> 0)
         in
         let detail_scroll_offset =
           Store_scroll.clamp_scroll ~max_scroll (t.detail_scroll_offset + delta)
@@ -3912,7 +3913,8 @@ let move_selection ?(pane_index = 0) ?viewport_rows ?max_detail_scroll ~delta t 
               match selected_artifact updated with
               | Some a -> record_doc_tab (Tab_artifact a.id) updated
               | None -> updated)
-          | Nav.Knowledge_board | Nav.Knowledge_memory -> updated)
+          | Nav.Knowledge_board | Nav.Knowledge_memory | Nav.Knowledge_studio -> updated)
+  | Nav.Knowledge_studio -> t
   | Nav.Knowledge_memory ->
       if pane_index = 1 then
         match t.memory_diagram with

@@ -4603,6 +4603,7 @@ let enter_plan (m : Model.t) : enter_plan =
                 Option.is_some (Knowledge_store.selected_artifact m.knowledge)
               then Enter_toggle_zoom
               else Enter_noop
+          | Nav.Knowledge_studio -> Enter_noop
           | Nav.Knowledge_memory -> (
               let diff_plan () =
                 let rev_bounds =
@@ -7466,6 +7467,7 @@ let knowledge_detail_max_scroll (m : Model.t) =
             else body_rows + 1 + rev_rows
           in
           max 0 (total_rows - doc_h))
+  | Nav.Knowledge_studio -> 0
   | Nav.Knowledge_memory -> (
       let right_rect =
         if zoomed then body_after_bar
@@ -9928,7 +9930,7 @@ let can_operate_knowledge_doc_tabs (m : Model.t) =
   &&
   match m.knowledge.active_tab with
   | Nav.Knowledge_wiki | Nav.Knowledge_artifacts -> true
-  | Nav.Knowledge_board | Nav.Knowledge_memory -> false
+  | Nav.Knowledge_board | Nav.Knowledge_memory | Nav.Knowledge_studio -> false
 
 let finish_knowledge_doc_tab_change ~(prev : Model.t)
     (knowledge : Knowledge_store.t) =
@@ -9980,7 +9982,7 @@ let finish_knowledge_doc_tab_change ~(prev : Model.t)
               |> Rbac_policy.filter_cmds next.auth_session
             else []
         | None -> [])
-    | Nav.Knowledge_board | Nav.Knowledge_memory -> []
+    | Nav.Knowledge_board | Nav.Knowledge_memory | Nav.Knowledge_studio -> []
   in
   (next, cmds)
 

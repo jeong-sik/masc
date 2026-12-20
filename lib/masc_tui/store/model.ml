@@ -301,6 +301,7 @@ type t = {
   keeper_context : Keeper_context_store.t;
   work : Work_store.t;
   knowledge : Knowledge_store.t;
+  studio : Tui_studio.state;
   runtime : Runtime_store.t;
   infra : Infra_store.t;
   config : Config_store.t;
@@ -840,6 +841,7 @@ let initial ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_ko)
     keeper_context = Keeper_context_store.empty;
     work = Work_store.empty;
     knowledge = Knowledge_store.empty;
+    studio = Tui_studio.init_default ~bpm:120 ();
     runtime = Runtime_store.empty;
     infra = Infra_store.empty;
     config = Config_store.empty;
@@ -953,7 +955,8 @@ let can_zoom_current_view m =
             | Nav.Knowledge_wiki
             | Nav.Knowledge_artifacts
             | Nav.Knowledge_memory ->
-                true)
+                true
+            | Nav.Knowledge_studio -> false)
         | Nav.Work -> (
             match m.work.active_tab with
             | Nav.Work_pipeline
@@ -2134,6 +2137,7 @@ let pane_rects m =
               | Nav.Knowledge_wiki -> (0.38, 0.24, 0.62, 0.48)
               | Nav.Knowledge_artifacts -> (0.44, 0.24, 0.72, 0.48)
               | Nav.Knowledge_memory -> (0.48, 0.24, 0.72, 0.48)
+              | Nav.Knowledge_studio -> (0.48, 0.24, 0.72, 0.48)
             in
             let left_ratio =
               effective_split_ratio_for_width ~total_w:br.w ~base ~min_ratio
@@ -2533,6 +2537,7 @@ let active_focus_label m =
                     else if m.nav.pane_index = 1 then
                       pane_prefix ~ko:"산출물 상세" ~en:"Artifact"
                     else pane_prefix ~ko:"산출물 목록" ~en:"Artifacts"
+                | Nav.Knowledge_studio -> Nav.knowledge_tab_label Nav.Knowledge_studio
                 | Nav.Knowledge_memory ->
                     if zoomed then Say.make ~ko:"확대 · 기억 탐색" ~en:"ZOOM · Explorer"
                     else if m.nav.pane_index = 1 then
@@ -5508,6 +5513,8 @@ let active_view_ssot_mode m =
                         observed_at_opt m.knowledge.active_artifact_detail;
                       ];
                 }
+          | Nav.Knowledge_studio ->
+              Synced_snapshot { observer = m.freshness.observer; observed_at = None }
           | Nav.Knowledge_memory ->
               Synced_snapshot
                 {

@@ -5997,3 +5997,5 @@
 (include stanzas/test_mega_corp_temporal_graph.inc)
 
 (include stanzas/test_mega_corp_tool_morphism.inc)
+
+(include stanzas/test_mega_corp_tui_studio.inc)

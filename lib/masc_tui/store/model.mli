@@ -341,6 +341,7 @@ type t = {
   keeper_context : Keeper_context_store.t;
   work : Work_store.t;
   knowledge : Knowledge_store.t;
+  studio : Tui_studio.state;
   runtime : Runtime_store.t;
   infra : Infra_store.t;
   config : Config_store.t;

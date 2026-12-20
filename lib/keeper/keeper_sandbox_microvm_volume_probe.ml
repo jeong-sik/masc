@@ -423,7 +423,7 @@ let remove_apple_volumes_by_names ~run ~timeout_sec ~volume_names =
                            Printf.sprintf
                              "volume %s remains after removal (%s): %s"
                              volume_name
-                             (Keeper_sandbox_exec_failure.status_label status)
+                             (Process_exit_text.label status)
                              (output_for_log ~stdout ~stderr))
                         remaining)))))
      | ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status), stdout, stderr ->
@@ -431,6 +431,6 @@ let remove_apple_volumes_by_names ~run ~timeout_sec ~volume_names =
          (Printf.sprintf
             "cannot verify volumes [%s] were removed (%s): %s"
             (String.concat ", " unique_names)
-            (Keeper_sandbox_exec_failure.status_label status)
+            (Process_exit_text.label status)
             (output_for_log ~stdout ~stderr)))
 ;;

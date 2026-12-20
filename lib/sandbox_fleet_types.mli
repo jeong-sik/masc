@@ -2,24 +2,17 @@
     standalone reader. The two opaque reports keep their native JSON until
     a client explicitly selects their serialized representation. *)
 
-type probe_kind =
-  | Pk_fresh
-  | Pk_warming
-  | Pk_stale
-  | Pk_error
+type probe_phase =
+  | Probe_fresh
+  | Probe_warming
+  | Probe_stale
+  | Probe_error of string
 
-type probe_state =
-  { ps_kind : probe_kind
-  ; ps_measured_at_unix : float option
-  ; ps_error : string option
-  }
+type probe_state = { phase : probe_phase; measured_at : float }
 
 type shim_parity =
-  | Shim_matched of string
-  | Shim_mismatch of
-      { shim_identity : string
-      ; server_identity : string option
-      }
+  | Shim_matched of { build_identity : string }
+  | Shim_mismatch of { shim : string; server : string option }
   | Shim_undeclared
   | Shim_unavailable of string
 
@@ -70,15 +63,9 @@ type ssh_binding_state =
   | Sb_endpoint_unknown
 
 type ssh_reachability =
-  | Sr_probe_pending
-  | Sr_reachable of
-      { rtt_ms : float
-      ; measured_at_unix : float
-      }
-  | Sr_unreachable of
-      { detail : string
-      ; measured_at_unix : float
-      }
+  | Ssh_probe_pending
+  | Ssh_reachable of { rtt_ms : float; measured_at : float }
+  | Ssh_unreachable of { detail : string; measured_at : float }
 
 type boot_change =
   | Bc_unreported

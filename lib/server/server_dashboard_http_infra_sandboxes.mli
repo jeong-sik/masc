@@ -13,7 +13,7 @@
     or stale reads return immediately with a pending observation or the cached snapshot
     and trigger a single-flight background refresh fiber. *)
 
-type probe_state =
+type probe_state = Sandbox_fleet_types.probe_phase =
   | Probe_fresh
   | Probe_warming
   | Probe_stale
@@ -21,7 +21,7 @@ type probe_state =
 
 val probe_state_to_string : probe_state -> string
 
-type shim_parity =
+type shim_parity = Sandbox_fleet_types.shim_parity =
   | Shim_matched of { build_identity : string }
   | Shim_mismatch of { shim : string; server : string option }
   | Shim_undeclared
@@ -31,7 +31,7 @@ val check_shim_parity : base_path:string -> shim_parity
 (** Inspect [<base_path>/.masc/microvm/shim/masc-exec-shim] and compare its
     embedded {!Source_identity} against {!Source_identity.current}. *)
 
-type ssh_reachability =
+type ssh_reachability = Sandbox_fleet_types.ssh_reachability =
   | Ssh_probe_pending
   | Ssh_reachable of { rtt_ms : float; measured_at : float }
   | Ssh_unreachable of { detail : string; measured_at : float }

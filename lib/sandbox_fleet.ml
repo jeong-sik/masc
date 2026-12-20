@@ -37,30 +37,28 @@ let check_shim_parity ~base_path =
   let dir = Config_dir_resolver.microvm_shim_dir ~base_path in
   match Keeper_sandbox_microvm.inspect_shim ~dir with
   | Error msg -> Shim_unavailable msg
-  | Ok inspection -> (
-      match (inspection.source, Source_identity.current) with
-      | Source_identity.Declared shim_id, Some srv_id ->
-          if Source_identity.equal shim_id srv_id then
-            Shim_matched (Source_identity.to_string shim_id)
-          else
-            Shim_mismatch
-              { shim_identity = Source_identity.to_string shim_id
-              ; server_identity = Some (Source_identity.to_string srv_id)
-              }
-      | Source_identity.Declared shim_id, None ->
-          Shim_mismatch
-            { shim_identity = Source_identity.to_string shim_id
-            ; server_identity = None
-            }
-      | Source_identity.Undeclared, _ -> Shim_undeclared
-      | Source_identity.Several ids, srv_opt ->
-          let shim_identity =
-            ids |> List.map Source_identity.to_string |> String.concat ","
-          in
-          Shim_mismatch
-            { shim_identity
-            ; server_identity = Option.map Source_identity.to_string srv_opt
-            })
+  | Ok inspection ->
+    (match inspection.source, Source_identity.current with
+     | Source_identity.Declared shim_id, Some srv_id ->
+       if Source_identity.equal shim_id srv_id
+       then Shim_matched { build_identity = Source_identity.to_string shim_id }
+       else
+         Shim_mismatch
+           { shim = Source_identity.to_string shim_id
+           ; server = Some (Source_identity.to_string srv_id)
+           }
+     | Source_identity.Declared shim_id, None ->
+       Shim_mismatch { shim = Source_identity.to_string shim_id; server = None }
+     | Source_identity.Undeclared, _ -> Shim_undeclared
+     | Source_identity.Several ids, srv_opt ->
+       let shim_desc =
+         ids |> List.map Source_identity.to_string |> String.concat ","
+       in
+       Shim_mismatch
+         { shim = shim_desc
+         ; server = Option.map Source_identity.to_string srv_opt
+         })
+;;
 
 let socket_status_of_path ~host_socket =
   match Fs_compat.exact_path_kind ~follow:false host_socket with
@@ -186,7 +184,47 @@ let combine_caller_stats (stats : Tool_metrics_series.stat list) :
       }
   }
 
-let build_fallback_snapshot ~now ~base_path : fleet_snapshot =
+type endpoints =
+  ((Keeper_sandbox_ssh.configured_endpoint * ssh_reachability) list, string) result
+
+let endpoints ~base_path ~observe =
+  Keeper_sandbox_ssh.configured_endpoints_with_notes ~base_path
+  |> Result.map
+       (List.map (fun (declaration : Keeper_sandbox_ssh.configured_endpoint) ->
+          declaration, observe declaration.endpoint))
+
+let guest_presence inventory backend ~guest_name =
+  let module I = Keeper_microvm_guest_inventory in
+  match inventory, backend with
+  | None, _ -> Gp_probe_pending
+  | Some (Error _), _
+  | Some (Ok _), (None | Some (Keeper_microvm_backend.Microsandbox | Nerdctl_kata)) ->
+      Gp_unavailable
+  | Some (Ok inventory), Some Keeper_microvm_backend.Apple_container ->
+      match I.presence ~guest_name inventory with
+      | Error _ -> Gp_unavailable
+      | Ok I.Absent -> Gp_absent
+      | Ok I.Present ->
+          match I.apple_state ~guest_name inventory with
+          | Some I.Apple_running -> Gp_running
+          | Some I.Apple_stopped -> Gp_stopped
+          | Some (I.Apple_other_state _ | I.Apple_state_unreported) | None -> Gp_present
+
+let read_profile snapshot keeper_name =
+  let open Result.Syntax in
+  let* defaults =
+    Keeper_types_profile.snapshot_profile_defaults snapshot keeper_name
+    |> Result.map_error Keeper_types_profile.keeper_toml_load_error_to_string
+  in
+  match defaults.sandbox_profile with
+  | None ->
+    Error (Keeper_meta_contract.missing_required_sandbox_profile_error ~keeper_name defaults)
+  | Some profile ->
+    match Keeper_meta_contract.missing_required_sandbox_image_error ~keeper_name profile defaults with
+    | Some reason -> Error reason
+    | None -> Ok (profile, defaults)
+
+let build ~base_path ~probe ~endpoints ?apple_inventory ?tool_series ?volume_gc_report () =
   let snapshot = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
   let keeper_names =
     Keeper_types_profile.snapshot_configured_keeper_names snapshot
@@ -203,11 +241,12 @@ let build_fallback_snapshot ~now ~base_path : fleet_snapshot =
   in
   let caller_metrics_tbl = Hashtbl.create 16 in
   let fleet_tool_metrics =
-    match read_24h_tool_series ~now ~base_path with
-    | Error msg ->
+    match tool_series with
+    | None -> empty_tool_metrics
+    | Some (Error msg) ->
         add_unobserved "tool_metrics" msg;
         empty_tool_metrics
-    | Ok series ->
+    | Some (Ok (series : Tool_metrics_series.t)) ->
         List.iter
           (fun (cu : Tool_metrics_series.caller_usage) ->
             Hashtbl.replace caller_metrics_tbl cu.caller cu.usage)
@@ -219,7 +258,11 @@ let build_fallback_snapshot ~now ~base_path : fleet_snapshot =
     | Some st -> metrics_of_stat st
     | None -> empty_tool_metrics
   in
+  (match apple_inventory with
+   | Some (Error detail) -> add_unobserved "apple_container" detail
+   | Some (Ok _) | None -> ());
   let microvm_guests = ref [] in
+  let microvm_running = ref 0 in
   let docker_keepers = ref [] in
   let ssh_keepers_by_endpoint : (string, string list) Hashtbl.t =
     Hashtbl.create 8
@@ -228,28 +271,16 @@ let build_fallback_snapshot ~now ~base_path : fleet_snapshot =
   let microvm_socket_present = ref 0 in
   List.iter
     (fun keeper_name ->
-      match
-        Keeper_types_profile.snapshot_profile_defaults snapshot keeper_name
-      with
-      | Error err ->
-          add_unobserved ("keeper:" ^ keeper_name)
-            (Keeper_types_profile.keeper_toml_load_error_to_string err)
-      | Ok defaults -> (
-          let profile =
-            Option.value ~default:Sandbox_profile.Docker defaults.sandbox_profile
-          in
+      match read_profile snapshot keeper_name with
+      | Error reason -> add_unobserved ("keeper:" ^ keeper_name) reason
+      | Ok (profile, defaults) -> (
           let net_mode =
-            match defaults.network_mode with
-            | Some m -> m
-            | None -> Sandbox_profile.default_network_mode_for_profile profile
+            Option.value defaults.network_mode
+              ~default:(Sandbox_profile.default_network_mode_for_profile profile)
           in
           match profile with
           | Sandbox_profile.Micro_vm ->
-              let backend =
-                match defaults.microvm_backend with
-                | Some b -> Some b
-                | None -> Keeper_microvm_backend.default_for_host ()
-              in
+              let backend = Keeper_meta_contract.microvm_backend_of_profile_defaults defaults in
               let mg_backend =
                 match backend with
                 | Some b -> Keeper_microvm_backend.to_string b
@@ -265,6 +296,8 @@ let build_fallback_snapshot ~now ~base_path : fleet_snapshot =
                 Keeper_microvm_agent_socket.host_path ~base_path
                   ~guest_name:mg_guest_name
               in
+              let mg_presence = guest_presence apple_inventory backend ~guest_name:mg_guest_name in
+              if mg_presence = Gp_running then incr microvm_running;
               let mg_agent_socket = socket_status_of_path ~host_socket in
               (match mg_agent_socket with
                | Sock_present _ -> incr microvm_socket_present
@@ -287,7 +320,7 @@ let build_fallback_snapshot ~now ~base_path : fleet_snapshot =
                 { mg_keeper = keeper_name
                 ; mg_backend
                 ; mg_guest_name
-                ; mg_presence = Gp_probe_pending
+                ; mg_presence
                 ; mg_agent_socket
                 ; mg_shim_parity = shim_parity
                 ; mg_network_mode = net_mode
@@ -313,14 +346,14 @@ let build_fallback_snapshot ~now ~base_path : fleet_snapshot =
           | Sandbox_profile.Docker ->
               docker_keepers :=
                 { dk_keeper = keeper_name
-                ; dk_backend = "docker"
+                ; dk_backend = Sandbox_profile.sandbox_profile_to_string profile
                 ; dk_network_mode = net_mode
                 ; dk_tool_metrics_24h = metrics_for_keeper keeper_name
                 }
                 :: !docker_keepers))
     keeper_names;
   let ssh_pools, ssh_total_max, ssh_total_keepers, ssh_missing_endpoint =
-    match Keeper_sandbox_ssh.configured_endpoints_with_notes ~base_path with
+    match endpoints with
     | Error detail ->
         add_unobserved "remote_ssh_endpoints" detail;
         ([], 0, 0, [])
@@ -329,7 +362,7 @@ let build_fallback_snapshot ~now ~base_path : fleet_snapshot =
         let total_keepers = ref 0 in
         let pools =
           List.map
-            (fun ({ endpoint = ep; note } : Keeper_sandbox_ssh.configured_endpoint) ->
+            (fun (({ endpoint = ep; note } : Keeper_sandbox_ssh.configured_endpoint), reachability) ->
               total_max := !total_max + ep.max_concurrent_sessions;
               let assigned_keepers =
                 match Hashtbl.find_opt ssh_keepers_by_endpoint ep.name with
@@ -374,7 +407,7 @@ let build_fallback_snapshot ~now ~base_path : fleet_snapshot =
               ; sp_private_home = ep.private_home
               ; sp_max_sessions = ep.max_concurrent_sessions
               ; sp_active_sessions = None
-              ; sp_reachability = Sr_probe_pending
+              ; sp_reachability = reachability
               ; sp_shim_probe = shim_probe_of_remote ep_report.probe
               ; sp_last_dispatch = dispatch_of_remote ep_report.last_dispatch
               ; sp_accounts =
@@ -389,16 +422,12 @@ let build_fallback_snapshot ~now ~base_path : fleet_snapshot =
               })
             endpoints
         in
-        let configured endpoint =
-          List.exists
-            (fun ({ endpoint = ep; _ } : Keeper_sandbox_ssh.configured_endpoint) ->
-              String.equal ep.name endpoint)
-            endpoints
-        in
+        let declared = Hashtbl.create (List.length pools) in
+        List.iter (fun pool -> Hashtbl.replace declared pool.sp_pool_name ()) pools;
         let missing =
           Hashtbl.fold
             (fun endpoint keepers acc ->
-              if configured endpoint then acc
+              if Hashtbl.mem declared endpoint then acc
               else
                 List.map (fun k -> (k, (Sb_endpoint_unknown, Some endpoint)))
                   keepers
@@ -413,7 +442,7 @@ let build_fallback_snapshot ~now ~base_path : fleet_snapshot =
     |> List.sort (fun (a, _) (b, _) -> String.compare a b)
     |> List.map (fun (k, (su_binding_state, su_remote_endpoint)) ->
            { su_keeper = k
-           ; su_backend = "remote_ssh"
+           ; su_backend = Sandbox_profile.sandbox_profile_to_string Remote_ssh
            ; su_binding_state
            ; su_remote_endpoint
            ; su_tool_metrics_24h = metrics_for_keeper k
@@ -423,11 +452,10 @@ let build_fallback_snapshot ~now ~base_path : fleet_snapshot =
     add_unobserved "remote_ssh_sessions" "ssh_active_sessions_unreported";
   let microvm_list = List.rev !microvm_guests in
   let docker_list = List.rev !docker_keepers in
-  { fs_probe_state =
-      { ps_kind = Pk_warming; ps_measured_at_unix = Some now; ps_error = None }
+  { fs_probe_state = probe
   ; fs_summary =
       { sum_microvm_declared = List.length microvm_list
-      ; sum_microvm_running = 0
+      ; sum_microvm_running = !microvm_running
       ; sum_microvm_sockets_present = !microvm_socket_present
       ; sum_microvm_shim_mismatch =
           (if shim_mismatch_flag then List.length microvm_list else 0)
@@ -443,16 +471,24 @@ let build_fallback_snapshot ~now ~base_path : fleet_snapshot =
   ; fs_ssh_pools = ssh_pools
   ; fs_ssh_unbound_keepers = ssh_unbound_keepers
   ; fs_docker_keepers = docker_list
-  ; fs_volume_gc_report_json = None
+  ; fs_volume_gc_report_json = volume_gc_report
   ; fs_host_storage_json = None
   ; fs_tool_metrics_24h = fleet_tool_metrics
   ; fs_unobserved_reasons = List.rev !unobserved
   }
 
-let with_host_storage ~base_path snap =
+let build_fallback_snapshot ~now ~base_path =
+  let probe = { phase = Probe_warming; measured_at = now } in
+  let tool_series = read_24h_tool_series ~now ~base_path in
+  let endpoints = endpoints ~base_path ~observe:(fun _ -> Ssh_probe_pending) in
+  build ~base_path ~probe ~endpoints ~tool_series ()
+
+let host_storage ~base_path =
   let masc_root = Config_dir_resolver.masc_root ~base_path in
-  let storage = Keeper_disk_pressure.measured_json ~masc_root () in
-  { snap with fs_host_storage_json = Some storage }
+  Keeper_disk_pressure.measured_json ~masc_root ()
+
+let with_host_storage ~base_path snap =
+  { snap with fs_host_storage_json = Some (host_storage ~base_path) }
 
 let find_keeper_sandbox ~keeper (snap : fleet_snapshot) :
     keeper_sandbox_detail option =
@@ -472,7 +508,7 @@ let find_keeper_sandbox ~keeper (snap : fleet_snapshot) :
                   Some
                     (Ks_ssh_bound
                        { sbk_keeper = keeper
-                       ; sbk_backend = "remote_ssh"
+                       ; sbk_backend = Sandbox_profile.sandbox_profile_to_string Remote_ssh
                        ; sbk_pool = pool
                        ; sbk_session = sess
                        })

@@ -1,8 +1,9 @@
 # Following a decision across suites
 
 Pick a row below, open its theorem and check the hypotheses against the
-OCaml code in the last column. The [suite registry](README.md#suites)
-links each decision module to the generated OCaml pair and its callers.
+product boundary in the last column. [Suite consumers](README.md#suites)
+identify the callers and comparisons. The [registry](suites.tsv) names
+the proof sources and generated OCaml pairs.
 The adapter supplies identities, snapshots and effect results. Extraction
 produces the local decisions. The composition theorems are checked at
 build time and produce no runtime module.

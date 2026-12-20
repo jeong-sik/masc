@@ -40,9 +40,13 @@ OCaml via `ExtrOcamlBasic`.
 
 ## Suites
 
-The last column counts the explicit theorem checks in `Assumptions.v`. Each run
-also reports the number of checked declarations, including helper lemmas and
-extracted functions. A section parameter can be generalized by the compiler.
+[The suite registry](suites.tsv) names each proof source, extraction target
+and expected number of explicit checks in `Assumptions.v`. The table below
+links to the suites and describes their consumers. For a particular
+verification run, `jq -r '.suites[] | [.suite, .listed, .closed] | @tsv'`
+reads the suite name, listed checks and total checked declarations from
+the JSON report. The total includes helper lemmas and extracted functions.
+A section parameter can be generalized by the compiler.
 An axiom record in any compiled unit fails the run. OCaml callers and operating
 system behavior require separate evidence.
 
@@ -62,61 +66,61 @@ occur together in a checked composition theorem. The
 explains what counts, how to find a missing suite and what to check in
 the product.
 
-| Suite | Proof source | Committed extraction | Wired consumer | Listed checks |
-| --- | --- | --- | --- | --- |
-| `goal_phase` | `proofs/goal_phase/GoalPhaseLaws.v` | `lib/goal/goal_phase_laws.{ml,mli}` | `lib/goal/goal_phase.ml` | 13 |
-| `sandbox_profile` | `proofs/sandbox_profile/SandboxProfileLaws.v` | `lib/keeper_types_profile_sandbox/keeper_sandbox_profile_laws.{ml,mli}` | `lib/keeper_types_profile_sandbox/keeper_types_profile_sandbox.ml` | 23 |
-| `task_lifecycle` | `proofs/task_lifecycle/TaskLifecycleLaws.v` | `lib/workspace/workspace_task_lifecycle_laws.{ml,mli}` | `lib/workspace/workspace_task_lifecycle.ml`, `lib/workspace/workspace_task_approval_outbox.ml`, `lib/workspace/workspace_task_rejection_outbox.ml` | 84 |
-| `turn_fsm` | `proofs/turn_fsm/TurnFsmLaws.v` | `lib/turn_fsm/turn_fsm_laws.{ml,mli}` | `lib/turn_fsm/turn_fsm.ml` | 31 |
-| `agent_lifecycle` | `proofs/agent_lifecycle/AgentLifecycleLaws.v` | `lib/agent_lifecycle_laws/agent_lifecycle_laws.{ml,mli}` | [Agent Core lifecycle](#agent-core-lifecycle) through `Agent_lifecycle`, `Agent_invocation`, `Agent_input_checkpoint`, `Agent_checkpoint_sink` and the turn pipeline, durable replay in `Execution_prompt` | 86 |
-| `receipt_wait_state` | `proofs/receipt_wait_state/ReceiptWaitStateLaws.v` | `lib/keeper_chat_operations/keeper_receipt_wait_state_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_receipt_wait_state.ml` | 51 |
-| `keeper_state_machine` | `proofs/keeper_state_machine/KeeperStateMachineLaws.v` | `lib/keeper_registry/keeper_state_machine_laws.{ml,mli}` | `lib/keeper_registry/keeper_state_machine.ml`, `lib/keeper/keeper_unified_turn_phase_plan.ml` | 25 |
-| `turn_log` | `proofs/turn_log/TurnLogLaws.v` | `lib/keeper/keeper_turn_log_laws.{ml,mli}` | `lib/keeper/keeper_turn_log_writer.ml` | 120 |
-| `turn_phase` | `proofs/turn_phase/TurnPhaseLaws.v` | `lib/keeper_registry/keeper_turn_phase_laws.{ml,mli}` | `lib/keeper_registry/keeper_registry_types_turn_phase.ml`, `keeper_registry_types_decision.ml` | 42 |
-| `chat_operation_reducer` | `proofs/chat_operation_reducer/ChatOperationReducerLaws.v` | `lib/keeper_chat_operations/keeper_chat_operation_reducer_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_chat_operation_reducer.ml`, `keeper_chat_operation.ml` | 41 |
-| `keeper_heartbeat` | `proofs/keeper_heartbeat/KeeperHeartbeatLaws.v` | `lib/keeper_heartbeat_laws/keeper_heartbeat_laws.{ml,mli}` | `lib/keeper/keeper_stimulus_wake_policy.ml`, `lib/keeper/keeper_keepalive_signal.ml` | 19 |
-| `keeper_cycle` | `proofs/keeper_cycle/KeeperCycleLaws.v` | `lib/keeper_heartbeat_laws/keeper_cycle_laws.{ml,mli}` | [`lib/keeper/keeper_world_observation.ml`](../docs/guides/KEEPER-CYCLE-MODEL-CORRESPONDENCE.md), `lib/keeper/keeper_heartbeat_loop.ml`, `lib/keeper/keeper_keepalive_signal.ml` | 76 |
-| `server_state_product` | `proofs/server_state_product/ServerStateProductLaws.v` | `lib/server_state_product_laws/server_state_product_laws.{ml,mli}` | `lib/server_state_product.ml` | 28 |
-| `tool_dispatch` | `proofs/tool_dispatch/ToolDispatchLaws.v` | `lib/tool_dispatch_laws/tool_dispatch_laws.{ml,mli}` | `lib/tool/dispatch_outcome.ml`, `lib/tool/tool_dispatch.ml`, `packages/agent_core/lib/llm_provider/stop_reason_wire.ml` | 31 |
-| `tool_batch` | `proofs/tool_batch/ToolBatchLaws.v` | `lib/tool_batch_laws/tool_batch_laws.{ml,mli}` | `packages/agent_core/lib/agent/agent_tool_batch_plan.ml` and `agent_tools.ml` | 31 |
-| `tool_async` | `proofs/tool_async/ToolAsyncLaws.v` | `lib/tool_async_laws/tool_async_laws.{ml,mli}` | `lib/keeper/keeper_owned_job_store.ml` | 12 |
-| `runtime_concurrency` | `proofs/runtime_concurrency/RuntimeConcurrencyLaws.v` | `lib/runtime_concurrency_laws/runtime_concurrency_laws.{ml,mli}` | `lib/eio_context/eio_context.ml`, `lib/dashboard/dashboard_cache.ml` | 55 |
-| `keeper_scheduling` | `proofs/keeper_scheduling/KeeperSchedulingLaws.v` | `lib/keeper_scheduling_laws/keeper_scheduling_laws.{ml,mli}` | `lib/keeper/keeper_owner.ml`, `keeper_official_client_retained_results.ml`, `keeper_client_tool_outbox.ml` | 35 |
-| `keeper_fork` | `proofs/keeper_fork/KeeperForkLaws.v` | `lib/keeper_scheduling_laws/keeper_fork_laws.{ml,mli}` | [Fork admission, effect and join](#keeper-fork) | 160 |
-| `writer_recovery` | `proofs/writer_recovery/WriterRecoveryLaws.v` | `lib/librarian/librarian_recovery_laws.{ml,mli}` | `librarian_store.ml`, `librarian_log_store.ml`, `librarian_machine.ml` and `keeper_memory_snapshot_file.ml` | 126 |
-| `writer_questions` | `proofs/writer_questions/WriterQuestionLaws.v` | `lib/librarian/librarian_question_laws.{ml,mli}` | `lib/librarian/librarian_machine.ml`, `librarian_question.ml` and `librarian_plan.ml` | 59 |
-| `writer_registry` | `proofs/writer_registry/WriterRegistryLaws.v` | `lib/librarian/librarian_registry_laws.{ml,mli}` | `lib/librarian/librarian_writers.ml`, `librarian_writer.ml`, `librarian_store.ml`, `librarian_machine.ml`, `lib/keeper/keeper_tool_memory_validation.ml` | 49 |
-| `patchbay_heard_at` | `proofs/patchbay_heard_at/PatchbayHeardAtLaws.v` | `lib/patchbay_heard_at_laws/patchbay_heard_at_laws.{ml,mli}` | `lib/patchbay/patchbay_signal.ml` and `lib/patchbay/patchbay_engine.ml` | 12 |
-| `turn_delivery` | `proofs/turn_delivery/TurnDeliveryLaws.v` | `lib/librarian/librarian_delivery_laws.{ml,mli}` | `lib/librarian/librarian_question_units.ml`, `librarian_unread.ml` and `librarian_store.ml` | 135 |
-| `librarian_bottom` | `proofs/librarian_bottom/LibrarianBottomLaws.v` | `lib/librarian/librarian_bottom_laws.{ml,mli}` | `lib/librarian/librarian_bottom.ml` and `librarian_machine.ml` | 105 |
-| `patchbay_loop` | `proofs/patchbay_loop/PatchbayLoopLaws.v` | `lib/patchbay_loop_laws/patchbay_loop_laws.{ml,mli}` | `lib/patchbay/patchbay_loop.ml` | 101 |
-| `board_attention` | `proofs/board_attention/BoardAttentionLaws.v` | `lib/keeper_board_attention_laws/keeper_board_attention_laws.{ml,mli}` | `lib/keeper/keeper_board_attention_candidate.ml`, `keeper_board_attention_partition.ml` | 27 |
-| `event_queue_transition` | `proofs/event_queue_transition/EventQueueTransitionLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_event_queue_transition_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_state_core.ml`, `lib/keeper_runtime/keeper_event_queue_state_wire.ml`, `lib/keeper_runtime/keeper_schedule_generation.ml`, `lib/keeper_runtime/keeper_verdict_receipt.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_verdict_history.ml`, `lib/keeper/keeper_schedule_input.ml`, `lib/keeper/keeper_reaction_ledger.ml`, `lib/keeper/keeper_event_queue_recovery.ml`, `lib/keeper/keeper_paused_work_transfer_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml`, `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml`, `lib/server/server_schedule_consumers.ml`, `lib/keeper/keeper_producer_route.ml` and `lib/keeper_runtime/keeper_verdict_input.ml` | 206 |
-| `writer_observation` | `proofs/writer_observation/WriterObservationLaws.v` | `lib/librarian/librarian_observation_laws.{ml,mli}` | `keeper_memory_observation.ml`, `librarian_archive.ml`, `keeper_memory_id_history.ml`, `memory_id_clset.ml`, `server_dashboard_http_keeper_memory_reads.ml`, `workspace_memory_inventory.ml`, `keeper_covered_point.ml`, `keeper_request_start.ml`, `keeper_turn_driver_try_provider.ml` | 120 |
-| `row_facts` | `proofs/row_facts/RowFactsLaws.v` | `lib/core/fact_cell_laws.{ml,mli}` | `lib/core/fact_cell.ml`, `lib/dated_jsonl/dated_jsonl.ml`, `lib/keeper/keeper_row_facts.ml` | 69 |
-| `curator_narrowing` | `proofs/curator_narrowing/CuratorNarrowingLaws.v` | `lib/workspace_memory/workspace_memory_narrowing_laws.{ml,mli}` | `lib/workspace_memory/workspace_memory_narrowing.ml` | 77 |
-| `turn_reader` | `proofs/turn_reader/TurnReaderLaws.v` | `lib/librarian/librarian_reader_laws.{ml,mli}` | `lib/keeper/keeper_unread_turn_bundles.ml`, `lib/librarian/librarian_unread.ml` | 56 |
-| `librarian_width` | `proofs/librarian_width/LibrarianWidthLaws.v` | `lib/librarian/librarian_width_laws.{ml,mli}` | `lib/librarian/librarian_width.ml` and `librarian_unread.ml` | 52 |
-| `writer_progress` | `proofs/writer_progress/WriterProgressLaws.v` | `lib/librarian/librarian_progress_laws.{ml,mli}` | `lib/librarian/librarian_level.ml`, `librarian_machine.ml`, `librarian_writer.ml`, `pending_molt_lattice.ml` | 164 |
-| `runtime_standing` | `proofs/runtime_standing/RuntimeStandingLaws.v` | `lib/runtime_standing_laws/runtime_standing_laws.{ml,mli}` | `lib/runtime/runtime_standing.ml`, `lib/runtime/runtime_candidate_backpressure_state.ml`, `lib/runtime/runtime_candidate_standing.ml`, `lib/graphql_api.ml`, `lib/exact_lane_walk.ml`, `lib/keeper/keeper_turn_driver.ml` | 100 |
-| `writer_budget` | `proofs/writer_budget/WriterBudgetLaws.v` | `lib/keeper/keeper_memory_budget_laws.{ml,mli}` | `lib/keeper/keeper_memory_os_render.ml`, `keeper_memory_source_current.ml`, `keeper_memory_commit_notifications.ml`, `keeper_compaction.ml`, `keeper_tool_memory_validation.ml`, `keeper_memory_writers.ml`, `lib/librarian/librarian_machine.ml` | 104 |
-| `memory_balance` | `proofs/memory_balance/MemoryBalanceLaws.v` | `lib/memory_balance_laws/memory_balance_laws.{ml,mli}` | `lib/masc_tui/ui/memory_flow.ml`, `lib/server/server_memory_balance.ml`, `server_world_balance.ml`, `lib/keeper/keeper_memory_journal_trend.ml` and `lib/librarian/librarian_history_effects.ml`, `lib/librarian/librarian_snapshot_change.ml` | 96 |
-| `memory_support` | `proofs/memory_support/MemorySupportLaws.v` | `lib/memory_balance_laws/memory_support_laws.{ml,mli}` | `lib/librarian/librarian_history_inventory.ml`, `lib/keeper/keeper_memory_support_queue.ml`, `lib/keeper/keeper_memory_os_support_core.ml` | 51 |
-| `verification_report` | `proofs/verification_report/VerificationReportLaws.v` | `lib/dashboard_rocq/verification_report_laws.{ml,mli}` | `lib/dashboard_rocq/dashboard_rocq.ml`, `lib/dashboard_rocq/rocq_registry.ml`, `lib/server/server_rocq_source_events.ml`, `lib/masc_tui/protocol/wire_rocq.ml` and `lib/masc_tui/store/update_http_work.ml` | 42 |
-| `keeper_working_context` | `proofs/keeper_working_context/WorkingContextLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_working_context_laws.{ml,mli}` | `lib/keeper/keeper_librarian_context_readership.ml` and `lib/keeper/keeper_working_context_pass.ml` | 18 |
-| `compact_cancellation` | `proofs/compact_cancellation/CompactCancellationLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_compact_cancellation_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_state_core.ml`, `lib/keeper_runtime/keeper_event_queue_cancellation_replay.ml` via `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml` | 9 |
-| `queue_operation` | `proofs/queue_operation/QueueOperationLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_queue_operation_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_time.ml`, `lib/keeper_runtime/keeper_event_queue_operation_id.ml`, `lib/keeper_runtime/keeper_event_queue_operation_owner.ml`, `lib/keeper_runtime/keeper_queue_receipt_store.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_paused_work_source_terminal_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml` and `lib/keeper/keeper_reaction_ledger.ml` | 79 |
-| `patch_walk` | `proofs/patch_walk/PatchWalkLaws.v` | `lib/patch_walk_laws/patch_walk_laws.{ml,mli}` | `lib/patchbay/patchbay_walks.ml` checks the walks that a patch declares; `lib/patchbay/patchbay_loop.ml` and `lib/patchbay/patchbay_engine.ml` scope walk outputs by patch; `lib/keeper/keeper_patch_walk_run.ml` gives the outcome of a run; `lib/patch_walk_store/patch_walk_receipt_io.ml` and `lib/patch_walk_store/patch_walk_restart.ml` move a receipt; `lib/patch_walk_store/patch_walk_receipt.ml` decides which cables of a receipt get the result; `lib/runtime/runtime_execution.ml` asks which runtime client may take a run whose tools are all MASC's | 93 |
-| `failure_progress` | `proofs/failure_progress/FailureProgressLaws.v` | `lib/failure_progress_laws/failure_progress_laws.{ml,mli}` | `lib/keeper/keeper_check_chain.ml` for a group check's failures, `lib/types/flaw_rejection_chain.ml` for a Task's flaw rejections ([Failure progress](#failure-progress)) | 42 |
-| `radio_clock` | `proofs/radio_clock/RadioClockLaws.v` | `lib/radio_clock_laws/radio_clock_laws.{ml,mli}` | `lib/radio_clock_wire/radio_clock_wire.ml`, run as `masc-radio-decide` (`bin/masc_radio_decide.ml`). The radio worker does not ask it yet; it starts to in a later part of stage 1 of the [radio core RFC](../docs/rfc/RFC-the-radio-station-core-runs-in-ocaml-on-a-rocq-proved-channel-state.md#6-이주-순서) | 22 |
-| `group_membership` | `proofs/group_membership/GroupMembershipLaws.v` | `lib/group_membership_laws/group_membership_laws.{ml,mli}` | `lib/keeper/keeper_turn_up_config_persistence.ml` picks the group keeper_up and the Keeper declaration commit check under the group config lock | 14 |
-| `outside_text` | `proofs/outside_text/OutsideTextLaws.v` | `lib/outside_text_laws/outside_text_laws.{ml,mli}` | `lib/outside_text_writer.ml` judges where the writer of a read text stands to the turn's principal. Layers 1 to 5 of the [outside text RFC](../docs/rfc/RFC-a-turn-that-read-others-text-asks-before-acting-outward.md#6-순서) call it | 63 |
-| `lane_action` | `proofs/lane_action/LaneActionLaws.v` | `lib/lane_action_laws/lane_action_laws.{ml,mli}` | `lib/lane_addon/lane_addon_runtime.ml` asks `next` for the state of each change to an action receipt and `admission_of` for the answer to a request ([add-on act RFC](../docs/rfc/RFC-an-add-on-act-runs-at-most-once-and-its-ledger-records-what-the-worker-did.md#42-lane-영수증)); `lib/lane_addon/lane_addon_action.ml` re-exports its `state` and `package_status` types, and `lib/lane_action_wire` names each outcome | 8 |
-| `patchbay_addon_chain` | `proofs/patchbay_addon_chain/PatchbayAddonChainLaws.v` | `lib/patchbay_addon_chain_laws/patchbay_addon_chain_laws.{ml,mli}` | `lib/patchbay_addon/patchbay_addon_chain.ml` moves an action ledger, picks what an open one owes, and records what a reading of the Lane comes to | 24 |
-| `trpg_rules` | `proofs/trpg_rules/TrpgRulesLaws.v` | `proofs/trpg_rules/trpg_rules_laws.{ml,mli}` | None in OCaml. [TRPG rulesets](#trpg-rulesets) compares it with `addons/trpg-table/rules.py` | 28 |
-| `reasoning_replay` | `proofs/reasoning_replay/ReasoningReplayLaws.v` | `lib/reasoning_replay_laws/reasoning_replay_laws.{ml,mli}` | [Reasoning replay](#reasoning-replay) through `packages/agent_core/lib/llm_provider/reasoning_replay_decision.ml`: `reasoning_dialect.ml` and `reasoning_history_projection.ml` | 15 |
-| `trpg_campaigns` | `proofs/trpg_campaigns/TrpgCampaignsLaws.v` | `proofs/trpg_campaigns/trpg_campaigns_laws.{ml,mli}` | None yet. [TRPG campaigns](#trpg-campaigns) | 13 |
-| `keeper_fork_effects` | `proofs/keeper_fork_effects/KeeperForkEffectsLaws.v` | `lib/keeper_scheduling_laws/keeper_fork_effects_laws.{ml,mli}` | None yet. Layers L3 to L5 of the [branch tools RFC](../docs/rfc/RFC-a-keeper-branch-uses-tools-and-joins-back.md#27-층) make the fork store call `branch_step` for each change to a branch row and `arbiter_step` for each claim request and release, the row change and its claim change in one transaction as the composed proofs assume. The join calls `after_join` for its destination and writes it before `Y → J` | 51 |
+| Suite | Consumer or comparison |
+| --- | --- |
+| [`goal_phase`](goal_phase/) | `lib/goal/goal_phase.ml` |
+| [`sandbox_profile`](sandbox_profile/) | `lib/keeper_types_profile_sandbox/keeper_types_profile_sandbox.ml` |
+| [`task_lifecycle`](task_lifecycle/) | `lib/workspace/workspace_task_lifecycle.ml`, `lib/workspace/workspace_task_approval_outbox.ml`, `lib/workspace/workspace_task_rejection_outbox.ml` |
+| [`turn_fsm`](turn_fsm/) | `lib/turn_fsm/turn_fsm.ml` |
+| [`agent_lifecycle`](agent_lifecycle/) | [Agent Core lifecycle](#agent-core-lifecycle) through `Agent_lifecycle`, `Agent_invocation`, `Agent_input_checkpoint`, `Agent_checkpoint_sink` and the turn pipeline, durable replay in `Execution_prompt` |
+| [`receipt_wait_state`](receipt_wait_state/) | `lib/keeper_chat_operations/keeper_receipt_wait_state.ml` |
+| [`keeper_state_machine`](keeper_state_machine/) | `lib/keeper_registry/keeper_state_machine.ml`, `lib/keeper/keeper_unified_turn_phase_plan.ml` |
+| [`turn_log`](turn_log/) | `lib/keeper/keeper_turn_log_writer.ml` |
+| [`turn_phase`](turn_phase/) | `lib/keeper_registry/keeper_registry_types_turn_phase.ml`, `keeper_registry_types_decision.ml` |
+| [`chat_operation_reducer`](chat_operation_reducer/) | `lib/keeper_chat_operations/keeper_chat_operation_reducer.ml`, `keeper_chat_operation.ml` |
+| [`keeper_heartbeat`](keeper_heartbeat/) | `lib/keeper/keeper_stimulus_wake_policy.ml`, `lib/keeper/keeper_keepalive_signal.ml` |
+| [`keeper_cycle`](keeper_cycle/) | [`lib/keeper/keeper_world_observation.ml`](../docs/guides/KEEPER-CYCLE-MODEL-CORRESPONDENCE.md), `lib/keeper/keeper_heartbeat_loop.ml`, `lib/keeper/keeper_keepalive_signal.ml` |
+| [`server_state_product`](server_state_product/) | `lib/server_state_product.ml` |
+| [`tool_dispatch`](tool_dispatch/) | `lib/tool/dispatch_outcome.ml`, `lib/tool/tool_dispatch.ml`, `packages/agent_core/lib/llm_provider/stop_reason_wire.ml` |
+| [`tool_batch`](tool_batch/) | `packages/agent_core/lib/agent/agent_tool_batch_plan.ml` and `packages/agent_core/lib/agent/agent_tools.ml` |
+| [`tool_async`](tool_async/) | `lib/keeper/keeper_owned_job_store.ml` |
+| [`runtime_concurrency`](runtime_concurrency/) | `lib/eio_context/eio_context.ml`, `lib/dashboard/dashboard_cache.ml` |
+| [`keeper_scheduling`](keeper_scheduling/) | `lib/keeper/keeper_owner.ml`, `keeper_official_client_retained_results.ml`, `keeper_client_tool_outbox.ml` |
+| [`keeper_fork`](keeper_fork/) | [Fork admission, effect and join](#keeper-fork) |
+| [`writer_recovery`](writer_recovery/) | `librarian_store.ml`, `librarian_log_store.ml`, `librarian_machine.ml` and `keeper_memory_snapshot_file.ml` |
+| [`writer_questions`](writer_questions/) | `lib/librarian/librarian_machine.ml`, `librarian_question.ml` and `librarian_plan.ml` |
+| [`writer_registry`](writer_registry/) | `lib/librarian/librarian_writers.ml`, `librarian_writer.ml`, `librarian_store.ml`, `librarian_machine.ml`, `lib/keeper/keeper_tool_memory_validation.ml` |
+| [`patchbay_heard_at`](patchbay_heard_at/) | `lib/patchbay/patchbay_signal.ml` and `lib/patchbay/patchbay_engine.ml` |
+| [`turn_delivery`](turn_delivery/) | `lib/librarian/librarian_question_units.ml`, `librarian_unread.ml` and `librarian_store.ml` |
+| [`librarian_bottom`](librarian_bottom/) | `lib/librarian/librarian_bottom.ml` and `librarian_machine.ml` |
+| [`patchbay_loop`](patchbay_loop/) | `lib/patchbay/patchbay_loop.ml` |
+| [`board_attention`](board_attention/) | `lib/keeper/keeper_board_attention_candidate.ml`, `keeper_board_attention_partition.ml` |
+| [`event_queue_transition`](event_queue_transition/) | `lib/keeper_runtime/keeper_event_queue_state_core.ml`, `lib/keeper_runtime/keeper_event_queue_state_wire.ml`, `lib/keeper_runtime/keeper_schedule_generation.ml`, `lib/keeper_runtime/keeper_verdict_receipt.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_verdict_history.ml`, `lib/keeper/keeper_schedule_input.ml`, `lib/keeper/keeper_reaction_ledger.ml`, `lib/keeper/keeper_event_queue_recovery.ml`, `lib/keeper/keeper_paused_work_transfer_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml`, `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml`, `lib/server/server_schedule_consumers.ml`, `lib/keeper/keeper_producer_route.ml` and `lib/keeper_runtime/keeper_verdict_input.ml` |
+| [`writer_observation`](writer_observation/) | `keeper_memory_observation.ml`, `librarian_archive.ml`, `keeper_memory_id_history.ml`, `memory_id_clset.ml`, `server_dashboard_http_keeper_memory_reads.ml`, `workspace_memory_inventory.ml`, `keeper_covered_point.ml`, `keeper_request_start.ml`, `keeper_turn_driver_try_provider.ml` |
+| [`row_facts`](row_facts/) | `lib/core/fact_cell.ml`, `lib/dated_jsonl/dated_jsonl.ml`, `lib/keeper/keeper_row_facts.ml` |
+| [`curator_narrowing`](curator_narrowing/) | `lib/workspace_memory/workspace_memory_narrowing.ml` |
+| [`turn_reader`](turn_reader/) | `lib/keeper/keeper_unread_turn_bundles.ml`, `lib/librarian/librarian_unread.ml` |
+| [`librarian_width`](librarian_width/) | `lib/librarian/librarian_width.ml` and `librarian_unread.ml` |
+| [`writer_progress`](writer_progress/) | `lib/librarian/librarian_level.ml`, `librarian_machine.ml`, `librarian_writer.ml`, `pending_molt_lattice.ml` |
+| [`runtime_standing`](runtime_standing/) | `lib/runtime/runtime_standing.ml`, `lib/runtime/runtime_candidate_backpressure_state.ml`, `lib/runtime/runtime_candidate_standing.ml`, `lib/graphql_api.ml`, `lib/exact_lane_walk.ml`, `lib/keeper/keeper_turn_driver.ml` |
+| [`writer_budget`](writer_budget/) | `lib/keeper/keeper_memory_os_render.ml`, `keeper_memory_source_current.ml`, `keeper_memory_commit_notifications.ml`, `keeper_compaction.ml`, `keeper_tool_memory_validation.ml`, `keeper_memory_writers.ml`, `lib/librarian/librarian_machine.ml` |
+| [`memory_balance`](memory_balance/) | `lib/masc_tui/ui/memory_flow.ml`, `lib/server/server_memory_balance.ml`, `server_world_balance.ml`, `lib/keeper/keeper_memory_journal_trend.ml` and `lib/librarian/librarian_history_effects.ml`, `lib/librarian/librarian_snapshot_change.ml` |
+| [`memory_support`](memory_support/) | `lib/librarian/librarian_history_inventory.ml`, `lib/keeper/keeper_memory_support_queue.ml`, `lib/keeper/keeper_memory_os_support_core.ml` |
+| [`verification_report`](verification_report/) | `lib/dashboard_rocq/dashboard_rocq.ml`, `lib/dashboard_rocq/rocq_registry.ml`, `lib/server/server_rocq_source_events.ml`, `lib/masc_tui/protocol/wire_rocq.ml` and `lib/masc_tui/store/update_http_work.ml` |
+| [`keeper_working_context`](keeper_working_context/) | `lib/keeper/keeper_librarian_context_readership.ml` and `lib/keeper/keeper_working_context_pass.ml` |
+| [`compact_cancellation`](compact_cancellation/) | `lib/keeper_runtime/keeper_event_queue_state_core.ml`, `lib/keeper_runtime/keeper_event_queue_cancellation_replay.ml` via `lib/server/server_dashboard_http_keeper_event_queue_operator_execute.ml` |
+| [`queue_operation`](queue_operation/) | `lib/keeper_runtime/keeper_event_queue_time.ml`, `lib/keeper_runtime/keeper_event_queue_operation_id.ml`, `lib/keeper_runtime/keeper_event_queue_operation_owner.ml`, `lib/keeper_runtime/keeper_queue_receipt_store.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_paused_work_source_terminal_transaction.ml`, `lib/keeper/keeper_paused_work_disposition_receipt.ml` and `lib/keeper/keeper_reaction_ledger.ml` |
+| [`patch_walk`](patch_walk/) | `lib/patchbay/patchbay_walks.ml` checks the walks that a patch declares; `lib/patchbay/patchbay_loop.ml` and `lib/patchbay/patchbay_engine.ml` scope walk outputs by patch; `lib/keeper/keeper_patch_walk_run.ml` gives the outcome of a run; `lib/patch_walk_store/patch_walk_receipt_io.ml` and `lib/patch_walk_store/patch_walk_restart.ml` move a receipt; `lib/patch_walk_store/patch_walk_receipt.ml` decides which cables of a receipt get the result; `lib/runtime/runtime_execution.ml` asks which runtime client may take a run whose tools are all MASC's |
+| [`failure_progress`](failure_progress/) | `lib/keeper/keeper_check_chain.ml` for a group check's failures, `lib/types/flaw_rejection_chain.ml` for a Task's flaw rejections ([Failure progress](#failure-progress)) |
+| [`radio_clock`](radio_clock/) | With a decider configured, `addons/radio/worker.py` installs `ClockShadow` to compare Python choices with `masc-radio-decide` through `lib/radio_clock_wire/radio_clock_wire.ml`. The Python clock controls audio. |
+| [`group_membership`](group_membership/) | `lib/keeper/keeper_turn_up_config_persistence.ml` picks the group keeper_up and the Keeper declaration commit check under the group config lock |
+| [`outside_text`](outside_text/) | `lib/outside_text_writer.ml` judges where the writer of a read text stands to the turn's principal. Layers 1 to 5 of the [outside text RFC](../docs/rfc/RFC-a-turn-that-read-others-text-asks-before-acting-outward.md#6-순서) call it |
+| [`lane_action`](lane_action/) | `lib/lane_addon/lane_addon_runtime.ml` asks `next` for the state of each change to an action receipt and `admission_of` for the answer to a request ([add-on act RFC](../docs/rfc/RFC-an-add-on-act-runs-at-most-once-and-its-ledger-records-what-the-worker-did.md#42-lane-영수증)); `lib/lane_addon/lane_addon_action.ml` re-exports its `state` and `package_status` types, and `lib/lane_action_wire` names each outcome |
+| [`patchbay_addon_chain`](patchbay_addon_chain/) | `lib/patchbay_addon/patchbay_addon_chain.ml` moves an action ledger, picks what an open one owes, and records what a reading of the Lane comes to |
+| [`trpg_rules`](trpg_rules/) | [TRPG rulesets](#trpg-rulesets) compares the extracted decisions with `rules.py`, `rulesets.py` and `rounds.py` in `addons/trpg-table`. |
+| [`reasoning_replay`](reasoning_replay/) | [Reasoning replay](#reasoning-replay) through `packages/agent_core/lib/llm_provider/reasoning_replay_decision.ml`: `reasoning_dialect.ml` and `reasoning_history_projection.ml` |
+| [`trpg_campaigns`](trpg_campaigns/) | [TRPG campaigns](#trpg-campaigns) compares the Python campaign engine with both the rule and campaign extractions. |
+| [`keeper_fork_effects`](keeper_fork_effects/) | The [branch tools proposal](../docs/rfc/RFC-a-keeper-branch-uses-tools-and-joins-back.md#27-층) describes future consumers. The [single-reply comparison](keeper_fork_effects/Composition.v) uses the existing send transition. The new journal has no OCaml caller yet. |
 
 ### Keeper fork
 
@@ -2674,9 +2678,9 @@ breaks. One number away from `sound`, from a lone-die ruleset and from each
 shipped ruleset, every ruleset the extraction says breaks an assumption must
 be refused too. Without `ocamlopt` the test fails.
 
-The package does not compute rounds of choices yet, so nothing compares
-`goal_rise`, `danger_rise`, `wounds`, `finder` or `decided` with Python. Layer
-2 of the choices RFC adds that comparison.
+The same comparison exercises `rounds.py` on offers and declarations,
+including the rise of both tracks, wounds, standing seats, the finder and
+the decision. The campaign comparison follows that decision into scoring.
 
 ### Reasoning replay
 
@@ -2728,14 +2732,22 @@ points of every check a success and every character standing.
 The proofs leave four things as assumptions: one line of the log is written
 whole, the worker takes one request at a time, the campaign folder number the
 package reads is the model's number, and the game master opens a campaign
-when `state_opens_next` says so. Which ending the goal and danger
-tracks decide belongs to `trpg_rules`, not here.
+when `state_opens_next` says so.
 
-`addons/trpg-table` does not play campaigns this way yet, so nothing compares
-the extraction with the package. Layer 2 of the RFC adds that comparison. The
-extraction turns `nat` into `int`, so the comparison starts from `Empty`,
-feeds only points at or above zero, as the ruleset reader requires, and counts
-failed checks among the rolls.
+[The round composition](trpg_campaigns/Composition.v) relates supplied
+track totals and surviving seats to the campaign ending and its score.
+A supplied all-down party takes precedence over both tracks. The ruleset
+theorem R5 above explains why a valid round that fills the goal cannot
+also leave everyone down.
+
+The Python worker carries the selected `RoundEnding` into the log and
+uses `endings.ending_problem` to reject a different ending. The
+[comparison](../scripts/ci/tests/test_rocq_trpg_campaigns.py) compiles
+both extracted modules with [the campaign driver](trpg_campaigns/campaigns_driver.ml).
+It checks the Python decisions and points, including unequal track limits,
+empty parties and simultaneous crossings. The extraction uses machine
+integers for natural numbers. The comparisons supply nonnegative points
+and bounded counts. The worker does not link the OCaml models.
 
 ## Recording a verification run
 

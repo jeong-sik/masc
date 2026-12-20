@@ -1586,9 +1586,24 @@ let test_keeper_endpoint_read_preserves_png_bytes () =
   let trailer = Exec_ssh_protocol.render_trailer
       { v=Exec_ssh_protocol.newest; exit=Some 0; signal=None; timed_out=false; shim_error=None
       ; observed_syscalls = [] } in
+  (* The fake endpoint must honour the byte bound on both the probe and the
+     full image request, just as the guest reader does. *)
   let ssh_script = Printf.sprintf
-      "#!/bin/sh\ncat >/dev/null 2>/dev/null &\ncat %s\nprintf '%%s' %s >&2\nexit 0\n"
-      (Filename.quote fixture) (Filename.quote trailer) in
+      {|#!/usr/bin/env python3
+import base64, json, sys
+
+stream = sys.stdin.buffer
+length = int.from_bytes(stream.read(8), "big")
+request, _ = json.JSONDecoder().raw_decode(stream.read(length).decode())
+argv = [base64.b64decode(arg).decode() for arg in request["argv"]]
+if len(argv) != 7 or argv[:2] != ["sh", "-c"] or not argv[2].endswith('head -c "$3"'):
+    sys.exit("expected a bounded byte-prefix request")
+with open(%s, "rb") as image:
+    sys.stdout.buffer.write(image.read(int(argv[-1])))
+sys.stderr.write(%s)
+|}
+      (Yojson.Safe.to_string (`String fixture))
+      (Yojson.Safe.to_string (`String trailer)) in
   with_surface ~ssh_script (fun config surface ->
     ignore (producer_playground config producer);
     let result = VAT.dispatch surface ~name:"tool_read_file"

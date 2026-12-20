@@ -30,7 +30,7 @@ type opened =
 let open_once path =
   let expected = regular_file_expected path in
   let access = if expected then Unix.O_RDWR else Unix.O_WRONLY in
-  let fd = Unix.openfile path (append_flags access) 0o644 in
+  let fd = Unix.openfile path (append_flags access) 0o600 in
   match expected, is_regular (Unix.fstat fd).Unix.st_kind with
   | exception (Unix.Unix_error _ as error) ->
     Unix.close fd;

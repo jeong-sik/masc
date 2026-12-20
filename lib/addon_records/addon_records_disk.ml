@@ -26,7 +26,7 @@ let rec make_directory path =
   else begin
     let parent = Filename.dirname path in
     let* () = make_directory parent in
-    match Unix.mkdir path 0o777 with
+    match Unix.mkdir path 0o700 with
     | () -> fsync_directory parent
     | exception Unix.Unix_error (error, _, _) -> Error (io "mkdir" path error)
   end

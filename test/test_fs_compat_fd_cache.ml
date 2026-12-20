@@ -310,6 +310,8 @@ let test_cached_inode_identity_reuses_and_reopens () =
   in
   let id1 = fd_identity () in
   let id2 = fd_identity () in
+  check int "created append file is owner-only" 0o600
+    ((Unix.stat path).Unix.st_perm land 0o777);
   check (pair int int) "cached hit reuses exact same (dev, ino)" id1 id2;
   Out_channel.with_open_bin replacement (fun oc -> output_string oc "replaced\n");
   let rep_st = Unix.stat replacement in

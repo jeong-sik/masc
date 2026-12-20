@@ -2502,9 +2502,13 @@ let test_canonical_turn_disk_lifecycle_prune_and_delete () =
   in
   check int "canonical turn DB enables PRAGMA auto_vacuum = INCREMENTAL (2)" 2 (pragma "PRAGMA auto_vacuum;");
   check int "canonical turn DB records its layout version" 2 (pragma "PRAGMA user_version;");
+  check int "canonical turn DB is owner-only" 0o600
+    ((Unix.stat db_file).Unix.st_perm land 0o777);
   let next_user = message ~metadata:(stamped "lc#4") Agent_core.Types.User [ Agent_core.Types.Text "prompt 4" ] in
   let history = List.concat_map Store.messages_of_canonical_turn [ l1; l2; l3 ] @ [ next_user ] in
   ignore (committed (compact ~frame:A.Canonical_turns ~keepers_dir ~keeper_id ~prefix:4 history) : C.compaction_anchor);
+  check int "compaction DB is owner-only" 0o600
+    ((Unix.stat (C.db_path ~keepers_dir ~keeper_id)).Unix.st_perm land 0o777);
   check (list string) "compaction watermark pruned compacted lc#1 & lc#2" [ "lc#3" ]
     (row_ids (ok_store (Store.list_turns ~keepers_dir ~keeper_id)));
   ignore (committed (compact ~frame:A.Canonical_turns ~keepers_dir ~keeper_id ~prefix:6 history) : C.compaction_anchor);

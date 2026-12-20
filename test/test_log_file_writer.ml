@@ -82,10 +82,12 @@ let open_file_sink ?identity_recheck_interval_s dir =
 
 let test_synchronous_before_start () =
   silence_console ();
-  let dir = Filename.temp_dir "masc-log-writer-" "" in
+  let dir = Filename.concat (Filename.temp_dir "masc-log-writer-" "") "logs" in
   open_file_sink dir;
   emit "before-start";
-  check (list string) "the record is in the file when emit returns" [ "before-start" ] (file_messages dir)
+  check (list string) "the record is in the file when emit returns" [ "before-start" ] (file_messages dir);
+  check int "log directory is owner-only" 0o700 ((Unix.stat dir).Unix.st_perm land 0o777);
+  check int "log file is owner-only" 0o600 ((Unix.stat (sink_file dir)).Unix.st_perm land 0o777)
 ;;
 
 let test_queued_records_are_complete_and_ordered () =

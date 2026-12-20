@@ -108,7 +108,7 @@ module FileSystem = struct
   let create ~fs ?clock config =
     let path = Eio.Path.(fs / config.base_path) in
     (* Ensure base directory exists *)
-    (try Eio.Path.mkdirs ~exists_ok:true ~perm:0o755 path
+    (try Eio.Path.mkdirs ~exists_ok:true ~perm:0o700 path
      with Eio.Cancel.Cancelled _ as e -> raise e
         | e ->
             Log.legacy_traceln ~level:Log.Warn ~module_name:"Backend"
@@ -295,7 +295,7 @@ module FileSystem = struct
         acquire_loop fd started_at (attempts_left - 1))
     in
     let rec open_no_eintr () =
-      try Unix.openfile lock_path open_flags 0o644 with
+      try Unix.openfile lock_path open_flags 0o600 with
       | Unix.Unix_error (Unix.EINTR, _, _) -> open_no_eintr ()
     in
     let fd = open_no_eintr () in
@@ -314,7 +314,7 @@ module FileSystem = struct
     let rec open_data_no_eintr () =
       try
         Unix.openfile canonical_path
-          [ Unix.O_RDWR; Unix.O_CREAT; Unix.O_CLOEXEC ] 0o644
+          [ Unix.O_RDWR; Unix.O_CREAT; Unix.O_CLOEXEC ] 0o600
       with
       | Unix.Unix_error (Unix.EINTR, _, _) -> open_data_no_eintr ()
     in
@@ -350,7 +350,7 @@ module FileSystem = struct
   let _ensure_parent_dir ?(log_errors = false) path =
     match Eio.Path.split path with
     | Some (parent, _) ->
-        (try Eio.Path.mkdirs ~exists_ok:true ~perm:0o755 parent
+        (try Eio.Path.mkdirs ~exists_ok:true ~perm:0o700 parent
          with Eio.Cancel.Cancelled _ as exn -> raise exn
           | exn ->
               if log_errors then
@@ -379,7 +379,7 @@ module FileSystem = struct
           else None))
 
   let save_payload path content =
-    Eio.Path.with_open_out ~create:(`Or_truncate 0o644) path (fun flow ->
+    Eio.Path.with_open_out ~create:(`Or_truncate 0o600) path (fun flow ->
       ignore (write_payload ~capture_version:false flow content))
 
   let next_replacement = Atomic.make 0
@@ -431,8 +431,8 @@ module FileSystem = struct
           if capture_version then
             let name = Printf.sprintf ".%d-%d%s" (Unix.getpid ())
                 (Atomic.fetch_and_add next_replacement 1) atomic_tmp_suffix in
-            Filename.concat (Filename.dirname path_part) name, `Exclusive 0o644
-          else path_part ^ atomic_tmp_suffix, `Or_truncate 0o644
+            Filename.concat (Filename.dirname path_part) name, `Exclusive 0o600
+          else path_part ^ atomic_tmp_suffix, `Or_truncate 0o600
         in
         let tmp_path = Eio.Path.(t.fs / tmp) in
         let opened = ref false in
@@ -960,7 +960,7 @@ module FileSystem = struct
       (* Ensure parent directory exists *)
       (match Eio.Path.split path with
        | Some (parent, _) ->
-           (try Eio.Path.mkdirs ~exists_ok:true ~perm:0o755 parent
+           (try Eio.Path.mkdirs ~exists_ok:true ~perm:0o700 parent
             with Eio.Cancel.Cancelled _ as e -> raise e
                | e ->
                    Log.legacy_traceln ~level:Log.Warn ~module_name:"Backend"

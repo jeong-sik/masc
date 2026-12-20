@@ -3499,7 +3499,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
       (Msg.Http_reply
          { epoch = m1.epoch; reply = roster_reply ~extras (Ok (roster_of [ k_masc ])) })
   in
-  let ts : Wire_runtime.tool_series =
+  let ts : Wire_tool_series.series =
     {
       generated_at_unix = 1795254000.0;
       bucket_width = `Hour;
@@ -3509,13 +3509,13 @@ let test_v25_data_pipeline_and_settings_2pane () =
           {
             start_unix = 1795250000.0;
             activity =
-              Wire_runtime.Series_active
+              Wire_tool_series.Series_active
                 { calls = 120; failures = 3; deferred = 0; p95_ms = 640.0 };
           };
         ];
     }
   in
-  let ts_summary : Wire_runtime.tool_series_summary =
+  let ts_summary : Wire_tool_series.summary =
     {
       tool_filter = None;
       total_calls = 120;
@@ -3670,7 +3670,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
     let hero = Model.pulse_hero_metrics { m7 with runtime } in
     Observed.to_option hero.tool_calls_24h, Observed.to_option hero.p95_latency_ms
   in
-  let idle : Wire_runtime.tool_series_summary =
+  let idle : Wire_tool_series.summary =
     { ts_summary with total_calls = 0; total_failures = 0; p95_ms = None;
       failure_classes = { ts_summary.failure_classes with unclassified = 0 };
       series = { ts with buckets = [ { start_unix = 1795250000.; activity = Series_idle } ] } }
@@ -24808,13 +24808,13 @@ let test_layer2_pane_scroll_nav_wayfinding () =
   let buckets =
     List.init 40 (fun i ->
         {
-          Wire_runtime.start_unix = 1_795_200_000.0 +. float_of_int (i * 3600);
+          Wire_tool_series.start_unix = 1_795_200_000.0 +. float_of_int (i * 3600);
           activity =
-            Wire_runtime.Series_active
+            Wire_tool_series.Series_active
               { calls = i + 1; failures = 0; deferred = 0; p95_ms = 12.0 };
         })
   in
-  let summary : Wire_runtime.tool_series_summary =
+  let summary : Wire_tool_series.summary =
     {
       tool_filter = None;
       total_calls = 820;

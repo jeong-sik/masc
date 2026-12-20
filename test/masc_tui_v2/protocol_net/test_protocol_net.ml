@@ -3966,23 +3966,6 @@ let test_v25_data_pipeline_decoders () =
   in
   Alcotest.(check (option (float 0.1))) "runtime_metrics fleet cache hit = 92.0"
     (Some 92.0) (Observed.to_option rm_ready.fleet_cache_hit_pct);
-  (* 3. live 8935 tool_series *)
-  let live_tool_series =
-    expect_ok "live 8935 tool_series shape"
-      (Wire_runtime.decode_tool_series
-         (parse_json
-            {|{
-              "generated_at": 1795254000.0,
-              "bucket": "hour",
-              "utc_offset_min": 540,
-              "series": [
-                { "start": 1795250000.0, "call_count": 0, "failure_count": 0, "p95_ms": 0.0 },
-                { "start": 1795253600.0, "call_count": 25, "failure_count": 1, "p95_ms": 480.0 }
-              ]
-            }|}))
-  in
-  Alcotest.(check int) "2 live tool_series buckets" 2
-    (List.length live_tool_series.buckets);
   (* 4. Two accounts that read the same are told apart by where their
      credential lives, and a key file shows only its file name. *)
   let mk_acct scope_id pids : Wire_runtime.account_usage =

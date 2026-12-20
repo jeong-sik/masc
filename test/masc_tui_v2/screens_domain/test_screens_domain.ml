@@ -1026,7 +1026,7 @@ let make_rich_model ~lang ~cols ~rows =
       limitations = [];
     }
   in
-  let tool_series : Wire_runtime.tool_series =
+  let tool_series : Wire_tool_series.series =
     {
       generated_at_unix = now_unix;
       bucket_width = `Hour;
@@ -1034,10 +1034,10 @@ let make_rich_model ~lang ~cols ~rows =
       buckets =
         List.init 24 (fun i ->
             {
-              Wire_runtime.start_unix =
+              Wire_tool_series.start_unix =
                 now_unix -. (float_of_int (24 - i) *. 3600.0);
               activity =
-                Wire_runtime.Series_active
+                Wire_tool_series.Series_active
                   {
                     calls = 120 + (i * 5);
                     failures = i mod 4;

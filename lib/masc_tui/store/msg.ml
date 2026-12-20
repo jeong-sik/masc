@@ -640,7 +640,7 @@ type http_reply =
   | Reply_tool_series of {
       query : Tool_usage.request;
       started_at : Clock.Mono.t;
-      result : (Wire_runtime.tool_series_summary, http_error) result;
+      result : (Wire_tool_series.summary, http_error) result;
     }
   | Reply_tools_dashboard of {
       keeper : string option;
@@ -1006,7 +1006,7 @@ type sse_event =
   | Sse_fleet of Wire_fleet.fleet_stream_event
   | Sse_log_frame of Wire_infra.system_log_frame
   | Sse_models_metrics_snapshot of Wire_runtime.models_metrics_snapshot
-  | Sse_tool_series of Wire_runtime.tool_series_summary
+  | Sse_tool_series of Wire_tool_series.summary
   | Sse_machine_publication of
       Wire_machine_stream.subscription * Wire_machine_stream.publication
 

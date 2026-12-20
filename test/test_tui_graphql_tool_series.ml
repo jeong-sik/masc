@@ -1,22 +1,11 @@
-(** TUI GraphQL [Query.toolSeries] contract test.
-
-    Runs the queries generated from
-    [lib/masc_tui/protocol/tool_series_graphql/tool_series_graphql.atd] and
-    [lib/masc_tui/protocol/tool_series_summary_graphql/tool_series_summary_graphql.atd]
-    against the live [Masc.Graphql_api.handle_query] and decodes the server's
-    answers through [Masc_tui_protocol.Wire_runtime.decode_tool_series_chart]
-    and [Masc_tui_protocol.Wire_runtime.decode_tool_series_summary_graphql]. A
-    field an ATD selects that the schema does not have fails the live case. The
-    width, span, and optional tool filter reach the server's reader as the TUI
-    wrote them, and the bucket and summary rules the TUI relies on hold on both
-    paths. *)
+(** Run the generated toolSeries GET through the server schema. Check
+    the same calls through the stream encoder and verify that the chart,
+    window totals and all failure classes agree. *)
 
 module Graphql_api = Masc.Graphql_api
 module Workspace = Masc.Workspace
 module Series = Tool_metrics_series
-module Wire_runtime = Masc_tui_protocol.Wire_runtime
-module Series_query = Masc_tui_protocol.Tool_series_graphql_query
-module Summary_query = Masc_tui_protocol.Tool_series_summary_graphql_query
+module Wire = Masc_tui_protocol.Wire_tool_series
 
 let temp_dir () =
   let dir = Filename.temp_file "test_tui_graphql_tool_series_" "" in
@@ -119,27 +108,6 @@ let summary_series =
 
 (* Runs the generated query against the live server and returns the raw answer
    and what the reader was asked. *)
-let ask ~bucket ~since_hours =
-  with_workspace @@ fun ~config ->
-  let saw = ref [] in
-  let reader ~since_hours ~width ?utc_offset_min ?tool_name () =
-    saw := ((since_hours, width), (utc_offset_min, tool_name)) :: !saw;
-    Ok series
-  in
-  let resp =
-    Graphql_api.handle_query ~config
-      ~caller:(Masc_test_deps.operator_caller ())
-      ~tool_series:reader ~allow_mutations:false
-      ~variables_json:
-        (`Assoc [ ("bucket", `String bucket); ("sinceHours", `Int since_hours) ])
-      ~query:Series_query.compact_query ()
-  in
-  (match resp.status with
-   | `OK -> ()
-   | `Bad_request ->
-       Alcotest.failf "expected HTTP 200 OK, got 400: %s" resp.body);
-  (Yojson.Safe.from_string resp.body, List.rev !saw)
-
 let ask_path ~fixture path =
   let uri = Uri.of_string path in
   let query =
@@ -180,15 +148,9 @@ let saw_t =
          (pair (float 0.0) (testable width_pp ( = )))
          (pair (option int) (option string))))
 
-let decode_ok ~bucket_width label json =
-  match Wire_runtime.decode_tool_series_chart ~bucket_width json with
-  | Ok s -> s
-  | Error msg ->
-      Alcotest.failf "%s: decode_tool_series_chart failed: %s" label msg
-
 let decode_summary_ok ~bucket_width ?tool_filter label json =
   match
-    Wire_runtime.decode_tool_series_summary_graphql ~bucket_width ?tool_filter
+    Wire.decode_graphql ~bucket_width ?tool_filter
       json
   with
   | Ok s -> s
@@ -197,77 +159,30 @@ let decode_summary_ok ~bucket_width ?tool_filter label json =
         msg
 
 let test_query_fits_get_budget () =
-  let path = Wire_runtime.tool_series_path ~bucket:`Hour ~since_hours:24 in
-  Alcotest.(check bool) "tool_series_path uses GET /graphql?query=" true
-    (String.starts_with ~prefix:"/graphql?query=" path);
-  Alcotest.(check bool) "tool_series_path well under the 7500-char GET limit"
-    true
-    (String.length path < 7500);
-  Alcotest.(check string) "operation_name" "TuiToolSeriesQuery"
-    Series_query.operation_name;
-  Alcotest.(check bool) "an hour and a day are different paths" true
-    (path <> Wire_runtime.tool_series_path ~bucket:`Day ~since_hours:24);
-  Alcotest.(check string) "a span under one hour is read as one"
-    (Wire_runtime.tool_series_path ~bucket:`Hour ~since_hours:1)
-    (Wire_runtime.tool_series_path ~bucket:`Hour ~since_hours:0);
   let filtered_all =
-    Wire_runtime.tool_series_filtered_path ~bucket:`Hour ~since_hours:24 ()
+    Wire.path ~bucket:`Hour ~since_hours:24 ()
   in
   let filtered_tool =
-    Wire_runtime.tool_series_filtered_path ~bucket:`Hour ~since_hours:24
+    Wire.path ~bucket:`Hour ~since_hours:24
       ~tool:"tool_execute" ()
   in
-  Alcotest.(check bool) "tool_series_filtered_path uses GET /graphql?query=" true
+  Alcotest.(check bool) "tool series path uses GET /graphql?query=" true
     (String.starts_with ~prefix:"/graphql?query=" filtered_all
      && String.starts_with ~prefix:"/graphql?query=" filtered_tool);
   Alcotest.(check bool)
-    "tool_series_filtered_path well under the 7500-char GET limit" true
+    "tool series path under the 7500-char GET limit" true
     (String.length filtered_all < 7500 && String.length filtered_tool < 7500);
-  Alcotest.(check string) "summary operation_name" "TuiToolSeriesSummaryQuery"
-    Summary_query.operation_name;
-  Alcotest.(check bool) "chart and summary paths differ even without a tool" true
-    (path <> filtered_all);
   Alcotest.(check bool) "filtered and unfiltered summary paths differ" true
     (filtered_all <> filtered_tool);
   Alcotest.(check string) "tool filter whitespace is trimmed" filtered_tool
-    (Wire_runtime.tool_series_filtered_path ~bucket:`Hour ~since_hours:24
+    (Wire.path ~bucket:`Hour ~since_hours:24
        ~tool:"  tool_execute  " ());
   Alcotest.(check string) "blank tool filter omits toolName" filtered_all
-    (Wire_runtime.tool_series_filtered_path ~bucket:`Hour ~since_hours:24
+    (Wire.path ~bucket:`Hour ~since_hours:24
        ~tool:"   " ());
   Alcotest.(check string) "summary span under one hour is read as one"
-    (Wire_runtime.tool_series_filtered_path ~bucket:`Hour ~since_hours:1 ())
-    (Wire_runtime.tool_series_filtered_path ~bucket:`Hour ~since_hours:0 ())
-
-let test_live_roundtrip_via_atdgen () =
-  let json, saw = ask ~bucket:"HOUR" ~since_hours:24 in
-  Alcotest.check saw_t "the reader is asked for what the TUI wrote"
-    [ ((24.0, Series.Hour), (None, None)) ] saw;
-  let s = decode_ok ~bucket_width:`Hour "hour" json in
-  Alcotest.(check (float 0.0)) "generated_at is the end of the window" until
-    s.generated_at_unix;
-  Alcotest.(check int) "the offset is 0" 0 s.utc_offset_min;
-  Alcotest.(check bool) "the width is the one asked for" true
-    (s.bucket_width = `Hour);
-  Alcotest.(check (list (float 0.0))) "one bucket per hour, oldest first"
-    [ since; since +. hour; since +. (2.0 *. hour) ]
-    (List.map (fun (b : Wire_runtime.tool_series_bucket) -> b.start_unix) s.buckets);
-  (match List.map (fun (b : Wire_runtime.tool_series_bucket) -> b.activity) s.buckets with
-   | [ Wire_runtime.Series_active a; Wire_runtime.Series_active d; Wire_runtime.Series_idle ]
-     ->
-       Alcotest.(check (list int)) "the first bucket's counts" [ 3; 1; 0 ]
-         [ a.calls; a.failures; a.deferred ];
-       Alcotest.(check (float 0.0)) "its p95 is the slowest of three" 300.0 a.p95_ms;
-       Alcotest.(check (list int)) "the second bucket's counts" [ 1; 0; 1 ]
-         [ d.calls; d.failures; d.deferred ];
-       Alcotest.(check (float 0.0)) "its p95" 50.0 d.p95_ms
-   | _ -> Alcotest.fail "expected active, active and idle buckets");
-  let json, saw = ask ~bucket:"DAY" ~since_hours:168 in
-  Alcotest.check saw_t "a day and a week reach the reader"
-    [ ((168.0, Series.Day), (None, None)) ] saw;
-  let s = decode_ok ~bucket_width:`Day "day" json in
-  Alcotest.(check bool) "the width is the one asked for, a day" true
-    (s.bucket_width = `Day)
+    (Wire.path ~bucket:`Hour ~since_hours:1 ())
+    (Wire.path ~bucket:`Hour ~since_hours:0 ())
 
 let test_filtered_tool_series_args_and_totals () =
   with_workspace @@ fun ~config ->
@@ -336,15 +251,24 @@ let bucket ~calls ~failures ~deferred ~p95 =
     {|{"start":1789992000.0,"callCount":%d,"failureCount":%d,"deferredCount":%d,"p95Ms":%s}|}
     calls failures deferred p95
 
+let summary_answer ?(total =
+    {|{"callCount":2,"failureCount":1,"failureClasses":{"dependencyUnavailable":0,"policyRejection":0,"runtimeFailure":1,"workflowRejection":0,"operatorCancelled":0},"failureUnclassifiedCount":0,"deferredCount":0,"p50Ms":10.0,"p95Ms":12.5}|})
+    ~buckets () =
+  Yojson.Safe.from_string
+    (Printf.sprintf
+       {|{"data":{"toolSeries":{"generatedAt":1790002800.0,"total":%s,"buckets":[%s]}}}|}
+       total buckets)
+
 let test_unreadable_answers_are_errors () =
+  let answer_with_total ~buckets = summary_answer ~buckets () in
   let is_error label json =
-    match Wire_runtime.decode_tool_series_chart ~bucket_width:`Hour json with
+    match Wire.decode_graphql ~bucket_width:`Hour json with
     | Error _ -> ()
     | Ok _ -> Alcotest.failf "%s: expected an error" label
   in
   (match
-     Wire_runtime.decode_tool_series_chart ~bucket_width:`Hour
-       (answer ~buckets:(bucket ~calls:2 ~failures:1 ~deferred:0 ~p95:"12.5"))
+     Wire.decode_graphql ~bucket_width:`Hour
+       (answer_with_total ~buckets:(bucket ~calls:2 ~failures:1 ~deferred:0 ~p95:"12.5"))
    with
    | Ok _ -> ()
    | Error msg -> Alcotest.failf "the baseline answer must decode: %s" msg);
@@ -352,31 +276,31 @@ let test_unreadable_answers_are_errors () =
     (Yojson.Safe.from_string
        {|{"errors":[{"message":"Tool series reader is not configured"}],"data":null}|});
   is_error "no toolSeries" (Yojson.Safe.from_string {|{"data":{}}|});
-  is_error "no buckets" (answer ~buckets:"");
+  is_error "no buckets" (answer_with_total ~buckets:"");
   is_error "a call without a p95"
-    (answer ~buckets:(bucket ~calls:2 ~failures:0 ~deferred:0 ~p95:"null"));
+    (answer_with_total ~buckets:(bucket ~calls:2 ~failures:0 ~deferred:0 ~p95:"null"));
   is_error "a p95 in a bucket with no calls"
-    (answer ~buckets:(bucket ~calls:0 ~failures:0 ~deferred:0 ~p95:"3.5"));
+    (answer_with_total ~buckets:(bucket ~calls:0 ~failures:0 ~deferred:0 ~p95:"3.5"));
   is_error "a failure in a bucket with no calls"
-    (answer ~buckets:(bucket ~calls:0 ~failures:1 ~deferred:0 ~p95:"null"));
+    (answer_with_total ~buckets:(bucket ~calls:0 ~failures:1 ~deferred:0 ~p95:"null"));
   is_error "more failed and deferred calls than calls"
-    (answer ~buckets:(bucket ~calls:2 ~failures:2 ~deferred:1 ~p95:"1.0"));
+    (answer_with_total ~buckets:(bucket ~calls:2 ~failures:2 ~deferred:1 ~p95:"1.0"));
   is_error "a negative failure count under a positive call count"
-    (answer ~buckets:(bucket ~calls:2 ~failures:(-1) ~deferred:0 ~p95:"1.0"));
+    (answer_with_total ~buckets:(bucket ~calls:2 ~failures:(-1) ~deferred:0 ~p95:"1.0"));
   is_error "a quoted call count"
-    (answer
+    (answer_with_total
        ~buckets:
          {|{"start":1.0,"callCount":"2","failureCount":0,"deferredCount":0,"p95Ms":1.0}|});
   is_error "a quoted deferred count"
-    (answer
+    (answer_with_total
        ~buckets:
          {|{"start":1.0,"callCount":2,"failureCount":0,"deferredCount":"1","p95Ms":1.0}|});
   is_error "a quoted p95"
-    (answer ~buckets:(bucket ~calls:2 ~failures:0 ~deferred:0 ~p95:{|"12.5"|}));
+    (answer_with_total ~buckets:(bucket ~calls:2 ~failures:0 ~deferred:0 ~p95:{|"12.5"|}));
   is_error "a quoted NaN p95"
-    (answer ~buckets:(bucket ~calls:2 ~failures:0 ~deferred:0 ~p95:{|"NaN"|}));
+    (answer_with_total ~buckets:(bucket ~calls:2 ~failures:0 ~deferred:0 ~p95:{|"NaN"|}));
   is_error "a quoted start"
-    (answer
+    (answer_with_total
        ~buckets:
          {|{"start":"1.0","callCount":2,"failureCount":0,"deferredCount":0,"p95Ms":1.0}|});
   is_error "a quoted generatedAt"
@@ -385,17 +309,19 @@ let test_unreadable_answers_are_errors () =
           {|{"data":{"toolSeries":{"generatedAt":"1790002800.0","buckets":[%s]}}}|}
           (bucket ~calls:2 ~failures:0 ~deferred:0 ~p95:"1.0")));
   is_error "a count missing"
-    (answer
+    (answer_with_total
        ~buckets:{|{"start":1.0,"callCount":2,"failureCount":0,"p95Ms":1.0}|})
 
 let test_summary_live_roundtrip_via_atdgen () =
   let unfiltered_path =
-    Wire_runtime.tool_series_filtered_path ~bucket:`Hour ~since_hours:24 ()
+    Wire.path ~bucket:`Hour ~since_hours:24 ()
   in
   let json, saw = ask_path ~fixture:summary_series unfiltered_path in
   Alcotest.check saw_t "unfiltered summary omits toolName"
     [ ((24.0, Series.Hour), (None, None)) ] saw;
   let summary = decode_summary_ok ~bucket_width:`Hour "unfiltered" json in
+  let streamed = Series.to_json ~generated_at:until summary_series |> Wire.decode_stream |> ok in
+  Alcotest.(check bool) "the same measurement survives both transports" true (summary = streamed);
   Alcotest.(check (option string)) "no tool filter" None summary.tool_filter;
   Alcotest.(check int) "total_calls" 25 summary.total_calls;
   Alcotest.(check int) "total_failures" 21 summary.total_failures;
@@ -421,10 +347,10 @@ let test_summary_live_roundtrip_via_atdgen () =
     (summary.series.bucket_width = `Hour);
   (match
      List.map
-       (fun (b : Wire_runtime.tool_series_bucket) -> b.activity)
+       (fun (b : Wire.bucket) -> b.activity)
        summary.series.buckets
    with
-   | [ Wire_runtime.Series_active a; Wire_runtime.Series_active d; Wire_runtime.Series_idle ]
+   | [ Wire.Series_active a; Wire.Series_active d; Wire.Series_idle ]
      ->
        Alcotest.(check (list int)) "first bucket counts" [ 22; 21; 0 ]
          [ a.calls; a.failures; a.deferred ];
@@ -434,7 +360,7 @@ let test_summary_live_roundtrip_via_atdgen () =
        Alcotest.(check (float 0.0)) "second bucket p95" 250.0 d.p95_ms
    | _ -> Alcotest.fail "expected active, active and idle buckets");
   let filtered_path =
-    Wire_runtime.tool_series_filtered_path ~bucket:`Day ~since_hours:168
+    Wire.path ~bucket:`Day ~since_hours:168
       ~tool:"  tool_execute  " ()
   in
   let json, saw = ask_path ~fixture:summary_series filtered_path in
@@ -454,25 +380,17 @@ let test_summary_live_roundtrip_via_atdgen () =
   Alcotest.(check (option string)) "blank tool_filter normalizes to None" None
     blank.tool_filter
 
-let summary_answer ?(total =
-    {|{"callCount":2,"failureCount":1,"failureClasses":{"dependencyUnavailable":0,"policyRejection":0,"runtimeFailure":1,"workflowRejection":0,"operatorCancelled":0},"failureUnclassifiedCount":0,"deferredCount":0,"p50Ms":10.0,"p95Ms":12.5}|})
-    ~buckets () =
-  Yojson.Safe.from_string
-    (Printf.sprintf
-       {|{"data":{"toolSeries":{"generatedAt":1790002800.0,"total":%s,"buckets":[%s]}}}|}
-       total buckets)
-
 let test_unreadable_summary_answers_are_errors () =
   let base_bucket = bucket ~calls:2 ~failures:1 ~deferred:0 ~p95:"12.5" in
   let is_error label json =
     match
-      Wire_runtime.decode_tool_series_summary_graphql ~bucket_width:`Hour json
+      Wire.decode_graphql ~bucket_width:`Hour json
     with
     | Error _ -> ()
     | Ok _ -> Alcotest.failf "%s: expected an error" label
   in
   (match
-     Wire_runtime.decode_tool_series_summary_graphql ~bucket_width:`Hour
+     Wire.decode_graphql ~bucket_width:`Hour
        (summary_answer ~buckets:base_bucket ())
    with
    | Ok _ -> ()
@@ -541,13 +459,47 @@ let test_unreadable_summary_answers_are_errors () =
     (summary_answer
        ~buckets:(bucket ~calls:2 ~failures:0 ~deferred:0 ~p95:"null") ())
 
+let test_shared_series_contract () =
+  let replace key value = function
+    | `Assoc fields -> `Assoc ((key, value) :: List.remove_assoc key fields)
+    | _ -> Alcotest.fail "expected an object"
+  in
+  let body = Series.to_json ~generated_at:until summary_series in
+  let total = Yojson.Safe.Util.member "total" body in
+  let reject label field value =
+    let t = replace field value total in
+    Alcotest.(check bool) label true
+      (Result.is_error (Wire.decode_stream (replace "total" t body)))
+  in
+  Alcotest.(check bool) "cannot estimate total p95 from buckets" true
+    (Result.is_error (Wire.decode_stream (replace "total" `Null body)));
+  reject "no silent zero on negative totals" "call_count" (`Int (-7));
+  reject "no silent zero on a wrong type" "deferred_count" (`String "3");
+  reject "every failure has a class or is unclassified" "failure_unclassified_count" (`Int 0);
+  reject "ordered percentiles" "p50_ms" (`Float 300.);
+  reject "active total without p95" "p95_ms" `Null;
+  reject "missing breakdown" "failure_classes" `Null;
+  reject "excess count cannot wrap" "failure_unclassified_count" (`Int max_int);
+  let reject_bucket label data =
+    Alcotest.(check bool) label true
+      (Result.is_error (Wire.decode_graphql ~bucket_width:`Hour (summary_answer ~buckets:data ())))
+  in
+  reject_bucket "bucket calls exceed total"
+    (bucket ~calls:8 ~failures:1 ~deferred:0 ~p95:"12.5");
+  reject_bucket "bucket coverage is incomplete"
+    (bucket ~calls:1 ~failures:1 ~deferred:0 ~p95:"12.5");
+  reject_bucket "different deferred total"
+    (bucket ~calls:2 ~failures:1 ~deferred:1 ~p95:"12.5");
+  reject_bucket "overflowing counts"
+    (bucket ~calls:2 ~failures:max_int ~deferred:3 ~p95:"12.5")
+
 let () =
   Alcotest.run "TUI GraphQL tool series"
     [ ( "contract"
       , [ Alcotest.test_case "the query fits the GET budget" `Quick
             test_query_fits_get_budget
-        ; Alcotest.test_case "the server's answer decodes through atdgen" `Quick
-            test_live_roundtrip_via_atdgen
+        ; Alcotest.test_case "the stream and GraphQL enforce the same totals" `Quick
+            test_shared_series_contract
         ; Alcotest.test_case
             "filtered summary path and answer decode through atdgen" `Quick
             test_summary_live_roundtrip_via_atdgen

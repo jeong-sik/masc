@@ -12,7 +12,7 @@ let initial () =
   { m with nav = { m.nav with workspace = Nav.Runtime }
   ; runtime = Runtime_store.set_tab Nav.Runtime_tools_usage m.runtime }
 
-let summary ?tool ?(width = `Hour) ?(generated = 7200.) calls : Wire_runtime.tool_series_summary =
+let summary ?tool ?(width = `Hour) ?(generated = 7200.) calls : Wire_tool_series.summary =
   { tool_filter = tool; total_calls = calls; total_failures = 0; total_deferred = 0
   ; p50_ms = Some 7.; p95_ms = Some 30.
   ; failure_classes = { dependency_unavailable = 0; policy_rejection = 0;
@@ -36,7 +36,7 @@ let cycle (m : Model.t) = { m with runtime = Runtime_store.cycle_tools_window m.
 
 let check_calls label expected (slot : Tool_usage.slot) =
   Alcotest.(check (option int)) label expected
-    (Option.map (fun (s : Wire_runtime.tool_series_summary) -> s.total_calls)
+    (Option.map (fun (s : Wire_tool_series.summary) -> s.total_calls)
        (Observed.to_option slot))
 
 let test_windows () =

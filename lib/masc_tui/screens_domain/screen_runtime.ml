@@ -3993,7 +3993,7 @@ let format_bucket_ts ~tz_offset_sec ~bucket_width ts_unix =
 
 let draw_tool_series_analytics ~table_focused ~grid ~cache
     ~(rect : Rect.t) ~(theme : Theme.t) ~bp ~(model : Model.t)
-    ~(summary : Wire_runtime.tool_series_summary) =
+    ~(summary : Wire_tool_series.summary) =
   let lang = model.lang in
   let rt = model.runtime in
   let series = summary.series in
@@ -4055,10 +4055,10 @@ let draw_tool_series_analytics ~table_focused ~grid ~cache
     let mk_samples extract =
       Array.of_list
         (List.map
-           (fun (b : Wire_runtime.tool_series_bucket) ->
+           (fun (b : Wire_tool_series.bucket) ->
              match b.activity with
-             | Wire_runtime.Series_idle -> Chart.Series.Zero
-             | Wire_runtime.Series_active { calls; failures; deferred; p95_ms } ->
+             | Wire_tool_series.Series_idle -> Chart.Series.Zero
+             | Wire_tool_series.Series_active { calls; failures; deferred; p95_ms } ->
                  let v = extract ~calls ~failures ~deferred ~p95_ms in
                  if v <= 0.0 then Chart.Series.Zero else Chart.Series.Value v)
            buckets)
@@ -4154,10 +4154,10 @@ let draw_tool_series_analytics ~table_focused ~grid ~cache
     let newest_first = List.rev buckets in
     let max_calls =
       List.fold_left
-        (fun acc (b : Wire_runtime.tool_series_bucket) ->
+        (fun acc (b : Wire_tool_series.bucket) ->
           match b.activity with
-          | Wire_runtime.Series_idle -> acc
-          | Wire_runtime.Series_active { calls; _ } -> Int.max acc calls)
+          | Wire_tool_series.Series_idle -> acc
+          | Wire_tool_series.Series_active { calls; _ } -> Int.max acc calls)
         1 newest_first
     in
     let bucket_hdr =
@@ -4225,16 +4225,16 @@ let draw_tool_series_analytics ~table_focused ~grid ~cache
     in
     let rows =
       List.mapi
-        (fun idx (b : Wire_runtime.tool_series_bucket) ->
+        (fun idx (b : Wire_tool_series.bucket) ->
           let ts_s =
             format_bucket_ts ~tz_offset_sec:model.tz_offset_sec
               ~bucket_width:series.bucket_width b.start_unix
           in
           let c, f, p95_s, fp_s, fp_fg, ratio =
             match b.activity with
-            | Wire_runtime.Series_idle ->
+            | Wire_tool_series.Series_idle ->
                 ("0", "0", "—", "0.0%", Some (Color.of_rgb theme.text_muted), 0.0)
-            | Wire_runtime.Series_active { calls; failures; p95_ms; _ } ->
+            | Wire_tool_series.Series_active { calls; failures; p95_ms; _ } ->
                 let fp =
                   if calls > 0 then
                     float_of_int failures /. float_of_int calls *. 100.0

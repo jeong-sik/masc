@@ -19,6 +19,10 @@ val wrap_graphql_data : Yojson.Safe.t -> Yojson.Safe.t
 (** Wrap an [atdgen]-serialized GraphQL [data] JSON value in a top-level
     [{"data": ...}] envelope after {!denormalize_unions}. *)
 
+val extract_data : Yojson.Safe.t -> (Yojson.Safe.t, string) result
+(** Check the GraphQL envelope and return the data object directly for
+    queries that select no unions. *)
+
 val extract_normalized_data : Yojson.Safe.t -> (Yojson.Safe.t, string) result
 (** Validate a top-level GraphQL response envelope. Fails closed when [errors]
     is non-empty or malformed, or when [data] is missing or not a JSON object.

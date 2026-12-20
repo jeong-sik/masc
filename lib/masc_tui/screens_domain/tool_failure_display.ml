@@ -4,10 +4,10 @@ open Masc_tui_ui
 
 type t = {
   failures : int;
-  classes : Wire_runtime.tool_series_failure_classes;
+  classes : Wire_tool_series.failure_classes;
 }
 
-let of_series (s : Wire_runtime.tool_series_summary) =
+let of_series (s : Wire_tool_series.summary) =
   { failures = s.total_failures; classes = s.failure_classes }
 
 let of_sandbox (m : Wire_infra.tool_metrics_24h) =

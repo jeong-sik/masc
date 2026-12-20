@@ -5018,7 +5018,7 @@ let pulse_hero_metrics_with ?company_count ?scorecard m =
     | None -> Fleet_store.company_count m.fleet
   in
   let daily = Runtime_store.daily_tool_usage m.runtime in
-  let tool_calls_24h = Observed.map (fun (s : Wire_runtime.tool_series_summary) -> s.total_calls) daily in
+  let tool_calls_24h = Observed.map (fun (s : Wire_tool_series.summary) -> s.total_calls) daily in
   let from_daily f =
     Observed.bind daily (fun summary ->
       match f summary with

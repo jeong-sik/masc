@@ -54,14 +54,6 @@ val models_metrics_stream_path : string
     server streams its 30-minute unbucketed aggregate, which cannot replace
     the chart's snapshot. *)
 val runtime_metrics_path : string
-val tool_series_path : bucket:[ `Hour | `Day ] -> since_hours:int -> string
-(** [GET /graphql] path of [Query.toolSeries] for the bucket chart: every tool,
-    the clock at offset 0, a span under one hour read as one. *)
-val tool_series_filtered_path :
-  bucket:[ `Hour | `Day ] -> since_hours:int -> ?tool:string -> unit -> string
-(** [GET /graphql] path of [Query.toolSeries] with window totals, failure
-    classes, and an optional trimmed [toolName] filter; the clock stays at
-    offset 0 and a span under one hour reads as one. *)
 val dashboard_tools_path : ?keeper:string -> unit -> string
 val tool_quality_path : window_hours:int -> string
 val keeper_waiting_inventory_path : keeper:string -> string
@@ -657,38 +649,6 @@ val decode_exact_lane_runs : Yojson.Safe.t -> (exact_lane_run list, string) resu
 
 (** {1 Tool Metrics, Connectors, Browser Lane & MCP Clients} *)
 
-type tool_series_activity =
-  | Series_idle
-  | Series_active of {
-      calls : int;
-      failures : int;
-      deferred : int;
-      p95_ms : float;
-    }
-
-type tool_series_bucket = {
-  start_unix : float;
-  activity : tool_series_activity;
-}
-
-type tool_series = {
-  generated_at_unix : float;
-  bucket_width : [ `Hour | `Day ];
-  utc_offset_min : int;
-  buckets : tool_series_bucket list;
-}
-
-val decode_tool_series : Yojson.Safe.t -> (tool_series, string) result
-(** Decode the REST series body, which the filtered read and the series stream
-    answer. *)
-
-val decode_tool_series_chart :
-  bucket_width:[ `Hour | `Day ] -> Yojson.Safe.t -> (tool_series, string) result
-(** Decode the answer of {!tool_series_path}. The answer names neither the
-    bucket width nor the clock offset, so the width is the one asked for and
-    the offset is 0. A bucket that counts a call without a p95, or more failed
-    or deferred calls than calls, is an error, as in the REST body. *)
-
 type tool_summary = {
   name : string;
   description : string option;
@@ -698,40 +658,6 @@ type tool_summary = {
           the tool nowhere (a hidden tool with no call). *)
   failure_rate_pct : float Observed.t;
 }
-
-type tool_series_failure_classes = {
-  dependency_unavailable : int;
-  policy_rejection : int;
-  runtime_failure : int;
-  workflow_rejection : int;
-  operator_cancelled : int;
-  unclassified : int;
-}
-
-type tool_series_summary = {
-  tool_filter : string option;
-  total_calls : int;
-  total_failures : int;
-  total_deferred : int;
-  p50_ms : float option;
-  p95_ms : float option;
-  failure_classes : tool_series_failure_classes;
-  series : tool_series;
-}
-
-val decode_tool_series_summary :
-  Yojson.Safe.t -> (tool_series_summary, string) result
-(** Decodes a REST/SSE tool-metrics series summary payload (used by the
-    [/api/v1/tool-metrics/series/stream] SSE stream). *)
-
-val decode_tool_series_summary_graphql :
-  bucket_width:[ `Hour | `Day ] ->
-  ?tool_filter:string ->
-  Yojson.Safe.t ->
-  (tool_series_summary, string) result
-(** Decodes a GraphQL [Query.toolSeries] summary response from
-    {!tool_series_filtered_path}, filling [bucket_width], offset [0], and the
-    trimmed [tool_filter] from the request. *)
 
 (** One tool row's reading of a field the server sends per tool. *)
 type 'a tool_field =

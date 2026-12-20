@@ -62,16 +62,18 @@ let first_error_message = function
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
       "GraphQL query returned an error"
 
-let extract_normalized_data (envelope : Yojson.Safe.t) =
+let extract_data (envelope : Yojson.Safe.t) =
   match envelope with
   | `Assoc fields -> (
       match List.assoc_opt "errors" fields with
       | Some (`List (first :: _)) -> Error (first_error_message first)
       | Some (`List []) | Some `Null | None -> (
           match List.assoc_opt "data" fields with
-          | Some (`Assoc _ as data) -> Ok (normalize_unions data)
+          | Some (`Assoc _ as data) -> Ok data
           | Some _ | None ->
               Error "GraphQL response must contain a JSON object 'data' field")
       | Some _ -> Error "GraphQL response 'errors' field must be an array")
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
       Error "GraphQL response envelope must be a JSON object"
+
+let extract_normalized_data envelope = Result.map normalize_unions (extract_data envelope)

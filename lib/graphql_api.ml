@@ -14270,7 +14270,6 @@ let tool_series_typ =
       ]
 
 (* The REST route reads the last 24 hours when no span is given. *)
-let tool_series_default_since_hours = 24
 
 (* The per-model inference metrics as [Model_inference_metrics.aggregate] holds
    them. Only the fields the TUI Models view reads are listed; the dashboard
@@ -19502,7 +19501,7 @@ let execution =
                      ~since_hours:
                        (Float.of_int
                           (Option.value since_hours
-                             ~default:tool_series_default_since_hours))
+                             ~default:Tool_metrics_series.default_since_hours))
                      ~width ?utc_offset_min ?tool_name ()
                    |> Result.map_error Gql_field_error.failed))
     ; Schema.io_field "modelsMetrics"

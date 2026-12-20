@@ -1,3 +1,4 @@
+module Api = Server_dashboard_http_agent_api
 module Stream = Server_tool_metrics_series_stream
 
 let event topic =
@@ -51,16 +52,17 @@ let test_native_snapshots_expire_rows_without_writes () =
       { since_hours = 1.0; width = Tool_metrics_series.Hour;
         utc_offset_min = 0; tool_name = Some "read" } in
     let get_ok = function Ok value -> value | Error error -> Alcotest.fail error in
+    let observe now = Api.tool_series_snapshot ~config ~request ~clock:(fun () -> now) |> get_ok in
+    let total snapshot = Yojson.Safe.Util.(snapshot.Api.json |> member "total"
+      |> member "call_count" |> to_int) in
+    Alcotest.(check int) "first REST read" 0 (total (observe now));
     Tool_metrics_store.insert ~masc_root:(Masc.Workspace.masc_dir config)
       ~result_bytes:0
       ~failure_class:None
       { record_id = "expires"; ts; tool_name = "read"; disposition = "completed";
         duration_ms = 2.0 } |> get_ok;
-    let observe now = Stream.read_snapshot ~config ~request ~now |> get_ok in
-    let total snapshot = Yojson.Safe.Util.(snapshot.Stream.json |> member "total"
-      |> member "call_count" |> to_int) in
     let before = observe now in
-    Alcotest.(check int) "native frame has committed row" 1 (total before);
+    Alcotest.(check int) "a commit is visible without a notice" 1 (total before);
     let at_cutoff = observe (Float.pred before.next_change_at) in
     Alcotest.(check int) "included at exact lower cutoff" 1 (total at_cutoff);
     let after = observe before.next_change_at in

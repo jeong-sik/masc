@@ -39,6 +39,9 @@ val string_of_width : width -> string
 (** Which part of the clock a series covers, and where its buckets start. *)
 type window
 
+val default_since_hours : int
+(** Without an explicit [sinceHours] or [since_hours] the query spans one day. *)
+
 val max_window_days : int
 (** The longest window {!window} accepts. *)
 

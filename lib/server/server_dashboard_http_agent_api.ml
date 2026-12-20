@@ -128,13 +128,8 @@ let signed_int_param ~name ~default = function
 
 (* [GET /api/v1/tool-metrics/series]: hourly or daily totals of the retained
    tool calls, for the charts on the Tools page. *)
-let tool_series_default_hours = 24.0
 let tool_series_max_tool_name_bytes = 128
 
-(* The cache key trims each value and reads an empty one as absent, while the
-   scan filters on the text as sent. A name with surrounding whitespace would
-   share a key with another request and match different rows, so such a name is
-   refused instead of trimmed. *)
 let tool_name_param = function
   | None -> Ok None
   | Some raw ->
@@ -183,7 +178,7 @@ let tool_series_request req =
   let* since_hours =
     positive_float_param
       ~name:"since_hours"
-      ~default:tool_series_default_hours
+      ~default:(Float.of_int Tool_metrics_series.default_since_hours)
       (Server_utils.query_param req "since_hours")
   in
   let* width =
@@ -205,51 +200,30 @@ let tool_series_request req =
   Ok request
 ;;
 
-exception Tool_series_failed of string
+type tool_series_snapshot = { json : Yojson.Safe.t; next_change_at : float }
 
-let tool_series_cache_key config request =
-  Server_dashboard_http_core_cache.tool_metrics_series_cache_key config
-    [ "since_hours", Some (string_of_float request.since_hours)
-    ; "bucket", Some (Tool_metrics_series.string_of_width request.width)
-    ; "utc_offset_min", Some (string_of_int request.utc_offset_min)
-    ; "tool", request.tool_name ]
+let observe_tool_series ~config ~request ~now =
+  let open Result.Syntax in
+  let* window = tool_series_window request ~until:now in
+  Tool_metrics_store.observe_series ~masc_root:(Workspace.masc_dir config)
+    ~window ?tool_name:request.tool_name ()
 ;;
 
-(* The scan reads up to a month of rows, about a second of CPU, so it runs on
-   the executor pool behind the same 30 s cache as the other live rollups.
-   A failed read raises, and the cache keeps nothing of it. *)
-let tool_series_http_json ~(config : Workspace.config) request : Yojson.Safe.t =
-  let cache_key = tool_series_cache_key config request in
-  Dashboard_cache.get_or_compute
-    cache_key
-    ~ttl:Server_dashboard_http_core_cache.live_cache_ttl_s
-    (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-       let until = Time_compat.now () in
-       match tool_series_window request ~until with
-       | Error detail -> raise (Tool_series_failed detail)
-       | Ok window ->
-         (match
-            Tool_metrics_store.read_series
-              ~masc_root:(Workspace.masc_dir config)
-              ~window
-              ?tool_name:request.tool_name
-              ()
-          with
-          | Error detail -> raise (Tool_series_failed detail)
-          | Ok series ->
-            Tool_metrics_series.to_json
-              ~generated_at:until
-              ?tool_name:request.tool_name
-              ~public_names:
-                Keeper_tool_descriptor_resolution.public_names_for_internal
-              series)))
+(* Keep the expensive scan in the pool. Only SQLite knows when a commit
+   changed the rows. Only the query knows when the moving window changes. *)
+let tool_series_snapshot ~config ~request ~clock =
+  Pool_work.submit (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
+    let open Result.Syntax in
+    let now = clock () in
+    let* observed = observe_tool_series ~config ~request ~now in
+    let json =
+      Tool_metrics_series.to_json ~generated_at:now ?tool_name:request.tool_name
+        ~public_names:Keeper_tool_descriptor_resolution.public_names_for_internal
+        observed.series
+    in
+    Ok { json; next_change_at = observed.next_change_at }))
 ;;
 
-(* The series [Query.toolSeries] reads, as the typed value [tool_series_http_json]
-   writes as JSON. An optional [tool_name] is validated and canonicalized through
-   [series_tool_filter], and [utc_offset_min] defaults to 0 before the window is
-   validated by [tool_series_window]. It does not go through the 30 s JSON cache:
-   the cache holds a JSON body, and this caller wants the value. *)
 let tool_series_view
     ~(config : Workspace.config)
     ~since_hours
@@ -262,16 +236,10 @@ let tool_series_view
   | Error detail -> Error detail
   | Ok tool_name ->
     let request = { since_hours; width; utc_offset_min; tool_name } in
-    Pool_work.submit
-      (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-         match tool_series_window request ~until:(Time_compat.now ()) with
-         | Error detail -> Error detail
-         | Ok window ->
-           Tool_metrics_store.read_series
-             ~masc_root:(Workspace.masc_dir config)
-             ~window
-             ?tool_name:request.tool_name
-             ()))
+    Pool_work.submit (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
+      let open Result.Syntax in
+      let* observed = observe_tool_series ~config ~request ~now:(Time_compat.now ()) in
+      Ok observed.series))
 ;;
 
 let tool_metrics_generation = Atomic.make 0
@@ -356,10 +324,11 @@ let add_agent_api_routes router =
              reqd
          | Ok request ->
            (match
-              tool_series_http_json ~config:(Mcp_server.workspace_config state) request
+              tool_series_snapshot ~config:(Mcp_server.workspace_config state)
+                ~request ~clock:Time_compat.now
             with
-            | json -> Http.Response.json_value ~compress:true ~request:req json reqd
-            | exception Tool_series_failed detail ->
+            | Ok { json; _ } -> Http.Response.json_value ~compress:true ~request:req json reqd
+            | Error detail ->
               Http.Response.json_value
                 ~status:`Internal_server_error
                 (`Assoc [ "error", `String detail ])

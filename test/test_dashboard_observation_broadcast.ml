@@ -44,26 +44,35 @@ let subscribe ~sw callback =
   Eio.Switch.on_release sw (fun () -> Sse.unsubscribe_external id)
 ;;
 
-let test_actual_leaf_commit_invalidates_before_notice () =
+let test_actual_leaf_commit_visible_on_notice () =
+  let module Api = Server_dashboard_http_agent_api in
   with_workspace (fun env state ->
     let config = Mcp_server.workspace_config state in
-    let key = Server_dashboard_http_core_cache.tool_metrics_series_cache_key
-        config ["tool", Some "isolated-observed-tool"] in
-    ignore (Dashboard_cache.get_or_compute key ~ttl:60.0
-      (Pool_work.cpu ~name:__FUNCTION__ (fun () -> `String "old series")));
-    let delivered = Eio.Stream.create 1 in
-    Eio.Switch.run (fun sw ->
-      subscribe ~sw (fun event ->
-        match observation event with
-        | Some { topic = `Tool_metrics; scope = `Workspace } ->
-            check bool "REST cache is retired before the consumer wakes" true
-              (Option.is_none (Dashboard_cache.peek key));
-            Eio.Stream.add delivered ()
-        | Some _ | None -> ());
-      Broadcast.install ~state ~sw ~mono_clock:(Eio.Stdenv.mono_clock env);
-      (* The real leaf writer has no dependency on this broadcaster. *)
-      Tool_metrics.clear ();
-      Eio.Stream.take delivered))
+    let tool_name = "isolated-observed-tool" in
+    let request : Api.tool_series_request =
+      { since_hours = 1.; width = Tool_metrics_series.Hour; utc_offset_min = 0; tool_name = Some tool_name }
+    in
+    let calls () =
+      match Api.tool_series_snapshot ~config ~request
+              ~clock:(fun () -> Float.succ (Time_compat.now ())) with
+      | Error detail -> fail detail
+      | Ok snapshot -> Yojson.Safe.Util.(snapshot.json |> member "total" |> member "call_count" |> to_int)
+    in
+    Fun.protect ~finally:Tool_metrics_persist.reset_for_testing (fun () ->
+      check int "the filtered window starts empty" 0 (calls ());
+      let delivered = Eio.Stream.create 1 in
+      Eio.Switch.run (fun sw ->
+        subscribe ~sw (fun event ->
+          match observation event with
+          | Some { topic = `Tool_metrics; scope = `Workspace } -> Eio.Stream.add delivered ()
+          | Some _ | None -> ());
+        Broadcast.install ~state ~sw ~mono_clock:(Eio.Stdenv.mono_clock env);
+        Tool_metrics_persist.enqueue ~base_path:config.base_path
+          (Tool_result.Completed
+             { retained_artifacts = []; content_blocks = None; tool_name
+             ; data = `Null; metadata = None; duration_ms = 1. });
+        Eio.Stream.take delivered;
+        check int "the consumer sees the committed call" 1 (calls ()))))
 ;;
 
 let test_blocked_fanout_preserves_writer_and_trailing_change () =
@@ -375,8 +384,8 @@ let test_roster_change_names_the_runtime_document () =
 
 let () = run "dashboard commit observation"
   ["production paths", [
-    test_case "leaf commit retires the dependent REST cache" `Quick
-      test_actual_leaf_commit_invalidates_before_notice;
+    test_case "leaf commit is visible when its notice arrives" `Quick
+      test_actual_leaf_commit_visible_on_notice;
     test_case "blocked fanout preserves writer and read debt" `Quick
       test_blocked_fanout_preserves_writer_and_trailing_change;
     test_case "real activity and sample commits wake their readers" `Quick

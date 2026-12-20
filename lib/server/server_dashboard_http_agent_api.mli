@@ -40,8 +40,7 @@ val tool_series_max_tool_name_bytes : int
 val tool_name_param : string option -> (string option, string) Result.t
 (** Read an absent [tool] filter as no filter, otherwise require 1 to
     {!tool_series_max_tool_name_bytes} bytes with no leading or trailing
-    whitespace. The response cache trims every value of a request, so a name
-    that trimming would change is refused instead of read as another name. *)
+    whitespace. A supplied filter is never silently dropped. *)
 
 val series_tool_filter : string option -> (string option, string) Result.t
 (** {!tool_name_param}, then the internal name of the tool. The store keys its
@@ -56,10 +55,16 @@ type tool_series_request = {
 }
 
 val tool_series_request : Httpun.Request.t -> (tool_series_request, string) result
-val tool_series_window :
-  tool_series_request -> until:float -> (Tool_metrics_series.window, string) result
-(** The REST reader and mounted series stream share query validation and
-    the exact sliding-window shape. *)
+
+type tool_series_snapshot = { json : Yojson.Safe.t; next_change_at : float }
+
+val tool_series_snapshot :
+  config:Masc.Workspace.config ->
+  request:tool_series_request ->
+  clock:(unit -> float) ->
+  (tool_series_snapshot, string) result
+(** The REST response and mounted stream share this observation. The pool
+    worker reads the clock once for the window, response and next deadline. *)
 
 val tool_series_view :
   config:Masc.Workspace.config ->
@@ -69,15 +74,8 @@ val tool_series_view :
   ?tool_name:string ->
   unit ->
   (Tool_metrics_series.t, string) result
-(** The series [Query.toolSeries] reads: optional viewer clock offset (defaults
-    to 0), optional tool filter validated and canonicalized as
-    {!series_tool_filter} does, and the window validated as
-    {!tool_series_window} does. It runs on the executor pool and bypasses the
-    30 s JSON cache that {!tool_series_cache_key} names. *)
-
-val tool_series_cache_key : Masc.Workspace.config -> tool_series_request -> string
-(** The REST read and native query deadline share this exact filtered key.
-    Writer invalidation still clears the whole workspace series family. *)
+(** [Query.toolSeries] uses the same window, filter and SQLite observation
+    as {!tool_series_snapshot}. Only the JSON transports encode the answer. *)
 
 val agent_activity_http_json :
   config:Masc.Workspace.config -> hours:float -> Yojson.Safe.t

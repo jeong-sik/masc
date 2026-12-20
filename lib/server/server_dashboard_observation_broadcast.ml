@@ -106,11 +106,7 @@ let install ~state ~sw ~mono_clock =
       let base_path = scope.Mcp_server.config.base_path in
       let publish payload =
         if is_current () then (
-          (* The series REST cache and native query reader share this exact
-             family. Drop all filtered windows before either consumer wakes. *)
-          if payload.Sse_event.Types.topic = `Tool_metrics
-          then Server_dashboard_http_core_cache.invalidate_tool_metrics_series ~base_path;
-          if payload.topic = `Activity || payload.topic = `Ide_events
+          if payload.Sse_event.Types.topic = `Activity || payload.topic = `Ide_events
           then Server_dashboard_http_core_cache.invalidate_ide_file_activity ~base_path;
           if payload.topic = `Activity then
             Dashboard_snapshot.invalidate_public_activity_events ~base_path;

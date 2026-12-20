@@ -519,6 +519,60 @@ note = "selected"
   Alcotest.(check string) "REST distinguishes catalog failure from a missing name"
     "catalog_unavailable" (member "binding_state" detail |> to_string)
 
+let observed_calls ?(max_callers = None) callers =
+  let module S = Tool_metrics_series in
+  let window = Result.get_ok
+      (S.window ~since:3600. ~until:90000. ~width:S.Hour ~utc_offset_min:0)
+  in
+  let builder = S.builder window in
+  List.iteri (fun i (caller, disposition) ->
+    S.add builder { ts = 4200.; caller; disposition; tool_name = "Execute"
+                  ; duration_ms = float_of_int i; result_bytes = None; failure_class = None }
+    |> Result.get_ok) callers;
+  S.finish ~max_callers builder
+;;
+
+let test_sandbox_usage () =
+  let open Sandbox_tool_metrics in
+  let open Tool_metrics_series in
+  let unavailable reason actual =
+    Alcotest.(check bool) "no made-up count" true (actual = Unobserved reason)
+  in
+  let measured coverage calls = function
+    | Unobserved _ -> Alcotest.fail "missing measurement"
+    | Measured measurement ->
+      Alcotest.(check bool) "attribution" true (measurement.coverage = coverage);
+      Alcotest.(check int) "observed calls" calls measurement.stats.call_count
+  in
+  List.iter (fun (read, reason) ->
+    let observation = source read in
+    List.iter (unavailable reason)
+      [fleet observation; keeper observation "a"; pool observation []; pool observation ["a"]])
+    [None, Not_requested; Some (Error "unavailable"), Read_failed];
+  let observation ?max_callers rows = source (Some (Ok (observed_calls ?max_callers rows))) in
+  let quiet = observation [] in
+  measured All_recorded 0 (fleet quiet);
+  measured All_recorded 0 (keeper quiet "a");
+  let rows = [ Some "a", Failed; Some "b", Completed; None, Deferred ] in
+  let partial = observation rows in
+  measured All_recorded 3 (fleet partial);
+  measured Attributed_only 1 (keeper partial "a");
+  measured Attributed_only 0 (keeper partial "c");
+  let group = pool partial ["b"; "a"; "a"] in
+  measured Attributed_only 2 group;
+  (match group with
+   | Measured { stats; _ } ->
+     Alcotest.(check bool) "pool preserves counts but cannot combine ranks" true
+       (stats.failure_count = 1 && stats.p50_ms = None && stats.p95_ms = None
+        && stats.max_ms = Some 1.)
+   | Unobserved _ -> Alcotest.fail "missing pool");
+  let limited = observation ~max_callers:(Some 1) rows in
+  measured All_recorded 3 (fleet limited);
+  measured Attributed_only 1 (keeper limited "a");
+  unavailable Caller_omitted (keeper limited "b");
+  unavailable Caller_omitted (pool limited ["a"; "b"])
+;;
+
 let sample_server_snapshot =
   let open Sandbox_fleet_types in
   let empty = Tool_metrics_series.empty_stat in
@@ -780,7 +834,10 @@ let test_server_reader_hook_states_and_selection () =
 
 let () =
   Alcotest.run "test_graphql_sandboxes"
-    [ ( "permissions_and_keeper_access"
+    [ ( "usage"
+      , [ Alcotest.test_case "availability, ownership and missing caller identity"
+            `Quick test_sandbox_usage ] )
+    ; ( "permissions_and_keeper_access"
       , [ Alcotest.test_case "field_permissions, CanAdmin, Sandbox_or_stop, PAT scopes"
             `Quick test_permissions_and_keeper_access_policy
         ] )

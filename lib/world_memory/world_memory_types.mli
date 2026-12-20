@@ -68,6 +68,10 @@ val proposals_of_provenance : provenance -> proposal list
     proposal's source ids, another Keeper becomes one more proposal. *)
 val add_proposal : provenance -> proposal -> provenance
 
+(** Check the same proposer cardinality and strict Keeper order on decoded
+    input and in-memory writes. The check does not reorder proposals. *)
+val validate_provenance : provenance -> (unit, string) result
+
 val provenance_to_json : provenance -> Yojson.Safe.t
 val provenance_of_json : Yojson.Safe.t -> (provenance, string) result
 

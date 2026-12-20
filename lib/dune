@@ -16,6 +16,7 @@
   librarian_history_effects
   librarian_history_inventory
   world_memory_history_check
+  world_memory_write
   keeper_mcp_image_preview
   keeper_raster_payload
   keeper_message_wire_value

@@ -431,7 +431,136 @@ let test_registration_order_is_not_the_clocks () = with_path (fun _ path ->
   check (list string) "by registration after a restart" ["first";"second";"third"]
     (ids (R.entries_in_registration_order (R.replay path))))
 
+let test_live_compaction_drops_evicted_and_preserves_running_and_retained () =
+  let module B = Run_registry_core.Make (struct include Payload let completed_retention = `Latest 2 end) in
+  with_path (fun _ path ->
+    let registry = B.replay path in
+    let register id started_at input =
+      B.register registry ~id ~started_at ~registration:input
+    in
+    let complete id output =
+      match B.complete registry ~id ~completion:output with
+      | `Completed -> ()
+      | `Unknown | `Persistence_failed _ -> fail "fixture completion was not persisted"
+    in
+    register "running-live" 1. (`String "in-flight");
+    register "old-1" 2. (`String "drop-1");
+    complete "old-1" (`String "out-old-1");
+    register "old-2" 3. (`String "drop-2");
+    complete "old-2" (`String "out-old-2");
+    register "kept-1" 4. (`String "keep-1");
+    complete "kept-1" (`String "out-kept-1");
+    register "kept-2" 5. (`String "keep-2");
+    complete "kept-2" (`String "out-kept-2");
+    (match B.compact_retained_log registry with
+     | Run_registry_core.Compacted -> ()
+     | _ -> fail "expected live compaction to rewrite evicted rows");
+    check int "compacted log stays private" 0o600 ((Unix.stat path).Unix.st_perm land 0o777);
+    let expected =
+      register_row_at "running-live" 1. (`String "in-flight")
+      ^ register_row_at "kept-1" 4. (`String "keep-1")
+      ^ complete_row "kept-1" (`String "out-kept-1")
+      ^ register_row_at "kept-2" 5. (`String "keep-2")
+      ^ complete_row "kept-2" (`String "out-kept-2")
+    in
+    check string "live compaction keeps running and retained rows verbatim"
+      expected (load path);
+    check bool "evicted old-1 absent" true (Option.is_none (B.get_metadata registry ~id:"old-1"));
+    check bool "evicted old-2 absent" true (Option.is_none (B.get_metadata registry ~id:"old-2"));
+    (match B.read_current_from_log registry ~id:"running-live" with
+     | Ok (Some { status = B.Running; registration; _ }) ->
+       check json "in-flight registration preserved" (`String "in-flight") registration
+     | _ -> fail "live compaction must not synthesize a restart completion");
+    (match B.compact_retained_log registry with
+     | Run_registry_core.Nothing_to_compact -> ()
+     | _ -> fail "second live compaction should be a no-op"))
+
+let test_live_compaction_preserves_retired_pairs () = with_path (fun _ path ->
+  let retired_rows =
+    register_row_at "retired-1" 1. (retired_reg "librarian_memory")
+    ^ complete_row "retired-1" (`String "retired-out")
+  in
+  let active_1_rows =
+    register_row_at "active-1" 2. (active_reg "a1")
+    ^ complete_row "active-1" (`String "out-1")
+  in
+  let active_2_rows =
+    register_row_at "active-2" 3. (active_reg "a2")
+    ^ complete_row "active-2" (`String "out-2")
+  in
+  write path (retired_rows ^ active_1_rows ^ active_2_rows);
+  let retained = RT.replay_with_retained_history path in
+  (match RT.compact_retained_log retained with
+   | Run_registry_core.Skipped_retained_history -> ()
+   | _ -> fail "replay_with_retained_history must refuse live compaction");
+  let registry = RT.replay path in
+  RT.register registry ~id:"active-3" ~started_at:4. ~registration:(active_reg "a3");
+  (match RT.complete registry ~id:"active-3" ~completion:(`String "out-3") with
+   | `Completed -> ()
+   | `Unknown | `Persistence_failed _ -> fail "fixture completion was not persisted");
+  (match RT.compact_retained_log registry with
+   | Run_registry_core.Compacted -> ()
+   | _ -> fail "expected live compaction to evict active-1 while preserving retired pair");
+  let active_3_rows =
+    register_row_at "active-3" 4. (active_reg "a3")
+    ^ complete_row "active-3" (`String "out-3")
+  in
+  check string "retired pair preserved verbatim beside retained active rows"
+    (retired_rows ^ active_2_rows ^ active_3_rows) (load path);
+  (match RT.compact_retained_log registry with
+   | Run_registry_core.Nothing_to_compact -> ()
+   | _ -> fail "already-compacted retired+active log should be a no-op"))
+
+let test_live_compaction_refuses_unsafe_states () =
+  let module B = Run_registry_core.Make (struct include Payload let completed_retention = `Latest 2 end) in
+  (match B.compact_retained_log (B.create ()) with
+   | Run_registry_core.Skipped_volatile -> ()
+   | _ -> fail "volatile store must skip live compaction");
+  with_path (fun _ path ->
+    let unbounded = R.replay path in
+    (match R.compact_retained_log unbounded with
+     | Run_registry_core.Skipped_unbounded_retention -> ()
+     | _ -> fail "unbounded retention store must skip live compaction");
+    write path (register_row "bad-start" `Null ^ "{broken}\n");
+    let bad_start = B.replay path in
+    let bad_start_bytes = load path in
+    (match B.compact_retained_log bad_start with
+     | Run_registry_core.Skipped_incomplete_startup report ->
+       check int "incomplete startup report preserved" 1 report.malformed_lines
+     | _ -> fail "incomplete startup must refuse live compaction");
+    check string "incomplete startup bytes untouched" bad_start_bytes (load path);
+    let clean_base =
+      register_row_at "a" 1. `Null ^ complete_row "a" `Null
+      ^ register_row_at "b" 2. `Null ^ complete_row "b" `Null
+    in
+    write path clean_base;
+    let registry = B.replay path in
+    let torn = clean_base ^ "{\"event\":\"reg" in
+    write path torn;
+    (match B.compact_retained_log registry with
+     | Run_registry_core.Skipped_unterminated_tail -> ()
+     | _ -> fail "unterminated tail must refuse live compaction");
+    check string "unterminated tail bytes untouched" torn (load path);
+    let malformed = clean_base ^ "{broken}\n" in
+    write path malformed;
+    (match B.compact_retained_log registry with
+     | Run_registry_core.Skipped_malformed _ -> ()
+     | _ -> fail "malformed row must refuse live compaction");
+    check string "malformed row bytes untouched" malformed (load path);
+    let orphan = clean_base ^ complete_row "missing-reg" `Null in
+    write path orphan;
+    (match B.compact_retained_log registry with
+     | Run_registry_core.Skipped_malformed _ -> ()
+     | _ -> fail "orphan completion must refuse live compaction");
+    check string "orphan completion bytes untouched" orphan (load path))
+
 let () = run "strict current registry disk observation" ["current history",[
+  test_case "live compaction drops evicted and preserves running and retained rows" `Quick
+    test_live_compaction_drops_evicted_and_preserves_running_and_retained;
+  test_case "live compaction preserves retired pairs and respects retained history" `Quick
+    test_live_compaction_preserves_retired_pairs;
+  test_case "live compaction refuses volatile, unbounded, incomplete, torn, and malformed logs" `Quick
+    test_live_compaction_refuses_unsafe_states;
   test_case "registration order is not the clock's" `Quick test_registration_order_is_not_the_clocks;
   test_case "startup orphan cannot disappear before strict publication" `Quick test_startup_orphan_cannot_be_compacted_away;
   test_case "retention eviction does not orphan a valid late terminal" `Quick test_retained_history_late_terminal_has_original_registration;

@@ -109,22 +109,48 @@ let test_downvote_no_event () =
   let events = Board_dispatch.get_karma_ledger ~reader:Masc_board_handlers.Board_access.Operator () in
   Alcotest.(check int) "downvote → no karma event" 0 (List.length events)
 
-(** {1 Self-upvotes do NOT produce karma} *)
+(** {1 Self-votes are rejected and replayed self-upvotes do NOT produce karma} *)
+
+let write_legacy_self_vote_row store ~target ~voter =
+  let row =
+    `Assoc
+      [ "target", `String target
+      ; "voter", `String voter
+      ; "direction", `String "up"
+      ; "ts", `Float (Time_compat.now ())
+      ]
+  in
+  let path = Board_votes.vote_log_path store in
+  Fs_compat.save_file path (Yojson.Safe.to_string row ^ "\n");
+  match Board.reload_votes store with
+  | Ok 1 -> ()
+  | Ok count -> Alcotest.failf "expected 1 reloaded vote row, got %d" count
+  | Error e -> Alcotest.fail (Board.show_board_error e)
 
 let test_self_post_upvote_no_karma () =
   let post = create_post_exn ~author:"alice" ~content:"self vote" in
   let pid = Board.Post_id.to_string post.id in
-  vote_exn ~voter:" alice " ~post_id:pid ~direction:Board.Up;
+  (match Board_dispatch.vote ~reader:Masc_board_handlers.Board_access.Operator ~voter:" alice " ~post_id:pid ~direction:Board.Up with
+   | Error (Board.Validation_error _) -> ()
+   | Error e -> Alcotest.fail (Board.show_board_error e)
+   | Ok _ -> Alcotest.fail "expected self post upvote to be rejected with Validation_error");
+  (match Board_dispatch.vote ~reader:Masc_board_handlers.Board_access.Operator ~voter:"alice" ~post_id:pid ~direction:Board.Down with
+   | Error (Board.Validation_error _) -> ()
+   | Error e -> Alcotest.fail (Board.show_board_error e)
+   | Ok _ -> Alcotest.fail "expected self post downvote to be rejected with Validation_error");
+  (match Board_dispatch.get_post ~reader:Masc_board_handlers.Board_access.Operator ~post_id:pid with
+   | Ok updated ->
+       Alcotest.(check int) "rejected self post upvote leaves votes_up at 0" 0 updated.votes_up;
+       Alcotest.(check int) "rejected self post downvote leaves votes_down at 0" 0 updated.votes_down
+   | Error e -> Alcotest.fail (Board.show_board_error e));
+  let store = Board_dispatch.backend () in
+  write_legacy_self_vote_row store ~target:("post:" ^ pid ^ ":alice") ~voter:"alice";
   let events = Board_dispatch.get_karma_ledger ~reader:Masc_board_handlers.Board_access.Operator () in
-  Alcotest.(check int) "self post upvote → no karma event" 0 (List.length events);
-  Alcotest.(check int) "self post upvote excluded from agent karma" 0
+  Alcotest.(check int) "replayed self post upvote → no karma event" 0 (List.length events);
+  Alcotest.(check int) "replayed self post upvote excluded from agent karma" 0
     (Board_dispatch.get_agent_karma ~reader:Masc_board_handlers.Board_access.Operator ~agent_name:"alice");
-  Alcotest.(check (list (pair string int))) "self post upvote excluded from all karma"
-    [] (Board_dispatch.get_all_karma ~reader:Masc_board_handlers.Board_access.Operator ());
-  match Board_dispatch.get_post ~reader:Masc_board_handlers.Board_access.Operator ~post_id:pid with
-  | Ok updated ->
-      Alcotest.(check int) "self vote still affects board score" 1 updated.votes_up
-  | Error e -> Alcotest.fail (Board.show_board_error e)
+  Alcotest.(check (list (pair string int))) "replayed self post upvote excluded from all karma"
+    [] (Board_dispatch.get_all_karma ~reader:Masc_board_handlers.Board_access.Operator ())
 
 (** {1 Comment upvote produces an event} *)
 
@@ -151,7 +177,7 @@ let test_comment_upvote_produces_event () =
      | Masc_board_handlers.Board_vote_key.Post -> false);
   Alcotest.(check string) "target_id matches comment" cid ev.target_id
 
-(** {1 Comment self-upvotes do NOT produce karma} *)
+(** {1 Comment self-votes are rejected and replayed self-upvotes do NOT produce karma} *)
 
 let test_self_comment_upvote_no_karma () =
   let post = create_post_exn ~author:"alice" ~content:"parent post" in
@@ -165,10 +191,24 @@ let test_self_comment_upvote_no_karma () =
     | Error e -> Alcotest.fail (Board.show_board_error e)
   in
   let cid = Board.Comment_id.to_string comment.id in
-  vote_comment_exn ~voter:" charlie " ~comment_id:cid ~direction:Board.Up;
+  (match Board_dispatch.vote_comment ~reader:Masc_board_handlers.Board_access.Operator ~voter:" charlie " ~comment_id:cid ~direction:Board.Up with
+   | Error (Board.Validation_error _) -> ()
+   | Error e -> Alcotest.fail (Board.show_board_error e)
+   | Ok _ -> Alcotest.fail "expected self comment upvote to be rejected with Validation_error");
+  (match Board_dispatch.vote_comment ~reader:Masc_board_handlers.Board_access.Operator ~voter:"charlie" ~comment_id:cid ~direction:Board.Down with
+   | Error (Board.Validation_error _) -> ()
+   | Error e -> Alcotest.fail (Board.show_board_error e)
+   | Ok _ -> Alcotest.fail "expected self comment downvote to be rejected with Validation_error");
+  let store = Board_dispatch.backend () in
+  (match Board.get_comment store ~comment_id:cid with
+   | Ok updated ->
+       Alcotest.(check int) "rejected self comment upvote leaves votes_up at 0" 0 updated.votes_up;
+       Alcotest.(check int) "rejected self comment downvote leaves votes_down at 0" 0 updated.votes_down
+   | Error e -> Alcotest.fail (Board.show_board_error e));
+  write_legacy_self_vote_row store ~target:("comment:" ^ cid ^ ":charlie") ~voter:"charlie";
   let events = Board_dispatch.get_karma_ledger ~reader:Masc_board_handlers.Board_access.Operator () in
-  Alcotest.(check int) "self comment upvote → no karma event" 0 (List.length events);
-  Alcotest.(check int) "self comment upvote excluded from agent karma" 0
+  Alcotest.(check int) "replayed self comment upvote → no karma event" 0 (List.length events);
+  Alcotest.(check int) "replayed self comment upvote excluded from agent karma" 0
     (Board_dispatch.get_agent_karma ~reader:Masc_board_handlers.Board_access.Operator ~agent_name:"charlie")
 
 (** {1 Multiple voters each produce distinct events} *)

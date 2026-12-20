@@ -160,6 +160,13 @@ val max_completed_retained : int
     copied from the sibling registries, which retain 64 and have no paging UI.
     A test pins that relation. *)
 
+val compact_retained_log : t -> Run_registry_core.live_compaction_result
+(** Stream-compact the live log under the registry mutation lock so evicted
+    completed entries and superseded rows are removed without disturbing
+    active [Running] entries, retained completions, or verified retired pairs.
+    Live evictions also invoke this in batches of [max 1 (max_completed_retained / 10)]
+    evictions. *)
+
 val cut_replay_log : execute:bool -> string -> Run_registry_core.cut_report
 (** Deployment-time store cut for {!storage_filename}. See
     {!Run_registry_core.Make.cut_replay_log}. *)

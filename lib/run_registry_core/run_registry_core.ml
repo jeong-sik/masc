@@ -162,6 +162,20 @@ type cut_report =
   ; rewritten : bool
   }
 
+type live_compaction_result =
+  | Compacted
+  | Nothing_to_compact
+  | Skipped_volatile
+  | Skipped_retained_history
+  | Skipped_unbounded_retention
+  | Skipped_incomplete_startup of replay_report
+  | Skipped_unterminated_tail
+  | Skipped_malformed of string
+  | Compaction_failed of
+      { rewritten : bool
+      ; detail : string
+      }
+
 module Make (Payload : Payload) = struct
   type status =
     | Running
@@ -228,6 +242,7 @@ module Make (Payload : Payload) = struct
     ; mutation_mutex : Cross_context_mutex.t
     ; replay_status : replay_status
     ; retired_ids : string list
+    ; retain_completed_history : bool
     ; mutable observer_index : observer_index option
     }
 
@@ -468,6 +483,7 @@ module Make (Payload : Payload) = struct
     ; observer_index = None
     ; replay_status = Not_replayed
     ; retired_ids = []
+    ; retain_completed_history = false
     }
 
   let replay_status t = t.replay_status
@@ -1443,6 +1459,7 @@ module Make (Payload : Payload) = struct
     ; mutation_mutex = Cross_context_mutex.create ()
     ; observer_index = None
     ; retired_ids = snapshot.retired_ids
+    ; retain_completed_history
     ; replay_status =
         if not existed then Log_absent
         else Replayed
@@ -1459,6 +1476,181 @@ module Make (Payload : Payload) = struct
   let replay path = replay_with_policy ~retain_completed_history:false path
   let replay_with_retained_history path =
     replay_with_policy ~retain_completed_history:true path
+
+  let compact_live_log_locked t =
+    match t.path with
+    | None -> Skipped_volatile
+    | Some path ->
+      if t.retain_completed_history
+      then Skipped_retained_history
+      else if Payload.completed_retention = `All
+      then Skipped_unbounded_retention
+      else (
+        match t.replay_status with
+        | Replayed report when report.malformed_lines <> 0 || not report.reached_end ->
+          Skipped_incomplete_startup report
+        | Not_replayed | Log_absent | Replayed _ ->
+          (match Unix.stat path with
+           | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Nothing_to_compact
+           | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+           | exception exn ->
+             Compaction_failed { rewritten = false; detail = Printexc.to_string exn }
+           | before_stat when before_stat.Unix.st_kind <> Unix.S_REG ->
+             Compaction_failed
+               { rewritten = false; detail = path ^ ": log is not a regular file" }
+           | before_stat ->
+             (match
+                let (rows, retired_rows, _registered, _retired, first_malformed, line_no), boundary =
+                  Fs_compat.fold_appended_lines
+                    ~path
+                    ~from:0
+                    ~init:(Id_map.empty, [], Id_map.empty, Id_map.empty, None, 1)
+                    ~f:(fun (rows, retired_rows, registered, retired, first_malformed, line_no) line ->
+                      match first_malformed with
+                      | Some _ -> rows, retired_rows, registered, retired, first_malformed, line_no + 1
+                      | None ->
+                        (match parse_event_line ~path ~line_no line with
+                         | Ok None ->
+                           rows, retired_rows, registered, retired, None, line_no + 1
+                         | Ok (Some (Retired_register { id; _ })) ->
+                           ( Id_map.remove id rows
+                           , line_no :: retired_rows
+                           , Id_map.remove id registered
+                           , Id_map.add id () retired
+                           , None
+                           , line_no + 1 )
+                         | Ok (Some (Live (Register { id; _ }))) ->
+                           ( Id_map.add id { registration_row = line_no; completion_row = None } rows
+                           , retired_rows
+                           , Id_map.add id () registered
+                           , Id_map.remove id retired
+                           , None
+                           , line_no + 1 )
+                         | Ok (Some (Live (Complete { id; _ }))) ->
+                           if Id_map.mem id registered
+                           then (
+                             let rows =
+                               Id_map.update
+                                 id
+                                 (Option.map (fun source -> { source with completion_row = Some line_no }))
+                                 rows
+                             in
+                             rows, retired_rows, registered, retired, None, line_no + 1)
+                           else if Id_map.mem id retired
+                           then rows, line_no :: retired_rows, registered, retired, None, line_no + 1
+                           else
+                             ( rows
+                             , retired_rows
+                             , registered
+                             , retired
+                             , Some
+                                 (Printf.sprintf
+                                    "%s:%d: completion has no matching registration"
+                                    path
+                                    line_no)
+                             , line_no + 1 )
+                         | Error message ->
+                           rows, retired_rows, registered, retired, Some message, line_no + 1))
+                in
+                match Fs_compat.file_size path with
+                | None ->
+                  Compaction_failed
+                    { rewritten = false; detail = path ^ ": stat failed after scan" }
+                | Some size when boundary < size -> Skipped_unterminated_tail
+                | Some _ ->
+                  (match first_malformed with
+                   | Some detail -> Skipped_malformed detail
+                   | None ->
+                     let live_snap = Atomic.get t.state in
+                     let selected =
+                       Id_map.fold
+                         (fun id source selected ->
+                            let keep =
+                              Id_map.mem id live_snap.by_id
+                              || Option.is_none source.completion_row
+                            in
+                            if not keep
+                            then selected
+                            else (
+                              let selected = Row_map.add source.registration_row () selected in
+                              match source.completion_row with
+                              | None -> selected
+                              | Some completed -> Row_map.add completed () selected))
+                         rows
+                         Row_map.empty
+                     in
+                     let selected =
+                       List.fold_left
+                         (fun selected row -> Row_map.add row () selected)
+                         selected
+                         retired_rows
+                     in
+                     let total_rows = line_no - 1 in
+                     if Row_map.cardinal selected = total_rows
+                     then Nothing_to_compact
+                     else (
+                       let write_result =
+                         Fs_compat.write_file_atomic_strict_staged path ~write:(fun oc ->
+                           Unix.fchmod (Unix.descr_of_out_channel oc) 0o600;
+                           let visited, write_boundary =
+                             Fs_compat.fold_appended_lines
+                               ~path
+                               ~from:0
+                               ~init:0
+                               ~f:(fun visited line ->
+                                 let row = visited + 1 in
+                                 if Row_map.mem row selected
+                                 then (
+                                   output_string oc line;
+                                   output_char oc '\n');
+                                 row)
+                           in
+                           let after_stat = Unix.stat path in
+                           if visited <> total_rows
+                              || write_boundary <> boundary
+                              || after_stat.Unix.st_dev <> before_stat.Unix.st_dev
+                              || after_stat.Unix.st_ino <> before_stat.Unix.st_ino
+                              || after_stat.Unix.st_size <> boundary
+                           then
+                             raise
+                               (Sys_error
+                                  (Payload.name ^ ": compaction source changed before rewrite")))
+                       in
+                       match write_result with
+                       | Ok () ->
+                         t.observer_index <- None;
+                         Fs_compat.invalidate_cached_writer path;
+                         Compacted
+                       | Error failure ->
+                         let rewritten =
+                           match failure.Fs_compat.stage with
+                           | Fs_compat.Before_rename -> false
+                           | Fs_compat.After_rename ->
+                             t.observer_index <- None;
+                             Fs_compat.invalidate_cached_writer path;
+                             true
+                         in
+                         (match failure.exception_ with
+                          | Eio.Cancel.Cancelled _ ->
+                            Printexc.raise_with_backtrace
+                              failure.exception_
+                              failure.backtrace
+                          | _ ->
+                            Compaction_failed
+                              { rewritten
+                              ; detail = Fs_compat.atomic_replace_failure_to_string failure
+                              })))
+              with
+              | result -> result
+              | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+              | exception exn ->
+                Compaction_failed { rewritten = false; detail = Printexc.to_string exn })))
+  ;;
+
+  let compact_retained_log t =
+    Cross_context_mutex.with_durable_lock t.mutation_mutex (fun () ->
+      compact_live_log_locked t)
+  ;;
 
   (* A row the current decoder refuses can never be read again: the field it
      carries was hard cut, and production holds no compatibility reader for it.

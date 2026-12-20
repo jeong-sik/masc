@@ -132,6 +132,23 @@ type cut_report =
   }
 (** What a deployment-time store cut read and what it kept. *)
 
+type live_compaction_result =
+  | Compacted
+  | Nothing_to_compact
+  | Skipped_volatile
+  | Skipped_retained_history
+  | Skipped_unbounded_retention
+  | Skipped_incomplete_startup of replay_report
+  | Skipped_unterminated_tail
+  | Skipped_malformed of string
+  | Compaction_failed of
+      { rewritten : bool
+      ; detail : string
+      }
+(** Outcome of online compaction for a live registry. [rewritten = true] on
+    [Compaction_failed] means the atomic rename replaced the file before a
+    post-rename failure (for example, parent directory sync). *)
+
 module Make (Payload : Payload) : sig
   type status =
     | Running
@@ -326,6 +343,16 @@ module Make (Payload : Payload) : sig
       This transaction uses the existing complete-byte updater and temporarily
       retains the complete log string; it is not a streamed-read optimization.
       Startup authority restrictions match [read_current_from_log]. *)
+  val compact_retained_log : t -> live_compaction_result
+  (** Stream-compacts the live JSONL log under [t]'s mutation lock, keeping
+      every entry currently retained in memory, every [Running] registration on
+      disk without synthesizing a restart completion, and verified retired
+      registration/completion pairs verbatim. Only completed entries dropped
+      from retention and superseded rows are removed. Refuses volatile stores,
+      {!replay_with_retained_history} instances, [`All] retention, incomplete
+      startups, unterminated tails, malformed/orphan rows, and sources that
+      change between scan and atomic replacement. *)
+
   val cut_replay_log : execute:bool -> string -> cut_report
   (** Rewrites [path] from the state a replay of it produces. A hard-cut field
       leaves rows that can never decode again; [replay] declines to compact

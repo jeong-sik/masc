@@ -29,6 +29,8 @@ val current_vote_for_post :
 val vote :
   store -> reader:Board_access.reader -> voter:string -> post_id:string -> direction:vote_direction ->
   (int, board_error) Result.t
+(** Rejects self-votes (where normalized [voter] equals the post author) with
+    [Validation_error] after readership admission. *)
 val current_vote_for_comment :
   store -> voter:string -> comment_id:string ->
   (vote_direction option, board_error) Result.t
@@ -37,6 +39,8 @@ val current_vote_for_comment :
 val vote_comment :
   store -> reader:Board_access.reader -> voter:string -> comment_id:string -> direction:vote_direction ->
   (int, board_error) Result.t
+(** Rejects self-votes (where normalized [voter] equals the comment author)
+    with [Validation_error] after readership admission. *)
 
 val vote_log_jsonl : store -> string
 (** Render the committed ledger under the caller's state lock, preserving

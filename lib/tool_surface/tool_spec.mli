@@ -62,9 +62,8 @@ val create :
 (** {1 Registration} *)
 
 val register : t -> unit
-(** Publish catalog-owned metadata first, then atomically replace the
-    dispatch tag, schema and handler binding for this name. These operations
-    have separate readers.
+(** Atomically publish the route and its runtime metadata while retaining
+    the catalog-owned permission.
 
     @raise Invalid_argument if [name] is empty. *)
 

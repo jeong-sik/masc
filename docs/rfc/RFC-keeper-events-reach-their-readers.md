@@ -461,7 +461,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 
 #### 도구마다 적는 Keeper 칸
 
-- 도구 목록(`lib/tool/tool_catalog.ml`)의 행마다 Keeper 칸을 적는다.
+- 도구 목록(`lib/tool/tool_catalog_entries.ml`)의 행마다 Keeper 칸을 적는다.
   - 행을 만드는 함수가 이 칸을 필수 인자로 받는다. 칸을 적지 않은 새 도구는 컴파일되지 않는다. MSX 도구처럼 목록을 만들어 붙이는 행도 같다.
   - resource 는 resource 를 고르는 `match` 가 같은 칸을 돌려준다.
 - 칸은 다섯 중 하나다.
@@ -479,7 +479,7 @@ val broadcast_presence : about:About.t -> Yojson.Safe.t -> unit
 - HTTP 경로의 권한 키(`channel_gate` 같은 `Server_route.Tool` 의 이름)는 MCP 도구가 아니다. 도구 목록에서 따로 두고 칸을 적지 않는다. 그 경로가 Keeper 를 다루면 경로가 판정한다(D4).
 - PAT 로 Keeper 를 바꾸는 도구는 HTTP 처럼 PAT 범위에 `Manage_own_keeper` 도 있어야 한다.
   - 바꾸는 도구는 Keeper 칸이 `Names_keeper` 나 `Resolves_keeper` 이고 범위가 `Private_read` 가 아닌 도구다. `Carries_keepers` 는 읽는 도구다.
-  - 도구 목록의 `readonly` 값은 보지 않는다. 그 값은 비어 있을 수 있고, runtime 이 덮어쓴다(`lib/tool/tool_catalog.ml:631`).
+  - 도구 목록의 `readonly` 값은 보지 않는다. 그 값은 비어 있을 수 있고, runtime 이 덮어쓴다(`lib/tool/tool_dispatch.ml`의 `publish_spec`).
   - HTTP 의 Keeper 하위 경로도 안전하지 않은 method 에만 이 효과를 본다(`Keeper_access.pat_allows_keeper_mutation`, `lib/keeper_access.ml`).
   - 턴을 보내는 HTTP 길(chat/stream, AG-UI 실행)은 method 를 보지 않는다. 운영자 Keeper 에서는 판정이 이 효과를 본다(아래 PAT 효과). 사람 Keeper 에서는 지금 `Use_tool` 만 본다. 사람 Keeper 에서도 MCP 의 `masc_keeper_delegate` 처럼 PAT 범위에 `Manage_own_keeper` 가 있어야 한다(§6-8).
 - 행을 통째로 빼는 본보기는 `/api/v1/keepers/turns` 다(`lib/server/server_routes_http_keeper_control.ml:270`).
@@ -834,5 +834,5 @@ sed -n '255,265p' lib/workspace_dataset_event.ml
 rg -c 'can_read_keeper_private|Private_read\b' lib bin --glob '*.ml' | rg -v 'server_auth_context.ml:' | rg -v 'keeper_access(_scope)?\.ml:'
 
 # MCP 도구 목록에서 문자열로 적은 행 수 (0cf7efaaa87 에서 208). MSX 14 행은 `msx_metadata` 가 따로 만든다. 행마다 Keeper 칸을 적는다(D7)
-rg -c '^\s*\(\s*"' lib/tool/tool_catalog.ml
+rg -c '^\s*\(\s*"' lib/tool/tool_catalog_entries.ml
 ```

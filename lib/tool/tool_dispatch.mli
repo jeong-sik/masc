@@ -33,6 +33,33 @@ val refresh_schema : schema:Masc_domain.tool_schema -> default_tag:module_tag ->
 (** Install the canonical inventory schema. Preserve a more specific tag
     and any installed direct implementation from the same registry read. *)
 
+(** A read-only view of a single immutable publication. Snapshot identity
+    changes even when a tool replacement leaves both counts unchanged. *)
+module Snapshot : sig
+  type t
+  val current : unit -> t
+  val same : t -> t -> bool
+  val initialized : t -> bool
+  val lookup_tag : t -> string -> module_tag option
+  val registered_names : t -> string list
+  val handler_count : t -> int
+  val has_handler : t -> string -> bool
+  val metadata : t -> string -> Tool_catalog_entries.metadata option
+  val catalog_names : t -> string list
+end
+
+val publish_spec :
+  schema:Masc_domain.tool_schema -> tag:module_tag -> binding:handler_binding ->
+  policy:(Tool_catalog_entries.metadata -> Tool_catalog_entries.metadata) ->
+  (unit, string) result
+(** Publish a route together with its catalog policy. The catalog supplies
+    the mandatory permission even if [policy] changes it. [policy] is pure
+    and may be called again when another publisher wins. *)
+
+module For_testing : sig
+  val register_metadata : string -> Tool_catalog_entries.metadata -> unit
+end
+
 type route
 
 val resolve : name:string -> (route, string) result

@@ -1,18 +1,7 @@
-(** Typed tool capability.
+(** Dispatch and registration read the same policy fields. A missing
+    declaration grants no capability. *)
 
-    The closed-sum [kind] and [Set]-based granted/required model reads
-    capability truth from [Tool_catalog.metadata]. Dispatch owns routing,
-    not capability authority.
-
-    The module is named [Tool_capability] to make its narrow tool-registration
-    scope explicit. *)
-
-(* Dispatch-time capability query. [Tool_catalog.execution_policy_axis]
-   restates the same three metadata fields for registration-time
-   completeness checks with different wire words — a new policy axis
-   changes both, by design of the layering ([tool_capability] cannot see
-   [Tool_catalog]). *)
-type kind =
+type kind = Tool_catalog.execution_policy_axis =
   | Read_only
   | Mcp_context_required
   | Idempotent
@@ -29,11 +18,13 @@ module Set : Stdlib.Set.S with type elt = kind
     idempotency. *)
 val has : kind -> string -> bool
 
+val allows : Tool_catalog.metadata -> kind -> bool
+(** Check a previously selected declaration. *)
+
 (** [granted tool_name] returns every capability kind currently granted
     to [tool_name] by catalog metadata. *)
 val granted : string -> Set.t
 
 (** [check ~required ~granted] returns [Ok ()] when [granted ⊇ required],
-    [Error missing] (the difference set) otherwise. PR-7 wires this into
-    [Tool_dispatch.guarded_dispatch] for keeper-originated calls. *)
+    [Error missing] (the difference set) otherwise. *)
 val check : required:Set.t -> granted:Set.t -> (unit, Set.t) Stdlib.Result.t

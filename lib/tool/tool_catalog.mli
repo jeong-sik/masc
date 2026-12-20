@@ -7,8 +7,8 @@
 
 (** {1 Types} *)
 
-type visibility = Default | Hidden
-type metadata = {
+type visibility = Tool_catalog_entries.visibility = Default | Hidden
+type metadata = Tool_catalog_entries.metadata = {
   visibility : visibility;
   reason : string option;
   allow_direct_call_when_hidden : bool;
@@ -19,9 +19,13 @@ type metadata = {
 }
 
 type execution_policy_axis =
-  | Read_only_axis
-  | Idempotent_axis
-  | Mcp_context_required_axis
+  | Read_only
+  | Mcp_context_required
+  | Idempotent
+
+val execution_policy_axes : execution_policy_axis list
+val declared : metadata -> execution_policy_axis -> bool option
+(** Preserve the distinction between denial and missing metadata. *)
 
 type execution_policy = {
   is_read_only : bool;
@@ -42,11 +46,15 @@ val default_metadata : required_permission:Masc_domain.permission -> metadata
 (** {1 Public tool surface} *)
 
 val is_public_mcp : string -> bool
-(** O(1) membership check against the public surface. *)
+(** Exact membership check against the public surface. *)
 
 (** {1 Metadata lookup} *)
 
 val metadata : string -> metadata
+val metadata_at : Tool_dispatch.Snapshot.t -> string -> metadata
+val visible_at : Tool_dispatch.Snapshot.t -> string -> bool
+(** Read visibility from the same publication as the selected routes. *)
+
 val execution_policy_of_metadata :
   tool_name:string -> metadata -> (execution_policy, execution_policy_error) result
 val execution_policy_error_to_string : execution_policy_error -> string
@@ -66,13 +74,8 @@ val inventory_metadata_to_fields : string -> (string * Yojson.Safe.t) list
     Unclassified names have no catalog permission, visibility or direct-call
     answer to report. *)
 
-(** Minimal metadata for public contract responses. *)
-
-val register_runtime_metadata : string -> metadata -> (unit, string) result
-(** Register runtime visibility/execution metadata while preserving the
-    catalog-owned required permission. Unclassified tool names fail closed. *)
-
 val registered_metadata : string -> metadata option
+(** Explicit or published metadata, before discovery fallback. *)
 
 val known_names : unit -> string list
 (** Every tool name this catalog carries metadata for, sorted and deduplicated.
@@ -81,8 +84,6 @@ val known_names : unit -> string list
     policy and keep its schema outside [Config]'s front door, and a contract
     test that walks the schema lists never reaches it — which is how the
     Hidden-with-direct-calls-denied branch went unexercised. *)
-(** Explicit or [Tool_spec]-registered metadata, without surface-derived
-    fallback metadata. *)
 
 val explicit_metadata : (string * metadata) list
 (** Explicitly configured tool metadata entries (for test verification). *)
@@ -95,5 +96,5 @@ val keeper_column : string -> Keeper_access_scope.column option
 module For_testing : sig
   val register_metadata : string -> metadata -> unit
   (** Install an arbitrary fixture entry, bypassing the production catalog
-      ownership check. Production registration uses [register_runtime_metadata]. *)
+      ownership check. Production registration uses [Tool_spec.register]. *)
 end

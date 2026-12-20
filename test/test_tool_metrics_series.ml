@@ -613,19 +613,43 @@ let test_disjoint_callers () =
     let series = series_of window samples in
     let combined =
       List.fold_left
-        (fun acc (row : S.caller_usage) -> S.merge_disjoint acc row.usage)
+        (fun acc (row : S.caller_usage) -> Result.get_ok (S.merge_disjoint acc row.usage))
         S.empty_stat series.by_caller
     in
-    let expected =
-      match series.by_caller with
-      | [] | [ _ ] -> series.total
-      | _ :: _ :: _ -> { series.total with p50_ms = None; p95_ms = None }
+    let totals (s : S.stat) =
+      s.call_count, s.failure_count, s.failure_classes, s.failure_unclassified_count,
+      s.deferred_count, s.total_ms, s.max_ms, s.long_count, s.long_total_ms,
+      s.result_observed_count, s.result_bytes_total, s.result_bytes_max
     in
-    Alcotest.(check bool) "disjoint totals agree with the raw samples" true (expected = combined);
+    Alcotest.(check bool) "disjoint totals agree with the raw samples" true
+      (totals series.total = totals combined);
+    (match series.by_caller with
+     | [] | [ _ ] -> Alcotest.(check bool) "keep exact ranks" true (combined = series.total)
+     | _ :: _ :: _ -> Alcotest.(check bool) "cannot combine ranks" true
+         (combined.p50_ms = None && combined.p95_ms = None));
     Alcotest.(check bool) "an idle Keeper does not erase observations" true
-      (S.merge_disjoint combined S.empty_stat = expected)
+      (S.merge_disjoint combined S.empty_stat = Ok combined)
   in
   List.iter check [ []; List.take 2 calls; calls; List.rev calls ]
+;;
+
+let test_disjoint_totals_are_checked () =
+  let window = window_exn ~since:utc_midnight ~until:(utc_midnight +. day)
+      ~width:S.Hour ~offset:0 in
+  let one duration bytes =
+    let call = sized ~bytes ~ts:utc_midnight ~tool:"a" duration in
+    (series_of window [call]).total
+  in
+  let refuse reason a b =
+    Alcotest.(check bool) reason true (Result.is_error (S.merge_disjoint a b))
+  in
+  refuse "duration" (one Float.max_float 0) (one Float.max_float 0);
+  refuse "result bytes" (one 0. max_int) (one 0. 1);
+  let rec double stats =
+    if stats.S.call_count > max_int / 2 then refuse "call count" stats stats
+    else double (S.merge_disjoint stats stats |> Result.get_ok)
+  in
+  double (one 0. 0)
 ;;
 
 let test_by_caller_keeps_the_limit_without_hiding_calls () =
@@ -1360,6 +1384,7 @@ let () =
             `Quick
             test_callers_are_counted_apart_and_calls_without_one_are_left_out
         ; Alcotest.test_case "disjoint callers preserve observable totals" `Quick test_disjoint_callers
+        ; Alcotest.test_case "disjoint totals reject overflow" `Quick test_disjoint_totals_are_checked
         ; Alcotest.test_case
             "by_caller keeps the limit without hiding calls"
             `Quick

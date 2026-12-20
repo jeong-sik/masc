@@ -26,4 +26,5 @@ val keeper : source -> string -> t
 val pool : source -> string list -> t
 (** An omitted member makes the aggregate unobserved. Repeated declarations
     of the same member contribute at most once. Percentiles are unavailable
-    when combining two or more nonempty disjoint groups. *)
+    when combining two or more nonempty disjoint groups. An overflow in
+    the combined observation yields [Unobserved Read_failed] for that pool. *)

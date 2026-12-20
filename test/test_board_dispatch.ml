@@ -2110,6 +2110,28 @@ let vote_signals_seen () =
   Board_dispatch.set_board_signal_hook (fun signal -> seen := signal :: !seen);
   fun () -> List.rev !seen
 
+let test_nonpublic_votes_schedule_maintenance () =
+  let module Persist = Masc_board_handlers.Board_core_persist in
+  let reader = Masc_board_handlers.Board_access.Operator in
+  let thread = get_created (Board_dispatch.create_post ~author:"owner"
+      ~content:"thread" ~visibility:Board.Internal ~post_kind:Board.Human_post ()) in
+  let post_id = Board.Post_id.to_string thread.id in
+  let reply = Result.get_ok (Board_dispatch.add_comment ~reader ~post_id
+      ~author:"reply-author" ~content:"reply" ()) in
+  let comment_id = Board.Comment_id.to_string reply.id in
+  let store = Board_dispatch.backend () in
+  let voter = "peer" and direction = Board.Down in
+  let scheduled vote =
+    Persist.reset_sweep_schedule_for_test store;
+    ignore (Result.get_ok (vote ()));
+    let sweep, flush = Persist.sweep_schedule_timestamps_for_test store in
+    sweep > 0., flush > 0.
+  in
+  let post = scheduled (fun () -> Board_dispatch.vote ~reader ~post_id ~voter ~direction) in
+  let comment = scheduled (fun () -> Board_dispatch.vote_comment ~reader ~comment_id ~voter ~direction) in
+  Alcotest.(check (pair (pair bool bool) (pair bool bool)))
+    "both votes reserve sweep and flush" ((true,true),(true,true)) (post,comment)
+
 let test_vote_stream_rechecks_visibility () =
   let reader = Masc_board_handlers.Board_access.Operator in
   let create visibility =
@@ -3982,6 +4004,8 @@ let () =
         (with_eio test_board_sse_reaction_changed);
       Alcotest.test_case "board signal reaction_changed resolves comment parent" `Quick
         (with_eio test_board_signal_reaction_changed_resolves_comment_parent);
+      Alcotest.test_case "internal votes schedule Board maintenance" `Quick
+        (with_eio test_nonpublic_votes_schedule_maintenance);
       Alcotest.test_case "vote stream respects later deletion and nonpublic posts" `Quick
         (with_eio test_vote_stream_rechecks_visibility);
       Alcotest.test_case "a later authorship transfer cannot retarget the vote" `Quick

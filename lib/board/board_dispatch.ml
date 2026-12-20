@@ -1031,6 +1031,8 @@ let dispatch_vote ~op ~target ~voter ~id cast =
   in
   match result with
   | Ok receipt ->
+    (* Maintain the source even when the notification needs no read. *)
+    Board_core_persist.maybe_sweep store;
     announce_vote store receipt;
     Ok receipt.score
   | Error error as refused ->

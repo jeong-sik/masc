@@ -36,7 +36,7 @@ let split ~prior_outside messages =
    appended between two calls. Only the pipeline's retained user carrier
    immediately after a caller input identifies that position. *)
 let retained_context_before_results (messages : _ message_with list) =
-  let caller (m : _ message_with) = m.role = User && m.origin = Conversation in
+  let caller = Message_origin_lowering.is_caller_query in
   let tool_result = function
     | ToolResult _ -> true
     | Text _ | Thinking _ | ReasoningDetails _ | RedactedThinking _

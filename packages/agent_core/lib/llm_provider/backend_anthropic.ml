@@ -856,11 +856,8 @@ let prefix_bound_history ~policy ~tools (config : Provider_config.t) projected_m
      the validation below still fails on real corruption: a carried context
      row that is not representable as system text, or one wearing an
      assistant or tool role. *)
-  let actual_messages =
-    (Message_origin_lowering.drop_expired_turn_scoped_contexts policy actual_messages).messages
-  in
-  Result.map (fun () -> merged, verdict)
-    (Message_origin_lowering.validate_turn_scoped_contexts policy actual_messages)
+  Result.map (fun _ -> merged, verdict)
+    (Message_origin_lowering.project_turn_scoped_contexts policy actual_messages)
 ;;
 
 module Message_indices = Set.Make (Int)
@@ -1006,14 +1003,14 @@ let build_request_payload
      validation below still fails on real corruption, like a context row that
      is not representable as system text. *)
   let { Message_origin_lowering.messages = lowered; source_indices = lowered_sources } =
-    Message_origin_lowering.drop_expired_turn_scoped_contexts policy messages in
+    match Message_origin_lowering.project_turn_scoped_contexts policy messages with
+    | Ok lowered -> lowered
+    | Error error ->
+      invalid_arg ("Backend_anthropic.build_request: " ^ Message_origin_lowering.error_to_string error)
+  in
   observe_spent_context_lowered ~stage:"post_fold"
     ~before:(List.length messages) ~after:(List.length lowered);
   let messages = lowered in
-  (match Message_origin_lowering.validate_turn_scoped_contexts policy messages with
-   | Ok () -> ()
-   | Error error ->
-     invalid_arg ("Backend_anthropic.build_request: " ^ Message_origin_lowering.error_to_string error));
   (match config.kind, caps.supports_assistant_prefill, List.rev messages with
    | Provider_config.Anthropic, false, { role = Assistant; _ } :: _ ->
      invalid_arg

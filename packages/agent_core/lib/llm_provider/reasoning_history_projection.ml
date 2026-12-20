@@ -346,22 +346,10 @@ let validate_supported_reasoning ~reasoning_block_supported ~message_index conte
     Error (Unsupported_reasoning_block { message_index; block_index; block_kind })
 ;;
 
-(* Only an ordinary caller User opens the semantic query boundary. The wire
-   adapter must preserve this boundary when it lowers control messages. *)
-let is_caller_query (message : _ Types.message_with) =
-  match message.role, message.origin with
-  | User, Conversation -> true
-  | (System | Assistant | Tool), _
-  | User, (System_context | Historical_system_context | Recovery_instruction
-          | Tool_result_followup | Agent_instruction | Outside_context) -> false
-;;
-
 let find_latest_user_message_index classified_messages =
   List.fold_left
-    (fun latest { index = message_index; message; _ } ->
-       match message.role with
-       | User when is_caller_query message -> Some message_index
-       | User | System | Assistant | Tool -> latest)
+    (fun latest { index; message; _ } ->
+       if Message_origin_lowering.is_caller_query message then Some index else latest)
     None
     classified_messages
 ;;
@@ -472,19 +460,17 @@ let project
   (* Validate canonical source stamps before consolidating control messages;
      lowering must never hide corrupt metadata by replacing its carrier. *)
   let classified =
-    Result.bind (validate_and_classify messages) (fun canonical ->
-      match control_lowering with
-      | Message_origin_lowering.Preserve_positions -> Ok canonical
-      | Omit_historical_system_context | Initial_system_native_tools | Initial_system_tool_response_media
-      | Turn_scoped_system_context ->
-        Result.bind
-          (Message_origin_lowering.lower control_lowering messages
-           |> Result.map_error (fun error -> Invalid_control_lowering error))
-          (fun lowered ->
-            Result.map
-              (List.map2 (fun index row -> { row with index })
-                 lowered.source_indices)
-              (validate_and_classify lowered.messages)))
+    let open Result.Syntax in
+    let* canonical = validate_and_classify messages in
+    let* placement =
+      Message_origin_lowering.place control_lowering canonical
+        ~message_of:(fun row -> row.message)
+      |> Result.map_error (fun error -> Invalid_control_lowering error)
+    in
+    match placement.initial_system with
+    | None -> Ok placement.retained
+    | Some (index, system) ->
+      Result.map (fun row -> row :: placement.retained) (check_message index system)
   in
   match classified with
   | Error _ as error -> error

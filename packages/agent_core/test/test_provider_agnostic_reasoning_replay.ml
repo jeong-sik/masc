@@ -3262,6 +3262,11 @@ let test_native_context_placement_and_removed_assistant () =
   check_bool "carried nontext context still refused" false
     (valid [caller; {context with content=[RedactedThinking "opaque"]}]);
   let config = native_context_config () in
+  let invalid = [caller; context; caller; {context with content=[]}] in
+  (match Backend_anthropic.project_history config invalid with
+   | Error (Invalid_control_lowering (Non_text_control {message_index=3})) -> ()
+   | Error error -> Alcotest.fail (Reasoning_history_projection.error_to_string error)
+   | Ok _ -> Alcotest.fail "invalid context admitted after an expired group");
   let unbound = with_source (source_for_config config) Assistant
       [Thinking {content="unbound";signature=Some "synthetic"}] in
   let history = [caller;context;unbound;caller] in

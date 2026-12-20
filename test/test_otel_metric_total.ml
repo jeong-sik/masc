@@ -260,6 +260,44 @@ let test_replace_runtime_observations () =
   publish []
 ;;
 
+let test_histogram_family_ownership () =
+  let family name = [name; Store.histogram_count_name name; name ^ "_bucket"] in
+  let refused name =
+    match Store.replace_runtime_observations [reading name 8.] with
+    | Ok () -> fail ("periodic writer took a histogram name: " ^ name)
+    | Error _ -> () in
+  let registered = "masc_test_declared_buckets" in
+  Store.register_histogram_buckets registered [1.];
+  List.iter refused (family registered);
+  check int "registering bounds creates no sample" 0 (List.length (Store.snapshot_names (family registered)));
+  let declared = "masc_test_declared_histogram" in
+  Store.register_histogram ~name:declared ~help:declared ();
+  List.iter refused (family declared);
+  let observed = "masc_test_lazy_histogram" in
+  Store.observe_histogram observed 2.;
+  List.iter refused (family observed);
+  check near "sum retained" 2. (Store.metric_total observed);
+  check near "count retained" 1. (Store.metric_total (Store.histogram_count_name observed))
+;;
+
+let test_histogram_collision_is_atomic () =
+  let name = "masc_test_histogram_collision" in
+  let count = Store.histogram_count_name name and bucket = name ^ "_bucket" in
+  List.iter (fun owned ->
+    publish [reading owned 7.];
+    Store.observe_histogram name 5.;
+    Store.register_histogram_buckets name [1.];
+    ignore (Store.declare_histogram name : string);
+    let rows = Store.snapshot_names [name;count;bucket] in
+    check (list (pair string near)) "neither a partial update nor a partial declaration"
+      [owned, 7.] (List.map (fun (row : Store.metric) -> row.name, row.value) rows);
+    publish []) [count;bucket;name];
+  Store.observe_histogram name 3.;
+  check near "registration can recover when released" 3. (Store.metric_total name);
+  check near "the refused sample did not change count" 1. (Store.metric_total count);
+  check int "the refused bucket registration was discarded" 0 (List.length (Store.snapshot_named bucket))
+;;
+
 let test_runtime_observations_are_published_together () =
   let first = "masc_test_observation_row" and last = "masc_test_observation_stamp" in
   let send n =
@@ -379,6 +417,10 @@ let () =
     "otel_metric_total"
     [ ( "periodic observations"
       , [ test_case "replace only the periodic sample" `Quick test_replace_runtime_observations
+        ; test_case "reserve the histogram family before its first sample" `Quick
+            test_histogram_family_ownership
+        ; test_case "conflicting histogram writes leave no partial cells" `Quick
+            test_histogram_collision_is_atomic
         ; test_case "publish the sample and stamp together" `Quick
             test_runtime_observations_are_published_together ] )
     ; ( "identity"

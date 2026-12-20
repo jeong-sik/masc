@@ -57,7 +57,10 @@ val register_histogram_buckets : string -> float list -> unit
 
 val observe_histogram : string -> ?labels:label list -> float -> unit
 (** Record a finite value in the sum, [histogram_count_name name], and any
-    registered buckets under one lock. Label order is significant. Non-finite
+    registered buckets under one lock. All three names belong to the
+    histogram from its first declaration, bucket registration or observation.
+    A conflict with the periodic writer leaves the entire family unchanged.
+    Label order is significant. Non-finite
     values do not create or change any series. *)
 
 val get_metric_value : string -> ?labels:label list -> unit -> float option

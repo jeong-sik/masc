@@ -18,12 +18,16 @@ type metric =
   ; labels : label list
   }
 
+let histogram_count_name name = name ^ "_count"
+type histogram_names = { count : string; bucket : string }
+
 (* Accumulators keep stable cells, including the references held by
    histogram buckets. Periodic observations have a different lifetime:
    assemble an independent index and replace it at a single commit point.
    Names do not cross between the two owners. *)
 module Series : sig
   val find_opt : Index.t -> metric option
+  val reserve_histogram : string -> histogram_names
 
   (** The returned cell belongs to the store. Access it only with the lock
       held. Its identity stays stable, including across registrations. *)
@@ -71,9 +75,31 @@ end = struct
     Hashtbl.replace index.by_name row.name (row :: siblings)
   ;;
 
+  let ensure_available name =
+    if Hashtbl.mem (!observed).by_name name then
+      invalid_arg ("runtime observation owned by the periodic writer: " ^ name)
+  ;;
+
+  let histograms = Hashtbl.create 16
+
+  let reserve_histogram name =
+    match Hashtbl.find_opt histograms name with
+    | Some family -> family
+    | None ->
+      let family = {count = histogram_count_name name; bucket = name ^ "_bucket"} in
+      let names = [name; family.count; family.bucket] in
+      (* Under the store lock, check all names before reserving any.
+         Empty siblings express ownership without manufacturing a zero. *)
+      List.iter ensure_available names;
+      List.iter (fun key ->
+        if not (Hashtbl.mem accumulated.by_name key) then
+          Hashtbl.add accumulated.by_name key []) names;
+      Hashtbl.add histograms name family;
+      family
+  ;;
+
   let file key series =
-    if Hashtbl.mem (!observed).by_name series.name then
-      invalid_arg ("runtime observation owned by the periodic writer: " ^ series.name);
+    ensure_available series.name;
     add accumulated key series (named accumulated series.name)
   ;;
 
@@ -214,12 +240,17 @@ let register_gauge ~name ~help ?(labels = []) () =
         { name; help; metric_type = Gauge; value = 0.0; labels })))
 ;;
 
+let register_histogram_locked ~name ~help ~labels =
+  let family = Series.reserve_histogram name in
+  Series.ensure (Index.make name labels) (fun () ->
+    { name; help; metric_type = Histogram; value = 0.0; labels });
+  family
+;;
+
 let register_histogram ~name ~help ?(labels = []) () =
   best_effort (fun () ->
-    let key = Index.make name labels in
     with_lock (fun () ->
-      Series.ensure key (fun () ->
-        { name; help; metric_type = Histogram; value = 0.0; labels })))
+      ignore (register_histogram_locked ~name ~help ~labels : histogram_names)))
 ;;
 
 let declare_gauge name =
@@ -227,14 +258,13 @@ let declare_gauge name =
   name
 ;;
 
-let histogram_count_name name = name ^ "_count"
-
 let declare_histogram name =
-  register_histogram ~name ~help:name ();
-  register_counter
-    ~name:(histogram_count_name name)
-    ~help:(name ^ " observation count")
-    ();
+  best_effort (fun () ->
+    with_lock (fun () ->
+      let family = register_histogram_locked ~name ~help:name ~labels:[] in
+      Series.ensure (Index.make family.count []) (fun () ->
+        { name = family.count; help = name ^ " observation count";
+          metric_type = Counter; value = 0.0; labels = [] })));
   name
 ;;
 
@@ -256,7 +286,8 @@ module Buckets : sig
   val observe_locked : string -> key:Index.t -> labels:label list -> float -> unit
 end = struct
   type layout =
-    { bounds : (float * string) array
+    { bucket_name : string
+    ; bounds : (float * string) array
     ; cells : metric array By_key.t
     }
 
@@ -268,12 +299,14 @@ end = struct
       @ [ Float.infinity, "+Inf" ]
       |> Array.of_list
     in
-    let layout = { bounds; cells = By_key.create 1 } in
-    with_lock (fun () -> Hashtbl.replace layouts name layout)
+    with_lock (fun () ->
+      let family = Series.reserve_histogram name in
+      let layout = { bucket_name = family.bucket; bounds; cells = By_key.create 1 } in
+      Hashtbl.replace layouts name layout)
   ;;
 
   let bind layout name key labels =
-    let bucket = name ^ "_bucket" in
+    let bucket = layout.bucket_name in
     let help = name ^ " bucket" in
     let cells =
       Array.map
@@ -396,9 +429,9 @@ let observe_histogram name ?(labels = []) value =
   then
     best_effort (fun () ->
       let key = Index.make name labels in
-      let count_name = histogram_count_name name in
-      let count_key = Index.make count_name labels in
       with_lock (fun () ->
+        let count_name = (Series.reserve_histogram name).count in
+        let count_key = Index.make count_name labels in
         Series.write
           key
           ~make:(fun () -> { name; help = name; metric_type = Histogram; value; labels })

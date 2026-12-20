@@ -219,22 +219,44 @@ class Selection(unittest.TestCase):
 
     def test_scope_bottom_maps_native_stack_members_to_bottom(self):
         rows = [row(1), row(2, 'b1'), row(3, 'b2')]
-        self.assertEqual(SWEEP.scope_bottom(rows, 1, lambda n: True), 1)
-        self.assertEqual(SWEEP.scope_bottom(rows, 2, lambda n: True), 1)
-        self.assertEqual(SWEEP.scope_bottom(rows, 3, lambda n: True), 1)
+        self.assertEqual(SWEEP.scope_bottom(rows, 1, lambda n: 10), 1)
+        self.assertEqual(SWEEP.scope_bottom(rows, 2, lambda n: 10), 1)
+        self.assertEqual(SWEEP.scope_bottom(rows, 3, lambda n: 10), 1)
 
     def test_scope_bottom_does_not_map_non_native_child_to_parent(self):
         rows = [row(1), row(2, 'b1', approvals=0)]
-        self.assertEqual(SWEEP.scope_bottom(rows, 1, lambda n: False), 1)
-        self.assertIsNone(SWEEP.scope_bottom(rows, 2, lambda n: False))
+        self.assertEqual(SWEEP.scope_bottom(rows, 1, lambda n: None), 1)
+        self.assertIsNone(SWEEP.scope_bottom(rows, 2, lambda n: None))
+
+    def test_scope_bottom_rejects_mismatched_stack_numbers_and_vanished_prs(self):
+        rows = [row(1), row(2, 'b1'), row(3, 'b2')]
+        different_stack = {1: 10, 2: 20, 3: 20}
+        self.assertIsNone(SWEEP.scope_bottom(rows, 3, lambda n: different_stack[n]))
+        detached_middle = {1: 10, 2: None, 3: 10}
+        self.assertIsNone(SWEEP.scope_bottom(rows, 3, lambda n: detached_middle[n]))
+        self.assertIsNone(SWEEP.scope_bottom(rows, 2, lambda n: SWEEP._MISSING))
+        cross_repo = [row(1), row(2, 'b1', isCrossRepository=True)]
+        self.assertIsNone(SWEEP.scope_bottom(cross_repo, 2, lambda n: 10))
 
     def test_scope_bottom_rejects_cycles_and_missing_or_ambiguous_parents(self):
         cyclic = [row(1, 'b2'), row(2, 'b1')]
-        self.assertIsNone(SWEEP.scope_bottom(cyclic, 1, lambda n: True))
+        self.assertIsNone(SWEEP.scope_bottom(cyclic, 1, lambda n: 10))
         missing_parent = [row(2, 'deleted-base')]
-        self.assertIsNone(SWEEP.scope_bottom(missing_parent, 2, lambda n: True))
+        self.assertIsNone(SWEEP.scope_bottom(missing_parent, 2, lambda n: 10))
         ambiguous = [row(1, headRefName='dup'), row(2, headRefName='dup'), row(3, 'dup')]
-        self.assertIsNone(SWEEP.scope_bottom(ambiguous, 3, lambda n: True))
+        self.assertIsNone(SWEEP.scope_bottom(ambiguous, 3, lambda n: 10))
+
+    def test_stack_lookups_distinguishes_missing_pr_from_native_stack(self):
+        pages = [[{'number': 1, 'stack': None}, {'number': 2, 'stack': {'number': 9}}]]
+        with patch.object(SWEEP, 'gh', return_value=pages) as gh:
+            in_stack, stack_number_of = SWEEP.stack_lookups('owner/repo')
+            self.assertFalse(in_stack(1))
+            self.assertTrue(in_stack(2))
+            self.assertTrue(in_stack(99))
+            self.assertIsNone(stack_number_of(1))
+            self.assertEqual(stack_number_of(2), 9)
+            self.assertIs(stack_number_of(99), SWEEP._MISSING)
+            gh.assert_called_once()
 
 
 def ref(name, tip=1, *pulls, truncated=False):
@@ -541,8 +563,9 @@ class Sweeping(unittest.TestCase):
                                                   if freeze is not None else {}))),
                    patch.object(SWEEP.sys, 'argv', list(argv))]
         if in_stack is not None:
-            patches.append(patch.object(SWEEP, 'native_stack_lookup',
-                                        return_value=in_stack))
+            patches.append(patch.object(
+                SWEEP, 'stack_lookups',
+                return_value=(in_stack, lambda n: 10 if in_stack(n) else None)))
         if clock is not None:
             patches.append(patch.object(SWEEP.time, 'monotonic', side_effect=clock))
         output = io.StringIO()

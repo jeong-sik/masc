@@ -519,11 +519,15 @@ def select(rows, in_native_stack):
     return [number for _, number in sorted(picked)]
 
 
-def scope_bottom(rows, target, in_native_stack):
+_MISSING = object()
+
+
+def scope_bottom(rows, target, stack_number_of):
     """Map a quota-redispatched PR to its native stack's main-targeted root.
 
-    A non-native branch built on top of another PR returns None so --pr for
-    the child never triggers the parent's merge.
+    Every link from target down to the main-targeted root must belong to the
+    exact same native stack number, and any missing/non-native/ambiguous/cyclic
+    link returns None so --pr never triggers another scope's merge.
     """
     by_number = {}
     by_head = {}
@@ -536,7 +540,8 @@ def scope_bottom(rows, target, in_native_stack):
         return None
     if current['baseRefName'] == 'main':
         return target
-    if not in_native_stack(target):
+    target_stack = stack_number_of(target)
+    if not isinstance(target_stack, int) or isinstance(target_stack, bool):
         return None
     visited = {target}
     while True:
@@ -544,19 +549,29 @@ def scope_bottom(rows, target, in_native_stack):
         if len(parents) != 1:
             return None
         parent = parents[0]
-        if parent['number'] in visited:
+        parent_number = parent['number']
+        if parent_number in visited:
             return None
-        visited.add(parent['number'])
+        visited.add(parent_number)
+        if stack_number_of(parent_number) != target_stack:
+            return None
         if parent['baseRefName'] == 'main':
-            return parent['number'] if in_native_stack(parent['number']) else None
+            return parent_number
         current = parent
 
 
-def native_stack_lookup(repo):
-    """Share one lazy REST list across candidates. Detail can omit stack."""
+def stack_lookups(repo):
+    """Share one lazy REST list across select() and scope_bottom().
+
+    Returns (in_native_stack, stack_number_of):
+    - in_native_stack(n) stays conservative (True) if n vanished after GraphQL
+      so select() does not launch a wasted worker for a disappeared PR.
+    - stack_number_of(n) returns the integer stack number, None for a
+      non-native open PR, or _MISSING if n vanished before the REST fetch.
+    """
     membership = None
 
-    def in_native_stack(number):
+    def load():
         nonlocal membership
         if membership is None:
             pages = gh(['api', f'repos/{repo}/pulls?state=open&per_page=100',
@@ -567,10 +582,29 @@ def native_stack_lookup(repo):
                     n = row['number']
                     if n in membership:
                         raise ValueError(f'duplicate #{n} in open pull requests')
-                    membership[n] = row.get('stack') is not None
-        # A PR that disappeared since the GraphQL walk needs no worker.
-        return membership.get(number, True)
+                    stack = row.get('stack')
+                    if isinstance(stack, dict) and isinstance(stack.get('number'), int):
+                        membership[n] = stack['number']
+                    else:
+                        membership[n] = None
+        return membership
 
+    def in_native_stack(number):
+        data = load()
+        # A PR that disappeared since the GraphQL walk needs no worker.
+        if number not in data:
+            return True
+        return data[number] is not None
+
+    def stack_number_of(number):
+        return load().get(number, _MISSING)
+
+    return in_native_stack, stack_number_of
+
+
+def native_stack_lookup(repo):
+    """Share one lazy REST list across candidates. Detail can omit stack."""
+    in_native_stack, _ = stack_lookups(repo)
     return in_native_stack
 
 
@@ -635,14 +669,17 @@ def main():
     report: dict[str, object] = {'quota_before': quota()}
     try:
         rows = open_pulls(repo)
-        in_stack = native_stack_lookup(repo)
+        in_stack, stack_number_of = stack_lookups(repo)
         candidates = select(rows, in_stack)
         if target is not None:
             # A quota re-dispatch walks exactly its own pull request (or the
             # bottom of its native stack), so the payload's quota_retry count
             # can never reach another scope.
-            resolved = scope_bottom(rows, target, in_stack)
-            candidates = [number for number in candidates if number == resolved]
+            resolved = scope_bottom(rows, target, stack_number_of)
+            if resolved is None:
+                candidates = []
+            else:
+                candidates = [number for number in candidates if number == resolved]
     except (ValueError, KeyError, TypeError) as error:
         # The quota read before the listing says which budget was empty.
         print(f'approval-merge-sweep: cannot read the open pull requests: {error}\n'

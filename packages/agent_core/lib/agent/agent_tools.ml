@@ -1089,6 +1089,9 @@ let execute_scheduled_tool
       ~(schedule : Tool_contract.schedule)
       (tool_use : scheduled_tool_use)
   =
+  (* Admission callbacks can cancel this turn without yielding. Check at
+     the common execution boundary, before opening an invocation. *)
+  Eio.Fiber.check ();
   let { index; id; name; input; _ } = tool_use in
   let requested_invocation =
     match tool_use.restored_invocation with
@@ -1450,7 +1453,7 @@ let execute_scheduled_tool
 (* The coordinator owns every queue and result slot. A dependency waiter
    lives only on its first unsettled edge, never in a worker. The remaining
    predecessor list is a suffix of the verified plan, not a second graph. *)
-let run_ready_tools ~limit ~run (nodes : _ Agent_tool_batch_plan.scoped_node list) =
+let run_ready_tools ~limit ~run (nodes : (_, _) Tool_batch_laws.scoped_node list) =
   Eio.Switch.run @@ fun sw ->
   match nodes with
   | [] -> []
@@ -1467,7 +1470,7 @@ let run_ready_tools ~limit ~run (nodes : _ Agent_tool_batch_plan.scoped_node lis
         if Option.is_some results.(index) then enqueue node rest
         else waiting.(index) <- (node, rest) :: waiting.(index)
     in
-    List.iter (fun (node : _ Agent_tool_batch_plan.scoped_node) ->
+    List.iter (fun (node : (_, _) Tool_batch_laws.scoped_node) ->
       enqueue node node.predecessors) nodes;
     (* Every running call publishes once. No worker waits for the coordinator
        to receive its result, including when the handler finishes inline. *)
@@ -1534,12 +1537,6 @@ let execute_tools
     List.mapi (schedule_tool_use ~tool_index) tool_use_blocks
     |> List.map (restore_durable_tool ~turn_count ~durable)
   in
-  let plan =
-    Agent_tool_batch_plan.create
-      ~execution_mode:(fun tool_use -> tool_use.execution_mode)
-      ~completion:(fun tool_use -> tool_use.completion)
-      scheduled
-  in
   let run_one =
     execute_scheduled_tool
       ~context
@@ -1597,27 +1594,32 @@ let execute_tools
       match find_in_index tool_index tool_use.name with
       | Some tool -> Tool.max_concurrency tool
       | None -> None)
-    |> Agent_tool_batch_plan.effective_limit
+    |> Tool_batch_laws.effective_limit
   in
-  let run_scoped ~batch_index (group : scheduled_tool_use Agent_tool_batch_plan.scoped_group) =
+  let run_scoped ~batch_index
+      (group : (scheduled_tool_use, Tool_contract.Resource_scope.t) Tool_batch_laws.scoped_group) =
+    (* [batch_sizes_indexed] proves that the offset is the list index. *)
+    let sizes = Array.of_list group.batch_sizes in
     let limit =
-      concurrency_limit (List.map (fun node -> node.Agent_tool_batch_plan.value) group.nodes)
+      concurrency_limit (List.map (fun node -> node.Tool_batch_laws.value) group.nodes)
     in
-    run_ready_tools ~limit group.nodes ~run:(fun node ->
-      let batch_size = Agent_tool_batch_plan.Index_map.find node.batch_offset group.batch_sizes in
+    let run node =
+      let _, batch_size = sizes.(node.Tool_batch_laws.batch_offset) in
       let schedule = hook_schedule_of_tool_use
           ~batch_index:(batch_index + node.batch_offset) ~batch_size node.value in
-      run_one ~schedule node.value)
+      run_one ~schedule node.value
+    in
+    run_ready_tools ~limit ~run group.nodes, batch_index + Array.length sizes
   in
   let rec run_batches batch_index completed completion = function
     | [] -> Ok { completed_results = ordered_results completed; completion }
     | batch :: rest ->
       let batch_results, next_batch_index =
         match batch with
-        | Agent_tool_batch_plan.Serial_batch tool_use ->
+        | Tool_batch_laws.Serial_batch tool_use ->
           let schedule = hook_schedule_of_tool_use ~batch_index ~batch_size:1 tool_use in
           [ run_one ~schedule tool_use ], batch_index + 1
-        | Agent_tool_batch_plan.Concurrent_batch tool_uses ->
+        | Tool_batch_laws.Concurrent_batch tool_uses ->
           let batch_size = List.length tool_uses in
           let outcomes = tool_uses
           |> List.map (fun tool_use ->
@@ -1626,9 +1628,8 @@ let execute_tools
           |> Eio.Fiber.List.map ?max_fibers:(concurrency_limit tool_uses)
                (fun (tool_use, schedule) -> run_one ~schedule tool_use) in
           outcomes, batch_index + 1
-        | Agent_tool_batch_plan.Scoped_batch group ->
-          run_scoped ~batch_index group,
-          batch_index + Agent_tool_batch_plan.Index_map.cardinal group.batch_sizes
+        | Tool_batch_laws.Scoped_batch group ->
+          run_scoped ~batch_index group
       in
       let batch_completed, batch_completion, failure = collect_batch batch_results in
       let completed = List.rev_append batch_completed completed in
@@ -1642,52 +1643,42 @@ let execute_tools
          Error { completed_results = ordered_results completed; completion; cause }
        | None -> run_batches next_batch_index completed completion rest)
   in
-  match plan with
-  | Agent_tool_batch_plan.Rejected_terminal_mix scheduled ->
-    let batch_size = List.length scheduled in
-    Ok
-      (Agent_tool_terminal_boundary.rejected_report
-         ~turn:turn_count
-         ~schedule:(hook_schedule_of_tool_use ~batch_index:0 ~batch_size)
-         ~completion:(fun tool_use -> tool_use.completion)
-         ~id:(fun tool_use -> tool_use.id)
-         ~name:(fun tool_use -> tool_use.name)
-         ~input:(fun tool_use -> tool_use.input)
-         scheduled)
-  | Agent_tool_batch_plan.Admitted batches when not
-      (List.exists (fun call ->
-        match find_in_index tool_index call.name with
-        | Some tool -> Tool.has_scoped_admission tool
-        | None -> false) scheduled) ->
-    if batches <> [] then Option.iter (fun callback -> callback ()) before_tool_execution;
-    run_batches 0 [] Continue_after_batch batches
-  | Agent_tool_batch_plan.Admitted _ ->
-    Eio.Switch.run @@ fun sw ->
-    let prepared = List.map (prepare_scheduled_tool ~sw ~tool_index) scheduled in
-    let prepared_plan =
-      Agent_tool_batch_plan.create
-        ~resource_scopes:(fun call ->
-          match call.restored_invocation with
-          | Some (Unattempted_invocation _ | Attempted_or_settled_invocation _) -> None
-          | None -> Option.bind call.prepared_call Tool.prepared_call_scopes)
-        ~execution_mode:(fun call -> call.execution_mode)
-        ~completion:(fun call -> call.completion)
-        prepared
+  let execute decision =
+    let resource_scopes call =
+      match call.restored_invocation with
+      | Some (Unattempted_invocation _ | Attempted_or_settled_invocation _) -> None
+      | None -> Option.bind call.prepared_call Tool.prepared_call_scopes
     in
-    (match prepared_plan with
-     | Agent_tool_batch_plan.Rejected_terminal_mix rejected ->
-       Ok
-         (Agent_tool_terminal_boundary.rejected_report
-            ~turn:turn_count
-            ~schedule:(hook_schedule_of_tool_use ~batch_index:0 ~batch_size:(List.length rejected))
-            ~completion:(fun call -> call.completion)
-            ~id:(fun call -> call.id)
-            ~name:(fun call -> call.name)
-            ~input:(fun call -> call.input)
-            rejected)
-     | Agent_tool_batch_plan.Admitted batches ->
-       if batches <> [] then Option.iter (fun callback -> callback ()) before_tool_execution;
-       run_batches 0 [] Continue_after_batch batches)
+    match Agent_tool_batch_plan.plan ~resource_scopes
+            ~execution_mode:(fun call -> call.execution_mode) decision with
+    | Tool_batch_laws.Rejected_terminal_mix rejected ->
+      Ok
+        (Agent_tool_terminal_boundary.rejected_report
+           ~turn:turn_count
+           ~schedule:(hook_schedule_of_tool_use ~batch_index:0 ~batch_size:(List.length rejected))
+           ~completion:(fun call -> call.completion)
+           ~id:(fun call -> call.id)
+           ~name:(fun call -> call.name)
+           ~input:(fun call -> call.input)
+           rejected)
+    | Tool_batch_laws.Plan_admitted batches ->
+      if batches <> [] then Option.iter (fun callback -> callback ()) before_tool_execution;
+      run_batches 0 [] Continue_after_batch batches
+  in
+  let admission = Agent_tool_batch_plan.admit
+      ~completion:(fun call -> call.completion) scheduled in
+  let has_scoped_call call =
+    match find_in_index tool_index call.name with
+    | Some tool -> Tool.has_scoped_admission tool
+    | None -> false
+  in
+  match admission with
+  | Tool_batch_laws.Refused_mix _ -> execute admission
+  | Tool_batch_laws.Ordinary_calls _ | Tool_batch_laws.Isolated_terminal _ ->
+    if List.exists has_scoped_call scheduled then (
+      Eio.Switch.run @@ fun sw ->
+      execute (Agent_tool_batch_plan.prepare (prepare_scheduled_tool ~sw ~tool_index) admission))
+    else execute admission
 ;;
 
 let recovered_batch_completion = Agent_tool_terminal_boundary.recovered_batch_completion

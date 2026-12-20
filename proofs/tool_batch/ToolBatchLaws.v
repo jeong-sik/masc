@@ -408,16 +408,26 @@ Qed.
 
 (** The executor can index sizes directly by each zero-based wave offset. *)
 Theorem batch_sizes_indexed :
-  forall A R (planned : list (scoped_node A R)) offset,
-    planned <> [] ->
-    offset <= max_offset planned ->
-    nth_error (compute_batch_sizes planned) offset =
-      Some (offset, count_offset offset planned).
+  forall A R (planned : list (scoped_node A R)) node,
+    In node planned ->
+    nth_error (compute_batch_sizes planned) (batch_offset node) =
+      Some (batch_offset node, count_offset (batch_offset node) planned).
 Proof.
-  intros A R planned offset Hnonempty Hbound.
-  destruct planned as [|node rest]; [contradiction|].
+  intros A R planned node Hin. set (offset := batch_offset node).
+  assert (Hbound : offset <= max_offset planned).
+  { unfold max_offset.
+    assert (H : forall seed, offset <= seed \/ In node planned ->
+       offset <= fold_left (fun best current => Nat.max best (batch_offset current)) planned seed).
+    { clear Hin. induction planned as [|head rest IH]; intros seed H.
+      - simpl in *. tauto.
+      - simpl in *. apply IH. destruct H as [H | [H | H]].
+        + left. lia.
+        + subst head. left. unfold offset. lia.
+        + right. exact H. }
+    apply H. right. exact Hin. }
+  destruct planned as [|head rest]; [contradiction|].
   unfold compute_batch_sizes. rewrite nth_error_map.
-  replace (nth_error (seq 0 (S (max_offset (node :: rest)))) offset)
+  replace (nth_error (seq 0 (S (max_offset (head :: rest)))) offset)
     with (Some offset); [reflexivity|].
   symmetry. rewrite nth_error_nth' with (d := 0).
   - rewrite seq_nth; [reflexivity | lia].

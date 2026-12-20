@@ -1,6 +1,24 @@
 open Result.Syntax
 open World_memory_types
 
+module Name = Keeper_id.Keeper_name
+
+let event ~now ~actor =
+  if not (Float.is_finite now) then Error "world event time must be finite"
+  else if not (String.is_valid_utf_8 actor) then Error "world event actor must be UTF-8"
+  else Ok ()
+;;
+
+let proposers provenance =
+  let rec loop = function
+    | [] -> Ok ()
+    | (proposal : proposal) :: rest ->
+      let* (_ : Name.t) = Name.of_string proposal.keeper_id in
+      loop rest
+  in
+  loop (proposals_of_provenance provenance)
+;;
+
 type content =
   { scope : scope
   ; claim : string
@@ -11,16 +29,17 @@ let content ~proposer ~redaction ~scope ~claim ~facets =
   let* scope = scope_of_string scope in
   let* () =
     match proposer, private_scope_owner scope with
-    | Some keeper_id, Some owner
-      when not (String.equal (Keeper_id.Keeper_name.to_string owner) keeper_id) ->
+    | Some keeper, Some owner when not (Name.equal owner keeper) ->
       Error
         (Printf.sprintf "keeper %s cannot promote into private scope %s"
-           keeper_id (scope_to_string scope))
+           (Name.to_string keeper) (scope_to_string scope))
     | Some _, _ | None, _ -> Ok ()
   in
   let* facets = validate_facets facets in
   let* claim = validate_claim (Keeper_secret_redaction.redact_text redaction claim) in
-  Ok { scope; claim; facets }
+  if String.is_valid_utf_8 claim && String.is_valid_utf_8 (scope_to_string scope)
+  then Ok { scope; claim; facets }
+  else Error "world fact scope and claim must be UTF-8"
 ;;
 
 type fact =
@@ -56,12 +75,12 @@ let promotion_receipt (promo : Librarian_lifecycle.world_promotion) =
       if List.equal String.equal promo.source_fact_ids source_ids then Some receipt else None)
 ;;
 
-let promotions ~keeper_id ~redaction items =
+let promotions ~keeper ~redaction items =
   let rec loop acc = function
     | [] -> Ok (List.rev acc)
     | (item : Librarian_lifecycle.world_promotion) :: rest ->
       let* content =
-        content ~proposer:(Some keeper_id) ~redaction
+        content ~proposer:(Some keeper) ~redaction
           ~scope:item.scope ~claim:item.claim ~facets:item.facets
       in
       let receipt = promotion_receipt item in

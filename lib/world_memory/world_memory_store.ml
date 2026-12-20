@@ -446,7 +446,8 @@ let init_schema db =
          fts5(entry_type UNINDEXED, target_id UNINDEXED, title, body, facets, tokenize='trigram');"))
 ;;
 
-type access = Read | Update_existing | Create_if_missing
+type write_mode = Update_existing | Create_if_missing
+type access = Read | Write of { mode : write_mode; now : float; actor : string }
 
 let open_db ~access ~base_path f =
   let path = db_path ~base_path in
@@ -463,9 +464,15 @@ let open_db ~access ~base_path f =
         let* () = init_schema db in
         run db)
   in
+  let* () =
+    match access with
+    | Read -> Ok ()
+    | Write { now; actor; _ } ->
+      World_memory_write.event ~now ~actor |> Result.map_error (fun e -> Invalid_state e)
+  in
   match access, presence ~base_path with
   | _, Unreadable detail -> Error (Db_unavailable detail)
-  | (Read | Update_existing), Absent -> Ok None
+  | (Read | Write { mode = Update_existing; _ }), Absent -> Ok None
   | Read, Present ->
     (match Sqlite_file.open_reader (Sqlite_file.Owned sqlite_journal) path with
      | Error detail -> Error (Db_unavailable detail)
@@ -473,23 +480,32 @@ let open_db ~access ~base_path f =
        with_db db (fun db ->
          let* () = require_schema db in
          run db))
-  | Update_existing, Present -> writer ~mode:`NO_CREATE ()
-  | Create_if_missing, Present -> writer ()
-  | Create_if_missing, Absent ->
+  | Write { mode = Update_existing; _ }, Present -> writer ~mode:`NO_CREATE ()
+  | Write { mode = Create_if_missing; _ }, Present -> writer ()
+  | Write { mode = Create_if_missing; _ }, Absent ->
     (match Fs_compat.mkdir_p (Filename.dirname path) with
      | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
      | exception exn -> Error (Db_unavailable (Printexc.to_string exn))
      | () -> writer ())
 ;;
 
-let update_existing ~name ~base_path ~if_absent f =
+let update_existing ~name ~base_path ~now ~actor ~if_absent f =
   Domain_pool_ref.submit_io_or_inline ~name (fun () ->
     let* result =
-      open_db ~access:Update_existing ~base_path (fun db -> with_write_tx db f)
+      let access = Write { mode = Update_existing; now; actor } in
+      open_db ~access ~base_path (fun db -> with_write_tx db f)
     in
     match result with
     | Some value -> Ok value
     | None -> if_absent ())
+;;
+
+let write_transaction ~base_path ~now ~actor f =
+  let access = Write { mode = Create_if_missing; now; actor } in
+  let* result = open_db ~access ~base_path (fun db -> with_write_tx db f) in
+  match result with
+  | Some value -> Ok value
+  | None -> Error (Db_unavailable "failed to open world_memory.db")
 ;;
 
 let next_seq_in_tx db =
@@ -2021,15 +2037,12 @@ let upsert_fact
       ~lifecycle
   =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-    let* prepared = prepare_fact ~scope ~claim ~facets ~provenance in
-    let* res =
-      open_db ~access:Create_if_missing ~base_path (fun db ->
-        with_write_tx db (fun db ->
-          upsert_prepared_in_tx db ~now ~actor ~fact_id ~category ~lifecycle prepared))
+    let* () =
+      World_memory_write.proposers provenance |> Result.map_error (fun e -> Invalid_state e)
     in
-    match res with
-    | Some fact -> Ok fact
-    | None -> Error (Db_unavailable "failed to open world_memory.db"))
+    let* prepared = prepare_fact ~scope ~claim ~facets ~provenance in
+    write_transaction ~base_path ~now ~actor (fun db ->
+      upsert_prepared_in_tx db ~now ~actor ~fact_id ~category ~lifecycle prepared))
 ;;
 
 let find_edge_on_db db ~from_fact_id ~to_fact_id ~kind =
@@ -2108,7 +2121,7 @@ let add_edge_in_tx db ~now ~actor ~from_fact_id ~to_fact_id ~kind ~reason =
 ;;
 
 let add_edge ~base_path ~now ~actor ~from_fact_id ~to_fact_id ~kind ~reason =
-  update_existing ~name:__FUNCTION__ ~base_path
+  update_existing ~name:__FUNCTION__ ~base_path ~now ~actor
     ~if_absent:(fun () -> missing_edge_source from_fact_id)
     (fun db -> add_edge_in_tx db ~now ~actor ~from_fact_id ~to_fact_id ~kind ~reason)
 ;;
@@ -2164,7 +2177,7 @@ let transition_fact_lifecycle_in_tx db ~now ~actor ~fact_id ~to_lifecycle ~reaso
 ;;
 
 let transition_fact_lifecycle ~base_path ~now ~actor ~fact_id ~to_lifecycle ~reason =
-  update_existing ~name:__FUNCTION__ ~base_path
+  update_existing ~name:__FUNCTION__ ~base_path ~now ~actor
     ~if_absent:(fun () -> missing_fact fact_id)
     (fun db -> transition_fact_lifecycle_in_tx db ~now ~actor ~fact_id ~to_lifecycle ~reason)
 ;;
@@ -2225,22 +2238,16 @@ let upsert_index_row_in_tx db ~seq ~(input : index_sync_input) =
 
 let upsert_index_entry ~base_path ~now ~actor ~entry_id ~kind ~title ~uri ~summary ~facets ~sha256 =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-    let* res =
-      open_db ~access:Create_if_missing ~base_path (fun db ->
-        with_write_tx db (fun db ->
-          let* seq = next_seq_in_tx db in
-          let input = { entry_id; kind; title; uri; summary; facets; sha256 } in
-          let* entry = upsert_index_row_in_tx db ~seq ~input in
-          let* () =
-            log_change_in_tx db ~seq ~kind:Index_upserted ~target_id:entry_id
-              ~summary:(Printf.sprintf "[%s] %s (%s)" (index_entry_kind_to_string kind) title uri)
-              ~actor ~now
-          in
-          Ok entry))
-    in
-    match res with
-    | Some entry -> Ok entry
-    | None -> Error (Db_unavailable "failed to open world_memory.db"))
+    write_transaction ~base_path ~now ~actor (fun db ->
+      let* seq = next_seq_in_tx db in
+      let input = { entry_id; kind; title; uri; summary; facets; sha256 } in
+      let* entry = upsert_index_row_in_tx db ~seq ~input in
+      let* () =
+        log_change_in_tx db ~seq ~kind:Index_upserted ~target_id:entry_id
+          ~summary:(Printf.sprintf "[%s] %s (%s)" (index_entry_kind_to_string kind) title uri)
+          ~actor ~now
+      in
+      Ok entry))
 ;;
 
 let compile_digest_content ~facts ~entries =
@@ -2449,7 +2456,7 @@ let supersede_fact ~base_path ~now ~actor ~old_fact_id ~new_fact_id ~reason =
     let missing_replacement () =
       Error (Invalid_state ("replacement world fact not found: " ^ new_fact_id))
     in
-    update_existing ~name:__FUNCTION__ ~base_path ~if_absent:missing_replacement (fun db ->
+    update_existing ~name:__FUNCTION__ ~base_path ~now ~actor ~if_absent:missing_replacement (fun db ->
       let* new_opt = get_fact_on_db db ~fact_id:new_fact_id in
       let* () =
         match new_opt with
@@ -2477,13 +2484,7 @@ let supersede_fact ~base_path ~now ~actor ~old_fact_id ~new_fact_id ~reason =
 
 let commit_digest ~base_path ~now ~actor () =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-    let* res =
-      open_db ~access:Create_if_missing ~base_path (fun db ->
-        with_write_tx db (fun db -> commit_digest_in_tx db ~now ~actor))
-    in
-    match res with
-    | Some pair -> Ok pair
-    | None -> Error (Db_unavailable "failed to open world_memory.db"))
+    write_transaction ~base_path ~now ~actor (fun db -> commit_digest_in_tx db ~now ~actor))
 ;;
 
 let index_entry_matches_input (existing : index_entry) (input : index_sync_input) =
@@ -2497,77 +2498,71 @@ let index_entry_matches_input (existing : index_entry) (input : index_sync_input
 
 let sync_index_batch ~base_path ~now ~actor (inputs : index_sync_input list) =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-    let* res =
-      open_db ~access:Create_if_missing ~base_path (fun db ->
-        with_write_tx db (fun db ->
-          let* existing_entries = list_index_on_db db in
-          let existing_tbl = Hashtbl.create (max 16 (List.length existing_entries)) in
-          List.iter (fun (e : index_entry) -> Hashtbl.replace existing_tbl e.entry_id e) existing_entries;
-          let seen = Hashtbl.create (max 16 (List.length inputs)) in
-          let upserted = ref 0 in
-          let pruned = ref 0 in
-          let seq_ref = ref None in
-          let ensure_seq () =
-            match !seq_ref with
-            | Some seq -> Ok seq
-            | None ->
-              let* seq = next_seq_in_tx db in
-              seq_ref := Some seq;
-              Ok seq
-          in
-          let rec upsert_all = function
-            | [] -> Ok ()
-            | (input : index_sync_input) :: rest ->
-              Hashtbl.replace seen input.entry_id ();
-              (match Hashtbl.find_opt existing_tbl input.entry_id with
-               | Some prev when index_entry_matches_input prev input -> upsert_all rest
-               | Some _ | None ->
-                 let* seq = ensure_seq () in
-                 let* (_ : index_entry) = upsert_index_row_in_tx db ~seq ~input in
-                 incr upserted;
-                 upsert_all rest)
-          in
-          let* () = upsert_all inputs in
-          let stale =
-            List.filter
-              (fun (e : index_entry) -> not (Hashtbl.mem seen e.entry_id))
-              existing_entries
-          in
-          let rec prune_all = function
-            | [] -> Ok ()
-            | (e : index_entry) :: rest ->
-              let* () =
-                with_stmt db "DELETE FROM world_index WHERE entry_id = ?1" (fun stmt ->
-                  let* () =
-                    check db "bind prune id" (Sqlite3.bind stmt 1 (Sqlite3.Data.TEXT e.entry_id))
-                  in
-                  step_done db "prune world_index" stmt)
-              in
-              let* () =
-                delete_fts_in_tx db ~entry_type:(Fts_indexed e.kind)
-                  ~target_id:e.entry_id
-              in
-              incr pruned;
-              prune_all rest
-          in
-          let* () = prune_all stale in
+    write_transaction ~base_path ~now ~actor (fun db ->
+      let* existing_entries = list_index_on_db db in
+      let existing_tbl = Hashtbl.create (max 16 (List.length existing_entries)) in
+      List.iter (fun (e : index_entry) -> Hashtbl.replace existing_tbl e.entry_id e) existing_entries;
+      let seen = Hashtbl.create (max 16 (List.length inputs)) in
+      let upserted = ref 0 in
+      let pruned = ref 0 in
+      let seq_ref = ref None in
+      let ensure_seq () =
+        match !seq_ref with
+        | Some seq -> Ok seq
+        | None ->
+          let* seq = next_seq_in_tx db in
+          seq_ref := Some seq;
+          Ok seq
+      in
+      let rec upsert_all = function
+        | [] -> Ok ()
+        | (input : index_sync_input) :: rest ->
+          Hashtbl.replace seen input.entry_id ();
+          (match Hashtbl.find_opt existing_tbl input.entry_id with
+           | Some prev when index_entry_matches_input prev input -> upsert_all rest
+           | Some _ | None ->
+             let* seq = ensure_seq () in
+             let* (_ : index_entry) = upsert_index_row_in_tx db ~seq ~input in
+             incr upserted;
+             upsert_all rest)
+      in
+      let* () = upsert_all inputs in
+      let stale =
+        List.filter
+          (fun (e : index_entry) -> not (Hashtbl.mem seen e.entry_id))
+          existing_entries
+      in
+      let rec prune_all = function
+        | [] -> Ok ()
+        | (e : index_entry) :: rest ->
           let* () =
-            if !upserted > 0 || !pruned > 0
-            then
-              let* seq = ensure_seq () in
-              log_change_in_tx db ~seq ~kind:Index_upserted ~target_id:"world_index_batch"
-                ~summary:
-                  (Printf.sprintf "index batch reconciled: upserted=%d pruned=%d total=%d"
-                     !upserted !pruned (List.length inputs))
-                ~actor ~now
-            else Ok ()
+            with_stmt db "DELETE FROM world_index WHERE entry_id = ?1" (fun stmt ->
+              let* () =
+                check db "bind prune id" (Sqlite3.bind stmt 1 (Sqlite3.Data.TEXT e.entry_id))
+              in
+              step_done db "prune world_index" stmt)
           in
-          let* digest, digest_changed = commit_digest_in_tx db ~now ~actor in
-          Ok (!upserted, !pruned, digest, digest_changed)))
-    in
-    match res with
-    | Some report -> Ok report
-    | None -> Error (Db_unavailable "failed to open world_memory.db"))
+          let* () =
+            delete_fts_in_tx db ~entry_type:(Fts_indexed e.kind)
+              ~target_id:e.entry_id
+          in
+          incr pruned;
+          prune_all rest
+      in
+      let* () = prune_all stale in
+      let* () =
+        if !upserted > 0 || !pruned > 0
+        then
+          let* seq = ensure_seq () in
+          log_change_in_tx db ~seq ~kind:Index_upserted ~target_id:"world_index_batch"
+            ~summary:
+              (Printf.sprintf "index batch reconciled: upserted=%d pruned=%d total=%d"
+                 !upserted !pruned (List.length inputs))
+            ~actor ~now
+        else Ok ()
+      in
+      let* digest, digest_changed = commit_digest_in_tx db ~now ~actor in
+      Ok (!upserted, !pruned, digest, digest_changed)))
 ;;
 
 let merge_provenance ~(existing : provenance) ~keeper_id ~source_fact_ids =
@@ -2721,102 +2716,100 @@ let apply_promotion_batch ~base_path ~now ~keeper_id ~shared_claim (promotions :
             max_promotion_batch_size (List.length promotions)))
   else
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      let* keeper =
+        Keeper_id.Keeper_name.of_string keeper_id |> Result.map_error (fun e -> Invalid_state e)
+      in
+      let actor = "librarian:" ^ keeper_id in
       let redaction = Keeper_secret_redaction.snapshot ~base_path ~keeper_name:keeper_id in
       let* promotions =
-        World_memory_write.promotions ~keeper_id ~redaction promotions
+        World_memory_write.promotions ~keeper ~redaction promotions
         |> Result.map_error (fun e -> Invalid_state e)
       in
-      let* res =
-        open_db ~access:Create_if_missing ~base_path (fun db ->
-          with_write_tx db (fun db ->
-            let rec apply_promos acc joined_edges = function
-              | [] -> Ok (List.rev acc, List.rev joined_edges)
-              | (promo : World_memory_write.promotion) :: rest ->
-                let { World_memory_write.scope; claim; facets = promo_facets } = promo.content in
-                let source_fact_ids = promo.source_fact_ids in
-                let shared =
-                  if is_private_scope scope then None
-                  else shared_claim ~keeper_id ~source_fact_ids
-                in
-                match shared with
-                | Some shared ->
-                  let* joined =
-                    join_shared_claim_in_tx ~promotion:(keeper_id, promo.receipt) db ~now
-                      ~actor:("librarian:" ^ keeper_id) ~scope ~claim ~facets:promo_facets
-                      ~category:promo.category
-                      ~proposal:(Some { keeper_id; source_fact_ids })
-                      ~shared ~shared_claim
-                  in
-                  (match joined with
-                   | None -> apply_promos acc joined_edges rest
-                   | Some (fact, edges) ->
-                     apply_promos (fact :: acc) (List.rev_append edges joined_edges) rest)
-                | None ->
-                let* active = list_facts_on_db ~include_inactive:false db in
-                (match
-                   List.find_opt
-                     (fun (f : world_fact) ->
-                        f.scope = scope && String.equal f.claim claim && not (is_text_fact f))
-                     active
-                 with
-                 | Some target ->
-                   let* joined =
-                     join_same_text_in_tx db ~now ~keeper_id ~receipt:(promo.receipt)
-                       ~target ~facets:promo_facets ~source_fact_ids
-                   in
-                   apply_promos (joined :: acc) joined_edges rest
-                 | None ->
-                let fact_id = fact_id_of_claim ~scope ~claim in
-                let* existing_opt = get_fact_on_db db ~fact_id in
-                (match existing_opt with
-                 | Some prev when not (is_active_lifecycle prev.lifecycle) ->
-                   (* Terminal facts (Superseded | Molted) are immutable and never
-                      resurrected on re-promotion. *)
-                   apply_promos acc joined_edges rest
-                 | Some prev
-                   when prev.scope <> scope
-                        || not (String.equal prev.claim claim) ->
-                   Error
-                     (Invalid_state
-                        (Printf.sprintf
-                           "fact_id collision on %s: existing (scope, claim) does not match incoming promotion"
-                           fact_id))
-                 | _ ->
-                   let provenance, lifecycle, facets, category =
-                     match existing_opt with
-                     | None ->
-                       ( Proposed_by { keeper_id; source_fact_ids }
-                       , Working
-                       , promo_facets
-                       , promo.category )
-                     | Some prev ->
-                       let merged_prov =
-                         merge_provenance ~existing:prev.provenance ~keeper_id
-                           ~source_fact_ids
-                       in
-                       let reached = World_memory_write.reached merged_prov ~corroborated:false in
-                       let next_life = higher_lifecycle prev.lifecycle reached in
-                       let merged_facets =
-                         union_facets_preserving_existing ~existing:prev.facets
-                           ~incoming:promo_facets
-                       in
-                       merged_prov, next_life, merged_facets, prev.category
-                   in
-                   let* upserted =
-                     upsert_joined_in_tx ~promotion:(keeper_id, promo.receipt) db
-                       ~now ~actor:("librarian:" ^ keeper_id)
-                       ~fact_id ~claim ~category ~facets ~scope:(scope_to_string scope)
-                       ~provenance ~lifecycle
-                   in
-                   apply_promos (upserted :: acc) joined_edges rest))
+      write_transaction ~base_path ~now ~actor (fun db ->
+        let rec apply_promos acc joined_edges = function
+          | [] -> Ok (List.rev acc, List.rev joined_edges)
+          | (promo : World_memory_write.promotion) :: rest ->
+            let { World_memory_write.scope; claim; facets = promo_facets } = promo.content in
+            let source_fact_ids = promo.source_fact_ids in
+            let shared =
+              if is_private_scope scope then None
+              else shared_claim ~keeper_id ~source_fact_ids
             in
-            let* upserted_facts, joined_edges = apply_promos [] [] promotions in
-            let* digest, digest_changed = commit_digest_in_tx db ~now ~actor:"world_curator" in
-            Ok (upserted_facts, joined_edges, digest, digest_changed)))
-      in
-      match res with
-      | Some tuple -> Ok tuple
-      | None -> Error (Db_unavailable "failed to open world_memory.db"))
+            match shared with
+            | Some shared ->
+              let* joined =
+                join_shared_claim_in_tx ~promotion:(keeper_id, promo.receipt) db ~now
+                  ~actor ~scope ~claim ~facets:promo_facets
+                  ~category:promo.category
+                  ~proposal:(Some { keeper_id; source_fact_ids })
+                  ~shared ~shared_claim
+              in
+              (match joined with
+               | None -> apply_promos acc joined_edges rest
+               | Some (fact, edges) ->
+                 apply_promos (fact :: acc) (List.rev_append edges joined_edges) rest)
+            | None ->
+            let* active = list_facts_on_db ~include_inactive:false db in
+            (match
+               List.find_opt
+                 (fun (f : world_fact) ->
+                    f.scope = scope && String.equal f.claim claim && not (is_text_fact f))
+                 active
+             with
+             | Some target ->
+               let* joined =
+                 join_same_text_in_tx db ~now ~keeper_id ~receipt:(promo.receipt)
+                   ~target ~facets:promo_facets ~source_fact_ids
+               in
+               apply_promos (joined :: acc) joined_edges rest
+             | None ->
+            let fact_id = fact_id_of_claim ~scope ~claim in
+            let* existing_opt = get_fact_on_db db ~fact_id in
+            (match existing_opt with
+             | Some prev when not (is_active_lifecycle prev.lifecycle) ->
+               (* Terminal facts (Superseded | Molted) are immutable and never
+                  resurrected on re-promotion. *)
+               apply_promos acc joined_edges rest
+             | Some prev
+               when prev.scope <> scope
+                    || not (String.equal prev.claim claim) ->
+               Error
+                 (Invalid_state
+                    (Printf.sprintf
+                       "fact_id collision on %s: existing (scope, claim) does not match incoming promotion"
+                       fact_id))
+             | _ ->
+               let provenance, lifecycle, facets, category =
+                 match existing_opt with
+                 | None ->
+                   ( Proposed_by { keeper_id; source_fact_ids }
+                   , Working
+                   , promo_facets
+                   , promo.category )
+                 | Some prev ->
+                   let merged_prov =
+                     merge_provenance ~existing:prev.provenance ~keeper_id
+                       ~source_fact_ids
+                   in
+                   let reached = World_memory_write.reached merged_prov ~corroborated:false in
+                   let next_life = higher_lifecycle prev.lifecycle reached in
+                   let merged_facets =
+                     union_facets_preserving_existing ~existing:prev.facets
+                       ~incoming:promo_facets
+                   in
+                   merged_prov, next_life, merged_facets, prev.category
+               in
+               let* upserted =
+                 upsert_joined_in_tx ~promotion:(keeper_id, promo.receipt) db
+                   ~now ~actor
+                   ~fact_id ~claim ~category ~facets ~scope:(scope_to_string scope)
+                   ~provenance ~lifecycle
+               in
+               apply_promos (upserted :: acc) joined_edges rest))
+        in
+        let* upserted_facts, joined_edges = apply_promos [] [] promotions in
+        let* digest, digest_changed = commit_digest_in_tx db ~now ~actor:"world_curator" in
+        Ok (upserted_facts, joined_edges, digest, digest_changed)))
 ;;
 
 (* Every stored fact and edge with this build's verdict on it, for the deploy
@@ -2887,7 +2880,8 @@ let claim_to_fold ~shared_claim (f : world_fact) =
 let fold_shared_claims ~base_path ~now ~shared_claim =
   (* A fold has nothing to join without a store, and must not create one:
      a present store is what workspace readers then read. *)
-  update_existing ~name:__FUNCTION__ ~base_path ~if_absent:(fun () -> Ok ([], false))
+  update_existing ~name:__FUNCTION__ ~base_path ~now ~actor:"world_curator"
+    ~if_absent:(fun () -> Ok ([], false))
     (fun db ->
       let* active = list_facts_on_db ~include_inactive:false db in
       (* One entry per (scope, claim): the claim and its latest fact. *)

@@ -482,9 +482,9 @@ let test_invalid_first_write_keeps_the_curator () =
       | Ok _ | Error (Db_unavailable _) -> Alcotest.fail (label ^ " should reject the request")
     in
     let proposal : World.proposal = { keeper_id = "writer"; source_fact_ids = [] } in
-    let fact claim provenance =
-      World_store.upsert_fact ~base_path ~now:100. ~actor:"writer"
-        ~fact_id:"one" ~claim ~scope:"workspace" ~category:Fact ~facets:[]
+    let fact ?(now = 100.) ?(actor = "writer") claim provenance =
+      World_store.upsert_fact ~base_path ~now ~actor
+        ~fact_id:"wf-one" ~claim ~scope:"workspace" ~category:Fact ~facets:[]
         ~provenance ~lifecycle:Working
     in
     invalid "empty claim" (fact " " (Proposed_by proposal));
@@ -497,12 +497,24 @@ let test_invalid_first_write_keeps_the_curator () =
     let promo scope claim : Masc.Librarian_lifecycle.world_promotion =
       { scope; claim; category = Fact; facets = []; source_fact_ids = []; receipt = None }
     in
-    let submit items =
-      World_store.apply_promotion_batch ~base_path ~now:100. ~keeper_id:"writer"
+    let submit ?(now = 100.) ?(keeper_id = "writer") items =
+      World_store.apply_promotion_batch ~base_path ~now ~keeper_id
         ~shared_claim:(fun ~keeper_id:_ ~source_fact_ids:_ ->
           Alcotest.fail "a rejected batch began matching shared claims")
         items
     in
+    List.iter (fun now ->
+      invalid "invalid fact clock" (fact ~now "first" (Proposed_by proposal));
+      invalid "invalid batch clock" (submit ~now [promo "workspace" "valid"]);
+      invalid "invalid commit clock" (World_store.commit_digest ~base_path ~now ~actor:"writer" ()))
+      [ Float.nan; Float.infinity; Float.neg_infinity ];
+    List.iter (fun keeper_id ->
+      invalid "invalid proposer" (fact "valid" (Proposed_by { proposal with keeper_id }));
+      invalid "invalid batch writer" (submit ~keeper_id [promo "workspace" "valid"]))
+      [ ""; "Writer" ];
+    invalid "malformed actor" (fact ~actor:"\xff" "valid" (Proposed_by proposal));
+    invalid "malformed fact" (fact "malformed\xff" (Proposed_by proposal));
+    invalid "malformed batch" (submit [promo "workspace" "malformed\xff"]);
     invalid "empty promotion batch" (submit []);
     invalid "second claim" (submit [promo "workspace" "valid"; promo "workspace" " "]);
     invalid "wrong private owner" (submit [promo "keeper:other" "private"]);

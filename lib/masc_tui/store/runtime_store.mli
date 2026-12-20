@@ -119,6 +119,18 @@ type tool_domain_group = {
   total_calls : catalog_calls;
 }
 
+type tool_selection = {
+  entry : Wire_runtime.tool_catalog_entry;
+  header_row : int;
+  item_row : int;
+}
+
+type tool_catalog = {
+  groups : tool_domain_group list;
+  count : int;
+  selected : tool_selection option;
+}
+
 (** The picture the screen route last answered for a machine view (#49804).
     The stream announces frames; the picture is read after each announcement. *)
 type machine_screen =
@@ -554,10 +566,11 @@ val company_spend_rollups : t -> company_spend_row list
 
 val filtered_lanes : t -> Wire_runtime.failover_lane list
 val filtered_tool_catalog_entries : t -> Wire_runtime.tool_catalog_entry list
-val grouped_tools_catalog : t -> tool_domain_group list
-(** Each selected backend contributes at most once, across every family
-    and alias. Partial calls are a lower bound over reported backends. *)
-val tools_catalog_display_entries : t -> Wire_runtime.tool_catalog_entry list
+val tool_catalog : t -> tool_catalog
+(** Group and order the current selection once. Each backend contributes
+    at most once per domain. Partial calls are a lower bound over reported
+    backends. The selected tool and its scroll anchors refer to these groups. *)
+
 val selected_tool_catalog_entry : t -> Wire_runtime.tool_catalog_entry option
 val filtered_connectors : t -> Wire_runtime.connector_row list
 

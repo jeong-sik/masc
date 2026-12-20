@@ -4255,8 +4255,7 @@ let render_tools_catalog_tree ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     ~bp ~(model : Model.t) =
   let lang = model.lang in
   let rt = model.runtime in
-  let groups = Runtime_store.grouped_tools_catalog rt in
-  let display_entries = Runtime_store.tools_catalog_display_entries rt in
+  let catalog = Runtime_store.tool_catalog rt in
   let dash_opt = Observed.to_option rt.tools_dashboard in
   let sub_s =
     match dash_opt with
@@ -4264,7 +4263,7 @@ let render_tools_catalog_tree ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         Printf.sprintf "%d reg · %d called · %d total%s" d.registered_count
           d.distinct_tools_called d.total_calls
           (match d.volume_gc_summary with Some g -> " · " ^ g | None -> "")
-    | None -> Printf.sprintf "%d tools" (List.length display_entries)
+    | None -> Printf.sprintf "%d tools" catalog.count
   in
   let inner =
     Card.draw ~cache grid ~rect ~theme
@@ -4278,7 +4277,7 @@ let render_tools_catalog_tree ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                ~en:"Tools Catalog Tree (Domain → Family → Tool)")))
   in
   if not (Rect.is_empty inner) then begin
-    if display_entries = [] then
+    if catalog.count = 0 then
       H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp inner) ~theme
         ~lang ~filter_query:rt.filter_query rt.tools_dashboard
     else
@@ -4369,14 +4368,10 @@ let render_tools_catalog_tree ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             tone = Theme.Status_critical;
           }
       in
-      let sel_tool_name =
-        match Runtime_store.selected_tool_catalog_entry rt with
-        | Some t -> Some t.name
-        | None -> None
-      in
-      let rows_acc = ref [] and next_row = ref 0 in
-      let selected_row_idx = ref None in
-      let push r = rows_acc := r :: !rows_acc; incr next_row in
+      let selected = Option.map (fun (s : Runtime_store.tool_selection) -> s.item_row)
+          catalog.selected in
+      let rows_acc = ref [] in
+      let push row = rows_acc := row :: !rows_acc in
       let unassigned = Say.resolve lang (Say.make ~ko:"미분류" ~en:"Unassigned") in
       List.iter
         (fun (dg : Runtime_store.tool_domain_group) ->
@@ -4420,10 +4415,6 @@ let render_tools_catalog_tree ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                   };
               List.iter
                 (fun (t : Wire_runtime.tool_catalog_entry) ->
-                  (match sel_tool_name with
-                   | Some sn when String.equal sn t.name ->
-                       selected_row_idx := Some !next_row
-                   | _ -> ());
                   let calls_s =
                     Format_val.format_observed Format_val.Count
                       (Observed.map float_of_int (Wire_runtime.tool_calls t))
@@ -4503,12 +4494,12 @@ let render_tools_catalog_tree ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                     })
                 fg.tools)
             dg.families)
-        groups;
+        catalog.groups;
       let rows = List.rev !rows_acc in
       ignore
         (Table.draw grid ~rect:inner ~theme ~caps:H.default_caps ~lang
            ~col_gap:(Layout.table_col_gap bp)
-           ~scroll:rt.tools_catalog_scroll_offset ?selected:!selected_row_idx
+           ~scroll:rt.tools_catalog_scroll_offset ?selected
            ~focused:(Model.body_has_focus model) ~columns rows)
   end
 

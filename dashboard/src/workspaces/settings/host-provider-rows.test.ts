@@ -46,6 +46,10 @@ const provider = (
   credential_kind: origin === 'runtime_config' ? 'env' : null,
   configured_runtime_ids: origin === 'runtime_config' ? ['a.one', 'a.two'] : [],
   api_key_writable: origin === 'runtime_config',
+  http_catalog_models_available:
+    (extra.enabled ?? true)
+    && id !== 'ollama'
+    && (origin === 'agent_core_catalog' || (extra.api_key_writable ?? origin === 'runtime_config')),
   ...extra,
 })
 
@@ -114,7 +118,7 @@ describe('HostProviderRows', () => {
     const keyButtons = view.getAllByRole('button', { name: /^API 키 · / }).map((b) => b.getAttribute('aria-label'))
     expect(keyButtons).toEqual(['API 키 · ZAI (zai)', 'API 키 · OLLAMA (ollama)'])
     const addModelButtons = view.getAllByRole('button', { name: /^모델 추가 · / }).map((b) => b.getAttribute('aria-label'))
-    expect(addModelButtons).toEqual(['모델 추가 · ZAI (zai)', '모델 추가 · OLLAMA (ollama)'])
+    expect(addModelButtons).toEqual(['모델 추가 · ZAI (zai)'])
     expect(view.getByTestId('host-api-key-connect-mistral').textContent?.trim()).toBe('API 키로 연결')
     expect(view.queryByTestId('host-cli-oauth-mistral')).toBeNull()
     expect(view.getByTestId('host-cli-oauth-idle').textContent?.trim()).toBe('CLI OAuth')

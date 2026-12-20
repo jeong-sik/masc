@@ -29,18 +29,26 @@ function graphqlOp(url: string): string | null {
 function gqlIntegration(
   id: string,
   displayName: string,
-  opts: { readonly enabled?: boolean; readonly setupSupport?: string; readonly apiKeyWritable?: boolean } = {},
+  opts: {
+    readonly enabled?: boolean
+    readonly setupSupport?: string
+    readonly apiKeyWritable?: boolean
+    readonly httpCatalogModelsAvailable?: boolean
+  } = {},
 ) {
+  const enabled = opts.enabled ?? true
+  const apiKeyWritable = opts.apiKeyWritable ?? true
   return {
     integrationId: id,
     displayName,
     protocol: null,
     origin: 'RUNTIME_CONFIG',
     setupSupport: opts.setupSupport ?? 'EXISTING_BINDING',
-    enabled: opts.enabled ?? true,
+    enabled,
     credentialKind: null,
     configuredRuntimeIds: [],
-    apiKeyWritable: opts.apiKeyWritable ?? true,
+    apiKeyWritable,
+    httpCatalogModelsAvailable: opts.httpCatalogModelsAvailable ?? (enabled && apiKeyWritable),
   }
 }
 
@@ -111,7 +119,8 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
       expect(f).not.toBeNull()
       return f!
     })
-    expect(form.querySelector<HTMLSelectElement>('select')!.value).toBe('zai')
+    const select = form.querySelector<HTMLSelectElement>('select')!
+    expect(select.value).toBe('zai')
     expect(form.textContent).not.toContain('CLI OAuth 로그인 시작')
   })
 
@@ -808,6 +817,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
             credentialKind: null,
             configuredRuntimeIds: [],
             apiKeyWritable: false,
+            httpCatalogModelsAvailable: true,
           },
         ]))
       }
@@ -829,7 +839,8 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
       expect(f).not.toBeNull()
       return f!
     })
-    expect(form.querySelector<HTMLSelectElement>('select')!.value).toBe('openai')
+    const select = form.querySelector<HTMLSelectElement>('select')!
+    expect(select.value).toBe('openai')
     const checkboxes = await vi.waitFor(() => {
       const boxes = [...form.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
       expect(boxes).toHaveLength(2)
@@ -929,5 +940,96 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
       '/observability/efficiency',
       '/account/providers',
     ])
+  })
+
+  it('clears the entered secret when switching providers, keeps add_models for catalog providers, and gates nous vs ollama_cloud', async () => {
+    const modelFetches: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/setup/host-providers/models/')) {
+        modelFetches.push(url)
+        const id = url.split('/').pop()!
+        return jsonResponse({
+          provider_id: id,
+          display_name: id,
+          declared: true,
+          declared_models: [],
+          account_availability_verified: false,
+          models: [{ id: `${id}-model`, label: `${id}-model`, max_context: 128_000, default_reasoning_effort: null, supports_image_input: null }],
+        })
+      }
+      const op = graphqlOp(url)
+      if (op === 'SetupInventoryReadQuery') {
+        return jsonResponse(gqlSetupInventory([
+          gqlIntegration('openai', 'OpenAI'),
+          gqlIntegration('zai', 'Z.AI'),
+          gqlIntegration('custom_proxy', 'Custom Proxy', { httpCatalogModelsAvailable: false }),
+          {
+            integrationId: 'nous',
+            displayName: 'nous',
+            protocol: 'openai-compatible-http',
+            origin: 'AGENT_CORE_CATALOG',
+            setupSupport: 'NEW_CONNECTION',
+            enabled: null,
+            credentialKind: null,
+            configuredRuntimeIds: [],
+            apiKeyWritable: false,
+            httpCatalogModelsAvailable: false,
+          },
+          {
+            integrationId: 'ollama_cloud',
+            displayName: 'ollama_cloud',
+            protocol: 'ollama-http',
+            origin: 'AGENT_CORE_CATALOG',
+            setupSupport: 'NEW_CONNECTION',
+            enabled: null,
+            credentialKind: null,
+            configuredRuntimeIds: [],
+            apiKeyWritable: false,
+            httpCatalogModelsAvailable: true,
+          },
+        ]))
+      }
+      if (op === 'HostProvidersPanelRuntimeConfigRawQuery') return jsonResponse(gqlConfigRaw('rev-1'))
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${vi.fn()} />`, { container })
+    const openBtn = await vi.waitFor(() => {
+      const btn = buttons(container).find((b) => b.textContent?.trim() === '+ API 키 등록')
+      expect(btn?.disabled).toBe(false)
+      return btn!
+    })
+    openBtn.click()
+
+    const form = await vi.waitFor(() => {
+      const f = container.querySelector<HTMLFormElement>('[data-testid="host-key-form"]')
+      expect(f).not.toBeNull()
+      return f!
+    })
+    const select = form.querySelector<HTMLSelectElement>('select')!
+    const optionValues = [...select.querySelectorAll('option')].map((opt) => opt.value)
+    expect(optionValues).not.toContain('nous')
+    expect(optionValues).toContain('ollama_cloud')
+
+    // Entering a secret for openai and switching to zai must clear the secret.
+    const pw = form.querySelector<HTMLInputElement>('input[type="password"]')!
+    fireEvent.input(pw, { target: { value: 'sk-openai-only' } })
+    expect(pw.value).toBe('sk-openai-only')
+    fireEvent.change(select, { target: { value: 'zai' } })
+    await vi.waitFor(() => expect(select.value).toBe('zai'))
+    expect(form.querySelector<HTMLInputElement>('input[type="password"]')!.value).toBe('')
+
+    // Entering add_models on zai and switching to openai preserves add_models and reloads openai's models.
+    buttons(form).find((b) => b.textContent?.trim() === '+ 카탈로그 모델 추가')!.click()
+    await vi.waitFor(() => expect(modelFetches).toContain('/api/v1/setup/host-providers/models/zai'))
+    fireEvent.change(select, { target: { value: 'openai' } })
+    await vi.waitFor(() => expect(modelFetches).toContain('/api/v1/setup/host-providers/models/openai'))
+    expect(form.querySelector('input[type="password"]')).toBeNull()
+
+    // Switching to a non-catalog custom HTTP provider drops back to rotate_key and hides the catalog button.
+    fireEvent.change(select, { target: { value: 'custom_proxy' } })
+    await vi.waitFor(() => expect(form.querySelector('input[type="password"]')).not.toBeNull())
+    expect(buttons(form).some((b) => b.textContent?.includes('카탈로그 모델 추가'))).toBe(false)
   })
 })

@@ -5263,6 +5263,7 @@ describe('workspaces/runtime', () => {
                 credentialKind: 'FILE',
                 configuredRuntimeIds: [],
                 apiKeyWritable: false,
+                httpCatalogModelsAvailable: true,
               }],
               accountEmails: [],
             },

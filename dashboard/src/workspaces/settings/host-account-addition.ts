@@ -26,6 +26,7 @@ const CATALOG_PROVIDER_LABELS: Readonly<Record<string, string>> = {
   'deepseek-anthropic': 'DeepSeek (Anthropic)',
   openrouter: 'OpenRouter',
   'glm-coding': 'GLM Coding Plan',
+  ollama_cloud: 'Ollama Cloud',
   zai: 'Z.AI',
   mistral: 'Mistral',
   groq: 'Groq',
@@ -58,11 +59,11 @@ export function takesCliLogin(row: SetupIntegration): boolean {
 }
 
 export function addsHttpKeyProvider(row: SetupIntegration): boolean {
-  return row.origin === 'agent_core_catalog'
-    && row.setup_support === 'new_connection'
-    && row.protocol !== null
-    && row.protocol !== 'ollama-http'
-    && !takesCliLogin(row)
+  return row.origin === 'agent_core_catalog' && row.http_catalog_models_available
+}
+
+export function canAddHttpCatalogModels(row: SetupIntegration): boolean {
+  return row.origin === 'runtime_config' && row.api_key_writable && row.http_catalog_models_available
 }
 
 export function catalogProviderLabel(row: SetupIntegration): string {

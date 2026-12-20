@@ -50,6 +50,7 @@ import { HostAccountModels, toggled } from './host-account-models'
 import {
   addsAccount,
   addsHttpKeyProvider,
+  canAddHttpCatalogModels,
   sortNewHttpProviders,
   useAccountAddition,
 } from './host-account-addition'
@@ -274,19 +275,17 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
   })
 
   const selectProvider = (providerId: string) => {
-    if (saving) return
+    if (saving || !keyForm || providerId === keyForm.providerId) return
     const currentIntegrations = integrationsOf(inventoryObs)
     const row = currentIntegrations.find((integ) => integ.id === providerId)
-    const nextMode: 'rotate_key' | 'connect_new' = row?.api_key_writable ? 'rotate_key' : 'connect_new'
+    const nextMode: HostKeyFormMode = !row?.api_key_writable
+      ? 'connect_new'
+      : keyForm.mode === 'add_models' && canAddHttpCatalogModels(row)
+        ? 'add_models'
+        : 'rotate_key'
     setBanner(null)
-    setKeyForm((prev) => {
-      if (!prev) return prev
-      return {
-        ...emptyKeyForm(providerId, nextMode),
-        secret: prev.secret,
-      }
-    })
-    if (nextMode === 'connect_new') fetchProviderModels(providerId, 'connect_new')
+    setKeyForm(emptyKeyForm(providerId, nextMode))
+    if (nextMode === 'connect_new' || nextMode === 'add_models') fetchProviderModels(providerId, nextMode)
     else abortProviderModels()
   }
 
@@ -406,6 +405,8 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
   const firstWritable = writableRows[0]
   const firstNewHttp = newHttpRows[0]
   const canOpenKeyForm = firstWritable !== undefined || firstNewHttp !== undefined
+  const selectedRow = keyForm === null ? undefined : integrations.find((row) => row.id === keyForm.providerId)
+  const canAddModelsToSelected = selectedRow !== undefined && canAddHttpCatalogModels(selectedRow)
   const accountEmails = new Map<string, SetupAccountEmail>(
     inventoryObs.kind === 'value' && Array.isArray(inventoryObs.data.account_emails)
       ? inventoryObs.data.account_emails.map((row) => [row.integration_id, row] as const)
@@ -423,7 +424,7 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
       <div className="wka-h">
         <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
           <h3>호스트 제공자</h3>
-          <span className="set-provider-scope-badge" data-testid="host-provider-scope-badge">서버 공용 런타임 · runtime.toml</span>
+          <span className="ap-badge" data-testid="host-provider-scope-badge">서버 공용 런타임 · runtime.toml</span>
         </div>
         <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
           ${addRows.map((row) => html`
@@ -463,6 +464,7 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
           value=${keyForm}
           writableRows=${writableRows}
           newHttpRows=${newHttpRows}
+          canAddModelsToSelected=${canAddModelsToSelected}
           saving=${saving}
           onProvider=${selectProvider}
           onMode=${switchMode}

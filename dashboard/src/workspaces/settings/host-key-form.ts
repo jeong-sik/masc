@@ -25,6 +25,7 @@ export interface HostKeyFormProps {
   readonly value: HostKeyFormValue
   readonly writableRows: readonly SetupIntegration[]
   readonly newHttpRows: readonly SetupIntegration[]
+  readonly canAddModelsToSelected: boolean
   readonly saving: boolean
   readonly onProvider: (providerId: string) => void
   readonly onMode: (mode: 'rotate_key' | 'add_models') => void
@@ -163,7 +164,7 @@ export function HostKeyForm(props: HostKeyFormProps): ReactElement {
             required
           >
             ${writableRows.length > 0 && html`
-              <optgroup label="선언된 HTTP 제공자 (API 키 교체 · 모델 추가)">
+              <optgroup label="선언된 HTTP 제공자 (API 키 교체)">
                 ${writableRows.map((row) => html`
                   <option key=${row.id} value=${row.id}>${catalogProviderLabel(row)} (${row.id})</option>
                 `)}
@@ -202,7 +203,7 @@ export function HostKeyForm(props: HostKeyFormProps): ReactElement {
         <button type="submit" className="btn-primary" disabled=${submitDisabled}>
           ${submitLabel(value.mode, props.saving, value.chosen.size)}
         </button>
-        ${value.mode === 'rotate_key' && html`
+        ${value.mode === 'rotate_key' && props.canAddModelsToSelected && html`
           <button
             type="button"
             className="btn-ghost"

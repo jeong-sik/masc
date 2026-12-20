@@ -23,7 +23,13 @@ import { html } from '../../lib/html'
 import { ROUTE } from '../../routes/paths'
 import { formatAccountEmailEntry } from '../runtime/quota-rest-groups'
 import type { SetupAccountEmail, SetupIntegration } from '../runtime/types'
-import { addsAccount, addsHttpKeyProvider, catalogProviderLabel, takesCliLogin } from './host-account-addition'
+import {
+  addsAccount,
+  addsHttpKeyProvider,
+  canAddHttpCatalogModels,
+  catalogProviderLabel,
+  takesCliLogin,
+} from './host-account-addition'
 import type { HostKeyFormMode } from './host-key-form'
 import './host-provider-rows.css'
 
@@ -102,6 +108,8 @@ export function HostProviderRows(props: HostProviderRowsProps): ReactElement {
                   disabled=${props.saving} onClick=${(e: SyntheticEvent<HTMLButtonElement>) => props.onKey(e.currentTarget, integ.id, 'rotate_key')}>
                   API 키
                 </button>
+              `}
+              ${canAddHttpCatalogModels(integ) && html`
                 <button type="button" className="btn-ghost" aria-label=${`모델 추가 · ${displayName} (${integ.id})`}
                   data-testid=${`host-add-models-${integ.id}`}
                   disabled=${props.saving} onClick=${(e: SyntheticEvent<HTMLButtonElement>) => props.onKey(e.currentTarget, integ.id, 'add_models')}>

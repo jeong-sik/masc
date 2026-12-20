@@ -1,4 +1,5 @@
 name = "masc_board_hearths"
+domain = "board"
 description = "List active hearths (topic categories) with post counts"
 identity_fields = []
 

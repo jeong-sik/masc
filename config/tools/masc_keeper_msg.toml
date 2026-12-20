@@ -1,4 +1,5 @@
 name = "masc_keeper_msg"
+domain = "keepers"
 description = """
 Send a request or review directly to one Keeper and get its operation_id.
 

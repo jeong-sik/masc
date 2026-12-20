@@ -1,4 +1,5 @@
 name = "masc_dos_screen"
+domain = "play"
 description = """
 Read the DOS screen without advancing time.
 

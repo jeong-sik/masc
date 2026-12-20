@@ -1,4 +1,5 @@
 name = "masc_msx_eject"
+domain = "play"
 description = """
 Power off the workspace MSX machine.
 

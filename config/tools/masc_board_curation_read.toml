@@ -1,4 +1,5 @@
 name = "masc_board_curation_read"
+domain = "board"
 description = """
 Read the latest AI curation snapshot for the board.
 

@@ -1,4 +1,5 @@
 name = "Execute"
+domain = "execution"
 description = """
 Run one command inside the Keeper sandbox. Give exactly one of argv or \
 command: argv is one non-empty argv process vector run without a shell, tokens \

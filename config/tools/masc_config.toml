@@ -1,4 +1,5 @@
 name = "masc_config"
+domain = "operation"
 description = """
 Return the effective runtime configuration.
 

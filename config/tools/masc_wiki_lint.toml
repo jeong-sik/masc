@@ -1,4 +1,5 @@
 name = "masc_wiki_lint"
+domain = "knowledge"
 description = """
 Check the wiki and report what is wrong with it, without changing anything.
 

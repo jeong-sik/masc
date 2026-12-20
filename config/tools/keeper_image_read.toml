@@ -1,5 +1,6 @@
 defer_loading = true
 name = "keeper_image_read"
+domain = "media"
 description = """
 Read an image's original pixels directly into the current model, without calling another \
 model. Provide exactly one sandbox path or stored attachment/artifact handle (att_<sha256> \

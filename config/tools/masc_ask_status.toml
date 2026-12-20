@@ -1,4 +1,5 @@
 name = "masc_ask_status"
+domain = "messaging"
 description = """
 Read the questions you asked and their responses or status.
 

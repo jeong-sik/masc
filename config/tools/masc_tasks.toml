@@ -1,4 +1,5 @@
 name = "masc_tasks"
+domain = "work"
 title = "List Tasks"
 description = """
 List tasks in backlog with their status and assignee. Defaults to active \

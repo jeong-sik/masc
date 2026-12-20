@@ -1,4 +1,5 @@
 name = "masc_plan_clear_task"
+domain = "work"
 title = "Clear Current Task"
 description = """
 Clear your current Task selection.

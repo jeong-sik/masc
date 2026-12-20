@@ -1,4 +1,5 @@
 name = "keeper_workspace_memory_read"
+domain = "memory"
 description = """
 Read the current shared workspace memory ledger from its curator.
 

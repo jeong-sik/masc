@@ -1,4 +1,5 @@
 name = "masc_msx_ram_diff"
+domain = "play"
 description = """
 Compare memory with the last masc_msx_peek snapshot.
 

@@ -1,4 +1,5 @@
 name = "masc_runtime_verify"
+domain = "operation"
 description = """
 Admin-only contract probe for the optional typed local OpenAI-compatible \
 runtime pool used for local benchmarks. It issues one real chat completion \

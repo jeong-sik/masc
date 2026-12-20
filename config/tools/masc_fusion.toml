@@ -1,4 +1,5 @@
 name = "masc_fusion"
+domain = "judgement"
 description = """
 Run an out-of-band panel+judge deliberation.
 

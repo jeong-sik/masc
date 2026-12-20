@@ -1,4 +1,5 @@
 name = "masc_runtime_ollama_probe"
+domain = "operation"
 description = """
 Admin-only native Ollama timing probe with repeated /api/generate calls. It \
 may load a model and change warm/cache state, so it is not read-only or \

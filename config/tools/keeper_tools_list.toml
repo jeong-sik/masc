@@ -1,4 +1,5 @@
 name = "keeper_tools_list"
+domain = "operation"
 description = """
 List every name in the Tool and Skill capability inventory frozen for this \
 Keeper turn, filed under its typed availability (active, not_model_invocable, \

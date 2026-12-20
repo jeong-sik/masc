@@ -1,4 +1,5 @@
 name = "masc_wiki_search"
+domain = "knowledge"
 description = """
 Search the wiki by content keywords or tags. A page matches when its \
 title, summary, tags or body contains the whole query, or every \

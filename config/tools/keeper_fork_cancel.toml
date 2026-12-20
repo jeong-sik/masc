@@ -1,4 +1,5 @@
 name = "keeper_fork_cancel"
+domain = "keepers"
 description = "Request cancellation of a fork you own. A stopping fork counts as running until the worker exits. An external decision that has already entered dispatch cannot be cancelled."
 defer_loading = true
 

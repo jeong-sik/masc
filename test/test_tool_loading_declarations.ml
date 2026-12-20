@@ -43,6 +43,7 @@ let test_a_missing_file_is_not_a_declaration () =
 let test_declaration_round_trips () =
   let contents =
     {|name = "fixture_tool"
+domain = "operation"
 description = "fixture"
 defer_loading = true
 
@@ -63,6 +64,7 @@ description = "fixture param"
 let test_false_is_always_loaded () =
   let contents =
     {|name = "fixture_tool"
+domain = "operation"
 description = "fixture"
 defer_loading = false
 |}
@@ -80,6 +82,7 @@ defer_loading = false
 let test_declaration_after_a_params_table_is_rejected () =
   let contents =
     {|name = "fixture_tool"
+domain = "operation"
 description = "fixture"
 
 [[params]]
@@ -104,6 +107,7 @@ defer_loading = true
 let test_non_bool_is_rejected () =
   let contents =
     {|name = "fixture_tool"
+domain = "operation"
 description = "fixture"
 defer_loading = "yes"
 |}
@@ -121,6 +125,7 @@ defer_loading = "yes"
 let test_a_malformed_file_is_refused () =
   let contents =
     {|name = "fixture_tool"
+domain = "operation"
 description = "fixture"
 
 [[params]]
@@ -145,6 +150,7 @@ defer_loading = true
 let test_a_well_formed_file_reads_through_the_same_door () =
   let contents =
     {|name = "fixture_tool"
+domain = "operation"
 description = "fixture"
 defer_loading = true
 |}

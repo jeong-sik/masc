@@ -1,4 +1,5 @@
 name = "keeper_pull_requests_list"
+domain = "work"
 description = """
 List the open pull requests of the registered GitHub repositories from the \
 server's last reading, refreshed every 60 s. GitHub is not called. Each \

@@ -1,4 +1,5 @@
 name = "keeper_tool_search"
+domain = "operation"
 description = """
 Make a held-back tool callable. This Keeper is offered more tools than one \
 request can carry, so their argument schemas are left out and only their names \

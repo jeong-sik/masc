@@ -1,4 +1,5 @@
 name = "keeper_voice_speak"
+domain = "messaging"
 description = """
 Speak a short utterance via the voice bridge.
 

@@ -1,4 +1,5 @@
 name = "masc_fusion_status"
+domain = "judgement"
 description = """
 Read Fusion run status and original deliberation evidence without starting one.
 

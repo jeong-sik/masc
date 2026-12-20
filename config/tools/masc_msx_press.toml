@@ -1,4 +1,5 @@
 name = "masc_msx_press"
+domain = "play"
 description = """
 Press keys on the shared MSX machine.
 

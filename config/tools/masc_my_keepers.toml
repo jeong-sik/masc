@@ -1,4 +1,5 @@
 name = "masc_my_keepers"
+domain = "keepers"
 title = "My Keepers"
 description = """
 List the Keepers you own. The answer is JSON: keepers holds each keeper_id \

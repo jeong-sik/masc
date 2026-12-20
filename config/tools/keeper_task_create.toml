@@ -1,4 +1,5 @@
 name = "keeper_task_create"
+domain = "work"
 description = """
 Create a new task on the MASC backlog. The task appears for any keeper to \
 claim."""

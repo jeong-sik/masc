@@ -1,4 +1,5 @@
 name = "masc_dos_peek"
+domain = "play"
 description = """
 Read the DOS machine's memory.
 

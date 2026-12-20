@@ -1,4 +1,5 @@
 name = "keeper_capability_search"
+domain = "operation"
 description = """
 Find a Tool or Skill for the task when you do not know its exact name. Search \
 the names and descriptions in this turn's frozen capability inventory. Inspect \

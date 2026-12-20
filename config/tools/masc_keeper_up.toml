@@ -1,4 +1,5 @@
 name = "masc_keeper_up"
+domain = "keepers"
 description = """
 Create or update a durable keeper. On server boot, a keeper that is not \
 paused and whose activation_mode is not manual starts and is reconciled back \

@@ -1,4 +1,5 @@
 name = "masc_dos_click"
+domain = "play"
 description = """
 Set the mouse and run the shared DOS machine.
 

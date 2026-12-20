@@ -1,4 +1,5 @@
 name = "keeper_check_status"
+domain = "work"
 description = """
 Read a group check run you started: which check, Task and files, when it \
 started, and whether it still runs. A run that ended says how: its verdict, \

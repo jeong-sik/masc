@@ -1,4 +1,5 @@
 name = "masc_board_reaction"
+domain = "board"
 description = "Toggle a standard emoji reaction on a board post or comment."
 
 # The enum mirrors Board.valid_reaction_target_type_strings.

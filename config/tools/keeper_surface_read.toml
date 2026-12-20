@@ -1,5 +1,6 @@
 defer_loading = true
 name = "keeper_surface_read"
+domain = "messaging"
 description = """
 Read recent messages from one conversation endpoint (dashboard, discord, \
 slack, or another connector label) with speaker identity and a derived \

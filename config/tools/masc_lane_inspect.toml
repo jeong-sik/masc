@@ -1,4 +1,5 @@
 name = "masc_lane_inspect"
+domain = "lanes"
 description = """
 Read retained optional Lane Add-on instances and phases.
 

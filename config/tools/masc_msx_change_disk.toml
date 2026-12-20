@@ -1,4 +1,5 @@
 name = "masc_msx_change_disk"
+domain = "play"
 description = """
 Swap the floppy in a running disk game.
 

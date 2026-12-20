@@ -1,4 +1,5 @@
 name = "masc_keeper_down"
+domain = "keepers"
 description = """
 Submit a durable, non-blocking Keeper shutdown. Returns an operation_id \
 immediately after admission is fenced and the ownership snapshot is \

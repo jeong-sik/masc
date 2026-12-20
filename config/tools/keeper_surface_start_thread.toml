@@ -1,5 +1,6 @@
 defer_loading = true
 name = "keeper_surface_start_thread"
+domain = "messaging"
 description = """
 Start a Discord thread from a message in a channel bound to this Keeper. The \
 answer carries thread_id; post into the thread with keeper_surface_post \

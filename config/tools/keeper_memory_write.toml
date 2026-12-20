@@ -1,5 +1,6 @@
 defer_loading = true
 name = "keeper_memory_write"
+domain = "memory"
 description = """
 Write a claim to current Memory.
 

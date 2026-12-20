@@ -1,4 +1,5 @@
 name = "masc_fusion_decision"
+domain = "judgement"
 description = """
 Record your adopted, rejected or modified decision after a Fusion deliberation.
 

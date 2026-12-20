@@ -1,4 +1,5 @@
 name = "masc_keeper_status"
+domain = "keepers"
 description = """
 Get keeper status (keepalive/live/reconcile state plus selected context and \
 monitoring sections). Use fast=true for a lightweight status read; request \

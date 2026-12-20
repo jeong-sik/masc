@@ -1,4 +1,5 @@
 name = "masc_wiki_read"
+domain = "knowledge"
 description = """
 Read one wiki page by topic name or partial match. Use when \
 you need the full content of a known page. After \

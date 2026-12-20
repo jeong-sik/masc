@@ -1,4 +1,5 @@
 name = "masc_msx_step_until_change"
+domain = "play"
 description = """
 Advance MSX until the screen settles, without holding a key.
 

@@ -1,4 +1,5 @@
 name = "masc_msx_delete"
+domain = "play"
 description = """
 Delete one saved MSX checkpoint by name.
 

@@ -1,4 +1,5 @@
 name = "masc_my_keeper_turn"
+domain = "keepers"
 title = "Ask My Keeper"
 description = """
 Send one of your Keepers a message and get its answer. The turn runs on \

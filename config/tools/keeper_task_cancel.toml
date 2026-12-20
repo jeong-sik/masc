@@ -1,4 +1,5 @@
 name = "keeper_task_cancel"
+domain = "work"
 description = """
 Stop a task you hold for good, not hand it back.
 

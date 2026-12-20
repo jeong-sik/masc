@@ -1,4 +1,5 @@
 name = "masc_ask"
+domain = "messaging"
 description = """
 Ask the operator a question with named choices.
 

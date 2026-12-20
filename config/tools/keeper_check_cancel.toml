@@ -1,4 +1,5 @@
 name = "keeper_check_cancel"
+domain = "work"
 description = """
 Stop a group check run you started. The run ends as cancelled unless its own \
 result came first, and you are woken when it has ended. A run that has already \

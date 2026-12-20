@@ -1,4 +1,5 @@
 name = "masc_agent_card"
+domain = "keepers"
 description = "Return the MASC server agent card and optional live agent summary."
 
 # The enum mirrors Tool_agent.valid_agent_card_action_strings; the mirror is

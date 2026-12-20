@@ -1,4 +1,5 @@
 name = "keeper_ide_annotate"
+domain = "files"
 description = """
 Leave a memo above a line of a file, as a comment in the file's own syntax.
 

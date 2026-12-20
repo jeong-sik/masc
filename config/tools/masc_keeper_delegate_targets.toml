@@ -1,4 +1,5 @@
 name = "masc_keeper_delegate_targets"
+domain = "keepers"
 description = """
 Compare named Keepers before masc_keeper_delegate. For health and runtime \
 waits, set include_roster=true. Each row shows queued_count, oldest_queued_age_s \

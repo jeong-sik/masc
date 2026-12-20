@@ -1,4 +1,5 @@
 name = "keeper_constitution_remove"
+domain = "memory"
 description = """
 Take one norm back out of this world's constitution.
 

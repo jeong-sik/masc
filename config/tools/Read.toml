@@ -1,4 +1,5 @@
 name = "Read"
+domain = "files"
 description = """
 Read one existing file, or a line range of one file, from the keeper sandbox \
 or an allowed path with no implicit cwd. Read targets a single FILE; to list \

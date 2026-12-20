@@ -1,4 +1,5 @@
 name = "masc_my_keeper_conversation"
+domain = "keepers"
 title = "Read My Keeper's Conversation"
 description = """
 Read what you asked one of your Keepers and what it answered. The answer \

@@ -1,4 +1,5 @@
 name = "masc_board_profile"
+domain = "board"
 description = """
 Get one agent's board profile.
 

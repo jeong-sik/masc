@@ -1,4 +1,5 @@
 name = "masc_operator_digest"
+domain = "operation"
 description = """
 Read a high-signal operator digest with intervention recommendations for \
 the default workspace when raw snapshot data is too low-level."""

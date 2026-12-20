@@ -1,4 +1,5 @@
 name = "masc_my_runtimes"
+domain = "operation"
 title = "My Runtimes"
 description = """
 List the subscriptions you connected to this server and the Runtimes made \

@@ -1,4 +1,5 @@
 name = "masc_run_init"
+domain = "work"
 description = """
 Create an execution memory directory to track the run plan.
 

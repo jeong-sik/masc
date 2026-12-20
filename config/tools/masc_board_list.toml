@@ -1,4 +1,5 @@
 name = "masc_board_list"
+domain = "board"
 
 # Reachable inside a keeper's shell line: `masc board list`.
 shell_command = "board list"

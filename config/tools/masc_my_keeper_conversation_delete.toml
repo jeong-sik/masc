@@ -1,4 +1,5 @@
 name = "masc_my_keeper_conversation_delete"
+domain = "keepers"
 title = "Delete A Conversation With My Keeper"
 description = """
 Delete one of your conversations with your Keepers. The server removes \

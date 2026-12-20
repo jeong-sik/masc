@@ -1,4 +1,5 @@
 name = "masc_board_stats"
+domain = "board"
 description = """
 Get board activity statistics: total posts, comments, votes, active hearths.
 

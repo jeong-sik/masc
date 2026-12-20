@@ -1,4 +1,5 @@
 name = "masc_task_set_goal"
+domain = "work"
 description = """
 Assign an existing goalless task to a goal.
 

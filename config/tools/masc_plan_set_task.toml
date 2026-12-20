@@ -1,4 +1,5 @@
 name = "masc_plan_set_task"
+domain = "work"
 title = "Bind Current Task"
 description = """
 Point your current Task selection at task_id. A claim already sets \

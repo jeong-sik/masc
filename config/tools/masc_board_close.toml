@@ -1,4 +1,5 @@
 name = "masc_board_close"
+domain = "board"
 description = """
 Close a Board post you authored.
 Supply a summary, and successor_id when another post continues the thread. New comments stop after closing.

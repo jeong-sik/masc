@@ -1,4 +1,5 @@
 name = "patch_walk_web_search"
+domain = "web"
 description = """
 Search the public web. Example input: {\"query\":\"OCaml 5.2 release date\",\"limit\":5}. \
 Returns result.results with title, url, snippet. When the configured provider is \

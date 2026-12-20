@@ -1,4 +1,5 @@
 name = "keeper_job_status"
+domain = "execution"
 description = """
 Reconcile the exact durable isolated job_id and return its phase, original source context, \
 cancellation request, resource cleanup stage, result_ready flag, reconciliation state/reason, \

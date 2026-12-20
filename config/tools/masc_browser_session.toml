@@ -1,4 +1,5 @@
 name = "masc_browser_session"
+domain = "web"
 description = """
 Bind an observed ego Space to a shared Goal for that Goal's Tasks.
 BrowserTabs/masc_browser_tabs {} in a Task of that Goal then selects it. It stores metadata only: no browser input or control change. Binding the same pair again is a no-op; another Space for the Goal, or one Space for two Goals, is refused: unbind_goal first. If the bound Space is not connected, discovery fails instead of picking another browser. A bound Space is already open: list its pages with BrowserTabs."""

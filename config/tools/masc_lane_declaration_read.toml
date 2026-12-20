@@ -1,4 +1,5 @@
 name = "masc_lane_declaration_read"
+domain = "lanes"
 description = """
 Read one Lane installation TOML, including invalid source for repair.
 

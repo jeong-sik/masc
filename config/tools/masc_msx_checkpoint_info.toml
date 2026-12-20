@@ -1,4 +1,5 @@
 name = "masc_msx_checkpoint_info"
+domain = "play"
 description = """
 Read a checkpoint slot's metadata without restoring it.
 

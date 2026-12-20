@@ -1,4 +1,5 @@
 name = "tool_read_file"
+domain = "files"
 description = """
 Read a file as text (truncated at max_bytes). path is REQUIRED. Paths \
 resolve relative to your workspace root, or to the typed `cwd` when you pass \

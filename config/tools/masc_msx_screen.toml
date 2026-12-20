@@ -1,4 +1,5 @@
 name = "masc_msx_screen"
+domain = "play"
 description = """
 Read the MSX frame without advancing time.
 

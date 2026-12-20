@@ -1,4 +1,5 @@
 name = "keeper_wiki_read"
+domain = "knowledge"
 description = """
 Read a full wiki page by exact topic name.
 

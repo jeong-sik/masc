@@ -1,4 +1,5 @@
 name = "masc_my_keeper_readers"
+domain = "keepers"
 title = "Choose Who Reads My Keeper"
 description = """
 Choose who besides you reads one of your Keepers. With "shared_pool", \

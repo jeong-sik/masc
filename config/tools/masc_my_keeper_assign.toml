@@ -1,4 +1,5 @@
 name = "masc_my_keeper_assign"
+domain = "keepers"
 title = "Assign My Keeper A Runtime"
 description = """
 Give one of your Keepers one of your Runtimes, on which its turns run. The \

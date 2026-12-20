@@ -61,6 +61,7 @@ let check_rejects ~name ~contents needle =
 let role_fixture ~role_line =
   Printf.sprintf
     {|name = "fixture_tool"
+domain = "operation"
 description = "fixture"
 
 [[params]]
@@ -106,6 +107,7 @@ let test_role_rejects_unknown_value () =
 let test_role_rejects_non_string_param () =
   let contents =
     {|name = "fixture_tool"
+domain = "operation"
 description = "fixture"
 
 [[params]]
@@ -123,6 +125,7 @@ role = "path"
 let test_role_rejects_nested_and_projection_params () =
   let nested =
     {|name = "fixture_tool"
+domain = "operation"
 description = "fixture"
 
 [[params]]
@@ -138,6 +141,7 @@ role = "path"
   check_rejects ~name:"fixture_tool" ~contents:nested "only read on the tool's top-level params";
   let projection =
     {|name = "fixture_tool"
+domain = "operation"
 description = "fixture"
 
 [keeper_projection]
@@ -165,6 +169,7 @@ let test_embedded_tool_execute_declares_cwd_path () =
 let test_identity_fields_round_trip () =
   let contents =
     {|name = "fixture_tool"
+domain = "operation"
 description = "fixture"
 identity_fields = ["author", "tenant"]
 |}
@@ -182,6 +187,7 @@ identity_fields = ["author", "tenant"]
 let test_identity_fields_absent_is_none () =
   let contents =
     {|name = "fixture_tool"
+domain = "operation"
 description = "fixture"
 |}
   in
@@ -195,6 +201,7 @@ description = "fixture"
 let test_identity_fields_are_fail_closed () =
   let wrong_shape =
     {|name = "fixture_tool"
+domain = "operation"
 description = "fixture"
 identity_fields = "author"
 |}
@@ -202,6 +209,7 @@ identity_fields = "author"
   check_rejects ~name:"fixture_tool" ~contents:wrong_shape "identity_fields";
   let wrong_element =
     {|name = "fixture_tool"
+domain = "operation"
 description = "fixture"
 identity_fields = ["author", 1]
 |}
@@ -217,6 +225,7 @@ identity_fields = ["author", 1]
    params, required ordering, and additionalProperties. *)
 let full_feature_toml =
   {|name = "masc_example_full"
+domain = "operation"
 description = """
 Vote on one existing board post by exact post_id to signal agreement or \
 quality. Use after the post_id is visible."""
@@ -391,6 +400,7 @@ let test_no_params_yields_empty_properties () =
   check_loads ~name:"masc_example_stats"
     ~contents:
       {|name = "masc_example_stats"
+domain = "operation"
 description = "Get board activity statistics."
 |}
     { name = "masc_example_stats"
@@ -410,6 +420,7 @@ description = "Get board activity statistics."
 let test_key_order_is_preserved () =
   let description_last =
     {|name = "masc_example_order"
+domain = "operation"
 description = "Order probe."
 
 [[params]]
@@ -421,6 +432,7 @@ description = "Max results"
   in
   let description_first =
     {|name = "masc_example_order"
+domain = "operation"
 description = "Order probe."
 
 [[params]]
@@ -444,12 +456,13 @@ default = 20
     (load description_first)
 ;;
 
-let minimal name = Printf.sprintf "name = %S\ndescription = \"d.\"\n" name
+let minimal name = Printf.sprintf "name = %S\ndomain = \"operation\"\ndescription = \"d.\"\n" name
 
 (* A [keeper_projection] table yields a second schema under the same tool
    name: own description, own params, own additionalProperties. *)
 let keeper_projection_toml =
   {|name = "masc_example_vote"
+domain = "operation"
 description = "Vote a board post up or down."
 
 [[params]]
@@ -535,6 +548,7 @@ let test_keeper_projection_rejections () =
    declare their own params, so the round trip pins the nesting here. *)
 let agent_core_projection_toml =
   {|name = "masc_example_batch"
+domain = "operation"
 description = "Batch canonical."
 
 [agent_core_projection]
@@ -804,6 +818,26 @@ let test_shipped_embedded_tree_loads () =
 
 (* Each consumer sees the same successful read even if the source later
    becomes unavailable. A failed tree must never publish a valid prefix. *)
+let test_tool_domains () =
+  let prefix = "name = \"t\"\ndescription = \"A test tool.\"\n" in
+  let load key = Tool_definition_toml.load ~name:"t" ~contents:(prefix ^ key) in
+  List.iter (fun key ->
+    match load key with
+    | Ok _ -> failf "unexpected domain acceptance %S" key
+    | Error message ->
+      check bool "domain named" true (contains ~needle:"domain" message))
+    [ ""; "domain = true"; "domain = \"\""; "domain = \"unknown\""; "domain = \" web \"" ];
+  List.iter (fun domain ->
+    let wire = Tool_domain.to_wire domain in
+    match load (Printf.sprintf "domain = %S" wire) with
+    | Error message -> fail message
+    | Ok parsed ->
+        check bool wire true (parsed.domain = domain);
+        check bool "domain stays out of model arguments" true
+          (Yojson.Safe.Util.member "domain" parsed.schema.input_schema = `Null))
+    Tool_domain.all
+;;
+
 let test_one_read_per_declaration () =
   let reads = ref [] in
   let read file =
@@ -845,7 +879,7 @@ let test_title_key () =
   (match
      Tool_definition_toml.load ~name:"masc_example_ok"
        ~contents:
-         "name = \"masc_example_ok\"\ndescription = \"d.\"\ntitle = \"Example Tool\"\n"
+         "name = \"masc_example_ok\"\ndomain = \"operation\"\ndescription = \"d.\"\ntitle = \"Example Tool\"\n"
    with
    | Ok loaded ->
      check (option string) "title decodes" (Some "Example Tool")
@@ -854,7 +888,7 @@ let test_title_key () =
   match
     Tool_definition_toml.load ~name:"masc_example_ok"
       ~contents:
-        "name = \"masc_example_ok\"\ndescription = \"d.\"\ntitle = \"\"\n"
+        "name = \"masc_example_ok\"\ndomain = \"operation\"\ndescription = \"d.\"\ntitle = \"\"\n"
   with
   | Ok _ -> fail "expected an empty title to be an error"
   | Error message ->
@@ -1560,6 +1594,7 @@ let test_a_string_default_is_accepted () =
 
 let minimal_tool_with_help =
   {|name = "probe"
+domain = "operation"
 description = "Probe tool."
 
 [help]
@@ -1599,14 +1634,14 @@ let test_help_table_round_trips () =
 
 let test_help_table_is_fail_closed () =
   let unknown_key =
-    "name = \"probe\"\ndescription = \"Probe tool.\"\n\n[help]\nsummary = \"wrong key\"\n"
+    "name = \"probe\"\ndomain = \"operation\"\ndescription = \"Probe tool.\"\n\n[help]\nsummary = \"wrong key\"\n"
   in
   (match Tool_definition_toml.load ~name:"probe" ~contents:unknown_key with
    | Ok _ -> fail "unknown help key was accepted"
    | Error message ->
      check bool "error names the help key" true
        (contains ~needle:"help.summary" message));
-  let empty_help = "name = \"probe\"\ndescription = \"Probe tool.\"\n\n[help]\n" in
+  let empty_help = "name = \"probe\"\ndomain = \"operation\"\ndescription = \"Probe tool.\"\n\n[help]\n" in
   match Tool_definition_toml.load ~name:"probe" ~contents:empty_help with
   | Ok _ -> fail "an empty help table was accepted"
   | Error message ->
@@ -1905,6 +1940,7 @@ let () =
     ; ( "validate_embedded"
       , [ test_case "walks tools/, skips the manifest, fails closed" `Quick
             test_validate_embedded
+        ; test_case "declared tool domains" `Quick test_tool_domains
         ; test_case "one read per declaration" `Quick test_one_read_per_declaration
         ; test_case "the shipped embedded tree loads" `Quick
             test_shipped_embedded_tree_loads

@@ -1,4 +1,5 @@
 name = "tool_edit_file"
+domain = "files"
 description = """
 Write, append, or patch a file. path and mode are required; an absent mode \
 is rejected instead of defaulting to overwrite. For mode='overwrite' or \

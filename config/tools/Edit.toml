@@ -1,4 +1,5 @@
 name = "Edit"
+domain = "files"
 description = """
 Patch an existing file by replacing an exact string. Prefer Edit over \
 sed -i/awk/perl via Execute for file changes: the exact-match check and \

@@ -1,4 +1,5 @@
 name = "masc_lane_observe"
+domain = "lanes"
 description = """
 Request a fresh observation from an attached optional layer.
 

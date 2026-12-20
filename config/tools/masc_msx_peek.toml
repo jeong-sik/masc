@@ -1,4 +1,5 @@
 name = "masc_msx_peek"
+domain = "play"
 description = """
 Read memory bytes and refresh the snapshot for masc_msx_ram_diff.
 

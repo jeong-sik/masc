@@ -1,4 +1,5 @@
 name = "masc_lane_act"
+domain = "lanes"
 description = """
 Queue an action on an optional Lane package and return its receipt.
 

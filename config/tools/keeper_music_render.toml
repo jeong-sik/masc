@@ -1,6 +1,7 @@
 # One host process per call, rare next to text tools: the schema loads on demand.
 defer_loading = true
 name = "keeper_music_render"
+domain = "media"
 description = """
 Render a score written in alphaTex into files: a PNG of the notation \
 (standard staff and tab, as the score declares), a Standard MIDI File, and \

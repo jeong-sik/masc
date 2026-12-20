@@ -1,4 +1,5 @@
 name = "keeper_candle_gift"
+domain = "candle"
 description = "Gift Candle or one owned portrait accessory to another Keeper. Give exactly one of amount_milli (with a reason naming the occasion) or item (an item id you own). Money moves, never mints; a gifted item you wear comes off. Your Keeper identity comes from this turn."
 # 2026-10-29 ~ 11-04 에 저장된 agent-core 요청 5,479개(Keeper 28명)가 이 정의 1,014 B 를
 # 매번 실었고, 도구 호출 원장 전체(10-06 ~ 11-05)에 이 도구의 호출이 한 번도 없다.

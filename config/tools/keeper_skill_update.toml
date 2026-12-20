@@ -1,5 +1,6 @@
 defer_loading = true
 name = "keeper_skill_update"
+domain = "knowledge"
 description = """
 Replace the body of an existing Skill in the workspace's project-agents \
 source; no other source can be edited. [keeper.skills] names selects context and \

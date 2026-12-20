@@ -1,4 +1,5 @@
 name = "masc_lane_attach"
+domain = "lanes"
 description = """
 Attach an optional Lane Add-on package to existing sources.
 

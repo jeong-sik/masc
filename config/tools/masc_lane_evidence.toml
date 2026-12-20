@@ -1,4 +1,5 @@
 name = "masc_lane_evidence"
+domain = "lanes"
 description = """
 Freeze selected Lane observations, or read a signed webhook using its event ID.
 

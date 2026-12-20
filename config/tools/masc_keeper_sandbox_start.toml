@@ -1,4 +1,5 @@
 name = "masc_keeper_sandbox_start"
+domain = "keepers"
 description = "Start the managed sandbox container for a keeper."
 defer_loading = true
 

@@ -1,4 +1,5 @@
 name = "keeper_artifact_transfer"
+domain = "knowledge"
 description = """
 Exchange files with shared storage, the private host folder or another Keeper.
 

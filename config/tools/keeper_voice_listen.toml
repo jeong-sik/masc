@@ -1,4 +1,5 @@
 name = "keeper_voice_listen"
+domain = "messaging"
 description = """
 Record user speech via microphone and transcribe to text.
 

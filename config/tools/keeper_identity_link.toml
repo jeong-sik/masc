@@ -1,4 +1,5 @@
 name = "keeper_identity_link"
+domain = "keepers"
 description = """
 List the outside services (MCP servers) this Keeper can attach, and which are \
 attached. Pass provider to get the dashboard link where a person signed in to \

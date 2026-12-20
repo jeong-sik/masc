@@ -1,5 +1,6 @@
 defer_loading = true
 name = "keeper_surface_slack_session"
+domain = "messaging"
 description = """
 Manage a Slack agent session thread (rename its recall title via \
 agents.sessions.rename or explicitly close it via agents.sessions.setStatus \

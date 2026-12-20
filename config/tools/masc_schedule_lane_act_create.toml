@@ -1,4 +1,5 @@
 name = "masc_schedule_lane_act_create"
+domain = "work"
 description = """
 Hand an action to a declared Lane Add-on installation at a later time. At each \
 due time the installation's live worker receives the action with the \

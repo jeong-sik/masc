@@ -1,4 +1,5 @@
 name = "masc_goal_list"
+domain = "work"
 description = """
 List shared planning goals, optionally filtered by explicit lifecycle phase. \
 A row carries id, criterion_revision, title, priority, phase, created_at and \

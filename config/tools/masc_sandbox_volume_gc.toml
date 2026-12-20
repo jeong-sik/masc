@@ -1,4 +1,5 @@
 name = "masc_sandbox_volume_gc"
+domain = "operation"
 description = """
 Report retired keepers' Apple sandbox volumes and, with execute, reclaim the \
 build-only volumes of the keepers named in keepers that are still reclaim \

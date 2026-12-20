@@ -1,4 +1,5 @@
 name = "Grep"
+domain = "files"
 description = """
 Search file contents with ripgrep: provide a regex `pattern` (and \
 optionally path/glob/type). To list a directory, read a file, or run \

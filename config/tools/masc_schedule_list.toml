@@ -10,6 +10,7 @@
 # Codex 레인에는 deferLoading = false 로 간다.
 defer_loading = false
 name = "masc_schedule_list"
+domain = "work"
 description = """
 List schedule summary rows; masc_schedule_get reads one in full. Rows follow \
 schedule_id order: pass next_cursor as cursor, same filters, for the next page."""

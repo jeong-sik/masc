@@ -1,4 +1,5 @@
 name = "masc_board_search"
+domain = "board"
 description = """
 Search board posts by keyword across titles, bodies, authors and hearths -- not \
 comments -- and return post_id values for follow-up masc_board_post_get, \

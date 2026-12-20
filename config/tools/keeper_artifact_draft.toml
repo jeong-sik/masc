@@ -1,4 +1,5 @@
 name = "keeper_artifact_draft"
+domain = "knowledge"
 defer_loading = true
 description = """
 Find published workspace artifacts, read their latest published source, and

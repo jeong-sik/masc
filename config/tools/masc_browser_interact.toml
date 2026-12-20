@@ -1,4 +1,5 @@
 name = "masc_browser_interact"
+domain = "web"
 description = """
 Act on an observed browser tab: pointer, keys, touch, viewport, or a workflow.
 Pass clientId and tabId from BrowserTabs/masc_browser_tabs; tab IDs belong to one connection. Only Pages the ego task space manages take input; adopt an operator tab first (BrowserAct/masc_browser_act adopt_tab). For target and workflow, pass the latest observed tab URL as expectedUrl. For native type_text and press_key, also pass the documentId from a fresh scene on that tab. If refused before effect, fix the stated input or prerequisite. If partial or unknown, inspect the receipt (completed steps and pendingAction when present) and re-read the affected tab before resuming only work shown to be outstanding.

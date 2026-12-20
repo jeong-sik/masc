@@ -1,4 +1,5 @@
 name = "masc_agent_timeline"
+domain = "keepers"
 description = "Unified timeline of an agent's activity in the currently selected workspace across tasks, messages, and joins."
 defer_loading = true
 

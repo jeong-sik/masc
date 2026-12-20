@@ -1,4 +1,5 @@
 name = "masc_board_delete"
+domain = "board"
 description = """
 Delete a board post and its associated comments and votes.
 

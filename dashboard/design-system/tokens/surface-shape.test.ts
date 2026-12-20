@@ -104,15 +104,20 @@ const RULES = stylesheetRules(resolve(process.cwd(), 'src'))
 // lock their declarations separately so no other rule inherits this exemption.
 const MOBILE_TOOL_ROW_SELECTOR =
   '.ap-shell[data-mobile="true"] .kp-chat-list :is(.kp-activity-group, .kp-tool-subgroup) .kp-hierarchy-rail > .kp-block-card--tool'
+const MOBILE_TOOL_SUBGROUP_ROW_SELECTOR =
+  '.ap-shell[data-mobile="true"] .kp-chat-list .kp-tool-subgroup .kp-hierarchy-rail > .kp-block-card--tool'
 const MOBILE_TOOL_ROW_SELECTORS: ReadonlySet<string> = new Set([
   MOBILE_TOOL_ROW_SELECTOR,
   `${MOBILE_TOOL_ROW_SELECTOR}:last-child`,
+  MOBILE_TOOL_SUBGROUP_ROW_SELECTOR,
 ])
 const MOBILE_TOOL_ROW_SHAPE: Shape = [
   [BORDER_RADIUS, ['0']],
   [BORDER_COLOR, [tokenVar('line-1')]],
   [BORDER_WIDTH_OR_STYLE, ['0 0 1px', '0']],
   [/^background(?:-color)?$/, ['transparent']],
+  [/^--subbar-box$/, ['transparent']],
+  [/^--subbar-underlay$/, [tokenVar('card-inset-bg')]],
   [/^box-shadow$/, ACCENT],
   ...NOTHING_ELSE,
 ]
@@ -176,11 +181,24 @@ describe('one card and one field shape (design-system card-* and field-* tokens)
     expect(PENDING_FIELDS.size).toBe(PENDING_FIELDS_COUNT)
   })
 
-  it('matches the mobile sticky tool subbar underlay across all four tool-box paths', () => {
+  it('matches the mobile sticky tool subbar layers across inset-box and hairline-row paths', () => {
     expect(missingBaseRules(RULES, ['kp-activity-single'], '--card-fill', 'transparent')).toEqual([])
     expect(missingBaseRules(RULES, ['kp-activity-group'], '--card-fill', tokenVar('card-bg-quiet'))).toEqual([])
     expect(missingBaseRules(RULES, ['kp-msg'], '--card-fill', tokenVar('card-bg'))).toEqual([])
     expect(missingBaseRules(RULES, ['kp-tool-subgroup'], '--subbar-underlay', tokenVar('card-inset-bg'))).toEqual([])
+    expect(missingBaseRules(
+      RULES,
+      ['kp-block-card', 'kp-msg', 'kp-activity-group', 'kp-activity-single', 'kp-live-turn-card', 'kp-waiting-group'],
+      '--subbar-underlay',
+      'transparent',
+    )).toEqual([])
+
+    const declarationsFor = (selector: string, property: string): string[] =>
+      MOBILE_TOOL_ROW_RULES
+        .filter((rule) => rule.selector === selector)
+        .flatMap((rule) => rule.declarations.filter(([p]) => p === property).map(([, v]) => v))
+    expect(declarationsFor(MOBILE_TOOL_ROW_SELECTOR, '--subbar-box')).toEqual(['transparent'])
+    expect(declarationsFor(MOBILE_TOOL_SUBGROUP_ROW_SELECTOR, '--subbar-underlay')).toEqual([tokenVar('card-inset-bg')])
 
     const subbarRules = RULES.filter(
       (rule) => rule.selector === '.ap-shell[data-mobile="true"] .kp-chat-list .kp-block-subbar',
@@ -192,7 +210,7 @@ describe('one card and one field shape (design-system card-* and field-* tokens)
     )
     expect(backgrounds).toEqual([
       [
-        `linear-gradient(${tokenVar('card-inset-bg')}, ${tokenVar('card-inset-bg')})`,
+        `linear-gradient(var(--subbar-box, ${tokenVar('card-inset-bg')}), var(--subbar-box, ${tokenVar('card-inset-bg')}))`,
         `linear-gradient(var(--subbar-underlay, transparent), var(--subbar-underlay, transparent))`,
         `linear-gradient(var(--card-fill, ${tokenVar('card-bg')}), var(--card-fill, ${tokenVar('card-bg')}))`,
         tokenVar('bg-0'),

@@ -251,6 +251,94 @@ let test_keeper_secret_overrides_base_secret_entries () =
     projection.cleanup ()
 ;;
 
+(* One entry of the overlay, read with the scope it came from, is the entry
+   the overlay lists: same roots, same order, the last root that has the
+   name winning. *)
+let test_one_env_entry_is_the_entry_the_overlay_lists () =
+  let keeper = "entry-keeper" in
+  let base = temp_dir () in
+  let broken_shared = temp_dir () in
+  let broken_keeper = temp_dir () in
+  Fun.protect
+    ~finally:(fun () -> List.iter cleanup_dir [ base; broken_shared; broken_keeper ])
+    @@ fun () ->
+  let check = Alcotest.check in
+  let base_root = base_secret_root_default ~base in
+  let keeper_root = secret_root_default ~base ~keeper_name:keeper in
+  let shared_env = Filename.concat base_root "env" in
+  let keeper_env = Filename.concat keeper_root "env" in
+  write_file (Filename.concat shared_env "BOTH_SCOPES") "ghs_shared_both\n";
+  write_file (Filename.concat keeper_env "BOTH_SCOPES") "ghs_keeper_both\n";
+  write_file (Filename.concat shared_env "SHARED_ONLY") "ghs_shared_only\n";
+  write_file (Filename.concat keeper_env "KEEPER_ONLY") "ghs_keeper_only\n";
+  let scope_name = function
+    | Keeper_secret_projection.Shared_secret -> "shared"
+    | Keeper_secret_projection.Keeper_secret -> "keeper"
+  in
+  let entry_result ~base_path ~keeper_name name =
+    Keeper_secret_projection.env_entry_for_keeper ~base_path ~keeper_name name
+  in
+  let list_result ~base_path ~keeper_name =
+    Keeper_secret_projection.env_entries_for_keeper ~base_path ~keeper_name
+  in
+  (* The one entry, as the scope it came from and its value. *)
+  let entry ~base_path ~keeper_name name =
+    match entry_result ~base_path ~keeper_name name with
+    | Error err -> Alcotest.failf "env_entry_for_keeper %s: %s" name err
+    | Ok None -> None
+    | Ok (Some { Keeper_secret_projection.value; scope }) -> Some (scope_name scope, value)
+  in
+  (* The same name in the list this Keeper's commands receive. *)
+  let listed ~base_path ~keeper_name name =
+    match list_result ~base_path ~keeper_name with
+    | Error err -> Alcotest.failf "env_entries_for_keeper: %s" err
+    | Ok entries -> List.assoc_opt name entries
+  in
+  let entry_as = Alcotest.(option (pair string string)) in
+  check entry_as "a name in both scopes is the Keeper's entry" (Some ("keeper", "ghs_keeper_both"))
+    (entry ~base_path:base ~keeper_name:keeper "BOTH_SCOPES");
+  check entry_as "a name only the shared scope has is the shared entry" (Some ("shared", "ghs_shared_only"))
+    (entry ~base_path:base ~keeper_name:keeper "SHARED_ONLY");
+  check entry_as "a name only the Keeper's scope has is its entry" (Some ("keeper", "ghs_keeper_only"))
+    (entry ~base_path:base ~keeper_name:keeper "KEEPER_ONLY");
+  check entry_as "a name neither scope has is no entry" None
+    (entry ~base_path:base ~keeper_name:keeper "NEITHER");
+  (* The entry is the list's, value for value: the last root that has the
+     name is the one the overlay takes it from. *)
+  List.iter
+    (fun name ->
+       check Alcotest.(option string)
+         (name ^ ": the entry is the value the commands receive")
+         (listed ~base_path:base ~keeper_name:keeper name)
+         (Option.map snd (entry ~base_path:base ~keeper_name:keeper name)))
+    [ "BOTH_SCOPES"; "SHARED_ONLY"; "KEEPER_ONLY"; "NEITHER" ];
+  (* The Keeper named base has the shared directory for its own, and the
+     scope says so: every Keeper reads that directory. *)
+  check entry_as "for the Keeper named base the shared directory is shared"
+    (Some ("shared", "ghs_shared_only"))
+    (entry ~base_path:base ~keeper_name:"base" "SHARED_ONLY");
+  (* A root that cannot be read refuses the entry as it refuses the list,
+     whichever root it is and whatever the other holds, with the same
+     words. [env] must be a directory of one file per name. *)
+  let refuses_both ~base_path ~label =
+    match (entry_result ~base_path ~keeper_name:keeper "ANY", list_result ~base_path ~keeper_name:keeper) with
+    | Error entry_problem, Error list_problem ->
+        check Alcotest.string (label ^ ": the same refusal") list_problem entry_problem
+    | (Ok _ | Error _), (Ok _ | Error _) ->
+        Alcotest.fail (label ^ ": a root that cannot be read gave an entry or a list")
+  in
+  write_file
+    (Filename.concat (Filename.concat (secret_root_default ~base:broken_shared ~keeper_name:keeper) "env") "KEEPER_ONLY")
+    "ghs_keeper_only\n";
+  write_file (Filename.concat (base_secret_root_default ~base:broken_shared) "env") "NOT_A_DIRECTORY=1\n";
+  refuses_both ~base_path:broken_shared ~label:"the shared root cannot be read";
+  write_file
+    (Filename.concat (Filename.concat (base_secret_root_default ~base:broken_keeper) "env") "SHARED_ONLY")
+    "ghs_shared_only\n";
+  write_file (Filename.concat (secret_root_default ~base:broken_keeper ~keeper_name:keeper) "env") "NOT_A_DIRECTORY=1\n";
+  refuses_both ~base_path:broken_keeper ~label:"the Keeper's root cannot be read"
+;;
+
 let test_strip_one_final_newline () =
   List.iter
     (fun (input, expected) ->
@@ -907,6 +995,8 @@ let () =
             test_base_secret_env_and_files_project_to_keeper_docker_args
         ; Alcotest.test_case "keeper secret overrides base secret entries" `Quick
             test_keeper_secret_overrides_base_secret_entries
+        ; Alcotest.test_case "one env entry is the entry the overlay lists" `Quick
+            test_one_env_entry_is_the_entry_the_overlay_lists
         ; Alcotest.test_case "one final newline is stripped" `Quick
             test_strip_one_final_newline
         ; Alcotest.test_case "local env missing secret dir is scrubbed" `Quick

@@ -1,6 +1,7 @@
 """Regression cases for the pull-request OCaml suite selector."""
 
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -72,6 +73,28 @@ let _ = {tag|Keeper_invocation_contract|tag}
             ):
                 with self.subTest(path=path):
                     self.assertEqual(select_suites(root, [Path(path)]), {suite: [module]})
+
+    def test_cli_reports_sources_outside_selection_scope(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run(
+                [sys.executable, "-B", str(Path(__file__).resolve().parents[1]
+                                          / "pr_targeted_suites.py"),
+                 "--repo-root", directory],
+                input="apps/linux/chat/http_answer.ml\0proofs/trpg_rules/trpg_rules_laws.ml\0"
+                      "lib/unused.ml\0README.md\0",
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+
+        self.assertEqual(result.stdout.strip(), "")
+        self.assertIn("Selected 0 OCaml suite(s)", result.stderr)
+        warning = next((line for line in result.stderr.splitlines()
+                        if line.startswith("::warning::")), "")
+        self.assertIn("apps/linux/chat/http_answer.ml", warning)
+        self.assertIn("proofs/trpg_rules/trpg_rules_laws.ml", warning)
+        self.assertNotIn("lib/unused.ml", warning)
+        self.assertNotIn("README.md", warning)
 
 
 if __name__ == "__main__":

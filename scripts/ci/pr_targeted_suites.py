@@ -10,6 +10,10 @@ import sys
 from targeted_suites import enumerate_suites
 
 
+MODULE_ROOTS = {"bin", "lib", "packages", "test", "tools"}
+OCAML_SUFFIXES = {".ml", ".mli"}
+
+
 # This integration suite calls Runtime and uses a fake Claude Code process.
 # Its assertions cover Runtime_claude_code even though the test only names
 # that module in documentation.
@@ -50,10 +54,9 @@ def select_suites(repo_root, changed_paths):
     modules = {
         changed_module(path)
         for path in changed
-        if path.parts[0] in {"bin", "lib", "packages", "test", "tools"}
-        and path.suffix in {".ml", ".mli"}
+        if path.parts[0] in MODULE_ROOTS and path.suffix in OCAML_SUFFIXES
     }
-    if not modules and not any(path.suffix in {".ml", ".mli"} for path in changed):
+    if not modules and not any(path.suffix in OCAML_SUFFIXES for path in changed):
         return {}
 
     declared = {
@@ -86,6 +89,15 @@ def main():
     args = parser.parse_args()
     paths = [Path(os.fsdecode(path)) for path in sys.stdin.buffer.read().split(b"\0") if path]
     selected = select_suites(args.repo_root, paths)
+    outside_scope = sorted({
+        path for path in paths
+        if path.suffix in OCAML_SUFFIXES and path.parts[0] not in MODULE_ROOTS
+    })
+    if outside_scope:
+        # Keep diff paths on one line and escape GitHub workflow command syntax.
+        names = ", ".join(ascii(str(path)).replace("%", "%25") for path in outside_scope)
+        print(f"::warning::OCaml paths outside targeted suite selection: {names}",
+              file=sys.stderr)
     print(f"Selected {len(selected)} OCaml suite(s)", file=sys.stderr)
     for suite, reasons in selected.items():
         print(f"  {suite}: {', '.join(reasons)}", file=sys.stderr)

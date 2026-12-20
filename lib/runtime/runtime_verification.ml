@@ -1083,7 +1083,14 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
             | None, None, Some Runtime_claude_code.Authentication_failed ->
               Error (claude_auth_refusal ~account ~named:"authentication_failed" detail)
             | None, Some _, Some Runtime_claude_code.Authentication_failed
-            | None, (Some _ | None), (Some Runtime_claude_code.Other_api_error_cause | None) ->
+            | None
+              , (Some _ | None)
+              , ( Some
+                    ( Runtime_claude_code.Billing_error
+                    | Runtime_claude_code.Oauth_org_not_allowed
+                    | Runtime_claude_code.Rate_limit
+                    | Runtime_claude_code.Other_api_error_cause )
+                | None ) ->
               Error (Provider_rejected (Runtime_claude_code.error_to_string error)))
          | Error (Runtime_claude_code.Startup_refused { reason; api_error_status; detail } as error) ->
            (match claude_auth_status api_error_status, api_error_status, reason with

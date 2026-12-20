@@ -2550,10 +2550,10 @@ let test_api_diagnostic_preserves_terminal_error_detail () =
    the turn. A model response after the diagnostic means the client went on,
    so the earlier cause no longer says how the turn ended. *)
 let test_api_diagnostic_cause_reaches_the_terminal_error () =
-  let named_cause =
+  let named_cause wire =
     match Yojson.Safe.from_string api_error_assistant with
     | `Assoc fields ->
-      Yojson.Safe.to_string (`Assoc (("error", `String "authentication_failed") :: fields))
+      Yojson.Safe.to_string (`Assoc (("error", `String wire) :: fields))
     | _ -> fail "assistant fixture must be an object"
   in
   let cause_of frames =
@@ -2564,18 +2564,113 @@ let test_api_diagnostic_cause_reaches_the_terminal_error () =
       | Error error -> fail (Runtime_claude_code.error_to_string error)
       | Ok _ -> fail "a refused turn completed")
   in
-  (match cause_of [ Emit named_cause; Emit generic_400_result ] with
+  (match cause_of [ Emit (named_cause "authentication_failed"); Emit generic_400_result ] with
    | Some Runtime_claude_code.Authentication_failed -> ()
-   | Some Runtime_claude_code.Other_api_error_cause | None ->
-     fail "the cause the diagnostic named did not reach the terminal error");
+   | Some
+       ( Runtime_claude_code.Billing_error
+       | Runtime_claude_code.Oauth_org_not_allowed
+       | Runtime_claude_code.Rate_limit
+       | Runtime_claude_code.Other_api_error_cause )
+   | None ->
+     fail "the authentication_failed cause did not reach the terminal error");
+  (match cause_of [ Emit (named_cause "billing_error"); Emit generic_400_result ] with
+   | Some Runtime_claude_code.Billing_error -> ()
+   | Some
+       ( Runtime_claude_code.Authentication_failed
+       | Runtime_claude_code.Oauth_org_not_allowed
+       | Runtime_claude_code.Rate_limit
+       | Runtime_claude_code.Other_api_error_cause )
+   | None ->
+     fail "the billing_error cause did not reach the terminal error");
+  (match cause_of [ Emit (named_cause "rate_limit"); Emit generic_400_result ] with
+   | Some Runtime_claude_code.Rate_limit -> ()
+   | Some
+       ( Runtime_claude_code.Authentication_failed
+       | Runtime_claude_code.Billing_error
+       | Runtime_claude_code.Oauth_org_not_allowed
+       | Runtime_claude_code.Other_api_error_cause )
+   | None ->
+     fail "the rate_limit cause did not reach the terminal error");
   (match cause_of [ Emit api_error_assistant; Emit generic_400_result ] with
    | None -> ()
-   | Some (Runtime_claude_code.Authentication_failed | Runtime_claude_code.Other_api_error_cause)
+   | Some
+       ( Runtime_claude_code.Authentication_failed
+       | Runtime_claude_code.Billing_error
+       | Runtime_claude_code.Oauth_org_not_allowed
+       | Runtime_claude_code.Rate_limit
+       | Runtime_claude_code.Other_api_error_cause )
      -> fail "a diagnostic that named no cause produced one");
-  match cause_of [ Emit named_cause; Emit assistant; Emit generic_400_result ] with
+  match cause_of [ Emit (named_cause "authentication_failed"); Emit assistant; Emit generic_400_result ] with
   | None -> ()
-  | Some (Runtime_claude_code.Authentication_failed | Runtime_claude_code.Other_api_error_cause)
+  | Some
+      ( Runtime_claude_code.Authentication_failed
+      | Runtime_claude_code.Billing_error
+      | Runtime_claude_code.Oauth_org_not_allowed
+      | Runtime_claude_code.Rate_limit
+      | Runtime_claude_code.Other_api_error_cause )
     -> fail "a cause outlived the model response that followed it"
+;;
+
+let test_oauth_org_not_allowed_and_api_error_code () =
+  (* Sanitized Claude Code 2.1.352 subscription 403 diagnostic envelope. *)
+  let subscription_403_assistant =
+    {|{"type":"assistant","parent_tool_use_id":null,"session_id":"__SESSION__","uuid":"assistant-oauth-org-1","is_api_error_message":true,"error":"oauth_org_not_allowed","api_error_status":403,"api_error_code":"oauth_not_allowed_for_organization","message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"Claude Code can't use your Claude subscription, usually because your plan has ended or a payment is past due · Pay or renew at https://claude.ai/settings/billing (if you just paid, try again shortly)"}]}}|}
+  in
+  let subscription_403_result =
+    {|{"type":"result","subtype":"success","is_error":true,"session_id":"__SESSION__","uuid":"turn-403-oauth-org","result":"Claude Code can't use your Claude subscription, usually because your plan has ended or a payment is past due · Pay or renew at https://claude.ai/settings/billing (if you just paid, try again shortly)","api_error_status":403,"api_error_code":"oauth_not_allowed_for_organization","terminal_reason":"api_error"}|}
+  in
+  let unknown_error_with_code_assistant =
+    {|{"type":"assistant","parent_tool_use_id":null,"session_id":"__SESSION__","uuid":"assistant-oauth-org-2","is_api_error_message":true,"error":"unknown","api_error_code":"oauth_not_allowed_for_organization","message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"subscription denied"}]}}|}
+  in
+  let invalid_code_assistant =
+    {|{"type":"assistant","parent_tool_use_id":null,"session_id":"__SESSION__","uuid":"assistant-oauth-org-bad","is_api_error_message":true,"api_error_code":403,"message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"subscription denied"}]}}|}
+  in
+  let billing_error_assistant =
+    match Yojson.Safe.from_string api_error_assistant with
+    | `Assoc fields ->
+      Yojson.Safe.to_string (`Assoc (("error", `String "billing_error") :: fields))
+    | _ -> fail "assistant fixture must be an object"
+  in
+  let billing_429_result =
+    {|{"type":"result","subtype":"success","is_error":true,"session_id":"__SESSION__","uuid":"turn-429-billing","result":"billing error","api_error_status":429,"terminal_reason":"api_error"}|}
+  in
+  let assert_oauth_org ~label ~expected_status frames =
+    with_fixture frames (fun path ->
+      match run_fixture path with
+      | Error
+          (Runtime_claude_code.Turn_failed_with_observation
+             { api_error_status; api_error_cause = Some Runtime_claude_code.Oauth_org_not_allowed; _ }) ->
+        check (option int) (label ^ " status") (Some expected_status) api_error_status
+      | Error error -> failf "%s: unexpected error: %s" label (Runtime_claude_code.error_to_string error)
+      | Ok _ -> failf "%s: refused turn completed" label)
+  in
+  assert_oauth_org ~label:"subscription 403 envelope" ~expected_status:403
+    [ Emit subscription_403_assistant; Emit subscription_403_result ];
+  assert_oauth_org ~label:"unknown error with oauth api_error_code" ~expected_status:400
+    [ Emit unknown_error_with_code_assistant; Emit generic_400_result ];
+  assert_oauth_org ~label:"result frame promotes api_error_code" ~expected_status:403
+    [ Emit api_error_assistant; Emit subscription_403_result ];
+  (with_fixture [ Emit invalid_code_assistant; Emit generic_400_result ] (fun path ->
+     match run_fixture path with
+     | Error (Runtime_claude_code.Protocol_error _) -> ()
+     | Error error ->
+       failf "non-string api_error_code must fail protocol_error, got: %s"
+         (Runtime_claude_code.error_to_string error)
+     | Ok _ -> fail "non-string api_error_code completed"));
+  with_fixture [ Emit billing_error_assistant; Emit billing_429_result ] (fun path ->
+    match run_fixture path with
+    | Error
+        (Runtime_claude_code.Turn_failed_with_observation
+           { api_error_status = Some 429
+           ; api_error_cause = Some Runtime_claude_code.Billing_error
+           ; tool_effect_attempted = false
+           ; response_emitted = false
+           ; _
+           }) -> ()
+    | Error error ->
+      failf "pre-effect billing_error 429 must preserve Turn_failed_with_observation, got: %s"
+        (Runtime_claude_code.error_to_string error)
+    | Ok _ -> fail "pre-effect billing_error 429 completed")
 ;;
 
 let assistant_api_flag flag =
@@ -5741,6 +5836,10 @@ let () =
             "the named cause reaches the terminal error"
             `Quick
             test_api_diagnostic_cause_reaches_the_terminal_error
+        ; test_case
+            "oauth_org_not_allowed, api_error_code, and billing 429 precedence"
+            `Quick
+            test_oauth_org_not_allowed_and_api_error_code
         ; test_case
             "identical ordinary prose remains response"
             `Quick

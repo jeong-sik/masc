@@ -391,8 +391,14 @@ let samples =
   ; at claude "Context_window_exceeded" ~case:"tool_effect_attempted = true or response_emitted = true"
       (claude_overflow ~tool_effect_attempted:false ~response_emitted:true)
   ; at claude "Turn_failed" (Claude.Turn_failed "")
-  ; at claude "Turn_failed_with_observation" ~case:"api_error_cause = Some Authentication_failed"
+  ; at claude "Turn_failed_with_observation" ~case:"api_error_cause = Some Authentication_failed, Billing_error, or Oauth_org_not_allowed"
       (claude_observation (Some Authentication_failed))
+  ; at claude "Turn_failed_with_observation" ~case:"api_error_cause = Some Authentication_failed, Billing_error, or Oauth_org_not_allowed"
+      (claude_observation (Some Billing_error))
+  ; at claude "Turn_failed_with_observation" ~case:"api_error_cause = Some Authentication_failed, Billing_error, or Oauth_org_not_allowed"
+      (claude_observation (Some Oauth_org_not_allowed))
+  ; at claude "Turn_failed_with_observation" ~case:"api_error_cause = Some Rate_limit"
+      (claude_observation (Some Rate_limit))
   ; at claude "Turn_failed_with_observation" ~case:"api_error_cause = None or Some Other_api_error_cause"
       (claude_observation None)
   ; at claude "Turn_failed_with_observation" ~case:"api_error_cause = None or Some Other_api_error_cause"

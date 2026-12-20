@@ -506,6 +506,18 @@ type api_error_cause =
       (** The client's credential was refused or could not be renewed. The
           result frame of such a turn can carry no HTTP status: measured
           with a login past its time limit. *)
+  | Billing_error
+      (** The provider refused the account for billing, subscription, or
+          credit exhaustion (SDKAssistantMessage.error = ["billing_error"]). *)
+  | Oauth_org_not_allowed
+      (** The client refused OAuth subscription access for the organization
+          (measured on Claude Code 2.1.352: [error = "oauth_org_not_allowed"],
+          [api_error_code = "oauth_not_allowed_for_organization"],
+          [api_error_status = 403] with subscription ended/past-due guidance;
+          not ["billing_error"]). *)
+  | Rate_limit
+      (** The provider rate-limited the request
+          (SDKAssistantMessage.error = ["rate_limit"]). *)
   | Other_api_error_cause  (** Any other value the client sent. *)
 
 (** The reason Claude Code names in [startup_failure_reason] on an

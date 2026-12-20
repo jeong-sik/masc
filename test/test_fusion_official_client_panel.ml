@@ -1052,6 +1052,124 @@ let test_a_claude_429_without_events_throttles_only_the_candidate () =
       fail "the dispatched candidate carries no rate limit")
 ;;
 
+let claude_cause_panel_fixture = {|#!/usr/bin/env python3
+import json, sys
+args = sys.argv[1:]
+def emit(frame):
+    print(json.dumps(frame), flush=True)
+if "auth" in args and "status" in args:
+    emit({"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "max"})
+    sys.exit(0)
+session = next(arg.split("=", 1)[1] for arg in args if arg.startswith("--session-id="))
+request = json.loads(sys.stdin.readline())
+assert request["type"] == "control_request" and request["request"]["subtype"] == "initialize"
+emit({"type": "control_response", "response": {"subtype": "success", "request_id": request["request_id"], "response": {}}})
+assert json.loads(sys.stdin.readline())["type"] == "user"
+emit({"type": "system", "subtype": "init", "session_id": session})
+for suffix in (".assistant.json", ".result.json"):
+    with open(sys.argv[0] + suffix, "r", encoding="utf-8") as fh:
+        frame = json.load(fh)
+    frame["session_id"] = session
+    emit(frame)
+for line in sys.stdin:
+    pass
+|}
+;;
+
+let test_claude_cause_priority_standing () =
+  let module Window = Runtime_quota_window in
+  let module Refusal = Runtime_credential_refusal in
+  let check_payment_refused label selected now =
+    match Window.spent ~scope:selected.Runtime_instance.quota_scope ~now with
+    | Some { Window.cause = Window.Refused Window.Payment_refused; rest = Window.Observed_until _ } -> ()
+    | Some { Window.cause = Window.Refused Window.Provider_quota_refused | Window.Usage_read; _ }
+    | Some { Window.cause = Window.Refused Window.Payment_refused; rest = Window.Reset_stated _ }
+    | None ->
+      fail (label ^ ": expected Hard_quota (Payment_refused)")
+  in
+  let run_case ~label ~assistant_json ~result_json ~expected_status ~expected_cause ~check_standing =
+    let base_dir = Filename.temp_dir "claude-panel-cause-" "" |> Unix.realpath in
+    let snapshot = Runtime.For_testing.snapshot () in
+    let eio_state = Eio_context.snapshot_state () in
+    Fun.protect ~finally:(fun () ->
+      Runtime.For_testing.restore snapshot;
+      Eio_context.restore_state eio_state;
+      Window.reset_for_testing ();
+      Fs_compat.remove_tree base_dir) @@ fun () ->
+    Window.reset_for_testing ();
+    let cli_path = Filename.concat base_dir "claude-cause-fixture" in
+    write_file ~path:cli_path ~perm:0o700 claude_cause_panel_fixture;
+    write_file ~path:(cli_path ^ ".assistant.json") ~perm:0o600 assistant_json;
+    write_file ~path:(cli_path ^ ".result.json") ~perm:0o600 result_json;
+    with_initialized_runtime ~claude_cli:cli_path (fun () ->
+      let selected = match Runtime.get_runtime_by_id official_client_runtime with
+        | Some runtime -> runtime
+        | None -> fail (label ^ ": Claude panel fixture must resolve") in
+      (match in_eio_context (fun () -> Masc.Fusion_official_client.run_with_images
+         ~caller:Masc.Fusion_official_client.Unnamed ~images:[] ~base_dir ~runtime:selected
+         ~system_prompt:"" ~prompt:"ping" ()) with
+       | Error (Masc.Fusion_official_client.Claude_failure
+           (Runtime_claude_code.Turn_failed_with_observation
+              { api_error_status; api_error_cause; _ })) ->
+         check (option int) (label ^ " status") (Some expected_status) api_error_status;
+         check bool (label ^ " cause") true (api_error_cause = Some expected_cause)
+       | Error failure ->
+         failf "%s: %s" label (Masc.Fusion_official_client.failure_detail ~runtime_id:official_client_runtime failure)
+       | Ok _ -> fail (label ^ ": refused turn completed"));
+      check_standing selected (Unix.gettimeofday ()))
+  in
+  let billing_assistant =
+    {|{"type":"assistant","parent_tool_use_id":null,"session_id":"__SESSION__","uuid":"diag-billing","is_api_error_message":true,"error":"billing_error","message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"billing refused"}]}}|}
+  in
+  let oauth_assistant =
+    {|{"type":"assistant","parent_tool_use_id":null,"session_id":"__SESSION__","uuid":"diag-oauth","is_api_error_message":true,"error":"oauth_org_not_allowed","api_error_status":403,"api_error_code":"oauth_not_allowed_for_organization","message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"Claude Code can't use your Claude subscription, usually because your plan has ended or a payment is past due · Pay or renew at https://claude.ai/settings/billing (if you just paid, try again shortly)"}]}}|}
+  in
+  let result_with ?(api_error_code_field = "") ~status ~text () =
+    Printf.sprintf
+      {|{"type":"result","subtype":"success","is_error":true,"session_id":"__SESSION__","uuid":"res-%d","result":"%s","api_error_status":%d%s,"terminal_reason":"api_error"}|}
+      status text status api_error_code_field
+  in
+  run_case ~label:"Billing_error 400"
+    ~assistant_json:billing_assistant
+    ~result_json:(result_with ~status:400 ~text:"billing refused" ())
+    ~expected_status:400
+    ~expected_cause:Runtime_claude_code.Billing_error
+    ~check_standing:(check_payment_refused "Billing_error 400");
+  run_case ~label:"Billing_error 429"
+    ~assistant_json:billing_assistant
+    ~result_json:(result_with ~status:429 ~text:"billing refused" ())
+    ~expected_status:429
+    ~expected_cause:Runtime_claude_code.Billing_error
+    ~check_standing:(fun selected now ->
+      check_payment_refused "Billing_error 429" selected now;
+      match Runtime_candidate_backpressure.candidate_backpressure ~now
+              ~candidate:selected.Runtime_instance.candidate_backpressure with
+      | Some { Runtime_candidate_backpressure.rate_limit = Some _; _ } ->
+        fail "Billing_error 429 must not be downgraded to a candidate rate limit"
+      | Some { Runtime_candidate_backpressure.rate_limit = None; _ } | None -> ());
+  run_case ~label:"Billing_error 401"
+    ~assistant_json:billing_assistant
+    ~result_json:(result_with ~status:401 ~text:"unauthorized" ())
+    ~expected_status:401
+    ~expected_cause:Runtime_claude_code.Billing_error
+    ~check_standing:(fun selected now ->
+      check bool "Billing_error 401 leaves quota window open" false
+        (Window.is_exhausted ~scope:selected.Runtime_instance.quota_scope ~now);
+      match Refusal.refused ~scope:selected.Runtime_instance.quota_scope with
+      | Some (Refusal.Credential_rejected, _) -> ()
+      | Some ((Refusal.Refused_without_reason | Refusal.Every_request_refused), _) | None ->
+        fail "Billing_error 401 must record Credential_refused");
+  run_case ~label:"Oauth_org_not_allowed 403"
+    ~assistant_json:oauth_assistant
+    ~result_json:(result_with
+                    ~api_error_code_field:{|,"api_error_code":"oauth_not_allowed_for_organization"|}
+                    ~status:403
+                    ~text:"Claude Code can't use your Claude subscription" ())
+    ~expected_status:403
+    ~expected_cause:Runtime_claude_code.Oauth_org_not_allowed
+    ~check_standing:(check_payment_refused "Oauth_org_not_allowed 403")
+;;
+
 let test_official_client_usage_preserves_vendor_cache_conventions () =
   let module Usage = Masc.Fusion_official_client.For_testing in
   let claude = Usage.claude_usage
@@ -1278,6 +1396,10 @@ let () =
             "a Claude 429 without events throttles only the candidate"
             `Quick
             test_a_claude_429_without_events_throttles_only_the_candidate
+        ; test_case
+            "Claude cause priority records Payment_refused on non-401 billing/oauth_org and Credential_refused on 401"
+            `Quick
+            test_claude_cause_priority_standing
         ] )
     ; ( "eio context diagnostics"
       , [ test_case

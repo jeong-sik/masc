@@ -168,7 +168,8 @@ let observe_http_error ~now ~candidate ~quota_scope error =
   | Llm_provider.Http_client.HttpError {code; body; retry_after_header} ->
     let structured_account_quota =
       match body with
-      | Llm_provider.Http_client.Received raw when code = 429 ->
+      | Llm_provider.Http_client.Received raw
+        when code = 400 || code = 403 || code = 422 || code = 429 ->
         (match
            Llm_provider.Retry.classify_structured_refusal
              ~retry_after_header ~status:code ~body:raw

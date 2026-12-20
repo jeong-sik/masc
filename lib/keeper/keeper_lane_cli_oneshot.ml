@@ -42,6 +42,29 @@ let failure_to_string = function
    quota / rate-limit refusals. *)
 let claude_error_is_binding_rest : Runtime_claude_code.error -> bool = function
   | Runtime_claude_code.Quota_blocked _ -> true
+  | Runtime_claude_code.Turn_failed_with_observation
+      { api_error_cause
+      ; api_error_status
+      ; tool_effect_attempted
+      ; response_emitted
+      ; detail = _
+      } ->
+    if tool_effect_attempted || response_emitted
+       || Option.equal Int.equal api_error_status (Some 401)
+    then false
+    else (
+      match api_error_cause with
+      | Some
+          ( Runtime_claude_code.Billing_error
+          | Runtime_claude_code.Oauth_org_not_allowed
+          | Runtime_claude_code.Rate_limit ) -> true
+      | Some
+          ( Runtime_claude_code.Authentication_failed
+          | Runtime_claude_code.Other_api_error_cause )
+      | None ->
+        (match api_error_status with
+         | Some (402 | 429) -> true
+         | Some _ | None -> false))
   | Runtime_claude_code.Invalid_config _
   | Runtime_claude_code.Spawn_refused _
   | Runtime_claude_code.Protocol_error _
@@ -50,7 +73,6 @@ let claude_error_is_binding_rest : Runtime_claude_code.error -> bool = function
   | Runtime_claude_code.Turn_transport_interrupted _
   | Runtime_claude_code.Context_window_exceeded _
   | Runtime_claude_code.Turn_failed _
-  | Runtime_claude_code.Turn_failed_with_observation _
   | Runtime_claude_code.Startup_refused _
   | Runtime_claude_code.Stopped_by_host _
   | Runtime_claude_code.Process_exited _

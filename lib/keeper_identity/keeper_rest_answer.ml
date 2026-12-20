@@ -53,6 +53,10 @@ type way_failure =
       (** The client refused the request before sending it. *)
   | No_pool
       (** This process has no HTTP client pool. *)
+  | Compressed
+      (** The service sent its body compressed. The client decodes a body
+          only when it asked for compression, and this read does not ask, so
+          the body arrived as it was sent and nothing of it was kept. *)
 
 type failure =
   | Status of { status : int; refusal : refusal; retry_after : string option; body : string }
@@ -83,7 +87,7 @@ let refusal_may_answer_later = function
   | Rate_limited | Server_error -> true
 
 let way_failure_may_answer_later = function
-  | Body_over_limit _ | Not_sent _ | No_pool -> false
+  | Body_over_limit _ | Not_sent _ | No_pool | Compressed -> false
   | Timed_out _ | Unreachable _ -> true
 
 let may_answer_later = function
@@ -188,12 +192,41 @@ let retry_after_of refusal headers =
   | Rate_limited -> retry_after headers
   | Redirect | Unauthorized | Forbidden | Client_error | Server_error | Other_status -> None
 
+(* Whether the service sent its body compressed. The client decodes a body
+   only when the request asked for compression, and this read does not ask.
+   A body with a content coding other than identity, in any Content-Encoding
+   header, arrives as it was sent: bytes the redaction cannot see inside. *)
+let compressed headers =
+  let codings value =
+    String.split_on_char ',' value
+    |> List.filter_map (fun part ->
+         let coding = String.lowercase_ascii (String.trim part) in
+         if String.equal coding "" then None else Some coding)
+  in
+  List.exists
+    (fun (field, value) ->
+       String.equal (String.lowercase_ascii field) "content-encoding"
+       && not (List.for_all (String.equal "identity") (codings value)))
+    headers
+
 let outcome_of (answer : (Http.response, Http.failure) result) : outcome =
   match answer with
   | Ok { Http.status; headers; body } ->
+    let compressed = compressed headers in
     (match verdict_of_status status with
-     | Answer -> Answered (body_of ~content_type:(header headers "content-type") body)
-     | Refused refusal -> Failed (Status { status; refusal; retry_after = retry_after_of refusal headers; body }))
+     | Answer ->
+       if compressed then Failed (Way Compressed)
+       else Answered (body_of ~content_type:(header headers "content-type") body)
+     | Refused refusal ->
+       (* A status is told whatever its body is. A compressed one is not:
+          nothing can be read out of it, and the key may be in it whole. *)
+       Failed
+         (Status
+            { status
+            ; refusal
+            ; retry_after = retry_after_of refusal headers
+            ; body = (if compressed then "" else body)
+            }))
   | Error failure -> Failed (Way (way_failure_of failure))
 
 let failure_body body = String_util.utf8_prefix ~max_bytes:failure_body_limit_bytes body
@@ -242,5 +275,8 @@ let failure_text (failure : failure) ~shown =
     | Way (Unreachable detail) -> "The service could not be reached: " ^ detail
     | Way (Not_sent detail) -> "The request was not sent: " ^ detail
     | Way No_pool -> "This process has no HTTP client pool, so the request was not sent."
+    | Way Compressed ->
+      "The service sent its body compressed, with a coding this client does not decode. Nothing of \
+       the body was kept."
   in
   text, later

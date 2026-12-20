@@ -984,6 +984,11 @@ let test_every_failure_is_recorded_as_proving_no_effect_under_its_class () =
       , false
       , [ "The request was not sent: max_body_bytes must be non-negative" ] )
     ; ("no pool", Error Http.Pool_unavailable, false, [ "This process has no HTTP client pool, so the request was not sent." ])
+    ; ( "a body the service compressed"
+      , ok ~headers:[ ("Content-Type", "text/plain"); ("Content-Encoding", "gzip") ] 200 "compressed"
+      , false
+      , [ "The service sent its body compressed, with a coding this client does not decode. Nothing \
+           of the body was kept." ] )
     ]
   in
   List.iter
@@ -1033,6 +1038,32 @@ let test_a_failure_s_body_is_redacted_before_it_is_cut () =
   (* The cut lands on a character boundary. *)
   check int "510 bytes, before a three-byte letter" 510
     (String.length (failure_head ~base_path (String.make 510 'a' ^ "한" ^ key)))
+;;
+
+(* The service compressed its body. The client decodes only what the request
+   asked for, and this read does not ask, so the bytes came as they were
+   sent and may hold the key whole, where the redaction cannot see it. The
+   answer is refused and nothing of it reaches the model or the store. *)
+let test_a_compressed_answer_keeps_nothing_of_its_body () =
+  with_declarations @@ fun base_path _clock ->
+  seed_keeper ~base_path ();
+  set_key ~base_path Projection.Keeper_secret key;
+  let transport, sent =
+    recording
+      (fun () ->
+         ok ~headers:[ ("Content-Type", "text/plain"); ("Content-Encoding", "gzip") ] 200
+           ("the key as it was sent: " ^ key))
+  in
+  let execution =
+    failed_with ~class_:Tool_result.Runtime_failure (handle ~base_path ~transport (read "whoami" ()))
+  in
+  check str "the model is told that the service compressed its body"
+    "The service sent its body compressed, with a coding this client does not decode. Nothing of \
+     the body was kept."
+    execution.Execution.raw_output;
+  check bool "and nothing of the body" true (absent ~needle:key execution.Execution.raw_output);
+  check int "nothing was stored" 0 (List.length (stored ~base_path execution));
+  check int "one request went out" 1 (sent_count sent)
 ;;
 
 (* A Retry-After reaches the model only as delay-seconds, digits alone. Any
@@ -1139,6 +1170,8 @@ let () =
             test_a_failure_s_body_is_redacted_before_it_is_cut
         ; Alcotest.test_case "a Retry-After that is not delay-seconds is not shown" `Quick
             test_a_retry_after_that_is_not_delay_seconds_is_not_shown
+        ; Alcotest.test_case "a compressed answer keeps nothing of its body" `Quick
+            test_a_compressed_answer_keeps_nothing_of_its_body
         ; Alcotest.test_case "an exception inside the handler is recorded as proving no effect" `Quick
             test_an_exception_inside_the_handler_is_recorded_as_proving_no_effect
         ] )

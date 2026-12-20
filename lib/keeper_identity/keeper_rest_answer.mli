@@ -63,6 +63,9 @@ type way_failure =
       (** The client refused the request before sending it. *)
   | No_pool
       (** This process has no HTTP client pool. *)
+  | Compressed
+      (** The service sent its body compressed, so the body arrived as it was
+          sent and nothing of it was kept. Such a read cannot answer later. *)
 
 type failure =
   | Status of { status : int; refusal : refusal; retry_after : string option; body : string }
@@ -71,11 +74,19 @@ type failure =
           delay-seconds, one to {!retry_after_limit_bytes} ASCII digits and
           nothing else, as RFC 9110 defines it. Any other value, an HTTP-date
           included, is not shown. No other status reads a header. The body is
-          as it came. *)
+          as it came, and empty when the service compressed it: a status is
+          told whatever its body is, a compressed body is not. *)
   | Way of way_failure
       (** No answer came back. *)
 
 type outcome = Answered of body | Failed of failure
+
+val compressed : (string * string) list -> bool
+(** Whether the service sent its body compressed: a content coding other
+    than [identity] in any Content-Encoding header. The client decodes a body
+    only when the request asked for compression, and this read does not
+    ask. {!outcome_of} refuses such an answer with [Compressed] and tells a
+    status without its compressed body. *)
 
 val outcome_of : (Masc_http_client.response, Masc_http_client.failure) result -> outcome
 
@@ -87,7 +98,8 @@ val failure_body : string -> string
 val failure_text : failure -> shown:string option -> string * bool
 (** What the model is told of a failure, and whether the same read may
     answer later: 429, a 5xx, a timeout and a connection failure may; 401,
-    403, any other 4xx, any 3xx and a body over the limit cannot. [shown]
+    403, any other 4xx, any 3xx, a body over the limit and a compressed body
+    cannot. [shown]
     is the start of the service's own body as the caller redacted and cut
     it; [None] when there is nothing to show. The text names the status,
     the limit when a body was over it, and the Retry-After when it is

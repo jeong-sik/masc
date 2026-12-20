@@ -253,6 +253,43 @@ let test_a_client_failure_says_what_happened_and_whether_the_read_may_answer_lat
   check bool "no pool does not answer later" false (snd (way_words (Error Http.Pool_unavailable)))
 ;;
 
+(* A body the service compressed is refused. The client decodes a body only
+   when the request asked for compression, and this read does not ask: the
+   bytes arrive as they were sent, and the redaction cannot see inside
+   them. *)
+let test_a_body_the_service_compressed_is_refused () =
+  let outcome headers status body = Answer.outcome_of (Ok { Http.status = status; headers; body }) in
+  let gzip = [ ("Content-Type", "text/plain"); ("Content-Encoding", "gzip") ] in
+  (match outcome gzip 200 "anything" with
+   | Answer.Failed (Answer.Way (Answer.Compressed as failure)) ->
+       let words () = Answer.failure_text (Answer.Way failure) ~shown:None in
+       check str "its words"
+         "The service sent its body compressed, with a coding this client does not decode. Nothing \
+          of the body was kept."
+         (fst (words ()));
+       check bool "and it cannot answer later" false (snd (words ()))
+   | Answer.Failed _ -> Alcotest.fail "a compressed answer was read as another failure"
+   | Answer.Answered _ -> Alcotest.fail "a compressed answer was read as an answer");
+  check bool "identity is no compression" true
+    (outcome [ ("Content-Encoding", "identity") ] 200 "text" = Answer.Answered (Answer.Text "text"));
+  check bool "whatever the case and the spaces around the coding" true
+    (Answer.compressed [ ("content-encoding", " GZip ") ]);
+  check bool "another coding" true (Answer.compressed [ ("Content-Encoding", "br") ]);
+  check bool "identity beside another coding, in another header" true
+    (Answer.compressed [ ("Content-Encoding", "identity"); ("Content-Encoding", "gzip") ]);
+  check bool "identity and identity" false (Answer.compressed [ ("Content-Encoding", "identity, identity") ]);
+  check bool "no Content-Encoding at all" false (Answer.compressed [ ("Content-Type", "text/plain") ]);
+  (* A status is told without its compressed body, and reads no header for
+     it. *)
+  (match
+     Answer.outcome_of
+       (Ok { Http.status = 500; headers = [ ("Content-Encoding", "gzip"); ("Retry-After", "120") ]; body = "the key" })
+   with
+   | Answer.Failed (Answer.Status { status = 500; body = ""; retry_after = None; _ }) -> ()
+   | Answer.Failed (Answer.Status _) -> Alcotest.fail "a compressed failure kept its body or read a header"
+   | Answer.Failed (Answer.Way _) | Answer.Answered _ -> Alcotest.fail "a 500 was read as something else")
+;;
+
 let () =
   Alcotest.run "keeper_rest_answer"
     [ ( "status",
@@ -277,6 +314,8 @@ let () =
         [ Alcotest.test_case
             "a client failure says what happened and whether the read may answer later" `Quick
             test_a_client_failure_says_what_happened_and_whether_the_read_may_answer_later
+        ; Alcotest.test_case "a body the service compressed is refused" `Quick
+            test_a_body_the_service_compressed_is_refused
         ] )
     ]
 ;;

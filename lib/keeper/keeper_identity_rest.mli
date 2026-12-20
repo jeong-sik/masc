@@ -31,7 +31,9 @@
     things are read from a header and handed on reduced: a byte answer is
     named by the type and subtype of its content type alone
     ({!Keeper_rest_answer.media_type}), and a 429's Retry-After is told only
-    when it is delay-seconds, digits alone.
+    when it is delay-seconds, digits alone. An answer whose body the service
+    compressed is refused ({!Keeper_rest_answer.Compressed}): the client
+    decodes only what the request asked for, and this read does not ask.
 
     Every failure is recorded as proving no effect, and no exception leaves
     [handle]: one is caught inside and recorded at the same place. A

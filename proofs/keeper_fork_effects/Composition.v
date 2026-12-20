@@ -126,3 +126,60 @@ Proof.
 Qed.
 
 End Log.
+
+(** On the single-reply path, unrelated tool effects must not change
+    whether the channel transcript speaks, reports uncertainty or leaves
+    the original message to the Keeper's own turn. *)
+Module Delivery.
+Section OneReply.
+Context {D R P E : Type}.
+Variable is_reply : E -> bool.
+Variable verified : D -> R -> bool.
+
+Definition settlement (d : D) (token : R) (problem : P) (r : J.receipt)
+    : H.outcome D R P :=
+  match r with
+  | J.Confirmed => H.Applied d token
+  | J.Unknown_receipt => H.Uncertain d problem
+  | J.Not_applied => H.Failed problem
+  end.
+
+Lemma one_receipt journal e r :
+  filter (fun item : E * J.receipt => is_reply (fst item)) journal = [(e, r)] ->
+  forall seen, J.has_reply is_reply seen journal <-> r = seen.
+Proof.
+  intros Honly seen. unfold J.has_reply. split.
+  - intros (effect & Hin & Hreply).
+    assert (Hin' : In (effect, seen)
+        (filter (fun item : E * J.receipt => is_reply (fst item)) journal)).
+    { apply filter_In. auto. }
+    rewrite Honly in Hin'. destruct Hin' as [Heq | []]. congruence.
+  - intros <-. exists e.
+    assert (Hin : In (e, r)
+        (filter (fun item : E * J.receipt => is_reply (fst item)) journal)).
+    { rewrite Honly. left. reflexivity. }
+    now apply filter_In in Hin.
+Qed.
+
+Theorem one_reply_preserves_destination
+    (outcome : @J.outcome D P E) e r d token problem :
+  filter (fun item => is_reply (fst item)) (J.outcome_journal outcome) = [(e, r)] ->
+  (r = J.Confirmed -> verified d token = true) ->
+  let original := settlement d token problem r in
+  let target := J.after_join is_reply J.Channel outcome in
+  (target = J.Answer_confirmed <-> H.channel_history verified original = Some (H.Spoken d)) /\
+  (target = J.Answer_unknown <-> H.channel_history verified original = Some H.Reply_unknown) /\
+  (target = J.Hand_to_turn <-> H.handed_back (H.Joined original) = true).
+Proof.
+  intros Honly Hverified. cbn zeta.
+  destruct (J.after_join_channel is_reply outcome) as [Hyes [Hunknown Hback]].
+  rewrite Hyes, Hunknown, Hback.
+  setoid_rewrite (one_receipt _ _ _ Honly).
+  destruct r; cbn [settlement H.channel_history H.handed_back H.settled].
+  - rewrite Hverified by reflexivity. intuition congruence.
+  - intuition congruence.
+  - intuition congruence.
+Qed.
+
+End OneReply.
+End Delivery.

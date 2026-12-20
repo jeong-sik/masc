@@ -57,7 +57,10 @@ val register_histogram_buckets : string -> float list -> unit
 
 val observe_histogram : string -> ?labels:label list -> float -> unit
 (** Record a finite value in the sum, [histogram_count_name name], and any
-    registered buckets under one lock. Label order is significant. Non-finite
+    registered buckets under one lock. All three names belong to the
+    histogram from its first declaration, bucket registration or observation.
+    A conflict with the periodic writer leaves the entire family unchanged.
+    Label order is significant. Non-finite
     values do not create or change any series. *)
 
 val get_metric_value : string -> ?labels:label list -> unit -> float option
@@ -78,3 +81,10 @@ val snapshot_names : string list -> metric list
 (** Copy the union of the named series under a single lock. Each series
     appears once even if a name is repeated. Unknown names contribute no
     rows. As with {!snapshot_named}, the copies are detached and unordered. *)
+
+val replace_runtime_observations : metric list -> (unit, string) result
+(** Replace the periodic runtime writer's entire sample, including its
+    freshness stamp, under the same lock as the snapshot readers. Rows are
+    copied. Missing series disappear. Process accumulators keep their own
+    names and cells. Duplicate series, conflicting kinds, invalid values or
+    names already in use by an accumulator leave the prior sample in place. *)

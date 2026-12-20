@@ -26,11 +26,11 @@ type store_observation =
   ; read : store_read
   }
 
-val store_observations : unit -> store_observation list
-(** The current observed stores. Empty before the first sample. Store reads count
-    regular-file path entries and their logical byte sizes. Each observation
-    keeps the time of its own walk across cache hits. The list is reused
-    until the writer publishes a new observation. *)
+val read : names:string list -> Otel_metric_store.metric list * store_observation list
+(** Copy named cells and take the matching immutable store observations
+    from one publication. Empty stores before the first sample. Each store
+    retains the timestamp of its own walk across cache hits. Totals count
+    regular-file path entries and their logical byte sizes. *)
 
 val start_store_writer :
   sw:Eio.Switch.t ->
@@ -49,9 +49,10 @@ module For_testing : sig
   (** The OTLP projection of the current committed store observations. *)
 
   val write_samples_to_store :
-    ?elapsed:(unit -> float) -> ?wall_time:(unit -> float) -> masc_root:string -> unit -> int
+    ?elapsed:(unit -> float) -> ?wall_time:(unit -> float) ->
+    ?masc_bus:Agent_core.Event_bus.t -> masc_root:string -> unit -> int
   (** Same write as the production fiber, with injectable monotonic and wall
-      clocks. Returns the number of metric cells refreshed. *)
+      clocks and an optional isolated bus. Returns the number of readings written. *)
 
   val reset_store_cache : unit -> unit
 end

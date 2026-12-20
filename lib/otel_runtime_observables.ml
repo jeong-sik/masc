@@ -139,6 +139,16 @@ let store_observations () =
   | Some snapshot -> snapshot.observations
 ;;
 
+(* A GraphQL reader must not pair one refresh's freshness stamp with the
+   next refresh's directory walks. Always take this mutex before the metric
+   store lock. Filesystem work, clocks and notifications run outside both. *)
+let publication = Stdlib.Mutex.create ()
+
+let read ~names =
+  Stdlib.Mutex.protect publication (fun () ->
+    Otel_metric_store.snapshot_names names, store_observations ())
+;;
+
 let ttl read visited =
   match read with
   | Missing | Unavailable _ -> store_walk_small_interval_sec
@@ -148,10 +158,11 @@ let ttl read visited =
   | Complete _ | Partial _ -> store_walk_small_interval_sec
 ;;
 
-let refresh_stores ~elapsed ~wall_time ~masc_root =
+let read_stores ~elapsed ~wall_time ~masc_root =
   let now = elapsed () in
+  let current = Atomic.get current_stores in
   let previous =
-    match Atomic.get current_stores with
+    match current with
     | Some { root; cache; _ } when String.equal root masc_root ->
       List.map (fun entry -> entry.observation.store, entry) cache
     | Some _ | None -> []
@@ -183,22 +194,22 @@ let refresh_stores ~elapsed ~wall_time ~masc_root =
           selected)
     in
     let observations = List.map (fun entry -> entry.observation) entries in
-    Atomic.set current_stores (Some { root = masc_root; cache = entries; observations }))
+    Some { root = masc_root; cache = entries; observations })
+  else current
 ;;
 
-let counter name value =
-{ Otel_metrics.name; value; labels = []; kind = Otel_metrics.Counter }
-;;
-
-let counter_labeled ~labels name value =
-{ Otel_metrics.name; value; labels; kind = Otel_metrics.Counter }
+let counter ?(labels = []) name value =
+  { Otel_metric_store.name; help = name; value; labels; metric_type = Counter }
 ;;
 
 let gauge ?(labels = []) name value =
-{ Otel_metrics.name; value; labels; kind = Otel_metrics.Gauge }
+  { Otel_metric_store.name; help = name; value; labels; metric_type = Gauge }
 ;;
 
 let store_metrics () =
+  let gauge ~labels name value =
+    { Otel_metrics.name; value; labels; kind = Gauge }
+  in
   List.concat_map
     (fun { store; observed_at; read } ->
        let labels = ["store", store] in
@@ -247,7 +258,7 @@ let fd_samples () =
   let resource_errors =
     List.map
       (fun (kind, error, count) ->
-        counter_labeled
+        counter
           ~labels:
             [ "kind", Fd_accountant.kind_to_string kind
             ; "error", Fd_accountant.resource_error_to_string error
@@ -299,14 +310,17 @@ let bus_samples_of ~bus_label bus =
              Otel_metric_store.metric_agent_core_bus_capacity
              (Float.of_int (count * capacity))
          ; gauge ~labels Otel_metric_store.metric_bus_subscriber_depth (Float.of_int depth)
-         ; counter_labeled ~labels Otel_metric_store.metric_bus_subscriber_dropped (Float.of_int dropped)
+         ; gauge ~labels Otel_metric_store.metric_bus_subscriber_dropped (Float.of_int dropped)
          ])
        by_contract
 ;;
 
-let bus_samples () =
+let bus_samples ?masc_bus () =
+  let masc_bus =
+    match masc_bus with Some _ -> masc_bus | None -> Event_bus_slots.get_masc ()
+  in
   List.concat
-    [ (match Event_bus_slots.get_masc () with
+    [ (match masc_bus with
        | Some bus -> bus_samples_of ~bus_label:"masc_domain" bus
        | None -> [])
     ; (match Event_bus_slots.get_keeper () with
@@ -315,22 +329,25 @@ let bus_samples () =
     ]
 ;;
 
+(* Counts are summed over currently registered pools. The sum can decrease
+   when a domain releases its pool, just as subscriber drops decrease when
+   the subscriber leaves. Only process-lifetime totals are counters. *)
 let pool_samples () =
   match Pool_metrics.current_snapshot () with
   | None -> []
   | Some s ->
     [ gauge Otel_metric_store.metric_pool_idle (Float.of_int s.Masc_http_client.Pool.total_idle)
     ; gauge Otel_metric_store.metric_pool_inflight (Float.of_int s.Masc_http_client.Pool.total_inflight)
-    ; counter Otel_metric_store.metric_pool_reuse (Float.of_int s.Masc_http_client.Pool.reuse_count_total)
-    ; counter Otel_metric_store.metric_pool_evict (Float.of_int s.Masc_http_client.Pool.evict_count_total)
-    ; counter
+    ; gauge Otel_metric_store.metric_pool_reuse (Float.of_int s.Masc_http_client.Pool.reuse_count_total)
+    ; gauge Otel_metric_store.metric_pool_evict (Float.of_int s.Masc_http_client.Pool.evict_count_total)
+    ; gauge
         Otel_metric_store.metric_pool_evict_failure
         (Float.of_int s.Masc_http_client.Pool.evict_failure_count_total)
-    ; counter Otel_metric_store.metric_pool_create (Float.of_int s.Masc_http_client.Pool.create_count_total)
+    ; gauge Otel_metric_store.metric_pool_create (Float.of_int s.Masc_http_client.Pool.create_count_total)
     ]
 ;;
 
-let samples () =
+let samples ?masc_bus () =
   List.concat
     [ [ counter
           Otel_metric_store.metric_provider_diag_delivery_failures
@@ -342,30 +359,29 @@ let samples () =
           (Float.of_int (Keeper_transition_audit.queue_depth ()))
       ]
     ; fd_samples ()
-    ; bus_samples ()
+    ; bus_samples ?masc_bus ()
     ; pool_samples ()
     ]
 ;;
 
-(* The ordinary runtime metrics accumulate in cells. Filesystem observations
-   have a replaceable, typed snapshot, shared by HTTP and OTLP. *)
 let elapsed_seconds () = Int64.to_float (Mtime_clock.elapsed_ns ()) /. 1e9
 
-let write_samples_to_store ?(elapsed = elapsed_seconds) ?(wall_time = Unix.gettimeofday) ~masc_root () =
-  refresh_stores ~elapsed ~wall_time ~masc_root;
-  let samples = samples () in
-  List.iter
-    (fun { Otel_metrics.name; value; labels; kind = _ } ->
-       Otel_metric_store_core.set_gauge name ~labels value)
-    samples;
-  (* NDT-OK: the wall-clock read is the datum itself — a freshness stamp
-     cell for the read surface; no deterministic branch consumes it. *)
-  let stamped_at = Unix.gettimeofday () in
-  Otel_metric_store_core.set_gauge
-    Otel_metric_store.metric_runtime_observables_last_write_unixtime
-    stamped_at;
-  Dashboard_observation_commit.process_written `Runtime_observables;
-  List.length samples
+let write_samples_to_store ?(elapsed = elapsed_seconds) ?(wall_time = Unix.gettimeofday)
+      ?masc_bus ~masc_root () =
+  let stores = read_stores ~elapsed ~wall_time ~masc_root in
+  let rows = samples ?masc_bus () in
+  let stamp = gauge Otel_metric_store.metric_runtime_observables_last_write_unixtime (wall_time ()) in
+  let result = Stdlib.Mutex.protect publication (fun () ->
+    match Otel_metric_store_core.replace_runtime_observations (stamp :: rows) with
+    | Error _ as error -> error
+    | Ok () -> Atomic.set current_stores stores; Ok ()) in
+  match result with
+  | Error detail ->
+    Log.Metrics.warn "could not publish runtime observations: %s" detail;
+    0
+  | Ok () ->
+    Dashboard_observation_commit.process_written `Runtime_observables;
+    List.length rows
 ;;
 
 let source_registered = Atomic.make false
@@ -392,8 +408,9 @@ let start_store_writer ~sw ~clock ~masc_root () =
 ;;
 
 module For_testing = struct
-  let samples = samples
+  let samples () = List.map Otel_metric_store.otel_sample (samples ())
   let store_metrics = store_metrics
   let write_samples_to_store = write_samples_to_store
-  let reset_store_cache () = Atomic.set current_stores None
+  let reset_store_cache () =
+    Stdlib.Mutex.protect publication (fun () -> Atomic.set current_stores None)
 end

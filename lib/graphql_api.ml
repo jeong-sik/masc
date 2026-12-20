@@ -6798,12 +6798,11 @@ let runtime_observables_field =
     match authorize_entry ctx ~parent:"Query" ~field:"runtimeObservables" with
     | Error msg -> Error msg
     | Ok _ ->
-        let metrics =
-          Otel_metric_store.snapshot_names runtime_observable_served_metric_names
+        let metrics, stores =
+          Otel_runtime_observables.read ~names:runtime_observable_served_metric_names
         in
         (* NDT-OK: wall time determines only the displayed age. *)
         let now = Unix.gettimeofday () in
-        let stores = Otel_runtime_observables.store_observations () in
         Ok (Graphql_runtime_observables.project ~now ~stores metrics))
 
 let agent_status_typ =

@@ -3,21 +3,13 @@
 
     Read-only adapter: snapshots [Pool.stats]; the actual sample emission
     lives in [Otel_runtime_observables], which calls
-    {!current_snapshot} on each exporter tick.  The pool itself is not
+    {!current_snapshot} on each runtime refresh.  The pool itself is not
     modified; the per-domain pools are observed via
     {!Masc_http_client.all_domain_pools}.
 
-    Metric names emitted there (no shared prefix beyond [masc_pool_]):
-    - [masc_pool_idle_total] (gauge)
-    - [masc_pool_inflight_total] (gauge)
-    - [masc_pool_reuse_total] (counter)
-    - [masc_pool_evict_total] (counter)
-    - [masc_pool_evict_failure_total] (counter)
-    - [masc_pool_create_total] (counter)
-
-    The cumulative counters use [Pool.stats.*_total] snapshot values, so
-    the cumulative-monotonic invariant holds as long as [Pool] never
-    resets its counters. *)
+    The published values are gauges. They sum current per-domain pool
+    statistics, including creation, reuse and eviction counts. Releasing
+    a pool can reduce these totals even if no pool resets its own counts. *)
 
 (** {1 Snapshot accessor} *)
 

@@ -67,11 +67,9 @@ val metric_eio_loop_lag_seconds : string
 
 (** {1 Runtime-observable store cells}
 
-    Written by the [Otel_runtime_observables] store writer — every 30s and
-    once synchronously at bootstrap (masc#29023) — and read back by the
-    GraphQL [Query.runtimeObservables]. Every cell lands as a gauge via
-    [set_gauge]; the cumulative [_total] readings are
-    monotonic-by-construction. *)
+    The writer publishes a replacement sample each time. Process-wide
+    cumulative counts retain counter semantics. Aggregates over active
+    subscribers and pools are gauges, since a member can leave. *)
 
 (** Failed deliveries to the provider diagnostic sink. Unlabeled. *)
 val metric_provider_diag_delivery_failures : string

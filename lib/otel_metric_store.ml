@@ -17,15 +17,15 @@ let otel_kind_of_metric_type = function
   | Histogram -> Otel_metrics.Histogram
 ;;
 
-let otel_samples () =
-  snapshot ()
-  |> List.map (fun (metric : Otel_metric_store_core.metric) ->
-    { Otel_metrics.name = metric.name
-    ; value = metric.value
-    ; labels = metric.labels
-    ; kind = otel_kind_of_metric_type metric.metric_type
-    })
+let otel_sample (metric : Otel_metric_store_core.metric) =
+  { Otel_metrics.name = metric.name
+  ; value = metric.value
+  ; labels = metric.labels
+  ; kind = otel_kind_of_metric_type metric.metric_type
+  }
 ;;
+
+let otel_samples () = List.map otel_sample (snapshot ())
 
 let otel_source_registered = Atomic.make false
 

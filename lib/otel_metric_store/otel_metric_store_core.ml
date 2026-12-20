@@ -18,17 +18,16 @@ type metric =
   ; labels : label list
   }
 
-(* Every series, by its key and by its name. The tables are reachable only
-   through this signature. Each write files a series only when no series
-   holds its key, and filing puts it under both tables,
-   so a key holds one series and a total over one name reads all of that
-   name's series. The exception is an allocation failure while filing grows
-   the key table: the series is then keyed but not named, and totals leave it
-   out. Both tables hold the same mutable records, so a total reads values as
-   they are updated, and nothing removes a series. Every operation runs with
-   [metrics_mutex] held. *)
+let histogram_count_name name = name ^ "_count"
+type histogram_names = { count : string; bucket : string }
+
+(* Accumulators keep stable cells, including the references held by
+   histogram buckets. Periodic observations have a different lifetime:
+   assemble an independent index and replace it at a single commit point.
+   Names do not cross between the two owners. *)
 module Series : sig
   val find_opt : Index.t -> metric option
+  val reserve_histogram : string -> histogram_names
 
   (** The returned cell belongs to the store. Access it only with the lock
       held. Its identity stays stable, including across registrations. *)
@@ -45,23 +44,98 @@ module Series : sig
   val fold : (metric -> 'acc -> 'acc) -> 'acc -> 'acc
   val fold_named : string -> (metric -> 'acc -> 'acc) -> 'acc -> 'acc
   val total : string -> float
+  type observations
+  val prepare : metric list -> (observations, string) result
+  val publish : observations -> (unit, string) result
 end = struct
-  let by_key : metric By_key.t = By_key.create 64
-  let by_name : (string, metric list) Hashtbl.t = Hashtbl.create 64
-  let find_opt key = By_key.find_opt by_key key
+  type observations =
+    { by_key : metric By_key.t
+    ; by_name : (string, metric list) Hashtbl.t
+    }
 
-  let file key (series : metric) =
-    let named =
-      match Hashtbl.find_opt by_name series.name with
-      | Some named -> named
-      | None -> []
+  let create capacity =
+    { by_key = By_key.create capacity; by_name = Hashtbl.create capacity }
+  ;;
+
+  let accumulated = create 64
+  let observed = ref (create 0)
+
+  let find_opt key =
+    match By_key.find_opt accumulated.by_key key with
+    | Some _ as found -> found
+    | None -> By_key.find_opt (!observed).by_key key
+  ;;
+
+  let named index name =
+    match Hashtbl.find_opt index.by_name name with None -> [] | Some rows -> rows
+  ;;
+
+  let add index key row siblings =
+    By_key.add index.by_key key row;
+    Hashtbl.replace index.by_name row.name (row :: siblings)
+  ;;
+
+  let ensure_available name =
+    if Hashtbl.mem (!observed).by_name name then
+      invalid_arg ("runtime observation owned by the periodic writer: " ^ name)
+  ;;
+
+  let histograms = Hashtbl.create 16
+
+  let reserve_histogram name =
+    match Hashtbl.find_opt histograms name with
+    | Some family -> family
+    | None ->
+      let family = {count = histogram_count_name name; bucket = name ^ "_bucket"} in
+      let names = [name; family.count; family.bucket] in
+      (* Under the store lock, check all names before reserving any.
+         Empty siblings express ownership without manufacturing a zero. *)
+      List.iter ensure_available names;
+      List.iter (fun key ->
+        if not (Hashtbl.mem accumulated.by_name key) then
+          Hashtbl.add accumulated.by_name key []) names;
+      Hashtbl.add histograms name family;
+      family
+  ;;
+
+  let file key series =
+    ensure_available series.name;
+    add accumulated key series (named accumulated series.name)
+  ;;
+
+  let prepare rows =
+    let index = create (List.length rows) in
+    let rec collect = function
+      | [] -> Ok index
+      | m :: rest ->
+        let row = { m with value = m.value } in
+        let key = Index.make row.name row.labels in
+        if not (Float.is_finite row.value) || (row.metric_type = Counter && row.value < 0.)
+        then Error ("invalid runtime observation: " ^ row.name)
+        else if By_key.mem index.by_key key then
+          Error ("duplicate runtime observation: " ^ row.name)
+        else
+          match named index row.name with
+          | first :: _ when first.metric_type <> row.metric_type ->
+            Error ("conflicting runtime observation kinds: " ^ row.name)
+          | siblings ->
+            add index key row siblings;
+            collect rest
     in
-    By_key.add by_key key series;
-    Hashtbl.replace by_name series.name (series :: named)
+    collect rows
+  ;;
+
+  let publish index =
+    match Hashtbl.to_seq_keys index.by_name
+          |> Seq.find (Hashtbl.mem accumulated.by_name) with
+    | Some name -> Error ("runtime observation conflicts with accumulator: " ^ name)
+    | None ->
+      observed := index;
+      Ok ()
   ;;
 
   let get_or_create key make =
-    match By_key.find_opt by_key key with
+    match By_key.find_opt accumulated.by_key key with
     | Some series -> series
     | None ->
       let series = make () in
@@ -72,23 +146,28 @@ end = struct
   let ensure key make = ignore (get_or_create key make : metric)
 
   let write key ~make ~change =
-    match By_key.find_opt by_key key with
+    match By_key.find_opt accumulated.by_key key with
     | Some series -> change series
     | None -> file key (make ())
   ;;
 
-  let fold f init = By_key.fold (fun _ series acc -> f series acc) by_key init
+  let fold f init =
+    By_key.fold (fun _ row acc -> f row acc) (!observed).by_key
+      (By_key.fold (fun _ row acc -> f row acc) accumulated.by_key init)
+  ;;
+
+  let rows_for name =
+    match Hashtbl.find_opt accumulated.by_name name with
+    | Some rows -> rows
+    | None -> named !observed name
+  ;;
 
   let fold_named name f init =
-    match Hashtbl.find_opt by_name name with
-    | Some named -> List.fold_left (fun acc series -> f series acc) init named
-    | None -> init
+    List.fold_left (fun acc row -> f row acc) init (rows_for name)
   ;;
 
   let total name =
-    match Hashtbl.find_opt by_name name with
-    | Some named -> List.fold_left (fun acc (m : metric) -> acc +. m.value) 0.0 named
-    | None -> 0.0
+    List.fold_left (fun acc row -> acc +. row.value) 0.0 (rows_for name)
   ;;
 end
 
@@ -164,12 +243,17 @@ let register_gauge ~name ~help ?(labels = []) () =
         { name; help; metric_type = Gauge; value = 0.0; labels })))
 ;;
 
+let register_histogram_locked ~name ~help ~labels =
+  let family = Series.reserve_histogram name in
+  Series.ensure (Index.make name labels) (fun () ->
+    { name; help; metric_type = Histogram; value = 0.0; labels });
+  family
+;;
+
 let register_histogram ~name ~help ?(labels = []) () =
   best_effort (fun () ->
-    let key = Index.make name labels in
     with_lock (fun () ->
-      Series.ensure key (fun () ->
-        { name; help; metric_type = Histogram; value = 0.0; labels })))
+      ignore (register_histogram_locked ~name ~help ~labels : histogram_names)))
 ;;
 
 let declare_gauge name =
@@ -177,14 +261,13 @@ let declare_gauge name =
   name
 ;;
 
-let histogram_count_name name = name ^ "_count"
-
 let declare_histogram name =
-  register_histogram ~name ~help:name ();
-  register_counter
-    ~name:(histogram_count_name name)
-    ~help:(name ^ " observation count")
-    ();
+  best_effort (fun () ->
+    with_lock (fun () ->
+      let family = register_histogram_locked ~name ~help:name ~labels:[] in
+      Series.ensure (Index.make family.count []) (fun () ->
+        { name = family.count; help = name ^ " observation count";
+          metric_type = Counter; value = 0.0; labels = [] })));
   name
 ;;
 
@@ -206,7 +289,8 @@ module Buckets : sig
   val observe_locked : string -> key:Index.t -> labels:label list -> float -> unit
 end = struct
   type layout =
-    { bounds : (float * string) array
+    { bucket_name : string
+    ; bounds : (float * string) array
     ; cells : metric array By_key.t
     }
 
@@ -218,12 +302,14 @@ end = struct
       @ [ Float.infinity, "+Inf" ]
       |> Array.of_list
     in
-    let layout = { bounds; cells = By_key.create 1 } in
-    with_lock (fun () -> Hashtbl.replace layouts name layout)
+    with_lock (fun () ->
+      let family = Series.reserve_histogram name in
+      let layout = { bucket_name = family.bucket; bounds; cells = By_key.create 1 } in
+      Hashtbl.replace layouts name layout)
   ;;
 
   let bind layout name key labels =
-    let bucket = name ^ "_bucket" in
+    let bucket = layout.bucket_name in
     let help = name ^ " bucket" in
     let cells =
       Array.map
@@ -321,6 +407,12 @@ let snapshot_row (m : metric) acc =
   :: acc
 ;;
 
+let replace_runtime_observations rows =
+  match Series.prepare rows with
+  | Error _ as error -> error
+  | Ok index -> with_lock (fun () -> Series.publish index)
+;;
+
 let snapshot () =
   with_lock (fun () -> Series.fold snapshot_row [])
 ;;
@@ -340,9 +432,9 @@ let observe_histogram name ?(labels = []) value =
   then
     best_effort (fun () ->
       let key = Index.make name labels in
-      let count_name = histogram_count_name name in
-      let count_key = Index.make count_name labels in
       with_lock (fun () ->
+        let count_name = (Series.reserve_histogram name).count in
+        let count_key = Index.make count_name labels in
         Series.write
           key
           ~make:(fun () -> { name; help = name; metric_type = Histogram; value; labels })

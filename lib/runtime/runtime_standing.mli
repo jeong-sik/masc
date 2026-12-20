@@ -27,6 +27,24 @@ val read_scope :
     until the scope answers; that needs the scope refusal table A5 and A1
     widen, and this read moves to it then. *)
 
+type runtime_reading =
+  { standing : standing
+  ; last_answered : Runtime_candidate_backpressure.answered option
+  ; rate_limit : Runtime_candidate_backpressure.rate_limit option
+  ; failed_attempt : Runtime_candidate_backpressure.failed_attempt option
+  ; quota_rest : Runtime_quota_window.spent option
+  ; credential_refused_at : float option
+  }
+
+val reader :
+  now:float -> rest_sec:(retry_after:float option -> float) ->
+  (key_missing:bool -> scope:Runtime_quota_window.scope ->
+   Runtime_candidate_backpressure.candidate -> runtime_reading)
+(** Create a reader for one response. Each scope's quota window and
+    refusal are read once, while each runtime supplies its own key state.
+    A row's rate evidence, failure and answer share one candidate read.
+    Separate stores do not form a transaction. *)
+
 val runtime :
   now:float -> rest_sec:(retry_after:float option -> float) -> scope_reading ->
   Runtime_candidate_backpressure.candidate ->

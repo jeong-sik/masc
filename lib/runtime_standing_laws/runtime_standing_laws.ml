@@ -332,24 +332,43 @@ let scope_rest_at time_lt now = function
 | Some r -> if time_lt now r.sr_until then Some r else None
 | None -> None
 
+(** val pick_rest :
+    ('a1 -> 'a1 -> bool) -> ('a1 scope_rest -> 'a2) -> (('a1 * until_by) ->
+    'a2) -> 'a1 scope_rest option -> ('a1 * until_by) option -> 'a2 option **)
+
+let pick_rest time_lt quota rate s w =
+  match s with
+  | Some r ->
+    (match w with
+     | Some limit ->
+       if time_lt r.sr_until (fst limit)
+       then Some (rate limit)
+       else Some (quota r)
+     | None -> Some (quota r))
+  | None -> (match w with
+             | Some limit -> Some (rate limit)
+             | None -> None)
+
+(** val scope_deadline : 'a1 scope_rest -> 'a1 * until_by **)
+
+let scope_deadline r =
+  (r.sr_until, r.sr_by)
+
 (** val deferral :
     ('a1 -> 'a1 -> bool) -> ('a1 rate_limit -> 'a1) -> 'a1 -> 'a1 scope_rest
     option -> ('a1, 'a2) cell -> (cause * ('a1 * until_by)) option **)
 
 let deferral time_lt rate_rest_end now s c =
-  match scope_rest_at time_lt now s with
-  | Some r ->
-    (match rate_rest_at time_lt rate_rest_end now c with
-     | Some w ->
-       if time_lt r.sr_until (fst w)
-       then Some (Cause_rate, w)
-       else Some ((scope_rest_cause_cause r.sr_cause), (r.sr_until, r.sr_by))
-     | None ->
-       Some ((scope_rest_cause_cause r.sr_cause), (r.sr_until, r.sr_by)))
-  | None ->
-    (match rate_rest_at time_lt rate_rest_end now c with
-     | Some w -> Some (Cause_rate, w)
-     | None -> None)
+  pick_rest time_lt (fun r -> ((scope_rest_cause_cause r.sr_cause),
+    (scope_deadline r))) (fun w -> (Cause_rate, w))
+    (scope_rest_at time_lt now s) (rate_rest_at time_lt rate_rest_end now c)
+
+(** val path_release :
+    ('a1 -> 'a1 -> bool) -> 'a1 scope_rest option -> ('a1 * until_by) option
+    -> ('a1 * until_by) option **)
+
+let path_release time_lt s w =
+  pick_rest time_lt scope_deadline (fun wait -> wait) s w
 
 (** val failed_attempt_demotion :
     ('a2 -> 'a2 -> bool) -> 'a2 walk_start -> ('a1, 'a2) failed_attempt

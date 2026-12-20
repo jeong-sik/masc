@@ -10,6 +10,8 @@ type standing = float L.standing
 type scope_reading =
   { facts : L.account_facts
   ; rest : float L.scope_rest option
+  ; quota_rest : Window.spent option
+  ; credential_refused_at : float option
   }
 
 open Runtime_standing_time
@@ -24,16 +26,16 @@ let read_scope ~now ~key_missing ~scope =
   in
   (* A refusal without a reason says nothing about the account; the smallest
      request refused the same way does (RFC Q1). *)
-  let credential_refused, every_request_refused =
+  let credential_refused_at, every_request_refused =
     match Runtime_credential_refusal.refused ~scope with
-    | Some (Runtime_credential_refusal.Credential_rejected, (_ : float)) -> true, false
-    | Some (Runtime_credential_refusal.Every_request_refused, (_ : float)) -> false, true
+    | Some (Runtime_credential_refusal.Credential_rejected, at) -> Some at, false
+    | Some (Runtime_credential_refusal.Every_request_refused, (_ : float)) -> None, true
     | Some (Runtime_credential_refusal.Refused_without_reason, (_ : float)) | None ->
-      false, false
+      None, false
   in
   let facts =
     { L.af_key_missing = key_missing
-    ; af_credential_refused = credential_refused
+    ; af_credential_refused = Option.is_some credential_refused_at
     ; af_payment_refused_undated =
         (match undated with
          | Some L.Scope_payment -> true
@@ -45,7 +47,7 @@ let read_scope ~now ~key_missing ~scope =
     ; af_every_request_refused = every_request_refused
     }
   in
-  { facts; rest }
+  { facts; rest; quota_rest = spent; credential_refused_at }
 
 let cell_of backpressure answered =
   let success =
@@ -55,16 +57,52 @@ let cell_of backpressure answered =
   in
   Runtime_candidate_backpressure_state.to_law_cell ?success backpressure
 
-let runtime ~now ~rest_sec { facts; rest } candidate =
-  let backpressure, answered = Backpressure.release_evidence ~now ~candidate ~rest_sec in
-  ( L.runtime_standing lt (rate_rest_end ~rest_sec) now facts rest
-      (cell_of backpressure answered)
-  , answered )
+let decide ~now ~rest_sec { facts; rest; _ } backpressure answered =
+  L.runtime_standing lt (rate_rest_end ~rest_sec) now facts rest
+    (cell_of backpressure answered)
 
-let account ~now { facts; rest } standings = L.account_standing lt now facts rest standings
+let runtime ~now ~rest_sec scope candidate =
+  let observation = Backpressure.observe_at ~now ~candidate in
+  let backpressure, answered = Backpressure.release_evidence ~rest_sec observation in
+  decide ~now ~rest_sec scope backpressure answered, answered
+
+type runtime_reading =
+  { standing : standing
+  ; last_answered : Backpressure.answered option
+  ; rate_limit : Backpressure.rate_limit option
+  ; failed_attempt : Backpressure.failed_attempt option
+  ; quota_rest : Window.spent option
+  ; credential_refused_at : float option
+  }
+
+let reader ~now ~rest_sec =
+  let module Scopes = Window.Scope_table in
+  let scopes = Scopes.create 8 in
+  fun ~key_missing ~scope candidate ->
+    let reading =
+      match Scopes.find_opt scopes scope with
+      | Some reading when Bool.equal reading.facts.af_key_missing key_missing -> reading
+      | Some reading ->
+        { reading with facts = { reading.facts with af_key_missing = key_missing } }
+      | None ->
+        let reading = read_scope ~now ~scope ~key_missing in
+        Scopes.add scopes scope reading;
+        reading
+    in
+    let observation = Backpressure.observe_at ~now ~candidate in
+    let pressure, last_answered = Backpressure.release_evidence ~rest_sec observation in
+    { standing = decide ~now ~rest_sec reading pressure last_answered
+    ; last_answered
+    ; rate_limit = Backpressure.raw_rate observation
+    ; failed_attempt = pressure.failed_attempt
+    ; quota_rest = reading.quota_rest
+    ; credential_refused_at = reading.credential_refused_at
+    }
+
+let account ~now { facts; rest; _ } standings = L.account_standing lt now facts rest standings
 
 let next_change ~now ~rest_sec ~scope candidate =
-  let rest = Option.map Window.standing_rest (Window.spent ~scope ~now) in
+  let rest = Window.standing_at ~scope ~now in
   let backpressure, answered = Backpressure.standing_evidence ~now ~candidate in
   L.next_change lt (rate_rest_end ~rest_sec) now rest (cell_of backpressure answered)
 

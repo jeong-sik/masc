@@ -146,9 +146,19 @@ val scope_rest_at :
   ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 scope_rest option -> 'a1 scope_rest
   option
 
+val pick_rest :
+  ('a1 -> 'a1 -> bool) -> ('a1 scope_rest -> 'a2) -> (('a1 * until_by) ->
+  'a2) -> 'a1 scope_rest option -> ('a1 * until_by) option -> 'a2 option
+
+val scope_deadline : 'a1 scope_rest -> 'a1 * until_by
+
 val deferral :
   ('a1 -> 'a1 -> bool) -> ('a1 rate_limit -> 'a1) -> 'a1 -> 'a1 scope_rest
   option -> ('a1, 'a2) cell -> (cause * ('a1 * until_by)) option
+
+val path_release :
+  ('a1 -> 'a1 -> bool) -> 'a1 scope_rest option -> ('a1 * until_by) option ->
+  ('a1 * until_by) option
 
 val failed_attempt_demotion :
   ('a2 -> 'a2 -> bool) -> 'a2 walk_start -> ('a1, 'a2) failed_attempt option

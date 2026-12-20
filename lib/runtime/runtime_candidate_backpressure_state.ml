@@ -44,14 +44,17 @@ module L = Runtime_standing_laws
 
 let lt = Runtime_standing_time.lt
 
+let law_rate (Unknown_scope_rate_limit { noted_at; retry_after }) =
+  { L.rl_noted_at = noted_at
+  ; rl_retry_ends = Option.map (fun wait -> noted_at +. wait) retry_after
+  }
+
+let rate_cell = function
+  | None -> L.empty_cell
+  | Some rate -> { L.empty_cell with c_rate = Some (law_rate rate) }
+
 let to_law_cell ?success (current : candidate_backpressure) : (float, recorder) L.cell =
-  { L.c_rate =
-      Option.map
-        (fun (Unknown_scope_rate_limit { noted_at; retry_after }) ->
-           { L.rl_noted_at = noted_at
-           ; rl_retry_ends = Option.map (fun wait -> noted_at +. wait) retry_after
-           })
-        current.rate_limit
+  { L.c_rate = Option.map law_rate current.rate_limit
   ; c_failed =
       Option.map
         (fun (Failed_attempt { noted_at; failure; recorded_by }) ->

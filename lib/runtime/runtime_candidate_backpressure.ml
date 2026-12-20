@@ -179,55 +179,75 @@ let note_unstarted_answer_at ~answered_at ~candidate =
 let note_unstarted_answer ~candidate =
   note_unstarted_answer_at ~answered_at:(now ()) ~candidate
 
-(* An expired hint still dates the last refusal. Only prune the binding
-   waits in the CAS. Return timed evidence exclusively from those waits,
-   so a backward read cannot bring an expired hint back. *)
-let observe_at ~now ~candidate =
-  let stored =
-    update_candidate candidate (fun current ->
-      let waits = active_waits ~now current.waits in
-      if waits == current.waits then current else { current with waits })
-  in
-  match stored.backpressure.rate_limit with
-  | Some (Unknown_scope_rate_limit { retry_after = Some _; _ }) ->
-    { stored with backpressure = { stored.backpressure with rate_limit = None } }
-  | Some (Unknown_scope_rate_limit { retry_after = None; _ }) | None -> stored
+(* An unchanged read linearizes at the atomic load. If pruning races
+   with a publication, re-evaluate expiry against the new observation. *)
+let rec observe_at ~now ~candidate =
+  let current = Atomic.get candidate.observation in
+  let waits = active_waits ~now current.waits in
+  if waits == current.waits then current
+  else
+    let pruned = { current with waits } in
+    if Atomic.compare_and_set candidate.observation current pruned then pruned
+    else observe_at ~now ~candidate
+
+(* An expired hint still dates the last refusal. Timed evidence only
+   comes from active waits so a backward read cannot revive a hint. *)
+let undated observation =
+  match observation.backpressure.rate_limit with
+  | Some (Unknown_scope_rate_limit { retry_after = Some _; _ }) -> None
+  | (Some (Unknown_scope_rate_limit { retry_after = None; _ }) | None) as latest -> latest
 
 let provider_limit wait =
   Unknown_scope_rate_limit { noted_at = wait.noted_at; retry_after = Some wait.seconds }
 
-(* The path's next retry must respect both the provider wait and any
-   separate throttle floor on the most recent undated refusal. *)
 let rate_limits ~now ~candidate =
   let observation = observe_at ~now ~candidate in
-  match observation.waits, observation.backpressure.rate_limit with
-  | [], latest -> Option.to_list latest
-  | wait :: _, Some (Unknown_scope_rate_limit { retry_after = None; _ } as latest) ->
-    [provider_limit wait; latest]
-  | wait :: _, (None | Some (Unknown_scope_rate_limit { retry_after = Some _; _ })) ->
-    [provider_limit wait]
+  let fallback = Option.to_list (undated observation) in
+  match observation.waits with
+  | [] -> fallback
+  | wait :: _ -> provider_limit wait :: fallback
 
-(* Preserve the most recent refusal while projecting an earlier provider
-   wait from the same atomic read. The dashboard wake tracks that raw
-   provider time even while a later local floor holds the path back. *)
-let evidence ~now ~candidate project =
+let raw_rate observation =
+  Waits.project provider_limit observation.waits (undated observation)
+
+let floor_end ~rest_sec (Unknown_scope_rate_limit { noted_at; retry_after }) =
+  match retry_after with
+  | None -> Some (noted_at +. rest_sec ~retry_after:None)
+  | Some _ -> None
+
+let rate_deadline ~now ~candidate ~rest_sec =
+  let module L = Runtime_standing_laws in
   let observation = observe_at ~now ~candidate in
+  let local =
+    match undated observation with
+    | None -> None
+    | Some recent ->
+      match floor_end ~rest_sec recent with
+      | Some at when lt now at -> Some (at, L.By_masc)
+      | None | Some _ -> None
+  in
+  Waits.display lt deadline (fun wait -> deadline wait, L.By_provider)
+    (fun (at, _) -> Some at) observation.waits local
+
+let release_rate ~rest_sec observation =
+  match observation.waits with
+  | [] -> undated observation
+  | _ :: _ ->
+    Waits.display lt deadline provider_limit (floor_end ~rest_sec)
+      observation.waits (undated observation)
+
+let pressure observation rate_limit =
   let current = observation.backpressure in
-  let rate_limit = project observation.waits current.rate_limit in
-  let effective =
-    if rate_limit == current.rate_limit then current else { current with rate_limit } in
-  effective, observation.answered
+  if rate_limit == current.rate_limit then current else { current with rate_limit }
 
 let standing_evidence ~now ~candidate =
-  evidence ~now ~candidate (Waits.project provider_limit)
+  let observation = observe_at ~now ~candidate in
+  pressure observation (raw_rate observation), observation.answered
 
-let release_evidence ~now ~candidate ~rest_sec =
-  let floor_end (Unknown_scope_rate_limit { noted_at; retry_after }) =
-    match retry_after with
-    | None -> Some (noted_at +. rest_sec ~retry_after:None)
-    | Some _ -> None in
-  evidence ~now ~candidate (Waits.display lt deadline provider_limit floor_end)
+let release_evidence ~rest_sec observation =
+  pressure observation (release_rate ~rest_sec observation), observation.answered
 
 let candidate_backpressure ~now ~candidate =
-  let observed, _ = standing_evidence ~now ~candidate in
+  let observation = observe_at ~now ~candidate in
+  let observed = pressure observation (raw_rate observation) in
   if State.is_empty observed then None else Some observed

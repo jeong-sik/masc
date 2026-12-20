@@ -34,6 +34,7 @@ Extraction "runtime_standing_laws.ml"
   rate_rest_at
   scope_rest_at
   deferral
+  path_release
   failed_attempt_demotion
   demotion_at
   runtime_standing

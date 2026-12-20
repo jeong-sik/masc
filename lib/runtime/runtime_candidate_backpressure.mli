@@ -141,12 +141,29 @@ val standing_evidence :
     dashboard tracks the provider expiry even when a later local floor
     controls the displayed release. Process memory only. *)
 
-val release_evidence :
+type observation
+(** Immutable observation of one candidate. Reuse it to derive both the
+    raw rate evidence and the effective release without rereading the cell. *)
+
+val observe_at : now:float -> candidate:candidate -> observation
+(** Unchanged observations only require an atomic load. Expiring a wait
+    publishes the pruned value by compare-and-set. *)
+
+val raw_rate : observation -> rate_limit option
+(** Same rate evidence as {!standing_evidence}, including an undated
+    refusal after the provider wait expires. *)
+
+val rate_deadline :
   now:float -> candidate:candidate -> rest_sec:(retry_after:float option -> float) ->
+  (float * Runtime_standing_laws.until_by) option
+(** Latest active deadline for the Keeper path. A dated wait ends at the
+    provider time. Only an undated refusal needs the local floor. *)
+
+val release_evidence :
+  rest_sec:(retry_after:float option -> float) -> observation ->
   candidate_backpressure * answered option
-(** Same read, choosing the later of a provider wait and a local floor.
-    A tie keeps the provider. Quotas and the Keeper path use this winner.
-    Earlier changes still use {!standing_evidence} or {!rate_limits}. *)
+(** The rate evidence for the later deadline, with the failure and answer
+    from that same observation. A tie keeps the provider. *)
 
 val install_rest_observer : (unit -> unit) -> unit
 (** Install a process-local callback notified whenever candidate backpressure,

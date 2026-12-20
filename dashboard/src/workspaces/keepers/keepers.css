@@ -665,36 +665,6 @@
   min-width: 0;
 }
 
-/* A chip (design-system chip-* tokens). A block, so a long turn sentence still ends in an
-   ellipsis; its line sets the height. Digits keep fixed widths through tabular-nums. */
-.kp-pill {
-  display: inline-block;
-  vertical-align: middle;
-  max-width: 100%;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  height: var(--chip-h);
-  padding: 0 var(--chip-pad-x);
-  border: 0;
-  border-radius: var(--chip-radius);
-  background: var(--chip-bg);
-  color: var(--chip-fg);
-  font-family: var(--chip-font-family);
-  font-size: var(--chip-font-size);
-  font-weight: var(--chip-font-weight);
-  line-height: var(--chip-h);
-  font-variant-numeric: tabular-nums slashed-zero;
-  white-space: nowrap;
-}
-
-.kp-pill[data-tone="ok"] { background: var(--ok-soft); color: var(--ok-fg); }
-.kp-pill[data-tone="warn"] { background: var(--warn-soft); color: var(--warn-fg); }
-.kp-pill[data-tone="bad"] { background: var(--err-soft); color: var(--err-fg); }
-.kp-pill[data-tone="brass"] { background: var(--brass-soft); color: var(--brass-1); }
-.kp-pill[data-tone="info"] { background: var(--info-soft); color: var(--info-fg); }
-.kp-pill[data-tone="stalled"] { background: var(--stalled-soft); color: var(--stalled-fg); }
-
 .kp-pill[data-ctx="true"] {
   min-width: 80px;
   display: inline-flex;

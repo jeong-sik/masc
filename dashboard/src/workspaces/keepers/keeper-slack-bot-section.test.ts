@@ -61,7 +61,6 @@ function slackRow(
     display_name: 'Slack',
     channel: 'slack',
     status: 'connected',
-    connected: true,
     error: '',
     enabled: true,
     bindings: null,

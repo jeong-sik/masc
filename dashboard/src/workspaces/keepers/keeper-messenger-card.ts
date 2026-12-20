@@ -10,6 +10,7 @@
  */
 
 import type { ReactElement } from 'react'
+import { ChannelConnectionPill } from '../../components/common/channel-connection'
 import { IdentityMark } from '../../components/common/identity-mark'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { authSession, canAccessAdmin, canAccessMemberWorkspace } from '../../core/auth'
@@ -24,7 +25,6 @@ import {
   loadKeeperChannelBindings,
   readKeeperChannelBindings,
   useKeeperChannelBindings,
-  type ChannelConnection,
   type KeeperChannel,
 } from './keeper-channel-bindings'
 import { KeeperSlackBotSection } from './keeper-slack-bot-section'
@@ -34,20 +34,6 @@ export interface KeeperMessengerCardProps {
   readonly keeperName: string
   /** The `section` named by the address the Keepers screen is drawn for, for the Slack bot section. */
   readonly routeSection: string | undefined
-}
-
-interface ConnectionPill {
-  readonly label: string
-  readonly tone?: 'ok' | 'warn'
-  readonly detail?: string
-}
-
-const CONNECTION_PILLS: Readonly<Record<ChannelConnection, ConnectionPill>> = {
-  connected: { label: '연결됨', tone: 'ok' },
-  unavailable: { label: '확인 필요', tone: 'warn', detail: '전송은 열려 있으나 현재 사용할 수 없습니다.' },
-  disconnected: { label: '확인 필요', tone: 'warn', detail: '커넥터 연결이 끊겨 있습니다.' },
-  stale: { label: '확인 필요', tone: 'warn', detail: '커넥터 상태를 최근에 확인하지 못했습니다.' },
-  offline: { label: '꺼짐', detail: '커넥터가 꺼져 있거나 아직 설정되지 않았습니다.' },
 }
 
 function describeChannelBinding(ch: KeeperChannel): string {
@@ -106,7 +92,7 @@ export function KeeperMessengerCard({ keeperName, routeSection }: KeeperMessenge
           if (hasAttention) {
             return html`<span className="kp-pill" data-tone="warn">확인 필요 · 등록 ${channels.length}</span>`
           }
-          return html`<span className="kp-pill">꺼짐 · 등록 ${channels.length}</span>`
+          return html`<span className="kp-pill">오프라인 · 등록 ${channels.length}</span>`
         }
         if (unreadConnectors.length > 0) {
           return html`<span className="kp-pill" data-tone="warn">확인 필요</span>`
@@ -163,7 +149,6 @@ export function KeeperMessengerCard({ keeperName, routeSection }: KeeperMessenge
             ${read.kind === 'value' && channels.length > 0 && html`
               <div data-testid="keeper-messenger-list">
                 ${channels.map((ch) => {
-                  const pill = CONNECTION_PILLS[ch.connection]
                   return html`
                     <div
                       key=${ch.connectorId}
@@ -177,7 +162,7 @@ export function KeeperMessengerCard({ keeperName, routeSection }: KeeperMessenge
                         <div className="identity-named">
                           <${IdentityMark} providerId=${ch.connectorId} providerLabel=${ch.displayName} />
                           <div className="ap-service-name">${ch.displayName}</div>
-                          <span className="kp-pill" data-tone=${pill.tone} title=${pill.detail}>${pill.label}</span>
+                          <${ChannelConnectionPill} state=${ch.connection} />
                         </div>
                         <div className="ap-service-note">${describeChannelBinding(ch)}</div>
                       </div>

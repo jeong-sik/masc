@@ -25,7 +25,6 @@ const DISCORD_GQL_ROW: GateConnectorsReadQuery$data['gateConnectors'][number] = 
   displayName: 'Discord',
   channel: 'discord',
   connection: 'CONNECTED',
-  connected: true,
   enabled: true,
   configState: { state: 'ENABLED', reason: null },
   error: null,
@@ -74,7 +73,6 @@ const SLACK_GQL_ROW: GateConnectorsReadQuery$data['gateConnectors'][number] = {
   displayName: 'Slack',
   channel: 'slack',
   connection: 'CONNECTED_UNAVAILABLE',
-  connected: true,
   enabled: true,
   configState: { state: 'INVALID', reason: 'socket mode rejected' },
   error: 'app folder unreadable',
@@ -129,7 +127,6 @@ const IMESSAGE_GQL_ROW: GateConnectorsReadQuery$data['gateConnectors'][number] =
   displayName: 'iMessage',
   channel: 'imessage',
   connection: 'STALE',
-  connected: true,
   enabled: true,
   configState: { state: 'INVALID', reason: 'invalid poll setting' },
   error: null,
@@ -185,7 +182,6 @@ describe('api/gate-connectors-read', () => {
       displayName: 'Telegram',
       channel: 'telegram',
       connection: 'DISCONNECTED',
-      connected: false,
       enabled: false,
       configState: { state: 'DISABLED', reason: null },
       error: null,
@@ -211,7 +207,6 @@ describe('api/gate-connectors-read', () => {
       display_name: 'Discord',
       channel: 'discord',
       status: 'connected',
-      connected: true,
       enabled: true,
       error: '',
       bot_token_present: true,
@@ -241,12 +236,10 @@ describe('api/gate-connectors-read', () => {
       slackApps: null,
     })
 
-    // CONNECTED_UNAVAILABLE maps to wire status 'offline' while preserving connected=true.
     // Slack keeps no binding rows and no bot socket of its own: its state is its Keeper apps.
     expect(slack).toMatchObject({
       connector_id: 'slack',
-      status: 'offline',
-      connected: true,
+      status: 'unavailable',
       error: 'app folder unreadable',
       bindings: null,
       targets: null,
@@ -312,6 +305,15 @@ describe('api/gate-connectors-read', () => {
     // A connector either keeps binding rows (both fields) or keeps none (both null).
     expect(decodeRelayGateConnectors([{ ...DISCORD_GQL_ROW, bindings: null }]).ok).toBe(false)
     expect(decodeRelayGateConnectors([{ ...DISCORD_GQL_ROW, bindingShape: null }]).ok).toBe(false)
+  })
+
+  it('keeps connector availability separate from the transport state', () => {
+    const states = ['CONNECTED', 'CONNECTED_UNAVAILABLE', 'STALE', 'DISCONNECTED', 'OFFLINE'] as const
+    const read = decodeRelayGateConnectors(states.map(connection => ({ ...DISCORD_GQL_ROW, connection })))
+    if (!read.ok) throw new Error(read.error.message)
+    expect(read.value.map(row => row.status)).toEqual([
+      'connected', 'unavailable', 'stale', 'disconnected', 'offline',
+    ])
   })
 
   it('fails closed on future enum values and unknown union members', () => {

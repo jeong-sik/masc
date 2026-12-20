@@ -1294,6 +1294,11 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     )
     const gateway = await view.findByTestId('discord-gateway-pill')
     expect(gateway.getAttribute('data-tone')).toBe('ok')
+    if (status !== 'connected') {
+      const state = status === 'offline' ? 'unavailable' : 'stale'
+      const detail = view.getByTestId('discord-step-status')
+      expect(detail.querySelector(`[data-connection="${state}"]`)?.getAttribute('data-tone')).toBe('warn')
+    }
     const tile = view.getByRole('tab', { name: /Discord/ })
     const healthy = readable && status === 'connected'
     expect(tile.querySelector('.conn-dot.ok') !== null).toBe(healthy)

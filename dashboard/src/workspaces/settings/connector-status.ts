@@ -41,8 +41,8 @@ export function simpleConnectionSummary(row: GateConnectorRow): Status {
     case 'connected': return { label: '연결됨', tone: 'ok' }
     case 'stale': return { label: '응답 지연', tone: 'warn' }
     case 'disconnected': return { label: '끊김', tone: 'warn' }
+    case 'unavailable': return { label: '응답 불가 · 확인 필요', tone: 'warn' }
     case 'offline': {
-      if (row.connected) return { label: '응답 불가 · 확인 필요', tone: 'warn' }
       const bindingsUnreadable = row.bindings?.kind === 'unreadable'
       const hasError = bindingsUnreadable || Boolean(row.error.trim())
       if (row.connector_id === 'telegram') {
@@ -62,7 +62,7 @@ function discordConnection(row: GateConnectorRow): Status {
   if (row.bindings?.kind === 'unreadable') return { label: '연결 목록 확인 필요', tone: 'warn' }
   if (row.status === 'stale') return { label: '응답 지연', tone: 'warn' }
   if (row.status === 'connected') return { label: '연결됨', tone: 'ok' }
-  if (row.connected) return { label: '연결 확인 필요', tone: 'warn' }
+  if (row.status === 'unavailable') return { label: '연결 확인 필요', tone: 'warn' }
   if (!botTokenPresent(row)) return { label: '봇 토큰 미설정', tone: null }
   return { label: '끊김', tone: 'warn' }
 }

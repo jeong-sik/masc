@@ -17,6 +17,7 @@ import type {
   GatewayState,
 } from '../../api/schemas/gate-connectors'
 import type { GateConnectorNameMapping } from '../../api/schemas/gate-connector-names'
+import { ChannelConnectionPill } from '../../components/common/channel-connection'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { apiMutate } from '../../core/transport'
@@ -160,7 +161,7 @@ function gatewayBadgeOf(
   gatewayState: GatewayState | null,
   botTokenPresent: boolean,
   botUserName: string,
-  rowConnected: boolean,
+  status: GateConnectorRow['status'],
 ): StatusBadge {
   if (discordDisabled) {
     return { label: '꺼짐 (설정에서 비활성화됨)', tone: 'warn' }
@@ -169,7 +170,9 @@ function gatewayBadgeOf(
     return { label: '설정 오류', tone: 'warn' }
   }
   if (gatewayState === null) {
-    return rowConnected ? { label: '연결됨', tone: 'ok' } : { label: '미설정', tone: 'warn' }
+    if (status === 'unavailable') return { label: '응답 불가 · 확인 필요', tone: 'warn' }
+    if (status === 'stale') return { label: '응답 지연', tone: 'warn' }
+    return status === 'connected' ? { label: '연결됨', tone: 'ok' } : { label: '미설정', tone: 'warn' }
   }
   if (!botTokenPresent && gatewayState === 'disconnected') {
     return { label: '미설정', tone: 'warn' }
@@ -485,13 +488,15 @@ export function DiscordConnectorSection({
   const credentialSource = row.credential_source
   const tokenPresent = botTokenPresent(row)
   const credentialBadge = discordCredentialBadgeOf(row)
+  const showAvailability = gateway != null && !discordDisabled && configInvalidReason === null
+    && (row.status === 'unavailable' || row.status === 'stale')
   const gatewayBadge = gatewayBadgeOf(
     discordDisabled,
     configInvalidReason,
     gateway?.gateway_state ?? null,
     tokenPresent,
     directory?.bot_user_name ?? '',
-    row.connected,
+    row.status,
   )
   const directoryBadge = !discordDisabled && configInvalidReason === null && directory
     ? directoryBadgeOf(directory.guild_count, directory.directory_state)
@@ -837,8 +842,9 @@ export function DiscordConnectorSection({
         <div className="conn-block-title">
           <div className="kp-pill-row">
             <h3>1. Discord 연결 상태</h3>
+            ${showAvailability && html`<${ChannelConnectionPill} state=${row.status} />`}
             <span className="kp-pill" data-tone=${gatewayBadge.tone} data-testid="discord-gateway-pill">
-              ${gatewayBadge.label}
+              ${showAvailability ? '게이트웨이 ' : ''}${gatewayBadge.label}
             </span>
             <span className="kp-pill" data-tone=${credentialBadge.tone} data-testid="discord-credential-pill">
               ${credentialBadge.label}

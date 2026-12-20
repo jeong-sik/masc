@@ -220,7 +220,6 @@ function sampleDiscordRow(overrides: Partial<GateConnectorRow> = {}): GateConnec
     display_name: 'Discord',
     channel: 'discord',
     status: 'connected',
-    connected: true,
     error: '',
     enabled: true,
     bindings: {
@@ -277,7 +276,6 @@ function sampleTelegramRow(overrides: Partial<GateConnectorRow> = {}): GateConne
     display_name: 'Telegram',
     channel: 'telegram',
     status: 'offline',
-    connected: false,
     error: 'TELEGRAM_BOT_TOKEN is not configured',
     enabled: true,
     bindings: {
@@ -296,7 +294,6 @@ function sampleIMessageRow(overrides: Partial<GateConnectorRow> = {}): GateConne
     display_name: 'iMessage',
     channel: 'imessage',
     status: 'offline',
-    connected: false,
     error: '',
     enabled: true,
     bindings: {
@@ -704,7 +701,6 @@ describe('DiscordConnectorSection', () => {
       ...base,
       enabled: false,
       status: 'offline',
-      connected: false,
       error: 'Discord connector disabled by [discord] enabled=false',
       gateway: { ...base.gateway!, enabled: false, config_state: { state: 'disabled' }, gateway_state: 'disconnected' },
     }
@@ -801,7 +797,6 @@ describe('DiscordConnectorSection', () => {
     const base = sampleDiscordRow()
     const missingTokenRow: GateConnectorRow = {
       ...base,
-      connected: false,
       status: 'disconnected',
       credential_source: 'none',
       gateway: { ...base.gateway!, bot_token_present: false, gateway_state: 'disconnected' },
@@ -1037,8 +1032,7 @@ describe('SimpleConnectorSection', () => {
       html`
         <${SimpleConnectorSection}
           row=${sampleIMessageRow({
-            status: 'offline',
-            connected: true,
+            status: 'unavailable',
             imessage: {
               poll_state: 'polling',
               reply_mode: 'self-chat',
@@ -1056,7 +1050,6 @@ describe('SimpleConnectorSection', () => {
       `,
     )
 
-    // Connected_unavailable (`connected: true, status: 'offline'`) must show warning, NOT green connected.
     expect(view.getByTestId('simple-status-pill').textContent).toBe('응답 불가 · 확인 필요')
     expect(view.getByTestId('simple-status-pill').getAttribute('data-tone')).toBe('warn')
 
@@ -1088,7 +1081,6 @@ describe('SimpleConnectorSection', () => {
         <${SimpleConnectorSection}
           row=${sampleTelegramRow({
             status: 'offline',
-            connected: false,
             error: 'bindings.json permission denied',
             bindings: { kind: 'unreadable', error: 'bindings.json permission denied' },
           })}
@@ -1106,7 +1098,7 @@ describe('SimpleConnectorSection', () => {
     view.rerender(
       html`
         <${SimpleConnectorSection}
-          row=${sampleTelegramRow({ status: 'stale', connected: true, error: '' })}
+          row=${sampleTelegramRow({ status: 'stale', error: '' })}
           canAdmin=${true}
           keeperNames=${['sangsu']}
           refreshNonce=${0}
@@ -1140,7 +1132,7 @@ describe('SimpleConnectorSection', () => {
     const view = render(
       html`
         <${SimpleConnectorSection}
-          row=${sampleTelegramRow({ status: 'connected', connected: true, error: '' })}
+          row=${sampleTelegramRow({ status: 'connected', error: '' })}
           canAdmin=${true}
           keeperNames=${['sangsu']}
           preselectedKeeper="sangsu"
@@ -1171,7 +1163,7 @@ describe('SimpleConnectorSection', () => {
     view.rerender(
       html`
         <${SimpleConnectorSection}
-          row=${sampleTelegramRow({ status: 'connected', connected: true, error: '' })}
+          row=${sampleTelegramRow({ status: 'connected', error: '' })}
           canAdmin=${true}
           keeperNames=${['sangsu']}
           refreshNonce=${0}
@@ -1194,7 +1186,7 @@ describe('SimpleConnectorSection', () => {
     const view = render(
       html`
         <${SimpleConnectorSection}
-          row=${sampleTelegramRow({ status: 'connected', connected: true, error: '' })}
+          row=${sampleTelegramRow({ status: 'connected', error: '' })}
           canAdmin=${true}
           keeperNames=${['sangsu']}
           preselectedKeeper="sangsu"
@@ -1220,7 +1212,6 @@ describe('SimpleConnectorSection', () => {
       display_name: 'Signal',
       channel: 'signal',
       status: 'disconnected',
-      connected: false,
       error: '',
       enabled: true,
       bindings: { kind: 'read', rows: [] },
@@ -1332,7 +1323,6 @@ describe('SimpleConnectorSection', () => {
           row=${sampleTelegramRow({
             enabled: true,
             status: 'connected',
-            connected: true,
             error: '',
             bot_token_present: true,
             credential_source: 'file',
@@ -1584,7 +1574,6 @@ describe('SimpleConnectorSection', () => {
         <${SimpleConnectorSection}
           row=${sampleIMessageRow({
             enabled: true,
-            connected: true,
             status: 'connected',
             imessage_config: {
               reply_mode: 'source-chat',
@@ -1618,7 +1607,6 @@ describe('SimpleConnectorSection', () => {
         <${SimpleConnectorSection}
           row=${sampleIMessageRow({
             enabled: true,
-            connected: true,
             status: 'connected',
             imessage_config: {
               reply_mode: 'source-chat',

@@ -13,7 +13,6 @@ import { graphql } from 'relay-runtime'
 import type {
   GateConnectorBindingShape,
   GateConnectorConfigPhase,
-  GateConnectorConnectionState,
   GateConnectorCredentialSource,
   GateConnectorDirectoryPhase,
   GateConnectorGatewayState,
@@ -36,6 +35,7 @@ import {
 } from '../core/relay-environment'
 import type { ApiError } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
+import { decodeChannelConnection } from './schemas/gate-connectors'
 import type { GateConnectorNameMapping } from './schemas/gate-connector-names'
 import type {
   ConnectorConfigState,
@@ -63,7 +63,6 @@ export const gateConnectorsReadQuery = graphql`
       displayName
       channel
       connection
-      connected
       enabled
       configState {
         state
@@ -214,27 +213,6 @@ function asNonNegativeInt(value: unknown, label: string): Result<number, ApiErro
     return err(decodeError(`${label} must be a non-negative integer`))
   }
   return ok(value)
-}
-
-function mapConnectionStatus(
-  connection: GateConnectorConnectionState,
-  connectorId: string,
-): Result<GateConnectorRow['status'], ApiError> {
-  switch (connection) {
-    case 'CONNECTED':
-      return ok('connected')
-    case 'DISCONNECTED':
-      return ok('disconnected')
-    case 'STALE':
-      return ok('stale')
-    case 'OFFLINE':
-    case 'CONNECTED_UNAVAILABLE':
-      return ok('offline')
-    default: {
-      const unexpected: '%future added value' = connection
-      return err(decodeError(`${connectorId}: unknown GateConnectorConnectionState ${String(unexpected)}`))
-    }
-  }
 }
 
 function mapCredentialSource(
@@ -613,8 +591,8 @@ export function decodeRelayGateConnectors(
     if (connector_id === null || display_name === null) {
       return err(decodeError('GateConnector row is missing connectorId or displayName'))
     }
-    const status = mapConnectionStatus(raw.connection, connector_id)
-    if (!status.ok) return status
+    const status = decodeChannelConnection(raw.connection, connector_id)
+    if (!status.ok) return err(decodeError(status.error))
 
     if (!raw.configState) return err(decodeError(`${connector_id}: missing GateConnectorConfigState`))
     const configState = mapConfigState(raw.configState, connector_id)
@@ -676,7 +654,6 @@ export function decodeRelayGateConnectors(
       display_name,
       channel: raw.channel,
       status: status.value,
-      connected: raw.connected,
       error: raw.error ?? '',
       enabled: raw.enabled,
       config_state: configState.value,

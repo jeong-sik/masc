@@ -61,19 +61,59 @@ let with_current ~keepers_dir ~keeper_name (snapshot : Context.snapshot) publish
 (* What a committed snapshot holds for this Keeper now. The artifact and the
    counts beside it are built from the readable pockets only, so the pockets
    the capture withholds from the Librarian are the ones withheld here. *)
+type publish_outcome =
+  | Published
+  | Withheld_no_readable_pocket of { warn : bool }
+  | Publish_failed of string
+
 type shown =
   | Nothing_stored
-  | Nothing_readable
+  | Nothing_readable of { warn : bool }
   | Readable of Context.snapshot
+
+let should_warn_withheld ~base_path ~keeper_name withheld_reasons =
+  let has_integrity_or_authority_failure =
+    List.exists
+      (function
+        | Readership.Schedule_history_unavailable
+        | Rejection_authority_unavailable
+        | Event_source_undecodable
+        | Invalid_event_time
+        | Invalid_verdict -> true
+        | Board_source_unreadable
+        | Superseded_rejection
+        | Schedule_superseded -> false)
+      withheld_reasons
+  in
+  if has_integrity_or_authority_failure then true
+  else if
+    List.exists
+      (function
+        | Readership.Board_source_unreadable -> true
+        | Schedule_history_unavailable
+        | Rejection_authority_unavailable
+        | Event_source_undecodable
+        | Invalid_event_time
+        | Invalid_verdict
+        | Superseded_rejection
+        | Schedule_superseded -> false)
+      withheld_reasons
+  then
+    (* Board_source_unreadable also covers unreadable/missing Keeper meta. *)
+    match Keeper_meta_store.read_effective_meta (Workspace.default_config base_path) keeper_name with
+    | Ok (Some _) -> false
+    | Ok None | Error _ -> true
+  else false
 
 let shown ~base_path ~keeper_name (snapshot : Context.snapshot) =
   match snapshot.pockets with
   | [] -> Nothing_stored
   | _ :: _ ->
-    let readable, _ =
+    let readable, withheld_reasons =
       Readership.shown (Readership.reader ~base_path ~keeper_name) snapshot in
     (match readable.pockets with
-     | [] -> Nothing_readable
+     | [] ->
+       Nothing_readable { warn = should_warn_withheld ~base_path ~keeper_name withheld_reasons }
      | _ :: _ -> Readable readable)
 
 let nothing_readable = "no stored working context pocket is readable by this Keeper now"
@@ -92,30 +132,40 @@ let pocket_source_count (snapshot : Context.snapshot) =
   List.fold_left (fun count (pocket : Context.pocket) -> count + List.length pocket.sources)
     0 snapshot.pockets
 
+let publish_classified ~base_path ~keepers_dir ~keeper_name (snapshot : Context.snapshot) =
+  match shown ~base_path ~keeper_name snapshot with
+  | Nothing_readable { warn } -> Withheld_no_readable_pocket { warn }
+  | (Nothing_stored | Readable _) as state ->
+    let readable = match state with Readable r -> r | Nothing_stored -> snapshot | Nothing_readable _ -> snapshot in
+    let file = path ~keepers_dir ~keeper_name in
+    match artifact_body readable with
+    | Error detail -> Publish_failed detail
+    | Ok body ->
+      try
+        let artifact = Tool_blob_store.put_durable_reuse
+            (Tool_blob_store.create ~base_path) ~bytes:body ~mime:"text/plain" in
+        let index = { generation = snapshot.generation; revision = snapshot.revision;
+          pocket_count = List.length readable.pockets;
+          source_count = pocket_source_count readable; artifact } in
+        (* Validate against the committed generation as well as revision. A late
+           publisher from before recovery/deletion must not replace a new index. *)
+        match with_current ~keepers_dir ~keeper_name snapshot (fun () ->
+            File_lock_eio.with_lock file (fun () ->
+              (* The authoritative committed snapshot repairs a corrupt projection. *)
+              Result.bind
+                (Keeper_recall_artifact.retain ~config:(Workspace.default_config base_path)
+                   ~keeper_id:keeper_name ~kind:Librarian ~now:(Time_compat.now ()) artifact)
+                (fun () -> Fs_compat.save_file_atomic_strict file
+                  (Yojson.Safe.to_string (index_json index) ^ "\n")))) with
+        | Ok () -> Published
+        | Error detail -> Publish_failed detail
+      with Sys_error detail -> Publish_failed detail
+
 let publish ~base_path ~keepers_dir ~keeper_name (snapshot : Context.snapshot) =
-  let* readable = match shown ~base_path ~keeper_name snapshot with
-    | Nothing_stored -> Ok snapshot
-    | Readable readable -> Ok readable
-    | Nothing_readable -> Error nothing_readable in
-  let file = path ~keepers_dir ~keeper_name in
-  let* body = artifact_body readable in
-  try
-    let artifact = Tool_blob_store.put_durable_reuse
-        (Tool_blob_store.create ~base_path) ~bytes:body ~mime:"text/plain" in
-    let index = { generation = snapshot.generation; revision = snapshot.revision;
-      pocket_count = List.length readable.pockets;
-      source_count = pocket_source_count readable; artifact } in
-    (* Validate against the committed generation as well as revision. A late
-       publisher from before recovery/deletion must not replace a new index. *)
-    with_current ~keepers_dir ~keeper_name snapshot (fun () ->
-        File_lock_eio.with_lock file (fun () ->
-          (* The authoritative committed snapshot repairs a corrupt projection. *)
-          Result.bind
-            (Keeper_recall_artifact.retain ~config:(Workspace.default_config base_path)
-               ~keeper_id:keeper_name ~kind:Librarian ~now:(Time_compat.now ()) artifact)
-            (fun () -> Fs_compat.save_file_atomic_strict file
-              (Yojson.Safe.to_string (index_json index) ^ "\n"))))
-  with Sys_error detail -> Error detail
+  match publish_classified ~base_path ~keepers_dir ~keeper_name snapshot with
+  | Published -> Ok ()
+  | Withheld_no_readable_pocket _ -> Error nothing_readable
+  | Publish_failed detail -> Error detail
 
 let notice key =
   Prompt_registry.render_prompt_template key []
@@ -161,7 +211,12 @@ let render_with ~before_retain ?(before_retire = fun () -> ())
   | Ok (Some current) ->
     match shown ~base_path ~keeper_name current with
     | Nothing_stored -> empty ()
-    | Nothing_readable -> unavailable nothing_readable
+    | Nothing_readable { warn = true } -> unavailable nothing_readable
+    | Nothing_readable { warn = false } ->
+      Log.Keeper.debug ~keeper_name
+        "working context recall unavailable (withheld by readership); original intake continues: %s"
+        nothing_readable;
+      notice Prompt_names.keeper_context_librarian_unavailable
     | Readable readable_context ->
       (* The body is managed guidance over the readable pockets. Guidance that
          does not render is an explicit Error, as it is for the notices, and

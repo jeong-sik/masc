@@ -135,6 +135,42 @@ let is_operator_keeper_or_single_user keeper_name =
   | Runtime_account_access.Authz_uncertain -> false
 ;;
 
+let settle_confirmed_empty_if_needed ~base_path ~keepers_dir ~keeper_name
+    (captured : Keeper_librarian_context_io.captured) =
+  if not (captured.pending_queue_empty && captured.stored_has_pockets) then Ok false
+  else
+    let chat_path =
+      Keeper_chat_operation_store.path_for_keeper
+        ~keepers_runtime_dir:(Common.keepers_runtime_dir_of_base ~base_path)
+        ~keeper_name
+    in
+    let confirm_empty () =
+      match Keeper_registry_event_queue.pending_selections_result ~base_path keeper_name with
+      | Error _ | Ok (_ :: _) -> false
+      | Ok [] ->
+        (match Keeper_chat_operation_store.inspect_pending_inputs ~path:chat_path with
+         | Ok (Some []) -> true
+         | Ok (Some (_ :: _) | None) | Error _ -> false)
+    in
+    match
+      Keeper_librarian_context.settle_empty_if
+        ?execution_basis:captured.input.execution_basis
+        ~keepers_dir
+        ~keeper_id:keeper_name
+        ~expected_version:captured.stored_version
+        ~confirm_empty
+        ()
+    with
+    | Error detail -> Error detail
+    | Ok None -> Ok false
+    | Ok (Some settled) ->
+      (* Do not publish/retain an empty artifact blob; Recall.render reads
+         Context directly, sees Nothing_stored, and retires any prior pin. *)
+      remember ~keepers_dir ~keeper_name captured.input
+        (Keeper_librarian_context.version settled);
+      Ok true
+;;
+
 let run_for_workspace ~(workspace : Keeper_working_context_signal.workspace) ~keeper_name ~keeper_id =
   let state =
     if is_operator_keeper_or_single_user keeper_name
@@ -147,18 +183,29 @@ let run_for_workspace ~(workspace : Keeper_working_context_signal.workspace) ~ke
     with_owner ~workspace ~keeper_name (fun meta ->
       let base_path = workspace.input_base_path in
       let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
-      let working_context =
+      let captured =
         Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-          Keeper_librarian_context_io.capture ~base_path ~keepers_dir ~keeper_name)
+          Keeper_librarian_context_io.capture_with_queue_state ~base_path ~keepers_dir ~keeper_name)
       in
-      if needed ~keepers_dir ~keeper_name working_context
+      if captured.pending_queue_empty
+      then (
+        match
+          Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+            settle_confirmed_empty_if_needed ~base_path ~keepers_dir ~keeper_name captured)
+        with
+        | Ok _ -> ()
+        | Error detail ->
+          Log.Keeper.warn ~keeper_name
+            "working context empty-queue settlement failed: %s" detail)
+      else if needed ~keepers_dir ~keeper_name captured.input
       then
         Keeper_librarian_runtime.run_best_effort
-          ~on_context_committed:(remember ~keepers_dir ~keeper_name working_context)
+          ~on_context_committed:(remember ~keepers_dir ~keeper_name captured.input)
           ~base_path
           ~keepers_dir
           ~keeper_id:keeper_name
-          (input ~config:(Workspace.default_config base_path) ~keeper_id ~meta ~working_context))
+          (input ~config:(Workspace.default_config base_path) ~keeper_id ~meta
+             ~working_context:captured.input))
 ;;
 
 let run ~base_path ~keeper_name ~keeper_id =
@@ -286,4 +333,6 @@ module For_testing = struct
   let dispatch_with_owner ~workspace ~keeper_name on_owner =
     submit ~workspace ~keeper_name (fun () -> with_owner ~workspace ~keeper_name on_owner)
   ;;
+
+  let settle_confirmed_empty_if_needed = settle_confirmed_empty_if_needed
 end

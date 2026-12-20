@@ -1,3 +1,16 @@
+type captured =
+  { input : Keeper_librarian_context.input
+  ; pending_queue_empty : bool
+  ; stored_version : Keeper_librarian_context.version option
+  ; stored_has_pockets : bool
+  }
+
+val capture_with_queue_state :
+  base_path:string -> keepers_dir:string -> keeper_name:string -> captured
+(** Like {!capture}, and also reports whether both authoritative pending queues
+    were read cleanly and contained zero pending entries before readership
+    filtering, along with the stored snapshot version and pocket presence. *)
+
 val capture : base_path:string -> keepers_dir:string -> keeper_name:string -> Keeper_librarian_context.input
 (** Read-only event and outstanding-chat snapshots, without Owner mailbox
     calls or growing pagination. Invoke on an IO worker. Nothing is claimed

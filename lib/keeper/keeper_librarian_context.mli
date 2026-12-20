@@ -64,6 +64,18 @@ val read_for_update : keepers_dir:string -> keeper_id:string -> (snapshot option
     file lock is held. IO failures never authorize replacing a snapshot. *)
 val commit : ?observed_sources:source list -> ?execution_basis:string -> keepers_dir:string -> keeper_id:string -> expected_version:version option ->
   sources:source list -> pocket list -> (snapshot, string) result
+val settle_empty_if :
+  ?execution_basis:string ->
+  keepers_dir:string ->
+  keeper_id:string ->
+  expected_version:version option ->
+  confirm_empty:(unit -> bool) ->
+  unit ->
+  (snapshot option, string) result
+(** Settle a non-empty snapshot to empty under the working-context file lock,
+    calling [confirm_empty ()] while the lock is held. Returns [Ok None] if no
+    snapshot is stored, pockets are already empty, or [confirm_empty ()] is
+    [false]. *)
 (** Exact generation+revision CAS. Explicit merge targets preserve stable pocket
     identity and their prior sources without replaying raw inputs to the model.
     Unselected members survive as Needs_reconsideration with no action advice.

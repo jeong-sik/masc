@@ -345,6 +345,36 @@ let test_next_batch_takes_at_most_the_answered_size () =
                   | Measure_failed _ | Exceeds_frame _ | Invalid_size _) ->
      Alcotest.fail "an empty batch size was accepted")
 
+let test_single_fact_with_oversized_neighbors_trims_neighbor_prefix () =
+  let facts = List.init 6 (fun i ->
+      pending ("keeper-" ^ string_of_int i)
+        ("Shared memory claim keyword number " ^ string_of_int i)) in
+  let measure (batch : Request.batch) =
+    match batch.rows with
+    | [ row ] -> Ok (100 + (80 * List.length row.neighbors))
+    | rows -> Ok (1000 * List.length rows)
+  in
+  let prepare frame =
+    Request.prepare ~previous_claims:Ledger.Fact_map.empty ~neighbor_limit:5 ~render
+      ~ledger:Ledger.empty ~current:facts ~pending:facts
+      ~size:Request.Fill_frame ~frame ~measure
+  in
+  let batch = get (prepare 260) in
+  (match batch.rows with
+   | [ row ] ->
+     Alcotest.(check bool) "keeps the oldest pending fact" true (row.fact = List.hd facts);
+     Alcotest.(check int) "trims ranked neighbors to fit the frame" 2 (List.length row.neighbors)
+   | _ -> Alcotest.fail "expected a single-row trimmed batch");
+  (match prepare 90 with
+   | Error (Request.Exceeds_frame { fact; bytes; frame }) ->
+     Alcotest.(check bool) "names the oldest fact when zero neighbors still overflow" true
+       (fact = (List.hd facts).fact);
+     Alcotest.(check int) "reports the requested frame" 90 frame;
+     Alcotest.(check int) "reports measured zero-neighbor size" 100 bytes
+   | Ok _ | Error (Request.Invalid_limit | Render_failed _ | Index_unavailable _ | Invalid_batch _
+                  | Measure_failed _ | Invalid_size _) ->
+     Alcotest.fail "expected Exceeds_frame when even zero neighbors exceed the frame")
+
 let with_cpu_pool f =
   Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
     let previous = Domain_pool_ref.get () in
@@ -424,7 +454,9 @@ let () =
                        ; Alcotest.test_case "first batch fills the frame with the oldest facts" `Quick
                          test_first_batch_fills_the_frame_with_the_oldest_facts
                        ; Alcotest.test_case "next batch takes at most the answered size" `Quick
-                         test_next_batch_takes_at_most_the_answered_size ]
+                         test_next_batch_takes_at_most_the_answered_size
+                       ; Alcotest.test_case "single fact trims ranked neighbors to fit frame" `Quick
+                         test_single_fact_with_oversized_neighbors_trims_neighbor_prefix ]
     ; "CPU execution", [Alcotest.test_case "preparation owns its CPU domain" `Quick
                          test_preparation_owns_its_cpu_domain
                        ; Alcotest.test_case "callback failure is not replayed" `Quick

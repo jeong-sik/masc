@@ -408,14 +408,22 @@ let run_best_effort
                       on_context_committed (Keeper_librarian_context.version working);
                       (match
                          Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                           Keeper_librarian_context_recall.publish
+                           Keeper_librarian_context_recall.publish_classified
                              ~base_path
                              ~keepers_dir
                              ~keeper_name:keeper_id
                              working)
                        with
-                       | Ok () -> ()
-                       | Error detail ->
+                       | Keeper_librarian_context_recall.Published -> ()
+                       | Keeper_librarian_context_recall.Withheld_no_readable_pocket { warn = false } ->
+                         Log.Keeper.debug
+                           ~keeper_name:keeper_id
+                           "working context reference publication skipped (withheld by readership)"
+                       | Keeper_librarian_context_recall.Withheld_no_readable_pocket { warn = true } ->
+                         Log.Keeper.warn
+                           ~keeper_name:keeper_id
+                           "working context reference publication withheld (authority/integrity failure)"
+                       | Keeper_librarian_context_recall.Publish_failed detail ->
                          Log.Keeper.warn
                            ~keeper_name:keeper_id
                            "working context reference publication failed: %s"

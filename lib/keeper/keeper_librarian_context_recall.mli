@@ -6,6 +6,17 @@ val filename_suffix : string
 (** [<keeper_name><filename_suffix>] is the index file in the config
     [keepers/] directory. *)
 val path : keepers_dir:string -> keeper_name:string -> string
+type publish_outcome =
+  | Published
+  | Withheld_no_readable_pocket of { warn : bool }
+  | Publish_failed of string
+
+val publish_classified : base_path:string -> keepers_dir:string -> keeper_name:string ->
+  Keeper_librarian_context.snapshot -> publish_outcome
+(** Like {!publish}, returning a closed outcome so callers separate pure
+    policy/supersession withholding ([warn = false]) from authority, metadata,
+    or decode/integrity failures ([warn = true]). *)
+
 val publish : base_path:string -> keepers_dir:string -> keeper_name:string ->
   Keeper_librarian_context.snapshot -> (unit, string) result
 (** Publish after a successful context commit, on the Librarian IO worker.

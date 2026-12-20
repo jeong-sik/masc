@@ -664,9 +664,18 @@ let start ?(changed=fun ~keeper:_ -> ()) ?(released=fun ~keeper:_ -> ()) ~sw sto
                    observing = Hashtbl.create 16; capturing = Hashtbl.create 16;
                    querying = Hashtbl.create 16; prepared = Hashtbl.create 16;
                    deferred = Hashtbl.create 16; journal = Hashtbl.create 16; windows = Hashtbl.create 16 } in
+      let last_maintenance = ref 0 in
       let rec loop () =
         Eio.Semaphore.acquire t.work;
         Atomic.set t.requested false;
+        let current_maintenance = Atomic.get t.maintenance in
+        if current_maintenance <> !last_maintenance then (
+          last_maintenance := current_maintenance;
+          protect t (fun () ->
+            match t.hooks.io.run (fun () -> Store.maintain t.store ()) with
+            | Ok () -> ()
+            | Error err ->
+              report t ("fork store maintain skipped: " ^ Store.describe err)));
         protect t (fun () -> discover t ~sw live);
         loop ()
       in loop ()));

@@ -28,7 +28,8 @@ val maintain : t -> ?pages:int -> unit -> (unit, error) result
 (** Run bounded, non-destructive SQLite maintenance outside any explicit
     transaction: [PRAGMA incremental_vacuum(<max 1 pages>)],
     [PRAGMA wal_checkpoint(PASSIVE)], and [PRAGMA optimize]. Never deletes
-    fork tickets or events. *)
+    fork tickets or events. Lock contention returns [Error (Unavailable _)];
+    callers treat maintenance as best-effort. *)
 
 type claims = private { first : float; last : float; count : int; returned : float option }
 (** [returned] is the last reservation's release back to Waiting. It

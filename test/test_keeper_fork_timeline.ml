@@ -548,6 +548,77 @@ let fork_sqlite_auto_vacuum_and_maintain ~base_path ~open_db ~child:_ =
   check "maintained fork row remains readable" (Option.is_some (stored (S.get db ~keeper ~id:row.id)))
 ;;
 
+let runner_pulse_maintains_without_deleting_rows ~base_path ~open_db ~child:_ =
+  let db = open_db () in
+  let submitted = submit db "pulse-keep" in
+  let running = Option.get (stored (S.claim db ~keeper ~trace ~now:2.)) in
+  let ready =
+    stored
+      (S.change db ~now:3. running
+         (S.Propose { text = "ok"; runtime = "fixture"; input_tokens = None; output_tokens = None }))
+  in
+  let joined = stored (S.change db ~now:4. ready (S.Acknowledge (Option.get (S.receipt ready)))) in
+  check "fork joined before runner pulse" (Option.is_some joined.joined && submitted.id = joined.id);
+  let file = Filename.concat (Filename.concat base_path ".masc") S.database_filename in
+  let forks_before = sqlite_query_int64 file "SELECT COUNT(*) FROM forks" in
+  let events_before = sqlite_query_int64 file "SELECT COUNT(*) FROM fork_events" in
+  let io_calls = ref 0 and fail_next_io = ref false and errors = ref [] in
+  let io : R.io =
+    { run =
+        (fun f ->
+          let result =
+            if !fail_next_io then (
+              fail_next_io := false;
+              let parked = file ^ ".parked" in
+              Unix.rename file parked;
+              Fun.protect ~finally:(fun () -> Unix.rename parked file) f)
+            else f ()
+          in
+          incr io_calls;
+          result)
+    }
+  in
+  let hooks : R.hooks =
+    { now = Unix.gettimeofday
+    ; io
+    ; active_owner = (fun ~keeper:_ -> Some { trace; uid = None; current = (fun () -> true) })
+    ; capture = (fun _ -> Alcotest.fail "unexpected capture")
+    ; panel = (fun ~owner:_ ~same_station:_ _ -> Alcotest.fail "unexpected panel")
+    ; prepare = (fun ~owner:_ _ -> Alcotest.fail "unexpected prepare")
+    ; deliver = (fun _ ~receipt:_ -> Alcotest.fail "unexpected deliver")
+    ; observe = (fun _ -> None)
+    ; error = (fun ~keeper:_ detail -> errors := detail :: !errors)
+    }
+  in
+  let wait_for count =
+    while !io_calls < count do
+      Eio.Fiber.yield ()
+    done;
+    Eio.Fiber.yield ()
+  in
+  Eio.Switch.run (fun sw ->
+    let runner = R.start ~sw db hooks in
+    wait_for 2;
+    Alcotest.(check int) "initial pulse invokes maintain and owners" 2 !io_calls;
+    R.signal runner;
+    wait_for 3;
+    Alcotest.(check int) "signal skips maintain and invokes only owners" 3 !io_calls;
+    R.pulse runner;
+    wait_for 5;
+    Alcotest.(check int) "pulse invokes maintain and owners" 5 !io_calls;
+    Alcotest.(check int) "healthy pulse emits no errors" 0 (List.length !errors);
+    fail_next_io := true;
+    R.pulse runner;
+    wait_for 7;
+    Alcotest.(check int) "failed maintain reports once and discovery continues" 1 (List.length !errors));
+  Alcotest.(check int64) "runner pulse keeps all fork tickets" forks_before
+    (sqlite_query_int64 file "SELECT COUNT(*) FROM forks");
+  Alcotest.(check int64) "runner pulse keeps all fork events" events_before
+    (sqlite_query_int64 file "SELECT COUNT(*) FROM fork_events");
+  check "fork row remains readable and joined"
+    (Option.is_some (load db joined.id).joined && stored (S.pending db) = [])
+;;
+
 let () = match Array.to_list Sys.argv with
 | [_;"--station"] -> with_workspace station ()
 | [_;"--fork-emit";root] -> Eio_main.run (fun _ -> emit root)
@@ -561,5 +632,6 @@ let () = match Array.to_list Sys.argv with
                 case "producer restart with pending parent" (lost_ack ~consumed:false);
                 case "producer restart after consumption" (lost_ack ~consumed:true)];
      "sqlite", [case "world memory auto_vacuum and query indexes" world_memory_indexes_and_auto_vacuum;
-                case "fork store auto_vacuum and non-destructive maintain" fork_sqlite_auto_vacuum_and_maintain]]
+                case "fork store auto_vacuum and non-destructive maintain" fork_sqlite_auto_vacuum_and_maintain;
+                case "runner pulse maintains best-effort without deleting rows" runner_pulse_maintains_without_deleting_rows]]
 ;;

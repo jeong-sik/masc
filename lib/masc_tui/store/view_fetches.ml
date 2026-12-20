@@ -217,6 +217,12 @@ let internal_agent_run_fetches (m : Model.t) =
     (tab_reqs @ detail_reqs)
   |> Rbac_policy.filter_cmds m.auth_session
 
+let needs_sandbox_fleet ~force (m : Model.t) =
+  match m.infra.sandboxes with
+  | Observed.Absent -> force
+  | (Observed.Unreported | Observed.Loading _ | Observed.Failed _
+    | Observed.Value _) as read -> needs_fetch ~force read
+
 let sandbox_needs_roster (m : Model.t) =
   match m.infra.sandboxes with
   | Observed.Absent -> needs_read ~force:false m m.fleet.keepers
@@ -1010,7 +1016,7 @@ let fetches_for_workspace ~force (m : Model.t) =
   | Nav.Pulse ->
       []
       |> add_if (needs_fetch ~force m.fleet.shell) Cmd.Get_dashboard_shell
-      |> add_if (needs_fetch ~force m.fleet.keepers) Cmd.Get_keepers_roster
+      |> add_if (needs_read ~force m m.fleet.keepers) Cmd.Get_keepers_roster
       |> add_if
            (needs_fetch ~force m.runtime.runtime_resolved)
            Cmd.Get_runtime_resolved
@@ -1045,7 +1051,7 @@ let fetches_for_workspace ~force (m : Model.t) =
            (needs_fetch ~force m.runtime.lane_addon_asks)
            (Cmd.Get_lane_addon_asks { include_resolved = false })
       |> candle_ledger_reqs ~force m
-      |> add_if (needs_fetch ~force m.infra.sandboxes) Cmd.Get_sandboxes
+      |> add_if (needs_sandbox_fleet ~force m) Cmd.Get_sandboxes
       |> add_if
            (needs_fetch ~force m.runtime.tool_series)
            (Cmd.Get_tool_series { bucket = `Hour; since_hours = 24 })
@@ -1356,9 +1362,9 @@ let fetches_for_workspace ~force (m : Model.t) =
           | None -> []
         in
         ([]
-        |> add_if (needs_fetch ~force m.fleet.keepers) Cmd.Get_keepers_roster
+        |> add_if (needs_read ~force m m.fleet.keepers) Cmd.Get_keepers_roster
         |> add_if (needs_fetch ~force m.fleet.turns) Cmd.Get_keeper_turns
-        |> add_if (needs_fetch ~force m.infra.sandboxes) Cmd.Get_sandboxes
+        |> add_if (needs_sandbox_fleet ~force m) Cmd.Get_sandboxes
         |> add_keeper_costs ~force m
         (* The list's next-due column reads the active schedules. *)
         |> add_if
@@ -1645,15 +1651,9 @@ let fetches_for_workspace ~force (m : Model.t) =
                 [ Cmd.Get_keeper_sandbox { keeper } ]
             | Some _ | None -> []
           in
-          let refresh =
-            match m.infra.sandboxes with
-            | Observed.Absent -> force
-            | (Observed.Unreported | Observed.Loading _ | Observed.Failed _
-              | Observed.Value _) as read -> needs_fetch ~force read
-          in
           ([]
           |> add_if (sandbox_needs_roster m) Cmd.Get_keepers_roster
-          |> add_if refresh Cmd.Get_sandboxes)
+          |> add_if (needs_sandbox_fleet ~force m) Cmd.Get_sandboxes)
           @ keeper_req
       | Nav.Infra_repos_changes -> (
           let base_reqs =

@@ -10712,6 +10712,23 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
       diagnostics = []; candle_balances_milli = []; candle_summary = None;
       turn_pulses = []; roster_total = Some 1; roster_truncated = false }
   in
+  let inventory_reads ~force workspace =
+    let m = { waiting_roster with nav = { waiting_roster.nav with workspace } } in
+    Cmd.flatten (View_fetches.fetches_for_current_view ~force m)
+    |> List.filter (function Cmd.Http_get { req = Cmd.Get_sandboxes; _ } -> true | _ -> false)
+    |> List.length
+  in
+  List.iter (fun workspace ->
+    Alcotest.(check int) "known missing fleet route waits for refresh"
+      0 (inventory_reads ~force:false workspace);
+    Alcotest.(check int) "forced refresh still tries the fleet route"
+      1 (inventory_reads ~force:true workspace))
+    [Nav.Pulse; Nav.Keepers; Nav.Infra];
+  List.iter (fun workspace ->
+    let m = { waiting_roster with nav = { waiting_roster.nav with workspace } } in
+    Alcotest.(check int) "workspace navigation cannot duplicate the pending roster read"
+      0 (List.length (roster_reads (View_fetches.fetches_for_current_view m))))
+    [Nav.Pulse; Nav.Keepers; Nav.Infra];
   let listed, asks =
     settle waiting_roster
       (roster_reply ~started_at:t1 ~extras (Ok (roster_of [sample_keeper "alpha"])))
@@ -10720,6 +10737,15 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
     [ "alpha" ] (named_reads asks);
   Alcotest.(check bool) "no measurements are fabricated for the declared SSH profile"
     true (Option.is_none (Infra_store.resolve_sandbox ~keeper:"alpha" listed.infra));
+  let denied, _ =
+    settle listed (Msg.Reply_keeper_sandbox { keeper = "alpha";
+      result = Error (Msg.Http_error { status = 403; body = ""; api_error = None }) })
+  in
+  Alcotest.(check (list string)) "a named denial blocks automatic retries"
+    [] (named_reads (View_fetches.fetches_for_current_view denied));
+  let _, forced = Update.execute_action ~now:t2 denied Keymap.Refresh in
+  Alcotest.(check (list string)) "explicit refresh includes the visible declaration"
+    ["alpha"] (named_reads forced);
   let waiting, reads = reply ~now:t0 (target base) [ "beta" ] in
   assert_waiting waiting reads;
   let warm, _ = reply ~now:t0 base [ "beta" ] in
@@ -10833,6 +10859,34 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
     true (match Infra_store.resolve_sandbox ~keeper:"alpha" newer_row.infra with
        | Some (_, Some Infra_store.Fleet_snapshot) -> true
        | Some _ | None -> false);
+  let no_fleet, _ = settle newer_row no_route in
+  Alcotest.(check bool) "losing a newer fleet leaves an older named detail stale"
+    true (Observed.is_stale (Infra_store.keeper_sandbox_for ~keeper:"alpha" no_fleet.infra));
+  let roster_with_detail, _ = detail listed same_assignment in
+  let roster_with_detail =
+    { roster_with_detail with
+      infra = Infra_store.invalidate_sandbox_list roster_with_detail.infra }
+  in
+  let _, repeated = settle roster_with_detail no_route in
+  Alcotest.(check (list string)) "a repeated missing route keeps the independent observation"
+    [] (named_reads repeated);
+  let changed_profile, asks =
+    settle roster_with_detail
+      (roster_reply ~started_at:t2
+         ~extras:{ extras with sandbox_profiles = [ "alpha", Wire_fleet.Profile_microvm ] }
+         (Ok (roster_of [sample_keeper "alpha"])))
+  in
+  Alcotest.(check bool) "a changed declaration marks a retained observation stale" true
+    (Observed.is_stale (Infra_store.keeper_sandbox_for ~keeper:"alpha" changed_profile.infra));
+  Alcotest.(check (list string)) "a profile switch on the same selected name refreshes detail"
+    [ "alpha" ] (named_reads asks);
+  let after_observation, asks = detail changed_profile same_assignment in
+  Alcotest.(check (list string)) "a named observation may differ from the declaration"
+    [] (named_reads asks);
+  Alcotest.(check bool) "the independent observation takes precedence" true
+    (match Infra_store.resolve_sandbox ~keeper:"alpha" after_observation.infra with
+     | Some (Wire_infra.Sandbox_docker _, None) -> true
+     | Some _ | None -> false);
   let not_found = Wire_infra.Keeper_sandbox_not_found { keeper = "alpha"; message = "old" } in
   let _, asks = detail newer not_found in
   Alcotest.(check (list string)) "an older absence races a newer identical fleet"
@@ -38329,6 +38383,23 @@ let () =
                       |> List.for_all (function
                           | Infra_store.Entry_event ev -> ev.keeper = Some "alice"
                           | Infra_store.Entry_log log -> log.keeper = Some "alice"));
+              let record seq actor_kind kind : Wire_infra.activity_event_item =
+                { seq; ts_ms = seq * 1000; ts_iso = "2026-12-07T00:00:00Z"; kind;
+                  actor_kind; actor_id = Some "alice"; subject_id = None; tags = [];
+                  payload = `Null }
+              in
+              let backfilled = Infra_store.apply_activity_events_backfill
+                  [ record 1 (Some "agent") (Activity_event_kind.Keeper_turn Completed)
+                  ; record 2 (Some "agent") (Tool_execution Keeper_in_turn_tool_executed)
+                  ; record 3 (Some "keeper") (Other "board.action")
+                  ; record 4 (Some "user") (Other "board.action")
+                  ; record 5 (Some "agent") (Tool_execution External_tool_called)
+                  ; record 6 None (Other "board.action") ] Infra_store.empty
+              in
+              Alcotest.(check int) "all actors remain in activity" 6
+                (List.length (Infra_store.visible_activity_events backfilled));
+              Alcotest.(check int) "only Keeper actors and Keeper-produced agent events are owned" 3
+                (Infra_store.sandbox_inspector_event_count ~keeper:"alice" backfilled);
               let seqs s =
                 List.map
                   (fun (e : Wire_infra.system_log_entry) -> e.seq)

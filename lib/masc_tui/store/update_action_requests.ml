@@ -86,7 +86,15 @@ let refresh ~now (m : Model.t) =
       in
       Model.mark_all_domains_stale m0
     in
-    let view_cmds = View_fetches.fetches_for_current_view ~force:true next in
+    (* Invalidating the roster temporarily removes a declared sandbox row.
+       A manual refresh belongs to the Keeper the operator actually selected. *)
+    let target =
+      if Nav.equal_workspace m.nav.workspace Nav.Infra
+         && Nav.equal_infra_tab m.infra.active_tab Nav.Infra_sandboxes
+      then m
+      else next
+    in
+    let view_cmds = View_fetches.fetches_for_current_view ~force:true target in
     let probe_cmd =
       match next.nav.workspace, next.runtime.active_tab with
       | Nav.Runtime, (Nav.Runtime_failover_lanes | Nav.Runtime_quotas_credits) ->

@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from 'vitest'
 import { cleanup, fireEvent, render } from '@testing-library/react'
 import { html } from '../../lib/html'
-import { AddonOverview, AddonSection, roleOf } from './addon-overview'
+import { AddonOverview, AddonSection, roleOf, status } from './addon-overview'
 import { modulesOf, rackOf, type Rack } from './addon-rack'
 import type { LaneAddonInstanceRow } from './types'
 
@@ -36,10 +36,15 @@ it('keeps the newest local reading out of technical details, and stale data out 
 it('attributes a connection only to its two actual ends, and counts each destination once', () => {
   const wire = { kind: 'lane_output', state: 'connected', fromModuleId: module.id, toModuleId: 'other',
     sourceId: 'public', installationId: 'public', outputId: 'notes' } as const
-  const linked: Rack = { ...rack, cables: [wire, { ...wire, outputId: 'stats' }, { ...wire, state: 'other_run', toModuleId: 'else' }] }
-  expect(roleOf(module, linked)).toBe('1곳으로 보냄')
-  expect(roleOf({ ...module, id: 'other' }, linked)).toBe('1곳에서 받음')
+  const receiver = { ...module, id: 'other', instance: { ...instance, instance_id: 'second' } }
+  const linked: Rack = { ...rack, solo: [module, receiver], cables: [wire, { ...wire, outputId: 'stats' }, { ...wire, state: 'other_run', toModuleId: 'else' }] }
+  expect(roleOf(module, linked)).toBe('출력 연결 1곳')
+  expect(roleOf(receiver, linked)).toBe('입력 연결 1곳')
   expect(roleOf({ ...module, id: 'else' }, linked)).toBe('')
+  const closing = { ...receiver, instance: { ...receiver.instance, stopping: true } }
+  expect(status(closing)).toBe('종료 중')
+  expect(roleOf(module, { ...linked, solo: [module, closing] })).toBe('')
+  expect(status({ ...closing, workerHidden: true })).toBe('상세 보기 제한')
 })
 
 it('does not carry an expanded control group to a different installation', () => {

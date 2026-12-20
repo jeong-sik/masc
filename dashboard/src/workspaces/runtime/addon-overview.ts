@@ -3,7 +3,8 @@ import { html } from '../../lib/html'
 import { formatTimestampKo } from '../../lib/format-time'
 import { laneAddonCategoryLabel, readLaneAddonCategory } from '../../shell/lane-addon-menu'
 import { readingValue } from './addon-instance-detail'
-import { isRunning, type RackModule, type Rack } from './addon-rack'
+import { modulesOf, type RackModule, type Rack } from './addon-rack'
+import { isServingWorker } from './types'
 import './addon-overview.css'
 
 // Display copy only. The live worker's advertised capabilities and the signed-in
@@ -27,32 +28,39 @@ export function purposeOf(module: RackModule) {
   return (purposes.get(instance.addon_id) ?? instance.package?.presentation?.description?.trim()) || ''
 }
 
+function serving(module: RackModule) {
+  return module.enabled !== false && !module.workerHidden && module.instance && isServingWorker(module.instance)
+}
+
 export function roleOf(module: RackModule, rack: Rack) {
+  if (!serving(module)) return ''
+  const active = new Set(modulesOf(rack).filter(serving).map(member => member.id))
   const inputs = new Set<string>(), outputs = new Set<string>()
   for (const wire of rack.cables) {
     if (wire.kind !== 'lane_output' || wire.state !== 'connected' || !wire.fromModuleId) continue
+    if (!active.has(wire.fromModuleId) || !active.has(wire.toModuleId)) continue
     if (wire.toModuleId === module.id) inputs.add(wire.fromModuleId)
     if (wire.fromModuleId === module.id) outputs.add(wire.toModuleId)
   }
   const labels = []
-  if (inputs.size) labels.push(`${inputs.size}곳에서 받음`)
-  if (outputs.size) labels.push(`${outputs.size}곳으로 보냄`)
+  if (inputs.size) labels.push(`입력 연결 ${inputs.size}곳`)
+  if (outputs.size) labels.push(`출력 연결 ${outputs.size}곳`)
   return labels.join(' · ')
 }
 
-function status(module: RackModule) {
+export function status(module: RackModule) {
   if (module.workerHidden) return '상세 보기 제한'
-  if (module.application === 'cleaning') return '종료 중'
+  if (module.application === 'cleaning' || module.instance?.stopping || module.instance?.phase.kind === 'detaching') return '종료 중'
   if (module.lamp === 'trouble' || module.application === 'failed') return '확인 필요'
   if (module.enabled === false) return '사용 중지'
   if (module.application === 'starting') return '시작 중'
-  if (isRunning(module)) return '실행 중'
+  if (serving(module)) return '실행 중'
   return module.live ? '준비 중' : '실행 대기'
 }
 
 function highlights(module: RackModule, rows: readonly Record<string, unknown>[]) {
   const instance = module.instance
-  if (!instance || module.workerHidden || !isRunning(module)) return []
+  if (!instance || !serving(module)) return []
   const result: { title: string; value: string; at: number }[] = []
   for (const spec of instance.package?.presentation?.readings ?? []) {
     if (result.length === 3) break
@@ -82,14 +90,14 @@ export function AddonOverview({ module, rack, rows, stale, title, settings, acti
   readonly settings: boolean
   readonly actions: ReactNode
 }) {
-  const role = roleOf(module, rack)
+  const role = stale ? '' : roleOf(module, rack)
   const category = laneAddonCategoryLabel(readLaneAddonCategory(module.uiCategory))
   const summary = purposeOf(module)
   const facts = settings || module.browser || stale ? [] : highlights(module, rows)
   const commonTime = facts[0]?.at
   const oneReading = commonTime !== undefined && facts.every(item => item.at === commonTime)
   return html`
-    <header className="la-overview" data-lamp=${stale ? 'trouble' : module.lamp} data-testid="addon-overview">
+    <header className="la-overview" data-lamp=${stale ? 'trouble' : module.lamp === 'on' && !serving(module) ? 'busy' : module.lamp} data-testid="addon-overview">
       <div className="la-topline">
         <span>${category}${role && ` · ${role}`}</span>
         <span className="la-state">${stale ? '갱신 실패' : status(module)}</span>

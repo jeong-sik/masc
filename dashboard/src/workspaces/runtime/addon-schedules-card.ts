@@ -466,7 +466,10 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
       onToggle=${handleToggle}
     >
       <summary style=${{ cursor: 'pointer', fontWeight: 600, fontSize: 'var(--fs-13)' }}>
-        예약${summaryCount} · <span className="mono" style=${{ fontWeight: 400, color: 'var(--fg-2)' }}>lane:${installationId}</span>
+        실행 예약${summaryCount}
+        <span style=${{ fontWeight: 400, marginInlineStart: 'var(--sp-2)', color: 'var(--fg-2)' }}>
+          ${open ? `lane:${installationId}` : '정해진 시간에 할 작업 보기'}
+        </span>
       </summary>
       ${open && html`
         <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', marginTop: 'var(--sp-2)' }}>

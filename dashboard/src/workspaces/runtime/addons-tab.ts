@@ -1351,6 +1351,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
     <${AddonSetup} key=${JSON.stringify([epoch, workshopEndpoint.value, selectedModule.id, selectedInstance?.incarnation])} module=${selectedModule}
       epoch=${epoch} admin=${canAdminAddons} settings=${settingsFirst} workshop=${!!offer && !routesThroughHost} />
   `
+  const observeButton = !rackError && (playerTarget || workshopTarget) && selectedInstance && isServingWorker(selectedInstance)
+    && canWriteWorkspaceContent(session) && restartRequest === null && selectedModule?.enabled !== false && html`
+      <button type="button" className="btn-ghost" title="이 플러그인에 최신 정보를 요청합니다"
+        onClick=${() => void handleObserve(selectedInstance.instance_id)}>상태 갱신</button>
+    `
   function showSettings() {
     const panel = workshopPanel.current
     if (!panel) return
@@ -1732,8 +1737,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 <button type="button" className="btn-ghost" onClick=${(event: ReactMouseEvent) => openSpectator(selectedSource, event.currentTarget as HTMLButtonElement)}>실시간 관전</button>
               `}
               ${spectator !== null && html`<button type="button" className="btn-ghost" onClick=${closeSpectator}>관전 닫기</button>`}
-              ${selectedAttached && html`<button type="button" className="btn-ghost"
-                title="이 플러그인에 최신 정보를 요청합니다" onClick=${() => void handleObserve(selectedInstance.instance_id)}>상태 갱신</button>`}
+              ${observeButton}
               ${guide && !settingsFirst && html`<button type="button" className="btn-ghost" onClick=${showSettings}>연결과 설정 ↓</button>`}
             </div>`} />
       `}
@@ -1872,6 +1876,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
         <details className="la-more" key=${JSON.stringify(['more', epoch, selectedModule?.id, selectedInstance?.instance_id])}
           open=${showPast || selectedModule?.lamp === 'trouble'}>
           <summary>고급 설정과 실행 기록</summary>
+          ${workshopVisible && observeButton && html`<div className="la-toolbar">
+            ${observeButton}<span>플러그인에서 최신 작업과 문서 목록을 읽어옵니다.</span>
+          </div>`}
           ${offer && commands}
           ${!rackError && selectedInstance && (browser === null || selectedInstance.package?.presentation?.description
               || selectedInstance.package?.presentation?.readings?.length) && html`

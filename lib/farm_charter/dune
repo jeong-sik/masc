@@ -1,0 +1,13 @@
+(include_subdirs no)
+
+;; Strict, zero-default TOML loader for Multi-Corporation Farm charters,
+;; salience weights, System-1/System-2 thresholds and multi-tenant RemoteSSH
+;; sandbox namespaces.
+
+(library
+ (name farm_charter)
+ (public_name masc.farm_charter)
+ (wrapped false)
+ (flags
+  (:standard -w +4 -w +33 -w +37))
+ (libraries otoml yojson masc.attention_scheduler))

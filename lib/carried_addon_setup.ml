@@ -186,15 +186,36 @@ let refresh_operator_addons ~home ~executable ~base_path =
     let st = Unix.lstat path in
     st.st_kind = Unix.S_REG && st.st_uid = uid && st.st_nlink = 1 && st.st_perm = mode
   in
+  let installed () =
+    let current = Filename.concat bin "masc" in
+    let actual = Unix.realpath executable in
+    let releases = Filename.concat bin ".masc-releases" in
+    let release = Filename.dirname actual in
+    let file = Unix.lstat actual in
+    let regular = file.st_kind = Unix.S_REG && file.st_uid = uid && file.st_perm land 0o022 = 0 in
+    regular && String.equal actual (Unix.realpath current) &&
+    (String.equal current actual ||
+     (* release-dashboard-bundle.py publishes the active copy through a
+        link. The directory name identifies the release receipt. *)
+     (String.equal (Filename.dirname release) releases &&
+      String.equal (Filename.basename actual) "masc" &&
+      trusted_directory releases && trusted_directory release &&
+      let receipt = Filename.concat release "release.json" in
+      let info = Unix.lstat receipt in
+      info.st_kind = Unix.S_REG && info.st_uid = uid && info.st_perm land 0o022 = 0 &&
+      String.equal (Filename.basename release)
+        (In_channel.with_open_bin receipt In_channel.input_all
+         |> Digestif.SHA256.digest_string |> Digestif.SHA256.to_hex)))
+  in
   let rec wait pid =
     match Unix.waitpid [] pid with
     | _, Unix.WEXITED 0 -> Ok ()
-    | _, status -> Error (program ^ " " ^ status_detail status)
+    | _, ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status) ->
+      Error (program ^ " " ^ status_detail status)
     | exception Unix.Unix_error (Unix.EINTR, _, _) -> wait pid
   in
   try
-    if Filename.is_relative home || Filename.is_relative base_path ||
-       not (String.equal (Unix.realpath executable) (Filename.concat bin "masc"))
+    if Filename.is_relative home || Filename.is_relative base_path
     then Ok ()
     else
       match Unix.lstat selection with
@@ -202,6 +223,7 @@ let refresh_operator_addons ~home ~executable ~base_path =
       | _ ->
         if not (List.for_all trusted_directory [home; local; bin] && trusted_file selection 0o600)
         then Error "the operator Add-on registration is not private to the installing account"
+        else if not (installed ()) then Ok ()
         else
           let workspace = Unix.realpath base_path in
           let requested = In_channel.with_open_bin selection In_channel.input_all in

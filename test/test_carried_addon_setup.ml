@@ -276,6 +276,33 @@ let operator_registration () = with_workspace (fun ~base_path ~docker:_ ~state -
   check bool "no handoff on permission error" false (Sys.file_exists receipt);
   ok (run executable wanted);
   check string "one argument, selected workspace" (Unix.realpath wanted) (read receipt);
+  Unix.unlink receipt;
+  let releases = Filename.concat bin ".masc-releases" in
+  Unix.mkdir releases 0o700;
+  let release body =
+    let dir = Filename.concat releases (Digestif.SHA256.(to_hex (digest_string body))) in
+    Unix.mkdir dir 0o700;
+    write (Filename.concat dir "release.json") body;
+    let path = Filename.concat dir "masc" in
+    write path "";
+    path
+  in
+  let last = release "old" in
+  let current = release "current" in
+  Unix.unlink executable;
+  Unix.symlink last executable;
+  ok (run current wanted);
+  Unix.unlink executable;
+  Unix.symlink current executable;
+  ok (run last wanted);
+  check bool "inactive release cannot refresh" false (Sys.file_exists receipt);
+  ok (run executable wanted);
+  check string "current release symlink" (Unix.realpath wanted) (read receipt);
+  Unix.unlink receipt;
+  write (Filename.concat (Filename.dirname current) "release.json") "changed";
+  ok (run current wanted);
+  check bool "wrong release receipt" false (Sys.file_exists receipt);
+  write (Filename.concat (Filename.dirname current) "release.json") "current";
   write command "#!/bin/sh\nexit 42\n";
   refused (run executable wanted);
   Unix.unlink command;

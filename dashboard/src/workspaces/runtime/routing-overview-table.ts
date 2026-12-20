@@ -146,7 +146,7 @@ function renderHopsCell(
           <span key=${`${row.key}:${hop.runtimeId}:${hop.index}`} style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-1)', maxWidth: '100%' }}>
             ${idx > 0 && html`<span className="rt-hop-arrow" aria-hidden="true">${separator}</span>`}
             <span
-              className="rt-hop-pill"
+              className="rt-hop-step"
               data-active=${hop.isEffectiveResponder ? 'true' : undefined}
               data-held=${held && !hop.isEffectiveResponder ? 'true' : undefined}
               data-tone=${hop.tone}
@@ -207,7 +207,7 @@ export function RoutingOverviewTable(props: RoutingOverviewTableProps) {
 
   return html`
     <section
-      className="wka-card rt-routing-card"
+      className="wka-card rt-routing-section"
       data-testid="routing-overview-section"
       aria-label="라우팅 정보 표"
     >
@@ -325,7 +325,7 @@ export function RoutingOverviewTable(props: RoutingOverviewTableProps) {
                     </td>
                     <td data-label="가용성 · 동작">
                       <div className="rt-routing-status-cell">
-                        <span className="rt-status-pill" data-tone=${row.tone}>${row.standingLabel}</span>
+                        <span className="rt-status-label" data-tone=${row.tone}>${row.standingLabel}</span>
                         <div className="rt-routing-status-meta">
                           ${row.totalCount > 0 && html`
                             <span className="rt-meta-chip" data-tone=${row.healthyCount > 0 ? 'idle' : 'bad'}>

@@ -2,7 +2,7 @@
  * Follows SPEC.md OKLCH tokens, 4px spacing scale, --fs-* scale, and
  * data-mobile phone rules with 44px touch targets. */
 
-.rt-routing-card {
+.rt-routing-section {
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
@@ -140,24 +140,25 @@
 .rt-routing-kind-tag {
   display: inline-flex;
   align-items: center;
-  padding: 0 var(--sp-1);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line-1);
-  background: var(--bg-2);
-  color: var(--fg-3);
-  font-size: var(--fs-10);
-  font-weight: 600;
+  gap: var(--chip-gap);
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border: 0;
+  border-radius: var(--chip-radius);
+  background: var(--chip-bg);
+  color: var(--chip-fg);
+  font-family: var(--chip-font-family);
+  font-size: var(--chip-font-size);
+  font-weight: var(--chip-font-weight);
   white-space: nowrap;
 }
 
 .rt-routing-kind-tag[data-kind="system"] {
-  border-color: var(--brass-border);
   background: var(--brass-soft);
   color: var(--brass-1);
 }
 
 .rt-routing-kind-tag[data-kind="exact_lane"] {
-  border-color: var(--info-border);
   background: var(--info-soft);
   color: var(--info-fg);
 }
@@ -195,7 +196,7 @@
   font-size: var(--fs-11);
 }
 
-.rt-hop-pill {
+.rt-hop-step {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-1);
@@ -210,24 +211,24 @@
   overflow-wrap: anywhere;
 }
 
-.rt-hop-pill[data-active="true"] {
+.rt-hop-step[data-active="true"] {
   border-color: var(--ok-border);
   background: var(--ok-soft);
   color: var(--fg-1);
   font-weight: 600;
 }
 
-.rt-hop-pill[data-active="true"][data-tone="warn"] {
+.rt-hop-step[data-active="true"][data-tone="warn"] {
   border-color: var(--warn-border);
   background: var(--warn-soft);
 }
 
-.rt-hop-pill[data-active="true"][data-tone="bad"] {
+.rt-hop-step[data-active="true"][data-tone="bad"] {
   border-color: var(--err-border);
   background: var(--err-soft);
 }
 
-.rt-hop-pill[data-held="true"] {
+.rt-hop-step[data-held="true"] {
   opacity: 0.72;
   color: var(--fg-3);
   border-style: dashed;
@@ -244,11 +245,11 @@
   font-size: var(--fs-10);
 }
 
-.rt-hop-pill[data-held="true"][data-tone="bad"] .rt-hop-status {
+.rt-hop-step[data-held="true"][data-tone="bad"] .rt-hop-status {
   color: var(--err-fg);
 }
 
-.rt-hop-pill[data-held="true"][data-tone="warn"] .rt-hop-status {
+.rt-hop-step[data-held="true"][data-tone="warn"] .rt-hop-status {
   color: var(--warn-fg);
 }
 

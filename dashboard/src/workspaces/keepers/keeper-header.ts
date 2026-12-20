@@ -2,6 +2,7 @@
  * Right Keeper Header Hero (48px portrait.png + Candle Brass 14% halo + lifecycle controls + 5 entity tabs).
  */
 
+import { PanelLeftOpen } from 'lucide-react'
 import { KeeperDetailTabs } from './keeper-detail-tabs'
 import { html } from '../../lib/html'
 import {
@@ -92,6 +93,8 @@ export interface KeeperHeaderProps {
    *  the status menu. The name is in the bar above it; identity, links and
    *  lifecycle controls are on the Keeper's other screens. */
   readonly compact?: boolean
+  readonly rosterCollapsed?: boolean
+  readonly onToggleRoster?: () => void
 }
 
 // A previous provider request and the current Keeper verdict are separate.
@@ -488,6 +491,19 @@ export function KeeperHeader(props: KeeperHeaderProps) {
     <header className="kp-hero" data-compact=${props.compact ? 'true' : undefined}>
       <div className="kp-hero-top kp-hero-columns">
         <div className="kp-hero-id">
+          ${props.rosterCollapsed && props.onToggleRoster && !props.compact && !isMobileViewport.value && html`
+            <button
+              type="button"
+              className="btn-ghost btn-sm kp-roster-expand-btn"
+              data-testid="keeper-roster-expand-btn"
+              aria-label="목록 펼치기 · Keeper 전환 (Alt+B)"
+              title="목록 펼치기 (Alt+B)"
+              onClick=${props.onToggleRoster}
+            >
+              <${PanelLeftOpen} size=${15} aria-hidden="true" />
+              <span>목록 펼치기 · Keeper 전환</span>
+            </button>
+          `}
           <div className="kp-hero-portrait-ring">
             ${authenticatedPortraitSrc !== null && failedSrc !== authenticatedPortraitSrc
               ? html`

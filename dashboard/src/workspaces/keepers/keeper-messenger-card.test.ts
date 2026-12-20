@@ -348,6 +348,7 @@ describe('KeeperMessengerCard', () => {
     const view = render(
       html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`,
     )
+    fireEvent.click(view.getByTestId('keeper-config-mode-connections'))
 
     const connections = view.container.querySelector('.kp-grid-2.kp-config-connections')
     expect(connections).not.toBeNull()

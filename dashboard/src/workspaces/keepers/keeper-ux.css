@@ -1,0 +1,135 @@
+/* Keepers Workspace UX: Zen Roster Collapse (Alt+B), Compact Header, and
+ * Keeper Config Progressive Disclosure. Semantic OKLCH tokens only. */
+
+/* ── Desktop Roster Collapse / 집중 모드 (Alt+B) ── */
+:where(.ap-shell:not([data-mobile="true"])) .kp-workspace-shell > .kp-root[data-resizable="true"][data-roster-collapsed="true"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+:where(.ap-shell:not([data-mobile="true"])) .kp-workspace-shell > .kp-root[data-roster-collapsed="true"] > :is(.kp-roster, .split-handle) {
+  display: none;
+}
+
+.kp-roster-title-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex: none;
+}
+
+.kp-roster-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-1);
+  min-height: var(--ctrl-h-sm);
+  min-width: var(--ctrl-h-sm);
+  color: var(--fg-3);
+}
+
+.kp-roster-collapse-btn:hover {
+  color: var(--fg-1);
+}
+
+.kp-roster-collapse-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 0;
+}
+
+.kp-roster-expand-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  flex: none;
+  padding: var(--sp-1) var(--sp-2);
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+  background: var(--bg-2);
+}
+
+.kp-roster-expand-btn:hover {
+  color: var(--fg-1);
+  background: var(--bg-3);
+  border-color: var(--line-2);
+}
+
+.kp-roster-expand-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 0;
+}
+
+/* ── Compact Desktop KeeperHeader (maximize transcript/content height) ── */
+:where(.ap-shell:not([data-mobile="true"])) .kp-hero {
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--ws-pad, var(--sp-4));
+}
+
+:where(.ap-shell:not([data-mobile="true"])) .kp-hero-portrait-ring {
+  width: 44px;
+  height: 44px;
+}
+
+:where(.ap-shell:not([data-mobile="true"])) .kp-hero-id {
+  gap: var(--sp-2);
+}
+
+/* ── Keeper Config Mode Switcher & Progressive Disclosure ── */
+/* Avoid duplicate radiogroup when the shell renders the unified Keeper L2 bar. */
+.ap-shell:has([data-keeper-detail-l2="config"]) .kp-config-mode-bar {
+  display: none;
+}
+
+.kp-config-mode-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-2);
+}
+
+.kp-config-defaults-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+  padding-top: var(--sp-2);
+  border-top: 1px dashed var(--line-1);
+}
+
+.kp-config-defaults-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  align-self: flex-start;
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px dashed var(--line-2);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.kp-config-defaults-toggle:hover {
+  color: var(--fg-1);
+  background: var(--bg-2);
+}
+
+.kp-config-defaults-toggle:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 0;
+}
+
+.kp-config-empty-custom {
+  margin: var(--sp-2) 0 0;
+  color: var(--fg-3);
+  font-size: var(--fs-12);
+}
+
+:where(:root:has(.ap-shell[data-mobile="true"])) .kp-config-defaults-toggle {
+  min-height: var(--mobile-touch-target-min);
+}

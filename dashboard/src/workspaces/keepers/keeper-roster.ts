@@ -1,3 +1,4 @@
+import { PanelLeftClose } from 'lucide-react'
 import { useToggleToolbar } from '../../components/primitives/use-manual-tabs'
 import { keeperGroupLabel } from '../../lib/keeper-group'
 /**
@@ -89,6 +90,7 @@ export interface KeeperRosterProps {
   readonly selectedKeeper: string | null
   readonly onSelectKeeper: (name: string) => void
   readonly onCreatedKeeper: (name: string) => void
+  readonly onCollapseRoster?: () => void
 }
 
 const WAITING_UNREAD_LABEL = '대기 목록 읽기 실패'
@@ -268,7 +270,21 @@ export function KeeperRoster(props: KeeperRosterProps) {
               </span>
               ${lateSpinner}
             </h2>
-            ${createButton}
+            <div className="kp-roster-title-actions">
+              ${props.onCollapseRoster && html`
+                <button
+                  type="button"
+                  className="btn-ghost btn-sm kp-roster-collapse-btn"
+                  data-testid="keeper-roster-collapse-btn"
+                  aria-label="목록 접기 (Alt+B)"
+                  title="목록 접기 (Alt+B)"
+                  onClick=${props.onCollapseRoster}
+                >
+                  <${PanelLeftClose} size=${15} aria-hidden="true" />
+                </button>
+              `}
+              ${createButton}
+            </div>
           </div>
 
           ${search('Keeper, 그룹, 런타임 검색…')}

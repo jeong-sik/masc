@@ -1,4 +1,5 @@
-import { useId, useLayoutEffect, useRef, type SyntheticEvent } from 'react'
+import { Plus } from 'lucide-react'
+import { useId, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
 import {
   serializeConfigValue,
   type ConfigCategorySpec,
@@ -169,6 +170,15 @@ function renderFieldEditor(
   }
 }
 
+export function isKeeperFieldCustomized(
+  field: ConfigFieldSpec,
+  draft: KeeperFieldDraft | undefined,
+): boolean {
+  if (changedKeeperField(field, draft)) return true
+  if (field.provenance === 'keeper' || field.provenance === 'env_override') return true
+  return field.value_state === 'written_unlike_shipped' || field.value_state === 'written_unshipped'
+}
+
 interface KeeperConfigSectionsProps {
   readonly categories: readonly ConfigCategorySpec[]
   readonly activeId: string
@@ -183,30 +193,99 @@ export function KeeperConfigSections({ categories, activeId, onSelect, drafts, p
   const id = useId()
   const active = categories.find((category) => category.id === activeId) ?? categories[0]
   const tabs = useManualTabs(active?.id ?? '')
+  const [defaultsOpenByCat, setDefaultsOpenByCat] = useState<Readonly<Record<string, boolean>>>({})
   const pendingFocus = useRef<string | null>(null)
   useLayoutEffect(() => {
     if (pendingFocus.current) {
       document.getElementById(pendingFocus.current)?.focus()
       pendingFocus.current = null
     }
-  }, [active])
+  }, [active, defaultsOpenByCat])
   const focusProblem = (field: ConfigFieldSpec) => {
     const category = categories.find((entry) => entry.fields.includes(field))
     if (!category) return
     const target = `${id}-${field.full_key}`
-    if (category === active) document.getElementById(target)?.focus()
-    else {
+    setDefaultsOpenByCat((prev) => ({ ...prev, [category.id]: true }))
+    if (category === active && defaultsOpenByCat[category.id]) {
+      document.getElementById(target)?.focus()
+    } else {
       pendingFocus.current = target
-      onSelect(category.id)
+      if (category !== active) onSelect(category.id)
     }
   }
-  if (!active) return html`<div className="kp-empty" role="status">이 Keeper에 표시할 설정이 없어요.</div>`
+  if (!active) return html`<div className="kp-empty" role="status">이 Keeper에 표시할 설정이 없습니다.</div>`
+
+  const defaultsOpen = defaultsOpenByCat[active.id] ?? false
+  const renderFieldRow = (field: ConfigFieldSpec) => {
+    const key = field.full_key
+    const draft = drafts[key]
+    const copy = keeperFieldCopy(field)
+    const target = `${id}-${key}`
+    const showKey = copy.label !== key
+    const unrestricted = usesAllowList(field) && keeperValue(field, draft) === null
+    const invalid = problems.some((problem) => problem.field === field)
+    const control: ControlAttributes = {
+      id: target,
+      'aria-labelledby': showKey ? `${target}-label ${target}-key` : `${target}-label`,
+      'aria-describedby': [
+        invalid && `${target}-problem`,
+        copy.description && `${target}-help`,
+      ].filter(Boolean).join(' ') || undefined,
+      'aria-invalid': invalid || undefined,
+    }
+    const sourceNote = field.writable ? fieldSourceNote(field.provenance) : null
+    const reloadNotice = field.writable ? fieldReloadNotice(field.reload_scope) : null
+    return html`
+      <div key=${key} className="kp-field-row" data-field-kind=${field.kind.type}>
+        <div className="kp-config-info">
+          <div className="kp-config-label">
+            ${field.writable
+              ? html`<label id=${`${target}-label`} htmlFor=${unrestricted ? `${target}-limit` : target}><strong>${copy.label}</strong></label>`
+              : html`<strong>${copy.label}</strong>`}
+            ${showKey && html`<code id=${`${target}-key`}>${key}</code>`}
+          </div>
+          ${copy.description && html`
+            <div id=${`${target}-help`}><${MarkdownContent} class="kp-config-description" text=${copy.description} /></div>
+          `}
+          ${key === 'runtime.assignments.runtime' && html`
+            <a href=${`#${ROUTE.settings}?section=routing`} target="_blank" rel="noopener">
+              ${resolveCopy({ ko: '워크스페이스 라우팅 설정 ↗', en: 'Workspace routing settings ↗' })}
+            </a>
+          `}
+          ${key === 'keeper.board_interests' && html`
+            <a href=${`#${ROUTE.settings}?section=board`} target="_blank" rel="noopener">
+              ${resolveCopy({ ko: '보드 · 기억 공통 설정 ↗', en: 'Workspace board and memory settings ↗' })}
+            </a>
+          `}
+          ${sourceNote && html`<div className="kp-config-source">${sourceNote}</div>`}
+          ${reloadNotice && html`
+            <span className="kp-pill" data-tone=${reloadNotice.tone} title=${reloadNotice.detail}>${reloadNotice.label}</span>
+          `}
+        </div>
+        ${field.writable
+          ? renderFieldEditor(field, draft, control, (next) => onEdit(key, next))
+          : html`<span className="kp-pill">읽기 전용 (${serializeConfigValue(field.current_value) || '없음'})</span>`}
+      </div>
+    `
+  }
+
+  // While the defaults fold is open, partition by static customization state
+  // so typing into a default field never moves the row and steals focus.
+  const openFields: ConfigFieldSpec[] = []
+  const foldedFields: ConfigFieldSpec[] = []
+  for (const field of active.fields) {
+    const promoted = isKeeperFieldCustomized(field, defaultsOpen ? undefined : drafts[field.full_key])
+    if (promoted) openFields.push(field)
+    else foldedFields.push(field)
+  }
 
   return html`
     <fieldset className="kp-config-sections" disabled=${disabled} aria-busy=${disabled}>
       <div className="kp-config-tabs" ...${tabs.list} aria-label="설정 카테고리">
         ${categories.map((category) => {
           const edited = category.fields.some((field) => changedKeeperField(field, drafts[field.full_key]))
+          const customizedCount = category.fields.filter((field) =>
+            isKeeperFieldCustomized(field, drafts[field.full_key])).length
           return html`
             <button
               key=${category.id}
@@ -216,7 +295,7 @@ export function KeeperConfigSections({ categories, activeId, onSelect, drafts, p
               onClick=${() => onSelect(category.id)}
             >
               ${keeperCategoryTitle(category)}
-              <span className="kp-config-count">${category.fields.length}</span>
+              ${customizedCount > 0 && html`<span className="kp-config-count">${customizedCount}</span>`}
               ${edited && html`
                 <span className="kp-config-edit" aria-hidden="true" title="저장 전">●</span>
                 <span className="sr-only">저장 전</span>
@@ -226,58 +305,27 @@ export function KeeperConfigSections({ categories, activeId, onSelect, drafts, p
         })}
       </div>
       <div ...${tabs.panel}>
-        ${active.fields.map((field) => {
-          const key = field.full_key
-          const draft = drafts[key]
-          const copy = keeperFieldCopy(field)
-          const target = `${id}-${key}`
-          const showKey = copy.label !== key
-          const unrestricted = usesAllowList(field) && keeperValue(field, draft) === null
-          const invalid = problems.some((problem) => problem.field === field)
-          const control: ControlAttributes = {
-            id: target,
-            'aria-labelledby': showKey ? `${target}-label ${target}-key` : `${target}-label`,
-            'aria-describedby': [
-              invalid && `${target}-problem`,
-              copy.description && `${target}-help`,
-            ].filter(Boolean).join(' ') || undefined,
-            'aria-invalid': invalid || undefined,
-          }
-          const sourceNote = field.writable ? fieldSourceNote(field.provenance) : null
-          const reloadNotice = field.writable ? fieldReloadNotice(field.reload_scope) : null
-          return html`
-            <div key=${key} className="kp-field-row" data-field-kind=${field.kind.type}>
-              <div className="kp-config-info">
-                <div className="kp-config-label">
-                  ${field.writable
-                    ? html`<label id=${`${target}-label`} htmlFor=${unrestricted ? `${target}-limit` : target}><strong>${copy.label}</strong></label>`
-                    : html`<strong>${copy.label}</strong>`}
-                  ${showKey && html`<code id=${`${target}-key`}>${key}</code>`}
-                </div>
-                ${copy.description && html`
-                  <div id=${`${target}-help`}><${MarkdownContent} class="kp-config-description" text=${copy.description} /></div>
-                `}
-                ${key === 'runtime.assignments.runtime' && html`
-                  <a href=${`#${ROUTE.settings}?section=routing`} target="_blank" rel="noopener">
-                    ${resolveCopy({ ko: '워크스페이스 라우팅 설정 ↗', en: 'Workspace routing settings ↗' })}
-                  </a>
-                `}
-                ${key === 'keeper.board_interests' && html`
-                  <a href=${`#${ROUTE.settings}?section=board`} target="_blank" rel="noopener">
-                    ${resolveCopy({ ko: '보드 · 기억 공통 설정 ↗', en: 'Workspace board and memory settings ↗' })}
-                  </a>
-                `}
-                ${sourceNote && html`<div className="kp-config-source">${sourceNote}</div>`}
-                ${reloadNotice && html`
-                  <span className="kp-pill" data-tone=${reloadNotice.tone} title=${reloadNotice.detail}>${reloadNotice.label}</span>
-                `}
-              </div>
-              ${field.writable
-                ? renderFieldEditor(field, draft, control, (next) => onEdit(key, next))
-                : html`<span className="kp-pill">읽기 전용 (${serializeConfigValue(field.current_value) || '없음'})</span>`}
-            </div>
-          `
-        })}
+        ${openFields.map(renderFieldRow)}
+        ${openFields.length === 0 && foldedFields.length > 0 && !defaultsOpen && html`
+          <p className="kp-config-empty-custom">이 카테고리에는 기본값과 다른 개별 설정이 없습니다.</p>
+        `}
+        ${foldedFields.length > 0 && html`
+          <div className="kp-config-defaults-section" data-testid="keeper-config-defaults-disclosure">
+            <button
+              type="button"
+              className="kp-config-defaults-toggle"
+              aria-expanded=${defaultsOpen ? 'true' : 'false'}
+              data-testid="keeper-config-defaults-toggle"
+              onClick=${() => setDefaultsOpenByCat((prev) => ({ ...prev, [active.id]: !defaultsOpen }))}
+            >
+              <${Plus} size=${14} aria-hidden="true" />
+              <span>${defaultsOpen
+                ? `기본값 그대로인 설정 ${foldedFields.length}개 접기`
+                : `기본값 그대로인 설정 ${foldedFields.length}개 펼치기`}</span>
+            </button>
+            ${defaultsOpen && foldedFields.map(renderFieldRow)}
+          </div>
+        `}
       </div>
       ${problems.length > 0 && html`
         <div className="ap-error" role="alert">

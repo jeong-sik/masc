@@ -295,6 +295,7 @@ describe('KeeperSlackBotSection', () => {
     answerConnector(slackRow([keeperApp('mina')]))
     const ownership = { kind: 'person', ownerAccountId: 'acct-owner-9' } as const
     const admin = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="mina" ownership=${ownership} onMutated=${() => {}} />`)
+    fireEvent.click(admin.getByTestId('keeper-config-mode-connections'))
 
     await admin.findByTestId('keeper-slack-bot-app')
     expect(admin.getByTestId('keeper-config-person-slack-bot')).toBeTruthy()
@@ -302,7 +303,8 @@ describe('KeeperSlackBotSection', () => {
 
     authSession.value = makeSignedInSession({ role: 'worker', accountId: 'acct-worker-2', csrfToken: 'csrf-worker' })
     const worker = render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="mina" ownership=${ownership} onMutated=${() => {}} />`)
-    expect(worker.getByTestId('keeper-config-person-notice')).toBeTruthy()
     expect(worker.queryByTestId('keeper-config-person-slack-bot')).toBeNull()
+    fireEvent.click(worker.getByTestId('keeper-config-mode-runtime'))
+    expect(worker.getByTestId('keeper-config-person-notice')).toBeTruthy()
   })
 })

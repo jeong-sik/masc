@@ -14,7 +14,7 @@ import {
   keeperMemoryJournalFromLegacy,
 } from '../../test-support/keeper-memory-graphql'
 import { html } from '../../lib/html'
-import { render, act, within } from '@testing-library/react'
+import { render, act, fireEvent, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   authSession,
@@ -796,27 +796,26 @@ describe('Ownership reference stability & Personal scope failure recovery (P2 re
     })
     const draftInput = await within(container).findByRole('textbox', { name: 'keeper.note' }) as HTMLInputElement
     expect(schemaFetchCount).toBe(1)
-    expect(providersFetchCount).toBe(1)
+    expect(providersFetchCount).toBe(0)
 
+    await act(async () => {
+      draftInput.value = 'unsaved-config-draft'
+      draftInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    fireEvent.click(within(container).getByTestId('keeper-config-mode-connections'))
+    await waitFor(() => expect(providersFetchCount).toBe(1))
     const secretNameInput = container.querySelector<HTMLInputElement>('input[aria-label="시크릿 이름"]')!
     const secretValueInput = container.querySelector<HTMLInputElement>('input[aria-label="시크릿 값"]')!
     expect(secretNameInput).not.toBeNull()
     expect(secretValueInput).not.toBeNull()
 
     await act(async () => {
-      draftInput.value = 'unsaved-config-draft'
-      draftInput.dispatchEvent(new Event('input', { bubbles: true }))
       secretNameInput.value = 'MY_SECRET_TOKEN'
       secretNameInput.dispatchEvent(new Event('input', { bubbles: true }))
       secretValueInput.value = 'top-secret-unsaved'
       secretValueInput.dispatchEvent(new Event('input', { bubbles: true }))
     })
     await flushUi()
-
-    const dryRunBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-      b.textContent?.includes('변경 미리보기'),
-    )
-    expect(dryRunBtn?.disabled).toBe(false)
 
     // Re-render with a fresh { kind: 'operator' } object literal (simulating roster refresh churn)
     const secondOwnership: KeeperOwnership = { kind: 'operator' }
@@ -829,12 +828,18 @@ describe('Ownership reference stability & Personal scope failure recovery (P2 re
     })
     await flushUi()
 
-    expect((within(container).getByRole('textbox', { name: 'keeper.note' }) as HTMLInputElement).value).toBe('unsaved-config-draft')
     expect(container.querySelector<HTMLInputElement>('input[aria-label="시크릿 이름"]')?.value).toBe('MY_SECRET_TOKEN')
     expect(container.querySelector<HTMLInputElement>('input[aria-label="시크릿 값"]')?.value).toBe('top-secret-unsaved')
-    expect(dryRunBtn?.disabled).toBe(false)
     expect(schemaFetchCount).toBe(1)
     expect(providersFetchCount).toBe(1)
+    fireEvent.click(within(container).getByTestId('keeper-config-mode-runtime'))
+    await flushUi()
+    expect((within(container).getByRole('textbox', { name: 'keeper.note' }) as HTMLInputElement).value).toBe('unsaved-config-draft')
+    const reopenedDryRunBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('변경 미리보기'),
+    )
+    expect(reopenedDryRunBtn?.disabled).toBe(false)
+    expect(schemaFetchCount).toBe(1)
   })
 
   it('does not re-fetch KeeperDebugCompanion trace data when re-rendered with a fresh operator ownership object', async () => {

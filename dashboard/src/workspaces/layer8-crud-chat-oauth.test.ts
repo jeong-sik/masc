@@ -1685,6 +1685,7 @@ candidates = ["safe.model"]
     // KeeperConfigTab also exposes guided OAuth App drawer WITH copyable Callback URL
     render(null, { container })
     render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
+    fireEvent.click(await ui.findByTestId('keeper-config-mode-connections'))
     fireEvent.click(await ui.findByRole('button', { name: 'Slack 앱 설정' }))
     expect((await ui.findByRole('form', { name: 'Slack 앱 설정' })).textContent).toContain(
       'http://127.0.0.1:8935/oauth/callback',
@@ -1763,6 +1764,7 @@ candidates = ["safe.model"]
     await checkCallbackPrecedence()
     render(null, { container })
     render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
+    fireEvent.click(within(container).getByTestId('keeper-config-mode-connections'))
     await checkCallbackPrecedence()
   })
 
@@ -1831,6 +1833,7 @@ candidates = ["safe.model"]
     await connect()
     render(null, { container })
     render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
+    fireEvent.click(within(container).getByTestId('keeper-config-mode-connections'))
     await connect()
   })
 
@@ -1917,6 +1920,7 @@ candidates = ["safe.model"]
     await checkGuides()
     render(null, { container })
     render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
+    fireEvent.click(within(container).getByTestId('keeper-config-mode-connections'))
     await checkGuides()
   })
 
@@ -1944,6 +1948,7 @@ candidates = ["safe.model"]
     const ui = within(container)
     if (screen === 'Keeper') {
       render(html`<${RoutedScreen} screen=${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, { container })
+      fireEvent.click(await ui.findByTestId('keeper-config-mode-connections'))
     } else {
       render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
       fireEvent.click(await ui.findByRole('tab', { name: 'Keeper OAuth' }))

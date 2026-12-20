@@ -11,6 +11,9 @@ val render_key : string -> string
 (** A key or one table-path segment as TOML spells it: bare when it is only
     letters, digits, underscore and dash, quoted otherwise. *)
 
+val render_path : string list -> string
+(** Render each key independently so literal dots stay inside their segment. *)
+
 val scalar_line : key:string -> value:string -> string
 (** Render [key = "value"]. *)
 
@@ -197,6 +200,16 @@ val edit_nested_scalar :
     removes that exact key. Only the owning declaration is rewritten.
     The parsed result must match the requested edit and preserve the other
     values in the document. *)
+
+val edit_fields_in_table :
+  string -> table:string -> (string * Otoml.t option) list ->
+  (string, nested_edit_error) result
+(** Apply key edits in order relative to a table in the original document.
+    The table and keys are TOML paths, including quoted segments. [None] removes
+    that exact field. The nested editor checks the original document and
+    compares the final document with the ordered edits applied to the parsed
+    original, including fields inside inline tables. An error returns no
+    partial document. Standard tables and table arrays are not assignment values. *)
 
 type entry_error =
   | Inline_key_at_path of string

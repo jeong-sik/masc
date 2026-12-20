@@ -172,7 +172,7 @@ let same_violation left right =
   | Dotted_table_reopened _, Inline_table_extended _ -> false
 ;;
 
-let path_text path = String.concat "." (List.map Toml_line_editor.render_key path)
+let path_text = Toml_line_editor.render_path
 
 let declaration_text = function
   | Header path -> Printf.sprintf "the header [%s]" (path_text path)

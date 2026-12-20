@@ -109,3 +109,27 @@ let normalize content =
 ;;
 
 let parse text = Otoml.Parser.from_string_result (fst (normalize text))
+
+let normalize_source_with_single_line_break content =
+  (* TOML defines CRLF and LF as equivalent newlines. Otoml 1.0.5 preserves
+     CRLF bytes inside multiline strings, so normalize only CRLF boundaries
+     before semantic parsing. *)
+  if String.contains content '\r' then
+    content
+    |> String.split_on_char '\n'
+    |> List.map String_util.strip_trailing_cr
+    |> String.concat "\n"
+    |> normalize
+  else normalize content
+;;
+
+let normalize_source content =
+  fst (normalize_source_with_single_line_break content)
+;;
+
+let normalize_editor_source content =
+  let normalized, single_line_break = normalize_source_with_single_line_break content in
+  if single_line_break then
+    Error "A single-line TOML string cannot contain a physical newline; use triple quotes for multiline text"
+  else Ok normalized
+;;

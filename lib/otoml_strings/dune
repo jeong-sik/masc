@@ -8,4 +8,4 @@
  (name otoml_strings)
  (public_name masc.otoml_strings)
  (wrapped false)
- (libraries otoml))
+ (libraries masc.string_util otoml))

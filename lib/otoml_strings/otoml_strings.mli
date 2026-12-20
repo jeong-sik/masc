@@ -14,3 +14,10 @@ val normalize : string -> string * bool
 
 val parse : string -> (Otoml.t, string) result
 (** Otoml's reading of [fst (normalize text)]. *)
+
+val normalize_source : string -> string
+(** Normalize CRLF and string escapes for reading a manifest. *)
+
+val normalize_editor_source : string -> (string, string) result
+(** As {!normalize_source}, rejecting physical line breaks in single-line
+    strings so a source editor cannot delete the following lines. *)

@@ -139,27 +139,35 @@ let settle_confirmed_empty_if_needed ~base_path ~keepers_dir ~keeper_name
     (captured : Keeper_librarian_context_io.captured) =
   if not (captured.pending_queue_empty && captured.stored_has_pockets) then Ok false
   else
+    let chat_path =
+      Keeper_chat_operation_store.path_for_keeper
+        ~keepers_runtime_dir:(Common.keepers_runtime_dir_of_base ~base_path)
+        ~keeper_name
+    in
+    let confirm_empty () =
+      match
+        Keeper_registry_event_queue.pending_selections_result ~base_path keeper_name,
+        Keeper_chat_operation_store.inspect_pending_inputs ~path:chat_path
+      with
+      | Ok [], Ok (Some []) -> true
+      | Ok _, _ | Error _, _ | _, Ok None | _, Ok (Some (_ :: _)) | _, Error _ -> false
+    in
     match
-      Keeper_librarian_context.commit
-        ~observed_sources:[]
+      Keeper_librarian_context.settle_empty_if
         ?execution_basis:captured.input.execution_basis
         ~keepers_dir
         ~keeper_id:keeper_name
         ~expected_version:captured.stored_version
-        ~sources:[]
-        []
+        ~confirm_empty
+        ()
     with
     | Error detail -> Error detail
-    | Ok settled ->
+    | Ok None -> Ok false
+    | Ok (Some settled) ->
+      (* Do not publish/retain an empty artifact blob; Recall.render reads
+         Context directly, sees Nothing_stored, and retires any prior pin. *)
       remember ~keepers_dir ~keeper_name captured.input
         (Keeper_librarian_context.version settled);
-      (match
-         Keeper_librarian_context_recall.publish ~base_path ~keepers_dir ~keeper_name settled
-       with
-       | Ok () -> ()
-       | Error detail ->
-         Log.Keeper.warn ~keeper_name
-           "working context empty-queue publication failed: %s" detail);
       Ok true
 ;;
 

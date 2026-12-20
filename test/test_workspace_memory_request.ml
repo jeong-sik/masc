@@ -339,6 +339,11 @@ let test_next_batch_takes_at_most_the_answered_size () =
    | Ok _ | Error (Request.Invalid_limit | Render_failed _ | Index_unavailable _ | Invalid_batch _
                   | Measure_failed _ | Invalid_size _) ->
      Alcotest.fail "an answered size bypassed the frame");
+  (match within (Request.Up_to 0) every_fact with
+   | Error (Request.Invalid_size 0) -> ()
+   | Ok _ | Error (Request.Invalid_limit | Render_failed _ | Index_unavailable _ | Invalid_batch _
+                  | Measure_failed _ | Exceeds_frame _ | Invalid_size _) ->
+     Alcotest.fail "an empty batch size was accepted")
 
 let test_single_fact_with_oversized_neighbors_trims_neighbor_prefix () =
   let facts = List.init 6 (fun i ->
@@ -365,15 +370,10 @@ let test_single_fact_with_oversized_neighbors_trims_neighbor_prefix () =
      Alcotest.(check bool) "names the oldest fact when zero neighbors still overflow" true
        (fact = (List.hd facts).fact);
      Alcotest.(check int) "reports the requested frame" 90 frame;
-     Alcotest.(check bool) "reports measured overflow above frame" true (bytes > frame)
+     Alcotest.(check int) "reports measured zero-neighbor size" 100 bytes
    | Ok _ | Error (Request.Invalid_limit | Render_failed _ | Index_unavailable _ | Invalid_batch _
                   | Measure_failed _ | Invalid_size _) ->
      Alcotest.fail "expected Exceeds_frame when even zero neighbors exceed the frame")
-  (match within (Request.Up_to 0) every_fact with
-   | Error (Request.Invalid_size 0) -> ()
-   | Ok _ | Error (Request.Invalid_limit | Render_failed _ | Index_unavailable _ | Invalid_batch _
-                  | Measure_failed _ | Exceeds_frame _ | Invalid_size _) ->
-     Alcotest.fail "an empty batch size was accepted")
 
 let with_cpu_pool f =
   Eio_main.run (fun env -> Eio.Switch.run (fun sw ->

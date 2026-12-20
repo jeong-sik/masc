@@ -366,7 +366,7 @@ let prepare ~neighbor_limit ~render ~ledger ~current ~previous_claims ~pending ~
             Ok (batch, bytes)
           in
           let* batch0, bytes0 = attempt_neighbors 0 in
-          if bytes0 > frame then exceeds full_bytes
+          if bytes0 > frame then exceeds bytes0
           else
             let rec search_neighbors (fits, batch) over =
               if over - fits <= 1 then Ok (Some batch)

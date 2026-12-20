@@ -267,6 +267,30 @@ let commit ?observed_sources ?execution_basis ~keepers_dir ~keeper_id ~expected_
         report_removed_undecodable ~keeper_id ~previous:old.sources ~kept:snapshot.sources) current;
       Ok snapshot)
 
+let settle_empty_if ?execution_basis ~keepers_dir ~keeper_id ~expected_version ~confirm_empty () =
+  let file = path ~keepers_dir ~keeper_id in
+  File_lock_eio.with_lock file (fun () ->
+    let* current = read ~keepers_dir ~keeper_id in
+    match current with
+    | None -> Ok None
+    | Some _ when Option.map version current <> expected_version ->
+      Error "working context version changed"
+    | Some old when old.pockets = [] -> Ok None
+    | Some old ->
+      if not (confirm_empty ()) then Ok None
+      else
+        let snapshot =
+          { generation = old.generation
+          ; revision = old.revision + 1
+          ; execution_basis
+          ; sources = []
+          ; pockets = []
+          }
+        in
+        let* () = Fs_compat.save_file_atomic file (snapshot_bytes snapshot) in
+        report_removed_undecodable ~keeper_id ~previous:old.sources ~kept:[];
+        Ok (Some snapshot))
+
 let retract_sources
       ~keepers_dir
       ~keeper_id

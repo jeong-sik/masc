@@ -304,23 +304,23 @@ let connector_post_replay_of_gate_input input =
           fields
       with
       | [ `List blocks ] ->
-        (match files, blocks with
-         | Keeper_surface_post.Slack_files _, _ :: _ ->
-           Error
-             "approved Slack connector_post cannot combine blocks with \
-              attachment_ids"
-         | Keeper_surface_post.Slack_files _, []
-         | Keeper_surface_post.Slack_text_only, _ ->
-           Ok
-             (Replay_slack_post
-                { input
-                ; channel_id
-                ; thread_ts
-                ; content
-                ; blocks
-                ; mention_user_ids
-                ; files
-                }))
+        let* () =
+          (match files with
+           | Keeper_surface_post.Slack_text_only -> Ok ()
+           | Keeper_surface_post.Slack_files _ ->
+             Keeper_surface_post.slack_file_message_blocks_fit blocks)
+          |> Result.map_error (fun detail -> "approved connector_post " ^ detail)
+        in
+        Ok
+          (Replay_slack_post
+             { input
+             ; channel_id
+             ; thread_ts
+             ; content
+             ; blocks
+             ; mention_user_ids
+             ; files
+             })
       | [ _ ] ->
         Error "approved connector_post blocks must be an array"
       | [] ->
@@ -344,9 +344,10 @@ let connector_post_replay_target = function
       { channel_id
       ; thread_ts
       ; blocks =
-          (match files with
-           | Keeper_surface_post.Slack_files _ -> None
-           | Keeper_surface_post.Slack_text_only -> Some blocks)
+          (match files, blocks with
+           | Keeper_surface_post.Slack_files _, [] -> None
+           | Keeper_surface_post.Slack_files _, _ :: _
+           | Keeper_surface_post.Slack_text_only, _ -> Some blocks)
       }
 ;;
 

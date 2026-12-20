@@ -1574,6 +1574,28 @@ let slack_files_promoted ~base_path = function
     Keeper_discord_post_files.promoted ~base_path
       (Keeper_surface_post.Files (first, rest))
 
+(* The blocks a Slack post carries. A message that shares files has no text
+   of its own, so beside custom blocks its mentions and content go first as
+   blocks; without custom blocks it carries none and they go in its comment.
+   chat.postMessage keeps content as the fallback text of custom blocks. *)
+let slack_post_blocks ~mention_user_ids ~content slack_files blocks =
+  match slack_files, blocks with
+  | Keeper_surface_post.Slack_files _, None -> []
+  | Keeper_surface_post.Slack_files _, Some blocks ->
+    Keeper_chat_slack.message_blocks_of_text ~mention_user_ids content @ blocks
+  | Keeper_surface_post.Slack_text_only, Some blocks -> blocks
+  | Keeper_surface_post.Slack_text_only, None ->
+    Keeper_chat_slack.message_blocks_of_text ~mention_user_ids content
+
+(* Only a message that shares files is counted here: chat.postMessage keeps
+   49 blocks and says how many it left out (Keeper_chat_slack). *)
+let slack_post_blocks_fit ~mention_user_ids ~content slack_files blocks =
+  match slack_files with
+  | Keeper_surface_post.Slack_text_only -> Ok ()
+  | Keeper_surface_post.Slack_files _ ->
+    Keeper_surface_post.slack_file_message_blocks_fit
+      (slack_post_blocks ~mention_user_ids ~content slack_files blocks)
+
 let slack_upload_of_attachment store id =
   match
     Attachment_store.get_meta store ~id, Attachment_store.get_bytes store ~id
@@ -2008,19 +2030,20 @@ let replay_connector_post_with_senders
                          |> Result.map (fun () -> None))
                       (validated_token ()))
                | _ :: _ ->
-                 let initial_comment =
-                   match mention_user_ids with
-                   | [] -> content
-                   | ids ->
-                     let mentions =
-                       ids |> List.map (Printf.sprintf "<@%s>") |> String.concat " "
-                     in
-                     mentions ^ "\n" ^ content
+                 (* The approved blocks are the whole message, mentions and
+                    content included; without them the comment carries both. *)
+                 let message =
+                   match blocks with
+                   | first :: rest -> Slack_rest_client.Blocks (first, rest)
+                   | [] ->
+                     Slack_rest_client.Comment
+                       (Keeper_chat_slack.file_comment_text ~mention_user_ids
+                          content)
                  in
                  (match slack_files_send with
                   | Some send ->
                     Ok
-                      (send ~channel_id ~thread_ts ~initial_comment
+                      (send ~channel_id ~thread_ts ~message
                          ~files:prepared_files
                        |> Result.map (fun ids -> List.nth_opt ids 0))
                   | None ->
@@ -2032,7 +2055,7 @@ let replay_connector_post_with_senders
                            ~token
                            ~channel_id
                            ?thread_ts
-                           ~message:(Slack_rest_client.Comment initial_comment)
+                           ~message
                            ~files:prepared_files
                            ()
                          |> Result.map (fun ids -> List.nth_opt ids 0))
@@ -3136,16 +3159,16 @@ let surface_post_with_outcome
         ~effect_disposition:Tool_result.Proven_pre_effect
         (Keeper_surface_post.error_json message)
     | Ok (discord_files, slack_files) ->
-    match requested_blocks, slack_files with
-    | Some _, Keeper_surface_post.Slack_files _ ->
+    match
+      slack_post_blocks_fit ~mention_user_ids ~content:safe_content slack_files
+        requested_blocks
+    with
+    | Error message ->
       fail
         ~class_:Tool_result.Policy_rejection
         ~effect_disposition:Tool_result.Proven_pre_effect
-        (Keeper_surface_post.error_json
-           "Slack posts cannot combine custom blocks with attachment_ids; \
-            omit blocks to send content as the file comment")
-    | None, (Keeper_surface_post.Slack_text_only | Keeper_surface_post.Slack_files _)
-    | Some _, Keeper_surface_post.Slack_text_only ->
+        (Keeper_surface_post.error_json message)
+    | Ok () ->
     match Keeper_surface_post.reply_to_message_id_of_args ~surface args with
     | Error message ->
       fail
@@ -3390,11 +3413,8 @@ let surface_post_with_outcome
            (Keeper_surface_post.error_json message)
        | Ok () ->
          let slack_blocks =
-           match slack_files, blocks with
-           | Keeper_surface_post.Slack_files _, (Some _ | None) -> []
-           | Keeper_surface_post.Slack_text_only, Some blocks -> blocks
-           | Keeper_surface_post.Slack_text_only, None ->
-             Keeper_chat_slack.message_blocks_of_text ~mention_user_ids safe_content
+           slack_post_blocks ~mention_user_ids ~content:safe_content slack_files
+             blocks
          in
          let input =
            connector_post_gate_input
@@ -4255,6 +4275,7 @@ module For_testing = struct
   let discord_files_promoted = Keeper_discord_post_files.promoted
   let slack_files_held = slack_files_held
   let slack_files_promoted = slack_files_promoted
+  let slack_post_blocks = slack_post_blocks
 
   let replay_connector_post_with_senders
         ~config

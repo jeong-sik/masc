@@ -932,26 +932,44 @@ let test_slack_connector_post_retains_attachment_ids () =
   | Error detail -> Alcotest.fail detail
 ;;
 
-let test_slack_connector_post_rejects_blocks_with_attachment_ids () =
+let test_slack_connector_post_keeps_blocks_with_attachment_ids () =
+  let open Masc.Keeper_tool_in_process_runtime in
   let att_id = "att_" ^ String.make 64 'c' in
-  let input =
+  let divider = `Assoc [ "type", `String "divider" ] in
+  let input blocks =
     `Assoc
       [ "connector", `String "slack"
       ; "channel_id", `String "C-exact"
       ; "content", `String "chart attached"
-      ; "blocks", `List [ `Assoc [ "type", `String "divider" ] ]
+      ; "blocks", `List blocks
       ; "mention_user_ids", `List []
       ; "attachment_ids", `List [ `String att_id ]
       ]
   in
+  (match connector_post_replay_of_gate_input (input [ divider ]) with
+   | Ok (Replay_slack_post { blocks; files; _ } as connector_post) ->
+     Alcotest.check Alcotest.int "blocks kept beside attachment_ids" 1
+       (List.length blocks);
+     Alcotest.check Alcotest.bool "attachment_ids kept beside blocks" true
+       (files = Masc.Keeper_surface_post.Slack_files (att_id, []));
+     (match connector_post_replay_target connector_post with
+      | Masc.Keeper_surface_post.To_slack { blocks = Some [ _ ]; _ } -> ()
+      | Masc.Keeper_surface_post.To_slack _
+      | Masc.Keeper_surface_post.To_native _
+      | Masc.Keeper_surface_post.To_dashboard
+      | Masc.Keeper_surface_post.To_discord _ ->
+        Alcotest.fail "terminal target lost the blocks shared with the file")
+   | Ok (Replay_native_post _ | Replay_discord_post _) ->
+     Alcotest.fail "Slack request decoded as another connector"
+   | Error detail -> Alcotest.fail detail);
   match
-    Masc.Keeper_tool_in_process_runtime.connector_post_replay_of_gate_input
-      input
+    connector_post_replay_of_gate_input
+      (input (List.init 51 (fun _ -> divider)))
   with
   | Error _ -> ()
   | Ok _ ->
     Alcotest.fail
-      "approved Slack connector_post combining blocks with attachment_ids must fail"
+      "approved Slack file post over 50 blocks must fail before any upload"
 ;;
 
 let test_connector_post_replay_retains_terminal_target () =
@@ -1672,9 +1690,9 @@ let () =
             `Quick
             test_slack_connector_post_retains_attachment_ids
         ; Alcotest.test_case
-            "slack connector request rejects blocks with attachment_ids"
+            "slack connector request keeps blocks with attachment_ids"
             `Quick
-            test_slack_connector_post_rejects_blocks_with_attachment_ids
+            test_slack_connector_post_keeps_blocks_with_attachment_ids
         ; Alcotest.test_case
             "connector replay retains terminal target"
             `Quick

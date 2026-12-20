@@ -361,6 +361,16 @@ let message_blocks_of_text ~mention_user_ids text =
   in
   mention_blocks @ content_blocks_of_text ~mentionable:[] text
 
+let file_comment_text ~mention_user_ids content =
+  let text =
+    redact content
+    |> escape_keeping_mentions ~mentionable:[] ~escape:escape_mrkdwn_text
+  in
+  match mention_user_ids with
+  | [] -> text
+  | user_ids ->
+    (user_ids |> List.map mention_of_user_id |> String.concat " ") ^ "\n" ^ text
+
 let final_message_blocks ~mentionable ~content ~event_blocks =
   content_blocks_of_text ~mentionable content @ event_blocks
 

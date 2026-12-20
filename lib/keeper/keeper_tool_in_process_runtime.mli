@@ -563,6 +563,15 @@ module For_testing : sig
     base_path:string -> Keeper_surface_post.slack_files -> (unit, string) result
   (** Makes a Slack post's files durable right before the gate. *)
 
+  val slack_post_blocks :
+    mention_user_ids:string list ->
+    content:string ->
+    Keeper_surface_post.slack_files ->
+    Keeper_surface_post.rich_block list option ->
+    Keeper_surface_post.rich_block list
+  (** The blocks a Slack post's approval pins. Beside files, custom blocks
+      follow the mentions and content as blocks; files alone carry none. *)
+
   val replay_connector_post_with_senders :
     config:Workspace.config ->
     meta:keeper_meta ->
@@ -586,7 +595,7 @@ module For_testing : sig
     ?slack_files_send:
       (channel_id:string ->
        thread_ts:string option ->
-       initial_comment:string ->
+       message:Slack_rest_client.upload_message ->
        files:Slack_rest_client.upload_file_spec list ->
        (string list, Keeper_chat_slack.error) result) ->
     connector_post_replay ->

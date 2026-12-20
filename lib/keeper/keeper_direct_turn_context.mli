@@ -43,4 +43,8 @@ val project_partition :
     source in an official client's System or Agent Core's first end context, each
     Goal's latest review, measurement and held-Task link to
     [Goal_observations], and the Goals in [Verifying] to
-    [Goals_awaiting_proof]. *)
+    [Goals_awaiting_proof]. The rest follows as one span a piece, so whose
+    words each carries can be named: [Direct_task], [Direct_turn] (memory and
+    wiki routes, Lane references, approval authority; always present),
+    [Direct_conversation], [Direct_host_notes] and [Direct_turn_instructions].
+    A piece with no text has no span. *)

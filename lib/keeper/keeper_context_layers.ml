@@ -129,7 +129,9 @@ let author_of_layer = function
 ;;
 
 type unattributed =
-  | World_frame | Host_workspace_recall | Connector_personal_memory | Direct_turn | Unprojected_input
+  | World_frame | Host_workspace_recall | Connector_personal_memory | Direct_turn
+  | Direct_task | Direct_conversation | Direct_host_notes | Direct_turn_instructions
+  | Unprojected_input
 type source = Layer of layer_id | Unattributed of unattributed
 type resend_on_resume = Sent_when_changed | Sent_every_resume | Sent_with_other_sections
 type section_rows =
@@ -173,7 +175,9 @@ let partition_layer layer = partition_source (Layer layer)
 let author_of_source = function
   | Layer layer -> author_of_layer layer
   | Unattributed (World_frame | Host_workspace_recall) -> Host_state
-  | Unattributed (Connector_personal_memory | Direct_turn | Unprojected_input) -> Outside_text
+  | Unattributed
+      ( Connector_personal_memory | Direct_turn | Direct_task | Direct_conversation
+      | Direct_host_notes | Direct_turn_instructions | Unprojected_input ) -> Outside_text
 let partition_by_author rendered =
   let host_spans, outside_spans =
     List.partition
@@ -248,6 +252,10 @@ let unattributed_name = function
   | Host_workspace_recall -> "host_workspace_recall"
   | Connector_personal_memory -> "connector_personal_memory"
   | Direct_turn -> "direct_turn"
+  | Direct_task -> "direct_task"
+  | Direct_conversation -> "direct_conversation"
+  | Direct_host_notes -> "direct_host_notes"
+  | Direct_turn_instructions -> "direct_turn_instructions"
   | Unprojected_input -> "unprojected_input"
 
 let source_name = function
@@ -255,7 +263,9 @@ let source_name = function
   | Unattributed reason -> unattributed_name reason
 
 let all_unattributed =
-  [ World_frame; Host_workspace_recall; Connector_personal_memory; Direct_turn; Unprojected_input ]
+  [ World_frame; Host_workspace_recall; Connector_personal_memory; Direct_turn
+  ; Direct_task; Direct_conversation; Direct_host_notes; Direct_turn_instructions
+  ; Unprojected_input ]
 
 let source_of_name name =
   List.map (fun layer -> Layer layer) ordered
@@ -272,16 +282,18 @@ let source_of_name name =
    (RFC §3.4) and resumes omit rows the session already holds.
    [Goals_awaiting_proof] is sent every resume as its block is
    ({!Prompt_block_id.resent_when_held}): a Goal's phase moves between resumes.
-   Every other layer projects state that holds until it changes. A whole
-   dynamic context the renderer did not partition into layers
-   ([Direct_turn], [Unprojected_input]) keeps the class the whole
+   Every other layer projects state that holds until it changes. A direct
+   turn's pieces, and a whole dynamic context the renderer did not partition
+   into layers ([Unprojected_input]), keep the class the whole
    [Dynamic_context] block has ({!Prompt_block_id.resent_when_held}). *)
 let resend_on_resume = function
   | Layer
       ( Active_goals | Direct_input_source | Goal_observations | Current_task | Approval_authority | Connected_surfaces
       | Namespace_state | Workspace_memory | Wiki | Shared_storage | Lane_updates
       | Pending_mentions | Own_board_posts | Own_recent_actions | Recent_work | Fleet_messages )
-  | Unattributed (Host_workspace_recall | Direct_turn | Unprojected_input) ->
+  | Unattributed
+      ( Host_workspace_recall | Direct_turn | Direct_task | Direct_conversation
+      | Direct_host_notes | Direct_turn_instructions | Unprojected_input ) ->
     Sent_when_changed
   | Layer
       ( Goals_awaiting_proof | Autonomous_trigger | Scheduled_automation | Completion_authority

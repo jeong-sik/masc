@@ -84,7 +84,18 @@ type author =
 val author_of_layer : layer_id -> author
 
 type unattributed =
-  | World_frame | Host_workspace_recall | Connector_personal_memory | Direct_turn | Unprojected_input
+  | World_frame | Host_workspace_recall | Connector_personal_memory
+  | Direct_turn
+      (** A direct turn's host observations: the memory and wiki routes, the
+          Lane references and the approval authority. Always present on a
+          direct turn, empty when it observed none. *)
+  | Direct_task  (** The Task a direct turn holds, as its observation renders it. *)
+  | Direct_conversation
+      (** The recent conversation a dashboard direct turn shows
+          ({!Keeper_world_observation_message_scope.render_recent_direct_conversation_context}). *)
+  | Direct_host_notes  (** The worktree change summary and the telemetry feedback. *)
+  | Direct_turn_instructions  (** The turn instructions the request carried. *)
+  | Unprojected_input
 
 (** What one span of a rendered world state came from: a typed layer, or text
     the renderer adds around the layers. *)

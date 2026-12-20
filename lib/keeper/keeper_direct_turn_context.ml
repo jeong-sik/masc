@@ -4,7 +4,12 @@ type t =
   ; goal_observations : string option
   ; goals_awaiting_proof : string option
   ; task_context : string option
-  ; remaining_context : string option
+  ; host_observations : string list
+      (** The Lane references and the approval authority, after the memory and
+          wiki routes the request renders. *)
+  ; conversation : string option
+  ; host_notes : string list  (** The worktree summary and the telemetry feedback. *)
+  ; turn_instructions : string option
   ; workspace_memory : Workspace_memory_ledger.observation
   ; wiki_contents : Keeper_wiki_contents.t
   ; shared_storage : ((string * Keeper_storage.access) list, Keeper_storage.error) result
@@ -39,11 +44,13 @@ let prepare ~direct_input_source ~active_goal_summaries ~current_task
     Keeper_unified_prompt.format_goals_awaiting_proof_summaries active_goal_summaries in
   let task_context = prepare_common
       [direct_turn_task_context ~current_task] in
-  let remaining_context = prepare_common
-      (Option.to_list (Lane_addon_subscription.render lane_updates)
-       @ [approval_authority_text; recent_direct_conversation_text; worktree_text;
-          telemetry_feedback_text; turn_instructions_text]) in
-  { direct_input_source; goal_context; goal_observations; goals_awaiting_proof; task_context; remaining_context
+  let host_observations =
+    nonempty (Option.to_list (Lane_addon_subscription.render lane_updates) @ [approval_authority_text]) in
+  let conversation = prepare_common [recent_direct_conversation_text] in
+  let host_notes = nonempty [worktree_text; telemetry_feedback_text] in
+  let turn_instructions = prepare_common [turn_instructions_text] in
+  { direct_input_source; goal_context; goal_observations; goals_awaiting_proof; task_context
+  ; host_observations; conversation; host_notes; turn_instructions
   ; workspace_memory; wiki_contents; shared_storage }
 
 let project_partition prepared ~workspace_memory_access =
@@ -53,11 +60,19 @@ let project_partition prepared ~workspace_memory_access =
     @ Option.to_list (Keeper_unified_prompt.format_wiki_observation
       ?access:workspace_memory_access prepared.wiki_contents)
     |> nonempty in
-  (* Common fragments have already been filtered and coalesced. Do not scan
-     their text again for each request; concatenation retains the original
-     Goal / Task / memory / wiki / Lane-and-conversation order and exact separators. *)
-  let remaining = String.concat "\n\n"
-      (Option.to_list prepared.task_context @ dynamic @ Option.to_list prepared.remaining_context) in
+  (* Common fragments have already been filtered. Do not scan their text
+     again for each request. Every fragment after the observations is one
+     "\n\n" and its text, in the order Task, memory, wiki, Lanes and
+     approvals, conversation, worktree and telemetry, turn instructions. Each
+     piece is its own span so its writers can be named (RFC
+     a-turn-that-read-others-text-asks-before-acting-outward §3.5); the
+     [Direct_turn] span is always there, as it was when it held them all. *)
+  let piece fragments = String.concat "" (List.map (fun text -> "\n\n" ^ text) fragments) in
+  let append source fragments rendered =
+    match fragments with
+    | [] -> rendered
+    | _ :: _ -> Keeper_context_layers.append_unattributed rendered source (piece fragments)
+  in
   let shared_storage =
     Keeper_unified_prompt.format_shared_storage_observation
       ?access:workspace_memory_access prepared.shared_storage in
@@ -72,8 +87,12 @@ let project_partition prepared ~workspace_memory_access =
     | Scheduled_automation | Completion_authority | Task_cancellations | Work_events
     | Pending_mentions | Own_board_posts | Board_activity | Own_recent_actions | Recent_work
     | Fleet_messages -> None) in
-  Keeper_context_layers.append_unattributed observations Direct_turn
-    (if remaining = "" then "" else "\n\n" ^ remaining)
+  let with_task = append Direct_task (Option.to_list prepared.task_context) observations in
+  Keeper_context_layers.append_unattributed with_task Direct_turn
+    (piece (dynamic @ prepared.host_observations))
+  |> append Direct_conversation (Option.to_list prepared.conversation)
+  |> append Direct_host_notes prepared.host_notes
+  |> append Direct_turn_instructions (Option.to_list prepared.turn_instructions)
 
 let project prepared ~workspace_memory_access =
   project_partition prepared ~workspace_memory_access |> Keeper_context_layers.text

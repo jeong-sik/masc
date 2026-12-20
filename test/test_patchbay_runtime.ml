@@ -1042,7 +1042,7 @@ let test_operator_summary_and_waiting_inventory_ko () =
   in
   let expected_whats =
     List.map
-      (fun (_, _, summary) -> "패치베이 케이블 사건 · " ^ summary)
+      (fun (_, _, summary) -> "패치베이 케이블 사건 · " ^ summary ^ " (낮은 우선순위)")
       delivered_cases
     |> List.sort String.compare
   in

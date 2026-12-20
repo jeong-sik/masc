@@ -10,7 +10,7 @@ import { readLaneAddonCategory } from '../../shell/lane-addon-menu'
 import { useId, useLayoutEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { formatTimeHms } from '../../lib/format-time'
 import { DECLARATION_STATE_LABEL } from './addon-configuration'
-import { effectsOf, isRunning, modulesOf, type Rack, type RackCable, type RackContribution, type RackEffect, type RackLamp, type RackModule, type RackRecordKind, type RackSourceKind, type RackTrigger, type RackVisibility, type RackWiring } from './addon-rack'
+import { effectsOf, modulesOf, type Rack, type RackCable, type RackContribution, type RackEffect, type RackModule, type RackRecordKind, type RackSourceKind, type RackTrigger, type RackVisibility, type RackWiring } from './addon-rack'
 import {
   reachesKeeper, subscribedKeepers, subscriptionState, type LaneSubscription, type SubscriptionLink, type SubscriptionState,
 } from './addon-subscriptions'
@@ -119,7 +119,6 @@ function useDrawnCables(cables: readonly DisplayCable[], links: readonly Subscri
   return { rackRef, drawn }
 }
 
-const LAMP_LABEL: Readonly<Record<RackLamp, string>> = { on: '켜짐', busy: '바뀌는 중', off: '꺼짐', trouble: '문제 있음' }
 const CONTRIBUTION_LABEL: Readonly<Record<RackContribution, string>> = { observe: '관측', derive: '가공', act: '조작' }
 const SOURCE_LABEL: Readonly<Record<Exclude<RackSourceKind, 'lane_output'>, string>> = {
   snapshot_file: '파일', msx_capture: 'MSX 화면', dos_capture: 'DOS 화면', browser_document: '브라우저 문서', fusion_run: 'Fusion 실행',
@@ -425,7 +424,7 @@ export function AddonRackView(props: AddonRackViewProps) {
         <header className="rack-group-h">
           <span>${heading}</span>
           ${name !== null && html`<span className="mono">${name}</span>`}
-          ${browsers && html`<span>선언 ${members.filter((module) => module.declared).length}개 · 실행 중인 워커 ${members.filter(isRunning).length}개</span>`}
+          ${browsers && !props.stale && html`<span>선언 ${members.filter((module) => module.declared).length}개 · 실행 중인 워커 ${members.filter(member => active.has(member.id)).length}개</span>`}
         </header>
         <div className="rack-row">
           ${members.map(panel)}
@@ -513,10 +512,12 @@ export function AddonRackView(props: AddonRackViewProps) {
   `
 }
 
-function incomingLine(cable: RackCable) {
+function incomingLine(cable: RackCable, active: ReadonlySet<string>) {
   switch (cable.kind) {
     case 'lane_output':
-      return html`<span data-from=${cable.installationId} data-join=${cable.state}><span className="mono">${cable.installationId}${cable.outputId === null ? '' : `.${cable.outputId}`}</span> · ${JOIN_LABEL[cable.state]}</span>`
+      return html`<span data-from=${cable.installationId} data-join=${cable.state}><span className="mono">${cable.installationId}${cable.outputId === null ? '' : `.${cable.outputId}`}</span> ·
+        ${cable.state === 'connected' && (!cable.fromModuleId || !active.has(cable.fromModuleId) || !active.has(cable.toModuleId))
+          ? '연결 설정됨 · 실행 상태 확인 필요' : JOIN_LABEL[cable.state]}</span>`
     case 'source':
       return html`${SOURCE_LABEL[cable.source]} <span className="mono">${cable.sourceId}</span>`
     case 'record':
@@ -550,6 +551,7 @@ export interface AddonModuleFactsProps {
 
 export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEditing, pendingRun }: AddonModuleFactsProps) {
   const wiring = readableWiring(module)
+  const active = servingIds(rack)
   const peers = rack.shared.find((group) => group.runId === module.runId)?.modules.filter((peer) => peer.id !== module.id) ?? []
   const incoming = rack.cables.filter((cable) => cable.toModuleId === module.id)
   // A reader the server refuses for its run, or cannot tell from another worker, is not listed.
@@ -577,10 +579,10 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
     ? { editing: subscriptionEditing, installationId: module.installationId, runId: module.runId }
     : null
   return html`
-    <section className="wka-card rack-facts" aria-label=${`${module.title} 모듈`} data-testid="addon-module-facts" data-lamp=${module.lamp}>
+    <section className="wka-card rack-facts" aria-label=${`${module.title} 모듈`} data-testid="addon-module-facts" data-lamp=${lampOf(module, false)}>
       <div className="wka-h">
         <h2><${LaneAddonCategoryTitled} category=${readLaneAddonCategory(module.uiCategory)} says=${true}>${module.title}<//></h2>
-        <span className="rack-module-top"><span className="rack-lamp" aria-hidden="true"></span>${LAMP_LABEL[module.lamp]}</span>
+        <span className="rack-module-top"><span className="rack-lamp" aria-hidden="true"></span>${status(module)}</span>
       </div>
       ${module.reasons.map((reason, idx) => html`<div key=${idx} className="rack-reason">${reason}</div>`)}
       <dl className="rack-facts-list">
@@ -607,7 +609,7 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
           <dt>worker</dt>
           <dd title=${`${worker.instance_id} · ${worker.phase.kind} · seq ${worker.observation_seq}`}>
             <span className="mono">${module.browser ? worker.instance_id : shortIdentifier(worker.instance_id)}</span>
-            ${` · ${!module.live ? '보관됨' : isRunning(module) ? '실행 중' : LAMP_LABEL[module.lamp]} · 관측 ${worker.rows_count}건`}
+            ${` · ${!module.live ? '보관됨' : status(module)} · 관측 ${worker.rows_count}건`}
           </dd>
         `}
         ${module.workerHidden && html`<dt>worker</dt><dd>도는 중 · 이 세션은 기록을 읽지 못함</dd>`}
@@ -629,7 +631,7 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
         ${wiring !== null && html`
           <dt>하는 일</dt><dd>${wiring.contributions.map((name) => CONTRIBUTION_LABEL[name]).join(' · ')}</dd>
           <dt>입력</dt>
-          <dd>${incoming.length === 0 ? '없음' : incoming.map((cable) => html`<div key=${`${cable.kind}:${cable.sourceId}`}>${incomingLine(cable)}</div>`)}</dd>
+          <dd>${incoming.length === 0 ? '없음' : incoming.map((cable) => html`<div key=${`${cable.kind}:${cable.sourceId}`}>${incomingLine(cable, active)}</div>`)}</dd>
           <dt>출력</dt>
           <dd>
             ${wiring.outputs.length === 0 ? '없음' : wiring.outputs.map((output) => {
@@ -705,8 +707,8 @@ export function AddonModuleFacts({ module, rack, subscriptions, subscriptionEdit
       </dl>
       ${(effects.length > 0 || subscribingKeepers.length > 0) && html`
         <div className="rack-effects" data-testid="addon-module-effects">
-          <h3>연결 효과</h3>
-          ${module.lamp !== 'on' && html`<p className="rack-effects-note">모듈을 켜면 적용됩니다.</p>`}
+          <h3>연결된 플러그인이 실행 중일 때</h3>
+          ${!active.has(module.id) && html`<p className="rack-effects-note">현재 이 플러그인의 실행 상태를 확인하세요.</p>`}
           <ul>
             ${effects.map((effect, idx) => html`<li key=${idx} data-effect=${effect.kind}>${effectLine(effect)}</li>`)}
             ${subscribingKeepers.length > 0 && html`

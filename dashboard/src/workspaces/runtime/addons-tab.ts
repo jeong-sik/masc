@@ -106,7 +106,7 @@ import { AddonOverview, AddonSection, purposeOf } from './addon-overview'
 import { AddonSetup } from './addon-setup'
 import { canWriteWorkspaceContent } from '../../core/auth'
 import { workshopEndpoint } from './addon-workshop-request'
-import { costNote, submissionNote, workshopOffer } from './addon-workshop-model'
+import { carriesReviewConsent, costNote, isReviewScope, submissionNote, workshopOffer } from './addon-workshop-model'
 import { AddonInstallationLogs } from './addon-installation-logs'
 import { isActiveMusicLane, musicCapability, refreshMusicInstallation, useMusicInstallation } from '../../api/music'
 import { MachineSpectator, machineStreamSources, type MachineStreamSource } from './machine-spectator'
@@ -676,7 +676,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
       || addressedDeclaration?.instance_id === selectedInstance.instance_id)
   const selectedSchema = selectedAttached ? actionSchemaOf(selectedInstance?.action_schema) : null
   const offer = workshopOffer(selectedSchema)
-  const advancedSchema = offer ? offer.otherActions : selectedSchema
+  const candidateSchema = offer ? offer.otherActions : selectedSchema
+  const unsupportedConsent = carriesReviewConsent(candidateSchema)
+  const advancedSchema = unsupportedConsent ? null : candidateSchema
   const routesThroughHost = selectedModule?.isWebhookPackage === true ||
     (selectedInstance?.package?.action_tool != null && (selectedModule?.webhookActions.includes(selectedInstance.package.action_tool) ?? false))
   const workshopTarget = !showPast && !routesThroughHost && selectedModule !== null && selectedInstance !== null &&
@@ -851,6 +853,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
   const handleInvokeAction = async (inst: LaneAddonInstanceRow, action: Record<string, unknown>) => {
     if (commandUnavailable || !canWriteWorkspaceContent(authSession.peek()) || !isEpochCurrent(epoch)) return
+    if (unsupportedConsent || isReviewScope(action.confirm)) {
+      setBanner({ kind: 'err', text: '외부 검토와 제출은 질문 작업실에서 범위를 확인한 뒤 의뢰하세요.' })
+      return
+    }
     const scope = workshopOffer(actionSchemaOf(inst.action_schema))?.scope
     if (scope && action.kind === 'abandon'
       && !window.confirm(`${inst.title} · ${String(action.run ?? '')} 작업을 중단하고 실패로 기록할까요?`)) return
@@ -1327,7 +1333,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const previewCatalogEntry = preview !== null && catalog !== null
     ? catalogPackages(catalog).find((entry) => entry.manifest_path === preview.manifest_path) ?? null
     : null
-  const moduleFacts = selectedModule !== null && rack !== null && html`
+  const moduleFacts = !rackError && selectedModule !== null && rack !== null && html`
     <${AddonModuleFacts} module=${selectedModule} rack=${rack} subscriptions=${subscriptions} subscriptionEditing=${subscriptionEditing}
       pendingRun=${selectedDeclaredRun !== null && selectedDeclaredRun !== selectedModule.runId ? selectedDeclaredRun : null} />
   `
@@ -1882,6 +1888,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
           서명은 서버가 맡습니다. 여기서는 직접 발신할 수 없습니다.
         </div>
       `}
+      ${unsupportedConsent && !routesThroughHost && html`<p className="la-notice" role="alert">
+        외부 검토와 제출에 필요한 동의 형식을 읽을 수 없어 직접 실행을 막았습니다. 워커 버전을 확인하세요.
+      </p>`}
       ${!offer && commands}
       ${!settingsFirst && preferences}
       ${!rackError && selectedModule?.installationId && html`

@@ -284,7 +284,7 @@ export function LaneAddonActionForm({ schema, addon = '', workshop = false, unav
     const required = requiredNames(variant!).includes(name)
     const { label, hint, format } = fieldGuide(name, property, translated)
     // buildAction inserts required singletons. An optional singleton must remain a choice.
-    if (required && choices?.length === 1 && guide?.fixed?.key === name) return null
+    if (translated && required && choices?.length === 1 && guide?.fixed?.key === name) return null
     const control = choices
       ? required && choices.length === 1
         ? html`<input name=${name} className="mono" readOnly value=${String(choices[0])} style=${inputStyle} />`
@@ -313,7 +313,9 @@ export function LaneAddonActionForm({ schema, addon = '', workshop = false, unav
           <span>할 일</span>
           <select className="ap-select" data-testid="addon-action-variant" value=${String(variantIndex)}
             onChange=${(e: SyntheticEvent) => { setVariantIndex(Number((e.target as HTMLSelectElement).value)); setDraft({}) }}>
-            ${guides.map((item, i) => html`<option key=${i} value=${String(i)}>${item.title}</option>`)}
+            ${guides.map((item, i) => html`<option key=${i} value=${String(i)}>
+              ${item.title}${item.fixed && !item.translated && item.fixed.fixed !== item.title && ` · ${item.fixed.fixed}`}
+            </option>`)}
           </select>
         </label>
       `}

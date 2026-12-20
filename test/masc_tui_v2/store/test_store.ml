@@ -1863,6 +1863,90 @@ let test_knowledge_and_config_store () =
       Alcotest.(check (option string)) "expected_sha256 carried" (Some "abcsha")
         req.expected_sha256
 
+(* An end the value must stay inside: the share of history kept stays below
+   1.0 and a timeout stays above 0. The settings store refuses those values
+   before the server does, both typed in and stepped onto. *)
+let test_config_float_ends_the_value_stays_inside () =
+  let field ~table ~key ~lower ~upper value : Wire_config.schema_field =
+    {
+      table;
+      key;
+      full_key = table ^ "." ^ key;
+      label = key;
+      env = None;
+      description = None;
+      kind = Wire_config.Field_float { lower; upper };
+      value;
+      default_value = None;
+      provenance = Wire_config.Prov_default;
+      reload_scope = Wire_config.Hot_reload;
+      secret = false;
+      writable = true;
+    }
+  in
+  let keep_ratio =
+    field ~table:"models.m" ~key:"compaction-keep-ratio"
+      ~lower:(Some (Wire_config.Inclusive 0.0))
+      ~upper:(Some (Wire_config.Exclusive 1.0))
+      (Wire_config.Val_float 0.9)
+  in
+  let timeout =
+    field ~table:"providers.p" ~key:"connect-timeout-s"
+      ~lower:(Some (Wire_config.Exclusive 0.0))
+      ~upper:None Wire_config.Val_null
+  in
+  let schema : Wire_config.config_schema =
+    {
+      target = Wire_config.Target_runtime;
+      keeper = None;
+      file_exists = true;
+      file_sha256 = "abcsha";
+      sections =
+        [
+          {
+            id = "models";
+            category = Wire_config.Cat_providers_models;
+            title = "Models";
+            fields = [ keep_ratio ];
+          };
+        ];
+    }
+  in
+  let cfg =
+    Config_store.empty
+    |> Config_store.set_tab Nav.Settings_providers_models
+    |> Config_store.apply_schema ~observed_at:t0 schema
+  in
+  let refused ~delta f =
+    Result.is_error (Config_store.step_field ~delta f cfg)
+  in
+  Alcotest.(check bool) "a step from 0.9 onto 1.0 is refused" true
+    (refused ~delta:1 keep_ratio);
+  Alcotest.(check bool) "a step below an unset timeout's 0 is refused" true
+    (refused ~delta:(-1) timeout);
+  Alcotest.(check bool) "a step up from it stages 0.1" true
+    (match Config_store.step_field ~delta:1 timeout cfg with
+    | Ok (stepped, true) -> (
+        match
+          Config_store.String_map.find_opt timeout.full_key
+            stepped.dirty_fields
+        with
+        | Some (Wire_config.Set_float { value; _ }) ->
+            Float.abs (value -. 0.1) < 1e-6
+        | Some _ | None -> false)
+    | Ok (_, false) | Error _ -> false);
+  let typed raw =
+    match Config_store.begin_edit_selected cfg with
+    | Error e -> Alcotest.fail e
+    | Ok editing ->
+        Config_store.commit_edit_field
+          (Config_store.update_edit_buffer raw editing)
+  in
+  Alcotest.(check bool) "1.0 typed in is refused" true
+    (Result.is_error (typed "1.0"));
+  Alcotest.(check bool) "0.99 typed in is staged" true
+    (Result.is_ok (typed "0.99"))
+
 (* 8. Verifier regressions: P1-3 asks scope, P1-4 tx guards & /btw EOF,
       P1-5 routes & goal confirmation dive, P1-6 overlay keys & blocking gates,
       P2-1 config target isolation & bool toggle, P2-2 mixed-tab selection *)
@@ -29815,6 +29899,8 @@ let () =
       , [
           Alcotest.test_case "knowledge defaults & config strict patch" `Quick
             test_knowledge_and_config_store;
+          Alcotest.test_case "a float end the value stays inside" `Quick
+            test_config_float_ends_the_value_stays_inside;
         ] );
       ( "regressions"
       , [

@@ -75,10 +75,16 @@ type secret_source =
   | Secret_inline_redacted
   | Secret_unset
 
+(** One end of a float range: the value may sit on it, or must stay
+    strictly inside it. *)
+type float_bound = Shared_types.Config_field_kind.bound =
+  | Inclusive of float
+  | Exclusive of float
+
 type field_kind =
   | Field_bool
   | Field_int of { min : int option; max : int option }
-  | Field_float of { min : float option; max : float option }
+  | Field_float of { lower : float_bound option; upper : float_bound option }
   | Field_string  (** One line of text. A line break is not part of the value. *)
   | Field_text  (** Text of any number of lines. Line breaks are part of the value. *)
   | Field_enum of string list

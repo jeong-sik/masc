@@ -646,6 +646,23 @@ let test_provider_model_and_binding_numbers_carry_their_unit () =
       "a share of the history kept stays below the whole"
       (Some "1.0")
       (bound "max_exclusive" "models.m.compaction-keep-ratio");
+    (* The TUI form reads the same ends, so it refuses 0 and 1.0 itself. *)
+    let decoded_kind full_key =
+      match Wc.decode_config_schema schema with
+      | Error msg -> Alcotest.fail ("runtime schema decode failed: " ^ msg)
+      | Ok decoded ->
+        List.concat_map (fun (s : Wc.schema_section) -> s.fields) decoded.sections
+        |> List.find_map (fun (f : Wc.schema_field) ->
+          if String.equal f.full_key full_key then Some f.kind else None)
+    in
+    Alcotest.(check bool) "the TUI reads a connect timeout as above zero" true
+      (decoded_kind "providers.p.connect-timeout-s"
+       = Some (Wc.Field_float { lower = Some (Wc.Exclusive 0.0); upper = None }));
+    Alcotest.(check bool) "and the share kept as below the whole" true
+      (decoded_kind "models.m.compaction-keep-ratio"
+       = Some
+           (Wc.Field_float
+              { lower = Some (Wc.Inclusive 0.0); upper = Some (Wc.Exclusive 1.0) }));
     (* The word match takes any key with "token" in it for a secret; a
        declared number is a count of tokens, shown as it is. *)
     let member_of name full_key =

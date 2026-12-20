@@ -172,10 +172,14 @@ type secret_source =
   | Secret_inline_redacted
   | Secret_unset
 
+type float_bound = Shared_types.Config_field_kind.bound =
+  | Inclusive of float
+  | Exclusive of float
+
 type field_kind =
   | Field_bool
   | Field_int of { min : int option; max : int option }
-  | Field_float of { min : float option; max : float option }
+  | Field_float of { lower : float_bound option; upper : float_bound option }
   | Field_string
   | Field_text
   | Field_enum of string list
@@ -278,11 +282,26 @@ let decode_float_range json =
   | Error _ as err -> err
   | Ok None -> Ok (None, None)
   | Ok (Some r) ->
-      let* min_inc = optional_finite_float r "min_inclusive" in
-      let* min_exc = optional_finite_float r "min_exclusive" in
-      let min_v = match min_inc with Some _ as v -> v | None -> min_exc in
-      let* max_v = optional_finite_float r "max_inclusive" in
-      Ok (min_v, max_v)
+      (* The server names each end twice and fills at most one of the pair. *)
+      let end_of ~inclusive_key ~exclusive_key =
+        let* on = optional_finite_float r inclusive_key in
+        let* inside = optional_finite_float r exclusive_key in
+        match (on, inside) with
+        | Some v, None -> Ok (Some (Inclusive v))
+        | None, Some v -> Ok (Some (Exclusive v))
+        | None, None -> Ok None
+        | Some _, Some _ ->
+            Error
+              (Printf.sprintf "float range fills both %s and %s" inclusive_key
+                 exclusive_key)
+      in
+      let* lower =
+        end_of ~inclusive_key:"min_inclusive" ~exclusive_key:"min_exclusive"
+      in
+      let* upper =
+        end_of ~inclusive_key:"max_inclusive" ~exclusive_key:"max_exclusive"
+      in
+      Ok (lower, upper)
 
 let decode_field_kind json =
   let* type_str = required_nonblank_string json "type" in
@@ -292,8 +311,8 @@ let decode_field_kind json =
       let* min, max = decode_int_range json in
       Ok (Field_int { min; max })
   | "float" ->
-      let* min, max = decode_float_range json in
-      Ok (Field_float { min; max })
+      let* lower, upper = decode_float_range json in
+      Ok (Field_float { lower; upper })
   | "string" -> Ok Field_string
   | "text" -> Ok Field_text
   (* A runtime or lane id is picked here as one of the listed values. *)

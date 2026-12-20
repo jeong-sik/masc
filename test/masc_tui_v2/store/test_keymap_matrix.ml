@@ -3439,7 +3439,12 @@ let mk_keeper_rich_schema ~keeper : Wire_config.config_schema =
           fields =
             [
               mk_f ~table:"runtime" ~key:"temperature" ~label:"Temperature"
-                ~kind:(Wire_config.Field_float { min = Some 0.0; max = Some 1.0 })
+                ~kind:
+                  (Wire_config.Field_float
+                     {
+                       lower = Some (Wire_config.Inclusive 0.0);
+                       upper = Some (Wire_config.Inclusive 1.0);
+                     })
                 ~value:(Wire_config.Val_float 0.5) ();
               mk_f ~table:"runtime" ~key:"tags" ~label:"Tags"
                 ~kind:Wire_config.Field_string_list

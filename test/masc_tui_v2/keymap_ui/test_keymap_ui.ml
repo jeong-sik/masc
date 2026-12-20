@@ -946,6 +946,26 @@ let test_form_secret_and_validation () =
   let st_bad = Form.set_value ~key:"server.port" (Form.int_val 80) st0 in
   let _, ok_bad = Form.validate_all st_bad in
   Alcotest.(check bool) "port 80 rejected by Int_range" false ok_bad;
+  (* A share kept may be 0 but stays below the whole. *)
+  let keep_ratio_ok value =
+    let field =
+      Form.make_field ~key:"models.m.compaction-keep-ratio"
+        ~label:(Say.make ~ko:"남길 비율" ~en:"Keep ratio")
+        ~validators:
+          [
+            Form.Float_range
+              {
+                lower = Some (Shared_types.Config_field_kind.Inclusive 0.0);
+                upper = Some (Shared_types.Config_field_kind.Exclusive 1.0);
+              };
+          ]
+        (Form.float_val value)
+    in
+    snd (Form.validate_all (Form.create [ field ]))
+  in
+  Alcotest.(check bool) "keep ratio 0 is taken" true (keep_ratio_ok 0.0);
+  Alcotest.(check bool) "keep ratio 0.99 is taken" true (keep_ratio_ok 0.99);
+  Alcotest.(check bool) "keep ratio 1.0 is refused" false (keep_ratio_ok 1.0);
   (* Valid update + secret update -> diff preview redacts secret *)
   let st_good =
     st0

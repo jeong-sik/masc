@@ -227,9 +227,6 @@ val keeper_sandbox_for :
 val keeper_sandbox_read_for : keeper:string -> t -> keeper_sandbox_read
 val keeper_sandbox_detail :
   keeper_sandbox_read -> (Wire_infra.keeper_sandbox_response * Clock.Mono.t) option
-val keeper_sandbox_notice_rows :
-  has_displayed_rows:bool -> keeper_sandbox_read -> int
-(** Rows reserved for the read status and optional source or error detail. *)
 
 val set_keeper_sandbox :
   keeper:string ->

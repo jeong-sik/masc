@@ -29,6 +29,7 @@ val reread_personal_memory : Model.t -> Model.t * Cmd.t list
 val verification_requests_read : Work_store.t -> Cmd.get_request
 val verification_rocq_read : Work_store.t -> Cmd.get_request
 
+val sandbox_selection_changed : before:Model.t -> Model.t -> bool
 val sandbox_detail_fetch : ?keeper:string -> Model.t -> Cmd.t list
 (** The named read due for the Sandbox view, or a missing roster if Infra
     has no fleet route. Supplying [keeper] limits the read to that Keeper. *)

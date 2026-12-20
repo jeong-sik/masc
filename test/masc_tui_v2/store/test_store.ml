@@ -10905,15 +10905,24 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
     (Some "alpha") (filtered_name after_observation "docker");
   Alcotest.(check (option string)) "filter excludes the superseded profile"
     None (filtered_name after_observation "microvm");
-  let moved, _ =
-    detail in_flight
-      (Wire_infra.Keeper_sandbox_found
+  let ssh_detail =
+    Wire_infra.Keeper_sandbox_found
         { keeper = "alpha"; probe_state = Some (Wire_infra.Probe_fresh 20.);
           sandbox = Wire_infra.Sandbox_ssh_unbound
             { keeper = "alpha"; backend = "remote_ssh"; remote_endpoint = Some "lab-a";
               binding_state = Masc_tui_protocol.Sandboxes_graphql_t.Sb_endpoint_unknown;
-              metrics_24h = row.metrics_24h } })
+              metrics_24h = row.metrics_24h } }
   in
+  let moved, _ = detail in_flight ssh_detail in
+  let alpha_first, _ = reply ~now:t0 base [ "alpha"; "beta" ] in
+  let _, commands = Update_nav.set_active_filter_query "beta" alpha_first in
+  Alcotest.(check (list string)) "filter change follows the new selection"
+    [ "beta" ] (named_reads commands);
+  let docker_view, commands = Update_nav.set_active_filter_query "docker" alpha_first in
+  Alcotest.(check (list string)) "selection already pending" [] (named_reads commands);
+  let _, commands = detail docker_view ssh_detail in
+  Alcotest.(check (list string)) "late detail changing filtered membership follows the new selection"
+    [ "beta" ] (named_reads commands);
   List.iter (fun query ->
     Alcotest.(check (option string)) "filter follows the latest measured assignment"
       (Some "alpha") (filtered_name moved query))
@@ -10925,6 +10934,31 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
           | Some _ | None -> false);
   Alcotest.(check bool) "the old inventory backend cannot select the changed Keeper"
     true (filtered_name moved "docker" <> Some "alpha");
+  let errored = Wire_infra.Probe_error { measured_at_unix = 20.; detail = "probe failed" } in
+  let stale_fleet = { snapshot with probe_state = errored } in
+  let current, _ = detail in_flight same_assignment in
+  let failed_after, _ = report ~now:t2 current stale_fleet in
+  let failed_before, _ = report ~now:t1 in_flight stale_fleet in
+  let failed_late, _ = detail failed_before same_assignment in
+  let named_failed, _ =
+    detail listed
+      (Wire_infra.Keeper_sandbox_found
+        { keeper = "alpha"; probe_state = Some errored; sandbox = Wire_infra.Sandbox_docker row })
+  in
+  let retained (m : Model.t) =
+    match Infra_store.observed_sandbox_row ~keeper:"alpha" m.infra with
+    | Some (Infra_store.Retained _) -> true
+    | Some _ | None -> false
+  in
+  List.iter (fun m ->
+    Alcotest.(check bool) "a probe error at the retained timestamp stays historical" true
+      (retained m)) [ failed_after; failed_late; named_failed ];
+  let later, _ = detail failed_after
+    (Wire_infra.Keeper_sandbox_found
+      { keeper = "alpha"; probe_state = Some (Wire_infra.Probe_fresh 40.);
+        sandbox = Wire_infra.Sandbox_docker row }) in
+  Alcotest.(check bool) "a later measurement supersedes the old probe error" false
+    (retained later);
   let not_found = Wire_infra.Keeper_sandbox_not_found { keeper = "alpha"; message = "old" } in
   let _, asks = detail newer not_found in
   Alcotest.(check (list string)) "an older absence races a newer identical fleet"

@@ -217,6 +217,12 @@ let draw_sandbox_inspector_body ~row ?(scroll = 0) ~(layout : Inspection.layout)
       | Reachability reachability ->
           let r_style, r_txt =
             match reachability with
+            | Wire_infra.Ssh_reachable { rtt_ms; _ }
+              when (match row with Infra_store.Retained _ -> true
+                                | Infra_store.Reported _ | Infra_store.Declared _ -> false) ->
+                ( H.status_style ~theme Theme.Status_historical
+                , Printf.sprintf "previous · %s"
+                    (Format_val.format_value Format_val.Milliseconds rtt_ms) )
             | Wire_infra.Ssh_reachable { rtt_ms; _ } ->
                 ( H.status_style ~theme Theme.Status_ok
                 , Printf.sprintf "%s reachable · %s"
@@ -468,10 +474,9 @@ let draw_sandbox_inspector ?(scroll = 0) ~grid ~cache ~(rect : Rect.t)
     | None -> None
     | Some selected ->
         let keeper = Infra_store.sandbox_row_keeper selected in
-        let read = Infra_store.keeper_sandbox_read_for ~keeper inf in
         match Infra_store.resolve_sandbox ~keeper inf with
-        | Some (_, source) -> Some (selected, read, source)
-        | None -> Some (selected, read, Some Infra_store.Keeper_roster)
+        | Some (_, source) -> Some (selected, keeper, source)
+        | None -> Some (selected, keeper, Some Infra_store.Keeper_roster)
   in
   let subtitle =
     match (resolved_entry_opt, inf.sandbox_target) with
@@ -526,18 +531,18 @@ let draw_sandbox_inspector ?(scroll = 0) ~grid ~cache ~(rect : Rect.t)
         | Infra_store.Target_keeper _,
           (Observed.Loading _ | Observed.Absent | Observed.Unreported | Observed.Failed _) ->
             H.draw_observed_placeholder ~grid ~rect ~theme ~lang obs)
-    | Some (Infra_store.Declared { profile; _ }, read, fallback) ->
+    | Some (Infra_store.Declared { profile; _ }, keeper, fallback) ->
         let rect = H.pad_content ~bp inner in
-        let notice_h = U.draw_sandbox_detail_notice grid ~rect ~theme ~lang ~read ~fallback in
+        let notice_h = U.draw_sandbox_detail_notice grid ~rect ~theme ~lang ~keeper ~infra:inf ~fallback in
         let _, rect = Rect.split_v rect ~top_h:notice_h in
         let profile = Wire_fleet.sandbox_profile_label profile in
         H.draw_empty_notice ~grid ~rect ~theme
           (Say.resolve lang (Say.make
              ~ko:("등록 프로필 · " ^ profile) ~en:("Declared profile · " ^ profile)))
-    | Some (((Infra_store.Reported entry | Infra_store.Retained entry) as row), read, fallback) ->
+    | Some (((Infra_store.Reported entry | Infra_store.Retained entry) as row), keeper, fallback) ->
         let notice_h =
           U.draw_sandbox_detail_notice grid ~rect:(H.pad_content ~bp inner)
-            ~theme ~lang ~read ~fallback
+            ~theme ~lang ~keeper ~infra:inf ~fallback
         in
         let _, inner = Rect.split_v inner ~top_h:notice_h in
         if inf.show_raw_json then

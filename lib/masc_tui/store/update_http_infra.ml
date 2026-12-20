@@ -126,7 +126,9 @@ let keeper_sandbox ~now
     | Error err -> failed err
   in
   let followup =
-    if Infra_store.sandbox_read_changed read && Epoch.equal m.epoch settled.epoch then
+    if View_fetches.sandbox_selection_changed ~before:m settled then
+      View_fetches.sandbox_detail_fetch settled
+    else if Infra_store.sandbox_read_changed read && Epoch.equal m.epoch settled.epoch then
       View_fetches.sandbox_detail_fetch ~keeper settled
     else []
   in

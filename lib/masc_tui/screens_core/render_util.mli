@@ -33,15 +33,14 @@ val sandbox_status : Infra_store.sandbox_row -> sandbox_status
 
 val sandbox_socket : Wire_infra.socket_status -> Glyph.t * Theme.status_token * string
 
-type sandbox_fallback_source = Infra_store.sandbox_fallback_source = Fleet_snapshot | Keeper_roster
-
 val draw_sandbox_detail_notice :
   Cell_grid.t ->
   rect:Rect.t ->
   theme:Theme.t ->
   lang:Say.lang ->
-  read:Infra_store.keeper_sandbox_read ->
-  fallback:sandbox_fallback_source option ->
+  keeper:string ->
+  infra:Infra_store.t ->
+  fallback:Infra_store.sandbox_fallback_source option ->
   int
 (** Draw the named read's status and the provenance of the displayed rows at
     the top of [rect]. Returns the number of body rows consumed. *)

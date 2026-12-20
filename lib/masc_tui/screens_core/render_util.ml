@@ -76,66 +76,11 @@ let sandbox_socket = function
   | Wire_infra.Socket_non_socket _ -> Glyph.Warning_triangle, Theme.Status_attention, "non-socket"
   | Wire_infra.Socket_unreadable _ -> Glyph.Live_failing, Theme.Status_critical, "unreadable"
 
-type sandbox_fallback_source = Infra_store.sandbox_fallback_source = Fleet_snapshot | Keeper_roster
-
-let draw_sandbox_detail_notice grid ~(rect : Rect.t) ~theme ~lang
-    ~(read : Infra_store.keeper_sandbox_read) ~fallback =
-  let source =
-    match fallback with
-    | Some Fleet_snapshot -> [ Say.make ~ko:"플릿 스냅샷" ~en:"Fleet snapshot" ]
-    | Some Keeper_roster -> [ Say.make ~ko:"키퍼 목록 기반" ~en:"From Keeper roster" ]
-    | None ->
-        if Option.is_some (Infra_store.keeper_sandbox_detail read) then
-          [ Say.make ~ko:"마지막 상세 관측" ~en:"Last detail observed" ]
-        else []
-  in
-  let notice tone label details =
-    let body =
-      match source @ details with
-      | [] -> []
-      | items -> [ (Say.concat ~sep:" · " items, tone) ]
-    in
-    (label, tone) :: body
-  in
-  let retry label =
-    Say.concat ~sep:" · " [ label; Say.make ~ko:"[r] 재시도" ~en:"[r] Retry" ]
-  in
-  let rows =
-    match read.pending, read.observation with
-    | Some _, _ | None, Observed.Loading _ ->
-        notice Theme.Status_active
-          (Say.make ~ko:"상세 조회 중…" ~en:"Reading detail…") []
-    | None, Observed.Absent ->
-        notice Theme.Status_historical
-          (retry (Say.make ~ko:"상세 없음" ~en:"No detail")) []
-    | None, Observed.Unreported ->
-        notice Theme.Status_historical
-          (Say.make ~ko:"상세 조회 전" ~en:"Detail awaits a read") []
-    | None, Observed.Failed failure ->
-        (match Observed.refusal_notice failure with
-         | Some label -> notice Theme.Status_attention label []
-         | None ->
-             notice Theme.Status_critical
-               (retry (Say.make ~ko:"상세 조회 실패" ~en:"Detail read failed"))
-               [ Say.literal failure.reason ])
-    | None, Observed.Value { freshness = Observed.Stale; reading; _ } ->
-        let refusal =
-          match reading with
-          | Observed.Read_failed failure -> Observed.refusal_notice failure
-          | Observed.Idle | Observed.Reading _ -> None
-        in
-        (match refusal with
-         | Some label -> [ (label, Theme.Status_attention) ]
-         | None ->
-             [ (Say.make ~ko:"마지막 상세 관측" ~en:"Last detail observed", Theme.Status_historical) ])
-    | None, Observed.Value { freshness = Observed.Fresh; _ } -> []
-  in
+let draw_sandbox_detail_notice grid ~(rect : Rect.t) ~theme ~lang ~keeper ~infra ~fallback =
   if Rect.is_empty rect then 0
   else
-    let height =
-      Int.min rect.h
-        (Infra_store.keeper_sandbox_notice_rows ~has_displayed_rows:(source <> []) read)
-    in
+    let rows = Sandbox_inspection.notices ~keeper ~fallback infra in
+    let height = Int.min rect.h (List.length rows) in
     let bg = Color.of_rgb theme.Theme.surface_1 in
     List.iteri
       (fun i (label, tone) ->

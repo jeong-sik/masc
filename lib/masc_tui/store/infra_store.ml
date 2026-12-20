@@ -356,7 +356,9 @@ let fleet_sandbox_for ~keeper t = Option.map snd (indexed_sandbox ~keeper t)
 
 let reported_search_haystack = function
   | Wire_infra.Sandbox_microvm g -> g.keeper ^ " " ^ g.guest_name ^ " " ^ g.backend
-  | Wire_infra.Sandbox_ssh_keeper { pool = p; session = ks } -> ks.keeper ^ " " ^ p.pool_name ^ " " ^ p.host ^ " ssh"
+  | Wire_infra.Sandbox_ssh_keeper { pool = p; session = ks } ->
+      String.concat " " [ks.keeper; p.pool_name; p.host; p.unix_user;
+                         Wire_fleet.sandbox_profile_label Profile_remote_ssh]
   | Wire_infra.Sandbox_ssh_unbound u ->
       String.concat " " [u.keeper; u.backend; "ssh"; Wire_infra.ssh_binding_name u.binding_state;
                          Option.value ~default:"" u.remote_endpoint]
@@ -407,11 +409,20 @@ let named_observation ~keeper t =
           match reply.probe_state, Observed.to_option t.sandboxes with
           | Some probe, Some inventory
             when measured_at probe < measured_at inventory.snapshot.probe_state -> None
-          | (Some _ | None), (Some _ | None) ->
+          | probe, inventory ->
+              (* A failed refresh retains the last successful timestamp.
+                 The same probe can have been fresh at the other route. *)
+              let shared_failure =
+                match probe, inventory with
+                | Some named, Some list ->
+                    let fleet = list.snapshot.probe_state in
+                    Float.equal (measured_at named) (measured_at fleet) && previous_probe fleet
+                | None, _ | Some _, None -> false
+              in
               let current =
                 match read.pending, read.observation with
                 | None, Observed.Value { freshness = Observed.Fresh; _ } ->
-                    not (Option.exists previous_probe reply.probe_state)
+                    not (shared_failure || Option.exists previous_probe probe)
                 | Some _, _ | None, (Observed.Absent | Observed.Unreported | Observed.Loading _
                   | Observed.Failed _ | Observed.Value { freshness = Observed.Stale; _ }) -> false
               in
@@ -582,14 +593,6 @@ let apply_sandboxes ~observed_at sandboxes t =
   let keeper_sandboxes = String_map.mapi reconcile t.keeper_sandboxes in
   let sandboxes = Observed.settle (Observed.answer ~observed_at inventory) t.sandboxes in
   align_sandbox_target ~view:(inventory_view inventory) { t with sandboxes; keeper_sandboxes }
-
-let keeper_sandbox_notice_rows ~has_displayed_rows read =
-  match read.pending, read.observation with
-  | None, Observed.Value { freshness = Observed.Fresh; _ } -> 0
-  | None, Observed.Value { freshness = Observed.Stale; _ } -> 1
-  | None, Observed.Failed _ -> 2
-  | Some _, _ | None, (Observed.Loading _ | Observed.Absent | Observed.Unreported) ->
-      if has_displayed_rows then 2 else 1
 
 let update_keeper_sandbox_read ~keeper read t =
   { t with keeper_sandboxes = String_map.add keeper read t.keeper_sandboxes }

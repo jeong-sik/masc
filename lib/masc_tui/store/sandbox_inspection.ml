@@ -178,3 +178,67 @@ let json_lines detail =
             :: attributes detail @ [ "metrics_24h", json_of_metrics (metrics detail) ])
   in
   Masc_tui_ui.Json_tree.flatten ~max_depth:5 ~redact_secrets:true json
+
+
+let retained ~keeper t =
+  match Infra_store.observed_sandbox_row ~keeper t with
+  | Some (Infra_store.Retained _) -> true
+  | Some (Infra_store.Reported _ | Infra_store.Declared _) | None -> false
+
+let notices ~keeper ~fallback t =
+  let read = Infra_store.keeper_sandbox_read_for ~keeper t in
+  let source =
+    match fallback with
+    | Some Infra_store.Fleet_snapshot -> [ Say.make ~ko:"플릿 스냅샷" ~en:"Fleet snapshot" ]
+    | Some Infra_store.Keeper_roster -> [ Say.make ~ko:"키퍼 목록 기반" ~en:"From Keeper roster" ]
+    | None ->
+        if Option.is_some (Infra_store.keeper_sandbox_detail read) then
+          [ Say.make ~ko:"마지막 상세 관측" ~en:"Last detail observed" ]
+        else []
+  in
+  let notice tone label details =
+    let body =
+      match source @ details with
+      | [] -> []
+      | items -> [ (Say.concat ~sep:" · " items, tone) ]
+    in
+    (label, tone) :: body
+  in
+  let retry label =
+    Say.concat ~sep:" · " [ label; Say.make ~ko:"[r] 재시도" ~en:"[r] Retry" ]
+  in
+  let rows =
+    match read.pending, read.observation with
+    | Some _, _ | None, Observed.Loading _ ->
+        notice Theme.Status_active
+          (Say.make ~ko:"상세 조회 중…" ~en:"Reading detail…") []
+    | None, Observed.Absent ->
+        notice Theme.Status_historical
+          (retry (Say.make ~ko:"상세 없음" ~en:"No detail")) []
+    | None, Observed.Unreported ->
+        notice Theme.Status_historical
+          (Say.make ~ko:"상세 조회 전" ~en:"Detail awaits a read") []
+    | None, Observed.Failed failure ->
+        (match Observed.refusal_notice failure with
+         | Some label -> notice Theme.Status_attention label []
+         | None ->
+             notice Theme.Status_critical
+               (retry (Say.make ~ko:"상세 조회 실패" ~en:"Detail read failed"))
+               [ Say.literal failure.reason ])
+    | None, Observed.Value { freshness = Observed.Stale; reading; _ } ->
+        let refusal =
+          match reading with
+          | Observed.Read_failed failure -> Observed.refusal_notice failure
+          | Observed.Idle | Observed.Reading _ -> None
+        in
+        (match refusal with
+         | Some label -> [ (label, Theme.Status_attention) ]
+         | None ->
+             [ (Say.make ~ko:"마지막 상세 관측" ~en:"Last detail observed", Theme.Status_historical) ])
+    | None, Observed.Value { freshness = Observed.Fresh; _ } ->
+        if retained ~keeper t then
+          [ Say.make ~ko:"이전 관측" ~en:"Previous measurement", Theme.Status_historical ]
+        else []
+
+  in
+  rows

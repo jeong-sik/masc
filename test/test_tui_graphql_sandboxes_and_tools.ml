@@ -149,13 +149,13 @@ let test_sandboxes_live_roundtrip () =
          (List.exists
             (fun (u : Wire_infra.ssh_unbound_keeper) ->
               String.equal u.keeper "ssh-drifter"
-              && String.equal u.binding_state "unbound")
+              && u.binding_state = Masc_tui_protocol.Sandboxes_graphql_t.Sb_unbound)
             snap.ssh_unbound_keepers);
        Alcotest.(check bool) "endpoint_unknown ssh keeper present" true
          (List.exists
             (fun (u : Wire_infra.ssh_unbound_keeper) ->
               String.equal u.keeper "ssh-unknown-ep"
-              && String.equal u.binding_state "endpoint_unknown")
+              && u.binding_state = Masc_tui_protocol.Sandboxes_graphql_t.Sb_endpoint_unknown)
             snap.ssh_unbound_keepers)
    | Wire_infra.Sandboxes_fleet_pending | Wire_infra.Sandboxes_fleet_unavailable _ ->
        Alcotest.fail "expected Sandboxes_fleet_ready");
@@ -224,7 +224,7 @@ let test_failed_ssh_catalog () =
   in
   List.iter (fun (name, binding, endpoint) ->
     let row = List.find (fun (r : Wire_infra.ssh_unbound_keeper) -> r.keeper = name) rows in
-    Alcotest.(check string) "reason" binding row.binding_state;
+    Alcotest.(check string) "reason" binding (Wire_infra.ssh_binding_name row.binding_state);
     Alcotest.(check (option string)) "original assignment" endpoint row.remote_endpoint;
     let detail = exec_get_path ~config ~authz_state
         (Wire_infra.infra_sandbox_keeper_path ~keeper:name) in
@@ -282,7 +282,7 @@ let test_keeper_sandbox_live_roundtrip () =
    | Wire_infra.Keeper_sandbox_found
        { keeper = "ssh-drifter"; sandbox = Wire_infra.Sandbox_ssh_unbound u; _ } ->
        Alcotest.(check string) "unbound keeper name" "ssh-drifter" u.keeper;
-       Alcotest.(check string) "unbound binding state" "unbound" u.binding_state
+       Alcotest.(check string) "unbound binding state" "unbound" (Wire_infra.ssh_binding_name u.binding_state)
    | Wire_infra.Keeper_sandbox_found _ | Wire_infra.Keeper_sandbox_pending _
    | Wire_infra.Keeper_sandbox_not_found _
    | Wire_infra.Keeper_sandbox_invalid_name _

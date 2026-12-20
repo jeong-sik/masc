@@ -80,11 +80,27 @@ type tool_metrics_24h = {
   failure_classes : tool_failure_breakdown;
 }
 
+type guest_presence = Sandboxes_graphql_t.sandbox_guest_presence
+type ssh_binding_state = Sandboxes_graphql_t.sandbox_ssh_binding_state
+
+let guest_presence_name = function
+  | Sandboxes_graphql_t.Gp_probe_pending -> "probe_pending"
+  | Sandboxes_graphql_t.Gp_running -> "running"
+  | Sandboxes_graphql_t.Gp_stopped -> "stopped"
+  | Sandboxes_graphql_t.Gp_present -> "present"
+  | Sandboxes_graphql_t.Gp_absent -> "absent"
+  | Sandboxes_graphql_t.Gp_unavailable -> "unavailable"
+
+let ssh_binding_name = function
+  | Sandboxes_graphql_t.Sb_unbound -> "unbound"
+  | Sandboxes_graphql_t.Sb_endpoint_unknown -> "endpoint_unknown"
+  | Sandboxes_graphql_t.Sb_catalog_unavailable -> "catalog_unavailable"
+
 type microvm_guest = {
   keeper : string;
   backend : string;
   guest_name : string;
-  presence : string;
+  presence : guest_presence;
   agent_socket : socket_status;
   shim_parity : shim_parity;
   network_mode : sandbox_network_mode;
@@ -130,7 +146,7 @@ type ssh_pool = {
 type ssh_unbound_keeper = {
   keeper : string;
   backend : string;
-  binding_state : string;
+  binding_state : ssh_binding_state;
   remote_endpoint : string option;
   metrics_24h : tool_metrics_24h;
 }
@@ -541,19 +557,6 @@ module Sandbox = struct
     | G.Nm_none -> Net_none
     | G.Nm_policy -> Net_policy
 
-  let map_presence = function
-    | G.Gp_probe_pending -> "probe_pending"
-    | G.Gp_running -> "running"
-    | G.Gp_stopped -> "stopped"
-    | G.Gp_present -> "present"
-    | G.Gp_absent -> "absent"
-    | G.Gp_unavailable -> "unavailable"
-
-  let map_binding_state = function
-    | G.Sb_unbound -> "unbound"
-    | G.Sb_endpoint_unknown -> "endpoint_unknown"
-    | G.Sb_catalog_unavailable -> "catalog_unavailable"
-
   let map_process_status = function
     | G.Ps_exited -> "exited"
     | G.Ps_signaled -> "signaled"
@@ -663,7 +666,7 @@ module Sandbox = struct
         keeper;
         backend;
         guest_name;
-        presence = map_presence g.presence;
+        presence = g.presence;
         agent_socket;
         shim_parity;
         network_mode = map_network_mode g.mg_network_mode;
@@ -760,7 +763,7 @@ module Sandbox = struct
       {
         keeper;
         backend;
-        binding_state = map_binding_state u.binding_state;
+        binding_state = u.binding_state;
         remote_endpoint = sb_nonblank_opt u.remote_endpoint;
         metrics_24h;
       }
@@ -2442,17 +2445,6 @@ let decode_repository_observation json =
         None
   in
   Ok { repo_id; git_status; sync_currency }
-
-type guest_presence =
-  | Presence_running
-  | Presence_unobserved
-  | Presence_other of string
-
-let classify_guest_presence raw =
-  match String.lowercase_ascii (String.trim raw) with
-  | "running" -> Presence_running
-  | "unobserved" -> Presence_unobserved
-  | _ -> Presence_other raw
 
 type pr_entry_state =
   | Pr_entry_read

@@ -18,6 +18,21 @@ val display_target_keeper_of_model : Model.t -> string
 
 val composer_state_of_model : Model.t -> Composer.state
 
+type sandbox_status = {
+  tag : string;
+  backend : string;
+  label : string;
+  state : string;
+  glyph : Glyph.t option;
+  tone : Theme.status_token;
+}
+
+val sandbox_status : Infra_store.sandbox_row -> sandbox_status
+(** State describes guest presence, SSH reachability or a declaration.
+    Neither a socket path nor a configured container implies liveness. *)
+
+val sandbox_socket : Wire_infra.socket_status -> Glyph.t * Theme.status_token * string
+
 type sandbox_fallback_source = Infra_store.sandbox_fallback_source = Fleet_snapshot | Keeper_roster
 
 val draw_sandbox_detail_notice :

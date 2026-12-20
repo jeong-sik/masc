@@ -925,7 +925,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
             keeper = "alpha";
             backend = "apple_container";
             guest_name = "vm-alpha";
-            presence = "running";
+            presence = Masc_tui_protocol.Sandboxes_graphql_t.Gp_running;
             agent_socket =
               Wire_infra.Socket_present { path_basename = Some "agent.sock" };
             shim_parity = Wire_infra.Shim_matched "aaa";

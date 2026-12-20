@@ -129,11 +129,17 @@ type tool_metrics_24h = {
   failure_classes : tool_failure_breakdown;
 }
 
+type guest_presence = Sandboxes_graphql_t.sandbox_guest_presence
+type ssh_binding_state = Sandboxes_graphql_t.sandbox_ssh_binding_state
+
+val guest_presence_name : guest_presence -> string
+val ssh_binding_name : ssh_binding_state -> string
+
 type microvm_guest = {
   keeper : string;
   backend : string;
   guest_name : string;
-  presence : string;
+  presence : guest_presence;
   agent_socket : socket_status;
   shim_parity : shim_parity;
   network_mode : sandbox_network_mode;
@@ -179,7 +185,7 @@ type ssh_pool = {
 type ssh_unbound_keeper = {
   keeper : string;
   backend : string;
-  binding_state : string;
+  binding_state : ssh_binding_state;
   remote_endpoint : string option;
   metrics_24h : tool_metrics_24h;
 }
@@ -742,13 +748,6 @@ type repository_observation = {
 
 val decode_repository_observation :
   Yojson.Safe.t -> (repository_observation, string) result
-
-type guest_presence =
-  | Presence_running
-  | Presence_unobserved
-  | Presence_other of string
-
-val classify_guest_presence : string -> guest_presence
 
 type pr_entry_state =
   | Pr_entry_read

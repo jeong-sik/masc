@@ -443,82 +443,25 @@ let turn_lane_label = function
   | Wire_fleet.Lane_maintenance -> Say.make ~ko:"점검" ~en:"maint"
   | Wire_fleet.Lane_internal -> Say.make ~ko:"내부" ~en:"internal"
 
-type resolved_sandbox =
-  | Sandbox_vm of Theme.status_token
-  | Sandbox_ssh of Theme.status_token
-  | Sandbox_ssh_unbound of string * Theme.status_token
-  | Sandbox_docker of Theme.status_token
-  | Sandbox_other of string * Theme.status_token
-  | Sandbox_none
+let keeper_sandbox_status ~model:(m : Model.t) ~select name =
+  let row = match Infra_store.resolve_sandbox ~keeper:name m.infra with
+    | Some (entry, _) -> Some (Infra_store.Reported entry)
+    | None ->
+        Option.map
+          (fun profile -> Infra_store.Declared { keeper = name; profile })
+          (Fleet_store.sandbox_profile_of ~keeper:name m.fleet)
+  in
+  match row with
+  | None -> Glyph.to_utf8 Glyph.Missing_absent, Theme.Status_historical
+  | Some row ->
+      let status = Masc_tui_screens_core.Render_util.sandbox_status row in
+      select status, status.tone
 
-let resolve_infra_sandbox (infra : Infra_store.t) name =
-  match Infra_store.fleet_sandbox_for ~keeper:name infra with
-  | None -> Sandbox_none
-  | Some (Wire_infra.Sandbox_microvm g) ->
-      let tone =
-        match (g.agent_socket, g.volume) with
-        | Wire_infra.Socket_present _, Wire_infra.Volume_declared _ ->
-            Theme.Status_ok
-        | ( ( Wire_infra.Socket_absent _
-            | Wire_infra.Socket_non_socket _
-            | Wire_infra.Socket_unreadable _ )
-          , (Wire_infra.Volume_declared _ | Wire_infra.Volume_invalid _) )
-        | Wire_infra.Socket_present _, Wire_infra.Volume_invalid _ ->
-            Theme.Status_attention
-      in
-      Sandbox_vm tone
-  | Some (Wire_infra.Sandbox_ssh_keeper { pool; _ }) ->
-      let tone =
-        match pool.reachability with
-        | Wire_infra.Ssh_reachable _ -> Theme.Status_ok
-        | Wire_infra.Ssh_probe_pending -> Theme.Status_active
-        | Wire_infra.Ssh_unreachable _ -> Theme.Status_critical
-      in
-      Sandbox_ssh tone
-  | Some (Wire_infra.Sandbox_ssh_unbound u) ->
-      Sandbox_ssh_unbound (u.binding_state, Theme.Status_attention)
-  | Some (Wire_infra.Sandbox_docker _) -> Sandbox_docker Theme.Status_active
+let keeper_sandbox_tag ~model name =
+  keeper_sandbox_status ~model ~select:(fun s -> s.tag) name
 
-let resolve_keeper_sandbox ~(model : Model.t) name =
-  match resolve_infra_sandbox model.infra name with
-  | ( Sandbox_vm _
-    | Sandbox_ssh _
-    | Sandbox_ssh_unbound _
-    | Sandbox_docker _
-    | Sandbox_other _ ) as found ->
-      found
-  | Sandbox_none -> (
-      match Fleet_store.sandbox_profile_of ~keeper:name model.fleet with
-      | Some Wire_fleet.Profile_microvm -> Sandbox_vm Theme.Status_ok
-      | Some Wire_fleet.Profile_remote_ssh -> Sandbox_ssh Theme.Status_ok
-      | Some Wire_fleet.Profile_docker -> Sandbox_docker Theme.Status_active
-      | Some (Wire_fleet.Profile_other s) ->
-          Sandbox_other (s, Theme.Status_historical)
-      | None -> Sandbox_none)
-
-let sandbox_short_tag = function
-  | Sandbox_vm tone -> ("vm", tone)
-  | Sandbox_ssh tone -> ("ssh", tone)
-  | Sandbox_ssh_unbound (_, tone) -> ("ssh!", tone)
-  | Sandbox_docker tone -> ("dkr", tone)
-  | Sandbox_other (s, tone) -> (s, tone)
-  | Sandbox_none ->
-      (Glyph.to_utf8 Glyph.Missing_absent, Theme.Status_historical)
-
-let sandbox_long_label = function
-  | Sandbox_vm tone -> ("apple_container", tone)
-  | Sandbox_ssh tone -> ("remote_ssh", tone)
-  | Sandbox_ssh_unbound (state, tone) -> ("remote_ssh (" ^ state ^ ")", tone)
-  | Sandbox_docker tone -> ("docker", tone)
-  | Sandbox_other (s, tone) -> (s, tone)
-  | Sandbox_none ->
-      (Glyph.to_utf8 Glyph.Missing_absent, Theme.Status_historical)
-
-let keeper_sandbox_tag ~(model : Model.t) name =
-  sandbox_short_tag (resolve_keeper_sandbox ~model name)
-
-let keeper_sandbox_label ~(model : Model.t) name =
-  sandbox_long_label (resolve_keeper_sandbox ~model name)
+let keeper_sandbox_label ~model name =
+  keeper_sandbox_status ~model ~select:(fun s -> s.label) name
 
 let human_runtime_label ~(model : Model.t) (k : Wire_fleet.keeper_summary) =
   let runtimes = Runtime_store.runtime_options model.runtime in

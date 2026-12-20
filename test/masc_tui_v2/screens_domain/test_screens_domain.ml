@@ -1267,7 +1267,7 @@ let make_rich_model ~lang ~cols ~rows =
             keeper = "e-masc-the-leader";
             backend = "apple_container";
             guest_name = "vm-leader";
-            presence = "running";
+            presence = Masc_tui_protocol.Sandboxes_graphql_t.Gp_running;
             agent_socket =
               Wire_infra.Socket_present
                 { path_basename = Some "e-masc-the-leader.sock" };
@@ -1282,7 +1282,7 @@ let make_rich_model ~lang ~cols ~rows =
             keeper = "music-sensei";
             backend = "apple_container";
             guest_name = "vm-music";
-            presence = "running";
+            presence = Masc_tui_protocol.Sandboxes_graphql_t.Gp_running;
             agent_socket =
               Wire_infra.Socket_present
                 { path_basename = Some "music-sensei.sock" };
@@ -1335,7 +1335,7 @@ let make_rich_model ~lang ~cols ~rows =
           {
             keeper = "wkbl-unbound-agent";
             backend = "remote_ssh";
-            binding_state = "unassigned";
+            binding_state = Masc_tui_protocol.Sandboxes_graphql_t.Sb_unbound;
             remote_endpoint = Some "127.0.0.1:22270";
             metrics_24h = metrics_ok;
           };

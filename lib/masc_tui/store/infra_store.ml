@@ -453,7 +453,7 @@ let same_binding a b =
       && Int.equal x.port y.port && String.equal x.unix_user y.unix_user
       && String.equal x.remote_root y.remote_root && Bool.equal x.private_home y.private_home
   | Sandbox_ssh_unbound x, Sandbox_ssh_unbound y ->
-      String.equal x.backend y.backend && String.equal x.binding_state y.binding_state
+      String.equal x.backend y.backend && x.binding_state = y.binding_state
       && Option.equal String.equal x.remote_endpoint y.remote_endpoint
   | Sandbox_docker x, Sandbox_docker y ->
       String.equal x.backend y.backend && x.network_mode = y.network_mode

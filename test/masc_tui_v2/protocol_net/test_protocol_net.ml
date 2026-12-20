@@ -3556,7 +3556,8 @@ let test_round2_wire_regressions () =
   match unbound_resp.sandbox with
   | Wire_infra.Sandbox_ssh_unbound u ->
       Alcotest.(check string) "unbound keeper" "ssh-unbound-1" u.keeper;
-      Alcotest.(check string) "unbound binding_state" "unbound" u.binding_state
+      Alcotest.(check bool) "unbound binding_state" true
+        (u.binding_state = Masc_tui_protocol.Sandboxes_graphql_t.Sb_unbound)
   | Wire_infra.Sandbox_microvm _
   | Wire_infra.Sandbox_ssh_keeper _
   | Wire_infra.Sandbox_docker _ ->
@@ -11274,10 +11275,6 @@ let test_r2_pr7_closed_sum_decoders () =
       Alcotest.fail "expected Setup_unsupported");
 
   (* 6. Wire_infra closed classifiers *)
-  (match Wire_infra.classify_guest_presence "running" with
-  | Wire_infra.Presence_running -> ()
-  | Wire_infra.Presence_unobserved | Wire_infra.Presence_other _ ->
-      Alcotest.fail "expected Presence_running");
   (match Wire_infra.classify_pr_entry_state "read" with
   | Wire_infra.Pr_entry_read -> ()
   | Wire_infra.Pr_entry_failed | Wire_infra.Pr_entry_other _ ->

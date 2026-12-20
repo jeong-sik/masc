@@ -14,6 +14,62 @@ let display_target_keeper_of_model (m : Model.t) =
   | Some k -> k
   | None -> Say.resolve m.lang (Say.make ~ko:"미선택" ~en:"none")
 
+type sandbox_status = {
+  tag : string;
+  backend : string;
+  label : string;
+  state : string;
+  glyph : Glyph.t option;
+  tone : Theme.status_token;
+}
+
+let sandbox_status =
+  let status ~tag ~backend ?(suffix = "") ?glyph tone state =
+    { tag; backend; state; glyph; tone; label = backend ^ suffix }
+  in
+  let declared ~tag ~backend =
+    status ~tag ~backend Theme.Status_historical "declared"
+  in
+  function
+  | Infra_store.Declared { profile; _ } ->
+      let tag =
+        match profile with
+        | Wire_fleet.Profile_microvm -> "vm"
+        | Wire_fleet.Profile_remote_ssh -> "ssh"
+        | Wire_fleet.Profile_docker -> "dkr"
+        | Wire_fleet.Profile_other s -> s
+      in
+      declared ~tag ~backend:(Wire_fleet.sandbox_profile_label profile)
+  | Infra_store.Reported (Wire_infra.Sandbox_microvm g) ->
+      let glyph, tone =
+        match g.presence with
+        | Sandboxes_graphql_t.Gp_running -> Glyph.Live_healthy, Theme.Status_ok
+        | Gp_probe_pending -> Glyph.Transport_reconnecting, Theme.Status_active
+        | Gp_stopped | Gp_absent | Gp_present -> Glyph.Live_idle, Theme.Status_historical
+        | Gp_unavailable -> Glyph.Missing_unreported, Theme.Status_attention
+      in
+      status ~tag:"vm" ~backend:g.backend ~glyph tone
+        (Wire_infra.guest_presence_name g.presence)
+  | Infra_store.Reported (Wire_infra.Sandbox_ssh_keeper { pool; _ }) ->
+      let ssh = status ~tag:"ssh" ~backend:(Wire_fleet.sandbox_profile_label Profile_remote_ssh) in
+      (match pool.reachability with
+       | Wire_infra.Ssh_reachable _ -> ssh ~glyph:Glyph.Live_healthy Theme.Status_ok "reachable"
+       | Wire_infra.Ssh_unreachable _ -> ssh ~glyph:Glyph.Live_failing Theme.Status_critical "unreachable"
+       | Wire_infra.Ssh_probe_pending ->
+           ssh ~glyph:Glyph.Transport_reconnecting Theme.Status_active "pending")
+  | Infra_store.Reported (Wire_infra.Sandbox_ssh_unbound u) ->
+      let state = Wire_infra.ssh_binding_name u.binding_state in
+      status ~tag:"ssh!" ~backend:u.backend ~suffix:(" (" ^ state ^ ")")
+        ~glyph:Glyph.Warning_triangle Theme.Status_attention state
+  | Infra_store.Reported (Wire_infra.Sandbox_docker d) ->
+      declared ~tag:"dkr" ~backend:d.backend
+
+let sandbox_socket = function
+  | Wire_infra.Socket_present _ -> Glyph.Live_healthy, Theme.Status_ok, "present"
+  | Wire_infra.Socket_absent _ -> Glyph.Live_idle, Theme.Status_historical, "absent"
+  | Wire_infra.Socket_non_socket _ -> Glyph.Warning_triangle, Theme.Status_attention, "non-socket"
+  | Wire_infra.Socket_unreadable _ -> Glyph.Live_failing, Theme.Status_critical, "unreadable"
+
 type sandbox_fallback_source = Infra_store.sandbox_fallback_source = Fleet_snapshot | Keeper_roster
 
 let draw_sandbox_detail_notice grid ~(rect : Rect.t) ~theme ~lang

@@ -45,7 +45,7 @@ let resources = function
       in
       Pool pool :: Account pool :: Reachability pool.reachability :: Sessions pool :: dispatch
   | Sandbox_ssh_unbound u ->
-      Backend u.backend :: Binding u.binding_state
+      Backend u.backend :: Binding (ssh_binding_name u.binding_state)
       :: Option.to_list (Option.map (fun ep -> Endpoint ep) u.remote_endpoint)
   | Sandbox_docker d -> [ Backend d.backend; Network d.network_mode ]
 
@@ -122,7 +122,7 @@ let attributes = function
   | Sandbox_microvm g ->
       [ "backend", `String g.backend
       ; "guest_name", `String g.guest_name
-      ; "presence", `String g.presence
+      ; "presence", `String (guest_presence_name g.presence)
       ; "socket", socket g.agent_socket
       ; "shim_parity", shim g.shim_parity
       ; "network_mode", `String (network_mode g.network_mode)
@@ -142,7 +142,7 @@ let attributes = function
       ; "last_dispatch", session.last_dispatch ]
   | Sandbox_ssh_unbound u ->
       [ "backend", `String u.backend
-      ; "binding_state", `String u.binding_state
+      ; "binding_state", `String (ssh_binding_name u.binding_state)
       ; "remote_endpoint", opt_string u.remote_endpoint ]
   | Sandbox_docker d ->
       [ "backend", `String d.backend

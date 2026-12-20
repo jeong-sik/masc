@@ -139,7 +139,97 @@ let starts_and_cuts quiet () =
       pair ~extra:[ "cut", `String "new"; "started", started "queue" ] music "queue";
       ahead "slot" "hostless"; ahead "head" "ready"; ahead "panel" "answer_ready" ]
 
+module Report = Radio_clock_report
+
+let with_file contents f =
+  let file = Filename.temp_file "radio-clock" ".jsonl" in
+  Fun.protect ~finally:(fun () -> Sys.remove file) (fun () ->
+    Out_channel.with_open_bin file (fun out -> output_string out contents);
+    f file)
+
+let read_report rows =
+  with_file rows (fun file ->
+    match Report.read file with Ok result -> result | Error msg -> Alcotest.fail msg)
+
+let entry ?(channel = "main") ?(time = 0.) fields =
+  json (set [ "channel", `String channel; "at", `Float time ] fields) ^ "\n"
+
+let answer ?(model = `String "song") quiet =
+  pair ~model ~extra:[ "started", started "song" ] quiet "song"
+
+let coverage quiet () =
+  let a = answer quiet in
+  let from = 1_800_000_000. in
+  let until = from +. (float_of_int Report.required_hours *. 3600.) in
+  let initial = entry ~time:from a in
+  let late ?channel () = entry ?channel ~time:until a in
+  let missing why = answer ~model:(`Assoc [ "unanswered", `String why ]) quiet in
+  let check met rows =
+    let result = read_report rows in
+    Alcotest.(check bool) "stage condition" met (result.failures = [])
+  in
+  check false "";
+  check false (initial ^ entry ~time:(until -. 1.) a);
+  check true (initial ^ late ());
+  check false (initial ^ late ~channel:"cinema" ());
+  check false (initial ^ late () ^ entry ~channel:"cinema" a);
+  check true (late () ^ entry ~channel:"cinema" a ^ initial ^ late ~channel:"cinema" ());
+  let good = initial ^ late () in
+  List.iter (fun why ->
+    check false (initial ^ entry ~time:until (missing why));
+    check false (entry ~time:from (missing why) ^ late ());
+    check false (good ^ entry ~channel:"cinema" (missing why));
+    check true (good ^ entry (missing why)))
+    [ "starting"; "exited"; "late" ];
+  List.iter (fun why -> check false (good ^ entry (missing why))) [ "not_runnable"; "other_names" ];
+  check false (good ^ entry (answer ~model:(`Assoc [ "refused", `String "bad state" ]) quiet));
+  check false (good ^ entry (at @ [ "state_error", `String "OSError"; "step", `String "record" ]));
+  check false (good ^ "{\n");
+  check false (initial ^ String.trim (late ()));
+  let change = at @ [ "between_ticks", `Assoc [ "was", `String "a"; "now", `Null; "air", `Null ] ] in
+  check false (good ^ entry ~channel:"cinema" change);
+  check true (good ^ entry change)
+
+let replay_before_counting quiet () =
+  let open Report in
+  let good = entry (answer quiet) in
+  let ending = float_of_int required_hours *. 3600. in
+  let fake = pair ~model:(`String "queue") ~extra:[ "started", started "queue" ] quiet "queue" in
+  let result = read_report (good ^ "\n" ^ entry ~time:ending fake) in
+  Alcotest.(check int) "false agreement not counted" 1 (count result.counts Matched);
+  Alcotest.(check int) "moved" 1 (count result.counts Drift);
+  Alcotest.(check int) "observations" 2 (total result.counts);
+  let expected = Disagreement ("main", ending, { recorded = A_queue; current = A_song; observed = A_queue }) in
+  Alcotest.(check bool) "drift retains the source" true (result.issues = [ 3, expected ]);
+  Alcotest.(check bool) "drift does not extend the span" true
+    (List.map (fun c -> c.span) result.channels = [ Some { first = 0.; last = 0. } ]);
+  let silence = entry ~time:ending (pair quiet "silence") in
+  let result = read_report (good ^ silence) in
+  Alcotest.(check int) "one row" 1 (count result.counts Explained);
+  Alcotest.(check int) "three explanations" 3
+    (List.fold_left (fun n (_, hit) -> match hit with
+       | Some { hits = 1; first_line = 2 } -> n + 1
+       | Some _ | None -> n) 0 result.reasons);
+  Alcotest.(check bool) "adequate reproducible span" true (result.failures = []);
+  let unexplained = entry ~time:ending (pair ~extra:[ "started", started "queue" ] quiet "queue") in
+  let result = read_report (good ^ unexplained) in
+  Alcotest.(check int) "reproducible choices" 2 (reproduced result.counts);
+  Alcotest.(check bool) "unexplained fails gate" true (result.failures = [ Rejected (Unexplained, 1) ]);
+  let result = read_report (good ^ silence ^ entry ~time:ending fake) in
+  Alcotest.(check bool) "drift fails even with enough span" true (result.failures = [ Rejected (Drift, 1) ])
+
+let malformed quiet () =
+  let a = answer quiet in
+  let contents = entry a ^ "\n\xff\n\n" ^ entry a ^ json a in
+  let result = read_report contents in
+  Alcotest.(check int) "malformed last line cannot count" 2 (Report.count result.counts Report.Matched);
+  Alcotest.(check int) "bad observations" 2 (Report.count result.counts Report.Unreadable);
+  Alcotest.(check (list int)) "physical lines including gaps" [ 3; 6 ] (List.map fst result.issues)
+
 let cases quiet =
-  [ Alcotest.test_case "strict JSON, names and whole seconds" `Quick (exact_json quiet);
+  [ Alcotest.test_case "only answer spans count per channel" `Quick (coverage quiet);
+    Alcotest.test_case "replay before counting a recorded choice" `Quick (replay_before_counting quiet);
+    Alcotest.test_case "physical lines and incomplete appends" `Quick (malformed quiet);
+    Alcotest.test_case "strict JSON, names and whole seconds" `Quick (exact_json quiet);
     Alcotest.test_case "disjoint events and unavailable answers" `Quick (event_boundaries quiet);
     Alcotest.test_case "material, actual choice and transport" `Quick (starts_and_cuts quiet) ]

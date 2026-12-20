@@ -30,19 +30,7 @@ let with_manifest_read_warnings warnings result =
           :: fields))
       result
 
-let declarative_manifest_revision (p : Keeper_turn_up_args.parsed_args) =
-  match p.declarative_manifest_snapshot with
-  | Declarative_manifest_missing -> Keeper_turn_up_config_persistence.Missing
-  | Declarative_manifest_present { sha256; _ } ->
-    Keeper_turn_up_config_persistence.Sha256 sha256
-
-let config_revision_conflict ~expected ~observed =
-  tool_result_error_data
-    ~class_:Tool_result.Workflow_rejection
-    (Keeper_turn_up_update.config_revision_conflict_data
-       { Keeper_turn_up_config_persistence.expected; observed })
-
-let handle_keeper_up ?judged_keeper ctx args : tool_result =
+let handle ?docker_preflight ?judged_keeper ctx args : tool_result =
   let create_only =
     match Json_util.assoc_member_opt "create_only" args with
     | None | Some (`Bool false) -> Ok false
@@ -63,7 +51,7 @@ let handle_keeper_up ?judged_keeper ctx args : tool_result =
     tool_result_error ~class_:Tool_result.Runtime_failure
       (Runtime_startup_state.message reason)
   | Not_initialized | Available ->
-  match Keeper_turn_up_args.parse ?judged_keeper ctx configuration_args with
+  match Keeper_turn_up_args.parse ?docker_preflight ?judged_keeper ctx configuration_args with
   | Error result -> result
   | Ok p ->
     (match
@@ -77,31 +65,24 @@ let handle_keeper_up ?judged_keeper ctx args : tool_result =
      | Ok { value = _, Error e; warnings } ->
        tool_result_error ~class_:Tool_result.Runtime_failure (Printf.sprintf "%s" e)
        |> with_manifest_read_warnings warnings
-     | Ok { value = observed, Ok None; warnings } ->
-       let expected_manifest = declarative_manifest_revision p in
-       let expected = { observed with manifest = expected_manifest } in
-       (if create_only
-           && (match observed.manifest with
-               | Keeper_turn_up_config_persistence.Missing -> false
-               | Keeper_turn_up_config_persistence.Sha256 _ -> true)
-        then
+     | Ok { value = observed, Ok meta; warnings } ->
+       (match Keeper_turn_up_admission.decide ~create_only
+                ~snapshot:p.declarative_manifest_snapshot ~observed meta with
+        | Already_exists ->
           tool_result_error ~class_:Tool_result.Workflow_rejection
             "Keeper already exists; creation did not reconfigure it. Choose a new name."
-        else if expected = observed
-        then
-          Keeper_turn_up_create.create_keeper
-            ~expected_config_revision:expected
-            ctx
-            p
-        else config_revision_conflict ~expected ~observed)
-       |> with_manifest_read_warnings warnings
-     | Ok { value = revision, Ok (Some old); warnings } ->
-       (if create_only then
-          tool_result_error ~class_:Tool_result.Workflow_rejection
-            "Keeper already exists; creation did not reconfigure it. Choose a new name."
-        else Keeper_turn_up_update.update_keeper
-         ~expected_config_revision:revision
-         ctx
-         p
-         old)
+        | Conflict conflict ->
+          tool_result_error_data ~class_:Tool_result.Workflow_rejection
+            ~effect_disposition:Tool_result.Proven_pre_effect
+            (Keeper_turn_up_update.config_revision_conflict_data conflict)
+        | Create expected_config_revision ->
+          Keeper_turn_up_create.create_keeper ~expected_config_revision ctx p
+        | Update (expected_config_revision, old) ->
+          Keeper_turn_up_update.update_keeper ~expected_config_revision ctx p old)
        |> with_manifest_read_warnings warnings)
+
+let handle_keeper_up ?judged_keeper ctx args = handle ?judged_keeper ctx args
+
+module For_testing = struct
+  let handle_with_preflight ~docker_preflight ctx args = handle ~docker_preflight ctx args
+end

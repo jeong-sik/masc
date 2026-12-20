@@ -710,6 +710,31 @@ let test_skills_names_patch_round_trips_three_states () =
   check (option (list string)) "empty skills patch clears to absent" None (read_back ())
 ;;
 
+let test_update_refuses_another_keepers_metadata () =
+  with_persisting_context @@ fun ctx ->
+  let name = "requested-keeper" in
+  let parsed =
+    match parse_stating_a_profile ctx
+        (`Assoc [ "name", `String name; "instructions", `String "fixture instructions" ]) with
+    | Ok parsed -> parsed
+    | Error result -> fail (Keeper_types_profile.tool_result_body result)
+  in
+  let other =
+    match Masc_test_deps.meta_of_json_fixture
+        (`Assoc [ "name", `String "other-keeper"; "instructions", `String "original" ]) with
+    | Ok meta -> meta
+    | Error detail -> fail detail
+  in
+  let apply_profile ~base_path:_ ~keeper_name:_ _ = fail "published to the wrong Keeper" in
+  match Keeper_turn_up_update.For_testing.update_keeper_with_apply_profile ~apply_profile
+          ~expected_config_revision:missing_config_revision ctx parsed other with
+  | Update_refused { refusal = Profile_resolution_refused _; _ } ->
+    check bool "the other Keeper received no manifest" true
+      (Option.is_none (Keeper_types_profile.keeper_toml_path_opt_for_base_path
+         ~base_path:ctx.config.base_path other.name))
+  | Update_refused _ | Runtime_synced _ -> fail "a metadata name mismatch must stop the update"
+;;
+
 let test_manifest_revision_allows_only_one_stale_writer () =
   with_persisting_context @@ fun ctx ->
   let name = "manifest-cas-fixture" in
@@ -3696,6 +3721,12 @@ let () =
             "names round-trip absent, empty, and exact values"
             `Quick
             test_skills_names_patch_round_trips_three_states
+        ] )
+    ; ( "configuration revision"
+      , [ test_case
+            "an update refuses metadata for another Keeper"
+            `Quick
+            test_update_refuses_another_keepers_metadata
         ; test_case
             "one expected revision commits exactly one writer"
             `Quick

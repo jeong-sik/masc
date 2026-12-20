@@ -539,6 +539,15 @@ let update_keeper_with ~apply_profile ?(preserve_prompt_defaults = false)
     (ctx : _ context) (p : parsed_args)
     (old : keeper_meta) : update_outcome
     =
+  (* The revision was observed for the requested Keeper. A metadata file
+     whose embedded name differs cannot authorize writing another Keeper. *)
+  if not (String.equal p.name old.name) then
+    let detail = "Keeper metadata name differs from the requested Keeper" in
+    Update_refused
+      { result = tool_result_error ~class_:Tool_result.Policy_rejection detail
+      ; refusal = Profile_resolution_refused detail
+      }
+  else
   (* Same precedence as [effective_meta_of_profile_defaults]: the TOML owns
      this field, and [old.sandbox_profile] is only a fallback. Reading [old]
      first meant a keeper whose meta came back from JSON carried the

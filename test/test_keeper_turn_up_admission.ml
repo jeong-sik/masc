@@ -1,0 +1,82 @@
+open Alcotest
+
+module Admission = Masc.Keeper_turn_up_admission
+module Config = Masc.Keeper_turn_up_config_persistence
+module Profile = Masc.Keeper_types_profile
+
+let snapshot = function
+  | Config.Missing -> Profile.Declarative_manifest_missing
+  | Config.Sha256 sha256 ->
+    Profile.Declarative_manifest_present { path = "keeper.toml"; sha256 }
+;;
+
+let revisions = [ Config.Missing; Config.Sha256 "first"; Config.Sha256 "second" ]
+
+let assignments =
+  let present assignment =
+    Runtime.Runtime_config_present
+      { source_revision = Runtime.config_source_revision_of_text "[runtime]\n"
+      ; assignment
+      }
+  in
+  [ Runtime.Runtime_config_missing
+  ; present Runtime.Assignment_missing
+  ; present (Runtime.Assignment_present "local")
+  ]
+;;
+
+let each_observation check_case =
+  List.iter (fun runtime_assignment ->
+    List.iter (fun manifest ->
+      let observed : Config.config_revision = { manifest; runtime_assignment } in
+      List.iter (fun parsed ->
+        let expected = { observed with manifest = parsed } in
+        check_case ~expected ~observed ~snapshot:(snapshot parsed))
+        revisions)
+      revisions)
+    assignments
+;;
+
+let test_reconfigure () =
+  each_observation (fun ~expected ~observed ~snapshot ->
+    List.iter (fun meta ->
+      match Admission.decide ~create_only:false ~snapshot ~observed meta with
+      | Conflict conflict ->
+        check bool "a change occurred" true (expected <> observed);
+        check bool "the original revision is reported" true (conflict.expected = expected);
+        check bool "the concurrent revision is reported" true (conflict.observed = observed)
+      | Create revision ->
+        check bool "only absent metadata creates" true (Option.is_none meta);
+        check bool "create requires the original revision" true (revision = expected && revision = observed)
+      | Update (revision, old) ->
+        check (option string) "the observed owner is reconfigured" meta (Some old);
+        check bool "update requires the original revision" true (revision = expected && revision = observed)
+      | Already_exists -> fail "an ordinary update was rejected as create-only")
+      [ None; Some "owner" ])
+;;
+
+let test_create_only () =
+  each_observation (fun ~expected ~(observed : Config.config_revision) ~snapshot ->
+    List.iter (fun meta ->
+      let exists = Option.is_some meta || observed.manifest <> Config.Missing in
+      match Admission.decide ~create_only:true ~snapshot ~observed meta with
+      | Already_exists -> check bool "an owner or manifest exists" true exists
+      | Conflict conflict ->
+        check bool "the manifest was deleted during parsing" true
+          (not exists && expected <> observed && conflict.expected = expected
+           && conflict.observed = observed)
+      | Create revision ->
+        check bool "the manifest stayed absent and there is no owner" true
+          (not exists && revision = expected && revision = observed)
+      | Update _ -> fail "create-only attempted an update")
+      [ None; Some "owner" ])
+;;
+
+let () =
+  run "Keeper_turn_up_admission"
+    [ "manifest changes during preflight",
+      [ test_case "reconfigure" `Quick test_reconfigure
+      ; test_case "create only" `Quick test_create_only
+      ]
+    ]
+;;

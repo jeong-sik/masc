@@ -558,7 +558,7 @@ other = "test_provider.test_model"
    installed owner plus a declarative manifest makes an accidental update
    observable in both durable files and the owner projection. No lane is
    started and this context has neither a network nor a process manager. *)
-let check_create_only_refusal_preserves_existing ?(config_only = false) ~create_only ~expected_error () =
+let check_refusal_preserves_existing ~config_only ~run () =
   with_workspace @@ fun ~env ~sw ~config ~keepers_dir ~runtime_path ->
   let keeper_name = "create-only-existing" in
   let toml_path = Filename.concat keepers_dir (keeper_name ^ ".toml") in
@@ -591,10 +591,10 @@ activation_mode = "manual"
   let declaration_before = read_file toml_path in
   let runtime_before = read_file runtime_path in
   let owner_snapshot () =
-    match Store.read_meta config keeper_name with
-    | Ok (Some value) -> Some (Yojson.Safe.to_string (Masc.Keeper_meta_json.meta_to_json value))
-    | Ok None -> None
-    | Error detail -> fail detail
+    match Owner_registry.get ~base_path:config.base_path ~keeper_name with
+    | Ok owner -> Some (Masc.Keeper_owner.projection owner)
+    | Error (Owner_registry.Owner_not_found _) -> None
+    | Error error -> fail (Owner_registry.lookup_error_to_string error)
   in
   let owner_before = owner_snapshot () in
   check bool "fixture metadata presence" (not config_only) (Option.is_some owner_before);
@@ -604,25 +604,78 @@ activation_mode = "manual"
     ; publication_recovery_provider =
         Masc_test_deps.non_runtime_publication_recovery_provider }
   in
-  let result = Turn_up.handle_keeper_up ctx
-    (`Assoc [ "name", `String keeper_name
-            ; "create_only", create_only
-            ; "instructions", `String "Unauthorized replacement declaration"
-            ; "sandbox_profile", `String "docker"
-            ; "sandbox_image", `String "base"
-            ; "network_mode", `String "inherit"
-            ; "activation_mode", `String "manual"
-            ; "runtime_id", `String "test_provider.test_model" ])
+  let args =
+    [ "name", `String keeper_name
+    ; "instructions", `String "Replacement declaration"
+    ; "sandbox_profile", `String "docker"
+    ; "sandbox_image", `String "base"
+    ; "network_mode", `String "inherit"
+    ; "activation_mode", `String "manual"
+    ; "runtime_id", `String "test_provider.test_model"
+    ]
   in
-  check bool "production keeper_up refuses" false (Profile.tool_result_success result);
-  check string "refusal comes from create-only admission" expected_error
-    (Profile.tool_result_body result);
+  let expected_manifest = run ctx ~keeper_name ~toml_path ~declaration_before args in
+  let observed_manifest = if Sys.file_exists toml_path then Some (read_file toml_path) else None in
+  check (option string) "declaration reflects only the other writer" expected_manifest observed_manifest;
   check (option string) "durable metadata bytes unchanged" metadata_before (metadata_snapshot ());
-  check string "declarative TOML bytes unchanged" declaration_before (read_file toml_path);
   check string "runtime TOML bytes unchanged" runtime_before (read_file runtime_path);
-  check (option string) "owner metadata projection unchanged" owner_before (owner_snapshot ());
+  check bool "the complete owner projection is unchanged" true (owner_before = owner_snapshot ());
   check bool "refusal did not start a Keeper lane" true
     (Option.is_none (Masc.Keeper_registry.get ~base_path:config.base_path keeper_name))
+;;
+
+let check_create_only_refusal_preserves_existing ?(config_only = false) ~create_only ~expected_error () =
+  let run ctx ~keeper_name:_ ~toml_path:_ ~declaration_before args =
+    let result = Turn_up.handle_keeper_up ctx (`Assoc (("create_only", create_only) :: args)) in
+    check bool "production keeper_up refuses" false (Profile.tool_result_success result);
+    check string "refusal comes from create-only admission" expected_error
+      (Profile.tool_result_body result);
+    Some declaration_before
+  in
+  check_refusal_preserves_existing ~config_only ~run ()
+;;
+
+let test_manifest_changed_during_preflight () =
+  let module Config = Masc.Keeper_turn_up_config_persistence in
+  let scenario change (ctx : _ Profile.context) ~keeper_name ~toml_path ~declaration_before args =
+    let read_revision () =
+      match Config.current_config_revision ~config:ctx.config ~keeper_name with
+      | Ok revision -> revision
+      | Error detail -> fail detail
+    in
+    if change = `Appears then Sys.remove toml_path;
+    let initial = read_revision () in
+    let winner = match change with
+      | `Removed -> None
+      | `Appears | `Changed -> Some (declaration_before ^ "# concurrent edit\n")
+    in
+    let docker_preflight ~image:_ ~timeout_sec:_ () =
+      (match winner with
+       | None -> Sys.remove toml_path
+       | Some contents -> write_file toml_path contents);
+      None
+    in
+    let result = Turn_up.For_testing.handle_with_preflight ~docker_preflight ctx (`Assoc args) in
+    (match result with
+     | Tool_result.Failed { effect_disposition = Proven_pre_effect; _ } -> ()
+     | _ -> failf "expected pre-effect conflict, got %s" (Profile.tool_result_body result));
+    let data = Tool_result.data result in
+    check string "conflict code" Masc.Keeper_turn_up_update.config_revision_conflict_code
+      (Yojson.Safe.Util.(data |> member "code" |> to_string));
+    let revision field =
+      match Config.config_revision_of_yojson (Yojson.Safe.Util.member field data) with
+      | Ok revision -> revision
+      | Error detail -> fail detail
+    in
+    check bool "initial revisions" true (revision "expected" = initial);
+    check bool "concurrent revisions" true (revision "observed" = read_revision ());
+    winner
+  in
+  List.iter (fun config_only ->
+    List.iter (fun change ->
+      check_refusal_preserves_existing ~config_only ~run:(scenario change) ())
+      [ `Changed; `Removed; `Appears ])
+    [ false; true ]
 ;;
 
 let () =
@@ -655,6 +708,8 @@ let () =
         ; test_case "explicit boot runtime replaces the previous assignment" `Quick
             (check_config_boot_runtime_assignment ~requested_runtime:(Some "test_provider.other_model")
                ~expected_runtime:"test_provider.other_model")
+        ; test_case "a concurrent manifest change stops both creation and update" `Quick
+            test_manifest_changed_during_preflight
         ; test_case "create-only refuses existing Keeper without metadata or config writes" `Quick
             (check_create_only_refusal_preserves_existing ~create_only:(`Bool true)
                ~expected_error:"Keeper already exists; creation did not reconfigure it. Choose a new name.")

@@ -16,7 +16,7 @@ import json
 from pathlib import Path
 import re
 from types import MappingProxyType
-from typing import Mapping
+from typing import Mapping, NoReturn
 
 from records import LogError
 from rules import Ability, Deal, Dice, HitPoints, Points, Range, Ruleset, Said, Stakes, Tracks
@@ -318,10 +318,18 @@ def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return fields
 
 
+def _reject_non_finite(constant: str) -> NoReturn:
+    raise LogError(f"non-finite JSON constant: {constant}")
+
+
 def _file(path: Path) -> object:
     """The JSON value of one file, or an error that names the file."""
     try:
-        return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique)
+        return json.loads(
+            path.read_text(encoding="utf-8"),
+            object_pairs_hook=_unique,
+            parse_constant=_reject_non_finite,
+        )
     except (UnicodeDecodeError, json.JSONDecodeError, LogError) as error:
         raise LogError(f"{path.name} is not JSON in UTF-8 with each key once: {error}") from error
 

@@ -164,7 +164,7 @@ def request(table: Table, template: str, fits: Fits) -> dict[str, object]:
             "kind": "exact_output", "request_id": table.pending.request_id, "output": OUTPUT, "system": system,
             "schema": schema,
             "messages": [{"role": "user", "text": json.dumps(payload(table, history), ensure_ascii=False,
-                                                             sort_keys=True, separators=(",", ":"))}]}
+                                                             sort_keys=True, separators=(",", ":"), allow_nan=False)}]}
         if fits(body) or history == 0:
             return body
         history -= 1

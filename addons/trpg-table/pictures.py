@@ -128,7 +128,7 @@ SCHEMA: dict[str, object] = {
 
 def written(schema: object) -> str:
     """A schema as schemas/draw.json writes it."""
-    return json.dumps(schema, ensure_ascii=False, indent=2) + "\n"
+    return json.dumps(schema, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
 
 
 def schema_file_problem() -> str | None:

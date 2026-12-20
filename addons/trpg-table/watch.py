@@ -136,7 +136,7 @@ def read_site(site: Path = SITE, limit: int = PAGE_LIMIT) -> Site | Unavailable:
         bodies = {path: ((site / name).read_bytes(), mime) for path, (name, mime) in PAGES.items()}
     except OSError as error:
         return Unavailable(Why.PAGE_UNREAD, str(error))
-    made = hashlib.sha256(json.dumps(laid, sort_keys=True).encode("utf-8"))
+    made = hashlib.sha256(json.dumps(laid, sort_keys=True, allow_nan=False).encode("utf-8"))
     for body, _ in bodies.values():
         made.update(body)
     name = made.hexdigest()
@@ -156,7 +156,7 @@ def _widest() -> dict[str, object]:
     under the longest port, and the longest time. A write is measured with
     it, so the replies still fit when the screen's row changes on its own."""
     texts = (f"http://{HOST}:{PORT_MOST}/", *(sentence(why, PORT_MOST) for why in Why))
-    text = max(texts, key=lambda said: len(json.dumps(said, ensure_ascii=False).encode("utf-8")))
+    text = max(texts, key=lambda said: len(json.dumps(said, ensure_ascii=False, allow_nan=False).encode("utf-8")))
     return row(LANE, "screen", "Screen", WIDEST_TIME, {"state": "unavailable", "text": text})
 
 
@@ -345,7 +345,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def answer(self, status: int, value: object) -> None:
-        self.send(status, json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
+        self.send(status, json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8"),
                   "application/json; charset=utf-8")
 
     def refuse(self) -> None:
@@ -436,7 +436,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def event(self, name: str, seq: int | None, data: object) -> None:
         head = f"id: {seq}\n" if seq is not None else ""
-        body = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+        body = json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
         self.wfile.write(f"{head}event: {name}\ndata: {body}\n\n".encode("utf-8"))
         self.wfile.flush()
 

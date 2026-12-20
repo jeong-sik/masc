@@ -998,6 +998,61 @@ let test_direct_turn_has_no_synthetic_task_context () =
   check string "non-task remainder and its original separator remain exact"
     "\n\nrecent owner message" (Layers.text remainder)
 
+(* Each piece of a direct turn's context is its own span, in the order and
+   with the bytes the single span had: every fragment is "\n\n" and its text.
+   The [Direct_turn] span keeps the host observations. *)
+let test_direct_turn_pieces_keep_their_order_and_bytes () =
+  let module Layers = Masc.Keeper_context_layers in
+  let current_task =
+    single_task
+      (make_task
+         ~task_status:
+           (Masc_domain.InProgress
+              { assignee = "wake-context-keeper"; started_at = "2026-07-07T01:00:00Z" })
+         ())
+  in
+  let task_text =
+    match Masc.Keeper_unified_prompt.format_current_task_observation current_task with
+    | Some text -> text
+    | None -> failwith "the held task renders no observation"
+  in
+  let prepared =
+    Direct_context.prepare
+      ~direct_input_source:None
+      ~active_goal_summaries:(Ok [])
+      ~wiki_contents:Masc.Keeper_wiki_contents.Off
+      ~lane_updates:(Ok (`List []))
+      ~workspace_memory:Masc.Workspace_memory_ledger.Missing
+      ~current_task
+      ~approval_authority_text:"approval authority"
+      ~recent_direct_conversation_text:"recent owner message"
+      ~worktree_text:"worktree state"
+      ~telemetry_feedback_text:"telemetry state"
+      ~turn_instructions_text:"turn instructions" ()
+  in
+  let partition = Direct_context.project_partition prepared ~workspace_memory_access:None in
+  let pieces =
+    Layers.sections partition
+    |> List.filter_map (fun (section : Layers.section) ->
+      match section.section_source with
+      | Layers.Unattributed _ -> Some (Layers.source_name section.section_source, section.section_text)
+      | Layers.Layer _ -> None)
+  in
+  check (list (pair string string)) "one span a piece, in order"
+    [ "direct_task", "\n\n" ^ task_text
+    ; "direct_turn", "\n\napproval authority"
+    ; "direct_conversation", "\n\nrecent owner message"
+    ; "direct_host_notes", "\n\nworktree state\n\ntelemetry state"
+    ; "direct_turn_instructions", "\n\nturn instructions"
+    ]
+    pieces;
+  let _observations, remainder = Layers.partition_layer Active_goals partition in
+  check string "the bytes are those of one span"
+    ("\n\n" ^ String.concat "\n\n"
+       [ task_text; "approval authority"; "recent owner message"; "worktree state"
+       ; "telemetry state"; "turn instructions" ])
+    (Layers.text remainder)
+
 let shared_reader_access ~offered ~deferred ~loader_alive =
   let tools = List.map (fun name -> Agent_core.Tool.create ~name
     ~description:"fixture tool" ~parameters:[]
@@ -2047,6 +2102,8 @@ let () =
             test_direct_turn_reuses_current_task_context;
           test_case "direct reply invents no task when none is held" `Quick
             test_direct_turn_has_no_synthetic_task_context;
+          test_case "a direct turn's context pieces keep their order and bytes" `Quick
+            test_direct_turn_pieces_keep_their_order_and_bytes;
           test_case "direct reply discovers shared proposal with source uncertainty" `Quick
             test_direct_turn_discovers_published_workspace_memory;
           test_case "workspace memory distinguishes briefing freshness and availability" `Quick

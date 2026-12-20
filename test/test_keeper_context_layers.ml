@@ -127,7 +127,9 @@ let test_every_section_name_reads_back () =
   let sources =
     List.map (fun layer -> L.Layer layer) all_layers
     @ List.map (fun reason -> L.Unattributed reason)
-        [ L.World_frame; L.Host_workspace_recall; L.Connector_personal_memory; L.Direct_turn; L.Unprojected_input ]
+        [ L.World_frame; L.Host_workspace_recall; L.Connector_personal_memory; L.Direct_turn
+        ; L.Direct_task; L.Direct_conversation; L.Direct_host_notes; L.Direct_turn_instructions
+        ; L.Unprojected_input ]
   in
   List.iter
     (fun source ->

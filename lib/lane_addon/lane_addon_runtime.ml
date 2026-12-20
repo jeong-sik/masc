@@ -3462,10 +3462,25 @@ let inventory_issue_message (issue : inventory_issue) =
 (* The same owner-domain observation serves Inspect and the common inventory.
    The supplied inventory was captured after retained filesystem reads; no work
    is started, reconciled or cleaned by this projection. *)
-let configuration_application m ~(reading : configuration_reading)
+let configuration_application m ~access ~(reading : configuration_reading)
     ~(inventory : inventory option) (d : Lane_addon_config.declaration) =
   match inventory with
-  | None -> Lane_addon_application.Unknown ["Application tracking requires operator access"]
+  | None ->
+      let live_running =
+        Hashtbl.to_seq_values m.entries
+        |> Seq.exists (fun (e : entry) ->
+          can_read access e.visibility
+          && e.running && e.started && not e.stopping
+          && match e.configuration with
+             | Some owner -> owner.id = d.id || owner.source_path = d.source_path
+             | None -> false)
+      in
+      let status_note =
+        if not d.enabled then "비활성 선언 (상세 실행 이력은 운영자 권한 필요)"
+        else if live_running then "활성 워커 실행 중 (세부 이력은 운영자 권한 필요)"
+        else "상세 적용 상태는 운영자 권한에서 확인 가능"
+      in
+      Lane_addon_application.Unknown [status_note]
   | Some inventory ->
       let workers = inventory.instances |> List.filter_map (fun (item : inventory_instance) ->
         match item.configuration with
@@ -3518,7 +3533,7 @@ let inventory ~config = Eio_context.run_on_owner_domain (fun () ->
       | Some reading -> List.map (fun (d : Lane_addon_config.declaration) ->
           {owner={id=d.id;source_path=d.source_path;revision=d.revision};
            source_revision=d.source_revision;enabled=d.enabled;
-           application=configuration_application m ~reading ~inventory:(Some inventory) d})
+           application=configuration_application m ~access:Lane_addon_sources.Operator_configuration ~reading ~inventory:(Some inventory) d})
           reading.snapshot.declarations in
   {inventory with applications})
 
@@ -3549,7 +3564,7 @@ let configuration_applications ~config ~inventory = Eio_context.run_on_owner_dom
        | Some reading -> List.map (fun (d : Lane_addon_config.declaration) ->
          { owner = { id = d.id; source_path = d.source_path; revision = d.revision }
          ; source_revision = d.source_revision; enabled = d.enabled
-         ; application = configuration_application m ~reading ~inventory:(Some inventory) d })
+         ; application = configuration_application m ~access:Lane_addon_sources.Operator_configuration ~reading ~inventory:(Some inventory) d })
          reading.snapshot.declarations))
 
 let persisted_binding m id =
@@ -3858,7 +3873,7 @@ let configuration_json m ~access =
         let live = entries m |> List.filter (fun e -> match e.configuration with
           | Some owner -> owner.id = d.id && can_read access e.visibility | None -> false) in
         let active = match live with [e] -> Some e | [] | _ :: _ -> None in
-        let application = configuration_application m ~reading ~inventory d in
+        let application = configuration_application m ~access ~reading ~inventory d in
         let visibility = match List.assoc_opt d.id m.configuration_visibility with
           | Some vis when can_read access vis -> visibility_to_json vis
           | Some _ | None -> `Null in

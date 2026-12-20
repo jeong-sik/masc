@@ -115,11 +115,18 @@ let test_actual_http_route_and_durable_sampling ?(primary_reply=`Bad_request) ?(
   Eio.Switch.on_release sw Runtime_quota_window.reset_for_testing;
   let retained_requests () =
     let directory = Filename.concat (Store.root store) "evidence" in
-    if not (Sys.file_exists directory) then [] else
-      Sys.readdir directory |> Array.to_list |> List.filter_map (fun file ->
-        let bytes = In_channel.with_open_bin (Filename.concat directory file) In_channel.input_all in
-        let json = Yojson.Safe.from_string bytes in
-        if member "kind" json=`String "model_request" then Some json else None) in
+    let rec walk acc dir =
+      if not (Sys.file_exists dir) then acc else
+      Array.fold_left (fun acc name ->
+        let full = Filename.concat dir name in
+        if Sys.is_directory full then walk acc full
+        else
+          let bytes = In_channel.with_open_bin full In_channel.input_all in
+          let json = Yojson.Safe.from_string bytes in
+          if member "kind" json = `String "model_request" then json :: acc else acc)
+        acc (Sys.readdir dir)
+    in
+    walk [] directory in
   let evidence_directory = Filename.concat (Store.root store) "evidence" in
   let saved_evidence_directory = evidence_directory ^ ".saved" in
   let callback _connection request body =

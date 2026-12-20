@@ -1617,7 +1617,8 @@ let test_declared_sampling_requires_exact_host_callback () = with_fixture (fun e
       ~instance_id:"sampling-worker" ~max_bytes:4096 (selected [large_a;large_a])));
   let corrupt_budget = Masc.Lane_addon_store.read_budget ~max_bytes:4096 in
   let hash = match large_a.sha256 with Some hash -> hash | None -> fail "missing blob digest" in
-  write (Filename.concat (Masc.Lane_addon_store.root store) ("evidence/" ^ hash ^ ".json"))
+  write (Filename.concat (Masc.Lane_addon_store.root store)
+    ("evidence/" ^ String.sub hash 0 2 ^ "/" ^ hash ^ ".json"))
     (String.make 2200 'c');
   check bool "corrupt evidence is still charged before digest validation" true
     (match Masc.Lane_addon_store.read_blob_bounded ~budget:corrupt_budget store large_a with
@@ -2375,14 +2376,22 @@ let test_sampling_blob_failure_keeps_request_evidence () = List.iter (fun block_
         "route",`String "r";"request",Types.evidence_to_json request;
         "status",`String "answered";"response",S.create_message_result_to_yojson answer]) in
       let hash = Store.digest bytes in
-      let block directory =
-        let path = Filename.concat directory (hash ^ ".json") in
+      let shard = String.sub hash 0 2 in
+      let block directory ~sharded =
+        let parent =
+          if sharded then (
+            let shard_dir = Filename.concat directory shard in
+            if not (Sys.file_exists shard_dir) then Unix.mkdir shard_dir 0o700;
+            shard_dir)
+          else directory
+        in
+        let path = Filename.concat parent (hash ^ ".json") in
         Unix.mkdir path 0o700;
         blocked_paths := path :: !blocked_paths in
       (* A directory at the exact outcome filename refuses atomic publication
          under both ordinary and root users; the request stays readable. *)
-      block evidence_directory;
-      if block_recovery then (Unix.mkdir recovery_directory 0o700; block recovery_directory);
+      block evidence_directory ~sharded:true;
+      if block_recovery then (Unix.mkdir recovery_directory 0o700; block recovery_directory ~sharded:false);
       Ok answer) () with
     | Ok value -> value | Error detail -> fail detail in
   let handler = match Sampling.for_worker broker ~package:p ~instance_id:"blob-failure" with
@@ -2391,7 +2400,7 @@ let test_sampling_blob_failure_keeps_request_evidence () = List.iter (fun block_
   (* Restore only the canonical destination. An unusable recovery entry must
      not prevent reconstruction from the durable terminal journal. *)
   List.iter (fun path ->
-    if Filename.dirname path = evidence_directory then Unix.rmdir path) !blocked_paths;
+    if Filename.dirname (Filename.dirname path) = evidence_directory then Unix.rmdir path) !blocked_paths;
   check int "publication failure does not reinvoke the model" 1 !invocations;
   check bool "independent blob publication preserves the answer" (not block_recovery) (Result.is_ok reply);
   let refs = match reply with
@@ -2468,11 +2477,18 @@ let test_sampling_retention_error_carries_receipt () = with_fixture (fun _env _s
         "status", `String "host_error"; "error", `String "failed"]) in
       check bool "terminal evidence fits independently of the wire error" true
         (String.length bytes <= max_reply_bytes);
-      List.iter (fun directory ->
+      List.iter (fun (directory, sharded) ->
         let directory = Filename.concat (Store.root store) directory in
         if not (Sys.file_exists directory) then Unix.mkdir directory 0o700;
-        Unix.mkdir (Filename.concat directory (Store.digest bytes ^ ".json")) 0o700)
-        ["evidence"; "sampling-evidence"];
+        let target_dir =
+          if sharded then (
+            let shard_dir = Filename.concat directory (String.sub (Store.digest bytes) 0 2) in
+            if not (Sys.file_exists shard_dir) then Unix.mkdir shard_dir 0o700;
+            shard_dir)
+          else directory
+        in
+        Unix.mkdir (Filename.concat target_dir (Store.digest bytes ^ ".json")) 0o700)
+        ["evidence", true; "sampling-evidence", false];
       Error "failed") ()) in
   let handler = require (Sampling.for_worker broker ~package:p ~instance_id:"x") in
   let reply = run_sampling_observation broker handler params in
@@ -2500,8 +2516,10 @@ let test_sampling_blob_read_preserves_canonical_failure () = with_fixture (fun _
   let store = Store.create ~root:(Filename.concat dir "canonical-read") in
   let bytes = "retained sampling outcome" in
   let reference = require (Store.write_blob store bytes) in
+  let hash = Store.digest bytes in
+  let shard = String.sub hash 0 2 in
   let canonical = Filename.concat (Store.root store)
-    (Filename.concat "evidence" (Store.digest bytes ^ ".json")) in
+    (Filename.concat "evidence" (Filename.concat shard (hash ^ ".json"))) in
   Unix.unlink canonical;
   Unix.mkdir canonical 0o700;
   ignore (require (Store.write_sampling_blob store bytes));
@@ -2558,17 +2576,21 @@ let test_sampling_publication_rejects_symlink_parent boundary () =
     let external_dir = Filename.concat dir "external-directory" in
     Unix.mkdir external_dir 0o700;
     let bytes = "known outcome stays inside the owned store" in
-    let digest_name = Store.digest bytes ^ ".json" in
+    let hash = Store.digest bytes in
+    let shard = String.sub hash 0 2 in
+    let digest_name = hash ^ ".json" in
     let link, external_blob = match boundary with
-      | `Root -> root, Filename.concat external_dir ("evidence/" ^ digest_name)
+      | `Root -> root, Filename.concat external_dir ("evidence/" ^ shard ^ "/" ^ digest_name)
       | `Canonical ->
           Unix.mkdir root 0o700;
-          Filename.concat root "evidence", Filename.concat external_dir digest_name
+          Filename.concat root "evidence", Filename.concat external_dir (shard ^ "/" ^ digest_name)
       | `Recovery ->
           Unix.mkdir root 0o700;
           let evidence = Filename.concat root "evidence" in
           Unix.mkdir evidence 0o700;
-          Unix.mkdir (Filename.concat evidence digest_name) 0o700;
+          let shard_dir = Filename.concat evidence shard in
+          Unix.mkdir shard_dir 0o700;
+          Unix.mkdir (Filename.concat shard_dir digest_name) 0o700;
           Filename.concat root "sampling-evidence", Filename.concat external_dir digest_name in
     Unix.symlink external_dir link;
     Fun.protect ~finally:(fun () -> Unix.unlink link) (fun () ->
@@ -2585,7 +2607,9 @@ let test_sampling_fallback_rejects_external_links name link () =
     let bytes = "matching external outcome" in
     let require = function Ok value -> value | Error detail -> fail detail in
     let reference = require (Store.write_blob store bytes) in
-    let canonical = Filename.concat (Store.root store) ("evidence/" ^ Store.digest bytes ^ ".json") in
+    let hash = Store.digest bytes in
+    let canonical = Filename.concat (Store.root store)
+      ("evidence/" ^ String.sub hash 0 2 ^ "/" ^ hash ^ ".json") in
     Unix.unlink canonical;
     if blocked then Unix.mkdir canonical 0o700;
     let recovery = Filename.concat (Store.root store) "sampling-evidence" in
@@ -2608,8 +2632,10 @@ let test_canonical_parent_is_not_followed ~directory () =
     let store = Store.create ~root:(Filename.concat dir "canonical-parent-store") in
     let bytes = "retained local outcome" in
     let reference = require (Store.write_blob store bytes) in
-    let name = Store.digest bytes ^ ".json" in
-    let canonical_parent = Filename.concat (Store.root store) "evidence" in
+    let hash = Store.digest bytes in
+    let name = hash ^ ".json" in
+    let canonical_parent =
+      Filename.concat (Filename.concat (Store.root store) "evidence") (String.sub hash 0 2) in
     let canonical = Filename.concat canonical_parent name in
     Unix.unlink canonical;
     Unix.mkdir canonical 0o700;

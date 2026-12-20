@@ -7,8 +7,13 @@ let append_observation store ~instance_id ~seq ~sources output =
   Store.append_observation store ~instance_id ~seq ~sources output
   |> Result.map_error Store.observation_write_error_to_string
 let rec remove path =
-  if Sys.is_directory path then (Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path); Unix.rmdir path)
-  else Sys.remove path
+  match (Unix.lstat path).Unix.st_kind with
+  | Unix.S_DIR ->
+    Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path);
+    Unix.rmdir path
+  | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK ->
+    Unix.unlink path
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
 let with_store f =
   let root = Filename.temp_dir "lane-query-" "" in
   Fun.protect ~finally:(fun () -> remove root) (fun () -> f root (Store.create ~root))
@@ -38,7 +43,15 @@ let check_bound max_bytes output =
 let binding ~seq max_bytes = `Assoc ["observation_seq", `Int seq;
   "package", `Assoc ["resources", `Assoc ["max_reply_bytes", `Int max_bytes]]]
 let record root seq = Filename.concat root (Printf.sprintf "observations/%s/%020d.json" (Store.digest instance_id) seq)
-let write path text = let channel = open_out_bin path in
+let write path text =
+  let rec mkdir_p dir =
+    if dir = "" || dir = Filename.dirname dir then ()
+    else if not (Sys.file_exists dir) then (
+      mkdir_p (Filename.dirname dir);
+      try Unix.mkdir dir 0o700 with Unix.Unix_error (Unix.EEXIST, _, _) -> ())
+  in
+  mkdir_p (Filename.dirname path);
+  let channel = open_out_bin path in
   Fun.protect ~finally:(fun () -> close_out channel) (fun () -> output_string channel text)
 
 let bounded_history () = with_store (fun _root store ->
@@ -312,7 +325,7 @@ let corrupted_source_is_not_delivered () = with_store (fun root store ->
     ~sources:(`List [retained_json source]) { rows = [row 1 "assertion"]; coverage = [] });
   let frozen = unwrap (Store.freeze store ~instance_id ~binding:(binding ~seq:1 4096) ~row_ids:[(row 1 "").id]) in
   let hash = Option.get source.sha256 in
-  write (Filename.concat root ("evidence/" ^ hash ^ ".json")) "changed bytes";
+  write (Filename.concat root ("evidence/" ^ String.sub hash 0 2 ^ "/" ^ hash ^ ".json")) "changed bytes";
   check bool "corrupt raw source prevents publication" true
     (Result.is_error (Store.publish_for_keeper ~base_path:root store frozen)))
 let retained_sequences_grow_only_with_new_records () = with_store (fun root store ->
@@ -332,8 +345,17 @@ let retained_sequences_grow_only_with_new_records () = with_store (fun root stor
   let newest = List.hd !snapshots and oldest = List.hd (List.rev !snapshots) in
   let node_size snapshot = String.length (unwrap (Store.read_blob store snapshot.Store.reference)) in
   check int "node growth is only the count's decimal width" 2 (node_size newest - node_size oldest);
+  let count_files dir =
+    let rec walk acc path =
+      Array.fold_left (fun acc entry ->
+        let full = Filename.concat path entry in
+        if Sys.is_directory full then walk acc full else acc + 1)
+        acc (Sys.readdir path)
+    in
+    walk 0 dir
+  in
   check int "one immutable node per input plus the empty root" 129
-    (Array.length (Sys.readdir (Filename.concat root "sequences")));
+    (count_files (Filename.concat root "sequences"));
   let late = unwrap (Store.retain_jsonl store ~history:"machine-A" ~entry_count:1
     ~newest_first:[1] ~encode:(fun _ -> fail "late capture encoded history")) in
   check bool "out-of-order capture gets its original prefix" true (late = oldest);
@@ -341,7 +363,7 @@ let retained_sequences_grow_only_with_new_records () = with_store (fun root stor
     ~newest_first:!entries ~encode) in
   check bool "restored saved inputs share content, not machine incarnation" true (restored = newest);
   check int "restore does not duplicate already retained nodes" 129
-    (Array.length (Sys.readdir (Filename.concat root "sequences")));
+    (count_files (Filename.concat root "sequences"));
   let cold = Store.create ~root in
   let expected = List.rev !entries |> List.map encode |> String.concat "" in
   check string "all records survive a cold reader" expected (unwrap (Store.read_jsonl cold newest.reference)))
@@ -382,7 +404,7 @@ let sequence_graph_is_published_and_rejects_nonlocal_or_broken_links () = with_s
   let forge fields =
     let bytes = Yojson.Safe.to_string (`Assoc fields) in
     let hash = Store.digest bytes in
-    write (Filename.concat root ("sequences/" ^ hash ^ ".json")) bytes;
+    write (Filename.concat root ("sequences/" ^ String.sub hash 0 2 ^ "/" ^ hash ^ ".json")) bytes;
     {Types.uri="lane-sequence:" ^ hash; sha256=Some hash} in
   let fields count previous = ["schema", `String "masc.lane-jsonl-sequence.v1";
     "entry_count", `Int count; "previous", previous; "record", `String "forged\n"] in
@@ -397,7 +419,8 @@ let sequence_graph_is_published_and_rejects_nonlocal_or_broken_links () = with_s
   check bool "unknown sequence schema is rejected" true
     (Result.is_error (Store.read_jsonl store unknown));
   let corrupt = forge (fields 3 (retained_json snapshot.reference)) in
-  write (Filename.concat root ("sequences/" ^ Option.get corrupt.sha256 ^ ".json")) "changed";
+  let chash = Option.get corrupt.sha256 in
+  write (Filename.concat root ("sequences/" ^ String.sub chash 0 2 ^ "/" ^ chash ^ ".json")) "changed";
   check bool "corrupt sequence bytes are rejected" true
     (Result.is_error (Store.read_jsonl store corrupt));
   unwrap (append_observation store ~instance_id ~seq:2
@@ -417,7 +440,8 @@ let sequence_graph_is_published_and_rejects_nonlocal_or_broken_links () = with_s
       ~row_ids:[(row 3 "").id]));
   let head = unwrap (Store.read_blob store snapshot.reference) |> Yojson.Safe.from_string in
   let previous = unwrap (Types.evidence_of_json (Yojson.Safe.Util.member "previous" head)) in
-  Sys.remove (Filename.concat root ("sequences/" ^ Option.get previous.sha256 ^ ".json"));
+  let phash = Option.get previous.sha256 in
+  Sys.remove (Filename.concat root ("sequences/" ^ String.sub phash 0 2 ^ "/" ^ phash ^ ".json"));
   check bool "missing ancestor refuses complete history" true
     (Result.is_error (Store.read_jsonl store snapshot.reference));
   check bool "missing ancestor refuses publication of a frozen root" true
@@ -437,7 +461,240 @@ let original_evidence_addresses_cross_feed_boundaries () = with_store (fun _root
      65536, "4b640d85ab3ba30fd02c9fc9db4a8928f416322ad27022ea58a65aaee68a4df2";
      131089, "1ec3437cee3cccf3647e130524ade52848571960a3340ae33573beef17d330b3"])
 
+let shard_file root dir hash ext =
+  Filename.concat root (dir ^ "/" ^ String.sub hash 0 2 ^ "/" ^ hash ^ ext)
+let flat_file root dir hash ext =
+  Filename.concat root (dir ^ "/" ^ hash ^ ext)
+let demote_to_flat root dir hash ext =
+  let src = shard_file root dir hash ext in
+  let dst = flat_file root dir hash ext in
+  Unix.rename src dst;
+  let shard_dir = Filename.dirname src in
+  (try Unix.rmdir shard_dir with Unix.Unix_error (Unix.ENOTEMPTY, _, _) -> ())
+let is_missing path =
+  match Unix.lstat path with
+  | _ -> false
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> true
+let is_regular path =
+  match (Unix.lstat path).Unix.st_kind with
+  | Unix.S_REG -> true
+  | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK -> false
+  | exception Unix.Unix_error _ -> false
+let is_symlink path =
+  match (Unix.lstat path).Unix.st_kind with
+  | Unix.S_LNK -> true
+  | Unix.S_REG | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK -> false
+  | exception Unix.Unix_error _ -> false
+let minimal_wav () =
+  let data = "\000\032\000\224" in
+  let b = Buffer.create 48 in
+  let add32 n = Buffer.add_int32_le b (Int32.of_int n)
+  and add16 n = Buffer.add_uint16_le b n in
+  Buffer.add_string b "RIFF"; add32 (36 + String.length data); Buffer.add_string b "WAVEfmt ";
+  add32 16; add16 1; add16 1; add32 49716; add32 (49716 * 2); add16 2; add16 16;
+  Buffer.add_string b "data"; add32 (String.length data); Buffer.add_string b data;
+  Buffer.contents b
+
+let flat_retained_files_promote_on_access () = with_store (fun root store ->
+  let json_bytes = "{\"kind\":\"flat-json\"}" in
+  let json_ref = unwrap (Store.write_blob store json_bytes) in
+  let json_hash = Option.get json_ref.sha256 in
+  demote_to_flat root "evidence" json_hash ".json";
+  check bool "flat json staged" true (is_regular (flat_file root "evidence" json_hash ".json"));
+  check bool "shard json absent before read" true (is_missing (shard_file root "evidence" json_hash ".json"));
+  check string "read_blob promotes and returns flat json" json_bytes
+    (unwrap (Store.read_blob store json_ref));
+  check bool "flat json removed after promotion" true (is_missing (flat_file root "evidence" json_hash ".json"));
+  check bool "shard json present after promotion" true (is_regular (shard_file root "evidence" json_hash ".json"));
+
+  let slice_bytes = "{\"kind\":\"flat-slice\"}" in
+  let slice_ref = unwrap (Store.write_blob store slice_bytes) in
+  let slice_hash = Option.get slice_ref.sha256 in
+  demote_to_flat root "evidence" slice_hash ".json";
+  let first = unwrap (Store.read_blob_slice store slice_ref ~offset:1 ~max_bytes:6) in
+  check string "read_blob_slice promotes and reads slice" (String.sub slice_bytes 1 6) first.content;
+  check bool "flat slice removed after promotion" true (is_missing (flat_file root "evidence" slice_hash ".json"));
+  check bool "shard slice present after promotion" true (is_regular (shard_file root "evidence" slice_hash ".json"));
+  let second = unwrap (Store.read_blob_slice ~snapshot:first.snapshot store slice_ref ~offset:7 ~max_bytes:4) in
+  check string "follow-up slice succeeds with captured snapshot" (String.sub slice_bytes 7 4) second.content;
+
+  let png_bytes = unwrap (Rgb_png.encode ~width:1 ~height:1 ~rgb:"\255\000\000") in
+  let png_ref = unwrap (Store.write_png_blob store png_bytes) in
+  let png_hash = Option.get png_ref.sha256 in
+  demote_to_flat root "evidence" png_hash ".png";
+  check string "read_png_blob promotes and returns flat png" png_bytes
+    (unwrap (Store.read_png_blob store png_ref));
+  check bool "flat png removed after promotion" true (is_missing (flat_file root "evidence" png_hash ".png"));
+  check bool "shard png present after promotion" true (is_regular (shard_file root "evidence" png_hash ".png"));
+
+  let wav_bytes = minimal_wav () in
+  let wav_ref = unwrap (Store.write_wav_blob store wav_bytes) in
+  let wav_hash = Option.get wav_ref.sha256 in
+  demote_to_flat root "evidence" wav_hash ".wav";
+  check string "read_wav_blob promotes and returns flat wav" wav_bytes
+    (unwrap (Store.read_wav_blob store wav_ref));
+  check bool "flat wav removed after promotion" true (is_missing (flat_file root "evidence" wav_hash ".wav"));
+  check bool "shard wav present after promotion" true (is_regular (shard_file root "evidence" wav_hash ".wav"));
+
+  let snapshot = unwrap (Store.retain_jsonl store ~history:"flat-seq" ~entry_count:1
+    ~newest_first:["entry-1\n"] ~encode:Fun.id) in
+  let seq_hash = Option.get snapshot.reference.sha256 in
+  let head_json = unwrap (Store.read_blob store snapshot.reference) |> Yojson.Safe.from_string in
+  let empty_ref = unwrap (Types.evidence_of_json (Yojson.Safe.Util.member "previous" head_json)) in
+  let empty_hash = Option.get empty_ref.sha256 in
+  demote_to_flat root "sequences" seq_hash ".json";
+  demote_to_flat root "sequences" empty_hash ".json";
+  let cold = Store.create ~root in
+  check string "read_jsonl promotes all flat sequence nodes" "entry-1\n"
+    (unwrap (Store.read_jsonl cold snapshot.reference));
+  List.iter (fun hash ->
+    check bool "flat sequence node removed" true (is_missing (flat_file root "sequences" hash ".json"));
+    check bool "shard sequence node present" true (is_regular (shard_file root "sequences" hash ".json")))
+    [seq_hash; empty_hash];
+
+  let re_snapshot = unwrap (Store.retain_jsonl store ~history:"flat-seq-write" ~entry_count:1
+    ~newest_first:["entry-2\n"] ~encode:Fun.id) in
+  let re_head = unwrap (Store.read_blob store re_snapshot.reference) |> Yojson.Safe.from_string in
+  let re_empty = unwrap (Types.evidence_of_json (Yojson.Safe.Util.member "previous" re_head)) in
+  let re_empty_hash = Option.get re_empty.sha256 in
+  demote_to_flat root "sequences" re_empty_hash ".json";
+  let cold_write = Store.create ~root in
+  let _ = unwrap (Store.retain_jsonl cold_write ~history:"flat-seq-write-2" ~entry_count:0
+    ~newest_first:[] ~encode:Fun.id) in
+  check bool "write_sequence_node promotes existing valid flat empty node" true
+    (is_missing (flat_file root "sequences" re_empty_hash ".json"));
+  check bool "write_sequence_node keeps sharded empty node" true
+    (is_regular (shard_file root "sequences" re_empty_hash ".json")))
+
+let duplicate_flat_and_sharded_files_deduplicate_idempotently () = with_store (fun root store ->
+  let bytes = "{\"kind\":\"dup\"}" in
+  let reference = unwrap (Store.write_blob store bytes) in
+  let hash = Option.get reference.sha256 in
+  let dup_flat = flat_file root "evidence" hash ".json" in
+  let dup_shard = shard_file root "evidence" hash ".json" in
+  write dup_flat bytes;
+  let snapshot = unwrap (Store.retain_jsonl store ~history:"dup-seq" ~entry_count:1
+    ~newest_first:["dup\n"] ~encode:Fun.id) in
+  let seq_hash = Option.get snapshot.reference.sha256 in
+  let seq_shard = shard_file root "sequences" seq_hash ".json" in
+  let seq_flat = flat_file root "sequences" seq_hash ".json" in
+  write seq_flat (In_channel.with_open_bin seq_shard In_channel.input_all);
+  check int "migrate deduplicates both matching flat copies" 2
+    (unwrap (Store.migrate_flat_retained_files store));
+  check bool "duplicate flat blob unlinked" true (is_missing dup_flat);
+  check bool "sharded blob retained" true (is_regular dup_shard);
+  check bool "duplicate flat sequence unlinked" true (is_missing seq_flat);
+  check bool "sharded sequence retained" true (is_regular seq_shard);
+  check string "blob readable after deduplication" bytes (unwrap (Store.read_blob store reference));
+  check string "sequence readable after deduplication" "dup\n"
+    (unwrap (Store.read_jsonl store snapshot.reference));
+  check int "second migrate is idempotent" 0 (unwrap (Store.migrate_flat_retained_files store)))
+
+let corrupt_and_symlink_flat_files_fail_closed () = with_store (fun root store ->
+  let good_bytes = "{\"kind\":\"expected\"}" in
+  let good_ref = Store.blob_reference good_bytes in
+  let good_hash = Option.get good_ref.sha256 in
+  let corrupt_flat = flat_file root "evidence" good_hash ".json" in
+  let corrupt_shard = shard_file root "evidence" good_hash ".json" in
+  write corrupt_flat "{\"kind\":\"corrupted\"}";
+  check bool "read_blob rejects corrupt flat file" true
+    (Result.is_error (Store.read_blob store good_ref));
+  check bool "migrate rejects corrupt flat file" true
+    (Result.is_error (Store.migrate_flat_retained_files store));
+  check bool "corrupt flat file not promoted into shard" true (is_missing corrupt_shard);
+  check bool "corrupt flat file does not create shard dir" true
+    (is_missing (Filename.dirname corrupt_shard));
+  Sys.remove corrupt_flat;
+
+  let seq_bytes = "{\"schema\":\"masc.lane-jsonl-sequence.v1\",\"entry_count\":0,\"previous\":null,\"record\":null}" in
+  let seq_hash = Store.digest seq_bytes in
+  let seq_ref = { Types.uri = "lane-sequence:" ^ seq_hash; sha256 = Some seq_hash } in
+  let corrupt_seq_flat = flat_file root "sequences" seq_hash ".json" in
+  let corrupt_seq_shard = shard_file root "sequences" seq_hash ".json" in
+  write corrupt_seq_flat "not-matching-digest";
+  check bool "read_jsonl rejects corrupt flat sequence" true
+    (Result.is_error (Store.read_jsonl store seq_ref));
+  check bool "migrate rejects corrupt flat sequence" true
+    (Result.is_error (Store.migrate_flat_retained_files store));
+  check bool "corrupt flat sequence not promoted" true (is_missing corrupt_seq_shard);
+  Sys.remove corrupt_seq_flat;
+
+  let target_path = Filename.concat root "external-target.json" in
+  write target_path good_bytes;
+  let symlink_flat = flat_file root "evidence" good_hash ".json" in
+  Unix.symlink target_path symlink_flat;
+  check bool "read_blob rejects symlink flat file" true
+    (Result.is_error (Store.read_blob store good_ref));
+  check bool "migrate rejects symlink flat file" true
+    (Result.is_error (Store.migrate_flat_retained_files store));
+  check bool "symlink flat file left untouched" true (is_symlink symlink_flat);
+  check bool "symlink target still present" true (is_regular target_path);
+  check bool "symlink never promoted into shard" true (is_missing corrupt_shard);
+  Unix.unlink symlink_flat;
+
+  let seq_target = Filename.concat root "external-seq.json" in
+  write seq_target seq_bytes;
+  let symlink_seq_flat = flat_file root "sequences" seq_hash ".json" in
+  Unix.symlink seq_target symlink_seq_flat;
+  check bool "read_jsonl rejects symlink flat sequence" true
+    (Result.is_error (Store.read_jsonl store seq_ref));
+  check bool "migrate rejects symlink flat sequence" true
+    (Result.is_error (Store.migrate_flat_retained_files store));
+  check bool "symlink flat sequence left untouched" true (is_symlink symlink_seq_flat);
+  check bool "symlink flat sequence never promoted" true (is_missing corrupt_seq_shard))
+
+let batch_migrate_flat_retained_files_preserves_unrelated_entries () = with_store (fun root store ->
+  check int "missing evidence and sequences dirs yield 0" 0
+    (unwrap (Store.migrate_flat_retained_files store));
+  let json_bytes = "{\"kind\":\"batch-json\"}" in
+  let json_ref = unwrap (Store.write_blob store json_bytes) in
+  let json_hash = Option.get json_ref.sha256 in
+  let png_bytes = unwrap (Rgb_png.encode ~width:1 ~height:1 ~rgb:"\000\255\000") in
+  let png_ref = unwrap (Store.write_png_blob store png_bytes) in
+  let png_hash = Option.get png_ref.sha256 in
+  let wav_bytes = minimal_wav () in
+  let wav_ref = unwrap (Store.write_wav_blob store wav_bytes) in
+  let wav_hash = Option.get wav_ref.sha256 in
+  let seq_bytes = "{\"schema\":\"masc.lane-jsonl-sequence.v1\",\"entry_count\":0,\"previous\":null,\"record\":null}" in
+  let seq_hash = Store.digest seq_bytes in
+  let seq_ref = { Types.uri = "lane-sequence:" ^ seq_hash; sha256 = Some seq_hash } in
+  demote_to_flat root "evidence" json_hash ".json";
+  demote_to_flat root "evidence" png_hash ".png";
+  demote_to_flat root "evidence" wav_hash ".wav";
+  write (flat_file root "sequences" seq_hash ".json") seq_bytes;
+  let upper_name = Filename.concat root ("evidence/" ^ String.make 64 'A' ^ ".json") in
+  let note_name = Filename.concat root "evidence/notes.txt" in
+  let bad_hash = Filename.concat root "evidence/not-a-hash.json" in
+  let tmp_name = Filename.concat root ("evidence/" ^ json_hash ^ ".tmp") in
+  let other_dir_file = Filename.concat root "evidence/zz/keep.txt" in
+  let seq_readme = Filename.concat root "sequences/README.md" in
+  List.iter (fun path -> write path "keep")
+    [upper_name; note_name; bad_hash; tmp_name; other_dir_file; seq_readme];
+  check int "migrates exactly the 4 matching flat files" 4
+    (unwrap (Store.migrate_flat_retained_files store));
+  List.iter (fun (dir, hash, ext) ->
+    check bool "flat file removed" true (is_missing (flat_file root dir hash ext));
+    check bool "shard file present" true (is_regular (shard_file root dir hash ext)))
+    ["evidence", json_hash, ".json";
+     "evidence", png_hash, ".png";
+     "evidence", wav_hash, ".wav";
+     "sequences", seq_hash, ".json"];
+  List.iter (fun path -> check bool "non-matching entry untouched" true (is_regular path))
+    [upper_name; note_name; bad_hash; tmp_name; other_dir_file; seq_readme];
+  check string "migrated json readable" json_bytes (unwrap (Store.read_blob store json_ref));
+  check string "migrated png readable" png_bytes (unwrap (Store.read_png_blob store png_ref));
+  check string "migrated wav readable" wav_bytes (unwrap (Store.read_wav_blob store wav_ref));
+  check string "migrated empty sequence readable" "" (unwrap (Store.read_jsonl store seq_ref)))
+
 let () = run "bounded Lane history" ["queries", [
+  test_case "flat retained files promote atomically on access" `Quick
+    flat_retained_files_promote_on_access;
+  test_case "duplicate flat and sharded files deduplicate idempotently" `Quick
+    duplicate_flat_and_sharded_files_deduplicate_idempotently;
+  test_case "corrupt and symlink flat files fail closed without promoting" `Quick
+    corrupt_and_symlink_flat_files_fail_closed;
+  test_case "batch migrate promotes matching flat files and preserves others" `Quick
+    batch_migrate_flat_retained_files_preserves_unrelated_entries;
   test_case "original evidence addresses survive internal hash feeds" `Quick
     original_evidence_addresses_cross_feed_boundaries;
   test_case "captured histories retain only new records" `Quick retained_sequences_grow_only_with_new_records;

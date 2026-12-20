@@ -25,27 +25,28 @@ val blob_reference : string -> Lane_addon_types.evidence
 (** Content-addressed reference without writing. It may be used to measure a
     complete acquisition envelope; publish it only after [write_blob] succeeds. *)
 val write_blob : t -> string -> (Lane_addon_types.evidence, string) result
-(** Publish every original byte durably as [evidence/<sha256>.json], named
-    [lane-evidence:<sha256>]; the returned address uses the digest already
-    computed for the published leaf. *)
+(** Publish every original byte durably as [evidence/<h0..1>/<sha256>.json],
+    named [lane-evidence:<sha256>]. *)
 val png_blob_reference : string -> Lane_addon_types.evidence
 (** [lane-png:<sha256>] of a PNG file, without writing. *)
 val write_png_blob : t -> string -> (Lane_addon_types.evidence, string) result
-(** Publish one complete PNG file as [evidence/<sha256>.png], named
+(** Publish one complete PNG file as [evidence/<h0..1>/<sha256>.png], named
     [lane-png:<sha256>]. Bytes that are not a complete PNG are refused. *)
 val wav_blob_reference : string -> Lane_addon_types.evidence
 (** [lane-wav:<sha256>] of a WAV file, without writing. *)
 val write_wav_blob : t -> string -> (Lane_addon_types.evidence, string) result
-(** Publish one mono 16-bit PCM WAV file as [evidence/<sha256>.wav], named
-    [lane-wav:<sha256>]. Bytes that {!Machine_observation_packet.Wav.read}
-    refuses are refused. *)
+(** Publish one mono 16-bit PCM WAV file as [evidence/<h0..1>/<sha256>.wav],
+    named [lane-wav:<sha256>]. Bytes that
+    {!Machine_observation_packet.Wav.read} refuses are refused. *)
 val write_sampling_blob : t -> string -> (Lane_addon_types.evidence, string) result
 (** Publish a terminal sampling blob, using an independently writable recovery
     directory if the ordinary blob location fails. Both readers resolve the
     same immutable address. Success requires a durable write. Canonical and
     recovery publication use the same digest of this call's original bytes. *)
 val read_blob : ?max_bytes:int -> t -> Lane_addon_types.evidence -> (string, string) result
-(** [max_bytes] rejects a retained file before allocating its complete body. *)
+(** [max_bytes] rejects a retained file before allocating its complete body.
+    When the canonical 2-hex shard is absent, a verified pre-existing flat file
+    is promoted atomically into the shard before reading. *)
 val read_png_blob : ?max_bytes:int -> t -> Lane_addon_types.evidence -> (string, string) result
 (** [read_blob] of a [lane-png:] reference; any other reference is refused. *)
 val read_wav_blob : ?max_bytes:int -> t -> Lane_addon_types.evidence -> (string, string) result
@@ -94,6 +95,17 @@ val retain_jsonl : t -> history:string -> entry_count:int -> newest_first:'a lis
 val read_jsonl : t -> Lane_addon_types.evidence -> (string, string) result
 (** Reads a complete retained sequence, oldest first, validating every node.
     Explicit full-history reads allocate the requested result; capture does not. *)
+val migrate_flat_retained_files : t -> (int, string) result
+(** Promote pre-existing flat content-addressed files under
+    [evidence/<64-hex>{.json,.png,.wav}] and [sequences/<64-hex>.json] into
+    their canonical 2-hex shard directories via same-filesystem [rename].
+    Missing [evidence/] or [sequences/] directories yield [Ok 0].
+    Each flat file is checked through the owned directory chain, single-link
+    [lstat], and streaming SHA-256 verification before promotion. If a valid
+    canonical shard copy already exists, the duplicate flat file is unlinked
+    after verifying the shard digest. Non-matching filenames and subdirectories
+    are left untouched. Returns the number of promoted or deduplicated files,
+    stopping on the first error. *)
 val bindings_directory : string
 val actions_directory : string
 val exact_requests_directory : string

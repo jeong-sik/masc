@@ -499,7 +499,7 @@ let check_screen_png ~config ~get ~source_kind screen =
   let png = match member "png" screen with Some json -> json | None -> fail "the screen names no PNG blob" in
   let sha256 = string_member "sha256" png in
   check string "the screen is named as a PNG blob" ("lane-png:" ^ sha256) (string_member "uri" png);
-  let evidence = Filename.concat (Masc.Lane_addon_store.root (Masc.Lane_addon_store.of_config config)) "evidence" in
+  let evidence = Filename.concat (Filename.concat (Masc.Lane_addon_store.root (Masc.Lane_addon_store.of_config config)) "evidence") (String.sub sha256 0 2) in
   check bool "the screen blob is stored as a .png file, not a .json one" true
     (Sys.file_exists (Filename.concat evidence (sha256 ^ ".png"))
      && not (Sys.file_exists (Filename.concat evidence (sha256 ^ ".json"))));

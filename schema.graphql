@@ -6541,7 +6541,7 @@ type Query {
   goalConfirmation(expectedBasePath: String, expectedMascRoot: String, goalId: String!): GoalConfirmationResult!
   configSchema(keeper: String, target: String!): ConfigSchemaResult!
   taskInspection(taskId: String!): TaskInspectionResult!
-  laneAddons(instanceId: String): LaneAddonsResult!
+  laneAddons(instanceId: String, includeRetained: Boolean): LaneAddonsResult!
   laneAddonAsks(expectedBasePath: String, expectedMascRoot: String, includeResolved: Boolean): LaneAddonAsksResult!
   laneAddonPackageCatalog(checkImages: Boolean): LaneAddonPackageCatalogResult!
   laneAddonPackagePreview(manifestPath: String!): LaneAddonPackagePreviewResult!

@@ -141,13 +141,198 @@ let retained_kind_of_uri uri =
   | Some colon ->
       let scheme = String.sub uri 0 colon in
       List.find_opt (fun kind -> String.equal (retained_scheme kind) scheme) retained_kinds
+let is_sha256_hex hash =
+  String.length hash = 64
+  && String.for_all (function '0'..'9' | 'a'..'f' -> true | _ -> false) hash
+let shard_prefix hash =
+  if not (is_sha256_hex hash) then
+    invalid_arg "Lane_addon_store.shard_prefix: expected 64-character lowercase hex SHA-256";
+  String.sub hash 0 2
+let sharded_path dir filename hash =
+  Filename.concat (Filename.concat dir (shard_prefix hash)) filename
+let evidence_directory = "evidence"
+let sequences_directory = "sequences"
 let blob_extension = function Json -> ".json" | Png -> ".png" | Wav -> ".wav"
-let blob_path format hash = Filename.concat "evidence" (hash ^ blob_extension format)
-let canonical_blob_kind t format hash = protect (fun () ->
+let retained_dir = function
+  | Blob (Json | Png | Wav) -> evidence_directory
+  | Sequence -> sequences_directory
+let retained_filename kind hash =
+  match kind with
+  | Blob format -> hash ^ blob_extension format
+  | Sequence -> hash ^ ".json"
+let retained_label = function
+  | Blob (Json | Png | Wav) -> "retained evidence"
+  | Sequence -> "retained sequence"
+let flat_retained_path dir filename = Filename.concat dir filename
+let blob_path format hash =
+  sharded_path evidence_directory (hash ^ blob_extension format) hash
+let sequence_path hash =
+  sharded_path sequences_directory (hash ^ ".json") hash
+let owned_path_kind t relative = protect (fun () ->
+  let parent = Filename.dirname relative in
   let* _ = Fs_compat.inspect_owned_directory_chain
-      ~ownership_root:t.root (Filename.concat t.root "evidence")
+      ~ownership_root:t.root (Filename.concat t.root parent)
     |> Result.map_error Fs_compat.owned_directory_chain_rejection_to_string in
-  Ok (Fs_compat.exact_path_kind ~follow:false (Filename.concat t.root (blob_path format hash))))
+  Ok (Fs_compat.exact_path_kind ~follow:false (Filename.concat t.root relative)))
+type verified_flat_file = Flat_missing | Flat_verified
+type flat_promotion_result =
+  | Flat_promoted
+  | Flat_deduplicated
+  | Flat_not_present of Fs_compat.exact_path_kind
+let verify_single_link_sha256 ~ownership_root ~hash abs_path ~label =
+  match Unix.lstat abs_path with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok Flat_missing
+  | stat ->
+    if stat.Unix.st_kind <> Unix.S_REG || stat.Unix.st_nlink <> 1 then
+      Error (label ^ " is not a unique regular file")
+    else
+      let* observed =
+        Fs_compat.load_owned_regular_file_range_with_sha256
+          ~ownership_root ~offset:0 ~max_bytes:0 abs_path
+        |> Result.map_error Fs_compat.owned_regular_file_read_error_to_string
+      in
+      (match observed with
+       | None -> Ok Flat_missing
+       | Some chunk when not (String.equal chunk.Fs_compat.sha256 hash) ->
+         Error (label ^ " digest mismatch")
+       | Some chunk ->
+         (* Re-verify single-link identity right before rename/unlink so a
+            concurrent hardlink or replacement cannot slip past verification. *)
+         (match Unix.lstat abs_path with
+          | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok Flat_missing
+          | after ->
+            let snap = chunk.Fs_compat.snapshot in
+            if after.Unix.st_kind <> Unix.S_REG || after.Unix.st_nlink <> 1
+               || after.Unix.st_dev <> snap.device
+               || after.Unix.st_ino <> snap.inode
+               || after.Unix.st_size <> snap.file_size
+               || after.Unix.st_mtime <> snap.modified_at
+               || after.Unix.st_ctime <> snap.changed_at
+            then Error (label ^ " changed during verification")
+            else Ok Flat_verified))
+let promote_flat_retained_file t kind hash = protect (fun () ->
+  let dir = retained_dir kind in
+  let filename = retained_filename kind hash in
+  let flat_relative = flat_retained_path dir filename in
+  let canonical_relative = sharded_path dir filename hash in
+  let flat_abs = Filename.concat t.root flat_relative in
+  let canonical_abs = Filename.concat t.root canonical_relative in
+  let label = retained_label kind in
+  let* flat_kind = owned_path_kind t flat_relative in
+  match flat_kind with
+  | Fs_compat.Exact_missing ->
+    let* canonical_kind = owned_path_kind t canonical_relative in
+    Ok (Flat_not_present canonical_kind)
+  | Fs_compat.Exact_unknown | Fs_compat.Exact_kind (Unix.S_DIR | Unix.S_CHR
+      | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) ->
+    Error (label ^ " is not a regular file")
+  | Fs_compat.Exact_kind Unix.S_REG ->
+    let* verified =
+      verify_single_link_sha256 ~ownership_root:t.root ~hash flat_abs ~label
+    in
+    (match verified with
+     | Flat_missing ->
+       let* canonical_kind = owned_path_kind t canonical_relative in
+       Ok (Flat_not_present canonical_kind)
+     | Flat_verified ->
+       let canonical_dir = Filename.dirname canonical_abs in
+       let flat_dir = Filename.dirname flat_abs in
+       durable_directory t ~sync_parent:sync_parent_directory canonical_dir;
+       let* rechecked = owned_path_kind t canonical_relative in
+       (match rechecked with
+        | Fs_compat.Exact_missing ->
+          (match Unix.rename flat_abs canonical_abs with
+           | () ->
+             sync_parent_directory canonical_dir;
+             sync_parent_directory flat_dir;
+             Ok Flat_promoted
+           | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+             let* raced = owned_path_kind t canonical_relative in
+             Ok (Flat_not_present raced))
+        | Fs_compat.Exact_kind Unix.S_REG ->
+          let* observed =
+            Fs_compat.load_owned_regular_file_range_with_sha256
+              ~ownership_root:t.root ~offset:0 ~max_bytes:0 canonical_abs
+            |> Result.map_error Fs_compat.owned_regular_file_read_error_to_string
+          in
+          (match observed with
+           | None -> Error (label ^ " disappeared during promotion")
+           | Some chunk when not (String.equal chunk.Fs_compat.sha256 hash) ->
+             Error (label ^ " digest mismatch")
+           | Some _ ->
+             (try Unix.unlink flat_abs
+              with Unix.Unix_error (Unix.ENOENT, _, _) -> ());
+             sync_parent_directory flat_dir;
+             Ok Flat_deduplicated)
+        | Fs_compat.Exact_unknown | Fs_compat.Exact_kind (Unix.S_DIR | Unix.S_CHR
+            | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) ->
+          Error (label ^ " is not a regular file"))))
+let resolve_or_promote_retained_path t kind hash = protect (fun () ->
+  let dir = retained_dir kind in
+  let filename = retained_filename kind hash in
+  let canonical_relative = sharded_path dir filename hash in
+  let* canonical_kind = owned_path_kind t canonical_relative in
+  match canonical_kind with
+  | Fs_compat.Exact_missing ->
+    let* promoted = promote_flat_retained_file t kind hash in
+    (match promoted with
+     | Flat_promoted | Flat_deduplicated -> Ok (Fs_compat.Exact_kind Unix.S_REG)
+     | Flat_not_present resolved_kind -> Ok resolved_kind)
+  | Fs_compat.Exact_kind Unix.S_REG -> Ok (Fs_compat.Exact_kind Unix.S_REG)
+  | Fs_compat.Exact_unknown | Fs_compat.Exact_kind (Unix.S_DIR | Unix.S_CHR
+      | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) ->
+    Ok canonical_kind)
+let canonical_blob_kind t format hash =
+  resolve_or_promote_retained_path t (Blob format) hash
+let match_flat_retained_name name ~ext kind =
+  if String.length name = 64 + String.length ext
+     && Filename.check_suffix name ext
+  then
+    let hash = String.sub name 0 64 in
+    if is_sha256_hex hash then Some (kind, hash) else None
+  else None
+let retained_kind_of_flat_evidence_name name =
+  match match_flat_retained_name name ~ext:".json" (Blob Json) with
+  | Some _ as matched -> matched
+  | None ->
+    (match match_flat_retained_name name ~ext:".png" (Blob Png) with
+     | Some _ as matched -> matched
+     | None -> match_flat_retained_name name ~ext:".wav" (Blob Wav))
+let retained_kind_of_flat_sequence_name name =
+  match_flat_retained_name name ~ext:".json" Sequence
+let migrate_flat_dir t ~dir ~classify =
+  let dir_abs = Filename.concat t.root dir in
+  let* chain =
+    Fs_compat.inspect_owned_directory_chain ~ownership_root:t.root dir_abs
+    |> Result.map_error Fs_compat.owned_directory_chain_rejection_to_string
+  in
+  match chain with
+  | Fs_compat.Owned_directory_missing -> Ok 0
+  | Fs_compat.Owned_directory _ ->
+    let* names =
+      Fs_compat.read_owned_directory ~ownership_root:t.root dir_abs
+      |> Result.map_error Fs_compat.owned_regular_file_read_error_to_string
+    in
+    List.fold_left
+      (fun acc name ->
+         let* count = acc in
+         match classify name with
+         | None -> Ok count
+         | Some (kind, hash) ->
+           let* outcome = promote_flat_retained_file t kind hash in
+           (match outcome with
+            | Flat_promoted | Flat_deduplicated -> Ok (count + 1)
+            | Flat_not_present _ -> Ok count))
+      (Ok 0)
+      names
+let migrate_flat_retained_files t = protect (fun () ->
+  let* evidence_count =
+    migrate_flat_dir t ~dir:evidence_directory ~classify:retained_kind_of_flat_evidence_name
+  in
+  let* sequence_count =
+    migrate_flat_dir t ~dir:sequences_directory ~classify:retained_kind_of_flat_sequence_name
+  in
+  Ok (evidence_count + sequence_count))
 let blob_reference_of_hash format hash =
   { uri = retained_uri (Blob format) hash; sha256 = Some hash }
 let blob_reference bytes = blob_reference_of_hash Json (digest bytes)
@@ -189,12 +374,9 @@ let write_sampling_blob t bytes =
       | Fs_compat.Exact_kind (Unix.S_SOCK) -> Error detail)
 let retained_address (reference : evidence) =
   match reference.sha256, retained_kind_of_uri reference.uri with
-  | Some hash, Some kind when String.length hash = 64
-      && String.for_all (function '0'..'9' | 'a'..'f' -> true | _ -> false) hash
+  | Some hash, Some kind when is_sha256_hex hash
       && reference.uri = retained_uri kind hash -> Ok (kind, hash)
   | _ -> Error "evidence is not retained in this Lane store"
-let sequences_directory = "sequences"
-let sequence_path hash = Filename.concat sequences_directory (hash ^ ".json")
 type read_budget = { mutable remaining : int }
 type bounded_read_error = Read_limit_exceeded | Read_failed of string
 let read_budget ~max_bytes = { remaining = max 0 max_bytes }
@@ -234,17 +416,26 @@ let read_blob_bounded ~budget t reference =
     let* bytes = read_file_bounded ~budget ~ownership_root:t.root (Filename.concat t.root relative) in
     if digest bytes = hash then Ok bytes else Error (Read_failed "evidence digest mismatch") in
   match kind with
-  | Sequence -> read (sequence_path hash)
+  | Sequence ->
+      let path = sequence_path hash in
+      let* kind = resolve_or_promote_retained_path t Sequence hash
+        |> Result.map_error (fun detail -> Read_failed detail) in
+      (match kind with
+       | Fs_compat.Exact_kind Unix.S_REG -> read path
+       | Fs_compat.Exact_missing -> Error (Read_failed "retained sequence is missing")
+       | Fs_compat.Exact_unknown | Fs_compat.Exact_kind (Unix.S_DIR | Unix.S_CHR
+           | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) ->
+           Error (Read_failed "retained sequence is not a regular file"))
   | Blob format ->
-      let canonical = blob_path format hash in
+      let path = blob_path format hash in
       let* kind = canonical_blob_kind t format hash
         |> Result.map_error (fun detail -> Read_failed detail) in
       (match kind with
-       | Fs_compat.Exact_kind Unix.S_REG -> read canonical
-       | Fs_compat.Exact_missing | Fs_compat.Exact_kind Unix.S_DIR -> read (recovery_blob_path format hash)
-       | Fs_compat.Exact_unknown | Fs_compat.Exact_kind (Unix.S_CHR)
-       | Fs_compat.Exact_kind (Unix.S_BLK) | Fs_compat.Exact_kind (Unix.S_LNK)
-       | Fs_compat.Exact_kind (Unix.S_FIFO) | Fs_compat.Exact_kind (Unix.S_SOCK) ->
+       | Fs_compat.Exact_kind Unix.S_REG -> read path
+       | Fs_compat.Exact_missing | Fs_compat.Exact_kind Unix.S_DIR ->
+           read (recovery_blob_path format hash)
+       | Fs_compat.Exact_unknown | Fs_compat.Exact_kind (Unix.S_CHR | Unix.S_BLK
+           | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) ->
            Error (Read_failed "retained evidence is not a regular file"))
 let read_blob ?(max_bytes=max_int) t reference =
   read_blob_bounded ~budget:(read_budget ~max_bytes) t reference
@@ -273,7 +464,8 @@ let read_blob_slice ?snapshot t reference ~offset ~max_bytes = protect (fun () -
         let* kind = canonical_blob_kind t format hash in
         (match kind with
          | Fs_compat.Exact_kind Unix.S_REG -> Ok (blob_path format hash)
-         | Fs_compat.Exact_missing | Fs_compat.Exact_kind Unix.S_DIR -> Ok (recovery_blob_path format hash)
+         | Fs_compat.Exact_missing | Fs_compat.Exact_kind Unix.S_DIR ->
+             Ok (recovery_blob_path format hash)
          | Fs_compat.Exact_unknown | Fs_compat.Exact_kind (Unix.S_CHR | Unix.S_BLK | Unix.S_LNK
              | Unix.S_FIFO | Unix.S_SOCK) -> Error "retained result is not a regular file") in
     let path = Filename.concat t.root relative in
@@ -332,9 +524,16 @@ let write_sequence_node t node =
     "entry_count", `Int count; "previous", previous; "record", record]) in
   let hash = digest bytes in
   let reference = { uri = retained_uri Sequence hash; sha256 = Some hash } in
-  if Sys.file_exists (Filename.concat t.root (sequence_path hash)) then
-    let* _ = read_blob t reference in Ok reference
-  else let* () = write t (sequence_path hash) bytes in Ok reference
+  let path = sequence_path hash in
+  let* kind = resolve_or_promote_retained_path t Sequence hash in
+  match kind with
+  | Fs_compat.Exact_missing ->
+      let* () = write t path bytes in Ok reference
+  | Fs_compat.Exact_kind Unix.S_REG ->
+      let* _ = read_blob t reference in Ok reference
+  | Fs_compat.Exact_unknown | Fs_compat.Exact_kind (Unix.S_DIR | Unix.S_CHR
+      | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) ->
+      Error "retained sequence is not a regular file"
 let sequence_prefix t snapshot count =
   let rec walk expected reference =
     let* node = read_sequence_node t reference in

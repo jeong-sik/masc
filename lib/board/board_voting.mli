@@ -36,7 +36,8 @@ val current_for_reader :
   target_type:reaction_target_type -> target_id:string ->
   (vote_direction option, board_error) Result.t
 (** Read the parent, its audience and the vote in one observation. A
-    non-reader gets the same miss as an absent target before any vote lookup. *)
+    non-reader gets the same miss as an absent target. Reader callbacks run
+    outside the store locks, before any vote or voter error is exposed. *)
 
 val public_after_hooks : store -> receipt -> bool
 (** Only a vote published on a public parent can have a detailed stream

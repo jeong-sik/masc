@@ -192,18 +192,30 @@ let parent_locked store target ~id =
 let current_for_reader store ~reader ~voter ~target_type ~target_id =
   maybe_sweep store;
   let* target = reaction_target_of_string target_type target_id in
-  with_persist_lock store @@ fun () ->
-  with_lock store @@ fun () ->
-  let* post = parent_locked store target ~id:target_id in
-  if not (Board_access.can_read ~reader post) then Error (missing target target_id)
-  else
-    let* voter = Agent_id.of_string voter in
-    let* () = Board_votes_source.require_readable store in
+  (* Parse without reporting on a potentially hidden target. A custom
+     audience predicate can yield, raise or re-enter the store. Capture the
+     immutable parent and vote together, then authorize outside both locks. *)
+  let lookup =
+    let* voter = Agent_id.parse voter in
     let vote = match target with
       | Reaction_post_target post_id -> Board_vote_key.post ~post_id ~voter
       | Reaction_comment_target comment_id -> Board_vote_key.comment ~comment_id ~voter
     in
-    Ok (previous store (Board_vote_key.to_string vote))
+    Ok (Board_vote_key.to_string vote)
+  in
+  let* post, observed =
+    with_persist_lock store @@ fun () ->
+    with_lock store @@ fun () ->
+    let* post = parent_locked store target ~id:target_id in
+    let observed =
+      let* key = lookup in
+      let* () = Board_votes_source.require_readable store in
+      Ok (previous store key)
+    in
+    Ok (post, observed)
+  in
+  if Board_access.can_read ~reader post then observed
+  else Error (missing target target_id)
 
 let public_after_hooks store receipt =
   match receipt.parent with

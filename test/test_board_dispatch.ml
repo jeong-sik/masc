@@ -2205,7 +2205,15 @@ let test_comment_vote_read_observes_one_state () =
       = Error (Board.Post_not_found post_id));
   Alcotest.(check bool) "hidden parent hides the comment before parsing the voter" true
     (Board_dispatch.current_vote_for_comment ~reader:hidden ~voter:"" ~comment_id
-      = Error (Board.Comment_not_found comment_id))
+      = Error (Board.Comment_not_found comment_id));
+  let exception Reader_unavailable in
+  let transient = Masc_board_handlers.Board_access.Named
+      { name = "reader"; addressed_by = (fun _ -> raise Reader_unavailable) } in
+  (match Board_dispatch.current_vote_for_comment ~reader:transient ~voter ~comment_id with
+   | exception Reader_unavailable -> ()
+   | _ -> Alcotest.fail "the reader callback must report its failure");
+  Alcotest.(check bool) "a failed audience lookup leaves the Board usable" true
+    (read () = Ok (Some Board.Down))
 
 let test_vote_before_author_transfer () =
   let reader = Masc_board_handlers.Board_access.Operator in

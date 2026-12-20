@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { effect } from '@preact/signals-react'
 import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
 import { err, ok, type Result } from '../lib/result'
-import { bumpSessionEpoch, resetAuthStateForTests } from './auth'
+import { bumpSessionEpoch, currentSessionEpoch, resetAuthStateForTests } from './auth'
 import type { ApiError } from './transport'
 import {
   ResourceCache,
@@ -27,6 +27,50 @@ describe('core/resource-cache & Observed<T>', () => {
   afterEach(() => {
     cache.dispose()
     resetAuthStateForTests()
+  })
+
+  it('orders checked frames and reads by the source observation and leaves a queued refresh intact', async () => {
+    const epoch = currentSessionEpoch()
+    const observedAt = (value: number) => value
+    const key = 'measurements'
+    let finish!: (result: Result<number, ApiError>) => void
+    const initial = cache.fetch<number>(key, () => new Promise(resolve => { finish = resolve }), { observedAt })
+    expect(cache.acceptFrame(key, epoch, 20, observedAt)).toBe(true)
+    expect(cache.acceptFrame(key, epoch, 10, observedAt)).toBe(false)
+    expect(cache.acceptFrame(key, epoch, NaN, observedAt)).toBe(false)
+    finish(ok(12))
+    expect(await initial).toEqual(observedValue(20, nowMs))
+
+    const next = cache.fetch<number>(key, () => new Promise(resolve => { finish = resolve }), {
+      observedAt, reason: 'manual',
+    })
+    cache.invalidateKey(key)
+    const follow = vi.fn(async () => ok(40))
+    const pending = cache.fetch(key, follow, { observedAt, reason: 'sse' })
+    expect(cache.acceptFrame(key, epoch, 30, observedAt)).toBe(true)
+    expect(cache.peek(key)).toEqual(observedValue(30, nowMs, true))
+    finish(ok(25))
+    await next
+    expect(await pending).toEqual(observedValue(40, nowMs))
+    expect(follow).toHaveBeenCalledTimes(1)
+    expect(cache.acceptFrame(key, epoch, 35, observedAt)).toBe(false)
+    expect(cache.observeKeepingLastValue(key).peek()).toEqual(observedValue(40, nowMs))
+  })
+
+  it('never reinstates a denied, cleared or prior-session entry from a stream', async () => {
+    const epoch = currentSessionEpoch()
+    const observedAt = (value: number) => value
+    const denied: ApiError = { kind: 'forbidden', status: 403, code: null, message: 'denied', retryable: false }
+    await cache.fetch<number>('a', async () => err(denied), { observedAt })
+    expect(cache.acceptFrame('a', epoch, 2, observedAt)).toBe(false)
+    expect(cache.peek('a')).toEqual(observedFailed(denied))
+    cache.clearKey('a')
+    expect(cache.acceptFrame('a', epoch, 3, observedAt)).toBe(false)
+    expect(cache.peek('a')).toEqual(observedLoading())
+    bumpSessionEpoch()
+    await cache.fetch('a', async () => ok(1), { observedAt })
+    expect(cache.acceptFrame('a', epoch, 4, observedAt)).toBe(false)
+    expect(cache.peek('a')).toEqual(observedValue(1, nowMs))
   })
 
   it('formats Observed<T> honestly without conflating absent/unreported with zero', () => {

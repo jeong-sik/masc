@@ -45,7 +45,7 @@ import type {
   ToolsTabDashboardToolsQuery,
   ToolsTabDashboardToolsQuery$data,
 } from '../../__generated__/ToolsTabDashboardToolsQuery.graphql'
-import type { ToolMetricsSeriesPayload } from '../../lib/tool-series'
+import { useMetricStream } from './use-metric-stream'
 import { runtimeToolSeries } from '../../api/runtime-tool-series'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
@@ -61,7 +61,6 @@ import { useStoreRead, type UnansweredRead } from '../../core/relay-store-read'
 import { StoreReadBoundary } from '../../core/store-read-boundary'
 import type uPlot from 'uplot'
 import {
-  acquireViewStream,
   apiGet,
   authSession,
   apiMutate,
@@ -106,13 +105,11 @@ import { keeperToolsPath, ROUTE } from '../../routes/paths'
 import { SETTINGS_CONNECTORS } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
-  decodeToolMetricsSeriesPayload,
   formatCompactNumber,
   formatIsoTime,
   formatMs,
   formatPercent,
   localUtcOffsetMin,
-  openViewSseStream,
   snapshotUnavailableReason,
   toObservedNumber,
   type DashboardToolRow,
@@ -798,9 +795,6 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
   }, [openConnectors])
   const [search, setSearch] = useState('')
   const [boundaryFilter, setBoundaryFilter] = useState<'ALL' | ToolBoundary>('ALL')
-  const [liveSeries, setLiveSeries] = useState<ToolMetricsSeriesPayload | null>(null)
-  const [streamLive, setStreamLive] = useState(false)
-  const [streamDecodeError, setStreamDecodeError] = useState<string | null>(null)
   const [banner, setBanner] = useState<{ kind: 'err'; text: string } | null>(null)
 
   // Skills editor state
@@ -921,7 +915,8 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
     setBindTarget(null)
   }, [canAdminTools, epoch])
 
-  const series = runtimeToolSeries(win, localUtcOffsetMin())
+  const offset = localUtcOffsetMin()
+  const series = useMemo(() => runtimeToolSeries(win, offset), [win, offset])
   const seriesObs = series.current.value
   const toolsObs = resourceCache.observe<DashboardToolsCatalog>('runtime:dashboard-tools').value
   const skillsObs = resourceCache.observe<SkillsApiPayload>('runtime:skills').value
@@ -968,51 +963,18 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
 
   // Snapshot load for tool series across 24h | 7d | 30d
   useEffect(() => {
-    setLiveSeries(null)
     if (!canReadMember) return
     void loadSeriesSnapshot('mount')
   }, [series.key, epoch, canReadMember])
 
-  // Live SSE for 24h tool series once observer x-masc-sse-instance-id is populated (strict 2+1 SSE)
-  useEffect(() => {
-    setStreamDecodeError(null)
-    if (win !== '24h' || !sseInstanceId) {
-      setStreamLive(false)
-      return
-    }
-    const handle = acquireViewStream('runtime-tools', (signal) => {
-      openViewSseStream(
-        series.streamPath,
-        signal,
-        (frame) => {
-          if (frame.data && typeof frame.data === 'object') {
-            const payload = frame.data as Record<string, unknown>
-            if (typeof payload.error === 'string' && payload.error.trim().length > 0) {
-              setStreamLive(false)
-              setBanner({ kind: 'err', text: `도구 지표 스트림 오류: ${payload.error}` })
-              return
-            }
-            if ('buckets' in payload) {
-              try {
-                const decoded = decodeToolMetricsSeriesPayload(frame.data)
-                setLiveSeries(decoded)
-                setStreamDecodeError(null)
-                setStreamLive(true)
-              } catch (error) {
-                setStreamDecodeError(error instanceof Error ? error.message : String(error))
-              }
-            }
-          }
-        },
-        (st) => {
-          setStreamLive(st === 'open')
-        },
-      )
-    })
-    return () => {
-      handle.release()
-    }
-  }, [series.key, sseInstanceId, epoch])
+  const stream = useMetricStream({
+    view: 'runtime-tools',
+    instance: win === '24h' ? sseInstanceId : null,
+    epoch,
+    path: series.streamPath,
+    decode: series.decodeFrame,
+    accept: series.acceptFrame,
+  })
 
   // Observer SSE refresh for warming catalog completion, skills, connectors, and clients
   useEffect(() => {
@@ -1175,12 +1137,8 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
         ? oauthReadError ?? 'OAuth 제공자를 불러오지 못했습니다. 다시 조회하세요.'
         : '연결 가능한 OAuth 제공자가 없습니다.'
 
-  const activeSeries = !canReadMember
-    ? null
-    : (win === '24h' && sseInstanceId && liveSeries)
-      ? liveSeries
-      : (seriesObs.kind === 'value' ? seriesObs.data : null)
-  const live = canReadMember && win === '24h' && sseInstanceId !== null && streamLive
+  const activeSeries = canReadMember && seriesObs.kind === 'value' ? seriesObs.data : null
+  const live = activeSeries !== null && stream?.value === activeSeries
   const snapshotError = canReadMember && !activeSeries ? snapshotUnavailableReason(seriesObs) : null
   const seriesSource = !canReadMember ? '○ MEMBER ONLY'
     : live ? '● LIVE SSE (tool-metrics)'
@@ -1564,9 +1522,9 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
           ${banner.text}
         </div>
       `}
-      ${streamDecodeError && html`
+      ${stream?.error && html`
         <div role="alert" className="ap-error">
-          실시간 도구 시계열 디코드 오류: ${streamDecodeError}
+          실시간 도구 시계열 오류: ${stream?.error}
         </div>
       `}
 

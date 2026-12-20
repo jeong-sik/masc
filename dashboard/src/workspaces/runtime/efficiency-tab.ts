@@ -48,6 +48,7 @@ import type {
   EfficiencyTabKeeperCostsQuery$data,
 } from '../../__generated__/EfficiencyTabKeeperCostsQuery.graphql'
 import { toolFailurePercent } from '../../lib/tool-series'
+import { useMetricStream } from './use-metric-stream'
 import { runtimeToolSeries } from '../../api/runtime-tool-series'
 import type uPlot from 'uplot'
 import { fetchRelayQuery } from '../../core/relay-environment'
@@ -57,7 +58,6 @@ import { decodeCachedInput } from '../../lib/cached-input'
 import { err, ok, type Result } from '../../lib/result'
 import type { ApiError } from '../../core/transport'
 import {
-  acquireViewStream,
   authSession,
   canAccessAdmin,
   canAccessMemberWorkspace,
@@ -99,7 +99,6 @@ import {
   formatUsd,
   loadLaneRunsPage,
   localUtcOffsetMin,
-  openViewSseStream,
   snapshotUnavailableReason,
   toObservedNumber,
   type KeeperCostsPayload,
@@ -639,6 +638,23 @@ function mapEfficiencyKeeperCosts(
   })
 }
 
+function decodeLiveModels(raw: unknown): ModelsMetricsPayload | null {
+  const expected = windowToModelsParams('24h')
+  const data = decodeModelsMetricsPayload(raw)
+  if (data.window_minutes !== expected.windowMinutes || data.bucket_minutes !== expected.bucketMinutes
+    || !Number.isSafeInteger(data.total_entries) || !Number.isSafeInteger(data.total_error_entries)
+    || data.total_error_entries < 0 || data.total_entries < data.total_error_entries) return null
+  let entries = data.total_entries
+  let errors = data.total_error_entries
+  for (const model of data.models) {
+    if (!Number.isSafeInteger(model.entry_count) || !Number.isSafeInteger(model.error_count)
+      || model.error_count < 0 || model.entry_count < model.error_count) return null
+    entries -= model.entry_count
+    errors -= model.error_count
+  }
+  return entries === 0 && errors === 0 ? data : null
+}
+
 function windowToModelsParams(win: TimeWindow): { windowMinutes: number; bucketMinutes: number } {
   switch (win) {
     case '24h': return { windowMinutes: 1440, bucketMinutes: 60 }
@@ -687,10 +703,6 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
   const params = windowToModelsParams(win)
   const providerDays = timeWindowProviderDays(win)
 
-  const [liveMetrics, setLiveMetrics] = useState<ModelsMetricsPayload | null>(null)
-  const [streamLive, setStreamLive] = useState(false)
-  const [streamError, setStreamError] = useState<string | null>(null)
-  const [streamDecodeError, setStreamDecodeError] = useState<string | null>(null)
   const [cacheSummaryState, setCacheSummaryState] = useState<{
     readonly epoch: number
     readonly summary: CacheStatsHeaderSummary | null
@@ -790,54 +802,16 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
 
   // Initial + window-change snapshots
   useEffect(() => {
-    setLiveMetrics(null)
-    setStreamError(null)
     void loadSnapshots('mount')
   }, [series.key, epoch, session.kind, canReadMember, adminLocked])
 
-  // Strict 2+1 SSE invariant (#26 SRE #3):
-  // Acquire single view-scoped SSE ONLY on '24h' once observer x-masc-sse-instance-id is populated.
-  useEffect(() => {
-    setStreamDecodeError(null)
-    if (win !== '24h' || !sseInstanceId) {
-      setStreamLive(false)
-      return
-    }
-    const handle = acquireViewStream('runtime-efficiency', (signal) => {
-      openViewSseStream(
-        '/api/v1/models/metrics/stream?window=1440&bucket_min=60',
-        signal,
-        (frame) => {
-          if (frame.data && typeof frame.data === 'object') {
-            const payload = frame.data as Record<string, unknown>
-            if (typeof payload.error === 'string' && payload.error.trim().length > 0) {
-              setStreamLive(false)
-              setStreamError(payload.error.trim())
-              return
-            }
-            if ('models' in payload) {
-              try {
-                const decoded = decodeModelsMetricsPayload(frame.data)
-                setLiveMetrics(decoded)
-                setStreamError(null)
-                setStreamDecodeError(null)
-                setStreamLive(true)
-              } catch (error) {
-                setStreamDecodeError(error instanceof Error ? error.message : String(error))
-              }
-            }
-          }
-        },
-        (status, detail) => {
-          setStreamLive(status === 'open')
-          if (status === 'error' && detail) setStreamError(detail)
-        },
-      )
-    })
-    return () => {
-      handle.release()
-    }
-  }, [win, sseInstanceId, epoch])
+  const stream = useMetricStream({
+    view: 'runtime-efficiency',
+    instance: win === '24h' ? sseInstanceId : null,
+    epoch,
+    path: `/api/v1/models/metrics/stream?window=${params.windowMinutes}&bucket_min=${params.bucketMinutes}`,
+    decode: decodeLiveModels,
+  })
 
   // Observer SSE debounced invalidation for secondary bands (Panel 3 & Panel 4) — ZERO 2nd view SSE
   useEffect(() => {
@@ -879,19 +853,14 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
     }
   }, [series.key, epoch, session.kind, canReadMember, adminLocked])
 
+  const live = !!stream?.value
   const effectiveModels = !canReadMember
     ? null
-    : (win === '24h' && sseInstanceId && liveMetrics)
-      ? liveMetrics
-      : (modelsObs.kind === 'value' ? modelsObs.data : null)
-  const live = canReadMember && win === '24h' && sseInstanceId !== null && streamLive
-  const snapshotError = canReadMember
-    ? (streamError ?? (!effectiveModels ? snapshotUnavailableReason(modelsObs) : null))
-    : null
+    : stream?.value ?? (modelsObs.kind === 'value' ? modelsObs.data : null)
+  const snapshotError = canReadMember && !effectiveModels ? snapshotUnavailableReason(modelsObs) : null
   const modelsWindowLabel = win === '30d' ? '7d 상한' : win
   const seriesSource = !canReadMember ? '○ MEMBER ONLY'
     : live ? '● LIVE SSE (models/metrics/stream)'
-    : streamError ? `○ STREAM ERROR (${streamError})`
     : snapshotError ? '○ UNAVAILABLE'
     : modelsObs.kind === 'loading' && !effectiveModels ? '◐ LOADING'
     : `○ SNAPSHOT (${modelsWindowLabel})`
@@ -969,9 +938,9 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
           : observedAbsent()
 
     const toolTotal = toolSeriesObs.kind === 'value' ? toolSeriesObs.data.total : null
-    const settledTools = toolTotal ? Math.max(0, toolTotal.call_count - (toolTotal.deferred_count ?? 0)) : 0
-    const toolErrObs: Observed<number> = toolTotal && settledTools > 0
-      ? observedValue((toolTotal.failure_count / settledTools) * 100)
+    const rate = toolTotal && toolFailurePercent(toolTotal)
+    const toolErrObs: Observed<number> = rate !== null
+      ? observedValue(rate)
       : toolSeriesObs.kind === 'failed'
         ? observedFailed(toolSeriesObs.error)
         : toolSeriesObs.kind === 'loading'
@@ -1150,8 +1119,8 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
         </div>
       </header>
 
-      ${streamDecodeError && html`
-        <div className="ap-error" role="alert">실시간 모델 지표 디코드 오류: ${streamDecodeError}</div>
+      ${stream?.error && html`
+        <div className="ap-error" role="alert">실시간 모델 지표 오류: ${stream?.error}</div>
       `}
 
       <section className="ov-kpis" aria-label="효율성 핵심 지표">

@@ -85,7 +85,9 @@ export const RETAINED_VALUE_NOTE = '마지막 조회 · 갱신 실패'
 
 export type FetchReason = 'mount' | 'route' | 'sse' | 'manual'
 
-export interface CacheFetchOptions {
+export interface CacheFetchOptions<T = unknown> {
+  /** Order answers that can also arrive through a stream while this read is out. */
+  readonly observedAt?: (value: T) => number
   readonly ttlMs?: number
   readonly topics?: readonly string[]
   readonly reason?: FetchReason
@@ -106,14 +108,14 @@ type ReadLoader<T> = (signal: AbortSignal) => Promise<Result<T | null, ApiError>
  *  loader reads. */
 class QueuedRead<T> {
   loader: ReadLoader<T>
-  opts: CacheFetchOptions
+  opts: CacheFetchOptions<T>
   readonly done: Promise<Observed<T>>
   private settle: (read: Promise<Observed<T>>) => void = () => {}
   private limit: ReturnType<typeof setTimeout> | null = null
 
   constructor(
     loader: ReadLoader<T>,
-    opts: CacheFetchOptions,
+    opts: CacheFetchOptions<T>,
     /** The controller of the read it waits for. */
     readonly waitsFor: AbortController,
   ) {
@@ -176,7 +178,8 @@ interface CacheEntry<T> {
   invalidated: boolean
   invalidationGen: number
   inFlightGen: number
-  epoch: number
+  /** A new or cleared entry has no reader until a fetch starts. */
+  epoch: number | null
   inFlight: Promise<Observed<T>> | null
   abortController: AbortController | null
   /** When the read in flight started, by `now()`. */
@@ -234,7 +237,7 @@ export class ResourceCache {
         invalidated: false,
         invalidationGen: 0,
         inFlightGen: -1,
-        epoch: currentSessionEpoch(),
+        epoch: null,
         inFlight: null,
         abortController: null,
         readStartedAt: 0,
@@ -305,6 +308,43 @@ export class ResourceCache {
     return entry?.state.peek()
   }
 
+  /** Publish a checked frame for an existing read. A frame cannot recreate
+   * a cleared key, retire a pending invalidation, or cancel an HTTP read.
+   * A later HTTP response and a frame use the same server-time ordering. */
+  acceptFrame<T>(key: string, epoch: number, value: T, observedAt: (value: T) => number): boolean {
+    const entry = this.entries.get(key) as CacheEntry<T> | undefined
+    if (!entry || epoch !== entry.epoch || !isEpochCurrent(epoch)) return false
+    const current = entry.state.peek()
+    if (current.kind === 'failed' && (
+      current.error.kind === 'unauthorized' || current.error.kind === 'forbidden'
+      || current.error.status === 401 || current.error.status === 403
+    )) return false
+    const next = this.publish(entry, value, !entry.invalidated, observedAt)
+    return next.kind === 'value' && next.data === value
+  }
+
+  private publish<T>(
+    entry: CacheEntry<T>, value: T | null, current: boolean, observedAt?: (value: T) => number,
+  ): Observed<T> {
+    const prior = entry.state.peek()
+    if (observedAt && value !== null) {
+      const at = observedAt(value)
+      if (!Number.isFinite(at) || (prior.kind === 'value' && at < observedAt(prior.data))) return prior
+    }
+    const ts = this.now()
+    if (current) {
+      entry.updatedAt = ts
+      entry.invalidated = false
+    }
+    if (value === null && prior.kind === 'absent' && prior.reason === undefined) return prior
+    const next = value === null ? observedAbsent<T>() : observedValue<T>(value, ts, !current)
+    batch(() => {
+      entry.kept.value = next.kind === 'value' ? { last: next, failure: null } : null
+      entry.state.value = next
+    })
+    return next
+  }
+
   /**
    * Deduplicated, TTL-aware resource fetch.
    * Only `reason: 'manual'` bypasses a fresh TTL entry. Route nav / SSE pushes
@@ -313,7 +353,7 @@ export class ResourceCache {
   fetch<T>(
     key: string,
     loader: ReadLoader<T>,
-    opts: CacheFetchOptions = {},
+    opts: CacheFetchOptions<T> = {},
   ): Promise<Observed<T>> {
     const ttlMs = opts.ttlMs ?? DEFAULT_TTL_MS
     const topics = opts.topics ?? []
@@ -440,29 +480,7 @@ export class ResourceCache {
         if ((result.ok ? result.value === null : result.error.kind !== 'aborted') && followed()) {
           return entry.state.peek()
         }
-        if (result.ok) {
-          const ts = this.now()
-          const prev = entry.state.peek()
-          if (result.value === null && prev.kind === 'absent' && prev.reason === undefined) {
-            if (stillCurrentGen) {
-              entry.updatedAt = ts
-              entry.invalidated = false
-            }
-            return prev
-          }
-          const next: Observed<T> = result.value === null
-            ? observedAbsent<T>()
-            : observedValue<T>(result.value, ts, !stillCurrentGen)
-          if (stillCurrentGen) {
-            entry.updatedAt = ts
-            entry.invalidated = false
-          }
-          batch(() => {
-            entry.kept.value = next.kind === 'value' ? { last: next, failure: null } : null
-            entry.state.value = next
-          })
-          return next
-        }
+        if (result.ok) return this.publish(entry, result.value, stillCurrentGen, opts.observedAt)
         if (result.error.kind === 'aborted' || result.error.kind === 'epoch_stale') {
           return entry.state.peek()
         }
@@ -521,7 +539,7 @@ export class ResourceCache {
     entry: CacheEntry<T>,
     out: AbortController,
     loader: ReadLoader<T>,
-    opts: CacheFetchOptions,
+    opts: CacheFetchOptions<T>,
   ): Promise<Observed<T>> {
     const waiting = entry.queued
     if (waiting !== null) {
@@ -636,6 +654,7 @@ export class ResourceCache {
     entry.queued = null
     entry.replaceReadOut = null
     entry.updatedAt = 0
+    entry.epoch = null
     entry.invalidated = true
     entry.invalidationGen += 1
     try {

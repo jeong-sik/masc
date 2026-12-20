@@ -54,6 +54,8 @@ function project(
   return matchesToolSeries(request, series) ? ok(series) : invalid()
 }
 
+const observedAt = (sample: ToolMetricsSeriesPayload) => sample.generated_at
+
 // Both tabs read the same snapshot. Only this cache retains the answer,
 // joins outstanding reads and retires them on a session change.
 export function runtimeToolSeries(win: TimeWindow, utcOffsetMin: number) {
@@ -67,7 +69,13 @@ export function runtimeToolSeries(win: TimeWindow, utcOffsetMin: number) {
         bucket: bucket === 'hour' ? 'HOUR' : 'DAY', sinceHours, utcOffsetMin,
       }, { signal })
       return res.ok ? project(request, res.value.toolSeries) : res
-    }, { topics: ['tool_metrics', 'tools', 'telemetry'], reason })
+    }, { topics: ['tool_metrics', 'tools', 'telemetry'], reason, observedAt, retainOnRetryableError: true })
   }
-  return { key, request, streamPath, load, current: resourceCache.observe<ToolMetricsSeriesPayload>(key) }
+  return {
+    key, streamPath, load,
+    decodeFrame: (value: unknown) => matchesToolSeries(request, value) ? value : null,
+    acceptFrame: (epoch: number, value: ToolMetricsSeriesPayload) =>
+      resourceCache.acceptFrame(key, epoch, value, observedAt),
+    get current() { return resourceCache.observe<ToolMetricsSeriesPayload>(key) },
+  }
 }

@@ -1,4 +1,4 @@
-import { toolSeriesGqlBody } from '../../test-support/tool-series-graphql'
+import { toolSeriesGqlBody, toolSeriesStreamBody } from '../../test-support/tool-series-graphql'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { OBSERVER_INSTANCE_HEADER } from '../../lib/observer-protocol'
 // @vitest-environment jsdom
@@ -1474,6 +1474,62 @@ describe('workspaces/runtime', () => {
     await vi.waitFor(() => expect(inspected.length).toBeGreaterThanOrEqual(1))
     expect(inspected[inspected.length - 1]!.kind).toBe('exact_lane_run')
     expect(inspected[inspected.length - 1]!.title).toContain('librarian_exact')
+  })
+
+  it('requires a current metric frame and falls back on malformed or disconnected streams', async () => {
+    const senders: Array<(data: unknown) => void> = []
+    const offset = localUtcOffsetMin()
+    setObserverSseInstanceId('test-first')
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/tool-metrics/series/stream')) {
+        const id = new Headers(init?.headers).get(OBSERVER_INSTANCE_HEADER)!
+        const stream = new ReadableStream<Uint8Array>({
+          start(ctrl) {
+            senders.push(data => ctrl.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(data)}\n\n`)))
+          },
+        })
+        return new Response(stream, { headers: { ...observerHeaders, [OBSERVER_INSTANCE_HEADER]: id } })
+      }
+      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url, 3, 0, 0, 10))
+      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const badge = () => container.querySelector('[data-testid="tools-stream-badge"]')?.textContent
+    const expectReading = async (source: string, count: number) => {
+      await vi.waitFor(() => {
+        expect(badge()).toContain(source)
+        expect(container.textContent).toContain(`총 ${count}회`)
+      })
+    }
+    await vi.waitFor(() => expect(senders).toHaveLength(1))
+    await expectReading('SNAPSHOT', 3)
+    const first = senders[0]!
+    first(toolSeriesStreamBody(offset, 5, 30))
+    await expectReading('LIVE', 5)
+    first(toolSeriesStreamBody(offset, 2, 20))
+    await flushUi(0)
+    await expectReading('LIVE', 5)
+    first(toolSeriesStreamBody(offset + 60, 9, 40))
+    await expectReading('SNAPSHOT', 5)
+    first(toolSeriesStreamBody(offset, 6, 50))
+    await expectReading('LIVE', 6)
+    first({ buckets: [] })
+    await expectReading('SNAPSHOT', 6)
+    first(toolSeriesStreamBody(offset, 7, 60))
+    await expectReading('LIVE', 7)
+    setObserverSseInstanceId('test-next')
+    await vi.waitFor(() => expect(senders).toHaveLength(2))
+    await expectReading('SNAPSHOT', 7)
+    senders[1]!(toolSeriesStreamBody(offset, 1, 1))
+    await flushUi(0)
+    await expectReading('SNAPSHOT', 7)
+    senders[1]!(toolSeriesStreamBody(offset, 8, 65))
+    await expectReading('LIVE', 8)
+    releaseAllViewStreams()
+    await expectReading('SNAPSHOT', 8)
   })
 
   it('opens a single runtime-tools SSE stream on the Tools tab', async () => {

@@ -26,8 +26,11 @@
     it, and only then is it cut, stored or shown through
     {!Keeper_identity_tools.project} as an attached service's answer is. The
     body of a failure is redacted the same way and then cut
-    ({!Keeper_rest_answer}). A response header other than a 429's
-    Retry-After never reaches the model.
+    ({!Keeper_rest_answer}). No response header reaches the model. Two
+    things are read from a header and handed on reduced: a byte answer is
+    named by the type and subtype of its content type alone
+    ({!Keeper_rest_answer.media_type}), and a 429's Retry-After is told only
+    when it is delay-seconds, digits alone.
 
     Every failure is recorded as proving no effect, and no exception leaves
     [handle]: one is caught inside and recorded at the same place. A

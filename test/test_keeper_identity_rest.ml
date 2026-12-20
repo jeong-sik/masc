@@ -924,13 +924,10 @@ let test_every_failure_is_recorded_as_proving_no_effect () =
       , [ "403: the key's scope may be short for this read, or the key was refused."; "The service said: no folders for you" ] )
     ; ("404", ok 404 "", false, runtime, [ "The service answered 404." ])
     ; ( "429"
-      , ok
-          ~headers:
-            [ ("Retry-After", String.make 100 'x'); ("X-Rate-Limit-Remaining", "not-for-the-model") ]
-          429 "slow down"
+      , ok ~headers:[ ("Retry-After", "120"); ("X-Rate-Limit-Remaining", "not-for-the-model") ] 429 "slow down"
       , true
       , runtime
-      , [ "The service answered 429 and asks to wait. It asks to wait: Retry-After " ^ String.make 64 'x' ^ "."
+      , [ "The service answered 429 and asks to wait. It asks to wait: Retry-After 120."
         ; "The service said: slow down"
         ] )
     ; ( "5xx"
@@ -1007,21 +1004,28 @@ let test_a_failure_s_body_is_redacted_before_it_is_cut () =
     (String.length (failure_head ~base_path (String.make 510 'a' ^ "한" ^ key)))
 ;;
 
-(* A Retry-After is ordered as a body is: redacted whole first, and cut to
-   64 bytes afterwards. Cut first, the four bytes of the key that fit would
-   reach the model, since the whole key would no longer be there to
-   scrub. *)
-let test_a_retry_after_is_redacted_before_it_is_cut () =
+(* A Retry-After reaches the model only as delay-seconds, digits alone. Any
+   other value is not shown and not cut: cut, the bytes of the key that
+   fit would reach the model, since the whole key would no longer be there
+   to scrub. *)
+let test_a_retry_after_that_is_not_delay_seconds_is_not_shown () =
   with_declarations @@ fun base_path _clock ->
   seed_keeper ~base_path ();
   set_key ~base_path Projection.Keeper_secret key;
-  let transport, _sent = recording (fun () -> ok ~headers:[ ("Retry-After", String.make 60 'x' ^ key) ] 429 "") in
-  let message = not_answered (handle ~base_path ~transport (read "whoami" ())) in
-  check str "the key is scrubbed first, and only then is the value cut to 64 bytes"
-    ("The service answered 429 and asks to wait. It asks to wait: Retry-After " ^ String.make 60 'x' ^ "[RED.")
-    message;
-  check bool "no part of the key reaches the model's text" true
-    (absent ~needle:(String.sub key 0 4) message && absent ~needle:(String.sub key 26 4) message)
+  let said ~retry_after =
+    let transport, _sent = recording (fun () -> ok ~headers:[ ("Retry-After", retry_after) ] 429 "") in
+    not_answered (handle ~base_path ~transport (read "whoami" ()))
+  in
+  (* 37 other bytes, then the key. *)
+  check str "other bytes before the key" "The service answered 429 and asks to wait."
+    (said ~retry_after:(String.make 37 'x' ^ key));
+  check str "digits before the key" "The service answered 429 and asks to wait."
+    (said ~retry_after:("120" ^ key));
+  check str "an HTTP-date" "The service answered 429 and asks to wait."
+    (said ~retry_after:"Wed, 21 Oct 2015 07:28:00 GMT");
+  check str "delay-seconds, shown whole"
+    "The service answered 429 and asks to wait. It asks to wait: Retry-After 120."
+    (said ~retry_after:"120")
 ;;
 
 let test_an_exception_inside_the_handler_is_recorded_as_proving_no_effect () =
@@ -1098,8 +1102,8 @@ let () =
             test_every_failure_is_recorded_as_proving_no_effect
         ; Alcotest.test_case "a failure's body is redacted before it is cut" `Quick
             test_a_failure_s_body_is_redacted_before_it_is_cut
-        ; Alcotest.test_case "a Retry-After is redacted before it is cut" `Quick
-            test_a_retry_after_is_redacted_before_it_is_cut
+        ; Alcotest.test_case "a Retry-After that is not delay-seconds is not shown" `Quick
+            test_a_retry_after_that_is_not_delay_seconds_is_not_shown
         ; Alcotest.test_case "an exception inside the handler is recorded as proving no effect" `Quick
             test_an_exception_inside_the_handler_is_recorded_as_proving_no_effect
         ] )

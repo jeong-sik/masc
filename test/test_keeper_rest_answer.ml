@@ -177,7 +177,11 @@ let test_a_content_type_is_named_by_its_type_and_subtype_alone () =
     ]
 ;;
 
-let test_retry_after_is_read_for_a_rate_limit_alone_and_cut_after_it_is_redacted () =
+(* A Retry-After is read for a rate limit alone, and only as delay-seconds:
+   ASCII digits and nothing else, as RFC 9110 defines it. A number cannot
+   hold the key. Anything else, an HTTP-date included, is not shown and not
+   cut, since a cut could leave part of the key. *)
+let test_retry_after_is_read_for_a_rate_limit_alone_and_only_as_delay_seconds () =
   let retry_after status headers = retry_after_of (failed_status ~headers status) in
   let option = Alcotest.option Alcotest.string in
   check option "a 429 carries it" (Some "120") (retry_after 429 [ ("Retry-After", "120") ]);
@@ -189,15 +193,20 @@ let test_retry_after_is_read_for_a_rate_limit_alone_and_cut_after_it_is_redacted
     (retry_after 503 [ ("Retry-After", "120") ]);
   check option "a forbidden answer reads no header" None
     (retry_after 403 [ ("Retry-After", "120") ]);
-  (* It comes whole. The cut is a step of its own, which the caller takes
-     after it has redacted the value: nothing is cut before it is redacted. *)
-  check option "a long value is not cut where it is read"
-    (Some (String.make 100 'x')) (retry_after 429 [ ("Retry-After", String.make 100 'x') ]);
-  check str "the cut keeps the first 64 bytes" (String.make 64 'x')
-    (Answer.cut_retry_after (String.make 100 'x'));
-  check str "a short value whole" "120" (Answer.cut_retry_after "120");
-  check (Alcotest.int) "cut at a character boundary" 63
-    (String.length (Answer.cut_retry_after (String.concat "" (List.init 40 (fun _ -> "한")))))
+  check option "an HTTP-date is not shown" None
+    (retry_after 429 [ ("Retry-After", "Wed, 21 Oct 2015 07:28:00 GMT") ]);
+  check option "other bytes before digits are not shown" None
+    (retry_after 429 [ ("Retry-After", String.make 37 'x' ^ "123456") ]);
+  check option "digits followed by other bytes are not shown" None
+    (retry_after 429 [ ("Retry-After", "120" ^ String.make 37 'x') ]);
+  check option "a space after the digits is not delay-seconds" None
+    (retry_after 429 [ ("Retry-After", "120 ") ]);
+  check option "a decimal is not delay-seconds" None (retry_after 429 [ ("Retry-After", "1.5") ]);
+  check option "a plus is not delay-seconds" None (retry_after 429 [ ("Retry-After", "+120") ]);
+  check option "64 digits are shown whole" (Some (String.make 64 '9'))
+    (retry_after 429 [ ("Retry-After", String.make 64 '9') ]);
+  check option "more than 64 digits are not shown" None
+    (retry_after 429 [ ("Retry-After", String.make 65 '9') ])
 ;;
 
 let test_a_failure_s_body_reaches_the_model_only_as_its_first_512_bytes () =
@@ -276,8 +285,8 @@ let () =
             test_a_body_is_text_or_bytes_by_its_content_type
         ; Alcotest.test_case "a content type is named by its type and subtype alone" `Quick
             test_a_content_type_is_named_by_its_type_and_subtype_alone
-        ; Alcotest.test_case "Retry-After is read for a rate limit alone and cut after it is redacted" `Quick
-            test_retry_after_is_read_for_a_rate_limit_alone_and_cut_after_it_is_redacted
+        ; Alcotest.test_case "Retry-After is read for a rate limit alone and only as delay-seconds" `Quick
+            test_retry_after_is_read_for_a_rate_limit_alone_and_only_as_delay_seconds
         ; Alcotest.test_case "a failure's body reaches the model only as its first 512 bytes" `Quick
             test_a_failure_s_body_reaches_the_model_only_as_its_first_512_bytes
         ] )

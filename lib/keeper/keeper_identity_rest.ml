@@ -189,17 +189,10 @@ let handle ~(config : Workspace.config) ~keeper_name ?transport ?clock ~inline_c
     let unavailable = match answer with Error failure -> failure.unavailable | Ok _ -> false in
     execution ~retained:!retained ~unavailable projection
   in
-  (* A failure's words. What came from the service is redacted whole and only
-     then cut, so what a cut leaves is never a fragment of the key. The body
-     is cut to what the model is shown and the Retry-After of a rate limit to
-     what the model is told, each in that order. *)
+  (* A failure's words. The service's own body is redacted whole and only
+     then cut, so what the cut leaves is never a fragment of the key. The
+     Retry-After of a rate limit is digits alone or is not told. *)
   let failed (failure : Answer.failure) =
-    let failure =
-      match failure with
-      | Answer.Status ({ retry_after = Some value; _ } as status) ->
-        Answer.Status { status with retry_after = Some (Answer.cut_retry_after (redacted value)) }
-      | Answer.Status { retry_after = None; _ } | Answer.Way _ as unchanged -> unchanged
-    in
     let shown =
       match failure with
       | Answer.Status { body; _ } ->

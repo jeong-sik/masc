@@ -13,8 +13,8 @@ let too_many_requests = 429
 let first_answer_status = 200
 let last_answer_status = 299
 
-(* The most a failure's body gives the model, and the most of a Retry-After
-   it carries (design section 2.5). *)
+(* The most a failure's body gives the model (design section 2.5), and the
+   most digits a Retry-After may have and still be shown. *)
 let failure_body_limit_bytes = 512
 let retry_after_limit_bytes = 64
 
@@ -166,19 +166,20 @@ let body_of ~content_type bytes =
        if String.equal base "" || is_text_type base then Text bytes
        else Bytes { content_type = media_type declared; bytes })
 
-(* The value of the Retry-After a 429 carries, as the response wrote it. It
-   is not cut here: the caller redacts it first, as it does a body, and cuts
-   it afterwards with {!cut_retry_after}, so that a key the cut would split
-   is not left in it as a fragment. *)
+(* The Retry-After a 429 carries, and only as delay-seconds: one to
+   {!retry_after_limit_bytes} ASCII digits and nothing else, which is how
+   RFC 9110 defines it. A number cannot hold the key, so it needs no
+   redaction and is shown whole. Anything else, an HTTP-date included, came
+   from the service and may hold anything: it is not shown, and not cut,
+   since a cut could leave part of the key. *)
 let retry_after headers =
   match header headers "retry-after" with
   | None | Some "" -> None
-  | Some value -> Some value
-
-(* The first {!retry_after_limit_bytes} bytes of a Retry-After, cut at a
-   UTF-8 character boundary. A caller cuts a value after it is redacted,
-   never before. *)
-let cut_retry_after value = String_util.utf8_prefix ~max_bytes:retry_after_limit_bytes value
+  | Some value ->
+      let length = String.length value in
+      if length <= retry_after_limit_bytes && String.for_all (fun c -> Char.Ascii.is_digit c) value
+      then Some value
+      else None
 
 (* The Retry-After a refusal carries: a rate limit is the one case that reads
    a response header, and no other status does. *)

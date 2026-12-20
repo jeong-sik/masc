@@ -146,7 +146,7 @@ module For_testing : sig
     :  config_dir:string option
     -> base_path:string
     -> keeper_name:string
-    -> required_native_posture:Runtime_native_tools.posture option
+    -> sandbox_profile:Keeper_types_profile_sandbox.sandbox_profile option
     -> Runtime_native_tools.posture
     -> (Keeper_acp_pool.host_cwd, Agent_core.Error.t) result
   (** [Native_none] is [Isolated_per_spawn]. [Native_read] and [Native_full]

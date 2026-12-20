@@ -949,7 +949,7 @@ let test_acp_read_and_full_run_in_the_keepers_private_folder () =
     let cwd posture =
       match
         Acp.native_cwd_of_posture ~config_dir:(Some config_dir) ~base_path ~keeper_name
-          ~required_native_posture:(Some posture) posture
+          ~sandbox_profile:None posture
       with
       | Ok cwd -> cwd
       | Error err -> fail (Agent_core.Error.to_string err)
@@ -973,29 +973,26 @@ let test_acp_read_and_full_run_in_the_keepers_private_folder () =
          (List.fold_left Filename.concat base_path [ ".masc"; "official-clients" ])))
 ;;
 
-(* A read Keeper whose posture comes from its Keeper file reads the sandbox
-   from that file. With no file the folder rule stops at the typed field,
-   before any session is claimed, and makes no folder. *)
-let test_acp_read_without_a_keeper_file_stops_at_the_sandbox_field () =
+let test_acp_native_admission_precedes_workspace () =
   let base_path = Filename.temp_dir "acp-native-cwd-no-keeper-" "" in
-  let config_home = Filename.temp_dir "acp-native-cwd-no-keeper-config-" "" in
-  let config_dir = Filename.concat config_home "masc" in
-  Fun.protect
-    ~finally:(fun () ->
-      Fs_compat.remove_tree base_path;
-      Fs_compat.remove_tree config_home)
-    (fun () ->
-    (match
-       Keeper_acp_runtime.For_testing.native_cwd_of_posture ~config_dir:(Some config_dir)
-         ~base_path ~keeper_name:"keeper-a" ~required_native_posture:None
-         Runtime_native_tools.Native_read
-     with
-     | Error (Agent_core.Error.Config (Agent_core.Error.InvalidConfig { field; _ })) ->
-       check string "the error names the Keeper sandbox field" "keeper.sandbox_profile" field
-     | Error err -> fail ("another error: " ^ Agent_core.Error.to_string err)
-     | Ok _ -> fail "a read Keeper with no Keeper file got a folder");
-    check bool "no ACP workspace folder was made" false
-      (Sys.file_exists (Filename.concat config_dir "official-clients")))
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () ->
+    List.iter (fun driver ->
+      let client =
+        match acp_execution_of_driver driver with
+        | Runtime_execution.Acp config -> Keeper_native_posture.acp config
+        | _ -> fail "the test runtime must be an ACP client"
+      in
+      let refused posture_source field =
+        match Keeper_native_posture.resolve ~base_path ~keeper_name:"keeper-a"
+                ~posture_source client with
+        | Error (Agent_core.Error.Config (Agent_core.Error.InvalidConfig { field = actual; _ })) ->
+          check string "refused before account or workspace access" field actual
+        | Error err -> fail (Agent_core.Error.to_string err)
+        | Ok _ -> fail "missing profile or unapproved program request was admitted"
+      in
+      refused Runtime_native_tools.Declared_on_disk "keeper.tools.native";
+      refused (Runtime_native_tools.Program_defined Native_full) "required_native_posture")
+      Runtime_acp_client.all_drivers)
 ;;
 
 (* The name the bridge of the Keeper [keeper-a] has under [driver]. *)
@@ -6220,9 +6217,11 @@ let test_grok_build_use_tool_permissions_home_and_usage () =
   let perm_log_file = Filename.concat tmp "perm_outcomes.json" in
   let env_log_file = Filename.concat tmp "child_env.json" in
   let bridge = Runtime_acp_client.bridge_server_name Runtime_acp_client.Grok_build ~owner:"keeper-a" in
+  (* The fixture observes every entry in the fresh HOME. Disable bytecode
+     caching before Python starts so macOS does not add Library/Caches. *)
   let script_body =
     Printf.sprintf
-      {|#!/usr/bin/env python3
+      {|#!/usr/bin/env -S python3 -B
 import json, os, sys
 
 BRIDGE = %S
@@ -9523,8 +9522,8 @@ let () =
             test_start_spawns_the_host_with_the_keeper_as_git_author
         ; test_case "acp read and full run in the Keeper's private folder" `Quick
             test_acp_read_and_full_run_in_the_keepers_private_folder
-        ; test_case "acp read without a Keeper file stops at the sandbox field" `Quick
-            test_acp_read_without_a_keeper_file_stops_at_the_sandbox_field
+        ; test_case "ACP requires a readable declaration or an admitted program posture" `Quick
+            test_acp_native_admission_precedes_workspace
         ; test_case "server record reads every field from the bridge" `Quick
             test_mcp_http_server_of_bridge_reads_every_field_from_the_bridge
         ; test_case "bridge server name per driver" `Quick test_bridge_server_names

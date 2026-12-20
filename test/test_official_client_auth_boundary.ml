@@ -331,7 +331,7 @@ let test_acp_cwd_by_posture () =
     match
       Keeper_acp_runtime.For_testing.native_cwd_of_posture
         ~config_dir:(Some canary.config_dir) ~base_path:canary.base ~keeper_name
-        ~required_native_posture:(Some posture) posture
+        ~sandbox_profile:None posture
     with
     | Ok cwd -> cwd
     | Error error -> fail (Agent_core.Error.to_string error)

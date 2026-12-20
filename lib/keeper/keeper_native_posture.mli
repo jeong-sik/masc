@@ -20,14 +20,21 @@ val workspace_requires_native_none : keeper_name:string -> bool
 val profile_allows_native_none_fallback : base_path:string -> keeper_name:string -> bool
 (** Missing or unreadable Keeper profiles never grant permission to skip the client. *)
 
+type t = private
+  { posture : Runtime_native_tools.posture
+  ; sandbox_profile : Keeper_types_profile_sandbox.sandbox_profile option
+  ; mcp_servers : Runtime_external_mcp_server.t list
+  }
+
 val resolve
   :  base_path:string
   -> keeper_name:string
   -> posture_source:Runtime_native_tools.posture_source
   -> client
-  -> (Runtime_native_tools.posture, Agent_core.Error.t) result
+  -> (t, Agent_core.Error.t) result
 (** Resolve the Keeper declaration, approval mode, client capability and
-    account boundary before a session claim. A program-defined posture
+    account boundary before a session claim. The working directory and
+    declared MCP servers come from that same read. A program-defined posture
     opens no profile and never degrades. Failure to load a required profile
     is a configuration error. *)
 

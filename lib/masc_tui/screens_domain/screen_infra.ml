@@ -708,8 +708,15 @@ let sandbox_summary_layout ~wide ~catalog_unavailable
         else 5
       in
       cards_h + quiet_h
-    else if has_microvm || has_ssh || has_storage_alert then 4
-    else 3
+    else
+      let has_ssh_or_docker = has_ssh || snap.docker_keepers_count > 0 in
+      let compact_lines =
+        (if has_microvm then 1 else 0)
+        + (if has_ssh_or_docker then 1 else 0)
+        + (if has_storage then 1 else 0)
+        + quiet_h
+      in
+      2 + Int.max 1 compact_lines
   in
   {
     show_microvm_card = has_microvm;
@@ -852,10 +859,9 @@ let sandbox_table_columns_for ~(entries : Infra_store.sandbox_row list) :
     tagged_sandbox_columns
 
 let draw_quiet_empty_groups grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang
-    ?bg ~prefix groups =
+    ~bg ~prefix groups =
   if Rect.is_empty rect || groups = [] then ()
   else
-    let bg = match bg with Some b -> b | None -> theme.surface_0 in
     let st = H.whisper_style ~theme ~bg ~italic:false () in
     Cell_grid.fill_rect ~clip:rect grid ~rect ~style:st ();
     let joined =
@@ -928,7 +934,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
          && (not layout.show_storage_card)
        then
          draw_quiet_empty_groups grid ~rect:top_rect ~theme ~lang
-           ~prefix:quiet_prefix layout.quiet_empty_groups
+           ~bg:theme.surface_0 ~prefix:quiet_prefix layout.quiet_empty_groups
        else if wide then begin
          let cards_rect, quiet_rect =
            if layout.quiet_empty_groups = [] || top_rect.h <= 1 then
@@ -1294,10 +1300,10 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
          in
          zip_iter (fun draw r -> draw r) active_drawers card_rects;
          draw_quiet_empty_groups grid ~rect:quiet_rect ~theme ~lang
-           ~prefix:quiet_prefix layout.quiet_empty_groups
+           ~bg:theme.surface_0 ~prefix:quiet_prefix layout.quiet_empty_groups
        end
        else begin
-         (* Compact Pools summary card *)
+         (* Compact Pools summary card consuming the same layout plan *)
          let ci =
            Card.draw ~cache grid ~rect:top_rect ~theme
              (H.card_spec
@@ -1307,88 +1313,177 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
          in
          if not (Rect.is_empty ci) then begin
            let y = ref ci.y and bot = Rect.bottom ci in
-           if !y < bot then begin
-             let volume_summary =
-               let n = List.length invalid_vols in
-               if n = 0 then
-                 Printf.sprintf "%d volumes declared" (List.length snap.microvm_guests)
-               else Printf.sprintf "%d invalid volumes" n
-             in
-             ignore
-               (H.put_clipped ~grid ~clip:ci ~x:ci.x ~y:!y ~max_w:ci.w
-                  ~style:(H.text_style ~theme ())
-                  (Printf.sprintf "microVM: %d/%d live · .sock %d · shim mis %d · %s"
-                     snap.microvm_running snap.microvm_declared
-                     snap.microvm_sockets_present snap.microvm_shim_mismatch
-                     volume_summary));
-             incr y
-           end;
-           if !y < bot then begin
-             let pool_tokens =
-               List.map
-                 (fun (p : Wire_infra.ssh_pool) ->
-                   let rtt =
-                     match p.reachability with
-                     | Wire_infra.Ssh_reachable { rtt_ms; _ } ->
-                         Format_val.format_value Format_val.Milliseconds rtt_ms
-                     | Wire_infra.Ssh_unreachable _ -> "down"
-                     | Wire_infra.Ssh_probe_pending -> "probe"
+           let draw_compact_vm () =
+             if layout.show_microvm_card && !y < bot then begin
+               let volume_summary =
+                 let n = List.length invalid_vols in
+                 if n = 0 then
+                   Printf.sprintf "%d volumes declared"
+                     (List.length snap.microvm_guests)
+                 else Printf.sprintf "%d invalid volumes" n
+               in
+               ignore
+                 (H.put_clipped ~grid ~clip:ci ~x:ci.x ~y:!y ~max_w:ci.w
+                    ~style:(H.text_style ~theme ())
+                    (Printf.sprintf
+                       "microVM: %d/%d live · .sock %d · shim mis %d · %s"
+                       snap.microvm_running snap.microvm_declared
+                       snap.microvm_sockets_present snap.microvm_shim_mismatch
+                       volume_summary));
+               incr y
+             end
+           in
+           let draw_compact_ssh () =
+             if
+               (layout.show_ssh_card || snap.docker_keepers_count > 0)
+               && !y < bot
+             then begin
+               let line =
+                 if layout.show_ssh_card then
+                   let pool_tokens =
+                     List.map
+                       (fun (p : Wire_infra.ssh_pool) ->
+                         let rtt =
+                           match p.reachability with
+                           | Wire_infra.Ssh_reachable { rtt_ms; _ } ->
+                               Format_val.format_value Format_val.Milliseconds
+                                 rtt_ms
+                           | Wire_infra.Ssh_unreachable _ -> "down"
+                           | Wire_infra.Ssh_probe_pending -> "probe"
+                         in
+                         Printf.sprintf "%s(%s)" p.pool_name rtt)
+                       snap.ssh_pools
                    in
-                   Printf.sprintf "%s(%s)" p.pool_name rtt)
-                 snap.ssh_pools
-             in
-             let prefix =
-               if catalog_unavailable then ""
-               else Printf.sprintf "SSH(%d/%d): " snap.ssh_keepers_count
-                      snap.ssh_unbound_keepers_count
-             in
-             let suffix = Printf.sprintf " · Docker %d" snap.docker_keepers_count in
-             let pools_s =
-               if catalog_unavailable then catalog_notice
-               else if pool_tokens = [] then Glyph.to_utf8 Glyph.Missing_absent
-               else String.concat " · " pool_tokens
-             in
-             let hs_opt = Wire_infra.host_storage_of_snapshot snap in
-             let inline_disk_suffix =
-               if !y + 1 < bot then ""
-               else
+                   let prefix =
+                     if catalog_unavailable then ""
+                     else
+                       Printf.sprintf "SSH(%d/%d): " snap.ssh_keepers_count
+                         snap.ssh_unbound_keepers_count
+                   in
+                   let suffix =
+                     if snap.docker_keepers_count > 0 then
+                       Printf.sprintf " · Docker %d" snap.docker_keepers_count
+                     else ""
+                   in
+                   let pools_s =
+                     if catalog_unavailable then catalog_notice
+                     else if pool_tokens = [] then
+                       Glyph.to_utf8 Glyph.Missing_absent
+                     else String.concat " · " pool_tokens
+                   in
+                   prefix ^ pools_s ^ suffix
+                 else Printf.sprintf "Docker: %d" snap.docker_keepers_count
+               in
+               ignore
+                 (H.put_clipped ~grid ~clip:ci ~x:ci.x ~y:!y ~max_w:ci.w
+                    ~style:(H.secondary_style ~theme ())
+                    line);
+               incr y
+             end
+           in
+           let draw_compact_storage () =
+             if layout.show_storage_card && !y < bot then
+               let hs_opt = Wire_infra.host_storage_of_snapshot snap in
+               let storage_line_opt =
                  match hs_opt with
-                 | None -> ""
                  | Some hs ->
-                     let bar_w = if ci.w >= 76 then 6 else 0 in
-                     let txt, _ =
-                       disk_gauge_summary ~lang ~bar_w hs
+                     let bar_w = if ci.w >= 44 then 8 else 6 in
+                     let txt, tone_opt = disk_gauge_summary ~lang ~bar_w hs in
+                     let style =
+                       match tone_opt with
+                       | Some t -> H.status_style ~theme t
+                       | None -> H.text_style ~theme ()
                      in
-                     " · Disk " ^ txt
-             in
-             ignore
-               (H.put_clipped ~grid ~clip:ci ~x:ci.x ~y:!y ~max_w:ci.w
-                  ~style:(H.secondary_style ~theme ())
-                  (prefix ^ pools_s ^ suffix ^ inline_disk_suffix));
-             incr y;
-             if !y < bot then
-               match hs_opt with
+                     let enospc_s =
+                       if Wire_infra.host_storage_has_recent_enospc hs then
+                         Printf.sprintf "%s ENOSPC ×%d · "
+                           (Glyph.to_utf8 Glyph.Warning_triangle)
+                           hs.enospc_observations
+                       else ""
+                     in
+                     Some (enospc_s ^ "Disk " ^ txt, style)
+                 | None -> (
+                     match snap.host_storage with
+                     | Some j ->
+                         let kvs = H.json_kv_summary j in
+                         let txt =
+                           if kvs = [] then Glyph.to_utf8 Glyph.Missing_absent
+                           else
+                             kvs |> H.safe_take 2
+                             |> List.map (fun (k, v) -> k ^ ": " ^ v)
+                             |> String.concat " · "
+                         in
+                         Some ("Disk " ^ txt, H.text_style ~theme ())
+                     | None -> (
+                         match snap.volume_gc_report with
+                         | Some j ->
+                             let kvs = H.json_kv_summary j in
+                             if kvs = [] then None
+                             else
+                               Some
+                                 ( "GC "
+                                   ^ (kvs |> H.safe_take 2
+                                     |> List.map (fun (k, v) -> k ^ "=" ^ v)
+                                     |> String.concat " ")
+                                 , H.secondary_style ~theme () )
+                         | None ->
+                             if snap.fleet_metrics_24h.failures > 0 then
+                               Some
+                                 ( Printf.sprintf "24h Fail %d"
+                                     snap.fleet_metrics_24h.failures
+                                 , H.status_style ~theme Theme.Status_attention
+                                 )
+                             else if snap.unobserved_reasons <> [] then
+                               Some
+                                 ( Printf.sprintf "Unobserved: %d scopes"
+                                     (List.length snap.unobserved_reasons)
+                                 , H.whisper_style ~theme () )
+                             else None))
+               in
+               match storage_line_opt with
                | None -> ()
-               | Some hs ->
-                   let bar_w = if ci.w >= 44 then 8 else 6 in
-                   let txt, tone_opt =
-                     disk_gauge_summary ~lang ~bar_w hs
-                   in
-                   let style =
-                     match tone_opt with
-                     | Some t -> H.status_style ~theme t
-                     | None -> H.text_style ~theme ()
-                   in
+               | Some (txt, style) ->
                    ignore
                      (H.put_clipped ~grid ~clip:ci ~x:ci.x ~y:!y ~max_w:ci.w
-                        ~style ("Disk " ^ txt))
-           end
+                        ~style txt);
+                   incr y
+           in
+           let draw_compact_quiet () =
+             if layout.quiet_empty_groups <> [] && !y < bot then begin
+               let quiet_rect =
+                 Rect.make ~x:ci.x ~y:!y ~w:ci.w ~h:1
+               in
+               draw_quiet_empty_groups grid ~rect:quiet_rect ~theme ~lang
+                 ~bg:theme.surface_1 ~prefix:quiet_prefix
+                 layout.quiet_empty_groups;
+               incr y
+             end
+           in
+           let drawers =
+             if layout.storage_first then
+               [
+                 draw_compact_storage;
+                 draw_compact_vm;
+                 draw_compact_ssh;
+                 draw_compact_quiet;
+               ]
+             else
+               [
+                 draw_compact_vm;
+                 draw_compact_ssh;
+                 draw_compact_storage;
+                 draw_compact_quiet;
+               ]
+           in
+           List.iter (fun f -> f ()) drawers
          end
        end
-   | ( Observed.Loading _
-     | Observed.Absent
-     | Observed.Unreported
-     | Observed.Failed _ ) as obs ->
+   | ( ( Observed.Loading _
+       | Observed.Absent
+       | Observed.Unreported
+       | Observed.Failed _ ) as obs
+     , _ )
+   | (Observed.Value _ as obs), None ->
        let ci =
          Card.draw ~cache grid ~rect:top_rect ~theme
            (H.card_spec

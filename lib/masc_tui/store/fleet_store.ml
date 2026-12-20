@@ -196,6 +196,7 @@ type t = {
   selected_keeper : string option;
   selected_collapsed_company : string option;
   collapsed_companies : String_set.t;
+  attention_names : String_set.t;
   chat_histories : Wire_fleet.chat_history_page Observed.t String_map.t;
   chat_queues : chat_queue String_map.t;
   chat_streams : chat_stream_buffer String_map.t;
@@ -249,6 +250,7 @@ let empty =
     selected_keeper = None;
     selected_collapsed_company = None;
     collapsed_companies = String_set.empty;
+    attention_names = String_set.empty;
     chat_histories = String_map.empty;
     chat_queues = String_map.empty;
     chat_streams = String_map.empty;
@@ -761,12 +763,13 @@ let roster_priority_rank ~has_attention ?path_rest
     | Wire_fleet.Keeper_offline -> 6
 
 let sort_roster_keepers ?attention_names t ks =
+  let effective_attention_names =
+    match attention_names with
+    | Some names -> names
+    | None -> t.attention_names
+  in
   let rank (k : Wire_fleet.keeper_summary) =
-    let has_attention =
-      match attention_names with
-      | Some names -> String_set.mem k.name names
-      | None -> false
-    in
+    let has_attention = String_set.mem k.name effective_attention_names in
     let path_rest = path_rest_for ~keeper:k t in
     roster_priority_rank ~has_attention ?path_rest k
   in
@@ -3029,6 +3032,13 @@ let detach_chat_streams t =
           else b)
         t.chat_streams;
   }
+
+let set_attention_names attention_names t =
+  if String_set.equal attention_names t.attention_names then t
+  else
+    let next = { t with attention_names } in
+    sync_selection_after_change ~prev_index:t.selected_index ~reset_scroll:false
+      ~clear_if_empty:false next
 
 let set_fleet_mode fleet_mode t =
   let next = { t with fleet_mode; selected_collapsed_company = None } in

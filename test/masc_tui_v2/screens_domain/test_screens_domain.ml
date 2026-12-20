@@ -3401,6 +3401,90 @@ let test_sandbox_d5_progressive_disclosure () =
   in
   Alcotest.(check bool) "ENOSPC alert moves storage card first" true
     vm_alert.storage_first;
+  let vm_alert_compact =
+    Screen_infra.sandbox_summary_layout ~wide:false ~catalog_unavailable:false
+      {
+        empty_snap with
+        microvm_declared = 1;
+        microvm_running = 1;
+        microvm_guests = [ guest ];
+        host_storage = Some alert_storage;
+      }
+  in
+  Alcotest.(check bool) "compact ENOSPC alert leads with storage" true
+    vm_alert_compact.storage_first;
+  Alcotest.(check int) "compact vm_alert lists 3 quiet empty groups" 3
+    (List.length vm_alert_compact.quiet_empty_groups);
+  Alcotest.(check int) "compact vm_alert reserves 2 borders + storage + vm + quiet"
+    5 vm_alert_compact.top_height;
+  let catalog_unavail_snap : Wire_infra.sandboxes_snapshot =
+    {
+      empty_snap with
+      unobserved_reasons =
+        [
+          {
+            Wire_infra.scope = "remote_ssh_endpoints";
+            reason = "unreadable";
+          };
+        ];
+    }
+  in
+  let catalog_unavail_wide =
+    Screen_infra.sandbox_summary_layout ~wide:true ~catalog_unavailable:true
+      catalog_unavail_snap
+  in
+  let catalog_unavail_compact =
+    Screen_infra.sandbox_summary_layout ~wide:false ~catalog_unavailable:true
+      catalog_unavail_snap
+  in
+  Alcotest.(check bool) "catalog_unavailable keeps ssh card visible" true
+    catalog_unavail_wide.show_ssh_card;
+  Alcotest.(check int) "catalog_unavailable lists only microVM 0 & Docker 0" 2
+    (List.length catalog_unavail_wide.quiet_empty_groups);
+  Alcotest.(check int) "catalog_unavailable compact reserves 2 + ssh + storage + quiet"
+    5 catalog_unavail_compact.top_height;
+  (* Verify render invariants on loaded empty, compact alert, and catalog_unavailable snapshots *)
+  List.iter
+    (fun (label, snap) ->
+      List.iter
+        (fun (cols, rows) ->
+          List.iter
+            (fun lang ->
+              let m0 =
+                Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang
+                  ()
+              in
+              let m =
+                {
+                  m0 with
+                  infra =
+                    m0.infra
+                    |> Infra_store.set_tab Nav.Infra_sandboxes
+                    |> Infra_store.apply_sandboxes ~observed_at:now_mono snap;
+                }
+              in
+              let grid =
+                render_into ~cols ~rows (fun ~cache ~rect g ->
+                    Screen_infra.render ~model:m ~cache ~rect g)
+              in
+              assert_grid_invariants
+                ~label:(Printf.sprintf "%s/%dx%d/%s" label cols rows
+                          (Say.lang_code lang))
+                grid)
+            [ Say.Lang_ko; Say.Lang_en ])
+        [ (140, 40); (90, 28) ])
+    [
+      ("Sandboxes/empty", empty_snap);
+      ( "Sandboxes/vm-alert"
+      , {
+          empty_snap with
+          microvm_declared = 1;
+          microvm_running = 1;
+          microvm_guests = [ guest ];
+          host_storage = Some alert_storage;
+        } );
+      ("Sandboxes/catalog-unavailable", catalog_unavail_snap);
+    ];
   let col_ids cols = List.map (fun (c : Table.column) -> c.id) cols in
   Alcotest.(check (list string))
     "empty entries keep core columns only"

@@ -3665,16 +3665,6 @@ let test_roster_priority_sort_and_columns () =
   let names_of ks =
     List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) ks
   in
-  let sorted_with_attn =
-    Fleet_store.sort_roster_keepers
-      ~attention_names:(Fleet_store.String_set.singleton "healthy-b")
-      fleet
-      [ k_off; k_heal_b; k_fail; k_heal_a ]
-  in
-  Alcotest.(check (list string))
-    "attention_names sorts ahead of failing when supplied"
-    [ "healthy-b"; "failing"; "healthy-a"; "offline" ]
-    (names_of sorted_with_attn);
   let walk_down f n =
     let rec loop f rem acc =
       if rem = 0 then List.rev acc
@@ -3702,6 +3692,64 @@ let test_roster_priority_sort_and_columns () =
     "Fleet_attention move_selection ~delta:1 walks exact sorted order"
     expected_opts
     (walk_down fleet_attn (List.length expected_order));
+  (* Attention-blocked healthy keeper synced via Model.rebuild_attention walks at rank 0 ahead of failing *)
+  let ask0 =
+    match sample_asks with
+    | a :: _ -> a
+    | [] -> Alcotest.fail "sample_asks must be non-empty"
+  in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ~lang:Say.Lang_en () in
+  let m_with_ask =
+    {
+      m0 with
+      fleet;
+      work =
+        {
+          m0.work with
+          asks = Observed.known ~observed_at:now_mono [ { ask0 with keeper = "healthy-b" } ];
+        };
+    }
+    |> Model.rebuild_attention
+  in
+  let expected_with_attn =
+    [
+      "healthy-b";
+      "failing";
+      "degraded";
+      "resting";
+      "working";
+      "healthy-a";
+      "idle";
+      "paused";
+      "offline";
+    ]
+  in
+  let expected_attn_opts = List.map (fun s -> Some s) expected_with_attn in
+  let reset_to_first f =
+    {
+      f with
+      Fleet_store.selected_keeper = Some "healthy-b";
+      selected_index = 0;
+      scroll_offset = 0;
+    }
+  in
+  let fc_attn = reset_to_first m_with_ask.fleet in
+  Alcotest.(check (list string))
+    "Model.rebuild_attention promotes attention-blocked healthy keeper ahead of failing"
+    expected_with_attn
+    (names_of (Fleet_store.filtered_keepers fc_attn));
+  Alcotest.(check (list (option string)))
+    "Fleet_companies move_selection ~delta:1 walks attention-blocked keeper first"
+    expected_attn_opts
+    (walk_down fc_attn (List.length expected_with_attn));
+  let fa_attn =
+    Fleet_store.set_fleet_mode Nav.Fleet_attention m_with_ask.fleet
+    |> reset_to_first
+  in
+  Alcotest.(check (list (option string)))
+    "Fleet_attention move_selection ~delta:1 walks attention-blocked keeper first"
+    expected_attn_opts
+    (walk_down fa_attn (List.length expected_with_attn));
   let col_ids cols = List.map (fun (c : Table.column) -> c.id) cols in
   Alcotest.(check (list string))
     "narrow width omits trail and zero spark columns"

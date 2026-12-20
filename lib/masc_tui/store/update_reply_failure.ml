@@ -19,3 +19,13 @@ let read_err_reply ~now ~source ~ko ~en ~fail err m =
   let failure = Msg.read_failure ~request:(Say.make ~ko ~en) ~at:now err in
   let settle_failed_read slot = Observed.settle (Observed.answer_failed failure) slot in
   err_reply ~now ~source ~ko ~en ~fail:(fail { settle_failed_read }) err m
+
+let rejected_read ~now ~source ~summary ~retryable ~fail message (m : Model.t) =
+  let reason = Chat_transcript.scrub_secrets_in_text message in
+  let failure = Observed.failure ~reason ~retryable ~at:now in
+  let m : Model.t = fail failure m in
+  let incidents, _ =
+    Incidents.push ~occurred_at_unix:m.freshness.last_wall_unix ~source
+      ~summary ~detail:reason ~status:Health.Resolved m.incidents
+  in
+  { m with incidents }, []

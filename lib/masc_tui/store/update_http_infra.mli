@@ -9,14 +9,14 @@ open Masc_tui_protocol
 
 val sandboxes :
   now:Clock.Mono.t ->
-  (Wire_infra.sandboxes_snapshot option, Msg.http_error) result ->
+  (Wire_infra.sandboxes_fleet_read, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 
 val keeper_sandbox :
   now:Clock.Mono.t ->
   keeper:string ->
-  (Wire_infra.keeper_sandbox_response, Msg.http_error) result ->
+  (Wire_infra.keeper_sandbox_read, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list
 

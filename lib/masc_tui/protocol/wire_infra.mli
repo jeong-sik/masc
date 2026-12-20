@@ -278,6 +278,9 @@ type keeper_sandbox_detail =
   | Sandbox_ssh_unbound of ssh_unbound_keeper
   | Sandbox_docker of docker_keeper
 
+val sandbox_keeper : keeper_sandbox_detail -> string
+(** The Keeper identified by the detail row, including the SSH session. *)
+
 type keeper_sandbox_response = {
   keeper : string;
   probe_state : probe_freshness option;

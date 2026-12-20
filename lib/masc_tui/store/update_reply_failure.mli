@@ -47,3 +47,15 @@ val read_err_reply :
 (** Like {!err_reply}, for reads. Build the read failure from the error with
     {!Msg.read_failure}, hand [fail] a {!read_settlement} that settles any slot
     with it, and record the incident as {!err_reply} does. *)
+
+val rejected_read :
+  now:Clock.Mono.t ->
+  source:Health.incident_source ->
+  summary:Say.t ->
+  retryable:bool ->
+  fail:(Observed.failure -> Model.t -> Model.t) ->
+  string ->
+  Model.t ->
+  Model.t * Cmd.t list
+(** Record a domain rejection and settle the affected slot with the same
+    scrubbed reason. Preserve the server's typed outcome through transport. *)

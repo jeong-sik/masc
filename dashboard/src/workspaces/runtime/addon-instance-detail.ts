@@ -7,7 +7,8 @@
 
 import { formatTimestampKo } from '../../lib/format-time'
 import { html } from '../../lib/html'
-import { Fragment, useState, type SyntheticEvent } from 'react'
+import { Fragment, useRef, useState, type SyntheticEvent } from 'react'
+import { actionGuide, choiceLabel, fieldGuide } from './addon-action-guide'
 import type { LaneAddonInstanceRow, LaneAddonReadingSpec } from './types'
 
 const ROWS_PER_LANE = 5
@@ -174,16 +175,6 @@ export function actionVariants(schema: Json): readonly Json[] | null {
   return isRecord(schema.properties) ? [schema] : null
 }
 
-function variantLabel(variant: Json, index: number): string {
-  if (typeof variant.title === 'string') return variant.title
-  for (const property of Object.values(variant.properties as Json)) {
-    if (!isRecord(property)) continue
-    if (typeof property.const === 'string') return property.const
-    if (Array.isArray(property.enum) && property.enum.length === 1) return String(property.enum[0])
-  }
-  return `형식 ${index + 1}`
-}
-
 /** Fixed choices of one member, or null when the operator types the value. */
 function choicesOf(property: Json): readonly unknown[] | null {
   if ('const' in property) return [property.const]
@@ -245,9 +236,12 @@ export const inputStyle = {
 }
 
 /** Mount with a key per worker incarnation so a draft never crosses instances. */
-export function LaneAddonActionForm({ schema, onSubmit, onInvalid }: {
+export function LaneAddonActionForm({ schema, addon = '', workshop = false, unavailable, onSubmit, onInvalid }: {
   readonly schema: Json
-  readonly onSubmit: (action: Json) => void
+  readonly addon?: string
+  readonly workshop?: boolean
+  readonly unavailable?: string | null
+  readonly onSubmit: (action: Json) => void | Promise<void>
   readonly onInvalid: (message: string) => void
 }) {
   const variants = actionVariants(schema)
@@ -255,20 +249,27 @@ export function LaneAddonActionForm({ schema, onSubmit, onInvalid }: {
   const [draft, setDraft] = useState<Readonly<Record<string, string>>>({})
   const [rawMode, setRawMode] = useState(false)
   const [rawJson, setRawJson] = useState('{}')
+  const sending = useRef(false)
+  const [busy, setBusy] = useState(false)
   const variant = variants?.[variantIndex] ?? variants?.[0] ?? null
   const showRaw = rawMode || variant === null
+  const guides = variants?.map((v, index) => actionGuide(addon, v, index, workshop)) ?? []
+  const guide = guides[variantIndex] ?? guides[0]
+  const translated = guide?.translated ?? false
 
-  const submit = () => {
+  const submit = async () => {
+    if (unavailable || sending.current) return
     try {
-      if (!showRaw) {
-        onSubmit(buildAction(variant!, draft))
-        return
-      }
-      const value: unknown = JSON.parse(rawJson)
+      const value: unknown = showRaw ? JSON.parse(rawJson) : buildAction(variant!, draft)
       if (!isRecord(value)) throw new Error('JSON 객체가 필요합니다.')
-      onSubmit(value)
+      sending.current = true
+      setBusy(true)
+      await onSubmit(value)
     } catch (err) {
       onInvalid(err instanceof Error ? err.message : String(err))
+    } finally {
+      sending.current = false
+      setBusy(false)
     }
   }
 
@@ -281,55 +282,70 @@ export function LaneAddonActionForm({ schema, onSubmit, onInvalid }: {
       setDraft((prev) => ({ ...prev, [name]: next }))
     }
     const required = requiredNames(variant!).includes(name)
+    const { label, hint, format } = fieldGuide(name, property, translated)
+    // buildAction inserts required singletons. An optional singleton must remain a choice.
+    if (required && choices?.length === 1 && guide?.fixed?.key === name) return null
     const control = choices
       ? required && choices.length === 1
         ? html`<input name=${name} className="mono" readOnly value=${String(choices[0])} style=${inputStyle} />`
         : html`
             <select className="ap-select" name=${name} value=${value} onChange=${onInput}>
               <option value="">${required ? '선택…' : '(보내지 않음)'}</option>
-              ${choices.map((choice, i) => html`<option key=${i} value=${String(i)}>${typeof choice === 'boolean' ? (choice ? '예' : '아니오') : String(choice)}</option>`)}
+              ${choices.map((choice, i) => html`<option key=${i} value=${String(i)}>${choiceLabel(name, choice, translated)}</option>`)}
             </select>
           `
       : property.type === 'string' || property.type === 'integer' || property.type === 'number'
         ? html`<input name=${name} type="text" inputMode=${property.type === 'string' ? 'text' : 'decimal'} value=${value} onInput=${onInput} style=${inputStyle} />`
         : html`<textarea name=${name} rows=${2} className="mono" placeholder="JSON" value=${value} onInput=${onInput} style=${inputStyle} />`
     return html`
-      <label key=${`${variantIndex}-${name}`} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
-        <span><span className="mono">${name}</span>${required ? ' *' : ''}</span>
-        ${typeof property.description === 'string' && html`<span style=${{ color: 'var(--fg-3)' }}>${property.description}</span>`}
+      <label key=${`${variantIndex}-${name}`}>
+        <span>${label} <small>${required ? choices?.length === 1 ? '자동' : '필수' : '선택'}${format && ` · ${format}`}</small></span>
         ${control}
+        ${hint && html`<small>${hint}</small>`}
       </label>
     `
   }
 
   return html`
-    <div data-testid="addon-action-form" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', fontSize: 'var(--fs-12)' }}>
+    <div className="la-command" data-testid="addon-action-form" aria-busy=${busy}>
       ${!showRaw && variants!.length > 1 && html`
-        <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
-          <span>액션 형식</span>
+        <label>
+          <span>할 일</span>
           <select className="ap-select" data-testid="addon-action-variant" value=${String(variantIndex)}
             onChange=${(e: SyntheticEvent) => { setVariantIndex(Number((e.target as HTMLSelectElement).value)); setDraft({}) }}>
-            ${variants!.map((v, i) => html`<option key=${i} value=${String(i)}>${variantLabel(v, i)}</option>`)}
+            ${guides.map((item, i) => html`<option key=${i} value=${String(i)}>${item.title}</option>`)}
           </select>
         </label>
       `}
+      ${!showRaw && guide && html`
+        ${variants!.length === 1 && html`<strong>${guide.title}</strong>`}
+        ${guide.hint && html`<p>${guide.hint}</p>`}
+      `}
       ${showRaw
         ? html`
-            <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
-              <span>액션 호출 (JSON)</span>
+            <label>
+              <span>요청 내용 직접 입력</span>
+              <small>아래 입력 형식에 맞춰 JSON 객체 한 개를 작성하세요. 이 내용으로 실행됩니다.</small>
               <textarea rows=${3} className="mono" value=${rawJson} style=${inputStyle}
                 onInput=${(e: SyntheticEvent) => setRawJson((e.target as HTMLTextAreaElement).value)} />
             </label>
           `
         : Object.entries(variant!.properties as Json).map(([name, property]) => field(name, property))}
-      <div style=${{ display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-        <button type="button" className="btn-primary" onClick=${submit}>액션 실행</button>
-        ${variant !== null && html`
-          <button type="button" className="btn-ghost" aria-pressed=${rawMode} onClick=${() => setRawMode(!rawMode)}>JSON 직접 입력</button>
+      ${unavailable && html`<p role="status">${unavailable}</p>`}
+      <div className="la-toolbar">
+        <button type="button" className="btn-primary" disabled=${!!unavailable || busy} onClick=${submit}>
+          ${busy ? '요청 중…' : showRaw || !translated ? '액션 실행' : guide?.title}
+        </button>
+        ${rawMode && variant !== null && html`
+          <button type="button" className="btn-ghost" onClick=${() => setRawMode(false)}>입력 폼으로 돌아가기</button>
         `}
       </div>
       <details>
-        <summary>광고된 action schema</summary>
+        <summary>고급 입력 · 명령과 입력 형식 보기</summary>
+        ${variant && !showRaw && html`
+          <p>직접 작성하면 위에서 입력한 값은 전송되지 않습니다.</p>
+          <button type="button" className="btn-ghost" onClick=${() => setRawMode(true)}>JSON 직접 입력</button>
+        `}
         <pre className="mono" style=${{ whiteSpace: 'pre-wrap', fontSize: 'var(--fs-11)' }}>${JSON.stringify(schema, null, 2)}</pre>
       </details>
     </div>

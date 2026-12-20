@@ -69,6 +69,18 @@
 .rack-purpose { grid-column: 1 / -1; color: var(--fg-2); font-size: var(--fs-12); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rack-purpose b { font-weight: 600; color: var(--info-fg); margin-right: var(--sp-2); }
 
+.la-command, .la-command label { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-1); }
+.la-command { gap: var(--sp-3); font-size: var(--fs-13); }
+.la-command label > span { font-weight: 600; }
+.la-command label > span > small { margin-left: var(--sp-1); font-weight: 450; }
+.la-command small, .la-command p, .la-command summary { color: var(--fg-2); font-size: var(--fs-12); }
+.la-command p { margin: 0; }
+.la-command :is(input,select,textarea) { width: 100%; max-width: 100%; min-height: 38px; box-sizing: border-box; color: var(--fg-1); }
+.la-command summary { cursor: pointer; margin-bottom: var(--sp-2); }
+.la-command details { border-top: 1px solid var(--line-1); padding-top: var(--sp-2); }
+.la-command pre { overflow: auto; max-height: 320px; overflow-wrap: anywhere; }
+.la-command details button { margin-top: var(--sp-2); }
+
 .la-detail {
   display: flex;
   flex-direction: column;

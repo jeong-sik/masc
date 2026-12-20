@@ -688,6 +688,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ? '지금은 의뢰를 받지 못해요. 플러그인 상태를 확인해 주세요.' : null
   const settingsFirst = settingsLink && selectedModule === linkedModule
   const workshopVisible = !!offer && workshopTarget && !settingsFirst
+  const commandUnavailable = !canWriteWorkspaceContent(session) ? '읽기 전용 공간에서는 실행할 수 없습니다.'
+    : !workshopTarget || !selectedInstance || !isServingWorker(selectedInstance)
+      || selectedModule?.enabled === false || restartRequest !== null
+      ? '실행할 플러그인이 준비되지 않았습니다. 목록에서 대상을 다시 확인하세요.' : null
   const selectedLiveMusicStudio = !rackError && detailVisible && selectedInstance !== null
     && selectedInstance.addon_id === 'music-studio' && isServingWorker(selectedInstance)
   const music = useMusicInstallation(true, selectedLiveMusicStudio)
@@ -846,8 +850,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }
 
   const handleInvokeAction = async (inst: LaneAddonInstanceRow, action: Record<string, unknown>) => {
-    if (!hasAddonMemberAccess()) return
+    if (commandUnavailable || !canWriteWorkspaceContent(authSession.peek()) || !isEpochCurrent(epoch)) return
     const scope = workshopOffer(actionSchemaOf(inst.action_schema))?.scope
+    if (scope && action.kind === 'abandon'
+      && !window.confirm(`${inst.title} · ${String(action.run ?? '')} 작업을 중단하고 실패로 기록할까요?`)) return
     if (scope && (action.kind === 'ask' || action.kind === 'open')) {
       if (action.kind === 'ask' || workshopUnavailable || !isEpochCurrent(epoch)) {
         setBanner({ kind: 'err', text: '현재 플러그인의 질문 작업실에서 의뢰 범위를 확인해 주세요.' })
@@ -865,13 +871,13 @@ export function AddonsTab(props: WorkspaceViewProps) {
     })
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     if (!res.ok) {
-      setBanner({ kind: 'err', text: `액션 호출 실패: ${res.error.message}` })
+      setBanner({ kind: 'err', text: `요청을 보내지 못했습니다. ${res.error.message}` })
       return
     }
     setBanner(null)
-    pushShellToast(`액션 요청 접수됨 (${requestId}).`, 'success')
+    pushShellToast(`${inst.title}에서 요청을 접수했습니다.`, 'success')
     props.onInspect({
-      title: `Addon Action Receipt · ${inst.title}`,
+      title: `실행 내역 · ${inst.title}`,
       subtitle: requestId,
       kind: 'addon_action_receipt',
       data: res.value,
@@ -1378,10 +1384,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const commands = !rackError && selectedInstance && !routesThroughHost && advancedSchema && html`
     <${AddonSection} key=${`commands:${selectedInstance.instance_id}`} title=${offer ? '제작 관리 명령' : '작업 실행'}
       hint=${offer ? '담당자 배정 해제나 재개 등 이미 접수된 작업을 관리합니다.' : '실행할 작업을 고르고 필요한 값을 입력합니다.'}>
-      <${LaneAddonActionForm} key=${`${epoch}:${selectedInstance.instance_id}:${selectedInstance.incarnation}`}
-        schema=${advancedSchema}
-        onSubmit=${(action: Record<string, unknown>) => void handleInvokeAction(selectedInstance, action)}
-        onInvalid=${(message: string) => setBanner({ kind: 'err', text: `액션 입력 오류: ${message}` })} />
+      <${LaneAddonActionForm} key=${JSON.stringify([epoch, selectedInstance.instance_id, selectedInstance.incarnation])}
+        schema=${advancedSchema} addon=${selectedInstance.addon_id} workshop=${!!offer} unavailable=${commandUnavailable}
+        onSubmit=${(action: Record<string, unknown>) => handleInvokeAction(selectedInstance, action)}
+        onInvalid=${(message: string) => setBanner({ kind: 'err', text: `입력값을 확인하세요. ${message}` })} />
     <//>
   `
   const preferences = html`

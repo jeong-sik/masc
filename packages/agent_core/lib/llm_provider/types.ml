@@ -1089,16 +1089,32 @@ module Inline_content_replay = struct
     let head = Inline_reasoning_split.feed_segments split raw_content in
     head @ Inline_reasoning_split.flush_segments split
 
+  (* Join each same-channel run once. Empty segments and channel boundaries
+     remain significant even when the concatenated bytes are equal. *)
   let normalize pieces =
-    List.fold_left (fun acc piece -> match acc, piece with
-      | Inline_reasoning_split.Text previous :: rest, Inline_reasoning_split.Text text ->
-        Inline_reasoning_split.Text (previous ^ text) :: rest
-      | Inline_reasoning_split.Reasoning previous :: rest, Inline_reasoning_split.Reasoning text ->
-        Inline_reasoning_split.Reasoning (previous ^ text) :: rest
-      | [], (Inline_reasoning_split.Text _ | Inline_reasoning_split.Reasoning _)
-      | Inline_reasoning_split.Text _ :: _, Inline_reasoning_split.Reasoning _
-      | Inline_reasoning_split.Reasoning _ :: _, Inline_reasoning_split.Text _ ->
-        piece :: acc) [] pieces |> List.rev
+    let open Inline_reasoning_split in
+    let rec loop acc = function
+      | Text first :: rest -> text acc [first] rest
+      | Reasoning first :: rest -> reasoning acc [first] rest
+      | [] -> List.rev acc
+    and text acc chunks = function
+      | Text value :: rest -> text acc (value :: chunks) rest
+      | ([] | Reasoning _ :: _) as rest -> loop (Text (join chunks) :: acc) rest
+    and reasoning acc chunks = function
+      | Reasoning value :: rest -> reasoning acc (value :: chunks) rest
+      | ([] | Text _ :: _) as rest -> loop (Reasoning (join chunks) :: acc) rest
+    and join chunks = String.concat "" (List.rev chunks)
+    in
+    match pieces with [] | [_] -> pieces | _ :: _ :: _ -> loop [] pieces
+
+  (* Index only the actual content. A malformed source position cannot
+     size the array, and a repeated position keeps its first occurrence. *)
+  let positions length indices =
+    let found = Array.make length None in
+    List.iteri (fun position index ->
+      if index >= 0 && index < length && Option.is_none found.(index) then
+        found.(index) <- Some position) indices;
+    found
 
   let make ~content ~raw_content ~block_indices =
     let blocks = Array.of_list content in
@@ -1118,12 +1134,16 @@ module Inline_content_replay = struct
           | ToolUse _ | ToolReference _ | ToolResult _ | Image _ | Document _ | Audio _ ->
             Error "inline_content_replay:invalid_content_kind"
     in
-    let covered = List.for_all (fun (index, block) -> match block with
-      | Text _ -> List.mem index block_indices
-      | Thinking _ | ReasoningDetails _ | RedactedThinking _ | ToolUse _ | ToolReference _ -> true
-      | ToolResult _ | Image _ | Document _ | Audio _ -> false)
-        (List.mapi (fun index block -> index,block) content) in
-    if covered then collect (-1) [] block_indices
+    let selected = positions (Array.length blocks) block_indices in
+    let rec covered index =
+      if index = Array.length blocks then true
+      else match blocks.(index) with
+        | Text _ -> Option.is_some selected.(index) && covered (index + 1)
+        | Thinking _ | ReasoningDetails _ | RedactedThinking _ | ToolUse _ | ToolReference _ ->
+          covered (index + 1)
+        | ToolResult _ | Image _ | Document _ | Audio _ -> false
+    in
+    if covered 0 then collect (-1) [] block_indices
     else Error "inline_content_replay:uncovered_content"
 
   let metadata replay = metadata_key, to_yojson replay
@@ -1137,12 +1157,12 @@ module Inline_content_replay = struct
          Result.map Option.some (make ~content ~raw_content ~block_indices))
     | _ :: _ -> Error "inline_content_replay:duplicate_metadata"
 
-  let retain_validated ~content ~retained_indices replay =
-    let indices = List.mapi (fun index original -> original,index) retained_indices in
+  let retain_validated ~original_content ~content ~retained_indices replay =
+    let indices = positions (List.length original_content) retained_indices in
     let rec remap acc = function
       | [] -> Some (List.rev acc)
       | original :: rest ->
-        (match List.assoc_opt original indices with
+        (match indices.(original) with
          | None -> None
          | Some index -> remap (index :: acc) rest)
     in
@@ -1154,7 +1174,7 @@ module Inline_content_replay = struct
   let retain ~original_content ~content ~retained_indices replay =
     Result.bind (make ~content:original_content ~raw_content:replay.raw_content
       ~block_indices:replay.block_indices)
-      (retain_validated ~content ~retained_indices)
+      (retain_validated ~original_content ~content ~retained_indices)
 
   let retain_metadata ~original_content ~content ~retained_indices metadata =
     match of_metadata ~content:original_content metadata with
@@ -1164,7 +1184,7 @@ module Inline_content_replay = struct
       Result.map (function
         | None -> remove_metadata metadata
         | Some replay -> (metadata_key,to_yojson replay) :: remove_metadata metadata)
-        (retain_validated ~content ~retained_indices replay)
+        (retain_validated ~original_content ~content ~retained_indices replay)
 
 end
 

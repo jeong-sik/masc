@@ -71,6 +71,25 @@ let admission_remap () =
     (Replay.retain ~original_content:[Text "short"] ~content:[]
        ~retained_indices:[] original)
 
+let inline_block_identity () =
+  let module I = Inline_content_replay in
+  let reply = [Text "a"; Text "a"; Thinking {content="b";signature=None}; Text "a"] in
+  let raw_content = "aa<think>b</think>a" in
+  let make block_indices = I.make ~content:reply ~raw_content ~block_indices in
+  let witness = ok (make [0;1;2;3]) in
+  let check_error label expected = function
+    | Error detail -> Alcotest.(check string) label expected detail
+    | Ok _ -> Alcotest.fail label in
+  check_error "uncovered text takes precedence over a bad identity"
+    "inline_content_replay:uncovered_content" (make [max_int;1;2;3]);
+  check_error "a huge position cannot size the index"
+    "inline_content_replay:invalid_block_identity" (make [0;1;2;3;max_int]);
+  check_error "equal text does not make two positions interchangeable"
+    "inline_content_replay:invalid_block_identity" (make [1;0;2;3]);
+  let shortened = List.tl reply in
+  Alcotest.(check bool) "the other copy cannot stand in for the removed occurrence" true
+    (ok (I.retain ~original_content:reply ~content:shortened ~retained_indices:[1;2;3] witness) = None)
+
 let chat_control () =
   let response : api_response =
     {id="chat";model="fixture";unreadable_tool_uses = []; stop_reason=EndTurn;content;usage=None;telemetry=None} in
@@ -84,4 +103,5 @@ let () = Alcotest.run "Responses replay carrier" ["carrier",[
   Alcotest.test_case "nullable phase" `Quick nullable_phase;
   Alcotest.test_case "actual assistant projection" `Quick assistant_history;
   Alcotest.test_case "admission remap" `Quick admission_remap;
+  Alcotest.test_case "inline block positions and channel runs" `Quick inline_block_identity;
   Alcotest.test_case "Chat control" `Quick chat_control]]

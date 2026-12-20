@@ -122,11 +122,31 @@ let python_names () =
    | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> Alcotest.fail "python3 did not exit 0");
   Alcotest.(check (list string)) "names" [ W.names_line ] lines
 
+let verify_shadow () =
+  let open Radio_clock_laws in
+  let open Shadow_comparison_laws in
+  let request =
+    match W.request_of_line (line quiet) with Ok row -> row | Error err -> Alcotest.fail err
+  in
+  let check name recorded observed explain expected pass =
+    let verdict = W.assess request ~recorded ~observed ~explain in
+    Alcotest.(check bool) name true (verdict = expected);
+    Alcotest.(check bool) "accepted" pass (accepted verdict)
+  in
+  let unexpected () = Alcotest.fail "unexpected explanation" in
+  check "false agreement" A_queue A_queue unexpected (Drift A_song) false;
+  check "a reason cannot mask drift" A_queue A_timed unexpected (Drift A_song) false;
+  check "replayed agreement" A_song A_song unexpected Matched true;
+  check "unexplained" A_song A_timed (fun () -> []) Unexplained false;
+  check "retain every reason in order" A_song A_timed
+    (fun () -> [ 1; 2 ]) (Explained (1, [ 2 ])) true
+
 let () =
   Alcotest.run "radio_clock_wire"
     [ ( "wire",
         [ Alcotest.test_case "names are the names read" `Quick names_are_the_names_read;
           Alcotest.test_case "decisions" `Quick decisions;
           Alcotest.test_case "refusals" `Quick refusals;
+          Alcotest.test_case "verify the shadow before explaining a difference" `Quick verify_shadow;
           Alcotest.test_case "program" `Quick program;
           Alcotest.test_case "the radio worker writes the same names" `Quick python_names ] ) ]

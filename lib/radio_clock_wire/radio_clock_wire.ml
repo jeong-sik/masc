@@ -191,6 +191,9 @@ let request_of_line line =
       let* world = read "request" "world" world r in
       Ok { served; world }
 
+let assess { served; world } ~recorded ~observed ~explain =
+  Shadow_comparison_laws.assess ( = ) (clock served world) recorded observed explain
+
 let answer line =
   Yojson.Safe.to_string
     (match request_of_line line with

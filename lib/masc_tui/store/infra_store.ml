@@ -445,24 +445,35 @@ let matches_inventory inventory (response : Wire_infra.keeper_sandbox_response) 
 
 let apply_sandboxes ~observed_at sandboxes t =
   let inventory = inventory sandboxes in
+  let previous = if t.sandboxes_fallback_404 then None else Observed.to_option t.sandboxes in
+  (* The named and list routes project the same measured snapshot. A
+     Keeper can move away and back between two identical assignments. *)
+  let advanced =
+    Option.fold ~none:true
+      ~some:(fun before ->
+        measured_at before.snapshot.probe_state < measured_at inventory.snapshot.probe_state)
+      previous
+  in
   let reconcile keeper read =
-    let prior = if t.sandboxes_fallback_404 then None else fleet_sandbox_for ~keeper t in
+    let prior = Option.bind previous (fun p -> Option.map snd (Hashtbl.find_opt p.by_keeper keeper)) in
     let current = Option.map snd (Hashtbl.find_opt inventory.by_keeper keeper) in
     let changed = not (Option.equal same_binding prior current) in
     let replaced =
-      (changed || Option.is_some current)
-      && Option.exists (fun (reply, _) -> not (matches_inventory inventory reply))
-           (keeper_sandbox_detail read)
+      Option.exists
+        (fun ((reply : Wire_infra.keeper_sandbox_response), _) ->
+          (changed || Option.is_some current || Option.is_some reply.probe_state)
+          && not (matches_inventory inventory reply))
+        (keeper_sandbox_detail read)
     in
     let observation =
       match read.observation with
-      | Observed.Absent when changed && Option.is_some current -> Observed.unreported
+      | Observed.Absent when (advanced || changed) && Option.is_some current -> Observed.unreported
       | Observed.Value _ when replaced -> Observed.unreported
       | (Observed.Value _ | Observed.Absent | Observed.Failed _ | Observed.Unreported
         | Observed.Loading _) as held -> held
     in
     let pending =
-      if changed || replaced then Option.map (fun r -> { r with check_binding = true }) read.pending
+      if advanced || changed || replaced then Option.map (fun r -> { r with check_binding = true }) read.pending
       else read.pending
     in
     { observation; pending; retained = if replaced then None else read.retained }
@@ -625,7 +636,13 @@ let keeper_sandbox_for ~keeper t = (keeper_sandbox_read_for ~keeper t).observati
 
 let resolve_sandbox ~keeper t =
   match keeper_sandbox_detail (keeper_sandbox_read_for ~keeper t) with
-  | Some (reply, _) -> Some (reply.sandbox, None)
+  | Some (reply, _) ->
+      (match reply.probe_state, Observed.to_option t.sandboxes with
+       | Some probe, Some inventory
+         when not t.sandboxes_fallback_404
+              && measured_at probe < measured_at inventory.snapshot.probe_state ->
+           Option.map (fun row -> row, Some Fleet_snapshot) (fleet_sandbox_for ~keeper t)
+       | (Some _ | None), (Some _ | None) -> Some (reply.sandbox, None))
   | None ->
       let source = if t.sandboxes_fallback_404 then Keeper_roster else Fleet_snapshot in
       Option.map (fun row -> row, Some source) (fleet_sandbox_for ~keeper t)
@@ -666,22 +683,23 @@ let invalidate_sandbox_list t =
 
 let set_keeper_sandbox ~keeper ?(retain_detail = false) observation t =
   let read = keeper_sandbox_read_for ~keeper t in
+  let recheck = Option.exists (fun r -> r.check_binding) read.pending in
+  let checked =
+    if t.sandboxes_fallback_404 then observation
+    else
+      match Observed.to_option t.sandboxes, observation with
+      | Some inventory, Observed.Value { data = (response : Wire_infra.keeper_sandbox_response); _ }
+        when (recheck || Option.is_some response.probe_state)
+             && not (matches_inventory inventory response) -> Observed.unreported
+      | Some inventory, Observed.Absent when recheck && Hashtbl.mem inventory.by_keeper keeper ->
+          Observed.unreported
+      | (Some _ | None), (Observed.Value _ | Observed.Absent | Observed.Unreported
+        | Observed.Loading _ | Observed.Failed _) -> observation
+  in
   let observation =
-    match read.pending with
-    | None -> observation
-    | Some request ->
-        let checked =
-          if not request.check_binding || t.sandboxes_fallback_404 then observation
-          else
-            match Observed.to_option t.sandboxes, observation with
-            | Some inventory, Observed.Value { data; _ }
-              when not (matches_inventory inventory data) -> Observed.unreported
-            | Some inventory, Observed.Absent when Hashtbl.mem inventory.by_keeper keeper ->
-                Observed.unreported
-            | (Some _ | None), (Observed.Value _ | Observed.Absent | Observed.Unreported
-              | Observed.Loading _ | Observed.Failed _) -> observation
-        in
-        if request.dataset_changed then invalidate_sandbox_observation checked else checked
+    if Option.exists (fun r -> r.dataset_changed) read.pending then
+      invalidate_sandbox_observation checked
+    else checked
   in
   let retained =
     if retain_detail && not (Observed.is_value observation) then keeper_sandbox_detail read

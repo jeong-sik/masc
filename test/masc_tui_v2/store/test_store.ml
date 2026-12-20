@@ -10769,6 +10769,51 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
     (match Infra_store.resolve_sandbox ~keeper:"alpha" retained.infra with
      | Some (Wire_infra.Sandbox_docker d, None) -> d.network_mode = previous.network_mode
      | None | Some _ -> false);
+  let report ~now (m : Model.t) snapshot =
+    let reply = Msg.Reply_sandboxes (Ok (Wire_infra.Sandboxes_fleet_ready snapshot)) in
+    Update.step ~now m (Msg.Http_reply { epoch = m.epoch; reply })
+  in
+  let measured = { snapshot with probe_state = Wire_infra.Probe_fresh 30. } in
+  let in_flight, _ = report ~now:t0 (target base) earlier in
+  let newer, _ = report ~now:t1 in_flight measured in
+  let _, asks = detail newer latest in
+  Alcotest.(check (list string)) "an older assignment cannot displace a newer identical fleet"
+    [ "alpha" ] (named_reads asks);
+  let same_assignment =
+    Wire_infra.Keeper_sandbox_found
+      { keeper = "alpha"; probe_state = Some (Wire_infra.Probe_fresh 20.);
+        sandbox = Wire_infra.Sandbox_docker row }
+  in
+  let newer_row, asks = detail newer same_assignment in
+  Alcotest.(check (list string)) "a matching measured reply needs no second request"
+    [] (named_reads asks);
+  Alcotest.(check bool) "metrics from the later probe have precedence on the same assignment"
+    true (match Infra_store.resolve_sandbox ~keeper:"alpha" newer_row.infra with
+       | Some (_, Some Infra_store.Fleet_snapshot) -> true
+       | Some _ | None -> false);
+  let not_found = Wire_infra.Keeper_sandbox_not_found { keeper = "alpha"; message = "old" } in
+  let _, asks = detail newer not_found in
+  Alcotest.(check (list string)) "an older absence races a newer identical fleet"
+    [ "alpha" ] (named_reads asks);
+  let absent, _ = detail in_flight not_found in
+  let _, asks = report ~now:t2 absent earlier in
+  Alcotest.(check (list string)) "re-reading the same probe does not reopen absence"
+    [] (named_reads asks);
+  let _, asks = report ~now:t2 absent measured in
+  Alcotest.(check (list string)) "a new probe reopens a previously absent assignment"
+    [ "alpha" ] (named_reads asks);
+  let no_rows = { measured with docker_keepers = []; docker_keepers_count = 0 } in
+  let named_first, _ = detail base latest in
+  let gone, _ = report ~now:t2 named_first no_rows in
+  Alcotest.(check bool) "the first measured inventory can retire a named detail"
+    true (Option.is_none (Infra_store.resolve_sandbox ~keeper:"alpha" gone.infra));
+  let before = { no_rows with probe_state = Wire_infra.Probe_fresh 10. } in
+  let still_there, _ = report ~now:t2 named_first before in
+  Alcotest.(check bool) "older missing rows cannot retire a newer assignment"
+    true (Option.is_some (Infra_store.resolve_sandbox ~keeper:"alpha" still_there.infra));
+  let also_gone, _ = report ~now:t2 still_there no_rows in
+  Alcotest.(check bool) "a later absence reaches a detail missing in both inventories"
+    true (Option.is_none (Infra_store.resolve_sandbox ~keeper:"alpha" also_gone.infra));
   let available, reads = reply ~now:t1 waiting [ "beta"; "alpha" ] in
   Alcotest.(check (option string)) "matching row becomes selected" (Some "alpha")
     (Infra_store.selected_sandbox_keeper available.infra);

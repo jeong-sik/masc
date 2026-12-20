@@ -203,7 +203,7 @@ val sandbox_snapshot : t -> Wire_infra.sandboxes_snapshot option
 val fleet_sandbox_for : keeper:string -> t -> sandbox_entry option
 val resolve_sandbox :
   keeper:string -> t -> (sandbox_entry * sandbox_fallback_source option) option
-(** Prefer the named detail, then the matching inventory entry. The source is
+(** Prefer the newest measured detail, favoring the named read on ties. The source is
     present when the inventory supplied the row. *)
 
 val apply_sandboxes :

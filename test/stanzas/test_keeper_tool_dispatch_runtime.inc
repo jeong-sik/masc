@@ -8,6 +8,7 @@
   masc.keeper_approval
   mtime
   mtime.clock.os
+  sandbox_read_fixture
   machine_worker_fixture
   masc_test_deps
   masc.keeper_chat_operations

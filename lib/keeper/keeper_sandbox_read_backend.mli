@@ -15,7 +15,9 @@ type exit_payload =
   | Status_only  (** The exit code is the entire answer. *)
 
 type exits = (int * exit_payload) list
-(** Unlisted codes fail. [0, Stdout] is the default for text commands. *)
+(** Unlisted codes fail. [0, Stdout] is the default for text commands.
+    Docker commands admitting nonzero exits require a POSIX shell in the
+    guest to deliver the payload status separately from CLI termination. *)
 
 (** A transport failure is always an error. Only a completed command may
     contribute the payload selected by the caller for that exact exit. *)

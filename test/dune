@@ -273,10 +273,14 @@
  (libraries alcotest masc masc_test_deps exact_output_fixture
   librarian_run_tui_reading eio_main))
 
+(library
+ (name sandbox_read_fixture)
+ (modules sandbox_read_fixture))
+
 (test
  (name test_keeper_peer_artifact)
  (modules test_keeper_peer_artifact)
- (libraries masc_test_deps))
+ (libraries masc_test_deps sandbox_read_fixture))
 
 (test
  (name test_keeper_skill_validate)
@@ -1206,7 +1210,7 @@
  masc.prompt_registry
   ;; test_librarian_ask asks a fake provider on loopback through the
   ;; published exact-output registry.
-  exact_output_fixture
+  exact_output_fixture sandbox_read_fixture
  masc_test_deps masc_schedule bigstringaf masc.keeper_checkpoint_ref
   ;; The workspace file-save HTTP fixture creates real role-scoped tokens.
   masc.auth
@@ -1260,7 +1264,7 @@
  (name test_keeper_sandbox_docker_route)
  (modules test_keeper_sandbox_docker_route)
  (libraries
-  masc_test_deps
+  sandbox_read_fixture masc_test_deps
   masc.embedded_config))
 
 ; Extracted from the big (tests ...) group above: this suite measures mention
@@ -3781,7 +3785,7 @@
 (test
  (name test_keeper_vision_tool)
  (modules test_keeper_vision_tool)
- (libraries browser_addon_fixture masc_test_deps masc.runtime masc.browser_lane masc.lane_addon_call_context)
+ (libraries browser_addon_fixture sandbox_read_fixture masc_test_deps masc.runtime masc.browser_lane masc.lane_addon_call_context)
  (deps ../bin/masc_native_addon_launcher.exe (source_tree %{workspace_root}/config/prompts)))
 
 (rule

@@ -106,19 +106,19 @@ let exec_ssh_allowed_path_error (value : string) : string option =
     else None)
 ;;
 
-(* The roots belong to the endpoint, not to one keeper: every keeper on it
-   under [remote_root] may name them. A root that is [remote_root] or one of
-   its ancestors would therefore let each keeper name the others' areas. *)
-let exec_ssh_allowed_path_covers_remote_root ~remote_root value =
-  let rec strip_trailing_slash dir =
-    let n = String.length dir in
-    if n > 1 && Char.equal dir.[n - 1] '/'
-    then strip_trailing_slash (String.sub dir 0 (n - 1))
-    else dir
+(* Endpoint paths are compared lexically. Ignore trailing separators on
+   both sides without changing the stored configuration. *)
+let exec_ssh_path_contains ~parent path =
+  let strip_trailing_slashes value =
+    let rec end_index n =
+      if n > 1 && Char.equal value.[n - 1] '/' then end_index (n - 1) else n
+    in
+    String.sub value 0 (end_index (String.length value))
   in
-  let remote_root = strip_trailing_slash remote_root in
-  String.equal value remote_root
-  || String.starts_with ~prefix:(value ^ "/") remote_root
+  let parent = strip_trailing_slashes parent in
+  let path = strip_trailing_slashes path in
+  let prefix = if String.equal parent "/" then "/" else parent ^ "/" in
+  String.equal parent path || String.starts_with ~prefix path
 ;;
 
 let exec_ssh_allowed_paths_field ~(path : string) (tbl : Otoml.t)
@@ -235,7 +235,7 @@ let parse_exec_ssh_endpoint ~(name : string) (tbl : Otoml.t)
          List.concat
            (List.mapi
               (fun index value ->
-                 if exec_ssh_allowed_path_covers_remote_root ~remote_root value
+                 if exec_ssh_path_contains ~parent:value remote_root
                  then
                    error
                      (Printf.sprintf "%s.allowed_paths[%d]" path index)
@@ -312,7 +312,7 @@ let parse_exec_ssh_endpoint ~(name : string) (tbl : Otoml.t)
            in
            if List.exists
                 (fun value ->
-                  exec_ssh_allowed_path_covers_remote_root ~remote_root:value remote_root)
+                  exec_ssh_path_contains ~parent:remote_root value)
                 allowed_paths
            then Error (error path "tenant allowed_paths must stay outside the shared playground root")
            else Ok (Some tenant)

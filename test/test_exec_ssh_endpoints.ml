@@ -15,16 +15,17 @@ let contains needle haystack =
 
 (* The name is always quoted so invalid characters exercise the registry's own
    name validation instead of dying earlier as TOML syntax errors. *)
-let endpoint_toml name extra =
+let endpoint_toml ?(remote_root = "/srv/masc/playground") name extra =
   Printf.sprintf
     {|
 [exec.ssh.endpoints."%s"]
 host = "builder.local"
 user = "masc-exec"
-remote_root = "/srv/masc/playground"
+remote_root = "%s"
 %s
 |}
     name
+    remote_root
     extra
 
 let parse_cfg toml = Runtime_toml.parse_string toml
@@ -167,6 +168,41 @@ tenant_corporation = "research"
     check bool "reject shared playground extension" true
       (contains "tenant allowed_paths" (render_errors errors))
   | Ok _ -> fail "tenant endpoint accepted a sibling workspace in allowed_paths"
+
+let test_tenant_allowed_paths_with_trailing_slashes () =
+  let root = "/srv/masc/playground" in
+  let declaration =
+    {|tenant_id = "north"
+tenant_remote_home = "/home/fixture"
+|}
+  in
+  List.iter
+    (fun remote_root ->
+       let parse declaration allowed_path =
+         let extra =
+           declaration ^ Printf.sprintf "allowed_paths = [%S]" allowed_path
+         in
+         parse_cfg (endpoint_toml ~remote_root "dev" extra)
+       in
+       let check_rejected reason allowed_path =
+         match parse declaration allowed_path with
+         | Error errors ->
+           check bool "reports the overlap" true (contains reason (render_errors errors))
+         | Ok _ -> failf "accepted %S for tenant endpoint rooted at %S" allowed_path remote_root
+       in
+       check_rejected "tenant allowed_paths" (root ^ "/tenants/south");
+       check_rejected "ancestor of it" "/srv/masc";
+       check_rejected "ancestor of it" root;
+       (match parse declaration (root ^ "-external") with
+        | Ok _ -> ()
+        | Error errors -> fail (render_errors errors));
+       match parse "" (root ^ "/tenants/south") with
+       | Ok cfg ->
+         let endpoint = endpoint_exn cfg "dev" in
+         check string "host-global root keeps its spelling" remote_root
+           endpoint.Exec_ssh_endpoint.remote_root
+       | Error errors -> fail (render_errors errors))
+    [ root; root ^ "/"; root ^ "///" ]
 
 let test_roundtrip_defaults () =
   let endpoint =
@@ -471,5 +507,7 @@ let () =
             test_relative_remote_root_rejected
         ; test_case "port bounds" `Quick test_port_bounds
         ; test_case "allowed_paths parse" `Quick test_allowed_paths_parse
+        ; test_case "tenant allowed_paths overlap with trailing slashes" `Quick
+            test_tenant_allowed_paths_with_trailing_slashes
         ] )
     ]

@@ -773,12 +773,7 @@ let map_tool_usage f t = { t with tool_usage = f t.tool_usage }
 
 let apply_tools_dashboard ~observed_at
     (snap : Wire_runtime.tools_dashboard_snapshot) t =
-  let keeper = Option.map (function
-      | Wire_runtime.Keeper_surface_available { keeper_name; _ }
-      | Keeper_surface_unavailable { keeper_name; _ } -> keeper_name)
-      snap.effective_keeper_surface in
-  let tools_dashboard = Tool_dashboard.receive ~keeper ~selected:keeper
-      ~started_at:observed_at ~observed_at (Ok snap) t.tools_dashboard in
+  let tools_dashboard = Tool_dashboard.apply_snapshot ~observed_at snap t.tools_dashboard in
   { t with tools_dashboard }
 
 let filtered_skill_surfaces t =

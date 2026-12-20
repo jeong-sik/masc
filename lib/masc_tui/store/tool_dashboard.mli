@@ -19,6 +19,10 @@ val invalidate : now:Clock.Mono.t -> t -> t
 val select : keeper:string option -> t -> t
 val reserve : keeper:string option -> read:Observed.read -> t -> t
 
+val apply_snapshot :
+  observed_at:Clock.Mono.t -> Wire_runtime.tools_dashboard_snapshot -> t -> t
+(** Install a complete local observation, including its named Keeper. *)
+
 val receive :
   keeper:string option -> selected:string option ->
   started_at:Clock.Mono.t -> observed_at:Clock.Mono.t ->
@@ -26,4 +30,5 @@ val receive :
   t -> t
 (** Compare executor start times with both the outstanding and settled
     reads. Equal URLs coalesce, different URLs can overtake one another.
+    A scoped answer requires a slot from a request for the selected Keeper.
     A denied Keeper read discards the protected surface. *)

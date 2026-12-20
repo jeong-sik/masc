@@ -1533,7 +1533,8 @@ let test_catalog_keeper_race () =
   let dashboard (m : Model.t) = m.runtime.tools_dashboard in
   let reply ?keeper n result (m : Model.t) =
     let reply = Msg.Reply_tools_dashboard { keeper; started_at = t n; result } in
-    fst (Update.step ~now:(t 10) m (Msg.Http_reply { epoch = m.epoch; reply }))
+    fst (Update.step ~now:(Clock.Mono.max m.freshness.last_mono (t n)) m
+      (Msg.Http_reply { epoch = m.epoch; reply }))
   in
   let get keeper m =
     View_fetches.fetches_for_current_view m
@@ -1575,7 +1576,19 @@ let test_catalog_keeper_race () =
     (get_count (function Cmd.Get_tools_catalog {keeper = Some "beta"} -> true | _ -> false) after);
   let m = reply 3 (Ok (data 4)) { start with runtime } in
   Alcotest.(check int) "the common catalog cannot answer for alpha" 1 (get "alpha" m);
-  let both = reply ~keeper:"alpha" 2 (Ok (data ~surface:"alpha" 3)) m in
+  let away = {waiting with nav = {waiting.nav with workspace = Nav.Pulse}} in
+  let removed, _ = receive away (roster_response (t 3) (roster_body ~total:0 [])) in
+  let back, _ = receive removed (roster_response (t 4)
+      (roster_body ~total:1 [keeper_record "alpha" "new"])) in
+  let old = reply ~keeper:"alpha" 2 (Ok (data ~surface:"alpha" 4)) back in
+  let entered = {old with nav = waiting.nav} in
+  let malformed = reply ~keeper:"alpha" 2 (Error (Msg.Decode_error "broken publication")) waiting in
+  let retries = get_count alpha_get (snd (observe `Tools malformed)) in
+  Alcotest.(check (pair int int)) "return from a hidden view and recover a broken read" (1,1)
+    (get "alpha" entered, retries);
+  let loading, _ = observe `Tools {start with runtime} in
+  let both = reply ~keeper:"alpha" 2 (Ok (data ~surface:"alpha" 3))
+      (reply 3 (Ok (data 4)) loading) in
   check_catalog "late alpha cannot roll back the catalog" both;
   Alcotest.(check bool) "alpha's own read still fills its slot" true (has "alpha" both);
   Alcotest.(check int) "both parts are current" 0 (get "alpha" both);
@@ -1588,6 +1601,7 @@ let test_catalog_keeper_race () =
   let selected = Model.step_tools_surface_keeper ~delta:1 both in
   Alcotest.(check bool) "no cross-Keeper answer" false (has "beta" selected);
   Alcotest.(check int) "changing selection requests the new Keeper" 1 (get "beta" selected);
+  let selected, _ = observe `Tools selected in
   let wrong = reply ~keeper:"beta" 4 (Ok (data ~surface:"alpha" 4)) selected in
   Alcotest.(check int) "a mismatched Keeper still needs a read" 1 (get "beta" wrong);
   let live = reply ~keeper:"beta" 5 (Ok (data ~surface:"beta" ~warming:true 0)) wrong in

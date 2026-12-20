@@ -1456,7 +1456,7 @@ let tool_request_body_inventory_all t =
       let owner_uid = Unix.geteuid () in
       let root = Filename.concat (Fs_compat.owned_inventory_root_path anchor) (Filename.basename t.root) in
       let directory = Filename.concat root tool_request_bodies_directory in
-      let* observed = inventory_directory ~owner_uid ~parent:anchor ~path:directory (fun scopes names ->
+      let result = inventory_directory ~owner_uid ~parent:anchor ~path:directory (fun scopes names ->
         let rec scan_scopes acc empty_scopes = function
           | [] -> Ok (List.rev acc, List.rev empty_scopes)
           | scope_directory :: rest ->
@@ -1486,24 +1486,24 @@ let tool_request_body_inventory_all t =
               in
               scan_scopes acc empty_scopes rest in
         scan_scopes [] [] names) in
-      match observed with
-      | None -> Ok None
-      | Some (entries, empty_scopes) ->
-        let removed_any =
-          List.fold_left (fun removed scope_directory ->
-            let path = Filename.concat directory scope_directory in
-            if remove_empty_directory path then (
-              forget_synced_directory_tree t
-                (Filename.concat (Filename.concat t.root tool_request_bodies_directory) scope_directory);
-              true
-            ) else removed)
-            false empty_scopes
-        in
-        if removed_any then
-          sync_existing_parent ~sync_parent:sync_parent_directory directory;
-        Ok (Some entries)) |> owned_result in
+      Ok result) |> owned_result in
     let* result = result in
-    match result with None -> Ok [] | Some value -> Ok value)
+    match result with
+    | None -> Ok []
+    | Some (entries, empty_scopes) ->
+      let directory = Filename.concat t.root tool_request_bodies_directory in
+      let removed_any =
+        List.fold_left (fun removed scope_directory ->
+          let path = Filename.concat directory scope_directory in
+          if remove_empty_directory path then (
+            forget_synced_directory_tree t path;
+            true
+          ) else removed)
+          false empty_scopes
+      in
+      if removed_any then
+        sync_existing_parent ~sync_parent:sync_parent_directory directory;
+      Ok entries)
 
 let host_result_directory ~instance_id = Filename.concat "host-results" (digest instance_id)
 let host_result_path ~instance_id ~request_id =

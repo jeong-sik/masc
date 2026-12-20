@@ -64,31 +64,36 @@ let maybe_run_maintenance ~base_path ~now =
   match claim_due_maintenance ~base_path ~now with
   | None -> ()
   | Some (state, claimed) ->
-    let finish () =
-      ignore
-        (Atomic.compare_and_set
-           maintenance_state
-           claimed
-           (Some { state with last_run_at = now; in_flight = false })
-         : bool)
+    let finish ~advance_last_run_at =
+      let next =
+        if advance_last_run_at
+        then { state with last_run_at = now; in_flight = false }
+        else { state with in_flight = false }
+      in
+      ignore (Atomic.compare_and_set maintenance_state claimed (Some next) : bool)
     in
     let masc_root = Common.masc_dir_from_base_path ~base_path in
+    let advance_last_run_at = ref true in
     let result =
-      Fun.protect ~finally:finish (fun () ->
-        try
-          Ok
-            (Fun.protect
-               ~finally:(fun () -> announce_written ~base_path)
-               (fun () ->
-                  Domain_pool_ref.submit_io_or_inline
-                    ~name:"tool_metrics_persist_maintenance"
-                    (fun () ->
-                       Tool_metrics_store.prune
-                         ~masc_root
-                         ~retention_days:state.retention_days)))
-        with
-        | Eio.Cancel.Cancelled _ as exn -> raise exn
-        | exn -> Error (Printexc.to_string exn))
+      Fun.protect
+        ~finally:(fun () -> finish ~advance_last_run_at:!advance_last_run_at)
+        (fun () ->
+           try
+             Ok
+               (Fun.protect
+                  ~finally:(fun () -> announce_written ~base_path)
+                  (fun () ->
+                     Domain_pool_ref.submit_io_or_inline
+                       ~name:"tool_metrics_persist_maintenance"
+                       (fun () ->
+                          Tool_metrics_store.prune
+                            ~masc_root
+                            ~retention_days:state.retention_days)))
+           with
+           | Eio.Cancel.Cancelled _ as exn ->
+             advance_last_run_at := false;
+             raise exn
+           | exn -> Error (Printexc.to_string exn))
     in
     (match result with
      | Ok (Ok pruned_records) ->

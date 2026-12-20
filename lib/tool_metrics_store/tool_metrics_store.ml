@@ -202,7 +202,13 @@ let post_prune_maintenance_sql =
 let run_post_prune_maintenance db =
   List.iter
     (fun (operation, sql) ->
-       ignore (exec db ~operation sql : (unit, string) result))
+       match exec db ~operation sql with
+       | Ok () -> ()
+       | Error err ->
+         Log.Metrics.debug
+           "tool_metrics_store: post-prune maintenance skipped (%s): %s"
+           operation
+           err)
     post_prune_maintenance_sql
 
 let tuning_pragmas_sql =
@@ -214,7 +220,13 @@ let tuning_pragmas_sql =
 let apply_tuning_pragmas db =
   List.iter
     (fun (operation, sql) ->
-       ignore (exec db ~operation sql : (unit, string) result))
+       match exec db ~operation sql with
+       | Ok () -> ()
+       | Error err ->
+         Log.Metrics.warn
+           "tool_metrics_store: tuning pragma skipped (%s): %s"
+           operation
+           err)
     tuning_pragmas_sql
 
 (* The writer sets this journal and the series readers open with it. *)

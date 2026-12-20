@@ -98,6 +98,16 @@ def _validate_port(value: int | None, name: str) -> int | None:
     return value
 
 
+DEFAULT_KEEP_RELEASES = 3
+HASH_DIR_RE = re.compile(r"[0-9a-f]{64}")
+
+
+def _validate_keep_releases(value: int) -> int:
+    if type(value) is not int or value < 1:
+        raise ValueError("keep-releases must be an integer >= 1")
+    return value
+
+
 def _validate_origin(value: str | None) -> str | None:
     if value is None:
         return None
@@ -372,6 +382,267 @@ def _retire_branch_staging(public: Path):
     if not _pending_adoption(archive):
         archive.symlink_to(archive.name)
     _exchange_names(public, archive)
+
+
+def _is_owned_real_dir(path: Path) -> bool:
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    return (
+        stat.S_ISDIR(info.st_mode)
+        and not stat.S_ISLNK(info.st_mode)
+        and info.st_uid == os.geteuid()
+    )
+
+
+def _active_manifest_path(declaration: Path) -> tuple[bool, Path | None]:
+    """Return (parse_ok, manifest_path). Fail closed if declaration exists but cannot be parsed."""
+    try:
+        installed = _installed_text(declaration)
+    except (OSError, ValueError):
+        return False, None
+    if installed is None:
+        return True, None
+    try:
+        manifest = tomllib.loads(installed).get("manifest_path")
+    except tomllib.TOMLDecodeError:
+        return False, None
+    if not isinstance(manifest, str):
+        return False, None
+    path = Path(manifest)
+    return True, path if path.is_absolute() else declaration.parent / path
+
+
+def _release_name_for_path(target: Path, releases_dir: Path) -> str | None:
+    """If target sits at or beneath releases_dir/<64-hex>, return that <64-hex> name."""
+    roots = (
+        Path(os.path.normpath(releases_dir)),
+        releases_dir.resolve(strict=False),
+    )
+    candidates = (
+        Path(os.path.normpath(target)),
+        target.resolve(strict=False),
+    )
+    for root in roots:
+        for cand in candidates:
+            try:
+                rel = cand.relative_to(root)
+            except ValueError:
+                continue
+            if rel.parts and HASH_DIR_RE.fullmatch(rel.parts[0]):
+                return rel.parts[0]
+    return None
+
+
+def _path_is_within(target: Path, directory: Path) -> bool:
+    roots = (
+        Path(os.path.normpath(directory)),
+        directory.resolve(strict=False),
+    )
+    candidates = (
+        Path(os.path.normpath(target)),
+        target.resolve(strict=False),
+    )
+    for root in roots:
+        for cand in candidates:
+            try:
+                cand.relative_to(root)
+                return True
+            except ValueError:
+                continue
+    return False
+
+
+def _collect_symlinked_releases(releases_dir: Path, scan_dirs: tuple[Path, ...]) -> tuple[bool, set[str]]:
+    """Return (ok, hash_names) referenced by symlinks in scan_dirs pointing into releases_dir."""
+    protected: set[str] = set()
+    seen: set[Path] = set()
+    for scan_dir in scan_dirs:
+        norm = Path(os.path.normpath(scan_dir))
+        if norm in seen:
+            continue
+        seen.add(norm)
+        if not _is_owned_real_dir(scan_dir):
+            continue
+        try:
+            with os.scandir(scan_dir) as entries:
+                for entry in entries:
+                    if not entry.is_symlink():
+                        continue
+                    raw_target = os.readlink(entry.path)
+                    target = Path(raw_target)
+                    if not target.is_absolute():
+                        target = scan_dir / target
+                    if name := _release_name_for_path(target, releases_dir):
+                        protected.add(name)
+        except OSError:
+            return False, set()
+    return True, protected
+
+
+def _gc_releases(
+    releases_dir: Path,
+    *,
+    keep: int = DEFAULT_KEEP_RELEASES,
+    protected_names: set[str] | frozenset[str] = frozenset(),
+    active_manifest: Path | None = None,
+    extra_scan_dirs: tuple[Path, ...] = (),
+) -> tuple[list[str], list[str]]:
+    """Safely prune older unreferenced 64-hex release directories.
+
+    Retains:
+    - active declared hash dir (from active_manifest and protected_names)
+    - any release hash dir targeted by a symlink in releases_dir, its parent, or extra_scan_dirs
+    - the `keep` newest valid owner-controlled hash dirs by (mtime_ns, name)
+    Never touches symlinks, non-directories, non-hex entries, or dirs owned by another uid.
+    Returns (removed_names, errors).
+    """
+    keep = _validate_keep_releases(keep)
+    if not _is_owned_real_dir(releases_dir) or not _is_owned_real_dir(releases_dir.parent):
+        return [], []
+    scan_dirs = (releases_dir, releases_dir.parent, *extra_scan_dirs)
+    scan_ok, symlink_refs = _collect_symlinked_releases(releases_dir, scan_dirs)
+    if not scan_ok:
+        return [], [f"Skipped GC for {releases_dir}: unable to inspect symlinks"]
+    protected = set(protected_names) | symlink_refs
+    if active_manifest is not None:
+        if active_name := _release_name_for_path(active_manifest, releases_dir):
+            protected.add(active_name)
+    candidates: list[tuple[int, str, Path]] = []
+    try:
+        with os.scandir(releases_dir) as entries:
+            for entry in entries:
+                if not HASH_DIR_RE.fullmatch(entry.name):
+                    continue
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if (not stat.S_ISDIR(info.st_mode)
+                        or stat.S_ISLNK(info.st_mode)
+                        or info.st_uid != os.geteuid()):
+                    continue
+                candidates.append((info.st_mtime_ns, entry.name, Path(entry.path)))
+    except OSError as exc:
+        return [], [f"Skipped GC for {releases_dir}: {exc}"]
+    candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    protected.update(name for _, name, _ in candidates[:keep])
+    removed: list[str] = []
+    errors: list[str] = []
+    for _, name, path in candidates:
+        if name in protected:
+            continue
+        if not _is_owned_real_dir(path):
+            continue
+        try:
+            shutil.rmtree(path)
+            removed.append(name)
+        except OSError as exc:
+            errors.append(f"Failed to prune {path}: {exc}")
+    return removed, errors
+
+
+def _cleanup_previous_archive(
+    packages_dir: Path,
+    installation: str,
+    releases: Path,
+    declaration: Path,
+) -> bool:
+    """Remove `.<installation>.previous` when `<installation>` already points to `releases`
+    and no adoption or live reference remains."""
+    if not _is_owned_real_dir(packages_dir):
+        return False
+    public = packages_dir / installation
+    archive = packages_dir / f".{installation}.previous"
+    try:
+        pub_info = public.lstat()
+    except OSError:
+        return False
+    if (not stat.S_ISLNK(pub_info.st_mode)
+            or pub_info.st_uid != os.geteuid()
+            or os.readlink(public) != releases.name):
+        return False
+    try:
+        arch_info = archive.lstat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return False
+    if (stat.S_ISLNK(arch_info.st_mode)
+            or not stat.S_ISDIR(arch_info.st_mode)
+            or arch_info.st_uid != os.geteuid()):
+        return False
+    parse_ok, active_manifest = _active_manifest_path(declaration)
+    if not parse_ok:
+        return False
+    if active_manifest is not None and _path_is_within(active_manifest, archive):
+        return False
+    try:
+        with os.scandir(packages_dir) as entries:
+            for entry in entries:
+                if not entry.is_symlink():
+                    continue
+                raw_target = os.readlink(entry.path)
+                target = Path(raw_target)
+                if not target.is_absolute():
+                    target = packages_dir / target
+                if _path_is_within(target, archive):
+                    return False
+    except OSError:
+        return False
+    shutil.rmtree(archive)
+    return True
+
+
+def _prune_after_promotion(
+    *,
+    workspace: Path,
+    installation: str,
+    releases: Path,
+    declaration: Path,
+    active_digest: str,
+    data_dir: Path | None,
+    keep_releases: int,
+) -> dict:
+    parse_ok, active_manifest = _active_manifest_path(declaration)
+    if not parse_ok:
+        return {
+            "pruned_releases": {},
+            "previous_archive_removed": False,
+            "errors": [f"Skipped GC: could not parse {declaration}"],
+        }
+    pruned: dict[str, list[str]] = {}
+    errors: list[str] = []
+    gc_specs: list[tuple[Path, tuple[Path, ...]]] = [(releases, ())]
+    if data_dir is not None:
+        gc_specs.append((data_dir / "public-receiver" / "releases", (data_dir,)))
+    ws_public_releases = workspace / "public-receiver" / "releases"
+    if all(os.path.normpath(ws_public_releases) != os.path.normpath(p) for p, _ in gc_specs):
+        gc_specs.append((ws_public_releases, (workspace,)))
+    for gc_dir, extra_dirs in gc_specs:
+        removed, dir_errors = _gc_releases(
+            gc_dir,
+            keep=keep_releases,
+            protected_names={active_digest},
+            active_manifest=active_manifest,
+            extra_scan_dirs=extra_dirs,
+        )
+        if removed:
+            pruned[str(gc_dir)] = removed
+        errors.extend(dir_errors)
+    previous_removed = False
+    try:
+        previous_removed = _cleanup_previous_archive(releases.parent, installation, releases, declaration)
+    except OSError as exc:
+        errors.append(f"Failed to remove previous archive: {exc}")
+    for err in errors:
+        print(f"Warning: {err}", file=sys.stderr)
+    return {
+        "pruned_releases": pruned,
+        "previous_archive_removed": previous_removed,
+        "errors": errors,
+    }
 
 
 @contextmanager
@@ -798,6 +1069,7 @@ def _stable_executable_path(raw_path: str, label: str, *, allow_which: bool = Fa
 
 def install_radio(args) -> dict:
     installation = slug(args.installation, "installation")
+    keep_releases = _validate_keep_releases(getattr(args, "keep_releases", DEFAULT_KEEP_RELEASES))
     masc_port = _validate_port(args.masc_port, "masc-port")
     assert masc_port is not None
     web_port = _validate_port(args.web_port, "web-port")
@@ -998,6 +1270,7 @@ def install_radio(args) -> dict:
                 decl_path, patch_path, declaration_toml, patch_toml,
                 dry_run=args.dry_run, publish=args.publish, prepare=prepare,
             )
+            gc_summary = None
             if not args.dry_run:
                 try:
                     _retire_branch_staging(releases.parent / installation)
@@ -1006,8 +1279,17 @@ def install_radio(args) -> dict:
                         "Radio published, but branch staging could not be retired. "
                         f"Keep other installers stopped and rerun this publisher. {exc}"
                     ) from exc
+                gc_summary = _prune_after_promotion(
+                    workspace=workspace,
+                    installation=installation,
+                    releases=releases,
+                    declaration=decl_path,
+                    active_digest=digest,
+                    data_dir=data_dir,
+                    keep_releases=keep_releases,
+                )
 
-    return {
+    result = {
         "installation": installation,
         "digest": digest,
         "source_commit": release,
@@ -1024,6 +1306,9 @@ def install_radio(args) -> dict:
         "declaration_toml": declaration_toml,
         "patch_toml": patch_toml,
     }
+    if gc_summary is not None:
+        result["gc"] = gc_summary
+    return result
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1072,6 +1357,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Initial script_review destination, e.g. group:editors.in.dispatch_one (repeatable)")
     parser.add_argument("--replace-patch", action="store_true",
                         help="Explicitly replace edited station wiring with a new generated patch")
+    parser.add_argument("--keep-releases", type=int, default=DEFAULT_KEEP_RELEASES,
+                        help=f"Number of newest valid releases to retain per release directory (default: {DEFAULT_KEEP_RELEASES})")
     parser.add_argument("--print-preset", action="store_true", help="Print the shipped broadcast-station Patchbay preset TOML and exit")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--publish", metavar="ID", help="Publish the exact replacement previewed with --dry-run")

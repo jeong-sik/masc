@@ -522,6 +522,8 @@ class VoiceSynthesizer:
                     return out.read_bytes()
         except (OSError, subprocess.SubprocessError) as exc:
             LOG.warning("FFmpeg audio mastering skipped (%s): %s", type(exc).__name__, exc)
+            if strict:
+                raise
         if strict:
             raise ValueError("Cannot decode dialogue audio")
         return raw
@@ -629,11 +631,16 @@ class VoiceSynthesizer:
             try:
                 # The synchronous provider chain runs in a worker thread.
                 data = asyncio.run(_turbo_dialogue(api_key, vid, words))
-                _atomic_write_mp3(dest, self._master_audio_bytes(data, ".mp3", timing=timing))
-                return True
             except (ImportError, OSError, ValueError) as exc:
                 self._cooldown_until = time.time() + _parse_retry_after(None)
                 LOG.warning("Dialogue synthesis unavailable (%s)", type(exc).__name__)
+                return False
+            try:
+                mastered = self._master_audio_bytes(data, ".mp3", timing=timing)
+                _atomic_write_mp3(dest, mastered)
+                return True
+            except (OSError, subprocess.SubprocessError, ValueError) as exc:
+                LOG.warning("Dialogue local mastering/write failed (%s): %s", type(exc).__name__, exc)
                 return False
         flash = dialogue == DialogueModel.FLASH
         suffix = "/stream" if flash else ""
@@ -684,11 +691,6 @@ class VoiceSynthesizer:
                     if declared is not None and int(declared) != len(data):
                         raise ValueError("Incomplete dialogue audio")
                     _mp3_frame_duration(data)
-                _atomic_write_mp3(
-                    dest,
-                    self._master_audio_bytes(data, ".mp3", timing=timing, spot_kind=spot_kind, spot_mood=spot_mood),
-                )
-                return True
         except urllib.error.HTTPError as exc:
             if exc.code in (401, 402, 403, 429) or exc.code >= 500:
                 delay = _parse_retry_after(exc.headers)
@@ -699,6 +701,15 @@ class VoiceSynthesizer:
             if flash:
                 self._cooldown_until = time.time() + _parse_retry_after(None)
             LOG.warning("ElevenLabs request error (%s)", type(exc).__name__)
+            return False
+        try:
+            mastered = self._master_audio_bytes(
+                data, ".mp3", timing=timing, spot_kind=spot_kind, spot_mood=spot_mood,
+            )
+            _atomic_write_mp3(dest, mastered)
+            return True
+        except (OSError, subprocess.SubprocessError, ValueError) as exc:
+            LOG.warning("ElevenLabs local mastering/write failed (%s): %s", type(exc).__name__, exc)
             return False
 
     def _resolve_runtime_tts_bin(self) -> str | None:

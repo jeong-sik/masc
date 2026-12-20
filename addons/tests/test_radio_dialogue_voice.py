@@ -379,7 +379,107 @@ class DialogueTests(unittest.IsolatedAsyncioTestCase):
             filename, _ = await synth.synthesize("guest", LINE)
         self.fallback.assert_called_once()
         self.assertIsNone(filename)
+        self.assertEqual(synth._cooldown_until, 0.0)
         self.assertEqual(list(self.audio.iterdir()), [])
+
+    def test_strict_mastering_preserves_ffmpeg_timeout_expired(self):
+        synth = self.renderer(DialogueModel.FLASH)
+        synth.ffmpeg = "ffmpeg"
+        timeout = subprocess.TimeoutExpired("ffmpeg", 20)
+        with patch("voice.subprocess.run", side_effect=timeout), \
+                self.assertLogs("radio.voice", "WARNING") as logs:
+            with self.assertRaises(subprocess.TimeoutExpired) as ctx:
+                synth._master_audio_bytes(MP3, ".mp3")
+        self.assertIs(ctx.exception, timeout)
+        self.assertIn("TimeoutExpired", logs.output[0])
+
+    async def test_flash_local_ffmpeg_timeout_and_write_error_do_not_cool_down(self):
+        for failure, expected_log in (
+            (subprocess.TimeoutExpired("ffmpeg", 20), "TimeoutExpired"),
+            (ValueError("Cannot decode dialogue audio"), "ValueError"),
+        ):
+            with self.subTest(failure=type(failure).__name__):
+                synth = self.renderer(DialogueModel.FLASH)
+                synth.ffmpeg = "ffmpeg"
+                self.fallback.reset_mock()
+                with (
+                    patch("voice.urllib.request.urlopen", return_value=response()),
+                    patch("voice.subprocess.run", side_effect=failure) if isinstance(failure, subprocess.SubprocessError)
+                    else patch.object(synth, "_master_audio_bytes", side_effect=failure),
+                    self.assertLogs("radio.voice", "WARNING") as logs,
+                ):
+                    filename, _ = await synth.synthesize("guest", LINE)
+                self.assertIsNone(filename)
+                self.assertEqual(synth._cooldown_until, 0.0)
+                self.fallback.assert_called_once()
+                self.assertTrue(any("local mastering/write failed" in msg and expected_log in msg for msg in logs.output))
+                self.assertEqual(list(self.audio.iterdir()), [])
+
+        synth = self.renderer(DialogueModel.FLASH)
+        self.fallback.reset_mock()
+        with (
+            patch("voice.urllib.request.urlopen", return_value=response()),
+            patch("voice._atomic_write_mp3", side_effect=OSError("No space left on device")),
+            self.assertLogs("radio.voice", "WARNING") as logs,
+        ):
+            filename, _ = await synth.synthesize("guest", LINE)
+        self.assertIsNone(filename)
+        self.assertEqual(synth._cooldown_until, 0.0)
+        self.fallback.assert_called_once()
+        self.assertTrue(any("local mastering/write failed" in msg and "OSError" in msg for msg in logs.output))
+
+    async def test_flash_remote_http_and_truncated_stream_still_cool_down(self):
+        for code in (429, 503):
+            with self.subTest(http_code=code):
+                synth = self.renderer(DialogueModel.FLASH)
+                self.fallback.reset_mock()
+                err = voice.urllib.error.HTTPError(
+                    "https://api.elevenlabs.io/test", code, "err", {"Retry-After": "30"}, None
+                )
+                try:
+                    with patch("voice.urllib.request.urlopen", side_effect=err):
+                        filename, _ = await synth.synthesize("guest", LINE)
+                finally:
+                    err.close()
+                self.assertIsNone(filename)
+                self.assertGreater(synth._cooldown_until, 0.0)
+                self.fallback.assert_called_once()
+
+        for remote_err in (response(length=len(MP3) + 1), http.client.IncompleteRead(MP3), response(MP3[:-1])):
+            with self.subTest(remote_err=type(remote_err).__name__):
+                synth = self.renderer(DialogueModel.FLASH)
+                self.fallback.reset_mock()
+                with patch("voice.urllib.request.urlopen", side_effect=[remote_err]):
+                    filename, _ = await synth.synthesize("guest", LINE)
+                self.assertIsNone(filename)
+                self.assertGreater(synth._cooldown_until, 0.0)
+                self.fallback.assert_called_once()
+
+    @unittest.skipUnless(aiohttp, "aiohttp unavailable")
+    async def test_turbo_local_mastering_or_write_failure_does_not_cool_down(self):
+        for mode in ("timeout", "decode", "write"):
+            with self.subTest(mode=mode), patch.object(aiohttp.ClientSession, "ws_connect") as connect:
+                dialogue_socket(connect, [{**chunk(MP3), "is_final": True}])
+                synth = self.renderer(DialogueModel.TURBO)
+                self.fallback.reset_mock()
+                if mode == "timeout":
+                    synth.ffmpeg = "ffmpeg"
+                    cm = patch("voice.subprocess.run", side_effect=subprocess.TimeoutExpired("ffmpeg", 20))
+                    expected = "TimeoutExpired"
+                elif mode == "decode":
+                    synth.ffmpeg = "ffmpeg"
+                    cm = patch("voice.subprocess.run", return_value=MagicMock(returncode=1))
+                    expected = "ValueError"
+                else:
+                    cm = patch("voice._atomic_write_mp3", side_effect=OSError("Disk full"))
+                    expected = "OSError"
+                with cm, self.assertLogs("radio.voice", "WARNING") as logs:
+                    filename, _ = await synth.synthesize("guest", LINE)
+                self.assertIsNone(filename)
+                self.assertEqual(synth._cooldown_until, 0.0)
+                self.fallback.assert_called_once()
+                self.assertTrue(any("local mastering/write failed" in msg and expected in msg for msg in logs.output))
+                self.assertEqual(list(self.audio.iterdir()), [])
 
     async def test_flash_cools_down_after_empty_or_oversized_audio(self):
         for data in (b"", MP3 + b"x"):

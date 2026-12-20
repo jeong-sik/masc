@@ -1,5 +1,27 @@
+(library
+ (name keeper_guest_fixture)
+ (modules keeper_guest_fixture)
+ (libraries alcotest masc yojson))
+
+; Repeated once per provider command. The driver owns the server lifecycle
+; and the test account setup, including the production --step process.
+(executable
+ (name test_keeper_guest_provider)
+ (modules test_keeper_guest_provider)
+ (libraries
+  keeper_guest_fixture
+  alcotest
+  exec_ssh_protocol
+  masc
+  masc.config
+  masc.agent_core.digest
+  masc.embedded_config
+  masc.fs_compat
+  unix
+  yojson))
+
 (test
  (name test_keeper_guest_survival_runtime)
  (modules test_keeper_guest_survival_runtime)
- (deps (source_tree %{workspace_root}/config/prompts))
- (libraries masc_test_deps exec_ssh_protocol eio_main))
+ (deps test_keeper_guest_provider.exe (source_tree %{workspace_root}/config/prompts))
+ (libraries keeper_guest_fixture masc_test_deps exec_ssh_protocol eio_main))

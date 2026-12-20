@@ -6,7 +6,7 @@ open Result.Syntax
 type server_fleet_observation =
   | Server_probe_pending
   | Server_unavailable of string
-  | Server_snapshot of Yojson.Safe.t
+  | Server_snapshot of Sandbox_fleet_types.fleet_snapshot
 
 open Sandbox_fleet_types
 
@@ -69,438 +69,17 @@ module For_testing = struct
       f
 end
 
-(* ------------------------------------------------------------------------- *)
-(* Strict JSON helpers for decoding server-cached snapshots                  *)
-(* ------------------------------------------------------------------------- *)
+type probe_kind = Pk_fresh | Pk_warming | Pk_stale | Pk_error
 
-let assoc_opt key fields = List.assoc_opt key fields
+let probe_kind = function
+  | Probe_fresh -> Pk_fresh
+  | Probe_warming -> Pk_warming
+  | Probe_stale -> Pk_stale
+  | Probe_error _ -> Pk_error
 
-let string_opt key fields =
-  match assoc_opt key fields with
-  | Some (`String s) -> Some s
-  | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _)
-  | None -> None
-
-let string_or ~default key fields =
-  Option.value ~default (string_opt key fields)
-
-let bool_or ~default key fields =
-  match assoc_opt key fields with
-  | Some (`Bool b) -> b
-  | Some (`Null | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _)
-  | None -> default
-
-let int_opt key fields =
-  match assoc_opt key fields with
-  | Some (`Int i) -> Some i
-  | Some (`Null | `Bool _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _)
-  | None -> None
-
-let int_or ~default key fields = Option.value ~default (int_opt key fields)
-
-let float_opt key fields =
-  match assoc_opt key fields with
-  | Some (`Float f) when Float.is_finite f -> Some f
-  | Some (`Int i) -> Some (Float.of_int i)
-  | Some (`Null | `Bool _ | `Intlit _ | `Float _ | `String _ | `Assoc _ | `List _)
-  | None -> None
-
-let obj_opt key fields =
-  match assoc_opt key fields with
-  | Some (`Assoc sub) -> Some sub
-  | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _)
-  | None -> None
-
-let list_or_empty key fields =
-  match assoc_opt key fields with
-  | Some (`List items) -> items
-  | Some (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _)
-  | None -> []
-
-let opaque_json key fields =
-  match assoc_opt key fields with
-  | None | Some `Null -> None
-  | Some value -> Some value
-
-let empty_tool_metrics = Sandbox_fleet.empty_tool_metrics
-let empty_failure_classes = empty_tool_metrics.tm_failure_classes
-
-let network_mode_of_string = function
-  | "none" -> Sandbox_profile.Network_none
-  | "policy" -> Sandbox_profile.Network_policy
-  | "inherit" | _ -> Sandbox_profile.Network_inherit
-
-let probe_state_of_fields fields =
-  let ps_kind =
-    match string_opt "kind" fields with
-    | Some "fresh" -> Pk_fresh
-    | Some "stale" -> Pk_stale
-    | Some "error" -> Pk_error
-    | Some "warming" | Some _ | None -> Pk_warming
-  in
-  { ps_kind
-  ; ps_measured_at_unix = float_opt "measured_at_unix" fields
-  ; ps_error = string_opt "error" fields
-  }
-
-let shim_parity_of_fields fields =
-  match string_opt "status" fields with
-  | Some "matched" ->
-      Shim_matched (string_or ~default:"" "build_identity" fields)
-  | Some "mismatch" ->
-      Shim_mismatch
-        { shim_identity = string_or ~default:"" "shim_identity" fields
-        ; server_identity = string_opt "server_identity" fields
-        }
-  | Some "undeclared" -> Shim_undeclared
-  | Some "unavailable" ->
-      Shim_unavailable (string_or ~default:"" "detail" fields)
-  | Some other -> Shim_unavailable other
-  | None -> Shim_unavailable "missing shim_parity status"
-
-let guest_presence_of_string = function
-  | "running" -> Gp_running
-  | "stopped" -> Gp_stopped
-  | "present" -> Gp_present
-  | "absent" -> Gp_absent
-  | "unavailable" -> Gp_unavailable
-  | "probe_pending" | _ -> Gp_probe_pending
-
-let agent_socket_of_fields fields =
-  match string_opt "status" fields with
-  | Some "socket_present" ->
-      Sock_present (string_or ~default:"" "path_basename" fields)
-  | Some "socket_absent" ->
-      Sock_absent (string_or ~default:"" "path_basename" fields)
-  | Some "non_socket" ->
-      Sock_non_socket (string_or ~default:"" "file_kind" fields)
-  | Some "unreadable" | Some _ | None -> Sock_unreadable
-
-let work_volume_of_fields fields =
-  match string_opt "status" fields with
-  | Some "declared" -> Vol_declared (string_or ~default:"" "name" fields)
-  | Some "invalid" -> Vol_invalid (string_or ~default:"" "detail" fields)
-  | Some other -> Vol_invalid other
-  | None -> Vol_invalid "missing volume status"
-
-let tool_metrics_of_fields fields =
-  let fc =
-    match obj_opt "failure_classes" fields with
-    | None -> empty_failure_classes
-    | Some sub ->
-        { fc_dependency_unavailable = int_or ~default:0 "dependency_unavailable" sub
-        ; fc_runtime_failure = int_or ~default:0 "runtime_failure" sub
-        ; fc_policy_rejection = int_or ~default:0 "policy_rejection" sub
-        ; fc_workflow_rejection = int_or ~default:0 "workflow_rejection" sub
-        ; fc_operator_cancelled = int_or ~default:0 "operator_cancelled" sub
-        }
-  in
-  { tm_calls = int_or ~default:0 "calls" fields
-  ; tm_deferred = int_or ~default:0 "deferred" fields
-  ; tm_failures = int_or ~default:0 "failures" fields
-  ; tm_failure_unclassified = int_or ~default:0 "failure_unclassified" fields
-  ; tm_p50_ms = float_opt "p50_ms" fields
-  ; tm_p95_ms = float_opt "p95_ms" fields
-  ; tm_max_ms = float_opt "max_ms" fields
-  ; tm_failure_classes = fc
-  }
-
-let ssh_reachability_of_fields fields =
-  match string_opt "status" fields with
-  | Some "reachable" ->
-      Sr_reachable
-        { rtt_ms = Option.value ~default:0.0 (float_opt "rtt_ms" fields)
-        ; measured_at_unix =
-            Option.value ~default:0.0 (float_opt "measured_at_unix" fields)
-        }
-  | Some "unreachable" ->
-      Sr_unreachable
-        { detail = string_or ~default:"" "detail" fields
-        ; measured_at_unix =
-            Option.value ~default:0.0 (float_opt "measured_at_unix" fields)
-        }
-  | Some "probe_pending" | Some _ | None -> Sr_probe_pending
-
-let shim_probe_of_fields fields =
-  match string_opt "status" fields with
-  | Some "answered" ->
-      let boot_change =
-        match string_opt "boot_change" fields with
-        | Some "first" -> Bc_first
-        | Some "unchanged" -> Bc_unchanged
-        | Some "changed" -> Bc_changed
-        | Some "unreported" | Some _ | None -> Bc_unreported
-      in
-      let capabilities =
-        list_or_empty "capabilities" fields
-        |> List.filter_map (function `String s -> Some s | _ -> None)
-      in
-      Spr_answered
-        { protocol_major = int_or ~default:0 "protocol_major" fields
-        ; release = string_opt "release" fields
-        ; capabilities
-        ; observed_at_unix =
-            Option.value ~default:0.0 (float_opt "observed_at_unix" fields)
-        ; boot_change
-        }
-  | Some "failed" ->
-      Spr_failed
-        { at_unix = Option.value ~default:0.0 (float_opt "at_unix" fields)
-        ; detail = string_or ~default:"" "detail" fields
-        }
-  | Some "not_asked" | Some _ | None -> Spr_not_asked
-
-let dispatch_record_of_json = function
-  | `Assoc fields -> (
-      match string_opt "kind" fields with
-      | Some "payload_finished" ->
-          let process_status =
-            match string_opt "process_status" fields with
-            | Some "signaled" -> Proc_signaled
-            | Some "stopped" -> Proc_stopped
-            | Some "exited" | Some _ | None -> Proc_exited
-          in
-          Some
-            (Dr_payload_finished
-               { at_unix = Option.value ~default:0.0 (float_opt "at_unix" fields)
-               ; process_status
-               ; code = int_opt "code" fields
-               })
-      | Some "dispatch_failed" ->
-          let failure =
-            match string_opt "failure" fields with
-            | Some "local_timeout" -> Df_local_timeout
-            | Some "remote_timeout" -> Df_remote_timeout
-            | Some "shim_refused" -> Df_shim_refused
-            | Some "trailer_disagreement" -> Df_trailer_disagreement
-            | Some "transport_failed" | Some _ | None -> Df_transport_failed
-          in
-          Some
-            (Dr_dispatch_failed
-               { at_unix = Option.value ~default:0.0 (float_opt "at_unix" fields)
-               ; failure
-               ; detail = string_or ~default:"" "detail" fields
-               })
-      | Some _ | None -> None)
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-      None
-
-let microvm_guest_of_json = function
-  | `Assoc fields ->
-      let gs =
-        match obj_opt "guest_size" fields with
-        | None -> { gs_cpus = None; gs_memory_mib = None }
-        | Some sub ->
-            { gs_cpus = int_opt "cpus" sub
-            ; gs_memory_mib = int_opt "memory_mib" sub
-            }
-      in
-      Some
-        { mg_keeper = string_or ~default:"" "keeper" fields
-        ; mg_backend = string_or ~default:"unresolved" "backend" fields
-        ; mg_guest_name = string_or ~default:"" "guest_name" fields
-        ; mg_presence =
-            guest_presence_of_string
-              (string_or ~default:"probe_pending" "presence" fields)
-        ; mg_agent_socket =
-            (match obj_opt "agent_socket" fields with
-             | Some sub -> agent_socket_of_fields sub
-             | None -> Sock_unreadable)
-        ; mg_shim_parity =
-            (match obj_opt "shim_parity" fields with
-             | Some sub -> shim_parity_of_fields sub
-             | None -> Shim_unavailable "missing shim_parity")
-        ; mg_network_mode =
-            network_mode_of_string
-              (string_or ~default:"inherit" "network_mode" fields)
-        ; mg_guest_size = gs
-        ; mg_volume =
-            (match obj_opt "volume" fields with
-             | Some sub -> work_volume_of_fields sub
-             | None -> Vol_invalid "missing volume")
-        ; mg_tool_metrics_24h =
-            (match obj_opt "tool_metrics_24h" fields with
-             | Some sub -> tool_metrics_of_fields sub
-             | None -> empty_tool_metrics)
-        }
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-      None
-
-let ssh_account_of_json = function
-  | `Assoc fields ->
-      let keepers =
-        list_or_empty "keepers" fields
-        |> List.filter_map (function `String s -> Some s | _ -> None)
-      in
-      Some
-        { sa_unix_user = string_or ~default:"" "unix_user" fields
-        ; sa_active_sessions = int_opt "active_sessions" fields
-        ; sa_max_sessions = int_or ~default:0 "max_sessions" fields
-        ; sa_keepers = keepers
-        }
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-      None
-
-let ssh_keeper_session_of_json = function
-  | `Assoc fields ->
-      Some
-        { sks_keeper = string_or ~default:"" "keeper" fields
-        ; sks_last_dispatch =
-            Option.bind (assoc_opt "last_dispatch" fields)
-              dispatch_record_of_json
-        ; sks_tool_metrics_24h =
-            (match obj_opt "tool_metrics_24h" fields with
-             | Some sub -> tool_metrics_of_fields sub
-             | None -> empty_tool_metrics)
-        }
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-      None
-
-let ssh_pool_of_json = function
-  | `Assoc fields ->
-      Some
-        { sp_pool_name = string_or ~default:"" "pool_name" fields
-        ; sp_host = string_or ~default:"" "host" fields
-        ; sp_port = int_or ~default:22 "port" fields
-        ; sp_unix_user = string_or ~default:"" "unix_user" fields
-        ; sp_remote_root = string_or ~default:"" "remote_root" fields
-        ; sp_note = string_opt "note" fields
-        ; sp_private_home = bool_or ~default:false "private_home" fields
-        ; sp_max_sessions = int_or ~default:0 "max_sessions" fields
-        ; sp_active_sessions = int_opt "active_sessions" fields
-        ; sp_reachability =
-            (match obj_opt "reachability" fields with
-             | Some sub -> ssh_reachability_of_fields sub
-             | None -> Sr_probe_pending)
-        ; sp_shim_probe =
-            (match obj_opt "shim_probe" fields with
-             | Some sub -> shim_probe_of_fields sub
-             | None -> Spr_not_asked)
-        ; sp_last_dispatch =
-            Option.bind (assoc_opt "last_dispatch" fields)
-              dispatch_record_of_json
-        ; sp_accounts =
-            List.filter_map ssh_account_of_json (list_or_empty "accounts" fields)
-        ; sp_keeper_sessions =
-            List.filter_map ssh_keeper_session_of_json
-              (list_or_empty "keeper_sessions" fields)
-        ; sp_tool_metrics_24h =
-            (match obj_opt "tool_metrics_24h" fields with
-             | Some sub -> tool_metrics_of_fields sub
-             | None -> empty_tool_metrics)
-        }
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-      None
-
-let ssh_unbound_of_json = function
-  | `Assoc fields ->
-      let binding_state =
-        match string_opt "binding_state" fields with
-        | Some "endpoint_unknown" -> Sb_endpoint_unknown
-        | Some "unbound" | Some _ | None -> Sb_unbound
-      in
-      Some
-        { su_keeper = string_or ~default:"" "keeper" fields
-        ; su_backend = string_or ~default:"remote_ssh" "backend" fields
-        ; su_binding_state = binding_state
-        ; su_remote_endpoint = string_opt "remote_endpoint" fields
-        ; su_tool_metrics_24h =
-            (match obj_opt "tool_metrics_24h" fields with
-             | Some sub -> tool_metrics_of_fields sub
-             | None -> empty_tool_metrics)
-        }
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-      None
-
-let docker_keeper_of_json = function
-  | `Assoc fields ->
-      Some
-        { dk_keeper = string_or ~default:"" "keeper" fields
-        ; dk_backend = string_or ~default:"docker" "backend" fields
-        ; dk_network_mode =
-            network_mode_of_string
-              (string_or ~default:"inherit" "network_mode" fields)
-        ; dk_tool_metrics_24h =
-            (match obj_opt "tool_metrics_24h" fields with
-             | Some sub -> tool_metrics_of_fields sub
-             | None -> empty_tool_metrics)
-        }
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-      None
-
-let unobserved_of_json = function
-  | `Assoc fields ->
-      Some
-        { ur_scope = string_or ~default:"" "scope" fields
-        ; ur_reason = string_or ~default:"" "reason" fields
-        }
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-      None
-
-let fleet_result_of_server_json (json : Yojson.Safe.t) : fleet_result =
-  let data_fields =
-    match json with
-    | `Assoc top -> (
-        match obj_opt "data" top with
-        | Some data -> data
-        | None -> top)
-    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-        []
-  in
-  match string_opt "observation" data_fields with
-  | Some "pending" -> Fleet_pending
-  | Some _ | None -> (
-      match
-        ( obj_opt "probe_state" data_fields
-        , obj_opt "summary" data_fields
-        , obj_opt "shim_parity" data_fields )
-      with
-      | Some probe_f, Some sum_f, Some shim_f ->
-          let fs_summary =
-            { sum_microvm_declared = int_or ~default:0 "microvm_declared" sum_f
-            ; sum_microvm_running = int_or ~default:0 "microvm_running" sum_f
-            ; sum_microvm_sockets_present =
-                int_or ~default:0 "microvm_sockets_present" sum_f
-            ; sum_microvm_shim_mismatch =
-                int_or ~default:0 "microvm_shim_mismatch" sum_f
-            ; sum_ssh_pools = int_or ~default:0 "ssh_pools" sum_f
-            ; sum_ssh_keepers = int_or ~default:0 "ssh_keepers" sum_f
-            ; sum_ssh_unbound_keepers =
-                int_or ~default:0 "ssh_unbound_keepers" sum_f
-            ; sum_ssh_active_sessions = int_opt "ssh_active_sessions" sum_f
-            ; sum_ssh_max_sessions = int_or ~default:0 "ssh_max_sessions" sum_f
-            ; sum_docker_keepers = int_or ~default:0 "docker_keepers" sum_f
-            }
-          in
-          Fleet_ready
-            { fs_probe_state = probe_state_of_fields probe_f
-            ; fs_summary
-            ; fs_shim_parity = shim_parity_of_fields shim_f
-            ; fs_microvm_guests =
-                List.filter_map microvm_guest_of_json
-                  (list_or_empty "microvm_guests" data_fields)
-            ; fs_ssh_pools =
-                List.filter_map ssh_pool_of_json
-                  (list_or_empty "ssh_pools" data_fields)
-            ; fs_ssh_unbound_keepers =
-                List.filter_map ssh_unbound_of_json
-                  (list_or_empty "ssh_unbound_keepers" data_fields)
-            ; fs_docker_keepers =
-                List.filter_map docker_keeper_of_json
-                  (list_or_empty "docker_keepers" data_fields)
-            ; fs_volume_gc_report_json =
-                opaque_json "volume_gc_report" data_fields
-            ; fs_host_storage_json =
-                opaque_json "host_storage" data_fields
-            ; fs_tool_metrics_24h =
-                (match obj_opt "tool_metrics_24h" data_fields with
-                 | Some sub -> tool_metrics_of_fields sub
-                 | None -> empty_tool_metrics)
-            ; fs_unobserved_reasons =
-                List.filter_map unobserved_of_json
-                  (list_or_empty "unobserved_reasons" data_fields)
-            }
-      | _ -> Fleet_unavailable "malformed sandbox inventory snapshot")
+let probe_error = function
+  | Probe_error detail -> Some detail
+  | Probe_fresh | Probe_stale | Probe_warming -> None
 
 let read_fleet_internal ~base_path : fleet_result =
   (* Call the live server reader directly on the request fiber (main domain):
@@ -514,7 +93,7 @@ let read_fleet_internal ~base_path : fleet_result =
       match reader ~base_path with
       | Server_probe_pending -> Fleet_pending
       | Server_unavailable msg -> Fleet_unavailable msg
-      | Server_snapshot json -> fleet_result_of_server_json json)
+      | Server_snapshot snapshot -> Fleet_ready snapshot)
   | None ->
       Domain_pool_ref.submit_io_or_inline ~name:"Graphql_sandboxes.read_fleet"
         (fun () ->
@@ -601,6 +180,10 @@ let read_keeper_sandbox ~(auth : authorized) ~keeper :
 (* GraphQL schema builders (polymorphic in ['ctx])                           *)
 (* ------------------------------------------------------------------------- *)
 
+let report_json = function
+  | `Null -> None
+  | value -> Some (Yojson.Safe.to_string value)
+
 let make_fields ~authorize =
   let probe_kind_enum =
     Schema.enum "SandboxProbeKind"
@@ -625,10 +208,11 @@ let make_fields ~authorize =
   let network_mode_enum =
     Schema.enum "SandboxNetworkMode"
       ~values:
-        [ Schema.enum_value "INHERIT" ~value:Sandbox_profile.Network_inherit
-        ; Schema.enum_value "NONE" ~value:Sandbox_profile.Network_none
-        ; Schema.enum_value "POLICY" ~value:Sandbox_profile.Network_policy
-        ]
+        (Sandbox_profile.all_network_modes
+         |> List.map (fun value ->
+              String.uppercase_ascii (Sandbox_profile.network_mode_to_string value), value)
+         |> List.sort (fun (a, _) (b, _) -> String.compare a b)
+         |> List.map (fun (key, value) -> Schema.enum_value key ~value))
   in
   let ssh_binding_state_enum =
     Schema.enum "SandboxSshBindingState"
@@ -670,15 +254,15 @@ let make_fields ~authorize =
         [ Schema.field "kind"
             ~typ:(Schema.non_null probe_kind_enum)
             ~args:Arg.[]
-            ~resolve:(fun _ (p : probe_state) -> p.ps_kind)
+            ~resolve:(fun _ (p : probe_state) -> probe_kind p.phase)
         ; Schema.field "measuredAtUnix"
             ~typ:Schema.float
             ~args:Arg.[]
-            ~resolve:(fun _ (p : probe_state) -> p.ps_measured_at_unix)
+            ~resolve:(fun _ (p : probe_state) -> Some p.measured_at)
         ; Schema.field "error"
             ~typ:Schema.string
             ~args:Arg.[]
-            ~resolve:(fun _ (p : probe_state) -> p.ps_error)
+            ~resolve:(fun _ (p : probe_state) -> probe_error p.phase)
         ]
   in
   let shim_matched_typ =
@@ -731,9 +315,8 @@ let make_fields ~authorize =
     Schema.add_type shim_parity_union shim_unavailable_typ
   in
   let inject_shim_parity = function
-    | Shim_matched id -> shim_as_matched id
-    | Shim_mismatch { shim_identity; server_identity } ->
-        shim_as_mismatch (shim_identity, server_identity)
+    | Shim_matched { build_identity } -> shim_as_matched build_identity
+    | Shim_mismatch { shim; server } -> shim_as_mismatch (shim, server)
     | Shim_undeclared -> shim_as_undeclared ()
     | Shim_unavailable detail -> shim_as_unavailable detail
   in
@@ -932,11 +515,11 @@ let make_fields ~authorize =
   let reach_as_ok = Schema.add_type ssh_reachability_union ssh_reach_ok_typ in
   let reach_as_err = Schema.add_type ssh_reachability_union ssh_reach_err_typ in
   let inject_ssh_reachability = function
-    | Sr_probe_pending -> reach_as_pending ()
-    | Sr_reachable { rtt_ms; measured_at_unix } ->
-        reach_as_ok (rtt_ms, measured_at_unix)
-    | Sr_unreachable { detail; measured_at_unix } ->
-        reach_as_err (detail, measured_at_unix)
+    | Ssh_probe_pending -> reach_as_pending ()
+    | Ssh_reachable { rtt_ms; measured_at } ->
+        reach_as_ok (rtt_ms, measured_at)
+    | Ssh_unreachable { detail; measured_at } ->
+        reach_as_err (detail, measured_at)
   in
   let shim_probe_not_asked_typ =
     Schema.obj "SandboxShimProbeNotAsked"
@@ -1343,11 +926,11 @@ let make_fields ~authorize =
         ; Schema.field "volumeGcReportJson"
             ~typ:Schema.string
             ~args:Arg.[]
-            ~resolve:(fun _ (s : fleet_snapshot) -> Option.map Yojson.Safe.to_string s.fs_volume_gc_report_json)
+            ~resolve:(fun _ (s : fleet_snapshot) -> report_json s.fs_volume_gc_report_json)
         ; Schema.field "hostStorageJson"
             ~typ:Schema.string
             ~args:Arg.[]
-            ~resolve:(fun _ (s : fleet_snapshot) -> Option.map Yojson.Safe.to_string s.fs_host_storage_json)
+            ~resolve:(fun _ (s : fleet_snapshot) -> report_json s.fs_host_storage_json)
         ; Schema.field "toolMetrics24h"
             ~typ:(Schema.non_null tool_metrics_typ)
             ~args:Arg.[]

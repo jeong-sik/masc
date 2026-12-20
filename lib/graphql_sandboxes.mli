@@ -24,7 +24,7 @@ type authorized =
 type server_fleet_observation =
   | Server_probe_pending
   | Server_unavailable of string
-  | Server_snapshot of Yojson.Safe.t
+  | Server_snapshot of Sandbox_fleet_types.fleet_snapshot
 
 val install_server_fleet_reader :
   (base_path:string -> server_fleet_observation) -> unit

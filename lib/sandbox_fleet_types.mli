@@ -1,25 +1,19 @@
 (** The facts in one sandbox observation, shared by the server and the
     standalone reader. The two opaque reports keep their native JSON until
-    a client explicitly selects their serialized representation. *)
+    a client explicitly selects their serialized representation. [`Null]
+    means no measurement is available for this workspace. *)
 
-type probe_kind =
-  | Pk_fresh
-  | Pk_warming
-  | Pk_stale
-  | Pk_error
+type probe_phase =
+  | Probe_fresh
+  | Probe_warming
+  | Probe_stale
+  | Probe_error of string
 
-type probe_state =
-  { ps_kind : probe_kind
-  ; ps_measured_at_unix : float option
-  ; ps_error : string option
-  }
+type probe_state = { phase : probe_phase; measured_at : float }
 
 type shim_parity =
-  | Shim_matched of string
-  | Shim_mismatch of
-      { shim_identity : string
-      ; server_identity : string option
-      }
+  | Shim_matched of { build_identity : string }
+  | Shim_mismatch of { shim : string; server : string option }
   | Shim_undeclared
   | Shim_unavailable of string
 
@@ -70,15 +64,9 @@ type ssh_binding_state =
   | Sb_endpoint_unknown
 
 type ssh_reachability =
-  | Sr_probe_pending
-  | Sr_reachable of
-      { rtt_ms : float
-      ; measured_at_unix : float
-      }
-  | Sr_unreachable of
-      { detail : string
-      ; measured_at_unix : float
-      }
+  | Ssh_probe_pending
+  | Ssh_reachable of { rtt_ms : float; measured_at : float }
+  | Ssh_unreachable of { detail : string; measured_at : float }
 
 type boot_change =
   | Bc_unreported
@@ -209,8 +197,8 @@ type fleet_snapshot =
   ; fs_ssh_pools : ssh_pool list
   ; fs_ssh_unbound_keepers : ssh_unbound_keeper list
   ; fs_docker_keepers : docker_keeper list
-  ; fs_volume_gc_report_json : Yojson.Safe.t option
-  ; fs_host_storage_json : Yojson.Safe.t option
+  ; fs_volume_gc_report_json : Yojson.Safe.t
+  ; fs_host_storage_json : Yojson.Safe.t
   ; fs_tool_metrics_24h : tool_metrics_24h
   ; fs_unobserved_reasons : unobserved_reason list
   }

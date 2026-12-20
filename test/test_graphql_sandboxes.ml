@@ -296,6 +296,17 @@ let test_standalone_fallback_fleet_and_keeper_lookup () =
   in
   let authz_state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
   let admin_session = auth_session_caller ~trusted ~fx fx.admin_session in
+  write_file (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path "omitted")
+    {|[keeper]
+activation_mode = "manual"
+instructions = "No profile."
+|};
+  write_file (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path "no-image")
+    {|[keeper]
+activation_mode = "manual"
+sandbox_profile = "docker"
+instructions = "No image."
+|};
   seed_keeper_toml ~base_path ~name:"k-docker" ~profile:"docker" ();
   seed_keeper_toml ~base_path ~name:"k-microvm" ~profile:"microvm" ();
   seed_keeper_toml ~base_path ~name:"k-ssh-unbound" ~profile:"remote_ssh" ();
@@ -373,6 +384,15 @@ let test_standalone_fallback_fleet_and_keeper_lookup () =
   in
   Alcotest.(check bool) "remote_ssh_sessions unobserved reason present" true
     (List.mem "remote_ssh_sessions" reasons);
+  Alcotest.(check bool) "missing profile reported for this declaration" true
+    (List.mem "keeper:omitted" reasons);
+  Alcotest.(check bool) "missing image reported for this declaration" true
+    (List.mem "keeper:no-image" reasons);
+  let docker = fleet |> member "dockerKeepers" |> to_list |> List.hd in
+  Alcotest.(check string) "only the declared docker Keeper is counted" "k-docker"
+    (docker |> member "keeper" |> to_string);
+  Alcotest.(check string) "declared docker default" "NONE"
+    (docker |> member "networkMode" |> to_string);
   (* Per-keeper lookups across all fallback profiles + NotFound. *)
   let check_keeper name expected_union expected_sandbox_typename =
     let q =
@@ -419,201 +439,147 @@ let test_standalone_fallback_fleet_and_keeper_lookup () =
     (missing_ep |> member "sandbox" |> member "remoteEndpoint" |> to_string);
   ignore (check_keeper "k-no-toml" "KeeperSandboxNotFound" None)
 
-let sample_server_envelope_json : Yojson.Safe.t =
-  `Assoc
-    [ "ok", `Bool true
-    ; ( "data"
-      , `Assoc
-          [ ( "probe_state"
-            , `Assoc
-                [ "kind", `String "fresh"
-                ; "measured_at_unix", `Float 1700000123.5
-                ; "error", `Null
-                ] )
-          ; ( "summary"
-            , `Assoc
-                [ "microvm_declared", `Int 1
-                ; "microvm_running", `Int 1
-                ; "microvm_sockets_present", `Int 1
-                ; "microvm_shim_mismatch", `Int 0
-                ; "ssh_pools", `Int 1
-                ; "ssh_keepers", `Int 1
-                ; "ssh_unbound_keepers", `Int 0
-                ; "ssh_active_sessions", `Null
-                ; "ssh_max_sessions", `Int 4
-                ; "docker_keepers", `Int 0
-                ] )
-          ; ( "shim_parity"
-            , `Assoc
-                [ "status", `String "matched"
-                ; "build_identity", `String "abc123def"
-                ] )
-          ; ( "microvm_guests"
-            , `List
-                [ `Assoc
-                    [ "keeper", `String "mv-live"
-                    ; "backend", `String "apple-container"
-                    ; "guest_name", `String "masc-mv-live"
-                    ; "presence", `String "running"
-                    ; ( "agent_socket"
-                      , `Assoc
-                          [ "status", `String "socket_present"
-                          ; "path_basename", `String "agent.sock"
-                          ] )
-                    ; ( "shim_parity"
-                      , `Assoc
-                          [ "status", `String "matched"
-                          ; "build_identity", `String "abc123def"
-                          ] )
-                    ; "network_mode", `String "policy"
-                    ; ( "guest_size"
-                      , `Assoc [ "cpus", `Int 2; "memory_mib", `Int 2048 ] )
-                    ; ( "volume"
-                      , `Assoc
-                          [ "status", `String "declared"
-                          ; "name", `String "masc-work-mv-live"
-                          ] )
-                    ; ( "tool_metrics_24h"
-                      , `Assoc
-                          [ "calls", `Int 10
-                          ; "deferred", `Int 1
-                          ; "failures", `Int 2
-                          ; "failure_unclassified", `Int 0
-                          ; "p50_ms", `Float 12.5
-                          ; "p95_ms", `Float 48.0
-                          ; "max_ms", `Float 99.0
-                          ; ( "failure_classes"
-                            , `Assoc
-                                [ "dependency_unavailable", `Int 1
-                                ; "runtime_failure", `Int 1
-                                ; "policy_rejection", `Int 0
-                                ; "workflow_rejection", `Int 0
-                                ; "operator_cancelled", `Int 0
-                                ] )
-                          ] )
-                    ]
-                ] )
-          ; ( "ssh_pools"
-            , `List
-                [ `Assoc
-                    [ "pool_name", `String "gpu-box"
-                    ; "host", `String "10.0.0.7"
-                    ; "port", `Int 2222
-                    ; "unix_user", `String "masc"
-                    ; "remote_root", `String "/srv/masc"
-                    ; "note", `String "primary build host"
-                    ; "private_home", `Bool true
-                    ; "max_sessions", `Int 4
-                    ; "active_sessions", `Null
-                    ; ( "reachability"
-                      , `Assoc
-                          [ "status", `String "reachable"
-                          ; "rtt_ms", `Float 3.2
-                          ; "measured_at_unix", `Float 1700000120.0
-                          ] )
-                    ; ( "shim_probe"
-                      , `Assoc
-                          [ "status", `String "answered"
-                          ; "protocol_major", `Int 2
-                          ; "release", `String "v1.2.3"
-                          ; "capabilities", `List [ `String "exec"; `String "stream" ]
-                          ; "observed_at_unix", `Float 1700000110.0
-                          ; "boot_change", `String "unchanged"
-                          ] )
-                    ; ( "last_dispatch"
-                      , `Assoc
-                          [ "kind", `String "payload_finished"
-                          ; "at_unix", `Float 1700000115.0
-                          ; "process_status", `String "exited"
-                          ; "code", `Int 0
-                          ] )
-                    ; ( "accounts"
-                      , `List
-                          [ `Assoc
-                              [ "unix_user", `String "masc"
-                              ; "active_sessions", `Null
-                              ; "max_sessions", `Int 4
-                              ; "keepers", `List [ `String "ssh-live" ]
-                              ]
-                          ] )
-                    ; ( "keeper_sessions"
-                      , `List
-                          [ `Assoc
-                              [ "keeper", `String "ssh-live"
-                              ; ( "last_dispatch"
-                                , `Assoc
-                                    [ "kind", `String "dispatch_failed"
-                                    ; "at_unix", `Float 1700000118.0
-                                    ; "failure", `String "remote_timeout"
-                                    ; "detail", `String "timed out"
-                                    ] )
-                              ; ( "tool_metrics_24h"
-                                , `Assoc
-                                    [ "calls", `Int 3
-                                    ; "deferred", `Int 0
-                                    ; "failures", `Int 1
-                                    ; "failure_unclassified", `Int 0
-                                    ; "p50_ms", `Null
-                                    ; "p95_ms", `Null
-                                    ; "max_ms", `Float 1200.0
-                                    ; ( "failure_classes"
-                                      , `Assoc
-                                          [ "dependency_unavailable", `Int 0
-                                          ; "runtime_failure", `Int 1
-                                          ; "policy_rejection", `Int 0
-                                          ; "workflow_rejection", `Int 0
-                                          ; "operator_cancelled", `Int 0
-                                          ] )
-                                    ] )
-                              ]
-                          ] )
-                    ; ( "tool_metrics_24h"
-                      , `Assoc
-                          [ "calls", `Int 3
-                          ; "deferred", `Int 0
-                          ; "failures", `Int 1
-                          ; "failure_unclassified", `Int 0
-                          ; "p50_ms", `Null
-                          ; "p95_ms", `Null
-                          ; "max_ms", `Float 1200.0
-                          ; ( "failure_classes"
-                            , `Assoc
-                                [ "dependency_unavailable", `Int 0
-                                ; "runtime_failure", `Int 1
-                                ; "policy_rejection", `Int 0
-                                ; "workflow_rejection", `Int 0
-                                ; "operator_cancelled", `Int 0
-                                ] )
-                          ] )
-                    ]
-                ] )
-          ; "ssh_unbound_keepers", `List []
-          ; "docker_keepers", `List []
-          ; "volume_gc_report", `Assoc [ "reclaimed_volumes", `Int 2 ]
-          ; "host_storage", `Assoc [ "level", `String "normal" ]
-          ; ( "tool_metrics_24h"
-            , `Assoc
-                [ "calls", `Int 13
-                ; "deferred", `Int 1
-                ; "failures", `Int 3
-                ; "failure_unclassified", `Int 0
-                ; "p50_ms", `Float 12.5
-                ; "p95_ms", `Float 48.0
-                ; "max_ms", `Float 1200.0
-                ; ( "failure_classes"
-                  , `Assoc
-                      [ "dependency_unavailable", `Int 1
-                      ; "runtime_failure", `Int 2
-                      ; "policy_rejection", `Int 0
-                      ; "workflow_rejection", `Int 0
-                      ; "operator_cancelled", `Int 0
-                      ] )
-                ] )
-          ; "unobserved_reasons", `List []
-          ] )
-    ]
+let test_rest_inventory () =
+  with_workspace @@ fun ~base_path ~config:_ ->
+  let module Server = Server_dashboard_http_infra_sandboxes in
+  let module Inventory = Keeper_microvm_guest_inventory in
+  let open Yojson.Safe.Util in
+  let declare keeper backend =
+    write_file (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path keeper)
+      (Printf.sprintf {|[keeper]
+activation_mode = "manual"
+instructions = "Guest."
+sandbox_profile = "microvm"
+sandbox_image = "base"
+microvm_backend = %S
+|} backend)
+  in
+  declare "apple" "apple_container";
+  declare "another" "microsandbox";
+  let runtime = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
+  write_file runtime {|[exec.ssh.endpoints.dev]
+host = "builder.local"
+user = "guest"
+remote_root = "/srv/guest"
+note = "selected"
+|};
+  seed_keeper_toml ~base_path ~name:"remote" ~profile:"remote_ssh" ~remote_endpoint:"dev" ();
+  let lookup name rows =
+    List.find (fun row -> member "keeper" row |> to_string = name) rows
+  in
+  let now = 1234. in
+  let warm = Server.build_snapshot_json ~base_path ~now () |> member "data" in
+  let guests = member "microvm_guests" warm |> to_list in
+  let apple_row row =
+    `Assoc [ "id", member "guest_name" row; "status", `Assoc [ "state", `String "running" ] ]
+  in
+  let inventory =
+    match Inventory.For_testing.inventory_of_apple_json
+            (Yojson.Safe.to_string (`List (List.map apple_row guests))) with
+    | Ok inv -> inv
+    | Error error -> Alcotest.fail (Inventory.error_message error)
+  in
+  let reachable = Server.Ssh_reachable { rtt_ms = 7.; measured_at = now } in
+  let data =
+    Server.build_snapshot_json ~base_path ~now ~probe_state:(Server.Probe_error "refresh")
+      ~apple_inventory:(Some (Ok inventory)) ~ssh_reachability:[ "dev", reachable ] ()
+    |> member "data"
+  in
+  Alcotest.(check int) "Apple observations count only Apple guests" 1
+    (member "summary" data |> member "microvm_running" |> to_int);
+  let presence name =
+    member "microvm_guests" data |> to_list |> lookup name |> member "presence" |> to_string
+  in
+  Alcotest.(check string) "observed Apple" "running" (presence "apple");
+  Alcotest.(check string) "other inventory unknown" "unavailable" (presence "another");
+  Alcotest.(check string) "probe error retained" "refresh"
+    (member "probe_state" data |> member "error" |> to_string);
+  let pool = member "ssh_pools" data |> to_list |> List.hd in
+  Alcotest.(check string) "endpoint note" "selected" (member "note" pool |> to_string);
+  Alcotest.(check string) "endpoint reachability" "reachable"
+    (member "reachability" pool |> member "status" |> to_string);
+  let get keeper =
+    match Server.get_keeper_json ~base_path ~now ~keeper () with
+    | Ok response -> member "data" response |> member "sandbox"
+    | Error (_, err) -> Alcotest.fail (Yojson.Safe.to_string err)
+  in
+  Alcotest.(check bool) "guest row and detail agree" true
+    (Yojson.Safe.equal (lookup "apple" guests) (get "apple"));
+  let remote = get "remote" in
+  let warm_pool = member "ssh_pools" warm |> to_list |> List.hd in
+  Alcotest.(check bool) "bound detail has its declared pool" true
+    (Yojson.Safe.equal warm_pool (member "pool" remote));
+  Alcotest.(check bool) "bound detail has the corresponding session" true
+    (Yojson.Safe.equal (member "keeper_sessions" warm_pool |> to_list |> lookup "remote")
+       (member "session" remote))
 
-let test_server_reader_hook_states_and_decoding () =
+let sample_server_snapshot =
+  let open Sandbox_fleet_types in
+  let empty = Sandbox_fleet.empty_tool_metrics in
+  let parity = Shim_matched { build_identity = "abc123def" } in
+  let guest_metrics =
+    { tm_calls = 10; tm_deferred = 1; tm_failures = 2; tm_failure_unclassified = 0
+    ; tm_p50_ms = Some 12.5; tm_p95_ms = Some 48.; tm_max_ms = Some 99.
+    ; tm_failure_classes =
+        { empty.tm_failure_classes with fc_dependency_unavailable = 1; fc_runtime_failure = 1 }
+    }
+  in
+  let remote_metrics =
+    { empty with tm_calls = 3; tm_failures = 1; tm_max_ms = Some 1200.
+    ; tm_failure_classes = { empty.tm_failure_classes with fc_runtime_failure = 1 }
+    }
+  in
+  let guest =
+    { mg_keeper = "mv-live"; mg_backend = "apple-container"; mg_guest_name = "masc-mv-live"
+    ; mg_presence = Gp_running; mg_agent_socket = Sock_present "agent.sock"
+    ; mg_shim_parity = parity; mg_network_mode = Keeper_types_profile_sandbox.Network_policy
+    ; mg_guest_size = { gs_cpus = Some 2; gs_memory_mib = Some 2048 }
+    ; mg_volume = Vol_declared "masc-work-mv-live"; mg_tool_metrics_24h = guest_metrics
+    }
+  in
+  let session =
+    { sks_keeper = "ssh-live"
+    ; sks_last_dispatch =
+        Some (Dr_dispatch_failed
+                { at_unix = 1700000118.; failure = Df_remote_timeout; detail = "timed out" })
+    ; sks_tool_metrics_24h = remote_metrics
+    }
+  in
+  let pool =
+    { sp_pool_name = "gpu-box"; sp_host = "10.0.0.7"; sp_port = 2222; sp_unix_user = "masc"
+    ; sp_remote_root = "/srv/masc"; sp_note = Some "primary build host"
+    ; sp_private_home = true; sp_max_sessions = 4; sp_active_sessions = None
+    ; sp_reachability = Ssh_reachable { rtt_ms = 3.2; measured_at = 1700000120. }
+    ; sp_shim_probe =
+        Spr_answered
+          { protocol_major = 2; release = Some "v1.2.3"; capabilities = [ "exec"; "stream" ]
+          ; observed_at_unix = 1700000110.; boot_change = Bc_unchanged }
+    ; sp_last_dispatch =
+        Some (Dr_payload_finished
+                { at_unix = 1700000115.; process_status = Proc_exited; code = Some 0 })
+    ; sp_accounts =
+        [ { sa_unix_user = "masc"; sa_active_sessions = None; sa_max_sessions = 4
+          ; sa_keepers = [ session.sks_keeper ] } ]
+    ; sp_keeper_sessions = [ session ]; sp_tool_metrics_24h = remote_metrics
+    }
+  in
+  { fs_probe_state = { phase = Probe_fresh; measured_at = 1700000123.5 }
+  ; fs_summary =
+      { sum_microvm_declared = 1; sum_microvm_running = 1; sum_microvm_sockets_present = 1
+      ; sum_microvm_shim_mismatch = 0; sum_ssh_pools = 1; sum_ssh_keepers = 1
+      ; sum_ssh_unbound_keepers = 0; sum_ssh_active_sessions = None
+      ; sum_ssh_max_sessions = 4; sum_docker_keepers = 0 }
+  ; fs_shim_parity = parity; fs_microvm_guests = [ guest ]; fs_ssh_pools = [ pool ]
+  ; fs_ssh_unbound_keepers = []; fs_docker_keepers = []
+  ; fs_volume_gc_report_json = `Assoc [ "reclaimed_volumes", `Int 2 ]
+  ; fs_host_storage_json = `Assoc [ "level", `String "normal" ]
+  ; fs_tool_metrics_24h =
+      { guest_metrics with tm_calls = 13; tm_failures = 3; tm_max_ms = Some 1200.
+      ; tm_failure_classes = { guest_metrics.tm_failure_classes with fc_runtime_failure = 2 } }
+  ; fs_unobserved_reasons = []
+  }
+
+let test_server_reader_hook_states_and_selection () =
   with_workspace @@ fun ~base_path ~config ->
   Masc_test_rbac_fixture.with_fixture ~base_path
     ~operator_keepers:[ "mv-live"; "ssh-live" ]
@@ -679,7 +645,7 @@ let test_server_reader_hook_states_and_decoding () =
     (Some (fun ~base_path:_ ->
        incr reads;
        if !reads = 1 then Graphql_sandboxes.Server_probe_pending
-       else Graphql_sandboxes.Server_snapshot sample_server_envelope_json))
+       else Graphql_sandboxes.Server_snapshot sample_server_snapshot))
     (fun () ->
       let query () =
         exec_ok ~config ~caller:admin_session ~authz_state
@@ -697,11 +663,28 @@ let test_server_reader_hook_states_and_decoding () =
       Alcotest.(check string) "next request sees completed refresh" "KeeperSandboxFound"
         (second |> member "named" |> member "__typename" |> to_string);
       Alcotest.(check int) "separate requests retain distinct readings" 2 !reads);
-  (* 3. Full server snapshot decoding *)
+  let before_gc =
+    { sample_server_snapshot with
+      fs_volume_gc_report_json = Server_sandbox_volume_gc_report.envelope_json ~base_path ()
+    ; fs_host_storage_json = `Null }
+  in
+  Graphql_sandboxes.For_testing.with_server_fleet_reader
+    (Some (fun ~base_path:_ -> Graphql_sandboxes.Server_snapshot before_gc))
+    (fun () ->
+      let fields =
+        exec_ok ~config ~caller:admin_session ~authz_state
+          "{ sandboxes { ... on SandboxFleetSnapshot { volumeGcReportJson hostStorageJson } } }"
+        |> member "data" |> member "sandboxes" |> to_assoc
+      in
+      List.iter (fun name ->
+          Alcotest.(check bool) ("unavailable " ^ name) true
+            (List.assoc name fields = `Null))
+        [ "volumeGcReportJson"; "hostStorageJson" ]);
+  (* 3. Full server snapshot selection *)
   Graphql_sandboxes.For_testing.with_server_fleet_reader
     (Some
        (fun ~base_path:_ ->
-         Graphql_sandboxes.Server_snapshot sample_server_envelope_json))
+         Graphql_sandboxes.Server_snapshot sample_server_snapshot))
     (fun () ->
       let fleet_q =
         {|{
@@ -801,8 +784,12 @@ let () =
       , [ Alcotest.test_case "warm fallback fleet snapshot and per-keeper lookups"
             `Quick test_standalone_fallback_fleet_and_keeper_lookup
         ] )
+    ; ( "rest_inventory"
+      , [ Alcotest.test_case "observations stay with their backend and detail"
+            `Quick test_rest_inventory
+        ] )
     ; ( "server_reader_hook"
-      , [ Alcotest.test_case "pending, unavailable, and full server snapshot decoding"
-            `Quick test_server_reader_hook_states_and_decoding
+      , [ Alcotest.test_case "pending, unavailable, and full server snapshot selection"
+            `Quick test_server_reader_hook_states_and_selection
         ] )
     ]

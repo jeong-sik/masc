@@ -141,7 +141,16 @@ also return a JSON text projection. DOS uses the MCP SDK and returns structured
 content without duplicating its artifact bytes in text. The host negotiates
 protocol revision 2025-06-18. Package-specific processing remains in each worker.
 
-Run the Python package feature tests without building OCaml or an image:
+A granted Exact request schema supplements the package baseline.
+The host checks primitive constraints, object and array shape, bounds and
+`allOf`, `anyOf` and `oneOf`. Exact integer comparisons preserve wide JSON
+limits. Declare `$schema` for older tuple and exclusive-bound conventions.
+Without it the host uses 2020-12 conventions. The host does not resolve
+external references. The consuming SDK still owns full dialect validation.
+The [store audit](../docs/guides/DURABLE-STORE-HARD-CUT.md#lane-add-on-exact-requests)
+also applies these checks to retained answers.
+
+Run the Python package feature tests without building OCaml or an image.
 
 ```sh
 scripts/ci/addon-tests-each-file.sh -v

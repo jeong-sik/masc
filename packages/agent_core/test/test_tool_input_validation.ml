@@ -747,6 +747,24 @@ let test_nested_valid_input_passes_unchanged () =
 
 (* ── Test runner ──────────────────────────────────────── *)
 
+let test_property_semantics () =
+  let open Tool_input_validation in
+  let check_value label expected fields value =
+    check bool label true (check_property ~schema:(`Assoc fields) value = expected)
+  in
+  check_value "integer with a decimal point" Matches
+    ["type", `String "integer"; "enum", `List [`Int 1]] (`Float 1.);
+  check_value "later recognized type" Matches
+    ["type", `List [`String "extension"; `String "null"]] `Null;
+  check_value "an unrecognized type alone proves no match" Unknown_type
+    ["type", `String "extension"] (`String "text");
+  check_value "constraints still exclude an unknown type" Mismatch
+    ["type", `String "extension"; "const", `String "only"] (`String "other");
+  check_value "object equality ignores member order" Matches
+    ["const", `Assoc ["a", `Int 1; "b", `Bool false]]
+    (`Assoc ["b", `Bool false; "a", `Float 1.])
+;;
+
 let () =
   run
     "tool_input_validation"
@@ -761,7 +779,8 @@ let () =
         ; test_case "null is type error" `Quick test_null_is_type_error
         ] )
     ; ( "type_check"
-      , [ test_case "string matches String" `Quick test_type_match_string
+      , [ test_case "property facts for partial consumers" `Quick test_property_semantics
+        ; test_case "string matches String" `Quick test_type_match_string
         ; test_case "int matches Integer" `Quick test_type_match_integer
         ; test_case "type mismatch" `Quick test_type_mismatch
         ; test_case "int is valid Number" `Quick test_int_is_valid_number

@@ -73,19 +73,41 @@ let matches_type (expected : Types.param_type) (value : Yojson.Safe.t) : bool =
   | (Types.String, (`Assoc _ | (`Null | (`List _ | (`Bool _ | (`Float _ | (`Int _ | `Intlit _))))))) -> false
 ;;
 
-let matches_json_schema_type type_name = function
-  | `Null -> String.equal type_name "null"
-  | `String _ -> String.equal type_name "string"
-  | `Int _ | `Intlit _ ->
-    String.equal type_name "integer" || String.equal type_name "number"
-  | `Float value ->
-    String.equal type_name "number"
-    || (String.equal type_name "integer"
-        && Float.is_finite value
-        && Float.is_integer value)
-  | `Bool _ -> String.equal type_name "boolean"
-  | `List _ -> String.equal type_name "array"
-  | `Assoc _ -> String.equal type_name "object"
+type property_match =
+  | Matches
+  | Mismatch
+  | Unknown_type
+
+let check_type name (value : Yojson.Safe.t) =
+  match name, value with
+  | "null", `Null
+  | "string", `String _
+  | ("integer" | "number"), (`Int _ | `Intlit _)
+  | "number", `Float _
+  | "boolean", `Bool _
+  | "array", `List _
+  | "object", `Assoc _ -> Matches
+  | "integer", `Float f when Float.is_finite f && Float.is_integer f -> Matches
+  | ("null" | "string" | "integer" | "number" | "boolean" | "array" | "object"), _ ->
+    Mismatch
+  | _ -> Unknown_type
+;;
+
+let check_types fields value =
+  match List.assoc_opt "type" fields with
+  | Some (`String name) -> check_type name value
+  | Some (`List names) ->
+    let rec check fallback = function
+      | [] -> fallback
+      | `String name :: rest ->
+        (match check_type name value with
+         | Matches -> Matches
+         | Mismatch -> check fallback rest
+         | Unknown_type -> check Unknown_type rest)
+      | _ :: rest -> check fallback rest
+    in
+    check Mismatch names
+  | Some _ | None -> Matches
 ;;
 
 let property_type_names = function
@@ -232,29 +254,23 @@ let rec json_semantic_equal left right =
     -> false
 ;;
 
-let property_matches property value =
-  match property with
-  | `Bool allowed -> allowed
+let check_property ~(schema : Yojson.Safe.t) value =
+  match schema with
+  | `Bool allowed -> if allowed then Matches else Mismatch
   | `Assoc fields ->
-    let type_matches =
-      match property_type_names property with
-      | None -> true
-      | Some type_names ->
-        List.exists (fun type_name -> matches_json_schema_type type_name value) type_names
-    in
-    let const_matches =
+    let constant =
       match List.assoc_opt "const" fields with
       | None -> true
       | Some expected -> json_semantic_equal expected value
     in
-    let enum_matches =
+    let enumerated =
       match List.assoc_opt "enum" fields with
       | None -> true
       | Some (`List values) -> List.exists (json_semantic_equal value) values
       | Some _ -> false
     in
-    type_matches && const_matches && enum_matches
-  | `Null | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> true
+    if constant && enumerated then check_types fields value else Mismatch
+  | `Null | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> Matches
 ;;
 
 (* Reports the constraint the value actually failed, not the loudest declared
@@ -404,7 +420,7 @@ and undeclared_errors ~prefix schema properties fields =
       fields)
 
 and value_errors ~path property value =
-  if not (property_matches property value)
+  if check_property ~schema:property value <> Matches
   then
     [ { path
       ; expected = expected_of_property ~against:value property

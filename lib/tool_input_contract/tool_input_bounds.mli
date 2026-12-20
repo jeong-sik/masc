@@ -1,6 +1,6 @@
-(** JSON Schema bounds shared by host tools and Lane Add-ons. Comparisons
-    preserve native integer precision. A bound that cannot be represented
-    exactly is reported as a schema error. *)
+(** JSON Schema bounds shared by host tools and Lane Add-ons. Host argument
+    contracts retain the native integer limit. Consumer-only shape checks
+    also compare larger JSON integers exactly, including retained answers. *)
 
 type numeric_keyword =
   | Minimum
@@ -41,10 +41,11 @@ val malformed_declaration :
   path:string -> (string * Yojson.Safe.t) list -> malformed option
 (** First unreadable bound declared at this node, even on an absent field. *)
 
-val node_failure :
+val consumer_node_failure :
   path:string -> (string * Yojson.Safe.t) list -> Yojson.Safe.t ->
   constraint_failure option
-(** Check this node only. Callers own structural recursion and alternatives. *)
+(** Check consumer bounds at this node only. Callers own structural
+    recursion and alternatives. Host inputs use {!schema_constraint_failure}. *)
 
 val schema_constraint_failure :
   Yojson.Safe.t -> Yojson.Safe.t -> constraint_failure option

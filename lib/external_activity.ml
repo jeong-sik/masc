@@ -280,12 +280,14 @@ let source_fits source interaction = match source, interaction with
   | Attention _, (Reply _ | Post _) | Operation_reply _, (Message | Ambient | Post _)
   | Posted_message _, (Message | Ambient) -> false
 
-let write_row ~base_path ~owner ~key ~at ?receipt_id ?detail ?source event =
+let write_row ~base_path ~owner ~key ~at ?receipt_id ?detail ?source ?webhook_run event =
   let service, kind, state, label, installation, http, tenant_id = fields event in
   let visibility = scope owner in
   (* Provider event ids can recur in different workspaces. The reader
      still authorizes on the frozen owner alone. *)
-  let event_key = digest ([visibility; service; kind; key] @ Option.to_list tenant_id) in
+  let webhook_run = if service = "webhook" then webhook_run else None in
+  let event_key = digest ([visibility; service; kind; key]
+    @ Option.to_list tenant_id @ Option.to_list webhook_run) in
   let valid_scope = match owner, event with
     | Installation, Chat _ -> false
     | Installation, Webhook _ -> true
@@ -325,9 +327,29 @@ let write_row ~base_path ~owner ~key ~at ?receipt_id ?detail ?source event =
             optional (fun n -> Sqlite3.Data.INT (Int64.of_int n)) http;
             optional text receipt_id; optional text detail_str; optional text tenant_id] in
           Sql.done_ ~error:storage_failure db st ~operation) in
+        let inserted = Sqlite3.changes db = 1 in
+        let* () = match webhook_run with
+          | Some run when inserted ->
+              let operation = "index webhook run receipt" in
+              let* () = exec db ~operation {|
+                CREATE TABLE IF NOT EXISTS webhook_runs (
+                  event_key TEXT PRIMARY KEY REFERENCES activity(event_key) ON DELETE CASCADE,
+                  run_id TEXT NOT NULL, installation TEXT NOT NULL, scope TEXT NOT NULL,
+                  at REAL NOT NULL
+                ) STRICT;
+                CREATE INDEX IF NOT EXISTS webhook_receipts_by_run
+                  ON webhook_runs(run_id,installation,scope,at DESC,event_key DESC);
+              |} in
+              statement db ~operation
+                "INSERT INTO webhook_runs(event_key,run_id,installation,scope,at) VALUES (?,?,?,?,?)"
+                (fun st ->
+                  let* () = bind db st [text event_key; text run; text (Option.get installation);
+                    text visibility; Sqlite3.Data.FLOAT at] in
+                  Sql.done_ ~error:storage_failure db st ~operation)
+          | _ -> Ok () in
         (* A retry keeps the first row, and with it the first row's source. *)
         match source with
-        | Some source when Sqlite3.changes db = 1 ->
+        | Some source when inserted ->
             let* () = exec db ~operation:"prepare chat sources" External_activity_chat_source.ddl in
             let operation = "record chat source" in
             statement db ~operation External_activity_chat_source.insert (fun st ->
@@ -341,9 +363,9 @@ let write_row ~base_path ~owner ~key ~at ?receipt_id ?detail ?source event =
           ignore (exec db ~operation:"rollback record" "ROLLBACK" : (unit, error) result);
           err)
 
-let observe ~base_path ~owner ~key ~at ?receipt_id ?detail ?source event =
+let observe ~base_path ~owner ~key ~at ?receipt_id ?detail ?source ?webhook_run event =
   let warn () = Log.Keeper.warn "external activity observation unavailable" in
-  match write_row ~base_path ~owner ~key ~at ?receipt_id ?detail ?source event with
+  match write_row ~base_path ~owner ~key ~at ?receipt_id ?detail ?source ?webhook_run event with
   | Ok () -> ()
   | Error (Unavailable | Invalid_cursor) -> warn ()
   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
@@ -485,6 +507,48 @@ let settlement_json scopes st =
 
 (* Bound the response to a page. Only authorized rows consume the window.
    The id breaks ties when events share the same provider timestamp. *)
+type webhook_receipt = {
+  observed_at : float;
+  direction : string;
+  status : string;
+  http_status : int option;
+}
+
+let webhook_receipts ~base_path ~installation_id ~run_id ~readers =
+  match List.sort_uniq String.compare (List.map scope readers) with
+  | [] -> Ok []
+  | scopes ->
+      with_store ~base_path ~write:false ~missing:(Ok []) (fun db ->
+        let* exists = has_table db
+          "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='webhook_runs'" in
+        if not exists then Ok []
+        else
+          let placeholders = String.concat "," (List.map (fun _ -> "?") scopes) in
+          let query =
+            "SELECT a.at,a.kind,a.state,a.http FROM webhook_runs r \
+             JOIN activity a ON a.event_key=r.event_key \
+             WHERE r.run_id=? AND r.installation=? AND r.scope IN (" ^ placeholders
+            ^ ") AND a.kind IN ('webhook_in','webhook_out') \
+                 ORDER BY r.at DESC,r.event_key DESC LIMIT 50" in
+          let operation = "read webhook run receipts" in
+          statement db ~operation query (fun st ->
+            let* () = bind db st (List.map text (run_id :: installation_id :: scopes)) in
+            let rec collect rows =
+              match Sql.step st with
+              | Done -> Ok (List.rev rows)
+              | Failed rc -> Error (Sql.failure ~error:storage_failure db ~operation rc)
+              | Row ->
+                  let row = {
+                    observed_at = Sqlite3.column_double st 0;
+                    direction = (if Sqlite3.column_text st 1 = "webhook_in"
+                                 then "INBOUND" else "OUTBOUND");
+                    status = Sqlite3.column_text st 2;
+                    http_status = Option.map Int64.to_int (Sqlite3.Data.to_int64 (Sqlite3.column st 3));
+                  } in
+                  collect (row :: rows)
+            in
+            collect []))
+
 let page_size = 100
 let response view entries next =
   `Assoc ["schema", `String (schema_name view); "entries", `List entries;

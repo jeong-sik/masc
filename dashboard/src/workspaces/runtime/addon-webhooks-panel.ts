@@ -12,6 +12,7 @@ import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from 'r
 import { authSession, canAccessAdmin, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { connectorTimelinePath, patchbayTriggersPath } from '../../routes/paths'
 import { pushShellToast } from '../../shell/shell-state'
+import { WebhookReceipts } from './addon-webhook-receipts'
 import type { WebhookPort } from './addon-declaration'
 import type { WebhookProtocol } from './addon-inputs'
 import {
@@ -454,6 +455,10 @@ function WebhookEditor(props: AddonWebhooksPanelProps) {
 
   return html`
     <div className="rack-webhooks" data-testid="addon-webhooks-panel">
+      ${session !== null && props.installationId && props.runId && html`
+        <${WebhookReceipts} key=${JSON.stringify([currentSessionEpoch(), props.installationId, props.runId])}
+          installationId=${props.installationId} runId=${props.runId} />
+      `}
       <div className="rack-webhooks-head">
         <div>
           <bdi className="mono">${props.fileName}</bdi> 기준 · 수신 ${incomingCount} · 발신 ${outgoingCount}

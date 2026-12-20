@@ -54,7 +54,7 @@ val keeper : string -> owner option
 
 val observe :
   base_path:string -> owner:owner -> key:string -> at:float ->
-  ?receipt_id:string -> ?detail:detail_code -> ?source:chat_source -> event -> unit
+  ?receipt_id:string -> ?detail:detail_code -> ?source:chat_source -> ?webhook_run:string -> event -> unit
 (** Best effort after admission or an actual transport result. The key is
     hashed with its scope and direction, and retries retain the first row.
     [receipt_id] is accepted only on inbound webhook receipts and names the
@@ -68,6 +68,19 @@ val observe :
 
 type error = Invalid_cursor | Unavailable
 type webhook_visibility = All | Problems | Hidden
+
+type webhook_receipt = {
+  observed_at : float;
+  direction : string;
+  status : string;
+  http_status : int option;
+}
+
+val webhook_receipts :
+  base_path:string -> installation_id:string -> run_id:string -> readers:owner list ->
+  (webhook_receipt list, error) result
+(** At most 50 host receipts for the exact run and installation in this workspace.
+    Rows recorded without a run are deliberately excluded. *)
 
 val page_size : int
 (** Maximum number of records in an activity page. *)

@@ -36,8 +36,9 @@ type authorized =
   }
 
 val make_fields :
+  ?receipt_readers:('ctx -> (External_activity.owner list, Gql_field_error.t) result) ->
   authorize:('ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result) ->
-  ('ctx, unit) Gql_field_error.Schema.field list
+  unit -> ('ctx, unit) Gql_field_error.Schema.field list
 (** [make_fields ~authorize] returns:
     - [Query.laneAddons(instanceId: String, includeRetained: Boolean)] ([CanReadState])
     - [Query.laneAddonAsks(expectedBasePath: String, expectedMascRoot: String, includeResolved: Boolean)] ([CanReadState])

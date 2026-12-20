@@ -26,6 +26,29 @@ let read ~base_path ~readers before =
   | Error Invalid_cursor -> fail "cursor refused"
   | Error Unavailable -> fail "store unavailable"
 
+let webhook_run_scope () =
+  in_workspace @@ fun base_path directory ->
+  let read ?(readers = [A.Installation]) installation_id run_id =
+    A.webhook_receipts ~base_path ~readers ~installation_id ~run_id in
+  let count expected = function
+    | Ok rows -> check int "visible receipts" expected (List.length rows)
+    | Error _ -> fail "receipt lookup failed" in
+  count 0 (read "reports" "desk");
+  check int "empty lookup leaves storage absent" 0 (Array.length (Sys.readdir directory));
+  A.observe ~base_path ~owner:Installation ~key:"legacy" ~at:1. (webhook Received);
+  A.observe ~base_path ~owner:Installation ~key:"one" ~at:2. ~webhook_run:"desk" (webhook Received);
+  A.observe ~base_path ~owner:Installation ~key:"one" ~at:3. ~webhook_run:"other" (webhook Received);
+  A.observe ~base_path ~owner:keeper ~key:"private" ~at:4. ~webhook_run:"desk" (webhook Received);
+  count 1 (read "reports" "desk");
+  count 1 (read "reports" "other");
+  count 0 (read "neighbor" "desk");
+  count 0 (read ~readers:[] "reports" "desk");
+  count 0 (read ~readers:[other] "reports" "desk");
+  count 1 (read ~readers:[keeper] "reports" "desk");
+  let path = Filename.concat directory "external-activity.sqlite3" in
+  Unix.chmod path 0o644;
+  check bool "unsafe store fails closed" true (read "reports" "desk" = Error A.Unavailable)
+
 let latest ~base_path readers =
   match A.latest ~base_path ~readers with
   | Error _ -> fail "could not read latest receipts"
@@ -837,6 +860,7 @@ let () =
                  test_case "private Gate identity" `Quick identity_history;
                  test_case "tool decision history" `Quick decision_history;
                  test_case "scoped receipts" `Quick reception_and_dispatch;
+                 test_case "host receipts require an exact run and owner" `Quick webhook_run_scope;
                  test_case "link to an older chat" `Quick linked_history;
                  test_case "link to an older Webhook" `Quick linked_port;
                  test_case "Webhook visibility before pagination" `Quick webhook_visibility;

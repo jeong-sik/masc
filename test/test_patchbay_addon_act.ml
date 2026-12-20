@@ -600,6 +600,13 @@ let test_webhook_confirmed_recovery () =
             request_id) in
       let payload = check_posted ~key:fixture_key ~request_id envelope posts in
       check_webhook_activity config "confirmed" (Some 202);
+      (match External_activity.webhook_receipts ~base_path:config.Workspace.base_path
+               ~installation_id:"composer" ~run_id:"desk" ~readers:[Installation] with
+       | Ok [row] ->
+           check string "host receipt direction" "OUTBOUND" row.direction;
+           check string "host receipt outcome" "confirmed" row.status;
+           check (option int) "host receipt HTTP status" (Some 202) row.http_status
+       | Ok _ | Error _ -> fail "expected exactly one host dispatch receipt");
       let connection = member "connection" payload in
       check (list string) "the receiving installation's declared connection" ["desk";"composer";webhook_label]
         (List.map (fun field -> text field connection) ["run_id";"installation_id";"binding_id"]);

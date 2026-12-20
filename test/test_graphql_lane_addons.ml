@@ -163,7 +163,7 @@ let test_inspect_unavailable_is_request_scoped () =
        ; access = Lane_addon_sources.Operator_configuration
        }
   in
-  let schema = Schema.schema (Graphql_lane_addons.make_fields ~authorize) in
+  let schema = Schema.schema (Graphql_lane_addons.make_fields ~authorize ()) in
   let doc =
     match Graphql_parser.parse
       "{ a: laneAddons { __typename } b: laneAddons { __typename } }"
@@ -505,11 +505,26 @@ identity = { kind = "installation" }
     "FORBIDDEN extension code" (Some "FORBIDDEN")
     (extension_code (List.hd errs))
 
+let test_missing_webhook_scope () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  let result = exec_ok ~config {|
+    { laneAddonWebhookReceipts(installationId: "foreign", runId: "unknown") {
+        observedAt direction status httpStatus
+      } }
+  |} in
+  Alcotest.(check bool) "no receipt data" true
+    (result |> member "data" |> member "laneAddonWebhookReceipts" = `Null);
+  Alcotest.(check bool) "missing or unauthorized scope produces a field error" true
+    (error_list result <> [])
+
 let () =
   Alcotest.run "Graphql_lane_addons"
     [ ( "queries"
       , [ Alcotest.test_case "laneAddons empty and missing instance" `Quick
             test_lane_addons_empty_and_missing_instance
+        ; Alcotest.test_case "Webhook query refuses an unknown scope" `Quick
+            test_missing_webhook_scope
         ; Alcotest.test_case "unavailable inspection is request-scoped" `Quick
             test_inspect_unavailable_is_request_scoped
         ; Alcotest.test_case "laneAddonAsks lifecycle and workspace precondition"

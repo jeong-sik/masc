@@ -17,7 +17,7 @@ related: ["goal-candle-ledger", "keeper-reaction-and-queue"]
 - **적용 차원**: `Horizon {N, N+1, N+2, N+3, ..., N+M} x K Keepers x Q Priority-Coalesced Queues x P Proactive Loops`
 - **표기 규약**: **[사실]** 은 저장소 코드와 라이브 런타임 텔레메트리에서 직접 채증한 수치이며, **[제안]** 은 이 RFC 와 동반 구현 스택이 도입하는 결정론적 설계다.
 
-> **구현 범위** — 이 PR은 §6의 Horizon N 기반 라이브러리와 foundation 시험을 포함한다. Horizon N+1~N+3, SQLite WAL 연동, §5의 헌법 개정은 후속 계획이다.
+> **구현 범위** — Horizon N 기반은 §6에 기록한다. Horizon N+1은 테넌트 설치 경로, 체크포인트 헤더, 통합 신호 라이브러리와 bootstrap 옵션을 포함한다. 기존 RemoteSSH 런타임의 테넌트 설정 선택, 체크포인트 저장 경로, 프로바이더 신호 배선은 후속 작업이다. Horizon N+2~N+3과 §5의 헌법 개정도 후속 계획이다.
 
 ## 1. 적대적 감사 (Adversarial Audit): 현행 MASC 의 12대 구조적 병목
 

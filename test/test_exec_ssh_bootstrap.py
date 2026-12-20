@@ -86,7 +86,7 @@ sys.stderr.write("\\x1e" + json.dumps(dict(masc_exec_result=trailer)) + "\\x1e")
         # these paths directly instead of weakening the product allowlist.
         transport.write_text("root_path = " + repr(str(self.remote)) + "\n" +
                              "events_path = " + repr(str(self.events)) + "\n" + '''
-import json, pathlib, subprocess, sys
+import json, os, pathlib, subprocess, sys
 root = pathlib.Path(root_path)
 with open(events_path, "a") as f:
     f.write(json.dumps(sys.argv[1:]) + "\\n")
@@ -98,7 +98,10 @@ for old, new in [
     ("/tmp/masc-exec-shim.", str(root / "upload.")),
 ]:
     command = command.replace(old, new)
-sys.exit(subprocess.run(["/bin/sh", "-c", command]).returncode)
+env = dict(os.environ)
+if (root / "use-fixture-home").exists():
+    env["HOME"] = str(root)
+sys.exit(subprocess.run(["/bin/sh", "-c", command], env=env).returncode)
 ''')
         self.make_command("ssh", "exec " + shlex.quote(sys.executable) + " "
                           + shlex.quote(str(transport)) + ' "$@"\n')
@@ -133,6 +136,25 @@ sys.exit(subprocess.run(["/bin/sh", "-c", command]).returncode)
             if receipt.exists():
                 self.assertEqual(receipt.read_text(), "retained work")
             receipt.write_text("retained work")
+
+    def test_tenants_install_without_sudo_and_keep_config_and_workspaces_separate(self):
+        (self.remote / "use-fixture-home").touch()
+        self.make_command("sudo", "exit 127\n")
+        for tenant in ("north", "south"):
+            result = self.run_bootstrap(
+                "--tenant", tenant, "--corporation", "research", "--keeper", "keeper-a"
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            tenant_root = self.workspace / "tenants" / tenant
+            self.assertTrue((tenant_root / "corps/research/keepers/keeper-a").is_dir())
+            config = self.remote / ".config/masc/tenants" / tenant / "endpoints/fixture/shim.conf"
+            self.assertIn(f"remote_root={tenant_root}\n", config.read_text())
+            self.assertEqual(config.stat().st_mode & 0o777, 0o600)
+            self.assertTrue((self.remote / ".local/bin" / f"masc-exec-shim-{tenant}").is_symlink())
+        self.assertFalse(self.config.exists())
+        self.assertFalse((self.workspace / "keeper-a").exists())
+        for event in self.events.read_text().splitlines():
+            self.assertNotIn("sudo", json.loads(event)[-1])
 
     def test_reinstall_keeps_host_tool_environment(self):
         self.config.write_text(

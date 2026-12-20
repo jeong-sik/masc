@@ -1,0 +1,13 @@
+(include_subdirs no)
+
+;; O(1) < 4 KB checkpoint head summary projector, incremental resume-history
+;; delta slicer, and SHA-256 content-digest refresh gate. Pure OCaml: zero
+;; filesystem, network or clock side effects.
+
+(library
+ (name checkpoint_header)
+ (public_name masc.checkpoint_header)
+ (wrapped true)
+ (flags
+  (:standard -w +4 -w +33 -w +37))
+ (libraries yojson))

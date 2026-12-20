@@ -130,37 +130,44 @@ let error_to_string = function
       block_index
 ;;
 
-let validate_and_classify (messages : _ Types.message_with list) =
-  let rec loop message_index classified = function
+type 'source checked_message =
+  { index : int
+  ; message : 'source Types.message_with
+  ; source : Types.Reasoning_source.classification
+  ; has_inline : bool
+  }
+
+let check_source index (message : _ Types.message_with) ~has_inline =
+  let source = Reasoning_source.classify message.metadata in
+  match message.role, source with
+  | Assistant, (Reasoning_source.Absent | Present _)
+  | (System | User | Tool), Absent -> Ok { index; message; source; has_inline }
+  | Assistant, (Invalid | Duplicate) ->
+    Error (Invalid_reasoning_source { message_index = index; classification = source })
+  | (System | User | Tool), (Present _ | Invalid | Duplicate) ->
+    Error (Reasoning_source_on_non_assistant { message_index = index; classification = source })
+;;
+
+let check_message message_index (message : _ Types.message_with) =
+  let invalid detail = Error (Invalid_response_replay { message_index; detail }) in
+  let content = message.content in
+  match Inline_content_replay.of_metadata ~content message.metadata with
+  | Error detail -> invalid detail
+  | Ok (Some _) when message.role <> Assistant -> invalid "inline_content_replay:non_assistant"
+  | Ok inline ->
+    (match Response_replay.of_metadata ~content message.metadata with
+     | Error detail -> invalid detail
+     | Ok (Some _) when message.role <> Assistant -> invalid "responses_replay:non_assistant"
+     | Ok _ -> check_source message_index message ~has_inline:(Option.is_some inline))
+;;
+
+let validate_and_classify messages =
+  let rec loop index classified = function
     | [] -> Ok (List.rev classified)
-    | (message : _ Types.message_with) :: rest ->
-      let classification = Types.Reasoning_source.classify message.metadata in
-      let result =
-        let open Result.Syntax in
-        let* inline_replay = Inline_content_replay.of_metadata ~content:message.content message.metadata
-          |> Result.map_error (fun detail -> Invalid_response_replay {message_index;detail}) in
-        let* () = match inline_replay,message.role with
-          | Some _, (System|User|Tool) -> Error (Invalid_response_replay {message_index;detail="inline_content_replay:non_assistant"})
-          | None, _ | Some _, Assistant -> Ok () in
-        match Response_replay.of_metadata ~content:message.content message.metadata with
-        | Error detail -> Error (Invalid_response_replay {message_index; detail})
-        | Ok (Some _) when message.role <> Assistant ->
-          Error (Invalid_response_replay {message_index; detail="responses_replay:non_assistant"})
-        | Ok _ -> match message.role, classification with
-        | Assistant, (Types.Reasoning_source.Absent | Present _) -> Ok ()
-        | Assistant, (Invalid | Duplicate) ->
-          Error (Invalid_reasoning_source { message_index; classification })
-        | (System | User | Tool), Types.Reasoning_source.Absent -> Ok ()
-        | (System | User | Tool), (Present _ | Invalid | Duplicate) ->
-          Error (Reasoning_source_on_non_assistant { message_index; classification })
-      in
-      (match result with
+    | message :: rest ->
+      (match check_message index message with
        | Error _ as error -> error
-       | Ok () ->
-         loop
-           (message_index + 1)
-           ((message_index, message, classification) :: classified)
-           rest)
+       | Ok row -> loop (index + 1) (row :: classified) rest)
   in
   loop 0 [] messages
 ;;
@@ -351,7 +358,7 @@ let is_caller_query (message : _ Types.message_with) =
 
 let find_latest_user_message_index classified_messages =
   List.fold_left
-    (fun latest (message_index, (message : _ Types.message_with), _) ->
+    (fun latest { index = message_index; message; _ } ->
        match message.role with
        | User when is_caller_query message -> Some message_index
        | User | System | Assistant | Tool -> latest)
@@ -382,18 +389,23 @@ let validate_replay_continuity_for_provider_config
          selection. The decision is [ReasoningReplayLaws.check_continuity]; a request it
          admits keeps the reasoning of every required message in the open
          exchange ([admitted_required_open_message_is_replayed]). *)
+      let module Laws = Reasoning_replay_decision.Laws in
+      let source_policy =
+        match source_change_policy with
+        | Reject_incompatible -> Laws.Reject_incompatible
+        | Exclude_unselected -> Laws.Exclude_unselected
+      in
+      let stage =
+        match boundary with
+        | Checkpoint_restore -> Laws.Checkpoint_restore
+        | Provider_dispatch _ -> Laws.Provider_dispatch
+      in
+      let obligation =
+        Reasoning_replay_decision.obligation (Reasoning_dialect.replay_obligation target_dialect)
+      in
+      let policy = Reasoning_replay_decision.policy replay_capability.contract.replay_policy in
       let continuity message_index (message : _ Types.message_with) classification =
-        Reasoning_replay_decision.Laws.check_continuity
-          (match source_change_policy with
-           | Reject_incompatible -> Reasoning_replay_decision.Laws.Reject_incompatible
-           | Exclude_unselected -> Reasoning_replay_decision.Laws.Exclude_unselected)
-          (match boundary with
-           | Checkpoint_restore -> Reasoning_replay_decision.Laws.Checkpoint_restore
-           | Provider_dispatch _ -> Reasoning_replay_decision.Laws.Provider_dispatch)
-          (Reasoning_replay_decision.obligation
-             (Reasoning_dialect.replay_obligation target_dialect))
-          (Reasoning_replay_decision.policy
-             replay_capability.contract.Reasoning_replay_contract.replay_policy)
+        Laws.check_continuity source_policy stage obligation policy
           (content_has_tool_use message.content)
           (Reasoning_replay_decision.position ~message_index ~latest_user_message_index)
           (Reasoning_replay_decision.stored_source
@@ -417,30 +429,26 @@ let validate_replay_continuity_for_provider_config
             | [] -> if caller_excluded then Caller_excluded_reasoning else Preserve_reasoning
             | _ :: _ -> Source_change_admitted (List.rev exclusions) in
           Ok {capability=replay_capability; disposition}
-        | (message_index, (message : _ Types.message_with), classification) :: rest ->
-          let open Result.Syntax in
-          let* inline_replay = Inline_content_replay.of_metadata
-              ~content:message.content message.metadata
-            |> Result.map_error (fun detail -> Invalid_response_replay {message_index;detail}) in
-          if not (content_has_reasoning message.content || Option.is_some inline_replay)
+        | { index = message_index; message; source = classification; has_inline } :: rest ->
+          if not (has_inline || content_has_reasoning message.content)
           then check exclusions rest
           else match message.role with
           | System | User | Tool -> Error (Invalid_reasoning_artifact_role {message_index})
           | Assistant ->
             (if caller_excluded then check exclusions rest
              else match continuity message_index message classification with
-             | Reasoning_replay_decision.Laws.Admit_compatible -> check exclusions rest
-             | Reasoning_replay_decision.Laws.Admit_excluded stored ->
+             | Laws.Admit_compatible -> check exclusions rest
+             | Laws.Admit_excluded stored ->
                check ({message_index; reason=Incompatible_reasoning_source stored}
                  :: exclusions) rest
-             | Reasoning_replay_decision.Laws.Refuse_unbound ->
+             | Laws.Refuse_unbound ->
                Error (Unbound_reasoning_artifact {message_index})
-             | Reasoning_replay_decision.Laws.Refuse_invalid_source ->
+             | Laws.Refuse_invalid_source ->
                Error (Invalid_reasoning_source {message_index; classification})
-             | Reasoning_replay_decision.Laws.Refuse_incompatible stored ->
+             | Laws.Refuse_incompatible stored ->
                Error (Incompatible_reasoning_artifact
                  {message_index; stored; target=replay_capability.target})
-             | Reasoning_replay_decision.Laws.Refuse_required stored ->
+             | Laws.Refuse_required stored ->
                Error (Required_reasoning_unreadable
                  {message_index; stored; target=replay_capability.target}))
       in
@@ -474,7 +482,7 @@ let project
            |> Result.map_error (fun error -> Invalid_control_lowering error))
           (fun lowered ->
             Result.map
-              (List.map2 (fun source_index (_, message, source) -> source_index, message, source)
+              (List.map2 (fun index row -> { row with index })
                  lowered.source_indices)
               (validate_and_classify lowered.messages)))
   in
@@ -491,7 +499,7 @@ let project
           ; reasoning_replay_drops = List.rev replay_drops
           ; removed_empty_assistant_indices = List.rev removed_empty
           }
-      | (message_index, (message : _ Types.message_with), source_classification) :: rest ->
+      | { index = message_index; message; source = source_classification; has_inline } :: rest ->
         let has_reasoning = content_has_reasoning message.content in
         (* Continuity across a source change is a declared decision, not an
            incidental hash comparison: the target dialect's typed
@@ -568,15 +576,17 @@ let project
              | Reasoning_replay_decision.Laws.Drop_incompatible _
              | Reasoning_replay_decision.Laws.Drop_missing_source
              | Reasoning_replay_decision.Laws.Drop_invalid_source -> false in
-           let metadata = if retain_inline then metadata else Inline_content_replay.remove_metadata metadata in
-            (match Inline_content_replay.of_metadata ~content metadata with
-             | Error detail -> Error (Invalid_response_replay {message_index; detail})
-             | Ok inline_replay ->
+           (* Replay preserves the original block sequence. Every other
+              decision drops the scalar carrier, even for text-only rows. *)
+           let metadata =
+             if has_inline && not retain_inline then Inline_content_replay.remove_metadata metadata
+             else metadata
+           in
            let message = { message with content; metadata } in
            let projected, sources, removed_empty =
               (* A retained, validated scalar carrier is wire payload even when
                  its canonical text/reasoning is blank and there is no tool. *)
-              match message.role, (assistant_has_payload content || Option.is_some inline_replay) with
+              match message.role, (assistant_has_payload content || (has_inline && retain_inline)) with
              | Assistant, false -> projected, sources, message_index :: removed_empty
              | (System | User | Tool), _ | Assistant, true ->
                message :: projected, message_index :: sources, removed_empty
@@ -586,7 +596,7 @@ let project
              | Some drop -> drop :: replay_drops
              | None -> replay_drops
            in
-            loop projected sources replay_drops removed_empty rest)))
+            loop projected sources replay_drops removed_empty rest))
     in
     loop [] [] [] [] classified_messages
 ;;

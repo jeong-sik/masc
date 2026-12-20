@@ -1,5 +1,4 @@
-(** stderr-capture + process-output formatting helpers for the Eio
-    process runtime. *)
+(** Process result and error formatting. *)
 
 val output_for_status
   :  status:Unix.process_status
@@ -21,9 +20,3 @@ val process_error_output
     so a consumer that reads only the head still sees the failure. *)
 
 val reason_of_exn_for_output : exn -> string
-
-val create_stderr_tempfile : unit -> string * Unix.file_descr
-
-val remove_temp_file_quietly : string -> unit
-
-val captured_stderr_or_empty : string option -> string

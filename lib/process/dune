@@ -4,11 +4,14 @@
  (name masc_process)
  (public_name masc.masc_process)
  (wrapped false)
+ (private_modules process_preview unix_process_capture)
  (modules
   process_eio
   process_memory
+  process_preview
   eio_process_capture
   unix_foreground_process
+  unix_process_capture
   process_output_capture
   posix_spawn_process_mgr
   linux_proc_stat

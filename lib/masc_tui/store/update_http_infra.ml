@@ -40,12 +40,19 @@ let finish_fleet_sandboxes infra (m : Model.t) =
 
 let on_infra f (m : Model.t) = { m with infra = f m.infra }
 
+(* A probe in progress supersedes both an earlier absence and a read
+   failure. Keep measured values visible with their stale marker. *)
+let pending_observation = function
+  | Observed.Value _ as value -> Observed.settle Observed.answer_not_ready value
+  | Observed.Unreported | Observed.Loading _ | Observed.Absent | Observed.Failed _ ->
+      Observed.unreported
+
 let sandboxes ~now
     (result : (Wire_infra.sandboxes_fleet_read, Msg.http_error) result)
     (m : Model.t) =
   match result with
   | Ok Wire_infra.Sandboxes_fleet_pending ->
-      let sandboxes = Observed.settle Observed.answer_not_ready m.infra.sandboxes in
+      let sandboxes = pending_observation m.infra.sandboxes in
       { m with infra = { m.infra with sandboxes } }, []
   | Ok (Wire_infra.Sandboxes_fleet_unavailable { message }) ->
       Update_reply_failure.rejected_read ~now ~source:(Health.Source_sandbox "fleet")
@@ -84,8 +91,7 @@ let keeper_sandbox ~now
     on_infra (Infra_store.set_keeper_sandbox ~keeper ~retain_detail observation)
   in
   let pending () =
-    let observation = Observed.settle Observed.answer_not_ready read.observation in
-    set ~retain_detail:true observation m, []
+    set ~retain_detail:true (pending_observation read.observation) m, []
   in
   let missing () = set Observed.absent m, [] in
   let failed err =

@@ -3518,11 +3518,10 @@ let test_round2_wire_regressions () =
       (Wire_infra.decode_keeper_sandbox ~observed_at:t0 live_ssh_keeper_json)
   in
   (match ssh_resp.sandbox with
-  | Wire_infra.Sandbox_ssh_keeper { session; pool = Some p } ->
+  | Wire_infra.Sandbox_ssh_keeper { session; pool = p } ->
       Alcotest.(check string) "ssh session keeper" "ssh-coder" session.keeper;
       Alcotest.(check string) "ssh embedded pool_name" "gpu-box-1" p.pool_name;
       Alcotest.(check int) "ssh embedded max_sessions" 4 p.max_sessions
-  | Wire_infra.Sandbox_ssh_keeper { pool = None; _ }
   | Wire_infra.Sandbox_microvm _
   | Wire_infra.Sandbox_ssh_unbound _
   | Wire_infra.Sandbox_docker _ ->

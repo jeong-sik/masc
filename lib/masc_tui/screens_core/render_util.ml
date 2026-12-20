@@ -14,7 +14,7 @@ let display_target_keeper_of_model (m : Model.t) =
   | Some k -> k
   | None -> Say.resolve m.lang (Say.make ~ko:"미선택" ~en:"none")
 
-type sandbox_fallback_source = Fleet_snapshot | Keeper_roster
+type sandbox_fallback_source = Infra_store.sandbox_fallback_source = Fleet_snapshot | Keeper_roster
 
 let draw_sandbox_detail_notice grid ~(rect : Rect.t) ~theme ~lang
     ~(read : Infra_store.keeper_sandbox_read) ~fallback =

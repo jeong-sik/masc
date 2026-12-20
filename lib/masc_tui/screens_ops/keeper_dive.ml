@@ -2200,81 +2200,6 @@ let render_memory_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t
 
 (* --- Tab 3: Work & Candle (ZERO Nested Boxes — uses v_hairline / hairline!) --- *)
 
-let find_ssh_pool_for_keeper (model : Model.t) ~name =
-  match Observed.to_option model.infra.sandboxes with
-  | None -> None
-  | Some snap ->
-      List.find_opt
-        (fun (p : Wire_infra.ssh_pool) ->
-          List.exists
-            (fun (s : Wire_infra.ssh_keeper_session) ->
-              String.equal s.keeper name)
-            p.keeper_sessions)
-        snap.ssh_pools
-
-let resolve_keeper_sandbox (model : Model.t) ~name
-    ~(detail : Wire_infra.keeper_sandbox_response option) =
-  match detail with
-  | Some (resp : Wire_infra.keeper_sandbox_response) ->
-      let pool_opt =
-        match resp.sandbox with
-        | Wire_infra.Sandbox_ssh_keeper { pool = Some p; _ } -> Some p
-        | Wire_infra.Sandbox_ssh_keeper { pool = None; _ } ->
-            find_ssh_pool_for_keeper model ~name
-        | Wire_infra.Sandbox_microvm _
-        | Wire_infra.Sandbox_ssh_unbound _
-        | Wire_infra.Sandbox_docker _ ->
-            None
-      in
-      Some (resp.sandbox, pool_opt)
-  | None -> (
-      match Observed.to_option model.infra.sandboxes with
-      | None -> None
-      | Some snap -> (
-          match
-            List.find_opt
-              (fun (g : Wire_infra.microvm_guest) -> String.equal g.keeper name)
-              snap.microvm_guests
-          with
-          | Some g -> Some (Wire_infra.Sandbox_microvm g, None)
-          | None -> (
-              let ssh_hit =
-                List.find_map
-                  (fun (p : Wire_infra.ssh_pool) ->
-                    match
-                      List.find_opt
-                        (fun (s : Wire_infra.ssh_keeper_session) ->
-                          String.equal s.keeper name)
-                        p.keeper_sessions
-                    with
-                    | Some sess -> Some (sess, p)
-                    | None -> None)
-                  snap.ssh_pools
-              in
-              match ssh_hit with
-              | Some (sess, pool) ->
-                  Some
-                    ( Wire_infra.Sandbox_ssh_keeper
-                        { session = sess; pool = Some pool }
-                    , Some pool )
-              | None -> (
-                  match
-                    List.find_opt
-                      (fun (u : Wire_infra.ssh_unbound_keeper) ->
-                        String.equal u.keeper name)
-                      snap.ssh_unbound_keepers
-                  with
-                  | Some u -> Some (Wire_infra.Sandbox_ssh_unbound u, None)
-                  | None -> (
-                      match
-                        List.find_opt
-                          (fun (d : Wire_infra.docker_keeper) ->
-                            String.equal d.keeper name)
-                          snap.docker_keepers
-                      with
-                      | Some d -> Some (Wire_infra.Sandbox_docker d, None)
-                      | None -> None)))))
-
 let network_mode_text ~lang = function
   | Wire_infra.Net_inherit -> Say.resolve lang (Say.make ~ko:"상속 (inherit)" ~en:"inherit")
   | Wire_infra.Net_none -> Say.resolve lang (Say.make ~ko:"차단 (none)" ~en:"none (isolated)")
@@ -2294,14 +2219,9 @@ let render_sandbox_summary grid ~(rect : Rect.t) ~(theme : Theme.t)
       grid ~rect ~y:!y ~theme;
     incr y;
     let read = Infra_store.keeper_sandbox_read_for ~keeper:name model.infra in
-    let detail = Option.map fst (Infra_store.keeper_sandbox_detail read) in
-    let resolved = resolve_keeper_sandbox model ~name ~detail in
+    let resolved = Infra_store.resolve_sandbox model.infra ~keeper:name in
     let module U = Masc_tui_screens_core.Render_util in
-    let fallback =
-      if Option.is_none detail && Option.is_some resolved then
-        Some (if model.infra.sandboxes_fallback_404 then U.Keeper_roster else U.Fleet_snapshot)
-      else None
-    in
+    let fallback = Option.bind resolved snd in
     if !y < bot then
       y :=
         !y
@@ -2366,34 +2286,26 @@ let render_sandbox_summary grid ~(rect : Rect.t) ~(theme : Theme.t)
             ignore
               (Ops_common.put_line ~clip:rect grid ~x:rect.x ~y:!y ~max_w:rect.w
                  ~style:st summary)
-      | Some
-          ( Wire_infra.Sandbox_ssh_keeper { session = sess; pool = embedded_pool }
-          , pool_opt ) ->
-          let pool_opt =
-            match pool_opt with Some _ as p -> p | None -> embedded_pool
-          in
+      | Some (Wire_infra.Sandbox_ssh_keeper { session = sess; pool = p }, _) ->
           let pool_desc, reach_str, reach_fg =
-            match pool_opt with
-            | Some p ->
-                let r_s, r_fg =
-                  match p.reachability with
-                  | Wire_infra.Ssh_reachable { rtt_ms; _ } ->
-                      ( Printf.sprintf "%s %.1fms"
-                          (Glyph.to_utf8 Glyph.Live_healthy)
-                          rtt_ms
-                      , theme.status_ok )
-                  | Wire_infra.Ssh_probe_pending ->
-                      ( Glyph.to_utf8 Glyph.Transport_reconnecting ^ " probing…"
-                      , theme.status_active )
-                  | Wire_infra.Ssh_unreachable { detail; _ } ->
-                      ( Glyph.to_utf8 Glyph.Live_failing ^ " " ^ detail
-                      , theme.status_critical )
-                in
-                ( Printf.sprintf "%s (%s@%s:%d)" p.pool_name p.unix_user p.host
-                    p.port
-                , r_s
-                , r_fg )
-            | None -> ("remote_ssh", "pool pending", theme.text_muted)
+            let r_s, r_fg =
+              match p.reachability with
+              | Wire_infra.Ssh_reachable { rtt_ms; _ } ->
+                  ( Printf.sprintf "%s %.1fms"
+                      (Glyph.to_utf8 Glyph.Live_healthy)
+                      rtt_ms
+                  , theme.status_ok )
+              | Wire_infra.Ssh_probe_pending ->
+                  ( Glyph.to_utf8 Glyph.Transport_reconnecting ^ " probing…"
+                  , theme.status_active )
+              | Wire_infra.Ssh_unreachable { detail; _ } ->
+                  ( Glyph.to_utf8 Glyph.Live_failing ^ " " ^ detail
+                  , theme.status_critical )
+            in
+            ( Printf.sprintf "%s (%s@%s:%d)" p.pool_name p.unix_user p.host
+                p.port
+            , r_s
+            , r_fg )
           in
           Ops_common.draw_kv_row grid ~rect ~y:!y ~theme ~bg ~label_w:10
             ~key:(Ops_common.say model ~ko:"SSH 풀" ~en:"SSH Pool")

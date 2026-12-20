@@ -3111,7 +3111,7 @@ let test_fleet_sandbox_current_denial_survives_late_reply () =
       ~tool_series_totals:None model.infra in
   Alcotest.(check (option int)) "previous fleet row is present" (Some 1)
     (Option.map (fun (snapshot : Masc_tui_protocol.Wire_infra.sandboxes_snapshot) ->
-         snapshot.docker_keepers_count) (Observed.to_option infra.sandboxes));
+         snapshot.docker_keepers_count) (Infra_store.sandbox_snapshot infra));
   let settled = settle_sandbox_after_late_reply ~req:Cmd.Get_sandboxes
       ~current_response:(403, `Assoc ["error", `String "current access denied"]) { model with infra } in
   Alcotest.(check bool) "current fleet denial clears the last inspected rows" true

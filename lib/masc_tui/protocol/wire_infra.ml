@@ -381,7 +381,7 @@ type keeper_sandbox_detail =
   | Sandbox_microvm of microvm_guest
   | Sandbox_ssh_keeper of {
       session : ssh_keeper_session;
-      pool : ssh_pool option;
+      pool : ssh_pool;
     }
   | Sandbox_ssh_unbound of ssh_unbound_keeper
   | Sandbox_docker of docker_keeper
@@ -976,7 +976,7 @@ let decode_keeper_sandbox_read ~observed_at json =
             let* session =
               Sandbox.decode_ssh_keeper_session ~at:"session" ~observed_at b.session
             in
-            Ok (Sandbox_ssh_keeper { session; pool = Some pool })
+            Ok (Sandbox_ssh_keeper { session; pool })
         | Sandboxes_graphql_t.SandboxSshUnboundKeeper u ->
             let* decoded = Sandbox.decode_ssh_unbound_keeper ~at:"sandbox" ~observed_at u in
             Ok (Sandbox_ssh_unbound decoded)

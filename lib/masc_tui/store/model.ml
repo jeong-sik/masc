@@ -5041,7 +5041,7 @@ let pulse_hero_metrics_with ?company_count ?scorecard m =
         , Observed.known ~observed_at:obs_at err_pct
         , p95 )
     | Some _ | None -> (
-        match Observed.to_option m.infra.sandboxes with
+        match Infra_store.sandbox_snapshot m.infra with
         | Some sb when sb.fleet_metrics_24h.calls > 0 ->
             let calls = sb.fleet_metrics_24h.calls in
             let fails = sb.fleet_metrics_24h.failures in
@@ -5069,7 +5069,7 @@ let pulse_hero_metrics_with ?company_count ?scorecard m =
                 (Observed.unreported, Observed.unreported, Observed.unreported)))
   in
   let microvm_count, ssh_count, docker_count =
-    match Observed.to_option m.infra.sandboxes with
+    match Infra_store.sandbox_snapshot m.infra with
     | Some sb ->
         (sb.microvm_declared, sb.ssh_keepers_count, sb.docker_keepers_count)
     | None -> Fleet_store.fleet_infra_counts m.fleet

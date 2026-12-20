@@ -491,7 +491,7 @@ let render_top_rail grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
     in
     let disk_item =
       match
-        Option.bind (Observed.to_option model.infra.sandboxes)
+        Option.bind (Infra_store.sandbox_snapshot model.infra)
           Wire_infra.host_storage_of_snapshot
       with
       | Some hs when Wire_infra.host_storage_is_alert hs ->

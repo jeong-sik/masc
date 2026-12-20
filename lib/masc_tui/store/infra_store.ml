@@ -149,11 +149,14 @@ type file_peek_read = {
 
 type sandbox_target = Browse_sandboxes | Target_keeper of string
 
-type sandbox_entry =
-  | Entry_microvm of Wire_infra.microvm_guest
-  | Entry_ssh_bound of Wire_infra.ssh_pool * Wire_infra.ssh_keeper_session
-  | Entry_ssh_unbound of Wire_infra.ssh_unbound_keeper
-  | Entry_docker of Wire_infra.docker_keeper
+type sandbox_entry = Wire_infra.keeper_sandbox_detail
+type sandbox_fallback_source = Fleet_snapshot | Keeper_roster
+
+type sandbox_inventory = {
+  snapshot : Wire_infra.sandboxes_snapshot;
+  rows : sandbox_entry list;
+  by_keeper : (string, int * sandbox_entry) Hashtbl.t;
+}
 
 type sandbox_view = {
   entries : sandbox_entry list;
@@ -163,7 +166,7 @@ type sandbox_view = {
 
 type t = {
   active_tab : Nav.infra_tab;
-  sandboxes : Wire_infra.sandboxes_snapshot Observed.t;
+  sandboxes : sandbox_inventory Observed.t;
   sandboxes_fallback_404 : bool;
   keeper_sandboxes : keeper_sandbox_read String_map.t;
   repositories : Wire_infra.repository list Observed.t;
@@ -298,35 +301,54 @@ let cycle_tab dir t =
   in
   set_tab next_tab t
 
-let fleet_entries_of_snapshot (s : Wire_infra.sandboxes_snapshot) :
-    sandbox_entry list =
-  let mvs = List.map (fun g -> Entry_microvm g) s.microvm_guests in
-  let ssh_b =
+let inventory (snapshot : Wire_infra.sandboxes_snapshot) =
+  let open Wire_infra in
+  let bound =
     List.concat_map
-      (fun (p : Wire_infra.ssh_pool) ->
-        List.map (fun ks -> Entry_ssh_bound (p, ks)) p.keeper_sessions)
-      s.ssh_pools
+      (fun (pool : ssh_pool) ->
+        List.map (fun session -> Sandbox_ssh_keeper { pool; session }) pool.keeper_sessions)
+      snapshot.ssh_pools
   in
-  let ssh_u = List.map (fun u -> Entry_ssh_unbound u) s.ssh_unbound_keepers in
-  let dock = List.map (fun d -> Entry_docker d) s.docker_keepers in
-  mvs @ ssh_b @ ssh_u @ dock
+  let rows =
+    List.map (fun g -> Sandbox_microvm g) snapshot.microvm_guests
+    @ bound
+    @ List.map (fun u -> Sandbox_ssh_unbound u) snapshot.ssh_unbound_keepers
+    @ List.map (fun d -> Sandbox_docker d) snapshot.docker_keepers
+  in
+  (* Same precedence as Sandbox_fleet.find_keeper_sandbox. *)
+  let by_keeper = Hashtbl.create (List.length rows) in
+  List.iteri
+    (fun index row ->
+      let keeper = sandbox_keeper row in
+      if not (Hashtbl.mem by_keeper keeper) then
+        Hashtbl.add by_keeper keeper (index, row))
+    rows;
+  { snapshot; rows; by_keeper }
 
-let sandbox_entry_keeper = function
-  | Entry_microvm g -> g.keeper
-  | Entry_ssh_bound (_, ks) -> ks.keeper
-  | Entry_ssh_unbound u -> u.keeper
-  | Entry_docker d -> d.keeper
+let sandbox_entry_keeper = Wire_infra.sandbox_keeper
+
+let sandbox_observation t = Observed.map (fun inventory -> inventory.snapshot) t.sandboxes
+
+let sandbox_snapshot t =
+  Option.map (fun inventory -> inventory.snapshot) (Observed.to_option t.sandboxes)
+
+let indexed_sandbox ~keeper t =
+  match t.sandboxes with
+  | Observed.Value { data; _ } -> Hashtbl.find_opt data.by_keeper keeper
+  | Observed.Unreported | Observed.Absent | Observed.Failed _ | Observed.Loading _ -> None
+
+let fleet_sandbox_for ~keeper t = Option.map snd (indexed_sandbox ~keeper t)
 
 let entry_search_haystack = function
-  | Entry_microvm g -> g.keeper ^ " " ^ g.guest_name ^ " " ^ g.backend
-  | Entry_ssh_bound (p, ks) -> ks.keeper ^ " " ^ p.pool_name ^ " " ^ p.host ^ " ssh"
-  | Entry_ssh_unbound u -> u.keeper ^ " " ^ u.backend ^ " ssh"
-  | Entry_docker d -> d.keeper ^ " " ^ d.backend ^ " docker"
+  | Wire_infra.Sandbox_microvm g -> g.keeper ^ " " ^ g.guest_name ^ " " ^ g.backend
+  | Wire_infra.Sandbox_ssh_keeper { pool = p; session = ks } -> ks.keeper ^ " " ^ p.pool_name ^ " " ^ p.host ^ " ssh"
+  | Wire_infra.Sandbox_ssh_unbound u -> u.keeper ^ " " ^ u.backend ^ " ssh"
+  | Wire_infra.Sandbox_docker d -> d.keeper ^ " " ^ d.backend ^ " docker"
 
 let sandbox_view t =
   let all_entries =
     match Observed.to_option t.sandboxes with
-    | Some snapshot -> fleet_entries_of_snapshot snapshot
+    | Some inventory -> inventory.rows
     | None -> []
   in
   let query = String.trim t.filter_query in
@@ -342,6 +364,7 @@ let sandbox_view t =
     | Browse_sandboxes ->
         let index = clamp_index (List.length entries) t.selected_index in
         Option.map (fun entry -> index, entry) (List.nth_opt entries index)
+    | Target_keeper keeper when String.equal query "" -> indexed_sandbox ~keeper t
     | Target_keeper keeper ->
         List.find_mapi
           (fun index entry ->
@@ -364,9 +387,28 @@ let align_sandbox_target t =
           let scroll_offset = Store_scroll.adjust_scroll ~scroll:t.scroll_offset selected_index in
           { t with selected_index; scroll_offset })
 
+let set_inventory ~observed_at ~from_roster inventory t =
+  let sandboxes =
+    Observed.settle (Observed.answer ~observed_at inventory) t.sandboxes
+  in
+  align_sandbox_target { t with sandboxes; sandboxes_fallback_404 = from_roster }
+
 let apply_sandboxes ~observed_at sandboxes t =
-  let sandboxes = Observed.settle (Observed.answer ~observed_at sandboxes) t.sandboxes in
-  align_sandbox_target { t with sandboxes; sandboxes_fallback_404 = false }
+  let inventory = inventory sandboxes in
+  (* A newly listed Keeper contradicts a previous NotFound. Reopen just
+     that detail, even if the fleet arrived without an SSE invalidation. *)
+  let reopen keeper read =
+    match read.observation with
+    | Observed.Absent
+      when Hashtbl.mem inventory.by_keeper keeper
+           && (t.sandboxes_fallback_404 || Option.is_none (indexed_sandbox ~keeper t)) ->
+        { read with observation = Observed.unreported;
+                    invalidated_during_read = Option.is_some read.requested_at }
+    | Observed.Value _ | Observed.Absent | Observed.Failed _ | Observed.Unreported
+    | Observed.Loading _ -> read
+  in
+  let keeper_sandboxes = String_map.mapi reopen t.keeper_sandboxes in
+  set_inventory ~observed_at ~from_roster:false inventory { t with keeper_sandboxes }
 
 let empty_tool_metrics_24h : Wire_infra.tool_metrics_24h =
   {
@@ -511,7 +553,7 @@ let apply_sandboxes_fallback ~observed_at ~wall_unix
         ];
     }
   in
-  { (apply_sandboxes ~observed_at snapshot t) with sandboxes_fallback_404 = true }
+  set_inventory ~observed_at ~from_roster:true (inventory snapshot) t
 
 let keeper_sandbox_read_for ~keeper t =
   match String_map.find_opt keeper t.keeper_sandboxes with
@@ -527,6 +569,13 @@ let keeper_sandbox_detail read =
   | Observed.Value { data; observed_at; _ } -> Some (data, observed_at)
   | Observed.Absent | Observed.Unreported | Observed.Loading _ | Observed.Failed _ ->
       read.retained
+
+let resolve_sandbox ~keeper t =
+  match keeper_sandbox_detail (keeper_sandbox_read_for ~keeper t) with
+  | Some (reply, _) -> Some (reply.sandbox, None)
+  | None ->
+      let source = if t.sandboxes_fallback_404 then Keeper_roster else Fleet_snapshot in
+      Option.map (fun row -> row, Some source) (fleet_sandbox_for ~keeper t)
 
 let keeper_sandbox_notice_rows ~has_displayed_rows read =
   match read.requested_at, read.observation with

@@ -21,6 +21,10 @@ type policy =
           failure. The caller supplies its existing rest policy; this query
           invents no TTL or recorder. *)
 
+val rate_limit_rest_sec : retry_after:float option -> float
+(** Shared rate policy for Keeper and Exact walks. The extracted decision
+    respects shorter provider deadlines even if a retry uses a minimum. *)
+
 val order :
   now:float -> policy:policy ->
   quota_scope_of:('a -> Runtime_quota_window.scope option) ->

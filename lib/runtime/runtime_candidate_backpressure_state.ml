@@ -1,12 +1,11 @@
 type rate_limit =
   | Unknown_scope_rate_limit of { noted_at : float; retry_after : float option }
 
-type attempt_failure =
+type attempt_failure = Runtime_standing_laws.attempt_failure =
   | Server_error
   | Provider_capacity
   | Network_transient
   | Provider_timeout
-[@@deriving enumerate]
 
 let attempt_failure_to_wire_name = function
   | Server_error -> "server_error"
@@ -14,7 +13,9 @@ let attempt_failure_to_wire_name = function
   | Network_transient -> "network_transient"
   | Provider_timeout -> "provider_timeout"
 
-let attempt_failure_of_wire_name s = List.find_opt (fun v -> String.equal (attempt_failure_to_wire_name v) s) all_of_attempt_failure
+let attempt_failure_of_wire_name s =
+  List.find_opt (fun v -> String.equal (attempt_failure_to_wire_name v) s)
+    Runtime_standing_laws.all_attempt_failures
 
 type recorder = Keeper_recorder of { keeper_name : string }
 
@@ -41,17 +42,9 @@ let is_empty = function
 
 module L = Runtime_standing_laws
 
-(* [Float.compare], not [<]: the laws assume a strict weak order, and [<] is
-   not one on NaN. *)
-let lt a b = Float.compare a b < 0
+let lt = Runtime_standing_time.lt
 
-let to_law_failure : attempt_failure -> L.attempt_failure = function
-  | Server_error -> L.Server_error
-  | Provider_capacity -> L.Provider_capacity
-  | Network_transient -> L.Network_transient
-  | Provider_timeout -> L.Provider_timeout
-
-let to_law_cell (current : candidate_backpressure) : (float, recorder) L.cell =
+let to_law_cell ?success (current : candidate_backpressure) : (float, recorder) L.cell =
   { L.c_rate =
       Option.map
         (fun (Unknown_scope_rate_limit { noted_at; retry_after }) ->
@@ -63,11 +56,11 @@ let to_law_cell (current : candidate_backpressure) : (float, recorder) L.cell =
       Option.map
         (fun (Failed_attempt { noted_at; failure; recorded_by }) ->
            { L.fa_noted_at = noted_at
-           ; fa_failure = to_law_failure failure
+           ; fa_failure = failure
            ; fa_recorded_by = recorded_by
            })
         current.failed_attempt
-  ; c_success = None
+  ; c_success = success
   }
 
 let note_rate_limit ~noted_at ~retry_after current =
@@ -80,7 +73,7 @@ let note_rate_limit ~noted_at ~retry_after current =
 
 let note_failed_attempt ~noted_at ~failure ~recorded_by current =
   let cell = to_law_cell current in
-  let next = L.note_failed_attempt lt noted_at (to_law_failure failure) recorded_by cell in
+  let next = L.note_failed_attempt lt noted_at failure recorded_by cell in
   if next == cell then current
   else { current with failed_attempt = Some (Failed_attempt { noted_at; failure; recorded_by }) }
 

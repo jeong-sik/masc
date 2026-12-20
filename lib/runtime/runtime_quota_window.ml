@@ -115,7 +115,7 @@ let forget scope =
 
 let eligible noted boundary =
   Runtime_standing_laws.Publication.eligible
-    (fun a b -> Float.compare a b < 0) (Some boundary) noted
+    Runtime_standing_time.lt (Some boundary) noted
 
 let note_until ~scope ~cause ~resets_at =
   Stdlib.Mutex.protect mu (fun () ->
@@ -236,13 +236,6 @@ type rest =
   | Reset_stated of float
   | Observed_until of float
 
-let rest ~scope ~now =
-  Stdlib.Mutex.protect mu (fun () ->
-    match live_entry ~scope ~now with
-    | None -> None
-    | Some (Until { resets_at; cause = _ }) -> Some (Reset_stated resets_at)
-    | Some (Observed { rests_until; _ }) -> Some (Observed_until rests_until))
-
 type spent =
   { cause : cause
   ; rest : rest
@@ -254,6 +247,23 @@ let spent ~scope ~now =
     | None -> None
     | Some (Until { resets_at; cause }) -> Some { cause; rest = Reset_stated resets_at }
     | Some (Observed { rests_until; cause; _ }) -> Some { cause; rest = Observed_until rests_until })
+
+let rest ~scope ~now =
+  Option.map (fun window -> window.rest) (spent ~scope ~now)
+
+let standing_rest { cause; rest } =
+  let module L = Runtime_standing_laws in
+  let sr_until, sr_by =
+    match rest with
+    | Reset_stated at -> at, L.By_provider
+    | Observed_until at -> at, L.By_masc
+  in
+  let sr_cause =
+    match cause with
+    | Refused Payment_refused -> L.Scope_payment
+    | Refused Provider_quota_refused | Usage_read -> L.Scope_window
+  in
+  { L.sr_until; sr_by; sr_cause }
 
 (* Whether ordering should hold this scope back at [now]: a stated window or
    an observation whose rest has not passed. Prunes a passed entry the way

@@ -397,11 +397,7 @@ let reading_account_request walk_owner ~keeper_name ~runtime_id =
 (* A failed turn's retry interval. The path can become callable sooner
    when a subsecond provider deadline expires. The single-path retry
    keeps its minimum until expiry or an actual recovery. *)
-let rate_limit_rest_sec ~retry_after =
-  Keeper_runtime_failure_route.path_rest_sec
-    ~cap_sec:(Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec ())
-    ~retry_class:Keeper_runtime_failure_route.Rate_limited
-    ~retry_after_hint:retry_after
+let rate_limit_rest_sec = Runtime_candidate_standing.rate_limit_rest_sec
 
 let keeper_walk start =
   Runtime_candidate_standing.Keeper_walk { start; rest_sec = rate_limit_rest_sec }

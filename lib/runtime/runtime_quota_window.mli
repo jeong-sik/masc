@@ -147,7 +147,11 @@ type spent =
 val spent : scope:scope -> now:float -> spent option
 (** {!rest} together with who set it, for a surface that shows why [scope]
     rests. It reads the same entry, so [spent] is [Some] exactly when {!rest}
-    is. Ordering does not read the cause. *)
+    is. *)
+
+val standing_rest : spent -> float Runtime_standing_laws.scope_rest
+(** A single translation from a quota observation to its cause, deadline
+    and owner for candidate ordering and operator reads. *)
 
 val cause_to_wire_name : cause -> string
 (** The word a cause is written as in a JSON projection. *)

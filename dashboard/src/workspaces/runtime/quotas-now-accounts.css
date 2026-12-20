@@ -66,8 +66,62 @@ summary.qo-now-group-head { cursor: pointer; }
 .qo-now-acct-line::before { content: '▸'; color: var(--fg-3); }
 details[open] > .qo-now-acct-line::before { content: '▾'; }
 .qo-now-acct-name { color: var(--fg-1); font-weight: 500; overflow-wrap: anywhere; }
-.qo-now-acct-standing { color: var(--fg-2); }
-.qo-now-acct-standing[data-tone="bad"] { color: var(--err-fg); }
-.qo-now-acct-standing[data-tone="warn"] { color: var(--warn-fg); }
-.qo-now-acct .qo-now-acct-runtimes { padding: var(--sp-1) 0 var(--sp-1) var(--sp-4); }
+.qo-now-acct-standing {
+  --qo-standing-dot: var(--idle-fg);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  color: var(--fg-2);
+  font-variant-numeric: tabular-nums;
+}
+.qo-now-acct-standing::before {
+  content: '';
+  display: inline-block;
+  width: var(--sp-2);
+  height: var(--sp-2);
+  border-radius: var(--radius-pill);
+  flex-shrink: 0;
+  background: var(--qo-standing-dot);
+}
+.qo-now-acct-standing[data-tone="ok"] {
+  --qo-standing-dot: var(--ok-fg);
+  color: var(--ok-fg);
+  font-weight: 500;
+}
+.qo-now-acct-standing[data-tone="bad"] {
+  --qo-standing-dot: var(--err-fg);
+  color: var(--err-fg);
+  font-weight: 600;
+}
+.qo-now-acct-standing[data-tone="warn"] {
+  --qo-standing-dot: var(--warn-fg);
+  color: var(--warn-fg);
+  font-weight: 500;
+}
+.qo-now-acct-standing[data-tone="idle"] {
+  --qo-standing-dot: var(--idle-fg);
+  color: var(--fg-3);
+}
+.qo-now-acct .qo-now-acct-runtimes {
+  padding: var(--sp-1) 0 var(--sp-1) var(--sp-4);
+  gap: var(--sp-1);
+}
+.qo-now-acct .qo-now-acct-runtimes > li.rt-info-row {
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-2) var(--sp-3);
+}
 .qo-now-acct-settings { padding: var(--sp-0) var(--sp-2); font-size: var(--fs-11); white-space: nowrap; }
+
+@media (forced-colors: active) {
+  .qo-now-acct-standing::before {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+}
+
+:where(:root:has(.ap-shell[data-mobile="true"])) .qo-now-acct .qo-now-acct-runtimes > li.rt-info-row {
+  flex-direction: column;
+  align-items: stretch;
+}

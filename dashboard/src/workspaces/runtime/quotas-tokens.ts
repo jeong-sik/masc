@@ -224,12 +224,13 @@ function RuntimeRankRow(props: {
 }) {
   const { row } = props
   const label = props.formatRuntimeName !== undefined ? props.formatRuntimeName(row.runtimeId) : row.runtimeId
+  const showIdTitle = label !== row.runtimeId
   return html`
     <div className="qo-rank" role="listitem" data-testid=${`qo-runtime-${row.runtimeId}`}>
-      <span className="qo-rank-name mono" title=${label !== row.runtimeId ? `${label} (${row.runtimeId})` : row.runtimeId}>${label}</span>
+      <span className="qo-rank-name mono" title=${showIdTitle ? `${label} (${row.runtimeId})` : row.runtimeId}>${label}</span>
       <${PartsBar} parts=${row.parts} max=${props.max} />
       <span className="qo-rank-text mono tnum">
-        ${count(row.input)}${row.avgInputPerTurn !== null ? ` (${formatCompactNumber(row.avgInputPerTurn)}/턴)` : ''} · 턴 ${row.turns}${row.cacheHitPct !== null ? ` · 캐시 ${pct(row.cacheHitPct)}` : ''}${row.errors > 0 ? ` · 오류 ${row.errors}` : ''}
+        ${count(row.input)}${row.avgInputPerTurn !== null ? ` (${formatCompactNumber(row.avgInputPerTurn)}/턴)` : ''} · 턴 ${row.turns}${row.cacheHitPct !== null ? ` · 캐시 ${pct(row.cacheHitPct)}` : ''}${row.errors > 0 ? html` · <span className="qo-rank-err">오류 ${row.errors}</span>` : ''}
       </span>
     </div>
   `

@@ -31,7 +31,6 @@ import {
   latestSuccessAt,
   NO_RUNTIME_LABEL,
   readExactLanes,
-  standingBadge,
   standingDetail,
   standingSentence,
   standingStateLabel,
@@ -42,6 +41,9 @@ import type {
   RuntimeStanding,
   SetupAccountEmail,
 } from './types'
+import { resolveRuntimeMediaCapabilities } from './types'
+import { contextWindowLabel, runtimeIdentityParts, standingTone } from './runtime-info-format'
+import './runtime-info-clarity.css'
 import './quotas-now-accounts.css'
 
 export interface NowStandingsProps {
@@ -212,7 +214,7 @@ function AccountRow(props: {
           <span className="qo-now-acct-name">${props.title}</span>
           <span
             className="qo-now-acct-standing"
-            data-tone=${item.scope.standing === null ? undefined : standingBadge(item.scope.standing)?.tone}
+            data-tone=${standingTone(item.scope.standing)}
             data-testid="qo-now-account-standing"
           >
             ${accountLine(item.scope.standing, runtimes, nowUnix)}
@@ -221,18 +223,38 @@ function AccountRow(props: {
         ${runtimes.length > 0
           ? html`
               <ul className="qo-drawer-list qo-now-acct-runtimes">
-                ${runtimes.map((rt) => html`
-                  <li key=${rt.id}>
-                    <span className="mono">${rt.id}</span>
-                    <span className="qo-drawer-detail">
-                      ${standingSentence(
-                        rt.standing,
-                        { lastSuccessAt: rt.last_success?.at ?? null, failedAt: rt.failed_attempt?.noted_at ?? null },
-                        nowUnix,
-                      )}
-                    </span>
-                  </li>
-                `)}
+                ${runtimes.map((rt) => {
+                  const identity = runtimeIdentityParts(rt.id, rt)
+                  const caps = resolveRuntimeMediaCapabilities(rt)
+                  const ctxLabel = contextWindowLabel(rt.effective_max_context, rt.max_output_tokens)
+                  return html`
+                    <li key=${rt.id} className="rt-info-row">
+                      <div className="rt-info-main">
+                        <span className="rt-info-title">${identity.primaryModel}</span>
+                        <span className="rt-info-sub mono">
+                          ${identity.providerLabel !== null ? `${identity.providerLabel} · ${rt.id}` : rt.id}
+                        </span>
+                        ${(ctxLabel !== null || caps.visionInput || caps.imageOutput || identity.isLocal) && html`
+                          <div className="rt-info-chips">
+                            ${ctxLabel !== null && html`<span className="rt-meta-chip">${ctxLabel}</span>`}
+                            ${caps.visionInput && html`<span className="mono rt-cap-chip">Vision</span>`}
+                            ${caps.imageOutput && html`<span className="mono rt-cap-chip rt-cap-chip--gen">Image Gen</span>`}
+                            ${identity.isLocal && html`<span className="rt-meta-chip" data-tone="info">로컬</span>`}
+                          </div>
+                        `}
+                      </div>
+                      <div className="rt-info-side">
+                        <span className="rt-status-pill" data-tone=${standingTone(rt.standing)}>
+                          ${standingSentence(
+                            rt.standing,
+                            { lastSuccessAt: rt.last_success?.at ?? null, failedAt: rt.failed_attempt?.noted_at ?? null },
+                            nowUnix,
+                          )}
+                        </span>
+                      </div>
+                    </li>
+                  `
+                })}
               </ul>
             `
           : html`<p className="qo-now-note">이 계정을 쓰는 런타임이 없습니다.</p>`}

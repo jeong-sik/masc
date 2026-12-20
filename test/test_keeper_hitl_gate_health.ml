@@ -32,7 +32,7 @@ let wait ~tool_call_id ~asked_at =
   ; question = "run?"
   ; because = "policy: ask"
   ; asked_at
-  ; timeout_sec = 180.0
+  ; timeout_sec = Some 180.0
   }
 
 let entry ~id ~requested_at ~summary_status ~exact_attempt ~disposition =

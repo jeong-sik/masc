@@ -109,14 +109,18 @@ let keeper_hitl_max_concurrent_per_keeper () : int =
    pinning a provider connection for an afternoon. *)
 let keeper_tool_approval_timeout_sec_rp =
   _rp_float ~key:"keeper.hitl.tool_approval_timeout_sec"
-    ~default:(fun () -> 180.0)
-    ~min_v:5.0 ~max_v:3600.0
+    ~default:(fun () -> 0.0)
+    ~min_v:0.0 ~max_v:3600.0
     ~description:
       "How long a held tool call waits for an operator before timing out \
-       (seconds); not a measured value, see keeper_hitl_gate counters"
+       (seconds; 0 disables wall-clock expiry for durable HITL waits)"
     ()
 let keeper_tool_approval_timeout_sec () : float =
   Runtime_params.get keeper_tool_approval_timeout_sec_rp
+
+let keeper_tool_approval_timeout_sec_opt () : float option =
+  let secs = keeper_tool_approval_timeout_sec () in
+  if secs > 0.0 then Some secs else None
 
 let keeper_board_own_recent_max_rp =
   _rp_int ~key:"keeper.board.own_recent.max"

@@ -2146,7 +2146,7 @@ let process_single_turn_with_outcome_ref ~on_turn_ref ~batch_binding ~user_row_o
         ~clock
         ~base_path
         ~keeper_name:payload.name
-        ~timeout_sec:(Keeper_config.keeper_tool_approval_timeout_sec ()))
+        ~timeout_sec:(Keeper_config.keeper_tool_approval_timeout_sec_opt ()))
   in
   let accumulated_media_blocks () =
     match

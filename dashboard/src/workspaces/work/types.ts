@@ -961,16 +961,20 @@ export interface ToolApprovalWait {
 
 export type ToolApprovalTimeout =
   | { readonly kind: 'unknown' }
+  | { readonly kind: 'unbounded' }
   | { readonly kind: 'pending'; readonly timeoutSec: number; readonly remainingSec: number }
   | { readonly kind: 'expired'; readonly timeoutSec: number; readonly overdueSec: number }
 
 /** When the held call stops waiting. The registry times a wait out
- *  `timeout_sec` after it registers it, and `asked_at` is that moment. */
+ *  `timeout_sec` after it registers it, and `asked_at` is that moment.
+ *  A null `timeoutSec` means the wait has no wall-clock expiry. */
 export function toolApprovalTimeout(
   wait: Pick<ToolApprovalWait, 'askedAt' | 'timeoutSec'>,
   nowMs: number,
 ): ToolApprovalTimeout {
-  if (wait.askedAt === null || wait.timeoutSec === null || wait.timeoutSec < 0) return { kind: 'unknown' }
+  if (wait.askedAt === null) return { kind: 'unknown' }
+  if (wait.timeoutSec === null) return { kind: 'unbounded' }
+  if (wait.timeoutSec < 0) return { kind: 'unknown' }
   const leftSec = wait.askedAt + wait.timeoutSec - nowMs / 1000
   return leftSec > 0
     ? { kind: 'pending', timeoutSec: wait.timeoutSec, remainingSec: leftSec }

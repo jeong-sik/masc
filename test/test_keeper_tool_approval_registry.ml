@@ -245,8 +245,8 @@ let test_pending_lists_open_waits_oldest_first () =
                   first.question;
                 check bool "the listing carries when it was asked" true
                   (first.asked_at > 0.);
-                check (float 0.0001) "the listing carries the wait's budget"
-                  0.2 first.timeout_sec
+                check (option (float 0.0001)) "the listing carries the wait's budget"
+                  (Some 0.2) first.timeout_sec
             | [] -> fail "expected a pending wait to describe")
         ])
 

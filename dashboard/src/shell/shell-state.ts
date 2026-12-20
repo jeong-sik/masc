@@ -1009,8 +1009,8 @@ export interface PendingApprovalItem {
   readonly question: string
   readonly because: string
   readonly askedAt: number | null
-  /** Seconds after `askedAt` at which the wait times out. */
-  readonly timeoutSec: number
+  /** Seconds after `askedAt` at which the wait times out, or null for durable waits with no wall-clock expiry. */
+  readonly timeoutSec: number | null
   readonly workspaceId: string
   readonly revision: string
   /** Whether the server pushes this wait to the browsers of the operator's

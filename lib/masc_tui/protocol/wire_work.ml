@@ -2299,7 +2299,7 @@ type held_tool_approval = {
   question : string;
   because : string option;
   asked_at : float;
-  timeout_sec : float;
+  timeout_sec : float option;
 }
 
 type tool_approval_decision =
@@ -2483,7 +2483,11 @@ let decode_tool_approval_row
   let* tool = require_nonblank_approval_field "tool" row.tool in
   let* asked_at = require_approval_seconds ~non_negative:false "askedAt" row.asked_at in
   let* timeout_sec =
-    require_approval_seconds ~non_negative:true "timeoutSec" row.timeout_sec
+    match row.timeout_sec with
+    | None -> Ok None
+    | Some secs ->
+      Result.map Option.some
+        (require_approval_seconds ~non_negative:true "timeoutSec" secs)
   in
   Ok
     {

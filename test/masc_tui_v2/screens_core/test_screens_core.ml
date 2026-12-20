@@ -354,7 +354,7 @@ let populated_model ~cols ~rows ~lang =
         question = "Allow git_push?";
         because = None;
         asked_at = now_unix -. 30.0;
-        timeout_sec = 300.0;
+        timeout_sec = Some 300.0;
       };
     ]
   in
@@ -1916,7 +1916,7 @@ let test_attention_reserves_an_approval_strip () =
         "Allow executing long cross-repo verification pipeline for Living Memory and Runtime Failover MCP checks?";
       because = None;
       asked_at = 1763701100.0;
-      timeout_sec = 300.0;
+      timeout_sec = Some 300.0;
     }
   in
   List.iter

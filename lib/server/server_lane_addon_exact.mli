@@ -5,10 +5,11 @@
     slot as a flow of its one candidate, a CLI slot as a one-shot official
     client, and an answer that does not match the schema advances to the next
     slot. A full slot gives its turn to the next slot with a free seat. HTTP
-    preserves each user/assistant role. A one-shot CLI accepts user-only
-    requests; an assistant turn is reported as a configuration refusal
-    without starting a CLI process. A future event can retry through a newly
-    configured HTTP slot, with the original history.
+    preserves each user/assistant role and ordered images. Only HTTP
+    targets advertising image input can take pictures. The one-shot CLI
+    requires text-only user turns. A lane with no usable target reports a
+    configuration refusal. A future event can retry the original request
+    through a newly configured target.
 
     How the call ends:
     - a slot's answer matches the schema: [answered];
@@ -33,8 +34,8 @@
     for its size is left out of the walk, as long as its id and target are
     the ones that refused. A change outside those two -- the lane's output
     limit or thinking, a credential, a limit the provider raised -- reaches
-    that slot once no slot waits. With no slot waiting, every slot is sent
-    the request (RFC-exact-request-skips-a-slot-that-refused-its-input 3.2
+    that slot once no slot waits. With no slot waiting, each usable slot
+    is eligible (RFC-exact-request-skips-a-slot-that-refused-its-input 3.2
     and 9 D1). *)
 
 val runner : base_path:string -> Lane_addon_exact.runner

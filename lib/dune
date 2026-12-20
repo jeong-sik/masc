@@ -155,6 +155,7 @@
   keeper_chat_store_audio_clip
   keeper_chat_store_turn_transcript
   keeper_runtime_trust_snapshot_core
+  graphql_execution
   graphql_runtime_observables
   graphql_rocq
   graphql_patchbay)

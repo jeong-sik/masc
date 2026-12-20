@@ -307,7 +307,71 @@ let test_introspection_meta_validation () =
         (info |> member "ofType" |> member "name" |> to_string)
     end)
 
-(* 3. GraphQL October 2021 §6.1.2 runtime variable coercion *)
+let test_operation_execution () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  let run ?variables_json ?operation_name query =
+    let response =
+      Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
+        ?variables_json ?operation_name ~query ()
+    in
+    let json = Yojson.Safe.from_string response.body in
+    if response.status <> `OK || member "errors" json <> `Null then
+      Alcotest.fail response.body;
+    member "data" json
+  in
+  let query =
+    {|query Read($check: Boolean!) {
+        name: __typename
+        ...Root
+      }
+      fragment Root on Query {
+        ... on Query {
+          missing: node(id: "invalid") @skip(if: $check) { __typename }
+          ...Nested
+        }
+      }
+      fragment Nested on Query { status: sandboxes @include(if: $check) { __typename } }
+      query Inspect {
+        ...Full
+        another: node(id: "invalid") { __typename }
+      }
+      fragment Full on Query {
+        mutations: __type(name: "Mutation") { name }
+        all: __schema { queryType { fields { name } } }
+      }|}
+  in
+  let read check =
+    run ~operation_name:"Read" ~variables_json:(`Assoc ["check", `Bool check]) query
+  in
+  let calls = ref 0 in
+  Masc.Graphql_sandboxes.For_testing.with_server_fleet_reader
+    (Some (fun ~base_path:_ -> incr calls; Masc.Graphql_sandboxes.Server_probe_pending))
+    (fun () ->
+       let first = read false in
+       Alcotest.(check string) "root typename" "Query" (member "name" first |> to_string);
+       Alcotest.(check bool) "first variable set" true
+         (List.mem_assoc "missing" (to_assoc first) && not (List.mem_assoc "status" (to_assoc first)));
+       let second = read true in
+       Alcotest.(check string) "same document with new variables" "SandboxFleetPending"
+         (second |> member "status" |> member "__typename" |> to_string);
+       Alcotest.(check bool) "skip follows request variables" false
+         (List.mem_assoc "missing" (to_assoc second));
+       ignore (read false);
+       Alcotest.(check int) "only included roots execute" 1 !calls);
+  let inspected = run ~operation_name:"Inspect" query in
+  Alcotest.(check string) "introspection in fragment sees mutations" "Mutation"
+    (inspected |> member "mutations" |> member "name" |> to_string);
+  let all =
+    inspected |> member "all" |> member "queryType" |> member "fields" |> to_list
+    |> List.map (fun field -> member "name" field |> to_string)
+  in
+  Alcotest.(check bool) "introspection sees unselected roots" true
+    (List.mem "planning" all && List.mem "sandboxes" all);
+  Alcotest.(check string) "mutation root stays configured" "Mutation"
+    (run "mutation { __typename }" |> member "__typename" |> to_string)
+
+(* 3. GraphQL October 2021 `6.1.2 runtime variable coercion *)
 let test_section_6_variable_coercion () =
   with_workspace @@ fun ~base_path:_ ~config ->
   let open Yojson.Safe.Util in
@@ -1498,6 +1562,8 @@ let () =
             test_section_5_validation_rules;
           Alcotest.test_case "introspection meta-type validation" `Quick
             test_introspection_meta_validation;
+          Alcotest.test_case "execution preserves operation names, fragments and directives"
+            `Quick test_operation_execution;
           Alcotest.test_case "section 6.1.2 variable coercion" `Quick
             test_section_6_variable_coercion;
           Alcotest.test_case "field_permissions introspection coverage" `Quick

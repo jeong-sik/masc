@@ -289,10 +289,15 @@ jobs:
       # receiver, installer and operator CLI tests pass? No workflow ran
       # addons/tests/test_radio_web.py, so a change that broke them merged
       # green (#60629). They run here, in a required job, only when the
-      # decision script says the pull request touches what they read; they
-      # need the standard library and Node, which the runner image carries
-      # (the aiohttp HTTP tests skip, as the test module says). A failure
-      # fails `changes`, and `type-check` is then skipped until a push fixes it.
+      # decision script says the pull request touches what they read. They
+      # need Node, which the runner image carries, and the Python packages in
+      # addons/tests/radio_ci_requirements.txt: without aiohttp the tests that
+      # serve the station and the receiver over HTTP skip, and those were the
+      # only proof of the receiver's page follow (#60904). A skip reads as a
+      # pass, so scripts/ci/run_tests_without_skips.py fails the step when a
+      # test skips, except the one named below: it needs ffmpeg, which the
+      # runner image does not carry. A failure fails `changes`, and
+      # `type-check` is then skipped until a push fixes it.
       - name: Check out the radio add-on and its scripts
         if: steps.filter.outputs.radio_web == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -302,13 +307,25 @@ jobs:
             addons
             scripts
 
+      # Wheels only, each pinned by hash, nothing resolved on the runner.
+      - name: Install the radio add-on's Python packages
+        if: steps.filter.outputs.radio_web == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/radio-venv"
+          "$RUNNER_TEMP/radio-venv/bin/python" -m pip install --quiet --disable-pip-version-check \
+            --no-deps --only-binary=:all: --require-hashes -r addons/tests/radio_ci_requirements.txt
+
       - name: Run the radio add-on web tests
         if: steps.filter.outputs.radio_web == 'true'
         shell: bash
         run: |
           set -euo pipefail
-          python3 -I addons/tests/test_radio_web.py -v
-          python3 -I addons/tests/test_radio_receiver_version.py -v
+          python="$RUNNER_TEMP/radio-venv/bin/python"
+          "$python" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_web.py \
+            --allow-skip MultiChannelWebReceiverTests.test_commercial_spot_uses_expressive_voice_jingle_and_ducked_bgm
+          "$python" -I scripts/ci/run_tests_without_skips.py addons/tests/test_radio_receiver_version.py
 
   select-ocaml-suites:
     if: github.event_name == 'pull_request'

@@ -83,13 +83,15 @@ ROCQ_COMPARED_RULESETS = "addons/trpg-table/rulesets/"
 # protocol module, loads the installer and the operator CLI from scripts/, and
 # runs the receiver's Node tests beside it (radio_player.test.cjs,
 # radio_report.test.cjs). test_radio_receiver_version.py checks the version
-# report a public receiver sends. No other workflow runs them (#60629), so a
-# change to any of these, or to the workflow or this script, runs them in
-# `changes`.
+# report a public receiver sends and the page a receiver follows. The Python
+# packages they install come from addons/tests/radio_ci_requirements.txt. No
+# other workflow runs them (#60629), so a change to any of these, or to the
+# workflow or this script, runs them in `changes`.
 RADIO_PACKAGE = "addons/radio/"
 RADIO_TESTS = ("addons/tests/test_radio_web.py", "addons/tests/test_radio_receiver_version.py")
 RADIO_TEST_FIXTURES = "addons/tests/radio_"
-RADIO_READ = ("addons/protocol.py", "scripts/install-radio.py", "scripts/radio-ctl.py")
+RADIO_READ = ("addons/protocol.py", "scripts/install-radio.py", "scripts/radio-ctl.py",
+              "scripts/ci/run_tests_without_skips.py")
 
 
 @dataclass(frozen=True, slots=True)

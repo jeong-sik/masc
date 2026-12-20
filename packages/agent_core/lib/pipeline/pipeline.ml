@@ -17,7 +17,7 @@ let safe_publish bus event = Pipeline_common.safe_publish ~log:_log bus event
 
 open Result_syntax
 
-type api_strategy =
+type api_strategy = Pipeline_common.api_strategy =
   | Sync
   | Stream of
       { on_event : Types.sse_event -> unit
@@ -47,15 +47,6 @@ let stage_input = Pipeline_stage_prepare.stage_input
 let stage_parse = Pipeline_stage_prepare.stage_parse
 
 (* ── Stage 3: Route ──────────────────────────────────────── *)
-
-(** Sync dispatch via {!Llm_provider.Complete.complete}.  Routes all
-    provider kinds through the consolidated path so [on_request_end]
-    metrics fire and [Llm_transport.t] (set via [agent.options.transport])
-    handles CLI providers.  Streaming dispatch likewise goes through
-    {!Llm_provider.Complete.complete_stream}. *)
-let dispatch_sync = Pipeline_stage_route.dispatch_sync
-
-let dispatch_stream = Pipeline_stage_route.dispatch_stream
 
 let blocks_model_retry : Types.sse_event -> bool = function
   | Connected | Ping | MessageStart _ | PromptProgress _ | Timeout _ -> false
@@ -123,70 +114,38 @@ let stage_route
           Pipeline_stage_route.admit_provider_attempt before_provider_attempt binding
           |> Result.map opened)
     in
-    match api_strategy with
-    | Sync ->
-      Tracing.with_span
-        agent.options.tracer
-        { kind = Api_call
-        ; name = "create_message"
-        ; agent_name = agent.state.config.name
-        ; turn
-        ; extra = []
-        ; links = []
-        }
-        (fun tracer ->
-           let trace_context = Tracing.trace_context_headers tracer in
-           dispatch_sync
-             ~sw
-             ?clock
-             ~trace_context
-             ?on_provider_failure
-             ~on_reasoning_replay_exclusion
-             ?before_provider_attempt
-             ~provider_config
-             agent
-             prep)
-    | Stream { on_event; on_telemetry } ->
-      let capture_id = Option.map Raw_trace.active_run_id raw_trace_run in
-      Tracing.with_span
-        agent.options.tracer
-        { kind = Api_call
-        ; name = "create_message_stream"
-        ; agent_name = agent.state.config.name
-        ; turn
-        ; extra = []
-        ; links = []
-        }
-        (fun tracer ->
-           let trace_context = Tracing.trace_context_headers tracer in
-           let capabilities =
-             Provider_runtime_binding.capabilities_for_provider_config provider_config in
-           if not capabilities.supports_native_streaming then begin
-             (* The full original response must reach the observer before
-                stage_collect removes or recovers tool names. Its raw block
-                indices and pre-admission inventory own Keeper's occurrences. *)
-             dispatch_sync
-               ~sw ?clock ~trace_context ?on_provider_failure
-               ~on_reasoning_replay_exclusion ?before_provider_attempt ~provider_config agent prep
-             |> Llm_provider.Completion_outcome.map_result (Result.map (fun ((response, _) as sent) ->
-                  Llm_provider.Streaming.emit_synthetic_events response
-                    (Llm_provider.Complete_stream.emit_stream_event on_event);
-                  sent))
-           end else
-             dispatch_stream
-               ~sw
-               ?clock
-               ~provider_config
-               ~trace_context
-               agent
-               prep
-               ~on_event
-               ?capture_id
-               ?on_telemetry
-               ?on_provider_failure
-               ~on_reasoning_replay_exclusion
-               ?before_provider_attempt
-               ())
+    let name = match api_strategy with Sync -> "create_message" | Stream _ -> "create_message_stream" in
+    Tracing.with_span
+      agent.options.tracer
+      { kind = Api_call; name; agent_name = agent.state.config.name; turn; extra = []; links = [] }
+      (fun tracer ->
+         let trace_context = Tracing.trace_context_headers tracer in
+         let strategy, capture_id =
+           match api_strategy with
+           | Sync -> Sync, None
+           | Stream _ ->
+             let capabilities =
+               Provider_runtime_binding.capabilities_for_provider_config provider_config
+             in
+             if capabilities.supports_native_streaming then
+               api_strategy, Option.map Raw_trace.active_run_id raw_trace_run
+             else Sync, None
+         in
+         let outcome =
+           Pipeline_stage_route.dispatch ~sw ?clock ~strategy ?capture_id ~trace_context
+             ?on_provider_failure ~on_reasoning_replay_exclusion ?before_provider_attempt
+             ~provider_config agent prep
+         in
+         match api_strategy, strategy with
+         | Stream { on_event; _ }, Sync ->
+           (* Preserve raw block indices before stage_collect recovers tool names. *)
+           Llm_provider.Completion_outcome.map_result
+             (Result.map (fun ((response, _) as sent) ->
+                Llm_provider.Streaming.emit_synthetic_events response
+                  (Llm_provider.Complete_stream.emit_stream_event on_event);
+                sent))
+             outcome
+         | Sync, _ | Stream _, Stream _ -> outcome)
   in
   let dispatch ?on_retry_attempt provider prep strategy =
     Llm_provider.Completion_outcome.map_result

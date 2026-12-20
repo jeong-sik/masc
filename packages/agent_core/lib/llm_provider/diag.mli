@@ -42,6 +42,11 @@ val set_sink : (level -> ctx:string -> string -> unit) -> unit
     diagnostic producers. *)
 val with_sink : (level -> ctx:string -> string -> unit) -> (unit -> 'a) -> 'a
 
+(** Process-wide number of failed sink calls. A diagnostic cannot fail
+    the provider call that generated it. Reserved exceptions, including
+    cancellation, still propagate and do not count as a lost diagnostic. *)
+val delivery_failure_count : unit -> int
+
 (** Emit diagnostics at the given level.
     [ctx] is the module/subsystem name (e.g. "llm_provider"). *)
 val debug : string -> ('a, unit, string, unit) format4 -> 'a

@@ -330,6 +330,58 @@ let test_transient_ranks_like_the_persistent_like_path () =
     "the persistent index answers 1001 short terms like the transient one"
     (transient many_short) (persistent many_short)
 
+let first_int_ro path sql =
+  let db = Sqlite3.db_open ~mode:`READONLY path in
+  let value = ref None in
+  Fun.protect
+    ~finally:(fun () -> ignore (Sqlite3.db_close db : bool))
+    (fun () ->
+       let rc =
+         Sqlite3.exec
+           db
+           ~cb:(fun row _ ->
+             match row.(0) with
+             | Some text when Option.is_none !value -> value := Some (int_of_string text)
+             | Some _ | None -> ())
+           sql
+       in
+       if not (Sqlite3.Rc.is_success rc)
+       then Alcotest.failf "%s failed: %s" sql (Sqlite3.Rc.to_string rc);
+       !value)
+
+let test_persistent_db_private_mode_and_incremental_auto_vacuum () =
+  let dir = Filename.temp_dir "keeper-memory-search-priv-" "" in
+  Fun.protect ~finally:(fun () -> remove_tree dir) @@ fun () ->
+  let make_fact claim =
+    Masc.Keeper_memory_os_types.observed ~claim ~category:Masc.Keeper_memory_os_types.Fact ~now:1.0
+      ~origin:{ kind = Masc.Keeper_memory_os_types.Authored; trace_id = "" }
+  in
+  let keeper_id = "priv-index" in
+  let large_facts =
+    List.init 40 (fun i ->
+      make_fact (Printf.sprintf "fact-%02d %s" i (String.make 512 'x')))
+  in
+  (match Index.rank_persistent_for_facts ~keepers_dir:dir ~keeper_id ~query:"fact-00" large_facts with
+   | Ok hits -> Alcotest.(check (list int)) "initial rebuild finds target" [ 0 ] (List.map fst hits)
+   | Error error -> Alcotest.fail (Index.error_to_string error));
+  let path = Index.db_path ~keepers_dir:dir ~keeper_id in
+  Alcotest.(check int)
+    "persistent index created with mode 0600"
+    0o600
+    ((Unix.stat path).Unix.st_perm land 0o777);
+  Alcotest.(check (option int))
+    "persistent index enables auto_vacuum=INCREMENTAL (2)"
+    (Some 2)
+    (first_int_ro path "PRAGMA auto_vacuum");
+  let small_facts = [ make_fact "compact replacement entry" ] in
+  (match Index.rank_persistent_for_facts ~keepers_dir:dir ~keeper_id ~query:"replacement" small_facts with
+   | Ok hits -> Alcotest.(check (list int)) "rebuild after shrink finds new fact" [ 0 ] (List.map fst hits)
+   | Error error -> Alcotest.fail (Index.error_to_string error));
+  Alcotest.(check (option int))
+    "incremental_vacuum reclaims freed pages after FTS rebuild"
+    (Some 0)
+    (first_int_ro path "PRAGMA freelist_count")
+
 let () =
   Alcotest.run "Keeper memory search index"
     ["multi-query", [Alcotest.test_case "one transient index answers each query" `Quick
@@ -343,7 +395,9 @@ let () =
       Alcotest.test_case "short-term rows are shared by later queries" `Quick
       test_short_term_rows_are_shared_by_later_queries;
       Alcotest.test_case "the transient and persistent indexes judge short terms alike" `Quick
-      test_transient_ranks_like_the_persistent_like_path];
+      test_transient_ranks_like_the_persistent_like_path;
+      Alcotest.test_case "persistent index uses mode 0600 and incremental auto_vacuum" `Quick
+      test_persistent_db_private_mode_and_incremental_auto_vacuum];
      "domain pool", [Alcotest.test_case "pooled and inline rankings agree" `Quick
       test_pool_and_inline_rank_the_same;
       Alcotest.test_case "row projection runs on the SQLite worker" `Quick

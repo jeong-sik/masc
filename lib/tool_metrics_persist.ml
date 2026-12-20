@@ -6,7 +6,41 @@ type hydrate_report = {
 }
 
 open Result.Syntax
-let reset_for_testing = Tool_metrics_store.reset_for_testing
+let maintenance_interval_s = Masc_time_constants.day
+
+type maintenance_state = {
+  base_path : string;
+  retention_days : int;
+  last_run_at : float;
+  in_flight : bool;
+}
+
+let maintenance_state : maintenance_state option Atomic.t = Atomic.make None
+
+let reset_for_testing () =
+  Atomic.set maintenance_state None;
+  Tool_metrics_store.reset_for_testing ()
+
+let record_hydrated ~base_path ~retention_days ~now =
+  if retention_days <= 0
+  then Atomic.set maintenance_state None
+  else
+    Atomic.set
+      maintenance_state
+      (Some { base_path; retention_days; last_run_at = now; in_flight = false })
+
+let rec claim_due_maintenance ~base_path ~now =
+  match Atomic.get maintenance_state with
+  | Some state as current
+    when String.equal state.base_path base_path
+         && state.retention_days > 0
+         && not state.in_flight
+         && now -. state.last_run_at >= maintenance_interval_s ->
+    let claimed = Some { state with in_flight = true } in
+    if Atomic.compare_and_set maintenance_state current claimed
+    then Some (state, claimed)
+    else claim_due_maintenance ~base_path ~now
+  | Some _ | None -> None
 
 let sample_of_row (row : Tool_metrics_store.row) =
   let disposition =
@@ -26,11 +60,61 @@ let sample_of_row (row : Tool_metrics_store.row) =
 let announce_written ~base_path =
   Dashboard_observation_commit.written ~base_path ~scope:`Workspace `Tool_metrics
 
+let maybe_run_maintenance ~base_path ~now =
+  match claim_due_maintenance ~base_path ~now with
+  | None -> ()
+  | Some (state, claimed) ->
+    let finish ~advance_last_run_at =
+      let next =
+        if advance_last_run_at
+        then { state with last_run_at = now; in_flight = false }
+        else { state with in_flight = false }
+      in
+      ignore (Atomic.compare_and_set maintenance_state claimed (Some next) : bool)
+    in
+    let masc_root = Common.masc_dir_from_base_path ~base_path in
+    let advance_last_run_at = ref true in
+    let result =
+      Fun.protect
+        ~finally:(fun () -> finish ~advance_last_run_at:!advance_last_run_at)
+        (fun () ->
+           try
+             Ok
+               (Fun.protect
+                  ~finally:(fun () -> announce_written ~base_path)
+                  (fun () ->
+                     Domain_pool_ref.submit_io_or_inline
+                       ~name:"tool_metrics_persist_maintenance"
+                       (fun () ->
+                          Tool_metrics_store.prune
+                            ~masc_root
+                            ~retention_days:state.retention_days)))
+           with
+           | Eio.Cancel.Cancelled _ as exn ->
+             advance_last_run_at := false;
+             raise exn
+           | exn -> Error (Printexc.to_string exn))
+    in
+    (match result with
+     | Ok (Ok pruned_records) ->
+       Log.Metrics.info
+         "tool_metrics_persist: periodic maintenance pruned=%d record(s)"
+         pruned_records
+     | Ok (Error error) ->
+       Log.Metrics.warn
+         "tool_metrics_persist: periodic maintenance failed: %s"
+         error
+     | Error error ->
+       Log.Metrics.warn
+         "tool_metrics_persist: periodic maintenance crashed: %s"
+         error)
+
 let enqueue ~base_path ?caller (result : Tool_result.result) =
   let masc_root = Common.masc_dir_from_base_path ~base_path in
+  let now = Time_compat.now () in
   let row : Tool_metrics_store.row =
     { record_id = Random_id.uuid_v7 ()
-    ; ts = Time_compat.now ()
+    ; ts = now
     ; tool_name = Tool_result.tool_name result
     ; disposition = Tool_result.string_of_disposition result
     ; duration_ms = Tool_result.duration_ms result
@@ -50,7 +134,7 @@ let enqueue ~base_path ?caller (result : Tool_result.result) =
   (* An SQLite I/O failure can follow a visible commit. A read invalidation
      conveys no invented success and must not replace the write outcome. *)
   match result with
-  | Ok () -> ()
+  | Ok () -> maybe_run_maintenance ~base_path ~now
   | Error error ->
     Otel_metric_store.inc_counter
       Otel_metric_store.metric_tool_metrics_persist_dropped
@@ -62,6 +146,7 @@ let hydrate ~base_path ~retention_days =
   let pruned = Fun.protect ~finally:(fun () -> announce_written ~base_path)
       (fun () -> Tool_metrics_store.prune ~masc_root ~retention_days) in
   let* pruned_records = pruned in
+  record_hydrated ~base_path ~retention_days ~now:(Time_compat.now ());
   Tool_metrics.replace_samples (fun add ->
     let* loaded_records =
       Tool_metrics_store.iter_all ~masc_root ~f:(fun row ->
@@ -70,3 +155,8 @@ let hydrate ~base_path ~retention_days =
         Ok ())
     in
     Ok { loaded_records; pruned_records })
+
+module For_testing = struct
+  let maintenance_interval_s = maintenance_interval_s
+  let maybe_run_maintenance = maybe_run_maintenance
+end

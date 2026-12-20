@@ -191,6 +191,26 @@ CREATE TABLE IF NOT EXISTS tool_metric_callers (
 
 let busy_timeout_ms = 5000
 let busy_timeout_sql = Printf.sprintf "PRAGMA busy_timeout=%d" busy_timeout_ms
+let incremental_vacuum_pages = 1024
+let post_prune_maintenance_sql =
+  [ "incremental vacuum"
+  , Printf.sprintf "PRAGMA incremental_vacuum(%d)" incremental_vacuum_pages
+  ; "optimize query planner statistics", "PRAGMA optimize"
+  ; "passive WAL checkpoint", "PRAGMA wal_checkpoint(PASSIVE)"
+  ]
+
+let run_post_prune_maintenance db =
+  List.iter
+    (fun (operation, sql) ->
+       match exec db ~operation sql with
+       | Ok () -> ()
+       | Error err ->
+         Log.Metrics.debug
+           "tool_metrics_store: post-prune maintenance skipped (%s): %s"
+           operation
+           err)
+    post_prune_maintenance_sql
+
 let tuning_pragmas_sql =
   [ "set cache size", "PRAGMA cache_size=-65536"
   ; "set mmap size", "PRAGMA mmap_size=268435456"
@@ -200,7 +220,13 @@ let tuning_pragmas_sql =
 let apply_tuning_pragmas db =
   List.iter
     (fun (operation, sql) ->
-       ignore (exec db ~operation sql : (unit, string) result))
+       match exec db ~operation sql with
+       | Ok () -> ()
+       | Error err ->
+         Log.Metrics.warn
+           "tool_metrics_store: tuning pragma skipped (%s): %s"
+           operation
+           err)
     tuning_pragmas_sql
 
 (* The writer sets this journal and the series readers open with it. *)
@@ -209,6 +235,16 @@ let sqlite_journal = Sqlite_file.Wal
 (* The journal mode decides how the series readers open
    this file (#36195). *)
 let configure db =
+  let* () = exec db ~operation:"set busy timeout" busy_timeout_sql in
+  (* auto_vacuum must be set before the first table is created so SQLite
+     persists INCREMENTAL (2) in the header; on an already populated database
+     this pragma is a silent no-op. *)
+  let* () =
+    exec
+      db
+      ~operation:"set auto_vacuum incremental"
+      "PRAGMA auto_vacuum=INCREMENTAL"
+  in
   match Sqlite_file.set_journal db sqlite_journal with
   | Error error -> Error (Sqlite_file.journal_error_to_string error)
   | Ok () ->
@@ -221,8 +257,7 @@ let configure db =
     if synchronous <> 1
     then Error "SQLite synchronous mode is not NORMAL"
     else
-      let* () = exec db ~operation:"set busy timeout" busy_timeout_sql in
-      apply_tuning_pragmas db;
+      let () = apply_tuning_pragmas db in
       let* () = exec db ~operation:"create tool metric table" schema_sql in
       let* () =
         exec
@@ -310,13 +345,23 @@ let prepare_store_statements db =
     finalize_quietly insert_event_stmt;
     err
 
+let ensure_private_file path =
+  match
+    Unix.openfile
+      path
+      [ Unix.O_CREAT; Unix.O_EXCL; Unix.O_WRONLY; Unix.O_CLOEXEC ]
+      0o600
+  with
+  | fd -> Unix.close fd
+  | exception Unix.Unix_error (Unix.EEXIST, _, _) -> ()
+
 let open_store ~masc_root ~selected =
   let path = database_path ~masc_root in
   try
     if Option.is_none selected then Fs_compat.mkdir_p (Filename.dirname path);
     let* opened_as = File.path_for_open ~path selected in
-    let mode = Option.map (fun _ -> `NO_CREATE) selected in
-    let db = Sqlite3.db_open ?mode opened_as in
+    if Option.is_none selected then ensure_private_file opened_as;
+    let db = Sqlite3.db_open ~mode:`NO_CREATE opened_as in
     let fail error =
       ignore (close_db db : bool);
       Error error
@@ -549,28 +594,32 @@ let prune ~masc_root ~retention_days =
           let* () = expect_done store.db statement ~operation in
           Ok (Sqlite3.changes store.db))
       in
-      in_transaction store.db ~operation:"prune tool metrics" (fun () ->
-        let* _sizes =
+      let* pruned =
+        in_transaction store.db ~operation:"prune tool metrics" (fun () ->
+          let* _sizes =
+            delete
+              ~operation:"prune tool metric result sizes"
+              "DELETE FROM tool_metric_result_sizes WHERE record_id IN \
+               (SELECT record_id FROM tool_metric_events WHERE ts < ?1)"
+          in
+          let* _classes =
+            delete
+              ~operation:"prune tool metric failure classes"
+              "DELETE FROM tool_metric_failure_classes WHERE record_id IN \
+               (SELECT record_id FROM tool_metric_events WHERE ts < ?1)"
+          in
+          let* _callers =
+            delete
+              ~operation:"prune tool metric callers"
+              "DELETE FROM tool_metric_callers WHERE record_id IN \
+               (SELECT record_id FROM tool_metric_events WHERE ts < ?1)"
+          in
           delete
-            ~operation:"prune tool metric result sizes"
-            "DELETE FROM tool_metric_result_sizes WHERE record_id IN \
-             (SELECT record_id FROM tool_metric_events WHERE ts < ?1)"
-        in
-        let* _classes =
-          delete
-            ~operation:"prune tool metric failure classes"
-            "DELETE FROM tool_metric_failure_classes WHERE record_id IN \
-             (SELECT record_id FROM tool_metric_events WHERE ts < ?1)"
-        in
-        let* _callers =
-          delete
-            ~operation:"prune tool metric callers"
-            "DELETE FROM tool_metric_callers WHERE record_id IN \
-             (SELECT record_id FROM tool_metric_events WHERE ts < ?1)"
-        in
-        delete
-          ~operation:"prune tool metrics"
-          "DELETE FROM tool_metric_events WHERE ts < ?1"))
+            ~operation:"prune tool metrics"
+            "DELETE FROM tool_metric_events WHERE ts < ?1")
+      in
+      run_post_prune_maintenance store.db;
+      Ok pruned)
 
 let row_of_statement statement =
   { record_id = Sqlite3.column_text statement 0

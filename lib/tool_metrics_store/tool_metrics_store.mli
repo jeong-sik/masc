@@ -32,6 +32,9 @@ val insert :
     {!Tool_metrics_series.add} refuses a sample that breaks that. It returns
     [Error] for a negative [result_bytes]. *)
 val prune : masc_root:string -> retention_days:int -> (int, string) result
+(** Delete rows older than [retention_days] (when [retention_days > 0]) and,
+    after committing, run best-effort bounded [PRAGMA incremental_vacuum],
+    [PRAGMA optimize], and [PRAGMA wal_checkpoint(PASSIVE)]. *)
 
 val iter_all :
   masc_root:string ->

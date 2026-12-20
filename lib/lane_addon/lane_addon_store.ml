@@ -1061,8 +1061,6 @@ let read_startup_tool_request ~owner_uid held name =
       let input = Unix.in_channel_of_descr copy in
       let json = Fun.protect ~finally:(fun () -> close_in input)
         (fun () -> Yojson.Safe.from_channel input) in
-      Unix.fsync file;
-      Unix.fsync parent;
       Ok json)) |> owned_result in
   result
 let inspect_staged_tool_request ~owner_uid held name =
@@ -1175,14 +1173,26 @@ let move_into_archive t ~source ~target =
 (* Unlinks a request body.
    Remove one settled original's body, or find it gone. An unlink may have
    happened before its directory sync failed, so a body already gone still
-   syncs its first surviving parent. *)
+   syncs its first surviving parent. Empty scope directories are removed with
+   [rmdir] (never recursively) so settled scopes do not accumulate. *)
+let remove_empty_directory directory =
+  try
+    Unix.rmdir directory;
+    true
+  with
+  | Unix.Unix_error ((Unix.ENOTEMPTY | Unix.ENOENT | Unix.EEXIST), _, _) -> false
 let remove_settled_body t ~source =
   let source = Filename.concat t.root source in
-  let sync () = sync_existing_parent ~sync_parent:sync_parent_directory (Filename.dirname source) in
+  let scope_dir = Filename.dirname source in
+  let finish () =
+    if remove_empty_directory scope_dir then
+      forget_synced_directory_tree t scope_dir;
+    sync_existing_parent ~sync_parent:sync_parent_directory scope_dir
+  in
   match Unix.lstat source with
-  | stat when owned_regular_file stat -> Unix.unlink source; sync (); Ok ()
+  | stat when owned_regular_file stat -> Unix.unlink source; finish (); Ok ()
   | _ -> Error ("an original request body to settle is not a regular file this process owns: " ^ source)
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> sync (); Ok ()
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> finish (); Ok ()
 let settle_tool_request t ~scope ~date ~request_id ~request_digest ~check_record =
   let* () = settled_day date in
   let* outcome = with_tool_request_settlement_barrier t (fun () ->
@@ -1475,6 +1485,46 @@ let tool_request_body_inventory_all t =
       Ok result) |> owned_result in
     let* result = result in
     match result with None -> Ok [] | Some value -> Ok value)
+
+let prune_empty_tool_request_body_scopes t =
+  inventory_blocking ~label:"addon-prune-empty-body-scopes" (fun () ->
+    let directory = Filename.concat t.root tool_request_bodies_directory in
+    match Unix.lstat directory with
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok 0
+    | { Unix.st_kind = (Unix.S_REG | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK); _ } ->
+      Error ("original request body directory is not a directory: " ^ directory)
+    | { Unix.st_kind = Unix.S_DIR; _ } ->
+      let owner_uid = Unix.geteuid () in
+      let entries =
+        Sys.readdir directory
+        |> Array.to_list
+        |> List.filter String_util.is_lowercase_sha256_hex
+        |> List.sort String.compare
+      in
+      let removed_count = ref 0 in
+      let result =
+        List.fold_left
+          (fun acc scope_directory ->
+             let* () = acc in
+             let path = Filename.concat directory scope_directory in
+             with_tool_request_owner_directory_serialization t ~directory_name:scope_directory
+               (fun () ->
+                  match Unix.lstat path with
+                  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
+                  | { Unix.st_kind = Unix.S_DIR; st_uid; _ } when st_uid = owner_uid ->
+                    if remove_empty_directory path then (
+                      forget_synced_directory_tree t path;
+                      Stdlib.incr removed_count);
+                    Ok ()
+                  | { Unix.st_kind = (Unix.S_DIR | S_REG | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK); _ } ->
+                    Ok ()))
+          (Ok ())
+          entries
+      in
+      if !removed_count > 0 then
+        sync_existing_parent ~sync_parent:sync_parent_directory directory;
+      let* () = result in
+      Ok !removed_count)
 
 let host_result_directory ~instance_id = Filename.concat "host-results" (digest instance_id)
 let host_result_path ~instance_id ~request_id =

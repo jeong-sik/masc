@@ -13,6 +13,7 @@
   masc.config
   masc.tool_types
   masc_core
+  masc_log
   masc.sqlite_file
   threads
   unix

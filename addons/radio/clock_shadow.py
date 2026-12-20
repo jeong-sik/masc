@@ -116,6 +116,9 @@ class ClockShadow:
     def observing(self, air: AirEngine, channel: str, now: float) -> Iterator[None]:
         """Own the question until the channel finishes, fails or is cancelled."""
         self.between(air, channel, now)
+        # Consume the last observation. Only a successful end read can
+        # establish a new baseline, including an observed silent channel.
+        self._after.pop(channel, None)
         try:
             yield
         except (Exception, asyncio.CancelledError) as exc:

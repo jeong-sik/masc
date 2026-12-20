@@ -157,6 +157,49 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick()
         self.assertIn("model", (await self.lines())[-1])
 
+    async def queue_after_silence(self):
+        await self.air.tick()
+        await self.air.shadow.settled()
+        self.assertIsNone(self.store.current_segment("main"))
+        self.now += 1
+        track = self.store.upsert_track(track_id="ABCDEFGHIJK", source=TrackSource.YOUTUBE,
+                                        artist="하늘", title="먼 바다", seconds=221)
+        song = self.store.enqueue_segment(channel="main", kind=SegmentKind.TRACK, speaker="host-a",
+                                          track_id=track["id"], duration=221, now=self.now)
+        return song
+
+    async def test_partial_clock_start_is_not_reported_as_a_tool_between_ticks(self):
+        song = await self.queue_after_silence()
+        with patch.object(self.air, "_queued_start", side_effect=LookupError("after start")):
+            with self.assertRaisesRegex(LookupError, "after start"):
+                await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["id"], song["id"])
+        self.now += 1
+        await self.air.tick()
+        rows = await self.lines()
+        self.assertTrue(any(row.get("state_error") == "LookupError" for row in rows))
+        self.assertFalse(any("between_ticks" in row for row in rows))
+        self.assertEqual(rows[-1]["python"], "continue")
+
+    async def test_failed_end_observation_cannot_leave_a_stale_baseline(self):
+        shadow = self.air.shadow
+        await self.queue_after_silence()
+        seen = shadow._see
+
+        def fail_at_end(channel, segment):
+            if channel == "main" and segment is not None:
+                raise LookupError("cannot observe the end")
+            seen(channel, segment)
+
+        with patch.object(shadow, "_see", fail_at_end):
+            await self.air.tick()
+        self.assertIsNotNone(self.store.current_segment("main"))
+        self.now += 1
+        await self.air.tick()
+        rows = await self.lines()
+        self.assertTrue(any(row.get("step") == "record" for row in rows))
+        self.assertFalse(any("between_ticks" in row for row in rows))
+
     async def test_cancelling_a_tick_does_not_publish_an_unobserved_choice(self):
         shadow = self.air.shadow
         entered = asyncio.Event()

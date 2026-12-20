@@ -811,9 +811,21 @@ let handle_tool_execute_typed
            [~sandbox] — handing the effect-built IR to the box unchanged ran
            the real call and reported its exit as an observation. *)
         let host_keeper_root = Keeper_sandbox.host_root_abs_of_meta ~config meta in
+        let container_keeper_root = Keeper_sandbox.container_root meta.name in
         let keeper_host_extra_roots = function
           | Masc_exec.Sandbox_target.Host
           | Masc_exec.Sandbox_target.Docker _ -> [ host_keeper_root ]
+          | Masc_exec.Sandbox_target.Micro_vm _
+          | Masc_exec.Sandbox_target.Ssh _
+          | Masc_exec.Sandbox_target.Delegated _ -> []
+        in
+        let keeper_host_mount_aliases = function
+          | Masc_exec.Sandbox_target.Docker _ ->
+            [ { Exec_policy.Paths.container_root = container_keeper_root
+              ; host_root = host_keeper_root
+              }
+            ]
+          | Masc_exec.Sandbox_target.Host
           | Masc_exec.Sandbox_target.Micro_vm _
           | Masc_exec.Sandbox_target.Ssh _
           | Masc_exec.Sandbox_target.Delegated _ -> []
@@ -840,6 +852,7 @@ let handle_tool_execute_typed
                   let prior_receipt_count = List.length (current_shim_receipts ()) in
                   let result = Keeper_tooling.Execute_shell_ir.dispatch
                     ~host_extra_roots:(keeper_host_extra_roots sandbox)
+                    ~host_mount_aliases:(keeper_host_mount_aliases sandbox)
                     ~workdir:cwd
                     ~sandbox
                     ~timeout_sec
@@ -1099,6 +1112,7 @@ let handle_tool_execute_typed
           let dispatch_unboxed () =
             Keeper_tooling.Execute_shell_ir.dispatch
               ~host_extra_roots:(keeper_host_extra_roots dispatch_sandbox)
+              ~host_mount_aliases:(keeper_host_mount_aliases dispatch_sandbox)
               ~workdir:cwd
               ~sandbox:dispatch_sandbox
               ~timeout_sec

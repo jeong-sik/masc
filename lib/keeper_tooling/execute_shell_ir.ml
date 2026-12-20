@@ -51,7 +51,14 @@ let extra_roots_of_sandbox = function
   | Ssh { endpoint; _ } -> endpoint.workspace_root :: endpoint.allowed_paths
 ;;
 
-let validate_paths ?requires_existing_dir ?sandbox ?(host_extra_roots = []) ~workdir ir =
+let validate_paths
+      ?requires_existing_dir
+      ?sandbox
+      ?(host_extra_roots = [])
+      ?(host_mount_aliases = [])
+      ~workdir
+      ir
+  =
   let requires_existing_dir =
     match requires_existing_dir, sandbox with
     | Some req, _ -> req
@@ -67,11 +74,12 @@ let validate_paths ?requires_existing_dir ?sandbox ?(host_extra_roots = []) ~wor
     ~requires_existing_dir
     ~workdir
     ~host_extra_roots
+    ~host_mount_aliases
     ~extra_roots
     ir
 ;;
 
-let admit ~allow_pipes ~host_extra_roots ~workdir ~sandbox ir =
+let admit ~allow_pipes ~host_extra_roots ~host_mount_aliases ~workdir ~sandbox ir =
   let gate_verdict =
     Shell_gate.gate_typed
       ~ir
@@ -84,7 +92,14 @@ let admit ~allow_pipes ~host_extra_roots ~workdir ~sandbox ir =
   | Shell_gate.Cannot_parse { reason } -> Error (Cannot_parse reason)
   | Shell_gate.Too_complex { reason } -> Error (Too_complex reason)
   | Shell_gate.Allow _context ->
-    (match validate_paths ~sandbox ~host_extra_roots ~workdir ir with
+    (match
+       validate_paths
+         ~sandbox
+         ~host_extra_roots
+         ~host_mount_aliases
+         ~workdir
+         ir
+     with
      | Error error -> Error (Path_reject error)
      | Ok () -> Ok ())
 ;;
@@ -98,6 +113,7 @@ let admit ~allow_pipes ~host_extra_roots ~workdir ~sandbox ir =
 let dispatch
       ?(allow_pipes = true)
       ?(host_extra_roots = [])
+      ?(host_mount_aliases = [])
       ~workdir
       ~sandbox
       ?base_host_env
@@ -107,7 +123,7 @@ let dispatch
   =
   match
     Systhread_host.run ~label:"execute-shell-admission" (fun () ->
-      admit ~allow_pipes ~host_extra_roots ~workdir ~sandbox ir)
+      admit ~allow_pipes ~host_extra_roots ~host_mount_aliases ~workdir ~sandbox ir)
   with
   | Error _ as error -> error
   | Ok () ->

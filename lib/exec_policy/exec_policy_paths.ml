@@ -56,12 +56,66 @@ let extra_root_path ?workdir ~extra_roots path =
 let is_within_extra_root ?workdir ~extra_roots path =
   Option.is_some (extra_root_path ?workdir ~extra_roots path)
 
+type host_mount_alias =
+  { container_root : string
+  ; host_root : string
+  }
+
+let project_host_mount_alias (alias : host_mount_alias) path =
+  let raw_container = String.trim alias.container_root in
+  let raw_host = String.trim alias.host_root in
+  if
+    Filename.is_relative path
+    || String.equal raw_container ""
+    || Filename.is_relative raw_container
+    || String.equal raw_host ""
+    || Filename.is_relative raw_host
+  then None
+  else
+    let container_root = Masc_exec.Path_scope.lexical_normalize_abs raw_container in
+    let host_root = Masc_exec.Path_scope.lexical_normalize_abs raw_host in
+    if String.equal container_root "/" || String.equal host_root "/"
+    then None
+    else
+      let lexical = Masc_exec.Path_scope.lexical_normalize_abs path in
+      if String.equal lexical container_root
+      then Some host_root
+      else if String.starts_with ~prefix:(container_root ^ "/") lexical
+      then (
+        let prefix_len = String.length container_root + 1 in
+        let suffix =
+          String.sub lexical prefix_len (String.length lexical - prefix_len)
+        in
+        Some (Filename.concat host_root suffix))
+      else None
+
+let project_host_mount_aliases ~aliases path =
+  match aliases with
+  | [] -> path
+  | _ :: _ ->
+    let rec find = function
+      | [] -> path
+      | alias :: rest ->
+        (match project_host_mount_alias alias path with
+         | Some projected -> projected
+         | None -> find rest)
+    in
+    find aliases
+
 (** Path allowlist. When workdir is set, restrict to workdir + /tmp only.
     When unset, allow /tmp, cwd subtree, and the documented sandbox workspace
     root from [Host_config.sandbox_workspace_root]. In both cases a path
-    within one of [extra_roots] is also allowed. *)
-let validate_path ?workdir ?(host_extra_roots = []) ~extra_roots path =
-  let resolved = resolve_path ?base_dir:workdir path in
+    within one of [host_extra_roots] (after {!project_host_mount_aliases}
+    and {!resolve_path}) or [extra_roots] (lexically) is also allowed. *)
+let validate_path
+      ?workdir
+      ?(host_extra_roots = [])
+      ?(host_mount_aliases = [])
+      ~extra_roots
+      path
+  =
+  let host_path = project_host_mount_aliases ~aliases:host_mount_aliases path in
+  let resolved = resolve_path ?base_dir:workdir host_path in
   let within_default_boundary =
     match workdir with
     | Some wd ->

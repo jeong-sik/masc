@@ -40,6 +40,7 @@ val validate_shell_ir_paths :
   ?requires_existing_dir:bool ->
   ?workdir:string ->
   ?host_extra_roots:string list ->
+  ?host_mount_aliases:Paths.host_mount_alias list ->
   extra_roots:string list ->
   Masc_exec.Shell_ir.t ->
   (unit, string) result
@@ -54,6 +55,10 @@ val validate_shell_ir_paths :
     application data and is never classified from command names, flag
     strings, or token shapes; unnameable operands (variables, globs,
     substitutions) are left to the box's existing authority.
+    [host_extra_roots] are additional host roots checked after symlink
+    resolution; [host_mount_aliases] project container-namespace paths under
+    a bind-mounted Keeper root into their host paths before validation,
+    symlink resolution, and existence checks.
     [extra_roots] widens the boundary for every destination named above by
     roots declared for the machine the command runs on (an ssh endpoint's
     [allowed_paths], compared lexically); pass [[]] for the default boundary.

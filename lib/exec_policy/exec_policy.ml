@@ -263,29 +263,34 @@ let validate_shell_ir_paths
       ?(requires_existing_dir = true)
       ?workdir
       ?(host_extra_roots = [])
+      ?(host_mount_aliases = [])
       ~extra_roots
       shell_ir
   =
   let validate_path_value ~requires_existing_dir value =
     if String.equal value "/dev/null"
     then Ok ()
-    else if not (validate_path ?workdir ~host_extra_roots ~extra_roots value)
-    then
-      Error
-        (Keeper_path_check_error.(
-           to_message
-             (Path_outside_whitelist
-                { path = value; for_keeper_command = true })))
-    else if requires_existing_dir && not (path_is_existing_dir ?workdir value)
-    then
-      Error
-        (Keeper_path_check_error.(
-           to_message
-             (Cwd_not_directory
-                { path = value
-                ; hint = existing_sibling_dirs_hint ?workdir value
-                })))
-    else Ok ()
+    else (
+      let host_value =
+        Paths.project_host_mount_aliases ~aliases:host_mount_aliases value
+      in
+      if not (validate_path ?workdir ~host_extra_roots ~extra_roots host_value)
+      then
+        Error
+          (Keeper_path_check_error.(
+             to_message
+               (Path_outside_whitelist
+                  { path = value; for_keeper_command = true })))
+      else if requires_existing_dir && not (path_is_existing_dir ?workdir host_value)
+      then
+        Error
+          (Keeper_path_check_error.(
+             to_message
+               (Cwd_not_directory
+                  { path = value
+                  ; hint = existing_sibling_dirs_hint ?workdir host_value
+                  })))
+      else Ok ())
   in
   let judge_operands () =
     Execute_script_paths.judge_operands

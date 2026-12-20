@@ -28,14 +28,34 @@ val extra_root_path :
     endpoint root": Execute's {!validate_path} and the remote keeper's file
     reads both ask it. *)
 
+type host_mount_alias =
+  { container_root : string
+  ; host_root : string
+  }
+(** A Docker bind mount mapping a Keeper's [container_root] (absolute path in
+    the container namespace) to its [host_root] (absolute path on this host). *)
+
+val project_host_mount_aliases :
+  aliases:host_mount_alias list -> string -> string
+(** If [path] is absolute and, after lexical normalization, equals or lies
+    below an alias's [container_root] (ignoring blank, relative, or ["/"]
+    roots on either side), rewrite that prefix to the alias's [host_root] so
+    host symlink resolution and existence checks inspect the real mounted
+    tree. Relative paths and non-matching paths are returned unchanged. *)
+
 val validate_path :
   ?workdir:string ->
   ?host_extra_roots:string list ->
+  ?host_mount_aliases:host_mount_alias list ->
   extra_roots:string list ->
   string ->
   bool
 (** Resolve symlinks and validate only objective cwd/host-sandbox containment.
     No caller identity or product metadata is accepted at this boundary.
+    [host_mount_aliases] project container-namespace absolute paths under a
+    bind-mounted Keeper root into their corresponding host paths before
+    {!resolve_path} runs, so host symlinks pointing outside the mount fail
+    closed.
     [host_extra_roots] are additional roots on this host, checked after
     {!resolve_path} so symlinks pointing outside them are rejected.
     [extra_roots] are further allowed roots on the machine the command runs

@@ -1399,6 +1399,13 @@ type DashboardShellStatus {
   version: String
 }
 
+enum DashboardToolBoundary {
+  INTERNAL_CORE
+  PUBLIC_MCP
+  SPAWNED_AGENT_MCP
+  LANE_ADDON_EXPORT
+}
+
 type DashboardToolCatalogUsage {
   visibleTotal: Int!
   visibleCalled: Int!
@@ -1417,13 +1424,6 @@ type DashboardToolDistribution {
   publicCount: Int!
   visible: Int!
   hidden: Int!
-}
-
-enum DashboardToolBoundary {
-  INTERNAL_CORE
-  PUBLIC_MCP
-  SPAWNED_AGENT_MCP
-  LANE_ADDON_EXPORT
 }
 
 type DashboardToolInventoryEntry {
@@ -2900,6 +2900,50 @@ type KeeperFailedTurns {
 type KeeperFailedTurnsKnownSince {
   keeper: String!
   knownSince: Float!
+}
+
+type KeeperForkSummaryRow {
+  forkId: String!
+  ticket: String!
+  sequence: String
+  kind: String!
+  phase: String!
+  result: String
+  taskId: String
+  installation: String
+  held: Boolean!
+  createdAt: Float!
+  settledAt: Float
+  joinedAt: Float
+  claimCount: Int!
+}
+
+enum KeeperForkView {
+  RECENT
+  OUTSTANDING
+}
+
+type KeeperForksFleetSnapshot {
+  sampledAt: Float!
+  totalOccupied: Int!
+  totalWaiting: Int!
+  totalAwaitingHandoff: Int!
+  totalHeldDestinations: Int!
+  keepers: [KeeperForksKeeperSummary!]!
+  degradedKeepers: [String!]!
+}
+
+type KeeperForksKeeperSummary {
+  keeper: String!
+  journal: String!
+  occupied: Int!
+  waiting: Int!
+  awaitingSnapshot: Int!
+  awaitingHandoff: Int!
+  heldDestinations: Int!
+  totalOutstanding: Int!
+  firstWaitingAt: Float
+  rows: [KeeperForkSummaryRow!]!
 }
 
 type KeeperGatewaySpendRow {
@@ -4915,6 +4959,58 @@ enum MemoryRetrievalHeatTier {
   NEVER_RETRIEVED
 }
 
+type MergedActivityConnection {
+  generatedAt: Float!
+  totalLoaded: Int!
+  edges: [MergedActivityEdge!]!
+  pageInfo: MergedActivityPageInfo!
+  sourceCounts: [MergedActivitySourceCount!]!
+  degradedSources: [String!]!
+}
+
+type MergedActivityEdge {
+  cursor: String!
+  node: MergedActivityEntry!
+}
+
+type MergedActivityEntry {
+  entryId: String!
+  source: MergedActivitySource!
+  severity: MergedActivitySeverity!
+  observedAt: Float!
+  keeper: String
+  title: String!
+  detailCode: String
+  correlationId: String
+  routeHref: String
+  fieldsJson: String!
+}
+
+type MergedActivityPageInfo {
+  hasNextPage: Boolean!
+  endCursor: String
+}
+
+enum MergedActivitySeverity {
+  DEBUG
+  INFO
+  WARN
+  ERROR
+}
+
+enum MergedActivitySource {
+  CONNECTOR
+  FORK_WALK
+  PATCHBAY_ADDON
+  HITL
+  SYSTEM_LOG
+}
+
+type MergedActivitySourceCount {
+  source: MergedActivitySource!
+  count: Int!
+}
+
 type ModelsMetrics {
   windowMinutes: Int!
   bucketMinutes: Int!
@@ -6333,102 +6429,6 @@ type PullsTokenRejected {
 
 type PullsTransportFailed {
   message: String!
-}
-
-enum MergedActivitySource {
-  CONNECTOR
-  FORK_WALK
-  PATCHBAY_ADDON
-  HITL
-  SYSTEM_LOG
-}
-
-enum MergedActivitySeverity {
-  DEBUG
-  INFO
-  WARN
-  ERROR
-}
-
-enum KeeperForkView {
-  RECENT
-  OUTSTANDING
-}
-
-type MergedActivityEntry {
-  entryId: String!
-  source: MergedActivitySource!
-  severity: MergedActivitySeverity!
-  observedAt: Float!
-  keeper: String
-  title: String!
-  detailCode: String
-  correlationId: String
-  routeHref: String
-  fieldsJson: String!
-}
-
-type MergedActivityEdge {
-  cursor: String!
-  node: MergedActivityEntry!
-}
-
-type MergedActivityPageInfo {
-  hasNextPage: Boolean!
-  endCursor: String
-}
-
-type MergedActivitySourceCount {
-  source: MergedActivitySource!
-  count: Int!
-}
-
-type MergedActivityConnection {
-  generatedAt: Float!
-  totalLoaded: Int!
-  edges: [MergedActivityEdge!]!
-  pageInfo: MergedActivityPageInfo!
-  sourceCounts: [MergedActivitySourceCount!]!
-  degradedSources: [String!]!
-}
-
-type KeeperForkSummaryRow {
-  forkId: String!
-  ticket: String!
-  sequence: String
-  kind: String!
-  phase: String!
-  result: String
-  taskId: String
-  installation: String
-  held: Boolean!
-  createdAt: Float!
-  settledAt: Float
-  joinedAt: Float
-  claimCount: Int!
-}
-
-type KeeperForksKeeperSummary {
-  keeper: String!
-  journal: String!
-  occupied: Int!
-  waiting: Int!
-  awaitingSnapshot: Int!
-  awaitingHandoff: Int!
-  heldDestinations: Int!
-  totalOutstanding: Int!
-  firstWaitingAt: Float
-  rows: [KeeperForkSummaryRow!]!
-}
-
-type KeeperForksFleetSnapshot {
-  sampledAt: Float!
-  totalOccupied: Int!
-  totalWaiting: Int!
-  totalAwaitingHandoff: Int!
-  totalHeldDestinations: Int!
-  keepers: [KeeperForksKeeperSummary!]!
-  degradedKeepers: [String!]!
 }
 
 type Query {

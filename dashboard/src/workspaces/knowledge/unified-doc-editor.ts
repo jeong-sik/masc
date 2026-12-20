@@ -1773,7 +1773,7 @@ export function ArtifactDraftEditor({
                     <div className="kn-draft-block-head">
                       <div className="kn-row-meta">
                         <span className="kn-badge">${blockKindLabel(block.body)}</span>
-                        <${KeeperBadge} id=${block.edited_by} size="sm" />
+                        <${KeeperBadge} id=${block.edited_by} />
                         <span className="mono tnum">r${block.rev}</span>
                         <span>${formatRelativeTime(block.edited_at)}</span>
                       </div>
@@ -1895,7 +1895,7 @@ export function ArtifactDraftEditor({
                 const badge = mentionDeliveryBadge(m.delivery)
                 return html`
                   <span key=${m.request_id} className="kn-mention-receipt">
-                    <${KeeperBadge} id=${m.keeper} size="sm" />
+                    <${KeeperBadge} id=${m.keeper} />
                     <span className=${`kn-badge ${badge.cls}`}>${badge.label}</span>
                   </span>
                 `
@@ -1953,7 +1953,7 @@ export function ArtifactDraftEditor({
                   return html`
                     <div key=${thread.id} className="kn-draft-thread" role="listitem" data-testid=${`draft-thread-${thread.id}`}>
                       <div className="kn-row-meta">
-                        <${KeeperBadge} id=${thread.author} size="sm" />
+                        <${KeeperBadge} id=${thread.author} />
                         <span className=${`kn-badge ${anchorBadge.cls}`} data-testid=${`thread-anchor-${thread.id}`}>
                           ${anchorBadge.label}
                         </span>
@@ -1968,7 +1968,7 @@ export function ArtifactDraftEditor({
                             const badge = mentionDeliveryBadge(m.delivery)
                             return html`
                               <span key=${m.request_id} className="kn-mention-receipt">
-                                <${KeeperBadge} id=${m.keeper} size="sm" />
+                                <${KeeperBadge} id=${m.keeper} />
                                 <span className=${`kn-badge ${badge.cls}`}>${badge.label}</span>
                               </span>
                             `
@@ -2008,7 +2008,7 @@ export function ArtifactDraftEditor({
                       ${thread.replies.map((r) => html`
                         <div key=${r.id} className="kn-draft-reply">
                           <div className="kn-row-meta">
-                            <${KeeperBadge} id=${r.actor} size="sm" />
+                            <${KeeperBadge} id=${r.actor} />
                             <span>${formatRelativeTime(r.at)}</span>
                           </div>
                           <p className="kn-draft-comment-text">${r.body_text}</p>

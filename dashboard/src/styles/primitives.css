@@ -1,6 +1,6 @@
 /* MASC Dashboard — Shared UI & Wave 2 Engine Primitives */
 
-/* ── KeeperBadge (16% soft-tinted OKLCH chip / 35% border + 1.5px portrait ring) ── */
+/* ── KeeperBadge (chip filled with the 16% soft slot tint, 1.5px portrait ring; --kb-bd rings a beating avatar) ── */
 .kb-slot-1  { --kb-c: var(--k-1);  --kb-bg: var(--k-1-soft);  --kb-bd: var(--k-1-border); }
 .kb-slot-2  { --kb-c: var(--k-2);  --kb-bg: var(--k-2-soft);  --kb-bd: var(--k-2-border); }
 .kb-slot-3  { --kb-c: var(--k-3);  --kb-bg: var(--k-3-soft);  --kb-bd: var(--k-3-border); }
@@ -14,25 +14,49 @@
 .kb-slot-11 { --kb-c: var(--k-11); --kb-bg: var(--k-11-soft); --kb-bd: var(--k-11-border); }
 .kb-slot-12 { --kb-c: var(--k-12); --kb-bg: var(--k-12-soft); --kb-bd: var(--k-12-border); }
 
+/* A keeper chip is a chip (design-system chip-* tokens) filled with the keeper's slot colour. */
 .kb-chip {
+  --kb-chip-avatar: 18px;
   display: inline-flex;
   align-items: center;
-  gap: var(--sp-2);
-  padding: var(--sp-0) var(--sp-2) var(--sp-0) var(--sp-2);
-  border-radius: var(--radius-pill);
-  background: var(--kb-bg);
-  border: 1px solid var(--kb-bd);
-  color: var(--fg-1);
-  font-size: var(--fs-12);
-  font-weight: 500;
-  line-height: 1.25;
+  gap: var(--chip-gap);
   vertical-align: middle;
   max-width: 100%;
   min-width: 0;
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border-radius: var(--chip-radius);
+  background: var(--kb-bg);
+  color: var(--fg-1);
+  font-family: var(--chip-font-family);
+  font-size: var(--chip-font-size);
+  font-weight: var(--chip-font-weight);
+  line-height: var(--chip-h);
 }
 
-.kb-chip--sm { font-size: var(--fs-11); padding: var(--sp-0) var(--sp-2) var(--sp-0) var(--sp-2); gap: var(--sp-1); }
-.kb-chip--lg { font-size: var(--fs-13); padding: var(--sp-1) var(--sp-3) var(--sp-1) var(--sp-3); gap: var(--sp-2); }
+/* The avatar sits as far from the chip's left edge as from its top and bottom. */
+.kb-chip > :is(.kb-sigil, .kb-portrait) {
+  width: var(--kb-chip-avatar);
+  height: var(--kb-chip-avatar);
+  margin-left: calc((var(--chip-h) - var(--kb-chip-avatar)) / 2 - var(--chip-pad-x));
+}
+
+/* The avatar beside the name, with no chip box: a heading's keeper. */
+.kb-persona {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  max-width: 100%;
+  font-size: var(--fs-13);
+}
+
+.kb-persona > .kb-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .kb-label {
   overflow: hidden;
@@ -60,7 +84,6 @@
   flex: none;
 }
 .kb-sigil--sm { width: 18px; height: 18px; font-size: var(--fs-10); }
-.kb-sigil--lg { width: 28px; height: 28px; font-size: var(--fs-11); }
 
 .kb-portrait {
   width: 28px;
@@ -72,7 +95,6 @@
   flex: none;
 }
 .kb-portrait--sm { width: 22px; height: 22px; }
-.kb-portrait--lg { width: 36px; height: 36px; }
 
 .kb-beat {
   box-shadow: 0 0 0 2px var(--kb-bd);

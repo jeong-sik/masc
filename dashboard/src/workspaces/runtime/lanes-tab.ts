@@ -856,7 +856,7 @@ export function LanesTab(props: WorkspaceViewProps) {
     {
       id: 'actor',
       header: 'Actor',
-      cell: (r) => html`<${KeeperBadge} id=${r.actor} size="sm" />`,
+      cell: (r) => html`<${KeeperBadge} id=${r.actor} />`,
     },
     {
       id: 'status',

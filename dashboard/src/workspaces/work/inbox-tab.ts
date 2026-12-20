@@ -1400,7 +1400,7 @@ export function InboxTab(props: WorkspaceViewProps) {
       sortValue: (r) => r.resolvedAt,
       sortable: true,
     },
-    { id: 'keeper', header: 'Keeper', cell: (r) => html`<${KeeperBadge} id=${r.keeper} size="sm" />` },
+    { id: 'keeper', header: 'Keeper', cell: (r) => html`<${KeeperBadge} id=${r.keeper} />` },
     { id: 'tool', header: 'Tool', accessor: (r) => r.toolName },
     {
       id: 'decision',
@@ -1596,7 +1596,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                 <span className=${`wk-badge ${entry.kind === 'schedule_failure' ? 'wk-badge--err' : 'wk-badge--warn'}`}>${badgeLabel}</span>
               </div>
               <div className="wk-row-meta">
-                <${KeeperBadge} id=${keeper} size="sm" />
+                <${KeeperBadge} id=${keeper} />
                 ${liveRevisionByKey[entry.key] !== undefined && html`<span className="wk-badge wk-badge--err">SSE 변경 감지됨</span>`}
                 <${QueueWait} entry=${entry} />
               </div>
@@ -1618,7 +1618,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                 <span className="wk-badge wk-badge--warn">Tool Approval</span>
                 <h2 className="wk-heading">${selectedEntry.item.tool}</h2>
               </div>
-              <${KeeperBadge} id=${selectedEntry.item.keeper} portrait=${true} />
+              <${KeeperBadge} id=${selectedEntry.item.keeper} variant="persona" portrait=${true} />
             </div>
             ${selectedEntry.item.question && html`<${MarkdownContent} class="wk-prose" text=${selectedEntry.item.question} />`}
             ${selectedEntry.item.because && html`
@@ -1666,7 +1666,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                   ${selectedEntry.item.questions[0]?.header || '질문 응답'}
                 </h2>
               </div>
-              <${KeeperBadge} id=${selectedEntry.item.keeper} portrait=${true} />
+              <${KeeperBadge} id=${selectedEntry.item.keeper} variant="persona" portrait=${true} />
             </div>
             ${selectedEntry.item.context && html`<${MarkdownContent} class="wk-notice" text=${selectedEntry.item.context} />`}
             ${askReturnNote(selectedEntry.item.returnsTo) && html`<p className="wk-notice wk-notice--info">${askReturnNote(selectedEntry.item.returnsTo)}</p>`}
@@ -1701,7 +1701,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                 <span className="wk-badge wk-badge--warn">Channel Gate · ${gatePhaseLabel(selectedEntry.item.phase)}</span>
                 <h2 className="wk-heading">${selectedEntry.item.toolName}</h2>
               </div>
-              <${KeeperBadge} id=${selectedEntry.item.keeper} portrait=${true} />
+              <${KeeperBadge} id=${selectedEntry.item.keeper} variant="persona" portrait=${true} />
             </div>
             <div className="wk-kv-grid">
               <div className="wk-kv">
@@ -1800,7 +1800,7 @@ export function InboxTab(props: WorkspaceViewProps) {
                 <span className="wk-badge wk-badge--err">Schedule Failure</span>
                 <h2 className="wk-heading">${selectedEntry.item.scheduleId}</h2>
               </div>
-              <${KeeperBadge} id="schedule_runner" portrait=${true} />
+              <${KeeperBadge} id="schedule_runner" variant="persona" portrait=${true} />
             </div>
             <div className="wk-notice wk-notice--err" role="alert" data-testid="inbox-schedule-error">
               <strong>${selectedEntry.item.failureLabel}</strong> · ${selectedEntry.item.error}

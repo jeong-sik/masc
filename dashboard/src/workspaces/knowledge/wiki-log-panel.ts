@@ -58,7 +58,7 @@ function WikiLogAnswer(props: {
             <span className="kn-badge kn-badge--info">${entry.action} · r${entry.revision}</span>
           </div>
           <div className="kn-row-meta">
-            ${entry.author && html`<${KeeperBadge} id=${entry.author} size="sm" />`}
+            ${entry.author && html`<${KeeperBadge} id=${entry.author} />`}
             <span>${formatRelativeTime(entry.writtenAt)}</span>
             ${entry.note && html`<span>${entry.note}</span>`}
           </div>

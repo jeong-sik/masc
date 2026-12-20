@@ -370,7 +370,7 @@ function FormationTreePane({
                         `}
                         ${node.hasSourceBound && html`<span className="kn-badge kn-badge--ok">Source-Bound</span>`}
                         ${layout.mode === 'world' && node.keepers.slice(0, 3).map((k) => html`
-                          <${KeeperBadge} key=${k} id=${k} size="sm" />
+                          <${KeeperBadge} key=${k} id=${k} />
                         `)}
                       </div>
                       <button type="button" className="mg-link-btn"
@@ -434,7 +434,7 @@ function MemoryEvidence({ node }: {
     const proposals = provenance.kind === 'proposed_by' ? [provenance] : provenance.proposals
     sources = proposals.map((proposal) => html`
       <div key=${proposal.keeperId}>
-        <span>제안 · <${KeeperBadge} id=${proposal.keeperId} size="sm" /></span>
+        <span>제안 · <${KeeperBadge} id=${proposal.keeperId} /></span>
         ${proposal.sourceFactIds.length > 0 && html`
           <ul>${proposal.sourceFactIds.map((id) => html`<li key=${id}><code>${id}</code></li>`)}</ul>
         `}
@@ -2202,7 +2202,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
             `}
             ${selectedNode.keepers.length > 0 && html`
               <div className="mg-cat-chips">
-                ${selectedNode.keepers.map((k) => html`<${KeeperBadge} key=${k} id=${k} size="sm" />`)}
+                ${selectedNode.keepers.map((k) => html`<${KeeperBadge} key=${k} id=${k} />`)}
               </div>
             `}
 

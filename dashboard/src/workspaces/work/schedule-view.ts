@@ -177,7 +177,7 @@ export function ScheduleOverview({ row, detail, actions }: {
       <div>
         <dt>실행 대상</dt>
         <dd>${row.keeperName
-          ? html`<${KeeperBadge} id=${row.keeperName} size="sm" />`
+          ? html`<${KeeperBadge} id=${row.keeperName} />`
           : row.target ?? '—'}</dd>
       </div>
       <div>

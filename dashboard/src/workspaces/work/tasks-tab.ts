@@ -1029,7 +1029,7 @@ export function TasksTab(props: TasksTabProps) {
               </div>
               <div className="wk-row-meta">
                 <span className="mono">P${t.priority}</span>
-                ${t.assignee ? html`<${KeeperBadge} id=${t.assignee} size="sm" />` : html`<span>미배정</span>`}
+                ${t.assignee ? html`<${KeeperBadge} id=${t.assignee} />` : html`<span>미배정</span>`}
                 ${t.goalId && html`<span className="wk-badge wk-badge--info" title=${t.goalId}>Goal 연결됨</span>`}
               </div>
             </button>
@@ -1074,7 +1074,7 @@ export function TasksTab(props: TasksTabProps) {
               <div className="wk-kv-grid">
                 <div className="wk-kv">
                   <span className="wk-kv-k">담당자</span>
-                  <span className="wk-kv-v">${selectedTask.assignee ? html`<${KeeperBadge} id=${selectedTask.assignee} size="sm" />` : '없음'}</span>
+                  <span className="wk-kv-v">${selectedTask.assignee ? html`<${KeeperBadge} id=${selectedTask.assignee} />` : '없음'}</span>
                 </div>
                 <div className="wk-kv">
                   <span className="wk-kv-k">연결 Goal</span>

@@ -1418,7 +1418,7 @@ export function GoalsTab(props: GoalsTabProps) {
                         </div>
                         <div className="wk-row-meta">
                           <span className="mono">${t.id}</span>
-                          ${t.assignee ? html`<${KeeperBadge} id=${t.assignee} size="sm" />` : html`<span>미배정</span>`}
+                          ${t.assignee ? html`<${KeeperBadge} id=${t.assignee} />` : html`<span>미배정</span>`}
                         </div>
                       </button>
                     `)}
@@ -1463,7 +1463,7 @@ export function GoalsTab(props: GoalsTabProps) {
                         <span className="mono wk-sub-id">${req.requestId}</span>
                       </div>
                       <div className="wk-row-meta">
-                        <span>제출: <${KeeperBadge} id=${req.submittedBy} size="sm" /></span>
+                        <span>제출: <${KeeperBadge} id=${req.submittedBy} /></span>
                         <span>Task: <span className="mono">${req.taskId}</span></span>
                         ${req.review.kind === 'running' && verificationsCurrent
                           ? html`<span className="wk-badge wk-badge--info"><${InlineSpinner} /> ${reviewLabel}</span>`

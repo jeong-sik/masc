@@ -1292,7 +1292,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
         ? html`<span className="dtable-absent">없음</span>`
         : html`
             <div className="kn-chips">
-              ${r.supportingKeepers.slice(0, 4).map((k) => html`<${KeeperBadge} key=${k} id=${k} size="sm" />`)}
+              ${r.supportingKeepers.slice(0, 4).map((k) => html`<${KeeperBadge} key=${k} id=${k} />`)}
               ${r.supportingKeepers.length > 4 && html`<span className="kn-chip-count">+${r.supportingKeepers.length - 4}</span>`}
             </div>
           `,
@@ -1305,7 +1305,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
       header: 'Keeper',
       sortable: true,
       sortValue: (r) => r.keeper,
-      cell: (r) => html`<${KeeperBadge} id=${r.keeper} portrait=${true} size="sm" />`,
+      cell: (r) => html`<${KeeperBadge} id=${r.keeper} portrait=${true} />`,
     },
     {
       id: 'state',
@@ -1684,7 +1684,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
                       ${cf.competingClaims.map((cc, idx) => html`
                         <article key=${`${cc.keeperId}-${cc.claimSha256}-${idx}`} className="kn-conflict-card">
                           <div className="kn-row-top">
-                            <${KeeperBadge} id=${cc.keeperId} size="sm" />
+                            <${KeeperBadge} id=${cc.keeperId} />
                             <span className="kn-badge">${cc.storeKind}</span>
                           </div>
                           <${MarkdownContent} class="kn-body-md" text=${cc.claim ?? '(원문 미해석)'} />
@@ -1734,7 +1734,7 @@ export function MemoryTab(props: WorkspaceViewProps) {
                     <summary className="ap-disclosure-trigger">
                       <span className="kn-diff-summary-text">${item.summary}</span>
                       <span className="kn-chips">
-                        ${item.authorKeeper && html`<${KeeperBadge} id=${item.authorKeeper} size="sm" />`}
+                        ${item.authorKeeper && html`<${KeeperBadge} id=${item.authorKeeper} />`}
                         ${item.seq !== null && html`<span className="mono kn-sub-id">#${item.seq}</span>`}
                         <span className="mono kn-sub-id">Before/After ▸</span>
                       </span>

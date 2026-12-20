@@ -204,7 +204,7 @@ function ToolsTabMcpClientRow(props: {
       </td>
       <td>
         ${client.keeperName
-          ? html`<${KeeperBadge} id=${client.keeperName} size="sm" />`
+          ? html`<${KeeperBadge} id=${client.keeperName} />`
           : html`<span className="dtable-absent">없음</span>`}
       </td>
       <td>${status}</td>

@@ -118,7 +118,7 @@ function SandboxTable<R extends object>(props: {
 
 function KeeperCell(props: { readonly keeper: string | null; readonly title?: string | null }) {
   if (props.keeper === null) return html`<span className="mono">${props.title ?? '없음'}</span>`
-  return html`<span title=${props.title ?? props.keeper}><${KeeperBadge} id=${props.keeper} size="sm" /></span>`
+  return html`<span title=${props.title ?? props.keeper}><${KeeperBadge} id=${props.keeper} /></span>`
 }
 
 function ConfigButton(props: { readonly keeper: string | null; readonly label: string; readonly onOpen: (keeper: string) => void }) {

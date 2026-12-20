@@ -64,15 +64,23 @@ val with_stdio :
     [Command] immediately after spawn so callback errors cannot be classified
     as pre-child refusals. No internal timeout or captured preview is added. *)
 
+type pipe =
+  sw:Eio.Switch.t ->
+  Eio_unix.Process.mgr_ty Eio.Resource.t ->
+  [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Resource.t
+  * [ Eio.Flow.sink_ty | Eio.Resource.close_ty ] Eio.Resource.t
+(** Allocator for the command's initial output pipes, called before
+    requesting a child. Defaults to [Eio.Process.pipe]. *)
+
 val spawn_and_drain_stdout :
-  ?phase_ref:Timeout_origin.t ref -> sw:Eio.Switch.t ->
+  ?pipe:pipe -> ?phase_ref:Timeout_origin.t ref -> sw:Eio.Switch.t ->
   Eio_unix.Process.mgr_ty Eio.Resource.t -> cwd:Eio.Fs.dir_ty Eio.Path.t ->
   ?env:string array -> ?stdin_source:Eio.Flow.source_ty Eio.Resource.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t -> string list ->
   Exec_buffer.t -> Unix.process_status
 
 val spawn_and_drain_both :
-  ?phase_ref:Timeout_origin.t ref -> ?output_capture:Process_output_capture.t ->
+  ?pipe:pipe -> ?phase_ref:Timeout_origin.t ref -> ?output_capture:Process_output_capture.t ->
   sw:Eio.Switch.t -> Eio_unix.Process.mgr_ty Eio.Resource.t ->
   cwd:Eio.Fs.dir_ty Eio.Path.t -> ?env:string array ->
   ?stdin_source:Eio.Flow.source_ty Eio.Resource.t -> clock:float Eio.Time.clock_ty Eio.Resource.t ->

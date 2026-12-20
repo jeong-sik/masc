@@ -336,6 +336,12 @@ let with_stdio ~phase_ref ~sw pm ~cwd ?env ~clock
     observe proc Exit_observed;
     Eio.Promise.await value, unix_status_of_eio_status child_status)
 
+type pipe =
+  sw:Eio.Switch.t ->
+  Eio_unix.Process.mgr_ty Eio.Resource.t ->
+  [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Resource.t
+  * [ Eio.Flow.sink_ty | Eio.Resource.close_ty ] Eio.Resource.t
+
 (** Spawn a process with explicit pipes and drain stdout into [stdout_buf]
     before returning.  Draining inline (rather than handing the pipe to a
     background copier) avoids a race where [Eio.Process.await] returns —
@@ -344,8 +350,8 @@ let with_stdio ~phase_ref ~sw pm ~cwd ?env ~clock
 
     The shape mirrors [Eio.Process.parse_out]: create pipes, close write ends
     after spawn, read to EOF, then await the exit status. *)
-let spawn_and_drain_stdout ?phase_ref ~sw pm ~cwd ?env ?stdin_source ~clock argv stdout_buf =
-  let stdout_r, stdout_w = Eio.Process.pipe ~sw pm in
+let spawn_and_drain_stdout ?(pipe = Eio.Process.pipe) ?phase_ref ~sw pm ~cwd ?env ?stdin_source ~clock argv stdout_buf =
+  let stdout_r, stdout_w = pipe ~sw pm in
   let proc =
     Eio.Process.spawn ~sw
       (Posix_spawn_process_mgr.foreground_mgr ~clock ~grace_seconds:child_exit_grace_seconds) ~cwd ?env
@@ -375,10 +381,10 @@ let spawn_and_drain_stdout ?phase_ref ~sw pm ~cwd ?env ?stdin_source ~clock argv
       s)
   |> unix_status_of_eio_status
 
-let spawn_and_drain_both ?phase_ref ?output_capture ~sw pm ~cwd ?env ?stdin_source ~clock argv
+let spawn_and_drain_both ?(pipe = Eio.Process.pipe) ?phase_ref ?output_capture ~sw pm ~cwd ?env ?stdin_source ~clock argv
     ?(on_stdout_chunk = ignore_chunk) ?(on_stderr_chunk = ignore_chunk) stdout_buf stderr_buf =
-  let stdout_r, stdout_w = Eio.Process.pipe ~sw pm in
-  let stderr_r, stderr_w = Eio.Process.pipe ~sw pm in
+  let stdout_r, stdout_w = pipe ~sw pm in
+  let stderr_r, stderr_w = pipe ~sw pm in
   let proc =
     Eio.Process.spawn ~sw
       (Posix_spawn_process_mgr.foreground_mgr ~clock ~grace_seconds:child_exit_grace_seconds) ~cwd ?env

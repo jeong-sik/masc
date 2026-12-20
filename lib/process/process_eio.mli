@@ -20,9 +20,11 @@ val reset_for_testing : unit -> unit
 
 val get_proc_mgr : unit -> (Eio_unix.Process.mgr_ty Eio.Resource.t, string) result
 val get_clock : unit -> (float Eio.Time.clock_ty Eio.Resource.t, string) result
-(** Return true when an Eio process-spawn exception should retry via the Unix
-    fallback path (e.g. bind-related subprocess transport errors on macOS). *)
+
 val should_retry_unix_fallback : exn -> bool
+(** Classifier for an error from initial pipe allocation only. An exception
+    from submitting, running or draining a command never authorizes replay.
+    Cancellation always propagates. *)
 
 (** {1 Exit reason} *)
 
@@ -105,8 +107,10 @@ type spawn_guard = { run : 'a. (unit -> 'a) -> 'a }
     [masc_process] library depend on those policy modules. *)
 
 type fallback_policy = Allow_unix_fallback | Eio_only
-(** [Eio_only] fails closed if the Eio runtime is unavailable and does not
-    retry via Unix after an Eio error. The default preserves Unix fallback. *)
+(** [Allow_unix_fallback] uses Unix when Eio is unavailable or the initial
+    pipe allocator reports a supported bind failure. Once a command or the
+    first stage of a pipeline has been submitted, neither policy replays it.
+    [Eio_only] requires Eio even during preparation. *)
 
 val set_spawn_guard : spawn_guard -> unit
 (** Install the process-wide foreground spawn guard. *)

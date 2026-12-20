@@ -193,15 +193,37 @@ let exit_reason_of_status = function
   | Unix.WSTOPPED signal -> Stopped signal
 ;;
 
-let rec should_retry_unix_fallback = function
+let should_retry_unix_fallback = function
   | Unix.Unix_error (code, "bind", _) ->
       (match System_error_class.errno_of_unix_error code with
        | System_error_class.(Eaddrinuse | Eaddrnotavail | Eacces | Eperm) -> true
        | System_error_class.(
            Emfile | Enfile | Enospc | Enoent | Econnrefused | Etimedout | Epipe
            | Other_errno _) -> false)
-  | Eio.Cancel.Cancelled exn -> should_retry_unix_fallback exn
   | _ -> false
+
+(* Only this allocator, before any stage or redirect, can request fallback.
+   The timeout phase still says Spawn while a launch is in flight. It cannot
+   establish that submitting the same command again would be safe. *)
+exception Initial_pipe_unavailable of exn
+
+let initial_pipe ~sw pm =
+  match Eio.Process.pipe ~sw pm with
+  | ends -> ends
+  | exception exn when should_retry_unix_fallback exn ->
+    raise (Initial_pipe_unavailable exn)
+;;
+
+let pipe_for_policy : fallback_policy -> Eio_process_capture.pipe = function
+  | Allow_unix_fallback -> initial_pipe
+  | Eio_only -> Eio.Process.pipe
+;;
+
+let log_pipe_fallback ~label exn =
+  Log.Misc.warn
+    "[Process_eio] initial pipe unavailable, using Unix fallback: %s — %s"
+    label (Printexc.to_string exn)
+;;
 
 let close_quietly fd =
   try Unix.close fd with
@@ -470,9 +492,8 @@ let spawn_streaming_child ~sw mgr ?cwd ?env argv =
       ; from_stderr = stderr_r
       }
 
-(* True while the child does not exist yet. [phase_ref] moves to [Command]
-   right after [Eio.Process.spawn] returns, so an exception seen in [Spawn]
-   came from creating the pipes, forking, or the child's own setup. *)
+(* Spawn ends when the process manager returns its handle. This boundary
+   classifies setup refusals and timeouts, never permission to retry. *)
 let in_spawn_phase phase_ref =
   match !phase_ref with
   | Timeout_origin.Spawn -> true
@@ -996,7 +1017,10 @@ let run_argv ?timeout_sec ?env (argv : string list) : string =
             try
               Eio.Switch.run (fun sw ->
                   with_explicit_timeout_exn clk timeout_sec (fun () ->
-                      let status = Eio_process_capture.spawn_and_drain_stdout ~phase_ref ~sw pm ~cwd ?env ~clock:clk argv buf in
+                      let status =
+                        Eio_process_capture.spawn_and_drain_stdout ~pipe:initial_pipe
+                          ~phase_ref ~sw pm ~cwd ?env ~clock:clk argv buf
+                      in
                       output_for_status ~status ~stdout:(Exec_buffer.render buf) ~stderr:""))
             with
             | Explicit_process_timeout timeout_sec ->
@@ -1005,13 +1029,11 @@ let run_argv ?timeout_sec ?env (argv : string list) : string =
                   ~partial_stdout:(Exec_buffer.render buf)
                   ~reason:(Printf.sprintf "timeout after %.2fs" timeout_sec) ()
             | Eio.Cancel.Cancelled _ as exn -> raise exn
+            | Initial_pipe_unavailable cause ->
+                log_pipe_fallback ~label cause;
+                run_unix_argv_fallback ?timeout_sec ?env argv
             | exn ->
-                if should_retry_unix_fallback exn then (
-                  Log.Misc.warn
-                    "[Process_eio] argv bind error, retrying via Unix fallback: %s — %s"
-                    label (Printexc.to_string exn);
-                  run_unix_argv_fallback ?timeout_sec ?env argv
-                ) else if Eio_process_capture.is_downstream_pipe_closed exn then (
+                if Eio_process_capture.is_downstream_pipe_closed exn then (
                   (* Downstream reader closed the pipe (head/tail/grep -m
                      finished reading and exited).  Kernel returns EPIPE on
                      the next write; Eio surfaces it as Net.Connection_reset.
@@ -1046,7 +1068,8 @@ let run_argv_with_stdin ?timeout_sec ?env ~(stdin_content : string) (argv : stri
               Eio.Switch.run (fun sw ->
                   with_explicit_timeout_exn clk timeout_sec (fun () ->
                       let status =
-                        Eio_process_capture.spawn_and_drain_stdout ~phase_ref ~sw pm ~cwd ?env ~stdin_source ~clock:clk argv buf
+                        Eio_process_capture.spawn_and_drain_stdout ~pipe:initial_pipe
+                          ~phase_ref ~sw pm ~cwd ?env ~stdin_source ~clock:clk argv buf
                       in
                       output_for_status ~status ~stdout:(Exec_buffer.render buf) ~stderr:""))
             with
@@ -1056,13 +1079,11 @@ let run_argv_with_stdin ?timeout_sec ?env ~(stdin_content : string) (argv : stri
                   ~partial_stdout:(Exec_buffer.render buf)
                   ~reason:(Printf.sprintf "timeout after %.2fs" timeout_sec) ()
             | Eio.Cancel.Cancelled _ as exn -> raise exn
+            | Initial_pipe_unavailable cause ->
+                log_pipe_fallback ~label cause;
+                run_unix_argv_with_stdin_fallback ?timeout_sec ?env ~stdin_content argv
             | exn ->
-                if should_retry_unix_fallback exn then (
-                  Log.Misc.warn
-                    "[Process_eio] argv bind error, retrying via Unix fallback: %s — %s"
-                    label (Printexc.to_string exn);
-                  run_unix_argv_with_stdin_fallback ?timeout_sec ?env ~stdin_content argv
-                ) else if Eio_process_capture.is_downstream_pipe_closed exn then (
+                if Eio_process_capture.is_downstream_pipe_closed exn then (
                   (* Downstream reader closed the pipe (head/tail/grep -m
                      finished reading and exited).  Kernel returns EPIPE on
                      the next write; Eio surfaces it as Net.Connection_reset.
@@ -1132,7 +1153,7 @@ let run_argv_with_stdin_and_status_split
               Eio.Switch.run (fun sw ->
                   let unix_status =
                     with_explicit_timeout_exn clk timeout_sec (fun () ->
-                        Eio_process_capture.spawn_and_drain_both
+                        Eio_process_capture.spawn_and_drain_both ~pipe:(pipe_for_policy fallback_policy)
                           ~phase_ref ?output_capture ?on_stdout_chunk ?on_stderr_chunk
                           ~sw pm ~cwd:effective_cwd ?env ~stdin_source ~clock:clk
                           argv stdout_buf stderr_buf)
@@ -1154,13 +1175,11 @@ let run_argv_with_stdin_and_status_split
                 in
                 (timeout_status, stdout, stderr)
             | Eio.Cancel.Cancelled _ as exn -> raise exn
+            | Initial_pipe_unavailable cause ->
+                log_pipe_fallback ~label cause;
+                fallback_with_callbacks ()
             | exn ->
-                if fallback_policy = Allow_unix_fallback && should_retry_unix_fallback exn then (
-                  Log.Misc.warn
-                    "[Process_eio] argv bind error, retrying via Unix fallback: %s — %s"
-                    label (Printexc.to_string exn);
-                  fallback_with_callbacks ()
-                ) else if Eio_process_capture.is_downstream_pipe_closed exn then (
+                if Eio_process_capture.is_downstream_pipe_closed exn then (
                   (* Downstream reader closed the pipe (head/tail/grep -m
                      finished reading and exited).  Kernel returns EPIPE on
                      the next write; Eio surfaces it as Net.Connection_reset.
@@ -1424,7 +1443,8 @@ let run_argv_with_status_split_resolving ?timeout_sec ?env ?cwd
                 (Eio.Switch.run (fun sw ->
                      let unix_status =
                        with_explicit_timeout_exn clk timeout_sec (fun () ->
-                           Eio_process_capture.spawn_and_drain_both ~phase_ref ~sw pm ~cwd:effective_cwd ?env
+                           Eio_process_capture.spawn_and_drain_both ~pipe:initial_pipe
+                             ~phase_ref ~sw pm ~cwd:effective_cwd ?env
                              ~clock:clk argv stdout_buf stderr_buf)
                      in
                      ( unix_status,
@@ -1444,12 +1464,13 @@ let run_argv_with_status_split_resolving ?timeout_sec ?env ?cwd
                 in
                 Ok (timeout_status, stdout, stderr)
             | Eio.Cancel.Cancelled _ as exn -> raise exn
-            | Eio.Io (Eio.Process.E (Eio.Process.Executable_not_found program), _) as exn ->
+            | Eio.Io (Eio.Process.E (Eio.Process.Executable_not_found program), _) as exn
+              when in_spawn_phase phase_ref ->
                 Error (Executable_not_found program, exn)
             | Failure detail as exn when in_spawn_phase phase_ref ->
                 Error (Child_setup_failed { executable; detail }, exn)
             | Unix.Unix_error (error, _, _) as exn
-              when in_spawn_phase phase_ref && not (should_retry_unix_fallback exn) ->
+              when in_spawn_phase phase_ref ->
                 Error (Spawn_failed { executable; error }, exn)
             | Eio.Io (Eio.Fs.E error, _) as exn when in_spawn_phase phase_ref ->
                 Error
@@ -1460,14 +1481,11 @@ let run_argv_with_status_split_resolving ?timeout_sec ?env ?cwd
             | Eio.Io (Eio.Exn.X (Eio_unix.Unix_error (error, _, _)), _) as exn
               when in_spawn_phase phase_ref ->
                 Error (Spawn_failed { executable; error }, exn)
+            | Initial_pipe_unavailable cause ->
+                log_pipe_fallback ~label cause;
+                run_unix_argv_with_status_split_fallback_resolving ?timeout_sec ?env ?cwd argv
             | exn ->
-                if should_retry_unix_fallback exn then (
-                  Log.Misc.warn
-                    "[Process_eio] argv bind error, retrying via Unix fallback: %s — %s"
-                    label (Printexc.to_string exn);
-                  run_unix_argv_with_status_split_fallback_resolving ?timeout_sec ?env
-                    ?cwd argv
-                ) else if Eio_process_capture.is_downstream_pipe_closed exn then (
+                if Eio_process_capture.is_downstream_pipe_closed exn then (
                   (* Downstream reader closed the pipe (head/tail/grep -m
                      finished reading and exited).  Kernel returns EPIPE on
                      the next write; Eio surfaces it as Net.Connection_reset.
@@ -1567,7 +1585,7 @@ let run_argv_with_status_split_streaming
             Eio.Switch.run (fun sw ->
                 let unix_status =
                   with_explicit_timeout_exn clk timeout_sec (fun () ->
-                      Eio_process_capture.spawn_and_drain_both
+                      Eio_process_capture.spawn_and_drain_both ~pipe:(pipe_for_policy fallback_policy)
                         ~phase_ref
                         ?output_capture
                         ~sw
@@ -1596,14 +1614,11 @@ let run_argv_with_status_split_streaming
             in
             timeout_status, stdout, stderr
           | Eio.Cancel.Cancelled _ as exn -> raise exn
+          | Initial_pipe_unavailable cause ->
+            log_pipe_fallback ~label cause;
+            fallback_with_callbacks ()
           | exn ->
-            if fallback_policy = Allow_unix_fallback && should_retry_unix_fallback exn
-            then (
-              Log.Misc.warn
-                "[Process_eio] argv bind error, retrying via Unix fallback: %s — %s"
-                label (Printexc.to_string exn);
-              fallback_with_callbacks ())
-            else if Eio_process_capture.is_downstream_pipe_closed exn
+            if Eio_process_capture.is_downstream_pipe_closed exn
             then (
               Log.Misc.debug
                 "[Process_eio] argv pipe closed by reader: %s — %s"
@@ -1695,16 +1710,16 @@ let run_argv_pipeline_with_status_split ?timeout_sec
             (try
                Eio.Switch.run (fun sw ->
                    let final_stdout_r, final_stdout_w =
-                     Eio.Process.pipe ~sw pm
+                     initial_pipe ~sw pm
                    in
                    let links =
                      List.init
                        (max 0 (List.length stages - 1))
-                       (fun _ -> Eio.Process.pipe ~sw pm)
+                       (fun _ -> initial_pipe ~sw pm)
                    in
                    let stderr_pairs =
                      List.map
-                       (fun _ -> Eio.Process.pipe ~sw pm)
+                       (fun _ -> initial_pipe ~sw pm)
                        stages
                    in
                    (* A file named by a stage replaces the plumbing it would
@@ -1833,20 +1848,16 @@ let run_argv_pipeline_with_status_split ?timeout_sec
                  in
                  Ok (timed_out_status, Exec_buffer.render stdout_buf, stderr)
              | Eio.Cancel.Cancelled _ as exn -> raise exn
+             | Initial_pipe_unavailable cause ->
+                 log_pipe_fallback ~label cause;
+                 without_eio ()
              | exn ->
-                 if should_retry_unix_fallback exn then (
-                   Log.Misc.warn
-                     "[Process_eio] pipeline bind error, retrying via Unix fallback: %s — %s"
-                     label (Printexc.to_string exn);
-                   without_eio ())
-                 else (
-                   Log.Misc.error "[Process_eio] pipeline error: %s — %s" label
-                     (Printexc.to_string exn);
-                   Ok
-                     ( Unix.WEXITED 127,
-                       "",
-                       process_error_output ~label
-                         ~reason:(reason_of_exn_for_output exn) () ))))
+                 Log.Misc.error "[Process_eio] pipeline error: %s — %s" label
+                   (Printexc.to_string exn);
+                 Ok
+                   ( Unix.WEXITED 127,
+                     "",
+                     process_error_output ~label ~reason:(reason_of_exn_for_output exn) () )))
 
 let run_argv_with_status ?timeout_sec ?env ?cwd
     (argv : string list) : Unix.process_status * string =

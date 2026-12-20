@@ -5995,3 +5995,5 @@
  (libraries masc_test_deps masc.patchbay masc.patchbay_stage))
 
 (include stanzas/test_mega_corp_temporal_graph.inc)
+
+(include stanzas/test_mega_corp_tool_morphism.inc)

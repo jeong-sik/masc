@@ -534,6 +534,8 @@ let test_relay_connection_unit () =
           Alcotest.failf "%s: expected Error, got Ok %d" label idx)
     [
       ("invalid base64", "%%%");
+      (* Non-zero padding bits, otherwise the same bytes as Item:10. *)
+      ("non-canonical offset cursor", "SXRlbToxMB==");
       ("wrong prefix", Conn.encode_cursor ~prefix:"Other" 0);
       ("missing colon", Base64.encode_string "Item0");
       ("negative offset", Base64.encode_string "Item:-1");
@@ -627,6 +629,12 @@ let test_relay_connection_unit () =
   Alcotest.(check (option string)) "inverted startCursor" None inv.page_info.start_cursor;
   Alcotest.(check (option string)) "inverted endCursor" None inv.page_info.end_cursor;
   Alcotest.(check int) "inverted total_count" 5 inv.total_count;
+
+  let beyond =
+    ok_conn "maximum offset"
+      (Conn.slice ~prefix:"Item" ~after:(Conn.encode_cursor ~prefix:"Item" max_int) items)
+  in
+  Alcotest.(check bool) "no wrap to the first page" true (List.is_empty beyond.edges);
 
   (* Validation errors *)
   let assert_err label res =
@@ -987,6 +995,30 @@ let test_relay_connection_keyset_unit () =
     fl_all.page_info.has_previous_page;
   Alcotest.(check bool) "first=2 last=5 has_next (filtered_len=5 > 2)" true
     fl_all.page_info.has_next_page;
+
+  (* The producer may have to compute expensive payloads. Neither the
+     upper anchor nor a discarded front edge belongs to the returned page. *)
+  let encoded = ref [] in
+  let observed_codec =
+    { codec with encode_key = (fun key ->
+        encoded := snd key :: !encoded;
+        codec.encode_key key) }
+  in
+  let middle =
+    ok_conn "bounded keyset"
+      (Conn.slice_by_key ~codec:observed_codec ~key_of:Fun.id
+         ~after:(Conn.encode_key_cursor codec r5)
+         ~before:(Conn.encode_key_cursor codec r1) ~first:2 ~last:1 fl_items)
+  in
+  Alcotest.(check (list string)) "bounded page" [ "r3" ] (node_ids middle);
+  Alcotest.(check (list string)) "only returned edges are encoded"
+    (node_ids middle) (List.rev !encoded);
+  let zero =
+    ok_conn "empty keyset page"
+      (Conn.slice_by_key ~codec ~key_of:Fun.id ~first:0 fl_items)
+  in
+  Alcotest.(check bool) "zero page has more" true zero.page_info.has_next_page;
+  Alcotest.(check (option string)) "zero page has no cursor" None zero.page_info.end_cursor;
 
   (* Malformed cursors, non-canonical Base64/hex, NaN/Inf, negative bounds *)
   let assert_invalid_arg label f =

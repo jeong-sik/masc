@@ -2,16 +2,21 @@ module StringMap = Set_util.StringMap
 
 (** Per-tool timing metrics *)
 
+type latency = {
+  observed_count : int;
+  p50_ms : float;
+  p95_ms : float;
+  p99_ms : float;
+  mean_ms : float;
+}
+
 type tool_stats = {
   tool_name : string;
   call_count : int;
   success_count : int;
   deferred_count : int;
   failure_count : int;
-  p50_ms : float;
-  p95_ms : float;
-  p99_ms : float;
-  mean_ms : float;
+  latency : latency option;
 }
 
 type disposition = Tool_measurement.disposition =
@@ -118,8 +123,7 @@ module Duration_tree = struct
       let comparison = Float.compare value node.value in
       if comparison = 0
       then
-        (* Float.compare equates signed zeroes and NaN payloads. Keep the
-           incoming key, as Map.update does when its count changes. *)
+        (* Signed zeroes are the same measured duration. *)
         create node.left value (node.multiplicity + 1) node.right
       else if comparison < 0
       then balance (add value node.left) node.value node.multiplicity node.right
@@ -144,7 +148,7 @@ type accumulator = {
   deferred : int;
   failures : int;
   durations : Duration_tree.t;
-  duration_sum : float;
+  mean : float;
 }
 
 (** [metrics] is updated from the tool dispatch observer which runs on
@@ -183,11 +187,6 @@ let announce_written () =
          | exception _ -> ())) current
 
 let add_sample metrics (sample : sample) =
-  let duration_ms =
-    if Tool_measurement.valid_duration sample.duration_ms
-    then sample.duration_ms
-    else 0.0
-  in
   let acc =
     match StringMap.find_opt sample.tool_name metrics with
     | Some acc -> acc
@@ -196,7 +195,7 @@ let add_sample metrics (sample : sample) =
       ; deferred = 0
       ; failures = 0
       ; durations = Duration_tree.empty
-      ; duration_sum = 0.0
+      ; mean = 0.0
       }
   in
   let acc =
@@ -206,10 +205,15 @@ let add_sample metrics (sample : sample) =
     | Failed -> { acc with failures = acc.failures + 1 }
   in
   let acc =
-    { acc with
-      durations = Duration_tree.add duration_ms acc.durations
-    ; duration_sum = acc.duration_sum +. duration_ms
-    }
+    let duration = sample.duration_ms in
+    if not (Tool_measurement.valid_duration duration) then acc
+    else
+      let durations = Duration_tree.add duration acc.durations in
+      (* The difference of two non-negative finite measurements fits in a
+         float, even when their sum would overflow. *)
+      let n = Duration_tree.cardinality durations in
+      let mean = acc.mean +. ((duration -. acc.mean) /. Float.of_int n) in
+      { acc with durations; mean }
   in
   StringMap.add sample.tool_name acc metrics
 
@@ -238,26 +242,25 @@ let replace_samples produce =
     announce_written ();
     Ok value
 
-let percentile durations p =
-  let count = Duration_tree.cardinality durations in
-  match Tool_measurement.rank p ~count with
-  | None -> 0.0
-  | Some index -> Option.value (Duration_tree.nth index durations) ~default:0.0
+let latency acc =
+  let observed_count = Duration_tree.cardinality acc.durations in
+  let ( let* ) = Option.bind in
+  let percentile p =
+    let* index = Tool_measurement.rank p ~count:observed_count in
+    Duration_tree.nth index acc.durations
+  in
+  let* p50_ms = percentile P50 in
+  let* p95_ms = percentile P95 in
+  let* p99_ms = percentile P99 in
+  Some { observed_count; p50_ms; p95_ms; p99_ms; mean_ms = acc.mean }
 
 let compute_stats tool_name acc =
-  let call_count = acc.successes + acc.deferred + acc.failures in
-  let mean =
-    if call_count = 0 then 0.0 else acc.duration_sum /. Stdlib.Float.of_int call_count
-  in
   { tool_name
-  ; call_count
+  ; call_count = acc.successes + acc.deferred + acc.failures
   ; success_count = acc.successes
   ; deferred_count = acc.deferred
   ; failure_count = acc.failures
-  ; p50_ms = percentile acc.durations P50
-  ; p95_ms = percentile acc.durations P95
-  ; p99_ms = percentile acc.durations P99
-  ; mean_ms = mean
+  ; latency = latency acc
   }
 
 let stats_for tool_name =
@@ -282,15 +285,20 @@ let all_stats () =
       snapshot)
 
 let fields (s : tool_stats) =
-    [ ("call_count", `Int s.call_count)
-    ; ("success_count", `Int s.success_count)
-    ; ("deferred_count", `Int s.deferred_count)
-    ; ("failure_count", `Int s.failure_count)
-    ; ("p50_ms", `Float s.p50_ms)
-    ; ("p95_ms", `Float s.p95_ms)
-    ; ("p99_ms", `Float s.p99_ms)
-    ; ("mean_ms", `Float s.mean_ms)
-    ]
+  let timing f =
+    match s.latency with None -> `Null | Some sample -> `Float (f sample)
+  in
+  let observed = match s.latency with None -> 0 | Some sample -> sample.observed_count in
+  [ ("call_count", `Int s.call_count)
+  ; ("success_count", `Int s.success_count)
+  ; ("deferred_count", `Int s.deferred_count)
+  ; ("failure_count", `Int s.failure_count)
+  ; ("duration_observed_count", `Int observed)
+  ; ("p50_ms", timing (fun t -> t.p50_ms))
+  ; ("p95_ms", timing (fun t -> t.p95_ms))
+  ; ("p99_ms", timing (fun t -> t.p99_ms))
+  ; ("mean_ms", timing (fun t -> t.mean_ms))
+  ]
 
 let to_json (s : tool_stats) =
   `Assoc (("tool_name", `String s.tool_name) :: fields s)

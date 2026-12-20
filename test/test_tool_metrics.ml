@@ -19,6 +19,9 @@ let make_result ~name ~success ~duration_ms : R.result =
       ; duration_ms
       }
 
+let measured (s : M.tool_stats) =
+  match s.latency with None -> Alcotest.fail "missing latency" | Some t -> t
+
 let test_record_and_stats () =
   setup ();
   M.record (make_result ~name:"t1" ~success:true ~duration_ms:10.0);
@@ -33,7 +36,7 @@ let test_record_and_stats () =
     Alcotest.(check int) "success" 2 s.success_count;
     Alcotest.(check int) "deferred" 1 s.deferred_count;
     Alcotest.(check int) "failure" 1 s.failure_count;
-    Alcotest.(check bool) "mean > 0" true (s.mean_ms > 0.0)
+    Alcotest.(check bool) "mean > 0" true ((measured s).mean_ms > 0.0)
   | None -> Alcotest.fail "expected stats"
 
 let test_percentiles () =
@@ -45,6 +48,7 @@ let test_percentiles () =
   done;
   match M.stats_for "perc" with
   | Some s ->
+    let s = measured s in
     Alcotest.(check bool) "p50 ~ 50" true (s.p50_ms >= 49.0 && s.p50_ms <= 51.0);
     Alcotest.(check bool) "p95 ~ 95" true (s.p95_ms >= 94.0 && s.p95_ms <= 96.0);
     Alcotest.(check bool) "p99 ~ 99" true (s.p99_ms >= 98.0 && s.p99_ms <= 100.0);
@@ -93,6 +97,7 @@ let test_incremental_percentiles_match_sorted_reference () =
   | None -> Alcotest.fail "expected reference stats"
   | Some stats ->
     Alcotest.(check int) "all samples retained" 20_000 stats.call_count;
+    let stats = measured stats in
     Alcotest.(check (float 1e-12))
       "p50 matches sorted reference"
       (reference_percentile values 0.50)
@@ -126,6 +131,7 @@ let test_monotonic_unique_durations_remain_exact () =
   | None -> Alcotest.fail "expected monotonic stats"
   | Some stats ->
     Alcotest.(check int) "all monotonic samples retained" 100_000 stats.call_count;
+    let stats = measured stats in
     Alcotest.(check (float 1e-12)) "monotonic p50" 25_001.0 stats.p50_ms;
     Alcotest.(check (float 1e-12)) "monotonic p95" 47_500.0 stats.p95_ms;
     Alcotest.(check (float 1e-12)) "monotonic p99" 49_500.0 stats.p99_ms
@@ -300,21 +306,64 @@ let test_committed_snapshot_observer () =
     M.record (make_result ~name:"retired" ~success:true ~duration_ms:1.0);
     Alcotest.(check (list int)) "withdrawal is idempotent" [0; 2; 1] !seen)
 
-let test_non_finite_and_negative_durations_sanitized () =
+let test_unavailable_duration_keeps_outcome () =
+  let bad = [ Float.nan; Float.infinity; Float.neg_infinity; -5.0 ] in
+  let run add =
+    List.iter (fun ms -> add "missing" M.Failed ms) bad;
+    add "mixed" M.Deferred Float.nan;
+    add "mixed" M.Completed Float.infinity;
+    add "mixed" M.Failed (-5.);
+    add "mixed" M.Completed 40.;
+    add "zero" M.Completed 0.
+  in
+  let verify () =
+    let stats name = match M.stats_for name with Some s -> s | None -> Alcotest.fail name in
+    let missing = stats "missing" in
+    Alcotest.(check int) "failure count" 4 missing.failure_count;
+    Alcotest.(check bool) "no duration observations" true (Option.is_none missing.latency);
+    let open Yojson.Safe.Util in
+    let json = M.to_json missing in
+    Alcotest.(check int) "no measurements" 0 (json |> member "duration_observed_count" |> to_int);
+    List.iter (fun name ->
+      Alcotest.(check bool) name true (List.assoc name (to_assoc json) = `Null))
+      [ "p50_ms"; "p95_ms"; "p99_ms"; "mean_ms" ];
+    let s = stats "mixed" in
+    Alcotest.(check (list int)) "dispositions preserved" [ 4; 2; 1; 1 ]
+      [ s.call_count; s.success_count; s.deferred_count; s.failure_count ];
+    let sample = measured s in
+    Alcotest.(check int) "one measured" 1 sample.observed_count;
+    Alcotest.(check (list (float 0.))) "valid population" [ 40.; 40.; 40.; 40. ]
+      [ sample.mean_ms; sample.p50_ms; sample.p95_ms; sample.p99_ms ];
+    let zero = measured (stats "zero") in
+    Alcotest.(check int) "actual zero is measured" 1 zero.observed_count;
+    Alcotest.(check (float 0.)) "actual zero is retained" 0. zero.p95_ms
+  in
   setup ();
-  M.record (make_result ~name:"sanitized" ~success:true ~duration_ms:Float.nan);
-  M.record (make_result ~name:"sanitized" ~success:true ~duration_ms:Float.infinity);
-  M.record (make_result ~name:"sanitized" ~success:true ~duration_ms:(-5.0));
-  M.record (make_result ~name:"sanitized" ~success:true ~duration_ms:40.0);
-  match M.stats_for "sanitized" with
-  | None -> Alcotest.fail "expected sanitized stats"
-  | Some s ->
-    Alcotest.(check int) "all 4 calls counted" 4 s.call_count;
-    Alcotest.(check bool) "mean_ms is finite" true (Float.is_finite s.mean_ms);
-    Alcotest.(check (float 1e-9)) "mean_ms averages sanitized durations" 10.0 s.mean_ms;
-    Alcotest.(check bool) "p50_ms is non-negative finite" true
-      (Float.is_finite s.p50_ms && s.p50_ms >= 0.0);
-    Alcotest.(check (float 1e-9)) "p99_ms sees valid duration" 40.0 s.p99_ms
+  run (fun name disposition duration_ms ->
+    let result = match disposition with
+      | M.Completed -> make_result ~name ~success:true ~duration_ms
+      | M.Failed -> make_result ~name ~success:false ~duration_ms
+      | M.Deferred ->
+          R.Deferred { retained_artifacts = []; data = `Null; content_blocks = None;
+                       metadata = None; tool_name = name; duration_ms }
+    in
+    M.record result);
+  verify ();
+  let result = M.replace_samples (fun add ->
+    run (fun tool_name disposition duration_ms -> add { M.tool_name; disposition; duration_ms });
+    Ok ())
+  in
+  Alcotest.(check (result unit string)) "replace" (Ok ()) result;
+  verify ()
+
+let test_large_finite_mean () =
+  setup ();
+  for _ = 1 to 2 do
+    M.record (make_result ~name:"large" ~success:true ~duration_ms:Float.max_float)
+  done;
+  let s = match M.stats_for "large" with Some s -> measured s | None -> Alcotest.fail "missing tool" in
+  Alcotest.(check (float 0.)) "finite mean" Float.max_float s.mean_ms;
+  ignore (M.all_to_json () |> Yojson.Safe.to_string)
 
 let () =
   Alcotest.run "Tool_metrics" [
@@ -322,8 +371,8 @@ let () =
       Alcotest.test_case "record and stats" `Quick test_record_and_stats;
       Alcotest.test_case "unknown tool" `Quick test_unknown_tool;
       Alcotest.test_case "committed snapshot observer" `Quick test_committed_snapshot_observer;
-      Alcotest.test_case "non-finite and negative durations sanitized" `Quick
-        test_non_finite_and_negative_durations_sanitized;
+      Alcotest.test_case "only measured calls contribute to latency" `Quick test_unavailable_duration_keeps_outcome;
+      Alcotest.test_case "finite mean without overflowing a sum" `Quick test_large_finite_mean;
     ];
     "percentiles", [
       Alcotest.test_case "empty, tie and full-width ranks" `Quick test_metric_rank_boundaries;

@@ -32,4 +32,16 @@ pids = 32
 max_reply_bytes = 4194304
 
 [interface]
-presentation = '''{"description":"DOS 실행 환경의 화면·메모리·저장 슬롯을 관측하고 제어 도구를 제공합니다."}'''
+presentation = '''{
+  "description": "DOS 실행 환경의 화면·메모리·저장 슬롯을 관측하고 제어 도구를 제공합니다.",
+  "readings": [
+    {
+      "lane_id": "dos/screen",
+      "path": [
+        "machine_loaded"
+      ],
+      "label": "머신 로드 여부",
+      "format": "boolean"
+    }
+  ]
+}'''

@@ -29,4 +29,8 @@ module For_testing : sig
       appraisals are no longer in flight. With [goal_id], other Goals may
       remain in flight. A retained or rejected obligation can be idle, so
       check the ledger separately. Call inside the running worker's scope. *)
+
+  val await_held : goal_id:string -> unit Eio.Promise.t -> bool
+  (** Wait for an appraisal that the fixture holds until explicitly released.
+      Returns [false] if the worker finishes without entering the appraisal. *)
 end

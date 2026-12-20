@@ -169,8 +169,10 @@ let test_worker_pays_once_with_isolated_inputs_and_integer_evidence () =
   Eio.Switch.run (fun sw ->
     Candle_payout_worker.start ~sw ~config ~appraise:(make_runner calls) ();
     after_pass "Paid" (fun () -> paid config waiting.goal_id <> []);
+    let never, _ = Eio.Promise.create () in
     Candle_payout_worker.wake ();
-    idle ());
+    check bool "a settled Goal cannot start another appraisal" false
+      (Candle_payout_worker.For_testing.await_held ~goal_id:waiting.goal_id never));
   let p = one_payment config waiting.goal_id in
   check string "payment names the confirmed verifier" waiting.verification_run_id p.identity.verification_run_id;
   check int "grade amount comes from explicit policy" 3001 p.total_milli;
@@ -718,7 +720,8 @@ let test_slow_goal_does_not_block_another_and_wakes_do_not_overlap_it () =
     make_runner calls ~identity request in
   Eio.Switch.run (fun sw ->
     Candle_payout_worker.start ~sw ~config ~appraise:runner ();
-    Eio.Promise.await entered;
+    check bool "the slow appraisal starts" true
+      (Candle_payout_worker.For_testing.await_held ~goal_id:"slow" entered);
     Candle_payout_worker.wake ();
     Candle_payout_worker.pulse ();
     after_pass ~goal_id:"fast" "fast Goal while first model is held" (fun () -> paid config "fast" <> []);

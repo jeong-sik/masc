@@ -177,4 +177,9 @@ module For_testing = struct
       Eio.Condition.loop_no_mutex runtime.progress (fun () ->
         if Atomic.get active != worker then failwith "Candle payout worker stopped during observation";
         if settled runtime goal_id then Some () else None)
+
+  let await_held ~goal_id entered =
+    Eio.Fiber.first
+      (fun () -> Eio.Promise.await entered; true)
+      (fun () -> await_idle ~goal_id (); false)
 end

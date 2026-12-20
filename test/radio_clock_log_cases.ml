@@ -254,6 +254,16 @@ let report_cli quiet () =
     path)
   in
   ignore (run path 2);
+  List.iter (fun reason ->
+    let no_answer = answer ~model:(`Assoc [ "unanswered", `String reason ]) quiet in
+    with_file (good ^ "\n" ^ entry ~time:11. no_answer) (fun path ->
+      let summary = Yojson.Safe.from_string (run path 1) in
+      let issue = summary |> member "issues" |> index 0 in
+      Alcotest.(check int) "missing executable source line" 4 (issue |> member "line" |> to_int);
+      Alcotest.(check string) "recorded reason" reason (issue |> member "status" |> to_string);
+      Alcotest.(check string) "affected channel" "main" (issue |> member "channel" |> to_string);
+      Alcotest.(check (float 0.)) "failure at" 11. (issue |> member "at" |> to_float)))
+    [ "not_runnable"; "other_names" ];
   with_file (good ^ "\n" ^ fail) (fun path ->
     let summary = Yojson.Safe.from_string (run path 1) in
     let issue = summary |> member "issues" |> index 0 in

@@ -64,6 +64,7 @@ let issue_json (line, issue) =
   match issue with
   | Invalid why -> fields Unreadable [ "reason", `String why ]
   | State_error (name, time, why) -> fields Fault (("reason", `String why) :: at name time)
+  | Unavailable (name, time, why) -> fields (Unanswered why) (at name time)
   | Refusal (name, time, why) -> fields Refused (("reason", `String why) :: at name time)
   | Disagreement (name, time, d) ->
       fields d.status
@@ -130,6 +131,8 @@ let text report =
     match issue with
     | Invalid why -> line "  %d  unreadable  %S" number why
     | State_error (name, time, why) -> line "  %d  %s  %s  state error  %S" number (timestamp time) name why
+    | Unavailable (name, time, why) ->
+        line "  %d  %s  %s  %s" number (timestamp time) name (L.unavailable_name why)
     | Refusal (name, time, why) -> line "  %d  %s  %s  refusal  %S" number (timestamp time) name why
     | Disagreement (name, time, d) ->
         line "  %d  %s  %s  %s  observed=%s  recorded=%s  current=%s" number (timestamp time) name

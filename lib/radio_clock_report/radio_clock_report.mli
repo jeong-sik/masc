@@ -30,6 +30,7 @@ type issue =
   | Invalid of string
   | State_error of string * float * string
   | Refusal of string * float * string
+  | Unavailable of string * float * Radio_clock_log.unavailable
   | Disagreement of string * float * difference
 
 type failure =

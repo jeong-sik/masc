@@ -4963,7 +4963,7 @@ type MergedActivityConnection {
   generatedAt: Float!
   totalLoaded: Int!
   edges: [MergedActivityEdge!]!
-  pageInfo: MergedActivityPageInfo!
+  pageInfo: PageInfo!
   sourceCounts: [MergedActivitySourceCount!]!
   degradedSources: [String!]!
 }
@@ -4984,11 +4984,6 @@ type MergedActivityEntry {
   correlationId: String
   routeHref: String
   fieldsJson: String!
-}
-
-type MergedActivityPageInfo {
-  hasNextPage: Boolean!
-  endCursor: String
 }
 
 enum MergedActivitySeverity {

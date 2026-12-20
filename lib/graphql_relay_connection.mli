@@ -44,6 +44,11 @@ type 'k key_codec = {
       means [a] follows [b]); used as the keyset boundary fallback if an anchor
       edge was evicted between pages. *)
 
+val encode_float_bits_hex : float -> string
+val decode_float_bits_hex : string -> (float, string) result
+(** Fixed-width, lowercase IEEE-754 bits. Zero has one representation.
+    Only finite cursor timestamps are accepted. *)
+
 val encode_cursor : prefix:string -> int -> string
 (** [encode_cursor ~prefix index] returns [Base64("<prefix>:<index>")].
     @raise Invalid_argument if [index < 0], [prefix = ""], or [prefix] contains
@@ -93,6 +98,22 @@ val slice :
       first/last returned edge cursors otherwise.
     - [total_count] is always [List.length items], i.e. the length of the
       backing snapshot/windowed list before cursor/window slicing. *)
+
+type 'k keyset
+
+val prepare_keyset :
+  codec:'k key_codec ->
+  ?first:int ->
+  ?after:string ->
+  ?last:int ->
+  ?before:string ->
+  unit ->
+  ('k keyset, string) result
+(** Validate arguments before reading a backing store. *)
+
+val apply_keyset :
+  'k keyset -> key_of:('a -> 'k) -> 'a list -> 'a connection
+(** Apply the checked bounds to the snapshot in canonical order. *)
 
 val slice_by_key :
   codec:'k key_codec ->

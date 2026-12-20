@@ -1,5 +1,6 @@
 module Schema = Gql_field_error.Schema
 module Arg = Schema.Arg
+module Relay = Graphql_relay_connection
 open Result.Syntax
 
 type source =
@@ -69,47 +70,13 @@ type cursor =
   ; c_entry_id : string
   }
 
-let encode_cursor (e : entry) =
-  Printf.sprintf "v1:%Lx:%d:%s"
-    (Int64.bits_of_float e.mae_observed_at)
-    (source_rank e.mae_source)
-    e.mae_entry_id
+let cursor_of_entry e =
+  { c_observed_at = e.mae_observed_at
+  ; c_source_rank = source_rank e.mae_source
+  ; c_entry_id = e.mae_entry_id
+  }
 
-let is_lowercase_hex s =
-  let len = String.length s in
-  len >= 1 && len <= 16
-  &&
-  let rec loop i =
-    if i >= len then true
-    else
-      match s.[i] with
-      | '0' .. '9' | 'a' .. 'f' -> loop (i + 1)
-      | _ -> false
-  in
-  loop 0
-
-let decode_cursor raw =
-  match String.split_on_char ':' raw with
-  | "v1" :: bits_hex :: rank_s :: id_parts -> (
-      let id = String.concat ":" id_parts in
-      if String.equal id "" || not (is_lowercase_hex bits_hex) then
-        Error "invalid mergedActivityConnection cursor"
-      else
-        match
-          ( Int64.of_string_opt ("0x" ^ bits_hex)
-          , int_of_string_opt rank_s )
-        with
-        | Some bits, Some rank when rank >= 0 && rank <= 4 ->
-            let ts = Int64.float_of_bits bits in
-            if Float.is_finite ts then
-              Ok { c_observed_at = ts; c_source_rank = rank; c_entry_id = id }
-            else Error "invalid mergedActivityConnection cursor"
-        | Some _, Some _ | Some _, None | None, Some _ | None, None ->
-            Error "invalid mergedActivityConnection cursor")
-  | [] | _ :: _ ->
-      Error "invalid mergedActivityConnection cursor"
-
-let compare_keys_desc (at_a, rank_a, id_a) (at_b, rank_b, id_b) =
+let compare_keys_desc at_a rank_a id_a at_b rank_b id_b =
   match Float.compare at_b at_a with
   | 0 -> (
       match Int.compare rank_a rank_b with
@@ -117,16 +84,83 @@ let compare_keys_desc (at_a, rank_a, id_a) (at_b, rank_b, id_b) =
       | order -> order)
   | order -> order
 
-let compare_entry_desc (a : entry) (b : entry) =
-  compare_keys_desc
-    (a.mae_observed_at, source_rank a.mae_source, a.mae_entry_id)
-    (b.mae_observed_at, source_rank b.mae_source, b.mae_entry_id)
+let compare_entry_desc a b =
+  compare_keys_desc a.mae_observed_at (source_rank a.mae_source) a.mae_entry_id
+    b.mae_observed_at (source_rank b.mae_source) b.mae_entry_id
 
-let is_after_cursor (c : cursor) (e : entry) =
-  compare_keys_desc
-    (c.c_observed_at, c.c_source_rank, c.c_entry_id)
-    (e.mae_observed_at, source_rank e.mae_source, e.mae_entry_id)
-  < 0
+let compare_cursor a b =
+  compare_keys_desc a.c_observed_at a.c_source_rank a.c_entry_id
+    b.c_observed_at b.c_source_rank b.c_entry_id
+
+let invalid_cursor = "invalid mergedActivityConnection cursor"
+
+let decode_key ~timestamp raw =
+  let separator start =
+    match String.index_from_opt raw start ':' with
+    | None -> Error invalid_cursor
+    | Some at -> Ok at
+  in
+  let* first = separator 0 in
+  let* second = separator (first + 1) in
+  let* c_observed_at = timestamp (String.sub raw 0 first) in
+  let rank = String.sub raw (first + 1) (second - first - 1) in
+  let c_entry_id = String.sub raw (second + 1) (String.length raw - second - 1) in
+  match int_of_string_opt rank with
+  | Some c_source_rank
+    when String.equal (Int.to_string c_source_rank) rank
+         && List.exists (fun s -> source_rank s = c_source_rank) all_of_source
+         && not (String.equal c_entry_id "") ->
+      Ok { c_observed_at; c_source_rank; c_entry_id }
+  | Some _ | None -> Error invalid_cursor
+
+let cursor_codec : cursor Relay.key_codec =
+  { prefix = "mergedActivity"
+  ; encode_key =
+      (fun c ->
+        Relay.encode_float_bits_hex c.c_observed_at ^ ":"
+        ^ Int.to_string c.c_source_rank ^ ":" ^ c.c_entry_id)
+  ; decode_key = decode_key ~timestamp:Relay.decode_float_bits_hex
+  ; equal_key = (fun a b -> compare_cursor a b = 0)
+  ; compare_key = compare_cursor
+  }
+
+let encode_cursor e = Relay.encode_key_cursor cursor_codec (cursor_of_entry e)
+
+(* Existing dashboard pages can hold an anchor issued before the Relay
+   migration. Accept exactly the old encoder's unpadded lowercase bits. *)
+let legacy_prefix = "v1:"
+
+let decode_legacy_cursor raw =
+  let timestamp hex =
+    match Int64.of_string_opt ("0x" ^ hex) with
+    | Some bits when String.equal hex (Printf.sprintf "%Lx" bits) ->
+        let t = Int64.float_of_bits bits in
+        if Float.is_finite t then Ok t else Error invalid_cursor
+    | Some _ | None -> Error invalid_cursor
+  in
+  let start = String.length legacy_prefix in
+  decode_key ~timestamp (String.sub raw start (String.length raw - start))
+
+let decode_cursor raw =
+  if String.starts_with ~prefix:legacy_prefix raw then decode_legacy_cursor raw
+  else Relay.decode_key_cursor cursor_codec raw
+
+let prepare_page ?(first = 80) ?after () =
+  let* after =
+    match after with
+    | Some raw when String.starts_with ~prefix:legacy_prefix raw ->
+        let* key = decode_legacy_cursor raw in
+        Ok (Some (Relay.encode_key_cursor cursor_codec key))
+    | None | Some _ -> Ok after
+  in
+  Relay.prepare_keyset ~codec:cursor_codec ~first:(min first 200) ?after ()
+
+let apply_page selection items =
+  Relay.apply_keyset selection ~key_of:cursor_of_entry items
+
+let page ?first ?after items =
+  let* selection = prepare_page ?first ?after () in
+  Ok (apply_page selection items)
 
 type authorized =
   { config : Workspace.config
@@ -140,21 +174,9 @@ type source_count_view =
   ; msc_count : int
   }
 
-type page_info_view =
-  { mpi_has_next_page : bool
-  ; mpi_end_cursor : string option
-  }
-
-type edge_view =
-  { me_cursor : string
-  ; me_node : entry
-  }
-
 type connection_view =
   { mc_generated_at : float
-  ; mc_total_loaded : int
-  ; mc_edges : edge_view list
-  ; mc_page_info : page_info_view
+  ; mc_page : entry Relay.connection
   ; mc_source_counts : source_count_view list
   ; mc_degraded_sources : string list
   }
@@ -681,14 +703,9 @@ let count_by_source entries =
 
 let read_merged_activity ~(auth : authorized) ~first ~after ~sources ~keeper
     ~search : (connection_view, Gql_field_error.t) result =
-  let limit = Option.value ~default:80 first |> max 1 |> min 200 in
-  let* cursor_opt =
-    match after with
-    | None -> Ok None
-    | Some raw -> (
-        match decode_cursor raw with
-        | Ok c -> Ok (Some c)
-        | Error msg -> Error (Gql_field_error.Failed msg))
+  let* selection =
+    prepare_page ?first ?after ()
+    |> Result.map_error (fun msg -> Gql_field_error.Failed msg)
   in
   let requested =
     match sources with
@@ -810,26 +827,8 @@ let read_merged_activity ~(auth : authorized) ~first ~after ~sources ~keeper
           |> List.sort compare_entry_desc
         in
         let counts = count_by_source filtered in
-        let after_cursor =
-          match cursor_opt with
-          | None -> filtered
-          | Some c -> List.filter (is_after_cursor c) filtered
-        in
-        let page = List.take limit after_cursor in
-        let has_next_page = List.length after_cursor > limit in
-        let end_cursor =
-          match List.rev page with
-          | last :: _ -> Some (encode_cursor last)
-          | [] -> None
-        in
         { mc_generated_at = Time_compat.now ()
-        ; mc_total_loaded = List.length filtered
-        ; mc_edges =
-            List.map
-              (fun node -> { me_cursor = encode_cursor node; me_node = node })
-              page
-        ; mc_page_info =
-            { mpi_has_next_page = has_next_page; mpi_end_cursor = end_cursor }
+        ; mc_page = apply_page selection filtered
         ; mc_source_counts = counts
         ; mc_degraded_sources = List.rev !degraded
         })
@@ -840,7 +839,7 @@ let read_merged_activity ~(auth : authorized) ~first ~after ~sources ~keeper
 (* GraphQL schema definitions (polymorphic in 'ctx)                          *)
 (* ------------------------------------------------------------------------- *)
 
-let make_fields (type ctx)
+let make_fields (type ctx) ~page_info_typ
     ~(authorize :
        ctx ->
        parent:string ->
@@ -917,32 +916,7 @@ let make_fields (type ctx)
             ~resolve:(fun _ (e : entry) -> e.mae_fields_json)
         ]
   in
-  let edge_typ =
-    Schema.obj "MergedActivityEdge"
-      ~fields:
-        [ Schema.field "cursor"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (edge : edge_view) -> edge.me_cursor)
-        ; Schema.field "node"
-            ~typ:(Schema.non_null entry_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (edge : edge_view) -> edge.me_node)
-        ]
-  in
-  let page_info_typ =
-    Schema.obj "MergedActivityPageInfo"
-      ~fields:
-        [ Schema.field "hasNextPage"
-            ~typ:(Schema.non_null Schema.bool)
-            ~args:Arg.[]
-            ~resolve:(fun _ (pi : page_info_view) -> pi.mpi_has_next_page)
-        ; Schema.field "endCursor"
-            ~typ:Schema.string
-            ~args:Arg.[]
-            ~resolve:(fun _ (pi : page_info_view) -> pi.mpi_end_cursor)
-        ]
-  in
+  let edge_typ = Graphql_relay_fields.edge ~prefix:"MergedActivity" entry_typ in
   let source_count_typ =
     Schema.obj "MergedActivitySourceCount"
       ~fields:
@@ -966,15 +940,15 @@ let make_fields (type ctx)
         ; Schema.field "totalLoaded"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]
-            ~resolve:(fun _ (c : connection_view) -> c.mc_total_loaded)
+            ~resolve:(fun _ (c : connection_view) -> c.mc_page.total_count)
         ; Schema.field "edges"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null edge_typ)))
             ~args:Arg.[]
-            ~resolve:(fun _ (c : connection_view) -> c.mc_edges)
+            ~resolve:(fun _ (c : connection_view) -> c.mc_page.edges)
         ; Schema.field "pageInfo"
             ~typ:(Schema.non_null page_info_typ)
             ~args:Arg.[]
-            ~resolve:(fun _ (c : connection_view) -> c.mc_page_info)
+            ~resolve:(fun _ (c : connection_view) -> c.mc_page.page_info)
         ; Schema.field "sourceCounts"
             ~typ:
               (Schema.non_null (Schema.list (Schema.non_null source_count_typ)))

@@ -2827,34 +2827,12 @@ let page_info_typ : (ctx, Graphql_relay_connection.page_info option) Schema.typ
             p.end_cursor)
       ]
 
-let encode_float_bits_hex (value : float) : string =
-  let normalized = if value = 0.0 then 0.0 else value in
-  Printf.sprintf "%016Lx" (Int64.bits_of_float normalized)
-
-let is_lower_hex_char = function
-  | '0' .. '9' | 'a' .. 'f' -> true
-  | _ -> false
-
-let decode_float_bits_hex (hex : string) : (float, string) result =
-  if String.length hex <> 16 || not (String.for_all is_lower_hex_char hex) then
-    Error "Invalid float cursor timestamp"
-  else
-    match Int64.of_string_opt ("0x" ^ hex) with
-    | None -> Error "Invalid float cursor timestamp"
-    | Some bits ->
-        let value = Int64.float_of_bits bits in
-        if not (Float.is_finite value) then
-          Error "Non-finite float cursor timestamp"
-        else if value = 0.0 && not (String.equal hex "0000000000000000") then
-          Error "Non-canonical negative zero cursor timestamp"
-        else Ok value
-
 let make_timed_id_key_codec ~prefix :
     (float * string) Graphql_relay_connection.key_codec =
   {
     prefix;
     encode_key =
-      (fun (started_at, id) -> encode_float_bits_hex started_at ^ ":" ^ id);
+      (fun (started_at, id) -> Graphql_relay_connection.encode_float_bits_hex started_at ^ ":" ^ id);
     decode_key =
       (fun raw ->
         match String.index_opt raw ':' with
@@ -2865,7 +2843,7 @@ let make_timed_id_key_codec ~prefix :
             if String.length id = 0 then
               Error (Printf.sprintf "Empty %s cursor id" prefix)
             else
-              (match decode_float_bits_hex hex with
+              (match Graphql_relay_connection.decode_float_bits_hex hex with
                | Error _ as err -> err
                | Ok started_at -> Ok (started_at, id)));
     equal_key =
@@ -2893,19 +2871,7 @@ let map_connection_nodes (f : 'a -> 'b)
 let make_connection_typ ~prefix ?total_count_doc
     (node_typ : (ctx, 'a option) Schema.typ) :
     (ctx, 'a Graphql_relay_connection.connection option) Schema.typ =
-  let edge_typ : (ctx, 'a Graphql_relay_connection.edge option) Schema.typ =
-    Schema.obj (prefix ^ "Edge")
-      ~fields:
-        [ Schema.field "cursor"
-            ~typ:(Schema.non_null Schema.string)
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : 'a Graphql_relay_connection.edge) -> e.cursor)
-        ; Schema.field "node"
-            ~typ:(Schema.non_null node_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (e : 'a Graphql_relay_connection.edge) -> e.node)
-        ]
-  in
+  let edge_typ = Graphql_relay_fields.edge ~prefix node_typ in
   Schema.obj (prefix ^ "Connection")
     ~fields:
       [ Schema.field "edges"
@@ -13893,7 +13859,7 @@ let harness_verdict_key_codec :
         Yojson.Safe.to_string
           (`List
             [
-              `String (encode_float_bits_hex ts);
+              `String (Graphql_relay_connection.encode_float_bits_hex ts);
               `String task_id;
               `String notes_hash;
               `String agent_name;
@@ -13912,7 +13878,7 @@ let harness_verdict_key_codec :
               `String agent_name;
               `String evaluator_runtime;
             ] ->
-            (match decode_float_bits_hex ts_hex with
+            (match Graphql_relay_connection.decode_float_bits_hex ts_hex with
              | Error _ as err -> err
              | Ok ts ->
                  Ok (ts, task_id, notes_hash, agent_name, evaluator_runtime))
@@ -15795,7 +15761,7 @@ let lane_addons_query_fields =
           })
 
 let merged_activity_query_fields =
-  Graphql_merged_activity.make_fields ~authorize:(fun ctx ~parent ~field ->
+  Graphql_merged_activity.make_fields ~page_info_typ ~authorize:(fun ctx ~parent ~field ->
     match authorize_entry ctx ~parent ~field with
     | Error msg -> Error msg
     | Ok live ->

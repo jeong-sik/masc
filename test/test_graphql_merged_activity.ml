@@ -59,8 +59,7 @@ let extension_code err =
   | `Null | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `String _ ->
       None
 
-let test_cursor_roundtrip_and_invalid () =
-  let sample : Graphql_merged_activity.entry =
+let sample : Graphql_merged_activity.entry =
     { mae_entry_id = "conn:abc:123"
     ; mae_source = Mas_connector
     ; mae_severity = Mal_info
@@ -72,7 +71,8 @@ let test_cursor_roundtrip_and_invalid () =
     ; mae_route_href = Some "#/keepers/sangsu"
     ; mae_fields_json = "{}"
     }
-  in
+
+let test_cursor_roundtrip_and_invalid () =
   let encoded = Graphql_merged_activity.encode_cursor sample in
   (match Graphql_merged_activity.decode_cursor encoded with
    | Ok c ->
@@ -91,7 +91,52 @@ let test_cursor_roundtrip_and_invalid () =
     ; "v1:+1:0:conn:1"
     ; "v1:0x1:0:conn:1"
     ; "v1:ABCDEF:0:conn:1"
+    ; "v1:00:0:conn:1"
+    ; "v1:0:+1:conn:1"
+    ; "v1:0:00:conn:1"
+    ; "v1:0:0:"
+    ; "v1:0:5:conn:1"
+    ; "v1:7ff0000000000000:0:conn:1"
+    ; Base64.encode_string "mergedActivity:8000000000000000:1:fork:1"
+    ; Base64.encode_string "mergedActivity:0000000000000000:01:fork:1"
+    ; Base64.encode_string "other:0000000000000000:1:fork:1"
     ]
+
+let test_page_anchor_and_zero () =
+  let open Graphql_merged_activity in
+  let head = { sample with mae_observed_at = 0.; mae_entry_id = "conn:z" } in
+  let anchor = { sample with mae_observed_at = 0. } in
+  let fork = { anchor with mae_source = Mas_fork_walk; mae_entry_id = "fork:k:a" } in
+  let older = { head with mae_observed_at = -1.; mae_entry_id = "conn:older" } in
+  let items = List.sort compare_entry_desc [ older; anchor; head; fork ] in
+  let select ?after first rows =
+    match page ~first ?after rows with
+    | Ok conn -> conn
+    | Error msg -> Alcotest.fail msg
+  in
+  let empty = select 0 items in
+  Alcotest.(check int) "no edges requested" 0 (List.length empty.edges);
+  Alcotest.(check bool) "zero still has next page" true empty.page_info.has_next_page;
+  Alcotest.(check (option string)) "empty page has no start" None empty.page_info.start_cursor;
+  Alcotest.(check bool) "negative refused" true (Result.is_error (page ~first:(-1) items));
+  let start = select 2 items in
+  Alcotest.(check (option string)) "first tied id" (Some (encode_cursor head))
+    start.page_info.start_cursor;
+  Alcotest.(check (option string)) "last tied id" (Some (encode_cursor anchor))
+    start.page_info.end_cursor;
+  List.iter
+    (fun after ->
+      List.iter
+        (fun rows ->
+          let next = select ~after 1 rows in
+          Alcotest.(check int) "total before slicing" (List.length rows) next.total_count;
+          Alcotest.(check (list string)) "tied timestamp survives anchor eviction"
+            [ fork.mae_entry_id ]
+            (List.map (fun e -> e.Graphql_relay_connection.node.mae_entry_id) next.edges);
+          Alcotest.(check bool) "page before" true next.page_info.has_previous_page;
+          Alcotest.(check bool) "page after" true next.page_info.has_next_page)
+        [ items; [ head; fork; older ] ])
+    [ encode_cursor anchor; "v1:0:0:conn:abc:123" ]
 
 let test_empty_workspace_creates_no_store_and_reports_authz () =
   with_workspace @@ fun ~base_path ~config ->
@@ -107,7 +152,7 @@ let test_empty_workspace_creates_no_store_and_reports_authz () =
         mergedActivityConnection(first: 20, sources: [CONNECTOR, PATCHBAY_ADDON, FORK_WALK, HITL]) {
           totalLoaded
           edges { cursor node { entryId source severity observedAt title fieldsJson } }
-          pageInfo { hasNextPage endCursor }
+          pageInfo { hasNextPage hasPreviousPage startCursor endCursor }
           sourceCounts { source count }
           degradedSources
         }
@@ -171,14 +216,24 @@ let test_empty_workspace_creates_no_store_and_reports_authz () =
       }
       |}
   in
+  (* A failing non-null root nulls the whole data object. Read the degraded
+     connection alone as well, so the two assertions test different paths. *)
+  Alcotest.(check bool) "non-null root failure bubbles" true
+    (List.assoc_opt "data" (to_assoc no_authz_forks) = Some `Null);
+  Alcotest.(check bool) "missing authz_state fails keeperForksFleet" true
+    (List.exists
+       (fun error -> member "path" error = `List [ `String "keeperForksFleet" ])
+       (error_list no_authz_forks));
+  let only_feed =
+    exec_ok ~config ~reads_keeper:(fun _ -> true)
+      "{ mergedActivityConnection(sources: [FORK_WALK]) { degradedSources } }"
+  in
   let no_authz_degraded =
-    no_authz_forks |> member "data" |> member "mergedActivityConnection"
+    only_feed |> member "data" |> member "mergedActivityConnection"
     |> member "degradedSources" |> to_list |> List.map to_string
   in
   Alcotest.(check bool) "missing authz_state degrades FORK_WALK" true
     (List.mem "fork_walk:authz_state_unavailable" no_authz_degraded);
-  Alcotest.(check bool) "missing authz_state fails keeperForksFleet" true
-    (List.length (error_list no_authz_forks) >= 1);
 
   (* Explicit keeper without Operator_admin fails closed even if reads_keeper returns true *)
   let denied =
@@ -272,6 +327,8 @@ let () =
     [ ( "merged_activity"
       , [ Alcotest.test_case "cursor roundtrip and invalid" `Quick
             test_cursor_roundtrip_and_invalid
+        ; Alcotest.test_case "tied and evicted anchors, old cursors, zero pages" `Quick
+            test_page_anchor_and_zero
         ; Alcotest.test_case "empty workspace and authz boundaries" `Quick
             test_empty_workspace_creates_no_store_and_reports_authz
         ; Alcotest.test_case "authoritative tool boundary classification"

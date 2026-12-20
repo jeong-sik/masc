@@ -128,15 +128,7 @@ let connection_typ ~page_info_typ =
             ~resolve:(fun _ (e : History.event) -> Yojson.Safe.to_string e.row)
         ]
   in
-  let edge_typ =
-    Schema.obj "TaskHistoryEdge"
-      ~fields:
-        [ Schema.field "cursor" ~typ:(Schema.non_null Schema.string) ~args:Arg.[]
-            ~resolve:(fun _ (e : History.event Graphql_relay_connection.edge) -> e.cursor)
-        ; Schema.field "node" ~typ:(Schema.non_null event_typ) ~args:Arg.[]
-            ~resolve:(fun _ (e : History.event Graphql_relay_connection.edge) -> e.node)
-        ]
-  in
+  let edge_typ = Graphql_relay_fields.edge ~prefix:"TaskHistory" event_typ in
   (* A union member needs one field. [detail] is a fixed code for people
      and logs; a client tells the members apart by __typename. *)
   let detail_only name detail =

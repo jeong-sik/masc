@@ -26,6 +26,28 @@ type 'k key_codec = {
   compare_key : 'k -> 'k -> int;
 }
 
+let encode_float_bits_hex (value : float) : string =
+  let normalized = if value = 0.0 then 0.0 else value in
+  Printf.sprintf "%016Lx" (Int64.bits_of_float normalized)
+
+let is_lower_hex_char = function
+  | '0' .. '9' | 'a' .. 'f' -> true
+  | _ -> false
+
+let decode_float_bits_hex (hex : string) : (float, string) result =
+  if String.length hex <> 16 || not (String.for_all is_lower_hex_char hex) then
+    Error "Invalid float cursor timestamp"
+  else
+    match Int64.of_string_opt ("0x" ^ hex) with
+    | None -> Error "Invalid float cursor timestamp"
+    | Some bits ->
+        let value = Int64.float_of_bits bits in
+        if not (Float.is_finite value) then
+          Error "Non-finite float cursor timestamp"
+        else if value = 0.0 && not (String.equal hex "0000000000000000") then
+          Error "Non-canonical negative zero cursor timestamp"
+        else Ok value
+
 let is_valid_prefix prefix =
   String.length prefix > 0 && not (String.contains prefix ':')
 
@@ -156,8 +178,19 @@ let slice ~prefix ?first ?after ?last ?before items =
   let cursor index _ = encode_key_cursor codec (start + index) in
   Ok (page ~first ~last ~total_count ~cursor window)
 
-let slice_by_key ~codec ~key_of ?first ?after ?last ?before items =
+type 'k keyset = {
+  codec : 'k key_codec;
+  first : int option;
+  last : int option;
+  lower : 'k option;
+  upper : 'k option;
+}
+
+let prepare_keyset ~codec ?first ?after ?last ?before () =
   let* lower, upper = bounds codec ~first ~last ~after ~before in
+  Ok { codec; first; last; lower; upper }
+
+let apply_keyset { codec; first; last; lower; upper } ~key_of items =
   let total_count = List.length items in
   let matches anchor node = codec.equal_key (key_of node) anchor in
   let rows, count =
@@ -194,4 +227,8 @@ let slice_by_key ~codec ~key_of ?first ?after ?last ?before items =
              { rows; length = List.length rows; removed_before; removed_after })
   in
   let cursor _ node = encode_key_cursor codec (key_of node) in
-  Ok (page ~first ~last ~total_count ~cursor window)
+  page ~first ~last ~total_count ~cursor window
+
+let slice_by_key ~codec ~key_of ?first ?after ?last ?before items =
+  let* selection = prepare_keyset ~codec ?first ?after ?last ?before () in
+  Ok (apply_keyset selection ~key_of items)

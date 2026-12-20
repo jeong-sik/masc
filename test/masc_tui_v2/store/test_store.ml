@@ -38984,5 +38984,324 @@ let () =
                 (Option.is_some
                    (Knowledge_store.wiki_search_matching_query
                       m_empty2.knowledge)));
+          Alcotest.test_case
+            "Runtime Prompts & Params focus sort, fallback, search, and Alt+M toggle"
+            `Quick (fun () ->
+              let mk_prompt ?(source = "default") ?(has_override = false)
+                  ?(override_default_moved = false) key : Wire_runtime.prompt_item
+                  =
+                {
+                  key;
+                  category = "keeper";
+                  operator_surface = "tui";
+                  description = "desc-" ^ key;
+                  effective = "body-" ^ key;
+                  file_value = Some ("default-" ^ key);
+                  override_value =
+                    (if has_override then Some ("ovr-" ^ key) else None);
+                  file_path = None;
+                  source;
+                  has_override;
+                  override_default_moved;
+                  char_count = String.length key + 5;
+                  template_variables = [];
+                }
+              in
+              let mk_param ?(has_override = false) key :
+                  Wire_runtime.runtime_param_item =
+                {
+                  key;
+                  current = (if has_override then `Int 42 else `Int 10);
+                  default = `Int 10;
+                  has_override;
+                  description = Some ("desc-" ^ key);
+                  value_type = Some "int";
+                  choices = [];
+                }
+              in
+              let prompt_keys rt =
+                List.map
+                  (fun (p : Wire_runtime.prompt_item) -> p.key)
+                  (Runtime_store.filtered_prompts rt)
+              in
+              let param_keys rt =
+                List.map
+                  (fun (p : Wire_runtime.runtime_param_item) -> p.key)
+                  (Runtime_store.filtered_runtime_params rt)
+              in
+              let prompts_cat : Wire_runtime.prompts_catalog =
+                {
+                  prompts =
+                    [
+                      mk_prompt "def.a";
+                      mk_prompt ~source:"override" ~has_override:true "ovr.a";
+                      mk_prompt "def.b";
+                      mk_prompt ~source:"override" ~has_override:true
+                        ~override_default_moved:true "drift.a";
+                      mk_prompt ~source:"missing" "miss.a";
+                      mk_prompt ~source:"missing" ~has_override:true "miss.b";
+                      mk_prompt ~source:"override" ~has_override:true "ovr.b";
+                    ];
+                  held_back = [];
+                }
+              in
+              let rt_base =
+                Runtime_store.empty
+                |> Runtime_store.set_tab Nav.Runtime_tools_usage
+                |> Runtime_store.set_tools_subview
+                     Runtime_store.Tools_prompts_presets
+              in
+              Alcotest.(check bool)
+                "default pp_customized_only is true" true
+                rt_base.pp_customized_only;
+              let rt_p =
+                rt_base
+                |> Runtime_store.apply_prompts_catalog ~observed_at:t0
+                     prompts_cat
+              in
+              Alcotest.(check (list string))
+                "Sec_prompts focused mode stably sorts [MISS] -> [DRIFT] -> [OVR] and hides [DEF]"
+                [ "miss.a"; "miss.b"; "drift.a"; "ovr.a"; "ovr.b" ]
+                (prompt_keys rt_p);
+              Alcotest.(check int)
+                "Sec_prompts pp_hidden_default_count counts hidden defaults" 2
+                (Runtime_store.pp_hidden_default_count rt_p);
+              let rt_p_all = Runtime_store.toggle_pp_customized_only rt_p in
+              Alcotest.(check bool)
+                "toggle_pp_customized_only switches to false" false
+                rt_p_all.pp_customized_only;
+              Alcotest.(check (list string))
+                "Sec_prompts all mode keeps stable urgency sort including [DEF]"
+                [
+                  "miss.a";
+                  "miss.b";
+                  "drift.a";
+                  "ovr.a";
+                  "ovr.b";
+                  "def.a";
+                  "def.b";
+                ]
+                (prompt_keys rt_p_all);
+              Alcotest.(check int)
+                "Sec_prompts pp_hidden_default_count is 0 when showing all" 0
+                (Runtime_store.pp_hidden_default_count rt_p_all);
+              let rt_p_search =
+                rt_p |> Runtime_store.set_filter "  def.  "
+              in
+              Alcotest.(check (list string))
+                "Sec_prompts non-empty filter searches untouched defaults even when pp_customized_only=true"
+                [ "def.a"; "def.b" ]
+                (prompt_keys rt_p_search);
+              Alcotest.(check int)
+                "Sec_prompts pp_hidden_default_count is 0 during active search" 0
+                (Runtime_store.pp_hidden_default_count rt_p_search);
+              let rt_p_clean =
+                rt_base
+                |> Runtime_store.apply_prompts_catalog ~observed_at:t0
+                     {
+                       prompts = [ mk_prompt "def.only1"; mk_prompt "def.only2" ];
+                       held_back = [];
+                     }
+              in
+              Alcotest.(check (list string))
+                "Sec_prompts falls back to all defaults when 0 urgent prompts exist"
+                [ "def.only1"; "def.only2" ]
+                (prompt_keys rt_p_clean);
+              Alcotest.(check int)
+                "Sec_prompts fallback reports 0 hidden defaults" 0
+                (Runtime_store.pp_hidden_default_count rt_p_clean);
+              let rt_p_def_sel =
+                {
+                  rt_p_all with
+                  pp_selected_index = 6;
+                  pp_scroll_offset = 4;
+                  detail_scroll_offset = 12;
+                }
+              in
+              let rt_p_clamped =
+                Runtime_store.toggle_pp_customized_only rt_p_def_sel
+              in
+              Alcotest.(check int)
+                "hiding selected default clamps pp_selected_index" 4
+                rt_p_clamped.pp_selected_index;
+              Alcotest.(check int)
+                "hiding selected default clamps pp_scroll_offset" 4
+                rt_p_clamped.pp_scroll_offset;
+              Alcotest.(check int)
+                "hiding selected default resets detail_scroll_offset" 0
+                rt_p_clamped.detail_scroll_offset;
+              let params_snap : Wire_runtime.runtime_params_snapshot =
+                {
+                  parameters =
+                    [
+                      mk_param "p.def.1";
+                      mk_param ~has_override:true "p.set.1";
+                      mk_param "p.def.2";
+                      mk_param ~has_override:true "p.set.2";
+                    ];
+                }
+              in
+              let rt_par =
+                rt_base
+                |> Runtime_store.set_prompts_presets_section
+                     Runtime_store.Sec_params
+                |> Runtime_store.apply_runtime_params ~observed_at:t0
+                     params_snap
+              in
+              Alcotest.(check (list string))
+                "Sec_params focused mode stably sorts [SET] and hides [DEF]"
+                [ "p.set.1"; "p.set.2" ]
+                (param_keys rt_par);
+              Alcotest.(check int)
+                "Sec_params pp_hidden_default_count counts hidden defaults" 2
+                (Runtime_store.pp_hidden_default_count rt_par);
+              Alcotest.(check (list string))
+                "Sec_params all mode stably sorts [SET] -> [DEF]"
+                [ "p.set.1"; "p.set.2"; "p.def.1"; "p.def.2" ]
+                (param_keys (Runtime_store.toggle_pp_customized_only rt_par));
+              let rt_par_search = rt_par |> Runtime_store.set_filter "p.def" in
+              Alcotest.(check (list string))
+                "Sec_params filter finds defaults while pp_customized_only=true"
+                [ "p.def.1"; "p.def.2" ]
+                (param_keys rt_par_search);
+              Alcotest.(check int)
+                "Sec_params pp_hidden_default_count is 0 during active search" 0
+                (Runtime_store.pp_hidden_default_count rt_par_search);
+              let rt_par_clean =
+                rt_base
+                |> Runtime_store.set_prompts_presets_section
+                     Runtime_store.Sec_params
+                |> Runtime_store.apply_runtime_params ~observed_at:t0
+                     {
+                       parameters =
+                         [ mk_param "p.clean.1"; mk_param "p.clean.2" ];
+                     }
+              in
+              Alcotest.(check (list string))
+                "Sec_params falls back to all defaults when 0 overrides exist"
+                [ "p.clean.1"; "p.clean.2" ]
+                (param_keys rt_par_clean);
+              Alcotest.(check int)
+                "Sec_params fallback reports 0 hidden defaults" 0
+                (Runtime_store.pp_hidden_default_count rt_par_clean);
+              Alcotest.(check int)
+                "Sec_presets reports 0 hidden defaults" 0
+                (Runtime_store.pp_hidden_default_count
+                   (Runtime_store.set_prompts_presets_section
+                      Runtime_store.Sec_presets rt_p));
+              Alcotest.(check int)
+                "Sec_async_requests reports 0 hidden defaults" 0
+                (Runtime_store.pp_hidden_default_count
+                   (Runtime_store.set_prompts_presets_section
+                      Runtime_store.Sec_async_requests rt_p));
+              let alt_m : Keymap.Input.key_event =
+                {
+                  key = Keymap.Input.Char "m";
+                  mods = { ctrl = false; alt = true; shift = false };
+                }
+              in
+              let runtime_chain =
+                Keymap.scope_chain_of_focus (Nav.Workspace_focused Nav.Runtime)
+              in
+              Alcotest.(check bool)
+                "Alt+M is unbound in Keymap Workspace_focused Runtime chain"
+                true
+                (Option.is_none
+                   (Keymap.dispatch ~scope_chain:runtime_chain alt_m));
+              let m0 = Model.initial ~auth_session:Rbac.admin_session () in
+              let m_prompts =
+                {
+                  m0 with
+                  nav = { m0.nav with workspace = Nav.Runtime; pane_index = 0 };
+                  runtime =
+                    { rt_p with pp_selected_index = 3; pp_scroll_offset = 1 };
+                }
+              in
+              let m_p1, _ =
+                Update.step ~now:t0 m_prompts (Msg.Key_event alt_m)
+              in
+              Alcotest.(check bool) "Alt+M toggles Sec_prompts to show all"
+                false m_p1.runtime.pp_customized_only;
+              Alcotest.(check (option string))
+                "Alt+M preserves selected prompt key when showing all"
+                (Some "ovr.a")
+                (Option.map
+                   (fun (p : Wire_runtime.prompt_item) -> p.key)
+                   (Runtime_store.selected_prompt_item m_p1.runtime));
+              let m_p2, _ = Update.step ~now:t0 m_p1 (Msg.Key_event alt_m) in
+              Alcotest.(check bool)
+                "2nd Alt+M toggles Sec_prompts back to focused" true
+                m_p2.runtime.pp_customized_only;
+              Alcotest.(check (option string))
+                "2nd Alt+M preserves selected prompt key"
+                (Some "ovr.a")
+                (Option.map
+                   (fun (p : Wire_runtime.prompt_item) -> p.key)
+                   (Runtime_store.selected_prompt_item m_p2.runtime));
+              let m_params =
+                {
+                  m0 with
+                  nav = { m0.nav with workspace = Nav.Runtime; pane_index = 0 };
+                  runtime = { rt_par with pp_selected_index = 1 };
+                }
+              in
+              let m_par1, _ =
+                Update.step ~now:t0 m_params (Msg.Key_event alt_m)
+              in
+              Alcotest.(check bool) "Alt+M toggles Sec_params to show all"
+                false m_par1.runtime.pp_customized_only;
+              Alcotest.(check (option string))
+                "Alt+M preserves selected param key when showing all"
+                (Some "p.set.2")
+                (Option.map
+                   (fun (p : Wire_runtime.runtime_param_item) -> p.key)
+                   (Runtime_store.selected_runtime_param m_par1.runtime));
+              let m_par2, _ =
+                Update.step ~now:t0 m_par1 (Msg.Key_event alt_m)
+              in
+              Alcotest.(check bool)
+                "2nd Alt+M toggles Sec_params back to focused" true
+                m_par2.runtime.pp_customized_only;
+              Alcotest.(check (option string))
+                "2nd Alt+M preserves selected param key"
+                (Some "p.set.2")
+                (Option.map
+                   (fun (p : Wire_runtime.runtime_param_item) -> p.key)
+                   (Runtime_store.selected_runtime_param m_par2.runtime));
+              let m_presets =
+                {
+                  m_prompts with
+                  runtime =
+                    Runtime_store.set_prompts_presets_section
+                      Runtime_store.Sec_presets m_prompts.runtime;
+                }
+              in
+              let m_presets1, _ =
+                Update.step ~now:t0 m_presets (Msg.Key_event alt_m)
+              in
+              Alcotest.(check bool)
+                "Alt+M is a no-op on Sec_presets" true
+                m_presets1.runtime.pp_customized_only;
+              let m_filter_focused =
+                {
+                  m_prompts with
+                  nav = { m_prompts.nav with filter_focused = true };
+                }
+              in
+              let m_filter_after, _ =
+                Update.step ~now:t0 m_filter_focused (Msg.Key_event alt_m)
+              in
+              Alcotest.(check bool)
+                "Alt+M is intercepted when filter_focused=true" true
+                m_filter_after.runtime.pp_customized_only;
+              let m_modal, _ =
+                Update_nav.open_inline_modal m_prompts Nav.Preset_create_form
+              in
+              let m_modal_after, _ =
+                Update.step ~now:t0 m_modal (Msg.Key_event alt_m)
+              in
+              Alcotest.(check bool)
+                "Alt+M is intercepted when an inline modal is open" true
+                m_modal_after.runtime.pp_customized_only);
         ] );
     ]

@@ -12,6 +12,11 @@ atdgen rules (copy [presets_graphql/dune]). Nothing shared is edited, so two
 reads added at the same time do not conflict. The operation name is
 [Tui<Name>Query] and the description is the folder's name with spaces.
 
+Related operations can share one ATD schema. A record [<name>_query_root]
+adds an operation [Tui<Name>Query] in that same folder. Its variables, if
+any, live in [<name>_query_variables]. The original [query_root] and its
+[query_variables] belong only to the operation named by the ATD file.
+
 A query that takes arguments declares a record [query_variables] in its ATD.
 Each non-nullable field is a required GraphQL variable of the same JSON name
 (int, string, float, bool, an enum, or a [string list] declared [[String!]!]),
@@ -63,6 +68,7 @@ class Target:
     ml: pathlib.Path
     operation_name: str
     description: str
+    prefix: str = ""
 
 
 DEFAULT_TARGETS: tuple[Target, ...] = (
@@ -471,7 +477,7 @@ def render_selection(
                 if isinstance(child, SumDef) and not child.is_union:
                     lines.append(f"{pad}{field.wire_name}")
                 else:
-                    args = root_args if type_name == ROOT_TYPE else ""
+                    args = root_args if not stack else ""
                     lines.append(f"{pad}{field.wire_name}{args} {{")
                     lines.extend(render_selection(defs, field.base_type, indent + 1, next_stack))
                     lines.append(f"{pad}}}")
@@ -525,30 +531,32 @@ def variable_graphql_type(
 
 
 def parse_variables(
-    defs: dict[str, RecordDef | SumDef], atd_path: pathlib.Path
+    defs: dict[str, RecordDef | SumDef], atd_path: pathlib.Path, prefix: str
 ) -> tuple[Field, ...]:
     """Fields of [query_variables], or () when the query has no variables."""
-    record = defs.get(VARIABLES_TYPE)
+    variables_type = prefix + VARIABLES_TYPE
+    root_type = prefix + ROOT_TYPE
+    record = defs.get(variables_type)
     if record is None:
         return ()
     if not isinstance(record, RecordDef):
-        raise ValueError(f"{atd_path}: '{VARIABLES_TYPE}' must be a record")
-    root = defs[ROOT_TYPE]
+        raise ValueError(f"{atd_path}: '{variables_type}' must be a record")
+    root = defs[root_type]
     assert isinstance(root, RecordDef)
     if len(root.fields) != 1:
         raise ValueError(
-            f"{atd_path}: '{VARIABLES_TYPE}' are the arguments of one root field, "
-            f"but '{ROOT_TYPE}' has {len(root.fields)}"
+            f"{atd_path}: '{variables_type}' are the arguments of one root field, "
+            f"but '{root_type}' has {len(root.fields)}"
         )
     for field in record.fields:
         if field.is_list and field.optional:
             raise ValueError(
-                f"{atd_path}: '{VARIABLES_TYPE}.{field.ocaml_name}' is a nullable list; "
+                f"{atd_path}: '{variables_type}.{field.ocaml_name}' is a nullable list; "
                 "nullable list variables are not supported"
             )
         if field.is_list and field.base_type != "string":
             raise ValueError(
-                f"{atd_path}: '{VARIABLES_TYPE}.{field.ocaml_name}' is a list of "
+                f"{atd_path}: '{variables_type}.{field.ocaml_name}' is a list of "
                 f"'{field.base_type}'; only 'string list' is supported"
             )
         if (
@@ -556,7 +564,7 @@ def parse_variables(
             and enum_variable(defs, field) is None
         ):
             raise ValueError(
-                f"{atd_path}: '{VARIABLES_TYPE}.{field.ocaml_name}' has type "
+                f"{atd_path}: '{variables_type}.{field.ocaml_name}' has type "
                 f"'{field.base_type}'; expected one of {sorted(VARIABLE_SCALARS)} "
                 "or an ATD enum of plain constructors"
             )
@@ -696,15 +704,16 @@ def get_path_body(
 
 
 def generate_modules(
-    atd_path: pathlib.Path,
-    *,
-    operation_name: str = OPERATION_NAME,
-    description: str = "planning",
+    target: Target, defs: dict[str, RecordDef | SumDef]
 ) -> tuple[str, str]:
-    defs = parse_atd(atd_path.read_text(encoding="utf-8"))
-    if ROOT_TYPE not in defs or not isinstance(defs[ROOT_TYPE], RecordDef):
-        raise ValueError(f"Expected record type '{ROOT_TYPE}' in {atd_path}")
-    variables = parse_variables(defs, atd_path)
+    atd_path = target.atd
+    operation_name = target.operation_name
+    description = target.description
+    prefix = target.prefix
+    root_type = prefix + ROOT_TYPE
+    if not isinstance(defs.get(root_type), RecordDef):
+        raise ValueError(f"Expected record type '{root_type}' in {atd_path}")
+    variables = parse_variables(defs, atd_path, prefix)
     root_args = (
         "(" + ", ".join(f"{v.wire_name}: ${v.wire_name}" for v in variables) + ")"
         if variables
@@ -721,12 +730,12 @@ def generate_modules(
         else ""
     )
     body_lines = render_selection(
-        defs, ROOT_TYPE, indent=1, stack=(), root_args=root_args
+        defs, root_type, indent=1, stack=(), root_args=root_args
     )
     query = f"query {operation_name}{var_decls} {{\n" + "\n".join(body_lines) + "\n}\n"
     if root_args and root_args not in query:
         raise ValueError(
-            f"{atd_path}: the '{ROOT_TYPE}' field must be an object or union to take arguments"
+            f"{atd_path}: the '{root_type}' field must be an object or union to take arguments"
         )
     compact = compact_graphql(query)
     get_prefix = "/graphql?query=" + urllib.parse.quote(compact, safe="")
@@ -777,21 +786,43 @@ PROTOCOL_DIR = REPO_ROOT / "lib/masc_tui/protocol"
 ATD_SUFFIX = "_graphql.atd"
 
 
-def discovered_targets() -> tuple[Target, ...]:
-    """One target per [<folder>/<name>_graphql.atd] directly under PROTOCOL_DIR."""
-    found: list[Target] = []
-    for atd in sorted(PROTOCOL_DIR.glob(f"*/*{ATD_SUFFIX}")):
-        name = atd.name[: -len(ATD_SUFFIX)]
-        found.append(
-            Target(
-                atd=atd,
-                mli=atd.with_name(f"{name}_graphql_query.mli"),
-                ml=atd.with_name(f"{name}_graphql_query.ml"),
-                operation_name="Tui" + "".join(w.capitalize() for w in name.split("_")) + "Query",
-                description=name.replace("_", " "),
-            )
-        )
-    return tuple(found)
+def operation_target(atd: pathlib.Path, prefix: str = "") -> Target:
+    name = prefix.removesuffix("_") if prefix else atd.name.removesuffix(ATD_SUFFIX)
+    if not name:
+        raise ValueError(f"{atd}: empty operation name")
+    return Target(
+        atd=atd,
+        mli=atd.with_name(f"{name}_graphql_query.mli"),
+        ml=atd.with_name(f"{name}_graphql_query.ml"),
+        operation_name="Tui" + "".join(w.capitalize() for w in name.split("_")) + "Query",
+        description=name.replace("_", " "),
+        prefix=prefix,
+    )
+
+
+def render_targets(
+    primary: tuple[Target, ...], *, include_named: bool
+) -> list[tuple[Target, str, str]]:
+    """Resolve each schema once. Validate all operation names before writing."""
+    result: list[tuple[Target, str, str]] = []
+    owners: dict[str, pathlib.Path] = {}
+    for first in primary:
+        defs = parse_atd(first.atd.read_text(encoding="utf-8"))
+        targets = [first]
+        if include_named:
+            for key in defs:
+                if key.endswith("_" + ROOT_TYPE):
+                    targets.append(operation_target(first.atd, key.removesuffix(ROOT_TYPE)))
+        for target in targets:
+            previous = owners.get(target.operation_name)
+            if previous is not None:
+                raise ValueError(
+                    f"Duplicate operation {target.operation_name} in {previous} and {target.atd}"
+                )
+            owners[target.operation_name] = target.atd
+            mli, ml = generate_modules(target, defs)
+            result.append((target, mli, ml))
+    return result
 
 
 def main(argv: list[str]) -> int:
@@ -809,7 +840,8 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
 
     explicit_flags = [args.atd, args.mli, args.ml, args.operation_name, args.description]
-    if any(flag is not None for flag in explicit_flags):
+    explicit = any(flag is not None for flag in explicit_flags)
+    if explicit:
         targets: tuple[Target, ...] = (
             Target(
                 atd=args.atd or DEFAULT_ATD,
@@ -820,42 +852,30 @@ def main(argv: list[str]) -> int:
             ),
         )
     else:
-        targets = (*DEFAULT_TARGETS, *discovered_targets())
+        paths = sorted(PROTOCOL_DIR.glob(f"*/*{ATD_SUFFIX}"))
+        targets = (*DEFAULT_TARGETS, *(operation_target(path) for path in paths))
 
-    if args.check:
-        mismatches: list[str] = []
-        for target in targets:
-            mli, ml = generate_modules(
-                target.atd,
-                operation_name=target.operation_name,
-                description=target.description,
-            )
-            for path, expected in ((target.mli, mli), (target.ml, ml)):
+    rendered = render_targets(targets, include_named=not explicit)
+    mismatches: list[str] = []
+    for target, mli, ml in rendered:
+        for path, expected in ((target.mli, mli), (target.ml, ml)):
+            if args.check:
                 if not path.exists() or path.read_text(encoding="utf-8") != expected:
                     mismatches.append(str(path))
-        if mismatches:
-            print(
-                "TUI GraphQL query artifacts are out of date: " + ", ".join(mismatches),
-                file=sys.stderr,
-            )
-            print(
-                "Run: python3 scripts/gen_tui_graphql_query.py",
-                file=sys.stderr,
-            )
-            return 1
-        for target in targets:
-            print(f"OK: {target.mli.name} and {target.ml.name} match {target.atd.name}")
-        return 0
-
-    for target in targets:
-        mli, ml = generate_modules(
-            target.atd,
-            operation_name=target.operation_name,
-            description=target.description,
+            else:
+                path.write_text(expected, encoding="utf-8")
+    if mismatches:
+        print(
+            "TUI GraphQL query artifacts are out of date: " + ", ".join(mismatches),
+            file=sys.stderr,
         )
-        target.mli.write_text(mli, encoding="utf-8")
-        target.ml.write_text(ml, encoding="utf-8")
-        print(f"Wrote {target.mli.name} and {target.ml.name} from {target.atd.name}")
+        print("Run: python3 scripts/gen_tui_graphql_query.py", file=sys.stderr)
+        return 1
+    for target, _, _ in rendered:
+        if args.check:
+            print(f"OK: {target.mli.name} and {target.ml.name} match {target.atd.name}")
+        else:
+            print(f"Wrote {target.mli.name} and {target.ml.name} from {target.atd.name}")
     return 0
 
 

@@ -1,8 +1,8 @@
-(* TUI read model for GraphQL [Query.sandboxes].
+(* TUI read model for [Query.sandboxes] and [Query.keeperSandbox].
 
    Source of truth for the fields TUI selects from [schema.graphql].
    Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
-   regenerate [sandboxes_graphql_query.ml] and [sandboxes_graphql_query.mli].
+   regenerate both query modules. Each root has its own variables.
 
    Do NOT attach an [adapter.ocaml] to union types here:
    [Planning_graphql_normalize] rewrites GraphQL union objects
@@ -279,4 +279,59 @@ type sandbox_fleet_result = [
 
 type query_root = {
   sandboxes : sandbox_fleet_result;
+}
+
+type sandbox_ssh_bound_keeper = {
+  sbk_keeper <json name="keeper"> : string;
+  sbk_backend <json name="backend"> : string;
+  pool : sandbox_ssh_pool;
+  session : sandbox_ssh_keeper_session;
+}
+
+type keeper_sandbox_detail = [
+  | SandboxMicrovmGuest <json name="SandboxMicrovmGuest"> of sandbox_microvm_guest
+  | SandboxSshBoundKeeper <json name="SandboxSshBoundKeeper"> of sandbox_ssh_bound_keeper
+  | SandboxSshUnboundKeeper <json name="SandboxSshUnboundKeeper"> of sandbox_ssh_unbound_keeper
+  | SandboxDockerKeeper <json name="SandboxDockerKeeper"> of sandbox_docker_keeper
+] <ocaml repr="classic">
+
+type keeper_sandbox_found = {
+  found_keeper <json name="keeper"> : string;
+  found_probe_state <json name="probeState"> : sandbox_probe_state nullable;
+  sandbox : keeper_sandbox_detail;
+}
+
+type keeper_sandbox_pending = {
+  pend_keeper <json name="keeper"> : string;
+  pend_message <json name="message"> : string;
+}
+
+type keeper_sandbox_not_found = {
+  nf_keeper <json name="keeper"> : string;
+  nf_message <json name="message"> : string;
+}
+
+type keeper_sandbox_invalid_name = {
+  inv_keeper <json name="keeper"> : string;
+  inv_message <json name="message"> : string;
+}
+
+type keeper_sandbox_unavailable = {
+  ks_unavail_message <json name="message"> : string;
+}
+
+type keeper_sandbox_result = [
+  | KeeperSandboxFound <json name="KeeperSandboxFound"> of keeper_sandbox_found
+  | KeeperSandboxPending <json name="KeeperSandboxPending"> of keeper_sandbox_pending
+  | KeeperSandboxNotFound <json name="KeeperSandboxNotFound"> of keeper_sandbox_not_found
+  | KeeperSandboxInvalidName <json name="KeeperSandboxInvalidName"> of keeper_sandbox_invalid_name
+  | KeeperSandboxUnavailable <json name="KeeperSandboxUnavailable"> of keeper_sandbox_unavailable
+] <ocaml repr="classic">
+
+type keeper_sandbox_query_variables = {
+  keeper : string;
+}
+
+type keeper_sandbox_query_root = {
+  keeper_sandbox <json name="keeperSandbox"> : keeper_sandbox_result;
 }

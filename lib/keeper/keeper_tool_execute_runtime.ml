@@ -80,14 +80,6 @@ let answer_of_output output_text =
   | exception Yojson.Json_error _ -> None
 ;;
 
-let elapsed_duration_ms ~start_time ~end_time =
-  let elapsed_ms = (end_time -. start_time) *. 1000. in
-  match classify_float elapsed_ms with
-  | FP_nan | FP_infinite -> 0
-  | FP_normal | FP_subnormal | FP_zero when elapsed_ms <= 0. -> 0
-  | FP_normal | FP_subnormal | FP_zero when elapsed_ms < 1. -> 1
-  | FP_normal | FP_subnormal | FP_zero -> int_of_float elapsed_ms
-
 let model_execute_location_fields ~remote_workspace_root ~config ~meta ~args ~cwd =
   [ ( "execution_location"
     , Keeper_sandbox_repo_path.execution_location_json
@@ -1206,10 +1198,7 @@ let handle_tool_execute_typed
                  e)
           | Ok result ->
             let elapsed_ms =
-              (* NDT-OK: second wall-clock read closes the elapsed telemetry
-                 span recorded immediately below. *)
-              elapsed_duration_ms ~start_time:(Tool_timing.started_at t0)
-                ~end_time:(Time_compat.now ())
+              Keeper_timing.integer_ms (Tool_timing.elapsed_ms t0)
             in
             let stdout, stderr, output =
               redact_execute_output output_redaction

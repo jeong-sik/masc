@@ -24,19 +24,11 @@ let zero_usage = Agent_core.Types.zero_api_usage
 let usage_of_response (resp : Agent_core.Types.api_response) : Agent_core.Types.api_usage =
   match resp.usage with Some u -> u | None -> zero_usage
 
-(** Convert elapsed seconds to integer milliseconds for telemetry. *)
-let elapsed_duration_ms elapsed_s =
-  let elapsed_ms = elapsed_s *. 1000.0 in
-  if (not (Float.is_finite elapsed_ms)) || Float.compare elapsed_ms 0.0 <= 0
-  then 0
-  else max 1 (int_of_float elapsed_ms)
-
-(** Measure wall-clock latency of a thunk in milliseconds. *)
+(** Measure elapsed milliseconds on a monotonic clock. *)
 let timed (f : unit -> 'a) : 'a * int =
-  let t0 = Time_compat.now () in
+  let timer = Keeper_timing.start () in
   let result = f () in
-  let ms = elapsed_duration_ms (Time_compat.now () -. t0) in
-  (result, ms)
+  result, Keeper_timing.elapsed_duration_ms timer
 
 (* ================================================================ *)
 (* UTF-8 Sanitization                                               *)

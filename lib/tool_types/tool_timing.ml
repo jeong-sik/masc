@@ -1,5 +1,12 @@
-type started = float
+type started =
+  { epoch : float
+  ; elapsed : Monotonic_deadline.stopwatch
+  }
 
-let start () = Time_compat.now ()
-let started_at started = started
-let elapsed_ms started = (Time_compat.now () -. started) *. 1000.0
+let start () =
+  let epoch = Time_compat.now () in
+  { epoch; elapsed = Monotonic_deadline.start () }
+;;
+
+let started_at started = started.epoch
+let elapsed_ms started = Monotonic_deadline.elapsed_ms started.elapsed

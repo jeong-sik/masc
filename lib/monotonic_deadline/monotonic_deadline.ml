@@ -37,7 +37,9 @@ type stopwatch = { started_ns : int64 }
 
 let start () = { started_ns = Mtime_clock.elapsed_ns () }
 
-let elapsed_seconds t =
+let elapsed_ns t =
   Int64.to_float (Int64.sub (Mtime_clock.elapsed_ns ()) t.started_ns)
-  /. ns_per_second
 ;;
+
+let elapsed_seconds t = elapsed_ns t /. ns_per_second
+let elapsed_ms t = elapsed_ns t /. 1_000_000.

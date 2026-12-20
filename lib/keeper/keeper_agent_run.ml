@@ -2329,7 +2329,7 @@ let run_turn
                  let selected_max_context = selected_run.selected_max_context in
                  let checkpoint_owner = selected_run.checkpoint_owner in
                  let lane_attempt_index = selected_run.lane_attempt_index in
-                 let post_turn_t0 = Time_compat.now () in
+                 let post_turn_t0 = Keeper_timing.start () in
                  (* Section 4: Result processing — parse response, handle tool calls, validate contracts. *)
                 (* RFC-MASC-004: AfterTurn hooks flush incrementally during
           Agent.run. Post-run episode creation requires an explicit

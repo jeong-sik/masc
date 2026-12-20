@@ -382,9 +382,6 @@ let execute_with_observers
     raise e
   | exn ->
     let ts = Time_compat.now () in
-    let duration_ms =
-      max 0 (int_of_float ((ts -. Tool_timing.started_at t0) *. 1000.0))
-    in
     let error_text =
       Printexc.to_string exn
       |> Observability_redact.redact_preview
@@ -404,6 +401,7 @@ let execute_with_observers
         ~start_time:t0
         error_text
     in
+    let duration_ms = Keeper_timing.integer_ms (Tool_result.duration_ms exception_result) in
     let disposition =
       Tool_result.string_of_disposition exception_result
     in

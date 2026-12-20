@@ -52,7 +52,7 @@ let run_post_turn
     ~turn
     ~agent_core_turn_count:1
     ~checkpoint_owner
-    ~post_turn_t0:(Time_compat.now ())
+    ~post_turn_t0:(Keeper_timing.start ())
     ~inference_telemetry:None
     ()
 ;;

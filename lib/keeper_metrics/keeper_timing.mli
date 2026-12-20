@@ -3,8 +3,16 @@
 (** Round to 1 decimal place for compact JSON output. *)
 val round1 : float -> float
 
-(** Convert elapsed monotonic timestamps from the same clock, such as
-    [Eio.Time.now], to integer milliseconds for telemetry. Positive intervals
-    below 1ms are rounded up to 1 so completed calls are not recorded as [0ms].
-    Non-positive or non-finite intervals return 0. *)
-val elapsed_duration_ms : start_time:float -> end_time:float -> int
+type timer
+
+val start : unit -> timer
+val elapsed_ms : timer -> float
+(** A monotonic interval since {!start}, in milliseconds. *)
+
+val integer_ms : float -> int
+(** Project milliseconds onto integer telemetry. Positive finite durations
+    occupy at least one millisecond and saturate at [max_int]. Non-positive
+    or non-finite values have no positive interval to report and map to 0. *)
+
+val elapsed_duration_ms : timer -> int
+(** Read a timer and apply {!integer_ms}. *)

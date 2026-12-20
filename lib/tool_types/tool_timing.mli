@@ -15,5 +15,6 @@ val start : unit -> started
     instant as their own "now". *)
 val started_at : started -> float
 
-(** Milliseconds between {!start} and now. *)
+(** Elapsed milliseconds on the monotonic clock since {!start}. Changes
+    to the epoch clock used for {!started_at} cannot alter this span. *)
 val elapsed_ms : started -> float

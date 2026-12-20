@@ -1663,7 +1663,7 @@ let run_host_cycle m e (port : host_port) =
                Log.Misc.info
                  "Lane Add-on exact attempt ended installation=%s output=%s result=%s elapsed_ms=%.0f running_at_start=%d"
                  owner.id output result
-                 (Monotonic_deadline.elapsed_seconds stopwatch *. 1000.) running_at_start in
+                 (Monotonic_deadline.elapsed_ms stopwatch) running_at_start in
              let result =
                try Eio.Cancel.sub (fun cancellation ->
                  Hashtbl.replace e.cancel_exact exact.request_id (Eio.Cancel.cancel cancellation);

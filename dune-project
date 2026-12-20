@@ -81,6 +81,9 @@
   (cmarkit (= 0.4.0))
   (re (>= 1.10))
   (ptime (>= 1.2))
+  ; Check the shadow log's JSON string syntax and UTF-8 before decoding
+  ; whole seconds as integers. Already pinned in masc.opam.locked.
+  (jsonm (and (>= 1.0.2) (< 2.0)))
   zarith
   fmt
   fpath

@@ -574,7 +574,7 @@ let claude_error_to_core_error ?response_clock ?account = function
       }
   | Runtime_claude_code.Turn_failed_with_observation
       { api_error_cause = Some Runtime_claude_code.Billing_error
-      ; api_error_status = (None | Some (402 | 403))
+      ; api_error_status = (None | Some 403)
       ; tool_effect_attempted = false
       ; response_emitted = false
       ; detail

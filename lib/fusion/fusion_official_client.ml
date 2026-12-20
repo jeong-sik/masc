@@ -409,59 +409,64 @@ let run_with_images ?(on_usage = fun _ -> ()) ?(host_tools = No_host_tool) ~call
        | Runtime_claude_code.Quota_blocked { block; _ } ->
          observe (claude_quota_standing block)
        | Runtime_claude_code.Turn_failed_with_observation
-           { api_error_status = Some 402
-           ; tool_effect_attempted = false
-           ; response_emitted = false
-           ; _
-           }
-       | Runtime_claude_code.Turn_failed_with_observation
-           { api_error_cause = Some Runtime_claude_code.Billing_error
-           ; api_error_status = (None | Some (402 | 403))
-           ; tool_effect_attempted = false
-           ; response_emitted = false
-           ; _
+           { api_error_status
+           ; api_error_cause
+           ; tool_effect_attempted
+           ; response_emitted
+           ; detail = _
            } ->
-         observe
-           (Runtime_candidate_standing.Hard_quota
-              { source = Runtime_quota_window.Payment_refused; resets_at = None })
-       | Runtime_claude_code.Turn_failed_with_observation
-           { api_error_cause = Some Runtime_claude_code.Rate_limit
-           ; api_error_status = (None | Some 429)
-           ; tool_effect_attempted = false
-           ; response_emitted = false
-           ; _
-           }
-       | Runtime_claude_code.Turn_failed_with_observation
-           { api_error_status = Some 429
-           ; tool_effect_attempted = false
-           ; response_emitted = false
-           ; _
-           } ->
-         observe (Runtime_candidate_standing.Rate_limited { retry_after = None })
-       | Runtime_claude_code.Subscription_required _
-       | Runtime_claude_code.Startup_refused { reason = Runtime_claude_code.Org_config_refused; _ }
-       | Runtime_claude_code.Startup_refused { api_error_status = Some 401; _ }
-       | Runtime_claude_code.Turn_failed_with_observation
-           { api_error_cause = Some Runtime_claude_code.Authentication_failed
-           ; api_error_status = None
-           ; tool_effect_attempted = false
-           ; response_emitted = false
-           ; _
-           }
-       | Runtime_claude_code.Turn_failed_with_observation
-           { api_error_status = Some 401
-           ; tool_effect_attempted = false
-           ; response_emitted = false
-           ; _
-           } ->
+         if (not tool_effect_attempted) && (not response_emitted)
+         then (
+           match api_error_status with
+           | Some 402 ->
+             observe
+               (Runtime_candidate_standing.Hard_quota
+                  { source = Runtime_quota_window.Payment_refused; resets_at = None })
+           | Some 429 ->
+             observe (Runtime_candidate_standing.Rate_limited { retry_after = None })
+           | Some 401 ->
+             observe (Runtime_candidate_standing.Credential_refused { noted_at = Time_compat.now () })
+           | Some 403 ->
+             (match api_error_cause with
+              | Some Runtime_claude_code.Billing_error ->
+                observe
+                  (Runtime_candidate_standing.Hard_quota
+                     { source = Runtime_quota_window.Payment_refused; resets_at = None })
+              | Some
+                  ( Runtime_claude_code.Authentication_failed
+                  | Runtime_claude_code.Rate_limit
+                  | Runtime_claude_code.Other_api_error_cause )
+              | None -> ())
+           | None ->
+             (match api_error_cause with
+              | Some Runtime_claude_code.Billing_error ->
+                observe
+                  (Runtime_candidate_standing.Hard_quota
+                     { source = Runtime_quota_window.Payment_refused; resets_at = None })
+              | Some Runtime_claude_code.Rate_limit ->
+                observe (Runtime_candidate_standing.Rate_limited { retry_after = None })
+              | Some Runtime_claude_code.Authentication_failed ->
+                observe (Runtime_candidate_standing.Credential_refused { noted_at = Time_compat.now () })
+              | Some Runtime_claude_code.Other_api_error_cause | None -> ())
+           | Some _ -> ())
+       | Runtime_claude_code.Subscription_required _ ->
          observe (Runtime_candidate_standing.Credential_refused { noted_at = Time_compat.now () })
+       | Runtime_claude_code.Startup_refused { reason; api_error_status; detail = _ } ->
+         (match reason with
+          | Runtime_claude_code.Org_config_refused ->
+            observe (Runtime_candidate_standing.Credential_refused { noted_at = Time_compat.now () })
+          | Runtime_claude_code.Org_config_required_unavailable
+          | Runtime_claude_code.Other_startup_failure _ ->
+            (match api_error_status with
+             | Some 401 ->
+               observe (Runtime_candidate_standing.Credential_refused { noted_at = Time_compat.now () })
+             | None | Some _ -> ()))
        | Runtime_claude_code.Invalid_config _ | Runtime_claude_code.Spawn_refused _
        | Runtime_claude_code.Protocol_error _
        | Runtime_claude_code.Unsupported_control_request _
        | Runtime_claude_code.Turn_transport_interrupted _
        | Runtime_claude_code.Context_window_exceeded _ | Runtime_claude_code.Turn_failed _
-       | Runtime_claude_code.Turn_failed_with_observation _
-       | Runtime_claude_code.Startup_refused _ | Runtime_claude_code.Stopped_by_host _
+       | Runtime_claude_code.Stopped_by_host _
        | Runtime_claude_code.Process_exited _ | Runtime_claude_code.Unhandled_exception _
        | Runtime_claude_code.Timeout _ -> ());
       Option.iter report_failed_usage !claude_spend

@@ -2550,10 +2550,10 @@ let test_api_diagnostic_preserves_terminal_error_detail () =
    the turn. A model response after the diagnostic means the client went on,
    so the earlier cause no longer says how the turn ended. *)
 let test_api_diagnostic_cause_reaches_the_terminal_error () =
-  let named_cause =
+  let named_cause wire =
     match Yojson.Safe.from_string api_error_assistant with
     | `Assoc fields ->
-      Yojson.Safe.to_string (`Assoc (("error", `String "authentication_failed") :: fields))
+      Yojson.Safe.to_string (`Assoc (("error", `String wire) :: fields))
     | _ -> fail "assistant fixture must be an object"
   in
   let cause_of frames =
@@ -2564,14 +2564,30 @@ let test_api_diagnostic_cause_reaches_the_terminal_error () =
       | Error error -> fail (Runtime_claude_code.error_to_string error)
       | Ok _ -> fail "a refused turn completed")
   in
-  (match cause_of [ Emit named_cause; Emit generic_400_result ] with
+  (match cause_of [ Emit (named_cause "authentication_failed"); Emit generic_400_result ] with
    | Some Runtime_claude_code.Authentication_failed -> ()
    | Some
        ( Runtime_claude_code.Billing_error
        | Runtime_claude_code.Rate_limit
        | Runtime_claude_code.Other_api_error_cause )
    | None ->
-     fail "the cause the diagnostic named did not reach the terminal error");
+     fail "the authentication_failed cause did not reach the terminal error");
+  (match cause_of [ Emit (named_cause "billing_error"); Emit generic_400_result ] with
+   | Some Runtime_claude_code.Billing_error -> ()
+   | Some
+       ( Runtime_claude_code.Authentication_failed
+       | Runtime_claude_code.Rate_limit
+       | Runtime_claude_code.Other_api_error_cause )
+   | None ->
+     fail "the billing_error cause did not reach the terminal error");
+  (match cause_of [ Emit (named_cause "rate_limit"); Emit generic_400_result ] with
+   | Some Runtime_claude_code.Rate_limit -> ()
+   | Some
+       ( Runtime_claude_code.Authentication_failed
+       | Runtime_claude_code.Billing_error
+       | Runtime_claude_code.Other_api_error_cause )
+   | None ->
+     fail "the rate_limit cause did not reach the terminal error");
   (match cause_of [ Emit api_error_assistant; Emit generic_400_result ] with
    | None -> ()
    | Some
@@ -2580,7 +2596,7 @@ let test_api_diagnostic_cause_reaches_the_terminal_error () =
        | Runtime_claude_code.Rate_limit
        | Runtime_claude_code.Other_api_error_cause )
      -> fail "a diagnostic that named no cause produced one");
-  match cause_of [ Emit named_cause; Emit assistant; Emit generic_400_result ] with
+  match cause_of [ Emit (named_cause "authentication_failed"); Emit assistant; Emit generic_400_result ] with
   | None -> ()
   | Some
       ( Runtime_claude_code.Authentication_failed

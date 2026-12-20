@@ -151,7 +151,8 @@ let preparation_error ~at ~events error =
 let settle ~now ~appraise ~policy ~base_path events (waiting : Candle_payout.waiting) =
   let* body = decide ~appraise ~policy events waiting in
   Candle_ledger.update ~base_path (fun view ->
-    match Candle_payout.state ~goal_id:waiting.goal_id (Candle_ledger.events view) with
+    let goal_rows = Candle_ledger.goal_events view ~goal_id:waiting.goal_id in
+    match Candle_payout.state ~goal_id:waiting.goal_id goal_rows with
     | Candle_payout.Waiting current when current = waiting ->
       (* Preserve the payout arithmetic accepted before the model wait, but
          re-read availability and half-life at publication under this CAS. *)
@@ -162,12 +163,14 @@ let settle ~now ~appraise ~policy ~base_path events (waiting : Candle_payout.wai
         | Candle_config.Enabled policy -> Ok policy
         | Candle_config.Off -> Error (A.Transport_unavailable "Candle was turned off during appraisal")
         | Candle_config.Disabled {reason} -> Error (A.Transport_unavailable ("Candle disabled during appraisal: " ^ reason)) in
+      (* Balance and policy include all Goals. Revalidate the actual proposal
+         against this CAS attempt's Goal rows, never the pre-model read. *)
       let events = Candle_ledger.events view in
       let* prepared = Candle_status.prepare ~at ~half_life:current_policy.half_life events
         |> Result.map_error (preparation_error ~at ~events) in
-      let* () = Candle_payout.validate_settlement waiting prepared.events body
+      let* () = Candle_payout.validate_settlement waiting goal_rows body
         |> Result.map_error (fun detail -> A.Invalid_response detail) in
-      let* () = validate_due_date waiting prepared.events body
+      let* () = validate_due_date waiting goal_rows body
         |> Result.map_error (fun detail -> A.Invalid_response detail) in
       let credit = match body with
         | E.Paid payment -> Candle_balance.credit prepared.balance ~at payment |> Result.map (fun _ -> ())
@@ -206,7 +209,8 @@ let settle ~now ~appraise ~policy ~base_path events (waiting : Candle_payout.wai
     | (Candle_ledger.Read_failed _ | Candle_ledger.Write_failed _ | Candle_ledger.Write_locked _) as error ->
       A.Transport_unavailable (Candle_ledger.update_error_to_string A.error_to_string error))
 let pending ~base_path =
-  Candle_ledger.read ~base_path |> Result.map (fun view -> Candle_payout.waiting (Candle_ledger.events view))
+  Candle_ledger.read ~base_path |> Result.map (fun view ->
+    Candle_payout.History.map_waiting (Candle_ledger.history view) (fun w _ -> w))
   |> Result.map_error Candle_ledger.read_error_to_string
 let settle_one ~now ~appraise ~base_path (waiting : Candle_payout.waiting) =
   let result () =
@@ -215,7 +219,7 @@ let settle_one ~now ~appraise ~base_path (waiting : Candle_payout.waiting) =
     | Candle_config.Enabled policy ->
       let* view = Candle_ledger.read ~base_path
         |> Result.map_error (fun e -> A.Transport_unavailable (Candle_ledger.read_error_to_string e)) in
-      let events = Candle_ledger.events view in
+      let events = Candle_ledger.goal_events view ~goal_id:waiting.goal_id in
       match Candle_payout.state ~goal_id:waiting.goal_id events with
       | Candle_payout.Waiting current when current=waiting -> settle ~now ~appraise ~policy:policy.payout ~base_path events waiting
       | Candle_payout.Waiting _ | Candle_payout.Failed _ | Candle_payout.No_obligation | Candle_payout.Settled -> Ok (Superseded waiting.goal_id) in

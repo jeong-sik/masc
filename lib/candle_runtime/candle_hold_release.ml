@@ -24,18 +24,13 @@ let release ~now ~(config : Workspace_utils_backend_setup.config) ~goal_id ~expe
     (* Re-evaluate against the latest ledger view on concurrent unrelated appends
        instead of aborting with a false [Superseded] outcome. *)
     Candle_ledger.update ~base_path (fun view ->
-      let events = Candle_ledger.events view in
-      let waiting =
-        List.find_opt
-          (fun (w : Candle_payout.waiting) -> String.equal w.goal_id goal_id)
-          (Candle_payout.waiting events)
-      in
-      match waiting with
-      | Some w when Option.exists (fun expected ->
+      let events = Candle_ledger.goal_events view ~goal_id in
+      match Candle_payout.state ~goal_id events with
+      | Candle_payout.Waiting w when Option.exists (fun expected ->
           not (String.equal expected.request_id w.request_id
                && String.equal expected.verification_run_id w.verification_run_id)) expected_hold ->
         Ok ([], Superseded { goal_id })
-      | Some w when Option.is_some (Candle_payout.held_window_of w events) ->
+      | Candle_payout.Waiting w when Option.is_some (Candle_payout.held_window_of w events) ->
         let* at = Candle_stamp.at ~now in
         let row =
           { Candle_event.at
@@ -48,10 +43,8 @@ let release ~now ~(config : Workspace_utils_backend_setup.config) ~goal_id ~expe
           }
         in
         Ok ([ row ], Released { goal_id })
-      | Some _ -> Ok ([], Not_held { goal_id })
-      | None ->
-        (match Candle_payout.state ~goal_id events with
-         | Candle_payout.Settled | Candle_payout.Failed _ -> Ok ([], Not_waiting { goal_id })
-         | Candle_payout.No_obligation | Candle_payout.Waiting _ -> Ok ([], Unknown_goal { goal_id })))
+      | Candle_payout.Waiting _ -> Ok ([], Not_held { goal_id })
+      | Candle_payout.Settled | Candle_payout.Failed _ -> Ok ([], Not_waiting { goal_id })
+      | Candle_payout.No_obligation -> Ok ([], Unknown_goal { goal_id }))
     |> Result.map_error (Candle_ledger.update_error_to_string Fun.id)
 ;;

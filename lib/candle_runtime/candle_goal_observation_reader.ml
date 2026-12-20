@@ -8,7 +8,7 @@ let project ~config ~ledger ~goal_id =
     | Error (Store_failed _) -> Unavailable Unreadable
     | Error (Row_rejected _) -> Unavailable Invalid_row
     | Ok view when Candle_ledger.is_missing view -> Missing
-    | Ok view -> Observed (Candle_goal_observation.project ~goal_id (Candle_ledger.events view)) in
+    | Ok view -> Observed (Candle_goal_observation.project ~goal_id (Candle_ledger.goal_events view ~goal_id)) in
   Candle_goal_observation.{ configuration; ledger }
 ;;
 

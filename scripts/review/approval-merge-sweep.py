@@ -519,11 +519,110 @@ def select(rows, in_native_stack):
     return [number for _, number in sorted(picked)]
 
 
-def native_stack_lookup(repo):
-    """Share one lazy REST list across candidates. Detail can omit stack."""
+_MISSING = object()
+
+
+def resolve_target_scope(rows, target, stack_number_of):
+    """Map a quota-redispatched PR to its native stack root and stack number.
+
+    Every link from target down to the main-targeted root must belong to the
+    exact same native stack number. Returns a dict with status='mapped' (plus
+    bottom and stack) or status='unmapped' (plus reason) so the sweep report
+    can distinguish mapping failures from readiness holds.
+    """
+    by_number = {}
+    by_head = {}
+    for row in rows:
+        if not row['isCrossRepository']:
+            by_number[row['number']] = row
+            by_head.setdefault(row['headRefName'], []).append(row)
+    current = by_number.get(target)
+    if current is None:
+        return {
+            'status': 'unmapped',
+            'target': target,
+            'reason': 'target pull request is not open in this repository',
+        }
+    if current['baseRefName'] == 'main':
+        return {'status': 'mapped', 'target': target, 'bottom': target, 'stack': None}
+    target_stack = stack_number_of(target)
+    if target_stack is _MISSING:
+        return {
+            'status': 'unmapped',
+            'target': target,
+            'reason': 'target pull request vanished before reading stack membership',
+        }
+    if not isinstance(target_stack, int) or isinstance(target_stack, bool):
+        return {
+            'status': 'unmapped',
+            'target': target,
+            'reason': 'target pull request does not target main and is not in a native stack',
+        }
+    visited = {target}
+    while True:
+        parents = by_head.get(current['baseRefName'], [])
+        if not parents:
+            return {
+                'status': 'unmapped',
+                'target': target,
+                'reason': f"base branch {current['baseRefName']} has no open pull request",
+            }
+        if len(parents) > 1:
+            return {
+                'status': 'unmapped',
+                'target': target,
+                'reason': f"base branch {current['baseRefName']} matches multiple open pull requests",
+            }
+        parent = parents[0]
+        parent_number = parent['number']
+        if parent_number in visited:
+            return {
+                'status': 'unmapped',
+                'target': target,
+                'reason': 'cyclic base branch chain',
+            }
+        visited.add(parent_number)
+        parent_stack = stack_number_of(parent_number)
+        if parent_stack is _MISSING:
+            return {
+                'status': 'unmapped',
+                'target': target,
+                'reason': f'ancestor #{parent_number} vanished before reading stack membership',
+            }
+        if parent_stack != target_stack:
+            return {
+                'status': 'unmapped',
+                'target': target,
+                'reason': f'ancestor #{parent_number} is not in native stack #{target_stack}',
+            }
+        if parent['baseRefName'] == 'main':
+            return {
+                'status': 'mapped',
+                'target': target,
+                'bottom': parent_number,
+                'stack': target_stack,
+            }
+        current = parent
+
+
+def scope_bottom(rows, target, stack_number_of):
+    """Return the main-targeted root number for target, or None if unmapped."""
+    resolved = resolve_target_scope(rows, target, stack_number_of)
+    return resolved['bottom'] if resolved['status'] == 'mapped' else None
+
+
+def stack_lookups(repo):
+    """Share one lazy REST list across select() and scope_bottom().
+
+    Returns (in_native_stack, stack_number_of):
+    - in_native_stack(n) stays conservative (True) if n vanished after GraphQL
+      so select() does not launch a wasted worker for a disappeared PR.
+    - stack_number_of(n) returns the integer stack number, None for a
+      non-native open PR, or _MISSING if n vanished before the REST fetch.
+    """
     membership = None
 
-    def in_native_stack(number):
+    def load():
         nonlocal membership
         if membership is None:
             pages = gh(['api', f'repos/{repo}/pulls?state=open&per_page=100',
@@ -534,10 +633,29 @@ def native_stack_lookup(repo):
                     n = row['number']
                     if n in membership:
                         raise ValueError(f'duplicate #{n} in open pull requests')
-                    membership[n] = row.get('stack') is not None
-        # A PR that disappeared since the GraphQL walk needs no worker.
-        return membership.get(number, True)
+                    stack = row.get('stack')
+                    if isinstance(stack, dict) and isinstance(stack.get('number'), int):
+                        membership[n] = stack['number']
+                    else:
+                        membership[n] = None
+        return membership
 
+    def in_native_stack(number):
+        data = load()
+        # A PR that disappeared since the GraphQL walk needs no worker.
+        if number not in data:
+            return True
+        return data[number] is not None
+
+    def stack_number_of(number):
+        return load().get(number, _MISSING)
+
+    return in_native_stack, stack_number_of
+
+
+def native_stack_lookup(repo):
+    """Share one lazy REST list across candidates. Detail can omit stack."""
+    in_native_stack, _ = stack_lookups(repo)
     return in_native_stack
 
 
@@ -600,13 +718,47 @@ def main():
     target = sweep_target(sys.argv[1:])
     started = time.monotonic()
     report: dict[str, object] = {'quota_before': quota()}
+    dispatch_stacks: dict[int, int] = {}
     try:
         rows = open_pulls(repo)
-        candidates = select(rows, native_stack_lookup(repo))
-        if target is not None:
-            # A quota re-dispatch walks exactly its own pull request, so the
-            # payload's quota_retry count can never reach another worker.
-            candidates = [number for number in candidates if number == target]
+        in_stack, stack_number_of = stack_lookups(repo)
+        ready_bottoms = select(rows, in_stack)
+        if target is None:
+            candidates = ready_bottoms
+        else:
+            # Filter via the mapped root, but start the worker with the original
+            # requested PR and mapped stack number so worker admission verifies
+            # both the requested member and stack identity on the live snapshot.
+            resolution = resolve_target_scope(rows, target, stack_number_of)
+            if resolution['status'] != 'mapped':
+                candidates = []
+                report['target_resolution'] = resolution
+            else:
+                bottom = resolution['bottom']
+                expected_stack = resolution['stack']
+                if bottom in ready_bottoms:
+                    candidates = [target]
+                    if isinstance(expected_stack, int) and not isinstance(expected_stack, bool):
+                        dispatch_stacks[target] = expected_stack
+                    report['target_resolution'] = {
+                        'status': 'selected',
+                        'target': target,
+                        'bottom': bottom,
+                        'stack': expected_stack,
+                    }
+                else:
+                    candidates = []
+                    report['target_resolution'] = {
+                        'status': 'not_ready',
+                        'target': target,
+                        'bottom': bottom,
+                        'stack': expected_stack,
+                        'reason': (
+                            f'scope rooted at #{bottom} did not pass ready selection '
+                            '(missing approvals, failing checks, conflict, workflow file, '
+                            'or existing auto-merge reservation)'
+                        ),
+                    }
     except (ValueError, KeyError, TypeError) as error:
         # The quota read before the listing says which budget was empty.
         print(f'approval-merge-sweep: cannot read the open pull requests: {error}\n'
@@ -630,10 +782,13 @@ def main():
             not_reached.append(number)
             continue
         print(f'::group::#{number}', flush=True)
+        worker_env = dict(environment, DISPATCH_PR=str(number))
+        if number in dispatch_stacks:
+            worker_env['DISPATCH_STACK'] = str(dispatch_stacks[number])
         try:
             code = subprocess.run(
                 [sys.executable, str(worker), '--hand-off-now'],
-                env=dict(environment, DISPATCH_PR=str(number)), check=False,
+                env=worker_env, check=False,
                 timeout=WORKER_TIMEOUT_SECONDS).returncode
         except subprocess.TimeoutExpired:
             code = 'timeout'

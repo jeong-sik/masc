@@ -2711,5 +2711,36 @@ class ReleaseFreezeGate(unittest.TestCase):
         self.assertEqual(len(github.comments), 1)
 
 
+class ExpectedStackGuard(unittest.TestCase):
+    def test_requested_stack_validates_positive_integer(self):
+        with patch.dict(os.environ, {'GITHUB_EVENT_NAME': 'workflow_dispatch',
+                                     'DISPATCH_STACK': '900'}, clear=True):
+            self.assertEqual(MERGE.requested_stack(), 900)
+        with patch.dict(os.environ, {'GITHUB_EVENT_NAME': 'workflow_dispatch',
+                                     'DISPATCH_STACK': ''}, clear=True):
+            self.assertIsNone(MERGE.requested_stack())
+        for bad in ('abc', '0', '-5'):
+            with self.subTest(bad=bad), \
+                 patch.dict(os.environ, {'GITHUB_EVENT_NAME': 'workflow_dispatch',
+                                         'DISPATCH_STACK': bad}, clear=True):
+                with self.assertRaises(ValueError):
+                    MERGE.requested_stack()
+
+    def test_auto_merge_default_refuses_arming_when_unstacked_from_expected_stack(self):
+        with FakeGitHub(['open']) as github:
+            github.pulls[101]['auto_merge'] = {'merge_method': 'squash'}
+            self.assertIsNone(MERGE.auto_merge_default(REPO, 101, expected_stack=900))
+            self.assertEqual(github.mutations, [
+                ['gh', 'pr', 'merge', '101', '--repo', REPO, '--disable-auto']])
+
+    def test_prepare_holds_when_stack_differs_or_is_missing(self):
+        with FakeGitHub(['open']) as github:
+            with self.assertRaisesRegex(MERGE.Hold, 'no longer in native stack #900'):
+                MERGE.prepare(REPO, 101, expected_stack=900)
+        with FakeGitHub(['open', 'open']) as github:
+            with self.assertRaisesRegex(MERGE.Hold, 'no longer in native stack #901'):
+                MERGE.prepare(REPO, 102, expected_stack=901)
+
+
 if __name__ == '__main__':
     unittest.main()

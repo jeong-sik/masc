@@ -243,7 +243,7 @@ def workflow_files(repo, number):
     return list(matched)
 
 
-def reservation_reads(repo, number, seen):
+def reservation_reads(repo, number, seen, expected_stack=None):
     """Plan a reservation using only reads, so a quota pause can restart it.
 
     `seen` receives the requested pull request as soon as it is read. When a
@@ -254,6 +254,14 @@ def reservation_reads(repo, number, seen):
 
     stack, live, opened = STACKS.membership(repo, current, get=read, armed=seen,
                                              opened=lambda: open_pulls(repo))
+    if expected_stack is not None and (stack is None or stack.get('number') != expected_stack):
+        # A stack-scoped sweep dispatch must not arm a standalone reservation if
+        # the PR was unstacked onto main before the worker read it.
+        if stack is not None:
+            members = {member['number'] for member in live['pull_requests']}
+            rows = opened.values() if opened else open_pulls(repo)
+            return None, [seen.get(row['number'], row) for row in rows if row['number'] in members]
+        return None, [seen[number]]
     if stack is not None:
         # A closed event can still name a stack with open reservations.
         members = {member['number'] for member in live['pull_requests']}
@@ -292,7 +300,7 @@ def reservation_reads(repo, number, seen):
     return (seen[number], selected, head), []
 
 
-def auto_merge_default(repo, number, arm=True):
+def auto_merge_default(repo, number, arm=True, expected_stack=None):
     """Arm ordinary Ready PRs; native stacks use the whole-scope worker.
 
     task-4046: during a release freeze the caller passes arm=False. The
@@ -306,7 +314,8 @@ def auto_merge_default(repo, number, arm=True):
     """
     seen = {}
     try:
-        reservation, disabled = stable_reads(lambda: reservation_reads(repo, number, seen))
+        reservation, disabled = stable_reads(
+            lambda: reservation_reads(repo, number, seen, expected_stack=expected_stack))
     except (ValueError, KeyError, TypeError, OSError):
         # A reservation is GitHub's own promise to merge on the required
         # checks. It must not outlive a run that could not confirm the
@@ -448,7 +457,7 @@ def layers_outside(repo, top, lower):
         page += 1
 
 
-def prepare_reads(repo, number):
+def prepare_reads(repo, number, expected_stack=None):
     require_server_reviews(repo)
     top, live = select_top(repo, number)
     selected, _, head = REVIEWS.pr_identity(top)
@@ -464,6 +473,10 @@ def prepare_reads(repo, number):
         before, rows = STACKS.freeze_scope(top, top['stack'], live)
     if top.get('stack') != before['stack'] or number not in before['members']:
         raise Hold('stack membership changed while selecting the top')
+    if expected_stack is not None:
+        current_stack = before['stack']['number'] if before['stack'] else None
+        if current_stack != expected_stack:
+            raise Hold(f'#{number} is no longer in native stack #{expected_stack}')
     selected_identity = next(member['identity'] for member in before['scope']
                              if member['number'] == selected)
     destination = (before['stack']['base']['ref'] if before['stack'] else
@@ -507,8 +520,8 @@ def prepare_reads(repo, number):
     return selected, head, before
 
 
-def prepare(repo, number):
-    return stable_reads(lambda: prepare_reads(repo, number))
+def prepare(repo, number, expected_stack=None):
+    return stable_reads(lambda: prepare_reads(repo, number, expected_stack=expected_stack))
 
 
 def member_states(repo, scope):
@@ -976,6 +989,17 @@ def requested_pr():
     return REVIEWS.positive_id(request['pr'], 'PR number')
 
 
+def requested_stack():
+    if os.environ.get('GITHUB_EVENT_NAME') != 'workflow_dispatch':
+        return None
+    raw = os.environ.get('DISPATCH_STACK', '')
+    if not raw:
+        return None
+    if not raw.isascii() or not raw.isdecimal():
+        raise ValueError('stack must be a positive integer')
+    return REVIEWS.positive_id(int(raw), 'stack number')
+
+
 def requested_quota_retry():
     """How many quota re-dispatches already ran for this pull request (0 = fresh).
 
@@ -1036,6 +1060,7 @@ def main():
                 _FOLLOW_DEADLINE = (time.monotonic() +
                                     max(0.0, float(budget) - CLEANUP_RESERVE_SECONDS))
         number = requested_pr()
+        expected_stack = requested_stack()
         quota_retries = requested_quota_retry()
         raw_receipt = os.environ.get('DISPATCH_RECEIPT', '')
         if raw_receipt and os.environ['GITHUB_EVENT_NAME'] == 'workflow_dispatch':
@@ -1063,11 +1088,12 @@ def main():
                   f'its scope top; admitting it despite the freeze',
                   file=sys.stderr)
         if not args.dry_run:
-            automatic = auto_merge_default(repo, number, arm=not frozen)
+            automatic = auto_merge_default(
+                repo, number, arm=not frozen, expected_stack=expected_stack)
             if automatic is not None:
                 emit(automatic)
                 return 0
-        selected, head, scope = prepare(repo, number)
+        selected, head, scope = prepare(repo, number, expected_stack=expected_stack)
         if frozen:
             freeze_skip_comment(repo, number)
             raise Hold(f'release freeze is on ({FREEZE_VARIABLE}=1): merge '

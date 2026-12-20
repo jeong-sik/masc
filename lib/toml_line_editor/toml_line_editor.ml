@@ -1101,15 +1101,21 @@ let edit_inline_member statement ~path ~value =
       match List.find_map (fun field ->
         Option.map (fun rest -> field, rest) (relative field.key_path path)) fields with
       | Some (field, []) ->
-        (match value, field.next_comma, field.previous_comma with
-         | Some value, _, _ -> Some (replace statement field.value_first field.value_end value)
-         | None, Some comma, _ -> Some (replace statement field.first (comma + 1) "")
-         | None, None, previous_comma ->
-           let without_field = replace statement field.first field.value_end "" in
-           Some (match previous_comma with
+        let edited = match value, field.next_comma, field.previous_comma with
+          | Some value, _, _ -> replace statement field.value_first field.value_end value
+          | None, Some comma, _ -> replace statement field.first (comma + 1) ""
+          | None, None, previous_comma ->
+            let without_field = replace statement field.first field.value_end "" in
+            (match previous_comma with
              | Some comma -> replace without_field comma (comma + 1) ""
-             | None -> without_field))
+             | None -> without_field)
+        in
+        Some (edited, field.key_path)
       | Some (field, rest) -> edit field.value_first (depth + 1) rest
+      | None when List.exists (fun field -> is_prefix path field.key_path) fields ->
+        (* Dotted members already own this table. Appending a new scalar
+           here would be invalid even if a later edit removed the parent. *)
+        None
       | None ->
         Option.map (fun value ->
           let rec partition prefix = function
@@ -1125,12 +1131,14 @@ let edit_inline_member statement ~path ~value =
               render_path (prefix @ [name]) ^ " = { " ^ field_value [] rest ^ " }" in
           let prefix, remaining = partition [] path in
           let rendered = field_value prefix remaining in
-          match List.rev fields with
+          let edited = match List.rev fields with
           | [] -> replace statement closing closing rendered
           | field :: _ ->
             (match field.next_comma with
              | Some comma -> replace statement (comma + 1) (comma + 1) (" " ^ rendered)
-             | None -> replace statement field.value_end field.value_end (", " ^ rendered))) value)
+             | None -> replace statement field.value_end field.value_end (", " ^ rendered))
+          in
+          edited, []) value)
   in
   match key_path_of_line statement, find_assignment_eq statement with
   | Some root, Some equal ->
@@ -1140,7 +1148,7 @@ let edit_inline_member statement ~path ~value =
   | None, _ | Some _, None -> None
 ;;
 
-let canonical_document ~removed node =
+let canonical_document node =
   let module T = Otoml in
   (* Compare maps without depending on the printer's field order. *)
   let rec ordered = function
@@ -1150,24 +1158,27 @@ let canonical_document ~removed node =
     | (T.TomlString _ | T.TomlInteger _ | T.TomlFloat _ | T.TomlBoolean _ | T.TomlOffsetDateTime _ | T.TomlLocalDateTime _ | T.TomlLocalDate _ | T.TomlLocalTime _) as value -> value
   and order_fields fields = List.map (fun (key, value) -> key, ordered value) fields
     |> List.sort (fun (left, _) (right, _) -> String.compare left right) in
-  (* Deleting the final dotted key can also remove the implicit tables
-     along its path. The parser has no separate node for an implicit table. *)
-  let rec prune_empty_path path node =
-    match path, node with
-    | [], T.TomlTable [] -> None
-    | name :: rest, T.TomlTable fields ->
-      let fields = List.filter_map (fun (key, value) ->
-        if String.equal key name
-        then Option.map (fun value -> key, value) (prune_empty_path rest value)
-        else Some (key, value)) fields in
-      if fields = [] then None else Some (T.TomlTable fields)
-    | ([], T.TomlTable (_ :: _) | _, (T.TomlInlineTable _ | T.TomlString _
-       | T.TomlInteger _ | T.TomlFloat _ | T.TomlBoolean _ | T.TomlOffsetDateTime _
-       | T.TomlLocalDateTime _ | T.TomlLocalDate _ | T.TomlLocalTime _
-       | T.TomlArray _ | T.TomlTableArray _)) -> Some node in
-  List.fold_left (fun node path ->
-    Option.value (prune_empty_path path node) ~default:(T.TomlTable []))
-    (ordered node) removed
+  ordered node
+;;
+
+(* Otoml.update_result retains an empty parent even if its only source
+   declaration was the dotted key just removed. Drop only implicit parents
+   before the next edit. A header or an inline literal still owns its table. *)
+let remove_implicit_parents lines doc ~path ~declaration =
+  let rec prune doc parents field =
+    match parents, field with
+    | _ :: parent, _ :: (_ :: _ as rest) ->
+      let path = List.rev parents in
+      let current = Otoml.find_opt doc Fun.id path in
+      if (current = Some (Otoml.TomlTable []) || current = Some (Otoml.TomlInlineTable []))
+         && Option.is_none (find_structural_index (is_table ~path:(render_path path)) lines)
+      then
+        let* doc = Otoml.update_result doc path None |> Result.map_error (fun _ -> Unreachable_table) in
+        prune doc parent rest
+      else Ok doc
+    | [], _ | _, ([] | [ _ ]) -> Ok doc
+  in
+  prune doc (List.rev path) (List.rev declaration)
 ;;
 
 (* Prefer an existing assignment, including one inside an inline table.
@@ -1182,7 +1193,7 @@ let rewrite_nested lines ~doc ~path ~key ~value =
       Error Unreachable_table
     | Some text ->
       let assignment keys = render_path keys ^ " = " ^ text in
-      if Option.is_none (Otoml.find_opt doc Fun.id path) then
+      if ancestor = [] && Option.is_none (Otoml.find_opt doc Fun.id path) then
         append_table_section lines ~table:path ~key
           ~section:[ "[" ^ render_path path ^ "]"; assignment [ key ] ]
         |> Result.map_error (fun _ -> Unreachable_table)
@@ -1198,7 +1209,7 @@ let rewrite_nested lines ~doc ~path ~key ~value =
               ~edit:(fun ~lines:_ body -> Ok (insert_into_section body [ line ]))
   in
   let rec assignments context ancestor before = function
-    | [] -> insert ancestor
+    | [] -> Result.map (fun lines -> lines, []) (insert ancestor)
     | line :: rest ->
       match header_of_line line with
       | Some (Table section) ->
@@ -1213,7 +1224,9 @@ let rewrite_nested lines ~doc ~path ~key ~value =
         let continuation, tail = split_value ~opening:line rest in
         let block = line :: continuation in
         let next () = assignments context ancestor (List.rev_append block before) tail in
-        let replace replacement = Ok (List.rev_append before (replacement @ tail)) in
+        let replace declaration replacement =
+          Ok (List.rev_append before (replacement @ tail), declaration)
+        in
         match context with
         | None -> next ()
         | Some remaining ->
@@ -1230,13 +1243,11 @@ let rewrite_nested lines ~doc ~path ~key ~value =
                   [ render_path target ^ " = " ^ text
                     ^ trailing_comment_of_span ~opening:line ~extra_lines:continuation ]
               in
-              replace replacement
+              replace source_key replacement
             | Some (_ :: _) ->
-              let statement = String.concat "
-" block in
+              let statement = String.concat "\n" block in
               match edit_inline_member statement ~path:target ~value with
-              | Some edited -> replace (String.split_on_char '
-' edited)
+              | Some (edited, declaration) -> replace declaration (String.split_on_char '\n' edited)
               | None -> Error Unreachable_table
   in
   assignments (Some path) [] [] lines
@@ -1285,7 +1296,11 @@ let rec assignment_value_text value =
     let* items = render_list field [] fields in
     Ok ("{ " ^ items ^ " }")
   | TomlOffsetDateTime text | TomlLocalDateTime text | TomlLocalDate text | TomlLocalTime text ->
-    Ok text
+    (* Temporal payloads are strings in Otoml. A malformed one must never
+       reach the scanner, even when a later edit overwrites this key. *)
+    (match parse_for_edit ("v = " ^ text) with
+     | Ok parsed when same_value (TomlTable [ "v", value ]) parsed -> Ok text
+     | Ok _ | Error _ -> Error Unreachable_table)
   | TomlTable _ | TomlTableArray _ -> Error Unreachable_table
 ;;
 
@@ -1310,13 +1325,12 @@ let edit_nested_fields content ~required edits =
          | TomlOffsetDateTime _ | TomlLocalDateTime _ | TomlLocalDate _ | TomlLocalTime _
          | TomlArray _ | TomlTableArray _) -> Error Unreachable_table
   in
-  let rec apply doc source removed = function
+  let rec apply doc source = function
     | [] when source == lines -> Ok content
     | [] ->
       let candidate = join_lines source ~trailing_newline in
-      let canonical = canonical_document ~removed in
       (match parse_for_edit candidate with
-       | Ok actual when same_value (canonical actual) (canonical doc) -> Ok candidate
+       | Ok actual when same_value (canonical_document actual) (canonical_document doc) -> Ok candidate
        | Ok _ | Error _ -> Error Unreachable_table)
     | (path, key, change) :: rest ->
       let target = path @ [ key ] in
@@ -1325,16 +1339,19 @@ let edit_nested_fields content ~required edits =
         | Some exact -> Result.map Option.some (assignment_value_text exact)
       in
       if Option.equal same_value (find_opt doc Fun.id target) change then
-        apply doc source removed rest
+        apply doc source rest
       else
         let* expected =
           update_result doc target change |> Result.map_error (fun _ -> Unreachable_table)
         in
-        let* source = rewrite_nested source ~doc ~path ~key ~value in
-        let removed = if Option.is_none change then path :: removed else removed in
-        apply expected source removed rest
+        let* source, declaration = rewrite_nested source ~doc ~path ~key ~value in
+        let* expected = match change with
+          | None -> remove_implicit_parents source expected ~path ~declaration
+          | Some _ -> Ok expected
+        in
+        apply expected source rest
   in
-  apply original lines [] edits
+  apply original lines edits
 ;;
 
 let edit_nested_scalar content ~path ~key ~value =

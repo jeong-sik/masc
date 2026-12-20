@@ -387,6 +387,43 @@ let test_ordered_edits () =
   check string "empty edit checks the original without rewriting" source (change [])
 ;;
 
+let test_removed_dotted_parent () =
+  let edit source fields =
+    match L.edit_keeper_fields_in_content source fields with
+    | Error detail -> fail detail
+    | Ok content -> content
+  in
+  let set = "a", L.Set (L.Toml_string "new") in
+  let clear = "a", L.Remove in
+  let first = [ "a.x", L.Remove; "a.y", L.Remove ] in
+  List.iter (fun source ->
+    let after = edit source first in
+    List.iter (fun last ->
+      check string "a batch agrees with editing the intermediate document"
+        (edit after [ last ]) (edit source (first @ [ last ]))) [ set; clear ])
+    [ "[keeper]\na.x=1\na.y=2\n"; "keeper={a.x=1,a.y=2}\n" ];
+  check bool "a declared parent still owns the table" true
+    (Result.is_error (L.edit_keeper_fields_in_content "[keeper.a]\nx=1\ny=2\n" (first @ [ set ])));
+  let replace_child = "a.b", L.Set (L.Toml_int 2) in
+  check bool "cannot overwrite a table held by inline dotted fields" true
+    (Result.is_error (L.edit_keeper_fields_in_content "[keeper]\na={b.c=1}\n" [ replace_child; clear ]));
+  check bool "an explicit inline member is an assignment" true
+    (Result.is_ok (L.edit_keeper_fields_in_content "[keeper]\na={b={c=1}}\n" [ replace_child; clear ]))
+;;
+
+let test_intermediate_date_must_be_valid () =
+  let source = "[keeper]\na=0  # preserve\n# one\n# example \"\"\"\n" in
+  List.iter (fun value ->
+    with_temp_toml source (fun path ->
+      let result = L.edit_keeper_toml_fields_strict_staged ~path
+          [ "a", L.Set value; "a", L.Set (L.Toml_string "new") ] in
+      check bool "invalid date refused before another edit" true (Result.is_error result);
+      check string "all comments remain" source (In_channel.with_open_bin path In_channel.input_all)))
+    [ L.Toml_local_date "\"\"\""; L.Toml_local_time "N/A"
+    ; L.Toml_inline_table [ "when", L.Toml_local_datetime "false" ]
+    ; L.Toml_array [ L.Toml_offset_datetime "2026-01-01" ] ]
+;;
+
 let test_invalid_key_never_removes_a_prefix () =
   let source = "[keeper]\nname = 'keep'\n" in
   List.iter (fun field ->
@@ -467,6 +504,8 @@ let () =
             "update field in target table"
             `Quick
             test_update_field_in_content_preserves_table
+        ; test_case "a removed dotted parent can be replaced" `Quick test_removed_dotted_parent
+        ; test_case "an overwritten invalid date cannot consume comments" `Quick test_intermediate_date_must_be_valid
         ; test_case "edits are applied in order" `Quick test_ordered_edits
         ; test_case "invalid keys cannot remove a prefix" `Quick test_invalid_key_never_removes_a_prefix
         ; test_case "create and update keep exact values" `Quick test_create_and_update_keep_exact_values

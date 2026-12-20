@@ -204,8 +204,8 @@ val edit_nested_scalar :
 val edit_fields_in_table :
   string -> table:string -> (string * Otoml.t option) list ->
   (string, nested_edit_error) result
-(** Apply key edits relative to an existing table, in order. The table
-    and keys are TOML paths, including quoted segments. [None] removes
+(** Apply key edits in order relative to a table in the original document.
+    The table and keys are TOML paths, including quoted segments. [None] removes
     that exact field. The nested editor checks the original document and
     compares the final document with the ordered edits applied to the parsed
     original, including fields inside inline tables. An error returns no

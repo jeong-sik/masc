@@ -55,7 +55,35 @@ val env_entries_for_keeper :
 (** [secrets/base/env] overlaid by [secrets/<keeper>/env] as name and value
     pairs, for a carrier that sends the values itself instead of handing a
     child process an environment or Docker an env file. Only the [env]
-    directories are read; [files/] is not walked. *)
+    directories are read; [files/] is not walked.
+
+    Every env reader here, this one included, adds the names a scope's
+    [refs.toml] holds ({!Keeper_secret_ref}) with the value the server read
+    last. A name both in [env/] and in [refs.toml] of one scope, or a
+    reference not read or failed, is an [Error] naming it: the Keeper's
+    command is refused rather than run without the value. *)
+
+val env_entries_named :
+  base_path:string ->
+  keeper_name:string ->
+  names:string list ->
+  ((string * string) list, string) result
+(** {!env_entries_for_keeper} kept to [names]. A reference outside [names] is
+    neither looked up nor refused, so a process that read no references (a
+    CLI) still gets the file-held values it asks for. *)
+
+type ref_scope_error =
+  { scope_root : string
+  ; reason : string
+  }
+
+val read_refs_at_start :
+  base_path:string ->
+  on_read:(unit -> unit) ->
+  Keeper_secret_ref.read_summary * ref_scope_error list
+(** Read the references of every scope under [.masc/secrets] once. The server
+    calls it before Keepers start. A scope whose [refs.toml] does not load is
+    returned in the list and not read. *)
 
 val docker_args_for_keeper :
   base_path:string ->

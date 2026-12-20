@@ -752,25 +752,12 @@ let register_linear_direct ?(http_post = default_http_post) ~token ~endpoint_url
 ;;
 
 let projected_keeper_env_value ~base_path ~keeper_name ~name =
-  match
-    Keeper_secret_projection.local_env_for_keeper
-      ~host_env:[||]
-      ~base_path
-      ~keeper_name
-      ()
-  with
-  | Error _ | Ok None -> None
-  | Ok (Some entries) ->
-    let prefix = name ^ "=" in
-    let plen = String.length prefix in
-    Array.to_list entries
-    |> List.find_map (fun entry ->
-         if String.length entry >= plen
-            && String.equal (String.sub entry 0 plen) prefix
-         then (
-           let value = String.trim (String.sub entry plen (String.length entry - plen)) in
-           if value <> "" then Some value else None)
-         else None)
+  match Keeper_secret_projection.env_entries_named ~base_path ~keeper_name ~names:[ name ] with
+  | Error _ -> None
+  | Ok entries ->
+    (match List.assoc_opt name entries with
+     | Some value when String.trim value <> "" -> Some (String.trim value)
+     | Some _ | None -> None)
 ;;
 
 let keeper_has_github_host_token ~config ~keeper_name =

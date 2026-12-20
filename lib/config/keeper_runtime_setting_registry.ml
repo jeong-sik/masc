@@ -1823,6 +1823,37 @@ let all =
       ~consumers:[ "Keeper_sandbox_remote" ]
       ~category:Sandbox
       "Free KiB an SSH endpoint's remote root needs"
+  ; setting
+      ~effective:(Reader (fun () -> display_string_option (Env_config_secret_refs.op_path ())))
+      ~env_name:Env_config_secret_refs.op_store_name
+      ~exposure:(Toml_only Env_config_secret_refs.op_toml_key)
+      ~value_kind:String
+      ~default:"(none)"
+      ~consumers:[ "Keeper_secret_ref" ]
+      ~category:Sandbox
+      "The op executable that reads the 1Password references in Keeper secret scopes"
+  ; setting
+      ~effective:(Reader (fun () -> display_string_option (Env_config_secret_refs.token_file ())))
+      ~env_name:Env_config_secret_refs.token_file_store_name
+      ~exposure:(Toml_only Env_config_secret_refs.token_file_toml_key)
+      ~value_kind:String
+      ~default:"(none)"
+      ~consumers:[ "Keeper_secret_ref" ]
+      ~category:Sandbox
+      "File holding the 1Password service account token given to op alone"
+  ; shipped_file_setting
+      (* At most 20: the server reads references before Keepers start and
+         beats the startup watchdog after each one. A read past its limit
+         also waits the child's 2s kill grace, and the watchdog's shortest
+         stall is 30s. *)
+      ~range:(float_range ~min_exclusive:0.0 ~max:20.0 ())
+      ~effective:(Reader (fun () -> display_file_float (Env_config_secret_refs.read_timeout_sec ())))
+      ~env_name:Env_config_secret_refs.read_timeout_store_name
+      ~toml_key:Env_config_secret_refs.read_timeout_toml_key
+      ~value_kind:(Float Number_unit.Seconds)
+      ~consumers:[ "Keeper_secret_ref" ]
+      ~category:Sandbox
+      "Seconds one op read of a Keeper secret reference may run"
   ; web_search_address_setting Web_search_provider.Searxng
   ; web_search_address_setting Web_search_provider.Brave
   ; web_search_address_setting Web_search_provider.Tavily

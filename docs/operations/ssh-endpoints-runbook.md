@@ -231,6 +231,30 @@ value. To give a Keeper a secret on an endpoint:
   bootstrap copies the list there). A name missing from the shim's list is
   dropped there without a message.
 
+Instead of a file in `env/`, a scope may name the value by its 1Password
+reference in `<base>/.masc/secrets/<scope>/refs.toml`:
+
+```toml
+[env]
+TEST_ACCOUNT_PASSWORD = "op://masc/test-account/password"
+```
+
+The server reads each reference once with `op read` when it starts and keeps
+the value in memory; a command does not read it again. Turn it on in
+`runtime.toml`:
+
+```toml
+[one_password]
+op = "/opt/homebrew/bin/op"
+service_account_token_file = "/absolute/path/op-token"
+```
+
+The token file holds a 1Password service account token that opens one vault
+for masc. It must not sit under the config root or `.masc/secrets`, which
+Keeper sandboxes read. A name in both `env/` and `refs.toml` of one scope, or a
+reference the server could not read, refuses that Keeper's commands with the
+name and the reason. To read a reference again, restart the server.
+
 Unlike `env_file=`, the value is per Keeper. Execute output masks it when the
 value is at least 8 bytes long. Tool backends that run on the endpoint without
 an Execute command (file reads, media reading, code queries) do not carry it.

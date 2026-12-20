@@ -361,38 +361,18 @@ let superseded_operation =
   "this identity operation was superseded by disconnect or a newer publication"
 ;;
 
-(* The Keeper's own projection, which is the same array its runtime would be
-   handed. A variable of this name in masc's own environment cannot reach it:
-   [Env_keeper_scrub] inherits an exact closed set of process keys and a
-   provider credential is not in it. That is where the guarantee lives, not
-   here -- an earlier version of this passed an empty host env and claimed
-   the credit, and removing that changed nothing. *)
+(* The Keeper's own secret env, kept to [name]: the one value this reads. A
+   variable of this name in masc's own environment cannot reach it, since only
+   the secret store is read. A reference the scope names for another name is
+   neither looked up nor refused here. *)
 let projected_env_value ~base_path ~keeper_name ~name =
-  let* env =
-    Keeper_secret_projection.local_env_for_keeper ~base_path
-      ~keeper_name ()
+  let* entries =
+    Keeper_secret_projection.env_entries_named ~base_path ~keeper_name ~names:[ name ]
   in
-  match env with
-  | None -> Error "this keeper has no secret projection"
-  | Some entries ->
-    let prefix = name ^ "=" in
-    let found =
-      Array.to_list entries
-      |> List.find_map (fun entry ->
-           if String.length entry >= String.length prefix
-              && String.equal (String.sub entry 0 (String.length prefix)) prefix
-           then
-             Some
-               (String.sub entry (String.length prefix)
-                  (String.length entry - String.length prefix))
-           else None)
-    in
-    (match found with
-     | Some value when String.trim value <> "" -> Ok value
-     | Some _ | None ->
-       Error
-         (Printf.sprintf "this keeper has no %s; attach it to the provider first"
-            name))
+  match List.assoc_opt name entries with
+  | Some value when String.trim value <> "" -> Ok value
+  | Some _ | None ->
+    Error (Printf.sprintf "this keeper has no %s; attach it to the provider first" name)
 ;;
 
 (* Where the credential a session presented lives. A refused one is renewed

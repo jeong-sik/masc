@@ -1036,19 +1036,18 @@ let login_with_token_argv ~hostname =
 
 let logout_argv ~hostname = [ "gh"; "auth"; "logout"; "--hostname"; hostname ]
 
+(* Only the GitHub token names: the observer reads nothing else from the
+   Keeper's secrets, and the scrubbed host environment never holds them.
+   [masc keeper-github status] runs this in the CLI process, which has read
+   no 1Password references, so asking for every name would refuse a Keeper
+   whose scope names one. *)
 let projected_base_env ~base_path ~keeper_name =
-  match
-    Keeper_secret_projection.local_env_for_keeper
-      ~host_env:(Unix.environment ())
-      ~base_path
-      ~keeper_name
-      ()
-  with
-  | Error _ as error -> error
-  | Ok None ->
-    Error
-      "keeper secret projection returned no environment; refusing host-environment fallback"
-  | Ok (Some env) -> Ok env
+  Keeper_secret_projection.env_entries_named
+    ~base_path
+    ~keeper_name
+    ~names:Exec_ssh_protocol.github_token_env_names
+  |> Result.map (fun entries ->
+    Array.of_list (List.map (fun (name, value) -> name ^ "=" ^ value) entries))
 ;;
 
 let host_process_env_names =

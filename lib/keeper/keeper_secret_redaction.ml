@@ -353,11 +353,14 @@ let compile_exact_values values =
   ; has_multiline_exact_value
   }
 
-let build ~redact_identity_scalars sources =
+(* Values read from 1Password references live in memory, not in a file, so
+   they join the values the files give; [ref_generation] in the memo below
+   says when they changed. *)
+let build ~redact_identity_scalars ~ref_values sources =
   let values =
     List.fold_left
       (fun acc source -> values_of_source ~redact_identity_scalars source acc)
-      []
+      (List.fold_left (fun acc value -> add_value value acc) [] ref_values)
       sources
     |> with_json_string_spellings
     |> dedupe
@@ -439,6 +442,7 @@ type source_stamp =
 type memo_entry =
   { key : memo_key
   ; stamps : source_stamp list
+  ; ref_generation : int
   ; snapshot : t
   }
 
@@ -480,13 +484,23 @@ let snapshot_with_additional_secret_files
     }
   in
   let stamps = List.map stamp_of_source sources in
+  let ref_generation = Keeper_secret_ref.generation () in
   let entries = Domain.DLS.get memo in
   match List.find_opt (fun entry -> key_equal entry.key key) !entries with
-  | Some entry when List.equal stamp_equal entry.stamps stamps -> entry.snapshot
+  | Some entry
+    when List.equal stamp_equal entry.stamps stamps
+         && Int.equal entry.ref_generation ref_generation -> entry.snapshot
   | Some _ | None ->
-      let snapshot = build ~redact_identity_scalars sources in
+      let ref_values =
+        Keeper_secret_ref.values_under
+          ~roots:
+            (List.map
+               (fun info -> info.Keeper_secret_projection.root)
+               (Keeper_secret_projection.secret_roots ~base_path ~keeper_name))
+      in
+      let snapshot = build ~redact_identity_scalars ~ref_values sources in
       entries
-        := { key; stamps; snapshot }
+        := { key; stamps; ref_generation; snapshot }
            :: List.filter (fun entry -> not (key_equal entry.key key)) !entries;
       snapshot
 

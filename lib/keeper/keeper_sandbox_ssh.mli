@@ -186,11 +186,12 @@ val secret_env_for_keeper :
   keeper_name:string ->
   endpoint:Exec_ssh_endpoint.t ->
   ((string * string) list, string) result
-(** The Keeper's secret env
-    ({!Keeper_secret_projection.env_entries_for_keeper}) whose names
-    [endpoint] lists in [env_allowlist], less the names the wire refuses and
-    the GitHub token names. A secret store that cannot be read is
-    [Error "remote_ssh_secret_env_unreadable: ..."]. *)
+(** The Keeper's secret env names that [endpoint] lists in [env_allowlist]
+    ({!Keeper_secret_projection.env_entries_named}), less the names the wire
+    refuses and the GitHub token names. A secret store that cannot be read,
+    or a 1Password reference for a listed name that was not read, is
+    [Error "remote_ssh_secret_env_unreadable: ..."]; a reference for a name
+    the endpoint does not list never refuses. *)
 
 val with_secret_env :
   (string * string) list ->

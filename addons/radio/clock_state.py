@@ -8,9 +8,14 @@ the same checks `_next_air` runs before it starts an item.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from functools import cache
 import math
+from pathlib import Path
+import tomllib
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from clock_model import Action, Air, Deadline, Head, Occurrence, Panel, Regime, Slot, World, action_of
@@ -29,6 +34,36 @@ def elapsed(seg: dict, now: float) -> bool:
     return seg["ends_at"] is None or now >= seg["ends_at"]
 
 
+@cache
+def _station_material() -> Mapping[str, tuple[Air, str | None]]:
+    # Shipped with the worker. Load only if the shadow actually observes a
+    # station segment. A malformed category is a recorded observation fault.
+    with Path(__file__).with_name("clock-material.toml").open("rb") as source:
+        entries = tomllib.load(source)
+    result: dict[str, tuple[Air, str | None]] = {}
+    for name, row in entries.items():
+        if not isinstance(row, dict) or row.keys() - {"air", "reading", "material"}:
+            raise ValueError(f"invalid clock material {name}")
+        air = Air(row["air"])
+        reading = row.get("reading")
+        if reading is not None and (reading, air) not in (("unslotted", Air.TIMED), ("chapter", Air.SONG)):
+            raise ValueError(f"invalid reading rule for {name}")
+        tag = row.get("material")
+        if tag is not None and (tag, air) not in (("id", Air.TIMED), ("interlude", Air.SONG)):
+            raise ValueError(f"invalid material for {name}")
+        result[name] = air, reading
+    return MappingProxyType(result)
+
+
+def station_air(category: str, slot: float | None, purpose: PlayPurpose) -> Air:
+    air, reading = _station_material()[category]
+    if purpose is PlayPurpose.READING_BREAK:
+        if reading != "chapter":
+            raise ValueError(f"unexpected reading break {category}")
+        return Air.READING
+    return Air.READING if slot is None and reading == "unslotted" else air
+
+
 def playing(air: AirEngine, seg: dict) -> Air:
     """What a started segment is, from what the station recorded when it started it."""
     store = air.store
@@ -37,22 +72,7 @@ def playing(air: AirEngine, seg: dict) -> Air:
     if store.reading_play(seg["id"]) is not None or air._is_reading_song(seg) or seg["id"] == reading_intro:
         return Air.READING
     if (play := store.station_play(seg["id"])) is not None:
-        category, slot, purpose = play
-        if purpose is PlayPurpose.READING_BREAK:
-            return Air.READING
-        match category:
-            case "ad" | "campaign":
-                # A chapter's ad has no hourly slot.
-                return Air.TIMED if slot is not None else Air.READING
-            case "weather" | "traffic":
-                return Air.REPORT
-            case "opening":
-                return Air.OPENING
-            case "reserve" | "original" | "gap" | "signal":
-                return Air.SONG
-            case _:
-                # Notices, promos and the handover sound. The model has no other place for them.
-                return Air.TIMED
+        return station_air(*play)
     if store.segment_news(seg["id"]) is not None or store.segment_roles([seg["id"]]).get(seg["id"]) == "newsroom":
         return Air.NEWS
     if seg["is_panel"]:

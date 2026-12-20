@@ -91,6 +91,11 @@ let starts_and_cuts quiet () =
     Alcotest.(check bool) "material" true ((observe row).evidence.started = expected)
   in
   material (start "queue" "song") M_other;
+  let untitled = `Assoc [ "air", `String "song"; "station", `Null; "title", `Null ] in
+  material (pair ~extra:[ "started", untitled ] quiet "queue") M_other;
+  material (start ~station:(`String "signal") "read" "reading") M_other;
+  material (start ~station:(`String "weather") "report" "report") M_other;
+  material (start ~station:(`String "opening") "opening" "opening") M_other;
   material (start "panel" "news") M_news;
   material (start "queue" "news") M_news;
   material (start "timed" "timed") M_id;
@@ -111,6 +116,12 @@ let starts_and_cuts quiet () =
     [ pair quiet "stop"; pair quiet "continue"; pair music "stop"; pair music "silence";
       pair ~extra:[ cut ] music "continue"; pair ~extra:[ cut ] quiet "silence";
       pair ~extra:[ "cut", `String "　" ] music "stop";
+      start ~station:(`String "weather") "song" "song";
+      start ~station:(`String "traffic") "queue" "song";
+      start ~station:(`String "opening") "timed" "timed";
+      start ~station:(`String "signal") "queue" "news";
+      start ~station:(`String "original") "report" "report";
+      start ~station:(`String "missing") "timed" "timed";
       start "queue" "panel"; start "panel" "queue"; start "timed" "news"; start "song" "nothing";
       start "silence" "queue"; pair quiet "song"; pair ~extra:[ "started", started "queue" ] music "queue";
       pair ~extra:[ "cut", `String "new"; "started", started "queue" ] music "queue";

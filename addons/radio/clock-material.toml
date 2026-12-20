@@ -1,0 +1,14 @@
+# Interpretation of station_plays.category in the observed channel clock.
+# A chapter signal has a reading purpose. A chapter ad has no hourly slot.
+bumper   = { air = "timed", material = "id" }
+promo    = { air = "timed", material = "id" }
+handover = { air = "timed", material = "id" }
+ad       = { air = "timed", reading = "unslotted" }
+campaign = { air = "timed", reading = "unslotted" }
+weather  = { air = "report" }
+traffic  = { air = "report" }
+opening  = { air = "opening" }
+reserve  = { air = "song" }
+original = { air = "song" }
+gap      = { air = "song", material = "interlude" }
+signal   = { air = "song", material = "interlude", reading = "chapter" }

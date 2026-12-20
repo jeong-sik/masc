@@ -19,9 +19,25 @@ from clock_log import Fault, Pair, Unreadable, read
 from clock_model import Action, Air, Deadline, Head, Request, names_line
 from clock_report import Row, report
 from clock_shadow import LOG_NAME, ClockShadow
-from clock_state import taken, world
-from models import ControlCommand, LiveConfig, SegmentKind, TrackSource
+from clock_state import station_air, taken, world
+from models import ControlCommand, LiveConfig, PlayPurpose, SegmentKind, TrackSource
 from store import RadioStore
+
+
+class MaterialTests(unittest.TestCase):
+    def test_the_slot_and_purpose_distinguish_a_reading_break(self):
+        normal = PlayPurpose.TRANSITION
+        self.assertIs(station_air("ad", 0.0, normal), Air.TIMED)
+        self.assertIs(station_air("ad", None, normal), Air.READING)
+        self.assertIs(station_air("campaign", None, normal), Air.READING)
+        self.assertIs(station_air("signal", None, normal), Air.SONG)
+        self.assertIs(station_air("signal", None, PlayPurpose.READING_BREAK), Air.READING)
+        self.assertIs(station_air("weather", None, normal), Air.REPORT)
+        self.assertIs(station_air("handover", None, normal), Air.TIMED)
+        with self.assertRaises(ValueError):
+            station_air("weather", None, PlayPurpose.READING_BREAK)
+        with self.assertRaises(KeyError):
+            station_air("missing", None, normal)
 
 
 class ClockShadowTests(unittest.IsolatedAsyncioTestCase):

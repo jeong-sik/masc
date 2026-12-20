@@ -5993,3 +5993,5 @@
  (name test_patchbay_cable_line_watch)
  (modules test_patchbay_cable_line_watch)
  (libraries masc_test_deps masc.patchbay masc.patchbay_stage))
+
+(include stanzas/test_mega_corp_temporal_graph.inc)

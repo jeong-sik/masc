@@ -1249,6 +1249,10 @@ type completed_file_ref = {
   title : string option;
 }
 
+type upload_message =
+  | Comment of string
+  | Blocks of Yojson.Safe.t * Yojson.Safe.t list
+
 let build_get_upload_url_request ~token ~filename ~length =
   let url = Slack_web_method.(url Files_get_upload_url_external) in
   let headers =
@@ -1331,7 +1335,7 @@ let build_upload_binary_request ~upload_url
        Ok (validated_url, headers, bytes))
 
 let build_complete_upload_request ~token ~files ~channel_id ?thread_ts
-    ?initial_comment () =
+    ?message () =
   let url = Slack_web_method.(url Files_complete_upload_external) in
   let headers =
     ("Content-Type", "application/json; charset=utf-8") :: auth_headers ~token
@@ -1360,10 +1364,13 @@ let build_complete_upload_request ~token ~files ~channel_id ?thread_ts
     | Some _ | None -> fields
   in
   let fields =
-    match initial_comment with
-    | Some comment when String.trim comment <> "" ->
+    match message with
+    | Some (Comment comment) when String.trim comment <> "" ->
       fields @ [ ("initial_comment", `String comment) ]
-    | Some _ | None -> fields
+    | Some (Blocks (first, rest)) ->
+      fields
+      @ [ ("blocks", `String (Yojson.Safe.to_string (`List (first :: rest)))) ]
+    | Some (Comment _) | None -> fields
   in
   let body = Yojson.Safe.to_string (`Assoc fields) in
   (url, headers, body)
@@ -1415,7 +1422,7 @@ let validate_upload_spec (spec : upload_file_spec) =
     | Error reason -> Error (Other ("invalid content_type: " ^ reason))
 
 let upload_files ?clock ?(timeout_sec = default_http_timeout_sec) ~token
-    ~channel_id ?thread_ts ?initial_comment ~files () =
+    ~channel_id ?thread_ts ?message ~files () =
   if String.equal (String.trim channel_id) "" then
     Error (Other "Slack file upload requires a non-empty channel_id")
   else if files = [] then
@@ -1464,17 +1471,17 @@ let upload_files ?clock ?(timeout_sec = default_http_timeout_sec) ~token
       Result.bind (upload_all [] files) (fun completed ->
         let url, headers, body =
           build_complete_upload_request ~token ~files:completed ~channel_id
-            ?thread_ts ?initial_comment ()
+            ?thread_ts ?message ()
         in
         call ?clock ~timeout_sec ~parse:parse_complete_upload_response
           (url, headers, body)))
 
 let upload_file ?clock ?(timeout_sec = default_http_timeout_sec) ~token
-    ~channel_id ?thread_ts ?initial_comment ?title
+    ~channel_id ?thread_ts ?message ?title
     ?(content_type = "application/octet-stream") ~filename ~bytes () =
   Result.bind
     (upload_files ?clock ~timeout_sec ~token ~channel_id ?thread_ts
-       ?initial_comment
+       ?message
        ~files:[ { filename; title; content_type; bytes } ]
        ())
     (function

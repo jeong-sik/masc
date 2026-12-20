@@ -734,6 +734,17 @@ type completed_file_ref = {
   title : string option;
 }
 
+(** What the message that shares the files carries. Slack drops [blocks]
+    when [initial_comment] is also given, so a message is one or the other.
+    [Comment] goes as [initial_comment]; a blank one sends none.
+    [Blocks (first, rest)] is at least one block. They go as one JSON string
+    in [blocks], beside [files] as an array, as the JSON request example of
+    files.completeUploadExternal shows. The message has no text of its own:
+    what it says, mentions included, has to be a block. *)
+type upload_message =
+  | Comment of string
+  | Blocks of Yojson.Safe.t * Yojson.Safe.t list
+
 val build_get_upload_url_request :
   token:string ->
   filename:string ->
@@ -761,7 +772,7 @@ val build_complete_upload_request :
   files:completed_file_ref list ->
   channel_id:string ->
   ?thread_ts:string ->
-  ?initial_comment:string ->
+  ?message:upload_message ->
   unit ->
   string * (string * string) list * string
 (** Pure JSON request builder for [files.completeUploadExternal]. *)
@@ -777,13 +788,14 @@ val upload_files :
   token:string ->
   channel_id:string ->
   ?thread_ts:string ->
-  ?initial_comment:string ->
+  ?message:upload_message ->
   files:upload_file_spec list ->
   unit ->
   (string list, error) result
 (** Execute Slack's 3-step upload flow for one or more files and share them
-    into [channel_id] (and optional [thread_ts] / [initial_comment]) in one
-    [files.completeUploadExternal] call. *)
+    into [channel_id] (and optional [thread_ts]) in one
+    [files.completeUploadExternal] call, with [message] as the text or the
+    blocks of the message that shares them. *)
 
 val upload_file :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
@@ -791,7 +803,7 @@ val upload_file :
   token:string ->
   channel_id:string ->
   ?thread_ts:string ->
-  ?initial_comment:string ->
+  ?message:upload_message ->
   ?title:string ->
   ?content_type:string ->
   filename:string ->

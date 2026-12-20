@@ -99,6 +99,43 @@
   gap: var(--sp-2);
 }
 
+/* ── Quick filter bar ─────────────────────────────────────────────── */
+
+.ln-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--card-pad);
+  background: var(--bg-2);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-lg);
+  min-width: 0;
+}
+
+.ln-filter-q {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ln-filter-clear,
+.ln-filter-count {
+  flex: none;
+  white-space: nowrap;
+}
+
+:where(:root:has(.ap-shell[data-mobile="true"])) .ln-filter-bar {
+  flex-wrap: wrap;
+}
+
+:where(:root:has(.ap-shell[data-mobile="true"])) .ln-filter-q {
+  flex: 1 1 100%;
+  min-height: var(--mobile-touch-target-min);
+}
+
+:where(:root:has(.ap-shell[data-mobile="true"])) .ln-filter-clear {
+  min-height: var(--mobile-touch-target-min);
+}
+
 /* ── Keeper cards ─────────────────────────────────────────────────── */
 
 .ln-spotlight {
@@ -151,6 +188,15 @@
   border-left: 3px solid var(--line-2);
   border-radius: var(--radius-md);
   min-width: 0;
+  cursor: pointer;
+}
+
+.ln-spot-card:hover { background: var(--bg-3); }
+
+.ln-spot-card[data-kbd-cursor="true"] {
+  outline: var(--sp-0) solid var(--focus);
+  outline-offset: var(--sp-0);
+  background: var(--bg-3);
 }
 
 .ln-spot-card[data-tone="info"] { border-left-color: var(--info-fg, var(--selection-border)); }

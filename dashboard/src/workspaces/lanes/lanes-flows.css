@@ -79,6 +79,11 @@
 
 .ln-flow:not([data-refused]):hover { background: var(--bg-3); }
 .ln-flow:not([data-refused]):hover .ln-flow-name { text-decoration: underline; }
+.ln-flow[data-kbd-cursor="true"] {
+  outline: var(--sp-0) solid var(--focus);
+  outline-offset: var(--sp-0);
+  background: var(--bg-3);
+}
 
 .ln-flow-head {
   display: flex;

@@ -10,7 +10,7 @@ import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
 import type { Rack } from '../runtime/addon-rack'
 import type { GoalItem } from '../work/types'
 import type { FlowArrival, FlowCableGroup, FlowSideKind } from './lanes-flow-hops'
-import { buildFlowList, type FlowRow, type FlowStation } from './lanes-flows'
+import { buildFlowList, type FlowList, type FlowRow, type FlowStation } from './lanes-flows'
 import type { LaneActivity } from './lanes-model'
 import { addonAct, LampFace, ModuleLamps } from './module-lamps'
 import { FoldedDiagram, PatchDiagram } from './patchbay-diagram-view'
@@ -39,6 +39,14 @@ export interface FlowSectionProps {
   /** Opens the Keeper a row's module stands for, by the Keeper's name. */
   readonly onOpenKeeper: (name: string) => void
   readonly onOpenPatchbay: () => void
+  /** Pre-computed / filtered flow list when controlled by `WorkflowsTabBoard`. */
+  readonly flowList?: FlowList | null
+  readonly totalOnCount?: number
+  readonly totalOffCount?: number
+  readonly totalRefusedCount?: number
+  readonly filterActive?: boolean
+  /** Active `KeyJ`/`KeyK` keyboard navigation key (`flow:<id>`). */
+  readonly activeNavKey?: string | null
 }
 
 const GATE_WORDS = { open: '열림', closed: '닫힘', dynamic: '조건부' } as const
@@ -177,6 +185,8 @@ function FlowRowView(props: {
   readonly groupNameById: ReadonlyMap<string, string>
   readonly onOpen: (patchId: string) => void
   readonly onOpenKeeper: (name: string) => void
+  readonly navKey?: string
+  readonly kbdActive?: boolean
 }) {
   const { row, patch } = props
   const { status } = row
@@ -191,7 +201,13 @@ function FlowRowView(props: {
     .filter((part): part is string => part !== null)
     .join(PATCH_STATUS_SEPARATOR)
   return html`
-    <li className="ln-flow" data-testid=${`lanes-flow-${row.id}`} data-enabled=${row.enabled ? 'true' : 'false'}>
+    <li
+      className="ln-flow"
+      data-testid=${`lanes-flow-${row.id}`}
+      data-enabled=${row.enabled ? 'true' : 'false'}
+      data-lanes-nav-key=${props.navKey}
+      data-kbd-cursor=${props.kbdActive ? 'true' : undefined}
+    >
       <div className="ln-flow-main">
         <span className="ln-flow-head">
           <button
@@ -300,32 +316,44 @@ export function FlowSection(props: FlowSectionProps) {
   const nowSec = Math.max(nowSecondsSignal.value, Date.now() / 1000)
   const patchById = new Map(read.kind === 'value' ? read.snapshot.patches.map((p) => [p.id, p]) : [])
   const groupNameById = new Map(read.kind === 'value' ? read.snapshot.groups.map((g) => [g.id, g.name]) : [])
-  const list = read.kind === 'value'
-    ? buildFlowList({
-        snapshot: read.snapshot,
-        activityByKeeper: props.activityByKeeper,
-        rack: props.rack,
-        goals: props.goals,
-        nowSec,
-      })
-    : null
+  const list = props.flowList !== undefined
+    ? props.flowList
+    : read.kind === 'value'
+      ? buildFlowList({
+          snapshot: read.snapshot,
+          activityByKeeper: props.activityByKeeper,
+          rack: props.rack,
+          goals: props.goals,
+          nowSec,
+        })
+      : null
+  const filterActive = props.filterActive === true
+  const totalOn = props.totalOnCount ?? (list?.on.length ?? 0)
+  const totalOff = props.totalOffCount ?? (list?.off.length ?? 0)
+  const totalRefused = props.totalRefusedCount ?? (list?.refused.length ?? 0)
+  const totalAny = totalOn + totalOff + totalRefused
+  const visibleAny = list === null ? 0 : list.on.length + list.off.length + list.refused.length
 
   return html`
     <section className="ln-flows" data-testid="lanes-flows" aria-label="흐름">
       <header className="ln-spotlight-head">
         <div className="ln-spotlight-title-wrap">
           <h2 className="ln-spotlight-title">흐름</h2>
-          ${list !== null && html`<span className="ln-pill tnum" data-testid="lanes-flow-count">켜진 패치 ${list.on.length}</span>`}
+          ${list !== null && html`
+            <span className="ln-pill tnum" data-testid="lanes-flow-count">
+              ${filterActive ? `켜진 패치 ${list.on.length} / ${totalOn}` : `켜진 패치 ${list.on.length}`}
+            </span>
+          `}
         </div>
       </header>
 
       ${read.kind === 'loading' && html`<p className="ap-muted">패치를 읽는 중…</p>`}
       ${read.kind === 'failed' && html`
-        <p className="ap-error" role="alert" data-testid="lanes-flows-failed">패치 목록을 읽지 못했어요: ${read.message}</p>
+        <p className="ap-error" role="alert" data-testid="lanes-flows-failed">패치 목록을 읽지 못했습니다: ${read.message}</p>
       `}
       ${read.kind === 'value' && read.refreshError !== null && html`
         <p className="ap-error sev-warn" role="status" data-testid="lanes-flows-stale">
-          패치 목록을 다시 읽지 못했어요. 마지막으로 읽은 내용이에요: ${read.refreshError}
+          패치 목록을 다시 읽지 못했습니다. 마지막으로 읽은 내용입니다: ${read.refreshError}
         </p>
       `}
       ${list !== null && list.passageReadError !== null && html`
@@ -339,23 +367,32 @@ export function FlowSection(props: FlowSectionProps) {
         </p>
       `}
 
-      ${list !== null && list.on.length === 0 && list.off.length === 0 && list.refused.length === 0 && html`
+      ${list !== null && totalAny === 0 && html`
         <div className="ap-card ln-flows-empty" data-testid="lanes-flows-empty">
-          <p className="ap-muted">저장된 패치가 없어요. 패치베이에서 패치를 저장하면 여기에 흐름으로 보여요.</p>
+          <p className="ap-muted">저장된 패치가 없습니다. 패치베이에서 패치를 저장하면 여기에 흐름으로 표시됩니다.</p>
           <button type="button" className="btn-ghost" onClick=${props.onOpenPatchbay}>패치베이 열기</button>
         </div>
       `}
 
+      ${list !== null && filterActive && totalAny > 0 && visibleAny === 0 && html`
+        <p className="ap-muted" data-testid="lanes-flows-no-match">조건에 맞는 흐름이 없습니다.</p>
+      `}
+
       ${list !== null && (list.on.length > 0 || list.refused.length > 0) && html`
         <ul className="ln-flow-list">
-          ${list.on.map((row) => html`<${FlowRowView}
-            key=${row.id}
-            row=${row}
-            patch=${patchById.get(row.id)}
-            groupNameById=${groupNameById}
-            onOpen=${props.onOpenPatch}
-            onOpenKeeper=${props.onOpenKeeper}
-          />`)}
+          ${list.on.map((row) => {
+            const navKey = `flow:${row.id}`
+            return html`<${FlowRowView}
+              key=${row.id}
+              row=${row}
+              patch=${patchById.get(row.id)}
+              groupNameById=${groupNameById}
+              onOpen=${props.onOpenPatch}
+              onOpenKeeper=${props.onOpenKeeper}
+              navKey=${navKey}
+              kbdActive=${props.activeNavKey === navKey}
+            />`
+          })}
           ${list.refused.map((file) => html`
             <li key=${`refused:${file.idOrFile}`} className="ln-flow" data-refused="true" data-testid=${`lanes-flow-refused-${file.idOrFile}`}>
               <div className="ln-flow-main">
@@ -374,10 +411,12 @@ export function FlowSection(props: FlowSectionProps) {
         <details
           className="ln-flows-off"
           data-testid="lanes-flows-off"
-          open=${props.offOpen}
-          onToggle=${(event: { readonly currentTarget: HTMLDetailsElement }) => props.onOffOpenChange(event.currentTarget.open)}
+          open=${props.offOpen || filterActive}
+          onToggle=${(event: { readonly currentTarget: HTMLDetailsElement }) => {
+            if (!filterActive) props.onOffOpenChange(event.currentTarget.open)
+          }}
         >
-          <summary>꺼진 패치 ${list.off.length}</summary>
+          <summary>${filterActive ? `꺼진 패치 ${list.off.length} / ${totalOff}` : `꺼진 패치 ${list.off.length}`}</summary>
           <ul className="ln-flow-list">
             ${list.off.map((row) => html`<${FlowRowView}
             key=${row.id}

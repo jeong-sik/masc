@@ -5,7 +5,9 @@
  */
 
 import { html } from '../../lib/html'
-import { Suspense, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { isImeComposing } from '../../lib/keyboard'
+import { nowSecondsSignal, useNowSecondsTicker } from '../../lib/now-signal'
+import { Suspense, type ReactNode, type RefObject, type SyntheticEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { computed, useSignal } from '@preact/signals-react'
 import { RelayEnvironmentProvider, usePreloadedQuery, useRelayEnvironment } from 'react-relay'
 import type { WorkflowsTabQuery } from '../../__generated__/WorkflowsTabQuery.graphql'
@@ -61,9 +63,11 @@ import { mapRelayGoalToItem, readGoalsTabCoreGoal, relayGoalStoreUnavailableErro
 import { executionKey, loadTaskSources, type ExecutionTasks } from '../work/task-sources'
 import type { GoalItem, TaskItem } from '../work/types'
 import type { WorkspaceViewProps } from '../types'
+import { buildFlowList, type FlowList, type FlowRow } from './lanes-flows'
 import { FlowSection, type FlowRead } from './lanes-flows-view'
-import { KeeperSection, type CountRead } from './lanes-keeper-section'
-import { buildLanesList, turnViewOf } from './lanes-model'
+import { lanesListNavAction, matchesSearchQuery, nextNavIndex, useLanesSlashSearchFocus } from './lanes-keyboard'
+import { KEEPER_CARDS_COLLAPSED_LIMIT, KeeperSection, type CountRead } from './lanes-keeper-section'
+import { buildLanesList, turnViewOf, type SpotlightActor } from './lanes-model'
 import { keeperNowIndex, turnReadNames } from './patchbay-keeper-card'
 import { usePatchbayLiveReread } from './patchbay-live'
 import type { PatchbaySnapshot } from './patchbay-model'
@@ -543,6 +547,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   const graphqlKeptObs = resourceCache.observeKeepingLastValue<WorkflowsGraphqlReceipt>(WORKFLOWS_GRAPHQL_KEY).value
 
   const mountedRef = useRef(true)
+  const rootRef = useRef<HTMLElement | null>(null)
   const missingRecoveryTokenRef = useRef<symbol | null>(null)
   const lastRecoveryEpochRef = useRef<number | null>(null)
 
@@ -599,7 +604,10 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   // What the reader opened, held here: the board is drawn again from nothing when the Relay store answers.
   const [showAllKeepers, setShowAllKeepers] = useState(false)
   const [offFlowsOpen, setOffFlowsOpen] = useState(false)
+  const [filterQuery, setFilterQuery] = useState('')
+  const [activeNavKey, setActiveNavKey] = useState<string | null>(null)
   const toggleShowAllKeepers = useCallback(() => setShowAllKeepers((shown) => !shown), [])
+  useLanesSlashSearchFocus(rootRef, viewMode === 'flows')
   // The session in which the first read of the sources behind the Keeper cards ended, held here for the same
   // reason. Only that read says the Keepers are being read: a source that failed shows `loading` again while a
   // later read retries it, and a read that replaces another ends the one it replaced before either answered.
@@ -689,6 +697,8 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
     // What the last account opened is not this one's to keep.
     setShowAllKeepers(false)
     setOffFlowsOpen(false)
+    setFilterQuery('')
+    setActiveNavKey(null)
     // An open rack still holds the patches it read before this reset. It reads again and hands them over.
     if (sessionResetRanRef.current) setPatchbayRefreshToken((token) => token + 1)
     sessionResetRanRef.current = true
@@ -780,6 +790,11 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
         keeperCardsFirstReadEnded=${keeperCardsFirstReadEnded}
         offFlowsOpen=${offFlowsOpen}
         onOffFlowsOpenChange=${setOffFlowsOpen}
+        filterQuery=${filterQuery}
+        onFilterQueryChange=${setFilterQuery}
+        activeNavKey=${activeNavKey}
+        onActiveNavKeyChange=${setActiveNavKey}
+        rootRef=${rootRef}
         onNavigate=${onNavigate}
         onOpenPatch=${openPatch}
       />
@@ -794,6 +809,8 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
       toggleShowAllKeepers,
       keeperCardsFirstReadEnded,
       offFlowsOpen,
+      filterQuery,
+      activeNavKey,
       onNavigate,
       openPatch,
     ],
@@ -807,6 +824,7 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   return html`
     <${RelayEnvironmentProvider} environment=${environment}>
       <section
+        ref=${rootRef}
         className="ln-root"
         data-workspace="lanes"
         data-testid="lanes-workflows-root"
@@ -920,6 +938,22 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   `
 }
 
+function matchesKeeperCard(item: SpotlightActor, query: string): boolean {
+  return matchesSearchQuery(query, [item.name, item.group, item.whatText, item.taskSummaryText])
+}
+
+function matchesFlowRow(row: FlowRow, query: string): boolean {
+  const stationNames = [
+    ...row.tracks.flatMap((track) => track.stages.flatMap((stage) => stage.stations.flatMap((s) => [s.title, s.address]))),
+    ...row.loose.flatMap((s) => [s.title, s.address]),
+  ]
+  return matchesSearchQuery(query, [row.name, row.id, ...stationNames])
+}
+
+type LanesNavItem =
+  | { readonly kind: 'keeper'; readonly key: string; readonly name: string }
+  | { readonly kind: 'flow'; readonly key: string; readonly patchId: string }
+
 function WorkflowsTabBoard(props: {
   readonly graphql: ResolvedWorkflowsGraphql
   readonly suppressSyncMark: boolean
@@ -935,10 +969,16 @@ function WorkflowsTabBoard(props: {
   readonly keeperCardsFirstReadEnded: boolean
   readonly offFlowsOpen: boolean
   readonly onOffFlowsOpenChange: (open: boolean) => void
+  readonly filterQuery: string
+  readonly onFilterQueryChange: (query: string) => void
+  readonly activeNavKey: string | null
+  readonly onActiveNavKeyChange: (key: string | null) => void
+  readonly rootRef: RefObject<HTMLElement | null>
   readonly onNavigate: (path: string) => void
   readonly onOpenPatch: (patchId: string) => void
 }) {
-  const { graphql, settledLoad, onNavigate } = props
+  useNowSecondsTicker()
+  const { graphql, settledLoad, onNavigate, onOpenPatch, filterQuery, activeNavKey, onActiveNavKeyChange, rootRef } = props
   const epoch = sessionEpoch.value
   const { listingObs, turnsObs, sourceWarnings, retainedSources, snapshot, rack, cardsRead } = useLanesListData(
     props.turnPreviews,
@@ -946,6 +986,93 @@ function WorkflowsTabBoard(props: {
   )
 
   const turnsObservation = useMemo(() => keeperTurnsObservation(turnsObs), [turnsObs])
+  const trimmedFilter = filterQuery.trim()
+  const filterActive = trimmedFilter !== ''
+
+  const filteredKeepers = useMemo(
+    () => (filterActive ? snapshot.keepers.filter((item) => matchesKeeperCard(item, trimmedFilter)) : snapshot.keepers),
+    [filterActive, snapshot.keepers, trimmedFilter],
+  )
+  const visibleKeepers = useMemo(
+    () => (props.showAllKeepers || filterActive ? filteredKeepers : filteredKeepers.slice(0, KEEPER_CARDS_COLLAPSED_LIMIT)),
+    [props.showAllKeepers, filterActive, filteredKeepers],
+  )
+
+  const nowSec = Math.max(nowSecondsSignal.value, Date.now() / 1000)
+  const activityByKeeper = listingObs.kind === 'value' ? snapshot.activityByKeeper : null
+  const fullFlowList = useMemo<FlowList | null>(
+    () =>
+      props.flowRead.kind === 'value'
+        ? buildFlowList({
+            snapshot: props.flowRead.snapshot,
+            activityByKeeper,
+            rack,
+            goals: graphql.goals,
+            nowSec,
+          })
+        : null,
+    [props.flowRead, activityByKeeper, rack, graphql.goals, nowSec],
+  )
+  const filteredFlowList = useMemo<FlowList | null>(() => {
+    if (fullFlowList === null || !filterActive) return fullFlowList
+    return {
+      ...fullFlowList,
+      on: fullFlowList.on.filter((row) => matchesFlowRow(row, trimmedFilter)),
+      off: fullFlowList.off.filter((row) => matchesFlowRow(row, trimmedFilter)),
+      refused: fullFlowList.refused.filter((file) => matchesSearchQuery(trimmedFilter, [file.idOrFile])),
+    }
+  }, [fullFlowList, filterActive, trimmedFilter])
+
+  const navItems = useMemo<readonly LanesNavItem[]>(() => {
+    const items: LanesNavItem[] = visibleKeepers.map((item) => ({
+      kind: 'keeper',
+      key: `keeper:${item.name}`,
+      name: item.name,
+    }))
+    if (filteredFlowList !== null) {
+      for (const row of filteredFlowList.on) {
+        items.push({ kind: 'flow', key: `flow:${row.id}`, patchId: row.id })
+      }
+    }
+    return items
+  }, [visibleKeepers, filteredFlowList])
+
+  const effectiveNavKey = navItems.some((item) => item.key === activeNavKey) ? activeNavKey : null
+
+  useEffect(() => {
+    if (props.viewMode !== 'flows') return undefined
+    const onKeyDown = (event: KeyboardEvent) => {
+      const action = lanesListNavAction(event)
+      if (action === null || navItems.length === 0) return
+      const currentIdx = effectiveNavKey === null ? -1 : navItems.findIndex((item) => item.key === effectiveNavKey)
+      if (action === 'enter') {
+        if (currentIdx < 0) return
+        const active = navItems[currentIdx]
+        if (active === undefined) return
+        event.preventDefault()
+        if (active.kind === 'keeper') onNavigate(keeperPath(active.name, 'chat'))
+        else onOpenPatch(active.patchId)
+        return
+      }
+      const nextIdx = nextNavIndex(currentIdx, navItems.length, action)
+      const nextItem = navItems[nextIdx]
+      if (nextItem === undefined) return
+      event.preventDefault()
+      onActiveNavKeyChange(nextItem.key)
+      const scope = rootRef.current
+      if (scope !== null) {
+        const nodes = scope.querySelectorAll<HTMLElement>('[data-lanes-nav-key]')
+        for (const node of nodes) {
+          if (node.dataset.lanesNavKey === nextItem.key) {
+            node.scrollIntoView?.({ block: 'nearest' })
+            break
+          }
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [props.viewMode, navItems, effectiveNavKey, onActiveNavKeyChange, onNavigate, onOpenPatch, rootRef])
 
   // A load that ran to its end leaves the page caught up, unless the page
   // still draws a value it could not read again or is rendering a loading fallback.
@@ -974,7 +1101,48 @@ function WorkflowsTabBoard(props: {
   // In the Patchbay view the board draws nothing and stays mounted: its effects, the page's sync mark among them, keep running.
   if (props.viewMode === 'patchbay') return null
 
+  const totalFlowCount = fullFlowList === null ? 0 : fullFlowList.on.length + fullFlowList.off.length
+  const matchedFlowCount = filteredFlowList === null ? 0 : filteredFlowList.on.length + filteredFlowList.off.length
+  const counterText = filterActive
+    ? fullFlowList === null
+      ? `Keeper ${filteredKeepers.length} / ${snapshot.keepers.length}`
+      : `Keeper ${filteredKeepers.length} / ${snapshot.keepers.length} · 흐름 ${matchedFlowCount} / ${totalFlowCount}`
+    : fullFlowList === null
+      ? `Keeper ${snapshot.keepers.length}`
+      : `Keeper ${snapshot.keepers.length} · 흐름 ${totalFlowCount}`
+
   return html`
+    <div className="ln-filter-bar" data-testid="lanes-filter-bar">
+      <input
+        type="search"
+        className="ap-input ln-filter-q"
+        data-shortcut-search="true"
+        data-testid="lanes-filter-input"
+        aria-label="Keeper와 흐름 필터"
+        placeholder="Keeper, 그룹, 작업, 흐름, 모듈 필터 (/)"
+        value=${filterQuery}
+        onInput=${(event: SyntheticEvent<HTMLInputElement>) => {
+          props.onFilterQueryChange(event.currentTarget.value)
+        }}
+        onKeyDown=${(event: SyntheticEvent<HTMLInputElement> & { readonly nativeEvent: KeyboardEvent }) => {
+          if (event.nativeEvent.key !== 'Escape' || isImeComposing(event.nativeEvent)) return
+          event.nativeEvent.preventDefault()
+          if (filterQuery !== '') props.onFilterQueryChange('')
+          event.currentTarget.blur()
+        }}
+      />
+      ${filterActive && html`
+        <button
+          type="button"
+          className="btn-ghost ln-filter-clear"
+          data-testid="lanes-filter-clear"
+          onClick=${() => props.onFilterQueryChange('')}
+        >지우기</button>
+      `}
+      <span className="ln-pill tnum ln-filter-count" data-testid="lanes-filter-count" role="status" aria-live="polite">
+        ${counterText}
+      </span>
+    </div>
     ${sourceWarnings.length > 0 && html`
       <div className="ap-error" role="alert" data-testid="lanes-source-warnings">
         ${sourceWarnings.join(' · ')}
@@ -987,6 +1155,9 @@ function WorkflowsTabBoard(props: {
     `}
     <${KeeperSection}
       snapshot=${snapshot}
+      filteredKeepers=${filteredKeepers}
+      filterActive=${filterActive}
+      activeNavKey=${effectiveNavKey}
       rosterRead=${countReadOf(listingObs)}
       turnsRead=${countReadOf(turnsObs)}
       cardsRead=${cardsRead}
@@ -999,12 +1170,18 @@ function WorkflowsTabBoard(props: {
     />
     <${FlowSection}
       read=${props.flowRead}
-      activityByKeeper=${listingObs.kind === 'value' ? snapshot.activityByKeeper : null}
+      activityByKeeper=${activityByKeeper}
       rack=${rack}
       goals=${graphql.goals}
+      flowList=${filteredFlowList}
+      totalOnCount=${fullFlowList?.on.length ?? 0}
+      totalOffCount=${fullFlowList?.off.length ?? 0}
+      totalRefusedCount=${fullFlowList?.refused.length ?? 0}
+      filterActive=${filterActive}
+      activeNavKey=${effectiveNavKey}
       offOpen=${props.offFlowsOpen}
       onOffOpenChange=${props.onOffFlowsOpenChange}
-      onOpenPatch=${props.onOpenPatch}
+      onOpenPatch=${onOpenPatch}
       onOpenKeeper=${(name: string) => onNavigate(keeperPath(name, 'chat'))}
       onOpenPatchbay=${() => onNavigate(patchbayPath())}
     />

@@ -97,6 +97,10 @@ describe('lane schedule path & payload helpers', () => {
     expect(parseLaneActionJson('null').ok).toBe(false)
     expect(parseLaneActionJson('"text"').ok).toBe(false)
     expect(parseLaneActionJson('{bad').ok).toBe(false)
+    const badSyntax = parseLaneActionJson('{bad')
+    expect(badSyntax.ok ? '' : badSyntax.error).toBe('action JSON 형식을 확인하세요.')
+    const nonObj = parseLaneActionJson('[1,2]')
+    expect(nonObj.ok ? '' : nonObj.error).toBe('action은 JSON 객체({ ... })여야 합니다.')
   })
 
   it('builds one_shot, interval, daily, and cron timings enforcing one-of due rules and calendar validity', () => {
@@ -229,6 +233,7 @@ describe('AddonSchedulesCard', () => {
 
     await act(async () => { openDetails(container) })
     await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-schedules-empty"]')).not.toBeNull())
+    expect(container.querySelector('[data-testid="addon-schedules-empty"]')?.textContent).toBe('이 모듈에 등록된 예약이 없습니다.')
     expect(pageReads).toEqual([{ activeOnly: false, payloadTarget: 'lane:quiz', cursor: null }])
 
     // Closing and re-opening after a successful read does not refetch redundantly.

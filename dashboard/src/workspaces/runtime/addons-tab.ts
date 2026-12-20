@@ -9,6 +9,7 @@
  */
 
 import { html } from '../../lib/html'
+import { isImeComposing } from '../../lib/keyboard'
 import {
   useEffect,
   useEffectEvent,
@@ -83,8 +84,9 @@ import {
   type DeclarationPackageRef,
 } from './addon-catalog'
 import { inputCandidatesOf } from './addon-inputs'
-import { configurationOf, isRunning, modulesOf, rackOf, runMoveOf } from './addon-rack'
+import { configurationOf, isRunning, modulesOf, rackOf, runMoveOf, type Rack, type RackModule } from './addon-rack'
 import { AddonModuleFacts, AddonRackView, shortIdentifier, type SubscriptionEditing } from './addon-rack-view'
+import { lanesListNavAction, matchesSearchQuery, nextNavIndex, useLanesSlashSearchFocus } from '../lanes/lanes-keyboard'
 import {
   decodeSubscriptionConfig,
   saveRequest,
@@ -191,11 +193,46 @@ interface CreateDeclarationDraft {
   readonly tomlEditedByHand: boolean
 }
 
+function matchesRackModule(module: RackModule, query: string): boolean {
+  const connections = module.browser?.connections
+  const spaceName = connections?.length === 1 ? connections[0]?.space?.name ?? null : null
+  return matchesSearchQuery(query, [
+    module.id,
+    module.title,
+    module.installationId,
+    module.runId,
+    module.uiCategory,
+    module.sourcePath,
+    spaceName,
+  ])
+}
+
+function filterRack(rack: Rack, query: string): Rack {
+  const trimmed = query.trim()
+  if (trimmed === '') return rack
+  const shared = rack.shared
+    .map((group) => ({ ...group, modules: group.modules.filter((m) => matchesRackModule(m, trimmed)) }))
+    .filter((group) => group.modules.length > 0)
+  const solo = rack.solo.filter((m) => matchesRackModule(m, trimmed))
+  const unplaced = rack.unplaced.filter((m) => matchesRackModule(m, trimmed))
+  const visibleIds = new Set([
+    ...shared.flatMap((group) => group.modules.map((m) => m.id)),
+    ...solo.map((m) => m.id),
+    ...unplaced.map((m) => m.id),
+  ])
+  const refusedFiles = rack.refusedFiles.filter((file) =>
+    matchesSearchQuery(trimmed, [file.sourcePath, ...file.reasons]),
+  )
+  const cables = rack.cables.filter((cable) => visibleIds.has(cable.toModuleId))
+  return { shared, solo, unplaced, refusedFiles, cables }
+}
+
 export function AddonsTab(props: WorkspaceViewProps) {
   const musicCap = musicCapability()
   const session = authSession.value
   const epoch = sessionEpoch.value
   const canUseAddons = canAccessMemberWorkspace(session)
+  const rootRef = useRef<HTMLDivElement>(null)
   const [spectator, setSpectator] = useState<MachineStreamSource | null>(null)
   const spectatorPanel = useRef<HTMLElement>(null)
   const spectatorOpener = useRef<HTMLButtonElement | null>(null)
@@ -210,6 +247,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const subscriptionsObs = resourceCache.observe<SubscriptionConfig>(SUBSCRIPTIONS_CACHE_KEY).value
   // A click picks a module in the rack, or a record in the past list.
   const [selectedModuleId, setSelectedModuleId] = useState<string | null>(null)
+  const [addonFilter, setAddonFilter] = useState('')
+  const [kbdModuleId, setKbdModuleId] = useState<string | null>(null)
   const [subscriptionsSaving, setSubscriptionsSaving] = useState(false)
   /** Declaration saves answered after their card was gone: the card that is drawn then reads its file again. */
   const [lateDeclarationSaves, setLateDeclarationSaves] = useState(0)
@@ -259,6 +298,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
     setDetachConfirm(null)
     setRestartConfirm(null)
     setPastOverride(null)
+    setAddonFilter('')
+    setKbdModuleId(null)
   }
   const setShowPast = (next: boolean) => setPastOverride(next)
   const [bindingText, setBindingText] = useState(EMPTY_BINDING_TEXT)
@@ -339,6 +380,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
     mountedRef.current = true
     setSelectedModuleId(null)
     setSelectedId(null)
+    setAddonFilter('')
+    setKbdModuleId(null)
     setCreatedSelectSourcePath(null)
     createReqIdRef.current += 1
     createInFlightRef.current = false
@@ -435,6 +478,16 @@ export function AddonsTab(props: WorkspaceViewProps) {
     rows: payload.rows ?? [],
   }, asks ?? []), [payload, asks])
   const modules = rack === null ? [] : modulesOf(rack)
+  const trimmedAddonFilter = addonFilter.trim()
+  const addonFilterActive = trimmedAddonFilter !== ''
+  const filteredRack = useMemo(
+    () => (rack === null ? null : filterRack(rack, trimmedAddonFilter)),
+    [rack, trimmedAddonFilter],
+  )
+  const visibleModules = useMemo(
+    () => (filteredRack === null ? [] : modulesOf(filteredRack)),
+    [filteredRack],
+  )
   // After detach the declaration has no live instance. The rack already
   // resolves its record by owner and revision. Several installations can
   // share one package, so only use addon_id (then retained instance_id) for an
@@ -531,6 +584,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   // A settings link names the declaration. Its last worker can be in history,
   // and a deleted installation must never fall through to another file.
   const showPast = pastOverride ?? (!settingsLink && followsAddress && addressedRetained)
+  useLanesSlashSearchFocus(rootRef, canUseAddons && !showPast)
   const linkedModule = modules.find((module) => module.installationId === props.entityId && (!settingsLink || module.declared))
   const picked = selectedModuleId !== null || createdSelectSourcePath !== null || attachedSelectId !== null
   const selectedModule = showPast
@@ -544,6 +598,36 @@ export function AddonsTab(props: WorkspaceViewProps) {
           ?? modules.find((module) => module.live)
           ?? modules[0]
           ?? null)
+  const activeSelectedModuleId = selectedModule?.id ?? null
+  useEffect(() => {
+    if (!canUseAddons || showPast || visibleModules.length === 0) return undefined
+    const onKeyDown = (event: KeyboardEvent) => {
+      const action = lanesListNavAction(event)
+      if (action !== -1 && action !== 1) return
+      const currentIdx = activeSelectedModuleId === null
+        ? -1
+        : visibleModules.findIndex((module) => module.id === activeSelectedModuleId)
+      const nextModule = visibleModules[nextNavIndex(currentIdx, visibleModules.length, action)]
+      if (nextModule === undefined) return
+      event.preventDefault()
+      setSelectedModuleId(nextModule.id)
+      setKbdModuleId(nextModule.id)
+      setCreatedSelectSourcePath(null)
+      setAttachedSelectId(null)
+      const scope = rootRef.current
+      if (scope !== null) {
+        const panels = scope.querySelectorAll<HTMLElement>('.rack-module[data-module-id]')
+        for (const panel of panels) {
+          if (panel.dataset.moduleId === nextModule.id) {
+            panel.scrollIntoView?.({ block: 'nearest' })
+            break
+          }
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [canUseAddons, showPast, visibleModules, activeSelectedModuleId])
   // A late read made in file-editing mode must not populate a settings link.
   const declarationKey = selectedModule?.sourcePath
     ? JSON.stringify([epoch, selectedModule.id, selectedModule.sourcePath, settingsLink]) : null
@@ -865,19 +949,19 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
   const createBlockedReason = (() => {
     if (createDraft === null) return null
-    if (createBusy) return '선언을 만드는 중이에요.'
+    if (createBusy) return '선언을 생성하는 중입니다.'
     if (!isValidDeclarationFileName(createDraft.fileName.trim())) {
-      return '파일 이름은 슬래시 없는 .toml 파일이어야 해요 (예: my-addon.toml).'
+      return '파일 이름은 슬래시 없는 .toml 파일이어야 합니다 (예: my-addon.toml).'
     }
-    if (!createDraft.tomlEditedByHand && createDraft.id.trim() === '') return '설치 id 를 적어 주세요.'
+    if (!createDraft.tomlEditedByHand && createDraft.id.trim() === '') return '설치 id를 입력하세요.'
     if (
       !createDraft.tomlEditedByHand
       && createDraft.source.kind === 'manifest_path'
       && createDraft.source.manifestPath.trim() === ''
     ) {
-      return 'manifest_path 를 적어 주세요.'
+      return 'manifest_path를 입력하세요.'
     }
-    if (createDraft.sourceText.trim() === '') return '선언 TOML 원문이 비어 있어요.'
+    if (createDraft.sourceText.trim() === '') return '선언 TOML 원문이 비어 있습니다.'
     return null
   })()
 
@@ -1045,7 +1129,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                     <h3>보관 이력 대상 · <span className="mono">${props.entityId}</span></h3>
                   </div>`
                 : html`<div className="ap-error" role="alert" data-testid="addon-address-missing">
-                    주소의 Add-on 설치 <span className="mono">${props.entityId}</span> 를 찾을 수 없습니다. 떨어져 나갔거나 이 워크스페이스의 설치가 아닐 수 있어요.
+                    주소의 Add-on 설치 <span className="mono">${props.entityId}</span> 를 찾을 수 없습니다. 분리되었거나 이 워크스페이스의 설치가 아닐 수 있습니다.
                   </div>`)
           : html`<div className="wka-h" data-testid="addon-address-opened">
             <h3>링크 대상 · <span className="mono">${addressedDeclaration.id}</span></h3>
@@ -1067,17 +1151,62 @@ export function AddonsTab(props: WorkspaceViewProps) {
         <div className="dtable-absent" role="status" data-testid="addon-subscriptions-unread">Keeper 구독을 읽지 못했습니다: ${subscriptionsObs.error.message}</div>
       `}
 
+      ${!showPast && rack !== null && (modules.length > 0 || rack.refusedFiles.length > 0 || addonFilterActive) && html`
+        <div
+          data-testid="addon-filter-bar"
+          style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', minWidth: 0, flexWrap: 'wrap' }}
+        >
+          <input
+            type="search"
+            className="ap-input"
+            data-shortcut-search="true"
+            data-testid="addon-filter-input"
+            aria-label="모듈 필터"
+            placeholder="모듈 이름, ID, 묶음 필터 (/)"
+            value=${addonFilter}
+            style=${{ flex: '1 1 160px', minWidth: 0 }}
+            onInput=${(event: SyntheticEvent<HTMLInputElement>) => {
+              setAddonFilter(event.currentTarget.value)
+            }}
+            onKeyDown=${(event: SyntheticEvent<HTMLInputElement> & { readonly nativeEvent: KeyboardEvent }) => {
+              if (event.nativeEvent.key !== 'Escape' || isImeComposing(event.nativeEvent)) return
+              event.nativeEvent.preventDefault()
+              if (addonFilter !== '') setAddonFilter('')
+              event.currentTarget.blur()
+            }}
+          />
+          ${addonFilterActive && html`
+            <button
+              type="button"
+              className="btn-ghost"
+              data-testid="addon-filter-clear"
+              style=${{ flex: 'none', whiteSpace: 'nowrap' }}
+              onClick=${() => setAddonFilter('')}
+            >지우기</button>
+          `}
+          <span
+            data-testid="addon-filter-count"
+            role="status"
+            aria-live="polite"
+            style=${{ flex: 'none', whiteSpace: 'nowrap', fontSize: 'var(--fs-11)', color: 'var(--fg-3)', fontVariantNumeric: 'tabular-nums' }}
+          >${addonFilterActive ? `${visibleModules.length} / ${modules.length}` : `${modules.length}개`}</span>
+        </div>
+      `}
+
       ${addonsObs.kind === 'failed'
         ? html`<div className="ap-error" role="alert">Add-on 조회 실패: ${addonsObs.error.message}</div>`
         : !showPast
-          ? rack === null
+          ? filteredRack === null
             ? html`<div className="dtable-absent">${addonsObs.kind === 'loading' ? '불러오는 중…' : '선언된 Add-on이 없습니다.'}</div>`
-            : html`<${AddonRackView} rack=${rack} configuration=${configuration} subscriptions=${subscriptions}
+            : html`<${AddonRackView} rack=${filteredRack} configuration=${configuration} subscriptions=${subscriptions}
                 subscriptionsReadAt=${subscriptionsObs.kind === 'value' ? subscriptionsObs.updatedAt : null}
                 subscriptionEditing=${subscriptionEditing}
                 selectedModuleId=${selectedModule?.id ?? null}
+                kbdActiveModuleId=${kbdModuleId}
+                filterActive=${addonFilterActive}
                 onSelect=${(id: string) => {
                   setSelectedModuleId(id)
+                  setKbdModuleId(null)
                   setCreatedSelectSourcePath(null)
                   setAttachedSelectId(null)
                 }} />`
@@ -1360,7 +1489,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
           </label>
           ${createDraft.tomlEditedByHand && html`
             <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
-              <span>TOML을 직접 수정했어요. 위 칸을 바꿔도 원문을 덮어쓰지 않아요.</span>
+              <span>TOML을 직접 수정했습니다. 위 항목을 변경해도 원문을 덮어쓰지 않습니다.</span>
               <button
                 type="button"
                 className="btn-ghost"
@@ -1386,7 +1515,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
           `}
           <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
             <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
-              ${!createBusy && createBlockedReason !== null ? createBlockedReason : '저장 후 서버 설정 패스가 적용되면 모듈에서 입력을 이을 수 있어요.'}
+              ${!createBusy && createBlockedReason !== null ? createBlockedReason : '저장 후 서버 설정 패스가 적용되면 모듈에서 입력을 연결할 수 있습니다.'}
             </span>
             <button
               type="button"
@@ -1697,7 +1826,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
           })}
           ${scopedAsks.otherCount > 0 && html`
             <div className="dtable-absent" data-testid="lane-addon-other-asks-note" style=${{ fontSize: 'var(--fs-11)' }}>
-              다른 모듈에 열린 질문 ${scopedAsks.otherCount}건이 있어요.
+              다른 모듈에 열린 질문 ${scopedAsks.otherCount}건이 있습니다.
             </div>
           `}
         </div>
@@ -1705,7 +1834,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
       ${asksObs.kind === 'value' && scopedAsks.visible.length === 0 && scopedAsks.otherCount > 0 && html`
         <div className="dtable-absent" data-testid="lane-addon-other-asks-note" style=${{ fontSize: 'var(--fs-11)' }}>
-          다른 모듈에 열린 Add-on 질문 ${scopedAsks.otherCount}건이 있어요.
+          다른 모듈에 열린 Add-on 질문 ${scopedAsks.otherCount}건이 있습니다.
         </div>
       `}
 
@@ -1736,7 +1865,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   `
 
   return html`
-    <div className="ov ov--split" data-testid="runtime-addons-tab">
+    <div ref=${rootRef} className="ov ov--split" data-testid="runtime-addons-tab">
       <h1 className="sr-only">Add-ons</h1>
 
       ${rackError && html`

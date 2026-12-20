@@ -268,8 +268,10 @@ val find_and_execute_tool
     prepared call carries its exact input and handler through the same
     PreToolUse, durable invocation, and observer boundaries. Within a scoped
     region, every earlier conflicting occupied resource is an ordering edge;
-    a successor starts once its actual predecessors settle, without waiting
-    for an unrelated slow peer in a static wave. Static [batch_index] and
+    a successor becomes ready once its actual predecessors settle. A declared
+    concurrency limit counts only executing calls through observer settlement.
+    Waiting on a predecessor leaves capacity for independent ready calls.
+    Static [batch_index] and
     [batch_size] remain planned wave coordinates, not synchronization barriers.
     The region's initial root cohort is admitted together. A known hook,
     observer or durability failure prevents admission of later successors;

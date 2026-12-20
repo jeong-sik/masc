@@ -198,12 +198,15 @@ describe('MergedActivityPanel', () => {
     { edges: null },
     { edges: [null] },
     { edges: [{ node: null, cursor: 'broken' }] },
+    ...['keeper', 'detailCode', 'correlationId', 'routeHref'].map(field => ({ field })),
   ])('keeps malformed data inside the feed and can retry (%j)', async invalid => {
     let broken = true
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
       if (!broken) return activityPage('recovered', { next: false })
       const body = await activityPage('broken').json()
-      Object.assign(body.data.mergedActivityConnection, invalid)
+      const connection = body.data.mergedActivityConnection
+      if ('field' in invalid) connection.edges[0].node[invalid.field] = { bad: true }
+      else Object.assign(connection, invalid)
       return jsonResponse(body)
     })
     const view = renderInShell(h(MergedActivityPanel, {}))

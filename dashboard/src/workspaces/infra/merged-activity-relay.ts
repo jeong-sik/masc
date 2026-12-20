@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useFragment, usePreloadedQuery, useQueryLoader, useRelayEnvironment, type PreloadedQuery } from 'react-relay'
 import { graphql } from 'relay-runtime'
 import type { ApiError } from '../../core/transport'
@@ -121,6 +121,10 @@ export function accessLost(error: ApiError | null): boolean {
   return error?.kind === 'unauthorized' || error?.kind === 'forbidden' || error?.kind === 'epoch_stale'
 }
 
+function nullableString(value: unknown): boolean {
+  return value == null || typeof value === 'string'
+}
+
 // Validate the containers that are read by the list and count effect. A
 // malformed data envelope must never take down the surrounding Logs screen.
 function readable(connection: ActivityConnection): boolean {
@@ -141,6 +145,10 @@ function readable(connection: ActivityConnection): boolean {
       && typeof edge.node.source === 'string'
       && typeof edge.node.severity === 'string'
       && typeof edge.node.title === 'string'
+      && nullableString(edge.node.keeper)
+      && nullableString(edge.node.detailCode)
+      && nullableString(edge.node.correlationId)
+      && nullableString(edge.node.routeHref)
       && Number.isFinite(edge.node.observedAt))
 }
 
@@ -170,7 +178,8 @@ export function useActivityPage(queryRef: ActivityQueryRef) {
     return () => controller.abort()
   }, [after, environment, queryRef])
 
-  const connection = !accessLost(error) && readable(answer) ? answer : null
+  const checked = useMemo(() => readable(answer) ? answer : null, [answer])
+  const connection = accessLost(error) ? null : checked
   const next = connection?.pageInfo.hasNextPage ? connection.pageInfo.endCursor : null
   const loadMore = () => {
     if (next == null || after !== null) return

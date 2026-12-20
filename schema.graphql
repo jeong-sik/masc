@@ -1428,6 +1428,8 @@ type DashboardToolDistribution {
 
 type DashboardToolInventoryEntry {
   name: String!
+  backendToolName: String!
+  usage: DashboardToolUsageRow
   description: String!
   registeredSchema: Boolean!
   dispatchRegistered: Boolean!
@@ -1459,10 +1461,11 @@ type DashboardToolUsageRow {
   successCount: Int!
   deferredCount: Int!
   failureCount: Int!
-  p50Ms: Float!
-  p95Ms: Float!
-  p99Ms: Float!
-  meanMs: Float!
+  durationObservedCount: Int!
+  p50Ms: Float
+  p95Ms: Float
+  p99Ms: Float
+  meanMs: Float
 }
 
 type DashboardToolsReady {

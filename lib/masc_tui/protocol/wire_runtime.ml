@@ -2772,8 +2772,10 @@ let decode_tools_dashboard ~observed_at json =
           dt_nonneg_int ~field:"usageByTool[].deferredCount" u.deferred_count
         in
         let* p95_ms =
-          if Float.is_finite u.p95_ms then Ok (Some u.p95_ms)
-          else Error "dashboardTools.usageByTool[].p95Ms must be finite"
+          match u.p95_ms with
+          | None -> Ok None
+          | Some ms when Float.is_finite ms && ms >= 0. -> Ok (Some ms)
+          | Some _ -> Error "invalid dashboardTools.usageByTool[].p95Ms"
         in
         Ok (name, u.tu_public_names, calls, failures, deferred, p95_ms)
       in

@@ -792,7 +792,7 @@ let test_tools_catalog_roundtrip () =
         | _ -> Alcotest.fail "the catalog has no never-called tool"
       in
       let tool name =
-        `Assoc [ ("name", `String name); ("description", `String "d") ]
+        `Assoc [ "name", `String name; "backend_tool_name", `String name; "description", `String "d" ]
       in
       let body =
         `Assoc
@@ -854,7 +854,8 @@ let test_tools_access_fields_roundtrip () =
   let decode rows =
     match
       decode_published_tools_via_graphql
-        (`Assoc [ ("tool_inventory", `Assoc [ ("tools", `List rows) ]) ])
+        (`Assoc [ "tool_inventory", `Assoc [ "tools", `List rows ];
+                  "tool_usage", Masc.Tool_unified.summary_report () ])
     with
     | Ok (snap : Wire_runtime.tools_dashboard_snapshot) -> snap.entries
     | Error e -> Alcotest.fail ("tools dashboard decode failed: " ^ e)
@@ -926,6 +927,7 @@ let test_tools_access_fields_roundtrip () =
         `Assoc
           [
             ("name", `String "permission_probe");
+            ("backend_tool_name", `String "permission_probe");
             ("requiredPermission", `String spelled);
           ]
       in
@@ -950,7 +952,7 @@ let test_tools_declared_groups_roundtrip () =
   let entries =
     match
       decode_published_tools_via_graphql
-        (`Assoc [ "tool_inventory", inventory ])
+        (`Assoc [ "tool_inventory", inventory; "tool_usage", Masc.Tool_unified.summary_report () ])
     with
     | Ok (snapshot : Wire_runtime.tools_dashboard_snapshot) -> snapshot.entries
     | Error e -> Alcotest.fail ("tools dashboard decode failed: " ^ e)

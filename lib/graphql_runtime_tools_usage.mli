@@ -11,6 +11,10 @@
       wait-free and reuses the decoded view by physical JSON identity.
       When [keeper] is supplied, per-Keeper [Sandbox_or_stop] + PAT mutation
       authorization is enforced before resolving the fresh effective surface.
+      Each inventory entry resolves [usage] by its published [backendToolName].
+      A visible uncalled backend reports zero calls. A missing observation
+      has null usage. Latencies are null when [durationObservedCount] is zero.
+      Contradictory publications produce a field error.
     - [Query.providerUsageHistory] requires [CanAdmin], validates [days] in
       [{1, 7, 14}], and shares the server's incremental
       {!Dated_jsonl_kept_days} projection when installed (falling back to a

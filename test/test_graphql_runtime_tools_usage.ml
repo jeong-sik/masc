@@ -199,6 +199,8 @@ let test_dashboard_tools_warming_ready_and_standalone () =
           }
           tools {
             name
+            backendToolName
+            usage { name callCount failureCount deferredCount p95Ms durationObservedCount }
             description
             registeredSchema
             dispatchRegistered
@@ -218,6 +220,7 @@ let test_dashboard_tools_warming_ready_and_standalone () =
             successCount
             deferredCount
             failureCount
+            durationObservedCount
             p50Ms
             p95Ms
             p99Ms
@@ -256,93 +259,95 @@ let test_dashboard_tools_warming_ready_and_standalone () =
       Alcotest.(check string) "warming staleReason" "warming"
         (resp |> member "staleReason" |> to_string));
   (* Ready published snapshot -> full field parity + volumeGc/keeperCleanup summaries. *)
-  let ready_json =
+  let public_names _ = ["BoardList"] in
+  let usage =
+    Fun.protect ~finally:Tool_metrics.clear (fun () ->
+      let seeded = Tool_metrics.replace_samples (fun record ->
+        let call tool_name disposition duration_ms =
+          record {Tool_metrics.tool_name; disposition; duration_ms}
+        in
+        call "masc_board_list" Completed 0.;
+        call "masc_board_list" Deferred 48.;
+        call "masc_board_list" Failed Float.nan;
+        call "BoardList" Completed 900.;
+        call "untimed" Failed (-1.);
+        Ok ())
+      in
+      Result.get_ok seeded;
+      Tool_unified.read ~public_names ())
+  in
+  let unused = (List.hd usage.never_called).name in
+  let tool name backend =
+    `Assoc ["name", `String name; "backend_tool_name", `String backend]
+  in
+  let inventory =
+    `Assoc [ "tools", `List [
+      tool "BoardList" "masc_board_list"; tool "masc_board_list" "masc_board_list";
+      tool "Unmeasured" "untimed"; tool "Uncalled" unused; tool "Unknown" "unknown_backend" ] ]
+  in
+  let publication ?(inventory = inventory) usage =
     `Assoc
       [ ("generated_at", `String "2026-12-15T01:00:00Z")
-      ; ( "tool_inventory"
-        , `Assoc
-            [ ( "tools"
-              , `List
-                  [ `Assoc
-                      [ ("name", `String "masc_board_list")
-                      ; ("description", `String "List board posts")
-                      ; ("registered_schema", `Bool true)
-                      ; ("dispatch_registered", `Bool true)
-                      ; ("direct_call_allowed", `Bool true)
-                      ; ("visibility", `String "default")
-                      ; ("requiredPermission", `String "can_read_state")
-                      ; ("domain", `String "board")
-                      ; ("family", `String "board")
-                      ; ("surfaces", `List [ `String "public_mcp" ])
-                      ; ("doc_refs", `List [ `String "docs/board.md" ])
-                      ; ("prompt_hints", `List [ `String "prefer pagination" ])
-                      ]
-                  ] )
-            ] )
-      ; ( "tool_usage"
-        , `Assoc
-            [ ("total_calls", `Int 42)
-            ; ("distinct_tools_called", `Int 1)
-            ; ("registered_count", `Int 10)
-            ; ("never_called_count", `Int 1)
-            ; ( "tool_distribution"
-              , `Assoc
-                  [ ("total", `Int 10)
-                  ; ("public", `Int 4)
-                  ; ("visible", `Int 8)
-                  ; ("hidden", `Int 2)
-                  ] )
-            ; ( "catalog_usage"
-              , `Assoc
-                  [ ("visible_total", `Int 8)
-                  ; ("visible_called", `Int 1)
-                  ; ("visible_without_observed_call", `Int 7)
-                  ; ("hidden_called", `Int 0)
-                  ; ("outside_catalog_called", `Int 0)
-                  ] )
-            ; ( "by_tool"
-              , `List
-                  [ `Assoc
-                      [ ("name", `String "masc_board_list")
-                      ; ("public_names", `List [ `String "BoardList" ])
-                      ; ("call_count", `Int 42)
-                      ; ("success_count", `Int 40)
-                      ; ("deferred_count", `Int 1)
-                      ; ("failure_count", `Int 1)
-                      ; ("p50_ms", `Float 12.5)
-                      ; ("p95_ms", `Float 48.0)
-                      ; ("p99_ms", `Float 90.0)
-                      ; ("mean_ms", `Float 18.2)
-                      ]
-                  ] )
-            ; ( "never_called"
-              , `List
-                  [ `Assoc
-                      [ ("name", `String "masc_unused")
-                      ; ("public_names", `List [])
-                      ]
-                  ] )
-            ] )
+      ; ("tool_inventory", inventory)
+      ; ("tool_usage", usage)
       ; ("sandbox_volume_gc_report", `Assoc [ ("outcome", `String "pruned_2") ])
       ; ("keeper_cleanup", `Assoc [ ("status", `String "idle") ])
       ]
   in
-  Graphql_runtime_tools_usage.For_testing.with_published_tools_reader
-    (Some (fun _ -> Some ready_json))
-    (fun () ->
-      let resp = exec_ok ~config query |> member "data" |> member "dashboardTools" in
-      Alcotest.(check string) "ready typename" "DashboardToolsReady"
-        (resp |> member "__typename" |> to_string);
-      Alcotest.(check int) "totalCalls" 42 (resp |> member "totalCalls" |> to_int);
-      Alcotest.(check (option string)) "volumeGcSummary" (Some "pruned_2")
-        (resp |> member "volumeGcSummary" |> to_string_option);
-      Alcotest.(check (option string)) "keeperCleanupSummary" (Some "idle")
-        (resp |> member "keeperCleanupSummary" |> to_string_option);
-      let row = List.hd (resp |> member "usageByTool" |> to_list) in
-      Alcotest.(check (list string)) "publicNames" [ "BoardList" ]
-        (row |> member "publicNames" |> to_list |> List.map to_string);
-      Alcotest.(check int) "deferredCount" 1
-        (row |> member "deferredCount" |> to_int))
+  let read json =
+    Graphql_runtime_tools_usage.For_testing.with_published_tools_reader
+      (Some (fun _ -> Some json)) (fun () -> exec_ok ~config query)
+  in
+  let metrics = Tool_unified.to_json usage |> to_assoc in
+  let result = read (publication (`Assoc (("non_public_call_log", `Assoc []) :: metrics))) in
+  Alcotest.(check int) "valid publication" 0 (List.length (error_list result));
+  let resp = result |> member "data" |> member "dashboardTools" in
+  Alcotest.(check int) "aliases do not inflate total" 5 (resp |> member "totalCalls" |> to_int);
+  Alcotest.(check (option string)) "volumeGcSummary" (Some "pruned_2")
+    (resp |> member "volumeGcSummary" |> to_string_option);
+  Alcotest.(check (option string)) "keeperCleanupSummary" (Some "idle")
+    (resp |> member "keeperCleanupSummary" |> to_string_option);
+  let find key name = resp |> member key |> to_list
+      |> List.find (fun row -> member "name" row = `String name) in
+  let original = find "usageByTool" "masc_board_list" in
+  Alcotest.(check (list string)) "publicNames" [ "BoardList" ]
+    (original |> member "publicNames" |> to_list |> List.map to_string);
+  let entry name = find "tools" name in
+  let usage name = entry name |> member "usage" in
+  Alcotest.(check string) "published owner" "masc_board_list"
+    (entry "BoardList" |> member "backendToolName" |> to_string);
+  let row = usage "BoardList" in
+  Alcotest.(check bool) "same backend" true (Yojson.Safe.equal row (usage "masc_board_list"));
+  List.iter (fun field ->
+    Alcotest.(check bool) field true (member field row = member field original))
+    ["name"; "callCount"; "failureCount"; "deferredCount"; "p95Ms"; "durationObservedCount"];
+  Alcotest.(check int) "all outcomes" 3 (row |> member "callCount" |> to_int);
+  Alcotest.(check int) "rank population" 2 (row |> member "durationObservedCount" |> to_int);
+  Alcotest.(check (float 0.)) "unrelated public alias cannot supply p95" 48.
+    (row |> member "p95Ms" |> to_float);
+  List.iter (fun (name, calls) ->
+    let row = usage name in
+    Alcotest.(check int) "call count" calls (row |> member "callCount" |> to_int);
+    Alcotest.(check int) "no duration" 0 (row |> member "durationObservedCount" |> to_int);
+    Alcotest.(check bool) "no percentile" true (row |> member "p95Ms" = `Null))
+    ["Uncalled", 0; "Unmeasured", 1];
+  Alcotest.(check bool) "an absent observation remains unknown" true (usage "Unknown" = `Null);
+  let bad key value =
+    let report = `Assoc ((key, value) :: List.remove_assoc key metrics) in
+    Alcotest.(check bool) "invalid counts fail the field" true
+      (error_list (read (publication report)) <> [])
+  in
+  bad "total_calls" (`Int 0);
+  bad "registered_count" (`Int max_int);
+  List.iter (fun rows ->
+    let inventory = `Assoc ["tools", `List rows] in
+    let result = read (publication ~inventory (`Assoc metrics)) in
+    Alcotest.(check bool) "ambiguous identities fail the field" true
+      (error_list result <> []))
+    [[tool "Read" "one"; tool "Read" "two"];
+     [`Assoc ["name", `String "Read"; "backend_tool_name", `String "one";
+              "backend_tool_name", `String "two"]];
+     [`Assoc ["name", `String "Read"]]]
 
 (* 3. providerUsageHistory standalone journal fold (all 6 units + retracted +
       reported_no_windows) and server-hook Unavailable projection. *)
@@ -584,7 +589,9 @@ let test_request_aliases () =
   let tools_reads = ref 0 and history_reads = ref 0 in
   let tools _ =
     incr tools_reads;
-    Some (`Assoc ["is_warming", `Bool (!tools_reads = 1)])
+    if !tools_reads = 1 then Some (`Assoc ["is_warming", `Bool true])
+    else Some (`Assoc ["tool_inventory", `Assoc ["tools", `List []];
+                       "tool_usage", Tool_unified.summary_report ()])
   in
   let history _ ~now ~days =
     incr history_reads;

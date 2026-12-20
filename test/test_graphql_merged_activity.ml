@@ -295,27 +295,32 @@ let test_tool_boundary_uses_authoritative_addon_reader () =
   let fake_tools_json =
     `Assoc
       [ ("generated_at", `String "2026-12-20T00:00:00Z")
+      ; ("tool_usage", Tool_unified.summary_report ())
       ; ( "tool_inventory"
         , `Assoc
             [ ( "tools"
               , `List
                   [ `Assoc
                       [ ("name", `String "core_only_tool")
+                      ; ("backend_tool_name", `String "core_only_tool")
                       ; ("description", `String "Internal")
                       ; ("surfaces", `List [])
                       ]
                   ; `Assoc
                       [ ("name", `String "public_tool")
+                      ; ("backend_tool_name", `String "public_tool")
                       ; ("description", `String "Public")
                       ; ("surfaces", `List [ `String "public_mcp" ])
                       ]
                   ; `Assoc
                       [ ("name", `String "spawned_tool")
+                      ; ("backend_tool_name", `String "spawned_tool")
                       ; ("description", `String "Spawned")
                       ; ("surfaces", `List [ `String "spawned_agent_mcp" ])
                       ]
                   ; `Assoc
                       [ ("name", `String "addon_custom_tool")
+                      ; ("backend_tool_name", `String "addon_custom_tool")
                       ; ("description", `String "Addon")
                       ; ("surfaces", `List [ `String "public_mcp" ])
                       ]

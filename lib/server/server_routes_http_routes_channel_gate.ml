@@ -150,13 +150,9 @@ let record_internal_error_metric ~duration_ms ?msg exn =
         ~keeper:""
         ~duration_ms exn
 
-let request_elapsed_ms request_started =
-  Keeper_timing.elapsed_duration_ms ~start_time:request_started
-    ~end_time:(Unix.gettimeofday ())
-
 let handle_gate_message ~clock state request reqd =
   Http.Request.read_body_async reqd (fun body_str ->
-    let request_started = Unix.gettimeofday () in
+    let request_started = Keeper_timing.start () in
     let workspace_scope = Mcp_server.workspace_scope state in
     let dispatch =
       Gate_keeper_backend.dispatch
@@ -169,7 +165,7 @@ let handle_gate_message ~clock state request reqd =
         let json = Yojson.Safe.from_string body_str in
         match Channel_gate.inbound_of_json json with
         | Error e ->
-            let duration_ms = request_elapsed_ms request_started in
+            let duration_ms = Keeper_timing.elapsed_duration_ms request_started in
             record_validation_error_metric_of_json ~duration_ms ~json e;
             Error (Channel_gate.Validation Channel_gate.Empty_content, e)
         | Ok msg ->
@@ -180,13 +176,13 @@ let handle_gate_message ~clock state request reqd =
                 Error (gate_err, Channel_gate.gate_error_to_string gate_err))
       with
       | Yojson.Json_error _e ->
-          let duration_ms = request_elapsed_ms request_started in
+          let duration_ms = Keeper_timing.elapsed_duration_ms request_started in
           record_validation_error_metric_of_json ~duration_ms "invalid json";
           Error (Channel_gate.Validation Channel_gate.Empty_content, "invalid json")
       | Eio.Cancel.Cancelled _ as exn -> raise exn
       | exn ->
           (* Log details server-side, return generic message to client *)
-          let duration_ms = request_elapsed_ms request_started in
+          let duration_ms = Keeper_timing.elapsed_duration_ms request_started in
           record_internal_error_metric ~duration_ms ?msg:!parsed_msg exn;
           Log.Misc.error "channel_gate internal error: %s" (Printexc.to_string exn);
           Error (Channel_gate.Internal "", "internal error")

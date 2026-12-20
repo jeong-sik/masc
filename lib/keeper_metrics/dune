@@ -14,4 +14,4 @@
   keeper_tool_outcome)
  (preprocess
   (pps ppx_enumerate))
- (libraries otel_metric_store unix yojson))
+ (libraries masc.monotonic_deadline otel_metric_store unix yojson))

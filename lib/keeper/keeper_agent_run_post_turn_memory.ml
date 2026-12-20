@@ -32,8 +32,7 @@ let run
   (* Post-turn timing evidence is logged to decisions.jsonl. *)
   (try
      let post_turn_ms =
-       Keeper_timing.round1
-         ((Time_compat.now () -. post_turn_t0) *. 1000.0)
+       Keeper_timing.round1 (Keeper_timing.elapsed_ms post_turn_t0)
      in
      let eval_json =
        `Assoc

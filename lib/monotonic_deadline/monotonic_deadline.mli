@@ -42,3 +42,8 @@ val start : unit -> stopwatch
 val elapsed_seconds : stopwatch -> float
 (** Seconds since {!start}. Unclamped: a run that overran the budget it was
     checked against reports what it took, not the budget. *)
+
+val elapsed_ms : stopwatch -> float
+(** Elapsed milliseconds since {!start}, computed directly from nanoseconds.
+    A caller that needs whole milliseconds can truncate without an
+    intermediate rounding to seconds. *)

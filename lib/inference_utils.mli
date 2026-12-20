@@ -13,12 +13,7 @@ val zero_usage : Agent_core.Types.api_usage
 (** Extract usage from an api_response, defaulting to {!zero_usage}. *)
 val usage_of_response : Agent_core.Types.api_response -> Agent_core.Types.api_usage
 
-(** Convert elapsed seconds to integer milliseconds for telemetry. Positive
-    sub-1ms intervals are rounded up to 1; non-positive or non-finite
-    intervals return 0. *)
-val elapsed_duration_ms : float -> int
-
-(** Measure wall-clock latency of a thunk in milliseconds. *)
+(** Measure elapsed milliseconds on a monotonic clock. *)
 val timed : (unit -> 'a) -> 'a * int
 
 (** Replace invalid UTF-8 bytes with U+FFFD and replace disallowed ASCII

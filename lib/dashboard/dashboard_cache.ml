@@ -1423,7 +1423,7 @@ let stats_snapshot () : Cache_stats_types.cache_stats_snapshot =
         incr computing;
         Cache_stats_types.Cache_computing_entry {
           key = k;
-          computing_for_ms = int_of_float (Monotonic_deadline.elapsed_seconds started_at *. 1000.0);
+          computing_for_ms = int_of_float (Monotonic_deadline.elapsed_ms started_at);
           has_stale_fallback = Option.is_some stale;
         }
     in

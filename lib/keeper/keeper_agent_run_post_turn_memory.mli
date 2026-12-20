@@ -19,15 +19,14 @@ val run :
   turn:int ->
   agent_core_turn_count:int ->
   checkpoint_owner:Runtime_execution.checkpoint_owner ->
-  post_turn_t0:float ->
+  post_turn_t0:Keeper_timing.timer ->
   inference_telemetry:Agent_core.Types.inference_telemetry option ->
   unit ->
   unit
 (** Run the full post-turn memory series.
 
-    [post_turn_t0] is the timestamp (from [Time_compat.now ()]) taken
-    immediately before this function is called. It starts the
-    [post_turn_ms] metric written to the decision log.
+    [post_turn_t0] starts before response finalization. The decision log
+    measures [post_turn_ms] from this monotonic timer.
 
     [inference_telemetry] is [result.response.telemetry] from the AGENT_CORE
     result; it is optional because some providers do not emit telemetry.

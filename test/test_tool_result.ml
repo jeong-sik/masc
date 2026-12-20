@@ -24,6 +24,34 @@ let register_test_tool ~tool_name ~handler =
   Tool_dispatch.register_module_tag ~schemas:[ test_schema tool_name ] ~tag:Mod_misc
 ;;
 
+let test_wall_clock_changes_do_not_retime_a_call () =
+  Alcotest.(check bool) "standalone test has no ambient wall clock" false
+    (Time_compat.has_clock ());
+  let clock = Eio_mock.Clock.make () in
+  Time_compat.set_clock (clock :> float Eio.Time.clock_ty Eio.Resource.t);
+  Fun.protect ~finally:Time_compat.clear_clock
+    (fun () ->
+      let step (epoch, adjusted) =
+        Eio_mock.Clock.set_time clock epoch;
+        let outer = Monotonic_deadline.start () in
+        let start_time = Tool_timing.start () in
+        let result, inference_ms =
+          Masc.Inference_utils.timed (fun () ->
+            Eio_mock.Clock.set_time clock adjusted;
+            Tool_result.make_ok ~tool_name:"probe" ~start_time ())
+        in
+        let upper_ms = Monotonic_deadline.elapsed_ms outer in
+        let call_ms = Tool_result.duration_ms result in
+        Alcotest.(check (float 0.)) "epoch for schedule and web fetch" epoch
+          (Tool_timing.started_at start_time);
+        Alcotest.(check bool) "inside the enclosing steady interval" true
+          (call_ms >= 0. && call_ms <= upper_ms);
+        Alcotest.(check bool) "integer timer bounded by the same interval" true
+          (inference_ms >= 0 && inference_ms <= max 1 (int_of_float upper_ms))
+      in
+      List.iter step [86400., 0.; 0., 86400.])
+;;
+
 let test_ok_json_looking_text_is_opaque () =
   let start = Tool_timing.start () in
   let r =
@@ -669,7 +697,9 @@ let () =
   Alcotest.run
     "Tool_result"
     [ ( "ok/error"
-      , [ Alcotest.test_case
+      , [ Alcotest.test_case "wall clock corrections preserve elapsed time" `Quick
+            test_wall_clock_changes_do_not_retime_a_call
+        ; Alcotest.test_case
             "JSON-looking success text stays opaque"
             `Quick
             test_ok_json_looking_text_is_opaque

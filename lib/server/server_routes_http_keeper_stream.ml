@@ -1147,7 +1147,7 @@ let execute_keeper_stream_tool_streaming
   =
   let workspace_scope = Mcp_server.workspace_scope state in
   let config = workspace_scope.config in
-  let start_time = Eio.Time.now clock in
+  let timer = Keeper_timing.start () in
   let ({ body; disposition; _ } as dispatched) =
     (* Every failure here is a typed value first; its summary is what the
        string-shaped stream and row API still take. *)
@@ -1226,8 +1226,7 @@ let execute_keeper_stream_tool_streaming
              { site = Keeper_request_failure.Stream_dispatch; exn = err })
   in
   let success = keeper_stream_success disposition in
-      let end_time = Eio.Time.now clock in
-      let duration_ms = Keeper_timing.elapsed_duration_ms ~start_time ~end_time in
+  let duration_ms = Keeper_timing.elapsed_duration_ms timer in
       let error_detail =
         if success then None
         else Some (keeper_tool_failure_error_detail ~duration_ms ~error_body:body)

@@ -260,6 +260,75 @@ let test_prune_shared_jsonl_stores_production_geometry () =
     "stale manifest rotation removed" false (Sys.file_exists manifest_old);
   Alcotest.(check bool) "fresh manifest kept" true (Sys.file_exists manifest_fresh)
 
+let test_prune_logs_extensions_nested_and_empty_dirs () =
+  let base_path = fresh_dir "masc_logs_prune" in
+  let outside = fresh_dir "masc_logs_outside" in
+  let masc_root = Common.masc_dir_from_base_path ~base_path in
+  let p segs = List.fold_left Filename.concat masc_root segs in
+  let write path =
+    Fs_compat.mkdir_p (Filename.dirname path);
+    Out_channel.with_open_text path (fun oc -> output_string oc "log line\n")
+  in
+  let old_ts = Unix.gettimeofday () -. (40. *. 86400.) in
+  let old_files =
+    [ p [ "logs"; "masc-start-old.log" ]
+    ; p [ "logs"; "masc-start-old.log.1" ]
+    ; p [ "logs"; "system_log_old.jsonl" ]
+    ; p [ "logs"; "system_log_old.jsonl.2" ]
+    ; p [ "logs"; "masc-start-old.log.bak" ]
+    ; p [ "logs"; "nested"; "deep"; "tui.log" ]
+    ; p [ "logs"; "d1"; "d2"; "d3"; "d4"; "depth4.log.1" ]
+    ; p [ "logs"; "keep1"; "keep2"; "keep3"; "keep4"; "keep5"; "depth5.log" ]
+    ; p [ "logs"; "mixed"; "old.log" ]
+    ]
+  in
+  let fresh_files =
+    [ p [ "logs"; "masc-start-fresh.log" ]
+    ; p [ "logs"; "masc-start-fresh.log.3" ]
+    ; p [ "logs"; "mixed"; "fresh.log" ]
+    ]
+  in
+  let outside_old = Filename.concat outside "old.log" in
+  let empty_preexisting = p [ "logs"; "empty-preexisting" ] in
+  List.iter write (outside_old :: old_files @ fresh_files);
+  Fs_compat.mkdir_p empty_preexisting;
+  List.iter (fun f -> Unix.utimes f old_ts old_ts) (outside_old :: old_files);
+  Unix.symlink outside (p [ "logs"; "symlink-sub" ]);
+  Alcotest.(check int) "days=0 removes nothing" 0
+    (SM.prune_shared_jsonl_stores ~days:0 ~masc_root);
+  Alcotest.(check bool) "days=0 keeps empty subdir" true (Sys.file_exists empty_preexisting);
+  Alcotest.(check int) "seven stale log/jsonl files pruned up to depth 4" 7
+    (SM.prune_shared_jsonl_stores ~days:30 ~masc_root);
+  Alcotest.(check bool) "logs root itself preserved" true (Sys.file_exists (p [ "logs" ]));
+  List.iter
+    (fun path ->
+       Alcotest.(check bool) ("pruned: " ^ path) false (Sys.file_exists path))
+    [ p [ "logs"; "masc-start-old.log" ]
+    ; p [ "logs"; "masc-start-old.log.1" ]
+    ; p [ "logs"; "system_log_old.jsonl" ]
+    ; p [ "logs"; "system_log_old.jsonl.2" ]
+    ; p [ "logs"; "nested"; "deep"; "tui.log" ]
+    ; p [ "logs"; "d1"; "d2"; "d3"; "d4"; "depth4.log.1" ]
+    ; p [ "logs"; "mixed"; "old.log" ]
+    ; empty_preexisting
+    ; p [ "logs"; "nested"; "deep" ]
+    ; p [ "logs"; "nested" ]
+    ; p [ "logs"; "d1"; "d2"; "d3"; "d4" ]
+    ; p [ "logs"; "d1" ]
+    ];
+  List.iter
+    (fun path ->
+       Alcotest.(check bool) ("kept: " ^ path) true (Sys.file_exists path))
+    [ p [ "logs"; "masc-start-old.log.bak" ]
+    ; p [ "logs"; "masc-start-fresh.log" ]
+    ; p [ "logs"; "masc-start-fresh.log.3" ]
+    ; p [ "logs"; "mixed"; "fresh.log" ]
+    ; p [ "logs"; "mixed" ]
+    ; p [ "logs"; "keep1"; "keep2"; "keep3"; "keep4"; "keep5"; "depth5.log" ]
+    ; p [ "logs"; "symlink-sub" ]
+    ; outside_old
+    ]
+
 (* The patchbay rack counts the passage lines and shows the time of the
    oldest one. A pass that removes passage day files announces [patchbay] once,
    however many it removed; a pass that removes only other stores' files, or
@@ -1243,6 +1312,8 @@ let () =
             test_keeper_scoped_flat_store_list_is_ssot;
           Alcotest.test_case "production geometry round-trip" `Quick
             test_prune_shared_jsonl_stores_production_geometry;
+          Alcotest.test_case "logs prunes .log rotations, bounded subdirs, and empty dirs" `Quick
+            test_prune_logs_extensions_nested_and_empty_dirs;
           Alcotest.test_case "removing passage day files announces the patchbay" `Quick
             test_passage_prune_announces_the_patchbay;
         ] );

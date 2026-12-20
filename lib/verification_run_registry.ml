@@ -374,6 +374,28 @@ let register_running
   notify_changed ()
 ;;
 
+let register_running_if_absent
+      t
+      ~verification_id
+      ~task_id
+      ~producer
+      ~authority_kind
+      ~authority_actor
+      ~started_at
+  =
+  match
+    Store.register_if_absent
+      t
+      ~id:verification_id
+      ~started_at
+      ~registration:{ Payload.task_id; producer; authority_kind; authority_actor }
+  with
+  | `Registered ->
+    notify_changed ();
+    `Registered
+  | `Already_exists -> `Already_exists
+;;
+
 let mark_completed t ~verification_id ~outcome ~tools ?evaluator_runtime ~elapsed_s () =
   let completion = { Payload.outcome; evaluator_runtime; elapsed_s; tools } in
   match Store.complete t ~id:verification_id ~completion with

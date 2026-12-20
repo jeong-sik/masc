@@ -99,6 +99,22 @@ val register_running
   -> started_at:float
   -> unit
 
+val register_running_if_absent
+  :  t
+  -> verification_id:string
+  -> task_id:string
+  -> producer:string
+  -> authority_kind:authority_kind
+  -> authority_actor:string
+  -> started_at:float
+  -> [ `Registered | `Already_exists ]
+(** Atomically register a new verification run only if [verification_id] is not
+    already present in the retained in-memory state. Returns [`Already_exists]
+    without appending a duplicate line to {!storage_filename} or firing
+    {!change_observer_fn}. Use {!register_running} when a retry intentionally
+    replaces an earlier attempt. Historical {!replay} of logs containing
+    duplicate rows remains supported. *)
+
 val mark_completed
   :  t
   -> verification_id:string

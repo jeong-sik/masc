@@ -667,7 +667,7 @@ module Make (Payload : Payload) = struct
     delta
   ;;
 
-  let register_with_delta t ~id ~started_at ~registration =
+  let prepare_registration t ~id ~started_at ~registration =
     (* A disk-backed store keeps the shed copy, as replay does. An in-memory
        store has no other source from which to recover a dropped payload. *)
     let shed_reg, payload_shed =
@@ -677,13 +677,15 @@ module Make (Payload : Payload) = struct
         let shed = Payload.shed_registration registration in
         shed, shed != registration
     in
-    let entry =
-      { id
-      ; started_at
-      ; registration = shed_reg
-      ; status = Running
-      }
-    in
+    { id
+    ; started_at
+    ; registration = shed_reg
+    ; status = Running
+    }, payload_shed
+  ;;
+
+  let register_with_delta t ~id ~started_at ~registration =
+    let entry, payload_shed = prepare_registration t ~id ~started_at ~registration in
     (* Memory publication and JSONL append are one ordered mutation. Without
        this registry-local lock, a completion on another domain can observe the
        new row after the CAS and append [Complete] before this [Register]
@@ -708,6 +710,23 @@ module Make (Payload : Payload) = struct
 
   let register t ~id ~started_at ~registration =
     ignore (register_with_delta t ~id ~started_at ~registration)
+  ;;
+
+  let register_if_absent_with_delta t ~id ~started_at ~registration =
+    let entry, payload_shed = prepare_registration t ~id ~started_at ~registration in
+    Cross_context_mutex.with_durable_lock t.mutation_mutex (fun () ->
+      let current = Atomic.get t.state in
+      if Id_map.mem id current.by_id
+      then `Already_exists
+      else (
+        append_event_exn t (Register { id; started_at; registration });
+        `Registered (replace_entry_locked t ~payload_shed entry)))
+  ;;
+
+  let register_if_absent t ~id ~started_at ~registration =
+    match register_if_absent_with_delta t ~id ~started_at ~registration with
+    | `Registered _ -> `Registered
+    | `Already_exists -> `Already_exists
   ;;
 
   let complete_with_delta_internal t ~id ~make_completion =

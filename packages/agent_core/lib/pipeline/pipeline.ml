@@ -120,27 +120,32 @@ let stage_route
       { kind = Api_call; name; agent_name = agent.state.config.name; turn; extra = []; links = [] }
       (fun tracer ->
          let trace_context = Tracing.trace_context_headers tracer in
-         let dispatch ?capture_id strategy =
+         let strategy, capture_id =
+           match api_strategy with
+           | Sync -> Sync, None
+           | Stream _ ->
+             let capabilities =
+               Provider_runtime_binding.capabilities_for_provider_config provider_config
+             in
+             if capabilities.supports_native_streaming then
+               api_strategy, Option.map Raw_trace.active_run_id raw_trace_run
+             else Sync, None
+         in
+         let outcome =
            Pipeline_stage_route.dispatch ~sw ?clock ~strategy ?capture_id ~trace_context
              ?on_provider_failure ~on_reasoning_replay_exclusion ?before_provider_attempt
              ~provider_config agent prep
          in
-         match api_strategy with
-         | Sync -> dispatch Sync
-         | Stream { on_event; _ } ->
-           let capabilities =
-             Provider_runtime_binding.capabilities_for_provider_config provider_config
-           in
-           if capabilities.supports_native_streaming then
-             dispatch ?capture_id:(Option.map Raw_trace.active_run_id raw_trace_run) api_strategy
-           else
-             (* Preserve raw block indices before stage_collect recovers tool names. *)
-             dispatch Sync
-             |> Llm_provider.Completion_outcome.map_result
-                  (Result.map (fun ((response, _) as sent) ->
-                     Llm_provider.Streaming.emit_synthetic_events response
-                       (Llm_provider.Complete_stream.emit_stream_event on_event);
-                     sent)))
+         match api_strategy, strategy with
+         | Stream { on_event; _ }, Sync ->
+           (* Preserve raw block indices before stage_collect recovers tool names. *)
+           Llm_provider.Completion_outcome.map_result
+             (Result.map (fun ((response, _) as sent) ->
+                Llm_provider.Streaming.emit_synthetic_events response
+                  (Llm_provider.Complete_stream.emit_stream_event on_event);
+                sent))
+             outcome
+         | Sync, _ | Stream _, Stream _ -> outcome)
   in
   let dispatch ?on_retry_attempt provider prep strategy =
     Llm_provider.Completion_outcome.map_result

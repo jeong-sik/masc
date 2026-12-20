@@ -624,16 +624,13 @@ let dispatch
     |> Result.map_error (binding_identity_error ?on_provider_failure)
   in
   let provider = Llm_provider.Provider_config.capability_provider_label provider_config in
-  let finish = Outcome.map_result (finish_call ?on_provider_failure) in
-  let prepare ~tools ~messages =
-    let prepare = Complete.prepare_request ~config:provider_config ~messages ~tools ~trace_context in
+  let finish outcome = Outcome.map_result (finish_call ?on_provider_failure) outcome in
+  let stream, stream_idle_timeout_s, first_event_timeout_s, body_timeout_s =
     match strategy with
-    | Sync -> false, prepare ()
+    | Sync -> false, None, None, None
     | Stream _ ->
-      true, prepare ?capture_id
-        ?stream_idle_timeout_s:agent.options.stream_idle_timeout_s
-        ?first_event_timeout_s:agent.options.first_event_timeout_s
-        ?body_timeout_s:agent.options.body_timeout_s ()
+      true, agent.options.stream_idle_timeout_s,
+      agent.options.first_event_timeout_s, agent.options.body_timeout_s
   in
   let send position (request : Agent_turn.turn_request) =
     (match position, strategy with
@@ -654,79 +651,78 @@ let dispatch
         flush_refusal_events ();
         Answered (finish refusal_outcome)
     in
-    let ( let* ) result next =
-      match result with
-      | Ok value -> next value
-      | Error error -> not_sent error ~own:(fun () -> Outcome.before_serialization (Error error))
-    in
-    let* () =
-      validate_replay_continuity
-        ?on_provider_failure:(match position with First -> on_provider_failure | Narrower _ -> None)
-        ~on_reasoning_replay_exclusion ~binding ~provider_config
-        ~tools_present:(Llm_provider.Complete_common.request_tools_present ~config:provider_config ~tools)
-        ~source_change_policy:agent.options.reasoning_source_change
-        request.effective_messages
-    in
-    let* () =
+    let validate () =
+      let open Result_syntax in
+      let* () =
+        validate_replay_continuity
+          ?on_provider_failure:(match position with First -> on_provider_failure | Narrower _ -> None)
+          ~on_reasoning_replay_exclusion ~binding ~provider_config
+          ~tools_present:(Llm_provider.Complete_common.request_tools_present ~config:provider_config ~tools)
+          ~source_change_policy:agent.options.reasoning_source_change
+          request.effective_messages
+      in
       match position with
       | First -> admit_provider_attempt before_provider_attempt binding
       | Narrower _ -> Ok ()
     in
-    let now_unix_s = int_of_float (Unix.gettimeofday ()) in
-    let stream, prepared = prepare ~tools ~messages:request.effective_messages in
-    let requires_exact_fit =
-      match agent.context_fit_admission with
-      | Body_only -> Complete.requires_token_measurement prepared
-      | Require_exact_fit -> true
-    in
-    match run_serialization agent (fun () -> Complete.admit_request_body ~stream prepared) with
+    match validate () with
     | Error error ->
-      let failure = Failure.of_http_error ~binding ~provider error in
-      not_sent failure.error ~own:(fun () -> finish (Outcome.before_serialization (Error failure)))
-    | Ok serialized ->
-      match position with
-      | Narrower { refused; refusal_outcome; flush_refusal_events; _ }
-        when serialized_body_equal serialized refused ->
-        Log.warn _log "narrower request produced an identical body; terminating narrowing with prior refusal" [];
-        flush_refusal_events ();
-        Answered (finish refusal_outcome)
-      | First | Narrower _ ->
-        let ( let* ) result next =
-          match result with
-          | Ok value -> next value
-          | Error failure ->
+      not_sent error ~own:(fun () -> Outcome.before_serialization (Error error))
+    | Ok () ->
+      let now_unix_s = int_of_float (Unix.gettimeofday ()) in
+      let prepared =
+        Complete.prepare_request ~config:provider_config ~messages:request.effective_messages
+          ~tools ~trace_context ?capture_id ?stream_idle_timeout_s ?first_event_timeout_s ?body_timeout_s ()
+      in
+      let requires_exact_fit =
+        match agent.context_fit_admission with
+        | Body_only -> Complete.requires_token_measurement prepared
+        | Require_exact_fit -> true
+      in
+      match run_serialization agent (fun () -> Complete.admit_request_body ~stream prepared) with
+      | Error error ->
+        let failure = Failure.of_http_error ~binding ~provider error in
+        not_sent failure.error ~own:(fun () -> finish (Outcome.before_serialization (Error failure)))
+      | Ok serialized ->
+        match position with
+        | Narrower { refused; refusal_outcome; flush_refusal_events; _ }
+          when serialized_body_equal serialized refused ->
+          Log.warn _log "narrower request produced an identical body; terminating narrowing with prior refusal" [];
+          flush_refusal_events ();
+          Answered (finish refusal_outcome)
+        | First | Narrower _ ->
+          let failed failure =
             not_sent failure.Failure.error ~own:(fun () ->
               finish (before_completion agent serialized (Error failure)))
-        in
-        let sent payload =
-          let strategy, generating, flush = observe_stream strategy in
-          let mapped =
-            complete ~sw ~clock agent strategy payload
-            |> Outcome.map_result (Result.map_error (Failure.of_http_error ~binding ~provider))
           in
-          match mapped.result with
-          | Error refusal
-            when not (generating ()) && is_pre_generation_size_refusal refusal.Failure.error ->
-            let window = match payload with Serialized _ -> None | Admitted (_, spent) -> Some spent in
-            Does_not_fit
-              { refusal; serialized; refusal_outcome = mapped; flush_refusal_events = flush; window }
-          | Ok _ | Error _ ->
-            flush ();
-            Answered (finish mapped)
-        in
-        let* () = preflight_serving_constraint ~binding ~now_unix_s prepared in
-        if not requires_exact_fit then sent (Serialized serialized)
-        else
-          let* fit =
-            measure ~sw ~clock ~binding ~provider ~now_unix_s ~strategy
-              agent position prepared serialized
+          let sent payload =
+            let strategy, generating, flush = observe_stream strategy in
+            let mapped =
+              complete ~sw ~clock agent strategy payload
+              |> Outcome.map_result (Result.map_error (Failure.of_http_error ~binding ~provider))
+            in
+            match mapped.result with
+            | Error refusal
+              when not (generating ()) && is_pre_generation_size_refusal refusal.Failure.error ->
+              let window = match payload with Serialized _ -> None | Admitted (_, spent) -> Some spent in
+              Does_not_fit
+                { refusal; serialized; refusal_outcome = mapped; flush_refusal_events = flush; window }
+            | Ok _ | Error _ ->
+              flush ();
+              Answered (finish mapped)
           in
-          match fit with
-          | Fits (admitted, spent) -> sent (Admitted (admitted, spent))
-          | Too_large (refusal, spent) ->
-            Does_not_fit
-              { refusal; serialized; refusal_outcome = before_completion agent serialized (Error refusal)
-              ; flush_refusal_events = (fun () -> ()); window = Some spent }
+          match preflight_serving_constraint ~binding ~now_unix_s prepared with
+          | Error failure -> failed failure
+          | Ok () when not requires_exact_fit -> sent (Serialized serialized)
+          | Ok () ->
+            match measure ~sw ~clock ~binding ~provider ~now_unix_s ~strategy
+                    agent position prepared serialized with
+            | Error failure -> failed failure
+            | Ok (Fits (admitted, spent)) -> sent (Admitted (admitted, spent))
+            | Ok (Too_large (refusal, spent)) ->
+              Does_not_fit
+                { refusal; serialized; refusal_outcome = before_completion agent serialized (Error refusal)
+                ; flush_refusal_events = (fun () -> ()); window = Some spent }
   in
   route_requests agent ?on_provider_failure ~send First prep.request prep.narrower
 ;;

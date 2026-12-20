@@ -12,9 +12,10 @@ val admit_provider_attempt
   -> (unit, Error.t) result
 
 (** Check replay for every candidate request before admission. Open the provider
-    attempt once, retain its budget across narrower bodies and return the actual
-    request paired with its response. Stream frames stay attached to their
-    request until that request is superseded or answers. *)
+    attempt once and return the actual request paired with its response. Exact
+    fit retains the measurement and completion budgets across narrower bodies.
+    Body-only calls keep their per-call timeouts. Stream frames remain attached
+    to their request until that request is superseded or answers. *)
 val dispatch
   :  sw:Eio.Switch.t
   -> ?clock:_ Eio.Time.clock

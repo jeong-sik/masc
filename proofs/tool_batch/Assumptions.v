@@ -12,6 +12,7 @@ Print Assumptions build_nodes_acc_indices.
 Print Assumptions build_nodes_acc_values.
 Print Assumptions build_nodes_acc_acyclic.
 Print Assumptions batch_sizes_complete_and_counted.
+Print Assumptions batch_sizes_indexed.
 Print Assumptions batch_sizes_empty.
 Print Assumptions take_scoped_values.
 Print Assumptions take_concurrent_values.

@@ -257,26 +257,47 @@ let rec terminal_count terminal = function
   then Stdlib.Int.succ (terminal_count terminal rest)
   else terminal_count terminal rest
 
+type 'a admission =
+| Ordinary_calls of 'a list
+| Isolated_terminal of 'a
+| Refused_mix of 'a list
+
+(** val admit : ('a1 -> bool) -> 'a1 list -> 'a1 admission **)
+
+let admit terminal scheduled =
+  (fun z s n -> if n = 0 then z () else s (n - 1))
+    (fun _ -> Ordinary_calls scheduled)
+    (fun n ->
+    (fun z s n -> if n = 0 then z () else s (n - 1))
+      (fun _ ->
+      match scheduled with
+      | [] -> Refused_mix scheduled
+      | only :: l ->
+        (match l with
+         | [] -> Isolated_terminal only
+         | _ :: _ -> Refused_mix scheduled))
+      (fun _ -> Refused_mix scheduled)
+      n)
+    (terminal_count terminal scheduled)
+
+(** val plan_admission :
+    ('a2 -> 'a2 -> bool) -> ('a1 -> 'a2 list option) -> ('a1 ->
+    execution_mode) -> 'a1 admission -> ('a1, 'a2) plan **)
+
+let plan_admission conflict resource_scopes execution_mode_of = function
+| Ordinary_calls calls ->
+  Plan_admitted
+    (execution_batches conflict resource_scopes execution_mode_of calls)
+| Isolated_terminal only -> Plan_admitted ((Serial_batch only) :: [])
+| Refused_mix calls -> Rejected_terminal_mix calls
+
 (** val create :
     ('a2 -> 'a2 -> bool) -> ('a1 -> bool) -> ('a1 -> 'a2 list option) -> ('a1
     -> execution_mode) -> 'a1 list -> ('a1, 'a2) plan **)
 
 let create conflict terminal resource_scopes execution_mode_of scheduled =
-  (fun z s n -> if n = 0 then z () else s (n - 1))
-    (fun _ -> Plan_admitted
-    (execution_batches conflict resource_scopes execution_mode_of scheduled))
-    (fun n ->
-    (fun z s n -> if n = 0 then z () else s (n - 1))
-      (fun _ ->
-      match scheduled with
-      | [] -> Rejected_terminal_mix scheduled
-      | only :: l ->
-        (match l with
-         | [] -> Plan_admitted ((Serial_batch only) :: [])
-         | _ :: _ -> Rejected_terminal_mix scheduled))
-      (fun _ -> Rejected_terminal_mix scheduled)
-      n)
-    (terminal_count terminal scheduled)
+  plan_admission conflict resource_scopes execution_mode_of
+    (admit terminal scheduled)
 
 (** val effective_limit : int option list -> int option **)
 

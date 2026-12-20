@@ -176,15 +176,40 @@ Fixpoint terminal_count {A : Type} (terminal : A -> bool) (calls : list A) : nat
       end
   end.
 
+(** Decide terminal isolation before resource acquisition. Preparation at
+    the OCaml boundary may enrich an admitted call but never changes the
+    admission constructor or invokes a rejected producer. *)
+Inductive admission (A : Type) : Type :=
+| Ordinary_calls (calls : list A)
+| Isolated_terminal (only : A)
+| Refused_mix (calls : list A).
+
+Arguments Ordinary_calls {A} _.
+Arguments Isolated_terminal {A} _.
+Arguments Refused_mix {A} _.
+
+Definition admit {A : Type} (terminal : A -> bool) (scheduled : list A) : admission A :=
+  match terminal_count terminal scheduled, scheduled with
+  | 0, _ => Ordinary_calls scheduled
+  | 1, [only] => Isolated_terminal only
+  | _, _ => Refused_mix scheduled
+  end.
+
+Definition plan_admission {A R : Type}
+    (conflict : R -> R -> bool) (resource_scopes : A -> option (list R))
+    (execution_mode_of : A -> execution_mode) (decision : admission A) : plan A R :=
+  match decision with
+  | Ordinary_calls calls =>
+      Plan_admitted (execution_batches conflict resource_scopes execution_mode_of calls)
+  | Isolated_terminal only => Plan_admitted [Serial_batch only]
+  | Refused_mix calls => Rejected_terminal_mix calls
+  end.
+
 Definition create {A R : Type}
     (conflict : R -> R -> bool) (terminal : A -> bool)
     (resource_scopes : A -> option (list R))
     (execution_mode_of : A -> execution_mode) (scheduled : list A) : plan A R :=
-  match terminal_count terminal scheduled, scheduled with
-  | 0, _ => Plan_admitted (execution_batches conflict resource_scopes execution_mode_of scheduled)
-  | 1, [only] => Plan_admitted [Serial_batch only]
-  | _, _ => Rejected_terminal_mix scheduled
-  end.
+  plan_admission conflict resource_scopes execution_mode_of (admit terminal scheduled).
 
 Fixpoint effective_limit (limits : list (option nat)) : option nat :=
   match limits with
@@ -381,6 +406,24 @@ Proof.
   apply in_seq. lia.
 Qed.
 
+(** The executor can index sizes directly by each zero-based wave offset. *)
+Theorem batch_sizes_indexed :
+  forall A R (planned : list (scoped_node A R)) offset,
+    planned <> [] ->
+    offset <= max_offset planned ->
+    nth_error (compute_batch_sizes planned) offset =
+      Some (offset, count_offset offset planned).
+Proof.
+  intros A R planned offset Hnonempty Hbound.
+  destruct planned as [|node rest]; [contradiction|].
+  unfold compute_batch_sizes. rewrite nth_error_map.
+  replace (nth_error (seq 0 (S (max_offset (node :: rest)))) offset)
+    with (Some offset); [reflexivity|].
+  symmetry. rewrite nth_error_nth' with (d := 0).
+  - rewrite seq_nth; [reflexivity | lia].
+  - rewrite length_seq. lia.
+Qed.
+
 Theorem batch_sizes_empty :
   forall A R, @compute_batch_sizes A R [] = [].
 Proof. reflexivity. Qed.
@@ -503,14 +546,14 @@ Theorem create_without_terminal_admitted :
     terminal_count terminal scheduled = 0 ->
     @create A R conflict terminal resource_scopes execution_mode_of scheduled =
       Plan_admitted (@execution_batches A R conflict resource_scopes execution_mode_of scheduled).
-Proof. intros. unfold create. rewrite H. reflexivity. Qed.
+Proof. intros. unfold create, admit. rewrite H. reflexivity. Qed.
 
 Theorem create_single_terminal_serial :
   forall A R conflict terminal resource_scopes execution_mode_of only,
     terminal_count terminal [only] = 1 ->
     @create A R conflict terminal resource_scopes execution_mode_of [only] =
       Plan_admitted [Serial_batch only].
-Proof. intros. unfold create. rewrite H. reflexivity. Qed.
+Proof. intros. unfold create, admit. rewrite H. reflexivity. Qed.
 
 Theorem create_multiple_terminals_rejected :
   forall A R conflict terminal resource_scopes execution_mode_of scheduled,
@@ -519,7 +562,7 @@ Theorem create_multiple_terminals_rejected :
       Rejected_terminal_mix scheduled.
 Proof.
   intros A R conflict terminal resource_scopes execution_mode_of scheduled Hcount.
-  unfold create. destruct (terminal_count terminal scheduled) as [| [| count]] eqn:E;
+  unfold create, admit. destruct (terminal_count terminal scheduled) as [| [| count]] eqn:E;
     try lia. destruct scheduled; reflexivity.
 Qed.
 
@@ -531,7 +574,7 @@ Theorem create_terminal_with_siblings_rejected :
       Rejected_terminal_mix scheduled.
 Proof.
   intros A R conflict terminal resource_scopes execution_mode_of scheduled Hcount Hlength.
-  unfold create. rewrite Hcount. destruct scheduled as [|first [|second rest]]; simpl in Hlength;
+  unfold create, admit. rewrite Hcount. destruct scheduled as [|first [|second rest]]; simpl in Hlength;
     try lia. reflexivity.
 Qed.
 
@@ -540,7 +583,7 @@ Theorem create_values_preserved :
     plan_values (@create A R conflict terminal resource_scopes execution_mode_of scheduled) = scheduled.
 Proof.
   intros A R conflict terminal resource_scopes execution_mode_of scheduled.
-  unfold create. destruct (terminal_count terminal scheduled) as [| [| count]] eqn:E.
+  unfold create, admit. destruct (terminal_count terminal scheduled) as [| [| count]] eqn:E.
   - simpl. apply execution_batches_values.
   - destruct scheduled as [|only [|next rest]]; reflexivity.
   - reflexivity.

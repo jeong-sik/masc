@@ -460,8 +460,15 @@ let task_status_to_yojson status =
   `Assoc ((row_key Status, `String (task_status_to_string status)) :: fields)
 
 let task_status_of_yojson json =
-  let req key = Json_util.get_string_with_default json ~key ~default:"" in
   let opt key = Json_util.get_string json key in
+  let non_blank ~status key =
+    match opt key with
+    | None -> Error (Printf.sprintf "%s requires %s" status key)
+    | Some value ->
+      if String.trim value = ""
+      then Error (Printf.sprintf "%s %s must not be blank" status key)
+      else Ok value
+  in
   (* Write-boundary format validation: a lifecycle timestamp stays the wire
      string, but a missing or non-RFC 3339 value is a corrupt row. It is
      rejected here for every status, never read as the empty string. *)
@@ -475,51 +482,75 @@ let task_status_of_yojson json =
          Error (Printf.sprintf "%s %s must be RFC 3339, got %S" status key value))
   in
   try
-    match Task_status_tag.of_string (req (row_key Status)) with
-    | Some Task_status_tag.Todo -> Ok Todo
-    | Some Task_status_tag.Claimed ->
-        Result.map
-          (fun claimed_at -> Claimed { assignee = req (row_key Assignee); claimed_at })
-          (clock ~status:"claimed" (row_key Claimed_at))
-    | Some Task_status_tag.In_progress ->
-        Result.map
-          (fun started_at -> InProgress { assignee = req (row_key Assignee); started_at })
-          (clock ~status:"in_progress" (row_key Started_at))
-    | Some Task_status_tag.Done ->
-        Result.map
-          (fun completed_at ->
-            Done { assignee = req (row_key Assignee); completed_at; notes = opt (row_key Notes) })
-          (clock ~status:"done" (row_key Completed_at))
-    | Some Task_status_tag.Awaiting_verification ->
-        (* A submission has one meaning: completion. A row carrying another
-           intent must not be silently reinterpreted on a direct server start
-           that did not run the shell deployment preflight. *)
-        (* "intent" is spelled here: it is a key this reader refuses, not
-           one a Task row has, so [Shared_types.Task_row_key] does not list it. *)
-        let has_intent = match json with
-          | `Assoc fields -> List.mem_assoc "intent" fields
-          | _ -> false
-        in
-        if has_intent then Error "awaiting_verification does not accept intent"
-        else
-        (match clock ~status:"awaiting_verification" (row_key Started_at),
-               clock ~status:"awaiting_verification" (row_key Submitted_at) with
-         | Error detail, _ | Ok _, Error detail -> Error detail
-         | Ok started_at, Ok submitted_at ->
-           Ok
-             (AwaitingVerification
-                { assignee = req (row_key Assignee)
-                ; started_at
-                ; submitted_at
-                ; verification_id = req (row_key Verification_id)
-                }))
-    | Some Task_status_tag.Cancelled ->
-        Result.map
-          (fun cancelled_at ->
-            Cancelled
-              { cancelled_by = req (row_key Cancelled_by); cancelled_at; reason = opt (row_key Reason) })
-          (clock ~status:"cancelled" (row_key Cancelled_at))
-    | None -> Error ("Unknown task status: " ^ req (row_key Status))
+    let status_key = row_key Status in
+    match opt status_key with
+    | None -> Error (Printf.sprintf "task requires %s" status_key)
+    | Some status_raw when String.trim status_raw = "" ->
+      Error (Printf.sprintf "task %s must not be blank" status_key)
+    | Some status_raw ->
+      (match Task_status_tag.of_string status_raw with
+       | Some Task_status_tag.Todo -> Ok Todo
+       | Some Task_status_tag.Claimed ->
+         (match
+            non_blank ~status:"claimed" (row_key Assignee),
+            clock ~status:"claimed" (row_key Claimed_at)
+          with
+          | Error detail, _ | Ok _, Error detail -> Error detail
+          | Ok assignee, Ok claimed_at -> Ok (Claimed { assignee; claimed_at }))
+       | Some Task_status_tag.In_progress ->
+         (match
+            non_blank ~status:"in_progress" (row_key Assignee),
+            clock ~status:"in_progress" (row_key Started_at)
+          with
+          | Error detail, _ | Ok _, Error detail -> Error detail
+          | Ok assignee, Ok started_at -> Ok (InProgress { assignee; started_at }))
+       | Some Task_status_tag.Done ->
+         (match
+            non_blank ~status:"done" (row_key Assignee),
+            clock ~status:"done" (row_key Completed_at)
+          with
+          | Error detail, _ | Ok _, Error detail -> Error detail
+          | Ok assignee, Ok completed_at ->
+            Ok (Done { assignee; completed_at; notes = opt (row_key Notes) }))
+       | Some Task_status_tag.Awaiting_verification ->
+         (* A submission has one meaning: completion. A row carrying another
+            intent must not be silently reinterpreted on a direct server start
+            that did not run the shell deployment preflight. *)
+         (* "intent" is spelled here: it is a key this reader refuses, not
+            one a Task row has, so [Shared_types.Task_row_key] does not list it. *)
+         let has_intent =
+           match json with
+           | `Assoc fields -> List.mem_assoc "intent" fields
+           | _ -> false
+         in
+         if has_intent
+         then Error "awaiting_verification does not accept intent"
+         else
+           (match
+              non_blank ~status:"awaiting_verification" (row_key Assignee),
+              non_blank ~status:"awaiting_verification" (row_key Verification_id),
+              clock ~status:"awaiting_verification" (row_key Started_at),
+              clock ~status:"awaiting_verification" (row_key Submitted_at)
+            with
+            | Error detail, _, _, _
+            | Ok _, Error detail, _, _
+            | Ok _, Ok _, Error detail, _
+            | Ok _, Ok _, Ok _, Error detail -> Error detail
+            | Ok assignee, Ok verification_id, Ok started_at, Ok submitted_at ->
+              Ok
+                (AwaitingVerification
+                   { assignee; started_at; submitted_at; verification_id }))
+       | Some Task_status_tag.Cancelled ->
+         (match
+            non_blank ~status:"cancelled" (row_key Cancelled_by),
+            clock ~status:"cancelled" (row_key Cancelled_at)
+          with
+          | Error detail, _ | Ok _, Error detail -> Error detail
+          | Ok cancelled_by, Ok cancelled_at ->
+            Ok
+              (Cancelled
+                 { cancelled_by; cancelled_at; reason = opt (row_key Reason) }))
+       | None -> Error ("Unknown task status: " ^ status_raw))
   with e -> Error (Printexc.to_string e)
 
 (** Task execution links - tie task state to runtime evidence producers *)

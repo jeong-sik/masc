@@ -83,6 +83,7 @@ type stale_lock_sweep_report =
 val sweep_stale_durable_locks : base_path:string -> stale_lock_sweep_report
 (** Sweep unheld, target-absent durable [.lock] and [.fence] files across
     [antigravity-*.prepare.lock], [board_attention_candidates/*.jsonl.lock],
+    [board_attention_partitions/*.jsonl.lock],
     [artifact_drafts/*.json.lock], [traces/*.checkpoint.lock],
     [locks/agents/*.fence], and [locks/runs/<id>] (removing unheld orphan
     [.fence]/[.lock] files and empty orphan directories when [runs/<id>] is

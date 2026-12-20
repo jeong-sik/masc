@@ -808,6 +808,7 @@ def render_targets(
     """Resolve each schema once. Validate all operation names before writing."""
     result: list[tuple[Target, str, str]] = []
     owners: dict[str, pathlib.Path] = {}
+    modules: dict[str, Target] = {}
     for first in primary:
         defs = parse_atd(first.atd.read_text(encoding="utf-8"))
         named = [
@@ -830,6 +831,14 @@ def render_targets(
                     f"Duplicate operation {target.operation_name} in {previous} and {target.atd}"
                 )
             owners[target.operation_name] = target.atd
+            # include_subdirs unqualified gives all protocol folders one module namespace.
+            module = target.ml.stem[:1].upper() + target.ml.stem[1:]
+            other = modules.get(module)
+            if other is not None:
+                raise ValueError(
+                    f"Duplicate module {module} for {other.operation_name} and {target.operation_name}"
+                )
+            modules[module] = target
             mli, ml = generate_modules(target, defs)
             result.append((target, mli, ml))
     return result

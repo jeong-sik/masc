@@ -70,11 +70,7 @@ let completion_rejection_operator_detail = function
     "Exact completion was rejected because different summary content is already durable."
 ;;
 
-let status_label = function
-  | Unix.WEXITED code -> Printf.sprintf "exit=%d" code
-  | Unix.WSIGNALED signal -> Printf.sprintf "signal=%d" signal
-  | Unix.WSTOPPED signal -> Printf.sprintf "stopped=%d" signal
-;;
+let status_label = Process_exit_text.label
 
 let authorization_source_to_string = function
   | One_shot_resolution _ -> "one_shot_resolution"

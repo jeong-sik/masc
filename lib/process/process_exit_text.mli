@@ -1,4 +1,4 @@
-(** How the end of a child process reads in a sentence for the operator.
+(** Human-readable process endings and stable status labels.
 
     [Unix.process_status] and Eio's [`Signaled] carry OCaml's own signal
     numbers ([Sys.sigkill] is -7), which no operator can look up. This module
@@ -14,3 +14,8 @@ val of_status : Unix.process_status -> string
 (** ["exited with status N"], ["was killed by SIGKILL"] or
     ["was stopped by SIGTSTP"]: the predicate of a sentence whose subject is
     the process. *)
+
+val label : Unix.process_status -> string
+(** Compact diagnostics stored by Gates, jobs, inspections and sandboxes.
+    Preserve the numeric OCaml signal in [signal=N] and [stopped=N] for
+    existing records. Use {!of_status} for an operator-facing sentence. *)

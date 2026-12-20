@@ -29,10 +29,7 @@ let error_to_string = function
     "pdf_dependency_unavailable: open PDF tools in masc setup, or run masc prerequisite-actions pdf-tools; missing "
     ^ String.concat ", " programs
   | Command_failed {program;status;detail} ->
-    let status = match status with
-      | Unix.WEXITED code -> Printf.sprintf "exit=%d" code
-      | Unix.WSIGNALED signal -> Printf.sprintf "signal=%d" signal
-      | Unix.WSTOPPED signal -> Printf.sprintf "stopped=%d" signal in
+    let status = Process_exit_text.label status in
     Printf.sprintf "pdf_inspection_failed: %s %s: %s" program status detail
   | Invalid_output detail -> "pdf_inspection_invalid_output: " ^ detail
   | Image_policy_rejected {page;bytes;limit} ->

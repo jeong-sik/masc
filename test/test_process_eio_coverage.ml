@@ -1884,6 +1884,14 @@ let test_exit_text_names_every_ocaml_signal () =
     ; Sys.sigxfsz, "SIGXFSZ"; Sys.sigio, "SIGIO"; Sys.sigwinch, "SIGWINCH" ]
 ;;
 
+let test_process_status_label () =
+  let check_status expected status =
+    check string "stored process status" expected (Process_exit_text.label status) in
+  check_status "exit=127" (Unix.WEXITED 127);
+  check_status ("signal=" ^ string_of_int Sys.sigterm) (Unix.WSIGNALED Sys.sigterm);
+  check_status ("stopped=" ^ string_of_int Sys.sigtstp) (Unix.WSTOPPED Sys.sigtstp)
+;;
+
 let test_exit_text_reads_each_status () =
   check string "exit" "exited with status 3"
     (Process_exit_text.of_status (Unix.WEXITED 3));
@@ -1908,6 +1916,8 @@ let () =
             test_exit_text_names_a_reaped_signal;
           test_case "every OCaml signal reads with its name" `Quick
             test_exit_text_names_every_ocaml_signal;
+          test_case "stored status labels keep the raw OCaml signal" `Quick
+            test_process_status_label;
           test_case "each status kind reads as a predicate" `Quick
             test_exit_text_reads_each_status;
           test_case "an unnamed host signal keeps its number" `Quick

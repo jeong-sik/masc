@@ -2122,6 +2122,9 @@ let test_nonpublic_votes_schedule_maintenance () =
   let store = Board_dispatch.backend () in
   let voter = "peer" and direction = Board.Down in
   let scheduled vote =
+    (* A single sweep and flush can fill this test store's inbox. No
+       consumer runs here. Start each cast with all slots available. *)
+    while Option.is_some (Eio.Stream.take_nonblocking store.flusher_inbox) do () done;
     Persist.reset_sweep_schedule_for_test store;
     ignore (Result.get_ok (vote ()));
     let sweep, flush = Persist.sweep_schedule_timestamps_for_test store in

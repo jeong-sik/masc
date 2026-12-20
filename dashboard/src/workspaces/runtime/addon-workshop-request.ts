@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { signal } from '@preact/signals-react'
 import { apiGet, apiMutate, authSession, canAccessMemberWorkspace, isEpochCurrent, sessionEpoch } from '../../core'
-import { resolveWorkspaceUrl, workspaceTargets } from '../../core/auth'
+import { canWriteWorkspaceContent, resolveWorkspaceUrl, workspaceTargets } from '../../core/auth'
 import { DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { randomUuid } from '../../lib/uuid'
 import { readReceipt, type QuestionReceipt, type QuestionRequest, type WorkshopOffer } from './addon-workshop-model'
@@ -28,12 +28,15 @@ const empty: Questions = { active: null, unresolved: [] }
 // Survive a trip to the wiring editor. Private questions never enter browser
 // storage or the URL. Session changes drop the requests and fence late replies.
 const queries = signal<ReadonlyMap<string, Questions>>(new Map())
-sessionEpoch.subscribe(() => { queries.value = new Map() })
-let endpoint = resolveWorkspaceUrl(actions)
+export const workshopEndpoint = signal(resolveWorkspaceUrl(actions))
+sessionEpoch.subscribe(() => {
+  queries.value = new Map()
+  workshopEndpoint.value = resolveWorkspaceUrl(actions)
+})
 workspaceTargets.subscribe(() => {
   const next = resolveWorkspaceUrl(actions)
-  if (next !== endpoint) queries.value = new Map()
-  endpoint = next
+  if (next !== workshopEndpoint.peek()) queries.value = new Map()
+  workshopEndpoint.value = next
 })
 
 function allowed(epoch: number) {
@@ -69,7 +72,8 @@ export function useQuestionRequest(target: QuestionTarget) {
   }
 
   async function submit(topic: string) {
-    if (!mounted.current || !enabled || !allowed(epoch) || resolveWorkspaceUrl(actions) !== base || current().active ||
+    if (!mounted.current || !enabled || !allowed(epoch) || !canWriteWorkspaceContent(authSession.peek()) ||
+        resolveWorkspaceUrl(actions) !== base || current().active ||
         !topic.trim() || Array.from(topic).length > offer.max) return
     const previous = current().unresolved.find(item =>
       item.request.action.topic.normalize('NFC') === topic.trim().normalize('NFC'))

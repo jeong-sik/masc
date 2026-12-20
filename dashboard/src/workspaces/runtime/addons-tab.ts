@@ -103,6 +103,8 @@ import {
 import { actionSchemaOf, LaneAddonActionForm, LaneAddonReadings } from './addon-instance-detail'
 import { AddonWorkshop, WorkshopDetails } from './addon-workshop'
 import { AddonSetup } from './addon-setup'
+import { canWriteWorkspaceContent } from '../../core/auth'
+import { workshopEndpoint } from './addon-workshop-request'
 import { costNote, submissionNote, workshopOffer } from './addon-workshop-model'
 import { AddonInstallationLogs } from './addon-installation-logs'
 import { isActiveMusicLane, musicCapability, refreshMusicInstallation, useMusicInstallation } from '../../api/music'
@@ -672,7 +674,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
     (selectedInstance?.package?.action_tool != null && (selectedModule?.webhookActions.includes(selectedInstance.package.action_tool) ?? false))
   const workshopTarget = !showPast && !routesThroughHost && selectedModule !== null && selectedInstance !== null &&
     (playerTarget || (explicitTarget === null && !addressedDeclared && addressedInstanceId === selectedInstance.instance_id))
-  const workshopUnavailable = rackError ? '연결 상태를 새로 읽지 못했어요. 목록을 새로고침하세요.'
+  const workshopUnavailable = !canWriteWorkspaceContent(session) ? '읽기 전용 공간에서는 이전 작업만 확인할 수 있어요.'
+    : rackError ? '연결 상태를 새로 읽지 못했어요. 목록을 새로고침하세요.'
     : selectedModule?.enabled === false ? '플러그인이 꺼져 있어요. 연결과 설정에서 켤 수 있어요.'
     : !workshopTarget || !selectedInstance || !isServingWorker(selectedInstance) || restartRequest !== null
       ? '지금은 의뢰를 받지 못해요. 플러그인 상태를 확인해 주세요.' : null
@@ -1224,10 +1227,16 @@ export function AddonsTab(props: WorkspaceViewProps) {
             : html`<${AddonRackView} rack=${filteredRack} configuration=${configuration} subscriptions=${subscriptions}
                 subscriptionsReadAt=${subscriptionsObs.kind === 'value' ? subscriptionsObs.updatedAt : null}
                 subscriptionEditing=${subscriptionEditing}
+                allowQuestions=${canWriteWorkspaceContent(session) && !rackError}
                 selectedModuleId=${selectedModule?.id ?? null}
                 kbdActiveModuleId=${kbdModuleId}
                 filterActive=${addonFilterActive}
                 onSelect=${(id: string) => {
+                  const next = modules.find(module => module.id === id)
+                  if (settingsLink && next?.installationId && workshopOffer(actionSchemaOf(next.instance?.action_schema))) {
+                    props.onNavigate(entityPath(ROUTE.lanesAddons, next.installationId))
+                    return
+                  }
                   setSelectedModuleId(id)
                   setKbdModuleId(null)
                   setCreatedSelectSourcePath(null)
@@ -1336,13 +1345,13 @@ export function AddonsTab(props: WorkspaceViewProps) {
   `
 
   const guide = !rackError && selectionMatches && selectedModule && html`
-    <${AddonSetup} key=${JSON.stringify([epoch, selectedModule.id, selectedInstance?.incarnation])} module=${selectedModule}
-      epoch=${epoch} admin=${canAdminAddons} settings=${settingsFirst} workshop=${!!offer && !routesThroughHost} />
+    <${AddonSetup} key=${JSON.stringify([epoch, workshopEndpoint.value, selectedModule.id, selectedInstance?.incarnation])} module=${selectedModule}
+      epoch=${epoch} admin=${canAdminAddons} settings=${settingsLink} workshop=${!!offer && !routesThroughHost} />
   `
   const detailPane = html`
     <div style=${{ padding: 'var(--sp-3)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', minWidth: 0 }}>
       ${workshopVisible && selectedInstance && offer && html`
-        <${AddonWorkshop} key=${JSON.stringify([epoch, selectedInstance.instance_id, selectedInstance.incarnation, offer.scope])}
+        <${AddonWorkshop} key=${JSON.stringify([epoch, workshopEndpoint.value, selectedInstance.instance_id, selectedInstance.incarnation, offer.scope])}
           instance=${selectedInstance} epoch=${epoch} offer=${offer} rows=${rows}
           enabled=${canUseAddons && workshopUnavailable === null} unavailable=${workshopUnavailable}
           refresh=${() => void loadAddons('manual')} showSettings=${() => {

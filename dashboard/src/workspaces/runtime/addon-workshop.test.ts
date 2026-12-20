@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests, resourceCache, sessionEpoch } from '../../core'
+import { registerWorkspaceTargets, selectWorkspace } from '../../core/auth'
 import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
@@ -55,14 +56,16 @@ beforeEach(() => {
   lookup = async request => json(envelope(request, 'confirmed', { run: 'one', stage: 'opened' }))
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
-    if (url === actionPath && init?.method === 'POST') {
+    const target = new URL(url, 'https://example.invalid')
+    if (target.pathname.endsWith(actionPath) && init?.method === 'POST') {
       const body = JSON.parse(String(init.body)) as QuestionRequest
       posts.push(body)
       return submit(body)
     }
-    if (url.startsWith(actionPath + '?')) {
-      reads.push(new URL(url, 'https://example.invalid').searchParams)
-      return lookup(posts.at(-1)!)
+    if (target.pathname.endsWith(actionPath) && target.search) {
+      reads.push(target.searchParams)
+      const requested = posts.find(body => body.request_id === target.searchParams.get('request_id'))
+      return requested ? lookup(requested) : json({}, 404)
     }
     if (isLaneAddonsRelayUrl(url)) return json(laneAddonsRelayData({ configuration: null, rows: [], coverage: [], instances: [instance] }))
     if (url.endsWith('/asks')) return json({ asks: [] })
@@ -164,6 +167,46 @@ it('does not reuse an old confirmation for a changed submission scope', async ()
   review(page.container)
   consent(page.container)
   await waitFor(() => expect(posts[0]?.action.confirm).toBe('external_review_only'))
+})
+
+it('recovers the rejected question without discarding a new draft or confusing request IDs', async () => {
+  submit = async () => json({}, 503)
+  lookup = async () => json({}, 404)
+  const page = render(form())
+  review(page.container)
+  consent(page.container)
+  fireEvent.click(await page.findByRole('button', { name: '새 질문' }))
+  const draft = '자동차의 차동 기어는 어떻게 작동할까?'
+  fireEvent.input(page.getByRole('textbox'), { target: { value: draft } })
+  lookup = async request => json(envelope(request, 'failed_before_effect', { refused: 'scope_changed' }))
+  fireEvent.click(page.getByRole('button', { name: /기존 요청 확인/ }))
+  fireEvent.click(await page.findByRole('button', { name: '다시 확인하기' }))
+  expect((page.getByRole('textbox') as HTMLTextAreaElement).value).toBe(topic)
+  fireEvent.click(page.getByRole('button', { name: /다른 질문 이어 쓰기/ }))
+  expect((page.getByRole('textbox') as HTMLTextAreaElement).value).toBe(draft)
+  expect(posts).toHaveLength(1)
+})
+
+it('keeps the active workspace receipt when adding a different target and drops it when the endpoint moves', async () => {
+  const team = { id: 'team', label: 'Team', baseUrl: '/work/team' }
+  registerWorkspaceTargets([{ id: 'default', label: 'Default' }, team])
+  selectWorkspace(team.id)
+  submit = async () => json({}, 503)
+  lookup = async () => json({}, 404)
+  const page = render(form())
+  review(page.container)
+  consent(page.container)
+  await waitFor(() => expect(reads.length).toBeGreaterThan(0))
+  page.unmount()
+  registerWorkspaceTargets([team, { id: 'other', label: 'Other' }])
+  const back = render(form())
+  expect(back.queryByRole('textbox')).toBeNull()
+  await waitFor(() => expect(reads.length).toBeGreaterThan(1))
+  expect(reads.every(query => query.get('request_id') === posts[0]!.request_id)).toBe(true)
+  back.unmount()
+  registerWorkspaceTargets([{ ...team, baseUrl: '/work/new' }])
+  expect(render(form()).getByRole('textbox')).toBeDefined()
+  expect(posts).toHaveLength(1)
 })
 
 it('never adopts an unrelated or ambiguous observation or an unconfirmed job link', () => {

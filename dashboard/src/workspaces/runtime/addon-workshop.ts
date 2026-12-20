@@ -101,6 +101,7 @@ export function AddonWorkshop(props: Props) {
   const confirm = useRef<HTMLHeadingElement>(null)
   const status = useRef<HTMLHeadingElement>(null)
   const [draft, setDraft] = useState('')
+  const [pausedDraft, setPausedDraft] = useState<string | null>(null)
   const [reviewing, setReviewing] = useState(false)
   const { offer, instance, enabled } = props
   const { attempt, submit, reading, check, clear, unresolved, restore } = useQuestionRequest(props)
@@ -123,7 +124,10 @@ export function AddonWorkshop(props: Props) {
     if (attempt?.receipt.state === 'sending') status.current?.focus()
   }, [editing, reviewing, attempt?.receipt.state])
   function edit(reset: boolean) {
-    if (reset) setDraft('')
+    if (reset) {
+      setDraft(pausedDraft ?? '')
+      setPausedDraft(null)
+    } else if (attempt) setDraft(attempt.request.action.topic)
     clear(ended)
     focusInput.current = true
     setReviewing(false)
@@ -159,6 +163,11 @@ export function AddonWorkshop(props: Props) {
           <form onSubmit=${(e: FormEvent) => { e.preventDefault(); if (canReview) setReviewing(true) }}>
             <h2><label htmlFor=${inputId}>${offer.title}</label></h2>
             <p>${offer.intro}</p>
+            ${pausedDraft && html`<button type="button" className="lw-link" onClick=${() => {
+              setDraft(pausedDraft)
+              setPausedDraft(draft)
+              textarea.current?.focus()
+            }}>작성하던 다른 질문 이어 쓰기</button>`}
             <div className="lw-compose">
               <textarea id=${inputId} ref=${textarea} rows=${3} value=${draft} disabled=${!enabled}
                 placeholder=${offer.example ?? '궁금한 내용을 입력하세요'} required
@@ -210,7 +219,11 @@ export function AddonWorkshop(props: Props) {
       ${editing && unresolved.length > 0 && html`<section className="lw-recent">
         <h3>접수 확인이 필요한 질문</h3>
         <ul className="lw-list">${unresolved.map(item => html`<li key=${item.request.request_id}>
-          <button type="button" onClick=${() => restore(item)}>
+          <button type="button" onClick=${() => {
+            setPausedDraft(draft || pausedDraft)
+            setDraft(item.request.action.topic)
+            restore(item)
+          }}>
             <span>${item.request.action.topic}</span>
             <small>기존 요청 확인 · ${item.request.request_id}</small>
           </button>

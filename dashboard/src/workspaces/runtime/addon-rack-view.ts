@@ -17,6 +17,7 @@ import {
 import { isServingWorker, type LaneAddonConfiguration } from './types'
 import { workshopOffer } from './addon-workshop-model'
 import { actionSchemaOf } from './addon-instance-detail'
+import { restartRequestOf } from './addon-restart'
 
 type OutputCable = Extract<RackCable, { kind: 'lane_output' }>
 type JoinState = OutputCable['state']
@@ -230,12 +231,13 @@ function browserCaption(module: RackModule, modules: readonly RackModule[]): str
   return `${identity} · ${detail}`
 }
 
-function ModulePanel(props: { readonly module: RackModule; readonly modules: readonly RackModule[]; readonly selected: boolean; readonly kbdActive?: boolean; readonly onSelect: (id: string) => void }) {
+function ModulePanel(props: { readonly module: RackModule; readonly modules: readonly RackModule[]; readonly selected: boolean; readonly kbdActive?: boolean; readonly allowQuestions?: boolean; readonly onSelect: (id: string) => void }) {
   const { module } = props
   const wiring = readableWiring(module)
   const browser = module.browser
   const space = browserSpace(module)
-  const canAsk = module.instance && isServingWorker(module.instance) && module.enabled !== false && !module.isWebhookPackage &&
+  const canAsk = props.allowQuestions && module.instance && isServingWorker(module.instance) && !restartRequestOf(module.instance)
+    && module.enabled !== false && !module.isWebhookPackage &&
     !module.webhookActions.includes(module.instance.package?.action_tool ?? '') && workshopOffer(actionSchemaOf(module.instance.action_schema))
   return html`
     <button type="button" className="rack-module" data-module-id=${module.id} data-instance-id=${module.instance?.instance_id}
@@ -264,6 +266,7 @@ function ModulePanel(props: { readonly module: RackModule; readonly modules: rea
 }
 
 export interface AddonRackViewProps {
+  readonly allowQuestions?: boolean
   readonly rack: Rack
   readonly configuration: LaneAddonConfiguration | null
   readonly selectedModuleId: string | null
@@ -368,7 +371,8 @@ export function AddonRackView(props: AddonRackViewProps) {
         </header>
         <div className="rack-row">
           ${members.map((module) => html`
-            <${ModulePanel} key=${module.id} module=${module} modules=${modules} selected=${module.id === props.selectedModuleId} kbdActive=${module.id === props.kbdActiveModuleId} onSelect=${props.onSelect} />
+            <${ModulePanel} key=${module.id} module=${module} modules=${modules} selected=${module.id === props.selectedModuleId}
+              kbdActive=${module.id === props.kbdActiveModuleId} allowQuestions=${props.allowQuestions} onSelect=${props.onSelect} />
           `)}
         </div>
       </section>

@@ -405,7 +405,7 @@ let rec next_narrower refusal = function
    outcome's provenance. A narrower request that fails before it is sent or
    serializes to the identical refused body answers with the refusal before
    it ([send]) and terminates immediately. *)
-let rec route_requests agent ?on_provider_failure ~send position
+let rec route_requests ?on_provider_failure ~send position
           (request : Agent_turn.turn_request) narrower =
   match send position request with
   | Answered answer ->
@@ -422,7 +422,7 @@ let rec route_requests agent ?on_provider_failure ~send position
     in
     (match next_narrower refusal.Provider_failure_attribution.error narrower with
      | Ok (Some (request, narrower)) ->
-       route_requests agent ?on_provider_failure ~send
+       route_requests ?on_provider_failure ~send
          (Narrower { window; refused = serialized; refusal_outcome; flush_refusal_events })
          request
          narrower
@@ -430,9 +430,12 @@ let rec route_requests agent ?on_provider_failure ~send position
        flush_refusal_events ();
        finish_outcome refusal_outcome
      | Error error ->
+       (* The step failed locally. The refused request already has its own
+          evidence, including any observation supplied by a transport. *)
        finish_outcome
-         (before_completion agent serialized
-            (Error { Provider_failure_attribution.error; provider_failure = None })))
+         (Llm_provider.Completion_outcome.map_result
+            (fun _ -> Error { Provider_failure_attribution.error; provider_failure = None })
+            refusal_outcome))
 ;;
 
 module Complete = Llm_provider.Complete
@@ -559,7 +562,10 @@ let observe_stream (strategy : Pipeline_common.api_strategy) =
     let flush () =
       let events = List.rev !pending in
       pending := [];
-      List.iter on_event events
+      (* A flush may run outside the transport, or just before the first
+         generated event. Isolate each observer call so a failed header
+         cannot hide that event from the retry guard. *)
+      List.iter (Llm_provider.Complete_stream.emit_stream_event on_event) events
     in
     let observe event =
       if !generating then on_event event
@@ -724,7 +730,7 @@ let dispatch
                 { refusal; serialized; refusal_outcome = before_completion agent serialized (Error refusal)
                 ; flush_refusal_events = (fun () -> ()); window = Some spent }
   in
-  route_requests agent ?on_provider_failure ~send First prep.request prep.narrower
+  route_requests ?on_provider_failure ~send First prep.request prep.narrower
 ;;
 
 let%test "a refusal this stage makes before dispatch is Attempt_rejected" =

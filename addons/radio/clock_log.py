@@ -12,7 +12,8 @@ from enum import StrEnum
 from pathlib import Path
 
 from clock_decider import Unanswered
-from clock_model import Action, Air, Deadline, Head, Occurrence, Panel, Refusal, Regime, Slot, World, decode
+from clock_model import Action, Air, Deadline, Head, Occurrence, Panel, Refusal, Regime, Slot, World, action_of, decode
+from models import slug
 
 
 def crosses_timed_minute(world: World, bound: Deadline, choice: Action) -> bool:
@@ -27,6 +28,13 @@ class Started:
 
     air: Air
     station: str | None
+
+    def matches(self, choice: Action) -> bool:
+        # A queued item can play news or a song. If the material itself
+        # identifies a panel or queue start, it must be the same one.
+        material = action_of(self.air)
+        return (choice is material or (choice in (Action.QUEUE, Action.PANEL)
+                                       and material not in (Action.QUEUE, Action.PANEL)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,11 +137,15 @@ def _model_of(value: object) -> Action | Refusal | Unanswered | None:
             return None
 
 
-def _started_of(value: object) -> Started | None:
+def _started_of(value: object, cut: object) -> Started | None:
     match value:
-        case {"air": str(air), "station": str() | None as station}:
+        case {"air": str(air), "station": str() | None as station, **rest} if rest.keys() <= {"id", "kind", "title"}:
+            if "id" in rest:
+                segment_id = rest["id"]
+                if not isinstance(segment_id, str) or not segment_id.strip() or segment_id == cut:
+                    return None
             kind = _member(Air, air)
-            return None if kind is None else Started(kind, station)
+            return None if kind is None or kind is Air.NOTHING else Started(kind, station)
         case _:
             return None
 
@@ -148,30 +160,45 @@ def read_line(number: int, text: str) -> Line:
             pass
         case _:
             return Unreadable(number, "no time or channel")
+    try:
+        slug(channel, "channel")
+    except ValueError:
+        return Unreadable(number, "invalid channel")
     when = _time(at)
     if when is None:
         return Unreadable(number, "invalid time")
     match rest:
-        case {"between_ticks": {"was": str() | None, "now": str() | None} as change} if len(rest) == 1:
-            if change.get("air") is not None and _member(Air, change["air"]) is None:
-                return Unreadable(number, "unknown air between ticks")
+        case {"between_ticks": {"was": str() | None as was, "now": str() | None as now, **extra}} if len(rest) == 1:
+            if was == now or was == "" or now == "" or extra.keys() - {"air"}:
+                return Unreadable(number, "invalid segment change")
+            if "air" in extra:
+                air = _member(Air, extra["air"])
+                if ((now is None and extra["air"] is not None)
+                        or (now is not None and (air is None or air is Air.NOTHING))):
+                    return Unreadable(number, "air disagrees with the change between ticks")
             return Between(number, channel)
         case {"state_error": str(error)} if rest.keys() <= {"state_error", "step"}:
             return Fault(number, when, channel, error)
         case {"served": served, "world": world, "bound": bound, "python": str(python), "model": model, **extra}:
             if (extra.keys() - {"started", "cut", "asked_ahead"}
-                    or ("cut" in extra and not (isinstance(extra["cut"], str) and extra["cut"]))
+                    or ("cut" in extra and not (isinstance(extra["cut"], str) and extra["cut"].strip()))
                     or ("asked_ahead" in extra and not isinstance(extra["asked_ahead"], bool))):
                 return Unreadable(number, "invalid pair evidence")
             state, chosen, answered = world_of(world), _member(Action, python), _model_of(model)
             served_, bound_ = _whole(served), _member(Deadline, bound)
             if state is None or chosen is None or answered is None or served_ is None or bound_ is None:
                 return Unreadable(number, "a pair whose state or choices are not the model's")
+            if chosen.starts != ("started" in extra):
+                return Unreadable(number, "start disagrees with the clock choice")
+            playing = state.air is not Air.NOTHING
+            if (chosen in (Action.CONTINUE, Action.STOP) and not playing
+                    or ("cut" in extra) != (playing and chosen is not Action.CONTINUE)):
+                return Unreadable(number, "cut disagrees with the clock choice")
             started = None
-            if "started" in rest:
-                started = _started_of(rest["started"])
-                if started is None:
-                    return Unreadable(number, "a start without its kind")
+            if chosen.starts:
+                started = _started_of(extra["started"], extra.get("cut"))
+                if started is None or not started.matches(chosen):
+                    return Unreadable(number, "material on air disagrees with the start")
             return Pair(number, when, channel, served_, state, bound_, chosen, answered, started,
                         "cut" in rest, rest.get("asked_ahead") is True)
         case _:

@@ -24,6 +24,8 @@ START = 1_800_000_000.0
 
 def line(world: World = QUIET, python: str = "song", model: object = "song", *, at: float = START,
          bound: str = "slot_end", **extra: object) -> str:
+    if python not in ("silence", "stop", "continue"):
+        extra.setdefault("started", {"air": "reading" if python == "read" else python, "station": None})
     return json.dumps({"at": at, "channel": "main", "served": 0, "world": world.as_json(), "bound": bound,
                        "python": python, "model": model, **extra})
 
@@ -35,12 +37,13 @@ def rows(text: str) -> list[Row]:
 
 class ReadTests(unittest.TestCase):
     def test_lines_are_read_into_the_model_types(self):
-        pair = read_line(3, line(python="timed", model="song", cut="seg-1",
+        playing = replace(QUIET, air=Air.SONG)
+        pair = read_line(3, line(playing, python="timed", model="song", cut="seg-1",
                                  started={"id": "s", "kind": "spot", "title": "t", "air": "timed",
                                           "station": "promo"}))
         assert isinstance(pair, Pair)
         self.assertEqual((pair.number, pair.world, pair.python, pair.model, pair.cut),
-                         (3, QUIET, Action.TIMED, Action.SONG, True))
+                         (3, playing, Action.TIMED, Action.SONG, True))
         self.assertEqual((pair.started.air, pair.started.station) if pair.started else None, (Air.TIMED, "promo"))
         self.assertIsInstance(read_line(1, json.dumps({"at": 1.0, "channel": "main",
                                                        "between_ticks": {"was": None, "now": "a"}})), Between)
@@ -54,6 +57,37 @@ class ReadTests(unittest.TestCase):
         extra["world"]["mood"] = "calm"
         for text in ("{", json.dumps(broken), json.dumps(extra), line(model="dance"),
                      line(started={"air": "elsewhere", "station": None})):
+            self.assertIsInstance(read_line(1, text), Unreadable, text)
+
+    def test_starts_cuts_and_tick_changes_agree_with_the_observer(self):
+        for choice in ("timed", "queue", "panel", "song", "read"):
+            missing = json.loads(line(python=choice, model=choice))
+            missing.pop("started")
+            self.assertIsInstance(read_line(1, json.dumps(missing)), Unreadable)
+        news = {"air": "news", "station": None}
+        for choice in ("queue", "panel", "news"):
+            self.assertIsInstance(read_line(1, line(python=choice, started=news)), Pair)
+        self.assertEqual(rows(line(python="timed", started={"air": "timed", "station": None})), [Row.NOTICE_FILLS])
+        for text in (line(python="timed", started=news), line(python="silence", started=news),
+                     line(python="stop"), line(python="continue", cut="a")):
+            self.assertIsInstance(read_line(1, text), Unreadable)
+        playing = replace(QUIET, air=Air.SONG)
+        for text in (line(cut="absent"), line(python="stop", cut="absent"), line(python="continue"),
+                     line(playing, python="queue"), line(playing, python="continue", cut="a"), line(channel=" "),
+                     line(channel="\ud800"), line(model={"refused": "\ud800"})):
+            self.assertIsInstance(read_line(1, text), Unreadable, text)
+        self.assertIsInstance(read_line(1, line(playing, python="stop", cut="a")), Pair)
+        self.assertIsInstance(read_line(1, line(playing, python="continue")), Pair)
+        for bad_id in (1, None, " ", "same"):
+            start = {"id": bad_id, "air": "queue", "station": None}
+            self.assertIsInstance(read_line(1, line(playing, python="queue", cut="same", started=start)), Unreadable)
+        for choice, kind in (("queue", "panel"), ("panel", "queue")):
+            start = {"id": "next", "air": kind, "station": None}
+            self.assertIsInstance(read_line(1, line(python=choice, started=start)), Unreadable)
+        for change in ({"was": None, "now": None}, {"was": "a", "now": "a", "air": "news"},
+                       {"was": "a", "now": None, "air": "news"}, {"was": None, "now": "a", "air": None},
+                       {"was": "a", "now": "b", "air": "nothing"}, {"was": "a", "now": None, "model": "song"}):
+            text = json.dumps({"at": START, "channel": "main", "between_ticks": change})
             self.assertIsInstance(read_line(1, text), Unreadable, text)
 
     def test_invalid_log_entries_cannot_overwrite_an_answer_or_hide_in_a_tick_change(self):

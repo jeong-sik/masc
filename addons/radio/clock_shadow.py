@@ -145,7 +145,7 @@ class ClockShadow:
                 return
             python = taken(air, asked.before, current, now, asked.queued)
             line: dict[str, object] = {"served": asked.served, "bound": asked.bound.value, "python": python.value}
-            if current is not None and python not in (Action.CONTINUE, Action.STOP, Action.SILENCE):
+            if current is not None and python.starts:
                 play = air.store.station_play(current["id"])
                 line["started"] = {"id": current["id"], "kind": current["kind"], "title": current["title"],
                                    "air": playing(air, current).value, "station": play[0] if play else None}

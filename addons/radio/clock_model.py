@@ -64,6 +64,34 @@ class Action(StrEnum):
     NEWS = "news"
     READ = "read"
 
+    @property
+    def starts(self) -> bool:
+        return self not in (Action.CONTINUE, Action.STOP, Action.SILENCE)
+
+
+def action_of(started: Air) -> Action:
+    match started:
+        case Air.NOTHING:
+            return Action.SILENCE
+        case Air.AMBIENCE:
+            return Action.AMBIENCE
+        case Air.OPENING:
+            return Action.OPENING
+        case Air.QUEUE:
+            return Action.QUEUE
+        case Air.PANEL:
+            return Action.PANEL
+        case Air.SONG:
+            return Action.SONG
+        case Air.TIMED:
+            return Action.TIMED
+        case Air.NEWS:
+            return Action.NEWS
+        case Air.READING:
+            return Action.READ
+        case Air.REPORT:
+            return Action.REPORT
+
 
 class Deadline(StrEnum):
     """Which end set `left` (RFC #60381 §3.1). Not sent to the model; the shadow log records it."""
@@ -161,6 +189,10 @@ def names_line() -> str:
 
 
 def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    # Escaped lone surrogates decode into strings that cannot be written to a UTF-8 log or report.
+    for _, value in pairs:
+        if isinstance(value, str):
+            value.encode("utf-8")
     fields = dict(pairs)
     if len(fields) != len(pairs):
         raise ValueError("repeated key")

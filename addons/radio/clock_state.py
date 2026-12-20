@@ -13,7 +13,7 @@ from datetime import datetime
 import math
 from typing import TYPE_CHECKING
 
-from clock_model import Action, Air, Deadline, Head, Occurrence, Panel, Regime, Slot, World
+from clock_model import Action, Air, Deadline, Head, Occurrence, Panel, Regime, Slot, World, action_of
 from models import PlaybackMode, PlayPurpose, SegmentKind, SlotFormat, SegmentStatus
 from song_rotation import used_in_rotation
 from station_breaks import timed_slot
@@ -66,30 +66,6 @@ def playing(air: AirEngine, seg: dict) -> Air:
         # A standby spot from spots.json: the old idle fill. A question's chime is named after its own segment.
         return Air.TIMED
     return Air.QUEUE
-
-
-def action_of(started: Air) -> Action:
-    match started:
-        case Air.NOTHING:
-            return Action.SILENCE
-        case Air.AMBIENCE:
-            return Action.AMBIENCE
-        case Air.OPENING:
-            return Action.OPENING
-        case Air.QUEUE:
-            return Action.QUEUE
-        case Air.PANEL:
-            return Action.PANEL
-        case Air.SONG:
-            return Action.SONG
-        case Air.TIMED:
-            return Action.TIMED
-        case Air.NEWS:
-            return Action.NEWS
-        case Air.READING:
-            return Action.READ
-        case Air.REPORT:
-            return Action.REPORT
 
 
 def taken(air: AirEngine, before: dict | None, after: dict | None, now: float, queued: frozenset[str]) -> Action:

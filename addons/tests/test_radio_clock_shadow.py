@@ -60,10 +60,18 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         writer = RadioStore(self.home / "state")
         self.addCleanup(writer.close)
         old = writer.enqueue_segment(kind=SegmentKind.VOICE, duration=5, now=self.now)
-        with self.store.observe_queue("main") as (ids, items):
-            new = writer.enqueue_segment(kind=SegmentKind.VOICE, duration=5, now=self.now)
+        order = self.store._ordered_queue
+        added = []
+
+        def insert_before_second_read(*args, **kwargs):
+            added.append(writer.enqueue_segment(kind=SegmentKind.VOICE, duration=5, now=self.now))
+            return order(*args, **kwargs)
+
+        with (patch.object(self.store, "_ordered_queue", side_effect=insert_before_second_read),
+              self.store.observe_queue("main") as (ids, items)):
             self.assertEqual(ids, {old["id"]})
             self.assertEqual([row["id"] for row in items], [old["id"]])
+        new, = added
         with self.store.transaction():
             with self.store.observe_queue("main") as (ids, items):
                 self.assertEqual(ids, {old["id"], new["id"]})
@@ -85,10 +93,8 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         reading = world(self.air, channel, station, self.now, None, None)
         self.assertEqual(self.store.db.total_changes, before)
         self.assertIs(reading.world.head, Head.READY)
-        shadow = self.air.shadow
-        shadow.before(self.air, channel, station, self.now, None)
-        self.store.start_segment(song["id"], self.now)
-        shadow.after(self.air, channel.id, self.now)
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment(channel.id)["id"], song["id"])
         event = (await self.lines())[-1]
         self.assertEqual((event["started"]["air"], event["python"]), ("song", "queue"))
 

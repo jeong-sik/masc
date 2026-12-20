@@ -2881,16 +2881,16 @@ class AirEngine:
                 local_action = ("stop", None)
             cur = None
 
-        if self.shadow is not None:
-            # The decision point: what had to end has ended and nothing new has started (RFC #60381 §3.5).
-            self.shadow.before(self, ch, st, now, ended)
-
         # A reply script may be withdrawn after the last tick. Check the
         # surviving thread before choosing its hold, even on the first cut
         # after restart when there is no playing segment to pin a fallback to.
         missed_answer = False
         if not cur and key and self.prepare_panel:
             _, missed_answer = self._reconcile_queue(ch, key, now)
+        if self.shadow is not None:
+            # The same surviving queue determines the panel window and the model input.
+            # Nothing new has started yet (RFC #60381 §3.5).
+            self.shadow.before(self, ch, st, now, ended)
         if not cur and key and not stage_active and self.music.library:
             cur = self._opening(ch, st, show, slot_start, slot_end, now, key, active_host)
             if cur:

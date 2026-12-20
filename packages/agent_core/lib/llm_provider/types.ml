@@ -1176,14 +1176,16 @@ module Inline_content_replay = struct
       ~block_indices:replay.block_indices)
       (retain_validated ~original_content ~content ~retained_indices)
 
+  let replace_metadata metadata = function
+    | None -> remove_metadata metadata
+    | Some replay -> (metadata_key, to_yojson replay) :: remove_metadata metadata
+
   let retain_metadata ~original_content ~content ~retained_indices metadata =
     match of_metadata ~content:original_content metadata with
     | Error _ as error -> error
     | Ok None -> Ok metadata
     | Ok (Some replay) ->
-      Result.map (function
-        | None -> remove_metadata metadata
-        | Some replay -> (metadata_key,to_yojson replay) :: remove_metadata metadata)
+      Result.map (replace_metadata metadata)
         (retain_validated ~original_content ~content ~retained_indices replay)
 
 end
@@ -1308,6 +1310,11 @@ module Response_replay = struct
       (retain_validated ~content ~retained_indices)
   ;;
 
+  let replace_metadata metadata replay =
+    List.map (fun (key, value) ->
+      if String.equal key metadata_key then key, to_yojson replay else key, value) metadata
+  ;;
+
   let retain_metadata ~original_content ~content ~retained_indices metadata =
     let open Result.Syntax in
     let* metadata = Inline_content_replay.retain_metadata
@@ -1316,10 +1323,41 @@ module Response_replay = struct
     | Error _ as error -> error
     | Ok None -> Ok metadata
     | Ok (Some replay) ->
-      Result.map (fun replay ->
-        List.map (fun (key, value) -> if String.equal key metadata_key
-          then key, to_yojson replay else key, value) metadata)
+      Result.map (replace_metadata metadata)
         (retain_validated ~content ~retained_indices replay)
+  ;;
+end
+
+module Message_replay = struct
+  type 'source t =
+    { message : 'source message_with
+    ; inline : Inline_content_replay.t option
+    ; groups : Response_replay.t option
+    }
+
+  let check (message : _ message_with) =
+    let content = message.content in
+    match Inline_content_replay.of_metadata ~content message.metadata with
+    | Error _ as error -> error
+    | Ok (Some _) when message.role <> Assistant -> Error "inline_content_replay:non_assistant"
+    | Ok inline ->
+      (match Response_replay.of_metadata ~content message.metadata with
+       | Error _ as error -> error
+       | Ok (Some _) when message.role <> Assistant -> Error "responses_replay:non_assistant"
+       | Ok groups -> Ok {message; inline; groups})
+  ;;
+
+  let unchanged ~keep_inline {message; inline; groups} =
+    let metadata =
+      match inline with
+      | None -> message.metadata
+      | Some _ ->
+        Inline_content_replay.replace_metadata message.metadata
+          (if keep_inline then inline else None)
+    in
+    match groups with
+    | Some replay -> {message with metadata = Response_replay.replace_metadata metadata replay}
+    | None -> if Option.is_none inline then message else {message with metadata}
   ;;
 end
 

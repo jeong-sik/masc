@@ -21,18 +21,17 @@ val operation_id : t -> string
 (** From {!attention_key}, hashed: an emoji name such as [+1] or
     [wave::skin-tone-2] has characters an operation id refuses. *)
 
-(** Where the message is and what it says. *)
-type place =
-  { root_ts : string  (** The thread to answer in. The message itself when it has none. *)
-  ; text : string option  (** Slack wire text. [None] when blank or not given. *)
-  }
+val thread_root : message_ts:string -> Slack_rest_client.conversations_replies_ok -> string option
+(** The thread to answer in: the message's thread, or the message itself
+    when it has none. [None] when Slack gave no message. *)
 
-val place : message_ts:string -> Slack_rest_client.conversations_replies_ok -> place option
-(** [None] when Slack gave no message. *)
-
-val content : t -> message_text:string option -> string
-(** What the Keeper reads. [message_text] is rendered already; only its
-    start is quoted. *)
+val content : t -> string
+(** What the Keeper reads: which emoji, on which of its messages. The message
+    is not quoted. The turn's speaker is the person who reacted, so text put
+    in their input would go on the session record as theirs (RFC
+    a-turn-that-read-others-text-asks-before-acting-outward §3.5). The Keeper
+    reads the thread when it needs the text, and that read names each
+    writer. *)
 
 (** What is asked of Slack besides [users.info]. *)
 type reads =

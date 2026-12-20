@@ -12,12 +12,7 @@ let attention_key { channel_id; message_ts; user_id; emoji; event_ts } =
 let operation_id reaction =
   "slack-reaction-" ^ Agent_core_sha256.(digest_string (attention_key reaction) |> to_hex)
 
-type place =
-  { root_ts : string
-  ; text : string option
-  }
-
-let place ~message_ts (page : Slack_rest_client.conversations_replies_ok) =
+let thread_root ~message_ts (page : Slack_rest_client.conversations_replies_ok) =
   let root_of (message : Slack_rest_client.history_message) =
     Option.value message.thread_ts ~default:message.ts
   in
@@ -25,28 +20,14 @@ let place ~message_ts (page : Slack_rest_client.conversations_replies_ok) =
     String.equal message.ts message_ts
   in
   match List.find_opt is_the_message page.messages, page.messages with
-  | Some { message; _ }, _ ->
-    let text = if String.trim message.text = "" then None else Some message.text in
-    Some { root_ts = root_of message; text }
+  | Some { message; _ }, _ -> Some (root_of message)
   | None, { message; _ } :: _ ->
     (* Another message of the same thread names the same root. *)
-    Some { root_ts = root_of message; text = None }
+    Some (root_of message)
   | None, [] -> None
 
-(* Enough to tell which message it is; the thread has the rest. *)
-let quoted_bytes = 300
-
-let content { message_ts; emoji; _ } ~message_text =
-  let reacted = Printf.sprintf "Reacted :%s: to your message (ts %s)" emoji message_ts in
-  match message_text with
-  | None -> reacted ^ "."
-  | Some text ->
-    let start =
-      String_util.to_string
-        (String_util.utf8_safe ~max_bytes:quoted_bytes ~suffix:"…" (String.trim text))
-    in
-    let quoted = String.split_on_char '\n' start |> List.map (fun line -> "> " ^ line) in
-    String.concat "\n" ((reacted ^ ":") :: quoted)
+let content { message_ts; emoji; _ } =
+  Printf.sprintf "Reacted :%s: to your message (ts %s)." emoji message_ts
 
 type reads =
   { channel :

@@ -234,9 +234,13 @@ let purge_result_json ~action result =
 (* One backup per source checkpoint: the head and the objects it names, as
    the session holds them, so a retried purge of the same source reuses it
    and copying it over the session dir puts the checkpoint back. *)
+let workspace_owner_root ~config =
+  Filename.dirname (Workspace.masc_dir config)
+;;
+
 let backup_root_for_workspace ~config =
   Filename.concat
-    (Filename.concat config.Workspace.base_path "artifacts")
+    (Filename.concat (workspace_owner_root ~config) "artifacts")
     "checkpoint-purge-backups"
 ;;
 
@@ -338,7 +342,7 @@ let purge_install config ~keeper_name ~trace_id ~session_dir
      Keeper_checkpoint_store.back_up_canonical
        ~session_dir
        ~session_id:trace_id
-       ~ownership_root:config.Workspace.base_path
+       ~ownership_root:(workspace_owner_root ~config)
        ~backup_dir
        ~content:source_ref.sha256
    with

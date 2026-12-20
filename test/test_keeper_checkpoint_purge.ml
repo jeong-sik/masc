@@ -564,7 +564,9 @@ let test_cli_workspace ?(linked_worktree = false) () =
       Alcotest.(check (list string)) "the apply leaves no history archive entry" []
         (Masc.Keeper_checkpoint_store.list_agent_core_history_files ~session_dir);
       let backup_root =
-        Filename.concat (Filename.concat base_path "artifacts") "checkpoint-purge-backups"
+        Filename.concat
+          (Filename.concat (Filename.dirname runtime_root) "artifacts")
+          "checkpoint-purge-backups"
       in
       let backup_dirs =
         if Sys.file_exists backup_root
@@ -687,8 +689,11 @@ let test_cli_recovery_writes_the_turn_log_line () =
       Alcotest.fail (Masc.Keeper_checkpoint_store_session.checkpoint_load_error_to_string error)
   in
   let backups () =
+    let runtime_root = Masc.Workspace.masc_dir config in
     let backup_root =
-      Filename.concat (Filename.concat owner_root "artifacts") "checkpoint-purge-backups"
+      Filename.concat
+        (Filename.concat (Filename.dirname runtime_root) "artifacts")
+        "checkpoint-purge-backups"
     in
     if Sys.file_exists backup_root
     then

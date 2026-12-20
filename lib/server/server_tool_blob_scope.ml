@@ -217,7 +217,9 @@ let workspace =
     ; no_reference Keeper_host_exchange.dirname
     ; no_reference Common.patchbay_dirname
     ; no_reference Server_tls_material.tls_dirname
-    ; no_reference Verifier_review_execution.dirname
+    (* Completion-review execution checkpoints persist [History.Stored] media
+       references pointing into outer [.masc/tool_blobs]. *)
+    ; tree Verifier_review_execution.dirname
     ; no_reference Web_push_file.dir_name
     ; no_reference Common.connectors_dirname
     ; no_reference Common.cache_dirname

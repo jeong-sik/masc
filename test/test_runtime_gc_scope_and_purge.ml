@@ -91,8 +91,86 @@ let test_scope_classifies_all_added_root_entries () =
       (list string)
       "all added active roots and derived sidecars are classified"
       []
-      (List.map M.unclassified_entry_to_string entries)
+      (List.map M.unclassified_entry_to_string entries);
+    check
+      bool
+      "verifier-executions is classified as an in-scope reference owner"
+      true
+      (List.mem
+         (Filename.concat masc_dir Masc.Verifier_review_execution.dirname)
+         (M.consumer_paths scope ~base_path))
   | Error err -> fail (M.error_to_string err)
+;;
+
+let test_verifier_execution_checkpoint_keeps_history_media_live () =
+  with_temp_root "gc-scope-verifier-exec-" @@ fun base_path ->
+  let store = B.create ~base_path in
+  let (O.Stored live) =
+    B.put store ~bytes:"verifier checkpoint image" ~mime:"image/png"
+  in
+  let (O.Stored orphan) =
+    B.put store ~bytes:"verifier checkpoint orphan" ~mime:"text/plain"
+  in
+  let masc_dir = Common.masc_dir_from_base_path ~base_path in
+  let digest = String.make 64 'a' in
+  let checkpoint_path =
+    List.fold_left
+      Filename.concat
+      masc_dir
+      [ Masc.Verifier_review_execution.dirname
+      ; digest
+      ; Common.masc_dirname
+      ; Common.keepers_runtime_dirname
+      ; "completion-review-" ^ digest
+      ; "request-executions"
+      ; "01900000-0000-7000-8000-000000000001"
+      ; "journal"
+      ; "checkpoint.json"
+      ]
+  in
+  write
+    checkpoint_path
+    (Yojson.Safe.to_string
+       (`Assoc
+         [ "node", `String "checkpoint_snapshot"
+         ; ( "messages"
+           , `List
+               [ `Assoc
+                   [ "role", `String "tool"
+                   ; "origin", `String "tool_result"
+                   ; ( "content"
+                     , `List
+                         [ `Assoc
+                             [ "type", `String "image"
+                             ; ( "source"
+                               , `Assoc
+                                   [ "type", `String "stored"
+                                   ; "media_type", `String "image/png"
+                                   ; "sha256", `String live.O.sha256
+                                   ; "bytes", `Int live.O.bytes
+                                   ] )
+                             ]
+                         ] )
+                   ]
+               ] )
+         ]));
+  (match M.live_references ~base_path ~scope with
+   | Error err -> fail (M.error_to_string err)
+   | Ok refs ->
+     check bool "verifier checkpoint history media sha256 stays live" true
+       (M.holds_history_media refs ~sha256:live.O.sha256);
+     check bool "unreferenced orphan blob is not live history media" false
+       (M.holds_history_media refs ~sha256:orphan.O.sha256));
+  match S.observe ~base_path ~scope with
+  | Error err -> fail (S.error_to_string err)
+  | Ok report ->
+    check (list string) "no unclassified entries" [] report.S.unclassified;
+    check int "no malformed reference warnings" 0
+      (List.length report.S.malformed_warnings);
+    check int "live blob in verifier checkpoint is protected" 1
+      report.S.live_digests;
+    check int "both blobs observed" 2 report.S.blobs;
+    check int "only orphan becomes candidate" 1 report.S.candidates
 ;;
 
 let test_exact_lane_payloads_keep_tool_blobs_live () =
@@ -599,6 +677,10 @@ let () =
             "exact-lane payloads keep referenced tool blobs live"
             `Quick
             test_exact_lane_payloads_keep_tool_blobs_live
+        ; test_case
+            "verifier execution checkpoints keep referenced History.Stored media live"
+            `Quick
+            test_verifier_execution_checkpoint_keeps_history_media_live
         ; test_case
             "chat and turn event logs protect attachments without blob parsing"
             `Quick

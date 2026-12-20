@@ -13,6 +13,7 @@ from pathlib import Path
 
 from clock_decider import Unanswered
 from clock_model import Action, Air, Deadline, Head, Occurrence, Panel, Refusal, Regime, Slot, World, action_of, decode
+from models import slug
 
 
 def crosses_timed_minute(world: World, bound: Deadline, choice: Action) -> bool:
@@ -159,6 +160,10 @@ def read_line(number: int, text: str) -> Line:
             pass
         case _:
             return Unreadable(number, "no time or channel")
+    try:
+        slug(channel, "channel")
+    except ValueError:
+        return Unreadable(number, "invalid channel")
     when = _time(at)
     if when is None:
         return Unreadable(number, "invalid time")
@@ -185,7 +190,9 @@ def read_line(number: int, text: str) -> Line:
                 return Unreadable(number, "a pair whose state or choices are not the model's")
             if chosen.starts != ("started" in extra):
                 return Unreadable(number, "start disagrees with the clock choice")
-            if ((chosen is Action.CONTINUE and "cut" in extra) or (chosen is Action.STOP and "cut" not in extra)):
+            playing = state.air is not Air.NOTHING
+            if (chosen in (Action.CONTINUE, Action.STOP) and not playing
+                    or ("cut" in extra) != (playing and chosen is not Action.CONTINUE)):
                 return Unreadable(number, "cut disagrees with the clock choice")
             started = None
             if chosen.starts:

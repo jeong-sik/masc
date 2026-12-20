@@ -189,6 +189,10 @@ def names_line() -> str:
 
 
 def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    # Escaped lone surrogates decode into strings that cannot be written to a UTF-8 log or report.
+    for _, value in pairs:
+        if isinstance(value, str):
+            value.encode("utf-8")
     fields = dict(pairs)
     if len(fields) != len(pairs):
         raise ValueError("repeated key")

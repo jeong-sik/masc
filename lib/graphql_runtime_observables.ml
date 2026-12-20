@@ -3,7 +3,8 @@ module Arg = Schema.Arg
 module String_map = Map.Make (String)
 
 let metric_names : string list =
-  [ Otel_metric_store.metric_console_sink_dropped
+  [ Otel_metric_store.metric_provider_diag_delivery_failures
+  ; Otel_metric_store.metric_console_sink_dropped
   ; Otel_metric_store.metric_console_sink_queue_depth
   ; Otel_metric_store.metric_transition_audit_queue_depth
   ; Otel_metric_store.metric_fd_open
@@ -77,6 +78,7 @@ type runtime_pool_metrics = {
 type snapshot = {
   ro_last_write_unixtime : float option;
   ro_age_seconds : float option;
+  ro_provider_diagnostic_failures_total : int option;
   ro_console_sink : runtime_console_sink_metrics;
   ro_transition_audit : runtime_transition_audit_metrics;
   ro_fd : runtime_fd_metrics;
@@ -247,6 +249,8 @@ let project ~now ~stores metrics =
   {
     ro_last_write_unixtime = last_write;
     ro_age_seconds = age_seconds;
+    ro_provider_diagnostic_failures_total =
+      opt_int (unlabeled_value Otel_metric_store.metric_provider_diag_delivery_failures);
     ro_console_sink;
     ro_transition_audit;
     ro_fd = fd_metrics rows unlabeled_value;
@@ -577,6 +581,11 @@ let make_field ~read =
             ~args:Arg.[]
             ~resolve:(fun _ (s : snapshot) ->
               s.ro_age_seconds)
+        ; Schema.field "providerDiagnosticFailuresTotal"
+            ~typ:Schema.int
+            ~args:Arg.[]
+            ~resolve:(fun _ (s : snapshot) ->
+              s.ro_provider_diagnostic_failures_total)
         ; Schema.field "consoleSink"
             ~typ:(Schema.non_null (runtime_console_sink_metrics_typ ()))
             ~args:Arg.[]

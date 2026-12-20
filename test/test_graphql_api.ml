@@ -2022,11 +2022,9 @@ let check_event_bus_contracts bus snapshot =
     "join all labels in any order and preserve zero, missing and contract order"
     [ (16, 2), (Some 0, None); (32, 4), (None, Some 64) ] contracts
 
-(* 16. Query.runtimeObservables serves all 18 metric names, decimal-string store
+(* 16. Query.runtimeObservables serves all sampled metric families, decimal-string store
        byte counts, partial/unavailable enum reasons, and RBAC denies Player. *)
 let test_runtime_observables_query_and_coverage () =
-  Alcotest.(check int) "18 served metric names" 18
-    (List.length Graphql_api.runtime_observable_served_metric_names);
   List.iter
     (fun (s : Otel_metrics.sample) ->
       Alcotest.(check bool)

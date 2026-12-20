@@ -27,15 +27,8 @@ let container_path_of_host (t : t) ~host_path =
 ;;
 
 let format_docker_exec_error ~head_program ~st ~out =
-  match st with
-  | Unix.WEXITED code ->
-    Printf.sprintf
-      "docker_%s_failed: exit=%d output=%s"
-      head_program
-      code
-      (Keeper_sandbox_runtime.docker_failure_output_for_log out)
-  | Unix.WSIGNALED n -> Printf.sprintf "docker_%s_signaled: signal=%d" head_program n
-  | Unix.WSTOPPED n -> Printf.sprintf "docker_%s_stopped: signal=%d" head_program n
+  Keeper_sandbox_exec_failure.docker_exec_error ~head_program ~status:st
+    ~output:(Command_output out)
 ;;
 
 let sandbox_environment () =

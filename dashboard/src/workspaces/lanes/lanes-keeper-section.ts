@@ -4,6 +4,7 @@
  * of them, and names the Goals and Add-ons that need a look only while some do.
  */
 
+import type { MouseEvent as ReactMouseEvent } from 'react'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { html } from '../../lib/html'
 import { keeperPath, ROUTE } from '../../routes/paths'
@@ -13,7 +14,7 @@ import type { LanesListSnapshot, SpotlightActor } from './lanes-model'
 import { ModuleLamps } from './module-lamps'
 
 /** Cards shown before the rest fold behind `+N명 더 보기`. */
-const KEEPER_CARDS_COLLAPSED_LIMIT = 8
+export const KEEPER_CARDS_COLLAPSED_LIMIT = 8
 
 /** Whether a source behind the head's counts is read: `—` stands for a read that failed. */
 export type CountRead = 'loading' | 'failed' | 'value'
@@ -40,6 +41,12 @@ export interface KeeperSectionProps {
   readonly showAll: boolean
   readonly onToggleShowAll: () => void
   readonly onNavigate: (path: string) => void
+  /** Filtered cards to display; falls back to `snapshot.keepers` when omitted. */
+  readonly filteredKeepers?: readonly SpotlightActor[]
+  /** True when a non-empty quick filter is narrowing the list (expands past collapsed limit). */
+  readonly filterActive?: boolean
+  /** Active `KeyJ`/`KeyK` keyboard navigation key (`keeper:<name>`). */
+  readonly activeNavKey?: string | null
 }
 
 function countText(read: CountRead, count: number): string {
@@ -56,8 +63,10 @@ function countText(read: CountRead, count: number): string {
 export function KeeperSection(props: KeeperSectionProps) {
   const { snapshot, showAll, onNavigate } = props
   const { summary } = snapshot
-  const visible = showAll ? snapshot.keepers : snapshot.keepers.slice(0, KEEPER_CARDS_COLLAPSED_LIMIT)
-  const hidden = snapshot.keepers.length - visible.length
+  const filterActive = props.filterActive === true
+  const pool = props.filteredKeepers ?? snapshot.keepers
+  const visible = showAll || filterActive ? pool : pool.slice(0, KEEPER_CARDS_COLLAPSED_LIMIT)
+  const hidden = pool.length - visible.length
   const addonProblemCount = summary.troubleAddonTitles.length + summary.refusedAddonCount
   const addonProblemText = [
     summary.troubleAddonTitles.length > 0 ? `문제: ${summary.troubleAddonTitles.join(', ')}` : null,
@@ -67,12 +76,30 @@ export function KeeperSection(props: KeeperSectionProps) {
   const runningRead: CountRead =
     props.rosterRead === 'value' ? props.turnsRead : props.rosterRead
 
-  const renderCard = (item: SpotlightActor) => html`
+  const openKeeperChat = (name: string) => onNavigate(keeperPath(name, 'chat'))
+
+  const handleCardClick = (event: ReactMouseEvent<HTMLElement>, name: string) => {
+    if (event.defaultPrevented) return
+    if (event.target instanceof Element && event.target.closest('button, a, input, select, textarea, summary, [role="button"]')) {
+      return
+    }
+    const selection = typeof window !== 'undefined' ? window.getSelection?.() : null
+    if (selection && selection.type === 'Range' && selection.toString().length > 0) return
+    openKeeperChat(name)
+  }
+
+  const renderCard = (item: SpotlightActor) => {
+    const navKey = `keeper:${item.name}`
+    const kbdActive = props.activeNavKey === navKey
+    return html`
     <div
       key=${item.name}
       className="ln-spot-card"
       data-testid=${`lanes-spotlight-card-${item.name}`}
       data-tone=${item.tone}
+      data-lanes-nav-key=${navKey}
+      data-kbd-cursor=${kbdActive ? 'true' : undefined}
+      onClick=${(event: ReactMouseEvent<HTMLElement>) => handleCardClick(event, item.name)}
     >
       <div className="ln-spot-main">
         <span className="ln-spot-head">
@@ -125,13 +152,14 @@ export function KeeperSection(props: KeeperSectionProps) {
           className="btn-ghost ln-wake-btn ln-icon-btn"
           title="채팅"
           aria-label=${`${item.name} 채팅`}
-          onClick=${() => onNavigate(keeperPath(item.name, 'chat'))}
+          onClick=${() => openKeeperChat(item.name)}
         >
           <${ShellIcon} name="chat" size=${14} />
         </button>
       </div>
     </div>
   `
+  }
 
   return html`
     <section className="ln-spotlight" data-testid="lanes-live-spotlight" aria-label="Keeper 현황">
@@ -170,7 +198,7 @@ export function KeeperSection(props: KeeperSectionProps) {
             </button>
           `}
         </div>
-        ${(hidden > 0 || (showAll && snapshot.keepers.length > KEEPER_CARDS_COLLAPSED_LIMIT)) && html`
+        ${!filterActive && (hidden > 0 || (showAll && pool.length > KEEPER_CARDS_COLLAPSED_LIMIT)) && html`
           <button
             type="button"
             className=${`btn-ghost ln-wake-btn${showAll ? '' : ' tnum'}`}
@@ -185,9 +213,11 @@ export function KeeperSection(props: KeeperSectionProps) {
       </header>
       ${visible.length > 0
         ? html`<div className="ln-spotlight-grid">${visible.map(renderCard)}</div>`
-        : props.cardsRead
-          ? html`<p className="ap-muted" data-testid="lanes-keepers-quiet">지금 턴을 돌거나 일을 쥔 Keeper가 없어요.</p>`
-          : props.cardsReading && html`<p className="ap-muted" data-testid="lanes-keepers-reading">Keeper를 읽는 중…</p>`}
+        : filterActive && snapshot.keepers.length > 0
+          ? html`<p className="ap-muted" data-testid="lanes-keepers-no-match">조건에 맞는 Keeper가 없습니다.</p>`
+          : props.cardsRead
+            ? html`<p className="ap-muted" data-testid="lanes-keepers-quiet">현재 실행 중이거나 작업을 맡은 Keeper가 없습니다.</p>`
+            : props.cardsReading && html`<p className="ap-muted" data-testid="lanes-keepers-reading">Keeper를 읽는 중…</p>`}
     </section>
   `
 }

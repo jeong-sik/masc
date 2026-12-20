@@ -109,9 +109,9 @@ export function parseLaneActionJson(raw: string): Result<Record<string, unknown>
   try {
     parsed = JSON.parse(raw)
   } catch {
-    return err('action JSON 형식을 확인해 주세요.')
+    return err('action JSON 형식을 확인하세요.')
   }
-  return isJsonRecord(parsed) ? ok(parsed) : err('action 은 JSON 객체({ ... })여야 해요.')
+  return isJsonRecord(parsed) ? ok(parsed) : err('action은 JSON 객체({ ... })여야 합니다.')
 }
 
 /** Build validated due + recurrence arguments matching `masc_schedule_lane_act_{create,update}.toml`. */
@@ -122,14 +122,14 @@ export function buildLaneScheduleTiming(draft: ScheduleTimingDraft): Result<Reco
 
   if (draft.dueMode === 'relative') {
     const seconds = parseIntInRange(draft.dueInSec, 1, Number.MAX_SAFE_INTEGER)
-    if (seconds === null) return err('due_in_sec 은 1 이상의 정수여야 해요.')
+    if (seconds === null) return err('due_in_sec은 1 이상의 정수여야 합니다.')
     args.due_in_sec = seconds
   } else if (draft.dueMode === 'iso') {
     const iso = parseRfc3339Offset(draft.dueAtIso)
-    if (iso === null) return err('due_at_iso 는 Z 또는 +09:00 오프셋이 포함된 RFC 3339 시각이어야 해요.')
+    if (iso === null) return err('due_at_iso는 Z 또는 +09:00 오프셋이 포함된 RFC 3339 시각이어야 합니다.')
     args.due_at_iso = iso
   } else if (!calendar) {
-    return err('한 번/간격 반복 예약에는 due_in_sec 또는 due_at_iso 가 필요해요.')
+    return err('한 번/간격 반복 예약에는 due_in_sec 또는 due_at_iso가 필요합니다.')
   }
 
   switch (kind) {
@@ -137,7 +137,7 @@ export function buildLaneScheduleTiming(draft: ScheduleTimingDraft): Result<Reco
       return ok(args)
     case 'interval': {
       const intervalSec = parseIntInRange(draft.intervalSec, 1, Number.MAX_SAFE_INTEGER)
-      if (intervalSec === null) return err('반복 간격(초)은 1 이상의 정수여야 해요.')
+      if (intervalSec === null) return err('반복 간격(초)은 1 이상의 정수여야 합니다.')
       args.recurrence_interval_sec = intervalSec
       return ok(args)
     }
@@ -147,9 +147,9 @@ export function buildLaneScheduleTiming(draft: ScheduleTimingDraft): Result<Reco
       const second = draft.dailySecond.trim() === '' ? 0 : parseIntInRange(draft.dailySecond, 0, 59)
       const zone = draft.timezone.trim()
       if (hour === null || minute === null || second === null) {
-        return err('매일 실행 시각은 시(0~23)·분(0~59)·초(0~59) 정수여야 해요.')
+        return err('매일 실행 시각은 시(0~23)·분(0~59)·초(0~59) 정수여야 합니다.')
       }
-      if (zone === '') return err('반복 시간대를 적어 주세요 (예: Asia/Seoul 또는 +09:00).')
+      if (zone === '') return err('반복 시간대를 입력하세요 (예: Asia/Seoul 또는 +09:00).')
       args.recurrence_hour = hour
       args.recurrence_minute = minute
       args.recurrence_second = second
@@ -159,8 +159,8 @@ export function buildLaneScheduleTiming(draft: ScheduleTimingDraft): Result<Reco
     case 'cron': {
       const cron = draft.cronExpr.trim()
       const zone = draft.timezone.trim()
-      if (cron === '') return err('5-field Cron 식을 적어 주세요 (예: 0 9 * * 1-5).')
-      if (zone === '') return err('반복 시간대를 적어 주세요 (예: Asia/Seoul 또는 +09:00).')
+      if (cron === '') return err('5-field Cron 식을 입력하세요 (예: 0 9 * * 1-5).')
+      if (zone === '') return err('반복 시간대를 입력하세요 (예: Asia/Seoul 또는 +09:00).')
       args.recurrence_cron = cron
       args.recurrence_timezone = zone
       return ok(args)
@@ -214,7 +214,7 @@ export function buildLaneScheduleCancelBody(
   reason: string,
 ): Result<Record<string, unknown>, string> {
   const trimmed = reason.trim()
-  if (trimmed === '') return err('취소 이유를 적어 주세요.')
+  if (trimmed === '') return err('취소 이유를 입력하세요.')
   return ok({
     schedule_id: row.scheduleId,
     ...(row.scheduleInstanceId === null ? {} : { expected_schedule_instance_id: row.scheduleInstanceId }),
@@ -820,7 +820,7 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
             </div>
           `}
           ${projection?.state === 'available' && availableRows.length === 0 && html`
-            <div className="dtable-absent" data-testid="addon-schedules-empty">이 모듈에 등록된 예약이 없어요.</div>
+            <div className="dtable-absent" data-testid="addon-schedules-empty">이 모듈에 등록된 예약이 없습니다.</div>
           `}
           ${projection?.state === 'available' && availableRows.length > 0 && html`
             <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
@@ -895,7 +895,7 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
                             data-testid="addon-schedule-cancel-btn"
                             aria-label=${`${row.scheduleId} 취소`}
                             disabled=${busy || running}
-                            title=${running ? '전달 시도 중인 예약은 취소할 수 없어요.' : undefined}
+                            title=${running ? '전달 시도 중인 예약은 취소할 수 없습니다.' : undefined}
                             style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)', color: 'var(--err-fg)', whiteSpace: 'nowrap' }}
                             onClick=${() => openCancel(row)}
                           >

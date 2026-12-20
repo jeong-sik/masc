@@ -228,14 +228,14 @@ function browserCaption(module: RackModule, modules: readonly RackModule[]): str
   return `${identity} · ${detail}`
 }
 
-function ModulePanel(props: { readonly module: RackModule; readonly modules: readonly RackModule[]; readonly selected: boolean; readonly onSelect: (id: string) => void }) {
+function ModulePanel(props: { readonly module: RackModule; readonly modules: readonly RackModule[]; readonly selected: boolean; readonly kbdActive?: boolean; readonly onSelect: (id: string) => void }) {
   const { module } = props
   const wiring = readableWiring(module)
   const browser = module.browser
   const space = browserSpace(module)
   return html`
     <button type="button" className="rack-module" data-module-id=${module.id} data-instance-id=${module.instance?.instance_id}
-      data-browser=${browser !== null} data-lamp=${module.lamp} aria-pressed=${props.selected} data-opens-detail onClick=${() => props.onSelect(module.id)}>
+      data-browser=${browser !== null} data-lamp=${module.lamp} aria-pressed=${props.selected} data-kbd-cursor=${props.kbdActive ? 'true' : undefined} data-opens-detail onClick=${() => props.onSelect(module.id)}>
       <span className="rack-module-top">
         <span className="rack-lamp" aria-hidden="true"></span>
         <span>${LAMP_LABEL[module.lamp]}</span>
@@ -263,6 +263,8 @@ export interface AddonRackViewProps {
   readonly rack: Rack
   readonly configuration: LaneAddonConfiguration | null
   readonly selectedModuleId: string | null
+  readonly kbdActiveModuleId?: string | null
+  readonly filterActive?: boolean
   readonly onSelect: (moduleId: string) => void
   /** Keeper subscriptions beside the modules they read; null when they were not read. */
   readonly subscriptions: readonly SubscriptionLink[] | null
@@ -362,7 +364,7 @@ export function AddonRackView(props: AddonRackViewProps) {
         </header>
         <div className="rack-row">
           ${members.map((module) => html`
-            <${ModulePanel} key=${module.id} module=${module} modules=${modules} selected=${module.id === props.selectedModuleId} onSelect=${props.onSelect} />
+            <${ModulePanel} key=${module.id} module=${module} modules=${modules} selected=${module.id === props.selectedModuleId} kbdActive=${module.id === props.kbdActiveModuleId} onSelect=${props.onSelect} />
           `)}
         </div>
       </section>
@@ -436,7 +438,9 @@ export function AddonRackView(props: AddonRackViewProps) {
           ${line.reasons.map((reason) => html`<span key=${reason} className="rack-reason">${reason}</span>`)}
         </div>
       `)}
-      ${moduleCount === 0 && rack.refusedFiles.length === 0 && html`<div className="dtable-absent">선언된 Add-on이 없습니다.</div>`}
+      ${moduleCount === 0 && rack.refusedFiles.length === 0 && (props.filterActive === true
+        ? html`<div className="dtable-absent" data-testid="addon-rack-no-match">조건에 맞는 모듈이 없습니다.</div>`
+        : html`<div className="dtable-absent">선언된 Add-on이 없습니다.</div>`)}
       ${configuration !== null && html`<div className="rack-directory mono" title=${configuration.directory}>${shortDirectoryTail(configuration.directory)}</div>`}
     </div>
   `

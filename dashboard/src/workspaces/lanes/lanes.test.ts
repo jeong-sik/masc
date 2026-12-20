@@ -1326,7 +1326,7 @@ describe('WorkflowsTab DOM integration', () => {
         expect(unread).toContain(`${source}: HTTP 502`)
       }
       expect(q('lanes-source-retained')).toBeNull()
-      expect(q('lanes-flows-failed')?.textContent).toContain('패치 목록을 읽지 못했어요')
+      expect(q('lanes-flows-failed')?.textContent).toContain('패치 목록을 읽지 못했습니다')
     })
   })
 
@@ -2039,5 +2039,203 @@ describe('WorkflowsTab DOM integration', () => {
     })
     expect(q('lanes-flow-first')).not.toBeNull()
     await refreshSettled()
+  })
+
+  it('focuses the quick filter with /, ignores editable/IME/modal contexts, narrows Keeper cards and Flow rows, and clears/blurs on Escape', async () => {
+    const tenKeepers = Array.from({ length: 9 }, (_, i) => rosterRow(`worker-${i + 1}`))
+    stubServer({
+      keepers: () => [
+        { ...rosterRow('alpha'), attention: { state: 'blocked', summary: 'token expired' } } as unknown as ReturnType<typeof rosterRow>,
+        ...tenKeepers,
+      ],
+      tasks: () => [
+        { id: 't-alpha', title: '인증 갱신 점검', status: 'InProgress', priority: 2, assignee: 'alpha', goal_id: null },
+        ...tenKeepers.map((k, i) => ({
+          id: `t-${i + 1}`,
+          title: i === 8 ? '특수 검색 대상' : `일반 작업 ${i + 1}`,
+          status: 'InProgress',
+          priority: 2,
+          assignee: k.name,
+          goal_id: null,
+        })),
+      ],
+      patchbay: () => patchbayResponse([
+        relayPatch('handoff', {
+          name: '리뷰 넘겨주기',
+          stages: [[['domain:tasks', 'TASKS']], [['keeper:alpha', 'KEEPER']]],
+          cables: [{ from: TASKS_TO_KEEPER[0], to: 'keeper:alpha.in.inbox', route: [0, 1] }],
+        }),
+        relayPatch('night', { name: '야간 백업', enabled: false }),
+      ]),
+    })
+    await mount()
+    await waitFor(() => {
+      expect(q('lanes-filter-input')).not.toBeNull()
+      expect(q('lanes-flow-handoff')).not.toBeNull()
+    })
+    const input = q('lanes-filter-input') as HTMLInputElement
+    expect(q('lanes-filter-count')?.textContent).toBe('Keeper 10 · 흐름 2')
+    // Collapsed by default to 8 Keeper cards.
+    expect(container.querySelectorAll('.ln-spot-card')).toHaveLength(8)
+
+    // IME composing `/` does not steal focus.
+    const imeSlash = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true, isComposing: true })
+    window.dispatchEvent(imeSlash)
+    expect(imeSlash.defaultPrevented).toBe(false)
+    expect(document.activeElement).not.toBe(input)
+
+    // Open modal dialog blocks `/`.
+    const modal = document.createElement('div')
+    modal.setAttribute('role', 'dialog')
+    modal.setAttribute('aria-modal', 'true')
+    document.body.appendChild(modal)
+    const modalSlash = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true })
+    window.dispatchEvent(modalSlash)
+    expect(modalSlash.defaultPrevented).toBe(false)
+    expect(document.activeElement).not.toBe(input)
+    modal.remove()
+
+    // Unmodified `/` focuses and selects the filter input.
+    const slash = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true })
+    window.dispatchEvent(slash)
+    expect(slash.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(input)
+
+    // `/` while already inside an editable control is ignored.
+    const innerSlash = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true })
+    input.dispatchEvent(innerSlash)
+    expect(innerSlash.defaultPrevented).toBe(false)
+
+    // Filtering bypasses the 8-card collapse and finds the 10th Keeper by taskSummaryText.
+    await act(async () => {
+      fireEvent.input(input, { target: { value: '특수 검색' } })
+    })
+    expect(q('lanes-spotlight-card-worker-9')).not.toBeNull()
+    expect(container.querySelectorAll('.ln-spot-card')).toHaveLength(1)
+    expect(q('lanes-spotlight-toggle')).toBeNull()
+    expect(q('lanes-flows-no-match')?.textContent).toBe('조건에 맞는 흐름이 없습니다.')
+    expect(q('lanes-filter-count')?.textContent).toBe('Keeper 1 / 10 · 흐름 0 / 2')
+
+    // Filtering by station name keeps the matching enabled flow row; no Keeper matches -> honest copy.
+    await act(async () => {
+      fireEvent.input(input, { target: { value: 'no-such-item-xyz' } })
+    })
+    expect(q('lanes-keepers-no-match')?.textContent).toBe('조건에 맞는 Keeper가 없습니다.')
+    expect(q('lanes-flows-no-match')?.textContent).toBe('조건에 맞는 흐름이 없습니다.')
+
+    // Filtering for a switched-off patch auto-opens the off fold.
+    await act(async () => {
+      fireEvent.input(input, { target: { value: '야간 백업' } })
+    })
+    expect(q('lanes-flows-off')?.hasAttribute('open')).toBe(true)
+    expect(q('lanes-flow-night')).not.toBeNull()
+    expect(q('lanes-filter-count')?.textContent).toBe('Keeper 0 / 10 · 흐름 1 / 2')
+
+    // Escape clears the query and blurs the input.
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Escape' })
+    })
+    expect(input.value).toBe('')
+    expect(document.activeElement).not.toBe(input)
+    expect(container.querySelectorAll('.ln-spot-card')).toHaveLength(8)
+  })
+
+  it('traverses Keeper cards and active Flow rows with IME-safe KeyJ/KeyK + Enter and handles nested card/button clicks', async () => {
+    stubServer({
+      keepers: () => [
+        { ...rosterRow('alpha'), attention: { state: 'blocked', summary: 'auth expired' } } as unknown as ReturnType<typeof rosterRow>,
+      ],
+      tasks: () => [
+        { id: 't-1', title: '오류 확인', status: 'InProgress', priority: 2, assignee: 'alpha', goal_id: null },
+      ],
+      patchbay: () => patchbayResponse([
+        relayPatch('handoff', {
+          name: '리뷰 흐름',
+          stages: [[['domain:tasks', 'TASKS']], [['keeper:alpha', 'KEEPER']]],
+          cables: [{ from: TASKS_TO_KEEPER[0], to: 'keeper:alpha.in.inbox', route: [0, 1] }],
+        }),
+      ]),
+    })
+    await mount()
+    await waitFor(() => {
+      expect(q('lanes-spotlight-card-alpha')).not.toBeNull()
+      expect(q('lanes-flow-handoff')).not.toBeNull()
+    })
+
+    // IME KeyJ is ignored.
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyJ', key: 'ㅓ', bubbles: true, cancelable: true, isComposing: true }))
+    })
+    expect(container.querySelector('[data-kbd-cursor="true"]')).toBeNull()
+
+    // KeyJ inside a tablist is ignored.
+    const tablist = document.createElement('div')
+    tablist.setAttribute('role', 'tablist')
+    const tab = document.createElement('button')
+    tab.setAttribute('role', 'tab')
+    tablist.appendChild(tab)
+    document.body.appendChild(tablist)
+    await act(async () => {
+      tab.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyJ', key: 'j', bubbles: true, cancelable: true }))
+    })
+    expect(container.querySelector('[data-kbd-cursor="true"]')).toBeNull()
+    tablist.remove()
+
+    // KeyJ moves to Keeper card; KeyJ again moves to Flow row; KeyK steps back to Keeper card.
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyJ', key: 'ㅓ', bubbles: true, cancelable: true }))
+    })
+    expect(q('lanes-spotlight-card-alpha')?.getAttribute('data-kbd-cursor')).toBe('true')
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyJ', key: 'j', bubbles: true, cancelable: true }))
+    })
+    expect(q('lanes-flow-handoff')?.getAttribute('data-kbd-cursor')).toBe('true')
+
+    // Pressing Enter while focused on a nested interactive button does NOT trigger row navigation.
+    const faultBtn = q('lanes-spotlight-fault-alpha') as HTMLButtonElement
+    await act(async () => {
+      faultBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    })
+    expect(currentRoute.value.path).toBe(ROUTE.lanes)
+
+    // Clicking nested `!` fault button opens Pulse instead of Keeper chat.
+    await act(async () => {
+      fireEvent.click(faultBtn)
+    })
+    expect(currentRoute.value.path).toBe(ROUTE.pulse)
+
+    // Return to Lanes and click Keeper card body -> opens Keeper chat.
+    await act(async () => { navigate(ROUTE.lanes) })
+    await waitFor(() => expect(q('lanes-spotlight-card-alpha')).not.toBeNull())
+    await act(async () => {
+      fireEvent.click(q('lanes-spotlight-card-alpha')!.querySelector('.ln-spot-name')!)
+    })
+    expect(currentRoute.value.path).toBe(keeperPath('alpha', 'chat'))
+
+    // Return to Lanes, press KeyJ (Keeper) -> KeyJ (Flow) -> Enter -> opens patchbay with patch id.
+    await act(async () => { navigate(ROUTE.lanes) })
+    await waitFor(() => expect(q('lanes-flow-handoff')).not.toBeNull())
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyJ', key: 'j', bubbles: true, cancelable: true }))
+    })
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyJ', key: 'j', bubbles: true, cancelable: true }))
+    })
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    })
+    expect(currentRoute.value.path).toBe(ROUTE.lanes)
+    expect(currentRoute.value.query).toEqual({ view: 'patchbay', patch: 'handoff' })
+  })
+
+  it('uses formal SPEC.md §7.5 endings for Lanes empty and error copy', async () => {
+    stubServer({ patchbay: () => patchbayResponse([]) })
+    await mount()
+    await waitFor(() => {
+      expect(q('lanes-keepers-quiet')?.textContent).toBe('현재 실행 중이거나 작업을 맡은 Keeper가 없습니다.')
+      expect(q('lanes-flows-empty')?.textContent).toContain('저장된 패치가 없습니다.')
+    })
+    expect(container.textContent).not.toMatch(/없어요|못했어요|보여요|내용이에요/)
   })
 })

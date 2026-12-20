@@ -1,7 +1,7 @@
 // The Add-ons tab reads the Add-ons' questions again on the `installation_asks` notice (RFC #60285 §3.4),
 // and only them: the rack itself is not read again. A Gate queue notice reads nothing.
 
-import { act, cleanup, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
 import * as observer from '../../core/observer'
@@ -63,7 +63,7 @@ describe('the Add-on questions read', () => {
           coverage: [],
         }))
       }
-      if (url.startsWith('/api/v1/lane-addons/subscriptions')) return jsonRes({ revision: 'e'.repeat(64), subscriptions: [] })
+      if (url.startsWith('/api/v1/lane-addons/subscriptions')) return jsonRes({ revision: 'e'.repeat(64), source_revision: null, subscriptions: [] })
       if (url.startsWith('/api/v1/dashboard/browser-lane/clients')) return jsonRes({ ok: false, error: 'not attached' }, 503)
       return jsonRes({})
     }) as typeof fetch
@@ -88,5 +88,130 @@ describe('the Add-on questions read', () => {
     await settle()
     expect(asksReads).toBe(asksBefore + 1)
     expect(rackReads).toBe(rackBefore)
+  })
+
+  it('supports / focus, rack filtering, Escape clear, and IME-safe KeyJ/KeyK module stepping', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/lane-addons/asks')) return jsonRes({ asks: [] })
+      if (url.startsWith('/api/v1/lane-addons/subscriptions')) return jsonRes({ revision: 'e'.repeat(64), source_revision: null, subscriptions: [] })
+      if (url.startsWith('/api/v1/dashboard/browser-lane/clients')) return jsonRes({ ok: false, error: 'not attached' }, 503)
+      if (isLaneAddonsRelayUrl(url)) {
+        return jsonRes(laneAddonsRelayData({
+          configuration: {
+            directory: '/ws/.masc/lane-addons',
+            complete: true,
+            issues: [],
+            declarations: [
+              {
+                id: 'docs-lane',
+                source_path: '/ws/.masc/lane-addons/docs-lane.toml',
+                enabled: true,
+                instance_id: 'inst-docs',
+                source_revision: 'src-docs',
+                desired_revision: 'rev-docs',
+                application: { kind: 'applied', instance_id: 'inst-docs' },
+                title: 'Docs Reader',
+                ui_category: 'analysis',
+              },
+              {
+                id: 'music-lane',
+                source_path: '/ws/.masc/lane-addons/music-lane.toml',
+                enabled: true,
+                instance_id: 'inst-music',
+                source_revision: 'src-music',
+                desired_revision: 'rev-music',
+                application: { kind: 'applied', instance_id: 'inst-music' },
+                title: 'Music Studio',
+                ui_category: 'analysis',
+              },
+            ],
+          },
+          instances: [
+            {
+              instance_id: 'inst-docs',
+              addon_id: 'docs-lane',
+              title: 'Docs Reader',
+              revision: 'r1',
+              incarnation: 'i1',
+              run_id: 'alpha-run',
+              runtime_presence: 'live',
+              phase: { kind: 'attached' },
+              observation_seq: 1,
+              rows_count: 2,
+              action_schema: null,
+              configuration: { id: 'docs-lane', source_path: '/ws/.masc/lane-addons/docs-lane.toml', revision: 'rev-docs' },
+              binding: { sources: [] },
+              visibility: { kind: 'shared' },
+              package: { outputs: {}, exported_tools: [], contributions: ['observe'], refresh_policy: 'every_hint', model_access: 'disabled' },
+            },
+            {
+              instance_id: 'inst-music',
+              addon_id: 'music-lane',
+              title: 'Music Studio',
+              revision: 'r1',
+              incarnation: 'i1',
+              run_id: 'beta-run',
+              runtime_presence: 'live',
+              phase: { kind: 'attached' },
+              observation_seq: 2,
+              rows_count: 5,
+              action_schema: null,
+              configuration: { id: 'music-lane', source_path: '/ws/.masc/lane-addons/music-lane.toml', revision: 'rev-music' },
+              binding: { sources: [] },
+              visibility: { kind: 'shared' },
+              package: { outputs: {}, exported_tools: [], contributions: ['observe'], refresh_policy: 'every_hint', model_access: 'disabled' },
+            },
+          ],
+          rows: [],
+          coverage: [],
+        }))
+      }
+      return jsonRes({})
+    }) as typeof fetch
+
+    const view = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const input = await view.findByTestId('addon-filter-input') as HTMLInputElement
+    expect(view.getByTestId('addon-filter-count').textContent).toBe('2개')
+
+    // `/` focuses the Add-on filter input.
+    const slash = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true })
+    window.dispatchEvent(slash)
+    expect(slash.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(input)
+
+    // Filter down to a single module.
+    await act(async () => {
+      fireEvent.input(input, { target: { value: 'beta-run' } })
+    })
+    expect(view.getByTestId('addon-filter-count').textContent).toBe('1 / 2')
+    expect(view.container.querySelectorAll('.rack-module')).toHaveLength(1)
+    expect(view.container.querySelector('[data-module-id="music-lane"]')).not.toBeNull()
+
+    // Non-matching query displays formal empty-match copy.
+    await act(async () => {
+      fireEvent.input(input, { target: { value: 'does-not-exist' } })
+    })
+    expect(view.getByTestId('addon-rack-no-match').textContent).toBe('조건에 맞는 모듈이 없습니다.')
+
+    // Escape clears and blurs.
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Escape' })
+    })
+    expect(input.value).toBe('')
+    expect(document.activeElement).not.toBe(input)
+    expect(view.container.querySelectorAll('.rack-module')).toHaveLength(2)
+
+    // KeyJ / KeyK steps across visible rack modules using event.code (IME-safe).
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyJ', key: 'ㅓ', bubbles: true, cancelable: true }))
+    })
+    expect(view.container.querySelector('[data-module-id="music-lane"]')?.getAttribute('aria-pressed')).toBe('true')
+    expect(view.container.querySelector('[data-module-id="music-lane"]')?.getAttribute('data-kbd-cursor')).toBe('true')
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyK', key: 'ㅏ', bubbles: true, cancelable: true }))
+    })
+    expect(view.container.querySelector('[data-module-id="docs-lane"]')?.getAttribute('aria-pressed')).toBe('true')
   })
 })

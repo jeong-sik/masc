@@ -10396,8 +10396,8 @@ let test_sandbox_fleet_denial_clears_selected_rows () =
     }
   in
   let authorized =
-    reply (reply m (Msg.Reply_sandboxes (Ok (Some fleet))))
-      (Msg.Reply_keeper_sandbox { keeper = "alpha"; result = Ok detail })
+    reply (reply m (Msg.Reply_sandboxes (Ok (Wire_infra.Sandboxes_fleet_ready fleet))))
+      (Msg.Reply_keeper_sandbox { keeper = "alpha"; result = Ok (Wire_infra.Keeper_sandbox_found detail) })
   in
   let named_denied =
     reply authorized
@@ -10545,9 +10545,9 @@ let test_sandbox_infra_probe_reads_selected_detail_with_fleet () =
   let reply ~now (m : Model.t) reply =
     Update.step ~now m (Msg.Http_reply { epoch = m.epoch; reply })
   in
-  let settled_fleet = Msg.Reply_sandboxes (Ok (Some fleet)) in
+  let settled_fleet = Msg.Reply_sandboxes (Ok (Wire_infra.Sandboxes_fleet_ready fleet)) in
   let settled_detail =
-    Msg.Reply_keeper_sandbox { keeper = "alpha"; result = Ok detail }
+    Msg.Reply_keeper_sandbox { keeper = "alpha"; result = Ok (Wire_infra.Keeper_sandbox_found detail) }
   in
   let fleet_error status =
     Msg.Reply_sandboxes (Error (Msg.Http_error { status; body = ""; api_error = None }))
@@ -10620,7 +10620,7 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
           (List.map (fun name -> (name, Wire_fleet.Profile_docker)) names)
         ~tool_series_totals:None base.infra
     in
-    Msg.Reply_sandboxes (Ok (Observed.to_option roster.sandboxes))
+    Msg.Reply_sandboxes (Ok (Wire_infra.Sandboxes_fleet_ready (Option.get (Observed.to_option roster.sandboxes))))
   in
   let reply ~now (m : Model.t) names =
     Update.step ~now m (Msg.Http_reply { epoch = m.epoch; reply = reply_for names })

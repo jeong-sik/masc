@@ -3015,6 +3015,51 @@ let settle_sandbox_after_late_reply ~req ~current_response (model : Model.t) =
     | Ui_bus.Stream_event _ | Ui_bus.Stream_gap _ -> m)
     { model with epoch = current } (Ui_bus.drain bus)
 
+let sandbox_outcome ~requested ~returned typename =
+  let model = Model.initial ~auth_session:Rbac.admin_session () in
+  let now = Clock.Mono.zero in
+  let infra = Infra_store.request_keeper_sandbox ~now ~keeper:requested model.infra in
+  let body =
+    `Assoc [
+      "data", `Assoc [
+        "keeperSandbox", `Assoc [
+          "__typename", `String typename;
+          "keeper", `String returned;
+          "message", `String "fixture";
+        ];
+      ];
+    ]
+  in
+  let settled =
+    settle_sandbox_after_late_reply ~req:(Cmd.Get_keeper_sandbox { keeper = requested })
+      ~current_response:(200, body) { model with infra }
+  in
+  let read = Infra_store.keeper_sandbox_read_for ~keeper:requested settled.infra in
+  Alcotest.(check bool) "request settled" true (Option.is_none read.requested_at);
+  read.observation
+
+let test_keeper_sandbox_typed_outcomes () =
+  let read = sandbox_outcome ~requested:"alpha" ~returned:"alpha" in
+  Alcotest.(check bool) "Pending leaves the first observation open for a retry"
+    true (read "KeeperSandboxPending" = Observed.unreported);
+  Alcotest.(check bool) "NotFound confirms absence until invalidated"
+    true (read "KeeperSandboxNotFound" = Observed.absent);
+  List.iter
+    (fun (typename, retryable) ->
+      match read typename with
+      | Observed.Failed failure ->
+          Alcotest.(check bool) typename retryable failure.retryable
+      | Observed.Value _ | Observed.Loading _ | Observed.Unreported | Observed.Absent ->
+          Alcotest.failf "%s did not report its failure" typename)
+    [ "KeeperSandboxInvalidName", false; "KeeperSandboxUnavailable", true ];
+  List.iter
+    (fun typename ->
+      match sandbox_outcome ~requested:"alpha" ~returned:"beta" typename with
+      | Observed.Failed _ -> ()
+      | Observed.Value _ | Observed.Loading _ | Observed.Unreported | Observed.Absent ->
+          Alcotest.failf "%s settled another Keeper's observation" typename)
+    [ "KeeperSandboxPending"; "KeeperSandboxNotFound" ]
+
 let test_keeper_sandbox_current_epoch_survives_late_reply () =
   let keeper = "alpha" and model = Model.initial ~auth_session:Rbac.admin_session () in
   let pending = { model with infra = Infra_store.request_keeper_sandbox ~now:Clock.Mono.zero ~keeper model.infra } in
@@ -5907,6 +5952,8 @@ let () =
             `Quick test_tool_series_readers_each_receive_the_latest_reply;
           Alcotest.test_case "Planning keeps ordered Goal and Task receipts across refreshes"
             `Quick test_planning_retains_completed_tasks_across_refresh;
+          Alcotest.test_case "Keeper sandbox GraphQL outcomes survive the command boundary"
+            `Quick test_keeper_sandbox_typed_outcomes;
           Alcotest.test_case "a Keeper sandbox reply survives a late previous workspace reply"
             `Quick test_keeper_sandbox_current_epoch_survives_late_reply;
           Alcotest.test_case "a current Fleet sandbox denial survives a late previous workspace reply"

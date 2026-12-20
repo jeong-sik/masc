@@ -3498,6 +3498,21 @@ let test_round2_wire_regressions () =
         }
       }|}
   in
+  let rec change_keeper path json =
+    match path with
+    | [] -> `String "different-keeper"
+    | field :: tail ->
+        let fields = Yojson.Safe.Util.to_assoc json in
+        let changed = change_keeper tail (List.assoc field fields) in
+        `Assoc ((field, changed) :: List.remove_assoc field fields)
+  in
+  List.iter
+    (fun path ->
+      let mismatch = change_keeper ("data" :: "keeperSandbox" :: path) live_ssh_keeper_json in
+      match Wire_infra.decode_keeper_sandbox_read ~observed_at:t0 mismatch with
+      | Error _ -> ()
+      | Ok _ -> Alcotest.fail "a cross-Keeper SSH result must not be attached")
+    [ [ "keeper" ]; [ "sandbox"; "keeper" ]; [ "sandbox"; "session"; "keeper" ] ];
   let ssh_resp =
     expect_ok "live remote_ssh keeper sandbox"
       (Wire_infra.decode_keeper_sandbox ~observed_at:t0 live_ssh_keeper_json)

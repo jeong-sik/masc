@@ -41,13 +41,21 @@ let finish_fleet_sandboxes infra (m : Model.t) =
 let on_infra f (m : Model.t) = { m with infra = f m.infra }
 
 let sandboxes ~now
-    (result : (Wire_infra.sandboxes_snapshot option, Msg.http_error) result)
+    (result : (Wire_infra.sandboxes_fleet_read, Msg.http_error) result)
     (m : Model.t) =
   match result with
-  | Ok None ->
+  | Ok Wire_infra.Sandboxes_fleet_pending ->
       let sandboxes = Observed.settle Observed.answer_not_ready m.infra.sandboxes in
       { m with infra = { m.infra with sandboxes } }, []
-  | Ok (Some sb) ->
+  | Ok (Wire_infra.Sandboxes_fleet_unavailable { message }) ->
+      Update_reply_failure.rejected_read ~now ~source:(Health.Source_sandbox "fleet")
+        ~summary:(Say.make ~ko:"샌드박스 목록 조회 실패" ~en:"Sandbox inventory unavailable")
+        ~retryable:true
+        ~fail:(fun failure ->
+          on_infra (fun (x : Infra_store.t) ->
+            { x with sandboxes = Observed.settle (Observed.answer_failed failure) x.sandboxes }))
+        message m
+  | Ok (Wire_infra.Sandboxes_fleet_ready sb) ->
       finish_fleet_sandboxes (Infra_store.apply_sandboxes ~observed_at:now sb m.infra) m
   | Error err -> (
       match err with
@@ -69,37 +77,55 @@ let sandboxes ~now
 
 let keeper_sandbox ~now
     ~(keeper : string)
-    (result : (Wire_infra.keeper_sandbox_response, Msg.http_error) result)
+    (result : (Wire_infra.keeper_sandbox_read, Msg.http_error) result)
     (m : Model.t) =
   let read = Infra_store.keeper_sandbox_read_for ~keeper m.infra in
+  let set ?(retain_detail = false) observation =
+    on_infra (Infra_store.set_keeper_sandbox ~keeper ~retain_detail observation)
+  in
+  let pending () =
+    let observation = Observed.settle Observed.answer_not_ready read.observation in
+    set ~retain_detail:true observation m, []
+  in
+  let missing () = set Observed.absent m, [] in
+  let failed err =
+    Update_reply_failure.read_err_reply ~now
+      ~fail:(fun { settle_failed_read } ->
+        set ~retain_detail:(sandbox_read_can_retain err)
+          (settle_failed_read Observed.unreported))
+      ~source:(Health.Source_sandbox keeper) ~ko:"키퍼 샌드박스 조회"
+      ~en:"Keeper sandbox fetch" err m
+  in
+  let rejected ~retryable message =
+    Update_reply_failure.rejected_read ~now ~source:(Health.Source_sandbox keeper)
+      ~summary:(Say.make ~ko:"키퍼 샌드박스 조회 실패" ~en:"Keeper sandbox unavailable")
+      ~retryable
+      ~fail:(fun failure ->
+        set ~retain_detail:retryable
+          (Observed.settle (Observed.answer_failed failure) Observed.unreported))
+      message m
+  in
   let settled, cmds =
     match result with
-    | Ok ks ->
-        let infra =
-          Infra_store.set_keeper_sandbox ~keeper
-            (Observed.settle
-               (Observed.answer ~observed_at:now ks)
-               (Infra_store.keeper_sandbox_for ~keeper m.infra))
-            m.infra
-        in
-        ({ m with infra }, [])
+    | Ok (Wire_infra.Keeper_sandbox_found { keeper = owner; _ }
+        | Wire_infra.Keeper_sandbox_pending { keeper = owner; _ }
+        | Wire_infra.Keeper_sandbox_not_found { keeper = owner; _ }
+        | Wire_infra.Keeper_sandbox_invalid_name { keeper = owner; _ })
+      when not (String.equal owner keeper) ->
+        failed (Msg.Decode_error "sandbox telemetry belongs to another Keeper")
+    | Ok (Wire_infra.Keeper_sandbox_found ks) ->
+        set (Observed.settle (Observed.answer ~observed_at:now ks) read.observation) m, []
+    | Ok (Wire_infra.Keeper_sandbox_pending _) -> pending ()
+    | Ok (Wire_infra.Keeper_sandbox_not_found _) -> missing ()
+    | Ok (Wire_infra.Keeper_sandbox_invalid_name { message; _ }) ->
+        rejected ~retryable:false message
+    | Ok (Wire_infra.Keeper_sandbox_unavailable { message }) ->
+        rejected ~retryable:true message
     | Error err when sandbox_error_matches ~status:503 ~code:Wire_common.Sandbox_probe_pending err ->
-        let pending = Observed.settle Observed.answer_not_ready read.observation in
-        { m with infra = Infra_store.set_keeper_sandbox ~keeper ~retain_detail:true pending m.infra }, []
-    | Error err ->
-        if sandbox_error_matches ~status:404 ~code:Wire_common.Sandbox_telemetry_missing err then
-          let infra = Infra_store.set_keeper_sandbox ~keeper Observed.absent m.infra in
-          ({ m with infra }, [])
-        else
-          Update_reply_failure.read_err_reply ~now
-            ~fail:
-              (fun { settle_failed_read } ->
-                (on_infra (fun x ->
-                   Infra_store.set_keeper_sandbox ~keeper
-                     ~retain_detail:(sandbox_read_can_retain err)
-                     (settle_failed_read Observed.unreported) x)))
-            ~source:(Health.Source_sandbox keeper) ~ko:"키퍼 샌드박스 조회"
-            ~en:"Keeper sandbox fetch" err m
+        pending ()
+    | Error err when sandbox_error_matches ~status:404 ~code:Wire_common.Sandbox_telemetry_missing err ->
+        missing ()
+    | Error err -> failed err
   in
   let followup =
     if read.invalidated_during_read && Epoch.equal m.epoch settled.epoch then

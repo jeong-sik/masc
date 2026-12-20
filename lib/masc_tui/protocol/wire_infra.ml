@@ -386,6 +386,12 @@ type keeper_sandbox_detail =
   | Sandbox_ssh_unbound of ssh_unbound_keeper
   | Sandbox_docker of docker_keeper
 
+let sandbox_keeper = function
+  | Sandbox_microvm g -> g.keeper
+  | Sandbox_ssh_keeper { session; _ } -> session.keeper
+  | Sandbox_ssh_unbound u -> u.keeper
+  | Sandbox_docker d -> d.keeper
+
 type keeper_sandbox_response = {
   keeper : string;
   probe_state : probe_freshness option;
@@ -960,7 +966,11 @@ let decode_keeper_sandbox_read ~observed_at json =
             let* decoded = Sandbox.decode_microvm_guest ~at:"sandbox" ~observed_at g in
             Ok (Sandbox_microvm decoded)
         | Sandboxes_graphql_t.SandboxSshBoundKeeper b ->
-            let* _ = sb_nonblank ~field:"sandbox.keeper" b.sbk_keeper in
+            let* owner = sb_nonblank ~field:"sandbox.keeper" b.sbk_keeper in
+            let* () =
+              if String.equal owner keeper then Ok ()
+              else Error "SSH assignment belongs to another Keeper"
+            in
             let* _ = sb_nonblank ~field:"sandbox.backend" b.sbk_backend in
             let* pool = Sandbox.decode_ssh_pool ~at:"pool" ~observed_at b.pool in
             let* session =
@@ -974,7 +984,9 @@ let decode_keeper_sandbox_read ~observed_at json =
             let* decoded = Sandbox.decode_docker_keeper ~at:"sandbox" ~observed_at d in
             Ok (Sandbox_docker decoded)
       in
-      Ok (Keeper_sandbox_found { keeper; probe_state; sandbox })
+      if String.equal (sandbox_keeper sandbox) keeper then
+        Ok (Keeper_sandbox_found { keeper; probe_state; sandbox })
+      else Error "sandbox detail belongs to another Keeper"
 
 let decode_keeper_sandbox ~observed_at json =
   match decode_keeper_sandbox_read ~observed_at json with

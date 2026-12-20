@@ -500,10 +500,10 @@ type http_reply =
     }
   | Reply_mcp_clients of (Wire_runtime.mcp_clients_snapshot, http_error) result
   (* Infra *)
-  | Reply_sandboxes of (Wire_infra.sandboxes_snapshot option, http_error) result
+  | Reply_sandboxes of (Wire_infra.sandboxes_fleet_read, http_error) result
   | Reply_keeper_sandbox of {
       keeper : string;
-      result : (Wire_infra.keeper_sandbox_response, http_error) result;
+      result : (Wire_infra.keeper_sandbox_read, http_error) result;
     }
   | Reply_repositories of (Wire_infra.repository list, http_error) result
   | Reply_repository_pulls of

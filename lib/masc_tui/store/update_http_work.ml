@@ -100,16 +100,11 @@ let verifications ~now
       else
         match coverage.backlog_issue with
         | Some (Backlog_unreadable raw) ->
-            let reason = Chat_transcript.scrub_secrets_in_text raw in
-            let failure = Observed.failure ~reason ~retryable:true ~at:now in
-            let work = Work_store.fail_verifications ~coverage failure m.work in
-            let incidents, _ =
-              Incidents.push ~occurred_at_unix:m.freshness.last_wall_unix
-                ~source:Health.Source_client_http
-                ~summary:(Say.make ~ko:"검증 대기열 읽기 실패" ~en:"Verification backlog read failed")
-                ~detail:reason ~status:Health.Resolved m.incidents
-            in
-            ({ m with work; incidents }, [])
+            Update_reply_failure.rejected_read ~now ~source:Health.Source_client_http
+              ~summary:(Say.make ~ko:"검증 대기열 읽기 실패" ~en:"Verification backlog read failed")
+              ~retryable:true
+              ~fail:(fun failure -> on_work (Work_store.fail_verifications ~coverage failure))
+              raw m
         | Some (Backlog_recovered _) | None ->
             ( { m with work = Work_store.apply_verifications ~coverage ~observed_at:now requests m.work }
               |> Model.sync_effective_scorecard ~now

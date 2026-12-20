@@ -45,11 +45,12 @@ def changed_module(path):
 
 
 def select_suites(repo_root, changed_paths):
+    # Match module names directly in suite sources without walking dependencies.
     changed = set(changed_paths)
     modules = {
         changed_module(path)
         for path in changed
-        if path.parts[0] in {"lib", "packages", "tools"}
+        if path.parts[0] in {"bin", "lib", "packages", "test", "tools"}
         and path.suffix in {".ml", ".mli"}
     }
     if not modules and not any(path.suffix in {".ml", ".mli"} for path in changed):

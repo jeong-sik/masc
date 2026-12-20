@@ -49,6 +49,30 @@ let _ = {tag|Keeper_invocation_contract|tag}
             })
             self.assertEqual(select_suites(root, [Path("README.md")]), {})
 
+    def test_selects_direct_users_of_test_support_and_bin_modules(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tests = root / "test"
+            tests.mkdir()
+            (tests / "dune").write_text(
+                "(tests (names test_fixture_user test_cli_user test_unrelated))\n",
+                encoding="utf-8",
+            )
+            sources = {
+                "test_fixture_user": "let _ = Fixture_support.value",
+                "test_cli_user": "let _ = Cli_support.value",
+                "test_unrelated": "let () = ()",
+            }
+            for name, source in sources.items():
+                (tests / f"{name}.ml").write_text(source, encoding="utf-8")
+
+            for path, suite, module in (
+                ("test/helpers/fixture_support.ml", "test_fixture_user", "Fixture_support"),
+                ("bin/cli_support.mli", "test_cli_user", "Cli_support"),
+            ):
+                with self.subTest(path=path):
+                    self.assertEqual(select_suites(root, [Path(path)]), {suite: [module]})
+
 
 if __name__ == "__main__":
     unittest.main()

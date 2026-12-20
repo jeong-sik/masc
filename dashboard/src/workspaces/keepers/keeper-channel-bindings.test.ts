@@ -140,7 +140,7 @@ function renderRoster(items: readonly KeeperRosterItem[]) {
 }
 
 function chipsOf(root: Element | null): readonly (readonly [string | null, string | null, string | null])[] {
-  return [...(root?.querySelectorAll('.kp-channel-chip') ?? [])].map((chip) => [
+  return [...(root?.querySelectorAll('.kp-channel-mark') ?? [])].map((chip) => [
     chip.getAttribute('data-connector'),
     chip.getAttribute('data-connection'),
     chip.getAttribute('title'),
@@ -234,7 +234,7 @@ describe('Keeper channel bindings', () => {
     await primeBindings([FLEET[0], FLEET[1]])
     const view = renderRoster([keeper('alpha'), keeper('beta')])
     const services_of = (name: string) =>
-      [...(view.container.querySelectorAll(`[data-keeper="${name}"] .kp-identity-chip`))].map((chip) => chip.getAttribute('data-provider'))
+      [...(view.container.querySelectorAll(`[data-keeper="${name}"] .kp-identity-mark`))].map((chip) => chip.getAttribute('data-provider'))
     const folded = (name: string) => view.container.querySelector(`[data-keeper="${name}"] .kp-identity-more`)?.textContent?.trim()
 
     // The narrow row places the marks as one box, so both strips sit in it, channels first.

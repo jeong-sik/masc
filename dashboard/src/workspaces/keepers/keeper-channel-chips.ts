@@ -50,7 +50,7 @@ export function KeeperChannelChips({ channels, size = 'sm' }: KeeperChannelChips
       ${channels.map((channel) => html`
         <span
           key=${channel.connectorId}
-          className="kp-channel-chip"
+          className="kp-channel-mark"
           data-connector=${channel.connectorId}
           data-connection=${channel.connection}
           title=${keeperChannelSays(channel)}

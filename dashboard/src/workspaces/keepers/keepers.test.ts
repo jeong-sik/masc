@@ -7677,6 +7677,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(pills).toHaveLength(2)
       expect(pills[0]!.textContent?.trim()).toBe('Cache 85%')
       expect(pills[0]!.getAttribute('aria-label')).toContain('85%')
+      expect(pills[0]!.querySelector('.kp-pill')?.getAttribute('data-tone')).toBe('ok')
       expect(pills[1]!.textContent?.trim()).toBe('Cache 60% · 턴')
     })
 

@@ -4135,9 +4135,8 @@ function KeeperChatView(props: KeeperChatTabProps) {
                             ${blockPrefs.cacheHit === 'shown' && turnCacheHit && html`
                               <button
                                 type="button"
-                                className="kp-pill kp-turn-cache-pill"
+                                className="kp-turn-cache-trigger"
                                 data-testid="chat-turn-cache-hit"
-                                data-tone=${turnCacheHitPillTone(turnCacheHit.hitPct)}
                                 title=${formatTurnCacheHitTooltip(turnCacheHit)}
                                 aria-label=${`${formatTurnCacheHitTooltip(turnCacheHit)} — 클릭하여 Debug Context에서 이 턴의 캐시 상세 보기`}
                                 onClick=${() => {
@@ -4145,7 +4144,9 @@ function KeeperChatView(props: KeeperChatTabProps) {
                                   else setCompanionOpen(true)
                                 }}
                               >
-                                ${formatTurnCacheHitChipLabel(turnCacheHit)}
+                                <span className="kp-pill" data-tone=${turnCacheHitPillTone(turnCacheHit.hitPct)}>
+                                  ${formatTurnCacheHitChipLabel(turnCacheHit)}
+                                </span>
                               </button>
                             `}
                             ${surfaceLabel && html`

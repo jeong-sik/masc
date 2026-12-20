@@ -46,7 +46,7 @@ export function KeeperIdentityChips({ connections, slots, size = 'sm' }: KeeperI
       ${shown.map((connection) => html`
         <span
           key=${connection.providerId}
-          className="kp-identity-chip"
+          className="kp-identity-mark"
           data-provider=${connection.providerId}
           data-state=${connection.state.kind}
           title=${identityConnectionSays(connection)}

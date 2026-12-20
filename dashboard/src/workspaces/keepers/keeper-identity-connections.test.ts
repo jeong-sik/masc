@@ -106,7 +106,7 @@ function renderRoster(items: readonly KeeperRosterItem[]) {
 }
 
 function chipsOf(root: Element | null): readonly (readonly [string | null, string | null, string | null])[] {
-  return [...(root?.querySelectorAll('.kp-identity-chip') ?? [])].map((chip) => [
+  return [...(root?.querySelectorAll('.kp-identity-mark') ?? [])].map((chip) => [
     chip.getAttribute('data-provider'),
     chip.getAttribute('data-state'),
     chip.getAttribute('title'),

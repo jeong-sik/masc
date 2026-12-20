@@ -1274,23 +1274,26 @@
   color: var(--fg-3);
 }
 
-.kp-turn-cache-pill {
+/* The cache chip opens the turn's cache detail. The button around it keeps the hit area a phone
+   needs (44px) without drawing it; the chip inside is a plain .kp-pill. */
+.kp-turn-cache-trigger {
   appearance: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
   cursor: pointer;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
 }
 
-.kp-turn-cache-pill:hover {
+.kp-turn-cache-trigger:hover .kp-pill {
   background-image: linear-gradient(var(--white-8), var(--white-8));
 }
 
-.kp-turn-cache-pill:focus-visible {
+.kp-turn-cache-trigger:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 
-.ap-shell[data-mobile="true"] .kp-turn-cache-pill {
+.ap-shell[data-mobile="true"] .kp-turn-cache-trigger {
   min-height: 44px;
   touch-action: manipulation;
 }
@@ -2037,20 +2040,8 @@ details[open] > .kp-sub-summary::before {
   color: var(--fg-2);
 }
 
-.kp-queue-next-tag {
+.kp-queue-next {
   margin-right: var(--sp-1);
-  color: var(--brass-1);
-  font-weight: 600;
-}
-
-.kp-queue-more-badge {
-  flex-shrink: 0;
-  padding: 0 var(--sp-1);
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--line-1);
-  background: var(--bg-2);
-  color: var(--fg-3);
-  font-size: var(--fs-10);
 }
 
 .kp-queue-header-right {
@@ -2058,17 +2049,6 @@ details[open] > .kp-sub-summary::before {
   align-items: center;
   gap: var(--sp-2);
   flex-shrink: 0;
-}
-
-.kp-queue-meta-pill {
-  padding: var(--sp-0) var(--sp-2);
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--line-1);
-  background: var(--bg-2);
-  color: var(--fg-3);
-  font-size: var(--fs-11);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
 }
 
 .kp-queue-refreshing {

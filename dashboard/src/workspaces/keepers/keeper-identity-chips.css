@@ -14,7 +14,7 @@
   color: var(--fg-2);
 }
 
-.kp-identity-chip {
+.kp-identity-mark {
   display: inline-flex;
   flex: none;
 }
@@ -28,11 +28,11 @@
 }
 
 /* Switched off for this Keeper: still attached, so the mark stays and fades. */
-.kp-identity-chip[data-state="off"] {
+.kp-identity-mark[data-state="off"] {
   opacity: 0.4;
 }
 
-.kp-identity-chip[data-state="unreadable"],
+.kp-identity-mark[data-state="unreadable"],
 .kp-identity-more[data-unreadable="true"] {
   color: var(--warn);
 }

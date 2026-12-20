@@ -3359,6 +3359,7 @@
 (include stanzas/test_task_version_conflict_response.inc)
 
 (include stanzas/test_runtime_account_addition.inc)
+(include stanzas/test_runtime_http_provider_addition.inc)
 (include stanzas/test_runtime_account_declaration.inc)
 (include stanzas/test_runtime_account_removal.inc)
 (include stanzas/test_runtime_account_removal_setup.inc)

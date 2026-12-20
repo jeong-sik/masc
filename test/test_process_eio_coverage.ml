@@ -28,7 +28,7 @@ let test_should_retry_unix_fallback_on_cancelled_bind_error () =
   let exn =
     Eio.Cancel.Cancelled (Unix.Unix_error (Unix.EADDRINUSE, "bind", ""))
   in
-  check bool "retry cancelled bind eaddrinuse" true
+  check bool "cancellation cannot ask for fallback" false
     (Process_eio.should_retry_unix_fallback exn)
 
 (* A child that emits past the capture ceiling must yield a bounded result
@@ -971,92 +971,114 @@ let test_bind_fallback_keeps_initialized_cwd_and_capability () =
    | Error (Process_eio.Cwd_unavailable { error = Eio_cwd_error _; _ }) -> ()
    | Error refusal -> fail (Process_eio.spawn_refusal_to_string refusal)
    | Ok (_, stdout, _) -> failf "fallback bypassed cwd capability: %S" stdout);
-  check int "every execution reached the failing Eio pipe boundary" 3 (Atomic.get calls)
+  check int "every execution reached the failing Eio pipe boundary" 3 (Atomic.get calls);
+  Process_eio.init ~cwd_default ~proc_mgr ~clock;
+  let echo = [ "/bin/echo"; "safe" ] in
+  let streaming policy =
+    Process_eio.run_argv_with_status_split_streaming ~fallback_policy:policy
+      ~on_stdout_chunk:ignore ~on_stderr_chunk:ignore echo
+  in
+  let status, output, _ = streaming Allow_unix_fallback in
+  check bool "preparation failure permits Unix" true (status = Unix.WEXITED 0);
+  check string "command output" "safe\n" output;
+  let status, _, _ = streaming Eio_only in
+  check bool "Eio only refuses Unix even before dispatch" true (status = Unix.WEXITED 127);
+  let stage argv = Process_eio.plumbed_stage ~argv ~env:None ~cwd:None in
+  match Process_eio.run_argv_pipeline_with_status_split [ stage echo; stage [ "/bin/cat" ] ] with
+  | Ok (Unix.WEXITED 0, output, _) -> check string "pipeline output" "safe\n" output
+  | Ok _ -> fail "pipeline did not recover during pipe setup"
+  | Error detail -> fail detail
 
 (* The exception is raised only after the child's stdout is read. The child
    writes its marker before stdout, so the first execution is known to have
    had an effect even though the process runner receives no exit status. *)
-let test_bind_error_after_child_effect_respects_fallback_policy () =
-  let root = Filename.temp_dir "process-bind-after-effect-" "" in
-  let stdin_default_marker = Filename.concat root "stdin-default" in
-  let stdin_eio_only_marker = Filename.concat root "stdin-eio-only" in
-  let streaming_default_marker = Filename.concat root "streaming-default" in
-  let streaming_eio_only_marker = Filename.concat root "streaming-eio-only" in
-  let markers =
-    [ stdin_default_marker; stdin_eio_only_marker
-    ; streaming_default_marker; streaming_eio_only_marker ] in
-  Fun.protect
-    ~finally:(fun () ->
-      List.iter (fun path -> if Sys.file_exists path then Sys.remove path) markers;
-      Unix.rmdir root)
-    (fun () ->
-      List.iter (fun path -> Out_channel.with_open_bin path (fun _ -> ())) markers;
-      Eio_main.run @@ fun env ->
-      let original_mgr = Eio.Stdenv.process_mgr env in
-      let pipe_calls = ref 0 in
-      let injected_reads = ref 0 in
-      let module Bind_source = struct
-        type t = [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Resource.t
-        let read_methods = []
-        let single_read source dst =
-          ignore (Eio.Flow.single_read source dst : int);
-          incr injected_reads;
-          raise (Unix.Unix_error (Unix.EADDRINUSE, "bind", "fixture stdout"))
-      end in
-      let handler :
-        (Bind_source.t, [ Eio.Flow.source_ty | Eio.Resource.close_ty ]) Eio.Resource.handler =
-        Eio.Resource.handler
-          [ Eio.Resource.H (Eio.Flow.Pi.Source, (module Bind_source))
-          ; Eio.Resource.H (Eio.Resource.Close, Eio.Flow.close)
-          ]
-      in
-      let module Base = Eio_unix.Process.Make_mgr (struct
-        type t = unit
-        let spawn_unix () ~sw ?cwd ~env ~fds ~executable args =
-          Eio_unix.Process.spawn_unix ~sw ?cwd ~env ~fds ~executable original_mgr args
-      end) in
-      let module Failing = struct
-        include Base
-        let pipe () ~sw =
-          let source, sink = Base.pipe () ~sw in
-          let is_stdout = !pipe_calls mod 2 = 0 in
-          incr pipe_calls;
-          if is_stdout then Eio.Resource.T (source, handler), sink else source, sink
-      end in
-      let proc_mgr = Eio.Resource.T ((), Eio_unix.Process.Pi.mgr_unix (module Failing)) in
-      Process_eio.init ~cwd_default:(Eio.Stdenv.fs env) ~proc_mgr ~clock:(Eio.Stdenv.clock env);
-      Fun.protect ~finally:Process_eio.reset_for_testing (fun () ->
-        let argv marker =
-          [ "/bin/sh"; "-c"; "printf 1 >> \"$1\"; printf x"; "fixture"; marker ]
-        in
-        let run_stdin ?fallback_policy marker =
-          Process_eio.run_argv_with_stdin_and_status_split ?fallback_policy ~stdin_content:""
-            (argv marker)
-        in
-        let run_streaming ?fallback_policy marker =
-          Process_eio.run_argv_with_status_split_streaming ?fallback_policy
-            ~on_stdout_chunk:ignore ~on_stderr_chunk:ignore (argv marker)
-        in
-        let check_pair name
-            (run : ?fallback_policy:Process_eio.fallback_policy -> string ->
-              Unix.process_status * string * string)
-            default_marker eio_only_marker =
-          let default_status, default_stdout, _ = run default_marker in
-          check bool (name ^ " default policy reports the successful Unix retry") true
-            (default_status = Unix.WEXITED 0);
-          check string (name ^ " Unix retry's stdout is returned") "x" default_stdout;
-          check string (name ^ " default policy executes the child twice") "11"
-            (In_channel.with_open_bin default_marker In_channel.input_all);
-          let eio_only_status, _, _ = run ~fallback_policy:Process_eio.Eio_only eio_only_marker in
-          check bool (name ^ " Eio_only returns an error") true
-            (eio_only_status = Unix.WEXITED 127);
-          check string (name ^ " Eio_only executes the child only once") "1"
-            (In_channel.with_open_bin eio_only_marker In_channel.input_all)
-        in
-        check_pair "stdin" run_stdin stdin_default_marker stdin_eio_only_marker;
-        check_pair "streaming" run_streaming streaming_default_marker streaming_eio_only_marker;
-        check int "all Eio executions reached the injected read" 4 !injected_reads;
-        check int "each Eio execution opened stdout and stderr pipes" 8 !pipe_calls))
+let test_effectful_command_is_not_replayed () =
+  let marker = Filename.temp_file "process-after-effect-" "" in
+  Fun.protect ~finally:(fun () -> Sys.remove marker) @@ fun () ->
+  Eio_main.run @@ fun env ->
+  let original_mgr = Eio.Stdenv.process_mgr env in
+  let inject_stdout = ref false in
+  let injected_reads = ref 0 in
+  let failure = ref (Unix.Unix_error (Unix.EADDRINUSE, "bind", "fixture stdout")) in
+  let module Bind_source = struct
+    type t = [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Resource.t
+    let read_methods = []
+    let single_read source dst =
+      ignore (Eio.Flow.single_read source dst : int);
+      incr injected_reads;
+      raise !failure
+  end in
+  let handler :
+    (Bind_source.t, [ Eio.Flow.source_ty | Eio.Resource.close_ty ]) Eio.Resource.handler =
+    Eio.Resource.handler
+      [ Eio.Resource.H (Eio.Flow.Pi.Source, (module Bind_source))
+      ; Eio.Resource.H (Eio.Resource.Close, Eio.Flow.close)
+      ]
+  in
+  let module Base = Eio_unix.Process.Make_mgr (struct
+    type t = unit
+    let spawn_unix () ~sw ?cwd ~env ~fds ~executable args =
+      Eio_unix.Process.spawn_unix ~sw ?cwd ~env ~fds ~executable original_mgr args
+  end) in
+  let module Failing = struct
+    include Base
+    let pipe () ~sw =
+      let source, sink = Base.pipe () ~sw in
+      if !inject_stdout then (
+        inject_stdout := false;
+        Eio.Resource.T (source, handler), sink)
+      else source, sink
+  end in
+  let proc_mgr = Eio.Resource.T ((), Eio_unix.Process.Pi.mgr_unix (module Failing)) in
+  Process_eio.init ~cwd_default:(Eio.Stdenv.fs env) ~proc_mgr ~clock:(Eio.Stdenv.clock env);
+  Fun.protect ~finally:Process_eio.reset_for_testing @@ fun () ->
+  let argv command = [ "/bin/sh"; "-c"; command; "fixture"; marker ] in
+  let write = argv "printf 1 >> \"$1\"; printf x" in
+  let exercise name ~expected run =
+    Out_channel.with_open_bin marker (fun _ -> ());
+    let before = !injected_reads in
+    inject_stdout := true;
+    let result = run () in
+    check int (name ^ " reached the failing read") (before + 1) !injected_reads;
+    check string (name ^ " effects") expected (In_channel.with_open_bin marker In_channel.input_all);
+    result
+  in
+  let check_output name run =
+    let output = exercise name ~expected:"1" run in
+    check bool (name ^ " reports a failure") true (String.starts_with ~prefix:"process_eio_error:" output)
+  in
+  let check_status ?(expected = "1") name run =
+    let status, _, _ = exercise name ~expected run in
+    check bool (name ^ " reports a failure") true (status = Unix.WEXITED 127)
+  in
+  check_output "stdout" (fun () -> Process_eio.run_argv write);
+  check_output "stdout with stdin" (fun () -> Process_eio.run_argv_with_stdin ~stdin_content:"" write);
+  let split () =
+    match Process_eio.run_argv_with_status_split_or_refusal write with
+    | Ok result -> result
+    | Error refusal -> failf "reported as unstarted: %s" (Process_eio.spawn_refusal_to_string refusal)
+  in
+  check_status "typed split" split;
+  let stdin ?fallback_policy () =
+    Process_eio.run_argv_with_stdin_and_status_split ?fallback_policy ~stdin_content:"" write
+  in
+  let streaming ?fallback_policy () =
+    Process_eio.run_argv_with_status_split_streaming ?fallback_policy
+      ~on_stdout_chunk:ignore ~on_stderr_chunk:ignore write
+  in
+  check_status "stdin" (fun () -> stdin ());
+  check_status "stdin Eio only" (stdin ~fallback_policy:Eio_only);
+  check_status "streaming" (fun () -> streaming ());
+  check_status "streaming Eio only" (streaming ~fallback_policy:Eio_only);
+  (* The second stage observes EOF from the first before recording its effect. *)
+  check_status ~expected:"12" "pipeline" (fun () ->
+    let stage argv = Process_eio.plumbed_stage ~argv ~env:None ~cwd:None in
+    match Process_eio.run_argv_pipeline_with_status_split
+            [ stage write; stage (argv "cat >/dev/null; printf 2 >> \"$1\"; printf x") ] with
+    | Ok result -> result
+    | Error detail -> fail detail);
+  failure := Eio.Exn.create (Eio.Process.E (Eio.Process.Executable_not_found "fixture output"));
+  check_status "typed split after launch" split
 
 (* Fill a nonblocking pipe with no reader to measure its capacity on this
    host. Finish byte by byte because a large atomic write can fail while a
@@ -1932,8 +1954,8 @@ let () =
             test_fallback_unavailable_cwd_refuses_before_execution;
           test_case "bind fallback keeps initialized cwd and capability" `Quick
             test_bind_fallback_keeps_initialized_cwd_and_capability;
-          test_case "bind failure after effect respects fallback policy" `Quick
-            test_bind_error_after_child_effect_respects_fallback_policy;
+          test_case "output failure never replays a child or pipeline" `Quick
+            test_effectful_command_is_not_replayed;
           test_case "Eio-only stdin closes early without a replay" `Quick
             test_eio_only_stdin_closed_early_does_not_replay;
           test_case "uninitialized Eio-only stdin refuses before spawning" `Quick
@@ -1944,7 +1966,7 @@ let () =
         [
           test_case "retry-on-bind-eaddrinuse" `Quick
             test_should_retry_unix_fallback_on_bind_error;
-          test_case "retry-on-cancelled-bind-eaddrinuse" `Quick
+          test_case "cancelled bind does not retry" `Quick
             test_should_retry_unix_fallback_on_cancelled_bind_error;
           test_case "argv-fallback-preserves-env" `Quick
             test_run_argv_fallback_preserves_env;

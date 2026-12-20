@@ -14,7 +14,9 @@ import { effectsOf, isRunning, modulesOf, type Rack, type RackCable, type RackCo
 import {
   reachesKeeper, subscribedKeepers, subscriptionState, type LaneSubscription, type SubscriptionLink, type SubscriptionState,
 } from './addon-subscriptions'
-import type { LaneAddonConfiguration } from './types'
+import { isServingWorker, type LaneAddonConfiguration } from './types'
+import { workshopOffer } from './addon-workshop-model'
+import { actionSchemaOf } from './addon-instance-detail'
 
 type OutputCable = Extract<RackCable, { kind: 'lane_output' }>
 type JoinState = OutputCable['state']
@@ -233,6 +235,8 @@ function ModulePanel(props: { readonly module: RackModule; readonly modules: rea
   const wiring = readableWiring(module)
   const browser = module.browser
   const space = browserSpace(module)
+  const canAsk = module.instance && isServingWorker(module.instance) && module.enabled !== false && !module.isWebhookPackage &&
+    !module.webhookActions.includes(module.instance.package?.action_tool ?? '') && workshopOffer(actionSchemaOf(module.instance.action_schema))
   return html`
     <button type="button" className="rack-module" data-module-id=${module.id} data-instance-id=${module.instance?.instance_id}
       data-browser=${browser !== null} data-lamp=${module.lamp} aria-pressed=${props.selected} data-kbd-cursor=${props.kbdActive ? 'true' : undefined} data-opens-detail onClick=${() => props.onSelect(module.id)}>
@@ -250,7 +254,7 @@ function ModulePanel(props: { readonly module: RackModule; readonly modules: rea
         </span>
       `}
       ${browser === null && module.title.toLowerCase() !== module.id.toLowerCase() && html`<span className="rack-module-id mono">${module.id}</span>`}
-      ${browser === null && html`<span className="rack-module-jacks">
+      ${canAsk ? html`<span className="lw-launch">질문하기 · 진행 상황 보기 →</span>` : browser === null && html`<span className="rack-module-jacks">
         ${wiring !== null
           ? `입력 ${wiring.inputs.length + wiring.records.length} · 출력 ${wiring.outputs.length}${wiring.exportedTools.length ? ` · 도구 ${wiring.exportedTools.length}` : ''}`
           : module.wiring === null ? '연결 모름' : '연결 읽기 실패'}

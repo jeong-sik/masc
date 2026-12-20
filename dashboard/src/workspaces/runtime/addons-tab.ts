@@ -102,6 +102,7 @@ import {
 } from './addon-subscriptions'
 import { actionSchemaOf, LaneAddonActionForm, LaneAddonReadings } from './addon-instance-detail'
 import { AddonWorkshop, WorkshopDetails } from './addon-workshop'
+import { AddonSetup } from './addon-setup'
 import { costNote, submissionNote, workshopOffer } from './addon-workshop-model'
 import { AddonInstallationLogs } from './addon-installation-logs'
 import { isActiveMusicLane, musicCapability, refreshMusicInstallation, useMusicInstallation } from '../../api/music'
@@ -1334,6 +1335,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
     />
   `
 
+  const guide = !rackError && selectionMatches && selectedModule && html`
+    <${AddonSetup} key=${JSON.stringify([epoch, selectedModule.id, selectedInstance?.incarnation])} module=${selectedModule}
+      epoch=${epoch} admin=${canAdminAddons} settings=${settingsFirst} workshop=${!!offer && !routesThroughHost} />
+  `
   const detailPane = html`
     <div style=${{ padding: 'var(--sp-3)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', minWidth: 0 }}>
       ${workshopVisible && selectedInstance && offer && html`
@@ -1689,10 +1694,15 @@ export function AddonsTab(props: WorkspaceViewProps) {
           설정을 찾을 수 없습니다. 목록에서 설치를 다시 선택하세요.
         </div>
       `}
+      ${guide && !workshopVisible && html`<details className="lw-guide" key=${JSON.stringify([selectedModule?.id, settingsFirst])}
+          open=${settingsFirst || selectedModule?.lamp === 'trouble' || selectedModule?.enabled === false}>
+        <summary>플러그인 사용과 담당자 연결</summary>${guide}
+      </details>`}
       ${settingsFirst && (isAdmin ? declarationCard
         : html`<div role="status" className="wka-card">Add-on 설정은 관리자만 열 수 있습니다.</div>`)}
 
-      <${WorkshopDetails} folded=${workshopVisible} panel=${workshopPanel}>
+      <${WorkshopDetails} folded=${workshopVisible} panel=${workshopPanel}
+        guide=${guide} power=${declarationCard}>
       ${isAdmin && detailVisible && playerTarget && selectedInstance && radioVoiceCandidate(selectedInstance) && html`
         <${AddonRadioVoices} key=${JSON.stringify([epoch, selectedInstance.instance_id, selectedInstance.incarnation])}
           instance=${selectedInstance} epoch=${epoch} unavailable=${!!rackError} />
@@ -1724,7 +1734,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
           addon=${{ installationId: selectedModule.installationId, workerRevision: selectedModule.storageRevision }} />
       `}
 
-      ${!settingsFirst && declarationCard}
+      ${!settingsFirst && !workshopVisible && declarationCard}
 
       ${!rackError && selectedModule !== null && selectedModule.installationId !== null && html`
         <${AddonSchedulesCard}

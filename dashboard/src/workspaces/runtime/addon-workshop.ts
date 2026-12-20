@@ -11,16 +11,25 @@ const stageNames = { waiting: '대기', assigned: '배정됨', processing: '처�
 const milestones = { started: '접수', review: '검수', repair: '수정', filed: '결과' }
 const deliveries = { pending: '알림 대기', reserved: '발송 확인 전', queued: '전송 대기열 접수', posted: '발송 확인' }
 
-export function WorkshopDetails({ folded, panel, children }: {
+export function WorkshopDetails({ folded, panel, guide, power, children }: {
   readonly folded: boolean
   readonly panel: RefObject<HTMLDetailsElement | null>
+  readonly guide: ReactNode
+  readonly power: ReactNode
   readonly children: ReactNode
 }) {
   if (!folded) return children
   return html`
     <details className="lw-guide" ref=${panel}>
       <summary>연결과 설정</summary>
-      <div className="lw-shell">${children}</div>
+      <div className="lw-shell">
+        ${guide}
+        ${power}
+        <details className="lw-advanced">
+          <summary>고급 설정과 실행 기록</summary>
+          <div className="lw-stack">${children}</div>
+        </details>
+      </div>
     </details>
   `
 }

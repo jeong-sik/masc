@@ -31,6 +31,7 @@
  (libraries
   masc_core
   fs_compat
+  fresh_file_write
   masc_log
   masc.secret_patterns
   time_compat

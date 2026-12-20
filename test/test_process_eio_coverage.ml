@@ -19,6 +19,157 @@ let with_runtime_reset f =
   Process_eio.init ~cwd_default ~proc_mgr ~clock;
   Fun.protect ~finally:Process_eio.reset_for_testing f
 
+let with_read_capture_dir f =
+  let dir = Filename.temp_dir "read-capture-" "" in
+  Fun.protect ~finally:(fun () -> Unix.rmdir dir) (fun () -> f dir)
+
+let test_read_capture_bytes () =
+  with_runtime_reset @@ fun () ->
+  with_read_capture_dir @@ fun capture_dir ->
+  let module C = Process_output_capture in
+  let empty () =
+    check (array string) "no published name" [||] (Sys.readdir capture_dir)
+  in
+  let check_bytes bytes =
+    let (), captured = C.with_stdout_bytes ~capture_dir (fun output ->
+      C.append output ~stream:Stderr "diagnostic";
+      let rec push offset =
+        let count = min 257 (String.length bytes - offset) in
+        if count > 0 then (
+          C.append output ~stream:Stdout (String.sub bytes offset count);
+          push (offset + count))
+      in
+      push 0;
+      empty ();
+      C.end_of_stream output ~stream:Stdout)
+    in
+    (match captured with
+     | Error error -> fail (Process_output_capture.stdout_error_message error)
+     | Ok body -> check bool "all bytes, in order" true (String.equal bytes body));
+    empty ()
+  in
+  List.iter (fun n -> check_bytes (String.init n (fun i -> Char.chr (i mod 256))))
+    [ 0; 1; Sys.io_buffer_size - 1; Sys.io_buffer_size; Sys.io_buffer_size + 1;
+      3 * Sys.io_buffer_size + 1 ]
+
+let test_read_capture_requires_eof () =
+  with_read_capture_dir @@ fun capture_dir ->
+  let module C = Process_output_capture in
+  let large = String.make (Sys.io_buffer_size + 1) '\000' in
+  let capture ~capture_dir finish =
+    C.with_stdout_bytes ~capture_dir (fun output ->
+      C.append output ~stream:Stdout large;
+      finish output;
+      true)
+  in
+  let refused (ran, result) =
+    check bool "runner finishes" true ran;
+    check bool "incomplete stdout cannot escape" true (Result.is_error result)
+  in
+  refused (capture ~capture_dir (fun _ -> ()));
+  refused (capture ~capture_dir (fun output ->
+    C.end_of_stream output ~stream:Stdout;
+    C.unavailable output ~message:"only a preview"));
+  let absent = Filename.concat capture_dir "absent" in
+  refused (capture ~capture_dir:(Filename.concat absent "tmp")
+    (fun output -> C.end_of_stream output ~stream:Stdout));
+  check bool "no temporary parent created" false (Sys.file_exists absent);
+  let occupied = Filename.concat capture_dir "existing" in
+  Out_channel.with_open_bin occupied (fun oc -> output_string oc "Execute");
+  Fun.protect ~finally:(fun () -> Sys.remove occupied) (fun () ->
+    refused (capture ~capture_dir:occupied (fun output -> C.end_of_stream output ~stream:Stdout));
+    check string "existing file unchanged" "Execute" (In_channel.with_open_bin occupied In_channel.input_all))
+
+let test_reserved_capture_orders_effects () =
+  with_read_capture_dir @@ fun capture_dir ->
+  let module C = Process_output_capture in
+  let calls = ref 0 in
+  let run_effect capture_dir =
+    C.with_reserved_stdout_bytes ~capture_dir (fun output ->
+      incr calls;
+      check (array string) "already unlinked" [||] (Sys.readdir capture_dir);
+      C.append output ~stream:Stdout "done";
+      C.end_of_stream output ~stream:Stdout)
+  in
+  check bool "reservation refused" true (Result.is_error (run_effect (Filename.concat capture_dir "missing")));
+  check int "no effect after refusal" 0 !calls;
+  check bool "confirmed output" true (run_effect capture_dir = Ok ((), Ok "done"));
+  check int "effect executes once" 1 !calls
+
+let test_read_capture_exact_limit () =
+  with_read_capture_dir @@ fun capture_dir ->
+  let module C = Process_output_capture in
+  List.iter (fun limit ->
+    let bytes = String.make limit 'a' in
+    let capture suffix =
+      C.with_stdout_bytes ~stdout_limit:limit ~capture_dir (fun output ->
+        C.append output ~stream:Stdout bytes;
+        C.append output ~stream:Stdout suffix;
+        C.end_of_stream output ~stream:Stdout)
+      |> snd
+    in
+    check bool "inclusive limit" true (capture "" = Ok bytes);
+    check bool "oversize is sticky" true (capture "x" = Error C.Stdout_limit_exceeded))
+    [ 0; Sys.io_buffer_size; Sys.io_buffer_size + 1 ]
+
+let test_read_capture_cancellation () =
+  with_runtime_reset @@ fun () ->
+  with_read_capture_dir @@ fun capture_dir ->
+  let module C = Process_output_capture in
+  let ready, notify = Eio.Promise.create () in
+  let cancelled = ref false in
+  Eio.Fiber.first
+    (fun () ->
+       try
+         C.with_stdout_bytes ~capture_dir (fun output ->
+           C.append output ~stream:Stdout (String.make (Sys.io_buffer_size + 1) 'a');
+           Eio.Promise.resolve notify ();
+           Eio.Fiber.await_cancel ())
+         |> ignore
+       with Eio.Cancel.Cancelled _ as exn -> cancelled := true; raise exn)
+    (fun () -> Eio.Promise.await ready);
+  check bool "original cancellation" true !cancelled;
+  check (array string) "nothing to publish" [||] (Sys.readdir capture_dir)
+
+let test_read_capture_streams_past_preview () =
+  with_runtime_reset @@ fun () ->
+  with_read_capture_dir @@ fun capture_dir ->
+  let n = Common.max_process_capture_head_bytes + Common.max_process_capture_tail_bytes + 1 in
+  let (status, _, _), stdout =
+    Process_output_capture.with_stdout_bytes ~capture_dir (fun output_capture ->
+      Process_eio.run_argv_with_status_split_streaming ~output_capture
+        ~on_stdout_chunk:ignore ~on_stderr_chunk:ignore
+        [ "/bin/sh"; "-c"; "printf error >&2; head -c \"$1\" /dev/zero; printf '\\377'"
+        ; "read"; string_of_int n ])
+  in
+  check bool "child completed" true (status = Unix.WEXITED 0);
+  match stdout with
+  | Error error -> fail (Process_output_capture.stdout_error_message error)
+  | Ok bytes ->
+    check int "entire stdout" (n + 1) (String.length bytes);
+    check int "no preview decoration" n (String.index bytes '\255');
+    check bool "all preceding bytes are NUL" true
+      (String.rindex bytes '\000' = n - 1 && String.for_all (function '\000' | '\255' -> true | _ -> false) bytes)
+
+let test_preserved_capture_keeps_named_files () =
+  with_read_capture_dir @@ fun capture_dir ->
+  let module C = Process_output_capture in
+  let full = String.make Sys.io_buffer_size 'f' in
+  let (), files = C.with_capture ~capture_dir (fun output ->
+    C.append output ~stream:Stdout full;
+    C.append output ~stream:Stdout "done";
+    C.append output ~stream:Stderr "partial";
+    C.end_of_stream output ~stream:Stdout)
+  in
+  Fun.protect
+    ~finally:(fun () -> Array.iter (fun file -> Sys.remove (Filename.concat capture_dir file)) (Sys.readdir capture_dir))
+    (fun () ->
+      match files.stdout, files.stderr with
+      | C.Complete_file out, C.Incomplete_file err ->
+        check string "complete" (full ^ "done") (In_channel.with_open_bin out.path In_channel.input_all);
+        check string "partial" "partial" (In_channel.with_open_bin err.path In_channel.input_all)
+      | _ -> fail "unexpected named file state")
+
 let test_should_retry_unix_fallback_on_bind_error () =
   let exn = Unix.Unix_error (Unix.EADDRINUSE, "bind", "") in
   check bool "retry bind eaddrinuse" true
@@ -577,6 +728,33 @@ while True: time.sleep(60)
 let rec wait_fixture_child flags pid =
   try Unix.waitpid flags pid with
   | Unix.Unix_error (Unix.EINTR, _, _) -> wait_fixture_child flags pid
+
+(* Only the child changes its soft limit and signal disposition. *)
+let file_size_probe capture_dir =
+  Sys.set_signal Sys.sigxfsz Sys.Signal_default;
+  let module C = Process_output_capture in
+  let body = String.make (max 1024 Sys.io_buffer_size + 1) 'p' in
+  let drain text output =
+    C.append output ~stream:Stdout text;
+    C.end_of_stream output ~stream:Stdout
+  in
+  let (), bytes = C.with_stdout_bytes ~capture_dir (drain body) in
+  let (), files = C.with_capture ~capture_dir (drain (String.make 1025 'n')) in
+  match bytes, files.stdout with
+  | Error _, C.Capture_failed {limit_exceeded=false; _} -> exit 0
+  | _ -> exit 3
+
+let test_capture_respects_file_size_limit () =
+  with_read_capture_dir @@ fun capture_dir ->
+  Fun.protect
+    ~finally:(fun () -> Array.iter (fun file -> Sys.remove (Filename.concat capture_dir file)) (Sys.readdir capture_dir))
+    (fun () ->
+      let argv = [| "bash"; "-c"; {|set +o posix && builtin ulimit -S -f 1 && exec "$1" --capture-size-probe "$2"|}
+                  ; "probe"; Unix.realpath Sys.executable_name; capture_dir |] in
+      let pid = Unix.create_process "/bin/bash" argv Unix.stdin Unix.stdout Unix.stderr in
+      let _, status = wait_fixture_child [] pid in
+      check bool ("both writes failed safely: " ^ Process_exit_text.label status)
+        true (status = Unix.WEXITED 0))
 
 let test_fallback_normal_exit_cleans_descendant_and_preserves_sibling () =
   let sibling = Unix.create_process "/bin/sleep" [| "sleep"; "60" |]
@@ -2073,7 +2251,9 @@ let test_exit_text_keeps_an_unnamed_host_number () =
 ;;
 
 let () =
-  run "Process_eio coverage"
+  match Sys.argv with
+  | [| _; "--capture-size-probe"; capture_dir |] -> file_size_probe capture_dir
+  | _ -> run "Process_eio coverage"
     [
       ( "exit text",
         [ test_case "a reaped signal reads with its name" `Quick
@@ -2089,6 +2269,15 @@ let () =
       ( "capture owner",
         [ test_case "pipeline preserves streams and callbacks" `Quick
             test_eio_pipeline_preserves_streams_and_callbacks ] );
+      ( "read stdout",
+        [ test_case "exact raw bytes across the spill boundary" `Quick test_read_capture_bytes;
+          test_case "incomplete and failed capture stay failed" `Quick test_read_capture_requires_eof;
+          test_case "reservation precedes effect" `Quick test_reserved_capture_orders_effects;
+          test_case "exact size and overflow" `Quick test_read_capture_exact_limit;
+          test_case "cancelled drain has no durable output" `Quick test_read_capture_cancellation;
+          test_case "pipe bytes survive preview truncation" `Quick test_read_capture_streams_past_preview;
+          test_case "Execute keeps complete and partial files" `Quick test_preserved_capture_keeps_named_files;
+          test_case "file-size limit cannot terminate the runner" `Quick test_capture_respects_file_size_limit ] );
       ( "unix pipeline",
         [ test_case "literal sources override links including empty bytes" `Quick
             test_unix_pipeline_carries_literals;

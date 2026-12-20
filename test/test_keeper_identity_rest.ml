@@ -241,14 +241,16 @@ let ok ?(headers = []) status body : (Http.response, Http.failure) result =
 
 let sent_count sent = List.length !sent
 
-(* What the last request a case sent carried in its one header, which
-   holds the key behind the declaration's prefix. The record holds the
-   newest request first. *)
+(* The one header the last request a case sent, its name and its value: the
+   key under the declared name, behind the declared prefix. The record
+   holds the newest request first. *)
 let sent_header sent =
   match !sent with
-  | (_url, [ (_name, value) ], _timeout_sec) :: _ -> value
+  | (_url, [ (name, value) ], _timeout_sec) :: _ -> (name, value)
   | _ -> Alcotest.failf "the last request did not carry exactly one header"
 ;;
+
+let header = Alcotest.pair str str
 
 let sent_address sent =
   match !sent with
@@ -564,7 +566,8 @@ let test_a_read_reaches_the_declared_address_with_the_key_in_its_header () =
      must reach the service escaped. *)
   check str "the address is the declaration's, with the argument encoded into its place"
     "https://127.0.0.1:9/v2/accounts/12%2B34/things" (sent_address sent);
-  check str "one header: the key, under the declared name" ("Bearer " ^ key) (sent_header sent);
+  check header "one header: the key, under the declared name" ("Authorization", "Bearer " ^ key)
+    (sent_header sent);
   check bool "the timeout is the attached services'" true
     (match List.rev !sent with
      | [ (_url, _headers, timeout_sec) ] ->
@@ -581,7 +584,8 @@ let test_the_header_is_the_one_the_declaration_names () =
   set_key ~base_path Projection.Keeper_secret key;
   let transport, sent = recording (fun () -> ok 200 "{}") in
   ignore (completed (handle ~base_path ~transport (read "whoami" ())));
-  check str "the declared header, with no prefix" key (sent_header sent)
+  check header "the declared header, by its name and with no prefix" ("X-Acme-Token", key)
+    (sent_header sent)
 ;;
 
 let json_testable =
@@ -633,10 +637,12 @@ let test_the_key_is_the_one_this_keepers_commands_receive () =
   let transport, sent = recording (fun () -> ok 200 "{}") in
   set_key ~base_path Projection.Shared_secret key;
   ignore (completed (handle ~base_path ~transport (read "whoami" ())));
-  check str "a docker Keeper reads with a shared key" ("Bearer " ^ key) (sent_header sent);
+  check header "a docker Keeper reads with a shared key" ("Authorization", "Bearer " ^ key)
+    (sent_header sent);
   set_key ~base_path Projection.Keeper_secret own_value;
   ignore (completed (handle ~base_path ~transport (read "whoami" ())));
-  check str "the Keeper's own entry is read before the shared one" ("Bearer " ^ own_value) (sent_header sent);
+  check header "the Keeper's own entry is read before the shared one" ("Authorization", "Bearer " ^ own_value)
+    (sent_header sent);
   with_declarations @@ fun base_path _clock ->
   seed_keeper ~base_path ~profile:"remote_ssh" ~remote_endpoint:"box" ();
   seed_endpoint ~base_path ~env_allowlist:[ "TERM" ];
@@ -652,12 +658,13 @@ let test_the_key_is_the_one_this_keepers_commands_receive () =
   check int "nothing was sent" 0 (sent_count sent);
   set_key ~base_path Projection.Keeper_secret own_value;
   ignore (completed (handle ~base_path ~transport (read "whoami" ())));
-  check str "the Keeper's own key is read on a remote_ssh Keeper whose endpoint does not list the name"
-    ("Bearer " ^ own_value) (sent_header sent);
+  check header "the Keeper's own key is read on a remote_ssh Keeper whose endpoint does not list the name"
+    ("Authorization", "Bearer " ^ own_value) (sent_header sent);
   unset_key ~base_path Projection.Keeper_secret;
   seed_endpoint ~base_path ~env_allowlist:[ "ACME_API_KEY" ];
   ignore (completed (handle ~base_path ~transport (read "whoami" ())));
-  check str "a shared key is read once the endpoint lists the name" ("Bearer " ^ key) (sent_header sent);
+  check header "a shared key is read once the endpoint lists the name" ("Authorization", "Bearer " ^ key)
+    (sent_header sent);
   with_declarations @@ fun base_path _clock ->
   seed_keeper ~base_path ~profile:"microvm" ();
   set_key ~base_path Projection.Shared_secret key;
@@ -668,7 +675,7 @@ let test_the_key_is_the_one_this_keepers_commands_receive () =
   check int "nothing was sent" 0 (sent_count sent);
   set_key ~base_path Projection.Keeper_secret own_value;
   ignore (completed (handle ~base_path ~transport (read "whoami" ())));
-  check str "its own key is still the Keeper's" ("Bearer " ^ own_value) (sent_header sent)
+  check header "its own key is still the Keeper's" ("Authorization", "Bearer " ^ own_value) (sent_header sent)
 ;;
 
 let test_no_keeper_reads_with_a_name_the_login_or_the_wire_owns () =

@@ -15,9 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from air import AirEngine
 from clock_decider import Decider
-from clock_log import Fault, Pair, Unreadable, read
 from clock_model import Action, Air, Deadline, Head, Request, names_line
-from clock_report import Row, report
 from clock_shadow import LOG_NAME, ClockShadow
 from clock_state import station_air, taken, world
 from models import ControlCommand, LiveConfig, PlayPurpose, SegmentKind, TrackSource
@@ -157,9 +155,11 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
                         shadow.after(self.air, channel.id, self.now)
                 await shadow.settled()
                 self.now += 1
-        result = report(read(shadow.path))
-        self.assertEqual(result.rows[Row.FREE_TIMED_MINUTE], (1,))
-        self.assertEqual([pair.world.left for pair in result.unexplained], [200])
+        observations = await self.lines()
+        self.assertEqual([(row["world"]["left"], row["world"]["song"]) for row in observations],
+                         [(199, 200), (200, 200)])
+        self.assertTrue(all(row["bound"] == "timed_minute" and row["python"] == "song"
+                            and row["model"] == "report" for row in observations))
 
     async def test_partial_write_then_disk_full_preserves_the_gap_on_its_own_line(self):
         shadow = self.air.shadow
@@ -193,12 +193,15 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         self.now += 1
         await self.air.tick()
         await shadow.settled()
-        self.assertEqual(shadow.path.read_bytes().split(b"\n", 1)[0], cut)
-        damaged, failure, *later = read(shadow.path)
-        self.assertIsInstance(damaged, Unreadable)
-        self.assertEqual(failure, Fault(2, at, "main", "OSError"))
-        self.assertTrue(any(isinstance(row, Pair) and row.channel == "main" for row in later))
-        self.assertFalse(any(isinstance(row, Fault) for row in later))
+        damaged, fault, *later = shadow.path.read_bytes().splitlines()
+        self.assertEqual(damaged, cut)
+        with self.assertRaises(ValueError):
+            json.loads(damaged)
+        self.assertEqual(json.loads(fault), {"at": at, "channel": "main", "state_error": "OSError",
+                                             "step": "record"})
+        pairs = [json.loads(raw) for raw in later]
+        self.assertTrue(any("model" in row and row["channel"] == "main" for row in pairs))
+        self.assertFalse(any("state_error" in row for row in pairs))
 
     async def test_recovery_finishes_only_the_matching_fault_when_just_its_newline_was_lost(self):
         class LostNewline(io.FileIO):
@@ -218,21 +221,29 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
                 shadow._file = LostNewline(shadow.path, "a+")
                 shadow._error(self.now, "main", "record", OSError("write"))
                 await shadow.close()
-                rows = read(shadow.path)
-                faults = [row for row in rows if isinstance(row, Fault)]
-                self.assertEqual(len(faults), 1)
-                self.assertEqual((faults[0].channel, faults[0].at), ("main", self.now))
-                self.assertTrue(shadow.path.read_bytes().endswith(b"\n"))
+                raw = shadow.path.read_bytes()
+                self.assertTrue(raw.startswith(prefix))
+                *prior, fault = raw.splitlines(keepends=True)
+                if prefix and not prefix.endswith(b"\n"):
+                    damaged, = prior
+                    with self.assertRaises(ValueError):
+                        json.loads(damaged)
+                else:
+                    self.assertEqual(b"".join(prior), prefix)
+                self.assertEqual(json.loads(fault), {"at": self.now, "channel": "main", "state_error": "OSError",
+                                                     "step": "record"})
+                self.assertTrue(raw.endswith(b"\n"))
 
     async def test_reopening_a_truncated_log_starts_a_new_line_without_inventing_a_fault(self):
         shadow = self.air.shadow
         shadow.path.write_bytes(b'{"at":1,"channel":"main"')
         await self.air.tick()
         await shadow.settled()
-        damaged, *later = read(shadow.path)
-        self.assertIsInstance(damaged, Unreadable)
-        self.assertEqual({row.channel for row in later if isinstance(row, Pair)}, {"main", "cinema"})
-        self.assertFalse(any(isinstance(row, Fault) for row in later))
+        damaged, *later = shadow.path.read_bytes().splitlines()
+        self.assertEqual(damaged, b'{"at":1,"channel":"main"')
+        pairs = [json.loads(raw) for raw in later]
+        self.assertEqual({row["channel"] for row in pairs if "model" in row}, {"main", "cinema"})
+        self.assertFalse(any("state_error" in row for row in pairs))
 
     async def test_failed_write_leaves_the_same_fault_recordable(self):
         shadow = self.air.shadow
@@ -255,7 +266,8 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rows[0].get("state_error"), "OSError")
         self.assertEqual(rows[0]["at"], first)
         self.assertIn("model", rows[1])
-        self.assertEqual({row.channel for row in report(read(shadow.path)).faults}, {"main", "cinema"})
+        written = [json.loads(raw) for raw in shadow.path.read_bytes().splitlines()]
+        self.assertEqual({row["channel"] for row in written if "state_error" in row}, {"main", "cinema"})
 
     async def test_write_gap_is_visible_when_the_next_record_is_a_tool_cut(self):
         shadow = self.air.shadow

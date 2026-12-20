@@ -18,7 +18,6 @@ from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from test_radio_web import _load_script
 from air import AirEngine
 from clock_decider import Decider
-from clock_log import Pair, read
 from clock_model import Action, Deadline
 from clock_shadow import ClockShadow
 from models import (AskState, ControlCommand, FillSource, LiveConfig, PlaybackMode, RequestStatus, SegmentKind,
@@ -9837,9 +9836,10 @@ frequency = "FM 98.7"
             self.assertEqual((await self.next_daily_item())["audio_file"], "station-notice.mp3")
             await shadow.settled()
         self.assertEqual(self.store.get_segment(stale["id"])["status"], SegmentStatus.CANCELLED)
-        pair, = (row for row in read(shadow.path) if isinstance(row, Pair) and row.channel == "main")
-        self.assertTrue(pair.asked_ahead)
-        self.assertIs(pair.bound, Deadline.ANSWER_WINDOW)
+        observations = [json.loads(raw) for raw in shadow.path.read_bytes().splitlines()]
+        pair, = (row for row in observations if "model" in row and row["channel"] == "main")
+        self.assertIs(pair["asked_ahead"], True)
+        self.assertEqual(pair["bound"], Deadline.ANSWER_WINDOW.value)
         self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], AskState.OPEN)
 
     async def test_comment_followup_waits_for_the_reviewed_answer_before_acknowledging_the_listener(self):

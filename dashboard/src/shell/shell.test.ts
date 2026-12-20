@@ -1763,6 +1763,10 @@ describe('Proposal A+ Shell components', () => {
     fireEvent.change(picker, { target: { value: '/observability/model-lanes' } })
     expect(currentRoute.value.path).toBe('/observability/model-lanes')
     expect(picker.value).toBe('/observability/model-lanes')
+    // Non-Admin member sees Infra pointing to Repos in the mobile picker.
+    authSession.value = makeSignedInSession({ role: 'worker', authMethods: AUTH_METHODS })
+    await act(async () => { await Promise.resolve() })
+    expect([...picker.options].some((o) => o.value === '/observability/repos')).toBe(true)
 
     // Mobile time-window selector uses compact PopoverMenu trigger with data-testid="time-window-pill"
     const winTrigger = container.querySelector('[data-testid="time-window-pill"]') as HTMLButtonElement
@@ -1789,7 +1793,7 @@ describe('Proposal A+ Shell components', () => {
     viewportWidth.value = 1280
     navigate('/keepers/worker%2Fbot/chat?scope=personal&section=sandbox')
     await act(async () => { render(h(TopBar, {}), { container }) })
-    const config = container.querySelector<HTMLAnchorElement>('[data-subtab="config"]')!
+    const config = container.querySelector<HTMLAnchorElement>('[data-subtab="settings"]')!
     expect(config.getAttribute('href')).toBe('#/keepers/worker%2Fbot/config?scope=personal')
     fireEvent.click(config)
     expect(currentRoute.value.entityId).toBe('worker/bot')
@@ -1849,13 +1853,13 @@ describe('Proposal A+ Shell components', () => {
 
     const account = container.querySelector<HTMLSelectElement>('[data-testid="mobile-subtabs"] select')!
     const option = (path: string) => Array.from(account.options).find(o => o.value === path)
+    expect(account.options).toHaveLength(2)
     expect(option('/account/members')?.disabled).toBe(true)
-    expect(option('/account/changes')?.disabled).toBe(true)
-    expect(option('/account/providers')?.disabled).toBe(false)
-    await act(async () => { navigate('/account/members') })
+    expect(option('/account/profile')?.disabled).toBe(false)
+    await act(async () => { navigate('/account/changes') })
     expect(account.value).toBe('/account/members')
-    fireEvent.change(account, { target: { value: '/account/providers' } })
-    expect(currentRoute.value.path).toBe('/account/providers')
+    fireEvent.change(account, { target: { value: '/account/profile' } })
+    expect(currentRoute.value.path).toBe('/account/profile')
 
     const moreBtn = container.querySelector('[data-testid="mobile-more-trigger"]') as HTMLButtonElement
     expect(moreBtn.getAttribute('aria-label')).toContain('읽지 않은 장애 1건')
@@ -1878,9 +1882,9 @@ describe('Proposal A+ Shell components', () => {
     expect(playerSettings.getAttribute('aria-label')).toContain('(관리자 전용)')
     expect(playerSettings.querySelector('.ap-rail-lock')?.getAttribute('aria-label')).toBe('관리자 전용')
 
-    const playerPats = container.querySelector('[data-subtab="pats"]') as HTMLAnchorElement
+    const playerProfile = container.querySelector('[data-subtab="profile"]') as HTMLAnchorElement
     const playerMembers = container.querySelector('[data-subtab="members"]') as HTMLAnchorElement
-    expect(playerPats.getAttribute('aria-label')).toContain('(멤버 전용)')
+    expect(playerProfile.hasAttribute('data-rbac-locked')).toBe(false)
     expect(playerMembers.getAttribute('aria-label')).toContain('(관리자 전용)')
   })
 
@@ -1916,6 +1920,101 @@ describe('Proposal A+ Shell components', () => {
     })
     expect(container.querySelectorAll('[data-subtab]').length).toBeGreaterThan(0)
   })
+  it('renders Observability L2 segments for grouped tabs with RBAC locks and bilingual copy', async () => {
+    const { ObservabilityWorkspace } = await import('../workspaces/observability/index')
+    const { setUiLang } = await import('../lib/copy')
+    const onNavigate = vi.fn()
+    authSession.value = makeSignedInSession({ role: 'worker', authMethods: AUTH_METHODS })
+    setUiLang('ko')
+    document.documentElement.dataset.lang = 'ko'
+
+    await act(async () => {
+      render(h(ObservabilityWorkspace, {
+        route: { path: '/observability/repos', workspace: 'observability', subroute: 'repos', query: {}, access: 'member', supportsTimeWindow: false, defaultProvenance: 'SNAPSHOT' },
+        subroute: 'repos',
+        onNavigate,
+        onInspect: vi.fn(),
+      }), { container })
+    })
+
+    const sandboxesBtn = container.querySelector('[data-testid="obs-l2-sandboxes"]') as HTMLButtonElement
+    const reposBtn = container.querySelector('[data-testid="obs-l2-repos"]') as HTMLButtonElement
+    const logsBtn = container.querySelector('[data-testid="obs-l2-logs"]') as HTMLButtonElement
+    expect(sandboxesBtn.disabled).toBe(true)
+    expect(logsBtn.disabled).toBe(true)
+    expect(reposBtn.disabled).toBe(false)
+    expect(reposBtn.getAttribute('aria-checked')).toBe('true')
+    expect(reposBtn.textContent).toContain('저장소')
+
+    setUiLang('en')
+    document.documentElement.dataset.lang = 'en'
+    await act(async () => { await Promise.resolve() })
+    expect(reposBtn.textContent).toContain('Repos')
+    delete document.documentElement.dataset.lang
+    setUiLang(null)
+  })
+
+  it('renders Account L2 segments with member locks for player and admin segments for admin', async () => {
+    const { AccountWorkspace } = await import('../workspaces/account/index')
+    authSession.value = makePlayerSession()
+    await act(async () => {
+      render(h(AccountWorkspace, {
+        route: { path: '/account/profile', workspace: 'account', subroute: 'profile', query: {}, access: 'public', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
+        subroute: 'profile',
+        onNavigate: vi.fn(),
+        onInspect: vi.fn(),
+      }), { container })
+    })
+    expect((container.querySelector('[data-testid="account-l2-profile"]') as HTMLButtonElement).disabled).toBe(false)
+    expect((container.querySelector('[data-testid="account-l2-pats"]') as HTMLButtonElement).disabled).toBe(true)
+    expect((container.querySelector('[data-testid="account-l2-providers"]') as HTMLButtonElement).disabled).toBe(true)
+    expect((container.querySelector('[data-testid="account-l2-slack"]') as HTMLButtonElement).disabled).toBe(false)
+
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
+    await act(async () => {
+      render(h(AccountWorkspace, {
+        route: { path: '/account/members', workspace: 'account', subroute: 'members', query: {}, access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
+        subroute: 'members',
+        onNavigate: vi.fn(),
+        onInspect: vi.fn(),
+      }), { container })
+    })
+    expect(container.querySelectorAll('[data-testid="account-l2-bar"] [role="radio"]')).toHaveLength(5)
+  })
+
+  it('renders single visible desktop Keeper L2 bar in TopBar, translates Connector Timeline, and hides rail kbd from SR', async () => {
+    const { setUiLang } = await import('../lib/copy')
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
+    viewportWidth.value = 1280
+    navigate('/keepers/alpha/config')
+    setUiLang('ko')
+    document.documentElement.dataset.lang = 'ko'
+    await act(async () => {
+      render(h('div', {}, h(NavRail, {}), h(TopBar, {})), { container })
+    })
+
+    const l2Bar = container.querySelector('[data-testid="keeper-l2-bar"]')!
+    expect(l2Bar).not.toBeNull()
+    expect(l2Bar.textContent).toContain('런타임 설정')
+    expect(l2Bar.textContent).toContain('프롬프트')
+    expect(l2Bar.textContent).toContain('외부 연결 · 시크릿')
+
+    fireEvent.click(container.querySelector('[data-testid="keeper-l2-prompt"]')!)
+    expect(currentRoute.value.path).toBe('/keepers/alpha/prompt')
+
+    // NavRail shortcut keycap badges are hidden from screen readers.
+    expect(container.querySelector('.ap-rail-kbd')?.getAttribute('aria-hidden')).toBe('true')
+
+    // Connector Timeline translates reactively under ?lang=en.
+    expect(container.querySelector('[data-nav-id="keeper-connectors"]')?.textContent).toContain('커넥터 타임라인')
+    setUiLang('en')
+    document.documentElement.dataset.lang = 'en'
+    await act(async () => { await Promise.resolve() })
+    expect(container.querySelector('[data-nav-id="keeper-connectors"]')?.textContent).toContain('Connector Timeline')
+    delete document.documentElement.dataset.lang
+    setUiLang(null)
+  })
+
   it('CommandPalette exposes aria-activedescendant tracking the selected option id across ArrowDown', async () => {
     commandPaletteOpen.value = true
     await act(async () => {

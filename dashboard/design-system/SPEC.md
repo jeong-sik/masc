@@ -233,6 +233,8 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 동
 | `infra` | 인프라 | Infra |
 | `settings` | 설정 | Settings |
 | `account` | 계정 | Account |
+| `lanes` | Lanes | Lanes |
+| `observability` | 관측 | Observability |
 | `settings.general` | 일반 · UI | General & UI |
 | `settings.providers` | 프로바이더 · 모델 | Providers & Models |
 | `settings.routing` | 라우팅 · 페일오버 | Routing & Failover |
@@ -240,6 +242,40 @@ TUI(`lib/masc_tui/core/say.ml`)와 Dashboard(`dashboard/src/lib/copy.ts`)는 동
 | `settings.sandbox` | 샌드박스 · SSH | Sandbox & SSH |
 | `settings.voice` | 음성 · 연동 | Voice & Integrations |
 | `settings.board_memory_candle` | 보드 · 기억 · 캔들 | Board, Memory & Candle |
+
+#### 7.1.1 Dashboard Navigation Hierarchy (`L0` → Grouped `L1` → `L2` `<SegmentedControl>`)
+
+대시보드 탐색은 3단계 위계(L0 트렁크 → 그룹 L1 탭 → L2 `<SegmentedControl>`)로 묶이며, 화면 언어(`ko` | `en`) 변경 시 `currentUiLang()` 신호로 즉시 반영된다. 도메인 고유명사(`Keeper`, `Task`, `Goal`, `Board`, `Wiki`, `Add-on`, `Candle`, `Pulse`, `Inbox`, `Slack`)는 영문 표기를 유지한다(§7.4).
+
+**L0 트렁크 / 푸터**
+
+| ID | Korean (`ko`) | English (`en`) | 단축키 |
+|----|---------------|----------------|--------|
+| `lanes` | Lanes | Lanes | `1` |
+| `work` | Work | Work | `2` |
+| `keepers` | Keepers | Keepers | `3` |
+| `knowledge` | Knowledge | Knowledge | `4` |
+| `observability` | 관측 | Observability | `5` |
+| `settings` | 설정 | Settings | `,` |
+| `account` | 계정 | Account | — |
+
+**그룹 L1 탭 및 L2 세그먼트 (`Observability` 10→4, `Account` 9→2, `Keeper Detail` 7→5)**
+
+| 영역 | L1 그룹 (`ko` / `en`) | L2 세그먼트 (`ko` / `en`) | 기본 권한 |
+|------|------------------------|---------------------------|-----------|
+| `Observability` | `Pulse` / `Pulse` | — | `member` |
+| `Observability` | `사용량 · 한도` / `Usage & Quotas` | `한도 · 실행` / `Limits & Live`, `비용 · 캐시` / `Cost & Cache` | `member` |
+| `Observability` | `런타임` / `Runtime` | `모델 라우팅` / `Model Routing`, `도구 · 연동` / `Tools & Integrations`, `프롬프트` / `Prompts`, `설정 원문` / `Runtime Config` (`admin`) | `member` |
+| `Observability` | `인프라` / `Infra` | `샌드박스` / `Sandboxes` (`admin`), `저장소` / `Repos` (`member`), `활동 로그` / `Activity Logs` (`admin`) | `member` (비관리자는 `저장소` 진입) |
+| `Account` | `내 계정` / `My Account` | `프로필 · 화면` / `Profile & UI` (`public`), `액세스 토큰` / `Access Tokens` (`member`), `제공자 계정` / `Provider Accounts` (`member`), `Slack` / `Slack` (`public`) | `public` |
+| `Account` | `접근 관리` / `Access Control` | `구성원` / `Members`, `권한 묶음` / `Permission Sets`, `초대` / `Invites`, `허용 목록` / `Allowlist`, `활동 기록` / `Activity Log` | `admin` |
+| `Keeper Detail` | `대화` / `Chat` | — | `member` |
+| `Keeper Detail` | `기억` / `Memory` | — | `member` |
+| `Keeper Detail` | `작업공간` / `Workspace` | `작업 · 샌드박스` / `Work & Sandbox`, `파일` / `Files` | `member` |
+| `Keeper Detail` | `초상화 · 캔들` / `Portrait & Candle` | — | `member` |
+| `Keeper Detail` | `설정` / `Settings` | `런타임 설정` / `Runtime Config`, `프롬프트` / `Prompt`, `외부 연결 · 시크릿` / `Connections & Secrets` | `member` |
+
+기존 `/runtime/config` 진입 경로는 `/observability/config`(`admin` 전용 L2 세그먼트 `설정 원문`)로 매핑된다.
 
 ### 7.2 Common Actions, States & Diff Vocabulary
 

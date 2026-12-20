@@ -5,15 +5,19 @@ import { buildPaletteCommands } from '../shell/command-palette'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../test-support/auth-session'
 import {
   FOOTER_NAV,
+  KEEPER_NAV_GROUPS,
   ROUTE_MANIFEST,
   TRUNK_NAV,
+  WORKSPACE_NAV_BY_ID,
   currentRoute,
   evaluateRouteAccess,
   initAPlusRouter,
   isRouteLockedForSession,
+  isSubtabActive,
   navigate,
   resetRouterForTests,
   resolveRoute,
+  resolveSubtabTargetPath,
 } from './router'
 
 const AUTH_METHODS = { google: true, github: true, local_operator: false } as const
@@ -288,5 +292,97 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
     navigate('/observability/quotas')
     expect(currentRoute.value.path).toBe('/observability/quotas')
     expect(window.location.hash).toBe('#/observability/quotas')
+  })
+
+  it('chunks Observability (4), Account (2), and Keeper Detail (5) L1 groups while preserving per-subroute RBAC', () => {
+    const obsTabs = WORKSPACE_NAV_BY_ID.observability.subtabs
+    expect(obsTabs.map((t) => t.id)).toEqual(['pulse', 'quotas', 'model-lanes', 'sandboxes'])
+    expect(isSubtabActive(obsTabs[1]!, 'efficiency')).toBe(true)
+    expect(isSubtabActive(obsTabs[2]!, 'tools')).toBe(true)
+    expect(isSubtabActive(obsTabs[2]!, 'prompts')).toBe(true)
+    expect(isSubtabActive(obsTabs[2]!, 'config')).toBe(true)
+    expect(isSubtabActive(obsTabs[3]!, 'repos')).toBe(true)
+    expect(isSubtabActive(obsTabs[3]!, 'logs')).toBe(true)
+
+    const admin = makeSignedInSession({ accountId: 'u-admin', role: 'admin' })
+    const worker = makeSignedInSession({ accountId: 'u-worker', role: 'worker' })
+    expect(resolveSubtabTargetPath('observability', obsTabs[3]!, admin)).toBe('/observability/sandboxes')
+    expect(resolveSubtabTargetPath('observability', obsTabs[3]!, worker)).toBe('/observability/repos')
+
+    // Direct URL RBAC stays strict even though the Infra & Runtime L1 groups are member-accessible.
+    expect(resolveRoute('/observability/config').access).toBe('admin')
+    expect(resolveRoute('/observability/sandboxes').access).toBe('admin')
+    expect(resolveRoute('/observability/logs').access).toBe('admin')
+    expect(resolveRoute('/observability/repos').access).toBe('member')
+
+    const accountTabs = WORKSPACE_NAV_BY_ID.account.subtabs
+    expect(accountTabs.map((t) => t.id)).toEqual(['profile', 'members'])
+    expect(isSubtabActive(accountTabs[0]!, 'pats')).toBe(true)
+    expect(isSubtabActive(accountTabs[0]!, 'providers')).toBe(true)
+    expect(isSubtabActive(accountTabs[0]!, 'slack')).toBe(true)
+    expect(isSubtabActive(accountTabs[1]!, 'permission-sets')).toBe(true)
+    expect(isSubtabActive(accountTabs[1]!, 'changes')).toBe(true)
+
+    // Per-subroute Account RBAC remains intact.
+    expect(resolveRoute('/account/profile').access).toBe('public')
+    expect(resolveRoute('/account/slack').access).toBe('public')
+    expect(resolveRoute('/account/pats').access).toBe('member')
+    expect(resolveRoute('/account/providers').access).toBe('member')
+    expect(resolveRoute('/account/members').access).toBe('admin')
+    expect(resolveRoute('/account/changes').access).toBe('admin')
+
+    // Keeper Detail groups 7 entity tabs into 5 L1 groups.
+    expect(KEEPER_NAV_GROUPS.map((g) => g.id)).toEqual([
+      'chat',
+      'memory',
+      'workspace',
+      'portrait-candle',
+      'settings',
+    ])
+    expect(KEEPER_NAV_GROUPS.flatMap((g) => g.tabs)).toHaveLength(7)
+  })
+
+  it('keeps /observability/config and maps /runtime/config to the admin Observability config subroute', () => {
+    expect(resolveRoute('/observability/config')).toMatchObject({
+      path: '/observability/config',
+      workspace: 'observability',
+      subroute: 'config',
+      query: {},
+      access: 'admin',
+    })
+    expect(resolveRoute('/runtime/config?section=params')).toMatchObject({
+      path: '/observability/config',
+      workspace: 'observability',
+      subroute: 'config',
+      query: { section: 'params' },
+      access: 'admin',
+    })
+
+    const configEntry = ROUTE_MANIFEST.find((e) => e.id === 'obs-config')!
+    expect(configEntry).toMatchObject({
+      workspace: 'observability',
+      subroute: 'config',
+      path: '/observability/config',
+      access: 'admin',
+    })
+    expect(configEntry.keywords).toContain('runtime.toml')
+    expect(configEntry.keywords).toContain('실시간 파라미터')
+
+    // initAPlusRouter() keeps #/observability/config without redirecting to #/settings.
+    const original = window.location.href
+    window.history.replaceState(null, '', '#/observability/config?section=params')
+    const stop = initAPlusRouter()
+    try {
+      expect(window.location.hash).toBe('#/observability/config?section=params')
+      expect(currentRoute.peek()).toMatchObject({
+        workspace: 'observability',
+        subroute: 'config',
+        path: '/observability/config',
+        query: { section: 'params' },
+      })
+    } finally {
+      stop()
+      window.history.replaceState(null, '', original)
+    }
   })
 })

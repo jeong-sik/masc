@@ -1,5 +1,6 @@
 import type { MouseEvent as ReactMouseEvent, ReactElement } from 'react'
 import { authSession, canAccessMemberWorkspace } from '../core/auth'
+import { NAV_ACCESS_COPY, currentUiLang, resolveCopy } from '../lib/copy'
 import { html } from '../lib/html'
 import { KEEPER_TIMELINE, navigate } from '../routes/router'
 import { preloadEntrySubroute, preloadWorkspace } from '../workspaces/registry'
@@ -18,14 +19,15 @@ export function ConnectorTimelineLink({ placement, active }: {
 }): ReactElement {
   const mobile = placement === 'more'
   const item = mobile ? 'ap-more-item ap-touch-target' : 'ap-rail-item'
+  const label = resolveCopy(NAV_ACCESS_COPY.connectorTimeline, currentUiLang())
   return html`
     <a
       href=${'#' + KEEPER_TIMELINE.path}
       className=${`${item} ap-timeline-link${active ? ' is-active' : ''}`}
       data-nav-id=${mobile ? undefined : 'keeper-connectors'}
       aria-current=${active ? 'page' : undefined}
-      aria-label=${KEEPER_TIMELINE.label}
-      title=${KEEPER_TIMELINE.label}
+      aria-label=${label}
+      title=${label}
       onPointerEnter=${preloadTimeline}
       onFocus=${preloadTimeline}
       onClick=${(event: ReactMouseEvent) => {
@@ -37,7 +39,7 @@ export function ConnectorTimelineLink({ placement, active }: {
       }}
     >
       <span className="ap-rail-icon"><${ShellIcon} name="timeline" size=${16} /></span>
-      ${placement !== 'compact' && html`<span className=${mobile ? undefined : 'ap-rail-label'}>${KEEPER_TIMELINE.label}</span>`}
+      ${placement !== 'compact' && html`<span className=${mobile ? undefined : 'ap-rail-label'}>${label}</span>`}
     </a>
   `
 }

@@ -3600,7 +3600,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(ws.getByTestId('keeper-status-says').textContent).toBe('지금 일하는지 확인하는 중이에요.')
     fireEvent.click(ws.getByTestId('keeper-meta-menu'))
     expect(ws.container.querySelectorAll('*').length).toBeLessThan(1200)
-    fireEvent.click(ws.getByRole('tab', { name: 'Memory' }))
+    fireEvent.click(ws.getByRole('tab', { name: '기억' }))
     expect(onNavigate).toHaveBeenCalledWith('/keepers/code-reviewer-sister/memory')
 
     releaseTurns()
@@ -3700,7 +3700,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     resetRouterForTests(`/keepers/${keeper.name}/chat`)
     const view = render(html`<${RoutedKeepers} />`)
     const composer = async () => await view.findByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
-    const openWardrobe = () => fireEvent.click(view.getByText('Portrait & Candle', { selector: 'button' }))
+    const openWardrobe = () => fireEvent.click(view.getByText('초상화 · 캔들', { selector: 'button' }))
     const stageItem = async (name: string) => {
       openWardrobe()
       fireEvent.click(await view.findByLabelText(`${name} 미리보기`))

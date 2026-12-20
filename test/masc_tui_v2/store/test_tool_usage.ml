@@ -94,6 +94,26 @@ let test_order () =
   Alcotest.(check bool) "the latency retains the same observation time" true
     (Option.equal Clock.Mono.equal (Some t1) (Observed.observed_at hero.p95_latency_ms))
 
+let test_notice_while_running () =
+  let base = initial () in
+  let get = Cmd.Get_tool_series Tool_usage.daily in
+  let reserve ~now =
+    let read = Cmd.read_of_get ~epoch:base.epoch ~now get in
+    Tool_usage.reserve ~read Tool_usage.daily
+  in
+  let tool_usage =
+    Tool_usage.empty |> reserve ~now:t0 |> Tool_usage.invalidate |> reserve ~now:t1
+  in
+  let sent = { base with runtime = { base.runtime with tool_usage } } in
+  let first = apply ~started_at:t0 ~now:t2 sent Tool_usage.daily (Ok (summary 35)) in
+  let slot = Runtime_store.daily_tool_usage first.runtime in
+  check_calls "a queued refresh does not starve the active read" (Some 35) slot;
+  Alcotest.(check bool) "the later notice keeps the result stale" true (Observed.is_stale slot);
+  let last = apply ~started_at:t2 ~now:t2 first Tool_usage.daily (Ok (summary ~generated:7300. 80)) in
+  let slot = Runtime_store.daily_tool_usage last.runtime in
+  check_calls "the follow-up lands" (Some 80) slot;
+  Alcotest.(check bool) "the follow-up settles the notice" false (Observed.is_stale slot)
+
 let test_service_order () =
   let older = summary ~generated:7300. 100 in
   let fresher = summary ~generated:7310. 120 in
@@ -159,6 +179,7 @@ let () =
     [ "ownership",
       [ test_case "selected and daily windows" `Quick test_windows
       ; test_case "the selected tool owns both outcomes" `Quick test_detail
+      ; test_case "notice during an active read" `Quick test_notice_while_running
       ; test_case "shared endpoint order" `Quick test_service_order
       ; test_case "executor order survives the UI drain" `Quick test_coalesced_order
       ; test_case "window key and inspector closure" `Quick test_selection

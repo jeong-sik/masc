@@ -1516,6 +1516,55 @@ let test_rocq_unrequested_reply () =
     (match answered.work.verification_rocq with Observed.Unreported -> true | _ -> false)
 ;;
 
+let test_tool_metric_reads_follow_the_visible_scope () =
+  let runtime = on_workspace Nav.Runtime in
+  let tab active_tab =
+    { runtime with runtime = Runtime_store.set_tab active_tab runtime.runtime }
+  in
+  let tool_reads cmds =
+    Cmd.flatten cmds |> List.filter_map (function
+      | Cmd.Http_get { req = Cmd.Get_tool_series query; _ } ->
+          Some (Tool_usage.hours query.window, query.tool)
+      | _ -> None)
+  in
+  let check label expect cmds =
+    Alcotest.(check (list (pair int (option string)))) label expect (tool_reads cmds)
+  in
+  let both label expected m =
+    check (label ^ " on entry") expected (View_fetches.fetches_for_current_view m);
+    check (label ^ " after notice") expected (snd (observe `Tool_metrics m))
+  in
+  let day = [24, None] in
+  both "quotas" day (tab Nav.Runtime_quotas_credits);
+  both "Pulse" day (on_workspace Nav.Pulse);
+  both "efficiency" day (tab Nav.Runtime_efficiency_spend);
+  let calls = tab Nav.Runtime_tools_usage in
+  both "daily tool usage" day calls;
+  let week = { calls with runtime = Runtime_store.cycle_tools_window calls.runtime } in
+  both "weekly tool usage" [168, None] week;
+  let inspected = { week with nav = { week.nav with inspector = Some (Nav.Tool_inspector "bash") } } in
+  both "tool detail" [168, Some "bash"] inspected;
+  both "tool detail in another workspace" [168, Some "bash"]
+    { inspected with nav = { inspected.nav with workspace = Nav.Work } };
+  let catalog = { week with runtime =
+      Runtime_store.set_tools_subview Runtime_store.Tools_catalog_tree week.runtime } in
+  both "catalog only" [] catalog;
+  let catalog_get = function Cmd.Get_tools_catalog _ -> true | _ -> false in
+  Alcotest.(check int) "catalog uses the dashboard" 1
+    (get_count catalog_get (snd (observe `Tool_metrics catalog)));
+  Alcotest.(check int) "usage needs no dashboard" 0
+    (get_count catalog_get (snd (observe `Tool_metrics week)));
+  List.iter (fun k ->
+    Alcotest.(check int) "a hidden tool screen reads nothing" 0
+      (get_count (fun _ -> true) (snd (observe `Tool_metrics (tab k)))))
+    [Nav.Runtime_failover_lanes; Nav.Runtime_connectors; Nav.Runtime_addons_browser];
+  let stream = { calls with freshness =
+      { calls.freshness with view_stream = Some (Health.Live {last_event_ns = t0; revision = 1}) } } in
+  check "the live stream supplies the daily answer" [] (snd (observe `Tool_metrics stream));
+  let sent, _ = observe `Tool_metrics (tab Nav.Runtime_quotas_credits) in
+  check "join the pending daily read" [] (View_fetches.fetches_for_current_view sent);
+  check "manual refresh still asks" day (View_fetches.fetches_for_current_view ~force:true sent)
+
 (* The Gate notice is split by the read that follows it (RFC
    a-notice-names-the-read-that-changed §3.4). A connector change reads the
    connectors on the Runtime screen, a queue or policy change reads the Gate,
@@ -1755,6 +1804,9 @@ let () =
           Alcotest.test_case "replacement notice owns the result" `Quick test_rocq_replacement;
           Alcotest.test_case "a reply settles an outstanding read once" `Quick test_rocq_repeated_reply;
           Alcotest.test_case "a generation alone cannot start a read" `Quick test_rocq_unrequested_reply ] );
+      ( "tool metric notices",
+        [ Alcotest.test_case "the visible consumer owns the request" `Quick
+            test_tool_metric_reads_follow_the_visible_scope ] );
       ( "gate notices",
         [ Alcotest.test_case "each Gate notice reads what it names" `Quick
             test_gate_notices_read_by_name ] );

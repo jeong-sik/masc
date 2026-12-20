@@ -41,10 +41,12 @@ let cycle t =
 
 let leave_detail t = { t with detail = None }
 
-let invalidate t =
+let invalidate_on_notice ~daily_stream t =
   let mark report = { report with observed = Observed.invalidate report.observed } in
-  { t with day = mark t.day; longer = mark t.longer
+  { t with day = (if daily_stream then t.day else mark t.day); longer = mark t.longer
   ; detail = Option.map (fun (name, data) -> name, mark data) t.detail }
+
+let invalidate = invalidate_on_notice ~daily_stream:false
 
 let daily = { window = Last_24h; tool = None }
 let selected t = { window = t.selected_window; tool = None }
@@ -103,8 +105,11 @@ let reserve ~(read : Observed.read) query t =
   | None -> t
   | Some owner ->
       let held = report t owner in
-      assign t owner { held with request_at = Some read.since_ns;
-                                 observed = Observed.supersede read held.observed }
+      (* The executor coalesces a notice behind the active GET. Keep the
+         active owner's timestamp until a new read can actually start. *)
+      let observed = Observed.reserve read held.observed in
+      if observed == held.observed then t
+      else assign t owner { held with request_at = Some read.since_ns; observed }
 
 type 'error reception =
   | Ignored

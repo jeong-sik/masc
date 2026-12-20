@@ -14,6 +14,7 @@ val hours : window -> int
 val chart_window : window -> Masc_tui_ui.Chart.Time_window.t
 val cycle : t -> t
 val invalidate : t -> t
+val invalidate_on_notice : daily_stream:bool -> t -> t
 
 val daily : request
 val selected : t -> request

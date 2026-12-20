@@ -411,14 +411,14 @@ class StoresErrorBoundary extends Component<StoresErrorBoundaryProps, StoresErro
   static getDerivedStateFromError(error: unknown): StoresErrorBoundaryState {
     const reason = error instanceof Error && error.message.trim().length > 0
       ? error.message
-      : 'runtime-observables 미보고'
+      : '런타임 관측 지표 미보고'
     return { errorReason: reason }
   }
 
   override componentDidCatch(error: unknown) {
     const reason = error instanceof Error && error.message.trim().length > 0
       ? error.message
-      : 'runtime-observables 미보고'
+      : '런타임 관측 지표 미보고'
     this.props.onError(reason)
   }
 
@@ -741,7 +741,7 @@ export function HostStorageCard(props: HostStorageCardProps) {
         if (!isEpochCurrent(startEpoch)) return
         const reason = err instanceof Error && err.message.trim().length > 0
           ? err.message
-          : 'runtime-observables 미보고'
+          : '런타임 관측 지표 미보고'
         setRefreshState({ env: targetEnv, refreshing: false, error: reason })
       },
       complete: () => {

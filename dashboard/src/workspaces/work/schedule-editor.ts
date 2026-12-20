@@ -133,9 +133,9 @@ function definitionArguments(data: FormData, row: ScheduleRow | null) {
     try {
       action = JSON.parse(formText(data, 'action'))
     } catch {
-      throw new ScheduleFieldError('action', 'Lane 작업의 JSON 형식을 확인하세요.')
+      throw new ScheduleFieldError('action', '레인 작업의 JSON 형식을 확인하세요.')
     }
-    if (!isRecord(action)) throw new ScheduleFieldError('action', 'Lane 작업에는 JSON 객체가 필요합니다.')
+    if (!isRecord(action)) throw new ScheduleFieldError('action', '레인 작업에는 JSON 객체가 필요합니다.')
     return { installation_id: definition.installation, action }
   }
   const keeper = formText(data, 'keeper').trim()
@@ -246,7 +246,7 @@ export function ScheduleActionDialog({ dialog, keepers, defaultKeeper, busy, err
           ${edit ? html`
             ${definition?.kind === 'lane' ? html`
               <div className="wk-field">
-                <label htmlFor="schedule-action">Lane 작업 · ${definition.installation}</label>
+                <label htmlFor="schedule-action">레인 작업 · ${definition.installation}</label>
                 <textarea id="schedule-action" className="wk-textarea mono" ...${field('action')} required rows="6"
                   defaultValue=${JSON.stringify(definition.action, null, 2)} />
                 ${problem('action')}
@@ -270,7 +270,7 @@ export function ScheduleActionDialog({ dialog, keepers, defaultKeeper, busy, err
                   <label htmlFor="schedule-delivery">전달 방식</label>
                   <select id="schedule-delivery" name="delivery" className="wk-select" defaultValue=${definition?.delivery ?? 'queue'}>
                     <option value="queue">Keeper 받은함</option>
-                    <option value="patchbay">Patchbay 예약 신호</option>
+                    <option value="patchbay">패치베이 예약 신호</option>
                   </select>
                 </div>
               `}

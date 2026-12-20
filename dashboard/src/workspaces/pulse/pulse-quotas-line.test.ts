@@ -146,7 +146,7 @@ describe('Pulse Quotas line (RFC quotas D10)', () => {
     expect(part(parts, 'usable_accounts')).toMatchObject({
       text: '1',
       tone: 'warn',
-      note: 'Exact lane 을 읽지 못해 Keeper lane 만 견줬어요 · registry offline',
+      note: '전용 레인을 읽지 못해 Keeper 레인만 비교했습니다 · registry offline',
     })
   })
 

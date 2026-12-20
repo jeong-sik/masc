@@ -136,7 +136,7 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
     : row.flow === 'change' ? keeperToolsPath(row.keeper, row.connection.providerId)
     : receipt?.service === 'webhook' ? addonSettingsPath(receipt.installation)
       : receipt ? settingsConnectorsPath({ connector: receipt.service, keeper: receipt.keeper }) : null
-  const settingsTitle = row.flow === 'tool' || row.flow === 'change' ? '도구 설정' : receipt?.service === 'webhook' ? 'Webhook 설정' : '메신저 설정'
+  const settingsTitle = row.flow === 'tool' || row.flow === 'change' ? '도구 설정' : receipt?.service === 'webhook' ? '웹훅 설정' : '메신저 설정'
   const status = eventStatus(row)
   const request = row.flow === 'decision' && row.request?.connection.providerId !== connection.providerId
     ? row.request : undefined
@@ -181,7 +181,7 @@ export function TimelineEvent({ row, services, names, state, personal, compact, 
           </span>
           ${settings && html`<a className="ct-settings" href=${'#' + settings}
             aria-label=${receipt?.service === 'webhook'
-              ? 'Webhook 설정 · ' + receipt.installation + ' / ' + receipt.label
+              ? '웹훅 설정 · ' + receipt.installation + ' / ' + receipt.label
               : label + ' · ' + keeper + ' ' + settingsTitle}
             title=${settingsTitle}>
             <${Settings2} size=${15} aria-hidden="true" />

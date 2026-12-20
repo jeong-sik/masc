@@ -179,15 +179,15 @@ function InstallationRows({ epoch }: { epoch: number }) {
   }
 
   return html`
-    <section className="v2-logs-installation" aria-label="installation 로그" style=${{ display: 'grid', gap: 'var(--sp-2)', marginBottom: 'var(--sp-3)' }}>
+    <section className="v2-logs-installation" aria-label="애드온 설치별 로그" style=${{ display: 'grid', gap: 'var(--sp-2)', marginBottom: 'var(--sp-3)' }}>
       <form
         style=${{ display: 'flex', gap: 'var(--sp-2)', alignItems: 'center' }}
         onSubmit=${(e: SyntheticEvent) => { e.preventDefault(); read(draft) }}
       >
         <input
           type="search"
-          aria-label="installation 로그 찾기"
-          placeholder="installation id (예: browser-ego) — 오늘·어제 로그 파일에서 찾기"
+          aria-label="애드온 설치 로그 찾기"
+          placeholder="설치 ID (예: browser-ego) — 오늘·어제 로그 파일에서 찾기"
           list="logs-installation-ids"
           onFocus=${loadInstallationIds}
           value=${draft}
@@ -202,14 +202,14 @@ function InstallationRows({ epoch }: { epoch: number }) {
           <button type="button" className="btn-ghost" onClick=${() => { setDraft(''); read('') }}>닫기</button>
         `}
       </form>
-      ${state.kind === 'loading' && html`<span role="status"><${InlineSpinner} /> ${state.installation} 로그 읽는 중…</span>`}
-      ${state.kind === 'failed' && html`<div className="ap-error" role="alert">installation 로그 조회 실패: ${state.message}</div>`}
+      ${state.kind === 'loading' && html`<span role="status"><${InlineSpinner} /> 설치 로그 읽는 중: ${state.installation}…</span>`}
+      ${state.kind === 'failed' && html`<div className="ap-error" role="alert">애드온 설치 로그 조회 실패: ${state.message}</div>`}
       ${state.kind === 'ready' && html`
         <div className="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-          ${state.installation} · ${state.entries.length}줄 · 오늘·어제 system_log 파일
+          ${state.installation} · ${state.entries.length}줄 · 오늘·어제 시스템 로그 파일
         </div>
         ${state.entries.length === 0
-          ? html`<div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-3)' }}>이 installation 의 줄이 없습니다. 칸은 installation id 전체가 같은 줄만 찾아요. 목록에서 골라 주세요.</div>`
+          ? html`<div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-3)' }}>이 애드온 설치의 로그 줄이 없습니다. 설치 ID 전체가 정확히 일치하는 줄만 찾으니 목록에서 골라 주세요.</div>`
           : html`
             <ol className="v2-logs-installation-rows" style=${{ margin: 0, paddingLeft: 0, listStyle: 'none', display: 'grid', gap: 'var(--sp-1)' }}>
               ${state.entries.map((entry) => html`

@@ -476,8 +476,8 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
   const successfulOnly = filters.outcome === 'succeeded' || filters.tool === 'receipt:webhook_in'
     || (pickedScopes.length > 0 && pickedScopes.every(s => s.event))
   const webhookConflict = !onlyWebhooks ? null
-    : visibility === 'hidden' ? 'Webhook 숨김 설정으로 선택한 기록을 볼 수 없습니다.'
-    : visibility === 'problems' && successfulOnly ? 'Webhook 문제만 표시하면 완료된 기록은 보이지 않습니다.'
+    : visibility === 'hidden' ? '웹훅 숨김 설정으로 선택한 기록을 볼 수 없습니다.'
+    : visibility === 'problems' && successfulOnly ? '웹훅 문제만 표시하면 완료된 기록은 보이지 않습니다.'
     : null
   const showWebhooks = (webhooks: WebhookVisibility) => {
     preferences?.update({ webhooks })
@@ -748,19 +748,19 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
         </nav>`}
       <div className="ct-notice">
         ${preferences && directWebhook && visibility !== 'all' && html`
-          <span role="status">이 링크를 보는 동안 Webhook을 모두 표시합니다.</span>`}
+          <span role="status">이 링크를 보는 동안 웹훅을 모두 표시합니다.</span>`}
         ${preferences && !directWebhook && html`
           <label className="ct-webhook-mode" data-quiet=${preferences.view.webhooks !== 'all'}
-            title="표시할 기록만 고릅니다. Webhook 수신·발신과 트리거는 계속 동작합니다.">
+            title="표시할 기록만 고릅니다. 웹훅 수신·발신과 트리거는 계속 동작합니다.">
             <${Webhook} size=${14} aria-hidden="true" />
-            <select value=${preferences.view.webhooks} aria-label="Webhook 표시"
+            <select value=${preferences.view.webhooks} aria-label="웹훅 표시"
               onChange=${(e: ChangeEvent<HTMLSelectElement>) => {
                 const webhooks = input(e)
                 if (webhooks === 'all' || webhooks === 'problems' || webhooks === 'hidden') showWebhooks(webhooks)
               }}>
-              <option value="all">Webhook 모두</option>
-              <option value="problems">Webhook 문제만</option>
-              <option value="hidden">Webhook 숨김</option>
+              <option value="all">웹훅 모두</option>
+              <option value="problems">웹훅 문제만</option>
+              <option value="hidden">웹훅 숨김</option>
             </select>
           </label>`}
         ${hasEventTimes && !linked && html`
@@ -780,18 +780,18 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
           </label>`}
         ${hasEventTimes && timeBasis === 'occurred' && html`<span>불러온 이벤트 기준 · 발생 시각이 없으면 수신 시각을 사용합니다.</span>`}
         ${preferences && directPatch && preferences.view.patches !== 'all' && html`
-          <span role="status">이 링크를 보는 동안 Patchbay를 모두 표시합니다.</span>`}
+          <span role="status">이 링크를 보는 동안 패치베이를 모두 표시합니다.</span>`}
         ${preferences && !personal && !directPatch && html`
           <label className="ct-webhook-mode" data-quiet=${preferences.view.patches !== 'all'}
             title="표시할 기록만 고릅니다. 패치 케이블은 계속 신호를 전합니다.">
             <${Cable} size=${14} aria-hidden="true" />
-            <select value=${preferences.view.patches} aria-label="Patchbay 표시"
+            <select value=${preferences.view.patches} aria-label="패치베이 표시"
               onChange=${(e: ChangeEvent<HTMLSelectElement>) => {
                 const patches = input(e)
                 if (patches === 'all' || patches === 'hidden') showPatches(patches)
               }}>
-              <option value="all">Patchbay 모두</option>
-              <option value="hidden">Patchbay 숨김${hidden.length > 0 ? ` · ${hidden.length.toLocaleString()}건` : ''}</option>
+              <option value="all">패치베이 모두</option>
+              <option value="hidden">패치베이 숨김${hidden.length > 0 ? ` · ${hidden.length.toLocaleString()}건` : ''}</option>
             </select>
           </label>`}
         ${preferences && !summaries && directTools && preferences.view.rawTools !== 'all' && html`
@@ -816,10 +816,10 @@ function TimelineView({ target, sources, rows: initialRows, renderResult, notice
         : !results.length && (!linked || active) && html`<div className="ct-empty" role="status">
           ${webhookConflict ? html`
             ${webhookConflict}
-            <button type="button" className="ct-next" onClick=${() => showWebhooks('all')}>Webhook 모두로 변경</button>`
+            <button type="button" className="ct-next" onClick=${() => showWebhooks('all')}>웹훅 모두로 변경</button>`
             : hiddenMatches > 0 ? html`
-              Patchbay 숨김 설정으로 일치하는 패치 기록 ${hiddenMatches.toLocaleString()}건을 볼 수 없습니다.
-              <button type="button" className="ct-next" onClick=${() => showPatches('all')}>Patchbay 모두로 변경</button>`
+              패치베이 숨김 설정으로 일치하는 패치 기록 ${hiddenMatches.toLocaleString()}건을 볼 수 없습니다.
+              <button type="button" className="ct-next" onClick=${() => showPatches('all')}>패치베이 모두로 변경</button>`
             : hiddenRawMatches > 0 ? html`
               원문 전용 숨김 설정으로 일치하는 템플릿 없는 호출 ${hiddenRawMatches.toLocaleString()}건을 볼 수 없습니다.
               <button type="button" className="ct-next" onClick=${() => showRawTools('all')}>원문 전용 모두로 변경</button>`

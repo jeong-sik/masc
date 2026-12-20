@@ -77,7 +77,7 @@ function ReceiptBody({ receipt, surface, onDelivery, minimum }: Pick<Props, 'rec
 
   const logs = surface === 'logs'
   const box = logs ? 'pb-log-receipt-box' : 'ct-receipt-body'
-  if (result === null) return html`<div className=${box} role="status">Webhook 수신 원문을 불러오는 중…</div>`
+  if (result === null) return html`<div className=${box} role="status">웹훅 수신 원문을 불러오는 중…</div>`
   if (typeof result === 'string' || (result.delivery && result.delivery.count < (minimum ?? 1))) {
     return html`<div className=${logs ? 'ap-error' : 'ct-receipt-body ct-receipt-error'} role="alert">
       ${typeof result === 'string' ? result : HISTORY_UNAVAILABLE}

@@ -594,9 +594,9 @@ export function runStatus(run: ScheduleRun | null, queueStatus?: QueueStatus | U
   if (queue.kind === 'result') return queue.label
   if (reaction.kind === 'problem') return reaction.label
   if (queue.kind === 'problem') return queue.label
-  if (run.receipt === 'masc.lane_act.handed_over') return ['Lane 인계', 'info']
+  if (run.receipt === 'masc.lane_act.handed_over') return ['레인 인계', 'info']
   if (run.receipt === 'masc.keeper_receipt.delivered') return ['예약 영수증 전달', 'info']
-  if (run.receipt === 'masc.patchbay.tick_emitted') return ['Patchbay 예약 신호 전달', 'info']
+  if (run.receipt === 'masc.patchbay.tick_emitted') return ['패치베이 예약 신호 전달', 'info']
   if (run.status === 'succeeded') return ['전달 성공 · 턴 확인 전', 'info']
   return ['회차 상태 미확인', 'idle']
 }

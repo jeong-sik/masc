@@ -3,6 +3,9 @@
 
 From MascReasoningReplay Require Import ReasoningReplayLaws.
 
+Print Assumptions unbounded_iff.
+Print Assumptions open_exchange_iff.
+Print Assumptions closed_prior_iff.
 Print Assumptions gate_without_tools_sends_no_reasoning_text.
 Print Assumptions gate_with_tools_keeps_the_policy.
 Print Assumptions no_gate_keeps_the_policy.

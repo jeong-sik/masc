@@ -185,6 +185,27 @@ let test_tool_call_policy_applies_across_history () =
       (content_has_reasoning last.content)
 ;;
 
+let test_repeated_caller_boundary () =
+  let policy = Reasoning_replay_contract.Tool_call_assistant_messages_latest_user_turn in
+  let target = source policy in
+  let caller = message User [Text "same query"] in
+  let command id = with_source target Assistant
+      [Thinking {content=id;signature=None}; ToolUse {id;name="lookup";input=`Assoc []}] in
+  let quote = {caller with origin=Outside_context} in
+  let history = [caller; command "old"; message Tool [tool_result "old"];
+                 caller; quote; command "current"; message Tool [tool_result "current"]] in
+  match project ~target ~policy history with
+  | Error error -> Alcotest.fail (Reasoning_history_projection.error_to_string error)
+  | Ok projection ->
+    let drops = List.map (fun (d : Reasoning_history_projection.reasoning_replay_drop) ->
+        d.message_index) projection.reasoning_replay_drops in
+    Alcotest.(check (list int)) "only the earlier call loses reasoning" [1] drops;
+    let retained = List.filter_map (fun (m : message) ->
+        List.find_map (function Thinking {content;_} -> Some content | _ -> None) m.content)
+        projection.messages in
+    Alcotest.(check (list string)) "the repeated request opens a distinct turn" ["current"] retained
+;;
+
 let test_latest_user_turn_policy_keeps_only_current_tool_reasoning () =
   let target = source Tool_call_assistant_messages_latest_user_turn in
   let messages =
@@ -3480,6 +3501,7 @@ let () =
             "tool-call policy"
             `Quick
             test_tool_call_policy_applies_across_history
+        ; Alcotest.test_case "repeated caller boundary" `Quick test_repeated_caller_boundary
         ; Alcotest.test_case
             "latest user turn policy"
             `Quick

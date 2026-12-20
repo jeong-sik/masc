@@ -51,7 +51,7 @@ let tool_inventory_json inventory =
 let dashboard_tools ~public_names =
   let inventory = Tool_dispatch.Snapshot.current () in
   let tools = tool_inventory_json inventory in
-  let usage = Tool_unified.summary_report ~inventory ~public_names () in
+  let usage = Tool_unified.read ~inventory ~public_names () in
   tools, usage
 ;;
 

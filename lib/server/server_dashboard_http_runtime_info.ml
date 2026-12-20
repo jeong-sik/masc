@@ -2123,7 +2123,7 @@ let dashboard_tools_http_result ?(read_policy = Dashboard_projection_read.Reuse)
         `Assoc (("non_public_call_log",
           Tool_usage_log.source_metadata_json
              ~masc_root:(Workspace.masc_dir config))
-          :: Yojson.Safe.Util.to_assoc metrics))
+          :: Yojson.Safe.Util.to_assoc (Tool_unified.to_json metrics)))
     in
     `Assoc
       [ "generated_at", `String (Masc_domain.now_iso ())

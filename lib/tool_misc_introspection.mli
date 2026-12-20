@@ -7,7 +7,7 @@ val tool_inventory_json : Tool_dispatch.Snapshot.t -> Yojson.Safe.t
     The permissions and route flags come from one registry publication. *)
 
 val dashboard_tools :
-  public_names:(string -> string list) -> Yojson.Safe.t * Yojson.Safe.t
+  public_names:(string -> string list) -> Yojson.Safe.t * Tool_unified.t
 (** Inventory and usage report with the same catalog visibility and routes. *)
 
 val handle_config : tool_name:string -> start_time:Tool_timing.started -> Yojson.Safe.t -> tool_result

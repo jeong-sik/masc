@@ -822,6 +822,10 @@ val installation_questions :
   config:Workspace.config -> ((string * Lane_addon_asks.row list) list, string) result
 (** Every declaration's questions, by declaration id, in the order asked. *)
 
+val exported_tool_names : config:Workspace.config -> string list
+(** Deduplicated names of public tools exported by live ready MCP tool
+    installations under [config]. Returns [[]] when no manager is active. *)
+
 type host_issue =
   | Listing_failed of string
   | Listing_refused of string

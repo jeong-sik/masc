@@ -218,6 +218,8 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "laneAddonDeclaration", Holds Masc_domain.CanAdmin)
   ; ("Query", "laneAddonSlice", Holds Masc_domain.CanReadState)
   ; ("Query", "laneAddonActionStatus", Holds Masc_domain.CanReadState)
+  ; ("Query", "mergedActivityConnection", Holds Masc_domain.CanReadState)
+  ; ("Query", "keeperForksFleet", Holds Masc_domain.CanReadState)
   ; ("Node", "Goal", Holds Masc_domain.CanReadState)
   ; ("Node", "McpClient", Holds Masc_domain.CanReadState)
   ; ("Node", "Task", Holds Masc_domain.CanReadState)
@@ -15792,6 +15794,18 @@ let lane_addons_query_fields =
           ; access = patchbay_read_access_of_live live
           })
 
+let merged_activity_query_fields =
+  Graphql_merged_activity.make_fields ~authorize:(fun ctx ~parent ~field ->
+    match authorize_entry ctx ~parent ~field with
+    | Error msg -> Error msg
+    | Ok live ->
+        Ok
+          { Graphql_merged_activity.config = live.workspace_config
+          ; caller = live.caller
+          ; reads_keeper = live.reads_keeper
+          ; authz_state = live.authz_state
+          })
+
 let with_lane_cover_generator_for_test ~is_available ~generate f =
   Graphql_patchbay.with_lane_cover_generator_for_test
     { is_available; generate } f
@@ -19832,6 +19846,7 @@ let schema : ctx Schema.schema =
     @ logs_and_keeper_memory_query_fields
     @ ops_core_query_fields
     @ lane_addons_query_fields
+    @ merged_activity_query_fields
     @ web_push_query_fields)
 
 (* ------------------------------------------------------------------------- *)

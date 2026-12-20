@@ -2537,6 +2537,18 @@ let tool_export_snapshot ~config ~access ~reserved = Eio_context.run_on_owner_do
   let isolated = Lane_addon_tool_export.isolate ~reserved (reading_exports reading) in
   ({ exports = isolated.exports; conflicts = isolated.conflicts; unready = reading.unready } : export_snapshot))
 
+let exported_tool_names ~config = Eio_context.run_on_owner_domain (fun () ->
+  let root = store_directory config in
+  match Hashtbl.find_opt managers root with
+  | None -> []
+  | Some m ->
+      entries m
+      |> List.concat_map (fun (e : entry) ->
+             match (serves_public_tools e.package.worker_service, readiness e) with
+             | true, Ready _ -> e.package.exported_tools
+             | true, (Unready _ | Gone) | false, (Ready _ | Unready _ | Gone) -> [])
+      |> List.sort_uniq String.compare)
+
 let directed_exports reading ~reserved ~route =
   Lane_addon_tool_export.for_webhook route ~reserved (reading_exports reading)
 

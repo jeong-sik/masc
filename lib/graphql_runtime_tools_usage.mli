@@ -40,6 +40,12 @@ val install_provider_usage_history_reader :
     from [masc.server] so GraphQL shares the same incremental day-file cache
     and write-failure tracking. *)
 
+val install_lane_addon_exported_tools_reader :
+  (Workspace.config -> string list) -> unit
+(** Register the live Lane Add-on runtime's exported tool-name reader so
+    [DashboardToolInventoryEntry.boundary] classifies add-on exports from
+    authoritative runtime state rather than string heuristics. *)
+
 val make_fields :
   authorize:('ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result) ->
   ('ctx, unit) Gql_field_error.Schema.field list
@@ -56,6 +62,11 @@ module For_testing : sig
   val with_provider_usage_history_reader :
     (Workspace.config -> now:float -> days:int -> (Yojson.Safe.t, string) result)
     option ->
+    (unit -> 'a) ->
+    'a
+
+  val with_lane_addon_exported_tools_reader :
+    (Workspace.config -> string list) option ->
     (unit -> 'a) ->
     'a
 

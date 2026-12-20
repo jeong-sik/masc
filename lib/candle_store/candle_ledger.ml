@@ -13,6 +13,7 @@ module History = Candle_payout.History
 type parsed_rows =
   { events : Candle_event.t list
   ; history : History.t
+  ; pending : (Candle_payout.waiting * Candle_event.t list) list option Atomic.t
   }
 
 type view =
@@ -21,8 +22,21 @@ type view =
   }
 
 let events view = view.rows.events
-let history view = view.rows.history
-let goal_events view ~goal_id = History.events (history view) ~goal_id
+let goal_events view ~goal_id = History.events view.rows.history ~goal_id
+
+let pending view =
+  let cell = view.rows.pending in
+  match Atomic.get cell with
+  | Some obligations -> obligations
+  | None ->
+    (* Parsing already validated this immutable history. Concurrent first
+       readers can derive the same answer without holding a lock or awaiting
+       another fiber. Never reuse it for a newly parsed file. *)
+    let obligations = History.map_waiting view.rows.history (fun w events -> w, events) in
+    ignore (Atomic.compare_and_set cell None (Some obligations) : bool);
+    obligations
+;;
+
 let is_missing view = Fs_compat.Private_jsonl_cursor.is_missing view.cursor
 
 type read_error =
@@ -114,7 +128,7 @@ let observe_settlement ~path error =
    after the last one is empty. *)
 let parse_rows ~path bytes =
   let rec go line_number records acc = function
-    | [] | [ "" ] -> Ok {events = List.rev acc; history = records}
+    | [] | [ "" ] -> Ok {events = List.rev acc; history = records; pending = Atomic.make None}
     | line :: rest ->
       (match Candle_event.of_line line with
        | Ok event ->

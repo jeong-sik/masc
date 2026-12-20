@@ -221,8 +221,8 @@ let drain_with ~sources ~now ~(config : Workspace_utils_backend_setup.config) =
       Result.map_error Candle_ledger.read_error_to_string (Candle_ledger.read ~base_path)
     in
     let outcomes =
-      Candle_payout.History.map_waiting (Candle_ledger.history view)
-        (fun waiting events ->
+      List.map
+        (fun (waiting, events) ->
            (* An exception from a source is one payout's failure. Letting it end
               the pass would leave the payouts after it unprepared on every
               pass, because the order is fixed. *)
@@ -239,6 +239,7 @@ let drain_with ~sources ~now ~(config : Workspace_utils_backend_setup.config) =
            in
            report outcome;
            outcome)
+        (Candle_ledger.pending view)
     in
     Ok outcomes
 ;;

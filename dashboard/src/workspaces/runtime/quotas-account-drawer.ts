@@ -243,7 +243,7 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
           ${accountStanding !== null && html`
             <div>
               <span
-                className="rt-status-pill"
+                className="rt-status-label"
                 data-tone=${standingTone(scope.standing)}
                 data-testid="quota-detail-standing"
               >
@@ -313,7 +313,7 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
                       `}
                     </div>
                     <div className="rt-info-side">
-                      <span className="rt-status-pill" data-tone=${standingTone(rt.standing)}>
+                      <span className="rt-status-label" data-tone=${standingTone(rt.standing)}>
                         ${rtStandingText}
                       </span>
                     </div>

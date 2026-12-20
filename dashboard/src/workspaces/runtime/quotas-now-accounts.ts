@@ -244,7 +244,7 @@ function AccountRow(props: {
                         `}
                       </div>
                       <div className="rt-info-side">
-                        <span className="rt-status-pill" data-tone=${standingTone(rt.standing)}>
+                        <span className="rt-status-label" data-tone=${standingTone(rt.standing)}>
                           ${standingSentence(
                             rt.standing,
                             { lastSuccessAt: rt.last_success?.at ?? null, failedAt: rt.failed_attempt?.noted_at ?? null },

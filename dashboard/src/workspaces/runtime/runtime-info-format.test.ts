@@ -194,7 +194,7 @@ describe('runtime info clarity surfaces', () => {
     expect(row?.textContent).toContain('Vision')
     expect(row?.textContent).toContain('Image Gen')
     expect(row?.textContent).toContain('로컬')
-    expect(row?.querySelector('.rt-status-pill')?.getAttribute('data-tone')).toBe('ok')
+    expect(row?.querySelector('.rt-status-label')?.getAttribute('data-tone')).toBe('ok')
   })
 
   it('renders drawer runtime cards, credential badge, failed attempt reason, and impact chips', () => {
@@ -247,7 +247,7 @@ describe('runtime info clarity surfaces', () => {
     const view = render(renderDrawer!())
 
     const standing = view.getByTestId('quota-detail-standing')
-    expect(standing.classList.contains('rt-status-pill')).toBe(true)
+    expect(standing.classList.contains('rt-status-label')).toBe(true)
     expect(standing.getAttribute('data-tone')).toBe('warn')
 
     const runtimesEl = view.getByTestId('quota-detail-runtimes')

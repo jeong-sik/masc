@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<c3a45fa09f46c84c817830c26e4eb6a3>>
+ * @generated SignedSource<<f228f933e6e33b3c8775db5c9d6f1e3c>>
  * @lightSyntaxTransform
  */
 
@@ -37,6 +37,7 @@ export type SetupInventoryReadQuery$data = {
       readonly credentialKind: SetupCredentialKind | null | undefined;
       readonly displayName: string;
       readonly enabled: boolean | null | undefined;
+      readonly httpCatalogModelsAvailable: boolean;
       readonly integrationId: string;
       readonly origin: SetupIntegrationOrigin;
       readonly protocol: string | null | undefined;
@@ -136,6 +137,13 @@ var v0 = [
             "kind": "ScalarField",
             "name": "apiKeyWritable",
             "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "httpCatalogModelsAvailable",
+            "storageKey": null
           }
         ],
         "storageKey": null
@@ -233,16 +241,16 @@ return {
     "selections": (v0/*:: as any*/)
   },
   "params": {
-    "cacheID": "e5ec26d32ada0512226ac33e8c811ab9",
+    "cacheID": "57b60726d95433c561cc10ac8458c046",
     "id": null,
     "metadata": {},
     "name": "SetupInventoryReadQuery",
     "operationKind": "query",
-    "text": "query SetupInventoryReadQuery {\n  setupInventory {\n    defaultRuntimeId\n    integrations {\n      integrationId: id\n      displayName\n      protocol\n      origin\n      setupSupport\n      enabled\n      credentialKind\n      configuredRuntimeIds\n      apiKeyWritable\n    }\n    accountEmails {\n      integrationId\n      account {\n        __typename\n        ... on SetupAccountRead {\n          email\n          plan\n        }\n        ... on SetupAccountNotRead {\n          cause\n        }\n      }\n    }\n  }\n}\n"
+    "text": "query SetupInventoryReadQuery {\n  setupInventory {\n    defaultRuntimeId\n    integrations {\n      integrationId: id\n      displayName\n      protocol\n      origin\n      setupSupport\n      enabled\n      credentialKind\n      configuredRuntimeIds\n      apiKeyWritable\n      httpCatalogModelsAvailable\n    }\n    accountEmails {\n      integrationId\n      account {\n        __typename\n        ... on SetupAccountRead {\n          email\n          plan\n        }\n        ... on SetupAccountNotRead {\n          cause\n        }\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "2184889e3219a3020ab0a3a43a29e1ae";
+(node as any).hash = "7b936d498b781506792302e577334979";
 
 export default node;

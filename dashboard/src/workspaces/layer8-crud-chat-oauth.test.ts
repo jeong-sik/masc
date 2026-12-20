@@ -129,13 +129,14 @@ function setupInventoryCodexGql(displayName: string) {
         integrations: [{
           integrationId: 'codex_subscription',
           displayName,
-          protocol: null,
+          protocol: 'codex-app-server',
           origin: 'RUNTIME_CONFIG',
           setupSupport: 'EXISTING_BINDING',
           enabled: true,
           credentialKind: 'FILE',
           configuredRuntimeIds: [],
           apiKeyWritable: true,
+          httpCatalogModelsAvailable: false,
         }],
         accountEmails: [],
       },
@@ -764,6 +765,7 @@ candidates = ["safe.model"]
           credentialKind: 'FILE',
           configuredRuntimeIds: [],
           apiKeyWritable: true,
+          httpCatalogModelsAvailable: false,
         }], accountEmails: [] } } })
       }
       if (url === '/api/v1/runtime/config/raw/preview') {

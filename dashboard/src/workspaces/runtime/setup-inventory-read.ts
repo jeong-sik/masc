@@ -50,6 +50,7 @@ const setupInventoryReadQuery = graphql`
         credentialKind
         configuredRuntimeIds
         apiKeyWritable
+        httpCatalogModelsAvailable
       }
       accountEmails {
         integrationId
@@ -190,6 +191,9 @@ function mapSetupInventoryData(
     if (typeof row.apiKeyWritable !== 'boolean') {
       return err(setupInventoryDecodeError(`apiKeyWritable 이 참·거짓이 아닙니다 (${row.integrationId}).`))
     }
+    if (typeof row.httpCatalogModelsAvailable !== 'boolean') {
+      return err(setupInventoryDecodeError(`httpCatalogModelsAvailable 이 참·거짓이 아닙니다 (${row.integrationId}).`))
+    }
     integrations.push({
       id: row.integrationId,
       display_name: row.displayName,
@@ -200,6 +204,7 @@ function mapSetupInventoryData(
       credential_kind,
       configured_runtime_ids: [...row.configuredRuntimeIds],
       api_key_writable: row.apiKeyWritable,
+      http_catalog_models_available: row.httpCatalogModelsAvailable,
     })
   }
 

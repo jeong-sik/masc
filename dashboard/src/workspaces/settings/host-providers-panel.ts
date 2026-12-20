@@ -6,15 +6,17 @@
  * - Reads `Query.setupInventory` (shared with Quotas and Keepers through
  *   one cache key), again when the observer stream names the inventory or
  *   config, and after a reconnect or resync.
- * - A key goes to POST /api/v1/setup/credential with the runtime.toml
- *   source_revision read from `Query.runtimeConfigRaw`: a save without
- *   that revision is refused here, never sent with a made-up one.
+ * - Rotating an existing HTTP provider key posts to POST /api/v1/setup/credential
+ *   with the runtime.toml source_revision read from `Query.runtimeConfigRaw`.
+ * - Connecting a new catalog HTTP provider loads /api/v1/setup/host-providers/models/<id>
+ *   and posts to POST /api/v1/setup/host-providers/add; adding models to a declared
+ *   HTTP provider posts to POST /api/v1/setup/host-providers/models.
  * - A CLI login streams /api/v1/setup/host-accounts/login*. A login through
  *   the Codex or Claude Code client row makes a new account; once it signs
  *   in, the operator picks its models and /api/v1/setup/host-accounts/add
  *   declares it in runtime.toml.
  *
- * A member's own subscriptions are in Account → 제공자 계정.
+ * A member's own subscriptions and BYOK keys are in Account → 제공자 계정.
  */
 
 import { html } from '../../lib/html'
@@ -30,16 +32,28 @@ import {
 } from '../../core'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { saveRuntimeSetupCredential } from '../../api/dashboard-runtime'
+import {
+  addHostHttpProvider,
+  addHostHttpProviderModels,
+  loadHostProviderModels,
+} from '../../api/host-account-add'
 import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
+import { ROUTE } from '../../routes/paths'
 import { pushShellToast } from '../../shell/shell-state'
 import { loadSetupInventory, readSetupInventory } from '../runtime/setup-inventory-read'
 import type { SetupAccountEmail, SetupIntegration } from '../runtime/types'
 import { LoginPanel } from '../provider-credentials/login-panel'
 import { useProviderLogin } from '../provider-credentials/login-flow'
 import { useStreamRefresh } from '../provider-credentials/stream-refresh'
-import { HostKeyForm, type HostKeyFormValue } from './host-key-form'
-import { HostAccountModels } from './host-account-models'
-import { addsAccount, useAccountAddition } from './host-account-addition'
+import { HostKeyForm, type HostKeyFormMode, type HostKeyFormValue } from './host-key-form'
+import { HostAccountModels, toggled } from './host-account-models'
+import {
+  addsAccount,
+  addsHttpKeyProvider,
+  canAddHttpCatalogModels,
+  sortNewHttpProviders,
+  useAccountAddition,
+} from './host-account-addition'
 import { UnusedAccountHomes } from './unused-account-homes'
 import { HostProviderRows } from './host-provider-rows'
 
@@ -66,9 +80,20 @@ function revisionOf(value: { readonly sourceRevision?: string | null } | null | 
   return revision.length > 0 ? revision : null
 }
 
+function emptyKeyForm(providerId: string, mode: HostKeyFormMode): HostKeyFormValue {
+  return {
+    providerId,
+    mode,
+    secret: '',
+    models: { kind: 'reading' },
+    declaredModels: new Set(),
+    chosen: new Set(),
+  }
+}
+
 export interface HostProvidersPanelProps {
   readonly onNavigate: (path: string) => void
-  /** A saved key changed runtime.toml: the surface around reads it again. */
+  /** A saved key or added provider changed runtime.toml: the surface around reads it again. */
   readonly onSaved: () => void
 }
 
@@ -83,16 +108,54 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
   const [banner, setBanner] = useState<string | null>(null)
   const mountedRef = useRef(true)
   const rawConfigAbortRef = useRef<AbortController | null>(null)
+  const providerModelsAbortRef = useRef<AbortController | null>(null)
 
   const register = useRef<HTMLButtonElement>(null)
   const keyTrigger = useRef<HTMLButtonElement | null>(null)
   const submittedForm = useRef<HTMLFormElement | null>(null)
   const failure = useRef<HTMLDivElement>(null)
-  const openKeyForm = (button: HTMLButtonElement, providerId: string) => {
+
+  const abortProviderModels = () => {
+    providerModelsAbortRef.current?.abort()
+    providerModelsAbortRef.current = null
+  }
+
+  const fetchProviderModels = (providerId: string, mode: 'connect_new' | 'add_models') => {
+    abortProviderModels()
+    const ctrl = new AbortController()
+    providerModelsAbortRef.current = ctrl
+    const readEpoch = currentSessionEpoch()
+    void loadHostProviderModels(providerId, ctrl.signal).then((res) => {
+      if (!mountedRef.current || !isEpochCurrent(readEpoch) || ctrl.signal.aborted) return
+      setKeyForm((prev) => {
+        if (!prev || prev.providerId !== providerId || prev.mode !== mode) return prev
+        if (!res.ok) {
+          return {
+            ...prev,
+            models: { kind: 'failed', message: res.error.message },
+            declaredModels: new Set(),
+            chosen: new Set(),
+          }
+        }
+        return {
+          ...prev,
+          models: { kind: 'read', models: res.value.models },
+          declaredModels: new Set(res.value.declaredModels),
+          chosen: new Set(),
+        }
+      })
+    })
+  }
+
+  const openKeyForm = (button: HTMLButtonElement, providerId: string, mode: HostKeyFormMode) => {
     if (saving) return
     keyTrigger.current = button
-    setKeyForm({ providerId, secret: '' })
+    setBanner(null)
+    setKeyForm(emptyKeyForm(providerId, mode))
+    if (mode === 'connect_new' || mode === 'add_models') fetchProviderModels(providerId, mode)
+    else abortProviderModels()
   }
+
   // The opener sits inside a provider line. A refresh or a cleared search may
   // remove that line, and the user may have closed it; focus() on a button
   // in a closed <details> does nothing, so the register button takes it.
@@ -105,6 +168,7 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
   }
   const closeKeyForm = () => {
     if (saving) return
+    abortProviderModels()
     setKeyForm(null)
     focusTrigger()
   }
@@ -144,12 +208,14 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
     return () => {
       mountedRef.current = false
       rawConfigAbortRef.current?.abort()
+      abortProviderModels()
     }
   }, [])
 
   useEffect(() => {
     submittedForm.current = null
     keyTrigger.current = null
+    abortProviderModels()
     setKeyForm(null)
     setBanner(null)
     setSourceRevision(null)
@@ -170,10 +236,6 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
     if (canAccessAdmin(authSession.peek())) reloadSourceRevision()
   }, [sourceGeneration])
 
-  // A runtime.toml commit elsewhere arrives as a config frame: the revision
-  // goes old with the inventory.
-  // The account folders runtime.toml does not declare change with it, and
-  // with every login through a client row.
   const [unusedRevision, setUnusedRevision] = useState(0)
   const rereadUnused = () => setUnusedRevision((n) => n + 1)
 
@@ -212,12 +274,49 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
     },
   })
 
+  const selectProvider = (providerId: string) => {
+    if (saving || !keyForm || providerId === keyForm.providerId) return
+    const currentIntegrations = integrationsOf(inventoryObs)
+    const row = currentIntegrations.find((integ) => integ.id === providerId)
+    const nextMode: HostKeyFormMode = !row?.api_key_writable
+      ? 'connect_new'
+      : keyForm.mode === 'add_models' && canAddHttpCatalogModels(row)
+        ? 'add_models'
+        : 'rotate_key'
+    setBanner(null)
+    setKeyForm(emptyKeyForm(providerId, nextMode))
+    if (nextMode === 'connect_new' || nextMode === 'add_models') fetchProviderModels(providerId, nextMode)
+    else abortProviderModels()
+  }
+
+  const switchMode = (nextMode: 'rotate_key' | 'add_models') => {
+    if (saving || !keyForm) return
+    setBanner(null)
+    setKeyForm((prev) => {
+      if (!prev) return prev
+      return {
+        ...prev,
+        mode: nextMode,
+        models: { kind: 'reading' },
+        declaredModels: new Set(),
+        chosen: new Set(),
+      }
+    })
+    if (nextMode === 'add_models') fetchProviderModels(keyForm.providerId, 'add_models')
+    else abortProviderModels()
+  }
+
   const saveKey = async (ev: SyntheticEvent<HTMLFormElement>) => {
     ev.preventDefault()
-    if (saving || !keyForm || !keyForm.providerId.trim() || !keyForm.secret.trim()) return
+    if (saving || !keyForm || !keyForm.providerId.trim()) return
     if (!canAccessAdmin(authSession.peek())) return
-    const startEpoch = currentSessionEpoch()
+
     const providerId = keyForm.providerId.trim()
+    const secret = keyForm.secret.trim()
+    if (keyForm.mode !== 'add_models' && secret === '') return
+    if (keyForm.mode !== 'rotate_key' && (keyForm.models.kind !== 'read' || keyForm.chosen.size === 0)) return
+
+    const startEpoch = currentSessionEpoch()
     const form = ev.currentTarget
     if (form.contains(form.ownerDocument.activeElement)) {
       submittedForm.current = form
@@ -226,7 +325,39 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
     setSaving(true)
     setBanner(null)
 
-    // CAS precondition: the real source_revision, never 'latest'.
+    if (keyForm.mode === 'connect_new' || keyForm.mode === 'add_models') {
+      const models = keyForm.models.kind === 'read'
+        ? keyForm.models.models
+          .map((model) => model.id)
+          .filter((id) => keyForm.chosen.has(id) && !keyForm.declaredModels.has(id))
+        : []
+      const res = keyForm.mode === 'connect_new'
+        ? await addHostHttpProvider(providerId, secret, models)
+        : await addHostHttpProviderModels(providerId, models)
+      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      setSaving(false)
+      if (!res.ok) {
+        setBanner(res.outcomeUncertain
+          ? '설정이 반영됐는지 확인하지 못했어요. 다시 시도하기 전에 현재 목록을 확인하세요.'
+          : keyForm.mode === 'connect_new'
+            ? `키 연결 실패: ${res.error.message}`
+            : `모델 추가 실패: ${res.error.message}`)
+        if (res.outcomeUncertain) configChanged()
+        return
+      }
+      pushShellToast(
+        keyForm.mode === 'connect_new'
+          ? `${res.value.providerId} 제공자를 연결했습니다. 모델 ${res.value.runtimeIds.length}개`
+          : `${res.value.providerId} 모델 ${res.value.runtimeIds.length}개를 추가했습니다.`,
+        'success',
+      )
+      abortProviderModels()
+      setKeyForm(null)
+      configChanged()
+      return
+    }
+
+    // CAS precondition for existing key rotation: the real source_revision, never 'latest'.
     const generation = runtimeTomlSourceGeneration.peek()
     let revision = sourceRevision?.generation === generation ? sourceRevision.revision : null
     if (revision === null) {
@@ -243,15 +374,13 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
       return
     }
 
-    const res = await saveRuntimeSetupCredential(providerId, keyForm.secret.trim(), revision)
+    const res = await saveRuntimeSetupCredential(providerId, secret, revision)
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     setSaving(false)
     if (!res.ok) {
       setBanner(res.outcomeUncertain
         ? '자격 증명이 저장됐는지 확인하지 못했어요. 다시 저장하기 전에 현재 설정을 확인하세요.'
         : `키 저장 실패: ${res.error.message}`)
-      // The server refuses a save against an old revision: the next one
-      // goes with the revision read now.
       reloadSourceRevision()
       if (res.outcomeUncertain) {
         void loadSetupInventory('manual')
@@ -260,6 +389,7 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
       return
     }
     pushShellToast(`${providerId} 자격 증명이 저장되었습니다.`, 'success')
+    abortProviderModels()
     setKeyForm(null)
     void loadSetupInventory('manual')
     reloadSourceRevision()
@@ -270,18 +400,19 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
 
   const integrations = integrationsOf(inventoryObs)
   const addRows = integrations.filter(addsAccount)
-  // The header form starts on a provider the server writes a key into; with
-  // none, a key has nowhere to go and the button stays off.
-  const firstWritable = integrations.find((row) => row.api_key_writable)
+  const writableRows = integrations.filter((row) => row.api_key_writable)
+  const newHttpRows = sortNewHttpProviders(integrations.filter(addsHttpKeyProvider))
+  const firstWritable = writableRows[0]
+  const firstNewHttp = newHttpRows[0]
+  const canOpenKeyForm = firstWritable !== undefined || firstNewHttp !== undefined
+  const selectedRow = keyForm === null ? undefined : integrations.find((row) => row.id === keyForm.providerId)
+  const canAddModelsToSelected = selectedRow !== undefined && canAddHttpCatalogModels(selectedRow)
   const accountEmails = new Map<string, SetupAccountEmail>(
     inventoryObs.kind === 'value' && Array.isArray(inventoryObs.data.account_emails)
       ? inventoryObs.data.account_emails.map((row) => [row.integration_id, row] as const)
       : [],
   )
   const anyBusy = saving || login.busy !== null
-  // One signed-in account waits for its models at a time: no login starts
-  // until its picker closes, since a login through a client row would replace
-  // it and leave its account folder unused.
   const addingAccount = addition.value !== null
   const startLogin = (integrationId: string) => {
     if (addingAccount) return
@@ -291,7 +422,10 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
   return html`
     <section className="wka-card" data-testid="host-provider-inventory-section" aria-label="호스트 제공자" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
       <div className="wka-h">
-        <h3>호스트 제공자</h3>
+        <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
+          <h3>호스트 제공자</h3>
+          <span className="ap-badge" data-testid="host-provider-scope-badge">서버 공용 런타임 · runtime.toml</span>
+        </div>
         <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
           ${addRows.map((row) => html`
             <button type="button" className="btn-ghost" key=${row.id} data-testid=${`host-account-new-${row.id}`}
@@ -303,9 +437,10 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
             type="button"
             className="btn-primary"
             ref=${register}
-            disabled=${saving || firstWritable === undefined}
+            disabled=${saving || !canOpenKeyForm}
             onClick=${(e: SyntheticEvent<HTMLButtonElement>) => {
-              if (firstWritable !== undefined) openKeyForm(e.currentTarget, firstWritable.id)
+              if (firstWritable !== undefined) openKeyForm(e.currentTarget, firstWritable.id, 'rotate_key')
+              else if (firstNewHttp !== undefined) openKeyForm(e.currentTarget, firstNewHttp.id, 'connect_new')
             }}
           >
             + API 키 등록
@@ -313,21 +448,47 @@ export function HostProvidersPanel({ onNavigate, onSaved }: HostProvidersPanelPr
         </div>
       </div>
       <p style=${{ margin: 0, fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>
-        이 서버의 모든 Keeper lane 이 쓰는 키와 CLI 로그인이에요. 내 구독은 Account → 제공자 계정에서 이어요.
+        이 서버의 모든 공용 Keeper lane 과 판단 레인이 쓰는 키와 CLI 로그인이에요. 내 개인 구독·BYOK 는 Account → 제공자 계정에서 따로 이어요.
       </p>
+      <nav className="set-provider-links" aria-label="런타임 관련 화면">
+        <button type="button" className="btn-ghost" onClick=${() => onNavigate(ROUTE.runtimeLanes)}>모델 레인 배정 →</button>
+        <button type="button" className="btn-ghost" onClick=${() => onNavigate(ROUTE.runtimeQuotas)}>한도 · 잔액 (Quotas) →</button>
+        <button type="button" className="btn-ghost" onClick=${() => onNavigate(ROUTE.runtimeEfficiency)}>비용 (Efficiency) →</button>
+        <button type="button" className="btn-ghost" onClick=${() => onNavigate(ROUTE.accountProviders)}>내 개인 Keeper 계정 (BYOK) →</button>
+      </nav>
 
       ${banner !== null && html`<div role="alert" ref=${failure} tabIndex=${-1} className="ap-error">${banner}</div>`}
 
       ${keyForm !== null && html`
         <${HostKeyForm}
           value=${keyForm}
+          writableRows=${writableRows}
+          newHttpRows=${newHttpRows}
+          canAddModelsToSelected=${canAddModelsToSelected}
           saving=${saving}
-          loginDisabled=${anyBusy || addingAccount}
-          onProvider=${(providerId: string) => setKeyForm((prev) => (prev ? { ...prev, providerId } : prev))}
+          onProvider=${selectProvider}
+          onMode=${switchMode}
           onSecret=${(secret: string) => setKeyForm((prev) => (prev ? { ...prev, secret } : prev))}
+          onToggleModel=${(modelId: string) => setKeyForm((prev) => (prev && !prev.declaredModels.has(modelId)
+            ? { ...prev, chosen: toggled(prev.chosen, modelId) }
+            : prev))}
+          onSelectAllModels=${() => setKeyForm((prev) => {
+            if (!prev || prev.models.kind !== 'read') return prev
+            return {
+              ...prev,
+              chosen: new Set(prev.models.models
+                .map((model) => model.id)
+                .filter((id) => !prev.declaredModels.has(id))),
+            }
+          })}
+          onClearModels=${() => setKeyForm((prev) => (prev ? { ...prev, chosen: new Set() } : prev))}
+          onRetryModels=${() => {
+            if (!keyForm || (keyForm.mode !== 'connect_new' && keyForm.mode !== 'add_models')) return
+            setKeyForm((prev) => (prev ? { ...prev, models: { kind: 'reading' } } : prev))
+            fetchProviderModels(keyForm.providerId, keyForm.mode)
+          }}
           onClose=${closeKeyForm}
           onSubmit=${saveKey}
-          onLogin=${startLogin}
         />
       `}
 

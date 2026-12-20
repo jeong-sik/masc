@@ -14,12 +14,72 @@ import { ADDITION_OUTCOME_UNCERTAIN, toggled, type AccountAddition, type Account
 
 /** The protocols of a client that keeps its sign-in in an account home. */
 const ACCOUNT_HOME_PROTOCOLS: ReadonlySet<string> = new Set(['claude-code', 'codex-app-server'])
+const CLI_LOGIN_PROTOCOLS: ReadonlySet<string> = new Set(['codex-app-server', 'claude-code', 'acp'])
+
+const CATALOG_PROVIDER_LABELS: Readonly<Record<string, string>> = {
+  openai: 'OpenAI',
+  claude: 'Anthropic',
+  anthropic: 'Anthropic',
+  gemini: 'Google Gemini',
+  xai: 'xAI',
+  deepseek: 'DeepSeek API',
+  'deepseek-anthropic': 'DeepSeek (Anthropic)',
+  openrouter: 'OpenRouter',
+  'glm-coding': 'GLM Coding Plan',
+  ollama_cloud: 'Ollama Cloud',
+  zai: 'Z.AI',
+  mistral: 'Mistral',
+  groq: 'Groq',
+  fireworks: 'Fireworks AI',
+  together: 'Together AI',
+  perplexity: 'Perplexity',
+  kimi: 'Kimi',
+  qwen: 'Qwen',
+}
+
+const PREFERRED_HTTP_PROVIDER_ORDER: readonly string[] = [
+  'openai',
+  'claude',
+  'gemini',
+  'xai',
+  'openrouter',
+  'deepseek',
+  'mistral',
+]
 
 /** A client row of the inventory that no provider declares: its login makes
  *  a new Codex or Claude Code account, which the operator then adds. */
 export function addsAccount(row: SetupIntegration): boolean {
   return row.origin === 'masc_integration'
     && typeof row.protocol === 'string' && ACCOUNT_HOME_PROTOCOLS.has(row.protocol)
+}
+
+export function takesCliLogin(row: SetupIntegration): boolean {
+  return typeof row.protocol === 'string' && CLI_LOGIN_PROTOCOLS.has(row.protocol)
+}
+
+export function addsHttpKeyProvider(row: SetupIntegration): boolean {
+  return row.origin === 'agent_core_catalog' && row.http_catalog_models_available
+}
+
+export function canAddHttpCatalogModels(row: SetupIntegration): boolean {
+  return row.origin === 'runtime_config' && row.api_key_writable && row.http_catalog_models_available
+}
+
+export function catalogProviderLabel(row: SetupIntegration): string {
+  if (row.display_name !== row.id) return row.display_name
+  return CATALOG_PROVIDER_LABELS[row.id] ?? row.display_name
+}
+
+export function sortNewHttpProviders(rows: readonly SetupIntegration[]): readonly SetupIntegration[] {
+  const rank = (id: string) => {
+    const idx = PREFERRED_HTTP_PROVIDER_ORDER.indexOf(id)
+    return idx >= 0 ? idx : PREFERRED_HTTP_PROVIDER_ORDER.length
+  }
+  return [...rows].sort((a, b) => {
+    const diff = rank(a.id) - rank(b.id)
+    return diff !== 0 ? diff : a.id.localeCompare(b.id)
+  })
 }
 
 export interface AccountAdditionFlow {

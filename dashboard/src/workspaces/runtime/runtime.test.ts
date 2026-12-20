@@ -5263,6 +5263,7 @@ describe('workspaces/runtime', () => {
                 credentialKind: 'FILE',
                 configuredRuntimeIds: [],
                 apiKeyWritable: false,
+                httpCatalogModelsAvailable: true,
               }],
               accountEmails: [],
             },
@@ -5402,7 +5403,7 @@ describe('workspaces/runtime', () => {
     render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="host-provider-inventory-section"]')).not.toBeNull()
-      expect(container.querySelector('[data-testid="host-cli-oauth-openai"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="host-api-key-connect-openai"]')).not.toBeNull()
     })
 
     // 2. Worker: Quotas skips CanAdmin setup/inventory & raw config; Tools locks Skills editor, Gate Connector bind/unbind (D4), & OAuth mutations; Addons locks Attach/Detach & Ask-Answer (D4); Efficiency skips exact-lane-runs

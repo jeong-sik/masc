@@ -23,7 +23,14 @@ import { html } from '../../lib/html'
 import { ROUTE } from '../../routes/paths'
 import { formatAccountEmailEntry } from '../runtime/quota-rest-groups'
 import type { SetupAccountEmail, SetupIntegration } from '../runtime/types'
-import { addsAccount } from './host-account-addition'
+import {
+  addsAccount,
+  addsHttpKeyProvider,
+  canAddHttpCatalogModels,
+  catalogProviderLabel,
+  takesCliLogin,
+} from './host-account-addition'
+import type { HostKeyFormMode } from './host-key-form'
 import './host-provider-rows.css'
 
 /** The account line under a provider: its login email and the plan labels
@@ -54,7 +61,7 @@ export interface HostProviderRowsProps {
   readonly accountEmails: ReadonlyMap<string, SetupAccountEmail>
   readonly saving: boolean
   readonly addingAccount: boolean
-  readonly onKey: (button: HTMLButtonElement, providerId: string) => void
+  readonly onKey: (button: HTMLButtonElement, providerId: string, mode: HostKeyFormMode) => void
   readonly onLogin: (providerId: string) => void
   readonly onNavigate: (path: string) => void
 }
@@ -76,14 +83,17 @@ export function HostProviderRows(props: HostProviderRowsProps): ReactElement {
   const row = (integ: SetupIntegration) => {
     const account = accountLine(props.accountEmails.get(integ.id))
     const runtimes = integ.configured_runtime_ids?.length ?? 0
+    const displayName = catalogProviderLabel(integ)
     const login = addsAccount(integ) ? '계정 추가' : 'CLI OAuth'
+    const canConnectHttpKey = !integ.api_key_writable && addsHttpKeyProvider(integ)
+    const canCliLogin = takesCliLogin(integ)
     const identity = `${integ.id} · ${integ.credential_kind ?? integ.protocol ?? '없음'}`
     return html`
       <li key=${integ.id}>
         <details className="set-provider-row" data-testid="host-provider-row">
           <summary>
             <${ChevronRight} className="set-provider-chevron" aria-hidden="true" />
-            <span className="set-provider-name" title=${integ.display_name}>${integ.display_name}</span>
+            <span className="set-provider-name" title=${displayName}>${displayName}</span>
             <span className="set-provider-id mono">${identity}</span>
             ${account !== null && html`<span className="set-provider-account mono" title=${account}>${account}</span>`}
             ${runtimes > 0 && html`<span className="set-provider-runtimes">런타임 ${runtimes}개</span>`}
@@ -94,17 +104,33 @@ export function HostProviderRows(props: HostProviderRowsProps): ReactElement {
             ${account !== null && html`<div data-testid="provider-account-line" className="mono set-provider-account-full">${account}</div>`}
             <div className="set-provider-actions">
               ${integ.api_key_writable && html`
-                <button type="button" className="btn-ghost" aria-label=${`API 키 · ${integ.display_name} (${integ.id})`}
-                  disabled=${props.saving} onClick=${(e: SyntheticEvent<HTMLButtonElement>) => props.onKey(e.currentTarget, integ.id)}>
+                <button type="button" className="btn-ghost" aria-label=${`API 키 · ${displayName} (${integ.id})`}
+                  disabled=${props.saving} onClick=${(e: SyntheticEvent<HTMLButtonElement>) => props.onKey(e.currentTarget, integ.id, 'rotate_key')}>
                   API 키
                 </button>
               `}
-              <button type="button" className="btn-ghost" aria-label=${`${login} · ${integ.display_name} (${integ.id})`}
-                disabled=${props.saving || props.addingAccount} data-testid=${`host-cli-oauth-${integ.id}`}
-                onClick=${() => props.onLogin(integ.id)}>
-                ${login}
-              </button>
-              <button type="button" className="btn-ghost" aria-label=${`Open Config Key · ${integ.display_name} (${integ.id})`}
+              ${canAddHttpCatalogModels(integ) && html`
+                <button type="button" className="btn-ghost" aria-label=${`모델 추가 · ${displayName} (${integ.id})`}
+                  data-testid=${`host-add-models-${integ.id}`}
+                  disabled=${props.saving} onClick=${(e: SyntheticEvent<HTMLButtonElement>) => props.onKey(e.currentTarget, integ.id, 'add_models')}>
+                  모델 추가
+                </button>
+              `}
+              ${canConnectHttpKey && html`
+                <button type="button" className="btn-ghost" aria-label=${`API 키로 연결 · ${displayName} (${integ.id})`}
+                  data-testid=${`host-api-key-connect-${integ.id}`}
+                  disabled=${props.saving} onClick=${(e: SyntheticEvent<HTMLButtonElement>) => props.onKey(e.currentTarget, integ.id, 'connect_new')}>
+                  API 키로 연결
+                </button>
+              `}
+              ${canCliLogin && html`
+                <button type="button" className="btn-ghost" aria-label=${`${login} · ${displayName} (${integ.id})`}
+                  disabled=${props.saving || props.addingAccount} data-testid=${`host-cli-oauth-${integ.id}`}
+                  onClick=${() => props.onLogin(integ.id)}>
+                  ${login}
+                </button>
+              `}
+              <button type="button" className="btn-ghost" aria-label=${`Open Config Key · ${displayName} (${integ.id})`}
                 onClick=${() => props.onNavigate(`${ROUTE.settings}?key=providers.${encodeURIComponent(integ.id)}`)}>
                 Open Config Key
               </button>

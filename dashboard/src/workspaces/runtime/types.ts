@@ -376,6 +376,10 @@ export interface SetupIntegration {
    *  a declared HTTP provider. It refuses a CLI provider and an undeclared
    *  row. */
   readonly api_key_writable: boolean
+  /** Whether curated HTTP API-key catalog models are offered for this row
+   *  (undeclared API-key catalog HTTP provider, or enabled declared HTTP
+   *  provider whose wire kind and request path match its catalog binding). */
+  readonly http_catalog_models_available: boolean
 }
 
 /** Why a client's login file named no account, spelled as the setup routes

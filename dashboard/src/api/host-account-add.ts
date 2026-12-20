@@ -18,6 +18,14 @@ export interface HostAccountModel {
   readonly supportsImageInput: boolean | null
 }
 
+export interface HostProviderModelsCatalog {
+  readonly providerId: string
+  readonly displayName: string
+  readonly declared: boolean
+  readonly declaredModels: readonly string[]
+  readonly models: readonly HostAccountModel[]
+}
+
 export interface HostAccountAdded {
   readonly providerId: string
   readonly runtimeIds: readonly string[]
@@ -37,6 +45,24 @@ function decodeModels(raw: unknown): readonly HostAccountModel[] {
   return raw.models.map(decodeModel)
 }
 
+function decodeProviderModels(raw: unknown): HostProviderModelsCatalog {
+  if (!isRecord(raw) || !Array.isArray(raw.models) || !Array.isArray(raw.declared_models)) {
+    throw new Error('Expected the HTTP provider catalog models')
+  }
+  const providerId = asString(raw.provider_id)
+  const displayName = asString(raw.display_name)
+  if (providerId === undefined || displayName === undefined || typeof raw.declared !== 'boolean') {
+    throw new Error('Expected the HTTP provider identity and declaration flag')
+  }
+  return {
+    providerId,
+    displayName,
+    declared: raw.declared,
+    declaredModels: asStringArray(raw.declared_models),
+    models: raw.models.map(decodeModel),
+  }
+}
+
 function decodeAdded(raw: unknown): HostAccountAdded {
   if (!isRecord(raw) || raw.ok !== true) throw new Error('Expected an account addition receipt')
   const providerId = asString(raw.provider_id)
@@ -48,6 +74,13 @@ export function loadHostAccountModels(integrationId: string, signal?: AbortSigna
   return apiGet<readonly HostAccountModel[]>(
     `/api/v1/setup/host-accounts/models/${encodeURIComponent(integrationId)}`,
     { decode: decodeModels, signal },
+  )
+}
+
+export function loadHostProviderModels(providerId: string, signal?: AbortSignal) {
+  return apiGet<HostProviderModelsCatalog>(
+    `/api/v1/setup/host-providers/models/${encodeURIComponent(providerId)}`,
+    { decode: decodeProviderModels, signal },
   )
 }
 
@@ -73,4 +106,19 @@ export async function postAccountAddition(path: string, body: Readonly<Record<st
 
 export function addHostAccount(loginId: string, models: readonly string[]) {
   return postAccountAddition('/api/v1/setup/host-accounts/add', { login_id: loginId, models })
+}
+
+export function addHostHttpProvider(providerId: string, secret: string, models: readonly string[]) {
+  return postAccountAddition('/api/v1/setup/host-providers/add', {
+    provider_id: providerId,
+    secret,
+    models,
+  })
+}
+
+export function addHostHttpProviderModels(providerId: string, models: readonly string[]) {
+  return postAccountAddition('/api/v1/setup/host-providers/models', {
+    provider_id: providerId,
+    models,
+  })
 }

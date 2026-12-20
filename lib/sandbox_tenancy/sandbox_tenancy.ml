@@ -185,6 +185,12 @@ let plan_ssh_layout ~scope ~endpoint ~commit =
                               requires_root_or_sudo = false;
                             }))))
 
+let host_global_keeper_root ~remote_base_root ~keeper_id =
+  match keeper_id with
+  | "tenants" | "corps" ->
+      Error (Printf.sprintf "reserved host-global Keeper name: %S" keeper_id)
+  | keeper -> Ok (Filename.concat remote_base_root keeper)
+
 let keeper_tenant_root ~remote_base_root ~tenant_id ~corporation_id ~keeper_id =
   match validate_remote_abs_dir ~label:"remote_base_root" remote_base_root with
   | Error _ as err -> err
@@ -209,7 +215,7 @@ let keeper_tenant_root ~remote_base_root ~tenant_id ~corporation_id ~keeper_id =
            (match (tenant_res, corp_res) with
             | Error _ as err, _ -> err
             | _, (Error _ as err) -> err
-            | Ok None, Ok None -> Ok (Printf.sprintf "%s/%s" base keeper)
+            | Ok None, Ok None -> host_global_keeper_root ~remote_base_root:base ~keeper_id:keeper
             | Ok (Some tenant), Ok None ->
                 Ok (Printf.sprintf "%s/tenants/%s/keepers/%s" base tenant keeper)
             | Ok None, Ok (Some corp) ->

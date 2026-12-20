@@ -521,18 +521,18 @@ note = "selected"
 
 let sample_server_snapshot =
   let open Sandbox_fleet_types in
-  let empty = Sandbox_fleet.empty_tool_metrics in
+  let empty = Tool_metrics_series.empty_stat in
   let parity = Shim_matched { build_identity = "abc123def" } in
   let guest_metrics =
-    { tm_calls = 10; tm_deferred = 1; tm_failures = 2; tm_failure_unclassified = 0
-    ; tm_p50_ms = Some 12.5; tm_p95_ms = Some 48.; tm_max_ms = Some 99.
-    ; tm_failure_classes =
-        { empty.tm_failure_classes with fc_dependency_unavailable = 1; fc_runtime_failure = 1 }
+    { empty with call_count = 10; deferred_count = 1; failure_count = 2; failure_unclassified_count = 0
+    ; p50_ms = Some 12.5; p95_ms = Some 48.; max_ms = Some 99.
+    ; failure_classes =
+        { empty.failure_classes with dependency_unavailable = 1; runtime_failure = 1 }
     }
   in
   let remote_metrics =
-    { empty with tm_calls = 3; tm_failures = 1; tm_max_ms = Some 1200.
-    ; tm_failure_classes = { empty.tm_failure_classes with fc_runtime_failure = 1 }
+    { empty with call_count = 3; failure_count = 1; max_ms = Some 1200.
+    ; failure_classes = { empty.failure_classes with runtime_failure = 1 }
     }
   in
   let guest =
@@ -579,9 +579,7 @@ let sample_server_snapshot =
   ; fs_ssh_unbound_keepers = []; fs_docker_keepers = []
   ; fs_volume_gc_report_json = `Assoc [ "reclaimed_volumes", `Int 2 ]
   ; fs_host_storage_json = `Assoc [ "level", `String "normal" ]
-  ; fs_tool_metrics_24h =
-      { guest_metrics with tm_calls = 13; tm_failures = 3; tm_max_ms = Some 1200.
-      ; tm_failure_classes = { guest_metrics.tm_failure_classes with fc_runtime_failure = 2 } }
+  ; fs_tool_metrics_24h = Tool_metrics_series.merge_disjoint guest_metrics remote_metrics
   ; fs_unobserved_reasons = []
   }
 

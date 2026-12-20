@@ -153,6 +153,16 @@ type stat =
   ; result_bytes_max : int option
   }
 
+val empty_stat : stat
+(** An observed set of zero calls. *)
+
+val merge_disjoint : stat -> stat -> stat
+(** Combine summaries of disjoint calls. A single nonempty input retains
+    its percentiles. With two nonempty inputs only totals and maxima are
+    recoverable from the summaries, so both percentiles are unknown. *)
+
+val failure_classes_json : failure_class_counts -> Yojson.Safe.t
+
 type bucket =
   { start : float  (** First second of the bucket, in epoch seconds. *)
   ; summary : stat

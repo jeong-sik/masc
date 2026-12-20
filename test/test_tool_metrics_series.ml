@@ -569,6 +569,39 @@ let test_callers_are_counted_apart_and_calls_without_one_are_left_out () =
     Yojson.Safe.Util.(json |> member "caller_unobserved_count" |> to_int)
 ;;
 
+let test_disjoint_callers () =
+  let window = window_exn ~since:utc_midnight ~until:(utc_midnight +. day) ~width:S.Hour ~offset:0 in
+  let call caller disposition duration_ms result_bytes failure_class =
+    { (sample ~caller ~ts:utc_midnight ~tool:"read" ~disposition duration_ms) with
+      result_bytes; failure_class }
+  in
+  let calls =
+    [ call "alpha" S.Completed 10. (Some 8) None
+    ; call "alpha" S.Failed 20. None (Some Tool_result.Operator_cancelled)
+    ; call "beta" S.Deferred 0. (Some 0) None
+    ; call "beta" S.Failed S.long_call_threshold_ms (Some 16) None
+    ; call "gamma" S.Failed 5. (Some 1) (Some Tool_result.Dependency_unavailable)
+    ]
+  in
+  let check samples =
+    let series = series_of window samples in
+    let combined =
+      List.fold_left
+        (fun acc (row : S.caller_usage) -> S.merge_disjoint acc row.usage)
+        S.empty_stat series.by_caller
+    in
+    let expected =
+      match series.by_caller with
+      | [] | [ _ ] -> series.total
+      | _ :: _ :: _ -> { series.total with p50_ms = None; p95_ms = None }
+    in
+    Alcotest.(check bool) "disjoint totals agree with the raw samples" true (expected = combined);
+    Alcotest.(check bool) "an idle Keeper does not erase observations" true
+      (S.merge_disjoint combined S.empty_stat = expected)
+  in
+  List.iter check [ []; List.take 2 calls; calls; List.rev calls ]
+;;
+
 let test_by_caller_keeps_the_limit_without_hiding_calls () =
   let window =
     window_exn ~since:utc_midnight ~until:(utc_midnight +. hour) ~width:S.Hour ~offset:0
@@ -1063,6 +1096,7 @@ let () =
             "callers are counted apart and calls without one are left out"
             `Quick
             test_callers_are_counted_apart_and_calls_without_one_are_left_out
+        ; Alcotest.test_case "disjoint callers preserve observable totals" `Quick test_disjoint_callers
         ; Alcotest.test_case
             "by_caller keeps the limit without hiding calls"
             `Quick

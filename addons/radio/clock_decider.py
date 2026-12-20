@@ -10,16 +10,19 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Coroutine
 import contextlib
+import errno
 import logging
 
 from clock_model import Action, Refusal, Request, Unanswered, answer, same_names
+from models import STATION_HANDSHAKE_TIMEOUT
 
 LOG = logging.getLogger("radio.clock")
 
 
 class Decider:
-    def __init__(self, program: str) -> None:
+    def __init__(self, program: str, *, greeting_timeout: float = STATION_HANDSHAKE_TIMEOUT) -> None:
         self.program = program
+        self.greeting_timeout = greeting_timeout
         # One lifecycle task owns process creation, name negotiation and retirement.
         # A child is available only after that task completes successfully.
         self._process: asyncio.subprocess.Process | None = None
@@ -32,9 +35,9 @@ class Decider:
 
     def ask(self, request: Request, timeout: float) -> Coroutine[object, object, Action | Refusal | Unanswered]:
         """Anchor the budget at submission, before the station can run more work in the same tick."""
-        return self._ask_until(request, asyncio.get_running_loop().time() + timeout, timeout)
+        return self._ask_until(request, asyncio.get_running_loop().time() + timeout)
 
-    async def _ask_until(self, request: Request, deadline: float, timeout: float) -> Action | Refusal | Unanswered:
+    async def _ask_until(self, request: Request, deadline: float) -> Action | Refusal | Unanswered:
         loop = asyncio.get_running_loop()
         try:
             async with asyncio.timeout_at(deadline):
@@ -45,7 +48,7 @@ class Decider:
                         return self._refused
                     if loop.time() >= deadline:
                         return Unanswered.LATE
-                    if self._ensure_start(timeout) is not None:
+                    if self._ensure_start() is not None:
                         return Unanswered.STARTING
                     process = self._process
                     assert process is not None
@@ -54,13 +57,13 @@ class Decider:
                     except asyncio.CancelledError:
                         # There are no request IDs. Only the owner of an interrupted
                         # exchange must discard its pipe before releasing the lock.
-                        self._replace(process, timeout)
+                        self._replace(process)
                         raise
                     except (OSError, ValueError):
                         line = b""
                     if not line.endswith(b"\n"):
                         LOG.warning("masc-radio-decide stopped answering. Starting it again.")
-                        self._replace(process, timeout)
+                        self._replace(process)
                         return Unanswered.EXITED
                     if loop.time() >= deadline:
                         # A whole reply was consumed even if the event loop resumed late.
@@ -70,28 +73,28 @@ class Decider:
             LOG.warning("Radio clock deadline expired while waiting for a reply.")
             return Unanswered.LATE
 
-    def _ensure_start(self, timeout: float | None) -> asyncio.Task[None] | None:
+    def _ensure_start(self) -> asyncio.Task[None] | None:
         pending = self._transition
         if pending is not None and not pending.done():
             return pending
         if self._closed or self._refused is not None or self._process is not None:
             return None
-        self._transition = asyncio.create_task(self._launch(timeout))
+        self._transition = asyncio.create_task(self._launch())
         return self._transition
 
-    async def start(self, timeout: float | None = None) -> None:
+    async def start(self) -> None:
         """Join any in-progress start without letting one waiter cancel another."""
-        pending = self._ensure_start(timeout)
+        pending = self._ensure_start()
         if pending is not None:
             await asyncio.shield(pending)
 
-    def _replace(self, process: asyncio.subprocess.Process, timeout: float | None) -> None:
+    def _replace(self, process: asyncio.subprocess.Process) -> None:
         # Detach synchronously before unlocking the exchange. The station never waits
         # for a dead child's pipes or startup of its replacement.
         self._process = None
-        self._transition = asyncio.create_task(self._launch(timeout, previous=process))
+        self._transition = asyncio.create_task(self._launch(previous=process))
 
-    async def _launch(self, timeout: float | None, *, previous: asyncio.subprocess.Process | None = None) -> None:
+    async def _launch(self, *, previous: asyncio.subprocess.Process | None = None) -> None:
         if previous is not None:
             await _end(previous)
         if self._closed:
@@ -100,8 +103,9 @@ class Decider:
             process = await asyncio.create_subprocess_exec(
                 self.program, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
         except OSError as exc:
-            LOG.error("masc-radio-decide cannot run (%s). The clock is not compared.", type(exc).__name__)
-            self._refused = Unanswered.NOT_RUNNABLE
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.ENOEXEC, errno.EACCES, errno.EPERM):
+                self._refused = Unanswered.NOT_RUNNABLE
+            LOG.error("masc-radio-decide cannot run (%s).", type(exc).__name__)
             return
         self._process = process
         ready = False
@@ -110,12 +114,15 @@ class Decider:
                 return
             assert process.stdout is not None
             try:
-                async with asyncio.timeout(timeout):
+                async with asyncio.timeout(self.greeting_timeout):
                     first = await process.stdout.readline()
             except TimeoutError:
                 LOG.warning("masc-radio-decide timed out naming its keys. A later question can retry.")
                 return
-            except (ValueError, OSError):
+            except OSError as exc:
+                LOG.warning("masc-radio-decide greeting failed (%s). A later question can retry.", type(exc).__name__)
+                return
+            except ValueError:
                 first = b""
             if self._closed:
                 return
@@ -140,7 +147,7 @@ class Decider:
             if self._transition is not None:
                 await asyncio.shield(self._transition)
             if self._process is not None:
-                self._replace(self._process, None)
+                self._replace(self._process)
                 assert self._transition is not None
                 await asyncio.shield(self._transition)
 
@@ -162,4 +169,8 @@ async def _end(process: asyncio.subprocess.Process) -> None:
     _kill(process)
     # The child can have filled stdout with an oversized line. Drain after
     # stopping the writer so flow control cannot prevent reaping it.
-    await process.communicate()
+    try:
+        await process.communicate()
+    except OSError:
+        # A failed reader also reports its original fault during the drain.
+        await process.wait()

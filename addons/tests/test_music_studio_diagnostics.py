@@ -1,16 +1,21 @@
 """The Studio editors publish bounded content-free diagnostic events to the Lane."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 import importlib.util
 import json
 import os
 import runpy
 from pathlib import Path
+import signal
 import sqlite3
+import stat
 import subprocess
 import sys
 import tempfile
 import tomllib
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 
 MODULE = Path(__file__).resolve().parents[2] / "tools/alphatex/studio_diagnostics.py"
@@ -243,6 +248,188 @@ class DiagnosticsTest(unittest.TestCase):
 
         self.assertEqual(normalize(venv_python), venv_python)
         self.assertEqual(normalize(base_python), prefix / "bin/python3")
+
+
+class MusicStudioHardeningTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        addons_dir = MODULE.parents[2] / "addons"
+        music_dir = addons_dir / "music-studio"
+        alphatex_dir = MODULE.parent
+        added = [str(p) for p in (music_dir, addons_dir, alphatex_dir) if str(p) not in sys.path]
+        for path in reversed(added):
+            sys.path.insert(0, path)
+        try:
+            import arrangement_requests
+            import keeper_access
+            import protocol
+            import server
+        finally:
+            for path in added:
+                if path in sys.path:
+                    sys.path.remove(path)
+        cls.arrangement_requests = arrangement_requests
+        cls.keeper_access = keeper_access
+        cls.protocol = protocol
+        cls.server = server
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "music" / "projects"
+
+    @staticmethod
+    def _journal_mode(path):
+        with closing(sqlite3.connect(path)) as conn:
+            return conn.execute("PRAGMA journal_mode").fetchone()[0].lower()
+
+    def test_all_three_stores_create_0600_wal_databases(self):
+        diag_store = diagnostics.StudioDiagnostics(self.root)
+        diag_store.record(CPR_ERROR)
+        self.assertEqual(stat.S_IMODE(diag_store.path.stat().st_mode), 0o600)
+        self.assertEqual(self._journal_mode(diag_store.path), "wal")
+        self.assertEqual(len(diag_store.rows()), 1)
+
+        access_store = self.keeper_access.KeeperAccess(self.root)
+        access_store.set_access("song-1", "bass", True)
+        self.assertEqual(stat.S_IMODE(access_store.path.stat().st_mode), 0o600)
+        self.assertEqual(self._journal_mode(access_store.path), "wal")
+        self.assertTrue(access_store.allows("song-1", "bass"))
+
+        def fake_run(action):
+            if action["kind"] == "arrangement_source":
+                return {"status": "confirmed", "result": {"notes": []}}
+            raise AssertionError(f"unexpected action {action}")
+
+        arr_store = self.arrangement_requests.ArrangementRequests(self.root, 262144, fake_run)
+        created = arr_store.call(
+            "request_arrangement",
+            {
+                "project_id": "song-1",
+                "request_id": "req-1",
+                "expected_revision": "rev-1",
+                "part_id": "part-1",
+                "start_tick": 0,
+                "end_tick": 480,
+                "keeper": "bass",
+                "instruction": "add bassline",
+            },
+        )
+        self.assertEqual(created["status"], "confirmed")
+        self.assertEqual(stat.S_IMODE(arr_store.path.stat().st_mode), 0o600)
+        self.assertEqual(self._journal_mode(arr_store.path), "wal")
+        listed = arr_store.call("list_arrangements", {"project_id": "song-1"})
+        self.assertEqual(listed["status"], "confirmed")
+        self.assertEqual(listed["result"]["total"], 1)
+
+    def test_arrangement_reader_handles_db_removed_between_stat_and_connect(self):
+        arr_store = self.arrangement_requests.ArrangementRequests(
+            self.root, 262144, lambda _: {"status": "confirmed", "result": {}}
+        )
+        arr_store.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        arr_store.path.write_bytes(b"")
+
+        def unlink_then_fail(*_args, **_kwargs):
+            arr_store.path.unlink()
+            raise sqlite3.OperationalError("unable to open database file")
+
+        with patch.object(self.arrangement_requests.sqlite3, "connect", side_effect=unlink_then_fail):
+            listed = arr_store.call("list_arrangements", {"project_id": "song-1"})
+        self.assertEqual(
+            listed,
+            {"status": "confirmed", "result": {"items": [], "total": 0, "offset": 0, "next_offset": None}},
+        )
+
+    def test_arrangement_and_access_writers_refuse_symlink_database(self):
+        outside = self.root.parent / "outside"
+        outside.mkdir(parents=True)
+        target = outside / "target.sqlite3"
+
+        access_store = self.keeper_access.KeeperAccess(self.root)
+        access_store.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        access_store.path.symlink_to(target)
+        with self.assertRaises(OSError):
+            access_store.set_access("song-1", "bass", True)
+        self.assertFalse(target.exists())
+
+        arr_store = self.arrangement_requests.ArrangementRequests(
+            self.root, 262144, lambda _: {"status": "confirmed", "result": {}}
+        )
+        arr_store.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        arr_store.path.symlink_to(target)
+        reply = arr_store.call(
+            "request_arrangement",
+            {
+                "project_id": "song-1",
+                "request_id": "req-1",
+                "expected_revision": "rev-1",
+                "part_id": "part-1",
+                "start_tick": 0,
+                "end_tick": 480,
+                "keeper": "bass",
+                "instruction": "add bassline",
+            },
+        )
+        self.assertEqual(reply["status"], "outcome_unknown")
+        self.assertFalse(target.exists())
+
+    def test_checked_and_decode_json_reject_non_finite_numbers(self):
+        schema = {"type": "number"}
+        for bad in (float("nan"), float("inf"), float("-inf"), 10**400):
+            with self.subTest(checked_value=bad):
+                with self.assertRaisesRegex(self.protocol.InvalidInput, "^Invalid gain_db$"):
+                    self.server.checked(bad, schema, "gain_db")
+        self.assertEqual(self.server.checked(-2.5, schema, "gain_db"), -2.5)
+        self.assertEqual(self.server.checked(0, schema, "gain_db"), 0)
+
+        for raw in ('{"gain_db": NaN}', '{"gain_db": Infinity}', '{"gain_db": -Infinity}'):
+            with self.subTest(raw=raw):
+                with self.assertRaises(json.JSONDecodeError):
+                    self.protocol.decode_json(raw)
+                with self.assertRaises(json.JSONDecodeError):
+                    self.server.decode_json(raw)
+
+    def test_worker_close_kills_hung_child_and_ignores_stream_oserror(self):
+        options = SimpleNamespace(
+            node=Path(sys.executable),
+            companion=self.root / "companion.mjs",
+            project_root=self.root,
+        )
+        worker = self.server.Worker(options, 262144)
+        hung = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(60)"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+        )
+        worker.process = hung
+        worker.close()
+        self.assertIsNone(worker.process)
+        self.assertIsNotNone(hung.poll())
+        self.assertEqual(hung.returncode, -signal.SIGKILL)
+
+        # OSError while closing stdin/stdout must not prevent closing stdout or waiting.
+        calls = []
+
+        class FailingStream:
+            def __init__(self, name):
+                self.name = name
+
+            def close(self):
+                calls.append(("close", self.name))
+                raise OSError(f"{self.name} already closed")
+
+        class FakeProcess:
+            stdin = FailingStream("stdin")
+            stdout = FailingStream("stdout")
+
+            def wait(self, timeout=None):
+                calls.append(("wait", timeout))
+                return 0
+
+        worker.process = FakeProcess()
+        worker.close()
+        self.assertIsNone(worker.process)
+        self.assertEqual(calls, [("close", "stdin"), ("close", "stdout"), ("wait", 3.0)])
 
 
 if __name__ == "__main__":

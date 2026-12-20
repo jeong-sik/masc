@@ -56,6 +56,25 @@ def validate(fields):
     return surface, event, outcome, reason
 
 
+def _enable_wal(db, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            mode = db.execute("PRAGMA journal_mode").fetchone()
+            if mode and str(mode[0]).lower() == "wal":
+                return
+            changed = db.execute("PRAGMA journal_mode=WAL").fetchone()
+            if changed and str(changed[0]).lower() == "wal":
+                return
+        except sqlite3.OperationalError as error:
+            code = getattr(error, "sqlite_errorcode", None)
+            if code is None or (code & 0xFF) not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                raise
+        if time.monotonic() >= deadline:
+            raise sqlite3.OperationalError("Could not enable WAL journal mode")
+        time.sleep(0.01)
+
+
 class StudioDiagnostics:
     def __init__(self, project_root):
         self.directory = Path(project_root) / ".studio-diagnostics"
@@ -87,7 +106,11 @@ class StudioDiagnostics:
         fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
         os.close(fd)
         self._check_path()
-        with closing(sqlite3.connect(self.path)) as db, db:
+        with closing(sqlite3.connect(self.path, timeout=5.0)) as db, db:
+            db.execute("PRAGMA busy_timeout=5000")
+            _enable_wal(db)
+            db.execute("PRAGMA synchronous=NORMAL")
+            db.execute("PRAGMA foreign_keys=ON")
             db.execute("BEGIN IMMEDIATE")
             db.execute("""CREATE TABLE IF NOT EXISTS events (
                 sequence INTEGER PRIMARY KEY, id BLOB NOT NULL UNIQUE, observed_at REAL NOT NULL,
@@ -103,7 +126,8 @@ class StudioDiagnostics:
             self.path.stat()
         except FileNotFoundError:
             return []
-        with closing(sqlite3.connect(self.path.absolute().as_uri() + "?mode=ro", uri=True)) as db:
+        with closing(sqlite3.connect(self.path.absolute().as_uri() + "?mode=ro", uri=True, timeout=5.0)) as db:
+            db.execute("PRAGMA busy_timeout=5000")
             db.execute("BEGIN")
             # Another process can have created the file without committing its first row yet.
             if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'events'").fetchone():

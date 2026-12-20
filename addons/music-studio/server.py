@@ -3,6 +3,7 @@ import argparse
 from contextlib import closing
 import hashlib
 import json
+import math
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -156,8 +157,15 @@ def checked(value, schema, key="arguments"):
             raise InvalidInput(f"Invalid {key}")
     elif kind == "boolean" and type(value) is not bool:
         raise InvalidInput(f"Invalid {key}")
-    elif kind == "number" and type(value) not in (int, float):
-        raise InvalidInput(f"Invalid {key}")
+    elif kind == "number":
+        if type(value) not in (int, float):
+            raise InvalidInput(f"Invalid {key}")
+        try:
+            finite = math.isfinite(value)
+        except OverflowError:
+            finite = False
+        if not finite:
+            raise InvalidInput(f"Invalid {key}")
     elif kind == "integer" and (type(value) is not int or not schema["minimum"] <= value <= schema["maximum"]):
         raise InvalidInput(f"Invalid {key}")
     return value
@@ -188,12 +196,17 @@ class Worker:
     def close(self):
         process, self.process = self.process, None
         if process is not None:
+            for stream in (process.stdin, process.stdout):
+                if stream is not None:
+                    try:
+                        stream.close()
+                    except OSError:
+                        pass
             try:
-                process.stdin.close()
-            except BrokenPipeError:
-                pass
-            process.stdout.close()
-            process.wait()
+                process.wait(timeout=3.0)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
 
     def query(self, request):
         if self.process is None:

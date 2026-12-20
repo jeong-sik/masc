@@ -71,6 +71,36 @@ let admission_remap () =
     (Replay.retain ~original_content:[Text "short"] ~content:[]
        ~retained_indices:[] original)
 
+let validation_and_partition_agree () =
+  let check_case label blocks groups expected =
+    let check = Alcotest.(check (result unit string)) in
+    check (label ^ " validation") expected
+      (Result.map ignore (Replay.make ~content:blocks groups));
+    check (label ^ " partition") expected
+      (Result.map ignore (Replay.partition ~content:blocks groups))
+  in
+  let tool = ToolUse {id="call";name="test";input=`Assoc []} in
+  let empty_first = [group (Message Null) 0; group Function_call 1] in
+  check_case "empty phase before a call" [tool] empty_first (Ok ());
+  Alcotest.(check bool) "the empty phase retains its own item" true
+    (ok (Replay.partition ~content:[tool] empty_first) =
+     [Message Null, []; Function_call, [tool]]);
+  check_case "short native message" [Text "a"] [group (Message Absent) 2]
+    (Error "responses_replay:content_partition_short");
+  check_case "negative count before cardinality" [tool] [group Reasoning (-1)]
+    (Error "responses_replay:negative_content_count");
+  check_case "malformed cardinality before a wrong block" [tool] [group Reasoning 2]
+    (Error "responses_replay:non_message_cardinality");
+  check_case "wrong block inside a message" [Text "a";tool] [group (Message Null) 2]
+    (Error "responses_replay:content_kind_mismatch");
+  check_case "the last extra block is detected" [tool; Text "extra"] [group Function_call 1]
+    (Error "responses_replay:content_partition_long");
+  let original = [group (Message Null) 1; group Function_call 1;group (Message Absent) 1] in
+  let kept = ok (Replay.retain ~original_content:[Text "a";tool;Text "a"]
+      ~content:[Text "a"] ~retained_indices:[2] original) in
+  Alcotest.(check bool) "empty message keeps its phase, removed call leaves no group" true
+    (kept = [group (Message Null) 0;group (Message Absent) 1])
+
 let inline_block_identity () =
   let module I = Inline_content_replay in
   let reply = [Text "a"; Text "a"; Thinking {content="b";signature=None}; Text "a"] in
@@ -103,5 +133,6 @@ let () = Alcotest.run "Responses replay carrier" ["carrier",[
   Alcotest.test_case "nullable phase" `Quick nullable_phase;
   Alcotest.test_case "actual assistant projection" `Quick assistant_history;
   Alcotest.test_case "admission remap" `Quick admission_remap;
+  Alcotest.test_case "validation and native grouping agree" `Quick validation_and_partition_agree;
   Alcotest.test_case "inline block positions and channel runs" `Quick inline_block_identity;
   Alcotest.test_case "Chat control" `Quick chat_control]]

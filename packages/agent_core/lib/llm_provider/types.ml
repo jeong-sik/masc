@@ -1231,30 +1231,39 @@ module Response_replay = struct
     | ToolReference _ | ToolResult _ | Document _ | Audio _ -> false
   ;;
 
-  let partition ~content groups =
-    let rec take kind remaining acc blocks =
-      if remaining = 0 then Ok (List.rev acc, blocks)
-      else match blocks with
-        | block :: rest when content_matches kind block ->
-          take kind (remaining - 1) (block :: acc) rest
-        | _ :: _ -> Error "responses_replay:content_kind_mismatch"
-        | [] -> Error "responses_replay:content_partition_short"
-    in
+  (* Validation and materialization must consume exactly the same blocks.
+     The validator carries unit instead of constructing discarded partitions. *)
+  let fold_groups ~content groups ~initial ~empty ~part ~finish =
     let rec loop acc blocks = function
-      | [] -> if blocks = [] then Ok (List.rev acc)
-        else Error "responses_replay:content_partition_long"
+      | [] -> if blocks = [] then Ok acc else Error "responses_replay:content_partition_long"
       | {kind; content_count} :: rest ->
         if content_count < 0 then Error "responses_replay:negative_content_count"
         else if (match kind with Message _ -> false | Reasoning | Function_call | Image_generation -> content_count <> 1)
         then Error "responses_replay:non_message_cardinality"
-        else match take kind content_count [] blocks with
-          | Error _ as error -> error
-          | Ok (items, remaining) -> loop ((kind, items) :: acc) remaining rest
+        else take acc kind rest content_count empty blocks
+    and take acc kind rest remaining item blocks =
+      if remaining = 0 then loop (finish acc kind item) blocks rest
+      else match blocks with
+        | block :: tail when content_matches kind block ->
+          take acc kind rest (remaining - 1) (part item block) tail
+        | _ :: _ -> Error "responses_replay:content_kind_mismatch"
+        | [] -> Error "responses_replay:content_partition_short"
     in
-    loop [] content groups
+    loop initial content groups
   ;;
 
-  let make ~content groups = Result.map (fun _ -> groups) (partition ~content groups)
+  let partition ~content groups =
+    fold_groups ~content groups ~initial:[] ~empty:[]
+      ~part:(fun item block -> block :: item)
+      ~finish:(fun acc kind item -> (kind, List.rev item) :: acc)
+    |> Result.map List.rev
+  ;;
+
+  let make ~content groups =
+    fold_groups ~content groups ~initial:groups ~empty:()
+      ~part:(fun () _ -> ()) ~finish:(fun acc _ () -> acc)
+  ;;
+
   let metadata replay = metadata_key, to_yojson replay
 
   let of_metadata ~content metadata =
@@ -1269,7 +1278,7 @@ module Response_replay = struct
 
   (* Admission owns these source positions, so normalization does not need to
      recover identity from provider names, text or structurally equal blocks. *)
-  let retain ~original_content ~content ~retained_indices groups =
+  let retain_validated ~content ~retained_indices groups =
     let rec counts offset positions acc = function
       | [] -> if positions = [] then make ~content (List.rev acc)
         else Error "responses_replay:retained_index_out_of_range"
@@ -1281,8 +1290,7 @@ module Response_replay = struct
             else consume index (count + 1) tail
           | remaining -> Ok (count, remaining)
         in
-        if content_count < 0 then Error "responses_replay:negative_content_count"
-        else match consume (offset - 1) 0 positions with
+        match consume (offset - 1) 0 positions with
           | Error _ as error -> error
           | Ok (count, remaining) ->
             let acc = match group.kind with
@@ -1292,9 +1300,12 @@ module Response_replay = struct
             in
             counts boundary remaining acc rest
     in
-    match make ~content:original_content groups with
-    | Error _ as error -> error
-    | Ok groups -> counts 0 retained_indices [] groups
+    counts 0 retained_indices [] groups
+  ;;
+
+  let retain ~original_content ~content ~retained_indices groups =
+    Result.bind (make ~content:original_content groups)
+      (retain_validated ~content ~retained_indices)
   ;;
 
   let retain_metadata ~original_content ~content ~retained_indices metadata =
@@ -1308,7 +1319,7 @@ module Response_replay = struct
       Result.map (fun replay ->
         List.map (fun (key, value) -> if String.equal key metadata_key
           then key, to_yojson replay else key, value) metadata)
-        (retain ~original_content ~content ~retained_indices replay)
+        (retain_validated ~content ~retained_indices replay)
   ;;
 end
 

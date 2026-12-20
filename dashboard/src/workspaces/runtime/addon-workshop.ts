@@ -52,10 +52,9 @@ function ProgressCard({ progress }: { readonly progress: Progress }) {
 }
 
 function RecentRuns({ runs, current }: { readonly runs: readonly WorkshopRun[]; readonly current: string | null }) {
-  const [selected, setSelected] = useState<string | null>(null)
   const others = runs.filter(run => run.id !== current)
   if (!others.length) return null
-  const active = others.find(run => run.id === selected) ?? others.find(run => run.progress.kind !== 'closed') ?? others[0]!
+  const active = others.find(run => run.progress.kind !== 'closed') ?? others[0]!
   const showCurrent = current === null
   const list = others.filter(run => !showCurrent || run.id !== active.id)
   return html`
@@ -70,11 +69,10 @@ function RecentRuns({ runs, current }: { readonly runs: readonly WorkshopRun[]; 
           <summary>${showCurrent ? '다른 작업' : '최근 작업'} ${list.length}건</summary>
           <ul className="lw-list">
             ${list.map(run => html`<li key=${run.id}>
-              <button type="button" aria-expanded=${selected === run.id}
-                onClick=${() => setSelected(selected === run.id ? null : run.id)}>
-                <span>${run.topic}</span><small>${run.progress.headline}</small>
-              </button>
-              ${!showCurrent && selected === run.id && html`<${ProgressCard} progress=${run.progress} />`}
+              <details>
+                <summary><b>${run.topic}</b><small>${run.progress.headline}</small></summary>
+                <${ProgressCard} progress=${run.progress} />
+              </details>
             </li>`)}
           </ul>
         </details>
@@ -91,12 +89,12 @@ interface Props extends QuestionTarget {
 export function AddonWorkshop(props: Props) {
   const inputId = useId()
   const textarea = useRef<HTMLTextAreaElement>(null)
-  const confirm = useRef<HTMLButtonElement>(null)
+  const confirm = useRef<HTMLHeadingElement>(null)
   const status = useRef<HTMLHeadingElement>(null)
   const [draft, setDraft] = useState('')
   const [reviewing, setReviewing] = useState(false)
   const { offer, instance, enabled } = props
-  const { attempt, submit, reading, check, clear } = useQuestionRequest(props)
+  const { attempt, submit, reading, check, clear, unresolved, restore } = useQuestionRequest(props)
   const count = Array.from(draft).length
   const canReview = enabled && draft.trim().length > 0 && count <= offer.max
   const runs = workshopRuns(instance.instance_id, props.rows)
@@ -104,6 +102,7 @@ export function AddonWorkshop(props: Props) {
   const runId = receipt?.state === 'confirmed' || receipt?.state === 'unknown' ? receipt.run : null
   const current = runId && runs.find(row => row.id === runId)
   const progress = current ? current.progress : receipt?.state === 'confirmed' ? receipt.archived : null
+  const ended = progress?.kind === 'closed'
   const editing = !attempt && !reviewing
   const focusInput = useRef(false)
   useLayoutEffect(() => {
@@ -116,7 +115,7 @@ export function AddonWorkshop(props: Props) {
   }, [editing, reviewing, attempt?.receipt.state])
   function edit(reset: boolean) {
     if (reset) setDraft('')
-    clear()
+    clear(ended)
     focusInput.current = true
     setReviewing(false)
   }
@@ -127,7 +126,7 @@ export function AddonWorkshop(props: Props) {
       case 'queued': return '서버가 요청을 받았어요. 플러그인이 처리할 차례를 기다려요.'
       case 'running': return '플러그인이 요청을 확인하고 있어요. 아직 제작 시작은 확인되지 않았어요.'
       case 'unverified': return '접수 응답을 확인하지 못했어요. 같은 요청을 다시 보내지 않고 결과만 조회할 수 있어요.'
-      case 'unknown': return '접수 결과가 불분명해요. 담당자가 작업 번호를 확인할 때까지 다시 의뢰하지 마세요.'
+      case 'unknown': return ended ? null : '접수 결과가 불분명해요. 담당자가 작업 번호를 확인할 때까지 같은 질문을 다시 의뢰하지 마세요.'
       case 'rejected': return receipt.reason
       case 'confirmed': {
         if (receipt.reused) return '같은 질문의 기존 작업을 찾았어요. 새로 의뢰하지 않았어요.'
@@ -165,14 +164,14 @@ export function AddonWorkshop(props: Props) {
           </form>
         ` : !attempt ? html`
           <section className="lw-confirm" aria-label="의뢰 확인">
-            <h2>이 질문으로 시작할까요?</h2>
+            <h2 ref=${confirm} tabIndex=${-1}>이 질문으로 시작할까요?</h2>
             <b className="lw-topic">${draft.trim()}</b>
             <div className="lw-scope"><strong>모델 비용</strong><p>${costNote}</p>
               <strong>제출과 공개</strong><p>${submissionNote(offer.scope)}</p>
               <strong>결과 받기</strong><p>이 작업실에서 확인해요. Discord로는 보내지 않아요.</p>
             </div>
             <div className="lw-row">
-              <button type="button" className="btn-ghost" ref=${confirm} onClick=${() => edit(false)}>돌아가서 수정</button>
+              <button type="button" className="btn-ghost" onClick=${() => edit(false)}>돌아가서 수정</button>
               <button type="button" className="btn-primary" disabled=${!canReview}
                 onClick=${() => void submit(draft)}>${offer.scope === 'external_review_and_submit' ? '비용·제출 동의하고 의뢰' : '비용 동의하고 의뢰'}</button>
             </div>
@@ -189,15 +188,25 @@ export function AddonWorkshop(props: Props) {
           </details>
           <div className="lw-row">
             ${receipt?.state !== 'sending' && !rejected && html`
-              <button type="button" className="btn-ghost" onClick=${check} disabled=${!enabled || reading}>
+              <button type="button" className="btn-ghost" onClick=${check} disabled=${reading}>
                 ${reading ? '조회 중…' : '진행 상황 새로고침'}
               </button>
             `}
-            ${(rejected || receipt?.state === 'confirmed') && html`<button type="button" className="btn-primary"
-              onClick=${() => edit(!rejected)}>${rejected ? '다시 확인하기' : '새 질문'}</button>`}
+            ${receipt?.state !== 'sending' &&
+              html`<button type="button" className="btn-primary"
+                onClick=${() => edit(!rejected)}>${rejected ? '다시 확인하기' : '새 질문'}</button>`}
           </div>
         `}
       </div>
+      ${editing && unresolved.length > 0 && html`<section className="lw-recent">
+        <h3>접수 확인이 필요한 질문</h3>
+        <ul className="lw-list">${unresolved.map(item => html`<li key=${item.request.request_id}>
+          <button type="button" onClick=${() => restore(item)}>
+            <span>${item.request.action.topic}</span>
+            <small>기존 요청 확인 · ${item.request.request_id}</small>
+          </button>
+        </li>`)}</ul>
+      </section>`}
       <${RecentRuns} runs=${runs} current=${runId} />
     </section>
   `

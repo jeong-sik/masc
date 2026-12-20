@@ -1,0 +1,184 @@
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests, resourceCache, sessionEpoch } from '../../core'
+import { html } from '../../lib/html'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import { isLaneAddonsRelayUrl, laneAddonsRelayData } from '../../test-support/lane-addons-graphql'
+import { RoutedScreen } from '../../test-support/routed-screen'
+import { AddonWorkshop } from './addon-workshop'
+import { readReceipt, workshopOffer, workshopRuns, type QuestionRequest } from './addon-workshop-model'
+import { AddonsTab } from './addons-tab'
+
+const scope = 'external_review_and_submit'
+const schema = (permission = scope) => ({
+  type: 'object', oneOf: [
+    { type: 'object', additionalProperties: false, properties: { kind: { type: 'string', const: 'poll' } } },
+    { type: 'object', additionalProperties: false, required: ['kind', 'topic', 'confirm'], properties: {
+      kind: { type: 'string', const: 'ask' }, topic: { type: 'string', minLength: 1, maxLength: 100 },
+      confirm: { type: 'string', enum: ['decline', permission] },
+    } },
+  ],
+})
+const instance = {
+  instance_id: 'studio', incarnation: 'studio', run_id: 'primary', addon_id: 'illustrator', title: 'Illustrator',
+  runtime_presence: 'live', stopping: false, phase: { kind: 'attached' }, action_schema: {
+    type: 'object', properties: { action: schema() },
+  }, revision: 'rev', observation_seq: 4, rows_count: 0,
+}
+const topic = '달은 왜 한쪽만 보일까?'
+const originalFetch = globalThis.fetch
+const progress = { schema: 'masc.lane.workshop.v1', kind: 'closed', step: 'result', headline: 'Ready', detail: 'Completed',
+  public_url: 'https://example.invalid/test/' }
+const row = { lane_id: 'studio/requests', kind: 'value', observed_at: 100, subject_id: 'one',
+  fields: { run: 'one', topic, workshop: progress, publication: 'published', dry: false } }
+const actionPath = '/api/v1/lane-addons/actions'
+const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status,
+  headers: { 'Content-Type': 'application/json' } })
+const envelope = (request: QuestionRequest, state: string, result?: Record<string, unknown>) =>
+  ({ ...request, incarnation: request.expected_incarnation, state, result: result ?? null })
+
+let posts: QuestionRequest[]
+let reads: URLSearchParams[]
+let submit: (request: QuestionRequest) => Promise<Response>
+let lookup: (request: QuestionRequest) => Promise<Response>
+const refresh = vi.fn()
+
+beforeEach(() => {
+  resetAuthStateForTests()
+  bumpSessionEpoch()
+  resourceCache.clearAll()
+  authSession.value = makeSignedInSession({ role: 'worker' })
+  posts = []
+  reads = []
+  refresh.mockClear()
+  submit = async request => json(envelope(request, 'queued'))
+  lookup = async request => json(envelope(request, 'confirmed', { run: 'one', stage: 'opened' }))
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    if (url === actionPath && init?.method === 'POST') {
+      const body = JSON.parse(String(init.body)) as QuestionRequest
+      posts.push(body)
+      return submit(body)
+    }
+    if (url.startsWith(actionPath + '?')) {
+      reads.push(new URL(url, 'https://example.invalid').searchParams)
+      return lookup(posts.at(-1)!)
+    }
+    if (isLaneAddonsRelayUrl(url)) return json(laneAddonsRelayData({ configuration: null, rows: [], coverage: [], instances: [instance] }))
+    if (url.endsWith('/asks')) return json({ asks: [] })
+    return json({})
+  }) as typeof fetch
+})
+
+afterEach(() => {
+  cleanup()
+  resourceCache.clearAll()
+  resetAuthStateForTests()
+  globalThis.fetch = originalFetch
+})
+
+function form(rows: readonly unknown[] = [], permission = scope, enabled = true) {
+  return html`<${AddonWorkshop} key=${JSON.stringify([sessionEpoch.peek(), permission])}
+    enabled=${enabled} unavailable=${null} showSettings=${vi.fn()} instance=${instance}
+    offer=${workshopOffer(schema(permission))} epoch=${sessionEpoch.peek()} rows=${rows} refresh=${refresh} />`
+}
+function review(root: HTMLElement, text = topic) {
+  const view = within(root)
+  fireEvent.input(view.getByRole('textbox'), { target: { value: text } })
+  fireEvent.click(view.getByRole('button', { name: /의뢰 내용 확인/ }))
+}
+function consent(root: HTMLElement) {
+  fireEvent.click(within(root).getByRole('button', { name: /동의하고 의뢰/ }))
+}
+
+it('matches an explicit question contract and removes only that branch from the general form', () => {
+  expect(workshopOffer(schema('future_scope'))).toBeNull()
+  const wrong = schema()
+  wrong.oneOf[1]!.required = ['kind', 'topic']
+  expect(workshopOffer(wrong)).toBeNull()
+  expect(workshopOffer(schema())!.otherActions).toEqual({ type: 'object', oneOf: [schema().oneOf[0]] })
+})
+
+it('requires an explicit confirmation on the real Add-ons tab and reads the same receipt after admission', async () => {
+  const view = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+  const panel = await view.findByTestId('addon-workshop')
+  review(panel)
+  expect(posts).toHaveLength(0)
+  fireEvent.click(within(panel).getByRole('button', { name: /돌아가서 수정/ }))
+  expect((within(panel).getByRole('textbox') as HTMLTextAreaElement).value).toBe(topic)
+  review(panel)
+  consent(panel)
+  await waitFor(() => expect(reads).toHaveLength(1))
+  expect(posts).toHaveLength(1)
+  const request = posts[0]!
+  expect(request.action).toEqual({ kind: 'ask', topic, confirm: scope })
+  expect(request.expected_incarnation).toBe(instance.incarnation)
+  expect(Object.fromEntries(reads[0]!)).toEqual({ instance_id: request.instance_id, request_id: request.request_id })
+})
+
+it('uses the original request following a lost POST response and a trip away from the screen', async () => {
+  let resolve!: (response: Response) => void
+  submit = () => new Promise(done => { resolve = done })
+  const page = render(form())
+  review(page.container)
+  consent(page.container)
+  await waitFor(() => expect(posts).toHaveLength(1))
+  page.unmount()
+  const other = render(form([], 'external_review_only'))
+  expect(other.getByRole('textbox')).toBeDefined()
+  other.unmount()
+  await act(async () => { resolve(json({}, 503)) })
+  const back = render(form())
+  await waitFor(() => expect(refresh).toHaveBeenCalled())
+  expect(reads[0]!.get('request_id')).toBe(posts[0]!.request_id)
+  expect(posts).toHaveLength(1)
+  back.unmount()
+  act(() => { bumpSessionEpoch() })
+  expect(render(form()).getByRole('textbox')).toBeDefined()
+})
+
+it('keeps unknown outcomes accessible, reconciles only matching closed work and avoids a duplicate submission', async () => {
+  submit = async request => json(envelope(request, 'outcome_unknown', { run: 'one' }))
+  const page = render(form())
+  review(page.container)
+  consent(page.container)
+  fireEvent.click(await page.findByRole('button', { name: '새 질문' }))
+  review(page.container, topic.normalize('NFD'))
+  consent(page.container)
+  expect(posts).toHaveLength(1)
+  expect(page.queryByRole('link')).toBeNull()
+  page.rerender(form([row]))
+  expect(page.getByRole('link').getAttribute('href')).toBe(progress.public_url)
+  fireEvent.click(page.getByRole('button', { name: '새 질문' }))
+  review(page.container, '회전 방향은?')
+  consent(page.container)
+  await waitFor(() => expect(posts).toHaveLength(2))
+})
+
+it('does not reuse an old confirmation for a changed submission scope', async () => {
+  const page = render(form())
+  review(page.container)
+  page.rerender(form([], 'external_review_only'))
+  expect(page.getByRole('textbox')).toBeDefined()
+  expect(posts).toHaveLength(0)
+  review(page.container)
+  consent(page.container)
+  await waitFor(() => expect(posts[0]?.action.confirm).toBe('external_review_only'))
+})
+
+it('never adopts an unrelated or ambiguous observation or an unconfirmed job link', () => {
+  expect(workshopRuns('other', [row])).toEqual([])
+  expect(workshopRuns('studio', [row, row])).toEqual([])
+  expect(workshopRuns('studio', [{ ...row, subject_id: 'two' }])).toEqual([])
+  for (const fields of [{ ...row.fields, dry: true }, { ...row.fields, publication: 'uploaded' },
+    { ...row.fields, workshop: { ...progress, public_url: 'javascript:alert(0)' } }]) {
+    expect(workshopRuns('studio', [{ ...row, fields }])[0]!.progress.href).toBeNull()
+  }
+  const request: QuestionRequest = { instance_id: 'studio', expected_incarnation: 'studio',
+    request_id: 'unique', action: { kind: 'ask', topic, confirm: scope } }
+  const valid = envelope(request, 'confirmed', { run: 'one' })
+  for (const changes of [{ request_id: 'another' }, { incarnation: 'old' }, { instance_id: 'other' },
+    { state: 'new-state' }, { action: { ...request.action, topic: 'something else' } }, { result: {} }]) {
+    expect(readReceipt({ ...valid, ...changes }, request).state).toBe('unverified')
+  }
+})

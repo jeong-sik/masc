@@ -1,5 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { apiGet, apiMutate, authSession, canAccessMemberWorkspace, isEpochCurrent } from '../../core'
+import { signal } from '@preact/signals-react'
+import { apiGet, apiMutate, authSession, canAccessMemberWorkspace, isEpochCurrent, sessionEpoch } from '../../core'
+import { resolveWorkspaceUrl, workspaceTargets } from '../../core/auth'
+import { DEFAULT_GET_TIMEOUT_MS, DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { randomUuid } from '../../lib/uuid'
 import { readReceipt, type QuestionReceipt, type QuestionRequest, type WorkshopOffer } from './addon-workshop-model'
 import type { LaneAddonInstanceRow } from './types'
@@ -17,82 +20,121 @@ interface Attempt {
   readonly receipt: QuestionReceipt | { state: 'sending' }
 }
 
-/** A submission is never retried by this hook. An observer refresh or an
- * explicit check looks up the retained receipt by the original pair of IDs.
- * Mount with a new key for every session, worker incarnation and cost scope. */
+interface Questions {
+  readonly active: Attempt | null
+  readonly unresolved: readonly Attempt[]
+}
+const empty: Questions = { active: null, unresolved: [] }
+// Survive a trip to the wiring editor. Private questions never enter browser
+// storage or the URL. Session changes drop the requests and fence late replies.
+const queries = signal<ReadonlyMap<string, Questions>>(new Map())
+sessionEpoch.subscribe(() => { queries.value = new Map() })
+let endpoint = resolveWorkspaceUrl(actions)
+workspaceTargets.subscribe(() => {
+  const next = resolveWorkspaceUrl(actions)
+  if (next !== endpoint) queries.value = new Map()
+  endpoint = next
+})
+
+function allowed(epoch: number) {
+  return isEpochCurrent(epoch) && canAccessMemberWorkspace(authSession.peek())
+}
+
 export function useQuestionRequest(target: QuestionTarget) {
-  const [attempt, setAttempt] = useState<Attempt | null>(null)
   const [reading, setReading] = useState(false)
   const [refreshId, setRefreshId] = useState(0)
-  const inFlight = useRef<QuestionRequest | null>(null)
   const mounted = useRef(false)
   const refresh = useRef(target.refresh)
   const { instance, epoch, offer, enabled } = target
+  const base = resolveWorkspaceUrl(actions)
+  const key = JSON.stringify([epoch, base, instance.instance_id, instance.incarnation, offer.scope])
+  const { active: attempt, unresolved } = queries.value.get(key) ?? empty
+  const current = () => queries.peek().get(key) ?? empty
+  function put(active: Attempt | null, remaining: readonly Attempt[] = current().unresolved) {
+    if (!allowed(epoch) || resolveWorkspaceUrl(actions) !== base) return
+    const updated = new Map(queries.peek())
+    if (!active && !remaining.length) updated.delete(key)
+    else updated.set(key, { active, unresolved: remaining })
+    queries.value = updated
+  }
   useLayoutEffect(() => { refresh.current = target.refresh })
   useLayoutEffect(() => {
     mounted.current = true
     return () => { mounted.current = false }
   }, [])
 
-  const submit = async (topic: string) => {
-    if (!mounted.current || !enabled || !isEpochCurrent(epoch) || !canAccessMemberWorkspace(authSession.peek()) ||
-        inFlight.current || !topic.trim() || Array.from(topic).length > offer.max) return
+  function restore(item: Attempt) {
+    const held = current()
+    if (!held.active && held.unresolved.includes(item)) put(item, held.unresolved.filter(other => other !== item))
+  }
+
+  async function submit(topic: string) {
+    if (!mounted.current || !enabled || !allowed(epoch) || resolveWorkspaceUrl(actions) !== base || current().active ||
+        !topic.trim() || Array.from(topic).length > offer.max) return
+    const previous = current().unresolved.find(item =>
+      item.request.action.topic.normalize('NFC') === topic.trim().normalize('NFC'))
+    if (previous) {
+      restore(previous)
+      return
+    }
     const request: QuestionRequest = {
       instance_id: instance.instance_id, expected_incarnation: instance.incarnation,
       request_id: `question-${randomUuid()}`, action: { kind: 'ask', topic: topic.trim(), confirm: offer.scope },
     }
-    inFlight.current = request
-    setAttempt({ request, receipt: { state: 'sending' } })
-    const outcome = await apiMutate<unknown>('POST', actions, request)
-    if (!mounted.current || inFlight.current !== request || !isEpochCurrent(epoch)) return
+    put({ request, receipt: { state: 'sending' } })
+    const outcome = await apiMutate<unknown>('POST', actions, request, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
+    if (!allowed(epoch) || current().active?.request !== request) return
     if (!outcome.ok) {
       const denied = ['unauthorized', 'forbidden', 'csrf_rejected', 'validation'].includes(outcome.error.kind)
-      setAttempt({ request, receipt: denied
+      put({ request, receipt: denied
         ? { state: 'rejected', reason: '요청을 접수할 수 없어요. 권한과 현재 플러그인 설정을 확인해 주세요.' }
         : { state: 'unverified' } })
       return
     }
     const receipt = readReceipt(outcome.value, request)
-    setAttempt({ request, receipt })
-    if (receipt.state === 'confirmed' || receipt.state === 'unknown') refresh.current()
+    put({ request, receipt })
   }
 
   const request = attempt?.request
   const state = attempt?.receipt.state
   const seq = instance.observation_seq
   useEffect(() => {
-    if (!request || !enabled || !isEpochCurrent(epoch) || !canAccessMemberWorkspace(authSession.peek()) ||
-        !state || state === 'sending' || state === 'confirmed' || state === 'rejected') {
+    if (!request || !allowed(epoch) || !state || state === 'sending' || state === 'rejected') {
+      setReading(false)
+      return
+    }
+    if (state === 'confirmed' || state === 'unknown') {
       setReading(false)
       return
     }
     const controller = new AbortController()
     const query = new URLSearchParams({ instance_id: request.instance_id, request_id: request.request_id })
     setReading(true)
-    void apiGet<unknown>(`${actions}?${query}`, { signal: controller.signal, cache: 'no-store' }).then(result => {
-      if (controller.signal.aborted || inFlight.current !== request || !isEpochCurrent(epoch)) return
+    void apiGet<unknown>(`${actions}?${query}`, {
+      signal: controller.signal, cache: 'no-store', timeoutMs: DEFAULT_GET_TIMEOUT_MS,
+    }).then(result => {
+      if (controller.signal.aborted || current().active?.request !== request || !allowed(epoch)) return
       setReading(false)
       if (!result.ok) return
       const receipt = readReceipt(result.value, request)
-      setAttempt(previous => {
-        if (!previous || previous.request !== request || receipt.state === 'unverified') return previous
-        return { request, receipt }
-      })
-      if (receipt.state === 'confirmed') refresh.current()
+      if (receipt.state !== 'unverified') put({ request, receipt })
     })
     return () => controller.abort()
-  }, [request, state, seq, refreshId, epoch, enabled])
+  }, [request, state, seq, refreshId, epoch, key])
+  useEffect(() => {
+    if ((state === 'confirmed' || state === 'unknown') && allowed(epoch)) refresh.current()
+  }, [request, state, epoch])
 
   function check() {
-    if (!enabled || !isEpochCurrent(epoch)) return
+    if (!allowed(epoch)) return
     refresh.current()
     setRefreshId(n => n + 1)
   }
-  function clear() {
-    if (state === 'sending') return
-    inFlight.current = null
-    setAttempt(null)
+  function clear(ended: boolean) {
+    if (state === 'sending' || current().active !== attempt) return
+    const keep = !ended && attempt && (state === 'unknown' || state === 'unverified' || state === 'queued' || state === 'running')
+    put(null, keep ? [...unresolved, attempt] : unresolved)
     setReading(false)
   }
-  return { attempt, submit, reading, check, clear }
+  return { attempt, submit, reading, check, clear, unresolved, restore }
 }

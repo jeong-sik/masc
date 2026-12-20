@@ -1864,14 +1864,14 @@ let test_knowledge_and_config_store () =
         req.expected_sha256
 
 (* An end the value must stay inside: the share of history kept stays below
-   1.0 and a timeout stays above 0. The form refuses those values before the
-   server does, both typed in and stepped onto. *)
+   1.0 and a timeout stays above 0. The settings store refuses those values
+   before the server does, both typed in and stepped onto. *)
 let test_config_float_ends_the_value_stays_inside () =
-  let field ~key ~lower ~upper value : Wire_config.schema_field =
+  let field ~table ~key ~lower ~upper value : Wire_config.schema_field =
     {
-      table = "models.m";
+      table;
       key;
-      full_key = "models.m." ^ key;
+      full_key = table ^ "." ^ key;
       label = key;
       env = None;
       description = None;
@@ -1885,13 +1885,13 @@ let test_config_float_ends_the_value_stays_inside () =
     }
   in
   let keep_ratio =
-    field ~key:"compaction-keep-ratio"
+    field ~table:"models.m" ~key:"compaction-keep-ratio"
       ~lower:(Some (Wire_config.Inclusive 0.0))
       ~upper:(Some (Wire_config.Exclusive 1.0))
       (Wire_config.Val_float 0.9)
   in
   let timeout =
-    field ~key:"connect-timeout-s"
+    field ~table:"providers.p" ~key:"connect-timeout-s"
       ~lower:(Some (Wire_config.Exclusive 0.0))
       ~upper:None Wire_config.Val_null
   in
@@ -1917,21 +1917,24 @@ let test_config_float_ends_the_value_stays_inside () =
     |> Config_store.set_tab Nav.Settings_providers_models
     |> Config_store.apply_schema ~observed_at:t0 schema
   in
-  let staged_after ~delta f =
-    match Config_store.step_field ~delta f cfg with
-    | Ok (stepped, true) ->
-        Config_store.String_map.find_opt f.full_key stepped.dirty_fields
-    | Ok (_, false) -> Alcotest.fail (f.full_key ^ " is not steppable")
-    | Error e -> Alcotest.fail e
+  let refused ~delta f =
+    Result.is_error (Config_store.step_field ~delta f cfg)
   in
-  Alcotest.(check bool) "a step from 0.9 onto 1.0 stages nothing" true
-    (Option.is_none (staged_after ~delta:1 keep_ratio));
-  Alcotest.(check bool) "a step below an unset timeout's 0 stages nothing" true
-    (Option.is_none (staged_after ~delta:(-1) timeout));
+  Alcotest.(check bool) "a step from 0.9 onto 1.0 is refused" true
+    (refused ~delta:1 keep_ratio);
+  Alcotest.(check bool) "a step below an unset timeout's 0 is refused" true
+    (refused ~delta:(-1) timeout);
   Alcotest.(check bool) "a step up from it stages 0.1" true
-    (match staged_after ~delta:1 timeout with
-    | Some (Wire_config.Set_float { value; _ }) -> Float.abs (value -. 0.1) < 1e-6
-    | Some _ | None -> false);
+    (match Config_store.step_field ~delta:1 timeout cfg with
+    | Ok (stepped, true) -> (
+        match
+          Config_store.String_map.find_opt timeout.full_key
+            stepped.dirty_fields
+        with
+        | Some (Wire_config.Set_float { value; _ }) ->
+            Float.abs (value -. 0.1) < 1e-6
+        | Some _ | None -> false)
+    | Ok (_, false) | Error _ -> false);
   let typed raw =
     match Config_store.begin_edit_selected cfg with
     | Error e -> Alcotest.fail e

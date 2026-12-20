@@ -1777,7 +1777,9 @@ let step_field ~delta (f : Wire_config.schema_field) t =
           /. 1000.0
         in
         (* An end the value may sit on stops the step there. A step onto or
-           past an end the value must stay inside changes nothing. *)
+           past an end the value must stay inside is refused with the reason;
+           a step back to the file's value is not a write and is never
+           refused. *)
         let next_val =
           let lo =
             match lower with
@@ -1793,16 +1795,16 @@ let step_field ~delta (f : Wire_config.schema_field) t =
           | Some ov -> Float.abs (next_val -. ov) < 1e-6
           | None -> false
         in
-        if Option.is_some (float_range_miss ~lower ~upper next_val) then
-          Ok (t, true)
-        else if matches_orig then
-          Ok (unstage_patch ~full_key:f.full_key t, true)
-        else
-          let op =
-            Wire_config.Set_float
-              { table = f.table; key = f.key; value = next_val }
-          in
-          Ok (stage_patch ~full_key:f.full_key op t, true)
+        if matches_orig then Ok (unstage_patch ~full_key:f.full_key t, true)
+        else (
+          match float_range_miss ~lower ~upper next_val with
+          | Some reason -> Error reason
+          | None ->
+              let op =
+                Wire_config.Set_float
+                  { table = f.table; key = f.key; value = next_val }
+              in
+              Ok (stage_patch ~full_key:f.full_key op t, true))
     | Wire_config.Field_string | Wire_config.Field_text
     | Wire_config.Field_string_list ->
         Ok (t, false)

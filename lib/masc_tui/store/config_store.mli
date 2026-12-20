@@ -216,8 +216,8 @@ val step_field :
 (** Step a writable discrete/numeric field by [delta] ([Field_enum] wrap-cycles,
     [Field_bool] toggles, [Field_int] steps by [delta] clamped to bounds,
     [Field_float] steps by [delta *. 0.1] stopping on an end the value may
-    sit on and not moving onto or past an end it must stay inside, unstaging
-    when returning to the original schema value). Returns [Ok (t, false)] for
+    sit on, unstaging when returning to the original schema value). A float
+    step onto or past an end the value must stay inside is [Error reason]. Returns [Ok (t, false)] for
     non-steppable string/list fields and [Error reason] for read-only, secret,
     or structured fields. *)
 

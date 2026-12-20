@@ -850,14 +850,7 @@ let sample_of_statement statement =
       Error
         ("tool metric failure class is not text: " ^ Sqlite3.Data.to_string_debug other)
   in
-  (* NULL is a call made outside any Keeper, or stored before callers were kept. *)
-  let* caller =
-    match Sqlite3.column statement 6 with
-    | Sqlite3.Data.NULL -> Ok None
-    | Sqlite3.Data.TEXT text -> Ok (Some text)
-    | (Sqlite3.Data.NONE | Sqlite3.Data.INT _ | Sqlite3.Data.FLOAT _ | Sqlite3.Data.BLOB _) as other ->
-      Error ("tool metric caller is not text: " ^ Sqlite3.Data.to_string_debug other)
-  in
+  let* caller = caller_of_statement statement 6 in
   Ok
     { Tool_metrics_series.ts = Sqlite3.column_double statement 0
     ; tool_name = Sqlite3.column_text statement 1

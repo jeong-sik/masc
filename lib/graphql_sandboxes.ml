@@ -184,7 +184,7 @@ let report_json = function
   | `Null -> None
   | value -> Some (Yojson.Safe.to_string value)
 
-let make_fields ~authorize =
+let make_fields ~tool_series_stat_typ ~authorize =
   let probe_kind_enum =
     Schema.enum "SandboxProbeKind"
       ~values:
@@ -411,69 +411,35 @@ let make_fields ~authorize =
             ~resolve:(fun _ (g : guest_size) -> g.gs_memory_mib)
         ]
   in
-  let failure_classes_typ =
-    Schema.obj "SandboxToolFailureClasses"
-      ~fields:
-        [ Schema.field "dependencyUnavailable"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (fc : Tool_metrics_series.failure_class_counts) ->
-              fc.dependency_unavailable)
-        ; Schema.field "runtimeFailure"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (fc : Tool_metrics_series.failure_class_counts) -> fc.runtime_failure)
-        ; Schema.field "policyRejection"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (fc : Tool_metrics_series.failure_class_counts) -> fc.policy_rejection)
-        ; Schema.field "workflowRejection"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (fc : Tool_metrics_series.failure_class_counts) -> fc.workflow_rejection)
-        ; Schema.field "operatorCancelled"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (fc : Tool_metrics_series.failure_class_counts) -> fc.operator_cancelled)
-        ]
+  let module Usage = Sandbox_tool_metrics in
+  let codes label code values =
+    Schema.enum label ~values:(List.map (fun value ->
+      Schema.enum_value (String.uppercase_ascii (code value)) ~value) values)
   in
-  let tool_metrics_typ =
-    Schema.obj "SandboxToolMetrics24h"
-      ~fields:
-        [ Schema.field "calls"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (m : tool_metrics_24h) -> m.call_count)
-        ; Schema.field "deferred"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (m : tool_metrics_24h) -> m.deferred_count)
-        ; Schema.field "failures"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (m : tool_metrics_24h) -> m.failure_count)
-        ; Schema.field "failureUnclassified"
-            ~typ:(Schema.non_null Schema.int)
-            ~args:Arg.[]
-            ~resolve:(fun _ (m : tool_metrics_24h) ->
-              m.failure_unclassified_count)
-        ; Schema.field "p50Ms"
-            ~typ:Schema.float
-            ~args:Arg.[]
-            ~resolve:(fun _ (m : tool_metrics_24h) -> m.p50_ms)
-        ; Schema.field "p95Ms"
-            ~typ:Schema.float
-            ~args:Arg.[]
-            ~resolve:(fun _ (m : tool_metrics_24h) -> m.p95_ms)
-        ; Schema.field "maxMs"
-            ~typ:Schema.float
-            ~args:Arg.[]
-            ~resolve:(fun _ (m : tool_metrics_24h) -> m.max_ms)
-        ; Schema.field "failureClasses"
-            ~typ:(Schema.non_null failure_classes_typ)
-            ~args:Arg.[]
-            ~resolve:(fun _ (m : tool_metrics_24h) -> m.failure_classes)
-        ]
+  let coverage = codes "SandboxToolCoverage" Usage.coverage_code Usage.all_of_coverage in
+  let absence = codes "SandboxToolAbsence" Usage.absence_code Usage.all_of_absence in
+  let tool_metrics_typ = Schema.union "SandboxToolMetrics24h" in
+  let measured =
+    Schema.add_type tool_metrics_typ
+      (Schema.obj "SandboxToolMeasurement"
+         ~fields:
+           [ Schema.field "coverage" ~typ:(Schema.non_null coverage) ~args:Arg.[]
+               ~resolve:(fun _ (m : Usage.measurement) -> m.coverage)
+           ; Schema.field "stats" ~typ:(Schema.non_null tool_series_stat_typ) ~args:Arg.[]
+               ~resolve:(fun _ (m : Usage.measurement) -> m.stats)
+           ])
+  in
+  let unobserved =
+    Schema.add_type tool_metrics_typ
+      (Schema.obj "SandboxToolUnobserved"
+         ~fields:
+           [ Schema.field "reason" ~typ:(Schema.non_null absence) ~args:Arg.[]
+               ~resolve:(fun _ reason -> reason)
+           ])
+  in
+  let inject_metrics = function
+    | Usage.Measured observation -> measured observation
+    | Usage.Unobserved reason -> unobserved reason
   in
   let ssh_reach_pending_typ =
     Schema.obj "SandboxSshProbePending"
@@ -669,7 +635,7 @@ let make_fields ~authorize =
         ; Schema.field "toolMetrics24h"
             ~typ:(Schema.non_null tool_metrics_typ)
             ~args:Arg.[]
-            ~resolve:(fun _ (s : ssh_keeper_session) -> s.sks_tool_metrics_24h)
+            ~resolve:(fun _ (s : ssh_keeper_session) -> inject_metrics s.sks_tool_metrics_24h)
         ]
   in
   let ssh_pool_typ =
@@ -737,7 +703,7 @@ let make_fields ~authorize =
         ; Schema.field "toolMetrics24h"
             ~typ:(Schema.non_null tool_metrics_typ)
             ~args:Arg.[]
-            ~resolve:(fun _ (p : ssh_pool) -> p.sp_tool_metrics_24h)
+            ~resolve:(fun _ (p : ssh_pool) -> inject_metrics p.sp_tool_metrics_24h)
         ]
   in
   let microvm_guest_typ =
@@ -785,7 +751,7 @@ let make_fields ~authorize =
         ; Schema.field "toolMetrics24h"
             ~typ:(Schema.non_null tool_metrics_typ)
             ~args:Arg.[]
-            ~resolve:(fun _ (g : microvm_guest) -> g.mg_tool_metrics_24h)
+            ~resolve:(fun _ (g : microvm_guest) -> inject_metrics g.mg_tool_metrics_24h)
         ]
   in
   let ssh_unbound_typ =
@@ -810,7 +776,7 @@ let make_fields ~authorize =
         ; Schema.field "toolMetrics24h"
             ~typ:(Schema.non_null tool_metrics_typ)
             ~args:Arg.[]
-            ~resolve:(fun _ (u : ssh_unbound_keeper) -> u.su_tool_metrics_24h)
+            ~resolve:(fun _ (u : ssh_unbound_keeper) -> inject_metrics u.su_tool_metrics_24h)
         ]
   in
   let docker_keeper_typ =
@@ -831,7 +797,7 @@ let make_fields ~authorize =
         ; Schema.field "toolMetrics24h"
             ~typ:(Schema.non_null tool_metrics_typ)
             ~args:Arg.[]
-            ~resolve:(fun _ (d : docker_keeper) -> d.dk_tool_metrics_24h)
+            ~resolve:(fun _ (d : docker_keeper) -> inject_metrics d.dk_tool_metrics_24h)
         ]
   in
   let unobserved_reason_typ =
@@ -936,7 +902,7 @@ let make_fields ~authorize =
         ; Schema.field "toolMetrics24h"
             ~typ:(Schema.non_null tool_metrics_typ)
             ~args:Arg.[]
-            ~resolve:(fun _ (s : fleet_snapshot) -> s.fs_tool_metrics_24h)
+            ~resolve:(fun _ (s : fleet_snapshot) -> inject_metrics s.fs_tool_metrics_24h)
         ; Schema.field "unobservedReasons"
             ~typ:(Schema.non_null (Schema.list (Schema.non_null unobserved_reason_typ)))
             ~args:Arg.[]

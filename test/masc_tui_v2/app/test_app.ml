@@ -3062,13 +3062,17 @@ let test_keeper_sandbox_current_epoch_survives_late_reply () =
   let pending = { model with infra = Infra_store.request_keeper_sandbox ~now:Clock.Mono.zero ~keeper model.infra } in
   let zero_metrics =
     `Assoc
-      [ "calls", `Int 0; "failures", `Int 0; "failureUnclassified", `Int 0
-      ; "p50Ms", `Null; "p95Ms", `Null; "maxMs", `Null
-      ; ( "failureClasses"
-        , `Assoc
-            [ "dependencyUnavailable", `Int 0; "runtimeFailure", `Int 0
-            ; "policyRejection", `Int 0; "workflowRejection", `Int 0
-            ; "operatorCancelled", `Int 0 ] )
+      [ "__typename", `String "SandboxToolMeasurement"; "coverage", `String "ALL_RECORDED"
+      ; "stats", `Assoc
+          [ "callCount", `Int 0; "failureCount", `Int 0; "deferredCount", `Int 0
+          ; "failureUnclassifiedCount", `Int 0
+          ; "p50Ms", `Null; "p95Ms", `Null; "maxMs", `Null
+          ; ( "failureClasses"
+            , `Assoc
+                [ "dependencyUnavailable", `Int 0; "runtimeFailure", `Int 0
+                ; "policyRejection", `Int 0; "workflowRejection", `Int 0
+                ; "operatorCancelled", `Int 0 ] )
+          ]
       ]
   in
   let body =

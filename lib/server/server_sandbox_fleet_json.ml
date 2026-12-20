@@ -49,17 +49,26 @@ let ssh_reachability_to_json = function
       ]
 ;;
 
-let stat_to_json (st : tool_metrics_24h) =
-  `Assoc
-    [ "calls", `Int st.call_count
-    ; "deferred", `Int st.deferred_count
-    ; "failures", `Int st.failure_count
-    ; "failure_unclassified", `Int st.failure_unclassified_count
-    ; "p50_ms", Json_util.float_opt_to_json st.p50_ms
-    ; "p95_ms", Json_util.float_opt_to_json st.p95_ms
-    ; "max_ms", Json_util.float_opt_to_json st.max_ms
-    ; "failure_classes", Tool_metrics_series.failure_classes_json st.failure_classes
-    ]
+let stat_to_json (observation : tool_metrics_24h) =
+  match observation with
+  | Unobserved reason ->
+    `Assoc
+      [ "state", `String "unobserved"
+      ; "reason", `String (Sandbox_tool_metrics.absence_code reason)
+      ]
+  | Measured { coverage; stats = st } ->
+    `Assoc
+      [ "state", `String "measured"
+      ; "coverage", `String (Sandbox_tool_metrics.coverage_code coverage)
+      ; "calls", `Int st.call_count
+      ; "deferred", `Int st.deferred_count
+      ; "failures", `Int st.failure_count
+      ; "failure_unclassified", `Int st.failure_unclassified_count
+      ; "p50_ms", Json_util.float_opt_to_json st.p50_ms
+      ; "p95_ms", Json_util.float_opt_to_json st.p95_ms
+      ; "max_ms", Json_util.float_opt_to_json st.max_ms
+      ; "failure_classes", Tool_metrics_series.failure_classes_json st.failure_classes
+      ]
 ;;
 
 let probe { phase; measured_at } =

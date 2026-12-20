@@ -65,9 +65,6 @@ let volume_is_invalid = function
   | Wire_infra.Volume_invalid _ -> true
   | Wire_infra.Volume_declared _ -> false
 
-let format_metrics_fail (m : Wire_infra.tool_metrics_24h) =
-  Printf.sprintf "%d/%d" m.failures m.calls
-
 let log_level_badge = function
   | Wire_infra.Log_error -> ("ERR", Theme.Status_critical)
   | Wire_infra.Log_warn -> ("WRN", Theme.Status_attention)
@@ -132,7 +129,6 @@ let draw_sandbox_inspector_body ~row ?(scroll = 0) ~(layout : Inspection.layout)
           incr y
         end
       in
-      let m = Inspection.metrics entry in
       let draw_row = function
       | Inspection.Spacer -> incr y
       | Heading section ->
@@ -291,42 +287,50 @@ let draw_sandbox_inspector_body ~row ?(scroll = 0) ~(layout : Inspection.layout)
       | Network mode ->
           put_row (Say.resolve lang (Say.make ~ko:"네트워크" ~en:"Network"))
             (Inspection.network_mode mode)
-      | Calls ->
+      | Metrics_unavailable why ->
+          put_row ~value_style:(H.status_style ~theme Theme.Status_attention)
+            (Say.resolve lang (Say.make ~ko:"관측 불가" ~en:"Unavailable"))
+            (Say.resolve lang (Inspection.absence_label why))
+      | Attributed_only_note ->
+          put_row (Say.resolve lang (Say.make ~ko:"범위" ~en:"Coverage"))
+            (Say.resolve lang Inspection.coverage_note)
+      | Calls m ->
           let fail_rate =
-            if m.calls > 0 then
-              float_of_int m.failures /. float_of_int m.calls
-            else 0.0
+            Wire_tool_series.failure_percent
+              ~calls:m.calls ~failures:m.failures ~deferred:m.deferred
           in
           let fail_tone =
-            if m.calls = 0 then Theme.Status_historical
+            if Option.is_none fail_rate then Theme.Status_historical
             else if m.failures = 0 then Theme.Status_ok else Theme.Status_attention
           in
-          let calls_s =
-            Printf.sprintf "%d calls · %d fail (%.1f%%)" m.calls m.failures
-              (fail_rate *. 100.0)
-          in
+          let calls_s = Inspection.calls_label ~lang m in
           let bw = 8 in
-          let draw_bar = m.calls > 0 && body_w >= 48 in
+          let draw_bar =
+            Option.is_some fail_rate
+            && key_w + 1 + Grapheme.display_width calls_s + 1 + bw <= body_w
+          in
           H.put_kv ~grid ~clip:content ~x:body_x ~y:!y
             ~max_w:(if draw_bar then body_w - bw - 1 else body_w)
             ~theme ~key_w
-            ~key:(Say.resolve lang (Say.make ~ko:"호출/실패" ~en:"Calls/Fail"))
+            ~key:(Say.resolve lang (Say.make ~ko:"호출 결과" ~en:"Outcomes"))
             ~value_style:(H.status_style ~theme fail_tone) calls_s;
-          if draw_bar then begin
-            ignore
-              (Chart.draw_ratio_bar_run ~clip:content grid
-                 ~x:(Rect.right content - bw) ~y:!y ~width:bw ~theme ~bg
-                 ~unicode:true ~gradient:Chart.Gradient.Thermal ~ratio:fail_rate)
-          end;
+          if draw_bar then
+            Option.iter
+              (fun percent ->
+                ignore
+                  (Chart.draw_ratio_bar_run ~clip:content grid
+                     ~x:(Rect.right content - bw) ~y:!y ~width:bw ~theme ~bg
+                     ~unicode:true ~gradient:Chart.Gradient.Thermal ~ratio:(percent /. 100.)))
+              fail_rate;
           incr y
-      | Latency ->
+      | Latency m ->
           put_row
             (Say.resolve lang (Say.make ~ko:"지연시간" ~en:"Latency"))
             (Printf.sprintf "p50 %s · p95 %s · max %s"
                (Format_val.format_observed Format_val.Milliseconds m.p50_ms ~lang)
                (Format_val.format_observed Format_val.Milliseconds m.p95_ms ~lang)
                (Format_val.format_observed Format_val.Milliseconds m.max_ms ~lang))
-      | Failures ->
+      | Failures m ->
           let buckets = Tool_failure_display.(rows ~compact:true (of_sandbox m)) in
           ignore
             (H.put_clipped ~grid ~clip:content ~x:body_x ~y:!y ~max_w:key_w
@@ -554,15 +558,19 @@ let draw_sandbox_inspector ?(scroll = 0) ~grid ~cache ~(rect : Rect.t)
                lines)
         else
           let layout = Inspection.layout ~zoomed ~height:inner.h entry in
-          let top_rect, body_rect = Rect.split_v inner ~top_h:layout.chart_height in
-          if layout.chart_height > 0 then begin
-            let failures = Tool_failure_display.of_sandbox (Inspection.metrics entry) in
-            let title = Say.make ~ko:"24시간 도구 실패 원인" ~en:"Tool failures in 24 hours" in
-            ignore
-              (Chart.draw grid ~rect:(H.pad_content ~bp top_rect) ~theme
-                 ~caps:H.default_caps ~lang ~show_title:false
-                 (Tool_failure_display.chart ~title failures))
-          end;
+          let body_rect =
+            match layout.chart with
+            | None -> inner
+            | Some (top_h, measurement) ->
+                let top_rect, body = Rect.split_v inner ~top_h in
+                let failures = Tool_failure_display.of_sandbox measurement in
+                let title = Say.make ~ko:"24시간 도구 실패 원인" ~en:"Tool failures in 24 hours" in
+                ignore
+                  (Chart.draw grid ~rect:(H.pad_content ~bp top_rect) ~theme
+                     ~caps:H.default_caps ~lang ~show_title:false
+                     (Tool_failure_display.chart ~title failures));
+                body
+          in
           draw_sandbox_inspector_body ~row ~layout ~scroll ~grid ~inner:body_rect
             ~theme ~bp ~lang ~model entry
 
@@ -658,6 +666,17 @@ type sandbox_summary_layout = {
   top_height : int;
 }
 
+(* Storage is always attached by the server. Keep fleet observation
+   problems independent of whether any disk or GC details are present. *)
+let compact_notices (snap : Wire_infra.sandboxes_snapshot) =
+  let scopes = match snap.unobserved_reasons with
+    | [] -> []
+    | reasons -> [`Scopes (List.length reasons)]
+  in
+  if Wire_infra.tool_metrics_need_notice snap.fleet_metrics_24h then
+    `Tools snap.fleet_metrics_24h :: scopes
+  else scopes
+
 let sandbox_summary_layout ~wide ~catalog_unavailable
     (snap : Wire_infra.sandboxes_snapshot) =
   let has_microvm = snap.microvm_declared > 0 || snap.microvm_guests <> [] in
@@ -670,13 +689,9 @@ let sandbox_summary_layout ~wide ~catalog_unavailable
     | Some hs -> Wire_infra.host_storage_is_alert hs
     | None -> false
   in
-  let has_storage =
-    has_storage_alert
-    || Option.is_some snap.host_storage
-    || Option.is_some snap.volume_gc_report
-    || snap.fleet_metrics_24h.failures > 0
-    || snap.docker_keepers_count > 0
-    || snap.unobserved_reasons <> []
+  let has_disk = Option.is_some snap.host_storage || Option.is_some snap.volume_gc_report in
+  let notices = compact_notices snap in
+  let has_storage = has_disk || snap.docker_keepers_count > 0 || notices <> []
   in
   let quiet_empty_groups =
     (if has_microvm then []
@@ -713,7 +728,8 @@ let sandbox_summary_layout ~wide ~catalog_unavailable
       let compact_lines =
         (if has_microvm then 1 else 0)
         + (if has_ssh_or_docker then 1 else 0)
-        + (if has_storage then 1 else 0)
+        + (if has_disk then 1 else 0)
+        + List.length notices
         + quiet_h
       in
       2 + Int.max 1 compact_lines
@@ -828,7 +844,12 @@ let sandbox_table_columns_for ~(entries : Infra_store.sandbox_row list) :
         | Infra_store.Declared _ -> (rtt, hp, net, shim, fail24)
         | Infra_store.Reported entry | Infra_store.Retained entry ->
             let m = Inspection.metrics entry in
-            let fail24 = fail24 || m.calls > 0 || m.failures > 0 in
+            let fail24 =
+              fail24 || Wire_infra.tool_metrics_need_notice m
+              || (match m with
+                 | Tools_measured measurement -> measurement.calls > 0
+                 | Tools_unobserved _ -> false)
+            in
             (match entry with
             | Wire_infra.Sandbox_microvm _ ->
                 (rtt, true, true, true, fail24)
@@ -1264,20 +1285,18 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                incr y
              end;
              if !y < bot then begin
-               let metrics = snap.fleet_metrics_24h in
-               let style =
-                 if metrics.failures > 0 then H.status_style ~theme Theme.Status_attention
-                 else H.whisper_style ~theme ()
-               in
+               let total, tone = Inspection.summary ~lang snap.fleet_metrics_24h in
                let classes =
-                 Tool_failure_display.(rows ~compact:true (of_sandbox metrics))
-                 |> List.filter_map (fun (label, count, _) ->
-                      if count = 0 then None else Some (Printf.sprintf "%s %d" label count))
+                 match snap.fleet_metrics_24h with
+                 | Tools_unobserved _ -> []
+                 | Tools_measured m ->
+                     Tool_failure_display.(rows ~compact:true (of_sandbox m))
+                     |> List.filter_map (fun (label, count, _) ->
+                          if count = 0 then None else Some (Printf.sprintf "%s %d" label count))
                in
-               let total = Printf.sprintf "24h Fail %d" metrics.failures in
                ignore
-                 (H.put_clipped ~grid ~clip:i3 ~x:i3.x ~y:!y ~max_w:i3.w ~style
-                    (String.concat " · " (total :: classes)));
+                 (H.put_clipped ~grid ~clip:i3 ~x:i3.x ~y:!y ~max_w:i3.w
+                    ~style:(H.status_style ~theme tone) (String.concat " · " (total :: classes)));
                incr y
              end;
              if snap.unobserved_reasons <> [] && !y < bot then
@@ -1426,19 +1445,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                                      |> List.map (fun (k, v) -> k ^ "=" ^ v)
                                      |> String.concat " ")
                                  , H.secondary_style ~theme () )
-                         | None ->
-                             if snap.fleet_metrics_24h.failures > 0 then
-                               Some
-                                 ( Printf.sprintf "24h Fail %d"
-                                     snap.fleet_metrics_24h.failures
-                                 , H.status_style ~theme Theme.Status_attention
-                                 )
-                             else if snap.unobserved_reasons <> [] then
-                               Some
-                                 ( Printf.sprintf "Unobserved: %d scopes"
-                                     (List.length snap.unobserved_reasons)
-                                 , H.whisper_style ~theme () )
-                             else None))
+                         | None -> None))
                in
                match storage_line_opt with
                | None -> ()
@@ -1447,6 +1454,21 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                      (H.put_clipped ~grid ~clip:ci ~x:ci.x ~y:!y ~max_w:ci.w
                         ~style txt);
                    incr y
+           in
+           let draw_notices () =
+             List.iter (fun notice ->
+               if !y < bot then begin
+                 let txt, style = match notice with
+                   | `Tools metrics ->
+                     let text, tone = Inspection.summary ~lang metrics in
+                     text, H.status_style ~theme tone
+                   | `Scopes count ->
+                     Printf.sprintf "Unobserved: %d scopes" count, H.whisper_style ~theme ()
+                 in
+                 ignore (H.put_clipped ~grid ~clip:ci ~x:ci.x ~y:!y ~max_w:ci.w ~style txt);
+                 incr y
+               end)
+               (compact_notices snap)
            in
            let draw_compact_quiet () =
              if layout.quiet_empty_groups <> [] && !y < bot then begin
@@ -1463,12 +1485,14 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
              if layout.storage_first then
                [
                  draw_compact_storage;
+                 draw_notices;
                  draw_compact_vm;
                  draw_compact_ssh;
                  draw_compact_quiet;
                ]
              else
                [
+                 draw_notices;
                  draw_compact_vm;
                  draw_compact_ssh;
                  draw_compact_storage;
@@ -1547,13 +1571,26 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
              ~theme ~lang inf.sandboxes)
     else
       let columns = sandbox_table_columns_for ~entries in
-      let fail_cell (m : Wire_infra.tool_metrics_24h) =
-        let txt = format_metrics_fail m in
-        if m.failures <= 0 then
-          Table.text_cell ~fg:(Color.of_rgb theme.text_muted) txt
-        else
-          let fg = Color.of_rgb theme.status_attention in
-          Table.text_cell ~fg ~attrs:Attr.bold txt
+      let fail_cell = function
+        | Wire_infra.Tools_unobserved _ ->
+            Table.text_cell ~fg:(Color.of_rgb theme.status_attention)
+              (Glyph.to_utf8 Glyph.Missing_unreported)
+        | Wire_infra.Tools_measured m ->
+            let settled = m.calls - m.deferred in
+            let text =
+              if m.calls = 0 then Say.resolve lang (Say.make ~ko:"호출 0" ~en:"idle")
+              else if settled = 0 then Say.resolve lang (Say.make ~ko:"보류" ~en:"deferred")
+              else Printf.sprintf "%d/%d" m.failures settled
+            in
+            let text =
+              match m.coverage with
+              | All_recorded -> text
+              | Attributed_only ->
+                  Say.resolve lang (Say.make ~ko:"일부" ~en:"part") ^ " " ^ text
+            in
+            if m.failures = 0 then
+              Table.text_cell ~fg:(Color.of_rgb theme.text_muted) text
+            else Table.text_cell ~fg:(Color.of_rgb theme.status_attention) ~attrs:Attr.bold text
       in
       let row_of_entry row =
         let keeper = Infra_store.sandbox_row_keeper row in

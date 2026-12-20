@@ -1238,10 +1238,12 @@ let make_rich_model ~lang ~cols ~rows =
   in
   (* Infra fixtures *)
   let metrics_ok : Wire_infra.tool_metrics_24h =
+    Wire_infra.Tools_measured
     {
+      coverage = All_recorded;
       calls = 412;
       failures = 8;
-      failure_unclassified = 0;
+      deferred = 0;
       p50_ms = Observed.known ~observed_at:now_mono 4.2;
       p95_ms = Observed.known ~observed_at:now_mono 18.5;
       max_ms = Observed.known ~observed_at:now_mono 120.0;
@@ -1251,6 +1253,7 @@ let make_rich_model ~lang ~cols ~rows =
           runtime_failure = 2;
           policy_rejection = 2;
           workflow_rejection = 1;
+          unclassified = 0;
           operator_cancelled = 0;
         };
     }
@@ -3280,24 +3283,16 @@ let test_runtime_connectors_slack_config_state () =
     (contains_sub ~needle:"봇 토큰 없음" ~haystack:invalid_text)
 
 let test_sandbox_d5_progressive_disclosure () =
-  let metrics_zero : Wire_infra.tool_metrics_24h =
-    {
-      calls = 0;
-      failures = 0;
-      failure_unclassified = 0;
-      p50_ms = Observed.unreported;
-      p95_ms = Observed.unreported;
-      max_ms = Observed.unreported;
-      failure_classes =
-        {
-          dependency_unavailable = 0;
-          runtime_failure = 0;
-          policy_rejection = 0;
-          workflow_rejection = 0;
-          operator_cancelled = 0;
-        };
-    }
+  let metrics ~calls ~failures : Wire_infra.tool_metrics_24h =
+    let latency = if calls = 0 then Observed.absent else Observed.known ~observed_at:now_mono 1. in
+    Wire_infra.Tools_measured
+      { coverage = All_recorded; calls; failures; deferred = 0;
+        p50_ms = latency; p95_ms = latency; max_ms = latency;
+        failure_classes =
+          { dependency_unavailable = 0; runtime_failure = 0; policy_rejection = 0;
+            workflow_rejection = 0; operator_cancelled = 0; unclassified = failures } }
   in
+  let metrics_zero = metrics ~calls:0 ~failures:0 in
   let empty_snap : Wire_infra.sandboxes_snapshot =
     {
       probe_state = Wire_infra.Probe_fresh now_unix;
@@ -3528,7 +3523,7 @@ let test_sandbox_d5_progressive_disclosure () =
     {
       keeper = "ssh-k";
       last_dispatch = `Null;
-      metrics_24h = { metrics_zero with calls = 5; failures = 1 };
+      metrics_24h = metrics ~calls:5 ~failures:1;
     }
   in
   Alcotest.(check (list string))

@@ -111,23 +111,32 @@ type sandbox_network_mode =
   | Net_none
   | Net_policy
 
-type tool_failure_breakdown = {
-  dependency_unavailable : int;
-  runtime_failure : int;
-  policy_rejection : int;
-  workflow_rejection : int;
-  operator_cancelled : int;
-}
+type tool_coverage = Sandboxes_graphql_t.sandbox_tool_coverage =
+  | All_recorded
+  | Attributed_only
 
-type tool_metrics_24h = {
+type tool_absence = Sandboxes_graphql_t.sandbox_tool_absence =
+  | Not_requested
+  | Read_failed
+  | Caller_omitted
+
+type tool_measurement = {
+  coverage : tool_coverage;
   calls : int;
   failures : int;
-  failure_unclassified : int;
+  deferred : int;
   p50_ms : float Observed.t;
   p95_ms : float Observed.t;
   max_ms : float Observed.t;
-  failure_classes : tool_failure_breakdown;
+  failure_classes : Wire_tool_series.failure_classes;
 }
+
+type tool_metrics_24h =
+  | Tools_measured of tool_measurement
+  | Tools_unobserved of tool_absence
+
+val tool_metrics_need_notice : tool_metrics_24h -> bool
+(** Failure or missing coverage is independent of the host storage status. *)
 
 type guest_presence = Sandboxes_graphql_t.sandbox_guest_presence
 type ssh_binding_state = Sandboxes_graphql_t.sandbox_ssh_binding_state

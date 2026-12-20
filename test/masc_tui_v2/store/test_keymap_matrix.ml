@@ -888,11 +888,13 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
          { rt with tools_catalog = Observed.known ~observed_at:t0 tools })
     |> Runtime_store.apply_connectors ~observed_at:t0 connectors
   in
-  let zero_metrics : Wire_infra.tool_metrics_24h =
+  let healthy_metrics : Wire_infra.tool_metrics_24h =
+    Wire_infra.Tools_measured
     {
+      coverage = All_recorded;
       calls = 10;
       failures = 0;
-      failure_unclassified = 0;
+      deferred = 0;
       p50_ms = obs 12.0;
       p95_ms = obs 25.0;
       max_ms = obs 40.0;
@@ -902,6 +904,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
           runtime_failure = 0;
           policy_rejection = 0;
           workflow_rejection = 0;
+          unclassified = 0;
           operator_cancelled = 0;
         };
     }
@@ -933,7 +936,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
             cpus = obs 2;
             memory_mib = obs 2048;
             volume = Wire_infra.Volume_declared "/workspace";
-            metrics_24h = zero_metrics;
+            metrics_24h = healthy_metrics;
           };
         ];
       ssh_pools =
@@ -964,10 +967,10 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
                 {
                   keeper = "beta";
                   last_dispatch = `Assoc [ ("status", `String "ok") ];
-                  metrics_24h = zero_metrics;
+                  metrics_24h = healthy_metrics;
                 };
               ];
-            metrics_24h = zero_metrics;
+            metrics_24h = healthy_metrics;
           };
         ];
       ssh_unbound_keepers = [];
@@ -977,10 +980,10 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
             keeper = "gamma";
             backend = "docker";
             network_mode = Wire_infra.Net_none;
-            metrics_24h = zero_metrics;
+            metrics_24h = healthy_metrics;
           };
         ];
-      fleet_metrics_24h = zero_metrics;
+      fleet_metrics_24h = healthy_metrics;
       volume_gc_report = None;
       host_storage = None;
       unobserved_reasons = [];
@@ -9305,7 +9308,7 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
     | Cmd.Http_post { req = Cmd.Post_oauth_identity_refresh _; _ } -> true
     | _ -> false
   in
-  let refresh m = snd (Update_action_requests.refresh ~now:t0 m) in
+  let refresh m = snd (Update_actions.execute_action ~now:t0 m Keymap.Refresh) in
   Alcotest.(check bool) "refresh on the work row refreshes work" true
     (has_cmd (refreshes "work") (refresh (select "work" m_two)));
   Alcotest.(check bool) "refresh on the default row refreshes default" true

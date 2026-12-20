@@ -1,14 +1,17 @@
 (** A fleet sees the whole retained series. A Keeper or SSH pool can
     only see calls attributed to its members. *)
 
-type coverage = All_recorded | Attributed_only
+type coverage = All_recorded | Attributed_only [@@deriving enumerate]
 
 type measurement =
   { coverage : coverage
   ; stats : Tool_metrics_series.stat
   }
 
-type absence = Not_requested | Read_failed | Caller_omitted
+type absence = Not_requested | Read_failed | Caller_omitted [@@deriving enumerate]
+
+val coverage_code : coverage -> string
+val absence_code : absence -> string
 
 type t = Measured of measurement | Unobserved of absence
 

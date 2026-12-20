@@ -2206,8 +2206,12 @@ let test_wire_infra () =
                 "guestSize": { "cpus": null, "memoryMib": 2048 },
                 "volume": { "__typename": "SandboxWorkVolumeDeclared", "name": "masc-vol-music-sensei" },
                 "toolMetrics24h": {
-                  "calls": 1842, "failures": 27, "failureUnclassified": 0, "p50Ms": 120.0, "p95Ms": 4120.0, "maxMs": 9000.0,
-                  "failureClasses": { "dependencyUnavailable": 19, "runtimeFailure": 3, "policyRejection": 4, "workflowRejection": 1, "operatorCancelled": 0 }
+                  "__typename": "SandboxToolMeasurement", "coverage": "ALL_RECORDED",
+                  "stats": {
+                    "callCount": 1842, "failureCount": 27, "deferredCount": 3, "failureUnclassifiedCount": 0,
+                    "p50Ms": 120.0, "p95Ms": 4120.0, "maxMs": 9000.0,
+                    "failureClasses": {"dependencyUnavailable": 19, "runtimeFailure": 3, "policyRejection": 4, "workflowRejection": 1, "operatorCancelled": 0}
+                  }
                 }
               }
             ],
@@ -2225,40 +2229,53 @@ let test_wire_infra () =
                   {
                     "keeper": "code-reviewer", "lastDispatch": null,
                     "toolMetrics24h": {
-                      "calls": 100, "failures": 1, "failureUnclassified": 0, "p50Ms": null, "p95Ms": 500.0, "maxMs": null,
-                      "failureClasses": { "dependencyUnavailable": 0, "runtimeFailure": 1, "policyRejection": 0, "workflowRejection": 0, "operatorCancelled": 0 }
+                      "__typename": "SandboxToolMeasurement", "coverage": "ALL_RECORDED",
+                      "stats": {
+                        "callCount": 100, "failureCount": 1, "deferredCount": 3, "failureUnclassifiedCount": 0,
+                        "p50Ms": 120.0, "p95Ms": 500.0, "maxMs": 9000.0,
+                        "failureClasses": {"dependencyUnavailable": 0, "runtimeFailure": 1, "policyRejection": 0, "workflowRejection": 0, "operatorCancelled": 0}
+                      }
                     }
                   }
                 ],
                 "toolMetrics24h": {
-                  "calls": 100, "failures": 1, "failureUnclassified": 0, "p50Ms": null, "p95Ms": 500.0, "maxMs": null,
-                  "failureClasses": { "dependencyUnavailable": 0, "runtimeFailure": 1, "policyRejection": 0, "workflowRejection": 0, "operatorCancelled": 0 }
+                  "__typename": "SandboxToolMeasurement", "coverage": "ALL_RECORDED",
+                  "stats": {
+                    "callCount": 100, "failureCount": 1, "deferredCount": 3, "failureUnclassifiedCount": 0,
+                    "p50Ms": 120.0, "p95Ms": 500.0, "maxMs": 9000.0,
+                    "failureClasses": {"dependencyUnavailable": 0, "runtimeFailure": 1, "policyRejection": 0, "workflowRejection": 0, "operatorCancelled": 0}
+                  }
                 }
               }
             ],
             "sshUnboundKeepers": [
               {
                 "keeper": "drifter", "backend": "remote_ssh", "bindingState": "UNBOUND", "remoteEndpoint": null,
-                "toolMetrics24h": {
-                  "calls": 0, "failures": 0, "failureUnclassified": 0, "p50Ms": null, "p95Ms": null, "maxMs": null,
-                  "failureClasses": { "dependencyUnavailable": 0, "runtimeFailure": 0, "policyRejection": 0, "workflowRejection": 0, "operatorCancelled": 0 }
-                }
+                "toolMetrics24h": { "__typename": "SandboxToolUnobserved", "reason": "CALLER_OMITTED" }
               }
             ],
             "dockerKeepers": [
               {
                 "keeper": "dock-1", "backend": "docker", "networkMode": "NONE",
                 "toolMetrics24h": {
-                  "calls": 0, "failures": 0, "failureUnclassified": 0, "p50Ms": null, "p95Ms": null, "maxMs": null,
-                  "failureClasses": { "dependencyUnavailable": 0, "runtimeFailure": 0, "policyRejection": 0, "workflowRejection": 0, "operatorCancelled": 0 }
+                  "__typename": "SandboxToolMeasurement", "coverage": "ALL_RECORDED",
+                  "stats": {
+                    "callCount": 0, "failureCount": 0, "deferredCount": 0, "failureUnclassifiedCount": 0,
+                    "p50Ms": null, "p95Ms": null, "maxMs": null,
+                    "failureClasses": {"dependencyUnavailable": 0, "runtimeFailure": 0, "policyRejection": 0, "workflowRejection": 0, "operatorCancelled": 0}
+                  }
                 }
               }
             ],
             "volumeGcReportJson": null,
             "hostStorageJson": "{\"free_mib\":50000}",
             "toolMetrics24h": {
-              "calls": 1942, "failures": 28, "failureUnclassified": 0, "p50Ms": null, "p95Ms": 4120.0, "maxMs": null,
-              "failureClasses": { "dependencyUnavailable": 19, "runtimeFailure": 4, "policyRejection": 4, "workflowRejection": 1, "operatorCancelled": 0 }
+              "__typename": "SandboxToolMeasurement", "coverage": "ALL_RECORDED",
+              "stats": {
+                "callCount": 1942, "failureCount": 28, "deferredCount": 3, "failureUnclassifiedCount": 0,
+                "p50Ms": 120.0, "p95Ms": 4120.0, "maxMs": 9000.0,
+                "failureClasses": {"dependencyUnavailable": 19, "runtimeFailure": 4, "policyRejection": 4, "workflowRejection": 1, "operatorCancelled": 0}
+              }
             },
             "unobservedReasons": [{ "scope": "remote_ssh_sessions", "reason": "ssh_active_sessions_unreported" }]
           }
@@ -2275,12 +2292,31 @@ let test_wire_infra () =
     (Observed.equal Int.equal (List.hd pool.accounts).active_sessions
        Observed.unreported);
   Alcotest.(check int) "1 unobserved reason object" 1 (List.length sb.unobserved_reasons);
+  (match (List.hd sb.ssh_unbound_keepers).metrics_24h with
+  | Wire_infra.Tools_unobserved Caller_omitted -> ()
+  | _ -> Alcotest.fail "omitted caller became a measurement");
+  let idle = (List.hd sb.docker_keepers).metrics_24h in
+  (match idle with
+  | Wire_infra.Tools_measured ({ calls = 0; _ } as m) ->
+    Alcotest.(check bool) "an attributed-only zero remains uncertain" true
+      (Wire_infra.tool_metrics_need_notice (Tools_measured { m with coverage = Attributed_only }))
+  | _ -> Alcotest.fail "idle caller was lost");
+  Alcotest.(check bool) "a measured idle caller needs no notice" false
+    (Wire_infra.tool_metrics_need_notice idle);
+  Alcotest.(check bool) "a read failure needs attention" true
+    (Wire_infra.tool_metrics_need_notice (Tools_unobserved Read_failed));
   let guest = List.hd sb.microvm_guests in
   Alcotest.(check bool) "network_mode policy" true (guest.network_mode = Wire_infra.Net_policy);
   Alcotest.(check bool) "nullable cpus -> Absent" true
     (Observed.equal Int.equal guest.cpus Observed.absent);
-  Alcotest.(check int) "failure_classes dependency_unavailable" 19
-    guest.metrics_24h.failure_classes.dependency_unavailable;
+  Alcotest.(check bool) "observed failures need attention" true
+    (Wire_infra.tool_metrics_need_notice guest.metrics_24h);
+  (match guest.metrics_24h with
+   | Wire_infra.Tools_measured m ->
+       Alcotest.(check int) "deferred" 3 m.deferred;
+       Alcotest.(check int) "failure_classes dependency_unavailable" 19
+         m.failure_classes.dependency_unavailable
+   | Tools_unobserved _ -> Alcotest.fail "guest measurements were lost");
   (match
      expect_ok "sandboxes pending"
        (Wire_infra.decode_sandboxes_fleet_read ~observed_at:t0
@@ -2317,8 +2353,12 @@ let test_wire_infra () =
                     "backend": "docker",
                     "networkMode": "NONE",
                     "toolMetrics24h": {
-                      "calls": 0, "failures": 0, "failureUnclassified": 0, "p50Ms": null, "p95Ms": null, "maxMs": null,
-                      "failureClasses": { "dependencyUnavailable": 0, "runtimeFailure": 0, "policyRejection": 0, "workflowRejection": 0, "operatorCancelled": 0 }
+                      "__typename": "SandboxToolMeasurement", "coverage": "ALL_RECORDED",
+                      "stats": {
+                        "callCount": 0, "failureCount": 0, "deferredCount": 0, "failureUnclassifiedCount": 0,
+                        "p50Ms": null, "p95Ms": null, "maxMs": null,
+                        "failureClasses": {"dependencyUnavailable": 0, "runtimeFailure": 0, "policyRejection": 0, "workflowRejection": 0, "operatorCancelled": 0}
+                      }
                     }
                   }
                 }
@@ -3484,16 +3524,24 @@ let test_round2_wire_regressions () =
                 "accounts": [{ "unixUser": "masc", "activeSessions": 1, "maxSessions": 4, "keepers": ["ssh-coder"] }],
                 "keeperSessions": [],
                 "toolMetrics24h": {
-                  "calls": 0, "failures": 0, "failureUnclassified": 0, "p50Ms": null, "p95Ms": null, "maxMs": null,
-                  "failureClasses": { "dependencyUnavailable": 0, "runtimeFailure": 0, "policyRejection": 0, "workflowRejection": 0, "operatorCancelled": 0 }
+                  "__typename": "SandboxToolMeasurement", "coverage": "ALL_RECORDED",
+                  "stats": {
+                    "callCount": 0, "failureCount": 0, "deferredCount": 0, "failureUnclassifiedCount": 0,
+                    "p50Ms": null, "p95Ms": null, "maxMs": null,
+                    "failureClasses": {"dependencyUnavailable": 0, "runtimeFailure": 0, "policyRejection": 0, "workflowRejection": 0, "operatorCancelled": 0}
+                  }
                 }
               },
               "session": {
                 "keeper": "ssh-coder",
                 "lastDispatch": { "__typename": "SandboxPayloadFinished", "atUnix": 1795252000.0, "processStatus": "EXITED", "code": 0 },
                 "toolMetrics24h": {
-                  "calls": 0, "failures": 0, "failureUnclassified": 0, "p50Ms": null, "p95Ms": null, "maxMs": null,
-                  "failureClasses": { "dependencyUnavailable": 0, "runtimeFailure": 0, "policyRejection": 0, "workflowRejection": 0, "operatorCancelled": 0 }
+                  "__typename": "SandboxToolMeasurement", "coverage": "ALL_RECORDED",
+                  "stats": {
+                    "callCount": 0, "failureCount": 0, "deferredCount": 0, "failureUnclassifiedCount": 0,
+                    "p50Ms": null, "p95Ms": null, "maxMs": null,
+                    "failureClasses": {"dependencyUnavailable": 0, "runtimeFailure": 0, "policyRejection": 0, "workflowRejection": 0, "operatorCancelled": 0}
+                  }
                 }
               }
             }
@@ -3501,21 +3549,38 @@ let test_round2_wire_regressions () =
         }
       }|}
   in
-  let rec change_keeper path json =
+  let rec change_field value path json =
     match path with
-    | [] -> `String "different-keeper"
+    | [] -> value
     | field :: tail ->
         let fields = Yojson.Safe.Util.to_assoc json in
-        let changed = change_keeper tail (List.assoc field fields) in
+        let changed = change_field value tail (List.assoc field fields) in
         `Assoc ((field, changed) :: List.remove_assoc field fields)
   in
   List.iter
     (fun path ->
-      let mismatch = change_keeper ("data" :: "keeperSandbox" :: path) live_ssh_keeper_json in
+      let mismatch = change_field (`String "different-keeper") ("data" :: "keeperSandbox" :: path) live_ssh_keeper_json in
       match Wire_infra.decode_keeper_sandbox_read ~observed_at:t0 mismatch with
       | Error _ -> ()
       | Ok _ -> Alcotest.fail "a cross-Keeper SSH result must not be attached")
     [ [ "keeper" ]; [ "sandbox"; "keeper" ]; [ "sandbox"; "session"; "keeper" ] ];
+  let with_metrics path value =
+    let fields = ["data"; "keeperSandbox"; "sandbox"; "session"; "toolMetrics24h"] in
+    change_field value (fields @ path) live_ssh_keeper_json
+    |> Wire_infra.decode_keeper_sandbox ~observed_at:t0
+  in
+  List.iter
+    (fun (field, value) ->
+       match with_metrics ["stats"; field] value with
+       | Error _ -> ()
+       | Ok _ -> Alcotest.fail ("accepted inconsistent metric " ^ field))
+    [ "callCount", `Int (-1); "deferredCount", `Int 1; "failureCount", `Int 1;
+      "failureUnclassifiedCount", `Int 1; "p95Ms", `Float 1.; "maxMs", `Float 0. ];
+  (match with_metrics []
+            (`Assoc ["__typename", `String "SandboxToolUnobserved"; "reason", `String "READ_FAILED"]) with
+   | Ok { sandbox = Wire_infra.Sandbox_ssh_keeper
+          { session = { metrics_24h = Tools_unobserved Read_failed; _ }; _ }; _ } -> ()
+   | _ -> Alcotest.fail "session observation failure must retain the SSH resource");
   let ssh_resp =
     expect_ok "live remote_ssh keeper sandbox"
       (Wire_infra.decode_keeper_sandbox ~observed_at:t0 live_ssh_keeper_json)
@@ -3544,8 +3609,12 @@ let test_round2_wire_regressions () =
               "bindingState": "UNBOUND",
               "remoteEndpoint": "ssh://10.0.0.9",
               "toolMetrics24h": {
-                "calls": 0, "failures": 0, "failureUnclassified": 0, "p50Ms": null, "p95Ms": null, "maxMs": null,
-                "failureClasses": { "dependencyUnavailable": 0, "runtimeFailure": 0, "policyRejection": 0, "workflowRejection": 0, "operatorCancelled": 0 }
+                "__typename": "SandboxToolMeasurement", "coverage": "ALL_RECORDED",
+                "stats": {
+                  "callCount": 0, "failureCount": 0, "deferredCount": 0, "failureUnclassifiedCount": 0,
+                  "p50Ms": null, "p95Ms": null, "maxMs": null,
+                  "failureClasses": {"dependencyUnavailable": 0, "runtimeFailure": 0, "policyRejection": 0, "workflowRejection": 0, "operatorCancelled": 0}
+                }
               }
             }
           }

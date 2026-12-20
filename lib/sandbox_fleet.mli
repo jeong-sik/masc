@@ -28,7 +28,9 @@ val build :
   unit ->
   fleet_snapshot
 (** Project the provided observations with a single Keeper profile snapshot.
-    An omitted inventory has no observations of guest presence. *)
+    An omitted inventory has no observations of guest presence. An
+    omitted or failed tool read produces an explicit absence at all levels.
+    Only the fleet includes calls whose Keeper was not recorded. *)
 
 val read_24h_tool_series :
   now:float -> base_path:string -> (Tool_metrics_series.t, string) result

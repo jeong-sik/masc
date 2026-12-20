@@ -10,13 +10,8 @@ type t = {
 let of_series (s : Wire_tool_series.summary) =
   { failures = s.total_failures; classes = s.failure_classes }
 
-let of_sandbox (m : Wire_infra.tool_metrics_24h) =
-  let { Wire_infra.dependency_unavailable; policy_rejection; runtime_failure;
-        workflow_rejection; operator_cancelled } = m.failure_classes in
-  { failures = m.failures;
-    classes = { dependency_unavailable; policy_rejection; runtime_failure;
-                workflow_rejection; operator_cancelled;
-                unclassified = m.failure_unclassified } }
+let of_sandbox (m : Wire_infra.tool_measurement) =
+  { failures = m.failures; classes = m.failure_classes }
 
 let rows ~compact t =
   let open Wire_keeper_context in

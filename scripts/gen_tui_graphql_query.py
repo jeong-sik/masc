@@ -28,6 +28,11 @@ variables object when [None]. All variables are passed to the one field of
 [query_root] as arguments of those names, and [get_path] takes each as a
 labelled argument.
 
+Repeated record selections can declare their GraphQL object type with
+[type metrics <graphql fragment="ToolSeriesStat"> = { ... }]. Each operation
+that reaches the record emits one named fragment and spreads it at all uses.
+The ATD record name identifies the fragment within the document.
+
 An enum variable is an ATD sum type of plain constructors declared with
 <ocaml repr="classic">. Its GraphQL type is the ATD type name in PascalCase
 (gate_connector_name_scope is GateConnectorNameScope), its labelled argument
@@ -261,6 +266,7 @@ class Variant:
 class RecordDef:
     name: str
     fields: tuple[Field, ...]
+    fragment: str | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -321,7 +327,11 @@ def strip_atd_comments(source: str) -> str:
 
 JSON_NAME_RE = re.compile(r'<json\s+name="([^"]+)"\s*>')
 ANNOT_RE = re.compile(r"<[^>]*>")
-TYPE_HEAD_RE = re.compile(r"\btype\s+([a-z_][a-zA-Z0-9_]*)\s*=\s*([{\[])")
+TYPE_HEAD_RE = re.compile(
+    r'\btype\s+([a-z_][a-zA-Z0-9_]*)\s*'
+    r'(?:<graphql\s+fragment\s*=\s*"([_A-Za-z][_A-Za-z0-9]*)"\s*>\s*)?'
+    r'=\s*([{\[])'
+)
 
 
 def extract_json_name(segment: str, default: str) -> str:
@@ -415,8 +425,7 @@ def parse_atd(source: str) -> dict[str, RecordDef | SumDef]:
         m = TYPE_HEAD_RE.search(text, pos)
         if not m:
             break
-        name = m.group(1)
-        opener = m.group(2)
+        name, fragment, opener = m.groups()
         closer = "}" if opener == "{" else "]"
         start = m.end()
         depth = 1
@@ -443,11 +452,13 @@ def parse_atd(source: str) -> dict[str, RecordDef | SumDef]:
         body = text[start : i - 1]
         if name in defs:
             raise ValueError(f"Duplicate ATD type '{name}'")
-        defs[name] = (
-            parse_record_body(name, body, scalar_wraps)
-            if opener == "{"
-            else parse_sum_body(name, body)
-        )
+        if opener == "{":
+            record = parse_record_body(name, body, scalar_wraps)
+            defs[name] = dataclasses.replace(record, fragment=fragment)
+        elif fragment:
+            raise ValueError(f"ATD type '{name}': fragment requires a record")
+        else:
+            defs[name] = parse_sum_body(name, body)
         pos = i
     return defs
 
@@ -457,6 +468,7 @@ def render_selection(
     type_name: str,
     indent: int,
     stack: tuple[str, ...],
+    fragments: dict[str, list[str]],
     root_args: str = "",
 ) -> list[str]:
     if type_name in stack:
@@ -468,6 +480,14 @@ def render_selection(
     lines: list[str] = []
     next_stack = stack + (type_name,)
     if isinstance(tdef, RecordDef):
+        spread = f"{pad}...fields_{type_name}"
+        if tdef.fragment:
+            if not stack:
+                raise ValueError(f"Cannot spread a fragment on query root '{type_name}'")
+            if type_name in fragments:
+                return [spread]
+            indent = 1
+            pad = "  "
         for field in tdef.fields:
             if field.base_type in SCALARS:
                 lines.append(f"{pad}{field.wire_name}")
@@ -482,8 +502,15 @@ def render_selection(
                 else:
                     args = root_args if not stack else ""
                     lines.append(f"{pad}{field.wire_name}{args} {{")
-                    lines.extend(render_selection(defs, field.base_type, indent + 1, next_stack))
+                    lines.extend(render_selection(
+                        defs, field.base_type, indent + 1, next_stack, fragments
+                    ))
                     lines.append(f"{pad}}}")
+        if tdef.fragment:
+            fragments[type_name] = [
+                f"fragment fields_{type_name} on {tdef.fragment} {{", *lines, "}"
+            ]
+            return [spread]
     else:
         if not tdef.is_union:
             raise ValueError(f"Cannot render selection set for enum '{type_name}'")
@@ -491,7 +518,9 @@ def render_selection(
         for variant in tdef.variants:
             assert variant.payload_type is not None
             lines.append(f"{pad}... on {variant.wire_name} {{")
-            lines.extend(render_selection(defs, variant.payload_type, indent + 1, next_stack))
+            lines.extend(render_selection(
+                defs, variant.payload_type, indent + 1, next_stack, fragments
+            ))
             lines.append(f"{pad}}}")
     return lines
 
@@ -732,10 +761,13 @@ def generate_modules(
         if variables
         else ""
     )
+    fragments: dict[str, list[str]] = {}
     body_lines = render_selection(
-        defs, root_type, indent=1, stack=(), root_args=root_args
+        defs, root_type, indent=1, stack=(), fragments=fragments, root_args=root_args
     )
     query = f"query {operation_name}{var_decls} {{\n" + "\n".join(body_lines) + "\n}\n"
+    for fragment in fragments.values():
+        query += "\n" + "\n".join(fragment) + "\n"
     if root_args and root_args not in query:
         raise ValueError(
             f"{atd_path}: the '{root_type}' field must be an object or union to take arguments"

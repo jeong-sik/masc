@@ -169,25 +169,12 @@ let build ~base_path ~probe ~endpoints ?apple_inventory ?tool_series ?(volume_gc
   let add_unobserved ur_scope ur_reason =
     unobserved := { ur_scope; ur_reason } :: !unobserved
   in
-  let caller_metrics_tbl = Hashtbl.create 16 in
-  let fleet_tool_metrics =
-    match tool_series with
-    | None -> Tool_metrics_series.empty_stat
-    | Some (Error msg) ->
-        add_unobserved "tool_metrics" msg;
-        Tool_metrics_series.empty_stat
-    | Some (Ok (series : Tool_metrics_series.t)) ->
-        List.iter
-          (fun (cu : Tool_metrics_series.caller_usage) ->
-            Hashtbl.replace caller_metrics_tbl cu.caller cu.usage)
-          series.Tool_metrics_series.by_caller;
-        series.total
-  in
-  let metrics_for_keeper name =
-    match Hashtbl.find_opt caller_metrics_tbl name with
-    | Some st -> st
-    | None -> Tool_metrics_series.empty_stat
-  in
+  (match tool_series with
+   | Some (Error message) -> add_unobserved "tool_metrics" message
+   | Some (Ok _) | None -> ());
+  let usage = Sandbox_tool_metrics.source tool_series in
+  let fleet_tool_metrics = Sandbox_tool_metrics.fleet usage in
+  let metrics_for_keeper = Sandbox_tool_metrics.keeper usage in
   (match apple_inventory with
    | Some (Error detail) -> add_unobserved "apple_container" detail
    | Some (Ok _) | None -> ());
@@ -328,10 +315,7 @@ let build ~base_path ~probe ~endpoints ?apple_inventory ?tool_series ?(volume_gc
                   assigned_keepers
               in
               let pool_stats =
-                List.fold_left
-                  (fun stats session ->
-                    Tool_metrics_series.merge_disjoint stats session.sks_tool_metrics_24h)
-                  Tool_metrics_series.empty_stat keeper_sessions
+                Sandbox_tool_metrics.pool usage assigned_keepers
               in
               { sp_pool_name = ep.name
               ; sp_host = ep.host

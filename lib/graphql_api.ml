@@ -15620,7 +15620,7 @@ let keepers_query_fields =
           })
 
 let sandboxes_query_fields =
-  Graphql_sandboxes.make_fields ~authorize:(fun ctx ~parent ~field ->
+  Graphql_sandboxes.make_fields ~tool_series_stat_typ ~authorize:(fun ctx ~parent ~field ->
     match authorize_entry ctx ~parent ~field with
     | Error msg -> Error msg
     | Ok live ->

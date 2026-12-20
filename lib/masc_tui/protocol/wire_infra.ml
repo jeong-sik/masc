@@ -62,23 +62,34 @@ type sandbox_network_mode =
   | Net_none
   | Net_policy
 
-type tool_failure_breakdown = {
-  dependency_unavailable : int;
-  runtime_failure : int;
-  policy_rejection : int;
-  workflow_rejection : int;
-  operator_cancelled : int;
-}
+type tool_coverage = Sandboxes_graphql_t.sandbox_tool_coverage =
+  | All_recorded
+  | Attributed_only
 
-type tool_metrics_24h = {
+type tool_absence = Sandboxes_graphql_t.sandbox_tool_absence =
+  | Not_requested
+  | Read_failed
+  | Caller_omitted
+
+type tool_measurement = {
+  coverage : tool_coverage;
   calls : int;
   failures : int;
-  failure_unclassified : int;
+  deferred : int;
   p50_ms : float Observed.t;
   p95_ms : float Observed.t;
   max_ms : float Observed.t;
-  failure_classes : tool_failure_breakdown;
+  failure_classes : Wire_tool_series.failure_classes;
 }
+
+type tool_metrics_24h =
+  | Tools_measured of tool_measurement
+  | Tools_unobserved of tool_absence
+
+let tool_metrics_need_notice = function
+  | Tools_unobserved _ -> true
+  | Tools_measured { coverage = Attributed_only; _ } -> true
+  | Tools_measured { coverage = All_recorded; failures; _ } -> failures > 0
 
 type guest_presence = Sandboxes_graphql_t.sandbox_guest_presence
 type ssh_binding_state = Sandboxes_graphql_t.sandbox_ssh_binding_state
@@ -455,12 +466,6 @@ let sb_nonneg_float ~field f =
   if Float.is_finite f && f >= 0.0 then Ok f
   else Error (Printf.sprintf "sandbox.%s must be non-negative finite" field)
 
-let sb_observed_float ~observed_at ~field = function
-  | None -> Ok Observed.absent
-  | Some f ->
-      let* v = sb_finite_float ~field f in
-      Ok (Observed.known ~observed_at v)
-
 let sb_observed_int ~observed_at = function
   | None -> Observed.absent
   | Some n -> Observed.known ~observed_at n
@@ -595,61 +600,40 @@ module Sandbox = struct
                ("detail", `String r.df_detail);
              ])
 
-  let decode_failure_classes (fc : G.sandbox_tool_failure_classes) =
-    let* dependency_unavailable =
-      sb_nonneg_int ~field:"failureClasses.dependencyUnavailable"
-        fc.dependency_unavailable
-    in
-    let* runtime_failure =
-      sb_nonneg_int ~field:"failureClasses.runtimeFailure" fc.runtime_failure
-    in
-    let* policy_rejection =
-      sb_nonneg_int ~field:"failureClasses.policyRejection" fc.policy_rejection
-    in
-    let* workflow_rejection =
-      sb_nonneg_int ~field:"failureClasses.workflowRejection"
-        fc.workflow_rejection
-    in
-    let* operator_cancelled =
-      sb_nonneg_int ~field:"failureClasses.operatorCancelled"
-        fc.operator_cancelled
-    in
-    Ok
-      {
-        dependency_unavailable;
-        runtime_failure;
-        policy_rejection;
-        workflow_rejection;
-        operator_cancelled;
-      }
-
-  let decode_metrics ~observed_at (tm : G.sandbox_tool_metrics_24h) =
-    let* calls = sb_nonneg_int ~field:"toolMetrics24h.calls" tm.calls in
-    let* failures = sb_nonneg_int ~field:"toolMetrics24h.failures" tm.failures in
-    let* failure_unclassified =
-      sb_nonneg_int ~field:"toolMetrics24h.failureUnclassified"
-        tm.failure_unclassified
-    in
-    let* p50_ms =
-      sb_observed_float ~observed_at ~field:"toolMetrics24h.p50Ms" tm.p50_ms
-    in
-    let* p95_ms =
-      sb_observed_float ~observed_at ~field:"toolMetrics24h.p95Ms" tm.p95_ms
-    in
-    let* max_ms =
-      sb_observed_float ~observed_at ~field:"toolMetrics24h.maxMs" tm.max_ms
-    in
-    let* failure_classes = decode_failure_classes tm.failure_classes in
-    Ok
-      {
-        calls;
-        failures;
-        failure_unclassified;
-        p50_ms;
-        p95_ms;
-        max_ms;
-        failure_classes;
-      }
+  let decode_metrics ?(pooled = false) ~observed_at (tm : G.sandbox_tool_metrics_24h) =
+    match tm with
+    | G.SandboxToolUnobserved { reason } -> Ok (Tools_unobserved reason)
+    | G.SandboxToolMeasurement { coverage; stats } ->
+      let { G.calls; failures; deferred; failure_classes = fc; _ } = stats in
+      if not (Wire_tool_series.valid_counts ~calls ~failures ~deferred) then
+        Error "invalid sandbox tool counts"
+      else
+        let* failure_classes =
+          Wire_tool_series.check_breakdown ~failures
+            { dependency_unavailable = fc.dependency_unavailable;
+              policy_rejection = fc.policy_rejection;
+              runtime_failure = fc.runtime_failure;
+              workflow_rejection = fc.workflow_rejection;
+              operator_cancelled = fc.operator_cancelled;
+              unclassified = stats.failure_unclassified }
+        in
+        let* () = Wire_tool_series.check_percentiles ~calls ~pooled stats.p50_ms stats.p95_ms in
+        let* () =
+          match calls, stats.max_ms with
+          | 0, None -> Ok ()
+          | n, Some peak when n > 0 && Float.is_finite peak && peak >= 0.
+                              && Option.fold ~none:true ~some:(fun p -> p <= peak) stats.p95_ms ->
+            Ok ()
+          | _ -> Error "invalid sandbox tool maximum"
+        in
+        let observed = function
+          | None -> Observed.absent
+          | Some value -> Observed.known ~observed_at value
+        in
+        Ok (Tools_measured
+              { coverage; calls; failures; deferred; failure_classes;
+                p50_ms = observed stats.p50_ms; p95_ms = observed stats.p95_ms;
+                max_ms = observed stats.max_ms })
 
   let decode_microvm_guest ~at ~observed_at (g : G.sandbox_microvm_guest) =
     let* keeper = sb_nonblank ~at ~field:"keeper" g.mg_keeper in
@@ -735,7 +719,7 @@ module Sandbox = struct
         (decode_ssh_keeper_session ~at:"keeperSessions[]" ~observed_at)
         p.keeper_sessions
     in
-    let* metrics_24h = decode_metrics ~observed_at p.pool_metrics in
+    let* metrics_24h = decode_metrics ~pooled:true ~observed_at p.pool_metrics in
     Ok
       {
         pool_name;

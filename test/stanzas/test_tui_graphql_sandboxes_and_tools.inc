@@ -7,6 +7,7 @@
  (libraries
   alcotest
   masc.runtime
+  masc.tool_metrics_store
   masc_test_deps
   masc_tui_core
   masc_tui_protocol

@@ -727,10 +727,12 @@ let populated_model ~cols ~rows ~lang =
     |> Runtime_store.apply_runtime_probe ~observed_at:Clock.Mono.zero runtime_probe
   in
   let fleet_metrics : Wire_infra.tool_metrics_24h =
+    Wire_infra.Tools_measured
     {
+      coverage = All_recorded;
       calls = 38_700;
       failures = 967;
-      failure_unclassified = 0;
+      deferred = 0;
       p50_ms = obs 1.8;
       p95_ms = obs 4.7;
       max_ms = obs 120.0;
@@ -740,6 +742,7 @@ let populated_model ~cols ~rows ~lang =
           runtime_failure = 6;
           policy_rejection = 2;
           workflow_rejection = 1;
+          unclassified = 944;
           operator_cancelled = 0;
         };
     }

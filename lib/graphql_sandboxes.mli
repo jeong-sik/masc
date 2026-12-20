@@ -35,6 +35,7 @@ val install_server_fleet_reader :
     remain non-blocking. *)
 
 val make_fields :
+  tool_series_stat_typ:('ctx, Tool_metrics_series.stat option) Gql_field_error.Schema.typ ->
   authorize:('ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result) ->
   ('ctx, unit) Gql_field_error.Schema.field list
 (** Builds [Query.sandboxes] and [Query.keeperSandbox] once with the schema.

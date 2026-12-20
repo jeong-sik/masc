@@ -666,7 +666,16 @@ export interface KeeperOperatorNoteData {
   readonly consumed_turn: number | null
 }
 
+export type SandboxToolObservation =
+  | {
+      readonly state: 'measured'
+      readonly coverage: 'all_recorded' | 'attributed_only'
+      readonly stats: import('../runtime/types').ToolMetricStat
+    }
+  | { readonly state: 'unobserved'; readonly reason: 'not_requested' | 'read_failed' | 'caller_omitted' }
+
 export interface KeeperSandboxData {
+  readonly toolMetrics: SandboxToolObservation
   readonly keeper: string
   readonly probe_kind: string
   readonly backend: string

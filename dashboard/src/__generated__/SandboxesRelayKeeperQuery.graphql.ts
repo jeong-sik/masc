@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<948f06b13b7b91d90272183d86633799>>
+ * @generated SignedSource<<6c020281b250e9f8331dfcbcfeda354b>>
  * @lightSyntaxTransform
  */
 
@@ -8,6 +8,7 @@
 // @ts-nocheck
 
 import { ConcreteRequest } from 'relay-runtime';
+import { FragmentRefs } from "relay-runtime";
 export type SandboxBootChange = "CHANGED" | "FIRST" | "UNCHANGED" | "UNREPORTED" | "%future added value";
 export type SandboxDispatchFailure = "LOCAL_TIMEOUT" | "REMOTE_TIMEOUT" | "SHIM_REFUSED" | "TRAILER_DISAGREEMENT" | "TRANSPORT_FAILED" | "%future added value";
 export type SandboxGuestPresence = "ABSENT" | "PRESENT" | "PROBE_PENDING" | "RUNNING" | "STOPPED" | "UNAVAILABLE" | "%future added value";
@@ -33,20 +34,7 @@ export type SandboxesRelayKeeperQuery$data = {
       readonly keeper: string;
       readonly networkMode: SandboxNetworkMode;
       readonly toolMetrics24h: {
-        readonly calls: number;
-        readonly deferred: number;
-        readonly failureClasses: {
-          readonly dependencyUnavailable: number;
-          readonly operatorCancelled: number;
-          readonly policyRejection: number;
-          readonly runtimeFailure: number;
-          readonly workflowRejection: number;
-        };
-        readonly failureUnclassified: number;
-        readonly failures: number;
-        readonly maxMs: number | null | undefined;
-        readonly p50Ms: number | null | undefined;
-        readonly p95Ms: number | null | undefined;
+        readonly " $fragmentSpreads": FragmentRefs<"SandboxesRelayToolMetrics_usage">;
       };
     } | {
       readonly __typename: "SandboxMicrovmGuest";
@@ -95,20 +83,7 @@ export type SandboxesRelayKeeperQuery$data = {
         readonly __typename: "%other";
       };
       readonly toolMetrics24h: {
-        readonly calls: number;
-        readonly deferred: number;
-        readonly failureClasses: {
-          readonly dependencyUnavailable: number;
-          readonly operatorCancelled: number;
-          readonly policyRejection: number;
-          readonly runtimeFailure: number;
-          readonly workflowRejection: number;
-        };
-        readonly failureUnclassified: number;
-        readonly failures: number;
-        readonly maxMs: number | null | undefined;
-        readonly p50Ms: number | null | undefined;
-        readonly p95Ms: number | null | undefined;
+        readonly " $fragmentSpreads": FragmentRefs<"SandboxesRelayToolMetrics_usage">;
       };
       readonly volume: {
         readonly __typename: "SandboxWorkVolumeDeclared";
@@ -189,20 +164,7 @@ export type SandboxesRelayKeeperQuery$data = {
           readonly __typename: "%other";
         } | null | undefined;
         readonly toolMetrics24h: {
-          readonly calls: number;
-          readonly deferred: number;
-          readonly failureClasses: {
-            readonly dependencyUnavailable: number;
-            readonly operatorCancelled: number;
-            readonly policyRejection: number;
-            readonly runtimeFailure: number;
-            readonly workflowRejection: number;
-          };
-          readonly failureUnclassified: number;
-          readonly failures: number;
-          readonly maxMs: number | null | undefined;
-          readonly p50Ms: number | null | undefined;
-          readonly p95Ms: number | null | undefined;
+          readonly " $fragmentSpreads": FragmentRefs<"SandboxesRelayToolMetrics_usage">;
         };
       };
     } | {
@@ -212,20 +174,7 @@ export type SandboxesRelayKeeperQuery$data = {
       readonly keeper: string;
       readonly remoteEndpoint: string | null | undefined;
       readonly toolMetrics24h: {
-        readonly calls: number;
-        readonly deferred: number;
-        readonly failureClasses: {
-          readonly dependencyUnavailable: number;
-          readonly operatorCancelled: number;
-          readonly policyRejection: number;
-          readonly runtimeFailure: number;
-          readonly workflowRejection: number;
-        };
-        readonly failureUnclassified: number;
-        readonly failures: number;
-        readonly maxMs: number | null | undefined;
-        readonly p50Ms: number | null | undefined;
-        readonly p95Ms: number | null | undefined;
+        readonly " $fragmentSpreads": FragmentRefs<"SandboxesRelayToolMetrics_usage">;
       };
     } | {
       // This will never be '%other', but we need some
@@ -263,14 +212,21 @@ var v0 = [
     "name": "keeper"
   }
 ],
-v1 = {
+v1 = [
+  {
+    "kind": "Variable",
+    "name": "keeper",
+    "variableName": "keeper"
+  }
+],
+v2 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "__typename",
   "storageKey": null
 },
-v2 = [
+v3 = [
   {
     "alias": null,
     "args": null,
@@ -279,154 +235,65 @@ v2 = [
     "storageKey": null
   }
 ],
-v3 = {
+v4 = {
+  "kind": "InlineFragment",
+  "selections": (v3/*:: as any*/),
+  "type": "KeeperSandboxPending",
+  "abstractKey": null
+},
+v5 = {
+  "kind": "InlineFragment",
+  "selections": (v3/*:: as any*/),
+  "type": "KeeperSandboxNotFound",
+  "abstractKey": null
+},
+v6 = {
+  "kind": "InlineFragment",
+  "selections": (v3/*:: as any*/),
+  "type": "KeeperSandboxInvalidName",
+  "abstractKey": null
+},
+v7 = {
+  "kind": "InlineFragment",
+  "selections": (v3/*:: as any*/),
+  "type": "KeeperSandboxUnavailable",
+  "abstractKey": null
+},
+v8 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "keeper",
   "storageKey": null
 },
-v4 = {
+v9 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
   "name": "measuredAtUnix",
   "storageKey": null
 },
-v5 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "backend",
-  "storageKey": null
-},
-v6 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "networkMode",
-  "storageKey": null
-},
-v7 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "detail",
-  "storageKey": null
-},
-v8 = [
-  (v7/*:: as any*/)
-],
-v9 = [
-  {
-    "alias": null,
-    "args": null,
-    "kind": "ScalarField",
-    "name": "pathBasename",
-    "storageKey": null
-  }
-],
 v10 = {
   "alias": null,
   "args": null,
-  "concreteType": "SandboxToolMetrics24h",
+  "concreteType": "SandboxProbeState",
   "kind": "LinkedField",
-  "name": "toolMetrics24h",
+  "name": "probeState",
   "plural": false,
   "selections": [
     {
       "alias": null,
       "args": null,
       "kind": "ScalarField",
-      "name": "calls",
+      "name": "kind",
       "storageKey": null
     },
+    (v9/*:: as any*/),
     {
       "alias": null,
       "args": null,
       "kind": "ScalarField",
-      "name": "deferred",
-      "storageKey": null
-    },
-    {
-      "alias": null,
-      "args": null,
-      "kind": "ScalarField",
-      "name": "failures",
-      "storageKey": null
-    },
-    {
-      "alias": null,
-      "args": null,
-      "kind": "ScalarField",
-      "name": "failureUnclassified",
-      "storageKey": null
-    },
-    {
-      "alias": null,
-      "args": null,
-      "kind": "ScalarField",
-      "name": "p50Ms",
-      "storageKey": null
-    },
-    {
-      "alias": null,
-      "args": null,
-      "kind": "ScalarField",
-      "name": "p95Ms",
-      "storageKey": null
-    },
-    {
-      "alias": null,
-      "args": null,
-      "kind": "ScalarField",
-      "name": "maxMs",
-      "storageKey": null
-    },
-    {
-      "alias": null,
-      "args": null,
-      "concreteType": "SandboxToolFailureClasses",
-      "kind": "LinkedField",
-      "name": "failureClasses",
-      "plural": false,
-      "selections": [
-        {
-          "alias": null,
-          "args": null,
-          "kind": "ScalarField",
-          "name": "dependencyUnavailable",
-          "storageKey": null
-        },
-        {
-          "alias": null,
-          "args": null,
-          "kind": "ScalarField",
-          "name": "runtimeFailure",
-          "storageKey": null
-        },
-        {
-          "alias": null,
-          "args": null,
-          "kind": "ScalarField",
-          "name": "policyRejection",
-          "storageKey": null
-        },
-        {
-          "alias": null,
-          "args": null,
-          "kind": "ScalarField",
-          "name": "workflowRejection",
-          "storageKey": null
-        },
-        {
-          "alias": null,
-          "args": null,
-          "kind": "ScalarField",
-          "name": "operatorCancelled",
-          "storageKey": null
-        }
-      ],
+      "name": "error",
       "storageKey": null
     }
   ],
@@ -436,615 +303,813 @@ v11 = {
   "alias": null,
   "args": null,
   "kind": "ScalarField",
-  "name": "atUnix",
+  "name": "backend",
   "storageKey": null
 },
-v12 = [
+v12 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "guestName",
+  "storageKey": null
+},
+v13 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "presence",
+  "storageKey": null
+},
+v14 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "networkMode",
+  "storageKey": null
+},
+v15 = {
+  "alias": null,
+  "args": null,
+  "concreteType": "SandboxGuestSize",
+  "kind": "LinkedField",
+  "name": "guestSize",
+  "plural": false,
+  "selections": [
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "cpus",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "memoryMib",
+      "storageKey": null
+    }
+  ],
+  "storageKey": null
+},
+v16 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "detail",
+  "storageKey": null
+},
+v17 = [
+  (v16/*:: as any*/)
+],
+v18 = {
+  "alias": null,
+  "args": null,
+  "concreteType": null,
+  "kind": "LinkedField",
+  "name": "volume",
+  "plural": false,
+  "selections": [
+    (v2/*:: as any*/),
+    {
+      "kind": "InlineFragment",
+      "selections": [
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "name",
+          "storageKey": null
+        }
+      ],
+      "type": "SandboxWorkVolumeDeclared",
+      "abstractKey": null
+    },
+    {
+      "kind": "InlineFragment",
+      "selections": (v17/*:: as any*/),
+      "type": "SandboxWorkVolumeInvalid",
+      "abstractKey": null
+    }
+  ],
+  "storageKey": null
+},
+v19 = [
   {
     "alias": null,
-    "args": [
-      {
-        "kind": "Variable",
-        "name": "keeper",
-        "variableName": "keeper"
-      }
-    ],
-    "concreteType": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "pathBasename",
+    "storageKey": null
+  }
+],
+v20 = {
+  "alias": null,
+  "args": null,
+  "concreteType": null,
+  "kind": "LinkedField",
+  "name": "agentSocket",
+  "plural": false,
+  "selections": [
+    (v2/*:: as any*/),
+    {
+      "kind": "InlineFragment",
+      "selections": (v19/*:: as any*/),
+      "type": "SandboxSocketPresent",
+      "abstractKey": null
+    },
+    {
+      "kind": "InlineFragment",
+      "selections": (v19/*:: as any*/),
+      "type": "SandboxSocketAbsent",
+      "abstractKey": null
+    },
+    {
+      "kind": "InlineFragment",
+      "selections": [
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "fileKind",
+          "storageKey": null
+        }
+      ],
+      "type": "SandboxSocketNonSocket",
+      "abstractKey": null
+    },
+    {
+      "kind": "InlineFragment",
+      "selections": [
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "unreadable",
+          "storageKey": null
+        }
+      ],
+      "type": "SandboxSocketUnreadable",
+      "abstractKey": null
+    }
+  ],
+  "storageKey": null
+},
+v21 = {
+  "alias": null,
+  "args": null,
+  "concreteType": null,
+  "kind": "LinkedField",
+  "name": "shimParity",
+  "plural": false,
+  "selections": [
+    (v2/*:: as any*/),
+    {
+      "kind": "InlineFragment",
+      "selections": [
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "buildIdentity",
+          "storageKey": null
+        }
+      ],
+      "type": "SandboxShimMatched",
+      "abstractKey": null
+    },
+    {
+      "kind": "InlineFragment",
+      "selections": [
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "shimIdentity",
+          "storageKey": null
+        },
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "serverIdentity",
+          "storageKey": null
+        }
+      ],
+      "type": "SandboxShimMismatch",
+      "abstractKey": null
+    },
+    {
+      "kind": "InlineFragment",
+      "selections": [
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "undeclared",
+          "storageKey": null
+        }
+      ],
+      "type": "SandboxShimUndeclared",
+      "abstractKey": null
+    },
+    {
+      "kind": "InlineFragment",
+      "selections": (v17/*:: as any*/),
+      "type": "SandboxShimUnavailable",
+      "abstractKey": null
+    }
+  ],
+  "storageKey": null
+},
+v22 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "coverage",
+  "storageKey": null
+},
+v23 = [
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "callCount",
+    "storageKey": null
+  },
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "failureCount",
+    "storageKey": null
+  },
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "deferredCount",
+    "storageKey": null
+  },
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "failureUnclassifiedCount",
+    "storageKey": null
+  },
+  {
+    "alias": null,
+    "args": null,
+    "concreteType": "ToolSeriesFailureClasses",
     "kind": "LinkedField",
-    "name": "keeperSandbox",
+    "name": "failureClasses",
     "plural": false,
     "selections": [
-      (v1/*:: as any*/),
       {
-        "kind": "InlineFragment",
-        "selections": (v2/*:: as any*/),
-        "type": "KeeperSandboxPending",
-        "abstractKey": null
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "dependencyUnavailable",
+        "storageKey": null
       },
       {
-        "kind": "InlineFragment",
-        "selections": (v2/*:: as any*/),
-        "type": "KeeperSandboxNotFound",
-        "abstractKey": null
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "policyRejection",
+        "storageKey": null
       },
       {
-        "kind": "InlineFragment",
-        "selections": (v2/*:: as any*/),
-        "type": "KeeperSandboxInvalidName",
-        "abstractKey": null
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "runtimeFailure",
+        "storageKey": null
       },
       {
-        "kind": "InlineFragment",
-        "selections": (v2/*:: as any*/),
-        "type": "KeeperSandboxUnavailable",
-        "abstractKey": null
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "workflowRejection",
+        "storageKey": null
       },
       {
-        "kind": "InlineFragment",
-        "selections": [
-          (v3/*:: as any*/),
-          {
-            "alias": null,
-            "args": null,
-            "concreteType": "SandboxProbeState",
-            "kind": "LinkedField",
-            "name": "probeState",
-            "plural": false,
-            "selections": [
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "kind",
-                "storageKey": null
-              },
-              (v4/*:: as any*/),
-              {
-                "alias": null,
-                "args": null,
-                "kind": "ScalarField",
-                "name": "error",
-                "storageKey": null
-              }
-            ],
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "concreteType": null,
-            "kind": "LinkedField",
-            "name": "sandbox",
-            "plural": false,
-            "selections": [
-              (v1/*:: as any*/),
-              {
-                "kind": "InlineFragment",
-                "selections": [
-                  (v3/*:: as any*/),
-                  (v5/*:: as any*/),
-                  {
-                    "alias": null,
-                    "args": null,
-                    "kind": "ScalarField",
-                    "name": "guestName",
-                    "storageKey": null
-                  },
-                  {
-                    "alias": null,
-                    "args": null,
-                    "kind": "ScalarField",
-                    "name": "presence",
-                    "storageKey": null
-                  },
-                  (v6/*:: as any*/),
-                  {
-                    "alias": null,
-                    "args": null,
-                    "concreteType": "SandboxGuestSize",
-                    "kind": "LinkedField",
-                    "name": "guestSize",
-                    "plural": false,
-                    "selections": [
-                      {
-                        "alias": null,
-                        "args": null,
-                        "kind": "ScalarField",
-                        "name": "cpus",
-                        "storageKey": null
-                      },
-                      {
-                        "alias": null,
-                        "args": null,
-                        "kind": "ScalarField",
-                        "name": "memoryMib",
-                        "storageKey": null
-                      }
-                    ],
-                    "storageKey": null
-                  },
-                  {
-                    "alias": null,
-                    "args": null,
-                    "concreteType": null,
-                    "kind": "LinkedField",
-                    "name": "volume",
-                    "plural": false,
-                    "selections": [
-                      (v1/*:: as any*/),
-                      {
-                        "kind": "InlineFragment",
-                        "selections": [
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "name",
-                            "storageKey": null
-                          }
-                        ],
-                        "type": "SandboxWorkVolumeDeclared",
-                        "abstractKey": null
-                      },
-                      {
-                        "kind": "InlineFragment",
-                        "selections": (v8/*:: as any*/),
-                        "type": "SandboxWorkVolumeInvalid",
-                        "abstractKey": null
-                      }
-                    ],
-                    "storageKey": null
-                  },
-                  {
-                    "alias": null,
-                    "args": null,
-                    "concreteType": null,
-                    "kind": "LinkedField",
-                    "name": "agentSocket",
-                    "plural": false,
-                    "selections": [
-                      (v1/*:: as any*/),
-                      {
-                        "kind": "InlineFragment",
-                        "selections": (v9/*:: as any*/),
-                        "type": "SandboxSocketPresent",
-                        "abstractKey": null
-                      },
-                      {
-                        "kind": "InlineFragment",
-                        "selections": (v9/*:: as any*/),
-                        "type": "SandboxSocketAbsent",
-                        "abstractKey": null
-                      },
-                      {
-                        "kind": "InlineFragment",
-                        "selections": [
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "fileKind",
-                            "storageKey": null
-                          }
-                        ],
-                        "type": "SandboxSocketNonSocket",
-                        "abstractKey": null
-                      },
-                      {
-                        "kind": "InlineFragment",
-                        "selections": [
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "unreadable",
-                            "storageKey": null
-                          }
-                        ],
-                        "type": "SandboxSocketUnreadable",
-                        "abstractKey": null
-                      }
-                    ],
-                    "storageKey": null
-                  },
-                  {
-                    "alias": null,
-                    "args": null,
-                    "concreteType": null,
-                    "kind": "LinkedField",
-                    "name": "shimParity",
-                    "plural": false,
-                    "selections": [
-                      (v1/*:: as any*/),
-                      {
-                        "kind": "InlineFragment",
-                        "selections": [
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "buildIdentity",
-                            "storageKey": null
-                          }
-                        ],
-                        "type": "SandboxShimMatched",
-                        "abstractKey": null
-                      },
-                      {
-                        "kind": "InlineFragment",
-                        "selections": [
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "shimIdentity",
-                            "storageKey": null
-                          },
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "serverIdentity",
-                            "storageKey": null
-                          }
-                        ],
-                        "type": "SandboxShimMismatch",
-                        "abstractKey": null
-                      },
-                      {
-                        "kind": "InlineFragment",
-                        "selections": [
-                          {
-                            "alias": null,
-                            "args": null,
-                            "kind": "ScalarField",
-                            "name": "undeclared",
-                            "storageKey": null
-                          }
-                        ],
-                        "type": "SandboxShimUndeclared",
-                        "abstractKey": null
-                      },
-                      {
-                        "kind": "InlineFragment",
-                        "selections": (v8/*:: as any*/),
-                        "type": "SandboxShimUnavailable",
-                        "abstractKey": null
-                      }
-                    ],
-                    "storageKey": null
-                  },
-                  (v10/*:: as any*/)
-                ],
-                "type": "SandboxMicrovmGuest",
-                "abstractKey": null
-              },
-              {
-                "kind": "InlineFragment",
-                "selections": [
-                  (v3/*:: as any*/),
-                  (v5/*:: as any*/),
-                  {
-                    "alias": null,
-                    "args": null,
-                    "concreteType": "SandboxSshPool",
-                    "kind": "LinkedField",
-                    "name": "pool",
-                    "plural": false,
-                    "selections": [
-                      {
-                        "alias": null,
-                        "args": null,
-                        "kind": "ScalarField",
-                        "name": "poolName",
-                        "storageKey": null
-                      },
-                      {
-                        "alias": null,
-                        "args": null,
-                        "kind": "ScalarField",
-                        "name": "host",
-                        "storageKey": null
-                      },
-                      {
-                        "alias": null,
-                        "args": null,
-                        "kind": "ScalarField",
-                        "name": "port",
-                        "storageKey": null
-                      },
-                      {
-                        "alias": null,
-                        "args": null,
-                        "kind": "ScalarField",
-                        "name": "unixUser",
-                        "storageKey": null
-                      },
-                      {
-                        "alias": null,
-                        "args": null,
-                        "kind": "ScalarField",
-                        "name": "remoteRoot",
-                        "storageKey": null
-                      },
-                      {
-                        "alias": null,
-                        "args": null,
-                        "kind": "ScalarField",
-                        "name": "note",
-                        "storageKey": null
-                      },
-                      {
-                        "alias": null,
-                        "args": null,
-                        "kind": "ScalarField",
-                        "name": "privateHome",
-                        "storageKey": null
-                      },
-                      {
-                        "alias": null,
-                        "args": null,
-                        "kind": "ScalarField",
-                        "name": "maxSessions",
-                        "storageKey": null
-                      },
-                      {
-                        "alias": null,
-                        "args": null,
-                        "kind": "ScalarField",
-                        "name": "activeSessions",
-                        "storageKey": null
-                      },
-                      {
-                        "alias": null,
-                        "args": null,
-                        "concreteType": null,
-                        "kind": "LinkedField",
-                        "name": "reachability",
-                        "plural": false,
-                        "selections": [
-                          (v1/*:: as any*/),
-                          {
-                            "kind": "InlineFragment",
-                            "selections": [
-                              {
-                                "alias": null,
-                                "args": null,
-                                "kind": "ScalarField",
-                                "name": "pending",
-                                "storageKey": null
-                              }
-                            ],
-                            "type": "SandboxSshProbePending",
-                            "abstractKey": null
-                          },
-                          {
-                            "kind": "InlineFragment",
-                            "selections": [
-                              {
-                                "alias": null,
-                                "args": null,
-                                "kind": "ScalarField",
-                                "name": "rttMs",
-                                "storageKey": null
-                              },
-                              (v4/*:: as any*/)
-                            ],
-                            "type": "SandboxSshReachable",
-                            "abstractKey": null
-                          },
-                          {
-                            "kind": "InlineFragment",
-                            "selections": [
-                              (v7/*:: as any*/),
-                              (v4/*:: as any*/)
-                            ],
-                            "type": "SandboxSshUnreachable",
-                            "abstractKey": null
-                          }
-                        ],
-                        "storageKey": null
-                      },
-                      {
-                        "alias": null,
-                        "args": null,
-                        "concreteType": null,
-                        "kind": "LinkedField",
-                        "name": "shimProbe",
-                        "plural": false,
-                        "selections": [
-                          (v1/*:: as any*/),
-                          {
-                            "kind": "InlineFragment",
-                            "selections": [
-                              {
-                                "alias": null,
-                                "args": null,
-                                "kind": "ScalarField",
-                                "name": "protocolMajor",
-                                "storageKey": null
-                              },
-                              {
-                                "alias": null,
-                                "args": null,
-                                "kind": "ScalarField",
-                                "name": "release",
-                                "storageKey": null
-                              },
-                              {
-                                "alias": null,
-                                "args": null,
-                                "kind": "ScalarField",
-                                "name": "capabilities",
-                                "storageKey": null
-                              },
-                              {
-                                "alias": null,
-                                "args": null,
-                                "kind": "ScalarField",
-                                "name": "observedAtUnix",
-                                "storageKey": null
-                              },
-                              {
-                                "alias": null,
-                                "args": null,
-                                "kind": "ScalarField",
-                                "name": "bootChange",
-                                "storageKey": null
-                              }
-                            ],
-                            "type": "SandboxShimProbeAnswered",
-                            "abstractKey": null
-                          },
-                          {
-                            "kind": "InlineFragment",
-                            "selections": [
-                              (v11/*:: as any*/),
-                              (v7/*:: as any*/)
-                            ],
-                            "type": "SandboxShimProbeFailed",
-                            "abstractKey": null
-                          },
-                          {
-                            "kind": "InlineFragment",
-                            "selections": [
-                              {
-                                "alias": null,
-                                "args": null,
-                                "kind": "ScalarField",
-                                "name": "notAsked",
-                                "storageKey": null
-                              }
-                            ],
-                            "type": "SandboxShimProbeNotAsked",
-                            "abstractKey": null
-                          }
-                        ],
-                        "storageKey": null
-                      }
-                    ],
-                    "storageKey": null
-                  },
-                  {
-                    "alias": null,
-                    "args": null,
-                    "concreteType": "SandboxSshKeeperSession",
-                    "kind": "LinkedField",
-                    "name": "session",
-                    "plural": false,
-                    "selections": [
-                      (v3/*:: as any*/),
-                      {
-                        "alias": null,
-                        "args": null,
-                        "concreteType": null,
-                        "kind": "LinkedField",
-                        "name": "lastDispatch",
-                        "plural": false,
-                        "selections": [
-                          (v1/*:: as any*/),
-                          {
-                            "kind": "InlineFragment",
-                            "selections": [
-                              (v11/*:: as any*/),
-                              {
-                                "alias": null,
-                                "args": null,
-                                "kind": "ScalarField",
-                                "name": "processStatus",
-                                "storageKey": null
-                              },
-                              {
-                                "alias": null,
-                                "args": null,
-                                "kind": "ScalarField",
-                                "name": "code",
-                                "storageKey": null
-                              }
-                            ],
-                            "type": "SandboxPayloadFinished",
-                            "abstractKey": null
-                          },
-                          {
-                            "kind": "InlineFragment",
-                            "selections": [
-                              (v11/*:: as any*/),
-                              {
-                                "alias": null,
-                                "args": null,
-                                "kind": "ScalarField",
-                                "name": "failure",
-                                "storageKey": null
-                              },
-                              (v7/*:: as any*/)
-                            ],
-                            "type": "SandboxDispatchFailed",
-                            "abstractKey": null
-                          }
-                        ],
-                        "storageKey": null
-                      },
-                      (v10/*:: as any*/)
-                    ],
-                    "storageKey": null
-                  }
-                ],
-                "type": "SandboxSshBoundKeeper",
-                "abstractKey": null
-              },
-              {
-                "kind": "InlineFragment",
-                "selections": [
-                  (v3/*:: as any*/),
-                  (v5/*:: as any*/),
-                  {
-                    "alias": null,
-                    "args": null,
-                    "kind": "ScalarField",
-                    "name": "bindingState",
-                    "storageKey": null
-                  },
-                  {
-                    "alias": null,
-                    "args": null,
-                    "kind": "ScalarField",
-                    "name": "remoteEndpoint",
-                    "storageKey": null
-                  },
-                  (v10/*:: as any*/)
-                ],
-                "type": "SandboxSshUnboundKeeper",
-                "abstractKey": null
-              },
-              {
-                "kind": "InlineFragment",
-                "selections": [
-                  (v3/*:: as any*/),
-                  (v5/*:: as any*/),
-                  (v6/*:: as any*/),
-                  (v10/*:: as any*/)
-                ],
-                "type": "SandboxDockerKeeper",
-                "abstractKey": null
-              }
-            ],
-            "storageKey": null
-          }
-        ],
-        "type": "KeeperSandboxFound",
-        "abstractKey": null
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "operatorCancelled",
+        "storageKey": null
       }
     ],
     "storageKey": null
+  },
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "totalMs",
+    "storageKey": null
+  },
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "p50Ms",
+    "storageKey": null
+  },
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "p95Ms",
+    "storageKey": null
+  },
+  {
+    "alias": null,
+    "args": null,
+    "kind": "ScalarField",
+    "name": "maxMs",
+    "storageKey": null
   }
-];
+],
+v24 = {
+  "kind": "InlineFragment",
+  "selections": [
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "reason",
+      "storageKey": null
+    }
+  ],
+  "type": "SandboxToolUnobserved",
+  "abstractKey": null
+},
+v25 = {
+  "alias": null,
+  "args": null,
+  "concreteType": null,
+  "kind": "LinkedField",
+  "name": "toolMetrics24h",
+  "plural": false,
+  "selections": [
+    {
+      "kind": "InlineDataFragmentSpread",
+      "name": "SandboxesRelayToolMetrics_usage",
+      "selections": [
+        (v2/*:: as any*/),
+        {
+          "kind": "InlineFragment",
+          "selections": [
+            (v22/*:: as any*/),
+            {
+              "alias": null,
+              "args": null,
+              "concreteType": "ToolSeriesStat",
+              "kind": "LinkedField",
+              "name": "stats",
+              "plural": false,
+              "selections": [
+                {
+                  "kind": "InlineDataFragmentSpread",
+                  "name": "ToolSeriesStat_stat",
+                  "selections": (v23/*:: as any*/),
+                  "args": null,
+                  "argumentDefinitions": ([]/*:: as any*/)
+                }
+              ],
+              "storageKey": null
+            }
+          ],
+          "type": "SandboxToolMeasurement",
+          "abstractKey": null
+        },
+        (v24/*:: as any*/)
+      ],
+      "args": null,
+      "argumentDefinitions": ([]/*:: as any*/)
+    }
+  ],
+  "storageKey": null
+},
+v26 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "atUnix",
+  "storageKey": null
+},
+v27 = {
+  "alias": null,
+  "args": null,
+  "concreteType": "SandboxSshPool",
+  "kind": "LinkedField",
+  "name": "pool",
+  "plural": false,
+  "selections": [
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "poolName",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "host",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "port",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "unixUser",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "remoteRoot",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "note",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "privateHome",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "maxSessions",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "kind": "ScalarField",
+      "name": "activeSessions",
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "concreteType": null,
+      "kind": "LinkedField",
+      "name": "reachability",
+      "plural": false,
+      "selections": [
+        (v2/*:: as any*/),
+        {
+          "kind": "InlineFragment",
+          "selections": [
+            {
+              "alias": null,
+              "args": null,
+              "kind": "ScalarField",
+              "name": "pending",
+              "storageKey": null
+            }
+          ],
+          "type": "SandboxSshProbePending",
+          "abstractKey": null
+        },
+        {
+          "kind": "InlineFragment",
+          "selections": [
+            {
+              "alias": null,
+              "args": null,
+              "kind": "ScalarField",
+              "name": "rttMs",
+              "storageKey": null
+            },
+            (v9/*:: as any*/)
+          ],
+          "type": "SandboxSshReachable",
+          "abstractKey": null
+        },
+        {
+          "kind": "InlineFragment",
+          "selections": [
+            (v16/*:: as any*/),
+            (v9/*:: as any*/)
+          ],
+          "type": "SandboxSshUnreachable",
+          "abstractKey": null
+        }
+      ],
+      "storageKey": null
+    },
+    {
+      "alias": null,
+      "args": null,
+      "concreteType": null,
+      "kind": "LinkedField",
+      "name": "shimProbe",
+      "plural": false,
+      "selections": [
+        (v2/*:: as any*/),
+        {
+          "kind": "InlineFragment",
+          "selections": [
+            {
+              "alias": null,
+              "args": null,
+              "kind": "ScalarField",
+              "name": "protocolMajor",
+              "storageKey": null
+            },
+            {
+              "alias": null,
+              "args": null,
+              "kind": "ScalarField",
+              "name": "release",
+              "storageKey": null
+            },
+            {
+              "alias": null,
+              "args": null,
+              "kind": "ScalarField",
+              "name": "capabilities",
+              "storageKey": null
+            },
+            {
+              "alias": null,
+              "args": null,
+              "kind": "ScalarField",
+              "name": "observedAtUnix",
+              "storageKey": null
+            },
+            {
+              "alias": null,
+              "args": null,
+              "kind": "ScalarField",
+              "name": "bootChange",
+              "storageKey": null
+            }
+          ],
+          "type": "SandboxShimProbeAnswered",
+          "abstractKey": null
+        },
+        {
+          "kind": "InlineFragment",
+          "selections": [
+            (v26/*:: as any*/),
+            (v16/*:: as any*/)
+          ],
+          "type": "SandboxShimProbeFailed",
+          "abstractKey": null
+        },
+        {
+          "kind": "InlineFragment",
+          "selections": [
+            {
+              "alias": null,
+              "args": null,
+              "kind": "ScalarField",
+              "name": "notAsked",
+              "storageKey": null
+            }
+          ],
+          "type": "SandboxShimProbeNotAsked",
+          "abstractKey": null
+        }
+      ],
+      "storageKey": null
+    }
+  ],
+  "storageKey": null
+},
+v28 = {
+  "alias": null,
+  "args": null,
+  "concreteType": null,
+  "kind": "LinkedField",
+  "name": "lastDispatch",
+  "plural": false,
+  "selections": [
+    (v2/*:: as any*/),
+    {
+      "kind": "InlineFragment",
+      "selections": [
+        (v26/*:: as any*/),
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "processStatus",
+          "storageKey": null
+        },
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "code",
+          "storageKey": null
+        }
+      ],
+      "type": "SandboxPayloadFinished",
+      "abstractKey": null
+    },
+    {
+      "kind": "InlineFragment",
+      "selections": [
+        (v26/*:: as any*/),
+        {
+          "alias": null,
+          "args": null,
+          "kind": "ScalarField",
+          "name": "failure",
+          "storageKey": null
+        },
+        (v16/*:: as any*/)
+      ],
+      "type": "SandboxDispatchFailed",
+      "abstractKey": null
+    }
+  ],
+  "storageKey": null
+},
+v29 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "bindingState",
+  "storageKey": null
+},
+v30 = {
+  "alias": null,
+  "args": null,
+  "kind": "ScalarField",
+  "name": "remoteEndpoint",
+  "storageKey": null
+},
+v31 = {
+  "alias": null,
+  "args": null,
+  "concreteType": null,
+  "kind": "LinkedField",
+  "name": "toolMetrics24h",
+  "plural": false,
+  "selections": [
+    (v2/*:: as any*/),
+    {
+      "kind": "TypeDiscriminator",
+      "abstractKey": "__isSandboxToolMetrics24h"
+    },
+    {
+      "kind": "InlineFragment",
+      "selections": [
+        (v22/*:: as any*/),
+        {
+          "alias": null,
+          "args": null,
+          "concreteType": "ToolSeriesStat",
+          "kind": "LinkedField",
+          "name": "stats",
+          "plural": false,
+          "selections": (v23/*:: as any*/),
+          "storageKey": null
+        }
+      ],
+      "type": "SandboxToolMeasurement",
+      "abstractKey": null
+    },
+    (v24/*:: as any*/)
+  ],
+  "storageKey": null
+};
 return {
   "fragment": {
     "argumentDefinitions": (v0/*:: as any*/),
     "kind": "Fragment",
     "metadata": null,
     "name": "SandboxesRelayKeeperQuery",
-    "selections": (v12/*:: as any*/),
+    "selections": [
+      {
+        "alias": null,
+        "args": (v1/*:: as any*/),
+        "concreteType": null,
+        "kind": "LinkedField",
+        "name": "keeperSandbox",
+        "plural": false,
+        "selections": [
+          (v2/*:: as any*/),
+          (v4/*:: as any*/),
+          (v5/*:: as any*/),
+          (v6/*:: as any*/),
+          (v7/*:: as any*/),
+          {
+            "kind": "InlineFragment",
+            "selections": [
+              (v8/*:: as any*/),
+              (v10/*:: as any*/),
+              {
+                "alias": null,
+                "args": null,
+                "concreteType": null,
+                "kind": "LinkedField",
+                "name": "sandbox",
+                "plural": false,
+                "selections": [
+                  (v2/*:: as any*/),
+                  {
+                    "kind": "InlineFragment",
+                    "selections": [
+                      (v8/*:: as any*/),
+                      (v11/*:: as any*/),
+                      (v12/*:: as any*/),
+                      (v13/*:: as any*/),
+                      (v14/*:: as any*/),
+                      (v15/*:: as any*/),
+                      (v18/*:: as any*/),
+                      (v20/*:: as any*/),
+                      (v21/*:: as any*/),
+                      (v25/*:: as any*/)
+                    ],
+                    "type": "SandboxMicrovmGuest",
+                    "abstractKey": null
+                  },
+                  {
+                    "kind": "InlineFragment",
+                    "selections": [
+                      (v8/*:: as any*/),
+                      (v11/*:: as any*/),
+                      (v27/*:: as any*/),
+                      {
+                        "alias": null,
+                        "args": null,
+                        "concreteType": "SandboxSshKeeperSession",
+                        "kind": "LinkedField",
+                        "name": "session",
+                        "plural": false,
+                        "selections": [
+                          (v8/*:: as any*/),
+                          (v28/*:: as any*/),
+                          (v25/*:: as any*/)
+                        ],
+                        "storageKey": null
+                      }
+                    ],
+                    "type": "SandboxSshBoundKeeper",
+                    "abstractKey": null
+                  },
+                  {
+                    "kind": "InlineFragment",
+                    "selections": [
+                      (v8/*:: as any*/),
+                      (v11/*:: as any*/),
+                      (v29/*:: as any*/),
+                      (v30/*:: as any*/),
+                      (v25/*:: as any*/)
+                    ],
+                    "type": "SandboxSshUnboundKeeper",
+                    "abstractKey": null
+                  },
+                  {
+                    "kind": "InlineFragment",
+                    "selections": [
+                      (v8/*:: as any*/),
+                      (v11/*:: as any*/),
+                      (v14/*:: as any*/),
+                      (v25/*:: as any*/)
+                    ],
+                    "type": "SandboxDockerKeeper",
+                    "abstractKey": null
+                  }
+                ],
+                "storageKey": null
+              }
+            ],
+            "type": "KeeperSandboxFound",
+            "abstractKey": null
+          }
+        ],
+        "storageKey": null
+      }
+    ],
     "type": "Query",
     "abstractKey": null
   },
@@ -1053,19 +1118,121 @@ return {
     "argumentDefinitions": (v0/*:: as any*/),
     "kind": "Operation",
     "name": "SandboxesRelayKeeperQuery",
-    "selections": (v12/*:: as any*/)
+    "selections": [
+      {
+        "alias": null,
+        "args": (v1/*:: as any*/),
+        "concreteType": null,
+        "kind": "LinkedField",
+        "name": "keeperSandbox",
+        "plural": false,
+        "selections": [
+          (v2/*:: as any*/),
+          (v4/*:: as any*/),
+          (v5/*:: as any*/),
+          (v6/*:: as any*/),
+          (v7/*:: as any*/),
+          {
+            "kind": "InlineFragment",
+            "selections": [
+              (v8/*:: as any*/),
+              (v10/*:: as any*/),
+              {
+                "alias": null,
+                "args": null,
+                "concreteType": null,
+                "kind": "LinkedField",
+                "name": "sandbox",
+                "plural": false,
+                "selections": [
+                  (v2/*:: as any*/),
+                  {
+                    "kind": "InlineFragment",
+                    "selections": [
+                      (v8/*:: as any*/),
+                      (v11/*:: as any*/),
+                      (v12/*:: as any*/),
+                      (v13/*:: as any*/),
+                      (v14/*:: as any*/),
+                      (v15/*:: as any*/),
+                      (v18/*:: as any*/),
+                      (v20/*:: as any*/),
+                      (v21/*:: as any*/),
+                      (v31/*:: as any*/)
+                    ],
+                    "type": "SandboxMicrovmGuest",
+                    "abstractKey": null
+                  },
+                  {
+                    "kind": "InlineFragment",
+                    "selections": [
+                      (v8/*:: as any*/),
+                      (v11/*:: as any*/),
+                      (v27/*:: as any*/),
+                      {
+                        "alias": null,
+                        "args": null,
+                        "concreteType": "SandboxSshKeeperSession",
+                        "kind": "LinkedField",
+                        "name": "session",
+                        "plural": false,
+                        "selections": [
+                          (v8/*:: as any*/),
+                          (v28/*:: as any*/),
+                          (v31/*:: as any*/)
+                        ],
+                        "storageKey": null
+                      }
+                    ],
+                    "type": "SandboxSshBoundKeeper",
+                    "abstractKey": null
+                  },
+                  {
+                    "kind": "InlineFragment",
+                    "selections": [
+                      (v8/*:: as any*/),
+                      (v11/*:: as any*/),
+                      (v29/*:: as any*/),
+                      (v30/*:: as any*/),
+                      (v31/*:: as any*/)
+                    ],
+                    "type": "SandboxSshUnboundKeeper",
+                    "abstractKey": null
+                  },
+                  {
+                    "kind": "InlineFragment",
+                    "selections": [
+                      (v8/*:: as any*/),
+                      (v11/*:: as any*/),
+                      (v14/*:: as any*/),
+                      (v31/*:: as any*/)
+                    ],
+                    "type": "SandboxDockerKeeper",
+                    "abstractKey": null
+                  }
+                ],
+                "storageKey": null
+              }
+            ],
+            "type": "KeeperSandboxFound",
+            "abstractKey": null
+          }
+        ],
+        "storageKey": null
+      }
+    ]
   },
   "params": {
-    "cacheID": "64581fd8eb38bf21f66fa26e78f2b076",
+    "cacheID": "f44d0a28b96910823a4e39f6e98b1300",
     "id": null,
     "metadata": {},
     "name": "SandboxesRelayKeeperQuery",
     "operationKind": "query",
-    "text": "query SandboxesRelayKeeperQuery(\n  $keeper: String!\n) {\n  keeperSandbox(keeper: $keeper) {\n    __typename\n    ... on KeeperSandboxPending {\n      message\n    }\n    ... on KeeperSandboxNotFound {\n      message\n    }\n    ... on KeeperSandboxInvalidName {\n      message\n    }\n    ... on KeeperSandboxUnavailable {\n      message\n    }\n    ... on KeeperSandboxFound {\n      keeper\n      probeState {\n        kind\n        measuredAtUnix\n        error\n      }\n      sandbox {\n        __typename\n        ... on SandboxMicrovmGuest {\n          keeper\n          backend\n          guestName\n          presence\n          networkMode\n          guestSize {\n            cpus\n            memoryMib\n          }\n          volume {\n            __typename\n            ... on SandboxWorkVolumeDeclared {\n              name\n            }\n            ... on SandboxWorkVolumeInvalid {\n              detail\n            }\n          }\n          agentSocket {\n            __typename\n            ... on SandboxSocketPresent {\n              pathBasename\n            }\n            ... on SandboxSocketAbsent {\n              pathBasename\n            }\n            ... on SandboxSocketNonSocket {\n              fileKind\n            }\n            ... on SandboxSocketUnreadable {\n              unreadable\n            }\n          }\n          shimParity {\n            __typename\n            ... on SandboxShimMatched {\n              buildIdentity\n            }\n            ... on SandboxShimMismatch {\n              shimIdentity\n              serverIdentity\n            }\n            ... on SandboxShimUndeclared {\n              undeclared\n            }\n            ... on SandboxShimUnavailable {\n              detail\n            }\n          }\n          toolMetrics24h {\n            calls\n            deferred\n            failures\n            failureUnclassified\n            p50Ms\n            p95Ms\n            maxMs\n            failureClasses {\n              dependencyUnavailable\n              runtimeFailure\n              policyRejection\n              workflowRejection\n              operatorCancelled\n            }\n          }\n        }\n        ... on SandboxSshBoundKeeper {\n          keeper\n          backend\n          pool {\n            poolName\n            host\n            port\n            unixUser\n            remoteRoot\n            note\n            privateHome\n            maxSessions\n            activeSessions\n            reachability {\n              __typename\n              ... on SandboxSshProbePending {\n                pending\n              }\n              ... on SandboxSshReachable {\n                rttMs\n                measuredAtUnix\n              }\n              ... on SandboxSshUnreachable {\n                detail\n                measuredAtUnix\n              }\n            }\n            shimProbe {\n              __typename\n              ... on SandboxShimProbeAnswered {\n                protocolMajor\n                release\n                capabilities\n                observedAtUnix\n                bootChange\n              }\n              ... on SandboxShimProbeFailed {\n                atUnix\n                detail\n              }\n              ... on SandboxShimProbeNotAsked {\n                notAsked\n              }\n            }\n          }\n          session {\n            keeper\n            lastDispatch {\n              __typename\n              ... on SandboxPayloadFinished {\n                atUnix\n                processStatus\n                code\n              }\n              ... on SandboxDispatchFailed {\n                atUnix\n                failure\n                detail\n              }\n            }\n            toolMetrics24h {\n              calls\n              deferred\n              failures\n              failureUnclassified\n              p50Ms\n              p95Ms\n              maxMs\n              failureClasses {\n                dependencyUnavailable\n                runtimeFailure\n                policyRejection\n                workflowRejection\n                operatorCancelled\n              }\n            }\n          }\n        }\n        ... on SandboxSshUnboundKeeper {\n          keeper\n          backend\n          bindingState\n          remoteEndpoint\n          toolMetrics24h {\n            calls\n            deferred\n            failures\n            failureUnclassified\n            p50Ms\n            p95Ms\n            maxMs\n            failureClasses {\n              dependencyUnavailable\n              runtimeFailure\n              policyRejection\n              workflowRejection\n              operatorCancelled\n            }\n          }\n        }\n        ... on SandboxDockerKeeper {\n          keeper\n          backend\n          networkMode\n          toolMetrics24h {\n            calls\n            deferred\n            failures\n            failureUnclassified\n            p50Ms\n            p95Ms\n            maxMs\n            failureClasses {\n              dependencyUnavailable\n              runtimeFailure\n              policyRejection\n              workflowRejection\n              operatorCancelled\n            }\n          }\n        }\n      }\n    }\n  }\n}\n"
+    "text": "query SandboxesRelayKeeperQuery(\n  $keeper: String!\n) {\n  keeperSandbox(keeper: $keeper) {\n    __typename\n    ... on KeeperSandboxPending {\n      message\n    }\n    ... on KeeperSandboxNotFound {\n      message\n    }\n    ... on KeeperSandboxInvalidName {\n      message\n    }\n    ... on KeeperSandboxUnavailable {\n      message\n    }\n    ... on KeeperSandboxFound {\n      keeper\n      probeState {\n        kind\n        measuredAtUnix\n        error\n      }\n      sandbox {\n        __typename\n        ... on SandboxMicrovmGuest {\n          keeper\n          backend\n          guestName\n          presence\n          networkMode\n          guestSize {\n            cpus\n            memoryMib\n          }\n          volume {\n            __typename\n            ... on SandboxWorkVolumeDeclared {\n              name\n            }\n            ... on SandboxWorkVolumeInvalid {\n              detail\n            }\n          }\n          agentSocket {\n            __typename\n            ... on SandboxSocketPresent {\n              pathBasename\n            }\n            ... on SandboxSocketAbsent {\n              pathBasename\n            }\n            ... on SandboxSocketNonSocket {\n              fileKind\n            }\n            ... on SandboxSocketUnreadable {\n              unreadable\n            }\n          }\n          shimParity {\n            __typename\n            ... on SandboxShimMatched {\n              buildIdentity\n            }\n            ... on SandboxShimMismatch {\n              shimIdentity\n              serverIdentity\n            }\n            ... on SandboxShimUndeclared {\n              undeclared\n            }\n            ... on SandboxShimUnavailable {\n              detail\n            }\n          }\n          toolMetrics24h {\n            __typename\n            ...SandboxesRelayToolMetrics_usage\n          }\n        }\n        ... on SandboxSshBoundKeeper {\n          keeper\n          backend\n          pool {\n            poolName\n            host\n            port\n            unixUser\n            remoteRoot\n            note\n            privateHome\n            maxSessions\n            activeSessions\n            reachability {\n              __typename\n              ... on SandboxSshProbePending {\n                pending\n              }\n              ... on SandboxSshReachable {\n                rttMs\n                measuredAtUnix\n              }\n              ... on SandboxSshUnreachable {\n                detail\n                measuredAtUnix\n              }\n            }\n            shimProbe {\n              __typename\n              ... on SandboxShimProbeAnswered {\n                protocolMajor\n                release\n                capabilities\n                observedAtUnix\n                bootChange\n              }\n              ... on SandboxShimProbeFailed {\n                atUnix\n                detail\n              }\n              ... on SandboxShimProbeNotAsked {\n                notAsked\n              }\n            }\n          }\n          session {\n            keeper\n            lastDispatch {\n              __typename\n              ... on SandboxPayloadFinished {\n                atUnix\n                processStatus\n                code\n              }\n              ... on SandboxDispatchFailed {\n                atUnix\n                failure\n                detail\n              }\n            }\n            toolMetrics24h {\n              __typename\n              ...SandboxesRelayToolMetrics_usage\n            }\n          }\n        }\n        ... on SandboxSshUnboundKeeper {\n          keeper\n          backend\n          bindingState\n          remoteEndpoint\n          toolMetrics24h {\n            __typename\n            ...SandboxesRelayToolMetrics_usage\n          }\n        }\n        ... on SandboxDockerKeeper {\n          keeper\n          backend\n          networkMode\n          toolMetrics24h {\n            __typename\n            ...SandboxesRelayToolMetrics_usage\n          }\n        }\n      }\n    }\n  }\n}\n\nfragment SandboxesRelayToolMetrics_usage on SandboxToolMetrics24h {\n  __isSandboxToolMetrics24h: __typename\n  __typename\n  ... on SandboxToolMeasurement {\n    coverage\n    stats {\n      ...ToolSeriesStat_stat\n    }\n  }\n  ... on SandboxToolUnobserved {\n    reason\n  }\n}\n\nfragment ToolSeriesStat_stat on ToolSeriesStat {\n  callCount\n  failureCount\n  deferredCount\n  failureUnclassifiedCount\n  failureClasses {\n    dependencyUnavailable\n    policyRejection\n    runtimeFailure\n    workflowRejection\n    operatorCancelled\n  }\n  totalMs\n  p50Ms\n  p95Ms\n  maxMs\n}\n"
   }
 };
 })();
 
-(node as any).hash = "cbe825fe577eb6e50cdfdc270a45877e";
+(node as any).hash = "987597a0bdb04f67bdc67a7c57007a40";
 
 export default node;

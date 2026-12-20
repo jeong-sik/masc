@@ -3039,23 +3039,7 @@ let test_round2_store_regressions () =
             keeper = "alpha";
             backend = "docker";
             network_mode = Wire_infra.Net_none;
-            metrics_24h =
-              {
-                calls = 0;
-                failures = 0;
-                failure_unclassified = 0;
-                p50_ms = Observed.unreported;
-                p95_ms = Observed.unreported;
-                max_ms = Observed.unreported;
-                failure_classes =
-                  {
-                    dependency_unavailable = 0;
-                    runtime_failure = 0;
-                    policy_rejection = 0;
-                    workflow_rejection = 0;
-                    operator_cancelled = 0;
-                  };
-              };
+            metrics_24h = Tui_sandbox_fixture.idle;
           };
     }
   in
@@ -21312,23 +21296,7 @@ let test_host_disk_rereads_infra_sandboxes () =
             keeper = "alpha";
             backend = "docker";
             network_mode = Wire_infra.Net_none;
-            metrics_24h =
-              {
-                calls = 0;
-                failures = 0;
-                failure_unclassified = 0;
-                p50_ms = Observed.unreported;
-                p95_ms = Observed.unreported;
-                max_ms = Observed.unreported;
-                failure_classes =
-                  {
-                    dependency_unavailable = 0;
-                    runtime_failure = 0;
-                    policy_rejection = 0;
-                    workflow_rejection = 0;
-                    operator_cancelled = 0;
-                  };
-              };
+            metrics_24h = Tui_sandbox_fixture.idle;
           };
     }
   in

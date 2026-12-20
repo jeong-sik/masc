@@ -476,10 +476,12 @@ let sample_candle_ledger : Wire_work.candle_ledger =
   }
 
 let sample_metrics_24h : Wire_infra.tool_metrics_24h =
+  Wire_infra.Tools_measured
   {
+    coverage = All_recorded;
     calls = 148;
     failures = 5;
-    failure_unclassified = 0;
+    deferred = 0;
     p50_ms = Observed.known ~observed_at:now_mono 18.4;
     p95_ms = Observed.known ~observed_at:now_mono 94.2;
     max_ms = Observed.known ~observed_at:now_mono 410.0;
@@ -489,6 +491,7 @@ let sample_metrics_24h : Wire_infra.tool_metrics_24h =
         runtime_failure = 1;
         policy_rejection = 1;
         workflow_rejection = 1;
+        unclassified = 0;
         operator_cancelled = 0;
       };
   }

@@ -300,8 +300,30 @@ let report_cli quiet () =
     Alcotest.(check string) "stored choice" "queue" (issue |> member "recorded" |> to_string);
     Alcotest.(check bool) "not met" false (summary |> member "met" |> to_bool))
 
+let station_packets () =
+  let ic = Unix.open_process_args_in "python3" [| "python3"; "-I"; "-B"; "radio_clock_packets.py" |] in
+  let raw = In_channel.input_all ic in
+  (match Unix.close_process_in ic with
+   | Unix.WEXITED 0 -> ()
+   | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> Alcotest.fail "station writer failed");
+  let result = read_report raw in
+  let open Report in
+  let check key expected =
+    Alcotest.(check int) "station packets" expected (count result.counts key)
+  in
+  check Unreadable 0;
+  check Drift 0;
+  check Matched 2;
+  check Explained 1;
+  check Unexplained 1;
+  check (Unanswered Late) 1;
+  Alcotest.(check (list int)) "equal length is not an overrun" [ 4 ] (List.map fst result.issues);
+  Alcotest.(check bool) "only the first song exceeded the minute" true
+    (List.assoc Free_timed_minute result.reasons = Some { hits = 1; first_line = 3 })
+
 let cases quiet =
-  [ Alcotest.test_case "contrary evidence keeps its discrepancy" `Quick (contrary_evidence quiet);
+  [ Alcotest.test_case "replay the actual station encoder" `Quick station_packets;
+    Alcotest.test_case "contrary evidence keeps its discrepancy" `Quick (contrary_evidence quiet);
     Alcotest.test_case "the report command verifies every answer" `Quick (report_cli quiet);
     Alcotest.test_case "only answer spans count per channel" `Quick (coverage quiet);
     Alcotest.test_case "replay before counting a recorded choice" `Quick (replay_before_counting quiet);

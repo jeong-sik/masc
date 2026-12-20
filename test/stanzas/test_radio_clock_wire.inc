@@ -5,5 +5,5 @@
 (test
  (name test_radio_clock_wire)
  (modules test_radio_clock_wire radio_clock_log_cases)
- (deps ../bin/masc_radio_decide.exe ../addons/radio/clock_model.py)
+ (deps ../bin/masc_radio_decide.exe ../addons/radio/clock_model.py radio_clock_packets.py)
  (libraries alcotest unix yojson masc.radio_clock_wire masc.radio_clock_laws masc.radio_clock_report))

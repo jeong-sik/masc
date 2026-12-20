@@ -11,14 +11,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from dataclasses import dataclass
-import json
 import logging
 import os
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO
 
-from clock_decider import Decider, Unanswered
-from clock_model import Action, Deadline, Refusal, Request, World
+from clock_decider import Decider
+from clock_model import Action, Deadline, Observation, Refusal, Request, Start, Unanswered, World, log_line
 from clock_state import playing, taken, world
 from programme_music import MusicKind
 
@@ -32,8 +31,7 @@ LOG_NAME = "clock-shadow.jsonl"
 
 @dataclass(frozen=True, slots=True)
 class Asked:
-    served: int
-    world: World
+    request: Request
     asked_ahead: bool
     bound: Deadline
     before: dict | None
@@ -42,15 +40,8 @@ class Asked:
     answer: asyncio.Task[Action | Refusal | Unanswered]
 
 
-def _model(answer: Action | Refusal | Unanswered) -> str | dict[str, str]:
-    if isinstance(answer, Refusal):
-        return {"refused": answer.reason}
-    if isinstance(answer, Unanswered):
-        return {"unanswered": answer.value}
-    return answer.value
-
-
-type Choice = tuple[Action, Action | Refusal | Unanswered, dict[str, object] | None]
+type Evidence = tuple[int, Observation, dict[str, object], bool]
+type Change = tuple[Action, Action | Refusal | Unanswered, Evidence | None]
 
 
 def _deadline_key(world: World, bound: Deadline, choice: Action) -> bool:
@@ -95,7 +86,7 @@ class ClockShadow:
         self.path = state_dir / LOG_NAME
         self._file: BinaryIO | None = None
         # The last line written per channel: a pair of choices or an error.
-        self._last: dict[str, Choice | str] = {}
+        self._last: dict[str, Change | str] = {}
         # The first failure per channel during an outage of the shared log.
         self._gaps: dict[str, tuple[str, dict[str, object]]] = {}
         self._after: dict[str, str | None] = {}
@@ -106,7 +97,7 @@ class ClockShadow:
         self._records: set[asyncio.Task[None]] = set()
 
     def _write(self, line: dict[str, object]) -> None:
-        encoded = (json.dumps(line, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+        encoded = log_line(line)
         output = self._file
         try:
             if output is None:
@@ -182,7 +173,7 @@ class ClockShadow:
             reading = world(air, ch, st, now, ended, kept)
             request = Request(reading.served, reading.world)
             self._asked[ch.id] = Asked(
-                reading.served, reading.world, reading.asked_ahead, reading.bound,
+                request, reading.asked_ahead, reading.bound,
                 reading.before, reading.queued,
                 asyncio.create_task(self.decider.ask(request, st.decide_timeout_seconds)))
         except Exception as exc:  # noqa: BLE001
@@ -198,36 +189,35 @@ class ClockShadow:
             if asked is None:
                 return
             python, started = taken(air, asked.before, current, now, asked.queued)
-            line: dict[str, object] = {"served": asked.served, "bound": asked.bound.value, "python": python.value}
+            item = None
             if started is not None:
                 assert current is not None
-                line["started"] = {"id": current["id"], "kind": current["kind"], "title": current["title"],
-                                   "air": started.air.value, "station": started.station}
-            if asked.before is not None and python is not Action.CONTINUE:
-                line["cut"] = asked.before["id"]
-            if asked.asked_ahead:
-                line["asked_ahead"] = True
+                item = Start(current["id"], current["kind"], current["title"], started.air, started.station)
+            cut = asked.before["id"] if asked.before is not None and python is not Action.CONTINUE else None
+            observation = Observation(python, asked.bound, item, cut, asked.asked_ahead)
         except Exception as exc:  # noqa: BLE001
             self._error(now, channel, "record", exc)
             return
-        task = asyncio.create_task(self._record(channel, asked, python, line, now))
+        task = asyncio.create_task(self._record(channel, asked, observation, now))
         self._records.add(task)
         task.add_done_callback(self._records.discard)
 
-    async def _record(self, channel: str, asked: Asked, python: Action, line: dict[str, object], now: float) -> None:
+    async def _record(self, channel: str, asked: Asked, observation: Observation, now: float) -> None:
         try:
             model = await asked.answer
             self._flush_gaps()
             # Retain the countdown only where a change can alter §6.1's verdict.
             evidence = None
-            if model is not python:
-                state = asked.world.as_json()
+            request = asked.request
+            if model is not observation.choice:
+                state = request.world.as_json()
                 del state["left"]
-                evidence = {**line, "world": state, "crosses": _deadline_key(asked.world, asked.bound, python)}
-            key = (python, model, evidence)
+                evidence = (request.served, observation, state,
+                            _deadline_key(request.world, observation.bound, observation.choice))
+            key = (observation.choice, model, evidence)
             if self._last.get(channel) == key:
                 return
-            self._write({**line, "at": now, "channel": channel, "world": asked.world.as_json(), "model": _model(model)})
+            self._write(observation.record(request, model, at=now, channel=channel))
             self._last[channel] = key
         except Exception as exc:  # noqa: BLE001
             self._error(now, channel, "record", exc)

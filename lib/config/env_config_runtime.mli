@@ -269,7 +269,7 @@ module Shutdown : sig
 
   val cleanup_timeout_sec : unit -> float
   (** [shutdown.cleanup_timeout_sec]: timeout for shutdown cleanup hooks,
-      strictly positive. *)
+      non-negative. *)
 
   val force_timeout_sec_env : string
   val force_timeout_sec_toml_key : string

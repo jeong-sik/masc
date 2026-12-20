@@ -1677,7 +1677,7 @@ let all =
       ~category:Shutdown
       "Delay between the SSE shutdown notice and the cleanup hooks (seconds)"
   ; shipped_setting
-      ~range:(float_above 0.0)
+      ~range:(float_range ~min:0.0 ())
       ~effective:
         (Reader (fun () -> display_file_float (Env_config_runtime.Shutdown.cleanup_timeout_sec ())))
       ~env_name:Env_config_runtime.Shutdown.cleanup_timeout_sec_env

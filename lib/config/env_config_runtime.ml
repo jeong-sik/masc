@@ -521,7 +521,9 @@ module Shutdown = struct
   let cleanup_timeout_sec_toml_key = "shutdown.cleanup_timeout_sec"
 
   let cleanup_timeout_sec () =
-    positive_float ~env_name:cleanup_timeout_sec_env ~toml_key:cleanup_timeout_sec_toml_key
+    get_float_nonneg
+      ~default:(Shipped_runtime_toml.float cleanup_timeout_sec_toml_key)
+      cleanup_timeout_sec_env
   ;;
 
   let force_timeout_sec_env = "MASC_SHUTDOWN_FORCE_TIMEOUT"

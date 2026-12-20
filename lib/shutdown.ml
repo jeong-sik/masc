@@ -77,7 +77,7 @@ let config_from_env_result () =
   in
   let open Result.Syntax in
   let* notify_delay_s = get_duration Notify_delay ~positive:false in
-  let* cleanup_timeout_s = get_duration Cleanup_timeout ~positive:true in
+  let* cleanup_timeout_s = get_duration Cleanup_timeout ~positive:false in
   let* force_timeout_s = get_duration Force_timeout ~positive:true in
   Ok { notify_delay_s; cleanup_timeout_s; force_timeout_s }
 

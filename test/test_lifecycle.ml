@@ -146,6 +146,24 @@ let () = test "shutdown config rejects malformed present values" (fun () ->
       assert (waited_pid = child_pid);
       assert (status = Unix.WEXITED 0))
 
+let () = test "shutdown config accepts zero cleanup timeout" (fun () ->
+  match Unix.fork () with
+  | 0 ->
+      Unix.putenv "MASC_SHUTDOWN_NOTIFY_DELAY" "0.2";
+      Unix.putenv "MASC_SHUTDOWN_CLEANUP_TIMEOUT" "0";
+      Unix.putenv "MASC_SHUTDOWN_FORCE_TIMEOUT" "10";
+      (match Shutdown.config_from_env_result () with
+       | Ok cfg
+         when Float.equal cfg.Shutdown.notify_delay_s 0.2
+              && Float.equal cfg.Shutdown.cleanup_timeout_s 0.0
+              && Float.equal cfg.Shutdown.force_timeout_s 10.0 ->
+           Unix._exit 0
+       | _ -> Unix._exit 27)
+  | child_pid ->
+      let waited_pid, status = waitpid_no_intr child_pid in
+      assert (waited_pid = child_pid);
+      assert (status = Unix.WEXITED 0))
+
 let () = test "watchdog start failure terminates fail-closed" (fun () ->
   match Unix.fork () with
   | 0 ->

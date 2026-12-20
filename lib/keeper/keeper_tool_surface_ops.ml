@@ -60,38 +60,8 @@ let empty_json_cache () =
   ; entries = Cache_map.empty
   }
 let keeper_list_cache = Atomic.make (empty_json_cache ())
-let cache_ttl_seconds env_var ~default =
-  match Env_config_core.raw_value_opt env_var with
-  | None -> default
-  | Some raw ->
-      let trimmed = String.trim raw in
-      let emit_failure reason =
-        Otel_metric_store.inc_counter
-          Otel_metric_store.metric_tool_keeper_cache_ttl_parse_failures
-          ~labels:[ ("env_var", env_var); ("reason", reason) ]
-          ();
-        Log.Keeper.warn
-          "cache_ttl_seconds: %s=%S parse failure (%s); using default %.3fs"
-          env_var trimmed reason default
-      in
-      (match Parse_outcome.parse_safe Float.of_string trimmed with
-       | Ok value when Stdlib.Float.compare value 0.0 >= 0 -> value
-       | Ok _ ->
-           emit_failure "negative_or_nan";
-           default
-       | Error (`Json_parse_error _) ->
-           (* Float.of_string never raises Yojson errors; defensive arm. *)
-           emit_failure "invalid_float";
-           default
-       | Error (`Other _) ->
-           emit_failure "invalid_float";
-           default)
 let keeper_list_cache_ttl_s () =
-  cache_ttl_seconds
-    Env_config_runtime_services.Operator.keeper_list_cache_ttl_env
-    ~default:
-      (Shipped_runtime_toml.float
-         Env_config_runtime_services.Operator.keeper_list_cache_ttl_toml_key)
+  Env_config_runtime_services.Operator.keeper_list_cache_ttl_sec ()
 let invalidate_json_cache cache_ref =
   Atomic.set cache_ref (empty_json_cache ())
 let invalidate_keeper_list_cache () = invalidate_json_cache keeper_list_cache

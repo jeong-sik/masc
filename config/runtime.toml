@@ -536,7 +536,7 @@ sse_grace_period_sec = 3600.0
 # Seconds between the SSE shutdown notice and running cleanup hooks, at least
 # 0. MASC_SHUTDOWN_NOTIFY_DELAY in the environment comes first.
 notify_delay_sec = 0.2
-# Seconds allowed for shutdown cleanup hooks, above 0.
+# Seconds allowed for shutdown cleanup hooks, at least 0.
 # MASC_SHUTDOWN_CLEANUP_TIMEOUT in the environment comes first.
 cleanup_timeout_sec = 3.0
 # Total seconds before forced process exit during shutdown, above 0.

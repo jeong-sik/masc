@@ -1,11 +1,5 @@
-(** See .mli for contract.
-
-    The current Docker invocation mirrors the hardened-Execute sandbox in
-    [keeper_tool_command_runtime.ml] (read-only rootfs, no caps, no network) with the
-    playground mounted read-only and the default read program reduced to a
-    single [cat]. The argv assembly is duplicated rather than shared so a
-    future surgical change to either path does not need to wade through the
-    other's flags. *)
+(** Read and search use the same exit contract on guest and endpoint lanes.
+    The one-shot Docker container mounts the playground read-only. *)
 
 open Keeper_meta_contract
 open Keeper_types_profile
@@ -150,31 +144,40 @@ let container_name_of meta =
        ; started_ms = int_of_float (Unix.gettimeofday () *. 1000.0)
        })
 
-(* A program that exits with an accepted code of 2 or more says why on stderr:
-   rg exits 2 after an error and prints it there. The docker lane returns both
-   streams in one string, so a Grep failure there carries rg's message. This
-   lane returns the two apart, and an accepted exit used to keep stdout alone,
-   so a Grep on a missing path came back as exit 2 with nothing else. The error
-   text goes first so a cut at [max_bytes] keeps it. Exit 0 and exit 1 keep
-   stdout alone: for rg they mean a match and no match, stdout holds the result
-   lines, and a warning on stderr must not join them. *)
-let error_text_then_stdout ~stderr ~stdout =
-  if String.ends_with ~suffix:"\n" stderr
-  then stderr ^ stdout
-  else stderr ^ "\n" ^ stdout
-;;
+type exit_payload = Stdout | Diagnostic | Status_only
+type exits = (int * exit_payload) list
+type capture = Text of int | Bytes of { stdout_limit : int option }
 
-(* One runner, two ways of getting the endpoint. A turn hands in the lane's
-   [endpoint], which may start the guest it owns; a caller with no turn hands
-   in [attached_guest_endpoint], which cannot. Path translation and status
-   handling are the same either way, so they live here once. *)
-(* The read backend's translation of a [run_outcome] into a read result.
-   [Transport_failed] is always an error -- this is what stops a down lane
-   from reading as an empty [Ok] on the Grep lane, whose [ok_exit_codes]
-   accepts exit 1. Exit 0 and 1 return stdout alone; an accepted exit of 2 or
-   more returns stderr, then stdout. Pure and exported so the distinction is
-   tested directly (test_keeper_sandbox_read_backend, the differential test). *)
-let classify_read_outcome_with_limit ~lane ~endpoint_name ~ok_exit_codes ~max_bytes outcome =
+let default_exits = [ 0, Stdout ]
+
+let selected_output ~(exits : exits) = function
+  | Unix.WEXITED code -> List.assoc_opt code exits
+  | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> None
+
+let take limit bytes =
+  if String.length bytes <= limit then bytes else String.sub bytes 0 limit
+
+(* Never concatenate two full previews to keep just the beginning of the
+   error. The caller decides which exits actually need a diagnostic. *)
+let diagnostic ~limit ~stdout ~stderr =
+  if String.equal stderr "" then take limit stdout
+  else if String.length stderr >= limit then take limit stderr
+  else
+    let separator = if String.ends_with ~suffix:"\n" stderr then "" else "\n" in
+    let remaining = limit - String.length stderr - String.length separator in
+    String.concat "" [ stderr; separator; take remaining stdout ]
+
+let payload ~capture ~stdout ~stderr output =
+  match capture, output with
+  | _, Status_only -> Ok ""
+  | Text limit, Stdout -> Ok (take limit stdout)
+  | Text limit, Diagnostic -> Ok (diagnostic ~limit ~stdout ~stderr)
+  | Bytes { stdout_limit }, (Stdout | Diagnostic) ->
+    if Option.exists (fun limit -> String.length stdout > limit) stdout_limit then
+      Error (Process_output_capture.stdout_error_message Stdout_limit_exceeded)
+    else Ok stdout
+
+let classify_endpoint ~lane ~endpoint_name ~exits ~capture outcome =
   match (outcome : Masc_exec.Sandbox_target.run_outcome) with
   | Transport_failed { reason; stderr; _ } ->
     Error
@@ -182,49 +185,34 @@ let classify_read_outcome_with_limit ~lane ~endpoint_name ~ok_exit_codes ~max_by
          "%s_read_transport_failed: endpoint=%s reason=%s stderr=%s"
          lane endpoint_name reason (Exec_policy.truncate_for_log stderr))
   | Ran { status; stdout; stderr; output_files = _ } ->
-    (match status with
-     | Unix.WEXITED code
-       when List.exists (fun allowed -> allowed = code) ok_exit_codes ->
-       let output =
-         match max_bytes with
-         | None -> stdout
-         | Some limit ->
-           let text =
-             if code <= 1 || String.equal stderr ""
-             then stdout
-             else error_text_then_stdout ~stderr ~stdout
-           in
-           if String.length text > limit then String.sub text 0 limit else text
-       in
-       Ok (status, output)
-     | Unix.WEXITED code ->
-       Error
-         (Printf.sprintf
-            "%s_read_failed: endpoint=%s exit=%d stderr=%s"
-            lane endpoint_name code (Exec_policy.truncate_for_log stderr))
-     | Unix.WSIGNALED signal ->
-       Error
-         (Printf.sprintf
-            "%s_read_signaled: endpoint=%s signal=%d stderr=%s"
-            lane endpoint_name signal (Exec_policy.truncate_for_log stderr))
-     | Unix.WSTOPPED signal ->
-       Error
-         (Printf.sprintf
-            "%s_read_stopped: endpoint=%s signal=%d"
-            lane endpoint_name signal))
+    match selected_output ~exits status with
+    | Some output ->
+      Result.map (fun body -> status, body) (payload ~capture ~stdout ~stderr output)
+    | None ->
+      match status with
+      | Unix.WEXITED code ->
+        Error (Printf.sprintf "%s_read_failed: endpoint=%s exit=%d stderr=%s"
+          lane endpoint_name code (Exec_policy.truncate_for_log stderr))
+      | Unix.WSIGNALED signal ->
+        Error (Printf.sprintf "%s_read_signaled: endpoint=%s signal=%d stderr=%s"
+          lane endpoint_name signal (Exec_policy.truncate_for_log stderr))
+      | Unix.WSTOPPED signal ->
+        Error (Printf.sprintf "%s_read_stopped: endpoint=%s signal=%d"
+          lane endpoint_name signal)
 ;;
 
-let classify_read_outcome ~lane ~endpoint_name ~ok_exit_codes ~max_bytes outcome =
-  classify_read_outcome_with_limit ~lane ~endpoint_name ~ok_exit_codes ~max_bytes:(Some max_bytes) outcome
+let classify_read_outcome ~lane ~endpoint_name ~exits ~max_bytes outcome =
+  if max_bytes < 0 then Error "negative read byte limit"
+  else classify_endpoint ~lane ~endpoint_name ~exits ~capture:(Text max_bytes) outcome
 ;;
 
 let run_endpoint_command_with_status
     ~acquire_endpoint
-    ?(ok_exit_codes = [ 0 ])
+    ~exits
     ~(config : Workspace.config)
     ~(meta : keeper_meta)
     ~command_argv
-    ~max_bytes
+    ~capture
     ~timeout_sec
     ()
   =
@@ -239,7 +227,11 @@ let run_endpoint_command_with_status
       host_root
     |> Result.map_error Keeper_remote_path.jail_refusal_to_string
   in
-  let stdout_mode = match max_bytes with None -> Keeper_sandbox_remote.Binary_bytes | Some _ -> Keeper_sandbox_remote.Text_capture in
+  let stdout_mode =
+    match capture with
+    | Bytes _ -> Keeper_sandbox_remote.Binary_bytes
+    | Text _ -> Keeper_sandbox_remote.Text_capture
+  in
   let runner = Keeper_sandbox_remote.runner ~stdout_mode ~timeout_sec endpoint in
   let outcome =
     runner ~on_stdout_chunk:None ~on_stderr_chunk:None ~stdin_content:None
@@ -249,7 +241,7 @@ let run_endpoint_command_with_status
     Keeper_sandbox_remote.lane_prefix (Keeper_sandbox_remote.transport endpoint)
   in
   let endpoint_name = Keeper_sandbox_remote.name endpoint in
-  classify_read_outcome_with_limit ~lane ~endpoint_name ~ok_exit_codes ~max_bytes outcome
+  classify_endpoint ~lane ~endpoint_name ~exits ~capture outcome
 ;;
 
 type read_dispatch =
@@ -319,19 +311,69 @@ let resolve_read_dispatch ~turn_sandbox_factory ~(meta : keeper_meta) ~cwd =
         | Remote_ssh -> Ok Remote_dispatch))
 ;;
 
-let run_command_with_capture ?read_authority ?turn_sandbox_factory
-    ?(ok_exit_codes = [ 0 ])
+(* Docker launch policy is independent of result selection. Reusable and
+   one-shot containers both run with the sandbox environment and split pipes. *)
+let run_docker ~base_path ~exits ~head_program ~timeout_sec ~capture request launch =
+  let open Result.Syntax in
+  let module Guest = Keeper_sandbox_read_docker in
+  let* argv = launch ~command_argv:(Guest.argv request) in
+  let run = Keeper_turn_sandbox_runtime_run_argv.run_argv_with_status_split in
+  let status, stdout, stderr =
+    match capture with
+    | Text _ ->
+      let status, stdout, stderr = run ~timeout_sec argv in
+      status, Ok stdout, stderr
+    | Bytes { stdout_limit } ->
+      let capture_dir = Common.masc_dir_from_base_path ~base_path in
+      let (status, _, stderr), stdout =
+        Process_output_capture.with_stdout_bytes ?stdout_limit ~capture_dir
+          (fun output_capture -> run ~output_capture ~timeout_sec argv)
+      in
+      status, stdout, stderr
+  in
+  let* status, stderr =
+    Guest.observe request ~status ~stderr
+    |> Result.map_error (fun detail ->
+      Printf.sprintf "docker_%s_read_transport_failed: %s" head_program detail)
+  in
+  match selected_output ~exits status, stdout with
+  | Some Status_only, _ -> Ok (status, "")
+  | _, Error reason ->
+    Error (Printf.sprintf "docker_%s_failed: status=%s stdout capture: %s"
+      head_program (Process_exit_text.label status) (Process_output_capture.stdout_error_message reason))
+  | Some ((Stdout | Diagnostic) as output), Ok stdout ->
+    Result.map (fun body -> status, body) (payload ~capture ~stdout ~stderr output)
+  | None, Ok stdout ->
+    let output : Keeper_sandbox_exec_failure.docker_output =
+      match capture with
+      | Text _ -> Read_text (Keeper_turn_sandbox_runtime_run_argv.output_for_status ~stdout ~stderr)
+      | Bytes _ -> Read_bytes stdout
+    in
+    Error (Keeper_sandbox_exec_failure.docker_exec_error ~head_program ~status ~output)
+
+let run_captured ?read_authority ?turn_sandbox_factory
+    ~exits
     ~config ~(meta : keeper_meta)
-    ~(command_argv : string list) ~(max_bytes : int option)
+    ~(command_argv : string list) ~capture
     ~(timeout_sec : float) () : (Unix.process_status * string, string) result =
-  if command_argv = [] then
-    Error "run_command_with_status: command_argv is empty"
-  else match read_authority with
+  let open Result.Syntax in
+  let* head_program =
+    match command_argv with
+    | [] -> Error "run_command_with_status: command_argv is empty"
+    | program :: _ -> Ok program
+  in
+  let* () = match capture with
+    | Text limit when limit < 0 -> Error "negative read byte limit"
+    | Text _ | Bytes _ -> Ok ()
+  in
+  let docker = run_docker ~base_path:config.Workspace.base_path
+      ~exits ~head_program ~timeout_sec ~capture in
+  match read_authority with
   | Some authority ->
     Keeper_sandbox_remote_lane.with_read_authority_endpoint ~timeout_sec authority ~config ~meta (fun endpoint ->
       run_endpoint_command_with_status
         ~acquire_endpoint:(fun ~cwd:_ -> Ok endpoint)
-        ~ok_exit_codes ~config ~meta ~command_argv ~max_bytes ~timeout_sec ())
+        ~exits ~config ~meta ~command_argv ~capture ~timeout_sec ())
   | None ->
     let cwd = host_playground_root ~config ~meta in
     match resolve_read_dispatch ~turn_sandbox_factory ~meta ~cwd with
@@ -341,7 +383,7 @@ let run_command_with_capture ?read_authority ?turn_sandbox_factory
         ~acquire_endpoint:(fun ~cwd ->
           Keeper_sandbox_remote_lane.endpoint ?turn_sandbox_factory
             ~access:Keeper_sandbox_remote.Read_only ~config ~meta ~cwd ())
-        ~ok_exit_codes ~config ~meta ~command_argv ~max_bytes ~timeout_sec ()
+        ~exits ~config ~meta ~command_argv ~capture ~timeout_sec ()
     | Ok Attached_guest ->
       (* Apple endpoint admission observes guest ownership and state before
          returning; other backends rely on exec. After an error, a separate
@@ -351,7 +393,7 @@ let run_command_with_capture ?read_authority ?turn_sandbox_factory
            ~acquire_endpoint:(fun ~cwd:_ ->
              Keeper_sandbox_remote_lane.attached_guest_endpoint ~timeout_sec
                ~access:Keeper_sandbox_remote.Read_only ~config ~meta ())
-           ~ok_exit_codes ~config ~meta ~command_argv ~max_bytes ~timeout_sec ()
+           ~exits ~config ~meta ~command_argv ~capture ~timeout_sec ()
        with
        | Ok _ as ok -> ok
        | Error message ->
@@ -363,41 +405,18 @@ let run_command_with_capture ?read_authority ?turn_sandbox_factory
           | Some reason -> Error reason
           | None -> Error message))
     | Ok (Turn_runtime { runtime; _ }) ->
-      (match max_bytes with
-       | Some max_bytes -> Keeper_turn_sandbox_runtime.run_command_with_status
-           ~ok_exit_codes runtime ~timeout_sec ~cwd ~command_argv ~max_bytes ()
-       | None ->
-         let capture_dir = Keeper_execute_output_files.capture_directory ~base_path:config.base_path in
-         (match Keeper_turn_sandbox_runtime.run_exec_with_output_files
-             ~capture_dir ~timeout_sec runtime ~cwd ~command_argv with
-          | Error detail -> Error detail
-          | Ok (status, _, _, Some files) ->
-            (match status, files.stdout with
-             | Unix.WEXITED code, _
-               when code <> 0 && List.exists (fun ok -> ok = code) ok_exit_codes ->
-               (* A caller-declared non-zero exit (e.g. a read sentinel) is a
-                  classified outcome, not a capture fault; it carries no
-                  payload. *)
-               Ok (status, "")
-             | Unix.WEXITED 0, Process_output_capture.Complete_file {path; byte_length} ->
-               (match Fs_compat.load_owned_regular_file ~ownership_root:capture_dir path with
-                | Ok (Some bytes) when String.length bytes = byte_length -> Ok (status, bytes)
-                | Ok _ | Error _ -> Error "Frozen runtime binary capture is missing or changed")
-             | ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), Process_output_capture.Complete_file _)
-             | ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), Process_output_capture.Incomplete_file _)
-             | ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), Process_output_capture.Capture_failed _) ->
-               Error "Frozen runtime binary command failed or did not produce complete stdout")
-          | Ok (_, _, _, None) -> Error "Frozen runtime has no authoritative binary output capture"))
+      let* request = Keeper_sandbox_read_docker.prepare ~exits command_argv in
+      docker request (fun ~command_argv ->
+        Keeper_turn_sandbox_runtime.exec_argv ~validate_cached_container:true
+          ~timeout_sec runtime ~cwd ~command_argv)
     | Ok Docker_fallback ->
+      let* request = Keeper_sandbox_read_docker.prepare ~exits command_argv in
       match
         Keeper_sandbox_image_resolver.for_keeper ~base_path:config.Workspace.base_path meta
       with
       | Error error -> Error (Keeper_turn_sandbox_runtime.image_unresolved_message error)
       | Ok pinned ->
         let image = pinned.Keeper_sandbox_image_catalog.reference in
-        let head_program =
-          match command_argv with prog :: _ -> prog | [] -> "?"
-        in
         match
           Keeper_sandbox_runtime.ensure_keeper_sandbox_image_present_with_class
             ~image ~timeout_sec
@@ -427,80 +446,28 @@ let run_command_with_capture ?read_authority ?turn_sandbox_factory
           with
           | Error err -> Error ("docker_read_failed: secret_projection: " ^ err)
           | Ok secret_projection ->
-          let argv =
-            build_docker_argv
-              ~image
-              ~container_name
-              ~base_path:config.base_path
-              ~host_root
-              ~croot
-              ~uid
-              ~gid
-              ~seccomp_args
-              ~secret_args:secret_projection.docker_args
-              ~command_argv
-          in
-          let captured =
-            Eio_guard.protect
-              ~finally:secret_projection.cleanup
-              (fun () ->
-                 Fd_accountant.observe ~kind:Fd_accountant.Docker_spawn (fun () ->
-                   match max_bytes with
-                   | Some _ -> Ok (Process_eio.run_argv_with_status
-                       ~env:(Env_keeper_scrub.filter_environment (Unix.environment ()))
-                       ~cwd:(Config_dir_resolver.current_working_dir ()) ~timeout_sec argv)
-                   | None ->
-                     let capture_dir = Keeper_execute_output_files.capture_directory ~base_path:config.base_path in
-                     let ((status, _, _), files) = Process_output_capture.with_capture ~capture_dir
-                         (fun output_capture -> Process_eio.run_argv_with_status_split_streaming
-                           ~output_capture ~on_stdout_chunk:(fun _ -> ()) ~on_stderr_chunk:(fun _ -> ())
-                           ~env:(Env_keeper_scrub.filter_environment (Unix.environment ()))
-                           ~cwd:(Config_dir_resolver.current_working_dir ()) ~timeout_sec argv) in
-                     match files.stdout with
-                     | Process_output_capture.Complete_file {path; byte_length} ->
-                       (match Fs_compat.load_owned_regular_file ~ownership_root:capture_dir path with
-                        | Ok (Some bytes) when String.length bytes = byte_length ->
-                          Unix.unlink path;
-                          (match files.stderr with
-                           | Process_output_capture.Complete_file {path; _} -> Unix.unlink path
-                           | Process_output_capture.Incomplete_file _ | Process_output_capture.Capture_failed _ -> ());
-                          Ok (status, bytes)
-                        | Ok _ -> Error "Complete binary capture changed or disappeared"
-                        | Error _ -> Error "Complete binary capture could not be read with ownership")
-                     | Process_output_capture.Incomplete_file _ -> Error "Binary stdout did not reach authoritative EOF"
-                     | Process_output_capture.Capture_failed {message; _} -> Error message))
-          in
-          let open Result.Syntax in
-          let* st, out = captured in
-          (match st with
-           | Unix.WEXITED code
-             when List.exists (fun ok_code -> ok_code = code) ok_exit_codes ->
-             let body =
-               match max_bytes with
-               | Some limit when String.length out > limit -> String.sub out 0 limit
-               | Some _ | None -> out
-             in
-             Ok (st, body)
-           | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
-             let output : Keeper_sandbox_exec_failure.docker_output =
-               match max_bytes with Some _ -> Read_text out | None -> Read_bytes out in
-             Error (Keeper_sandbox_exec_failure.docker_exec_error
-                      ~head_program ~status:st ~output))
+          Eio_guard.protect ~finally:secret_projection.cleanup (fun () ->
+            docker request (fun ~command_argv ->
+              Ok (build_docker_argv ~image ~container_name ~base_path:config.base_path
+                ~host_root ~croot ~uid ~gid ~seccomp_args
+                ~secret_args:secret_projection.docker_args ~command_argv)))
 
-let run_command_with_status ?read_authority ?turn_sandbox_factory ?(ok_exit_codes=[0])
+let run_command_bytes ?read_authority ?turn_sandbox_factory ?(ok_exit_codes = [ 0 ])
+    ~config ~meta ~command_argv ~timeout_sec () =
+  let exits = List.map (fun code -> code, Stdout) ok_exit_codes in
+  run_captured ?read_authority ?turn_sandbox_factory ~exits ~config ~meta
+    ~command_argv ~capture:(Bytes { stdout_limit = None }) ~timeout_sec ()
+
+let run_command_with_status ?read_authority ?turn_sandbox_factory ?(exits = default_exits)
     ~config ~meta ~command_argv ~max_bytes ~timeout_sec () =
-  run_command_with_capture ?read_authority ?turn_sandbox_factory ~ok_exit_codes ~config ~meta
-    ~command_argv ~max_bytes:(Some max_bytes) ~timeout_sec ()
+  run_captured ?read_authority ?turn_sandbox_factory ~exits ~config ~meta
+    ~command_argv ~capture:(Text max_bytes) ~timeout_sec ()
 
-let run_command ?read_authority ?turn_sandbox_factory ?(ok_exit_codes = [ 0 ]) ~config ~meta
+let run_command ?read_authority ?turn_sandbox_factory ?exits ~config ~meta
     ~command_argv ~max_bytes ~timeout_sec () =
-  match
-    run_command_with_status ?read_authority ?turn_sandbox_factory
-      ~ok_exit_codes ~config ~meta
-      ~command_argv ~max_bytes ~timeout_sec ()
-  with
-  | Error _ as err -> err
-  | Ok (_st, out) -> Ok out
+  run_command_with_status ?read_authority ?turn_sandbox_factory
+    ?exits ~config ~meta ~command_argv ~max_bytes ~timeout_sec ()
+  |> Result.map snd
 
 type read_error =
   | Missing_file of string
@@ -572,6 +539,7 @@ let confined_open_refusal_of_exit code =
   List.find_opt (fun refusal -> confined_open_exit refusal = code) confined_open_refusals
 
 let confined_open_exits = List.map confined_open_exit confined_open_refusals
+let confined_exits = (0, Stdout) :: List.map (fun code -> code, Status_only) confined_open_exits
 
 (* [$1] is the root as configured, [$2] the path. A root of [/] admits every
    file; any other root admits itself and what lies below it. [cd -P] and
@@ -647,24 +615,29 @@ let read_error_of_refusal ~profile_label ~visible_path = function
           must name its resolved directory)"
          profile_label visible_path)
 
-(* One run of a confined read, classified. [capture] picks text ([Some n])
-   or exact bytes ([None]). *)
+(* The request that selects the guest reader also owns the capture policy. *)
 let run_confined_read ?read_authority ?turn_sandbox_factory ~config ~(meta : keeper_meta)
-    ~confined ~read ~capture ~timeout_sec () =
+    ~confined ~read ~timeout_sec () =
+  let capture =
+    match read with
+    | Line_window { max_bytes; _ } -> Text max_bytes
+    | Byte_prefix { max_bytes } -> Bytes { stdout_limit = Some max_bytes }
+    | Whole_file -> Bytes { stdout_limit = None }
+  in
   let profile_label = Keeper_types_profile.sandbox_profile_to_string meta.sandbox_profile in
   match
-    run_command_with_capture ?read_authority ?turn_sandbox_factory
-      ~ok_exit_codes:(0 :: confined_open_exits)
+    run_captured ?read_authority ?turn_sandbox_factory
+      ~exits:confined_exits
       ~config ~meta
       ~command_argv:(confined_read_argv ~confined read)
-      ~max_bytes:capture ~timeout_sec ()
+      ~capture ~timeout_sec ()
   with
   | Error detail -> Error (Read_failed detail)
   | Ok (Unix.WEXITED 0, body) -> Ok body
   | Ok (Unix.WEXITED code, _) ->
     (match confined_open_refusal_of_exit code with
      | Some refusal -> Error (read_error_of_refusal ~profile_label ~visible_path:confined.path refusal)
-     (* [ok_exit_codes] admits only 0 and the refusal exits. *)
+     (* [confined_exits] admits only 0 and the refusal exits. *)
      | None ->
        Error
          (Read_failed
@@ -678,7 +651,8 @@ let run_confined_read ?read_authority ?turn_sandbox_factory ~config ~(meta : kee
 
 let read_file ?read_authority ?turn_sandbox_factory ?(start_line = 1) ~config ~(meta : keeper_meta)
     ~host_path ~(max_bytes : int) ~(timeout_sec : float) () : (string, read_error) result =
-  match confined_path_of_host_impl ~read_authority ~config ~meta ~host_path with
+  if max_bytes < 0 then Error (Read_failed "negative read byte limit")
+  else match confined_path_of_host_impl ~read_authority ~config ~meta ~host_path with
   | Error detail -> Error (Read_failed detail)
   | Ok confined ->
     let profile_label =
@@ -701,11 +675,10 @@ let read_file ?read_authority ?turn_sandbox_factory ?(start_line = 1) ~config ~(
          path returned head, then "(truncated N bytes)", then tail, cut to
          [max_bytes] -- which is not a prefix of anything.
 
-         Same shape, and same reason, as the bounded [od -N] chunk read in
-         Keeper_browser_upload. *)
+         The producer bounds binary prefixes in the same way. *)
       run_confined_read ?read_authority ?turn_sandbox_factory ~config ~meta
         ~confined ~read:(Line_window { start_line; max_bytes })
-        ~capture:(Some max_bytes) ~timeout_sec ()
+        ~timeout_sec ()
     in
     if
       Keeper_types_profile_sandbox.tree_location_of_profile meta.sandbox_profile
@@ -740,7 +713,7 @@ let read_complete_file ?read_authority ?turn_sandbox_factory ~config ~(meta : ke
   | Error _ as error -> error
   | Ok confined ->
     run_confined_read ?read_authority ?turn_sandbox_factory ~config ~meta
-      ~confined ~read:Whole_file ~capture:None ~timeout_sec ()
+      ~confined ~read:Whole_file ~timeout_sec ()
     |> Result.map_error read_error_to_string
 
 let read_raw_prefix ?read_authority ?turn_sandbox_factory ~config ~(meta : keeper_meta)
@@ -748,18 +721,10 @@ let read_raw_prefix ?read_authority ?turn_sandbox_factory ~config ~(meta : keepe
   if max_bytes <= 0 then
     Error (Read_failed "Raw prefix byte limit must be positive")
   else
-  (* Binary capture must retain exact bytes; limiting its text projection would
-     corrupt media. Bound the producing command instead ([head -c]) and
-     capture with [None] so remote stays on [Binary_bytes] and the runtimes
-     stay on their output-file capture. There is no host [Unix.stat]
-     pre-check: a docker host path may not exist on this host, and a
-     directory already maps to [Not_a_file] via [! -f], so the refusal exits
-     are the single classifier on every profile.
-
-     The frozen Turn_runtime binary capture honours [ok_exit_codes], so the
-     refusal exits classify there too. *)
+  (* The guest bounds production with head -c. Its open result classifies
+     the path even on a shared mount that is unavailable on this host. *)
   match confined_path_of_host_impl ~read_authority ~config ~meta ~host_path with
   | Error detail -> Error (Read_failed detail)
   | Ok confined ->
     run_confined_read ?read_authority ?turn_sandbox_factory ~config ~meta
-      ~confined ~read:(Byte_prefix { max_bytes }) ~capture:None ~timeout_sec ()
+      ~confined ~read:(Byte_prefix { max_bytes }) ~timeout_sec ()

@@ -263,8 +263,7 @@ let observe_kata_name ~env ~cwd ~base_path ~keeper_name ~network_mode ~timeout_s
     Fd_accountant.observe ~kind:Fd_accountant.Docker_spawn (fun () ->
       Keeper_microvm_cli_output.read_with_environment ~timeout_sec
         ~stdout_limit:Common.max_process_capture_head_bytes
-        ~stderr_limit:Common.max_process_capture_tail_bytes ~env ~cwd ~argv ()
-      |> Result.map (fun (status, stdout, _) -> status, stdout)
+        ~env ~cwd ~argv ()
       |> Result.map_error (fun _ -> ())) in
   observe_kata_name_with ~run ~env ~cwd ~base_path ~keeper_name ~network_mode ~timeout_sec
 ;;

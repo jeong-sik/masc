@@ -400,12 +400,11 @@ let search_with ~(run : run) ~root ~dir ~pattern ~ignore_case ~max_matches ~max_
 let lane_run ~config ~meta ~timeout_sec : run =
   fun argv ->
   match
-    Keeper_sandbox_read_backend.run_command_with_capture
+    Keeper_sandbox_read_backend.run_command_bytes
       ~ok_exit_codes:(0 :: List.map exit_of_refusal refusals)
       ~config
       ~meta
       ~command_argv:argv
-      ~max_bytes:None
       ~timeout_sec
       ()
   with

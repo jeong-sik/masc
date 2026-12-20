@@ -131,10 +131,10 @@ let setup_config ?(base = temp_dir ()) name =
   in
   base, config, meta
 
-let with_fake_docker script f =
+let with_fake_docker ?(guest = false) script f =
   let dir = temp_dir () in
   let docker_path = Filename.concat dir "docker" in
-  write_file docker_path script;
+  write_file docker_path (if guest then Sandbox_read_fixture.guest_payload script else script);
   Unix.chmod docker_path 0o755;
   let path =
     match Sys.getenv_opt "PATH" with
@@ -939,6 +939,7 @@ if [ \"$1\" = \"image\" ] && [ \"$2\" = \"inspect\" ] && [ \"$3\" = \"alpine:tes
 fi\n\
 if [ \"$1\" = \"run\" ]; then\n\
   printf 'no matches\\n'\n\
+  printf 'warning\\n' >&2\n\
   exit 1\n\
 fi\n\
 printf 'unexpected docker invocation\\n' >&2\n\
@@ -1093,6 +1094,24 @@ case \"$1\" in\n\
     ;;\n\
   exec)\n\
     case \"$*\" in\n\
+      *missing-binary*) exit 3 ;;\n\
+      *not-file-binary*) exit 4 ;;\n\
+      *outside-binary*) exit 6 ;;\n\
+      *root-moved-binary*) exit 8 ;;\n\
+      *failed-search*) printf 'partial'; exit 11 ;;\n\
+      *matched-with-warning*) printf 'path:1:line\\n'; printf 'warning\\n' >&2; exit 0 ;;\n\
+      *no-match-warning*) printf 'warning\\n' >&2; exit 1 ;;\n\
+      *partial-search*) printf 'path:1:line\\n'; printf 'cannot search' >&2; exit 2 ;;\n\
+      *binary-status*)\n\
+        printf '\\377PNG'\n\
+        printf 'partial\\n' >&2\n\
+        exit 9\n\
+        ;;\n\
+      *binary-body*)\n\
+        printf '\\377PNG'\n\
+        printf 'warning\\n' >&2\n\
+        exit 0\n\
+        ;;\n\
       *stderr-only*)\n\
         printf 'only stderr\\n' >&2\n\
         exit 7\n\
@@ -2864,14 +2883,14 @@ let test_run_command_nonzero_exit_errors_by_default () =
          loop 0)
 
 let test_run_command_allows_configured_nonzero_exit () =
-  with_fake_docker fake_docker_exit_1_script @@ fun () ->
+  with_fake_docker ~guest:true fake_docker_exit_1_script @@ fun () ->
   let base, config, meta = setup_config "acme-sandbox" in
   Masc_test_deps.write_sandbox_image_catalog ~base_path:base [ ("base", "alpine:test") ];
   let meta = { meta with sandbox_image = Some "base" } in
   Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
   match
     Keeper_sandbox_read_backend.run_command_with_status
-      ~ok_exit_codes:[ 0; 1 ] ~config ~meta
+      ~exits:[ 0, Stdout; 1, Stdout ] ~config ~meta
       ~command_argv:[ "rg"; "needle"; "/home/keeper/playground/demo.txt" ]
       ~max_bytes:4096 ~timeout_sec:5.0 ()
   with
@@ -2914,8 +2933,8 @@ let test_run_command_preserves_bare_command_argv () =
 (* Model an image whose default entrypoint intercepts an absent program and
    returns 1, the exit Grep accepts as no match. Clearing that entrypoint must
    expose the program's own outcome, including a genuine no-match exit 1. *)
-let with_image_entrypoint_search ~program_exit f =
-  let script = Printf.sprintf {|#!/bin/sh
+let with_image_entrypoint_search ?(transport_failure = false) ~program_exit f =
+  let script =  {|#!/bin/sh
 case "$1" in
   info|image) printf '[]\n'; exit 0 ;;
   run) shift ;;
@@ -2935,9 +2954,15 @@ if [ "$cleared" != true ]; then
   printf 'image entrypoint intercepted the read program\n' >&2
   exit 1
 fi
-exit %d
-|} program_exit in
+PATH=$(dirname "$0"):$PATH
+export PATH
+exec "$@"
+|} in
+  let script = if transport_failure then fake_docker_exit_1_script else script in
   with_fake_docker script @@ fun () ->
+  let rg = Filename.concat (Filename.dirname (Sys.getenv "MASC_TEST_FAKE_DOCKER_PATH")) "rg" in
+  write_file rg (Printf.sprintf "#!/bin/sh\nexit %d\n" program_exit);
+  Unix.chmod rg 0o700;
   let base, config, meta = setup_config "entrypoint-search" in
   Masc_test_deps.write_sandbox_image_catalog ~base_path:base [ ("base", "alpine:test") ];
   let meta = { meta with sandbox_image = Some "base" } in
@@ -2948,6 +2973,96 @@ exit %d
       ~args:(`Assoc ["path", `String "."; "pattern", `String "needle"]) with
   | Some execution -> f execution
   | None -> Alcotest.fail "Grep was not dispatched"
+
+let test_unconfirmed_search_is_runtime_failure () =
+  with_image_entrypoint_search ~transport_failure:true ~program_exit:1 (fun execution ->
+    Alcotest.(check bool) "a CLI exit cannot establish an empty result" true
+      (execution.disposition = Tool_result.Failed Tool_result.Runtime_failure))
+
+let test_guest_status_and_payload_are_separate () =
+  let script = {|#!/bin/sh
+case "$1" in
+  info|image) printf '[]\n';;
+  run)
+    while [ "$#" -gt 0 ] && [ "$1" != alpine:test ]; do shift; done
+    shift
+    exec "$@";;
+  *) exit 2;;
+esac
+|} in
+  with_fake_docker script @@ fun () ->
+  let base, config, meta = setup_config "guest-read" in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+  Masc_test_deps.write_sandbox_image_catalog ~base_path:base [ ("base", "alpine:test") ];
+  let meta = { meta with sandbox_image = Some "base" } in
+  let literal = "two words ' \"\n$var" in
+  let status_text = "\x1emasc-read-v1:1\x1e" in
+  let argv =
+    [ "sh"; "-c"; {|printf '%s' "$1"; printf '%s' "$2" >&2; exit 2|}
+    ; "fixture"; literal; status_text ]
+  in
+  match Keeper_sandbox_read_backend.run_command_with_status ~config ~meta ~command_argv:argv
+          ~exits:[ 0, Stdout; 1, Stdout; 2, Diagnostic ] ~max_bytes:256 ~timeout_sec:5. () with
+  | Ok (Unix.WEXITED 2, body) ->
+    Alcotest.(check string) "remove only the control suffix" (status_text ^ "\n" ^ literal) body
+  | Ok _ -> Alcotest.fail "wrong guest status"
+  | Error detail -> Alcotest.fail detail
+
+let test_unconfirmed_guest_status () =
+  let base, config, meta = setup_config "unconfirmed" in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+  Masc_test_deps.write_sandbox_image_catalog ~base_path:base [ ("base", "alpine:test") ];
+  let meta = { meta with sandbox_image = Some "base" } in
+  List.iter (fun (code, stderr) ->
+    let script = Printf.sprintf {|#!/bin/sh
+case "$1" in
+  info|image) printf '[]\n';;
+  run) printf 'partial'; printf '%%s' %s >&2; exit %d;;
+  *) exit 2;;
+esac
+|} (Filename.quote stderr) code in
+    with_fake_docker script @@ fun () ->
+    Alcotest.(check bool) "a response requires both the launcher and the guest" true
+      (Keeper_sandbox_read_backend.run_command_with_status ~config ~meta ~command_argv:[ "rg" ]
+         ~exits:[ 0, Stdout; 1, Stdout ] ~max_bytes:256 ~timeout_sec:5. ()
+       |> Result.is_error))
+    [ 0, ""; 0, "\x1emasc-read-v1:1"; 0, "\x1emasc-read-v1:01\x1e"
+    ; 0, "\x1emasc-read-v1:256\x1e"; 0, "\x1emasc-read-v1:1\x1etrailing"
+    ; 1, "\x1emasc-read-v1:1\x1e" ]
+
+let test_unrepresentable_docker_argument_precedes_launch () =
+  let base, config, meta = setup_config "invalid-argument" in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+  Masc_test_deps.write_sandbox_image_catalog ~base_path:base [ ("base", "alpine:test") ];
+  let meta = { meta with sandbox_image = Some "base" } in
+  let attempted = Filename.concat base "attempted" in
+  let script = Printf.sprintf "#!/bin/sh\nprintf x >> %s\nexit 1\n" (Filename.quote attempted) in
+  with_fake_docker script @@ fun () ->
+  List.iter (fun arg ->
+    let result = Keeper_sandbox_read_backend.run_command_with_status
+      ~config ~meta ~command_argv:[ "cat"; arg ] ~max_bytes:128 ~timeout_sec:5. () in
+    Alcotest.(check bool) "invalid argv refused" true (Result.is_error result))
+    [ "file\255"; "file\000tail" ];
+  List.iter (fun command_argv ->
+    let result = Keeper_sandbox_read_backend.run_command_with_status
+      ~config ~meta ~command_argv ~exits:[0, Stdout; 1, Stdout] ~max_bytes:128 ~timeout_sec:5. () in
+    Alcotest.(check bool) "invalid exec name refused" true (Result.is_error result))
+    [ []; [""]; ["--"]; ["-c"]; ["-a"; "label"; "/usr/bin/printf"; "hi"] ];
+  List.iter (fun code ->
+    let result = Keeper_sandbox_read_backend.run_command_with_status
+      ~config ~meta ~command_argv:["rg"; "-i"; "needle"] ~exits:[0, Stdout; code, Status_only]
+      ~max_bytes:128 ~timeout_sec:5. () in
+    Alcotest.(check bool) "shell failure cannot be an answer" true (Result.is_error result))
+    [126; 127; 137];
+  Alcotest.(check bool) "no Docker operation" false (Sys.file_exists attempted)
+
+let test_negative_limit_before_path () =
+  let base, config, meta = setup_config "acme-sandbox" in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+  let host_path = Filename.concat (Keeper_sandbox.host_root_abs_of_meta ~config meta) "absent" in
+  match Keeper_sandbox_read_backend.read_file ~config ~meta ~host_path ~max_bytes:(-1) ~timeout_sec:5. () with
+  | Error (Keeper_sandbox_read_backend.Read_failed _) -> ()
+  | Ok _ | Error _ -> Alcotest.fail "invalid request was treated as a path observation"
 
 let test_search_missing_program_is_runtime_failure () =
   with_image_entrypoint_search ~program_exit:127 (fun execution ->
@@ -2971,7 +3086,7 @@ let test_search_real_no_match_survives_entrypoint_override () =
    returned value is the same bounded prefix either way, so restoring the
    [cat] argv passes every assertion except this one. *)
 let test_read_asks_the_sandbox_for_a_bounded_prefix () =
-  with_fake_docker fake_docker_echo_command_script @@ fun () ->
+  with_fake_docker ~guest:true fake_docker_echo_command_script @@ fun () ->
   let base, config, meta = setup_config "acme-sandbox" in
   Masc_test_deps.write_sandbox_image_catalog ~base_path:base [ ("base", "alpine:test") ];
   let meta = { meta with sandbox_image = Some "base" } in
@@ -3119,15 +3234,14 @@ let test_run_command_scrubs_sensitive_env () =
       Alcotest.(check bool) "ANTHROPIC_API_KEY scrubbed" false
         (String_util.contains_substring env_dump "ANTHROPIC_API_KEY=")
 
-let test_turn_runtime_reuses_single_container () =
-  with_fake_docker fake_docker_turn_runtime_script @@ fun () ->
+let with_turn_runtime_reader f =
+  with_fake_docker ~guest:true fake_docker_turn_runtime_script @@ fun () ->
   with_env "MASC_KEEPER_SANDBOX_SECCOMP_PROFILE" "" @@ fun () ->
   with_env "MASC_KEEPER_SANDBOX_REQUIRE_ROOTLESS" "false" @@ fun () ->
   with_env "MASC_KEEPER_SANDBOX_REQUIRE_USERNS" "false" @@ fun () ->
   let base, config, meta = setup_config "acme-sandbox" in
   Masc_test_deps.write_sandbox_image_catalog ~base_path:base [ ("base", "alpine:test") ];
   let meta = { meta with sandbox_image = Some "base" } in
-  let log_path = fake_docker_log_path () in
   let host_root = Keeper_sandbox.host_root_abs_of_meta ~config meta in
   let host_config_dir =
     Filename.concat (Filename.concat base Common.masc_dirname) "config"
@@ -3138,6 +3252,92 @@ let test_turn_runtime_reuses_single_container () =
   Fun.protect ~finally:(fun () ->
     Keeper_sandbox_factory.cleanup factory;
     cleanup_dir base) @@ fun () ->
+  f ~base ~config ~meta ~host_root ~host_config_dir ~factory
+
+let test_turn_search_streams () =
+  with_turn_runtime_reader @@ fun ~base:_ ~config ~meta ~host_root:_ ~host_config_dir:_ ~factory ->
+  let search arg limit expected_status expected =
+    match Keeper_sandbox_read_backend.run_command_with_status ~turn_sandbox_factory:factory
+        ~config ~meta ~command_argv:[ "rg"; arg ] ~exits:[ 0, Stdout; 1, Stdout; 2, Diagnostic ]
+        ~max_bytes:limit ~timeout_sec:5. () with
+    | Error detail -> Alcotest.fail detail
+    | Ok (status, body) ->
+      Alcotest.(check bool) "original exit" true (status = Unix.WEXITED expected_status);
+      Alcotest.(check string) arg expected body
+  in
+  search "matched-with-warning" 128 0 "path:1:line\n";
+  search "no-match-warning" 128 1 "";
+  search "partial-search" 128 2 "cannot search\npath:1:line\n";
+  search "partial-search" 6 2 "cannot"
+
+let test_turn_raw_reads_leave_no_files () =
+  with_turn_runtime_reader @@ fun ~base ~config ~meta ~host_root ~host_config_dir:_ ~factory ->
+  let capture_dir = Masc.Keeper_execute_output_files.capture_directory ~base_path:base in
+  ensure_dir capture_dir;
+  let retained = Filename.concat capture_dir "previous.raw" in
+  Out_channel.with_open_bin retained (fun channel -> output_string channel "Execute");
+  let check_ownership () =
+    Alcotest.(check (list string)) "only Execute evidence remains" [ "previous.raw" ]
+      (Sys.readdir capture_dir |> Array.to_list);
+    Alcotest.(check string) "Execute evidence unchanged" "Execute" (read_file retained)
+  in
+  let read path =
+    Keeper_sandbox_read_backend.read_complete_file ~turn_sandbox_factory:factory
+      ~config ~meta ~host_path:(Filename.concat host_root path) ~timeout_sec:5. ()
+  in
+  Alcotest.(check (result string string)) "complete stdout" (Ok "exec ok\n") (read "demo.png");
+  check_ownership ();
+  Alcotest.(check (result string string)) "binary stdout excludes stderr"
+    (Ok "\255PNG") (read "binary-body");
+  check_ownership ();
+  (match read "binary-status" with
+   | Error detail ->
+     Alcotest.(check bool) "failure doesn't leak binary" false (String.contains detail '\255');
+     Alcotest.(check bool) "failed byte count" true (String_util.contains_substring detail "binary_bytes=4")
+   | Ok _ -> Alcotest.fail "failed command returned a file");
+  check_ownership ();
+  (match Keeper_sandbox_read_backend.read_raw_prefix ~turn_sandbox_factory:factory
+           ~config ~meta ~host_path:(Filename.concat host_root "stderr-only")
+           ~max_bytes:4 ~timeout_sec:5. () with
+   | Error (Keeper_sandbox_read_backend.Read_failed _) -> ()
+   | Error detail -> Alcotest.fail (Keeper_sandbox_read_backend.read_error_to_string detail)
+   | Ok _ -> Alcotest.fail "refusal returned bytes");
+  check_ownership ()
+
+let test_turn_refusal_without_capture ~restore () =
+  let module Read = Keeper_sandbox_read_backend in
+  with_turn_runtime_reader @@ fun ~base:_ ~config ~meta ~host_root ~host_config_dir:_ ~factory ->
+  let search () = Read.run_command_bytes ~turn_sandbox_factory:factory
+    ~ok_exit_codes:[ 0; 11 ] ~config ~meta ~command_argv:[ "failed-search" ]
+    ~timeout_sec:5. ()
+  in
+  (match search () with
+   | Ok (Unix.WEXITED 11, bytes) -> Alcotest.(check string) "failed search payload" "partial" bytes
+   | Error detail -> Alcotest.fail detail
+   | Ok _ -> Alcotest.fail "lost admitted command status");
+  let read path =
+    Read.read_raw_prefix ~turn_sandbox_factory:factory ~config ~meta
+      ~host_path:(Filename.concat host_root path) ~max_bytes:4 ~timeout_sec:5. ()
+  in
+  Fun.protect ~finally:restore @@ fun () ->
+  Process_eio.reset_for_testing ();
+  List.iter (fun (path, refusal) ->
+    match read path, refusal with
+    | Error (Read.Missing_file _), Read.Path_missing
+    | Error (Read.Not_a_file _), Read.Not_a_regular_file
+    | Error (Read.Read_refused _), (Read.Outside_root | Read.Root_moved) -> ()
+    | Error error, _ -> Alcotest.fail (Read.read_error_to_string error)
+    | Ok _, _ -> Alcotest.fail "a refused file returned bytes")
+    [ "missing-binary", Read.Path_missing; "not-file-binary", Read.Not_a_regular_file;
+      "outside-binary", Read.Outside_root; "root-moved-binary", Read.Root_moved ];
+  Alcotest.(check bool) "a preview cannot satisfy a successful read" true
+    (Result.is_error (read "binary-body"));
+  Alcotest.(check bool) "a preview cannot satisfy an admitted Git exit" true
+    (Result.is_error (search ()))
+
+let test_turn_runtime_reuses_single_container () =
+  with_turn_runtime_reader @@ fun ~base:_ ~config ~meta ~host_root:_ ~host_config_dir ~factory ->
+  let log_path = fake_docker_log_path () in
   let run_once () =
     match
       Keeper_sandbox_read_backend.run_command_with_status
@@ -3636,7 +3836,7 @@ let test_streaming_exec_keeps_sparse_progress_live () =
 (* Differential test ("차등탐지기") for the run_outcome silent-failure fix.
    A transport failure and grep's real "no match" were both Unix.WEXITED 1,
    so a down guest/SSH lane read as an empty search result on the Grep lane
-   (ok_exit_codes = [0;1]). run_outcome makes the two distinguishable, and
+   (both exits select stdout). run_outcome makes the two distinguishable, and
    classify_read_outcome must turn a transport failure into an Error even
    there. *)
 let test_transport_failure_is_error_not_empty () =
@@ -3649,7 +3849,7 @@ let test_transport_failure_is_error_not_empty () =
   in
   match
     Keeper_sandbox_read_backend.classify_read_outcome ~lane:"microvm_remote"
-      ~endpoint_name:"guest" ~ok_exit_codes:[ 0; 1 ] ~max_bytes:4096 outcome
+      ~endpoint_name:"guest" ~exits:[ 0, Stdout; 1, Stdout ] ~max_bytes:4096 outcome
   with
   | Ok _ ->
     Alcotest.fail
@@ -3664,14 +3864,14 @@ let test_real_no_match_is_ok () =
   in
   match
     Keeper_sandbox_read_backend.classify_read_outcome ~lane:"microvm_remote"
-      ~endpoint_name:"guest" ~ok_exit_codes:[ 0; 1 ] ~max_bytes:4096 outcome
+      ~endpoint_name:"guest" ~exits:[ 0, Stdout; 1, Stdout ] ~max_bytes:4096 outcome
   with
   | Ok (_, output) -> Alcotest.(check string) "grep no-match empty output" "" output
   | Error message ->
     Alcotest.failf "grep real no-match (exit 1) should be Ok, got: %s" message
 
 let test_read_lane_still_rejects_exit_1 () =
-  (* Read's ok_exit_codes is [0] only: a real exit 1 stays an error. The fix
+  (* Read accepts only exit zero: a real exit 1 stays an error. The fix
      must not weaken that. *)
   let outcome =
     Masc_exec.Sandbox_target.Ran
@@ -3679,9 +3879,9 @@ let test_read_lane_still_rejects_exit_1 () =
   in
   match
     Keeper_sandbox_read_backend.classify_read_outcome ~lane:"microvm_remote"
-      ~endpoint_name:"guest" ~ok_exit_codes:[ 0 ] ~max_bytes:4096 outcome
+      ~endpoint_name:"guest" ~exits:[ 0, Stdout ] ~max_bytes:4096 outcome
   with
-  | Ok _ -> Alcotest.fail "exit 1 must not be ok when ok_exit_codes = [0]"
+  | Ok _ -> Alcotest.fail "exit 1 must not be ok when only zero is admitted"
   | Error _ -> ()
 
 (* The Grep lane accepts rg's exit 2. rg prints the reason on stderr, and an
@@ -3696,7 +3896,7 @@ let test_accepted_nonzero_exit_keeps_stderr () =
   in
   match
     Keeper_sandbox_read_backend.classify_read_outcome ~lane:"remote_ssh"
-      ~endpoint_name:"guest" ~ok_exit_codes:[ 0; 1; 2 ] ~max_bytes:4096 outcome
+      ~endpoint_name:"guest" ~exits:[ 0, Stdout; 1, Stdout; 2, Diagnostic ] ~max_bytes:4096 outcome
   with
   | Ok (Unix.WEXITED 2, output) ->
     Alcotest.(check bool) "the error text reaches the caller" true
@@ -3712,7 +3912,7 @@ let test_accepted_nonzero_exit_cut_keeps_the_error () =
   in
   match
     Keeper_sandbox_read_backend.classify_read_outcome ~lane:"remote_ssh"
-      ~endpoint_name:"guest" ~ok_exit_codes:[ 0; 1; 2 ] ~max_bytes:64 outcome
+      ~endpoint_name:"guest" ~exits:[ 0, Stdout; 1, Stdout; 2, Diagnostic ] ~max_bytes:64 outcome
   with
   | Ok (_, output) ->
     Alcotest.(check int) "the cut still applies" 64 (String.length output);
@@ -3735,7 +3935,7 @@ let test_exit_zero_and_one_return_stdout_alone () =
        in
        match
          Keeper_sandbox_read_backend.classify_read_outcome ~lane:"remote_ssh"
-           ~endpoint_name:"guest" ~ok_exit_codes:[ 0; 1; 2 ] ~max_bytes:4096 outcome
+           ~endpoint_name:"guest" ~exits:[ 0, Stdout; 1, Stdout; 2, Diagnostic ] ~max_bytes:4096 outcome
        with
        | Ok (_, output) ->
          Alcotest.(check string) (Printf.sprintf "exit %d: stdout only" code) "a.ml:1:match\n" output
@@ -3744,7 +3944,7 @@ let test_exit_zero_and_one_return_stdout_alone () =
 
 let test_complete_binary_failure_has_safe_diagnostic () =
   let script = "#!/bin/sh\ncase \"$1\" in info|image) printf '[]\\n'; exit 0;; run) printf '\\377PNG'; exit 1;; *) exit 2;; esac\n" in
-  with_fake_docker script (fun () ->
+  with_fake_docker ~guest:true script (fun () ->
     let base_path = temp_dir () in
     Fun.protect ~finally:(fun () -> cleanup_dir base_path) (fun () ->
       let config = Workspace.default_config base_path in
@@ -3774,7 +3974,7 @@ case "$1" in
   *) exit 2;;
 esac
 |} in
-  with_fake_docker script (fun () ->
+  with_fake_docker ~guest:true script (fun () ->
     let base_path = temp_dir () in
     Fun.protect ~finally:(fun () -> cleanup_dir base_path) (fun () ->
       let config = Workspace.default_config base_path in
@@ -3944,32 +4144,71 @@ let test_fifo_is_refused_without_blocking () =
         Alcotest.(check string) "no byte" "" out)
       [ fifo; link ])
 
-(* A browser upload reads its file in [od] chunks through the same confined
-   open, so a link out of the tree uploads nothing. *)
-let test_browser_upload_chunk_refuses_the_outside_link () =
-  require_proc_fd ();
-  with_symlink_sandbox (fun ~sandbox ~outside ->
-    let link = Filename.concat sandbox "link-out" in
-    Unix.symlink (Filename.concat outside "secret.txt") link;
-    let run path =
-      let argv =
-        Masc.Keeper_browser_upload.chunk_argv
-          ~confined:{ Keeper_sandbox_read_backend.root = sandbox; path }
-          ~offset:0 ~count:64
-      in
-      let ic = Unix.open_process_args_in (List.hd argv) (Array.of_list argv) in
-      let out = In_channel.input_all ic in
-      (Unix.close_process_in ic, out)
-    in
-    let status, out = run link in
-    Alcotest.(check bool) "the outside-root exit" true
-      (status = refusal_exit Keeper_sandbox_read_backend.Outside_root);
-    Alcotest.(check string) "no outside byte" "" out;
-    match run (Filename.concat sandbox "inside.txt") with
-    | Unix.WEXITED 0, out ->
-      Alcotest.(check bool) "the inside file is read as hex" true
-        (String_util.contains_substring out "69 6e")
-    | _, out -> Alcotest.fail ("inside upload chunk failed: " ^ out))
+let upload_limit_probe () =
+  Sys.set_signal Sys.sigxfsz Sys.Signal_default;
+  let module Lease = Browser_lane.Upload_lease in
+  let files = ["item", fun () -> Ok (String.make 1025 'x')] in
+  match Lease.with_staged_files ~files (fun _ -> ()) with
+  | Error (Lease.Snapshot_failed _) -> exit 0
+  | Error (Lease.Read_failed _) | Ok () -> exit 3
+
+let test_upload_limits_before_handoff () =
+  let module Lease = Browser_lane.Upload_lease in
+  let files = ["big", fun () -> Ok (String.make (Lease.max_file_bytes + 1) 'x')] in
+  (match Lease.with_staged_files ~files (fun _ -> Alcotest.fail "oversize handoff") with
+   | Error (Lease.Snapshot_failed _) -> ()
+   | Error (Lease.Read_failed _) | Ok _ -> Alcotest.fail "stager must check the per-file limit");
+  let argv = [| "bash"; "-c"; {|set +o posix && builtin ulimit -S -f 1 && exec "$1" --upload-limit-probe|}
+              ; "probe"; Unix.realpath Sys.executable_name |] in
+  let pid = Unix.create_process "/bin/bash" argv Unix.stdin Unix.stdout Unix.stderr in
+  let rec reap () =
+    match Unix.waitpid [] pid with
+    | _, status -> status
+    | exception Unix.Unix_error (Unix.EINTR, _, _) -> reap ()
+  in
+  let status = reap () in
+  Alcotest.(check bool) ("file limit: " ^ Process_exit_text.label status)
+    true (status = Unix.WEXITED 0)
+
+let test_upload_reads_one_binary_snapshot () =
+  let module Upload = Masc.Keeper_browser_upload in
+  let base, config, meta = setup_config "acme-sandbox" in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+  Masc_test_deps.write_sandbox_image_catalog ~base_path:base [ ("base", "alpine:test") ];
+  let meta = { meta with sandbox_image = Some "base" } in
+  let host_root = Keeper_sandbox.host_root_abs_of_meta ~config meta in
+  ensure_dir host_root;
+  write_file (Filename.concat host_root "snapshot.bin") "not the sandbox response";
+  let source = Filename.concat base "response" in
+  let calls = Filename.concat base "calls" in
+  let script = Printf.sprintf {|#!/bin/sh
+case "$1" in
+  info|image) printf '[]\n';;
+  run) printf x >> %s; cat %s;;
+  *) exit 2;;
+esac
+|} (Filename.quote calls) (Filename.quote source) in
+  with_fake_docker ~guest:true script @@ fun () ->
+  let stage callback =
+    Upload.with_staged_paths ~config ~meta ~paths:[ "snapshot.bin" ] callback
+  in
+  let bytes = String.init (Common.max_process_capture_head_bytes
+      + Common.max_process_capture_tail_bytes + 1) (fun i -> Char.chr (i land 255)) in
+  write_file source bytes;
+  (match stage (function
+     | [ path ] ->
+       Alcotest.(check string) "basename" "snapshot.bin" (Filename.basename path);
+       Alcotest.(check bool) "every sandbox byte" true (String.equal bytes (read_file path));
+       path
+     | _ -> Alcotest.fail "expected one upload") with
+   | Ok path -> Alcotest.(check bool) "snapshot released" false (Sys.file_exists path)
+   | Error (Upload.Path_refused refusal) -> Alcotest.fail refusal.message
+   | Error (Upload.Staging_failed detail | Upload.File_too_large detail) -> Alcotest.fail detail);
+  Alcotest.(check int) "one backend read" 1 (String.length (read_file calls));
+  Unix.truncate source (Upload.max_file_bytes + 1);
+  (match stage (fun _ -> Alcotest.fail "oversized upload reached browser") with
+   | Error (Upload.File_too_large _) -> ()
+   | Error _ | Ok _ -> Alcotest.fail "missing upload size refusal")
 
 (* Every reader shares the open: the byte prefix and the whole-file read
    refuse the same link. *)
@@ -4080,7 +4319,7 @@ let test_path_probe_finds_only_what_exists () =
   Alcotest.(check int) "a name that looks like an option is only a name" missing
     (path_probe_exit "-f")
 
-let run_tests ~clock ~fs ~net () =
+let run_tests ~clock ~fs ~net ~restore () =
   Alcotest.run "Keeper_sandbox_read_backend"
     [
       ( "path_probe_argv",
@@ -4108,8 +4347,6 @@ let run_tests ~clock ~fs ~net () =
             test_open_failure_is_open_failed;
           Alcotest.test_case "a FIFO is refused without blocking" `Quick
             test_fifo_is_refused_without_blocking;
-          Alcotest.test_case "a browser upload chunk refuses the outside link" `Quick
-            test_browser_upload_chunk_refuses_the_outside_link;
           Alcotest.test_case "every reader refuses the outside link" `Quick
             test_every_reader_refuses_the_outside_link;
           Alcotest.test_case "reaches lines past the old 200,000-byte prefix" `Quick
@@ -4121,8 +4358,24 @@ let run_tests ~clock ~fs ~net () =
           Alcotest.test_case "directory exits with its own code" `Quick
             test_read_window_directory_fails;
         ] );
+      ( "browser staging", [Alcotest.test_case "one confined read stages exact binary bytes" `Quick
+          test_upload_reads_one_binary_snapshot;
+        Alcotest.test_case "the stager refuses inherited and per-file limits" `Quick
+          test_upload_limits_before_handoff] );
+      ( "search streams", [
+          Alcotest.test_case "CLI failure cannot prove no matches" `Quick test_unconfirmed_search_is_runtime_failure;
+          Alcotest.test_case "guest argv and diagnostic bytes survive" `Quick test_guest_status_and_payload_are_separate;
+          Alcotest.test_case "unconfirmed guest status refuses the payload" `Quick test_unconfirmed_guest_status;
+          Alcotest.test_case "reject lossy Docker arguments before launch" `Quick test_unrepresentable_docker_argument_precedes_launch;
+          Alcotest.test_case "negative read limit precedes path resolution" `Quick test_negative_limit_before_path;
+          Alcotest.test_case "turn reports only the requested stream" `Quick
+          test_turn_search_streams] );
       ( "raw_prefix", [Alcotest.test_case "command bounded before binary transport" `Quick
-            test_raw_prefix_bounds_command_and_preserves_binary] );
+            test_raw_prefix_bounds_command_and_preserves_binary;
+          Alcotest.test_case "turn reads release only their transient files" `Quick
+            test_turn_raw_reads_leave_no_files;
+          Alcotest.test_case "status-only refusal survives Unix fallback" `Quick
+            (test_turn_refusal_without_capture ~restore) ] );
       ( "container_path_of_host",
         [
           Alcotest.test_case "a microvm host path maps to the work volume" `Quick
@@ -4321,13 +4574,16 @@ let run_tests ~clock ~fs ~net () =
     ]
 
 let () =
+  if Sys.argv = [| Sys.argv.(0); "--upload-limit-probe" |] then upload_limit_probe ();
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   let clock = Eio.Stdenv.clock env in
   Eio_context.set_clock clock;
   Eio_context.set_switch sw;
-  Process_eio.init
-    ~cwd_default:Eio.Path.(Eio.Stdenv.fs env / Sys.getcwd ())
-    ~proc_mgr:(Eio.Stdenv.process_mgr env)
-    ~clock;
-  run_tests ~clock ~fs:(Eio.Stdenv.fs env) ~net:(Eio.Stdenv.net env) ()
+  let restore () =
+    Process_eio.init
+      ~cwd_default:Eio.Path.(Eio.Stdenv.fs env / Sys.getcwd ())
+      ~proc_mgr:(Eio.Stdenv.process_mgr env) ~clock
+  in
+  restore ();
+  run_tests ~restore ~clock ~fs:(Eio.Stdenv.fs env) ~net:(Eio.Stdenv.net env) ()

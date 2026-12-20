@@ -185,16 +185,16 @@ let try_handle_with_authority
     | None -> Keeper_sandbox_read_runner.container_path_of_host ~config ~meta ~host_path
     | Some authority -> Keeper_sandbox_read_backend.container_path_of_host_with_authority
         ~read_authority:authority ~config ~meta ~host_path in
-  let run_command_with_status ?ok_exit_codes ~config ~meta ~command_argv ~max_bytes ~timeout_sec () =
+  let run_command_with_status ?exits ~config ~meta ~command_argv ~max_bytes ~timeout_sec () =
     match read_authority with
     | None -> Keeper_sandbox_read_runner.run_command_with_status ?turn_sandbox_factory
-        ?ok_exit_codes ~config ~meta ~command_argv ~max_bytes ~timeout_sec ()
+        ?exits ~config ~meta ~command_argv ~max_bytes ~timeout_sec ()
     | Some authority -> Keeper_sandbox_read_backend.run_command_with_status ~read_authority:authority
-        ?turn_sandbox_factory ?ok_exit_codes ~config ~meta ~command_argv ~max_bytes ~timeout_sec () in
+        ?turn_sandbox_factory ?exits ~config ~meta ~command_argv ~max_bytes ~timeout_sec () in
   let sandbox_read_error ~target msg =
     error_json ~fields:[ "op", `String op; "path", `String target ] msg
   in
-  let run_readonly_in_sandbox ?(ok_exit_codes = [ 0 ]) ~target ~command_argv
+  let run_readonly_in_sandbox ?exits ~target ~command_argv
       ~max_bytes ~timeout_sec () =
     (* A shared mount makes the host-side existence preflight precise and
        cheap. A tree the endpoint owns does not: the host path is bookkeeping
@@ -219,7 +219,7 @@ let try_handle_with_authority
       | Ok cpath -> (
           match
             run_command_with_status
-              ~ok_exit_codes ~config ~meta ~command_argv:(command_argv cpath)
+              ?exits ~config ~meta ~command_argv:(command_argv cpath)
               ~max_bytes ~timeout_sec ()
           with
           | Error msg -> Error (Tool_result.Runtime_failure, sandbox_read_error ~target msg)
@@ -253,7 +253,7 @@ let try_handle_with_authority
            let backend_path_is_missing backend_path =
              proves_path_missing
                (run_command_with_status
-                  ~ok_exit_codes:[ 0; path_missing_exit ]
+                  ~exits:[ 0, Status_only; path_missing_exit, Status_only ]
                   ~config
                   ~meta
                   ~command_argv:(path_probe_argv backend_path)
@@ -266,7 +266,7 @@ let try_handle_with_authority
            let backend_pattern_is_invalid () =
              proves_pattern_invalid
                (run_command_with_status
-                  ~ok_exit_codes:[ 1; pattern_invalid_exit ]
+                  ~exits:[ 1, Status_only; pattern_invalid_exit, Status_only ]
                   ~config
                   ~meta
                   ~command_argv:(pattern_probe_argv pattern)
@@ -286,7 +286,7 @@ let try_handle_with_authority
                          leading-dash pattern parses as an rg flag (latent
                          argv-injection-shaped failure; 24h audit #7). *)
                       base_argv @ type_argv @ glob_argv @ [ "-e"; pattern; cpath ])
-                    ~ok_exit_codes:[ 0; 1; 2 ]
+                    ~exits:[ 0, Stdout; 1, Stdout; 2, Diagnostic ]
                     ~max_bytes:1_000_000
                     ~timeout_sec:(Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Read ())
                     ()
@@ -331,7 +331,7 @@ let try_handle_with_authority
                   if is_ok
                   then Keeper_tool_execution.success_data payload
                   else if
-                    (* [ok_exit_codes] leaves exit 2 as the only failing status
+                    (* [exits] leaves exit 2 as the only failing status
                        here. rg exits 2 for a missing path, a bad pattern and a
                        half-readable tree alike, so only the backend's own
                        answer about the path makes this the caller's path. *)

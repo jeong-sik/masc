@@ -26,11 +26,6 @@ let container_path_of_host (t : t) ~host_path =
          t.host_root)
 ;;
 
-let format_docker_exec_error ~head_program ~st ~out =
-  Keeper_sandbox_exec_failure.docker_exec_error ~head_program ~status:st
-    ~output:(Command_output out)
-;;
-
 let sandbox_environment () =
   Env_keeper_scrub.filter_environment (Unix.environment ())
 ;;

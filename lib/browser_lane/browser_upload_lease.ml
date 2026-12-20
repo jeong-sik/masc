@@ -105,6 +105,16 @@ let default_root () =
         ~expected:{Resource_requirement.device=root.device;inode=root.inode} ~observed));
     root.path)
 
+let write_snapshot target bytes =
+  Fs_compat.Systhread_host.run ~label:"browser-upload-snapshot" (fun () ->
+    let fd = Unix.openfile target [O_WRONLY; O_CREAT; O_EXCL; O_CLOEXEC] 0o600 in
+    match Fresh_file_write.write_string fd bytes with
+    | () -> Unix.close fd
+    | exception exn ->
+      let bt = Printexc.get_raw_backtrace () in
+      (try Unix.close fd with Unix.Unix_error _ -> ());
+      Printexc.raise_with_backtrace exn bt)
+
 let prepare_files ?temp_dir ~files () =
   let* directory,chain =
     try
@@ -128,14 +138,13 @@ let prepare_files ?temp_dir ~files () =
           let* bytes = read () |> Result.map_error (fun error -> Read_failed error) in
           if name="." || name=".." || name="" || Filename.basename name <> name
           then Error (Snapshot_failed "upload snapshot requires a file basename")
+          else if String.length bytes > max_file_bytes then
+            Error (Snapshot_failed "upload snapshot exceeds the per-file limit")
           else
             let subdir = Filename.concat directory (string_of_int index) in
             Unix.mkdir subdir 0o700;
             let target = Filename.concat subdir name in
-            let oc = open_out_gen [Open_wronly;Open_creat;Open_excl;Open_binary] 0o600 target in
-            Fun.protect ~finally:(fun () -> close_out_noerr oc) (fun () ->
-              output_string oc bytes;
-              close_out oc);
+            write_snapshot target bytes;
             stage (index+1) (target :: acc) rest in
       let* paths = try stage 0 [] files with
         | Sys_error message -> Error (Snapshot_failed ("upload staging failed: " ^ message))

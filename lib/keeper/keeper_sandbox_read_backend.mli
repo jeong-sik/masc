@@ -9,15 +9,22 @@
     The host-side containment check remains as defense in depth and is still
     applied before this module is consulted. *)
 
-(** Translate a runner's [run_outcome] into a read result. A
-    [Transport_failed] is always an [Error]; a [Ran] result applies
-    [ok_exit_codes] to its exit status. Exposed for the differential test that
-    pins the distinction: a down lane must not read as an empty [Ok] on the
-    Grep lane (whose [ok_exit_codes] accepts exit 1). *)
+type exit_payload =
+  | Stdout  (** Return only the command's stdout. *)
+  | Diagnostic  (** Put stderr before stdout, under the same byte limit. *)
+  | Status_only  (** The exit code is the entire answer. *)
+
+type exits = (int * exit_payload) list
+(** Unlisted codes fail. [0, Stdout] is the default for text commands.
+    Docker commands admitting nonzero exits require a POSIX shell in the
+    guest to deliver the payload status separately from CLI termination. *)
+
+(** A transport failure is always an error. Only a completed command may
+    contribute the payload selected by the caller for that exact exit. *)
 val classify_read_outcome :
   lane:string ->
   endpoint_name:string ->
-  ok_exit_codes:int list ->
+  exits:exits ->
   max_bytes:int ->
   Masc_exec.Sandbox_target.run_outcome ->
   (Unix.process_status * string, string) result
@@ -83,8 +90,10 @@ type confined_open_refusal =
 val confined_open_exit : confined_open_refusal -> int
 val confined_open_refusal_of_exit : int -> confined_open_refusal option
 
-(** Every refusal exit, for a caller's [ok_exit_codes]. *)
+(** Every refusal exit for a byte command. *)
 val confined_open_exits : int list
+val confined_exits : exits
+(** Successful open returns stdout. Each refusal returns its status alone. *)
 
 (** The script text that opens [$2] onto stdin and proves the opened file
     is a regular file under root [$1], exiting with {!confined_open_exit}
@@ -150,7 +159,7 @@ val read_file :
     [command_argv] is the executable. The Docker fallback clears the image's
     default entrypoint so it cannot reinterpret that program or its exit code.
 
-    Returns the captured stdout bytes clamped to [max_bytes]. Errors
+    Returns the selected output clamped to [max_bytes]. Errors
     include image misconfiguration, empty [command_argv], runtime
     preflight failure, and backend command failure. A backend command
     failure tags the program name (e.g. [docker_rg_failed]); the
@@ -186,7 +195,7 @@ val resolve_read_dispatch :
 val run_command_with_status :
   ?read_authority:Keeper_sandbox_remote_lane.read_authority ->
   ?turn_sandbox_factory:Keeper_sandbox_factory.t ->
-  ?ok_exit_codes:int list ->
+  ?exits:exits ->
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->
   command_argv:string list ->
@@ -195,30 +204,27 @@ val run_command_with_status :
   unit ->
   (Unix.process_status * string, string) result
 
-(** [run_command_with_status] with the capture mode chosen by [max_bytes]:
-    [Some n] keeps the bounded text capture, cut to at most [n] bytes; [None]
-    keeps every stdout byte the command wrote, so the command itself must
-    bound what it prints. *)
-val run_command_with_capture :
+(** Require the command's exact stdout, including on every admitted nonzero
+    exit. Command callers bound production at the source. *)
+val run_command_bytes :
   ?read_authority:Keeper_sandbox_remote_lane.read_authority ->
   ?turn_sandbox_factory:Keeper_sandbox_factory.t ->
   ?ok_exit_codes:int list ->
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->
   command_argv:string list ->
-  max_bytes:int option ->
   timeout_sec:float ->
   unit ->
   (Unix.process_status * string, string) result
 
-(** [run_command ?ok_exit_codes ~config ~meta ~command_argv
+(** [run_command ?exits ~config ~meta ~command_argv
     ~max_bytes ~timeout_sec ()] is a convenience wrapper around
     [run_command_with_status] that drops the returned
-    process status and keeps only the captured stdout bytes. *)
+    process status and keeps the selected output. *)
 val run_command :
   ?read_authority:Keeper_sandbox_remote_lane.read_authority ->
   ?turn_sandbox_factory:Keeper_sandbox_factory.t ->
-  ?ok_exit_codes:int list ->
+  ?exits:exits ->
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->
   command_argv:string list ->

@@ -1012,13 +1012,13 @@ let tool_reads ~force ~daily_stream (m : Model.t) =
       add_if (needs_read ~force m (Tool_usage.observation query usage))
         (Cmd.Get_tool_series query) []
   in
-  let catalog keeper =
-    let needed =
-      needs_read ~force m (Tool_dashboard.catalog rt.tools_dashboard)
-      || Option.exists (fun keeper ->
-           needs_read ~force m (Tool_dashboard.surface ~keeper rt.tools_dashboard)) keeper
-    in
-    add_if needed (Cmd.Get_tools_catalog { keeper })
+  let catalog keeper actions =
+    match keeper with
+    | Some name when needs_read ~force m (Tool_dashboard.surface ~keeper:name rt.tools_dashboard) ->
+        Cmd.Get_tools_catalog { keeper } :: actions
+    | Some _ | None ->
+        add_if (needs_read ~force m (Tool_dashboard.catalog rt.tools_dashboard))
+          (Cmd.Get_tools_catalog {keeper = None}) actions
   in
   match Model.active_inspector m with
   | Some (Nav.Tool_inspector name) ->
@@ -1046,7 +1046,7 @@ let tool_reads ~force ~daily_stream (m : Model.t) =
                     (Cmd.Get_tool_quality { window_hours }) []
               | Tools_prompts_presets -> []
 
-let tools_roster_reads ~before (m : Model.t) =
+let tools_roster_reads ~(before : Model.t) (m : Model.t) =
   if Option.is_some (Model.active_inspector m)
      || not (Nav.equal_workspace m.nav.workspace Nav.Runtime)
      || not (Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_tools_usage)
@@ -1058,7 +1058,8 @@ let tools_roster_reads ~before (m : Model.t) =
       | Tools_keeper_skills | Tools_quality_gate as view ->
         match Model.tools_surface_keeper m with
         | None -> []
-        | Some name when Option.equal String.equal (Some name) (Model.tools_surface_keeper before) -> []
+        | Some name when not (Fleet_store.roster_refresh_required before.fleet)
+                         && Option.equal String.equal (Some name) (Model.tools_surface_keeper before) -> []
         | Some name ->
           if Runtime_store.equal_tools_subview view Tools_keeper_skills then
             tool_reads ~force:false ~daily_stream:false m

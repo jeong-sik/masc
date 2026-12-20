@@ -383,6 +383,16 @@ let apply_http_reply ~now (m : Model.t) reply =
       |> Update_nav.sync_config_for_keeper_view
       |> Model.sync_effective_scorecard ~now
     in
+    (* A name can leave and rejoin before its previous GET finishes.
+       Forget its outstanding or settled surface even outside Tools. *)
+    let next =
+      match Tool_dashboard.current_surface next.runtime.tools_dashboard with
+      | Observed.Unreported -> next
+      | Value _ | Loading _ | Absent | Failed _ ->
+          let tools_dashboard = Tool_dashboard.select ~keeper:(Model.tools_surface_keeper next)
+              next.runtime.tools_dashboard in
+          {next with runtime = {next.runtime with tools_dashboard}}
+    in
     (* A roster change can mean a finished turn, which leaves the Context
        tab's turn records stale; the drawer opens over any view. *)
     let cmds =
@@ -3009,12 +3019,15 @@ let apply_http_reply ~now (m : Model.t) reply =
           | Transport _ | Decode_error _ | Http_error _ | Workspace_mismatch _ -> `Failure
         in
         let tools_dashboard = receive (Error (failure, kind)) in
-        (match err with
-         | Msg.Transport _ | Decode_error _ | Http_error _
-           when tools_dashboard == m.runtime.tools_dashboard -> m, []
-         | Transport _ | Decode_error _ | Http_error _ | Workspace_mismatch _ ->
-           err_reply ~source:(Health.Source_runtime "tools") ~ko ~en
-             ~fail:(on_runtime (fun rt -> {rt with tools_dashboard})) err)
+        (* An older response can still invalidate the current session. *)
+        let affects_session = match err with
+          | Msg.Workspace_mismatch _ | Http_error {status = (401 | 403); _} -> true
+          | Transport _ | Decode_error _ | Http_error _ -> false
+        in
+        if not affects_session && tools_dashboard == m.runtime.tools_dashboard then m, []
+        else
+          err_reply ~source:(Health.Source_runtime "tools") ~ko ~en
+            ~fail:(on_runtime (fun rt -> {rt with tools_dashboard})) err
       | Ok snap ->
         let runtime = {m.runtime with tools_dashboard = receive (Ok snap)} in
         let next = { m with runtime } in

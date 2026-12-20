@@ -1551,11 +1551,28 @@ let test_catalog_keeper_race () =
   in
   let boot = on_workspace Nav.Runtime in
   let first = reply 0 (Ok (data 4)) {boot with runtime} in
-  let _, requests = receive first (roster_response (t 1)
+  let waiting, requests = receive first (roster_response (t 1)
       (roster_body ~total:1 [keeper_record "alpha" "a"])) in
   Alcotest.(check int) "a later roster starts the first Keeper read" 1
     (get_count (function Cmd.Get_tools_catalog {keeper = Some "alpha"} -> true | _ -> false)
        requests);
+  let alpha_get = function Cmd.Get_tools_catalog {keeper = Some "alpha"} -> true | _ -> false in
+  let reappeared prior =
+    let hidden, _ = receive prior (roster_response (t 3) (roster_body ~total:0 [])) in
+    let late = reply ~keeper:"alpha" 2 (Ok (data ~surface:"alpha" 4)) hidden in
+    let _, cmds = receive late (roster_response (t 4)
+        (roster_body ~total:1 [keeper_record "alpha" "new"])) in
+    get_count alpha_get cmds
+  in
+  let recent, _ = receive {start with runtime} (row_response (t 2)
+      (roster_body ~name:"alpha" ~total:1 [keeper_record "alpha" "new"])) in
+  let beta_only n = roster_response (t n) (roster_body ~total:1 [keeper_record "beta" "b"]) in
+  let stale, _ = receive recent (beta_only 1) in
+  Alcotest.(check bool) "a newer named row is absent from the full roster" true
+    (Fleet_store.roster_refresh_required stale.fleet);
+  let _, after = receive stale (beta_only 3) in
+  Alcotest.(check int) "recover the Keeper read after the required roster read" 1
+    (get_count (function Cmd.Get_tools_catalog {keeper = Some "beta"} -> true | _ -> false) after);
   let m = reply 3 (Ok (data 4)) { start with runtime } in
   Alcotest.(check int) "the common catalog cannot answer for alpha" 1 (get "alpha" m);
   let both = reply ~keeper:"alpha" 2 (Ok (data ~surface:"alpha" 3)) m in
@@ -1581,6 +1598,23 @@ let test_catalog_keeper_race () =
   Alcotest.(check bool) "global success keeps beta" true (has "beta" fresh);
   let denied = reply ~keeper:"beta" 7 (err 403) fresh in
   Alcotest.(check bool) "scoped denial discards beta" false (has "beta" denied);
+  let reentry = get "beta" denied in
+  let notice = snd (observe `Tool_metrics denied) in
+  let gets which =
+    get_count (function Cmd.Get_tools_catalog {keeper} -> keeper = which | _ -> false) notice
+  in
+  let reserved, _ = observe `Tool_metrics fresh in
+  let login = reply 0 (err 401) reserved in
+  let logged_out = match login.auth_session with Rbac.Signed_out _ -> true | _ -> false in
+  Alcotest.(check int) "returned Keeper no longer has a pending read" 1 (reappeared waiting);
+  Alcotest.(check int) "returned Keeper needs a fresh surface" 1 (reappeared both);
+  Alcotest.(check int) "ordinary reentry respects the scoped refusal" 0 reentry;
+  Alcotest.(check int) "metrics do not grant access" 0 (gets (Some "beta"));
+  Alcotest.(check int) "metrics still invalidate shared data" 1 (gets None);
+  Alcotest.(check bool) "older 401 still signs out the same session" true logged_out;
+  check_catalog "a Keeper denial has no newer common data" denied;
+  Alcotest.(check bool) "a session gate discards both answers" true
+    (not (has "beta" login) && Option.is_none (Observed.to_option (common login)));
   let denied = reply 7 (err 403) fresh in
   Alcotest.(check bool) "global denial discards both" true
     (not (has "beta" denied) && Option.is_none (Observed.to_option (common denied)))

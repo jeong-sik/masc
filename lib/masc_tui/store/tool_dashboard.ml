@@ -30,12 +30,22 @@ let summaries t =
   | Some snapshot -> snapshot.volume_gc_summary, snapshot.keeper_cleanup_summary
 
 let invalidate ~now t =
-  let stale slot = {slot with observed = Observed.invalidate slot.observed} in
+  (* Usage notices do not grant access. Manual refresh and session
+     changes can still admit a new read. *)
+  let stale slot =
+    match slot.observed with
+    | Observed.Failed {retryable = false; _} -> slot
+    | Failed _ | Loading _ | Value _ | Absent | Unreported ->
+        {slot with observed = Observed.invalidate slot.observed}
+  in
   { t with notice = Some now; catalog = stale t.catalog
   ; surface = Option.map (fun (name, slot) -> name, stale slot) t.surface }
 
 let select ~keeper t =
-  { t with surface = Option.map (fun name -> name, surface_slot name t) keeper }
+  match keeper, t.surface with
+  | Some name, Some (held, _) when not (String.equal name held) -> {t with surface = None}
+  | None, Some _ -> {t with surface = None}
+  | Some _, Some _ | _, None -> t
 
 let reserve ~keeper ~read t =
   let start =
@@ -67,8 +77,17 @@ let receive ~keeper ~selected ~started_at ~observed_at result t =
       let observed =
         match result with
         | Error (failure, `Denied) when protected ->
-          Observed.settle (Observed.answer_failed failure) (Observed.without_value slot.observed)
-        | Error (_, `Denied) -> Observed.settle Observed.answer_not_ready slot.observed
+          Observed.settle (Observed.answer_failed failure) Observed.unreported
+        | Error (_, `Denied) ->
+          (* Keeper authorization precedes the common read on the server.
+             Its refusal says nothing about a previous catalog value. *)
+          let answer = match slot.observed with
+            | Value {data; observed_at; freshness = Fresh; _} ->
+                Observed.answer ~observed_at data
+            | Value {freshness = Stale; _} | Absent | Unreported | Loading _ | Failed _ ->
+                Observed.answer_not_ready
+          in
+          Observed.settle answer slot.observed
         | Error (failure, `Failure) ->
           Observed.settle (Observed.answer_failed failure) slot.observed
         | Ok snapshot ->
@@ -79,7 +98,8 @@ let receive ~keeper ~selected ~started_at ~observed_at result t =
           Observed.settle answer slot.observed
       in
       let observed =
-        if Option.exists (fun at -> Clock.Mono.compare at started_at > 0) t.notice
+        if not (Observed.is_failed observed)
+           && Option.exists (fun at -> Clock.Mono.compare at started_at > 0) t.notice
         then Observed.invalidate observed else observed
       in
       {observed; settled = Some started_at}

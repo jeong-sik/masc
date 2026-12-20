@@ -1,9 +1,9 @@
 /**
  * Lane Add-on menu groups (#56660).
  *
- * The server already carries `ui_category` on every declaration of
- * `GET /api/v1/lane-addons` (`configuration.declarations[]`, keyed by the
- * installation `id`, with its live `instance_id`). Until now no screen read
+ * The server already carries `uiCategory` on every declaration of
+ * `Query.laneAddons` (`configuration.declarations[]`, keyed by the
+ * installation `declarationId`, with its live `instanceId`). Until now no screen read
  * it: the rail menu was the fixed `WORKSPACE_NAV` list and the only reader of
  * the field was a test fixture.
  *
@@ -79,7 +79,7 @@ export function laneAddonCategoryLabel(category: LaneAddonCategoryOrNone): strin
 
 /**
  * One entry per declaration of the decoded `configuration` of
- * `GET /api/v1/lane-addons`, in server order. A null configuration, which the
+ * `Query.laneAddons`, in server order. A null configuration, which the
  * server reports before it has read the folder, yields no entries. A missing
  * or blank title shows the declaration id.
  */
@@ -128,7 +128,7 @@ export function groupLaneAddonMenuEntries(
 const NO_GROUPS: readonly LaneAddonMenuGroup[] = Object.freeze([])
 
 /**
- * Menu groups of the shared `GET /api/v1/lane-addons` read in the resource
+ * Menu groups of the shared `Query.laneAddons` read in the resource
  * cache. The Add-on views send the request and decode the answer through
  * `readLaneAddons`: the Add-ons tab, the Music Studio, the Music opener, the
  * Logs tab's installation box, and the Keepers workspace once a Keeper

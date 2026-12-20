@@ -32,7 +32,39 @@ export function isLaneAddonsRelayUrl(url: string): boolean {
   return url.includes('/graphql') && url.includes('LaneAddonsRelayQuery')
 }
 
-export function laneAddonsRelayData(payload: LaneAddonFixturePayload | Record<string, unknown>): { readonly data: unknown } {
+export function laneAddonsIncludeRetainedFromRequest(url: string, init?: RequestInit): boolean | undefined {
+  try {
+    const parsed = new URL(url, 'http://localhost')
+    const rawVars = parsed.searchParams.get('variables')
+    if (rawVars !== null) {
+      const vars = JSON.parse(rawVars) as unknown
+      if (vars && typeof vars === 'object' && typeof (vars as Record<string, unknown>).includeRetained === 'boolean') {
+        return (vars as Record<string, unknown>).includeRetained as boolean
+      }
+    }
+  } catch {
+    // ignore malformed query variables
+  }
+  if (typeof init?.body === 'string') {
+    try {
+      const body = JSON.parse(init.body) as unknown
+      if (body && typeof body === 'object') {
+        const vars = (body as Record<string, unknown>).variables
+        if (vars && typeof vars === 'object' && typeof (vars as Record<string, unknown>).includeRetained === 'boolean') {
+          return (vars as Record<string, unknown>).includeRetained as boolean
+        }
+      }
+    } catch {
+      // ignore non-JSON body
+    }
+  }
+  return undefined
+}
+
+export function laneAddonsRelayData(
+  payload: LaneAddonFixturePayload | Record<string, unknown>,
+  opts?: { readonly url?: string; readonly init?: RequestInit },
+): { readonly data: unknown } {
   const fixture = payload as LaneAddonFixturePayload
   const configuration = fixture.configuration
     ? {
@@ -76,7 +108,16 @@ export function laneAddonsRelayData(payload: LaneAddonFixturePayload | Record<st
       }
     : null
 
-  const instances = Array.isArray(fixture.instances) ? fixture.instances : []
+  const rawInstances = Array.isArray(fixture.instances) ? fixture.instances : []
+  const includeRetained = opts?.url === undefined
+    ? undefined
+    : laneAddonsIncludeRetainedFromRequest(opts.url, opts.init)
+  const instances = includeRetained === false
+    ? rawInstances.filter(
+        (item) => item !== null && typeof item === 'object'
+          && (item as Record<string, unknown>).runtime_presence === 'live',
+      )
+    : rawInstances
   const rows = Array.isArray(fixture.rows) ? fixture.rows : []
   const coverage = Array.isArray(fixture.coverage) ? fixture.coverage : []
 

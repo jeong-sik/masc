@@ -268,6 +268,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const [banner, setBanner] = useState<{ kind: 'err'; text: string } | null>(null)
 
   const mountedRef = useRef(true)
+  const wantRetainedRef = useRef(false)
   const catalogAbortRef = useRef<AbortController | null>(null)
   const previewAbortRef = useRef<AbortController | null>(null)
 
@@ -294,6 +295,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     return Promise.all([
       reason === 'manual' && selectedLiveMusicStudio ? refreshMusicInstallation(startEpoch, reason) : Promise.resolve(),
       readLaneAddons(reason),
+      wantRetainedRef.current ? readLaneAddons(reason, { includeRetained: true }) : Promise.resolve(),
       loadAsks(reason),
       // The whole subscription configuration is the operator's to read. The server answers an inspect on the POST
       // route a save uses, and for each subscription it syncs the reader's cursor to disk under the lock the
@@ -412,8 +414,17 @@ export function AddonsTab(props: WorkspaceViewProps) {
     addonsObs.kind === 'value' && Array.isArray(addonsObs.data?.instances)
       ? addonsObs.data.instances
       : []
-  const pastSource = retainedObs.kind === 'value' ? retainedObs.data.instances : instances
+  const retainedInstances: readonly LaneAddonInstanceRow[] =
+    retainedObs.kind === 'value' && Array.isArray(retainedObs.data?.instances)
+      ? retainedObs.data.instances
+      : []
+  const pastSource = retainedObs.kind === 'value' ? retainedInstances : instances
   const past = pastSource.filter((i) => i.runtime_presence !== 'live')
+  const allKnownInstances: readonly LaneAddonInstanceRow[] = useMemo(() => {
+    if (retainedInstances.length === 0) return instances
+    const liveIds = new Set(instances.map((i) => i.instance_id))
+    return [...instances, ...retainedInstances.filter((i) => !liveIds.has(i.instance_id))]
+  }, [instances, retainedInstances])
   const configuration = addonsObs.kind === 'value' ? addonsObs.data.configuration ?? null : null
   const payload = addonsObs.kind === 'value' ? addonsObs.data : null
   const asks = asksObs.kind === 'value' ? asksObs.data.asks : undefined
@@ -426,16 +437,35 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const modules = rack === null ? [] : modulesOf(rack)
   // After detach the declaration has no live instance. The rack already
   // resolves its record by owner and revision. Several installations can
-  // share one package, so only use addon_id for an undeclared worker.
+  // share one package, so only use addon_id (then retained instance_id) for an
+  // undeclared worker.
   const addressedDeclaration = configuration?.declarations.find((d) => d.id === props.entityId)
   const addressedDeclared = addressedDeclaration !== undefined
+  const liveHasAddressed = props.entityId === undefined
+    ? true
+    : addressedDeclaration !== undefined
+      ? addressedDeclaration.instance_id !== null
+        && instances.some((i) => i.instance_id === addressedDeclaration.instance_id)
+      : instances.some((i) => i.addon_id === props.entityId || i.instance_id === props.entityId)
+  const needsRetainedForLink = props.entityId !== undefined
+    && addonsObs.kind === 'value'
+    && !liveHasAddressed
   const addressedInstanceId = (() => {
     if (props.entityId === undefined) return undefined
-    if (!addressedDeclaration) return instances.find((i) => i.addon_id === props.entityId)?.instance_id
+    if (!addressedDeclaration) {
+      return allKnownInstances.find((i) => i.addon_id === props.entityId)?.instance_id
+        ?? allKnownInstances.find((i) => i.instance_id === props.entityId)?.instance_id
+    }
     return addressedDeclaration.instance_id
       ?? modules.find((m) => m.declared && m.id === addressedDeclaration.id)?.instance?.instance_id
+      ?? allKnownInstances.filter((i) => {
+        const cfg = configurationOf(i)
+        return cfg?.id === addressedDeclaration.id && cfg.revision === addressedDeclaration.desired_revision
+      }).at(-1)?.instance_id
   })()
-  const addressedRows = addressedInstanceId === undefined ? [] : instances.filter((i) => i.instance_id === addressedInstanceId)
+  const addressedRows = addressedInstanceId === undefined
+    ? []
+    : allKnownInstances.filter((i) => i.instance_id === addressedInstanceId)
   const addressedRetained = addressedRows.length > 0 && addressedRows.every((i) => i.runtime_presence !== 'live')
   // null: not read (this session is not the operator's, or the read is out or failed). Not the same as none.
   const subscriptions = rack !== null && subscriptionsObs.kind === 'value' ? linkSubscriptions(rack, subscriptionsObs.data) : null
@@ -913,13 +943,20 @@ export function AddonsTab(props: WorkspaceViewProps) {
     return changed === undefined || !isRunning(changed) || changed.browser !== null
   })
   useEffect(() => {
-    if (canUseAddons && showPast) void readLaneAddons('mount', { includeRetained: true })
-  }, [canUseAddons, showPast])
+    wantRetainedRef.current = showPast || needsRetainedForLink
+    if (canUseAddons && (showPast || needsRetainedForLink)) {
+      void readLaneAddons('mount', { includeRetained: true })
+    }
+  }, [canUseAddons, showPast, needsRetainedForLink])
 
   useEffect(() => {
     const cached = resourceCache.peek<LaneAddonsPayload>(LANE_ADDONS_CACHE_KEY)
     if (canUseAddons && cached?.kind === 'value' && cached.stale) void readLaneAddons('sse')
-  }, [canUseAddons, selectedModule?.id, showPast])
+    const retainedCached = resourceCache.peek<LaneAddonsPayload>(LANE_ADDONS_RETAINED_CACHE_KEY)
+    if (canUseAddons && (showPast || needsRetainedForLink) && retainedCached?.kind === 'value' && retainedCached.stale) {
+      void readLaneAddons('sse', { includeRetained: true })
+    }
+  }, [canUseAddons, selectedModule?.id, showPast, needsRetainedForLink])
 
   const readyPackageGroups = groupCatalogPackages(readyPackages)
   const scopedAsks = scopeAsksForModule(asks ?? [], selectedModule?.installationId ?? null)
@@ -995,9 +1032,21 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
       ${props.entityId && addonsObs.kind === 'value' && html`
         ${!addressedDeclared
-          ? html`<div className="ap-error" role="alert" data-testid="addon-address-missing">
-            주소의 Add-on 설치 <span className="mono">${props.entityId}</span> 를 찾을 수 없습니다. 떨어져 나갔거나 이 워크스페이스의 설치가 아닐 수 있어요.
-          </div>`
+          ? (needsRetainedForLink && retainedObs.kind === 'loading'
+            ? html`<div className="dtable-absent" role="status" data-testid="addon-address-loading">
+                보관된 Add-on 이력을 확인하는 중…
+              </div>`
+            : needsRetainedForLink && retainedObs.kind === 'failed'
+              ? html`<div className="ap-error" role="alert" data-testid="addon-retained-error">
+                  과거 이력 조회 실패: ${retainedObs.error.message}
+                </div>`
+              : addressedRetained
+                ? html`<div className="wka-h" data-testid="addon-address-opened">
+                    <h3>보관 이력 대상 · <span className="mono">${props.entityId}</span></h3>
+                  </div>`
+                : html`<div className="ap-error" role="alert" data-testid="addon-address-missing">
+                    주소의 Add-on 설치 <span className="mono">${props.entityId}</span> 를 찾을 수 없습니다. 떨어져 나갔거나 이 워크스페이스의 설치가 아닐 수 있어요.
+                  </div>`)
           : html`<div className="wka-h" data-testid="addon-address-opened">
             <h3>링크 대상 · <span className="mono">${addressedDeclaration.id}</span></h3>
             <button type="button" className="btn-ghost" data-opens-detail
@@ -1032,9 +1081,19 @@ export function AddonsTab(props: WorkspaceViewProps) {
                   setCreatedSelectSourcePath(null)
                   setAttachedSelectId(null)
                 }} />`
-          : past.length === 0
-            ? html`<div className="dtable-absent">${addonsObs.kind === 'loading' ? '불러오는 중…' : '지난 기록이 없습니다.'}</div>`
-            : html`
+          : html`
+            ${retainedObs.kind === 'value' && retainedObs.refreshError !== undefined && html`
+              <div className="ap-error" role="alert" data-testid="addon-retained-error">
+                과거 이력을 갱신하지 못해 이전 기록을 표시합니다. ${retainedObs.refreshError.message}
+              </div>
+            `}
+            ${past.length === 0
+              ? retainedObs.kind === 'failed'
+                ? html`<div className="ap-error" role="alert" data-testid="addon-retained-error">과거 이력 조회 실패: ${retainedObs.error.message}</div>`
+                : addonsObs.kind === 'loading' || retainedObs.kind === 'loading'
+                  ? html`<div className="dtable-absent" role="status">불러오는 중…</div>`
+                  : html`<div className="dtable-absent">지난 기록이 없습니다.</div>`
+              : html`
             <${VirtualList}
               key="past"
               items=${past}
@@ -1078,6 +1137,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 `
               }}
             />
+          `}
           `}
     </div>
   `

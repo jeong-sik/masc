@@ -114,8 +114,8 @@ function mapApplication(app: {
     case 'INACTIVE':
       return { kind: 'inactive' }
     case 'APPLIED':
-      if (!app.instanceId) {
-        return { kind: 'unknown', messages: ['적용된 인스턴스 ID가 비어 있습니다.'] }
+      if (typeof app.instanceId !== 'string' || app.instanceId.trim() === '') {
+        throw new Error('laneAddons: APPLIED application의 instanceId가 비어 있습니다.')
       }
       return { kind: 'applied', instance_id: app.instanceId }
     case 'FAILED':
@@ -123,7 +123,40 @@ function mapApplication(app: {
     case 'UNKNOWN':
       return { kind: 'unknown', messages: [...app.messages] }
     default:
-      return { kind: 'unknown', messages: [`알 수 없는 적용 상태: ${app.kind}`] }
+      throw new Error(`laneAddons: 알 수 없는 application kind: ${app.kind}`)
+  }
+}
+
+function mapUiCategory(category: string | null | undefined): string | null {
+  if (category === null || category === undefined) return null
+  switch (category) {
+    case 'MEMORY_JUDGMENT':
+      return 'memory_judgment'
+    case 'BROWSER':
+      return 'browser'
+    case 'EXTERNAL_COMMUNICATIONS':
+      return 'external_communications'
+    case 'VOICE_MEDIA':
+      return 'voice_media'
+    case 'EXECUTION_ENVIRONMENT':
+      return 'execution_environment'
+    case 'ANALYSIS':
+      return 'analysis'
+    default:
+      throw new Error(`laneAddons: 알 수 없는 uiCategory: ${category}`)
+  }
+}
+
+function mapRowKind(kind: string): 'event' | 'value' | 'relation' {
+  switch (kind) {
+    case 'EVENT':
+      return 'event'
+    case 'VALUE':
+      return 'value'
+    case 'RELATION':
+      return 'relation'
+    default:
+      throw new Error(`laneAddons: 알 수 없는 row kind: ${kind}`)
   }
 }
 
@@ -133,7 +166,13 @@ function mapConfiguration(
   >,
 ): LaneAddonConfiguration {
   const declarations: LaneAddonDeclaration[] = config.declarations.map((d) => {
-    const pkg = parseJson(d.packageJson, `declarations.${d.declarationId}.packageJson`)
+    const parsedPkg = parseJson(d.packageJson, `declarations.${d.declarationId}.packageJson`)
+    const pkg = parsedPkg === undefined
+      ? undefined
+      : (expectWireRecord(
+          parsedPkg,
+          `laneAddons.declarations.${d.declarationId}.package`,
+        ) as NonNullable<LaneAddonInstanceRow['package']>)
     const visibility = parseJson(d.visibilityJson, `declarations.${d.declarationId}.visibilityJson`)
     const binding = parseJson(d.bindingJson, `declarations.${d.declarationId}.bindingJson`)
     return {
@@ -145,9 +184,9 @@ function mapConfiguration(
       desired_revision: d.desiredRevision ?? null,
       application: mapApplication(d.application),
       title: d.title ?? null,
-      ui_category: d.uiCategory ? d.uiCategory.toLowerCase() : null,
+      ui_category: mapUiCategory(d.uiCategory),
       ...(d.runId ? { run_id: d.runId } : {}),
-      ...(pkg === undefined ? {} : { package: pkg as NonNullable<LaneAddonInstanceRow['package']> }),
+      ...(pkg === undefined ? {} : { package: pkg }),
       ...(visibility === undefined ? {} : { visibility }),
       ...(binding === undefined ? {} : { binding }),
       ...(d.webhookOutputs.length > 0 ? { webhook_outputs: [...d.webhookOutputs] } : {}),
@@ -209,7 +248,7 @@ export async function fetchLaneAddonsRelay(
       return {
         id: row.rowId,
         lane_id: row.laneId,
-        kind: row.kind.toLowerCase(),
+        kind: mapRowKind(row.kind),
         title: row.title,
         observed_at: row.observedAt,
         subject_id: row.subjectId,

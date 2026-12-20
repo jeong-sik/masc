@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import json
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, NoReturn
 
 from records import LogError
 from rules import Range, Ruleset
@@ -99,7 +99,15 @@ def covered(rulesets: Iterable[Ruleset], bounds: Bounds) -> None:
                 raise LogError(f"{ruleset.name}.{name} {theirs} reaches past narrate.json's {ours}")
 
 
-BASE = json.loads(SCHEMA.read_text(encoding="utf-8"))
+def _reject_non_finite(constant: str) -> NoReturn:
+    raise LogError(f"non-finite JSON constant: {constant}")
+
+
+def _loads(raw: str) -> object:
+    return json.loads(raw, parse_constant=_reject_non_finite)
+
+
+BASE = _loads(SCHEMA.read_text(encoding="utf-8"))
 BOUNDS = bounds_of(BASE)
 covered(RULESETS.values(), BOUNDS)
 
@@ -113,7 +121,7 @@ def schema_of(ruleset: Ruleset, epilogue: bool) -> dict[str, object]:
     """The one answer a request asks for: the epilogue of a campaign whose end
     is decided, or a scene whose choices roll [ruleset]'s abilities within
     its ranges."""
-    branch = obj(json.loads(json.dumps(_branches(BASE)[EPILOGUE if epilogue else SCENE])), "answer")
+    branch = obj(_loads(json.dumps(_branches(BASE)[EPILOGUE if epilogue else SCENE], allow_nan=False)), "answer")
     if epilogue:
         return branch
     options = obj(obj(branch["properties"], "properties")["options"], "options")

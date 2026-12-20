@@ -467,7 +467,7 @@ class GoertzelFrequencyDetector:
 
 def parse_macos_bluetooth_json(raw: str) -> dict[str, dict[str, Any]]:
     """Parse `system_profiler SPBluetoothDataType -json` into connected devices by key."""
-    data = json.loads(raw)
+    data = strict_json_loads(raw)
     if not isinstance(data, dict):
         return {}
     sections = data.get("SPBluetoothDataType")
@@ -540,7 +540,7 @@ def _collect_hardware_nodes(nodes: Any, transport: str, out: dict[str, dict[str,
 
 def parse_macos_thunderbolt_usb_json(raw: str) -> dict[str, dict[str, Any]]:
     """Parse `system_profiler SPThunderboltDataType SPUSBDataType -json`."""
-    data = json.loads(raw)
+    data = strict_json_loads(raw)
     if not isinstance(data, dict):
         return {}
     devices: dict[str, dict[str, Any]] = {}

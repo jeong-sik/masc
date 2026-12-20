@@ -32,7 +32,7 @@ DESIGN_NOTES = "trpg/design-notes"
 
 def row(lane: str, subject: str, title: str, observed_at: float, fields: dict[str, object],
          kind: str = "value") -> dict[str, object]:
-    encoded = json.dumps([lane, subject], separators=(",", ":")).encode("utf-8")
+    encoded = json.dumps([lane, subject], separators=(",", ":"), allow_nan=False).encode("utf-8")
     return {"id": hashlib.sha256(encoded).hexdigest(), "lane_id": lane, "kind": kind, "title": title,
             "observed_at": observed_at, "subject_id": subject, "clock": None, "actor": None,
             "fields": fields, "evidence": [], "related_ids": []}

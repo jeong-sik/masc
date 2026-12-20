@@ -12,6 +12,7 @@ from enum import StrEnum
 import json
 from pathlib import Path
 import re
+from typing import NoReturn
 
 from records import LogError
 from strict import keys, obj, text
@@ -76,4 +77,12 @@ def themes_of(value: object) -> tuple[tuple[str, ...], str]:
     return tuple(themes), default
 
 
-THEMES, DEFAULT_THEME = themes_of(json.loads(FILE.read_text(encoding="utf-8")))
+def _reject_non_finite(constant: str) -> NoReturn:
+    raise LogError(f"non-finite JSON constant: {constant}")
+
+
+def _loads(raw: str) -> object:
+    return json.loads(raw, parse_constant=_reject_non_finite)
+
+
+THEMES, DEFAULT_THEME = themes_of(_loads(FILE.read_text(encoding="utf-8")))

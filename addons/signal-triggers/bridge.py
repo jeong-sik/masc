@@ -936,7 +936,7 @@ class HttpCallPokeListener:
                 send_body: bool = True,
                 close: bool = False,
             ) -> None:
-                raw = json.dumps(body).encode("utf-8")
+                raw = json.dumps(body, allow_nan=False).encode("utf-8")
                 if close:
                     self_h.close_connection = True
                 self_h.send_response(status)

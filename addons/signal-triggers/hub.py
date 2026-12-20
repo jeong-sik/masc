@@ -800,7 +800,7 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as exc:
             sys.stderr.write(f"[signal-hub] config validation failed: {exc}\n")
             return 2
-        sys.stdout.write(json.dumps({"valid": True, "route_count": len(routes), "routes": [r.id for r in routes]}) + "\n")
+        sys.stdout.write(json.dumps({"valid": True, "route_count": len(routes), "routes": [r.id for r in routes]}, allow_nan=False) + "\n")
         return 0
 
     stop = threading.Event()

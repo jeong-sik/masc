@@ -22,7 +22,8 @@ let fixture root ~reject_context ~overflow_resume ~overflow_over_injected_bytes 
   let capture = Filename.concat root "requests.jsonl" in
   write capture "";
   let command = Filename.concat root "codex-fixture" in
-  write command (Printf.sprintf {|#!/usr/bin/env python3
+  (* A bytecode cache in HOME would be attributed to the Keeper. *)
+  write command (Printf.sprintf {|#!/usr/bin/env -S python3 -B
 import json, sys, os
 if '--masc-warmup' in sys.argv:
     sys.exit(0)

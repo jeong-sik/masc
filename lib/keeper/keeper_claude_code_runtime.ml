@@ -1233,6 +1233,8 @@ let run_without_lifecycle ~response_clock ~continuation_channel ~on_guidance_pre
       Keeper_native_posture.resolve ~base_path ~keeper_name
         ~posture_source:(Runtime_native_tools.posture_source_of_required required_native_posture)
         (Keeper_native_posture.claude_code config)
+      |> Keeper_official_client_attempt.before_input
+           ~input_started:!input_write_started ~on_input_never_sent
     in
     (* Claude Code reads without asking inside its cwd and, under
        [--permission-mode dontAsk], refuses a read outside it. The base path

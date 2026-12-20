@@ -138,7 +138,7 @@ let test_reader_is_not_actor base =
   let store = fresh base in
   let parent = post store ~visibility:Board.Direct () in
   let comment = reply store parent in
-  List.iter (fun kind -> require (apply kind store ~reader:Access.Operator ~actor:"owner" parent comment)) all;
+  List.iter (fun kind -> require (apply kind store ~reader:Access.Operator ~actor:"authorized-actor" parent comment)) all;
   let before = capture_leaves store in
   List.iter (fun kind ->
     match apply kind store ~reader:(Access.named "outsider") ~actor:"owner" parent comment with

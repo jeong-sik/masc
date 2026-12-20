@@ -579,6 +579,7 @@ type t =
   ; projection : projection_state Atomic.t
   ; observation_mutex : Cross_context_mutex.t
   ; startup_observation : startup_observation
+  ; mutable pending_evictions : int
   }
 
 type completion_error =
@@ -901,6 +902,50 @@ let initial_projection_of_store store failed_completions =
     (Store.list_entries store)
 ;;
 
+(* Batch online log compaction at one maximum monitor page (10% of the
+   per-lane retention bound = 200 evictions) so live eviction does not rewrite
+   and fsync the whole JSONL on every completion past cap while keeping dead
+   [file] pointers strictly bounded below one page. *)
+let eviction_compaction_batch = max 1 (max_completed_retained / 10)
+
+let compact_retained_log_locked t ~log_path =
+  t.pending_evictions <- 0;
+  let result = Store.compact_retained_log t.store in
+  (match result with
+   | Run_registry_core.Compacted
+   | Run_registry_core.Nothing_to_compact
+   | Run_registry_core.Skipped_volatile
+   | Run_registry_core.Skipped_retained_history
+   | Run_registry_core.Skipped_unbounded_retention -> ()
+   | Run_registry_core.Skipped_incomplete_startup _ ->
+     Log.Keeper.warn
+       "exact_lane_run_registry: skipped online compaction of %s after incomplete startup"
+       log_path
+   | Run_registry_core.Skipped_unterminated_tail ->
+     Log.Keeper.warn
+       "exact_lane_run_registry: skipped online compaction of %s because the log has an unterminated tail"
+       log_path
+   | Run_registry_core.Skipped_malformed detail ->
+     Log.Keeper.warn
+       "exact_lane_run_registry: skipped online compaction of %s due to malformed row: %s"
+       log_path
+       detail
+   | Run_registry_core.Compaction_failed { rewritten; detail } ->
+     Log.Keeper.warn
+       "exact_lane_run_registry: online compaction failed for %s (rewritten=%b): %s"
+       log_path
+       rewritten
+       detail);
+  result
+;;
+
+let compact_retained_log t =
+  Cross_context_mutex.with_durable_lock t.observation_mutex (fun () ->
+    match t.path with
+    | None -> Run_registry_core.Skipped_volatile
+    | Some log_path -> compact_retained_log_locked t ~log_path)
+;;
+
 let apply_projection_delta t ~run_id ~(delta : Store.mutation_delta) =
   let failed_completions = Atomic.get t.failed_completions in
   let proj = Atomic.get t.projection in
@@ -915,6 +960,12 @@ let apply_projection_delta t ~run_id ~(delta : Store.mutation_delta) =
   match t.path, delta.evicted with
   | None, _ | Some _, [] -> ()
   | Some log_path, evicted ->
+    t.pending_evictions <- t.pending_evictions + List.length evicted;
+    if t.pending_evictions >= eviction_compaction_batch
+    then
+      ignore
+        (compact_retained_log_locked t ~log_path
+         : Run_registry_core.live_compaction_result);
     List.iter
       (fun evicted_id ->
          if not (String_map.mem evicted_id proj.by_id)
@@ -1048,6 +1099,7 @@ let make ?path store =
   ; observation_mutex = Cross_context_mutex.create ()
   ; startup_observation =
       { replay = Store.replay_status store; payload_sweep = Not_attempted }
+  ; pending_evictions = 0
   }
 ;;
 

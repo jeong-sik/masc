@@ -1247,15 +1247,16 @@ let test_vote_on_own_post_wakes_the_author_once () =
         | Ok _ -> fail "expected Already_voted"
         | Error error -> fail (Board.show_board_error error));
        check int "duplicate vote adds no stimulus" 1 (board_queue_length config meta.name);
-       (* The keeper voting on its own post addresses no lane. *)
+       (* The keeper voting on its own post is rejected and addresses no lane. *)
        (match
           Board_dispatch.vote ~reader:Masc_board_handlers.Board_access.Operator
             ~voter:meta.Keeper_meta_contract.name
             ~post_id
             ~direction:Board.Up
         with
+        | Error (Board.Validation_error _) -> ()
         | Error error -> fail (Board.show_board_error error)
-        | Ok _ -> ());
+        | Ok _ -> fail "expected Validation_error on self vote");
        check int "self vote adds no stimulus" 1 (board_queue_length config meta.name))
 ;;
 

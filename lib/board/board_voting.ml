@@ -123,13 +123,16 @@ let vote store ~reader ~voter ~post_id ~direction : (int, board_error) Result.t 
               ~target:(Reaction_post_target pid) in
           match Hashtbl.find_opt store.posts post_key with
           | None -> Error (Post_not_found post_id)
-          | Some _post ->
-              let previous = Option.map fst (Hashtbl.find_opt store.vote_log vote_key) in
-              match Board_vote_transition.decide ~previous ~direction with
-              | Board_vote_transition.Already_cast ->
-                  Ok (admission, Duplicate_cast (Already_voted (Printf.sprintf "%s already voted %s on %s"
-                    voter (vote_direction_to_string direction) post_id)))
-              | Board_vote_transition.Cast _ -> Ok (admission, Cast_at (Time_compat.now ())))
+          | Some post ->
+              if String.equal (Agent_id.to_string post.author) voter then
+                Error (Validation_error (Printf.sprintf "%s cannot vote on own post %s" voter post_id))
+              else
+                let previous = Option.map fst (Hashtbl.find_opt store.vote_log vote_key) in
+                match Board_vote_transition.decide ~previous ~direction with
+                | Board_vote_transition.Already_cast ->
+                    Ok (admission, Duplicate_cast (Already_voted (Printf.sprintf "%s already voted %s on %s"
+                      voter (vote_direction_to_string direction) post_id)))
+                | Board_vote_transition.Cast _ -> Ok (admission, Cast_at (Time_compat.now ())))
       in
       (match staged with
        | Error _ as e -> e
@@ -142,34 +145,37 @@ let vote store ~reader ~voter ~post_id ~direction : (int, board_error) Result.t 
                 match Hashtbl.find_opt store.posts post_key with
                 | None -> Error (Post_not_found post_id)
                 | Some post ->
-                  let previous = Option.map fst (Hashtbl.find_opt store.vote_log vote_key) in
-                  match Board_vote_transition.decide ~previous ~direction with
-                  | Board_vote_transition.Already_cast ->
-                      Error (Already_voted (Printf.sprintf "%s already voted %s on %s"
-                        voter (vote_direction_to_string direction) post_id))
-                  | Board_vote_transition.Cast transition ->
-                      let votes_up, votes_down =
-                        Board_vote_transition.apply_counts transition
-                          ~votes_up:post.votes_up ~votes_down:post.votes_down
-                      in
-                      (* [ts] was taken before the vote's log row was written,
-                         outside the lock. An edit that committed in between
-                         moved [updated_at] past it, and the Board scan reads
-                         [updated_at] as the newest change it has seen. The
-                         vote-log replay on load applies the same rule. *)
-                      let updated =
-                        { post with
-                          votes_up
-                        ; votes_down
-                        ; updated_at = Stdlib.Float.max post.updated_at ts
-                        }
-                      in
-                      Hashtbl.replace store.posts post_key updated;
-                      reindex_hot_post store ~previous:post ~updated:updated;
-                      Hashtbl.replace store.vote_log vote_key (direction, ts);
-                      mark_dirty_post store post_key;
-                      invalidate_post_caches store;
-                      Ok (updated.votes_up - updated.votes_down))))
+                  if String.equal (Agent_id.to_string post.author) voter then
+                    Error (Validation_error (Printf.sprintf "%s cannot vote on own post %s" voter post_id))
+                  else
+                    let previous = Option.map fst (Hashtbl.find_opt store.vote_log vote_key) in
+                    match Board_vote_transition.decide ~previous ~direction with
+                    | Board_vote_transition.Already_cast ->
+                        Error (Already_voted (Printf.sprintf "%s already voted %s on %s"
+                          voter (vote_direction_to_string direction) post_id))
+                    | Board_vote_transition.Cast transition ->
+                        let votes_up, votes_down =
+                          Board_vote_transition.apply_counts transition
+                            ~votes_up:post.votes_up ~votes_down:post.votes_down
+                        in
+                        (* [ts] was taken before the vote's log row was written,
+                           outside the lock. An edit that committed in between
+                           moved [updated_at] past it, and the Board scan reads
+                           [updated_at] as the newest change it has seen. The
+                           vote-log replay on load applies the same rule. *)
+                        let updated =
+                          { post with
+                            votes_up
+                          ; votes_down
+                          ; updated_at = Stdlib.Float.max post.updated_at ts
+                          }
+                        in
+                        Hashtbl.replace store.posts post_key updated;
+                        reindex_hot_post store ~previous:post ~updated:updated;
+                        Hashtbl.replace store.vote_log vote_key (direction, ts);
+                        mark_dirty_post store post_key;
+                        invalidate_post_caches store;
+                        Ok (updated.votes_up - updated.votes_down))))
 
 let current_vote_for_comment store ~voter ~comment_id
     : (vote_direction option, board_error) Result.t =
@@ -212,13 +218,16 @@ let vote_comment store ~reader ~voter ~comment_id ~direction : (int, board_error
               ~target:(Reaction_comment_target cid) in
           match Hashtbl.find_opt store.comments comment_key with
           | None -> Error (Comment_not_found comment_id)
-          | Some _cmt ->
-              let previous = Option.map fst (Hashtbl.find_opt store.vote_log vote_key) in
-              match Board_vote_transition.decide ~previous ~direction with
-              | Board_vote_transition.Already_cast ->
-                  Ok (admission, Duplicate_cast (Already_voted (Printf.sprintf "%s already voted %s on comment %s"
-                    voter (vote_direction_to_string direction) comment_id)))
-              | Board_vote_transition.Cast _ -> Ok (admission, Cast_at (Time_compat.now ())))
+          | Some cmt ->
+              if String.equal (Agent_id.to_string cmt.author) voter then
+                Error (Validation_error (Printf.sprintf "%s cannot vote on own comment %s" voter comment_id))
+              else
+                let previous = Option.map fst (Hashtbl.find_opt store.vote_log vote_key) in
+                match Board_vote_transition.decide ~previous ~direction with
+                | Board_vote_transition.Already_cast ->
+                    Ok (admission, Duplicate_cast (Already_voted (Printf.sprintf "%s already voted %s on comment %s"
+                      voter (vote_direction_to_string direction) comment_id)))
+                | Board_vote_transition.Cast _ -> Ok (admission, Cast_at (Time_compat.now ())))
       in
       (match staged with
        | Error _ as e -> e
@@ -231,21 +240,24 @@ let vote_comment store ~reader ~voter ~comment_id ~direction : (int, board_error
                 match Hashtbl.find_opt store.comments comment_key with
                 | None -> Error (Comment_not_found comment_id)
                 | Some cmt ->
-                  let previous = Option.map fst (Hashtbl.find_opt store.vote_log vote_key) in
-                  match Board_vote_transition.decide ~previous ~direction with
-                  | Board_vote_transition.Already_cast ->
-                      Error (Already_voted (Printf.sprintf "%s already voted %s on comment %s"
-                        voter (vote_direction_to_string direction) comment_id))
-                  | Board_vote_transition.Cast transition ->
-                      let votes_up, votes_down =
-                        Board_vote_transition.apply_counts transition
-                          ~votes_up:cmt.votes_up ~votes_down:cmt.votes_down
-                      in
-                      let updated =
-                        { cmt with votes_up; votes_down }
-                      in
-                      Hashtbl.replace store.comments comment_key updated;
-                      Hashtbl.replace store.vote_log vote_key (direction, ts);
-                      mark_dirty_comment store comment_key;
-                      invalidate_comment_caches store;
-                      Ok (updated.votes_up - updated.votes_down))))
+                  if String.equal (Agent_id.to_string cmt.author) voter then
+                    Error (Validation_error (Printf.sprintf "%s cannot vote on own comment %s" voter comment_id))
+                  else
+                    let previous = Option.map fst (Hashtbl.find_opt store.vote_log vote_key) in
+                    match Board_vote_transition.decide ~previous ~direction with
+                    | Board_vote_transition.Already_cast ->
+                        Error (Already_voted (Printf.sprintf "%s already voted %s on comment %s"
+                          voter (vote_direction_to_string direction) comment_id))
+                    | Board_vote_transition.Cast transition ->
+                        let votes_up, votes_down =
+                          Board_vote_transition.apply_counts transition
+                            ~votes_up:cmt.votes_up ~votes_down:cmt.votes_down
+                        in
+                        let updated =
+                          { cmt with votes_up; votes_down }
+                        in
+                        Hashtbl.replace store.comments comment_key updated;
+                        Hashtbl.replace store.vote_log vote_key (direction, ts);
+                        mark_dirty_comment store comment_key;
+                        invalidate_comment_caches store;
+                        Ok (updated.votes_up - updated.votes_down))))

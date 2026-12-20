@@ -77,6 +77,8 @@ val vote :
     Returns [Ok total_score] — the post's [(votes_up - votes_down)]
     score {b after} this vote, not the amount this vote changed it.
     Validates [voter] + [post_id] before taking the lock; rejects
+    self-votes (where normalized [voter] equals the post author) with
+    [Validation_error] after readership admission; rejects
     duplicate votes in the same direction with [Already_voted].
 
     Vote flips swap up↔down without re-counting (and
@@ -103,8 +105,8 @@ val vote_comment :
   comment_id:string ->
   direction:vote_direction ->
   (int, board_error) Result.t
-(** Same write-ahead shape as {!vote} but targets a comment via its
-    [comment_id]. *)
+(** Same write-ahead shape and self-vote rejection as {!vote} but targets a
+    comment via its [comment_id]. *)
 
 (** {1 Stats} *)
 
@@ -287,8 +289,9 @@ val build_karma_ledger : store -> karma_event list
       callers can replay them in chronological order.
     - Silently drops votes whose target has since been deleted
       (content gone, vote orphan — not an error).
-    - Excludes self-upvotes from karma. The board score can still
-      record a self-vote, but reputation is peer recognition only.
+    - Excludes pre-existing or replayed self-upvotes from karma; new
+      self-votes are rejected by {!vote} and {!vote_comment} with
+      [Validation_error].
 
     Replay contract: [totals_of_karma_ledger (build_karma_ledger s)]
     must equal the output of [get_all_karma s]. *)

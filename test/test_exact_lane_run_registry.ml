@@ -2120,11 +2120,78 @@ let test_incremental_mutation_and_page_allocations_stay_sublinear () =
     (large_page < small_page *. 5.0)
 ;;
 
+let test_online_compaction_preserves_running_retained_and_retired () =
+  (match R.compact_retained_log (R.create ()) with
+   | Run_registry_core.Skipped_volatile -> ()
+   | _ -> fail "volatile exact-lane registry must skip compaction");
+  let path = fresh_log_path "exact-lane-online-compact-" in
+  Fun.protect ~finally:(fun () -> remove_if_exists path) (fun () ->
+    let completion_row id =
+      Printf.sprintf
+        {|{"event":"complete","id":%S,"completion":{"outcome":"succeeded","origin":"producer","elapsed_s":0.1,"output":{"kind":"row","value":"ok"},"selected_slot":null,"usage":null}}|}
+        id
+    in
+    let old_curator_rows =
+      registration_row "workspace_curator_exact" ^ "\n" ^ completion_row "exact-lane-pin" ^ "\n"
+    in
+    Fs_compat.save_file path old_curator_rows;
+    let registry = R.replay path in
+    R.register_running registry ~run_id:"kept-completed" ~lane:R.Librarian ~actor:"keeper-a"
+      ~started_at:1.0 ~input:(R.Exact_input (`String "kept input"));
+    mark_completed_exn registry ~run_id:"kept-completed" ~outcome:R.Succeeded
+      ~elapsed_s:0.1 ~output:(`String "kept output");
+    R.register_running registry ~run_id:"rereg" ~lane:R.Librarian ~actor:"keeper-a"
+      ~started_at:2.0 ~input:(R.Exact_input (`String "superseded input"));
+    mark_completed_exn registry ~run_id:"rereg" ~outcome:R.Succeeded
+      ~elapsed_s:0.1 ~output:(`String "superseded output");
+    R.register_running registry ~run_id:"rereg" ~lane:R.Librarian ~actor:"keeper-a"
+      ~started_at:3.0 ~input:(R.Exact_input (`String "active input"));
+    (match R.compact_retained_log registry with
+     | Run_registry_core.Compacted -> ()
+     | _ -> fail "expected online compaction to drop superseded rows");
+    check int "compacted exact-lane log stays private" 0o600
+      ((Unix.stat path).Unix.st_perm land 0o777);
+    let lines =
+      Fs_compat.load_file path |> String.split_on_char '\n'
+      |> List.filter (fun line -> String.trim line <> "")
+    in
+    check int "retired pair + kept pair + active register remain" 5 (List.length lines);
+    check string "retired registration preserved verbatim"
+      (registration_row "workspace_curator_exact") (List.nth lines 0);
+    check string "retired completion preserved verbatim"
+      (completion_row "exact-lane-pin") (List.nth lines 1);
+    let kept = R.get registry ~run_id:"kept-completed" |> Option.get in
+    check bool "retained run payloads stay readable" true
+      (kept.input_availability = R.Available && kept.output_availability = Some R.Available);
+    let active = R.get registry ~run_id:"rereg" |> Option.get in
+    check string "active re-registered run stays running" "running" (R.status_label active.status);
+    check bool "active re-registered input preserved" true
+      (active.input = R.Exact_input (`String "active input"));
+    (match R.compact_retained_log registry with
+     | Run_registry_core.Nothing_to_compact -> ()
+     | _ -> fail "second online compaction should be a no-op");
+    let clean = Fs_compat.load_file path in
+    let torn = clean ^ "{\"event\":\"reg" in
+    Fs_compat.save_file path torn;
+    (match R.compact_retained_log registry with
+     | Run_registry_core.Skipped_unterminated_tail -> ()
+     | _ -> fail "unterminated tail must refuse online compaction");
+    check string "unterminated tail bytes untouched" torn (Fs_compat.load_file path);
+    let malformed = clean ^ "{bad}\n" in
+    Fs_compat.save_file path malformed;
+    (match R.compact_retained_log registry with
+     | Run_registry_core.Skipped_malformed _ -> ()
+     | _ -> fail "malformed row must refuse online compaction");
+    check string "malformed row bytes untouched" malformed (Fs_compat.load_file path))
+;;
+
 let () =
   run
     "exact_lane_run_registry"
     [ ( "registry"
-      , [ test_case "payload root link is refused without following it" `Quick
+      , [ test_case "online compaction preserves running, retained, and retired rows" `Quick
+            test_online_compaction_preserves_running_retained_and_retired
+        ; test_case "payload root link is refused without following it" `Quick
             test_payload_root_link_is_refused_without_following_it
         ; test_case "orphan directory link unlinks only its own name" `Quick
             test_orphan_directory_link_only_unlinks_the_link_name

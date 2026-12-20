@@ -1,0 +1,83 @@
+module L = Outside_text_laws
+module Layers = Keeper_context_layers
+
+(* A row that keeps no record of who wrote it. *)
+let rows = L.entry_writers (L.Carried_row None)
+
+let section_writers : Layers.source -> Outside_text_writer.identity list = function
+  (* Ids, counts, routes, presence, schedule summaries: the host's facts. *)
+  | Layers.Layer
+      ( Layers.Direct_input_source | Goals_awaiting_proof | Approval_authority
+      | Connected_surfaces | Namespace_state | Workspace_memory | Wiki | Shared_storage
+      | Lane_updates | Autonomous_trigger | Scheduled_automation )
+  | Layers.Unattributed (Layers.World_frame | Direct_turn | Direct_host_notes) ->
+    []
+  (* This Keeper's own calls and work. What this session did after its record
+     started holds only writers the record has; work from before a history
+     clear is the road §7 item 8 holds back. *)
+  | Layers.Layer (Layers.Own_recent_actions | Recent_work) -> []
+  (* The turn recorded each line's writer before it ran
+     ({!Keeper_world_observation_message_scope.writers}). *)
+  | Layers.Unattributed Layers.Direct_conversation -> []
+  (* Goal, Task, Board, mention, broadcast and event rows, memory facts, and
+     turn instructions the request carried: none keeps a record of who wrote
+     it yet. A section the renderer did not partition cannot be named. *)
+  | Layers.Layer
+      ( Layers.Active_goals | Goal_observations | Current_task | Completion_authority
+      | Task_cancellations | Work_events | Pending_mentions | Own_board_posts
+      | Board_activity | Fleet_messages )
+  | Layers.Unattributed
+      ( Layers.Direct_task | Direct_turn_instructions | Host_workspace_recall
+      | Connector_personal_memory | Unprojected_input ) ->
+    rows
+;;
+
+let block_writers : Prompt_block_id.t -> Outside_text_writer.identity list = function
+  (* The installed instructions, the clock, recall's verdict line, the
+     composition Skills' names, the meter and the ids of the Goals awaiting
+     proof. The articles inside the System are its own road. *)
+  | Prompt_block_id.Keeper_instructions | Temporal_summary | Recalled_memory_status
+  | Skill_compositions | Meter | Goals_awaiting_proof | Direct_input_source ->
+    []
+  (* Goal rows, completion verdicts, articles (an author name, no record),
+     memories, the Librarian's index, an operator note (its author is a name
+     nobody verified) and queue rows that arrived during the turn. *)
+  | Prompt_block_id.Active_goals | Completion_authority | Constitution_amendments
+  | Memory_os_recall | Librarian_working_context | Recalled_memory | Operator_note
+  | Arrived_stimuli ->
+    rows
+  (* Named section by section by [of_assembly]. *)
+  | Prompt_block_id.Dynamic_context -> rows
+;;
+
+let has_text text = String.trim text <> ""
+
+let dynamic_writers assembly =
+  match Keeper_context_assembly.dynamic_context_sections assembly with
+  | None -> rows
+  | Some sections ->
+    List.concat_map
+      (fun (section : Layers.section) ->
+         if has_text section.section_text then section_writers section.section_source else [])
+      sections
+;;
+
+let of_assembly assembly =
+  Keeper_context_assembly.logical_blocks assembly
+  |> List.concat_map (fun (block, text) ->
+    if not (has_text text)
+    then []
+    else
+      match block with
+      | Prompt_block_id.Dynamic_context -> dynamic_writers assembly
+      | Prompt_block_id.Keeper_instructions | Active_goals | Direct_input_source
+      | Completion_authority | Goals_awaiting_proof | Constitution_amendments
+      | Temporal_summary | Memory_os_recall | Librarian_working_context
+      | Recalled_memory | Recalled_memory_status | Operator_note | Skill_compositions
+      | Arrived_stimuli | Meter ->
+        block_writers block)
+  |> fun writers ->
+  let held acc writer = L.mem_identity Authz_types.User_id.equal String.equal acc writer in
+  List.rev
+    (List.fold_left (fun acc writer -> if held acc writer then acc else writer :: acc) [] writers)
+;;

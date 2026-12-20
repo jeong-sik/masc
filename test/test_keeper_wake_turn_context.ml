@@ -1932,6 +1932,16 @@ let test_prepared_prompt_keeps_turn_inputs_and_request_authority () =
     let observation = {base_observation with pending_board_events=[answer];
       own_recent_actions=Ok [action_turn 6 [call ~source_position:0 ~tool:"keeper_task_done"
         ~input:"ORIGINAL_ACTION_INPUT" ~outcome:(Masc.Keeper_own_recent_actions.Failed_call (Some "unverified"))]]} in
+    (* An Ask answer names a kind of speaker, not an account: the message that
+       quotes it carries a writer nobody recorded (RFC §3.5). *)
+    let writer_kinds observation =
+      Prompt.autonomous_user_message_writers observation
+      |> List.map (fun identity ->
+        Yojson.Safe.Util.(
+          Masc.Outside_text_writer.identity_to_json identity |> member "kind" |> to_string)) in
+    check (list string) "a wake that quotes an answered Ask carries an unknown writer"
+      [ "unknown" ] (writer_kinds observation);
+    check (list string) "a wake that quotes no row names no writer" [] (writer_kinds base_observation);
     let decision = WO.keeper_cycle_decision ~meta observation in
     let fresh_decision = WO.keeper_cycle_decision ~meta base_observation in
     let memory = Masc.Workspace_memory_ledger.Available

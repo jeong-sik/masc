@@ -407,6 +407,63 @@ let test_private_connector_requires_request_only_runtime () =
     (supports (api ~previous_response_id:"response-fixture" OpenAI_compat))
 ;;
 
+(* Whose words one request carries (RFC
+   a-turn-that-read-others-text-asks-before-acting-outward §3.5). *)
+module Writers = Masc.Keeper_request_writers
+module Assembly = Masc.Keeper_context_assembly
+module Block = Prompt_block_id
+
+(* The kind each writer's stored form names. *)
+let writer_names writers =
+  List.map
+    (fun identity ->
+       Yojson.Safe.Util.(
+         Masc.Outside_text_writer.identity_to_json identity |> member "kind" |> to_string))
+    writers
+
+let request ?(blocks = []) partition =
+  Assembly.assemble ~dynamic_context_partition:(Some partition)
+    ~existing_extra_system_context:None
+    ~blocks:((Block.Dynamic_context, L.text partition) :: blocks)
+
+let host_partition () =
+  L.unattributed World_frame "\n\nframe"
+  |> fun rendered -> L.append_unattributed rendered Direct_turn "\n\napproval authority"
+  |> fun rendered -> L.append_unattributed rendered Direct_conversation "\n\nrecent owner line"
+  |> fun rendered -> L.append_unattributed rendered Direct_host_notes "\n\nworktree state"
+
+let test_host_facts_name_no_writer () =
+  check (list string) "frame, host observations, recorded lines, clock and meter"
+    []
+    (writer_names
+       (Writers.of_assembly
+          (request (host_partition ())
+             ~blocks:[ Block.Temporal_summary, "now"; Block.Meter, "12 calls" ])))
+
+let test_a_row_without_a_record_is_unknown_once () =
+  let partition =
+    L.append_unattributed (host_partition ()) Direct_task "\n\n### Current Task"
+    |> fun rendered -> L.append_unattributed rendered Direct_turn_instructions "\n\nturn note"
+  in
+  check (list string) "a held Task and turn instructions, one unknown"
+    [ "unknown" ]
+    (writer_names
+       (Writers.of_assembly (request partition ~blocks:[ Block.Operator_note, "note" ])))
+
+let test_a_block_with_no_text_adds_no_writer () =
+  let partition = L.append_unattributed (host_partition ()) Direct_task "\n\n  " in
+  check (list string) "blank Task piece and blank operator note"
+    []
+    (writer_names
+       (Writers.of_assembly (request partition ~blocks:[ Block.Operator_note, " " ])))
+
+let test_a_dynamic_context_not_named_by_section_is_unknown () =
+  let assembly =
+    Assembly.assemble ~dynamic_context_partition:None ~existing_extra_system_context:None
+      ~blocks:[ Block.Dynamic_context, "\n\nframe" ]
+  in
+  check (list string) "no partition" [ "unknown" ] (writer_names (Writers.of_assembly assembly))
+
 let () =
   run "keeper_context_layers"
     [
@@ -458,5 +515,15 @@ let () =
         [
           test_case "every section name reads back" `Quick
             test_every_section_name_reads_back;
+        ] );
+      ( "request writers",
+        [
+          test_case "host facts name no writer" `Quick test_host_facts_name_no_writer;
+          test_case "a row without a record is unknown, once" `Quick
+            test_a_row_without_a_record_is_unknown_once;
+          test_case "a block with no text adds no writer" `Quick
+            test_a_block_with_no_text_adds_no_writer;
+          test_case "a dynamic context not named by section is unknown" `Quick
+            test_a_dynamic_context_not_named_by_section_is_unknown;
         ] );
     ]

@@ -362,12 +362,21 @@ let run_keeper_cycle
          (* The snapshot is the one already overlaid onto [meta] above. Loading
             it a second time here is what let the two halves disagree: the
             reload fed the runtime builder while [meta] stayed un-overlaid. *)
+         (* The User message's writers go on the session record once the turn
+            has its runtime and before anything runs, as a chat turn's input
+            writers do. A turn whose writers cannot go on it does not run. *)
          let profile_and_execution =
-           Keeper_unified_turn_pre_dispatch.build_runtime_execution
-             ~meta
-             ~runtime_id:effective_runtime_runtime_name
-             ~deferred_runtime_lane
-           |> Result.map (fun execution -> entry_profile_defaults, execution)
+           match
+             Keeper_unified_turn_pre_dispatch.build_runtime_execution
+               ~meta
+               ~runtime_id:effective_runtime_runtime_name
+               ~deferred_runtime_lane
+           with
+           | Error err -> Error err
+           | Ok execution ->
+             Keeper_tool_entry.record_input_writers ~config ~meta
+               (Keeper_unified_prompt.autonomous_user_message_writers observation)
+             |> Result.map (fun () -> entry_profile_defaults, execution)
          in
          (match profile_and_execution
           with

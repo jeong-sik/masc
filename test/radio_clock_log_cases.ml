@@ -226,6 +226,33 @@ let malformed quiet () =
   Alcotest.(check int) "bad observations" 2 (Report.count result.counts Report.Unreadable);
   Alcotest.(check (list int)) "physical lines including gaps" [ 3; 6 ] (List.map fst result.issues)
 
+let contrary_evidence quiet () =
+  let paid = "occurrence", `Assoc [ "slot", `Int 5; "paid", `Bool true ] in
+  let answer = "panel", `String "answer_ready" in
+  let start ?station air = [ "started", started ?station air ] in
+  let cases =
+    [ [ "head", `String "ready" ], "queue", "silence", [];
+      [ answer ], "panel", "silence", [];
+      [ answer; "left", `Int 150 ], "panel", "song", start "song";
+      [ paid ], "timed", "queue", start "queue";
+      [ "turn", `Bool true; paid ], "timed", "panel", start "panel";
+      [ "opening", `Int 30 ], "opening", "panel", start "panel";
+      [ "slot", `String "reading"; "ambience", `Bool false ], "silence", "timed",
+      start ~station:(`String "ad") "timed" ]
+  in
+  List.iter (fun (changes, recorded, action, extra) ->
+    let fields = pair ~model:(`String recorded) ~extra (set changes quiet) action in
+    let fields = set [ "bound", `String "timed_minute" ] fields in
+    let result = read_report (entry fields) in
+    Alcotest.(check int) "contradictions are not explanations" 1
+      (Report.count result.counts Report.Unexplained)) cases;
+  let handover = start ~station:(`String "handover") "timed" in
+  let difference = pair ~extra:handover quiet "timed" in
+  let stale = set [ "world", `Assoc (set [ paid ] quiet) ] difference in
+  let result = read_report (entry difference ^ entry stale) in
+  Alcotest.(check int) "handover fills the gap" 1 (Report.count result.counts Report.Explained);
+  Alcotest.(check int) "a stale model choice cannot be excused" 1 (Report.count result.counts Report.Drift)
+
 let report_cli quiet () =
   let run ?(json = true) path expected =
     let flags = if json then [ "--json" ] else [] in
@@ -274,7 +301,8 @@ let report_cli quiet () =
     Alcotest.(check bool) "not met" false (summary |> member "met" |> to_bool))
 
 let cases quiet =
-  [ Alcotest.test_case "the report command verifies every answer" `Quick (report_cli quiet);
+  [ Alcotest.test_case "contrary evidence keeps its discrepancy" `Quick (contrary_evidence quiet);
+    Alcotest.test_case "the report command verifies every answer" `Quick (report_cli quiet);
     Alcotest.test_case "only answer spans count per channel" `Quick (coverage quiet);
     Alcotest.test_case "replay before counting a recorded choice" `Quick (replay_before_counting quiet);
     Alcotest.test_case "physical lines and incomplete appends" `Quick (malformed quiet);

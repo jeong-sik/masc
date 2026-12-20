@@ -18,7 +18,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO
 
 from clock_decider import Decider, Unanswered
-from clock_log import crosses_timed_minute
 from clock_model import Action, Deadline, Refusal, Request, World
 from clock_state import playing, taken, world
 from programme_music import MusicKind
@@ -52,6 +51,15 @@ def _model(answer: Action | Refusal | Unanswered) -> str | dict[str, str]:
 
 
 type Choice = tuple[Action, Action | Refusal | Unanswered, dict[str, object] | None]
+
+
+def _deadline_key(world: World, bound: Deadline, choice: Action) -> bool:
+    """Keep distinct countdown windows when compressing repeated observations.
+
+    The report replays the actual seconds from each retained row.
+    """
+    length = world.song if choice is Action.SONG else world.part if choice is Action.READ else None
+    return bound is Deadline.TIMED_MINUTE and length is not None and length > world.left
 
 
 def _at_boundary(output: BinaryIO, encoded: bytes, *, fault: bool) -> bytes:
@@ -215,7 +223,7 @@ class ClockShadow:
             if model is not python:
                 state = asked.world.as_json()
                 del state["left"]
-                evidence = {**line, "world": state, "crosses": crosses_timed_minute(asked.world, asked.bound, python)}
+                evidence = {**line, "world": state, "crosses": _deadline_key(asked.world, asked.bound, python)}
             key = (python, model, evidence)
             if self._last.get(channel) == key:
                 return

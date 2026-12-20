@@ -38,7 +38,7 @@ import {
   type PatchbayWebhooksDrawerTab,
 } from './patchbay-webhooks-drawer'
 import type { WizardPatchActionOutcome, WizardPatchActionTarget, WizardPatchTarget, WizardWireOutcome } from './patchbay-trigger-wizard'
-import type { PatchbayPractice, PatchbayTriggersRequest } from '../../routes/paths'
+import { addonSettingsPath, entityPath, ROUTE, type PatchbayPractice, type PatchbayTriggersRequest } from '../../routes/paths'
 import {
   useCallback,
   useEffect,
@@ -4006,6 +4006,11 @@ export function PatchbayRack(input: PatchbayRackProps) {
   /** Unified bidirectional Plugin / Webhook card (renders ONCE per installation, zero duplicates!). */
   const renderUnifiedAddonStrip = (addon: PatchbayAddonPort, shelf: JackShelf) => {
     const key = addonKey(addon)
+    // A saved cable can point at a removed installation or at a previous run.
+    // A practice, preview or template address must not open a live installation.
+    const installed = practice === null && activePreset === null && !inWalkthrough
+      ? snapshot?.availableAddons.find(item => item.runId === addon.runId && item.installationId === addon.installationId)
+      : undefined
     const isExpanded = expandedStrips.has(key)
     const webhookDecl = webhookDeclByKey.get(key) ?? null
     const isWebhookAddon = webhookDecl !== null && (isDynamicWebhookPackage(webhookDecl.packageId) || webhookDecl.bindings.length > 0)
@@ -4097,8 +4102,17 @@ export function PatchbayRack(input: PatchbayRackProps) {
             </button>
           `}
         </div>
-        <h2 className="pb-strip-title">${addon.installationId}</h2>
-        <p className="pb-strip-sub">${addon.runId}</p>
+        <h2 className="pb-strip-title" title=${addonName}>${installed?.title?.trim() || addon.installationId}</h2>
+        <p className="pb-strip-sub">${installed?.title && installed.title !== addon.installationId ? addonName : addon.runId}</p>
+        ${installed && html`
+          <div className="pb-install-links">
+            <a href=${`#${entityPath(ROUTE.lanesAddons, installed.installationId)}`}
+              aria-label=${`${addonName} 작업 열기`}>작업 열기</a>
+            ${props.isAdmin && html`<a href=${`#${addonSettingsPath(installed.installationId)}`}
+              aria-label=${`${addonName} 플러그인 설정`}>설정</a>`}
+            ${installed.enabled === false && html`<span>꺼짐</span>`}
+          </div>
+        `}
         ${isWebhookAddon && webhookDecl !== null && html`
           <div className="pb-wh-card-meta">
             ${!webhookDecl.operatorAuthority

@@ -2923,6 +2923,22 @@ let make_connection_typ ~prefix ?total_count_doc
             c.total_count)
       ]
 
+(* A registry can break timestamp ties by registration sequence. That
+   sequence is absent from the cursor, so use the codec's order on both
+   sides of an eviction. Reuse snapshots already in cursor order. *)
+let in_cursor_order ~(codec : 'k Graphql_relay_connection.key_codec) ~key_of items =
+  let rec ordered previous = function
+    | [] -> true
+    | node :: rest ->
+        let key = key_of node in
+        codec.compare_key previous key <= 0 && ordered key rest
+  in
+  match items with
+  | [] -> []
+  | node :: rest ->
+      if ordered (key_of node) rest then items
+      else List.stable_sort (fun a b -> codec.compare_key (key_of a) (key_of b)) items
+
 let keyset_connection_field ~doc ~name ~codec ~key_of ~map_node
     ~(conn_typ : (ctx, 'b Graphql_relay_connection.connection option) Schema.typ)
     ~(items : 'src -> 'a list) : (ctx, 'src) Schema.field =
@@ -2937,7 +2953,7 @@ let keyset_connection_field ~doc ~name ~codec ~key_of ~map_node
         ]
     ~resolve:(fun _ (src : 'src) first after last before ->
       Graphql_relay_connection.slice_by_key ~codec ~key_of ?first ?after
-        ?last ?before (items src)
+        ?last ?before (in_cursor_order ~codec ~key_of (items src))
       |> Result.map (map_connection_nodes map_node)
       |> Result.map_error Gql_field_error.failed)
 
@@ -3368,10 +3384,8 @@ let goal_review_runs (live : live_ctx) ~goal_id =
        | Goal_verification_run_registry.Review _
        | Goal_verification_run_registry.Scan_skipped _ ->
            None)
-  |> List.sort (fun a b ->
-         goal_verification_review_run_key_codec.compare_key
-           (goal_verification_review_run_key a)
-           (goal_verification_review_run_key b))
+  |> in_cursor_order ~codec:goal_verification_review_run_key_codec
+       ~key_of:goal_verification_review_run_key
 
 let goal_verification_review_run_total_count_doc =
   Printf.sprintf
@@ -3555,12 +3569,7 @@ let task_key_codec : (string * string) Graphql_relay_connection.key_codec =
         | order -> order);
   }
 
-let sort_tasks_for_connection (tasks : Masc_domain.task list) :
-    Masc_domain.task list =
-  List.sort
-    (fun (a : Masc_domain.task) (b : Masc_domain.task) ->
-      task_key_codec.compare_key (a.created_at, a.id) (b.created_at, b.id))
-    tasks
+let task_connection_key (task : Masc_domain.task) = task.created_at, task.id
 
 (* ------------------------------------------------------------------------- *)
 (* Mutually recursive entity graph (Goal <-> Task <-> VerificationRun)       *)
@@ -4542,14 +4551,13 @@ let entity_graph : entity_graph_types =
                        | Error detail -> Error (Gql_field_error.Failed detail)
                        | Ok table ->
                            let tasks =
-                             sort_tasks_for_connection
+                             in_cursor_order ~codec:task_key_codec ~key_of:task_connection_key
                                (links_for_goal table g.id).linked_tasks
                            in
                            (match
                               Graphql_relay_connection.slice_by_key
                                 ~codec:task_key_codec
-                                ~key_of:(fun (t : Masc_domain.task) ->
-                                  (t.created_at, t.id))
+                                ~key_of:task_connection_key
                                 ?first ?after ?last ?before tasks
                             with
                             | Error detail -> Error (Gql_field_error.Failed detail)
@@ -5032,8 +5040,8 @@ let verification_runs_snapshot_typ =
       ; keyset_connection_field
           ~doc:
             "Relay cursor connection over verification runs retained in this \
-             snapshot window, ordered newest-first with identity-anchored \
-             keyset cursors; totalCount reflects the retained snapshot window."
+             snapshot window by descending (startedAt, verificationId). \
+             totalCount reflects the retained snapshot window."
           ~name:"runsConnection" ~codec:verification_run_key_codec
           ~key_of:(fun (r : Verification_run_registry.run) ->
             (r.started_at, r.verification_id))
@@ -5639,10 +5647,9 @@ let tasks_snapshot_typ =
              newest-first by (createdAt, taskId) with identity-anchored keyset \
              cursors; totalCount reflects this backlog snapshot."
           ~name:"tasksConnection" ~codec:task_key_codec
-          ~key_of:(fun (t : Masc_domain.task) -> (t.created_at, t.id))
+          ~key_of:task_connection_key
           ~map_node:Fun.id ~conn_typ:task_connection_typ
-          ~items:(fun (s : tasks_snapshot) ->
-            sort_tasks_for_connection s.ts_tasks)
+          ~items:(fun (s : tasks_snapshot) -> s.ts_tasks)
       ]
 
 let tasks_backlog_unavailable_typ =
@@ -6279,8 +6286,8 @@ let goal_verification_runs_snapshot_typ =
       ; keyset_connection_field
           ~doc:
             "Relay cursor connection over goal verification rows retained in \
-             this snapshot window, ordered newest-first with identity-anchored \
-             keyset cursors; totalCount reflects the retained snapshot window."
+             this snapshot window by descending (startedAt, runId). \
+             totalCount reflects the retained snapshot window."
           ~name:"rowsConnection" ~codec:goal_verification_row_key_codec
           ~key_of:goal_verification_row_key
           ~map_node:wrap_goal_verification_row
@@ -8046,11 +8053,7 @@ let dashboard_cache_stats_typ =
           ~name:"entriesConnection" ~codec:dashboard_cache_entry_key_codec
           ~key_of:cache_entry_key ~map_node:wrap_cache_entry
           ~conn_typ:dashboard_cache_entry_connection_typ
-          ~items:(fun (s : cache_stats_snapshot) ->
-            List.sort
-              (fun left right ->
-                String.compare (cache_entry_key left) (cache_entry_key right))
-              s.entry_details)
+          ~items:(fun (s : cache_stats_snapshot) -> s.entry_details)
       ]
 
 (* ------------------------------------------------------------------------- *)

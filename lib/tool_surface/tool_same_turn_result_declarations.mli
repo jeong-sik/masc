@@ -7,7 +7,7 @@
     declares {!Tool_definition_toml.Repeat_sent_whole}, which is what every
     tool did before the key existed.
 
-    A file that does not parse raises on first ask, for the reason
+    A file that does not parse refuses startup, for the reason
     {!Tool_loading_declarations} gives: a misplaced key and no key are the
     same answer at every call site. *)
 

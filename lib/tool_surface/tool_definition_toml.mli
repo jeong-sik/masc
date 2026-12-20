@@ -187,15 +187,17 @@ val load
     before [description]. Object key order is not part of a JSON object's
     meaning (RFC 8259 §4). *)
 
-val validate_embedded
+type tree
+(** An immutable, fully decoded set of tool definitions. *)
+
+val load_tree
   :  read:(string -> string option)
   -> files:string list
-  -> (unit, string) result
-(** [validate_embedded ~read ~files] loads every [tools/*.toml] entry of the
-    embedded config tree ([Embedded_config.file_list] / [Embedded_config.read],
-    passed in so this module stays asset-source agnostic) and returns the
-    first definition that fails to decode. Any file under [tools/] that is
-    not a [.toml] definition directly under the directory is an error too;
-    the tree has no manifest, the tree is the set. Called once from server
-    bootstrap, before readiness, so a bad definition refuses the boot
-    instead of publishing a partial tool surface. *)
+  -> (tree, string) result
+(** Decode each direct [tools/*.toml] declaration once, in file order.
+    An unreadable, duplicate, malformed or unexpected entry rejects the
+    whole tree. Files outside [tools/] are ignored. *)
+
+val lookup : tree -> string -> loaded option
+val declarations : tree -> loaded list
+(** In source order, for consumers such as the Keeper shell. *)

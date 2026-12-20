@@ -3750,7 +3750,7 @@
  (modules test_keeper_shell_tool_command)
  ; masc.masc_exec: the refusal case builds a Shell IR by hand, which is the
  ; shape a replayed effect hands the runtime.
- (libraries masc masc.masc_exec))
+ (libraries masc masc.masc_exec masc.masc_tool_surface))
 
 (test
  (name test_keeper_tool_read_window)

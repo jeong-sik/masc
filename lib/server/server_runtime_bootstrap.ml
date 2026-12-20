@@ -1174,19 +1174,7 @@ let sync_managed_assets_from_binary_result ~label ~domain ~edit_layer ~dest_dir 
 let sync_managed_assets_from_binary ~label ~domain ~edit_layer ~dest_dir () =
   ignore (sync_managed_assets_from_binary_result ~label ~domain ~edit_layer ~dest_dir ())
 
-(* Tool definitions ship embedded in the binary and are read once at boot.
-   A definition that does not decode refuses the boot here, before
-   readiness, instead of publishing a partial tool surface. *)
-let validate_embedded_tool_definitions () =
-  match
-    Tool_definition_toml.validate_embedded
-      ~read:Embedded_config.read
-      ~files:Embedded_config.file_list
-  with
-  | Ok () -> ()
-  | Error message -> failwith (Printf.sprintf "embedded tool definition: %s" message)
-
-(* Same contract for the MCP surface TOMLs (config/mcp/*.toml): they are the
+(* Validate the MCP surface TOMLs (config/mcp/*.toml): they are the
    resources/templates/prompts catalogue prose and the server description,
    read once at boot. *)
 let validate_embedded_mcp_surface () =
@@ -1344,7 +1332,8 @@ let bootstrap_prompt_state ~boot_stage (state : Mcp_server.server_state) =
   bootstrap_theme_assets ();
   boot_stage "theme_assets.end";
   boot_stage "embedded_validation.begin";
-  validate_embedded_tool_definitions ();
+  (* Tool_definition_embedded has already validated the complete tool
+     tree at module initialization, before any schemas could be used. *)
   validate_embedded_mcp_surface ();
   boot_stage "embedded_validation.end";
   (* Load the registry and replay operator overrides. The resolved directory is

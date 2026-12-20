@@ -66,37 +66,12 @@ let reject_duplicate_paths (declared : (string list * string) list) :
   in
   check declared
 
-(* One parse of the embedded tool tree, on first ask — the files are
-   crunched into the binary, so a second parse reads the same bytes to
-   the same answer (the pattern [Tool_loading_declarations] set).
+let declarations_of tree =
+  Tool_definition_toml.declarations tree
+  |> List.filter_map (fun (definition : Tool_definition_toml.loaded) ->
+    Option.map (fun words -> words, definition.schema.name) definition.shell_command)
 
-   [read] and [files] are passed in rather than read from
-   [Embedded_config] directly, so a test can drive the same load path with
-   its own TOML bytes (the shape {!Tool_definition_toml.validate_embedded}
-   already takes). *)
-let declarations_of ~(read : string -> string option) ~(files : string list) :
-    (string list * string) list =
-  List.filter_map
-    (fun path ->
-       match Filename.dirname path, Filename.extension path with
-       | "tools", ".toml" -> (
-         let name = Filename.remove_extension (Filename.basename path) in
-         match read path with
-         | None -> None
-         | Some contents -> (
-           (* A file that fails to load here already made the loading
-              declarations table raise; that owner owns load failures. *)
-           match Tool_definition_toml.load ~name ~contents with
-           | Error _ -> None
-           | Ok loaded ->
-             loaded.Tool_definition_toml.shell_command
-             |> Option.map (fun words -> words, name)))
-       | _, _ -> None)
-    files
-
-let entries : (string list * string) list =
-  declarations_of ~read:Embedded_config.read
-    ~files:Embedded_config.file_list
+let entries = declarations_of Tool_definition_embedded.tree
 
 (* The duplicate refusal is a value, not an exception.  Computed eagerly from
    the constant embedded tree so concurrent OCaml 5 domains never race
@@ -254,9 +229,7 @@ let refuse_reserved_command (ir : Shell_ir.t) =
 let rec rewrite ~(lookup : string -> Keeper_tool_descriptor.t option)
       ~(dispatch : dispatch) (ir : Shell_ir.t)
   : (Shell_ir.t, string) result =
-  (* A duplicate declaration is refused as a typed error before any lookup,
-     so a bad tool file answers every shell line with the same named
-     refusal instead of poisoning the table's [lazy] with an exception. *)
+  (* Every shell line receives the same refusal before descriptor lookup. *)
   match declaration_error with
   | Some message -> Error message
   | None -> rewrite_ir ~lookup ~dispatch ir

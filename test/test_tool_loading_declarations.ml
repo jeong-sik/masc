@@ -117,10 +117,8 @@ defer_loading = "yes"
       (Astring.String.is_infix ~affix:"defer_loading" message)
 ;;
 
-(* The swallow this module must not do: a file that cannot be read has to
-   raise, because "declares nothing" and "could not be read" are the same
-   answer at every call site. *)
-let test_a_malformed_file_raises_rather_than_reading_as_absent () =
+(* A malformed declaration rejects the same tree used at startup. *)
+let test_a_malformed_file_is_refused () =
   let contents =
     {|name = "fixture_tool"
 description = "fixture"
@@ -134,15 +132,10 @@ description = "fixture param"
 defer_loading = true
 |}
   in
-  match
-    Tool_loading_declarations.loading_of_declaration
-      ~path:"tools/fixture_tool.toml"
-      ~name:"fixture_tool"
-      ~contents
-  with
-  | (_ : Tool_definition_toml.loading) ->
-    fail "a file that does not parse must not read as one declaring nothing"
-  | exception Failure message ->
+  match Tool_definition_toml.load_tree
+          ~files:["tools/fixture_tool.toml"] ~read:(fun _ -> Some contents) with
+  | Ok _ -> fail "a file that does not parse must not read as one declaring nothing"
+  | Error message ->
     check bool
       ("the failure names the file: " ^ message)
       true
@@ -156,14 +149,14 @@ description = "fixture"
 defer_loading = true
 |}
   in
-  check
-    loading
-    "the declaration reads as Deferrable"
-    Tool_definition_toml.Deferrable
-    (Tool_loading_declarations.loading_of_declaration
-       ~path:"tools/fixture_tool.toml"
-       ~name:"fixture_tool"
-       ~contents)
+  match Tool_definition_toml.load_tree
+          ~files:["tools/fixture_tool.toml"] ~read:(fun _ -> Some contents) with
+  | Error message -> fail message
+  | Ok tree ->
+    check (option loading) "the declaration reads as Deferrable"
+      (Some Tool_definition_toml.Deferrable)
+      (Option.map (fun d -> d.Tool_definition_toml.loading)
+         (Tool_definition_toml.lookup tree "fixture_tool"))
 ;;
 
 (* Three tools a model reads before it knows which tool it needs. A deferred
@@ -209,8 +202,8 @@ let () =
         ; test_case "misplaced is rejected" `Quick
             test_declaration_after_a_params_table_is_rejected
         ; test_case "non-bool is rejected" `Quick test_non_bool_is_rejected
-        ; test_case "a malformed file raises" `Quick
-            test_a_malformed_file_raises_rather_than_reading_as_absent
+        ; test_case "a malformed file rejects the tree" `Quick
+            test_a_malformed_file_is_refused
         ; test_case "a well-formed file reads through the same door" `Quick
             test_a_well_formed_file_reads_through_the_same_door
         ; test_case "the lookup tools and the Skill reader are never deferred" `Quick

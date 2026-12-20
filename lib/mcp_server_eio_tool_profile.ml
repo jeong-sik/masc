@@ -24,7 +24,6 @@ let managed_agent_passthrough_tool_names =
   Tool_catalog_surfaces.spawned_agent_surface_tools
 
 module StringSet = Set_util.StringSet
-module StringMap = Map.Make (String)
 
 (* O(log N) immutable membership view of [managed_agent_passthrough_tool_names].
    Used by [tool_schemas_for_profile Managed_agent] to filter
@@ -160,57 +159,10 @@ let label_words_from_identifier ident =
            ^ String.lowercase_ascii
                (String.sub word 1 (String.length word - 1)))
 
-(** Human-readable tool titles now live in each tool's own
-    [config/tools/<name>.toml] as the optional [title] key. One parse of the
-    embedded tool tree, on first ask — the same idiom as
-    [Tool_loading_declarations]: the files are crunched into the binary, so a
-    second parse would read the same bytes to the same answer. A file that
-    does not parse raises rather than answering "no title": a misplaced
-    declaration and no declaration are the same answer at every call site. *)
-let declared_title_table : string StringMap.t option Atomic.t = Atomic.make None
-
-(* Memo on first ask. Concurrent askers never sit on a [Lazy] cell:
-   [Lazy.force] from concurrent fibers can raise [Lazy.Undefined] or block
-   the domain while the loser waits (audit 8/8 #49747 category 1). The fold
-   is deterministic, so losing a race answers identically, and a misplaced
-   declaration keeps raising on every ask, as with the previous lazy. *)
-let declared_titles () =
-  match Atomic.get declared_title_table with
-  | Some table -> table
-  | None ->
-    let computed =
-      List.fold_left
-       (fun table path ->
-          match Filename.dirname path, Filename.extension path with
-          | "tools", ".toml" ->
-            let name = Filename.remove_extension (Filename.basename path) in
-            (match Embedded_config.read path with
-             | None -> table
-             | Some contents ->
-               (match Tool_definition_toml.load ~name ~contents with
-                | Error message ->
-                  failwith (Printf.sprintf "tool titles: %s: %s" path message)
-                | Ok loaded ->
-                  (match loaded.Tool_definition_toml.title with
-                   | Some title -> StringMap.add name title table
-                   | None -> table)))
-          | _, _ -> table)
-       StringMap.empty
-       Embedded_config.file_list
-    in
-    let (_ : bool) =
-      Atomic.compare_and_set declared_title_table None (Some computed)
-    in
-    computed
-
-(* Three titled tools have no [config/tools] file to carry the key:
-   masc_operator_snapshot, masc_operator_digest and masc_operator_action each
-   declare two descriptions in OCaml, one per surface (see
-   [Operator_tool_toml]). Their [custom_tool_titles] entries were exactly what
-   the mechanical fallback below derives from the name, so the fallback covers
-   them byte-identically. *)
+(* A missing optional title uses the name. Invalid declarations already
+   fail when the shared embedded tree is constructed. *)
 let tool_title_of_name name =
-  match StringMap.find_opt name (declared_titles ()) with
+  match Option.bind (Tool_definition_embedded.lookup name) (fun d -> d.title) with
   | Some title -> title
   | None ->
     let trimmed =

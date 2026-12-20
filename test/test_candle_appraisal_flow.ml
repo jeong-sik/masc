@@ -81,7 +81,7 @@ medium = 3001
 large = 4000
 epic = 5000
 |};
-      f env config)
+      f config)
 
 let append config rows =
   match Candle_ledger.update ~base_path:config.Workspace.base_path (fun _ -> Ok (rows, ())) with
@@ -156,24 +156,23 @@ let make_runner ?(relation = fun _ -> A.Related) ?(weight = fun name -> if name=
     | A.Weights w -> A.Weights_decided (List.map (fun name -> name, weight name) w.keepers) in
   Ok {A.decision;trace=trace ~slot:("fixture." ^ A.stage request) (identity.goal_id ^ ":" ^ string_of_int step)}
 
-(* The timeout is a test harness failure bound, never a payout retry policy. *)
-let await env label predicate =
-  try Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->
-    let rec loop () = if predicate () then () else (Eio.Fiber.yield (); loop ()) in loop ())
-  with Eio.Time.Timeout -> fail ("timed out waiting for " ^ label)
+let idle = Candle_payout_worker.For_testing.await_idle
 
-let idle env = await env "the worker to consume its wake" Candle_payout_worker.For_testing.idle
+let after_pass ?goal_id label predicate =
+  idle ?goal_id ();
+  check bool label true (predicate ())
 
 let test_worker_pays_once_with_isolated_inputs_and_integer_evidence () =
-  with_workspace @@ fun env config ->
+  with_workspace @@ fun config ->
   let waiting = prepared config "paid-once" in
   let calls = ref [] in
   Eio.Switch.run (fun sw ->
     Candle_payout_worker.start ~sw ~config ~appraise:(make_runner calls) ();
-    await env "Paid" (fun () -> paid config waiting.goal_id <> []);
-    idle env;
+    after_pass "Paid" (fun () -> paid config waiting.goal_id <> []);
+    let never, _ = Eio.Promise.create () in
     Candle_payout_worker.wake ();
-    idle env);
+    check bool "a settled Goal cannot start another appraisal" false
+      (Candle_payout_worker.For_testing.await_held ~goal_id:waiting.goal_id never));
   let p = one_payment config waiting.goal_id in
   check string "payment names the confirmed verifier" waiting.verification_run_id p.identity.verification_run_id;
   check int "grade amount comes from explicit policy" 3001 p.total_milli;
@@ -216,7 +215,7 @@ let test_worker_pays_once_with_isolated_inputs_and_integer_evidence () =
   check bool "ledger decode retains the issued payment and its evidence" true (decoded = p)
 
 let test_equal_task_titles_keep_distinct_retained_appraisals () =
-  with_workspace @@ fun _env config ->
+  with_workspace @@ fun config ->
   let waiting, rows = obligation "same-task-titles" in
   append config rows;
   let sources : Candle_candidates.sources = {
@@ -260,7 +259,7 @@ let test_equal_task_titles_keep_distinct_retained_appraisals () =
 
 let test_allowed_large_weights_settle_with_exact_money_and_evidence () =
   let scenario ~goal_id ~amount ~weight_max ~weight expected =
-    with_workspace @@ fun _env config ->
+    with_workspace @@ fun config ->
     let path = Config_dir_resolver.candle_toml_path_for_base_path ~base_path:config.base_path in
     Fs_compat.save_file path (Printf.sprintf
       "half_life = \"off\"\n[payout]\nweight_max = %d\ndeduction_rate = 0\ndeduction_floor = 1000\nshare_rounding = \"largest_remainder\"\nremainder_tie_break = \"name_ascending\"\ndeduction_rounding = \"down\"\n[payout.grade_criteria]\ntrivial = \"Minor adjustment\"\nsmall = \"Bounded change\"\nmedium = \"Connected feature\"\nlarge = \"Cross-feature work\"\nepic = \"System outcome\"\n[payout.grades_milli]\ntrivial = 0\nsmall = 0\nmedium = %d\nlarge = 0\nepic = 0\n"
@@ -304,7 +303,7 @@ let test_allowed_large_weights_settle_with_exact_money_and_evidence () =
     ["keeper-a",(max_int / 2) + 1;"keeper-b",max_int / 2]
 
 let test_invalid_weights_wait_for_an_event_not_a_pulse () =
-  with_workspace @@ fun env config ->
+  with_workspace @@ fun config ->
   ignore (prepared config "rejected");
   let accept = ref false in
   let calls = ref [] in
@@ -316,21 +315,19 @@ let test_invalid_weights_wait_for_an_event_not_a_pulse () =
     | A.Grade _ | A.Relation _ | A.Weights _ -> make_runner calls ~identity request in
   Eio.Switch.run (fun sw ->
     Candle_payout_worker.start ~sw ~config ~appraise:runner ();
-    await env "refused weights" (fun () -> List.exists (fun (_, r) -> A.stage r="weights") !calls);
-    idle env;
+    after_pass "refused weights" (fun () -> List.exists (fun (_, r) -> A.stage r="weights") !calls);
     let rejected_calls = List.length !calls in
     check int "invalid weights mint nothing" 0 (List.length (paid config "rejected"));
     Candle_payout_worker.pulse ();
-    idle env;
+    idle ();
     check int "pulse does not repeat rejected model input" rejected_calls (List.length !calls);
     accept := true;
     Candle_payout_worker.wake ();
-    await env "event retry settlement" (fun () -> paid config "rejected" <> []);
-    idle env);
+    after_pass "event retry settlement" (fun () -> paid config "rejected" <> []));
   ignore (one_payment config "rejected")
 
 let test_refused_transport_waits_for_an_event () =
-  with_workspace @@ fun env config ->
+  with_workspace @@ fun config ->
   ignore (prepared config "provider-refusal");
   let accept = ref false in
   let attempts = ref 0 in
@@ -341,13 +338,12 @@ let test_refused_transport_waits_for_an_event () =
     else Error (A.Invalid_response "provider refused the unchanged request") in
   Eio.Switch.run (fun sw ->
     Candle_payout_worker.start ~sw ~config ~appraise:runner ();
-    await env "provider refusal" (fun () -> !attempts > 0);
-    idle env;
+    after_pass "provider refusal" (fun () -> !attempts > 0);
     let refused_attempts = !attempts in
     check int "refusal has no payment" 0
       (List.length (paid config "provider-refusal"));
     Candle_payout_worker.pulse ();
-    idle env;
+    idle ();
     check int "pulse does not redispatch refused request" refused_attempts !attempts;
     accept := true;
     Candle_status.install_appraiser_check (fun () -> Error "publication unavailable");
@@ -355,17 +351,16 @@ let test_refused_transport_waits_for_an_event () =
       ~finally:(fun () -> Candle_status.install_appraiser_check (fun () -> Ok ()))
       (fun () ->
         Candle_payout_worker.wake ();
-        idle env;
+        idle ();
         check int "an unavailable pass does not call the provider"
           refused_attempts !attempts);
     Candle_payout_worker.pulse ();
-    await env "the retained event retries after availability recovers"
-      (fun () -> paid config "provider-refusal" <> []);
-    idle env);
+    after_pass "the retained event retries after availability recovers"
+      (fun () -> paid config "provider-refusal" <> []));
   ignore (one_payment config "provider-refusal")
 
 let test_transport_recovery_is_retried_by_pulse () =
-  with_workspace @@ fun env config ->
+  with_workspace @@ fun config ->
   ignore (prepared config "transport");
   let available = ref false in
   let attempted = ref false in
@@ -376,16 +371,14 @@ let test_transport_recovery_is_retried_by_pulse () =
     else Error (A.Transport_unavailable "fixture binding is resting") in
   Eio.Switch.run (fun sw ->
     Candle_payout_worker.start ~sw ~config ~appraise:runner ();
-    await env "transport deferral" (fun () -> !attempted);
-    idle env;
+    after_pass "transport deferral" (fun () -> !attempted);
     available := true;
     Candle_payout_worker.pulse ();
-    await env "transport recovery" (fun () -> paid config "transport" <> []);
-    idle env);
+    after_pass "transport recovery" (fun () -> paid config "transport" <> []));
   ignore (one_payment config "transport")
 
 let test_execution_rejection_waits_for_event_and_preserves_preceding_work () =
-  with_workspace @@ fun env config ->
+  with_workspace @@ fun config ->
   let waiting = prepared config "execution-refusal" in
   let accept = ref false in
   let calls = ref [] in
@@ -397,9 +390,8 @@ let test_execution_rejection_waits_for_event_and_preserves_preceding_work () =
     | A.Grade _ | A.Relation _ | A.Weights _ -> make_runner calls ~identity request in
   Eio.Switch.run (fun sw ->
     Candle_payout_worker.start ~sw ~config ~appraise:runner ();
-    await env "permanent relation refusal" (fun () ->
+    after_pass "permanent relation refusal" (fun () ->
       List.exists (fun (_, request) -> A.stage request = "relation") !calls);
-    idle env;
     check (list string) "grade succeeded before the failed relation"
       ["grade";"relation"] (List.map (fun (_, request) -> A.stage request) !calls);
     let before = events config in
@@ -410,14 +402,13 @@ let test_execution_rejection_waits_for_event_and_preserves_preceding_work () =
        fail "execution refusal consumed or failed the obligation");
     List.iter (fun () ->
       Candle_payout_worker.pulse ();
-      idle env;
+      idle ();
       check int "maintenance pulse repeats neither grade nor relation" 2 (List.length !calls);
       check bool "pulse appends no synthetic failure or payment fact" true
         (events config = before)) [(); ()];
     accept := true;
     Candle_payout_worker.wake ();
-    await env "change event resumes the refused obligation" (fun () -> paid config waiting.goal_id <> []);
-    idle env);
+    after_pass "change event resumes the refused obligation" (fun () -> paid config waiting.goal_id <> []));
   let payment = one_payment config waiting.goal_id in
   check string "resumed payment keeps its confirmed verifier" waiting.verification_run_id
     payment.identity.verification_run_id;
@@ -426,7 +417,7 @@ let test_execution_rejection_waits_for_event_and_preserves_preceding_work () =
     (List.map (fun (_, request) -> A.stage request) !calls)
 
 let test_unrelated_and_external_only_work_mint_nothing () =
-  with_workspace @@ fun _env config ->
+  with_workspace @@ fun config ->
   ignore (prepared config "unrelated");
   let calls = ref [] in
   ignore (drain config (make_runner ~relation:(fun _ -> A.Unrelated) calls));
@@ -450,7 +441,7 @@ let test_unrelated_and_external_only_work_mint_nothing () =
    Keeper did it, so the payout closes as no_related_keepers rather than
    all_unrelated, with no weights call and no Paid row. *)
 let test_related_work_done_by_no_keeper_closes_as_no_related_keepers () =
-  with_workspace @@ fun _env config ->
+  with_workspace @@ fun config ->
   ignore (prepared config "external-related");
   let calls = ref [] in
   let relation title = if title = "Operator's contribution" then A.Related else A.Unrelated in
@@ -472,7 +463,7 @@ let test_related_work_done_by_no_keeper_closes_as_no_related_keepers () =
    | Candle_payout.Settled -> () | _ -> fail "related work without a Keeper stayed open")
 
 let test_unreadable_due_date_fails_once_and_a_new_pass_can_repair_it () =
-  with_workspace @@ fun _env config ->
+  with_workspace @@ fun config ->
   let failed = prepared ~due_date:(Some "2026-9-26") config "due-repair" in
   let calls = ref [] in
   ignore (drain config (make_runner calls));
@@ -502,7 +493,7 @@ let test_unreadable_due_date_fails_once_and_a_new_pass_can_repair_it () =
   check int "corrected no-due policy removes penalty" 1000 payment.coefficient
 
 let test_arithmetic_alone_cannot_authorize_an_outsider () =
-  with_workspace @@ fun _env config ->
+  with_workspace @@ fun config ->
   let waiting = prepared config "forged" in
   let identity : A.identity = {goal_id=waiting.goal_id;request_id=waiting.request_id;verification_run_id=waiting.verification_run_id} in
   let relations = List.map (fun task_id -> {A.task_id;relation=A.Related;trace=trace task_id})
@@ -517,7 +508,7 @@ let test_arithmetic_alone_cannot_authorize_an_outsider () =
   check int "no forged Paid row reaches the ledger" 0 (List.length (paid config waiting.goal_id))
 
 let test_settlement_requires_complete_snapshot_candidates () =
-  with_workspace @@ fun _env config ->
+  with_workspace @@ fun config ->
   let waiting=prepared config "candidate-omission" in
   let original=events config in
   let identity : A.identity = {goal_id=waiting.goal_id;request_id=waiting.request_id;verification_run_id=waiting.verification_run_id} in
@@ -570,7 +561,7 @@ let test_settlement_requires_complete_snapshot_candidates () =
     (Result.is_error (Candle_payout.validate_settlement waiting missing_ineligible (E.Paid full)))
 
 let test_legacy_boundary_candidates_do_not_dispatch_an_appraiser () =
-  with_workspace @@ fun _env config ->
+  with_workspace @@ fun config ->
   let waiting, rows = obligation "legacy-boundary" in
   let tasks = List.map (fun (id, lookup) -> id,
     if id = "task-a" then found "Store the ledger" "keeper-a"
@@ -596,7 +587,7 @@ let test_legacy_boundary_candidates_do_not_dispatch_an_appraiser () =
 
 let test_disable_during_appraisal_preserves_the_obligation () =
   List.iter (fun remove_file ->
-    with_workspace @@ fun _env config ->
+    with_workspace @@ fun config ->
     let waiting = prepared config "disabled-during-call" in
     let calls = ref [] in
     let runner ~identity request =
@@ -615,7 +606,7 @@ let test_disable_during_appraisal_preserves_the_obligation () =
      | _ -> fail "disable consumed the obligation")) [true;false]
 
 let test_disable_before_ledger_decision_preserves_the_obligation () =
-  with_workspace @@ fun _env config ->
+  with_workspace @@ fun config ->
   let waiting = prepared config "disable-before-append" in
   let () = match Candle_status.current ~base_path:config.base_path with
     | Candle_config.Enabled _ -> ()
@@ -641,7 +632,7 @@ let test_disable_before_ledger_decision_preserves_the_obligation () =
   check int "restored policy settles once" 1 (List.length (paid config waiting.goal_id))
 
 let test_cumulative_overflow_refuses_the_real_settlement () =
-  with_workspace @@ fun env config ->
+  with_workspace @@ fun config ->
   (* Two complete historical payouts leave one milli below the public integer
      limit. This tests cumulative overflow, not the worker's large-ledger scan
      cost: a thousand unrelated obligations can exhaust the scheduling bound
@@ -675,15 +666,14 @@ let test_cumulative_overflow_refuses_the_real_settlement () =
   Eio.Switch.run (fun sw ->
     let started_calls = List.length !calls in
     Candle_payout_worker.start ~sw ~config ~appraise:(make_runner calls) ();
-    await env "overflow refusal in the worker" (fun () -> List.length !calls > started_calls);
-    idle env;
+    after_pass "overflow refusal in the worker" (fun () -> List.length !calls > started_calls);
     let refused_calls = List.length !calls in
     Candle_payout_worker.pulse ();
-    idle env;
+    idle ();
     check int "a deterministic ledger refusal is not retried by pulse" refused_calls (List.length !calls))
 
 let test_finite_overflow_retries_after_decay () =
-  with_workspace @@ fun _env config ->
+  with_workspace @@ fun config ->
   let historical_amount = max_int / 1000 in
   let history = List.concat (List.init 1000 (fun i ->
     let payment = Candle_payment.make ~distribution:{Candle_math.share_rounding=Candle_math.Largest_remainder;tie_break=Candle_math.Name_ascending;deduction_rounding=Candle_math.Floor}
@@ -713,7 +703,7 @@ let test_finite_overflow_retries_after_decay () =
   check int "decay recovery pays exactly once" 1 (List.length (paid config waiting.goal_id))
 
 let test_slow_goal_does_not_block_another_and_wakes_do_not_overlap_it () =
-  with_workspace @@ fun env config ->
+  with_workspace @@ fun config ->
   ignore (prepared config "slow");
   ignore (prepared config "fast");
   let entered, signal_entered = Eio.Promise.create () in
@@ -730,20 +720,27 @@ let test_slow_goal_does_not_block_another_and_wakes_do_not_overlap_it () =
     make_runner calls ~identity request in
   Eio.Switch.run (fun sw ->
     Candle_payout_worker.start ~sw ~config ~appraise:runner ();
-    await env "slow Goal entering model" (fun () -> Option.is_some (Eio.Promise.peek entered));
+    check bool "the slow appraisal starts" true
+      (Candle_payout_worker.For_testing.await_held ~goal_id:"slow" entered);
     Candle_payout_worker.wake ();
     Candle_payout_worker.pulse ();
-    await env "fast Goal while first model is held" (fun () -> paid config "fast" <> []);
+    after_pass ~goal_id:"fast" "fast Goal while first model is held" (fun () -> paid config "fast" <> []);
+    let waiting, signal_waiting = Eio.Promise.create () in
+    Eio.Fiber.first
+      (fun () ->
+        Eio.Promise.resolve signal_waiting ();
+        idle ~goal_id:"slow" ();
+        fail "held appraisal was reported idle")
+      (fun () -> Eio.Promise.await waiting);
     check int "queued wakes cannot overlap an active Goal" 1 !slow_grades;
     Eio.Promise.resolve signal_release ();
-    await env "slow Goal after model returns" (fun () -> paid config "slow" <> []);
-    idle env);
+    after_pass "slow Goal after model returns" (fun () -> paid config "slow" <> []));
   ignore (one_payment config "fast");
   ignore (one_payment config "slow");
   check int "settled Goal is never appraised again" 1 !slow_grades
 
 let test_clock_reversal_retries_but_malformed_history_rejects () =
-  with_workspace @@ fun _env config ->
+  with_workspace @@ fun config ->
   let waiting = prepared config "clock-catchup" in
   let later () = now () +. 60. in
   let future = ok (Candle_stamp.at ~now:later) in
@@ -766,7 +763,7 @@ let test_clock_reversal_retries_but_malformed_history_rejects () =
 (* Only the Add-on port is scripted. The server consumer renders and retains
    original intents, then the real payout worker decides the ledger effect. *)
 let test_retained_addon_results_resume_the_original_payout () =
-  with_workspace @@ fun env config ->
+  with_workspace @@ fun config ->
   let waiting = prepared config "addon-recovery" in
   let registry = Runs.create () in
   let records = Hashtbl.create 8 in
@@ -811,22 +808,21 @@ let test_retained_addon_results_resume_the_original_payout () =
   let appraise = Server_candle_appraiser.For_testing.run ~registry ~base_path:config.base_path ~retain ~call in
   Eio.Switch.run (fun sw ->
     Candle_payout_worker.start ~sw ~config ~appraise ();
-    idle env;
+    idle ();
     check int "only Grade is pending" 1 !submissions;
     check int "pending judgment cannot authorize payment" 0 (List.length (paid config waiting.goal_id));
     Candle_payout_worker.pulse ();
-    idle env;
+    idle ();
     check int "a pulse reads the retained original Grade" 1 !submissions;
     ready := true;
     Candle_payout_worker.pulse ();
-    await env "retained Add-on answers settle original obligation" (fun () -> paid config waiting.goal_id <> []);
-    idle env;
+    after_pass "retained Add-on answers settle original obligation" (fun () -> paid config waiting.goal_id <> []);
     check int "Grade, three original Relations and Weights" 5 !submissions;
     let payment = one_payment config waiting.goal_id in
     check string "same obligation is paid" waiting.request_id payment.identity.request_id;
     check string "trace names the actual answering host slot" "scripted-addon-exact" payment.grade_trace.slot_id;
     Candle_payout_worker.pulse ();
-    idle env;
+    idle ();
     check int "settled debt is not submitted again" 5 !submissions;
     check int "Paid is appended once" 1 (List.length (paid config waiting.goal_id)))
 
@@ -834,7 +830,7 @@ let test_retained_addon_results_resume_the_original_payout () =
    is controlled; failed persistence and unrelated edits must not release debt. *)
 let test_prompt_mutation_retries_rejected_payout ?(preset=false) ~clear () =
   List.iter (fun key ->
-    with_workspace @@ fun env config ->
+    with_workspace @@ fun config ->
     let bad = "fixture refusal {{appraisal_input}}" in
     let good = "fixture repaired {{appraisal_input}}" in
     let apply request = Server_prompt_override_mutation.apply ~base_path:config.base_path request in
@@ -870,28 +866,27 @@ let test_prompt_mutation_retries_rejected_payout ?(preset=false) ~clear () =
         else make_runner calls ~identity request in
       Eio.Switch.run (fun sw ->
         Candle_payout_worker.start ~sw ~config ~appraise ();
-        await env "prompt refusal" (fun () -> !refusals = 1);
-        idle env;
+        after_pass "prompt refusal" (fun () -> !refusals = 1);
         Candle_payout_worker.pulse ();
-        idle env;
+        idle ();
         check int "unchanged prompt stays rejected" 1 !refusals;
         applied (Server_prompt_override_request.Set {key;value=bad});
-        idle env;
+        idle ();
         check int "identical successful save does not retry rejection" 1 !refusals;
         applied (Server_prompt_override_request.Clear {key=unchanged_key});
-        idle env;
+        idle ();
         check int "clearing an already default appraisal prompt does not retry" 1 !refusals;
         if preset then (
           ignore (ok (Prompt_preset.restore ~base_path:config.base_path "unchanged"));
-          idle env;
+          idle ();
           check int "identical preset restore does not retry" 1 !refusals);
         applied (Server_prompt_override_request.Clear {key=Prompt_names.keeper});
-        idle env;
+        idle ();
         check int "unrelated successful mutation does not retry" 1 !refusals;
         (match apply (Server_prompt_override_request.Set {key;value=""}) with
          | Error (Server_prompt_override_mutation.Validation _) -> ()
          | _ -> fail "invalid prompt mutation was not refused");
-        idle env;
+        idle ();
         check int "invalid mutation does not retry" 1 !refusals;
         let repair = if clear then Server_prompt_override_request.Clear {key}
           else Server_prompt_override_request.Set {key;value=good} in
@@ -903,26 +898,25 @@ let test_prompt_mutation_retries_rejected_payout ?(preset=false) ~clear () =
           (match apply repair with
            | Error (Server_prompt_override_mutation.Persistence _) -> ()
            | _ -> fail "unwritable override store did not refuse mutation");
-          idle env;
+          idle ();
           check int "failed persistence does not retry" 1 !refusals);
         if preset then (
           let report = ok (Prompt_preset.restore ~base_path:config.base_path "repaired") in
           check int "preset prompt repairs persist" 0 (List.length report.prompt_overrides_result.skipped))
         else applied repair;
-        await env "same rejected payout after prompt repair" (fun () -> paid config waiting.goal_id <> []);
-        idle env;
+        after_pass "same rejected payout after prompt repair" (fun () -> paid config waiting.goal_id <> []);
         let payment = one_payment config waiting.goal_id in
         check string "repair retains original obligation" waiting.request_id payment.identity.request_id;
         check int "refused prompt is not dispatched again" 1 !refusals;
         Candle_payout_worker.pulse ();
-        idle env;
+        idle ();
         check int "later pulse does not duplicate payment" 1 (List.length (paid config waiting.goal_id)))))
     [Prompt_names.candle_appraiser_grade; Prompt_names.candle_appraiser_relation;
      Prompt_names.candle_appraiser_weights]
 
 let test_configured_grade_and_distribution_reach_the_ledger () =
   List.iter (fun (rounding, tie, deduction, total, expected_shares, expected_amounts, unallocated) ->
-    with_workspace @@ fun env config ->
+    with_workspace @@ fun config ->
     let waiting = prepared config "configured-payout" in
     let path = Config_dir_resolver.candle_toml_path_for_base_path ~base_path:config.base_path in
     Fs_compat.save_file path (Printf.sprintf {|half_life = "off"
@@ -956,8 +950,7 @@ release = %d
       Ok {A.decision;trace=trace ("configured-" ^ A.stage request)} in
     Eio.Switch.run (fun sw ->
       Candle_payout_worker.start ~sw ~config ~appraise ();
-      await env "configured Paid" (fun () -> paid config waiting.goal_id <> []);
-      idle env);
+      after_pass "configured Paid" (fun () -> paid config waiting.goal_id <> []));
     let payment = one_payment config waiting.goal_id in
     check string "configured grade is durable" "release" (Candle_grade.to_string payment.grade);
     check int "configured money reaches payment" total payment.total_milli;

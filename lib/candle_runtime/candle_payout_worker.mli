@@ -21,4 +21,16 @@ val pulse : unit -> unit
 (** Maintenance retries source/transport failures, and reconsiders rejection
     when the supplied probe reports a changed appraiser declaration. Otherwise
     invalid output waits for startup, confirmation or another terminal payout. *)
-module For_testing : sig val idle : unit -> bool end
+module For_testing : sig
+  val idle : unit -> bool
+
+  val await_idle : ?goal_id:string -> unit -> unit
+  (** From the worker's Eio domain, wait until queued passes have run and
+      appraisals are no longer in flight. With [goal_id], other Goals may
+      remain in flight. A retained or rejected obligation can be idle, so
+      check the ledger separately. Call inside the running worker's scope. *)
+
+  val await_held : goal_id:string -> unit Eio.Promise.t -> bool
+  (** Wait for an appraisal that the fixture holds until explicitly released.
+      Returns [false] if the worker finishes without entering the appraisal. *)
+end

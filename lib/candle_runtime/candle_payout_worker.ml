@@ -13,6 +13,7 @@ type runtime = {
   appraiser_declaration_changed : unit -> bool;
   mutable payout_policy : Candle_config.payout_policy option;
   wake : Eio.Condition.t;
+  progress : Eio.Condition.t;
   pending : bool Atomic.t;
   event : bool Atomic.t;
   mutable scanning : bool;
@@ -36,7 +37,9 @@ let launch ~sw runtime owner =
   owner.in_flight <- true;
   owner.event_queued <- false;
   Eio.Fiber.fork_daemon ~sw (fun () ->
-    Fun.protect ~finally:(fun () -> owner.in_flight <- false) (fun () ->
+    Fun.protect ~finally:(fun () ->
+      owner.in_flight <- false;
+      Eio.Condition.broadcast runtime.progress) (fun () ->
       let outcome = Candle_appraise.settle_one ~now:Time_compat.now ~appraise:runtime.appraise
         ~base_path:runtime.config.base_path owner.waiting in
       report outcome;
@@ -121,7 +124,9 @@ let run ~sw runtime : [ `Stop_daemon ] =
     if Atomic.exchange runtime.pending false then (
       let reason = if Atomic.exchange runtime.event false then Event else Pulse in
       runtime.scanning <- true;
-      Fun.protect ~finally:(fun () -> runtime.scanning <- false) (fun () ->
+      Fun.protect ~finally:(fun () ->
+        runtime.scanning <- false;
+        Eio.Condition.broadcast runtime.progress) (fun () ->
         let outcome =
           try pass ~sw runtime reason with
           | Eio.Cancel.Cancelled _ as exn -> raise exn
@@ -139,18 +144,42 @@ let run ~sw runtime : [ `Stop_daemon ] =
 let start ?(appraiser_declaration_changed = fun () -> false)
     ~sw ~appraise ~(config : Workspace_utils_backend_setup.config) () =
   Eio.Switch.check sw;
-  let runtime = {config;appraise;appraiser_declaration_changed;payout_policy=None;wake=Eio.Condition.create ();pending=Atomic.make true;
+  let runtime = {config;appraise;appraiser_declaration_changed;payout_policy=None;
+    wake=Eio.Condition.create ();progress=Eio.Condition.create ();pending=Atomic.make true;
     event=Atomic.make true;scanning=false;owners=Hashtbl.create 16;reported_holds=Hashtbl.create 16} in
   let owner = Some runtime in
   if Atomic.compare_and_set active None owner then (
-    Eio.Switch.on_release sw (fun () -> ignore (Atomic.compare_and_set active owner None : bool));
+    Eio.Switch.on_release sw (fun () ->
+      ignore (Atomic.compare_and_set active owner None : bool);
+      Eio.Condition.broadcast runtime.progress);
     Eio.Fiber.fork_daemon ~sw (fun () -> run ~sw runtime))
   else match Atomic.get active with
     | Some running -> Log.Candle.error "payout worker already owns %s; refusing %s" running.config.base_path config.base_path
     | None -> Log.Candle.error "payout worker start race left no owner"
 module For_testing = struct
+  let settled runtime goal_id =
+    not runtime.scanning && not (Atomic.get runtime.pending)
+    && match goal_id with
+       | None -> not (Hashtbl.fold (fun _ owner busy -> busy || owner.in_flight) runtime.owners false)
+       | Some id ->
+         match Hashtbl.find_opt runtime.owners id with
+         | Some owner -> not owner.in_flight
+         | None -> true
+
   let idle () = match Atomic.get active with
     | None -> true
-    | Some runtime -> not runtime.scanning && not (Atomic.get runtime.pending)
-      && not (Hashtbl.fold (fun _ owner any -> any || owner.in_flight) runtime.owners false)
+    | Some runtime -> settled runtime None
+
+  let await_idle ?goal_id () =
+    match Atomic.get active with
+    | None -> invalid_arg "no running Candle payout worker"
+    | Some runtime as worker ->
+      Eio.Condition.loop_no_mutex runtime.progress (fun () ->
+        if Atomic.get active != worker then failwith "Candle payout worker stopped during observation";
+        if settled runtime goal_id then Some () else None)
+
+  let await_held ~goal_id entered =
+    Eio.Fiber.first
+      (fun () -> Eio.Promise.await entered; true)
+      (fun () -> await_idle ~goal_id (); false)
 end

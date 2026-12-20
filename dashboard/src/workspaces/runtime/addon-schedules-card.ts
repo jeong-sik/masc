@@ -18,11 +18,11 @@ import {
   isActiveScheduleStatus,
   runStatus,
   scheduleKey,
+  scheduleRepeatLabel,
   scheduleStatus,
   scheduleTime,
   type ScheduleLabel,
   type ScheduleProjection,
-  type ScheduleRepeat,
   type ScheduleRow,
 } from '../work/schedule-observation'
 import { fetchScheduledAutomationPage } from '../work/schedule-relay'
@@ -245,22 +245,6 @@ function editDraftFromRow(row: ScheduleRow): LaneScheduleFormDraft {
     dailySecond: repeat?.kind === 'daily' ? String(repeat.second) : DEFAULT_CREATE_DRAFT.dailySecond,
     cronExpr: repeat?.kind === 'cron' ? repeat.expression : '',
     timezone: repeat?.kind === 'daily' || repeat?.kind === 'cron' ? repeat.zone : DEFAULT_CREATE_DRAFT.timezone,
-  }
-}
-
-function formatRepeat(repeat: ScheduleRepeat | null): string {
-  if (repeat === null || repeat.kind === 'one_shot') return '한 번'
-  switch (repeat.kind) {
-    case 'interval':
-      return `${repeat.seconds}초마다`
-    case 'daily': {
-      const hh = String(repeat.hour).padStart(2, '0')
-      const mm = String(repeat.minute).padStart(2, '0')
-      const ss = String(repeat.second).padStart(2, '0')
-      return `매일 ${hh}:${mm}:${ss} (${repeat.zone})`
-    }
-    case 'cron':
-      return `cron ${repeat.expression} (${repeat.zone})`
   }
 }
 
@@ -845,6 +829,7 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
                 const due = row.nextDueAt ?? row.dueAt
                 const lastRun = row.lastWake === null ? null : runStatus(row.lastWake, row.queueStatus)
                 const actionSummary = formatActionSummary(row)
+                const repeat = scheduleRepeatLabel(row)
                 const editable = canEditLaneSchedule(row)
                 const cancellable = isActiveScheduleStatus(row.status)
                 const running = row.status === 'running'
@@ -864,9 +849,7 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
                           ${statusLabel}
                         </span>
                         <span className="mono" style=${{ fontSize: 'var(--fs-11)' }}>${row.scheduleId}</span>
-                        <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
-                          · ${row.recurrence ?? formatRepeat(row.repeat)}
-                        </span>
+                        ${repeat && html`<span style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>· ${repeat}</span>`}
                       </div>
                       <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)', display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-2)' }}>
                         ${due !== null && html`<span className="mono">다음 실행: ${scheduleTime(due)}</span>`}

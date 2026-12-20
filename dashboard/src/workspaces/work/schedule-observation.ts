@@ -49,6 +49,39 @@ export function scheduleTime(at: string): string {
   return dateTimeFormat.format(new Date(at))
 }
 
+// The largest whole unit an interval is a multiple of: 1800 seconds read as 30분.
+const REPEAT_UNITS: readonly (readonly [seconds: number, unit: string])[] = [[86_400, '일'], [3_600, '시간'], [60, '분']]
+
+function intervalWords(seconds: number): string {
+  const unit = REPEAT_UNITS.find(([size]) => seconds >= size && seconds % size === 0)
+  return unit ? `${seconds / unit[0]}${unit[1]}` : `${seconds}초`
+}
+
+function clockWords(hour: number, minute: number, second: number): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return second === 0 ? `${pad(hour)}:${pad(minute)}` : `${pad(hour)}:${pad(minute)}:${pad(second)}`
+}
+
+/**
+ * How a schedule repeats, in the words its row shows. A one-shot does not
+ * repeat and says nothing; a rule the dashboard could not read keeps the
+ * server's own summary.
+ */
+export function scheduleRepeatLabel(row: Pick<ScheduleRow, 'repeat' | 'recurrence'>): string | null {
+  const repeat = row.repeat
+  if (repeat === null) return row.recurrence ?? '반복 규칙 미확인'
+  switch (repeat.kind) {
+    case 'one_shot':
+      return null
+    case 'interval':
+      return `${intervalWords(repeat.seconds)}마다`
+    case 'daily':
+      return `매일 ${clockWords(repeat.hour, repeat.minute, repeat.second)} ${repeat.zone}`
+    case 'cron':
+      return `cron ${repeat.expression} ${repeat.zone}`
+  }
+}
+
 export function scheduleTimeParts(at: string) {
   const parts = dateTimeFormat.formatToParts(new Date(at))
   const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(entry => entry.type === type)?.value

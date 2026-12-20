@@ -28,7 +28,7 @@ import { scheduleHistoryRoute } from '../../routes/work-tasks-view'
 import { pushShellToast } from '../../shell/shell-state'
 import { ScheduleActionDialog, scheduleDialogTrigger, useScheduleReturnFocus } from '../work/schedule-editor'
 import {
-  scheduleKey, schedulePagePath, scheduleStatus, type ScheduleProjection, type ScheduleRow,
+  scheduleKey, schedulePagePath, scheduleRepeatLabel, scheduleStatus, type ScheduleProjection, type ScheduleRow,
 } from '../work/schedule-observation'
 import { loadSchedulePage, SCHEDULE_READS, schedulePageKey } from '../work/schedule-read'
 import { ScheduleBadge, ScheduleTime, scheduleDueLabel } from '../work/schedule-view'
@@ -114,6 +114,7 @@ function ScheduleLine({ row, canWrite, current, onOpen }: {
   const badge = scheduleStatus(row.status)
   const showActions = canWrite && changes.cancel
   const due = scheduleDueLabel(row)
+  const repeat = scheduleRepeatLabel(row)
   return html`
     <li className="kp-schedule" data-schedule-id=${row.scheduleId}>
       <details
@@ -141,7 +142,7 @@ function ScheduleLine({ row, canWrite, current, onOpen }: {
           <${ShellIcon} name="chevron" size=${16} className="kp-schedule-chevron" />
         </summary>
         <div className="kp-schedule-info">
-          <span className="kp-schedule-repeat">${row.recurrence ?? '반복 규칙 미확인'}</span>
+          ${repeat && html`<span className="kp-schedule-repeat">${repeat}</span>`}
           ${row.requestedBy && html`<span>등록 ${row.requestedBy}</span>`}
           ${showActions && html`
             <span className="kp-schedule-actions">

@@ -1,3 +1,4 @@
+import { runtimeToolSeries } from '../../api/runtime-tool-series'
 import { toolSeriesGqlBody, toolSeriesStreamBody } from '../../test-support/tool-series-graphql'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { OBSERVER_INSTANCE_HEADER } from '../../lib/observer-protocol'
@@ -1558,6 +1559,42 @@ describe('workspaces/runtime', () => {
     await expectReading('LIVE', 8)
     releaseAllViewStreams()
     await expectReading('SNAPSHOT', 8)
+  })
+
+  it('clears the shared Tools and Efficiency reading on a denied stream reconnect', async () => {
+    const offset = localUtcOffsetMin()
+    const series = runtimeToolSeries('24h', offset)
+    let send!: (data: unknown) => void
+    setObserverSseInstanceId('accepted')
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/tool-metrics/series/stream')) {
+        const id = new Headers(init?.headers).get(OBSERVER_INSTANCE_HEADER)!
+        if (id === 'revoked') return new Response(null, { status: 403 })
+        const stream = new ReadableStream<Uint8Array>({
+          start(ctrl) {
+            send = data => ctrl.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(data)}\n\n`))
+          },
+        })
+        return new Response(stream, { headers: { ...observerHeaders, [OBSERVER_INSTANCE_HEADER]: id } })
+      }
+      if (isGraphqlOp(url, 'RuntimeToolSeriesQuery')) return jsonResponse(toolSeriesGqlBody(url, 3, 0, 0, 90))
+      if (isGraphqlOp(url, 'ToolsTabDashboardToolsQuery')) return emptyDashboardToolsGql()
+      return jsonResponse({})
+    }) as typeof fetch
+    render(html`<${RoutedScreen} screen=${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await vi.waitFor(() => {
+      expect(send).toBeDefined()
+      expect(series.current.peek().kind).toBe('value')
+    })
+    send(toolSeriesStreamBody(offset, 5, 120))
+    await vi.waitFor(() => expect(series.current.peek()).toMatchObject({ data: { total: { call_count: 5 } } }))
+    setObserverSseInstanceId('revoked')
+    const otherTab = runtimeToolSeries('24h', offset)
+    await vi.waitFor(() => expect(otherTab.current.peek()).toMatchObject({
+      kind: 'failed', error: { kind: 'forbidden', status: 403 },
+    }))
+    expect(resourceCache.observeKeepingLastValue(otherTab.key).peek().kind).toBe('failed')
   })
 
   it('opens a single runtime-tools SSE stream on the Tools tab', async () => {

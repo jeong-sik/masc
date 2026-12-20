@@ -57,6 +57,53 @@ describe('core/resource-cache & Observed<T>', () => {
     expect(cache.observeKeepingLastValue(key).peek()).toEqual(observedValue(40, nowMs))
   })
 
+  it('uses frame order for failures and absence and source time for comparable values', async () => {
+    const epoch = currentSessionEpoch()
+    const observedAt = (value: number) => value
+    const key = 'readings'
+    const malformed: ApiError = { kind: 'decode', status: 200, code: null, message: 'invalid', retryable: false }
+    const missing: ApiError = { ...malformed, kind: 'not_found', status: 404 }
+    const denied: ApiError = { ...malformed, kind: 'forbidden', status: 403 }
+    const read = (answer: Result<number | null, ApiError>, frame: number) => {
+      const pending = cache.fetch<number>(key, async () => answer, { reason: 'manual', observedAt })
+      expect(cache.acceptFrame(key, epoch, frame, observedAt)).toBe(true)
+      return pending
+    }
+    expect(await read(err(malformed), 10)).toEqual(observedValue(10, nowMs))
+    expect(cache.observeKeepingLastValue(key).peek()).toEqual(observedValue(10, nowMs))
+    expect(await read(ok(null), 20)).toEqual(observedValue(20, nowMs))
+    expect(await read(err(missing), 30)).toEqual(observedValue(30, nowMs))
+    expect(await read(ok(50), 40)).toEqual(observedValue(50, nowMs))
+    const rejected = cache.fetch<number>(key, async () => err(malformed), { reason: 'manual', observedAt })
+    expect(cache.acceptFrame(key, epoch, 49, observedAt)).toBe(false)
+    expect(await rejected).toEqual(observedFailed(malformed))
+    expect(await read(err(denied), 60)).toEqual(observedFailed(denied))
+  })
+
+  it.each([401, 403])('a stream %i revokes older reads and retained data until a fresh read', async status => {
+    const epoch = currentSessionEpoch()
+    const key = 'shared'
+    const denied: ApiError = { kind: status === 401 ? 'unauthorized' : 'forbidden', status,
+      code: null, message: 'denied', retryable: false }
+    const observedAt = (n: number) => n
+    const load = (value: number) => cache.fetch(key, async () => ok(value), { observedAt })
+    const pending = load(50)
+    expect(cache.acceptFrame(key, epoch, 10, observedAt)).toBe(true)
+    cache.rejectFrame(key, epoch, { ...denied, kind: 'network', status: 503 })
+    expect(cache.peek(key)).toEqual(observedValue(10, nowMs))
+    cache.rejectFrame(key, epoch, denied)
+    expect(cache.observeKeepingLastValue(key).peek()).toEqual(observedFailed(denied))
+    expect(cache.acceptFrame(key, epoch, 20, observedAt)).toBe(false)
+    expect(await pending).toEqual(observedFailed(denied))
+    expect(cache.acceptFrame(key, epoch, 30, observedAt)).toBe(false)
+    expect(await load(40)).toEqual(observedValue(40, nowMs))
+    expect(cache.acceptFrame(key, epoch, 45, observedAt)).toBe(true)
+    bumpSessionEpoch()
+    await load(1)
+    cache.rejectFrame(key, epoch, denied)
+    expect(cache.peek(key)).toEqual(observedValue(1, nowMs))
+  })
+
   it('never reinstates a denied, cleared or prior-session entry from a stream', async () => {
     const epoch = currentSessionEpoch()
     const observedAt = (value: number) => value

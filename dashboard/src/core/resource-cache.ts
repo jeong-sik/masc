@@ -324,18 +324,41 @@ export class ResourceCache {
     const entry = this.entries.get(key) as CacheEntry<T> | undefined
     if (!entry || epoch !== entry.epoch || !isEpochCurrent(epoch)) return false
     if (entry.denied || value == null || (entry.observedAt !== null && !observedAt)) return false
-    if (!observedAt) entry.frameRevision++
-    const next = this.publish(entry, value, !entry.invalidated, observedAt)
-    return next.kind === 'value' && next.data === value
+    return this.publish(entry, value, !entry.invalidated, 'frame', observedAt) !== null
+  }
+
+  /** A refused connection revokes the same reading as a refused fetch.
+   * Other failures belong to the connection and leave the snapshot intact. */
+  rejectFrame(key: string, epoch: number, error: ApiError): void {
+    const entry = this.entries.get(key)
+    if (!entry || epoch !== entry.epoch || !isEpochCurrent(epoch)) return
+    this.denyAccess(entry, error)
+  }
+
+  private denyAccess<T>(entry: CacheEntry<T>, error: ApiError): Observed<T> | null {
+    if (error.kind !== 'forbidden' && error.kind !== 'unauthorized'
+        && error.status !== 401 && error.status !== 403) return null
+    // A response to a read already in flight cannot restore access.
+    entry.invalidationGen++
+    entry.invalidated = true
+    entry.denied = { ...error, retryable: false }
+    const next = observedFailed<T>(entry.denied)
+    batch(() => {
+      entry.kept.value = null
+      entry.state.value = next
+    })
+    return next
   }
 
   private publish<T>(
-    entry: CacheEntry<T>, value: T | null, current: boolean, observedAt?: (value: T) => number,
-  ): Observed<T> {
+    entry: CacheEntry<T>, value: T | null, current: boolean, source: 'frame' | 'read',
+    observedAt?: (value: T) => number,
+  ): Observed<T> | null {
     const prior = entry.state.peek()
     if (observedAt && value !== null) {
       const at = observedAt(value)
       if (!Number.isFinite(at) || (entry.observedAt !== null && at < entry.observedAt)) {
+        if (source === 'frame') return null
         if (prior.kind !== 'loading') return prior
         const missing = observedUnreported<T>('이전 관측보다 오래된 응답입니다.')
         entry.state.value = missing
@@ -343,6 +366,7 @@ export class ResourceCache {
       }
       entry.observedAt = at
     }
+    if (source === 'frame') entry.frameRevision++
     const ts = this.now()
     if (current) {
       entry.updatedAt = ts
@@ -485,18 +509,20 @@ export class ResourceCache {
         const stillCurrentGen = fetchGen === entry.invalidationGen
         // Permission loss revokes delivery immediately, including while a
         // follow-up waits. Only a fresh successful read can admit it again.
-        if (!result.ok && (result.error.kind === 'forbidden' || result.error.kind === 'unauthorized'
-          || result.error.status === 401 || result.error.status === 403)) {
-          entry.denied = { ...result.error, retryable: false }
-          return publishFailure(entry.denied)
+        if (!result.ok) {
+          const denial = this.denyAccess(entry, result.error)
+          if (denial) return denial
         }
-        if (frameRevision !== entry.frameRevision) return entry.state.peek()
+        if (entry.denied && !stillCurrentGen) return publishFailure(entry.denied)
+        // Only two timestamped observations are comparable by source time.
+        // Failure and absence cannot displace a frame delivered during the read.
+        const comparable = result.ok && result.value !== null && opts.observedAt && entry.observedAt !== null
+        if (frameRevision !== entry.frameRevision && !comparable) return entry.state.peek()
         if ((result.ok ? result.value === null : result.error.kind !== 'aborted') && followed()) {
           return entry.state.peek()
         }
         if (result.ok) {
-          if (entry.denied && !stillCurrentGen) return publishFailure(entry.denied)
-          return this.publish(entry, result.value, stillCurrentGen, opts.observedAt)
+          return this.publish(entry, result.value, stillCurrentGen, 'read', opts.observedAt) ?? entry.state.peek()
         }
         if (result.error.kind === 'aborted' || result.error.kind === 'epoch_stale') {
           return entry.state.peek()

@@ -1,3 +1,4 @@
+import { classifyHttpError } from '../../core/transport'
 import { noticeNamesFor, type ServerRead } from '../../core/observer-notice'
 import { OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout } from '../../lib/observer-protocol'
 import { isWindowCurrentlySpent } from '../../lib/quota-window'
@@ -1420,7 +1421,7 @@ export function openViewSseStream(
   url: string,
   signal: AbortSignal,
   onFrame: (frame: ObserverFrame) => void,
-  onStatus?: (status: 'open' | 'error' | 'closed', detail?: string) => void,
+  onStatus?: (status: 'open' | 'error' | 'closed', detail?: string | ApiError) => void,
   fetchImpl: typeof fetch = globalThis.fetch,
 ): void {
   if (!canAccessMemberWorkspace(authSession.peek())) return
@@ -1455,7 +1456,8 @@ export function openViewSseStream(
         })
         if (signal.aborted || !isEpochCurrent(startEpoch)) return
         if (!isSseResponse(res)) {
-          onStatus?.('error', `HTTP ${res.status}`)
+          if (getObserverSseInstanceId() !== sseInstanceId) return
+          onStatus?.('error', classifyHttpError(res.status, null))
           shouldReconnect =
             transientReadStatus(res.status) || (res.status === 200 && !res.body)
         } else {

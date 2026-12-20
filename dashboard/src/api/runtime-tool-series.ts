@@ -74,8 +74,7 @@ export function runtimeToolSeries(win: TimeWindow, utcOffsetMin: number) {
   return {
     key, streamPath, load,
     decodeFrame: (value: unknown) => matchesToolSeries(request, value) ? value : null,
-    acceptFrame: (epoch: number, value: ToolMetricsSeriesPayload) =>
-      resourceCache.acceptFrame(key, epoch, value, observedAt),
+    observedAt,
     get current() { return resourceCache.observe<ToolMetricsSeriesPayload>(key) },
   }
 }

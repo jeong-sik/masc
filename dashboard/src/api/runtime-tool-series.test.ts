@@ -49,7 +49,7 @@ describe('runtime tool series', () => {
     expect(first.data.buckets).toHaveLength(25)
     const expired = tools.decodeFrame(toolSeriesStreamBody(345, 0, 10))
     if (!expired) throw new Error('expiry missing')
-    expect(tools.acceptFrame(currentSessionEpoch(), expired)).toBe(true)
+    expect(resourceCache.acceptFrame(tools.key, currentSessionEpoch(), expired, tools.observedAt)).toBe(true)
     const later = await runtimeToolSeries('24h', 345).load('route')
     expect(later).toMatchObject({ kind: 'value', data: { total: { call_count: 0 } } })
     expect(fetcher).toHaveBeenCalledTimes(1)

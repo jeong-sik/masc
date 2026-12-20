@@ -800,15 +800,13 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
     void loadSnapshots('mount')
   }, [series.key, epoch, session.kind, canReadMember, adminLocked])
 
-  const acceptModels = useCallback((started: number, value: ModelsMetricsPayload) =>
-    resourceCache.acceptFrame(modelsKey, started, value), [modelsKey])
   const stream = useMetricStream({
     view: 'runtime-efficiency',
     instance: win === '24h' ? sseInstanceId : null,
     epoch,
     path: `/api/v1/models/metrics/stream?window=${params.windowMinutes}&bucket_min=${params.bucketMinutes}`,
     decode: decodeLiveModels,
-    accept: acceptModels,
+    cacheKey: modelsKey,
   })
 
   // Observer SSE debounced invalidation for secondary bands (Panel 3 & Panel 4) — ZERO 2nd view SSE

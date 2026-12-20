@@ -974,7 +974,8 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
     epoch,
     path: series.streamPath,
     decode: series.decodeFrame,
-    accept: series.acceptFrame,
+    cacheKey: series.key,
+    observedAt: series.observedAt,
   })
 
   // Observer SSE refresh for warming catalog completion, skills, connectors, and clients

@@ -66,9 +66,6 @@ val dispatch :
     in a typed [Effect_outcome_unknown] failure without repeating Runtime or
     inferring delivery completion from evidence publication. *)
 
-val tool_inventory_json :
-  context -> include_hidden:bool -> Yojson.Safe.t
-
 val register_dashboard_handler :
   (tool_name:string ->
    start_time:Tool_timing.started ->

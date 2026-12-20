@@ -19,6 +19,7 @@ type surface =
   | Public_mcp
   | Spawned_agent_mcp
   | Keeper
+[@@deriving enumerate]
 
 type projection = {
   surface : surface;
@@ -61,16 +62,18 @@ let require_unique_schemas ~label (schemas : Masc_domain.tool_schema list) =
          label
          (names |> List.sort_uniq String.compare |> String.concat ", "))
 
+let surface_to_string = function
+  | Public_mcp -> "public_mcp"
+  | Spawned_agent_mcp -> "spawned_agent_mcp"
+  | Keeper -> "keeper"
+
 let require_unique_projections ~label projections =
   let duplicates, _ =
     List.fold_left
       (fun (duplicates, seen) (projection : projection) ->
         let key =
           Printf.sprintf "%s|%s"
-            (match projection.surface with
-            | Public_mcp -> "public_mcp"
-            | Spawned_agent_mcp -> "spawned_agent_mcp"
-            | Keeper -> "keeper")
+            (surface_to_string projection.surface)
             projection.tool_name
         in
         if StringSet.mem key seen
@@ -85,18 +88,6 @@ let require_unique_projections ~label projections =
       (Printf.sprintf "%s: duplicate tool projection(s): %s"
          label
          (keys |> List.sort_uniq String.compare |> String.concat ", "))
-
-let surface_to_string = function
-  | Public_mcp -> "public_mcp"
-  | Spawned_agent_mcp -> "spawned_agent_mcp"
-  | Keeper -> "keeper"
-
-let projection_to_schema (projection : projection) : Masc_domain.tool_schema =
-  {
-    Masc_domain.name = projection.tool_name;
-    description = projection.description;
-    input_schema = projection.input_schema;
-  }
 
 let make_seed ?capability_id
     ?(audiences = [ External_mcp_client ]) ?(supports_audit_evidence = false)
@@ -119,8 +110,8 @@ let make_seed ?capability_id
       };
   }
 
-let spawned_agent_public_tool_names : string list =
-  Tool_catalog_surfaces.spawned_agent_surface_tools
+let spawned_agent_public_tool_names =
+  StringSet.of_list Tool_catalog_surfaces.spawned_agent_surface_tools
 
 let public_projection_seeds_from (public_tool_source_schemas : Masc_domain.tool_schema list) :
     capability_seed list =
@@ -129,32 +120,19 @@ let public_projection_seeds_from (public_tool_source_schemas : Masc_domain.tool_
   in
   let make_public_seed schema =
     let name = schema.Masc_domain.name in
+    let spawned = StringSet.mem name spawned_agent_public_tool_names in
     let audiences =
-      Json_util.dedupe_keep_order
-        (External_mcp_client
-         :: (if List.mem name spawned_agent_public_tool_names then [ Spawned_managed_agent ] else []))
+      if spawned then [ External_mcp_client; Spawned_managed_agent ]
+      else [ External_mcp_client ]
     in
-    let supports_audit_evidence =
-      List.mem name spawned_agent_public_tool_names
+    let seed ~surface ~supports_direct_user_discovery =
+      make_seed ~audiences ~supports_audit_evidence:spawned
+        ~supports_direct_user_discovery ~surface schema
     in
-    let base =
-      [
-        make_seed ~audiences ~supports_audit_evidence
-          ~supports_direct_user_discovery:true ~surface:Public_mcp schema;
-      ]
-    in
-    let with_spawned =
-      if List.mem name spawned_agent_public_tool_names then
-        base
-        @ [
-            make_seed ~audiences ~supports_audit_evidence
-              ~supports_direct_user_discovery:false
-              ~surface:Spawned_agent_mcp schema;
-          ]
-      else
-        base
-    in
-    with_spawned
+    let public = seed ~surface:Public_mcp ~supports_direct_user_discovery:true in
+    if spawned then
+      [ public; seed ~surface:Spawned_agent_mcp ~supports_direct_user_discovery:false ]
+    else [ public ]
   in
   public_schemas |> List.concat_map make_public_seed
 
@@ -223,25 +201,6 @@ let all_capabilities_from (public_tool_source_schemas : Masc_domain.tool_schema 
   in
   List.rev ordered_ids |> List.filter_map (fun id -> StringMap.find_opt id tbl)
 
-let surface_tool_schemas_from (public_tool_source_schemas : Masc_domain.tool_schema list)
-    surface : Masc_domain.tool_schema list =
-  match surface with
-  | Public_mcp ->
-      public_tool_source_schemas
-      |> Tool_help_registry.canonicalize_schemas
-      |> List.filter (fun (schema : Masc_domain.tool_schema) ->
-             Tool_catalog.is_public_mcp schema.name)
-      |> require_unique_schemas ~label:"public MCP capability surface"
-  | Spawned_agent_mcp | Keeper -> all_projection_seeds_from public_tool_source_schemas
-      |> List.filter (fun (seed : capability_seed) -> seed.projection.surface = surface)
-      |> List.map (fun (seed : capability_seed) -> projection_to_schema seed.projection)
-      |> require_unique_schemas ~label:"capability surface"
-
-let surface_tool_names_from (public_tool_source_schemas : Masc_domain.tool_schema list)
-    surface : string list =
-  surface_tool_schemas_from public_tool_source_schemas surface
-  |> List.map (fun (schema : Masc_domain.tool_schema) -> schema.name)
-
 (* All registered tools pass through here unchanged. The public MCP surface
    is filtered at the profile level:
    [Mcp_server_eio_tool_profile.tool_schemas_for_profile] applies
@@ -258,19 +217,59 @@ let visible_tool_schemas_from
   |> List.filter (fun (schema : Masc_domain.tool_schema) ->
          Tool_catalog.is_visible ~include_hidden schema.name)
 
-let surface_snapshot_json
-    (public_tool_source_schemas : Masc_domain.tool_schema list) =
-  let surface_json surface =
-    let names = surface_tool_names_from public_tool_source_schemas surface in
-    `Assoc
-      [
-        ("count", `Int (List.length names));
-        ("tools", `List (List.map (fun name -> `String name) names));
-      ]
+type inventory_row = {
+  name : string;
+  backend : string;
+  description : string;
+  domain : Tool_domain.t;
+  surfaces : surface list;
+}
+
+let inventory_from schemas =
+  let row ~name ~backend ~description =
+    let domain = (Tool_definition_embedded.load backend).domain in
+    { name; backend; description; domain; surfaces = [] }
   in
-  `Assoc
-    [
-      ("public_mcp", surface_json Public_mcp);
-      ("spawned_agent_mcp", surface_json Spawned_agent_mcp);
-      ("keeper", surface_json Keeper);
-    ]
+  let rows =
+    List.fold_left (fun rows (schema : Masc_domain.tool_schema) ->
+      StringMap.add schema.name
+        (row ~name:schema.name ~backend:schema.name ~description:schema.description)
+        rows)
+      StringMap.empty schemas
+  in
+  let projections =
+    all_projection_seeds_from schemas
+    |> List.map (fun seed -> seed.projection)
+    |> require_unique_projections ~label:"tool inventory"
+    |> List.filter (fun (p : projection) ->
+         match p.surface with
+         | Public_mcp -> Tool_catalog.is_public_mcp p.tool_name
+         | Spawned_agent_mcp | Keeper -> true)
+  in
+  let add rows (p : projection) =
+    let name = p.tool_name and backend = p.backend_tool_name in
+    StringMap.update name (fun previous ->
+      let entry =
+        match previous with
+        | None -> row ~name ~backend ~description:p.description
+        | Some entry when String.equal entry.backend backend -> entry
+        | Some entry ->
+          invalid_arg (Printf.sprintf "tool %S projects both %S and %S" name entry.backend backend)
+      in
+      Some { entry with surfaces = p.surface :: entry.surfaces })
+      rows
+  in
+  let rows =
+    List.fold_left add rows projections |> StringMap.bindings
+    |> List.map (fun (_, entry) -> { entry with surfaces = List.rev entry.surfaces })
+  in
+  let surface_json surface =
+    let tools =
+      List.filter_map
+        (fun (p : projection) -> if p.surface = surface then Some (`String p.tool_name) else None)
+        projections
+    in
+    surface_to_string surface,
+    `Assoc [ "count", `Int (List.length tools); "tools", `List tools ]
+  in
+  rows, `Assoc (List.map surface_json all_of_surface)

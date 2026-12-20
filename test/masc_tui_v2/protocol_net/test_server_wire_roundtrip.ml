@@ -860,7 +860,7 @@ let test_tools_access_fields_roundtrip () =
     | Error e -> Alcotest.fail ("tools dashboard decode failed: " ^ e)
   in
   let served_rows =
-    Masc.Tool_misc_introspection.tool_inventory_json () ~include_hidden:true
+    Masc.Tool_misc_introspection.tool_inventory_json (Tool_dispatch.Snapshot.current ())
     |> Yojson.Safe.Util.member "tools"
     |> Yojson.Safe.Util.to_list
   in
@@ -943,7 +943,7 @@ let test_tools_access_fields_roundtrip () =
 let test_tools_declared_groups_roundtrip () =
   let open Tool_name in
   let inventory =
-    Masc.Tool_misc_introspection.tool_inventory_json () ~include_hidden:true
+    Masc.Tool_misc_introspection.tool_inventory_json (Tool_dispatch.Snapshot.current ())
   in
   let open Yojson.Safe.Util in
   let rows = inventory |> member "tools" |> to_list in
@@ -981,8 +981,10 @@ let test_tools_declared_groups_roundtrip () =
   let write =
     List.find (fun row -> row |> member "name" |> to_string = "Write") rows
   in
-  Alcotest.(check bool) "undeclared group remains omitted" true
-    (not (List.mem "domain" (keys write) || List.mem "family" (keys write)))
+  Alcotest.(check string) "the projected name inherits its backend domain" "files"
+    (write |> member "domain" |> to_string);
+  Alcotest.(check bool) "no additional family has been declared" false
+    (List.mem "family" (keys write))
 
 let test_tools_warming_roundtrip () =
   match

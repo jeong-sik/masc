@@ -112,7 +112,7 @@ let test_keeper_projection_uses_descriptor_capability_identity () =
 let test_inventory_marks_only_projected_keeper_names () =
   let open Yojson.Safe.Util in
   let rows =
-    Lib.Tool_misc_introspection.tool_inventory_json () ~include_hidden:false
+    Lib.Tool_misc_introspection.tool_inventory_json (Tool_dispatch.Snapshot.current ())
     |> member "tools"
     |> to_list
   in
@@ -127,6 +127,61 @@ let test_inventory_marks_only_projected_keeper_names () =
     (List.mem "keeper" (surfaces "Write"));
   check bool "internal write backend is not a second Keeper tool" false
     (List.mem "keeper" (surfaces "tool_write_file"))
+
+let test_inventory_domains_and_surfaces () =
+  let open Yojson.Safe.Util in
+  let body = Lib.Tool_misc_introspection.tool_inventory_json (Tool_dispatch.Snapshot.current ()) in
+  let rows = body |> member "tools" |> to_list in
+  let name row = row |> member "name" |> to_string in
+  let names = List.map name rows in
+  let projected =
+    Lib.Keeper_tool_descriptor.model_visible_descriptors ()
+    |> List.concat_map (fun (d : Lib.Keeper_tool_descriptor.t) ->
+      List.map (fun public -> public, d.internal_name)
+        (Lib.Keeper_tool_descriptor.keeper_model_names d))
+  in
+  check (list string) "all raw and projected names, once each"
+    (List.sort_uniq String.compare (Lib.Config.all_tool_names () @ List.map fst projected))
+    names;
+  List.iter (fun row ->
+    let id = name row in
+    let backend = Option.value (List.assoc_opt id projected) ~default:id in
+    let definition = Tool_definition_embedded.load backend in
+    check string id backend (row |> member "backend_tool_name" |> to_string);
+    check string id (Tool_domain.to_wire definition.domain)
+      (row |> member "domain" |> to_string)) rows;
+  body |> member "surface_summary" |> to_assoc
+  |> List.iter (fun (surface, summary) ->
+    let membership row =
+      row |> member "surfaces" |> to_list |> List.exists (fun v -> to_string v = surface)
+    in
+    let expected = List.filter membership rows |> List.map name in
+    let published = summary |> member "tools" |> to_list |> List.map to_string in
+    check (list string) surface expected (List.sort String.compare published);
+    check int surface (List.length expected) (summary |> member "count" |> to_int))
+
+let test_pinned_inventory () =
+  let selected = Tool_dispatch.Snapshot.current () in
+  let name, original =
+    List.find_map (fun n ->
+      match Tool_dispatch.Snapshot.metadata selected n with
+      | Some m when m.visibility = Tool_catalog.Default -> Some (n, m)
+      | _ -> None) (Lib.Config.all_tool_names ())
+    |> Option.get
+  in
+  let set = Tool_catalog.For_testing.register_metadata name in
+  let visibility snapshot =
+    let open Yojson.Safe.Util in
+    Lib.Tool_misc_introspection.tool_inventory_json snapshot
+    |> member "tools" |> to_list
+    |> List.find (fun row -> row |> member "name" |> to_string = name)
+    |> member "visibility" |> to_string
+  in
+  Fun.protect ~finally:(fun () -> set original) (fun () ->
+    set { original with visibility = Hidden };
+    check string "caller-selected catalog stays visible" "default" (visibility selected);
+    check string "a fresh publication sees the change" "hidden"
+      (visibility (Tool_dispatch.Snapshot.current ())))
 
 let () =
   Alcotest.run "capability_registry"
@@ -145,6 +200,9 @@ let () =
             test_keeper_surface_is_exact_descriptor_projection;
           test_case "Keeper capability identity is descriptor-owned" `Quick
             test_keeper_projection_uses_descriptor_capability_identity;
+          test_case "each inventory row has the domain of its backend" `Quick
+            test_inventory_domains_and_surfaces;
+          test_case "inventory uses the captured visibility" `Quick test_pinned_inventory;
           test_case "inventory marks only exact Keeper projections" `Quick
             test_inventory_marks_only_projected_keeper_names;
         ] );

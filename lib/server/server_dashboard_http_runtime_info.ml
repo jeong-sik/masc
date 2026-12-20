@@ -2099,12 +2099,6 @@ let dashboard_tools_warming_json () =
 
 let dashboard_tools_http_result ?(read_policy = Dashboard_projection_read.Reuse)
     ?keeper ?timing (config : Workspace.config) =
-  let ctx : Tool_misc.context =
-    { config
-    ; agent_name = "dashboard"
-    ; help_schemas = Config.raw_all_tool_schemas
-    }
-  in
   let run phase f =
     match timing with
     | None -> f ()
@@ -2119,17 +2113,13 @@ let dashboard_tools_http_result ?(read_policy = Dashboard_projection_read.Reuse)
     let runtime_resolution =
       run Projection_runtime_resolution (fun () -> tools_runtime_resolution_json config)
     in
-    let inventory =
+    let inventory, usage =
       run Tools_compute (fun () ->
-        Tool_misc.tool_inventory_json ctx ~include_hidden:true)
-    in
-    let usage =
-      run Tools_compute (fun () ->
-        Tool_unified.summary_report
-          ~public_names:
-            Keeper_tool_descriptor_resolution.public_names_for_internal
-          ()
-        |> fun metrics ->
+        let inventory, metrics =
+          Tool_misc_introspection.dashboard_tools
+            ~public_names:Keeper_tool_descriptor_resolution.public_names_for_internal
+        in
+        inventory,
         `Assoc (("non_public_call_log",
           Tool_usage_log.source_metadata_json
              ~masc_root:(Workspace.masc_dir config))

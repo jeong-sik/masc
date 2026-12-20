@@ -1,6 +1,6 @@
 (** Tool_misc — Miscellaneous operations (facade).
 
-    Dispatches config introspection and tool inventory helpers to
+    Dispatches config introspection to
     [Tool_misc_introspection], and the masc_ask family to
     [Mcp_tool_runtime_ask], whose handlers the MCP and agent-core lanes share.
 
@@ -203,13 +203,6 @@ let handle_web_fetch ~tool_name ~start_time ctx args : Tool_result.result =
     ~tool_name
     ~start_time
     args
-
-(* ================================================================ *)
-(* Public re-exports from sub-modules                               *)
-(* ================================================================ *)
-
-let tool_inventory_json ctx ~include_hidden =
-  Tool_misc_introspection.tool_inventory_json ctx ~include_hidden
 
 (* ================================================================ *)
 (* Dispatch (facade)                                                *)

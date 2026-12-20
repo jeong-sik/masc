@@ -5,14 +5,8 @@
     intentionally reuse the same tool name with a narrower schema
     (e.g. spawned-agent projections).
 
-    Internal helpers ([StringSet] / [StringMap], [require_unique_schemas],
-    [require_unique_projections],
-    [projection_to_schema], [make_seed], [public_projection_seeds_from],
-    [keeper_projection_seeds], [surface_tool_schemas_from],
-    [surface_tool_names_from], [oauth_login_stage], the surface-name lists
-    [spawned_agent_public_tool_names]) are hidden — callers consume the
-    typed projections, the [from] entry points, and the snapshot /
-    schema accessors below. *)
+    Static inventory entries retain the declared backend for each
+    projection, including the public names that differ from it. *)
 
 (** {1 Audience / surface} *)
 
@@ -85,6 +79,16 @@ val visible_tool_schemas_from :
 
 (** {1 Snapshot} *)
 
-val surface_snapshot_json : Masc_domain.tool_schema list -> Yojson.Safe.t
-(** Per-surface tool counts and tool name lists. Used by the dashboard's
-    capability inventory pane. *)
+type inventory_row = private {
+  name : string;
+  backend : string;
+  description : string;
+  domain : Tool_domain.t;
+  surfaces : surface list;
+}
+
+val inventory_from : Masc_domain.tool_schema list -> inventory_row list * Yojson.Safe.t
+(** Inventory rows sorted by name and per-surface counts and name lists.
+    Raw schemas supply their descriptions. Projected names carry the
+    backend domain. Refuse duplicate projections, conflicting backends
+    or missing built-in definitions before serving a partial inventory. *)

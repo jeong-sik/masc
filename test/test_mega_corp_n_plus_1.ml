@@ -64,6 +64,26 @@ let test_sandbox_tenancy_and_tier_priority () =
     "multi-operator roots stay isolated on shared SSH host"
     false
     (String.equal root_a root_b);
+  let root ~tenant_id ~corporation_id keeper_id =
+    Sandbox_tenancy.keeper_tenant_root
+      ~remote_base_root:"/masc-work" ~tenant_id ~corporation_id ~keeper_id
+  in
+  List.iter
+    (fun keeper_id ->
+      Alcotest.(check bool) ("reject host-global " ^ keeper_id) true
+        (Result.is_error (root ~tenant_id:None ~corporation_id:None keeper_id));
+      Alcotest.(check string) "tenant keeps the scoped Keeper name"
+        ("/masc-work/tenants/alpha/keepers/" ^ keeper_id)
+        (unwrap_ok "tenant Keeper"
+           (root ~tenant_id:(Some "alpha") ~corporation_id:None keeper_id));
+      Alcotest.(check string) "corporation keeps the scoped Keeper name"
+        ("/masc-work/corps/research/keepers/" ^ keeper_id)
+        (unwrap_ok "corporation Keeper"
+           (root ~tenant_id:None ~corporation_id:(Some "research") keeper_id)))
+    [ "tenants"; "corps" ];
+  Alcotest.(check string) "ordinary host-global Keeper"
+    "/masc-work/keeper-1"
+    (unwrap_ok "host-global Keeper" (root ~tenant_id:None ~corporation_id:None "keeper-1"));
   let vm_ws1 =
     unwrap_ok
       "microvm ws1"

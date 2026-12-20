@@ -602,7 +602,9 @@ let keeper_root_mode = 0o700
 
 let effective_keeper_root ~tenant ~corporation (endpoint : Exec_ssh_endpoint.t) keeper =
   match (tenant, corporation) with
-  | None, None -> Ok (Filename.concat endpoint.remote_root keeper)
+  | None, None ->
+    Sandbox_tenancy.host_global_keeper_root
+      ~remote_base_root:endpoint.remote_root ~keeper_id:keeper
   | Some _, _ | None, Some _ ->
     Sandbox_tenancy.keeper_tenant_root
       ~remote_base_root:endpoint.remote_root
@@ -862,6 +864,14 @@ let run base_path endpoint_name shim_path replace_host_key tenant corporation
            Ok (keeper :: names))
         (Ok (List.map fst keeper_tokens)) keepers
       |> Result.map (List.sort_uniq String.compare)
+    in
+    let* () =
+      List.fold_left
+        (fun acc keeper ->
+           let* () = acc in
+           effective_keeper_root ~tenant ~corporation endpoint keeper
+           |> Result.map (fun _ -> ()))
+        (Ok ()) keepers
     in
     let identity_file =
       if Filename.is_relative endpoint.identity_file

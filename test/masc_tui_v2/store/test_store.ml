@@ -30425,6 +30425,70 @@ let test_config_focus_mode_visibility_and_counts () =
   Alcotest.(check int) "cursor follows keeper.paused back to index 1" 1
     cfg_k_unstaged.selected_field_index
 
+let test_help_overlay_live_filter_and_esc () =
+  let base = Model.initial ~auth_session:Rbac.admin_session ~cols:100 ~rows:28 () in
+  let m_set =
+    {
+      base with
+      nav =
+        {
+          base.nav with
+          overlay = Some (Nav.Settings Nav.Settings_general_ui);
+        };
+    }
+  in
+  let step m ev = Update.step ~now:t0 m (Msg.Key_event ev) in
+  let m_help, _ = step m_set (char_key "?") in
+  Alcotest.(check bool) "? opens Help with empty filter" true
+    (Option.equal Nav.equal_overlay m_help.nav.overlay (Some Nav.Help)
+    && String.equal m_help.nav.help_filter_query ""
+    && not m_help.nav.filter_focused);
+  (* Direct printable typing filters without needing '/' first *)
+  let m_j, _ = step m_help (char_key "j") in
+  let m_jq, _ = step m_j (char_key "u") in
+  Alcotest.(check string) "direct typing builds help_filter_query" "ju"
+    m_jq.nav.help_filter_query;
+  (* Arrow keys still scroll without mutating help_filter_query *)
+  let m_sc, _ = step m_jq (key Keymap.Input.Down) in
+  Alcotest.(check string) "Down preserves help_filter_query" "ju"
+    m_sc.nav.help_filter_query;
+  (* Backspace removes last char and resets scroll *)
+  let m_bs, _ = step m_sc (key Keymap.Input.Backspace) in
+  Alcotest.(check string) "Backspace trims help_filter_query" "j"
+    m_bs.nav.help_filter_query;
+  Alcotest.(check int) "Backspace resets help_scroll_offset" 0
+    m_bs.nav.help_scroll_offset;
+  (* First Esc clears active filter while keeping Help open *)
+  let m_esc1, _ = step m_bs (key Keymap.Input.Escape) in
+  Alcotest.(check bool) "first Esc clears filter and stays in Help" true
+    (Option.equal Nav.equal_overlay m_esc1.nav.overlay (Some Nav.Help)
+    && String.equal m_esc1.nav.help_filter_query "");
+  (* '/' focuses filter box and subsequent '/' appends literally *)
+  let m_sl1, _ = step m_esc1 (char_key "/") in
+  Alcotest.(check bool) "'/' sets filter_focused in Help" true
+    m_sl1.nav.filter_focused;
+  let m_sl2, _ = step m_sl1 (char_key "/") in
+  let m_sl3, _ = step m_sl2 (char_key "a") in
+  Alcotest.(check string) "focused '/' filter captures '/a'" "/a"
+    m_sl3.nav.help_filter_query;
+  let m_sl_esc1, _ = step m_sl3 (key Keymap.Input.Escape) in
+  Alcotest.(check bool) "Esc exits focused filter and clears query" true
+    (Option.equal Nav.equal_overlay m_sl_esc1.nav.overlay (Some Nav.Help)
+    && String.equal m_sl_esc1.nav.help_filter_query ""
+    && not m_sl_esc1.nav.filter_focused);
+  (* Korean printable character filters directly without IME-to-Latin replay *)
+  let m_ko, _ = step m_sl_esc1 (char_key "설정") in
+  Alcotest.(check string) "Korean input preserved in help_filter_query" "설정"
+    m_ko.nav.help_filter_query;
+  let m_ko_esc, _ = step m_ko (key Keymap.Input.Escape) in
+  Alcotest.(check string) "Esc clears Korean filter" ""
+    m_ko_esc.nav.help_filter_query;
+  (* Second Esc with empty filter closes Help and restores Settings *)
+  let m_closed, _ = step m_ko_esc (key Keymap.Input.Escape) in
+  Alcotest.(check bool) "Esc with empty filter closes Help back to Settings" true
+    (Option.equal Nav.equal_overlay m_closed.nav.overlay
+       (Some (Nav.Settings Nav.Settings_general_ui)))
+
 let () =
   Alcotest.run "masc_tui_store"
     [
@@ -30576,6 +30640,8 @@ let () =
             test_config_float_ends_the_value_stays_inside;
           Alcotest.test_case "settings focus mode visibility, ordering & counts" `Quick
             test_config_focus_mode_visibility_and_counts;
+          Alcotest.test_case "help overlay live filter, scroll & two-step Esc" `Quick
+            test_help_overlay_live_filter_and_esc;
         ] );
       ( "regressions"
       , [

@@ -86,18 +86,33 @@ let help_max_scroll (m : Model.t) =
       ((not (String.equal tui_lbl "")) || Option.is_some server_lbl)
       && inner_h >= 4
     in
-    let header_h =
+    let build_header_h =
       if not has_build_bar then 0 else if inner_h >= 6 then 2 else 1
     in
-    let content_h = max 1 (inner_h - header_h) in
+    let body_after_build_h = max 0 (inner_h - build_header_h) in
+    let filter_header_h =
+      if body_after_build_h < 3 then 0
+      else if body_after_build_h >= 5 then 2
+      else 1
+    in
+    let content_h = max 1 (body_after_build_h - filter_header_h) in
     let compact_count (grp : Keymap.help_group) =
       1 + List.length grp.entries + 1
     in
     let groups =
       Keymap.compact_help_entries ~scope_chain:Keymap.all_scopes ~lang:m.lang
+      |> List.filter_map (fun (g : Keymap.help_group) ->
+             let entries =
+               List.filter
+                 (fun (e : Keymap.help_entry) ->
+                   Rbac_policy.can_run_keymap_action_in_model m e.action)
+                 g.entries
+             in
+             if entries = [] then None else Some { g with entries })
+      |> Keymap.filter_help_groups ~query:m.nav.help_filter_query
     in
     let is_left_cat = function
-      | Keymap.Cat_navigation | Keymap.Cat_actions -> true
+      | Keymap.Cat_actions | Keymap.Cat_navigation -> true
       | Keymap.Cat_overlays | Keymap.Cat_composer | Keymap.Cat_approval -> false
     in
     let left_lines =

@@ -93,6 +93,7 @@ type nav_state = {
   keeper_detail_scroll_offset : int;
   json_scroll_offset : int;
   help_scroll_offset : int;
+  help_filter_query : string;
   queue_scroll_offset : int;
   btw_scroll_offset : int;
   palette_scroll_offset : int;

@@ -78,6 +78,7 @@ type nav_state = {
   keeper_detail_scroll_offset : int;
   json_scroll_offset : int;
   help_scroll_offset : int;
+  help_filter_query : string;
   queue_scroll_offset : int;
   btw_scroll_offset : int;
   palette_scroll_offset : int;
@@ -800,6 +801,7 @@ let initial ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_ko)
         keeper_detail_scroll_offset = 0;
         json_scroll_offset = 0;
         help_scroll_offset = 0;
+        help_filter_query = "";
         queue_scroll_offset = 0;
         btw_scroll_offset = 0;
         palette_scroll_offset = 0;

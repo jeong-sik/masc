@@ -96,8 +96,8 @@ let render_help_overlay grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           hotkey =
             Some
               (Say.resolve lang
-                 (Say.make ~ko:"[↑↓] 스크롤 · [Esc / ?] 닫기"
-                    ~en:"[↑↓] Scroll · [Esc / ?] Close"));
+                 (Say.make ~ko:"[↑↓] 스크롤 · [/] 검색 · [Esc] 지우기/닫기"
+                    ~en:"[↑↓] Scroll · [/] Filter · [Esc] Clear/Close"));
           focused = true;
           elevated = true;
         }
@@ -178,7 +178,7 @@ let render_help_overlay grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         end
       in
       let scroll = model.nav.help_scroll_offset in
-      let groups =
+      let all_groups =
         Keymap.compact_help_entries ~scope_chain:Keymap.all_scopes ~lang
         |> List.filter_map (fun (g : Keymap.help_group) ->
                let entries =
@@ -189,29 +189,104 @@ let render_help_overlay grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                in
                if entries = [] then None else Some { g with entries })
       in
-      let is_left_cat = function
-        | Keymap.Cat_navigation | Keymap.Cat_actions -> true
-        | Keymap.Cat_overlays | Keymap.Cat_composer | Keymap.Cat_approval ->
-            false
+      let q_trimmed = String.trim model.nav.help_filter_query in
+      let groups =
+        Keymap.filter_help_groups ~query:model.nav.help_filter_query all_groups
       in
-      let left_groups =
-        List.filter (fun (g : Keymap.help_group) -> is_left_cat g.category)
-          groups
+      let match_count = Keymap.help_entry_count groups in
+      let content =
+        if content.h < 3 then content
+        else
+          let bg = Color.of_rgb theme.surface_2 in
+          let pill_bg = Color.of_rgb theme.surface_1 in
+          let bar_r = Rect.make ~x:content.x ~y:content.y ~w:content.w ~h:1 in
+          let right_edge = Rect.right bar_r in
+          let count_txt =
+            if String.equal q_trimmed "" then
+              Say.resolve lang
+                (Say.make
+                   ~ko:(Printf.sprintf "%d개 항목" match_count)
+                   ~en:(Printf.sprintf "%d entries" match_count))
+            else
+              Say.resolve lang
+                (Say.make
+                   ~ko:(Printf.sprintf "%d건 일치" match_count)
+                   ~en:(Printf.sprintf "%d matches" match_count))
+          in
+          let count_st =
+            if String.equal q_trimmed "" then Typography.whisper ~bg theme
+            else if match_count = 0 then
+              Typography.status ~bg ~bold:true theme Theme.Status_attention
+            else Typography.accent ~bg ~bold:true theme
+          in
+          let cw = Grapheme.display_width count_txt in
+          let filter_txt, filter_st =
+            if model.nav.filter_focused then
+              ( Printf.sprintf " / %s_ " model.nav.help_filter_query,
+                Typography.anchor ~bg:(Color.of_rgb theme.selection_bg) theme )
+            else if not (String.equal q_trimmed "") then
+              ( Printf.sprintf " / %s " model.nav.help_filter_query,
+                Typography.accent ~bg:pill_bg ~bold:true theme )
+            else
+              ( Say.resolve lang Say.Settings.help_filter_placeholder,
+                Typography.whisper ~bg:pill_bg theme )
+          in
+          let max_fw = Int.max 0 (bar_r.w - cw - (if cw > 0 then 2 else 0)) in
+          if max_fw > 4 then
+            ignore
+              (Cell_grid.put_text ~clip:bar_r grid ~x:bar_r.x ~y:bar_r.y
+                 ~style:filter_st
+                 (Grapheme.truncate_to_width ~max_width:max_fw filter_txt));
+          if cw > 0 && right_edge - cw >= bar_r.x then
+            ignore
+              (Cell_grid.put_text ~clip:bar_r grid ~x:(right_edge - cw) ~y:bar_r.y
+                 ~style:count_st count_txt);
+          let hdr_h =
+            if content.h >= 5 then begin
+              Card.draw_hairline ~pad_x ~bg grid ~rect:inner
+                ~y:(content.y + 1) ~theme;
+              2
+            end
+            else 1
+          in
+          Rect.make ~x:content.x ~y:(content.y + hdr_h) ~w:content.w
+            ~h:(Int.max 0 (content.h - hdr_h))
       in
-      let right_groups =
-        List.filter
-          (fun (g : Keymap.help_group) -> not (is_left_cat g.category))
-          groups
-      in
-      if content.w >= 72 then
-        match Layout.split_h ~gap:3 content [ Layout.Flex 1; Layout.Flex 1 ] with
-        | [ l_r; r_r ] ->
-            render_help_column grid ~rect:l_r ~theme ~scroll left_groups;
-            Card.draw_v_hairline ~bg:(Color.of_rgb theme.surface_2) grid
-              ~x:(Rect.right l_r + 1) ~y:content.y ~h:content.h ~theme;
-            render_help_column grid ~rect:r_r ~theme ~scroll right_groups
-        | _ -> ()
+      if groups = [] && not (Rect.is_empty content) then
+        let bg = Color.of_rgb theme.surface_2 in
+        let msg =
+          Say.resolve lang
+            (Say.make ~ko:"일치하는 단축키가 없습니다."
+               ~en:"No matching shortcuts.")
+        in
+        ignore
+          (Cell_grid.put_text ~clip:content grid ~x:content.x ~y:content.y
+             ~style:(Typography.whisper ~bg theme)
+             (Grapheme.truncate_to_width ~max_width:content.w msg))
       else
-        let prioritized = right_groups @ left_groups in
-        render_help_column grid ~rect:content ~theme ~scroll prioritized
+        let is_left_cat = function
+          | Keymap.Cat_actions | Keymap.Cat_navigation -> true
+          | Keymap.Cat_overlays | Keymap.Cat_composer | Keymap.Cat_approval ->
+              false
+        in
+        let left_groups =
+          List.filter (fun (g : Keymap.help_group) -> is_left_cat g.category)
+            groups
+        in
+        let right_groups =
+          List.filter
+            (fun (g : Keymap.help_group) -> not (is_left_cat g.category))
+            groups
+        in
+        if content.w >= 72 then
+          match Layout.split_h ~gap:3 content [ Layout.Flex 1; Layout.Flex 1 ] with
+          | [ l_r; r_r ] ->
+              render_help_column grid ~rect:l_r ~theme ~scroll left_groups;
+              Card.draw_v_hairline ~bg:(Color.of_rgb theme.surface_2) grid
+                ~x:(Rect.right l_r + 1) ~y:content.y ~h:content.h ~theme;
+              render_help_column grid ~rect:r_r ~theme ~scroll right_groups
+          | _ -> ()
+        else
+          let prioritized = left_groups @ right_groups in
+          render_help_column grid ~rect:content ~theme ~scroll prioritized
     end

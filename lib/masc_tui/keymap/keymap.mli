@@ -211,5 +211,14 @@ val footer_hints :
 
 val help_entries : scope_chain:scope list -> lang:Say.lang -> help_group list
 val compact_help_entries : scope_chain:scope list -> lang:Say.lang -> help_group list
+
+val filter_help_groups : query:string -> help_group list -> help_group list
+(** Case-insensitively filter [help_group] entries across [keys], [desc], and
+    [slash_twin], dropping groups left empty. A blank query returns [groups]
+    unchanged. *)
+
+val help_entry_count : help_group list -> int
+(** Total number of entries across [help_group] values. *)
+
 val palette_commands : lang:Say.lang -> palette_command list
 val render_markdown_reference : ?lang:Say.lang -> unit -> string

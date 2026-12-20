@@ -240,6 +240,58 @@ let test_keymap_scopes_and_3_tiers () =
   Alcotest.(check bool) "D types in Composer (never triggers lifecycle)" true
     (Option.is_none (Keymap.dispatch ~scope_chain:comp_strip_chain (char_ev 'D')))
 
+let test_help_context_first_and_filter () =
+  Alcotest.(check int) "zero keymap collisions" 0
+    (List.length (Keymap.collisions ()));
+  let groups_ko =
+    Keymap.compact_help_entries ~scope_chain:Keymap.all_scopes ~lang:Say.Lang_ko
+  in
+  let groups_en =
+    Keymap.compact_help_entries ~scope_chain:Keymap.all_scopes ~lang:Say.Lang_en
+  in
+  (match groups_ko with
+  | first :: _ ->
+      Alcotest.(check bool) "first help group is Cat_actions" true
+        (Keymap.equal_help_category first.category Keymap.Cat_actions);
+      Alcotest.(check string) "Korean title is 현재 화면 단축키"
+        "현재 화면 단축키" first.title
+  | [] -> Alcotest.fail "expected non-empty help groups");
+  (match groups_en with
+  | first :: _ ->
+      Alcotest.(check bool) "EN first help group is Cat_actions" true
+        (Keymap.equal_help_category first.category Keymap.Cat_actions)
+  | [] -> Alcotest.fail "expected non-empty EN help groups");
+  let total = Keymap.help_entry_count groups_en in
+  Alcotest.(check bool) "blank query preserves all groups" true
+    (Keymap.help_entry_count
+       (Keymap.filter_help_groups ~query:"   " groups_en)
+    = total);
+  (* Filter by keys case-insensitively *)
+  let by_key = Keymap.filter_help_groups ~query:"alt+m" groups_en in
+  Alcotest.(check bool) "Alt+M found via key filter" true
+    (Keymap.help_entry_count by_key >= 1
+    && List.for_all
+         (fun (g : Keymap.help_group) -> g.entries <> [])
+         by_key);
+  (* Filter by slash_twin case-insensitively *)
+  let by_slash = Keymap.filter_help_groups ~query:"/ACCOUNT" groups_en in
+  Alcotest.(check bool) "/account found via slash_twin filter" true
+    (Keymap.help_entry_count by_slash >= 1
+    && Keymap.help_entry_count by_slash < total);
+  (* Filter by desc case-insensitively *)
+  let by_desc = Keymap.filter_help_groups ~query:"palette" groups_en in
+  Alcotest.(check bool) "palette found via desc filter" true
+    (Keymap.help_entry_count by_desc >= 1
+    && Keymap.help_entry_count by_desc < total);
+  (* Non-matching query drops all empty groups *)
+  let empty_res =
+    Keymap.filter_help_groups ~query:"__no_such_shortcut_xyz__" groups_en
+  in
+  Alcotest.(check int) "no-match filter drops all empty groups" 0
+    (List.length empty_res);
+  Alcotest.(check int) "no-match entry count = 0" 0
+    (Keymap.help_entry_count empty_res)
+
 (* --- 2. Slash Commands Tests --- *)
 
 let test_slash_37_commands () =
@@ -2111,6 +2163,8 @@ let () =
         [
           Alcotest.test_case "zero collisions per scope" `Quick
             test_keymap_no_collisions;
+          Alcotest.test_case "help context-first order & live filter" `Quick
+            test_help_context_first_and_filter;
           Alcotest.test_case "Ctrl+K never triggers approve" `Quick
             test_keymap_ctrl_k_never_approves;
           Alcotest.test_case "bare p/v retired and VT100 safe" `Quick

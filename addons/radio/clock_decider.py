@@ -9,6 +9,7 @@ than clock_model is never asked: it was built from another version.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Coroutine
 import contextlib
 import logging
 
@@ -30,10 +31,12 @@ class Decider:
         # Set once and kept: another version or a missing program will not change by retrying.
         self._refused: Unanswered | None = None
 
-    async def ask(self, request: Request, timeout: float) -> Action | Refusal | Unanswered:
-        """Charge queueing and exchange to the same channel deadline."""
+    def ask(self, request: Request, timeout: float) -> Coroutine[object, object, Action | Refusal | Unanswered]:
+        """Anchor the budget at submission, before the station can run more work in the same tick."""
+        return self._ask_until(request, asyncio.get_running_loop().time() + timeout)
+
+    async def _ask_until(self, request: Request, deadline: float) -> Action | Refusal | Unanswered:
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + timeout
         try:
             async with asyncio.timeout_at(deadline):
                 async with self._lock:
@@ -64,7 +67,7 @@ class Decider:
                         return Unanswered.LATE
                     return answer(line.decode("utf-8", "replace"))
         except TimeoutError:
-            LOG.warning("No radio clock reply within %.3fs including queueing.", timeout)
+            LOG.warning("Radio clock deadline expired while waiting for a reply.")
             return Unanswered.LATE
 
     async def start(self) -> None:

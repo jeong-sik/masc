@@ -1216,8 +1216,11 @@ anything new starts, the worker sends the channel's state to
 model's choice changes. A segment that changed between two ticks, such as a
 `radio_control` stop, gets its own line. An answer that does not arrive within
 `decide_timeout_seconds` (default 0.2, above 0 and at most 0.2) is recorded as
-missing, and the program starts again. A program built from another version
-names other keys on its first line and is never asked.
+missing. The budget includes scheduling and waiting for the pipe. An interrupted
+exchange retires its pipe so another channel cannot receive the unread reply.
+A question that expires before writing or after consuming a complete answer
+does not discard the pipe. A program that names other keys on its first line
+is never asked.
 
 Set `STATE` to the station's state folder and use the same executable. The report
 reads the file through its length at open. It sends no requests to the station.

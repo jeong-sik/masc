@@ -92,6 +92,19 @@ class DeciderProcessTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(sent.wait(), TIMEOUT)
         return decider, first, resume
 
+    async def test_a_question_can_expire_before_the_observer_task_first_runs(self):
+        decider = Decider(self.program(self.BY_STATE))
+        self.addAsyncCleanup(decider.close)
+        await decider.start()
+        loop = asyncio.get_running_loop()
+        # Advance the monotonic clock between submission and the first scheduler turn.
+        with patch.object(loop, "time", return_value=loop.time() - TIMEOUT):
+            question = decider.ask(Request(0, world()), 0.1)
+        with patch("clock_decider._exchange", return_value=b'{"action":"song"}\n') as write:
+            self.assertIs(await question, Unanswered.LATE)
+            write.assert_not_awaited()
+        self.assertIs(await decider.ask(Request(1, world()), TIMEOUT), Action.SILENCE)
+
     async def test_cancelled_writer_cannot_donate_its_answer_to_another_channel(self):
         decider, first, _ = await self.paused_question()
         first.cancel()

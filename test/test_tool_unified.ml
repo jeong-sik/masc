@@ -19,50 +19,65 @@ let () =
   let open Alcotest in
   run "Tool_unified"
     [
-      ( "tool_info",
-        [
-          test_case "known tool exposes lifecycle metadata" `Quick (fun () ->
-              let info = Tool_unified.tool_info "masc_bind" in
+      ( "retained lookup",
+        [ test_case "snapshot and individual counts have one owner" `Quick (fun () ->
+            Tool_registry.reset ();
+            Tool_metrics.clear ();
+            Fun.protect ~finally:(fun () -> Tool_registry.reset (); Tool_metrics.clear ())
+              (fun () ->
+                let name = "masc_status" in
+                let add () = Tool_metrics.record (make_completed ~name ~duration_ms:5.) in
+                let read report =
+                  match Tool_unified.lookup report name with
+                  | Some (Called m) -> m.stats
+                  | Some (Never_called _) | None -> fail "missing measured calls"
+                in
+                add (); add ();
+                let before = Tool_unified.read () in
+                for _ = 1 to 3 do
+                  Tool_registry.record_call ~tool_name:name
+                    ~disposition:(Tool_result.Failed ()) ~duration_ms:3000 ()
+                done;
+                let during = Tool_unified.read () in
+                add (); add ();
+                let after = Tool_unified.read () in
+                List.iter (fun (report, expected) ->
+                  let stats = read report in
+                  let open Yojson.Safe.Util in
+                  check int "measured calls" expected stats.call_count;
+                  check (float 0.) "mean time from those calls" 5. stats.mean_ms;
+                  check int "registry-only failures stay separate" 0 stats.failure_count;
+                  check int "the retained summary and lookup agree" stats.call_count
+                    (Tool_unified.to_json report |> member "total_calls" |> to_int))
+                  [before, 2; during, 2; after, 4]));
+          test_case "a public alias never becomes a second usage key" `Quick (fun () ->
+            Tool_metrics.clear ();
+            Fun.protect ~finally:Tool_metrics.clear (fun () ->
+              Tool_metrics.record (make_completed ~name:"tool_execute" ~duration_ms:0.);
+              let reads = ref 0 in
+              let public_names = function
+                | "tool_execute" -> incr reads; [ "Execute" ]
+                | _ -> []
+              in
+              let report = Tool_unified.read ~public_names () in
+              let json = Tool_unified.to_json report in
+              check int "top and full lists share one name resolution" 1 !reads;
               let open Yojson.Safe.Util in
-              check string "lifecycle" "active"
-                (Tool_unified.tool_info_to_json info |> member "lifecycle" |> to_string));
-          test_case "unknown tool still returns info" `Quick (fun () ->
-              let info = Tool_unified.tool_info "__test_unknown_xyz" in
-              check string "visibility" "hidden"
-                (Tool_catalog.visibility_to_string info.visibility));
-        ] );
-      ( "tool_info_to_json",
-        [
-          test_case "retained info renders the same usage after later calls" `Quick (fun () ->
-              Tool_registry.reset ();
-              Fun.protect ~finally:Tool_registry.reset (fun () ->
-                Tool_registry.record_call ~tool_name:"masc_status"
-                  ~disposition:(Tool_result.Completed ()) ~duration_ms:10 ();
-                let info = Tool_unified.tool_info "masc_status" in
-                let before = Tool_unified.tool_info_to_json info in
-                Tool_registry.record_call ~tool_name:"masc_status"
-                  ~disposition:(Tool_result.Failed ()) ~duration_ms:20 ();
-                check string "same observation has stable JSON"
-                  (Yojson.Safe.to_string before)
-                  (Yojson.Safe.to_string (Tool_unified.tool_info_to_json info));
-                let current = Tool_unified.tool_info "masc_status"
-                  |> Tool_unified.tool_info_to_json in
-                let open Yojson.Safe.Util in
-                check int "fresh observation includes the later call" 2
-                  (current |> member "call_stats" |> member "call_count" |> to_int);
-                check int "call_stats exposes deferred_count" 0
-                  (current |> member "call_stats" |> member "deferred_count" |> to_int)));
-          test_case "JSON has required fields" `Quick (fun () ->
-              let info = Tool_unified.tool_info "masc_status" in
-              let json = Tool_unified.tool_info_to_json info in
-              let open Yojson.Safe.Util in
-              check string "name" "masc_status"
-                (json |> member "name" |> to_string);
-              check string "visibility" "default"
-                (json |> member "visibility" |> to_string);
-              (* is_read_only depends on init, just check field exists *)
-              let _ = json |> member "is_read_only" |> to_bool in
-              ());
+              check bool "the leading entry is the same observation" true
+                (json |> member "top_20" = (json |> member "by_tool"));
+              check bool "no call reported for an unknown name" true
+                (Option.is_none (Tool_unified.lookup report "not_a_catalog_tool"));
+              check bool "only the backend owns the measured calls" true
+                (match Tool_unified.lookup report "tool_execute",
+                       Tool_unified.lookup report "Execute" with
+                 | Some (Called {public_names = ["Execute"]; _}), (None | Some (Never_called _)) -> true
+                 | _ -> false);
+              List.iter (fun (row : Tool_unified.named) ->
+                check bool "explicitly never called" true
+                  (match Tool_unified.lookup report row.name with
+                   | Some (Never_called _) -> true
+                   | Some (Called _) | None -> false))
+                report.never_called))
         ] );
       ( "summary_report",
         [

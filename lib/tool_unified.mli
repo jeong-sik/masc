@@ -1,70 +1,44 @@
+(** One retained tool usage observation. The dispatch registry supplies
+    the current inventory. The call counts and timings in this report come
+    from one immutable {!Tool_metrics} snapshot. *)
 
-(** Tool_unified — Unified query interface across catalog, registry,
-    and dispatch.
+type named = { name : string; public_names : string list }
+type measured = { stats : Tool_metrics.tool_stats; public_names : string list }
+type observation = Called of measured | Never_called of named
 
-    Combines:
-    - {!Tool_catalog}: visibility, lifecycle, metadata
-    - {!Tool_registry}: call statistics (count, success, failure, duration)
-    - {!Tool_dispatch}: registration status, read-only *)
+type distribution = { total : int; public : int; visible : int }
+type coverage = { visible_called : int; hidden_called : int; outside_catalog_called : int }
 
-(** {1 Types} *)
+type t = private
+  { by_tool : measured list
+  ; never_called : named list
+  ; total_calls : int
+  ; registered_count : int
+  ; distribution : distribution
+  ; coverage : coverage
+  ; index : observation Set_util.StringMap.t
+  }
 
-type tool_info = {
-  name : string;
-  visibility : Tool_catalog.visibility;
-  is_registered : bool;
-  is_read_only : bool;
-  call_stats : Tool_registry.call_stats option;
-}
+val read :
+  ?inventory:Tool_dispatch.Snapshot.t ->
+  ?public_names:(string -> string list) ->
+  unit -> t
 
-(** {1 Per-tool lookup} *)
+val lookup : t -> string -> observation option
+(** Look up the internal tool name. Public names annotate an observation.
+    An explicit zero is only available for a visible tool in [never_called].
+    A missing name has no observation. *)
 
-(** [tool_info name] assembles the combined view for a single tool. *)
-val tool_info : string -> tool_info
-(** [call_stats] reconciles [Tool_registry]'s in-memory counter with
-    [Tool_metrics]'s retained snapshot so per-tool lookups and
-    {!summary_report} stay consistent across restarts. *)
+val to_json : t -> Yojson.Safe.t
 
-val tool_info_to_json : tool_info -> Yojson.Safe.t
-
-(** {1 Dashboard summary} *)
-
-(** [summary_report ()] aggregates call counts and latency
-    from {!Tool_metrics}, plus never-called tools, visibility distribution,
-    and dispatch registration counts for the dashboard. [catalog_usage] partitions called names by current visible,
-    hidden and outside-catalog membership. Only the visible partition shares
-    a denominator with [never_called]. [metrics_source] identifies the
-    retained metrics plus current process snapshot, without claiming log health.
-
-    Every per-tool row carries [public_names] beside [name]: the counters are
-    keyed by the internal name, and that is the one name a request never
-    contains, so without the public names a count cannot be lined up against
-    the tool schemas a turn carried. The list is empty for a tool no model can
-    call, and holds more than one name when a descriptor set projects the same
-    internal tool several times.
-
-    [top_20] is the head of [by_tool], which carries every tool that has been
-    called. Deciding which schemas are worth their place in a request needs the
-    whole distribution, not its head, so both are reported: [top_20] keeps its
-    existing shape for readers that only want the busiest tools. [never_called]
-    names the visible tools absent from the observed metrics snapshot, which [never_called_count]
-    previously only counted. *)
 val summary_report :
   ?inventory:Tool_dispatch.Snapshot.t ->
   ?public_names:(string -> string list) ->
   unit ->
   Yojson.Safe.t
-(** [inventory] pins the catalog visibility and direct-handler count for
-    one read. It defaults to the current registry publication.
+(** [summary_report] encodes one [read]. The optional [inventory] pins
+    the registry publication. The caller supplies the public projections
+    of each internal tool. One tool can have several public names.
 
-    [public_names internal] is the public names one internal tool is offered
-    under, and it arrives as an argument: which names a Keeper's descriptor
-    set projects is the Keeper domain's fact, and a tool surface module may
-    not reach for it.
-    The server is above both and passes it.
-
-    A list rather than one name, because a descriptor set can project one
-    internal tool under several public names and picking the first would put
-    an arbitrary one of them in a column an operator is about to join on. The
-    default answers [[]], which is also what a tool no model can call
-    answers. *)
+    [by_tool] contains every observed internal name. [top_20] selects its
+    first twenty rows. [never_called] covers visible tools only. *)

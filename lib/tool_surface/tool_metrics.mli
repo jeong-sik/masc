@@ -58,7 +58,10 @@ val stats_for : string -> tool_stats option
     [record], [replace_samples], or [clear] changes the metrics. *)
 val all_stats : unit -> tool_stats list
 
-(** [to_json stats] serializes a [tool_stats] to JSON. *)
+val fields : tool_stats -> (string * Yojson.Safe.t) list
+(** Counts and timings for a single observation. Callers supply the name
+    under the key belonging to their protocol. *)
+
 val to_json : tool_stats -> Yojson.Safe.t
 
 (** [all_to_json ()] returns all stats as a JSON array. *)

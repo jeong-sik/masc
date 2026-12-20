@@ -63,6 +63,22 @@
   flex: none;
 }
 
+/* On a phone the list's card ends at its last row, up to the room the page
+   leaves, and then the pane scrolls: a queue of one item is one row, not a row
+   atop an empty panel. Only while the list is shown; the hidden list keeps its
+   box, so its scroll position survives a visit to the detail. */
+.ap-shell[data-mobile="true"] .md-split[data-pane="master"] > .md-master:has(> .wk-pane-col > .vlist[data-scroll-parent]) {
+  display: flex;
+  flex-direction: column;
+  align-self: start;
+  max-height: 100%;
+}
+
+.ap-shell[data-mobile="true"] .md-split[data-pane="master"] > .md-master > .wk-pane-col:has(> .vlist[data-scroll-parent]) {
+  flex: 0 1 auto;
+  height: auto;
+}
+
 .wk-pane-grow {
   flex: 1 1 auto;
   min-height: 0;

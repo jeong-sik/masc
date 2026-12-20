@@ -6889,6 +6889,24 @@ let test_a_release_basis_reads_back_from_its_own_spelling () =
     (Driver.release_basis_of_wire "Stated_by_provider" = None)
 ;;
 
+let test_provider_reset_tied_with_a_local_floor () =
+  let head = "shared_a.test_model" in
+  with_runtime_config (runtime_toml_quota_lane_of [ head ]) (fun () ->
+    reset_quota_lane_rests ();
+    Fun.protect ~finally:reset_quota_lane_rests (fun () ->
+      let now = Runtime_candidate_backpressure.mark_attempt_started () in
+      let ends = now +. Driver.rate_limit_rest_sec ~retry_after:None in
+      Runtime_candidate_backpressure.note_rate_limit_at
+        ~candidate:(quota_lane_candidate head) ~noted_at:now ~retry_after:None;
+      Runtime_quota_window.note_exhausted ~source:Runtime_quota_window.Provider_quota_refused
+        ~scope:(Option.get (Runtime.quota_scope_of_runtime_id head)) ~resets_at:ends;
+      match Driver.path_rest ~now head with
+      | Driver.Path_resting { release_at; release_basis = Driver.Stated_by_provider } ->
+        Alcotest.(check (float 0.)) "scope reset" ends release_at
+      | Driver.Path_resting { release_basis = Driver.Bounded_by_masc; _ }
+      | Driver.Path_serving -> Alcotest.fail "provider scope lost a tie to the local floor"))
+;;
+
 let test_short_provider_wait_does_not_hide_a_later_throttle () =
   let head = "shared_a.test_model" in
   with_runtime_config (runtime_toml_quota_lane_of [ head ]) (fun () ->
@@ -12847,6 +12865,8 @@ let () =
             test_a_wait_learned_during_check_leaves_another_account_callable;
           Alcotest.test_case "a deferred suffix waits only while its walk head rests" `Quick
             test_a_deferred_suffix_waits_only_while_its_walk_head_rests;
+          Alcotest.test_case "a stated reset wins a tied local floor" `Quick
+            test_provider_reset_tied_with_a_local_floor;
           Alcotest.test_case "short provider wait keeps a later throttle" `Quick
             test_short_provider_wait_does_not_hide_a_later_throttle;
           Alcotest.test_case "provider resets outlive the fallback cap" `Quick

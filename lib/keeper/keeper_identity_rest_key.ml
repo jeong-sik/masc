@@ -47,9 +47,10 @@ let reserved name =
   else if Exec_ssh_protocol.denylisted_env_name name then Some (Wire_refused name)
   else None
 
-(* The shell path drops both for a remote_ssh Keeper. The read drops them for
-   every Keeper: a key under such a name is a key no command of this Keeper
-   can use as its own, and the read is not to be the one way it is used. *)
+(* The shell path drops both for a remote_ssh Keeper. A docker Keeper's env
+   file carries every entry, so there the shell does not. The read drops
+   them on every runtime: the same declaration is read the same way whoever
+   the Keeper is, and the answer does not depend on the runtime. *)
 let refused_as_reserved = function
   | Github_login name ->
     Printf.sprintf

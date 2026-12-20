@@ -34,7 +34,7 @@ let echo_handler ~name ~args:_ = tool_ok ~tool_name:name ("ok:" ^ name)
 (** Helper: a handler that returns (false, "fail"). *)
 let fail_handler ~name:_ ~args:_ = tool_error "fail"
 
-(** Helper: register a tool in handler, tag, and schema registries.
+(** Helper: register a handler, tag, and schema for one name.
     The validation pre-hook is fail-closed for schema-less tools. *)
 let register_full ?schema ~tool_name ~handler () =
   let schema =
@@ -98,12 +98,14 @@ let () =
           test_case "handler-only registration does not authorize token" `Quick
             (fun () ->
               let tool = "__test_dispatch_handler_only" in
-              Tool_dispatch.register ~tool_name:tool ~handler:echo_handler;
+              let calls = ref 0 in
+              let handler ~name ~args = incr calls; echo_handler ~name ~args in
+              Tool_dispatch.register ~tool_name:tool ~handler;
               check bool "handler exists" true (Tool_dispatch.is_registered tool);
               let other = Result.get_ok
                   (Tool_token.mint_with ~name:tool ~validate:(String.equal tool)) in
-              check bool "a name from another table does not bind the handler" true
-                (Option.is_none (Tool_dispatch.guarded_dispatch ~token:other ~args:`Null ()));
+              ignore (Tool_dispatch.guarded_dispatch ~token:other ~args:`Null ());
+              check int "a name from another table does not bind the handler" 0 !calls;
               check bool "handler-only mint rejected" true
                 (Result.is_error (Tool_dispatch.mint_token ~name:tool));
               check bool "handler-only name absent from tag registry" true

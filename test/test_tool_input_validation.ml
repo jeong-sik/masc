@@ -2872,7 +2872,8 @@ let test_selected_host_contract () =
       Tool_result.make_ok ~tool_name:name ~start_time:(Tool_timing.start ()) ~data:args () in
     let resolve () = Result.get_ok (D.resolve ~name) in
     let call route value =
-      D.guarded_keeper_dispatch ~route ~tag_handler:(handle "tag")
+      D.guarded_keeper_dispatch ~route ~before_handler:(fun ~name:_ -> None)
+        ~tag_handler:(handle "tag")
         ~args:(`Assoc ["value", value; "_agent_name", `String "transport"]) in
     D.publish ~schema:(schema "integer") ~tag:Mod_task ~binding:(Registered (handle "direct"));
     let selected = resolve () in

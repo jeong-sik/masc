@@ -1,6 +1,7 @@
 (** Runtime adapter for registered backend tools available to keeper turns.
 
-    One route consumes the prepared arguments. A tag handler resolves its
+    Direct and tag handlers share the session requirement checked against the
+    selected and current catalog after argument preparation. A tag handler resolves its
     Keeper in [config.base_path]. A refusal or lost result cannot cause
     another dispatch. *)
 

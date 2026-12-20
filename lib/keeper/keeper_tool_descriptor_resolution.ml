@@ -8,8 +8,7 @@ let descriptor_for_tool_name tool_name =
      | [] -> None)
 ;;
 
-let canonical_internal_name_for_tool_name tool_name =
-  match descriptor_for_tool_name tool_name with
+let internal_name tool_name = function
   | Some descriptor -> Some descriptor.Keeper_tool_descriptor.internal_name
   | None ->
     let stripped = Tool_transport_prefix.strip tool_name in
@@ -41,25 +40,32 @@ let public_names_for_allowed_internal_names internal_names =
   |> Keeper_types_profile_toml_normalizers.dedupe_keep_order
 ;;
 
+module Inventory = Tool_dispatch.Snapshot
+
+let capability_at inventory kind tool_name descriptor =
+  let has name = Tool_capability.allows (Tool_catalog.metadata_at inventory name) kind in
+  has tool_name ||
+  match internal_name tool_name descriptor with
+  | Some name -> not (String.equal name tool_name) && has name
+  | None -> false
+;;
+
 let capability_has kind tool_name =
   let descriptor = descriptor_for_tool_name tool_name in
-  let descriptor_readonly_hint =
-    match descriptor with
-    | Some descriptor -> Keeper_tool_descriptor.readonly_static_hint descriptor
-    | None -> None
-  in
-  match kind, descriptor_readonly_hint with
+  match kind, Option.bind descriptor Keeper_tool_descriptor.readonly_static_hint with
   | Tool_capability.Read_only, Some readonly -> readonly
   | (Tool_capability.Read_only, None)
-  | ((Tool_capability.Mcp_context_required | Tool_capability.Idempotent), _) -> Tool_capability.has kind tool_name
-    ||
-    match descriptor with
-    | Some descriptor -> Tool_capability.has kind descriptor.internal_name
-    | None ->
-      (match canonical_internal_name_for_tool_name tool_name with
-       | Some internal_name when not (String.equal internal_name tool_name) ->
-         Tool_capability.has kind internal_name
-       | _ -> false)
+  | ((Tool_capability.Mcp_context_required | Tool_capability.Idempotent), _) ->
+    capability_at (Inventory.current ()) kind tool_name descriptor
+;;
+
+let requires_mcp_session ~selected tool_name =
+  let descriptor = descriptor_for_tool_name tool_name in
+  let requires inventory =
+    capability_at inventory Tool_capability.Mcp_context_required tool_name descriptor in
+  requires selected ||
+  let current = Inventory.current () in
+  not (Inventory.same selected current) && requires current
 ;;
 
 let descriptor_and_input_for_tool_call ~tool_name ~input =

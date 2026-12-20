@@ -100,6 +100,11 @@ let repository_of_toml toml id =
   in
   let* auto_sync = required_bool "auto_sync" in
   let* sync_interval = required_int "sync_interval" in
+  let* () =
+    if sync_interval < 0
+    then Error "Field 'sync_interval' must be >= 0"
+    else Ok ()
+  in
   let* created_at = required_int "created_at" in
   let* updated_at = required_int "updated_at" in
   Ok

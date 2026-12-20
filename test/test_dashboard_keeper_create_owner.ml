@@ -149,6 +149,77 @@ let test_a_refused_create_records_no_owner () =
     Alcotest.(check string) "the refused create records no owner" "none" (owner_label fx name))
 ;;
 
+let path_exists path =
+  try
+    ignore (Unix.lstat path : Unix.stats);
+    true
+  with
+  | Unix.Unix_error (Unix.ENOENT, _, _) -> false
+;;
+
+let write_snapshot path ~mtime content =
+  Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc content);
+  Unix.utimes path mtime mtime
+;;
+
+let test_prune_config_snapshots () =
+  let root = Filename.temp_file "dashboard-snap-prune" ".dir" in
+  Sys.remove root;
+  Unix.mkdir root 0o700;
+  Fun.protect ~finally:(fun () -> remove_tree root)
+  @@ fun () ->
+  let missing_dir = Filename.concat root "missing" in
+  Alcotest.(check int)
+    "missing dir returns 0"
+    0
+    (Patch.prune_config_snapshots ~snaps_dir:missing_dir ~keep:2);
+  let snaps_dir = Filename.concat root "snapshots" in
+  Unix.mkdir snaps_dir 0o700;
+  let outside_target = Filename.concat root "target.toml" in
+  write_snapshot outside_target ~mtime:10.0 "target";
+  let snap name mtime =
+    let p = Filename.concat snaps_dir name in
+    write_snapshot p ~mtime name;
+    p
+  in
+  let s_old_1 = snap "snap-100.toml" 100.0 in
+  let s_old_2 = snap "snap-200.toml" 200.0 in
+  let s_tie_a = snap "snap-300-a.toml" 300.0 in
+  let s_tie_b = snap "snap-300-b.toml" 300.0 in
+  let s_new = snap "snap-400.toml" 400.0 in
+  let other_txt = snap "notes.txt" 50.0 in
+  let other_bak = snap "snap-keep.bak" 50.0 in
+  let other_toml = snap "other-500.toml" 50.0 in
+  let snap_dir = Filename.concat snaps_dir "snap-dir.toml" in
+  Unix.mkdir snap_dir 0o700;
+  let evil_link = Filename.concat snaps_dir "snap-evil.toml" in
+  Unix.symlink outside_target evil_link;
+  Alcotest.(check int)
+    "prunes oldest 3 regular snapshots"
+    3
+    (Patch.prune_config_snapshots ~snaps_dir ~keep:2);
+  Alcotest.(check bool) "newest retained" true (path_exists s_new);
+  Alcotest.(check bool) "same-mtime higher name retained" true (path_exists s_tie_b);
+  Alcotest.(check bool) "same-mtime lower name removed" false (path_exists s_tie_a);
+  Alcotest.(check bool) "older removed (200)" false (path_exists s_old_2);
+  Alcotest.(check bool) "older removed (100)" false (path_exists s_old_1);
+  Alcotest.(check bool) "non-snap .txt preserved" true (path_exists other_txt);
+  Alcotest.(check bool) "non-.toml preserved" true (path_exists other_bak);
+  Alcotest.(check bool) "non-snap- .toml preserved" true (path_exists other_toml);
+  Alcotest.(check bool) "snap-*.toml dir preserved" true (path_exists snap_dir);
+  Alcotest.(check bool) "snap-evil.toml symlink preserved" true (path_exists evil_link);
+  Alcotest.(check bool) "symlink target preserved" true (path_exists outside_target);
+  Alcotest.(check int)
+    "keep=0 removes remaining regular snapshots"
+    2
+    (Patch.prune_config_snapshots ~snaps_dir ~keep:0);
+  Alcotest.(check bool) "newest removed when keep=0" false (path_exists s_new);
+  Alcotest.(check bool) "tie winner removed when keep=0" false (path_exists s_tie_b);
+  Alcotest.(check bool) "symlink still preserved when keep=0" true (path_exists evil_link);
+  Alcotest.(check bool) "dir still preserved when keep=0" true (path_exists snap_dir);
+  Alcotest.(check bool) "non-snap file still preserved when keep=0" true (path_exists other_txt)
+;;
+
 let () =
   Alcotest.run
     "dashboard_keeper_create_owner"
@@ -165,6 +236,12 @@ let () =
             "a refused create records no owner"
             `Quick
             test_a_refused_create_records_no_owner
+        ] )
+    ; ( "snapshots"
+      , [ Alcotest.test_case
+            "prune_config_snapshots retains newest regular snap-*.toml files only"
+            `Quick
+            test_prune_config_snapshots
         ] )
     ]
 ;;

@@ -1580,6 +1580,63 @@ let validate_patched_toml ~target ~expected_keeper_name ~after_text ~target_path
                     else Ok [])))))
 ;;
 
+let max_retained_config_snapshots = 32
+
+let is_config_snapshot_filename name =
+  String.starts_with ~prefix:"snap-" name
+  && String.ends_with ~suffix:".toml" name
+;;
+
+let prune_config_snapshots ~snaps_dir ~keep =
+  let keep = max 0 keep in
+  match Sys.readdir snaps_dir with
+  | exception Sys_error _ -> 0
+  | exception Unix.Unix_error _ -> 0
+  | entries ->
+    let candidates =
+      Array.fold_left
+        (fun acc name ->
+           if not (is_config_snapshot_filename name)
+           then acc
+           else (
+             let path = Filename.concat snaps_dir name in
+             match Unix.lstat path with
+             | exception Unix.Unix_error _ -> acc
+             | st ->
+               (match st.Unix.st_kind with
+                | Unix.S_REG -> (st.Unix.st_mtime, name, path) :: acc
+                | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK
+                | Unix.S_FIFO | Unix.S_SOCK ->
+                  acc)))
+        []
+        entries
+    in
+    let sorted =
+      List.sort
+        (fun (mtime_a, name_a, _) (mtime_b, name_b, _) ->
+           match Float.compare mtime_b mtime_a with
+           | 0 -> String.compare name_b name_a
+           | cmp -> cmp)
+        candidates
+    in
+    let to_remove = List.drop keep sorted in
+    List.fold_left
+      (fun removed (_, _, path) ->
+         match Unix.unlink path with
+         | () -> removed + 1
+         | exception Unix.Unix_error (Unix.ENOENT, _, _) -> removed
+         | exception Unix.Unix_error (code, fn, arg) ->
+           Log.Dashboard.warn
+             "config patch: failed to prune old snapshot %S (%s(%s): %s)"
+             path
+             fn
+             arg
+             (Unix.error_message code);
+           removed)
+      0
+      to_remove
+;;
+
 let snapshots_dir_for_base_path ~base_path =
   let res = Config_dir_resolver.resolve_for_base_path ~base_path in
   Filename.concat res.config_root.path "snapshots"
@@ -2103,6 +2160,11 @@ let config_patch_json ?(now = Time_compat.now ()) ~config ~actor ~caller ~body_s
                             (match write_res with
                              | Error _ as err -> err
                              | Ok () ->
+                               ignore
+                                 (prune_config_snapshots
+                                    ~snaps_dir
+                                    ~keep:max_retained_config_snapshots
+                                  : int);
                                (match target with
                                 | Target_keeper _ | Target_keeper_create when file_changed ->
                                   Keeper_row_broadcast.roster_changed ()

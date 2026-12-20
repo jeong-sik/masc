@@ -106,6 +106,19 @@ val config_schema_json :
   (Yojson.Safe.t, Httpun.Status.t * Yojson.Safe.t) result
 (** Projection for [GET /api/v1/config/schema]. *)
 
+val max_retained_config_snapshots : int
+(** Number of newest regular [snap-*.toml] backup snapshots retained after a
+    successful [dry_run: false] {!config_patch_json} commit. *)
+
+val prune_config_snapshots : snaps_dir:string -> keep:int -> int
+(** Best-effort retention pruning for [snaps_dir]. Considers only regular files
+    ([Unix.S_REG] via [Unix.lstat]) whose basename starts with ["snap-"] and
+    ends with [".toml"], orders them newest-first by [(mtime desc, name desc)],
+    keeps the first [max 0 keep], and unlinks the rest while skipping symlinks,
+    directories, special files, and unrelated filenames. Returns the count of
+    unlinked snapshots; missing directories and per-entry unlink errors do not
+    raise. *)
+
 val config_patch_json :
   ?now:float ->
   config:Workspace.config ->

@@ -53,7 +53,7 @@ let init_empty_store base_path =
   write_file toml_file "[repository]\n"
 
 let complete_repository_toml ?(aliases = "[]") ?(status = "Active")
-    ?status_error () =
+    ?status_error ?(sync_interval = 300) () =
   let status_error =
     match status_error with
     | None -> ""
@@ -70,10 +70,10 @@ let complete_repository_toml ?(aliases = "[]") ?(status = "Active")
      status = \"%s\"\n\
      %s\
      auto_sync = false\n\
-     sync_interval = 300\n\
+     sync_interval = %d\n\
      created_at = 1700000000\n\
      updated_at = 1700000100\n"
-    aliases status status_error
+    aliases status status_error sync_interval
 
 let test_load_missing_catalog_is_empty () =
   with_temp_base_path (fun base_path ->
@@ -362,6 +362,27 @@ let test_error_status_requires_message () =
       | Error error ->
         Alcotest.(check bool) "names required status_error" true
           (String_util.contains_substring error "repository.demo.status_error"))
+
+let test_load_rejects_negative_sync_interval () =
+  with_temp_base_path (fun base_path ->
+      let path = Filename.concat base_path ".masc/config/repositories.toml" in
+      write_file path (complete_repository_toml ~sync_interval:(-1) ());
+      match Repo_store.load_all ~base_path with
+      | Ok _ -> Alcotest.fail "negative sync_interval must be rejected"
+      | Error error ->
+        Alcotest.(check bool) "names sync_interval" true
+          (String_util.contains_substring error "sync_interval"))
+
+let test_load_accepts_zero_sync_interval () =
+  with_temp_base_path (fun base_path ->
+      let path = Filename.concat base_path ".masc/config/repositories.toml" in
+      write_file path (complete_repository_toml ~sync_interval:0 ());
+      match Repo_store.load_all ~base_path with
+      | Error error -> Alcotest.fail ("zero sync_interval must be accepted: " ^ error)
+      | Ok [ repo ] ->
+        Alcotest.(check int) "sync_interval is 0" 0 repo.sync_interval
+      | Ok repos ->
+        Alcotest.failf "expected one repository, got %d" (List.length repos))
 
 let run_git_quiet args =
   let devnull = Unix.openfile "/dev/null" [ Unix.O_WRONLY ] 0 in
@@ -905,6 +926,10 @@ let () =
             test_load_rejects_wrong_field_type;
           Alcotest.test_case "Error requires status_error" `Quick
             test_error_status_requires_message;
+          Alcotest.test_case "rejects negative sync_interval" `Quick
+            test_load_rejects_negative_sync_interval;
+          Alcotest.test_case "accepts zero sync_interval" `Quick
+            test_load_accepts_zero_sync_interval;
         ] );
       ( "discover",
         [

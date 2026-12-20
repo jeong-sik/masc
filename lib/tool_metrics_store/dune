@@ -4,7 +4,8 @@
  (name tool_metrics_store)
  (public_name masc.tool_metrics_store)
  (wrapped false)
- (modules tool_metrics_store tool_metrics_series)
+ (modules tool_metrics_store tool_metrics_series tool_duration_samples)
+ (private_modules tool_duration_samples)
  ; Sqlite3 here has no READONLY open (Masc_sqlite3, #36195).
  (flags (:standard -open Masc_sqlite3))
  (preprocess (pps ppx_enumerate))

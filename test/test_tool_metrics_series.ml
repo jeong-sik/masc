@@ -345,6 +345,50 @@ let test_extracted_tool_ranks () =
   Alcotest.(check bool) "one position on each side" true (route 0 cut cut = Split)
 ;;
 
+let test_duration_selection () =
+  let window = window_exn ~since:utc_midnight ~until:(utc_midnight +. hour)
+      ~width:S.Hour ~offset:0 in
+  let run values =
+    let builder = S.builder window in
+    let add value =
+      add_exn builder (sample ~ts:utc_midnight ~tool:"read" ~caller:"alpha" value)
+    in
+    List.iter add values;
+    let check_summary samples =
+      let sorted = Array.of_list samples in
+      Array.sort Float.compare sorted;
+      let count = Array.length sorted in
+      let at p = Option.map (Array.get sorted) (Tool_rank_laws.rank p count) in
+      let summary = S.finish builder in
+      let check (s : S.stat) =
+        Alcotest.(check int) "population" count s.call_count;
+        Alcotest.check option_float "median" (at P50) s.p50_ms;
+        Alcotest.check option_float "tail" (at P95) s.p95_ms;
+        Alcotest.check option_float "peak"
+          (if count = 0 then None else Some sorted.(count - 1)) s.max_ms
+      in
+      check summary.total;
+      check (List.hd summary.buckets).summary;
+      List.iter (fun (row : S.tool_usage) -> check row.usage) summary.top_by_time;
+      List.iter (fun (row : S.caller_usage) -> check row.usage) summary.by_caller;
+      Alcotest.(check bool) "finalization leaves the builder intact" true
+        (summary = S.finish builder);
+      summary
+    in
+    let first = check_summary values in
+    add 1.;
+    ignore (check_summary (1. :: values));
+    Alcotest.(check int) "later samples do not mutate earlier observations"
+      (List.length values) first.total.call_count
+  in
+  let edges = [0.; -0.; Float.succ 0.; Float.pred Float.min_float; Float.min_float;
+               Float.pred 1.; 1.; Float.succ 1.; Float.max_float] in
+  List.iter run
+    [ []; [0.]; [0.; -0.]; [2.; 1.]; edges; List.rev edges
+    ; [3.; 3.; 3.; 3.; 3.]; [2.; 2.; 1.; 4.; 2.; 2.; 1.]
+    ; List.init 64 (fun i -> Int64.float_of_bits (Int64.shift_left 1L (i mod 62))) ]
+;;
+
 let test_percentiles_match_tool_metrics () =
   let random = Random.State.make [| 0x5e51e5; 0x32009 |] in
   let durations = List.init 5_000 (fun _ -> Float.of_int (Random.State.int random 10_000)) in
@@ -1389,6 +1433,8 @@ let () =
         ; Alcotest.test_case "percentiles match Tool_metrics" `Quick test_percentiles_match_tool_metrics
         ; Alcotest.test_case "extracted ranks and split at the integer boundary" `Quick
             test_extracted_tool_ranks
+        ; Alcotest.test_case "duration selection agrees with sorting and preserves observations"
+            `Quick test_duration_selection
         ; Alcotest.test_case "top tools are ordered by time spent" `Quick test_top_tools_are_ordered_by_time_spent
         ; Alcotest.test_case "names parse into closed types" `Quick test_names_parse_into_closed_types
         ; Alcotest.test_case

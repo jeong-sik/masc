@@ -148,38 +148,7 @@ type sample =
   ; caller : string option
   }
 
-(* Durations of one set of calls, kept in a flat float array that doubles when
-   it is full. *)
-module Durations = struct
-  type t =
-    { mutable data : Float.Array.t
-    ; mutable length : int
-    }
-
-  let initial_capacity = 16
-  let create () = { data = Float.Array.make initial_capacity 0.0; length = 0 }
-
-  let add durations value =
-    if durations.length = Float.Array.length durations.data
-    then (
-      let grown = Float.Array.make (2 * durations.length) 0.0 in
-      Float.Array.blit durations.data 0 grown 0 durations.length;
-      durations.data <- grown);
-    Float.Array.set durations.data durations.length value;
-    durations.length <- durations.length + 1
-  ;;
-
-  let sorted durations =
-    let copy = Float.Array.sub durations.data 0 durations.length in
-    Float.Array.sort Float.compare copy;
-    copy
-  ;;
-end
-
-let percentile sorted p =
-  let count = Float.Array.length sorted in
-  Option.map (Float.Array.get sorted) (Tool_measurement.rank p ~count)
-;;
+module Durations = Tool_duration_samples
 
 type failure_class_counts =
   { dependency_unavailable : int
@@ -232,13 +201,11 @@ type stat =
   }
 
 type accumulator =
-  { mutable calls : int
-  ; mutable failed : int
+  { mutable failed : int
   ; mutable failed_classes : failure_class_counts
   ; mutable failed_unclassified : int
   ; mutable deferred : int
   ; mutable sum_ms : float
-  ; mutable peak_ms : float
   ; mutable long_calls : int
   ; mutable long_sum_ms : float
   ; mutable sized_calls : int
@@ -248,13 +215,11 @@ type accumulator =
   }
 
 let new_accumulator () =
-  { calls = 0
-  ; failed = 0
+  { failed = 0
   ; failed_classes = no_failure_classes
   ; failed_unclassified = 0
   ; deferred = 0
   ; sum_ms = 0.0
-  ; peak_ms = 0.0
   ; long_calls = 0
   ; long_sum_ms = 0.0
   ; sized_calls = 0
@@ -263,6 +228,8 @@ let new_accumulator () =
   ; durations = Durations.create ()
   }
 ;;
+
+let calls accumulator = Durations.length accumulator.durations
 
 (* Counts, sizes and durations are nonnegative. Every subset in a builder
    receives its samples in the same order as [overall]. Its running sum
@@ -276,7 +243,6 @@ let check_totals ~calls ~ms ~bytes ~more_calls ~more_ms ~more_bytes =
 ;;
 
 let record accumulator (sample : sample) =
-  accumulator.calls <- accumulator.calls + 1;
   (match sample.disposition with
    | Completed -> ()
    | Deferred -> accumulator.deferred <- accumulator.deferred + 1
@@ -288,8 +254,6 @@ let record accumulator (sample : sample) =
         accumulator.failed_classes
         <- count_failure_class accumulator.failed_classes failure_class));
   accumulator.sum_ms <- accumulator.sum_ms +. sample.duration_ms;
-  if sample.duration_ms > accumulator.peak_ms
-  then accumulator.peak_ms <- sample.duration_ms;
   if sample.duration_ms >= long_call_threshold_ms
   then (
     accumulator.long_calls <- accumulator.long_calls + 1;
@@ -364,27 +328,26 @@ let merge_disjoint a b =
       }
 ;;
 
-let stat_of_accumulator accumulator =
-  if accumulator.calls = 0
-  then empty_stat
-  else (
-    let sorted = Durations.sorted accumulator.durations in
-    { call_count = accumulator.calls
+let stat_of_accumulator read accumulator =
+  match read accumulator.durations with
+  | None -> empty_stat
+  | Some (timing : Durations.summary) ->
+    { call_count = calls accumulator
     ; failure_count = accumulator.failed
     ; failure_classes = accumulator.failed_classes
     ; failure_unclassified_count = accumulator.failed_unclassified
     ; deferred_count = accumulator.deferred
     ; total_ms = accumulator.sum_ms
-    ; p50_ms = percentile sorted P50
-    ; p95_ms = percentile sorted P95
-    ; max_ms = Some accumulator.peak_ms
+    ; p50_ms = Some timing.median
+    ; p95_ms = Some timing.tail
+    ; max_ms = Some timing.maximum
     ; long_count = accumulator.long_calls
     ; long_total_ms = accumulator.long_sum_ms
     ; result_observed_count = accumulator.sized_calls
     ; result_bytes_total = accumulator.sum_bytes
     ; result_bytes_max =
         (if accumulator.sized_calls = 0 then None else Some accumulator.peak_bytes)
-    })
+    }
 ;;
 
 type builder =
@@ -467,7 +430,7 @@ let add builder (sample : sample) =
   else (
     let all = builder.overall in
     let* () =
-      check_totals ~calls:all.calls ~ms:all.sum_ms ~bytes:all.sum_bytes ~more_calls:1
+      check_totals ~calls:(calls all) ~ms:all.sum_ms ~bytes:all.sum_bytes ~more_calls:1
         ~more_ms:sample.duration_ms ~more_bytes:(Option.value sample.result_bytes ~default:0)
     in
     let slot =
@@ -511,6 +474,9 @@ type t =
   }
 
 let finish ?(max_callers = Some top_caller_limit) builder =
+  let stat_of_accumulator =
+    stat_of_accumulator (Durations.reader ~population:builder.overall.durations)
+  in
   let shape = builder.shape in
   let width_s = seconds_of_width shape.width in
   let buckets =
@@ -534,7 +500,7 @@ let finish ?(max_callers = Some top_caller_limit) builder =
   let most_failures_first (name_a, (a : accumulator)) (name_b, (b : accumulator)) =
     match Int.compare b.failed a.failed with
     | 0 ->
-      (match Int.compare b.calls a.calls with
+      (match Int.compare (calls b) (calls a) with
        | 0 -> String.compare name_a name_b
        | order -> order)
     | order -> order
@@ -543,7 +509,7 @@ let finish ?(max_callers = Some top_caller_limit) builder =
     Hashtbl.fold (fun name accumulator rows -> (name, accumulator) :: rows) builder.per_caller []
   in
   let caller_observed_count =
-    List.fold_left (fun sum (_, (accumulator : accumulator)) -> sum + accumulator.calls) 0 callers
+    List.fold_left (fun sum (_, (accumulator : accumulator)) -> sum + calls accumulator) 0 callers
   in
   let by_caller =
     callers
@@ -559,7 +525,7 @@ let finish ?(max_callers = Some top_caller_limit) builder =
   ; total = stat_of_accumulator builder.overall
   ; top_by_time
   ; by_caller
-  ; caller_unobserved_count = builder.overall.calls - caller_observed_count
+  ; caller_unobserved_count = calls builder.overall - caller_observed_count
   }
 ;;
 

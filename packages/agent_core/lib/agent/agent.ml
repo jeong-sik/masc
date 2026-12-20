@@ -16,12 +16,7 @@ let _log = Log.create ~module_name:"agent" ()
 
 (* ── Unified turn execution (delegated to Pipeline) ──────────── *)
 
-type api_strategy = Pipeline.api_strategy =
-  | Sync
-  | Stream of
-      { on_event : Types.sse_event -> unit
-      ; on_telemetry : (Llm_provider.Telemetry_event.t -> unit) option
-      }
+include Pipeline_common.Strategy
 
 type detailed_error = Provider_failure_attribution.detailed_error =
   { error : Error.t
@@ -169,16 +164,11 @@ let run_turn_core_detailed
          | None -> [])
     }
     (fun _tracer ->
-       let api_strat =
-         match api_strategy with
-         | Sync -> Pipeline.Sync
-         | Stream { on_event; on_telemetry } -> Pipeline.Stream { on_event; on_telemetry }
-       in
        match
          Pipeline.run_turn
            ~sw
            ?clock
-           ~api_strategy:api_strat
+           ~api_strategy
            ?allow_model_retry
            ?model_retry_failover
            ?on_model_retry_attempt

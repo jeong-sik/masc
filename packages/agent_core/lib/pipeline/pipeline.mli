@@ -10,12 +10,7 @@
     @stability Evolving
     @since 0.93.1 *)
 
-type api_strategy =
-  | Sync
-  | Stream of
-      { on_event : Types.sse_event -> unit
-      ; on_telemetry : (Llm_provider.Telemetry_event.t -> unit) option
-      }
+include module type of struct include Pipeline_common.Strategy end
 
 type turn_outcome =
   | Complete of Types.api_response

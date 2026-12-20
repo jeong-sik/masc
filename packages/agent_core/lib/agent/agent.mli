@@ -225,12 +225,7 @@ val card
 
 (** {1 Execution} *)
 
-type api_strategy =
-  | Sync
-  | Stream of
-      { on_event : Types.sse_event -> unit
-      ; on_telemetry : (Llm_provider.Telemetry_event.t -> unit) option
-      }
+include module type of Pipeline_common.Strategy
 
 (** Additive provider-failure carrier.  Existing execution entry points are
     exact projections of this record's [error] field. *)

@@ -223,6 +223,23 @@ let test_a_client_failure_says_what_happened_and_whether_the_read_may_answer_lat
   check bool "no pool does not answer later" false (snd (way_words (Error Http.Pool_unavailable)))
 ;;
 
+(* What makes a failure a dependency that did not answer rather than a
+   runtime failure: the way to the service failed, and only so. *)
+let test_the_way_to_the_service_failed_on_a_timeout_and_a_connection_failure_alone () =
+  let failed way = Answer.way_failed (Answer.Way way) in
+  check bool "a timeout" true (failed (Answer.Timed_out { after_seconds = 1.0 }));
+  check bool "a connection that could not be made, or an exchange that broke" true
+    (failed (Answer.Unreachable "connect timeout"));
+  check bool "a body over the limit" false (failed (Answer.Body_over_limit { limit = 8 }));
+  check bool "a request the client did not send" false (failed (Answer.Not_sent "refused"));
+  check bool "no pool" false (failed Answer.No_pool);
+  List.iter
+    (fun code ->
+       check bool (Printf.sprintf "a status the service answered with, %d" code) false
+         (Answer.way_failed (failed_status code)))
+    [ 301; 401; 403; 404; 429; 500 ]
+;;
+
 let () =
   Alcotest.run "keeper_rest_answer"
     [ ( "status",
@@ -245,6 +262,9 @@ let () =
         [ Alcotest.test_case
             "a client failure says what happened and whether the read may answer later" `Quick
             test_a_client_failure_says_what_happened_and_whether_the_read_may_answer_later
+        ; Alcotest.test_case
+            "the way to the service failed on a timeout and a connection failure alone" `Quick
+            test_the_way_to_the_service_failed_on_a_timeout_and_a_connection_failure_alone
         ] )
     ]
 ;;

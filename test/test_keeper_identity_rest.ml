@@ -295,10 +295,13 @@ let refused execution =
   (failed_with ~class_:Tool_result.Policy_rejection execution).Execution.raw_output
 ;;
 
-(* The request went out, and the service or the way to it did not answer. *)
-let not_answered execution =
-  (failed_with ~class_:Tool_result.Runtime_failure execution).Execution.raw_output
-;;
+(* The request went out, and the service or the way to it did not answer.
+   It is recorded under [class_]: a dependency that did not answer when the
+   way to the service failed, a runtime failure when the service answered or
+   refused the body. *)
+let not_answered_as ~class_ execution = (failed_with ~class_ execution).Execution.raw_output
+
+let not_answered execution = not_answered_as ~class_:Tool_result.Runtime_failure execution
 
 let fetch ~base_path sha256 =
   match Tool_blob_store.fetch (Tool_blob_store.create ~base_path) ~sha256 with
@@ -799,33 +802,47 @@ let test_every_failure_is_recorded_as_proving_no_effect () =
   seed_keeper ~base_path ();
   set_key ~base_path Projection.Keeper_secret key;
   let origin : Pool.origin = { Pool.scheme = "https"; host = "127.0.0.1"; port = 9 } in
+  (* The class each failure is recorded under. A timeout and a connection
+     failure are the way to the service failing, which is a dependency that
+     did not answer. Everything else is a runtime failure. *)
+  let runtime = Tool_result.Runtime_failure in
+  let dependency = Tool_result.Dependency_unavailable in
   let cases =
     [ ( "a redirect"
       , ok ~headers:[ ("Location", "https://elsewhere.test/me") ] 301 ""
       , false
+      , runtime
       , [ "301, a redirect. The declared address is wrong." ] )
     ; ( "401"
       , ok 401 {|{"error":"invalid_token"}|}
       , false
+      , runtime
       , [ "The service answered 401: this Keeper's key was refused."; "The service said: {\"error\":\"invalid_token\"}" ] )
     ; ( "403"
       , ok 403 "no folders for you"
       , false
+      , runtime
       , [ "403: the key's scope may be short for this read, or the key was refused."; "The service said: no folders for you" ] )
-    ; ("404", ok 404 "", false, [ "The service answered 404." ])
+    ; ("404", ok 404 "", false, runtime, [ "The service answered 404." ])
     ; ( "429"
       , ok
           ~headers:
             [ ("Retry-After", String.make 100 'x'); ("X-Rate-Limit-Remaining", "not-for-the-model") ]
           429 "slow down"
       , true
+      , runtime
       , [ "The service answered 429 and asks to wait. It asks to wait: Retry-After " ^ String.make 64 'x' ^ "."
         ; "The service said: slow down"
         ] )
-    ; ("5xx", ok 500 "the server said no", true, [ "The service answered 500. The service said: the server said no" ])
+    ; ( "5xx"
+      , ok 500 "the server said no"
+      , true
+      , runtime
+      , [ "The service answered 500. The service said: the server said no" ] )
     ; ( "a timeout"
       , Error (Http.Request_failed (Pool.Timed_out { after_seconds = 12.0 }))
       , true
+      , dependency
       , [ "The service did not answer within 12 seconds." ] )
     ; ( "a connection failure"
       , Error
@@ -836,17 +853,24 @@ let test_every_failure_is_recorded_as_proving_no_effect () =
                 ; retry = Pool.Retry_unblocked
                 }))
       , true
+      , dependency
       , [ "The service could not be reached: TCP connect failed" ] )
+    ; ( "an exchange that failed"
+      , Error (Http.Request_failed (Pool.Exchange_failed "connection closed"))
+      , true
+      , dependency
+      , [ "The service could not be reached: connection closed" ] )
     ; ( "a body over the limit"
       , Error (Http.Request_failed (Pool.Body_limit_exceeded { status = 200; limit = Tool_blob_store.max_served_bytes }))
       , false
+      , runtime
       , [ Printf.sprintf "more than %d bytes, the limit of one answer" Tool_blob_store.max_served_bytes ] )
     ]
   in
   List.iter
-    (fun (name, answer, later, phrases) ->
+    (fun (name, answer, later, class_, phrases) ->
        let transport, sent = recording (fun () -> answer) in
-       let message = not_answered (handle ~base_path ~transport (read "whoami" ())) in
+       let message = not_answered_as ~class_ (handle ~base_path ~transport (read "whoami" ())) in
        check bool (name ^ ": whether the same read may answer later") later (later_of answer);
        check int (name ^ ": one request went out") 1 (sent_count sent);
        check bool (name ^ ": no response header but a Retry-After is told") true

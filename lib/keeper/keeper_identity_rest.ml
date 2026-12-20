@@ -60,12 +60,15 @@ let recorded_exception text =
     ~effect_disposition:Tool_result.Proven_pre_effect text
 ;;
 
-(* How a failure of a read reaches the model: what it says, and whether the
-   same read may answer later. [later] is the model's [recoverable], and
-   decides the class the model is told. *)
-type failure = { message : string; later : bool }
+(* How a failure of a read reaches the model and how it is recorded: what it
+   says, whether the same read may answer later, and whether the way to the
+   service failed. [later] is the model's [recoverable] and decides the class
+   the model is told. [unavailable] is {!Keeper_rest_answer.way_failed}: such
+   a failure is recorded as a dependency that did not answer, and every other
+   as a runtime failure. *)
+type failure = { message : string; later : bool; unavailable : bool }
 
-let describe_failure (tools : Tools.failure_tools) { message; later } =
+let describe_failure (tools : Tools.failure_tools) { message; later; _ } =
   tools.failed ~recoverable:later
     ~error_class:(Some (if later then Agent_core.Types.Transient else Agent_core.Types.Deterministic))
     message
@@ -73,7 +76,7 @@ let describe_failure (tools : Tools.failure_tools) { message; later } =
 
 let failure_of (failure : Answer.failure) ~shown =
   let message, later = Answer.failure_text failure ~shown in
-  { message; later }
+  { message; later; unavailable = Answer.way_failed failure }
 ;;
 
 let describe_retained_failure (tools : Tools.failure_tools) detail =
@@ -82,7 +85,7 @@ let describe_retained_failure (tools : Tools.failure_tools) detail =
     ^ "; nothing was changed on the service" )
 ;;
 
-let execution ~retained (projection : Tools.call_projection) =
+let execution ~retained ~unavailable (projection : Tools.call_projection) =
   let person text = Keeper_mcp_view.observed_text ~recorded:text projection.Tools.shared_view in
   let execution =
     match projection.Tools.tool_result with
@@ -91,7 +94,12 @@ let execution ~retained (projection : Tools.call_projection) =
         ~content_blocks:output.Agent_core.Types.content_blocks
         (person output.Agent_core.Types.content)
     | Error error ->
-      Keeper_tool_execution.failure ~class_:Tool_result.Runtime_failure
+      (* A timeout and a connection failure are the way to the service
+         failing, which is a dependency that did not answer, as it is for a
+         read of an attached service's documents. *)
+      Keeper_tool_execution.failure
+        ~class_:
+          (if unavailable then Tool_result.Dependency_unavailable else Tool_result.Runtime_failure)
         ~effect_disposition:Tool_result.Proven_pre_effect (person error.Agent_core.Types.message)
   in
   let execution =
@@ -170,7 +178,10 @@ let handle ~(config : Workspace.config) ~keeper_name ?transport ?clock ~inline_c
         ~retain_artifacts:(fun roots -> retained := roots)
         ~describe_failure ~describe_retained_failure answer
     in
-    execution ~retained:!retained projection
+    (* An answer that came back and could not be kept failed on the way
+       nowhere: it is a runtime failure. *)
+    let unavailable = match answer with Error failure -> failure.unavailable | Ok _ -> false in
+    execution ~retained:!retained ~unavailable projection
   in
   (* A failure's words. What came from the service is redacted whole and only
      then cut, so what a cut leaves is never a fragment of the key. The body

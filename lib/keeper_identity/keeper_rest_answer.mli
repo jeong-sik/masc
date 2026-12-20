@@ -78,6 +78,12 @@ val cut_retry_after : string -> string
     UTF-8 character boundary. It is cut after it is redacted, for the reason
     {!failure_body} is. *)
 
+val way_failed : failure -> bool
+(** Whether no answer came back because the way to the service failed: a
+    timeout, or a connection that could not be made or an exchange that
+    broke. A caller records such a failure as a dependency that did not
+    answer, and every other failure as a runtime failure. *)
+
 val failure_text : failure -> shown:string option -> string * bool
 (** What the model is told of a failure, and whether the same read may
     answer later: 429, a 5xx, a timeout and a connection failure may; 401,

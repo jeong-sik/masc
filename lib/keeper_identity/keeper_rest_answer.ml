@@ -165,6 +165,16 @@ let outcome_of (answer : (Http.response, Http.failure) result) : outcome =
 
 let failure_body body = String_util.utf8_prefix ~max_bytes:failure_body_limit_bytes body
 
+(* Whether no answer came back because the way to the service failed and not
+   the service itself: the request timed out, or the service could not be
+   connected to and the exchange broke. Such a read failed on the way, and a
+   later attempt may clear it. *)
+let way_failed (failure : failure) =
+  match failure with
+  | Status _ -> false
+  | Way (Timed_out _ | Unreachable _) -> true
+  | Way (Body_over_limit _ | Not_sent _ | No_pool) -> false
+
 (* What the model is told of a failure, and whether the same read may answer
    later. [shown] is the start of the service's own body as the caller
    redacted and cut it; [None] when there is nothing to show. *)

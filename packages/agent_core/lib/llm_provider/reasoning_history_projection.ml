@@ -152,7 +152,18 @@ let check_message message_index message =
 
 let validate_and_classify messages =
   let rec loop index classified = function
-    | [] -> Ok (List.rev classified)
+    | [] ->
+      (* The accumulator is newest first. Placement can remove controls or
+         add a system header, but never changes a caller's original index. *)
+      let latest =
+        Reasoning_replay_decision.Laws.newest_caller
+          (fun row ->
+             if Message_origin_lowering.is_caller_query row.replay.message
+             then Some row.index
+             else None)
+          classified
+      in
+      Ok (List.rev classified, latest)
     | message :: rest ->
       (match check_message index message with
        | Error _ as error -> error
@@ -291,14 +302,6 @@ let validate_supported_reasoning ~reasoning_block_supported ~message_index ~stri
   loop 0 false content
 ;;
 
-let find_latest_user_message_index classified_messages =
-  List.fold_left
-    (fun latest { index; replay; _ } ->
-       if Message_origin_lowering.is_caller_query replay.message then Some index else latest)
-    None
-    classified_messages
-;;
-
 let validate_replay_continuity_for_provider_config
     ?(source_change_policy = Reject_incompatible)
     ~boundary
@@ -307,11 +310,10 @@ let validate_replay_continuity_for_provider_config
     (* Restoration precedes the request; dispatch resolves its actual tools. *)
     | Checkpoint_restore -> false
     | Provider_dispatch { tools_present } -> tools_present in
-  Result.bind (validate_and_classify messages) (fun classified ->
+  Result.bind (validate_and_classify messages) (fun (classified, latest_user_message_index) ->
     match Reasoning_dialect.replay_capability_for_provider_config ~tools_present config with
     | Error detail -> Error (Invalid_reasoning_target detail)
     | Ok replay_capability ->
-      let latest_user_message_index = find_latest_user_message_index classified in
       let target_dialect = Reasoning_dialect.for_provider_config config in
       let target_replay_policy = target_dialect.replay_policy in
       (* Selection is what the request replays when it can; the obligation is
@@ -452,21 +454,20 @@ let project
      lowering must never hide corrupt metadata by replacing its carrier. *)
   let classified =
     let open Result.Syntax in
-    let* canonical = validate_and_classify messages in
+    let* canonical, latest = validate_and_classify messages in
     let* placement =
       Message_origin_lowering.place control_lowering canonical
         ~message_of:(fun row -> row.replay.message)
       |> Result.map_error (fun error -> Invalid_control_lowering error)
     in
     match placement.initial_system with
-    | None -> Ok placement.retained
+    | None -> Ok (placement.retained, latest)
     | Some (index, system) ->
-      Result.map (fun row -> row :: placement.retained) (check_message index system)
+      Result.map (fun row -> row :: placement.retained, latest) (check_message index system)
   in
   match classified with
   | Error _ as error -> error
-  | Ok classified_messages ->
-    let latest_user_message_index = find_latest_user_message_index classified_messages in
+  | Ok (classified_messages, latest_user_message_index) ->
     let rec loop projected sources replay_drops removed_empty = function
       | [] ->
         Ok

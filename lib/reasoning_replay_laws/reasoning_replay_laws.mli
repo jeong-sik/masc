@@ -21,6 +21,8 @@ type position =
 
 val position_at : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> position
 
+val newest_caller : ('a1 -> 'a2 option) -> 'a1 list -> 'a2 option
+
 type 'a stored_source =
 | Source_absent
 | Source_invalid

@@ -312,7 +312,7 @@ let corrupted_source_is_not_delivered () = with_store (fun root store ->
     ~sources:(`List [retained_json source]) { rows = [row 1 "assertion"]; coverage = [] });
   let frozen = unwrap (Store.freeze store ~instance_id ~binding:(binding ~seq:1 4096) ~row_ids:[(row 1 "").id]) in
   let hash = Option.get source.sha256 in
-  write (Filename.concat root ("evidence/" ^ hash ^ ".json")) "changed bytes";
+  write (Filename.concat root ("evidence/" ^ String.sub hash 0 2 ^ "/" ^ hash ^ ".json")) "changed bytes";
   check bool "corrupt raw source prevents publication" true
     (Result.is_error (Store.publish_for_keeper ~base_path:root store frozen)))
 let retained_sequences_grow_only_with_new_records () = with_store (fun root store ->
@@ -391,7 +391,7 @@ let sequence_graph_is_published_and_rejects_nonlocal_or_broken_links () = with_s
   let forge fields =
     let bytes = Yojson.Safe.to_string (`Assoc fields) in
     let hash = Store.digest bytes in
-    write (Filename.concat root ("sequences/" ^ hash ^ ".json")) bytes;
+    write (Filename.concat root ("sequences/" ^ String.sub hash 0 2 ^ "/" ^ hash ^ ".json")) bytes;
     {Types.uri="lane-sequence:" ^ hash; sha256=Some hash} in
   let fields count previous = ["schema", `String "masc.lane-jsonl-sequence.v1";
     "entry_count", `Int count; "previous", previous; "record", `String "forged\n"] in
@@ -406,7 +406,8 @@ let sequence_graph_is_published_and_rejects_nonlocal_or_broken_links () = with_s
   check bool "unknown sequence schema is rejected" true
     (Result.is_error (Store.read_jsonl store unknown));
   let corrupt = forge (fields 3 (retained_json snapshot.reference)) in
-  write (Filename.concat root ("sequences/" ^ Option.get corrupt.sha256 ^ ".json")) "changed";
+  let chash = Option.get corrupt.sha256 in
+  write (Filename.concat root ("sequences/" ^ String.sub chash 0 2 ^ "/" ^ chash ^ ".json")) "changed";
   check bool "corrupt sequence bytes are rejected" true
     (Result.is_error (Store.read_jsonl store corrupt));
   unwrap (append_observation store ~instance_id ~seq:2
@@ -426,7 +427,8 @@ let sequence_graph_is_published_and_rejects_nonlocal_or_broken_links () = with_s
       ~row_ids:[(row 3 "").id]));
   let head = unwrap (Store.read_blob store snapshot.reference) |> Yojson.Safe.from_string in
   let previous = unwrap (Types.evidence_of_json (Yojson.Safe.Util.member "previous" head)) in
-  Sys.remove (Filename.concat root ("sequences/" ^ Option.get previous.sha256 ^ ".json"));
+  let phash = Option.get previous.sha256 in
+  Sys.remove (Filename.concat root ("sequences/" ^ String.sub phash 0 2 ^ "/" ^ phash ^ ".json"));
   check bool "missing ancestor refuses complete history" true
     (Result.is_error (Store.read_jsonl store snapshot.reference));
   check bool "missing ancestor refuses publication of a frozen root" true

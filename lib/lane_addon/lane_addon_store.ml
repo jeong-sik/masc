@@ -141,12 +141,16 @@ let retained_kind_of_uri uri =
   | Some colon ->
       let scheme = String.sub uri 0 colon in
       List.find_opt (fun kind -> String.equal (retained_scheme kind) scheme) retained_kinds
+let is_sha256_hex hash =
+  String.length hash = 64
+  && String.for_all (function '0'..'9' | 'a'..'f' -> true | _ -> false) hash
 let shard_prefix hash =
-  if String.length hash >= 2 then String.sub hash 0 2 else hash
+  if not (is_sha256_hex hash) then
+    invalid_arg "Lane_addon_store.shard_prefix: expected 64-character lowercase hex SHA-256";
+  String.sub hash 0 2
 let sharded_path dir filename hash =
   Filename.concat (Filename.concat dir (shard_prefix hash)) filename
 let blob_extension = function Json -> ".json" | Png -> ".png" | Wav -> ".wav"
-let blob_legacy_path format hash = Filename.concat "evidence" (hash ^ blob_extension format)
 let blob_path format hash = sharded_path "evidence" (hash ^ blob_extension format) hash
 let owned_path_kind t relative = protect (fun () ->
   let parent = Filename.dirname relative in
@@ -156,25 +160,6 @@ let owned_path_kind t relative = protect (fun () ->
   Ok (Fs_compat.exact_path_kind ~follow:false (Filename.concat t.root relative)))
 let canonical_blob_kind t format hash =
   owned_path_kind t (blob_path format hash)
-(* Prefer the 2-hex sharded canonical path, falling back transparently to the
-   legacy flat path while still rejecting non-regular obstructions on either. *)
-let existing_canonical_blob_path t format hash =
-  let sharded = blob_path format hash in
-  let* sharded_kind = owned_path_kind t sharded in
-  match sharded_kind with
-  | Fs_compat.Exact_kind Unix.S_REG -> Ok (`Found sharded)
-  | Fs_compat.Exact_missing | Fs_compat.Exact_kind Unix.S_DIR ->
-      let legacy = blob_legacy_path format hash in
-      let* legacy_kind = owned_path_kind t legacy in
-      (match legacy_kind with
-       | Fs_compat.Exact_kind Unix.S_REG -> Ok (`Found legacy)
-       | Fs_compat.Exact_missing | Fs_compat.Exact_kind Unix.S_DIR -> Ok `Absent
-       | Fs_compat.Exact_unknown | Fs_compat.Exact_kind (Unix.S_CHR | Unix.S_BLK
-           | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) ->
-           Error "retained evidence is not a regular file")
-  | Fs_compat.Exact_unknown | Fs_compat.Exact_kind (Unix.S_CHR | Unix.S_BLK
-      | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) ->
-      Error "retained evidence is not a regular file"
 let blob_reference_of_hash format hash =
   { uri = retained_uri (Blob format) hash; sha256 = Some hash }
 let blob_reference bytes = blob_reference_of_hash Json (digest bytes)
@@ -216,19 +201,11 @@ let write_sampling_blob t bytes =
       | Fs_compat.Exact_kind (Unix.S_SOCK) -> Error detail)
 let retained_address (reference : evidence) =
   match reference.sha256, retained_kind_of_uri reference.uri with
-  | Some hash, Some kind when String.length hash = 64
-      && String.for_all (function '0'..'9' | 'a'..'f' -> true | _ -> false) hash
+  | Some hash, Some kind when is_sha256_hex hash
       && reference.uri = retained_uri kind hash -> Ok (kind, hash)
   | _ -> Error "evidence is not retained in this Lane store"
 let sequences_directory = "sequences"
-let sequence_legacy_path hash = Filename.concat sequences_directory (hash ^ ".json")
 let sequence_path hash = sharded_path sequences_directory (hash ^ ".json") hash
-let resolve_sequence_path t hash =
-  let sharded = sequence_path hash in
-  let legacy = sequence_legacy_path hash in
-  if Sys.file_exists (Filename.concat t.root sharded) then sharded
-  else if Sys.file_exists (Filename.concat t.root legacy) then legacy
-  else sharded
 type read_budget = { mutable remaining : int }
 type bounded_read_error = Read_limit_exceeded | Read_failed of string
 let read_budget ~max_bytes = { remaining = max 0 max_bytes }
@@ -268,13 +245,27 @@ let read_blob_bounded ~budget t reference =
     let* bytes = read_file_bounded ~budget ~ownership_root:t.root (Filename.concat t.root relative) in
     if digest bytes = hash then Ok bytes else Error (Read_failed "evidence digest mismatch") in
   match kind with
-  | Sequence -> read (resolve_sequence_path t hash)
-  | Blob format ->
-      let* resolved = existing_canonical_blob_path t format hash
+  | Sequence ->
+      let path = sequence_path hash in
+      let* kind = owned_path_kind t path
         |> Result.map_error (fun detail -> Read_failed detail) in
-      (match resolved with
-       | `Found path -> read path
-       | `Absent -> read (recovery_blob_path format hash))
+      (match kind with
+       | Fs_compat.Exact_kind Unix.S_REG -> read path
+       | Fs_compat.Exact_missing -> Error (Read_failed "retained sequence is missing")
+       | Fs_compat.Exact_unknown | Fs_compat.Exact_kind (Unix.S_DIR | Unix.S_CHR
+           | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) ->
+           Error (Read_failed "retained sequence is not a regular file"))
+  | Blob format ->
+      let path = blob_path format hash in
+      let* kind = canonical_blob_kind t format hash
+        |> Result.map_error (fun detail -> Read_failed detail) in
+      (match kind with
+       | Fs_compat.Exact_kind Unix.S_REG -> read path
+       | Fs_compat.Exact_missing | Fs_compat.Exact_kind Unix.S_DIR ->
+           read (recovery_blob_path format hash)
+       | Fs_compat.Exact_unknown | Fs_compat.Exact_kind (Unix.S_CHR | Unix.S_BLK
+           | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) ->
+           Error (Read_failed "retained evidence is not a regular file"))
 let read_blob ?(max_bytes=max_int) t reference =
   read_blob_bounded ~budget:(read_budget ~max_bytes) t reference
   |> Result.map_error (function
@@ -299,10 +290,13 @@ let read_blob_slice ?snapshot t reference ~offset ~max_bytes = protect (fun () -
     let* relative = match kind with
       | Sequence -> Error "a retained host result must be a blob"
       | Blob format ->
-        let* resolved = existing_canonical_blob_path t format hash in
-        (match resolved with
-         | `Found path -> Ok path
-         | `Absent -> Ok (recovery_blob_path format hash)) in
+        let* kind = canonical_blob_kind t format hash in
+        (match kind with
+         | Fs_compat.Exact_kind Unix.S_REG -> Ok (blob_path format hash)
+         | Fs_compat.Exact_missing | Fs_compat.Exact_kind Unix.S_DIR ->
+             Ok (recovery_blob_path format hash)
+         | Fs_compat.Exact_unknown | Fs_compat.Exact_kind (Unix.S_CHR | Unix.S_BLK | Unix.S_LNK
+             | Unix.S_FIFO | Unix.S_SOCK) -> Error "retained result is not a regular file") in
     let path = Filename.concat t.root relative in
     let checked content (observed : Fs_compat.owned_regular_file_snapshot) =
       if offset > observed.Fs_compat.file_size then Error "offset exceeds the retained result"
@@ -359,9 +353,16 @@ let write_sequence_node t node =
     "entry_count", `Int count; "previous", previous; "record", record]) in
   let hash = digest bytes in
   let reference = { uri = retained_uri Sequence hash; sha256 = Some hash } in
-  if Sys.file_exists (Filename.concat t.root (resolve_sequence_path t hash)) then
-    let* _ = read_blob t reference in Ok reference
-  else let* () = write t (sequence_path hash) bytes in Ok reference
+  let path = sequence_path hash in
+  let* kind = owned_path_kind t path in
+  match kind with
+  | Fs_compat.Exact_missing ->
+      let* () = write t path bytes in Ok reference
+  | Fs_compat.Exact_kind Unix.S_REG ->
+      let* _ = read_blob t reference in Ok reference
+  | Fs_compat.Exact_unknown | Fs_compat.Exact_kind (Unix.S_DIR | Unix.S_CHR
+      | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) ->
+      Error "retained sequence is not a regular file"
 let sequence_prefix t snapshot count =
   let rec walk expected reference =
     let* node = read_sequence_node t reference in

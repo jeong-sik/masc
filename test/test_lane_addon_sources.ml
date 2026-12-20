@@ -388,8 +388,9 @@ let test_machine_source_requires_current_worker () = with_store (fun dir store -
     rows=List.map (fun (row : Types.row) -> {row with subject_id="different-load"}) snapshot.worker_output.rows}} in
   assert_unavailable "screen and input history must share an incarnation" (acquire (fun _ -> Ok wrong)))
 
-(* A PNG blob is the PNG file evidence/<sha256>.png, named lane-png:<sha256>.
-   The .json name and lane-evidence: stay with JSON blobs (#49804). *)
+(* A PNG blob is the PNG file evidence/<h0..1>/<sha256>.png, named
+   lane-png:<sha256>. The .json name and lane-evidence: stay with JSON blobs
+   (#49804). *)
 let test_png_blob_is_a_png_file () = with_store (fun _dir store ->
   let png = require (Rgb_png.encode ~width:1 ~height:1 ~rgb:"\000\001\002") in
   let sha256 = Store.digest png in
@@ -397,19 +398,22 @@ let test_png_blob_is_a_png_file () = with_store (fun _dir store ->
   check string "a PNG blob is named lane-png" ("lane-png:" ^ sha256) reference.Types.uri;
   check bool "the name is the one computed without writing" true (Store.png_blob_reference png = reference);
   let evidence = Filename.concat (Store.root store) "evidence" in
-  let stored = Sys.readdir evidence |> Array.to_list
+  let png_dir = Filename.concat evidence (String.sub sha256 0 2) in
+  let stored = Sys.readdir png_dir |> Array.to_list
     |> List.filter (String.starts_with ~prefix:sha256) in
   check Alcotest.(list string) "the stored PNG blob path ends with .png" [sha256 ^ ".png"] stored;
   check bool "the stored file starts with the PNG signature" true
     (String.starts_with ~prefix:Rgb_png.signature
-       (In_channel.with_open_bin (Filename.concat evidence (sha256 ^ ".png")) In_channel.input_all));
+       (In_channel.with_open_bin (Filename.concat png_dir (sha256 ^ ".png")) In_channel.input_all));
   check bool "the PNG reads back by its name" true (Store.read_png_blob store reference = Ok png);
   check bool "bytes that are not a complete PNG are not a PNG blob" true
     (Result.is_error (Store.write_png_blob store "not a picture"));
+  let json_hash = Store.digest "{}" in
   let json = require (Store.write_blob store "{}") in
-  check string "a JSON blob keeps lane-evidence" ("lane-evidence:" ^ Store.digest "{}") json.Types.uri;
-  check bool "a JSON blob keeps the .json name" true
-    (Sys.file_exists (Filename.concat evidence (Store.digest "{}" ^ ".json")));
+  check string "a JSON blob keeps lane-evidence" ("lane-evidence:" ^ json_hash) json.Types.uri;
+  let json_path =
+    Filename.concat (Filename.concat evidence (String.sub json_hash 0 2)) (json_hash ^ ".json") in
+  check bool "a JSON blob keeps the .json name" true (Sys.file_exists json_path);
   check bool "a JSON blob is not read as a PNG" true (Result.is_error (Store.read_png_blob store json)))
 
 (* A mono 16-bit PCM WAV file: the 44-byte header Dos_audio.wav_header
@@ -428,8 +432,9 @@ let wav ?(channels=1) ?(bits=16) ~rate samples =
 
 let tone = wav ~rate:49716 [0; 8192; -8192; 0]
 
-(* A WAV blob is the WAV file evidence/<sha256>.wav, named lane-wav:<sha256>,
-   and only a mono 16-bit PCM file whose header matches its length is one. *)
+(* A WAV blob is the WAV file evidence/<h0..1>/<sha256>.wav, named
+   lane-wav:<sha256>, and only a mono 16-bit PCM file whose header matches its
+   length is one. *)
 let test_wav_blob_is_a_wav_file () = with_store (fun _dir store ->
   check int "the fixture is a 44-byte header and four samples" 52 (String.length tone);
   let sha256 = Store.digest tone in
@@ -951,8 +956,16 @@ let test_fusion_envelope_overflow_does_not_retain_or_remove_blobs () =
         let cap = inner_size + 2 in
         check bool "only full envelope exceeds the single source array capacity" true
           (String.length (Yojson.Safe.to_string admitted) + 2 > cap);
-        let blob_names () = Sys.readdir (Filename.concat (Store.root store) "evidence")
-          |> Array.to_list |> List.sort String.compare in
+        let blob_names () =
+          let rec walk acc dir =
+            Array.fold_left (fun acc name ->
+              let full = Filename.concat dir name in
+              if Sys.is_directory full then walk acc full
+              else name :: acc)
+              acc (Sys.readdir dir)
+          in
+          walk [] (Filename.concat (Store.root store) "evidence")
+          |> List.sort String.compare in
         let before = blob_names () in
         List.iter (fun marker ->
           (* Equal-sized changes guarantee distinct detail blobs without a clock

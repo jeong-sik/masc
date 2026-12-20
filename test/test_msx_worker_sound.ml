@@ -114,8 +114,15 @@ let with_worker program run =
 let wav_files store =
   let evidence = Filename.concat (Store.root store) "evidence" in
   if Sys.file_exists evidence then
-    Sys.readdir evidence |> Array.to_list |> List.filter (fun name -> Filename.check_suffix name ".wav")
-    |> List.length
+    let rec walk acc dir =
+      Array.fold_left (fun acc name ->
+        let full = Filename.concat dir name in
+        if Sys.is_directory full then walk acc full
+        else if Filename.check_suffix name ".wav" then acc + 1
+        else acc)
+        acc (Sys.readdir dir)
+    in
+    walk 0 evidence
   else 0
 
 (* What the host keeps of one observation: the machine_live JSON and its

@@ -26,8 +26,7 @@ val blob_reference : string -> Lane_addon_types.evidence
     complete acquisition envelope; publish it only after [write_blob] succeeds. *)
 val write_blob : t -> string -> (Lane_addon_types.evidence, string) result
 (** Publish every original byte durably as [evidence/<h0..1>/<sha256>.json],
-    named [lane-evidence:<sha256>]; reads fall back to legacy flat
-    [evidence/<sha256>.json] files. *)
+    named [lane-evidence:<sha256>]. *)
 val png_blob_reference : string -> Lane_addon_types.evidence
 (** [lane-png:<sha256>] of a PNG file, without writing. *)
 val write_png_blob : t -> string -> (Lane_addon_types.evidence, string) result

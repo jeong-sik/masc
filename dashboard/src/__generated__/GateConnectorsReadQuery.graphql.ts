@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<6d64b422304e020a3e48a8b0dc0893a2>>
+ * @generated SignedSource<<1b961ed7bdf9781a9ed2269fcc469098>>
  * @lightSyntaxTransform
  */
 
@@ -10,7 +10,7 @@
 import { ConcreteRequest } from 'relay-runtime';
 export type GateConnectorBindingShape = "CHANNEL_ONLY" | "STANCED_TARGETS" | "%future added value";
 export type GateConnectorConfigPhase = "DISABLED" | "ENABLED" | "INVALID" | "%future added value";
-export type GateConnectorConnection = "CONNECTED" | "CONNECTED_UNAVAILABLE" | "DISCONNECTED" | "OFFLINE" | "STALE" | "%future added value";
+export type GateConnectorConnectionState = "CONNECTED" | "CONNECTED_UNAVAILABLE" | "DISCONNECTED" | "OFFLINE" | "STALE" | "%future added value";
 export type GateConnectorCredentialSource = "ENV" | "FILE" | "NONE" | "%future added value";
 export type GateConnectorDirectoryPhase = "COMPLETE" | "NOT_STARTED" | "PARTIAL" | "REFRESHING" | "%future added value";
 export type GateConnectorGatewayState = "AWAITING_HELLO" | "CONNECTED" | "DISCONNECTED" | "FAILED" | "IDENTIFYING" | "RECONNECT_PENDING" | "RESUMING" | "%future added value";
@@ -49,7 +49,7 @@ export type GateConnectorsReadQuery$data = {
       readonly state: GateConnectorConfigPhase;
     };
     readonly connected: boolean;
-    readonly connection: GateConnectorConnection;
+    readonly connection: GateConnectorConnectionState;
     readonly connectorId: string;
     readonly credentialSource: GateConnectorCredentialSource | null | undefined;
     readonly displayName: string;

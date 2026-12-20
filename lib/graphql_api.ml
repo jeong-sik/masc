@@ -8960,31 +8960,23 @@ let runtime_metrics_as_unavailable =
 (* Gate connectors: one reading of every registered connector. The field
    leaves out what the TUI never reads (audit rows, descriptor details and the
    transport counters), so each object holds only what a screen draws. *)
-type gate_connector_connection =
-  | Gcn_connected
-  | Gcn_connected_unavailable
-  | Gcn_disconnected
-  | Gcn_offline
-  | Gcn_stale
+type gate_connector_connection = Channel_gate_connector.connection =
+  | Connected
+  | Connected_unavailable
+  | Disconnected
+  | Offline
+  | Stale
 [@@deriving enumerate]
 
-let gate_connector_connection_of
-    : Channel_gate_connector.connection -> gate_connector_connection = function
-  | Connected -> Gcn_connected
-  | Connected_unavailable -> Gcn_connected_unavailable
-  | Disconnected -> Gcn_disconnected
-  | Offline -> Gcn_offline
-  | Stale -> Gcn_stale
-
 let gate_connector_connection_name = function
-  | Gcn_connected -> "CONNECTED"
-  | Gcn_connected_unavailable -> "CONNECTED_UNAVAILABLE"
-  | Gcn_disconnected -> "DISCONNECTED"
-  | Gcn_offline -> "OFFLINE"
-  | Gcn_stale -> "STALE"
+  | Connected -> "CONNECTED"
+  | Connected_unavailable -> "CONNECTED_UNAVAILABLE"
+  | Disconnected -> "DISCONNECTED"
+  | Offline -> "OFFLINE"
+  | Stale -> "STALE"
 
 let gate_connector_connection_typ =
-  Schema.enum "GateConnectorConnection"
+  Schema.enum "GateConnectorConnectionState"
     ~values:
       (List.map
          (fun v ->
@@ -9623,11 +9615,10 @@ let gate_connector_typ =
           ~typ:(Schema.non_null gate_connector_connection_typ)
           ~args:Arg.[]
           ~resolve:(fun _ (r : Channel_gate_connector.reading) ->
-            gate_connector_connection_of
-              (Channel_gate_connector.connection
-                 ~available:r.snapshot.available
-                 ~connected:r.snapshot.connected
-                 ~stale:r.snapshot.stale))
+            Channel_gate_connector.connection
+              ~available:r.snapshot.available
+              ~connected:r.snapshot.connected
+              ~stale:r.snapshot.stale)
       ; Schema.field "error"
           ~typ:Schema.string
           ~args:Arg.[]

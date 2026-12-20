@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<1e080bea11a02381e3e6dee233a6a177>>
+ * @generated SignedSource<<c1b16260e3a4e2aece3ad860827879db>>
  * @lightSyntaxTransform
  */
 
@@ -61,7 +61,7 @@ v1 = [
       {
         "alias": null,
         "args": null,
-        "concreteType": "KeeperIdentityConnection",
+        "concreteType": "KeeperIdentityAttachment",
         "kind": "LinkedField",
         "name": "connections",
         "plural": true,

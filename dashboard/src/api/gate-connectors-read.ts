@@ -13,7 +13,7 @@ import { graphql } from 'relay-runtime'
 import type {
   GateConnectorBindingShape,
   GateConnectorConfigPhase,
-  GateConnectorConnection,
+  GateConnectorConnectionState,
   GateConnectorCredentialSource,
   GateConnectorDirectoryPhase,
   GateConnectorGatewayState,
@@ -217,7 +217,7 @@ function asNonNegativeInt(value: unknown, label: string): Result<number, ApiErro
 }
 
 function mapConnectionStatus(
-  connection: GateConnectorConnection,
+  connection: GateConnectorConnectionState,
   connectorId: string,
 ): Result<GateConnectorRow['status'], ApiError> {
   switch (connection) {
@@ -232,7 +232,7 @@ function mapConnectionStatus(
       return ok('offline')
     default: {
       const unexpected: '%future added value' = connection
-      return err(decodeError(`${connectorId}: unknown GateConnectorConnection ${String(unexpected)}`))
+      return err(decodeError(`${connectorId}: unknown GateConnectorConnectionState ${String(unexpected)}`))
     }
   }
 }

@@ -267,7 +267,7 @@ describe('Keeper channel bindings', () => {
     await loadKeeperChannelBindings('mount')
     const failed = renderRoster([keeper('alpha')])
     expect(failed.getByTestId('keeper-channels-unread').textContent)
-      .toContain('묶인 채널 표시 읽기 실패: discord: unknown GateConnectorConnection PAUSED')
+      .toContain('묶인 채널 표시 읽기 실패: discord: unknown GateConnectorConnectionState PAUSED')
     expect(chipsOf(failed.container)).toEqual([])
     failed.unmount()
 

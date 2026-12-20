@@ -116,7 +116,7 @@ function decodeConnection(row: ConnectorPayload): Result<ChannelConnection, stri
     case 'STALE':
       return ok('stale')
     default:
-      return err(`${row.connectorId}: unknown GateConnectorConnection ${row.connection}`)
+      return err(`${row.connectorId}: unknown GateConnectorConnectionState ${row.connection}`)
   }
 }
 

@@ -3112,7 +3112,7 @@ let test_full_profile_reads_a_refused_executable_folder_again () =
   let run refused reopened =
     let result, argv =
       run_capturing_client_argv ~account_home ~native:Runtime_native_tools.Native_full
-        ~full_shell_boundary:{ Runtime_codex_app_server.refused; reopened } ()
+        ~full_shell_boundary:(Some { Runtime_codex_app_server.refused; reopened }) ()
     in
     check_posture_admission Runtime_native_tools.Native_full result;
     List.find_opt (String.starts_with ~prefix:full_filesystem) argv

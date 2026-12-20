@@ -44,8 +44,13 @@ import type {
 } from '../../__generated__/ToolsTabSkillsQuery.graphql'
 import type {
   ToolsTabDashboardToolsQuery,
-  ToolsTabDashboardToolsQuery$data,
 } from '../../__generated__/ToolsTabDashboardToolsQuery.graphql'
+import {
+  EMPTY_DASHBOARD_TOOLS_CATALOG,
+  mapDashboardToolsCatalog,
+  type DashboardToolRow,
+  type DashboardToolsCatalog,
+} from './tools-catalog'
 import { useMetricStream } from './use-metric-stream'
 import { runtimeToolSeries } from '../../api/runtime-tool-series'
 import { fetchRelayQuery } from '../../core/relay-environment'
@@ -114,7 +119,6 @@ import {
   localUtcOffsetMin,
   snapshotUnavailableReason,
   toObservedNumber,
-  type DashboardToolRow,
   type WorkspaceViewProps,
 } from './types'
 import { mapRelayAgentStatus } from './runtime-relay'
@@ -122,7 +126,6 @@ import { ToolQualityPanel, loadToolQuality } from './tool-quality'
 import {
   TOOL_BOUNDARIES,
   ToolBoundaryBadge,
-  parseToolBoundary,
   toolBoundaryLabel,
   type ToolBoundary,
 } from './tool-boundary-badge'
@@ -608,18 +611,18 @@ const toolsTabDashboardToolsQuery = graphql`
       ... on DashboardToolsReady {
         tools {
           name
+          backendToolName
           description
           domain
           family
           boundary
-        }
-        usageByTool {
-          name
-          publicNames
-          callCount
-          deferredCount
-          failureCount
-          p95Ms
+          usage {
+            callCount
+            deferredCount
+            failureCount
+            durationObservedCount
+            p95Ms
+          }
         }
       }
       ... on DashboardToolsWarming {
@@ -629,154 +632,40 @@ const toolsTabDashboardToolsQuery = graphql`
   }
 `
 
-export interface DashboardToolsCatalog {
-  readonly rows: readonly DashboardToolRow[]
-  readonly isWarming: boolean
-}
-
-const EMPTY_DASHBOARD_TOOLS_CATALOG: DashboardToolsCatalog = {
-  rows: [],
-  isWarming: false,
-}
-
-interface ToolUsageAggregate {
-  calls: number
-  failureCount: number
-  deferredCount: number
-  p95Ms: number | null
-}
-
-function addDashboardToolUsageEntry(
-  map: Map<string, ToolUsageAggregate>,
-  key: string,
-  calls: number,
-  failureCount: number,
-  deferredCount: number,
-  p95Ms: number | null,
-): void {
-  const existing = map.get(key)
-  if (existing) {
-    existing.calls += calls
-    existing.failureCount += failureCount
-    existing.deferredCount += deferredCount
-    if (p95Ms !== null) {
-      existing.p95Ms = existing.p95Ms === null ? p95Ms : Math.max(existing.p95Ms, p95Ms)
-    }
-  } else {
-    map.set(key, { calls, failureCount, deferredCount, p95Ms })
-  }
-}
-
-export function mapDashboardToolsCatalog(
-  data: ToolsTabDashboardToolsQuery$data['dashboardTools'] | null | undefined,
-): Result<DashboardToolsCatalog, ApiError> {
-  if (!data) {
-    return err({
-      kind: 'decode',
-      status: 200,
-      code: 'invalid_dashboard_tools',
-      message: 'Query.dashboardTools 응답이 비어 있습니다.',
-      retryable: false,
-    })
-  }
-  switch (data.__typename) {
-    case 'DashboardToolsWarming':
-      return ok({ rows: [], isWarming: true })
-    case 'DashboardToolsReady': {
-      if (!Array.isArray(data.tools) || !Array.isArray(data.usageByTool)) {
-        return err({
-          kind: 'decode',
-          status: 200,
-          code: 'invalid_dashboard_tools',
-          message: 'Query.dashboardTools: tools/usageByTool 는 배열이어야 합니다.',
-          retryable: false,
-        })
-      }
-      const usageMap = new Map<string, ToolUsageAggregate>()
-      for (const entry of data.usageByTool) {
-        if (!entry || typeof entry !== 'object') continue
-        const calls = typeof entry.callCount === 'number' && Number.isFinite(entry.callCount)
-          ? Math.max(0, entry.callCount)
-          : 0
-        const failureCount = typeof entry.failureCount === 'number' && Number.isFinite(entry.failureCount)
-          ? Math.max(0, entry.failureCount)
-          : 0
-        const deferredCount = typeof entry.deferredCount === 'number' && Number.isFinite(entry.deferredCount)
-          ? Math.max(0, entry.deferredCount)
-          : 0
-        const p95Ms = typeof entry.p95Ms === 'number' && Number.isFinite(entry.p95Ms) && calls > 0
-          ? entry.p95Ms
-          : null
-        const keys = new Set<string>()
-        if (typeof entry.name === 'string' && entry.name.trim()) {
-          keys.add(entry.name.trim())
-        }
-        if (Array.isArray(entry.publicNames)) {
-          for (const pub of entry.publicNames) {
-            if (typeof pub === 'string' && pub.trim()) {
-              keys.add(pub.trim())
-            }
-          }
-        }
-        for (const key of keys) {
-          addDashboardToolUsageEntry(usageMap, key, calls, failureCount, deferredCount, p95Ms)
-        }
-      }
-      const rows: DashboardToolRow[] = []
-      for (const item of data.tools) {
-        if (!item || typeof item !== 'object') continue
-        const name = typeof item.name === 'string' ? item.name : 'unknown'
-        const joined = usageMap.get(name)
-        const calls = joined ? joined.calls : null
-        const failureCount = joined ? joined.failureCount : 0
-        const deferredCount = joined ? joined.deferredCount : 0
-        const settledCalls = joined ? Math.max(0, joined.calls - joined.deferredCount) : 0
-        const failureRate = joined && settledCalls > 0 ? (joined.failureCount / settledCalls) * 100 : null
-        const p95Ms = joined ? joined.p95Ms : null
-        let boundary: ToolBoundary
-        try {
-          boundary = parseToolBoundary(typeof item.boundary === 'string' ? item.boundary : '')
-        } catch (error) {
-          return err({
-            kind: 'decode',
-            status: 200,
-            code: 'invalid_dashboard_tools',
-            message: error instanceof Error ? error.message : '알 수 없는 도구 경계 값입니다.',
-            retryable: false,
-          })
-        }
-        rows.push({
-          name,
-          description: typeof item.description === 'string' && item.description.length > 0 ? item.description : null,
-          calls,
-          failure_count: failureCount,
-          deferred_count: deferredCount,
-          failure_rate: failureRate,
-          p95_ms: p95Ms,
-          domain: typeof item.domain === 'string' && item.domain.length > 0 ? item.domain : undefined,
-          family: typeof item.family === 'string' && item.family.length > 0 ? item.family : undefined,
-          boundary,
-        })
-      }
-      return ok({ rows, isWarming: false })
-    }
-    default: {
-      const _: '%other' = data.__typename
-      return err({
-        kind: 'decode',
-        status: 200,
-        code: 'invalid_dashboard_tools',
-        message: `알 수 없는 DashboardToolsResult 분기: ${String(_)}`,
-        retryable: false,
-      })
-    }
-  }
-}
-
 async function fetchDashboardToolsCatalog(signal: AbortSignal): Promise<Result<DashboardToolsCatalog, ApiError>> {
   const res = await fetchRelayQuery<ToolsTabDashboardToolsQuery>(toolsTabDashboardToolsQuery, {}, { signal })
   if (!res.ok) return res
   return mapDashboardToolsCatalog(res.value.dashboardTools)
+}
+
+function ToolObservation({ row }: { row: DashboardToolRow }) {
+  const rate = row.failure_rate === null ? '미보고' : formatPercent(row.failure_rate)
+  return html`
+    <section style=${{ display: 'grid', gap: 'var(--sp-4)', minWidth: 0 }}>
+      <div>
+        <div className="ap-eyebrow">실행 도구</div>
+        <div className="mono" style=${{ overflowWrap: 'anywhere' }}>${row.backend}</div>
+        ${row.name !== row.backend && html`
+          <p style=${{ marginTop: 'var(--sp-2)', color: 'var(--fg-2)' }}>
+            ${row.name}의 호출은 이 실행 도구의 통계에 포함됩니다.
+          </p>
+        `}
+      </div>
+      <dl className="ap-kv-grid" style=${{
+        gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
+        paddingBlock: 'var(--sp-3)',
+        borderBlock: '1px solid var(--line-2)',
+      }}>
+        <div><dt>누적 호출</dt><dd>${row.calls ?? '미보고'}</dd></div>
+        <div><dt>결과 유보</dt><dd>${row.deferred_count ?? '미보고'}</dd></div>
+        <div><dt>실패</dt><dd>${row.failure_count ?? '미보고'}</dd></div>
+        <div><dt>실패율 (유보 제외)</dt><dd>${rate}</dd></div>
+        <div><dt>지연 시간 표본</dt><dd>${row.duration_observed_count ?? '미보고'}</dd></div>
+        <div><dt>p95</dt><dd>${row.p95_ms === null ? '미보고' : formatMs(row.p95_ms)}</dd></div>
+      </dl>
+      ${row.description && html`<${MarkdownContent} text=${row.description} />`}
+    </section>
+  `
 }
 
 export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
@@ -1169,19 +1058,13 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
       : all.filter((t) => t.boundary === boundaryFilter)
     const q = search.trim().toLowerCase()
     if (!q) return byBoundary
-    return byBoundary.filter((t) => t.name.toLowerCase().includes(q) || (t.description ?? '').toLowerCase().includes(q))
+    return byBoundary.filter((t) => t.name.toLowerCase().includes(q)
+      || t.backend.toLowerCase().includes(q) || t.description?.toLowerCase().includes(q))
   }, [decodedCatalog, search, boundaryFilter])
 
   const boundaryCounts = useMemo(() => {
-    const counts: Record<ToolBoundary, number> = {
-      INTERNAL_CORE: 0,
-      PUBLIC_MCP: 0,
-      SPAWNED_AGENT_MCP: 0,
-      LANE_ADDON_EXPORT: 0,
-    }
-    for (const row of decodedCatalog.rows) {
-      if (row.boundary) counts[row.boundary] += 1
-    }
+    const counts = new Map<ToolBoundary, number>()
+    for (const { boundary } of decodedCatalog.rows) counts.set(boundary, (counts.get(boundary) ?? 0) + 1)
     return counts
   }, [decodedCatalog.rows])
 
@@ -1199,23 +1082,20 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
       header: '경계',
       width: '18%',
       sortable: true,
-      sortValue: (r) => r.boundary ?? '',
-      cell: (r) => (r.boundary ? html`<${ToolBoundaryBadge} boundary=${r.boundary} />` : '미보고'),
+      sortValue: (r) => r.boundary,
+      cell: (r) => html`<${ToolBoundaryBadge} boundary=${r.boundary} />`,
     },
     {
       id: 'desc',
-      header: '설명',
+      header: '상세',
       width: '14%',
-      cell: (r) => {
-        const description = r.description
-        return description ? html`
-          <button type="button" className="btn-ghost btn-compact" aria-label=${`${r.name} 설명 읽기`} onClick=${() => onInspect({
-            title: r.name,
-            kind: 'tool-description',
-            render: () => html`<${MarkdownContent} text=${description} />`,
-          })}>설명 읽기</button>
-        ` : '없음'
-      },
+      cell: (r) => html`
+        <button type="button" className="btn-ghost btn-compact" aria-label=${`${r.name} 관측과 설명`} onClick=${() => onInspect({
+          title: r.name,
+          kind: 'tool-description',
+          render: () => html`<${ToolObservation} row=${r} />`,
+        })}>상세</button>
+      `,
     },
     {
       id: 'calls',
@@ -1592,7 +1472,7 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
               type="search"
               data-shortcut-search="true"
               aria-label="도구 검색"
-              placeholder="도구 이름 / 설명 검색…"
+              placeholder="도구 이름, 실행 도구, 설명 검색…"
               value=${search}
               onInput=${(e: SyntheticEvent) => setSearch((e.target as HTMLInputElement).value)}
               style=${{ flex: '0 1 320px', minWidth: '200px', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
@@ -1616,7 +1496,7 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
                   className=${boundaryFilter === b ? 'btn-primary btn-compact' : 'btn-ghost btn-compact'}
                   onClick=${() => setBoundaryFilter(b)}
                 >
-                  ${toolBoundaryLabel(b)} (${boundaryCounts[b]})
+                  ${toolBoundaryLabel(b)} (${boundaryCounts.get(b) ?? 0})
                 </button>
               `)}
             </div>

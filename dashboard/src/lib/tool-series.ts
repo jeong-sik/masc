@@ -48,22 +48,27 @@ function count(n: unknown): n is number {
   return typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
 }
 
-function validCounts(c: unknown): c is ToolCallCounts {
+export function validToolCounts(c: unknown): c is ToolCallCounts {
   return isJsonRecord(c) && count(c.call_count) && count(c.deferred_count) && count(c.failure_count)
     && c.failure_count <= c.call_count - c.deferred_count
 }
 
 export function toolFailurePercent(c: ToolCallCounts): number | null {
   const settled = c.call_count - c.deferred_count
-  return settled > 0 && validCounts(c) ? (c.failure_count / settled) * 100 : null
+  return settled > 0 && validToolCounts(c) ? (c.failure_count / settled) * 100 : null
 }
 
 function duration(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0
 }
 
+/** Counts every invocation. Only measured calls contribute to the percentile. */
+export function validToolLatency(calls: number, measured: unknown, p95: unknown): boolean {
+  return count(measured) && measured <= calls && (measured === 0 ? p95 === null : duration(p95))
+}
+
 export function validToolStat(s: unknown): s is ToolMetricStat {
-  if (!isJsonRecord(s) || !validCounts(s)) return false
+  if (!isJsonRecord(s) || !validToolCounts(s)) return false
   const { failure_classes: fc, p50_ms: p50, p95_ms: p95, max_ms: peak, total_ms: total } = s
   if (!isJsonRecord(fc) || !duration(total)) return false
   let left = s.failure_count
@@ -97,7 +102,7 @@ export function matchesToolSeries(
   const width = request.bucketSeconds
   let start = Math.floor((Math.floor(w.since) + offset) / width) * width - offset
   for (const b of buckets) {
-    if (!isJsonRecord(b) || b.start !== start || start >= w.until || !validCounts(b)) return false
+    if (!isJsonRecord(b) || b.start !== start || start >= w.until || !validToolCounts(b)) return false
     calls -= b.call_count
     pending -= b.deferred_count
     failed -= b.failure_count

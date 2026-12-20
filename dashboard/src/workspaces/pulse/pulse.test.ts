@@ -596,11 +596,23 @@ describe('Pulse Workspace — Model & Formatters', () => {
     expect(formatObserved(formatMilliCandle(null))).toBe('없음')
   })
 
-  it('uses zero raw hex colors and zero off-grid px spacing literals in pulse.css', () => {
-    const cssPath = resolve(process.cwd(), 'src/workspaces/pulse/pulse.css')
-    const css = readFileSync(cssPath, 'utf8')
-    expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
-    expect(css).not.toMatch(/\b(?:padding|margin|gap):\s*[^;]*\b(?:1|2|3|5|6|10)px\b/)
+  it('uses zero raw hex colors and zero off-grid px spacing literals in pulse.css and pulse-ux.css', () => {
+    for (const file of ['pulse.css', 'pulse-ux.css']) {
+      const cssPath = resolve(process.cwd(), 'src/workspaces/pulse', file)
+      const css = readFileSync(cssPath, 'utf8')
+      expect(css, file).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
+      expect(css, file).not.toMatch(/\b(?:padding|margin|gap):\s*[^;]*\b(?:1|2|3|5|6|10)px\b/)
+    }
+    const uxCss = readFileSync(resolve(process.cwd(), 'src/workspaces/pulse/pulse-ux.css'), 'utf8')
+    expect(uxCss).toContain(':where(:root:has(.ap-shell[data-mobile="true"]))')
+    expect(uxCss).toContain('min-height: var(--mobile-touch-target-min)')
+    expect(uxCss).toContain('touch-action: manipulation')
+    expect(uxCss).toContain('.pulse-keeper-tile')
+    expect(uxCss).toContain('.pulse-raw-diag-summary')
+    // shell.css already gives .pulse-pill-button a 44px ::after hit area;
+    // avoid overriding the visual pill box height here.
+    const uxCssNoComments = uxCss.replace(/\/\*[\s\S]*?\*\//g, '')
+    expect(uxCssNoComments).not.toMatch(/\.pulse-pill-button[^{]*\{[^}]*min-height/)
   })
 })
 
@@ -2335,5 +2347,173 @@ describe('PulseWorkspace DOM Integration', () => {
     await loadPulseBundle('manual')
     const afterFailure = readPulseBundle()
     expect(afterFailure.board).toMatchObject({ kind: 'value', stale: true, refreshError: { status: 503 } })
+  })
+
+  it('shows the attention summary bar only when items wait, jumps to the queue, and folds raw diagnostics with formatted timestamps', async () => {
+    const nowSec = Math.floor(Date.now() / 1000)
+    const lastFailureUnix = nowSec - 180
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const json = (data: unknown) =>
+        new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (url.startsWith('/graphql') && url.includes('PulseDataShellQuery')) {
+        return json({
+          data: {
+            dashboardShell: {
+              generatedAt: '2026-12-07T00:00:00Z',
+              status: { project: 'masc', version: '0.12.0' },
+              counts: { agents: 0, tasks: 0, tasksDone24h: 0, keepers: 1, configuredKeepers: 1, totalRuntimes: 1 },
+              scorecard24h: {
+                tasksDone24h: 0,
+                tasksAwaitingVerification: 0,
+                tasksInProgress: 0,
+                unansweredRejections: 0,
+                oldestUnansweredRejectionAt: null,
+                turns24h: 0,
+                verificationsPassed24h: 0,
+                verificationsRejected24h: 0,
+                goalsCompleted24h: 0,
+              },
+              groups: [],
+            },
+          },
+        })
+      }
+      if (isKeepersRosterGqlUrl(url)) {
+        return json(makeKeepersRosterGqlEnvelope({
+          keepers: [
+            {
+              name: 'failing-alpha',
+              status: 'running',
+              phase: 'running',
+              health: 'failing',
+              attention: { state: 'blocked', summary: 'Quota reached' },
+              paused: false,
+              keepalive_running: true,
+              runtime_id: 'openai',
+              runtime_blocker_summary: 'Quota reached',
+              runtime_blocker_signature: 'sig-quota-429',
+              runtime_blocker_class: 'provider_runtime_error',
+              next_action: 'switch_provider',
+              runtime_lane_observation: {
+                evidence: {
+                  failures: [
+                    {
+                      runtime_id: 'openai',
+                      attempt: 1,
+                      dispatch: 'dispatched',
+                      failure: { cause: { kind: 'provider_rate_limited', provider: 'openai', detail: 'HTTP 429 retry-after 60' } },
+                      summary: 'Provider rate limit hit',
+                    },
+                  ],
+                  terminal: { kind: 'not_observed' },
+                },
+              },
+              last_failure: { cause: 'provider', at_unix: lastFailureUnix },
+            },
+          ],
+        }))
+      }
+      return json({ keepers: [], pending: [], asks: [], tree: [], posts: [], data: {}, points: [] })
+    }))
+
+    const onNavigate = vi.fn()
+    const onInspect = vi.fn()
+    const view = render(html`<${PulseWorkspace} subroute="" onNavigate=${onNavigate} onInspect=${onInspect} />`)
+
+    await waitFor(() => {
+      expect(view.getByTestId('pulse-attn-summary')).toBeTruthy()
+      expect(view.getByTestId('pulse-attn-summary').textContent).toContain('조치 필요 항목 1건이 대기 중입니다.')
+    })
+
+    const summary = view.getByTestId('pulse-attn-summary')
+    expect(summary.textContent).toContain('긴급 1건')
+
+    const queueCard = view.container.querySelector<HTMLElement>('#pulse-attention-queue')!
+    const scrollSpy = vi.fn()
+    queueCard.scrollIntoView = scrollSpy
+    fireEvent.click(view.getByRole('button', { name: '주의할 일 보기' }))
+    expect(scrollSpy).toHaveBeenCalledTimes(1)
+    expect(document.activeElement).toBe(queueCard)
+
+    const summaryButtons = summary.querySelectorAll('button')
+    fireEvent.click(summaryButtons[1]!)
+    expect(onNavigate).toHaveBeenCalledWith(ROUTE.workInbox)
+
+    fireEvent.click(view.getAllByRole('button', { name: '미리보기' })[0]!)
+    const inspectArg = onInspect.mock.calls[0]![0] as { render: () => unknown }
+    const detail = render(html`<div>${inspectArg.render()}</div>`)
+    const rawDiag = detail.getByTestId('pulse-raw-diagnostics')
+    expect(rawDiag.tagName).toBe('DETAILS')
+    expect(rawDiag.hasAttribute('open')).toBe(false)
+    expect(rawDiag.textContent).toContain('sig-quota-429')
+    expect(rawDiag.textContent).toContain('kind:provider_rate_limited')
+    expect(rawDiag.textContent).toContain('provider:openai')
+    expect(rawDiag.textContent).toContain('HTTP 429 retry-after 60')
+
+    const primaryText = detail.container.textContent?.replace(rawDiag.textContent ?? '', '') ?? ''
+    expect(primaryText).toContain('Quota reached')
+    expect(primaryText).toContain('switch_provider')
+    expect(primaryText).not.toContain(`(@${lastFailureUnix})`)
+    expect(primaryText).not.toContain('kind:provider_rate_limited')
+    expect(primaryText).not.toContain('sig-quota-429')
+    const timeEl = detail.container.querySelector(`[title*="@${lastFailureUnix}"]`)
+    expect(timeEl).not.toBeNull()
+    expect(timeEl!.textContent).toMatch(/분 전|초 전/)
+    detail.unmount()
+  })
+
+  it('hides the attention summary bar when zero attention items are pending', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const json = (data: unknown) =>
+        new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (url.startsWith('/graphql') && url.includes('PulseDataShellQuery')) {
+        return json({
+          data: {
+            dashboardShell: {
+              generatedAt: '2026-12-07T00:00:00Z',
+              status: { project: 'masc', version: '0.12.0' },
+              counts: { agents: 0, tasks: 0, tasksDone24h: 0, keepers: 1, configuredKeepers: 1, totalRuntimes: 1 },
+              scorecard24h: {
+                tasksDone24h: 0,
+                tasksAwaitingVerification: 0,
+                tasksInProgress: 0,
+                unansweredRejections: 0,
+                oldestUnansweredRejectionAt: null,
+                turns24h: 0,
+                verificationsPassed24h: 0,
+                verificationsRejected24h: 0,
+                goalsCompleted24h: 0,
+              },
+              groups: [],
+            },
+          },
+        })
+      }
+      if (isKeepersRosterGqlUrl(url)) {
+        return json(makeKeepersRosterGqlEnvelope({
+          keepers: [
+            {
+              name: 'healthy-alpha',
+              status: 'running',
+              phase: 'idle',
+              health: 'healthy',
+              attention: { state: 'clear' },
+              paused: false,
+              keepalive_running: true,
+              runtime_id: 'openai',
+            },
+          ],
+        }))
+      }
+      return json({ keepers: [], pending: [], asks: [], tree: [], posts: [], data: {}, points: [] })
+    }))
+
+    const view = render(html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    await waitFor(() => {
+      expect(view.getByTestId('pulse-attn-empty')).toBeTruthy()
+    })
+    expect(view.queryByTestId('pulse-attn-summary')).toBeNull()
   })
 })

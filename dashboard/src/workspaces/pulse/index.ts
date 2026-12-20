@@ -16,6 +16,7 @@ import { keeperGroupLabel } from '../../lib/keeper-group'
 import { html } from '../../lib/html'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { goalPhaseSemanticTone, parseCanonicalGoalPhase } from '../../lib/goal-phase-tone'
+import { formatRelativeTime, formatTimestampKo, unixSecondsToDate } from '../../lib/format-time'
 import { contextSeverityTone } from '../../api/keeper-diagnostics'
 import { formatObserved, resourceCache, type Observed } from '../../core/resource-cache'
 import { followReads } from '../../core/observer-notice'
@@ -106,6 +107,7 @@ import type {
   PulseKpiCard,
 } from './types'
 import './pulse.css'
+import './pulse-ux.css'
 import { ROUTE, entityPath, keeperPath } from '../../routes/paths'
 
 const KPI_ICONS: Record<PulseKpiCard['id'], ShellIconName> = {
@@ -143,6 +145,16 @@ function isPulseKeeperRow(v: unknown): v is PulseKeeperRow {
   return typeof v === 'object' && v !== null && typeof (v as { name?: unknown }).name === 'string'
 }
 
+function formatLastFailureTime(atUnix: number): { readonly label: string; readonly title: string } {
+  if (!Number.isFinite(atUnix)) {
+    return { label: '시각 미확인', title: String(atUnix) }
+  }
+  return {
+    label: `${formatRelativeTime(atUnix)} · ${formatTimestampKo(atUnix)}`,
+    title: `${unixSecondsToDate(atUnix).toISOString()} (@${atUnix})`,
+  }
+}
+
 function renderPulseKeeperErrorDetail(row: PulseKeeperRow) {
   const laneFailures = row.runtime_lane_failures ?? []
   const hasBlocker = row.runtime_blocker_summary != null
@@ -150,7 +162,21 @@ function renderPulseKeeperErrorDetail(row: PulseKeeperRow) {
   const hasIssue = row.directory_issue != null
   const hasLane = laneFailures.length > 0
   const hasLast = row.last_failure != null
-  const hasAny = hasBlocker || hasPathRest || hasIssue || hasLane || hasLast
+  const hasAction = (row.operator_disposition && row.operator_disposition !== 'pass') || row.next_action != null
+  const hasAny = hasBlocker || hasPathRest || hasIssue || hasLane || hasLast || hasAction
+  const hasRawDiag =
+    row.runtime_blocker_signature != null
+    || row.runtime_blocker_class != null
+    || laneFailures.some((f) =>
+      f.failure_kind != null
+      || f.provider != null
+      || f.network_kind != null
+      || f.failure_detail != null
+      || f.fault_kind != null
+      || f.dispatch != null)
+  const lastFailureTime = row.last_failure?.at_unix != null
+    ? formatLastFailureTime(row.last_failure.at_unix)
+    : null
   return html`
     <div className="pulse-keeper-error">
       <div className="pulse-kv-grid">
@@ -177,8 +203,14 @@ function renderPulseKeeperErrorDetail(row: PulseKeeperRow) {
             ${row.runtime_blocker_summary && html`
               <div className="pulse-keeper-error-row">
                 <strong>차단 사유</strong>: ${row.runtime_blocker_summary}
-                ${row.runtime_blocker_signature ? html` <span className="mono">(${row.runtime_blocker_signature})</span>` : null}
-                ${row.runtime_blocker_class ? html` <span className="mono">[${row.runtime_blocker_class}]</span>` : null}
+              </div>
+            `}
+            ${hasAction && html`
+              <div className="pulse-keeper-error-row pulse-keeper-error-next">
+                ${(row.operator_disposition && row.operator_disposition !== 'pass')
+                  ? html`<span><strong>조치</strong>: ${row.operator_disposition}${row.operator_disposition_reason ? ` (${row.operator_disposition_reason})` : ''}</span>`
+                  : null}
+                ${row.next_action ? html`<span><strong>다음 단계</strong>: ${row.next_action}</span>` : null}
               </div>
             `}
             ${row.runtime_path_rest && html`
@@ -194,7 +226,9 @@ function renderPulseKeeperErrorDetail(row: PulseKeeperRow) {
             ${row.last_failure && html`
               <div className="pulse-keeper-error-row">
                 <strong>최근 실패</strong>: ${row.last_failure.cause}
-                ${row.last_failure.at_unix != null ? html` <span className="mono">(@${row.last_failure.at_unix})</span>` : null}
+                ${lastFailureTime !== null
+                  ? html` <span title=${lastFailureTime.title}>(${lastFailureTime.label})</span>`
+                  : null}
               </div>
             `}
             ${hasLane && html`
@@ -204,34 +238,48 @@ function renderPulseKeeperErrorDetail(row: PulseKeeperRow) {
                   ${laneFailures.map((f, idx) => html`
                     <div className="pulse-keeper-lane" key=${`${f.runtime_id ?? 'lane'}:${f.attempt ?? idx}:${f.summary}`}>
                       <div>
-                        <span className="mono">${f.runtime_id ?? 'lane'}${f.fault_kind ? `[${f.fault_kind}]` : ''}${f.dispatch ? ` · ${f.dispatch}` : ''}${f.attempt != null ? ` · attempt ${f.attempt}` : ''}</span>
+                        <span className="mono">${f.runtime_id ?? 'lane'}${f.attempt != null ? ` · attempt ${f.attempt}` : ''}</span>
                       </div>
                       <div>${f.summary}</div>
-                      ${f.failure_kind || f.failure_detail || f.provider || f.network_kind
-                        ? html`
-                          <div className="pulse-keeper-lane-meta">
-                            ${f.failure_kind ? html`<span>kind:${f.failure_kind}</span>` : null}
-                            ${f.provider ? html`<span>provider:${f.provider}</span>` : null}
-                            ${f.network_kind ? html`<span>network:${f.network_kind}</span>` : null}
-                            ${f.failure_detail ? html`<span className="mono">${f.failure_detail}</span>` : null}
-                          </div>
-                        `
-                        : null}
                     </div>
                   `)}
                 </div>
               </div>
             `}
-            ${(row.operator_disposition && row.operator_disposition !== 'pass') || row.next_action
-              ? html`
-                <div className="pulse-keeper-error-row">
-                  ${(row.operator_disposition && row.operator_disposition !== 'pass')
-                    ? html`<span><strong>조치</strong>: ${row.operator_disposition}${row.operator_disposition_reason ? ` (${row.operator_disposition_reason})` : ''}</span>`
-                    : null}
-                  ${row.next_action ? html`<span><strong>다음 단계</strong>: ${row.next_action}</span>` : null}
+            ${hasRawDiag && html`
+              <details className="pulse-raw-diag" data-testid="pulse-raw-diagnostics">
+                <summary className="pulse-raw-diag-summary">원시 진단 보기</summary>
+                <div className="pulse-raw-diag-body">
+                  ${row.runtime_blocker_signature != null && html`
+                    <div className="pulse-raw-diag-row mono">signature: ${row.runtime_blocker_signature}</div>
+                  `}
+                  ${row.runtime_blocker_class != null && html`
+                    <div className="pulse-raw-diag-row mono">class: ${row.runtime_blocker_class}</div>
+                  `}
+                  ${laneFailures.map((f, idx) => {
+                    const hasLaneMeta =
+                      f.failure_kind != null
+                      || f.provider != null
+                      || f.network_kind != null
+                      || f.failure_detail != null
+                      || f.fault_kind != null
+                      || f.dispatch != null
+                    if (!hasLaneMeta) return null
+                    return html`
+                      <div className="pulse-raw-diag-row mono" key=${`raw-${f.runtime_id ?? 'lane'}:${f.attempt ?? idx}:${f.summary}`}>
+                        <span>${f.runtime_id ?? 'lane'}${f.attempt != null ? ` · attempt ${f.attempt}` : ''}</span>
+                        ${f.fault_kind ? html`<span>fault:${f.fault_kind}</span>` : null}
+                        ${f.dispatch ? html`<span>dispatch:${f.dispatch}</span>` : null}
+                        ${f.failure_kind ? html`<span>kind:${f.failure_kind}</span>` : null}
+                        ${f.provider ? html`<span>provider:${f.provider}</span>` : null}
+                        ${f.network_kind ? html`<span>network:${f.network_kind}</span>` : null}
+                        ${f.failure_detail ? html`<span>${f.failure_detail}</span>` : null}
+                      </div>
+                    `
+                  })}
                 </div>
-              `
-              : null}
+              </details>
+            `}
           </div>
         `
         : html`<div className="pulse-empty">표시할 오류 상세 없음 (summary/signature/lane/last_failure 모두 없음)</div>`}
@@ -275,6 +323,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   const [attentionExpanded, setAttentionExpanded] = useState(false)
   const [openCauses, setOpenCauses] = useState<ReadonlySet<string>>(() => new Set())
   const mountedRef = useRef(true)
+  const attentionCardRef = useRef<HTMLElement>(null)
 
   useEffect(() => {
     mountedRef.current = true
@@ -607,7 +656,18 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
 
   // A row that reports a state and asks nobody for a decision does not turn
   // the pill to a warning on its own.
+  const attentionCriticalCount = attentionItems.filter((item) => item.severity === 'critical').length
   const attentionAsksSomeone = attentionItems.some((item) => item.severity !== 'info')
+  const attentionSummaryTone: 'bad' | 'warn' | 'info' =
+    attentionCriticalCount > 0 ? 'bad' : attentionAsksSomeone ? 'warn' : 'info'
+  const jumpToAttention = useCallback(() => {
+    const el = attentionCardRef.current
+    if (!el) return
+    if (typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+    el.focus({ preventScroll: true })
+  }, [])
   const attentionPillTone: 'bad' | 'warn' | 'info' | 'ok' =
     attentionErrors.length > 0
       ? 'bad'
@@ -680,6 +740,41 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
       </section>
 
       <${PulseQuotasLine} operator=${quotasOperator} onNavigate=${props.onNavigate} />
+
+      ${attentionItems.length > 0 && html`
+        <section
+          className="pulse-attn-summary"
+          data-tone=${attentionSummaryTone}
+          data-testid="pulse-attn-summary"
+          role="region"
+          aria-label="조치 필요 요약"
+        >
+          <div className="pulse-attn-summary-main">
+            <span className="pulse-pill" data-tone=${attentionSummaryTone}>
+              ${attentionCriticalCount > 0 ? `긴급 ${attentionCriticalCount}건` : attentionAsksSomeone ? '주의' : '안내'}
+            </span>
+            <span className="pulse-attn-summary-text">
+              조치 필요 항목 ${attentionItems.length}건이 대기 중입니다.
+            </span>
+          </div>
+          <div className="pulse-attn-summary-actions">
+            <button
+              type="button"
+              className="btn-ghost btn-compact"
+              onClick=${jumpToAttention}
+            >
+              주의할 일 보기
+            </button>
+            <button
+              type="button"
+              className="btn-ghost btn-compact"
+              onClick=${() => props.onNavigate(ROUTE.workInbox)}
+            >
+              Inbox →
+            </button>
+          </div>
+        </section>
+      `}
 
       <div className="pulse-grid">
         <div className="pulse-col">
@@ -915,7 +1010,13 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
 
         <div className="pulse-col">
           <!-- Attention Queue Card -->
-          <section className="pulse-card" aria-label="주의할 일">
+          <section
+            ref=${attentionCardRef}
+            id="pulse-attention-queue"
+            tabIndex=${-1}
+            className="pulse-card pulse-attn-target"
+            aria-label="주의할 일"
+          >
             <div className="pulse-card-head">
               <div className="pulse-card-title-group">
                 <h2>주의할 일</h2>

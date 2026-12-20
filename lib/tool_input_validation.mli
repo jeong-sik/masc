@@ -94,8 +94,9 @@ val validate :
   unit ->
   (Yojson.Safe.t, rejection) result
 
-(** The failed tool result a rejection is reported as. *)
-val rejection_result : rejection -> Tool_result.result
+(** Render a rejection at the pre-execution boundary. [start_time]
+    begins the validation whose cost this result reports. *)
+val rejection_result : start_time:Tool_timing.started -> rejection -> Tool_result.result
 
 (** {!validate} with the rejection already rendered by {!rejection_result}. *)
 val validate_args :

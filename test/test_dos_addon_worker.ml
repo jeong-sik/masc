@@ -231,6 +231,15 @@ let test_stdio_controller () =
                 "masc_dos_pass" (`Assoc ["to", `String "next"]) in
               check bool "admitted handoff succeeds" false (passed.is_error = Some true);
               check bool "recipient owns controller" true (snapshot () = `String "next");
+              let invalid = call ~controller:(admission ~release:C.Keeper_stopped (Some "next"))
+                "masc_dos_step" (`Assoc ["steps", `Int 0]) in
+              check bool "the worker refused input before starting the step" true
+                (Lane_addon_tool_result.failure invalid =
+                   (Tool_result.Policy_rejection, Tool_result.Proven_pre_effect));
+              check bool "rejected arguments" true
+                (invalid.is_error = Some true && member "reason" invalid = `String "invalid_args");
+              check bool "validation runs before controller release" true
+                (snapshot () = `String "next");
               let recovered = call ~controller:(admission ~release:C.Keeper_stopped (Some "next"))
                 "masc_dos_step" step_args in
               check bool "host can release departed holder and move" false (recovered.is_error = Some true);

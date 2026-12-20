@@ -91,19 +91,21 @@ let validate ?internal_name ?schema ~name ~args () =
 ;;
 
 let validate_args ?internal_name ?schema ~name ~args () =
+  let start_time = Tool_timing.start () in
   match validate ?internal_name ?schema ~name ~args () with
   | Ok prepared_args -> Ok prepared_args
-  | Error rejection -> Error (rejection_result rejection)
+  | Error rejection -> Error (rejection_result ~start_time rejection)
 ;;
 
 let validation_action ~schema ~name ~args : Tool_dispatch.pre_hook_action =
+  let start_time = Tool_timing.start () in
   let contract, schema = match schema with
     | Tool_dispatch.Host_schema selected -> Host_tool, selected
     | Tool_dispatch.External_schema selected -> External_export, Some selected in
   match validate_with_contract ~contract ~schema ~name ~args () with
   | Ok prepared_args when Yojson.Safe.equal prepared_args args -> Tool_dispatch.Pass
   | Ok prepared_args -> Tool_dispatch.Proceed prepared_args
-  | Error rejection -> Tool_dispatch.Reject (rejection_result rejection)
+  | Error rejection -> Tool_dispatch.Reject (rejection_result ~start_time rejection)
 ;;
 
 let register_pre_hook () =

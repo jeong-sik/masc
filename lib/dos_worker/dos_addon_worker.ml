@@ -301,9 +301,10 @@ let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
         match Option.bind (Controller.dos_tool_of_name call.tool) (fun tool ->
           Option.map (fun schema -> tool, schema) (List.assoc_opt tool schemas)) with
         | Some found -> Ok found | None -> Error "Unknown exported machine tool" in
+      let validation = Tool_timing.start () in
       match Tool_input_contract.check_arguments ~contract:Tool_input_contract.Host_tool ~schema:(Some schema.input_schema)
         ~name:schema.name ~args:call.arguments with
-      | Error error -> Ok (response (Tool_input_contract.rejection_result error))
+      | Error error -> Ok (response (Tool_input_contract.rejection_result ~start_time:validation error))
       | Ok (arguments, _) ->
           events := [];
           let start_time = Tool_timing.start () in

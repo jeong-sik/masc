@@ -51,6 +51,41 @@ let test_wiki () =
       ~config ~meta ~publication_recovery
       ~ctx_snapshot:(Keeper_context_runtime.create ~eio:false ~system_prompt:"test")
       ~keeper_turn_id:(fun () -> None) () in
+  let rejected : Tool_result.result =
+    Tool_result.Failed
+      { effect_disposition = Tool_result.Proven_pre_effect
+      ; tool_name = tool
+      ; class_ = Tool_result.Policy_rejection
+      ; message = "rejected"
+      ; data_source = Tool_result.Explicit_data (`Assoc ["rejected", `Bool true])
+      ; metadata = None
+      ; duration_ms = 12.75
+      }
+  in
+  let reject_input =
+    Keeper_tools_agent_core_handler.make_keeper_tool_handler ~principal:None
+      ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
+      ~name:tool ~input_schema:descriptor.input_schema ~config ~meta ~publication_recovery
+      ~ctx_snapshot:(Keeper_context_runtime.create ~eio:false ~system_prompt:"test")
+      ~prepare_input:(fun _ -> Error rejected)
+      ~keeper_turn_id:(fun () -> None) ()
+  in
+  let before = Sse.current_id () in
+  let failure = reject_input (`Assoc []) in
+  check (float 0.) "producer sample" 12.75 (Tool_result.duration_ms failure);
+  check int "no tool invocation" 0 !calls;
+  check bool "validation observer" true (!decisions = [Dispatch_outcome.Handled, Some failure]);
+  let reported =
+    Sse.get_events_after_for_test before
+    |> List.filter_map (fun (delivery : Sse.delivery) ->
+      let open Yojson.Safe.Util in
+      match delivery.payload with
+      | `Assoc _ as json when member "type" json = `String "keeper_tool_call"
+                              && member "tool_name" json = `String tool ->
+        Some (member "duration_ms" json |> to_int)
+      | _ -> None)
+  in
+  check (list int) "validation event uses the measured interval" [12] reported;
   List.iter (fun refused ->
     reject := refused;
     decisions := [];

@@ -1488,6 +1488,135 @@ let test_zero_byte_database_reads_as_empty () =
   check bool "the blob decoder reads nothing" true (C.decode_live_blob_references_json path = Ok None)
 ;;
 
+let pragma_int path sql =
+  let db = Sqlite3.db_open ~mode:`READONLY path in
+  Fun.protect
+    ~finally:(fun () -> ignore (Sqlite3.db_close db : bool))
+    (fun () ->
+       let stmt = Sqlite3.prepare db sql in
+       Fun.protect
+         ~finally:(fun () -> ignore (Sqlite3.finalize stmt : Sqlite3.Rc.t))
+         (fun () ->
+            match Sqlite3.step stmt with
+            | Sqlite3.Rc.ROW -> Sqlite3.column_int stmt 0
+            | _ -> fail (Printf.sprintf "expected row from %s" sql)))
+;;
+
+let pragma_text path sql =
+  let db = Sqlite3.db_open ~mode:`READONLY path in
+  Fun.protect
+    ~finally:(fun () -> ignore (Sqlite3.db_close db : bool))
+    (fun () ->
+       let stmt = Sqlite3.prepare db sql in
+       Fun.protect
+         ~finally:(fun () -> ignore (Sqlite3.finalize stmt : Sqlite3.Rc.t))
+         (fun () ->
+            match Sqlite3.step stmt with
+            | Sqlite3.Rc.ROW -> Sqlite3.column_text stmt 0
+            | _ -> fail (Printf.sprintf "expected row from %s" sql)))
+;;
+
+let test_compaction_auto_vacuum_and_maintain () =
+  with_pool
+  @@ fun () ->
+  with_keepers_dir
+  @@ fun keepers_dir ->
+  let missing_id = "missing-maintain" in
+  ok_compaction (C.maintain ~keepers_dir ~keeper_id:missing_id ());
+  check bool "maintain never creates a missing compaction DB" false
+    (Sys.file_exists (C.db_path ~keepers_dir ~keeper_id:missing_id));
+  let is_invalid_maintain = function
+    | Error (C.Sqlite_error { operation = "maintain"; _ }) -> true
+    | Ok () | Error _ -> false
+  in
+  check bool "maintain rejects vacuum_pages = 0" true
+    (is_invalid_maintain (C.maintain ~keepers_dir ~keeper_id:missing_id ~vacuum_pages:0 ()));
+  check bool "maintain rejects negative vacuum_pages" true
+    (is_invalid_maintain (C.maintain ~keepers_dir ~keeper_id:missing_id ~vacuum_pages:(-5) ()));
+  let zero_id = "zero-maintain" in
+  let zero_path = C.db_path ~keepers_dir ~keeper_id:zero_id in
+  Out_channel.with_open_bin zero_path (fun _ -> ());
+  ok_compaction (C.maintain ~keepers_dir ~keeper_id:zero_id ());
+  check int "zero-byte DB stays empty after maintain" 0 (Unix.stat zero_path).Unix.st_size;
+  let keeper_id = "vacuum-keeper" in
+  let t1 = agent_core_turn ~turn:"v#1" ~prompt:"first question" ~tool:"read" ~answer:"first reply" () in
+  let t2 = agent_core_turn ~turn:"v#2" ~prompt:"second question" ~answer:"second reply" () in
+  let t1_atoms = Array.length (A.atoms_of_messages t1) in
+  let ep1 = committed (compact ~keepers_dir ~keeper_id ~prefix:t1_atoms t1) in
+  check int "first epoch committed" 1 ep1.epoch_id;
+  let history = t1 @ t2 in
+  let total_atoms = Array.length (A.atoms_of_messages history) in
+  let ep2 = committed (compact ~keepers_dir ~keeper_id ~prefix:total_atoms history) in
+  check int "second epoch committed" 2 ep2.epoch_id;
+  let db_file = C.db_path ~keepers_dir ~keeper_id in
+  check int "new compaction DB enables PRAGMA auto_vacuum = INCREMENTAL (2)" 2
+    (pragma_int db_file "PRAGMA auto_vacuum;");
+  check int "new compaction DB records user_version = 1" 1
+    (pragma_int db_file "PRAGMA user_version;");
+  check string "new compaction DB uses WAL journal_mode" "wal"
+    (String.lowercase_ascii (pragma_text db_file "PRAGMA journal_mode;"));
+  let atoms_before = archived_atoms ~keepers_dir ~keeper_id in
+  let stats_before = ok_compaction (C.inspect_stats ~keepers_dir ~keeper_id) in
+  exec_all
+    db_file
+    [ "CREATE TABLE scratch_pad (payload BLOB);"
+    ; "WITH RECURSIVE cnt(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM cnt WHERE x<100) \
+       INSERT INTO scratch_pad SELECT zeroblob(4096) FROM cnt;"
+    ; "DELETE FROM scratch_pad;"
+    ];
+  let freelist_before = pragma_int db_file "PRAGMA freelist_count;" in
+  check bool "scratch delete created more than 64 freelist pages" true (freelist_before > 64);
+  ok_compaction (C.maintain ~keepers_dir ~keeper_id ~vacuum_pages:64 ());
+  let freelist_after = pragma_int db_file "PRAGMA freelist_count;" in
+  check bool "maintain reclaimed at least 64 freelist pages" true
+    (freelist_after <= freelist_before - 64);
+  ok_compaction (C.maintain ~keepers_dir ~keeper_id ());
+  let stats_after = ok_compaction (C.inspect_stats ~keepers_dir ~keeper_id) in
+  check int "maintain preserves epoch_count" stats_before.epoch_count stats_after.epoch_count;
+  check int "maintain preserves archived_atom_count"
+    stats_before.archived_atom_count
+    stats_after.archived_atom_count;
+  let anchor_json_opt = Option.map (fun a -> Yojson.Safe.to_string (C.anchor_to_json a)) in
+  check (option string) "maintain preserves latest_anchor"
+    (anchor_json_opt (Some ep2))
+    (anchor_json_opt stats_after.latest_anchor);
+  let atoms_after = archived_atoms ~keepers_dir ~keeper_id in
+  check bool "maintain preserves every archived atom verbatim" true
+    (List.equal
+       (fun (e1, n1, r1) (e2, n2, r2) -> e1 = e2 && A.equal_name n1 n2 && String.equal r1 r2)
+       atoms_before
+       atoms_after);
+  let legacy_id = "legacy-auto-vac" in
+  let legacy_path = C.db_path ~keepers_dir ~keeper_id:legacy_id in
+  exec_all
+    legacy_path
+    [ "PRAGMA journal_mode=WAL;"
+    ; "CREATE TABLE compaction_epochs (epoch_id INTEGER PRIMARY KEY, \
+       frame TEXT NOT NULL CHECK (frame IN ('message_history', 'canonical_turns')), \
+       anchor_json TEXT NOT NULL, trigger_json TEXT NOT NULL, previous_epoch_id INTEGER);"
+    ; "CREATE TABLE archived_atoms (epoch_id INTEGER NOT NULL, sequence_ord INTEGER NOT NULL, \
+       atom_json TEXT NOT NULL, messages_json TEXT NOT NULL, \
+       PRIMARY KEY (epoch_id, sequence_ord), \
+       FOREIGN KEY(epoch_id) REFERENCES compaction_epochs(epoch_id));"
+    ; "PRAGMA user_version=1;"
+    ];
+  check int "legacy DB has auto_vacuum = NONE (0)" 0
+    (pragma_int legacy_path "PRAGMA auto_vacuum;");
+  ok_compaction (C.maintain ~keepers_dir ~keeper_id:legacy_id ());
+  let old_id = "old-schema-maintain" in
+  exec_all
+    (C.db_path ~keepers_dir ~keeper_id:old_id)
+    [ "CREATE TABLE compaction_epochs (epoch_id INTEGER PRIMARY KEY, \
+       covers_through_turn TEXT NOT NULL, anchor_json TEXT NOT NULL, \
+       trigger_json TEXT NOT NULL, evicted_turn_ids_json TEXT NOT NULL, \
+       previous_epoch_id INTEGER);"
+    ];
+  check bool "maintain refuses pre-hard-cut schema" true
+    (match C.maintain ~keepers_dir ~keeper_id:old_id () with
+     | Error (C.Schema_not_current { found = 0L; _ }) -> true
+     | Ok () | Error _ -> false)
+;;
+
 let test_stores_written_before_the_hard_cut_are_refused () =
   with_pool
   @@ fun () ->
@@ -2609,6 +2738,8 @@ let () =
         ; test_case "per-keeper token is redacted under config/keepers" `Quick
             test_per_keeper_token_is_redacted_under_config_keepers
         ; test_case "zero-byte database reads as empty" `Quick test_zero_byte_database_reads_as_empty
+        ; test_case "compaction DB enables auto_vacuum and maintain preserves memory" `Quick
+            test_compaction_auto_vacuum_and_maintain
         ; test_case "stores written before the hard cut are refused" `Quick
             test_stores_written_before_the_hard_cut_are_refused
         ] )

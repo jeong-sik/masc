@@ -721,6 +721,14 @@ let read_user_version db =
     else Error (sqlite_err db "read_user_version" rc))
 ;;
 
+let read_auto_vacuum db =
+  with_stmt db "read_auto_vacuum" "PRAGMA auto_vacuum" (fun stmt ->
+    let rc = Sqlite3.step stmt in
+    if rc = Sqlite3.Rc.ROW
+    then Ok (Sqlite3.column_int64 stmt 0)
+    else Error (sqlite_err db "read_auto_vacuum" rc))
+;;
+
 (* [`Absent] when the file holds no compaction tables yet. *)
 let schema_state db ~path =
   let* present = table_exists db "compaction_epochs" in
@@ -786,9 +794,11 @@ let init_schema db ~path =
   match state with
   | `Current -> Ok ()
   | `Absent ->
-    (* journal_mode cannot change inside a transaction. The tables and the
-       version are written under one write lock, so a second process never
-       reads the tables at version 0. *)
+    (* auto_vacuum must be set before the first table is created so SQLite
+       persists INCREMENTAL (2) in the header, and journal_mode cannot change
+       inside a transaction. The tables and the version are written under one
+       write lock, so a second process never reads the tables at version 0. *)
+    let* () = exec_sql db "pragma_auto_vacuum" "PRAGMA auto_vacuum=INCREMENTAL;" in
     let* () =
       Sqlite_file.set_journal db sqlite_journal
       |> Result.map_error (fun error ->
@@ -841,6 +851,28 @@ let ensure_dir_result dir =
          })
 ;;
 
+let existing_db_present path =
+  match Unix.lstat path with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok false
+  | exception Unix.Unix_error (code, fn, arg) ->
+    Error
+      (Sqlite_error
+         { operation = "lstat"
+         ; detail = Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code)
+         })
+  | { Unix.st_size = 0; _ } ->
+    (match sqlite_companions_absent path with
+     | Ok true -> Ok false
+     | Ok false ->
+       Error
+         (Sqlite_error
+            { operation = "db_open"
+            ; detail = "empty compaction database with present sqlite companions"
+            })
+     | Error detail -> Error (Sqlite_error { operation = "lstat_companion"; detail }))
+  | _ -> Ok true
+;;
+
 (* [f] runs against a store at {!schema_version}. A read of a file with no
    compaction tables is [Ok None], like a missing file.
    A read opens through Sqlite_file.open_reader with the
@@ -853,26 +885,7 @@ let with_db ~create ~keepers_dir ~keeper_id f =
       then
         let* () = ensure_dir_result keepers_dir in
         Ok true
-      else (
-        match Unix.lstat path with
-        | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok false
-        | exception Unix.Unix_error (code, fn, arg) ->
-          Error
-            (Sqlite_error
-               { operation = "lstat"
-               ; detail = Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code)
-               })
-        | { Unix.st_size = 0; _ } ->
-          (match sqlite_companions_absent path with
-           | Ok true -> Ok false
-           | Ok false ->
-             Error
-               (Sqlite_error
-                  { operation = "db_open"
-                  ; detail = "empty compaction database with present sqlite companions"
-                  })
-           | Error detail -> Error (Sqlite_error { operation = "lstat_companion"; detail }))
-        | _ -> Ok true)
+      else existing_db_present path
     in
     let* open_now = should_open in
     if not open_now
@@ -1006,6 +1019,50 @@ let inspect_stats ~keepers_dir ~keeper_id =
       ; archived_atom_count = 0
       ; anchor_bytes = 0
       }
+;;
+
+let maintain ~keepers_dir ~keeper_id ?(vacuum_pages = 64) () =
+  if vacuum_pages <= 0
+  then
+    Error
+      (Sqlite_error
+         { operation = "maintain"
+         ; detail = Printf.sprintf "vacuum_pages must be positive (got %d)" vacuum_pages
+         })
+  else (
+    let path = db_path ~keepers_dir ~keeper_id in
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      let* open_now = existing_db_present path in
+      if not open_now
+      then Ok ()
+      else (
+        match Sqlite3.db_open ~mode:`NO_CREATE path with
+        | exception (Sqlite3.Error detail | Sqlite3.SqliteError detail) ->
+          Error (Sqlite_error { operation = "db_open"; detail })
+        | db ->
+          Fun.protect
+            ~finally:(fun () ->
+              try ignore (Sqlite3.db_close db : bool) with
+              | Sqlite3.Error _ | Sqlite3.SqliteError _ -> ())
+            (fun () ->
+               let* () = exec_sql db "pragma_busy" "PRAGMA busy_timeout=5000;" in
+               let* () = exec_sql db "pragma_sync" "PRAGMA synchronous=NORMAL;" in
+               let* state = schema_state db ~path in
+               match state with
+               | `Absent -> Ok ()
+               | `Current ->
+                 let* () = exec_sql db "pragma_optimize" "PRAGMA optimize;" in
+                 let* auto_vacuum = read_auto_vacuum db in
+                 let* () =
+                   if Int64.equal auto_vacuum 2L
+                   then
+                     exec_sql
+                       db
+                       "pragma_incremental_vacuum"
+                       (Printf.sprintf "PRAGMA incremental_vacuum(%d);" vacuum_pages)
+                   else Ok ()
+                 in
+                 exec_sql db "pragma_wal_checkpoint" "PRAGMA wal_checkpoint(PASSIVE);"))))
 ;;
 
 (* Stream-extract ONLY live blob/media references (plus any malformed refs so

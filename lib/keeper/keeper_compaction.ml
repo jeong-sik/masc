@@ -1046,6 +1046,7 @@ let maintain ~keepers_dir ~keeper_id ?(vacuum_pages = 64) () =
               | Sqlite3.Error _ | Sqlite3.SqliteError _ -> ())
             (fun () ->
                let* () = exec_sql db "pragma_busy" "PRAGMA busy_timeout=5000;" in
+               let* () = exec_sql db "pragma_sync" "PRAGMA synchronous=NORMAL;" in
                let* state = schema_state db ~path in
                match state with
                | `Absent -> Ok ()

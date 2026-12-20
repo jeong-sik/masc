@@ -1064,6 +1064,99 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
             | Eio.Cancel.Cancelled _ as e -> raise e
             | exn ->
               Log.Server.error "patch walk answer prune failed: %s"
+                (Printexc.to_string exn));
+           (* Its own try: compaction DB maintenance is best-effort and must
+              never stop task archival, walk pruning, or sibling keepers. *)
+           (try
+              let keepers_dir =
+                Config_dir_resolver.keepers_dir_for_base_path
+                  ~base_path:(Mcp_server.workspace_config state).base_path
+              in
+              let entries =
+                Domain_pool_ref.submit_io_or_inline
+                  ~name:__FUNCTION__
+                  (fun () ->
+                     match Unix.stat keepers_dir with
+                     | exception Unix.Unix_error (Unix.ENOENT, _, _) -> []
+                     | { Unix.st_kind = Unix.S_DIR; _ } ->
+                       let names = Sys.readdir keepers_dir in
+                       Array.sort String.compare names;
+                       Array.to_list names
+                       |> List.filter_map (fun entry ->
+                         if not (Filename.check_suffix entry Keeper_compaction.db_suffix)
+                         then None
+                         else (
+                           let keeper_id =
+                             Filename.chop_suffix entry Keeper_compaction.db_suffix
+                           in
+                           if String.equal keeper_id ""
+                           then None
+                           else (
+                             let path = Filename.concat keepers_dir entry in
+                             match Unix.lstat path with
+                             | { Unix.st_kind = Unix.S_REG; _ } ->
+                               Some (keeper_id, Ok ())
+                             | { Unix.st_kind =
+                                   ( Unix.S_DIR
+                                   | Unix.S_CHR
+                                   | Unix.S_BLK
+                                   | Unix.S_LNK
+                                   | Unix.S_FIFO
+                                   | Unix.S_SOCK )
+                               ; _
+                               } -> None
+                             | exception Unix.Unix_error (Unix.ENOENT, _, _) -> None
+                             | exception Unix.Unix_error (code, fn, arg) ->
+                               Some
+                                 ( keeper_id
+                                 , Error
+                                     (Printf.sprintf
+                                        "%s(%s): %s"
+                                        fn
+                                        arg
+                                        (Unix.error_message code)) )
+                             | exception Sys_error detail ->
+                               Some (keeper_id, Error detail))))
+                     | { Unix.st_kind =
+                           ( Unix.S_REG
+                           | Unix.S_CHR
+                           | Unix.S_BLK
+                           | Unix.S_LNK
+                           | Unix.S_FIFO
+                           | Unix.S_SOCK )
+                       ; _
+                       } -> [])
+              in
+              List.iter
+                (fun (keeper_id, entry_result) ->
+                   match entry_result with
+                   | Error detail ->
+                     Log.Keeper.debug
+                       ~keeper_name:keeper_id
+                       "compaction sqlite maintain skipped: %s"
+                       detail
+                   | Ok () ->
+                     (try
+                        match Keeper_compaction.maintain ~keepers_dir ~keeper_id () with
+                        | Ok () -> ()
+                        | Error err ->
+                          Log.Keeper.debug
+                            ~keeper_name:keeper_id
+                            "compaction sqlite maintain skipped: %s"
+                            (Keeper_compaction.store_error_to_string err)
+                      with
+                      | Eio.Cancel.Cancelled _ as e -> raise e
+                      | exn ->
+                        Log.Keeper.debug
+                          ~keeper_name:keeper_id
+                          "compaction sqlite maintain skipped: %s"
+                          (Printexc.to_string exn)))
+                entries
+            with
+            | Eio.Cancel.Cancelled _ as e -> raise e
+            | exn ->
+              Log.Server.warn
+                "compaction sqlite maintain sweep failed: %s"
                 (Printexc.to_string exn))
          end;
          (* Dual-write consistency audit of the chat event

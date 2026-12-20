@@ -1066,6 +1066,7 @@
         const appleBtn = $("apple-connect-btn");
         if (appleBtn) {
           appleBtn.hidden = !stationCapabilities.apple_music;
+          window.RadioPlayer?.syncAppleButton?.();
         }
       }
       $("station-motto").textContent = (data.station && data.station.motto) || "";
@@ -1724,10 +1725,11 @@
       if (!window.RadioPlayer || typeof window.RadioPlayer.connectAppleMusic !== "function") return;
       appleBtn.disabled = true;
       try {
-        const ok = await window.RadioPlayer.connectAppleMusic();
-        appleBtn.textContent = ok ? "Apple Music Connected" : "Connect Apple Music";
+        await window.RadioPlayer.connectAppleMusic();
+        window.RadioPlayer?.syncAppleButton?.();
       } catch (_) {
-        appleBtn.textContent = "Apple Music Unavailable";
+        const isKo = window.RadioListening?.isKorean || /^ko([_-]|$)/i.test(document.documentElement?.lang || "");
+        appleBtn.textContent = isKo ? "Apple Music 연결 실패" : "Apple Music Unavailable";
       } finally {
         appleBtn.disabled = false;
       }

@@ -99,6 +99,7 @@
   let ytLoadKey = null;
   let ytPlaying = false;
   let ytWaitingForView = false;
+  let lastVideoVisible = null;
   let ytVideoId = null;
   let ytClock = null;
   let ytJoining = false;
@@ -127,10 +128,28 @@
   let mkApiPromise = null;
   let mkInitPromise = null;
   let mkInstance = null;
+  let mkListenerBound = null;
   let appleCheckedFor = null;
   let mkPlaying = false;
   let mkQueueChange = null;
   let mkOwner = null;
+  const BROWSER_APPLE_CACHE_MAX = 64;
+  const browserAppleCache = new Map();
+  const browserAppleResolved = new Map();
+  const browserAppleInflight = new Map();
+  const EDITION_PATTERNS = [
+    /(?:\blive\b|라이브)/i,
+    /(?:\bcover\b|커버)/i,
+    /(?:\bkaraoke\b|\bmr\b|노래방)/i,
+    /(?:\bremix\b|리믹스)/i,
+    /(?:\bacoustic\b|어쿠스틱)/i,
+    /(?:\binstrumental\b|\binst\.?\b|반주)/i,
+    /(?:\bsped\s+up\b|\bnightcore\b|\bslowed\b)/i,
+  ];
+  const NOISE_BRACKET_RE = /[\(\[\{]\s*(?:official(?:\s+(?:music\s+)?video|\s+audio|\s+lyric(?:\s+video)?|\s+visualizer|\s+m\/?v)?|m\/?v|audio|lyrics?|lyric\s+video|visualizer|hd|hq|4k|(?:feat|ft)\.?\s+[^\)\]]+)\s*[\)\]\}]/gi;
+  const FEAT_TAIL_RE = /\s+(?:feat|ft)\.?\s+.+$/i;
+  const ARTIST_SPLIT_RE = /\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|\s+x\s+|\/)\s*/i;
+  const NON_WORD_RE = /[^\p{L}\p{N}\s]+/gu;
 
   let scApiPromise = null;
   let scWidget = null;
@@ -223,6 +242,143 @@
 
   function isAppleMusicReady() {
     return Boolean(capabilities.apple_music && mkInstance && mkInstance.isAuthorized);
+  }
+
+  function syncAppleButton() {
+    const btn = document.getElementById("apple-connect-btn");
+    if (!btn) return;
+    btn.hidden = !capabilities.apple_music;
+    const ready = isAppleMusicReady();
+    const isKo = listening?.isKorean
+      || /^ko([_-]|$)/i.test(document.documentElement?.lang || window.navigator?.language || "");
+    btn.setAttribute("aria-pressed", String(ready));
+    btn.textContent = ready
+      ? (isKo ? "Apple Music 연결됨" : "Apple Music Connected")
+      : (isKo ? "Apple Music 연결" : "Connect Apple Music");
+  }
+
+  function setBounded(map, key, value) {
+    if (map.has(key)) map.delete(key);
+    map.set(key, value);
+    while (map.size > BROWSER_APPLE_CACHE_MAX) {
+      const oldest = map.keys().next().value;
+      map.delete(oldest);
+    }
+  }
+
+  function normKey(text) {
+    if (typeof text !== "string") return "";
+    return text.normalize("NFKC").toLowerCase().replace(NON_WORD_RE, " ").replace(/\s+/g, " ").trim();
+  }
+
+  function stripTitleNoise(text) {
+    if (typeof text !== "string") return "";
+    return normKey(text.replace(NOISE_BRACKET_RE, " ").replace(FEAT_TAIL_RE, ""));
+  }
+
+  function editionMarkers(text) {
+    if (typeof text !== "string" || !text) return "";
+    return EDITION_PATTERNS.map((re, i) => (re.test(text) ? String(i) : "")).filter(Boolean).join(",");
+  }
+
+  function artistMatches(ref, cand) {
+    const nr = normKey(String(ref || "").replace(/ - Topic$/i, ""));
+    const nc = normKey(String(cand || "").replace(/ - Topic$/i, ""));
+    if (!nr || !nc) return false;
+    if (nr === nc) return true;
+    const pr = new Set(String(ref || "").replace(/ - Topic$/i, "").split(ARTIST_SPLIT_RE).map(normKey).filter(Boolean));
+    const pc = String(cand || "").replace(/ - Topic$/i, "").split(ARTIST_SPLIT_RE).map(normKey).filter(Boolean);
+    return pc.some(part => pr.has(part));
+  }
+
+  function hasAppleSong(seg) {
+    if (!seg?.track) return false;
+    const list = [seg.track, ...(Array.isArray(seg.track.alternatives) ? seg.track.alternatives : [])];
+    return list.some(item => typeof item?.apple_song === "string" && APPLE_SONG_RE.test(item.apple_song));
+  }
+
+  function withBrowserApple(seg) {
+    if (!seg?.track || !seg.id) return seg;
+    const resolvedId = browserAppleResolved.get(seg.id);
+    if (!resolvedId || !APPLE_SONG_RE.test(resolvedId)) return seg;
+    const alts = Array.isArray(seg.track.alternatives) ? seg.track.alternatives : [];
+    if (seg.track.apple_song === resolvedId || alts.some(a => a?.apple_song === resolvedId)) return seg;
+    const added = {
+      id: `apple:${resolvedId}`,
+      source: "apple_music",
+      apple_song: resolvedId,
+      artist: seg.track.artist || "",
+      title: seg.track.title || "",
+      seconds: Number.isFinite(seg.track.seconds) ? seg.track.seconds : seg.duration,
+    };
+    return { ...seg, track: { ...seg.track, alternatives: [...alts, added] } };
+  }
+
+  async function resolveBrowserAppleSong(seg, { excludeSongId = null } = {}) {
+    if (!seg?.track || seg.kind !== "track" || !seg.id) return null;
+    if (!isAppleMusicReady() || typeof mkInstance?.api?.music !== "function") return null;
+    const pref = listening?.preferred || "auto";
+    if (pref !== "auto" && pref !== "apple_music") return null;
+    const cacheKey = excludeSongId ? `${seg.id}:alt:${excludeSongId}` : seg.id;
+    if (browserAppleCache.has(cacheKey)) return browserAppleCache.get(cacheKey);
+    if (browserAppleInflight.has(cacheKey)) return browserAppleInflight.get(cacheKey);
+
+    const storefront = (typeof mkInstance.storefrontId === "string" && /^[a-z]{2}$/i.test(mkInstance.storefrontId))
+      ? mkInstance.storefrontId.toLowerCase() : "kr";
+    const segSeconds = Number.isFinite(seg.track.seconds) && seg.track.seconds > 0
+      ? seg.track.seconds
+      : (Number.isFinite(seg.duration) && seg.duration > 0 ? seg.duration : null);
+
+    const work = (async () => {
+      let resolved = null;
+      const rawIsrc = typeof seg.track.isrc === "string" ? seg.track.isrc.replace(/-/g, "").trim().toUpperCase() : "";
+      if (/^[A-Z0-9]{12}$/.test(rawIsrc)) {
+        try {
+          const resp = await mkInstance.api.music(`/v1/catalog/${storefront}/songs`, { "filter[isrc]": rawIsrc });
+          const items = resp?.data?.data || resp?.data || [];
+          for (const item of Array.isArray(items) ? items : []) {
+            const sid = String(item?.id || "");
+            const attrs = item?.attributes;
+            if (!APPLE_SONG_RE.test(sid) || sid === excludeSongId || !attrs?.playParams) continue;
+            if (segSeconds !== null && Number.isFinite(attrs.durationInMillis)
+                && Math.abs(attrs.durationInMillis / 1000 - segSeconds) > 5) continue;
+            resolved = sid;
+            break;
+          }
+        } catch (_) {}
+      }
+      if (!resolved) {
+        const refArtist = typeof seg.track.artist === "string" ? seg.track.artist.trim() : "";
+        const refTitle = typeof seg.track.title === "string" ? seg.track.title.trim() : "";
+        if (refArtist && refTitle && segSeconds !== null && !editionMarkers(refTitle)) {
+          try {
+            const resp = await mkInstance.api.music(`/v1/catalog/${storefront}/search`, {
+              types: "songs", term: `${refArtist} ${refTitle}`, limit: 5,
+            });
+            const items = resp?.data?.results?.songs?.data || resp?.results?.songs?.data || [];
+            for (const item of Array.isArray(items) ? items : []) {
+              const sid = String(item?.id || "");
+              const attrs = item?.attributes;
+              if (!APPLE_SONG_RE.test(sid) || sid === excludeSongId || !attrs?.playParams) continue;
+              if (!Number.isFinite(attrs.durationInMillis)
+                  || Math.abs(attrs.durationInMillis / 1000 - segSeconds) > 5) continue;
+              if (editionMarkers(attrs.name || "") !== editionMarkers(refTitle)) continue;
+              if (!artistMatches(refArtist, attrs.artistName || "")) continue;
+              if (stripTitleNoise(attrs.name || "") !== stripTitleNoise(refTitle)) continue;
+              resolved = sid;
+              break;
+            }
+          } catch (_) {}
+        }
+      }
+      setBounded(browserAppleCache, cacheKey, resolved);
+      if (resolved) setBounded(browserAppleResolved, seg.id, resolved);
+      return resolved;
+    })().finally(() => {
+      browserAppleInflight.delete(cacheKey);
+    });
+    browserAppleInflight.set(cacheKey, work);
+    return work;
   }
 
   function appleUnavailable(song) {
@@ -1853,7 +2009,21 @@
     // replace a newer instance or hold the Connect button indefinitely.
     mkInitPromise = providerReady(configure()).then(instance => {
       mkInstance = instance;
+      if (mkListenerBound !== instance && typeof instance?.addEventListener === "function") {
+        mkListenerBound = instance;
+        try {
+          instance.addEventListener("authorizationStatusDidChange", () => {
+            syncAppleButton();
+            if (tuned && lastSyncOnAir && !awaitingFirstSnapshot
+                && ytBufferPause?.seq !== seq && listening?.preferred !== "youtube") {
+              const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
+              window.RadioPlayer.sync(lastSyncOnAir, drift, { force: true });
+            }
+          });
+        } catch (_) {}
+      }
       applyVolume();
+      syncAppleButton();
       return instance;
     }).finally(() => {
       setup.abort();
@@ -1862,25 +2032,25 @@
     return mkInitPromise;
   }
 
-  // A grant can arrive while the matching video is already playing. Select
-  // the original provider using the newest broadcast clock, without treating
-  // the video as failed or restarting another source.
+  // A grant can arrive while the matching video or station substitute is playing.
+  // Hand off immediately to Apple Music at the newest broadcast offset.
   function resumeAuthorizedApple(mySeq, retry = false) {
     if (mySeq !== seq || !tuned || outputSilent() || !lastSyncOnAir || pendingAfterVoice
         || !isAppleMusicReady() || mkPlaying || mkOwner === mySeq) return;
+    if (listening?.preferred === "youtube") return;
+    if (!retry && ytBufferPause?.seq === seq) return;
     const embed = activeSource === "apple_music";
     const seg = lastSyncOnAir.playing;
-    if (!embed && !retry && !(activeSource === "youtube" && activeFallbackMeta?.appleSong
-        && activeFallbackMeta.segId === seg?.id && seg.track?.apple_song === activeFallbackMeta.appleSong
-        && !appleUnavailable(activeFallbackMeta.appleSong))) return;
+    const hasAppleAlt = Boolean(seg && listening?.appleRetryTarget?.(withBrowserApple(seg)));
+    const substitutePlaying = activeSource === "station" && Boolean(directAnnounced) && !directAnnounced.promoKey;
+    const videoPlaying = activeSource === "youtube" && (Boolean(activeFallbackMeta?.appleSong) || hasAppleAlt);
+    if (!embed && !retry && !videoPlaying && !(substitutePlaying && hasAppleAlt)) return;
     if (awaitingFirstSnapshot) {
-      // A successful Connect changes the deck of an otherwise identical
-      // Apple card. The current poll still owns the handoff and its offset.
-      if (embed) resumeProvider = true;
+      if (embed || videoPlaying) resumeProvider = true;
       return;
     }
     const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
-    window.RadioPlayer.sync(lastSyncOnAir, drift, { force: embed });
+    window.RadioPlayer.sync(lastSyncOnAir, drift, { force: true });
     return true;
   }
 
@@ -1905,7 +2075,7 @@
     embedStage.hidden = false;
   }
 
-  async function playAppleMusic(songId, clock, mySeq) {
+  async function playAppleMusic(songId, clock, mySeq, triedStorefrontFallback = false) {
     if (!APPLE_SONG_RE.test(songId)) return;
     stopVoice();
     stopDirectAudio();
@@ -1996,10 +2166,16 @@
       } catch (_) {
         if (superseded()) return;
         stopAppleMusic();
+        const seg = lastSyncOnAir?.playing;
+        if (!triedStorefrontFallback && seg?.id === activeSegId && isAppleMusicReady()) {
+          const fallbackId = await resolveBrowserAppleSong(seg, { excludeSongId: songId });
+          if (fallbackId && fallbackId !== songId && current()) {
+            return playAppleMusic(fallbackId, latestClock(), mySeq, true);
+          }
+        }
         // Authorization does not guarantee playback for this recording.
         // Keep using the matching video on later polls until a new selection
         // or an explicit reconnect, without bouncing between failed players.
-        const seg = lastSyncOnAir?.playing;
         if (!listening && seg?.id === activeSegId && seg.track?.apple_song === songId && fallbackVideo(seg.track)) {
           standaloneFailures.add("apple:" + songId);
           const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
@@ -3119,15 +3295,20 @@
   }
 
   function videoViewChanged() {
+    const visible = videoVisible();
+    const transitionedToVisible = lastVideoVisible === false && visible === true;
+    lastVideoVisible = visible;
+    if (activeSource === "station" && directAnnounced && !directAnnounced.promoKey
+        && !listening?.prefersStation && transitionedToVisible) return true;
     if (activeSource !== "youtube" || ytBufferPause?.seq === seq || gestureSeq === seq) return false;
-    const offscreen = !videoVisible();
+    const offscreen = !visible;
     return offscreen !== ytWaitingForView;
   }
 
   function refreshVideoView() {
     if (!tuned || !lastSyncOnAir || !videoViewChanged()) return;
     if (awaitingFirstSnapshot) {
-      if (!ytWaitingForView) waitForVideoView();
+      if (activeSource === "youtube" && !ytWaitingForView) waitForVideoView();
       return;
     }
     const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
@@ -3136,8 +3317,9 @@
 
   if (ytStage) {
     document.addEventListener?.("visibilitychange", () => {
-      // Foreground recovery is owned by the app's fresh /on-air request.
       if (document.visibilityState === "hidden") refreshVideoView();
+      else if (activeSource === "station" && directAnnounced && !directAnnounced.promoKey
+          && !listening?.prefersStation) refreshVideoView();
     });
     window.visualViewport?.addEventListener("resize", refreshVideoView);
     // The page can move under a smaller visual viewport at normal zoom
@@ -3573,6 +3755,8 @@
     shouldDefer(onAir) {
       return remainingVoiceTailSec(onAir) !== null;
     },
+    isAppleMusicReady,
+    syncAppleButton,
     setCapabilities(caps) {
       if (caps && typeof caps === "object") {
         capabilities = {
@@ -3581,6 +3765,17 @@
           spotify_soloist: Boolean(caps.spotify_soloist),
           local_channel: typeof caps.local_channel === "string" ? caps.local_channel : null,
         };
+        syncAppleButton();
+        if (capabilities.apple_music && !mkInstance && !mkInitPromise) {
+          ensureMusicKitConfigured().then(() => {
+            syncAppleButton();
+            if (tuned && isAppleMusicReady() && lastSyncOnAir && !awaitingFirstSnapshot
+                && ytBufferPause?.seq !== seq && listening?.preferred !== "youtube") {
+              const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
+              window.RadioPlayer.sync(lastSyncOnAir, drift, { force: true });
+            }
+          }).catch(() => {});
+        }
         if (spSoloist && !canUseDesktop()) {
           stopSpotify();
           window.RadioPlayer.reselect();
@@ -3595,6 +3790,7 @@
       const request = lastSyncOnAir ? listening?.appleRetryTarget(lastSyncOnAir) : interval?.appleTarget;
       const inst = await ensureMusicKitConfigured();
       await inst.authorize();
+      syncAppleButton();
       const sameInterval = interval && (interval === directAnnounced || interval === pausedInterval);
       const target = fallback?.appleSeq ?? (sameInterval ? seq : mySeq);
       let retry = false;
@@ -3604,7 +3800,9 @@
         interval.retryOnReturn = request;
       } else if (target === seq && inst.isAuthorized && pause === ytBufferPause) {
         retry = listening?.retryApple(lastSyncOnAir, request) ?? false;
-        if (fallback?.appleSong || retry) ytBufferPause = null;
+        if (fallback?.appleSong || retry || activeSource === "youtube" || activeSource === "station") {
+          ytBufferPause = null;
+        }
         if (!listening && fallback?.appleSong) standaloneFailures.delete("apple:" + fallback.appleSong);
       }
       resumeAuthorizedApple(target, retry);
@@ -4009,7 +4207,8 @@
       if (joining) lastSyncExtraDrift = joining.drift;
       const keepStation = joining || ((seg?.station_music_pending || seg?.station_fallback_pending || relayFallback)
         && (signalTones.length || continuing));
-      const route = listening?.choose(seg, {
+      const effectiveSeg = withBrowserApple(seg);
+      const route = listening?.choose(effectiveSeg, {
         channel: activeChannelId,
         videoVisible,
         deferredVideo: retry?.deferred,
@@ -4025,6 +4224,15 @@
         checkApple: Boolean(capabilities.apple_music && !mkInstance && (mkInitPromise || appleCheckedFor !== seg?.id)),
         soloist: canUseDesktop(),
       });
+      if (isAppleMusicReady() && effectiveSeg?.kind === "track" && !hasAppleSong(effectiveSeg)
+          && (listening?.preferred === "auto" || listening?.preferred === "apple_music")) {
+        resolveBrowserAppleSong(seg).then(resolvedId => {
+          if (resolvedId && tuned && activeSegId === seg.id && lastSyncOnAir && !awaitingFirstSnapshot) {
+            const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
+            window.RadioPlayer.sync(lastSyncOnAir, drift, { force: true });
+          }
+        }).catch(() => {});
+      }
       // Keep the cursor until the provider reaches the live position. Only
       // the same approved file and notice can consume it after a failed start.
       if (announced) {

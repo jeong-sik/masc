@@ -323,6 +323,16 @@
     return preferred !== "youtube" && !ready.pausedRoute && ready.videoVisible?.() === false;
   }
 
+  function autoRank(item) {
+    if (!item.connected) return 5;
+    if (item.provider === "apple_music") return 0;
+    if (item.provider === "spotify") return 1;
+    if (item.provider === "station" && item.primary) return 2;
+    if (item.provider === "youtube") return 3;
+    if (item.provider === "station") return 4;
+    return 5;
+  }
+
   function options(seg, ready) {
     const primary = candidate(seg.track, true, ready);
     const originals = primary ? [primary] : [];
@@ -355,6 +365,7 @@
     const introduced = once ? !ready.continuity && seg.station_fallback : seg.announced_interval;
     const station = once ? introduced : introduced ?? seg.station_music;
     const pool = originals.filter(item => item.connected);
+    if (preferred === "auto") pool.sort((a, b) => autoRank(a) - autoRank(b));
     // A finished station master cannot be replayed. A later idle video
     // can still have a different, unheard feature or original copy to try.
     const retry = ready.deferredVideo && preferred === "auto" && !pendingSelection
@@ -364,10 +375,10 @@
     // Automatic selection avoids sending an unconnected listener to a sign-in screen.
     const favorites = originals.filter(item => item.provider === preferred);
     const canCheckApple = ready.checkApple && originals.some(item => item.provider === "apple_music");
-    // A hidden video cannot take over from an existing MusicKit grant.
-    // Probe before offering a substitute, including during verification.
-    const checkApple = available => canCheckApple && (available.length
-      ? available.every(item => item.provider === "youtube") && skipVideo(ready)
+    // Probe an existing MusicKit grant whenever available (visible or hidden)
+    // before falling back to YouTube or offering a substitute.
+    const checkApple = available => canCheckApple && preferred !== "youtube" && (available.length
+      ? available.every(item => item.provider === "youtube")
       : once);
     const probe = { key: "station:apple", provider: "station", checking: true, checkApple: true, track: {} };
     const fallback = [];
@@ -416,12 +427,17 @@
     // an approved announcement unless the listener changes player.
     const starting = appleHandoff && favorites.some(item =>
       item.key === ready.announced.startingApple && !unavailable.has(item.key));
-    const keep = fallback[0]?.resume && !pendingSelection && !starting;
+    const originalNow = [...favorites, ...pool.filter(item => item.provider !== preferred)]
+      .filter(item => !unavailable.has(item.key));
+    const hasPlayableOriginal = originalNow.some(item =>
+      item.provider !== "youtube" || ready.videoVisible?.() !== false
+    );
+    const keep = fallback[0]?.resume && !pendingSelection && !starting
+      && (preferred === "station" || !hasPlayableOriginal);
     if (once) {
       // Honour an explicit service choice and try every connected rendition
       // before the substitution. Never fall through to a login card in Auto.
-      const available = [...favorites, ...pool.filter(item => item.provider !== preferred)]
-        .filter(item => !unavailable.has(item.key));
+      const available = originalNow;
       // A new fallback offer does not mean the original failed. Keep a
       // confirmed embed while the station still lists that exact recording.
       const current = ready.pausedRoute || ready.playingRoute;
@@ -492,13 +508,14 @@
       if (!current || preferred === "auto") pendingSelection = null;
     }
     let choices = options(seg, ready);
-    // Visibility is temporary. Do not spend a provider retry or authorize
-    // an interval the station did not offer for this particular song.
+    // Occlusion and scrolling are not playback failures. Switch away from YouTube
+    // only for a real connected same-song provider or an Apple grant probe;
+    // never hijack to a station substitute or promo while waiting for view.
     if (choices[0]?.provider === "youtube" && skipVideo(ready)) {
-      const audio = choices.filter(c => c.provider !== "youtube" &&
-        (c.connected || c.substitute || c.signal || c.checking || c.waiting));
-      // A pending check has no audio. Keep the frame available for re-entry.
-      if (audio.some(c => !c.waiting && !c.checking)) choices = audio;
+      const audio = choices.filter(c => c.provider !== "youtube"
+        && !c.substitute && !c.promo && !c.signal
+        && (c.connected || c.checkApple));
+      if (audio.length) choices = audio;
     }
     if (awaitingBackup && ready.playingRoute === awaitingBackup) awaitingBackup = null;
     if (awaitingBackup && choices.some(c => c.key !== awaitingBackup && !c.checking && !c.waiting)) {
@@ -572,13 +589,11 @@
 
   function appleKey(seg) {
     if (!seg?.track || segmentId !== seg.id) return null;
-    const tracks = preferred === "apple_music" ? [seg.track, ...alternatives(seg.track)]
-      : preferred === "auto" ? [seg.track] : [];
+    const tracks = (preferred === "apple_music" || preferred === "auto")
+      ? [seg.track, ...alternatives(seg.track)] : [];
     for (const track of tracks) {
       const route = candidate(track, track === seg.track, { apple: true });
-      // In automatic mode only retry a route that actually failed.
-      if (route?.provider === "apple_music" &&
-          (preferred === "apple_music" || unavailable.has(route.key))) return route.key;
+      if (route?.provider === "apple_music") return route.key;
     }
     return null;
   }
@@ -711,6 +726,8 @@
       return true;
     },
     get prefersStation() { return preferred === "station"; },
+    get preferred() { return preferred; },
+    get isKorean() { return language === 1; },
     get exhausted() { return !selected && unavailable.size > 0; },
   };
 })();

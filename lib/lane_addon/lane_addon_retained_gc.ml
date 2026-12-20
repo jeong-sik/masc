@@ -284,7 +284,7 @@ let collect_area_candidates ~euid ~now ~in_flight_grace_sec ~reachable ~area ~di
           (Ok ()) names
 
 let sweep_unreachable ?(now = Unix.gettimeofday ()) ?(in_flight_grace_sec = 300.0) ~lane_addons_root
-    =
+    () =
   if not (Float.is_finite now) then Error "now must be finite"
   else if (not (Float.is_finite in_flight_grace_sec)) || in_flight_grace_sec < 0.0 then
     Error "in_flight_grace_sec must be finite and non-negative"

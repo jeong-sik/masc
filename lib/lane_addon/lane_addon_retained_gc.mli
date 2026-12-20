@@ -24,6 +24,7 @@ val sweep_unreachable :
   ?now:float ->
   ?in_flight_grace_sec:float ->
   lane_addons_root:string ->
+  unit ->
   (report, string) result
 (** Walk every top-level entry below [lane_addons_root] except [evidence],
     [sequences], and [native-state] to collect 64-lowercase-hex SHA-256

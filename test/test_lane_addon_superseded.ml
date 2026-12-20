@@ -140,7 +140,7 @@ let make_digest prefix fill = prefix ^ String.make 62 fill
 let test_gc_missing_root_and_invalid_grace () =
   with_temp_root "lane-retained-gc-missing-" (fun parent ->
     let missing = Filename.concat parent "absent" in
-    (match Gc.sweep_unreachable ~lane_addons_root:missing with
+    (match Gc.sweep_unreachable ~lane_addons_root:missing () with
      | Error detail -> Alcotest.fail detail
      | Ok r ->
          Alcotest.(check int) "reachable digests" 0 r.reachable_digests;
@@ -151,9 +151,9 @@ let test_gc_missing_root_and_invalid_grace () =
          Alcotest.(check int64) "deleted bytes" 0L r.deleted_bytes;
          Alcotest.(check int) "pruned shards" 0 r.pruned_shard_dirs);
     Alcotest.(check bool) "negative grace refused" true
-      (Result.is_error (Gc.sweep_unreachable ~in_flight_grace_sec:(-1.0) ~lane_addons_root:missing));
+      (Result.is_error (Gc.sweep_unreachable ~in_flight_grace_sec:(-1.0) ~lane_addons_root:missing ()));
     Alcotest.(check bool) "nan grace refused" true
-      (Result.is_error (Gc.sweep_unreachable ~in_flight_grace_sec:Float.nan ~lane_addons_root:missing)))
+      (Result.is_error (Gc.sweep_unreachable ~in_flight_grace_sec:Float.nan ~lane_addons_root:missing ())))
 
 let test_gc_flat_and_sharded_retention_deletion_and_shard_prune () =
   let now = 10_000.0 in
@@ -187,7 +187,7 @@ let test_gc_flat_and_sharded_retention_deletion_and_shard_prune () =
     let p_dead_seq = write_text ~root ("sequences/ee/" ^ dead_seq ^ ".json") (String.make 55 'x') in
     List.iter (fun path -> set_mtime path old)
       [ p_dead_json; p_dead_png; p_dead_wav; p_flat_dead_png; p_dead_seq; p_tmp ];
-    match Gc.sweep_unreachable ~now ~in_flight_grace_sec:300.0 ~lane_addons_root:root with
+    match Gc.sweep_unreachable ~now ~in_flight_grace_sec:300.0 ~lane_addons_root:root () with
     | Error detail -> Alcotest.fail detail
     | Ok r ->
         Alcotest.(check int) "reachable digests" 5 r.reachable_digests;
@@ -246,7 +246,7 @@ let test_gc_transitive_frozen_bundle_and_sequence_chain () =
     in
     let p_orphan_child = write_text ~root ("evidence/98/" ^ orphan_child ^ ".json") "dead" in
     List.iter (fun path -> set_mtime path old) [ p_orphan; p_orphan_child ];
-    match Gc.sweep_unreachable ~now ~in_flight_grace_sec:300.0 ~lane_addons_root:root with
+    match Gc.sweep_unreachable ~now ~in_flight_grace_sec:300.0 ~lane_addons_root:root () with
     | Error detail -> Alcotest.fail detail
     | Ok r ->
         Alcotest.(check int) "reachable digests" 7 r.reachable_digests;
@@ -274,7 +274,7 @@ let test_gc_in_flight_grace_protects_recent_unreachable_only () =
     set_mtime p_live 1.0;
     set_mtime p_recent (now -. 10.0);
     set_mtime p_old (now -. 301.0);
-    match Gc.sweep_unreachable ~now ~in_flight_grace_sec:300.0 ~lane_addons_root:root with
+    match Gc.sweep_unreachable ~now ~in_flight_grace_sec:300.0 ~lane_addons_root:root () with
     | Error detail -> Alcotest.fail detail
     | Ok r ->
         Alcotest.(check int) "kept ancient reachable file" 1 r.kept_files;
@@ -298,7 +298,7 @@ let test_gc_fail_closed_on_unreadable_record () =
         ~finally:(fun () -> Unix.chmod p_bad 0o600)
         (fun () ->
           Alcotest.(check bool) "unreadable record aborts sweep" true
-            (Result.is_error (Gc.sweep_unreachable ~now ~in_flight_grace_sec:300.0 ~lane_addons_root:root));
+            (Result.is_error (Gc.sweep_unreachable ~now ~in_flight_grace_sec:300.0 ~lane_addons_root:root ()));
           Alcotest.(check bool) "dead file untouched on fail-closed abort" true
             (Sys.file_exists p_dead)))
 
@@ -315,7 +315,7 @@ let test_gc_fail_closed_on_symlink_and_hardlink () =
     let p_sym = Filename.concat root ("evidence/" ^ symlink_dead ^ ".json") in
     Unix.symlink target p_sym;
     Alcotest.(check bool) "symlink candidate aborts sweep" true
-      (Result.is_error (Gc.sweep_unreachable ~now ~in_flight_grace_sec:300.0 ~lane_addons_root:root));
+      (Result.is_error (Gc.sweep_unreachable ~now ~in_flight_grace_sec:300.0 ~lane_addons_root:root ()));
     Alcotest.(check bool) "valid sibling untouched when symlink fails closed" true
       (Sys.file_exists p_valid);
     Unix.unlink p_sym;
@@ -324,7 +324,7 @@ let test_gc_fail_closed_on_symlink_and_hardlink () =
     let p_hl_alias = Filename.concat root "alias.json" in
     Unix.link p_hl p_hl_alias;
     Alcotest.(check bool) "multi-hardlink candidate aborts sweep" true
-      (Result.is_error (Gc.sweep_unreachable ~now ~in_flight_grace_sec:300.0 ~lane_addons_root:root));
+      (Result.is_error (Gc.sweep_unreachable ~now ~in_flight_grace_sec:300.0 ~lane_addons_root:root ()));
     Alcotest.(check bool) "valid sibling untouched when hardlink fails closed" true
       (Sys.file_exists p_valid))
 

@@ -78,186 +78,136 @@ let append_admitted_vote store ~admission ~vote ~direction ~ts publish =
   let* () = require_posts_source_readable store in
   publish_vote_write store (Board_votes_source.append store ~admission (vote, direction, ts)) publish
 
-let current_vote_for_post store ~voter ~post_id
-    : (vote_direction option, board_error) Result.t =
-  match Agent_id.of_string voter with
-  | Error e -> Error e
-  | Ok agent ->
-  match Post_id.of_string post_id with
-  | Error e -> Error e
-  | Ok pid ->
-      with_persist_lock store @@ fun () ->
-      let* () = Board_votes_source.require_readable store in
-      with_lock store (fun () ->
-        let post_key = Post_id.to_string pid in
-        if not (Hashtbl.mem store.posts post_key) then Error (Post_not_found post_id)
-        else
-          let vote_key =
-            Board_vote_key.post ~post_id:pid ~voter:agent |> Board_vote_key.to_string
-          in
-          Ok (Option.map fst (Hashtbl.find_opt store.vote_log vote_key)))
+(* A row supplies only the operations that depend on the content type.
+   The vote key supplies the target for both admission and the durable row. *)
+type 'a content = {
+  key : Agent_id.t -> string -> (Board_vote_key.t, board_error) result;
+  table : store -> (string, 'a) Hashtbl.t;
+  missing : string -> board_error;
+  author : 'a -> Agent_id.t;
+  publish : store -> string -> 'a -> Board_vote_transition.t -> ts:float -> int;
+  changed : store -> string -> unit;
+}
+
+let posts : post content =
+  { key = (fun voter id ->
+      let* post_id = Post_id.of_string id in
+      Ok (Board_vote_key.post ~post_id ~voter))
+  ; table = (fun store -> store.posts)
+  ; missing = (fun id -> Post_not_found id)
+  ; author = (fun p -> p.author)
+  ; publish = (fun store id post transition ~ts ->
+      let votes_up, votes_down =
+        Board_vote_transition.apply_counts transition
+          ~votes_up:post.votes_up ~votes_down:post.votes_down
+      in
+      (* A concurrent edit may already have advanced the scan cursor. *)
+      let updated =
+        { post with votes_up; votes_down; updated_at = Float.max post.updated_at ts }
+      in
+      Hashtbl.replace store.posts id updated;
+      reindex_hot_post store ~previous:post ~updated;
+      votes_up - votes_down)
+  ; changed = (fun store id -> mark_dirty_post store id; invalidate_post_caches store)
+  }
+
+let comments : comment content =
+  { key = (fun voter id ->
+      let* comment_id = Comment_id.of_string id in
+      Ok (Board_vote_key.comment ~comment_id ~voter))
+  ; table = (fun store -> store.comments)
+  ; missing = (fun id -> Comment_not_found id)
+  ; author = (fun c -> c.author)
+  ; publish = (fun store id comment transition ~ts:_ ->
+      let votes_up, votes_down =
+        Board_vote_transition.apply_counts transition
+          ~votes_up:comment.votes_up ~votes_down:comment.votes_down
+      in
+      Hashtbl.replace store.comments id { comment with votes_up; votes_down };
+      votes_up - votes_down)
+  ; changed = (fun store id -> mark_dirty_comment store id; invalidate_comment_caches store)
+  }
+
+let with_vote store content ~voter ~id f =
+  let* agent = Agent_id.of_string voter in
+  let* vote = content.key agent id in
+  with_persist_lock store @@ fun () ->
+  let* () = Board_votes_source.require_readable store in
+  let key = reaction_target_id_to_string (Board_vote_key.target vote) in
+  let find () =
+    match Hashtbl.find_opt (content.table store) key with
+    | None -> Error (content.missing id)
+    | Some row -> Ok row
+  in
+  f ~vote ~key ~find
+
+let previous store vote_key =
+  Option.map fst (Hashtbl.find_opt store.vote_log vote_key)
+
+let current_vote store content ~voter ~id =
+  with_vote store content ~voter ~id @@ fun ~vote ~key:_ ~find ->
+  with_lock store @@ fun () ->
+  let* _ = find () in
+  Ok (previous store (Board_vote_key.to_string vote))
+
+let current_vote_for_post store ~voter ~post_id =
+  current_vote store posts ~voter ~id:post_id
+
+let current_vote_for_comment store ~voter ~comment_id =
+  current_vote store comments ~voter ~id:comment_id
 
 type staged_cast = Duplicate_cast of board_error | Cast_at of float
 
-(* Write-ahead under one persistence interval: stage under the state lock,
-   append outside it, then publish under a fresh state lock. Snapshot writers
-   and other casts cannot pass the durable row before its memory publication.
-   A fresh read preserves unrelated state-only edits. Rejection or an append
-   failure occurs before any vote mutation, so nothing needs rollback. *)
-let vote store ~reader ~voter ~post_id ~direction : (int, board_error) Result.t =
-  match Agent_id.of_string voter with
-  | Error e -> Error e
-  | Ok agent ->
-  let voter = Agent_id.to_string agent in
-  match Post_id.of_string post_id with
-  | Error e -> Error e
-  | Ok pid ->
-      with_persist_lock store @@ fun () ->
-      let* () = Board_votes_source.require_readable store in
-      let post_key = Post_id.to_string pid in
-      let vote_id = Board_vote_key.post ~post_id:pid ~voter:agent in
-      let vote_key = Board_vote_key.to_string vote_id in
-      let staged =
-        with_lock store (fun () ->
-          let* admission = Board_target_admission.capture store ~reader
-              ~target:(Reaction_post_target pid) in
-          match Hashtbl.find_opt store.posts post_key with
-          | None -> Error (Post_not_found post_id)
-          | Some post ->
-              if String.equal (Agent_id.to_string post.author) voter then
-                Error (Validation_error (Printf.sprintf "%s cannot vote on own post %s" voter post_id))
-              else
-                let previous = Option.map fst (Hashtbl.find_opt store.vote_log vote_key) in
-                match Board_vote_transition.decide ~previous ~direction with
-                | Board_vote_transition.Already_cast ->
-                    Ok (admission, Duplicate_cast (Already_voted (Printf.sprintf "%s already voted %s on %s"
-                      voter (vote_direction_to_string direction) post_id)))
-                | Board_vote_transition.Cast _ -> Ok (admission, Cast_at (Time_compat.now ())))
-      in
-      (match staged with
-       | Error _ as e -> e
-       | Ok (admission, Duplicate_cast failure) ->
-         Board_votes_source.finish_check
-           (Board_votes_source.check_admission store ~admission) (Error failure)
-       | Ok (admission, Cast_at ts) ->
-         append_admitted_vote store ~admission ~vote:vote_id ~direction ~ts (fun () ->
-              with_lock store (fun () ->
-                match Hashtbl.find_opt store.posts post_key with
-                | None -> Error (Post_not_found post_id)
-                | Some post ->
-                  if String.equal (Agent_id.to_string post.author) voter then
-                    Error (Validation_error (Printf.sprintf "%s cannot vote on own post %s" voter post_id))
-                  else
-                    let previous = Option.map fst (Hashtbl.find_opt store.vote_log vote_key) in
-                    match Board_vote_transition.decide ~previous ~direction with
-                    | Board_vote_transition.Already_cast ->
-                        Error (Already_voted (Printf.sprintf "%s already voted %s on %s"
-                          voter (vote_direction_to_string direction) post_id))
-                    | Board_vote_transition.Cast transition ->
-                        let votes_up, votes_down =
-                          Board_vote_transition.apply_counts transition
-                            ~votes_up:post.votes_up ~votes_down:post.votes_down
-                        in
-                        (* [ts] was taken before the vote's log row was written,
-                           outside the lock. An edit that committed in between
-                           moved [updated_at] past it, and the Board scan reads
-                           [updated_at] as the newest change it has seen. The
-                           vote-log replay on load applies the same rule. *)
-                        let updated =
-                          { post with
-                            votes_up
-                          ; votes_down
-                          ; updated_at = Stdlib.Float.max post.updated_at ts
-                          }
-                        in
-                        Hashtbl.replace store.posts post_key updated;
-                        reindex_hot_post store ~previous:post ~updated:updated;
-                        Hashtbl.replace store.vote_log vote_key (direction, ts);
-                        mark_dirty_post store post_key;
-                        invalidate_post_caches store;
-                        Ok (updated.votes_up - updated.votes_down))))
+(* Stage and publish under separate state locks within one persistence
+   interval. Only the time or a duplicate refusal crosses the append. *)
+let cast store content ~reader ~voter ~id ~direction =
+  with_vote store content ~voter ~id @@ fun ~vote ~key ~find ->
+  let target = Board_vote_key.target vote in
+  let vote_key = Board_vote_key.to_string vote in
+  let voter = Agent_id.to_string (Board_vote_key.voter vote) in
+  let duplicate () =
+    let label = match target with
+      | Reaction_post_target _ -> id
+      | Reaction_comment_target _ -> "comment " ^ id
+    in
+    Already_voted (Printf.sprintf "%s already voted %s on %s" voter
+                     (vote_direction_to_string direction) label)
+  in
+  let inspect () =
+    let* row = find () in
+    if String.equal (Agent_id.to_string (content.author row)) voter then
+      let kind = reaction_target_type_to_string (reaction_target_type_of_target target) in
+      Error (Validation_error (Printf.sprintf "%s cannot vote on own %s %s" voter kind id))
+    else
+      let previous = previous store vote_key in
+      Ok (row, Board_vote_transition.decide ~previous ~direction)
+  in
+  let* admission, staged =
+    with_lock store @@ fun () ->
+    let* admission = Board_target_admission.capture store ~reader ~target in
+    let* _, decision = inspect () in
+    match decision with
+    | Board_vote_transition.Already_cast -> Ok (admission, Duplicate_cast (duplicate ()))
+    | Board_vote_transition.Cast _ -> Ok (admission, Cast_at (Time_compat.now ()))
+  in
+  match staged with
+  | Duplicate_cast failure ->
+    Board_votes_source.finish_check
+      (Board_votes_source.check_admission store ~admission) (Error failure)
+  | Cast_at ts ->
+    append_admitted_vote store ~admission ~vote ~direction ~ts @@ fun () ->
+    with_lock store @@ fun () ->
+    let* row, decision = inspect () in
+    match decision with
+    | Board_vote_transition.Already_cast -> Error (duplicate ())
+    | Board_vote_transition.Cast transition ->
+      let score = content.publish store key row transition ~ts in
+      Hashtbl.replace store.vote_log vote_key (direction, ts);
+      content.changed store key;
+      Ok score
 
-let current_vote_for_comment store ~voter ~comment_id
-    : (vote_direction option, board_error) Result.t =
-  match Agent_id.of_string voter with
-  | Error e -> Error e
-  | Ok agent ->
-  match Comment_id.of_string comment_id with
-  | Error e -> Error e
-  | Ok cid ->
-      with_persist_lock store @@ fun () ->
-      let* () = Board_votes_source.require_readable store in
-      with_lock store (fun () ->
-        let comment_key = Comment_id.to_string cid in
-        if not (Hashtbl.mem store.comments comment_key) then
-          Error (Comment_not_found comment_id)
-        else
-          let vote_key =
-            Board_vote_key.comment ~comment_id:cid ~voter:agent
-            |> Board_vote_key.to_string
-          in
-          Ok (Option.map fst (Hashtbl.find_opt store.vote_log vote_key)))
+let vote store ~reader ~voter ~post_id ~direction =
+  cast store posts ~reader ~voter ~id:post_id ~direction
 
-(** Vote on a comment. Same write-ahead shape as {!vote}. *)
-let vote_comment store ~reader ~voter ~comment_id ~direction : (int, board_error) Result.t =
-  match Agent_id.of_string voter with
-  | Error e -> Error e
-  | Ok agent ->
-  let voter = Agent_id.to_string agent in
-  match Comment_id.of_string comment_id with
-  | Error e -> Error e
-  | Ok cid ->
-      with_persist_lock store @@ fun () ->
-      let* () = Board_votes_source.require_readable store in
-      let comment_key = Comment_id.to_string cid in
-      let vote_id = Board_vote_key.comment ~comment_id:cid ~voter:agent in
-      let vote_key = Board_vote_key.to_string vote_id in
-      let staged =
-        with_lock store (fun () ->
-          let* admission = Board_target_admission.capture store ~reader
-              ~target:(Reaction_comment_target cid) in
-          match Hashtbl.find_opt store.comments comment_key with
-          | None -> Error (Comment_not_found comment_id)
-          | Some cmt ->
-              if String.equal (Agent_id.to_string cmt.author) voter then
-                Error (Validation_error (Printf.sprintf "%s cannot vote on own comment %s" voter comment_id))
-              else
-                let previous = Option.map fst (Hashtbl.find_opt store.vote_log vote_key) in
-                match Board_vote_transition.decide ~previous ~direction with
-                | Board_vote_transition.Already_cast ->
-                    Ok (admission, Duplicate_cast (Already_voted (Printf.sprintf "%s already voted %s on comment %s"
-                      voter (vote_direction_to_string direction) comment_id)))
-                | Board_vote_transition.Cast _ -> Ok (admission, Cast_at (Time_compat.now ())))
-      in
-      (match staged with
-       | Error _ as e -> e
-       | Ok (admission, Duplicate_cast failure) ->
-         Board_votes_source.finish_check
-           (Board_votes_source.check_admission store ~admission) (Error failure)
-       | Ok (admission, Cast_at ts) ->
-         append_admitted_vote store ~admission ~vote:vote_id ~direction ~ts (fun () ->
-              with_lock store (fun () ->
-                match Hashtbl.find_opt store.comments comment_key with
-                | None -> Error (Comment_not_found comment_id)
-                | Some cmt ->
-                  if String.equal (Agent_id.to_string cmt.author) voter then
-                    Error (Validation_error (Printf.sprintf "%s cannot vote on own comment %s" voter comment_id))
-                  else
-                    let previous = Option.map fst (Hashtbl.find_opt store.vote_log vote_key) in
-                    match Board_vote_transition.decide ~previous ~direction with
-                    | Board_vote_transition.Already_cast ->
-                        Error (Already_voted (Printf.sprintf "%s already voted %s on comment %s"
-                          voter (vote_direction_to_string direction) comment_id))
-                    | Board_vote_transition.Cast transition ->
-                        let votes_up, votes_down =
-                          Board_vote_transition.apply_counts transition
-                            ~votes_up:cmt.votes_up ~votes_down:cmt.votes_down
-                        in
-                        let updated =
-                          { cmt with votes_up; votes_down }
-                        in
-                        Hashtbl.replace store.comments comment_key updated;
-                        Hashtbl.replace store.vote_log vote_key (direction, ts);
-                        mark_dirty_comment store comment_key;
-                        invalidate_comment_caches store;
-                        Ok (updated.votes_up - updated.votes_down))))
+let vote_comment store ~reader ~voter ~comment_id ~direction =
+  cast store comments ~reader ~voter ~id:comment_id ~direction

@@ -18,12 +18,14 @@ import { useEffect, useMemo, useRef, useState, type ReactElement, type Synthetic
 import {
   apiMutate,
   authSession,
+  canAccessAdmin,
   canAccessMemberWorkspace,
   currentSessionEpoch,
   isEpochCurrent,
   refreshSessionCsrf,
   sessionEpoch,
 } from '../../core'
+import { settingsSectionPath } from '../../routes/paths'
 import { RefreshButton } from '../../components/primitives'
 import { pushShellToast } from '../../shell/shell-state'
 import { checkDeadlineMs, checkPath, readChecked, type Checked } from './account-check'
@@ -52,7 +54,11 @@ import {
 
 type Busy = 'save-key' | `verify:${string}` | `remove:${string}`
 
-export function ProviderAccountsTab(): ReactElement {
+export interface ProviderAccountsTabProps {
+  readonly onNavigate?: (path: string) => void
+}
+
+export function ProviderAccountsTab(props: ProviderAccountsTabProps = {}): ReactElement {
   const session = authSession.value
   const epoch = sessionEpoch.value
   const { accountsObs, integrationsObs, accounts, integrations } = useProviderAccountsRead()
@@ -271,12 +277,10 @@ export function ProviderAccountsTab(): ReactElement {
           value=${keyForm}
           keyRows=${keyRows}
           saving=${busy === 'save-key'}
-          loginDisabled=${anyBusy}
           onProvider=${(providerId: string) => setKeyForm((prev) => (prev ? { ...prev, providerId } : prev))}
           onSecret=${(secret: string) => setKeyForm((prev) => (prev ? { ...prev, secret } : prev))}
           onClose=${() => setKeyForm(null)}
           onSubmit=${saveKey}
-          onLogin=${(providerId: string) => void login.start(providerId)}
         />
       `}
 
@@ -292,10 +296,25 @@ export function ProviderAccountsTab(): ReactElement {
       <section ref=${sectionRef} className="ap-card" data-testid="personal-provider-accounts-section">
         <header className="ap-card-head">
           <div>
-            <h2 className="ap-card-title">내 제공자 계정 (${accounts.length})</h2>
-            <p className="ap-card-sub">개인 Keeper 턴에 쓰는 구독과 API 키입니다. 호스트 키는 Settings → Providers & Models 에서 관리합니다.</p>
+            <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
+              <h2 className="ap-card-title">내 제공자 계정 (${accounts.length})</h2>
+              <span className="ap-badge" data-testid="personal-provider-scope-badge">개인 전용 (BYOK) · 내 Person Keeper만 사용</span>
+            </div>
+            <p className="ap-card-sub">
+              내 개인 Keeper 턴에만 쓰는 구독과 API 키입니다. 서버 공용 Keeper·판단 레인이 쓸 새 프로바이더(OpenAI 등)와 모델은 호스트 설정(runtime.toml)에 먼저 선언되어야 이 목록에서도 선택할 수 있습니다.
+            </p>
           </div>
           <div style=${{ display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
+            ${canAccessAdmin(session) && props.onNavigate && html`
+              <button
+                type="button"
+                className="btn-ghost"
+                data-testid="goto-host-providers-settings"
+                onClick=${() => props.onNavigate?.(settingsSectionPath('providers'))}
+              >
+                호스트 프로바이더 · 모델 설정 →
+              </button>
+            `}
             <button
               type="button"
               className="btn-primary"

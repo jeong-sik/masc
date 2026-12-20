@@ -13,6 +13,60 @@
   max-width: var(--set-provider-search-width);
 }
 
+.set-provider-scope-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--sp-2);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  color: var(--fg-2);
+  font-size: var(--fs-11);
+  font-weight: 600;
+}
+
+.set-provider-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+}
+
+.set-http-model-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+}
+
+.set-http-model-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  font-size: var(--fs-12);
+  font-weight: 600;
+}
+
+.set-http-model-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
+  gap: var(--sp-1);
+}
+
+.set-http-model-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-12);
+}
+
+.set-http-model-declared {
+  color: var(--fg-3);
+  font-size: var(--fs-11);
+}
+
 .set-provider-group {
   margin: 0;
   color: var(--fg-2);

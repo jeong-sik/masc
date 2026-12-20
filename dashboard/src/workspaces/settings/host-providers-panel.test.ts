@@ -111,7 +111,8 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
       expect(f).not.toBeNull()
       return f!
     })
-    expect(form.querySelector<HTMLInputElement>('input:not([type="password"])')!.value).toBe('zai')
+    expect(form.querySelector<HTMLSelectElement>('select')!.value).toBe('zai')
+    expect(form.textContent).not.toContain('CLI OAuth 로그인 시작')
   })
 
   it('keeps the header key button off when no provider takes a key', async () => {
@@ -182,7 +183,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
         const stream = new ReadableStream<Uint8Array>({
           start(controller) {
             controller.enqueue(new TextEncoder().encode(
-              `event: started\ndata: ${JSON.stringify({ login_id: 'host-login-1', integration_id: 'openai', status: 'running' })}\n\n`,
+              `event: started\ndata: ${JSON.stringify({ login_id: 'host-login-1', integration_id: 'codex_cli', status: 'running' })}\n\n`,
             ))
             init.signal?.addEventListener('abort', () => controller.close(), { once: true })
           },
@@ -192,7 +193,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
       const op = graphqlOp(url)
       if (op === 'SetupInventoryReadQuery') {
         inventoryLoaded = true
-        return jsonResponse(gqlSetupInventory())
+        return jsonResponse(gqlSetupInventory([cliRow]))
       }
       if (op === 'HostProvidersPanelRuntimeConfigRawQuery') return jsonResponse(gqlConfigRaw('rev-1'))
       return jsonResponse({})
@@ -201,7 +202,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
     render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${vi.fn()} />`, { container })
     await vi.waitFor(() => expect(inventoryLoaded).toBe(true))
     const hostOAuthBtn = await vi.waitFor(() => {
-      const btn = container.querySelector<HTMLButtonElement>('[data-testid="host-cli-oauth-openai"]')
+      const btn = container.querySelector<HTMLButtonElement>('[data-testid="host-cli-oauth-codex_cli"]')
       expect(btn).not.toBeNull()
       return btn!
     })
@@ -279,13 +280,6 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
     })
     expect(addButton.disabled).toBe(true)
     expect(container.querySelector<HTMLButtonElement>('[data-testid="host-cli-oauth-claude-code"]')?.disabled).toBe(true)
-    buttons(container).find((b) => b.textContent?.trim() === '+ API 키 등록')!.click()
-    const keyFormLogin = await vi.waitFor(() => {
-      const btn = buttons(container).find((b) => b.textContent?.trim() === 'CLI OAuth 로그인 시작')
-      expect(btn).toBeDefined()
-      return btn!
-    })
-    expect(keyFormLogin.disabled).toBe(true)
     retry.click()
 
     const picker = await vi.waitFor(() => {
@@ -404,7 +398,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
         return jsonResponse(gqlConfigRaw('rev-admin-1'))
       }
       if (op === 'SetupInventoryReadQuery') {
-        return jsonResponse(gqlSetupInventory())
+        return jsonResponse(gqlSetupInventory([gqlIntegration('openai', 'OpenAI'), cliRow]))
       }
       return jsonResponse({ error: 'unexpected route' }, 404)
     }) as typeof fetch
@@ -421,7 +415,8 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
       expect(seenOps).toContain('SetupInventoryReadQuery')
       expect(seenOps).toContain('HostProvidersPanelRuntimeConfigRawQuery')
       expect(container.querySelector('[data-testid="host-provider-inventory-section"]')).not.toBeNull()
-      expect(container.querySelector('[data-testid="host-cli-oauth-openai"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="host-cli-oauth-codex_cli"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="host-add-models-openai"]')).not.toBeNull()
     })
     // The host panel holds no personal accounts: those are Account → 제공자 계정.
     expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')).toBeNull()
@@ -465,7 +460,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
     const onSaved = vi.fn()
 
     render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${onSaved} />`, { container })
-    await vi.waitFor(() => expect(container.querySelector('[data-testid="host-cli-oauth-openai"]')).not.toBeNull())
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="host-add-models-openai"]')).not.toBeNull())
     await flushUi()
     buttons(container).find((b) => b.textContent?.trim() === 'API 키')!.click()
     await flushUi()
@@ -618,7 +613,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
     const onSaved = vi.fn()
 
     render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${onSaved} />`, { container })
-    await vi.waitFor(() => expect(container.querySelector('[data-testid="host-cli-oauth-openai"]')).not.toBeNull())
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="host-add-models-openai"]')).not.toBeNull())
     await vi.waitFor(() => expect(revisionReads).toBe(1))
     buttons(container).find((b) => b.textContent?.trim() === 'API 키')!.click()
     await flushUi()
@@ -642,7 +637,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
     let loginStream!: ReadableStreamDefaultController<Uint8Array>
     const pending: ((response: Response) => void)[] = []
     const send = (event: string, status?: string) => {
-      const payload = status ? { login_id: 'host-cancel-1', integration_id: 'openai', status } : {}
+      const payload = status ? { login_id: 'host-cancel-1', integration_id: 'codex', status } : {}
       loginStream.enqueue(new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`))
     }
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -663,21 +658,24 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
       if (url === '/api/v1/setup/host-accounts/unused') return jsonResponse({ accounts: [] })
       const op = graphqlOp(url)
       if (op === 'SetupInventoryReadQuery') {
-        return jsonResponse(gqlSetupInventory())
+        return jsonResponse(gqlSetupInventory([
+          { ...gqlIntegration('codex', 'Codex', { setupSupport: 'NEW_CONNECTION' }), protocol: 'codex-app-server', origin: 'MASC_INTEGRATION', enabled: null, apiKeyWritable: false },
+        ]))
       }
       if (op === 'HostProvidersPanelRuntimeConfigRawQuery') return jsonResponse(gqlConfigRaw('rev-cancel-1'))
       return jsonResponse({})
     }) as typeof fetch
 
     render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${vi.fn()} />`, { container })
-    await vi.waitFor(() => expect(container.querySelector('[data-testid="host-cli-oauth-openai"]')).not.toBeNull())
-    buttons(container).find((b) => b.textContent?.trim() === '+ API 키 등록')!.click()
-    await flushUi()
-    const formLogin = () => buttons(container.querySelector('[data-testid="host-key-form"]')!)
-      .find((b) => b.textContent?.trim() === 'CLI OAuth 로그인 시작')!
+    const opener = await vi.waitFor(() => {
+      const btn = container.querySelector<HTMLButtonElement>('[data-testid="host-cli-oauth-codex"]')
+      expect(btn).not.toBeNull()
+      return btn!
+    })
+    const formLogin = () => container.querySelector<HTMLButtonElement>('[data-testid="host-account-new-codex"]')!
     expect(formLogin().disabled).toBe(false)
 
-    const opener = container.querySelector<HTMLButtonElement>('[data-testid="host-cli-oauth-openai"]')!
+    opener.closest('details')!.open = true
     opener.focus()
     opener.click()
     await vi.waitFor(() => expect(container.querySelector('[data-testid="setup-login-panel"]')?.textContent).toContain('host-cancel-1'))
@@ -734,7 +732,9 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
     await vi.waitFor(() => expect(panel.textContent).toContain('complete'))
     await reply(status)
     expect(panel.textContent).toContain('complete')
-    expect(formLogin().disabled).toBe(false)
+    const picker = container.querySelector('[data-testid="host-account-models"]')
+    if (picker) buttons(picker).find((b) => b.textContent?.trim() === '닫기')?.click()
+    await vi.waitFor(() => expect(formLogin().disabled).toBe(false))
     expect(container.textContent).not.toContain('control refused')
   })
 
@@ -767,5 +767,167 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
     expect(input.value).toBe('second draft')
     expect(submit.disabled).toBe(false)
     expect(document.activeElement).toBe(input)
+  })
+
+  it('onboards an undeclared catalog HTTP provider (OpenAI) with key and selected catalog models', async () => {
+    const addBodies: unknown[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/setup/host-providers/models/openai') {
+        return jsonResponse({
+          provider_id: 'openai',
+          display_name: 'OpenAI',
+          declared: false,
+          declared_models: [],
+          account_availability_verified: false,
+          models: [
+            { id: 'gpt-5.5', label: 'gpt-5.5', max_context: 1_050_000, default_reasoning_effort: 'high', supports_image_input: true },
+            { id: 'gpt-4o', label: 'gpt-4o', max_context: 128_000, default_reasoning_effort: null, supports_image_input: true },
+          ],
+        })
+      }
+      if (url === '/api/v1/setup/host-providers/add' && init?.method === 'POST') {
+        addBodies.push(JSON.parse(String(init.body)))
+        return jsonResponse({
+          ok: true,
+          provider_id: 'openai',
+          runtime_ids: ['openai.openai-gpt-5-5', 'openai.openai-gpt-4o'],
+          commit: {},
+        })
+      }
+      const op = graphqlOp(url)
+      if (op === 'SetupInventoryReadQuery') {
+        return jsonResponse(gqlSetupInventory([
+          {
+            integrationId: 'openai',
+            displayName: 'openai',
+            protocol: 'openai-compatible-http',
+            origin: 'AGENT_CORE_CATALOG',
+            setupSupport: 'NEW_CONNECTION',
+            enabled: null,
+            credentialKind: null,
+            configuredRuntimeIds: [],
+            apiKeyWritable: false,
+          },
+        ]))
+      }
+      if (op === 'HostProvidersPanelRuntimeConfigRawQuery') return jsonResponse(gqlConfigRaw('rev-1'))
+      return jsonResponse({})
+    }) as typeof fetch
+
+    const onSaved = vi.fn()
+    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${onSaved} />`, { container })
+    const openBtn = await vi.waitFor(() => {
+      const btn = buttons(container).find((b) => b.textContent?.trim() === '+ API 키 등록')
+      expect(btn?.disabled).toBe(false)
+      return btn!
+    })
+    openBtn.click()
+
+    const form = await vi.waitFor(() => {
+      const f = container.querySelector<HTMLFormElement>('[data-testid="host-key-form"]')
+      expect(f).not.toBeNull()
+      return f!
+    })
+    expect(form.querySelector<HTMLSelectElement>('select')!.value).toBe('openai')
+    const checkboxes = await vi.waitFor(() => {
+      const boxes = [...form.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+      expect(boxes).toHaveLength(2)
+      return boxes
+    })
+    fireEvent.click(checkboxes[0]!)
+    fireEvent.click(checkboxes[1]!)
+    const pw = form.querySelector<HTMLInputElement>('input[type="password"]')!
+    fireEvent.input(pw, { target: { value: 'sk-proj-test' } })
+    fireEvent.submit(form)
+
+    await vi.waitFor(() => expect(onSaved).toHaveBeenCalledOnce())
+    expect(addBodies).toEqual([{
+      provider_id: 'openai',
+      secret: 'sk-proj-test',
+      models: ['gpt-5.5', 'gpt-4o'],
+    }])
+    expect(container.querySelector('[data-testid="host-key-form"]')).toBeNull()
+  })
+
+  it('adds additional catalog models to a declared HTTP provider without re-entering a key', async () => {
+    const modelBodies: unknown[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/setup/host-providers/models/openai') {
+        return jsonResponse({
+          provider_id: 'openai',
+          display_name: 'OpenAI',
+          declared: true,
+          declared_models: ['gpt-5.5'],
+          account_availability_verified: false,
+          models: [
+            { id: 'gpt-5.5', label: 'gpt-5.5', max_context: 1_050_000, default_reasoning_effort: 'high', supports_image_input: true },
+            { id: 'gpt-4o-mini', label: 'gpt-4o-mini', max_context: 128_000, default_reasoning_effort: null, supports_image_input: true },
+          ],
+        })
+      }
+      if (url === '/api/v1/setup/host-providers/models' && init?.method === 'POST') {
+        modelBodies.push(JSON.parse(String(init.body)))
+        return jsonResponse({
+          ok: true,
+          provider_id: 'openai',
+          runtime_ids: ['openai.openai-gpt-4o-mini'],
+          commit: {},
+        })
+      }
+      const op = graphqlOp(url)
+      if (op === 'SetupInventoryReadQuery') return jsonResponse(gqlSetupInventory([gqlIntegration('openai', 'OpenAI')]))
+      if (op === 'HostProvidersPanelRuntimeConfigRawQuery') return jsonResponse(gqlConfigRaw('rev-1'))
+      return jsonResponse({})
+    }) as typeof fetch
+
+    const onSaved = vi.fn()
+    render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${onSaved} />`, { container })
+    const addModelBtn = await vi.waitFor(() => {
+      const btn = container.querySelector<HTMLButtonElement>('[data-testid="host-add-models-openai"]')
+      expect(btn).not.toBeNull()
+      return btn!
+    })
+    addModelBtn.closest('details')!.open = true
+    fireEvent.click(addModelBtn)
+
+    const form = await vi.waitFor(() => container.querySelector<HTMLFormElement>('[data-testid="host-key-form"]')!)
+    expect(form.querySelector('input[type="password"]')).toBeNull()
+    const checkboxes = await vi.waitFor(() => {
+      const boxes = [...form.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')]
+      expect(boxes).toHaveLength(2)
+      return boxes
+    })
+    expect(checkboxes[0]!.disabled).toBe(true)
+    expect(checkboxes[0]!.checked).toBe(true)
+    fireEvent.click(checkboxes[1]!)
+    fireEvent.submit(form)
+
+    await vi.waitFor(() => expect(onSaved).toHaveBeenCalledOnce())
+    expect(modelBodies).toEqual([{ provider_id: 'openai', models: ['gpt-4o-mini'] }])
+  })
+
+  it('exposes runtime quick-navigation links to lanes, quotas, efficiency, and personal BYOK accounts', async () => {
+    const onNavigate = vi.fn()
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const op = graphqlOp(String(input))
+      if (op === 'SetupInventoryReadQuery') return jsonResponse(gqlSetupInventory([gqlIntegration('openai', 'OpenAI')]))
+      if (op === 'HostProvidersPanelRuntimeConfigRawQuery') return jsonResponse(gqlConfigRaw('rev-1'))
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${HostProvidersPanel} onNavigate=${onNavigate} onSaved=${vi.fn()} />`, { container })
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="host-provider-scope-badge"]')?.textContent).toContain('runtime.toml')
+    })
+    const nav = container.querySelector('nav[aria-label="런타임 관련 화면"]')!
+    buttons(nav).forEach((btn) => btn.click())
+    expect(onNavigate.mock.calls.map((call) => call[0])).toEqual([
+      '/observability/model-lanes',
+      '/observability/quotas',
+      '/observability/efficiency',
+      '/account/providers',
+    ])
   })
 })

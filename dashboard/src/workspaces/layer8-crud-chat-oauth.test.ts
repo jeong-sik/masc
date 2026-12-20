@@ -129,7 +129,7 @@ function setupInventoryCodexGql(displayName: string) {
         integrations: [{
           integrationId: 'codex_subscription',
           displayName,
-          protocol: null,
+          protocol: 'codex-app-server',
           origin: 'RUNTIME_CONFIG',
           setupSupport: 'EXISTING_BINDING',
           enabled: true,

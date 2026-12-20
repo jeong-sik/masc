@@ -54,7 +54,7 @@ const ROWS: readonly SetupIntegration[] = [
   provider('ollama', 'runtime_config', { enabled: false }),
   provider('idle', 'runtime_config', { configured_runtime_ids: [], protocol: 'claude-code', api_key_writable: false }),
   provider('mistral', 'agent_core_catalog'),
-  provider('codex', 'masc_integration'),
+  provider('codex', 'masc_integration', { protocol: 'codex-app-server', api_key_writable: false }),
 ]
 
 const ACCOUNTS: ReadonlyMap<string, SetupAccountEmail> = new Map([
@@ -102,7 +102,7 @@ describe('HostProviderRows', () => {
     expect(view.getAllByTestId('provider-account-line')).toHaveLength(1)
   })
 
-  it('keeps the actions and the id in the opened part, and offers 「API 키」 only where the server writes the key', () => {
+  it('keeps the actions and the id in the opened part, and shows API key vs CLI actions by capability', () => {
     const view = draw()
     const rows = view.getAllByTestId('host-provider-row')
     for (const row of rows) {
@@ -113,6 +113,12 @@ describe('HostProviderRows', () => {
     }
     const keyButtons = view.getAllByRole('button', { name: /^API 키 · / }).map((b) => b.getAttribute('aria-label'))
     expect(keyButtons).toEqual(['API 키 · ZAI (zai)', 'API 키 · OLLAMA (ollama)'])
+    const addModelButtons = view.getAllByRole('button', { name: /^모델 추가 · / }).map((b) => b.getAttribute('aria-label'))
+    expect(addModelButtons).toEqual(['모델 추가 · ZAI (zai)', '모델 추가 · OLLAMA (ollama)'])
+    expect(view.getByTestId('host-api-key-connect-mistral').textContent?.trim()).toBe('API 키로 연결')
+    expect(view.queryByTestId('host-cli-oauth-mistral')).toBeNull()
+    expect(view.getByTestId('host-cli-oauth-idle').textContent?.trim()).toBe('CLI OAuth')
+    expect(view.getByTestId('host-cli-oauth-codex').textContent?.trim()).toBe('계정 추가')
   })
 
   it('narrows both lists by name or id and shows the undeclared matches outside the fold', () => {

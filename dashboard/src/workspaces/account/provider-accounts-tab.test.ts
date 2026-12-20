@@ -183,8 +183,9 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
 
     const form = container.querySelector('[data-testid="personal-key-form"]') as HTMLFormElement
     // A signed-in person picks the provider from the key-capable integrations;
-    // there is no free-text provider id.
+    // there is no free-text provider id and no misplaced CLI OAuth button.
     expect(form.querySelector('input[type="text"]')).toBeNull()
+    expect(form.textContent).not.toContain('CLI OAuth 로그인 시작')
     const providerSelect = form.querySelector('select') as HTMLSelectElement
     expect(providerSelect.value).toBe('openai_codex')
     const pwInput = form.querySelector('input[type="password"]') as HTMLInputElement
@@ -700,6 +701,7 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
       expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')).not.toBeNull()
     })
     // The personal tab holds no host inventory: that is Settings → Providers & Models.
+    expect(container.querySelector('[data-testid="personal-provider-scope-badge"]')?.textContent).toContain('BYOK')
     expect(container.querySelector('[data-testid="host-provider-inventory-section"]')).toBeNull()
     expect(seenUrls.some((u) => u.includes('/api/v1/setup/inventory'))).toBe(false)
   })
@@ -821,5 +823,39 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
         calls: { __typename: '%other' },
       },
     ]).ok).toBe(false)
+  })
+
+  it('shows the host providers settings cross-link only to Admins and navigates to /settings/providers', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (graphqlOpName(url) === 'ProviderAccountsReadQuery') {
+        return jsonResponse({ data: { providerAccounts: { accounts: [], runtimes: [] } } })
+      }
+      if (graphqlOpName(url) === 'IntegrationsReadQuery') {
+        return jsonResponse({ data: { personIntegrations: [] } })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    const onNavigate = vi.fn()
+    authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-admin' })
+    render(html`<${ProviderAccountsTab} onNavigate=${onNavigate} />`, { container })
+    const link = await vi.waitFor(() => {
+      const btn = container.querySelector<HTMLButtonElement>('[data-testid="goto-host-providers-settings"]')
+      expect(btn).not.toBeNull()
+      return btn!
+    })
+    expect(container.querySelector('[data-testid="personal-provider-scope-badge"]')?.textContent).toContain('BYOK')
+    link.click()
+    expect(onNavigate).toHaveBeenCalledWith('/settings/providers')
+
+    render(null, { container })
+    resourceCache.clearAll()
+    authSession.value = makeSignedInSession({ role: 'worker', csrfToken: 'csrf-worker' })
+    render(html`<${ProviderAccountsTab} onNavigate=${onNavigate} />`, { container })
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="personal-provider-scope-badge"]')).not.toBeNull()
+    })
+    expect(container.querySelector('[data-testid="goto-host-providers-settings"]')).toBeNull()
   })
 })

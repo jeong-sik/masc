@@ -244,7 +244,7 @@ export function AccountWorkspace(props: WorkspaceViewProps): ReactElement {
               : activeTab === 'pats'
                 ? html`<${PatsTab} key=${epoch} />`
                 : activeTab === 'providers'
-                  ? html`<${ProviderAccountsTab} key=${epoch} />`
+                  ? html`<${ProviderAccountsTab} key=${epoch} onNavigate=${props.onNavigate} />`
                 : activeTab === 'slack'
                   ? html`<${SlackLinksTab} key=${epoch} />`
                 : activeTab === 'members'

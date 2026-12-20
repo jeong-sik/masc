@@ -16,12 +16,10 @@ export interface PersonalKeyFormProps {
   readonly value: PersonalKeyFormValue
   readonly keyRows: readonly PersonConnectRow[]
   readonly saving: boolean
-  readonly loginDisabled: boolean
   readonly onProvider: (providerId: string) => void
   readonly onSecret: (secret: string) => void
   readonly onClose: () => void
   readonly onSubmit: (ev: SyntheticEvent) => void
-  readonly onLogin: (providerId: string) => void
 }
 
 const INPUT_STYLE = {
@@ -69,14 +67,6 @@ export function PersonalKeyForm(props: PersonalKeyFormProps): ReactElement {
       <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
         <button type="submit" className="btn-primary" disabled=${props.saving}>
           ${props.saving ? '저장 중…' : '저장'}
-        </button>
-        <button
-          type="button"
-          className="btn-ghost"
-          onClick=${() => props.onLogin(value.providerId)}
-          disabled=${props.loginDisabled}
-        >
-          CLI OAuth 로그인 시작
         </button>
       </div>
     </form>

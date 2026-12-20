@@ -35,26 +35,23 @@ val agent_core_invocation_fields
   :  Agent_core.Tool_contract.Invocation.t option
   -> (string * Yojson.Safe.t) list
 
-(** Broadcast a keeper tool-call event via SSE, swallowing non-cancellation
-    exceptions and logging a warning instead of crashing the turn. *)
-val broadcast_keeper_tool_call_event
-  :  keeper_name:string
-  -> keeper_turn_id:int option
-  -> tool_name:string
-  -> duration_ms:int
-  -> disposition:('completed, 'deferred, 'failed) Tool_result.disposition
-  -> ?error_text:string
-  -> ?extra_fields:(string * Yojson.Safe.t) list
-  -> site:string
-  -> ts:float
-  -> unit
-  -> unit
+type origin = Validation | Execution | Raised
 
-(** Append a decision-log entry for a tool execution, swallowing
-    non-cancellation exceptions. *)
-val append_tool_exec_decision_log
-  :  config:Workspace.config
+val failure_detail : string -> string
+(** Bound a diagnostic before repairing UTF-8. Shared by the event,
+    decision log and failure log. *)
+
+val publish
+  :  origin:origin
+  -> config:Workspace.config
   -> keeper_name:string
-  -> site:string
-  -> Yojson.Safe.t
+  -> keeper_turn_id:int option
+  -> input:Yojson.Safe.t
+  -> output:string
+  -> agent_core_invocation:Agent_core.Tool_contract.Invocation.t option
+  -> ?already_observed_by:Tool_dispatch.observer_id
+  -> Tool_result.result
   -> unit
+(** Deliver the same final result to the usage counters, dispatch observers,
+    live event and decision log. Only the integer telemetry sinks round its
+    duration. A reporting failure cannot dispatch a second result. *)

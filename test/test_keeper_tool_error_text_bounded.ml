@@ -1,8 +1,7 @@
 (** The AGENT_CORE tool-error path must bound its payload before fanning it out.
 
-    [keeper_tools_agent_core_handler_exec] builds one [detail] string from the tool's
-    raw result and hands it to three sinks: the SSE broadcast ([~error_text]),
-    the error log line, and the blob store. [raw_result] is whatever the tool
+    [Keeper_tools_agent_core_handler_telemetry.failure_detail] bounds the
+    raw result for the SSE broadcast, error log and decision log. [raw_result] is whatever the tool
     wrote, so a tool that dumps a file returns the whole file.
 
     Measured on the live fleet 2026-08-06: a single [tool_execute] error
@@ -26,10 +25,7 @@ open Alcotest
 let test_bound_holds_for_an_oversized_payload () =
   let raw = String.make (Common.max_tool_result_wire_bytes * 4) 'x' in
   let bounded =
-    raw
-    |> Masc.Observability_redact.redact_preview
-         ~max_len:Common.max_tool_result_wire_bytes
-    |> Safe_ops.sanitize_text_utf8
+    Masc.Keeper_tools_agent_core_handler_telemetry.failure_detail raw
   in
   check bool
     "an oversized payload is cut down"
@@ -50,11 +46,9 @@ let test_bound_survives_multibyte_text () =
   let repeats = (Common.max_tool_result_wire_bytes / String.length unit) + 8 in
   let raw = String.concat "" (List.init repeats (fun _ -> unit)) in
   let bounded =
-    raw
-    |> Masc.Observability_redact.redact_preview
-         ~max_len:Common.max_tool_result_wire_bytes
-    |> Safe_ops.sanitize_text_utf8
+    Masc.Keeper_tools_agent_core_handler_telemetry.failure_detail raw
   in
+  check bool "remains UTF-8" true (String.is_valid_utf_8 bounded);
   check bool
     "multibyte payload is bounded"
     true

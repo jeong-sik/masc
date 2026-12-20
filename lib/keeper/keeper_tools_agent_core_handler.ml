@@ -155,7 +155,6 @@ let make_keeper_tool_handler
     result
   in
   fun ?agent_core_invocation ?result_projection raw_input ->
-    let invocation_fields = agent_core_invocation_fields agent_core_invocation in
     let call_source_context = Option.bind source_context (fun snapshot -> snapshot ()) in
     let call_keeper_turn_id =
       match call_source_context with
@@ -163,80 +162,43 @@ let make_keeper_tool_handler
       | None -> keeper_turn_id ()
     in
     let handle_validation_error ~input (validation_result : Tool_result.result) =
-      let validation_result =
+      (* The handler owns the internal name, including the I/O visibility
+         policy it selects. A preparer may only have seen a public alias. *)
+      let validation_result : Tool_result.result =
         match validation_result with
-        | Tool_result.Failed
-            ({ Tool_result.metadata = None; _ } as failure) ->
-          (* The descriptor validator owns a typed failure before the runtime
-             handler starts. Agent Core's bridge carries failure metadata, so
-             mirror that already-typed object instead of degrading every
-             schema rejection to its prose message. *)
+        | Tool_result.Failed failure ->
+          let metadata =
+            match failure.metadata with
+            | Some _ as metadata -> metadata
+            | None -> Some (Tool_result.data validation_result)
+          in
+          Tool_result.Failed { failure with tool_name = name; metadata }
+        | Tool_result.Completed payload | Tool_result.Deferred payload ->
+          (* A preparation error cannot certify a completion or receipt. *)
           Tool_result.Failed
-            { failure with metadata = Some (Tool_result.data validation_result) }
-        | Tool_result.Failed { metadata = Some _; _ }
-        | Tool_result.Completed _
-        | Tool_result.Deferred _ ->
-          validation_result
+            { effect_disposition = Proven_pre_effect
+            ; class_ = Runtime_failure
+            ; message = "Input preparation returned an inconsistent rejection"
+            ; data_source = Message_as_data
+            ; tool_name = name
+            ; metadata = None
+            ; duration_ms = payload.duration_ms
+            }
       in
+      Option.iter
+        (fun invocation ->
+          let rejected = Keeper_tool_execution.of_tool_result validation_result in
+          Keeper_tool_call_log.set_disposition ~invocation ~disposition:rejected.disposition)
+        agent_core_invocation;
       Option.iter
         (fun observe ->
            observe
              ~failure_effect_disposition:(Some Tool_result.Proven_pre_effect)
              ~deferred_kind:None)
         observe_execution_evidence;
-      let output_text = Tool_result.message validation_result in
-      let duration_ms = Keeper_timing.integer_ms (Tool_result.duration_ms validation_result) in
-      let disposition = Tool_result.string_of_disposition validation_result in
-      let ts = Time_compat.now () in
-      let error_text = output_text in
-      Keeper_registry.record_tool_use
-        ~base_path:config.base_path
-        meta.name
-        ~tool_name:name
-        ~disposition:validation_result;
-      (* AGENT_CORE input validation runs outside guarded_dispatch, so emit the
-         shared dispatch observers explicitly with the same shape as the
-         exec error path ([Handled] with the error result).  The rejection
-         class (Policy_rejection) rides in [validation_result] so observers
-         that inspect [Tool_result.failure_class] can still distinguish it.
-         Using [Handled (Some ...)] keeps the failure in the unified observer
-         view; the earlier [Handler_error] arm was dropped by every observer
-         (all three match only [Handled, Some _]). *)
-      Tool_dispatch.run_dispatch_observers
-        Dispatch_outcome.Handled
-        (Some validation_result);
-      broadcast_keeper_tool_call_event
-        ~keeper_name:meta.name
-        ~keeper_turn_id:call_keeper_turn_id
-        ~tool_name:name
-        ~duration_ms
-        ~disposition:validation_result
-        ~error_text
-        ~extra_fields:
-          (tool_io_preview_fields ~tool_name:name ~input ~output:output_text ()
-           @ invocation_fields)
-        ~site:"input_validation"
-        ~ts
-        ();
-      Otel_metric_store.inc_counter
-        Keeper_metrics.(to_string ToolsAgent_coreFailures)
-        ~labels:[ "tool", name; "site", "input_validation" ]
-        ();
-      append_tool_exec_decision_log
-        ~config
-        ~keeper_name:meta.name
-        ~site:"input_validation"
-        (`Assoc
-            ([ "ts_unix", `Float ts
-            ; "event", `String "tool_exec"
-            ; "keeper_name", `String meta.name
-            ; "tool", `String name
-            ; "duration_ms", `Int duration_ms
-            ; "result_bytes", `Int (String.length output_text)
-            ; "disposition", `String disposition
-            ; "error", `String error_text
-            ]
-             @ invocation_fields));
+      publish ~origin:Validation ~config ~keeper_name:meta.name ~keeper_turn_id:call_keeper_turn_id
+        ~input ~output:(Tool_result.message validation_result) ~agent_core_invocation
+        validation_result;
       (* Input rejection is proven pre-effect. Keep it in dispatch telemetry,
          but do not poison the request-scoped terminal-effect state. *)
       validation_result |> record_result ~input

@@ -482,6 +482,16 @@ let open_db ~access ~base_path f =
      | () -> writer ())
 ;;
 
+let update_existing ~name ~base_path ~if_absent f =
+  Domain_pool_ref.submit_io_or_inline ~name (fun () ->
+    let* result =
+      open_db ~access:Update_existing ~base_path (fun db -> with_write_tx db f)
+    in
+    match result with
+    | Some value -> Ok value
+    | None -> if_absent ())
+;;
+
 let next_seq_in_tx db =
   let* seq =
     with_stmt db "SELECT next_seq FROM world_meta WHERE id = 1" (fun stmt ->
@@ -2048,6 +2058,10 @@ let find_edge_on_db db ~from_fact_id ~to_fact_id ~kind =
        else Error (sqlite_err db "find world_edge"))
 ;;
 
+let missing_edge_source id =
+  Error (Invalid_state ("world edge source fact not found: " ^ id))
+;;
+
 let add_edge_in_tx db ~now ~actor ~from_fact_id ~to_fact_id ~kind ~reason =
   (* Explicit FK existence check works on both freshly created DBs and
      pre-existing DBs opened with PRAGMA foreign_keys = ON. *)
@@ -2055,7 +2069,7 @@ let add_edge_in_tx db ~now ~actor ~from_fact_id ~to_fact_id ~kind ~reason =
   let* from_fact =
     match from_opt with
     | Some fact -> Ok fact
-    | None -> Error (Invalid_state ("world edge source fact not found: " ^ from_fact_id))
+    | None -> missing_edge_source from_fact_id
   in
   let* to_opt = get_fact_on_db db ~fact_id:to_fact_id in
   let* to_fact =
@@ -2102,21 +2116,17 @@ let add_edge_in_tx db ~now ~actor ~from_fact_id ~to_fact_id ~kind ~reason =
 ;;
 
 let add_edge ~base_path ~now ~actor ~from_fact_id ~to_fact_id ~kind ~reason =
-  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-    let* res =
-      open_db ~access:Create_if_missing ~base_path (fun db ->
-        with_write_tx db (fun db ->
-          add_edge_in_tx db ~now ~actor ~from_fact_id ~to_fact_id ~kind ~reason))
-    in
-    match res with
-    | Some edge -> Ok edge
-    | None -> Error (Db_unavailable "failed to open world_memory.db"))
+  update_existing ~name:__FUNCTION__ ~base_path
+    ~if_absent:(fun () -> missing_edge_source from_fact_id)
+    (fun db -> add_edge_in_tx db ~now ~actor ~from_fact_id ~to_fact_id ~kind ~reason)
 ;;
+
+let missing_fact id = Error (Invalid_state ("world fact not found: " ^ id))
 
 let transition_fact_lifecycle_in_tx db ~now ~actor ~fact_id ~to_lifecycle ~reason =
   let* existing = get_fact_on_db db ~fact_id in
   match existing with
-  | None -> Error (Invalid_state ("world fact not found: " ^ fact_id))
+  | None -> missing_fact fact_id
   | Some prev ->
     (match transition_lifecycle ~from:prev.lifecycle ~to_:to_lifecycle with
      | Error err -> Error (Invalid_state (invalid_lifecycle_transition_to_string err))
@@ -2162,15 +2172,9 @@ let transition_fact_lifecycle_in_tx db ~now ~actor ~fact_id ~to_lifecycle ~reaso
 ;;
 
 let transition_fact_lifecycle ~base_path ~now ~actor ~fact_id ~to_lifecycle ~reason =
-  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-    let* res =
-      open_db ~access:Create_if_missing ~base_path (fun db ->
-        with_write_tx db (fun db ->
-          transition_fact_lifecycle_in_tx db ~now ~actor ~fact_id ~to_lifecycle ~reason))
-    in
-    match res with
-    | Some fact -> Ok fact
-    | None -> Error (Db_unavailable "failed to open world_memory.db"))
+  update_existing ~name:__FUNCTION__ ~base_path
+    ~if_absent:(fun () -> missing_fact fact_id)
+    (fun db -> transition_fact_lifecycle_in_tx db ~now ~actor ~fact_id ~to_lifecycle ~reason)
 ;;
 
 let upsert_index_row_in_tx db ~seq ~(input : index_sync_input) =
@@ -2450,37 +2454,33 @@ let supersede_fact ~base_path ~now ~actor ~old_fact_id ~new_fact_id ~reason =
   if String.equal old_fact_id new_fact_id
   then Error (Invalid_state "cannot supersede a world fact with itself")
   else
-    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      let* res =
-        open_db ~access:Create_if_missing ~base_path (fun db ->
-          with_write_tx db (fun db ->
-            let* new_opt = get_fact_on_db db ~fact_id:new_fact_id in
-            let* () =
-              match new_opt with
-              | None ->
-                Error (Invalid_state ("replacement world fact not found: " ^ new_fact_id))
-              | Some new_fact when not (is_active_lifecycle new_fact.lifecycle) ->
-                Error
-                  (Invalid_state
-                     (Printf.sprintf "replacement world fact %s is terminal (%s)"
-                        new_fact_id (lifecycle_to_string new_fact.lifecycle)))
-              | Some _ -> Ok ()
-            in
-            let* (_ : world_fact) =
-              transition_fact_lifecycle_in_tx db ~now ~actor
-                ~fact_id:old_fact_id ~to_lifecycle:Superseded ~reason
-            in
-            let* (_ : world_edge) =
-              add_edge_in_tx db ~now ~actor
-                ~from_fact_id:new_fact_id ~to_fact_id:old_fact_id
-                ~kind:Supersedes ~reason
-            in
-            let* digest, (_ : bool) = commit_digest_in_tx db ~now ~actor in
-            Ok digest))
+    let missing_replacement () =
+      Error (Invalid_state ("replacement world fact not found: " ^ new_fact_id))
+    in
+    update_existing ~name:__FUNCTION__ ~base_path ~if_absent:missing_replacement (fun db ->
+      let* new_opt = get_fact_on_db db ~fact_id:new_fact_id in
+      let* () =
+        match new_opt with
+        | None ->
+          missing_replacement ()
+        | Some new_fact when not (is_active_lifecycle new_fact.lifecycle) ->
+          Error
+            (Invalid_state
+               (Printf.sprintf "replacement world fact %s is terminal (%s)"
+                  new_fact_id (lifecycle_to_string new_fact.lifecycle)))
+        | Some _ -> Ok ()
       in
-      match res with
-      | Some digest -> Ok digest
-      | None -> Error (Db_unavailable "failed to open world_memory.db"))
+      let* (_ : world_fact) =
+        transition_fact_lifecycle_in_tx db ~now ~actor
+          ~fact_id:old_fact_id ~to_lifecycle:Superseded ~reason
+      in
+      let* (_ : world_edge) =
+        add_edge_in_tx db ~now ~actor
+          ~from_fact_id:new_fact_id ~to_fact_id:old_fact_id
+          ~kind:Supersedes ~reason
+      in
+      let* digest, (_ : bool) = commit_digest_in_tx db ~now ~actor in
+      Ok digest)
 ;;
 
 let commit_digest ~base_path ~now ~actor () =
@@ -2940,46 +2940,40 @@ let claim_to_fold ~shared_claim (f : world_fact) =
 let fold_shared_claims ~base_path ~now ~shared_claim =
   (* A fold has nothing to join without a store, and must not create one:
      a present store is what workspace readers then read. *)
-  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-    let* res =
-      open_db ~access:Update_existing ~base_path (fun db ->
-        with_write_tx db (fun db ->
-          let* active = list_facts_on_db ~include_inactive:false db in
-          (* One entry per (scope, claim): the claim and its latest fact. *)
-          let latest = Hashtbl.create 16 in
-          List.iter
-            (fun (f : world_fact) ->
-               match claim_to_fold ~shared_claim f with
-               | None -> ()
-               | Some (named : shared_claim) ->
-                 let key = f.scope, named.claim_id in
-                 (match Hashtbl.find_opt latest key with
-                  | Some (_, (held : world_fact)) when held.updated_seq >= f.updated_seq -> ()
-                  | Some _ | None -> Hashtbl.replace latest key (named, f)))
-            active;
-          let claims =
-            Hashtbl.fold (fun key entry acc -> (key, entry) :: acc) latest []
-            |> List.sort (fun (a, _) (b, _) ->
-                 compare
-                   (scope_to_string (fst a), snd a)
-                   (scope_to_string (fst b), snd b))
+  update_existing ~name:__FUNCTION__ ~base_path ~if_absent:(fun () -> Ok ([], false))
+    (fun db ->
+      let* active = list_facts_on_db ~include_inactive:false db in
+      (* One entry per (scope, claim): the claim and its latest fact. *)
+      let latest = Hashtbl.create 16 in
+      List.iter
+        (fun (f : world_fact) ->
+           match claim_to_fold ~shared_claim f with
+           | None -> ()
+           | Some (named : shared_claim) ->
+             let key = f.scope, named.claim_id in
+             (match Hashtbl.find_opt latest key with
+              | Some (_, (held : world_fact)) when held.updated_seq >= f.updated_seq -> ()
+              | Some _ | None -> Hashtbl.replace latest key (named, f)))
+        active;
+      let claims =
+        Hashtbl.fold (fun key entry acc -> (key, entry) :: acc) latest []
+        |> List.sort (fun (a, _) (b, _) ->
+             compare
+               (scope_to_string (fst a), snd a)
+               (scope_to_string (fst b), snd b))
+      in
+      let rec fold_claims edges = function
+        | [] -> Ok (List.rev edges)
+        | (_, ((shared : shared_claim), (f : world_fact))) :: rest ->
+          let* joined =
+            join_shared_claim_in_tx db ~now ~actor:"world_curator" ~scope:f.scope ~claim:f.claim
+              ~facets:f.facets ~category:f.category ~proposal:None ~shared ~shared_claim
           in
-          let rec fold_claims edges = function
-            | [] -> Ok (List.rev edges)
-            | (_, ((shared : shared_claim), (f : world_fact))) :: rest ->
-              let* joined =
-                join_shared_claim_in_tx db ~now ~actor:"world_curator" ~scope:f.scope ~claim:f.claim
-                  ~facets:f.facets ~category:f.category ~proposal:None ~shared ~shared_claim
-              in
-              (match joined with
-               | None -> fold_claims edges rest
-               | Some (_, added) -> fold_claims (List.rev_append added edges) rest)
-          in
-          let* edges = fold_claims [] claims in
-          let* (_ : world_digest), digest_changed = commit_digest_in_tx db ~now ~actor:"world_curator" in
-          Ok (edges, digest_changed)))
-    in
-    match res with
-    | Some report -> Ok report
-    | None -> Ok ([], false))
+          (match joined with
+           | None -> fold_claims edges rest
+           | Some (_, added) -> fold_claims (List.rev_append added edges) rest)
+      in
+      let* edges = fold_claims [] claims in
+      let* (_ : world_digest), digest_changed = commit_digest_in_tx db ~now ~actor:"world_curator" in
+      Ok (edges, digest_changed))
 ;;

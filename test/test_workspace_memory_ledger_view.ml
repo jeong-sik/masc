@@ -446,6 +446,30 @@ let test_world_history_ends_and_writer_are_retained () = with_base (fun base_pat
      && read_source ~can_read_source:granted fact ~event_seq:latest.updated_seq = None))
 
 (* An unreadable path must not read as an empty world. *)
+let test_missing_world_facts_cannot_displace_the_curator () =
+  with_base (fun base_path ->
+    let value = ledger [ "Retain the existing workspace" ] in
+    Ledger.save ~base_path value |> require;
+    let check_absent = function
+      | Error (World_store.Invalid_state _) ->
+        Alcotest.(check bool) "no World store was created" true
+          (World_store.presence ~base_path = Absent);
+        Alcotest.(check bool) "no database file" false
+          (Sys.file_exists (World_store.db_path ~base_path));
+        Alcotest.(check bool) "the Curator remains selected" true
+          (Ledger.read_source ~base_path = Ok Curator_ledger)
+      | Ok _ | Error (Db_unavailable _) -> Alcotest.fail "expected a missing fact"
+    in
+    let actor = "writer" and reason = "correction" and now = 100. in
+    World_store.add_edge ~base_path ~now ~actor ~from_fact_id:"a" ~to_fact_id:"b"
+      ~kind:Refines ~reason |> check_absent;
+    World_store.transition_fact_lifecycle ~base_path ~now ~actor ~fact_id:"a"
+      ~to_lifecycle:Molted ~reason |> check_absent;
+    World_store.supersede_fact ~base_path ~now ~actor ~old_fact_id:"a"
+      ~new_fact_id:"b" ~reason |> check_absent;
+    View.summary ~base_path |> require |> check_summary "unchanged curator" value)
+;;
+
 let test_world_database_presence_tells_unreadable_from_absent () =
   with_base (fun base_path ->
     let presence () =
@@ -799,4 +823,6 @@ let () = Alcotest.run "workspace memory ledger view"
       Alcotest.test_case "world cache tracks commits and retries partial history" `Quick
         test_world_view_rechecks_other_connections;
       Alcotest.test_case "the world routes answer by database state" `Quick
-        test_world_routes_answer_by_database_state ] ]
+        test_world_routes_answer_by_database_state;
+      Alcotest.test_case "failed fact updates cannot replace the Curator" `Quick
+        test_missing_world_facts_cannot_displace_the_curator ] ]

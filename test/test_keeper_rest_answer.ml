@@ -156,7 +156,7 @@ let test_a_body_is_text_or_bytes_by_its_content_type () =
      = Answer.Answered (Answer.Text ""))
 ;;
 
-let test_retry_after_is_read_for_a_rate_limit_alone_and_cut_to_64_bytes () =
+let test_retry_after_is_read_for_a_rate_limit_alone_and_cut_after_it_is_redacted () =
   let retry_after status headers = retry_after_of (failed_status ~headers status) in
   let option = Alcotest.option Alcotest.string in
   check option "a 429 carries it" (Some "120") (retry_after 429 [ ("Retry-After", "120") ]);
@@ -168,12 +168,15 @@ let test_retry_after_is_read_for_a_rate_limit_alone_and_cut_to_64_bytes () =
     (retry_after 503 [ ("Retry-After", "120") ]);
   check option "a forbidden answer reads no header" None
     (retry_after 403 [ ("Retry-After", "120") ]);
-  check bool "cut to 64 bytes" true
-    (retry_after 429 [ ("Retry-After", String.make 100 'x') ] = Some (String.make 64 'x'));
-  check bool "cut at a character boundary" true
-    (match retry_after 429 [ ("Retry-After", String.concat "" (List.init 40 (fun _ -> "한"))) ] with
-     | Some value -> String.length value = 63
-     | None -> false)
+  (* It comes whole. The cut is a step of its own, which the caller takes
+     after it has redacted the value: nothing is cut before it is redacted. *)
+  check option "a long value is not cut where it is read"
+    (Some (String.make 100 'x')) (retry_after 429 [ ("Retry-After", String.make 100 'x') ]);
+  check str "the cut keeps the first 64 bytes" (String.make 64 'x')
+    (Answer.cut_retry_after (String.make 100 'x'));
+  check str "a short value whole" "120" (Answer.cut_retry_after "120");
+  check (Alcotest.int) "cut at a character boundary" 63
+    (String.length (Answer.cut_retry_after (String.concat "" (List.init 40 (fun _ -> "한")))))
 ;;
 
 let test_a_failure_s_body_reaches_the_model_only_as_its_first_512_bytes () =
@@ -233,8 +236,8 @@ let () =
     ; ( "body",
         [ Alcotest.test_case "a body is text or bytes by its content type" `Quick
             test_a_body_is_text_or_bytes_by_its_content_type
-        ; Alcotest.test_case "Retry-After is read for a rate limit alone and cut to 64 bytes" `Quick
-            test_retry_after_is_read_for_a_rate_limit_alone_and_cut_to_64_bytes
+        ; Alcotest.test_case "Retry-After is read for a rate limit alone and cut after it is redacted" `Quick
+            test_retry_after_is_read_for_a_rate_limit_alone_and_cut_after_it_is_redacted
         ; Alcotest.test_case "a failure's body reaches the model only as its first 512 bytes" `Quick
             test_a_failure_s_body_reaches_the_model_only_as_its_first_512_bytes
         ] )

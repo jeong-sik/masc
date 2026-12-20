@@ -134,10 +134,19 @@ let body_of ~content_type bytes =
        let base = content_type_base declared in
        if String.equal base "" || is_text_type base then Text bytes else Bytes { content_type = declared; bytes })
 
+(* The value of the Retry-After a 429 carries, as the response wrote it. It
+   is not cut here: the caller redacts it first, as it does a body, and cuts
+   it afterwards with {!cut_retry_after}, so that a key the cut would split
+   is not left in it as a fragment. *)
 let retry_after headers =
   match header headers "retry-after" with
   | None | Some "" -> None
-  | Some value -> Some (String_util.utf8_prefix ~max_bytes:retry_after_limit_bytes value)
+  | Some value -> Some value
+
+(* The first {!retry_after_limit_bytes} bytes of a Retry-After, cut at a
+   UTF-8 character boundary. A caller cuts a value after it is redacted,
+   never before. *)
+let cut_retry_after value = String_util.utf8_prefix ~max_bytes:retry_after_limit_bytes value
 
 (* The Retry-After a refusal carries: a rate limit is the one case that reads
    a response header, and no other status does. *)

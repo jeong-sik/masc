@@ -260,6 +260,24 @@ let test_replace_runtime_observations () =
   publish []
 ;;
 
+let test_published_family_handoff () =
+  let name = "masc_test_family_handoff" and other = "masc_test_stays_periodic" in
+  let labels = ["role","reader"] in
+  publish [reading name 5.;reading other 3.];
+  Store.inc_counter name ~labels ();
+  check near "a different label cannot claim a sampled name" 5. (Store.metric_total name);
+  check (option near) "failed claim creates no key" None (Store.get_metric_value name ~labels ());
+  publish [reading other 4.];
+  Store.inc_counter name ~labels ();
+  check near "an absent name can transfer to an accumulator" 1. (Store.metric_total name);
+  check (option near) "old labels were removed" None (Store.get_metric_value name ());
+  check bool "the periodic writer cannot take it back" true
+    (Result.is_error (Store.replace_runtime_observations [reading other 9.;reading name 6.]));
+  check near "the remaining periodic name is intact" 4. (Store.metric_total other);
+  publish [];
+  check near "the accumulator survives the next publication" 1. (Store.metric_total name)
+;;
+
 let test_histogram_family_ownership () =
   let family name = [name; Store.histogram_count_name name; name ^ "_bucket"] in
   let refused name =
@@ -417,6 +435,8 @@ let () =
     "otel_metric_total"
     [ ( "periodic observations"
       , [ test_case "replace only the periodic sample" `Quick test_replace_runtime_observations
+        ; test_case "name ownership transfers only after withdrawal" `Quick
+            test_published_family_handoff
         ; test_case "reserve the histogram family before its first sample" `Quick
             test_histogram_family_ownership
         ; test_case "conflicting histogram writes leave no partial cells" `Quick

@@ -57,11 +57,16 @@ end = struct
     { by_key = By_key.create capacity; by_name = Hashtbl.create capacity }
   ;;
 
-  let accumulated = create 64
+  (* A family has one owner. Named totals and selective reads resolve in
+     one lookup, independently of where that family came from. *)
+  type family = Accumulated of metric list | Periodic of metric list
+
+  let families = Hashtbl.create 64
+  let accumulated = By_key.create 64
   let observed = ref (create 0)
 
   let find_opt key =
-    match By_key.find_opt accumulated.by_key key with
+    match By_key.find_opt accumulated key with
     | Some _ as found -> found
     | None -> By_key.find_opt (!observed).by_key key
   ;;
@@ -75,32 +80,35 @@ end = struct
     Hashtbl.replace index.by_name row.name (row :: siblings)
   ;;
 
-  let ensure_available name =
-    if Hashtbl.mem (!observed).by_name name then
+  let accumulated_rows name =
+    match Hashtbl.find_opt families name with
+    | None -> []
+    | Some (Accumulated rows) -> rows
+    | Some (Periodic _) ->
       invalid_arg ("runtime observation owned by the periodic writer: " ^ name)
   ;;
 
   let histograms = Hashtbl.create 16
 
   let reserve_histogram name =
-    match Hashtbl.find_opt histograms name with
-    | Some family -> family
-    | None ->
+    match Hashtbl.find histograms name with
+    | family -> family
+    | exception Not_found ->
       let family = {count = histogram_count_name name; bucket = name ^ "_bucket"} in
       let names = [name; family.count; family.bucket] in
       (* Under the store lock, check all names before reserving any.
          Empty siblings express ownership without manufacturing a zero. *)
-      List.iter ensure_available names;
+      List.iter (fun key -> ignore (accumulated_rows key : metric list)) names;
       List.iter (fun key ->
-        if not (Hashtbl.mem accumulated.by_name key) then
-          Hashtbl.add accumulated.by_name key []) names;
+        if not (Hashtbl.mem families key) then Hashtbl.add families key (Accumulated [])) names;
       Hashtbl.add histograms name family;
       family
   ;;
 
   let file key series =
-    ensure_available series.name;
-    add accumulated key series (named accumulated series.name)
+    let siblings = accumulated_rows series.name in
+    By_key.add accumulated key series;
+    Hashtbl.replace families series.name (Accumulated (series :: siblings))
   ;;
 
   let prepare rows =
@@ -126,16 +134,21 @@ end = struct
   ;;
 
   let publish index =
-    match Hashtbl.to_seq_keys index.by_name
-          |> Seq.find (Hashtbl.mem accumulated.by_name) with
+    let conflicts name =
+      match Hashtbl.find_opt families name with
+      | Some (Accumulated _) -> true
+      | None | Some (Periodic _) -> false in
+    match Hashtbl.to_seq_keys index.by_name |> Seq.find conflicts with
     | Some name -> Error ("runtime observation conflicts with accumulator: " ^ name)
     | None ->
+      Hashtbl.iter (fun name _ -> Hashtbl.remove families name) (!observed).by_name;
+      Hashtbl.iter (fun name rows -> Hashtbl.add families name (Periodic rows)) index.by_name;
       observed := index;
       Ok ()
   ;;
 
   let get_or_create key make =
-    match By_key.find_opt accumulated.by_key key with
+    match By_key.find_opt accumulated key with
     | Some series -> series
     | None ->
       let series = make () in
@@ -146,20 +159,20 @@ end = struct
   let ensure key make = ignore (get_or_create key make : metric)
 
   let write key ~make ~change =
-    match By_key.find_opt accumulated.by_key key with
+    match By_key.find_opt accumulated key with
     | Some series -> change series
     | None -> file key (make ())
   ;;
 
   let fold f init =
     By_key.fold (fun _ row acc -> f row acc) (!observed).by_key
-      (By_key.fold (fun _ row acc -> f row acc) accumulated.by_key init)
+      (By_key.fold (fun _ row acc -> f row acc) accumulated init)
   ;;
 
-  let rows_for name =
-    match Hashtbl.find_opt accumulated.by_name name with
-    | Some rows -> rows
-    | None -> named !observed name
+  let[@inline always] rows_for name =
+    match Hashtbl.find_opt families name with
+    | Some (Accumulated rows | Periodic rows) -> rows
+    | None -> []
   ;;
 
   let fold_named name f init =

@@ -74,6 +74,33 @@ let _ = {tag|Keeper_invocation_contract|tag}
                 with self.subTest(path=path):
                     self.assertEqual(select_suites(root, [Path(path)]), {suite: [module]})
 
+    def test_suite_owns_the_executable_it_declares_as_a_dependency(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            tests = root / "test" / "group"
+            tests.mkdir(parents=True)
+            (tests / "dune").write_text("""
+(include helpers.inc)
+(test (name first) (deps ./provider.exe))
+(test (name second) (action (run %{test} %{exe:other.exe})))
+(test (name third) (deps data.exe))
+""", encoding="utf-8")
+            (tests / "helpers.inc").write_text(
+                "(executables (names provider other unused))", encoding="utf-8"
+            )
+            for name, module in (("provider", "Process"), ("other", "Auth"),
+                                 ("unused", "Process"), ("data", "Process")):
+                (tests / f"{name}.ml").write_text(f"let main = {module}.run")
+            self.assertEqual(
+                select_suites(root, [Path("lib/process.mli"), Path("lib/auth.ml")]),
+                {"test/group/first": ["Process"], "test/group/second": ["Auth"]},
+            )
+            self.assertEqual(
+                select_suites(root, [Path("test/group/provider.ml")]),
+                {"test/group/first": ["changed test"]},
+            )
+            self.assertEqual(select_suites(root, [Path("test/group/unused.ml")]), {})
+
     def test_cli_reports_sources_outside_selection_scope(self):
         with tempfile.TemporaryDirectory() as directory:
             result = subprocess.run(

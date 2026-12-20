@@ -214,6 +214,25 @@ let test_the_carrier_follows_the_caller_query () =
      | None -> false)
 ;;
 
+let test_controls_do_not_start_a_caller_turn () =
+  let carrier = retained_carrier () in
+  let prior = message User "prior" in
+  let caller = message User "latest" in
+  let controls =
+    List.map (fun origin -> message ~origin User "quoted")
+      [System_context; Historical_system_context; Recovery_instruction;
+       Tool_result_followup; Agent_instruction; Outside_context]
+  in
+  let suffix = message Tool "tool result" :: message Assistant "reply" :: controls in
+  let placed = Outbox.place_carrier carrier (carrier :: prior :: caller :: carrier :: suffix) in
+  Alcotest.(check bool) "the carrier stays with the caller" true
+    (placed = prior :: caller :: carrier :: suffix);
+  Alcotest.(check (list string)) "recall reads the same caller rows in reverse order"
+    ["latest"; "prior"] (Keeper_memory_recall.user_messages_newest_first placed);
+  Alcotest.(check bool) "a control cannot manufacture a caller" true
+    (Outbox.place_carrier carrier controls = carrier :: controls)
+;;
+
 let () =
   Alcotest.run "keeper_retained_results_turn_scoped_lane"
     [ ( "retained results"
@@ -221,6 +240,8 @@ let () =
             test_a_wake_with_retained_results_reaches_the_lane
         ; Alcotest.test_case "signed reasoning survives the next round" `Quick
             test_signed_reasoning_survives_the_next_round
+        ; Alcotest.test_case "outbox and recall share caller boundaries" `Quick
+            test_controls_do_not_start_a_caller_turn
         ; Alcotest.test_case "the carrier follows the caller query" `Quick
             test_the_carrier_follows_the_caller_query
         ] )

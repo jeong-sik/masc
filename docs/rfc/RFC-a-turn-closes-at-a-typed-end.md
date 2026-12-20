@@ -50,7 +50,7 @@ Keeper 가 쓰는 `Advanced` 루프에는 라운드 상한이 없다(`packages/a
 
 ### 2.2 끝 행동으로 쓸 수 없는 기존 장치
 
-- **종단 도구 분류.** `keeper_surface_post` 같은 종단 도구는 다른 도구와 섞인 응답을 통째로 거절한다(`packages/agent_core/lib/agent/agent_tool_batch_plan.ml:95`). 이 사건의 응답은 끝 의사와 다른 호출이 섞여 있다.
+- **종단 도구 분류.** `keeper_surface_post` 같은 종단 도구는 다른 도구와 섞인 응답을 통째로 거절한다(`Tool_batch_laws.admit`). 이 사건의 응답은 끝 의사와 다른 호출이 섞여 있다.
 - **`Terminal_effect_settled`.** 종단 도구가 배달을 맡았다고 보고 같은 응답의 글을 공개 답에서 뺀다(`lib/server/server_routes_http_keeper_stream.ml:932`, `:1225`). 끝 행동과 같이 쓴 글이 답에서 사라진다.
 - **정상 끝 정규화를 되돌리기.** 도구 블록이 있는 `stop` 을 끝으로 받으면 같은 응답의 도구 호출이 결과 없이 남는다.
 - **이전 시도.** #47962 는 빈 정상 종료를 실패로 보던 `progress-required` 종료 정책과 `quiet-final` fallback 을 지웠다. 이 RFC 는 정상 무도구 종료를 그대로 둔다.
@@ -117,7 +117,7 @@ raw trace `code-reviewer-uncle/raw-traces/turn-1794762495928-88eb-000000.jsonl`.
 | 다른 호출이 하나라도 실패 | 끝 행동은 효력이 없다. 지금처럼 모델을 다시 부른다. 모델은 결과를 보기 전에 끝을 골랐다. 턴을 끝내는 실패(`Terminal_effect_failed`)는 지금처럼 그 실패로 끝난다. |
 | `keeper_receipt_wait` | 기다림이 이긴다. 도구 경계의 yield 는 다음 provider 호출 전에 일어나므로(`lib/keeper/keeper_tool_terminal_boundary.ml:17`), 끝 행동이 닿기 전에 continuation 으로 닫힌다. 영수증이 오면 지금처럼 모델을 불러 읽게 한다. 끝 의사는 기록으로만 남는다. |
 | gate 보류(`External_effect_deferred`) | 지금 모델이 gate 보류를 남긴 채 무도구 정상 끝을 낼 때와 같다. |
-| 종단 도구(`keeper_surface_post`) | 지금 규칙대로 섞인 응답을 거절하고 교정 결과를 준다(`agent_tool_batch_plan.ml:95`). 효과는 없다. 종단 도구는 이미 턴을 닫으므로 끝 행동이 필요 없다. |
+| 종단 도구(`keeper_surface_post`) | 지금 규칙대로 섞인 응답을 거절하고 교정 결과를 준다(`Tool_batch_laws.admit`). 효과는 없다. 종단 도구는 이미 턴을 닫으므로 끝 행동이 필요 없다. |
 | 끝 행동 여럿(서로 다른 id) | 각자 결과를 받는다. 하나라도 성공하면 닫는다. |
 | 등록되지 않은 이름, 잘못된 인자 | 지금 admission 규칙대로 거절된다(`agent_tools.ml:292`). 끝 권한이 없다. |
 | `MaxTokens`, `Refusal` 같은 provider 종단 응답 | provider 종단 뜻이 이긴다. 도구 블록을 실행하지 않는 지금 규칙을 따른다. |

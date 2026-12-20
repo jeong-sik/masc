@@ -45,9 +45,38 @@ Inductive plan (A R : Type) : Type :=
 Arguments Plan_admitted {A R} _.
 Arguments Rejected_terminal_mix {A R} _.
 
-Definition scopes_conflict {R : Type}
+(** Keep the conflict function fully applied on the pairwise scan.
+    Partial application in nested [existsb] would allocate predicate
+    closures for every pair, even when the graph has no edges. *)
+Fixpoint conflicts_with {R : Type}
+    (conflict : R -> R -> bool) (occupied : R) (right : list R) : bool :=
+  match right with
+  | [] => false
+  | head :: tail =>
+      if conflict occupied head then true else conflicts_with conflict occupied tail
+  end.
+
+Fixpoint scopes_conflict {R : Type}
     (conflict : R -> R -> bool) (left right : list R) : bool :=
-  existsb (fun occupied => existsb (conflict occupied) right) left.
+  match left with
+  | [] => false
+  | head :: tail =>
+      if conflicts_with conflict head right then true else scopes_conflict conflict tail right
+  end.
+
+Theorem scopes_conflict_exact :
+  forall R conflict (left right : list R),
+    scopes_conflict conflict left right =
+    existsb (fun occupied => existsb (conflict occupied) right) left.
+Proof.
+  intros R conflict left right.
+  assert (H : forall x, conflicts_with conflict x right = existsb (conflict x) right).
+  { intro x. induction right as [|head tail IH]; [reflexivity|].
+    cbn [conflicts_with existsb]. rewrite IH. destruct (conflict x head); reflexivity. }
+  induction left as [|head tail IH]; [reflexivity|].
+  cbn [scopes_conflict existsb]. rewrite H, IH.
+  destruct (existsb (conflict head) right); reflexivity.
+Qed.
 
 Definition predecessor_nodes {A R : Type}
     (conflict : R -> R -> bool) (scopes : list R)
@@ -80,6 +109,35 @@ Fixpoint build_nodes_acc {A R : Type}
       build_nodes_acc conflict (S next) (prior ++ [node]) rest
   end.
 
+(** Keep the specification above in provider order. The extracted builder
+    keeps the visited prefix newest first, so extending it never copies a
+    prefix. One traversal accumulates both the ordered dependency indices
+    and the next wave, without materializing a list of matching nodes. *)
+Definition collect_edge {A R : Type} (conflict : R -> R -> bool) (scopes : list R)
+    (acc : list nat * nat) (prior : scoped_node A R) : list nat * nat :=
+  if scopes_conflict conflict (node_scopes prior) scopes
+  then (local_index prior :: fst acc, Nat.max (S (batch_offset prior)) (snd acc))
+  else acc.
+
+Definition make_node_rev {A R : Type}
+    (conflict : R -> R -> bool) (index : nat) (current : A * list R)
+    (visited : list (scoped_node A R)) : scoped_node A R :=
+  let '(edges, wave) :=
+      fold_left (collect_edge conflict (snd current)) visited ([], 0) in
+  {| local_index := index; value := fst current; predecessors := edges;
+     batch_offset := wave; node_scopes := snd current |}.
+
+Fixpoint build_nodes_rev {A R : Type}
+    (conflict : R -> R -> bool) (next : nat)
+    (visited : list (scoped_node A R)) (calls : list (A * list R))
+    : list (scoped_node A R) :=
+  match calls with
+  | [] => rev visited
+  | current :: rest =>
+      build_nodes_rev conflict (S next)
+        (make_node_rev conflict next current visited :: visited) rest
+  end.
+
 Definition max_offset {A R : Type} (planned : list (scoped_node A R)) : nat :=
   fold_left (fun offset node => Nat.max offset (batch_offset node)) planned 0.
 
@@ -99,7 +157,7 @@ Definition compute_batch_sizes {A R : Type}
 Definition build_scoped_group {A R : Type}
     (conflict : R -> R -> bool) (calls : list (A * list R))
     : scoped_group A R :=
-  let planned := build_nodes_acc conflict 0 [] calls in
+  let planned := build_nodes_rev conflict 0 [] calls in
   {| nodes := planned; batch_sizes := compute_batch_sizes planned |}.
 
 Fixpoint take_scoped {A R : Type}
@@ -394,6 +452,68 @@ Proof.
     + exact Hpred.
 Qed.
 
+Lemma offset_from_seed :
+  forall A R (prior : list (scoped_node A R)) seed,
+    fold_left (fun best node => Nat.max best (batch_offset node)) prior seed =
+    Nat.max seed (max_offset prior).
+Proof.
+  intros A R prior. unfold max_offset. induction prior as [|head rest IH]; intro seed.
+  - simpl. lia.
+  - cbn [fold_left]. rewrite (IH (Nat.max seed (batch_offset head))),
+      (IH (Nat.max 0 (batch_offset head))). lia.
+Qed.
+
+Lemma collect_edges_exact :
+  forall A R conflict scopes (prior : list (scoped_node A R)),
+    fold_left (collect_edge conflict scopes) (rev prior) ([], 0) =
+      let matches := predecessor_nodes conflict scopes prior in
+      (map local_index matches, match matches with
+        | [] => 0
+        | _ :: _ => S (max_offset matches)
+        end).
+Proof.
+  intros A R conflict scopes prior. unfold predecessor_nodes.
+  induction prior as [|head rest IH]; [reflexivity|].
+  cbn [rev]. rewrite fold_left_app, IH. cbn [fold_left filter].
+  unfold collect_edge. destruct (scopes_conflict conflict (node_scopes head) scopes);
+    [|reflexivity].
+  cbn [fst snd map]. unfold max_offset at 2. cbn [fold_left].
+  rewrite offset_from_seed. destruct (filter _ rest); [unfold max_offset; simpl; rewrite Nat.max_0_r; reflexivity|].
+  reflexivity.
+Qed.
+
+Theorem make_node_rev_exact :
+  forall A R conflict index current prior,
+    @make_node_rev A R conflict index current (rev prior) =
+    make_node conflict index current prior.
+Proof.
+  intros. unfold make_node_rev, make_node. rewrite collect_edges_exact.
+  destruct (predecessor_nodes conflict (snd current) prior); reflexivity.
+Qed.
+
+Theorem build_nodes_rev_exact :
+  forall A R conflict next prior calls,
+    @build_nodes_rev A R conflict next (rev prior) calls =
+    build_nodes_acc conflict next prior calls.
+Proof.
+  intros A R conflict next prior calls. revert next prior.
+  induction calls as [|current rest IH]; intros next prior.
+  - apply rev_involutive.
+  - cbn [build_nodes_rev build_nodes_acc]. rewrite make_node_rev_exact.
+    rewrite <- IH, rev_app_distr. reflexivity.
+Qed.
+
+Theorem scoped_group_refines_spec :
+  forall A R conflict calls,
+    @build_scoped_group A R conflict calls =
+    let planned := build_nodes_acc conflict 0 [] calls in
+    {| nodes := planned; batch_sizes := compute_batch_sizes planned |}.
+Proof.
+  intros. unfold build_scoped_group.
+  pose proof (build_nodes_rev_exact A R conflict 0 [] calls) as Heq.
+  cbn [rev] in Heq. rewrite Heq. reflexivity.
+Qed.
+
 Theorem batch_sizes_complete_and_counted :
   forall A R planned offset,
     planned <> [] ->
@@ -467,7 +587,7 @@ Theorem scoped_group_values :
   forall A R conflict calls,
     map value (nodes (@build_scoped_group A R conflict calls)) = map fst calls.
 Proof.
-  intros A R conflict calls. unfold build_scoped_group. simpl.
+  intros A R conflict calls. rewrite scoped_group_refines_spec. simpl.
   apply build_nodes_acc_values.
 Qed.
 
@@ -518,7 +638,7 @@ Proof.
     + destruct (@take_scoped A R resource_scopes (current :: rest)) as [prefix tail] eqn:Take.
       pose proof Take as Take'. simpl in Take'. rewrite Scopes in Take'.
       rewrite Scopes. rewrite Take'.
-      cbn [batch_values]. unfold build_scoped_group. simpl. rewrite build_nodes_acc_values, IH.
+      cbn [batch_values]. rewrite scoped_group_refines_spec. simpl. rewrite build_nodes_acc_values, IH.
       * pose proof (take_scoped_values A R resource_scopes (current :: rest)) as Hvalues.
         rewrite Take in Hvalues. exact Hvalues.
       * specialize (take_scoped_tail_length A R resource_scopes current rest scopes Scopes) as Htail.
@@ -526,7 +646,7 @@ Proof.
     + destruct (@take_scoped A R resource_scopes (current :: rest)) as [prefix tail] eqn:Take.
       pose proof Take as Take'. simpl in Take'. rewrite Scopes in Take'.
       rewrite Scopes. rewrite Take'.
-      cbn [batch_values]. unfold build_scoped_group. simpl. rewrite build_nodes_acc_values, IH.
+      cbn [batch_values]. rewrite scoped_group_refines_spec. simpl. rewrite build_nodes_acc_values, IH.
       * pose proof (take_scoped_values A R resource_scopes (current :: rest)) as Hvalues.
         rewrite Take in Hvalues. exact Hvalues.
       * specialize (take_scoped_tail_length A R resource_scopes current rest scopes Scopes) as Htail.

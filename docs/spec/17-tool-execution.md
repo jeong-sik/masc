@@ -98,7 +98,7 @@ Member-and-least alone cannot exclude `Some 0`. OCaml rejects nonpositive declar
 
 ## Failure Modes
 
-- More calls arrive than a declared bound: additional calls wait, and every call eventually settles or reports its actual failure.
+- Only ready scoped calls occupy the declared capacity through settlement. A known fatal failure blocks unstarted successors. The initial roots remain admitted and started calls settle under the switch, subject to cancellation. An unstarted successor has no fabricated result.
 - A proof chooses an invented lower value: membership and positivity reject that contract for valid declarations.
 - A provider mislabels complete ToolUse as normal completion: reconciliation upgrades it instead of discarding executable work.
 - A result is ready but the job failed: the original exit code and artifacts remain readable; success is not inferred.

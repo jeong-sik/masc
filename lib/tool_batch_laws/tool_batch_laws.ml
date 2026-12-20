@@ -22,14 +22,6 @@ module Nat =
  struct
  end
 
-(** val map : ('a1 -> 'a2) -> 'a1 list -> 'a2 list **)
-
-let map f =
-  let rec map0 = function
-  | [] -> []
-  | a :: l0 -> (f a) :: (map0 l0)
-  in map0
-
 (** val seq : int -> int -> int list **)
 
 let rec seq start len =
@@ -46,30 +38,7 @@ let flat_map f =
   | x :: l0 -> app (f x) (flat_map0 l0)
   in flat_map0
 
-(** val fold_left : ('a1 -> 'a2 -> 'a1) -> 'a2 list -> 'a1 -> 'a1 **)
 
-let fold_left f =
-  let rec fold_left0 l a0 =
-    match l with
-    | [] -> a0
-    | b :: l0 -> fold_left0 l0 (f a0 b)
-  in fold_left0
-
-(** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
-
-let existsb f =
-  let rec existsb0 = function
-  | [] -> false
-  | a :: l0 -> (||) (f a) (existsb0 l0)
-  in existsb0
-
-(** val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list **)
-
-let filter f =
-  let rec filter0 = function
-  | [] -> []
-  | x :: l0 -> if f x then x :: (filter0 l0) else filter0 l0
-  in filter0
 
 type execution_mode =
 | Concurrent
@@ -91,57 +60,69 @@ type ('a, 'r) plan =
 | Plan_admitted of ('a, 'r) execution_batch list
 | Rejected_terminal_mix of 'a list
 
+(** val conflicts_with : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 list -> bool **)
+
+let rec conflicts_with conflict occupied = function
+| [] -> false
+| head :: tail ->
+  if conflict occupied head
+  then true
+  else conflicts_with conflict occupied tail
+
 (** val scopes_conflict :
     ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> bool **)
 
-let scopes_conflict conflict left right =
-  existsb (fun occupied -> existsb (conflict occupied) right) left
+let rec scopes_conflict conflict left right =
+  match left with
+  | [] -> false
+  | head :: tail ->
+    if conflicts_with conflict head right
+    then true
+    else scopes_conflict conflict tail right
 
-(** val predecessor_nodes :
-    ('a2 -> 'a2 -> bool) -> 'a2 list -> ('a1, 'a2) scoped_node list -> ('a1,
-    'a2) scoped_node list **)
+(** val collect_edge :
+    ('a2 -> 'a2 -> bool) -> 'a2 list -> (int list * int) -> ('a1, 'a2)
+    scoped_node -> int list * int **)
 
-let predecessor_nodes conflict scopes prior =
-  filter (fun node -> scopes_conflict conflict node.node_scopes scopes) prior
+let collect_edge conflict scopes acc prior =
+  if scopes_conflict conflict prior.node_scopes scopes
+  then ((prior.local_index :: (fst acc)),
+         (Stdlib.Int.max (Stdlib.Int.succ prior.batch_offset) (snd acc)))
+  else acc
 
-(** val make_node :
+(** val make_node_rev :
     ('a2 -> 'a2 -> bool) -> int -> ('a1 * 'a2 list) -> ('a1, 'a2) scoped_node
     list -> ('a1, 'a2) scoped_node **)
 
-let make_node conflict index current prior =
-  let matches = predecessor_nodes conflict (snd current) prior in
-  { local_index = index; value = (fst current); predecessors =
-  (map (fun s -> s.local_index) matches); batch_offset =
-  (match matches with
-   | [] -> 0
-   | _ :: _ ->
-     Stdlib.Int.succ
-       (fold_left (fun offset node ->
-         Stdlib.Int.max offset node.batch_offset) matches 0));
-  node_scopes = (snd current) }
+let make_node_rev conflict index current visited =
+  let (edges, wave) =
+    (fun f rows seed -> Stdlib.List.fold_left f seed rows)
+      (collect_edge conflict (snd current)) visited ([], 0)
+  in
+  { local_index = index; value = (fst current); predecessors = edges;
+  batch_offset = wave; node_scopes = (snd current) }
 
-(** val build_nodes_acc :
+(** val build_nodes_rev :
     ('a2 -> 'a2 -> bool) -> int -> ('a1, 'a2) scoped_node list -> ('a1 * 'a2
     list) list -> ('a1, 'a2) scoped_node list **)
 
-let rec build_nodes_acc conflict next prior = function
-| [] -> prior
+let rec build_nodes_rev conflict next visited = function
+| [] -> Stdlib.List.rev visited
 | current :: rest ->
-  let node = make_node conflict next current prior in
-  build_nodes_acc conflict (Stdlib.Int.succ next) (app prior (node :: []))
-    rest
+  build_nodes_rev conflict (Stdlib.Int.succ next)
+    ((make_node_rev conflict next current visited) :: visited) rest
 
 (** val max_offset : ('a1, 'a2) scoped_node list -> int **)
 
 let max_offset planned =
-  fold_left (fun offset node -> Stdlib.Int.max offset node.batch_offset)
-    planned 0
+  (fun f rows seed -> Stdlib.List.fold_left f seed rows) (fun offset node ->
+    Stdlib.Int.max offset node.batch_offset) planned 0
 
 (** val count_offset : int -> ('a1, 'a2) scoped_node list -> int **)
 
 let count_offset offset planned =
   Stdlib.List.length
-    (filter (fun node -> (=) node.batch_offset offset) planned)
+    (Stdlib.List.filter (fun node -> (=) node.batch_offset offset) planned)
 
 (** val compute_batch_sizes :
     ('a1, 'a2) scoped_node list -> (int * int) list **)
@@ -149,14 +130,14 @@ let count_offset offset planned =
 let compute_batch_sizes planned = match planned with
 | [] -> []
 | _ :: _ ->
-  map (fun offset -> (offset, (count_offset offset planned)))
+  Stdlib.List.map (fun offset -> (offset, (count_offset offset planned)))
     (seq 0 (Stdlib.Int.succ (max_offset planned)))
 
 (** val build_scoped_group :
     ('a2 -> 'a2 -> bool) -> ('a1 * 'a2 list) list -> ('a1, 'a2) scoped_group **)
 
 let build_scoped_group conflict calls =
-  let planned = build_nodes_acc conflict 0 [] calls in
+  let planned = build_nodes_rev conflict 0 [] calls in
   { nodes = planned; batch_sizes = (compute_batch_sizes planned) }
 
 (** val take_scoped :
@@ -316,7 +297,7 @@ let rec effective_limit = function
 let batch_values = function
 | Concurrent_batch values -> values
 | Serial_batch value0 -> value0 :: []
-| Scoped_batch group -> map (fun s -> s.value) group.nodes
+| Scoped_batch group -> Stdlib.List.map (fun s -> s.value) group.nodes
 
 (** val plan_values : ('a1, 'a2) plan -> 'a1 list **)
 

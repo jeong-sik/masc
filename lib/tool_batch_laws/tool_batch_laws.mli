@@ -9,17 +9,11 @@ module Nat :
  sig
  end
 
-val map : ('a1 -> 'a2) -> 'a1 list -> 'a2 list
-
 val seq : int -> int -> int list
 
 val flat_map : ('a1 -> 'a2 list) -> 'a1 list -> 'a2 list
 
-val fold_left : ('a1 -> 'a2 -> 'a1) -> 'a2 list -> 'a1 -> 'a1
 
-val existsb : ('a1 -> bool) -> 'a1 list -> bool
-
-val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
 
 type execution_mode =
 | Concurrent
@@ -41,17 +35,19 @@ type ('a, 'r) plan =
 | Plan_admitted of ('a, 'r) execution_batch list
 | Rejected_terminal_mix of 'a list
 
+val conflicts_with : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 list -> bool
+
 val scopes_conflict : ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> bool
 
-val predecessor_nodes :
-  ('a2 -> 'a2 -> bool) -> 'a2 list -> ('a1, 'a2) scoped_node list -> ('a1,
-  'a2) scoped_node list
+val collect_edge :
+  ('a2 -> 'a2 -> bool) -> 'a2 list -> (int list * int) -> ('a1, 'a2)
+  scoped_node -> int list * int
 
-val make_node :
+val make_node_rev :
   ('a2 -> 'a2 -> bool) -> int -> ('a1 * 'a2 list) -> ('a1, 'a2) scoped_node
   list -> ('a1, 'a2) scoped_node
 
-val build_nodes_acc :
+val build_nodes_rev :
   ('a2 -> 'a2 -> bool) -> int -> ('a1, 'a2) scoped_node list -> ('a1 * 'a2
   list) list -> ('a1, 'a2) scoped_node list
 

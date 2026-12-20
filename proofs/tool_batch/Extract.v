@@ -14,6 +14,11 @@ Extract Inlined Constant PeanoNat.Nat.leb => "(<=)".
 Extract Inlined Constant PeanoNat.Nat.max => "Stdlib.Int.max".
 Extract Inlined Constant PeanoNat.Nat.min => "Stdlib.Int.min".
 Extract Inlined Constant List.length => "Stdlib.List.length".
+Extract Inlined Constant List.rev => "Stdlib.List.rev".
+Extract Inlined Constant List.map => "Stdlib.List.map".
+Extract Inlined Constant List.filter => "Stdlib.List.filter".
+Extract Inlined Constant List.fold_left =>
+  "(fun f rows seed -> Stdlib.List.fold_left f seed rows)".
 
 Extraction "tool_batch_laws.ml"
   effective_limit

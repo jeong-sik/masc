@@ -17,6 +17,7 @@ import {
   QuickPeekDrawer,
   TargetLockedAction,
   VirtualList,
+  type VirtualListHandle,
   computeSeriesSignature,
   createCommandSearcher,
   type DataTableColumn,
@@ -372,6 +373,65 @@ describe('components/primitives', () => {
     await draw([items[3]!, ...items.slice(0, 3), ...items.slice(4)])
     expect(row(0)).toBe(originalButton)
     expect(document.activeElement).toBe(originalButton)
+  })
+
+  it('VirtualList handles KeyJ/KeyK and navRef.focusIndex for offscreen rows', async () => {
+    const restore = layOut({ viewport: 160, row: 40 })
+    try {
+      const items = Array.from({ length: 60 }, (_, i) => `Item #${i}`)
+      const navRef: { current: VirtualListHandle | null } = { current: null }
+      await act(() => render(html`
+        <${VirtualList}
+          navRef=${navRef}
+          items=${items}
+          estimateSize=${40}
+          height=${160}
+          overscan=${1}
+          getItemKey=${(item: string) => item}
+          keyboardNavigation=${true}
+          renderItem=${(item: string) => html`<button type="button">${item}</button>`}
+        />
+      `, { container }))
+
+      const row = (index: number) => container.querySelector<HTMLButtonElement>(`[data-index="${index}"] > button`)
+      expect(row(12)).toBeNull()
+      expect(row(45)).toBeNull()
+
+      await act(() => row(0)!.focus())
+      const press = (init: KeyboardEventInit, legacyKeyCode?: number) => act(() => {
+        const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
+        if (legacyKeyCode !== undefined) Object.defineProperty(event, 'keyCode', { get: () => legacyKeyCode })
+        document.activeElement?.dispatchEvent(event)
+      })
+
+      // IME composing and modified KeyJ must not move focus.
+      await press({ key: 'j', code: 'KeyJ', isComposing: true })
+      expect(document.activeElement).toBe(row(0))
+      await press({ key: 'j', code: 'KeyJ' }, 229)
+      expect(document.activeElement).toBe(row(0))
+      await press({ key: 'j', code: 'KeyJ', ctrlKey: true })
+      expect(document.activeElement).toBe(row(0))
+
+      // Repeated KeyJ (including Korean IME key 'ㅓ') crosses past initially rendered rows.
+      for (let step = 0; step < 12; step++) {
+        await press({ key: step % 2 === 0 ? 'ㅓ' : 'j', code: 'KeyJ' })
+      }
+      expect(row(12)).not.toBeNull()
+      expect(document.activeElement).toBe(row(12))
+      expect(container.querySelectorAll('.vlist-row').length).toBeLessThan(30)
+
+      // KeyK moves back up.
+      await press({ key: 'ㅏ', code: 'KeyK' })
+      expect(document.activeElement).toBe(row(11))
+
+      // Imperative handle mounts and focuses a distant offscreen row through rangeExtractor.
+      await act(() => navRef.current?.focusIndex(45))
+      expect(row(45)).not.toBeNull()
+      expect(document.activeElement).toBe(row(45))
+      expect(container.querySelectorAll('.vlist-row').length).toBeLessThan(30)
+    } finally {
+      restore()
+    }
   })
 
   // happy-dom does no layout: every box is 0 px tall unless a test says otherwise.

@@ -84,7 +84,7 @@ import { err, ok } from '../../lib/result'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { VirtualList } from '../../components/primitives/virtual-list'
+import { VirtualList, type VirtualListHandle } from '../../components/primitives/virtual-list'
 import { isMobileViewport, isPhoneOnItsSide, pushShellToast } from '../../shell/shell-state'
 import { createButtonFace, refreshIcon } from '../../components/common/list-head-buttons'
 import {
@@ -107,7 +107,30 @@ import {
   type SubBoardItem,
   type WorkspaceViewProps,
 } from './types'
-import { isImeComposing } from '../../lib/keyboard'
+import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { useShortcutSearchTarget } from '../../lib/shortcut-search'
+
+const KBD_INTERACTIVE_ENTER_SELECTOR =
+  'button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"]'
+const KBD_NAV_CONTAINER_SELECTOR =
+  '[role="tablist"], [role="menu"], [role="listbox"], [role="radiogroup"], [role="dialog"], dialog[open], [aria-modal="true"]'
+
+function listNavDelta(event: KeyboardEvent): -1 | 1 | 'enter' | null {
+  if (event.defaultPrevented || isImeComposing(event)) return null
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return null
+  if (isEditableTarget(event.target)) return null
+  if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]')) {
+    return null
+  }
+  if (event.target instanceof Element && event.target.closest(KBD_NAV_CONTAINER_SELECTOR)) return null
+  if (event.code === 'KeyJ' || event.key === 'ArrowDown') return 1
+  if (event.code === 'KeyK' || event.key === 'ArrowUp') return -1
+  if (event.key === 'Enter') {
+    if (event.target instanceof Element && event.target.closest(KBD_INTERACTIVE_ENTER_SELECTOR)) return null
+    return 'enter'
+  }
+  return null
+}
 
 interface BoardBundle {
   readonly posts: readonly BoardPostItem[]
@@ -975,6 +998,13 @@ export function BoardTab(props: WorkspaceViewProps) {
   const boardSeqRef = useRef(0)
   const selectedPostIdRef = useRef<string | null>(selectedPostId)
   selectedPostIdRef.current = selectedPostId
+  const [kbdCursorIndex, setKbdCursorIndex] = useState<number | null>(null)
+  const kbdCursorRef = useRef<number | null>(null)
+  kbdCursorRef.current = kbdCursorIndex
+  const foldedFeedRef = useRef<readonly FoldedBoardEntry[]>([])
+  const boardMasterRef = useRef<HTMLDivElement>(null)
+  const boardListRef = useRef<VirtualListHandle | null>(null)
+  useShortcutSearchTarget(boardMasterRef)
 
   const COMMENT_PAGE_LIMIT = 40
   const MAX_RENDERED_COMMENTS = 40
@@ -1895,16 +1925,53 @@ export function BoardTab(props: WorkspaceViewProps) {
   // A phone picks a Hearth from the one list that holds them all, beside the other filters.
   const mobile = isMobileViewport.value
 
+  foldedFeedRef.current = foldedFeed
+  useEffect(() => {
+    if (!canReadBoard) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      const action = listNavDelta(event)
+      if (action === null) return
+      const items = foldedFeedRef.current
+      if (items.length === 0) return
+      const selectedIdx = items.findIndex((entry) => entry.head.id === selectedPostIdRef.current)
+      const currentIdx = kbdCursorRef.current !== null && kbdCursorRef.current >= 0 && kbdCursorRef.current < items.length
+        ? kbdCursorRef.current
+        : selectedIdx
+      if (action === 'enter') {
+        const targetIdx = currentIdx >= 0 ? currentIdx : 0
+        const entry = items[targetIdx]
+        if (!entry) return
+        event.preventDefault()
+        setKbdCursorIndex(targetIdx)
+        setSelectedPostId(entry.head.id)
+        return
+      }
+      const nextIdx = currentIdx < 0
+        ? 0
+        : Math.max(0, Math.min(items.length - 1, currentIdx + action))
+      event.preventDefault()
+      setKbdCursorIndex(nextIdx)
+      boardListRef.current?.focusIndex(nextIdx)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [canReadBoard])
+
   const renderNowBucketMs = Math.floor(Date.now() / 15_000) * 15_000
   const getBoardRowKey = useCallback((e: FoldedBoardEntry) => e.head.id, [])
-  const renderBoardRow = useCallback((entry: FoldedBoardEntry) => {
+  const renderBoardRow = useCallback((entry: FoldedBoardEntry, index: number) => {
     const p = entry.head
     return html`
       <button
         type="button"
         className="kn-row-btn kn-board-row"
         data-selected=${selectedPostId === p.id ? 'true' : 'false'}
-        onClick=${() => setSelectedPostId(p.id)}
+        data-kbd-cursor=${index === kbdCursorIndex ? 'true' : undefined}
+        onFocus=${() => setKbdCursorIndex(index)}
+        onClick=${() => {
+          setKbdCursorIndex(index)
+          setSelectedPostId(p.id)
+        }}
       >
         <div className="kn-row-top">
           <span className="kn-row-title">
@@ -1925,7 +1992,7 @@ export function BoardTab(props: WorkspaceViewProps) {
         </div>
       </button>
     `
-  }, [selectedPostId, renderNowBucketMs])
+  }, [selectedPostId, kbdCursorIndex, renderNowBucketMs])
 
   const masterPane = useMemo(() => {
     // The feed holds the newest BOARD_FEED_LIMIT posts and the search looks only there. A phone
@@ -1939,6 +2006,7 @@ export function BoardTab(props: WorkspaceViewProps) {
       <input
         type="search"
         className="kn-input"
+        data-shortcut-search="true"
         placeholder=${searchHint}
         value=${query}
         onInput=${(e: SyntheticEvent) => setQuery((e.target as HTMLInputElement).value)}
@@ -1956,7 +2024,7 @@ export function BoardTab(props: WorkspaceViewProps) {
       <${RefreshButton} onRefresh=${refreshByHand} icon=${refreshIcon(mobile)} />
     `
     return html`
-    <div className="kn-pane-col">
+    <div ref=${boardMasterRef} className="kn-pane-col">
       ${mobile ? html`<h2 className="sr-only">Board (${foldedFeed.length})</h2>` : html`
         <div className="kn-pane-head">
           <h2 className="kn-pane-title">Board <span className="kn-count">(${foldedFeed.length})</span></h2>
@@ -2129,6 +2197,7 @@ export function BoardTab(props: WorkspaceViewProps) {
         ? html`<div className="kn-detail-pad"><span className="dtable-absent">게시글 불러오는 중…</span></div>`
         : html`
             <${VirtualList}
+              navRef=${boardListRef}
               scrollParent=${isPhoneOnItsSide.value}
               items=${foldedFeed}
               estimateSize=${84}

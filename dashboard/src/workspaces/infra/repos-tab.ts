@@ -10,7 +10,31 @@
  */
 
 import { html } from '../../lib/html'
-import { useEffect, useRef, useState } from 'react'
+import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { useShortcutSearchTarget } from '../../lib/shortcut-search'
+import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
+
+const KBD_INTERACTIVE_ENTER_SELECTOR =
+  'button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"]'
+const KBD_NAV_CONTAINER_SELECTOR =
+  '[role="tablist"], [role="menu"], [role="listbox"], [role="radiogroup"], [role="dialog"], dialog[open], [aria-modal="true"]'
+
+function listNavDelta(event: KeyboardEvent): -1 | 1 | 'enter' | null {
+  if (event.defaultPrevented || isImeComposing(event)) return null
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return null
+  if (isEditableTarget(event.target)) return null
+  if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]')) {
+    return null
+  }
+  if (event.target instanceof Element && event.target.closest(KBD_NAV_CONTAINER_SELECTOR)) return null
+  if (event.code === 'KeyJ' || event.key === 'ArrowDown') return 1
+  if (event.code === 'KeyK' || event.key === 'ArrowUp') return -1
+  if (event.key === 'Enter') {
+    if (event.target instanceof Element && event.target.closest(KBD_INTERACTIVE_ENTER_SELECTOR)) return null
+    return 'enter'
+  }
+  return null
+}
 import {
   decodeRepositoryAdvance,
   discoverRepositories,
@@ -62,7 +86,12 @@ export function ReposTab(props: WorkspaceViewProps) {
   const reposObs = resourceCache.observe<readonly InfraRepository[]>(REPOS_KEY).value
   const pullsObs = resourceCache.observe<PullsSnapshot>(PULLS_KEY).value
   const [selectedRepoId, setSelectedRepoId] = useState<string | null>(null)
+  const [query, setQuery] = useState('')
   const [showAddForm, setShowAddForm] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
+  useShortcutSearchTarget(rootRef)
+  const tableWrapRef = useRef<HTMLDivElement>(null)
+  const kbdCursorRef = useRef<number | null>(null)
   const [scanning, setScanning] = useState(false)
   const [removingId, setRemovingId] = useState<string | null>(null)
   const [syncing, setSyncing] = useState<ReadonlySet<string>>(new Set())
@@ -79,8 +108,62 @@ export function ReposTab(props: WorkspaceViewProps) {
   }, [])
 
   const repos = reposObs.kind === 'value' ? reposObs.data : NO_REPOS
+  const filteredRepos = useMemo(() => {
+    const needle = query.trim().toLowerCase()
+    if (needle === '') return repos
+    return repos.filter((repo) =>
+      repo.name.toLowerCase().includes(needle)
+      || repo.id.toLowerCase().includes(needle)
+      || (repo.local_path?.toLowerCase().includes(needle) ?? false))
+  }, [repos, query])
   const selectedRepo = repos.find((repo) => repo.id === selectedRepoId) ?? firstByName(repos)
   const syncingRef = useRef<Set<string>>(new Set())
+
+  useEffect(() => {
+    if (!readable) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      const action = listNavDelta(event)
+      if (action === null) return
+      const rowBtns = Array.from(
+        tableWrapRef.current?.querySelectorAll<HTMLButtonElement>('.rp-repos tbody tr .rp-repo-btn') ?? [],
+      )
+      if (rowBtns.length === 0) return
+      const activeIdx = document.activeElement instanceof HTMLButtonElement
+        ? rowBtns.indexOf(document.activeElement)
+        : -1
+      const pressedIdx = rowBtns.findIndex((btn) => btn.getAttribute('aria-pressed') === 'true')
+      const currentIdx = activeIdx >= 0
+        ? activeIdx
+        : kbdCursorRef.current !== null && kbdCursorRef.current >= 0 && kbdCursorRef.current < rowBtns.length
+          ? kbdCursorRef.current
+          : pressedIdx
+      if (action === 'enter') {
+        const targetIdx = currentIdx >= 0 ? currentIdx : 0
+        const btn = rowBtns[targetIdx]
+        if (!btn) return
+        event.preventDefault()
+        kbdCursorRef.current = targetIdx
+        btn.click()
+        return
+      }
+      const nextIdx = currentIdx < 0
+        ? 0
+        : Math.max(0, Math.min(rowBtns.length - 1, currentIdx + action))
+      event.preventDefault()
+      kbdCursorRef.current = nextIdx
+      rowBtns.forEach((btn, idx) => {
+        if (idx === nextIdx) btn.setAttribute('data-kbd-cursor', 'true')
+        else btn.removeAttribute('data-kbd-cursor')
+      })
+      const target = rowBtns[nextIdx]
+      if (target) {
+        target.scrollIntoView?.({ block: 'nearest' })
+        target.focus()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [readable])
   // The default is pinned once it is shown, so a repository that later sorts
   // ahead of it does not take the detail away.
   useEffect(() => {
@@ -235,7 +318,7 @@ export function ReposTab(props: WorkspaceViewProps) {
   }
 
   return html`
-    <div className="ov" data-testid="infra-repos-tab">
+    <div ref=${rootRef} className="ov" data-testid="infra-repos-tab">
       <header className="ov-head">
         ${title}
         <div className="rp-head-actions">
@@ -266,7 +349,31 @@ export function ReposTab(props: WorkspaceViewProps) {
       `}
 
       ${repos.length > 0 && html`
-        <${RepoTable} repos=${repos} pulls=${pullsObs} selectedId=${selectedRepo?.id ?? null} onSelect=${setSelectedRepoId} />
+        <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', marginBottom: 'var(--sp-2)' }}>
+          <input
+            type="search"
+            className="ap-input"
+            data-shortcut-search="true"
+            aria-label="저장소 검색"
+            placeholder="저장소 이름 / 경로 검색…"
+            value=${query}
+            onInput=${(e: SyntheticEvent) => {
+              kbdCursorRef.current = null
+              setQuery((e.currentTarget as HTMLInputElement).value)
+            }}
+            style=${{ flex: '0 1 20rem', minWidth: 0 }}
+          />
+          ${query.trim() !== '' && html`
+            <span className="rp-plain">${filteredRepos.length} / ${repos.length}</span>
+          `}
+        </div>
+        ${filteredRepos.length === 0
+          ? html`<div className="rp-empty">조건에 맞는 저장소가 없습니다.</div>`
+          : html`
+            <div ref=${tableWrapRef}>
+              <${RepoTable} repos=${filteredRepos} pulls=${pullsObs} selectedId=${selectedRepo?.id ?? null} onSelect=${setSelectedRepoId} />
+            </div>
+          `}
       `}
 
       ${selectedRepo !== null && html`

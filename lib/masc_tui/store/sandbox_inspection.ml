@@ -189,7 +189,10 @@ let notices ~keeper ~fallback t =
   let read = Infra_store.keeper_sandbox_read_for ~keeper t in
   let source =
     match fallback with
-    | Some Infra_store.Fleet_snapshot -> [ Say.make ~ko:"플릿 스냅샷" ~en:"Fleet snapshot" ]
+    | Some Infra_store.Fleet_snapshot ->
+        if retained ~keeper t then
+          [ Say.make ~ko:"이전 플릿 관측" ~en:"Previous fleet snapshot" ]
+        else [ Say.make ~ko:"플릿 스냅샷" ~en:"Fleet snapshot" ]
     | Some Infra_store.Keeper_roster -> [ Say.make ~ko:"키퍼 목록 기반" ~en:"From Keeper roster" ]
     | None ->
         if Option.is_some (Infra_store.keeper_sandbox_detail read) then
@@ -207,8 +210,7 @@ let notices ~keeper ~fallback t =
   let retry label =
     Say.concat ~sep:" · " [ label; Say.make ~ko:"[r] 재시도" ~en:"[r] Retry" ]
   in
-  let rows =
-    match read.pending, read.observation with
+  match read.pending, read.observation with
     | Some _, _ | None, Observed.Loading _ ->
         notice Theme.Status_active
           (Say.make ~ko:"상세 조회 중…" ~en:"Reading detail…") []
@@ -239,6 +241,3 @@ let notices ~keeper ~fallback t =
         if retained ~keeper t then
           [ Say.make ~ko:"이전 관측" ~en:"Previous measurement", Theme.Status_historical ]
         else []
-
-  in
-  rows

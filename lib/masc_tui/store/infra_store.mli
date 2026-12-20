@@ -213,6 +213,9 @@ val resolve_sandbox :
 
 val apply_sandboxes :
   observed_at:Clock.Mono.t -> Wire_infra.sandboxes_snapshot -> t -> t
+val discard_sandbox_inventory : t -> t
+(** Keep independent named reads, preserving invalidation of measurements
+    already superseded or marked stale by the departing inventory. *)
 val apply_missing_sandbox_route : fleet:Fleet_store.t -> t -> t
 (** HTTP 404 on the fleet route permits a view of declared profiles. It
     carries neither measurements nor a timestamp for an inventory. *)

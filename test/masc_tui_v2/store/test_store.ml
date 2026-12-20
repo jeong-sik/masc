@@ -10953,6 +10953,17 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
   List.iter (fun m ->
     Alcotest.(check bool) "a probe error at the retained timestamp stays historical" true
       (retained m)) [ failed_after; failed_late; named_failed ];
+  let after_loss, _ = settle failed_after no_route in
+  Alcotest.(check bool) "losing the fleet cannot revive a known failed probe" true
+    (retained after_loss);
+  let after_denial, _ = settle failed_late
+      (Msg.Reply_sandboxes (Error (Msg.Http_error { status = 403; body = ""; api_error = None })))
+  in
+  Alcotest.(check bool) "fleet denial cannot make independent old data current" true
+    (retained after_denial);
+  let current_lost, _ = settle current no_route in
+  Alcotest.(check bool) "an independent newer named observation survives route loss" false
+    (retained current_lost);
   let later, _ = detail failed_after
     (Wire_infra.Keeper_sandbox_found
       { keeper = "alpha"; probe_state = Some (Wire_infra.Probe_fresh 40.);

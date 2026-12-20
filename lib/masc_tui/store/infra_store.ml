@@ -396,6 +396,20 @@ let inventory_is_previous t =
       freshness = Observed.Stale || previous_probe data.snapshot.probe_state
   | Observed.Failed _ | Observed.Unreported | Observed.Absent | Observed.Loading _ -> false
 
+type probe_order = Earlier | Same_failed | Same_current | Later | Undated
+
+let named_probe_order probe inventory =
+  match probe with
+  | None -> Undated
+  | Some named ->
+      let fleet = inventory.snapshot.probe_state in
+      (* A failed refresh retains the last successful timestamp. *)
+      let order = Float.compare (measured_at named) (measured_at fleet) in
+      if order < 0 then Earlier
+      else if order > 0 then Later
+      else if previous_probe fleet then Same_failed
+      else Same_current
+
 (* Only the measured timestamp can give a list row priority over an
    independent named observation. Pending and failed reads can retain
    evidence, but must not mark it as current. *)
@@ -406,23 +420,17 @@ let named_observation ~keeper t =
       match keeper_sandbox_detail read with
       | None -> None
       | Some (reply, _) ->
-          match reply.probe_state, Observed.to_option t.sandboxes with
-          | Some probe, Some inventory
-            when measured_at probe < measured_at inventory.snapshot.probe_state -> None
-          | probe, inventory ->
-              (* A failed refresh retains the last successful timestamp.
-                 The same probe can have been fresh at the other route. *)
-              let shared_failure =
-                match probe, inventory with
-                | Some named, Some list ->
-                    let fleet = list.snapshot.probe_state in
-                    Float.equal (measured_at named) (measured_at fleet) && previous_probe fleet
-                | None, _ | Some _, None -> false
-              in
+          let order =
+            Option.fold ~none:Undated ~some:(named_probe_order reply.probe_state)
+              (Observed.to_option t.sandboxes)
+          in
+          match order with
+          | Earlier -> None
+          | Same_failed | Same_current | Later | Undated ->
               let current =
                 match read.pending, read.observation with
                 | None, Observed.Value { freshness = Observed.Fresh; _ } ->
-                    not (shared_failure || Option.exists previous_probe probe)
+                    order <> Same_failed && not (Option.exists previous_probe reply.probe_state)
                 | Some _, _ | None, (Observed.Absent | Observed.Unreported | Observed.Loading _
                   | Observed.Failed _ | Observed.Value { freshness = Observed.Stale; _ }) -> false
               in
@@ -524,11 +532,6 @@ let align_sandbox_target ~view t =
           let scroll_offset = Store_scroll.adjust_scroll ~scroll:t.scroll_offset selected_index in
           { t with selected_index; scroll_offset })
 
-let newer_than_inventory (response : Wire_infra.keeper_sandbox_response) inventory =
-  Option.exists
-    (fun probe -> measured_at probe > measured_at inventory.snapshot.probe_state)
-    response.probe_state
-
 (* Compare the assignment, excluding live counters, reachability and the
    pool's other sessions. The caller has already matched the Keeper. *)
 let same_binding a b =
@@ -550,7 +553,7 @@ let same_binding a b =
       false
 
 let matches_inventory inventory (response : Wire_infra.keeper_sandbox_response) =
-  newer_than_inventory response inventory
+  named_probe_order response.probe_state inventory = Later
   || Option.exists
        (fun (_, row) -> same_binding response.sandbox row)
        (Hashtbl.find_opt inventory.by_keeper response.keeper)
@@ -608,7 +611,7 @@ let invalidate_read read =
     observation = invalidate_sandbox_observation read.observation;
     pending = Option.map (fun r -> { r with dataset_changed = true }) read.pending }
 
-let apply_missing_sandbox_route ~fleet t =
+let discard_sandbox_inventory t =
   let keeper_sandboxes =
     match Observed.to_option t.sandboxes with
     | None -> t.keeper_sandboxes
@@ -616,15 +619,19 @@ let apply_missing_sandbox_route ~fleet t =
         String_map.map
           (fun read ->
             match keeper_sandbox_detail read with
-            | Some (reply, _) when Option.exists
-                (fun probe -> measured_at probe < measured_at inventory.snapshot.probe_state)
-                reply.probe_state ->
-                { read with observation = invalidate_sandbox_observation read.observation }
-            | Some _ | None -> read)
+            | None -> read
+            | Some (reply, _) ->
+                match named_probe_order reply.probe_state inventory with
+                | Earlier | Same_failed ->
+                    { read with observation = invalidate_sandbox_observation read.observation }
+                | Same_current | Later | Undated -> read)
           t.keeper_sandboxes
   in
-  align_sandbox_target ~view:(sandbox_view ~fleet)
-    { t with sandboxes = Observed.absent; keeper_sandboxes }
+  { t with sandboxes = Observed.unreported; keeper_sandboxes }
+
+let apply_missing_sandbox_route ~fleet t =
+  let t = discard_sandbox_inventory t in
+  align_sandbox_target ~view:(sandbox_view ~fleet) { t with sandboxes = Observed.absent }
 
 let sync_sandbox_roster ~previous ~fleet t =
   match t.sandboxes with

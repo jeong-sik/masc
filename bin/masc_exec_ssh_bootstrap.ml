@@ -611,7 +611,7 @@ let effective_keeper_root ~tenant ~corporation (endpoint : Exec_ssh_endpoint.t) 
       ~keeper_id:keeper
 ;;
 
-let install_shim ssh ~privilege endpoint shim_path =
+let install_shim ssh ~privilege (endpoint : Exec_ssh_endpoint.t) shim_path =
   let* stat =
     try Ok (Unix.lstat shim_path) with
     | Unix.Unix_error (error, operation, target) ->

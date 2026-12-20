@@ -1260,7 +1260,8 @@ body:has(.ap-shell[data-mobile="true"]) :where(
   .ap-remote-setup summary,
   .storage-guide > summary,
   summary.qo-now-group-head,
-  .kn-wiki-toc-fold > summary
+  .kn-wiki-toc-fold > summary,
+  .ct-ask-record > summary
 ) {
   min-height: var(--mobile-touch-target-min);
   padding-block: max(0px, calc((var(--mobile-touch-target-min) - 1lh) / 2));

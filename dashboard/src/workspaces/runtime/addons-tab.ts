@@ -13,6 +13,7 @@ import { isImeComposing } from '../../lib/keyboard'
 import {
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useId,
   useMemo,
   useRef,
@@ -297,6 +298,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
     heading?.scrollIntoView?.({ block: 'start' })
   }, [creating, preview, catalog])
   const [attachRunId, setAttachRunId] = useState('default')
+  const attachingRef = useRef<symbol | null>(null)
+  const [attaching, setAttaching] = useState(false)
+  const launchContext = useRef(0)
   // `showPast` is derived on every render: a user toggle is an override that
   // lasts only while the same installation address stays open. The address
   // itself is re-read from the current `value` each time, so an instance that
@@ -331,6 +335,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const wantRetainedRef = useRef(false)
   const catalogAbortRef = useRef<AbortController | null>(null)
   const previewAbortRef = useRef<AbortController | null>(null)
+  const verifiedPreview = useRef<PackagePreview | null>(null)
+  const [previewPending, setPreviewPending] = useState(false)
 
   const hasAddonMemberAccess = (): boolean => canAccessMemberWorkspace(authSession.peek())
 
@@ -411,6 +417,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
     spectatorOpener.current = null
     setCatalog(null)
     setPreview(null)
+    verifiedPreview.current = null
+    setPreviewPending(false)
+    attachingRef.current = null
+    setAttaching(false)
     setAskDrafts({})
     setSendingAsks(new Set())
     setBanner(null)
@@ -744,9 +754,19 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const readyPackages = catalog ? catalogReadyPackages(catalog) : []
   const unverifiedPackages = catalog ? catalogUnverifiedPackages(catalog) : []
 
+  // A late receipt can refresh the rack, but it must not change a later choice.
+  useLayoutEffect(() => {
+    launchContext.current++
+  }, [epoch, props.entityId, linkRequest, showPast, selectedModuleId, selectedId, selectedModule?.id,
+    attachedSelectId, createdSelectSourcePath, preview, attachRunId, bindingText, creating, rackError])
+
   const handlePreviewManifest = async (manifestPath: string) => {
     if (!hasAddonMemberAccess()) return
     previewAbortRef.current?.abort()
+    verifiedPreview.current = null
+    setPreview(null)
+    setPreviewPending(true)
+    setBanner(null)
     const ctrl = new AbortController()
     previewAbortRef.current = ctrl
     const startEpoch = currentSessionEpoch()
@@ -755,7 +775,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
       { signal: ctrl.signal, decode: decodePackagePreview },
     )
     if (!mountedRef.current || !isEpochCurrent(startEpoch) || ctrl.signal.aborted) return
-    if (res.ok) {
+    setPreviewPending(false)
+    if (res.ok && res.value.manifest_path !== manifestPath) {
+      setBanner({ kind: 'err', text: '선택한 패키지와 미리보기가 다릅니다. 목록을 다시 확인하세요.' })
+    } else if (res.ok) {
+      verifiedPreview.current = res.value
       setPreview(res.value)
       setBindingText(EMPTY_BINDING_TEXT)
     }
@@ -765,7 +789,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }
 
   const handleAttach = async (target: PackagePreview) => {
-    if (!hasAdminAddonAccess()) return
+    if (!hasAdminAddonAccess() || !canAdminAddons || !isEpochCurrent(epoch)
+      || verifiedPreview.current !== target || attachingRef.current !== null || previewAbortRef.current?.signal.aborted) return
     // The catalog already asked the engine about this image and got a reason:
     // Attach would only send the request to be refused for that same reason.
     if (target.execution.imageIssue !== null) {
@@ -778,28 +803,45 @@ export function AddonsTab(props: WorkspaceViewProps) {
       setBanner({ kind: 'err', text: `binding JSON 오류: ${parsed.reason}` })
       return
     }
-    const startEpoch = currentSessionEpoch()
-    const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/attach', {
-      manifest_path: manifestPath,
-      run_id: attachRunId.trim() || 'default',
-      binding: parsed.binding,
-    })
-    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    if (!res.ok) {
-      setBanner({ kind: 'err', text: `플러그인을 실행하지 못했습니다. ${res.error.message}` })
-      return
+    const token = Symbol()
+    const context = launchContext.current
+    const controller = previewAbortRef.current
+    attachingRef.current = token
+    setAttaching(true)
+    try {
+      const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/attach', {
+        manifest_path: manifestPath,
+        run_id: attachRunId.trim() || 'default',
+        binding: parsed.binding,
+      })
+      if (!mountedRef.current || !isEpochCurrent(epoch) || attachingRef.current !== token || !hasAdminAddonAccess()) return
+      const current = context === launchContext.current && controller === previewAbortRef.current && !controller?.signal.aborted
+      if (!res.ok) {
+        const message = `${target.package.title} 실행 실패 · ${res.error.message}`
+        if (current) setBanner({ kind: 'err', text: message })
+        else pushShellToast(message, 'error')
+        return
+      }
+      if (current) {
+        setBanner(null)
+        const newInstanceId = attachedInstanceId(res.value)
+        if (newInstanceId !== null) {
+          setSelectedModuleId(null)
+          setSelectedId(null)
+          setCreatedSelectSourcePath(null)
+          setAttachedSelectId(newInstanceId)
+        }
+        verifiedPreview.current = null
+        setPreview(null)
+      }
+      pushShellToast(`${target.package.title} 실행을 요청했습니다.`, 'success')
+      void loadAddons('manual')
+    } finally {
+      if (attachingRef.current === token) {
+        attachingRef.current = null
+        if (mountedRef.current) setAttaching(false)
+      }
     }
-    setBanner(null)
-    const newInstanceId = attachedInstanceId(res.value)
-    if (newInstanceId !== null) {
-      setSelectedModuleId(null)
-      setSelectedId(null)
-      setCreatedSelectSourcePath(null)
-      setAttachedSelectId(newInstanceId)
-    }
-    pushShellToast(`Add-on 연결됨 (${manifestPath}).`, 'success')
-    setPreview((current) => current === target ? null : current)
-    void loadAddons('manual')
   }
 
   const detachTarget = (instance: LaneAddonInstanceRow): DetachTarget => {
@@ -953,6 +995,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const closeCatalog = () => {
     catalogAbortRef.current?.abort()
     previewAbortRef.current?.abort()
+    verifiedPreview.current = null
+    setPreviewPending(false)
     setCatalog(null)
     setPreview(null)
   }
@@ -1118,7 +1162,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     return owner === packageId
   })
   const sourcePackage = createDraft?.source.kind === 'package' ? createDraft.source.packageName
-    : readyPackages.find(entry => createDraft?.source.kind === 'manifest_path' && entry.manifest_path === createDraft.source.manifestPath)?.id
+    : createDraft?.lastManifestBaseId
   const samePackage = sourcePackage && !createDraft?.tomlEditedByHand ? registered(sourcePackage) : []
   const scopedAsks = scopeAsksForModule(asks ?? [], selectedModule?.installationId ?? null)
 
@@ -1536,6 +1580,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                         updateCreateDraft((prev) => ({
                           ...prev,
                           lastManifestPath: manifestPath,
+                          lastManifestBaseId: readyPackages.find(entry => entry.manifest_path === manifestPath)?.id ?? null,
                           source: { kind: 'manifest_path', manifestPath },
                         }))
                       }}
@@ -1717,6 +1762,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
               ${catalogIssues(catalog).map((entry, idx) => html`<div key=${`i-${idx}`} style=${{ fontSize: 'var(--fs-11)', color: 'var(--err-fg)' }}>⚠ ${entry.path}: ${entry.message}</div>`)}
             </div>
           `}
+          ${previewPending && html`<p role="status" className="la-instructions">선택한 패키지의 실행 조건을 확인하고 있습니다.</p>`}
           ${preview && html`
             <div style=${{ borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-2)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
               <h3 tabIndex=${-1} ref=${previewHeading}>미리보기 · ${preview.package.title} (${preview.execution.kind})</h3>
@@ -1763,7 +1809,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                         data-testid="addon-preview-create-declaration"
                         disabled=${preview.execution.imageIssue !== null || createBusy}
                         title=${preview.execution.imageIssue === null ? undefined : '이미지를 확인할 수 없어 선언을 만들 수 없습니다'}
-                        onClick=${() => openCreateDeclaration({
+                        onClick=${() => verifiedPreview.current === preview && openCreateDeclaration({
                           kind: 'manifest_path',
                           baseId: previewCatalogEntry?.id ?? 'addon',
                           manifestPath: preview.manifest_path,
@@ -1775,11 +1821,11 @@ export function AddonsTab(props: WorkspaceViewProps) {
                       <button
                         type="button"
                         className="btn-primary"
-                        disabled=${preview.execution.imageIssue !== null}
+                        disabled=${attaching || preview.execution.imageIssue !== null}
                         title=${preview.execution.imageIssue === null ? undefined : '실행 이미지를 확인할 수 없습니다'}
                         onClick=${() => void handleAttach(preview)}
                       >
-                        등록 없이 실행
+                        ${attaching ? '실행 요청 중…' : '등록 없이 실행'}
                       </button>
                     </div>
                   `

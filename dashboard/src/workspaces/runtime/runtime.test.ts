@@ -4308,6 +4308,7 @@ describe('workspaces/runtime', () => {
     const manifestPath = '/w/.masc/packages/workspace-curator-0.1.7/lane.toml'
     const otherManifestPath = '/w/.masc/packages/alternate-curator/lane.toml'
     let delayedAttachment: Promise<Response> | null = null
+    let delayedPreview: Promise<Response> | null = null
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (init?.method === 'POST' && url === '/api/v1/lane-addons/attach') {
@@ -4325,6 +4326,7 @@ describe('workspaces/runtime', () => {
         })
       }
       if (url.startsWith('/api/v1/lane-addons/package-preview')) {
+        if (delayedPreview) return delayedPreview
         const path = new URL(url, 'http://masc.test').searchParams.get('manifest_path')
         return jsonResponse({
           manifest_path: path,
@@ -4402,8 +4404,11 @@ describe('workspaces/runtime', () => {
     let finishAttachment!: (response: Response) => void
     delayedAttachment = new Promise((resolve) => { finishAttachment = resolve })
     ;(await button('미리보기')).click()
-    ;(await button('등록 없이 실행')).click()
+    const launch = await button('등록 없이 실행')
+    launch.click()
+    launch.click()
     await vi.waitFor(() => expect(attachBodies).toHaveLength(3))
+    expect(launch.disabled).toBe(true)
 
     ;(await button('미리보기', 1)).click()
     await vi.waitFor(() => expect(container.textContent).toContain('Alternate curator (container)'))
@@ -4423,6 +4428,22 @@ describe('workspaces/runtime', () => {
     finishAttachment(jsonResponse({ instance_id: 'i-later' }))
     await vi.waitFor(() => expect(addonsReads).toBeGreaterThan(readsBeforeAttachment))
     expect((await bindingInput()).value).toBe(otherBinding)
+    expect(attachBodies).toHaveLength(3)
+
+    // A new selection retires the old launch and registration targets immediately.
+    let finishPreview!: (response: Response) => void
+    delayedPreview = new Promise(resolve => { finishPreview = resolve })
+    ;(await button('미리보기')).click()
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-attach-binding"]')).toBeNull())
+    expect(container.querySelector('[data-testid="addon-preview-create-declaration"]')).toBeNull()
+    finishPreview(jsonResponse({
+      manifest_path: otherManifestPath,
+      package: { title: 'Alternate curator', binding_schema: null },
+      execution: { kind: 'container', image: { state: 'available', digest: 'sha256:fixture' } },
+    }))
+    await vi.waitFor(() => expect(container.textContent).toContain('선택한 패키지와 미리보기가 다릅니다'))
+    expect(container.querySelector('[data-testid="addon-attach-binding"]')).toBeNull()
+    expect(attachBodies).toHaveLength(3)
   })
 
   it('lists a package whose pinned image the engine cannot confirm apart from installed packages with its reason before any preview, and keeps Attach off for it (#57273)', async () => {

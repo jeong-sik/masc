@@ -1,3 +1,4 @@
+(* Temporary PR CI probe for the changed-test selection path. *)
 module K = Masc.Keeper_chat_store
 module B = Masc.Keeper_chat_blocks
 module MS = Masc.Keeper_world_observation_message_scope

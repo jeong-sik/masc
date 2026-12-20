@@ -190,6 +190,11 @@ let test_stdio_machine_lifecycle () =
                 Yojson.Safe.Util.(data digits |> member "address" |> to_string);
               screen_png (observe ());
               let invalid = call "masc_msx_step" (`Assoc ["frames", `Int 301]) in
+              check bool "the worker refused input before starting the step" true
+                (Lane_addon_tool_result.failure invalid =
+                   (Tool_result.Policy_rejection, Tool_result.Proven_pre_effect));
+              check bool "invalid arguments" true
+                (Yojson.Safe.Util.member "reason" (data invalid) = `String "invalid_args");
               check bool "worker enforces the same declared frame bound" true (invalid.is_error = Some true);
               let screen = call "masc_msx_screen" (`Assoc ["sprites", `Bool true]) in
               check int "invalid step has no machine effect" before (frame screen);

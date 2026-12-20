@@ -121,6 +121,17 @@ let test_validation_is_before_the_tool_effect () =
     | Tool_result.Completed _ | Tool_result.Deferred _ ->
       Alcotest.fail "missing field was admitted"
   in
+  let start_time = Tool_timing.start () in
+  (match Tool_input_validation.validate ~schema ~name:"Visible" ~internal_name:"internal" ~args () with
+   | Error rejection ->
+     let before = Tool_timing.elapsed_ms start_time in
+     let result = Tool_input_validation.rejection_result ~start_time rejection in
+     let after = Tool_timing.elapsed_ms start_time in
+     let sampled = Tool_result.duration_ms result in
+     Alcotest.(check bool) "interval runs through validation" true
+       (before <= sampled && sampled <= after);
+     require_pre_effect "internal" result
+   | Ok _ -> Alcotest.fail "missing field was accepted");
   (match Tool_input_validation.validate_args ~schema ~name:"Visible"
            ~internal_name:"internal" ~args () with
    | Error result -> require_pre_effect "internal" result

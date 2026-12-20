@@ -209,6 +209,15 @@ let test_stdio_controller () =
               check bool "DOS history port preserves the captured input prefix" true
                 (Yojson.Safe.Util.(data history_page |> member "entries" |> to_list)
                   = List.map Dos_lane.entry_json (List.rev (Dos_lane.ledger ())));
+              let invalid = call ~controller:(admission ~release:C.Keeper_stopped (Some "fixture"))
+                "masc_dos_step" (`Assoc ["steps", `Int 0]) in
+              check bool "the worker refused input before starting the step" true
+                (Lane_addon_tool_result.failure invalid =
+                   (Tool_result.Policy_rejection, Tool_result.Proven_pre_effect));
+              check bool "rejected arguments" true
+                (invalid.is_error = Some true && member "reason" invalid = `String "invalid_args");
+              check bool "validation runs before controller release" true
+                (snapshot () = `String "fixture");
               let step_args = `Assoc ["steps", `Int 1] in
               let stale_pad = call ~controller:(admission (Some "fixture"))
                 "masc_dos_press" (`Assoc ["keys", `List [`String "enter"];

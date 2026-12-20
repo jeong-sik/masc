@@ -7,6 +7,7 @@ type slot = Wire_tool_series.summary Observed.t
 type report =
   { request_at : Clock.Mono.t option
   ; streamed_at : Clock.Mono.t option
+  ; notice_at : Clock.Mono.t option
   ; observed : slot
   }
 type t =
@@ -16,7 +17,8 @@ type t =
   ; detail : (string * report) option
   }
 
-let missing = { request_at = None; streamed_at = None; observed = Observed.unreported }
+let missing =
+  { request_at = None; streamed_at = None; notice_at = None; observed = Observed.unreported }
 let empty = { selected_window = Last_24h; day = missing; longer = missing; detail = None }
 
 let window t = t.selected_window
@@ -41,8 +43,10 @@ let cycle t =
 
 let leave_detail t = { t with detail = None }
 
-let invalidate t =
-  let mark report = { report with observed = Observed.invalidate report.observed } in
+let invalidate ~now t =
+  let mark report =
+    { report with notice_at = Some now; observed = Observed.invalidate report.observed }
+  in
   { t with day = mark t.day; longer = mark t.longer
   ; detail = Option.map (fun (name, data) -> name, mark data) t.detail }
 
@@ -103,8 +107,11 @@ let reserve ~(read : Observed.read) query t =
   | None -> t
   | Some owner ->
       let held = report t owner in
-      assign t owner { held with request_at = Some read.since_ns;
-                                 observed = Observed.supersede read held.observed }
+      (* The executor coalesces a notice behind the active GET. Keep the
+         active owner's timestamp until a new read can actually start. *)
+      let observed = Observed.reserve read held.observed in
+      if observed == held.observed then t
+      else assign t owner { held with request_at = Some read.since_ns; observed }
 
 type 'error reception =
   | Ignored
@@ -133,7 +140,14 @@ let receive ~started_at ~observed_at ~inspector query result t =
       let held = report t owner in
       let later = Option.exists (fun at -> Clock.Mono.compare at started_at > 0) in
       let set f =
-        assign t owner { held with request_at = Some started_at; observed = f held.observed }
+        (* A follow-up can be running in the executor after the first
+           receipt settled the slot. A newer notice still applies, even
+           when the user left the view and no third GET was reserved. *)
+        let observed = f held.observed in
+        let observed =
+          if later held.notice_at then Observed.invalidate observed else observed
+        in
+        assign t owner { held with request_at = Some started_at; observed }
       in
       if later held.request_at then Ignored
       else
@@ -144,12 +158,12 @@ let receive ~started_at ~observed_at ~inspector query result t =
             let order = compare_report summary held.observed in
             if order < 0 || (order = 0 && later held.streamed_at)
             then Received (set keep_current)
-            else Received (set (Observed.settle (Observed.answer ~observed_at summary)))
+            else Received (set (fun _ -> Observed.known ~observed_at summary))
 
 let publish ~observed_at (summary : Wire_tool_series.summary) t =
   match summary.tool_filter, summary.series.bucket_width with
   | None, `Hour when compare_report summary t.day.observed >= 0 ->
-      { t with day = { t.day with streamed_at = Some observed_at;
+      { t with day = { t.day with streamed_at = Some observed_at; notice_at = None;
                                   observed = Observed.known ~observed_at summary } }
   | None, `Hour -> t
   | Some _, _ | None, `Day -> t

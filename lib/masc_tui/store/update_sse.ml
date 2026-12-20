@@ -452,42 +452,6 @@ let reread_runtime_probe (m : Model.t) =
   in
   ({ m with runtime }, cmds)
 
-let reread_tool_metrics (m : Model.t) =
-  let e = m.epoch in
-  let ws = m.nav.workspace in
-  let runtime =
-    {
-      m.runtime with
-      tool_usage = Tool_usage.invalidate m.runtime.tool_usage;
-      tool_quality = Observed.invalidate m.runtime.tool_quality;
-      tools_catalog = Observed.invalidate m.runtime.tools_catalog;
-      tools_dashboard = Observed.invalidate m.runtime.tools_dashboard;
-    }
-  in
-  let cmds =
-    match ws with
-    | Nav.Runtime ->
-        let keeper_names =
-          match Observed.to_option m.fleet.keepers with
-          | Some ks ->
-              List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) ks
-          | None -> []
-        in
-        let surface_keeper =
-          Runtime_store.selected_tools_surface_keeper ~keeper_names runtime
-        in
-        let series_cmds =
-          match Tool_usage.window runtime.tool_usage with
-          | Last_24h -> []
-          | Last_7d | Last_14d ->
-              [ get_cmd e (Cmd.Get_tool_series (Tool_usage.selected runtime.tool_usage)) ]
-        in
-        get_cmd e (Cmd.Get_tools_catalog { keeper = surface_keeper })
-        :: series_cmds
-    | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []
-  in
-  ({ m with runtime }, cmds)
-
 let reread_verification_requests (m : Model.t) =
   let work, cmds = reload_verifications m m.work in
   ({ m with work }, cmds)
@@ -954,7 +918,7 @@ let apply_observation_changed ~now (m : Model.t)
   | `Provider_accounts -> reread_provider_accounts m
   | `Keeper_memory_health -> reread_memory_health m
   | `Scheduled_automation -> reread_scheduled_automation m
-  | `Tools | `Tool_metrics -> reread_tool_metrics m
+  | `Tools | `Tool_metrics -> View_fetches.tool_metrics_changed m
   | `Published_artifacts | `Artifact_checks ->
       let knowledge = Knowledge_store.invalidate_artifacts m.knowledge in
       let cmds =

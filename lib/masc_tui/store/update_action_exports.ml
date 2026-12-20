@@ -429,14 +429,21 @@ let copy_selected ~now (m : Model.t) =
                           (fun (e : Wire_runtime.tool_catalog_entry) -> e.name)
                           (Runtime_store.selected_tool_catalog_entry m.runtime)
                     | Runtime_store.Tools_usage_calls ->
-                        let tools = Runtime_store.filtered_tools m.runtime in
-                        let idx =
-                          Update_nav.clamp_index (List.length tools)
-                            m.runtime.selected_index
-                        in
+                        let slot = Runtime_store.selected_tool_usage m.runtime in
+                        let latency = function None -> `Null | Some ms -> `Float ms in
+                        let window = Tool_usage.window m.runtime.tool_usage in
                         Option.map
-                          (fun (t : Wire_runtime.tool_summary) -> t.name)
-                          (List.nth_opt tools idx)
+                          (fun (s : Wire_tool_series.summary) ->
+                            Yojson.Safe.to_string (`Assoc
+                              [ "hours", `Int (Tool_usage.hours window)
+                              ; "generated_at", `Float s.series.generated_at_unix
+                              ; "stale", `Bool (Observed.is_stale slot)
+                              ; "calls", `Int s.total_calls
+                              ; "failures", `Int s.total_failures
+                              ; "deferred", `Int s.total_deferred
+                              ; "p50_ms", latency s.p50_ms
+                              ; "p95_ms", latency s.p95_ms ]))
+                          (Observed.to_option slot)
                     | Runtime_store.Tools_keeper_skills ->
                         let keeper_names =
                           match Observed.to_option m.fleet.keepers with

@@ -937,17 +937,7 @@ let fetches_for_inspector ~force (m : Model.t) =
            (needs_fetch ~force m.work.verifications)
            (verification_requests_read m.work))
       @ extra
-  | Some (Nav.Tool_inspector tool_name) ->
-      let usage = m.runtime.tool_usage in
-      let reqs =
-        [] |> add_if (needs_fetch ~force m.runtime.tools_dashboard)
-                (Cmd.Get_tools_catalog { keeper = None })
-      in
-      (match Tool_usage.for_tool usage tool_name with
-       | None -> reqs
-       | Some query ->
-           add_if (needs_read ~force m (Tool_usage.observation query usage))
-             (Cmd.Get_tool_series query) reqs)
+  | Some (Nav.Tool_inspector _) -> [] (* [tool_reads] owns both queries. *)
   | Some (Nav.Skill_inspector _) ->
       []
       |> add_if (needs_fetch ~force m.runtime.skills) Cmd.Get_skills
@@ -1007,6 +997,74 @@ let selected_wiki_page_reqs ~force (m : Model.t) =
            else [])
           @ artifact_list_req)
 
+let tools_surface_keeper (m : Model.t) =
+  let keeper_names =
+    List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) (Fleet_store.keepers_list m.fleet)
+  in
+  Runtime_store.selected_tools_surface_keeper ~keeper_names m.runtime
+
+(* Entry, explicit refresh, bootstrap and an observation notice all name
+   the same consumer. A tool inspector hides the underlying aggregate. *)
+let tool_reads ~force ~daily_stream (m : Model.t) =
+  let rt = m.runtime in
+  let usage = rt.tool_usage in
+  let series query =
+    if daily_stream && query = Tool_usage.daily then []
+    else
+      add_if (needs_read ~force m (Tool_usage.observation query usage))
+        (Cmd.Get_tool_series query) []
+  in
+  let catalog keeper = add_if (needs_fetch ~force rt.tools_dashboard) (Cmd.Get_tools_catalog { keeper }) in
+  match Model.active_inspector m with
+  | Some (Nav.Tool_inspector tool) ->
+      (match Tool_usage.for_tool usage tool with
+       | None -> []
+       | Some query -> catalog None (series query))
+  | Some (Nav.Skill_inspector _ | Nav.Exact_run_inspector _ | Nav.File_inspector _
+         | Nav.Verification_inspector _) -> []
+  | None ->
+      match m.nav.workspace with
+      | Nav.Pulse -> series Tool_usage.daily
+      | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []
+      | Nav.Runtime ->
+          match rt.active_tab with
+          | Nav.Runtime_efficiency_spend | Nav.Runtime_quotas_credits -> series Tool_usage.daily
+          | Nav.Runtime_addons_browser | Nav.Runtime_connectors | Nav.Runtime_failover_lanes -> []
+          | Nav.Runtime_tools_usage ->
+              match rt.tools_subview with
+              | Tools_usage_calls -> series (Tool_usage.selected usage)
+              | Tools_catalog_tree -> catalog None []
+              | Tools_keeper_skills -> catalog (tools_surface_keeper m) []
+              | Tools_quality_gate ->
+                  let window_hours = Tool_usage.hours (Tool_usage.window usage) in
+                  add_if ((force || not rt.tool_quality_absent) && needs_fetch ~force rt.tool_quality)
+                    (Cmd.Get_tool_quality { window_hours }) []
+              | Tools_prompts_presets -> []
+
+let tool_metrics_changed (m : Model.t) =
+  let daily_stream =
+    Option.exists Health.is_transport_live m.freshness.view_stream
+    && List.exists (Subscriptions.equal_stream_kind Subscriptions.Stream_tool_metrics_series)
+         (Subscriptions.plan m)
+  in
+  let runtime =
+    { m.runtime with
+      (* A live transport suppresses redundant GETs only while it is
+         subscribed. Leaving before delivery still owes the next view a read. *)
+      tool_usage = Tool_usage.invalidate ~now:m.freshness.last_mono m.runtime.tool_usage
+    ; tool_quality = Observed.invalidate m.runtime.tool_quality
+    ; tools_catalog = Observed.invalidate m.runtime.tools_catalog
+    ; tools_dashboard = Observed.invalidate m.runtime.tools_dashboard
+    }
+  in
+  let next = { m with runtime } in
+  let cmds =
+    tool_reads ~force:false ~daily_stream next
+    |> List.map (fun req -> Cmd.Http_get { epoch = m.epoch; req })
+    |> Rbac_policy.filter_cmds m.auth_session
+  in
+  next, cmds
+
 let fetches_for_workspace ~force (m : Model.t) =
   match m.nav.workspace with
   | Nav.Pulse ->
@@ -1048,9 +1106,6 @@ let fetches_for_workspace ~force (m : Model.t) =
            (Cmd.Get_lane_addon_asks { include_resolved = false })
       |> candle_ledger_reqs ~force m
       |> add_if (needs_sandbox_fleet ~force m) Cmd.Get_sandboxes
-      |> add_if
-           (needs_read ~force m (Runtime_store.daily_tool_usage m.runtime))
-           (Cmd.Get_tool_series Tool_usage.daily)
       |> add_if
            (needs_fetch ~force m.runtime.models_metrics)
            (Cmd.Get_models_metrics
@@ -1410,9 +1465,6 @@ let fetches_for_workspace ~force (m : Model.t) =
                (needs_fetch ~force m.runtime.runtime_metrics)
                Cmd.Get_runtime_metrics
           |> add_if
-               (needs_read ~force m (Runtime_store.daily_tool_usage m.runtime))
-               (Cmd.Get_tool_series Tool_usage.daily)
-          |> add_if
                (needs_fetch ~force m.runtime.efficiency)
                (Cmd.Get_efficiency)
           |> add_keeper_costs ~force m
@@ -1433,30 +1485,11 @@ let fetches_for_workspace ~force (m : Model.t) =
                (Cmd.Get_runtime_probe { force = false })
           |> add_failover_run_reads ~force m.runtime
       | Nav.Runtime_tools_usage ->
-          let query = Tool_usage.selected m.runtime.tool_usage in
-          let since_hours = Tool_usage.hours query.window in
-          let keeper_names =
-            match Observed.to_option m.fleet.keepers with
-            | Some ks ->
-                List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) ks
-            | None -> []
-          in
-          let surface_keeper =
-            match m.runtime.tools_subview with
-            | Runtime_store.Tools_keeper_skills
-            | Runtime_store.Tools_quality_gate ->
-                Runtime_store.selected_tools_surface_keeper ~keeper_names
-                  m.runtime
-            | Runtime_store.Tools_usage_calls
-            | Runtime_store.Tools_catalog_tree
-            | Runtime_store.Tools_prompts_presets ->
-                None
-          in
           let quality_reqs =
             match m.runtime.tools_subview with
             | Runtime_store.Tools_quality_gate ->
                 let wait_req =
-                  match surface_keeper with
+                  match tools_surface_keeper m with
                   | None -> []
                   | Some keeper ->
                       let wait_needed =
@@ -1479,12 +1512,9 @@ let fetches_for_workspace ~force (m : Model.t) =
                         [ Cmd.Get_keeper_waiting_inventory { keeper } ]
                       else []
                 in
+                let since_hours = Tool_usage.hours (Tool_usage.window m.runtime.tool_usage) in
                 let gate_win_mins = Int.min 1440 (since_hours * 60) in
                 ([]
-                |> add_if
-                     ((force || not m.runtime.tool_quality_absent)
-                     && needs_fetch ~force m.runtime.tool_quality)
-                     (Cmd.Get_tool_quality { window_hours = since_hours })
                 |> add_if
                      ((force || not m.runtime.gate_tool_events_absent)
                      && needs_fetch ~force m.runtime.gate_tool_events)
@@ -1493,6 +1523,7 @@ let fetches_for_workspace ~force (m : Model.t) =
                 @ wait_req
             | Runtime_store.Tools_keeper_skills ->
                 []
+                |> add_if (needs_fetch ~force m.runtime.skills) Cmd.Get_skills
                 |> add_if
                      ((force
                       || (not m.runtime.skill_editor_sources_absent)
@@ -1563,15 +1594,7 @@ let fetches_for_workspace ~force (m : Model.t) =
             | Runtime_store.Tools_catalog_tree ->
                 []
           in
-          ([]
-          |> add_if
-               (needs_read ~force m (Runtime_store.selected_tool_usage m.runtime))
-               (Cmd.Get_tool_series query)
-          |> add_if
-               (needs_fetch ~force m.runtime.tools_dashboard)
-               (Cmd.Get_tools_catalog { keeper = surface_keeper })
-          |> add_if (needs_fetch ~force m.runtime.skills) Cmd.Get_skills)
-          @ quality_reqs
+          quality_reqs
       | Nav.Runtime_connectors ->
           let name_reqs =
             match Runtime_store.selected_connector m.runtime with
@@ -1822,6 +1845,7 @@ let attention_reads =
 let plan_view ~force ~also (m : Model.t) =
   let reqs =
     fetches_for_workspace ~force m
+    @ tool_reads ~force ~daily_stream:false m
     @ fetches_for_inspector ~force m
     @ fetches_for_overlay ~force m
     @ also
@@ -2137,6 +2161,7 @@ let bootstrap_fetches (m : Model.t) =
   in
   let view_reqs =
     fetches_for_workspace ~force:true m
+    @ tool_reads ~force:true ~daily_stream:false m
     @ fetches_for_inspector ~force:true m
     @ fetches_for_overlay ~force:true m
   in

@@ -2214,24 +2214,6 @@ let filtered_lanes t =
         || List.exists (fun rid -> contains_ci ~needle:q rid) l.runtime_ids)
       lanes
 
-let filtered_tools t =
-  let tools =
-    match Observed.to_option t.tools_catalog with
-    | Some xs -> xs
-    | None -> []
-  in
-  let q = String.trim t.filter_query in
-  if String.equal q "" then tools
-  else
-    List.filter
-      (fun (tool : Wire_runtime.tool_summary) ->
-        contains_ci ~needle:q tool.name
-        ||
-        match tool.description with
-        | Some d -> contains_ci ~needle:q d
-        | None -> false)
-      tools
-
 let filtered_tool_catalog_entries t =
   let entries =
     match Observed.to_option t.tools_dashboard with
@@ -3243,7 +3225,7 @@ let set_filter filter_query t =
     detail_scroll_offset = 0;
   }
 
-let mark_stale_all t =
+let mark_stale_all ~now t =
   {
     t with
     usage_windows = Observed.invalidate t.usage_windows;
@@ -3268,7 +3250,7 @@ let mark_stale_all t =
     browser_scene = Observed.invalidate t.browser_scene;
     browser_screenshot = Observed.invalidate t.browser_screenshot;
     browser_last_receipt = Observed.invalidate t.browser_last_receipt;
-    tool_usage = Tool_usage.invalidate t.tool_usage;
+    tool_usage = Tool_usage.invalidate ~now t.tool_usage;
     tools_dashboard = Observed.invalidate t.tools_dashboard;
     tools_catalog = Observed.invalidate t.tools_catalog;
     tool_quality = Observed.invalidate t.tool_quality;

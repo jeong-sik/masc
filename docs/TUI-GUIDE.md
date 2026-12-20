@@ -552,8 +552,10 @@ Six 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    (`v` cycles **5 sub-views**):
    - **Usage Calls**: `w` cycles `24h/1h`, `7d/1d`, `14d/1d` with totals strip,
      `Calls`/`Failed`/`p95` Braille curves, newest-first bucket table, and
-     failure-class breakdown (live updates via view-scoped
-     `tool-metrics/series/stream` SSE).
+     failure-class breakdown. Press `y` to copy the selected period's totals,
+     latency percentiles, observation time and freshness as JSON. The daily
+     view receives `tool-metrics/series/stream` frames. A metrics notice
+     refreshes an open longer period or tool detail with its own GraphQL read.
    - **Catalog Tree**: Domain → Family → Tool 6-column table joined from live
      `tool_inventory.tools` × `tool_usage.by_tool`; press `Enter` for **Tool
      Detail Dive** (description, schema, live per-tool series, and `[e]`

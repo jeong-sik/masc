@@ -34,6 +34,10 @@ val sandbox_detail_fetch : ?keeper:string -> Model.t -> Cmd.t list
 (** The named read due for the Sandbox view, or a missing roster if Infra
     has no fleet route. Supplying [keeper] limits the read to that Keeper. *)
 
+val tool_metrics_changed : Model.t -> Model.t * Cmd.t list
+(** Invalidate measurements on the observation notice. Only the visible
+    consumer re-reads them. A live series stream carries its own updates. *)
+
 val internal_agent_run_fetches : Model.t -> Cmd.t list
 (** The run-registry reads the screen shows and does not hold fresh: on the
     Runtime Failover tab the run list and both verifier run lists. An open

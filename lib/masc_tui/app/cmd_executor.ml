@@ -2949,12 +2949,13 @@ let rec execute_get t ~epoch req =
             in
             Msg.Http_reply { epoch; reply }
       in
-      (* Planning combines Goals and Tasks receipts in arrival order. Keeper
-         turn reads share that ordering with lifecycle notices so a reply
-         cannot overtake a notice that invalidated it. *)
+      (* A terminal answer must follow any earlier notice that invalidated
+         it. Keep both the active GET and its coalesced follow-up, even if
+         they finish before one UI drain. *)
       ((match req with
         | Cmd.Get_planning
         | Cmd.Get_keeper_turns
+        | Cmd.Get_tool_series _
         | Cmd.Get_keeper_operator_note { modal_prefill_id = Some _; _ } ->
             Ui_bus.publish_stream_receipt t.bus msg
         | _ -> Ui_bus.publish_snapshot t.bus ~key:snapshot_key msg)

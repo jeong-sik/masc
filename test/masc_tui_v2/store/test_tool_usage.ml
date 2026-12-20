@@ -94,6 +94,29 @@ let test_order () =
   Alcotest.(check bool) "the latency retains the same observation time" true
     (Option.equal Clock.Mono.equal (Some t1) (Observed.observed_at hero.p95_latency_ms))
 
+let test_notice_while_running () =
+  let base = initial () in
+  let get = Cmd.Get_tool_series Tool_usage.daily in
+  let reserve ~now =
+    let read = Cmd.read_of_get ~epoch:base.epoch ~now get in
+    Tool_usage.reserve ~read Tool_usage.daily
+  in
+  let tool_usage =
+    Tool_usage.empty |> reserve ~now:t0 |> Tool_usage.invalidate ~now:t1 |> reserve ~now:t1
+  in
+  let sent = { base with runtime = { base.runtime with tool_usage } } in
+  let only = apply ~started_at:t2 ~now:t2 sent Tool_usage.daily (Ok (summary 80)) in
+  Alcotest.(check bool) "a newer GET covers the notice without an earlier answer" false
+    (Observed.is_stale (Runtime_store.daily_tool_usage only.runtime));
+  let first = apply ~started_at:t0 ~now:t2 sent Tool_usage.daily (Ok (summary 35)) in
+  let slot = Runtime_store.daily_tool_usage first.runtime in
+  check_calls "a queued refresh does not starve the active read" (Some 35) slot;
+  Alcotest.(check bool) "the later notice keeps the result stale" true (Observed.is_stale slot);
+  let last = apply ~started_at:t2 ~now:t2 first Tool_usage.daily (Ok (summary ~generated:7300. 80)) in
+  let slot = Runtime_store.daily_tool_usage last.runtime in
+  check_calls "the follow-up lands" (Some 80) slot;
+  Alcotest.(check bool) "the follow-up settles the notice" false (Observed.is_stale slot)
+
 let test_service_order () =
   let older = summary ~generated:7300. 100 in
   let fresher = summary ~generated:7310. 120 in
@@ -123,6 +146,64 @@ let series_requests cmds =
   Cmd.flatten cmds |> List.filter_map (function
     | Cmd.Http_get { req = Cmd.Get_tool_series query; _ } -> Some query
     | _ -> None)
+
+let test_copy_usage () =
+  let copy m =
+    let _, cmds = Update.execute_action ~now:t2 m Keymap.Copy_selected in
+    List.find_map (function Cmd.Copy_clipboard text -> Some text | _ -> None)
+      (Cmd.flatten cmds)
+  in
+  let empty = initial () in
+  Alcotest.(check bool) "no observation cannot be copied" true (Option.is_none (copy empty));
+  let week = cycle (live empty (summary 100)) in
+  Alcotest.(check bool) "daily usage cannot substitute for weekly usage" true (Option.is_none (copy week));
+  let week = apply week (Tool_usage.selected week.runtime.tool_usage) (Ok (summary ~width:`Day 700)) in
+  let payload =
+    match copy week with
+    | Some json -> Yojson.Safe.from_string json
+    | None -> Alcotest.fail "usage did not supply the clipboard"
+  in
+  let open Yojson.Safe.Util in
+  Alcotest.(check int) "copy the selected period" 168 (payload |> member "hours" |> to_int);
+  Alcotest.(check int) "copy its call count" 700 (payload |> member "calls" |> to_int);
+  Alcotest.(check (float 0.)) "copy the overall latency" 30. (payload |> member "p95_ms" |> to_float)
+
+let test_followup_behind_hidden_notice () =
+  let base = initial () in
+  let read = Cmd.read_of_get ~epoch:base.epoch ~now:t0 (Cmd.Get_tool_series Tool_usage.daily) in
+  let tool_usage = Tool_usage.reserve ~read Tool_usage.daily Tool_usage.empty in
+  let sent = { base with runtime = {base.runtime with tool_usage} } in
+  let notice ~now m =
+    View_fetches.tool_metrics_changed
+      { m with Model.freshness = { m.Model.freshness with last_mono = now } }
+  in
+  let invalidated, _ = notice ~now:t1 sent in
+  let first = apply ~started_at:t0 ~now:t1 invalidated Tool_usage.daily (Ok (summary 35)) in
+  let hidden, _ = Update_nav.switch_workspace first Nav.Work in
+  let pending, reads = notice ~now:t2 hidden in
+  Alcotest.(check int) "hidden notice has no third GET" 0 (List.length (series_requests reads));
+  let late = apply ~started_at:t1 ~now:t2 pending Tool_usage.daily (Ok (summary ~generated:7300. 80)) in
+  let slot = Runtime_store.daily_tool_usage late.runtime in
+  check_calls "keep the latest available observation" (Some 80) slot;
+  Alcotest.(check bool) "the hidden notice postdates this follow-up" true (Observed.is_stale slot);
+  let _, cmds = Update_nav.switch_workspace late Nav.Pulse in
+  Alcotest.(check bool) "returning to a visible reader asks again" true
+    (series_requests cmds = [Tool_usage.daily])
+
+let test_leave_before_delivery () =
+  let day = live (initial ()) (summary 100) in
+  let stream = { day with freshness = { day.freshness with
+      view_stream = Some (Health.Live { last_event_ns = t1; revision = 1 }) } } in
+  let changed, reads = View_fetches.tool_metrics_changed stream in
+  Alcotest.(check int) "the open stream owns the immediate refresh" 0
+    (List.length (series_requests reads));
+  let _, cmds = Update_nav.switch_workspace changed Nav.Pulse in
+  Alcotest.(check bool) "leaving the stream before delivery re-reads the daily report" true
+    (series_requests cmds = [Tool_usage.daily]);
+  let current = live changed (summary ~generated:7300. 120) in
+  let _, cmds = Update_nav.switch_workspace current Nav.Pulse in
+  Alcotest.(check int) "receipt of the newer sample settles the notice" 0
+    (List.length (series_requests cmds))
 
 let test_selection () =
   let select m = Update.step ~now:t1 m (key (Keymap.Input.Char "w")) in
@@ -159,6 +240,10 @@ let () =
     [ "ownership",
       [ test_case "selected and daily windows" `Quick test_windows
       ; test_case "the selected tool owns both outcomes" `Quick test_detail
+      ; test_case "notice during an active read" `Quick test_notice_while_running
+      ; test_case "copy the selected report" `Quick test_copy_usage
+      ; test_case "notice after a coalesced GET started" `Quick test_followup_behind_hidden_notice
+      ; test_case "leave stream before delivery" `Quick test_leave_before_delivery
       ; test_case "shared endpoint order" `Quick test_service_order
       ; test_case "executor order survives the UI drain" `Quick test_coalesced_order
       ; test_case "window key and inspector closure" `Quick test_selection

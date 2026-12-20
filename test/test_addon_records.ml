@@ -781,8 +781,11 @@ let a_body_directory_is_owner_only dir =
     ok "digest" (Result.map_error (fun problem -> `Log_error (Json.describe problem)) (Json.digest entry))
   in
   ok "write" (R.Blobs.write blobs digest entry);
+  let blob_path = ok "path" (R.Blobs.path blobs digest) in
   Alcotest.(check int) "created blob directory is owner-only" 0o700
-    ((Unix.stat nested).Unix.st_perm land 0o777)
+    ((Unix.stat nested).Unix.st_perm land 0o777);
+  Alcotest.(check int) "created blob file is owner-only" 0o600
+    ((Unix.stat blob_path).Unix.st_perm land 0o777)
 
 let () =
   Alcotest.run "addon_records"

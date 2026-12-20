@@ -61,14 +61,14 @@ let create_keeper ~expected_config_revision (ctx : _ context)
   in
   Progress.Tracker.step tracker ~message:"Resolving keeper configuration" ();
   let activation_mode =
-    Dashboard_utils.first_some p.activation_mode_opt p.profile_defaults.activation_mode
+    Dashboard_utils.first_some p.patch.activation_mode p.profile_defaults.activation_mode
     (* DET-OK: fixed compile-time default, not random or clock-derived. *)
     |> Option.value ~default:Keeper_activation_mode.default
   in
   let sandbox_profile_res =
     match
       resolve_sandbox_profile
-        ?requested:p.sandbox_profile_opt
+        ?requested:p.patch.sandbox_profile
         ~fallback:p.profile_defaults.sandbox_profile
         ()
     with
@@ -91,7 +91,7 @@ let create_keeper ~expected_config_revision (ctx : _ context)
     | Ok sandbox_profile ->
       match
         resolve_requested_network_mode
-          ~requested:p.network_mode_opt
+          ~requested:p.patch.network_mode
           ~sandbox_profile
           ~fallback:p.profile_defaults.network_mode
       with
@@ -106,13 +106,13 @@ let create_keeper ~expected_config_revision (ctx : _ context)
       | Ok network_mode ->
             let mention_targets =
               resolve_mention_targets
-                ~mention_targets_opt:p.mention_targets_opt
+                ~mention_targets_opt:p.patch.mention_targets
                 ~fallback_targets:p.profile_defaults.mention_targets
                 ~name:p.name
             in
             let board_interests =
               resolve_board_interests
-                ~board_interests_opt:p.board_interests_opt
+                ~board_interests_opt:p.patch.board_interests
                 ~fallback_interests:p.profile_defaults.board_interests
             in
               let instructions = Option.value ~default:"" p.instructions_opt in
@@ -150,7 +150,7 @@ let create_keeper ~expected_config_revision (ctx : _ context)
         board_interests;
         created_at = now_iso ();
         updated_at = now_iso ();
-        max_context_override = p.max_context_override_opt;
+        max_context_override = Keeper_manifest_patch.apply p.patch.max_context_override None;
         paused = false;
         latched_reason = None;
         activation_mode;
@@ -160,9 +160,7 @@ let create_keeper ~expected_config_revision (ctx : _ context)
         always_allow = p.profile_defaults.always_allow;
         voice_always_allow = p.profile_defaults.voice_always_allow;
         masc_tools_enabled =
-          if p.masc_tools_enabled_present
-          then p.masc_tools_enabled_opt
-          else p.profile_defaults.masc_tools_enabled;
+          Keeper_manifest_patch.apply p.patch.masc_tools_enabled p.profile_defaults.masc_tools_enabled;
         runtime = {
           usage = {
             total_turns = 0;
@@ -197,9 +195,7 @@ let create_keeper ~expected_config_revision (ctx : _ context)
       let prompt_profile_defaults =
         { p.profile_defaults with
           remote_endpoint =
-            if p.remote_endpoint_present
-            then p.remote_endpoint_opt
-            else p.profile_defaults.remote_endpoint
+            Keeper_manifest_patch.apply p.patch.remote_endpoint p.profile_defaults.remote_endpoint
         }
       in
       match

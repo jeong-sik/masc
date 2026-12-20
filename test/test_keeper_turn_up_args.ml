@@ -189,9 +189,8 @@ remote_root = "/srv/masc/playground"
      failf "known endpoint rejected: %s"
        (Keeper_types_profile.tool_result_body result)
    | Ok parsed ->
-     check bool "endpoint patch present" true parsed.remote_endpoint_present;
-     check (option string) "endpoint carried" (Some "fixture")
-       parsed.remote_endpoint_opt);
+     check bool "endpoint carried" true
+       (parsed.patch.remote_endpoint = Keeper_manifest_patch.Store "fixture"));
   (match
      parse
        [ "sandbox_profile", `String "docker" ; "sandbox_image", `String "base"
@@ -206,9 +205,16 @@ remote_root = "/srv/masc/playground"
           (Keeper_types_profile.tool_result_body result)))
 
 let test_parse_max_context_override () =
+  let open Keeper_manifest_patch in
+  let edit = testable
+      (fun fmt -> function
+        | Keep -> Format.pp_print_string fmt "Keep"
+        | Clear -> Format.pp_print_string fmt "Clear"
+        | Store n -> Format.fprintf fmt "Store %d" n)
+      ( = ) in
   let check_ok label expected value =
     match Keeper_turn_up_args.parse_max_context_override (override_json value) with
-    | Ok actual -> check (pair bool (option int)) label expected actual
+    | Ok actual -> check edit label expected actual
     | Error error -> failf "%s: %s" label error
   in
   let check_error label value =
@@ -216,9 +222,12 @@ let test_parse_max_context_override () =
     | Error _ -> ()
     | Ok _ -> failf "%s unexpectedly accepted" label
   in
-  check_ok "positive exact" (true, Some 128_001) (`Int 128_001);
-  check_ok "zero clears" (true, None) (`Int 0);
-  check_ok "null clears" (true, None) `Null;
+  (match Keeper_turn_up_args.parse_max_context_override (`Assoc []) with
+   | Ok actual -> check edit "omission retains the current override" Keep actual
+   | Error detail -> fail detail);
+  check_ok "positive exact" (Store 128_001) (`Int 128_001);
+  check_ok "zero clears" Clear (`Int 0);
+  check_ok "null clears" Clear `Null;
   check_error "negative" (`Int (-1));
   check_error "fraction" (`Float 3.9);
   check_error "overflow" (`Intlit "999999999999999999999999")
@@ -608,8 +617,8 @@ let test_tools_patch_round_trips_and_rejects_invalid_values () =
          ; "tools", `Assoc [ "masc_enabled", `Bool false ]
          ])
   in
-  check bool "masc_tools_enabled present false" true disable.masc_tools_enabled_present;
-  check (option bool) "masc_tools_enabled parsed false" (Some false) disable.masc_tools_enabled_opt;
+  check bool "an explicit false is stored" true
+    (disable.patch.masc_tools_enabled = Keeper_manifest_patch.Store false);
   persist disable base_meta;
   let disabled_defaults = read_back () in
   check (option bool) "masc_enabled false round-trip" (Some false) disabled_defaults.masc_tools_enabled;
@@ -2702,7 +2711,7 @@ let test_a_group_with_no_group_file_is_refused () =
   (match parse (`String "reviewers") with
    | Ok parsed ->
      check bool "the group the call stores is the id" true
-       (parsed.group_present && parsed.group_opt = Some "reviewers");
+       (parsed.patch.group = Keeper_manifest_patch.Store "reviewers");
      check bool "an admitted call reaches the preflight" true (!probes > 0)
    | Error result ->
      failf "a group with a group file was refused: %s"
@@ -2712,7 +2721,7 @@ let test_a_group_with_no_group_file_is_refused () =
       match parse clear with
       | Ok parsed ->
         check bool "a clear stores no group" true
-          (parsed.group_present && parsed.group_opt = None)
+          (parsed.patch.group = Keeper_manifest_patch.Clear)
       | Error result ->
         failf "clearing the group was refused: %s"
           (Keeper_types_profile.tool_result_body result))
@@ -3078,7 +3087,7 @@ sandbox_image = "masc-keeper-sandbox:local"
       (parsed.profile_defaults.sandbox_image = Some "ocaml");
     check bool "merged profile comes from the file" true
       (parsed.profile_defaults.sandbox_profile = Some Keeper_types_profile_sandbox.Docker);
-    check bool "patch stated no profile" true (parsed.sandbox_profile_opt = None)
+    check bool "patch stated no profile" true (parsed.patch.sandbox_profile = None)
 ;;
 
 (* The same broken file with a patch that repairs nothing is still refused,
@@ -3285,7 +3294,7 @@ let test_parse_types_the_sandbox_profile () =
   (match parse (`String "docker") with
    | Ok parsed ->
      check bool "typed sandbox profile" true
-       (parsed.sandbox_profile_opt = Some Keeper_types_profile_toml.Docker)
+       (parsed.patch.sandbox_profile = Some Keeper_types_profile_toml.Docker)
    | Error result -> fail (Keeper_types_profile.tool_result_body result));
   List.iter
     (fun (value, refusal) ->
@@ -3323,7 +3332,7 @@ let test_parse_refuses_non_string_instructions () =
     [ `Null; `Int 1; `List [] ];
   match parse (`String "") with
   | Ok parsed ->
-    check (option string) "the empty string reads as absent" None parsed.instructions_arg
+    check (option string) "the empty string reads as absent" None parsed.patch.instructions
   | Error result -> fail (Keeper_types_profile.tool_result_body result)
 ;;
 

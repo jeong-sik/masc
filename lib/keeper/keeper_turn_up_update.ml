@@ -548,7 +548,7 @@ let update_keeper_with ~apply_profile ?(preserve_prompt_defaults = false)
   let sandbox_profile =
     match
       resolve_sandbox_profile
-        ?requested:p.sandbox_profile_opt
+        ?requested:p.patch.sandbox_profile
         ~fallback:p.profile_defaults.sandbox_profile
         ()
     with
@@ -566,7 +566,7 @@ let update_keeper_with ~apply_profile ?(preserve_prompt_defaults = false)
      keeper depending on whether the name already existed. *)
   match
     resolve_requested_network_mode
-      ~requested:p.network_mode_opt
+      ~requested:p.patch.network_mode
       ~sandbox_profile
       ~fallback:p.profile_defaults.network_mode
   with
@@ -577,14 +577,14 @@ let update_keeper_with ~apply_profile ?(preserve_prompt_defaults = false)
       }
   | Ok network_mode ->
   let activation_mode =
-    match p.activation_mode_opt, p.profile_defaults.activation_mode with
+    match p.patch.activation_mode, p.profile_defaults.activation_mode with
     | Some value, _ -> value
     | None, Some value -> value
     | None, None -> old.activation_mode
   in
   let mention_targets =
     resolve_mention_targets
-      ~mention_targets_opt:p.mention_targets_opt
+      ~mention_targets_opt:p.patch.mention_targets
       ~fallback_targets:
         (if old.mention_targets <> [] then old.mention_targets
          else p.profile_defaults.mention_targets)
@@ -592,13 +592,13 @@ let update_keeper_with ~apply_profile ?(preserve_prompt_defaults = false)
   in
   let board_interests =
     resolve_board_interests
-      ~board_interests_opt:p.board_interests_opt
+      ~board_interests_opt:p.patch.board_interests
       ~fallback_interests:p.profile_defaults.board_interests
   in
   let source_meta = old in
   let updated = { source_meta with
     instructions =
-      (match p.instructions_arg with
+      (match p.patch.instructions with
        | Some v -> v
        | None ->
            if preserve_prompt_defaults then old.instructions
@@ -610,11 +610,8 @@ let update_keeper_with ~apply_profile ?(preserve_prompt_defaults = false)
                p.instructions_opt);
     sandbox_profile;
     sandbox_image =
-      (match p.sandbox_image_patch with
-       | Some image -> image
-       | None -> (match p.profile_defaults.sandbox_image with
-           | Some _ as image -> image
-           | None -> old.sandbox_image));
+      Keeper_manifest_patch.apply p.patch.sandbox_image
+        (Dashboard_utils.first_some p.profile_defaults.sandbox_image old.sandbox_image);
     network_mode;
     microvm_backend = p.profile_defaults.microvm_backend;
     microvm_memory = p.profile_defaults.microvm_memory;
@@ -636,14 +633,10 @@ let update_keeper_with ~apply_profile ?(preserve_prompt_defaults = false)
     voice_always_allow =
       Dashboard_utils.first_some p.profile_defaults.voice_always_allow old.voice_always_allow;
     masc_tools_enabled =
-      (if p.masc_tools_enabled_present
-       then p.masc_tools_enabled_opt
-       else
-         Dashboard_utils.first_some p.profile_defaults.masc_tools_enabled
-           old.masc_tools_enabled);
+      Keeper_manifest_patch.apply p.patch.masc_tools_enabled
+        (Dashboard_utils.first_some p.profile_defaults.masc_tools_enabled old.masc_tools_enabled);
     max_context_override =
-      (if p.max_context_override_present then p.max_context_override_opt
-       else old.max_context_override);
+      Keeper_manifest_patch.apply p.patch.max_context_override old.max_context_override;
     updated_at = now_iso ();
   } in
          (match

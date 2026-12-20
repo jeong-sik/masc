@@ -8,54 +8,28 @@ open Keeper_types
 open Keeper_meta_contract
 open Keeper_types_profile
 
-(** Parsed [keeper_up] tool arguments. Optional fields are [None] when the
-    JSON arg was absent or [`Null], except [max_context_override_opt], whose
-    paired [max_context_override_present] distinguishes explicit clear from
-    omission on update. Non-optional fields default to [""], [[]], or the
-    profile-default. *)
+(** The explicit [patch] is shared by repair, creation and update.
+    [instructions_opt] includes the profile fallback. The field on the
+    patch contains only an instruction supplied by the operator. *)
 type parsed_args =
   { name : string
   ; runtime_id_opt : string option
-  ; activation_mode_opt : Keeper_activation_mode.t option
-  ; mention_targets_opt : string list option
-  ; board_interests_opt : string list option
-  ; max_context_override_opt : int option
-  ; max_context_override_present : bool
-  ; sandbox_profile_opt : sandbox_profile option
-  ; sandbox_image_patch : string option option
-        (** None retains the setting; Some None clears the override; Some (Some image) sets it. *)
-  ; microvm_backend_patch : Keeper_microvm_backend.t option option
-        (** None omits the edit; Some None clears it; Some (Some backend)
-            selects the parsed backend, only for a microvm profile. *)
-  ; remote_endpoint_opt : string option
-  ; remote_endpoint_present : bool
-  ; group_opt : string option
-        (** [None] when the arg was absent or [null] or blank; paired
-            [group_present] distinguishes an explicit clear from omission. *)
-  ; group_present : bool
-  ; network_mode_opt : network_mode option
+  ; patch : Keeper_manifest_patch.t
   ; egress_allow_opt : string list option
         (** What this keeper may reach in the policy lane, or
             [None] when the call did not say. Refused at parse time unless
             the keeper's effective mode is ["policy"]: an allowlist outside
             the lane is never consulted, and storing one is how an operator
             comes to believe a keeper is restricted when it is not. *)
-  ; skill_names_opt : string list option
-  ; skill_names_present : bool
-  ; native_tool_posture_opt : Runtime_native_tools.posture option
-  ; native_tool_posture_present : bool
-  ; masc_tools_enabled_opt : bool option
-  ; masc_tools_enabled_present : bool
-  ; instructions_arg : string option
   ; profile_defaults : keeper_profile_defaults
   ; declarative_manifest_snapshot : declarative_manifest_snapshot
   ; instructions_opt : string option
   }
 
-(** Parse the explicit context override. Missing is [(false, None)]; null or
-    zero explicitly clears it; positive integers are preserved exactly. *)
+(** Missing keeps the override. Null and zero clear it. Positive
+    integers are stored exactly. *)
 val parse_max_context_override :
-  Yojson.Safe.t -> (bool * int option, string) result
+  Yojson.Safe.t -> (int Keeper_manifest_patch.edit, string) result
 
 (** Top-level parser: project the [keeper_up] tool args JSON to a
     [parsed_args] record, or return a [tool_result] error envelope.

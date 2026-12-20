@@ -139,9 +139,10 @@ val commit_configuration :
 
     The commit holds the group config lock, then the manifest lock, then the
     runtime config lock ([Keeper_group_config.with_group_config_lock]). Under
-    them it decides the group the write stores: the call's [group] when it
-    names one, the profile's group when it creates the file, and none when it
-    updates the file without naming one
+    them it resolves one manifest patch for both the group check and
+    the write. [Store] names a group, [Clear] removes the key, and [Keep]
+    inherits the profile group only when creating a file. On update [Keep]
+    preserves the field without checking a new group
     ([Group_membership_laws.keeper_up_edit]). A stored group that names no
     group file is refused as [Group_refused]. The callback must not take the
     group config lock. *)

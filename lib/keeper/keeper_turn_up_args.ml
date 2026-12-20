@@ -9,30 +9,13 @@ open Keeper_types
 open Keeper_meta_contract
 open Keeper_types_profile
 
+module Patch = Keeper_manifest_patch
+
 type parsed_args = {
   name : string;
   runtime_id_opt : string option;
-  activation_mode_opt : Keeper_activation_mode.t option;
-  mention_targets_opt : string list option;
-  board_interests_opt : string list option;
-  max_context_override_opt : int option;
-  max_context_override_present : bool;
-  sandbox_profile_opt : sandbox_profile option;
-  sandbox_image_patch : string option option;
-  microvm_backend_patch : Keeper_microvm_backend.t option option;
-  remote_endpoint_opt : string option;
-  remote_endpoint_present : bool;
-  group_opt : string option;
-  group_present : bool;
-  network_mode_opt : network_mode option;
+  patch : Patch.t;
   egress_allow_opt : string list option;
-  skill_names_opt : string list option;
-  skill_names_present : bool;
-  native_tool_posture_opt : Runtime_native_tools.posture option;
-  native_tool_posture_present : bool;
-  masc_tools_enabled_opt : bool option;
-  masc_tools_enabled_present : bool;
-  instructions_arg : string option;
   profile_defaults : keeper_profile_defaults;
   declarative_manifest_snapshot : declarative_manifest_snapshot;
   instructions_opt : string option;
@@ -40,17 +23,17 @@ type parsed_args = {
 
 let parse_sandbox_image_patch args =
   match Json_util.assoc_member_opt "sandbox_image" args with
-  | None -> Ok None
-  | Some `Null -> Ok (Some None)
+  | None -> Ok Patch.Keep
+  | Some `Null -> Ok Patch.Clear
   | Some (`String image) ->
     (match Keeper_sandbox_image_catalog.name_error ~field:"sandbox_image" image with
-     | None -> Ok (Some (Some image))
+     | None -> Ok (Patch.Store image)
      | Some detail -> Error detail)
   | Some _ -> Error "sandbox_image must be an image catalog name or null"
 
 let parse_tools_patch args =
   match Json_util.assoc_member_opt "tools" args with
-  | None -> Ok ((false, None), (false, None))
+  | None -> Ok (Patch.Keep, Patch.Keep)
   | Some (`Assoc fields) ->
       let duplicates =
         fields
@@ -81,11 +64,11 @@ let parse_tools_patch args =
         else
           let native =
             match List.assoc_opt "native" fields with
-            | None -> Ok (false, None)
-            | Some `Null -> Ok (true, None)
+            | None -> Ok Patch.Keep
+            | Some `Null -> Ok Patch.Clear
             | Some (`String raw) ->
               (match Runtime_native_tools.of_string (String.trim raw) with
-               | Some posture -> Ok (true, Some posture)
+               | Some posture -> Ok (Patch.Store posture)
                | None ->
                  Error
                    (Printf.sprintf
@@ -99,9 +82,9 @@ let parse_tools_patch args =
           in
           let masc_enabled =
             match List.assoc_opt "masc_enabled" fields with
-            | None -> Ok (false, None)
-            | Some `Null -> Ok (true, None)
-            | Some (`Bool b) -> Ok (true, Some b)
+            | None -> Ok Patch.Keep
+            | Some `Null -> Ok Patch.Clear
+            | Some (`Bool b) -> Ok (Patch.Store b)
             | Some other ->
               Error
                 (Printf.sprintf
@@ -120,11 +103,11 @@ let parse_tools_patch args =
 
 let parse_skills_patch args =
   match Json_util.assoc_member_opt "skills" args with
-  | None -> Ok (false, None)
-  | Some (`Assoc []) -> Ok (true, None)
+  | None -> Ok Patch.Keep
+  | Some (`Assoc []) -> Ok Patch.Clear
   | Some (`Assoc [ ("names", `List values) ]) ->
     let rec collect acc index = function
-      | [] -> Ok (true, Some (Json_util.dedupe_keep_order (List.rev acc)))
+      | [] -> Ok (Patch.Store (Json_util.dedupe_keep_order (List.rev acc)))
       | `String value :: rest -> collect (value :: acc) (index + 1) rest
       | bad :: _ ->
         Error
@@ -180,13 +163,13 @@ let parse_runtime_id_opt args =
 
 let parse_remote_endpoint args =
   match Json_util.assoc_member_opt "remote_endpoint" args with
-  | None -> Ok (false, None)
-  | Some `Null -> Ok (true, None)
+  | None -> Ok Patch.Keep
+  | Some `Null -> Ok Patch.Clear
   | Some (`String raw) ->
       let endpoint = String.trim raw in
       if endpoint = ""
       then Error "remote_endpoint must not be blank"
-      else Ok (true, Some endpoint)
+      else Ok (Patch.Store endpoint)
   | Some other ->
       Error
         (Printf.sprintf
@@ -195,11 +178,11 @@ let parse_remote_endpoint args =
 
 let parse_group args =
   match Json_util.assoc_member_opt "group" args with
-  | None -> Ok (false, None)
-  | Some `Null -> Ok (true, None)
+  | None -> Ok Patch.Keep
+  | Some `Null -> Ok Patch.Clear
   | Some (`String raw) ->
       let group = String.trim raw in
-      if group = "" then Ok (true, None) else Ok (true, Some group)
+      if group = "" then Ok Patch.Clear else Ok (Patch.Store group)
   | Some other ->
       Error
         (Printf.sprintf
@@ -207,21 +190,19 @@ let parse_group args =
            (Json_util.kind_name other))
 
 let normalize_max_context_override_value v =
-  if v = 0 then Ok None
-  else Keeper_config.validate_max_context_override_value v |> Result.map Option.some
+  if v = 0 then Ok Patch.Clear
+  else Keeper_config.validate_max_context_override_value v |> Result.map (fun value -> Patch.Store value)
 
 let parse_max_context_override args =
   match Json_util.assoc_member_opt "max_context_override" args with
-  | None -> Ok (false, None)
-  | Some `Null -> Ok (true, None)
+  | None -> Ok Patch.Keep
+  | Some `Null -> Ok Patch.Clear
   | Some (`Int v) ->
-      Result.map (fun value -> (true, value))
-        (normalize_max_context_override_value v)
+      normalize_max_context_override_value v
   | Some (`Intlit raw) -> (
       match int_of_string_opt raw with
       | Some v ->
-          Result.map (fun value -> (true, value))
-            (normalize_max_context_override_value v)
+          normalize_max_context_override_value v
       | None ->
           Error
             (Printf.sprintf
@@ -322,11 +303,11 @@ let docker_preflight_default ~image ~timeout_sec () =
 
 let parse_microvm_backend_patch args =
   match Json_util.assoc_member_opt "microvm_backend" args with
-  | None -> Ok None
-  | Some `Null -> Ok (Some None)
+  | None -> Ok Patch.Keep
+  | Some `Null -> Ok Patch.Clear
   | Some (`String raw) ->
     (match Keeper_microvm_backend.of_string raw with
-     | Some backend -> Ok (Some (Some backend))
+     | Some backend -> Ok (Patch.Store backend)
      | None -> Error ("microvm_backend_unknown: expected "
                      ^ String.concat ", " Keeper_microvm_backend.valid_strings))
   | Some _ -> Error "microvm_backend must be a string or null"
@@ -437,9 +418,8 @@ let parse
     | Ok mention_targets_opt,
       Ok board_interests_opt,
       Ok runtime_id_opt,
-      Ok ((native_tool_posture_present, native_tool_posture_opt),
-          (masc_tools_enabled_present, masc_tools_enabled_opt)),
-      Ok (skill_names_present, skill_names_opt) ->
+      Ok (native_tool_posture, masc_tools_enabled),
+      Ok skill_names ->
     let activation_mode_result =
       match Json_util.assoc_member_opt "activation_mode" args with
       | None -> Ok None
@@ -476,7 +456,7 @@ let parse
        can land between this one and the write. *)
     let group_res =
       match group_res with
-      | Ok (true, Some group) -> (
+      | Ok (Patch.Store group) -> (
           match
             Keeper_group_config.resolve_stored_group
               ~config_root:
@@ -484,10 +464,10 @@ let parse
                    ~base_path:ctx.config.base_path)
                 group
           with
-          | Ok _ -> Ok (true, Some group)
+          | Ok _ -> Ok (Patch.Store group)
           | Error error ->
               Error (Keeper_group_config.stored_group_error_to_string error))
-      | (Ok (true, None) | Ok (false, _) | Error _) as other -> other
+      | (Ok (Patch.Keep | Patch.Clear) | Error _) as other -> other
     in
     let egress_allow_opt_res = parse_present_string_list_opt args "egress_allow" in
     match parse_microvm_backend_patch args with
@@ -498,63 +478,37 @@ let parse
        a configuration the current build refuses stays repairable through
        the API. Fields whose own parse failed are left out of the merge;
        their errors still surface below, exactly as on a healthy file. *)
-    let merge_remote_endpoint_present, merge_remote_endpoint_opt =
-      match remote_endpoint_res with
-      | Ok value -> value
-      | Error _ -> false, None
-    in
-    let merge_max_context_override_present, merge_max_context_override_opt =
-      match max_context_override_res with
-      | Ok value -> value
-      | Error _ -> false, None
-    in
-    let merge_group_present, merge_group_opt =
-      match group_res with
-      | Ok value -> value
-      | Error _ -> false, None
-    in
-    let toml_edits =
-      toml_edits_of_patch
-        { instructions = instructions_arg
-        ; sandbox_profile = sandbox_profile_opt
-        ; network_mode = network_mode_opt
-        ; mention_targets = mention_targets_opt
-        ; board_interests = board_interests_opt
-        ; activation_mode = activation_mode_opt
-        ; group_present = merge_group_present
-        ; group = merge_group_opt
-        ; sandbox_image = sandbox_image_patch
-        ; microvm_backend = microvm_backend_patch
-        ; remote_endpoint_present = merge_remote_endpoint_present
-        ; remote_endpoint = merge_remote_endpoint_opt
-        ; max_context_override_present = merge_max_context_override_present
-        ; max_context_override = merge_max_context_override_opt
-        ; skill_names_present
-        ; skill_names = skill_names_opt
-        ; native_tool_posture_present
-        ; native_tool_posture = native_tool_posture_opt
-        ; masc_tools_enabled_present
-        ; masc_tools_enabled = masc_tools_enabled_opt
-        }
+    let patch : Patch.t =
+      { instructions = instructions_arg
+      ; sandbox_profile = sandbox_profile_opt
+      ; network_mode = network_mode_opt
+      ; mention_targets = mention_targets_opt
+      ; board_interests = board_interests_opt
+      ; activation_mode = activation_mode_opt
+      ; group = Result.value group_res ~default:Patch.Keep
+      ; sandbox_image = sandbox_image_patch
+      ; microvm_backend = microvm_backend_patch
+      ; remote_endpoint = Result.value remote_endpoint_res ~default:Patch.Keep
+      ; max_context_override = Result.value max_context_override_res ~default:Patch.Keep
+      ; skill_names
+      ; native_tool_posture
+      ; masc_tools_enabled
+      }
     in
     match
       load_declarative_materialization_defaults_or_merged
         ~base_path:ctx.config.base_path
         ~name
-        ~toml_edits
+        ~toml_edits:(Patch.edits patch)
     with
     | Error error ->
       Error (tool_result_error ~class_:Tool_result.Policy_rejection (keeper_toml_load_error_to_string error))
     | Ok { profile_defaults; manifest_snapshot = declarative_manifest_snapshot } ->
     let effective_masc_tools_enabled =
-      if masc_tools_enabled_present
-      then masc_tools_enabled_opt
-      else profile_defaults.masc_tools_enabled
+      Patch.apply patch.masc_tools_enabled profile_defaults.masc_tools_enabled
     in
     let effective_native_posture =
-      if native_tool_posture_present
-      then native_tool_posture_opt
-      else profile_defaults.native_tool_posture
+      Patch.apply patch.native_tool_posture profile_defaults.native_tool_posture
     in
     let multi_account_tools_error =
       if not is_person_keeper
@@ -574,24 +528,28 @@ let parse
     | Some detail ->
       Error (tool_result_error ~class_:Tool_result.Policy_rejection detail)
     | None ->
-    let masc_tools_enabled_present, masc_tools_enabled_opt =
-      if is_person_keeper && effective_masc_tools_enabled = None
-      then true, Some false
-      else masc_tools_enabled_present, masc_tools_enabled_opt
-    in
-    let native_tool_posture_present, native_tool_posture_opt =
-      if is_person_keeper && effective_native_posture = None
-      then true, Some Runtime_native_tools.Native_none
-      else native_tool_posture_present, native_tool_posture_opt
+    (* Person Keepers materialize restrictive defaults only after
+       validating both explicit values and inherited defaults. *)
+    let patch =
+      if not is_person_keeper then patch
+      else
+        { patch with
+          masc_tools_enabled =
+            (match effective_masc_tools_enabled with
+             | None -> Patch.Store false
+             | Some _ -> patch.masc_tools_enabled)
+        ; native_tool_posture =
+            (match effective_native_posture with
+             | None -> Patch.Store Runtime_native_tools.Native_none
+             | Some _ -> patch.native_tool_posture)
+        }
     in
     let profile_defaults =
-      match microvm_backend_patch with
-      | None -> profile_defaults
-      | Some microvm_backend -> { profile_defaults with microvm_backend }
+      { profile_defaults with
+        microvm_backend = Patch.apply patch.microvm_backend profile_defaults.microvm_backend
+      ; sandbox_image = Patch.apply patch.sandbox_image profile_defaults.sandbox_image
+      }
     in
-    let profile_defaults = match sandbox_image_patch with
-      | None -> profile_defaults
-      | Some sandbox_image -> { profile_defaults with sandbox_image } in
     let effective_profile =
       resolve_sandbox_profile
         ?requested:sandbox_profile_opt
@@ -635,16 +593,14 @@ let parse
       (* A group that names no group file refuses the call below. Nothing is
          dispatched for it, so the profile's preflight is not consulted. *)
       | None, Ok _, Error _ -> None
-      | None, Ok (remote_endpoint_present, remote_endpoint_opt), Ok _ ->
+      | None, Ok endpoint, Ok _ ->
         (* [sandbox_profile_error] is [None] only when a profile was stated,
            so [effective_profile] is a [Some] every time control reaches
            here. Naming the other arm rather than defaulting keeps it that
            way: a later edit that admits an unstated profile has to answer
            this match. *)
         let endpoint_name =
-          if remote_endpoint_present
-          then remote_endpoint_opt
-          else profile_defaults.remote_endpoint
+          Patch.apply endpoint profile_defaults.remote_endpoint
         in
         (match effective_profile, endpoint_name with
          | None, _ -> None
@@ -745,12 +701,7 @@ let parse
     | None, None, Error msg, _
     | None, None, Ok _, Error msg ->
       Error (tool_result_error ~class_:Tool_result.Policy_rejection msg)
-    | None, None, Ok (max_context_override_present, max_context_override_opt), Ok (group_present, group_opt) ->
-    let remote_endpoint_present, remote_endpoint_opt =
-      match remote_endpoint_res with
-      | Ok value -> value
-      | Error _ -> false, None
-    in
+    | None, None, Ok _, Ok _ ->
     match egress_allow_opt_res with
     | Error e -> Error (tool_result_error ~class_:Tool_result.Policy_rejection e)
     | Ok egress_allow_opt ->
@@ -785,27 +736,8 @@ let parse
     {
       name;
       runtime_id_opt;
-      activation_mode_opt;
-      mention_targets_opt;
-      board_interests_opt;
-      max_context_override_opt;
-      max_context_override_present;
-      sandbox_profile_opt;
-      sandbox_image_patch;
-      microvm_backend_patch;
-      remote_endpoint_opt;
-      remote_endpoint_present;
-      group_opt;
-      group_present;
-      network_mode_opt;
+      patch;
       egress_allow_opt;
-      skill_names_opt;
-      skill_names_present;
-      native_tool_posture_opt;
-      native_tool_posture_present;
-      masc_tools_enabled_opt;
-      masc_tools_enabled_present;
-      instructions_arg;
       profile_defaults;
       declarative_manifest_snapshot;
       instructions_opt;

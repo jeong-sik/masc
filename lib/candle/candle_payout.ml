@@ -95,27 +95,6 @@ let state ~goal_id events =
     | None -> No_obligation)
 ;;
 
-let waiting events =
-  let goal_ids =
-    List.fold_left
-      (fun seen (event : Candle_event.t) ->
-         match event.body with
-         | Candle_event.Payout_owed owed ->
-           if List.mem owed.goal_id seen then seen else owed.goal_id :: seen
-         | Candle_event.Snapshot _ | Candle_event.Candidates _ | Candle_event.Candidates_fenced _ | Candle_event.Candidate_window_held _ | Candle_event.Candidate_window_released _ | Candle_event.Unattributed _ | Candle_event.Paid _ | Candle_event.Half_life_set _ | Candle_event.Equipped _ | Candle_event.Purchased _ | Candle_event.Granted _ | Candle_event.Gifted _ | Candle_event.Gifted_item _ | Candle_event.Payout_failed _ ->
-           seen)
-      []
-      events
-    |> List.rev
-  in
-  List.filter_map
-    (fun goal_id ->
-       match state ~goal_id events with
-       | Waiting owed -> Some owed
-       | No_obligation | Failed _ | Settled -> None)
-    goal_ids
-;;
-
 (* The pass a Snapshot fixed for this Goal, request and verifier run. A time
    is evidence about a run, not its identity: distinct runs can share a second. *)
 let find_pass ~goal_id ~request_id ~verification_run_id ~passed_at events =
@@ -622,6 +601,72 @@ let validate_under ~rules events body =
 
 let validate_record events body = validate_under ~rules:Current_rules events body
 let validate_replay events body = validate_under ~rules:Recorded_rules events body
+
+module History = struct
+  module Goals = Map.Make (String)
+
+  type rows = { reversed : Candle_event.t list; has_owed : bool }
+  type t = { by_goal : rows Goals.t; first_owed_rev : string list }
+  let empty = { by_goal = Goals.empty; first_owed_rev = [] }
+
+  let events t ~goal_id =
+    match Goals.find_opt goal_id t.by_goal with
+    | None -> []
+    | Some rows -> List.rev rows.reversed
+
+  type kind = Snapshot | Obligation | Decision
+
+  let scope = function
+    | Candle_event.Snapshot s -> Some (s.goal_id, Snapshot)
+    | Candle_event.Payout_owed p -> Some (p.goal_id, Obligation)
+    | Candle_event.Candidates c | Candle_event.Candidates_fenced c -> Some (c.goal_id, Decision)
+    | Candle_event.Candidate_window_held h -> Some (h.goal_id, Decision)
+    | Candle_event.Candidate_window_released r -> Some (r.goal_id, Decision)
+    | Candle_event.Paid p -> Some (p.identity.goal_id, Decision)
+    | Candle_event.Unattributed u -> Some (u.goal_id, Decision)
+    | Candle_event.Payout_failed f -> Some (f.goal_id, Decision)
+    | Candle_event.Half_life_set _ | Candle_event.Equipped _ | Candle_event.Purchased _
+    | Candle_event.Granted _ | Candle_event.Gifted _ | Candle_event.Gifted_item _ -> None
+
+  let remember t goal_id kind event =
+    let rows = match Goals.find_opt goal_id t.by_goal with
+      | Some rows -> rows
+      | None -> { reversed = []; has_owed = false } in
+    let first = kind = Obligation && not rows.has_owed in
+    let rows = { reversed = event :: rows.reversed; has_owed = first || rows.has_owed } in
+    { by_goal = Goals.add goal_id rows t.by_goal
+    ; first_owed_rev = if first then goal_id :: t.first_owed_rev else t.first_owed_rev }
+
+  let extend validate t (event : Candle_event.t) =
+    match scope event.body with
+    | None -> Ok t
+    | Some (goal_id, kind) ->
+      let verdict = match kind with
+        | Snapshot -> Ok ()
+        | Obligation | Decision -> validate (events t ~goal_id) event.body in
+      Result.map (fun () -> remember t goal_id kind event) verdict
+
+  let replay = extend validate_replay
+  let append = extend validate_record
+
+  let map_waiting t f =
+    List.filter_map (fun goal_id ->
+      let rows = events t ~goal_id in
+      match state ~goal_id rows with
+      | Waiting obligation -> Some (f obligation rows)
+      | No_obligation | Failed _ | Settled -> None)
+      (List.rev t.first_owed_rev)
+
+  let of_events events =
+    List.fold_left (fun t (event : Candle_event.t) ->
+      match scope event.body with
+      | None -> t
+      | Some (goal_id, kind) -> remember t goal_id kind event) empty events
+end
+
+let waiting events =
+  History.map_waiting (History.of_events events) (fun obligation _ -> obligation)
+;;
 
 let keeper_name ~is_keeper = function
   | Candle_event.Found { assignee = Some name; _ } -> if is_keeper name then Some name else None

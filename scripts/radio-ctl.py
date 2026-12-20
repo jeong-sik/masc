@@ -24,6 +24,7 @@ import tomllib
 SLUG_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 HANDLE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,62}")
 OPERATOR_TIMEOUT = 10
+MAX_RESPONSE_BYTES = 32 * 1024 * 1024
 
 
 class RadioCtlError(ValueError):
@@ -163,8 +164,8 @@ class RadioOperatorClient:
                 with conn.getresponse() as resp:
                     if resp.status != 200:
                         raise RadioCtlError(f"{path} returned HTTP {resp.status}")
-                    raw = resp.read(2 * 1024 * 1024 + 1)
-                    if len(raw) > 2 * 1024 * 1024:
+                    raw = resp.read(MAX_RESPONSE_BYTES + 1)
+                    if len(raw) > MAX_RESPONSE_BYTES:
                         raise RadioCtlError(f"{path} response exceeded size limit")
                     parsed = json.loads(raw.decode("utf-8"))
                     if not isinstance(parsed, dict):

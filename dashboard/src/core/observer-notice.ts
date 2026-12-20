@@ -35,6 +35,14 @@ export type ServerRead =
   | 'runtime_resolved'
   /** A person's provider accounts and the Runtimes on them, `Query.providerAccounts`. */
   | 'provider_accounts'
+  /**
+   * What the Candle ledger replays to: `Query.candleLedger`, and a Keeper's items and gift windows. The ledger
+   * page and the items also read candle.toml, which only the operator edits on disk, and decay balances to the
+   * time of the read. No notice names either.
+   */
+  | 'candle_ledger'
+  /** A Keeper's purchase receipts, from the index the receipt worker publishes once it reaches the ledger's tip. */
+  | 'candle_shop_receipts'
 
 type ReadsByName = Readonly<Record<string, readonly ServerRead[]>>
 
@@ -97,8 +105,8 @@ export const TOPIC_READS: ReadsByName = {
 /** `workspace_dataset_named`: a dataset was written. */
 export const DATASET_READS: ReadsByName = {
   repositories: [],
-  candle_ledger: [],
-  candle_shop_receipts: [],
+  candle_ledger: ['candle_ledger'],
+  candle_shop_receipts: ['candle_shop_receipts'],
   // `Query.verificationRequests` names each request's Task and says when the backlog was not read.
   backlog: ['goals', 'tasks', 'verification_requests'],
   verification_requests: ['verification_requests', 'goals', 'tasks'],

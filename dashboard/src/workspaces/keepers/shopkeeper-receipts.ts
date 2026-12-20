@@ -1,7 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useId, useState, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { authSession, sessionEpoch } from '../../core/auth'
-import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
+import { followReads } from '../../core/observer-notice'
 import { formatObserved } from '../../core/resource-cache'
 import { PORTRAIT_ITEM_LABELS, type PortraitSlot } from '../../lib/keeper-portrait'
 import shopPortrait from '../../assets/candle/shopkeeper-wall.webp'
@@ -92,13 +92,7 @@ function ReceiptBook({ keeper }: { readonly keeper: Buyer }) {
   const refresh = read.refresh
   const [selected, setSelected] = useState<number | null>(null)
   useEffect(() => {
-    const reread = () => { void refresh() }
-    const frames = subscribeObserverFrames(frame => {
-      if (extractObserverTopics(frame).includes('candle_shop_receipts')) reread()
-    })
-    const reconnect = subscribeObserverReconnect(reread)
-    const resync = subscribeObserverResync(reread)
-    return () => { frames(); reconnect(); resync() }
+    return followReads(['candle_shop_receipts'], () => { void refresh() })
   }, [refresh])
 
   const page = read.data?.before === before ? read.data : null

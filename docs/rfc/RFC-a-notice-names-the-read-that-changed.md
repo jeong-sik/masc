@@ -851,6 +851,8 @@ TUI:
   - `Query.verificationRequests` 는 요청마다 Task 제목을 싣고, backlog 를 못 읽었을 때를 `backlogError` 로 말한다. 그래서 dataset `backlog` 의 행에 `verification_requests` 를 더했다(묶음 3). 옛 길은 Goals 탭이 `backlog` 별칭으로 이 목록을 다시 읽어 빈칸이 드러나지 않았다.
 - typed 알림이 없는 변경을 기다리는 읽기가 있다. 파일을 옮길 때 하나씩 정한다. 서버가 그 읽기 모델의 이름을 주는 쪽을 먼저 본다. 아니면 그 날 사건의 이름을 날 사건 표(`EVENT_READS`)에 적는다.
   - Board 입력은 typed 알림을 내지 않는다(`server_dashboard_observation_broadcast.ml:47`). Board 알림은 다리가 불투명 프레임으로 바꿔 보낸다(`server_account_dashboard_bridge.ml:167-168`). L1 의 풀이는 이것을 빈 `reads` 로 둔다. Board 를 읽는 곳을 옮길 때 이 프레임을 날 사건 표에 더한다.
+  - Infra 샌드박스 probe 결과는 `tui_v2_dataset_changed` 로만 알린다(`server_dashboard_http_v2_envelope.ml` 의 `announce_v2_dataset`). `dataset` 이 닫힌 이름이 아닌 문자열이라, 날 사건 표에 이 종류를 적으면 모든 v2 dataset 알림에 다시 읽는다. 이것을 읽는 두 파일(`infra/sandboxes-tab.ts`, `keepers/keeper-work-sandbox-tab.ts`)을 옮길 때 서버가 `workspace_dataset_named` 에 이름을 더하는 쪽을 먼저 본다.
+    - Keeper 의 Phase·Row·작업 변경은 typed topic `keeper_sandbox` 로도 알린다(`server_dashboard_observation_broadcast.ml`). TUI 는 이 이름에 샌드박스 목록을 다시 읽는다. 이름 표의 `keeper_sandbox` 행은 비어 있어 옮길 때 같이 채운다.
 
 TUI 에서 지운다: 옛 프레임 이름 갈래(`wire_observer.ml:316`). 다리가 버리는 Workspace 날 사건을 푸는 갈래도 지운다. TUI 도 같은 다리 흐름을 읽어서(`wire_observer.ml:6`) 이 갈래들은 불리지 않는다. `gate_connector_changed`, `goal_projection_changed`, `runtime_config_changed`, 그리고 일정 갈래(`schedule_store_changed` 등 세 이름)다(§2.3 의 2, `wire_observer.ml:483-493`).
 
@@ -870,6 +872,9 @@ TUI 에서 지운다: 옛 프레임 이름 갈래(`wire_observer.ml:316`). 다�
   - 알려진 것은 §4.6 의 레지스트리 원자값이다.
   - passage 날 파일 삭제도 입력 없이 ① 을 바꾸었다(§2.2). L6 이 지운 자리에서 알린다(§3.8 서버 3).
   - 인증 기록과 키 파일도 입력 없이 계정 목록을 바꾸었다. L5 가 두 구독으로 알린다(§3.7 서버 1).
+  - `candle.toml` 은 운영자만 디스크에서 고친다. 서버에 쓰는 길이 없어 알림도 없다. 반감기로 줄어드는 잔액도 읽는 시각에 따라 바뀌어 알림이 없다(`graphql_candle.ml` 의 `now`, `candle_status.ml` 의 `observed_view`).
+    - Candle 원장 장부와 Keeper 의 아이템(`candle_ledger`)은 읽을 때마다 이 파일과 시각을 읽는다.
+    - Keeper 화면은 다음 원장 알림이나 「뒤처졌을 수 있다」 handshake 에서 바뀐 값을 본다. Work 의 Candle 탭은 알림을 따르지 않아 다시 열거나 새로 고칠 때 본다(L7 묶음 4).
 
 ### 4.2 대시보드: 이름마다 바뀌는 읽기를 빠짐없이 적는다
 

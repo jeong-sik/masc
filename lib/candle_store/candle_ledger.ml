@@ -8,12 +8,20 @@ let path ~base_path =
     file_name
 ;;
 
-type view =
+module History = Candle_payout.History
+
+type parsed_rows =
   { events : Candle_event.t list
+  ; history : History.t
+  }
+
+type view =
+  { rows : parsed_rows
   ; cursor : Fs_compat.Private_jsonl_cursor.t
   }
 
-let events view = view.events
+let events view = view.rows.events
+let history view = view.rows.history
 let is_missing view = Fs_compat.Private_jsonl_cursor.is_missing view.cursor
 
 type read_error =
@@ -103,73 +111,18 @@ let observe_settlement ~path error =
 
 (* A row is one JSON line. A complete store ends with a newline, so the piece
    after the last one is empty. *)
-module Goal_records = Map.Make (String)
-
-let record_goal (event : Candle_event.t) =
-  match event.body with
-  | Candle_event.Snapshot s -> Some s.goal_id
-  | Candle_event.Payout_owed p -> Some p.goal_id
-  | Candle_event.Candidates c | Candle_event.Candidates_fenced c -> Some c.goal_id
-  | Candle_event.Candidate_window_held held -> Some held.goal_id
-  | Candle_event.Candidate_window_released released -> Some released.goal_id
-  | Candle_event.Paid p -> Some p.identity.goal_id
-  | Candle_event.Unattributed u -> Some u.goal_id
-  | Candle_event.Payout_failed f -> Some f.goal_id
-  | Candle_event.Half_life_set _ | Candle_event.Equipped _ | Candle_event.Purchased _
-  | Candle_event.Granted _ | Candle_event.Gifted _ | Candle_event.Gifted_item _ -> None
-;;
-
-let remember records event =
-  match record_goal event with
-  | None -> records
-  | Some goal_id ->
-    let reversed = match Goal_records.find_opt goal_id records with
-      | Some events -> events | None -> [] in
-    Goal_records.add goal_id (event :: reversed) records
-;;
-
-(* A settlement is admitted under today's rules when it enters the ledger
-   ([Append]), and read back against the candidate list recorded when it was
-   written ([Replay]). Re-deciding that list under a later rule would make one
-   old row unreadable for every Goal. *)
-type admission =
-  | Append
-  | Replay
-
-(* Payout admission depends only on the same Goal's preceding records. Keep
-   their file order without rescanning unrelated payouts and purchases. *)
-let validate_record ~admission records (event : Candle_event.t) =
-  let verdict = match event.body with
-    | Candle_event.Paid _ | Candle_event.Unattributed _ | Candle_event.Payout_failed _
-    | Candle_event.Candidates _ | Candle_event.Candidates_fenced _ | Candle_event.Candidate_window_held _
-    | Candle_event.Candidate_window_released _
-    | Candle_event.Payout_owed _ ->
-      let preceding = match record_goal event with
-        | None -> []
-        | Some goal_id ->
-          match Goal_records.find_opt goal_id records with
-          | None -> [] | Some reversed -> List.rev reversed in
-      (match admission with
-       | Append -> Candle_payout.validate_record preceding event.body
-       | Replay -> Candle_payout.validate_replay preceding event.body)
-    | Candle_event.Snapshot _
-    | Candle_event.Half_life_set _ | Candle_event.Equipped _ | Candle_event.Purchased _
-    | Candle_event.Granted _ | Candle_event.Gifted _ | Candle_event.Gifted_item _ -> Ok () in
-  Result.map (fun () -> remember records event) verdict
-;;
-
 let parse_rows ~path bytes =
   let rec go line_number records acc = function
-    | [] | [ "" ] -> Ok (List.rev acc)
+    | [] | [ "" ] -> Ok {events = List.rev acc; history = records}
     | line :: rest ->
       (match Candle_event.of_line line with
        | Ok event ->
-         (match validate_record ~admission:Replay records event with
+         (match History.replay records event with
           | Ok records -> go (line_number + 1) records (event :: acc) rest
           | Error detail -> Error (Row_rejected { path; line_number; detail }))
        | Error detail -> Error (Row_rejected { path; line_number; detail }))
   in
-  go 1 Goal_records.empty [] (String.split_on_char '\n' bytes)
+  go 1 History.empty [] (String.split_on_char '\n' bytes)
 ;;
 
 type snapshot_outcome =
@@ -191,32 +144,32 @@ let snapshot_outcome ~path result =
 ;;
 
 let parsed_rows_cache_mu = Stdlib.Mutex.create ()
-let parsed_rows_cache : (string, string * Candle_event.t list) Hashtbl.t = Hashtbl.create 8
+let parsed_rows_cache : (string, string * parsed_rows) Hashtbl.t = Hashtbl.create 8
 let parsed_rows_cache_max = 16
 
 let parse_rows_cached ~path bytes =
   let cached =
     Stdlib.Mutex.protect parsed_rows_cache_mu (fun () ->
       match Hashtbl.find_opt parsed_rows_cache path with
-      | Some (prev_bytes, events) when String.equal prev_bytes bytes -> Some events
+      | Some (prev_bytes, rows) when String.equal prev_bytes bytes -> Some rows
       | Some _ | None -> None)
   in
   match cached with
-  | Some events -> Ok events
+  | Some rows -> Ok rows
   | None ->
     (match parse_rows ~path bytes with
-     | Ok events as ok ->
+     | Ok rows as ok ->
        Stdlib.Mutex.protect parsed_rows_cache_mu (fun () ->
          if Hashtbl.length parsed_rows_cache >= parsed_rows_cache_max then
            Hashtbl.clear parsed_rows_cache;
-         Hashtbl.replace parsed_rows_cache path (bytes, events));
+         Hashtbl.replace parsed_rows_cache path (bytes, rows));
        ok
      | Error _ as err -> err)
 ;;
 
 let view_of_snapshot ~path (snapshot : Fs_compat.private_jsonl_read) =
   Result.map
-    (fun events -> { events; cursor = snapshot.cursor })
+    (fun rows -> { rows; cursor = snapshot.cursor })
     (parse_rows_cached ~path snapshot.bytes)
 ;;
 
@@ -250,10 +203,10 @@ type reader =
   { position : Fs_compat.Private_jsonl_cursor.t option
   ; pending_row : string list
   ; next_line : int
-  ; goal_records : Candle_event.t list Goal_records.t
+  ; goal_records : History.t
   }
 
-let reader = { position = None; pending_row = []; next_line = 1; goal_records = Goal_records.empty }
+let reader = { position = None; pending_row = []; next_line = 1; goal_records = History.empty }
 
 type read_chunk =
   | More of reader * (int * Candle_event.t) list
@@ -294,7 +247,7 @@ let stream_lines ~path (state : reader) bytes =
       let decoded =
         Result.bind (Candle_event.of_line line) (fun event ->
           Result.map (fun records -> event, records)
-            (validate_record ~admission:Replay state.goal_records event))
+            (History.replay state.goal_records event))
       in
       (match decoded with
        | Error detail -> Error (Row_rejected { path; line_number; detail })
@@ -363,11 +316,11 @@ let encode ~preceding events =
         | Candle_event.Half_life_set _ | Candle_event.Purchased _ | Candle_event.Equipped _
         | Candle_event.Granted _ | Candle_event.Gifted _ | Candle_event.Gifted_item _ -> Ok () in
       Result.bind arithmetic (fun () ->
-        Result.bind (validate_record ~admission:Append records event) (fun records ->
+        Result.bind (History.append records event) (fun records ->
           Result.bind (Candle_event.to_line event) (fun line ->
             go records (line :: lines) rest)))
   in
-  go (List.fold_left remember Goal_records.empty preceding) [] events
+  go preceding [] events
 ;;
 
 type 'a update_attempt = Updated of 'a | Changed
@@ -384,7 +337,7 @@ let update_once ~base_path decide =
      | Error error -> Error (Refused error)
      | Ok ([], result) -> Ok (Updated result)
      | Ok ((_ :: _ as events), result) ->
-       (match encode ~preceding:view.events events with
+       (match encode ~preceding:view.rows.history events with
         | Error detail -> Error (Event_unwritable detail)
         | Ok suffix ->
           (* A failed durable append can still have reached the file, so its

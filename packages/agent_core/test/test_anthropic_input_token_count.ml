@@ -1602,6 +1602,61 @@ let test_stale_serving_constraint_fails_before_measurement () =
   check bool "stale evidence makes no completion request" false !dispatched
 ;;
 
+let test_serving_evidence_at_admission ~stream () =
+  let valid = 0 and expires = 1 in
+  let run ~after_body ~after_count ~expected_counts ~expect_completion =
+    let clock = Eio_mock.Clock.make () in
+    Eio_mock.Clock.set_time clock (float_of_int valid);
+    let counted = ref 0 in
+    let on_count _ =
+      incr counted;
+      Eio_mock.Clock.set_time clock (float_of_int after_count)
+    in
+    let serialization_executor : Agent_core.Agent.serialization_executor =
+      { run = (fun serialize ->
+          let value = serialize () in
+          Eio_mock.Clock.set_time clock (float_of_int after_body);
+          value) }
+    in
+    let result, sent =
+      with_admitted_http_mock ~stream ~on_count
+      @@ fun ~sw ~net ~base_url ->
+      let pc =
+        config ~max_context:1048576
+          ~model_capabilities_override:
+            (constrained_capabilities Capabilities.anthropic_capabilities
+               (serving_constraint ~expires_at_unix_s:expires ()))
+          base_url
+      in
+      let agent =
+        Agent_core.Agent.create ~net ~serialization_executor
+          ~media_store:(Agent_core.History.Memory_store.create ())
+          ~config:(agent_config_of_provider pc)
+          ~options:{ Agent_core.Agent.default_options with provider_config = Some pc }
+          ~context_fit_admission:Agent_core.Agent.Require_exact_fit ()
+      in
+      if stream then Agent_core.Agent.run_stream ~sw ~clock ~on_event:ignore agent "measure"
+      else Agent_core.Agent.run ~sw ~clock agent "measure"
+    in
+    check int "count requests" expected_counts !counted;
+    check bool "completion requested" expect_completion (Option.is_some sent);
+    match result with
+    | Ok _ when expect_completion -> ()
+    | Error (Agent_core.Error.Api
+               (Retry.InputCapacity
+                  { reason = Retry.Serving_constraint_rejected
+                      (Serving_constraint.Evidence_expired { now_unix_s; expires_at_unix_s }); _ }))
+      when not expect_completion ->
+      check int "evidence expired exactly at admission" expires now_unix_s;
+      check int "original expiry retained" expires expires_at_unix_s
+    | Error e -> fail (Agent_core.Error.to_string e)
+    | Ok _ -> fail "completed on expired evidence"
+  in
+  run ~after_body:valid ~after_count:valid ~expected_counts:1 ~expect_completion:true;
+  run ~after_body:valid ~after_count:expires ~expected_counts:1 ~expect_completion:false;
+  run ~after_body:expires ~after_count:expires ~expected_counts:0 ~expect_completion:false
+;;
+
 let test_unmeasurable_constraint_fails_typed_without_dispatch () =
   Eio_main.run
   @@ fun env ->
@@ -3167,6 +3222,10 @@ let () =
             "stale serving evidence is zero-I/O"
             `Quick
             test_stale_serving_constraint_fails_before_measurement
+        ; test_case "sync checks probe expiry after serialization and measurement" `Quick
+            (test_serving_evidence_at_admission ~stream:false)
+        ; test_case "stream checks probe expiry after serialization and measurement" `Quick
+            (test_serving_evidence_at_admission ~stream:true)
         ; test_case
             "unmeasurable serving constraint is typed zero-dispatch"
             `Quick

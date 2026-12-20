@@ -513,7 +513,23 @@ grants access to local files. The operator approves the audio they serve. The st
 does not download or proxy subscription streams.
 
 When no connected player or equivalent source is available, Automatic can
-play a different, clearly labeled station instrumental for that slot. The
+play a different, clearly labeled station instrumental for that slot only when
+the listener chose `Station audio` or the original recording actually failed
+(for example an unembeddable or errored YouTube upload). Tab occlusion or
+scrolling the frame out of view never hijacks playback to a station substitute;
+YouTube waits in `offscreen` mode until the frame is visible again, and
+returning to view immediately unlocks back to the live original.
+
+When Apple Music is enabled, **Automatic** mode ranks connected subscriptions
+(Apple Music when authorized, Spotify desktop Soloist when connected, direct
+station masters) ahead of YouTube whether the tab is visible or hidden.
+The receiver eagerly restores an existing MusicKit authorization on load,
+keeps the Connect button synchronized (`aria-pressed`), hands off mid-song
+from YouTube or a station substitute at the live broadcast position, and
+performs a cached storefront catalog fallback (`filter[isrc]` or studio
+artist/title within 5 seconds) when `/on-air` lacks an `apple_song` or a
+foreign-storefront song fails `setQueue`.
+The
 scheduled song remains visible with its original link and in station history.
 The selected instrumental ends at the next handoff. Masters with a spoken
 introduction always start at the announcement. Legacy masters without one

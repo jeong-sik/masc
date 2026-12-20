@@ -2591,34 +2591,25 @@ function viewReceiver(t, opts = {}) {
 
 const onScreenSong = () => ({ source: "youtube", video: "X".repeat(11), title: "Wake Up" });
 
-test("video visibility uses a permitted feature immediately and returns after it at live time", async t => {
+test("video visibility holds YouTube offscreen without hijacking to a station feature", async t => {
   const r = viewReceiver(t);
   r.hide();
   const item = { track: onScreenSong(), station_fallback: null };
   r.radio.sync(withPromos(78, item));
   await flush();
   assert.deepEqual(r.loads, []);
-  assert.match(r.audio.src, /b{64}/);
-  assert.deepEqual(r.audio.plays, [0]);
-  r.audio.duration = 24;
-  r.audio.readyState = 4;
+  assert.deepEqual(r.audio.plays, []);
+  assert.equal(r.radio.youtubePlayback(), "offscreen");
   r.advance(5);
-  r.audio.currentTime = 5;
   r.show();
   r.radio.sync(withPromos(73, item));
   await flush();
-  assert.deepEqual(r.loads, [], "a real line must finish");
-  assert.deepEqual(r.audio.plays, [0]);
-  r.advance(19);
-  r.audio.currentTime = 24;
-  r.audio.onended();
-  r.radio.sync(withPromos(54, item));
-  await flush();
-  assert.deepEqual(r.loads, [66]);
+  assert.deepEqual(r.loads, [47]);
+  assert.deepEqual(r.audio.plays, []);
 });
 
-test("video visibility gives a listener who chose another service the permitted feature, not a held stand-in video", async t => {
-  // The song has no recording on the chosen service, so its video is only a stand-in.
+test("video visibility holds a stand-in video offscreen instead of hijacking to a station feature", async t => {
+  // Without a connected same-song provider, occlusion waits cleanly for visibility.
   for (const chosen of ["apple_music", "spotify"]) {
     const r = viewReceiver(t);
     r.listening.select(chosen);
@@ -2626,8 +2617,8 @@ test("video visibility gives a listener who chose another service the permitted 
     r.radio.sync(withPromos(78, { track: onScreenSong(), station_fallback: null }));
     await flush();
     assert.deepEqual(r.loads, [], chosen);
-    assert.match(r.audio.src, /b{64}/, chosen);
-    assert.deepEqual(r.audio.plays, [0], chosen);
+    assert.deepEqual(r.audio.plays, [], chosen);
+    assert.equal(r.radio.youtubePlayback(), "offscreen", chosen);
   }
 });
 
@@ -2785,14 +2776,9 @@ test("unstarted video after a tab return yields to the next complete feature wit
   r.hide();
   r.radio.sync(song(89));
   await flush();
-  assert.match(r.audio.src, /b{64}/);
-  r.audio.readyState = 4;
-  r.audio.duration = 24;
+  assert.deepEqual(r.audio.plays, []);
+  assert.equal(r.radio.youtubePlayback(), "offscreen");
   r.show();
-  r.radio.sync(song(89));
-  r.advance(24);
-  r.audio.currentTime = 24;
-  r.audio.onended();
   r.radio.sync(song(65));
   await flush();
   assert.deepEqual(r.loads, [55]);
@@ -2800,10 +2786,10 @@ test("unstarted video after a tab return yields to the next complete feature wit
   r.position(55); // The requested offset alone is not evidence of playback.
   const late = r.until(8000);
   await r.until(3000)();
-  assert.match(r.audio.src, /c{64}/);
-  assert.deepEqual(r.audio.plays, [0, 0]);
+  assert.match(r.audio.src, /b{64}/);
+  assert.deepEqual(r.audio.plays, [0]);
   await late();
-  assert.deepEqual(r.audio.plays, [0, 0]);
+  assert.deepEqual(r.audio.plays, [0]);
 });
 
 test("unstarted video rechecks the next full feature at handoff without another poll", async t => {
@@ -3031,7 +3017,7 @@ test("unstarted video retry needs the matching original on a fresh origin snapsh
   }
 });
 
-test("unstarted video can retry behind an unheard feature even after a previous station recording ended", async t => {
+test("unstarted video can retry behind an unheard feature after a real YouTube failure", async t => {
   for (const fault of ["stall", "withdrawn", "error"]) {
     const r = timedVideoView(t);
     function slot(remaining) {
@@ -3040,27 +3026,21 @@ test("unstarted video can retry behind an unheard feature even after a previous 
       state.playing.station_promos.length = 1;
       return state;
     }
-    r.hide();
     r.audio.readyState = 4;
     r.audio.duration = 20;
     r.radio.sync(slot(110));
     await flush();
-    assert.equal(r.audio.src, original.audio_url);
-    r.advance(5);
-    r.audio.currentTime = 5;
-    r.show();
-    r.radio.sync(slot(105));
+    assert.deepEqual(r.loads, [10]);
+    r.failed(5);
     await flush();
+    assert.equal(r.audio.src, original.audio_url);
     assert.deepEqual(r.audio.plays, [0]);
-    r.advance(15);
+    r.advance(20);
     r.audio.currentTime = 20;
     r.audio.readyState = 0;
     r.audio.onended();
     r.radio.sync(slot(90));
     await flush();
-    assert.deepEqual(r.loads, [30]);
-    r.unstarted();
-    await r.until(3000)();
     assert.match(r.audio.src, /b{64}/);
     if (fault === "stall") await r.until(8000)();
     else if (fault === "error") r.audio.onerror();
@@ -3070,7 +3050,7 @@ test("unstarted video can retry behind an unheard feature even after a previous 
       r.radio.sync(later);
     }
     await flush();
-    assert.deepEqual(r.loads, [30, fault === "stall" ? 41 : 33], fault);
+    assert.deepEqual(r.loads, [10], fault);
     assert.deepEqual(r.audio.plays, [0], "a completed file must not restart");
   }
 });
@@ -3123,7 +3103,7 @@ test("video visibility holds a chosen video and original-only request until a fr
   }
 });
 
-test("video visibility rechecks after frame initialization and stops active automatic video on hide", async t => {
+test("video visibility rechecks after frame initialization and holds active video offscreen on hide", async t => {
   for (const mode of ["delayed", "started", "playing"]) {
     const r = viewReceiver(t, { delayReady: mode === "delayed" });
     const state = withPromos(78, { track: onScreenSong(), station_fallback: null });
@@ -3136,10 +3116,11 @@ test("video visibility rechecks after frame initialization and stops active auto
     await flush();
     assert.deepEqual(r.loads, mode === "delayed" ? [] : [42], mode);
     if (mode !== "delayed") assert.ok(r.stops.length, mode);
-    assert.deepEqual(r.audio.plays, [0], mode);
+    assert.deepEqual(r.audio.plays, [], mode);
+    assert.equal(r.radio.youtubePlayback(), "offscreen", mode);
     r.radio.sync({ ...state }, 4);
     await flush();
-    assert.deepEqual(r.audio.plays, [0], mode);
+    assert.deepEqual(r.audio.plays, [], mode);
   }
 });
 
@@ -3357,7 +3338,7 @@ test("video visibility restores a prior Apple grant before a hidden video masks 
     await flush();
     assert.deepEqual(calls, ["denied", "no-grant"].includes(mode) ? [] : ["111", 42], mode);
     assert.equal(r.embed.children.length, 0, mode);
-    assert.deepEqual(r.audio.plays, mode === "denied" ? [0] : [], mode);
+    assert.deepEqual(r.audio.plays, [], mode);
     assert.deepEqual(r.loads, [], mode);
   }
 });
@@ -5055,19 +5036,26 @@ test("a late Apple authorization leaves the live Spotify controller alone", asyn
 
 async function appleWithVideo(overrides = {}, browser = {}) {
   let grant, video;
+  const authListeners = [];
   const events = [];
   const state = receiver({
     ...browser,
     location: { origin: "http://localhost" },
     fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
-    MusicKit: { configure: () => new Promise(resolve => { grant = authorized => resolve({
-      isAuthorized: authorized,
-      authorize() { events.push("connect"); this.isAuthorized = true; },
-      setQueue({ song }) { events.push(song); },
-      play() { events.push("play"); },
-      seekToTime(time) { events.push(time); },
-      ...overrides,
-    }); }) },
+    MusicKit: { configure: () => new Promise(resolve => { grant = authorized => {
+      const inst = {
+        isAuthorized: authorized,
+        addEventListener(name, fn) { if (name === "authorizationStatusDidChange") authListeners.push(fn); },
+        authorize() { events.push("connect"); this.isAuthorized = true; },
+        setQueue({ song }) { events.push(song); },
+        play() { events.push("play"); },
+        seekToTime(time) { events.push(time); },
+        ...overrides,
+      };
+      state._mkInst = inst;
+      resolve(inst);
+      return inst;
+    }; }) },
     YT: { PlayerState: { PLAYING: 1, PAUSED: 2, BUFFERING: 3, ENDED: 0 }, Player: class {
       constructor(el, options) { video = options.events; setImmediate(() => video.onReady()); }
       loadVideoById({ videoId }) { events.push(videoId); }
@@ -5080,25 +5068,40 @@ async function appleWithVideo(overrides = {}, browser = {}) {
   state.radio.sync(track("intro", { apple_song: "111", alternatives: declaredVideo("a".repeat(11)) }));
   await flush();
   await flush();
-  assert.deepEqual(events, ["a".repeat(11)]);
   assert.ok(grant);
-  return { ...state, events, grant, get video() { return video; } };
+  return {
+    ...state,
+    events,
+    grant,
+    authorizeAndNotify() {
+      if (state._mkInst) state._mkInst.isAuthorized = true;
+      for (const fn of authListeners) fn();
+    },
+    fireAuthChange() { for (const fn of authListeners) fn(); },
+    get video() { return video; },
+  };
 }
 
-test("an existing Apple grant takes over from the same video at live time without a poll", async () => {
+test("an existing Apple grant resolves eagerly and plays Apple Music without flashing YouTube", async () => {
   const { radio, advance, grant, events } = await appleWithVideo();
+  assert.deepEqual(events, []);
   advance(3);
   grant(true);
   await flush();
-  assert.deepEqual(events, ["a".repeat(11), "stop video", "111", "play", 5]);
+  assert.deepEqual(events, ["111", "play", 5]);
   radio.stop();
 });
 
 test("restoring Apple access cannot start a paused fallback until the listener chooses to play", async () => {
   for (const action of ["connect", "hear", "select", "next"]) {
-    const { radio, grant, video, events, listening } = await appleWithVideo();
-    for (const data of [1, 3, 2]) video.onStateChange({ data });
-    grant(true);
+    const r = await appleWithVideo();
+    const { radio, grant, events, listening } = r;
+    grant(false);
+    await flush();
+    await flush();
+    await flush();
+    for (const data of [1, 3, 2]) r.video.onStateChange({ data });
+    r.authorizeAndNotify();
     await flush();
     assert.deepEqual(events, ["a".repeat(11)], action);
     radio.onVisible();
@@ -5117,13 +5120,18 @@ test("restoring Apple access cannot start a paused fallback until the listener c
 
 test("the last player choice or pause before a fresh station response wins", async () => {
   for (const pauseLast of [true, false]) {
-    const { radio, grant, video, events, listening } = await appleWithVideo();
-    for (const data of [1, 3]) video.onStateChange({ data });
+    const r = await appleWithVideo();
+    const { radio, grant, events, listening } = r;
+    grant(false);
+    await flush();
+    await flush();
+    await flush();
+    for (const data of [1, 3]) r.video.onStateChange({ data });
     radio.onVisible();
     if (pauseLast) listening.select("apple_music");
-    video.onStateChange({ data: 2 });
+    r.video.onStateChange({ data: 2 });
     if (!pauseLast) listening.select("apple_music");
-    grant(true);
+    r.authorizeAndNotify();
     await flush();
     radio.sync(track("intro", { apple_song: "111", alternatives: declaredVideo("a".repeat(11)) }));
     await flush();
@@ -5134,12 +5142,15 @@ test("the last player choice or pause before a fresh station response wins", asy
 
 test("a newer pause wins when Apple Connect finishes after a second stall", async () => {
   let accept;
-  const { radio, grant, video, events } = await appleWithVideo({
+  const r = await appleWithVideo({
     authorize() { return new Promise(resolve => { accept = () => { this.isAuthorized = true; resolve(); }; }); },
   });
+  const { radio, grant, events } = r;
   grant(false);
   await flush();
-  const pause = () => { for (const data of [1, 3, 2]) video.onStateChange({ data }); };
+  await flush();
+  await flush();
+  const pause = () => { for (const data of [1, 3, 2]) r.video.onStateChange({ data }); };
   pause();
   const pending = radio.connectAppleMusic();
   await flush();
@@ -5166,6 +5177,8 @@ test("a pending Apple grant cannot replace the listener's explicit video choice"
 test("only explicit Apple Connect can authorize and replace the current fallback", async () => {
   const { radio, grant, events } = await appleWithVideo();
   grant(false);
+  await flush();
+  await flush();
   await flush();
   assert.deepEqual(events, ["a".repeat(11)]);
   assert.equal(await radio.connectAppleMusic(), true);
@@ -5200,11 +5213,11 @@ test("unmuting restores an Apple grant with the newest broadcast position", asyn
     radio.sync(latest);
     grant(true);
     await flush();
-    assert.deepEqual(events, ["a".repeat(11)]);
+    assert.deepEqual(events, []);
     advance(2);
     restore(radio);
     await flush();
-    assert.deepEqual(events, ["a".repeat(11), "stop video", "111", "play", 41]);
+    assert.deepEqual(events, ["111", "play", 41]);
     radio.stop();
   }
 });
@@ -5241,14 +5254,17 @@ test("a fallback error after airtime retains the sealed next intro for its sched
 test("Connect completing after video failure only restores the same Apple handoff", async () => {
   for (const retune of [false, true]) {
     let approve;
-    const { radio, grant, video, events, embed, advance } = await appleWithVideo({
+    const r = await appleWithVideo({
       async authorize() { await new Promise(resolve => { approve = resolve; }); this.isAuthorized = true; },
     });
+    const { radio, grant, events, embed, advance } = r;
     grant(false);
+    await flush();
+    await flush();
     await flush();
     const connecting = radio.connectAppleMusic();
     await flush();
-    video.onError({ data: 150 });
+    r.video.onError({ data: 150 });
     await flush();
     assert.match(embed.children[0].src, /song\/111/);
     if (retune) {
@@ -5324,7 +5340,7 @@ test("explicit Apple playback can retry after authorization arrives during a fai
   radio.stop();
 });
 
-test("connecting an account in automatic mode preserves a station announcement already playing", async t => {
+test("connecting an account in automatic mode switches off a station substitute to Apple Music", async t => {
   const { radio, audio, grant, events } = await appleWithVideo();
   t.after(() => radio.stop());
   radio.sync(announcedSong(118));
@@ -5334,16 +5350,14 @@ test("connecting an account in automatic mode preserves a station announcement a
   let paused = false;
   audio.pause = () => { paused = true; };
   assert.equal(await radio.connectAppleMusic(), true);
-  radio.sync(announcedSong(117));
   await flush();
-  assert.equal(events.includes("111"), false);
-  assert.equal(paused, false);
-  assert.deepEqual(audio.plays, [0]);
+  assert.equal(events.includes("111"), true);
+  assert.equal(paused, true);
 });
 
-test("reconnecting after Apple playback failed does not restart an announcement in automatic mode", async t => {
+test("reconnecting after Apple playback failed retries Apple Music in automatic mode", async t => {
   let plays = 0;
-  const { radio, audio, advance, listening } = receiver({
+  const { radio, audio, advance } = receiver({
     fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
     MusicKit: { configure: async () => ({
       isAuthorized: true, authorize() {}, stop() {}, setQueue() {}, seekToTime() {},
@@ -5361,11 +5375,6 @@ test("reconnecting after Apple playback failed does not restart an announcement 
   advance(4);
   audio.currentTime = 4;
   assert.equal(await radio.connectAppleMusic(), true);
-  radio.sync(announcedSong(114));
-  await flush();
-  assert.equal(plays, 1);
-  assert.deepEqual(audio.plays, [0]);
-  listening.select("apple_music");
   await flush();
   assert.equal(plays, 2);
 });
@@ -5452,7 +5461,7 @@ test("an unavailable authorized Apple recording resumes its video once, then all
     radio.sync(current);
     await flush();
     assert.equal(calls, 1);
-    assert.equal(events.filter(x => x === "a".repeat(11)).length, 2);
+    assert.equal(events.filter(x => x === "a".repeat(11)).length, 1);
     assert.equal(await radio.connectAppleMusic(), true);
     await flush();
     assert.equal(calls, 2);
@@ -7176,10 +7185,13 @@ test("a failed alternate advances only to another declared source for the same r
 
 test("a failed declared video can play after explicit selection, retuning, or a new segment", async t => {
   for (const action of ["select", "retune", "next"]) await t.test(action, async () => {
-    const { radio, events, grant, video, listening } = await appleWithVideo();
+    const r = await appleWithVideo();
+    const { radio, events, grant, listening } = r;
     grant(false);
     await flush();
-    video.onError({ data: 150 });
+    await flush();
+    await flush();
+    r.video.onError({ data: 150 });
     await flush();
     const current = track("intro", { apple_song: "111", alternatives: declaredVideo("a".repeat(11)) });
     radio.sync(current);
@@ -7736,7 +7748,7 @@ test("an offline Apple reconnect waits for the selected song on the fresh statio
     radio.sync(fresh, 0, { force: true });
     await flush();
     await flush();
-    assert.deepEqual(plays, choice === "apple_music" ? ["111", "111"]
+    assert.deepEqual(plays, (choice === "apple_music" || choice === "auto") ? ["111", "111"]
       : choice === "different song" ? ["111", "222"] : ["111"], choice);
     assert.deepEqual(audio.plays, [0]);
   }
@@ -7758,11 +7770,11 @@ test("an offline Apple grant survives a stalled tab return only for the same lis
       await flush();
     }
     if (when !== "before") { finish(); await pending; }
-    assert.deepEqual(r.plays, ["111"]);
+    assert.deepEqual(r.plays, when === "after" ? ["111", "111"] : ["111"]);
     if (when !== "after") r.radio.sync(announcedSong(109), 0, { force: true });
     await flush();
     assert.deepEqual(r.plays, when === "stop" ? ["111"] : ["111", "111"], when);
-    assert.deepEqual(r.audio.plays, when === "after" ? [0, 9] : [0], when);
+    assert.deepEqual(r.audio.plays, when === "after" ? [0] : [0], when);
   }
 });
 
@@ -8007,8 +8019,8 @@ test("a revised cut controls the pending disclosure and retires the previous tim
   }
 });
 
-test("an announced choice survives a network retry and late alternatives until a user switches", async t => {
-  const { radio, audio, advance, listening } = receiver();
+test("keep unlocks immediately when a playable original arrives in automatic mode", async t => {
+  const { radio, audio, advance } = receiver();
   t.after(() => radio.stop());
   radio.sync(announcedSong(118));
   await flush();
@@ -8018,9 +8030,6 @@ test("an announced choice survives a network retry and late alternatives until a
   const incoming = announcedSong(117);
   incoming.playing.track.alternatives = [{ audio_url: "/track/local:" + "f".repeat(64) }];
   radio.sync(incoming);
-  assert.deepEqual(audio.plays, [0]);
-  assert.equal(audio.currentTime, 1);
-  listening.select("auto");
   assert.deepEqual(audio.plays, [0, 3]);
 });
 
@@ -11685,4 +11694,185 @@ test("opening a report retires a pre-click song initialization including its lat
     live.notify({ data: 1, target: live.player });
     assert.equal(r.radio.youtubePlayback(), "playing", phase);
   }
+});
+
+test("automatic mode prefers authorized Apple Music over YouTube even when visible", async t => {
+  const calls = [];
+  const r = viewReceiver(t, { timers: {
+    fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+    MusicKit: { configure: async () => ({
+      isAuthorized: true,
+      authorize() { calls.push("unexpected prompt"); },
+      setQueue({ song }) { calls.push(["setQueue", song]); },
+      play() { calls.push("play"); },
+      seekToTime(at) { calls.push(["seek", at]); },
+      stop() { calls.push("stop"); },
+    }) },
+  } });
+  r.radio.setCapabilities({ apple_music: true });
+  await flush();
+  const state = track("yt-with-apple", {
+    source: "youtube",
+    video: "Y".repeat(11),
+    alternatives: [{ source: "apple_music", apple_song: "555" }],
+  });
+  state.playing.elapsed = 12;
+  r.radio.sync(state);
+  await flush();
+  await flush();
+  assert.deepEqual(calls, [["setQueue", "555"], "play", ["seek", 12]]);
+  assert.deepEqual(r.loads, []);
+});
+
+test("page load eagerly restores pre-authorized MusicKit and syncs apple-connect-btn", async t => {
+  const calls = [];
+  const r = viewReceiver(t, { timers: {
+    fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+    MusicKit: { configure: async () => ({
+      isAuthorized: true,
+      addEventListener() {},
+      authorize() { calls.push("unexpected prompt"); },
+      setQueue({ song }) { calls.push(["setQueue", song]); },
+      play() { calls.push("play"); },
+      seekToTime(at) { calls.push(["seek", at]); },
+      stop() {},
+    }) },
+  } });
+  r.elements["apple-connect-btn"] = {
+    hidden: true,
+    textContent: "",
+    setAttribute(k, v) { this[k] = v; },
+  };
+  const btn = r.elements["apple-connect-btn"];
+  r.radio.setCapabilities({ apple_music: true });
+  await flush();
+  await flush();
+  assert.equal(btn.hidden, false);
+  assert.equal(btn["aria-pressed"], "true");
+  assert.match(btn.textContent, /Apple Music (Connected|연결됨)/);
+  const state = track("eager", {
+    source: "youtube",
+    video: "Y".repeat(11),
+    alternatives: [{ source: "apple_music", apple_song: "777" }],
+  });
+  r.radio.sync(state);
+  await flush();
+  await flush();
+  assert.deepEqual(calls, [["setQueue", "777"], "play", ["seek", 2]]);
+  assert.deepEqual(r.loads, []);
+});
+
+test("connectAppleMusic mid-song hands off from primary YouTube to Apple Music at live offset", async t => {
+  const calls = [];
+  const r = viewReceiver(t, { timers: {
+    fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+    MusicKit: { configure: async () => ({
+      isAuthorized: false,
+      addEventListener() {},
+      async authorize() { this.isAuthorized = true; calls.push("auth"); },
+      setQueue({ song }) { calls.push(["setQueue", song]); },
+      play() { calls.push("play"); },
+      seekToTime(at) { calls.push(["seek", at]); },
+      stop() {},
+    }) },
+  } });
+  r.radio.setCapabilities({ apple_music: true });
+  await flush();
+  const state = track("mid-song", {
+    source: "youtube",
+    video: "Y".repeat(11),
+    alternatives: [{ source: "apple_music", apple_song: "888" }],
+  });
+  r.radio.sync(state);
+  await flush();
+  await flush();
+  assert.deepEqual(r.loads, [2]);
+  r.advance(9);
+  assert.equal(await r.radio.connectAppleMusic(), true);
+  await flush();
+  await flush();
+  assert.ok(r.stops.length > 0);
+  assert.deepEqual(calls, ["auth", ["setQueue", "888"], "play", ["seek", 11]]);
+});
+
+test("browser MusicKit storefront fallback resolves by ISRC or studio metadata and rejects live/mismatch", async t => {
+  const queries = [];
+  const played = [];
+  const r = viewReceiver(t, { timers: {
+    fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+    MusicKit: { configure: async () => ({
+      isAuthorized: true,
+      storefrontId: "kr",
+      addEventListener() {},
+      authorize() {},
+      api: {
+        async music(path, params) {
+          queries.push([path, params]);
+          if (params["filter[isrc]"] === "KRA382400001") {
+            return { data: { data: [{ id: "9001", attributes: { durationInMillis: 201000, playParams: { id: "9001" } } }] } };
+          }
+          if (params.types === "songs" && params.term === "IU Palette") {
+            return { data: { results: { songs: { data: [
+              { id: "9002", attributes: { name: "Palette (Live)", artistName: "IU", durationInMillis: 200000, playParams: { id: "9002" } } },
+              { id: "9003", attributes: { name: "Palette", artistName: "IU", durationInMillis: 220000, playParams: { id: "9003" } } },
+              { id: "9004", attributes: { name: "Palette", artistName: "IU", durationInMillis: 203000, playParams: { id: "9004" } } },
+            ] } } } };
+          }
+          if (params.types === "songs" && params.term === "IU LiveBad") {
+            return { data: { results: { songs: { data: [
+              { id: "9005", attributes: { name: "LiveBad (Cover)", artistName: "IU", durationInMillis: 200000, playParams: { id: "9005" } } },
+            ] } } } };
+          }
+          return { data: { data: [] } };
+        },
+      },
+      async setQueue({ song }) {
+        if (song === "12345") throw new Error("foreign storefront");
+        played.push(song);
+      },
+      play() {},
+      seekToTime() {},
+      stop() {},
+    }) },
+  } });
+  r.radio.setCapabilities({ apple_music: true });
+  await flush();
+  await flush();
+
+  // (a) ISRC resolution when /on-air lacks apple_song.
+  r.radio.sync(track("isrc-seg", { source: "youtube", video: "Y".repeat(11), isrc: "KRA382400001", seconds: 200 }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(played, ["9001"]);
+
+  // (b) Studio artist/title fallback rejecting live + >5s mismatch.
+  r.radio.sync(track("meta-seg", { source: "youtube", video: "Z".repeat(11), artist: "IU", title: "Palette", seconds: 200 }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(played, ["9001", "9004"]);
+
+  // (c) Rejects cover-only candidate.
+  r.radio.sync(track("bad-seg", { source: "youtube", video: "W".repeat(11), artist: "IU", title: "LiveBad", seconds: 200 }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(played, ["9001", "9004"]);
+
+  // (d) Foreign storefront songId fails setQueue -> resolves local storefront copy by ISRC.
+  r.radio.sync(track("foreign-seg", { source: "apple_music", apple_song: "12345", isrc: "KRA382400001", seconds: 200 }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(played, ["9001", "9004", "9001"]);
+  assert.ok(queries.some(([p, params]) => p === "/v1/catalog/kr/songs" && params["filter[isrc]"] === "KRA382400001"));
+});
+
+test("visibility recovery immediately breaks out of station_fallback when YouTube becomes visible", async t => {
+  const r = viewReceiver(t);
+  const state = ordinary(118, { track: onScreenSong() });
+  r.hide();
+  r.radio.sync(state);
+  await flush();
+  assert.deepEqual(r.audio.plays, []);
+  assert.equal(r.radio.youtubePlayback(), "offscreen");
+  // Simulate visibility returning after occlusion — live original loads immediately.
+  r.advance(5);
+  r.show();
+  r.radio.sync(ordinary(113, { track: onScreenSong() }));
+  await flush();
+  assert.deepEqual(r.loads, [7]);
 });

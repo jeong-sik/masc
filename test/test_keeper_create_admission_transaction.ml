@@ -592,11 +592,7 @@ activation_mode = "manual"
   let runtime_before = read_file runtime_path in
   let owner_snapshot () =
     match Owner_registry.get ~base_path:config.base_path ~keeper_name with
-    | Ok owner ->
-      let projection = Masc.Keeper_owner.projection owner in
-      Some (projection.stopping,
-            Option.map (fun value -> Yojson.Safe.to_string (Masc.Keeper_meta_json.meta_to_json value))
-              projection.meta)
+    | Ok owner -> Some (Masc.Keeper_owner.projection owner)
     | Error (Owner_registry.Owner_not_found _) -> None
     | Error error -> fail (Owner_registry.lookup_error_to_string error)
   in
@@ -623,7 +619,7 @@ activation_mode = "manual"
   check (option string) "declaration reflects only the other writer" expected_manifest observed_manifest;
   check (option string) "durable metadata bytes unchanged" metadata_before (metadata_snapshot ());
   check string "runtime TOML bytes unchanged" runtime_before (read_file runtime_path);
-  check (option (pair bool (option string))) "owner projection unchanged" owner_before (owner_snapshot ());
+  check bool "the complete owner projection is unchanged" true (owner_before = owner_snapshot ());
   check bool "refusal did not start a Keeper lane" true
     (Option.is_none (Masc.Keeper_registry.get ~base_path:config.base_path keeper_name))
 ;;

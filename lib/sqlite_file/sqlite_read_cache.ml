@@ -91,8 +91,7 @@ let release pool epoch reader =
         let h = if cost <= places then h else { h with answers = List.take places h.answers } in
         retain (places - cost) (if same then slots - 1 else slots) (h :: keep) retired rest
   in
-  if not (File.current ~path:reader.path reader.file) then close reader.db
-  else
+  let retired =
     Mutex.protect pool.lock (fun () ->
       if epoch != pool.epoch then [ reader ]
       else
@@ -101,7 +100,8 @@ let release pool epoch reader =
         in
         pool.idle <- idle;
         retired)
-    |> dispose
+  in
+  dispose retired
 ;;
 
 let open_reader pool ~path ~file =
@@ -124,7 +124,7 @@ let open_reader pool ~path ~file =
        | exception exn -> close db; raise exn)
 ;;
 
-let read pool ~path ~file ~key ~valid ~cacheable ~error ~load =
+let read pool ~path ~follow ~present ~key ~valid ~cacheable ~error ~load =
   let query reader =
     let version = Result.to_option (data_version reader.db) in
     let answers =
@@ -152,15 +152,26 @@ let read pool ~path ~file ~key ~valid ~cacheable ~error ~load =
         in
         Ok (value, updated)
   in
-  try
+  let use file =
     let existing, epoch = checkout pool ~path ~file in
     match (match existing with Some h -> Ok h | None -> open_reader pool ~path ~file) with
     | Error detail -> Error (error detail)
     | Ok reader ->
       (match query reader with
-       | Ok (value, updated) -> release pool epoch updated; Ok value
+       | Ok (value, updated) when File.current ~path file ->
+         release pool epoch updated;
+         Ok (Some value)
+       | Ok _ ->
+         close reader.db;
+         Error (error "SQLite database selection changed during read")
        | Error _ as failure -> close reader.db; failure
        | exception exn -> close reader.db; raise exn)
+  in
+  try
+    match File.inspect ~follow path with
+    | Error detail -> Error (error detail)
+    | Ok (Some file) when present file -> use file
+    | Ok (Some _ | None) -> Ok None
   with Sqlite3.Error detail | Sqlite3.SqliteError detail ->
     Error (error ("SQLite read: " ^ detail))
 ;;

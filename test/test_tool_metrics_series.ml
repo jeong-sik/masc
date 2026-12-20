@@ -1026,6 +1026,48 @@ let test_store_follows_workspace_selection () =
       check_reads b [ "fourth"; "second"; "third" ]))
 ;;
 
+let test_cache_rechecks_workspace_selection () =
+  with_masc_root (fun ~masc_root ->
+    let a = masc_root ^ "-a" and b = masc_root ^ "-b" in
+    let insert masc_root record_id =
+      insert_exn ~masc_root ~record_id ~ts:utc_midnight
+        ~tool_name:"read" ~disposition:"completed" 1.
+    in
+    insert a "first";
+    insert b "second";
+    let path = Tool_metrics_store.database_path ~masc_root in
+    let select target =
+      let next = masc_root ^ "-next" in
+      Unix.symlink target next;
+      Unix.rename next masc_root
+    in
+    let cache =
+      Sqlite_read_cache.create ~storage:(Sqlite_file.Owned Wal)
+        ~capacity:2 ~max_idle_per_path:1 ~configure:ignore
+    in
+    let read ?(valid = Fun.const true) ?(after_load = Fun.id) () =
+      let load db =
+        let value = ref None in
+        let cb row = value := Some row.(0) in
+        let rc = Sqlite3.exec_not_null_no_headers db ~cb "SELECT record_id FROM tool_metric_events" in
+        if not (Sqlite3.Rc.is_success rc) then Alcotest.fail (Sqlite3.Rc.to_string rc);
+        after_load ();
+        Ok (Option.get !value)
+      in
+      Sqlite_read_cache.read cache ~path ~follow:true ~present:(Fun.const true)
+        ~key:() ~valid ~cacheable:(Fun.const true) ~error:Fun.id ~load
+    in
+    select a;
+    Fun.protect ~finally:(fun () -> Sqlite_read_cache.clear cache; Unix.unlink masc_root)
+      (fun () ->
+        Alcotest.(check bool) "first selection" true (read () = Ok (Some "first"));
+        let hit = read ~valid:(fun _ -> select b; true) () in
+        Alcotest.(check bool) "a changed hit is rejected" true (Result.is_error hit);
+        let fresh = read ~after_load:(fun () -> select a) () in
+        Alcotest.(check bool) "a changed new result is rejected" true (Result.is_error fresh);
+        Alcotest.(check bool) "reader recovers after changes" true (read () = Ok (Some "first"))))
+;;
+
 let sliding_exn ~span_s ~until ~width ~offset =
   match S.sliding_window ~span_s ~until ~width ~utc_offset_min:offset with
   | Ok window -> window
@@ -1301,6 +1343,8 @@ let () =
             test_unreadable_store_is_not_an_empty_window
         ; Alcotest.test_case "all readers and writes follow the workspace selection" `Quick
             test_store_follows_workspace_selection
+        ; Alcotest.test_case "a workspace switch rejects both stale hits and loads" `Quick
+            test_cache_rechecks_workspace_selection
         ; Alcotest.test_case "missing store has only a bucket deadline" `Quick
             test_missing_store_observation_has_only_bucket_deadline
         ; Alcotest.test_case "series reads preserve writer exclusion" `Quick

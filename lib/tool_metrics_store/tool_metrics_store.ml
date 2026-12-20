@@ -89,11 +89,21 @@ let finalize db statement result =
   | Ok _, (Error _ as error) -> error
   | Error first, Error second -> Error (first ^ "; " ^ second)
 
+let finalize_quietly stmt =
+  try
+    ignore (Sqlite3.finalize stmt : Sqlite3.Rc.t);
+    ignore (Sys.opaque_identity stmt)
+  with Sqlite3.Error _ | Sqlite3.SqliteError _ -> ()
+
 let with_statement db ~operation sql f =
   let* statement = prepare db ~operation sql in
   let result =
     try f statement with
-    | Sqlite3.Error detail -> Error (operation ^ ": " ^ detail)
+    | Sqlite3.Error detail | Sqlite3.SqliteError detail -> Error (operation ^ ": " ^ detail)
+    | exn ->
+      let backtrace = Printexc.get_raw_backtrace () in
+      finalize_quietly statement;
+      Printexc.raise_with_backtrace exn backtrace
   in
   finalize db statement result
 
@@ -258,12 +268,6 @@ let configure db =
         ~operation:"create tool metric disposition-timestamp index"
         "CREATE INDEX IF NOT EXISTS tool_metric_events_disp_ts \
          ON tool_metric_events(disposition, ts)"
-
-let finalize_quietly stmt =
-  try
-    ignore (Sqlite3.finalize stmt : Sqlite3.Rc.t);
-    ignore (Sys.opaque_identity stmt)
-  with Sqlite3.Error _ -> ()
 
 let prepare_store_statements db =
   let* insert_event_stmt =
@@ -869,14 +873,15 @@ let observe_series_with_callers ~masc_root ~window ?tool_name ~max_callers () =
       error
   in
   let path = database_path ~masc_root in
-  let* entry = File.inspect ~follow:true path in
-  let* observed =
-    match entry with
-    | None -> Ok (finish (Tool_metrics_series.builder window) None None)
-    | Some file ->
-      let key = width, utc_offset_s, bucket_count, tool_name, max_callers in
-      Sqlite_read_cache.read series_cache ~path ~file ~key ~valid
-        ~cacheable:(Fun.const true) ~error:Fun.id ~load
+  let key = width, utc_offset_s, bucket_count, tool_name, max_callers in
+  let* answer =
+    Sqlite_read_cache.read series_cache ~path ~follow:true ~present:(Fun.const true) ~key
+      ~valid ~cacheable:(Fun.const true) ~error:Fun.id ~load
+  in
+  let observed =
+    match answer with
+    | None -> finish (Tool_metrics_series.builder window) None None
+    | Some result -> result
   in
   Ok
     { series = { observed.series with Tool_metrics_series.window }

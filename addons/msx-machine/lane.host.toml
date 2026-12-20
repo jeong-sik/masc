@@ -30,7 +30,7 @@ max_reply_bytes = 4194304
 
 [interface]
 presentation = '''{
-  "description": "MSX 실행 환경(호스트 프로세스)의 화면·RAM·디스크·저장 슬롯을 관측하고 제어 도구를 제공합니다.",
+  "description": "MSX 실행 환경의 화면·RAM·디스크·저장 슬롯을 관측하고 제어 도구를 제공합니다.",
   "readings": [
     {
       "lane_id": "msx/screen",

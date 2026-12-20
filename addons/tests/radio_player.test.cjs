@@ -12261,6 +12261,33 @@ test("system video PiP keeps opener tuned, draws while hidden, and tears down on
   pip.intervalFns.at(-1).fn();
   assert.ok(pip.drawCalls.length > callsBefore);
 
+  // Clicking openMiniPlayer again while video-pip is active exits PiP cleanly without stopping opener.
+  let exitCalls = 0;
+  pip.doc.exitPictureInPicture = async () => {
+    exitCalls += 1;
+    pip.doc.pictureInPictureElement = null;
+  };
+  const toggleRes = await r.radio.openMiniPlayer("main");
+  assert.equal(toggleRes.mode, "video-pip");
+  assert.equal(toggleRes.active, false);
+  assert.equal(toggleRes.stoppedOpener, false);
+  assert.equal(exitCalls, 1);
+  assert.equal(r.radio.isMiniPlayerOpen(), false);
+  assert.equal(r.radio.isTuned(), true);
+  assert.equal(pip.miniBtn.attrs["aria-pressed"], "false");
+
+  // Re-open and verify MediaSession play/pause routes through setOnToggleTune callback.
+  let toggleCalls = 0;
+  r.radio.setOnToggleTune(() => { toggleCalls += 1; r.radio.toggleTune(); });
+  const reopenRes = await r.radio.openMiniPlayer("main");
+  assert.equal(reopenRes.active, true);
+  pip.mediaSession.handlers.pause();
+  assert.equal(toggleCalls, 1);
+  assert.equal(r.radio.isTuned(), false);
+  pip.mediaSession.handlers.play();
+  assert.equal(toggleCalls, 2);
+  assert.equal(r.radio.isTuned(), true);
+
   // Clean teardown on leavepictureinpicture.
   pip.doc.pictureInPictureElement = null;
   pip.videoListeners.leavepictureinpicture();
@@ -12321,6 +12348,11 @@ test("browser resolveBrowserAppleSong handles 10s MV tail, compound artist fallb
               { id: "7003", attributes: { name: "The Man Who Sold the World (Live Acoustic)", artistName: "Nirvana", durationInMillis: 261000, playParams: { id: "7003" } } },
             ] } } } };
           }
+          if (params.term === "ArtistD Song {feat. A} (Foo Remix)") {
+            return { data: { results: { songs: { data: [
+              { id: "7098", attributes: { name: "Song {feat. B} (Bar Remix)", artistName: "ArtistD", durationInMillis: 200000, playParams: { id: "7098" } } },
+            ] } } } };
+          }
           return { data: { results: { songs: { data: [] } } } };
         },
       },
@@ -12348,6 +12380,97 @@ test("browser resolveBrowserAppleSong handles 10s MV tail, compound artist fallb
   r.radio.sync(track("nirvana-seg", { source: "youtube", video: "C".repeat(11), artist: "Nirvana", title: "The Man Who Sold The World (MTV Unplugged)", seconds: 218 }));
   await flush(); await flush(); await flush(); await flush();
   assert.deepEqual(played, ["7001", "7002", "7003"]);
+
+  // (d) Curly-brace feat tag does not eat adjacent remix qualifier: {feat. A} (Foo Remix) vs {feat. B} (Bar Remix) must reject!
+  r.radio.sync(track("brace-seg", { source: "youtube", video: "D".repeat(11), artist: "ArtistD", title: "Song {feat. A} (Foo Remix)", seconds: 200 }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(played, ["7001", "7002", "7003"]);
+});
+
+test("withBrowserApple propagates actual Apple durationInMillis/1000 for mkNaturalEndSeq", async t => {
+  const calls = [];
+  const r = viewReceiver(t, { timers: {
+    fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+    MusicKit: { configure: async () => ({
+      isAuthorized: true,
+      storefrontId: "kr",
+      addEventListener() {},
+      authorize() {},
+      api: {
+        async music(_path, params) {
+          if (params.term === "ArtistE RealEnd") {
+            return { data: { results: { songs: { data: [
+              { id: "7010", attributes: { name: "RealEnd", artistName: "ArtistE", durationInMillis: 178000, playParams: { id: "7010" } } },
+            ] } } } };
+          }
+          return { data: { results: { songs: { data: [] } } } };
+        },
+      },
+      async setQueue({ song }) { calls.push(["setQueue", song]); },
+      async play() { calls.push("play"); },
+      async seekToTime() {},
+      stop() {},
+    }) },
+  } });
+  r.radio.setCapabilities({ apple_music: true });
+  await flush(); await flush();
+
+  // YouTube MV is 188s, elapsed is 177.8s (within 0.5s of Apple's 178s real EOF, NOT 188s MV EOF!).
+  r.radio.sync(ordinary(10.2, {
+    id: "real-end-seg", duration: 188, elapsed: 177.8,
+    track: { source: "youtube", video: "E".repeat(11), artist: "ArtistE", title: "RealEnd", seconds: 188 },
+  }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(calls, []);
+});
+
+test("Document PiP pipTuneBtn invokes setOnToggleTune callback instead of bare toggleTune", async t => {
+  const pipListeners = {};
+  const btnHandlers = [];
+  const pipDoc = {
+    visibilityState: "visible",
+    head: { appendChild() {} },
+    body: { className: "", appendChild() {} },
+    getElementById: () => null,
+    createElement(tag) {
+      const el = {
+        tagName: tag, id: "", className: "", textContent: "", ownerDocument: pipDoc,
+        appendChild() {},
+        addEventListener(name, fn) { if (tag === "button" && name === "click") btnHandlers.push(fn); },
+      };
+      return el;
+    },
+    addEventListener() {},
+  };
+  const pipWin = {
+    document: pipDoc, closed: false, innerWidth: 360, innerHeight: 380,
+    addEventListener(name, fn) { pipListeners[name] = fn; }, focus() {}, close() { pipWin.closed = true; },
+  };
+  pipDoc.defaultView = pipWin;
+  const booth = { classList: makeClassList(), parentElement: null, querySelector: () => null, shadowRoot: null };
+  const boothSlot = { classList: makeClassList(), appendChild(n) { n.parentElement = boothSlot; } };
+  booth.parentElement = boothSlot;
+  const mainDoc = {
+    visibilityState: "visible", documentElement: { lang: "en" },
+    head: { appendChild() {} }, body: { classList: makeClassList() },
+    getElementById: id => (id === "video-booth" ? booth : id === "video-booth-slot" ? boothSlot : null),
+    createElement: tag => ({ tagName: tag, classList: makeClassList(), appendChild() {}, addEventListener() {} }),
+    addEventListener() {},
+  };
+  const r = receiver({ document: mainDoc, documentPictureInPicture: { requestWindow: async () => pipWin } });
+  t.after(() => { pipListeners.pagehide?.(); r.radio.stop(); });
+  let toggled = 0;
+  r.radio.setOnToggleTune(() => { toggled += 1; r.radio.toggleTune(); });
+  const res = await r.radio.openMiniPlayer("main");
+  assert.equal(res.mode, "pip");
+  assert.ok(btnHandlers.length >= 1);
+  assert.equal(r.radio.isTuned(), true);
+  btnHandlers[0](); // pipTuneBtn
+  assert.equal(toggled, 1);
+  assert.equal(r.radio.isTuned(), false);
+  btnHandlers[0]();
+  assert.equal(toggled, 2);
+  assert.equal(r.radio.isTuned(), true);
 });
 
 test("MusicKit mkNaturalEndSeq prevents restart near end and on playbackStateDidChange ended", async t => {

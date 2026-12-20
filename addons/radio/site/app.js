@@ -1862,6 +1862,7 @@
     });
   }
   window.RadioPlayer?.setOnHandoff?.((data, extra) => renderOnAir(data, undefined, extra));
+  window.RadioPlayer?.setOnToggleTune?.(() => toggleListening());
   refreshAll();
   if (isMiniPopup && window.RadioPlayer && !window.RadioPlayer.isTuned?.()) {
     try {

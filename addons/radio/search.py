@@ -27,6 +27,7 @@ import subprocess
 import threading
 import time
 from typing import Awaitable, Callable, TypeVar
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -246,10 +247,10 @@ def _editions_compatible(ref_text: str, cand_text: str) -> bool:
 
 
 def _norm_key(text: str) -> str:
-    lowered = normalize_text(text)
-    if not lowered:
+    if not isinstance(text, str):
         return ""
-    stripped = _NON_WORD_RE.sub(" ", lowered)
+    normalized = unicodedata.normalize("NFKC", text).casefold()
+    stripped = _NON_WORD_RE.sub(" ", normalized)
     return " ".join(stripped.split())
 
 

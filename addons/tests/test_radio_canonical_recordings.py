@@ -537,10 +537,15 @@ class ProviderResolutionTests(unittest.IsolatedAsyncioTestCase):
             track_id="39Qdzx_Ge-g", source=TrackSource.YOUTUBE,
             artist="Shigeru Umebayashi", title="Yumeji's Theme (화양연화)", seconds=142,
         )
-        self.assertEqual(_core_title_key("Yumeji's Theme (화양연화)"), "yumejistheme")
+        self.assertEqual(_core_title_key("Yumeji's Theme (화양연화)"), "yumeji s theme")
         self.assertEqual(
             _core_title_key("Yumeji's Theme - Theme from 'In the Mood for Love'"),
-            "yumejistheme",
+            "yumeji s theme",
+        )
+        # Word-boundary regression: "A B" and "AB" must never collide.
+        self.assertFalse(_matches_cross_service("Artist", "A B", 200, "Artist", "AB", 200))
+        self.assertIsNone(
+            TrackSearcher._match_tier_rank("Artist", "A B", 200, "Artist", "AB", 200)
         )
         ap_c = {
             "id": "apple:100000003", "apple_song": "100000003", "source": "apple_music",

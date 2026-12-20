@@ -13,11 +13,12 @@ val public_name_for_internal : string -> string option
 
 val public_names_for_allowed_internal_names : string list -> string list
 
-(** [is_public_mcp_surface_name name] answers the narrow diagnostic question
-    "is this runtime-observed name the descriptor-backed public MCP surface
-    name?" Keep per-turn keeper classification behind this projection instead
-    of letting turn setup query the MCP catalog directly. *)
 val capability_has : Tool_capability.kind -> string -> bool
+(** Consult the descriptor and its internal tool in one catalog publication. *)
+
+val requires_mcp_session : selected:Tool_dispatch.Snapshot.t -> string -> bool
+(** A Keeper cannot use a session-bound route. Both a requirement on the
+    selected route and a new requirement before execution are binding. *)
 
 val prepare_model_input_for_descriptor :
   tool_name:string ->

@@ -33,6 +33,8 @@ val refresh_schema : schema:Masc_domain.tool_schema -> default_tag:module_tag ->
 (** Install the canonical inventory schema. Preserve a more specific tag
     and any installed direct implementation from the same registry read. *)
 
+type route
+
 (** A read-only view of a single immutable publication. Snapshot identity
     changes even when a tool replacement leaves both counts unchanged. *)
 module Snapshot : sig
@@ -40,6 +42,8 @@ module Snapshot : sig
   val current : unit -> t
   val same : t -> t -> bool
   val initialized : t -> bool
+  val resolve : t -> name:string -> (route, string) result
+  (** Use this publication for both route selection and dependent policy reads. *)
   val lookup_tag : t -> string -> module_tag option
   val registered_names : t -> string list
   val handler_count : t -> int
@@ -59,8 +63,6 @@ val publish_spec :
 module For_testing : sig
   val register_metadata : string -> Tool_catalog_entries.metadata -> unit
 end
-
-type route
 
 val resolve : name:string -> (route, string) result
 (** Resolve a tagged host call once. A handler alone cannot authorize a name. *)
@@ -196,9 +198,12 @@ val guarded_mcp_dispatch :
     endpoint supplies its own tracing wrapper, including before server boot. *)
 
 val guarded_keeper_dispatch :
-  route:route -> args:Yojson.Safe.t -> tag_handler:handler -> Tool_result.result
+  route:route -> args:Yojson.Safe.t ->
+  before_handler:(name:string -> Tool_result.result option) ->
+  tag_handler:handler -> Tool_result.result
 (** Select a registered handler or the already resolved tag implementation.
     Both receive the output of the same host pre-hooks, inside one span.
+    A refusal from [before_handler] after preparation stops either handler.
     The outer Keeper bridge notifies dispatch observers for every result.
     This inner call must not deliver another observation.
     A missing result from a span wrapper is an error and cannot cause replay. *)

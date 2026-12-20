@@ -3,7 +3,9 @@
 open Alcotest
 open Masc
 
-type route = Tagged | Direct | Reject | Reassigned | Lost_result | Other_workspace | Host | Missing
+type route =
+  | Tagged | Direct | Reject | Reassigned | Lost_result | Other_workspace | Host | Missing
+  | Session_required of { direct : bool; initially : bool }
 
 let test_route route name () =
   Eio_main.run @@ fun env ->
@@ -43,14 +45,27 @@ let test_route route name () =
       let label = if tag = Tool_dispatch.Mod_task then "tag" else "other-tag" in
       let result = run label ~name ~args in
       if route = Missing then None else Some result);
-  if route = Direct || route = Lost_result then
-    Tool_dispatch.register ~tool_name:name ~handler:(run "direct");
+  let publish ~module_tag ~handler_binding ~mcp_context_required =
+    Tool_spec.register (Tool_spec.create ~name ~description:schema.description
+      ~module_tag ~handler_binding ~mcp_context_required ~input_schema:schema.input_schema ()) in
+  (match route with
+   | Session_required { direct; initially } ->
+     Tool_catalog.For_testing.register_metadata name (Tool_catalog.metadata name);
+     let handler_binding = if direct then Tool_spec.Registered (run "direct") else Tag_dispatch in
+     publish ~module_tag:Mod_task ~handler_binding ~mcp_context_required:initially
+   | Direct | Lost_result -> Tool_dispatch.register ~tool_name:name ~handler:(run "direct")
+   | Tagged | Reject | Reassigned | Other_workspace | Host | Missing -> ());
   Tool_dispatch.register_pre_hook (fun ~schema:_ ~name:_ ~args:_ ->
     note "prepare";
     if route = Reassigned then (
       let replacement = {schema with input_schema = `Assoc [
         "type", `String "object"; "properties", `Assoc ["task_id", `Assoc ["type", `String "integer"]]]} in
       Tool_dispatch.register_module_tag ~schemas:[replacement] ~tag:Mod_misc);
+    (match route with
+     | Session_required { initially; _ } ->
+       publish ~module_tag:Mod_misc ~handler_binding:Tag_dispatch
+         ~mcp_context_required:(not initially)
+     | Tagged | Direct | Reject | Reassigned | Lost_result | Other_workspace | Host | Missing -> ());
     if route = Host then Tool_dispatch.Pass else Tool_dispatch.Proceed ready);
   if route = Host || route = Reassigned then Tool_input_validation.register_pre_hook ();
   Tool_dispatch.register_pre_hook (fun ~schema:_ ~name ~args ->
@@ -71,7 +86,7 @@ let test_route route name () =
     | None -> fail "registered call was not settled"
     | Some result -> result in
   let expected = match route with
-    | Reject | Other_workspace -> []
+    | Reject | Other_workspace | Session_required _ -> []
     | Direct | Lost_result -> ["direct"]
     | Tagged | Reassigned | Host | Missing -> ["tag"] in
   check (list string) "one path, no inner observer delivery"
@@ -81,6 +96,7 @@ let test_route route name () =
     (List.for_all (fun args -> Yojson.Safe.equal ready args) !received);
   check bool "typed Keeper outcome" true
     (match route, execution.disposition with
+     | Session_required _, Tool_result.Failed Policy_rejection
      | Reject, Tool_result.Failed Workflow_rejection
      | (Other_workspace | Lost_result | Missing), Tool_result.Failed Runtime_failure
      | (Tagged | Reassigned | Direct | Host), Tool_result.Completed () -> true
@@ -96,6 +112,14 @@ let () =
       test_case "direct handler takes priority" `Quick (test_route Direct "test_tag_direct");
       test_case "rejection skips both" `Quick (test_route Reject "test_tag_rejected");
       test_case "registered tag and schema are held across hooks" `Quick (test_route Reassigned "test_tag_moved");
+      test_case "tag retains the selected session requirement" `Quick
+        (test_route (Session_required { direct = false; initially = true }) "test_tag_selected");
+      test_case "tag observes a new session requirement" `Quick
+        (test_route (Session_required { direct = false; initially = false }) "test_tag_current");
+      test_case "direct retains the selected session requirement" `Quick
+        (test_route (Session_required { direct = true; initially = true }) "test_direct_selected");
+      test_case "direct observes a new session requirement" `Quick
+        (test_route (Session_required { direct = true; initially = false }) "test_direct_current");
       test_case "lost span result never replays" `Quick (test_route Lost_result "test_tag_lost");
       test_case "same Keeper in a different workspace" `Quick (test_route Other_workspace "test_tag_workspace");
     ]

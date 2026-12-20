@@ -31,6 +31,7 @@ type declaration = {
    routable tool. No route can exist without its input schema. *)
 type entry = Handler_only of handler | Routed of declaration
 type route = declaration * Tool_token.t
+
 (* Built-in names have stable slots. A replacement copies the vector of
    references and shares the immutable name index. Only a new name (test
    fixtures) needs a new index. Neither structure escapes a publication. *)
@@ -115,10 +116,12 @@ module Snapshot = struct
   let handler_count snapshot = snapshot.handlers
   let has_handler snapshot name =
     Option.fold ~none:false ~some:has_handler (By_name.find_opt name snapshot.entries)
-  let lookup_tag snapshot name =
+  let declared snapshot name =
     match By_name.find_opt name snapshot.entries with
-    | Some (Routed declaration) -> Some declaration.tag
+    | Some (Routed declaration) -> Some declaration
     | Some (Handler_only _) | None -> None
+  let resolve snapshot ~name = Tool_token.mint_map ~resolve:(declared snapshot) ~name
+  let lookup_tag snapshot name = Option.map (fun d -> d.tag) (declared snapshot name)
   let registered_names snapshot =
     By_name.fold (fun name value names -> match value with
       | Handler_only _ -> names
@@ -172,12 +175,7 @@ let refresh_schema ~schema ~default_tag =
     | Some (Handler_only _) | None -> default_tag in
   Atomic_util.update registry (fun current -> install_schema ~tag current schema)
 
-let entry name = By_name.find_opt name (Atomic.get registry).entries
-
-let declared name =
-  match entry name with
-  | Some (Routed declaration) -> Some declaration
-  | Some (Handler_only _) | None -> None
+let declared name = Snapshot.declared (Snapshot.current ()) name
 
 let direct = function Registered handler -> Some handler | Tag_dispatch -> None
 
@@ -431,11 +429,15 @@ let guarded_dispatch ~(token : Tool_token.t) ~args () : Tool_result.result optio
     ~args handler
 ;;
 
-let guarded_keeper_dispatch ~route ~args ~tag_handler =
+let guarded_keeper_dispatch ~route ~args ~before_handler ~tag_handler =
   let declaration, (token : Tool_token.t) = route in
   let name = token.name in
   let direct = direct declaration.binding in
-  let handler = Tool_dispatch_laws.select_handler direct tag_handler in
+  let selected = Tool_dispatch_laws.select_handler direct tag_handler in
+  let handler ~name ~args =
+    match before_handler ~name with
+    | Some refusal -> refusal
+    | None -> selected ~name ~args in
   let start_time = Tool_timing.start () in
   match dispatch_with_handler ~force_new_trace_id:(Option.is_none direct)
           ~name ~schema:(Host_schema (Some (route_schema route))) ~surface:Surface_keeper ~args (Some handler) with

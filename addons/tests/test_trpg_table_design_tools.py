@@ -249,7 +249,8 @@ class Measured(unittest.TestCase):
         assert stdio.deliver(narration["request_id"], narrated(SCENE))
 
     def worker(self, most: int):  # -> server.Worker, a type of the module loaded above
-        prompts = server.Prompts(server.template_of((PACKAGE / "prompts" / "narrate.md").read_text(encoding="utf-8")))
+        prompts = server.Prompts(server.template_of((PACKAGE / "prompts" / "narrate.md").read_text(encoding="utf-8")),
+                                 server.draws.prompt_of((PACKAGE / "prompts" / "draw.md").read_text(encoding="utf-8")))
         return server.Worker(self.state, prompts, most, dict)
 
     def proposed(self) -> object:

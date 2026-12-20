@@ -51,8 +51,9 @@ WRITTEN: dict[str, object] = {"kind": "allowed", "hint": None}
 # -- results --------------------------------------------------------------------
 
 @dataclass(frozen=True, slots=True)
-class Narrated:
-    """A narration the host checked against schemas/narrate.json."""
+class Output:
+    """A model's answer the host checked against the schema of its output:
+    schemas/narrate.json for a scene, schemas/draw.json for a picture."""
 
     output: object
 
@@ -79,7 +80,7 @@ class Unanswered:
         return f"{self.status}: {self.words}" if self.words else self.status
 
 
-NarrationResult = Narrated | Unanswered
+OutputResult = Output | Unanswered
 AskResult = Answered | Unanswered
 
 
@@ -128,15 +129,15 @@ def response_of(value: object) -> Response:
             raise InvalidResult(f"response.kind {other!r} is not chose, wrote or skipped")
 
 
-def narration_result_of(value: object) -> NarrationResult:
-    """The host's answer to a narration request."""
+def output_result_of(value: object) -> OutputResult:
+    """The host's answer to a request for a model's output: a scene or a picture."""
     fields = _object(value, "a result")
     status = _string(fields.get("status"), "status")
     if status != ANSWERED:
         return _unanswered(fields, status)
     if "output" not in fields:
-        raise InvalidResult("an answered narration has an output")
-    return Narrated(fields["output"])
+        raise InvalidResult("an answered request has an output")
+    return Output(fields["output"])
 
 
 def ask_result_of(value: object) -> AskResult:

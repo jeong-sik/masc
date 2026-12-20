@@ -29,7 +29,7 @@ from table import Table, fold  # noqa: E402
 from themes import DEFAULT_THEME, THEMES  # noqa: E402
 from trpg_table_scenes import DOOR, EPILOGUE, LOCK, written  # noqa: E402
 
-PROMPTS = Prompts("You are the game master.")
+PROMPTS = Prompts("You are the game master.", "Draw the scene.")
 BASIC = RULESETS["basic"]
 SCORES = Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8, cha=13))
 BRIN, KIRI, ME = Member("brin", "브린", False, SCORES), Member("kiri", "키리", False, SCORES), \

@@ -69,7 +69,8 @@ class Table:
 
     def __init__(self, state: Path, limit: int = LIMIT):
         self.state, self.limit = state, limit
-        prompts = server.Prompts(server.template_of((PACKAGE / "prompts" / "narrate.md").read_text(encoding="utf-8")))
+        prompts = server.Prompts(server.template_of((PACKAGE / "prompts" / "narrate.md").read_text(encoding="utf-8")),
+                                 server.draws.prompt_of((PACKAGE / "prompts" / "draw.md").read_text(encoding="utf-8")))
         self.worker = server.Worker(state, prompts, limit, self.screen)
 
     @staticmethod
@@ -206,7 +207,7 @@ class Room(unittest.TestCase):
                     return None if room[0] or [type(line) for line in lines] == [e.Ended] else "no room"
 
                 state = Path(tempfile.mkdtemp(dir=self.root))
-                flow = Flow(Campaigns(state), Prompts("x"), lambda _request: True, holds)
+                flow = Flow(Campaigns(state), Prompts("x", "y"), lambda _request: True, holds)
                 outcome = flow.open("r", "두 도적", GOAL, endings.Then.STOP, "ko", party, 1.0)
                 assert isinstance(outcome, tuple), outcome
                 flow.write(outcome)

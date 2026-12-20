@@ -35,7 +35,7 @@ from watch import (  # noqa: E402
     LANE, NAME_SLOT, PAGE_LIMIT, PAGES, POLICY, SITE, Serving, Site, Unavailable, Watch, Why, read_site, sentence,
 )
 
-PROMPTS = Prompts("You are the game master.")
+PROMPTS = Prompts("You are the game master.", "Draw the scene.")
 # The runtime slot an answered narration names, as the host delivers it.
 SLOT = "local.narrator"
 OPENING = scenes.written("축축한 지하 감옥.", "녹슨 자물쇠.")

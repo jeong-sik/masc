@@ -236,7 +236,7 @@ def played() -> Table:
     """A table played by the basic ruleset: a party of one that declared once."""
     scores = Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8, cha=13))
     with tempfile.TemporaryDirectory() as state:
-        flow = Flow(Campaigns(Path(state)), Prompts("You are the game master."), lambda _request: True, lambda _lines: None)
+        flow = Flow(Campaigns(Path(state)), Prompts("You are the game master.", "Draw the scene."), lambda _request: True, lambda _lines: None)
         flow.write(flow.open("request-1", "두 도적", GOAL, Then.STOP, "ko", (Member("brin", "브린", False, scores),), 1.0))
         opening = written()
         assert flow.deliver(str(flow.listing()[0]["request_id"]),
@@ -272,7 +272,7 @@ class ByTheRuleset(unittest.TestCase):
         table = played()
         member = table.member("brin")
         assert member is not None
-        flow = Flow(Campaigns(Path(tempfile.gettempdir()) / "unused"), Prompts(""), lambda _request: True, lambda _lines: None)
+        flow = Flow(Campaigns(Path(tempfile.gettempdir()) / "unused"), Prompts("", ""), lambda _request: True, lambda _lines: None)
         three = dataclasses.replace(self.OTHER, dice=Dice(3, 6))
         for seed in range(40):
             other = dataclasses.replace(table, ruleset=three, seed=seed)
@@ -286,7 +286,7 @@ class ByTheRuleset(unittest.TestCase):
 
     def test_a_campaign_opens_by_the_ruleset_it_names_and_by_no_other(self):
         with tempfile.TemporaryDirectory() as state:
-            flow = Flow(Campaigns(Path(state)), Prompts(""), lambda _request: True, lambda _lines: None)
+            flow = Flow(Campaigns(Path(state)), Prompts("", ""), lambda _request: True, lambda _lines: None)
             self.assertEqual(flow.open("request-1", "두 도적", GOAL, Then.STOP, "ko", (), 1.0, ruleset="garden"),
                              Refused(f"the ruleset is one of {', '.join(RULESETS)}, not garden"))
             self.assertFalse((Path(state) / "trpg-table" / "campaigns" / "1" / "log.jsonl").exists())
@@ -313,7 +313,7 @@ class ByTheRuleset(unittest.TestCase):
             Campaigns(Path(state)).log(1).append([e.CampaignOpened("c-1", "두 도적", GOAL, Then.STOP, "ko", 7, gone, "dungeon",
                                                       (character(gone, "brin", "브린", False, scores),), 1.0),
                                      e.NarrationRequested("narrate-c-1-1-1", 1, 1.0)])
-            flow = Flow(Campaigns(Path(state)), Prompts("You are the game master."), lambda _request: True, lambda _lines: None)
+            flow = Flow(Campaigns(Path(state)), Prompts("You are the game master.", "Draw the scene."), lambda _request: True, lambda _lines: None)
             opening = written()
             assert flow.deliver(str(flow.listing()[0]["request_id"]),
                                 {"status": "answered", "output": opening, "slot": "local.narrator"}, 2.0)

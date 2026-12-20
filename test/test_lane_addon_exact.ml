@@ -1759,6 +1759,91 @@ let test_worker_cannot_select_admission_policy () =
       (Result.is_error (Exact.request_of_json (`Assoc ((field,`String "background")::fields)))))
     ["priority";"admission_class"]
 
+let test_unconfigured_policy_refuses_missing_lane_config_only () =
+  let make_request id extra =
+    Exact.request_of_json
+      (`Assoc
+         ([ "kind", `String "exact_output"
+          ; "request_id", `String id
+          ; "output", `String "author"
+          ; "messages", `List [ `Assoc [ "role", `String "user"; "text", `String "Write one question." ] ]
+          ]
+          @ extra))
+  in
+  let omitted = require (make_request "policy-id" []) in
+  let explicit_null = require (make_request "policy-id" [ "unconfigured", `Null ]) in
+  let explicit_wait = require (make_request "policy-id" [ "unconfigured", `String "wait" ]) in
+  let refuse = require (make_request "policy-id" [ "unconfigured", `String "refuse" ]) in
+  check bool "omitted defaults to wait" true (omitted.Exact.unconfigured = Exact.Wait_when_unconfigured);
+  check bool "null defaults to wait" true (explicit_null.Exact.unconfigured = Exact.Wait_when_unconfigured);
+  check bool "wait string decodes to wait" true (explicit_wait.Exact.unconfigured = Exact.Wait_when_unconfigured);
+  check bool "refuse string decodes to refuse" true (refuse.Exact.unconfigured = Exact.Refuse_when_unconfigured);
+  check string "wait omits the key so wire bytes stay identical"
+    (Yojson.Safe.to_string (Exact.request_to_json omitted))
+    (Yojson.Safe.to_string (Exact.request_to_json explicit_wait));
+  check string "null omits the key so wire bytes stay identical"
+    (Yojson.Safe.to_string (Exact.request_to_json omitted))
+    (Yojson.Safe.to_string (Exact.request_to_json explicit_null));
+  check string "wait digest matches omitted digest" (Exact.digest omitted) (Exact.digest explicit_wait);
+  check string "null digest matches omitted digest" (Exact.digest omitted) (Exact.digest explicit_null);
+  check bool "refuse round-trips through JSON" true
+    (require (Exact.request_of_json (Exact.request_to_json refuse)) = refuse);
+  check bool "refuse emits its policy key" true
+    (match Exact.request_to_json refuse with
+     | `Assoc fields -> List.assoc_opt "unconfigured" fields = Some (`String "refuse")
+     | _ -> false);
+  check bool "refuse changes request digest" true (Exact.digest omitted <> Exact.digest refuse);
+  List.iter (fun (label, value) ->
+    check bool label true (Result.is_error (make_request "bad-policy" [ "unconfigured", value ])))
+    [ "unknown policy string", `String "skip"
+    ; "boolean policy", `Bool true
+    ; "integer policy", `Int 1
+    ];
+  with_root (fun root ->
+    let store = Store.create ~root in
+    let refused_cases =
+      [ "refuse-unconfigured", Exact.Lane_unconfigured,
+        "exact lane quiz/author is not configured in runtime.toml"
+      ; "refuse-off", Exact.Lane_off,
+        "exact lane quiz/author is turned off in runtime.toml"
+      ; "refuse-no-slots", Exact.No_admitted_slots,
+        "exact lane quiz/author has no admitted model slots in runtime.toml"
+      ]
+    in
+    List.iter (fun (id, unavailable, expected_detail) ->
+      let req = require (make_request id [ "unconfigured", `String "refuse" ]) in
+      let runner, _, _ = counting_runner store (ref [ Unavailable unavailable ]) in
+      let expected =
+        Exact.Final (Exact.Not_allowed { reason = Exact.Permission_refused { detail = expected_detail } })
+      in
+      check bool (id ^ " ends as not_allowed with config detail") true
+        (run_request store runner req = expected);
+      check bool (id ^ " replays the retained refusal without asking the runner again") true
+        (run_request store runner req = expected);
+      let wait_same_id = require (make_request id [ "unconfigured", `String "wait" ]) in
+      check bool (id ^ " rejects changing policy under the same request_id") true
+        (run_request store runner wait_same_id = Exact.Final Exact.Request_id_reused))
+      refused_cases;
+    let held = Exact.Every_slot_held { until = 1700000000.0 } in
+    let held_req = require (make_request "refuse-held" [ "unconfigured", `String "refuse" ]) in
+    let held_runner, _, _ = counting_runner store (ref [ Unavailable held ]) in
+    check bool "refuse still waits on Every_slot_held" true
+      (run_request store held_runner held_req = Exact.Not_final (Exact.Lane_unavailable held));
+    let registry = Exact.Lane_registry_unavailable { detail = "publishing" } in
+    let registry_req = require (make_request "refuse-registry" [ "unconfigured", `String "refuse" ]) in
+    let registry_runner, _, _ = counting_runner store (ref [ Unavailable registry ]) in
+    check bool "refuse still waits on Lane_registry_unavailable" true
+      (run_request store registry_runner registry_req = Exact.Not_final (Exact.Lane_unavailable registry));
+    List.iter (fun (id, unavailable) ->
+      let req = require (make_request id []) in
+      let runner, _, _ = counting_runner store (ref [ Unavailable unavailable ]) in
+      check bool (id ^ " keeps waiting when unconfigured policy is omitted") true
+        (run_request store runner req = Exact.Not_final (Exact.Lane_unavailable unavailable)))
+      [ "wait-unconfigured", Exact.Lane_unconfigured
+      ; "wait-off", Exact.Lane_off
+      ; "wait-no-slots", Exact.No_admitted_slots
+      ])
+
 let test_host_cause_codec_keeps_worker_wire () =
   List.iter (fun cause ->
     let retained=Exact.Retained_unknown cause in
@@ -2430,7 +2515,9 @@ let () =
             test_runner_free_replacement_completed_and_latest_proof_priority
         ; test_case "runner-free replacement refuses corrupt and orphan proof" `Quick
             test_runner_free_replacement_refuses_corrupt_and_orphan_proof
-        ; test_case "worker wire cannot select admission policy" `Quick test_worker_cannot_select_admission_policy ] )
+        ; test_case "worker wire cannot select admission policy" `Quick test_worker_cannot_select_admission_policy
+        ; test_case "unconfigured policy refuses missing lane config only" `Quick
+            test_unconfigured_policy_refuses_missing_lane_config_only ] )
     ; ( "deploy preflight"
       , [ test_case "a refused record is deleted with its link and observations" `Quick
             test_preflight_deletes_a_refused_record_with_its_link_and_observations

@@ -22,7 +22,7 @@ from records import LogError  # noqa: E402
 from rules import Abilities, Member  # noqa: E402
 from trpg_table_scenes import written  # noqa: E402
 
-PROMPTS = Prompts("You are the game master.")
+PROMPTS = Prompts("You are the game master.", "Draw the scene.")
 SCORES = Abilities.of(dict(str=15, dex=12, con=14, int=10, wis=8, cha=13))
 PARTY = (Member("brin", "브린", False, SCORES),)
 PREMISE, GOAL = "두 도적이 감옥에서 깨어난다", "감옥에서 빠져나간다"

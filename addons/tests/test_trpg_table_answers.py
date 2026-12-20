@@ -14,8 +14,8 @@ GOAL = "감옥에서 빠져나간다"
 sys.path.insert(0, str(PACKAGE))
 sys.path.insert(0, str(PACKAGE.parent))
 
-from answers import (Answered, Chose, Narrated, Skipped, Unanswered, Wrote, ask_result_of,  # noqa: E402
-                     narration_result_of)
+from answers import (Answered, Chose, Output, Skipped, Unanswered, Wrote, ask_result_of,  # noqa: E402
+                     output_result_of)
 from campaign_folders import Campaigns  # noqa: E402
 from endings import Broken, Cause, Then  # noqa: E402
 import events as e  # noqa: E402
@@ -69,8 +69,8 @@ class Read(unittest.TestCase):
         # The host says which slot answered and what it cost, and may say more one day.
         for more in ({}, {"usage": {"input_tokens": 9, "output_tokens": 4}}, {"elapsed_ms": 812}):
             with self.subTest(more=more):
-                self.assertEqual(narration_result_of({"status": "answered", "output": SCENE, "slot": SLOT, **more}),
-                                 Narrated(SCENE))
+                self.assertEqual(output_result_of({"status": "answered", "output": SCENE, "slot": SLOT, **more}),
+                                 Output(SCENE))
         self.assertEqual(
             ask_result_of(answered_ask(("a", {"kind": "wrote", "text": "문을 찬다"}),
                                        ("b", {"kind": "chose", "choice_ids": ["str"]}),
@@ -78,7 +78,7 @@ class Read(unittest.TestCase):
             Answered({"a": Wrote("문을 찬다"), "b": Chose(("str",)), "c": Skipped()}, RESPONDER, 3.0))
 
     def test_any_other_status_is_said_with_the_words_the_host_sent(self):
-        for read, refusals in ((narration_result_of, NARRATION_REFUSALS), (ask_result_of, ASK_REFUSALS)):
+        for read, refusals in ((output_result_of, NARRATION_REFUSALS), (ask_result_of, ASK_REFUSALS)):
             for shape, words in refusals:
                 with self.subTest(read=read.__name__, shape=shape):
                     result = read(shape)
@@ -88,7 +88,7 @@ class Read(unittest.TestCase):
     def test_an_answer_without_one_of_its_parts_is_invalid(self):
         for shape in ("answered", {"output": SCENE}, {"status": ""}, {"status": "answered", "slot": SLOT}):
             with self.subTest(shape=shape), self.assertRaises(InvalidResult):
-                narration_result_of(shape)
+                output_result_of(shape)
         for shape in ({"status": "answered", "responder": RESPONDER, "answered_at": 3.0},
                       answered_ask(answered_at=True), answered_ask(responder="operator"),
                       answered_ask(("a", {"kind": "skipped"}), ("a", {"kind": "skipped"})),
@@ -99,7 +99,7 @@ class Read(unittest.TestCase):
 
 
 def opened(state: Path) -> Flow:
-    flow = Flow(Campaigns(state), Prompts("You are the game master."), lambda _request: True, lambda _lines: None)
+    flow = Flow(Campaigns(state), Prompts("You are the game master.", "Draw the scene."), lambda _request: True, lambda _lines: None)
     outcome = flow.open("request-1", "두 도적이 감옥에서 깨어난다", GOAL, Then.STOP, "ko", PARTY, 1.0)
     assert isinstance(outcome, tuple), outcome
     flow.write(outcome)

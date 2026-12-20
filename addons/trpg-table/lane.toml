@@ -32,6 +32,11 @@ operator = true
 schema = "schemas/narrate.json"
 request_schema = true
 
+# The picture of a scene, asked beside the narration in a campaign opened with
+# pictures (pictures.py). Every request is read by this file alone.
+[world.exact_outputs.draw]
+schema = "schemas/draw.json"
+
 [world.skills]
 directory = "skills"
 

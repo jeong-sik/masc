@@ -73,7 +73,16 @@ def rows(table: Table | None) -> list[dict[str, object]]:
                                           "danger_length": table.ruleset.tracks.danger,
                                           "decided": decision_name(table.decided),
                                           "waiting_for": list(table.waiting_for()),
-                                          "scenes": len(table.scenes), "declarations": len(table.declarations)})]
+                                          "scenes": len(table.scenes), "declarations": len(table.declarations),
+                                          # The oldest picture the host is drawing, and when it was asked.
+                                          "picture_open": None if not table.drawing else {
+                                              "round": table.drawing[0].round_no,
+                                              "asked_at": table.drawing[0].asked_at},
+                                          # The latest picture refused for this campaign, and why.
+                                          "picture_last_refused": None if table.last_refused is None else {
+                                              "round": table.last_refused.round_no,
+                                              "reason": table.last_refused.reason,
+                                              "at": table.last_refused.at}})]
     for scene in table.scenes:
         out.append(row(SCENES, f"{campaign}/{scene.round_no}", f"Scene {scene.round_no}", scene.at,
                         {"campaign": campaign, "round": scene.round_no, "narration": scene.narration,

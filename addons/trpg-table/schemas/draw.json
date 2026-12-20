@@ -1,0 +1,253 @@
+{
+  "type": "object",
+  "title": "Picture",
+  "additionalProperties": false,
+  "required": [
+    "shapes"
+  ],
+  "description": "The scene as shapes on a grid 160 wide and 90 high. They are drawn in order, so a later shape covers an earlier one. A picture with no shapes draws nothing.",
+  "properties": {
+    "shapes": {
+      "type": "array",
+      "maxItems": 48,
+      "description": "The shapes in the order they are drawn: the back of the scene first",
+      "items": {
+        "type": "object",
+        "oneOf": [
+          {
+            "type": "object",
+            "title": "rect",
+            "description": "A filled rectangle of w by h cells; it ends inside the grid",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "x",
+              "y",
+              "w",
+              "h",
+              "fill"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "rect"
+              },
+              "x": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 159,
+                "description": "Its left edge"
+              },
+              "y": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 89,
+                "description": "Its top edge"
+              },
+              "w": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 160,
+                "description": "Its width"
+              },
+              "h": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 90,
+                "description": "Its height"
+              },
+              "fill": {
+                "type": "string",
+                "minLength": 7,
+                "maxLength": 7,
+                "description": "A colour written #rrggbb, such as #3a2a1c"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "title": "ellipse",
+            "description": "A filled ellipse around its centre",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "cx",
+              "cy",
+              "rx",
+              "ry",
+              "fill"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "ellipse"
+              },
+              "cx": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 160,
+                "description": "Across, from 0 at the left edge to 160 at the right edge"
+              },
+              "cy": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 90,
+                "description": "Down, from 0 at the top edge to 90 at the bottom edge"
+              },
+              "rx": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 80,
+                "description": "Its half width"
+              },
+              "ry": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 45,
+                "description": "Its half height"
+              },
+              "fill": {
+                "type": "string",
+                "minLength": 7,
+                "maxLength": 7,
+                "description": "A colour written #rrggbb, such as #3a2a1c"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "title": "polygon",
+            "description": "A filled polygon",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "points",
+              "fill"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "polygon"
+              },
+              "points": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 24,
+                "items": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "description": "[x, y]: x from 0 to 160, y from 0 to 90",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 160,
+                    "description": "One coordinate of the point"
+                  }
+                },
+                "description": "The corners in order, 3 to 24 of them"
+              },
+              "fill": {
+                "type": "string",
+                "minLength": 7,
+                "maxLength": 7,
+                "description": "A colour written #rrggbb, such as #3a2a1c"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "title": "polyline",
+            "description": "A line through its points, one cell wide",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "points",
+              "stroke"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "polyline"
+              },
+              "points": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 24,
+                "items": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "description": "[x, y]: x from 0 to 160, y from 0 to 90",
+                  "items": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 160,
+                    "description": "One coordinate of the point"
+                  }
+                },
+                "description": "The corners in order, 2 to 24 of them"
+              },
+              "stroke": {
+                "type": "string",
+                "minLength": 7,
+                "maxLength": 7,
+                "description": "A colour written #rrggbb, such as #3a2a1c"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "title": "line",
+            "description": "A line from one point to another, one cell wide",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "x1",
+              "y1",
+              "x2",
+              "y2",
+              "stroke"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "line"
+              },
+              "x1": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 160,
+                "description": "Across, from 0 at the left edge to 160 at the right edge"
+              },
+              "y1": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 90,
+                "description": "Down, from 0 at the top edge to 90 at the bottom edge"
+              },
+              "x2": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 160,
+                "description": "Across, from 0 at the left edge to 160 at the right edge"
+              },
+              "y2": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 90,
+                "description": "Down, from 0 at the top edge to 90 at the bottom edge"
+              },
+              "stroke": {
+                "type": "string",
+                "minLength": 7,
+                "maxLength": 7,
+                "description": "A colour written #rrggbb, such as #3a2a1c"
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

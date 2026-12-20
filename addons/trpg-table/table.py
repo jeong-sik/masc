@@ -15,7 +15,8 @@ from endings import Ending, RoundEnding, Then, ending_problem, said
 from designs import ProposalId
 from events import (CampaignOpened, Chose, DecisionAnswered, DecisionAsked, DecisionWritten, Declared, DesignApplied,
                     Ended, Epilogue, Event, HeldBack, NarrationRefused, NarrationRequested, OperatorAnswered, OperatorAsked, Option,
-                    RoundClosed, SceneNarrated, SeatJoined, Step, Taken, ThenSet, step_of_json, step_to_json)
+                    PictureDrawn, PictureRefused, PictureRequested, PicturesChosen, RoundClosed, SceneNarrated,
+                    SeatJoined, Step, Taken, ThenSet, step_of_json, step_to_json)
 from rounds import Offer, Rolled, danger_rise, decided, fair, finder, goal_rise, hp_after, wounds
 from rounds import HeldBack as Held
 from rounds import Taken as Counted
@@ -112,6 +113,24 @@ class Decision:
 
 
 @dataclass(frozen=True, slots=True)
+class PictureAsk:
+    """A picture asked of the host and not yet drawn or refused."""
+
+    request_id: str
+    round_no: int
+    asked_at: float
+
+
+@dataclass(frozen=True, slots=True)
+class PictureRefusal:
+    """The latest picture refused for this campaign, and why."""
+
+    round_no: int
+    reason: str
+    at: float
+
+
+@dataclass(frozen=True, slots=True)
 class Table:
     campaign_id: str
     premise: str
@@ -148,6 +167,12 @@ class Table:
     told: Told | None
     # The proposal the campaign opened from, if it opened from one.
     design: ProposalId | None
+    # Whether the campaign draws its scenes, the pictures asked and still open, oldest first,
+    # the last round a picture was asked for, and the latest refused picture if any.
+    pictures: bool
+    drawing: tuple[PictureAsk, ...]
+    pictured: int
+    last_refused: PictureRefusal | None
 
     @property
     def scene(self) -> Scene | None:
@@ -203,14 +228,34 @@ class Table:
 
 
 def step(table: Table, event: Event) -> Table:
-    if table.ended is not None:
-        # An ended campaign keeps its one ending: nothing is written after it.
+    if table.ended is not None and not isinstance(event, PictureDrawn | PictureRefused):
+        # An ended campaign keeps its one ending: only the pictures of its scenes follow it.
         raise LogError(f"campaign {table.campaign_id} ended as {said(table.ended)}: no line follows its end")
     match event:
         case CampaignOpened():
             raise LogError("a campaign is opened once, as the first line of the log")
         case DesignApplied():
             raise LogError("a design is applied once, as the second event of the log's first line")
+        case PicturesChosen():
+            raise LogError("pictures are chosen once, with the open, after the campaign and its design")
+        case PictureRequested():
+            return asked_picture(table, event)
+        case PictureDrawn():
+            # Any open picture may be answered: one refused on the spot is answered in the write that
+            # asks it, while older ones are still being drawn.
+            left = tuple(ask for ask in table.drawing
+                         if (ask.request_id, ask.round_no) != (event.request_id, event.round_no))
+            if len(left) == len(table.drawing):
+                raise LogError(f"{event.request_id} of round {event.round_no} answers no open picture")
+            # A picture plays nothing, so it leaves the time of the last play: an ended campaign keeps the
+            # time it ended at (tally.py), however late its last picture comes.
+            return replace(table, drawing=left)
+        case PictureRefused():
+            left = tuple(ask for ask in table.drawing
+                         if (ask.request_id, ask.round_no) != (event.request_id, event.round_no))
+            if len(left) == len(table.drawing):
+                raise LogError(f"{event.request_id} of round {event.round_no} answers no open picture")
+            return replace(table, drawing=left, last_refused=PictureRefusal(event.round_no, event.reason, event.at))
         case NarrationRequested():
             # The first ask for the scene after a round counts what the round came to. The refusal
             # stands until a scene is narrated: the model is told what was wrong with its last answer.
@@ -389,6 +434,21 @@ def scored(ruleset: Ruleset, seat: str, abilities: Abilities) -> None:
         raise LogError(f"{seat}: {problem}")
 
 
+def asked_picture(table: Table, event: PictureRequested) -> Table:
+    """The table once the picture of round [event.round_no] is asked: of the
+    scene just told, or of the epilogue, once a round, in a campaign that
+    draws."""
+    if not table.pictures:
+        raise LogError(f"campaign {table.campaign_id} draws no pictures")
+    told = table.told is not None and table.told.round_no == event.round_no
+    if not told and (table.scene is None or table.scene.round_no != event.round_no):
+        raise LogError(f"a picture of round {event.round_no} is asked with that round's scene, which was not just told")
+    if event.round_no <= table.pictured:
+        raise LogError(f"the picture of round {event.round_no} was asked already")
+    return replace(table, drawing=(*table.drawing, PictureAsk(event.request_id, event.round_no, event.at)),
+                   pictured=event.round_no, at=event.at)
+
+
 def opened(first: Event) -> Table:
     """The table the first event of a log opens. A log that does not open a
     campaign is not this package's log."""
@@ -402,7 +462,8 @@ def opened(first: Event) -> Table:
                   ruleset=first.ruleset, theme=first.theme, characters=first.characters, scenes=(), declarations=(),
                   pending=None, refusals=0, rounds_closed=0, narrations_refused=0, stall=None, decision=None,
                   operator_ask=None, ended=None, opened_at=first.at, at=first.at, closed=closed, resolving=False,
-                  goal_track=0, danger_track=0, settled=0, results=(), decided=None, told=None, design=None)
+                  goal_track=0, danger_track=0, settled=0, results=(), decided=None, told=None, design=None,
+                  pictures=False, drawing=(), pictured=0, last_refused=None)
     for member in first.characters:
         scored(table.ruleset, member.seat, member.abilities)
     return table
@@ -410,12 +471,15 @@ def opened(first: Event) -> Table:
 
 def opening(events: Sequence[Event]) -> tuple[Table, Sequence[Event]]:
     """The table the first events of a log open, and the events after them:
-    the campaign opened, and the design it opened from if the next event names
-    one. step refuses a design anywhere else."""
-    table = opened(events[0])
-    if len(events) > 1 and isinstance(events[1], DesignApplied):
-        return replace(table, design=events[1].proposal), events[2:]
-    return table, events[1:]
+    the campaign opened, the design it opened from if the next event names
+    one, and its pictures if the event after that chooses them. step refuses
+    a design or pictures anywhere else."""
+    table, rest = opened(events[0]), events[1:]
+    if rest and isinstance(rest[0], DesignApplied):
+        table, rest = replace(table, design=rest[0].proposal), rest[1:]
+    if rest and isinstance(rest[0], PicturesChosen):
+        table, rest = replace(table, pictures=True), rest[1:]
+    return table, rest
 
 
 def fold(lines: Sequence[Step]) -> Table | None:

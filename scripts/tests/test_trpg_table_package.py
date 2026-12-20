@@ -2,6 +2,7 @@
 in the repository, whole, with the shared modules its worker imports beside it."""
 
 import json
+import tomllib
 import re
 import subprocess
 import sys
@@ -11,13 +12,23 @@ from trpg_table_install_case import ADDONS, PLAYER_SKILL, REPO, InstallCase, imp
 # The JSON Schema keywords the host reads in an action schema; any other keyword stops the worker
 # as it attaches. Read from the host, so a keyword it learns or drops changes the test with it.
 HOST_ACTION_SCHEMA = REPO / "lib" / "lane_addon" / "lane_addon_action.ml"
+HOST_INPUT_BOUNDS = REPO / "lib" / "tool_input_contract" / "tool_input_bounds.ml"
 
 
 def host_schema_keys() -> frozenset[str]:
-    block = re.search(r"let schema_keys = \[(.*?)\]", HOST_ACTION_SCHEMA.read_text(encoding="utf-8"), re.S)
+    action_text = HOST_ACTION_SCHEMA.read_text(encoding="utf-8")
+    block = re.search(r"let schema_keys = \[(.*?)\](?:\s*@\s*Tool_input_bounds\.keyword_names)?", action_text, re.S)
     if block is None:
         raise AssertionError(f"{HOST_ACTION_SCHEMA} no longer names schema_keys")
-    return frozenset(re.findall(r'"([A-Za-z]+)"', block.group(1)))
+    keys = set(re.findall(r'"([A-Za-z]+)"', block.group(1)))
+    if "Tool_input_bounds.keyword_names" in block.group(0):
+        bounds_text = HOST_INPUT_BOUNDS.read_text(encoding="utf-8")
+        for fn in ("numeric_keyword_json_name", "count_keyword_json_name"):
+            fn_block = re.search(rf"let {fn} = function\b(.*?);;", bounds_text, re.S)
+            if fn_block is None:
+                raise AssertionError(f"{HOST_INPUT_BOUNDS} no longer names {fn}")
+            keys.update(re.findall(r'->\s*"([A-Za-z]+)"', fn_block.group(1)))
+    return frozenset(keys)
 
 
 def keywords_outside(schema: object, allowed: frozenset[str], path: str) -> list[str]:
@@ -41,9 +52,10 @@ class Install(InstallCase):
     def test_the_package_is_its_tree_and_the_shared_modules_its_worker_imports(self):
         files = package_files(ADDONS)
         self.assertEqual(sorted(name for name in files if "/" not in name),
-                         ["action_input.py", "answers.py", "asks.py", "campaign_folders.py", "campaigns.py", "designs.py", "endings.py",
-                      "events.py", "exports.py", "flow.py", "frames.py",
-                          "lane.toml", "narrate.py", "projection.py", "protocol.py", "records.py", "rounds.py", "rules.py",
+                         ["action_input.py", "answers.py", "asks.py", "campaign_folders.py", "campaigns.py", "designs.py",
+                          "draws.py", "endings.py", "events.py", "exports.py", "flow.py", "frames.py",
+                          "lane.toml", "narrate.py", "pictures.py", "projection.py", "protocol.py", "records.py",
+                          "rounds.py", "rules.py",
                           "rulesets.py", "scenes.py", "schemas.py", "screen.py", "server.py", "strict.py", "table.py", "tally.py",
                           "themes.py", "watch.py"])
         self.assertIn(f"skills/{PLAYER_SKILL}/SKILL.md", files)
@@ -121,6 +133,18 @@ class Install(InstallCase):
         tools = next(reply for reply in replies if reply.get("id") == 2)["result"]["tools"]
         act, = (tool for tool in tools if tool["name"] == "lane_act")
         self.assertEqual(keywords_outside(act["inputSchema"], allowed, "lane_act"), [])
+
+    def test_each_model_output_schema_holds_only_the_keywords_the_host_reads(self):
+        """The host reads the schema file of each model output by the same
+        keywords as an action schema, and refuses the package otherwise."""
+        allowed = host_schema_keys()
+        manifest = tomllib.loads((ADDONS / "trpg-table" / "lane.toml").read_text(encoding="utf-8"))
+        outputs = manifest["world"]["exact_outputs"]
+        self.assertEqual(sorted(outputs), ["draw", "narrate"])
+        for name, output in outputs.items():
+            with self.subTest(output=name):
+                schema = json.loads((ADDONS / "trpg-table" / output["schema"]).read_text(encoding="utf-8"))
+                self.assertEqual(keywords_outside(schema, allowed, name), [])
 
     def test_a_symlink_in_the_package_is_refused_even_when_dangling(self):
         (self.repo / "addons" / "trpg-table" / "dangling.py").symlink_to(self.root / "nowhere.py")

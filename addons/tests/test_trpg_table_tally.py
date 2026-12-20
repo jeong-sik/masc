@@ -24,7 +24,7 @@ from rulesets import RULESETS  # noqa: E402
 from tally import SHOWN, tally_to_json  # noqa: E402
 from trpg_table_scenes import EPILOGUE, written  # noqa: E402
 
-PROMPTS = Prompts("You are the game master.")
+PROMPTS = Prompts("You are the game master.", "Draw the scene.")
 # A constitution of 3 gives 6 hit points: one failed deadly choice fells the seat.
 SCORES = Abilities.of(dict(str=15, dex=12, con=3, int=10, wis=8, cha=13))
 PARTY = (Member("brin", "브린", False, SCORES), Member("kiri", "키리", False, SCORES))

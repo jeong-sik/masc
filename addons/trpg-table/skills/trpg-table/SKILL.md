@@ -51,6 +51,9 @@ Running the table:
   follows once it ends: `stop`, `next`, or `design`, the next opened from a
   scenario designer's proposal. One campaign is played at a time, and it
   keeps the ruleset it opened with.
+- `trpg_open` with `pictures` true draws a picture of each scene and of the
+  epilogue beside its text on the screen. Each is one more model call, made
+  beside the next narration. Left out, the campaign draws none.
 - `trpg_open` with `design`, a proposal's id such as `2-1`, opens from that
   proposal instead: it brings the premise, the goal and the ruleset as the
   proposal narrowed it, so name no premise, goal or ruleset with it.

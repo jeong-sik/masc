@@ -209,18 +209,22 @@
 }
 
 /* Inline title + subtle copy-key affordance (dot-paths stay hidden by default). */
-/* Desktop settings header keeps search and Export aligned on one row. */
+/* Desktop settings header keeps search and Export aligned on one row when
+   space permits and wraps cleanly at medium widths (768–1100px). */
 :where(.ap-shell:not([data-mobile="true"])) .set-head-actions {
   display: flex;
-  flex-wrap: nowrap;
-  flex: none;
+  flex-wrap: wrap;
+  flex: 1 1 auto;
+  min-width: 0;
+  justify-content: flex-end;
   align-items: center;
   gap: var(--sp-2);
 }
 
 :where(.ap-shell:not([data-mobile="true"])) .set-head-actions .set-search-wrap {
-  width: 15rem;
-  min-width: 12rem;
+  flex: 0 1 15rem;
+  min-width: 11rem;
+  max-width: 100%;
 }
 
 :where(.ap-shell:not([data-mobile="true"])) .set-head-actions > .btn-ghost {

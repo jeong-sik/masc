@@ -6,7 +6,6 @@
  */
 
 import { ArrowRight, Check, ChevronRight, Copy, Shuffle } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
 import { CONFIG_RELOAD_SCOPES, type ConfigFieldSpec as ConfigField } from '../../api/config-schema'
 import { RETAINED_VALUE_NOTE } from '../../core/resource-cache'
 import { html } from '../../lib/html'
@@ -16,6 +15,7 @@ import type { RuntimeAssignment, RuntimeLaneSnapshot } from '../runtime/types'
 import { changeValueText, reloadScopeIcon } from './settings-change-preview'
 import { fieldGroupOf } from './settings-field-groups'
 import { reloadScopeNotice } from './types'
+import { useCopyConfigKey } from './use-copy-config-key'
 import './settings-summary.css'
 
 export interface SummaryCategory {
@@ -97,17 +97,7 @@ function summaryEntityLabel(field: ConfigField): string | null {
 }
 
 function ChangedValues({ categories, onOpenField, showKeyPath = false }: SettingsSummaryProps) {
-  const [copiedKey, setCopiedKey] = useState<string | null>(null)
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  useEffect(() => () => {
-    if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
-  }, [])
-  const copyKey = (fullKey: string) => {
-    void navigator.clipboard?.writeText(fullKey).catch(() => {})
-    setCopiedKey(fullKey)
-    if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
-    copyTimerRef.current = setTimeout(() => setCopiedKey(null), 1500)
-  }
+  const { copiedKey, copyConfigKey } = useCopyConfigKey()
   const rows = categories.flatMap((category) =>
     category.fields
       .filter((field) => fieldGroupOf(field) === 'changed')
@@ -140,7 +130,7 @@ function ChangedValues({ categories, onOpenField, showKeyPath = false }: Setting
                 className="btn-ghost btn-sm set-copy-key-btn"
                 title=${`${field.full_key} 복사`}
                 aria-label=${`${field.full_key} 키 경로 복사`}
-                onClick=${() => copyKey(field.full_key)}
+                onClick=${() => void copyConfigKey(field.full_key)}
               >
                 ${copied
                   ? html`<${Check} size=${12} aria-hidden="true" />`

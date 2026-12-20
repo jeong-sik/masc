@@ -11,7 +11,8 @@ import {
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { RoutedScreen } from '../../test-support/routed-screen'
 import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
-import { resetShellStateForTests } from '../../shell/shell-state'
+import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
+import { COPY_CONFIG_KEY_FAILURE_MESSAGE } from './use-copy-config-key'
 import { activeContrast, activeTheme, initUserPrefs, resetUserPrefs } from '../../lib/user-prefs'
 import {
   CANONICAL_SETTINGS_CATEGORIES,
@@ -1063,6 +1064,9 @@ describe('workspaces/settings', () => {
     })
     expect(advPanel.querySelector('h2')?.textContent).toContain('고급 · TOML / 실시간 파라미터')
     expect(container.querySelector('nav button[aria-current="page"]')?.textContent).toContain('고급 · TOML / 실시간 파라미터')
+    const separator = container.querySelector('.set-nav-divider')
+    expect(separator?.getAttribute('role')).toBe('separator')
+    expect(separator?.hasAttribute('aria-hidden')).toBe(false)
     expect(advPanel.querySelector('[role="radiogroup"][aria-label="런타임 설정"]')).not.toBeNull()
 
     // Navigating to /settings?section=params selects the params pill inside RuntimeConfigTab.
@@ -1123,5 +1127,122 @@ describe('workspaces/settings', () => {
       expect(currentRoute.peek().query.section).toBe('params')
       expect(paramsBtn.getAttribute('aria-checked')).toBe('true')
     })
+  })
+
+  it('keeps staged optional fields visible outside the open picker without duplication even when picker search misses', async () => {
+    const mk = (fullKey: string, label: string, valueState: string) => ({
+      ...SAMPLE_SCHEMA.categories[0]!.fields[0]!,
+      table: fullKey.split('.')[0]!,
+      key: fullKey.split('.')[1]!,
+      full_key: fullKey,
+      label,
+      provenance: 'default',
+      value_state: valueState,
+      shipped_value: 'warn',
+    })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).startsWith('/api/v1/config/schema')) {
+        return jsonResponse({
+          schema_version: 1,
+          instance_id: 'inst-1',
+          generated_at_unix: 1,
+          data: {
+            ...SAMPLE_SCHEMA,
+            categories: [{
+              id: 'observability_ops',
+              title: 'General & UI',
+              field_count: 2,
+              fields: [
+                mk('server.opt_alpha', '선택 알파', 'optional_unset'),
+                mk('server.opt_beta', '선택 베타', 'optional_unset'),
+              ],
+            }],
+          },
+        })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    updateSettingsDrafts('runtime', (prev) => ({
+      ...prev,
+      'server.opt_alpha': {
+        op: 'set_string',
+        table: 'server',
+        key: 'opt_alpha',
+        full_key: 'server.opt_alpha',
+        value: 'debug',
+      },
+    }))
+    resetRouterForTests('/settings?section=general')
+    render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
+    const optToggle = await vi.waitFor(() => {
+      const el = container.querySelector<HTMLButtonElement>('[data-testid="settings-optional-toggle"]')
+      expect(el).not.toBeNull()
+      return el!
+    })
+    expect(optToggle.textContent).toContain('선택 항목 추가 (1개)')
+    expect(container.querySelector('[data-testid="settings-group-optional-staged"] [data-field-key="server.opt_alpha"]')).not.toBeNull()
+
+    fireEvent.click(optToggle)
+    const optSearch = container.querySelector<HTMLInputElement>('input[aria-label="선택 항목 검색"]')!
+    fireEvent.input(optSearch, { target: { value: 'beta' } })
+    expect(container.querySelector('[data-testid="settings-group-optional-staged"] [data-field-key="server.opt_alpha"]')).not.toBeNull()
+    expect(container.querySelectorAll('[data-field-key="server.opt_alpha"]')).toHaveLength(1)
+    expect(container.querySelector('[data-testid="settings-optional-picker"] [data-field-key="server.opt_beta"]')).not.toBeNull()
+
+    fireEvent.input(optSearch, { target: { value: '' } })
+    expect(container.querySelectorAll('[data-field-key="server.opt_alpha"]')).toHaveLength(1)
+    expect(container.querySelector('[data-testid="settings-optional-picker"] [data-field-key="server.opt_alpha"]')).toBeNull()
+  })
+
+  it('reports clipboard copy failure without showing a check mark and confirms copy on success', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).startsWith('/api/v1/config/schema')) {
+        return jsonResponse({
+          schema_version: 1,
+          instance_id: 'inst-1',
+          generated_at_unix: 1,
+          data: SAMPLE_SCHEMA,
+        })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    const prevClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    const prevExecCommand = Object.getOwnPropertyDescriptor(document, 'execCommand')
+    try {
+      Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })
+      Object.defineProperty(document, 'execCommand', { value: vi.fn(() => false), configurable: true })
+
+      resetRouterForTests('/settings?section=general')
+      render(html`<${RoutedScreen} screen=${SettingsWorkspace} subroute="" onNavigate=${navigate} onInspect=${vi.fn()} />`, { container })
+      const copyBtn = await vi.waitFor(() => {
+        const el = container.querySelector<HTMLButtonElement>('[data-field-key="server.log_level"] .set-copy-key-btn')
+        expect(el).not.toBeNull()
+        return el!
+      })
+
+      fireEvent.click(copyBtn)
+      await vi.waitFor(() => {
+        expect(shellToasts.value.some((toast) => toast.message === COPY_CONFIG_KEY_FAILURE_MESSAGE)).toBe(true)
+      })
+      expect(copyBtn.querySelector('.lucide-check')).toBeNull()
+      expect(copyBtn.querySelector('.lucide-copy')).not.toBeNull()
+
+      resetShellStateForTests()
+      const writeText = vi.fn(async () => {})
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+      fireEvent.click(copyBtn)
+      await vi.waitFor(() => {
+        expect(copyBtn.querySelector('.lucide-check')).not.toBeNull()
+      })
+      expect(writeText).toHaveBeenCalledWith('server.log_level')
+      expect(shellToasts.value).toHaveLength(0)
+    } finally {
+      if (prevClipboard) Object.defineProperty(navigator, 'clipboard', prevClipboard)
+      else Reflect.deleteProperty(navigator, 'clipboard')
+      if (prevExecCommand) Object.defineProperty(document, 'execCommand', prevExecCommand)
+      else Reflect.deleteProperty(document, 'execCommand')
+    }
   })
 })

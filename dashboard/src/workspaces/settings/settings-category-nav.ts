@@ -68,7 +68,7 @@ export function SettingsCategoryNav({ items, current, onSelect }: CategoryNavPro
             title: item.title,
           }
           const divider = item.dividerBefore
-            ? html`<div className="set-nav-divider" role="separator" aria-hidden="true" />`
+            ? html`<div className="set-nav-divider" role="separator" />`
             : null
           if (item.href) return html`<${Fragment} key=${item.id}>${divider}<a ...${attrs} href=${item.href}>${item.label}</a><//>`
           const count = badge(item)

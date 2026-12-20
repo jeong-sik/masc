@@ -1,14 +1,20 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render } from '@testing-library/react'
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
+import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { SettingsSummary, splitForTail, ValueOnOneLine } from './settings-summary'
+import { COPY_CONFIG_KEY_FAILURE_MESSAGE } from './use-copy-config-key'
 
 const TEAM_A = '/Users/operator/.config/masc/credentials/team-a.json'
 const TEAM_B = '/Users/operator/.config/masc/credentials/team-b.json'
 
 describe('a changed value on one line', () => {
-  afterEach(cleanup)
+  afterEach(() => {
+    cleanup()
+    resetShellStateForTests()
+    vi.restoreAllMocks()
+  })
 
   it('keeps the end of a long value whole, where two credential paths differ', () => {
     const a = splitForTail(TEAM_A)
@@ -146,5 +152,61 @@ describe('a changed value on one line', () => {
     expect(nestedModelView.container.querySelector('.set-change-category')?.textContent)
       .toBe('프로바이더 · 모델 · deepseek-v4-pro · capabilities')
     expect(nestedModelView.container.querySelector('.set-change-key')).toBeNull()
+  })
+
+  it('shows failure toast without check icon when clipboard copy fails, and shows check icon on success', async () => {
+    const categories = [{
+      id: 'general',
+      label: '일반 · UI',
+      fields: [{
+        table: 'server',
+        key: 'log_level',
+        full_key: 'server.log_level',
+        label: '로그 레벨',
+        kind: { type: 'enum' as const, values: ['info', 'debug'] },
+        current_value: 'debug',
+        default_value: 'info',
+        provenance: 'project' as const,
+        value_state: 'written_unlike_shipped' as const,
+        shipped_value: 'info',
+        reload_scope: 'hot_reload' as const,
+        secret: false,
+        writable: true,
+        description: '',
+        env_var: null,
+        unit: null,
+      }],
+    }]
+
+    const prevClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    const prevExecCommand = Object.getOwnPropertyDescriptor(document, 'execCommand')
+    try {
+      Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true })
+      Object.defineProperty(document, 'execCommand', { value: vi.fn(() => false), configurable: true })
+
+      const view = render(html`<${SettingsSummary} categories=${categories} onOpenField=${vi.fn()} />`)
+      const copyBtn = view.container.querySelector<HTMLButtonElement>('.set-copy-key-btn')!
+      fireEvent.click(copyBtn)
+      await waitFor(() => {
+        expect(shellToasts.value.some((toast) => toast.message === COPY_CONFIG_KEY_FAILURE_MESSAGE)).toBe(true)
+      })
+      expect(copyBtn.querySelector('.lucide-check')).toBeNull()
+      expect(copyBtn.querySelector('.lucide-copy')).not.toBeNull()
+
+      resetShellStateForTests()
+      const writeText = vi.fn(async () => {})
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+      fireEvent.click(copyBtn)
+      await waitFor(() => {
+        expect(copyBtn.querySelector('.lucide-check')).not.toBeNull()
+      })
+      expect(writeText).toHaveBeenCalledWith('server.log_level')
+      expect(shellToasts.value).toHaveLength(0)
+    } finally {
+      if (prevClipboard) Object.defineProperty(navigator, 'clipboard', prevClipboard)
+      else Reflect.deleteProperty(navigator, 'clipboard')
+      if (prevExecCommand) Object.defineProperty(document, 'execCommand', prevExecCommand)
+      else Reflect.deleteProperty(document, 'execCommand')
+    }
   })
 })

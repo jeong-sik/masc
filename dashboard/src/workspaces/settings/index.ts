@@ -80,6 +80,7 @@ import { HostProvidersPanel } from './host-providers-panel'
 import { SharedStoragePanel } from './shared-storage-panel'
 import { type FieldDraft, forgetSettingsDrafts, settingsDrafts, updateSettingsDrafts } from './settings-drafts'
 import { useConfigActionFocus } from './use-config-action-focus'
+import { useCopyConfigKey } from './use-copy-config-key'
 import {
   PRIMARY_FIELD_GROUP_ORDER,
   changedFieldCount,
@@ -212,8 +213,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const [searchQuery, setSearchQuery] = useState<string>(() => resolveInitialSearchKey(routeQuery.key))
   const [viewMode, setViewMode] = useState<SettingsViewMode>('cards')
   const [showKeyPaths, setShowKeyPaths] = useState<boolean>(false)
-  const [copiedKey, setCopiedKey] = useState<string | null>(null)
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const { copiedKey, copyConfigKey } = useCopyConfigKey()
   const [optionalOpenByCat, setOptionalOpenByCat] = useState<Readonly<Record<string, boolean>>>({})
   const [optionalQueryByCat, setOptionalQueryByCat] = useState<Readonly<Record<string, string>>>({})
   // Keyed by target, category and group, so opening a group on one page
@@ -277,16 +277,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
-      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
     }
   }, [])
-
-  const copyFieldKey = (fullKey: string) => {
-    void navigator.clipboard?.writeText(fullKey).catch(() => {})
-    setCopiedKey(fullKey)
-    if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current)
-    copyTimerRef.current = setTimeout(() => setCopiedKey(null), 1500)
-  }
 
   const loadSchema = (reason: 'mount' | 'manual' = 'mount') => {
     if (!canAccessAdmin(authSession.peek())) return Promise.resolve()
@@ -806,7 +798,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
             className="btn-ghost btn-sm set-copy-key-btn"
             title=${`${field.full_key} 복사`}
             aria-label=${`${field.full_key} 키 경로 복사`}
-            onClick=${() => copyFieldKey(field.full_key)}
+            onClick=${() => void copyConfigKey(field.full_key)}
           >
             ${copied
               ? html`<${Check} size=${12} aria-hidden="true" />`
@@ -1152,14 +1144,15 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     const pickerQuery = optionalQueryByCat[catKey] ?? ''
     const trimmedPickerQuery = pickerQuery.trim().toLowerCase()
     const stagedOptional = optionalFields.filter((f) => f.full_key in staged)
-    const hiddenCount = optionalFields.length - stagedOptional.length
+    const unstagedOptional = optionalFields.filter((f) => !(f.full_key in staged))
+    const hiddenCount = unstagedOptional.length
     const filteredOptional = trimmedPickerQuery
-      ? optionalFields.filter((f) =>
+      ? unstagedOptional.filter((f) =>
           `${f.full_key} ${f.label ?? ''} ${f.key} ${f.description}`.toLowerCase().includes(trimmedPickerQuery))
-      : optionalFields
+      : unstagedOptional
     return html`
       ${primarySections}
-      ${!pickerOpen && stagedOptional.length > 0 && html`
+      ${stagedOptional.length > 0 && html`
         <section className="set-field-group" data-testid="settings-group-optional-staged">
           <div className="set-field-group-head">
             <span>편집 중인 선택 항목</span>
@@ -1178,7 +1171,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         >
           <${Plus} size=${14} aria-hidden="true" />
           <span>${pickerOpen
-            ? `선택 항목 접기 (${optionalFields.length}개)`
+            ? `선택 항목 접기 (${hiddenCount}개)`
             : `선택 항목 추가 (${hiddenCount}개)`}</span>
         </button>
         ${pickerOpen && html`
@@ -1195,7 +1188,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
                   setOptionalQueryByCat((prev) => ({ ...prev, [catKey]: next }))
                 }}
               />
-              <span className="mono tnum set-optional-count">${filteredOptional.length} / ${optionalFields.length}개</span>
+              <span className="mono tnum set-optional-count">${filteredOptional.length} / ${unstagedOptional.length}개</span>
             </div>
             ${filteredOptional.length > 0
               ? renderFields(filteredOptional, '선택 항목')

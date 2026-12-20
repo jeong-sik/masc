@@ -66,14 +66,16 @@ let coverage_note =
   Say.make ~ko:"호출자를 확인한 기록만" ~en:"Attributed calls only"
 
 let calls_label ~lang (m : tool_measurement) =
-  let count n ko en = Printf.sprintf "%s %d" (Say.resolve lang (Say.make ~ko ~en)) n in
-  let rate =
-    Wire_tool_series.failure_percent ~calls:m.calls ~failures:m.failures ~deferred:m.deferred
-    |> Option.fold ~none:"" ~some:(Printf.sprintf " (%.1f%%)")
-  in
-  String.concat " · "
-    ([count m.calls "호출" "Calls"; count m.failures "실패" "Failed" ^ rate]
-     @ if m.deferred = 0 then [] else [count m.deferred "보류" "Deferred"])
+  let count n ko en = Printf.sprintf "%d %s" n (Say.resolve lang (Say.make ~ko ~en)) in
+  let settled = m.calls - m.deferred in
+  let deferred = count m.deferred "보류" "deferred" in
+  match Wire_tool_series.failure_percent ~calls:m.calls ~failures:m.failures ~deferred:m.deferred with
+  | None -> if m.calls = 0 then count 0 "호출" "calls" else deferred
+  | Some percent ->
+      let label = Say.resolve lang (Say.make ~ko:"실패" ~en:"failed") in
+      let outcome = Printf.sprintf "%d/%d %s" m.failures settled label in
+      let pending = if m.deferred = 0 then [] else [deferred] in
+      String.concat " · " (outcome :: pending @ [Printf.sprintf "%.1f%%" percent])
 
 let summary ~lang = function
   | Tools_unobserved why ->

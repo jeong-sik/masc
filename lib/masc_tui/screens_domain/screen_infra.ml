@@ -305,11 +305,14 @@ let draw_sandbox_inspector_body ~row ?(scroll = 0) ~(layout : Inspection.layout)
           in
           let calls_s = Inspection.calls_label ~lang m in
           let bw = 8 in
-          let draw_bar = Option.is_some fail_rate && body_w >= 48 in
+          let draw_bar =
+            Option.is_some fail_rate
+            && key_w + 1 + Grapheme.display_width calls_s + 1 + bw <= body_w
+          in
           H.put_kv ~grid ~clip:content ~x:body_x ~y:!y
             ~max_w:(if draw_bar then body_w - bw - 1 else body_w)
             ~theme ~key_w
-            ~key:(Say.resolve lang (Say.make ~ko:"호출/실패" ~en:"Calls/Fail"))
+            ~key:(Say.resolve lang (Say.make ~ko:"호출 결과" ~en:"Outcomes"))
             ~value_style:(H.status_style ~theme fail_tone) calls_s;
           if draw_bar then
             Option.iter
@@ -1562,7 +1565,11 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
               (Glyph.to_utf8 Glyph.Missing_unreported)
         | Wire_infra.Tools_measured m ->
             let settled = m.calls - m.deferred in
-            let text = Printf.sprintf "%d/%d" m.failures settled in
+            let text =
+              if m.calls = 0 then Say.resolve lang (Say.make ~ko:"호출 0" ~en:"idle")
+              else if settled = 0 then Say.resolve lang (Say.make ~ko:"보류" ~en:"deferred")
+              else Printf.sprintf "%d/%d" m.failures settled
+            in
             if m.failures = 0 then
               Table.text_cell ~fg:(Color.of_rgb theme.text_muted) text
             else Table.text_cell ~fg:(Color.of_rgb theme.status_attention) ~attrs:Attr.bold text

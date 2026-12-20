@@ -4,7 +4,11 @@ open Masc_tui_protocol
 type window = Last_24h | Last_7d | Last_14d
 type request = { window : window; tool : string option }
 type slot = Wire_runtime.tool_series_summary Observed.t
-type report = { owned_since : Clock.Mono.t option; observed : slot }
+type report =
+  { request_at : Clock.Mono.t option
+  ; streamed_at : Clock.Mono.t option
+  ; observed : slot
+  }
 type t =
   { selected_window : window
   ; day : report
@@ -12,7 +16,7 @@ type t =
   ; detail : (string * report) option
   }
 
-let missing = { owned_since = None; observed = Observed.unreported }
+let missing = { request_at = None; streamed_at = None; observed = Observed.unreported }
 let empty = { selected_window = Last_24h; day = missing; longer = missing; detail = None }
 
 let window t = t.selected_window
@@ -88,8 +92,7 @@ let bucket_count (slot : slot) =
   | Some report -> List.length report.series.buckets
   | None -> 0
 
-let assign t owner at f =
-  let next = { owned_since = Some at; observed = f (report t owner).observed } in
+let assign t owner next =
   match owner with
   | `Daily -> { t with day = next }
   | `Longer -> { t with longer = next }
@@ -98,23 +101,55 @@ let assign t owner at f =
 let reserve ~(read : Observed.read) query t =
   match target query t with
   | None -> t
-  | Some owner -> assign t owner read.since_ns (Observed.supersede read)
-
-let receiver ~started_at ~inspector query t =
-  match target query t with
-  | None -> None
-  | Some (`Named tool) when not (Option.exists
-      (fun name -> String.equal (String.trim name) tool) inspector) -> None
   | Some owner ->
-      match (report t owner).owned_since with
-      | Some when_started when Clock.Mono.compare when_started started_at > 0 -> None
-      | Some _ | None -> Some (assign t owner started_at)
+      let held = report t owner in
+      assign t owner { held with request_at = Some read.since_ns;
+                                 observed = Observed.supersede read held.observed }
+
+type 'error reception =
+  | Ignored
+  | Received of t
+  | Failed of 'error * ((slot -> slot) -> t)
+
+let compare_report (summary : Wire_runtime.tool_series_summary) (slot : slot) =
+  match Observed.to_option slot with
+  | None -> 1
+  | Some prev -> Float.compare summary.series.generated_at_unix prev.series.generated_at_unix
+
+let keep_current = function
+  | Observed.Value { data; reading = Reading _; freshness = Fresh; observed_at } ->
+      Observed.known ~observed_at data
+  | Observed.Value { reading = Reading _; freshness = Stale; _ } as held ->
+      Observed.settle Observed.answer_not_ready held
+  | (Observed.Value { reading = Idle | Read_failed _; _ } | Observed.Unreported
+    | Observed.Absent | Observed.Failed _ | Observed.Loading _) as held -> held
+
+let receive ~started_at ~observed_at ~inspector query result t =
+  match target query t with
+  | None -> Ignored
+  | Some (`Named tool) when not (Option.exists
+      (fun name -> String.equal (String.trim name) tool) inspector) -> Ignored
+  | Some owner ->
+      let held = report t owner in
+      let later = Option.exists (fun at -> Clock.Mono.compare at started_at > 0) in
+      let set f =
+        assign t owner { held with request_at = Some started_at; observed = f held.observed }
+      in
+      if later held.request_at then Ignored
+      else
+        match result with
+        | Error _ when later held.streamed_at -> Ignored
+        | Error error -> Failed (error, set)
+        | Ok summary ->
+            let order = compare_report summary held.observed in
+            if order < 0 || (order = 0 && later held.streamed_at)
+            then Received (set keep_current)
+            else Received (set (Observed.settle (Observed.answer ~observed_at summary)))
 
 let publish ~observed_at (summary : Wire_runtime.tool_series_summary) t =
   match summary.tool_filter, summary.series.bucket_width with
-  | None, `Hour ->
-      (match Observed.to_option t.day.observed with
-       | Some last when last.series.generated_at_unix > summary.series.generated_at_unix -> t
-       | Some _ | None ->
-           assign t `Daily observed_at (fun _ -> Observed.known ~observed_at summary))
+  | None, `Hour when compare_report summary t.day.observed >= 0 ->
+      { t with day = { t.day with streamed_at = Some observed_at;
+                                  observed = Observed.known ~observed_at summary } }
+  | None, `Hour -> t
   | Some _, _ | None, `Day -> t

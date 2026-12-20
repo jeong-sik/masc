@@ -24865,10 +24865,10 @@ let test_layer2_pane_scroll_nav_wayfinding () =
       base.runtime
       |> Runtime_store.map_tool_usage (fun usage ->
         let query = Option.get (Tool_usage.for_tool usage "bash") in
-        let answer = Observed.answer ~observed_at:t0 {summary with tool_filter = Some "bash"} in
-        let receive = Option.get (Tool_usage.receiver ~started_at:t0
-            ~inspector:(Some "bash") query usage) in
-        receive (Observed.settle answer))
+        match Tool_usage.receive ~started_at:t0 ~observed_at:t0 ~inspector:(Some "bash")
+                query (Ok {summary with tool_filter = Some "bash"}) usage with
+        | Received next -> next
+        | Ignored | Failed _ -> Alcotest.fail "the inspected tool did not receive its report")
     in
     {
       base with

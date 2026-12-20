@@ -94,6 +94,18 @@ let test_order () =
   Alcotest.(check bool) "the latency retains the same observation time" true
     (Option.equal Clock.Mono.equal (Some t1) (Observed.observed_at hero.p95_latency_ms))
 
+let test_service_order () =
+  let older = summary ~generated:7300. 100 in
+  let fresher = summary ~generated:7310. 120 in
+  let apply_report m report = apply ~now:t2 m Tool_usage.daily (Ok report) in
+  let read_first = live (apply_report (initial ()) fresher) older in
+  let live_first = apply_report (live (initial ()) older) fresher in
+  let late = apply ~started_at:t2 ~now:t2
+      (live (initial ()) fresher) Tool_usage.daily (Ok older) in
+  List.iter (fun (m : Model.t) ->
+    check_calls "the later server observation wins either delivery order" (Some 120)
+      (Runtime_store.daily_tool_usage m.runtime)) [read_first; live_first; late]
+
 let test_coalesced_order () =
   let older = apply ~now:t2 (initial ()) Tool_usage.daily (Ok (summary 10)) in
   (* The follow-up starts in the executor before the UI drains the first reply. *)
@@ -147,6 +159,7 @@ let () =
     [ "ownership",
       [ test_case "selected and daily windows" `Quick test_windows
       ; test_case "the selected tool owns both outcomes" `Quick test_detail
+      ; test_case "shared endpoint order" `Quick test_service_order
       ; test_case "executor order survives the UI drain" `Quick test_coalesced_order
       ; test_case "window key and inspector closure" `Quick test_selection
       ; test_case "an older read meets a newer live signal" `Quick test_order ] ]

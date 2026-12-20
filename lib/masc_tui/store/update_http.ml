@@ -2984,21 +2984,16 @@ let apply_http_reply ~now (m : Model.t) reply =
         ~en:"Exact lanes fetch" err
   | Msg.Reply_tool_series { query; started_at; result } ->
       let inspector = Model.inspected_tool m in
-      (match Tool_usage.receiver ~started_at ~inspector query m.runtime.tool_usage with
-       | None -> (m, [])
-       | Some receive ->
-          let update f (runtime : Runtime_store.t) = { runtime with tool_usage = receive f } in
-          match result with
-          | Ok summary ->
-              let runtime =
-                update (Observed.settle (Observed.answer ~observed_at:now summary)) m.runtime
-              in
-              ({ m with runtime }, [])
-          | Error err ->
-              read_err_reply
-                ~fail:(fun { settle_failed_read } -> on_runtime (update settle_failed_read))
-                ~source:(Health.Source_runtime "tools") ~ko:"도구 시계열 조회"
-                ~en:"Tool series fetch" err)
+      let set usage (runtime : Runtime_store.t) = { runtime with tool_usage = usage } in
+      (match Tool_usage.receive ~started_at ~observed_at:now ~inspector query result
+               m.runtime.tool_usage with
+       | Ignored -> (m, [])
+       | Received usage -> ({ m with runtime = set usage m.runtime }, [])
+       | Failed (error, apply) ->
+           read_err_reply
+             ~fail:(fun { settle_failed_read } -> on_runtime (set (apply settle_failed_read)))
+             ~source:(Health.Source_runtime "tools") ~ko:"도구 시계열 조회"
+             ~en:"Tool series fetch" error)
   | Msg.Reply_tools_dashboard { keeper = req_keeper; result = Ok snap } ->
       if snap.is_warming then
         ( {

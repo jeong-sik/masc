@@ -67,6 +67,20 @@ let test_scoped_group_dag_and_offsets () =
   | _ -> fail "expected four scoped nodes"
 ;;
 
+let test_ordered_asymmetric_conflicts () =
+  (* Reversing the accumulator must reverse neither the claim arguments
+     nor the final order of predecessor indices. *)
+  let group = build_scoped_group (fun (left : int) right -> left < right)
+      ["first", [4]; "middle", [2]; "empty", []; "last", [1; 5]] in
+  match group.nodes with
+  | [first; middle; empty; last] ->
+    List.iter (fun node -> check (list int) "no earlier smaller claim" [] node.predecessors)
+      [first;middle;empty];
+    check (list int) "all earlier conflicts in provider order" [0;1] last.predecessors;
+    check int "one successor wave" 1 last.batch_offset
+  | _ -> fail "ordered graph lost a call"
+;;
+
 let test_empty_scoped_group_has_no_wave () =
   let group = build_scoped_group conflict [] in
   check int "empty scoped group has no nodes" 0 (List.length group.nodes);
@@ -122,6 +136,7 @@ let () =
     [ "extracted-laws",
       [ test_case "effective_limit" `Quick test_effective_limit
       ; test_case "empty_scoped_group_has_no_wave" `Quick test_empty_scoped_group_has_no_wave
+      ; test_case "ordered asymmetric conflicts" `Quick test_ordered_asymmetric_conflicts
       ; test_case "scoped_group_dag_and_offsets" `Quick test_scoped_group_dag_and_offsets
       ; test_case "execution_batches_and_terminal_admission" `Quick
           test_execution_batches_and_terminal_admission

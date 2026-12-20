@@ -101,11 +101,12 @@ import {
   type SubscriptionConfig,
 } from './addon-subscriptions'
 import { actionSchemaOf, LaneAddonActionForm, LaneAddonReadings } from './addon-instance-detail'
-import { AddonWorkshop, WorkshopDetails } from './addon-workshop'
+import { AddonWorkshop } from './addon-workshop'
+import { AddonOverview, AddonSection, purposeOf } from './addon-overview'
 import { AddonSetup } from './addon-setup'
 import { canWriteWorkspaceContent } from '../../core/auth'
 import { workshopEndpoint } from './addon-workshop-request'
-import { carriesReviewConsent, costNote, isReviewScope, submissionNote, workshopOffer } from './addon-workshop-model'
+import { costNote, submissionNote, workshopOffer } from './addon-workshop-model'
 import { AddonInstallationLogs } from './addon-installation-logs'
 import { isActiveMusicLane, musicCapability, refreshMusicInstallation, useMusicInstallation } from '../../api/music'
 import { MachineSpectator, machineStreamSources, type MachineStreamSource } from './machine-spectator'
@@ -204,6 +205,7 @@ function matchesRackModule(module: RackModule, query: string): boolean {
   return matchesSearchQuery(query, [
     module.id,
     module.title,
+    purposeOf(module),
     module.installationId,
     module.runId,
     module.uiCategory,
@@ -662,21 +664,18 @@ export function AddonsTab(props: WorkspaceViewProps) {
         : null
   // A stopped declaration can still have grants to revoke. Media controls
   // additionally require the addressed declaration's current instance.
-  const exactWorker = !addressedDeclared && !settingsLink && props.entityId !== undefined
-    && props.entityId === selectedInstance?.instance_id
-  const selectionMatches = !showPast && (explicitTarget ?? (props.entityId === undefined || exactWorker
-    || (addressedDeclared && selectedModule?.installationId === props.entityId)))
+  const selectionMatches = explicitTarget ?? (props.entityId === undefined
+    || (addressedDeclared && selectedModule?.installationId === props.entityId))
   const playerTarget = selectionMatches && selectedModule !== null && selectedInstance !== null
-    && (explicitTarget !== null || props.entityId === undefined || exactWorker
+    && (explicitTarget !== null || props.entityId === undefined
       || addressedDeclaration?.instance_id === selectedInstance.instance_id)
   const selectedSchema = selectedAttached ? actionSchemaOf(selectedInstance?.action_schema) : null
   const offer = workshopOffer(selectedSchema)
-  const candidateSchema = offer ? offer.otherActions : selectedSchema
-  const unsupportedConsent = carriesReviewConsent(candidateSchema)
-  const advancedSchema = unsupportedConsent || !playerTarget ? null : candidateSchema
+  const advancedSchema = offer ? offer.otherActions : selectedSchema
   const routesThroughHost = selectedModule?.isWebhookPackage === true ||
     (selectedInstance?.package?.action_tool != null && (selectedModule?.webhookActions.includes(selectedInstance.package.action_tool) ?? false))
-  const workshopTarget = !routesThroughHost && playerTarget
+  const workshopTarget = !showPast && !routesThroughHost && selectedModule !== null && selectedInstance !== null &&
+    (playerTarget || (explicitTarget === null && !addressedDeclared && addressedInstanceId === selectedInstance.instance_id))
   const workshopUnavailable = !canWriteWorkspaceContent(session) ? '읽기 전용 공간에서는 이전 작업만 확인할 수 있어요.'
     : rackError ? '연결 상태를 새로 읽지 못했어요. 목록을 새로고침하세요.'
     : selectedModule?.enabled === false ? '플러그인이 꺼져 있어요. 연결과 설정에서 켤 수 있어요.'
@@ -842,8 +841,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }
 
   const handleInvokeAction = async (inst: LaneAddonInstanceRow, action: Record<string, unknown>) => {
-    if (!hasAddonMemberAccess() || !playerTarget || !canWriteWorkspaceContent(authSession.peek())
-      || rackError || !isEpochCurrent(epoch) || !isServingWorker(inst) || unsupportedConsent || isReviewScope(action.confirm)) return
+    if (!hasAddonMemberAccess()) return
     const scope = workshopOffer(actionSchemaOf(inst.action_schema))?.scope
     if (scope && (action.kind === 'ask' || action.kind === 'open')) {
       if (action.kind === 'ask' || workshopUnavailable || !isEpochCurrent(epoch)) {
@@ -1193,7 +1191,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
             data-shortcut-search="true"
             data-testid="addon-filter-input"
             aria-label="모듈 필터"
-            placeholder="모듈 이름, ID, 묶음 필터 (/)"
+            placeholder="이름이나 용도로 찾기 (/)"
             value=${addonFilter}
             style=${{ flex: '1 1 160px', minWidth: 0 }}
             onInput=${(event: SyntheticEvent<HTMLInputElement>) => {
@@ -1353,23 +1351,35 @@ export function AddonsTab(props: WorkspaceViewProps) {
     <${AddonSetup} key=${JSON.stringify([epoch, workshopEndpoint.value, selectedModule.id, selectedInstance?.incarnation])} module=${selectedModule}
       epoch=${epoch} admin=${canAdminAddons} settings=${settingsFirst} workshop=${!!offer && !routesThroughHost} />
   `
+  function showSettings() {
+    const panel = workshopPanel.current
+    if (!panel) return
+    panel.open = true
+    panel.querySelector('summary')?.focus()
+    panel.scrollIntoView?.({ block: 'nearest' })
+  }
+  const commands = !rackError && selectedInstance && !routesThroughHost && advancedSchema && html`
+    <${AddonSection} key=${`commands:${selectedInstance.instance_id}`} title=${offer ? '제작 관리 명령' : '작업 실행'}
+      hint=${offer ? '담당자 배정 해제나 재개 등 이미 접수된 작업을 관리합니다.' : '실행할 작업을 고르고 필요한 값을 입력합니다.'}>
+      <${LaneAddonActionForm} key=${`${epoch}:${selectedInstance.instance_id}:${selectedInstance.incarnation}`}
+        schema=${advancedSchema}
+        onSubmit=${(action: Record<string, unknown>) => void handleInvokeAction(selectedInstance, action)}
+        onInvalid=${(message: string) => setBanner({ kind: 'err', text: `액션 입력 오류: ${message}` })} />
+    <//>
+  `
+  const preferences = html`
+    ${(guide || declarationCard || settingsFirst) && html`
+      <${AddonSection} panel=${workshopPanel} key=${JSON.stringify(['settings', epoch, selectedModule?.id, settingsFirst])}
+        title="연결과 설정" hint=${canAdminAddons && declarationCard
+          ? '사용 여부를 바꾸거나 다음 작업을 받을 담당자를 확인합니다.' : '다음 작업을 받을 담당자와 연결된 경로를 확인합니다.'}
+        opened=${settingsFirst || selectedModule?.lamp === 'trouble' || selectedModule?.enabled === false}>
+        ${guide}
+        ${settingsFirst && !isAdmin ? html`<div role="status">Add-on 설정은 관리자만 열 수 있습니다.</div>` : declarationCard}
+      <//>
+    `}
+  `
   const detailPane = html`
-    <div style=${{ padding: 'var(--sp-3)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', minWidth: 0 }}>
-      ${unsupportedConsent && !routesThroughHost && html`<p role="alert">
-        외부 검토와 제출에 필요한 동의 형식을 읽을 수 없어 직접 실행을 막았습니다. 워커 버전을 확인하세요.
-      </p>`}
-      ${workshopVisible && selectedInstance && offer && html`
-        <${AddonWorkshop} key=${JSON.stringify([epoch, workshopEndpoint.value, selectedInstance.instance_id, selectedInstance.incarnation, offer.scope])}
-          instance=${selectedInstance} epoch=${epoch} offer=${offer} rows=${rows} coverage=${payload?.coverage}
-          enabled=${canUseAddons && workshopUnavailable === null} unavailable=${workshopUnavailable}
-          refresh=${() => void loadAddons('manual')} showSettings=${() => {
-            const panel = workshopPanel.current
-            if (!panel) return
-            panel.open = true
-            panel.querySelector('summary')?.focus()
-            panel.scrollIntoView?.({ block: 'nearest' })
-          }} />
-      `}
+    <div className="la-detail">
       ${canAdminAddons && createDraft !== null && html`
         <div className="wka-card" data-testid="addon-create-declaration-panel" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
           <div className="wka-h">
@@ -1711,99 +1721,30 @@ export function AddonsTab(props: WorkspaceViewProps) {
           설정을 찾을 수 없습니다. 목록에서 설치를 다시 선택하세요.
         </div>
       `}
-      ${guide && !workshopVisible && html`<details className="lw-guide" key=${JSON.stringify([selectedModule?.id, settingsFirst])}
-          open=${settingsFirst || selectedModule?.lamp === 'trouble' || selectedModule?.enabled === false}>
-        <summary>플러그인 사용과 담당자 연결</summary>${guide}
-      </details>`}
-      ${settingsFirst && (isAdmin ? declarationCard
-        : html`<div role="status" className="wka-card">Add-on 설정은 관리자만 열 수 있습니다.</div>`)}
-
-      <${WorkshopDetails} folded=${workshopVisible} settings=${settingsFirst && !!offer && !routesThroughHost} panel=${workshopPanel}
-        guide=${guide} power=${declarationCard}>
-      ${isAdmin && detailVisible && playerTarget && selectedInstance && radioVoiceCandidate(selectedInstance) && html`
-        <${AddonRadioVoices} key=${JSON.stringify([epoch, selectedInstance.instance_id, selectedInstance.incarnation])}
-          instance=${selectedInstance} epoch=${epoch} unavailable=${!!rackError} />
-      `}
-
-      ${canAdminAddons && detailVisible && playerTarget && selectedInstance && mediaCandidate(selectedInstance) && html`
-        <${AddonPlaybar} key=${JSON.stringify([epoch, selectedInstance.instance_id, selectedInstance.incarnation])}
-          instance=${selectedInstance} epoch=${epoch} />
-      `}
-
-      ${browser !== null && selectedModule !== null && (browser.shared
-        ? html`<${AddonBrowserPanel} key=${epoch} worker=${browser} modules=${modules} epoch=${epoch}
-            visible=${detailVisible} rackUnavailable=${rackError !== undefined}
-            onRead=${() => setSelectedModuleId(selectedModule.id)}
-            onInspect=${props.onInspect} onCatalog=${() => void loadCatalog()} />`
-        : html`<div role="status">브라우저 탭은 공유 워커에서만 확인할 수 있습니다.</div>`)}
-
-      ${browser !== null && selectedModule?.reasons.length === 0
-        ? html`<details className="wka-card addon-browser-history" key=${browser.instanceId}>
-            <summary>워커 상세 · ${selectedModule.title}</summary>
-            ${moduleFacts}
-          </details>`
-        : moduleFacts}
-
-      ${canAdminAddons && !rackError && selectionMatches && selectedModule?.installationId && selectedModule.storageRevision && html`
-        <${SharedStoragePanel} key=${JSON.stringify([epoch, selectedModule.id, selectedModule.storageRevision])}
-          workerState=${JSON.stringify([selectedModule.enabled, selectedModule.application,
-            selectedModule.live, selectedModule.instance?.incarnation, isRunning(selectedModule)])}
-          addon=${{ installationId: selectedModule.installationId, workerRevision: selectedModule.storageRevision }} />
-      `}
-
-      ${!settingsFirst && !workshopVisible && declarationCard}
-
-      ${!rackError && selectedModule !== null && selectedModule.installationId !== null && html`
-        <${AddonSchedulesCard}
-          key=${`schedules:${epoch}:${selectedModule.installationId}`}
-          installationId=${selectedModule.installationId}
-          canAdmin=${canAdminAddons}
-        />
-      `}
-
-      ${canAdminAddons && selectionMatches && selectedModule !== null && selectedModule.installationId !== null && html`
-        <${AddonInstallationLogs}
-          key=${`logs:${epoch}:${selectedModule.installationId}`}
-          installationId=${selectedModule.installationId}
-        />
-      `}
-
-      ${!rackError && selectedInstance && html`
-        <div className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', background: 'var(--bg-2)' }}>
-          <div className="wka-h" style=${{ flexWrap: 'wrap' }}>
-            <h2>${workerName ? `${workerName} 워커 제어` : `${selectedInstance.title} 제어`}</h2>
-            <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
+      ${selectedModule && rack && !workshopVisible && html`
+        <${AddonOverview} module=${selectedModule} rack=${rack} rows=${rows} stale=${!!rackError}
+          title=${workerName} settings=${settingsFirst} actions=${!rackError && selectedInstance && html`
+            <div className="la-toolbar">
               ${musicStudioAddress !== undefined && html`
                 <button type="button" className="btn-primary" onClick=${() => props.onNavigate(musicStudioPath(musicStudioAddress))}>Music Studio 열기</button>
               `}
               ${selectedSource && html`
                 <button type="button" className="btn-ghost" onClick=${(event: ReactMouseEvent) => openSpectator(selectedSource, event.currentTarget as HTMLButtonElement)}>실시간 관전</button>
               `}
-              ${selectedAttached && html`<button type="button" className="btn-ghost" onClick=${() => void handleObserve(selectedInstance.instance_id)}>관측</button>`}
-              ${canAdminAddons && canRestart(selectedInstance) && html`
-                <button type="button" className="btn-ghost"
-                  onClick=${() => setRestartConfirm({ instanceId: selectedInstance.instance_id, name: selectedInstance.title })}>다시 시작</button>
-              `}
-              ${selectedAttached && canAdminAddons && html`
-                <button type="button" className="btn-ghost" style=${{ color: 'var(--err-fg)' }} onClick=${() => requestDetach(selectedInstance)}>Detach</button>
-              `}
-            </div>
-          </div>
-          ${canAdminAddons && restartConfirm !== null && restartConfirm.instanceId === selectedInstance.instance_id
-            && canRestart(selectedInstance) && html`
-            <div role="alertdialog" aria-label="다시 시작 확인" data-testid="addon-restart-confirm" className="wka-card"
-              style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
-              <div style=${{ fontWeight: 600, overflowWrap: 'anywhere' }}>${restartConfirmTitle(restartConfirm)}</div>
-              <ul style=${{ margin: 0, paddingLeft: 'var(--sp-4)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
-                ${RESTART_CONFIRM_LINES.map((line) => html`<li key=${line}>${line}</li>`)}
-              </ul>
-              <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
-                <button type="button" className="btn-ghost" onClick=${() => setRestartConfirm(null)}>취소</button>
-                <button type="button" className="btn-primary" disabled=${restartSending !== null}
-                  onClick=${() => void handleRestart(restartConfirm.instanceId)}>다시 시작 확인</button>
-              </div>
-            </div>
-          `}
+              ${spectator !== null && html`<button type="button" className="btn-ghost" onClick=${closeSpectator}>관전 닫기</button>`}
+              ${selectedAttached && html`<button type="button" className="btn-ghost"
+                title="이 플러그인에 최신 정보를 요청합니다" onClick=${() => void handleObserve(selectedInstance.instance_id)}>상태 갱신</button>`}
+              ${guide && !settingsFirst && html`<button type="button" className="btn-ghost" onClick=${showSettings}>연결과 설정 ↓</button>`}
+            </div>`} />
+      `}
+      ${showPast && selectedInstance && html`
+        <header className="la-overview">
+          <span className="la-topline">지난 실행</span>
+          <h2>${selectedInstance.title}</h2>
+          <p>지난 기록에서는 작업을 실행할 수 없습니다.</p>
+        </header>
+      `}
+      ${!rackError && selectedInstance && html`
           ${restartRequest !== null && html`
             <p role="status" data-testid="addon-restart-waiting" style=${{ margin: 0, fontSize: 'var(--fs-xs)', overflowWrap: 'anywhere' }}>
               ${restartWaitingText(restartRequest)}
@@ -1814,36 +1755,6 @@ export function AddonsTab(props: WorkspaceViewProps) {
               ${musicDiagnostic}
             </p>
           `}
-          ${canAdminAddons && detachConfirm !== null && detachConfirm.instanceId === selectedInstance.instance_id && html`
-            <div role="alertdialog" aria-label="Detach 확인" data-testid="addon-detach-confirm" className="wka-card"
-              style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderColor: 'var(--err-fg)' }}>
-              <div style=${{ color: 'var(--err-fg)', overflowWrap: 'anywhere' }}>${detachConfirmText(detachConfirm)}</div>
-              <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
-                <button type="button" className="btn-ghost" onClick=${() => setDetachConfirm(null)}>취소</button>
-                <button type="button" className="btn-primary" style=${{ background: 'var(--err-fg)' }} onClick=${() => void handleDetach(detachConfirm.instanceId)}>Detach 확인</button>
-              </div>
-            </div>
-          `}
-          ${(browser === null || selectedInstance.package?.presentation?.description || selectedInstance.package?.presentation?.readings?.length)
-            ? html`<${LaneAddonReadings} instance=${selectedInstance} rows=${rows} />` : null}
-          ${routesThroughHost
-            ? html`
-                <div className="rack-webhook-route-hint" data-testid="addon-webhook-action-hint">
-                  발신 Webhook 액션은 호스트 서명 경계로 보호되어 여기서 직접 실행할 수 없습니다.
-                  <a href="#/lanes?view=patchbay">Patchbay</a>에서 이벤트 출력을
-                  <span className="mono"> in.act:${selectedInstance.package?.action_tool ?? 'send'} </span>
-                  잭에 연결해 발신하세요.
-                </div>
-              `
-            : advancedSchema
-              ? html`<${LaneAddonActionForm}
-                  key=${`${epoch}:${selectedInstance.instance_id}:${selectedInstance.incarnation}`}
-                  schema=${advancedSchema}
-                  onSubmit=${(action: Record<string, unknown>) => void handleInvokeAction(selectedInstance, action)}
-                  onInvalid=${(message: string) => setBanner({ kind: 'err', text: `액션 입력 오류: ${message}` })}
-                />`
-              : browser === null && html`<div className="dtable-absent">${selectedAttached ? '사용할 수 있는 작업이 없습니다.' : '지난 기록에서는 작업을 실행할 수 없습니다.'}</div>`}
-
           ${(selectedInstance.host_requests?.waiting?.length ?? 0) > 0 && html`
             <div style=${{ borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-2)' }}>
               <div style=${{ fontSize: 'var(--fs-12)', fontWeight: 600, color: 'var(--warn-fg)', marginBottom: 'var(--sp-1)' }}>
@@ -1856,14 +1767,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
               `)}
             </div>
           `}
-        </div>
       `}
-
-      <//>
-      ${asksObs.kind === 'failed' && html`
-        <div className="ap-error" role="alert">Add-on 질문 조회 실패: ${asksObs.error.message}</div>
-      `}
-
       ${asksObs.kind === 'value' && scopedAsks.visible.length > 0 && html`
         <div className="wka-card" data-testid="lane-addon-asks-panel" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderColor: 'var(--warn-border)' }}>
           <div className="wka-h">
@@ -1899,6 +1803,29 @@ export function AddonsTab(props: WorkspaceViewProps) {
         </div>
       `}
 
+      ${workshopVisible && selectedInstance && offer && html`
+        <${AddonWorkshop} key=${JSON.stringify([epoch, workshopEndpoint.value, selectedInstance.instance_id, selectedInstance.incarnation, offer.scope])}
+          instance=${selectedInstance} epoch=${epoch} offer=${offer} rows=${rows}
+          enabled=${canUseAddons && workshopUnavailable === null} unavailable=${workshopUnavailable}
+          refresh=${() => void loadAddons('manual')} showSettings=${showSettings} />
+      `}
+      ${settingsFirst && preferences}
+      ${canAdminAddons && detailVisible && playerTarget && selectedInstance && mediaCandidate(selectedInstance) && html`
+        <${AddonPlaybar} key=${JSON.stringify([epoch, selectedInstance.instance_id, selectedInstance.incarnation])}
+          instance=${selectedInstance} epoch=${epoch} />
+      `}
+
+      ${browser !== null && selectedModule !== null && (browser.shared
+        ? html`<${AddonBrowserPanel} key=${epoch} worker=${browser} modules=${modules} epoch=${epoch}
+            visible=${detailVisible} rackUnavailable=${rackError !== undefined}
+            onRead=${() => setSelectedModuleId(selectedModule.id)}
+            onInspect=${props.onInspect} onCatalog=${() => void loadCatalog()} />`
+        : html`<div role="status">브라우저 탭은 공유 워커에서만 확인할 수 있습니다.</div>`)}
+
+      ${asksObs.kind === 'failed' && html`
+        <div className="ap-error" role="alert">Add-on 질문 조회 실패: ${asksObs.error.message}</div>
+      `}
+
       ${showMachineStreamCard && html`
         <section className="wka-card" aria-label="Machine 스트림" tabIndex=${-1} ref=${spectatorPanel}>
           <div className="wka-h" style=${{ flexWrap: 'wrap' }}>
@@ -1920,6 +1847,99 @@ export function AddonsTab(props: WorkspaceViewProps) {
           ${spectator !== null && html`<${PlayRoomPanel} key=${epoch + ':room'} machine=${spectator.id} label=${spectator.label} epoch=${epoch} />`}
           ${canAdminAddons && html`<${PlayInvitesPanel} key=${epoch + ':invites'} epoch=${epoch} />`}
         </section>
+      `}
+      ${isAdmin && detailVisible && playerTarget && selectedInstance && radioVoiceCandidate(selectedInstance) && html`
+        <${AddonRadioVoices} key=${JSON.stringify([epoch, selectedInstance.instance_id, selectedInstance.incarnation])}
+          instance=${selectedInstance} epoch=${epoch} unavailable=${!!rackError} />
+      `}
+
+      ${!rackError && selectedInstance && routesThroughHost && html`
+        <div className="rack-webhook-route-hint" data-testid="addon-webhook-action-hint">
+          발신 Webhook은 <a href="#/lanes?view=patchbay">Patchbay</a>에서 연결합니다.
+          보낼 이벤트를 <span className="mono">in.act:${selectedInstance.package?.action_tool ?? 'send'}</span>에 연결하세요.
+          서명은 서버가 맡습니다. 여기서는 직접 발신할 수 없습니다.
+        </div>
+      `}
+      ${!offer && commands}
+      ${!settingsFirst && preferences}
+      ${!rackError && selectedModule?.installationId && html`
+        <div className="la-schedule">
+          <${AddonSchedulesCard} key=${`schedules:${epoch}:${selectedModule.installationId}`}
+            installationId=${selectedModule.installationId} canAdmin=${canAdminAddons} />
+        </div>
+      `}
+      ${(selectedModule || selectedInstance) && html`
+        <details className="la-more" key=${JSON.stringify(['more', epoch, selectedModule?.id, selectedInstance?.instance_id])}
+          open=${showPast || selectedModule?.lamp === 'trouble'}>
+          <summary>고급 설정과 실행 기록</summary>
+          ${offer && commands}
+          ${!rackError && selectedInstance && (browser === null || selectedInstance.package?.presentation?.description
+              || selectedInstance.package?.presentation?.readings?.length) && html`
+            <${AddonSection} key=${`readings:${selectedInstance.instance_id}`} title="상태 자세히 보기"
+              hint="플러그인이 마지막으로 보고한 수치와 시각을 확인합니다." opened=${showPast}>
+              <${LaneAddonReadings} instance=${selectedInstance} rows=${rows} />
+            <//>
+          `}
+          ${canAdminAddons && selectionMatches && selectedModule?.installationId && html`
+            <${AddonInstallationLogs} key=${`logs:${epoch}:${selectedModule.installationId}`} installationId=${selectedModule.installationId} />
+          `}
+          ${canAdminAddons && selectionMatches && selectedModule?.installationId && selectedModule.storageRevision && html`
+            <${AddonSection} key=${`permissions:${selectedModule.id}`} title="파일 접근 권한" hint="이 플러그인이 사용할 공유 폴더를 선택합니다.">
+              <${SharedStoragePanel} key=${JSON.stringify([epoch, selectedModule.id, selectedModule.storageRevision])}
+                workerState=${JSON.stringify([selectedModule.enabled, selectedModule.application,
+                  selectedModule.live, selectedModule.instance?.incarnation, isRunning(selectedModule)])}
+                addon=${{ installationId: selectedModule.installationId, workerRevision: selectedModule.storageRevision }} />
+            <//>
+          `}
+          ${moduleFacts && selectedModule && html`
+            <${AddonSection} key=${`technical:${selectedModule.id}`} title="연결 상세와 구독"
+              hint="입력과 출력, Keeper에게 전달되는 정보, 설치 정보를 봅니다.">
+              ${moduleFacts}
+            <//>
+          `}
+          ${canAdminAddons && selectedInstance && (canRestart(selectedInstance) || selectedAttached) && html`
+            <${AddonSection} key=${`manage:${selectedInstance.instance_id}`} title="다시 시작과 등록 해제" hint="작업을 중단할 수 있어요. 실행 전에 대상을 확인하세요.">
+              <div className="la-admin">
+                ${canRestart(selectedInstance) && html`<section>
+                  <p>이 플러그인만 중단한 뒤 다시 시작합니다. 진행 중인 작업에 영향을 줄 수 있습니다.</p>
+                  <button type="button" className="btn-ghost"
+                    onClick=${() => setRestartConfirm({ instanceId: selectedInstance.instance_id, name: selectedInstance.title })}>다시 시작</button>
+                </section>`}
+                ${restartConfirm !== null && restartConfirm.instanceId === selectedInstance.instance_id
+                  && canRestart(selectedInstance) && html`
+                  <div role="alertdialog" aria-label="다시 시작 확인" data-testid="addon-restart-confirm" className="wka-card"
+                    style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+                    <div style=${{ fontWeight: 600, overflowWrap: 'anywhere' }}>${restartConfirmTitle(restartConfirm)}</div>
+                    <ul style=${{ margin: 0, paddingLeft: 'var(--sp-4)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
+                      ${RESTART_CONFIRM_LINES.map((line) => html`<li key=${line}>${line}</li>`)}
+                    </ul>
+                    <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
+                      <button type="button" className="btn-ghost" onClick=${() => setRestartConfirm(null)}>취소</button>
+                      <button type="button" className="btn-primary" disabled=${restartSending !== null}
+                        onClick=${() => void handleRestart(restartConfirm.instanceId)}>다시 시작 확인</button>
+                    </div>
+                  </div>
+                `}
+                ${selectedAttached && html`<section>
+                  <p>${selectedModule?.declared ? '등록을 해제하면 이 플러그인이 멈추고 등록 파일도 삭제됩니다.' : '현재 연결된 워커를 종료합니다.'}</p>
+                  <button type="button" className="btn-ghost" style=${{ color: 'var(--err-fg)' }}
+                    onClick=${() => requestDetach(selectedInstance)}>Detach</button>
+                </section>`}
+                ${detachConfirm !== null && detachConfirm.instanceId === selectedInstance.instance_id && html`
+                  <div role="alertdialog" aria-label="Detach 확인" data-testid="addon-detach-confirm" className="wka-card"
+                    style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderColor: 'var(--err-fg)' }}>
+                    <div style=${{ color: 'var(--err-fg)', overflowWrap: 'anywhere' }}>${detachConfirmText(detachConfirm)}</div>
+                    <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
+                      <button type="button" className="btn-ghost" onClick=${() => setDetachConfirm(null)}>취소</button>
+                      <button type="button" className="btn-primary" style=${{ background: 'var(--err-fg)' }} onClick=${() => void handleDetach(detachConfirm.instanceId)}>Detach 확인</button>
+                    </div>
+                  </div>
+                `}
+              </div>
+            <//>
+          `}
+
+        </details>
       `}
 
     </div>

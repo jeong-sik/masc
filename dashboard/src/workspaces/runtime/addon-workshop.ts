@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject, type SyntheticEvent } from 'react'
+import { useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { formatTimestampKo } from '../../lib/format-time'
 import { costNote, matchesQuestion, steps, submissionNote, workshopRuns, type Progress, type WorkshopRun } from './addon-workshop-model'
@@ -11,34 +11,6 @@ const stageNames = { waiting: '대기', assigned: '배정됨', processing: '처�
   repair: '수정 중', blocked: '확인 필요', closed: '작업 종료' }
 const milestones = { started: '접수', review: '검수', repair: '수정', filed: '결과' }
 const deliveries = { pending: '알림 대기', reserved: '발송 확인 전', queued: '전송 대기열 접수', posted: '발송 확인' }
-
-export function WorkshopDetails({ folded, settings, panel, guide, power, children }: {
-  readonly folded: boolean
-  readonly settings: boolean
-  readonly panel: RefObject<HTMLDetailsElement | null>
-  readonly guide: ReactNode
-  readonly power: ReactNode
-  readonly children: ReactNode
-}) {
-  if (!folded && !settings) return children
-  const advanced = html`
-    <details className=${settings ? 'lw-guide lw-advanced' : 'lw-advanced'}>
-      <summary>고급 설정과 실행 기록</summary>
-      <div className="lw-stack">${children}</div>
-    </details>
-  `
-  if (settings) return advanced
-  return html`
-    <details className="lw-guide" ref=${panel}>
-      <summary>연결과 설정</summary>
-      <div className="lw-shell">
-        ${guide}
-        ${power}
-        ${advanced}
-      </div>
-    </details>
-  `
-}
 
 function ProgressCard({ progress }: { readonly progress: Progress }) {
   const discord = progress.discord

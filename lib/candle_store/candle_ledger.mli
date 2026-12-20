@@ -24,6 +24,10 @@ type view
 val events : view -> Candle_event.t list
 (** In file order. *)
 
+val history : view -> Candle_payout.History.t
+(** The same read's Goal index, built while validating the rows.
+    Use {!events} for decisions that also depend on non-Goal records. *)
+
 val is_missing : view -> bool
 (** Whether the ledger file was absent in the same locked observation that
     produced [events]. A present empty file is different from an absent file. *)

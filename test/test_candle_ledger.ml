@@ -471,6 +471,23 @@ let test_updates_append_rows_in_order () =
   Alcotest.(check string) "the file ends with a newline" "" (List.nth lines 3)
 ;;
 
+let test_history_is_bound_to_one_ledger_read () =
+  with_base_path @@ fun base_path ->
+  let a = snapshot "goal-a" and b = snapshot "goal-b" in
+  let local view = Candle_payout.History.events (Candle_ledger.history view) ~goal_id:"goal-a" in
+  update_ok base_path (fun _ -> Ok ([a; b], ()));
+  let before = read_ok base_path in
+  let again = read_ok base_path in
+  let next = snapshot ~request_id:"retry" "goal-a" in
+  update_ok base_path (fun view ->
+    Alcotest.(check bool) "append uses its read" true (local view = [a]);
+    Ok ([next], ()));
+  let after = read_ok base_path in
+  Alcotest.(check bool) "new read includes the append in file order" true (local after = [a;next]);
+  Alcotest.(check bool) "the old read is immutable" true (local before = [a] && local again = [a]);
+  Alcotest.(check bool) "global order includes both Goals" true (Candle_ledger.events after = [a;b;next])
+;;
+
 let test_decide_sees_what_is_already_there () =
   with_base_path
   @@ fun base_path ->
@@ -794,6 +811,8 @@ let () =
             test_updates_append_rows_in_order
         ; Alcotest.test_case "boundary hold blocks replacement and terminal rows" `Quick
             test_boundary_hold_cannot_be_bypassed_by_another_obligation
+        ; Alcotest.test_case "Goal history follows the read cursor" `Quick
+            test_history_is_bound_to_one_ledger_read
         ; Alcotest.test_case "decide sees what is already there" `Quick
             test_decide_sees_what_is_already_there
         ; Alcotest.test_case "no events writes nothing" `Quick test_no_events_writes_nothing

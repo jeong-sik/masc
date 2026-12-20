@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<788ccf6555ee7e7d8e1dea551bd31fae>>
+ * @generated SignedSource<<e335b8e5c361779c484a3526cc5939c9>>
  * @lightSyntaxTransform
  */
 
@@ -230,7 +230,7 @@ v6 = [
       {
         "alias": null,
         "args": null,
-        "concreteType": "MergedActivityPageInfo",
+        "concreteType": "PageInfo",
         "kind": "LinkedField",
         "name": "pageInfo",
         "plural": false,

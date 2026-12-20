@@ -69,6 +69,12 @@ val decode_cursor : string -> (cursor, string) result
 
 val compare_entry_desc : entry -> entry -> int
 
+val page :
+  ?first:int -> ?after:string -> entry list ->
+  (entry Graphql_relay_connection.connection, string) result
+(** Slice a snapshot ordered by [compare_entry_desc]. Accepts existing v1
+    anchors as well as opaque Relay cursors. *)
+
 type authorized =
   { config : Workspace.config
   ; caller : Auth_gate.authenticated
@@ -77,6 +83,7 @@ type authorized =
   }
 
 val make_fields :
+  page_info_typ:('ctx, Graphql_relay_connection.page_info option) Gql_field_error.Schema.typ ->
   authorize:
     ('ctx ->
     parent:string ->

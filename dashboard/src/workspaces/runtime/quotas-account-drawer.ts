@@ -24,9 +24,19 @@ import {
   type ProviderUsageWindow,
   type WorkspaceInspectPayload,
 } from './types'
+import { KeeperBadge } from '../../components/keeper-badge'
 import { ROUTE } from '../../routes/paths'
 import { latestFailureAt, latestSuccessAt, NO_RUNTIME_LABEL, standingSentence, standingShortLabel } from './standing-view'
+import {
+  contextWindowLabel,
+  credentialStateLabel,
+  failedAttemptReasonLabel,
+  runtimeIdentityParts,
+  shouldHighlightCredentialState,
+  standingTone,
+} from './runtime-info-format'
 import { formatPastClock, formatPastInstant, formatQuotaClock, formatQuotaInstant } from './quotas-freshness'
+import './runtime-info-clarity.css'
 
 /** What one window row of the drawer says of its value and its reset. A
  *  window whose reset passed with no report since says so instead of the
@@ -231,8 +241,14 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
             </div>
           `}
           ${accountStanding !== null && html`
-            <div data-testid="quota-detail-standing" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
-              ${accountStanding}
+            <div>
+              <span
+                className="rt-status-label"
+                data-tone=${standingTone(scope.standing)}
+                data-testid="quota-detail-standing"
+              >
+                ${accountStanding}
+              </span>
             </div>
           `}
           ${canManageProviders && html`
@@ -256,18 +272,54 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
             </div>
           `}
           ${scopeRuntimes.length > 0 && html`
-            <div data-testid="quota-detail-runtimes" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', paddingTop: 'var(--sp-1)', borderTop: '1px solid var(--line-1)' }}>
+            <div
+              data-testid="quota-detail-runtimes"
+              className="rt-info-grid"
+              style=${{ paddingTop: 'var(--sp-2)', borderTop: '1px solid var(--line-1)' }}
+            >
               <div style=${{ fontSize: 'var(--fs-11)', fontWeight: 600, color: 'var(--fg-2)' }}>런타임 상태</div>
-              ${scopeRuntimes.map((rt) => html`
-                <div key=${rt.id} className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)', display: 'flex', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-                  <span>${rt.id}</span>
-                  <span>${standingSentence(
-                    rt.standing,
-                    { lastSuccessAt: rt.last_success?.at ?? null, failedAt: rt.failed_attempt?.noted_at ?? null },
-                    nowUnix,
-                  )}</span>
-                </div>
-              `)}
+              ${scopeRuntimes.map((rt) => {
+                const identity = runtimeIdentityParts(rt.id, rt)
+                const caps = resolveRuntimeMediaCapabilities(rt)
+                const ctxLabel = contextWindowLabel(rt.effective_max_context, rt.max_output_tokens)
+                const cred = shouldHighlightCredentialState(rt.credential_state)
+                  ? credentialStateLabel(rt.credential_state)
+                  : null
+                const rtStandingText = standingSentence(
+                  rt.standing,
+                  { lastSuccessAt: rt.last_success?.at ?? null, failedAt: rt.failed_attempt?.noted_at ?? null },
+                  nowUnix,
+                )
+                return html`
+                  <div key=${rt.id} className="rt-info-row">
+                    <div className="rt-info-main">
+                      <span className="rt-info-title">${identity.primaryModel}</span>
+                      <span className="rt-info-sub mono">
+                        ${identity.providerLabel !== null ? `${identity.providerLabel} · ${rt.id}` : rt.id}
+                      </span>
+                      ${(ctxLabel !== null || caps.visionInput || caps.imageOutput || identity.isLocal || cred !== null) && html`
+                        <div className="rt-info-chips">
+                          ${ctxLabel !== null && html`<span className="rt-meta-chip">${ctxLabel}</span>`}
+                          ${caps.visionInput && html`<span className="mono rt-cap-chip">Vision</span>`}
+                          ${caps.imageOutput && html`<span className="mono rt-cap-chip rt-cap-chip--gen">Image Gen</span>`}
+                          ${identity.isLocal && html`<span className="rt-meta-chip" data-tone="info">로컬</span>`}
+                          ${cred !== null && html`<span className="rt-meta-chip" data-tone=${cred.tone}>${cred.label}</span>`}
+                        </div>
+                      `}
+                      ${rt.failed_attempt && html`
+                        <span className="rt-info-alert tnum">
+                          최근 실패: ${failedAttemptReasonLabel(rt.failed_attempt.failure)} (${formatPastInstant(rt.failed_attempt.noted_at, nowUnix)})
+                        </span>
+                      `}
+                    </div>
+                    <div className="rt-info-side">
+                      <span className="rt-status-label" data-tone=${standingTone(rt.standing)}>
+                        ${rtStandingText}
+                      </span>
+                    </div>
+                  </div>
+                `
+              })}
             </div>
           `}
         </section>
@@ -392,18 +444,30 @@ export function openAccountDrawer(item: EnrichedQuotaScope, ctx: AccountDrawerCo
 
         <section className="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
           <h4 style=${{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-1)' }}>이 계정을 쓰는 런타임 · 레인 · Keeper</h4>
-          <div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
-            <div>
-              <span style=${{ color: 'var(--fg-3)' }}>런타임 (${impact.runtimeIds.length}): </span>
-              <span className="mono">${impact.runtimeIds.length > 0 ? impact.runtimeIds.join(', ') : '없음'}</span>
+          <div className="rt-info-grid">
+            <div className="rt-impact-group">
+              <span className="rt-impact-label">런타임 (${impact.runtimeIds.length})</span>
+              <div className="rt-impact-chips">
+                ${impact.runtimeIds.length > 0
+                  ? impact.runtimeIds.map((runtimeId) => html`<span key=${runtimeId} className="rt-meta-chip">${runtimeId}</span>`)
+                  : html`<span className="rt-impact-empty">없음</span>`}
+              </div>
             </div>
-            <div>
-              <span style=${{ color: 'var(--fg-3)' }}>레인 (${impact.laneIds.length}): </span>
-              <span className="mono">${impact.laneIds.length > 0 ? impact.laneIds.join(', ') : '없음'}</span>
+            <div className="rt-impact-group">
+              <span className="rt-impact-label">레인 (${impact.laneIds.length})</span>
+              <div className="rt-impact-chips">
+                ${impact.laneIds.length > 0
+                  ? impact.laneIds.map((laneId) => html`<span key=${laneId} className="rt-meta-chip" data-tone="info">${laneId}</span>`)
+                  : html`<span className="rt-impact-empty">없음</span>`}
+              </div>
             </div>
-            <div>
-              <span style=${{ color: 'var(--fg-3)' }}>Keeper (${impact.keepers.length}): </span>
-              <span className="mono">${impact.keepers.length > 0 ? impact.keepers.join(', ') : '직접 연결 없음'}</span>
+            <div className="rt-impact-group">
+              <span className="rt-impact-label">Keeper (${impact.keepers.length})</span>
+              <div className="rt-impact-chips">
+                ${impact.keepers.length > 0
+                  ? impact.keepers.map((keeper) => html`<${KeeperBadge} key=${keeper} id=${keeper} name=${keeper} />`)
+                  : html`<span className="rt-impact-empty">직접 연결 없음</span>`}
+              </div>
             </div>
           </div>
         </section>

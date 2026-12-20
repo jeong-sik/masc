@@ -28,7 +28,7 @@
 .qo-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--sp-1) var(--sp-3); }
 .qo-head h2 { margin: 0; font-size: var(--fs-13); font-weight: 600; color: var(--fg-1); }
 .qo-aside { display: flex; align-items: baseline; gap: var(--sp-3); color: var(--fg-2); font-size: var(--fs-12); }
-.qo-totals { color: var(--fg-2); font-size: var(--fs-12); }
+.qo-totals { color: var(--fg-2); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
 
 .qo-note { margin: 0; color: var(--fg-3); font-size: var(--fs-12); }
 .qo-note-failed { color: var(--err-fg, var(--err)); }
@@ -60,6 +60,7 @@
   border-radius: var(--radius-pill, 999px);
   font-size: var(--fs-11);
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   line-height: 1.3;
   white-space: nowrap;
   overflow: hidden;
@@ -83,6 +84,7 @@
   border: 1px solid var(--line-1);
   color: var(--fg-3);
   font-size: var(--fs-10);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
@@ -393,7 +395,17 @@
 
 /* Shared meters & account links */
 
-.qo-rank-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); }
+.qo-rank-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-1);
+  font-weight: 500;
+}
+.qo-rank-err {
+  color: var(--err-fg);
+  font-weight: 600;
+}
 .qo-account {
   overflow: hidden;
   padding: 0;
@@ -485,7 +497,7 @@ rect.qo-part-unsplit-fill { fill: url(#qo-hatch); stroke: var(--qo-unsplit); str
 .qo-rank-track { display: block; min-width: 0; }
 .qo-rank-bar { display: flex; gap: 2px; min-width: 2px; border-radius: 4px; overflow: hidden; }
 .qo-rank-bar > span { flex-basis: 0; min-width: 0; }
-.qo-rank-text { color: var(--fg-2); text-align: end; }
+.qo-rank-text { color: var(--fg-2); text-align: end; font-variant-numeric: tabular-nums; }
 
 @media (max-width: 960px) {
   .qo-summary-grid { grid-template-columns: minmax(0, 1fr); }

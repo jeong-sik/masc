@@ -1,0 +1,264 @@
+// @vitest-environment jsdom
+
+import { cleanup, render } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { html } from '../../lib/html'
+import { enrichQuotaScopes } from './quota-scope-view'
+import { openAccountDrawer } from './quotas-account-drawer'
+import { NowAccountStandings } from './quotas-now-accounts'
+import {
+  contextWindowLabel,
+  credentialStateLabel,
+  failedAttemptReasonLabel,
+  runtimeIdentityParts,
+  shouldHighlightCredentialState,
+  standingTone,
+} from './runtime-info-format'
+import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
+import type {
+  ProviderUsageScope,
+  RuntimeAssignment,
+  RuntimeAttemptFailure,
+  RuntimeCredentialState,
+  RuntimeLaneSnapshot,
+  RuntimeResolution,
+  WorkspaceInspectPayload,
+} from './types'
+
+const NOW = 1_700_000_000
+
+afterEach(() => {
+  cleanup()
+})
+
+function makeRuntime(overrides: Partial<RuntimeResolution> = {}): RuntimeResolution {
+  return {
+    id: 'claude_sub.sonnet',
+    provider: 'Claude Sub',
+    provider_id: 'claude_sub',
+    model: 'claude-sonnet-4-6',
+    model_table_id: 'claude-sonnet-4-6',
+    effective_max_context: 200_000,
+    max_context_source: 'capability',
+    max_output_tokens: 16_000,
+    is_local: false,
+    is_default: false,
+    credential_state: 'configured',
+    quota_rest: null,
+    standing: standingOf('verified'),
+    last_success: { started_at: NOW - 120, at: NOW - 60 },
+    ...overrides,
+  }
+}
+
+function makeScope(runtimeIds: readonly string[], overrides: Partial<ProviderUsageScope> = {}): ProviderUsageScope {
+  return {
+    scope: 'account:claude',
+    scope_id: 'scope-claude',
+    credential_source: { kind: 'env', name: 'CLAUDE_KEY' },
+    runtime_ids: runtimeIds,
+    credential_state: 'configured',
+    providers: [{ id: 'claude_sub', display_name: 'Claude Sub' }],
+    state: 'not_reported_since_start',
+    windows: [],
+    standing: standingOf('verified'),
+    ...overrides,
+  }
+}
+
+describe('runtime-info-format', () => {
+  it('maps every RuntimeStanding state and null to its semantic tone', () => {
+    expect(standingTone(null)).toBe('idle')
+    expect(standingTone(standingOf('verified'))).toBe('ok')
+    expect(standingTone(UNVERIFIED)).toBe('idle')
+    expect(standingTone(standingOf('deferred', 'rate', NOW + 60))).toBe('warn')
+    expect(standingTone(standingOf('blocked', 'connection'))).toBe('bad')
+    expect(standingTone(standingOf('blocked_account', 'key_missing'))).toBe('bad')
+  })
+
+  it('maps every RuntimeCredentialState value and highlight predicate', () => {
+    const cases: readonly (readonly [RuntimeCredentialState, string, string, boolean])[] = [
+      ['configured', '설정됨', 'ok', false],
+      ['not_required', '불필요', 'idle', false],
+      ['client_managed', '클라이언트 인증', 'info', true],
+      ['person_scoped', '개인 인증', 'info', true],
+      ['missing', '키 없음', 'bad', true],
+      ['unconfigured', '미설정', 'warn', true],
+    ]
+    expect(credentialStateLabel(undefined)).toBeNull()
+    expect(shouldHighlightCredentialState(undefined)).toBe(false)
+    for (const [state, label, tone, highlight] of cases) {
+      expect(credentialStateLabel(state)).toEqual({ label, tone })
+      expect(shouldHighlightCredentialState(state)).toBe(highlight)
+    }
+  })
+
+  it('formats context window and output token labels using compact numbers', () => {
+    expect(contextWindowLabel(200_000)).toBe('200k ctx')
+    expect(contextWindowLabel(200_000, 16_000)).toBe('200k ctx · 출력 16k')
+    expect(contextWindowLabel(1_048_576, 32_768)).toBe('1.05M ctx · 출력 32.8k')
+    expect(contextWindowLabel(null, 8_000)).toBe('출력 8k')
+    expect(contextWindowLabel(0, null)).toBeNull()
+    expect(contextWindowLabel(undefined, undefined)).toBeNull()
+  })
+
+  it('extracts primary model, provider label, technical id, locality, and slot kind', () => {
+    const rt = makeRuntime({ is_local: true, exact_slot_kind: 'cli' })
+    expect(runtimeIdentityParts(rt.id, rt)).toEqual({
+      primaryModel: 'claude-sonnet-4-6',
+      providerLabel: 'Claude Sub',
+      technicalId: 'claude_sub.sonnet',
+      showTechnicalId: true,
+      isLocal: true,
+      slotKind: 'cli',
+    })
+    expect(runtimeIdentityParts('ghost.model', undefined)).toEqual({
+      primaryModel: 'ghost.model',
+      providerLabel: null,
+      technicalId: 'ghost.model',
+      showTechnicalId: false,
+      isLocal: false,
+      slotKind: null,
+    })
+    const sameId = makeRuntime({ id: 'same-id', model: 'same-id', provider: '', provider_id: 'openai' })
+    expect(runtimeIdentityParts('same-id', sameId)).toMatchObject({
+      primaryModel: 'same-id',
+      providerLabel: 'openai',
+      showTechnicalId: false,
+    })
+  })
+
+  it('maps every RuntimeAttemptFailure value to formal Korean labels', () => {
+    const expected: Record<RuntimeAttemptFailure, string> = {
+      server_error: '제공사 서버 오류',
+      provider_capacity: '제공사 용량 부족',
+      network_transient: '일시적 네트워크 오류',
+      provider_timeout: '제공사 응답 시간 초과',
+    }
+    for (const [failure, label] of Object.entries(expected) as [RuntimeAttemptFailure, string][]) {
+      expect(failedAttemptReasonLabel(failure)).toBe(label)
+    }
+  })
+})
+
+describe('runtime info clarity surfaces', () => {
+  it('renders structured runtime rows and standing tone on NowAccountStandings', () => {
+    const rt = makeRuntime({
+      is_local: true,
+      capabilities: { supports_image_input: true, supports_image_output: true },
+    })
+    const scope = makeScope([rt.id])
+    const lanes: RuntimeLaneSnapshot[] = [{ id: 'primary', declared: true, runtime_ids: [rt.id], order: 'fixed' }]
+    const enriched = enrichQuotaScopes({
+      scopes: [scope],
+      accountEmails: new Map(),
+      runtimes: [rt],
+      lanes,
+      assignments: [],
+      history: null,
+      nowUnix: NOW,
+    })
+    const view = render(html`
+      <${NowAccountStandings}
+        resolved=${{
+          kind: 'ready',
+          data: {
+            config_path: null,
+            default_route: 'primary',
+            spare_lane: null,
+            default_runtime: rt,
+            runtimes: [rt],
+            lanes,
+            exact_lanes: { state: 'read', lanes: [] },
+            assignments: [],
+          },
+        }}
+        accounts=${{ kind: 'ready', data: enriched }}
+        accountEmails=${new Map()}
+        nowUnix=${NOW}
+        canManageHost=${true}
+        onInspect=${vi.fn()}
+        onNavigate=${vi.fn()}
+      />
+    `)
+
+    const standingEl = view.getByTestId('qo-now-account-standing')
+    expect(standingEl.getAttribute('data-tone')).toBe('ok')
+
+    const accountEl = view.getByTestId('qo-now-account-scope-claude')
+    const row = accountEl.querySelector('li.rt-info-row')
+    expect(row).not.toBeNull()
+    expect(row?.textContent).toContain('claude-sonnet-4-6')
+    expect(row?.textContent).toContain('claude_sub.sonnet')
+    expect(row?.textContent).toContain('200k ctx · 출력 16k')
+    expect(row?.textContent).toContain('Vision')
+    expect(row?.textContent).toContain('Image Gen')
+    expect(row?.textContent).toContain('로컬')
+    expect(row?.querySelector('.rt-status-label')?.getAttribute('data-tone')).toBe('ok')
+  })
+
+  it('renders drawer runtime cards, credential badge, failed attempt reason, and impact chips', () => {
+    const rtMissing = makeRuntime({
+      id: 'quota.one',
+      model: 'gpt-5',
+      provider: 'OpenAI',
+      provider_id: 'openai',
+      credential_state: 'missing',
+      standing: standingOf('blocked', 'connection'),
+      failed_attempt: { noted_at: NOW - 90, failure: 'provider_timeout', recorded_by: 'driver' },
+    })
+    const rtConfigured = makeRuntime({
+      id: 'quota.two',
+      model: 'gpt-5-mini',
+      provider: 'OpenAI',
+      provider_id: 'openai',
+      credential_state: 'configured',
+      standing: standingOf('verified'),
+    })
+    const scope = makeScope([rtMissing.id, rtConfigured.id], {
+      standing: standingOf('deferred', 'window', NOW + 600),
+    })
+    const lanes: RuntimeLaneSnapshot[] = [{ id: 'coding', declared: true, runtime_ids: [rtMissing.id], order: 'fixed' }]
+    const assignments: RuntimeAssignment[] = [
+      { keeper: 'alpha-keeper', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'coding' } },
+    ]
+    const [enriched] = enrichQuotaScopes({
+      scopes: [scope],
+      accountEmails: new Map(),
+      runtimes: [rtMissing, rtConfigured],
+      lanes,
+      assignments,
+      history: null,
+      nowUnix: NOW,
+    })
+
+    const onInspect = vi.fn<(next: WorkspaceInspectPayload) => void>()
+    openAccountDrawer(enriched!, {
+      nowUnix: NOW,
+      canManageProviders: true,
+      adminLocked: false,
+      credentialsHref: '/settings',
+      onInspect,
+      onNavigate: vi.fn(),
+    })
+    expect(onInspect).toHaveBeenCalledTimes(1)
+    const renderDrawer = onInspect.mock.calls[0]![0].render
+    expect(renderDrawer).toBeTypeOf('function')
+    const view = render(renderDrawer!())
+
+    const standing = view.getByTestId('quota-detail-standing')
+    expect(standing.classList.contains('rt-status-label')).toBe(true)
+    expect(standing.getAttribute('data-tone')).toBe('warn')
+
+    const runtimesEl = view.getByTestId('quota-detail-runtimes')
+    expect(runtimesEl.textContent).toContain('quota.one')
+    expect(runtimesEl.textContent).toContain('quota.two')
+    expect(runtimesEl.textContent).toContain('키 없음')
+    expect(runtimesEl.textContent).not.toContain('설정됨')
+    expect(runtimesEl.textContent).toContain('제공사 응답 시간 초과')
+
+    expect(view.getByText('Open Config Key')).not.toBeNull()
+    expect(view.container.querySelectorAll('.rt-impact-group')).toHaveLength(3)
+    expect(view.container.querySelector('.rt-impact-chips .kb-chip')?.textContent).toContain('alpha-keeper')
+  })
+})

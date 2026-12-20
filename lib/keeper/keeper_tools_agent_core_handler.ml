@@ -162,21 +162,34 @@ let make_keeper_tool_handler
       | None -> keeper_turn_id ()
     in
     let handle_validation_error ~input (validation_result : Tool_result.result) =
-      let validation_result =
+      (* The handler owns the internal name, including the I/O visibility
+         policy it selects. A preparer may only have seen a public alias. *)
+      let validation_result : Tool_result.result =
         match validation_result with
-        | Tool_result.Failed
-            ({ Tool_result.metadata = None; _ } as failure) ->
-          (* The descriptor validator owns a typed failure before the runtime
-             handler starts. Agent Core's bridge carries failure metadata, so
-             mirror that already-typed object instead of degrading every
-             schema rejection to its prose message. *)
+        | Tool_result.Failed failure ->
+          let metadata =
+            match failure.metadata with
+            | Some _ as metadata -> metadata
+            | None -> Some (Tool_result.data validation_result)
+          in
+          Tool_result.Failed { failure with tool_name = name; metadata }
+        | Tool_result.Completed payload | Tool_result.Deferred payload ->
+          (* A preparation error cannot certify a completion or receipt. *)
           Tool_result.Failed
-            { failure with metadata = Some (Tool_result.data validation_result) }
-        | Tool_result.Failed { metadata = Some _; _ }
-        | Tool_result.Completed _
-        | Tool_result.Deferred _ ->
-          validation_result
+            { effect_disposition = Proven_pre_effect
+            ; class_ = Runtime_failure
+            ; message = "Input preparation returned an inconsistent rejection"
+            ; data_source = Message_as_data
+            ; tool_name = name
+            ; metadata = None
+            ; duration_ms = payload.duration_ms
+            }
       in
+      Option.iter
+        (fun invocation ->
+          let rejected = Keeper_tool_execution.of_tool_result validation_result in
+          Keeper_tool_call_log.set_disposition ~invocation ~disposition:rejected.disposition)
+        agent_core_invocation;
       Option.iter
         (fun observe ->
            observe

@@ -64,16 +64,32 @@ let test_wiki () =
       ; duration_ms = 12.75
       }
   in
-  let reject_input =
+  let reject_input ~name rejection =
     Keeper_tools_agent_core_handler.make_keeper_tool_handler ~principal:None
       ~capability_surface:(Masc_test_deps.keeper_capability_surface ())
-      ~name:tool ~input_schema:descriptor.input_schema ~config ~meta ~publication_recovery
+      ~name ~input_schema:descriptor.input_schema ~config ~meta ~publication_recovery
       ~ctx_snapshot:(Keeper_context_runtime.create ~eio:false ~system_prompt:"test")
-      ~prepare_input:(fun _ -> Error rejected)
+      ~prepare_input:(fun _ -> Error rejection)
       ~keeper_turn_id:(fun () -> None) ()
   in
   let before = Sse.current_id () in
-  let failure = reject_input (`Assoc []) in
+  let invocation =
+    Agent_core.Tool_contract.Invocation.create
+      ~tool_use_id:"reject" ~turn:1
+      ~completion:Agent_core.Tool_contract.Continue_after_success
+      ~schedule:
+        { planned_index = 0; batch_index = 0; batch_size = 1
+        ; execution_mode = Agent_core.Tool_contract.Concurrent
+        }
+  in
+  let failure =
+    reject_input ~name:tool rejected ~agent_core_invocation:invocation (`Assoc [])
+  in
+  check bool "validation failure class reaches this invocation" true
+    (Keeper_tool_call_log.consume_disposition ~invocation () =
+       Some (Tool_result.Failed Tool_result.Policy_rejection));
+  check bool "consumed once" true
+    (Option.is_none (Keeper_tool_call_log.consume_disposition ~invocation ()));
   check (float 0.) "producer sample" 12.75 (Tool_result.duration_ms failure);
   check int "no tool invocation" 0 !calls;
   check bool "validation observer" true (!decisions = [Dispatch_outcome.Handled, Some failure]);
@@ -134,7 +150,46 @@ let test_wiki () =
     (match !decisions with
       | [Dispatch_outcome.Handled, Some observed] -> observed == result
       | _ -> false);
-  check int "all four origins counted once" 4 (internal_calls ())
+  check int "each of four calls counted once" 4 (internal_calls ());
+  List.iter (fun board_tool ->
+    let name = Tool_name.Board_name.to_string board_tool in
+    let alias = "Board" in
+    let input = `Assoc ["content", `String "private-input"] in
+    let validation =
+      Tool_result.make_err ~tool_name:alias ~start_time:(Tool_timing.start ())
+        ~effect_disposition:Tool_result.Proven_pre_effect
+        ~class_:Tool_result.Policy_rejection "private-detail"
+    in
+    let inconsistent = Tool_result.make_ok ~tool_name:alias
+      ~start_time:(Tool_timing.start ()) ~data:input () in
+    List.iter (fun rejected ->
+      decisions := [];
+      let before = Sse.current_id () in
+      let result = reject_input ~name rejected input in
+      check bool "rejection stays a failure" true (Tool_result.is_failed result);
+      check string "handler's internal name" name (Tool_result.tool_name result);
+      check bool "one canonical rejection" true
+        (match !decisions with
+         | [Dispatch_outcome.Handled, Some observed] -> observed == result
+         | _ -> false);
+      let events = Sse.get_events_after_for_test before
+        |> List.filter_map (fun (delivery : Sse.delivery) ->
+          match delivery.payload with
+          | `Assoc fields when List.assoc_opt "type" fields = Some (`String "keeper_tool_call") ->
+            Some fields
+          | _ -> None)
+      in
+      match events with
+      | [fields] ->
+        check bool "Board visibility policy" true
+          (List.assoc_opt "tool_name" fields = Some (`String name)
+           && List.assoc_opt "tool_io_redacted" fields = Some (`Bool true));
+        List.iter (fun key ->
+          check bool "no I/O in Board event" false (List.mem_assoc key fields))
+          ["tool_args"; "tool_result"; "tool_args_preview"; "tool_output_preview"; "error_text"]
+      | _ -> fail "expected exactly one Board occurrence")
+      [validation; inconsistent])
+    Tool_name.Board_name.all
 ;;
 
 let () = run "keeper_wiki_dispatch" [

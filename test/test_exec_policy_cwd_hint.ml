@@ -563,6 +563,56 @@ let test_subst_child_redirect_is_jailed () =
             (parent_of (child_with "/etc/passwd")))))
 ;;
 
+let test_execute_shell_ir_extra_roots_allow_sibling_worktrees () =
+  with_temp_tree (fun keeper_root ->
+    let repo_dir = Filename.concat keeper_root "masc" in
+    let sibling_dir = Filename.concat keeper_root "wt-sibling" in
+    Unix.mkdir repo_dir 0o755;
+    Unix.mkdir sibling_dir 0o755;
+    let docker_target =
+      Masc_exec.Sandbox_target.docker
+        ~image:"masc-test:latest"
+        ~runner:dummy_runner
+        ()
+    in
+    let validate ?(extra_roots = []) ir =
+      Keeper_tooling.Execute_shell_ir.validate_paths
+        ~sandbox:docker_target
+        ~extra_roots
+        ~workdir:repo_dir
+        ir
+    in
+    (match
+       validate ~extra_roots:[ keeper_root ]
+         (stage ~bin_name:"git" ~workdir:repo_dir [ "worktree"; "add"; "../wt-sibling" ])
+     with
+     | Ok () -> ()
+     | Error msg ->
+       Alcotest.failf "sibling worktree under keeper_root must be allowed, got: %s" msg);
+    (match
+       validate
+         (stage ~bin_name:"cd" ~workdir:repo_dir [ "../wt-sibling" ])
+     with
+     | Error _ -> ()
+     | Ok () -> Alcotest.fail "without extra_roots, sibling worktree must stay rejected");
+    (match
+       validate ~extra_roots:[ keeper_root ]
+         (stage ~bin_name:"cd" ~workdir:repo_dir [ "../wt-sibling" ])
+     with
+     | Ok () -> ()
+     | Error msg ->
+       Alcotest.failf "cd into sibling worktree under keeper_root must be allowed, got: %s" msg);
+    (match
+       validate ~extra_roots:[ keeper_root ]
+         (stage ~bin_name:"cd" ~workdir:repo_dir [ "../.." ])
+     with
+     | Error msg ->
+       Alcotest.(check bool)
+         "escape above keeper_root stays blocked"
+         true
+         (String_util.contains_substring_ci msg outside_whitelist_prefix)
+     | Ok () -> Alcotest.fail "escape above keeper_root must stay rejected"))
+
 let () =
   Alcotest.run
     "exec_policy_cwd_hint"
@@ -624,6 +674,10 @@ let () =
             "execute_shell_ir ssh and micro_vm admit the keeper's own root"
             `Quick
             test_execute_shell_ir_admits_the_keepers_own_endpoint_root
+        ; Alcotest.test_case
+            "execute_shell_ir extra_roots allow sibling worktrees inside keeper root"
+            `Quick
+            test_execute_shell_ir_extra_roots_allow_sibling_worktrees
         ] )
     ]
 ;;

@@ -87,11 +87,14 @@ let absent_cause_note = function
 let load_artifact ~config ~(meta : Keeper_meta_contract.keeper_meta) handle =
   let raw = Store.to_string handle in
   match Attachment_store.parse_id_or_sha256 raw with
-  | Error _ ->
+  | Error reason ->
     Error
       (load_error
          (Keeper_blob_lookup_failure.Malformed_sha256, "invalid_artifact")
-         (Store.load_error_to_string (Store.Malformed_handle raw)))
+         (Printf.sprintf
+            "%s (%s)"
+            (Store.load_error_to_string (Store.Malformed_handle raw))
+            reason))
   | Ok sha256 ->
     let base_path = config.Workspace.base_path in
     (match

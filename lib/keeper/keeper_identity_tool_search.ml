@@ -303,8 +303,15 @@ let load ~held_schemas ~keeper_name ~agent_cell ~entries ~usage ~receipts ~invoc
         unknown
     in
     let callable = List.map describe found_held @ callable in
+    let unknown_message names =
+      Printf.sprintf
+        "not in the list: %s (outside this Keeper's bound toolset: may be an unsubscribed \
+         Lane Add-on, external MCP, or REST declaration, or an unknown name; check bound \
+         tools/subscriptions or ask the operator to attach it)"
+        (String.concat ", " names)
+    in
     match found, callable with
-    | [], [] -> refusal (Printf.sprintf "not in the list: %s" (String.concat ", " unknown))
+    | [], [] -> refusal (unknown_message unknown)
     | _ ->
       let loaded = match found with
         | [] -> Ok ([], [])
@@ -320,7 +327,7 @@ let load ~held_schemas ~keeper_name ~agent_cell ~entries ~usage ~receipts ~invoc
            in
            let missing = match unknown with
              | [] -> []
-             | _ -> ["not in the list: " ^ String.concat ", " unknown]
+             | _ -> [unknown_message unknown]
            in
            let content_blocks =
              match references with

@@ -30372,7 +30372,58 @@ let test_config_focus_mode_visibility_and_counts () =
   Alcotest.(check bool) "2nd Alt+m switches Settings back to Changed_and_active"
     true
     (Config_store.equal_focus_mode m_back.config.focus_mode
-       Config_store.Changed_and_active)
+       Config_store.Changed_and_active);
+  (* Staging/unstaging a lower-ranked field keeps selection on that field after re-sort *)
+  let k_bool =
+    {
+      (mk_f ~table:"keeper" ~key:"paused" ~provenance:Wire_config.Prov_keeper
+         ~value_state:Wire_config.Written_unshipped ())
+      with
+      kind = Wire_config.Field_bool;
+      value = Wire_config.Val_bool false;
+    }
+  in
+  let cfg_k_edit =
+    Config_store.empty
+    |> Config_store.set_target (Wire_config.Target_keeper "alpha")
+    |> Config_store.apply_schema ~observed_at:t0
+         {
+           target = Wire_config.Target_keeper "alpha";
+           keeper = Some "alpha";
+           file_exists = true;
+           file_sha256 = "sha-k-edit";
+           sections =
+             [
+               {
+                 id = "keepers_autonomy";
+                 category = Wire_config.Cat_keepers_companies;
+                 title = "Keeper";
+                 fields = [ k_unshipped; k_bool ];
+               };
+             ];
+         }
+  in
+  let cfg_k_sel1 = { cfg_k_edit with selected_field_index = 1 } in
+  let cfg_k_staged =
+    match Config_store.step_keeper_field ~delta:1 cfg_k_sel1 with
+    | Ok (c, true) -> c
+    | Ok (_, false) | Error _ -> Alcotest.fail "expected Field_bool stage"
+  in
+  Alcotest.(check int) "dirty promotion moves paused to index 0 and keeps cursor on it" 0
+    cfg_k_staged.selected_field_index;
+  Alcotest.(check (option string)) "cursor stays on keeper.paused after staging"
+    (Some "keeper.paused")
+    (Option.map (fun (f : Wire_config.schema_field) -> f.full_key)
+       (Config_store.keeper_selected_field cfg_k_staged));
+  let cfg_k_unstaged =
+    match Config_store.step_keeper_field ~delta:(-1) cfg_k_staged with
+    | Ok (c, true) -> c
+    | Ok (_, false) | Error _ -> Alcotest.fail "expected Field_bool unstage"
+  in
+  Alcotest.(check int) "dirty_count returns to 0 after toggling paused back" 0
+    (Config_store.dirty_count cfg_k_unstaged);
+  Alcotest.(check int) "cursor follows keeper.paused back to index 1" 1
+    cfg_k_unstaged.selected_field_index
 
 let () =
   Alcotest.run "masc_tui_store"

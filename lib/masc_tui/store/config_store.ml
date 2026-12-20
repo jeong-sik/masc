@@ -2046,15 +2046,44 @@ let step_field ~delta (f : Wire_config.schema_field) t =
     | Wire_config.Field_string_list ->
         Ok (t, false)
 
+let preserve_selected_field_in ~fields ~full_key next =
+  let rec find i = function
+    | [] -> None
+    | (f : Wire_config.schema_field) :: _ when String.equal f.full_key full_key ->
+        Some i
+    | _ :: rest -> find (i + 1) rest
+  in
+  match find 0 fields with
+  | None -> next
+  | Some idx ->
+      {
+        next with
+        selected_field_index = idx;
+        scroll_offset = Int.min next.scroll_offset idx;
+      }
+
 let step_selected_field ~delta t =
   match selected_field t with
   | None -> Error "No configuration field selected"
-  | Some f -> step_field ~delta f t
+  | Some f ->
+      Result.map
+        (fun (next, changed) ->
+          ( preserve_selected_field_in ~fields:(inspector_fields next)
+              ~full_key:f.full_key next
+          , changed ))
+        (step_field ~delta f t)
 
 let step_keeper_field ?lang ~delta t =
   match keeper_selected_field ?lang t with
   | None -> Error "No configuration field selected"
-  | Some f -> step_field ~delta f t
+  | Some f ->
+      Result.map
+        (fun (next, changed) ->
+          ( preserve_selected_field_in
+              ~fields:(keeper_visible_fields ?lang next)
+              ~full_key:f.full_key next
+          , changed ))
+        (step_field ~delta f t)
 
 let build_patch_request ~dry_run t =
   let ops =
@@ -2163,12 +2192,23 @@ let stage_remove_field (f : Wire_config.schema_field) t =
 let stage_remove_selected t =
   match selected_field t with
   | None -> Error "No configuration field selected"
-  | Some f -> stage_remove_field f t
+  | Some f ->
+      Result.map
+        (fun next ->
+          preserve_selected_field_in ~fields:(inspector_fields next)
+            ~full_key:f.full_key next)
+        (stage_remove_field f t)
 
 let stage_remove_keeper_selected ?lang t =
   match keeper_selected_field ?lang t with
   | None -> Error "No configuration field selected"
-  | Some f -> stage_remove_field f t
+  | Some f ->
+      Result.map
+        (fun next ->
+          preserve_selected_field_in
+            ~fields:(keeper_visible_fields ?lang next)
+            ~full_key:f.full_key next)
+        (stage_remove_field f t)
 
 let begin_edit_field ?(step_enum = true) (f : Wire_config.schema_field) t =
   if not f.writable then
@@ -2496,6 +2536,20 @@ let commit_edit_field t =
                 if op_matches_field_value op f.value then
                   unstage_patch ~full_key:f.full_key t
                 else stage_patch ~full_key:f.full_key op t
+              in
+              let staged_fields =
+                match selected_field t with
+                | Some cur when String.equal cur.full_key f.full_key ->
+                    inspector_fields staged
+                | Some _ | None -> (
+                    match keeper_selected_field t with
+                    | Some cur when String.equal cur.full_key f.full_key ->
+                        keeper_visible_fields staged
+                    | Some _ | None -> [])
+              in
+              let staged =
+                preserve_selected_field_in ~fields:staged_fields
+                  ~full_key:f.full_key staged
               in
               Ok
                 {

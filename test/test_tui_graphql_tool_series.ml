@@ -195,12 +195,13 @@ let test_filtered_tool_series_args_and_totals () =
   let query =
     "query Filtered($b: ToolSeriesWidth!, $h: Int, $o: Int, $t: String) { \
      toolSeries(bucket: $b, sinceHours: $h, utcOffsetMin: $o, toolName: $t) { \
-     generatedAt windowSince total { callCount failureCount \
+     generatedAt windowSince total { ...Usage } \
+     topByTime { name usage { ...Usage } } \
+     buckets { start callCount failureUnclassifiedCount totalMs p50Ms maxMs } } } \
+     fragment Usage on ToolSeriesStat { callCount failureCount \
      failureUnclassifiedCount deferredCount totalMs p50Ms p95Ms maxMs \
      failureClasses { dependencyUnavailable policyRejection runtimeFailure \
-     workflowRejection operatorCancelled } } topByTime { name usage { \
-     callCount totalMs } } buckets { start callCount failureUnclassifiedCount \
-     totalMs p50Ms maxMs } } }"
+     workflowRejection operatorCancelled } }"
   in
   let resp =
     Graphql_api.handle_query ~config
@@ -239,7 +240,30 @@ let test_filtered_tool_series_args_and_totals () =
     (total |> member "totalMs" |> to_float);
   let top = data |> member "topByTime" |> to_list in
   Alcotest.(check (list string)) "topByTime names" [ "tool_execute" ]
-    (List.map (fun row -> row |> member "name" |> to_string) top)
+    (List.map (fun row -> row |> member "name" |> to_string) top);
+  (match top with
+   | [ row ] ->
+       Alcotest.(check bool) "single tool's usage accounts for the whole window"
+         true (Yojson.Safe.equal total (row |> member "usage"))
+   | _ -> Alcotest.fail "expected just the filtered tool");
+  let buckets = data |> member "buckets" |> to_list in
+  List.iter2
+    (fun (expected : Series.bucket) actual ->
+      let s = expected.summary in
+      Alcotest.(check (float 0.0)) "bucket start" expected.start
+        (actual |> member "start" |> to_float);
+      Alcotest.(check int) "bucket callCount" s.call_count
+        (actual |> member "callCount" |> to_int);
+      Alcotest.(check int) "bucket unclassified" s.failure_unclassified_count
+        (actual |> member "failureUnclassifiedCount" |> to_int);
+      Alcotest.(check (float 0.0)) "bucket totalMs" s.total_ms
+        (actual |> member "totalMs" |> to_float);
+      List.iter
+        (fun (field, value) ->
+          Alcotest.(check (option (float 0.0))) field value
+            (actual |> member field |> to_float_option))
+        [ "p50Ms", s.p50_ms; "maxMs", s.max_ms ])
+    series.buckets buckets
 
 let answer ~buckets =
   Yojson.Safe.from_string

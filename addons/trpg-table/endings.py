@@ -51,7 +51,10 @@ class Broken:
     cause: Cause
 
 
-Ending = GoalMet | GoalMissed | PartyDown | StoppedByOperator | Broken
+# A round can choose exactly these endings. The table carries the chosen
+# value unchanged through narration, log validation and scoring.
+RoundEnding = GoalMet | GoalMissed | PartyDown
+Ending = RoundEnding | StoppedByOperator | Broken
 # The ends a campaign being played may take on a write of no other line: the operator's end, and
 # each broken one. Once the end is decided, each of them ends the campaign that way.
 ESCAPES: tuple[Ending, ...] = (StoppedByOperator(), *(Broken(cause) for cause in Cause))
@@ -91,6 +94,10 @@ def name_of(ending: Ending) -> Name:
             return Name.BROKEN
         case _:
             assert_never(ending)
+
+
+def decision_name(decision: RoundEnding | None) -> str | None:
+    return None if decision is None else name_of(decision).value
 
 
 def ending_to_json(ending: Ending) -> dict[str, object]:
@@ -142,3 +149,13 @@ def said(ending: Ending) -> str:
     cause."""
     return f"broken ({ending.cause.value})" if isinstance(ending, Broken) \
         else name_of(ending).value.replace("_", " ")
+
+
+def ending_problem(decision: RoundEnding | None, ending: Ending) -> str | None:
+    """Only the selected ending may close a decided campaign.
+    Stops and broken sessions can close one before the tracks decide."""
+    if decision is not None:
+        return None if ending == decision else f"was decided as {said(decision)}, not {said(ending)}"
+    if isinstance(ending, RoundEnding):
+        return f"ends as {said(ending)} only once the tracks or the party decide it"
+    return None

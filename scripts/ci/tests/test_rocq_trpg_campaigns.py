@@ -12,6 +12,7 @@ ending and a cause take in the log are the words the driver reads, so a name
 that drifts from the model fails here too. Without ocamlopt the test fails and never skips: a skipped run would
 read as a comparison that passed."""
 
+from itertools import product
 from pathlib import Path
 import shutil
 import subprocess
@@ -31,7 +32,9 @@ sys.path[:0] = [str(PACKAGE), str(PACKAGE.parent)]
 try:
     import campaigns
     import endings
+    import rounds
     import rules
+    import rulesets
 finally:
     del sys.path[:2]
 
@@ -99,10 +102,15 @@ class TrpgCampaignsComparisonTest(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temp.cleanup)
         build = Path(temp.name)
-        for name in ("trpg_campaigns_laws.mli", "trpg_campaigns_laws.ml", "campaigns_driver.ml"):
-            shutil.copyfile(SUITE / name, build / name)
-        subprocess.run([compiler, *FLAGS, "trpg_campaigns_laws.mli", "trpg_campaigns_laws.ml", "campaigns_driver.ml",
-                        "-o", "driver"], cwd=build, check=True, capture_output=True)
+        sources = []
+        for suite in (ROOT / "proofs/trpg_rules", SUITE):
+            for suffix in ("mli", "ml"):
+                name = f"{suite.name}_laws.{suffix}"
+                shutil.copyfile(suite / name, build / name)
+                sources.append(name)
+        shutil.copyfile(SUITE / "campaigns_driver.ml", build / "campaigns_driver.ml")
+        subprocess.run([compiler, *FLAGS, *sources, "campaigns_driver.ml", "-o", "driver"],
+                       cwd=build, check=True, capture_output=True)
         cls.driver = build / "driver"
 
     def ask(self, questions):
@@ -151,6 +159,37 @@ class TrpgCampaignsComparisonTest(unittest.TestCase):
         answers = self.ask(asked)
         self.assertEqual(answers, expected)
         self.assertEqual({answer.rsplit(" ", 1)[1] for answer in answers}, {"true", "false"})
+
+    def test_closed_round_selects_the_same_ending_and_points(self):
+        asked, expected = [], []
+        reached = set()
+        # Exercise distinct track lengths even when the shipped table
+        # crosses both at the same value. A swapped limit must be visible.
+        lopsided = rulesets.ruleset_to_json(rulesets.DEFAULT)
+        lopsided["tracks"] = {"goal": 6, "danger": 4, "idle": 2}
+        for rs in (*rulesets.RULESETS.values(), rulesets.ruleset_of("lopsided", lopsided)):
+            tracks, points = rs.tracks, rs.points
+            for n, standing, rolls, goal, danger in product(
+                    NUMBERS, lists(2), lists(2),
+                    (tracks.goal - 1, tracks.goal, tracks.goal + 1),
+                    (tracks.danger - 1, tracks.danger, tracks.danger + 1)):
+                question = line("R", str(n), str(tracks.goal), str(tracks.danger), str(goal), str(danger),
+                                ";", str(points.goal), str(points.success), str(points.survivor),
+                                ";", *flags(rolls), ";", *flags(standing))
+                ending = rounds.decided(tracks, standing, goal, danger)
+                reached.add(ending)
+                for candidate in ENDINGS:
+                    allowed = candidate == ending if ending is not None else not isinstance(candidate, endings.RoundEnding)
+                    self.assertEqual(endings.ending_problem(ending, candidate) is None, allowed)
+                request = campaigns.Finish(ending) if ending is not None else campaigns.Play()
+                after = campaigns.transition(campaigns.Playing(n), request)
+                answer = state_words(after)
+                if isinstance(after, campaigns.Over):
+                    answer.append(str(campaigns.score(points, rolls, standing, after.ending)))
+                asked.append(question)
+                expected.append(line(question, "->", *answer))
+        self.assertEqual(reached, {None, endings.GoalMet(), endings.GoalMissed(), endings.PartyDown()})
+        self.assertEqual(self.ask(asked), expected)
 
     def test_every_tally_scores_as_the_proved_points(self):
         asked, expected = [], []

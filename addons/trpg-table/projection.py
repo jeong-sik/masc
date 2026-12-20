@@ -12,7 +12,7 @@ import json
 import sys
 
 from designs import Designs
-from endings import ending_to_json
+from endings import decision_name, ending_to_json
 from events import Chose, HeldBack
 from exports import option_of, proposal_of
 from table import Declaration, Table
@@ -71,7 +71,7 @@ def rows(table: Table | None) -> list[dict[str, object]]:
                                           "goal_track": table.goal_track, "goal_length": table.ruleset.tracks.goal,
                                           "danger_track": table.danger_track,
                                           "danger_length": table.ruleset.tracks.danger,
-                                          "decided": None if table.decided is None else table.decided.value,
+                                          "decided": decision_name(table.decided),
                                           "waiting_for": list(table.waiting_for()),
                                           "scenes": len(table.scenes), "declarations": len(table.declarations)})]
     for scene in table.scenes:

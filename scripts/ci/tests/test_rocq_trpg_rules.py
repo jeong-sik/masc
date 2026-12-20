@@ -51,6 +51,7 @@ REFUSED_FOR = {
 
 sys.path[:0] = [str(PACKAGE), str(PACKAGE.parent)]
 try:
+    import endings
     import records
     import rounds
     import rules
@@ -213,7 +214,7 @@ def round_questions(ruleset):
                 for danger in (ruleset.tracks.danger - 1, ruleset.tracks.danger):
                     words = ["D", count, *(int(stands) for stands in standing), goal, danger]
                     decision = rounds.decided(ruleset.tracks, standing, goal, danger)
-                    yield line(*words), line(*words, "none" if decision is None else decision.value)
+                    yield line(*words), line(*words, "none" if decision is None else endings.name_of(decision).value)
 
 
 def played(ruleset):

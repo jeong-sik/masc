@@ -15,6 +15,7 @@ from typing import Callable, cast
 
 from records import InvalidResult, LogError
 
+from endings import decision_name
 from events import Chose, HeldBack, Option
 from rules import Character, Ruleset
 from scenes import BOUNDS, schema_of
@@ -143,7 +144,7 @@ def payload(table: Table, history: int) -> dict[str, object]:
             "last_scene": None if last is None else _scene(last),
             "declarations": [_declaration(table, d) for d in table.declarations if d.round_no == target - 1],
             "result": None if counted is None else _result(counted),
-            "ending": None if table.decided is None else table.decided.value,
+            "ending": decision_name(table.decided),
             "refused": None if stall is None else stall.reason,
             "operator_words": None if stall is None else stall.words}
 

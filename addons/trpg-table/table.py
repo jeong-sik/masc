@@ -11,12 +11,11 @@ from typing import Protocol, Sequence, assert_never, cast
 from records import Log as AppendOnlyLog
 from records import LogError
 
-from endings import Ending, GoalMet, GoalMissed, PartyDown, Then, said
+from endings import Ending, RoundEnding, Then, ending_problem, said
 from designs import ProposalId
 from events import (CampaignOpened, Chose, DecisionAnswered, DecisionAsked, DecisionWritten, Declared, DesignApplied,
                     Ended, Epilogue, Event, HeldBack, NarrationRefused, NarrationRequested, OperatorAnswered, OperatorAsked, Option,
                     RoundClosed, SceneNarrated, SeatJoined, Step, Taken, ThenSet, step_of_json, step_to_json)
-from rounds import Decision as Decided
 from rounds import Offer, Rolled, danger_rise, decided, fair, finder, goal_rise, hp_after, wounds
 from rounds import HeldBack as Held
 from rounds import Taken as Counted
@@ -145,7 +144,7 @@ class Table:
     danger_track: int
     settled: int
     results: tuple[Result, ...]
-    decided: Decided | None
+    decided: RoundEnding | None
     told: Told | None
     # The proposal the campaign opened from, if it opened from one.
     design: ProposalId | None
@@ -281,32 +280,6 @@ def step(table: Table, event: Event) -> Table:
                            resolving=False, at=event.at)
         case _:
             assert_never(event)
-
-
-def ending_of(decision: Decided) -> Ending:
-    match decision:
-        case Decided.GOAL_MET:
-            return GoalMet()
-        case Decided.GOAL_MISSED:
-            return GoalMissed()
-        case Decided.PARTY_DOWN:
-            return PartyDown()
-        case _:
-            assert_never(decision)
-
-
-def ending_problem(decision: Decided | None, ending: Ending) -> str | None:
-    """Why [ending] cannot end a campaign whose tracks decided [decision], or
-    None when it can. A decided end is the only end; an end only the tracks
-    or the party decide is never written otherwise."""
-    if decision is not None:
-        decided_ending = ending_of(decision)
-        return None if ending == decided_ending else f"was decided as {said(decided_ending)}, not {said(ending)}"
-    match ending:
-        case GoalMet() | GoalMissed() | PartyDown():
-            return f"ends as {said(ending)} only once the tracks or the party decide it"
-        case _:
-            return None
 
 
 def scene_problem(ruleset: Ruleset, options: tuple[Option, ...]) -> str | None:

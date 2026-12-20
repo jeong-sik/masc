@@ -17,6 +17,7 @@ import type {
   GatewayState,
 } from '../../api/schemas/gate-connectors'
 import type { GateConnectorNameMapping } from '../../api/schemas/gate-connector-names'
+import { ChannelConnectionPill } from '../../components/common/channel-connection'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { apiMutate } from '../../core/transport'
@@ -487,6 +488,8 @@ export function DiscordConnectorSection({
   const credentialSource = row.credential_source
   const tokenPresent = botTokenPresent(row)
   const credentialBadge = discordCredentialBadgeOf(row)
+  const showAvailability = gateway != null && !discordDisabled && configInvalidReason === null
+    && (row.status === 'unavailable' || row.status === 'stale')
   const gatewayBadge = gatewayBadgeOf(
     discordDisabled,
     configInvalidReason,
@@ -839,8 +842,9 @@ export function DiscordConnectorSection({
         <div className="conn-block-title">
           <div className="kp-pill-row">
             <h3>1. Discord 연결 상태</h3>
+            ${showAvailability && html`<${ChannelConnectionPill} state=${row.status} />`}
             <span className="kp-pill" data-tone=${gatewayBadge.tone} data-testid="discord-gateway-pill">
-              ${gatewayBadge.label}
+              ${showAvailability ? '게이트웨이 ' : ''}${gatewayBadge.label}
             </span>
             <span className="kp-pill" data-tone=${credentialBadge.tone} data-testid="discord-credential-pill">
               ${credentialBadge.label}

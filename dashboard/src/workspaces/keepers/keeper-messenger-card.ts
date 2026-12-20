@@ -92,7 +92,7 @@ export function KeeperMessengerCard({ keeperName, routeSection }: KeeperMessenge
           if (hasAttention) {
             return html`<span className="kp-pill" data-tone="warn">확인 필요 · 등록 ${channels.length}</span>`
           }
-          return html`<span className="kp-pill">꺼짐 · 등록 ${channels.length}</span>`
+          return html`<span className="kp-pill">오프라인 · 등록 ${channels.length}</span>`
         }
         if (unreadConnectors.length > 0) {
           return html`<span className="kp-pill" data-tone="warn">확인 필요</span>`

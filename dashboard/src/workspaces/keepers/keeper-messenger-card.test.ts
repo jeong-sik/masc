@@ -123,7 +123,7 @@ describe('KeeperMessengerCard', () => {
       .toBe('#/settings/connectors?connector=telegram&keeper=sangsu')
 
     const imessageRow = within(card).getByRole('group', { name: 'iMessage' })
-    expect(within(imessageRow).getByText('꺼짐').getAttribute('data-tone')).toBeNull()
+    expect(within(imessageRow).getByText('오프라인').getAttribute('data-tone')).toBeNull()
     expect(imessageRow.textContent).toContain('채널 1곳')
     expect(within(imessageRow).getByRole('link', { name: '관리 →' }).getAttribute('href'))
       .toBe('#/settings/connectors?connector=imessage&keeper=sangsu')
@@ -161,7 +161,7 @@ describe('KeeperMessengerCard', () => {
     const offlineView = render(html`<${KeeperMessengerCard} keeperName="sangsu" />`)
     const offlineCard = offlineView.getByRole('region', { name: '메신저 연결 (채팅방 대화용)' })
     await waitFor(() => {
-      expect(within(offlineCard).getByText('꺼짐 · 등록 1').getAttribute('data-tone')).toBeNull()
+      expect(within(offlineCard).getByText('오프라인 · 등록 1').getAttribute('data-tone')).toBeNull()
     })
   })
 

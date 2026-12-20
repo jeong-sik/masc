@@ -65,6 +65,15 @@
   (names clone_file_stubs directory_exchange_stubs owned_directory_read_stubs owned_tree_cleanup_stubs retention_directory_stubs stage_flock_stubs)))
 
 (library
+ (name fresh_file_write)
+ (package masc)
+ (modules fresh_file_write)
+ (libraries fs_compat_internal unix)
+ (foreign_stubs
+  (language c)
+  (names fresh_file_write_stubs)))
+
+(library
  (name fs_compat)
  (public_name masc.fs_compat)
  (modules

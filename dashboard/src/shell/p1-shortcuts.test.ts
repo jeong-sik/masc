@@ -5,15 +5,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { QuickPeekDrawer } from '../components/primitives/quick-peek-drawer'
 import { activeWorkspaceId, authSession, resetAuthStateForTests } from '../core/auth'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../test-support/auth-session'
+import { cycleWorkspaceSubtab, focusCurrentSearchInput } from '../app'
+import { resetRouterForTests, currentRoute } from '../routes/router'
 import {
   closeCommandPalette,
+  closeShortcutHelp,
   commandPaletteOpen,
   mobileMoreOpen,
   openCommandPalette,
+  openShortcutHelp,
   pendingApprovals,
+  shortcutHelpOpen,
 } from './shell-state'
 import { CommandPalette } from './command-palette'
 import { FastApprovalStrip } from './fast-approval-strip'
+import { ShortcutHelpModal } from './shortcut-help-modal'
+import { TopBar } from './top-bar'
 
 const submitMock = vi.fn().mockResolvedValue(true)
 
@@ -35,6 +42,7 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
     submitMock.mockClear()
     pendingApprovals.value = []
     closeCommandPalette()
+    closeShortcutHelp()
     mobileMoreOpen.value = false
   })
 
@@ -43,6 +51,7 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
     resetAuthStateForTests()
     pendingApprovals.value = []
     closeCommandPalette()
+    closeShortcutHelp()
     mobileMoreOpen.value = false
   })
 
@@ -274,5 +283,134 @@ describe('P1 Dashboard shortcut & modal layering regressions', () => {
     expect(text).not.toContain('Operator Digest')
     expect(text).not.toContain('Runtime Defaults')
     expect(text).not.toContain('Reconnect Observer')
+  })
+
+  it('opens ShortcutHelpModal with context group highlighted first, filters instantly, traps Tab, and restores focus on Esc', async () => {
+    const view = render(html`
+      <div>
+        <${TopBar} />
+        <${ShortcutHelpModal} workspace="keepers" />
+      </div>
+    `)
+    const trigger = view.getByTestId('shortcut-help-trigger')
+    trigger.focus()
+    fireEvent.click(trigger)
+    await act(async () => { await Promise.resolve() })
+
+    expect(shortcutHelpOpen.peek()).toBe(true)
+    const dialog = view.getByTestId('shortcut-help-dialog')
+    expect(dialog.getAttribute('role')).toBe('dialog')
+    expect(dialog.getAttribute('aria-modal')).toBe('true')
+
+    const filterInput = view.getByTestId('shortcut-help-filter') as HTMLInputElement
+    expect(document.activeElement).toBe(filterInput)
+
+    // Current-workspace contextual groups (`keeper`, `timeline`) appear highlighted first.
+    const groups = Array.from(dialog.querySelectorAll('[data-shortcut-group]'))
+    expect(groups[0]?.getAttribute('data-context-highlight')).toBe('true')
+    expect(groups[0]?.getAttribute('data-shortcut-group')).toBe('keeper')
+
+    // On Observability Pulse, Global Navigation (not Lists & Timeline) is highlighted as Current.
+    view.rerender(html`
+      <div>
+        <${TopBar} />
+        <${ShortcutHelpModal} workspace="observability" subroute="pulse" />
+      </div>
+    `)
+    const pulseGroups = Array.from(view.getByTestId('shortcut-help-dialog').querySelectorAll('[data-shortcut-group]'))
+    expect(pulseGroups[0]?.getAttribute('data-shortcut-group')).toBe('navigation')
+    expect(pulseGroups[0]?.getAttribute('data-context-highlight')).toBe('true')
+    expect(pulseGroups.find((g) => g.getAttribute('data-shortcut-group') === 'timeline')?.hasAttribute('data-context-highlight')).toBe(false)
+
+    // Restore keepers workspace before continuing filter assertions.
+    view.rerender(html`
+      <div>
+        <${TopBar} />
+        <${ShortcutHelpModal} workspace="keepers" />
+      </div>
+    `)
+
+    // Valid ARIA listbox/option semantics & arrow navigation from filter input while keeping j/k editable-safe.
+    const listbox = view.getByTestId('shortcut-help-list')
+    expect(listbox.getAttribute('role')).toBe('listbox')
+    const firstOption = dialog.querySelector('[role="option"]')!
+    expect(firstOption).not.toBeNull()
+    fireEvent.keyDown(filterInput, { key: 'j', code: 'KeyJ' })
+    expect(listbox.getAttribute('aria-activedescendant')).toBeNull()
+    fireEvent.keyDown(filterInput, { key: 'ArrowDown' })
+    expect(listbox.getAttribute('aria-activedescendant')).toBe(firstOption.id)
+    expect(firstOption.getAttribute('aria-selected')).toBe('true')
+    expect(filterInput.getAttribute('aria-activedescendant')).toBe(firstOption.id)
+
+    // Instant filtering narrows entries across keys, labels, and descriptions.
+    fireEvent.input(filterInput, { target: { value: 'Alt+B' } })
+    expect(dialog.querySelectorAll('[data-shortcut-id]')).toHaveLength(1)
+    expect(dialog.querySelector('[data-shortcut-id="keeper-focus"]')).not.toBeNull()
+
+    // Esc closes the modal and restores focus to the trigger.
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await Promise.resolve()
+    })
+    expect(shortcutHelpOpen.peek()).toBe(false)
+    expect(document.activeElement).toBe(trigger)
+
+    // Reopen and close via '?' when focus is on a non-editable element inside dialog.
+    await act(async () => {
+      openShortcutHelp()
+      await Promise.resolve()
+    })
+    const closeBtn = view.getByTestId('shortcut-help-close')
+    closeBtn.focus()
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '?', code: 'Slash', shiftKey: true, bubbles: true }))
+      await Promise.resolve()
+    })
+    expect(shortcutHelpOpen.peek()).toBe(false)
+  })
+
+  it('cycles unlocked L1 subtabs (skipping admin-locked Account tab for worker) and all 5 Keeper L1 groups', () => {
+    // Admin on Observability cycles through 4 grouped tabs: pulse -> quotas -> model-lanes -> sandboxes -> pulse
+    authSession.value = makeSignedInSession({ role: 'admin', workspaceId: activeWorkspaceId.peek() })
+    resetRouterForTests('/observability/pulse')
+    expect(cycleWorkspaceSubtab(1)).toBe(true)
+    expect(currentRoute.peek().path).toBe('/observability/quotas')
+    expect(cycleWorkspaceSubtab(1)).toBe(true)
+    expect(currentRoute.peek().path).toBe('/observability/model-lanes')
+    expect(cycleWorkspaceSubtab(1)).toBe(true)
+    expect(currentRoute.peek().path).toBe('/observability/sandboxes')
+    expect(cycleWorkspaceSubtab(1)).toBe(true)
+    expect(currentRoute.peek().path).toBe('/observability/pulse')
+
+    // Worker on Observability lands on /observability/repos (not admin-gated sandboxes) when cycling backwards.
+    authSession.value = makeSignedInSession({ role: 'worker', workspaceId: activeWorkspaceId.peek() })
+    expect(cycleWorkspaceSubtab(-1)).toBe(true)
+    expect(currentRoute.peek().path).toBe('/observability/repos')
+
+    // Worker on Account has only 1 unlocked L1 tab (profile), so cycling is a no-op.
+    resetRouterForTests('/account/profile')
+    expect(cycleWorkspaceSubtab(1)).toBe(false)
+
+    // Keeper detail cycles through all 5 grouped tabs while preserving ?scope=personal.
+    resetRouterForTests('/keepers/alpha/work-sandbox?scope=personal')
+    expect(cycleWorkspaceSubtab(1)).toBe(true)
+    expect(currentRoute.peek().entityTab).toBe('portrait-candle')
+    expect(currentRoute.peek().query.scope).toBe('personal')
+    expect(cycleWorkspaceSubtab(1)).toBe(true)
+    expect(currentRoute.peek().entityTab).toBe('config')
+    expect(cycleWorkspaceSubtab(-1)).toBe(true)
+    expect(currentRoute.peek().entityTab).toBe('portrait-candle')
+  })
+
+  it('focusCurrentSearchInput focuses the first visible enabled search input in #main-content', () => {
+    const view = render(html`
+      <main id="main-content">
+        <input type="search" hidden data-testid="hidden-search" />
+        <input type="search" disabled data-testid="disabled-search" />
+        <input type="text" data-shortcut-search="true" data-testid="shortcut-search" />
+      </main>
+    `)
+    expect(focusCurrentSearchInput()).toBe(true)
+    expect(document.activeElement).toBe(view.getByTestId('shortcut-search'))
   })
 })

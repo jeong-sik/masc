@@ -39,17 +39,21 @@ import { startObserverStream, stopObserverStream } from './core/observer'
 import { serverBoot } from './core/server-boot'
 import { startServerBootWatch } from './core/server-boot-watch'
 import { releaseAllViewStreams } from './core/view-stream-slot'
-import { isEditableTarget, isImeComposing } from './lib/keyboard'
+import { isEditableTarget, isImeComposing, isNonEditableKeyCode } from './lib/keyboard'
 import {
+  KEEPER_NAV_GROUPS,
   KEEPER_TIMELINE,
   TRUNK_NAV,
+  WORKSPACE_NAV_BY_ID,
   currentRoute,
   evaluateRouteAccess,
   initAPlusRouter,
   isKeeperDetail,
   isKeeperTimeline,
   isRouteLockedForSession,
+  isSubtabActive,
   navigate,
+  resolveSubtabTargetPath,
   routeAddress,
   type ResolvedRoute,
   type RouteGuardDecision,
@@ -80,14 +84,17 @@ import {
   refreshPendingHitl,
   resumeShellToastTimer,
   shellToasts,
+  shortcutHelpMounted,
+  shortcutHelpOpen,
   toggleCommandPalette,
   toggleIncidentsOverlay,
   toggleQueueContextOverlay,
   toggleRail,
+  toggleShortcutHelp,
 } from './shell/shell-state'
 
 import { DocumentPageViewerHost } from './workspaces/knowledge/document-page-viewer-state'
-import { ROUTE } from './routes/paths'
+import { ROUTE, keeperPath } from './routes/paths'
 
 const LazyFastApprovalStrip = lazy(async () => ({
   default: (await import('./shell/fast-approval-strip')).FastApprovalStrip,
@@ -95,6 +102,10 @@ const LazyFastApprovalStrip = lazy(async () => ({
 
 const LazyCommandPalette = lazy(async () => ({
   default: (await import('./shell/command-palette')).CommandPalette,
+}))
+
+const LazyShortcutHelpModal = lazy(async () => ({
+  default: (await import('./shell/shortcut-help-modal')).ShortcutHelpModal,
 }))
 
 const LazyQuickPeekDrawer = lazy(async () => ({
@@ -130,6 +141,54 @@ export function shouldBootstrapCommandPaletteShortcut(
   if (event.altKey || event.shiftKey) return false
   if (event.key.toLowerCase() !== 'k') return false
   return (event.metaKey && !event.ctrlKey) || (event.ctrlKey && !event.metaKey)
+}
+
+/**
+ * Cycles unlocked L1 subtabs of the active workspace (or the 5 grouped Keeper L1
+ * tabs when viewing `/keepers/:name/*`). Returns `true` when navigation fired.
+ */
+export function cycleWorkspaceSubtab(direction: -1 | 1): boolean {
+  const route = currentRoute.peek()
+  const session = authSession.peek()
+
+  if (isKeeperDetail(route) && route.entityId) {
+    const idx = KEEPER_NAV_GROUPS.findIndex((group) => group.tabs.some((tab) => tab === route.entityTab))
+    if (idx < 0) return false
+    const nextIdx = (idx + direction + KEEPER_NAV_GROUPS.length) % KEEPER_NAV_GROUPS.length
+    const nextGroup = KEEPER_NAV_GROUPS[nextIdx]!
+    const target = route.query.scope === 'personal'
+      ? routeAddress({ path: keeperPath(route.entityId, nextGroup.defaultTab), query: { scope: 'personal' } })
+      : keeperPath(route.entityId, nextGroup.defaultTab)
+    navigate(target)
+    return true
+  }
+
+  const navDef = WORKSPACE_NAV_BY_ID[route.workspace]
+  const unlocked = navDef.subtabs.filter((tab) => !isRouteLockedForSession(tab.access, session))
+  if (unlocked.length <= 1) return false
+  const idx = unlocked.findIndex((tab) => isSubtabActive(tab, route.subroute))
+  const start = idx >= 0 ? idx : 0
+  const nextIdx = (start + direction + unlocked.length) % unlocked.length
+  const nextTab = unlocked[nextIdx]
+  if (!nextTab) return false
+  navigate(resolveSubtabTargetPath(route.workspace, nextTab, session))
+  return true
+}
+
+/** Focuses the first visible enabled search input in `#main-content`. */
+export function focusCurrentSearchInput(): boolean {
+  if (typeof document === 'undefined') return false
+  const candidates = document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+    '[data-shortcut-search="true"], #main-content input[type="search"]',
+  )
+  for (const el of candidates) {
+    if (el.disabled || el.hidden || el.getAttribute('aria-hidden') === 'true') continue
+    if (el.closest('[hidden]') !== null) continue
+    el.focus()
+    if (typeof el.select === 'function') el.select()
+    return true
+  }
+  return false
 }
 
 interface BoundaryProps {
@@ -635,6 +694,7 @@ export function App(): ReactElement {
   // Keeper's own bar (with its way back) replaces the top bar and the tabs.
   const dive = mobile && isKeeperDetail(route)
   const paletteMounted = commandPaletteMounted.value
+  const helpMounted = shortcutHelpMounted.value
   const [windowFocused, setWindowFocused] = useState<boolean>(readWindowFocused)
 
   useEffect(() => {
@@ -725,7 +785,34 @@ export function App(): ReactElement {
       if (mod || event.altKey || event.ctrlKey || event.metaKey) return
       if (isEditableTarget(event.target)) return
       if (commandPaletteOpen.peek()) return
+
+      const isHelpKey = event.key === '?' || (event.code === 'Slash' && event.shiftKey)
+      if (isHelpKey) {
+        if (shortcutHelpOpen.peek()) {
+          event.preventDefault()
+          toggleShortcutHelp()
+          return
+        }
+        if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"]')) return
+        event.preventDefault()
+        toggleShortcutHelp()
+        return
+      }
+
       if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"]')) return
+
+      if (!event.shiftKey && (event.key === '[' || isNonEditableKeyCode(event, 'BracketLeft'))) {
+        if (cycleWorkspaceSubtab(-1)) event.preventDefault()
+        return
+      }
+      if (!event.shiftKey && (event.key === ']' || isNonEditableKeyCode(event, 'BracketRight'))) {
+        if (cycleWorkspaceSubtab(1)) event.preventDefault()
+        return
+      }
+      if (!event.shiftKey && (event.key === '/' || isNonEditableKeyCode(event, 'Slash'))) {
+        if (focusCurrentSearchInput()) event.preventDefault()
+        return
+      }
 
       if (!event.shiftKey && lower === 'b' && !isMobileViewport.peek()) {
         event.preventDefault()
@@ -798,6 +885,11 @@ export function App(): ReactElement {
         ${paletteMounted && html`
           <${Suspense} fallback=${null}>
             <${LazyCommandPalette} />
+          <//>
+        `}
+        ${helpMounted && html`
+          <${Suspense} fallback=${null}>
+            <${LazyShortcutHelpModal} workspace=${route.workspace} subroute=${route.subroute} />
           <//>
         `}
       </div>

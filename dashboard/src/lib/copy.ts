@@ -169,6 +169,7 @@ export const NAV_ACCESS_COPY = Object.freeze({
   observabilitySection: { ko: '관측 섹션', en: 'Observability section' },
   keeperList: { ko: 'Keeper 목록', en: 'Keeper list' },
   connectorTimeline: { ko: '커넥터 타임라인', en: 'Connector Timeline' },
+  shortcutHelp: { ko: '단축키 도움말', en: 'Keyboard shortcuts help' },
 } as const satisfies Record<string, BilingualCopy>)
 
 export const SETTINGS_CATEGORY_COPY = Object.freeze({

@@ -7,7 +7,7 @@
 
 import { html } from '../lib/html'
 import { connectorSetupPath, connectorTimelineTarget, HOST_STORAGE_PATH, patchbayPath, patchbayTriggersPath, ROUTE } from '../routes/paths'
-import { SETTINGS_CATEGORY_COPY, resolveCopy, type SettingsCategoryKey } from '../lib/copy'
+import { NAV_ACCESS_COPY, SETTINGS_CATEGORY_COPY, currentUiLang, resolveCopy, type SettingsCategoryKey } from '../lib/copy'
 import { isDismissEscape, isImeComposing, isUnmodifiedKeyDown } from '../lib/keyboard'
 import {
   type ReactElement,
@@ -65,6 +65,7 @@ import {
   toggleIncidentsOverlay,
   toggleQueueContextOverlay,
   toggleRail,
+  toggleShortcutHelp,
   toggleThemeMode,
 } from './shell-state'
 
@@ -367,6 +368,15 @@ export function buildPaletteCommands(session: AuthSession, mobile = false): read
       group: 'Action',
       shortcut: 'B',
       run: () => toggleRail(),
+    })
+    cmds.push({
+      id: 'action:shortcut-help',
+      label: resolveCopy(NAV_ACCESS_COPY.shortcutHelp, currentUiLang()),
+      category: 'Action',
+      keywords: ['shortcut', 'shortcuts', 'help', 'keymap', '단축키', '도움말', '?'],
+      group: 'Action',
+      shortcut: '?',
+      run: () => toggleShortcutHelp(),
     })
   }
 

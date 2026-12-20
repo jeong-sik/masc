@@ -43,15 +43,16 @@ let recalculate_vote_counts store =
        match Board_vote_key.of_string key with
        | None -> ()
        | Some vote ->
-         let target_id = Board_vote_key.target_id vote in
          let du, dd = match direction with Up -> 1, 0 | Down -> 0, 1 in
-         (match Board_vote_key.target_kind vote with
-          | Board_vote_key.Post ->
+         (match Board_vote_key.target vote with
+          | Reaction_post_target pid ->
+            let target_id = Post_id.to_string pid in
             (match Hashtbl.find_opt post_votes target_id with
              | None -> Hashtbl.add post_votes target_id (du, dd, ts)
              | Some (u, d, max_ts) ->
                Hashtbl.replace post_votes target_id (u + du, d + dd, Stdlib.Float.max max_ts ts))
-          | Board_vote_key.Comment ->
+          | Reaction_comment_target cid ->
+            let target_id = Comment_id.to_string cid in
             (match Hashtbl.find_opt comment_votes target_id with
              | None -> Hashtbl.add comment_votes target_id (du, dd)
              | Some (u, d) ->

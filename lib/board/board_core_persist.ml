@@ -6,14 +6,7 @@ module Post_publication_failure = Board_post_publication_failure
 
 open Result.Syntax
 
-module Expired_target_set = Set.Make (struct
-  type t = [ `Post | `Comment ] * string
-
-  let compare (k1, id1) (k2, id2) =
-    let rank = function `Post -> 0 | `Comment -> 1 in
-    let c = Int.compare (rank k1) (rank k2) in
-    if c <> 0 then c else String.compare id1 id2
-end)
+module String_set = Set_util.StringSet
 
 let flush_interval_sec = Env_config.Board.flush_interval_sec
 let flusher_inbox_capacity = Env_config.Board.flusher_inbox_capacity
@@ -344,16 +337,6 @@ let with_persist_lock_internal ~defer_settlement store f =
 let with_persist_lock store f = with_persist_lock_internal ~defer_settlement:false store f
 
 (** {1 Sweeper - Aggressive Cleanup} *)
-let vote_key_target key =
-  match Board_vote_key.of_string key with
-  | None -> None
-  | Some vote ->
-    let target_id = Board_vote_key.target_id vote in
-    (match Board_vote_key.target_kind vote with
-     | Board_vote_key.Post -> Some (`Post, target_id)
-     | Board_vote_key.Comment -> Some (`Comment, target_id))
-;;
-
 let sweep store =
   with_persist_lock store (fun () ->
   with_lock store (fun () ->
@@ -464,42 +447,31 @@ let sweep store =
        every vote as an orphan. A row whose target is absent is left alone —
        [recalculate_vote_counts] never counts it, and the target may still
        arrive on the next load. *)
-    let expired_targets =
-      let acc =
-        List.fold_left
-          (fun acc id -> Expired_target_set.add (`Post, id) acc)
-          Expired_target_set.empty !swept_posts
-      in
-      let acc =
-        List.fold_left
-          (fun acc id -> Expired_target_set.add (`Comment, id) acc)
-          acc expired_comments
-      in
-      List.fold_left
-        (fun acc id -> Expired_target_set.add (`Comment, id) acc)
-        acc !cascaded_comment_ids
-    in
     let removed_reactions, removed_votes =
-      if Expired_target_set.is_empty expired_targets
+      if !swept_posts = [] && expired_comments = [] && !cascaded_comment_ids = []
       then 0, 0
       else begin
+        let posts = String_set.of_list !swept_posts in
+        let comments =
+          List.fold_left (fun set id -> String_set.add id set)
+            (String_set.of_list expired_comments) !cascaded_comment_ids
+        in
+        let expired = function
+          | Reaction_post_target pid -> String_set.mem (Post_id.to_string pid) posts
+          | Reaction_comment_target cid -> String_set.mem (Comment_id.to_string cid) comments
+        in
         let expired_reaction_keys =
           Hashtbl.fold
             (fun key (reaction : reaction) acc ->
-               let target =
-                 match reaction.target with
-                 | Reaction_post_target _ -> `Post, reaction_target_id_to_string reaction.target
-                 | Reaction_comment_target _ -> `Comment, reaction_target_id_to_string reaction.target
-               in
-               if Expired_target_set.mem target expired_targets then key :: acc else acc)
+               if expired reaction.target then key :: acc else acc)
             store.reactions
             []
         in
         let expired_vote_keys =
           Hashtbl.fold
             (fun key _ acc ->
-               match vote_key_target key with
-               | Some target when Expired_target_set.mem target expired_targets -> key :: acc
+               match Board_vote_key.of_string key with
+               | Some vote when expired (Board_vote_key.target vote) -> key :: acc
                | Some _ | None -> acc)
             store.vote_log
             []

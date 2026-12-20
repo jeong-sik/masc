@@ -25,21 +25,23 @@ let reaction_target_type_to_string = function
   | Reaction_comment -> "comment"
 ;;
 
+let target_kinds =
+  List.map (fun kind -> reaction_target_type_to_string kind, Some kind)
+    [ Reaction_post; Reaction_comment ]
+
+let reaction_target_type_of_string_exact raw =
+  let rec lookup name = function
+    | [] -> None
+    | (label, kind) :: rest -> if String.equal label name then kind else lookup name rest
+  in
+  lookup raw target_kinds
+;;
+
 let reaction_target_type_of_string_opt raw =
-  match String.lowercase_ascii (String.trim raw) with
-  | "post" -> Some Reaction_post
-  | "comment" -> Some Reaction_comment
-  | _ -> None
+  reaction_target_type_of_string_exact (String.lowercase_ascii (String.trim raw))
 ;;
 
-let reaction_target_type_of_string_exact = function
-  | "post" -> Some Reaction_post
-  | "comment" -> Some Reaction_comment
-  | _ -> None
-;;
-
-let valid_reaction_target_type_strings =
-  List.map reaction_target_type_to_string [ Reaction_post; Reaction_comment ]
+let valid_reaction_target_type_strings = List.map fst target_kinds
 
 let board_reaction_emojis = [ "👍"; "❤️"; "🎉"; "🚀"; "👀"; "😕"; "👏"; "🔥" ]
 

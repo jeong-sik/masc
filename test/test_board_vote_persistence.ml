@@ -330,6 +330,30 @@ let test_restart_loads_only_current_vote_rows () =
        ~voter:"current-voter"
        ~post_id)
 
+let test_same_id_distinct_targets () =
+  let module Key = Masc_board_handlers.Board_vote_key in
+  let comment = Board.Comment_id.generate () in
+  let raw = Board.Comment_id.to_string comment in
+  let post = Result.get_ok (Board.Post_id.of_string raw) in
+  let voter = "keeper:two:parts" in
+  List.iter
+    (fun (kind, expected) ->
+      let wire = String.concat ":" [kind; raw; voter] in
+      let key = match Key.of_string wire with
+        | None -> Alcotest.fail "canonical vote key refused"
+        | Some key -> key in
+      Alcotest.(check string) "round trip" wire (Key.to_string key);
+      Alcotest.(check string) "full voter identity" voter (Board.Agent_id.to_string (Key.voter key));
+      Alcotest.(check bool) "typed target" true
+        (Board.reaction_target_equal expected (Key.target key));
+      List.iter (fun input ->
+        Alcotest.(check bool) "stored keys are exact" true (Option.is_none (Key.of_string input)))
+        [String.uppercase_ascii kind ^ ":" ^ raw ^ ":" ^ voter;
+         kind ^ ": " ^ raw ^ ":" ^ voter;
+         kind ^ ":" ^ raw ^ ":" ^ voter ^ " "])
+    [ "post", Board.Reaction_post_target post; "comment", Board.Reaction_comment_target comment ]
+;;
+
 let test_namespaced_voter_survives_snapshot_and_restart () =
   let voter = "keeper:foo" in
   let post =
@@ -890,16 +914,16 @@ let test_snapshot_waiting_after_edit_keeps_edited_post
     check_reloaded loaded
 
 let test_vote_survives_snapshot_before_persistence_release
-    (kind : Masc_board_handlers.Board_vote_key.target_kind) () =
+    (kind : Board.reaction_target_type) () =
   let post = create_post_exn ~author:"publication-author" ~content:"vote publication" in
   let post_id = Board.Post_id.to_string post.id in
   let voter = "publication-voter" in
   let cast, query =
     match kind with
-    | Masc_board_handlers.Board_vote_key.Post ->
+    | Board.Reaction_post ->
       ( (fun () -> Board_dispatch.vote ~reader:Masc_board_handlers.Board_access.Operator ~voter ~post_id ~direction:Board.Up)
       , (fun store -> Board.current_vote_for_post store ~voter ~post_id) )
-    | Masc_board_handlers.Board_vote_key.Comment ->
+    | Board.Reaction_comment ->
       let comment = add_comment_exn ~post_id ~author:"reply-author" ~content:"reply vote" in
       let comment_id = Board.Comment_id.to_string comment.id in
       ( (fun () -> Board_dispatch.vote_comment ~reader:Masc_board_handlers.Board_access.Operator ~voter ~comment_id ~direction:Board.Up)
@@ -1049,6 +1073,8 @@ let () =
             (with_eio test_comment_vote_flips_and_duplicate_survive_restart);
           Alcotest.test_case "restart loads only exact current rows" `Quick
             (with_eio test_restart_loads_only_current_vote_rows);
+          Alcotest.test_case "the same id names two distinct vote targets" `Quick
+            test_same_id_distinct_targets;
           Alcotest.test_case "namespaced voter survives snapshot and restart" `Quick
             (with_eio test_namespaced_voter_survives_snapshot_and_restart);
           Alcotest.test_case "last row wins and counters rebuild" `Quick
@@ -1060,10 +1086,10 @@ let () =
         [
           Alcotest.test_case "post vote survives a snapshot before persistence release" `Quick
             (with_eio (test_vote_survives_snapshot_before_persistence_release
-               Masc_board_handlers.Board_vote_key.Post));
+               Board.Reaction_post));
           Alcotest.test_case "comment vote survives a snapshot before persistence release" `Quick
             (with_eio (test_vote_survives_snapshot_before_persistence_release
-               Masc_board_handlers.Board_vote_key.Comment));
+               Board.Reaction_comment));
           Alcotest.test_case "refused posts block vote and reaction effects" `Quick
             (with_eio test_refused_posts_source_blocks_vote_and_reaction_effects);
           Alcotest.test_case

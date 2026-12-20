@@ -432,7 +432,7 @@ let test_incomplete_records_are_not_adopted () =
           (Sqlite3.Rc.is_success (Sqlite3.exec db sql))
       in
       execute "INSERT INTO tool_metric_result_sizes VALUES ('size',500)";
-      execute "INSERT INTO tool_metric_callers VALUES ('caller','earlier')";
+      execute "INSERT INTO tool_metric_callers (record_id, caller) VALUES ('caller','earlier')";
       execute "INSERT INTO tool_metric_failure_classes VALUES ('class','runtime_failure')");
     List.iter (fun id ->
       Alcotest.(check bool) "orphan cannot describe another call" true
@@ -442,6 +442,140 @@ let test_incomplete_records_are_not_adopted () =
     Alcotest.(check int) "event rolled back" 1 summary.entry_count;
     Alcotest.(check int) "no new sizes" 2 (count_rows ~masc_root "tool_metric_result_sizes");
     insert "after" |> get_ok "next write still commits")
+
+let string_contains ~needle haystack =
+  let nlen = String.length needle in
+  let hlen = String.length haystack in
+  let rec loop i =
+    if i + nlen > hlen then false
+    else if String.equal (String.sub haystack i nlen) needle then true
+    else loop (i + 1)
+  in
+  loop 0
+
+let explain_plan_details ~masc_root sql =
+  let db = Sqlite3.db_open ~mode:`READONLY (Tool_metrics_store.database_path ~masc_root) in
+  let details = ref [] in
+  let rc =
+    Sqlite3.exec
+      db
+      ~cb:(fun row _ ->
+        if Array.length row >= 4 then
+          match row.(3) with
+          | Some detail -> details := detail :: !details
+          | None -> ())
+      ("EXPLAIN QUERY PLAN " ^ sql)
+  in
+  let closed = Sqlite3.db_close db in
+  if not (Sqlite3.Rc.is_success rc && closed)
+  then Alcotest.failf "explain %s: %s" sql (Sqlite3.Rc.to_string rc);
+  List.rev !details
+
+let test_v0_callers_table_migrates_and_avoids_temp_btree () =
+  with_tmp_dir (fun base_path ->
+    let masc_root = masc_root base_path in
+    Fs_compat.mkdir_p masc_root;
+    let db_path = Tool_metrics_store.database_path ~masc_root in
+    let seed_db = Sqlite3.db_open db_path in
+    Fun.protect
+      ~finally:(fun () -> ignore (Sqlite3.db_close seed_db : bool))
+      (fun () ->
+        let exec sql =
+          let rc = Sqlite3.exec seed_db sql in
+          Alcotest.(check bool) sql true (Sqlite3.Rc.is_success rc)
+        in
+        exec
+          "CREATE TABLE tool_metric_events (\
+           record_id TEXT PRIMARY KEY NOT NULL, \
+           ts REAL NOT NULL CHECK (ts >= 0), \
+           tool_name TEXT NOT NULL CHECK (tool_name <> ''), \
+           disposition TEXT NOT NULL CHECK (disposition IN ('completed', 'deferred', 'failed')), \
+           duration_ms REAL NOT NULL CHECK (duration_ms >= 0))";
+        exec
+          "CREATE TABLE tool_metric_callers (\
+           record_id TEXT PRIMARY KEY NOT NULL, \
+           caller TEXT NOT NULL) WITHOUT ROWID";
+        exec
+          "CREATE INDEX tool_metric_callers_caller ON tool_metric_callers(caller)";
+        exec "PRAGMA user_version = 0";
+        List.iter
+          (fun (record_id, ts, caller) ->
+            exec
+              (Printf.sprintf
+                 "INSERT INTO tool_metric_events (record_id, ts, tool_name, disposition, duration_ms) \
+                  VALUES ('%s', %.1f, 't', 'completed', 1.0)"
+                 record_id ts);
+            exec
+              (Printf.sprintf
+                 "INSERT INTO tool_metric_callers (record_id, caller) \
+                  VALUES ('%s', '%s')"
+                 record_id caller))
+          [ "b-1", 50.0, "keeper-b"
+          ; "a-1", 20.0, "keeper-a"
+          ; "a-3", 40.0, "keeper-a"
+          ; "a-2", 20.0, "keeper-a"
+          ; "a-0", 10.0, "keeper-a"
+          ; "a-4", 60.0, "keeper-a"
+          ; "b-2", 35.0, "keeper-b"
+          ]);
+    Unix.chmod db_path 0o600;
+    let rows =
+      Tool_metrics_store.read_recent_with_caller
+        ~masc_root
+        ~caller:"keeper-a"
+        ~since_ts:20.0
+        ~until_ts:40.0
+        ~n:2
+        ()
+      |> get_ok "read recent caller after v0 migration"
+    in
+    Alcotest.(check (list string))
+      "descending (ts, record_id) order within bounds"
+      [ "a-3"; "a-2" ]
+      (List.map (fun ((r : Tool_metrics_store.row), _) -> r.record_id) rows);
+    Alcotest.(check (list (option string)))
+      "caller preserved"
+      [ Some "keeper-a"; Some "keeper-a" ]
+      (List.map snd rows);
+    Alcotest.(check (option string))
+      "schema version bumped to 1"
+      (Some "1")
+      (first_text ~masc_root "PRAGMA user_version");
+    Alcotest.(check (option string))
+      "legacy caller index dropped"
+      None
+      (first_text
+         ~masc_root
+         "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'tool_metric_callers_caller'");
+    Alcotest.(check (option string))
+      "covering caller-ts index present"
+      (Some "tool_metric_callers_caller_ts")
+      (first_text
+         ~masc_root
+         "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'tool_metric_callers_caller_ts'");
+    List.iter
+      (fun (label, where_extra) ->
+        let sql =
+          "SELECT e.record_id, e.ts, e.tool_name, e.disposition, e.duration_ms, c.caller \
+           FROM tool_metric_callers c INNER JOIN tool_metric_events e ON e.record_id = c.record_id \
+           WHERE c.caller = 'keeper-a'"
+          ^ where_extra
+          ^ " ORDER BY c.ts DESC, c.record_id DESC LIMIT 2"
+        in
+        let plan = String.concat "\n" (explain_plan_details ~masc_root sql) in
+        Alcotest.(check bool)
+          (label ^ " uses tool_metric_callers_caller_ts")
+          true
+          (string_contains ~needle:"tool_metric_callers_caller_ts" plan);
+        Alcotest.(check bool)
+          (label ^ " avoids TEMP B-TREE")
+          false
+          (string_contains ~needle:"TEMP B-TREE" plan))
+      [ "unbounded", ""
+      ; "since", " AND c.ts >= 20.0"
+      ; "until", " AND c.ts <= 40.0"
+      ; "both", " AND c.ts >= 20.0 AND c.ts <= 40.0"
+      ])
 
 let test_summary_cache_tracks_inserts_prunes_and_external_writes () =
   with_tmp_dir (fun base_path ->
@@ -712,6 +846,9 @@ let () =
               test_rejected_metric_writes_are_atomic
           ; eio_test "an orphan annotation cannot be attributed to a new call"
               test_incomplete_records_are_not_adopted
+          ; eio_test
+              "v0 callers table migrates and avoids TEMP B-TREE"
+              test_v0_callers_table_migrates_and_avoids_temp_btree
           ; eio_test
               "summary cache tracks inserts, prunes, and external writes"
               test_summary_cache_tracks_inserts_prunes_and_external_writes

@@ -34,7 +34,7 @@ val insert :
 val prune : masc_root:string -> retention_days:int -> (int, string) result
 (** Delete rows older than [retention_days] (when [retention_days > 0]) and,
     after committing, run best-effort bounded [PRAGMA incremental_vacuum],
-    [PRAGMA optimize], and [PRAGMA wal_checkpoint(PASSIVE)]. *)
+    [PRAGMA optimize], and [PRAGMA wal_checkpoint(TRUNCATE)]. *)
 
 val iter_all :
   masc_root:string ->

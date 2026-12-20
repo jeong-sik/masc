@@ -180,12 +180,14 @@ CREATE TABLE IF NOT EXISTS tool_metric_failure_classes (
    the two above: the rows written before it existed, and calls made outside any
    Keeper, have no row here, and a call without a row is a call whose caller was
    not observed. The column holds the Keeper name as {!Dispatch_caller} carried
-   it. *)
+   it. [ts] duplicates the event timestamp so caller-filtered recency queries
+   can scan the covering index without sorting. *)
 let callers_schema_sql =
   {|
 CREATE TABLE IF NOT EXISTS tool_metric_callers (
   record_id TEXT PRIMARY KEY NOT NULL,
-  caller TEXT NOT NULL
+  caller TEXT NOT NULL,
+  ts REAL
 ) WITHOUT ROWID
 |}
 
@@ -196,7 +198,7 @@ let post_prune_maintenance_sql =
   [ "incremental vacuum"
   , Printf.sprintf "PRAGMA incremental_vacuum(%d)" incremental_vacuum_pages
   ; "optimize query planner statistics", "PRAGMA optimize"
-  ; "passive WAL checkpoint", "PRAGMA wal_checkpoint(PASSIVE)"
+  ; "truncate WAL checkpoint", "PRAGMA wal_checkpoint(TRUNCATE)"
   ]
 
 let run_post_prune_maintenance db =
@@ -231,6 +233,134 @@ let apply_tuning_pragmas db =
 
 (* The writer sets this journal and the series readers open with it. *)
 let sqlite_journal = Sqlite_file.Wal
+
+(* Runs [f] between BEGIN and COMMIT on the connection [with_store] holds, so
+   a call's event and its size are written together or not at all. *)
+let in_transaction db ~operation f =
+  let* () = exec db ~operation:(operation ^ ": begin") "BEGIN IMMEDIATE" in
+  let rollback () = ignore (Sqlite3.exec db "ROLLBACK" : Sqlite3.Rc.t) in
+  match f () with
+  | Ok value ->
+    (match exec db ~operation:(operation ^ ": commit") "COMMIT" with
+     | Ok () -> Ok value
+     | Error _ as error ->
+       rollback ();
+       error)
+  | Error _ as error ->
+    rollback ();
+    error
+  | exception exn ->
+    rollback ();
+    raise exn
+
+(* Calls [f] for every row [statement] yields and returns how many rows it
+   yielded. *)
+let fold_statement db statement ~operation ~f =
+  let rec loop count =
+    match Sqlite3.step statement with
+    | Sqlite3.Rc.ROW ->
+      let* () = f statement in
+      loop (count + 1)
+    | Sqlite3.Rc.DONE -> Ok count
+    | (Sqlite3.Rc.OK | Sqlite3.Rc.ERROR | Sqlite3.Rc.INTERNAL | Sqlite3.Rc.PERM | Sqlite3.Rc.ABORT | Sqlite3.Rc.BUSY | Sqlite3.Rc.LOCKED | Sqlite3.Rc.NOMEM | Sqlite3.Rc.READONLY | Sqlite3.Rc.INTERRUPT | Sqlite3.Rc.IOERR | Sqlite3.Rc.CORRUPT | Sqlite3.Rc.NOTFOUND | Sqlite3.Rc.FULL | Sqlite3.Rc.CANTOPEN | Sqlite3.Rc.PROTOCOL | Sqlite3.Rc.EMPTY | Sqlite3.Rc.SCHEMA | Sqlite3.Rc.TOOBIG | Sqlite3.Rc.CONSTRAINT | Sqlite3.Rc.MISMATCH | Sqlite3.Rc.MISUSE | Sqlite3.Rc.NOFLS | Sqlite3.Rc.AUTH | Sqlite3.Rc.FORMAT | Sqlite3.Rc.RANGE | Sqlite3.Rc.NOTADB | Sqlite3.Rc.UNKNOWN _) as rc -> Error (sqlite_error db operation rc)
+  in
+  loop 0
+;;
+
+let callers_table_has_ts db =
+  let has_ts = ref false in
+  let* _ =
+    with_statement
+      db
+      ~operation:"inspect tool_metric_callers columns"
+      "PRAGMA table_info(tool_metric_callers)"
+      (fun statement ->
+        fold_statement
+          db
+          statement
+          ~operation:"inspect tool_metric_callers columns"
+          ~f:(fun row ->
+            (match Sqlite3.column row 1 with
+             | Sqlite3.Data.TEXT "ts" -> has_ts := true
+             | Sqlite3.Data.TEXT _
+             | Sqlite3.Data.NONE
+             | Sqlite3.Data.NULL
+             | Sqlite3.Data.INT _
+             | Sqlite3.Data.FLOAT _
+             | Sqlite3.Data.BLOB _ -> ());
+            Ok ()))
+  in
+  Ok !has_ts
+
+let ensure_callers_caller_ts_index db =
+  exec
+    db
+    ~operation:"create tool metric caller-timestamp index"
+    "CREATE INDEX IF NOT EXISTS tool_metric_callers_caller_ts \
+     ON tool_metric_callers(caller, ts DESC, record_id DESC)"
+
+let migrate_callers_to_v1 db =
+  let* has_ts = callers_table_has_ts db in
+  let* user_version =
+    single_int db ~operation:"read schema version" "PRAGMA user_version"
+  in
+  let* () =
+    if not has_ts || user_version < 1
+    then
+      in_transaction
+        db
+        ~operation:"migrate tool_metric_callers to v1"
+        (fun () ->
+          let* () =
+            exec
+              db
+              ~operation:"drop legacy tool metric caller index"
+              "DROP INDEX IF EXISTS tool_metric_callers_caller"
+          in
+          let* () =
+            if not has_ts
+            then
+              let* () =
+                exec
+                  db
+                  ~operation:"create tool_metric_callers_v1 table"
+                  {|
+CREATE TABLE tool_metric_callers_v1 (
+  record_id TEXT PRIMARY KEY NOT NULL,
+  caller TEXT NOT NULL,
+  ts REAL
+) WITHOUT ROWID
+|}
+              in
+              let* () =
+                exec
+                  db
+                  ~operation:"backfill tool_metric_callers_v1"
+                  "INSERT INTO tool_metric_callers_v1 (record_id, caller, ts) \
+                   SELECT c.record_id, c.caller, e.ts \
+                   FROM tool_metric_callers c \
+                   LEFT JOIN tool_metric_events e ON e.record_id = c.record_id"
+              in
+              let* () =
+                exec
+                  db
+                  ~operation:"drop v0 tool_metric_callers table"
+                  "DROP TABLE tool_metric_callers"
+              in
+              exec
+                db
+                ~operation:"rename tool_metric_callers_v1"
+                "ALTER TABLE tool_metric_callers_v1 RENAME TO tool_metric_callers"
+            else Ok ()
+          in
+          let* () = ensure_callers_caller_ts_index db in
+          exec
+            db
+            ~operation:"set schema version to 1"
+            "PRAGMA user_version = 1")
+    else Ok ()
+  in
+  ensure_callers_caller_ts_index db
 
 (* The journal mode decides how the series readers open
    this file (#36195). *)
@@ -277,13 +407,7 @@ let configure db =
           ~operation:"create tool metric caller table"
           callers_schema_sql
       in
-      let* () =
-        exec
-          db
-          ~operation:"create tool metric caller index"
-          "CREATE INDEX IF NOT EXISTS tool_metric_callers_caller \
-           ON tool_metric_callers(caller)"
-      in
+      let* () = migrate_callers_to_v1 db in
       let* () =
         exec
           db
@@ -339,8 +463,8 @@ let prepare_store_statements db =
   in
   match
     prepare db ~operation:"prepare insert tool metric caller"
-      "INSERT INTO tool_metric_callers (record_id, caller) \
-       VALUES (?1, ?2)"
+      "INSERT INTO tool_metric_callers (record_id, caller, ts) \
+       VALUES (?1, ?2, ?3)"
   with
   | Ok insert_caller_stmt ->
     Ok (insert_event_stmt, insert_size_stmt, insert_class_stmt, insert_caller_stmt)
@@ -476,25 +600,6 @@ let reset_for_testing () =
   Sqlite_read_cache.clear series_cache;
   Cross_context_mutex.with_lock store_lock close_current_store_locked
 
-(* Runs [f] between BEGIN and COMMIT on the connection [with_store] holds, so
-   a call's event and its size are written together or not at all. *)
-let in_transaction db ~operation f =
-  let* () = exec db ~operation:(operation ^ ": begin") "BEGIN IMMEDIATE" in
-  let rollback () = ignore (Sqlite3.exec db "ROLLBACK" : Sqlite3.Rc.t) in
-  match f () with
-  | Ok value ->
-    (match exec db ~operation:(operation ^ ": commit") "COMMIT" with
-     | Ok () -> Ok value
-     | Error _ as error ->
-       rollback ();
-       error)
-  | Error _ as error ->
-    rollback ();
-    error
-  | exception exn ->
-    rollback ();
-    raise exn
-
 let run_cached_insert db statement ~operation ~bind_operation values =
   let reset () =
     ignore (Sqlite3.reset statement : Sqlite3.Rc.t);
@@ -575,7 +680,10 @@ let insert ~masc_root ~result_bytes ~failure_class ?caller row =
                 store.insert_caller_stmt
                 ~operation:"insert tool metric caller"
                 ~bind_operation:"bind tool metric caller"
-                [ Sqlite3.Data.TEXT row.record_id; Sqlite3.Data.TEXT caller ]
+                [ Sqlite3.Data.TEXT row.record_id
+                ; Sqlite3.Data.TEXT caller
+                ; Sqlite3.Data.FLOAT row.ts
+                ]
           in
           Ok true))
     in
@@ -751,17 +859,23 @@ let read_recent_with_caller ~masc_root ?caller ?since_ts ?until_ts ~n () =
           | Some value when Float.is_nan value -> [], []
           | Some value -> [column ^ " " ^ operator ^ " ?"], [Sqlite3.Data.FLOAT value]
         in
-        let lower, lower_values = predicate "e.ts" ">=" since_ts in
-        let upper, upper_values = predicate "e.ts" "<=" until_ts in
-        let join_clause, caller_pred, caller_values =
+        let from_clause, ts_col, order_col, caller_pred, caller_values =
           match caller with
           | None ->
-            " LEFT JOIN tool_metric_callers c ON c.record_id = e.record_id", [], []
+            ( "tool_metric_events e LEFT JOIN tool_metric_callers c ON c.record_id = e.record_id"
+            , "e.ts"
+            , "e.record_id"
+            , []
+            , [] )
           | Some k ->
-            ( " INNER JOIN tool_metric_callers c ON c.record_id = e.record_id"
+            ( "tool_metric_callers c INNER JOIN tool_metric_events e ON e.record_id = c.record_id"
+            , "c.ts"
+            , "c.record_id"
             , ["c.caller = ?"]
             , [Sqlite3.Data.TEXT k] )
         in
+        let lower, lower_values = predicate ts_col ">=" since_ts in
+        let upper, upper_values = predicate ts_col "<=" until_ts in
         let where = match caller_pred @ lower @ upper with
           | [] -> ""
           | predicates -> " WHERE " ^ String.concat " AND " predicates
@@ -770,8 +884,8 @@ let read_recent_with_caller ~masc_root ?caller ?since_ts ?until_ts ~n () =
           store.db
           ~operation:"read recent tool metrics"
           ("SELECT e.record_id, e.ts, e.tool_name, e.disposition, e.duration_ms, c.caller \
-            FROM tool_metric_events e"
-           ^ join_clause ^ where ^ " ORDER BY e.ts DESC, e.record_id DESC LIMIT ?")
+            FROM " ^ from_clause ^ where
+           ^ " ORDER BY " ^ ts_col ^ " DESC, " ^ order_col ^ " DESC LIMIT ?")
           (fun statement ->
             let* () =
               bind_all
@@ -795,20 +909,6 @@ let read_recent_with_caller ~masc_root ?caller ?since_ts ?until_ts ~n () =
 let read_recent ~masc_root ?since_ts ?until_ts ~n () =
   read_recent_with_caller ~masc_root ?since_ts ?until_ts ~n ()
   |> Result.map (List.map fst)
-
-(* Calls [f] for every row [statement] yields and returns how many rows it
-   yielded. *)
-let fold_statement db statement ~operation ~f =
-  let rec loop count =
-    match Sqlite3.step statement with
-    | Sqlite3.Rc.ROW ->
-      let* () = f statement in
-      loop (count + 1)
-    | Sqlite3.Rc.DONE -> Ok count
-    | (Sqlite3.Rc.OK | Sqlite3.Rc.ERROR | Sqlite3.Rc.INTERNAL | Sqlite3.Rc.PERM | Sqlite3.Rc.ABORT | Sqlite3.Rc.BUSY | Sqlite3.Rc.LOCKED | Sqlite3.Rc.NOMEM | Sqlite3.Rc.READONLY | Sqlite3.Rc.INTERRUPT | Sqlite3.Rc.IOERR | Sqlite3.Rc.CORRUPT | Sqlite3.Rc.NOTFOUND | Sqlite3.Rc.FULL | Sqlite3.Rc.CANTOPEN | Sqlite3.Rc.PROTOCOL | Sqlite3.Rc.EMPTY | Sqlite3.Rc.SCHEMA | Sqlite3.Rc.TOOBIG | Sqlite3.Rc.CONSTRAINT | Sqlite3.Rc.MISMATCH | Sqlite3.Rc.MISUSE | Sqlite3.Rc.NOFLS | Sqlite3.Rc.AUTH | Sqlite3.Rc.FORMAT | Sqlite3.Rc.RANGE | Sqlite3.Rc.NOTADB | Sqlite3.Rc.UNKNOWN _) as rc -> Error (sqlite_error db operation rc)
-  in
-  loop 0
-;;
 
 let series_select =
   "SELECT e.ts, e.tool_name, e.disposition, e.duration_ms, s.result_bytes, \

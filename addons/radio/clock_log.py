@@ -12,7 +12,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from clock_decider import Unanswered
-from clock_model import Action, Air, Deadline, Head, Occurrence, Panel, Refusal, Regime, Slot, World, decode
+from clock_model import Action, Air, Deadline, Head, Occurrence, Panel, Refusal, Regime, Slot, World, action_of, decode
 
 
 def crosses_timed_minute(world: World, bound: Deadline, choice: Action) -> bool:
@@ -131,9 +131,9 @@ def _model_of(value: object) -> Action | Refusal | Unanswered | None:
 
 def _started_of(value: object) -> Started | None:
     match value:
-        case {"air": str(air), "station": str() | None as station}:
+        case {"air": str(air), "station": str() | None as station, **rest} if rest.keys() <= {"id", "kind", "title"}:
             kind = _member(Air, air)
-            return None if kind is None else Started(kind, station)
+            return None if kind is None or kind is Air.NOTHING else Started(kind, station)
         case _:
             return None
 
@@ -152,9 +152,14 @@ def read_line(number: int, text: str) -> Line:
     if when is None:
         return Unreadable(number, "invalid time")
     match rest:
-        case {"between_ticks": {"was": str() | None, "now": str() | None} as change} if len(rest) == 1:
-            if change.get("air") is not None and _member(Air, change["air"]) is None:
-                return Unreadable(number, "unknown air between ticks")
+        case {"between_ticks": {"was": str() | None as was, "now": str() | None as now, **extra}} if len(rest) == 1:
+            if was == now or was == "" or now == "" or extra.keys() - {"air"}:
+                return Unreadable(number, "invalid segment change")
+            if "air" in extra:
+                air = _member(Air, extra["air"])
+                if ((now is None and extra["air"] is not None)
+                        or (now is not None and (air is None or air is Air.NOTHING))):
+                    return Unreadable(number, "air disagrees with the change between ticks")
             return Between(number, channel)
         case {"state_error": str(error)} if rest.keys() <= {"state_error", "step"}:
             return Fault(number, when, channel, error)
@@ -167,11 +172,17 @@ def read_line(number: int, text: str) -> Line:
             served_, bound_ = _whole(served), _member(Deadline, bound)
             if state is None or chosen is None or answered is None or served_ is None or bound_ is None:
                 return Unreadable(number, "a pair whose state or choices are not the model's")
+            if chosen.starts != ("started" in extra):
+                return Unreadable(number, "start disagrees with the clock choice")
+            if ((chosen is Action.CONTINUE and "cut" in extra) or (chosen is Action.STOP and "cut" not in extra)):
+                return Unreadable(number, "cut disagrees with the clock choice")
             started = None
-            if "started" in rest:
-                started = _started_of(rest["started"])
-                if started is None:
-                    return Unreadable(number, "a start without its kind")
+            if chosen.starts:
+                started = _started_of(extra["started"])
+                # A queue or panel start records the material that played. This can be news or a song.
+                if (started is None
+                        or (chosen not in (Action.QUEUE, Action.PANEL) and action_of(started.air) is not chosen)):
+                    return Unreadable(number, "material on air disagrees with the start")
             return Pair(number, when, channel, served_, state, bound_, chosen, answered, started,
                         "cut" in rest, rest.get("asked_ahead") is True)
         case _:

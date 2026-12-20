@@ -64,6 +64,34 @@ class Action(StrEnum):
     NEWS = "news"
     READ = "read"
 
+    @property
+    def starts(self) -> bool:
+        return self not in (Action.CONTINUE, Action.STOP, Action.SILENCE)
+
+
+def action_of(started: Air) -> Action:
+    match started:
+        case Air.NOTHING:
+            return Action.SILENCE
+        case Air.AMBIENCE:
+            return Action.AMBIENCE
+        case Air.OPENING:
+            return Action.OPENING
+        case Air.QUEUE:
+            return Action.QUEUE
+        case Air.PANEL:
+            return Action.PANEL
+        case Air.SONG:
+            return Action.SONG
+        case Air.TIMED:
+            return Action.TIMED
+        case Air.NEWS:
+            return Action.NEWS
+        case Air.READING:
+            return Action.READ
+        case Air.REPORT:
+            return Action.REPORT
+
 
 class Deadline(StrEnum):
     """Which end set `left` (RFC #60381 §3.1). Not sent to the model; the shadow log records it."""

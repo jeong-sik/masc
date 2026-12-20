@@ -80,7 +80,7 @@ def explains(row: Row, pair: Pair, model: Action) -> bool:
     started = pair.started.air if pair.started is not None else None
     station = pair.started.station if pair.started is not None else None
     due = w.occurrence is not None and w.occurrence.slot > pair.served
-    an_id = p is Action.TIMED and station in IDS
+    an_id = p is Action.TIMED and started is Air.TIMED and station in IDS
     match row:
         case Row.NOTICE_FILLS:
             # A notice or an ID where no timed clip is due, or nothing while notices rest.

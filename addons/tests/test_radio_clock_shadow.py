@@ -14,7 +14,7 @@ from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from air import AirEngine
 from clock_decider import Decider
 from clock_log import read
-from clock_model import Action, Deadline, Request, names_line
+from clock_model import Action, Air, Deadline, Request, names_line
 from clock_report import Row, report
 from clock_shadow import LOG_NAME, ClockShadow
 from clock_state import taken, world
@@ -88,7 +88,10 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
                 tick = replace(reading, world=state, bound=Deadline.TIMED_MINUTE, asked_ahead=False)
                 with patch("clock_shadow.world", return_value=tick):
                     shadow.before(self.air, channel, station, self.now, None)
-                    shadow.after(self.air, channel.id, self.now)
+                    current = {"id": "song", "kind": SegmentKind.TRACK, "title": "track", "ends_at": self.now + 200}
+                    with (patch.object(self.store, "current_segment", return_value=current),
+                          patch("clock_shadow.playing", return_value=Air.SONG)):
+                        shadow.after(self.air, channel.id, self.now)
                 await shadow.settled()
                 self.now += 1
         result = report(read(shadow.path))

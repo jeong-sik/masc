@@ -641,8 +641,8 @@ let test_a_reopened_goal_that_passes_again_owes_no_second_payout () =
    operator confirms, and the confirmation wakes the worker, which reads the
    Tasks the Goal linked (none) and closes the payout. *)
 let test_a_confirmation_wakes_the_worker_that_prepares_the_payout () =
-  with_workspace_and_env
-  @@ fun env config ->
+  with_workspace
+  @@ fun config ->
   enable_candle config;
   Workspace_backlog.write_backlog
     config
@@ -658,19 +658,12 @@ let test_a_confirmation_wakes_the_worker_that_prepares_the_payout () =
   mkdir_p keepers_dir;
   let goal_id = goal_in_verifying config in
   pass config goal_id;
-  let clock = Eio.Stdenv.clock env in
   Eio.Switch.run (fun sw ->
     Candle_payout_worker.start ~appraise ~sw ~config ();
+    (* Finish startup before confirmation, so only its wake can settle this Goal. *)
+    Candle_payout_worker.For_testing.await_idle ();
     confirmed config goal_id;
-    match
-      Eio.Time.with_timeout clock 10. (fun () ->
-        while count_kind config "unattributed" = 0 do
-          Eio.Time.sleep clock 0.02
-        done;
-        Ok ())
-    with
-    | Ok () -> ()
-    | Error `Timeout -> fail "the worker did not close the payout within 10s");
+    Candle_payout_worker.For_testing.await_idle ());
   let request_id = (current_verdict config goal_id).Goal_verification.request_id in
   check
     rows_testable
@@ -799,17 +792,7 @@ let test_a_confirmed_goal_pays_its_keeper_once_across_reopen_and_restart () =
     in
     Ok {A.decision;trace={run_id="paid-flow-" ^ A.stage request;slot_id="fixture.appraiser"}}
   in
-  (* Failure bound for the fixture, not a worker retry policy. [idle] is the
-     barrier for negative assertions, including confirmation retries. *)
-  let await label predicate =
-    try Eio.Time.with_timeout_exn clock 5. (fun () ->
-      let rec loop () =
-        if predicate () then () else (Eio.Fiber.yield (); loop ())
-      in
-      loop ())
-    with Eio.Time.Timeout -> fail ("timed out waiting for " ^ label)
-  in
-  let idle () = await "the payout worker to finish its wake" Candle_payout_worker.For_testing.idle in
+  let idle = Candle_payout_worker.For_testing.await_idle in
   Eio.Switch.run (fun sw ->
     Candle_payout_worker.start ~appraise ~sw ~config ();
     idle ();
@@ -825,7 +808,7 @@ let test_a_confirmed_goal_pays_its_keeper_once_across_reopen_and_restart () =
       check int "a waiting obligation is not paid while appraisal is detached" 0
         (count_kind config "paid"));
     Candle_payout_worker.pulse ();
-    await "the retained obligation to resume after reattachment" (fun () -> Eio.Promise.is_resolved grade_started);
+    Eio.Promise.await grade_started;
     check string "the HTTP confirmation completed the Goal" "completed" (phase config goal_id);
     check int "the held model has not paid yet" 0 (count_kind config "paid");
     confirmed config goal_id;
@@ -837,7 +820,6 @@ let test_a_confirmed_goal_pays_its_keeper_once_across_reopen_and_restart () =
     check string "the Goal can drop while its payout is still pending" "dropped" (phase config goal_id);
     check int "phase changes happened before the payment" 0 (count_kind config "paid");
     Eio.Promise.resolve release_grade ();
-    await "the confirmation wake to reach Paid" (fun () -> count_kind config "paid" = 1);
     idle ();
     check string "settling the durable obligation does not reopen the dropped Goal"
       "dropped" (phase config goal_id);

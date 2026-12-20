@@ -53,3 +53,4 @@ Print Assumptions message_settled_once.
 Print Assumptions buggy_join_before_destination.
 Print Assumptions Composition.log_only_by_join.
 Print Assumptions Composition.Delivery.one_reply_preserves_destination.
+Print Assumptions Composition.Delivery.unverified_confirmation_refused.

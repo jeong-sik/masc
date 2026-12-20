@@ -140,12 +140,13 @@ Variable verified : D -> R -> bool.
 Variable draft_of : E -> D.
 Variable token_of : E -> R.
 
-Definition settlement (d : D) (token : R) (problem : P) (r : J.receipt)
-    : H.outcome D R P :=
+(** The runner sends these three cases to the fork store. Only a
+    successful [reply_step] produces a settlement the join may project. *)
+Definition receipt_action (e : E) (problem : P) (r : J.receipt) : H.action D R P :=
   match r with
-  | J.Confirmed => H.Applied d token
-  | J.Unknown_receipt => H.Uncertain d problem
-  | J.Not_applied => H.Failed problem
+  | J.Confirmed => H.Confirm (token_of e)
+  | J.Unknown_receipt => H.Unknown problem
+  | J.Not_applied => H.Reject problem
   end.
 
 Lemma one_receipt journal e r :
@@ -166,27 +167,50 @@ Proof.
 Qed.
 
 Theorem one_reply_preserves_destination
-    (outcome : @J.outcome D P E) e r problem :
+    (outcome : @J.outcome D P E) e r problem original :
   filter (fun item => is_reply (fst item)) (J.outcome_journal outcome) = [(e, r)] ->
-  let d := draft_of e in
-  let token := token_of e in
-  let original := settlement d token problem r in
+  H.reply_step verified (H.Dispatching (draft_of e)) (receipt_action e problem r) =
+    Some (H.Ready original) ->
   let target := J.after_join is_reply J.Channel outcome in
-  (target = J.Answer_confirmed /\
-    @H.reply_step D R P verified (H.Dispatching d) (H.Confirm token) =
-      Some (H.Ready (H.Applied d token)) <->
-    H.channel_history verified original = Some (H.Spoken d)) /\
+  (target = J.Answer_confirmed <->
+    H.channel_history verified original = Some (H.Spoken (draft_of e))) /\
   (target = J.Answer_unknown <-> H.channel_history verified original = Some H.Reply_unknown) /\
   (target = J.Hand_to_turn <-> H.handed_back (H.Joined original) = true).
 Proof.
-  intros Honly. cbn zeta. rewrite H.confirmed_reply_iff.
+  intros Honly Hstep. cbn zeta.
   destruct (J.after_join_channel is_reply outcome) as [Hyes [Hunknown Hback]].
   rewrite Hyes, Hunknown, Hback.
   setoid_rewrite (one_receipt _ _ _ Honly).
-  destruct r; cbn [settlement H.channel_history H.handed_back H.settled].
-  - destruct (verified (draft_of e) (token_of e)); intuition congruence.
-  - intuition congruence.
-  - intuition congruence.
+  destruct r; unfold H.reply_step, H.check_reply in Hstep; cbn [receipt_action H.step] in Hstep.
+  - destruct (verified (draft_of e) (token_of e)) eqn:Hv; [|discriminate].
+    inversion Hstep; subst. cbn [H.channel_history H.handed_back H.settled].
+    rewrite Hv. intuition congruence.
+  - inversion Hstep; subst. cbn [H.channel_history H.handed_back H.settled].
+    intuition congruence.
+  - inversion Hstep; subst. cbn [H.channel_history H.handed_back H.settled].
+    intuition congruence.
+Qed.
+
+(** The proposed journal sees only a category. This counterexample is why
+    the store's successful transition is a premise above. Neither a spoken
+    line nor a hand-back may be inferred from a mismatched token. *)
+Theorem unverified_confirmation_refused
+    (outcome : @J.outcome D P E) e :
+  filter (fun item => is_reply (fst item)) (J.outcome_journal outcome) = [(e, J.Confirmed)] ->
+  verified (draft_of e) (token_of e) = false ->
+  let d := draft_of e in
+  let token := token_of e in
+  J.after_join is_reply J.Channel outcome = J.Answer_confirmed /\
+  @H.check_reply D R P verified (H.Dispatching d) (H.Confirm token) = H.Bad_receipt /\
+  @H.reply_step D R P verified (H.Dispatching d) (H.Confirm token) = None /\
+  @H.channel_history D R P verified (H.Applied d token) = None /\
+  @H.handed_back D R P (H.Joined (H.Applied d token)) = false.
+Proof.
+  intros Honly Hv. cbn zeta.
+  destruct (J.after_join_channel is_reply outcome) as [Hyes _].
+  rewrite Hyes, (one_receipt _ _ _ Honly).
+  unfold H.reply_step, H.check_reply. cbn [H.channel_history H.handed_back H.settled].
+  rewrite Hv. repeat split.
 Qed.
 
 End OneReply.

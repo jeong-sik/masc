@@ -145,6 +145,33 @@ let test_diagnostic_failures_follow_the_sample () =
     check string "a refresh does not double count" after (read ()))
 ;;
 
+let test_large_samples_respect_graphql_types () =
+  let module Store = Masc.Otel_metric_store in
+  with_temp_masc_root @@ fun root ->
+  let diagnostic = Store.metric_provider_diag_delivery_failures in
+  let queue = Store.metric_console_sink_queue_depth in
+  let row name metric_type value : Store.metric = {name;help=name;labels=[];metric_type;value} in
+  let project value =
+    (match Store.replace_runtime_observations [row diagnostic Counter value; row queue Gauge value] with
+     | Error detail -> fail detail
+     | Ok () -> ());
+    let json = fetch_runtime_observables ~root in
+    member "providerDiagnosticFailuresTotal" json, Option.bind (member "consoleSink" json) (member "queueDepth") in
+  Fun.protect
+    ~finally:(fun () -> ignore (Obs.For_testing.write_samples_to_store ~masc_root:root () : int))
+    (fun () ->
+      let max_int32 = Int32.to_float Int32.max_int in
+      let diagnostic, queue = project max_int32 in
+      check bool "the final valid GraphQL Int is preserved" true
+        (diagnostic = Some (`String "2147483647") && queue = Some (`Int 2147483647));
+      let diagnostic, queue = project (max_int32 +. 1.) in
+      check bool "wide counter retains its value and the Int field stays in range" true
+        (diagnostic = Some (`String "2147483648") && queue = Some `Null);
+      let diagnostic, queue = project 0.5 in
+      check bool "fractional samples are not truncated into counts" true
+        (diagnostic = Some `Null && queue = Some `Null))
+;;
+
 let test_endpoint_serves_written_cells () =
   with_temp_masc_root (fun root ->
     Obs.For_testing.reset_store_cache ();
@@ -272,6 +299,7 @@ let () =
             test_every_sample_name_is_served
         ; test_case "diagnostic failures follow committed samples" `Quick
             test_diagnostic_failures_follow_the_sample
+        ; test_case "GraphQL count boundaries" `Quick test_large_samples_respect_graphql_types
         ; test_case
             "GraphQL serves written cells"
             `Quick

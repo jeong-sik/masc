@@ -156,16 +156,19 @@ end = struct
       (By_key.fold (fun _ row acc -> f row acc) accumulated.by_key init)
   ;;
 
-  let fold_named name f init =
-    let rows =
-      match named accumulated name with
-      | [] -> named !observed name
-      | _ :: _ as rows -> rows
-    in
-    List.fold_left (fun acc row -> f row acc) init rows
+  let rows_for name =
+    match Hashtbl.find_opt accumulated.by_name name with
+    | Some rows -> rows
+    | None -> named !observed name
   ;;
 
-  let total name = fold_named name (fun row acc -> acc +. row.value) 0.0
+  let fold_named name f init =
+    List.fold_left (fun acc row -> f row acc) init (rows_for name)
+  ;;
+
+  let total name =
+    List.fold_left (fun acc row -> acc +. row.value) 0.0 (rows_for name)
+  ;;
 end
 
 (** Metrics are shared by fibers/domains, so reads and writes are serialized

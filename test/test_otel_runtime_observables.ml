@@ -74,6 +74,30 @@ let test_provider_diag_delivery_failures () =
       check (float 0.) "stored total matches the observed count" (read ()) value
     | _ -> fail "expected a single cumulative counter in storage and export")
 
+let test_store_observations_match_the_publication () =
+  with_temp_masc_root @@ fun root ->
+  let stamp = Masc.Otel_metric_store.metric_runtime_observables_last_write_unixtime in
+  let refresh generation =
+    (* Alternating roots forces fresh walks independently of the TTL policy. *)
+    let masc_root = if generation mod 2 = 0 then root else Filename.concat root "other" in
+    let wall_time () = float_of_int generation in
+    if Obs.For_testing.write_samples_to_store ~wall_time ~masc_root () = 0 then
+      failwith "runtime sample rejected" in
+  let matches () =
+    match Obs.read ~names:[stamp] with
+    | [metric], (_ :: _ as stores) ->
+      List.for_all (fun (store : Obs.store_observation) ->
+        Float.equal metric.value store.observed_at) stores
+    | _ -> false in
+  Obs.For_testing.reset_store_cache ();
+  refresh 0;
+  let writer = Domain.spawn (fun () -> for n = 1 to 100 do refresh n done) in
+  let coherent = ref true in
+  for _ = 1 to 1000 do if not (matches ()) then coherent := false done;
+  Domain.join writer;
+  check bool "the observed rows and refresh stamp belong to one publication" true
+    (!coherent && matches ())
+
 let test_bus_and_pool_absent_without_subsystems () =
   let names = sample_names (Obs.For_testing.samples ()) in
   List.iter
@@ -246,6 +270,8 @@ let () =
             test_store_refresh_withdraws_the_old_total
         ; test_case "remove departed subscriptions at the next observation" `Quick
             test_departed_subscriber_withdrawn
+        ; test_case "read published stores and their stamp together" `Quick
+            test_store_observations_match_the_publication
         ; test_case "fd samples present" `Quick test_fd_samples_present
         ; test_case "store walk matches on the pool" `Quick test_store_walk_matches_on_the_pool
         ; test_case "store writer lands samples in cells (masc#29023)" `Quick

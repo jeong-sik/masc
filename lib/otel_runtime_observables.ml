@@ -139,6 +139,16 @@ let store_observations () =
   | Some snapshot -> snapshot.observations
 ;;
 
+(* A GraphQL reader must not pair one refresh's freshness stamp with the
+   next refresh's directory walks. Always take this mutex before the metric
+   store lock. Filesystem work, clocks and notifications run outside both. *)
+let publication = Stdlib.Mutex.create ()
+
+let read ~names =
+  Stdlib.Mutex.protect publication (fun () ->
+    Otel_metric_store.snapshot_names names, store_observations ())
+;;
+
 let ttl read visited =
   match read with
   | Missing | Unavailable _ -> store_walk_small_interval_sec
@@ -361,12 +371,15 @@ let write_samples_to_store ?(elapsed = elapsed_seconds) ?(wall_time = Unix.getti
   let stores = read_stores ~elapsed ~wall_time ~masc_root in
   let rows = samples ?masc_bus () in
   let stamp = gauge Otel_metric_store.metric_runtime_observables_last_write_unixtime (wall_time ()) in
-  match Otel_metric_store_core.replace_runtime_observations (stamp :: rows) with
+  let result = Stdlib.Mutex.protect publication (fun () ->
+    match Otel_metric_store_core.replace_runtime_observations (stamp :: rows) with
+    | Error _ as error -> error
+    | Ok () -> Atomic.set current_stores stores; Ok ()) in
+  match result with
   | Error detail ->
     Log.Metrics.warn "could not publish runtime observations: %s" detail;
     0
   | Ok () ->
-    Atomic.set current_stores stores;
     Dashboard_observation_commit.process_written `Runtime_observables;
     List.length rows
 ;;
@@ -398,5 +411,6 @@ module For_testing = struct
   let samples () = List.map Otel_metric_store.otel_sample (samples ())
   let store_metrics = store_metrics
   let write_samples_to_store = write_samples_to_store
-  let reset_store_cache () = Atomic.set current_stores None
+  let reset_store_cache () =
+    Stdlib.Mutex.protect publication (fun () -> Atomic.set current_stores None)
 end

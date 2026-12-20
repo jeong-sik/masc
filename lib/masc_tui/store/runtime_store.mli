@@ -551,7 +551,6 @@ val company_spend_rollups : t -> company_spend_row list
 (** Company/group spend & call rollup derived from {!keeper_spend_rows}. *)
 
 val filtered_lanes : t -> Wire_runtime.failover_lane list
-val filtered_tools : t -> Wire_runtime.tool_summary list
 val filtered_tool_catalog_entries : t -> Wire_runtime.tool_catalog_entry list
 val grouped_tools_catalog : t -> tool_domain_group list
 val tools_catalog_display_entries : t -> Wire_runtime.tool_catalog_entry list
@@ -620,7 +619,7 @@ val move_selection :
   t
 val reset_detail_scroll : t -> t
 val set_filter : string -> t -> t
-val mark_stale_all : t -> t
+val mark_stale_all : now:Clock.Mono.t -> t -> t
 
 val toggle_addon_catalog_mode : t -> t
 val apply_addon_package_catalog :

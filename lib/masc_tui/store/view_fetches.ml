@@ -1049,7 +1049,9 @@ let tool_metrics_changed (m : Model.t) =
   in
   let runtime =
     { m.runtime with
-      tool_usage = Tool_usage.invalidate_on_notice ~daily_stream m.runtime.tool_usage
+      (* A live transport suppresses redundant GETs only while it is
+         subscribed. Leaving before delivery still owes the next view a read. *)
+      tool_usage = Tool_usage.invalidate ~now:m.freshness.last_mono m.runtime.tool_usage
     ; tool_quality = Observed.invalidate m.runtime.tool_quality
     ; tools_catalog = Observed.invalidate m.runtime.tools_catalog
     ; tools_dashboard = Observed.invalidate m.runtime.tools_dashboard

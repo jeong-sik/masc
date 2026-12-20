@@ -2745,7 +2745,7 @@ let percent_decoded s =
   in
   loop 0
 
-let test_tool_series_readers_each_receive_the_latest_reply () =
+let test_tool_series_receipts_share_stream_order () =
   let daily = Cmd.Get_tool_series Tool_usage.daily in
   let weekly = Tool_usage.cycle Tool_usage.empty in
   let named = Option.get (Tool_usage.for_tool weekly "tool_execute") in
@@ -2797,7 +2797,7 @@ let test_tool_series_readers_each_receive_the_latest_reply () =
   let get req = Cmd_executor.execute exec (Cmd.Http_get {epoch = Epoch.initial; req}) in
   let rec wait_for_publications n =
     let stats = Ui_bus.stats bus in
-    if stats.queued_snapshots + stats.total_coalesced_snapshots < n then
+    if stats.queued_stream_events + stats.queued_snapshots + stats.total_coalesced_snapshots < n then
       (Eio.Time.sleep clock 0.001; wait_for_publications n) in
   get daily; Eio.Promise.await first;
   get summary; Eio.Promise.await second;
@@ -2806,11 +2806,11 @@ let test_tool_series_readers_each_receive_the_latest_reply () =
   Eio.Promise.resolve finish_summary (); wait_for_publications 4;
   Alcotest.(check int) "one original and one follow-up per query" 4 !calls;
   let replies = Ui_bus.drain bus |> List.filter_map (function
-    | Ui_bus.Snapshot (_, Msg.Http_reply {reply = Msg.Reply_tool_series {result = Ok s; _}; _}) ->
+    | Ui_bus.Stream_event (Msg.Http_reply {reply = Msg.Reply_tool_series {result = Ok s; _}; _}) ->
       Some (Option.value ~default:"all" s.tool_filter, s.series.generated_at_unix)
     | _ -> None) in
-  Alcotest.(check (list (pair string (float 0.)))) "both latest replies survive until the first drain"
-    ["all", 3.; "tool_execute", 4.] replies
+  Alcotest.(check (list (pair string (float 0.)))) "deliver originals and follow-ups in order before one UI drain"
+    ["all", 1.; "all", 3.; "tool_execute", 2.; "tool_execute", 4.] replies
 
 let test_planning_retains_completed_tasks_across_refresh () =
   let module W = Masc_tui_protocol.Wire_work in
@@ -5944,8 +5944,8 @@ let () =
             `Quick test_remote_editor_escape_hatch_blocked;
           Alcotest.test_case "bus_key hash invariant, batch log stream & health readiness"
             `Quick test_bus_key_hash_and_stream_frames;
-          Alcotest.test_case "daily and named tool series deliver their latest reply before drain"
-            `Quick test_tool_series_readers_each_receive_the_latest_reply;
+          Alcotest.test_case "ordered daily and named tool series receipts before drain"
+            `Quick test_tool_series_receipts_share_stream_order;
           Alcotest.test_case "Planning keeps ordered Goal and Task receipts across refreshes"
             `Quick test_planning_retains_completed_tasks_across_refresh;
           Alcotest.test_case "Keeper sandbox GraphQL outcomes survive the command boundary"

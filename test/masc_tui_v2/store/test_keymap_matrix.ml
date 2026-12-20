@@ -7685,7 +7685,7 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
     |> Runtime_store.apply_addon_package_preview ~observed_at:t0
          ~manifest_path:"addons/browser/lane.toml" pkg_prev
   in
-  let rt_stale = Runtime_store.mark_stale_all rt_preview in
+  let rt_stale = Runtime_store.mark_stale_all ~now:t0 rt_preview in
   Alcotest.(check bool) "Runtime_store.mark_stale_all marks addon preview stale" true
     (is_stale_value rt_stale.addon_package_preview);
 

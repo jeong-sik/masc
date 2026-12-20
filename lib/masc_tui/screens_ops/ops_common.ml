@@ -452,58 +452,32 @@ type resolved_sandbox =
   | Sandbox_none
 
 let resolve_infra_sandbox (infra : Infra_store.t) name =
-  match Observed.to_option infra.sandboxes with
+  match Infra_store.fleet_sandbox_for ~keeper:name infra with
   | None -> Sandbox_none
-  | Some snap -> (
-      let in_vm =
-        List.find_opt
-          (fun (g : Wire_infra.microvm_guest) -> String.equal g.keeper name)
-          snap.microvm_guests
+  | Some (Wire_infra.Sandbox_microvm g) ->
+      let tone =
+        match (g.agent_socket, g.volume) with
+        | Wire_infra.Socket_present _, Wire_infra.Volume_declared _ ->
+            Theme.Status_ok
+        | ( ( Wire_infra.Socket_absent _
+            | Wire_infra.Socket_non_socket _
+            | Wire_infra.Socket_unreadable _ )
+          , (Wire_infra.Volume_declared _ | Wire_infra.Volume_invalid _) )
+        | Wire_infra.Socket_present _, Wire_infra.Volume_invalid _ ->
+            Theme.Status_attention
       in
-      match in_vm with
-      | Some g ->
-          let tone =
-            match (g.agent_socket, g.volume) with
-            | Wire_infra.Socket_present _, Wire_infra.Volume_declared _ ->
-                Theme.Status_ok
-            | ( ( Wire_infra.Socket_absent _
-                | Wire_infra.Socket_non_socket _
-                | Wire_infra.Socket_unreadable _ )
-              , (Wire_infra.Volume_declared _ | Wire_infra.Volume_invalid _) )
-            | Wire_infra.Socket_present _, Wire_infra.Volume_invalid _ ->
-                Theme.Status_attention
-          in
-          Sandbox_vm tone
-      | None -> (
-          let in_ssh_pool =
-            List.find_opt
-              (fun (p : Wire_infra.ssh_pool) ->
-                List.exists
-                  (fun (s : Wire_infra.ssh_keeper_session) ->
-                    String.equal s.keeper name)
-                  p.keeper_sessions)
-              snap.ssh_pools
-          in
-          match in_ssh_pool with
-          | Some pool ->
-              let tone =
-                match pool.reachability with
-                | Wire_infra.Ssh_reachable _ -> Theme.Status_ok
-                | Wire_infra.Ssh_probe_pending -> Theme.Status_active
-                | Wire_infra.Ssh_unreachable _ -> Theme.Status_critical
-              in
-              Sandbox_ssh tone
-          | None ->
-              match List.find_opt
-                      (fun (u : Wire_infra.ssh_unbound_keeper) -> String.equal u.keeper name)
-                      snap.ssh_unbound_keepers with
-              | Some u -> Sandbox_ssh_unbound (u.binding_state, Theme.Status_attention)
-              | None ->
-                  if List.exists
-                       (fun (d : Wire_infra.docker_keeper) -> String.equal d.keeper name)
-                       snap.docker_keepers
-                  then Sandbox_docker Theme.Status_active
-                  else Sandbox_none))
+      Sandbox_vm tone
+  | Some (Wire_infra.Sandbox_ssh_keeper { pool; _ }) ->
+      let tone =
+        match pool.reachability with
+        | Wire_infra.Ssh_reachable _ -> Theme.Status_ok
+        | Wire_infra.Ssh_probe_pending -> Theme.Status_active
+        | Wire_infra.Ssh_unreachable _ -> Theme.Status_critical
+      in
+      Sandbox_ssh tone
+  | Some (Wire_infra.Sandbox_ssh_unbound u) ->
+      Sandbox_ssh_unbound (u.binding_state, Theme.Status_attention)
+  | Some (Wire_infra.Sandbox_docker _) -> Sandbox_docker Theme.Status_active
 
 let resolve_keeper_sandbox ~(model : Model.t) name =
   match resolve_infra_sandbox model.infra name with

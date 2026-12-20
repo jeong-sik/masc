@@ -273,7 +273,7 @@ type keeper_sandbox_detail =
   | Sandbox_microvm of microvm_guest
   | Sandbox_ssh_keeper of {
       session : ssh_keeper_session;
-      pool : ssh_pool option;
+      pool : ssh_pool;
     }
   | Sandbox_ssh_unbound of ssh_unbound_keeper
   | Sandbox_docker of docker_keeper

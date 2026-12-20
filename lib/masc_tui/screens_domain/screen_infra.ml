@@ -86,10 +86,10 @@ let log_level_badge = function
   | Wire_infra.Log_debug -> ("DBG", Theme.Status_historical)
 
 let entry_metrics = function
-  | Infra_store.Entry_microvm g -> g.metrics_24h
-  | Infra_store.Entry_ssh_bound (_, ks) -> ks.metrics_24h
-  | Infra_store.Entry_ssh_unbound u -> u.metrics_24h
-  | Infra_store.Entry_docker d -> d.metrics_24h
+  | Wire_infra.Sandbox_microvm g -> g.metrics_24h
+  | Wire_infra.Sandbox_ssh_keeper { session = ks; _ } -> ks.metrics_24h
+  | Wire_infra.Sandbox_ssh_unbound u -> u.metrics_24h
+  | Wire_infra.Sandbox_docker d -> d.metrics_24h
 
 let keeper_company_of ~(model : Model.t) keeper =
   match Fleet_store.find_keeper ~name:keeper model.fleet with
@@ -111,7 +111,7 @@ let draw_sandbox_inspector_body ?(scroll = 0) ~grid ~(inner : Rect.t)
     (* Section 1: Elevated Identity Header Band (surface_2, full-bleed on inner) *)
     let right_status, sub_line =
       match entry with
-      | Infra_store.Entry_microvm g ->
+      | Wire_infra.Sandbox_microvm g ->
           let sg, _, sl = socket_status_display g.agent_socket in
           let honest_presence =
             match
@@ -138,7 +138,7 @@ let draw_sandbox_inspector_body ?(scroll = 0) ~grid ~(inner : Rect.t)
           in
           ( Printf.sprintf "%s %s · vm" (Glyph.to_utf8 sg) sl
           , Printf.sprintf "%s · %s · %s" company g.guest_name honest_presence )
-      | Infra_store.Entry_ssh_bound (pool, _) ->
+      | Wire_infra.Sandbox_ssh_keeper { pool; _ } ->
           let sg, sl, rtt_s =
             match pool.reachability with
             | Wire_infra.Ssh_reachable { rtt_ms; _ } ->
@@ -151,13 +151,13 @@ let draw_sandbox_inspector_body ?(scroll = 0) ~grid ~(inner : Rect.t)
           in
           ( Printf.sprintf "%s %s · ssh%s" (Glyph.to_utf8 sg) sl rtt_s
           , Printf.sprintf "%s · %s (%s)" company pool.pool_name pool.unix_user )
-      | Infra_store.Entry_ssh_unbound u ->
+      | Wire_infra.Sandbox_ssh_unbound u ->
           ( Printf.sprintf "%s %s · ssh"
               (Glyph.to_utf8 Glyph.Warning_triangle)
               u.binding_state
           , Printf.sprintf "%s · %s" company
               (Option.value ~default:"unbound" u.remote_endpoint) )
-      | Infra_store.Entry_docker d ->
+      | Wire_infra.Sandbox_docker d ->
           ( Printf.sprintf "%s live · docker" (Glyph.to_utf8 Glyph.Live_healthy)
           , Printf.sprintf "%s · %s" company (network_mode_label d.network_mode)
           )
@@ -200,7 +200,7 @@ let draw_sandbox_inspector_body ?(scroll = 0) ~grid ~(inner : Rect.t)
         (Say.resolve lang
            (Say.make ~ko:"리소스 · 연결 스펙" ~en:"Resource & Connection"));
       (match entry with
-       | Infra_store.Entry_microvm g ->
+       | Wire_infra.Sandbox_microvm g ->
            put_row
              (Say.resolve lang (Say.make ~ko:"호스트/VM" ~en:"Host/VM"))
              (Printf.sprintf "%s (%s)" g.guest_name g.backend);
@@ -257,7 +257,7 @@ let draw_sandbox_inspector_body ?(scroll = 0) ~grid ~(inner : Rect.t)
            put_row ~value_style:vol_style
              (Say.resolve lang (Say.make ~ko:"볼륨" ~en:"Volume"))
              vol_txt
-       | Infra_store.Entry_ssh_bound (pool, ks) ->
+       | Wire_infra.Sandbox_ssh_keeper { pool; session = ks } ->
            put_row
              (Say.resolve lang (Say.make ~ko:"호스트/풀" ~en:"Host/Pool"))
              (Printf.sprintf "%s (%s:%d)" pool.pool_name pool.host pool.port);
@@ -326,7 +326,7 @@ let draw_sandbox_inspector_body ?(scroll = 0) ~grid ~(inner : Rect.t)
                (disp |> H.safe_take 3
                |> List.map (fun (k, v) -> k ^ "=" ^ v)
                |> String.concat " · ")
-       | Infra_store.Entry_ssh_unbound u ->
+       | Wire_infra.Sandbox_ssh_unbound u ->
            put_row
              (Say.resolve lang (Say.make ~ko:"백엔드" ~en:"Backend"))
              u.backend;
@@ -343,7 +343,7 @@ let draw_sandbox_inspector_body ?(scroll = 0) ~grid ~(inner : Rect.t)
                   (Say.resolve lang (Say.make ~ko:"엔드포인트" ~en:"Endpoint"))
                   ep
             | None -> ())
-       | Infra_store.Entry_docker d ->
+       | Wire_infra.Sandbox_docker d ->
            put_row
              (Say.resolve lang (Say.make ~ko:"백엔드" ~en:"Backend"))
              d.backend;
@@ -577,7 +577,7 @@ let json_of_metrics (m : Wire_infra.tool_metrics_24h) : Yojson.Safe.t =
     ]
 
 let json_of_sandbox_entry = function
-  | Infra_store.Entry_microvm g ->
+  | Wire_infra.Sandbox_microvm g ->
       let _, _, sock_s = socket_status_display g.agent_socket in
       let _, _, shim_s = shim_parity_display g.shim_parity in
       let vol_s =
@@ -597,7 +597,7 @@ let json_of_sandbox_entry = function
           ("volume", `String vol_s);
           ("metrics_24h", json_of_metrics g.metrics_24h);
         ]
-  | Infra_store.Entry_ssh_bound (p, ks) ->
+  | Wire_infra.Sandbox_ssh_keeper { pool = p; session = ks } ->
       `Assoc
         [
           ("keeper", `String ks.keeper);
@@ -609,7 +609,7 @@ let json_of_sandbox_entry = function
           ("last_dispatch", ks.last_dispatch);
           ("metrics_24h", json_of_metrics ks.metrics_24h);
         ]
-  | Infra_store.Entry_ssh_unbound u ->
+  | Wire_infra.Sandbox_ssh_unbound u ->
       `Assoc
         [
           ("keeper", `String u.keeper);
@@ -619,7 +619,7 @@ let json_of_sandbox_entry = function
           , match u.remote_endpoint with Some ep -> `String ep | None -> `Null );
           ("metrics_24h", json_of_metrics u.metrics_24h);
         ]
-  | Infra_store.Entry_docker d ->
+  | Wire_infra.Sandbox_docker d ->
       `Assoc
         [
           ("keeper", `String d.keeper);
@@ -627,49 +627,6 @@ let json_of_sandbox_entry = function
           ("network_mode", `String (network_mode_label d.network_mode));
           ("metrics_24h", json_of_metrics d.metrics_24h);
         ]
-
-let entry_of_keeper_detail ~(sandboxes : Wire_infra.sandboxes_snapshot option)
-    (detail : Wire_infra.keeper_sandbox_detail) : Infra_store.sandbox_entry =
-  match detail with
-  | Wire_infra.Sandbox_microvm g -> Infra_store.Entry_microvm g
-  | Wire_infra.Sandbox_ssh_unbound u -> Infra_store.Entry_ssh_unbound u
-  | Wire_infra.Sandbox_docker d -> Infra_store.Entry_docker d
-  | Wire_infra.Sandbox_ssh_keeper { session = ks; pool = embedded_pool } -> (
-      let pool_opt =
-        match embedded_pool with
-        | Some _ as p -> p
-        | None -> (
-            match sandboxes with
-            | Some s ->
-                List.find_opt
-                  (fun (p : Wire_infra.ssh_pool) ->
-                    List.exists
-                      (fun (s_ks : Wire_infra.ssh_keeper_session) ->
-                        String.equal s_ks.keeper ks.keeper)
-                      p.keeper_sessions)
-                  s.ssh_pools
-            | None -> None)
-      in
-      match pool_opt with
-      | Some p -> Infra_store.Entry_ssh_bound (p, ks)
-      | None ->
-          let fallback_pool : Wire_infra.ssh_pool =
-            {
-              pool_name = "remote_ssh";
-              host = "remote";
-              port = 22;
-              unix_user = ks.keeper;
-              remote_root = "/";
-              private_home = false;
-              max_sessions = 1;
-              active_sessions = Observed.unreported;
-              reachability = Wire_infra.Ssh_probe_pending;
-              accounts = [];
-              keeper_sessions = [ ks ];
-              metrics_24h = ks.metrics_24h;
-            }
-          in
-          Infra_store.Entry_ssh_bound (fallback_pool, ks))
 
 let draw_sandbox_inspector ?(scroll = 0) ~grid ~cache ~(rect : Rect.t)
     ~(theme : Theme.t) ~bp ~lang ~(model : Model.t)
@@ -680,24 +637,11 @@ let draw_sandbox_inspector ?(scroll = 0) ~grid ~cache ~(rect : Rect.t)
   let resolved_entry_opt =
     match entry_opt with
     | None -> None
-    | Some fallback -> (
-        let keeper = Infra_store.sandbox_entry_keeper fallback in
+    | Some selected ->
+        let keeper = Infra_store.sandbox_entry_keeper selected in
         let read = Infra_store.keeper_sandbox_read_for ~keeper inf in
-        let detail = Infra_store.keeper_sandbox_detail read in
-        let entry =
-          match detail with
-          | Some (resp, _) ->
-              entry_of_keeper_detail ~sandboxes:(Observed.to_option inf.sandboxes)
-                resp.sandbox
-          | None -> fallback
-        in
-        let source =
-          match detail with
-          | Some _ -> None
-          | None ->
-              Some (if inf.sandboxes_fallback_404 then U.Keeper_roster else U.Fleet_snapshot)
-        in
-        Some (entry, read, source))
+        Option.map (fun (entry, source) -> entry, read, source)
+          (Infra_store.resolve_sandbox ~keeper inf)
   in
   let subtitle =
     match (resolved_entry_opt, inf.sandbox_target) with
@@ -906,7 +850,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
       | _ -> (Rect.empty, rect)
   in
   (* Top 3 Peer Summary Cards *)
-  (match inf.sandboxes with
+  (match Infra_store.sandbox_observation inf with
    | Observed.Value { data = snap; _ } ->
        let catalog_unavailable =
          List.exists
@@ -1549,7 +1493,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
         List.map
           (fun entry ->
             match entry with
-            | Infra_store.Entry_microvm g ->
+            | Wire_infra.Sandbox_microvm g ->
                 let sg, st, sl = socket_status_display g.agent_socket in
                 let host_pool =
                   if String.equal (String.trim g.guest_name) "" then "local-vm"
@@ -1594,7 +1538,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                       ("fail24", fail_cell g.metrics_24h);
                     ];
                 }
-            | Infra_store.Entry_ssh_bound (pool, ks) ->
+            | Wire_infra.Sandbox_ssh_keeper { pool; session = ks } ->
                 let rg, rt_tok, st_lbl, rtt_s =
                   match pool.reachability with
                   | Wire_infra.Ssh_reachable { rtt_ms; _ } ->
@@ -1630,7 +1574,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                       ("fail24", fail_cell ks.metrics_24h);
                     ];
                 }
-            | Infra_store.Entry_ssh_unbound u ->
+            | Wire_infra.Sandbox_ssh_unbound u ->
                 {
                   Table.id = u.keeper;
                   cells =
@@ -1665,7 +1609,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                       ("fail24", fail_cell u.metrics_24h);
                     ];
                 }
-            | Infra_store.Entry_docker d ->
+            | Wire_infra.Sandbox_docker d ->
                 {
                   Table.id = d.keeper;
                   cells =
@@ -1706,7 +1650,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
   end;
   if not (Rect.is_empty insp_rect) then
     draw_sandbox_inspector ~scroll:inf.detail_scroll_offset ~grid ~cache
-      ~rect:insp_rect ~theme ~bp ~lang ~model sel_entry inf.sandboxes
+      ~rect:insp_rect ~theme ~bp ~lang ~model sel_entry (Infra_store.sandbox_observation inf)
       ~focused:(Model.detail_pane_focused ~detail_index:1 model)
 
 (* --- 2. Sub-Tab 2: Repos & Read-Only Syntax-Highlighted Diffs --- *)

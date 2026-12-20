@@ -137,11 +137,10 @@ type file_peek_read = {
 
 type sandbox_target = Browse_sandboxes | Target_keeper of string
 
-type sandbox_entry =
-  | Entry_microvm of Wire_infra.microvm_guest
-  | Entry_ssh_bound of Wire_infra.ssh_pool * Wire_infra.ssh_keeper_session
-  | Entry_ssh_unbound of Wire_infra.ssh_unbound_keeper
-  | Entry_docker of Wire_infra.docker_keeper
+type sandbox_entry = Wire_infra.keeper_sandbox_detail
+type sandbox_fallback_source = Fleet_snapshot | Keeper_roster
+
+type sandbox_inventory
 
 type sandbox_view = {
   entries : sandbox_entry list;
@@ -151,7 +150,7 @@ type sandbox_view = {
 
 type t = {
   active_tab : Nav.infra_tab;
-  sandboxes : Wire_infra.sandboxes_snapshot Observed.t;
+  sandboxes : sandbox_inventory Observed.t;
   sandboxes_fallback_404 : bool;
   keeper_sandboxes : keeper_sandbox_read String_map.t;
       (** One slot per keeper the sandbox route was asked about. *)
@@ -194,6 +193,14 @@ val empty : t
 
 val set_tab : Nav.infra_tab -> t -> t
 val cycle_tab : Keymap.cycle_dir -> t -> t
+
+val sandbox_observation : t -> Wire_infra.sandboxes_snapshot Observed.t
+val sandbox_snapshot : t -> Wire_infra.sandboxes_snapshot option
+val fleet_sandbox_for : keeper:string -> t -> sandbox_entry option
+val resolve_sandbox :
+  keeper:string -> t -> (sandbox_entry * sandbox_fallback_source option) option
+(** Prefer the named detail, then the matching inventory entry. The source is
+    present when the inventory supplied the row. *)
 
 val apply_sandboxes :
   observed_at:Clock.Mono.t -> Wire_infra.sandboxes_snapshot -> t -> t

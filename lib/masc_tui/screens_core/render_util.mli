@@ -18,7 +18,7 @@ val display_target_keeper_of_model : Model.t -> string
 
 val composer_state_of_model : Model.t -> Composer.state
 
-type sandbox_fallback_source = Fleet_snapshot | Keeper_roster
+type sandbox_fallback_source = Infra_store.sandbox_fallback_source = Fleet_snapshot | Keeper_roster
 
 val draw_sandbox_detail_notice :
   Cell_grid.t ->

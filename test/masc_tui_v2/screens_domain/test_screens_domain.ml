@@ -2152,7 +2152,7 @@ let test_p1_5_infra_sandboxes_404_fallback_honesty () =
          ~wall_unix:now_unix ~keepers ~sandbox_profiles:profiles
          ~tool_series_totals:None
   in
-  (match Observed.to_option infra.sandboxes with
+  (match Infra_store.sandbox_snapshot infra with
   | None -> Alcotest.fail "expected fallback sandboxes snapshot"
   | Some snap ->
       Alcotest.(check int) "19 microVM guests synthesized" 19 snap.microvm_declared;

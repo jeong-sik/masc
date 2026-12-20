@@ -1286,7 +1286,7 @@ let test_workspace_mismatch_recovery () =
       ~keepers:[] ~sandbox_profiles:[ ("alpha", Wire_fleet.Profile_docker) ]
       ~tool_series_totals:None initial.infra
   in
-  let fleet = Option.get (Observed.to_option infra.sandboxes) in
+  let fleet = Option.get (Infra_store.sandbox_snapshot infra) in
   let prior : Wire_infra.keeper_sandbox_response =
     { keeper = "alpha";
       probe_state = None;
@@ -1323,7 +1323,7 @@ let test_workspace_mismatch_recovery () =
     Alcotest.(check bool) "source refusal emits no global re-handshake" false
       (has_get_health refused_cmds);
     Alcotest.(check bool) "source refusal retains sibling sandbox observation" true
-      (Option.is_some (Observed.to_option refused.infra.sandboxes));
+      (Option.is_some (Infra_store.sandbox_snapshot refused.infra));
     let check_failure (failure : Observed.failure) =
       Alcotest.(check bool) "source failure keeps the status retry policy"
         retryable failure.retryable;
@@ -1397,7 +1397,7 @@ let test_workspace_mismatch_recovery () =
     (has_get_health cmds1);
   Alcotest.(check bool) "workspace mismatch clears previous Sandbox observations"
     true
-    (Option.is_none (Observed.to_option m1.infra.sandboxes)
+    (Option.is_none (Infra_store.sandbox_snapshot m1.infra)
      && not m1.infra.sandboxes_fallback_404
      && Option.is_none (Fleet_store.sandbox_profile_of ~keeper:"alpha" m1.fleet)
      && Option.is_none
@@ -3552,7 +3552,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
     (Incidents.count m5.incidents);
   Alcotest.(check int) "unauthorized runtime metrics add no incident"
     (Incidents.count m5.incidents) (Incidents.count m6.incidents);
-  (match Observed.to_option m6.infra.sandboxes with
+  (match Infra_store.sandbox_snapshot m6.infra with
   | Some sb ->
       Alcotest.(check int) "fallback microvm_declared = 1" 1 sb.microvm_declared;
       Alcotest.(check int) "fallback fleet_metrics_24h.calls = 120" 120
@@ -3570,7 +3570,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
              result = Ok (Wire_fleet.Listed (k_masc, ssh_extras), extras.candle_summary) } })
   in
   let check_fallback_activity (m : Model.t) expected_calls =
-    let snapshot = Option.get (Observed.to_option m.infra.sandboxes) in
+    let snapshot = Option.get (Infra_store.sandbox_snapshot m.infra) in
     Alcotest.(check int) "fallback uses fresh tool activity" expected_calls
       snapshot.fleet_metrics_24h.calls;
     Alcotest.(check string) "profile without current roster has unobserved binding"
@@ -10383,7 +10383,7 @@ let test_sandbox_fleet_denial_clears_selected_rows () =
       ~keepers:[] ~sandbox_profiles:[ ("alpha", Wire_fleet.Profile_docker) ]
       ~tool_series_totals:None m.infra
   in
-  let fleet = Option.get (Observed.to_option roster_fallback.sandboxes) in
+  let fleet = Option.get (Infra_store.sandbox_snapshot roster_fallback) in
   let reply (m : Model.t) reply =
     fst (Update.step ~now:t1 m (Msg.Http_reply { epoch = m.epoch; reply }))
   in
@@ -10482,6 +10482,30 @@ let test_sandbox_probe_reopens_named_absence () =
            | _ -> None)
   in
   let absent, _ = settle_missing t0 m in
+  let forced =
+    { absent with infra = Infra_store.request_keeper_sandbox ~keeper:"alpha" ~now:t1 absent.infra }
+  in
+  let reply =
+    Msg.Reply_keeper_sandbox
+      { keeper = "alpha"
+      ; result =
+          Ok (Wire_infra.Keeper_sandbox_pending { keeper = "alpha"; message = "warming" })
+      }
+  in
+  let pending, _ =
+    Update.step ~now:t2 forced (Msg.Http_reply { epoch = forced.epoch; reply })
+  in
+  Alcotest.(check bool) "Pending after a forced read supersedes a previous absence" true
+    (Infra_store.keeper_sandbox_needed ~force:false ~keeper:"alpha" pending.infra);
+  let failed =
+    { m with infra = Infra_store.set_keeper_sandbox ~keeper:"alpha"
+        (Observed.failed ~reason:"offline" ~retryable:true ~at:t0) m.infra }
+  in
+  let pending, _ =
+    Update.step ~now:t2 failed (Msg.Http_reply { epoch = failed.epoch; reply })
+  in
+  Alcotest.(check bool) "Pending replaces the previous outage" true
+    (Infra_store.keeper_sandbox_for ~keeper:"alpha" pending.infra = Observed.unreported);
   let scoped_other =
     Wire_observer.Observation_changed
       { topic = `Keeper_sandbox; scope = `Keeper "beta" }
@@ -10536,7 +10560,7 @@ let test_sandbox_infra_probe_reads_selected_detail_with_fleet () =
       ~keepers:[] ~sandbox_profiles:[ ("alpha", Wire_fleet.Profile_docker) ]
       ~tool_series_totals:None initial.infra
   in
-  let fleet = Option.get (Observed.to_option roster.sandboxes) in
+  let fleet = Option.get (Infra_store.sandbox_snapshot roster) in
   let detail : Wire_infra.keeper_sandbox_response =
     { keeper = "alpha";
       probe_state = None;
@@ -10620,7 +10644,7 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
           (List.map (fun name -> (name, Wire_fleet.Profile_docker)) names)
         ~tool_series_totals:None base.infra
     in
-    Msg.Reply_sandboxes (Ok (Wire_infra.Sandboxes_fleet_ready (Option.get (Observed.to_option roster.sandboxes))))
+    Msg.Reply_sandboxes (Ok (Wire_infra.Sandboxes_fleet_ready (Option.get (Infra_store.sandbox_snapshot roster))))
   in
   let reply ~now (m : Model.t) names =
     Update.step ~now m (Msg.Http_reply { epoch = m.epoch; reply = reply_for names })
@@ -10662,6 +10686,17 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
     { targeted with infra = Infra_store.move_selection ~delta:0 targeted.infra }
   in
   assert_waiting clamped [];
+  let missing =
+    { waiting with infra =
+        waiting.infra
+        |> Infra_store.set_keeper_sandbox ~keeper:"alpha" Observed.absent
+        |> Infra_store.set_keeper_sandbox ~keeper:"other" Observed.absent }
+  in
+  let returned, requests = reply ~now:t1 missing [ "beta"; "alpha" ] in
+  Alcotest.(check (list string)) "newly reported Keeper reopens only its own absent detail"
+    [ "alpha" ] (named_reads requests);
+  Alcotest.(check bool) "unlisted Keeper stays absent" true
+    (Infra_store.keeper_sandbox_for ~keeper:"other" returned.infra = Observed.absent);
   let available, reads = reply ~now:t1 waiting [ "beta"; "alpha" ] in
   Alcotest.(check (option string)) "matching row becomes selected" (Some "alpha")
     (Infra_store.selected_sandbox_keeper available.infra);

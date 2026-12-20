@@ -4328,7 +4328,7 @@ let draw_tool_series_analytics ~table_focused ~grid ~cache
               , fc.operator_cancelled
               , fc.unclassified )
         | None -> (
-            match Observed.to_option model.infra.sandboxes with
+            match Infra_store.sandbox_snapshot model.infra with
             | Some sb ->
                 let fc = sb.fleet_metrics_24h.failure_classes in
                 Some

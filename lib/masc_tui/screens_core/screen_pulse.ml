@@ -716,7 +716,7 @@ let render_kpi_hero_band grid ~(rect : Rect.t) ~(theme : Theme.t)
               if body_h >= 3 then begin
                 let disk_alert =
                   match
-                    Option.bind (Observed.to_option model.infra.sandboxes)
+                    Option.bind (Infra_store.sandbox_snapshot model.infra)
                       Wire_infra.host_storage_of_snapshot
                   with
                   | Some hs when Wire_infra.host_storage_is_alert hs ->
@@ -1321,7 +1321,7 @@ let render_attention_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
 (* ---------- Panel B: Autonomous Companies (0 ungrouped, sparklines, infra & spend) ---------- *)
 
 let build_sandbox_sets (model : Model.t) =
-  match Observed.to_option model.infra.sandboxes with
+  match Infra_store.sandbox_snapshot model.infra with
   | None -> None
   | Some sb ->
       let vm_tbl : (string, unit) Hashtbl.t =

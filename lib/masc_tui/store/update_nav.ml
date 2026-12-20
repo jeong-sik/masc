@@ -2357,7 +2357,7 @@ let palette_entries_with_overflow (m : Model.t) :
     if not (Rbac.is_allowed m.auth_session Rbac.Admin_only) then []
     else
     let items =
-      match Observed.to_option m.infra.sandboxes with
+      match Infra_store.sandbox_snapshot m.infra with
       | None -> []
       | Some sb ->
           let vms =
@@ -5411,7 +5411,7 @@ type sandbox_entry_info = {
   json : Yojson.Safe.t;
 }
 
-let sandbox_entry_info_of_detail ~sandboxes
+let sandbox_entry_info_of_detail
     (detail : Wire_infra.keeper_sandbox_detail) : sandbox_entry_info =
   match detail with
   | Wire_infra.Sandbox_microvm g ->
@@ -5431,27 +5431,7 @@ let sandbox_entry_info_of_detail ~sandboxes
               ("metrics_24h", json_of_metrics_store g.metrics_24h);
             ];
       }
-  | Wire_infra.Sandbox_ssh_keeper { session = ks; pool = embedded_pool } ->
-      let pool_opt =
-        match embedded_pool with
-        | Some _ as p -> p
-        | None -> (
-            match sandboxes with
-            | Some (s : Wire_infra.sandboxes_snapshot) ->
-                List.find_opt
-                  (fun (p : Wire_infra.ssh_pool) ->
-                    List.exists
-                      (fun (s_ks : Wire_infra.ssh_keeper_session) ->
-                        String.equal s_ks.keeper ks.keeper)
-                      p.keeper_sessions)
-                  s.ssh_pools
-            | None -> None)
-      in
-      let pool_name, host, port, unix_user, remote_root =
-        match pool_opt with
-        | Some p -> (p.pool_name, p.host, p.port, p.unix_user, p.remote_root)
-        | None -> ("remote_ssh", "remote", 22, ks.keeper, "/")
-      in
+  | Wire_infra.Sandbox_ssh_keeper { session = ks; pool } ->
       let has_dispatch =
         match ks.last_dispatch with `Assoc (_ :: _) -> true | _ -> false
       in
@@ -5461,11 +5441,11 @@ let sandbox_entry_info_of_detail ~sandboxes
           `Assoc
             [
               ("keeper", `String ks.keeper);
-              ("pool", `String pool_name);
-              ("host", `String host);
-              ("port", `Int port);
-              ("unix_user", `String unix_user);
-              ("remote_root", `String remote_root);
+              ("pool", `String pool.pool_name);
+              ("host", `String pool.host);
+              ("port", `Int pool.port);
+              ("unix_user", `String pool.unix_user);
+              ("remote_root", `String pool.remote_root);
               ("last_dispatch", ks.last_dispatch);
               ("metrics_24h", json_of_metrics_store ks.metrics_24h);
             ];
@@ -5497,72 +5477,9 @@ let sandbox_entry_info_of_detail ~sandboxes
             ];
       }
 
-let sandbox_entry_info_for_keeper ~use_keeper_detail ~keeper
-    (inf : Infra_store.t) : sandbox_entry_info option =
-  let sandboxes = Observed.to_option inf.sandboxes in
-  let from_detail =
-    if not use_keeper_detail then None
-    else
-      Option.map
-        (fun ((resp : Wire_infra.keeper_sandbox_response), _) ->
-          sandbox_entry_info_of_detail ~sandboxes resp.sandbox)
-        (Infra_store.keeper_sandbox_detail (Infra_store.keeper_sandbox_read_for ~keeper inf))
-  in
-  match from_detail with
-  | Some _ as found -> found
-  | None -> (
-      match sandboxes with
-      | None -> None
-      | Some s -> (
-          match
-            List.find_opt
-              (fun (g : Wire_infra.microvm_guest) -> String.equal g.keeper keeper)
-              s.microvm_guests
-          with
-          | Some g ->
-              Some
-                (sandbox_entry_info_of_detail ~sandboxes
-                   (Wire_infra.Sandbox_microvm g))
-          | None -> (
-              let ssh_bound =
-                List.find_map
-                  (fun (p : Wire_infra.ssh_pool) ->
-                    List.find_map
-                      (fun (ks : Wire_infra.ssh_keeper_session) ->
-                        if String.equal ks.keeper keeper then Some (p, ks)
-                        else None)
-                      p.keeper_sessions)
-                  s.ssh_pools
-              in
-              match ssh_bound with
-              | Some (p, ks) ->
-                  Some
-                    (sandbox_entry_info_of_detail ~sandboxes
-                       (Wire_infra.Sandbox_ssh_keeper
-                          { session = ks; pool = Some p }))
-              | None -> (
-                      match
-                        List.find_opt
-                          (fun (u : Wire_infra.ssh_unbound_keeper) ->
-                            String.equal u.keeper keeper)
-                          s.ssh_unbound_keepers
-                      with
-                      | Some u ->
-                          Some
-                            (sandbox_entry_info_of_detail ~sandboxes
-                               (Wire_infra.Sandbox_ssh_unbound u))
-                      | None -> (
-                          match
-                            List.find_opt
-                              (fun (d : Wire_infra.docker_keeper) ->
-                                String.equal d.keeper keeper)
-                              s.docker_keepers
-                          with
-                          | Some d ->
-                              Some
-                                (sandbox_entry_info_of_detail ~sandboxes
-                                   (Wire_infra.Sandbox_docker d))
-                          | None -> None)))))
+let sandbox_entry_info_for_keeper ~keeper inf =
+  Option.map (fun (entry, _) -> sandbox_entry_info_of_detail entry)
+    (Infra_store.resolve_sandbox ~keeper inf)
 
 let sandbox_inspector_rem_rows ~inner_h (info : sandbox_entry_info) =
   let band_h = if inner_h >= 8 then 2 else 1 in
@@ -8664,8 +8581,7 @@ let infra_detail_max_scroll (m : Model.t) =
           if Rect.is_empty inner then 0
           else
             match
-              sandbox_entry_info_for_keeper ~use_keeper_detail:true
-                ~keeper:kp m.infra
+              sandbox_entry_info_for_keeper ~keeper:kp m.infra
             with
             | None -> 0
             | Some info ->

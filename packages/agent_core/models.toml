@@ -2656,9 +2656,8 @@ cache_read_multiplier = 0.1
 #   effort none     400 같은 문양('none' is not supported) — none·minimal 은 이
 #                    표면에서 못 쓴다. Codex model/list 캐시(~/.codex/models_cache.json)의
 #                    ultra·기본 창 272000 도 CLI 쪽 값이다(gpt-6-sol 행의 2026-09-23
-#                    기록과 같은 결론). bare 행은 일부러 넣지 않는다: 이 행은 HTTP
-#                    responses 런타임용이고(gpt-5.6-luna 와 같은 scoped-only 구도),
-#                    codex native 가 6.2 를 실을 때 bare 행을 그때 넣는다.
+#                    기록과 같은 결론). 이 행은 HTTP responses 런타임(1.05M 창)용이며,
+#                    Codex CLI(500K 창)는 위의 bare gpt-6.2-sol 행이 담당한다.
 [[models]]
 model_id = "gpt-6.2-sol"
 suggested_clients = ["codex"]

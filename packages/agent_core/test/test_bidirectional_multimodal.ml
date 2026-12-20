@@ -1195,7 +1195,7 @@ let test_image_gen_dialects_pure () =
   check
     string
     "imagen predict url"
-    "https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict"
+    "https://generativelanguage.googleapis.com/v1beta/models/imagen-4.0-generate-001:predict"
     (Image_gen.request_url ~dialect:Cap.Gemini_imagen_predict ~config:imagen_cfg);
   check
     (option string)

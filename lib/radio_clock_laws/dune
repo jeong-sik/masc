@@ -1,7 +1,7 @@
 (include_subdirs no)
 
-;; Pure Rocq-extracted decision of one radio channel
-;; (proofs/radio_clock/RadioClockLaws.v).
+;; Pure Rocq-extracted channel decision and evidence comparison
+;; (proofs/radio_clock and proofs/shadow_comparison).
 
 (library
  (name masc_radio_clock_laws)

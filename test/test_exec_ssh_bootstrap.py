@@ -139,7 +139,7 @@ sys.exit(subprocess.run(["/bin/sh", "-c", command], env=env).returncode)
             receipt.write_text("retained work")
 
     def test_host_global_reserved_names_are_rejected_before_ssh(self):
-        for name in ("tenants", "corps"):
+        for name in ("tenants", "corps", "TeNaNtS", "CORPS"):
             for flag, value in (("--keeper", name),
                                 ("--github-token-file", f"{name}={self.key}")):
                 with self.subTest(name=name, flag=flag):

@@ -73,7 +73,7 @@ val plan_ssh_layout :
   (install_layout, string) result
 
 (** Append a previously validated Keeper name to the host-global base,
-    rejecting names reserved for the tenant and corporation trees. *)
+    rejecting ASCII case variants of the tenant and corporation tree names. *)
 val host_global_keeper_root :
   remote_base_root:string -> keeper_id:string -> (string, string) result
 

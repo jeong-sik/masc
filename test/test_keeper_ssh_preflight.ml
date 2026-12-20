@@ -427,6 +427,29 @@ let test_tenants_keep_readiness_and_workspaces_separate () =
   check int "both tenants reused their own readiness" 12 (invocation_count count_path)
 ;;
 
+let test_host_global_reserved_keeper_names () =
+  let base_path = temp_dir () in
+  let ssh_bin, count_path = make_stub ~dir:base_path ~mode:"ok" in
+  let create keeper_name =
+    Keeper_sandbox_ssh.create ~ssh_bin ~base_path ~keeper_name ~endpoint ()
+  in
+  List.iter
+    (fun name ->
+       match create name with
+       | Ok _ -> fail ("accepted reserved Keeper name " ^ name)
+       | Error message ->
+         check string "reserved name diagnostic"
+           (Printf.sprintf "reserved host-global Keeper name: %S" name) message)
+    [ "tenants"; "corps"; "TeNaNtS"; "CORPS" ];
+  (match create "Keeper-A" with
+   | Error message -> fail message
+   | Ok remote ->
+     check string "ordinary host-global name preserves case"
+       (Filename.concat endpoint.remote_root "Keeper-A")
+       (Keeper_sandbox_remote.workspace_root remote));
+  check int "validation does not invoke SSH" 0 (invocation_count count_path)
+;;
+
 let test_zero_ttl_rechecks () =
   with_eio @@ fun () ->
   with_env "MASC_KEEPER_SSH_PREFLIGHT_TTL_SEC" "0" @@ fun () ->
@@ -678,6 +701,8 @@ let () =
               test_reconfigured_endpoint_does_not_inherit_readiness
           ; test_case "tenants keep readiness and workspaces separate" `Quick
               test_tenants_keep_readiness_and_workspaces_separate
+          ; test_case "host-global reserved names are rejected before SSH" `Quick
+              test_host_global_reserved_keeper_names
           ; test_case "zero TTL rechecks" `Quick test_zero_ttl_rechecks
           ; test_case "named workspace failures during admission" `Quick test_named_failures
           ; test_case "GitHub refusal is scoped to admission" `Quick

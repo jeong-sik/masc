@@ -186,10 +186,10 @@ let plan_ssh_layout ~scope ~endpoint ~commit =
                             }))))
 
 let host_global_keeper_root ~remote_base_root ~keeper_id =
-  match keeper_id with
+  match String.lowercase_ascii keeper_id with
   | "tenants" | "corps" ->
       Error (Printf.sprintf "reserved host-global Keeper name: %S" keeper_id)
-  | keeper -> Ok (Filename.concat remote_base_root keeper)
+  | _ -> Ok (Filename.concat remote_base_root keeper_id)
 
 let keeper_tenant_root ~remote_base_root ~tenant_id ~corporation_id ~keeper_id =
   match validate_remote_abs_dir ~label:"remote_base_root" remote_base_root with

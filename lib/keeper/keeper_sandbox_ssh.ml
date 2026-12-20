@@ -459,6 +459,14 @@ let create ?ssh_bin ~base_path ~keeper_name
     Exec_ssh_endpoint.validate_destination
       ~host:endpoint.host ~user:endpoint.user
   in
+  let* () =
+    match endpoint.tenant with
+    | Some _ -> Ok ()
+    | None ->
+      Sandbox_tenancy.host_global_keeper_root ~remote_base_root:endpoint.remote_root
+        ~keeper_id:(Playground_paths.sanitize_keeper_name keeper_name)
+      |> Result.map (fun _ -> ())
+  in
   let openssh = openssh_configuration ?ssh_bin ~base_path ~endpoint () in
   Ok
     (Keeper_sandbox_remote.of_openssh ~base_path ~keeper_name

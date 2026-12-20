@@ -279,6 +279,7 @@
   masc.keeper_chat_operations
   masc.keeper_execution_scope
   masc.runtime
+  masc.sandbox_tenancy
   masc.runtime_standing_laws
   masc.lane_action_laws
   masc.lane_action_wire

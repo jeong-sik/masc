@@ -81,6 +81,11 @@ let test_sandbox_tenancy_and_tier_priority () =
         (unwrap_ok "corporation Keeper"
            (root ~tenant_id:None ~corporation_id:(Some "research") keeper_id)))
     [ "tenants"; "corps" ];
+  List.iter
+    (fun keeper_id ->
+      Alcotest.(check bool) ("reject host-global alias " ^ keeper_id) true
+        (Result.is_error (root ~tenant_id:None ~corporation_id:None keeper_id)))
+    [ "TeNaNtS"; "CORPS" ];
   Alcotest.(check string) "ordinary host-global Keeper"
     "/masc-work/keeper-1"
     (unwrap_ok "host-global Keeper" (root ~tenant_id:None ~corporation_id:None "keeper-1"));

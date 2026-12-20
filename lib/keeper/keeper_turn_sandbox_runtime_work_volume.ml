@@ -460,7 +460,6 @@ let ensure_microvm_build_links ?timeout_sec (t : t) ~container_name ~generation 
     let scanned = Fd_accountant.observe ~kind:Fd_accountant.Docker_spawn (fun () ->
       Keeper_microvm_cli_output.read_with_environment ?timeout_sec
         ~stdout_limit:Common.max_process_capture_head_bytes
-        ~stderr_limit:Common.max_process_capture_tail_bytes
         ~env:(sandbox_environment ()) ~cwd:(Config_dir_resolver.current_working_dir ())
         ~argv:scan ()) in
     let mark ~expected state =
@@ -479,7 +478,7 @@ let ensure_microvm_build_links ?timeout_sec (t : t) ~container_name ~generation 
        | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> ());
       effect_unverified () in
     (match scanned with
-     | Ok (Unix.WEXITED 0, stdout, _) ->
+     | Ok (Unix.WEXITED 0, stdout) ->
        (match Keeper_sandbox_microvm.build_scan_rows_of_output stdout with
         | Error detail ->
           Log.Keeper.warn ~keeper_name:t.meta.name "microvm_build_scan_failed: %s" detail
@@ -539,23 +538,16 @@ let ensure_microvm_build_links ?timeout_sec (t : t) ~container_name ~generation 
            | ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status), _ ->
              effect_failed "microvm_build_link_mkdir_failed" status
            with exn -> effect_unverified (); raise exn))))
-     | Ok (((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status), _, _) ->
+     | Ok (((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status), _) ->
        Log.Keeper.warn ~keeper_name:t.meta.name
          "microvm_build_scan_failed: %s; inspect guest find and readlink support"
          (Keeper_sandbox_exec_failure.status_label status)
-     | Error ({ reason = Keeper_microvm_cli_output.Capture_limit_exceeded; _ } as error) ->
+     | Error error when error.reason = Process_output_capture.Stdout_limit_exceeded ->
        Log.Keeper.warn ~keeper_name:t.meta.name
          "microvm_build_scan_failed: %s; limit %d bytes; reduce scanned checkouts before retrying"
          (Keeper_microvm_cli_output.error_message error)
          Common.max_process_capture_head_bytes
-     | Error ({ reason =
-                  ( Keeper_microvm_cli_output.Capture_directory_unavailable
-                  | Keeper_microvm_cli_output.Capture_incomplete
-                  | Keeper_microvm_cli_output.Capture_failed
-                  | Keeper_microvm_cli_output.Capture_unreadable
-                  | Keeper_microvm_cli_output.Capture_permissions_invalid
-                  | Keeper_microvm_cli_output.Capture_length_mismatch
-                  | Keeper_microvm_cli_output.Capture_cleanup_failed ); _ } as error) ->
+     | Error error ->
        Log.Keeper.warn ~keeper_name:t.meta.name
          "microvm_build_scan_failed: %s"
          (Keeper_microvm_cli_output.error_message error))

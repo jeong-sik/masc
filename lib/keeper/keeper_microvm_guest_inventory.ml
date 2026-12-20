@@ -15,22 +15,12 @@ type invalid_inventory = Json.invalid_inventory =
   | Conflicting_identity
   | Duplicate_guest_name
 
-type unavailable_output = Keeper_microvm_cli_output.unavailable_output =
-  | Capture_directory_unavailable
-  | Capture_incomplete
-  | Capture_failed
-  | Capture_limit_exceeded
-  | Capture_unreadable
-  | Capture_permissions_invalid
-  | Capture_length_mismatch
-  | Capture_cleanup_failed
-
 type error =
   | Unsupported of Backend.t
   | Invalid_guest_name
   | Command_failed of Unix.process_status
   | Invalid_inventory of invalid_inventory
-  | Output_unavailable of unavailable_output
+  | Output_unavailable of Process_output_capture.stdout_error
 
 type scoping_labels = Json.scoping_labels =
   { component : string
@@ -72,14 +62,10 @@ let read_apple ~timeout_sec =
   | Ok (((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status), _stdout) ->
     Error (Command_failed status)
   | Error {reason; status} ->
-    match reason with
-    | Capture_cleanup_failed -> Error (Output_unavailable Capture_cleanup_failed)
-    | (Capture_directory_unavailable | Capture_incomplete | Capture_failed | Capture_limit_exceeded
-      | Capture_unreadable | Capture_permissions_invalid | Capture_length_mismatch) as reason ->
-      match status with
-      | None | Some (Unix.WEXITED 0) -> Error (Output_unavailable reason)
-      | Some ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status) ->
-        Error (Command_failed status)
+    match status with
+    | None | Some (Unix.WEXITED 0) -> Error (Output_unavailable reason)
+    | Some ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status) ->
+      Error (Command_failed status)
 ;;
 
 let read ~backend ~guest_name ~timeout_sec =
@@ -95,7 +81,7 @@ let error_message = function
     Printf.sprintf "full guest inventory is unsupported for %s" (Backend.to_string backend)
   | Invalid_guest_name -> "full guest inventory requires a nonempty guest name"
   | Output_unavailable reason ->
-    "full guest inventory unavailable: " ^ Keeper_microvm_cli_output.unavailable_message reason
+    "full guest inventory unavailable: " ^ Process_output_capture.stdout_error_message reason
   | Command_failed status ->
     let status = match status with
       | Unix.WEXITED code -> Printf.sprintf "exit %d" code

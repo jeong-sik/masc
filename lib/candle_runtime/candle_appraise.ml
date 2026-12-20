@@ -203,8 +203,7 @@ let settle ~now ~appraise ~policy ~base_path events (waiting : Candle_payout.wai
     | (Candle_ledger.Read_failed _ | Candle_ledger.Write_failed _ | Candle_ledger.Write_locked _) as error ->
       A.Transport_unavailable (Candle_ledger.update_error_to_string A.error_to_string error))
 let pending ~base_path =
-  Candle_ledger.read ~base_path |> Result.map (fun view ->
-    Candle_payout.History.map_waiting (Candle_ledger.history view) (fun w _ -> w))
+  Candle_ledger.read ~base_path |> Result.map (fun view -> List.map fst (Candle_ledger.pending view))
   |> Result.map_error Candle_ledger.read_error_to_string
 let settle_one ~now ~appraise ~base_path (waiting : Candle_payout.waiting) =
   let result () =

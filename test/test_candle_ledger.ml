@@ -474,18 +474,27 @@ let test_updates_append_rows_in_order () =
 let test_history_is_bound_to_one_ledger_read () =
   with_base_path @@ fun base_path ->
   let a = snapshot "goal-a" and b = snapshot "goal-b" in
-  let local view = Candle_payout.History.events (Candle_ledger.history view) ~goal_id:"goal-a" in
+  let local view = Candle_ledger.goal_events view ~goal_id:"goal-a" in
   update_ok base_path (fun _ -> Ok ([a; b], ()));
   let before = read_ok base_path in
   let again = read_ok base_path in
   let next = snapshot ~request_id:"retry" "goal-a" in
+  let owed : E.t = {at = at "2026-09-30T00:00:00Z";body=E.Payout_owed {
+    goal_id="goal-a";request_id="retry";verification_run_id="run-1";
+    passed_at=at "2026-09-28T06:32:00Z";confirmed_at=at "2026-09-30T00:00:00Z"}} in
+  Alcotest.(check bool) "no obligation before confirmation" true (Candle_ledger.pending before = []);
   update_ok base_path (fun view ->
     Alcotest.(check bool) "append uses its read" true (local view = [a]);
-    Ok ([next], ()));
+    Ok ([next;owed], ()));
   let after = read_ok base_path in
-  Alcotest.(check bool) "new read includes the append in file order" true (local after = [a;next]);
+  Alcotest.(check bool) "new read includes the append in file order" true (local after = [a;next;owed]);
+  let current view = match Candle_ledger.pending view with
+    | [w, rows] -> w.request_id = "retry" && rows = [a;next;owed]
+    | [] | _ :: _ :: _ -> false in
+  Alcotest.(check bool) "only the new view has the pending payout" true
+    (current after && current (read_ok base_path) && Candle_ledger.pending again = []);
   Alcotest.(check bool) "the old read is immutable" true (local before = [a] && local again = [a]);
-  Alcotest.(check bool) "global order includes both Goals" true (Candle_ledger.events after = [a;b;next])
+  Alcotest.(check bool) "global order includes both Goals" true (Candle_ledger.events after = [a;b;next;owed])
 ;;
 
 let test_decide_sees_what_is_already_there () =

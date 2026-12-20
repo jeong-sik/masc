@@ -24,9 +24,9 @@ type view
 val events : view -> Candle_event.t list
 (** In file order. *)
 
-val history : view -> Candle_payout.History.t
-(** The same read's Goal index, built while validating the rows.
-    Use {!events} for decisions that also depend on non-Goal records. *)
+val pending : view -> (Candle_payout.waiting * Candle_event.t list) list
+(** Open obligations in first-owed order, each with its own records in file
+    order. Shared only across reads of the same ledger contents. *)
 
 val goal_events : view -> goal_id:string -> Candle_event.t list
 (** The Goal's records from this view in file order, without balance events. *)

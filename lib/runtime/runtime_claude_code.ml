@@ -462,6 +462,8 @@ let emit_stream_event on_stream_event event =
    tells the other values apart, so they are one constructor. *)
 type api_error_cause =
   | Authentication_failed
+  | Billing_error
+  | Rate_limit
   | Other_api_error_cause
 
 type startup_failure_reason =
@@ -1579,6 +1581,10 @@ let assistant_origin ~stage fields =
      | None | Some `Null -> Ok (Api_error_diagnostic None)
      | Some (`String "authentication_failed") ->
        Ok (Api_error_diagnostic (Some Authentication_failed))
+     | Some (`String "billing_error") ->
+       Ok (Api_error_diagnostic (Some Billing_error))
+     | Some (`String "rate_limit") ->
+       Ok (Api_error_diagnostic (Some Rate_limit))
      | Some (`String _) -> Ok (Api_error_diagnostic (Some Other_api_error_cause))
      | Some _ -> protocol_error stage "field \"error\" must be a string or null")
   | Some _ -> protocol_error stage "field \"is_api_error_message\" must be a boolean"

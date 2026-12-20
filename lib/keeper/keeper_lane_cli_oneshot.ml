@@ -42,6 +42,18 @@ let failure_to_string = function
    quota / rate-limit refusals. *)
 let claude_error_is_binding_rest : Runtime_claude_code.error -> bool = function
   | Runtime_claude_code.Quota_blocked _ -> true
+  | Runtime_claude_code.Turn_failed_with_observation
+      { api_error_cause = Some (Runtime_claude_code.Billing_error | Runtime_claude_code.Rate_limit)
+      ; tool_effect_attempted = false
+      ; response_emitted = false
+      ; _
+      }
+  | Runtime_claude_code.Turn_failed_with_observation
+      { api_error_status = Some (402 | 429)
+      ; tool_effect_attempted = false
+      ; response_emitted = false
+      ; _
+      } -> true
   | Runtime_claude_code.Invalid_config _
   | Runtime_claude_code.Spawn_refused _
   | Runtime_claude_code.Protocol_error _

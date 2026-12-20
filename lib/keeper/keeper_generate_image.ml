@@ -434,7 +434,7 @@ let classify_official_failure (failure : Fusion_official_client.failure)
           { api_error_status = Some (401 | 403 | 429)
           ; tool_effect_attempted = false; response_emitted = false; _ }
       | Turn_failed_with_observation
-          { api_error_cause = Some Authentication_failed
+          { api_error_cause = Some (Authentication_failed | Billing_error | Rate_limit)
           ; tool_effect_attempted = false; response_emitted = false; _ }) ->
     Pre_dispatch_failover
   | Fusion_official_client.Missing_reply

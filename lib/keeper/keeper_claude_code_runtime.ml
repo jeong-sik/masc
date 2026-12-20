@@ -566,6 +566,49 @@ let claude_error_to_core_error ?response_clock ?account = function
     Agent_core.Error.Provider
       (Llm_provider.Error.AuthError { provider = "claude_code"; detail })
   | Runtime_claude_code.Turn_failed_with_observation
+      { api_error_status = Some 402
+      ; tool_effect_attempted = false
+      ; response_emitted = false
+      ; detail
+      ; _
+      }
+  | Runtime_claude_code.Turn_failed_with_observation
+      { api_error_cause = Some Runtime_claude_code.Billing_error
+      ; tool_effect_attempted = false
+      ; response_emitted = false
+      ; detail
+      ; _
+      } ->
+    Agent_core.Error.Provider
+      (Llm_provider.Error.HardQuota
+         { provider = "claude_code"; retry_after = None; detail })
+  | Runtime_claude_code.Turn_failed_with_observation
+      { api_error_status = Some 403
+      ; tool_effect_attempted = false
+      ; response_emitted = false
+      ; detail
+      ; _
+      }
+    when (match account with
+          | Some acc ->
+            Option.is_none
+              (Runtime_official_account.key_file (Runtime_account_access.account acc))
+          | None -> false) ->
+    Agent_core.Error.Provider
+      (Llm_provider.Error.HardQuota
+         { provider = "claude_code"; retry_after = None; detail })
+  | Runtime_claude_code.Turn_failed_with_observation
+      { api_error_status = None
+      ; api_error_cause = Some Runtime_claude_code.Rate_limit
+      ; tool_effect_attempted = false
+      ; response_emitted = false
+      ; detail
+      ; _
+      } ->
+    Agent_core.Error.Provider
+      (Llm_provider.Error.RateLimit
+         { provider = "claude_code"; retry_after = None; detail })
+  | Runtime_claude_code.Turn_failed_with_observation
       { api_error_status = Some 403; detail; _ }
   | Runtime_claude_code.Startup_refused
       { api_error_status = Some 403; detail; _ } ->
@@ -605,14 +648,23 @@ let claude_error_to_core_error ?response_clock ?account = function
   | Runtime_claude_code.Turn_failed_with_observation
       { api_error_status = Some _
       ; api_error_cause =
-          Some (Runtime_claude_code.Authentication_failed | Runtime_claude_code.Other_api_error_cause)
+          Some
+            ( Runtime_claude_code.Authentication_failed
+            | Runtime_claude_code.Billing_error
+            | Runtime_claude_code.Rate_limit
+            | Runtime_claude_code.Other_api_error_cause )
           | None
       ; detail
       ; _
       }
   | Runtime_claude_code.Turn_failed_with_observation
       { api_error_status = None
-      ; api_error_cause = Some Runtime_claude_code.Other_api_error_cause | None
+      ; api_error_cause =
+          Some
+            ( Runtime_claude_code.Billing_error
+            | Runtime_claude_code.Rate_limit
+            | Runtime_claude_code.Other_api_error_cause )
+          | None
       ; detail
       ; _
       } ->

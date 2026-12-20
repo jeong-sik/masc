@@ -2566,15 +2566,27 @@ let test_api_diagnostic_cause_reaches_the_terminal_error () =
   in
   (match cause_of [ Emit named_cause; Emit generic_400_result ] with
    | Some Runtime_claude_code.Authentication_failed -> ()
-   | Some Runtime_claude_code.Other_api_error_cause | None ->
+   | Some
+       ( Runtime_claude_code.Billing_error
+       | Runtime_claude_code.Rate_limit
+       | Runtime_claude_code.Other_api_error_cause )
+   | None ->
      fail "the cause the diagnostic named did not reach the terminal error");
   (match cause_of [ Emit api_error_assistant; Emit generic_400_result ] with
    | None -> ()
-   | Some (Runtime_claude_code.Authentication_failed | Runtime_claude_code.Other_api_error_cause)
+   | Some
+       ( Runtime_claude_code.Authentication_failed
+       | Runtime_claude_code.Billing_error
+       | Runtime_claude_code.Rate_limit
+       | Runtime_claude_code.Other_api_error_cause )
      -> fail "a diagnostic that named no cause produced one");
   match cause_of [ Emit named_cause; Emit assistant; Emit generic_400_result ] with
   | None -> ()
-  | Some (Runtime_claude_code.Authentication_failed | Runtime_claude_code.Other_api_error_cause)
+  | Some
+      ( Runtime_claude_code.Authentication_failed
+      | Runtime_claude_code.Billing_error
+      | Runtime_claude_code.Rate_limit
+      | Runtime_claude_code.Other_api_error_cause )
     -> fail "a cause outlived the model response that followed it"
 ;;
 

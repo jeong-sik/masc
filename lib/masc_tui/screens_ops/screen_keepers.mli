@@ -49,3 +49,11 @@ val render_dive_with_history_rows :
     [render_dive_with_history_rows] with [~history_rows:None]: they lay the
     chat history of the Keeper out again on every call. The program that runs
     the TUI passes the rows it keeps; see [Keeper_dive.History_rows]. *)
+
+val roster_columns_for :
+  width:int ->
+  has_nonzero_trail:bool ->
+  has_nonzero_spark:bool ->
+  Masc_tui_ui.Table.column list
+(** Standard roster columns with zero-value historical noise suppressed on
+    narrow viewports so Keeper names and live turn activity keep width. *)

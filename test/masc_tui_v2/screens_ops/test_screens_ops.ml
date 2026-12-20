@@ -3569,6 +3569,159 @@ let test_keeper_dive_peer_label_sanitizes_controls () =
   Alcotest.(check bool) "control-only agent session name still marks the kind" true
     (String.trim (session_label Say.Lang_ko "\x1b[31m \r\n") <> "")
 
+let test_roster_priority_sort_and_columns () =
+  let base_k =
+    match sample_keepers with
+    | k :: _ -> k
+    | [] -> Alcotest.fail "sample_keepers must be non-empty"
+  in
+  let mk name ?(group = "org-alpha") health ?(paused = false)
+      ?(active_turn = None) () : Wire_fleet.keeper_summary =
+    { base_k with name; group = Some group; company = group; health; paused; active_turn }
+  in
+  let rest : Wire_fleet.runtime_path_rest =
+    {
+      status = "resting";
+      runtime_id = "lane-1";
+      release_at_unix = Some (now_unix +. 60.0);
+      release_basis = Some "quota_reset";
+    }
+  in
+  let k_fail = mk "failing" Wire_fleet.Keeper_failing () in
+  let k_deg = mk "degraded" Wire_fleet.Keeper_degraded () in
+  let k_rest = mk "resting" Wire_fleet.Keeper_healthy () in
+  let k_work = mk "working" Wire_fleet.Keeper_working () in
+  let k_heal_a = mk "healthy-a" Wire_fleet.Keeper_healthy () in
+  let k_heal_b = mk "healthy-b" Wire_fleet.Keeper_healthy () in
+  let k_idle = mk "idle" Wire_fleet.Keeper_idle () in
+  let k_paused = mk "paused" Wire_fleet.Keeper_paused ~paused:true () in
+  let k_off = mk "offline" Wire_fleet.Keeper_offline () in
+  Alcotest.(check int) "attention rank is 0" 0
+    (Fleet_store.roster_priority_rank ~has_attention:true k_off);
+  Alcotest.(check int) "failing rank is 1" 1
+    (Fleet_store.roster_priority_rank ~has_attention:false k_fail);
+  Alcotest.(check int) "degraded rank is 2" 2
+    (Fleet_store.roster_priority_rank ~has_attention:false k_deg);
+  Alcotest.(check int) "runnable path_rest elevates healthy to rank 2" 2
+    (Fleet_store.roster_priority_rank ~has_attention:false ~path_rest:rest
+       k_rest);
+  Alcotest.(check int) "paused ignores path_rest" 5
+    (Fleet_store.roster_priority_rank ~has_attention:false ~path_rest:rest
+       k_paused);
+  Alcotest.(check int) "working rank is 3" 3
+    (Fleet_store.roster_priority_rank ~has_attention:false k_work);
+  Alcotest.(check int) "healthy rank is 4" 4
+    (Fleet_store.roster_priority_rank ~has_attention:false k_heal_a);
+  Alcotest.(check int) "idle rank is 5" 5
+    (Fleet_store.roster_priority_rank ~has_attention:false k_idle);
+  Alcotest.(check int) "offline rank is 6" 6
+    (Fleet_store.roster_priority_rank ~has_attention:false k_off);
+  let fleet =
+    Fleet_store.empty
+    |> Fleet_store.set_wall_unix now_unix
+    |> Fleet_store.apply_keepers ~observed_at:now_mono
+         [
+           k_off;
+           k_idle;
+           k_heal_b;
+           k_paused;
+           k_work;
+           k_heal_a;
+           k_rest;
+           k_deg;
+           k_fail;
+         ]
+    |> Fleet_store.apply_roster_extras
+         {
+           sandbox_profiles = [];
+           candle_balances_milli = [];
+           candle_summary = None;
+           turn_pulses = [];
+           diagnostics =
+             [
+               ( "resting"
+               , {
+                   Wire_fleet.empty_keeper_diagnostics with
+                   runtime_path_rest = Some rest;
+                 } );
+             ];
+           roster_total = None;
+           roster_truncated = false;
+         }
+  in
+  let expected_order =
+    [
+      "failing";
+      "degraded";
+      "resting";
+      "working";
+      "healthy-a";
+      "healthy-b";
+      "idle";
+      "paused";
+      "offline";
+    ]
+  in
+  let names_of ks =
+    List.map (fun (k : Wire_fleet.keeper_summary) -> k.name) ks
+  in
+  let sorted_with_attn =
+    Fleet_store.sort_roster_keepers
+      ~attention_names:(Fleet_store.String_set.singleton "healthy-b")
+      fleet
+      [ k_off; k_heal_b; k_fail; k_heal_a ]
+  in
+  Alcotest.(check (list string))
+    "attention_names sorts ahead of failing when supplied"
+    [ "healthy-b"; "failing"; "healthy-a"; "offline" ]
+    (names_of sorted_with_attn);
+  let walk_down f n =
+    let rec loop f rem acc =
+      if rem = 0 then List.rev acc
+      else
+        let f' = Fleet_store.move_selection ~viewport_rows:20 ~delta:1 f in
+        loop f' (rem - 1) (f'.selected_keeper :: acc)
+    in
+    loop f (n - 1) [ f.selected_keeper ]
+  in
+  let expected_opts = List.map (fun s -> Some s) expected_order in
+  Alcotest.(check (list string))
+    "Fleet_companies grouped order prioritizes failing/degraded/path_rest"
+    expected_order
+    (names_of (Fleet_store.filtered_keepers fleet));
+  Alcotest.(check (list (option string)))
+    "Fleet_companies move_selection ~delta:1 walks exact sorted order"
+    expected_opts
+    (walk_down fleet (List.length expected_order));
+  let fleet_attn = Fleet_store.set_fleet_mode Nav.Fleet_attention fleet in
+  Alcotest.(check (list string))
+    "Fleet_attention order matches shared comparator"
+    expected_order
+    (names_of (Fleet_store.filtered_keepers fleet_attn));
+  Alcotest.(check (list (option string)))
+    "Fleet_attention move_selection ~delta:1 walks exact sorted order"
+    expected_opts
+    (walk_down fleet_attn (List.length expected_order));
+  let col_ids cols = List.map (fun (c : Table.column) -> c.id) cols in
+  Alcotest.(check (list string))
+    "narrow width omits trail and zero spark columns"
+    [ "status"; "keeper"; "task"; "ctx"; "infra"; "next" ]
+    (col_ids
+       (Screen_keepers.roster_columns_for ~width:90 ~has_nonzero_trail:true
+          ~has_nonzero_spark:false));
+  Alcotest.(check (list string))
+    "wide width omits zero-value trail while keeping spark"
+    [ "status"; "keeper"; "task"; "ctx"; "infra"; "spark"; "next" ]
+    (col_ids
+       (Screen_keepers.roster_columns_for ~width:120 ~has_nonzero_trail:false
+          ~has_nonzero_spark:false));
+  Alcotest.(check (list string))
+    "non-narrow width keeps nonzero trail and spark"
+    [ "status"; "keeper"; "task"; "ctx"; "infra"; "spark"; "next"; "trail" ]
+    (col_ids
+       (Screen_keepers.roster_columns_for ~width:100 ~has_nonzero_trail:true
+          ~has_nonzero_spark:true))
+
 let () =
   Alcotest.run "masc_tui_screens_ops"
     [
@@ -3581,6 +3734,8 @@ let () =
             test_layer2_ops_cadence_outcomes_and_diagnostics;
           Alcotest.test_case "keeper schedules read earliest next wake first" `Quick
             test_keeper_cadence_by_next_due;
+          Alcotest.test_case "roster priority sort and narrow noise suppression"
+            `Quick test_roster_priority_sort_and_columns;
           Alcotest.test_case "all Keeper Dive tabs (KO/EN)"
             `Quick test_keeper_dive_all_tabs;
           Alcotest.test_case "scope-mismatched Memory/Config & Field_secret masking"

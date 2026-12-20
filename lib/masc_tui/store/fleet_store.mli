@@ -371,6 +371,26 @@ val path_rest_for :
 (** Return [Some rest] only when [keeper] is runnable (neither paused nor
     offline) and its walk is actively resting ([rest.status = "resting"]). *)
 
+val roster_priority_rank :
+  has_attention:bool ->
+  ?path_rest:Wire_fleet.runtime_path_rest ->
+  Wire_fleet.keeper_summary ->
+  int
+(** Single SSOT priority tier for ordering Keepers inside fleet roster groups:
+    [0] attention-blocked, [1] failing, [2] degraded/recovering/runnable
+    [path_rest], [3] working/booting/active turn, [4] healthy, [5] idle/paused,
+    [6] offline. *)
+
+val sort_roster_keepers :
+  ?attention_names:String_set.t ->
+  t ->
+  Wire_fleet.keeper_summary list ->
+  Wire_fleet.keeper_summary list
+(** Stably sort Keepers by {!roster_priority_rank} ascending, then name
+    ascending. Shared by {!grouped_keepers}, {!companies_nav_rows},
+    {!filtered_keepers}, {!visual_row_for_selection}, {!move_selection}, and
+    {!Masc_tui_screens_ops.Screen_keepers}. *)
+
 val turn_pulse : t -> string -> Wire_fleet.turn_pulse option
 (** The named keeper's turn pulse, [None] when the last roster read sent none. *)
 val enrich_scorecard :

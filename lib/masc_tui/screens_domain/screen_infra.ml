@@ -649,12 +649,257 @@ let disk_gauge_summary ~lang ~bar_w (hs : Wire_infra.host_storage_summary) =
   in
   (text, tone)
 
+type sandbox_summary_layout = {
+  show_microvm_card : bool;
+  show_ssh_card : bool;
+  show_storage_card : bool;
+  storage_first : bool;
+  quiet_empty_groups : Say.t list;
+  top_height : int;
+}
+
+let sandbox_summary_layout ~wide ~catalog_unavailable
+    (snap : Wire_infra.sandboxes_snapshot) =
+  let has_microvm = snap.microvm_declared > 0 || snap.microvm_guests <> [] in
+  let has_ssh =
+    catalog_unavailable || snap.ssh_pools <> [] || snap.ssh_keepers_count > 0
+    || snap.ssh_unbound_keepers_count > 0
+  in
+  let has_storage_alert =
+    match Wire_infra.host_storage_of_snapshot snap with
+    | Some hs -> Wire_infra.host_storage_is_alert hs
+    | None -> false
+  in
+  let has_storage =
+    has_storage_alert
+    || Option.is_some snap.host_storage
+    || Option.is_some snap.volume_gc_report
+    || snap.fleet_metrics_24h.failures > 0
+    || snap.docker_keepers_count > 0
+    || snap.unobserved_reasons <> []
+  in
+  let quiet_empty_groups =
+    (if has_microvm then []
+     else [ Say.make ~ko:"microVM 0" ~en:"microVM 0" ])
+    @ (if has_ssh then []
+       else [ Say.make ~ko:"SSH 풀 0" ~en:"SSH pools 0" ])
+    @ (if snap.ssh_unbound_keepers_count = 0 && not catalog_unavailable then
+         [ Say.make ~ko:"미연결 0" ~en:"unbound 0" ]
+       else [])
+    @
+    if snap.docker_keepers_count = 0 then
+      [ Say.make ~ko:"Docker 0" ~en:"Docker 0" ]
+    else []
+  in
+  let active_cards =
+    (if has_microvm then 1 else 0)
+    + (if has_ssh then 1 else 0)
+    + if has_storage then 1 else 0
+  in
+  let quiet_h = if quiet_empty_groups = [] then 0 else 1 in
+  let top_height =
+    if active_cards = 0 then 1
+    else if wide then
+      let cards_h =
+        if
+          (has_ssh && List.length snap.ssh_pools >= 2)
+          || (has_storage && snap.unobserved_reasons <> [])
+        then 6
+        else 5
+      in
+      cards_h + quiet_h
+    else if has_microvm || has_ssh || has_storage_alert then 4
+    else 3
+  in
+  {
+    show_microvm_card = has_microvm;
+    show_ssh_card = has_ssh;
+    show_storage_card = has_storage;
+    storage_first = has_storage_alert;
+    quiet_empty_groups;
+    top_height;
+  }
+
+type sandbox_col_kind =
+  | Sbox_core
+  | Sbox_rtt
+  | Sbox_host_pool
+  | Sbox_network
+  | Sbox_shim_acct
+  | Sbox_fail24
+
+let tagged_sandbox_columns : (sandbox_col_kind * Table.column) list =
+  [
+    ( Sbox_core
+    , {
+        id = "keeper";
+        header = Say.make ~ko:"키퍼" ~en:"Keeper";
+        priority = 0;
+        min_width = 12;
+        max_width = None;
+        weight = 3;
+        align = Table.Left;
+      } );
+    ( Sbox_core
+    , {
+        id = "backend";
+        header = Say.make ~ko:"백엔드" ~en:"Backend";
+        priority = 1;
+        min_width = 6;
+        max_width = Some 16;
+        weight = 1;
+        align = Table.Left;
+      } );
+    ( Sbox_core
+    , {
+        id = "status";
+        header = Say.make ~ko:"상태" ~en:"State";
+        priority = 0;
+        min_width = 7;
+        max_width = Some 20;
+        weight = 1;
+        align = Table.Left;
+      } );
+    ( Sbox_rtt
+    , {
+        id = "rtt";
+        header = Say.make ~ko:"RTT" ~en:"RTT";
+        priority = 2;
+        min_width = 6;
+        max_width = Some 7;
+        weight = 1;
+        align = Table.Right;
+      } );
+    ( Sbox_host_pool
+    , {
+        id = "host_pool";
+        header = Say.make ~ko:"호스트/풀" ~en:"Host/Pool";
+        priority = 1;
+        min_width = 10;
+        max_width = Some 20;
+        weight = 2;
+        align = Table.Left;
+      } );
+    ( Sbox_network
+    , {
+        id = "network";
+        header = Say.make ~ko:"네트워크" ~en:"Net";
+        priority = 3;
+        min_width = 8;
+        max_width = Some 9;
+        weight = 1;
+        align = Table.Left;
+      } );
+    ( Sbox_shim_acct
+    , {
+        id = "shim_acct";
+        header = Say.make ~ko:"심/계정" ~en:"Shim/Acct";
+        priority = 2;
+        min_width = 9;
+        max_width = Some 13;
+        weight = 2;
+        align = Table.Left;
+      } );
+    ( Sbox_fail24
+    , {
+        id = "fail24";
+        header = Say.make ~ko:"24h 실패" ~en:"24h Fail";
+        priority = 1;
+        min_width = 8;
+        max_width = Some 9;
+        weight = 1;
+        align = Table.Right;
+      } );
+  ]
+
+let sandbox_table_columns_for ~(entries : Infra_store.sandbox_row list) :
+    Table.column list =
+  let has_rtt, has_host_pool, has_network, has_shim_acct, has_fail24 =
+    List.fold_left
+      (fun (rtt, hp, net, shim, fail24) row ->
+        match row with
+        | Infra_store.Declared _ -> (rtt, hp, net, shim, fail24)
+        | Infra_store.Reported entry | Infra_store.Retained entry ->
+            let m = Inspection.metrics entry in
+            let fail24 = fail24 || m.calls > 0 || m.failures > 0 in
+            (match entry with
+            | Wire_infra.Sandbox_microvm _ ->
+                (rtt, true, true, true, fail24)
+            | Wire_infra.Sandbox_ssh_keeper { pool; _ } ->
+                let has_reach_rtt =
+                  match pool.reachability with
+                  | Wire_infra.Ssh_reachable _ -> true
+                  | Wire_infra.Ssh_probe_pending
+                  | Wire_infra.Ssh_unreachable _ ->
+                      false
+                in
+                (rtt || has_reach_rtt, true, net, true, fail24)
+            | Wire_infra.Sandbox_ssh_unbound u ->
+                (rtt, hp || Option.is_some u.remote_endpoint, net, shim, fail24)
+            | Wire_infra.Sandbox_docker _ -> (rtt, hp, true, shim, fail24)))
+      (false, false, false, false, false)
+      entries
+  in
+  List.filter_map
+    (fun (kind, col) ->
+      match kind with
+      | Sbox_core -> Some col
+      | Sbox_rtt -> if has_rtt then Some col else None
+      | Sbox_host_pool -> if has_host_pool then Some col else None
+      | Sbox_network -> if has_network then Some col else None
+      | Sbox_shim_acct -> if has_shim_acct then Some col else None
+      | Sbox_fail24 -> if has_fail24 then Some col else None)
+    tagged_sandbox_columns
+
+let draw_quiet_empty_groups grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang
+    ?bg ~prefix groups =
+  if Rect.is_empty rect || groups = [] then ()
+  else
+    let bg = match bg with Some b -> b | None -> theme.surface_0 in
+    let st = H.whisper_style ~theme ~bg ~italic:false () in
+    Cell_grid.fill_rect ~clip:rect grid ~rect ~style:st ();
+    let joined =
+      groups |> List.map (Say.resolve lang) |> String.concat " · "
+    in
+    let line = Printf.sprintf "%s · %s" (Say.resolve lang prefix) joined in
+    ignore
+      (H.put_clipped ~grid ~clip:rect ~x:(rect.x + 1) ~y:rect.y
+         ~max_w:(Int.max 0 (rect.w - 2))
+         ~style:st line)
+
+let rec zip_iter f xs ys =
+  match (xs, ys) with
+  | x :: xs', y :: ys' ->
+      f x y;
+      zip_iter f xs' ys'
+  | [], _ | _, [] -> ()
+
 let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
     ~(theme : Theme.t) ~bp grid =
   let lang = model.lang in
   let inf = model.infra in
   let zoomed = Model.is_zoomed_active model in
-  let top_h = if H.is_wide_split rect then 6 else 4 in
+  let obs = Infra_store.sandbox_observation inf in
+  let wide = H.is_wide_split rect in
+  let snap_layout_opt =
+    match obs with
+    | Observed.Value { data = snap; _ } ->
+        let catalog_unavailable =
+          List.exists
+            (fun (reason : Wire_infra.unobserved_reason) ->
+              String.equal reason.scope "remote_ssh_endpoints")
+            snap.unobserved_reasons
+        in
+        Some (snap, catalog_unavailable, sandbox_summary_layout ~wide ~catalog_unavailable snap)
+    | Observed.Loading _ | Observed.Absent | Observed.Unreported
+    | Observed.Failed _ ->
+        None
+  in
+  let top_h =
+    match snap_layout_opt with
+    | Some (_, _, layout) -> layout.top_height
+    | None -> if wide then 6 else 4
+  in
   let top_rect, body_rect =
     if zoomed then (Rect.empty, rect)
     else
@@ -662,15 +907,9 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
       | [ a; b ] -> (a, b)
       | _ -> (Rect.empty, rect)
   in
-  (* Top 3 Peer Summary Cards *)
-  (match Infra_store.sandbox_observation inf with
-   | Observed.Value { data = snap; _ } ->
-       let catalog_unavailable =
-         List.exists
-           (fun (reason : Wire_infra.unobserved_reason) ->
-              String.equal reason.scope "remote_ssh_endpoints")
-           snap.unobserved_reasons
-       in
+  (* Top summary cards with D5 progressive disclosure *)
+  (match (obs, snap_layout_opt) with
+   | Observed.Value _, Some (snap, catalog_unavailable, layout) ->
        let catalog_notice =
          Say.resolve lang
            (Say.make ~ko:"SSH 설정을 읽지 못함" ~en:"SSH catalog unavailable")
@@ -680,354 +919,382 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
            (fun (g : Wire_infra.microvm_guest) -> volume_is_invalid g.volume)
            snap.microvm_guests
        in
-       if H.is_wide_split top_rect then begin
-         let c1, c2, c3 =
-           match
-             Layout.split_h_bp bp top_rect
-               [ Layout.Flex 1; Layout.Flex 1; Layout.Flex 1 ]
-           with
-           | [ a; b; c ] -> (a, b, c)
-           | _ -> (top_rect, Rect.empty, Rect.empty)
+       let quiet_prefix =
+         Say.make ~ko:"비어 있는 그룹" ~en:"Empty groups"
+       in
+       if
+         (not layout.show_microvm_card)
+         && (not layout.show_ssh_card)
+         && (not layout.show_storage_card)
+       then
+         draw_quiet_empty_groups grid ~rect:top_rect ~theme ~lang
+           ~prefix:quiet_prefix layout.quiet_empty_groups
+       else if wide then begin
+         let cards_rect, quiet_rect =
+           if layout.quiet_empty_groups = [] || top_rect.h <= 1 then
+             (top_rect, Rect.empty)
+           else Rect.split_v top_rect ~top_h:(top_rect.h - 1)
          in
-         let unreported, unavailable =
-           List.fold_left
-             (fun (missing, failed) (g : Wire_infra.microvm_guest) ->
-               match g.shim_parity with
-               | Wire_infra.Shim_unavailable _ -> missing, failed + 1
-               | Wire_infra.Shim_undeclared -> missing + 1, failed
-               | Wire_infra.Shim_matched _ | Wire_infra.Shim_mismatch _ -> missing, failed)
-             (0, 0) snap.microvm_guests
-         in
-         let shim_badge =
-           if snap.microvm_shim_mismatch > 0 then
-             H.make_badge ~glyph:Glyph.Warning_triangle
-               ~tone:Theme.Status_attention
-               (Printf.sprintf "%d mismatch" snap.microvm_shim_mismatch)
-           else if unavailable > 0 then
-             H.make_badge ~glyph:Glyph.Live_failing ~tone:Theme.Status_critical
-               (Say.resolve lang (Say.make ~ko:"심 불가" ~en:"shim unavail"))
-           else if unreported = 0 && snap.microvm_guests <> [] then
-             H.make_badge ~glyph:Glyph.Check_mark ~tone:Theme.Status_ok
-               (Say.resolve lang (Say.make ~ko:"심 일치" ~en:"shim match"))
-           else
-             H.make_badge ~glyph:Glyph.Missing_absent
-               ~tone:Theme.Status_historical
-               (Say.resolve lang (Say.make ~ko:"심 미보고" ~en:"shim unreported"))
-         in
-         let i1 =
-           Card.draw ~cache grid ~rect:c1 ~theme
-             (H.card_spec ~badge:shim_badge
-                (Printf.sprintf "microVM (%d)" snap.microvm_declared))
-           |> H.pad_content ~bp
-         in
-         if not (Rect.is_empty i1) then begin
-           let y = ref i1.y and bot = Rect.bottom i1 in
-           let bg = Color.of_rgb theme.surface_1 in
-           if !y < bot then begin
-             let run_glyph =
-               if snap.microvm_running > 0 then Glyph.Live_healthy
-               else Glyph.Live_idle
-             in
-             let run_txt =
-               Printf.sprintf "%s %d/%d running · %d .sock"
-                 (Glyph.to_utf8 run_glyph) snap.microvm_running
-                 snap.microvm_declared snap.microvm_sockets_present
-             in
-             let run_style =
-               if snap.microvm_running > 0 then H.anchor_style ~theme ()
-               else H.secondary_style ~theme ()
-             in
-             let bw = if i1.w >= 34 && snap.microvm_declared > 0 then 6 else 0 in
-             ignore
-               (H.put_clipped ~grid ~clip:i1 ~x:i1.x ~y:!y
-                  ~max_w:(i1.w - if bw > 0 then bw + 1 else 0)
-                  ~style:run_style run_txt);
-             if bw > 0 then
+         let draw_microvm_card c1 =
+           let unreported, unavailable =
+             List.fold_left
+               (fun (missing, failed) (g : Wire_infra.microvm_guest) ->
+                 match g.shim_parity with
+                 | Wire_infra.Shim_unavailable _ -> missing, failed + 1
+                 | Wire_infra.Shim_undeclared -> missing + 1, failed
+                 | Wire_infra.Shim_matched _ | Wire_infra.Shim_mismatch _ ->
+                     missing, failed)
+               (0, 0) snap.microvm_guests
+           in
+           let shim_badge =
+             if snap.microvm_shim_mismatch > 0 then
+               H.make_badge ~glyph:Glyph.Warning_triangle
+                 ~tone:Theme.Status_attention
+                 (Printf.sprintf "%d mismatch" snap.microvm_shim_mismatch)
+             else if unavailable > 0 then
+               H.make_badge ~glyph:Glyph.Live_failing
+                 ~tone:Theme.Status_critical
+                 (Say.resolve lang (Say.make ~ko:"심 불가" ~en:"shim unavail"))
+             else if unreported = 0 && snap.microvm_guests <> [] then
+               H.make_badge ~glyph:Glyph.Check_mark ~tone:Theme.Status_ok
+                 (Say.resolve lang (Say.make ~ko:"심 일치" ~en:"shim match"))
+             else
+               H.make_badge ~glyph:Glyph.Missing_absent
+                 ~tone:Theme.Status_historical
+                 (Say.resolve lang (Say.make ~ko:"심 미보고" ~en:"shim unreported"))
+           in
+           let i1 =
+             Card.draw ~cache grid ~rect:c1 ~theme
+               (H.card_spec ~badge:shim_badge
+                  (Printf.sprintf "microVM (%d)" snap.microvm_declared))
+             |> H.pad_content ~bp
+           in
+           if not (Rect.is_empty i1) then begin
+             let y = ref i1.y and bot = Rect.bottom i1 in
+             let bg = Color.of_rgb theme.surface_1 in
+             if !y < bot then begin
+               let run_glyph =
+                 if snap.microvm_running > 0 then Glyph.Live_healthy
+                 else Glyph.Live_idle
+               in
+               let run_txt =
+                 Printf.sprintf "%s %d/%d running · %d .sock"
+                   (Glyph.to_utf8 run_glyph) snap.microvm_running
+                   snap.microvm_declared snap.microvm_sockets_present
+               in
+               let run_style =
+                 if snap.microvm_running > 0 then H.anchor_style ~theme ()
+                 else H.secondary_style ~theme ()
+               in
+               let bw = if i1.w >= 34 && snap.microvm_declared > 0 then 6 else 0 in
                ignore
-                 (Chart.draw_ratio_bar_run ~clip:i1 grid
-                    ~x:(Rect.right i1 - bw) ~y:!y ~width:bw ~theme ~bg
-                    ~unicode:true ~gradient:Chart.Gradient.Efficiency
-                    ~ratio:
-                      (float_of_int snap.microvm_running
-                      /. float_of_int snap.microvm_declared));
-             incr y
-           end;
-           if !y < bot then begin
-             let vt, vg, vtxt =
-               if invalid_vols = [] then
-                 ( Theme.Status_historical
-                 , Glyph.Missing_absent
-                 , Say.resolve lang
-                     (Say.make
-                       ~ko:(Printf.sprintf "선언된 볼륨 %d개" (List.length snap.microvm_guests))
-                       ~en:(Printf.sprintf "%d volumes declared" (List.length snap.microvm_guests))) )
-               else
-                 let names =
-                   invalid_vols
-                   |> List.map (fun (g : Wire_infra.microvm_guest) -> g.keeper)
-                   |> H.safe_take 2 |> String.concat ", "
-                 in
-                 ( Theme.Status_attention
-                 , Glyph.Warning_triangle
-                 , Printf.sprintf "%d invalid volumes · %s" (List.length invalid_vols) names )
-             in
-             ignore
-               (H.put_clipped ~grid ~clip:i1 ~x:i1.x ~y:!y ~max_w:i1.w
-                  ~style:(H.status_style ~theme vt)
-                  (Glyph.to_utf8 vg ^ " " ^ vtxt));
-             incr y
-           end;
-           if !y < bot then begin
-             let inherited, none, policy =
-               List.fold_left
-                 (fun (i, n, p) (g : Wire_infra.microvm_guest) ->
-                   match g.network_mode with
-                   | Wire_infra.Net_inherit -> i + 1, n, p
-                   | Wire_infra.Net_none -> i, n + 1, p
-                   | Wire_infra.Net_policy -> i, n, p + 1)
-                 (0, 0, 0) snap.microvm_guests
-             in
-             ignore
-               (H.put_clipped ~grid ~clip:i1 ~x:i1.x ~y:!y ~max_w:i1.w
-                  ~style:(H.whisper_style ~theme ())
-                  (Printf.sprintf "Net · %d inherit · %d none · %d policy"
-                     inherited none policy))
-           end
-         end;
-         (* Card 2: remote_ssh Shared Pools — real observed RTT, ZERO synthetic sparklines *)
-         let ssh_badge =
-           if catalog_unavailable then
-             H.make_badge ~glyph:Glyph.Warning_triangle ~tone:Theme.Status_attention catalog_notice
-           else if snap.ssh_unbound_keepers_count > 0 then
-             H.make_badge ~glyph:Glyph.Warning_triangle
-               ~tone:Theme.Status_attention
-               (Printf.sprintf "%d unresolved" snap.ssh_unbound_keepers_count)
-           else
-             H.make_badge ~tone:Theme.Status_historical
-               (Printf.sprintf "%d pools" snap.ssh_pools_count)
-         in
-         let i2 =
-           Card.draw ~cache grid ~rect:c2 ~theme
-             (H.card_spec ~badge:ssh_badge
-                (if catalog_unavailable then "remote_ssh Pools"
-                 else Printf.sprintf "remote_ssh Pools (%d)" snap.ssh_keepers_count))
-           |> H.pad_content ~bp
-         in
-         if not (Rect.is_empty i2) then begin
-           let y = ref i2.y and bot = Rect.bottom i2 in
-           let bg = Color.of_rgb theme.surface_1 in
-           List.iter
-             (fun (p : Wire_infra.ssh_pool) ->
-               if !y < bot then begin
-                 let rg, rt_tok, rtt_s =
-                   match p.reachability with
-                   | Wire_infra.Ssh_reachable { rtt_ms; _ } ->
-                       ( Glyph.Live_healthy
-                       , Theme.Status_ok
-                       , Format_val.format_value Format_val.Milliseconds rtt_ms )
-                   | Wire_infra.Ssh_unreachable _ ->
-                       (Glyph.Live_failing, Theme.Status_critical, "down")
-                   | Wire_infra.Ssh_probe_pending ->
-                       (Glyph.Transport_reconnecting, Theme.Status_active, "probe")
-                 in
-                 let sess_s =
-                   let obs_s =
-                     Format_val.format_observed Format_val.Count
-                       (Observed.map float_of_int p.active_sessions)
-                       ~lang
-                   in
-                   if Observed.is_value p.active_sessions then
-                     Printf.sprintf "%s/%d" obs_s p.max_sessions
-                   else if p.max_sessions > 0 && i2.w >= 40 then
-                     Printf.sprintf "%s (max %d)" obs_s p.max_sessions
-                   else obs_s
-                 in
-                 let sess_ratio_opt =
-                   match Observed.to_option p.active_sessions with
-                   | Some active when p.max_sessions > 0 ->
-                       Some (float_of_int active /. float_of_int p.max_sessions)
-                   | Some _ | None -> None
-                 in
-                 let stats_txt = Printf.sprintf "%s · %s" rtt_s sess_s in
-                 let stats_w = Grapheme.display_width stats_txt in
-                 let pool_name_txt =
-                   Printf.sprintf "%s %s" (Glyph.to_utf8 rg) p.pool_name
-                 in
-                 let pool_name_w = Grapheme.display_width pool_name_txt in
-                 let bar_w =
-                   if
-                     Option.is_some sess_ratio_opt
-                     && i2.w >= pool_name_w + stats_w + 7
-                     && i2.w - (stats_w + 6) >= 7
-                   then 5
-                   else 0
-                 in
-                 let right_block =
-                   stats_w + if bar_w > 0 then bar_w + 1 else 0
-                 in
-                 let min_name_w = Int.min 6 i2.w in
-                 let name_w = Int.max min_name_w (i2.w - right_block - 1) in
+                 (H.put_clipped ~grid ~clip:i1 ~x:i1.x ~y:!y
+                    ~max_w:(i1.w - if bw > 0 then bw + 1 else 0)
+                    ~style:run_style run_txt);
+               if bw > 0 then
                  ignore
-                   (H.put_clipped ~grid ~clip:i2 ~x:i2.x ~y:!y ~max_w:name_w
-                      ~style:(H.status_style ~theme rt_tok)
-                      pool_name_txt);
-                 let stats_x =
-                   Int.max (i2.x + name_w + 1) (Rect.right i2 - right_block)
-                 in
-                 let bar_reserve = if bar_w > 0 then bar_w + 1 else 0 in
-                 let avail_stats_w =
-                   Int.max 0 (Rect.right i2 - bar_reserve - stats_x)
-                 in
-                 if avail_stats_w > 0 then
-                   ignore
-                     (H.put_clipped ~grid ~clip:i2 ~x:stats_x ~y:!y
-                        ~max_w:(Int.min stats_w avail_stats_w)
-                        ~style:(H.anchor_style ~theme ()) stats_txt);
-                 (match sess_ratio_opt with
-                  | Some ratio when bar_w > 0 ->
-                      ignore
-                        (Chart.draw_ratio_bar_run ~clip:i2 grid
-                           ~x:(Rect.right i2 - bar_w) ~y:!y ~width:bar_w ~theme
-                           ~bg ~unicode:true ~gradient:Chart.Gradient.Thermal
-                           ~ratio)
-                  | Some _ | None -> ());
-                 incr y;
-                 if !y < bot then begin
-                   ignore
-                     (H.put_clipped ~grid ~clip:i2 ~x:i2.x ~y:!y ~max_w:i2.w
-                        ~style:(H.whisper_style ~theme ())
-                        (Printf.sprintf "  %s:%d · %s (%d accts)" p.host p.port
-                           p.unix_user (List.length p.accounts)));
-                   incr y
-                 end
-               end)
-             (H.safe_take 2 snap.ssh_pools);
-           if snap.ssh_unbound_keepers_count > 0 && !y < bot then
-             ignore
-               (H.put_clipped ~grid ~clip:i2 ~x:i2.x ~y:!y ~max_w:i2.w
-                  ~style:(H.status_style ~theme Theme.Status_attention)
-                  (Printf.sprintf "%s %d unresolved keepers"
-                     (Glyph.to_utf8 Glyph.Warning_triangle)
-                     snap.ssh_unbound_keepers_count))
-         end;
-         (* Card 3: Host Storage & 24h Errors *)
-         let i3 =
-           Card.draw ~cache grid ~rect:c3 ~theme
-             (H.card_spec
-                (Say.resolve lang
-                   (Say.make ~ko:"호스트 스토리지 · 24h 오류"
-                      ~en:"Host Storage & 24h Errors")))
-           |> H.pad_content ~bp
+                   (Chart.draw_ratio_bar_run ~clip:i1 grid
+                      ~x:(Rect.right i1 - bw) ~y:!y ~width:bw ~theme ~bg
+                      ~unicode:true ~gradient:Chart.Gradient.Efficiency
+                      ~ratio:
+                        (float_of_int snap.microvm_running
+                        /. float_of_int snap.microvm_declared));
+               incr y
+             end;
+             if !y < bot then begin
+               let vt, vg, vtxt =
+                 if invalid_vols = [] then
+                   ( Theme.Status_historical
+                   , Glyph.Missing_absent
+                   , Say.resolve lang
+                       (Say.make
+                         ~ko:(Printf.sprintf "선언된 볼륨 %d개" (List.length snap.microvm_guests))
+                         ~en:(Printf.sprintf "%d volumes declared" (List.length snap.microvm_guests))) )
+                 else
+                   let names =
+                     invalid_vols
+                     |> List.map (fun (g : Wire_infra.microvm_guest) -> g.keeper)
+                     |> H.safe_take 2 |> String.concat ", "
+                   in
+                   ( Theme.Status_attention
+                   , Glyph.Warning_triangle
+                   , Printf.sprintf "%d invalid volumes · %s" (List.length invalid_vols) names )
+               in
+               ignore
+                 (H.put_clipped ~grid ~clip:i1 ~x:i1.x ~y:!y ~max_w:i1.w
+                    ~style:(H.status_style ~theme vt)
+                    (Glyph.to_utf8 vg ^ " " ^ vtxt));
+               incr y
+             end;
+             if !y < bot then begin
+               let inherited, none, policy =
+                 List.fold_left
+                   (fun (i, n, p) (g : Wire_infra.microvm_guest) ->
+                     match g.network_mode with
+                     | Wire_infra.Net_inherit -> i + 1, n, p
+                     | Wire_infra.Net_none -> i, n + 1, p
+                     | Wire_infra.Net_policy -> i, n, p + 1)
+                   (0, 0, 0) snap.microvm_guests
+               in
+               ignore
+                 (H.put_clipped ~grid ~clip:i1 ~x:i1.x ~y:!y ~max_w:i1.w
+                    ~style:(H.whisper_style ~theme ())
+                    (Printf.sprintf "Net · %d inherit · %d none · %d policy"
+                       inherited none policy))
+             end
+           end
          in
-         if not (Rect.is_empty i3) then begin
-           let y = ref i3.y and bot = Rect.bottom i3 in
-           let hs_opt = Wire_infra.host_storage_of_snapshot snap in
-           if !y < bot then begin
-             let storage_s, storage_style =
-               match hs_opt with
-               | Some hs ->
+         let draw_ssh_card c2 =
+           (* Card 2: remote_ssh Shared Pools — real observed RTT, ZERO synthetic sparklines *)
+           let ssh_badge =
+             if catalog_unavailable then
+               H.make_badge ~glyph:Glyph.Warning_triangle ~tone:Theme.Status_attention catalog_notice
+             else if snap.ssh_unbound_keepers_count > 0 then
+               H.make_badge ~glyph:Glyph.Warning_triangle
+                 ~tone:Theme.Status_attention
+                 (Printf.sprintf "%d unresolved" snap.ssh_unbound_keepers_count)
+             else
+               H.make_badge ~tone:Theme.Status_historical
+                 (Printf.sprintf "%d pools" snap.ssh_pools_count)
+           in
+           let i2 =
+             Card.draw ~cache grid ~rect:c2 ~theme
+               (H.card_spec ~badge:ssh_badge
+                  (if catalog_unavailable then "remote_ssh Pools"
+                   else Printf.sprintf "remote_ssh Pools (%d)" snap.ssh_keepers_count))
+             |> H.pad_content ~bp
+           in
+           if not (Rect.is_empty i2) then begin
+             let y = ref i2.y and bot = Rect.bottom i2 in
+             let bg = Color.of_rgb theme.surface_1 in
+             List.iter
+               (fun (p : Wire_infra.ssh_pool) ->
+                 if !y < bot then begin
+                   let rg, rt_tok, rtt_s =
+                     match p.reachability with
+                     | Wire_infra.Ssh_reachable { rtt_ms; _ } ->
+                         ( Glyph.Live_healthy
+                         , Theme.Status_ok
+                         , Format_val.format_value Format_val.Milliseconds rtt_ms )
+                     | Wire_infra.Ssh_unreachable _ ->
+                         (Glyph.Live_failing, Theme.Status_critical, "down")
+                     | Wire_infra.Ssh_probe_pending ->
+                         (Glyph.Transport_reconnecting, Theme.Status_active, "probe")
+                   in
+                   let sess_s =
+                     let obs_s =
+                       Format_val.format_observed Format_val.Count
+                         (Observed.map float_of_int p.active_sessions)
+                         ~lang
+                     in
+                     if Observed.is_value p.active_sessions then
+                       Printf.sprintf "%s/%d" obs_s p.max_sessions
+                     else if p.max_sessions > 0 && i2.w >= 40 then
+                       Printf.sprintf "%s (max %d)" obs_s p.max_sessions
+                     else obs_s
+                   in
+                   let sess_ratio_opt =
+                     match Observed.to_option p.active_sessions with
+                     | Some active when p.max_sessions > 0 ->
+                         Some (float_of_int active /. float_of_int p.max_sessions)
+                     | Some _ | None -> None
+                   in
+                   let stats_txt = Printf.sprintf "%s · %s" rtt_s sess_s in
+                   let stats_w = Grapheme.display_width stats_txt in
+                   let pool_name_txt =
+                     Printf.sprintf "%s %s" (Glyph.to_utf8 rg) p.pool_name
+                   in
+                   let pool_name_w = Grapheme.display_width pool_name_txt in
                    let bar_w =
-                     if i3.w >= 42 then 8 else if i3.w >= 32 then 6 else 0
+                     if
+                       Option.is_some sess_ratio_opt
+                       && i2.w >= pool_name_w + stats_w + 7
+                       && i2.w - (stats_w + 6) >= 7
+                     then 5
+                     else 0
                    in
-                   let txt, tone_opt =
-                     disk_gauge_summary ~lang ~bar_w hs
+                   let right_block =
+                     stats_w + if bar_w > 0 then bar_w + 1 else 0
                    in
-                   let st =
-                     match tone_opt with
-                     | Some t -> H.status_style ~theme t
-                     | None -> H.text_style ~theme ()
+                   let min_name_w = Int.min 6 i2.w in
+                   let name_w = Int.max min_name_w (i2.w - right_block - 1) in
+                   ignore
+                     (H.put_clipped ~grid ~clip:i2 ~x:i2.x ~y:!y ~max_w:name_w
+                        ~style:(H.status_style ~theme rt_tok)
+                        pool_name_txt);
+                   let stats_x =
+                     Int.max (i2.x + name_w + 1) (Rect.right i2 - right_block)
                    in
-                   (txt, st)
-               | None -> (
-                   match snap.host_storage with
-                   | Some j ->
-                       let kvs = H.json_kv_summary j in
-                       let txt =
-                         if kvs = [] then Glyph.to_utf8 Glyph.Missing_absent
-                         else
-                           kvs |> H.safe_take 2
-                           |> List.map (fun (k, v) -> k ^ ": " ^ v)
-                           |> String.concat " · "
-                       in
-                       (txt, H.text_style ~theme ())
-                   | None ->
-                       ( Say.resolve lang
-                           (Say.make ~ko:"스토리지: 미보고" ~en:"Storage: Unreported"),
-                         H.text_style ~theme () ))
-             in
-             ignore
-               (H.put_clipped ~grid ~clip:i3 ~x:i3.x ~y:!y ~max_w:i3.w
-                  ~style:storage_style storage_s);
-             incr y
-           end;
-           if !y < bot then begin
-             let row2_s, row2_style =
-               match hs_opt with
-               | Some hs
-                 when Wire_infra.host_storage_has_recent_enospc hs ->
-                   let mount_s =
-                     match hs.mounted_on with
-                     | Some m -> " · " ^ m
-                     | None -> ""
+                   let bar_reserve = if bar_w > 0 then bar_w + 1 else 0 in
+                   let avail_stats_w =
+                     Int.max 0 (Rect.right i2 - bar_reserve - stats_x)
                    in
-                   ( Printf.sprintf "%s ENOSPC ×%d%s"
+                   if avail_stats_w > 0 then
+                     ignore
+                       (H.put_clipped ~grid ~clip:i2 ~x:stats_x ~y:!y
+                          ~max_w:(Int.min stats_w avail_stats_w)
+                          ~style:(H.anchor_style ~theme ()) stats_txt);
+                   (match sess_ratio_opt with
+                    | Some ratio when bar_w > 0 ->
+                        ignore
+                          (Chart.draw_ratio_bar_run ~clip:i2 grid
+                             ~x:(Rect.right i2 - bar_w) ~y:!y ~width:bar_w ~theme
+                             ~bg ~unicode:true ~gradient:Chart.Gradient.Thermal
+                             ~ratio)
+                    | Some _ | None -> ());
+                   incr y;
+                   if !y < bot then begin
+                     ignore
+                       (H.put_clipped ~grid ~clip:i2 ~x:i2.x ~y:!y ~max_w:i2.w
+                          ~style:(H.whisper_style ~theme ())
+                          (Printf.sprintf "  %s:%d · %s (%d accts)" p.host p.port
+                             p.unix_user (List.length p.accounts)));
+                     incr y
+                   end
+                 end)
+               (H.safe_take 2 snap.ssh_pools);
+             if snap.ssh_unbound_keepers_count > 0 && !y < bot then
+               ignore
+                 (H.put_clipped ~grid ~clip:i2 ~x:i2.x ~y:!y ~max_w:i2.w
+                    ~style:(H.status_style ~theme Theme.Status_attention)
+                    (Printf.sprintf "%s %d unresolved keepers"
                        (Glyph.to_utf8 Glyph.Warning_triangle)
-                       hs.enospc_observations mount_s,
-                     H.status_style ~theme Theme.Status_critical )
-               | Some hs when hs.enospc_observations > 0 ->
-                   let mount_s =
-                     match hs.mounted_on with
-                     | Some m -> " · " ^ m
-                     | None -> ""
-                   in
-                   ( Printf.sprintf "ENOSPC hist ×%d%s"
-                       hs.enospc_observations mount_s,
-                     H.secondary_style ~theme () )
-               | Some _ | None ->
-                   let gc_s =
-                     match snap.volume_gc_report with
+                       snap.ssh_unbound_keepers_count))
+           end
+         in
+         let draw_storage_card c3 =
+           (* Card 3: Host Storage & 24h Errors *)
+           let i3 =
+             Card.draw ~cache grid ~rect:c3 ~theme
+               (H.card_spec
+                  (Say.resolve lang
+                     (Say.make ~ko:"호스트 스토리지 · 24h 오류"
+                        ~en:"Host Storage & 24h Errors")))
+             |> H.pad_content ~bp
+           in
+           if not (Rect.is_empty i3) then begin
+             let y = ref i3.y and bot = Rect.bottom i3 in
+             let hs_opt = Wire_infra.host_storage_of_snapshot snap in
+             if !y < bot then begin
+               let storage_s, storage_style =
+                 match hs_opt with
+                 | Some hs ->
+                     let bar_w =
+                       if i3.w >= 42 then 8 else if i3.w >= 32 then 6 else 0
+                     in
+                     let txt, tone_opt =
+                       disk_gauge_summary ~lang ~bar_w hs
+                     in
+                     let st =
+                       match tone_opt with
+                       | Some t -> H.status_style ~theme t
+                       | None -> H.text_style ~theme ()
+                     in
+                     (txt, st)
+                 | None -> (
+                     match snap.host_storage with
                      | Some j ->
                          let kvs = H.json_kv_summary j in
-                         if kvs = [] then "GC · —"
-                         else
-                           "GC "
-                           ^ (kvs |> H.safe_take 2
-                             |> List.map (fun (k, v) -> k ^ "=" ^ v)
-                             |> String.concat " ")
+                         let txt =
+                           if kvs = [] then Glyph.to_utf8 Glyph.Missing_absent
+                           else
+                             kvs |> H.safe_take 2
+                             |> List.map (fun (k, v) -> k ^ ": " ^ v)
+                             |> String.concat " · "
+                         in
+                         (txt, H.text_style ~theme ())
                      | None ->
-                         Printf.sprintf "Docker: %d keepers" snap.docker_keepers_count
-                   in
-                   (gc_s, H.secondary_style ~theme ())
-             in
-             ignore
-               (H.put_clipped ~grid ~clip:i3 ~x:i3.x ~y:!y ~max_w:i3.w
-                  ~style:row2_style row2_s);
-             incr y
-           end;
-           if !y < bot then begin
-             let metrics = snap.fleet_metrics_24h in
-             let style =
-               if metrics.failures > 0 then H.status_style ~theme Theme.Status_attention
-               else H.whisper_style ~theme ()
-             in
-             let classes =
-               Tool_failure_display.(rows ~compact:true (of_sandbox metrics))
-               |> List.filter_map (fun (label, count, _) ->
-                    if count = 0 then None else Some (Printf.sprintf "%s %d" label count))
-             in
-             let total = Printf.sprintf "24h Fail %d" metrics.failures in
-             ignore
-               (H.put_clipped ~grid ~clip:i3 ~x:i3.x ~y:!y ~max_w:i3.w ~style
-                  (String.concat " · " (total :: classes)));
-             incr y
-           end;
-           if snap.unobserved_reasons <> [] && !y < bot then
-             ignore
-               (H.put_clipped ~grid ~clip:i3 ~x:i3.x ~y:!y ~max_w:i3.w
-                  ~style:(H.whisper_style ~theme ())
-                  (Printf.sprintf "Unobserved: %d scopes"
-                     (List.length snap.unobserved_reasons)))
-         end
+                         ( Say.resolve lang
+                             (Say.make ~ko:"스토리지: 미보고" ~en:"Storage: Unreported"),
+                           H.text_style ~theme () ))
+               in
+               ignore
+                 (H.put_clipped ~grid ~clip:i3 ~x:i3.x ~y:!y ~max_w:i3.w
+                    ~style:storage_style storage_s);
+               incr y
+             end;
+             if !y < bot then begin
+               let row2_s, row2_style =
+                 match hs_opt with
+                 | Some hs
+                   when Wire_infra.host_storage_has_recent_enospc hs ->
+                     let mount_s =
+                       match hs.mounted_on with
+                       | Some m -> " · " ^ m
+                       | None -> ""
+                     in
+                     ( Printf.sprintf "%s ENOSPC ×%d%s"
+                         (Glyph.to_utf8 Glyph.Warning_triangle)
+                         hs.enospc_observations mount_s,
+                       H.status_style ~theme Theme.Status_critical )
+                 | Some hs when hs.enospc_observations > 0 ->
+                     let mount_s =
+                       match hs.mounted_on with
+                       | Some m -> " · " ^ m
+                       | None -> ""
+                     in
+                     ( Printf.sprintf "ENOSPC hist ×%d%s"
+                         hs.enospc_observations mount_s,
+                       H.secondary_style ~theme () )
+                 | Some _ | None ->
+                     let gc_s =
+                       match snap.volume_gc_report with
+                       | Some j ->
+                           let kvs = H.json_kv_summary j in
+                           if kvs = [] then "GC · —"
+                           else
+                             "GC "
+                             ^ (kvs |> H.safe_take 2
+                               |> List.map (fun (k, v) -> k ^ "=" ^ v)
+                               |> String.concat " ")
+                       | None ->
+                           Printf.sprintf "Docker: %d keepers" snap.docker_keepers_count
+                     in
+                     (gc_s, H.secondary_style ~theme ())
+               in
+               ignore
+                 (H.put_clipped ~grid ~clip:i3 ~x:i3.x ~y:!y ~max_w:i3.w
+                    ~style:row2_style row2_s);
+               incr y
+             end;
+             if !y < bot then begin
+               let metrics = snap.fleet_metrics_24h in
+               let style =
+                 if metrics.failures > 0 then H.status_style ~theme Theme.Status_attention
+                 else H.whisper_style ~theme ()
+               in
+               let classes =
+                 Tool_failure_display.(rows ~compact:true (of_sandbox metrics))
+                 |> List.filter_map (fun (label, count, _) ->
+                      if count = 0 then None else Some (Printf.sprintf "%s %d" label count))
+               in
+               let total = Printf.sprintf "24h Fail %d" metrics.failures in
+               ignore
+                 (H.put_clipped ~grid ~clip:i3 ~x:i3.x ~y:!y ~max_w:i3.w ~style
+                    (String.concat " · " (total :: classes)));
+               incr y
+             end;
+             if snap.unobserved_reasons <> [] && !y < bot then
+               ignore
+                 (H.put_clipped ~grid ~clip:i3 ~x:i3.x ~y:!y ~max_w:i3.w
+                    ~style:(H.whisper_style ~theme ())
+                    (Printf.sprintf "Unobserved: %d scopes"
+                       (List.length snap.unobserved_reasons)))
+           end
+         in
+         let active_drawers =
+           let vm = if layout.show_microvm_card then [ draw_microvm_card ] else [] in
+           let ssh = if layout.show_ssh_card then [ draw_ssh_card ] else [] in
+           let st = if layout.show_storage_card then [ draw_storage_card ] else [] in
+           if layout.storage_first then st @ vm @ ssh else vm @ ssh @ st
+         in
+         let card_rects =
+           Layout.split_h_bp bp cards_rect
+             (List.map (fun _ -> Layout.Flex 1) active_drawers)
+         in
+         zip_iter (fun draw r -> draw r) active_drawers card_rects;
+         draw_quiet_empty_groups grid ~rect:quiet_rect ~theme ~lang
+           ~prefix:quiet_prefix layout.quiet_empty_groups
        end
        else begin
          (* Compact Pools summary card *)
@@ -1174,85 +1441,17 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
            (Say.make ~ko:"필터에 일치하는 샌드박스 없음"
               ~en:"No sandboxes match filter"))
     else if entries = [] then
-      H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp tbl_inner)
-        ~theme ~lang inf.sandboxes
+      (match snap_layout_opt with
+       | Some (_, _, layout) when layout.quiet_empty_groups <> [] ->
+           draw_quiet_empty_groups grid ~rect:(H.pad_content ~bp tbl_inner)
+             ~theme ~lang ~bg:theme.surface_1
+             ~prefix:(Say.make ~ko:"비어 있는 샌드박스" ~en:"No active sandboxes")
+             layout.quiet_empty_groups
+       | Some _ | None ->
+           H.draw_observed_placeholder ~grid ~rect:(H.pad_content ~bp tbl_inner)
+             ~theme ~lang inf.sandboxes)
     else
-      let columns : Table.column list =
-        [
-          {
-            id = "keeper";
-            header = Say.make ~ko:"키퍼" ~en:"Keeper";
-            priority = 0;
-            min_width = 12;
-            max_width = None;
-            weight = 3;
-            align = Table.Left;
-          };
-          {
-            id = "backend";
-            header = Say.make ~ko:"백엔드" ~en:"Backend";
-            priority = 1;
-            min_width = 6;
-            max_width = Some 16;
-            weight = 1;
-            align = Table.Left;
-          };
-          {
-            id = "status";
-            header = Say.make ~ko:"상태" ~en:"State";
-            priority = 0;
-            min_width = 7;
-            max_width = Some 20;
-            weight = 1;
-            align = Table.Left;
-          };
-          {
-            id = "rtt";
-            header = Say.make ~ko:"RTT" ~en:"RTT";
-            priority = 2;
-            min_width = 6;
-            max_width = Some 7;
-            weight = 1;
-            align = Table.Right;
-          };
-          {
-            id = "host_pool";
-            header = Say.make ~ko:"호스트/풀" ~en:"Host/Pool";
-            priority = 1;
-            min_width = 10;
-            max_width = Some 20;
-            weight = 2;
-            align = Table.Left;
-          };
-          {
-            id = "network";
-            header = Say.make ~ko:"네트워크" ~en:"Net";
-            priority = 3;
-            min_width = 8;
-            max_width = Some 9;
-            weight = 1;
-            align = Table.Left;
-          };
-          {
-            id = "shim_acct";
-            header = Say.make ~ko:"심/계정" ~en:"Shim/Acct";
-            priority = 2;
-            min_width = 9;
-            max_width = Some 13;
-            weight = 2;
-            align = Table.Left;
-          };
-          {
-            id = "fail24";
-            header = Say.make ~ko:"24h 실패" ~en:"24h Fail";
-            priority = 1;
-            min_width = 8;
-            max_width = Some 9;
-            weight = 1;
-            align = Table.Right;
-          };
-        ]
-      in
+      let columns = sandbox_table_columns_for ~entries in
       let fail_cell (m : Wire_infra.tool_metrics_24h) =
         let txt = format_metrics_fail m in
         if m.failures <= 0 then

@@ -705,6 +705,77 @@ let sandbox_group_rank = function
   | "Local / Unreported" -> 4
   | _ -> 3
 
+let path_rest_for ~(keeper : Wire_fleet.keeper_summary) t =
+  let runnable =
+    (not keeper.paused)
+    && keeper.keepalive_running
+    &&
+    match keeper.health with
+    | Wire_fleet.Keeper_paused | Wire_fleet.Keeper_offline -> false
+    | Wire_fleet.Keeper_healthy
+    | Wire_fleet.Keeper_working
+    | Wire_fleet.Keeper_idle
+    | Wire_fleet.Keeper_degraded
+    | Wire_fleet.Keeper_recovering
+    | Wire_fleet.Keeper_failing
+    | Wire_fleet.Keeper_booting ->
+        true
+  in
+  if not runnable then None
+  else
+    match String_map.find_opt keeper.name t.keeper_diagnostics with
+    | Some { runtime_path_rest = Some r; phase; _ }
+      when (match Wire_fleet.classify_path_rest_status r.status with
+            | Wire_fleet.Path_rest_resting -> true
+            | Wire_fleet.Path_rest_other _ -> false)
+           && (match r.release_at_unix with
+               | Some ts when t.wall_unix > 0.0 && ts <= t.wall_unix -> false
+               | Some _ | None -> true)
+           && not
+                (match Option.map Wire_fleet.classify_keeper_phase phase with
+                | Some
+                    ( Wire_fleet.Phase_paused
+                    | Wire_fleet.Phase_stopped
+                    | Wire_fleet.Phase_offline ) ->
+                    true
+                | Some (Wire_fleet.Phase_other _) | None -> false) ->
+        Some r
+    | Some _ | None -> None
+
+let roster_priority_rank ~has_attention ?path_rest
+    (k : Wire_fleet.keeper_summary) =
+  if has_attention then 0
+  else
+    match k.health with
+    | Wire_fleet.Keeper_failing -> 1
+    | Wire_fleet.Keeper_degraded | Wire_fleet.Keeper_recovering -> 2
+    | Wire_fleet.Keeper_working | Wire_fleet.Keeper_booting ->
+        if Option.is_some path_rest then 2 else 3
+    | Wire_fleet.Keeper_healthy -> (
+        if Option.is_some path_rest then 2
+        else match k.active_turn with Some _ -> 3 | None -> 4)
+    | Wire_fleet.Keeper_idle -> (
+        if Option.is_some path_rest then 2
+        else match k.active_turn with Some _ -> 3 | None -> 5)
+    | Wire_fleet.Keeper_paused -> 5
+    | Wire_fleet.Keeper_offline -> 6
+
+let sort_roster_keepers ?attention_names t ks =
+  let rank (k : Wire_fleet.keeper_summary) =
+    let has_attention =
+      match attention_names with
+      | Some names -> String_set.mem k.name names
+      | None -> false
+    in
+    let path_rest = path_rest_for ~keeper:k t in
+    roster_priority_rank ~has_attention ?path_rest k
+  in
+  List.stable_sort
+    (fun (a : Wire_fleet.keeper_summary) (b : Wire_fleet.keeper_summary) ->
+      let c = Int.compare (rank a) (rank b) in
+      if c <> 0 then c else String.compare a.name b.name)
+    ks
+
 let company_groups_with_costs ?attention ?now_unix ~keeper_costs_24h t =
   let sandbox_profiles = String_map.bindings t.sandbox_profiles in
   let turn_pulses = String_map.bindings t.turn_pulses in
@@ -716,6 +787,8 @@ let company_groups_with_costs ?attention ?now_unix ~keeper_costs_24h t =
   Wire_fleet.group_by_company ?attention ~sandbox_profiles ~keeper_costs_24h
     ?now_unix ~turn_pulses
     (filter_matched_keepers t)
+  |> List.map (fun (g : Wire_fleet.company_group) ->
+       { g with keepers = sort_roster_keepers t g.keepers })
 
 let company_groups ?attention ?now_unix t =
   company_groups_with_costs ?attention ?now_unix ~keeper_costs_24h:[] t
@@ -765,12 +838,7 @@ let grouped_keepers ?attention ?now_unix ?(keeper_costs_24h = []) t =
       let groups =
         String_map.fold
           (fun bucket_key rev_ks acc ->
-            let ks =
-              List.sort
-                (fun (a : Wire_fleet.keeper_summary) (b : Wire_fleet.keeper_summary) ->
-                  String.compare a.name b.name)
-                rev_ks
-            in
+            let ks = sort_roster_keepers t rev_ks in
             let running_count = ref 0 in
             let working_count = ref 0 in
             let failing_count = ref 0 in
@@ -886,14 +954,7 @@ let filtered_keepers t =
       in
       if uncollapsed <> [] then uncollapsed
       else List.concat_map (fun (g : Wire_fleet.company_group) -> g.keepers) groups
-  | Nav.Fleet_attention ->
-      List.stable_sort
-        (fun a b ->
-          let ra = Health.live_severity_rank (keeper_live_state a) in
-          let rb = Health.live_severity_rank (keeper_live_state b) in
-          let c = Int.compare rb ra in
-          if c <> 0 then c else String.compare a.name b.name)
-        matched
+  | Nav.Fleet_attention -> sort_roster_keepers t matched
   | Nav.Fleet_pulse_wall ->
       List.stable_sort
         (fun (a : Wire_fleet.keeper_summary) (b : Wire_fleet.keeper_summary) ->
@@ -1523,43 +1584,6 @@ let observe_roster ~observer_instance_id ~started_at ~observed_at (roster : Wire
       if String_map.is_empty missing then next else require_roster_read ~since:started_at next
 
 let diagnostics_for ~keeper t = String_map.find_opt keeper t.keeper_diagnostics
-
-let path_rest_for ~(keeper : Wire_fleet.keeper_summary) t =
-  let runnable =
-    (not keeper.paused)
-    && keeper.keepalive_running
-    &&
-    match keeper.health with
-    | Wire_fleet.Keeper_paused | Wire_fleet.Keeper_offline -> false
-    | Wire_fleet.Keeper_healthy
-    | Wire_fleet.Keeper_working
-    | Wire_fleet.Keeper_idle
-    | Wire_fleet.Keeper_degraded
-    | Wire_fleet.Keeper_recovering
-    | Wire_fleet.Keeper_failing
-    | Wire_fleet.Keeper_booting ->
-        true
-  in
-  if not runnable then None
-  else
-    match String_map.find_opt keeper.name t.keeper_diagnostics with
-    | Some { runtime_path_rest = Some r; phase; _ }
-      when (match Wire_fleet.classify_path_rest_status r.status with
-            | Wire_fleet.Path_rest_resting -> true
-            | Wire_fleet.Path_rest_other _ -> false)
-           && (match r.release_at_unix with
-               | Some ts when t.wall_unix > 0.0 && ts <= t.wall_unix -> false
-               | Some _ | None -> true)
-           && not
-                (match Option.map Wire_fleet.classify_keeper_phase phase with
-                | Some
-                    ( Wire_fleet.Phase_paused
-                    | Wire_fleet.Phase_stopped
-                    | Wire_fleet.Phase_offline ) ->
-                    true
-                | Some (Wire_fleet.Phase_other _) | None -> false) ->
-        Some r
-    | Some _ | None -> None
 
 let turn_pulse t name = String_map.find_opt name t.turn_pulses
 

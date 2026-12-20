@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<f11af186bb9de77bf23e9778c2310a41>>
+ * @generated SignedSource<<948f06b13b7b91d90272183d86633799>>
  * @lightSyntaxTransform
  */
 
@@ -14,7 +14,7 @@ export type SandboxGuestPresence = "ABSENT" | "PRESENT" | "PROBE_PENDING" | "RUN
 export type SandboxNetworkMode = "INHERIT" | "NONE" | "POLICY" | "%future added value";
 export type SandboxProbeKind = "ERROR" | "FRESH" | "STALE" | "WARMING" | "%future added value";
 export type SandboxProcessStatus = "EXITED" | "SIGNALED" | "STOPPED" | "%future added value";
-export type SandboxSshBindingState = "ENDPOINT_UNKNOWN" | "UNBOUND" | "%future added value";
+export type SandboxSshBindingState = "CATALOG_UNAVAILABLE" | "ENDPOINT_UNKNOWN" | "UNBOUND" | "%future added value";
 export type SandboxesRelayKeeperQuery$variables = {
   keeper: string;
 };

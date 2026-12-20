@@ -199,6 +199,17 @@ describe('fetchKeeperSandbox & decodeKeeperSandboxResult', () => {
     expect(mismatch).toMatchObject({ ok: false, error: { kind: 'decode' } })
   })
 
+  it('preserves the configured endpoint when the catalog could not be read', async () => {
+    const body = keeperSandboxFoundGqlBody({ keeper: 'alpha', backend: 'ssh_unbound' })
+    Object.assign(body.data.keeperSandbox.sandbox as object, {
+      bindingState: 'CATALOG_UNAVAILABLE', remoteEndpoint: 'build',
+    })
+    const result = await fetchKeeperSandbox('alpha', { fetchImpl: async () => jsonResponse(body) })
+    expect(result).toMatchObject({ ok: true, value: { summary: {
+      binding_state: 'catalog_unavailable', remote_endpoint: 'build',
+    } } })
+  })
+
   it.each([
     [{ __typename: 'SandboxPayloadFinished', atUnix: 1700000000, processStatus: 'EXITED', code: 0 },
       { kind: 'payload_finished', at_unix: 1700000000, process_status: 'exited', code: 0 }],

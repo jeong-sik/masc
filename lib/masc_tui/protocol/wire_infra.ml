@@ -546,6 +546,7 @@ module Sandbox = struct
   let map_binding_state = function
     | G.Sb_unbound -> "unbound"
     | G.Sb_endpoint_unknown -> "endpoint_unknown"
+    | G.Sb_catalog_unavailable -> "catalog_unavailable"
 
   let map_process_status = function
     | G.Ps_exited -> "exited"

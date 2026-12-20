@@ -205,16 +205,12 @@ let pool p =
     ]
 
 let unbound u =
-  let binding =
-    match u.su_binding_state with
-    | Sb_unbound -> "unbound"
-    | Sb_endpoint_unknown -> "endpoint_unknown"
-  in
+  let binding = Sandbox_fleet.ssh_binding_code (Sandbox_fleet.binding_state u) in
   `Assoc
     [ "keeper", `String u.su_keeper
     ; "backend", `String u.su_backend
     ; "binding_state", `String binding
-    ; "remote_endpoint", Json_util.string_opt_to_json u.su_remote_endpoint
+    ; "remote_endpoint", Json_util.string_opt_to_json (Sandbox_fleet.remote_endpoint u)
     ; "tool_metrics_24h", stat_to_json u.su_tool_metrics_24h ]
 
 let summary s =

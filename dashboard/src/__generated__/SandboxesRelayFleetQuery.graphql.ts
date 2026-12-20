@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<6fff2f17c9a28a1c9ac4a1b3ba095c96>>
+ * @generated SignedSource<<ec4a842689c918aea112abff021f2836>>
  * @lightSyntaxTransform
  */
 
@@ -11,7 +11,7 @@ import { ConcreteRequest } from 'relay-runtime';
 export type SandboxGuestPresence = "ABSENT" | "PRESENT" | "PROBE_PENDING" | "RUNNING" | "STOPPED" | "UNAVAILABLE" | "%future added value";
 export type SandboxNetworkMode = "INHERIT" | "NONE" | "POLICY" | "%future added value";
 export type SandboxProbeKind = "ERROR" | "FRESH" | "STALE" | "WARMING" | "%future added value";
-export type SandboxSshBindingState = "ENDPOINT_UNKNOWN" | "UNBOUND" | "%future added value";
+export type SandboxSshBindingState = "CATALOG_UNAVAILABLE" | "ENDPOINT_UNKNOWN" | "UNBOUND" | "%future added value";
 export type SandboxesRelayFleetQuery$variables = Record<PropertyKey, never>;
 export type SandboxesRelayFleetQuery$data = {
   readonly sandboxes: {

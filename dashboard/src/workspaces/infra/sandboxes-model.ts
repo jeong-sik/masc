@@ -30,9 +30,8 @@ const SOCKET_STATUSES = ['socket_present', 'socket_absent', 'non_socket', 'unrea
 const MICROVM_BACKENDS = ['apple_container', 'microsandbox', 'nerdctl_kata', 'unresolved'] as const
 const NETWORK_MODES = ['none', 'inherit', 'policy'] as const
 const REACHABILITIES = ['probe_pending', 'reachable', 'unreachable'] as const
-/** Why a remote_ssh Keeper is in no pool: it names no endpoint, or names one
- *  the endpoint settings do not declare (dispatch's remote_ssh_endpoint_unknown). */
-const BINDING_STATES = ['unbound', 'endpoint_unknown'] as const
+/** A catalog read error leaves the requested endpoint unresolved. */
+const BINDING_STATES = ['unbound', 'endpoint_unknown', 'catalog_unavailable'] as const
 const VOLUME_GC_OUTCOMES = ['reported', 'skipped', 'failed'] as const
 /** A Keeper whose TOML would not load comes as `keeper:<name>`, one string.
  *  It reads as an unknown scope and shows as written. */
@@ -269,6 +268,8 @@ function decodeBindingState(state: SandboxSshBindingState): CodeRead<BindingStat
       return knownCode('unbound')
     case 'ENDPOINT_UNKNOWN':
       return knownCode('endpoint_unknown')
+    case 'CATALOG_UNAVAILABLE':
+      return knownCode('catalog_unavailable')
     case '%future added value':
       return unknownCode(state)
     default: {

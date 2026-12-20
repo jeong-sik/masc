@@ -217,9 +217,11 @@ let make_fields ~authorize =
   let ssh_binding_state_enum =
     Schema.enum "SandboxSshBindingState"
       ~values:
-        [ Schema.enum_value "UNBOUND" ~value:Sb_unbound
-        ; Schema.enum_value "ENDPOINT_UNKNOWN" ~value:Sb_endpoint_unknown
-        ]
+        (List.map
+           (fun value ->
+              let code = String.uppercase_ascii (Sandbox_fleet.ssh_binding_code value) in
+              Schema.enum_value code ~value)
+           [ Sb_unbound; Sb_endpoint_unknown; Sb_catalog_unavailable ])
   in
   let boot_change_enum =
     Schema.enum "SandboxBootChange"
@@ -800,11 +802,11 @@ let make_fields ~authorize =
         ; Schema.field "bindingState"
             ~typ:(Schema.non_null ssh_binding_state_enum)
             ~args:Arg.[]
-            ~resolve:(fun _ (u : ssh_unbound_keeper) -> u.su_binding_state)
+            ~resolve:(fun _ (u : ssh_unbound_keeper) -> Sandbox_fleet.binding_state u)
         ; Schema.field "remoteEndpoint"
             ~typ:Schema.string
             ~args:Arg.[]
-            ~resolve:(fun _ (u : ssh_unbound_keeper) -> u.su_remote_endpoint)
+            ~resolve:(fun _ (u : ssh_unbound_keeper) -> Sandbox_fleet.remote_endpoint u)
         ; Schema.field "toolMetrics24h"
             ~typ:(Schema.non_null tool_metrics_typ)
             ~args:Arg.[]

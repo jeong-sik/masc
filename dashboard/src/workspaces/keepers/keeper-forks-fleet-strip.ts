@@ -129,7 +129,7 @@ export function KeeperForksFleetStrip({ limitPerKeeper = 8 }: { limitPerKeeper?:
       `}
 
       ${error !== null && html`
-        <div className="ap-error" role="alert" data-testid="keeper-forks-fleet-error">
+        <div className="ap-error" role="status" data-testid="keeper-forks-fleet-error">
           Fork·Walk 플릿 조회 실패: ${error}
         </div>
       `}

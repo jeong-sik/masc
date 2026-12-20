@@ -128,6 +128,9 @@ export async function fetchKeeperForksFleetRelay(
   if (!res.ok) return res
   try {
     const fleet = res.value.keeperForksFleet
+    if (fleet == null) {
+      throw new Error('keeperForksFleet 응답 필드가 없습니다. 서버 버전을 확인해 주세요.')
+    }
     const keepers: KeeperForkFleetKeeperSummary[] = fleet.keepers.map((k, idx) => ({
       keeper: k.keeper,
       journal: k.journal,

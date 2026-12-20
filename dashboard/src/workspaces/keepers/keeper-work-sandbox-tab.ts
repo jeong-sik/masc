@@ -286,7 +286,7 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
       ${canReadWork
         ? html`<${KeeperLocalWork} keeperName=${keeperName} ownership=${ownership} onInspect=${props.onInspect} hasActiveTask=${hasActiveTask} tasksReceived=${tasksRead.received} />`
         : personOwned
-          ? html`<p className="kp-card" data-testid="keeper-work-owner-only" role="status">운영자 노트와 도구별 통계·개별 호출 내역은 개인 Keeper 소유자만 볼 수 있습니다. 소유자와 관리자는 샌드박스 상태와 호출 합계를 볼 수 있습니다.</p>`
+          ? html`<p className="kp-card" data-testid="keeper-work-owner-only" role="status">이 화면에서는 운영자 노트와 도구별 통계·개별 호출 내역을 개인 Keeper 소유자에게만 표시합니다. 관리자는 샌드박스 상태와 호출 합계도 볼 수 있습니다.</p>`
           : !operatorOwned
             ? html`<p className="kp-card" data-testid="keeper-work-ownership-unknown" role="status">Keeper 소유권을 확인할 수 없어 운영자 노트와 도구 호출 통계·내역이 차단되었습니다.</p>`
             : html`<p className="kp-card">운영자 노트와 도구 호출 통계·내역은 워크스페이스 멤버 로그인 후 사용할 수 있습니다.</p>`}

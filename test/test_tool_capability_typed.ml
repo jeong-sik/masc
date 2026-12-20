@@ -4,7 +4,7 @@ open Alcotest
 
     Verifies:
     - Every [kind] variant round-trips through [to_string] / [of_string]
-    - [all_kinds] enumerates exactly 3 variants
+    - registration tracks omissions separately from explicit denials
     - [Set.diff] semantics for [check]
     - [has] reads [Tool_catalog] metadata
     - [granted] of an unknown tool returns the empty set
@@ -22,12 +22,28 @@ let test_round_trip_all_kinds () =
     Tool_capability.all_kinds
 ;;
 
-let test_all_kinds_cardinality () =
-  (check int)
-    "Tool_capability.all_kinds enumerates 3 variants"
-    3
-    (List.length Tool_capability.all_kinds)
-;;
+let test_absent_denied_and_granted () =
+  let module C = Tool_catalog in
+  let base = C.default_metadata ~required_permission:Masc_domain.CanAdmin in
+  let each f = List.iter f [None; Some false; Some true] in
+  each (fun readonly -> each (fun mcp_context_required -> each (fun idempotent ->
+    let metadata = {base with readonly; mcp_context_required; idempotent} in
+    let expected = [C.Read_only, readonly; C.Mcp_context_required, mcp_context_required;
+                    C.Idempotent, idempotent] in
+    let missing = List.filter_map (fun (kind, value) ->
+      if Option.is_none value then Some kind else None) expected in
+    List.iter (fun (kind, value) ->
+      check bool "only true grants the declared capability" (value = Some true)
+        (Tool_capability.allows metadata kind)) expected;
+    match C.execution_policy_of_metadata ~tool_name:"test" metadata with
+    | Ok policy ->
+      check bool "all policy fields were present" true
+        (Some policy.is_read_only = readonly
+         && Some policy.mcp_context_required = mcp_context_required
+         && Some policy.is_idempotent = idempotent)
+    | Error (C.Missing_execution_policy {missing_axes; _}) ->
+      check bool "only absent fields are incomplete" true
+        (missing <> [] && List.sort compare missing = List.sort compare missing_axes))))
 
 let test_of_string_unknown_returns_none () =
   (check (option string))
@@ -149,7 +165,7 @@ let () =
     "RFC-0084 PR-4 Tool_capability typed"
     [ ( "tool-capability"
       , [ test_case "round-trip-all-kinds" `Quick test_round_trip_all_kinds
-        ; test_case "all-kinds-cardinality" `Quick test_all_kinds_cardinality
+        ; test_case "registration and dispatch agree on every policy" `Quick test_absent_denied_and_granted
         ; test_case "of-string-unknown-returns-none" `Quick test_of_string_unknown_returns_none
         ; test_case "has-unknown-tool-returns-false" `Quick test_has_unknown_tool_returns_false
         ; test_case "has-catalog-metadata" `Quick test_has_catalog_metadata

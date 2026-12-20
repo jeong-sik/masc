@@ -1,7 +1,7 @@
 (* Typed tool dispatch capability.
    See tool_capability.mli for the contract. *)
 
-type kind =
+type kind = Tool_catalog.execution_policy_axis =
   | Read_only
   | Mcp_context_required
   | Idempotent
@@ -12,14 +12,8 @@ let to_string = function
   | Idempotent -> "idempotent"
 ;;
 
-let of_string = function
-  | "read_only" -> Some Read_only
-  | "mcp_context_required" -> Some Mcp_context_required
-  | "idempotent" -> Some Idempotent
-  | _unknown -> None
-;;
-
-let all_kinds = [ Read_only; Mcp_context_required; Idempotent ]
+let all_kinds = Tool_catalog.execution_policy_axes
+let of_string name = List.find_opt (fun kind -> String.equal (to_string kind) name) all_kinds
 
 module Set = Stdlib.Set.Make (struct
     type t = kind
@@ -30,26 +24,14 @@ module Set = Stdlib.Set.Make (struct
     ;;
   end)
 
-let has kind tool_name =
-  let metadata = Tool_catalog.metadata tool_name in
-  match kind with
-  | Read_only ->
-    (match metadata.readonly with
-     | Some true -> true
-     | Some false | None -> false)
-  | Mcp_context_required ->
-    (match metadata.mcp_context_required with
-     | Some true -> true
-     | Some false | None -> false)
-  | Idempotent ->
-    (match metadata.idempotent with
-     | Some true -> true
-     | Some false | None -> false)
-;;
+let allows metadata kind = Option.value (Tool_catalog.declared metadata kind) ~default:false
+
+let has kind tool_name = allows (Tool_catalog.metadata tool_name) kind
 
 let granted tool_name =
+  let metadata = Tool_catalog.metadata tool_name in
   List.fold_left
-    (fun acc kind -> if has kind tool_name then Set.add kind acc else acc)
+    (fun acc kind -> if allows metadata kind then Set.add kind acc else acc)
     Set.empty
     all_kinds
 ;;

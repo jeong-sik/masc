@@ -19,6 +19,33 @@ let tool_ok ?(tool_name = "") message =
   Tool_result.make_ok ~tool_name ~start_time:(Tool_timing.start ()) ~data:(`String message) ()
 ;;
 
+let test_one_publication () =
+  let module D = Tool_dispatch in
+  let module S = D.Snapshot in
+  let name = "__spec_replace_policy" in
+  register_test_metadata name;
+  let publish module_tag visibility =
+    Tool_spec.create ~name ~description:"same name" ~input_schema:empty_schema
+      ~module_tag ~visibility ~handler_binding:Tag_dispatch ()
+    |> Tool_spec.register in
+  publish D.Mod_schedule Tool_catalog.Default;
+  let first = S.current () in
+  publish D.Mod_wiki Tool_catalog.Hidden;
+  let second = S.current () in
+  let read snapshot =
+    S.lookup_tag snapshot name, Tool_catalog.visible_at snapshot name in
+  Alcotest.(check bool) "same count, different publication" true
+    (S.handler_count first = S.handler_count second && not (S.same first second));
+  Alcotest.(check bool) "earlier projection stays coherent" true
+    (read first = (Some D.Mod_schedule, true));
+  Alcotest.(check bool) "new projection follows both changes" true
+    (read second = (Some D.Mod_wiki, false));
+  let schema = {Masc_domain.name; description = "policy"; input_schema = empty_schema} in
+  let policy (meta : Tool_catalog.metadata) = {meta with required_permission = Masc_domain.CanReadState} in
+  Result.get_ok (D.publish_spec ~schema ~tag:Mod_task ~binding:Tag_dispatch ~policy);
+  Alcotest.(check bool) "replacement preserves catalog authority" true
+    ((Tool_catalog.metadata name).required_permission = Masc_domain.CanAdmin)
+
 let () =
   let open Alcotest in
   run "Tool_spec"
@@ -270,6 +297,7 @@ let () =
             Tool_spec.register spec;
             check bool "handler registered in Tool_dispatch" true
               (Tool_dispatch.is_registered name));
+          test_case "republication exposes one complete policy and tag" `Quick test_one_publication;
           test_case "concurrent Tool_spec.register and Tool_catalog.metadata across domains" `Quick (fun () ->
             let names =
               List.init 16 (fun i -> Printf.sprintf "__test_spec_concurrent_meta_%d" i)
@@ -288,7 +316,7 @@ let () =
                         Tool_spec.create
                           ~name
                           ~description:"concurrent metadata test"
-                          ~module_tag:Tool_dispatch.Mod_misc
+                          ~module_tag:(if round mod 2 = 0 then Tool_dispatch.Mod_task else Mod_wiki)
                           ~input_schema:empty_schema
                           ~handler_binding:Tag_dispatch
                           ~visibility
@@ -307,7 +335,16 @@ let () =
                 while not (Atomic.get stop) || !reads < 200 do
                   List.iter
                     (fun name ->
-                      let meta = Tool_catalog.metadata name in
+                      let module S = Tool_dispatch.Snapshot in
+                      let snapshot = S.current () in
+                      let meta = Tool_catalog.metadata_at snapshot name in
+                      (match S.lookup_tag snapshot name with
+                       | None -> ()
+                       | Some tag ->
+                         let visible = meta.visibility = Tool_catalog.Default in
+                         let expected = if visible then Tool_dispatch.Mod_task else Mod_wiki in
+                         if tag <> expected || meta.readonly <> Some visible then
+                           failwith "tag and policy came from different publications");
                       if meta.required_permission <> Masc_domain.CanAdmin then
                         failwith "unexpected required_permission under concurrent metadata lookup")
                     names;

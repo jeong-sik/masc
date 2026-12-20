@@ -31,15 +31,53 @@ type declaration = {
    routable tool. No route can exist without its input schema. *)
 type entry = Handler_only of handler | Routed of declaration
 type route = declaration * Tool_token.t
+(* Built-in names have stable slots. A replacement copies the vector of
+   references and shares the immutable name index. Only a new name (test
+   fixtures) needs a new index. Neither structure escapes a publication. *)
+module Policies = struct
+  type t = {
+    slots : (string, int) Hashtbl.t;
+    values : Tool_catalog_entries.metadata array;
+  }
+
+  let of_list declarations =
+    let slots = Hashtbl.create (List.length declarations) in
+    let values = Array.of_list declarations |> Array.mapi (fun index (name, metadata) ->
+      Hashtbl.replace slots name index;
+      metadata) in
+    { slots; values }
+
+  let find t name =
+    match Hashtbl.find t.slots name with
+    | slot -> Some t.values.(slot)
+    | exception Not_found -> None
+
+  let names t = Hashtbl.to_seq_keys t.slots |> List.of_seq |> List.sort String.compare
+
+  let set t name metadata =
+    match Hashtbl.find_opt t.slots name with
+    | Some slot when t.values.(slot) = metadata -> t
+    | Some slot ->
+      let values = Array.copy t.values in
+      values.(slot) <- metadata;
+      { t with values }
+    | None ->
+      let slots = Hashtbl.copy t.slots in
+      Hashtbl.add slots name (Array.length t.values);
+      { slots; values = Array.append t.values [|metadata|] }
+end
+
 type registry = {
   entries : entry By_name.t;
+  policies : Policies.t;
   initialized : bool;
   handlers : int;
   routes : int;
 }
 
 let registry =
-  Atomic.make { entries = By_name.empty; initialized = false; handlers = 0; routes = 0 }
+  let policies = Policies.of_list Tool_catalog_entries.explicit_metadata in
+  Atomic.make { entries = By_name.empty; policies; initialized = false; handlers = 0; routes = 0 }
 
 let has_handler = function
   | Handler_only _ | Routed { binding = Registered _; _ } -> true
@@ -60,9 +98,54 @@ let replace name update current =
     handlers = current.handlers + delta has_handler;
     routes = current.routes + delta has_route }
 
-let publish ~(schema : Masc_domain.tool_schema) ~tag ~binding =
+let publish_route ~(schema : Masc_domain.tool_schema) ~tag ~binding =
   let next = Routed { tag; input_schema = schema.input_schema; binding } in
-  Atomic_util.update registry (replace schema.name (fun _ -> next))
+  replace schema.name (fun _ -> next)
+
+let publish ~schema ~tag ~binding =
+  Atomic_util.update registry (publish_route ~schema ~tag ~binding)
+
+module Snapshot = struct
+  type t = registry
+  let current () = Atomic.get registry
+  let same (x : t) y = x == y
+  let initialized snapshot = snapshot.initialized
+  let metadata snapshot name = Policies.find snapshot.policies name
+  let catalog_names snapshot = Policies.names snapshot.policies
+  let handler_count snapshot = snapshot.handlers
+  let has_handler snapshot name =
+    Option.fold ~none:false ~some:has_handler (By_name.find_opt name snapshot.entries)
+  let lookup_tag snapshot name =
+    match By_name.find_opt name snapshot.entries with
+    | Some (Routed declaration) -> Some declaration.tag
+    | Some (Handler_only _) | None -> None
+  let registered_names snapshot =
+    By_name.fold (fun name value names -> match value with
+      | Handler_only _ -> names
+      | Routed _ -> name :: names) snapshot.entries []
+    |> List.rev
+end
+
+let with_policy name policy current =
+  { current with policies = Policies.set current.policies name policy }
+
+let publish_spec ~(schema : Masc_domain.tool_schema) ~tag ~binding ~policy =
+  let replace_route = publish_route ~schema ~tag ~binding in
+  let rec commit () =
+    let current = Snapshot.current () in
+    match Snapshot.metadata current schema.name with
+    | None -> Error ("Tool_spec.register: tool " ^ schema.name ^ " has no catalog-owned metadata")
+    | Some authority ->
+      let selected : Tool_catalog_entries.metadata = policy authority in
+      let approved = { selected with required_permission = authority.required_permission } in
+      let next = replace_route current |> with_policy schema.name approved in
+      if Atomic.compare_and_set registry current next then Ok () else commit ()
+  in
+  commit ()
+
+module For_testing = struct
+  let register_metadata name metadata = Atomic_util.update registry (with_policy name metadata)
+end
 
 let register ~tool_name ~(handler : handler) =
   Atomic_util.update registry (replace tool_name (function
@@ -98,27 +181,22 @@ let declared name =
 
 let direct = function Registered handler -> Some handler | Tag_dispatch -> None
 
-let lookup_tag name = Option.map (fun d -> d.tag) (declared name)
+let lookup_tag name = Snapshot.lookup_tag (Snapshot.current ()) name
 let lookup_schema name = Option.map (fun d -> d.input_schema) (declared name)
 let resolve ~name = Tool_token.mint_map ~resolve:declared ~name
 let mint_token ~name = resolve ~name |> Result.map snd
 let route_tag ((declaration, _) : route) = declaration.tag
 let route_schema ((declaration, _) : route) = declaration.input_schema
 
-let is_registered name = Option.fold ~none:false ~some:has_handler (entry name)
-let registered_count () = (Atomic.get registry).handlers
+let is_registered name = Snapshot.has_handler (Snapshot.current ()) name
+let registered_count () = Snapshot.handler_count (Snapshot.current ())
 let tag_registry_count () = (Atomic.get registry).routes
 
 let mark_tag_registry_initialized () =
   Atomic_util.update registry (fun current -> { current with initialized = true })
 
-let is_tag_registry_initialized () = (Atomic.get registry).initialized
-
-let all_registered_names () =
-  By_name.fold (fun name value names -> match value with
-    | Handler_only _ -> names
-    | Routed _ -> name :: names) (Atomic.get registry).entries []
-  |> List.rev
+let is_tag_registry_initialized () = Snapshot.initialized (Snapshot.current ())
+let all_registered_names () = Snapshot.registered_names (Snapshot.current ())
 
 (** {2 Dispatch Hooks And Observers}
 

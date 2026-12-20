@@ -27,6 +27,7 @@ import subprocess
 import threading
 import time
 from typing import Awaitable, Callable, TypeVar
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -63,12 +64,16 @@ DISCOVER_CACHE_TTL = 300.0
 MAX_CACHE_ENTRIES = 128
 MAX_HTTP_BYTES = 512 * 1024
 CROSS_SERVICE_MAX_DELTA_SECONDS = 5
+YOUTUBE_CATALOG_MAX_DELTA_SECONDS = 15
+ISRC_MAX_DELTA_SECONDS = 15
+YOUTUBE_EXTENDED_TAIL_MAX_DELTA_SECONDS = 45
 RESOLUTION_OK_TTL = 86400.0
+RESOLUTION_SINGLE_SOURCE_TTL = 3600.0
 RESOLUTION_RETRY_TTL = 900.0
 JWT_RE = re.compile(r"[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
 
 _EDITION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("live", re.compile(r"(?i)(?:\blive\b|라이브)")),
+    ("live", re.compile(r"(?i)(?:\blive\b|\bunplugged\b|라이브)")),
     ("cover", re.compile(r"(?i)(?:\bcover\b|커버)")),
     ("karaoke", re.compile(r"(?i)(?:\bkaraoke\b|\bmr\b|노래방)")),
     ("remix", re.compile(r"(?i)(?:\bremix\b|리믹스)")),
@@ -76,13 +81,34 @@ _EDITION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("instrumental", re.compile(r"(?i)(?:\binstrumental\b|\binst\.?\b|반주)")),
     ("sped_up", re.compile(r"(?i)(?:\bsped\s+up\b|\bnightcore\b|\bslowed\b)")),
 )
+_UNPLUGGED_RE = re.compile(r"(?i)\bunplugged\b")
+_DERIVATIVE_ONLY_EDITIONS = frozenset({"cover", "karaoke", "sped_up"})
+_LIVE_ACOUSTIC_EDITIONS = frozenset({"live", "acoustic"})
 _NOISE_BRACKET_RE = re.compile(
     r"(?i)[\(\[\{]\s*(?:"
     r"official(?:\s+(?:music\s+)?video|\s+audio|\s+lyric(?:\s+video)?|\s+visualizer|\s+m/?v)?"
     r"|m/?v|audio|lyrics?|lyric\s+video|visualizer|hd|hq|4k"
     r"|(?:feat|ft)\.?\s+[^\)\]\}]+"
+    r"|(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?"
+    r"|(?:theme\s+)?from\s+[^\)\]\}]+"
+    r"|original(?:\s+12[\"”']?|\s+album|\s+single)?\s+(?:mix|version)"
+    r"|(?:album|single|radio)\s+version"
+    r"|mtv\s+unplugged(?:\s+in\s+[^\)\]\}]*)?"
     r")\s*[\)\]\}]"
 )
+_DASH_QUALIFIER_RE = re.compile(
+    r"(?i)\s+[-–—]\s+(?:"
+    r"(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?"
+    r"|(?:theme\s+)?from\s+.+"
+    r"|original(?:\s+12[\"”']?|\s+album|\s+single)?\s+(?:mix|version)"
+    r"|(?:album|single|radio)\s+version"
+    r"|mtv\s+unplugged(?:\s+in\s+.+)?"
+    r")$"
+)
+_LIVE_DASH_TAIL_RE = re.compile(
+    r"(?i)\s+[-–—]\s+(?:live(?:\s+acoustic)?|acoustic|unplugged|mtv\s+unplugged)(?:\s+(?:at|in)\s+.+)?$"
+)
+_TRAILING_PAREN_RE = re.compile(r"\s*[\(\[\{][^\)\]\}]*[\)\]\}]\s*$")
 _FEAT_TAIL_RE = re.compile(r"(?i)\s+(?:feat|ft)\.?\s+.+$")
 _ARTIST_SPLIT_RE = re.compile(r"(?i)\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|\s+x\s+|/)\s*")
 _NON_WORD_RE = re.compile(r"[^\w\s]+", re.UNICODE)
@@ -210,18 +236,56 @@ def _edition_markers(text: str) -> frozenset[str]:
     return frozenset(name for name, pat in _EDITION_PATTERNS if pat.search(text))
 
 
+def _editions_compatible(ref_text: str, cand_text: str) -> bool:
+    mr, mc = _edition_markers(ref_text), _edition_markers(cand_text)
+    if mr == mc:
+        return True
+    if _UNPLUGGED_RE.search(ref_text) or _UNPLUGGED_RE.search(cand_text):
+        allowed = (frozenset({"live"}), frozenset({"live", "acoustic"}))
+        return mr in allowed and mc in allowed
+    return False
+
+
 def _norm_key(text: str) -> str:
-    lowered = normalize_text(text)
-    if not lowered:
+    if not isinstance(text, str):
         return ""
-    stripped = _NON_WORD_RE.sub(" ", lowered)
+    normalized = unicodedata.normalize("NFKC", text).casefold()
+    stripped = _NON_WORD_RE.sub(" ", normalized)
     return " ".join(stripped.split())
 
 
 def _strip_title_noise(text: str) -> str:
     cleaned = _NOISE_BRACKET_RE.sub(" ", text or "")
+    cleaned = _DASH_QUALIFIER_RE.sub("", cleaned)
     cleaned = _FEAT_TAIL_RE.sub("", cleaned)
     return _norm_key(cleaned)
+
+
+def _core_title_key(text: str, *, strip_live_tags: bool = False) -> str:
+    cleaned = _NOISE_BRACKET_RE.sub(" ", text or "")
+    cleaned = _DASH_QUALIFIER_RE.sub("", cleaned)
+    cleaned = _FEAT_TAIL_RE.sub("", cleaned).strip()
+    if strip_live_tags:
+        cleaned = _LIVE_DASH_TAIL_RE.sub("", cleaned).strip()
+    while True:
+        match = _TRAILING_PAREN_RE.search(cleaned)
+        if not match:
+            break
+        markers = _edition_markers(match.group(0))
+        if markers and not (strip_live_tags and markers <= _LIVE_ACOUSTIC_EDITIONS):
+            break
+        cleaned = cleaned[: match.start()].strip()
+    return _norm_key(cleaned)
+
+
+def _clean_fallback_title(text: str) -> str:
+    cleaned = _DASH_QUALIFIER_RE.sub("", _NOISE_BRACKET_RE.sub(" ", text or "")).strip()
+    while True:
+        nxt = _TRAILING_PAREN_RE.sub("", cleaned).strip()
+        if nxt == cleaned:
+            break
+        cleaned = nxt
+    return " ".join(cleaned.split())
 
 
 def _artist_parts(text: str) -> set[str]:
@@ -267,7 +331,7 @@ def _matches_cross_service(
 ) -> bool:
     if not _duration_close(ref_sec, cand_sec, max_delta=max_delta):
         return False
-    if _edition_markers(f"{ref_title} {ref_raw_title}") != _edition_markers(f"{cand_title} {cand_raw_title}"):
+    if not _editions_compatible(f"{ref_title} {ref_raw_title}", f"{cand_title} {cand_raw_title}"):
         return False
     return _artist_matches(ref_artist, cand_artist) and _title_matches(ref_title, cand_title)
 
@@ -1304,6 +1368,42 @@ class TrackSearcher:
         return track["id"] not in self._unmeasured_ids and type(track.get("seconds")) is int and track["seconds"] > 0
 
     @staticmethod
+    def _match_tier_rank(
+        ref_artist: str,
+        ref_title: str,
+        ref_sec: int,
+        cand_artist: str,
+        cand_title: str,
+        cand_sec: int | None,
+        *,
+        ref_raw_title: str = "",
+        cand_raw_title: str = "",
+    ) -> tuple[int, int] | None:
+        if not _duration_close(ref_sec, cand_sec, max_delta=YOUTUBE_EXTENDED_TAIL_MAX_DELTA_SECONDS):
+            return None
+        ref_full = f"{ref_title} {ref_raw_title}"
+        cand_full = f"{cand_title} {cand_raw_title}"
+        if not _editions_compatible(ref_full, cand_full):
+            return None
+        if not _artist_matches(ref_artist, cand_artist):
+            return None
+        delta = abs(int(cand_sec) - int(ref_sec))
+        exact_title = _title_matches(ref_title, cand_title)
+        if delta <= YOUTUBE_CATALOG_MAX_DELTA_SECONDS and exact_title:
+            return (1, 0)
+        ref_core = _core_title_key(ref_title)
+        if delta <= CROSS_SERVICE_MAX_DELTA_SECONDS and ref_core and ref_core == _core_title_key(cand_title):
+            return (1, 1)
+        if delta <= YOUTUBE_EXTENDED_TAIL_MAX_DELTA_SECONDS:
+            if exact_title:
+                return (2, 0)
+            if _edition_markers(ref_full):
+                ref_live_core = _core_title_key(ref_title, strip_live_tags=True)
+                if ref_live_core and ref_live_core == _core_title_key(cand_title, strip_live_tags=True):
+                    return (2, 1)
+        return None
+
+    @staticmethod
     def _pick_youtube_match(
         ref_artist: str,
         ref_title: str,
@@ -1311,25 +1411,30 @@ class TrackSearcher:
         candidates: list[dict],
         unavailable_youtube: frozenset[str],
     ) -> dict | None:
-        matched: list[tuple[int, int, dict]] = []
+        tier1: list[tuple[int, int, int, dict]] = []
+        tier2: list[tuple[int, int, int, dict]] = []
         for cand in candidates:
             if cand["id"] in unavailable_youtube or cand.get("duration_measured") is False:
                 continue
-            if not _matches_cross_service(
+            tier_info = TrackSearcher._match_tier_rank(
                 ref_artist, ref_title, ref_sec,
                 cand["artist"], cand["title"], cand.get("seconds"),
                 cand_raw_title=cand.get("raw_title", ""),
-            ):
+            )
+            if tier_info is None:
                 continue
+            tier, title_rank = tier_info
             channel_norm = _norm_key(cand.get("channel") or "")
             artist_norm = _norm_key(ref_artist)
-            rank = 0 if channel_norm == _norm_key(f"{ref_artist} topic") else (1 if channel_norm == artist_norm else 2)
+            channel_rank = 0 if channel_norm == _norm_key(f"{ref_artist} topic") else (1 if channel_norm == artist_norm else 2)
             delta = abs(int(cand["seconds"]) - int(ref_sec))
-            matched.append((rank, delta, cand))
+            entry = (title_rank, channel_rank, delta, cand)
+            (tier1 if tier == 1 else tier2).append(entry)
+        matched = tier1 or tier2
         if not matched:
             return None
-        matched.sort(key=lambda item: (item[0], item[1]))
-        return matched[0][2]
+        matched.sort(key=lambda item: (item[0], item[1], item[2]))
+        return matched[0][3]
 
     @staticmethod
     def _pick_catalog_match(
@@ -1341,25 +1446,32 @@ class TrackSearcher:
         ref_raw_title: str = "",
         preferred_isrc: str | None = None,
     ) -> dict | None:
-        matched: list[tuple[int, int, dict]] = []
+        tier1: list[tuple[int, int, int, dict]] = []
+        tier2: list[tuple[int, int, int, dict]] = []
         for cand in candidates:
             if cand.get("duration_measured") is False:
                 continue
-            if preferred_isrc and cand.get("isrc") == preferred_isrc and _duration_close(ref_sec, cand.get("seconds")):
+            if preferred_isrc and cand.get("isrc") == preferred_isrc and _duration_close(
+                ref_sec, cand.get("seconds"), max_delta=ISRC_MAX_DELTA_SECONDS
+            ):
                 return cand
-            if not _matches_cross_service(
+            tier_info = TrackSearcher._match_tier_rank(
                 ref_artist, ref_title, ref_sec,
                 cand["artist"], cand["title"], cand.get("seconds"),
                 ref_raw_title=ref_raw_title,
-            ):
+            )
+            if tier_info is None:
                 continue
+            tier, title_rank = tier_info
             has_isrc = 0 if cand.get("isrc") else 1
             delta = abs(int(cand["seconds"]) - int(ref_sec))
-            matched.append((has_isrc, delta, cand))
+            entry = (title_rank, has_isrc, delta, cand)
+            (tier1 if tier == 1 else tier2).append(entry)
+        matched = tier1 or tier2
         if not matched:
             return None
-        matched.sort(key=lambda item: (item[0], item[1]))
-        return matched[0][2]
+        matched.sort(key=lambda item: (item[0], item[1], item[2]))
+        return matched[0][3]
 
     async def resolve_track_bundle_async(
         self,
@@ -1410,7 +1522,10 @@ class TrackSearcher:
         if track is None:
             return []
         if not force and self.store.is_resolution_fresh(
-            track_id, ok_ttl=RESOLUTION_OK_TTL, retry_ttl=RESOLUTION_RETRY_TTL
+            track_id,
+            ok_ttl=RESOLUTION_OK_TTL,
+            retry_ttl=RESOLUTION_RETRY_TTL,
+            single_source_ttl=RESOLUTION_SINGLE_SOURCE_TTL,
         ):
             return self.store.linked_recordings(track_id) or [track]
 
@@ -1474,14 +1589,14 @@ class TrackSearcher:
                 )
                 if isinstance(apple_res, Exception):
                     had_error = True
-                elif apple_res and _duration_close(track.get("seconds"), apple_res.get("seconds")):
+                elif apple_res and _duration_close(track.get("seconds"), apple_res.get("seconds"), max_delta=ISRC_MAX_DELTA_SECONDS):
                     saved = self._commit_apple_candidates([apple_res], actor)
                     if saved:
                         bundle_ids.append(saved[0]["id"])
                         seen_sources.add(TrackSource.APPLE_MUSIC)
                 if isinstance(spotify_res, Exception):
                     had_error = True
-                elif spotify_res and _duration_close(track.get("seconds"), spotify_res.get("seconds")):
+                elif spotify_res and _duration_close(track.get("seconds"), spotify_res.get("seconds"), max_delta=ISRC_MAX_DELTA_SECONDS):
                     saved = self._commit_spotify_candidates([spotify_res], actor)
                     if saved:
                         bundle_ids.append(saved[0]["id"])
@@ -1504,7 +1619,7 @@ class TrackSearcher:
                     had_error = True
 
         elif src == TrackSource.YOUTUBE:
-            if _edition_markers(track.get("title") or ""):
+            if _edition_markers(track.get("title") or "") & _DERIVATIVE_ONLY_EDITIONS:
                 self.store.record_resolution(track_id, "single_source")
                 return [track]
             if not self._is_measured(track):
@@ -1513,47 +1628,72 @@ class TrackSearcher:
             channel_label = str(track.get("channel") or "").strip()
             artist_q = channel_label.removesuffix(" - Topic").strip() if channel_label.endswith(" - Topic") else track["artist"]
             query = f"{artist_q} {track['title']}".strip()
+            clean_title = _clean_fallback_title(track.get("title") or "")
+            raw_fallbacks: list[str] = []
+            if clean_title:
+                raw_fallbacks.append(f"{artist_q} {clean_title}".strip())
+            parts = [p.strip() for p in _ARTIST_SPLIT_RE.split(artist_q) if p.strip()]
+            if len(parts) >= 2:
+                base_t = clean_title or (track.get("title") or "")
+                raw_fallbacks.append(f"{parts[-1]} {base_t}".strip())
+                raw_fallbacks.append(f"{parts[0]} {base_t}".strip())
+            seen_queries = {" ".join(query.casefold().split())}
+            fallback_queries: list[str] = []
+            for fq in raw_fallbacks:
+                key = " ".join(fq.casefold().split())
+                if key and key not in seen_queries:
+                    seen_queries.add(key)
+                    fallback_queries.append(fq)
+                if len(fallback_queries) >= 2:
+                    break
 
-            async def _search_apple():
+            async def _search_apple(q_term: str):
                 if TrackSource.APPLE_MUSIC in seen_sources or not self.has_apple_credentials():
                     return None
-                return await asyncio.to_thread(self._search_apple_catalog_sync, query, 5, country)
+                return await asyncio.to_thread(self._search_apple_catalog_sync, q_term, 5, country)
 
-            async def _search_spotify():
+            async def _search_spotify(q_term: str):
                 if TrackSource.SPOTIFY in seen_sources or not self.has_spotify_credentials():
                     return None
-                return await asyncio.to_thread(self._search_spotify_api_sync, query, 5, country)
+                return await asyncio.to_thread(self._search_spotify_api_sync, q_term, 5, country)
 
-            apple_res, spotify_res = await asyncio.gather(
-                _search_apple(), _search_spotify(), return_exceptions=True
-            )
             apple_match: dict | None = None
             spotify_match: dict | None = None
-            if isinstance(apple_res, Exception):
-                had_error = True
-            elif isinstance(apple_res, list):
-                apple_match = self._pick_catalog_match(
-                    artist_q, track["title"], int(track["seconds"]), apple_res
+            for q_term in (query, *fallback_queries):
+                want_apple_q = apple_match is None and TrackSource.APPLE_MUSIC not in seen_sources and self.has_apple_credentials()
+                want_spotify_q = spotify_match is None and TrackSource.SPOTIFY not in seen_sources and self.has_spotify_credentials()
+                if not want_apple_q and not want_spotify_q:
+                    break
+                apple_res, spotify_res = await asyncio.gather(
+                    _search_apple(q_term) if want_apple_q else asyncio.sleep(0, result=None),
+                    _search_spotify(q_term) if want_spotify_q else asyncio.sleep(0, result=None),
+                    return_exceptions=True,
                 )
-            if isinstance(spotify_res, Exception):
-                had_error = True
-            elif isinstance(spotify_res, list):
-                preferred = apple_match.get("isrc") if apple_match else None
-                spotify_match = self._pick_catalog_match(
-                    artist_q, track["title"], int(track["seconds"]), spotify_res, preferred_isrc=preferred
-                )
+                if isinstance(apple_res, Exception):
+                    had_error = True
+                elif isinstance(apple_res, list) and apple_match is None:
+                    apple_match = self._pick_catalog_match(
+                        artist_q, track["title"], int(track["seconds"]), apple_res
+                    )
+                if isinstance(spotify_res, Exception):
+                    had_error = True
+                elif isinstance(spotify_res, list) and spotify_match is None:
+                    preferred = apple_match.get("isrc") if apple_match else None
+                    spotify_match = self._pick_catalog_match(
+                        artist_q, track["title"], int(track["seconds"]), spotify_res, preferred_isrc=preferred
+                    )
 
             if apple_match and apple_match.get("isrc") and not spotify_match and TrackSource.SPOTIFY not in seen_sources and self.has_spotify_credentials():
                 try:
                     by_isrc = await asyncio.to_thread(self._lookup_spotify_by_isrc_sync, apple_match["isrc"], country)
-                    if by_isrc and _duration_close(track["seconds"], by_isrc[0].get("seconds")):
+                    if by_isrc and _duration_close(track["seconds"], by_isrc[0].get("seconds"), max_delta=YOUTUBE_CATALOG_MAX_DELTA_SECONDS):
                         spotify_match = by_isrc[0]
                 except Exception:
                     had_error = True
             elif spotify_match and spotify_match.get("isrc") and not apple_match and TrackSource.APPLE_MUSIC not in seen_sources and self.has_apple_credentials():
                 try:
                     by_isrc = await asyncio.to_thread(self._lookup_apple_by_isrc_sync, spotify_match["isrc"], country)
-                    if by_isrc and _duration_close(track["seconds"], by_isrc[0].get("seconds")):
+                    if by_isrc and _duration_close(track["seconds"], by_isrc[0].get("seconds"), max_delta=YOUTUBE_CATALOG_MAX_DELTA_SECONDS):
                         apple_match = by_isrc[0]
                 except Exception:
                     had_error = True

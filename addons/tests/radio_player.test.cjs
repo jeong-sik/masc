@@ -12144,3 +12144,408 @@ test("popup fallback opens /?mini=1&ch= and stops opener playback", async t => {
   assert.equal(opened[0].url, "/?mini=1&ch=lounge");
   assert.equal(r.radio.isTuned(), false);
 });
+
+function makeSystemPipEnv(mode) {
+  const drawCalls = [];
+  const videoListeners = {};
+  const intervalFns = [];
+  let nextIntervalId = 1;
+  const clearedIntervals = [];
+  const bodyChildren = [];
+  const mediaSession = { metadata: null, playbackState: "none", handlers: {}, setActionHandler(k, fn) { this.handlers[k] = fn; } };
+  const fakeStream = { kind: "canvas-stream" };
+  const ctx2d = {
+    fillStyle: "",
+    font: "",
+    clearRect(...args) { drawCalls.push(["clearRect", ...args]); },
+    fillRect(...args) { drawCalls.push(["fillRect", ...args]); },
+    fillText(...args) { drawCalls.push(["fillText", args[0]]); },
+    measureText: s => ({ width: String(s).length * 10 }),
+  };
+  const fakeCanvas = {
+    width: 0,
+    height: 0,
+    getContext: type => (type === "2d" ? ctx2d : null),
+    captureStream: fps => { fakeCanvas.fps = fps; return fakeStream; },
+  };
+  const fakeVideo = {
+    className: "",
+    muted: false,
+    playsInline: false,
+    paused: true,
+    srcObject: null,
+    width: 0,
+    height: 0,
+    style: undefined,
+    webkitPresentationMode: "inline",
+    attrs: {},
+    setAttribute(k, v) { this.attrs[k] = v; },
+    addEventListener(name, fn) { videoListeners[name] = fn; },
+    playCalls: 0,
+    pipCalls: 0,
+    async play() { this.playCalls += 1; this.paused = false; },
+  };
+  if (mode === "standard") {
+    fakeVideo.requestPictureInPicture = async () => {
+      fakeVideo.pipCalls += 1;
+      doc.pictureInPictureElement = fakeVideo;
+    };
+  } else {
+    fakeVideo.webkitSupportsPresentationMode = m => m === "picture-in-picture";
+    fakeVideo.webkitSetPresentationMode = m => {
+      fakeVideo.pipCalls += 1;
+      fakeVideo.webkitPresentationMode = m;
+      videoListeners.webkitpresentationmodechanged?.();
+    };
+  }
+  const miniBtn = {
+    attrs: {},
+    setAttribute(k, v) { this.attrs[k] = v; },
+  };
+  const doc = {
+    visibilityState: "visible",
+    pictureInPictureElement: null,
+    documentElement: { lang: "en" },
+    head: { appendChild() {} },
+    body: { classList: makeClassList(), appendChild(el) { bodyChildren.push(el); } },
+    getElementById(id) {
+      if (id === "mini-player-btn") return miniBtn;
+      return null;
+    },
+    createElement(tag) {
+      if (tag === "canvas") return fakeCanvas;
+      if (tag === "video") return fakeVideo;
+      return { tagName: tag, className: "", classList: makeClassList(), appendChild() {}, addEventListener() {} };
+    },
+    addEventListener() {},
+  };
+  const env = {
+    document: doc,
+    navigator: { mediaSession },
+    MediaMetadata: class { constructor(init) { Object.assign(this, init); } },
+    setInterval(fn) { const id = nextIntervalId++; intervalFns.push({ id, fn }); return id; },
+    clearInterval(id) { clearedIntervals.push(id); },
+  };
+  return { env, doc, fakeCanvas, fakeVideo, videoListeners, drawCalls, intervalFns, clearedIntervals, bodyChildren, mediaSession, miniBtn };
+}
+
+test("system video PiP keeps opener tuned, draws while hidden, and tears down on leavepictureinpicture", async t => {
+  const pip = makeSystemPipEnv("standard");
+  const r = receiver({
+    ...pip.env,
+    documentPictureInPicture: { requestWindow: async () => { throw new Error("rejected"); } },
+  });
+  t.after(() => r.radio.stop());
+  r.radio.sync(track("sys-pip-song", { source: "apple_music", apple_song: "555", artist: "IU", title: "Palette", seconds: 217 }));
+  await flush();
+  assert.equal(r.radio.isTuned(), true);
+  assert.equal(r.radio.primeMiniPlayer(), false);
+  const res = await r.radio.openMiniPlayer("main");
+  assert.equal(res.mode, "video-pip");
+  assert.equal(res.active, true);
+  assert.equal(res.stoppedOpener, false);
+  assert.equal(r.radio.isTuned(), true);
+  assert.equal(r.radio.isMiniPlayerOpen(), true);
+  assert.equal(pip.fakeVideo.className, "pip-proxy-video");
+  assert.equal(pip.fakeVideo.style, undefined);
+  assert.equal(pip.fakeVideo.pipCalls, 1);
+  assert.equal(pip.bodyChildren.includes(pip.fakeVideo), true);
+  assert.equal(pip.miniBtn.attrs["aria-pressed"], "true");
+  assert.equal(pip.mediaSession.metadata.title, "Palette");
+  assert.equal(pip.mediaSession.playbackState, "playing");
+
+  // Draws live canvas card even while opener tab is hidden.
+  const callsBefore = pip.drawCalls.length;
+  pip.doc.visibilityState = "hidden";
+  assert.ok(pip.intervalFns.length >= 1);
+  pip.intervalFns.at(-1).fn();
+  assert.ok(pip.drawCalls.length > callsBefore);
+
+  // Clicking openMiniPlayer again while video-pip is active exits PiP cleanly without stopping opener.
+  let exitCalls = 0;
+  pip.doc.exitPictureInPicture = async () => {
+    exitCalls += 1;
+    pip.doc.pictureInPictureElement = null;
+  };
+  const toggleRes = await r.radio.openMiniPlayer("main");
+  assert.equal(toggleRes.mode, "video-pip");
+  assert.equal(toggleRes.active, false);
+  assert.equal(toggleRes.stoppedOpener, false);
+  assert.equal(exitCalls, 1);
+  assert.equal(r.radio.isMiniPlayerOpen(), false);
+  assert.equal(r.radio.isTuned(), true);
+  assert.equal(pip.miniBtn.attrs["aria-pressed"], "false");
+
+  // Re-open and verify MediaSession play/pause routes through setOnToggleTune callback.
+  let toggleCalls = 0;
+  r.radio.setOnToggleTune(() => { toggleCalls += 1; r.radio.toggleTune(); });
+  const reopenRes = await r.radio.openMiniPlayer("main");
+  assert.equal(reopenRes.active, true);
+  pip.mediaSession.handlers.pause();
+  assert.equal(toggleCalls, 1);
+  assert.equal(r.radio.isTuned(), false);
+  pip.mediaSession.handlers.play();
+  assert.equal(toggleCalls, 2);
+  assert.equal(r.radio.isTuned(), true);
+
+  // Clean teardown on leavepictureinpicture.
+  pip.doc.pictureInPictureElement = null;
+  pip.videoListeners.leavepictureinpicture();
+  assert.equal(r.radio.isMiniPlayerOpen(), false);
+  assert.ok(pip.clearedIntervals.includes(pip.intervalFns.at(-1).id));
+  assert.equal(pip.miniBtn.attrs["aria-pressed"], "false");
+  assert.equal(r.radio.isTuned(), true);
+});
+
+test("Safari webkitSetPresentationMode video PiP keeps opener tuned and tears down cleanly", async t => {
+  const pip = makeSystemPipEnv("webkit");
+  const r = receiver(pip.env);
+  t.after(() => r.radio.stop());
+  r.radio.sync(track("safari-pip-song", { source: "apple_music", apple_song: "556", artist: "Nirvana", title: "MTV Unplugged", seconds: 218 }));
+  await flush();
+  assert.equal(r.radio.primeMiniPlayer(), true);
+  const res = await r.radio.openMiniPlayer("main");
+  assert.equal(res.mode, "video-pip");
+  assert.equal(res.active, true);
+  assert.equal(res.stoppedOpener, false);
+  assert.equal(r.radio.isTuned(), true);
+  assert.equal(r.radio.isMiniPlayerOpen(), true);
+  assert.equal(pip.fakeVideo.webkitPresentationMode, "picture-in-picture");
+  assert.equal(pip.fakeVideo.pipCalls, 1);
+
+  pip.fakeVideo.webkitPresentationMode = "inline";
+  pip.videoListeners.webkitpresentationmodechanged();
+  assert.equal(r.radio.isMiniPlayerOpen(), false);
+  assert.ok(pip.clearedIntervals.length >= 1);
+});
+
+test("browser resolveBrowserAppleSong handles 10s MV tail, compound artist fallback, and MTV Unplugged <-> Live Acoustic", async t => {
+  const terms = [];
+  const played = [];
+  const r = viewReceiver(t, { timers: {
+    fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+    MusicKit: { configure: async () => ({
+      isAuthorized: true,
+      storefrontId: "kr",
+      addEventListener() {},
+      authorize() {},
+      api: {
+        async music(_path, params) {
+          terms.push(params.term);
+          if (params.term === "ArtistA EndCard") {
+            return { data: { results: { songs: { data: [
+              { id: "7001", attributes: { name: "EndCard", artistName: "ArtistA", durationInMillis: 177700, playParams: { id: "7001" } } },
+            ] } } } };
+          }
+          if (params.term === "CHIC Good Times") {
+            return { data: { results: { songs: { data: [
+              { id: "7002", attributes: { name: "Good Times", artistName: "CHIC", durationInMillis: 495000, playParams: { id: "7002" } } },
+            ] } } } };
+          }
+          if (params.term === "Nirvana The Man Who Sold The World (MTV Unplugged)") {
+            return { data: { results: { songs: { data: [
+              { id: "7099", attributes: { name: "The Man Who Sold The World", artistName: "Nirvana", durationInMillis: 218000, playParams: { id: "7099" } } },
+              { id: "7003", attributes: { name: "The Man Who Sold the World (Live Acoustic)", artistName: "Nirvana", durationInMillis: 261000, playParams: { id: "7003" } } },
+            ] } } } };
+          }
+          if (params.term === "ArtistD Song {feat. A} (Foo Remix)") {
+            return { data: { results: { songs: { data: [
+              { id: "7098", attributes: { name: "Song {feat. B} (Bar Remix)", artistName: "ArtistD", durationInMillis: 200000, playParams: { id: "7098" } } },
+            ] } } } };
+          }
+          return { data: { results: { songs: { data: [] } } } };
+        },
+      },
+      async setQueue({ song }) { played.push(song); },
+      play() {},
+      seekToTime() {},
+      stop() {},
+    }) },
+  } });
+  r.radio.setCapabilities({ apple_music: true });
+  await flush(); await flush();
+
+  // (a) 188s YouTube MV vs 177.7s catalog track (10.3s delta <= 15s)
+  r.radio.sync(track("mv-tail", { source: "youtube", video: "A".repeat(11), artist: "ArtistA", title: "EndCard", seconds: 188 }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(played, ["7001"]);
+
+  // (b) Compound artist + Original 12" Mix fallback -> CHIC Good Times
+  r.radio.sync(track("chic-seg", { source: "youtube", video: "B".repeat(11), artist: "Nile Rodgers & CHIC", title: 'Good Times (Original 12" Mix)', seconds: 487 }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(played, ["7001", "7002"]);
+  assert.ok(terms.includes("CHIC Good Times"));
+
+  // (c) MTV Unplugged (218s) <-> Live Acoustic (261s), rejecting studio (7099)
+  r.radio.sync(track("nirvana-seg", { source: "youtube", video: "C".repeat(11), artist: "Nirvana", title: "The Man Who Sold The World (MTV Unplugged)", seconds: 218 }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(played, ["7001", "7002", "7003"]);
+
+  // (d) Curly-brace feat tag does not eat adjacent remix qualifier: {feat. A} (Foo Remix) vs {feat. B} (Bar Remix) must reject!
+  r.radio.sync(track("brace-seg", { source: "youtube", video: "D".repeat(11), artist: "ArtistD", title: "Song {feat. A} (Foo Remix)", seconds: 200 }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(played, ["7001", "7002", "7003"]);
+});
+
+test("withBrowserApple propagates actual Apple durationInMillis/1000 for mkNaturalEndSeq", async t => {
+  const calls = [];
+  const r = viewReceiver(t, { timers: {
+    fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+    MusicKit: { configure: async () => ({
+      isAuthorized: true,
+      storefrontId: "kr",
+      addEventListener() {},
+      authorize() {},
+      api: {
+        async music(_path, params) {
+          if (params.term === "ArtistE RealEnd") {
+            return { data: { results: { songs: { data: [
+              { id: "7010", attributes: { name: "RealEnd", artistName: "ArtistE", durationInMillis: 178000, playParams: { id: "7010" } } },
+            ] } } } };
+          }
+          return { data: { results: { songs: { data: [] } } } };
+        },
+      },
+      async setQueue({ song }) { calls.push(["setQueue", song]); },
+      async play() { calls.push("play"); },
+      async seekToTime() {},
+      stop() {},
+    }) },
+  } });
+  r.radio.setCapabilities({ apple_music: true });
+  await flush(); await flush();
+
+  // YouTube MV is 188s, elapsed is 177.8s (within 0.5s of Apple's 178s real EOF, NOT 188s MV EOF!).
+  r.radio.sync(ordinary(10.2, {
+    id: "real-end-seg", duration: 188, elapsed: 177.8,
+    track: { source: "youtube", video: "E".repeat(11), artist: "ArtistE", title: "RealEnd", seconds: 188 },
+  }));
+  await flush(); await flush(); await flush(); await flush();
+  assert.deepEqual(calls, []);
+});
+
+test("Document PiP pipTuneBtn invokes setOnToggleTune callback instead of bare toggleTune", async t => {
+  const pipListeners = {};
+  const btnHandlers = [];
+  const pipDoc = {
+    visibilityState: "visible",
+    head: { appendChild() {} },
+    body: { className: "", appendChild() {} },
+    getElementById: () => null,
+    createElement(tag) {
+      const el = {
+        tagName: tag, id: "", className: "", textContent: "", ownerDocument: pipDoc,
+        appendChild() {},
+        addEventListener(name, fn) { if (tag === "button" && name === "click") btnHandlers.push(fn); },
+      };
+      return el;
+    },
+    addEventListener() {},
+  };
+  const pipWin = {
+    document: pipDoc, closed: false, innerWidth: 360, innerHeight: 380,
+    addEventListener(name, fn) { pipListeners[name] = fn; }, focus() {}, close() { pipWin.closed = true; },
+  };
+  pipDoc.defaultView = pipWin;
+  const booth = { classList: makeClassList(), parentElement: null, querySelector: () => null, shadowRoot: null };
+  const boothSlot = { classList: makeClassList(), appendChild(n) { n.parentElement = boothSlot; } };
+  booth.parentElement = boothSlot;
+  const mainDoc = {
+    visibilityState: "visible", documentElement: { lang: "en" },
+    head: { appendChild() {} }, body: { classList: makeClassList() },
+    getElementById: id => (id === "video-booth" ? booth : id === "video-booth-slot" ? boothSlot : null),
+    createElement: tag => ({ tagName: tag, classList: makeClassList(), appendChild() {}, addEventListener() {} }),
+    addEventListener() {},
+  };
+  const r = receiver({ document: mainDoc, documentPictureInPicture: { requestWindow: async () => pipWin } });
+  t.after(() => { pipListeners.pagehide?.(); r.radio.stop(); });
+  let toggled = 0;
+  r.radio.setOnToggleTune(() => { toggled += 1; r.radio.toggleTune(); });
+  const res = await r.radio.openMiniPlayer("main");
+  assert.equal(res.mode, "pip");
+  assert.ok(btnHandlers.length >= 1);
+  assert.equal(r.radio.isTuned(), true);
+  btnHandlers[0](); // pipTuneBtn
+  assert.equal(toggled, 1);
+  assert.equal(r.radio.isTuned(), false);
+  btnHandlers[0]();
+  assert.equal(toggled, 2);
+  assert.equal(r.radio.isTuned(), true);
+});
+
+test("MusicKit mkNaturalEndSeq prevents restart near end and on playbackStateDidChange ended", async t => {
+  const calls = [];
+  const listeners = {};
+  const kit = {
+    isAuthorized: true,
+    isPlaying: true,
+    playbackState: 2,
+    currentPlaybackDuration: 200,
+    addEventListener(name, fn) { listeners[name] = fn; },
+    authorize() {},
+    async setQueue({ song }) { calls.push(["setQueue", song]); },
+    async play() { calls.push("play"); },
+    async seekToTime(s) { calls.push(["seek", s]); },
+    stop() { calls.push("stop"); },
+  };
+  const r = viewReceiver(t, { timers: {
+    fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+    MusicKit: { configure: async () => kit },
+  } });
+  r.radio.setCapabilities({ apple_music: true });
+  await flush(); await flush();
+
+  // (a) Entering near end (199.6s / 200s) marks mkNaturalEndSeq and does not start or restart on visible.
+  const nearEnd = ordinary(0.4, { id: "am-end-1", duration: 200, elapsed: 199.6, track: { source: "apple_music", apple_song: "601", seconds: 200 } });
+  r.radio.sync(nearEnd);
+  await flush(); await flush();
+  assert.deepEqual(calls.filter(c => c === "play"), []);
+  r.radio.onVisible();
+  r.radio.sync(ordinary(0.3, { id: "am-end-1", duration: 200, elapsed: 199.7, track: { source: "apple_music", apple_song: "601", seconds: 200 } }));
+  await flush(); await flush();
+  assert.deepEqual(calls.filter(c => c === "play"), []);
+
+  // (b) Natural end via playbackStateDidChange (state 10) keeps onVisible() from restarting.
+  r.radio.sync(ordinary(100, { id: "am-end-2", duration: 200, elapsed: 100, track: { source: "apple_music", apple_song: "602", seconds: 200 } }));
+  await flush(); await flush(); await flush();
+  assert.equal(calls.filter(c => c === "play").length, 1);
+  kit.playbackState = 10;
+  kit.isPlaying = false;
+  listeners.playbackStateDidChange();
+  r.radio.onVisible();
+  r.radio.sync(ordinary(99, { id: "am-end-2", duration: 200, elapsed: 101, track: { source: "apple_music", apple_song: "602", seconds: 200 } }));
+  await flush(); await flush();
+  assert.equal(calls.filter(c => c === "play").length, 1);
+});
+
+test("MusicKit mkFailedSeq triggers recovery retry on onVisible()", async t => {
+  let attempts = 0;
+  const r = viewReceiver(t, { timers: {
+    fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+    MusicKit: { configure: async () => ({
+      isAuthorized: true,
+      isPlaying: false,
+      addEventListener() {},
+      authorize() {},
+      async setQueue() {
+        attempts += 1;
+        if (attempts === 1) throw new Error("transient failure");
+      },
+      async play() {},
+      async seekToTime() {},
+      stop() {},
+    }) },
+  } });
+  r.radio.setCapabilities({ apple_music: true });
+  await flush(); await flush();
+
+  const seg = ordinary(150, { id: "am-fail-1", duration: 200, elapsed: 50, track: { source: "apple_music", apple_song: "603", seconds: 200 } });
+  r.radio.sync(seg);
+  await flush(); await flush(); await flush();
+  assert.equal(attempts, 1);
+
+  r.radio.onVisible();
+  r.radio.sync(ordinary(148, { id: "am-fail-1", duration: 200, elapsed: 52, track: { source: "apple_music", apple_song: "603", seconds: 200 } }));
+  await flush(); await flush(); await flush();
+  assert.equal(attempts, 2);
+});

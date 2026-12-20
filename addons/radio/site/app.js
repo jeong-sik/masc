@@ -109,8 +109,21 @@
     }
     const musicCut = programmeMusic || reason === "music_exit"
       || (lastOnAir?.playing?.programme_music && (reason === "segment_start" || reason === "segment_end"));
-    if (sseRefreshTimer && !musicCut) return;
+    const hiddenTransition = document.visibilityState === "hidden"
+      && (reason === "segment_start" || reason === "segment_end");
+    const immediate = musicCut || hiddenTransition;
+    if (sseRefreshTimer && !immediate) return;
     if (sseRefreshTimer) window.clearTimeout(sseRefreshTimer);
+    if (immediate) {
+      sseRefreshTimer = null;
+      if (mySeq !== channelSeq) return;
+      refreshOnAir({ scheduled: true, cue: true, segmentCue: ssePlaylistPending });
+      if (ssePlaylistPending) {
+        ssePlaylistPending = false;
+        refreshPlaylist(null);
+      }
+      return;
+    }
     sseRefreshTimer = window.setTimeout(() => {
       sseRefreshTimer = null;
       if (mySeq !== channelSeq) return;
@@ -119,7 +132,7 @@
         ssePlaylistPending = false;
         refreshPlaylist(null);
       }
-    }, musicCut ? 0 : 150);
+    }, 150);
   }
 
   function connectEvents() {
@@ -1751,8 +1764,15 @@
   for (const id of ["mini-player-btn", "dock-mini-btn"]) {
     const miniBtn = $(id);
     if (miniBtn) {
+      miniBtn.addEventListener("pointerdown", () => {
+        window.RadioPlayer?.primeMiniPlayer?.();
+      });
       miniBtn.addEventListener("click", async () => {
         const res = await window.RadioPlayer?.openMiniPlayer?.(activeChannel || undefined);
+        const mainMiniBtn = $("mini-player-btn");
+        if (mainMiniBtn) {
+          mainMiniBtn.setAttribute("aria-pressed", res?.active ? "true" : "false");
+        }
         if (res?.stoppedOpener) {
           const tuneBtn = $("tune");
           if (tuneBtn) {
@@ -1842,7 +1862,14 @@
     });
   }
   window.RadioPlayer?.setOnHandoff?.((data, extra) => renderOnAir(data, undefined, extra));
+  window.RadioPlayer?.setOnToggleTune?.(() => toggleListening());
   refreshAll();
+  if (isMiniPopup && window.RadioPlayer && !window.RadioPlayer.isTuned?.()) {
+    try {
+      const maybePromise = toggleListening();
+      maybePromise?.catch?.(() => {});
+    } catch (_) {}
+  }
   window.setInterval(() => {
     // The device can exit without a station change. Check the first native
     // start on the next normal tick, then let regular snapshots follow it.

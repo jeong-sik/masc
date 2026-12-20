@@ -13,7 +13,7 @@
 (test
  (name test_tool_usage)
  (modules test_tool_usage)
- (libraries masc_tui_core masc_tui_keymap masc_tui_protocol masc_tui_store alcotest))
+ (libraries masc_tui_core masc_tui_keymap masc_tui_protocol masc_tui_store yojson alcotest))
 
 (test
  (name test_store)

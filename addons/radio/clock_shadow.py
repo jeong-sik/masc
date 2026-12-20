@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
 
 from clock_decider import Decider, Unanswered
+from clock_log import crosses_timed_minute
 from clock_model import Action, Deadline, Refusal, Request, World
 from clock_state import QUEUE_LOOKAHEAD, playing, taken, world
 from programme_music import MusicKind
@@ -48,6 +49,9 @@ def _model(answer: Action | Refusal | Unanswered) -> str | dict[str, str]:
     return answer.value
 
 
+type Choice = tuple[Action, Action | Refusal | Unanswered, dict[str, object] | None]
+
+
 class ClockShadow:
     """Three calls per channel tick: `between` at its start, `before` at the decision point, `after` at its end.
 
@@ -61,7 +65,7 @@ class ClockShadow:
         self.path = state_dir / LOG_NAME
         self._file: TextIO | None = None
         # The last line written per channel: a pair of choices or an error.
-        self._last: dict[str, str] = {}
+        self._last: dict[str, Choice | str] = {}
         self._after: dict[str, str | None] = {}
         # Each channel's segment on air and its end when this shadow first saw it.
         # Only `AirEngine._music_exit` moves a playing segment's end earlier.
@@ -79,12 +83,12 @@ class ClockShadow:
         key = f"error:{step}:{type(exc).__name__}"
         if self._last.get(channel) == key:
             return
-        self._last[channel] = key
         LOG.warning("Clock shadow could not %s on %s (%s)", step, channel, type(exc).__name__)
         try:
             self._write({"at": now, "channel": channel, "state_error": type(exc).__name__, "step": step})
+            self._last[channel] = key
         except OSError:
-            pass
+            self._last.pop(channel, None)
 
     def _see(self, channel: str, segment: dict | None) -> None:
         if segment is not None and self._first_end.get(channel, ("", None))[0] != segment["id"]:
@@ -140,9 +144,7 @@ class ClockShadow:
             if asked is None:
                 return
             python = taken(air, asked.before, current, now, asked.queued)
-            line: dict[str, object] = {"at": now, "channel": channel, "served": asked.served,
-                                       "world": asked.world.as_json(), "bound": asked.bound.value,
-                                       "python": python.value}
+            line: dict[str, object] = {"served": asked.served, "bound": asked.bound.value, "python": python.value}
             if current is not None and python not in (Action.CONTINUE, Action.STOP, Action.SILENCE):
                 play = air.store.station_play(current["id"])
                 line["started"] = {"id": current["id"], "kind": current["kind"], "title": current["title"],
@@ -151,26 +153,27 @@ class ClockShadow:
                 line["cut"] = asked.before["id"]
             if asked.asked_ahead:
                 line["asked_ahead"] = True
-            evidence = json.dumps({**{name: value for name, value in line.items() if name != "at"},
-                                   "world": {**asked.world.as_json(), "left": None}}, sort_keys=True)
         except Exception as exc:  # noqa: BLE001
             self._error(now, channel, "record", exc)
             return
-        task = asyncio.create_task(self._record(channel, asked.answer, python, line, evidence, now))
+        task = asyncio.create_task(self._record(channel, asked, python, line, now))
         self._records.add(task)
         task.add_done_callback(self._records.discard)
 
-    async def _record(self, channel: str, answer: asyncio.Task[Action | Refusal | Unanswered],
-                      python: Action, line: dict[str, object], evidence: str, now: float) -> None:
+    async def _record(self, channel: str, asked: Asked, python: Action, line: dict[str, object], now: float) -> None:
         try:
-            model = _model(await answer)
-            # The same choice is written once per run. A difference is written again whenever
-            # what explains it may change: anything but the time and the seconds left.
-            key = json.dumps([python.value, model, None if model == python.value else evidence])
+            model = await asked.answer
+            # Retain the countdown only where a change can alter §6.1's verdict.
+            evidence = None
+            if model is not python:
+                state = asked.world.as_json()
+                del state["left"]
+                evidence = {**line, "world": state, "crosses": crosses_timed_minute(asked.world, asked.bound, python)}
+            key = (python, model, evidence)
             if self._last.get(channel) == key:
                 return
+            self._write({**line, "at": now, "channel": channel, "world": asked.world.as_json(), "model": _model(model)})
             self._last[channel] = key
-            self._write({**line, "model": model})
         except Exception as exc:  # noqa: BLE001
             self._error(now, channel, "record", exc)
 

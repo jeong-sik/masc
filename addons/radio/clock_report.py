@@ -29,8 +29,8 @@ from types import MappingProxyType
 from typing import assert_never
 
 from clock_decider import Unanswered
-from clock_log import Between, Fault, Line, Pair, Unreadable, read
-from clock_model import Action, Air, Deadline, Head, Panel, Refusal, Slot
+from clock_log import Between, Fault, Line, Pair, Unreadable, crosses_timed_minute, read
+from clock_model import Action, Air, Head, Panel, Refusal, Slot
 from programme_music import MusicKind
 
 # The station's labels in `station_plays.category` that §6.1 names. Notices are
@@ -90,9 +90,7 @@ def explains(row: Row, pair: Pair, model: Action) -> bool:
                     and ((m is Action.TIMED and due) or m in (FILLS | HOLDS) - {Action.SONG}))
         case Row.FREE_TIMED_MINUTE:
             unpaid = m is Action.TIMED and due and w.occurrence is not None and not w.occurrence.paid
-            length = w.song if p is Action.SONG else w.part if p is Action.READ else None
-            crosses = (pair.bound is Deadline.TIMED_MINUTE and length is not None and length > w.left
-                       and m in (FILLS | HOLDS) - {p})
+            crosses = crosses_timed_minute(w, pair.bound, p) and m in (FILLS | HOLDS) - {p}
             return (unpaid and p is not Action.TIMED) or crosses
         case Row.RESERVE_DEFERRED:
             # Deferring with a notice instead is the first row.

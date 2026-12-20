@@ -1,6 +1,7 @@
 """Stage 1 of RFC #60381: the clock records the model's choice beside its own and airs as before."""
 
 import asyncio
+from dataclasses import replace
 import json
 from pathlib import Path
 import sys
@@ -12,9 +13,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from air import AirEngine
 from clock_decider import Decider
-from clock_model import Action, Request, names_line
+from clock_log import read
+from clock_model import Action, Deadline, Request, names_line
+from clock_report import Row, report
 from clock_shadow import LOG_NAME, ClockShadow
-from clock_state import taken
+from clock_state import taken, world
 from models import ControlCommand, LiveConfig, SegmentKind, TrackSource
 from store import RadioStore
 
@@ -72,6 +75,34 @@ class ClockShadowTests(unittest.IsolatedAsyncioTestCase):
             await self.air.tick()
         self.assertEqual([(row["python"], row["model"]) for row in (await self.lines())],
                          [("queue", "queue"), ("continue", "queue")])
+
+    async def test_countdown_is_recorded_only_when_it_changes_a_difference(self):
+        shadow = self.air.shadow
+        station = self.air.config.station
+        channel = next(ch for ch in station.channels if ch.id == "main")
+        reading = world(self.air, channel, station, self.now, None, None)
+        with (patch.object(shadow.decider, "ask", return_value=Action.REPORT),
+              patch("clock_shadow.taken", return_value=Action.SONG)):
+            for left in (199, 198, 200, 201):
+                state = replace(reading.world, left=left, song=200, report=30)
+                tick = replace(reading, world=state, bound=Deadline.TIMED_MINUTE, asked_ahead=False)
+                with patch("clock_shadow.world", return_value=tick):
+                    shadow.before(self.air, channel, station, self.now, None)
+                    shadow.after(self.air, channel.id, self.now)
+                await shadow.settled()
+                self.now += 1
+        result = report(read(shadow.path))
+        self.assertEqual(result.rows[Row.FREE_TIMED_MINUTE], (1,))
+        self.assertEqual([pair.world.left for pair in result.unexplained], [200])
+
+    async def test_failed_write_leaves_the_same_fault_recordable(self):
+        shadow = self.air.shadow
+        with patch("clock_shadow.world", side_effect=KeyError("state")):
+            with patch.object(shadow, "_write", side_effect=OSError("no space")):
+                await self.air.tick()
+            self.now += 1
+            await self.air.tick()
+        self.assertEqual([row.get("state_error") for row in await self.lines()], ["KeyError"])
 
     async def test_a_tool_cut_between_ticks_is_recorded_and_the_stop_holds_the_channel(self):
         await self.air.speak(actor="host-a", channel="main", text="이 말은 끝까지 못 갑니다.", consent=True)

@@ -140,6 +140,16 @@ let unchanged_metadata () =
     (restore true = {message with metadata=[inline;left;native;right]});
   Alcotest.(check bool) "policy clears just the inline carrier" true
     (restore false = {message with metadata=[left;native;right]});
+  let next = ref 0 in
+  let keep _ = incr next; !next = 3 in
+  let last = ok (Message_replay.filter_without_inline ~keep checked) in
+  let phases = Replay.metadata [group (Message Commentary) 0; group (Message Null) 1] in
+  Alcotest.(check bool) "the last equal text belongs to the later phase" true
+    (last = {message with content=[Text "a"]; metadata=[left;phases;right]});
+  let empty = ok (Message_replay.filter_without_inline ~keep:(fun _ -> false) checked) in
+  let empty_phases = Replay.metadata [group (Message Commentary) 0; group (Message Null) 0] in
+  Alcotest.(check bool) "empty phases survive removing every block" true
+    (empty.content = [] && empty.metadata = [left;empty_phases;right]);
   rejected "original evidence cannot be checked against edited blocks"
     (Message_replay.check {message with content=[Text "edited"]})
 

@@ -161,12 +161,23 @@ let validate_and_classify messages =
   loop 0 [] messages
 ;;
 
-let content_has_reasoning content =
-  List.exists (function
-    | Thinking _ | ReasoningDetails _ | RedactedThinking _ -> true
-    | Text _ | ToolUse _ | ToolReference _ | ToolResult _ | Image _ | Document _ | Audio _ -> false)
-    content
+let reasoning_kind = function
+  | Thinking _ -> Some Thinking_block
+  | ReasoningDetails _ -> Some Reasoning_details_block
+  | RedactedThinking _ -> Some Redacted_thinking_block
+  | Text _ | ToolUse _ | ToolReference _ | ToolResult _ | Image _ | Document _ | Audio _ -> None
 ;;
+
+let is_generic_reasoning block =
+  match reasoning_kind block with
+  | Some (Thinking_block | Reasoning_details_block) -> true
+  | Some Redacted_thinking_block | None -> false
+;;
+
+let is_reasoning block = Option.is_some (reasoning_kind block)
+let content_has_reasoning content = List.exists is_reasoning content
+let keep_non_reasoning block = not (is_reasoning block)
+let keep_non_generic block = not (is_generic_reasoning block)
 
 type source_change_policy =
   | Reject_incompatible
@@ -264,75 +275,18 @@ let content_has_tool_use content =
     content
 ;;
 
-let filter_content keep content =
-  let retained = List.mapi (fun index block -> index, block) content
-    |> List.filter (fun (_, block) -> keep block) in
-  List.map snd retained, List.map fst retained
-;;
-
-let without_reasoning content =
-  filter_content
-    (function
-      | Thinking _ | ReasoningDetails _ | RedactedThinking _ -> false
-      | Text _ | ToolUse _ | ToolReference _ | ToolResult _ | Image _ | Document _ | Audio _ -> true)
-    content
-;;
-
-let content_has_generic_reasoning content =
-  List.exists (function
-    | Thinking _ | ReasoningDetails _ -> true
-    | Text _
-    | RedactedThinking _
-    | ToolUse _
-    | ToolReference _ | ToolResult _
-    | Image _
-    | Document _
-    | Audio _ -> false)
-    content
-;;
-
-let without_generic_reasoning content =
-  filter_content
-    (function
-      | Thinking _ | ReasoningDetails _ -> false
-      | Text _
-      | RedactedThinking _
-      | ToolUse _
-      | ToolReference _ | ToolResult _
-      | Image _
-      | Document _
-      | Audio _ -> true)
-    content
-;;
-
-let unsupported_reasoning_block ~reasoning_block_supported content =
-  let rec loop block_index = function
-    | [] -> None
-    | (Thinking _ as block) :: _ when not (reasoning_block_supported block) ->
-      Some (block_index, Thinking_block)
-    | (ReasoningDetails _ as block) :: _ when not (reasoning_block_supported block) ->
-      Some (block_index, Reasoning_details_block)
-    | (RedactedThinking _ as block) :: _ when not (reasoning_block_supported block) ->
-      Some (block_index, Redacted_thinking_block)
-    | ( Text _
-      | Thinking _
-      | ReasoningDetails _
-      | RedactedThinking _
-      | ToolUse _
-      | ToolReference _ | ToolResult _
-      | Image _
-      | Document _
-      | Audio _ )
-      :: rest -> loop (block_index + 1) rest
-  in
-  loop 0 content
-;;
+let without_reasoning content = Message_replay.filter_blocks ~keep:keep_non_reasoning content
 
 let validate_supported_reasoning ~reasoning_block_supported ~message_index content =
-  match unsupported_reasoning_block ~reasoning_block_supported content with
-  | None -> Ok content
-  | Some (block_index, block_kind) ->
-    Error (Unsupported_reasoning_block { message_index; block_index; block_kind })
+  let rec loop block_index = function
+    | [] -> Ok ()
+    | block :: rest ->
+      (match reasoning_kind block with
+       | Some block_kind when not (reasoning_block_supported block) ->
+         Error (Unsupported_reasoning_block { message_index; block_index; block_kind })
+       | Some _ | None -> loop (block_index + 1) rest)
+  in
+  loop 0 content
 ;;
 
 let find_latest_user_message_index classified_messages =
@@ -433,6 +387,56 @@ let validate_replay_continuity_for_provider_config
       check [] classified)
 ;;
 
+let retain_checked ~keep_inline replay =
+  Ok (Message_replay.unchanged ~keep_inline replay,
+      keep_inline && Option.is_some replay.inline, None)
+;;
+
+let filter_checked {index = message_index; replay; _} keep reason =
+  match Message_replay.filter_without_inline ~keep replay with
+  | Error detail -> Error (Invalid_response_replay {message_index; detail})
+  | Ok message ->
+    let drop = match reason with
+      | None -> None
+      | Some reason -> Some {message_index; reason}
+    in
+    Ok (message, false, drop)
+;;
+
+(* The replay decision owns both the blocks and their wire carriers. Only
+   replay can preserve the scalar. A filtered message may still carry empty
+   native phases. Validate representability after applying the selection. *)
+let project_checked ~reasoning_block_supported ~replay_policy ~decision
+    ({index = message_index; replay; _} as row) =
+  let module Laws = Reasoning_replay_decision.Laws in
+  let original = replay.message in
+  let keep_inline = match decision with
+    | Laws.Replay_reasoning -> true
+    | Laws.Strip_opaque_text | Laws.Drop_by_policy | Laws.Drop_incompatible _
+    | Laws.Drop_missing_source | Laws.Drop_invalid_source -> false
+  in
+  if not (content_has_reasoning original.content) then retain_checked ~keep_inline replay
+  else match original.role, decision with
+    | (System | User | Tool), _ -> filter_checked row keep_non_reasoning (Some Reasoning_on_non_assistant)
+    | Assistant, Laws.Drop_incompatible source ->
+      filter_checked row keep_non_reasoning (Some (Incompatible_reasoning_source source))
+    | Assistant, Laws.Drop_missing_source -> filter_checked row keep_non_reasoning (Some Missing_reasoning_source)
+    | Assistant, Laws.Drop_by_policy ->
+      filter_checked row keep_non_reasoning (Some (Replay_policy_excluded replay_policy))
+    | Assistant, Laws.Drop_invalid_source -> filter_checked row keep_non_reasoning None
+    | Assistant, (Laws.Strip_opaque_text | Laws.Replay_reasoning) ->
+      let selected =
+        if keep_inline || not (List.exists is_generic_reasoning original.content) then retain_checked ~keep_inline replay
+        else filter_checked row keep_non_generic (Some (Replay_policy_excluded replay_policy))
+      in
+      match selected with
+      | Error _ as error -> error
+      | Ok (message, _, _) ->
+        (match validate_supported_reasoning ~reasoning_block_supported ~message_index message.content with
+         | Error _ as error -> error
+         | Ok () -> selected)
+;;
+
 let project
       (type source)
       ?(control_lowering = Message_origin_lowering.Preserve_positions)
@@ -475,9 +479,8 @@ let project
           ; reasoning_replay_drops = List.rev replay_drops
           ; removed_empty_assistant_indices = List.rev removed_empty
           }
-      | { index = message_index; replay; source = source_classification } :: rest ->
+      | ({ index = message_index; replay; source = source_classification } as row) :: rest ->
         let message = replay.message in
-        let has_reasoning = content_has_reasoning message.content in
         (* Continuity across a source change is a declared decision, not an
            incidental hash comparison: the target dialect's typed
            [rotation_policy] says which differences a stored artifact may
@@ -491,83 +494,13 @@ let project
             (Reasoning_replay_decision.stored_source
                ~rotation_policy ~target:reasoning_target source_classification)
         in
-        let content_result =
-          match message.role, has_reasoning with
-          | _, false -> Ok (None, None)
-          | Assistant, true ->
-            (match decision with
-             | Reasoning_replay_decision.Laws.Drop_incompatible source ->
-               Ok
-                 ( Some (without_reasoning message.content)
-                 , Some { message_index; reason = Incompatible_reasoning_source source }
-                 )
-             | Reasoning_replay_decision.Laws.Drop_missing_source ->
-               Ok
-                 ( Some (without_reasoning message.content)
-                 , Some { message_index; reason = Missing_reasoning_source } )
-             | Reasoning_replay_decision.Laws.Strip_opaque_text ->
-               let content, retained_indices = without_generic_reasoning message.content in
-               Result.map
-                 (fun content ->
-                    let replay_drop =
-                      if content_has_generic_reasoning message.content
-                      then
-                        Some
-                          { message_index; reason = Replay_policy_excluded replay_policy }
-                      else None
-                    in
-                    Some (content, retained_indices), replay_drop)
-                 (validate_supported_reasoning
-                    ~reasoning_block_supported
-                    ~message_index
-                    content)
-             | Reasoning_replay_decision.Laws.Replay_reasoning ->
-               Result.map
-                 (fun _ -> None, None)
-                 (validate_supported_reasoning
-                    ~reasoning_block_supported
-                    ~message_index
-                    message.content)
-             | Reasoning_replay_decision.Laws.Drop_by_policy ->
-               Ok
-                 ( Some (without_reasoning message.content)
-                 , Some { message_index; reason = Replay_policy_excluded replay_policy } )
-             | Reasoning_replay_decision.Laws.Drop_invalid_source ->
-               Ok (Some (without_reasoning message.content), None))
-          | (System | User | Tool), true ->
-            Ok
-              ( Some (without_reasoning message.content)
-              , Some { message_index; reason = Reasoning_on_non_assistant } )
-        in
-        (match content_result with
+        (match project_checked ~reasoning_block_supported ~replay_policy ~decision row with
          | Error _ as error -> error
-         | Ok (selection, replay_drop) ->
-           let keep_inline = match decision with
-             | Reasoning_replay_decision.Laws.Replay_reasoning -> true
-             | Reasoning_replay_decision.Laws.Strip_opaque_text
-             | Reasoning_replay_decision.Laws.Drop_by_policy
-             | Reasoning_replay_decision.Laws.Drop_incompatible _
-             | Reasoning_replay_decision.Laws.Drop_missing_source
-             | Reasoning_replay_decision.Laws.Drop_invalid_source -> false
-           in
-           let projected_message =
-             match selection with
-             | None -> Ok (Message_replay.unchanged ~keep_inline replay)
-             | Some (content, retained_indices) ->
-               Result.map (fun metadata ->
-                 let metadata = if keep_inline then metadata
-                   else Inline_content_replay.remove_metadata metadata in
-                 {message with content; metadata})
-                 (Response_replay.retain_metadata ~original_content:message.content
-                    ~content ~retained_indices message.metadata)
-           in
-           (match projected_message with
-           | Error detail -> Error (Invalid_response_replay {message_index; detail})
-           | Ok message ->
+         | Ok (message, has_inline, replay_drop) ->
            let projected, sources, removed_empty =
               (* A retained, validated scalar carrier is wire payload even when
                  its canonical text/reasoning is blank and there is no tool. *)
-              match message.role, (assistant_has_payload message.content || (keep_inline && Option.is_some replay.inline)) with
+              match message.role, (assistant_has_payload message.content || has_inline) with
              | Assistant, false -> projected, sources, message_index :: removed_empty
              | (System | User | Tool), _ | Assistant, true ->
                message :: projected, message_index :: sources, removed_empty
@@ -577,7 +510,7 @@ let project
              | Some drop -> drop :: replay_drops
              | None -> replay_drops
            in
-            loop projected sources replay_drops removed_empty rest))
+           loop projected sources replay_drops removed_empty rest)
     in
     loop [] [] [] [] classified_messages
 ;;

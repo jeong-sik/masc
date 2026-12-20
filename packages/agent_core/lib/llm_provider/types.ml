@@ -1359,6 +1359,30 @@ module Message_replay = struct
     | Some replay -> {message with metadata = Response_replay.replace_metadata metadata replay}
     | None -> if Option.is_none inline then message else {message with metadata}
   ;;
+
+  let filter_blocks ~keep content =
+    let rec loop index blocks indices = function
+      | [] -> List.rev blocks, List.rev indices
+      | block :: rest ->
+        if keep block then loop (index + 1) (block :: blocks) (index :: indices) rest
+        else loop (index + 1) blocks indices rest
+    in
+    loop 0 [] [] content
+  ;;
+
+  let filter_without_inline ~keep {message; inline; groups} =
+    let metadata = match inline with
+      | None -> message.metadata
+      | Some _ -> Inline_content_replay.remove_metadata message.metadata
+    in
+    match groups with
+    | None -> Ok {message with content = List.filter keep message.content; metadata}
+    | Some groups ->
+      let content, retained_indices = filter_blocks ~keep message.content in
+      Result.map (fun groups ->
+        {message with content; metadata = Response_replay.replace_metadata metadata groups})
+        (Response_replay.retain_validated ~content ~retained_indices groups)
+  ;;
 end
 
 type reported_model =

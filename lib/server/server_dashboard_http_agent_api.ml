@@ -278,42 +278,37 @@ let tool_metrics_generation = Atomic.make 0
 let _tool_metrics_sub =
   Tool_metrics.subscribe_written (fun () -> ignore (Atomic.fetch_and_add tool_metrics_generation 1))
 
+module Tool_inventory = Tool_dispatch.Snapshot
+
 type cached_tool_metrics_http = {
   generation : int;
-  registered_count : int;
+  inventory : Tool_inventory.t;
   etag : string;
   encoded : Http_response_payload.prepared;
 }
 
-let tool_metrics_http_cache_mu = Stdlib.Mutex.create ()
-let tool_metrics_http_cache : cached_tool_metrics_http option ref = ref None
+let tool_metrics_http_cache : cached_tool_metrics_http option Atomic.t = Atomic.make None
 
 let tool_metrics_http_entry () =
   let generation = Atomic.get tool_metrics_generation in
-  let registered_count = Tool_dispatch.registered_count () in
-  match
-    Stdlib.Mutex.protect tool_metrics_http_cache_mu (fun () ->
-      match !tool_metrics_http_cache with
-      | Some entry
-        when entry.generation = generation && entry.registered_count = registered_count ->
-        Some entry
-      | Some _ | None -> None)
-  with
-  | Some entry -> entry
-  | None ->
+  let inventory = Tool_inventory.current () in
+  let prior = Atomic.get tool_metrics_http_cache in
+  match prior with
+  | Some entry when entry.generation = generation && Tool_inventory.same entry.inventory inventory ->
+      entry
+  | Some _ | None ->
     let json =
-      Tool_unified.summary_report
+      Tool_unified.summary_report ~inventory
         ~public_names:Keeper_tool_descriptor_resolution.public_names_for_internal
         ()
     in
     let raw = Yojson.Safe.to_string json in
     let etag = Http.Response.weak_etag_value raw in
     let encoded = Http_response_payload.prepare raw in
-    let entry = { generation; registered_count; etag; encoded } in
-    Stdlib.Mutex.protect tool_metrics_http_cache_mu (fun () ->
-      if Atomic.get tool_metrics_generation = generation
-         && Tool_dispatch.registered_count () = registered_count
-      then tool_metrics_http_cache := Some entry);
+    let entry = { generation; inventory; etag; encoded } in
+    if Atomic.get tool_metrics_generation = generation
+       && Tool_inventory.same (Tool_inventory.current ()) inventory
+    then ignore (Atomic.compare_and_set tool_metrics_http_cache prior (Some entry));
     entry
 
 let add_agent_api_routes router =

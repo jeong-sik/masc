@@ -66,6 +66,22 @@ let () =
         ] );
       ( "summary_report",
         [
+          test_case "report uses the selected catalog through a visibility change" `Quick (fun () ->
+              let name = List.find (fun name -> Tool_catalog.is_visible name)
+                  (Masc.Config.all_tool_names ()) in
+              let original = Tool_catalog.metadata name in
+              let set = Tool_catalog.For_testing.register_metadata name in
+              let visible inventory =
+                let open Yojson.Safe.Util in
+                Tool_unified.summary_report ~inventory ()
+                |> member "catalog_usage" |> member "visible_total" |> to_int in
+              let selected = Tool_dispatch.Snapshot.current () in
+              let before = visible selected in
+              Fun.protect ~finally:(fun () -> set original) (fun () ->
+                set { original with visibility = Hidden };
+                check int "selected publication" before (visible selected);
+                check int "new publication" (before - 1)
+                  (visible (Tool_dispatch.Snapshot.current ()))));
           test_case "usage distinguishes current catalog from retained outside names" `Quick (fun () ->
               Tool_metrics.clear ();
               Fun.protect ~finally:Tool_metrics.clear (fun () ->

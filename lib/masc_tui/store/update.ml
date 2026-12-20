@@ -1013,30 +1013,6 @@ let reserve_work_reads ~now (m : Model.t) flat_cmds =
       let work = List.fold_left reserve m.work flat_cmds in
       if work == m.work then m else { m with work }
 
-(* The Keepers Work·Sandbox tab and the Infra Sandboxes tab each name one Keeper. *)
-let reserve_sandbox_view_reads ~now (m : Model.t) flat_cmds =
-  match flat_cmds with
-  | [] -> m
-  | _ :: _ ->
-      let workspace_keeper =
-        if Nav.equal_workspace m.nav.workspace Nav.Keepers
-           && Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_work_sandbox then
-          Option.map (fun (k : Wire_fleet.keeper_summary) -> k.name)
-            (Fleet_store.selected_keeper_summary m.fleet)
-        else if Nav.equal_workspace m.nav.workspace Nav.Infra
-                && Nav.equal_infra_tab m.infra.active_tab Nav.Infra_sandboxes then
-          Model.selected_sandbox_keeper m
-        else None
-      in
-      let reserve infra = function
-        | Some keeper when List.mem
-            (Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_keeper_sandbox { keeper } }) flat_cmds ->
-            Infra_store.request_keeper_sandbox ~keeper ~now infra
-        | Some _ | None -> infra
-      in
-      let infra = reserve m.infra workspace_keeper in
-      if infra == m.infra then m else { m with infra }
-
 let reserve_workspace_file_read ~now (m : Model.t) flat_cmds =
   match flat_cmds with
   | [] -> m
@@ -1170,6 +1146,11 @@ let reserve_first_reads ~now (m : Model.t) flat_cmds =
                        chat_histories =
                          Fleet_store.String_map.add keeper history
                            m.fleet.chat_histories } })
+         | Cmd.Get_keeper_sandbox { keeper } ->
+             (* Refresh can invalidate the selection before this pass.
+                The authorized command still owns the response. *)
+             let infra = Infra_store.request_keeper_sandbox ~keeper ~now m.infra in
+             if infra == m.infra then m else { m with infra }
          | Cmd.Get_repository_activity { repo_id } ->
              let infra = Infra_store.reserve_repo_activity ~read ~repo_id m.infra in
              if infra == m.infra then m else { m with infra }
@@ -1359,7 +1340,6 @@ let step_unguarded ~now (m : Model.t) msg =
     | [] -> next
     | _ ->
         next
-        |> (fun s -> reserve_sandbox_view_reads ~now s flat_final)
         |> (fun s -> reserve_work_reads ~now s flat_final)
         |> (fun s -> reserve_workspace_file_read ~now s flat_final)
         |> (fun s -> reserve_lsp_question_read ~now s flat_final)

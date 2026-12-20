@@ -10743,9 +10743,20 @@ let test_sandbox_navigation_waits_for_exact_keeper () =
   in
   Alcotest.(check (list string)) "a named denial blocks automatic retries"
     [] (named_reads (View_fetches.fetches_for_current_view denied));
-  let _, forced = Update.execute_action ~now:t2 denied Keymap.Refresh in
+  let refreshing, forced = Update.step ~now:t2 denied (Msg.Key_event (char_key "r")) in
   Alcotest.(check (list string)) "explicit refresh includes the visible declaration"
     ["alpha"] (named_reads forced);
+  Alcotest.(check bool) "the admitted read is pending even after the row is invalidated"
+    true (Option.is_some (Infra_store.keeper_sandbox_read_for ~keeper:"alpha" refreshing.infra).pending);
+  let restored, asks = reply ~now:t2 refreshing [ "alpha" ] in
+  Alcotest.(check (list string)) "a restored fleet waits for the already admitted read"
+    [] (named_reads asks);
+  let _, asks = settle restored (Msg.Reply_keeper_sandbox
+    { keeper = "alpha";
+      result = Ok (Wire_infra.Keeper_sandbox_not_found { keeper = "alpha"; message = "old" }) })
+  in
+  Alcotest.(check (list string)) "a stale absence cannot close the refreshed read"
+    ["alpha"] (named_reads asks);
   let waiting, reads = reply ~now:t0 (target base) [ "beta" ] in
   assert_waiting waiting reads;
   let warm, _ = reply ~now:t0 base [ "beta" ] in

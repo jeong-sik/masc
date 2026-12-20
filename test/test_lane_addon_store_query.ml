@@ -38,7 +38,15 @@ let check_bound max_bytes output =
 let binding ~seq max_bytes = `Assoc ["observation_seq", `Int seq;
   "package", `Assoc ["resources", `Assoc ["max_reply_bytes", `Int max_bytes]]]
 let record root seq = Filename.concat root (Printf.sprintf "observations/%s/%020d.json" (Store.digest instance_id) seq)
-let write path text = let channel = open_out_bin path in
+let write path text =
+  let rec mkdir_p dir =
+    if dir = "" || dir = Filename.dirname dir then ()
+    else if not (Sys.file_exists dir) then (
+      mkdir_p (Filename.dirname dir);
+      try Unix.mkdir dir 0o700 with Unix.Unix_error (Unix.EEXIST, _, _) -> ())
+  in
+  mkdir_p (Filename.dirname path);
+  let channel = open_out_bin path in
   Fun.protect ~finally:(fun () -> close_out channel) (fun () -> output_string channel text)
 
 let bounded_history () = with_store (fun _root store ->

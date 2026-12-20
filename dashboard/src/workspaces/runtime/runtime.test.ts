@@ -4409,6 +4409,7 @@ describe('workspaces/runtime', () => {
     launch.click()
     await vi.waitFor(() => expect(attachBodies).toHaveLength(3))
     expect(launch.disabled).toBe(true)
+    expect((await bindingInput()).disabled).toBe(true)
 
     ;(await button('미리보기', 1)).click()
     await vi.waitFor(() => expect(container.textContent).toContain('Alternate curator (container)'))
@@ -4421,6 +4422,7 @@ describe('workspaces/runtime', () => {
     expect(matchingRows[0]?.parentElement?.textContent).not.toContain('No such image')
     expect(matchingRows[1]?.parentElement?.textContent).toContain('No such image')
     const otherBinding = '{"sources": [], "language": "en"}'
+    expect((await bindingInput()).disabled).toBe(false)
     await write(await bindingInput(), otherBinding)
 
     const readsBeforeAttachment = addonsReads
@@ -4444,6 +4446,19 @@ describe('workspaces/runtime', () => {
     await vi.waitFor(() => expect(container.textContent).toContain('선택한 패키지와 미리보기가 다릅니다'))
     expect(container.querySelector('[data-testid="addon-attach-binding"]')).toBeNull()
     expect(attachBodies).toHaveLength(3)
+
+    delayedPreview = null
+    delayedAttachment = new Promise(resolve => { finishAttachment = resolve })
+    ;(await button('미리보기')).click()
+    ;(await button('등록 없이 실행')).click()
+    await vi.waitFor(() => expect(attachBodies).toHaveLength(4))
+    const history = container.querySelectorAll<HTMLButtonElement>('.la-views button')[2]!
+    history.focus()
+    await act(async () => { fireEvent.click(history) })
+    finishAttachment(jsonResponse({ instance_id: 'i-finished' }))
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="addon-attach-binding"]')).toBeNull())
+    expect(history.getAttribute('aria-pressed')).toBe('true')
+    expect(document.activeElement).toBe(history)
   })
 
   it('lists a package whose pinned image the engine cannot confirm apart from installed packages with its reason before any preview, and keeps Attach off for it (#57273)', async () => {

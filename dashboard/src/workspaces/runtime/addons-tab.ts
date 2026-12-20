@@ -216,6 +216,11 @@ function matchesRackModule(module: RackModule, query: string): boolean {
   ])
 }
 
+function showPackagePanel(heading: HTMLHeadingElement | null) {
+  heading?.focus({ preventScroll: true })
+  heading?.scrollIntoView?.({ block: 'start' })
+}
+
 function filterRack(rack: Rack, query: string): Rack {
   const trimmed = query.trim()
   if (trimmed === '') return rack
@@ -292,14 +297,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const catalogHeading = useRef<HTMLHeadingElement>(null)
   const previewHeading = useRef<HTMLHeadingElement>(null)
   const creating = createDraft !== null
-  useEffect(() => {
-    const heading = creating ? formHeading.current : preview ? previewHeading.current : catalog ? catalogHeading.current : null
-    heading?.focus({ preventScroll: true })
-    heading?.scrollIntoView?.({ block: 'start' })
-  }, [creating, preview, catalog])
+  useEffect(() => { if (creating) showPackagePanel(formHeading.current) }, [creating])
+  useEffect(() => { if (preview) showPackagePanel(previewHeading.current) }, [preview])
+  useEffect(() => { if (catalog) showPackagePanel(catalogHeading.current) }, [catalog])
   const [attachRunId, setAttachRunId] = useState('default')
   const attachingRef = useRef<symbol | null>(null)
-  const [attaching, setAttaching] = useState(false)
+  const [attaching, setAttaching] = useState<PackagePreview | null>(null)
   const launchContext = useRef(0)
   // `showPast` is derived on every render: a user toggle is an override that
   // lasts only while the same installation address stays open. The address
@@ -420,7 +423,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     verifiedPreview.current = null
     setPreviewPending(false)
     attachingRef.current = null
-    setAttaching(false)
+    setAttaching(null)
     setAskDrafts({})
     setSendingAsks(new Set())
     setBanner(null)
@@ -807,7 +810,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     const context = launchContext.current
     const controller = previewAbortRef.current
     attachingRef.current = token
-    setAttaching(true)
+    setAttaching(target)
     try {
       const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/attach', {
         manifest_path: manifestPath,
@@ -831,6 +834,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
           setCreatedSelectSourcePath(null)
           setAttachedSelectId(newInstanceId)
         }
+      }
+      if (verifiedPreview.current === target) {
         verifiedPreview.current = null
         setPreview(null)
       }
@@ -839,7 +844,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     } finally {
       if (attachingRef.current === token) {
         attachingRef.current = null
-        if (mountedRef.current) setAttaching(false)
+        if (mountedRef.current) setAttaching(null)
       }
     }
   }
@@ -1777,6 +1782,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                         rows=${4}
                         className="mono"
                         data-testid="addon-attach-binding"
+                        disabled=${attaching === preview}
                         value=${bindingText}
                         onInput=${(e: SyntheticEvent) => setBindingText((e.target as HTMLTextAreaElement).value)}
                         style=${{ padding: 'var(--sp-2)', fontSize: 'var(--fs-11)', background: 'var(--bg-0)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)' }}
@@ -1794,6 +1800,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                       <input
                         type="text"
                         value=${attachRunId}
+                        disabled=${attaching === preview}
                         onInput=${(e: SyntheticEvent) => setAttachRunId((e.target as HTMLInputElement).value)}
                         aria-label="바로 실행할 그룹" placeholder="default"
                         style=${{ flex: 1, minWidth: 0, padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
@@ -1821,7 +1828,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                       <button
                         type="button"
                         className="btn-primary"
-                        disabled=${attaching || preview.execution.imageIssue !== null}
+                        disabled=${attaching !== null || preview.execution.imageIssue !== null}
                         title=${preview.execution.imageIssue === null ? undefined : '실행 이미지를 확인할 수 없습니다'}
                         onClick=${() => void handleAttach(preview)}
                       >

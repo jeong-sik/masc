@@ -17,7 +17,7 @@
     - Comparing a stored source with the target ([rotation_admits]), which
       gives [Source_compatible] or [Source_incompatible] here.
     - Classifying source metadata ([Absent], [Invalid], [Duplicate]).
-    - Finding the latest caller query, which gives the message's [position].
+    - Finding the latest caller query and comparing canonical coordinates.
     - The caller's own exclusion ([preserve_thinking = Some false]) and
       reasoning blocks the target wire cannot carry.
     - How a provider treats a request: DeepSeek's thinking-mode docs say a
@@ -49,6 +49,35 @@ Inductive position :=
 | Closed_prior
 | Open_exchange
 | Unbounded.
+
+(** Keep the caller coordinate optional. An omitted history prefix is not
+    evidence of a turn boundary. The host compares its own index type,
+    without conversion to an extracted unary natural. *)
+Section Coordinate.
+  Context {Index : Type}.
+  Variable earlier : Index -> Index -> bool.
+
+  Definition position_at (index : Index) (latest : option Index) : position :=
+    match latest with
+    | None => Unbounded
+    | Some caller => if earlier caller index then Open_exchange else Closed_prior
+    end.
+
+  Theorem unbounded_iff index latest :
+    position_at index latest = Unbounded <-> latest = None.
+  Proof.
+    destruct latest as [caller|]; cbn; [destruct (earlier caller index)|];
+      split; congruence.
+  Qed.
+
+  Theorem open_exchange_iff index caller :
+    position_at index (Some caller) = Open_exchange <-> earlier caller index = true.
+  Proof. cbn. destruct (earlier caller index); split; congruence. Qed.
+
+  Theorem closed_prior_iff index caller :
+    position_at index (Some caller) = Closed_prior <-> earlier caller index = false.
+  Proof. cbn. destruct (earlier caller index); split; congruence. Qed.
+End Coordinate.
 
 (** The stored source of an assistant message that carries reasoning.
     [Source_invalid] covers a malformed and a duplicated source stamp. An

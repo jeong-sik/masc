@@ -34,10 +34,8 @@ let effective_policy ~request_tools_gate ~tools_present replay_policy =
 ;;
 
 let position ~message_index ~latest_user_message_index : Laws.position =
-  match latest_user_message_index with
-  | None -> Laws.Unbounded
-  | Some user_message_index ->
-    if message_index > user_message_index then Laws.Open_exchange else Laws.Closed_prior
+  Laws.position_at (fun (caller : int) index -> caller < index)
+    message_index latest_user_message_index
 ;;
 
 let stored_source ~rotation_policy ~target

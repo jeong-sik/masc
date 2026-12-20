@@ -5,6 +5,8 @@ let negb = function
 | true -> false
 | false -> true
 
+
+
 type replay_policy =
 | No_replay
 | All_assistant_messages
@@ -20,6 +22,13 @@ type position =
 | Closed_prior
 | Open_exchange
 | Unbounded
+
+(** val position_at :
+    ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 option -> position **)
+
+let position_at earlier index = function
+| Some caller -> if earlier caller index then Open_exchange else Closed_prior
+| None -> Unbounded
 
 type 'a stored_source =
 | Source_absent

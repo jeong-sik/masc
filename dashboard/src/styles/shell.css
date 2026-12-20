@@ -407,18 +407,20 @@
   color: var(--ok-fg);
 }
 
+/* A count on a nav item is a chip (design-system chip-* tokens) in the warn tone. */
 .ap-subtab-badge {
-  min-width: 18px;
+  min-width: var(--chip-h);
   text-align: center;
-  padding: 0 var(--sp-1);
-  border-radius: var(--radius-pill);
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border-radius: var(--chip-radius);
   background: var(--warn-soft);
-  border: 1px solid var(--warn-border);
   color: var(--warn-fg);
-  font-family: var(--font-mono);
-  font-size: var(--fs-10);
-  font-weight: 600;
-  line-height: 1.4;
+  font-family: var(--chip-font-family);
+  font-size: var(--chip-font-size);
+  font-weight: var(--chip-font-weight);
+  line-height: var(--chip-h);
+  white-space: nowrap;
 }
 
 /* Global Time-Window Pill */
@@ -734,7 +736,7 @@
 }
 
 .ap-fast-strip--ask .ap-fast-pill {
-  border-color: var(--brass-border);
+  background: var(--brass-soft);
   color: var(--brass-1);
 }
 
@@ -784,14 +786,17 @@
 }
 
 .ap-fast-pill {
-  padding: 0 var(--sp-2);
-  border-radius: var(--radius-xs);
-  background: var(--bg-1);
-  border: 1px solid var(--warn-border);
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border-radius: var(--chip-radius);
+  background: var(--warn-soft);
   color: var(--warn-fg);
-  font-family: var(--font-mono);
-  font-size: var(--fs-10);
-  font-weight: 700;
+  font-family: var(--chip-font-family);
+  font-size: var(--chip-font-size);
+  font-weight: var(--chip-font-weight);
+  line-height: var(--chip-h);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
   flex: none;
 }
 
@@ -1074,23 +1079,41 @@
 }
 
 .ap-rail-badge {
-  min-width: 18px;
+  min-width: var(--chip-h);
   text-align: center;
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border-radius: var(--chip-radius);
+  background: var(--warn-soft);
+  color: var(--warn-fg);
+  font-family: var(--chip-font-family);
+  font-size: var(--chip-font-size);
+  font-weight: var(--chip-font-weight);
+  line-height: var(--chip-h);
+  white-space: nowrap;
+}
+
+/* A count over a nav icon (the collapsed rail, the phone tab bar) is not a chip: on the 40px
+   collapsed rail a 22px chip covers the whole 16px icon. It stays a small mark on the icon's
+   top-right corner, and its fill is opaque so the corner under it does not show through now
+   that it has no border. */
+.ap-rail-count,
+.ap-mobile-count {
+  position: absolute;
+  min-width: 18px;
   padding: 0 var(--sp-1);
   border-radius: var(--radius-pill);
-  background: var(--warn-soft);
-  border: 1px solid var(--warn-border);
+  background: linear-gradient(var(--warn-soft), var(--warn-soft)), var(--bg-1);
   color: var(--warn-fg);
   font-family: var(--font-mono);
   font-size: var(--fs-10);
   font-weight: 600;
+  text-align: center;
 }
 
-.ap-rail[data-expanded="false"] .ap-rail-badge {
-  position: absolute;
+.ap-rail-count {
   top: var(--sp-1);
   right: var(--sp-1);
-  padding: 0 var(--sp-1);
 }
 
 .ap-rail-kbd {
@@ -1365,19 +1388,9 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
   font-weight: 600;
 }
 
-.ap-mobile-badge {
-  position: absolute;
+.ap-mobile-count {
   top: var(--sp-1);
   right: var(--sp-2);
-  min-width: 18px;
-  text-align: center;
-  padding: 0 var(--sp-1);
-  border-radius: var(--radius-pill);
-  background: var(--warn-soft);
-  border: 1px solid var(--warn-border);
-  color: var(--warn-fg);
-  font-family: var(--font-mono);
-  font-size: var(--fs-10);
 }
 
 .ap-sheet-backdrop {
@@ -2103,47 +2116,29 @@ body:has(.ap-shell[data-mobile="true"]) :where(.pulse-pill-button) {
 }
 
 .ap-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 0 var(--sp-2);
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--line-2);
-  background: var(--bg-3);
-  color: var(--fg-2);
-  font-family: var(--font-mono);
-  font-size: var(--fs-10);
-  font-weight: 600;
+  display: inline-block;
+  vertical-align: middle;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  height: var(--chip-h);
+  padding: 0 var(--chip-pad-x);
+  border-radius: var(--chip-radius);
+  background: var(--chip-bg);
+  color: var(--chip-fg);
+  font-family: var(--chip-font-family);
+  font-size: var(--chip-font-size);
+  font-weight: var(--chip-font-weight);
+  line-height: var(--chip-h);
+  white-space: nowrap;
 }
 
-.ap-badge--ok {
-  border-color: var(--ok-border);
-  background: var(--ok-soft);
-  color: var(--ok-fg);
-}
-
-.ap-badge--warn {
-  border-color: var(--warn-border);
-  background: var(--warn-soft);
-  color: var(--warn-fg);
-}
-
-.ap-badge--err {
-  border-color: var(--err-border);
-  background: var(--err-soft);
-  color: var(--err-fg);
-}
-
-.ap-badge--brass {
-  border-color: var(--brass-border);
-  background: var(--brass-soft);
-  color: var(--brass-1);
-}
-
-.ap-badge--muted {
-  border-color: var(--line-1);
-  background: var(--bg-2);
-  color: var(--fg-3);
-}
+.ap-badge--ok { background: var(--ok-soft); color: var(--ok-fg); }
+.ap-badge--warn { background: var(--warn-soft); color: var(--warn-fg); }
+.ap-badge--err { background: var(--err-soft); color: var(--err-fg); }
+.ap-badge--brass { background: var(--brass-soft); color: var(--brass-1); }
+.ap-badge--muted { color: var(--fg-3); }
 
 .ap-secret-box {
   display: flex;

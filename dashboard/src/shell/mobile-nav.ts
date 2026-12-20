@@ -190,7 +190,7 @@ export function MobileNav(): ReactElement {
             <${ShellIcon} name=${id as ShellIconName} size=${18} />
             <span>${def.shortLabel}</span>
             ${badge !== null && html`
-              <span className="ap-mobile-badge tnum" aria-hidden="true" title=${workBadgeLabel}>${badge}</span>
+              <span className="ap-mobile-count tnum" aria-hidden="true" title=${workBadgeLabel}>${badge}</span>
             `}
           </a>
         `
@@ -205,7 +205,7 @@ export function MobileNav(): ReactElement {
       >
         <${ShellIcon} name="more" size=${18} />
         <span>More</span>
-        ${unreadInc > 0 && html`<span className="ap-mobile-badge tnum" aria-hidden="true">${unreadInc}</span>`}
+        ${unreadInc > 0 && html`<span className="ap-mobile-count tnum" aria-hidden="true">${unreadInc}</span>`}
       </button>
     </nav>
   `

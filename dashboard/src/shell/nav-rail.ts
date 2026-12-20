@@ -97,7 +97,7 @@ function renderNavItem(
       `}
       ${!locked && badge !== null && html`
         <span
-          className="ap-rail-badge tnum"
+          className=${expanded ? 'ap-rail-badge tnum' : 'ap-rail-count tnum'}
           aria-label=${badgeLabel ?? undefined}
           title=${badgeLabel ?? undefined}
         >${badge}</span>

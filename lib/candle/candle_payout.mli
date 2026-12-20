@@ -125,9 +125,10 @@ val held_window_of : waiting -> Candle_event.t list -> held_window option
 val released_of : waiting -> Candle_event.t list -> bool
 (** Whether an operator release row closed this payout's held window. *)
 
-val candidate_observations_of :
-  waiting -> Candle_event.t list -> ((string * Candle_event.task_lookup) list * observation_provenance) option
-(** Task observations in an existing [Candidates] row. *)
+val candidate_row :
+  waiting -> Candle_event.t list -> (Candle_event.candidate_observation * observation_provenance) option
+(** The first row for this Goal, request and verifier run, including both
+    its Task observations and its decisions. The row kind supplies the fence. *)
 
 val classify_keepers :
   is_keeper:(string -> bool) option
@@ -144,9 +145,6 @@ val classify_fragments :
   -> (string * Candle_event.task_lookup) list
 (** Preserve the Keeper classification for every identifiable partial row,
     without turning conflicting rows into a definite Task assignee. *)
-
-val candidates_of : waiting -> Candle_event.t list -> candidates option
-(** What the [Candidates] row written for the payout's request and verifier run decided. *)
 
 val validate_durable_candidates : waiting -> Candle_event.t list -> (unit, string) result
 (** Validate the durable [Snapshot] and [Candidates] invariants for [waiting]

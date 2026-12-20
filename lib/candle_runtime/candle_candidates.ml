@@ -72,12 +72,6 @@ let unattributed_row ~at (waiting : Candle_payout.waiting) reason =
   }
 ;;
 
-let no_candidate_keepers (decided : Candle_payout.candidates) =
-  match decided.candidate_keepers with
-  | [] -> true
-  | _ :: _ -> false
-;;
-
 (* A crash between the two rows leaves [Candidates] without its [Unattributed].
    The next pass finds the payout still waiting and writes the missing row. *)
 let close_without_keepers ~now ~base_path waiting =
@@ -115,7 +109,7 @@ let write_candidates ~released ~fenced ~sources ~keeper_snapshot ~now ~base_path
     | Candle_payout.Unfenced_nonterminal _ -> false) issues in
   let still_needed events =
     Candle_payout.current_pass_of waiting events = Ok pass
-    && Option.is_none (Candle_payout.candidates_of waiting events)
+    && Option.is_none (Candle_payout.candidate_row waiting events)
     && Option.is_none (Candle_payout.held_window_of waiting events) in
   if durable_issue && released then (
     (* The release gave this payout one fresh read. The fresh read
@@ -151,10 +145,11 @@ let write_candidates ~released ~fenced ~sources ~keeper_snapshot ~now ~base_path
         ~confirmed_at:waiting.confirmed_at ~is_keeper tasks
       |> Result.map_error (fun issues -> String.concat "; " (List.map Candle_payout.window_issue_to_string issues)) in
     let* at = Candle_stamp.at ~now in
+    let unattributed = decided.candidate_keepers = [] in
     let rows = candidates_row ~fenced ~at waiting tasks decided
-      :: (if no_candidate_keepers decided then [ unattributed_row ~at waiting Candle_event.No_candidates ] else []) in
+      :: (if unattributed then [ unattributed_row ~at waiting Candle_event.No_candidates ] else []) in
     let* written = append_when_still_open ~base_path waiting ~still_needed rows in
-    Ok (match written, no_candidate_keepers decided with
+    Ok (match written, unattributed with
       | Written, true -> Wrote_unattributed { goal_id = waiting.goal_id }
       | Written, false -> Wrote_candidates { goal_id = waiting.goal_id }
       | Not_written, (true | false) -> Superseded { goal_id = waiting.goal_id }))
@@ -170,23 +165,18 @@ let prepare ~sources ~now ~config events (waiting : Candle_payout.waiting) =
     (match Candle_payout.held_window_of waiting events with
      | Some held -> Ok (Held_window {goal_id=waiting.goal_id; issues=issues held.tasks; recorded=false})
      | None ->
-       (match Candle_payout.candidate_observations_of waiting events,
-              Candle_payout.candidates_of waiting events with
-        | Some (tasks, provenance), Some _
-          when Candle_payout.observation_issues ~provenance
-                 ~goal_created_at:pass.goal_created_at ~confirmed_at:waiting.confirmed_at tasks <> [] ->
-          Ok (Held_window {goal_id=waiting.goal_id;
-            issues=Candle_payout.observation_issues ~provenance
-              ~goal_created_at:pass.goal_created_at ~confirmed_at:waiting.confirmed_at tasks;
-            recorded=false})
-        | Some _, Some decided when no_candidate_keepers decided ->
-          close_without_keepers ~now ~base_path waiting
-        | Some _, Some _ -> Ok (Already_prepared { goal_id = waiting.goal_id })
-        | None, None when pass.linked_task_ids = [] ->
+       (match Candle_payout.candidate_row waiting events with
+        | Some (row, provenance) ->
+          (match Candle_payout.observation_issues ~provenance
+                   ~goal_created_at:pass.goal_created_at ~confirmed_at:waiting.confirmed_at row.tasks with
+           | _ :: _ as issues -> Ok (Held_window {goal_id=waiting.goal_id; issues; recorded=false})
+           | [] when row.candidate_keepers = [] -> close_without_keepers ~now ~base_path waiting
+           | [] -> Ok (Already_prepared { goal_id = waiting.goal_id }))
+        | None when pass.linked_task_ids = [] ->
           write_candidates ~released:(Candle_payout.released_of waiting events)
             ~fenced:false ~sources ~keeper_snapshot:(Ok (fun _ -> false))
             ~now ~base_path waiting pass
-        | None, None ->
+        | None ->
           (* Directory enumeration does not belong inside the backlog fence.
              An unavailable registry remains unknown if the Task read shows a
              boundary; an ordinary candidate set still requires a snapshot. *)
@@ -202,8 +192,7 @@ let prepare ~sources ~now ~config events (waiting : Candle_payout.waiting) =
            | Workspace_utils_ops.Lock_contended -> Error "Task backlog is busy; candidate preparation will retry"
            | Lock_unavailable detail -> Error ("Task backlog lock unavailable: " ^ detail)
            | Lock_acquired (Error refusal) -> Error (Workspace_utils_ops.lease_commit_refusal_to_string refusal)
-           | Lock_acquired (Ok outcome) -> outcome)
-        | None, Some _ | Some _, None -> Error "candidate observation is incomplete"))
+           | Lock_acquired (Ok outcome) -> outcome)))
 ;;
 
 let report = function

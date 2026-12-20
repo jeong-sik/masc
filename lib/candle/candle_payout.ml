@@ -177,39 +177,19 @@ let current_pass_of waiting events =
   | Matching_snapshot pass -> Ok pass
 ;;
 
-let candidates_of (waiting : waiting) events =
-  List.find_map
-    (fun (event : Candle_event.t) ->
-       match event.body with
-       | (Candle_event.Candidates c | Candle_event.Candidates_fenced c)
-         when String.equal c.goal_id waiting.goal_id
-              && String.equal c.request_id waiting.request_id
-              && String.equal c.verification_run_id waiting.verification_run_id ->
-         Some
-           { candidate_task_ids = c.candidate_task_ids; candidate_keepers = c.candidate_keepers;
-             candidate_task_keepers = c.candidate_task_keepers }
-       | Candle_event.Candidates _ | Candle_event.Candidates_fenced _
-       | Candle_event.Candidate_window_held _ | Candle_event.Candidate_window_released _
-       | Candle_event.Snapshot _
-       | Candle_event.Payout_owed _
-       | Candle_event.Unattributed _ | Candle_event.Paid _ | Candle_event.Half_life_set _ | Candle_event.Equipped _ | Candle_event.Purchased _ | Candle_event.Granted _ | Candle_event.Gifted _ | Candle_event.Gifted_item _ | Candle_event.Payout_failed _ -> None)
-    events
-;;
-
 type observation_provenance = Unfenced | Backlog_fenced
 
-let candidate_observations_of (waiting : waiting) events =
+let candidate_row (waiting : waiting) events =
+  let matching (row : Candle_event.candidate_observation) provenance =
+    if String.equal row.goal_id waiting.goal_id
+       && String.equal row.request_id waiting.request_id
+       && String.equal row.verification_run_id waiting.verification_run_id
+    then Some (row, provenance)
+    else None in
   List.find_map (fun (event : Candle_event.t) -> match event.body with
-    | Candle_event.Candidates c
-      when String.equal c.goal_id waiting.goal_id
-           && String.equal c.request_id waiting.request_id
-           && String.equal c.verification_run_id waiting.verification_run_id -> Some (c.tasks, Unfenced)
-    | Candle_event.Candidates_fenced c
-      when String.equal c.goal_id waiting.goal_id
-           && String.equal c.request_id waiting.request_id
-           && String.equal c.verification_run_id waiting.verification_run_id -> Some (c.tasks, Backlog_fenced)
-    | Candle_event.Candidates _ | Candle_event.Candidates_fenced _ | Candle_event.Candidate_window_held _
-    | Candle_event.Candidate_window_released _
+    | Candle_event.Candidates row -> matching row Unfenced
+    | Candle_event.Candidates_fenced row -> matching row Backlog_fenced
+    | Candle_event.Candidate_window_held _ | Candle_event.Candidate_window_released _
     | Candle_event.Snapshot _ | Candle_event.Payout_owed _ | Candle_event.Unattributed _
     | Candle_event.Paid _ | Candle_event.Half_life_set _ | Candle_event.Equipped _
     | Candle_event.Purchased _ | Candle_event.Granted _ | Candle_event.Gifted _
@@ -373,20 +353,11 @@ let validate_durable_candidates_internal ~rules (waiting : waiting) events =
       (match pass_of waiting events with
        | Some pass -> Ok pass
        | None -> Error "settlement requires the confirmed Snapshot") in
-  let matches goal_id request_id verification_run_id =
-    goal_id = waiting.goal_id && request_id = waiting.request_id
-    && verification_run_id = waiting.verification_run_id in
-  let candidates = List.find_map (fun (event : Candle_event.t) -> match event.body with
-    | Candle_event.Candidates c when matches c.goal_id c.request_id c.verification_run_id ->
-      Some (c.tasks, c.candidate_task_ids, c.candidate_keepers, c.candidate_task_keepers, Unfenced)
-    | Candle_event.Candidates_fenced c when matches c.goal_id c.request_id c.verification_run_id ->
-      Some (c.tasks, c.candidate_task_ids, c.candidate_keepers, c.candidate_task_keepers, Backlog_fenced)
-    | Candle_event.Candidates _ | Candle_event.Candidates_fenced _ | Candle_event.Candidate_window_held _
-    | Candle_event.Candidate_window_released _
-    | Candle_event.Snapshot _ | Candle_event.Payout_owed _
-    | Candle_event.Unattributed _ | Candle_event.Paid _ | Candle_event.Half_life_set _ | Candle_event.Equipped _ | Candle_event.Purchased _ | Candle_event.Granted _ | Candle_event.Gifted _ | Candle_event.Gifted_item _ | Candle_event.Payout_failed _ -> None) events in
-  let* tasks, ids, keepers, task_keepers, provenance = match candidates with
-    | None -> Error "settlement requires durable Candidates" | Some c -> Ok c in
+  let* row, provenance = match candidate_row waiting events with
+    | None -> Error "settlement requires durable Candidates"
+    | Some observation -> Ok observation in
+  let tasks = row.tasks and ids = row.candidate_task_ids in
+  let keepers = row.candidate_keepers and task_keepers = row.candidate_task_keepers in
   let* () =
     let observed_ids = List.map fst tasks in
     if List.length observed_ids <> List.length (List.sort_uniq String.compare observed_ids)
@@ -521,7 +492,7 @@ let validate_hold (waiting : waiting) events ~passed_at ~confirmed_at tasks task
   let* () =
     if released_of waiting events
     then Error "released payout window cannot be held again"
-    else if Option.is_some (held_window_of waiting events) || Option.is_some (candidates_of waiting events)
+    else if Option.is_some (held_window_of waiting events) || Option.is_some (candidate_row waiting events)
     then Error "candidate observation is already durable"
     else Ok () in
   let ids = List.map fst tasks in

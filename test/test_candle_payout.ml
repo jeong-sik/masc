@@ -42,18 +42,20 @@ let owed ?(goal_id = "goal-1") ?(request_id = "req-1") ?(verification_run_id = "
   }
 ;;
 
-let candidates_row ?(goal_id = "goal-1") ?(request_id = "req-1") ?(verification_run_id = "run-1") ?(keepers = [ "keeper-a" ]) () : E.t =
+let candidates_row ?(goal_id = "goal-1") ?(request_id = "req-1") ?(verification_run_id = "run-1")
+    ?(keepers = [ "keeper-a" ]) ?(fenced = false) () : E.t =
+  let row : E.candidate_observation =
+    { goal_id
+    ; request_id
+    ; verification_run_id
+    ; tasks = []
+    ; candidate_task_ids = [ "task-1" ]
+    ; candidate_keepers = keepers
+    ; candidate_task_keepers = ["task-1", List.nth_opt keepers 0]
+    }
+  in
   { at = at "2026-09-29T05:10:00Z"
-  ; body =
-      E.Candidates
-        { goal_id
-        ; request_id
-        ; verification_run_id
-        ; tasks = []
-        ; candidate_task_ids = [ "task-1" ]
-        ; candidate_keepers = keepers
-        ; candidate_task_keepers = ["task-1", List.nth_opt keepers 0]
-        }
+  ; body = if fenced then E.Candidates_fenced row else E.Candidates row
   }
 ;;
 
@@ -257,15 +259,21 @@ let test_a_payout_finds_the_candidates_written_for_its_request () =
     ; candidates_row ~verification_run_id:"other-run" ~keepers:[ "orphan" ] ()
     ; candidates_row () ]
   in
-  (match Candle_payout.candidates_of (waiting_for ()) events with
-   | Some found ->
+  (match Candle_payout.candidate_row (waiting_for ()) events with
+   | Some (found, provenance) ->
+     Alcotest.(check bool) "unfenced observation" true (provenance = Candle_payout.Unfenced);
      Alcotest.(check (list string)) "keepers" [ "keeper-a" ] found.candidate_keepers;
      Alcotest.(check (list string)) "tasks" [ "task-1" ] found.candidate_task_ids
    | None -> Alcotest.fail "the Candidates row was not found");
+  let fenced = candidates_row ~fenced:true ~keepers:["first"] () in
+  (match Candle_payout.candidate_row (waiting_for ()) (fenced :: events) with
+   | Some (first, Backlog_fenced) ->
+     Alcotest.(check (list string)) "first row and its fence stay together" ["first"] first.candidate_keepers
+   | Some (_, Unfenced) | None -> Alcotest.fail "the first candidate row was not retained");
   Alcotest.(check bool)
     "none before they are written"
     true
-    (Option.is_none (Candle_payout.candidates_of (waiting_for ()) [ owed () ]))
+    (Option.is_none (Candle_payout.candidate_row (waiting_for ()) [ owed () ]))
 ;;
 
 let done_at time = E.Done { completed_at = at time }

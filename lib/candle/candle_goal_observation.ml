@@ -64,9 +64,10 @@ let payout_waiting events (waiting : Candle_payout.waiting) =
   | Some _ -> Held { identity; snapshot; origin = Stored;
       issues = (match stored_issues [] events with Some issues -> Complete_issues issues | None -> Issues_unavailable) }
   | None ->
-    (match Candle_payout.candidate_observations_of waiting events with
+    (match Candle_payout.candidate_row waiting events with
      | None -> Owed { identity; snapshot; stage = Candidates_unrecorded }
-     | Some (tasks, provenance) ->
+     | Some (row, provenance) ->
+       let tasks = row.tasks in
        let issues = match pass with
          | Some (pass : Candle_payout.pass) -> Complete_issues
              (Candle_payout.observation_issues ~provenance ~goal_created_at:pass.goal_created_at

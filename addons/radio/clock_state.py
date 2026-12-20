@@ -23,9 +23,6 @@ if TYPE_CHECKING:
     from air import AirEngine
     from models import ChannelConfig, StationConfig, ShowSlot
 
-# How far down the queue the state looks for an item `_next_air` would start.
-QUEUE_LOOKAHEAD = 100
-
 
 def elapsed(seg: dict, now: float) -> bool:
     """A segment whose end has passed is off the air, even before the tick finishes it."""
@@ -129,27 +126,26 @@ def _chime_follows(air: AirEngine, ch: ChannelConfig, ended: dict | None, host: 
             and air.store.get_segment(cue.segment_id(ended["id"])) is None)
 
 
-def _head(air: AirEngine, ch: ChannelConfig, st: StationConfig, key: str | None, host: str | None,
-          slot_start: int, slot_end: int, now: float) -> tuple[Head, Panel, float | None, bool]:
-    """The first item `_next_air` would start, and the panel answer window it waits in.
+def _candidate(air: AirEngine, ch: ChannelConfig, st: StationConfig, key: str | None, host: str | None,
+               slot_start: int, slot_end: int, now: float, seg: dict) -> tuple[Head, Panel, float | None, bool] | None:
+    """Whether this item blocks or starts playout. Return None to try the next item.
 
     A presenter's question asked of the panel in advance is not on air yet, so the
     panel stays `none` and the window is a deadline: the station fills what fits in
     it (RFC #60381 §3.5, §6.1). `waiting` is a question already on air.
     """
     until = slot_end if ch.shows else None
-    for seg in air.store.queued_segments(ch.id, limit=QUEUE_LOOKAHEAD):
-        window = None
-        if host and key and seg["thread_id"] and not seg["is_panel"]:
-            window = air._panel_window(ch, st, seg, host, key, now, slot_end).seconds or None
-            if window is not None and not air._answer_ready(seg, ch, key, now, now, slot_end):
-                return Head.NONE, Panel.NONE, window, True
-        if (air.head_cut(seg, ch, key, now, slot_end, slot_start) is not None
-                or air.scripts.start_refused(seg, now, until=until)):
-            continue
-        head = Head.CONTINUES if _continues(air, seg, now) else Head.READY
-        return head, Panel.ANSWER_READY if seg["is_panel"] else Panel.NONE, window, False
-    return Head.NONE, Panel.NONE, None, False
+    window = None
+    if host and key and seg["thread_id"] and not seg["is_panel"]:
+        window = air._panel_window(ch, st, seg, host, key, now, slot_end).seconds or None
+        if window is not None and not air._answer_ready(seg, ch, key, now, now, slot_end):
+            return Head.NONE, Panel.NONE, window, True
+    if (air.head_cut(seg, ch, key, now, slot_end, slot_start) is not None
+            or air.scripts.start_refused(seg, now, until=until)):
+        return None
+    head = Head.CONTINUES if _continues(air, seg, now) else Head.READY
+    return head, Panel.ANSWER_READY if seg["is_panel"] else Panel.NONE, window, False
+
 
 
 def _occurrence(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float) -> tuple[int, Occurrence | None]:
@@ -221,17 +217,9 @@ def _part(air: AirEngine, ch: ChannelConfig, st: StationConfig, show: ShowSlot |
     return math.ceil(cue.unit_seconds)
 
 
-def _opening(air: AirEngine, ch: ChannelConfig, show: ShowSlot | None, host: str | None,
-             listener: bool, slot_start: int, slot_end: int, key: str | None, now: float) -> int | None:
-    """The programme's opening music, offered only at an observed start and to a presenter's own first line.
-
-    Like `AirEngine._opening`, the queue is read from this programme's first item:
-    the clock cancels a previous programme's lines before it weighs the opening.
-    """
-    if show is None or show.format is not SlotFormat.HOSTED or host is None or key is None or listener:
-        return None
-    head = next((seg for seg in air.store.queued_segments(ch.id, limit=QUEUE_LOOKAHEAD)
-                 if air._belongs_to_programme(seg, ch, key, now)), None)
+def _opening(air: AirEngine, ch: ChannelConfig, show: ShowSlot, host: str, slot_start: int, slot_end: int,
+             now: float, head: dict | None) -> int | None:
+    """The programme's opening music on its own first line, even if a prior programme still has items."""
     if head is not None and (head["speaker"] != host or head["is_panel"] or not air._voice_ready(head)):
         return None
     cue = air.music.opening(ch, show, slot_start, slot_end, now, air._programme_tick_at.get(ch.id))
@@ -248,6 +236,8 @@ class Reading:
     asked_ahead: bool
     # The end that set `world.left`.
     bound: Deadline
+    queued: frozenset[str]
+    before: dict | None
 
 
 def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
@@ -268,7 +258,23 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
     cur = air.store.current_segment(ch.id)
     on_air = (playing(air, cur) if cur is not None and not elapsed(cur, now)
               else playing(air, kept) if kept is not None else Air.NOTHING)
-    head, panel, window, asked_ahead = _head(air, ch, st, key, host, slot_start, slot_end, now)
+    listener = _listener(air, ch, st, show, slot_start, now)
+    # The programme's first item can differ from the next playable one.
+    # Capture both from one cursor, retaining at most one item for each.
+    offer = ((show, host) if show is not None and show.format is SlotFormat.HOSTED
+             and host is not None and key is not None and not listener else None)
+    first = None
+    candidate = None
+    with air.store.observe_queue(ch.id) as (queued, segments):
+        for seg in segments:
+            if offer and first is None and air._belongs_to_programme(seg, ch, key, now):
+                first = seg
+            if candidate is None:
+                candidate = _candidate(air, ch, st, key, host, slot_start, slot_end, now, seg)
+            if candidate is not None and (not offer or first is not None):
+                break
+    opening = _opening(air, ch, *offer, slot_start, slot_end, now, first) if offer else None
+    head, panel, window, asked_ahead = candidate or (Head.NONE, Panel.NONE, None, False)
     if head is Head.NONE and _chime_follows(air, ch, ended, host, slot_start, slot_end, now):
         head = Head.CONTINUES
     if panel is Panel.NONE:
@@ -284,7 +290,6 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
     if window is not None:
         deadlines.append((now + window, Deadline.ANSWER_WINDOW))
     deadline, bound = min(deadlines, key=lambda end: end[0])
-    listener = _listener(air, ch, st, show, slot_start, now)
     served, occurrence = _occurrence(air, ch, st, now)
     return Reading(served, World(
         regime=_regime(air, ch, st, show, now),
@@ -296,7 +301,7 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
         panel=panel,
         air=on_air,
         left=max(0, math.floor(deadline - now)),
-        opening=_opening(air, ch, show, host, listener, slot_start, slot_end, key, now),
+        opening=opening,
         song=_song(air, ch, st, now),
         # The station has no edited news to fill with yet (RFC §6.1, last row).
         news=None,
@@ -305,4 +310,4 @@ def world(air: AirEngine, ch: ChannelConfig, st: StationConfig, now: float,
         # No [[ambience]] recordings yet (RFC §4). A later stage adds them.
         ambience=False,
         listener=listener,
-    ), asked_ahead, bound)
+    ), asked_ahead, bound, queued, cur or kept)

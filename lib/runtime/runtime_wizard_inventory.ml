@@ -53,6 +53,7 @@ type integration =
   ; enabled : bool option
   ; credential_kind : credential_kind option
   ; api_key_writable : bool
+  ; http_catalog_models_available : bool
   ; detail : (string * Yojson.Safe.t) list
   }
 
@@ -71,7 +72,7 @@ let configured_runtime_ids (config : Runtime_schema.config) provider_id =
 ;;
 
 let make_integration config ~id ~display_name ~protocol ~origin ~supported ~verification_supported
-    ~api_key_writable ?enabled ?credential_kind detail =
+    ~api_key_writable ~http_catalog_models_available ?enabled ?credential_kind detail =
   let configured = configured_runtime_ids config id in
   let setup_support =
     if not supported then Unsupported
@@ -87,6 +88,7 @@ let make_integration config ~id ~display_name ~protocol ~origin ~supported ~veri
   ; enabled
   ; credential_kind
   ; api_key_writable
+  ; http_catalog_models_available
   ; detail
   }
 ;;
@@ -102,6 +104,7 @@ let integration_to_json (row : integration) =
      ; "verification_support", `String (if row.verification_supported then "response_tool" else "unsupported")
      ; "account_availability_verified", `Bool false
      ; "api_key_writable", `Bool row.api_key_writable
+     ; "http_catalog_models_available", `Bool row.http_catalog_models_available
      ]
      @ (match row.credential_kind with
         | Some kind -> [ "credential_kind", `String (credential_kind_name kind) ]
@@ -115,6 +118,60 @@ let protocol_of_catalog_kind = function
   | OpenAI_compat | Glm -> Some "openai-compatible-http"
   | Ollama -> Some "ollama-http"
   | Gemini -> Some "gemini-http"
+;;
+
+let catalog_entry_task (entry : Catalog_binding.t) =
+  match entry.default_model with
+  | None ->
+    Option.bind entry.capabilities (fun capabilities ->
+      capabilities.Llm_provider.Capabilities.task)
+  | Some model_id ->
+    (match
+       Llm_provider.Capabilities.resolve_snapshot_request_policy
+         ~snapshot:entry.declarations
+         ~wire:entry.kind
+         ~provider_id:entry.id
+         ~model_id
+       |> Llm_provider.Capabilities.request_policy_capabilities
+     with
+     | None ->
+       Option.bind entry.capabilities (fun capabilities ->
+         capabilities.Llm_provider.Capabilities.task)
+     | Some capabilities -> capabilities.task)
+;;
+
+let catalog_api_key_http_binding provider_id =
+  match Catalog_binding.find provider_id with
+  | None -> None
+  | Some entry ->
+    if String.equal entry.id provider_id
+       && entry.requires_api_key
+       && Option.is_none (catalog_entry_task entry)
+       && Option.is_some (protocol_of_catalog_kind entry.kind)
+    then Some entry
+    else None
+;;
+
+let declared_provider_matches_catalog_http (provider : Runtime_schema.provider)
+    (binding : Catalog_binding.t) =
+  if (not provider.enabled) || not (Runtime_setup_credentials.accepts_api_key provider)
+  then false
+  else (
+    match Runtime_adapter.http_protocol_metadata provider with
+    | Error _ -> false
+    | Ok (configured_kind, configured_path) ->
+      let endpoint =
+        match provider.transport with
+        | Runtime_schema.Http url -> url
+        | Runtime_schema.Cli _ -> binding.base_url
+      in
+      let expected_path =
+        Runtime_adapter.normalize_http_request_path
+          ~kind:binding.kind
+          ~base_url:endpoint
+          ~request_path:binding.request_path
+      in
+      configured_kind = binding.kind && String.equal configured_path expected_path)
 ;;
 
 let credential_detail_fields ~include_credential_references = function
@@ -147,10 +204,16 @@ let integrations ~include_credential_references (config : Runtime_schema.config)
         | Cli command -> [ "command", `String command ]
       in
       let credential = credential_detail_fields ~include_credential_references provider.credentials in
+      let http_catalog_models_available =
+        match catalog_api_key_http_binding provider.id with
+        | Some binding -> declared_provider_matches_catalog_http provider binding
+        | None -> false
+      in
       make_integration config ~id:provider.id ~display_name:provider.display_name
         ~protocol:(Some provider.protocol) ~origin:Runtime_config ~supported
         ~verification_supported:true
         ~api_key_writable:(Runtime_setup_credentials.accepts_api_key provider)
+        ~http_catalog_models_available
         ~enabled:provider.enabled
         ~credential_kind:(credential_kind_of provider.credentials)
         (fields @ credential @ account_fields ~include_credential_references provider.account_home @ http_fields provider)) config.providers
@@ -163,20 +226,12 @@ let integrations ~include_credential_references (config : Runtime_schema.config)
     catalog |> List.filter_map (fun (entry : Catalog_binding.t) ->
       if declared entry.id then None else
       let protocol = protocol_of_catalog_kind entry.kind in
-      let task =
-        match entry.default_model with
-        | None -> Option.bind entry.capabilities (fun capabilities -> capabilities.Llm_provider.Capabilities.task)
-        | Some model_id ->
-          (match Llm_provider.Capabilities.resolve_snapshot_request_policy
-                   ~snapshot:entry.declarations ~wire:entry.kind ~provider_id:entry.id ~model_id
-                   |> Llm_provider.Capabilities.request_policy_capabilities with
-           | None -> Option.bind entry.capabilities (fun capabilities -> capabilities.Llm_provider.Capabilities.task)
-           | Some capabilities -> capabilities.task)
-      in
+      let task = catalog_entry_task entry in
       let supported = protocol <> None && task = None in
       Some (make_integration config ~id:entry.id ~display_name:entry.id ~protocol
         ~origin:Agent_core_catalog ~supported ~verification_supported:supported
         ~api_key_writable:false
+        ~http_catalog_models_available:(supported && entry.requires_api_key)
         (endpoint_fields entry.base_url
          @ [ "request_path", `String entry.request_path
            ; "requires_api_key", `Bool entry.requires_api_key
@@ -203,6 +258,7 @@ let integrations ~include_credential_references (config : Runtime_schema.config)
       Some (make_integration config ~id ~display_name ~protocol:(Some protocol)
         ~origin:Masc_integration ~supported ~verification_supported:supported
         ~api_key_writable:false
+        ~http_catalog_models_available:false
         (match command with None -> [] | Some command -> [ "command", `String command ])))
   in
   configured @ prototypes @ clients

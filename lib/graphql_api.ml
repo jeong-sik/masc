@@ -13609,6 +13609,16 @@ let setup_integration_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (r : Runtime_wizard_inventory.integration) ->
             r.api_key_writable)
+      ; Schema.field "httpCatalogModelsAvailable"
+          ~doc:
+            "Whether this row offers curated HTTP API-key catalog models: \
+             an undeclared API-key catalog HTTP provider, or an enabled \
+             declared HTTP provider whose wire kind and request path match \
+             its catalog binding."
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_wizard_inventory.integration) ->
+            r.http_catalog_models_available)
       ]
 
 let setup_account_read_typ =

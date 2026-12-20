@@ -27,6 +27,7 @@ let addition_status : Addition.error -> Httpun.Status.t = function
   | Addition.Provider_already_declared _
   | Addition.Provider_not_declared _
   | Addition.Provider_disabled _
+  | Addition.Provider_surface_mismatch _
   | Addition.Model_already_declared _
   | Addition.Binding_already_declared _ -> `Conflict
   | Addition.Catalog_unavailable _
@@ -185,9 +186,9 @@ let commit ~state ~actor ~addition ~on_committed request reqd =
     audit_failure message;
     Server_setup_account_addition.refuse ~status:`Bad_request ~request reqd message
   | Ok receipt ->
-    on_committed ();
     let observation = receipt.Runtime.observation in
     Eio.Cancel.protect (fun () ->
+      on_committed ();
       let skill_application = Server_skill_snapshot_runtime.apply_commit ~base_path receipt in
       Server_runtime_config_editor.audit_runtime_config_write
         state
@@ -212,12 +213,30 @@ let commit ~state ~actor ~addition ~on_committed request reqd =
 ;;
 
 let add state ~actor ~body request reqd =
+  let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
   let prepared =
     let* provider_id, secret, requested =
       parse_add_body body |> Result.map_error (fun message -> `Bad_request, message)
     in
     let* _display_name, catalog =
       Addition.catalog_models ~provider_id
+      |> Result.map_error (fun error -> addition_status error, Addition.error_message error)
+    in
+    let* config =
+      Setup_actions.config ~base_path
+      |> Result.map_error Server_setup_account_addition.setup_error
+    in
+    let* () =
+      if List.exists
+           (fun (provider : Runtime_schema.provider) -> String.equal provider.id provider_id)
+           config.providers
+      then
+        let error = Addition.Provider_already_declared provider_id in
+        Error (addition_status error, Addition.error_message error)
+      else Ok ()
+    in
+    let* () =
+      Addition.validate_selection ~provider_id ~catalog requested
       |> Result.map_error (fun error -> addition_status error, Addition.error_message error)
     in
     Ok (provider_id, secret, requested, catalog)

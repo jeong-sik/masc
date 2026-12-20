@@ -28,6 +28,7 @@ type error =
   | Provider_not_declared of string
   | Provider_disabled of string
   | Provider_not_http of string
+  | Provider_surface_mismatch of string
   | Model_already_declared of string
   | Binding_already_declared of string
 
@@ -63,6 +64,10 @@ let error_message = function
     Printf.sprintf "The provider %s is disabled in runtime.toml." id
   | Provider_not_http id ->
     Printf.sprintf "The provider %s is not an HTTP provider." id
+  | Provider_surface_mismatch id ->
+    Printf.sprintf
+      "The declared provider %s does not match the catalog wire kind or request surface."
+      id
   | Model_already_declared model_key ->
     Printf.sprintf
       "runtime.toml already declares the model table %s. Remove that table or pick another model."
@@ -124,32 +129,12 @@ let choice_of_catalog_kind :
 let lookup_api_key_binding provider_id =
   match Catalog_binding.find provider_id with
   | None -> Error (Unknown_provider provider_id)
-  | Some binding ->
-    if not (String.equal binding.id provider_id)
-    then Error (Unknown_provider provider_id)
-    else (
-      let task =
-        match binding.default_model with
-        | None ->
-          Option.bind binding.capabilities (fun capabilities ->
-            capabilities.Llm_provider.Capabilities.task)
-        | Some model_id ->
-          (match
-             Llm_provider.Capabilities.resolve_snapshot_request_policy
-               ~snapshot:binding.declarations
-               ~wire:binding.kind
-               ~provider_id:binding.id
-               ~model_id
-             |> Llm_provider.Capabilities.request_policy_capabilities
-           with
-           | None ->
-             Option.bind binding.capabilities (fun capabilities ->
-               capabilities.Llm_provider.Capabilities.task)
-           | Some capabilities -> capabilities.task)
-      in
-      if (not binding.requires_api_key) || Option.is_some task
-      then Error (Provider_takes_no_api_key provider_id)
-      else Ok binding)
+  | Some binding when not (String.equal binding.id provider_id) ->
+    Error (Unknown_provider provider_id)
+  | Some _ ->
+    (match Runtime_wizard_inventory.catalog_api_key_http_binding provider_id with
+     | Some binding -> Ok binding
+     | None -> Error (Provider_takes_no_api_key provider_id))
 ;;
 
 let decode_model_row = function
@@ -239,6 +224,7 @@ type mode =
 
 type t =
   { provider_id : string
+  ; binding : Catalog_binding.t
   ; mode : mode
   ; specs : Runtime_setup_spec.t list
   }
@@ -329,8 +315,7 @@ let build_spec ~binding ~provider_declared ~credential_path (model : model) =
        Invalid_selection (Runtime_setup_spec.error_message error))
 ;;
 
-let make_addition ~provider_id ~mode ~credential_path ~catalog requested =
-  let* binding = lookup_api_key_binding provider_id in
+let validate_requested_models ~catalog requested =
   let* () = distinct_models_with_slugs requested in
   let* models =
     all
@@ -347,16 +332,27 @@ let make_addition ~provider_id ~mode ~credential_path ~catalog requested =
   in
   match models with
   | [] -> Error No_models
-  | _ :: _ ->
-    let provider_declared =
-      match mode with
-      | New_provider -> false
-      | Additional_models -> true
-    in
-    let* specs =
-      all (List.map (build_spec ~binding ~provider_declared ~credential_path) models)
-    in
-    Ok { provider_id = binding.id; mode; specs }
+  | _ :: _ -> Ok models
+;;
+
+let validate_selection ~provider_id ~catalog requested =
+  let* _binding = lookup_api_key_binding provider_id in
+  let* _models = validate_requested_models ~catalog requested in
+  Ok ()
+;;
+
+let make_addition ~provider_id ~mode ~credential_path ~catalog requested =
+  let* binding = lookup_api_key_binding provider_id in
+  let* models = validate_requested_models ~catalog requested in
+  let provider_declared =
+    match mode with
+    | New_provider -> false
+    | Additional_models -> true
+  in
+  let* specs =
+    all (List.map (build_spec ~binding ~provider_declared ~credential_path) models)
+  in
+  Ok { provider_id = binding.id; binding; mode; specs }
 ;;
 
 let make_new_provider ~provider_id ~credential_path ~catalog requested =
@@ -443,15 +439,26 @@ let append t text =
        | Some provider when not provider.enabled -> Error (Provider_disabled t.provider_id)
        | Some provider when not (Runtime_setup_credentials.accepts_api_key provider) ->
          Error (Provider_not_http t.provider_id)
+       | Some provider
+         when not (Runtime_wizard_inventory.declared_provider_matches_catalog_http provider t.binding) ->
+         Error (Provider_surface_mismatch t.provider_id)
        | Some _ ->
-         let bound_api_names = declared_model_api_names config ~provider_id:t.provider_id in
+         let existing_binding_for_api_name api_name =
+           List.find_map
+             (fun (b : Runtime_schema.binding) ->
+               if not (String.equal b.provider_id t.provider_id)
+               then None
+               else (
+                 match Runtime_schema.model_of_id config b.model_id with
+                 | Some m when String.equal m.api_name api_name ->
+                   Some (Runtime_schema.binding_key b)
+                 | Some _ | None -> None))
+             config.bindings
+         in
          let existing_api_name =
            List.find_map
              (fun spec ->
-               let api_name = Runtime_setup_spec.model_id spec in
-               if List.mem api_name bound_api_names
-               then Some (t.provider_id ^ "." ^ api_name)
-               else None)
+               existing_binding_for_api_name (Runtime_setup_spec.model_id spec))
              t.specs
          in
          (match existing_api_name with

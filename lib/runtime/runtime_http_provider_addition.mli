@@ -27,6 +27,7 @@ type error =
   | Provider_not_declared of string
   | Provider_disabled of string
   | Provider_not_http of string
+  | Provider_surface_mismatch of string
   | Model_already_declared of string
   | Binding_already_declared of string
 
@@ -50,6 +51,11 @@ val declared_model_api_names : Runtime_schema.config -> provider_id:string -> st
 type t
 
 val provider_id : t -> string
+
+val validate_selection :
+  provider_id:string -> catalog:model list -> string list -> (unit, error) result
+(** Validate [provider_id] and the requested model IDs against [catalog]
+    before storing credentials or touching [runtime.toml]. *)
 
 val make_new_provider :
   provider_id:string ->

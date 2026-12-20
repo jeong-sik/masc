@@ -50,8 +50,20 @@ type integration =
   ; enabled : bool option
   ; credential_kind : credential_kind option
   ; api_key_writable : bool
+  ; http_catalog_models_available : bool
   ; detail : (string * Yojson.Safe.t) list
   }
+
+val catalog_api_key_http_binding :
+  string -> Agent_core.Provider_runtime_binding.t option
+(** The canonical [Agent_core] catalog binding for [provider_id] when it is an
+    HTTP API-key chat/tool provider (not an alias, not [auth = "none"], and no
+    non-chat task specialization). *)
+
+val declared_provider_matches_catalog_http :
+  Runtime_schema.provider -> Agent_core.Provider_runtime_binding.t -> bool
+(** Whether an enabled declared HTTP [provider] matches [binding]'s wire kind
+    and normalized request path. *)
 
 val integrations
   :  include_credential_references:bool

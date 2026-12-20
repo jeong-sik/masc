@@ -7934,6 +7934,7 @@ type SetupIntegration {
   credentialKind: SetupCredentialKind
   configuredRuntimeIds: [String!]!
   apiKeyWritable: Boolean!
+  httpCatalogModelsAvailable: Boolean!
 }
 
 enum SetupIntegrationOrigin {

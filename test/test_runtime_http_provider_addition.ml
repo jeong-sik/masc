@@ -140,10 +140,77 @@ let test_new_provider_and_additional_models () =
     | Ok addition -> addition
     | Error error -> Alcotest.fail (A.error_message error)
   in
-  match A.append repeated expanded_text with
-  | Error (A.Binding_already_declared "openai.gpt-4o") -> ()
-  | Error error -> Alcotest.failf "unexpected already-bound error: %s" (A.error_message error)
-  | Ok _ -> Alcotest.fail "already-bound model must be refused"
+  (match A.append repeated expanded_text with
+   | Error (A.Binding_already_declared "openai.openai-gpt-4o") -> ()
+   | Error error -> Alcotest.failf "unexpected already-bound error: %s" (A.error_message error)
+   | Ok _ -> Alcotest.fail "already-bound model must be refused");
+  let messages_openai =
+    {|[providers.openai]
+display-name = "OpenAI Messages Proxy"
+protocol = "messages-http"
+endpoint = "https://api.openai.com/v1"
+|}
+  in
+  (match A.append more messages_openai with
+   | Error (A.Provider_surface_mismatch "openai") -> ()
+   | Error error -> Alcotest.failf "unexpected mismatch error: %s" (A.error_message error)
+   | Ok _ -> Alcotest.fail "messages-http openai must be refused");
+  let responses_openai =
+    {|[providers.openai]
+display-name = "OpenAI Responses"
+protocol = "openai-compatible-http"
+endpoint = "https://api.openai.com/v1"
+request-path = "/responses"
+|}
+  in
+  match A.append more responses_openai with
+  | Error (A.Provider_surface_mismatch "openai") -> ()
+  | Error error -> Alcotest.failf "unexpected responses mismatch error: %s" (A.error_message error)
+  | Ok _ -> Alcotest.fail "responses request-path openai must be refused"
+;;
+
+let test_inventory_http_catalog_flag () =
+  let flag_of config id =
+    let rows = Runtime_wizard_inventory.integrations ~include_credential_references:false config in
+    match List.find_opt (fun (r : Runtime_wizard_inventory.integration) -> String.equal r.id id) rows with
+    | Some row -> row.http_catalog_models_available
+    | None -> Alcotest.failf "expected inventory row %s" id
+  in
+  let empty = parsed "" in
+  Alcotest.(check bool) "undeclared openai offers catalog models" true (flag_of empty "openai");
+  Alcotest.(check bool) "undeclared ollama_cloud offers catalog models" true (flag_of empty "ollama_cloud");
+  Alcotest.(check bool) "undeclared nous (auth=none) does not" false (flag_of empty "nous");
+  Alcotest.(check bool) "undeclared ollama (auth=none) does not" false (flag_of empty "ollama");
+  Alcotest.(check bool) "undeclared codex does not" false (flag_of empty "codex");
+  let matching =
+    parsed
+      {|[providers.openai]
+display-name = "OpenAI"
+protocol = "openai-compatible-http"
+endpoint = "https://api.openai.com/v1"
+|}
+  in
+  Alcotest.(check bool) "declared matching openai offers catalog models" true (flag_of matching "openai");
+  let disabled =
+    parsed
+      {|[providers.openai]
+display-name = "OpenAI"
+enabled = false
+protocol = "openai-compatible-http"
+endpoint = "https://api.openai.com/v1"
+|}
+  in
+  Alcotest.(check bool) "disabled openai does not" false (flag_of disabled "openai");
+  let mismatched =
+    parsed
+      {|[providers.openai]
+display-name = "OpenAI"
+protocol = "openai-compatible-http"
+endpoint = "https://api.openai.com/v1"
+request-path = "/responses"
+|}
+  in
+  Alcotest.(check bool) "mismatched request-path openai does not" false (flag_of mismatched "openai")
 ;;
 
 let test_slug_and_collision_checks () =
@@ -172,6 +239,18 @@ let test_slug_and_collision_checks () =
    | Error (A.Model_slug_collision ("foo/bar", "foo.bar")) -> ()
    | Error error -> Alcotest.failf "unexpected collision error: %s" (A.error_message error)
    | Ok _ -> Alcotest.fail "colliding slugs must be refused");
+  (match A.validate_selection ~provider_id:"openai" ~catalog [] with
+   | Error A.No_models -> ()
+   | Error error -> Alcotest.failf "unexpected empty validate error: %s" (A.error_message error)
+   | Ok () -> Alcotest.fail "empty validate_selection must be refused");
+  (match A.validate_selection ~provider_id:"openai" ~catalog [ "gpt-5.5"; "gpt-5.5" ] with
+   | Error (A.Repeated_model "gpt-5.5") -> ()
+   | Error error -> Alcotest.failf "unexpected duplicate validate error: %s" (A.error_message error)
+   | Ok () -> Alcotest.fail "duplicate validate_selection must be refused");
+  (match A.validate_selection ~provider_id:"openai" ~catalog [ "no-such-model" ] with
+   | Error (A.Unknown_model "no-such-model") -> ()
+   | Error error -> Alcotest.failf "unexpected unknown validate error: %s" (A.error_message error)
+   | Ok () -> Alcotest.fail "unknown validate_selection must be refused");
   match A.make_additional_models ~provider_id:"openai" ~catalog [] with
   | Error A.No_models -> ()
   | Error error -> Alcotest.failf "unexpected empty error: %s" (A.error_message error)
@@ -190,6 +269,10 @@ let () =
             "new provider and additional models round-trip through TOML"
             `Quick
             test_new_provider_and_additional_models
+        ; Alcotest.test_case
+            "inventory exposes http_catalog_models_available accurately"
+            `Quick
+            test_inventory_http_catalog_flag
         ; Alcotest.test_case
             "slug normalization and collision checks"
             `Quick

@@ -1776,6 +1776,7 @@ export function ToolsTab({ onInspect, route }: WorkspaceViewProps) {
           <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-2)', alignItems: 'center' }}>
             <input
               type="search"
+              data-shortcut-search="true"
               aria-label="도구 검색"
               placeholder="도구 이름 / 설명 검색…"
               value=${search}

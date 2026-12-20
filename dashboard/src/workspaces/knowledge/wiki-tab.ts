@@ -73,7 +73,29 @@ import {
   type WikiSource,
   type WorkspaceViewProps,
 } from './types'
-import { isImeComposing } from '../../lib/keyboard'
+import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
+
+const KBD_INTERACTIVE_ENTER_SELECTOR =
+  'button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"]'
+const KBD_NAV_CONTAINER_SELECTOR =
+  '[role="tablist"], [role="menu"], [role="listbox"], [role="radiogroup"], [role="dialog"], dialog[open], [aria-modal="true"]'
+
+function listNavDelta(event: KeyboardEvent): -1 | 1 | 'enter' | null {
+  if (event.defaultPrevented || isImeComposing(event)) return null
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return null
+  if (isEditableTarget(event.target)) return null
+  if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]')) {
+    return null
+  }
+  if (event.target instanceof Element && event.target.closest(KBD_NAV_CONTAINER_SELECTOR)) return null
+  if (event.code === 'KeyJ' || event.key === 'ArrowDown') return 1
+  if (event.code === 'KeyK' || event.key === 'ArrowUp') return -1
+  if (event.key === 'Enter') {
+    if (event.target instanceof Element && event.target.closest(KBD_INTERACTIVE_ENTER_SELECTOR)) return null
+    return 'enter'
+  }
+  return null
+}
 import { ErrorBoundary } from '../../components/common/error-boundary'
 import { WikiLintPanel, wikiTabLintQuery } from './wiki-lint-panel'
 import {
@@ -261,6 +283,12 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
 
   const selectedSlugRef = useRef(selectedSlug)
   selectedSlugRef.current = selectedSlug
+  const [kbdCursorIndex, setKbdCursorIndex] = useState<number | null>(null)
+  const kbdCursorRef = useRef<number | null>(null)
+  kbdCursorRef.current = kbdCursorIndex
+  const displayedPagesRef = useRef<readonly WikiPageListNode[]>([])
+  const filterBarRef = useRef<HTMLDivElement>(null)
+  const wikiListWrapRef = useRef<HTMLDivElement>(null)
   const creatingNewRef = useRef(creatingNew)
   creatingNewRef.current = creatingNew
   const draftsBySlugRef = useRef(draftsBySlug)
@@ -702,6 +730,58 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
   }
 
   submitSaveRef.current = () => submitSave()
+  displayedPagesRef.current = displayedPages
+
+  useLayoutEffect(() => {
+    if (leftView !== 'pages') return
+    const searchInput = filterBarRef.current?.querySelector<HTMLInputElement>('input[type="search"]')
+    searchInput?.setAttribute('data-shortcut-search', 'true')
+  }, [leftView])
+
+  useEffect(() => {
+    if (leftView !== 'pages' || searchActive || editing) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      const action = listNavDelta(event)
+      if (action === null) return
+      const items = displayedPagesRef.current
+      if (items.length === 0) return
+      const activeRowEl = document.activeElement instanceof Element
+        ? document.activeElement.closest('.vlist-row[data-index]')
+        : null
+      const activeIdx = activeRowEl && wikiListWrapRef.current?.contains(activeRowEl)
+        ? Number(activeRowEl.getAttribute('data-index'))
+        : Number.NaN
+      const selectedIdx = items.findIndex((page) => page.slug === selectedSlugRef.current)
+      const currentIdx = Number.isInteger(activeIdx) && activeIdx >= 0 && activeIdx < items.length
+        ? activeIdx
+        : kbdCursorRef.current !== null && kbdCursorRef.current >= 0 && kbdCursorRef.current < items.length
+          ? kbdCursorRef.current
+          : selectedIdx
+      if (action === 'enter') {
+        const targetIdx = currentIdx >= 0 ? currentIdx : 0
+        const page = items[targetIdx]
+        if (!page) return
+        event.preventDefault()
+        setKbdCursorIndex(targetIdx)
+        selectWikiTab(page.slug)
+        return
+      }
+      const nextIdx = currentIdx < 0
+        ? 0
+        : Math.max(0, Math.min(items.length - 1, currentIdx + action))
+      event.preventDefault()
+      setKbdCursorIndex(nextIdx)
+      const rowBtn = wikiListWrapRef.current?.querySelector<HTMLButtonElement>(
+        `.vlist-row[data-index="${nextIdx}"] .kn-row-btn`,
+      )
+      if (rowBtn) {
+        rowBtn.scrollIntoView?.({ block: 'nearest' })
+        rowBtn.focus()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [leftView, searchActive, editing, selectWikiTab])
 
   useEffect(() => {
     if (!editing) return
@@ -746,7 +826,7 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
       </div>
 
       ${leftView === 'pages' && html`
-        <div className="kn-filter-bar kn-wiki-filter-bar">
+        <div ref=${filterBarRef} className="kn-filter-bar kn-wiki-filter-bar">
           <${WikiSearchResults}
             selectedSlug=${selectedSlug}
             onSelectPage=${selectWikiTab}
@@ -805,35 +885,41 @@ function WikiTabContentBody(props: WikiTabContentBodyProps) {
             : loadError && !wikiIndex
               ? null
               : html`
-                  <${VirtualList}
-                    scrollParent=${isPhoneOnItsSide.value}
-                    items=${displayedPages}
-                  estimateSize=${76}
-                  height="100%"
-                  ariaLabel="Wiki 페이지 목록"
-                  keyboardNavigation=${true}
-                  getItemKey=${(p: WikiPageListNode) => p.slug}
-                  empty=${html`<div className="kn-detail-pad"><span className="dtable-absent">등록된 Wiki 페이지가 없습니다.</span></div>`}
-                  renderItem=${(p: WikiPageListNode) => html`
-                    <button
-                      type="button"
-                      className="kn-row-btn"
-                      data-selected=${!creatingNew && selectedSlug === p.slug ? 'true' : 'false'}
-                      onClick=${() => selectWikiTab(p.slug)}
-                    >
-                      <div className="kn-row-top">
-                        <span className="kn-row-title">${mobile && draftsBySlug.has(p.slug) && html`<${UnsavedRowMark} testId=${`row-dirty-${p.slug}`} />`}${p.title}</span>
-                        ${p.source !== null && html`<span className="kn-badge">${mapWikiSource(p.source)}</span>`}
-                      </div>
-                      <div className="kn-row-meta">
-                        <span className="mono">${p.slug}</span>
-                        <span className="tnum">rev ${p.revision}</span>
-                        ${p.backlinkCount !== null && html`<span className="tnum">← ${p.backlinkCount}</span>`}
-                        ${p.updated !== null && html`<span>${formatRelativeTime(p.updated)}</span>`}
-                      </div>
-                    </button>
-                  `}
-                />
+                  <div ref=${wikiListWrapRef} style=${{ flex: '1 1 0%', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+                    <${VirtualList}
+                      scrollParent=${isPhoneOnItsSide.value}
+                      items=${displayedPages}
+                    estimateSize=${76}
+                    height="100%"
+                    ariaLabel="Wiki 페이지 목록"
+                    keyboardNavigation=${true}
+                    getItemKey=${(p: WikiPageListNode) => p.slug}
+                    empty=${html`<div className="kn-detail-pad"><span className="dtable-absent">등록된 Wiki 페이지가 없습니다.</span></div>`}
+                    renderItem=${(p: WikiPageListNode, index: number) => html`
+                      <button
+                        type="button"
+                        className="kn-row-btn"
+                        data-selected=${!creatingNew && selectedSlug === p.slug ? 'true' : 'false'}
+                        data-kbd-cursor=${index === kbdCursorIndex ? 'true' : undefined}
+                        onClick=${() => {
+                          setKbdCursorIndex(index)
+                          selectWikiTab(p.slug)
+                        }}
+                      >
+                        <div className="kn-row-top">
+                          <span className="kn-row-title">${mobile && draftsBySlug.has(p.slug) && html`<${UnsavedRowMark} testId=${`row-dirty-${p.slug}`} />`}${p.title}</span>
+                          ${p.source !== null && html`<span className="kn-badge">${mapWikiSource(p.source)}</span>`}
+                        </div>
+                        <div className="kn-row-meta">
+                          <span className="mono">${p.slug}</span>
+                          <span className="tnum">rev ${p.revision}</span>
+                          ${p.backlinkCount !== null && html`<span className="tnum">← ${p.backlinkCount}</span>`}
+                          ${p.updated !== null && html`<span>${formatRelativeTime(p.updated)}</span>`}
+                        </div>
+                      </button>
+                    `}
+                  />
+                  </div>
                 ${hasNext && html`
                   <button type="button" className="btn-ghost kn-load-more" disabled=${isLoadingNext} onClick=${loadNextPage}>
                     ${isLoadingNext ? '다음 페이지 불러오는 중…' : '다음 페이지'}

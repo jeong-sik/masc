@@ -30,7 +30,30 @@
  */
 
 import { html } from '../../lib/html'
-import { useEffect, useMemo, useState, type SyntheticEvent } from 'react'
+import { isEditableTarget, isImeComposing } from '../../lib/keyboard'
+import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
+
+const KBD_INTERACTIVE_ENTER_SELECTOR =
+  'button, a, input, select, textarea, summary, [role="button"], [role="tab"], [role="radio"], [role="menuitem"], [role="option"]'
+const KBD_NAV_CONTAINER_SELECTOR =
+  '[role="tablist"], [role="menu"], [role="listbox"], [role="radiogroup"], [role="dialog"], dialog[open], [aria-modal="true"]'
+
+function listNavDelta(event: KeyboardEvent): -1 | 1 | 'enter' | null {
+  if (event.defaultPrevented || isImeComposing(event)) return null
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return null
+  if (isEditableTarget(event.target)) return null
+  if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"], dialog[open]')) {
+    return null
+  }
+  if (event.target instanceof Element && event.target.closest(KBD_NAV_CONTAINER_SELECTOR)) return null
+  if (event.code === 'KeyJ' || event.key === 'ArrowDown') return 1
+  if (event.code === 'KeyK' || event.key === 'ArrowUp') return -1
+  if (event.key === 'Enter') {
+    if (event.target instanceof Element && event.target.closest(KBD_INTERACTIVE_ENTER_SELECTOR)) return null
+    return 'enter'
+  }
+  return null
+}
 import { graphql } from 'relay-runtime'
 import type {
   PromptsTabCatalogQuery,
@@ -242,6 +265,13 @@ export function PromptsTab(_props: WorkspaceViewProps) {
   const [withFragments, setWithFragments] = useState(false)
   const [onlyOverrides, setOnlyOverrides] = useState(false)
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
+  const [kbdCursorIndex, setKbdCursorIndex] = useState<number | null>(null)
+  const kbdCursorRef = useRef<number | null>(null)
+  kbdCursorRef.current = kbdCursorIndex
+  const selectedKeyRef = useRef<string | null>(selectedKey)
+  selectedKeyRef.current = selectedKey
+  const rowsRef = useRef<readonly PromptEntry[]>([])
+  const listRef = useRef<HTMLDivElement>(null)
   const { drafts, writes } = promptEditsFor(epoch)
   const [section, setSection] = useState<Section>('prompts')
 
@@ -266,6 +296,48 @@ export function PromptsTab(_props: WorkspaceViewProps) {
       && matchesSearch(p, needle))
   }, [catalog, search, category, withFragments, onlyOverrides])
   const selected = catalog?.prompts.find(p => p.key === selectedKey) ?? null
+  rowsRef.current = rows
+
+  useEffect(() => {
+    if (!canReadPrompts || section !== 'prompts') return
+    const onKeyDown = (event: KeyboardEvent) => {
+      const action = listNavDelta(event)
+      if (action === null) return
+      const items = rowsRef.current
+      if (items.length === 0) return
+      const rowBtns = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>('[role="listitem"] button') ?? [])
+      const activeIdx = document.activeElement instanceof HTMLButtonElement
+        ? rowBtns.indexOf(document.activeElement)
+        : -1
+      const selectedIdx = items.findIndex((p) => p.key === selectedKeyRef.current)
+      const currentIdx = activeIdx >= 0
+        ? activeIdx
+        : kbdCursorRef.current !== null && kbdCursorRef.current >= 0 && kbdCursorRef.current < items.length
+          ? kbdCursorRef.current
+          : selectedIdx
+      if (action === 'enter') {
+        const targetIdx = currentIdx >= 0 ? currentIdx : 0
+        const entry = items[targetIdx]
+        if (!entry) return
+        event.preventDefault()
+        setKbdCursorIndex(targetIdx)
+        setSelectedKey(entry.key)
+        return
+      }
+      const nextIdx = currentIdx < 0
+        ? 0
+        : Math.max(0, Math.min(items.length - 1, currentIdx + action))
+      event.preventDefault()
+      setKbdCursorIndex(nextIdx)
+      const rowBtn = rowBtns[nextIdx]
+      if (rowBtn) {
+        rowBtn.scrollIntoView?.({ block: 'nearest' })
+        rowBtn.focus()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [canReadPrompts, section])
 
   const setDraft = (key: string, text: string | undefined) => setPromptDraft(epoch, key, text)
 
@@ -322,6 +394,7 @@ export function PromptsTab(_props: WorkspaceViewProps) {
       <div style=${{ display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap', alignItems: 'center' }}>
         <input
           type="search"
+          data-shortcut-search="true"
           aria-label="프롬프트 검색"
           placeholder="키 / 설명 검색…"
           value=${search}
@@ -353,18 +426,22 @@ export function PromptsTab(_props: WorkspaceViewProps) {
           `)}
         </div>
       `}
-      <div role="list" aria-label="프롬프트 목록" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', overflowY: 'auto', minHeight: 0 }}>
+      <div ref=${listRef} role="list" aria-label="프롬프트 목록" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', overflowY: 'auto', minHeight: 0 }}>
         ${catalog === null
           ? html`<div className="dtable-absent">${catalogObs.kind === 'loading' ? '프롬프트 불러오는 중…' : '프롬프트 목록이 없어요.'}</div>`
           : rows.length === 0
             ? html`<div className="dtable-absent">조건에 맞는 프롬프트가 없어요.</div>`
-            : rows.map(p => html`
+            : rows.map((p, index) => html`
               <div key=${p.key} role="listitem">
                 <button
                   type="button"
                   className="btn-ghost"
                   aria-current=${p.key === selectedKey ? 'true' : undefined}
-                  onClick=${() => setSelectedKey(p.key)}
+                  data-kbd-cursor=${index === kbdCursorIndex ? 'true' : undefined}
+                  onClick=${() => {
+                    setKbdCursorIndex(index)
+                    setSelectedKey(p.key)
+                  }}
                   style=${{
                     display: 'flex',
                     flexDirection: 'column',

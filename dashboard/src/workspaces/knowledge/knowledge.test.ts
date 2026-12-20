@@ -3216,4 +3216,95 @@ describe('workspaces/knowledge', () => {
     await flushUi(10)
     expect(seenUrls).toEqual([])
   })
+
+  it('wires data-shortcut-search and IME-safe KeyJ/KeyK/Enter navigation on BoardTab, WikiTab, and ArtifactsTab', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const post1 = gqlBoardPostRow({ postId: 'p-nav-1', title: 'First post', body: 'One', author: 'alpha', hearth: 'ops', createdAtIso: '2026-11-26T00:00:00Z', replyCount: 0 })
+    const post2 = gqlBoardPostRow({ postId: 'p-nav-2', title: 'Second post', body: 'Two', author: 'beta', hearth: 'ops', createdAtIso: '2026-11-26T00:01:00Z', replyCount: 0 })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
+      if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
+      if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts([post1, post2])
+      if (gql?.op === 'BoardTabPostQuery') {
+        const picked = gql.vars.id === 'p-nav-2' ? post2 : post1
+        return gqlBoardPostFound(picked, [])
+      }
+      if (url.includes('WikiTabIndexQuery')) {
+        return jsonResponse({
+          data: {
+            wikiIndex: {
+              pagesTotal: 0,
+              pagesReadable: 0,
+              pagesUnreadable: 0,
+              pages: [],
+              unreadablePages: [],
+              tags: [],
+              lint: gqlWikiIndexLint(),
+            },
+          },
+        })
+      }
+      if (isPublishedArtifactsListGqlUrl(url)) {
+        return jsonResponse(makePublishedArtifactsListingGqlEnvelope({ artifacts: [], diagnostics: [] }))
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="board" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await vi.waitFor(() => {
+      expect(container.querySelectorAll('.kn-board-row').length).toBe(2)
+    })
+    expect(container.querySelector('input[type="search"][data-shortcut-search="true"]')).not.toBeNull()
+
+    // Composing IME keydown must be ignored.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', code: 'KeyJ', isComposing: true, bubbles: true, cancelable: true }))
+    })
+    expect(container.querySelectorAll('.kn-board-row')[0]?.getAttribute('data-selected')).toBe('true')
+
+    // Non-composing Korean IME KeyJ moves cursor to row 2 without changing selection yet.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ㅓ', code: 'KeyJ', bubbles: true, cancelable: true }))
+    })
+    expect(container.querySelectorAll('.kn-board-row')[1]?.getAttribute('data-kbd-cursor')).toBe('true')
+    expect(container.querySelectorAll('.kn-board-row')[0]?.getAttribute('data-selected')).toBe('true')
+
+    // Enter on an interactive control must NOT be hijacked.
+    const filterSummary = document.createElement('summary')
+    container.appendChild(filterSummary)
+    const enterOnSummary = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    act(() => {
+      filterSummary.dispatchEvent(enterOnSummary)
+    })
+    expect(enterOnSummary.defaultPrevented).toBe(false)
+    expect(container.querySelectorAll('.kn-board-row')[0]?.getAttribute('data-selected')).toBe('true')
+    filterSummary.remove()
+
+    // Enter on non-interactive body selects the cursor row.
+    act(() => {
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    })
+    await vi.waitFor(() => {
+      expect(container.querySelectorAll('.kn-board-row')[1]?.getAttribute('data-selected')).toBe('true')
+    })
+
+    // WikiTab tags WikiSearchResults search input.
+    render(null, { container })
+    resourceCache.clearAll()
+    resetRelayEnvironmentForTest()
+    render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await vi.waitFor(() => {
+      expect(container.querySelector('input[type="search"][data-shortcut-search="true"]')).not.toBeNull()
+    })
+
+    // ArtifactsTab marks its search input with data-shortcut-search="true".
+    render(null, { container })
+    resourceCache.clearAll()
+    render(html`<${RoutedScreen} screen=${KnowledgeWorkspace} subroute="artifacts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    await vi.waitFor(() => {
+      expect(container.querySelector('input[type="search"][data-shortcut-search="true"]')).not.toBeNull()
+    })
+  })
 })

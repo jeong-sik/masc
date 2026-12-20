@@ -666,6 +666,8 @@ export function MemoryTab(props: WorkspaceViewProps) {
   const activeReplyLink = canReadMember && replyContext?.epoch === epoch && replyContext.link === routeLink
     ? replyContext.link : null
   const [section, setSection] = useState<MemorySection>('claims')
+  const [claimQuery, setClaimQuery] = useState('')
+  const memoryRootRef = useRef<HTMLDivElement>(null)
   const visibleSection = world === null ? 'diff' : section
   const sectionTabs = useManualTabs(visibleSection)
   const [diffSubTab, setDiffSubTab] = useState<'added' | 'updated' | 'retracted'>('added')
@@ -1139,9 +1141,9 @@ export function MemoryTab(props: WorkspaceViewProps) {
     link.search = new URLSearchParams({ [TIME_WINDOW_PARAM]: activeWin }).toString()
     link.hash = worldMemoryHash({ kind: 'claim', id: claimId })
     if (await copyToClipboard(link.href)) {
-      pushShellToast('기억 링크를 복사했어요.', 'success')
+      pushShellToast('기억 링크를 복사했습니다.', 'success')
     } else {
-      pushShellToast('기억 링크를 복사할 수 없어요.', 'error')
+      pushShellToast('기억 링크를 복사하지 못했습니다.', 'error')
     }
   }
   const linkedEvent = datedSelection?.origin === 'reply-link' ? datedSelection.event : null
@@ -1425,8 +1427,26 @@ export function MemoryTab(props: WorkspaceViewProps) {
     }
   })()
 
+  const filteredClaims = useMemo(() => {
+    const all = world?.claims ?? []
+    const needle = claimQuery.trim().toLowerCase()
+    if (needle === '') return all
+    return all.filter((row) =>
+      row.claim.toLowerCase().includes(needle)
+      || row.claimId.toLowerCase().includes(needle)
+      || (row.category?.toLowerCase().includes(needle) ?? false))
+  }, [world, claimQuery])
+
+  useLayoutEffect(() => {
+    const root = memoryRootRef.current
+    if (!root || !diving) return
+    if (root.querySelector('[data-shortcut-search="true"]')) return
+    const firstSearch = root.querySelector<HTMLInputElement>('input[type="search"]')
+    firstSearch?.setAttribute('data-shortcut-search', 'true')
+  }, [diving, visibleSection])
+
   return html`
-    <div className="kn-scroll-body">
+    <div ref=${memoryRootRef} className="kn-scroll-body">
       <div className="kn-toolbar wm-provenance">
         <div className="kn-chips">
           ${world?.ledgerSha256 && html`
@@ -1657,13 +1677,28 @@ export function MemoryTab(props: WorkspaceViewProps) {
 
         <div className="ap-tab-body" ...${sectionTabs.panel}>
         ${world && visibleSection === 'claims' && html`
+          <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', marginBottom: 'var(--sp-2)' }}>
+            <input
+              type="search"
+              className="ap-input"
+              data-shortcut-search="true"
+              aria-label="Claim 검색"
+              placeholder="Claim / 카테고리 / ID 검색…"
+              value=${claimQuery}
+              onInput=${(e: SyntheticEvent) => setClaimQuery((e.currentTarget as HTMLInputElement).value)}
+              style=${{ flex: '0 1 20rem', minWidth: 0 }}
+            />
+            ${claimQuery.trim() !== '' && html`
+              <span className="kn-count">${filteredClaims.length} / ${world.claims.length}</span>
+            `}
+          </div>
           <${DataTable}
-            data=${world.claims}
+            data=${filteredClaims}
             columns=${claimColumns}
             getRowId=${(r: WorldClaimRow) => r.claimId}
             maxHeight="min(60svh, 34rem)"
             caption="World Memory Claims 목록"
-            emptyLabel="기록된 World Claim이 없습니다."
+            emptyLabel=${claimQuery.trim() !== '' ? '조건에 맞는 World Claim이 없습니다.' : '기록된 World Claim이 없습니다.'}
           />
         `}
 

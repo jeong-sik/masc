@@ -544,4 +544,43 @@ describe('Runtime → Prompts', () => {
       expect(fetchSpy).not.toHaveBeenCalled()
     },
   )
+
+  it('wires data-shortcut-search and IME-safe KeyJ/KeyK/Enter selection on the prompt list', async () => {
+    serve([prompt('keeper.first'), prompt('keeper.second')], () => applied('keeper.first', 'override'))
+    mount()
+    await vi.waitFor(() => {
+      expect(listKeys()).toEqual(['keeper.first', 'keeper.second'])
+    })
+    expect(container.querySelector('input[type="search"][data-shortcut-search="true"]')).not.toBeNull()
+
+    // Composing IME keydown must be ignored.
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j', code: 'KeyJ', isComposing: true, bubbles: true, cancelable: true }))
+    expect(container.querySelector('[data-kbd-cursor="true"]')).toBeNull()
+
+    // Non-composing Korean IME KeyJ moves cursor to index 0, then KeyJ moves to index 1.
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ㅓ', code: 'KeyJ', bubbles: true, cancelable: true }))
+    await vi.waitFor(() => {
+      expect(container.querySelectorAll('[role="listitem"] button')[0]?.getAttribute('data-kbd-cursor')).toBe('true')
+    })
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ㅓ', code: 'KeyJ', bubbles: true, cancelable: true }))
+    await vi.waitFor(() => {
+      expect(container.querySelectorAll('[role="listitem"] button')[1]?.getAttribute('data-kbd-cursor')).toBe('true')
+    })
+
+    // Enter on an interactive control must NOT be hijacked.
+    const tabBtn = document.createElement('div')
+    tabBtn.setAttribute('role', 'tab')
+    container.appendChild(tabBtn)
+    const tabEnter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    tabBtn.dispatchEvent(tabEnter)
+    expect(tabEnter.defaultPrevented).toBe(false)
+    expect(container.querySelectorAll('[role="listitem"] button')[1]?.getAttribute('aria-current')).toBeNull()
+    tabBtn.remove()
+
+    // Enter on non-interactive body selects keeper.second.
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    await vi.waitFor(() => {
+      expect(container.querySelectorAll('[role="listitem"] button')[1]?.getAttribute('aria-current')).toBe('true')
+    })
+  })
 })

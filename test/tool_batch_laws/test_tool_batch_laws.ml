@@ -95,6 +95,28 @@ let test_execution_batches_and_terminal_admission () =
     (plan_values (create conflict terminal resource_scopes execution_mode_of [ "terminal"; "terminal" ]))
 ;;
 
+let test_admission_precedes_resource_planning () =
+  let unavailable _ = fail "terminal admission reached resource planning" in
+  let plan = plan_admission conflict unavailable unavailable in
+  (match plan (terminal_admission terminal [ "scoped"; "terminal" ]) with
+   | Rejected_terminal_mix [ "scoped"; "terminal" ] -> ()
+   | _ -> fail "mixed terminal must be refused in provider order");
+  (match plan (terminal_admission terminal [ "terminal" ]) with
+   | Plan_admitted [Serial_batch "terminal"] -> ()
+   | _ -> fail "terminal isolation was lost");
+  let decision = terminal_admission terminal [ "parent"; "descendant"; "sibling" ] in
+  let ready = plan_admission conflict resource_scopes execution_mode_of decision in
+  match ready with
+  | Plan_admitted [Scoped_batch group] ->
+    let sizes = Array.of_list group.batch_sizes in
+    List.iter (fun node ->
+      let offset, size = sizes.(node.batch_offset) in
+      check int "offset addresses its exact wave" node.batch_offset offset;
+      check int "size matches planned membership" (count_offset offset group.nodes) size)
+      group.nodes
+  | _ -> fail "admitted calls did not reach resource planning"
+;;
+
 let () =
   run "Tool_batch_laws"
     [ "extracted-laws",
@@ -103,5 +125,7 @@ let () =
       ; test_case "scoped_group_dag_and_offsets" `Quick test_scoped_group_dag_and_offsets
       ; test_case "execution_batches_and_terminal_admission" `Quick
           test_execution_batches_and_terminal_admission
+      ; test_case "terminal admission precedes resource planning" `Quick
+          test_admission_precedes_resource_planning
       ]
     ]

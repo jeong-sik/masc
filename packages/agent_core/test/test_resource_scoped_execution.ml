@@ -964,6 +964,19 @@ let test_cancelled_at_admission_skips_prepared_effect () =
   check int "the single prepared resource closes" 1 !released
 ;;
 
+let test_cancelled_serial_call_has_no_effect () =
+  Eio_main.run @@ fun env ->
+  let effects = ref 0 in
+  let tool = Tool.create ~name:"serial" ~description:"ordinary" ~parameters:[]
+      (fun _ -> incr effects; output "serial") in
+  (match Eio.Cancel.sub (fun ctx ->
+      let before_tool_execution () = Eio.Cancel.cancel ctx Exit in
+      execute env ~before_tool_execution [tool] [call "serial"]) with
+   | exception Eio.Cancel.Cancelled Exit -> ()
+   | Ok _ | Error _ -> fail "cancelled caller reached serial execution");
+  check int "no serial effect after cancellation" 0 !effects
+;;
+
 let test_worker_cancellation_preserves_reason () =
   Eio_main.run @@ fun env ->
   let released = ref 0 and later = ref 0 in
@@ -1034,6 +1047,8 @@ let () =
           test_ready_successor_stops_on_settled_peer_failure
       ; test_case "cancelled admission cannot start a singleton effect" `Quick
           test_cancelled_at_admission_skips_prepared_effect
+      ; test_case "cancelled admission cannot start an ordinary serial effect" `Quick
+          test_cancelled_serial_call_has_no_effect
       ; test_case "worker cancellation preserves its original cause" `Quick
           test_worker_cancellation_preserves_reason
       ; test_case "scoped concurrency limit preserves order" `Quick test_scoped_concurrency_limit_preserves_order_without_overlap

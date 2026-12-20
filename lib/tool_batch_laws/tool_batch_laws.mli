@@ -81,6 +81,17 @@ val execution_batches :
 
 val terminal_count : ('a1 -> bool) -> 'a1 list -> int
 
+type 'a admission =
+| Ordinary_calls of 'a list
+| Isolated_terminal of 'a
+| Refused_mix of 'a list
+
+val terminal_admission : ('a1 -> bool) -> 'a1 list -> 'a1 admission
+
+val plan_admission :
+  ('a2 -> 'a2 -> bool) -> ('a1 -> 'a2 list option) -> ('a1 -> execution_mode)
+  -> 'a1 admission -> ('a1, 'a2) plan
+
 val create :
   ('a2 -> 'a2 -> bool) -> ('a1 -> bool) -> ('a1 -> 'a2 list option) -> ('a1
   -> execution_mode) -> 'a1 list -> ('a1, 'a2) plan

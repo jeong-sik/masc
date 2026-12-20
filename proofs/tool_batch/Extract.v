@@ -19,6 +19,8 @@ Extraction "tool_batch_laws.ml"
   effective_limit
   build_scoped_group
   execution_batches
+  terminal_admission
+  plan_admission
   create
   batch_values
   plan_values

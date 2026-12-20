@@ -200,7 +200,7 @@ let decode_stream json =
     | other -> Error (Printf.sprintf "unknown tool series bucket %S" other)
   in
   let* utc_offset_min = required_int_field window "utc_offset_min" in
-  let* tool_filter = optional_nonblank_string body "tool" in
+  let* tool_filter = required_nullable_nonblank_string_field body "tool" in
   let* total = required_object_field body "total" in
   let* total = stream_total total in
   let* rows = required_list_field body "buckets" in

@@ -465,6 +465,21 @@ let test_shared_series_contract () =
     | _ -> Alcotest.fail "expected an object"
   in
   let body = Series.to_json ~generated_at:until summary_series in
+  let anonymous =
+    match body with
+    | `Assoc fields -> `Assoc (List.remove_assoc "tool" fields)
+    | _ -> Alcotest.fail "expected the stream object"
+  in
+  List.iter (fun frame ->
+    Alcotest.(check bool) "a missing or blank tool cannot become a fleet read" true
+      (Result.is_error (Wire.decode_stream frame)))
+    [ anonymous; replace "tool" (`String " ") body ];
+  let named =
+    Series.to_json ~generated_at:until ~tool_name:"tool_execute" summary_series
+    |> Wire.decode_stream |> ok
+  in
+  Alcotest.(check (option string)) "a named frame keeps its scope"
+    (Some "tool_execute") named.tool_filter;
   let total = Yojson.Safe.Util.member "total" body in
   let reject label field value =
     let t = replace field value total in

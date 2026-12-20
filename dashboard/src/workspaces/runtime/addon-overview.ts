@@ -32,6 +32,10 @@ function serving(module: RackModule) {
   return module.enabled !== false && !module.workerHidden && module.instance && isServingWorker(module.instance)
 }
 
+export function lampOf(module: RackModule, stale: boolean) {
+  return stale ? 'trouble' : module.lamp === 'on' && !serving(module) ? 'busy' : module.lamp
+}
+
 export function roleOf(module: RackModule, rack: Rack) {
   if (!serving(module)) return ''
   const active = new Set(modulesOf(rack).filter(serving).map(member => member.id))
@@ -97,7 +101,7 @@ export function AddonOverview({ module, rack, rows, stale, title, settings, acti
   const commonTime = facts[0]?.at
   const oneReading = commonTime !== undefined && facts.every(item => item.at === commonTime)
   return html`
-    <header className="la-overview" data-lamp=${stale ? 'trouble' : module.lamp === 'on' && !serving(module) ? 'busy' : module.lamp} data-testid="addon-overview">
+    <header className="la-overview" data-lamp=${lampOf(module, stale)} data-testid="addon-overview">
       <div className="la-topline">
         <span>${category}${role && ` · ${role}`}</span>
         <span className="la-state">${stale ? '갱신 실패' : status(module)}</span>

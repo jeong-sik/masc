@@ -18,6 +18,7 @@ import { isServingWorker, type LaneAddonConfiguration } from './types'
 import { workshopOffer } from './addon-workshop-model'
 import { actionSchemaOf } from './addon-instance-detail'
 import { restartRequestOf } from './addon-restart'
+import { lampOf, purposeOf, roleOf, status } from './addon-overview'
 
 type OutputCable = Extract<RackCable, { kind: 'lane_output' }>
 type JoinState = OutputCable['state']
@@ -30,12 +31,27 @@ interface DrawnCable {
   readonly lit: boolean
   readonly from: readonly [number, number]
   readonly to: readonly [number, number]
+  readonly path: string
 }
 
-/** Distance of a jack from the panel corner, how far a cable rises above the panels it joins, and how far one drops to a Keeper. */
+/** Keep cross-row cables in the gaps between panels. Long runs use the outside gutter. */
 const JACK_INSET = 14
-const CABLE_RISE = 18
-const CABLE_DROP = 28
+function routeCable(origin: DOMRect, source: DOMRect, target: DOMRect, keeper = false) {
+  const x1 = source.right - JACK_INSET - origin.left
+  const x2 = target.left + (keeper ? target.width / 2 : JACK_INSET) - origin.left
+  const down = target.top >= source.bottom
+  const up = target.bottom <= source.top
+  const y1 = (down ? source.bottom : source.top) - origin.top
+  const y2 = (up ? target.bottom : target.top) - origin.top
+  const start = y1 + (down ? 11 : -11)
+  const end = y2 + (up ? 11 : -11)
+  const bend = !down && !up
+    ? `C ${x1} ${y1 - 19}, ${x2} ${y2 - 19},${x2} ${y2}`
+    : Math.abs(y1 - y2) < 38
+      ? `C ${x1} ${start}, ${x2} ${end},${x2} ${y2}`
+      : `V ${start} H ${origin.width - 4} V ${end} H ${x2} V ${y2}`
+  return { from: [x1, y1], to: [x2, y2], path: `M ${x1} ${y1} ${bend}` } as const
+}
 
 /**
  * Where each cable starts and ends, measured from the drawn panels and Keeper jacks. They are laid out by CSS, so
@@ -53,7 +69,10 @@ function useDrawnCables(cables: readonly OutputCable[], links: readonly Subscrip
   ].join('|')
   useLayoutEffect(() => {
     const rack = rackRef.current
-    if (rack === null) return undefined
+    if (rack === null || !signature) {
+      setDrawn(old => old.length ? [] : old)
+      return undefined
+    }
     const measure = () => {
       const origin = rack.getBoundingClientRect()
       const placed = (selector: string, nameOf: (element: HTMLElement) => string | undefined) => {
@@ -73,8 +92,7 @@ function useDrawnCables(cables: readonly OutputCable[], links: readonly Subscrip
             kind: 'lane_output',
             state: cable.state,
             lit: selectedModuleId === cable.fromModuleId || selectedModuleId === cable.toModuleId,
-            from: [from.right - JACK_INSET - origin.left, from.top - origin.top],
-            to: [to.left + JACK_INSET - origin.left, to.top - origin.top],
+            ...routeCable(origin, from, to),
           }]
         }),
         ...subscribed.flatMap(({ link, moduleId }): DrawnCable[] => {
@@ -86,8 +104,7 @@ function useDrawnCables(cables: readonly OutputCable[], links: readonly Subscrip
             kind: 'subscription',
             state: subscriptionState(link),
             lit: selectedModuleId === moduleId,
-            from: [from.right - JACK_INSET - origin.left, from.bottom - origin.top],
-            to: [to.left + to.width / 2 - origin.left, to.top - origin.top],
+            ...routeCable(origin, from, to, true),
           }]
         }),
       ])
@@ -237,18 +254,31 @@ function acceptsQuestions(module: RackModule) {
     !module.webhookActions.includes(module.instance.package?.action_tool ?? '') && workshopOffer(actionSchemaOf(module.instance.action_schema))
 }
 
-function ModulePanel(props: { readonly module: RackModule; readonly modules: readonly RackModule[]; readonly selected: boolean; readonly kbdActive?: boolean; readonly allowQuestions?: boolean; readonly onSelect: (id: string) => void }) {
+function ModulePanel(props: {
+  readonly module: RackModule
+  readonly modules: readonly RackModule[]
+  readonly selected: boolean
+  readonly kbdActive: boolean
+  readonly diagram: boolean
+  readonly stale: boolean
+  readonly role: string
+  readonly canAsk: boolean
+  readonly onSelect: (id: string) => void
+}) {
   const { module } = props
   const wiring = readableWiring(module)
   const browser = module.browser
   const space = browserSpace(module)
-  const canAsk = props.allowQuestions && acceptsQuestions(module)
+  const disambiguate = props.diagram || props.modules.some(other => other !== module && other.title === module.title)
+  const purpose = purposeOf(module)
+  const state = props.stale ? '갱신 실패' : status(module)
+  const lamp = lampOf(module, props.stale)
   return html`
     <button type="button" className="rack-module" data-module-id=${module.id} data-instance-id=${module.instance?.instance_id}
-      data-browser=${browser !== null} data-lamp=${module.lamp} aria-pressed=${props.selected} data-kbd-cursor=${props.kbdActive ? 'true' : undefined} data-opens-detail onClick=${() => props.onSelect(module.id)}>
+      data-browser=${browser !== null} data-lamp=${lamp} aria-pressed=${props.selected} data-kbd-cursor=${props.kbdActive ? 'true' : undefined} data-opens-detail onClick=${() => props.onSelect(module.id)}>
       <span className="rack-module-top">
         <span className="rack-lamp" aria-hidden="true"></span>
-        <span>${LAMP_LABEL[module.lamp]}</span>
+        <span>${state}</span>
         ${module.openAsks > 0 && html`<span className="rack-module-ask">질문 ${module.openAsks}</span>`}
       </span>
       <span className="rack-module-title">
@@ -259,8 +289,12 @@ function ModulePanel(props: { readonly module: RackModule; readonly modules: rea
           ${browserCaption(module, props.modules)}
         </span>
       `}
-      ${browser === null && module.title.toLowerCase() !== module.id.toLowerCase() && html`<span className="rack-module-id mono">${module.id}</span>`}
-      ${canAsk ? html`<span className="lw-launch">질문하기 · 진행 상황 보기 →</span>` : browser === null && html`<span className="rack-module-jacks">
+      ${browser === null && disambiguate && module.title.toLowerCase() !== module.id.toLowerCase() && html`<span className="rack-module-id mono">${module.id}</span>`}
+      ${!props.diagram && browser === null && html`<span className="rack-purpose">
+        ${props.role && html`<b>${props.role}</b>`}
+        ${props.canAsk ? html`<span className="lw-launch">질문하기 · 진행 상황 보기 →</span>` : purpose}
+      </span>`}
+      ${props.diagram && browser === null && html`<span className="rack-module-jacks">
         ${wiring !== null
           ? `입력 ${wiring.inputs.length + wiring.records.length} · 출력 ${wiring.outputs.length}${wiring.exportedTools.length ? ` · 도구 ${wiring.exportedTools.length}` : ''}`
           : module.wiring === null ? '연결 모름' : '연결 읽기 실패'}
@@ -271,6 +305,10 @@ function ModulePanel(props: { readonly module: RackModule; readonly modules: rea
 
 export interface AddonRackViewProps {
   readonly allowQuestions?: boolean
+  readonly diagram?: boolean
+  readonly stale?: boolean
+  /** Filtering the list must not alter the connections or hide duplicate names. */
+  readonly completeRack?: Rack
   readonly rack: Rack
   readonly configuration: LaneAddonConfiguration | null
   readonly selectedModuleId: string | null
@@ -363,6 +401,20 @@ function SubscribeForm(props: {
 export function AddonRackView(props: AddonRackViewProps) {
   const { rack, configuration } = props
   const modules = modulesOf(rack)
+  const all = props.completeRack ?? rack
+  const allModules = modulesOf(all)
+  const diagram = props.diagram === true
+  const panel = (module: RackModule) => {
+    const canAsk = !!(props.allowQuestions && acceptsQuestions(module))
+    const button = html`
+      <${ModulePanel} key=${module.id} module=${module} modules=${allModules} selected=${module.id === props.selectedModuleId}
+        diagram=${diagram} stale=${props.stale === true} role=${props.stale || diagram ? '' : roleOf(module, all)}
+        kbdActive=${module.id === props.kbdActiveModuleId} canAsk=${canAsk} onSelect=${props.onSelect} />
+    `
+    return canAsk && !diagram
+      ? html`<section key=${module.id} className="rack-workshop" aria-label="질문으로 시작하기">${button}</section>`
+      : button
+  }
   const section = (label: string, name: string | null, members: readonly RackModule[]) => {
     const browsers = name !== null && members.every((module) => module.browser !== null)
     const heading = browsers ? '브라우저' : label
@@ -374,62 +426,45 @@ export function AddonRackView(props: AddonRackViewProps) {
           ${browsers && html`<span>선언 ${members.filter((module) => module.declared).length}개 · 실행 중인 워커 ${members.filter(isRunning).length}개</span>`}
         </header>
         <div className="rack-row">
-          ${members.map((module) => html`
-            <${ModulePanel} key=${module.id} module=${module} modules=${modules} selected=${module.id === props.selectedModuleId}
-              kbdActive=${module.id === props.kbdActiveModuleId} allowQuestions=${props.allowQuestions} onSelect=${props.onSelect} />
-          `)}
+          ${members.map(panel)}
         </div>
       </section>
     `
   }
   const moduleCount = modules.length
-  const workshops = props.allowQuestions && moduleCount > 1 ? modules.filter(acceptsQuestions) : []
   const links = props.subscriptions ?? []
   const keepers = subscribedKeepers(links)
   // A subscription that names an installation and run no module of the rack has.
   const dangling = links.filter((link) => link.moduleId === null)
   const { rackRef, drawn } = useDrawnCables(
-    rack.cables.flatMap((cable) => cable.kind === 'lane_output' ? [cable] : []),
-    links,
+    diagram ? rack.cables.flatMap((cable) => cable.kind === 'lane_output' ? [cable] : []) : [],
+    diagram ? links : [],
     props.selectedModuleId,
     [...modules.map((module) => module.id), ...keepers].join('|'),
   )
   return html`
-    <div className="rack" data-testid="addon-rack" ref=${rackRef}>
-      <svg className="rack-cables" aria-hidden="true">
-        ${drawn.map(({ key, kind, state, lit, from: [x1, y1], to: [x2, y2] }) => html`
+    <div className="rack" data-view=${diagram ? 'diagram' : 'list'} data-testid="addon-rack" ref=${rackRef}>
+      ${diagram && html`<svg className="rack-cables" aria-hidden="true">
+        ${drawn.map(({ key, kind, state, lit, path, from: [x1, y1], to: [x2, y2] }) => html`
           <g key=${key} className="rack-cable" data-lit=${lit}
             data-join=${kind === 'lane_output' ? state : undefined} data-subscription=${kind === 'subscription' ? state : undefined}>
-            <path d=${kind === 'lane_output'
-              ? `M ${x1} ${y1} C ${x1} ${y1 - CABLE_RISE}, ${x2} ${y2 - CABLE_RISE}, ${x2} ${y2}`
-              : `M ${x1} ${y1} C ${x1} ${y1 + CABLE_DROP}, ${x2} ${y2 - CABLE_DROP}, ${x2} ${y2}`} />
+            <path d=${path} />
             <circle cx=${x1} cy=${y1} r="3" />
-            <circle cx=${x2} cy=${y2} r="3" />
+            <path d=${`M ${x2 - 4} ${y2 + (y2 < y1 ? 6 : -6)} L ${x2} ${y2} L ${x2 + 4} ${y2 + (y2 < y1 ? 6 : -6)}`} />
           </g>
         `)}
-      </svg>
+      </svg>`}
       ${configuration !== null && !configuration.complete && html`
-        <div className="ap-error" role="status">선언 폴더를 다 읽지 못했습니다. 랙에 빠진 모듈이 있습니다.</div>
+        <div className="ap-error" role="status">설정 파일 일부를 읽지 못해 목록에 빠진 플러그인이 있습니다.</div>
       `}
-      ${workshops.length > 0 && html`
-        <section className="lw-shortcuts" aria-label="질문으로 시작하기">
-          <strong>질문으로 시작하기</strong>
-          ${workshops.map(module => html`
-            <button key=${module.id} type="button" className="btn-ghost" data-opens-detail
-              onClick=${() => props.onSelect(module.id)}>
-              ${module.title}${workshops.some(other => other !== module && other.title === module.title) ? ` · ${module.id}` : ''} →
-            </button>
-          `)}
-        </section>
-      `}
-      ${rack.shared.map((group) => section('묶음', group.runId, group.modules))}
-      ${rack.solo.length > 0 && section('단독 모듈', null, rack.solo)}
-      ${rack.unplaced.length > 0 && section('현재 선언에 연결되지 않은 모듈', null, rack.unplaced)}
+      ${rack.shared.map((group) => section('함께 실행', group.runId, group.modules))}
+      ${rack.solo.length > 0 && section('개별 플러그인', null, rack.solo)}
+      ${rack.unplaced.length > 0 && section('별도 실행 또는 연결 대기', null, rack.unplaced)}
       ${keepers.length > 0 && html`
         <section className="rack-group rack-keepers" aria-label="Keeper 구독" data-testid="addon-rack-keepers">
           <header className="rack-group-h">
             <span>Keeper</span>
-            <span>구독한 출력의 새 관측 참조를 다음 턴에 봄</span>
+            <span>다음 대화에서 새 결과를 받아 볼 Keeper</span>
             ${props.subscriptionsReadAt !== null && html`
               <span data-testid="addon-subscriptions-read-at">읽는 자리는 ${formatTimeHms(Math.floor(props.subscriptionsReadAt / 1000))} 에 읽은 것</span>
             `}
@@ -465,7 +500,7 @@ export function AddonRackView(props: AddonRackViewProps) {
       ${moduleCount === 0 && rack.refusedFiles.length === 0 && (props.filterActive === true
         ? html`<div className="dtable-absent" data-testid="addon-rack-no-match">조건에 맞는 모듈이 없습니다.</div>`
         : html`<div className="dtable-absent">선언된 Add-on이 없습니다.</div>`)}
-      ${configuration !== null && html`<div className="rack-directory mono" title=${configuration.directory}>${shortDirectoryTail(configuration.directory)}</div>`}
+      ${diagram && configuration !== null && html`<div className="rack-directory mono" title=${configuration.directory}>설정 폴더 · ${shortDirectoryTail(configuration.directory)}</div>`}
     </div>
   `
 }

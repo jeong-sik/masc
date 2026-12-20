@@ -256,6 +256,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   // A click picks a module in the rack, or a record in the past list.
   const [selectedModuleId, setSelectedModuleId] = useState<string | null>(null)
   const [addonFilter, setAddonFilter] = useState('')
+  const [diagram, setDiagram] = useState(false)
   const [kbdModuleId, setKbdModuleId] = useState<string | null>(null)
   const [subscriptionsSaving, setSubscriptionsSaving] = useState(false)
   /** Declaration saves answered after their card was gone: the card that is drawn then reads its file again. */
@@ -1124,7 +1125,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const masterPane = html`
     <div className="rack-list">
       <div className="wka-h">
-        <h2>모듈 (${modules.length})</h2>
+        <h2>플러그인</h2>
         <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
           ${canAdminAddons && html`
             <button
@@ -1132,13 +1133,14 @@ export function AddonsTab(props: WorkspaceViewProps) {
               className="btn-ghost"
               data-opens-detail
               data-testid="addon-new-declaration-btn"
+              title="설치된 패키지를 이 작업 공간에 등록합니다"
               disabled=${createBusy}
               onClick=${() => openCreateDeclaration({ kind: 'carried' })}
             >
-              + 새 선언
+              + 등록
             </button>
           `}
-          <button type="button" className="btn-ghost" data-opens-detail onClick=${() => void loadCatalog()}>패키지 탐색</button>
+          <button type="button" className="btn-ghost" title="사용할 수 있는 기능과 설치 위치를 확인합니다" data-opens-detail onClick=${() => void loadCatalog()}>패키지 탐색</button>
           <${RefreshButton} onRefresh=${() => loadAddons('manual')} />
         </div>
       </div>
@@ -1160,8 +1162,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 : html`<div className="ap-error" role="alert" data-testid="addon-address-missing">
                     주소의 Add-on 설치 <span className="mono">${props.entityId}</span> 를 찾을 수 없습니다. 분리되었거나 이 워크스페이스의 설치가 아닐 수 있습니다.
                   </div>`)
-          : html`<div className="wka-h" data-testid="addon-address-opened">
-            <h3>링크 대상 · <span className="mono">${addressedDeclaration.id}</span></h3>
+          : html`<div className="wka-h" data-testid="addon-address-opened"
+              data-target-visible=${detailVisible && selectedModule?.installationId === addressedDeclaration.id}>
+            <h3>원래 열었던 항목 · <span className="mono">${addressedDeclaration.id}</span></h3>
             <button type="button" className="btn-ghost" data-opens-detail
               aria-label=${`${addressedDeclaration.id} 다시 열기`}
               onClick=${() => props.onNavigate(settingsLink ? addonSettingsPath(addressedDeclaration.id)
@@ -1169,12 +1172,14 @@ export function AddonsTab(props: WorkspaceViewProps) {
           </div>`}
       `}
 
-      <div role="group" aria-label="보기" style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
-        <button type="button" className="btn-ghost" aria-pressed=${!showPast} onClick=${() => setShowPast(false)}>현재</button>
+      <div className="la-views" role="group" aria-label="보기">
+        <button type="button" className="btn-ghost" aria-pressed=${!showPast && !diagram} onClick=${() => { setDiagram(false); setShowPast(false) }}>현재</button>
+        <button type="button" className="btn-ghost" aria-pressed=${!showPast && diagram} onClick=${() => { setDiagram(true); setShowPast(false) }}>연결도</button>
         <button type="button" className="btn-ghost" aria-pressed=${showPast} onClick=${() => setShowPast(true)}>
-          ${retainedObs.kind === 'value' || past.length > 0 ? `과거 분리·실패 이력 (${past.length})` : '과거 분리·실패 이력 포함'}
+          ${retainedObs.kind === 'value' || past.length > 0 ? `과거 분리·실패 이력 (${past.length})` : '과거 분리·실패 이력'}
         </button>
       </div>
+      ${!showPast && diagram && html`<p className="la-diagram-hint">화살표는 결과를 받는 쪽을 가리킵니다. 항목을 선택하면 연결이 강조돼요. 점선은 연결 상태를 확인하세요.</p>`}
 
       ${subscriptionsObs.kind === 'failed' && html`
         <div className="dtable-absent" role="status" data-testid="addon-subscriptions-unread">Keeper 구독을 읽지 못했습니다: ${subscriptionsObs.error.message}</div>
@@ -1228,6 +1233,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
           ? filteredRack === null
             ? html`<div className="dtable-absent">${addonsObs.kind === 'loading' ? '불러오는 중…' : '선언된 Add-on이 없습니다.'}</div>`
             : html`<${AddonRackView} rack=${filteredRack} configuration=${configuration} subscriptions=${subscriptions}
+                completeRack=${rack ?? undefined} diagram=${diagram} stale=${!!rackError}
                 subscriptionsReadAt=${subscriptionsObs.kind === 'value' ? subscriptionsObs.updatedAt : null}
                 subscriptionEditing=${subscriptionEditing}
                 allowQuestions=${canWriteWorkspaceContent(session) && !rackError}
@@ -1984,7 +1990,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 splitId="runtime-addons-rack"
                 masterLabel="목록"
                 detailLabel="상세"
-                defaultMasterWidth=${560}
+                defaultMasterWidth=${416}
                 maxMasterWidth=${1100}
                 selectionKey=${selectedModule?.id ?? selectedPastKey ?? WHOLE_RACK_KEY}
                 detailWithoutPick=${true}

@@ -231,14 +231,18 @@ function browserCaption(module: RackModule, modules: readonly RackModule[]): str
   return `${identity} · ${detail}`
 }
 
+function acceptsQuestions(module: RackModule) {
+  return module.instance && isServingWorker(module.instance) && !restartRequestOf(module.instance)
+    && module.enabled !== false && !module.isWebhookPackage &&
+    !module.webhookActions.includes(module.instance.package?.action_tool ?? '') && workshopOffer(actionSchemaOf(module.instance.action_schema))
+}
+
 function ModulePanel(props: { readonly module: RackModule; readonly modules: readonly RackModule[]; readonly selected: boolean; readonly kbdActive?: boolean; readonly allowQuestions?: boolean; readonly onSelect: (id: string) => void }) {
   const { module } = props
   const wiring = readableWiring(module)
   const browser = module.browser
   const space = browserSpace(module)
-  const canAsk = props.allowQuestions && module.instance && isServingWorker(module.instance) && !restartRequestOf(module.instance)
-    && module.enabled !== false && !module.isWebhookPackage &&
-    !module.webhookActions.includes(module.instance.package?.action_tool ?? '') && workshopOffer(actionSchemaOf(module.instance.action_schema))
+  const canAsk = props.allowQuestions && acceptsQuestions(module)
   return html`
     <button type="button" className="rack-module" data-module-id=${module.id} data-instance-id=${module.instance?.instance_id}
       data-browser=${browser !== null} data-lamp=${module.lamp} aria-pressed=${props.selected} data-kbd-cursor=${props.kbdActive ? 'true' : undefined} data-opens-detail onClick=${() => props.onSelect(module.id)}>
@@ -379,6 +383,7 @@ export function AddonRackView(props: AddonRackViewProps) {
     `
   }
   const moduleCount = modules.length
+  const workshops = props.allowQuestions && moduleCount > 1 ? modules.filter(acceptsQuestions) : []
   const links = props.subscriptions ?? []
   const keepers = subscribedKeepers(links)
   // A subscription that names an installation and run no module of the rack has.
@@ -405,6 +410,17 @@ export function AddonRackView(props: AddonRackViewProps) {
       </svg>
       ${configuration !== null && !configuration.complete && html`
         <div className="ap-error" role="status">선언 폴더를 다 읽지 못했습니다. 랙에 빠진 모듈이 있습니다.</div>
+      `}
+      ${workshops.length > 0 && html`
+        <section className="lw-shortcuts" aria-label="질문으로 시작하기">
+          <strong>질문으로 시작하기</strong>
+          ${workshops.map(module => html`
+            <button key=${module.id} type="button" className="btn-ghost" data-opens-detail
+              onClick=${() => props.onSelect(module.id)}>
+              ${module.title}${workshops.some(other => other !== module && other.title === module.title) ? ` · ${module.id}` : ''} →
+            </button>
+          `)}
+        </section>
       `}
       ${rack.shared.map((group) => section('묶음', group.runId, group.modules))}
       ${rack.solo.length > 0 && section('단독 모듈', null, rack.solo)}

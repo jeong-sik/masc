@@ -39,6 +39,7 @@ const envelope = (request: QuestionRequest, state: string, result?: Record<strin
   ({ ...request, incarnation: request.expected_incarnation, state, result: result ?? null })
 
 let posts: QuestionRequest[]
+let instances: Record<string, unknown>[]
 let reads: URLSearchParams[]
 let submit: (request: QuestionRequest) => Promise<Response>
 let lookup: (request: QuestionRequest) => Promise<Response>
@@ -50,6 +51,7 @@ beforeEach(() => {
   resourceCache.clearAll()
   authSession.value = makeSignedInSession({ role: 'worker' })
   posts = []
+  instances = [instance]
   reads = []
   refresh.mockClear()
   submit = async request => json(envelope(request, 'queued'))
@@ -67,7 +69,7 @@ beforeEach(() => {
       const requested = posts.find(body => body.request_id === target.searchParams.get('request_id'))
       return requested ? lookup(requested) : json({}, 404)
     }
-    if (isLaneAddonsRelayUrl(url)) return json(laneAddonsRelayData({ configuration: null, rows: [], coverage: [], instances: [instance] }))
+    if (isLaneAddonsRelayUrl(url)) return json(laneAddonsRelayData({ configuration: null, rows: [], coverage: [], instances }))
     if (url.endsWith('/asks')) return json({ asks: [] })
     return json({})
   }) as typeof fetch
@@ -117,6 +119,20 @@ it('requires an explicit confirmation on the real Add-ons tab and reads the same
   expect(request.action).toEqual({ kind: 'ask', topic, confirm: scope })
   expect(request.expected_incarnation).toBe(instance.incarnation)
   expect(Object.fromEntries(reads[0]!)).toEqual({ instance_id: request.instance_id, request_id: request.request_id })
+})
+
+it('opens the matching workshop when a rack also contains an unrelated active worker', async () => {
+  instances.unshift({ ...instance, instance_id: 'notes', incarnation: 'notes', addon_id: 'notes', title: 'Notes', action_schema: null })
+  const view = render(html`<${RoutedScreen} screen=${AddonsTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+  const shortcuts = await view.findByRole('region', { name: '질문으로 시작하기' })
+  const choices = within(shortcuts).getAllByRole('button')
+  expect(choices).toHaveLength(1)
+  fireEvent.click(choices[0]!)
+  const panel = await view.findByTestId('addon-workshop')
+  expect(posts).toEqual([])
+  review(panel)
+  consent(panel)
+  await waitFor(() => expect(posts[0]?.instance_id).toBe(instance.instance_id))
 })
 
 it('uses the original request following a lost POST response and a trip away from the screen', async () => {
@@ -245,7 +261,8 @@ it('never adopts an unrelated or ambiguous observation or an unconfirmed job lin
   expect(workshopRuns('other', [row])).toEqual([])
   expect(workshopRuns('studio', [row, row])).toEqual([])
   expect(workshopRuns('studio', [{ ...row, subject_id: 'two' }])).toEqual([])
-  for (const fields of [{ ...row.fields, dry: true }, { ...row.fields, publication: 'uploaded' },
+  expect(workshopRuns('studio', [row])[0]!.progress.href).toBe(progress.public_url)
+  for (const fields of [{ ...row.fields, dry: true }, { ...row.fields, dry: undefined }, { ...row.fields, publication: 'uploaded' },
     { ...row.fields, workshop: { ...progress, public_url: 'javascript:alert(0)' } }]) {
     expect(workshopRuns('studio', [{ ...row, fields }])[0]!.progress.href).toBeNull()
   }

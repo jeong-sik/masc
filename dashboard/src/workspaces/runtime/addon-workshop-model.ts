@@ -104,7 +104,7 @@ export function workshopRuns(instance: string, rows: readonly Json[]): WorkshopR
     const id = line(fields.run)
     const topic = line(fields.topic)
     if (!id || row.subject_id !== id || !topic || ambiguous.has(id)) continue
-    const progress = progressOf(fields.workshop, fields.publication === 'published' && fields.dry !== true)
+    const progress = progressOf(fields.workshop, fields.publication === 'published' && fields.dry === false)
     if (!progress) continue
     if (runs.has(id)) {
       // Two distinct rows claiming the same run cannot resolve this request.

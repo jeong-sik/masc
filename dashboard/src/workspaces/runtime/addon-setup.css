@@ -32,3 +32,16 @@
 .lw-advanced > summary { color: var(--fg-2); }
 .lw-advanced > .lw-stack { display: flex; flex-direction: column; gap: var(--sp-3); }
 .rack-module .lw-launch { color: var(--ok-fg); font-size: var(--fs-12); font-weight: 650; }
+.lw-shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  font-size: var(--fs-13);
+  color: var(--ok-fg);
+  border: 1px solid color-mix(in oklch, var(--ok-fg) 28%, var(--line-1));
+  border-radius: var(--radius-md);
+  background: color-mix(in oklch, var(--ok) 9%, var(--bg-1));
+}
+.lw-shortcuts button { min-height: 36px; white-space: normal; overflow-wrap: anywhere; }

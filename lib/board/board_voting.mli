@@ -31,6 +31,18 @@ type receipt = private {
     A missing parent suppresses the signal. Hooks run after acknowledgement
     and outside both store locks. *)
 
+val current_for_reader :
+  store -> reader:Board_access.reader -> voter:string ->
+  target_type:reaction_target_type -> target_id:string ->
+  (vote_direction option, board_error) Result.t
+(** Read the parent, its audience and the vote in one observation. A
+    non-reader gets the same miss as an absent target. Reader callbacks run
+    outside the store locks, before any vote or voter error is exposed. *)
+
+val public_after_hooks : store -> receipt -> bool
+(** Only a vote published on a public parent can have a detailed stream
+    event. The parent must still be public and target membership readable. *)
+
 val current_vote_for_post :
   store -> voter:string -> post_id:string ->
   (vote_direction option, board_error) Result.t

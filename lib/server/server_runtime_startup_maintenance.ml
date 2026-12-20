@@ -681,8 +681,9 @@ let sweep_stale_durable_locks ~base_path =
         init
         entries
   in
-  (* 2. board_attention_candidates/<sanitized_keeper>.jsonl.lock
-        (Fs_compat private JSONL stable lock — must serialize with
+  (* 2. board_attention_candidates/<sanitized_keeper>.jsonl.lock and
+        board_attention_partitions/<sanitized_keeper>.jsonl.lock
+        (Fs_compat private JSONL stable locks — must serialize with
         [Fs_compat.try_with_append_path_mutex], never [File_lock_eio]). *)
   let report =
     let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
@@ -707,29 +708,35 @@ let sweep_stale_durable_locks ~base_path =
     match protected_segments_opt with
     | None -> report
     | Some protected_segments ->
-      let dir = Filename.concat masc_root Keeper_board_attention_candidate.dirname in
-      (match list_dir_entries_nofollow dir with
-       | Error _ -> report
-       | Ok entries ->
-         List.fold_left
-           (fun acc name ->
-              if Filename.check_suffix name ".jsonl.lock"
-              then (
-                let keeper_segment = Filename.chop_suffix name ".jsonl.lock" in
-                if keeper_segment = "" || List.mem keeper_segment protected_segments
-                then { acc with kept_target_present = acc.kept_target_present + 1 }
-                else
-                  let target_file = Filename.concat dir (keeper_segment ^ ".jsonl") in
-                  let toml_file = Filename.concat keepers_dir (keeper_segment ^ ".toml") in
-                  record_private_jsonl_lock_outcome
-                    acc
-                    (Fs_compat.unlink_private_jsonl_stable_lock_if_unheld
-                       ~data_path:target_file
-                       ~target_absent:(fun () ->
-                         path_is_absent target_file && path_is_absent toml_file)))
-              else acc)
-           report
-           entries)
+      List.fold_left
+        (fun acc dirname ->
+           let dir = Filename.concat masc_root dirname in
+           match list_dir_entries_nofollow dir with
+           | Error _ -> acc
+           | Ok entries ->
+             List.fold_left
+               (fun acc name ->
+                  if Filename.check_suffix name ".jsonl.lock"
+                  then (
+                    let keeper_segment = Filename.chop_suffix name ".jsonl.lock" in
+                    if keeper_segment = "" || List.mem keeper_segment protected_segments
+                    then { acc with kept_target_present = acc.kept_target_present + 1 }
+                    else
+                      let target_file = Filename.concat dir (keeper_segment ^ ".jsonl") in
+                      let toml_file = Filename.concat keepers_dir (keeper_segment ^ ".toml") in
+                      record_private_jsonl_lock_outcome
+                        acc
+                        (Fs_compat.unlink_private_jsonl_stable_lock_if_unheld
+                           ~data_path:target_file
+                           ~target_absent:(fun () ->
+                             path_is_absent target_file && path_is_absent toml_file)))
+                  else acc)
+               acc
+               entries)
+        report
+        [ Keeper_board_attention_candidate.dirname
+        ; Keeper_board_attention_partition.dirname
+        ]
   in
   (* 3. artifact_drafts/<id>.json.lock (Fs_compat private JSONL stable lock) *)
   let report =

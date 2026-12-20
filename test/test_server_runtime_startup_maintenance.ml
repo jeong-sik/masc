@@ -759,6 +759,88 @@ let test_sweep_stale_durable_locks_respects_held_and_targets () =
   Alcotest.(check bool) "board lock preserved fail-closed when roster corrupt" true
     (Sys.file_exists uncertain_bac_lock)
 
+let test_sweep_stale_durable_locks_board_attention_partitions () =
+  let base_path = fresh_dir "masc_stale_partition_locks" in
+  let masc_root = Common.masc_dir_from_base_path ~base_path in
+  let keepers_cfg = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let bap_dir = Filename.concat masc_root Masc.Keeper_board_attention_partition.dirname in
+  Fs_compat.mkdir_p keepers_cfg;
+  Fs_compat.mkdir_p bap_dir;
+  let declared_name = "team.alpha" in
+  Fs_compat.save_file (Filename.concat keepers_cfg "alias.toml")
+    (Printf.sprintf "[keeper]\nname=%S\n" declared_name);
+  let sanitized_alpha = Workspace_utils_backend_setup.sanitize_namespace_segment declared_name in
+  let declared_bap_lock = Filename.concat bap_dir (sanitized_alpha ^ ".jsonl.lock") in
+  let retired_bap_lock = Filename.concat bap_dir "retired.jsonl.lock" in
+  let present_bap_data = Filename.concat bap_dir "present-data.jsonl" in
+  let present_bap_lock = Filename.concat bap_dir "present-data.jsonl.lock" in
+  let held_bap_data = Filename.concat bap_dir "held.jsonl" in
+  let held_bap_lock = Filename.concat bap_dir "held.jsonl.lock" in
+  Fs_compat.save_file declared_bap_lock "1";
+  Fs_compat.save_file retired_bap_lock "1";
+  Fs_compat.save_file present_bap_data "{}\n";
+  Fs_compat.save_file present_bap_lock "1";
+  let missing_bap_snapshot =
+    match Fs_compat.read_private_jsonl_durable_locked_result held_bap_data ~after:None with
+    | Ok snap -> Fs_compat.snapshot_of_read snap
+    | Error err -> Alcotest.fail (Fs_compat.private_jsonl_transaction_error_to_string err)
+  in
+  let child_saw_partition_locked = ref false in
+  let report =
+    match
+      Fs_compat.with_private_jsonl_snapshot_guard_result
+        held_bap_data
+        ~expected:missing_bap_snapshot
+        ~f:(fun () ->
+          let r = SM.sweep_stale_durable_locks ~base_path in
+          let pid =
+            Unix.create_process
+              "python3"
+              [| "python3"
+               ; "-c"
+               ; "import fcntl, os, sys; fd = os.open(sys.argv[1], os.O_WRONLY); fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)"
+               ; held_bap_lock
+              |]
+              Unix.stdin
+              Unix.stdout
+              Unix.stderr
+          in
+          let rec wait () =
+            match Unix.waitpid [] pid with
+            | _, status -> status
+            | exception Unix.Unix_error (Unix.EINTR, _, _) -> wait ()
+          in
+          (match wait () with
+           | Unix.WEXITED 0 -> child_saw_partition_locked := false
+           | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ ->
+             child_saw_partition_locked := true);
+          r)
+    with
+    | Fs_compat.Guard_executed { value; cleanup_failures = [] } -> value
+    | Fs_compat.Guard_executed { cleanup_failures = _ :: _; _ } ->
+      Alcotest.fail "private JSONL guard reported cleanup failures"
+    | Fs_compat.Guard_refused _ ->
+      Alcotest.fail "private JSONL guard refused entry on fresh missing snapshot"
+  in
+  Alcotest.(check bool) "partition POSIX lockf remained intact" true !child_saw_partition_locked;
+  Alcotest.(check int) "1 retired partition lock removed" 1 report.removed;
+  Alcotest.(check int) "1 held partition lock kept" 1 report.kept_held;
+  Alcotest.(check int) "2 declared/data-present partition locks kept" 2 report.kept_target_present;
+  Alcotest.(check int) "0 lock cleanup failures" 0 report.failed;
+  Alcotest.(check bool) "declared keeper partition lock kept" true (Sys.file_exists declared_bap_lock);
+  Alcotest.(check bool) "retired keeper partition lock removed" false (Sys.file_exists retired_bap_lock);
+  Alcotest.(check bool) "data-present partition lock kept" true (Sys.file_exists present_bap_lock);
+  Alcotest.(check bool) "held partition lock kept" true (Sys.file_exists held_bap_lock);
+  Fs_compat.save_file (Filename.concat keepers_cfg "corrupt.toml") "[[[ invalid";
+  let uncertain_bap_lock = Filename.concat bap_dir "uncertain.jsonl.lock" in
+  Fs_compat.save_file uncertain_bap_lock "1";
+  let corrupt_report = SM.sweep_stale_durable_locks ~base_path in
+  Alcotest.(check int) "no partition lock removed when keeper roster corrupt" 0 corrupt_report.removed;
+  Alcotest.(check bool) "uncertain partition lock preserved fail-closed" true
+    (Sys.file_exists uncertain_bap_lock);
+  Alcotest.(check bool) "released held partition lock preserved fail-closed" true
+    (Sys.file_exists held_bap_lock)
+
 let test_sweep_stale_durable_locks_agents_and_runs () =
   let base_path = fresh_dir "masc_stale_fences" in
   let outside = fresh_dir "masc_stale_fences_outside" in
@@ -1280,6 +1362,8 @@ let () =
             test_sweep_atomic_orphans_removes_dead_stage_and_preserves_flocked;
           Alcotest.test_case "stale durable locks respect held locks and live targets" `Quick
             test_sweep_stale_durable_locks_respects_held_and_targets;
+          Alcotest.test_case "stale durable locks cover board attention partitions fail-closed" `Quick
+            test_sweep_stale_durable_locks_board_attention_partitions;
           Alcotest.test_case "stale durable locks prune orphan agent fences and run lock dirs" `Quick
             test_sweep_stale_durable_locks_agents_and_runs;
           Alcotest.test_case "stale temp orphans respect live pids, age barrier, and symlinks" `Quick

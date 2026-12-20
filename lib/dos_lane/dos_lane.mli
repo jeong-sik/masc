@@ -452,9 +452,10 @@ val live_with_sound : unit -> (change_mark * frame * sound_clip) option
 val install_sound_keep : int option -> unit
 (** [Some n] ([n > 0]): the most samples one observation can carry. Samples wait for
     the next observation, and older ones past [n] could never be sent, so a
-    run drops them; the next clip then starts later and shows the gap. [None]
-    keeps every sample until it is read. The worker installs its reply
-    limit's count; nothing else changes. *)
+    run drops them; the next clip then starts later and shows the gap. [Some n]
+    with [n <= 0] drops every waiting sample without buffering. [None] keeps
+    every sample until it is read. The worker installs its reply limit's count,
+    or [Some 0] when sound capture is disabled; nothing else changes. *)
 
 val sound_samples : sound_clip -> int
 val sound_wav : sound_clip -> string

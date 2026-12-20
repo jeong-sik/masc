@@ -391,7 +391,8 @@ let attach_observers m =
     taken = 0; pending = Buffer.create 0; sealed = None }
 
 (* The most samples one observation can carry, from the worker's reply limit.
-   [None] keeps every waiting sample. *)
+   [Some n] with [n <= 0] drops every waiting sample. [None] keeps every
+   waiting sample. *)
 let sound_keep : int option Atomic.t = Atomic.make None
 let install_sound_keep keep = Atomic.set sound_keep keep
 
@@ -404,14 +405,16 @@ let record_sound st =
   match Dos_machine.take_audio st.m with
   | Some pcm ->
     let pending = st.sound.pending in
-    Buffer.add_bytes pending pcm;
     st.sound.taken <- st.sound.taken + (Bytes.length pcm / 2);
     (match Atomic.get sound_keep with
-     | Some keep when Buffer.length pending > 2 * keep ->
-       let newest = Buffer.sub pending (Buffer.length pending - (2 * keep)) (2 * keep) in
-       Buffer.reset pending;
-       Buffer.add_string pending newest
-     | Some _ | None -> ())
+     | Some keep when keep <= 0 -> Buffer.reset pending
+     | Some keep ->
+       Buffer.add_bytes pending pcm;
+       if Buffer.length pending > 2 * keep then (
+         let newest = Buffer.sub pending (Buffer.length pending - (2 * keep)) (2 * keep) in
+         Buffer.reset pending;
+         Buffer.add_string pending newest)
+     | None -> Buffer.add_bytes pending pcm)
   | None -> invalid_arg "Dos_lane: a machine's sound starts when the machine is made"
 
 (* The clip of change count [count]: what the machine played since the last

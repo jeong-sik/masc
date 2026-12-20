@@ -98,10 +98,13 @@ let definition tool (schema : Masc_domain.tool_schema) =
       {listed with S.annotations = Some {S.title = None; read_only_hint = Some read_only;
         destructive_hint = None; idempotent_hint = None; open_world_hint = None}}
 
-let create ~base_path ~max_reply_bytes ~slot_cap () =
+let create ?(capture_sound = true) ~base_path ~max_reply_bytes ~slot_cap () =
   (* No reply carries more samples than this, so the machine keeps no more
-     waiting for one, whoever observes it and however rarely. *)
-  Dos_lane.install_sound_keep (Some (Dos_worker_sound.most_samples ~max_reply_bytes));
+     waiting for one, whoever observes it and however rarely. When sound
+     capture is disabled, keep zero samples so pending PCM is discarded
+     instead of accumulating unboundedly. *)
+  Dos_lane.install_sound_keep
+    (Some (if capture_sound then Dos_worker_sound.most_samples ~max_reply_bytes else 0));
   let history = Machine_input_history.create ~encode:Dos_lane.entry_json () in
   let events = ref [] in
   let module Machine = Dos_machine_tools.Make (struct
@@ -344,16 +347,31 @@ let create ~base_path ~max_reply_bytes ~slot_cap () =
      last observation as a WAV file of its own. *)
   let live_snapshot () =
     let open Result.Syntax in
-    let+ fields, screen, sound = match Machine.off_domain Dos_lane.live_with_sound with
-      | None -> Ok (["state", `String "no_machine"], None, None)
-      | Some (mark, frame, clip) ->
-          let+ screen = Machine.off_domain (fun () ->
-            Result.bind (Rgb_png.encode ~width:frame.width ~height:frame.height ~rgb:frame.rgb)
-              Machine_observation_packet.Screen.of_png)
-            |> Result.map_error (fun message -> "DOS screen PNG encoding failed: " ^ message) in
-          (["state", `String "changed";
-            "change_count", `Int mark.count; "incarnation", `String mark.incarnation], Some screen,
-           Some (mark, clip)) in
+    let encode_screen (frame : Dos_lane.frame) =
+      Machine.off_domain (fun () ->
+        Result.bind (Rgb_png.encode ~width:frame.width ~height:frame.height ~rgb:frame.rgb)
+          Machine_observation_packet.Screen.of_png)
+      |> Result.map_error (fun message -> "DOS screen PNG encoding failed: " ^ message)
+    in
+    let+ fields, screen, sound =
+      if capture_sound then
+        match Machine.off_domain Dos_lane.live_with_sound with
+        | None -> Ok (["state", `String "no_machine"], None, None)
+        | Some (mark, frame, clip) ->
+            let+ screen = encode_screen frame in
+            (["state", `String "changed";
+              "change_count", `Int mark.count; "incarnation", `String mark.incarnation], Some screen,
+             Some (mark, clip))
+      else
+        match Machine.off_domain (fun () -> Dos_lane.live ~since:None) with
+        | Dos_lane.Nothing_loaded -> Ok (["state", `String "no_machine"], None, None)
+        | Dos_lane.Unchanged _ -> Error "Dos_lane.live ~since:None returned Unchanged"
+        | Dos_lane.Changed (mark, frame) ->
+            let+ screen = encode_screen frame in
+            (["state", `String "changed";
+              "change_count", `Int mark.count; "incarnation", `String mark.incarnation], Some screen,
+             None)
+    in
     `Assoc (["source_kind", `String "dos_capture";
       "activity", Machine_action_feed.to_json_list (Dos_lane.recent_activity ())] @ fields), screen, sound in
   (* The clip the last reply carried for its mark. Dos_lane seals one clip a

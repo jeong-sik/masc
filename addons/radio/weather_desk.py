@@ -190,12 +190,62 @@ class WeatherDesk:
         publish(audio)
 
 
+def next_weather_retry_delay_s(
+    consecutive_failures: int,
+    *,
+    base_s: float = 15.0,
+    max_s: float = 300.0,
+) -> float:
+    """Return exponential retry delay: 0->15, 1->30, 2->60, 3->120, 4->240, 5+->300."""
+    if consecutive_failures <= 0 or base_s <= 0:
+        return base_s
+    if base_s >= max_s:
+        return max_s
+    delay = base_s
+    for _ in range(consecutive_failures):
+        delay *= 2
+        if delay >= max_s:
+            return max_s
+    return delay
+
+
+def _sanitize_error_detail(exc: Exception, *, limit: int = 160) -> str:
+    cleaned = "".join(
+        " " if ord(ch) < 0x20 or ord(ch) == 0x7F else ch for ch in str(exc)
+    )
+    collapsed = " ".join(cleaned.split())
+    if len(collapsed) <= limit:
+        return collapsed
+    return collapsed[: max(0, limit)]
+
+
 async def weather_loop(air, home):
     if not home:
         return
+    consecutive_failures = 0
     while True:
         try:
             await air.weather.refresh(air, home)
+        except asyncio.CancelledError:
+            raise
         except Exception as exc:
-            LOG.warning("Weather update unavailable (%s)", type(exc).__name__)
-        await asyncio.sleep(15)
+            consecutive_failures += 1
+            delay = next_weather_retry_delay_s(consecutive_failures)
+            detail = _sanitize_error_detail(exc)
+            if detail:
+                LOG.warning(
+                    "Weather update unavailable (%s: %s); retrying in %.0fs",
+                    type(exc).__name__,
+                    detail,
+                    delay,
+                )
+            else:
+                LOG.warning(
+                    "Weather update unavailable (%s); retrying in %.0fs",
+                    type(exc).__name__,
+                    delay,
+                )
+        else:
+            consecutive_failures = 0
+            delay = next_weather_retry_delay_s(0)
+        await asyncio.sleep(delay)

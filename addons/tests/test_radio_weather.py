@@ -22,7 +22,12 @@ from store import RadioStore
 from voice_buffer import VoiceBuffer
 import weather_audio
 from weather_audio import ObservationAudio
-from weather_desk import enabled_channels
+from weather_desk import (
+    _sanitize_error_detail,
+    enabled_channels,
+    next_weather_retry_delay_s,
+    weather_loop,
+)
 from weather_kma import KST, VALID_FOR, parse_observations, temperature
 from weather_points import POINTS
 
@@ -514,3 +519,87 @@ panelists = ["guest"]''')
             self.assertEqual(await part.read(), b"capital")
             self.now += 21
             self.assertEqual((await client.get(url)).status, 404)
+
+
+class WeatherLoopBackoffTests(unittest.IsolatedAsyncioTestCase):
+    def test_retry_delay_progression_and_clamps(self):
+        expected = [
+            (-2, 15.0),
+            (0, 15.0),
+            (1, 30.0),
+            (2, 60.0),
+            (3, 120.0),
+            (4, 240.0),
+            (5, 300.0),
+            (10, 300.0),
+            (10000, 300.0),
+        ]
+        for failures, want in expected:
+            with self.subTest(failures=failures):
+                self.assertEqual(next_weather_retry_delay_s(failures), want)
+
+    def test_sanitize_error_detail_strips_controls_and_caps_length(self):
+        noisy = RuntimeError("line1\r\n\t\x1b[31mboom\x7f   again")
+        self.assertEqual(_sanitize_error_detail(noisy), "line1 [31mboom again")
+        self.assertEqual(_sanitize_error_detail(RuntimeError("x" * 200)), "x" * 160)
+        self.assertEqual(_sanitize_error_detail(RuntimeError(" \n\t\r ")), "")
+
+    async def test_weather_loop_backs_off_resets_and_logs_sanitized_warning(self):
+        outcomes = [
+            RuntimeError("bad\nreply\x1b[0m"),
+            RuntimeError(""),
+            None,
+            RuntimeError("again"),
+        ]
+        calls = 0
+        sleeps = []
+
+        class FakeWeather:
+            async def refresh(self, air, home):
+                nonlocal calls
+                outcome = outcomes[calls]
+                calls += 1
+                if outcome is not None:
+                    raise outcome
+
+        async def fake_sleep(delay):
+            sleeps.append(delay)
+            if len(sleeps) >= len(outcomes):
+                raise asyncio.CancelledError()
+
+        air = Mock(weather=FakeWeather())
+        with (patch("weather_desk.asyncio.sleep", side_effect=fake_sleep),
+              self.assertLogs("radio.weather", level="WARNING") as captured):
+            with self.assertRaises(asyncio.CancelledError):
+                await weather_loop(air, Path("/tmp/station"))
+
+        self.assertEqual(sleeps, [30.0, 60.0, 15.0, 30.0])
+        self.assertEqual(len(captured.output), 3)
+        self.assertIn("RuntimeError: bad reply [0m", captured.output[0])
+        self.assertIn("retrying in 30s", captured.output[0])
+        self.assertNotIn("\n", captured.output[0].split("WARNING:", 1)[1])
+        self.assertIn("(RuntimeError); retrying in 60s", captured.output[1])
+        self.assertIn("RuntimeError: again", captured.output[2])
+        self.assertIn("retrying in 30s", captured.output[2])
+
+    async def test_weather_loop_propagates_cancellation_without_warning_or_sleep(self):
+        class CancelledWeather:
+            async def refresh(self, air, home):
+                raise asyncio.CancelledError()
+
+        air = Mock(weather=CancelledWeather())
+        sleep = AsyncMock()
+        with (patch("weather_desk.asyncio.sleep", sleep),
+              patch("weather_desk.LOG.warning") as warn):
+            with self.assertRaises(asyncio.CancelledError):
+                await weather_loop(air, Path("/tmp/station"))
+        warn.assert_not_called()
+        sleep.assert_not_awaited()
+
+    async def test_weather_loop_noop_without_home(self):
+        air = Mock(weather=Mock(refresh=AsyncMock()))
+        sleep = AsyncMock()
+        with patch("weather_desk.asyncio.sleep", sleep):
+            await weather_loop(air, None)
+        air.weather.refresh.assert_not_awaited()
+        sleep.assert_not_awaited()

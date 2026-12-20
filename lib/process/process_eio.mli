@@ -8,7 +8,10 @@
 
 (** Native foreground commands own a separate process group through the
     foreground manager. [proc_mgr] supplies pipe plumbing; direct callers of
-    that manager (LSP and official clients) retain their own lifecycle. *)
+    that manager (LSP and official clients) retain their own lifecycle.
+    Each guarded foreground run takes one snapshot of the process manager,
+    clock and directory capability. A replacement applies to subsequent
+    runs, including when the current run switches to Unix during setup. *)
 val init :
   cwd_default:Eio.Fs.dir_ty Eio.Path.t ->
   proc_mgr:Eio_unix.Process.mgr_ty Eio.Resource.t ->

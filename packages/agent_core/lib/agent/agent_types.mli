@@ -68,17 +68,14 @@ type narrower_model_input =
 (** The request a turn sends first, and the narrower requests the caller
     would send instead, widest first.
 
-    AGENT_CORE opens one provider attempt and sends one request. It calls a
-    step only after the request before it was refused before sending because
-    it does not fit ([Llm_provider.Complete.Context_window_exceeded]), front
-    to back, each at most once. A step may change the caller's state, so this
-    order is what keeps each narrower request built on the one before. A
-    provider's refusal of a sent request calls no step: the provider attempt
-    is the turn's only one. A narrower request that fails before it is sent
-    -- it cannot be checked or measured, or the windows are spent -- ends the
-    turn with the refusal before it, as the turn would end without it, and no
-    later step is called. The list is finite, so its length bounds how many
-    requests one turn compares. *)
+    An attempt compares a finite list of bodies in order. It asks each step
+    at most once after a local context overflow or a provider context or body
+    size refusal before generation. A step may change the caller's state.
+    Sending a narrower body stays in the same provider attempt.
+
+    If a step returns [Error e], the turn returns [e] and records the prior
+    request's evidence. If a new body is identical or cannot be admitted,
+    the prior refusal itself answers and no later step runs. *)
 type model_input_candidates =
   { request : Llm_provider.Types.message list
   ; narrower : narrower_model_input list

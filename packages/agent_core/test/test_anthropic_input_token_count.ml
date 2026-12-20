@@ -2614,19 +2614,14 @@ let test_identical_narrower_body_terminates_immediately () =
 
 module Projection = Agent_core.Agent.Execution_projection
 
-(* When the third of three requests fits, the turn's journal keeps one
-   provider attempt, ordinal 0, and the request that attempt records is the
-   third, the one sent. *)
-let test_the_one_provider_attempt_records_the_request_sent () =
+let with_recorded_request run =
+  let exception Finished in
   Eio_main.run
   @@ fun env ->
   try
     Eio.Switch.run
     @@ fun sw ->
     let net = Eio.Stdenv.net env in
-    let base_url, completion_body =
-      serve_admitted ~sw ~net ~count_of:measured_by_marker ~on_count:ignore ~stream:false
-    in
     let runtime =
       match
         Agent_core.Agent.create_execution_runtime
@@ -2654,32 +2649,7 @@ let test_the_one_provider_attempt_records_the_request_sent () =
                Ok ())
              ()
          in
-         let media_store = Agent_core.History.Memory_store.create () in
-         let agent =
-           build_admission_agent
-             ~media_store
-             ~net
-             ~provider_config:(config ~max_context:512 base_url)
-             ~model_input_projection:
-               (narrowing_projection
-                  ~media_store
-                  ~asked:(ref [])
-                  ~first:"first-request-too-large"
-                  [ (fun _ -> Ok (Some "second-request-too-large"))
-                  ; (fun _ -> Ok (Some "third-request-fits"))
-                  ])
-             ()
-         in
-         (match Agent_core.Agent.run ~sw ~execution_store agent "narrow the request" with
-          | Ok _ -> ()
-          | Error error -> fail (Agent_core.Error.to_string error));
-         let body =
-           match !completion_body with
-           | Some body -> body
-           | None -> fail "the request that fits was not sent"
-         in
-         check bool "the third request is the one sent" true
-           (contains ~sub:"third-request-fits" body);
+         let check_request = run ~sw ~net ~execution_store in
          let projection_value = function
            | Ok value -> value
            | Error error -> fail (Projection.error_to_string error)
@@ -2693,20 +2663,119 @@ let test_the_one_provider_attempt_records_the_request_sent () =
            projection_value (Agent_core.Agent.open_execution_projection ~runtime ~dir locator)
          in
          match projection_value (Projection.provider_requests projection ()) with
-         | [ { Projection.ordinal = 0
-             ; provenance = Some (Llm_provider.Completion_outcome.Serialized request)
-             ; _
-             }
-           ] ->
-           check string "the attempt records the request it sent"
-             Agent_core_sha256.(to_hex (digest_string body))
-             request.body_sha256
+         | [ { Projection.ordinal = 0; provenance = Some provenance; _ } ] ->
+           check_request provenance
          | requests ->
-           failf "expected one provider attempt that records its request, got %d"
+           failf "expected one provider attempt with request evidence, got %d rows"
              (List.length requests));
-    Eio.Switch.fail sw Exit
+    Eio.Switch.fail sw Finished
   with
-  | Exit -> ()
+  | Finished -> ()
+;;
+
+(* When the third of three requests fits, the turn's journal keeps one
+   provider attempt, ordinal 0, and the request that attempt records is the
+   third, the one sent. *)
+let test_the_one_provider_attempt_records_the_request_sent () =
+  with_recorded_request
+  @@ fun ~sw ~net ~execution_store ->
+  let base_url, completion_body =
+    serve_admitted ~sw ~net ~count_of:measured_by_marker ~on_count:ignore ~stream:false
+  in
+  let media_store = Agent_core.History.Memory_store.create () in
+  let agent =
+    build_admission_agent
+      ~media_store
+      ~net
+      ~provider_config:(config ~max_context:512 base_url)
+      ~model_input_projection:
+        (narrowing_projection
+           ~media_store
+           ~asked:(ref [])
+           ~first:"first-request-too-large"
+           [ (fun _ -> Ok (Some "second-request-too-large"))
+           ; (fun _ -> Ok (Some "third-request-fits"))
+           ])
+      ()
+  in
+  (match Agent_core.Agent.run ~sw ~execution_store agent "narrow the request" with
+   | Ok _ -> ()
+   | Error error -> fail (Agent_core.Error.to_string error));
+  let body =
+    match !completion_body with
+    | Some body -> body
+    | None -> fail "the request that fits was not sent"
+  in
+  check bool "the third request is the one sent" true
+    (contains ~sub:"third-request-fits" body);
+  function
+  | Completion_outcome.Serialized request ->
+    check string "the attempt records the request it sent"
+      Agent_core_sha256.(to_hex (digest_string body)) request.body_sha256
+  | (Completion_outcome.Not_serialized | Cache_reused _ | External_unobserved
+    | Interrupted_unobserved) as provenance ->
+    failf "unexpected request evidence %a" Completion_outcome.pp_request_provenance provenance
+;;
+
+let test_failed_narrowing_keeps_transport_evidence ~stream ~observed () =
+  with_recorded_request
+  @@ fun ~sw ~net ~execution_store ->
+  let pc = body_only_provider_config ~stream in
+  let calls = ref 0 and asked = ref [] and frames = ref [] in
+  let sent = ref None in
+  let answer request result =
+    incr calls;
+    let outcome =
+      if observed then (
+        match Llm_transport.admitted_http_body_of_request request with
+        | Some body ->
+          Completion_outcome.after_serialization ~request:body.serialized_request result
+        | None -> fail "the transport received no admitted body")
+      else Completion_outcome.external_unobserved result
+    in
+    sent := Some outcome.request_provenance;
+    outcome
+  in
+  let refused =
+    Error (Http_client.HttpError
+             { code = 413; body = Http_client.Received "too large"; retry_after_header = None })
+  in
+  let refused_frame = MessageStart { id = "refused"; model = pc.model_id; usage = None } in
+  let transport =
+    { Llm_transport.invoke_sync = (fun request ->
+        if stream then fail "expected a stream";
+        answer request { Llm_transport.response = refused; latency_ms = None })
+    ; invoke_stream = (fun ?on_telemetry:_ ~on_event request ->
+        if not stream then fail "expected a synchronous request";
+        on_event refused_frame;
+        answer request refused)
+    }
+  in
+  let media_store = Agent_core.History.Memory_store.create () in
+  let failure = Agent_core.Error.Internal "narrower request unavailable" in
+  let agent =
+    Agent_core.Agent.create ~net ~media_store ~config:(agent_config_of_provider pc)
+      ~options:{ Agent_core.Agent.default_options with provider_config = Some pc; transport = Some transport }
+      ~context_fit_admission:Agent_core.Agent.Body_only
+      ~model_input_projection:
+        (narrowing_projection ~media_store ~asked ~first:"initial body"
+           [ (fun _ -> Error failure); (fun _ -> fail "called a step after failure") ])
+      ()
+  in
+  let result =
+    if stream then Agent_core.Agent.run_stream ~sw ~execution_store
+        ~on_event:(fun frame -> frames := frame :: !frames) agent "go"
+    else Agent_core.Agent.run ~sw ~execution_store agent "go"
+  in
+  check bool "step error answers" true (result = Error failure);
+  check int "one transport call" 1 !calls;
+  check (list int) "one step" [ 0 ] (List.map fst !asked);
+  check bool "earlier refusal is superseded by the step error" false (List.mem refused_frame !frames);
+  fun recorded ->
+    let evidence =
+      testable Completion_outcome.pp_request_provenance Completion_outcome.equal_request_provenance
+    in
+    check (option evidence) "the journal keeps the original request evidence" !sent (Some recorded)
 ;;
 
 let test_agent_count_preflight_uses_completion_timeout () =
@@ -3171,6 +3240,22 @@ let () =
             "the one provider attempt records the narrower request sent"
             `Quick
             test_the_one_provider_attempt_records_the_request_sent
+        ; test_case
+            "failed narrowing preserves sync serialized evidence"
+            `Quick
+            (test_failed_narrowing_keeps_transport_evidence ~stream:false ~observed:true)
+        ; test_case
+            "failed narrowing preserves sync external evidence"
+            `Quick
+            (test_failed_narrowing_keeps_transport_evidence ~stream:false ~observed:false)
+        ; test_case
+            "failed narrowing preserves stream serialized evidence"
+            `Quick
+            (test_failed_narrowing_keeps_transport_evidence ~stream:true ~observed:true)
+        ; test_case
+            "failed narrowing preserves stream external evidence"
+            `Quick
+            (test_failed_narrowing_keeps_transport_evidence ~stream:true ~observed:false)
         ; test_case
             "Agent count preflight uses completion timeout"
             `Quick

@@ -1460,7 +1460,7 @@ let test_server_startup_refuses_retained_board_workspace () =
           let retained = Masc.Board.global () in
           (* Use a real nested checkout request: the server must validate the
              resolved workspace root, rather than blindly append .masc to argv. *)
-          mkdir_p (Filename.concat base_b ".git");
+          write_file (Filename.concat base_b ".git/HEAD") "ref: refs/heads/main\n";
           let raw_request = Filename.concat base_b "nested" in
           mkdir_p raw_request;
           Masc_test_deps.with_workspace base_b @@ fun () ->

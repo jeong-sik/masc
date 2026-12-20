@@ -246,7 +246,7 @@ let test_flat_tool_surface () =
     keeper_schedule_tools;
   let inventory_names =
     let open Yojson.Safe.Util in
-    Tool_misc_introspection.tool_inventory_json () ~include_hidden:false
+    Tool_misc_introspection.tool_inventory_json (Tool_dispatch.Snapshot.current ())
     |> member "tools" |> to_list |> List.map (fun row -> row |> member "name" |> to_string)
   in
   List.iter

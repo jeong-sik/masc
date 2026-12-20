@@ -499,17 +499,10 @@ let decode_published_tools_memoized json =
       Atomic.set tools_decode_memo (Some (json, decoded));
       decoded
 
-let compute_standalone_tools_json ~config =
-  let ctx : Tool_misc.context =
-    { config
-    ; agent_name = "dashboard"
-    ; help_schemas = Config.raw_all_tool_schemas
-    }
-  in
-  let inventory = Tool_misc.tool_inventory_json ctx ~include_hidden:true in
-  let usage =
-    Tool_unified.summary_report
-      ~public_names:Keeper_tool_descriptor_resolution.public_names_for_internal ()
+let compute_standalone_tools_json () =
+  let inventory, usage =
+    Tool_misc_introspection.dashboard_tools
+      ~public_names:Keeper_tool_descriptor_resolution.public_names_for_internal
   in
   `Assoc
     [ ("generated_at", `String (Masc_domain.now_iso ()))
@@ -823,7 +816,7 @@ let create_request config =
        | None ->
            Domain_pool_ref.submit_io_or_inline
              ~name:"Graphql_runtime_tools_usage.dashboardTools" (fun () ->
-               compute_standalone_tools_json ~config
+               compute_standalone_tools_json ()
                |> decode_dashboard_tools_json ~effective_keeper_surface:None))
   in
   let surface keeper_name =

@@ -114,6 +114,15 @@ let read ~base_path ~keeper_name ~token_env =
        Error (Printf.sprintf "This Keeper holds no %s: set `%s` in this Keeper's secrets.%s" token_env token_env where)
      | Ok (Some { value; _ }) when String.trim value = "" ->
        Error (Printf.sprintf "%s is set in this Keeper's secrets but is empty: put the key there." token_env)
+     | Ok (Some { value; _ }) when String.exists (fun c -> Char.Ascii.is_control c) value ->
+       (* The secret store refuses a value with CR, LF or NUL and admits any
+          other control character. A header line cannot carry one, so the key
+          is refused here, before anything is sent. *)
+       Error
+         (Printf.sprintf
+            "%s holds a control character, which cannot travel in an HTTP header. Put the key \
+             in this Keeper's secrets without one."
+            token_env)
      | Ok (Some { value; scope }) ->
        (match scope with
         | Projection.Keeper_secret -> Ok value

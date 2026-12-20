@@ -502,6 +502,24 @@ let test_the_key_is_read_only_when_a_request_would_be_sent () =
   check int "nothing was sent for any of them" 0 (sent_count sent)
 ;;
 
+(* The secret store admits a value with any control character but CR, LF
+   and NUL. A header line cannot carry one, so such a key is refused
+   before anything is sent, and the refusal names the entry. *)
+let test_a_key_that_holds_a_control_character_is_refused () =
+  with_declarations @@ fun base_path _clock ->
+  seed_keeper ~base_path ();
+  let transport, sent = recording (fun () -> ok 200 "{}") in
+  List.iter
+    (fun value ->
+       set_key ~base_path Projection.Keeper_secret value;
+       check str "the refusal names the entry"
+         "ACME_API_KEY holds a control character, which cannot travel in an HTTP header. Put the \
+          key in this Keeper's secrets without one."
+         (refused (handle ~base_path ~transport (read "whoami" ())));
+       check int "nothing was sent" 0 (sent_count sent))
+    [ key ^ "\t"; key ^ "\001"; "\127" ^ key ]
+;;
+
 let test_an_undeclared_read_or_arguments_that_do_not_fit_are_refused_before_any_request () =
   with_declarations @@ fun base_path _clock ->
   seed_keeper ~base_path ();
@@ -1012,6 +1030,8 @@ let () =
             test_a_secret_store_that_does_not_read_refuses_the_read
         ; Alcotest.test_case "the key is read only when a request would be sent" `Quick
             test_the_key_is_read_only_when_a_request_would_be_sent
+        ; Alcotest.test_case "a key that holds a control character is refused" `Quick
+            test_a_key_that_holds_a_control_character_is_refused
         ; Alcotest.test_case "an undeclared read or arguments that do not fit are refused before any request" `Quick
             test_an_undeclared_read_or_arguments_that_do_not_fit_are_refused_before_any_request
         ] )

@@ -93,37 +93,6 @@ let inspect_container_running ?timeout_sec container_name =
   | Error _ as error -> error
 ;;
 
-type failed_exec_recovery =
-  | Preserve_failed_exec
-  | Restart_failed_exec
-  | Failed_exec_state_probe_error of string
-
-(* Asked only after a Docker exec failed: every exec entrypoint runs
-   [docker_exec_only] first, which refuses a microvm runtime. *)
-let failed_exec_recovery ?timeout_sec (t : t) =
-  match get_state t with
-  | Not_started -> Restart_failed_exec
-  | Running { container_name } ->
-    (match
-       Keeper_sandbox_runtime.probe_container_state_optional
-         ~container_name
-         ?timeout_sec
-         ()
-     with
-     | Ok Keeper_sandbox_runtime.Docker_container_running -> Preserve_failed_exec
-     | Ok Keeper_sandbox_runtime.Docker_container_stopped
-     | Ok Keeper_sandbox_runtime.Docker_container_absent -> Restart_failed_exec
-     | Error detail -> Failed_exec_state_probe_error detail)
-;;
-
-let failed_exec_state_probe_error ~status ~output detail =
-  Printf.sprintf
-    "docker_container_state_probe_failed_after_exec: status=%s output=%s probe_error=%s"
-    (Keeper_sandbox_exec_failure.status_label status)
-    (Keeper_sandbox_runtime.docker_failure_output_for_log output)
-    detail
-;;
-
 (* A microvm guest mounts its work volume, the shim, runtime config, and its
    immutable GitHub identity snapshot -- never the host playground. It still
    has no generic secret projection or workspace-state mounts, and no

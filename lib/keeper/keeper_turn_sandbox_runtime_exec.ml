@@ -3,8 +3,33 @@ open Keeper_turn_sandbox_runtime_run_argv
 open Keeper_turn_sandbox_runtime_container
 open Keeper_turn_sandbox_runtime_start
 
-(* The argv [run_exec_with_status_split_once] runs: the turn-scoped
-   container, the same uid, the rewritten paths. *)
+let rewrite_command_argv (t : t) command_argv =
+  List.map
+    (fun arg ->
+      let rewritten =
+        Keeper_sandbox_runtime.rewrite_host_root_to_container_root
+          ~host_root:t.host_root
+          ~container_root:t.container_root
+          arg
+      in
+      if String.equal t.raw_host_root t.host_root
+      then rewritten
+      else
+        Keeper_sandbox_runtime.rewrite_host_root_to_container_root
+          ~host_root:t.raw_host_root
+          ~container_root:t.container_root
+          rewritten)
+    command_argv
+;;
+
+let docker_argv t ~container_name ~container_cwd ~stdin command_argv =
+  exec_prefix t ~container_cwd ~stdin
+  @ (container_name :: rewrite_command_argv t command_argv)
+;;
+
+(* An exit code, even 126 or 127, cannot tell whether the program acted.
+   Check the container before submitting a command. A later observation
+   can only inform the next request. *)
 let exec_argv ?stdin ?timeout_sec ~validate_cached_container (t : t) ~cwd ~command_argv =
   let open Result.Syntax in
   let* () = docker_exec_only t in
@@ -12,31 +37,11 @@ let exec_argv ?stdin ?timeout_sec ~validate_cached_container (t : t) ~cwd ~comma
   let* container_name =
     ensure_started ~validate_running:validate_cached_container ?timeout_sec t
   in
-  let command_argv =
-    List.map
-      (fun arg ->
-         let rewritten =
-           Keeper_sandbox_runtime.rewrite_host_root_to_container_root
-             ~host_root:t.host_root
-             ~container_root:t.container_root
-             arg
-         in
-         if String.equal t.raw_host_root t.host_root
-         then rewritten
-         else
-           Keeper_sandbox_runtime.rewrite_host_root_to_container_root
-             ~host_root:t.raw_host_root
-             ~container_root:t.container_root
-             rewritten)
-      command_argv
-  in
-  Ok
-    (exec_prefix t ~container_cwd ~stdin:(Option.value stdin ~default:false)
-     @ (container_name :: command_argv))
+  Ok (docker_argv t ~container_name ~container_cwd
+        ~stdin:(Option.value stdin ~default:false) command_argv)
 ;;
 
-let run_exec_with_status_split_once
-      ?(validate_cached_container = false)
+let run_exec_with_optional_output_files
       ?(stdin_content : string option)
       ?on_stdout_chunk
       ?on_stderr_chunk
@@ -50,7 +55,7 @@ let run_exec_with_status_split_once
     exec_argv
       ~stdin:(Option.is_some stdin_content)
       ?timeout_sec
-      ~validate_cached_container
+      ~validate_cached_container:true
       t
       ~cwd
       ~command_argv
@@ -86,60 +91,6 @@ let run_exec_with_status_split_once
         result, Some files
     in
     Ok (st, stdout, stderr, files)
-;;
-
-let run_exec_with_optional_output_files
-      ?stdin_content
-      ?on_stdout_chunk
-      ?on_stderr_chunk
-      ?timeout_sec
-      ?capture_dir
-      (t : t)
-      ~(cwd : string)
-      ~(command_argv : string list)
-  =
-  let has_output_callback =
-    Option.is_some on_stdout_chunk || Option.is_some on_stderr_chunk
-  in
-  match
-    run_exec_with_status_split_once
-      ~validate_cached_container:has_output_callback
-      ?stdin_content
-      ?on_stdout_chunk
-      ?on_stderr_chunk
-      ?timeout_sec
-      ?capture_dir
-      t
-      ~cwd
-      ~command_argv
-  with
-  | Error _ as err -> err
-  | Ok (((Unix.WEXITED 126 | Unix.WEXITED 127) as status), stdout, stderr, _) as failed ->
-    (match failed_exec_recovery ?timeout_sec t with
-     | Preserve_failed_exec -> failed
-     | Restart_failed_exec ->
-       set_state t Not_started;
-       (match
-          run_exec_with_status_split_once
-            ?stdin_content
-            ?on_stdout_chunk
-            ?on_stderr_chunk
-            ?timeout_sec
-            ?capture_dir
-            t
-            ~cwd
-            ~command_argv
-        with
-        | Ok _ as ok -> ok
-        | Error _ as err -> err)
-     | Failed_exec_state_probe_error detail ->
-       Error
-         (failed_exec_state_probe_error
-            ~status
-            ~output:(output_for_status ~stdout ~stderr)
-            detail))
-  | Ok (((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), _, _, _) as other) ->
-    Ok other
 ;;
 
 let run_exec_with_status_split
@@ -190,32 +141,7 @@ type exec_pipeline_stage = {
   cwd : string option;
 }
 
-let rewrite_command_argv (t : t) command_argv =
-  List.map
-    (fun arg ->
-      let rewritten =
-        Keeper_sandbox_runtime.rewrite_host_root_to_container_root
-          ~host_root:t.host_root
-          ~container_root:t.container_root
-          arg
-      in
-      if String.equal t.raw_host_root t.host_root
-      then rewritten
-      else
-        Keeper_sandbox_runtime.rewrite_host_root_to_container_root
-          ~host_root:t.raw_host_root
-          ~container_root:t.container_root
-          rewritten)
-    command_argv
-;;
-
-let docker_exec_pipeline_argv (t : t) ~container_name ~container_cwd command_argv =
-  exec_prefix t ~container_cwd ~stdin:true
-  @ (container_name :: rewrite_command_argv t command_argv)
-;;
-
-let run_exec_pipeline_with_status_once
-      ?(validate_cached_container = false)
+let run_exec_pipeline_with_status
       ?on_stdout_chunk
       ?on_stderr_chunk
       ?timeout_sec
@@ -235,12 +161,12 @@ let run_exec_pipeline_with_status_once
   in
   let* projected_stages = project_stages [] stages in
   let* container_name =
-    ensure_started ~validate_running:validate_cached_container ?timeout_sec t
+    ensure_started ~validate_running:true ?timeout_sec t
   in
   let process_stages =
     List.map
       (fun (command_argv, container_cwd) ->
-        let argv = docker_exec_pipeline_argv t ~container_name ~container_cwd command_argv in
+        let argv = docker_argv t ~container_name ~container_cwd ~stdin:true command_argv in
         Process_eio.plumbed_stage
           ~argv
           ~env:(Some (sandbox_environment ()))
@@ -254,48 +180,6 @@ let run_exec_pipeline_with_status_once
     ?on_stdout_chunk
     ?on_stderr_chunk
     process_stages
-;;
-
-let run_exec_pipeline_with_status ?on_stdout_chunk ?on_stderr_chunk ?timeout_sec
-    t ~cwd ~stages =
-  let has_output_callback =
-    Option.is_some on_stdout_chunk || Option.is_some on_stderr_chunk
-  in
-  match
-    run_exec_pipeline_with_status_once
-      ~validate_cached_container:has_output_callback
-      ?timeout_sec
-      t
-      ?on_stdout_chunk
-      ?on_stderr_chunk
-      ~cwd
-      ~stages
-  with
-  | Error _ as err -> err
-  | Ok (((Unix.WEXITED 126 | Unix.WEXITED 127) as status), stdout, stderr) as failed ->
-    (match failed_exec_recovery ?timeout_sec t with
-     | Preserve_failed_exec -> failed
-     | Restart_failed_exec ->
-       set_state t Not_started;
-       (match
-          run_exec_pipeline_with_status_once
-            ?timeout_sec
-            t
-            ?on_stdout_chunk
-            ?on_stderr_chunk
-            ~cwd
-            ~stages
-        with
-        | Ok _ as ok -> ok
-        | Error _ as err -> err)
-     | Failed_exec_state_probe_error detail ->
-       Error
-         (failed_exec_state_probe_error
-            ~status
-            ~output:(output_for_status ~stdout ~stderr)
-            detail))
-  | Ok (((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _), _, _) as other) ->
-    Ok other
 ;;
 
 let run_command_with_status

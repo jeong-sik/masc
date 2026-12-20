@@ -365,18 +365,88 @@ let test_duplicate_record_id_is_idempotent () =
     in
     Tool_metrics_store.insert ~masc_root:(masc_root base_path) ~result_bytes:0 ~failure_class:None row
     |> get_ok "first insert";
-    Tool_metrics_store.insert ~masc_root:(masc_root base_path) ~result_bytes:0 ~failure_class:None row
+    let masc_root = masc_root base_path in
+    Tool_metrics_store.insert ~masc_root ~result_bytes:100
+      ~failure_class:(Some Tool_result.Policy_rejection) ~caller:"late"
+      { row with disposition = "failed" }
     |> get_ok "duplicate insert";
+    let recent = Tool_metrics_store.read_recent_with_caller ~masc_root ~n:1 ()
+      |> get_ok "read replayed call" in
+    Alcotest.(check bool) "unchanged event and absent caller" true
+      (recent = [row, None]);
+    Alcotest.(check int) "no failure class attached to a completed call" 0
+      (count_rows ~masc_root "tool_metric_failure_classes");
     Alcotest.(check int)
       "duplicate record id keeps one row"
       1
-      (Tool_metrics_store.summary ~masc_root:(masc_root base_path)
+      (Tool_metrics_store.summary ~masc_root
        |> get_ok "summary after duplicate").entry_count)
+
+let test_rejected_metric_writes_are_atomic () =
+  with_tmp_dir (fun base_path ->
+    let masc_root = masc_root base_path in
+    let row : Tool_metrics_store.row =
+      { record_id = "invalid"
+      ; ts = 1.0
+      ; tool_name = "alpha"
+      ; disposition = "failed"
+      ; duration_ms = 5.
+      }
+    in
+    let insert row =
+      Tool_metrics_store.insert ~masc_root ~result_bytes:42
+        ~failure_class:(Some Tool_result.Policy_rejection) ~caller:"keeper" row
+    in
+    insert {row with record_id = "first"} |> get_ok "valid insert";
+    let reject row = Alcotest.(check bool) "rejected" true
+        (Result.is_error (insert row)) in
+    List.iter (fun invalid ->
+      reject {row with ts = invalid};
+      reject {row with duration_ms = invalid})
+      [Float.nan; Float.infinity; Float.neg_infinity; -1.];
+    List.iter reject
+      [{row with disposition = "unknown"}; {row with disposition = "completed"};
+       {row with disposition = "deferred"}; {row with tool_name = ""}];
+    let tables = ["tool_metric_events"; "tool_metric_result_sizes";
+                  "tool_metric_failure_classes"; "tool_metric_callers"] in
+    List.iter (fun table ->
+      Alcotest.(check int) "no partial metadata" 1 (count_rows ~masc_root table))
+      tables;
+    insert row |> get_ok "valid retry";
+    List.iter (fun table ->
+      Alcotest.(check int) "metadata committed with event" 2 (count_rows ~masc_root table))
+      tables)
+
+let test_incomplete_records_are_not_adopted () =
+  with_tmp_dir (fun base_path ->
+    let masc_root = masc_root base_path in
+    let insert record_id =
+      Tool_metrics_store.insert ~masc_root ~result_bytes:1 ~failure_class:None
+        { record_id; ts = 1.; tool_name = "alpha"; disposition = "completed"; duration_ms = 5. }
+    in
+    insert "complete" |> get_ok "first insert";
+    let db = Sqlite3.db_open (Tool_metrics_store.database_path ~masc_root) in
+    Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db)) (fun () ->
+      let execute sql =
+        Alcotest.(check bool) "seed orphan annotation" true
+          (Sqlite3.Rc.is_success (Sqlite3.exec db sql))
+      in
+      execute "INSERT INTO tool_metric_result_sizes VALUES ('size',500)";
+      execute "INSERT INTO tool_metric_callers VALUES ('caller','earlier')";
+      execute "INSERT INTO tool_metric_failure_classes VALUES ('class','runtime_failure')");
+    List.iter (fun id ->
+      Alcotest.(check bool) "orphan cannot describe another call" true
+        (Result.is_error (insert id)))
+      ["caller"; "class"; "size"];
+    let summary = Tool_metrics_store.summary ~masc_root |> get_ok "after refusal" in
+    Alcotest.(check int) "event rolled back" 1 summary.entry_count;
+    Alcotest.(check int) "no new sizes" 2 (count_rows ~masc_root "tool_metric_result_sizes");
+    insert "after" |> get_ok "next write still commits")
 
 let test_summary_cache_tracks_inserts_prunes_and_external_writes () =
   with_tmp_dir (fun base_path ->
     let root = masc_root base_path in
-    let insert ~record_id ~ts =
+    let attempt ~record_id ~ts =
       Tool_metrics_store.insert
         ~masc_root:root
         ~result_bytes:0
@@ -387,7 +457,9 @@ let test_summary_cache_tracks_inserts_prunes_and_external_writes () =
         ; disposition = "completed"
         ; duration_ms = 1.0
         }
-      |> get_ok ("insert " ^ record_id)
+    in
+    let insert ~record_id ~ts =
+      attempt ~record_id ~ts |> get_ok ("insert " ^ record_id)
     in
     let now = Unix.gettimeofday () in
     insert ~record_id:"r1" ~ts:(now -. 10.0);
@@ -449,12 +521,13 @@ let test_summary_cache_tracks_inserts_prunes_and_external_writes () =
     let s7 = Tool_metrics_store.summary ~masc_root:root |> get_ok "after ext + local insert" in
     Alcotest.(check int) "ext write + local insert refreshes count" 5 s7.entry_count;
     Alcotest.(check (option (float 0.01))) "ext write + local insert refreshes latest_ts" (Some (now +. 200.0)) s7.latest_ts;
-    (* Constraint-ignored inserts (NaN / negative ts) must leave cached summary untouched. *)
-    insert ~record_id:"r-nan" ~ts:Float.nan;
-    insert ~record_id:"r-neg" ~ts:(-1.0);
-    let s8 = Tool_metrics_store.summary ~masc_root:root |> get_ok "after ignored invalid ts" in
-    Alcotest.(check int) "ignored invalid inserts do not change count" 5 s8.entry_count;
-    Alcotest.(check (option (float 0.01))) "ignored invalid inserts do not poison latest_ts" (Some (now +. 200.0)) s8.latest_ts)
+    List.iter (fun ts ->
+      Alcotest.(check bool) "invalid timestamp rejected" true
+        (Result.is_error (attempt ~record_id:"invalid" ~ts)))
+      [Float.nan; -1.; Float.infinity];
+    let s8 = Tool_metrics_store.summary ~masc_root:root |> get_ok "after rejected invalid ts" in
+    Alcotest.(check int) "rejected invalid inserts do not change count" 5 s8.entry_count;
+    Alcotest.(check (option (float 0.01))) "rejected invalid inserts do not poison latest_ts" (Some (now +. 200.0)) s8.latest_ts)
 
 let test_private_mode_auto_vacuum_and_periodic_maintenance () =
   with_tmp_dir (fun base_path ->
@@ -635,6 +708,10 @@ let () =
           ; eio_test
               "duplicate record ids are idempotent"
               test_duplicate_record_id_is_idempotent
+          ; eio_test "refused metrics leave no partial event or metadata"
+              test_rejected_metric_writes_are_atomic
+          ; eio_test "an orphan annotation cannot be attributed to a new call"
+              test_incomplete_records_are_not_adopted
           ; eio_test
               "summary cache tracks inserts, prunes, and external writes"
               test_summary_cache_tracks_inserts_prunes_and_external_writes

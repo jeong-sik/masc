@@ -68,6 +68,13 @@ let provider_usage_history_reader :
 let install_provider_usage_history_reader reader =
   Atomic.set provider_usage_history_reader (Some reader)
 
+let lane_addon_exported_tools_reader :
+    (Workspace.config -> string list) option Atomic.t =
+  Atomic.make None
+
+let install_lane_addon_exported_tools_reader reader =
+  Atomic.set lane_addon_exported_tools_reader (Some reader)
+
 (* ------------------------------------------------------------------------- *)
 (* Dashboard tools views & decoding                                          *)
 (* ------------------------------------------------------------------------- *)
@@ -89,6 +96,26 @@ type tool_origin =
 let tool_origin_name = function
   | To_descriptor -> "DESCRIPTOR"
   | To_instruction_skill -> "INSTRUCTION_SKILL"
+
+type tool_boundary =
+  | Tb_internal_core
+  | Tb_public_mcp
+  | Tb_spawned_agent_mcp
+  | Tb_lane_addon_export
+[@@deriving enumerate]
+
+let tool_boundary_name = function
+  | Tb_internal_core -> "INTERNAL_CORE"
+  | Tb_public_mcp -> "PUBLIC_MCP"
+  | Tb_spawned_agent_mcp -> "SPAWNED_AGENT_MCP"
+  | Tb_lane_addon_export -> "LANE_ADDON_EXPORT"
+
+let classify_tool_boundary ~addon_tools ~name ~surfaces =
+  if List.exists (String.equal name) addon_tools then Tb_lane_addon_export
+  else if List.exists (String.equal "public_mcp") surfaces then Tb_public_mcp
+  else if List.exists (String.equal "spawned_agent_mcp") surfaces then
+    Tb_spawned_agent_mcp
+  else Tb_internal_core
 
 type tool_distribution_view =
   { dist_total : int
@@ -118,6 +145,7 @@ type tool_inventory_entry_view =
   ; ti_surfaces : string list
   ; ti_doc_refs : string list
   ; ti_prompt_hints : string list
+  ; ti_boundary : tool_boundary
   }
 
 type tool_usage_row_view =
@@ -236,6 +264,10 @@ let decode_inventory_entry json =
       let ti_surfaces = opt_string_list "surfaces" json in
       let ti_doc_refs = opt_string_list "doc_refs" json in
       let ti_prompt_hints = opt_string_list "prompt_hints" json in
+      let ti_boundary =
+        classify_tool_boundary ~addon_tools:[] ~name:ti_name
+          ~surfaces:ti_surfaces
+      in
       Some
         { ti_name
         ; ti_description
@@ -249,6 +281,7 @@ let decode_inventory_entry json =
         ; ti_surfaces
         ; ti_doc_refs
         ; ti_prompt_hints
+        ; ti_boundary
         }
 
 let decode_usage_row json =
@@ -822,6 +855,26 @@ let check_keeper_surface_access ~(auth : authorized) ~keeper_name =
              "PAT lacks own-Keeper management scope for this Keeper")
       else Ok ()
 
+let apply_tool_boundaries ~config (view : dashboard_tools_ready_view) =
+  let addon_tools =
+    match Atomic.get lane_addon_exported_tools_reader with
+    | None -> []
+    | Some reader -> reader config
+  in
+  if addon_tools = [] then view
+  else
+    { view with
+      dt_tools =
+        List.map
+          (fun (entry : tool_inventory_entry_view) ->
+            { entry with
+              ti_boundary =
+                classify_tool_boundary ~addon_tools ~name:entry.ti_name
+                  ~surfaces:entry.ti_surfaces
+            })
+          view.dt_tools
+    }
+
 let read_dashboard_tools ~(auth : authorized) ~keeper =
   let* surface =
     match keeper with
@@ -832,8 +885,11 @@ let read_dashboard_tools ~(auth : authorized) ~keeper =
   in
   let result = Lazy.force auth.request.catalog in
   match result, surface with
-  | _, None -> Ok result
+  | Tools_ready view, None ->
+      Ok (Tools_ready (apply_tool_boundaries ~config:auth.request.config view))
+  | Tools_warming _, None -> Ok result
   | Tools_ready view, Some _ ->
+      let view = apply_tool_boundaries ~config:auth.request.config view in
       Ok (Tools_ready { view with dt_effective_keeper_surface = surface })
   | Tools_warming view, Some _ ->
       Ok (Tools_warming { view with dtw_effective_keeper_surface = surface })
@@ -1022,6 +1078,13 @@ let make_fields (type ctx)
               c.cu_outside_catalog_called)
         ]
   in
+  let tool_boundary_typ =
+    Schema.enum "DashboardToolBoundary"
+      ~values:
+        (List.map
+           (fun v -> Schema.enum_value (tool_boundary_name v) ~value:v)
+           all_of_tool_boundary)
+  in
   let inventory_entry_typ =
     Schema.obj "DashboardToolInventoryEntry"
       ~fields:
@@ -1077,6 +1140,10 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
             ~resolve:(fun _ (e : tool_inventory_entry_view) -> e.ti_prompt_hints)
+        ; Schema.field "boundary"
+            ~typ:(Schema.non_null tool_boundary_typ)
+            ~args:Arg.[]
+            ~resolve:(fun _ (e : tool_inventory_entry_view) -> e.ti_boundary)
         ]
   in
   let usage_row_typ =
@@ -1409,6 +1476,13 @@ module For_testing = struct
     Atomic.set provider_usage_history_reader reader;
     Fun.protect
       ~finally:(fun () -> Atomic.set provider_usage_history_reader prev)
+      f
+
+  let with_lane_addon_exported_tools_reader reader f =
+    let prev = Atomic.get lane_addon_exported_tools_reader in
+    Atomic.set lane_addon_exported_tools_reader reader;
+    Fun.protect
+      ~finally:(fun () -> Atomic.set lane_addon_exported_tools_reader prev)
       f
 
   let reset_caches () =

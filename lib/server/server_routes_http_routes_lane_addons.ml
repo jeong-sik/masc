@@ -1052,6 +1052,8 @@ let register_delivery ~sw ~clock =
            | Tool_result.Failed failure -> Error failure.message))
 
 let register_graphql_image_inspector ~clock =
+  Graphql_runtime_tools_usage.install_lane_addon_exported_tools_reader
+    (fun config -> Lane_addon_runtime.exported_tool_names ~config);
   Graphql_lane_addons.install_image_inspector (fun package ->
       match current_server_state () with
       | None ->

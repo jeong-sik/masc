@@ -216,7 +216,6 @@ type session_id_header =
 let is_visible_ascii_session_id value =
   let len = String.length value in
   len > 0
-  && len <= 128
   &&
   let rec loop idx =
     if idx >= len
@@ -497,12 +496,24 @@ let dispatch t ~request ~tool_specs ~tool_execution_mode ~call_tool message =
              | Ok result ->
                let snap = Runtime_official_client_mcp.snapshot_session target_session in
                let issued_session_id =
-                 match fresh_sid, result.request with
-                 | Some sid, Runtime_official_client_mcp.Initialize when !locked ->
-                   Hashtbl.replace t.sessions sid target_session;
-                   t.default_session <- target_session;
-                   Some sid
-                 | (Some _ | None), _ -> None
+                 if not !locked
+                 then None
+                 else (
+                   match result.request with
+                   | Runtime_official_client_mcp.Initialize ->
+                     (match fresh_sid with
+                      | Some sid ->
+                        Hashtbl.replace t.sessions sid target_session;
+                        (match req_sid with
+                         | None -> t.default_session <- target_session
+                         | Some _ -> ());
+                        Some sid
+                      | None -> None)
+                   | Runtime_official_client_mcp.Initialized_notification
+                   | Runtime_official_client_mcp.Tools_list
+                   | Runtime_official_client_mcp.Tools_call
+                   | Runtime_official_client_mcp.Other_notification
+                   | Runtime_official_client_mcp.Unsupported_request -> None)
                in
                if !locked then advance_bridge_phase t snap;
                if result.tool_called
@@ -716,7 +727,7 @@ let handle_delete t request =
   match session_id_header request with
   | No_session_id ->
     reject t;
-    respond `Method_not_allowed "Session deletion is not enabled"
+    respond `Method_not_allowed "Mcp-Session-Id header is required for session deletion"
   | Invalid_session_id detail ->
     reject t;
     respond `Bad_request detail
@@ -730,6 +741,8 @@ let handle_delete t request =
            | Error detail -> Error (`Bad_request, detail)
            | Ok () ->
              Hashtbl.remove t.sessions sid;
+             if t.default_session == session
+             then t.default_session <- Runtime_official_client_mcp.create_session ();
              Ok ()))
     in
     (match outcome with

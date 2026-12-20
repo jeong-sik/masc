@@ -6,10 +6,11 @@
     connections.
 
     Each successful [initialize] issues an [Mcp-Session-Id] response header
-    bound to an isolated session state (and updates the fallback headerless
-    session for clients that omit [Mcp-Session-Id]). [DELETE] with a live
-    [Mcp-Session-Id] retires that session with [204 No Content], after which
-    requests naming that ID answer [404 Not Found]. *)
+    bound to an isolated session state; a headerless [initialize] also updates
+    the fallback headerless session while a request carrying [Mcp-Session-Id]
+    leaves it untouched. [DELETE] with a live [Mcp-Session-Id] retires that
+    session with [204 No Content] (resetting the fallback session if it pointed
+    to it), after which requests naming that ID answer [404 Not Found]. *)
 
 type t
 

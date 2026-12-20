@@ -1128,7 +1128,7 @@ let test_concurrent_per_call_sessions_isolate_handshakes_and_delete () =
       | Some sid when sid <> "" -> sid
       | Some _ | None -> failf "%s: missing Mcp-Session-Id header" label
     in
-    let init id =
+    let init ?session_id id =
       let body =
         json_request
           id
@@ -1139,14 +1139,14 @@ let test_concurrent_per_call_sessions_isolate_handshakes_and_delete () =
              ; "capabilities", `Assoc []
              ])
       in
-      let resp = request ~sw ~net:env#net ~endpoint ~authorization body in
+      let resp = request ?session_id ~sw ~net:env#net ~endpoint ~authorization body in
       check int "initialize status" 200 resp.status;
       expect_session_id "initialize" resp
     in
-    let notify sid =
+    let notify ?session_id () =
       request
         ~protocol_version
-        ~session_id:sid
+        ?session_id
         ~sw
         ~net:env#net
         ~endpoint
@@ -1179,7 +1179,7 @@ let test_concurrent_per_call_sessions_isolate_handshakes_and_delete () =
     (* Case 1: Interleaved initialize must not demote a Ready peer session or
        leak Ready into the uninitialized peer session. *)
     let sid_a = init 1 in
-    check int "session A initialized" 202 (notify sid_a).status;
+    check int "session A initialized" 202 (notify ~session_id:sid_a ()).status;
     let sid_b = init 2 in
     check bool "distinct session IDs A/B" false (String.equal sid_a sid_b);
     check int "session A remains callable after session B initialize" 200
@@ -1191,8 +1191,8 @@ let test_concurrent_per_call_sessions_isolate_handshakes_and_delete () =
     let sid_c = init 10 in
     let sid_d = init 11 in
     check bool "distinct session IDs C/D" false (String.equal sid_c sid_d);
-    check int "session C initialized" 202 (notify sid_c).status;
-    check int "session D initialized" 202 (notify sid_d).status;
+    check int "session C initialized" 202 (notify ~session_id:sid_c ()).status;
+    check int "session D initialized" 202 (notify ~session_id:sid_d ()).status;
     let done_c, resolve_c = Eio.Promise.create () in
     let done_d, resolve_d = Eio.Promise.create () in
     Eio.Fiber.fork ~sw (fun () ->
@@ -1215,7 +1215,19 @@ let test_concurrent_per_call_sessions_isolate_handshakes_and_delete () =
       (call ~extra_headers:[ "Mcp-Session-Id", sid_c; "Mcp-Session-Id", sid_d ] 23).status;
     check int "invalid Mcp-Session-Id with space returns 400" 400
       (call ~session_id:"bad session" 24).status;
-    check int "only valid tools/call requests executed" 4 !calls)
+    (* Case 4: Named initialize leaves the Ready headerless fallback session
+       intact, and DELETE of the fallback session resets it. *)
+    let sid_default = init 30 in
+    check int "headerless default session initialized" 202 (notify ()).status;
+    let sid_named = init ~session_id:sid_default 31 in
+    check bool "named initialize mints a distinct session ID" false
+      (String.equal sid_default sid_named);
+    check int "headerless default session survives named initialize" 200
+      (call 32).status;
+    check int "DELETE fallback session" 204 (delete sid_default).status;
+    check int "headerless call after fallback DELETE fails" 400
+      (call 33).status;
+    check int "only valid tools/call requests executed" 5 !calls)
 ;;
 
 let test_begin_turn_reopens_admission_and_resets_host_stop () =

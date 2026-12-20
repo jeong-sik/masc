@@ -808,7 +808,8 @@ let test_a_confirmed_goal_pays_its_keeper_once_across_reopen_and_restart () =
       check int "a waiting obligation is not paid while appraisal is detached" 0
         (count_kind config "paid"));
     Candle_payout_worker.pulse ();
-    Eio.Promise.await grade_started;
+    check bool "the retained obligation resumes after reattachment" true
+      (Candle_payout_worker.For_testing.await_held ~goal_id grade_started);
     check string "the HTTP confirmation completed the Goal" "completed" (phase config goal_id);
     check int "the held model has not paid yet" 0 (count_kind config "paid");
     confirmed config goal_id;

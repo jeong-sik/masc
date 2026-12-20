@@ -1,4 +1,5 @@
 name = "keeper_tasks_audit"
+domain = "work"
 description = """
 Find tasks whose exact assignee identity is absent from active membership.
 

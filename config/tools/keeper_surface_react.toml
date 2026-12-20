@@ -1,4 +1,5 @@
 name = "keeper_surface_react"
+domain = "messaging"
 description = """
 Add one emoji reaction to a Discord or Slack message. You can acknowledge \
 a message, agree, give thanks or share a laugh with a reaction alone or \

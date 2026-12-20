@@ -1,4 +1,5 @@
 name = "masc_keeper_delegate_cancel"
+domain = "keepers"
 description = """
 Cancel one queued Keeper chat operation by exact target and operation_id.
 A cancelled operation sends no completion notice.

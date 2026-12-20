@@ -1,4 +1,5 @@
 name = "masc_dos_pass"
+domain = "play"
 description = """
 Hand the DOS machine's controller to another player, or free it.
 

@@ -1,5 +1,6 @@
 defer_loading = true
 name = "masc_plan_get_task"
+domain = "work"
 title = "Get Current Task"
 description = """
 Read your current Task selection: a task_id, or null when none is \

@@ -1,4 +1,5 @@
 name = "masc_tool_help"
+domain = "operation"
 description = """
 Return canonical help text, parameters, and metadata for a specific MASC \
 tool by name."""

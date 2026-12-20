@@ -1,4 +1,5 @@
 name = "keeper_skill_validate"
+domain = "knowledge"
 description = """
 Statically validate the proposed SKILL.md bytes in an exported artifact. Pass \
 its artifact sha256 and the proposed package directory name. The verdict \

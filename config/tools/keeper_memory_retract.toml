@@ -1,4 +1,5 @@
 name = "keeper_memory_retract"
+domain = "memory"
 description = """
 Remove one false, obsolete or unsupported current fact by exact memory_id.
 

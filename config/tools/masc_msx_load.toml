@@ -1,4 +1,5 @@
 name = "masc_msx_load"
+domain = "play"
 description = """
 Replace the running MSX machine with a fresh one that boots one image.
 

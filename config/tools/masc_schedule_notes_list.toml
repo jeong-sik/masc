@@ -1,4 +1,5 @@
 name = "masc_schedule_notes_list"
+domain = "work"
 description = """List the durable notes of one scheduled request. Notes are
 keyed by the stable schedule_id and survive definition replacements
 (masc_schedule_update, masc_schedule_lane_act_update) and terminal schedule states. Use them to read why a

@@ -1,4 +1,5 @@
 name = "keeper_check_start"
+domain = "work"
 description = """
 Start one of your group's named checks on files you made, and return its run_id. \
 masc packs the listed files into deliverable.tar, by their paths, and runs the \

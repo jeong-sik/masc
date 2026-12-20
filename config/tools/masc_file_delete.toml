@@ -1,4 +1,5 @@
 name = "masc_file_delete"
+domain = "files"
 description = """
 Delete an uploaded file from the provider Files API by its file_id.
 

@@ -1,4 +1,5 @@
 name = "masc_dos_press"
+domain = "play"
 description = """
 Press keys on the shared DOS machine.
 

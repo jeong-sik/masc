@@ -1,4 +1,5 @@
 name = "masc_board_vote"
+domain = "board"
 description = """
 Vote on one existing board post by exact post_id to signal agreement or quality.
 

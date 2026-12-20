@@ -11,7 +11,7 @@ let same_turn_result =
 ;;
 
 let fixture key_line =
-  Printf.sprintf "name = \"fixture_tool\"\ndescription = \"fixture\"\n%s" key_line
+  Printf.sprintf "name = \"fixture_tool\"\ndomain = \"operation\"\ndescription = \"fixture\"\n%s" key_line
 ;;
 
 let load contents = Tool_definition_toml.load ~name:"fixture_tool" ~contents

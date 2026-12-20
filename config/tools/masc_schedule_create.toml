@@ -1,4 +1,5 @@
 name = "masc_schedule_create"
+domain = "work"
 description = """
 Wake a Keeper at a later time. due_in_sec counts seconds from this call.
 Create a durable Keeper wake request. Give exactly one of due_in_sec, \

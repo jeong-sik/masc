@@ -1,4 +1,5 @@
 name = "keeper_task_done"
+domain = "work"
 description = """
 Submit your claimed task for verification with a result summary and trusted \
 evidence_refs. The task must be claimed by you. This does not make the task \

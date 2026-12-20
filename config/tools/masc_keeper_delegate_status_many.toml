@@ -1,4 +1,5 @@
 name = "masc_keeper_delegate_status_many"
+domain = "keepers"
 description = """
 Read several of your Keeper chat operations in one call. Each element of \
 operations names one target and one operation_id, the same pair \

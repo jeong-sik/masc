@@ -1,4 +1,5 @@
 name = "masc_board_sub_board_get"
+domain = "board"
 description = """
 Get a single SubBoard by slug or ID. Returns full metadata including owner, \
 members, access policy, and post count."""

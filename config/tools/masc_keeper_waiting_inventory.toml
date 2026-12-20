@@ -1,4 +1,5 @@
 name = "masc_keeper_waiting_inventory"
+domain = "keepers"
 description = """
 Return the canonical keeper waiting inventory read model: what each keeper \
 is waiting on, source counts, global waiting rows, and supported state \

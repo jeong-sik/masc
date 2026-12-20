@@ -1,4 +1,5 @@
 name = "masc_pause_status"
+domain = "keepers"
 description = """
 Return which keepers are paused and whether the workspace has finished \
 initializing. Read-only; takes no arguments."""

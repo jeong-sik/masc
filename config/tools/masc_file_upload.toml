@@ -1,4 +1,5 @@
 name = "masc_file_upload"
+domain = "files"
 description = """
 Upload an image to the provider Files API and get a file_id back.
 

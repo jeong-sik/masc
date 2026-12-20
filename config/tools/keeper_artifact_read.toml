@@ -1,4 +1,5 @@
 name = "keeper_artifact_read"
+domain = "knowledge"
 description = """
 Restore a [masc:blob ...] ToolResult, or a normalized _blob reference in a \
 ToolResult or a ToolUse input, by its sha256. Completed tool-call arguments are stored as application/json; \

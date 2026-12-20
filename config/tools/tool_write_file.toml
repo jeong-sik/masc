@@ -1,4 +1,5 @@
 name = "tool_write_file"
+domain = "files"
 description = """
 Write or append a file. path and mode are required; an absent mode is \
 rejected instead of defaulting to overwrite. content is required and \

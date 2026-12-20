@@ -1,4 +1,5 @@
 name = "masc_dos_inventory"
+domain = "play"
 description = """
 List the DOS program inventory without loading or changing the shared machine.
 

@@ -1,4 +1,5 @@
 name = "Write"
+domain = "files"
 description = """
 Write full file content into the keeper sandbox or an allowed path. Missing \
 parent directories are created safely; call Write directly instead of using \

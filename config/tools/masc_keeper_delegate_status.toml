@@ -1,4 +1,5 @@
 name = "masc_keeper_delegate_status"
+domain = "keepers"
 description = """
 Read your Keeper chat operation by exact target and operation_id. The result \
 carries the operation id, its state with the times it reached, the failure \

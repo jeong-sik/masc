@@ -1,4 +1,5 @@
 name = "masc_wiki_update"
+domain = "knowledge"
 description = """
 Replace the body of an existing wiki page.
 

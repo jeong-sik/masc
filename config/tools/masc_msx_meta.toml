@@ -1,4 +1,5 @@
 name = "masc_msx_meta"
+domain = "play"
 description = """
 Report which ocaml-msx core this server was built with.
 

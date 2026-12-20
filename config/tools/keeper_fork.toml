@@ -1,4 +1,5 @@
 name = "keeper_fork"
+domain = "keepers"
 description = """
 Start one independent thought from this turn and return its durable fork_id. \
 Send just the task and its supporting context. The fork shares your instructions \

@@ -1,4 +1,5 @@
 name = "masc_play_room"
+domain = "play"
 description = """
 Join the public MSX/DOS game room, read its conversation, say something to everyone there, or leave.
 This is the same conversation Play link guests see in their browser. Never put private Keeper context or secrets here.

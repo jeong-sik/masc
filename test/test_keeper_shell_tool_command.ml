@@ -195,7 +195,7 @@ let () =
   let module K = Masc.Keeper_shell_tool_command in
   let toml ~name ~shell =
     Printf.sprintf
-      "name = %S\ndescription = \"A tool with a shell form.\"\n\
+      "name = %S\ndomain = \"operation\"\ndescription = \"A tool with a shell form.\"\n\
        shell_command = %S\n"
       name shell
   in

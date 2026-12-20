@@ -1,4 +1,5 @@
 name = "masc_lane_slice"
+domain = "lanes"
 description = """
 Query retained events and relationships across Lane Add-ons.
 

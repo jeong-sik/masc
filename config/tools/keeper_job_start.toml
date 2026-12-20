@@ -1,4 +1,5 @@
 name = "keeper_job_start"
+domain = "execution"
 description = """
 Start argv in an isolated Docker job with a private workspace and return its durable job_id. \
 The handle survives Keeper turns and server restarts. Only checksum-verified input artifacts \

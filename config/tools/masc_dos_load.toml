@@ -1,4 +1,5 @@
 name = "masc_dos_load"
+domain = "play"
 description = """
 Boot a DOS program on the shared machine.
 

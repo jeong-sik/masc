@@ -1,4 +1,5 @@
 name = "masc_keeper_reset"
+domain = "keepers"
 description = """
 Clear a keeper's lifecycle latch: drops the pause bit and the latched reason \
 in one durable write. This is the operator recovery path for a keeper the \

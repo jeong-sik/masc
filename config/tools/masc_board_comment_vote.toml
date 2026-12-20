@@ -1,4 +1,5 @@
 name = "masc_board_comment_vote"
+domain = "board"
 description = """
 Vote on a comment (up or down) to signal agreement or quality.
 

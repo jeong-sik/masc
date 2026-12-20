@@ -1,4 +1,5 @@
 name = "masc_browser_act"
+domain = "web"
 description = """
 Act on a browser task space: tabs, hand_off, emulation, cookies, upload, finish.
 Page input (click, fill, keys, scroll) is BrowserInteract/masc_browser_interact. Every action except open_space and open_tab needs the observed clientId; open_tab without it lets MASC pick the browser and report browserSelection. When the task space is reported user-owned or missing, take_over with lane=live and no clientId asks its worker to reclaim or reopen it.

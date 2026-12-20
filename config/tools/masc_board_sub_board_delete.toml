@@ -1,4 +1,5 @@
 name = "masc_board_sub_board_delete"
+domain = "board"
 description = """
 Delete a SubBoard by slug or ID. Existing posts inside the SubBoard keep \
 their content but lose their hearth binding (orphan policy)."""

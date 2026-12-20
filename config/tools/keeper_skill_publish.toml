@@ -1,5 +1,6 @@
 defer_loading = true
 name = "keeper_skill_publish"
+domain = "knowledge"
 description = """
 Publish a new Skill package into the workspace's project-agents Skill source. \
 The SKILL.md is checked by the same parser as the operator Skill editor and \

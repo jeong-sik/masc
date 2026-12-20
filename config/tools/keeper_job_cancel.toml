@@ -1,4 +1,5 @@
 name = "keeper_job_cancel"
+domain = "execution"
 description = """
 Durably request cancellation of the exact isolated job_id and reconcile its current phase. \
 Cancellation is a request, not a claim that the program has already stopped. The handle \

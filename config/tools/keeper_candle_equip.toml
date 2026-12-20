@@ -1,4 +1,5 @@
 name = "keeper_candle_equip"
+domain = "candle"
 description = "Equip an owned portrait accessory in one slot for the current Keeper. Use item=default to restore that slot's name-derived starting accessory. This does not spend Candle or change other slots."
 # 2026-10-29 ~ 11-04 에 저장된 agent-core 요청 5,479개(Keeper 28명)가 이 정의 567 B 를
 # 매번 실었다. 이 도구를 부른 서로 다른 Keeper 턴은 1개(2회)다. 지연의 손익은

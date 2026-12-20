@@ -1,4 +1,5 @@
 name = "masc_board_post_update"
+domain = "board"
 description = """
 Edit an existing board post you authored, by exact post_id.
 

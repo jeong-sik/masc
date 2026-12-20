@@ -1,4 +1,5 @@
 name = "keeper_voice_agent"
+domain = "messaging"
 description = """
 Get your own voice capability and configuration.
 

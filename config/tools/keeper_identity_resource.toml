@@ -1,4 +1,5 @@
 name = "keeper_identity_resource"
+domain = "keepers"
 description = """
 Read the documents an attached work service publishes beside its tools. When \
 one of that service's tools tells you to load a skill, or to read a skill:// \

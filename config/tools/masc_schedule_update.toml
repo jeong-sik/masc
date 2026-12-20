@@ -1,4 +1,5 @@
 name = "masc_schedule_update"
+domain = "work"
 description = """
 Atomically replace a scheduled or due schedule with this Keeper wake. Keep schedule_id; issue a new
 schedule_instance_id to separate future evidence. Running and terminal requests

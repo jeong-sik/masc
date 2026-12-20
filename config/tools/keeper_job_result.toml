@@ -1,4 +1,5 @@
 name = "keeper_job_result"
+domain = "execution"
 description = """
 Read the original isolated job's durable result without contacting its backend or launching \
 a command. Returns Deferred until a settled result is committed. result_ready includes \

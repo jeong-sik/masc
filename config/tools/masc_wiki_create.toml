@@ -1,4 +1,5 @@
 name = "masc_wiki_create"
+domain = "knowledge"
 description = """
 Create a new wiki page under a name you choose.
 

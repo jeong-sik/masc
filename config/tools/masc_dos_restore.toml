@@ -1,4 +1,5 @@
 name = "masc_dos_restore"
+domain = "play"
 description = """
 Resume a saved DOS machine, or list the saved ones.
 

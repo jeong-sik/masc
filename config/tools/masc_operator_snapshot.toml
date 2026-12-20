@@ -1,4 +1,5 @@
 name = "masc_operator_snapshot"
+domain = "operation"
 description = """
 Read unified operator state for the default workspace, keepers, recent \
 messages, and pending confirmations before acting."""

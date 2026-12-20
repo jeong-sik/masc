@@ -1,4 +1,5 @@
 name = "masc_my_keeper_conversation_new"
+domain = "keepers"
 title = "Start A New Conversation With My Keeper"
 description = """
 Start a new conversation of one of your Keepers. Its next turn begins \

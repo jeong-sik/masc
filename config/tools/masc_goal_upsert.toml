@@ -1,4 +1,5 @@
 name = "masc_goal_upsert"
+domain = "work"
 description = """
 Create or update flat Goal metadata.
 

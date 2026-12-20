@@ -1,4 +1,5 @@
 name = "masc_file_list"
+domain = "files"
 description = """
 List the files currently stored in the provider Files API.
 

@@ -1,4 +1,5 @@
 name = "masc_whoami"
+domain = "operation"
 title = "Who Am I"
 description = """
 Read who this server takes the presented credential for: the person or \

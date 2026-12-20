@@ -1,4 +1,5 @@
 name = "masc_goal_measure"
+domain = "work"
 description = """
 Record an explicit observation of a Goal's declared metric. Supply the exact
 current criterion_revision from masc_goal_list, the observed value, and

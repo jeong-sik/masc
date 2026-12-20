@@ -1,4 +1,5 @@
 name = "keeper_constitution_write"
+domain = "memory"
 description = """
 Write one norm into this world's constitution.
 

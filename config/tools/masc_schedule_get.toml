@@ -10,6 +10,7 @@
 # Codex 레인에는 deferLoading = false 로 간다.
 defer_loading = false
 name = "masc_schedule_get"
+domain = "work"
 description = """
 Read the current durable scheduled request by schedule_id. A recurring \
 request may already point at its next occurrence. last_wake.dispatch_receipt \

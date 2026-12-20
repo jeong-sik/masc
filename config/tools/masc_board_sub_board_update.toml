@@ -1,4 +1,5 @@
 name = "masc_board_sub_board_update"
+domain = "board"
 description = """
 Update an existing SubBoard by slug or ID. Only provided fields are changed; \
 slug and owner remain immutable."""

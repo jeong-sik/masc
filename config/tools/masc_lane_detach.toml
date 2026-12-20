@@ -1,4 +1,5 @@
 name = "masc_lane_detach"
+domain = "lanes"
 description = """
 Detach an optional Add-on instance: stop its worker and, when a lane declaration file keeps the instance wanted, delete that file after cleanup is confirmed.
 

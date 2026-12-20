@@ -78,6 +78,7 @@ val same_turn_result_to_string : same_turn_result -> string
     knowledge. *)
 type loaded =
   { schema : Masc_domain.tool_schema
+  ; domain : Tool_domain.t
   ; title : string option
     (** From the file's [title] key; [None] when absent. The human-readable
         name MCP clients show for the tool — [None] leaves the consumer its
@@ -123,7 +124,8 @@ val load
     (basename minus [.toml]); the file's own [name] key must equal it, so a
     renamed file cannot silently redefine a different tool.
 
-    Accepted top-level keys: [name], [description] (non-empty),
+    Required keys are [name], [description] (non-empty) and [domain]
+    (one of {!Tool_domain.all}). Other top-level keys are
     [title] (non-empty when present), [identity_fields] (string list, [None] when absent),
     [additional_properties] ([true] only),
     [[params]], [keeper_projection]

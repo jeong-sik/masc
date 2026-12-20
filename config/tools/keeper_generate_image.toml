@@ -1,5 +1,6 @@
 defer_loading = true
 name = "keeper_generate_image"
+domain = "media"
 description = """
 Generate one or more images from a text prompt using the active runtime or \
 an available image-generation backend (including auto-derived sibling provider \

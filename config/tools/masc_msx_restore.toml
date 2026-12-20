@@ -1,4 +1,5 @@
 name = "masc_msx_restore"
+domain = "play"
 description = """
 Resume a saved MSX machine, or list the saved ones.
 

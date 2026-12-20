@@ -1,4 +1,5 @@
 name = "masc_keeper_list"
+domain = "keepers"
 description = """
 List known keepers from persisted keeper metadata; whole rows (detailed or \
 name) also list keepers only declared in config. The response carries \

@@ -1,4 +1,5 @@
 name = "masc_dos_eject"
+domain = "play"
 description = """
 Turn off the shared DOS machine.
 

@@ -1,4 +1,5 @@
 name = "masc_goal_transition"
+domain = "work"
 description = """
 Apply an explicit Goal lifecycle transition.
 

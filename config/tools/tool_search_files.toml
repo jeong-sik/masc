@@ -1,4 +1,5 @@
 name = "tool_search_files"
+domain = "files"
 description = """
 Search file contents with ripgrep. Provide a regex `pattern` (and optionally \
 path/glob/type). Paths resolve against your workspace root — pass a path \

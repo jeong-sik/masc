@@ -1,4 +1,5 @@
 name = "keeper_code_query"
+domain = "files"
 description = """
 Ask the language server about a symbol: definition, type/docs, or references. Or ask for a file's outline: its symbols with their kinds and lines.
 

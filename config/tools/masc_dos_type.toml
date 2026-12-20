@@ -1,4 +1,5 @@
 name = "masc_dos_type"
+domain = "play"
 description = """
 Type text on the shared DOS machine.
 

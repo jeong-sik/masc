@@ -1,4 +1,5 @@
 name = "masc_messages"
+domain = "messaging"
 title = "Read Messages"
 description = """
 Read the workspace log. Use posted_only=true to find announcements and mentions

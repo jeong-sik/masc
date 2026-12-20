@@ -1,4 +1,5 @@
 name = "masc_board_sub_board_create"
+domain = "board"
 description = """
 Create a named SubBoard (subreddit-style space) within the MASC board. \
 Requires a unique slug, name, and description. Owner is auto-filled from \

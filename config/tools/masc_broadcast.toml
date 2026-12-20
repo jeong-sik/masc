@@ -1,4 +1,5 @@
 name = "masc_broadcast"
+domain = "messaging"
 title = "Broadcast Message"
 description = """
 Public log only by default (@name adds context, @@all overrides names to reach all, masc_keeper_msg for requests).

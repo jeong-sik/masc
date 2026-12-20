@@ -1,4 +1,5 @@
 name = "patch_walk_verdict"
+domain = "judgement"
 description = """
 Record your verdict on the draft you were given. Call it exactly once. \
 Example inputs: {\"verdict\":\"pass\"} or {\"verdict\":\"block\",\"reason\":\"private_record\"}. \

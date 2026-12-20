@@ -1,4 +1,5 @@
 name = "masc_schedule_note_add"
+domain = "work"
 description = """Append a durable note to one scheduled request. Notes record why a
 schedule exists and what changed and when. Wake metadata includes the message,
 schedule identity, timing and an optional title; it does not include notes.

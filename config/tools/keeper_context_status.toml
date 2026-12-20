@@ -1,4 +1,5 @@
 name = "keeper_context_status"
+domain = "memory"
 description = """
 Check your own persisted checkpoint and session state. Returns: name (your \
 keeper name), checkpoint_bytes, message_count, memory fact \

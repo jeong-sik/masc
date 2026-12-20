@@ -1,4 +1,5 @@
 name = "masc_dos_delete"
+domain = "play"
 description = """
 Delete one saved DOS checkpoint by name.
 

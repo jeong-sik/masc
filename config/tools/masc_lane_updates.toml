@@ -1,4 +1,5 @@
 name = "masc_lane_updates"
+domain = "lanes"
 description = """
 Manage explicit Lane subscriptions and read their retained changes.
 inspect returns configuration and its revision; save replaces the subscriptions using that revision.

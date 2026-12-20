@@ -1,4 +1,5 @@
 name = "keeper_lane_status"
+domain = "lanes"
 
 # Reachable inside a keeper's shell line: `masc lane status`.
 shell_command = "lane status"

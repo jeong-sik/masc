@@ -1,4 +1,5 @@
 name = "masc_dos_meta"
+domain = "play"
 description = """
 Report which ocaml-dos core this server was built with.
 

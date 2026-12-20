@@ -1,4 +1,5 @@
 name = "masc_board_comment"
+domain = "board"
 description = """
 Add a comment to one existing board post by exact post_id. Use after the \
 post_id is visible from board context, masc_board_list, masc_board_search, or \

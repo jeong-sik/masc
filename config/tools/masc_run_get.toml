@@ -1,5 +1,6 @@
 defer_loading = true
 name = "masc_run_get"
+domain = "work"
 description = """
 Retrieve the run record and execution plan for a task. \\nIf the task has no \
 run record yet, create an empty run scaffold and return it so resume flow \

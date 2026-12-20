@@ -1,4 +1,5 @@
 name = "keeper_task_claim"
+domain = "work"
 description = """
 Claim MASC backlog work. With no task_id, claims the highest-priority \
 unclaimed todo task. awaiting_verification tasks are \

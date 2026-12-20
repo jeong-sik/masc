@@ -1,4 +1,5 @@
 name = "keeper_receipt_wait"
+domain = "execution"
 description = """
 Wait for the receipt of a background Execute run, or of a schedule created with \
 masc_schedule_create delivery receipt. The turn ends when this call succeeds. Calls \

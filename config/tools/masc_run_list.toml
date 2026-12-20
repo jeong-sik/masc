@@ -1,4 +1,5 @@
 name = "masc_run_list"
+domain = "work"
 description = """
 List task runs, most recently updated first. A row has task_id, agent_name, \
 plan_bytes (0 when no plan was written), created_at and updated_at; the plan \

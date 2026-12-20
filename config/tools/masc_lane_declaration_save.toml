@@ -1,4 +1,5 @@
 name = "masc_lane_declaration_save"
+domain = "lanes"
 description = """
 Create or save a Lane installation TOML using its exact source revision.
 

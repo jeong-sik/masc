@@ -1,5 +1,6 @@
 defer_loading = true
 name = "keeper_surface_post"
+domain = "messaging"
 description = """
 Post a message to one conversation endpoint: 'dashboard' (appears in the \
 operator's chat transcript), 'discord', 'slack', 'telegram', or 'imessage'. Telegram/iMessage require the \

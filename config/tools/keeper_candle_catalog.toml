@@ -1,3 +1,4 @@
 name = "keeper_candle_catalog"
+domain = "candle"
 description = "List portrait accessories and their current prices in milli-Candle (1000 milli-Candle = 1 Candle). An unpriced item cannot be bought."
 defer_loading = false

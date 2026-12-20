@@ -1,4 +1,5 @@
 name = "keeper_fork_status"
+domain = "keepers"
 description = "Inspect running and unfinished forks for this Keeper, or one exact fork_id. Results arrive automatically. Only request a specific previous proposal to check its original evidence. This never waits, returns a private prompt, or starts work."
 defer_loading = true
 

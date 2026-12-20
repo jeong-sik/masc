@@ -1,4 +1,5 @@
 name = "masc_lane_action_status"
+domain = "lanes"
 description = """
 Read one durable Lane action receipt without waiting for the worker.
 

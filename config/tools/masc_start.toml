@@ -1,4 +1,5 @@
 name = "masc_start"
+domain = "keepers"
 description = """
 One-step onboarding: sets the active project root, joins as agent, and \
 optionally creates+claims a task."""

@@ -187,16 +187,8 @@ let test_model_visible_descriptors_own_capability_identity () =
         descriptor.id)
 ;;
 
-(* [Keeper_schema_toml] decodes each file in a module-level [let] and fails
-   the boot on a bad one, which is the contract its .mli states. That makes
-   the loop below unreachable: a schema that would fail it kills the process
-   before any test function starts, so it can only ever run against schemas
-   that already pass (#29354).
-
-   Keeping the loop and adding a case that drives the same parser the loader
-   uses. [Tool_definition_toml.load] is what [schema_of_name] calls, and it
-   returns a result, so the rejection is observable here rather than only as
-   a boot trace. *)
+(* Production schemas come from the validated tree. Exercise a rejected
+   declaration and its repaired counterpart through the same parser too. *)
 let test_model_visible_descriptors_have_canonical_input_schemas () =
   Descriptor.model_visible_descriptors ()
   |> List.iter (fun (descriptor : Descriptor.t) ->
@@ -210,41 +202,30 @@ let test_model_visible_descriptors_have_canonical_input_schemas () =
     ignore descriptor.input_schema_source)
 ;;
 
-let test_the_loader_refuses_a_malformed_declaration () =
-  let malformed =
+let probe_declaration kind =
+  let contents = Printf.sprintf
     {|name = "masc_keeper_up"
+domain = "keepers"
 description = "probe"
 
 [[params]]
 name = "keeper_name"
-type = "nonsense"
-|}
+type = %S
+|} kind
   in
-  match
-    Tool_definition_toml.load ~name:"masc_keeper_up" ~contents:malformed
-  with
-  | Ok _ ->
-    Alcotest.fail
-      "a param type outside the schema vocabulary must not load; the boot \
-       depends on this refusal"
-  | Error _ -> ()
+  Tool_definition_toml.load ~name:"masc_keeper_up" ~contents
 ;;
 
-(* The other half: the refusal has to be about the malformed part, not about
-   the loader rejecting everything. *)
-let test_the_loader_accepts_the_same_declaration_repaired () =
-  let repaired =
-    {|name = "masc_keeper_up"
-description = "probe"
+let test_the_loader_refuses_a_malformed_declaration () =
+  match probe_declaration "nonsense" with
+  | Ok _ -> Alcotest.fail "expected a refusal for an unknown parameter type"
+  | Error detail ->
+    Alcotest.(check bool) "the refusal identifies the unknown type" true
+      (Astring.String.is_infix ~affix:"nonsense" detail)
+;;
 
-[[params]]
-name = "keeper_name"
-type = "string"
-|}
-  in
-  match
-    Tool_definition_toml.load ~name:"masc_keeper_up" ~contents:repaired
-  with
+let test_the_loader_accepts_the_same_declaration_repaired () =
+  match probe_declaration "string" with
   | Ok _ -> ()
   | Error detail ->
     Alcotest.failf "the repaired declaration must load: %s" detail

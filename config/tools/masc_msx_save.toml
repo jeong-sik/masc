@@ -1,4 +1,5 @@
 name = "masc_msx_save"
+domain = "play"
 description = """
 Checkpoint the MSX machine under a name.
 

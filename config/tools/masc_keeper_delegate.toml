@@ -1,4 +1,5 @@
 name = "masc_keeper_delegate"
+domain = "keepers"
 description = """
 Submit one typed Keeper chat operation and get its operation_id back.
 

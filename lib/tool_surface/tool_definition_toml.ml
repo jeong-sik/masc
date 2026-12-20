@@ -647,6 +647,7 @@ let same_turn_result_to_string = function
 
 type loaded =
   { schema : Masc_domain.tool_schema
+  ; domain : Tool_domain.t
   ; title : string option
   ; identity_fields : string list option
   ; keeper_projection : Masc_domain.tool_schema option
@@ -890,6 +891,15 @@ let tool_of_pairs ~name pairs =
     | None -> Error "missing the required key \"description\""
     | Some value -> as_non_empty_string ~context:"description" value
   in
+  let* domain =
+    match List.assoc_opt "domain" pairs with
+    | None -> Error "missing the required key \"domain\""
+    | Some value ->
+      let* wire = as_non_empty_string ~context:"domain" value in
+      match Tool_domain.of_wire wire with
+      | Some domain -> Ok domain
+      | None -> Error (sprintf "unknown domain %S" wire)
+  in
   let* title =
     match List.assoc_opt "title" pairs with
     | None -> Ok None
@@ -986,6 +996,7 @@ let tool_of_pairs ~name pairs =
         (String.equal key)
         [ "name"
         ; "description"
+        ; "domain"
         ; "title"
         ; "identity_fields"
         ; "additional_properties"
@@ -1014,6 +1025,7 @@ let tool_of_pairs ~name pairs =
         ; input_schema =
             assemble_input_schema ~params ~undeclared_keys ~alternatives
         }
+    ; domain
     ; title
     ; identity_fields
     ; keeper_projection

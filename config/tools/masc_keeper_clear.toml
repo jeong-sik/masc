@@ -1,4 +1,5 @@
 name = "masc_keeper_clear"
+domain = "keepers"
 description = """
 Last-resort context clear for a keeper. Wipes user/assistant/tool messages \
 from the checkpoint; keeps the system prompt by default \

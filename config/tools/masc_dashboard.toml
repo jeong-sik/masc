@@ -1,4 +1,5 @@
 name = "masc_dashboard"
+domain = "operation"
 description = """
 Return a workspace dashboard summary for the current project.
 

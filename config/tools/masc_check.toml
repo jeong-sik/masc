@@ -1,4 +1,5 @@
 name = "masc_check"
+domain = "work"
 title = "Check Preconditions"
 description = """
 Assert task preconditions on your agent state (task claimed, current task \

@@ -1,5 +1,6 @@
 defer_loading = true
 name = "keeper_memory_select"
+domain = "memory"
 description = """
 Select this Keeper's ordinary and source-bound current memories for an explicit purpose.
 Evaluates every current identity with its resolved provenance before applying an optional result limit.

@@ -1,4 +1,5 @@
 name = "masc_keeper_audit"
+domain = "keepers"
 description = """
 Audit keeper config, prompt, live runtime metadata, registry presence, \
 autoboot, and keepalive state."""

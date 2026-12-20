@@ -1,4 +1,5 @@
 name = "masc_batch_add_tasks"
+domain = "work"
 title = "Batch Add Tasks"
 description = """
 Add multiple tasks in one call (more efficient than repeated masc_add_task). \

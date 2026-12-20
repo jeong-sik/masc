@@ -1,4 +1,5 @@
 name = "masc_dos_step"
+domain = "play"
 description = """
 Let the DOS machine run with no key pressed.
 

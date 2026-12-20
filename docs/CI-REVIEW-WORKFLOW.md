@@ -86,12 +86,12 @@ boundary. Existing stalled-job and runner hang guards are separate resource
 safeguards. Incomplete or skipped coverage is never a successful build or test
 result.
 
-Suite selection follows the content of the change, not a path heuristic. One
-standing mapping: a PR that edits anything under `config/tools/` selects
-`test_tool_definition_toml` for its targeted verification — that suite runs
-`Tool_definition_toml.validate_embedded` over the whole shipped tree, so it
-catches a wrong key in one file before landing instead of waiting for a
-full `@runtest` run. The
+Choose suites that exercise the change. For edits under `config/tools/`,
+include `test_tool_definition_toml`. It loads the same immutable
+`Tool_definition_embedded.tree` used at startup. Building that tree through
+`Tool_definition_toml.load_tree` checks every shipped tool, including its
+required `domain` from `Tool_domain.all`. The domain is inventory metadata.
+It grants no permissions and adds no parameters to a model's schema. The
 2026-10-19 regression (#44011, a bad `[[tool.items]]` key that killed
 `main_eio`/`masc_tui` at boot while syntax checks stayed green) is the reason:
 the guard existed, but no review path ran it.

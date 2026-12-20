@@ -1,4 +1,5 @@
 name = "masc_keeper_sandbox_stop"
+domain = "keepers"
 description = "Stop the managed sandbox container(s) for a keeper or fleet."
 defer_loading = true
 

@@ -1,4 +1,5 @@
 name = "masc_dos_save"
+domain = "play"
 description = """
 Save the whole DOS machine under a name, without advancing it.
 

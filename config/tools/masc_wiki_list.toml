@@ -1,4 +1,5 @@
 name = "masc_wiki_list"
+domain = "knowledge"
 description = """
 List every page in the wiki.
 

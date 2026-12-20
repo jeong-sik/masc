@@ -1,4 +1,5 @@
 name = "masc_msx_step"
+domain = "play"
 description = """
 Advance the shared MSX machine by frames with no key held.
 

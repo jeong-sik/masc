@@ -1,4 +1,5 @@
 name = "masc_status"
+domain = "operation"
 title = "Project Status"
 description = """
 Get current project status: active agents, task queue and recent \

@@ -1,5 +1,6 @@
 defer_loading = true
 name = "keeper_artifact_publish"
+domain = "knowledge"
 description = """
 Publish a standalone report, document or self-contained HTML result \
 to the dashboard Artifacts library. Saves exact content and returns a durable \

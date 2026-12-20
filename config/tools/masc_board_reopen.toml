@@ -1,4 +1,5 @@
 name = "masc_board_reopen"
+domain = "board"
 description = """
 Reopen a Board post you authored.
 No-op when already open.

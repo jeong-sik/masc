@@ -22,23 +22,35 @@ function variablesOf(input: RequestInfo | URL, init?: RequestInit): Record<strin
     : (JSON.parse(String(init?.body ?? '{}')) as { variables?: Record<string, unknown> }).variables ?? {}
 }
 
-function activityPage(name: string, next = true, fieldsJson = '{}', cursor = name): Response {
+function activityPage(name: string, {
+  next = true,
+  fieldsJson = '{}',
+  cursor = name,
+  total = 2,
+  degradedSources = ['external_activity:window_truncated'],
+}: {
+  next?: boolean
+  fieldsJson?: string
+  cursor?: string
+  total?: number
+  degradedSources?: readonly string[]
+} = {}): Response {
   return jsonResponse({
     data: {
       mergedActivityConnection: {
-        generatedAt: 1_760_000_100, totalLoaded: 2,
+        generatedAt: 1_760_000_100, totalLoaded: total,
         edges: [{
           cursor,
           node: {
             __typename: 'MergedActivityEntry',
-            entryId: name, source: 'CONNECTOR', severity: 'INFO', observedAt: 1_760_000_090,
+            entryId: cursor, source: 'CONNECTOR', severity: 'INFO', observedAt: 1_760_000_090,
             keeper: null, title: 'row ' + name, detailCode: null, correlationId: null, routeHref: null,
             fieldsJson,
           },
         }],
         pageInfo: { hasNextPage: next, endCursor: cursor },
-        sourceCounts: [{ source: 'CONNECTOR', count: 2 }],
-        degradedSources: ['external_activity:window_truncated'],
+        sourceCounts: [{ source: 'CONNECTOR', count: total }],
+        degradedSources,
       },
     },
   })
@@ -181,7 +193,7 @@ describe('MergedActivityPanel', () => {
   })
 
   it('shows invalid detail only on the affected row', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => activityPage('detail', false, '{'))
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => activityPage('detail', { next: false, fieldsJson: '{' }))
     const view = renderInShell(h(MergedActivityPanel, {}))
     await view.findByText('row detail')
     expect(view.queryByRole('alert')).toBeNull()
@@ -200,7 +212,7 @@ describe('MergedActivityPanel', () => {
       pages.push(vars.after)
       return pages.length === 1
         ? jsonResponse({ errors: [{ message: 'more unavailable' }], data: null })
-        : activityPage('second', false)
+        : activityPage('second', { next: false })
     })
     const view = renderInShell(h(MergedActivityPanel, {}))
     fireEvent.click(await view.findByTestId('merged-activity-load-more'))
@@ -225,14 +237,20 @@ describe('MergedActivityPanel', () => {
         return new Promise<Response>(resolve => { pending.push(resolve) })
       }
       reads += 1
-      return activityPage('first-' + reads, true, '{}', mode === 'same' ? 'common' : String(reads))
+      return activityPage('first-' + reads, {
+        cursor: mode === 'same' ? 'common' : String(reads),
+        total: 12,
+        degradedSources: [],
+      })
     })
     const view = renderInShell(h(MergedActivityPanel, {}))
     fireEvent.click(await view.findByTestId('merged-activity-load-more'))
     await waitFor(() => expect(pending).toHaveLength(1))
     fireEvent.click(view.getByRole('button', { name: '새로고침' }))
     await view.findByText('row first-2')
-    await act(async () => { pending[0]!(activityPage('late', false)) })
+    await act(async () => { pending[0]!(activityPage('late', { next: false, total: 9 })) })
+    expect(view.getByTestId('merged-source-ALL').textContent).toContain('(12)')
+    expect(view.queryByTestId('merged-activity-degraded')).toBeNull()
     expect(view.queryByText('row first-1')).toBeNull()
     expect(view.queryByText('row late')).toBeNull()
     expect(view.getAllByTestId('merged-activity-row')).toHaveLength(1)
@@ -246,7 +264,7 @@ describe('MergedActivityPanel', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const vars = variablesOf(input, init)
       pages.push(vars)
-      if (vars.after) return activityPage('tail', false)
+      if (vars.after) return activityPage('tail', { next: false })
       return activityPage(phase)
     })
     const view = renderInShell(h(MergedActivityPanel, {}))

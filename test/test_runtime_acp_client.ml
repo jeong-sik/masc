@@ -6130,10 +6130,12 @@ let test_read_policy_reads_only_inside_its_folders () =
     path
   in
   let keeper = dir "keeper" in
+  let sibling = dir "keeper2" in
   let declared = dir "declared" in
   let outside = dir "outside" in
   let inside_file = file (Filename.concat keeper "notes.txt") in
   ignore (dir "keeper/sub" : string);
+  let sibling_file = file (Filename.concat sibling "secret.txt") in
   let declared_file = file (Filename.concat declared "skill.md") in
   let secret = file (Filename.concat outside "secret.txt") in
   let link = Filename.concat keeper "link.txt" in
@@ -6182,6 +6184,8 @@ let test_read_policy_reads_only_inside_its_folders () =
   check bool "a [..] that stays inside" true
     (allowed (reads (Filename.concat keeper "sub/../notes.txt")));
   check bool "a file outside" false (allowed (reads secret));
+  check bool "a file in a sibling folder with the same prefix" false
+    (allowed (reads sibling_file));
   check bool "a link inside that leads outside" false (allowed (reads link));
   check bool "a [..] that leads outside" false
     (allowed (reads (Filename.concat keeper "../outside/secret.txt")));

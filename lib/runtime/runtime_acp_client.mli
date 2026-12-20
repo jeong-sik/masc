@@ -678,8 +678,6 @@ val read_root_of_dir : string -> (read_root, string) result
 (** Resolves [dir] with [Unix.realpath]. Error when it is relative, does not
     resolve, or is not a directory. *)
 
-val read_root_to_string : read_root -> string
-
 val permission_policy_of_posture
   :  mcp_server_name:string
   -> allowed_tool_names:string list

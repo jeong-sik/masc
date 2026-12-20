@@ -429,8 +429,6 @@ let read_root_of_dir dir =
          Error (Printf.sprintf "the read folder %s is not a directory" dir)))
 ;;
 
-let read_root_to_string root = root
-
 let permission_policy_of_posture ~mcp_server_name ~allowed_tool_names ~read_roots = function
   | Runtime_native_tools.Native_none ->
     Allow_masc_mcp_only { mcp_server_name; allowed_tool_names }

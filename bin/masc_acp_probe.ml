@@ -437,6 +437,7 @@ let probe_one_driver ~env ~cwd ~timeout_s ~model_override ~posture (driver : Run
             Runtime_acp_client.permission_policy_of_posture
               ~mcp_server_name
               ~allowed_tool_names:[ "masc_probe_ping"; "keeper_skill" ]
+              ~read_roots:[]
               posture
           in
           let turn1_prompt =

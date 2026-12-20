@@ -397,12 +397,12 @@ let test_failed_initialize_does_not_start_session_duration_metric () =
     before_count
     after_count
 
-let principal_for ?(role = Masc_domain.Worker) agent_name =
+let principal_for ?(role = Masc_domain.Worker) ?(narrowing = Auth.Unnarrowed) agent_name =
   Auth.request_principal_of_auth_gate
     ~agent_name
     ~role
     ~pat_binding:Authz_types.Pat_binding.Not_pat
-    ~narrowing:Auth.Unnarrowed
+    ~narrowing
     ~binding_id:("parity-binding:" ^ agent_name)
 
 let test_session_owner_binding_activity_refresh_and_cleanup () =
@@ -411,6 +411,23 @@ let test_session_owner_binding_activity_refresh_and_cleanup () =
   let owner = principal_for "agent-a" in
   let intruder = principal_for "agent-b" in
   let admin = principal_for ~role:Masc_domain.Admin "admin-c" in
+  let narrowed_admin =
+    let ps_id =
+      match Authz_types.Permission_set_id.of_string "ps-no-admin" with
+      | Ok id -> id
+      | Error _ -> fail "invalid permission set id"
+    in
+    principal_for ~role:Masc_domain.Admin
+      ~narrowing:
+        (Auth.Narrowed_by
+           { permission_set_id = ps_id
+           ; name = "no-admin"
+           ; permissions =
+               Authz_permission_set_event.Permissions.of_list
+                 [ Masc_domain.CanAddTask ]
+           })
+      "narrowed-admin-d"
+  in
   let response_json =
     Mcp_transport_protocol.make_response ~id:(`Int 1)
       (`Assoc [ "protocolVersion", `String "2025-11-25" ])
@@ -454,6 +471,8 @@ let test_session_owner_binding_activity_refresh_and_cleanup () =
       (Result.is_error (Transport.verify_delete_session_owner ~principal:intruder ~session_id));
     check bool "admin allowed on DELETE" true
       (Result.is_ok (Transport.verify_delete_session_owner ~principal:admin ~session_id));
+    check bool "narrowed admin lacking CanAdmin forbidden on DELETE" true
+      (Result.is_error (Transport.verify_delete_session_owner ~principal:narrowed_admin ~session_id));
     let before_activity =
       match Mcp_store.peek session_id with
       | Some row -> row.Mcp_store.last_activity

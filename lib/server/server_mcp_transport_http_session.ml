@@ -212,7 +212,7 @@ let remove_mcp_sessions select =
   let rec remove () =
     let before = Atomic.get session_registry in
     match select before with
-    | [] -> 0
+    | [] -> []
     | session_ids ->
         let after = List.fold_left without_session before session_ids in
         if Atomic.compare_and_set session_registry before after then begin
@@ -220,14 +220,18 @@ let remove_mcp_sessions select =
             (fun session_id ->
               record_mcp_server_session_duration before session_id;
               Client_registry_eio.unregister_mcp_session session_id;
-              Mcp_server_eio_protocol.clear_resource_subscriptions_for_session session_id;
-              ignore (Session.McpSessionStore.remove session_id);
-              ignore (Session.McpSessionStore.remove ("presence:" ^ session_id)))
+              Mcp_server_eio_protocol.clear_resource_subscriptions_for_session session_id)
             session_ids;
-          List.length session_ids
+          session_ids
         end else remove ()
   in
-  Eio_guard.with_mutex lifecycle_mutex remove
+  let removed_ids = Eio_guard.with_mutex lifecycle_mutex remove in
+  List.iter
+    (fun session_id ->
+      ignore (Session.McpSessionStore.remove session_id);
+      ignore (Session.McpSessionStore.remove ("presence:" ^ session_id)))
+    removed_ids;
+  List.length removed_ids
 
 let forget_mcp_session session_id =
   ignore (remove_mcp_sessions (fun _ -> [ session_id ]))
@@ -532,7 +536,9 @@ let decode_sessions (json : Yojson.Basic.t) =
                       | Some (`String p) -> Mcp_server_eio_types.tool_profile_of_string p
                       | _ -> None
                     in
-                    let owner = string_field "owner" fields in
+                    let owner =
+                      Option.map String.trim (string_field "owner" fields)
+                    in
                     {patch={versions=SMap.add sid v patch.versions;
                      owners=(match owner with None -> patch.owners
                        | Some value -> SMap.add sid value patch.owners);

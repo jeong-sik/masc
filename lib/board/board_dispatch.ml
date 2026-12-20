@@ -1414,11 +1414,7 @@ let get_karma_ledger ~reader ?agent ?(limit = max_int) () =
   let events = Board.build_karma_ledger store in
   Board.with_lock store (fun () ->
     events |> List.filter (fun (event : Board.karma_event) ->
-      let post_id = match event.target_kind with
-        | Board_vote_key.Post -> Some event.target_id
-        | Board_vote_key.Comment ->
-          Option.map (fun (comment : Board.comment) -> Board.Post_id.to_string comment.post_id)
-            (Hashtbl.find_opt store.Board.comments event.target_id) in
+      let post_id = Board.karma_post_id_locked store event in
       (match post_id with Some id -> post_visible_in_store ~reader store id | None -> false)
       && (match agent with None -> true | Some name -> String.equal name event.recipient))
     |> Board.take limit)

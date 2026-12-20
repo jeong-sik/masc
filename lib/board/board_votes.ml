@@ -274,10 +274,8 @@ type karma_event = {
   (** Agent who earned the karma — author of the upvoted post or comment. *)
   voter : string;
   (** Agent who cast the upvote. *)
-  target_kind : Board_vote_key.target_kind;
-  (** The upvoted content's kind, read off the vote key. *)
-  target_id : string;
-  (** Identifier of the upvoted post or comment. *)
+  target : reaction_target;
+  (** The upvoted post or comment with its validated identifier. *)
   delta : int;
   (** Karma delta.  Always [+1] per upvote under the current scoring
       contract.  Stored explicitly so future rule changes are backward
@@ -286,6 +284,13 @@ type karma_event = {
   (** Unix timestamp at which the upvote was cast (seconds since epoch). *)
 }
 
+let karma_post_id_locked store (event : karma_event) =
+  match event.target with
+  | Reaction_post_target pid -> Some (Post_id.to_string pid)
+  | Reaction_comment_target cid ->
+    Option.map (fun (comment : comment) -> Post_id.to_string comment.post_id)
+      (Hashtbl.find_opt store.comments (Comment_id.to_string cid))
+
 let karma_event_of_vote store key (direction, ts) =
   let delta = karma_score_for_direction direction in
   if delta = 0 then None
@@ -293,19 +298,16 @@ let karma_event_of_vote store key (direction, ts) =
     match Board_vote_key.of_string key with
     | None -> None
     | Some vote ->
-        let target_id = Board_vote_key.target_id vote in
+        let target = Board_vote_key.target vote in
         let voter = Board_vote_key.voter vote |> Agent_id.to_string in
-        let target_kind = Board_vote_key.target_kind vote in
         let recipient_opt =
-          match target_kind with
-          | Board_vote_key.Post ->
-            (match Hashtbl.find_opt store.posts target_id with
-             | Some (p : post) -> Some (Agent_id.to_string p.author)
-             | None -> None)
-          | Board_vote_key.Comment ->
-            (match Hashtbl.find_opt store.comments target_id with
-             | Some (c : comment) -> Some (Agent_id.to_string c.author)
-             | None -> None)
+          match target with
+          | Reaction_post_target pid ->
+            Option.map (fun (p : post) -> Agent_id.to_string p.author)
+              (Hashtbl.find_opt store.posts (Post_id.to_string pid))
+          | Reaction_comment_target cid ->
+            Option.map (fun (c : comment) -> Agent_id.to_string c.author)
+              (Hashtbl.find_opt store.comments (Comment_id.to_string cid))
         in
         match recipient_opt with
         | None -> None
@@ -314,7 +316,7 @@ let karma_event_of_vote store key (direction, ts) =
                peer recognition; self-upvotes do not mint reputation. *)
             None
         | Some recipient ->
-            Some { recipient; voter; target_kind; target_id; delta; ts }
+            Some { recipient; voter; target; delta; ts }
 
 (** Rebuild the karma ledger from the in-memory vote log and
     post/comment author tables.
@@ -375,8 +377,8 @@ let karma_event_to_yojson (e : karma_event) : Yojson.Safe.t =
   `Assoc [
     ("recipient",   `String e.recipient);
     ("voter",       `String e.voter);
-    ("target_kind", `String (Board_vote_key.target_kind_to_string e.target_kind));
-    ("target_id",   `String e.target_id);
+    ("target_kind", `String (reaction_target_type_to_string (reaction_target_type_of_target e.target)));
+    ("target_id",   `String (reaction_target_id_to_string e.target));
     ("delta",       `Int    e.delta);
     ("ts",          `Float  e.ts);
     ("ts_iso",      `String ts_iso);
@@ -405,11 +407,7 @@ let get_karma_rollup store =
         | Some (event : karma_event) ->
           let previous = match String_map.find_opt event.recipient totals with None -> 0 | Some n -> n in
           let totals = String_map.add event.recipient (previous + event.delta) totals in
-          let post_id = match event.target_kind with
-            | Board_vote_key.Post -> Some event.target_id
-            | Board_vote_key.Comment ->
-              Option.map (fun (comment : comment) -> Post_id.to_string comment.post_id)
-                (Hashtbl.find_opt store.comments event.target_id) in
+          let post_id = karma_post_id_locked store event in
           match post_id with
           | None -> totals, index
           | Some post_id ->

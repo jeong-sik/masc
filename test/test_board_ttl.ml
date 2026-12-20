@@ -135,6 +135,46 @@ let test_sweep_removes_the_rows_of_an_expired_target () =
   Alcotest.(check int) "its reaction went with it" 0 (Hashtbl.length store.reactions);
   Alcotest.(check int) "its vote went with it" 0 (Hashtbl.length store.vote_log)
 
+let test_same_id_expiry () =
+  let base_path = Env_config_core.base_path () in
+  let store = create_store ~base_path () in
+  load_sources store;
+  let reader = Masc_board_handlers.Board_access.Operator in
+  let voter = "keeper:two.parts" in
+  let parent = get_created (create_post store ~author:"parent" ~content:"thread"
+      ~post_kind:Human_post ()) in
+  let comment = Result.get_ok (add_comment store ~post_id:(Post_id.to_string parent.id)
+      ~author:"reply" ~content:"retained" ()) in
+  let comment_id = Comment_id.to_string comment.id in
+  (* An imported post can share the raw id of a different thread's comment.
+     Persist both before casting, so all writes use real source admission. *)
+  let post = { parent with id = Result.get_ok (Post_id.of_string comment_id) } in
+  Hashtbl.add store.posts comment_id post;
+  Stdlib.incr store.post_count;
+  mark_dirty_post store comment_id;
+  flush_dirty store;
+  ignore (Result.get_ok (vote store ~reader ~voter ~post_id:comment_id ~direction:Down));
+  ignore (Result.get_ok (vote_comment store ~reader ~voter ~comment_id ~direction:Up));
+  List.iter (fun target_type ->
+    ignore (Result.get_ok (toggle_reaction store ~reader ~target_type
+      ~target_id:comment_id ~user_id:voter ~emoji:"👍")))
+    [Reaction_post; Reaction_comment];
+  Hashtbl.replace store.posts comment_id { post with expires_at = 1.0 };
+  Alcotest.(check (pair int int)) "only the imported post expires" (1, 0) (sweep store);
+  flush_dirty store;
+  let reloaded = create_store ~base_path () in
+  load_sources reloaded;
+  Alcotest.(check bool) "no expired post" false (Hashtbl.mem reloaded.posts comment_id);
+  Alcotest.(check int) "one retained vote" 1 (Hashtbl.length reloaded.vote_log);
+  Alcotest.(check bool) "the surviving vote belongs to the comment" true
+    (current_vote_for_comment reloaded ~voter ~comment_id = Ok (Some Up));
+  Alcotest.(check int) "one retained reaction" 1 (Hashtbl.length reloaded.reactions);
+  Hashtbl.iter (fun _ (reaction : reaction) ->
+    Alcotest.(check bool) "reaction still points to the comment" true
+      (reaction_target_equal reaction.target (Reaction_comment_target comment.id)))
+    reloaded.reactions
+;;
+
 (* A target that is merely not in memory is not a deleted target. Posts load
    before votes and reactions, and a failed or partial post load leaves the
    table empty; reading that as "every vote is orphaned" is what emptied the
@@ -626,6 +666,8 @@ let () =
           Alcotest.test_case "sweep removes the rows of an expired target"
             `Quick
             (with_eio test_sweep_removes_the_rows_of_an_expired_target);
+          Alcotest.test_case "expiry preserves another kind with the same id after reload"
+            `Quick (with_eio test_same_id_expiry);
           Alcotest.test_case "sweep keeps rows whose target is not loaded"
             `Quick
             (with_eio test_sweep_keeps_rows_whose_target_is_not_loaded);

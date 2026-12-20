@@ -93,11 +93,15 @@ let test_upvote_produces_one_event () =
   let (ev : Board.karma_event) = List.hd events in
   Alcotest.(check string) "recipient is author" "alice" ev.recipient;
   Alcotest.(check string) "voter is voter" "bob" ev.voter;
-  Alcotest.(check bool) "target_kind is post" true
-    (match ev.target_kind with
-     | Masc_board_handlers.Board_vote_key.Post -> true
-     | Masc_board_handlers.Board_vote_key.Comment -> false);
-  Alcotest.(check string) "target_id matches post" pid ev.target_id;
+  (match ev.target with
+   | Board.Reaction_post_target id ->
+     Alcotest.(check string) "post target" pid (Board.Post_id.to_string id)
+   | Board.Reaction_comment_target _ -> Alcotest.fail "expected post");
+  let json = Board.karma_event_to_yojson ev in
+  Alcotest.(check string) "post kind on wire" "post"
+    Yojson.Safe.Util.(json |> member "target_kind" |> to_string);
+  Alcotest.(check string) "post id on wire" pid
+    Yojson.Safe.Util.(json |> member "target_id" |> to_string);
   Alcotest.(check int) "delta is +1" 1 ev.delta
 
 (** {1 Downvote does NOT produce a karma event} *)
@@ -171,11 +175,15 @@ let test_comment_upvote_produces_event () =
   Alcotest.(check int) "comment upvote → one karma event" 1 (List.length events);
   let (ev : Board.karma_event) = List.hd events in
   Alcotest.(check string) "recipient is comment author" "charlie" ev.recipient;
-  Alcotest.(check bool) "target_kind is comment" true
-    (match ev.target_kind with
-     | Masc_board_handlers.Board_vote_key.Comment -> true
-     | Masc_board_handlers.Board_vote_key.Post -> false);
-  Alcotest.(check string) "target_id matches comment" cid ev.target_id
+  (match ev.target with
+   | Board.Reaction_comment_target id ->
+     Alcotest.(check string) "comment target" cid (Board.Comment_id.to_string id)
+   | Board.Reaction_post_target _ -> Alcotest.fail "expected comment");
+  let json = Board.karma_event_to_yojson ev in
+  Alcotest.(check string) "comment kind on wire" "comment"
+    Yojson.Safe.Util.(json |> member "target_kind" |> to_string);
+  Alcotest.(check string) "comment id on wire" cid
+    Yojson.Safe.Util.(json |> member "target_id" |> to_string)
 
 (** {1 Comment self-votes are rejected and replayed self-upvotes do NOT produce karma} *)
 

@@ -169,9 +169,9 @@ let has_post_votes ~post_id (snapshot : Fs_compat.private_jsonl_snapshot) =
         (match Board_vote_row.of_yojson json with
          | None -> Error (Io_error "Board data is unavailable.")
          | Some (key, _, _) ->
-           let matching = match Board_vote_key.target_kind key with
-             | Board_vote_key.Post -> String.equal post_id (Board_vote_key.target_id key)
-             | Board_vote_key.Comment -> false in
+           let matching = match Board_vote_key.target key with
+             | Reaction_post_target pid -> String.equal post_id (Post_id.to_string pid)
+             | Reaction_comment_target _ -> false in
            (* Up and Down both retain a vote. Repeated rows of the same typed
               key keep that same target, so existence agrees with last-row load.
               Still decode the entire source, including rows after a match. *)
@@ -293,19 +293,16 @@ let apply_post store ~deleted_post ~deleted_comments =
        match remaining with
        | [] -> Hashtbl.remove store.comments_by_post post_id
        | _ :: _ -> Hashtbl.replace store.comments_by_post post_id remaining);
+    let removed = function
+      | Reaction_post_target pid -> String.equal (Post_id.to_string pid) post_id
+      | Reaction_comment_target cid -> String_set.mem (Comment_id.to_string cid) comments
+    in
     let votes = Hashtbl.fold (fun key _ keys ->
       match Board_vote_key.of_string key with
-      | None -> keys
-      | Some vote ->
-        let remove = match Board_vote_key.target_kind vote with
-          | Board_vote_key.Post -> String.equal (Board_vote_key.target_id vote) post_id
-          | Board_vote_key.Comment -> String_set.mem (Board_vote_key.target_id vote) comments in
-        if remove then key :: keys else keys) store.vote_log [] in
+      | Some vote when removed (Board_vote_key.target vote) -> key :: keys
+      | None | Some _ -> keys) store.vote_log [] in
     let reactions = Hashtbl.fold (fun key (reaction : reaction) keys ->
-      let remove = match reaction.target with
-        | Reaction_post_target pid -> String.equal (Post_id.to_string pid) post_id
-        | Reaction_comment_target cid -> String_set.mem (Comment_id.to_string cid) comments in
-      if remove then key :: keys else keys) store.reactions [] in
+      if removed reaction.target then key :: keys else keys) store.reactions [] in
     List.iter (Hashtbl.remove store.vote_log) votes;
     List.iter (Hashtbl.remove store.reactions) reactions;
     invalidate_post_caches store;

@@ -259,10 +259,8 @@ type karma_event = {
   (** Agent who earned the karma — author of the upvoted post or comment. *)
   voter : string;
   (** Agent who cast the upvote. *)
-  target_kind : Board_vote_key.target_kind;
-  (** The upvoted content's kind, read off the vote key. *)
-  target_id : string;
-  (** Identifier of the upvoted post or comment. *)
+  target : reaction_target;
+  (** The upvoted post or comment with its validated identifier. *)
   delta : int;
   (** Karma delta.  Always [+1] per upvote under the current scoring
       contract.  Stored explicitly so future rule changes are backward
@@ -270,6 +268,10 @@ type karma_event = {
   ts : float;
   (** Unix timestamp at which the upvote was cast (seconds since epoch). *)
 }
+
+val karma_post_id_locked : store -> karma_event -> string option
+(** Resolve the post that controls this event's visibility. The caller holds
+    the store lock. A removed comment has no visible parent. *)
 
 val karma_score_for_direction : vote_direction -> int
 (** Scoring contract: [Up] → [+1], [Down] → [0].

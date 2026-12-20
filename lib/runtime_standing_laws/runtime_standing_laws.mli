@@ -9,6 +9,8 @@ val snd : ('a1 * 'a2) -> 'a2
 
 
 
+val fold_right : ('a2 -> 'a1 -> 'a1) -> 'a1 -> 'a2 list -> 'a1
+
 val existsb : ('a1 -> bool) -> 'a1 list -> bool
 
 val forallb : ('a1 -> bool) -> 'a1 list -> bool
@@ -50,6 +52,17 @@ type demotion =
 | Told_to_rest
 
 val all_demotions : demotion list
+
+module CandidateOrder :
+ sig
+  val finish : 'a1 list -> 'a1 list -> 'a1 list -> 'a1 list
+
+  val collect :
+    ('a1 -> demotion) -> 'a1 list -> 'a1 list -> 'a1 list -> 'a1 list -> 'a1
+    list
+
+  val order : ('a1 -> demotion) -> 'a1 list -> 'a1 list
+ end
 
 type until_by =
 | By_provider

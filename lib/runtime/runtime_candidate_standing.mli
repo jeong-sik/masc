@@ -26,8 +26,10 @@ val order :
   quota_scope_of:('a -> Runtime_quota_window.scope option) ->
   candidate_backpressure_of:('a -> Runtime_candidate_backpressure.candidate option) ->
   'a list -> 'a list
-(** Resolve both projections from the same frozen row. Missing projections
-    contribute no evidence and never remove an unresolved declared identity.
+(** Resolve both projections once per occurrence, in declaration order.
+    The extracted stable partition follows [Runtime_standing_laws.all_demotions].
+    Missing projections contribute no evidence and never remove an unresolved
+    declared identity.
 
     Because failed attempts carry no TTL (#38174), [Fresh_walk_by recorder]
     keeps marks recorded by [recorder] undemoted so the next cycle retries

@@ -5,6 +5,8 @@
 From MascRuntimeStanding Require Import RuntimeStandingLaws.
 From MascRuntimeStanding Require Composition.
 
+Print Assumptions CandidateOrder.stable_classes.
+Print Assumptions CandidateOrder.keeps_every_occurrence.
 Print Assumptions screen_state_is_the_dispatchers_class.
 Print Assumptions recorder_walks_its_own_mark_in_place.
 Print Assumptions a_peer_walk_reads_marks_like_every_mark_demotes.

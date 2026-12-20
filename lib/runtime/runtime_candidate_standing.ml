@@ -75,18 +75,6 @@ let rate_rest_end ~rest_sec (limit : float L.rate_limit) =
   noted_at
   +. rest_sec ~retry_after:(Option.map (fun ends -> ends -. noted_at) limit.L.rl_retry_ends)
 
-(* Stable partition by demotion class, declared order kept inside each. *)
-let in_demotion_order demotion candidates =
-  let placed = List.map (fun candidate -> demotion candidate, candidate) candidates in
-  let in_place wanted = List.filter_map (fun (actual, candidate) ->
-    match wanted, actual with
-    | L.Not_demoted, L.Not_demoted | L.Failed_without_rest, L.Failed_without_rest
-    | L.Told_to_rest, L.Told_to_rest -> Some candidate
-    | L.Not_demoted, (L.Failed_without_rest | L.Told_to_rest)
-    | L.Failed_without_rest, (L.Not_demoted | L.Told_to_rest)
-    | L.Told_to_rest, (L.Not_demoted | L.Failed_without_rest) -> None) placed in
-  in_place L.Not_demoted @ in_place L.Failed_without_rest @ in_place L.Told_to_rest
-
 (* A rate-limited candidate rests on the path rest a Keeper walk uses: its
    usable Retry-After (at least one second), or the configured floor clamped
    to the fallback cap. The three exact walks each passed this same rest. *)
@@ -105,7 +93,7 @@ let order ~now ~policy ~quota_scope_of ~candidate_backpressure_of candidates =
     let cell = cell_of_backpressure (observed ~now ~candidate_backpressure_of candidate) in
     L.demotion_at lt Backpressure.same_recorder rate_end now law_walk scope_rest cell
   in
-  in_demotion_order demotion candidates
+  L.CandidateOrder.order demotion candidates
 
 let provider_hold_until_text until =
   match Time_codec.rfc3339_of_unix_checked until with

@@ -23,6 +23,14 @@ let snd = function
 
 
 
+(** val fold_right : ('a2 -> 'a1 -> 'a1) -> 'a1 -> 'a2 list -> 'a1 **)
+
+let fold_right f a0 =
+  let rec fold_right0 = function
+  | [] -> a0
+  | b :: l0 -> f b (fold_right0 l0)
+  in fold_right0
+
 (** val existsb : ('a1 -> bool) -> 'a1 list -> bool **)
 
 let existsb f =
@@ -94,6 +102,41 @@ type demotion =
 
 let all_demotions =
   Not_demoted :: (Failed_without_rest :: (Told_to_rest :: []))
+
+module CandidateOrder =
+ struct
+  (** val finish : 'a1 list -> 'a1 list -> 'a1 list -> 'a1 list **)
+
+  let finish ready failed resting =
+    let bucket = fun d ->
+      match d with
+      | Not_demoted -> ready
+      | Failed_without_rest -> failed
+      | Told_to_rest -> resting
+    in
+    fold_right (fun d tail -> Stdlib.List.rev_append (bucket d) tail) []
+      all_demotions
+
+  (** val collect :
+      ('a1 -> demotion) -> 'a1 list -> 'a1 list -> 'a1 list -> 'a1 list ->
+      'a1 list **)
+
+  let collect classify =
+    let rec collect0 xs ready failed resting =
+      match xs with
+      | [] -> finish ready failed resting
+      | x :: tail ->
+        (match classify x with
+         | Not_demoted -> collect0 tail (x :: ready) failed resting
+         | Failed_without_rest -> collect0 tail ready (x :: failed) resting
+         | Told_to_rest -> collect0 tail ready failed (x :: resting))
+    in collect0
+
+  (** val order : ('a1 -> demotion) -> 'a1 list -> 'a1 list **)
+
+  let order classify xs =
+    collect classify xs [] [] []
+ end
 
 type until_by =
 | By_provider

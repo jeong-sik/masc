@@ -4,4 +4,4 @@
  (name sqlite_file)
  (public_name masc.sqlite_file)
  (wrapped false)
- (libraries sqlite3))
+ (libraries sqlite3 unix threads))

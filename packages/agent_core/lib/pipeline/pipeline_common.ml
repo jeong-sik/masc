@@ -10,16 +10,17 @@
 
 open Agent_types
 
-type api_strategy =
-  | Sync
-  | Stream of
-      { on_event : Types.sse_event -> unit
-      ; on_telemetry : (Llm_provider.Telemetry_event.t -> unit) option
-      }
+(** The agent and turn pipeline re-export the same two request modes. *)
+module Strategy = struct
+  type api_strategy =
+    | Sync
+    | Stream of
+        { on_event : Types.sse_event -> unit
+        ; on_telemetry : (Llm_provider.Telemetry_event.t -> unit) option
+        }
+end
 
-type turn_outcome =
-  | Complete of Types.api_response
-  | ToolsExecuted
+include Strategy
 
 let hook_failed_core_error
       ~tool_name

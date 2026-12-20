@@ -63,27 +63,44 @@ let with_agent
   f agent
 ;;
 
-let test_strategy_and_outcome_constructors () =
-  let events = ref 0 in
-  let strategy =
-    Pipeline_common.Stream
-      { on_event = (fun _ -> incr events); on_telemetry = Some (fun _ -> incr events) }
+let test_stream_on_sync_provider () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let provider_config =
+    { openai_config with
+      model_capabilities_override =
+        Some { Llm_provider.Capabilities.default_capabilities with supports_native_streaming = false }
+    }
   in
-  (match strategy with
-   | Pipeline_common.Stream { on_event; on_telemetry = Some _ } ->
-     on_event MessageStop;
-     check_int "event callback" 1 !events
-   | _ -> Alcotest.fail "expected stream strategy");
-  (match Pipeline_common.Sync with
-   | Pipeline_common.Sync -> ()
-   | _ -> Alcotest.fail "expected sync strategy");
-  let complete = Pipeline_common.Complete (text_response ()) in
-  (match complete with
-   | Pipeline_common.Complete response -> check_string "response id" "resp-1" response.id
-   | _ -> Alcotest.fail "expected complete outcome");
-  match Pipeline_common.ToolsExecuted with
-  | Pipeline_common.ToolsExecuted -> ()
-  | _ -> Alcotest.fail "expected tools outcome"
+  let calls = ref 0 in
+  let transport =
+    Llm_provider.Llm_transport.custom
+      { complete_sync = (fun _ ->
+          incr calls;
+          { response = Ok (text_response ()); latency_ms = None })
+      ; complete_stream = (fun ?on_telemetry:_ ~on_event:_ _ -> Alcotest.fail "native stream")
+      }
+  in
+  let agent =
+    Agent.create ~net:env#net ~media_store:(History.Memory_store.create ())
+      ~config:(Types.default_config ~model:provider_config.model_id)
+      ~options:{ Agent.default_options with provider_config = Some provider_config; transport = Some transport }
+      ()
+  in
+  let events = ref [] in
+  let on_event event = events := event :: !events in
+  match Agent.run_stream ~sw ~on_event agent "go" with
+  | Error error -> Alcotest.fail (Error.to_string error)
+  | Ok response ->
+    check_int "one sync dispatch" 1 !calls;
+    let open Llm_provider.Types in
+    check_bool "original response starts, emits its text and completes" true
+      (match List.rev !events with
+       | [ MessageStart { id; _ }; ContentBlockStart { index = 0; _ }
+         ; ContentBlockDelta { index = 0; delta = TextDelta text }
+         ; ContentBlockStop { index = 0 }; MessageDelta { stop_reason; _ }; MessageStop ] ->
+         id = response.id && [Text text] = response.content && stop_reason = Some response.stop_reason
+       | _ -> false)
 ;;
 
 let test_agent_type_checkpoint_stage_labels () =
@@ -252,9 +269,9 @@ let () =
     "Pipeline_common_coverage"
     [ ( "types"
       , [ Alcotest.test_case
-            "strategy and outcome constructors"
+            "stream delivery uses the sync response on a sync provider"
             `Quick
-            test_strategy_and_outcome_constructors
+            test_stream_on_sync_provider
         ; Alcotest.test_case
             "agent checkpoint labels"
             `Quick

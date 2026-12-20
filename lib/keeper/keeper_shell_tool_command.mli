@@ -14,17 +14,10 @@ val reject_duplicate_paths : (string list * string) list -> (unit, string) resul
     more than one tool.  The split answers the longest declared path, so a
     duplicate strands the later tool — answered as a typed error naming the
     path and both tools, not raised, so a bad tool file cannot poison the
-    declaration table's [lazy] with a cached exception. *)
+    declaration table. *)
 
-val declarations_of
-  :  read:(string -> string option)
-  -> files:string list
-  -> (string list * string) list
-(** [declarations_of ~read ~files] loads every [tools/*.toml] entry of
-    [files] through [read] and returns the [(shell_command, tool_name)]
-    declarations it finds, in file order.  [read] and [files] are passed in
-    so a test can drive the same load path with its own TOML bytes; the
-    embedded tree is read through {!entries}. *)
+val declarations_of : Tool_definition_toml.tree -> (string list * string) list
+(** Shell declarations in the order of the validated input files. *)
 
 val declaration_error : string option
 (** The duplicate refusal of the embedded declaration table, or [None] when

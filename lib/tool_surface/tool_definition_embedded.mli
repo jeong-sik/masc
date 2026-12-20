@@ -13,15 +13,19 @@ val path : string -> string
 (** [path name] is the key of [name]'s definition in the embedded tree:
     [tools/<name>.toml]. *)
 
+val tree : Tool_definition_toml.tree
+(** Read and validate the immutable embedded declarations once at module
+    initialization. Invalid trees refuse startup before any projection. *)
+
+val lookup : string -> Tool_definition_toml.loaded option
+(** Unknown names do not add entries. *)
+
 val find : string -> (Tool_definition_toml.loaded, string) result
-(** [find name] decodes the embedded definition of the tool [name]. The
-    [Error] message names the missing entry, or carries the decode failure of
-    {!Tool_definition_toml.load}. *)
+(** Same lookup with a diagnostic naming a missing file. *)
 
 val load : string -> Tool_definition_toml.loaded
-(** [load name] is [find name] with an [Error] raised as [Failure]. For module
-    initialization, where a missing or undecodable definition refuses the boot
-    instead of publishing a partial tool surface. *)
+(** [load name] is [find name] with an [Error] raised as [Failure]. For required
+    names such as the built-in schemas. *)
 
 val schema : string -> Masc_domain.tool_schema
 (** [schema name] is the [schema] of [load name]. *)
@@ -30,6 +34,4 @@ val path_params : string -> string list
 (** [path_params name] is the [path_params] of [name]'s embedded definition —
     the params it declares [role = "path"] — or [[]] when the tree holds no
     definition for [name] (an attached service tool, a composition, a name
-    that is not a built-in). Decoded once per name and kept. A definition
-    that does not decode is a boot failure in {!validate_embedded} terms and
-    reads as [[]] here. *)
+    that is not a built-in). *)

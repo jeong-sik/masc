@@ -14,7 +14,7 @@
     built-in tool has its file, so {!required} raises for one without it;
     only a caller that may hold a name with no file at all asks {!declared}.
 
-    A file that does not parse raises on first ask rather than answering
+    A file that does not parse refuses startup instead of answering
     [Always_loaded]: a misplaced declaration and no declaration are the same
     answer at every call site, so swallowing the error would make a
     [defer_loading] nobody honours and nobody reports.
@@ -62,16 +62,3 @@ val declared : string -> Tool_definition_toml.loading option
     [Always_loaded] there would let a descriptor looked up under a name with
     no file drop its [defer_loading] with nothing reporting it. *)
 val required : string -> Tool_definition_toml.loading
-
-(** [loading_of_declaration ~path ~name ~contents] is what one tool file
-    declares, and what {!declared} reads every file through.
-
-    @raise Failure if [contents] does not parse. A file that cannot be read is
-    not a file that declares nothing: the two are the same answer at every call
-    site, so the error has to leave here to be seen at all. [path] names the
-    file in that message. *)
-val loading_of_declaration
-  :  path:string
-  -> name:string
-  -> contents:string
-  -> Tool_definition_toml.loading

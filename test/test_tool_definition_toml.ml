@@ -782,22 +782,51 @@ let test_array_unique_items () =
 
 (* ── Embedded tree validation ─────────────────────────────────────────── *)
 
-(* The synthetic tree below proves the validator's arms. It cannot prove the
-   tree we actually ship, and that gap let a definition without a "name" key
-   reach main: #30266 added config/tools/keeper_tasks_list.toml carrying only
-   a [help] table, `dune build @check` stayed green, and every server refused
-   to boot on it (masc#30278). Boot calls exactly this pair
-   (server_runtime_bootstrap.ml: validate_embedded_tool_definitions), so
-   running it here fails the build instead of the fleet. *)
+(* A help-only file once reached main and prevented startup (#30278).
+   Exercise the shipped tree as well as the synthetic failure cases. *)
 let test_shipped_embedded_tree_loads () =
-  match
-    Tool_definition_toml.validate_embedded
-      ~read:Embedded_config.read
-      ~files:Embedded_config.file_list
-  with
-  | Ok () -> ()
-  | Error message ->
-    failf "the shipped embedded tool tree does not load: %s" message
+  let tree = Tool_definition_embedded.tree in
+  let files =
+    Embedded_config.file_list |> List.filter (String.starts_with ~prefix:"tools/")
+  in
+  let declarations = Tool_definition_toml.declarations tree in
+  check (list string) "all tool files, in source order" files
+    (List.map (fun (d : Tool_definition_toml.loaded) ->
+         Tool_definition_embedded.path d.schema.name) declarations);
+  List.iter
+    (fun (d : Tool_definition_toml.loaded) ->
+      let name = d.schema.name in
+      check bool name true
+        (Tool_definition_embedded.load name = d
+         && Tool_definition_embedded.path_params name = d.path_params))
+    declarations
+;;
+
+(* Each consumer sees the same successful read even if the source later
+   becomes unavailable. A failed tree must never publish a valid prefix. *)
+let test_one_read_per_declaration () =
+  let reads = ref [] in
+  let read file =
+    if List.mem file !reads then None
+    else (
+      reads := file :: !reads;
+      Some (minimal (Filename.remove_extension (Filename.basename file))))
+  in
+  let files = [ "tools/b.toml"; "other.toml"; "tools/a.toml" ] in
+  let build files = Tool_definition_toml.load_tree ~files ~read in
+  let tree = match build files with Ok tree -> tree | Error e -> fail e in
+  check (list string) "tool reads" ["tools/b.toml"; "tools/a.toml"] (List.rev !reads);
+  check (list string) "declared order" ["b"; "a"]
+    (List.map (fun (d : Tool_definition_toml.loaded) -> d.schema.name)
+      (Tool_definition_toml.declarations tree));
+  List.iter (fun name ->
+    check bool "known" true (Option.is_some (Tool_definition_toml.lookup tree name)))
+    ["a"; "b"; "a"];
+  check bool "unknown" true (Option.is_none (Tool_definition_toml.lookup tree "c"));
+  check bool "partial read refused" true (Result.is_error (build ["tools/c.toml"; "tools/a.toml"]));
+  check bool "duplicate declaration refused" true
+    (Result.is_error (Tool_definition_toml.load_tree
+       ~read:(fun _ -> Some (minimal "a")) ~files:["tools/a.toml"; "tools/a.toml"]))
 ;;
 
 (* ── Optional title key ─────────────────────────────────────────────────
@@ -895,57 +924,57 @@ let test_validate_embedded () =
   in
   let read rel = List.assoc_opt rel embedded in
   (match
-     Tool_definition_toml.validate_embedded ~read ~files:(List.map fst embedded)
+     Tool_definition_toml.load_tree ~read ~files:(List.map fst embedded)
    with
-   | Ok () -> ()
+   | Ok _ -> ()
    | Error message -> failf "expected a valid tree, got: %s" message);
   (match
-     Tool_definition_toml.validate_embedded
+     Tool_definition_toml.load_tree
        ~read:(fun (_ : string) -> None)
        ~files:[ "tools/masc_example_ok.toml" ]
    with
-   | Ok () -> fail "expected unreadable definition to be an error"
+   | Ok _ -> fail "expected unreadable definition to be an error"
    | Error message ->
      check bool "unreadable named" true (contains ~needle:"unreadable" message));
   (match
-     Tool_definition_toml.validate_embedded ~read
+     Tool_definition_toml.load_tree ~read
        ~files:[ "tools/nested/masc_example_ok.toml" ]
    with
-   | Ok () -> fail "expected nested path to be an error"
+   | Ok _ -> fail "expected nested path to be an error"
    | Error message ->
      check bool "nested named" true
        (contains ~needle:"directly under tools/" message));
   (match
-     Tool_definition_toml.validate_embedded
+     Tool_definition_toml.load_tree
        ~read:(fun rel ->
          if String.equal rel "tools/readme.txt" then Some "hello" else None)
        ~files:[ "tools/readme.txt" ]
    with
-   | Ok () -> fail "expected a non-TOML file to be an error"
+   | Ok _ -> fail "expected a non-TOML file to be an error"
    | Error message ->
      check bool "unexpected file named" true
        (contains ~needle:"unexpected file" message));
   (* The tree has no manifest since #31283: a managed-assets.json that comes
      back under tools/ is a stray file, not a declaration. *)
   (match
-     Tool_definition_toml.validate_embedded
+     Tool_definition_toml.load_tree
        ~read:(fun rel ->
          if String.equal rel "tools/managed-assets.json" then Some "{}" else None)
        ~files:[ "tools/managed-assets.json" ]
    with
-   | Ok () -> fail "expected a manifest under tools/ to be an error"
+   | Ok _ -> fail "expected a manifest under tools/ to be an error"
    | Error message ->
      check bool "manifest named as unexpected" true
        (contains ~needle:"unexpected file" message));
   match
-    Tool_definition_toml.validate_embedded
+    Tool_definition_toml.load_tree
       ~read:(fun rel ->
         if String.equal rel "tools/masc_example_bad.toml"
         then Some "name = \"masc_example_bad\"\n"
         else None)
       ~files:[ "tools/masc_example_bad.toml" ]
   with
-  | Ok () -> fail "expected an invalid definition to be an error"
+  | Ok _ -> fail "expected an invalid definition to be an error"
   | Error message ->
     check bool "invalid definition named" true
       (contains ~needle:"masc_example_bad" message)
@@ -1869,6 +1898,7 @@ let () =
     ; ( "validate_embedded"
       , [ test_case "walks tools/, skips the manifest, fails closed" `Quick
             test_validate_embedded
+        ; test_case "one read per declaration" `Quick test_one_read_per_declaration
         ; test_case "the shipped embedded tree loads" `Quick
             test_shipped_embedded_tree_loads
         ; test_case "the shipped embedded mcp surface loads" `Quick

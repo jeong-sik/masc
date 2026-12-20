@@ -1052,25 +1052,38 @@ let load ~name ~contents =
 
 (* ── Embedded tree validation ─────────────────────────────────────────── *)
 
-let tools_asset_prefix = "tools/"
+module By_name = Map.Make (String)
 
-let validate_embedded ~read ~files =
-  let validate_one acc rel =
-    let* () = acc in
-    if not (String.starts_with ~prefix:tools_asset_prefix rel)
-    then Ok ()
-    else if not (String.equal (Filename.dirname rel) "tools")
-    then Error (sprintf "tool definitions must sit directly under tools/: %s" rel)
-    else if not (Filename.check_suffix rel ".toml")
-    then Error (sprintf "unexpected file in the embedded tool definition tree: %s" rel)
-    else (
+type tree =
+  { by_name : loaded By_name.t
+  ; declarations : loaded list
+  }
+
+let load_tree ~read ~files =
+  let rec loop by_name rev = function
+    | [] -> Ok { by_name; declarations = List.rev rev }
+    | rel :: rest when not (String.starts_with ~prefix:"tools/" rel) ->
+      loop by_name rev rest
+    | rel :: _ when not (String.equal (Filename.dirname rel) "tools")
+                    || not (String.equal rel ("tools/" ^ Filename.basename rel)) ->
+      Error (sprintf "tool definitions must sit directly under tools/: %s" rel)
+    | rel :: _ when not (Filename.check_suffix rel ".toml") ->
+      Error (sprintf "unexpected file in the embedded tool definition tree: %s" rel)
+    | rel :: rest ->
       let name = Filename.remove_extension (Filename.basename rel) in
-      match read rel with
-      | None -> Error (sprintf "embedded tool definition unreadable: %s" rel)
-      | Some contents ->
-        (match load ~name ~contents with
-         | Ok (_ : loaded) -> Ok ()
-         | Error message -> Error message))
+      if By_name.mem name by_name
+      then Error (sprintf "duplicate embedded tool definition: %s" rel)
+      else
+        match read rel with
+        | None -> Error (sprintf "embedded tool definition unreadable: %s" rel)
+        | Some contents ->
+          (match load ~name ~contents with
+           | Error message -> Error (sprintf "%s: %s" rel message)
+           | Ok definition ->
+             loop (By_name.add name definition by_name) (definition :: rev) rest)
   in
-  List.fold_left validate_one (Ok ()) files
+  loop By_name.empty [] files
 ;;
+
+let lookup tree name = By_name.find_opt name tree.by_name
+let declarations tree = tree.declarations

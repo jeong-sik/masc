@@ -190,9 +190,7 @@ let () =
 (* The duplicate is caught on the real load path, not only on a hand-built
    list: two actual [tools/*.toml] definitions that declare the same
    [shell_command] path are parsed by the same loader the embedded tree
-   uses, and the refusal names the path and both tools.  [declarations_of]
-   takes [read]/[files] so the test drives the load path with its own TOML
-   bytes — the embedded tree is not injectable. *)
+   uses, and the refusal names the path and both tools. *)
 let () =
   let module K = Masc.Keeper_shell_tool_command in
   let toml ~name ~shell =
@@ -219,7 +217,12 @@ let () =
       Some (toml ~name:"masc_board_list_renamed" ~shell:"board list")
     | _ -> None
   in
-  let declared = K.declarations_of ~read ~files in
+  let declarations read =
+    match Tool_definition_toml.load_tree ~read ~files with
+    | Ok tree -> K.declarations_of tree
+    | Error why -> failwith why
+  in
+  let declared = declarations read in
   assert (
     declared
     = [ ([ "board"; "list" ], "masc_board_list")
@@ -240,7 +243,7 @@ let () =
     | _ -> None
   in
   (match
-     K.reject_duplicate_paths (K.declarations_of ~read:distinct_read ~files)
+     K.reject_duplicate_paths (declarations distinct_read)
    with
    | Ok () -> ()
    | Error _ -> assert false)

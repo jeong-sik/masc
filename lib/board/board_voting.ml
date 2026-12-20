@@ -91,8 +91,9 @@ type 'a content = {
 
 let posts : post content =
   { key = (fun voter id ->
-      let* post_id = Post_id.of_string id in
-      Ok (Board_vote_key.post ~post_id ~voter))
+      match Post_id.of_string id with
+      | Error _ as e -> e
+      | Ok post_id -> Ok (Board_vote_key.post ~post_id ~voter))
   ; table = (fun store -> store.posts)
   ; missing = (fun id -> Post_not_found id)
   ; author = (fun p -> p.author)
@@ -113,8 +114,9 @@ let posts : post content =
 
 let comments : comment content =
   { key = (fun voter id ->
-      let* comment_id = Comment_id.of_string id in
-      Ok (Board_vote_key.comment ~comment_id ~voter))
+      match Comment_id.of_string id with
+      | Error _ as e -> e
+      | Ok comment_id -> Ok (Board_vote_key.comment ~comment_id ~voter))
   ; table = (fun store -> store.comments)
   ; missing = (fun id -> Comment_not_found id)
   ; author = (fun c -> c.author)
@@ -128,27 +130,27 @@ let comments : comment content =
   ; changed = (fun store id -> mark_dirty_comment store id; invalidate_comment_caches store)
   }
 
-let with_vote store content ~voter ~id f =
-  let* agent = Agent_id.of_string voter in
-  let* vote = content.key agent id in
-  with_persist_lock store @@ fun () ->
-  let* () = Board_votes_source.require_readable store in
-  let key = reaction_target_id_to_string (Board_vote_key.target vote) in
-  let find () =
-    match Hashtbl.find_opt (content.table store) key with
-    | None -> Error (content.missing id)
-    | Some row -> Ok row
-  in
-  f ~vote ~key ~find
+let[@inline] with_vote store content ~voter ~id f =
+  match Agent_id.of_string voter with
+  | Error _ as error -> error
+  | Ok agent ->
+    match content.key agent id with
+    | Error _ as error -> error
+    | Ok vote ->
+      with_persist_lock store @@ fun () ->
+      match Board_votes_source.require_readable store with
+      | Error _ as error -> error
+      | Ok () -> f vote (reaction_target_id_to_string (Board_vote_key.target vote))
 
 let previous store vote_key =
   Option.map fst (Hashtbl.find_opt store.vote_log vote_key)
 
 let current_vote store content ~voter ~id =
-  with_vote store content ~voter ~id @@ fun ~vote ~key:_ ~find ->
+  with_vote store content ~voter ~id @@ fun vote key ->
   with_lock store @@ fun () ->
-  let* _ = find () in
-  Ok (previous store (Board_vote_key.to_string vote))
+  if Hashtbl.mem (content.table store) key then
+    Ok (previous store (Board_vote_key.to_string vote))
+  else Error (content.missing id)
 
 let current_vote_for_post store ~voter ~post_id =
   current_vote store posts ~voter ~id:post_id
@@ -161,7 +163,7 @@ type staged_cast = Duplicate_cast of board_error | Cast_at of float
 (* Stage and publish under separate state locks within one persistence
    interval. Only the time or a duplicate refusal crosses the append. *)
 let cast store content ~reader ~voter ~id ~direction =
-  with_vote store content ~voter ~id @@ fun ~vote ~key ~find ->
+  with_vote store content ~voter ~id @@ fun vote key ->
   let target = Board_vote_key.target vote in
   let vote_key = Board_vote_key.to_string vote in
   let voter = Agent_id.to_string (Board_vote_key.voter vote) in
@@ -174,33 +176,34 @@ let cast store content ~reader ~voter ~id ~direction =
                      (vote_direction_to_string direction) label)
   in
   let inspect () =
-    let* row = find () in
-    if String.equal (Agent_id.to_string (content.author row)) voter then
+    match Hashtbl.find_opt (content.table store) key with
+    | None -> Error (content.missing id)
+    | Some row when String.equal (Agent_id.to_string (content.author row)) voter ->
       let kind = reaction_target_type_to_string (reaction_target_type_of_target target) in
       Error (Validation_error (Printf.sprintf "%s cannot vote on own %s %s" voter kind id))
-    else
+    | Some row ->
       let previous = previous store vote_key in
       Ok (row, Board_vote_transition.decide ~previous ~direction)
   in
-  let* admission, staged =
-    with_lock store @@ fun () ->
+  let stage () =
     let* admission = Board_target_admission.capture store ~reader ~target in
-    let* _, decision = inspect () in
-    match decision with
-    | Board_vote_transition.Already_cast -> Ok (admission, Duplicate_cast (duplicate ()))
-    | Board_vote_transition.Cast _ -> Ok (admission, Cast_at (Time_compat.now ()))
+    match inspect () with
+    | Error _ as error -> error
+    | Ok (_, Board_vote_transition.Already_cast) -> Ok (admission, Duplicate_cast (duplicate ()))
+    | Ok (_, Board_vote_transition.Cast _) -> Ok (admission, Cast_at (Time_compat.now ()))
   in
-  match staged with
-  | Duplicate_cast failure ->
+  match with_lock store stage with
+  | Error _ as error -> error
+  | Ok (admission, Duplicate_cast failure) ->
     Board_votes_source.finish_check
       (Board_votes_source.check_admission store ~admission) (Error failure)
-  | Cast_at ts ->
+  | Ok (admission, Cast_at ts) ->
     append_admitted_vote store ~admission ~vote ~direction ~ts @@ fun () ->
     with_lock store @@ fun () ->
-    let* row, decision = inspect () in
-    match decision with
-    | Board_vote_transition.Already_cast -> Error (duplicate ())
-    | Board_vote_transition.Cast transition ->
+    match inspect () with
+    | Error _ as error -> error
+    | Ok (_, Board_vote_transition.Already_cast) -> Error (duplicate ())
+    | Ok (row, Board_vote_transition.Cast transition) ->
       let score = content.publish store key row transition ~ts in
       Hashtbl.replace store.vote_log vote_key (direction, ts);
       content.changed store key;

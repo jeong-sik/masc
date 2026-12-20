@@ -154,43 +154,51 @@ let lookup_api_key_binding provider_id =
 
 let decode_model_row = function
   | `Assoc fields ->
-    (match
-       ( List.assoc_opt "id" fields
-       , List.assoc_opt "label" fields
-       , List.assoc_opt "max_context" fields
-       , List.assoc_opt "default_reasoning_effort" fields
-       , List.assoc_opt "supports_tools" fields
-       , List.assoc_opt "supports_image_input" fields
-       , List.assoc_opt "supports_streaming" fields )
-     with
-     | ( Some (`String id)
-       , Some (`String label)
-       , Some (`Int max_context)
-       , effort_field
-       , Some (`Bool supports_tools)
-       , image_field
-       , Some (`Bool supports_streaming) )
-       when supports_tools && max_context > 0 ->
-       let default_reasoning_effort =
-         match effort_field with
-         | Some (`String effort) when String.trim effort <> "" -> Some effort
-         | _ -> None
-       in
-       let supports_image_input =
-         match image_field with
-         | Some (`Bool value) -> Some value
-         | _ -> None
-       in
-       Some
-         { id
-         ; label
-         ; max_context
-         ; default_reasoning_effort
-         ; supports_tools
-         ; supports_image_input
-         ; supports_streaming
-         }
-     | _ -> None)
+    let ( let+? ) = Option.bind in
+    let+? id =
+      match List.assoc_opt "id" fields with
+      | Some (`String value) -> Some value
+      | Some _ | None -> None
+    in
+    let+? label =
+      match List.assoc_opt "label" fields with
+      | Some (`String value) -> Some value
+      | Some _ | None -> None
+    in
+    let+? max_context =
+      match List.assoc_opt "max_context" fields with
+      | Some (`Int value) when value > 0 -> Some value
+      | Some _ | None -> None
+    in
+    let+? supports_tools =
+      match List.assoc_opt "supports_tools" fields with
+      | Some (`Bool true) -> Some true
+      | Some _ | None -> None
+    in
+    let+? supports_streaming =
+      match List.assoc_opt "supports_streaming" fields with
+      | Some (`Bool value) -> Some value
+      | Some _ | None -> None
+    in
+    let default_reasoning_effort =
+      match List.assoc_opt "default_reasoning_effort" fields with
+      | Some (`String effort) when String.trim effort <> "" -> Some effort
+      | Some _ | None -> None
+    in
+    let supports_image_input =
+      match List.assoc_opt "supports_image_input" fields with
+      | Some (`Bool value) -> Some value
+      | Some _ | None -> None
+    in
+    Some
+      { id
+      ; label
+      ; max_context
+      ; default_reasoning_effort
+      ; supports_tools
+      ; supports_image_input
+      ; supports_streaming
+      }
   | _ -> None
 ;;
 
@@ -387,9 +395,12 @@ let check_no_collisions (config : Runtime_schema.config) rendered =
     then Some (Binding_already_declared item.runtime_id)
     else None
   in
-  match List.find_map model_collision rendered, List.find_map binding_collision rendered with
-  | Some error, _ | None, Some error -> Error error
-  | None, None -> Ok ()
+  match List.find_map model_collision rendered with
+  | Some error -> Error error
+  | None ->
+    (match List.find_map binding_collision rendered with
+     | Some error -> Error error
+     | None -> Ok ())
 ;;
 
 let append t text =

@@ -109,22 +109,31 @@ let parse_string_list expected = function
   | _ -> Error expected
 ;;
 
+let parse_string_field ~expected fields key =
+  let* raw = Option.to_result ~none:expected (List.assoc_opt key fields) in
+  match raw with
+  | `String value when String.trim value <> "" -> Ok (String.trim value)
+  | _ -> Error expected
+;;
+
+let parse_raw_string_field ~expected fields key =
+  let* raw = Option.to_result ~none:expected (List.assoc_opt key fields) in
+  match raw with
+  | `String value -> Ok value
+  | _ -> Error expected
+;;
+
 let parse_add_body body =
   let expected = "Expected exactly provider_id, secret, and models (a list of model ids)." in
   match Yojson.Safe.from_string body with
   | exception Yojson.Json_error _ -> Error expected
   | `Assoc fields
     when List.sort String.compare (List.map fst fields) = [ "models"; "provider_id"; "secret" ] ->
-    (match
-       ( List.assoc_opt "provider_id" fields
-       , List.assoc_opt "secret" fields
-       , List.assoc_opt "models" fields )
-     with
-     | Some (`String provider_id), Some (`String secret), Some models
-       when String.trim provider_id <> "" ->
-       let* ids = parse_string_list expected models in
-       Ok (String.trim provider_id, secret, ids)
-     | _ -> Error expected)
+    let* provider_id = parse_string_field ~expected fields "provider_id" in
+    let* secret = parse_raw_string_field ~expected fields "secret" in
+    let* models_json = Option.to_result ~none:expected (List.assoc_opt "models" fields) in
+    let* ids = parse_string_list expected models_json in
+    Ok (provider_id, secret, ids)
   | _ -> Error expected
 ;;
 
@@ -134,11 +143,10 @@ let parse_models_body body =
   | exception Yojson.Json_error _ -> Error expected
   | `Assoc fields
     when List.sort String.compare (List.map fst fields) = [ "models"; "provider_id" ] ->
-    (match List.assoc_opt "provider_id" fields, List.assoc_opt "models" fields with
-     | Some (`String provider_id), Some models when String.trim provider_id <> "" ->
-       let* ids = parse_string_list expected models in
-       Ok (String.trim provider_id, ids)
-     | _ -> Error expected)
+    let* provider_id = parse_string_field ~expected fields "provider_id" in
+    let* models_json = Option.to_result ~none:expected (List.assoc_opt "models" fields) in
+    let* ids = parse_string_list expected models_json in
+    Ok (provider_id, ids)
   | _ -> Error expected
 ;;
 

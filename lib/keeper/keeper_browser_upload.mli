@@ -13,12 +13,6 @@ type staging_error =
   | File_too_large of string
   | Staging_failed of string
 
-val chunk_argv :
-  confined:Keeper_sandbox_read_backend.confined_path -> offset:int -> count:int -> string list
-(** The [sh] argv that hex-dumps [count] bytes of [confined.path] from
-    [offset] through {!Keeper_sandbox_read_backend.confined_open_prelude}:
-    a file outside [confined.root] exits with its refusal and dumps nothing. *)
-
 val with_staged_paths :
   ?read_file:(host_path:string -> max_bytes:int -> (string, string) result) ->
   ?turn_sandbox_factory:Keeper_sandbox_factory.t ->
@@ -28,6 +22,6 @@ val with_staged_paths :
   (string list -> 'a) ->
   ('a, staging_error) result
 (** [read_file] is an injectable backend byte reader for tests. Production uses
-    [Keeper_sandbox_read_runner], including endpoint-owned trees, and never
+    a single confined byte-prefix read, including on endpoint-owned trees, and never
     falls back to reading a same-named file on the server. Files larger than
     [max_file_bytes] are rejected, never uploaded as truncated prefixes. *)

@@ -679,8 +679,7 @@ let read_file ?read_authority ?turn_sandbox_factory ?(start_line = 1) ~config ~(
          path returned head, then "(truncated N bytes)", then tail, cut to
          [max_bytes] -- which is not a prefix of anything.
 
-         Same shape, and same reason, as the bounded [od -N] chunk read in
-         Keeper_browser_upload. *)
+         The producer bounds binary prefixes in the same way. *)
       run_confined_read ?read_authority ?turn_sandbox_factory ~config ~meta
         ~confined ~read:(Line_window { start_line; max_bytes })
         ~timeout_sec ()

@@ -649,22 +649,11 @@ val decode_exact_lane_runs : Yojson.Safe.t -> (exact_lane_run list, string) resu
 
 (** {1 Tool Metrics, Connectors, Browser Lane & MCP Clients} *)
 
-type tool_summary = {
-  name : string;
-  description : string option;
-  calls : int Observed.t;
-      (** Calls over the server's retained metrics window, [0] for a tool the
-          server lists as never called. Unreported when the usage report names
-          the tool nowhere (a hidden tool with no call). *)
-  failure_rate_pct : float Observed.t;
-}
-
 (** One tool row's reading of a field the server sends per tool. *)
 type 'a tool_field =
   | Field_reported of 'a
   | Field_not_reported
-      (** The row has no such field, or it is [null]. Rows built from the
-          summary-only catalog carry none. *)
+      (** The row has no such field, or it is [null]. *)
   | Field_unreadable of string
       (** The field is there but holds a value this TUI does not know. The
           message names the field and what arrived. The row itself still
@@ -686,8 +675,8 @@ type tool_catalog_entry = {
   p95_ms : float option;
   direct_call_allowed : bool option;
   surfaces : string list;
-  domain : string;
-  family : string;
+  domain : string option;
+  family : string option;
   doc_refs : string list;
   visibility : tool_visibility tool_field;  (** From [visibility]. *)
   required_permission : Masc_domain.permission tool_field;
@@ -735,21 +724,6 @@ val decode_tools_dashboard :
   observed_at:Clock.Mono.t ->
   Yojson.Safe.t ->
   (tools_dashboard_snapshot, string) result
-
-type tool_domain =
-  | Domain_board
-  | Domain_work
-  | Domain_run
-  | Domain_keeper_ops
-  | Domain_keeper_self
-  | Domain_system
-  | Domain_unsorted
-  | Domain_other of string
-
-val tool_domain_of_string : string -> tool_domain
-val tool_domain_to_string : tool_domain -> string
-val tool_domain_rank : tool_domain -> int
-val classify_tool_domain_family : string -> tool_domain * string
 
 type skill_surface_kind =
   | Skill_instruction

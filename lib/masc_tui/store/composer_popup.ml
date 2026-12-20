@@ -248,7 +248,7 @@ let resolve_slash_arg_candidates ?cmd_name (m : Model.t) (spec : Slash.spec)
             | Some d ->
                 List.map
                   (fun (e : Wire_runtime.tool_catalog_entry) ->
-                    (e.name, Option.value e.description ~default:e.domain))
+                    (e.name, Option.value e.description ~default:(Option.value e.domain ~default:"")))
                   d.entries
             | None -> [])
       in

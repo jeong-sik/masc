@@ -91,12 +91,12 @@ type prompts_presets_section =
   | Sec_async_requests
 
 type tool_family_group = {
-  family : string;
+  family : string option;
   tools : Wire_runtime.tool_catalog_entry list;
 }
 
 type tool_domain_group = {
-  domain : string;
+  domain : string option;
   families : tool_family_group list;
   total_calls : int;
 }
@@ -166,7 +166,6 @@ type t = {
   browser_last_receipt : Wire_runtime.browser_op_receipt Observed.t;
   tool_usage : Tool_usage.t;
   tools_dashboard : Wire_runtime.tools_dashboard_snapshot Observed.t;
-  tools_catalog : Wire_runtime.tool_summary list Observed.t;
   tool_quality : Wire_runtime.tool_quality_snapshot Observed.t;
   tool_quality_absent : bool;
   gate_tool_events : Wire_work.gate_tool_events_snapshot Observed.t;
@@ -332,7 +331,6 @@ let empty =
     browser_last_receipt = Observed.absent;
     tool_usage = Tool_usage.empty;
     tools_dashboard = Observed.unreported;
-    tools_catalog = Observed.unreported;
     tool_quality = Observed.unreported;
     tool_quality_absent = false;
     gate_tool_events = Observed.unreported;
@@ -761,24 +759,7 @@ let map_tool_usage f t = { t with tool_usage = f t.tool_usage }
 
 let apply_tools_dashboard ~observed_at
     (snap : Wire_runtime.tools_dashboard_snapshot) t =
-  let catalog =
-    List.map
-      (fun (e : Wire_runtime.tool_catalog_entry) : Wire_runtime.tool_summary ->
-        {
-          name = e.name;
-          description = e.description;
-          calls = e.calls_count;
-          failure_rate_pct = e.failure_rate_pct;
-        })
-      snap.entries
-  in
-  {
-    t with
-    tools_dashboard =
-      Observed.settle (Observed.answer ~observed_at snap) t.tools_dashboard;
-    tools_catalog =
-      Observed.settle (Observed.answer ~observed_at catalog) t.tools_catalog;
-  }
+  { t with tools_dashboard = Observed.settle (Observed.answer ~observed_at snap) t.tools_dashboard }
 
 let filtered_skill_surfaces t =
   match Observed.to_option t.skills with
@@ -2326,37 +2307,9 @@ let filtered_lanes t =
       lanes
 
 let filtered_tool_catalog_entries t =
-  let entries =
-    match Observed.to_option t.tools_dashboard with
-    | Some dash when dash.entries <> [] -> dash.entries
-    | Some _ | None -> (
-        match Observed.to_option t.tools_catalog with
-        | None -> []
-        | Some xs ->
-            List.map
-              (fun (s : Wire_runtime.tool_summary) :
-                   Wire_runtime.tool_catalog_entry ->
-                let domain_kind, family =
-                  Wire_runtime.classify_tool_domain_family s.name
-                in
-                let domain = Wire_runtime.tool_domain_to_string domain_kind in
-                {
-                  name = s.name;
-                  description = s.description;
-                  public_names = [];
-                  calls_count = s.calls;
-                  failure_count = 0;
-                  failure_rate_pct = s.failure_rate_pct;
-                  p95_ms = None;
-                  direct_call_allowed = None;
-                  surfaces = [];
-                  domain;
-                  family;
-                  doc_refs = [];
-                  visibility = Wire_runtime.Field_not_reported;
-                  required_permission = Wire_runtime.Field_not_reported;
-                })
-              xs)
+  let entries = match Observed.to_option t.tools_dashboard with
+    | Some dashboard -> dashboard.entries
+    | None -> []
   in
   let q = String.trim t.filter_query in
   if String.equal q "" then entries
@@ -2364,8 +2317,8 @@ let filtered_tool_catalog_entries t =
     List.filter
       (fun (e : Wire_runtime.tool_catalog_entry) ->
         contains_ci ~needle:q e.name
-        || contains_ci ~needle:q e.domain
-        || contains_ci ~needle:q e.family
+        || Option.fold ~none:false ~some:(contains_ci ~needle:q) e.domain
+        || Option.fold ~none:false ~some:(contains_ci ~needle:q) e.family
         || List.exists (contains_ci ~needle:q) e.public_names
         || List.exists (contains_ci ~needle:q) e.surfaces
         ||
@@ -2374,13 +2327,24 @@ let filtered_tool_catalog_entries t =
         | None -> false)
       entries
 
-let domain_rank dom =
-  Wire_runtime.tool_domain_rank (Wire_runtime.tool_domain_of_string dom)
+(* The inventory's domain declaration orders known groups. Preserve
+   unfamiliar wire values separately, followed by unassigned rows. *)
+let compare_domains a b =
+  match a, b with
+  | None, None -> 0
+  | None, Some _ -> 1
+  | Some _, None -> -1
+  | Some a, Some b ->
+    match Tool_domain.of_wire a, Tool_domain.of_wire b with
+    | Some x, Some y -> Stdlib.compare x y
+    | Some _, None -> -1
+    | None, Some _ -> 1
+    | None, None -> String.compare a b
 
 let grouped_tools_catalog t : tool_domain_group list =
   let entries = filtered_tool_catalog_entries t in
-  let dom_tbl : (string, Wire_runtime.tool_catalog_entry list) Hashtbl.t =
-    Hashtbl.create 16
+  let dom_tbl : (string option, Wire_runtime.tool_catalog_entry list) Hashtbl.t =
+    Hashtbl.create (List.length Tool_domain.all)
   in
   List.iter
     (fun (e : Wire_runtime.tool_catalog_entry) ->
@@ -2398,8 +2362,8 @@ let grouped_tools_catalog t : tool_domain_group list =
   in
   Hashtbl.fold
     (fun domain items acc ->
-      let fam_tbl : (string, Wire_runtime.tool_catalog_entry list) Hashtbl.t =
-        Hashtbl.create 8
+      let fam_tbl : (string option, Wire_runtime.tool_catalog_entry list) Hashtbl.t =
+        Hashtbl.create (List.length items)
       in
       List.iter
         (fun (e : Wire_runtime.tool_catalog_entry) ->
@@ -2416,7 +2380,7 @@ let grouped_tools_catalog t : tool_domain_group list =
             { family; tools = List.sort cmp_tool tools } :: facc)
           fam_tbl []
         |> List.sort (fun (a : tool_family_group) (b : tool_family_group) ->
-               String.compare a.family b.family)
+               Option.compare String.compare a.family b.family)
       in
       let total_calls =
         List.fold_left
@@ -2427,8 +2391,7 @@ let grouped_tools_catalog t : tool_domain_group list =
       { domain; families; total_calls } :: acc)
     dom_tbl []
   |> List.sort (fun (a : tool_domain_group) (b : tool_domain_group) ->
-         let r = Int.compare (domain_rank a.domain) (domain_rank b.domain) in
-         if r <> 0 then r else String.compare a.domain b.domain)
+         compare_domains a.domain b.domain)
 
 let tools_catalog_display_entries t =
   grouped_tools_catalog t
@@ -3363,7 +3326,6 @@ let mark_stale_all ~now t =
     browser_last_receipt = Observed.invalidate t.browser_last_receipt;
     tool_usage = Tool_usage.invalidate ~now t.tool_usage;
     tools_dashboard = Observed.invalidate t.tools_dashboard;
-    tools_catalog = Observed.invalidate t.tools_catalog;
     tool_quality = Observed.invalidate t.tool_quality;
     tool_quality_absent = false;
     gate_tool_events = Observed.invalidate t.gate_tool_events;

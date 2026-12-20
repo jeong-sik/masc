@@ -969,8 +969,8 @@ let test_tools_declared_groups_roundtrip () =
       (row |> member "domain" |> to_string);
     Alcotest.(check string) (name ^ " served family") family
       (row |> member "family" |> to_string);
-    Alcotest.(check string) (name ^ " displayed domain") domain entry.domain;
-    Alcotest.(check string) (name ^ " displayed family") family entry.family
+    Alcotest.(check (option string)) (name ^ " displayed domain") (Some domain) entry.domain;
+    Alcotest.(check (option string)) (name ^ " displayed family") (Some family) entry.family
   in
   List.iter check_group
     [ Task_name.to_string Task_name.Add_task, "work", "tasks"
@@ -986,7 +986,10 @@ let test_tools_declared_groups_roundtrip () =
   Alcotest.(check string) "the projected name inherits its backend domain" "files"
     (write |> member "domain" |> to_string);
   Alcotest.(check bool) "no additional family has been declared" false
-    (List.mem "family" (keys write))
+    (List.mem "family" (keys write));
+  let alias = List.find (fun (e : Wire_runtime.tool_catalog_entry) -> e.name = "Write") entries in
+  Alcotest.(check bool) "a projection cannot invent a family" true
+    (alias.domain = Some "files" && alias.family = None)
 
 let test_tools_warming_roundtrip () =
   match

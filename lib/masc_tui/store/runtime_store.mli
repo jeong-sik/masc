@@ -107,12 +107,12 @@ type prompts_presets_section =
   | Sec_async_requests
 
 type tool_family_group = {
-  family : string;
+  family : string option;
   tools : Wire_runtime.tool_catalog_entry list;
 }
 
 type tool_domain_group = {
-  domain : string;
+  domain : string option;
   families : tool_family_group list;
   total_calls : int;
 }
@@ -182,7 +182,6 @@ type t = {
   browser_last_receipt : Wire_runtime.browser_op_receipt Observed.t;
   tool_usage : Tool_usage.t;
   tools_dashboard : Wire_runtime.tools_dashboard_snapshot Observed.t;
-  tools_catalog : Wire_runtime.tool_summary list Observed.t;
   tool_quality : Wire_runtime.tool_quality_snapshot Observed.t;
   tool_quality_absent : bool;
   gate_tool_events : Wire_work.gate_tool_events_snapshot Observed.t;

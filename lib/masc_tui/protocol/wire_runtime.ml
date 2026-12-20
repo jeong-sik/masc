@@ -2437,13 +2437,6 @@ let decode_exact_lane_runs json =
   in
   map_result decode_lane_run root.lane_runs
 
-type tool_summary = {
-  name : string;
-  description : string option;
-  calls : int Observed.t;
-  failure_rate_pct : float Observed.t;
-}
-
 (* GraphQL [Query.dashboardTools]. Until its first compute finishes the server
    answers [DashboardToolsWarming]. A [DashboardToolsReady] payload carries
    [tools] (every tool, hidden ones too), [usageByTool] (one row per called
@@ -2512,8 +2505,8 @@ type tool_catalog_entry = {
   p95_ms : float option;
   direct_call_allowed : bool option;
   surfaces : string list;
-  domain : string;
-  family : string;
+  domain : string option;
+  family : string option;
   doc_refs : string list;
   visibility : tool_visibility tool_field;
   required_permission : Masc_domain.permission tool_field;
@@ -2554,99 +2547,6 @@ type tools_dashboard_snapshot = {
   volume_gc_summary : string option;
   keeper_cleanup_summary : string option;
 }
-
-type tool_domain =
-  | Domain_board
-  | Domain_work
-  | Domain_run
-  | Domain_keeper_ops
-  | Domain_keeper_self
-  | Domain_system
-  | Domain_unsorted
-  | Domain_other of string
-
-let tool_domain_of_string raw =
-  match String.lowercase_ascii (String.trim raw) with
-  | "board" -> Domain_board
-  | "work" -> Domain_work
-  | "run" -> Domain_run
-  | "keeper ops" -> Domain_keeper_ops
-  | "keeper self" -> Domain_keeper_self
-  | "system" -> Domain_system
-  | "unsorted" -> Domain_unsorted
-  | _ -> Domain_other (String.trim raw)
-
-let tool_domain_to_string = function
-  | Domain_board -> "board"
-  | Domain_work -> "work"
-  | Domain_run -> "run"
-  | Domain_keeper_ops -> "keeper ops"
-  | Domain_keeper_self -> "keeper self"
-  | Domain_system -> "system"
-  | Domain_unsorted -> "unsorted"
-  | Domain_other s -> s
-
-let tool_domain_rank = function
-  | Domain_board -> 0
-  | Domain_work -> 1
-  | Domain_run -> 2
-  | Domain_keeper_ops -> 3
-  | Domain_keeper_self -> 4
-  | Domain_system -> 5
-  | Domain_unsorted | Domain_other _ -> 6
-
-let classify_tool_domain_family name =
-  let lc = String.lowercase_ascii (String.trim name) in
-  let has p = String.starts_with ~prefix:p lc in
-  let stripped =
-    if String.starts_with ~prefix:"masc_" lc then
-      String.sub lc 5 (String.length lc - 5)
-    else if String.starts_with ~prefix:"tool_" lc then
-      String.sub lc 5 (String.length lc - 5)
-    else lc
-  in
-  let has_s p = String.starts_with ~prefix:p stripped in
-  if has "masc_board" || has_s "board_" then (Domain_board, "board")
-  else if
-    has "masc_goal" || has "masc_task" || has "masc_schedule"
-    || has "masc_verify" || has "masc_verif" || has "masc_plan"
-  then
-    let fam =
-      if has "masc_goal" then "goals"
-      else if has "masc_task" then "tasks"
-      else if has "masc_schedule" then "schedules"
-      else "verification"
-    in
-    (Domain_work, fam)
-  else if
-    has "masc_run" || has_s "execute" || has_s "bash" || has_s "shell"
-    || has_s "read" || has_s "write" || has_s "edit" || has_s "grep"
-    || has_s "glob" || has_s "web_" || has_s "browser_"
-  then
-    let fam =
-      if has_s "browser_" || has_s "web_" then "web & browser"
-      else if
-        has_s "read" || has_s "write" || has_s "edit" || has_s "grep"
-        || has_s "glob"
-      then "files"
-      else "exec"
-    in
-    (Domain_run, fam)
-  else if
-    has "keeper_"
-    && (has "keeper_memory" || has "keeper_journal" || has "keeper_note"
-        || has "keeper_self")
-  then (Domain_keeper_self, "memory & reflection")
-  else if has "keeper_" || has "masc_keeper" then (Domain_keeper_ops, "keeper")
-  else if has "masc_" then
-    let rest = stripped in
-    let fam =
-      match String.index_opt rest '_' with
-      | Some idx when idx > 0 -> String.sub rest 0 idx
-      | Some _ | None -> rest
-    in
-    (Domain_system, fam)
-  else (Domain_unsorted, "general")
 
 module Tools_gql = Dashboard_tools_graphql_t
 
@@ -2803,17 +2703,8 @@ let decode_tools_dashboard ~observed_at json =
       let decode_inv_item (item : Tools_gql.dashboard_tool_inventory_entry) =
         let* name = dt_nonblank ~field:"tools[].name" item.ti_name in
         let description = dt_nonblank_opt (Some item.ti_description) in
-        let def_dom, def_fam = classify_tool_domain_family name in
-        let domain =
-          match dt_nonblank_opt item.ti_domain with
-          | Some d -> d
-          | None -> tool_domain_to_string def_dom
-        in
-        let family =
-          match dt_nonblank_opt item.ti_family with
-          | Some f -> f
-          | None -> def_fam
-        in
+        let domain = dt_nonblank_opt item.ti_domain in
+        let family = dt_nonblank_opt item.ti_family in
         let calls_count, failure_count, failure_rate_pct, p95_ms, public_names =
           match rows_named name ~names_of:usage_names usage_rows with
           | _ :: _ as rows ->

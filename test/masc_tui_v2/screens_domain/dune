@@ -3,6 +3,7 @@
 (test
  (name test_screens_domain)
  (libraries
+  tui_tools_fixture
   masc_tui_core
   masc_tui_term
   masc_tui_keymap

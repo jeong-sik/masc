@@ -1082,20 +1082,9 @@ let make_rich_model ~lang ~cols ~rows =
               failure_classes = { dependency_unavailable = 0; policy_rejection = 0;
                 runtime_failure = 0; workflow_rejection = 0;
                 operator_cancelled = 0; unclassified = 36 } })
-    |> (fun (rt : Runtime_store.t) ->
-         {
-           rt with
-           tools_catalog =
-             Observed.known ~observed_at:now_mono
-               [
-                 {
-                   Wire_runtime.name = "masc_board_post";
-                   description = Some "Post to board";
-                   calls = Observed.known ~observed_at:now_mono 412;
-                   failure_rate_pct = Observed.known ~observed_at:now_mono 0.8;
-                 };
-               ];
-         })
+    |> Runtime_store.apply_tools_dashboard ~observed_at:now_mono
+         (Tui_tools_fixture.snapshot ~observed_at:now_mono
+            ["masc_board_post", "Post to board", 412, 3])
     |> Runtime_store.apply_connectors ~observed_at:now_mono
          [
            {

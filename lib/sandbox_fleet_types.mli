@@ -1,0 +1,229 @@
+(** The facts in one sandbox observation, shared by the server and the
+    standalone reader. The two opaque reports keep their native JSON until
+    a client explicitly selects their serialized representation. *)
+
+type probe_kind =
+  | Pk_fresh
+  | Pk_warming
+  | Pk_stale
+  | Pk_error
+
+type probe_state =
+  { ps_kind : probe_kind
+  ; ps_measured_at_unix : float option
+  ; ps_error : string option
+  }
+
+type shim_parity =
+  | Shim_matched of string
+  | Shim_mismatch of
+      { shim_identity : string
+      ; server_identity : string option
+      }
+  | Shim_undeclared
+  | Shim_unavailable of string
+
+type guest_presence =
+  | Gp_probe_pending
+  | Gp_running
+  | Gp_stopped
+  | Gp_present
+  | Gp_absent
+  | Gp_unavailable
+
+type agent_socket =
+  | Sock_present of string
+  | Sock_absent of string
+  | Sock_non_socket of string
+  | Sock_unreadable
+
+type work_volume =
+  | Vol_declared of string
+  | Vol_invalid of string
+
+type guest_size =
+  { gs_cpus : int option
+  ; gs_memory_mib : int option
+  }
+
+type failure_classes =
+  { fc_dependency_unavailable : int
+  ; fc_runtime_failure : int
+  ; fc_policy_rejection : int
+  ; fc_workflow_rejection : int
+  ; fc_operator_cancelled : int
+  }
+
+type tool_metrics_24h =
+  { tm_calls : int
+  ; tm_deferred : int
+  ; tm_failures : int
+  ; tm_failure_unclassified : int
+  ; tm_p50_ms : float option
+  ; tm_p95_ms : float option
+  ; tm_max_ms : float option
+  ; tm_failure_classes : failure_classes
+  }
+
+type ssh_binding_state =
+  | Sb_unbound
+  | Sb_endpoint_unknown
+
+type ssh_reachability =
+  | Sr_probe_pending
+  | Sr_reachable of
+      { rtt_ms : float
+      ; measured_at_unix : float
+      }
+  | Sr_unreachable of
+      { detail : string
+      ; measured_at_unix : float
+      }
+
+type boot_change =
+  | Bc_unreported
+  | Bc_first
+  | Bc_unchanged
+  | Bc_changed
+
+type shim_probe_report =
+  | Spr_not_asked
+  | Spr_answered of
+      { protocol_major : int
+      ; release : string option
+      ; capabilities : string list
+      ; observed_at_unix : float
+      ; boot_change : boot_change
+      }
+  | Spr_failed of
+      { at_unix : float
+      ; detail : string
+      }
+
+type process_status =
+  | Proc_exited
+  | Proc_signaled
+  | Proc_stopped
+
+type dispatch_failure =
+  | Df_local_timeout
+  | Df_remote_timeout
+  | Df_transport_failed
+  | Df_shim_refused
+  | Df_trailer_disagreement
+
+type dispatch_record =
+  | Dr_payload_finished of
+      { at_unix : float
+      ; process_status : process_status
+      ; code : int option
+      }
+  | Dr_dispatch_failed of
+      { at_unix : float
+      ; failure : dispatch_failure
+      ; detail : string
+      }
+
+type ssh_account =
+  { sa_unix_user : string
+  ; sa_active_sessions : int option
+  ; sa_max_sessions : int
+  ; sa_keepers : string list
+  }
+
+type ssh_keeper_session =
+  { sks_keeper : string
+  ; sks_last_dispatch : dispatch_record option
+  ; sks_tool_metrics_24h : tool_metrics_24h
+  }
+
+type ssh_pool =
+  { sp_pool_name : string
+  ; sp_host : string
+  ; sp_port : int
+  ; sp_unix_user : string
+  ; sp_remote_root : string
+  ; sp_note : string option
+  ; sp_private_home : bool
+  ; sp_max_sessions : int
+  ; sp_active_sessions : int option
+  ; sp_reachability : ssh_reachability
+  ; sp_shim_probe : shim_probe_report
+  ; sp_last_dispatch : dispatch_record option
+  ; sp_accounts : ssh_account list
+  ; sp_keeper_sessions : ssh_keeper_session list
+  ; sp_tool_metrics_24h : tool_metrics_24h
+  }
+
+type microvm_guest =
+  { mg_keeper : string
+  ; mg_backend : string
+  ; mg_guest_name : string
+  ; mg_presence : guest_presence
+  ; mg_agent_socket : agent_socket
+  ; mg_shim_parity : shim_parity
+  ; mg_network_mode : Keeper_types_profile_sandbox.network_mode
+  ; mg_guest_size : guest_size
+  ; mg_volume : work_volume
+  ; mg_tool_metrics_24h : tool_metrics_24h
+  }
+
+type ssh_unbound_keeper =
+  { su_keeper : string
+  ; su_backend : string
+  ; su_binding_state : ssh_binding_state
+  ; su_remote_endpoint : string option
+  ; su_tool_metrics_24h : tool_metrics_24h
+  }
+
+type docker_keeper =
+  { dk_keeper : string
+  ; dk_backend : string
+  ; dk_network_mode : Keeper_types_profile_sandbox.network_mode
+  ; dk_tool_metrics_24h : tool_metrics_24h
+  }
+
+type unobserved_reason =
+  { ur_scope : string
+  ; ur_reason : string
+  }
+
+type fleet_summary =
+  { sum_microvm_declared : int
+  ; sum_microvm_running : int
+  ; sum_microvm_sockets_present : int
+  ; sum_microvm_shim_mismatch : int
+  ; sum_ssh_pools : int
+  ; sum_ssh_keepers : int
+  ; sum_ssh_unbound_keepers : int
+  ; sum_ssh_active_sessions : int option
+  ; sum_ssh_max_sessions : int
+  ; sum_docker_keepers : int
+  }
+
+type fleet_snapshot =
+  { fs_probe_state : probe_state
+  ; fs_summary : fleet_summary
+  ; fs_shim_parity : shim_parity
+  ; fs_microvm_guests : microvm_guest list
+  ; fs_ssh_pools : ssh_pool list
+  ; fs_ssh_unbound_keepers : ssh_unbound_keeper list
+  ; fs_docker_keepers : docker_keeper list
+  ; fs_volume_gc_report_json : Yojson.Safe.t option
+  ; fs_host_storage_json : Yojson.Safe.t option
+  ; fs_tool_metrics_24h : tool_metrics_24h
+  ; fs_unobserved_reasons : unobserved_reason list
+  }
+
+type ssh_bound_keeper =
+  { sbk_keeper : string
+  ; sbk_backend : string
+  ; sbk_pool : ssh_pool
+  ; sbk_session : ssh_keeper_session
+  }
+
+type keeper_sandbox_detail =
+  | Ks_microvm of microvm_guest
+  | Ks_ssh_bound of ssh_bound_keeper
+  | Ks_ssh_unbound of ssh_unbound_keeper
+  | Ks_docker of docker_keeper

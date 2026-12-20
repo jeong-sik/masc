@@ -851,6 +851,22 @@ let test_inline_carrier_validation_and_synthetic_stream () =
     Thinking {content="private";signature=None};Text "after"] in
   let interleaved_witness = match Inline_content_replay.make ~content:interleaved ~raw_content ~block_indices:[0;2;3] with
     | Ok replay -> replay | Error detail -> Alcotest.fail detail in
+  let config = Provider_config.make ~kind:OpenAI_compat ~provider_id:"minimax"
+      ~model_id:"minimax-m3" ~base_url:"https://api.minimax.io"
+      ~model_capabilities_override:(require_model_capabilities "minimax-m3") () in
+  let replay_capability = match Reasoning_dialect.replay_capability_for_provider_config
+      ~tools_present:true config with Ok cap -> cap | Error error -> Alcotest.fail error in
+  let msg = make_message ~role:Assistant ~metadata:(Inline_content_replay.metadata interleaved_witness
+      :: Reasoning_source.metadata replay_capability.target) interleaved in
+  (match Serialize.dialect_messages_of_history ~content_inline_reasoning:Capabilities.Think_tags_with_chat_replay
+      ~replay_capability ~stream:true (Reasoning_dialect.for_provider_config config)
+      [make_message ~role:User [Text "use the tool"];msg] with
+   | Ok [_; wire] ->
+     check_string "inline content stays byte exact" raw_content (member "content" wire |> to_string);
+     check_string "interleaved tool stays addressable" "unknown"
+       (member "tool_calls" wire |> to_list |> List.hd |> member "id" |> to_string)
+   | Ok _ -> Alcotest.fail "unexpected message grouping"
+   | Error error -> Alcotest.fail (Reasoning_history_projection.error_to_string error));
   let interleaved_response = {response with content=interleaved;
     telemetry=Some {default_inference_telemetry with inline_content_replay=Some interleaved_witness}} in
   let unreadable =
@@ -879,9 +895,6 @@ let test_inline_carrier_validation_and_synthetic_stream () =
    | Ok retained ->
      check_bool "tool admission remaps the exact carrier occurrences" true
        (Option.bind retained.telemetry (fun telemetry -> telemetry.inline_content_replay)=Some witness);
-     let config = Provider_config.make ~kind:OpenAI_compat ~provider_id:"minimax"
-       ~model_id:"minimax-m3" ~base_url:"https://api.minimax.io"
-       ~model_capabilities_override:(require_model_capabilities "minimax-m3") () in
      check_bool "admitted carrier can enter canonical history" true
        (Result.is_ok (assistant_message_of_response (Complete_common.patch_telemetry retained ~config None))));
   let partial = [Text "before";Text "after"] in

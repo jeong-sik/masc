@@ -21,38 +21,29 @@ let restore state (mode, pending) =
 
 let create () = { mode = Outside; pending = "" }
 
-(* Naive search: the haystack here is one delta plus at most a tag's worth of
-   held bytes, and the needles are seven and eight bytes long. *)
-let find haystack needle =
-  let hl = String.length haystack
-  and nl = String.length needle in
-  if nl = 0 || nl > hl
-  then None
-  else (
-    let last = hl - nl in
-    let rec go i =
-      if i > last
-      then None
-      else if String.sub haystack i nl = needle
-      then Some i
-      else go (i + 1)
-    in
-    go 0)
+let rec matches input start tag length =
+  length = 0 ||
+  let last = length - 1 in
+  input.[start + last] = tag.[last] && matches input start tag last
 ;;
 
-(* The longest suffix of [s] that is a proper prefix of [tag]. Those bytes are
-   held back: the next delta may complete the tag, and emitting them now would
-   put a fragment of "<think>" into the reply. *)
-let held_suffix_len s tag =
-  let sl = String.length s in
-  let rec go k =
-    if k = 0
-    then 0
-    else if String.sub s (sl - k) k = String.sub tag 0 k
-    then k
-    else go (k - 1)
-  in
-  go (min sl (String.length tag - 1))
+(* Both tags are fixed, nonempty strings. A chunk may contain many tags.
+   Advance inside one buffer so each payload slice is copied at most once. *)
+let rec find input start tag =
+  let length = String.length tag in
+  let last = String.length input - length in
+  if start > last then None
+  else match String.index_from_opt input start tag.[0] with
+    | None -> None
+    | Some i when i > last -> None
+    | Some i as found when matches input i tag length -> found
+    | Some i -> find input (i + 1) tag
+;;
+
+(* Only unconsumed bytes can belong to the next tag. *)
+let rec held_suffix_len input tag k =
+  if k = 0 || matches input (String.length input - k) tag k then k
+  else held_suffix_len input tag (k - 1)
 ;;
 
 let drop s n = String.sub s n (String.length s - n)
@@ -62,30 +53,33 @@ type segment = Text of string | Reasoning of string
 let segment mode bytes =
   match mode with Outside -> Text bytes | Inside -> Reasoning bytes
 
+let emit mode input start stop acc =
+  if start = stop then acc
+  else
+    let bytes =
+      if start = 0 && stop = String.length input then input
+      else String.sub input start (stop - start) in
+    segment mode bytes :: acc
+;;
+
+let rec scan state input start acc =
+  let target = match state.mode with Outside -> open_tag | Inside -> close_tag in
+  match find input start target with
+  | Some i ->
+    let acc = emit state.mode input start i acc in
+    state.mode <- (match state.mode with Outside -> Inside | Inside -> Outside);
+    scan state input (i + String.length target) acc
+  | None ->
+    let finish = String.length input in
+    let possible = min (finish - start) (String.length target - 1) in
+    let stop = finish - held_suffix_len input target possible in
+    state.pending <- drop input stop;
+    List.rev (emit state.mode input start stop acc)
+;;
+
 let feed_segments state chunk =
-  state.pending <- state.pending ^ chunk;
-  let rec loop acc =
-    let target = match state.mode with Outside -> open_tag | Inside -> close_tag in
-    match find state.pending target with
-    | Some i ->
-      let acc =
-        if i = 0 then acc
-        else segment state.mode (String.sub state.pending 0 i) :: acc
-      in
-      state.pending <- drop state.pending (i + String.length target);
-      state.mode <- (match state.mode with Outside -> Inside | Inside -> Outside);
-      loop acc
-    | None ->
-      let held = held_suffix_len state.pending target in
-      let emitted = String.length state.pending - held in
-      let acc =
-        if emitted = 0 then acc
-        else segment state.mode (String.sub state.pending 0 emitted) :: acc
-      in
-      state.pending <- drop state.pending emitted;
-      List.rev acc
-  in
-  loop []
+  let input = if state.pending = "" then chunk else state.pending ^ chunk in
+  scan state input 0 []
 ;;
 
 let flush_segments state =

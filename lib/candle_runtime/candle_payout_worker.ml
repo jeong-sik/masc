@@ -55,37 +55,50 @@ let launch ~sw runtime owner =
       if owner.event_queued then request_pass runtime Event);
     `Stop_daemon)
 type pass_result = Scanned | Deferred of wake_reason
-let report_existing_holds runtime outcomes =
-  let seen = Hashtbl.create (List.length outcomes) in
-  List.iter (function
+
+type preparation = Ready | Retain_hold
+
+(* A drain emits one outcome per open Goal. Only the ledger's subsequent
+   pending list orders launches. A retry leaves an old hold report intact. *)
+let index_preparation ~reported_holds reason outcomes =
+  let by_goal = Hashtbl.create (List.length outcomes) in
+  let reason = List.fold_left (fun reason -> function
     | Candle_candidates.Held_window {goal_id;issues;recorded} ->
-      Hashtbl.replace seen goal_id ();
-      if Hashtbl.find_opt runtime.reported_holds goal_id <> Some issues && not recorded then
+      Hashtbl.replace by_goal goal_id Retain_hold;
+      if Hashtbl.find_opt reported_holds goal_id <> Some issues && not recorded then
         Log.Candle.warn "payout window held goal_id=%s: %s" goal_id
           (String.concat "; " (List.map Candle_payout.window_issue_to_string issues));
-      Hashtbl.replace runtime.reported_holds goal_id issues
-    | Candle_candidates.Wrote_candidates {goal_id} | Wrote_unattributed {goal_id}
-    | Already_prepared {goal_id} | Superseded {goal_id} | Waiting_task {goal_id;_} ->
-      Hashtbl.remove runtime.reported_holds goal_id
-    | Candle_candidates.Retry_later {goal_id;_} -> Hashtbl.replace seen goal_id ()) outcomes;
+      Hashtbl.replace reported_holds goal_id issues;
+      reason
+    | Retry_later {goal_id;_} ->
+      Hashtbl.replace by_goal goal_id Retain_hold;
+      reason
+    | Wrote_candidates {goal_id} | Already_prepared {goal_id} ->
+      Hashtbl.replace by_goal goal_id Ready;
+      reason
+    | Wrote_unattributed _ -> Event
+    | Superseded _ | Waiting_task _ -> reason) reason outcomes in
   Hashtbl.filter_map_inplace (fun goal_id issues ->
-    if Hashtbl.mem seen goal_id then Some issues else None) runtime.reported_holds
+    match Hashtbl.find_opt by_goal goal_id with
+    | Some Retain_hold -> Some issues
+    | None | Some Ready -> None) reported_holds;
+  reason, by_goal
+
+let prune_owners owners waiting =
+  if Hashtbl.length owners <> 0 then (
+    let open_goals = Hashtbl.create (List.length waiting) in
+    List.iter (fun (w : Candle_payout.waiting) -> Hashtbl.replace open_goals w.goal_id ()) waiting;
+    Hashtbl.filter_map_inplace (fun goal_id owner ->
+      if owner.in_flight || Hashtbl.mem open_goals goal_id then Some owner else None) owners)
+
 let pass ~sw runtime reason =
   (* Preserve the Task observation while the appraiser is unavailable too.
      Model execution still passes the separate availability gate below. *)
-  let reason, ready = match Candle_candidates.drain_once ~now:Time_compat.now runtime.config with
-    | Error detail -> Log.Candle.warn "preparation could not read ledger: %s" detail; reason, []
-    | Ok outcomes ->
-      report_existing_holds runtime outcomes;
-      let ready = List.filter_map (function
-        | Candle_candidates.Wrote_candidates {goal_id} | Already_prepared {goal_id} -> Some goal_id
-        | Wrote_unattributed _ | Superseded _ | Held_window _ | Waiting_task _ | Retry_later _ -> None) outcomes in
-      let reason = if List.exists (function Candle_candidates.Wrote_unattributed _ -> true
-        | Candle_candidates.Wrote_candidates _ | Candle_candidates.Already_prepared _
-        | Candle_candidates.Superseded _ | Candle_candidates.Held_window _
-        | Candle_candidates.Waiting_task _ | Candle_candidates.Retry_later _ -> false) outcomes
-        then Event else reason in
-      reason, ready in
+  let reason, preparation = match Candle_candidates.drain_once ~now:Time_compat.now runtime.config with
+    | Error detail ->
+      Log.Candle.warn "preparation could not read ledger: %s" detail;
+      reason, Hashtbl.create 0
+    | Ok outcomes -> index_preparation ~reported_holds:runtime.reported_holds reason outcomes in
   match Candle_status.current ~base_path:runtime.config.base_path with
   | Candle_config.Off | Candle_config.Disabled _ -> Deferred reason
   | Candle_config.Enabled policy ->
@@ -103,9 +116,7 @@ let pass ~sw runtime reason =
       Log.Candle.warn "payout pass could not read ledger: %s" detail;
       Deferred reason
     | Ok waiting ->
-      let ids = List.map (fun (w : Candle_payout.waiting) -> w.goal_id) waiting in
-      Hashtbl.filter_map_inplace (fun goal_id owner ->
-        if owner.in_flight || List.mem goal_id ids then Some owner else None) runtime.owners;
+      prune_owners runtime.owners waiting;
       List.iter (fun (w : Candle_payout.waiting) ->
         let owner = match Hashtbl.find_opt runtime.owners w.goal_id with
           | Some owner when owner.in_flight || owner.waiting=w -> owner
@@ -117,7 +128,8 @@ let pass ~sw runtime reason =
           (* An event releases a rejection even if this pass cannot prepare the
              Goal. A later pulse may then dispatch after its source recovers. *)
           (match reason with Event -> owner.rejected <- false | Pulse -> ());
-          if List.mem w.goal_id ready && not owner.rejected then launch ~sw runtime owner)) waiting;
+          if not owner.rejected && Hashtbl.find_opt preparation w.goal_id = Some Ready then
+            launch ~sw runtime owner)) waiting;
       Scanned
 let run ~sw runtime : [ `Stop_daemon ] =
   Eio.Condition.loop_no_mutex runtime.wake (fun () ->

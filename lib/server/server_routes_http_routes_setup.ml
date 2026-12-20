@@ -80,6 +80,16 @@ let add_routes router =
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/setup/host-accounts/add" (fun state actor req reqd ->
            Http.Request.read_body_async reqd (fun body ->
              Server_setup_account_addition.add state ~actor ~body req reqd))
+  (* A catalog HTTP API-key provider onboarded or extended with catalog models. *)
+  |> Server_route.prefix_get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/setup/host-providers/models/" (fun state _actor req reqd ->
+           Server_setup_http_provider_addition.models
+             ~base_path:(Mcp_server.workspace_config state).base_path req reqd)
+  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/setup/host-providers/add" (fun state actor req reqd ->
+           Http.Request.read_body_async reqd (fun body ->
+             Server_setup_http_provider_addition.add state ~actor ~body req reqd))
+  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/setup/host-providers/models" (fun state actor req reqd ->
+           Http.Request.read_body_async reqd (fun body ->
+             Server_setup_http_provider_addition.add_models state ~actor ~body req reqd))
   (* The account homes of the operator no provider declares: asking their
      client whether an account is signed in there, adding one, and removing
      one from disk. *)

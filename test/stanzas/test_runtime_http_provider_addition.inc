@@ -1,0 +1,4 @@
+(test
+ (name test_runtime_http_provider_addition)
+ (modules test_runtime_http_provider_addition)
+ (libraries alcotest masc.runtime))

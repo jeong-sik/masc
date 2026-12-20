@@ -17,6 +17,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from test_radio_web import _load_script
 from air import AirEngine
+from clock_decider import Decider
+from clock_log import Pair, read
+from clock_model import Action, Deadline
+from clock_shadow import ClockShadow
 from models import (AskState, ControlCommand, FillSource, LiveConfig, PlaybackMode, RequestStatus, SegmentKind,
                     SegmentStatus, ShiftStatus, SignalKind, TrackSource)
 from patchbay_signal import event_id, signing_key
@@ -9816,6 +9820,27 @@ frequency = "FM 98.7"
         await self.review(EDITOR, **answer, decision="approve", feedback="아는 사람이군요.")
         self.assertEqual((await self.next_daily_item())["text"], question)
         self.assertEqual((await self.next_daily_item())["text"], "옆집 형이요.")
+
+    async def test_clock_observes_the_followup_window_after_the_old_programme_retires(self):
+        speech, _, _ = await self.aired_panel_pair()
+        self.review_window(opening=0, followup=10, review=60)
+        follow = await self.draft(track_id=None, ask_guest="guest-c", thread_id=speech["thread_id"],
+                                  text="계단에서 누가 올라오길 기다렸을까요?")
+        await self.review(EDITOR, **follow, decision="approve", feedback="누구를 기다리는지 묻습니다.")
+        ask, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        await self.answer_draft(ask, text="저녁마다 우유를 배달하던 친구요.")
+        stale = self.store.enqueue_segment(kind=SegmentKind.VOICE, speaker="host-b", duration=5,
+                                           programme_key="prior", now=self.now)
+        shadow = ClockShadow(Decider("unused"), self.root / "state")
+        self.air.shadow = shadow
+        with patch.object(shadow.decider, "ask", return_value=Action.SILENCE):
+            self.assertEqual((await self.next_daily_item())["audio_file"], "station-notice.mp3")
+            await shadow.settled()
+        self.assertEqual(self.store.get_segment(stale["id"])["status"], SegmentStatus.CANCELLED)
+        pair, = (row for row in read(shadow.path) if isinstance(row, Pair) and row.channel == "main")
+        self.assertTrue(pair.asked_ahead)
+        self.assertIs(pair.bound, Deadline.ANSWER_WINDOW)
+        self.assertEqual(self.store.get_panel_ask(ask["ask_id"])["state"], AskState.OPEN)
 
     async def test_comment_followup_waits_for_the_reviewed_answer_before_acknowledging_the_listener(self):
         speech, _, _ = await self.aired_panel_pair()

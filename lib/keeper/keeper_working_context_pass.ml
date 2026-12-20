@@ -145,12 +145,12 @@ let settle_confirmed_empty_if_needed ~base_path ~keepers_dir ~keeper_name
         ~keeper_name
     in
     let confirm_empty () =
-      match
-        Keeper_registry_event_queue.pending_selections_result ~base_path keeper_name,
-        Keeper_chat_operation_store.inspect_pending_inputs ~path:chat_path
-      with
-      | Ok [], Ok (Some []) -> true
-      | Ok _, _ | Error _, _ | _, Ok None | _, Ok (Some (_ :: _)) | _, Error _ -> false
+      match Keeper_registry_event_queue.pending_selections_result ~base_path keeper_name with
+      | Error _ | Ok (_ :: _) -> false
+      | Ok [] ->
+        (match Keeper_chat_operation_store.inspect_pending_inputs ~path:chat_path with
+         | Ok (Some []) -> true
+         | Ok (Some (_ :: _) | None) | Error _ -> false)
     in
     match
       Keeper_librarian_context.settle_empty_if

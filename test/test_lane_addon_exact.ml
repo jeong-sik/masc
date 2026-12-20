@@ -1125,6 +1125,31 @@ let test_request_schema_is_provider_requirement_not_baseline_replacement () =
      | _ -> fail "required request shape applies even when the baseline permits a missing field");
     check int "one call" 1 !sends)
 
+let accepts_consumer_value ~property value =
+  let output = { Types.name = "author"; request_schema = Types.Consumer_request_schema;
+    schema = `Assoc [ "type", `String "object"; "properties", `Assoc [];
+                      "additionalProperties", `Bool true ] } in
+  let schema = `Assoc ["type", `String "object"; "properties", `Assoc ["x", property]] in
+  Result.is_ok (Exact.validate_answer ~output (request ~schema "bound") (`Assoc ["x", value]))
+
+let test_consumer_bounds_use_exact_comparison () =
+  let maximum = Yojson.Safe.from_string "9007199254740992" in
+  let larger = Yojson.Safe.from_string "9007199254740993" in
+  let property = `Assoc ["type", `String "number"; "maximum", maximum] in
+  check bool "adjacent integers above 2^53 stay distinct" false
+    (accepts_consumer_value ~property larger);
+  if Sys.int_size > 53 then
+    check bool "the inclusive endpoint is accepted" true
+      (accepts_consumer_value ~property maximum);
+  let property = `Assoc ["type", `String "array"; "items", property] in
+  check bool "nested exact-output limits" false
+    (accepts_consumer_value ~property (`List [larger]));
+  check bool "a malformed maximum never becomes an unlimited request" false
+    (accepts_consumer_value ~property:(`Assoc ["maximum", `String "1"]) (`Int 2));
+  check bool "an unsupported integer magnitude is not rounded" false
+    (accepts_consumer_value ~property:(`Assoc ["minimum", `Int 0])
+       (`Intlit "10000000000000000001"))
+
 let test_request_schema_canonical_wire () =
   let make schema = `Assoc ["kind",`String "exact_output";"request_id",`String "canonical";
     "output",`String "author";"messages",`List [`Assoc ["role",`String "user";"text",`String "question"]];
@@ -2262,6 +2287,8 @@ let () =
         ; test_case "conversation wire refuses ambiguous roles" `Quick test_conversation_rejects_ambiguous_or_unsupported_wire
         ; test_case "request schema authority preserves retained identity" `Quick test_request_schema_authority_and_retention
         ; test_case "provider schema cannot weaken the package baseline" `Quick test_request_schema_is_provider_requirement_not_baseline_replacement
+        ; test_case "consumer bounds preserve native integer precision" `Quick
+            test_consumer_bounds_use_exact_comparison
         ; test_case "request schema wire is canonical" `Quick test_request_schema_canonical_wire
         ; test_case "unknown outcome survives schema grant changes" `Quick test_unknown_is_preserved_before_schema_grant_refusal
         ; test_case "host observes original terminal without replay or package delivery" `Quick test_observe_missing_and_original_terminal_without_another_call

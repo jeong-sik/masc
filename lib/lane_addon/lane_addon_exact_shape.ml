@@ -4,25 +4,6 @@ let to_string = function
   | Missing_required_key at -> "missing required key " ^ at
   | Incompatible_required_shape at -> "incompatible required shape at " ^ at
 
-let number_of_json = function
-  | `Int n -> Some (float_of_int n)
-  | `Float f when Float.is_finite f -> Some f
-  | `Intlit s ->
-    (match float_of_string_opt s with
-     | Some f when Float.is_finite f -> Some f
-     | Some _ | None -> None)
-  | `Float _ | `Null | `Bool _ | `String _ | `Assoc _ | `List _ | `Tuple _
-  | `Variant _ -> None
-;;
-
-let nonneg_int_field name schema =
-  match field name schema with
-  | Some (`Int n) when n >= 0 -> Some n
-  | Some (`Intlit s) ->
-    (match int_of_string_opt s with Some n when n >= 0 -> Some n | _ -> None)
-  | Some _ | None -> None
-;;
-
 let check_scalar_constraints ~at schema output =
   let enum_ok =
     match field "enum" schema with
@@ -34,51 +15,17 @@ let check_scalar_constraints ~at schema output =
     | Some expected -> output = expected
     | None -> true
   in
-  if not (enum_ok && const_ok)
+  let bad_bound =
+    match schema with
+    | `Assoc fields -> Option.is_some (Tool_input_bounds.node_failure ~path:at fields output)
+    | _ -> false
+  in
+  if not (enum_ok && const_ok) || bad_bound
   then Some (Incompatible_required_shape at)
   else
     match output with
-    | `String s ->
-      let len = String_util.utf8_length s in
-      let min_ok =
-        match nonneg_int_field "minLength" schema with
-        | Some min_len -> len >= min_len
-        | None -> true
-      in
-      let max_ok =
-        match nonneg_int_field "maxLength" schema with
-        | Some max_len -> len <= max_len
-        | None -> true
-      in
-      if min_ok && max_ok then None else Some (Incompatible_required_shape at)
-    | `Int _ | `Intlit _ | `Float _ ->
-      (match number_of_json output with
-       | None -> Some (Incompatible_required_shape at)
-       | Some v ->
-         let min_ok =
-           match Option.bind (field "minimum" schema) number_of_json with
-           | Some lo -> Float.compare v lo >= 0
-           | None -> true
-         in
-         let max_ok =
-           match Option.bind (field "maximum" schema) number_of_json with
-           | Some hi -> Float.compare v hi <= 0
-           | None -> true
-         in
-         let ex_min_ok =
-           match Option.bind (field "exclusiveMinimum" schema) number_of_json with
-           | Some lo -> Float.compare v lo > 0
-           | None -> true
-         in
-         let ex_max_ok =
-           match Option.bind (field "exclusiveMaximum" schema) number_of_json with
-           | Some hi -> Float.compare v hi < 0
-           | None -> true
-         in
-         if min_ok && max_ok && ex_min_ok && ex_max_ok
-         then None
-         else Some (Incompatible_required_shape at))
-    | `Null | `Bool _ | `Assoc _ | `List _ | `Tuple _ | `Variant _ -> None
+    | `Float value when not (Float.is_finite value) -> Some (Incompatible_required_shape at)
+    | _ -> None
 ;;
 
 let matches_single_type type_name output =
@@ -175,36 +122,22 @@ let rec issue ~at schema output =
                   || Option.is_some (field "properties" schema))
            then Some (Incompatible_required_shape at)
            else
-             let len = List.length elements in
-             let min_ok =
-               match nonneg_int_field "minItems" schema with
-               | Some min_items -> len >= min_items
-               | None -> true
-             in
-             let max_ok =
-               match nonneg_int_field "maxItems" schema with
-               | Some max_items -> len <= max_items
-               | None -> true
-             in
-             if not (min_ok && max_ok)
-             then Some (Incompatible_required_shape at)
-             else
-               (match field "items" schema with
-                | Some (`Assoc _ as item_schema) ->
-                  let rec check_items idx = function
-                    | [] -> None
-                    | elem :: rest ->
-                      (match
-                         issue
-                           ~at:(Printf.sprintf "%s[%d]" at idx)
-                           item_schema
-                           elem
-                       with
-                       | Some _ as err -> err
-                       | None -> check_items (idx + 1) rest)
-                  in
-                  check_items 0 elements
-                | Some _ | None -> None)
+             (match field "items" schema with
+              | Some (`Assoc _ as item_schema) ->
+                let rec check_items idx = function
+                  | [] -> None
+                  | elem :: rest ->
+                    (match
+                       issue
+                         ~at:(Printf.sprintf "%s[%d]" at idx)
+                         item_schema
+                         elem
+                     with
+                     | Some _ as err -> err
+                     | None -> check_items (idx + 1) rest)
+                in
+                check_items 0 elements
+              | Some _ | None -> None)
          | _ ->
            if Option.is_none explicit_type
               && (Option.is_some (field "required" schema)

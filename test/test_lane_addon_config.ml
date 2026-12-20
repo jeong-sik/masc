@@ -978,9 +978,27 @@ let alternative_probes_do_not_observe_tool_calls () =
           | Some (`String value) -> Some value
           | _ -> None)))
 
-(* The binding contract validator answers a refusal with the constraint that
-   failed, never with the submitted value, and refuses a schema it cannot
-   enforce. *)
+let invalid_bounds_refused_at_declaration () =
+  let validate = Lane_addon_action.validate_value_schema in
+  let field child = `Assoc [ "type", `String "object"; "properties", `Assoc ["optional", child];
+                           "additionalProperties", `Bool false ] in
+  let union child = `Assoc [ "type", `String "string"; "oneOf", `List [child] ] in
+  let array child = `Assoc [ "type", `String "array"; "items", child ] in
+  let string_bound limit = `Assoc ["type", `String "string"; "minLength", limit] in
+  check bool "an integral count is valid" true
+    (Result.is_ok (validate (array (field (union (string_bound (`Float 1.)))))));
+  List.iter (fun invalid ->
+    check bool "malformed size inside an optional alternative" true
+      (Result.is_error (validate (array (field (union (string_bound invalid)))))))
+    [`Float 1.5; `Int (-1); `String "1"; `Null];
+  (match validate (field (union (`Assoc ["type", `String "string"; "pattern", `String "^x"]))) with
+   | Ok () -> fail "the action dialect cannot enforce pattern"
+   | Error detail ->
+     List.iter (fun name -> check bool name true (contains detail name))
+       ["optional"; "oneOf[0]"; "pattern"]);
+  check bool "a malformed numeric bound is refused before the tool runs" true
+    (Result.is_error (validate (field (`Assoc ["type", `String "number"; "maximum", `String "5"]))))
+
 let union_schema_messages_name_constraints_not_values () =
   let branch = `Assoc ["type",`String "string"] in
   let union branches = `Assoc ["type",`String "string";"oneOf",`List branches] in
@@ -1775,6 +1793,8 @@ let () = run "Lane Add-on declarative composition"
      test_case "comments, rename and key order preserve identity" `Quick comments_rename_and_key_order;
      test_case "meaningful configuration and package changes alter revision" `Quick meaningful_changes;
      test_case "invalid values remain errors" `Quick reject_invalid_values;
+     test_case "optional and nested constraints are readable at declaration" `Quick
+       invalid_bounds_refused_at_declaration;
      test_case "union schema messages name constraints, not values" `Quick union_schema_messages_name_constraints_not_values;
      test_case "resources are checked where they are read" `Quick resources_are_checked_where_they_are_read;
      test_case "malformed files retain membership and identity" `Quick invalid_files_remain_visible;

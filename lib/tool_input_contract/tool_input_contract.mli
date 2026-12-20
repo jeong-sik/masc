@@ -10,20 +10,20 @@
     protocol markers are stripped before a host tool's arguments are
     validated. *)
 
-type numeric_keyword =
+type numeric_keyword = Tool_input_bounds.numeric_keyword =
   | Minimum
   | Maximum
   | Exclusive_minimum
   | Exclusive_maximum
 
-type count_keyword =
+type count_keyword = Tool_input_bounds.count_keyword =
   | Min_length
   | Max_length
   | Min_items
   | Max_items
 
 (** A declared range or length bound. *)
-type bound_keyword =
+type bound_keyword = Tool_input_bounds.bound_keyword =
   | Numeric_bound of numeric_keyword
   | Count_bound of count_keyword
 

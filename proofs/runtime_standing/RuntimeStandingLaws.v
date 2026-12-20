@@ -383,20 +383,41 @@ Definition scope_rest_at (now : time) (s : option scope_rest)
   | None => None
   end.
 
-(** The rest that holds the runtime back at [now], if any: of the scope's
-    rest and the rate limit's rest, the one that ends later, and its
-    cause. On a tie the scope's rest is named. *)
-Definition deferral (now : time) (s : option scope_rest) (c : cell)
-    : option (cause * (time * until_by)) :=
-  match scope_rest_at now s, rate_rest_at now c with
-  | Some r, Some w =>
-      if time_lt (sr_until r) (fst w) then Some (Cause_rate, w)
-      else Some (scope_rest_cause_cause (sr_cause r), (sr_until r, sr_by r))
-  | Some r, None =>
-      Some (scope_rest_cause_cause (sr_cause r), (sr_until r, sr_by r))
-  | None, Some w => Some (Cause_rate, w)
+(** Select the last active rest, giving the quota scope precedence on
+    a tie. Walks only need the deadline and its owner. The account view
+    also needs the cause. Only build the requested result for the winner. *)
+Definition pick_rest {A : Type}
+    (quota : scope_rest -> A) (rate : time * until_by -> A)
+    (s : option scope_rest) (w : option (time * until_by)) : option A :=
+  match s, w with
+  | Some r, Some limit =>
+      if time_lt (sr_until r) (fst limit) then Some (rate limit)
+      else Some (quota r)
+  | Some r, None => Some (quota r)
+  | None, Some limit => Some (rate limit)
   | None, None => None
   end.
+
+Definition scope_deadline (r : scope_rest) := (sr_until r, sr_by r).
+
+Definition deferral (now : time) (s : option scope_rest) (c : cell)
+    : option (cause * (time * until_by)) :=
+  pick_rest (fun r => (scope_rest_cause_cause (sr_cause r), scope_deadline r))
+            (fun w => (Cause_rate, w)) (scope_rest_at now s) (rate_rest_at now c).
+
+Definition path_release (s : option scope_rest) (w : option (time * until_by))
+    : option (time * until_by) :=
+  pick_rest scope_deadline (fun wait => wait) s w.
+
+Theorem path_release_is_deferral_deadline now s c :
+  path_release (scope_rest_at now s) (rate_rest_at now c)
+  = option_map snd (deferral now s c).
+Proof.
+  unfold path_release, deferral, pick_rest.
+  destruct (scope_rest_at now s) as [r|], (rate_rest_at now c) as [w|];
+    try reflexivity.
+  destruct (time_lt (sr_until r) (fst w)); reflexivity.
+Qed.
 
 (** A failed attempt demotes the candidate, except in a fresh walk by the
     Keeper that recorded it (#38174). *)

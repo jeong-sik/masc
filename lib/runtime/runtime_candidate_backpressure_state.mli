@@ -49,6 +49,9 @@ type candidate_backpressure =
   ; failed_attempt : failed_attempt option
   }
 
+val rate_cell : rate_limit option -> (float, recorder) Runtime_standing_laws.cell
+(** The input to timed deferral. An absent rate reuses the empty cell. *)
+
 val to_law_cell :
   ?success:float Runtime_standing_laws.answered ->
   candidate_backpressure -> (float, recorder) Runtime_standing_laws.cell

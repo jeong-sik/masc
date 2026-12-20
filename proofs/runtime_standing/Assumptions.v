@@ -5,6 +5,7 @@
 From MascRuntimeStanding Require Import RuntimeStandingLaws.
 From MascRuntimeStanding Require Composition.
 
+Print Assumptions path_release_is_deferral_deadline.
 Print Assumptions CandidateOrder.stable_classes.
 Print Assumptions CandidateOrder.keeps_every_occurrence.
 Print Assumptions screen_state_is_the_dispatchers_class.

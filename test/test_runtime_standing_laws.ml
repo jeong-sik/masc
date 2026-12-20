@@ -261,6 +261,15 @@ let test_path_release_and_changes () =
   check bool "provider scope wins equal local floor" true (release = Some (ends, L.By_provider));
   check bool "Quotas agrees" true (release = row.st_until);
   check bool "tie ends exactly" true (Standing.path_release ~now:ends ~scope ~candidate = None);
+  let scope, candidate = make "local-scope-tie" in
+  let cap = Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec () in
+  Q.note_observed_exhausted_at ~scope ~now:base ~source:Q.Payment_refused;
+  B.note_rate_limit_at ~noted_at:base ~candidate ~retry_after:(Some cap);
+  let release = Standing.path_release ~now:base ~scope ~candidate in
+  let reading = Runtime_standing.read_scope ~now:base ~key_missing:false ~scope in
+  let row, _ = Runtime_standing.runtime ~now:base ~rest_sec reading candidate in
+  check bool "local quota wins equal provider rate" true
+    (release = Some (base +. cap, L.By_masc) && release = row.st_until);
   let overlapping id seconds =
     let scope, candidate = make id in
     B.note_rate_limit_at ~candidate ~noted_at:base ~retry_after:(Some seconds);
@@ -278,6 +287,55 @@ let test_path_release_and_changes () =
   in
   overlapping "shorter" 0.1;
   overlapping "longer" (floor +. 1.)
+
+let test_consistent_evidence () =
+  let module Q = Runtime_quota_window in
+  let module R = Runtime_credential_refusal in
+  let scope = Q.scope_of_provider_row ~provider_id:"one-observation" in
+  let candidate = B.create_candidate ~binding:B.Official_client_binding in
+  let recorded_by = B.keeper_recorder ~keeper_name:"one-observation" in
+  B.note_rate_limit_at ~candidate ~noted_at:10. ~retry_after:(Some 5.);
+  B.note_rate_limit_at ~candidate ~noted_at:11. ~retry_after:None;
+  B.note_failed_attempt_at ~candidate ~noted_at:11. ~failure:B.Provider_timeout ~recorded_by;
+  let answer = ref true in
+  let rest_sec ~retry_after =
+    if !answer then begin
+      answer := false;
+      B.note_candidate_success_at ~candidate ~started_at:12. ~answered_at:13.
+    end;
+    Option.value retry_after ~default:10.
+  in
+  let read = Runtime_standing.reader ~now:13. ~rest_sec in
+  let prior = read ~scope ~key_missing:false candidate in
+  check bool "the answer arrived during the read" false !answer;
+  check bool "one row still has the original failure and no later answer" true
+    (Option.is_some prior.failed_attempt && Option.is_none prior.last_answered);
+  check bool "provider time and later floor come from that observation" true
+    (prior.rate_limit = Some (B.Unknown_scope_rate_limit { noted_at = 10.; retry_after = Some 5. })
+     && prior.standing.st_until = Some (21., L.By_masc));
+  let next = Runtime_standing.reader ~now:13. ~rest_sec ~scope ~key_missing:false candidate in
+  check bool "next response sees clearing and answer together" true
+    (next.standing.st_state = L.Verified && next.failed_attempt = None && next.rate_limit = None
+     && next.last_answered = Some { B.started_at = Some 12.; at = 13. });
+  Q.note_observed_exhausted_at ~now:14. ~scope ~source:Q.Payment_refused;
+  R.note_refused ~scope ~at:14. R.Credential_rejected;
+  let read = Runtime_standing.reader ~now:15. ~rest_sec in
+  let first = read ~scope ~key_missing:false candidate in
+  Q.note_succeeded_at ~scope ~answered_at:15.;
+  R.note_answered_at ~scope ~answered_at:15.;
+  let sibling = B.create_candidate ~binding:B.Official_client_binding in
+  let second = read ~scope ~key_missing:true sibling in
+  check bool "shared quota and credential evidence" true
+    (Option.is_some first.quota_rest && first.quota_rest = second.quota_rest
+     && first.credential_refused_at = Some 14. && second.credential_refused_at = Some 14.);
+  check bool "per-runtime key state" true
+    (first.standing.st_cause = Some L.Cause_credential
+     && second.standing.st_cause = Some L.Cause_key_missing);
+  R.note_refused ~scope ~at:16. R.Every_request_refused;
+  let current = Runtime_standing.reader ~now:16. ~rest_sec ~scope ~key_missing:false sibling in
+  check bool "a new response sees a refused request without claiming a credential failure" true
+    (current.quota_rest = None && current.credential_refused_at = None
+     && current.standing.st_cause = Some L.Cause_request)
 
 let test_split_reads_once () =
   let c = B.create_candidate ~binding:(B.Http_binding_unavailable "snapshot") in
@@ -481,6 +539,8 @@ let () =
             test_wait_projection_after_publication
         ; test_case "mixed provider wait and local floor" `Quick test_undated_and_provider_wait
         ; test_case "path release and intermediate expiries" `Quick test_path_release_and_changes
+        ; test_case "one response uses consistent candidate and scope evidence" `Quick
+            test_consistent_evidence
         ; test_case "one read per exact candidate" `Quick test_split_reads_once
         ; test_case "a read cannot revive delayed rate evidence" `Quick test_read_cannot_reopen_an_older_floor
         ; test_case "ignore unusable observation times" `Quick test_bad_stamp_cannot_block

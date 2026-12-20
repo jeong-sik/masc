@@ -153,6 +153,9 @@ val standing_rest : spent -> float Runtime_standing_laws.scope_rest
 (** A single translation from a quota observation to its cause, deadline
     and owner for candidate ordering and operator reads. *)
 
+val standing_at : now:float -> scope:scope -> float Runtime_standing_laws.scope_rest option
+(** Read {!standing_rest} directly for a walk that needs no [spent] value. *)
+
 val cause_to_wire_name : cause -> string
 (** The word a cause is written as in a JSON projection. *)
 
@@ -196,6 +199,9 @@ val scope_id : scope -> string
     change this ID. A person's API key scope names the person's provider
     account. This is a correlation label, never an authentication or
     mutation token. *)
+
+module Scope_table : Hashtbl.S with type key = scope
+(** Request-local indexes with the same identity as the quota store. *)
 
 val scope_equal : scope -> scope -> bool
 (** Whether two scopes name the same quota owner. *)

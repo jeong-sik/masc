@@ -36,6 +36,7 @@ end
 
 (* Keep a single weak key per live account. A sibling or an in-flight
    attempt on the old catalog can outlive the row that answered. *)
+module Scope_table = Hashtbl.Make (Scope)
 module Keys = Weak.Make (Scope)
 module Answers = Runtime_scope_answers.Make (Scope)
 let intern =
@@ -253,7 +254,7 @@ let project_live ~scope ~now project =
 let spent ~scope ~now = project_live ~scope ~now (fun cause rest -> { cause; rest })
 let rest ~scope ~now = project_live ~scope ~now (fun _ rest -> rest)
 
-let standing_rest { cause; rest } =
+let standing_of cause rest =
   let module L = Runtime_standing_laws in
   let sr_until, sr_by =
     match rest with
@@ -266,6 +267,9 @@ let standing_rest { cause; rest } =
     | Refused Provider_quota_refused | Usage_read -> L.Scope_window
   in
   { L.sr_until; sr_by; sr_cause }
+
+let standing_rest { cause; rest } = standing_of cause rest
+let standing_at ~now ~scope = project_live ~scope ~now standing_of
 
 (* Whether ordering should hold this scope back at [now]: a stated window or
    an observation whose rest has not passed. Prunes a passed entry the way

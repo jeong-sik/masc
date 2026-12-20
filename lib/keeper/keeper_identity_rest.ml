@@ -166,16 +166,17 @@ let handle ~(config : Workspace.config) ~keeper_name ?transport ?clock ~inline_c
   let base_path = config.Workspace.base_path in
   let key = ref None in
   let secrets = lazy (Keeper_secret_redaction.snapshot ~base_path ~keeper_name) in
-  (* Redaction, in the order the design fixes (section 2.5): the key first,
-     over the whole text, then the Keeper's other secrets. A caller cuts or
-     splits only what came back from here. *)
+  (* Redaction, whole and before anything is cut or split. The Keeper's
+     other secrets go first, each whole as it is stored: were the key
+     scrubbed first, it would split a longer secret that holds it and the
+     start of that secret would stay. The key goes second, by a scrub of its
+     own, because the redaction may not hold it: the key was changed, or its
+     file could not be read. *)
   let redacted text =
-    let without_key =
-      match !key with
-      | None -> text
-      | Some key -> String_util.replace_substring ~needle:key ~by:scrubbed text
-    in
-    Keeper_secret_redaction.redact_text (Lazy.force secrets) without_key
+    let without_secrets = Keeper_secret_redaction.redact_text (Lazy.force secrets) text in
+    match !key with
+    | None -> without_secrets
+    | Some key -> String_util.replace_substring ~needle:key ~by:scrubbed without_secrets
   in
   let retained = ref [] in
   let shown answer =

@@ -23,8 +23,9 @@
     so a secret is read only when a request is about to be sent.
 
     What the service answers is redacted before anything else is done with
-    it, and only then is it cut, stored or shown through
-    {!Keeper_identity_tools.project} as an attached service's answer is. The
+    it, the Keeper's other secrets first and the key second, and only then is
+    it cut, stored or shown through {!Keeper_identity_tools.project} as an
+    attached service's answer is. The
     body of a failure is redacted the same way and then cut
     ({!Keeper_rest_answer}). No response header reaches the model. Two
     things are read from a header and handed on reduced: a byte answer is

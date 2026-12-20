@@ -756,6 +756,35 @@ let test_nothing_of_the_key_or_of_another_secret_reaches_the_model_or_the_store 
     kept
 ;;
 
+(* The order of the two redactions. A longer secret of this Keeper that
+   holds the key has to go whole. With the key scrubbed first, the longer
+   secret is split, and its start stays for the model to read. So the
+   Keeper's other secrets are redacted first and the key second. *)
+let test_a_secret_of_the_keeper_that_holds_the_key_goes_whole () =
+  with_declarations @@ fun base_path _clock ->
+  seed_keeper ~base_path ();
+  set_key ~base_path Projection.Keeper_secret key;
+  let longer = "sk-start-" ^ key in
+  set_entry ~base_path Projection.Keeper_secret ~name:"LONGER_SECRET" ~value:longer;
+  let transport, _sent =
+    recording
+      (fun () ->
+         ok ~headers:[ ("Content-Type", "text/plain") ] 200
+           (Printf.sprintf "%s and again %s" longer key))
+  in
+  let execution = completed (handle ~base_path ~transport (read "whoami" ())) in
+  check (Alcotest.list str) "the model's text" [ "[REDACTED] and again [REDACTED]" ]
+    (blocks_of execution);
+  check bool "neither the start of the longer secret nor the key is in what a person reads" true
+    (absent ~needle:"sk-start-" execution.Execution.raw_output
+    && absent ~needle:key execution.Execution.raw_output);
+  List.iteri
+    (fun index bytes ->
+       check bool (Printf.sprintf "stored %d holds neither" index) true
+         (absent ~needle:"sk-start-" bytes && absent ~needle:key bytes))
+    (stored ~base_path execution)
+;;
+
 let test_a_long_answer_is_stored_and_its_beginning_is_given_to_the_model () =
   with_declarations @@ fun base_path _clock ->
   seed_keeper ~base_path ();
@@ -1090,6 +1119,8 @@ let () =
     ; ( "answer",
         [ Alcotest.test_case "nothing of the key or of another secret reaches the model or the store" `Quick
             test_nothing_of_the_key_or_of_another_secret_reaches_the_model_or_the_store
+        ; Alcotest.test_case "a secret of the Keeper that holds the key goes whole" `Quick
+            test_a_secret_of_the_keeper_that_holds_the_key_goes_whole
         ; Alcotest.test_case "a long answer is stored and its beginning is given to the model" `Quick
             test_a_long_answer_is_stored_and_its_beginning_is_given_to_the_model
         ; Alcotest.test_case "bytes that are not text are kept as an artifact and read by address" `Quick

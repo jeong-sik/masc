@@ -27,12 +27,18 @@ let rec mkdir_p path =
 ;;
 
 let rec rm_rf path =
-  match Sys.is_directory path with
-  | true ->
-    Array.iter (fun e -> rm_rf (Filename.concat path e)) (Sys.readdir path);
-    (try Sys.rmdir path with Sys_error _ -> ())
-  | false -> (try Sys.remove path with Sys_error _ -> ())
-  | exception Sys_error _ -> ()
+  match Unix.lstat path with
+  | exception Unix.Unix_error _ -> ()
+  | { Unix.st_kind = Unix.S_DIR; _ } ->
+    (match Sys.readdir path with
+     | entries -> Array.iter (fun e -> rm_rf (Filename.concat path e)) entries
+     | exception Sys_error _ -> ());
+    (try Unix.rmdir path with Unix.Unix_error _ -> ())
+  | { Unix.st_kind =
+        Unix.S_LNK | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK
+    ; _
+    } ->
+    (try Unix.unlink path with Unix.Unix_error _ -> ())
 ;;
 
 let with_temp_tree f =
@@ -563,6 +569,218 @@ let test_subst_child_redirect_is_jailed () =
             (parent_of (child_with "/etc/passwd")))))
 ;;
 
+let test_execute_shell_ir_extra_roots_allow_sibling_worktrees () =
+  (* Allocate under cwd rather than default /tmp so Linux CI does not satisfy
+     the /tmp default whitelist vacuously. Point the escape symlink at a
+     dedicated sibling outside dir (never /etc). *)
+  let outside_dir =
+    Filename.temp_dir ~temp_dir:(Sys.getcwd ()) "masc_outside_root_" ""
+  in
+  let keeper_root =
+    Filename.temp_dir ~temp_dir:(Sys.getcwd ()) "masc_keeper_root_" ""
+  in
+  Fun.protect
+    ~finally:(fun () ->
+      rm_rf keeper_root;
+      rm_rf outside_dir)
+    (fun () ->
+      let outside_sub = Filename.concat outside_dir "sub" in
+      let outside_secret = Filename.concat outside_dir "secret" in
+      let repo_dir = Filename.concat keeper_root "masc" in
+      let sibling_dir = Filename.concat keeper_root "wt-sibling" in
+      let evil_link = Filename.concat keeper_root "evil-link" in
+      Unix.mkdir outside_sub 0o755;
+      Unix.mkdir outside_secret 0o755;
+      Unix.mkdir repo_dir 0o755;
+      Unix.mkdir sibling_dir 0o755;
+      Unix.symlink outside_sub evil_link;
+    let docker_target =
+      Masc_exec.Sandbox_target.docker
+        ~image:"masc-test:latest"
+        ~runner:dummy_runner
+        ()
+    in
+    let container_root = "/home/keeper/playground/test-keeper" in
+    let host_mount_aliases =
+      [ { Exec_policy.Paths.container_root; host_root = keeper_root } ]
+    in
+    let validate ?(host_extra_roots = []) ?(host_mount_aliases = []) ir =
+      Keeper_tooling.Execute_shell_ir.validate_paths
+        ~sandbox:docker_target
+        ~host_extra_roots
+        ~host_mount_aliases
+        ~workdir:repo_dir
+        ir
+    in
+    let redirect_to raw =
+      let target = Masc_exec.Path_scope.of_raw raw in
+      Masc_exec.Redirect_scope.File
+        { fd = 1
+        ; target = Masc_exec.Redirect_scope.In_command_namespace target
+        ; mode = Masc_exec.Redirect_scope.Write
+        }
+    in
+    (match
+       validate ~host_extra_roots:[ keeper_root ]
+         (stage ~bin_name:"git" ~workdir:repo_dir [ "worktree"; "add"; "../wt-sibling" ])
+     with
+     | Ok () -> ()
+     | Error msg ->
+       Alcotest.failf "sibling worktree under keeper_root must be allowed, got: %s" msg);
+    (match
+       validate
+         (stage ~bin_name:"cd" ~workdir:repo_dir [ "../wt-sibling" ])
+     with
+     | Error _ -> ()
+     | Ok () -> Alcotest.fail "without host_extra_roots, sibling worktree must stay rejected");
+    (match
+       validate ~host_extra_roots:[ keeper_root ]
+         (stage ~bin_name:"cd" ~workdir:repo_dir [ "../wt-sibling" ])
+     with
+     | Ok () -> ()
+     | Error msg ->
+       Alcotest.failf "cd into sibling worktree under keeper_root must be allowed, got: %s" msg);
+    (match
+       validate ~host_extra_roots:[ keeper_root ]
+         (stage ~bin_name:"cd" ~workdir:repo_dir [ "../evil-link" ])
+     with
+     | Error msg ->
+       Alcotest.(check bool)
+         "symlink inside keeper_root pointing outside is blocked"
+         true
+         (String_util.contains_substring_ci msg outside_whitelist_prefix)
+     | Ok () -> Alcotest.fail "symlink escape through host_extra_roots must stay blocked");
+    (match
+       validate ~host_extra_roots:[ keeper_root ]
+         (stage ~bin_name:"cd" ~workdir:repo_dir [ "../.." ])
+     with
+     | Error msg ->
+       Alcotest.(check bool)
+         "escape above keeper_root stays blocked"
+         true
+         (String_util.contains_substring_ci msg outside_whitelist_prefix)
+     | Ok () -> Alcotest.fail "escape above keeper_root must stay rejected");
+    (* Docker container-coordinate paths project onto host_root before host
+       symlink resolution and existence checks. *)
+    (match
+       validate ~host_extra_roots:[ keeper_root ] ~host_mount_aliases
+         (stage ~bin_name:"cd" ~workdir:repo_dir [ container_root ^ "/wt-sibling" ])
+     with
+     | Ok () -> ()
+     | Error msg ->
+       Alcotest.failf "Docker container sibling worktree must be allowed, got: %s" msg);
+    (match
+       validate ~host_extra_roots:[ keeper_root ] ~host_mount_aliases
+         (stage ~bin_name:"cd" ~workdir:repo_dir [ container_root ^ "/masc/../wt-sibling" ])
+     with
+     | Ok () -> ()
+     | Error msg ->
+       Alcotest.failf "Docker container ../ sibling worktree must be allowed, got: %s" msg);
+    (match
+       validate ~host_extra_roots:[ keeper_root ] ~host_mount_aliases
+         (stage ~bin_name:"git" ~workdir:repo_dir
+            [ "worktree"; "add"; container_root ^ "/wt-new" ])
+     with
+     | Ok () -> ()
+     | Error msg ->
+       Alcotest.failf "Docker container git worktree add must be allowed, got: %s" msg);
+    (match
+       validate ~host_extra_roots:[ keeper_root ] ~host_mount_aliases
+         (shell_ir ~cwd:(container_root ^ "/wt-sibling") [])
+     with
+     | Ok () -> ()
+     | Error msg ->
+       Alcotest.failf "Docker container cwd in sibling worktree must be allowed, got: %s" msg);
+    (match
+       validate ~host_extra_roots:[ keeper_root ] ~host_mount_aliases
+         (shell_ir ~redirects:[ redirect_to (container_root ^ "/out.txt") ] [])
+     with
+     | Ok () -> ()
+     | Error msg ->
+       Alcotest.failf "Docker container redirect inside mount must be allowed, got: %s" msg);
+    (match
+       validate ~host_extra_roots:[ keeper_root ]
+         (stage ~bin_name:"cd" ~workdir:repo_dir [ container_root ^ "/wt-sibling" ])
+     with
+     | Error msg ->
+       Alcotest.(check bool)
+         "without host_mount_aliases, Docker container path stays blocked"
+         true
+         (String_util.contains_substring_ci msg outside_whitelist_prefix)
+     | Ok () -> Alcotest.fail "Docker container path must require host_mount_aliases");
+    (match
+       validate ~host_extra_roots:[ keeper_root ] ~host_mount_aliases
+         (stage ~bin_name:"cd" ~workdir:repo_dir [ container_root ^ "/evil-link" ])
+     with
+     | Error msg ->
+       Alcotest.(check bool)
+         "Docker container path through host symlink escape is blocked"
+         true
+         (String_util.contains_substring_ci msg outside_whitelist_prefix)
+     | Ok () -> Alcotest.fail "Docker container symlink escape must stay blocked");
+    (match
+       validate ~host_extra_roots:[ keeper_root ] ~host_mount_aliases
+         (shell_ir ~redirects:[ redirect_to (container_root ^ "/evil-link/pwn") ] [])
+     with
+     | Error msg ->
+       Alcotest.(check bool)
+         "Docker container redirect through host symlink escape is blocked"
+         true
+         (String_util.contains_substring_ci msg outside_whitelist_prefix)
+     | Ok () -> Alcotest.fail "Docker container redirect symlink escape must stay blocked");
+    (match
+       validate ~host_extra_roots:[ keeper_root ] ~host_mount_aliases
+         (stage ~bin_name:"cd" ~workdir:repo_dir [ container_root ^ "/evil-link/../secret" ])
+     with
+     | Error msg ->
+       Alcotest.(check bool)
+         "Docker container symlink/.. escape is blocked before lexical collapse"
+         true
+         (String_util.contains_substring_ci msg outside_whitelist_prefix)
+     | Ok () ->
+       Alcotest.fail "Docker container symlink/.. escape must not collapse back into host_root");
+    (match
+       validate ~host_extra_roots:[ keeper_root ] ~host_mount_aliases
+         (shell_ir ~redirects:[ redirect_to (container_root ^ "/evil-link/../missing-secret") ] [])
+     with
+     | Error msg ->
+       Alcotest.(check bool)
+         "Docker container redirect symlink/.. escape (missing target) is blocked"
+         true
+         (String_util.contains_substring_ci msg outside_whitelist_prefix)
+     | Ok () ->
+       Alcotest.fail "Docker container redirect symlink/.. escape must stay blocked");
+    (match
+       validate ~host_extra_roots:[ keeper_root ] ~host_mount_aliases
+         (stage ~bin_name:"cd" ~workdir:repo_dir [ container_root ^ "/../other-keeper" ])
+     with
+     | Error msg ->
+       Alcotest.(check bool)
+         "Docker container traversal outside mount stays blocked"
+         true
+         (String_util.contains_substring_ci msg outside_whitelist_prefix)
+     | Ok () -> Alcotest.fail "Docker container traversal outside mount must stay blocked");
+    (match
+       validate ~host_extra_roots:[ keeper_root ] ~host_mount_aliases
+         (stage ~bin_name:"cd" ~workdir:repo_dir [ container_root ^ "-other/secret" ])
+     with
+     | Error msg ->
+       Alcotest.(check bool)
+         "Docker container prefix-sharing sibling stays blocked"
+         true
+         (String_util.contains_substring_ci msg outside_whitelist_prefix)
+     | Ok () -> Alcotest.fail "Docker container prefix-sharing sibling must stay blocked");
+    (match
+       validate ~host_extra_roots:[ keeper_root ] ~host_mount_aliases
+         (stage ~bin_name:"cd" ~workdir:repo_dir [ container_root ^ "/missing-dir" ])
+     with
+     | Error msg ->
+       Alcotest.(check bool)
+         "Docker container missing cd target fails with cwd_not_directory on host"
+         true
+         (String_util.contains_substring msg "cwd_not_directory")
+     | Ok () -> Alcotest.fail "missing Docker container cd target must fail existence check"))
+
 let () =
   Alcotest.run
     "exec_policy_cwd_hint"
@@ -624,6 +842,10 @@ let () =
             "execute_shell_ir ssh and micro_vm admit the keeper's own root"
             `Quick
             test_execute_shell_ir_admits_the_keepers_own_endpoint_root
+        ; Alcotest.test_case
+            "execute_shell_ir extra_roots allow sibling worktrees inside keeper root"
+            `Quick
+            test_execute_shell_ir_extra_roots_allow_sibling_worktrees
         ] )
     ]
 ;;

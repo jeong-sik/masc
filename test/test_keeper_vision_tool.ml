@@ -2946,6 +2946,13 @@ let test_native_image_read_history_media () =
     with_env "MASC_KEEPER_VISION_MAX_IMAGE_BYTES" "32" (fun () ->
       expect_error sha256 "image_too_large");
     expect_error (String.make 64 'a') "artifact_not_found";
+    let sha1_like = String.make 40 'b' in
+    (match invoke sha1_like with
+     | { disposition; content_blocks = None; data = Some data; _ }
+       when disposition <> Tool_result.Completed () ->
+       assert (assoc_string "error" data = "invalid_artifact");
+       assert (String_util.contains_substring (assoc_string "detail" data) "40-char hex")
+     | _ -> failwith "40-char hex handle must fail with invalid_artifact and report length");
     let tampered_path =
       List.fold_left Filename.concat
         (Tool_blob_store.root_dir (Tool_blob_store.create ~base_path))

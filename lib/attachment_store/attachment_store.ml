@@ -712,6 +712,24 @@ let id_of_sha256 sha256 =
   else Error (Printf.sprintf "expected 64-char lowercase hex sha256, got %S" sha256)
 ;;
 
+let describe_sha256_shape raw =
+  let len = String.length raw in
+  let all_lower_hex = len > 0 && String.for_all is_lower_hex_char raw in
+  let all_ci_hex = len > 0 && String.for_all is_hex_char raw in
+  if all_lower_hex && len = 40
+  then "got 40-char hex (not a 64-char SHA-256 handle; SHA-1/git OIDs are 40-char)"
+  else if all_lower_hex && len <> 64
+  then Printf.sprintf "got %d-char hex (expected 64-char SHA-256 handle)" len
+  else if all_ci_hex && len = 64
+  then "got 64-char hex with uppercase letters (use lowercase hex)"
+  else if all_ci_hex
+  then
+    Printf.sprintf
+      "got %d-char hex with uppercase letters (expected 64-char lowercase SHA-256)"
+      len
+  else Printf.sprintf "got %d chars (expected 64-char lowercase SHA-256 hex)" len
+;;
+
 let parse_id raw =
   let prefix_len = String.length id_prefix in
   if String.starts_with ~prefix:id_prefix raw
@@ -719,7 +737,11 @@ let parse_id raw =
     let sha = String.sub raw prefix_len (String.length raw - prefix_len) in
     if is_valid_sha256 sha
     then Ok sha
-    else Error "attachment id must be att_<64 lowercase hex chars>")
+    else
+      Error
+        (Printf.sprintf
+           "attachment id must be att_<64 lowercase hex chars> (%s)"
+           (describe_sha256_shape sha)))
   else Error "attachment id must start with att_"
 ;;
 
@@ -728,7 +750,11 @@ let parse_id_or_sha256 raw =
   then parse_id raw
   else if is_valid_sha256 raw
   then Ok raw
-  else Error "expected att_<64hex> or <64hex>"
+  else
+    Error
+      (Printf.sprintf
+         "expected att_<64hex> or <64hex> (%s)"
+         (describe_sha256_shape raw))
 ;;
 
 let url_of_id id = url_prefix ^ id

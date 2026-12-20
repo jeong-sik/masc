@@ -188,11 +188,15 @@ let fit_error ~binding = function
       ~reason:(Llm_provider.Retry.Serving_constraint_rejected reason)
 ;;
 
-let preflight_serving_constraint ~binding ~now_unix_s prepared =
+(* Probe validity uses calendar time. Counting may suspend across expiry,
+   so each admission checks the evidence at its own boundary. *)
+let now_unix_s clock = int_of_float (Pipeline_common.timestamp_now ?clock ())
+
+let preflight_serving_constraint ~binding ~clock prepared =
   match Llm_provider.Complete.serving_constraint prepared with
   | None -> Ok ()
   | Some constraint_ ->
-    (match Llm_provider.Serving_constraint.check_evidence ~now_unix_s constraint_ with
+    (match Llm_provider.Serving_constraint.check_evidence ~now_unix_s:(now_unix_s clock) constraint_ with
      | Ok () -> Ok ()
      | Error reason ->
        Error
@@ -520,7 +524,7 @@ type 'clock fit =
   | Fits of Complete.admitted_request * 'clock spent
   | Too_large of Failure.detailed_error * 'clock spent
 
-let measure ~sw ~clock ~binding ~provider ~now_unix_s ~strategy
+let measure ~sw ~clock ~binding ~provider ~strategy
       agent position prepared serialized =
   let open Result_syntax in
   let from_http answer = Result.map_error (Failure.of_http_error ~binding ~provider) answer in
@@ -539,7 +543,7 @@ let measure ~sw ~clock ~binding ~provider ~now_unix_s ~strategy
   let spent = { spent with counted_s = spent.counted_s +. Option.value counted ~default:0.0 } in
   (* Fit takes precedence even if counting exhausted a deadline. Only a typed
      overflow may advance to a narrower candidate. *)
-  match Complete.admit_request ~now_unix_s ~max_context_tokens measured with
+  match Complete.admit_request ~now_unix_s:(now_unix_s clock) ~max_context_tokens measured with
   | Error (Complete.Context_window_exceeded _ as error) ->
     Ok (Too_large (fit_error ~binding error, spent))
   | Error
@@ -675,7 +679,6 @@ let dispatch
     | Error error ->
       not_sent error ~own:(fun () -> Outcome.before_serialization (Error error))
     | Ok () ->
-      let now_unix_s = int_of_float (Unix.gettimeofday ()) in
       let prepared =
         Complete.prepare_request ~config:provider_config ~messages:request.effective_messages
           ~tools ~trace_context ?capture_id ?stream_idle_timeout_s ?first_event_timeout_s ?body_timeout_s ()
@@ -717,11 +720,11 @@ let dispatch
               flush ();
               Answered (finish mapped)
           in
-          match preflight_serving_constraint ~binding ~now_unix_s prepared with
+          match preflight_serving_constraint ~binding ~clock prepared with
           | Error failure -> failed failure
           | Ok () when not requires_exact_fit -> sent (Serialized serialized)
           | Ok () ->
-            match measure ~sw ~clock ~binding ~provider ~now_unix_s ~strategy
+            match measure ~sw ~clock ~binding ~provider ~strategy
                     agent position prepared serialized with
             | Error failure -> failed failure
             | Ok (Fits (admitted, spent)) -> sent (Admitted (admitted, spent))

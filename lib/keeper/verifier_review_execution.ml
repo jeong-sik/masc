@@ -12,10 +12,12 @@ let keeper_name original =
   let* digest = V.digest original in
   Ok ("completion-review-" ^ digest)
 
+let dirname = "verifier-executions"
+
 let session_root ~base_path original =
   let* digest = V.digest original in
   Ok (Filename.concat (Filename.concat
-    (Common.masc_dir_from_base_path ~base_path) "verifier-executions") digest)
+    (Common.masc_dir_from_base_path ~base_path) dirname) digest)
 
 let execution_to_json = function
   | Types_core.Native_execution {call_id} ->

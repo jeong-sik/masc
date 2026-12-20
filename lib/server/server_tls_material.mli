@@ -39,6 +39,9 @@ val renew_before : Ptime.Span.t
 (** A self-signed certificate this close to its expiry is generated again at
     boot: 30 days. *)
 
+val tls_dirname : string
+(** ["tls"], directly under [.masc]. *)
+
 val self_signed_paths : base_path:string -> string * string
 (** [(certificate, key)] under [<base-path>/.masc/tls/]. *)
 

@@ -29,7 +29,8 @@ let error_to_string = function
 let authority = Masc_domain.System_llm_agent {agent_run_id="verifier_exact"}
 let authority_json = `Assoc ["kind", `String (Masc_domain.completion_authority_kind authority);
   "actor", `String (Masc_domain.completion_authority_actor authority)]
-let path config = Filename.concat (Workspace_utils.masc_dir config) "goal_criterion_reviews.json"
+let filename = "goal_criterion_reviews.json"
+let path config = Filename.concat (Workspace_utils.masc_dir config) filename
 
 let fields allowed = function
   | `Assoc fields ->

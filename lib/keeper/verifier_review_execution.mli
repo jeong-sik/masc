@@ -3,6 +3,8 @@
 type reference
 val reference_runtime_id : reference -> string
 val keeper_name : Verifier_review_original.t -> (string, string) result
+val dirname : string
+(** ["verifier-executions"], directly under [.masc]. *)
 val session_root : base_path:string -> Verifier_review_original.t -> (string, string) result
 (** Persistent private review tree, distinct from the producer and workspace. *)
 val capture : original:Verifier_review_original.t -> runtime_id:string -> execution:Types_core.verifier_execution_reference ->

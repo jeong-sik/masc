@@ -293,7 +293,7 @@ let process_runner ?(executable = "masc-pele") ?(timeout_s = default_timeout_s)
 let cache_dir ~base_path =
   let dir =
     Filename.concat
-      (Filename.concat (Common.masc_dir_from_base_path ~base_path) "cache")
+      (Filename.concat (Common.masc_dir_from_base_path ~base_path) Common.cache_dirname)
       "pele"
   in
   try

@@ -2,6 +2,11 @@
     lives outside the configuration tree Docker exposes to the guest.
     Changes apply on the next request. The folders belong to the operator. *)
 
+val registry_dirname : string
+(** ["storage"], directly under [.masc]. Holds operator-owned shared-folder
+    registration declarations and host S3 credentials, outside Docker config
+    and Keeper exchange directories. *)
+
 type access = Read | Read_write
 val access_name : access -> string
 

@@ -14,6 +14,10 @@ type inventory =
 val dirname : string
 (** Private media directory relative to the effective workspace runtime root. *)
 
+val scenes_dirname : string
+(** ["memory-scenes"], directly under [.masc]. Sibling of {!dirname} holding
+    rendered scene editions in SQLite. *)
+
 val scope : base_path:string -> keeper:string -> memory_id:string -> (t, error) result
 val is_scene_revision : string -> bool
 val scene_scope : base_path:string -> keeper:string -> revision:string -> (t * string, error) result

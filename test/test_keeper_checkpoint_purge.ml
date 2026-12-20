@@ -563,16 +563,27 @@ let test_cli_workspace ?(linked_worktree = false) () =
       run_cli [ "--base"; base_path; "--apply" ];
       Alcotest.(check (list string)) "the apply leaves no history archive entry" []
         (Masc.Keeper_checkpoint_store.list_agent_core_history_files ~session_dir);
+      let backup_root =
+        Filename.concat
+          (Filename.concat (Filename.dirname runtime_root) "artifacts")
+          "checkpoint-purge-backups"
+      in
       let backup_dirs =
-        Sys.readdir runtime_root |> Array.to_list
-        |> List.filter (String.starts_with
-             ~prefix:("backups-checkpoint-purge-" ^ checkpoint.session_id ^ "-"))
+        if Sys.file_exists backup_root
+        then
+          Sys.readdir backup_root |> Array.to_list
+          |> List.filter (String.starts_with
+               ~prefix:("backups-checkpoint-purge-" ^ checkpoint.session_id ^ "-"))
+        else []
       in
       let backup_dir = match backup_dirs with
-        | [ name ] -> Filename.concat runtime_root name
-        | names -> Alcotest.failf "expected one backup in runtime root, got %d"
-                     (List.length names)
+        | [ name ] -> Filename.concat backup_root name
+        | names -> Alcotest.failf "expected one backup in %s, got %d"
+                     backup_root (List.length names)
       in
+      Alcotest.(check (list string)) "no purge backup written inside runtime root" []
+        (Sys.readdir runtime_root |> Array.to_list
+         |> List.filter (String.starts_with ~prefix:"backups-checkpoint-purge-"));
       let backup = Filename.concat backup_dir (checkpoint.session_id ^ ".json") in
       Alcotest.(check string) "backup preserves every original byte" original
         (In_channel.with_open_bin backup In_channel.input_all);
@@ -678,9 +689,18 @@ let test_cli_recovery_writes_the_turn_log_line () =
       Alcotest.fail (Masc.Keeper_checkpoint_store_session.checkpoint_load_error_to_string error)
   in
   let backups () =
-    Sys.readdir (Masc.Workspace.masc_dir config)
-    |> Array.to_list
-    |> List.filter (String.starts_with ~prefix:("backups-checkpoint-purge-" ^ trace ^ "-"))
+    let runtime_root = Masc.Workspace.masc_dir config in
+    let backup_root =
+      Filename.concat
+        (Filename.concat (Filename.dirname runtime_root) "artifacts")
+        "checkpoint-purge-backups"
+    in
+    if Sys.file_exists backup_root
+    then
+      Sys.readdir backup_root
+      |> Array.to_list
+      |> List.filter (String.starts_with ~prefix:("backups-checkpoint-purge-" ^ trace ^ "-"))
+    else []
   in
   let apply ~exit_code =
     let output =

@@ -91,6 +91,8 @@ val read_event_ref : decode:decode_payload -> config:Workspace.config -> event:P
     actually supplied to this delivery. *)
 val is_event_id : string -> bool
 (** The canonical wire identifier of a retained webhook source. *)
+val database_filename : string
+(** ["lane-webhook-inbound.sqlite3"], directly under [.masc]. *)
 val database_path : Workspace.config -> string
 val inspect : base_path:string -> ((string * (unit, string) result) list, string) result
 (** Every stored observation under [base_path], labelled, with the verdict of

@@ -14,6 +14,8 @@ type error =
   | Invalid_transition
   | Receipt_mismatch
 
+val database_filename : string
+(** ["keeper-forks.sqlite3"], directly under the workspace runtime directory. *)
 val describe : error -> string
 val exists : directory:string -> (bool, error) result
 (** Detect a journal to recover without creating files for an unused workspace. *)

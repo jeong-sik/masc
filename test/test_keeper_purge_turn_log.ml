@@ -184,9 +184,20 @@ let head config trace_id =
 ;;
 
 let backups config =
-  Sys.readdir (Workspace.masc_dir config)
-  |> Array.to_list
-  |> List.filter (String.starts_with ~prefix:"backups-checkpoint-purge-")
+  let backup_root =
+    Filename.concat
+      (Filename.concat config.Workspace.base_path "artifacts")
+      "checkpoint-purge-backups"
+  in
+  let in_dir dir =
+    if Sys.file_exists dir
+    then
+      Sys.readdir dir
+      |> Array.to_list
+      |> List.filter (String.starts_with ~prefix:"backups-checkpoint-purge-")
+    else []
+  in
+  in_dir backup_root @ in_dir (Workspace.masc_dir config)
 ;;
 
 (* The head was saved mid-turn, so every message is open. The line still

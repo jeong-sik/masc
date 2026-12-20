@@ -16,8 +16,6 @@ val error_to_string : store_error -> string
 
 val database_filename : string
 val db_path : base_path:string -> string
-val write_generation : unit -> int
-(** Monotonic counter incremented after each committed write transaction. *)
 
 (** Whether the database file is there to read. [Absent] is no file, or one
     that was created and never written. [Unreadable] is a path that cannot be
@@ -117,14 +115,17 @@ type history_page = After of int | Tail
 val max_change_log_rows : int
 (** Retention bound for the World Memory change log. *)
 
-val read_history_snapshot
-  :  base_path:string
-  -> page:history_page
+val history_reader
+  :  page:history_page
   -> limit:int
-  -> (consistent_snapshot * ((change_event list * int), store_error) result, store_error) result
-(** Read current facts, edges and the requested change page at one
-    SQLite read-transaction boundary. Malformed history remains a separate
-    error so callers can still show the current snapshot. *)
+  -> project:(consistent_snapshot -> (change_event list * int, store_error) result -> 'a)
+  -> base_path:string
+  -> ('a option, store_error) result
+(** Construct a reader for a pure projection of one SQLite read snapshot.
+    The cache retains the projection only. Inactive facts remain available
+    to [project] for visibility checks. A malformed change page can be
+    reported alongside the current facts, but is never cached. [Ok None]
+    is a missing database. *)
 
 type public_replacement =
   { predecessor_fact_id : string

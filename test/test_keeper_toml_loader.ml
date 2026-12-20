@@ -287,6 +287,78 @@ mention_targets = [
     (has_line s5 {|mention_targets = ["b"]  # targets|})
 ;;
 
+let test_inline_keeper_fields () =
+  let source =
+    {|[keeper]
+name = "test"
+tools = { native = "read", masc_enabled = true, "a.b" = "#, = { unchanged }" } # preserve
+skills = { names = ["old"] }
+|}
+  in
+  let edit source fields =
+    match L.edit_keeper_fields_in_content source fields with
+    | Ok text -> text
+    | Error detail -> fail detail
+  in
+  let parse source = match L.parse_toml source with Ok doc -> doc | Error detail -> fail detail in
+  let original = parse source in
+  let edits =
+    [ "tools.masc_enabled", L.Set (L.Toml_bool false)
+    ; "skills.names", L.Set (L.Toml_string_array [ "new"; "a,b" ])
+    ; "group", L.Set (L.Toml_string "team")
+    ]
+  in
+  let changed = edit source edits in
+  let doc = parse changed in
+  check (option bool) "inline false" (Some false) (L.toml_bool_opt doc "keeper.tools.masc_enabled");
+  check (option string) "new sibling outside inline table" (Some "team")
+    (L.toml_string_opt doc "keeper.group");
+  check (list string) "inline array" [ "new"; "a,b" ] (L.toml_string_list doc "keeper.skills.names");
+  check (option string) "unchanged inline sibling" (Some "read") (L.toml_string_opt doc "keeper.tools.native");
+  check bool "the original trailing comment remains" true
+    (List.exists (String.ends_with ~suffix:"# preserve") (String.split_on_char '\n' changed));
+  check string "no-op edits keep the original bytes" changed (edit changed edits);
+  let cleared = edit changed [ "tools.masc_enabled", L.Remove; "skills.names", L.Remove ] in
+  let updated = parse cleared in
+  check bool "cleared inline flag disappeared" false (List.mem_assoc "keeper.tools.masc_enabled" updated);
+  check bool "last inline member disappeared" false (List.mem_assoc "keeper.skills.names" updated);
+  let again = edit cleared [ "tools.masc_enabled", L.Set (L.Toml_bool true)
+                           ; "skills.names", L.Set (L.Toml_string_array ["old"]); "group", L.Remove ] in
+  check bool "restoring values reconstructs the exact semantic document" true
+    (List.sort compare (parse again) = List.sort compare original)
+;;
+
+let test_inline_root_and_quoted_paths () =
+  let source = {|keeper = { name = "probe", tools = { native = "none" }, "tools.native" = "literal" }|} in
+  match L.edit_keeper_fields_in_content source
+          [ "tools.native", L.Set (L.Toml_string "read")
+          ; "tools.masc_enabled", L.Set (L.Toml_bool false) ] with
+  | Error detail -> fail detail
+  | Ok result ->
+    match L.parse_toml result with
+    | Error detail -> fail detail
+    | Ok doc ->
+      check (option string) "the nested field changed" (Some "read")
+        (L.toml_string_opt doc "keeper.tools.native");
+      check (option string) "a literal dotted key remains distinct" (Some "literal")
+        (L.toml_string_opt doc {|keeper."tools.native"|});
+      check (option bool) "new inline key" (Some false)
+        (L.toml_bool_opt doc "keeper.tools.masc_enabled")
+;;
+
+let test_failed_batch_preserves_file () =
+  List.iter (fun original ->
+    with_temp_toml original (fun path ->
+      let result = L.edit_keeper_toml_fields_strict_staged ~path
+          [ "group", L.Set (L.Toml_string "new")
+          ; "tools.native", L.Set (L.Toml_string "read") ] in
+      check bool "invalid or blocked path refused" true (Result.is_error result);
+      check string "no partial write" original (In_channel.with_open_bin path In_channel.input_all)))
+    [ "[keeper]\ngroup = \"old\"\ntools = false\n"
+    ; "[keeper]\ngroup = \"old\"\ntools = [\n"
+    ; "[other]\nname = \"not the requested table\"\n" ]
+;;
+
 let () =
   run
     "Keeper_toml_loader"
@@ -296,6 +368,9 @@ let () =
             "update field in target table"
             `Quick
             test_update_field_in_content_preserves_table
+        ; test_case "inline fields preserve siblings" `Quick test_inline_keeper_fields
+        ; test_case "inline root and quoted paths" `Quick test_inline_root_and_quoted_paths
+        ; test_case "failed batch leaves file untouched" `Quick test_failed_batch_preserves_file
         ; test_case
             "nested table edits follow semantic paths"
             `Quick

@@ -198,6 +198,15 @@ val edit_nested_scalar :
     The parsed result must match the requested edit and preserve the other
     values in the document. *)
 
+val edit_fields_in_table :
+  string -> table:string -> (string * Otoml.t option) list ->
+  (string, nested_edit_error) result
+(** Apply key edits relative to an existing table, in order. The table
+    and keys are TOML paths, including quoted segments. [None] removes
+    that exact field. The same nested editor verifies the document after
+    each edit, including fields inside inline tables. No partial document
+    is returned when an edit cannot be represented. *)
+
 type entry_error =
   | Inline_key_at_path of string
       (** The parent table already assigns this path as a key. An empty endpoint

@@ -156,7 +156,10 @@ let header_of_line line =
     | Otoml.TomlLocalDate _
     | Otoml.TomlLocalTime _ -> None
   in
-  match Otoml_strings.parse line with
+  (* The grammar requires an opening bracket for either header kind.
+     Avoid running a TOML parser over every assignment and comment. *)
+  if String.equal line "" || not (Char.equal line.[0] '[') then None
+  else match Otoml_strings.parse line with
   | Ok document -> walk [] document
   | Error _not_a_document_on_its_own -> None
 ;;
@@ -198,10 +201,12 @@ let header_trailing_comment line =
    the way it reads the line: a quoted segment is one key and a bare dotted
    one is a nested path, in both. A [path] that is not itself a header opens
    no line, and the table a writer then appends carries that same text. *)
-let is_table ~path line =
-  match header_of_line (Printf.sprintf "[%s]" path), header_of_line line with
-  | Some expected, Some found -> equal_header expected found
-  | Some _, None | None, Some _ | None, None -> false
+let is_table ~path =
+  let expected = header_of_line (Printf.sprintf "[%s]" path) in
+  fun line ->
+    match expected, header_of_line line with
+    | Some expected, Some found -> equal_header expected found
+    | Some _, None | None, Some _ | None, None -> false
 ;;
 
 let rec split_at n xs =
@@ -927,8 +932,7 @@ let insert_into_section section_lines block =
 (* [table] is the key path of the table the body belongs to, and [headers] the
    lines whose headers can open a table under one of its keys; see
    {!key_in_body}. *)
-let replace_or_append_value section_lines ~table ~headers ~key ~value =
-  let line = value_line ~key ~value in
+let replace_or_append_line section_lines ~table ~headers ~key ~line =
   match key_in_body ~table ~headers ~key section_lines with
   | Not_held -> Ok (insert_into_section section_lines [ line ])
   | Held_as_table -> Error (held_as_table ~table ~key)
@@ -938,11 +942,12 @@ let replace_or_append_value section_lines ~table ~headers ~key ~value =
      | [] -> Ok (before @ [ line ])
      | opening :: rest ->
        let extra_lines, after = split_value ~opening rest in
-       let line = match value with
-         | Bool _ | String _ | Int _ | Float _ | String_list _ | Inline_table _ ->
-           line ^ trailing_comment_of_span ~opening ~extra_lines
-       in
+       let line = line ^ trailing_comment_of_span ~opening ~extra_lines in
        Ok (before @ (line :: after)))
+;;
+
+let replace_or_append_value section_lines ~table ~headers ~key ~value =
+  replace_or_append_line section_lines ~table ~headers ~key ~line:(value_line ~key ~value)
 ;;
 
 let remove_key section_lines ~table ~headers ~key =
@@ -970,7 +975,8 @@ let append_table_section lines ~table ~key ~section =
        | _ :: _ -> lines @ ("" :: section))
 ;;
 
-let edit_table_value content ~path ~key ~value =
+let edit_table_text content ~path ~key ~value =
+  let assignment text = render_key key ^ " = " ^ text in
   let table = path_segments path in
   let append_table lines =
     match value with
@@ -980,12 +986,16 @@ let edit_table_value content ~path ~key ~value =
       else Ok lines
     | Some value ->
       append_table_section lines ~table ~key
-        ~section:[ Printf.sprintf "[%s]" path; value_line ~key ~value ]
+        ~section:[ Printf.sprintf "[%s]" path; assignment value ]
   in
   with_table content ~path ~on_missing:append_table ~edit:(fun ~lines section ->
     match value with
     | None -> remove_key section ~table ~headers:lines ~key
-    | Some value -> replace_or_append_value section ~table ~headers:lines ~key ~value)
+    | Some text -> replace_or_append_line section ~table ~headers:lines ~key ~line:(assignment text))
+;;
+
+let edit_table_value content ~path ~key ~value =
+  edit_table_text content ~path ~key ~value:(Option.map value_text value)
 ;;
 
 let edit_table_scalar content ~path ~key ~value =
@@ -1116,7 +1126,7 @@ let edit_inline_member statement ~path ~value =
         Option.map (fun rest -> field, rest) (relative field.key_path path)) fields with
       | Some (field, []) ->
         (match value, field.next_comma, field.previous_comma with
-         | Some value, _, _ -> Some (replace statement field.value_first field.value_end (value_text value))
+         | Some value, _, _ -> Some (replace statement field.value_first field.value_end value)
          | None, Some comma, _ -> Some (replace statement field.first (comma + 1) "")
          | None, None, previous_comma ->
            let without_field = replace statement field.first field.value_end "" in
@@ -1133,8 +1143,8 @@ let edit_inline_member statement ~path ~value =
               partition (prefix @ [segment]) rest
             | path -> prefix, path in
           let rec field_value prefix = function
-            | [] -> value_text value
-            | [leaf] -> render_path (prefix @ [leaf]) ^ " = " ^ value_text value
+            | [] -> value
+            | [leaf] -> render_path (prefix @ [leaf]) ^ " = " ^ value
             | name :: rest ->
               render_path (prefix @ [name]) ^ " = { " ^ field_value [] rest ^ " }" in
           let prefix, remaining = partition [] path in
@@ -1154,16 +1164,11 @@ let edit_inline_member statement ~path ~value =
   | None, _ | Some _, None -> None
 ;;
 
-let edit_nested_scalar content ~path ~key ~value =
+let parse_nested_document = Otoml_strings.parse
+
+let edit_nested content ~path ~key ~change =
   let module T = Otoml in
-  let exact_value = Option.map (function
-    | String x -> T.TomlString x
-    | Int x -> T.TomlInteger x
-    | Float x -> T.TomlFloat x
-    | Bool x -> T.TomlBoolean x
-    | String_list xs -> T.TomlArray (List.map (fun x -> T.TomlString x) xs)
-    | Inline_table pairs ->
-      T.TomlInlineTable (List.map (fun (k, v) -> k, T.TomlString v) pairs)) value in
+  let exact_value = Option.map fst change and value = Option.map snd change in
   let rec set path node =
     let edit_fields fields =
       match path with
@@ -1211,7 +1216,7 @@ let edit_nested_scalar content ~path ~key ~value =
     match value with
     | Some _ -> node
     | None -> Option.value (prune_empty_path path node) ~default:(T.TomlTable []) in
-  let parse text = T.Parser.from_string_result (fst (Otoml_strings.normalize text)) in
+  let parse = parse_nested_document in
   let lines, trailing_newline = split_lines content in
   let keep_newline text =
     if trailing_newline || not (String.ends_with ~suffix:"\n" text) then text
@@ -1231,7 +1236,7 @@ let edit_nested_scalar content ~path ~key ~value =
       | Ok actual -> compare (canonical actual) expected = 0
       | Error _ -> false in
     let section_candidate () =
-      match edit_table_value content ~path:(render_path path) ~key ~value with
+      match edit_table_text content ~path:(render_path path) ~key ~value with
       | Ok candidate when confirms candidate -> Some (keep_newline candidate)
       | Ok _ | Error _ -> None in
     let header_exists = Option.is_some
@@ -1272,7 +1277,7 @@ let edit_nested_scalar content ~path ~key ~value =
              | Some [] ->
                let replacement = match value with
                  | None -> []
-                 | Some value -> [ render_path target ^ " = " ^ value_text value
+                 | Some value -> [ render_path target ^ " = " ^ value
                    ^ trailing_comment_of_span ~opening:line ~extra_lines:continuation ] in
                let candidate = join replacement in
                if confirms candidate then Some (Ok candidate) else next ()
@@ -1293,7 +1298,7 @@ let edit_nested_scalar content ~path ~key ~value =
             && Option.is_some (relative candidate path) -> candidate
         | (true, Some (Table_array _)) | (true, None) | (false, _) | (true, Some (Table _)) -> best) [] lines (structural_lines lines) in
       let remaining = match relative ancestor path with Some path -> path | None -> path in
-      let assignment = render_path (remaining @ [key]) ^ " = " ^ value_text value in
+      let assignment = render_path (remaining @ [key]) ^ " = " ^ value in
       let candidate = if ancestor = [] then
           Ok (join_lines (assignment :: lines) ~trailing_newline)
         else with_table content ~path:(render_path ancestor) ~on_missing:Result.ok
@@ -1302,6 +1307,64 @@ let edit_nested_scalar content ~path ~key ~value =
        | Ok candidate when confirms candidate -> Ok (keep_newline candidate)
        | Ok _ -> Error Unreachable_table
        | Error _ -> Error Invalid_document)
+;;
+
+let edit_nested_scalar content ~path ~key ~value =
+  let module T = Otoml in
+  let exact = function
+    | String x -> T.TomlString x
+    | Int x -> T.TomlInteger x
+    | Float x -> T.TomlFloat x
+    | Bool x -> T.TomlBoolean x
+    | String_list xs -> T.TomlArray (List.map (fun x -> T.TomlString x) xs)
+    | Inline_table pairs ->
+      T.TomlInlineTable (List.map (fun (k, v) -> k, T.TomlString v) pairs) in
+  let change = Option.map (fun v -> exact v, value_text v) value in
+  edit_nested content ~path ~key ~change
+;;
+
+let edit_fields_in_table content ~table fields =
+  let path_of field =
+    match header_of_line ("[" ^ field ^ "]") with
+    | Some (Table segments) -> Ok segments
+    | Some (Table_array _) | None -> Error Unreachable_table
+  in
+  let change_of value =
+    (* An inserted newline or carriage return is data, including inside
+       an inline table. Keep string escapes in a single TOML value. *)
+    let encoded = match value with
+      | Otoml.TomlString text -> basic_string text
+      | Otoml.TomlBoolean _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
+      | Otoml.TomlArray _ | Otoml.TomlTable _ | Otoml.TomlTableArray _
+      | Otoml.TomlInlineTable _ | Otoml.TomlOffsetDateTime _
+      | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ ->
+        Otoml.Printer.to_string value |> String.trim
+        |> String.split_on_char '\r' |> String.concat "\\r"
+    in
+    value, encoded
+  in
+  let edit base content (field, value) =
+    let* segments = path_of field in
+    match List.rev segments with
+    | [] -> Error Unreachable_table
+    | key :: rest ->
+      edit_nested content ~path:(base @ List.rev rest) ~key
+        ~change:(Option.map change_of value)
+  in
+  match fields with
+  | [] -> Ok content
+  | _ :: _ ->
+    let* base = path_of table in
+    match parse_nested_document content with
+    | Error _ -> Error Invalid_document
+    | Ok doc ->
+      match Otoml.find_opt doc Fun.id base with
+      | Some (Otoml.TomlTable _ | Otoml.TomlInlineTable _) ->
+        List.fold_left (fun acc item -> let* text = acc in edit base text item) (Ok content) fields
+      | None | Some (Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
+         | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _
+         | Otoml.TomlLocalDate _ | Otoml.TomlLocalTime _ | Otoml.TomlArray _
+         | Otoml.TomlTableArray _) -> Error Unreachable_table
 ;;
 
 let edit_table_float content ~path ~key ~value =

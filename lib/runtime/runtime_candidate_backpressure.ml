@@ -10,7 +10,7 @@ module State = Runtime_candidate_backpressure_state
 module Publication = Runtime_standing_laws.Publication
 module Waits = Runtime_standing_laws.Waits
 
-let lt a b = Float.compare a b < 0
+let lt = Runtime_standing_time.lt
 
 (* NDT-OK: the wall clock stamps the observation; no deterministic replay
    logic branches on these timestamps. *)

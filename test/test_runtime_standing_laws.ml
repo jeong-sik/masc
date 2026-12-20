@@ -20,17 +20,6 @@ let lt a b = Float.compare a b < 0
 
 let base = 1_700_000_000.0
 
-let same_failure (s : S.attempt_failure) (l : L.attempt_failure) =
-  match s, l with
-  | S.Server_error, L.Server_error
-  | S.Provider_capacity, L.Provider_capacity
-  | S.Network_transient, L.Network_transient
-  | S.Provider_timeout, L.Provider_timeout -> true
-  | S.Server_error, (L.Provider_capacity | L.Network_transient | L.Provider_timeout)
-  | S.Provider_capacity, (L.Server_error | L.Network_transient | L.Provider_timeout)
-  | S.Network_transient, (L.Server_error | L.Provider_capacity | L.Provider_timeout)
-  | S.Provider_timeout, (L.Server_error | L.Provider_capacity | L.Network_transient) -> false
-
 let retry_ends ~at retry_after =
   Option.map (( +. ) at) (Keeper_runtime_failure_route.usable_retry_after retry_after)
 
@@ -48,7 +37,7 @@ let same_cell (o : S.candidate_backpressure) (l : (float, string) L.cell) =
     | None, None -> true
     | Some (S.Failed_attempt { noted_at; failure; recorded_by }), Some f ->
       Float.equal noted_at f.fa_noted_at
-      && same_failure failure f.fa_failure
+      && failure = f.fa_failure
       && String.equal (S.recorder_keeper_name recorded_by) f.fa_recorded_by
     | Some _, None | None, Some _ -> false
   in
@@ -62,7 +51,14 @@ let rest_sec ~retry_after =
   | None -> floor_sec
 
 let test_enumerations () =
-  check int "4 attempt failures" 4 (List.length L.all_attempt_failures);
+  let names = List.map B.attempt_failure_to_wire_name L.all_attempt_failures in
+  check (list string) "attempt failure wire names"
+    [ "network_transient"; "provider_capacity"; "provider_timeout"; "server_error" ]
+    (List.sort String.compare names);
+  List.iter2 (fun failure name ->
+    check bool name true (B.attempt_failure_of_wire_name name = Some failure))
+    L.all_attempt_failures names;
+  check bool "unknown failure" true (B.attempt_failure_of_wire_name "other" = None);
   check int "8 causes" 8 (List.length L.all_causes);
   check int "5 states" 5 (List.length L.all_states);
   check int "3 classes" 3 (List.length L.all_demotions);

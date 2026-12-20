@@ -8,7 +8,7 @@ module Make (Key : Hashtbl.HashedType) = struct
 
   type snapshot = float Times.t
   let times = ref (Times.create 4)
-  let lt a b = Float.compare a b < 0
+  let lt = Runtime_standing_time.lt
 
   let remember scope answered_at =
     if Float.is_finite answered_at then

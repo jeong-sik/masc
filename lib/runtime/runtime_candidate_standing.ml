@@ -11,74 +11,33 @@ type policy =
       ; rest_sec : retry_after:float option -> float
       }
 
-(* [Float.compare], not [<]: the laws assume a strict weak order, and [<] is
-   not one on NaN. *)
-let lt a b = Float.compare a b < 0
+module Window = Runtime_quota_window
+open Runtime_standing_time
 
 let law_walk_start = function
   | Fresh_walk_by recorder -> L.Fresh_walk_by recorder
   | Every_mark_demotes -> L.Every_mark_demotes
 
-let law_failure : Backpressure.attempt_failure -> L.attempt_failure = function
-  | Backpressure.Server_error -> L.Server_error
-  | Backpressure.Provider_capacity -> L.Provider_capacity
-  | Backpressure.Network_transient -> L.Network_transient
-  | Backpressure.Provider_timeout -> L.Provider_timeout
-
-let observed ~now ~candidate_backpressure_of candidate =
-  Option.bind (candidate_backpressure_of candidate)
-    (fun candidate -> Backpressure.candidate_backpressure ~now ~candidate)
-
-let scope_rest_of_window ~now ~quota_scope_of candidate =
-  Option.bind (quota_scope_of candidate) (fun scope ->
-    Option.map
-      (fun { Runtime_quota_window.cause; rest } ->
-         let sr_until, sr_by =
-           match rest with
-           | Runtime_quota_window.Reset_stated at -> at, L.By_provider
-           | Runtime_quota_window.Observed_until at -> at, L.By_masc
-         in
-         let sr_cause =
-           match cause with
-           | Runtime_quota_window.Refused Runtime_quota_window.Payment_refused -> L.Scope_payment
-           | Runtime_quota_window.Refused Runtime_quota_window.Provider_quota_refused
-           | Runtime_quota_window.Usage_read -> L.Scope_window
-         in
-         { L.sr_until; sr_by; sr_cause })
-      (Runtime_quota_window.spent ~scope ~now))
-
-let cell_of_backpressure (backpressure : Backpressure.candidate_backpressure option)
-  : (float, Backpressure.recorder) L.cell =
-  match backpressure with
-  | None -> L.empty_cell
-  | Some { Backpressure.rate_limit; failed_attempt } ->
-    { L.c_rate =
-        Option.map
-          (fun (Backpressure.Unknown_scope_rate_limit { noted_at; retry_after }) ->
-             { L.rl_noted_at = noted_at
-             ; rl_retry_ends = Option.map (fun wait -> noted_at +. wait) retry_after
-             })
-          rate_limit
-    ; c_failed =
-        Option.map
-          (fun (Backpressure.Failed_attempt { noted_at; failure; recorded_by }) ->
-             { L.fa_noted_at = noted_at
-             ; fa_failure = law_failure failure
-             ; fa_recorded_by = recorded_by
-             })
-          failed_attempt
-    ; c_success = None
-    }
-
-let rate_rest_end ~rest_sec (limit : float L.rate_limit) =
-  let noted_at = limit.L.rl_noted_at in
-  noted_at
-  +. rest_sec ~retry_after:(Option.map (fun ends -> ends -. noted_at) limit.L.rl_retry_ends)
+let with_inputs decide ~now ~quota_scope_of ~candidate_backpressure_of candidate =
+  let rest =
+    match quota_scope_of candidate with
+    | None -> None
+    | Some scope -> Option.map Window.standing_rest (Window.spent ~scope ~now)
+  in
+  let cell =
+    match candidate_backpressure_of candidate with
+    | None -> L.empty_cell
+    | Some candidate ->
+      match Backpressure.candidate_backpressure ~now ~candidate with
+      | None -> L.empty_cell
+      | Some observed -> Runtime_candidate_backpressure_state.to_law_cell observed
+  in
+  decide now rest cell
 
 (* A rate-limited candidate rests on the path rest a Keeper walk uses: its
    usable Retry-After (at least one second), or the configured floor clamped
    to the fallback cap. The three exact walks each passed this same rest. *)
-let exact_rate_rest_sec ~retry_after =
+let rate_limit_rest_sec ~retry_after =
   Keeper_runtime_failure_route.path_rest_sec
     ~cap_sec:(Env_config_keeper.KeeperKeepalive.rate_limit_backoff_cap_sec ())
     ~retry_class:Keeper_runtime_failure_route.Rate_limited
@@ -88,10 +47,11 @@ let order ~now ~policy ~quota_scope_of ~candidate_backpressure_of candidates =
   let (Keeper_walk { start = walk; rest_sec }) = policy in
   let law_walk = law_walk_start walk in
   let rate_end = rate_rest_end ~rest_sec in
+  let decide now rest cell =
+    L.demotion_at lt Backpressure.same_recorder rate_end now law_walk rest cell
+  in
   let demotion candidate =
-    let scope_rest = scope_rest_of_window ~now ~quota_scope_of candidate in
-    let cell = cell_of_backpressure (observed ~now ~candidate_backpressure_of candidate) in
-    L.demotion_at lt Backpressure.same_recorder rate_end now law_walk scope_rest cell
+    with_inputs decide ~now ~quota_scope_of ~candidate_backpressure_of candidate
   in
   L.CandidateOrder.order demotion candidates
 
@@ -110,13 +70,8 @@ type 'a exact_order =
 (* The time the provider stated for [candidate] while it is still ahead at
    [now]: its quota scope's stated reset, or the end of its own usable
    Retry-After, whichever is later. A rest MASC chose states no time. *)
-let apply_exact decide ~now ~quota_scope_of ~candidate_backpressure_of candidate =
-  let scope = scope_rest_of_window ~now ~quota_scope_of candidate in
-  let cell = cell_of_backpressure (observed ~now ~candidate_backpressure_of candidate) in
-  decide now scope cell
-
 let stated_until ~now ~quota_scope_of ~candidate_backpressure_of candidate =
-  apply_exact (L.Exact.stated lt) ~now ~quota_scope_of ~candidate_backpressure_of candidate
+  with_inputs (L.Exact.stated lt) ~now ~quota_scope_of ~candidate_backpressure_of candidate
 
 type 'a exact_split =
   { ready : 'a list
@@ -128,9 +83,9 @@ type 'a exact_split =
    demotion must classify the same evidence. Keep declaration order
    within each group, including repeated visits. *)
 let split_exact ~now ~quota_scope_of ~candidate_backpressure_of candidates =
-  let place = L.Exact.place lt (rate_rest_end ~rest_sec:exact_rate_rest_sec) in
+  let place = L.Exact.place lt (rate_rest_end ~rest_sec:rate_limit_rest_sec) in
   let classify candidate =
-    apply_exact place ~now ~quota_scope_of ~candidate_backpressure_of candidate in
+    with_inputs place ~now ~quota_scope_of ~candidate_backpressure_of candidate in
   let rec split ready resting held = function
     | [] -> { ready = List.rev ready; resting = List.rev resting; held = List.rev held }
     | c :: tail ->

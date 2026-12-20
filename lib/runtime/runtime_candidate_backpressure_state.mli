@@ -11,7 +11,7 @@ type rate_limit =
 (** The attempted candidate was rate-limited; no model/account/provider
     ownership was reported. This never describes a credential quota. *)
 
-type attempt_failure =
+type attempt_failure = Runtime_standing_laws.attempt_failure =
   | Server_error
   | Provider_capacity
   | Network_transient
@@ -48,6 +48,12 @@ type candidate_backpressure =
   { rate_limit : rate_limit option
   ; failed_attempt : failed_attempt option
   }
+
+val to_law_cell :
+  ?success:float Runtime_standing_laws.answered ->
+  candidate_backpressure -> (float, recorder) Runtime_standing_laws.cell
+(** Project the stored facts for an extracted decision. Supply [success]
+    when the decision also reads the last answer from that observation. *)
 
 val empty : candidate_backpressure
 

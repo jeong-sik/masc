@@ -5,9 +5,13 @@ type source =
   | External of Keeper_input_speaker.external_speaker
   | Agent_session of string
   | Host_cue of host_cue
-type t = { operation_id : Keeper_chat_operation.Operation_id.t; source : source }
+type t =
+  { operation_id : Keeper_chat_operation.Operation_id.t
+  ; source : source
+  ; input_marker : Keeper_input_marker.t
+  }
 
-let of_admitted_input ~operation_id ~speaker =
+let of_admitted_input ~operation_id ~speaker ~input_marker =
   let source = match speaker with
     | Keeper_input_speaker.Person (Keeper_input_speaker.Keeper keeper_id) -> Keeper keeper_id
     | Keeper_input_speaker.Person Keeper_input_speaker.Owner -> Local_request
@@ -15,7 +19,7 @@ let of_admitted_input ~operation_id ~speaker =
     | Keeper_input_speaker.Person (Keeper_input_speaker.Agent_session name) -> Agent_session name
     | Keeper_input_speaker.Host_prompt (Keeper_input_speaker.Autonomous_wake _) -> Host_cue Autonomous_wake
     | Keeper_input_speaker.Host_prompt Keeper_input_speaker.Official_client_resume -> Host_cue Official_client_resume in
-  { operation_id; source }
+  { operation_id; source; input_marker }
 ;;
 
 let source_json = function
@@ -40,6 +44,7 @@ let render source =
     `Assoc
       [ "operation_id", `String (Keeper_chat_operation.Operation_id.to_string source.operation_id)
       ; "speaker", source_json source.source
+      ; "input_marker", `String (Keeper_input_marker.to_string source.input_marker)
       ]
     |> Yojson.Safe.to_string
   in

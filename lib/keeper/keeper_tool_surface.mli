@@ -83,6 +83,7 @@ val dispatch_keeper_msg_stream_admitted :
   message:Keeper_invocation_contract.direct_message ->
   input_speaker:Keeper_input_speaker.t ->
   input_writers:Outside_text_writer.identity list ->
+  input_marker:Keeper_input_marker.t ->
   Keeper_turn.dispatch option
 (** The typed failure travels with the tool result: the server
     reads the cause as a value instead of re-reading the message it wrote. *)

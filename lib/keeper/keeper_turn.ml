@@ -399,6 +399,7 @@ let run_keeper_invocation_turn_admitted_inner
       ~operation_id
       ~(input_speaker : Keeper_input_speaker.t)
       ~(input_writers : Outside_text_writer.identity list)
+      ~(input_marker : Keeper_input_marker.t)
       ?on_text_delta
       ?on_event
       ?on_tool_stream_observation
@@ -637,7 +638,9 @@ let run_keeper_invocation_turn_admitted_inner
       (* The source belongs to the admitted operation, before an official
          continuation replaces its User input with a host-authored resume cue. *)
       let direct_input_source =
-        Some (Keeper_direct_input_source.of_admitted_input ~operation_id ~speaker:input_speaker)
+        Some
+          (Keeper_direct_input_source.of_admitted_input ~operation_id ~speaker:input_speaker
+             ~input_marker)
       in
       let official_task_reference = Option.bind direct_resume (function
         | Keeper_agent_run.Checkpoint_continuation admission ->
@@ -1350,6 +1353,7 @@ let run_keeper_invocation_turn_admitted
       ~operation_id
       ~input_speaker
       ~input_writers
+      ~input_marker
       ?on_text_delta
       ?on_event
       ?on_tool_stream_observation
@@ -1429,6 +1433,7 @@ let run_keeper_invocation_turn_admitted
       ~operation_id
       ~input_speaker
       ~input_writers
+      ~input_marker
       ?on_text_delta
       ?on_event
       ?on_tool_stream_observation
@@ -1460,6 +1465,7 @@ let handle_keeper_msg_admitted
       ~admission_token:_
       ~input_speaker
       ~input_writers
+      ~input_marker
       ?on_text_delta
       ?on_event
       ?on_tool_stream_observation
@@ -1474,6 +1480,7 @@ let handle_keeper_msg_admitted
     ~operation_id
     ~input_speaker
     ~input_writers
+    ~input_marker
     ?on_text_delta
     ?on_event
     ?on_tool_stream_observation

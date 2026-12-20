@@ -3025,6 +3025,16 @@ let test_a_changed_system_goal_reaches_a_held_official_session () =
 (* Source is issued outside the User body and its Librarian-only metadata.
    Exercise the common assembler and actual official host preparation, then
    the held-session projection. *)
+(* A host key in a throwaway folder. *)
+let input_marker_key () =
+  let dir = Filename.temp_dir "input-marker-" "" in
+  Fun.protect
+    ~finally:(fun () -> Fs_compat.remove_tree dir)
+    (fun () ->
+       match Keeper_input_marker.load_or_create ~dir with
+       | Ok key -> key
+       | Error error -> fail (Keeper_input_marker.error_to_string error))
+
 let test_direct_operation_source_reaches_official_start_and_resume () =
   use_markdown_prompts ();
   let module A = Keeper_context_assembly in
@@ -3042,7 +3052,10 @@ let test_direct_operation_source_reaches_official_start_and_resume () =
   let local_operation = operation "local-source-operation" in
   let body = "Inspect the queued task and report what you find." in
   let goal = "Goal source-observation-fixture; criterion unchanged\n\n" in
-  let source_for operation_id speaker = Source.of_admitted_input ~operation_id ~speaker in
+  let marker_key = input_marker_key () in
+  let source_for operation_id speaker =
+    Source.of_admitted_input ~operation_id ~speaker
+      ~input_marker:(Keeper_input_marker.of_operation marker_key operation_id) in
   let prepare ?(partition_known = true) source speaker user_message =
     let source_text = Option.map Source.render source in
     let partition = Layers.assemble ~content_of:(function
@@ -3084,6 +3097,11 @@ let test_direct_operation_source_reaches_official_start_and_resume () =
     (contains first_prepared.system_prompt peer_text);
   check bool "the source carries the original operation id" true
     (contains peer_text "\"operation_id\":\"peer-source-operation\"");
+  check bool "Start carries the operation's input marker in its System" true
+    (contains first_prepared.system_prompt
+       ("\"input_marker\":\""
+        ^ Keeper_input_marker.to_string (Keeper_input_marker.of_operation marker_key peer_operation)
+        ^ "\""));
   check bool "the source carries the typed registered Keeper identity" true
     (contains peer_text "\"speaker\":{\"kind\":\"keeper\",\"keeper_id\":\"peer-source-sender\"}");
   let issued = match first.system_prompt with

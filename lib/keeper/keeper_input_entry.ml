@@ -157,10 +157,16 @@ let tag ~index ~total entry =
     Log.Keeper.warn "keeper context prompt %s did not render: %s" key detail;
     key ^ ": " ^ detail
 
-(* The tag and quoted lines open the input. A text block that opens it
+(* The tag and quoted lines open the input, each a host line that opens
+   with the turn's marker. A quoted line carries a writer's words after its
+   host prefix and stays one line. A text block that opens the input
    carries them; an input that opens with media gets its own. *)
-let entry_blocks ~index ~total entry =
-  let head = String.concat "\n" (tag ~index ~total entry :: List.map quoted_text entry.quoted) in
+let entry_blocks ~marker ~index ~total entry =
+  let head =
+    String.concat "\n"
+      (List.map (Keeper_input_marker.mark_line marker)
+         (tag ~index ~total entry :: List.map quoted_text entry.quoted))
+  in
   match entry.blocks with
   | Input.User_text text :: rest -> Input.User_text (head ^ "\n" ^ text) :: rest
   | (Input.User_image _ | Input.User_document _ | Input.User_audio _ | Input.User_attachment _) :: _
@@ -174,13 +180,23 @@ let join_touching_text blocks =
     | (Input.User_image _ | Input.User_document _ | Input.User_audio _ | Input.User_attachment _), _ ->
       block :: acc) blocks []
 
-let render ?host_preface entries =
+let render ~marker ?host_preface entries =
   let total = List.length entries in
-  let inputs = List.concat (List.mapi (fun i entry -> entry_blocks ~index:(i + 1) ~total entry) entries) in
+  let inputs =
+    List.concat (List.mapi (fun i entry -> entry_blocks ~marker ~index:(i + 1) ~total entry) entries)
+  in
   let preface = match host_preface with
     | None -> []
-    | Some text when String.equal (String.trim text) "" -> []
-    | Some text -> [ Input.User_text text ] in
+    | Some lines when List.for_all (fun line -> String.equal (String.trim line) "") lines -> []
+    | Some lines ->
+      (* One element is one host line: a break inside it becomes a space,
+         so text a writer chose cannot open a marked line of its own. *)
+      [ Input.User_text
+          (String.concat "\n"
+             (List.map
+                (fun line -> if String.equal line "" then line else Keeper_input_marker.mark_line marker line)
+                lines))
+      ] in
   join_touching_text (preface @ inputs)
 
 let text blocks =

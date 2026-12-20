@@ -795,6 +795,16 @@ let test_a_goal_under_proof_is_current_system_state () =
   check (list string) "and the block leaves" [] (awaiting_blocks refuted)
 ;;
 
+(* The mark a host key in a throwaway folder gives an operation. *)
+let input_marker_for operation_id =
+  let dir = Filename.temp_dir "input-marker-" "" in
+  Fun.protect
+    ~finally:(fun () -> Fs_compat.remove_tree dir)
+    (fun () ->
+       match Keeper_input_marker.load_or_create ~dir with
+       | Ok key -> Keeper_input_marker.of_operation key operation_id
+       | Error error -> fail (Keeper_input_marker.error_to_string error))
+
 let test_proof_state_follows_the_runtime_execution_owner () =
   let operation = "kmsg-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" in
   let peer = "proof-source-peer" in
@@ -804,6 +814,7 @@ let test_proof_state_follows_the_runtime_execution_owner () =
     | Some id -> id | None -> fail "fixture peer must have a canonical Keeper identity" in
   let source = Keeper_direct_input_source.of_admitted_input ~operation_id
       ~speaker:(Keeper_input_speaker.Person (Keeper_input_speaker.Keeper keeper_id))
+      ~input_marker:(input_marker_for operation_id)
       |> Keeper_direct_input_source.render in
   List.iter (fun identity -> check bool "the admitted source names its original operation and peer"
     true (contains_in source identity)) [operation; peer];

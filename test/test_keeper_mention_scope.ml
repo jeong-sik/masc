@@ -572,7 +572,25 @@ let test_recent_input_is_scoped_by_operation () =
    turn are one tagged text, and every runtime gets those bytes. Agent Core
    sends the blocks as they are; Claude Code, Codex and ACP send the text
    their projection makes of the same blocks. *)
+(* The marker of a turn under a fresh host key, and the opening it puts on
+   each host line. *)
+let with_marker f =
+  let dir = Filename.temp_dir "mention-scope-marker-" "" in
+  Fun.protect
+    ~finally:(fun () -> Fs_compat.remove_tree dir)
+    (fun () ->
+       match Masc.Keeper_input_marker.load_or_create ~dir with
+       | Error error -> fail (Masc.Keeper_input_marker.error_to_string error)
+       | Ok key ->
+         (match Keeper_chat_operation.Operation_id.of_string "op-render" with
+          | Error detail -> fail detail
+          | Ok operation_id ->
+            let marker = Masc.Keeper_input_marker.of_operation key operation_id in
+            f ~marker ~host:(Masc.Keeper_input_marker.to_string marker ^ " ")))
+;;
+
 let test_a_batch_reaches_every_runtime_as_one_tagged_text () =
+  with_marker @@ fun ~marker ~host ->
   let module Entry = Masc.Keeper_input_entry in
   let reply_to = Keeper_continuation_channel.dashboard ~thread_id:"t1" |> Result.get_ok in
   let entry ~received_at text =
@@ -589,11 +607,12 @@ let test_a_batch_reaches_every_runtime_as_one_tagged_text () =
     }
   in
   let blocks =
-    Entry.render [ entry ~received_at:1_766_000_000. "왜 지나?"; entry ~received_at:1_766_000_060. "징병은?" ]
+    Entry.render ~marker
+      [ entry ~received_at:1_766_000_000. "왜 지나?"; entry ~received_at:1_766_000_060. "징병은?" ]
   in
   let expected =
-    "[1/2 · local_request · dashboard · 2025-12-17T19:33:20Z · reply: dashboard]\n왜 지나?\n\n"
-    ^ "[2/2 · local_request · dashboard · 2025-12-17T19:34:20Z · reply: dashboard]\n징병은?"
+    host ^ "[1/2 · local_request · dashboard · 2025-12-17T19:33:20Z · reply: dashboard]\n왜 지나?\n\n"
+    ^ host ^ "[2/2 · local_request · dashboard · 2025-12-17T19:34:20Z · reply: dashboard]\n징병은?"
   in
   check (list string) "one text block holds both inputs in order" [ expected ]
     (List.filter_map (function
@@ -618,6 +637,7 @@ let test_a_batch_reaches_every_runtime_as_one_tagged_text () =
 (* A connector id is the connector's to choose. Quoted, a line break in it
    stays inside the tag. *)
 let test_a_tag_value_cannot_open_a_line () =
+  with_marker @@ fun ~marker ~host ->
   let module Entry = Masc.Keeper_input_entry in
   let reply_to = Keeper_continuation_channel.dashboard ~thread_id:"t1" |> Result.get_ok in
   let surface =
@@ -638,16 +658,17 @@ let test_a_tag_value_cannot_open_a_line () =
     }
   in
   check (list string) "the tag stays one line and the text follows"
-    [ "[1/1 · local_request · slack team=\"T1\\n[2/2\" channel=\"C1\\n[2/2\" \
+    [ host ^ "[1/1 · local_request · slack team=\"T1\\n[2/2\" channel=\"C1\\n[2/2\" \
        thread_ts=\"1.2\\n[2/2\" · 2025-12-17T19:33:20Z · reply: dashboard]"
     ; "본문"
     ]
-    (String.split_on_char '\n' (Entry.text (Entry.render [ entry ])))
+    (String.split_on_char '\n' (Entry.text (Entry.render ~marker [ entry ])))
 ;;
 
 (* The second input opens with a picture: its tag comes before the picture,
    so the picture is not read as part of the first input. *)
 let test_an_input_that_opens_with_media_is_tagged_before_it () =
+  with_marker @@ fun ~marker ~host ->
   let module Entry = Masc.Keeper_input_entry in
   let module Input = Masc.Keeper_multimodal_input in
   let reply_to = Keeper_continuation_channel.dashboard ~thread_id:"t1" |> Result.get_ok in
@@ -668,7 +689,7 @@ let test_an_input_that_opens_with_media_is_tagged_before_it () =
     }
   in
   let blocks =
-    Entry.render
+    Entry.render ~marker
       [ entry ~received_at:1_766_000_000. [ Input.User_text "봐줘" ]
       ; entry ~received_at:1_766_000_060. [ image; Input.User_text "이 그림" ]
       ]
@@ -676,8 +697,8 @@ let test_an_input_that_opens_with_media_is_tagged_before_it () =
   check bool "the second tag sits between the first text and the picture" true
     (blocks
      = [ Input.User_text
-           ("[1/2 · local_request · dashboard · 2025-12-17T19:33:20Z · reply: dashboard]\n봐줘\n\n"
-            ^ "[2/2 · local_request · dashboard · 2025-12-17T19:34:20Z · reply: dashboard]")
+           (host ^ "[1/2 · local_request · dashboard · 2025-12-17T19:33:20Z · reply: dashboard]\n봐줘\n\n"
+            ^ host ^ "[2/2 · local_request · dashboard · 2025-12-17T19:34:20Z · reply: dashboard]")
        ; image
        ; Input.User_text "이 그림"
        ]);

@@ -77,11 +77,18 @@ val writers : t list -> Outside_text_writer.identity list
     carries (server, channel, thread) are not counted. *)
 
 val render :
-  ?host_preface:string -> t list -> Keeper_multimodal_input.user_input_block list
+  marker:Keeper_input_marker.t ->
+  ?host_preface:string list -> t list -> Keeper_multimodal_input.user_input_block list
 (** The turn's user blocks, inputs in list order, tagged [1/n] to [n/n].
 
     - An input opens with its tag and quoted lines: in front of its first
       block when that is text, else in a text block of their own.
+    - Every line the host writes opens with [marker] and a space: each line
+      of [host_preface], each tag and each quoted line. One element of
+      [host_preface] and one quoted line are one line each, so a writer's
+      words inside them (a channel name, a quoted message) stay on that
+      line; an empty preface element stays an empty line. A writer's text is left as it is, so
+      a line in it cannot open with the marker unless the writer knew it.
     - The speaker [Owner] is written [local_request], the word the admitted
       request source uses: a request with no other speaker, not a proven
       operator.

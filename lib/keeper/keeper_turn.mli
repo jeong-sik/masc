@@ -112,6 +112,7 @@ val handle_keeper_msg_admitted :
   admission_token:Keeper_turn_dispatch_authority.token ->
   input_speaker:Keeper_input_speaker.t ->
   input_writers:Outside_text_writer.identity list ->
+  input_marker:Keeper_input_marker.t ->
   ?on_text_delta:(string -> unit) ->
   ?on_event:(Agent_core.Types.sse_event -> unit) ->
   ?on_tool_stream_observation:
@@ -129,7 +130,9 @@ val handle_keeper_msg_admitted :
     the route from the typed request. [input_writers] is whose words its
     rendered input carries: the turn adds them to the session record once it
     has chosen a runtime, and ends before any runtime runs when it cannot
-    (RFC a-turn-that-read-others-text-asks-before-acting-outward §3.5). *)
+    (RFC a-turn-that-read-others-text-asks-before-acting-outward §3.5).
+    [input_marker] is the mark the host lines of its rendered input open
+    with; the turn names it in the Admitted Request Source. *)
 
 (** Stop a running keeper agent. *)
 val handle_keeper_down :

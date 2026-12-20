@@ -50,10 +50,14 @@ val tool_info_to_json : tool_info -> Yojson.Safe.t
     names the visible tools absent from the observed metrics snapshot, which [never_called_count]
     previously only counted. *)
 val summary_report :
+  ?inventory:Tool_dispatch.Snapshot.t ->
   ?public_names:(string -> string list) ->
   unit ->
   Yojson.Safe.t
-(** [public_names internal] is the public names one internal tool is offered
+(** [inventory] pins the catalog visibility and direct-handler count for
+    one read. It defaults to the current registry publication.
+
+    [public_names internal] is the public names one internal tool is offered
     under, and it arrives as an argument: which names a Keeper's descriptor
     set projects is the Keeper domain's fact, and a tool surface module may
     not reach for it.

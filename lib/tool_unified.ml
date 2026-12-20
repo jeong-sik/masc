@@ -47,13 +47,14 @@ let resolve_call_stats name =
   | None, None -> None
 
 let tool_info name : tool_info =
-  let meta = Tool_catalog.metadata name in
+  let inventory = Tool_dispatch.Snapshot.current () in
+  let meta = Tool_catalog.metadata_at inventory name in
   let stats = resolve_call_stats name in
   {
     name;
     visibility = meta.visibility;
-    is_registered = Tool_dispatch.is_registered name;
-    is_read_only = Tool_capability.has Tool_capability.Read_only name;
+    is_registered = Tool_dispatch.Snapshot.has_handler inventory name;
+    is_read_only = Tool_capability.allows meta Read_only;
     call_stats = stats;
   }
 
@@ -123,6 +124,7 @@ let tool_stats_to_json ~public_names (stats : Tool_metrics.tool_stats) =
     ]
 
 let summary_report
+      ?(inventory = Tool_dispatch.Snapshot.current ())
       ?(public_names = fun _ -> [])
       ()
   : Yojson.Safe.t
@@ -138,7 +140,7 @@ let summary_report
   let top_20 = List.take 20 metrics in
   let all_names = Config.all_tool_names () in
   let allowed_names =
-    List.filter (fun name -> Tool_catalog.is_visible name) all_names
+    List.filter (Tool_catalog.visible_at inventory) all_names
   in
   let called_names =
     List.fold_left
@@ -195,5 +197,5 @@ let summary_report
     ("never_called_count", `Int (List.length never_called));
     ("never_called", `List (List.map (named_tool_to_json ~public_names) never_called));
     ("tool_distribution", tool_dist);
-    ("registered_count", `Int (Tool_dispatch.registered_count ()));
+    ("registered_count", `Int (Tool_dispatch.Snapshot.handler_count inventory));
   ]

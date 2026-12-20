@@ -6612,6 +6612,31 @@ let gql_list = function
 let make_admin_caller ~narrowing () : Auth_gate.authenticated =
   { (make_worker_caller ~narrowing ()) with Auth_gate.role = Masc_domain.Admin }
 
+let test_patchbay_same_count_replacement () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let name = "masc_schedule_list" in
+  let schema = List.find (fun (s : Masc_domain.tool_schema) -> String.equal s.name name)
+      Tool_schemas_schedule.schemas in
+  if not (Tool_dispatch.is_tag_registry_initialized ()) then (
+    Masc.Unified_tool_registry.register_all ();
+    Tool_dispatch.mark_tag_registry_initialized ());
+  let original = Option.get (Tool_dispatch.lookup_tag name) in
+  let install tag = Tool_dispatch.register_module_tag ~schemas:[schema] ~tag in
+  Fun.protect ~finally:(fun () -> install original) @@ fun () ->
+  let category () =
+    exec_ok ~config ~allow_mutations:false
+      {|{ patchbay { availableTools { toolName category } } }|}
+    |> gql_member "data" |> gql_member "patchbay" |> gql_member "availableTools"
+    |> gql_list
+    |> List.find (fun row -> String.equal name (gql_string (gql_member "toolName" row)))
+    |> gql_member "category" |> gql_string in
+  install Mod_schedule;
+  let count = Tool_dispatch.tag_registry_count () in
+  Alcotest.(check string) "first publication" "SCHEDULE" (category ());
+  install Mod_wiki;
+  Alcotest.(check int) "same size" count (Tool_dispatch.tag_registry_count ());
+  Alcotest.(check string) "replacement" "WIKI" (category ())
+
 (* 14. Query.patchbay snapshot: groups, refused files, unresolved keepers,
        patches, availableTools and goalThroughput. *)
 let test_patchbay_query () =
@@ -12775,6 +12800,8 @@ let () =
     ; ( "patchbay"
       , [ test_case "Query.patchbay snapshot, unresolved statuses, tools"
             `Quick test_patchbay_query
+        ; test_case "patchbay reads a replaced tool at the same registry size"
+            `Quick test_patchbay_same_count_replacement
         ; test_case "patchbay goalProducerHold shows why the Goal producer stopped"
             `Quick test_patchbay_goal_producer_hold
         ; test_case "savePatch and deletePatch validation and 2-tier authority"

@@ -1471,14 +1471,16 @@ let category_of_module_tag = function
   | Tool_dispatch.Mod_inline -> Toolcat_inline
   | Tool_dispatch.Mod_keeper_task -> Toolcat_keeper_task
 
-let category_of_tool_name name =
+module Tool_inventory = Tool_dispatch.Snapshot
+
+let category_of_tool_name inventory name =
   if Option.is_some (Tool_name.Task_name.of_string name) then Toolcat_task
   else if Option.is_some (Tool_name.Goal_name.of_string name) then Toolcat_goal
   else if Option.is_some (Tool_name.Board_name.of_string name) then Toolcat_board
   else if Option.is_some (Tool_name.Operator_name.of_string name) then
     Toolcat_operator
   else
-    match Tool_dispatch.lookup_tag name with
+    match Tool_inventory.lookup_tag inventory name with
     | Some tag -> category_of_module_tag tag
     | None -> (
         match Tool_catalog.keeper_column name with
@@ -1491,98 +1493,94 @@ let offered_in_jack target port =
   | Ok () -> Some (Patchbay_first_class.in_jack_to_string jack)
   | Error _ -> None
 
-(* [load_available_tools] reads tool names from [Tool_dispatch.all_registered_names]
-   and categories from [Tool_dispatch.lookup_tag], both backed by the tag registry
-   (counted by [Tool_dispatch.tag_registry_count], initialized via
-   [Tool_dispatch.is_tag_registry_initialized]). It is called only with
-   [rings_outside_patch], where [Patchbay_jack_rings.can_ring] classifies every
-   [Mod_tool _] jack as an [Observer] independent of installed add-ons. Cache only
-   once the tag registry is initialized so mutable pre-init test registrations are
-   never pinned. *)
-type cached_available_tools = {
-  tag_count : int;
-  addon_names : string list;
+(* Every tool jack outside a patch has an observer independently of
+   installed add-ons. Reuse the registered tools for the life of their
+   publication. Compare the complete list of reader-visible exports before
+   reusing a merged view. Keep only the last list alive. Other readers can
+   reuse an earlier view while its selection survives garbage collection. *)
+module Selections = Ephemeron.K1.Make (struct
+  type t = string list
+  let equal = List.equal String.equal
+  let hash = Hashtbl.hash
+end)
+
+type registered_tool_views = {
+  inventory : Tool_inventory.t;
+  names : StringSet.t;
   tools : tool_port_view list;
+  last_selection : (string list * tool_port_view list) option Atomic.t;
+  selections : tool_port_view list Selections.t;
+  lock : Stdlib.Mutex.t;
 }
 
-let available_tools_cache_max_entries = 16
-let available_tools_cache_mu = Stdlib.Mutex.create ()
-let available_tools_cache :
-    (int * string list, cached_available_tools) Hashtbl.t =
-  Hashtbl.create 4
+let registered_tool_views : registered_tool_views option Atomic.t = Atomic.make None
 
-let load_available_tools ~rings ~addon_names : tool_port_view list =
-  let initialized = Tool_dispatch.is_tag_registry_initialized () in
-  let tag_count = Tool_dispatch.tag_registry_count () in
-  let key = (tag_count, addon_names) in
-  let cached =
-    if not initialized then None
-    else
-      Stdlib.Mutex.protect available_tools_cache_mu (fun () ->
-          match Hashtbl.find_opt available_tools_cache key with
-          | Some entry
-            when Int.equal entry.tag_count tag_count
-                 && List.equal String.equal entry.addon_names addon_names ->
-              Some entry.tools
-          | Some _ | None -> None)
-  in
-  match cached with
-  | Some tools -> tools
-  | None ->
-      let names =
-        List.fold_left
-          (fun acc name ->
-            if String.equal (String.trim name) "" then acc
-            else StringSet.add name acc)
-          StringSet.empty
-          (Config.all_tool_names ()
-          @ Tool_dispatch.all_registered_names ()
-          @ addon_names)
-        |> StringSet.elements
-      in
+let tool_port_view ~inventory ~rings tool_name =
+  let owner = Patchbay_first_class.Mod_tool tool_name in
+  let tool_out_jacks =
+    List.filter_map (offered_out_jack_view ~rings owner)
+      [ Patchbay_first_class.Out_tool_called
+      ; Patchbay_first_class.Out_tool_succeeded
+      ; Patchbay_first_class.Out_tool_failed
+      ; Patchbay_first_class.Out_all ] in
+  match tool_out_jacks with
+  | [] -> None
+  | _ :: _ ->
+    let tool_out_ports = List.map (fun (v : out_jack_view) ->
+      Patchbay_first_class.out_jack_to_string v.jack) tool_out_jacks in
+    Some { tool_name; category = category_of_tool_name inventory tool_name;
+           tool_out_ports; tool_out_jacks }
+
+let add_tool_name names name =
+  if String.equal (String.trim name) "" then names else StringSet.add name names
+
+let read_registered_tools ~inventory ~rings =
+  let prior = Atomic.get registered_tool_views in
+  match prior with
+  | Some view when Tool_inventory.same view.inventory inventory -> view
+  | Some _ | None ->
+    let names =
+      List.fold_left add_tool_name StringSet.empty
+        (Config.all_tool_names () @ Tool_inventory.registered_names inventory) in
+    let tools = List.filter_map (tool_port_view ~inventory ~rings) (StringSet.elements names) in
+    let view =
+      { inventory; names; tools; last_selection = Atomic.make None;
+        selections = Selections.create 0; lock = Stdlib.Mutex.create () } in
+    if Tool_inventory.initialized inventory && Tool_inventory.same (Tool_inventory.current ()) inventory
+    then ignore (Atomic.compare_and_set registered_tool_views prior (Some view));
+    view
+
+let with_exports ~rings (base : registered_tool_views) addon_names =
+  let additions =
+    List.fold_left (fun acc name ->
+      if StringSet.mem name base.names then acc else add_tool_name acc name)
+      StringSet.empty addon_names in
+  if StringSet.is_empty additions then base.tools
+  else
+    let extra = List.filter_map (tool_port_view ~inventory:base.inventory ~rings)
+        (StringSet.elements additions) in
+    List.merge (fun (a : tool_port_view) b -> String.compare a.tool_name b.tool_name)
+      base.tools extra
+
+let load_available_tools ~rings ~addon_names =
+  let inventory = Tool_inventory.current () in
+  let base = read_registered_tools ~inventory ~rings in
+  match addon_names with
+  | [] -> base.tools
+  | _ :: _ ->
+    match Atomic.get base.last_selection with
+    | Some (names, tools) when List.equal String.equal names addon_names -> tools
+    | Some _ | None ->
       let tools =
-        List.filter_map
-          (fun tool_name ->
-            let owner = Patchbay_first_class.Mod_tool tool_name in
-            match
-              List.filter_map (offered_out_jack_view ~rings owner)
-                [
-                  Patchbay_first_class.Out_tool_called;
-                  Patchbay_first_class.Out_tool_succeeded;
-                  Patchbay_first_class.Out_tool_failed;
-                  Patchbay_first_class.Out_all;
-                ]
-            with
-            | [] -> None
-            | tool_out_jacks ->
-                let tool_out_ports =
-                  List.map
-                    (fun (v : out_jack_view) ->
-                      Patchbay_first_class.out_jack_to_string v.jack)
-                    tool_out_jacks
-                in
-                Some
-                  {
-                    tool_name;
-                    category = category_of_tool_name tool_name;
-                    tool_out_ports;
-                    tool_out_jacks;
-                  })
-          names
-      in
-      if
-        initialized
-        && Tool_dispatch.is_tag_registry_initialized ()
-        && Int.equal (Tool_dispatch.tag_registry_count ()) tag_count
-      then
-        Stdlib.Mutex.protect available_tools_cache_mu (fun () ->
-            if
-              (not (Hashtbl.mem available_tools_cache key))
-              && Hashtbl.length available_tools_cache
-                 >= available_tools_cache_max_entries
-            then Hashtbl.clear available_tools_cache;
-            Hashtbl.replace available_tools_cache key
-              { tag_count; addon_names; tools });
+        match Stdlib.Mutex.protect base.lock (fun () ->
+            Selections.find_opt base.selections addon_names) with
+        | Some tools -> tools
+        | None ->
+          let tools = with_exports ~rings base addon_names in
+          Stdlib.Mutex.protect base.lock (fun () ->
+            Selections.replace base.selections addon_names tools);
+          tools in
+      Atomic.set base.last_selection (Some (addon_names, tools));
       tools
 
 (* The declaration directory as the runtime reads it. A load with an

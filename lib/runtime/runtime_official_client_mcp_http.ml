@@ -60,7 +60,11 @@ type t =
   ; server_name : string
   ; authorization : string
   ; tool_specs : unit -> Yojson.Safe.t list
-  ; session : Runtime_official_client_mcp.session
+  ; fresh_session_id : unit -> string
+  ; sessions : (string, Runtime_official_client_mcp.session) Hashtbl.t
+  ; mutable default_session : Runtime_official_client_mcp.session
+  ; mutable highest_phase : Runtime_official_client_mcp.phase
+  ; mutable last_negotiated_protocol_version : string option
   ; state : mutable_state
   ; state_mutex : Eio.Mutex.t
   ; dispatch_mutex : Eio.Mutex.t
@@ -91,29 +95,52 @@ let fresh_capabilities secure_random =
   path_id, token
 ;;
 
+let make_session_id_generator secure_random =
+  let mutex = Eio.Mutex.create () in
+  fun () ->
+    Eio.Mutex.use_rw ~protect:true mutex (fun () ->
+      let entropy = Cstruct.create 16 in
+      Eio.Flow.read_exact secure_random entropy;
+      hex_of_cstruct entropy)
+;;
+
+let phase_rank = function
+  | Runtime_official_client_mcp.Awaiting_initialize -> 0
+  | Runtime_official_client_mcp.Awaiting_initialized -> 1
+  | Runtime_official_client_mcp.Ready -> 2
+;;
+
+let advance_bridge_phase t (snap : Runtime_official_client_mcp.session_snapshot) =
+  if phase_rank snap.phase > phase_rank t.highest_phase
+  then t.highest_phase <- snap.phase;
+  match snap.negotiated_protocol_version with
+  | Some _ as version -> t.last_negotiated_protocol_version <- version
+  | None -> ()
+;;
+
 let snapshot t =
   Eio.Mutex.use_ro t.dispatch_mutex (fun () ->
-    let session = Runtime_official_client_mcp.snapshot_session t.session in
+    let phase = t.highest_phase in
+    let negotiated_protocol_version = t.last_negotiated_protocol_version in
     let retained_tool_reservations =
       Stdlib.Mutex.protect t.schedule_mutex (fun () ->
         List.length t.pending_reservations)
     in
     Eio.Mutex.use_ro t.state_mutex (fun () ->
-      { phase = session.phase
+      { phase
       ; authenticated_requests = t.state.authenticated_requests
       ; rejected_requests = t.state.rejected_requests
       ; tool_calls = t.state.tool_calls
       ; connection_failures = t.state.connection_failures
       ; last_connection_error = t.state.last_connection_error
       ; listener_failure = t.state.listener_failure
-      ; negotiated_protocol_version = session.negotiated_protocol_version
+      ; negotiated_protocol_version
       ; retained_tool_reservations
       }))
 ;;
 
 let client_phase t =
-  Eio.Mutex.use_ro t.dispatch_mutex (fun () ->
-    (Runtime_official_client_mcp.snapshot_session t.session).Runtime_official_client_mcp.phase)
+  Eio.Mutex.use_ro t.dispatch_mutex (fun () -> t.highest_phase)
 ;;
 
 type endpoint =
@@ -143,26 +170,31 @@ let mcp_config_json ~server_name { url; headers } =
     ]
 ;;
 
-let headers ?protocol_version content_type =
+let headers ?protocol_version ?session_id content_type =
   Cohttp.Header.of_list
     ([ "content-type", content_type; "cache-control", "no-store" ]
      @ Option.fold
          ~none:[]
          ~some:(fun version -> [ "mcp-protocol-version", version ])
-         protocol_version)
+         protocol_version
+     @ Option.fold
+         ~none:[]
+         ~some:(fun sid -> [ "mcp-session-id", sid ])
+         session_id)
 ;;
 
-let respond ?protocol_version ?(content_type = "text/plain") status body =
+let respond ?protocol_version ?session_id ?(content_type = "text/plain") status body =
   Cohttp_eio.Server.respond_string
-    ~headers:(headers ?protocol_version content_type)
+    ~headers:(headers ?protocol_version ?session_id content_type)
     ~status
     ~body
     ()
 ;;
 
-let respond_json ?protocol_version status json =
+let respond_json ?protocol_version ?session_id status json =
   respond
     ?protocol_version
+    ?session_id
     ~content_type:"application/json"
     status
     (Yojson.Safe.to_string json)
@@ -176,7 +208,37 @@ let protocol_error_response id code message =
     ]
 ;;
 
-let protocol_version_header t ~is_initialize request =
+type session_id_header =
+  | No_session_id
+  | Session_id of string
+  | Invalid_session_id of string
+
+let is_visible_ascii_session_id value =
+  let len = String.length value in
+  len > 0
+  && len <= 128
+  &&
+  let rec loop idx =
+    if idx >= len
+    then true
+    else (
+      let c = value.[idx] in
+      c >= '\x21' && c <= '\x7e' && loop (idx + 1))
+  in
+  loop 0
+;;
+
+let session_id_header request =
+  match Cohttp.Header.get_multi (Cohttp.Request.headers request) "mcp-session-id" with
+  | [] -> No_session_id
+  | [ raw ] ->
+    if is_visible_ascii_session_id raw
+    then Session_id raw
+    else Invalid_session_id "invalid Mcp-Session-Id header"
+  | _ :: _ :: _ -> Invalid_session_id "duplicate Mcp-Session-Id header"
+;;
+
+let protocol_version_header (session : Runtime_official_client_mcp.session) ~is_initialize request =
   let values =
     Cohttp.Header.get_multi
       (Cohttp.Request.headers request)
@@ -191,7 +253,7 @@ let protocol_version_header t ~is_initialize request =
       |> Result.map (fun _ -> ())
     | _ :: _ :: _ -> Error "duplicate MCP-Protocol-Version header")
   else (
-    let session = Runtime_official_client_mcp.snapshot_session t.session in
+    let session = Runtime_official_client_mcp.snapshot_session session in
     match session.phase, session.negotiated_protocol_version, values with
     | Awaiting_initialize, None, [] -> Ok ()
     | Awaiting_initialize, None, [ value ] ->
@@ -216,6 +278,7 @@ let protocol_version_header t ~is_initialize request =
 type dispatch_error =
   | Protocol_error of Runtime_official_client_mcp.error
   | Protocol_header_error of string
+  | Unknown_session_id
   | Tool_inventory_failed of exn
   | Tool_outcome_unknown of
       { id : Yojson.Safe.t
@@ -342,90 +405,129 @@ let message_request_id = function
 
 let dispatch t ~request ~tool_specs ~tool_execution_mode ~call_tool message =
   (* Core MCP validates its phase, call shape and argument object before
-     guarded_call_tool. Reserve the producer schedule while still owning this
-     short protocol lock, then release it before waiting or executing. The
-     tools/call continuation only encodes its result and mutates no session. *)
-  Eio.Mutex.lock t.dispatch_mutex;
-  let response_boundary = ref (fun () -> ()) in
-  let boundary_transferred = ref false in
-  let locked = ref true in
-  let release_protocol () =
-    if !locked then begin locked := false; Eio.Mutex.unlock t.dispatch_mutex end in
-  Fun.protect ~finally:(fun () ->
-    release_protocol ();
-    if not !boundary_transferred then !response_boundary ()) (fun () ->
+     guarded_call_tool. Resolve the per-session state and reserve the producer
+     schedule while still owning this short protocol lock, then release it
+     before waiting or executing. The tools/call continuation only encodes its
+     result and mutates no session. *)
+  let req_session_id =
+    match session_id_header request with
+    | No_session_id -> Ok None
+    | Session_id sid -> Ok (Some sid)
+    | Invalid_session_id detail -> Error detail
+  in
+  match req_session_id with
+  | Error detail -> Error (Protocol_header_error detail)
+  | Ok req_sid ->
     let is_initialize = Runtime_official_client_mcp.is_initialize_request message in
-    match protocol_version_header t ~is_initialize request with
-    | Error detail -> Error (Protocol_header_error detail)
-    | Ok () ->
-      let inventory_failure = ref None in
-      let tool_failure = ref None in
-      let after_response_sent = ref None in
-      let guarded_tool_specs () =
-        try tool_specs () with
-        | exn when Keeper_operator_interrupt.is_operator_interrupt exn -> raise exn
-        | Eio.Cancel.Cancelled _ as exn -> raise exn
-        | exn ->
-          Llm_provider.Reserved_exn.reraise_if_reserved exn;
-          inventory_failure := Some exn;
-          raise exn
+    let fresh_sid = if is_initialize then Some (t.fresh_session_id ()) else None in
+    Eio.Mutex.lock t.dispatch_mutex;
+    let response_boundary = ref (fun () -> ()) in
+    let boundary_transferred = ref false in
+    let locked = ref true in
+    let release_protocol () =
+      if !locked then begin locked := false; Eio.Mutex.unlock t.dispatch_mutex end in
+    Fun.protect ~finally:(fun () ->
+      release_protocol ();
+      if not !boundary_transferred then !response_boundary ()) (fun () ->
+      let target_session =
+        match fresh_sid, req_sid with
+        | Some _, (None | Some _) ->
+          Ok (Runtime_official_client_mcp.create_session ())
+        | None, None -> Ok t.default_session
+        | None, Some sid ->
+          (match Hashtbl.find_opt t.sessions sid with
+           | Some session -> Ok session
+           | None -> Error Unknown_session_id)
       in
-      let guarded_call_tool ~name ~call_id ~arguments =
-        try
-          match tool_execution_mode ~name ~arguments with
-          | None -> None
-          | Some execution_mode ->
-            (match t.admission with
-             | Admission_closed _ | Admission_draining -> Some turn_closed_result
-             | Admission_open ->
-               let turn_stop = t.turn_stop in
-               let reservation = reserve_tool t execution_mode in
-               release_protocol ();
-               match run_reserved t turn_stop reservation
-                   ~on_stop:(fun stop -> response_boundary := (fun () -> turn_stop.signal stop))
-                   (fun () -> call_tool ~name ~call_id ~arguments) with
+      match target_session with
+      | Error err -> Error err
+      | Ok target_session ->
+        (match protocol_version_header target_session ~is_initialize request with
+         | Error detail -> Error (Protocol_header_error detail)
+         | Ok () ->
+           let inventory_failure = ref None in
+           let tool_failure = ref None in
+           let after_response_sent = ref None in
+           let guarded_tool_specs () =
+             try tool_specs () with
+             | exn when Keeper_operator_interrupt.is_operator_interrupt exn -> raise exn
+             | Eio.Cancel.Cancelled _ as exn -> raise exn
+             | exn ->
+               Llm_provider.Reserved_exn.reraise_if_reserved exn;
+               inventory_failure := Some exn;
+               raise exn
+           in
+           let guarded_call_tool ~name ~call_id ~arguments =
+             try
+               match tool_execution_mode ~name ~arguments with
                | None -> None
-               | Some response ->
-                 after_response_sent := Some response.after_response_sent;
-                 Some response.outcome)
-        with
-        | exn when Keeper_operator_interrupt.is_operator_interrupt exn -> raise exn
-        | Eio.Cancel.Cancelled _ as exn -> raise exn
-        | exn ->
-          Llm_provider.Reserved_exn.reraise_if_reserved exn;
-          tool_failure := Some (name, call_id, exn);
-          raise exn
-      in
-      try
-        match
-          Runtime_official_client_mcp.handle_message
-            ~session:t.session
-            ~server_name:t.server_name
-            ~tool_call_policy:Allow_tool_calls
-            ~tool_specs:guarded_tool_specs
-            ~call_tool:guarded_call_tool
-            message
-        with
-        | Error error -> Error (Protocol_error error)
-        | Ok result ->
-          if result.tool_called
-          then
-            Eio.Mutex.use_rw ~protect:true t.state_mutex (fun () ->
-              t.state.tool_calls <- t.state.tool_calls + 1);
-          boundary_transferred := true;
-          Ok (result, !after_response_sent, !response_boundary)
-      with
-      | exn when Keeper_operator_interrupt.is_operator_interrupt exn -> raise exn
-      | Eio.Cancel.Cancelled _ as exn -> raise exn
-      | exn ->
-        Llm_provider.Reserved_exn.reraise_if_reserved exn;
-        (match !tool_failure, !inventory_failure with
-         | Some (name, call_id, cause), _ ->
-           Error
-             (Tool_outcome_unknown
-                { id = message_request_id message; name; call_id; cause })
-         | None, Some cause -> Error (Tool_inventory_failed cause)
-         | None, None -> Error (Tool_inventory_failed exn)))
+               | Some execution_mode ->
+                 (match t.admission with
+                  | Admission_closed _ | Admission_draining -> Some turn_closed_result
+                  | Admission_open ->
+                    let turn_stop = t.turn_stop in
+                    let reservation = reserve_tool t execution_mode in
+                    release_protocol ();
+                    match run_reserved t turn_stop reservation
+                        ~on_stop:(fun stop -> response_boundary := (fun () -> turn_stop.signal stop))
+                        (fun () -> call_tool ~name ~call_id ~arguments) with
+                    | None -> None
+                    | Some response ->
+                      after_response_sent := Some response.after_response_sent;
+                      Some response.outcome)
+             with
+             | exn when Keeper_operator_interrupt.is_operator_interrupt exn -> raise exn
+             | Eio.Cancel.Cancelled _ as exn -> raise exn
+             | exn ->
+               Llm_provider.Reserved_exn.reraise_if_reserved exn;
+               tool_failure := Some (name, call_id, exn);
+               raise exn
+           in
+           try
+             match
+               Runtime_official_client_mcp.handle_message
+                 ~session:target_session
+                 ~server_name:t.server_name
+                 ~tool_call_policy:Allow_tool_calls
+                 ~tool_specs:guarded_tool_specs
+                 ~call_tool:guarded_call_tool
+                 message
+             with
+             | Error error -> Error (Protocol_error error)
+             | Ok result ->
+               let snap = Runtime_official_client_mcp.snapshot_session target_session in
+               let issued_session_id =
+                 match fresh_sid, result.request with
+                 | Some sid, Runtime_official_client_mcp.Initialize when !locked ->
+                   Hashtbl.replace t.sessions sid target_session;
+                   t.default_session <- target_session;
+                   Some sid
+                 | (Some _ | None), _ -> None
+               in
+               if !locked then advance_bridge_phase t snap;
+               if result.tool_called
+               then
+                 Eio.Mutex.use_rw ~protect:true t.state_mutex (fun () ->
+                   t.state.tool_calls <- t.state.tool_calls + 1);
+               boundary_transferred := true;
+               Ok
+                 ( result
+                 , snap.negotiated_protocol_version
+                 , issued_session_id
+                 , !after_response_sent
+                 , !response_boundary )
+           with
+           | exn when Keeper_operator_interrupt.is_operator_interrupt exn -> raise exn
+           | Eio.Cancel.Cancelled _ as exn -> raise exn
+           | exn ->
+             Llm_provider.Reserved_exn.reraise_if_reserved exn;
+             (match !tool_failure, !inventory_failure with
+              | Some (name, call_id, cause), _ ->
+                Error
+                  (Tool_outcome_unknown
+                     { id = message_request_id message; name; call_id; cause })
+              | None, Some cause -> Error (Tool_inventory_failed cause)
+              | None, None -> Error (Tool_inventory_failed exn))))
 ;;
 
 let update_state t f =
@@ -514,6 +616,9 @@ let handle_message t ~request ~tool_specs ~tool_execution_mode ~call_tool body =
      | Error (Protocol_header_error detail) ->
        reject t;
        respond `Bad_request detail
+     | Error Unknown_session_id ->
+       reject t;
+       respond `Not_found "Unknown Mcp-Session-Id"
      | Error (Tool_inventory_failed exn) ->
        reject t;
        Log.Runtime_agent.error
@@ -535,12 +640,11 @@ let handle_message t ~request ~tool_specs ~tool_execution_mode ~call_tool body =
             id
             (-32603)
             (Tool_guidance.to_string Tool_guidance.Mcp_outcome_unknown))
-     | Ok ({ response = None; _ }, _, boundary) ->
+     | Ok ({ response = None; _ }, _, _, _, boundary) ->
        boundary (); respond `Accepted ""
-     | Ok ({ response = Some response; _ }, after_response_sent, boundary) ->
+     | Ok ({ response = Some response; _ }, protocol_version, session_id, after_response_sent, boundary) ->
        (match
-          let protocol_version = (snapshot t).negotiated_protocol_version in
-          respond_json ?protocol_version `OK response
+          respond_json ?protocol_version ?session_id `OK response
         with
         | response -> fun writer ->
           Fun.protect ~finally:boundary (fun () ->
@@ -589,6 +693,52 @@ let handle_post t ~tool_specs ~tool_execution_mode ~call_tool request body =
        | Ok body -> handle_message t ~request ~tool_specs ~tool_execution_mode ~call_tool body)
 ;;
 
+let delete_protocol_version_ok (session : Runtime_official_client_mcp.session) request =
+  match Cohttp.Header.get_multi (Cohttp.Request.headers request) "mcp-protocol-version" with
+  | [] -> Ok ()
+  | [ value ] ->
+    let snap = Runtime_official_client_mcp.snapshot_session session in
+    (match snap.negotiated_protocol_version with
+     | Some expected when String.equal expected value -> Ok ()
+     | Some expected ->
+       Error
+         (Printf.sprintf
+            "MCP-Protocol-Version mismatch: expected %S, got %S"
+            expected
+            value)
+     | None ->
+       Mcp_transport_protocol.validate_protocol_version value
+       |> Result.map (fun _ -> ()))
+  | _ :: _ :: _ -> Error "duplicate MCP-Protocol-Version header"
+;;
+
+let handle_delete t request =
+  match session_id_header request with
+  | No_session_id ->
+    reject t;
+    respond `Method_not_allowed "Session deletion is not enabled"
+  | Invalid_session_id detail ->
+    reject t;
+    respond `Bad_request detail
+  | Session_id sid ->
+    let outcome =
+      Eio.Mutex.use_rw ~protect:true t.dispatch_mutex (fun () ->
+        match Hashtbl.find_opt t.sessions sid with
+        | None -> Error (`Not_found, "Unknown Mcp-Session-Id")
+        | Some session ->
+          (match delete_protocol_version_ok session request with
+           | Error detail -> Error (`Bad_request, detail)
+           | Ok () ->
+             Hashtbl.remove t.sessions sid;
+             Ok ()))
+    in
+    (match outcome with
+     | Error (status, detail) ->
+       reject t;
+       respond status detail
+     | Ok () -> respond `No_content "")
+;;
+
 let request_handler t ~path ~tool_specs ~tool_execution_mode ~call_tool _client_addr request body =
   if not (String.equal (Uri.path (Cohttp.Request.uri request)) path)
   then respond `Not_found "Not found"
@@ -611,9 +761,7 @@ let request_handler t ~path ~tool_specs ~tool_execution_mode ~call_tool _client_
     | `GET ->
       reject t;
       respond `Method_not_allowed "SSE is not enabled for this endpoint"
-    | `DELETE ->
-      reject t;
-      respond `Method_not_allowed "Session deletion is not enabled"
+    | `DELETE -> handle_delete t request
     | _ ->
       reject t;
       respond `Method_not_allowed "Method not allowed")
@@ -662,7 +810,11 @@ let start ~sw ~net ~secure_random ~server_name ~tool_specs ~tool_execution_mode 
     ; server_name
     ; authorization
     ; tool_specs
-    ; session = Runtime_official_client_mcp.create_session ()
+    ; fresh_session_id = make_session_id_generator secure_random
+    ; sessions = Hashtbl.create 8
+    ; default_session = Runtime_official_client_mcp.create_session ()
+    ; highest_phase = Runtime_official_client_mcp.Awaiting_initialize
+    ; last_negotiated_protocol_version = None
     ; state
     ; state_mutex = Eio.Mutex.create ()
     ; dispatch_mutex = Eio.Mutex.create ()

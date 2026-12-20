@@ -3,7 +3,13 @@
     The listener binds only to IPv4 loopback on an ephemeral port, requires an
     independently generated Bearer capability, and is owned by the caller's
     Eio switch. Closing the turn switch closes the listener and all accepted
-    connections. *)
+    connections.
+
+    Each successful [initialize] issues an [Mcp-Session-Id] response header
+    bound to an isolated session state (and updates the fallback headerless
+    session for clients that omit [Mcp-Session-Id]). [DELETE] with a live
+    [Mcp-Session-Id] retires that session with [204 No Content], after which
+    requests naming that ID answer [404 Not Found]. *)
 
 type t
 
@@ -73,10 +79,12 @@ val await_host_stop : t -> Runtime_official_client_tool.host_stop
     A failed-write boundary never certifies response delivery or consumption. *)
 
 val client_phase : t -> Runtime_official_client_mcp.phase
-(** How far the client has come on this bridge (RFC-0520 D1). [Ready] means it
-    finished [initialize] and [notifications/initialized]; before that the
-    bridge refuses [tools/list] and [tools/call], so no tool has been listed
-    or called. A client that never connects leaves [Awaiting_initialize]. *)
+(** How far any client session has come on this bridge (RFC-0520 D1). Reports
+    the furthest lifecycle phase reached across sessions. [Ready] means at
+    least one session finished [initialize] and [notifications/initialized];
+    each session still enforces its own phase before answering [tools/list] or
+    [tools/call]. A bridge that no client initialized leaves
+    [Awaiting_initialize]. *)
 
 val endpoint : t -> endpoint
 (** The single source of the bridge's URL and header. {!mcp_config_json}

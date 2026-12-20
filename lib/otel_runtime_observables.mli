@@ -49,9 +49,10 @@ module For_testing : sig
   (** The OTLP projection of the current committed store observations. *)
 
   val write_samples_to_store :
-    ?elapsed:(unit -> float) -> ?wall_time:(unit -> float) -> masc_root:string -> unit -> int
+    ?elapsed:(unit -> float) -> ?wall_time:(unit -> float) ->
+    ?masc_bus:Agent_core.Event_bus.t -> masc_root:string -> unit -> int
   (** Same write as the production fiber, with injectable monotonic and wall
-      clocks. Returns the number of metric cells refreshed. *)
+      clocks and an optional isolated bus. Returns the number of readings written. *)
 
   val reset_store_cache : unit -> unit
 end

@@ -18,15 +18,10 @@ type metric =
   ; labels : label list
   }
 
-(* Every series, by its key and by its name. The tables are reachable only
-   through this signature. Each write files a series only when no series
-   holds its key, and filing puts it under both tables,
-   so a key holds one series and a total over one name reads all of that
-   name's series. The exception is an allocation failure while filing grows
-   the key table: the series is then keyed but not named, and totals leave it
-   out. Both tables hold the same mutable records, so a total reads values as
-   they are updated, and nothing removes a series. Every operation runs with
-   [metrics_mutex] held. *)
+(* Accumulators keep stable cells, including the references held by
+   histogram buckets. Periodic observations have a different lifetime:
+   assemble an independent index and replace it at a single commit point.
+   Names do not cross between the two owners. *)
 module Series : sig
   val find_opt : Index.t -> metric option
 
@@ -45,23 +40,76 @@ module Series : sig
   val fold : (metric -> 'acc -> 'acc) -> 'acc -> 'acc
   val fold_named : string -> (metric -> 'acc -> 'acc) -> 'acc -> 'acc
   val total : string -> float
+  type observations
+  val prepare : metric list -> (observations, string) result
+  val publish : observations -> (unit, string) result
 end = struct
-  let by_key : metric By_key.t = By_key.create 64
-  let by_name : (string, metric list) Hashtbl.t = Hashtbl.create 64
-  let find_opt key = By_key.find_opt by_key key
+  type observations =
+    { by_key : metric By_key.t
+    ; by_name : (string, metric list) Hashtbl.t
+    }
 
-  let file key (series : metric) =
-    let named =
-      match Hashtbl.find_opt by_name series.name with
-      | Some named -> named
-      | None -> []
+  let create capacity =
+    { by_key = By_key.create capacity; by_name = Hashtbl.create capacity }
+  ;;
+
+  let accumulated = create 64
+  let observed = ref (create 0)
+
+  let find_opt key =
+    match By_key.find_opt accumulated.by_key key with
+    | Some _ as found -> found
+    | None -> By_key.find_opt (!observed).by_key key
+  ;;
+
+  let named index name =
+    match Hashtbl.find_opt index.by_name name with None -> [] | Some rows -> rows
+  ;;
+
+  let add index key row siblings =
+    By_key.add index.by_key key row;
+    Hashtbl.replace index.by_name row.name (row :: siblings)
+  ;;
+
+  let file key series =
+    if Hashtbl.mem (!observed).by_name series.name then
+      invalid_arg ("runtime observation owned by the periodic writer: " ^ series.name);
+    add accumulated key series (named accumulated series.name)
+  ;;
+
+  let prepare rows =
+    let index = create (List.length rows) in
+    let rec collect = function
+      | [] -> Ok index
+      | m :: rest ->
+        let row = { m with value = m.value } in
+        let key = Index.make row.name row.labels in
+        if not (Float.is_finite row.value) || (row.metric_type = Counter && row.value < 0.)
+        then Error ("invalid runtime observation: " ^ row.name)
+        else if By_key.mem index.by_key key then
+          Error ("duplicate runtime observation: " ^ row.name)
+        else
+          match named index row.name with
+          | first :: _ when first.metric_type <> row.metric_type ->
+            Error ("conflicting runtime observation kinds: " ^ row.name)
+          | siblings ->
+            add index key row siblings;
+            collect rest
     in
-    By_key.add by_key key series;
-    Hashtbl.replace by_name series.name (series :: named)
+    collect rows
+  ;;
+
+  let publish index =
+    match Hashtbl.to_seq_keys index.by_name
+          |> Seq.find (Hashtbl.mem accumulated.by_name) with
+    | Some name -> Error ("runtime observation conflicts with accumulator: " ^ name)
+    | None ->
+      observed := index;
+      Ok ()
   ;;
 
   let get_or_create key make =
-    match By_key.find_opt by_key key with
+    match By_key.find_opt accumulated.by_key key with
     | Some series -> series
     | None ->
       let series = make () in
@@ -72,24 +120,26 @@ end = struct
   let ensure key make = ignore (get_or_create key make : metric)
 
   let write key ~make ~change =
-    match By_key.find_opt by_key key with
+    match By_key.find_opt accumulated.by_key key with
     | Some series -> change series
     | None -> file key (make ())
   ;;
 
-  let fold f init = By_key.fold (fun _ series acc -> f series acc) by_key init
+  let fold f init =
+    By_key.fold (fun _ row acc -> f row acc) (!observed).by_key
+      (By_key.fold (fun _ row acc -> f row acc) accumulated.by_key init)
+  ;;
 
   let fold_named name f init =
-    match Hashtbl.find_opt by_name name with
-    | Some named -> List.fold_left (fun acc series -> f series acc) init named
-    | None -> init
+    let rows =
+      match named accumulated name with
+      | [] -> named !observed name
+      | _ :: _ as rows -> rows
+    in
+    List.fold_left (fun acc row -> f row acc) init rows
   ;;
 
-  let total name =
-    match Hashtbl.find_opt by_name name with
-    | Some named -> List.fold_left (fun acc (m : metric) -> acc +. m.value) 0.0 named
-    | None -> 0.0
-  ;;
+  let total name = fold_named name (fun row acc -> acc +. row.value) 0.0
 end
 
 (** Metrics are shared by fibers/domains, so reads and writes are serialized
@@ -319,6 +369,12 @@ let snapshot_row (m : metric) acc =
   ; labels = m.labels
   }
   :: acc
+;;
+
+let replace_runtime_observations rows =
+  match Series.prepare rows with
+  | Error _ as error -> error
+  | Ok index -> with_lock (fun () -> Series.publish index)
 ;;
 
 let snapshot () =

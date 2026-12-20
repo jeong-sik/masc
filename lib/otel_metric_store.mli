@@ -4,6 +4,9 @@
 include module type of struct include Otel_metric_store_core end
 include module type of Otel_builtin_metric_names
 
+val otel_sample : metric -> Otel_metrics.sample
+(** Project one stored reading with its metric kind and original labels. *)
+
 val register_otel_source_once : unit -> unit
 (** Register the process-wide source at most once across domains. *)
 

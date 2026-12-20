@@ -215,6 +215,71 @@ let test_snapshot_names_during_observation () =
     "all writes reached the snapshot" (List.sort compare expected) (List.sort compare final)
 ;;
 
+let reading ?(labels = []) ?(kind = Store.Gauge) name value : Store.metric =
+  { name; labels; help = name; metric_type = kind; value }
+;;
+
+let publish rows =
+  match Store.replace_runtime_observations rows with
+  | Ok () -> ()
+  | Error detail -> fail detail
+;;
+
+let test_replace_runtime_observations () =
+  let accumulated = "masc_test_persistent_total" in
+  Store.inc_counter accumulated ();
+  let name = "masc_test_current" and other = "masc_test_retired" in
+  let left = reading name 10. in
+  let right = reading ~labels:[ "source", "runtime" ] name 11. in
+  publish [ left; right; reading other 0. ];
+  left.value <- -1.;
+  let held = Store.snapshot_named name in
+  let total () = Store.metric_total name in
+  check near "publishing copies values" 21. (total ());
+  let refuse rows =
+    match Store.replace_runtime_observations rows with
+    | Ok () -> fail "accepted an ambiguous observation"
+    | Error _ ->
+      check near "preserves current sample" 21. (total ());
+      check near "leaves the accumulator alone" 1. (Store.metric_total accumulated)
+  in
+  refuse [ right; right ];
+  refuse [ reading ~kind:Counter name 5.; right ];
+  refuse [ right; reading accumulated 0. ];
+  refuse [ right; reading other Float.nan ];
+  refuse [ reading ~kind:Counter name (-1.) ];
+  let seen = List.find (fun (row : Store.metric) -> row.labels = []) held in
+  seen.value <- 200.;
+  check (option near) "reader holds a copy" (Some 10.) (Store.get_metric_value name ());
+  publish [ reading name 12. ];
+  check near "old labels no longer contribute" 12. (total ());
+  check (option near) "old name absent" None (Store.get_metric_value other ());
+  check int "old name absent in named reads" 0 (List.length (Store.snapshot_named other));
+  Store.inc_counter accumulated ();
+  check near "accumulator survived replacement" 2. (Store.metric_total accumulated);
+  publish []
+;;
+
+let test_runtime_observations_are_published_together () =
+  let first = "masc_test_observation_row" and last = "masc_test_observation_stamp" in
+  let send n =
+    let x = float_of_int n in
+    publish [ reading first x; reading last x ]
+  in
+  send 0;
+  let writer = Domain.spawn (fun () -> for i = 1 to 1000 do send i done) in
+  let coherent = ref true in
+  for _ = 1 to 1000 do
+    match Store.snapshot_names [first;last] with
+    | [a;b] when Float.equal a.value b.value -> ()
+    | _ -> coherent := false
+  done;
+  Domain.join writer;
+  check bool "no mixed frame under replacement" true !coherent;
+  check near "last sample visible" 1000. (Store.metric_total first);
+  publish []
+;;
+
 module Key = Otel_metric_key.Index
 
 let series =
@@ -312,7 +377,11 @@ let test_store_keeps_ordered_labels () =
 let () =
   run
     "otel_metric_total"
-    [ ( "identity"
+    [ ( "periodic observations"
+      , [ test_case "replace only the periodic sample" `Quick test_replace_runtime_observations
+        ; test_case "publish the sample and stamp together" `Quick
+            test_runtime_observations_are_published_together ] )
+    ; ( "identity"
       , [ test_case "structured keys preserve the stable identity" `Quick test_series_identity
         ; test_case "colliding keys remain distinct" `Quick test_series_collision
         ; test_case "default and randomized tables" `Quick test_seeded_series

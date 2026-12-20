@@ -65,7 +65,14 @@ let test_provider_diag_delivery_failures () =
   (match emit (Fun.Finally_raised (Eio.Cancel.Cancelled Cancel)) with
    | exception Fun.Finally_raised (Eio.Cancel.Cancelled Cancel) -> ()
    | () -> fail "the sink swallowed cancellation");
-  check (float 0.) "ordinary failure counted once" (before +. 1.) (read ())
+  check (float 0.) "ordinary failure counted once" (before +. 1.) (read ());
+  with_temp_masc_root (fun root ->
+    let module Store = Masc.Otel_metric_store in
+    ignore (Obs.For_testing.write_samples_to_store ~masc_root:root () : int);
+    match Store.snapshot_named name, find name (Store.otel_samples_for_test ()) with
+    | [ { metric_type = Store.Counter; value; _ } ], Some { kind = Otel_metrics.Counter; _ } ->
+      check (float 0.) "stored total matches the observed count" (read ()) value
+    | _ -> fail "expected a single cumulative counter in storage and export")
 
 let test_bus_and_pool_absent_without_subsystems () =
   let names = sample_names (Obs.For_testing.samples ()) in
@@ -76,6 +83,39 @@ let test_bus_and_pool_absent_without_subsystems () =
         false
         (List.exists (fun n -> String.starts_with ~prefix n) names))
     [ "masc_event_bus_"; "masc_pool_" ]
+
+let test_departed_subscriber_withdrawn () =
+  let module Store = Masc.Otel_metric_store in
+  let module Bus = Agent_core.Event_bus in
+  Eio_main.run @@ fun _ ->
+  with_temp_masc_root @@ fun masc_root ->
+  let masc_bus = Bus.create () in
+  let config = Result.get_ok (Bus.subscription_config ~capacity:1 ~overflow:Bus.Drop_oldest) in
+  let sub = Bus.subscribe ~config ~purpose:"viewer" masc_bus in
+  let refresh () =
+    ignore (Obs.For_testing.write_samples_to_store ~masc_bus ~masc_root () : int)
+  in
+  let names =
+    [ Store.metric_bus_subscriber_depth; Store.metric_bus_subscriber_dropped
+    ; Store.metric_agent_core_bus_capacity ]
+  in
+  let rows () = Store.snapshot_names names in
+  Bus.publish masc_bus (Bus.mk_event (Bus.Custom ("test.tick", `Int 1)));
+  Bus.publish masc_bus (Bus.mk_event (Bus.Custom ("test.tick", `Int 2)));
+  refresh ();
+  check int "depth, drops and capacity" 3 (List.length (rows ()));
+  List.iter (fun (row : Store.metric) ->
+    check bool "live aggregates are gauges" true (row.metric_type = Gauge);
+    check (float 0.) "one active subscriber with a full queue and one drop" 1. row.value)
+    (rows ());
+  Bus.unsubscribe masc_bus sub;
+  refresh ();
+  check int "no stale subscriber rows" 0 (List.length (rows ()));
+  check bool "OTLP has no stale series" false
+    (List.exists (fun (s : Otel_metrics.sample) -> List.mem s.name names)
+       (Store.otel_samples_for_test ()));
+  check (option (float 0.)) "the bus remains present with zero subscribers"
+    (Some 0.) (Store.get_metric_value Store.metric_bus_subscribers ~labels:["bus","masc_domain"] ())
 
 let store_metric name store samples =
   List.find_opt
@@ -204,6 +244,8 @@ let () =
             test_bus_and_pool_absent_without_subsystems
         ; test_case "refresh withdraws a removed store's total" `Quick
             test_store_refresh_withdraws_the_old_total
+        ; test_case "remove departed subscriptions at the next observation" `Quick
+            test_departed_subscriber_withdrawn
         ; test_case "fd samples present" `Quick test_fd_samples_present
         ; test_case "store walk matches on the pool" `Quick test_store_walk_matches_on_the_pool
         ; test_case "store writer lands samples in cells (masc#29023)" `Quick

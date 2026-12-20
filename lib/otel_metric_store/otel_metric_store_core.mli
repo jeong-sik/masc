@@ -78,3 +78,10 @@ val snapshot_names : string list -> metric list
 (** Copy the union of the named series under a single lock. Each series
     appears once even if a name is repeated. Unknown names contribute no
     rows. As with {!snapshot_named}, the copies are detached and unordered. *)
+
+val replace_runtime_observations : metric list -> (unit, string) result
+(** Replace the periodic runtime writer's entire sample, including its
+    freshness stamp, under the same lock as the snapshot readers. Rows are
+    copied. Missing series disappear. Process accumulators keep their own
+    names and cells. Duplicate series, conflicting kinds, invalid values or
+    names already in use by an accumulator leave the prior sample in place. *)

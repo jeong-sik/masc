@@ -106,6 +106,20 @@ type call_endpoint_error =
           does not declare, or a private account the Keeper's own endpoint
           is not on. *)
 
+type call_endpoint = private
+  { declaration : Exec_ssh_endpoint.t
+  ; named : string option
+  }
+
+val select_call_endpoint :
+  base_path:string ->
+  keeper_name:string ->
+  requested:string option ->
+  (call_endpoint, call_endpoint_error) result
+(** Select the declaration and decide whether the call named a different
+    endpoint from the same reading of the Keeper's home. [named] is absent
+    when the request omitted the endpoint or named the home itself. *)
+
 val resolve_call_endpoint :
   base_path:string ->
   keeper_name:string ->

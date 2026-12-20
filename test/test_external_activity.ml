@@ -860,6 +860,38 @@ let outgoing_messages () =
     (List.map (fun entry -> Yojson.Safe.to_string (Yojson.Safe.Util.member "message" entry))
        (entries page))
 
+let prune_and_auto_vacuum () =
+  in_workspace @@ fun base_path directory ->
+  let path = Filename.concat directory "external-activity.sqlite3" in
+  check bool "missing store is a no-op" true (A.prune ~base_path ~retention_days:1 = Ok 0);
+  check int "pruning creates no store" 0 (Array.length (Sys.readdir directory));
+  let now = Time_compat.now () in
+  let old_at = now -. Masc_time_constants.days_to_seconds 2 in
+  A.observe ~base_path ~owner:keeper ~key:"old" ~at:old_at
+    ~source:(A.Attention { event_id = "evt-old" }) (chat Message);
+  A.observe ~base_path ~owner:keeper ~key:"fresh" ~at:now
+    ~source:(A.Attention { event_id = "evt-fresh" }) (chat Message);
+  let values query =
+    let db = Sqlite3.db_open ~mode:`NO_CREATE path in
+    Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db : bool)) (fun () ->
+      let rows = ref [] in
+      let rc = Sqlite3.exec db ~cb:(fun row _ -> rows := row.(0) :: !rows) query in
+      if not (Sqlite3.Rc.is_success rc) then fail (Sqlite3.errmsg db);
+      List.rev !rows) in
+  check (list (option string)) "new store uses incremental auto_vacuum (2)"
+    [Some "2"] (values "PRAGMA auto_vacuum");
+  check bool "retention_days = 0 is a no-op" true (A.prune ~base_path ~retention_days:0 = Ok 0);
+  check bool "negative retention_days is a no-op" true (A.prune ~base_path ~retention_days:(-1) = Ok 0);
+  check int "both rows survive disabled retention" 2
+    (List.length (entries (read ~base_path ~readers:[keeper] None)));
+  check bool "prunes old activity row" true (A.prune ~base_path ~retention_days:1 = Ok 1);
+  let remaining = entries (read ~base_path ~readers:[keeper] None) in
+  check int "only the fresh row remains" 1 (List.length remaining);
+  check (float 0.001) "fresh row timestamp preserved" now
+    Yojson.Safe.Util.(List.hd remaining |> member "ts" |> to_float);
+  check (list (option string)) "old chat source cascaded away"
+    [Some "evt-fresh"] (values "SELECT event_id FROM message_sources")
+
 let () =
   run "external activity" [
     "timeline", [test_case "latest visible outcomes" `Quick latest_channels;
@@ -884,4 +916,5 @@ let () =
                  test_case "chat messages from their record" `Quick chat_messages;
                  test_case "outgoing messages from the conversation" `Quick outgoing_messages;
                  test_case "inbound files beside the written text" `Quick inbound_files;
-                 test_case "one event id in two workspaces" `Quick same_event_in_two_workspaces]]
+                 test_case "one event id in two workspaces" `Quick same_event_in_two_workspaces;
+                 test_case "prune and incremental auto_vacuum" `Quick prune_and_auto_vacuum]]

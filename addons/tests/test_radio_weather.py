@@ -544,11 +544,43 @@ class WeatherLoopBackoffTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(_sanitize_error_detail(RuntimeError("x" * 200)), "x" * 160)
         self.assertEqual(_sanitize_error_detail(RuntimeError(" \n\t\r ")), "")
 
+    def test_sanitize_error_detail_redacts_os_errors_and_paths(self):
+        self.assertEqual(
+            _sanitize_error_detail(
+                PermissionError(13, "Permission denied", "/private/masc/station/secret.toml")
+            ),
+            "EACCES",
+        )
+        self.assertEqual(
+            _sanitize_error_detail(
+                FileNotFoundError(2, "No such file", "/private/masc/weather.json")
+            ),
+            "ENOENT",
+        )
+        self.assertEqual(_sanitize_error_detail(OSError("open /private/masc/a")), "io_error")
+        self.assertEqual(_sanitize_error_detail(TimeoutError()), "io_error")
+        cases = [
+            ("failed opening /secret/dir/token.txt", "failed opening <path>"),
+            ("failed opening '/private/masc/secret.toml'", "failed opening '<path>'"),
+            ("path=/private/masc/secret.toml", "path=<path>"),
+            ("failed opening ~/secret", "failed opening <path>"),
+            (r"failed opening C:\secret\a", "failed opening <path>"),
+            (r"failed opening \\server\share\secret.toml", "failed opening <path>"),
+            ("bad reply [0m", "bad reply [0m"),
+            ("read/write HTTP/1.1 failed", "read/write HTTP/1.1 failed"),
+            ("err /" + "a" * 200, "err <path>"),
+        ]
+        for message, expected in cases:
+            with self.subTest(message=message):
+                self.assertEqual(_sanitize_error_detail(RuntimeError(message)), expected)
+
     async def test_weather_loop_backs_off_resets_and_logs_sanitized_warning(self):
         outcomes = [
             RuntimeError("bad\nreply\x1b[0m"),
+            False,
             RuntimeError(""),
-            None,
+            True,
+            False,
             RuntimeError("again"),
         ]
         calls = 0
@@ -559,8 +591,9 @@ class WeatherLoopBackoffTests(unittest.IsolatedAsyncioTestCase):
                 nonlocal calls
                 outcome = outcomes[calls]
                 calls += 1
-                if outcome is not None:
+                if isinstance(outcome, Exception):
                     raise outcome
+                return outcome
 
         async def fake_sleep(delay):
             sleeps.append(delay)
@@ -573,7 +606,7 @@ class WeatherLoopBackoffTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(asyncio.CancelledError):
                 await weather_loop(air, Path("/tmp/station"))
 
-        self.assertEqual(sleeps, [30.0, 60.0, 15.0, 30.0])
+        self.assertEqual(sleeps, [30.0, 15.0, 60.0, 15.0, 15.0, 30.0])
         self.assertEqual(len(captured.output), 3)
         self.assertIn("RuntimeError: bad reply [0m", captured.output[0])
         self.assertIn("retrying in 30s", captured.output[0])
@@ -603,3 +636,142 @@ class WeatherLoopBackoffTests(unittest.IsolatedAsyncioTestCase):
             await weather_loop(air, None)
         air.weather.refresh.assert_not_awaited()
         sleep.assert_not_awaited()
+
+    def _make_station(self, clock):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        home = Path(tmp.name)
+        for key, text in [("station.toml", CONFIG), ("weather.json", '{"version":1,"channels":["main"]}')]:
+            path = home / key
+            path.write_text(text)
+            os.chmod(path, 0o600)
+        db = RadioStore(home / "state")
+        self.addCleanup(db.close)
+        air = AirEngine(db, LiveConfig(home), None, clock=clock)
+        self.addAsyncCleanup(air.shutdown)
+        clips = []
+        for kind in ("bumper", "original"):
+            name = f"station-{kind}.mp3"
+            (db.audio_dir / name).write_bytes(b"ID3" + bytes(512))
+            clips.append(
+                StationClip(kind, "notice", name, 10, 2 if kind == "original" else None, Rotation(kind))
+            )
+        air.breaks = StationBreaks(db.audio_dir, clips)
+        return home, db, air
+
+    async def test_real_weather_desk_backoff_and_cooldown_skips(self):
+        elapsed = 0.0
+        base_now = AT + 600
+        home, db, air = self._make_station(clock=lambda: base_now + elapsed)
+
+        fetch_times = []
+        sleeps = []
+        refresh_results = []
+        attempts = 0
+
+        async def flaky_fetch():
+            nonlocal attempts
+            attempts += 1
+            fetch_times.append(elapsed)
+            if attempts <= 4:
+                raise RuntimeError(f"upstream down #{attempts}")
+            if attempts == 5:
+                return table()
+            raise RuntimeError("post-recovery failure")
+
+        def make_voice(voice, report, eligible):
+            name = f"weather-{report.observed}.mp3"
+            prefix = b"ID3" + bytes(512)
+            (db.audio_dir / name).write_bytes(prefix + b"country")
+            clip = StationClip(
+                "Weather",
+                report.national(),
+                name,
+                20,
+                None,
+                Rotation("weather", end=report.expires),
+            )
+            return ObservationAudio(
+                clip,
+                report.national(),
+                prefix,
+                {"108": (report.readings[108].local(), b"capital")},
+            )
+
+        orig_refresh = air.weather.refresh
+
+        async def wrapped_refresh(engine, data_home):
+            result = await orig_refresh(
+                engine,
+                data_home,
+                fetch=flaky_fetch,
+                render=AsyncMock(side_effect=make_voice),
+            )
+            refresh_results.append(result)
+            return result
+
+        async def fake_sleep(delay):
+            nonlocal elapsed
+            sleeps.append(delay)
+            elapsed += delay
+            if len(sleeps) == 7:
+                # Jump to next_check so the next failure verifies consecutive_failures reset.
+                elapsed = air.weather.next_check - base_now
+            elif len(sleeps) >= 8:
+                raise asyncio.CancelledError()
+
+        with (patch.object(air.weather, "refresh", side_effect=wrapped_refresh),
+              patch("weather_desk.asyncio.sleep", side_effect=fake_sleep),
+              self.assertLogs("radio.weather", level="WARNING") as captured):
+            with self.assertRaises(asyncio.CancelledError):
+                await weather_loop(air, home)
+
+        self.assertEqual(fetch_times, [0.0, 30.0, 90.0, 210.0, 450.0, 3000.0])
+        self.assertEqual(sleeps, [30.0, 60.0, 120.0, 240.0, 15.0, 15.0, 15.0, 30.0])
+        self.assertEqual(refresh_results, [True, False, False])
+        self.assertEqual(len(captured.output), 5)
+        for idx, want_delay in enumerate((30, 60, 120, 240)):
+            self.assertIn(f"retrying in {want_delay}s", captured.output[idx])
+            self.assertEqual(fetch_times[idx] + want_delay, fetch_times[idx + 1])
+        self.assertIn("post-recovery failure", captured.output[4])
+        self.assertIn("retrying in 30s", captured.output[4])
+
+    async def test_parse_failure_leaves_next_check_unbumped(self):
+        home, _, air = self._make_station(clock=lambda: AT + 600)
+        with self.assertRaises(ValueError):
+            await air.weather.refresh(air, home, fetch=AsyncMock(return_value=b"<html>bad</html>"))
+        self.assertEqual(air.weather.next_check, 0.0)
+
+    async def test_real_weather_desk_reconcile_permission_error_redacts_path_and_backs_off(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        home = Path(tmp.name)
+        station = home / "station.toml"
+        station.write_text(CONFIG)
+        os.chmod(station, 0o600)
+        db = RadioStore(home / "state")
+        self.addCleanup(db.close)
+        air = AirEngine(db, LiveConfig(home), None, clock=lambda: AT + 600)
+        self.addAsyncCleanup(air.shutdown)
+        sleeps = []
+
+        async def fake_sleep(delay):
+            sleeps.append(delay)
+            if len(sleeps) >= 2:
+                raise asyncio.CancelledError()
+
+        err = PermissionError(13, "Permission denied", "/private/masc/station/secret.toml")
+        with (patch("weather_desk.enabled_channels", side_effect=err),
+              patch("weather_desk.asyncio.sleep", side_effect=fake_sleep),
+              self.assertLogs("radio.weather", level="WARNING") as captured):
+            with self.assertRaises(asyncio.CancelledError):
+                await weather_loop(air, home)
+
+        self.assertEqual(sleeps, [30.0, 60.0])
+        self.assertEqual(len(captured.output), 2)
+        for line, want_delay in zip(captured.output, (30, 60)):
+            self.assertIn("PermissionError: EACCES", line)
+            self.assertIn(f"retrying in {want_delay}s", line)
+            self.assertNotIn("/private", line)
+            self.assertNotIn("secret.toml", line)
+            self.assertNotIn("Permission denied", line)

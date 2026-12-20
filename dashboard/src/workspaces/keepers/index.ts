@@ -290,14 +290,56 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   const [selectedGroup, setSelectedGroup] = useState<KeeperGroupFilter>(null)
   const [groupsRevision, setGroupsRevision] = useState(0)
   const [deletionsRevision, setDeletionsRevision] = useState(0)
+  const kpRootRef = useRef<HTMLDivElement>(null)
   const [rosterCollapsed, setRosterCollapsed] = useState<boolean>(() => readRosterCollapsed())
+  const rosterCollapsedRef = useRef(rosterCollapsed)
+  rosterCollapsedRef.current = rosterCollapsed
+  const pendingRosterFocusRef = useRef<'expand' | 'collapse' | null>(null)
   const toggleRosterCollapsed = useCallback(() => {
-    setRosterCollapsed((prev) => {
-      const next = !prev
-      writeRosterCollapsed(next)
-      return next
-    })
+    const next = !rosterCollapsedRef.current
+    const active = document.activeElement
+    const root = kpRootRef.current
+    if (next) {
+      pendingRosterFocusRef.current = (
+        active === document.body
+        || (active instanceof Node && (root?.querySelector('.kp-roster')?.contains(active) ?? false))
+      )
+        ? 'expand'
+        : null
+    } else {
+      pendingRosterFocusRef.current = (
+        active === document.body
+        || (active instanceof Element && active.closest('[data-testid="keeper-roster-expand-btn"]') !== null)
+      )
+        ? 'collapse'
+        : null
+    }
+    rosterCollapsedRef.current = next
+    writeRosterCollapsed(next)
+    setRosterCollapsed(next)
   }, [])
+  useLayoutEffect(() => {
+    const intent = pendingRosterFocusRef.current
+    if (intent === null) return
+    const root = kpRootRef.current
+    if (intent === 'expand') {
+      if (mobile) {
+        pendingRosterFocusRef.current = null
+        return
+      }
+      if (rosterCollapsed) {
+        pendingRosterFocusRef.current = null
+        const target = root?.querySelector<HTMLElement>('[data-testid="keeper-roster-expand-btn"]')
+          ?? root?.querySelector<HTMLElement>('.kp-stage')
+        target?.focus({ preventScroll: true })
+      }
+    } else if (!rosterCollapsed || mobile) {
+      pendingRosterFocusRef.current = null
+      const target = root?.querySelector<HTMLElement>('[data-testid="keeper-roster-collapse-btn"]')
+        ?? root?.querySelector<HTMLElement>('.kp-roster')
+      target?.focus({ preventScroll: true })
+    }
+  }, [rosterCollapsed, mobile])
   useEffect(() => {
     if (mobile || timelineOpen || !isOperatorScope) return
     const onKeyDown = (event: KeyboardEvent) => {
@@ -312,7 +354,6 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [mobile, timelineOpen, isOperatorScope, toggleRosterCollapsed])
-  const kpRootRef = useRef<HTMLDivElement>(null)
   // Reserve space for the header controls and editor. The splitter, its
   // keyboard steps and the grid must all start at the same visible width.
   const [rosterMax, setRosterMax] = useState(ROSTER_MAX)

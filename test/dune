@@ -3574,6 +3574,22 @@
  (modules test_tui_graphql_personal_keepers)
  (libraries masc_test_deps masc_tui_protocol yojson))
 
+(executable
+ (name emit_account_check_contract)
+ (modules emit_account_check_contract)
+ (libraries masc.runtime_verification_contract masc.runtime_toml_namespace yojson))
+
+(rule
+ (target account-check-contract.json)
+ (action (with-stdout-to %{target} (run %{exe:emit_account_check_contract.exe}))))
+
+; The browser consumes this data even when it is served without an OCaml build.
+(rule
+ (alias runtest)
+ (action
+  (diff %{workspace_root}/dashboard/src/workspaces/account/account-check-contract.json
+        account-check-contract.json)))
+
 (test
  (name test_runtime_verification_account)
  (modules test_runtime_verification_account)

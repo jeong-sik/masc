@@ -1,5 +1,7 @@
 let schema = "masc.runtime_verification.v1"
 
+let default_timeout_s = 120.
+
 type code =
   | Missing_credential
   | Invalid_credential

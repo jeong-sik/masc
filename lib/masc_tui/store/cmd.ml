@@ -1574,7 +1574,6 @@ let flatten cmds = List.rev (List.fold_left flatten_one [] cmds)
 
 let standard_timeout_sec = 12.0
 let heavy_timeout_sec = 30.0
-let provider_verify_timeout_sec = 125.0
 
 (* The route reads the file in the Keeper's sandbox, runs the server for one
    question and resolves the answer's paths there: by the server's default
@@ -1732,8 +1731,8 @@ type post_wait = Within of float | Until_answer
 let wait_for_post : post_request -> post_wait = function
   (* The server answers a personal Keeper turn when the client ends it. *)
   | Post_auth_keeper_turn _ -> Until_answer
+  | Post_setup_account_verify _ -> Within Wire_account.Verification.reply_timeout_s
   (* Standard tier: quick mutations *)
-  | Post_setup_account_verify _ -> Within provider_verify_timeout_sec
   | Post_ask_answer _
   | Post_tool_approval _
   | Post_gate_resolution _

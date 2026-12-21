@@ -227,7 +227,7 @@ let invite_page ?return_to ?(cookie_transport = Authz_browser_request.Https_secu
 let connect_path = "/api/v1/setup/accounts/login"
 let connect_prefix = connect_path ^ "/"
 let provider_accounts_path = "/api/v1/auth/provider-accounts"
-let verify_path = "/api/v1/setup/accounts/verify"
+let verify_path = Runtime_verification_account.path
 
 (* The session routes answer one of three things: a session (200), no
    session (401), and anything else, which leaves that unknown. The page shows

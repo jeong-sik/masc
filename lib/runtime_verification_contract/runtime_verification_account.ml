@@ -17,6 +17,12 @@ type t =
   ; outcome : outcome
   }
 
+let path = "/api/v1/setup/accounts/verify"
+
+(* Retain the dashboard's allowance for setup and teardown. A transport
+   timeout leaves the outcome unknown. It is never a provider verdict. *)
+let reply_timeout_s = Contract.default_timeout_s +. 30.
+
 let recorded_name = function Made -> "made" | Existing -> "existing"
 
 let recorded_json ~runtime_id record =

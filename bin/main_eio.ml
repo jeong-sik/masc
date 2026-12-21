@@ -1764,7 +1764,7 @@ let runtime_wizard_catalog_cmd =
    account access of the workspace refused the probe). *)
 let runtime_probe_subscription_timeout_s = 20.0
 
-let runtime_verification_timeout_s = 120.0
+let runtime_verification_timeout_s = Runtime_verification_contract.default_timeout_s
 
 (* A host tool starts a client on an account only as the
    single user of a base path never set up for accounts (plan D2-2, D2-3).

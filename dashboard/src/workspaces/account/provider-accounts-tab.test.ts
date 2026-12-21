@@ -602,6 +602,7 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
         runtime: null,
       },
       { ok: true },
+      verifiedBody('pa-codex-02.gpt-5-codex'),
       verifiedBody('pa-codex-01.gpt-5-codex'),
     ]
 
@@ -664,6 +665,16 @@ describe('Account → 제공자 계정 (ProviderAccountsTab)', () => {
     })
     expect(shellToasts.value.some((t) => t.tone === 'success')).toBe(false)
     expect(shellToasts.value.at(-1)?.tone).toBe('error')
+
+    // A real receipt for another account must not clear this error.
+    const lastToast = shellToasts.value.at(-1)
+    await clickVerify()
+    await vi.waitFor(() => {
+      expect(shellToasts.value.at(-1)).not.toBe(lastToast)
+      expect(shellToasts.value.at(-1)?.tone).toBe('error')
+    })
+    expect(shellToasts.value.some((t) => t.tone === 'success')).toBe(false)
+    expect(container.querySelector('[role="alert"]')).not.toBeNull()
 
     // 4. HTTP 200 with verification.status === "verified" + runtime -> clears error banner and emits green success toast
     await clickVerify()

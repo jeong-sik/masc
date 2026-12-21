@@ -558,7 +558,82 @@ let wake_flag_round_trip_cursor_stability_and_visibility () = with_workspace (fu
   check bool "boolean on string TOML field fails closed" true
     (Result.is_error (operator_call config (`Assoc ["operation", `String "inspect"]))))
 
+let save_prunes_removed_and_orphan_cursors_preserving_active_and_hidden () = with_workspace (fun config ->
+  let other = match subscription with
+    | `Assoc fields ->
+      `Assoc (("keeper_name", `String "other") :: List.remove_assoc "keeper_name" fields)
+    | _ -> fail "expected subscription object" in
+  ignore (operator_call config (`Assoc ["operation", `String "save";
+    "subscriptions", `List [subscription; other]]) |> ok);
+  let retained = store config in
+  producer retained "instance-1" 2;
+  append retained "instance-1" 1;
+  append retained "instance-1" 2;
+  let researcher_first = call config "researcher" (args "read") |> ok in
+  ignore (ack config (receipt researcher_first) |> ok);
+  let other_first = call config "other" (args "read") |> ok in
+  ignore (call config "other"
+    (`Assoc (("operation", `String "acknowledge") :: ("receipt", receipt other_first) :: selection))
+    |> ok);
+  let sub_dir = Filename.concat (Store.root retained) "subscriptions" in
+  let researcher_cursor =
+    Filename.concat sub_dir (S.key (S.decode subscription |> ok) ^ ".json") in
+  let other_cursor =
+    Filename.concat sub_dir (S.key (S.decode other |> ok) ^ ".json") in
+  let orphan_cursor = Filename.concat sub_dir (String.make 64 'f' ^ ".json") in
+  let notes_file = Filename.concat sub_dir "notes.txt" in
+  Fs_compat.save_file_atomic_strict orphan_cursor "{}" |> ok;
+  Fs_compat.save_file_atomic_strict notes_file "keep me" |> ok;
+  check bool "researcher cursor differs from orphan" false (String.equal researcher_cursor orphan_cursor);
+  check bool "other cursor differs from orphan" false (String.equal other_cursor orphan_cursor);
+  check bool "researcher cursor exists" true (Sys.file_exists researcher_cursor);
+  check bool "other cursor exists" true (Sys.file_exists other_cursor);
+  check bool "orphan cursor exists" true (Sys.file_exists orphan_cursor);
+  check bool "non-cursor file exists" true (Sys.file_exists notes_file);
+  let researcher_rev =
+    call config "researcher" (`Assoc ["operation", `String "inspect"])
+    |> ok |> member "source_revision" in
+  ignore (call config "researcher" (`Assoc [
+    "operation", `String "save";
+    "expected_source_revision", researcher_rev;
+    "subscriptions", `List []]) |> ok);
+  check bool "removed researcher cursor is unlinked" false (Sys.file_exists researcher_cursor);
+  check bool "orphan cursor is unlinked" false (Sys.file_exists orphan_cursor);
+  check bool "hidden other cursor is preserved" true (Sys.file_exists other_cursor);
+  check bool "non-cursor file is preserved" true (Sys.file_exists notes_file);
+  let other_cursor_bytes = Fs_compat.load_file other_cursor in
+  let other_rev_1 =
+    call config "other" (`Assoc ["operation", `String "inspect"])
+    |> ok |> member "source_revision" in
+  let other_on = call config "other" (`Assoc [
+    "operation", `String "save";
+    "expected_source_revision", other_rev_1;
+    "subscriptions", `List [with_wake true other]]) |> ok in
+  check bool "toggling wake true keeps other cursor" true (Sys.file_exists other_cursor);
+  check string "toggling wake true preserves cursor bytes" other_cursor_bytes (Fs_compat.load_file other_cursor);
+  let other_rev_2 = member "source_revision" other_on in
+  ignore (call config "other" (`Assoc [
+    "operation", `String "save";
+    "expected_source_revision", other_rev_2;
+    "subscriptions", `List [with_wake false other]]) |> ok);
+  check bool "toggling wake false keeps other cursor" true (Sys.file_exists other_cursor);
+  check string "toggling wake false preserves cursor bytes" other_cursor_bytes (Fs_compat.load_file other_cursor);
+  let other_second = call config "other" (args "read") |> ok in
+  check int "toggling wake preserves acknowledged sequence for other" 2
+    (receipt other_second |> member "sequence" |> Yojson.Safe.Util.to_int);
+  let op_rev =
+    operator_call config (`Assoc ["operation", `String "inspect"])
+    |> ok |> member "source_revision" in
+  ignore (operator_call config (`Assoc [
+    "operation", `String "save";
+    "expected_source_revision", op_rev;
+    "subscriptions", `List []]) |> ok);
+  check bool "operator save empty unlinks other cursor" false (Sys.file_exists other_cursor);
+  check bool "operator save empty still preserves non-cursor file" true (Sys.file_exists notes_file))
+
 let () = run "Lane subscription use" ["operator scenarios",[
+  test_case "save prunes removed and orphan cursors preserving active and hidden rows" `Quick
+    save_prunes_removed_and_orphan_cursors_preserving_active_and_hidden;
   test_case "wake flag round-trips, preserves cursors, and enforces read visibility" `Quick
     wake_flag_round_trip_cursor_stability_and_visibility;
   test_case "shared turn inputs retain source authority and original preparation ownership" `Quick

@@ -242,7 +242,11 @@ let complete_prepared_sync
          match transport with
          | Some t ->
            let run_transport () =
-             t.invoke_sync { request with admitted_http_body = admitted_body }
+             t.invoke_sync
+               { request with
+                 admitted_http_body = admitted_body
+               ; observe_http_status = Some m.on_http_status
+               }
            in
            (match body_deadline with
             | Http_client.Unbounded ->
@@ -344,25 +348,6 @@ let complete_prepared_sync
        in
        let { Llm_transport.response = result; latency_ms } =
          transport_outcome.Completion_outcome.result in
-       (* HTTP-backed transports bypass complete_http, so emit the status
-         here using the transport result. Non-HTTP CLI transports must
-         stay silent because they never observed an HTTP status code. *)
-       if Option.is_some transport && not (requires_non_http_transport config.kind)
-       then (
-         match result with
-         | Ok _ ->
-           m.on_http_status
-             ~provider
-             ~model_id
-             ~status:200
-         | Error (Http_client.HttpError { code; _ }) ->
-           m.on_http_status
-             ~provider
-             ~model_id
-             ~status:code
-         | Error (Http_client.NetworkError _ | Http_client.Connect_failed _) | Error (Http_client.TimeoutError _)
-         | Error (Http_client.AcceptRejected _) | Error (Http_client.ProviderTerminal _)
-         | Error (Http_client.ProviderFailure _) -> ());
        let result = ensure_nonempty_completion result in
        Completion_outcome.map_result (fun _ ->
        match result with
@@ -885,6 +870,7 @@ let make_http_transport
             ?clock
             ?body_timeout_s
             ?connection_cache
+            ?on_http_status:req.observe_http_status
             ?capture_id:req.capture_id
             ?request_wire_observer:req.request_wire_observer
             ?admitted_body:(Llm_transport.admitted_http_body_of_request req)

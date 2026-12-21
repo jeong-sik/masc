@@ -320,7 +320,7 @@ let test_complete_transport_bypasses_cache_with_metrics_and_trace_headers () =
   check int "no cache hit" 0 probe.cache_hits;
   check int "request start twice" 2 probe.starts;
   check int "request end twice" 2 probe.ends;
-  check (list int) "status 200" [ 200; 200 ] (List.rev probe.statuses);
+  check (list int) "custom result has no observed HTTP status" [] (List.rev probe.statuses);
   check (list (pair int int)) "usage" [ 11, 7; 11, 7 ] (List.rev probe.token_usage);
   check (list int) "tool calls" [ 1; 1 ] (List.rev probe.tool_calls)
 ;;
@@ -637,7 +637,7 @@ let test_complete_transport_failure_is_one_shot () =
    | Error err -> failf "unexpected typed error: %s" (string_of_http_error err)
    | Ok _ -> fail "expected provider failure");
   check int "one provider attempt" 1 !attempts;
-  check (list int) "status" [ 500 ] (List.rev probe.statuses);
+  check (list int) "typed failure has no observed HTTP status" [] (List.rev probe.statuses);
   check (list string) "error" [ "HTTP 500" ] (List.rev probe.errors)
 ;;
 

@@ -1748,94 +1748,65 @@ let test_complete_stream_http_error_metrics_uses_fallback () =
   | Exit -> ()
 ;;
 
-let test_complete_transport_http_metrics_ok () =
+let test_sync_observed_status ~injected () =
   Eio_main.run
   @@ fun env ->
   try
     Eio.Switch.run
     @@ fun sw ->
-    let config = make_openai_config "http://unused.test" in
-    let status_calls = ref [] in
-    let metrics : Metrics.t =
-      { Metrics.noop with
-        on_http_status =
-          (fun ~provider ~model_id ~status ->
-            status_calls := (provider, model_id, status) :: !status_calls)
-      }
+    let run status body expected_code succeeds =
+      let url = start_mock_server ~sw ~net:env#net ~status body in
+      let config = make_config url in
+      let transport =
+        if injected then Some (Complete.make_http_transport ~sw ~net:env#net ()) else None
+      in
+      let calls = ref [] in
+      let metrics : Metrics.t =
+        { Metrics.noop with
+          on_http_status = (fun ~provider ~model_id ~status ->
+            calls := (provider, model_id, status) :: !calls)
+        }
+      in
+      let outcome = Complete.complete ~sw ~net:env#net ?transport ~config ~messages ~metrics () in
+      check bool "provider result" succeeds (Result.is_ok outcome.result);
+      check
+        (list (triple string string int))
+        "one observed response, including parse failure"
+        [ "anthropic", config.model_id, expected_code ]
+        !calls
     in
-    let transport = make_transport (Ok (mock_transport_response "transport ok")) in
-    match (Complete.complete ~sw ~net:env#net ~transport ~config ~messages ~metrics ()).Llm_provider.Completion_outcome.result with
-    | Ok _ ->
-      (match !status_calls with
-       | [ ("openai_compat", "gpt-4", 200) ] -> Eio.Switch.fail sw Exit
-       | [ (_, _, code) ] -> fail (Printf.sprintf "expected 200, got %d" code)
-       | _ -> fail "expected exactly one transport status call")
-    | Error _ -> fail "expected Ok"
+    run `Created (anthropic_response "created") 201 true;
+    run `OK "{" 200 false;
+    run `Too_many_requests "busy" 429 false;
+    Eio.Switch.fail sw Exit
   with
   | Exit -> ()
 ;;
 
-let test_complete_transport_http_metrics_error () =
+let test_custom_transport_explicit_status () =
   Eio_main.run
   @@ fun env ->
-  try
-    Eio.Switch.run
-    @@ fun sw ->
-    let config = make_openai_config "http://unused.test" in
-    let status_calls = ref [] in
-    let metrics : Metrics.t =
-      { Metrics.noop with
-        on_http_status =
-          (fun ~provider ~model_id ~status ->
-            status_calls := (provider, model_id, status) :: !status_calls)
-      }
-    in
-    let transport =
-      make_transport
-        (Error
-           (Http_client.HttpError
-              { code = 429; body = Http_client.Received "rate limited"; retry_after_header = None }))
-    in
-    match (Complete.complete ~sw ~net:env#net ~transport ~config ~messages ~metrics ()).Llm_provider.Completion_outcome.result with
-    | Ok _ -> fail "expected Error"
-    | Error (Http_client.HttpError { code; _ }) ->
-      check int "status 429" 429 code;
-      (match !status_calls with
-       | [ ("openai_compat", "gpt-4", 429) ] -> Eio.Switch.fail sw Exit
-       | [ (_, _, seen) ] -> fail (Printf.sprintf "expected 429, got %d" seen)
-       | _ -> fail "expected exactly one transport status call")
-    | Error _ -> fail "expected HttpError"
-  with
-  | Exit -> ()
-;;
-
-let test_complete_transport_mock_emits_status () =
-  Eio_main.run
-  @@ fun env ->
-  try
-    Eio.Switch.run
-    @@ fun sw ->
-    let config =
-      Provider_config.make
-        ~kind:Provider_config.Anthropic
-        ~model_id:"codex-mini"
-        ~base_url:""
-        ()
-    in
-    let hits = ref 0 in
-    let metrics : Metrics.t =
-      { Metrics.noop with
-        on_http_status = (fun ~provider:_ ~model_id:_ ~status:_ -> incr hits)
-      }
-    in
-    let transport = make_transport (Ok (mock_transport_response "cli ok")) in
-    match (Complete.complete ~sw ~net:env#net ~transport ~config ~messages ~metrics ()).Llm_provider.Completion_outcome.result with
-    | Ok _ ->
-      check int "mock transport emits status" 1 !hits;
-      Eio.Switch.fail sw Exit
-    | Error _ -> fail "expected Ok"
-  with
-  | Exit -> ()
+  Eio.Switch.run
+  @@ fun sw ->
+  let config = make_openai_config "http://unused.test" in
+  let statuses = ref [] in
+  let metrics : Metrics.t =
+    { Metrics.noop with
+      on_http_status = (fun ~provider:_ ~model_id:_ ~status -> statuses := status :: !statuses)
+    }
+  in
+  let transport = make_transport (Ok (mock_transport_response "custom")) in
+  let transport : Llm_transport.t =
+    { transport with invoke_sync = (fun request ->
+        Option.iter
+          (fun emit -> emit ~provider:"openai_compat" ~model_id:config.model_id ~status:202)
+          request.observe_http_status;
+        transport.invoke_sync request)
+    }
+  in
+  let outcome = Complete.complete ~sw ~net:env#net ~transport ~config ~messages ~metrics () in
+  check bool "custom completion succeeds" true (Result.is_ok outcome.result);
+  check (list int) "only reported status" [ 202 ] !statuses
 ;;
 
 (* ── Global metrics registry ──────────────────────────── *)
@@ -6962,15 +6933,9 @@ let () =
             "injected HTTP transport preserves streaming status"
             `Quick
             test_complete_injected_http_transport_preserves_stream_status_metrics
-        ; test_case "transport http ok" `Quick test_complete_transport_http_metrics_ok
-        ; test_case
-            "transport http error"
-            `Quick
-            test_complete_transport_http_metrics_error
-        ; test_case
-            "transport mock emits status"
-            `Quick
-            test_complete_transport_mock_emits_status
+        ; test_case "direct sync status" `Quick (test_sync_observed_status ~injected:false)
+        ; test_case "injected sync status" `Quick (test_sync_observed_status ~injected:true)
+        ; test_case "custom sync status" `Quick test_custom_transport_explicit_status
         ; test_case "global metric callbacks" `Quick test_metrics_global_callbacks
         ; test_case
             "global used when no per-call metrics"

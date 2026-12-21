@@ -329,9 +329,11 @@ let is_http_url url =
 type dropped_http_url_reason =
   | Missing_scheme
   | Unsupported_scheme of string
+  | Invalid_authority
 
 let dropped_http_url_reason_to_string = function
   | Missing_scheme -> "missing_scheme"
+  | Invalid_authority -> "invalid_authority"
   | Unsupported_scheme scheme -> "unsupported_scheme:" ^ scheme
 ;;
 
@@ -341,8 +343,12 @@ let redacted_http_url_opt ?on_drop url =
     Option.iter (fun f -> f reason) on_drop;
     None
   in
-  match Uri.scheme (Uri.of_string url) with
-  | Some "http" | Some "https" -> Some url
+  let parsed = Uri.of_string url in
+  match Uri.scheme parsed with
+  | Some ("http" | "https") ->
+    (match Uri.host parsed, Uri.userinfo parsed with
+     | Some host, None when String.trim host <> "" -> Some url
+     | (Some _ | None), (Some _ | None) -> drop Invalid_authority)
   | Some scheme -> drop (Unsupported_scheme scheme)
   | None -> drop Missing_scheme
 ;;

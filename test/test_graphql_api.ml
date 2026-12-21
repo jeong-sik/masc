@@ -1099,6 +1099,7 @@ let test_pre_execution_validation_and_mutation_gate () =
   (* POST JSON body with non-object variables is rejected with Bad_request. *)
   let bad_vars =
     Graphql_api.handle_request ~config ~caller:(Masc_test_deps.operator_caller ())
+      ~find_document:(fun id -> Alcotest.failf "this request names no document id: %s" id)
       {|{"query":"{ __typename }","variables":[1,2,3]}|}
   in
   Alcotest.(check bool)

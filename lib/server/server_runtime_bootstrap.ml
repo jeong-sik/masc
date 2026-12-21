@@ -2505,6 +2505,7 @@ let run ~sw ~runtime_sw ~env ~address ~port ~judged ?input_base_path ?on_ready
   Otel_config.load ();
   load_graphql_hive_settings ~base_path:runtime_base_path;
   Web_dashboard.log_bundle_freshness_warning ();
+  Dashboard_graphql_documents.log_startup ();
   let engine_state : Mcp_server.server_state option Atomic.t = Atomic.make None in
   let request_authority =
     let bind_host = Ipaddr.to_string address in

@@ -6855,6 +6855,169 @@ let test_gemini_explicit_cache_timeout_budget_deduction () =
   Gemini_context_cache.clear_for_tests ()
 ;;
 
+let exercise_token_usage ?reasoning ?compatibility ?cache ?reported_cache stream label config_of body expected =
+    Eio_main.run (fun env ->
+      try Eio.Switch.run (fun sw ->
+        let url = start_mock_server ~sw ~net:env#net body in
+        let config = config_of url in
+        let reports = ref [] in
+        let metrics =
+          { Metrics.noop with on_token_usage =
+              (fun ~provider:_ ~model_id:_ ~input_tokens ~output_tokens ->
+                reports := (input_tokens, output_tokens) :: !reports) }
+        in
+        let outcome =
+          if stream then
+            Complete.complete_stream ~sw ~net:env#net ~config ~messages ~metrics
+              ~on_event:ignore ()
+          else Complete.complete ~sw ~net:env#net ~config ~messages ~metrics ()
+        in
+        (match outcome.Completion_outcome.result with
+         | Error _ -> failf "%s failed to complete" label
+         | Ok response ->
+           check (list (pair (option int) (option int))) label expected !reports;
+           check (option int) (label ^ " reasoning") reasoning
+             (Option.bind response.telemetry (fun t -> t.reasoning_tokens));
+           check (option (pair int int)) (label ^ " provider total agrees") None
+             (Option.bind response.telemetry (fun t -> t.total_token_mismatch));
+           Option.iter (fun n ->
+             check (option int) (label ^ " observed cache") (Some n)
+               (Types.reported_cache_read_input_tokens response)) reported_cache;
+           Option.iter (fun expected_usage ->
+             check (option (pair int int)) (label ^ " compatibility usage") expected_usage
+               (Option.map (fun (u : Types.api_usage) -> u.input_tokens, u.output_tokens)
+                  response.usage)) compatibility;
+           Option.iter (fun n ->
+             check (option int) (label ^ " cached input") (Some n)
+               (Option.map (fun (u : Types.api_usage) -> u.cache_read_input_tokens)
+                  response.usage)) cache);
+        Eio.Switch.fail sw Exit)
+      with Exit -> ())
+;;
+
+let test_split_gemini_usage () =
+  let body =
+    {|data: {"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]}}],"usageMetadata":{"promptTokenCount":5,"cachedContentTokenCount":2,"toolUsePromptTokenCount":2,"thoughtsTokenCount":3}}
+
+data: {"candidates":[{"content":{"role":"model","parts":[{"text":"."}]},"finishReason":"STOP"}],"usageMetadata":{"candidatesTokenCount":4,"totalTokenCount":14}}
+
+|}
+  in
+  exercise_token_usage ~reasoning:3 ~cache:2 ~compatibility:(Some (7, 7))
+    true "Gemini sparse terminal" gemini_observation_config body [ Some 7, Some 7 ]
+;;
+
+let test_replaced_ollama_usage () =
+  let run ?reported_cache label fields compatibility expected =
+    let body =
+      {|{"model":"qwen3:8b","done":false,"message":{"role":"assistant","content":"ok"},"prompt_eval_count":5,"eval_count":2,"prompt_eval_cached_count":2}
+{"model":"qwen3:8b","done":true,"done_reason":"stop","message":{"role":"assistant","content":"."},|}
+      ^ fields ^ "}\n"
+    in
+    exercise_token_usage ?reported_cache ~compatibility true label
+      (fun base_url -> Provider_config.make ~kind:Provider_config.Ollama ~model_id:"qwen3:8b" ~base_url ())
+      body expected
+  in
+  run "explicit terminal zero" {|"prompt_eval_count":0,"eval_count":0|} None
+    [ Some 0, Some 0 ];
+  run ~reported_cache:2 "a timing is not a token reading" {|"eval_duration":20000000|} (Some (5, 2))
+    [ Some 5, Some 2 ];
+  run ~reported_cache:8 "a cache reading does not report the output"
+    {|"timings":{"cache_n":8}|} (Some (8, 0)) [];
+  run "a zero cache reading also replaces earlier counters"
+    {|"timings":{"cache_n":0}|} None [];
+  run ~reported_cache:8 "only the explicit output is measured"
+    {|"timings":{"cache_n":8},"eval_count":0|} (Some (8, 0)) [ None, Some 0 ]
+;;
+
+let test_split_responses_usage () =
+  let body =
+    {|event: response.created
+data: {"type":"response.created","response":{"id":"resp-prelude-1","model":"gpt-5.5","status":"in_progress","usage":{"input_tokens":7}}}
+
+|} ^ responses_sse_frame_text_delta "ok" ^
+    {|event: response.completed
+data: {"type":"response.completed","response":{"id":"resp-prelude-1","model":"gpt-5.5","status":"completed","output":[{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"output_tokens":3}}}
+
+|}
+  in
+  exercise_token_usage ~compatibility:(Some (7, 3)) true "Responses sparse terminal"
+    (make_config ~kind:Provider_config.OpenAI_compat ~request_path:"/v1/responses")
+    body [ Some 7, Some 3 ]
+;;
+
+let test_reported_token_directions stream () =
+  let exercise = exercise_token_usage stream in
+  let chat usage =
+    if stream then
+      {|data: {"id":"c","model":"wire","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}
+
+data: {"id":"c","model":"wire","choices":[],"usage":|} ^ usage ^ "}\n\ndata: [DONE]\n\n"
+    else
+      {|{"id":"c","model":"wire","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":|}
+      ^ usage ^ "}"
+  in
+  List.iter (fun (label, fields, expected) ->
+    exercise label make_openai_config (chat fields) expected)
+    [ "partial", {|{"completion_tokens":4}|}, [ None, Some 4 ]
+    ; "cost only", {|{"cost":0.2}|}, []
+    ; "both zero", {|{"input_tokens":0,"output_tokens":0}|}, [ Some 0, Some 0 ]
+    ; "equal aliases", {|{"prompt_tokens":1,"input_tokens":1}|}, [ Some 1, None ]
+    ; "disagreeing aliases", {|{"prompt_tokens":1,"input_tokens":8,"output_tokens":0}|}, [ None, Some 0 ]
+    ; "repeated key", {|{"input_tokens":1,"input_tokens":1,"output_tokens":9}|}, [ None, Some 9 ]
+    ; "negative", {|{"prompt_tokens":-1,"completion_tokens":0,"completion_tokens_details":{"reasoning_tokens":-1}}|}, [ None, Some 0 ]
+    ];
+  exercise "GLM" glm_config (chat {|{"prompt_tokens":0}|}) [ Some 0, None ];
+  let response =
+    {|{"id":"resp-prelude-1","model":"gpt-5.5","status":"completed","output":[{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":5,"output_tokens_details":{"reasoning_tokens":-1}}}|}
+  in
+  let responses = if stream then
+      responses_sse_frame_created ^ responses_sse_frame_text_delta "ok"
+      ^ "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":" ^ response ^ "}\n\n"
+    else response in
+  exercise "Responses"
+    (make_config ~kind:Provider_config.OpenAI_compat ~request_path:"/v1/responses")
+    responses [ Some 5, None ];
+  let ollama = Provider_config.make ~kind:Provider_config.Ollama ~model_id:"qwen3:8b" in
+  let done_chunk fields =
+    {|{"model":"qwen3:8b","done":true,"done_reason":"stop","message":{"role":"assistant","content":"ok"},|}
+    ^ fields ^ "}\n" in
+  let local label fields expected =
+    exercise label (fun base_url -> ollama ~base_url ()) (done_chunk fields) expected in
+  local "Ollama zero" {|"prompt_eval_count":0,"eval_count":0|} [ Some 0, Some 0 ];
+  local "Ollama partial" {|"eval_count":0|} [ None, Some 0 ];
+  local "Ollama cache" {|"prompt_eval_count":5,"timings":{"cache_n":8}|} [ Some 13, None ];
+  let gemini =
+    {|{"candidates":[{"content":{"role":"model","parts":[{"text":"ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":5,"toolUsePromptTokenCount":2}}|}
+  in
+  exercise "Gemini" gemini_observation_config (if stream then "data: " ^ gemini ^ "\n\n" else gemini)
+    [ Some 7, None ];
+  if stream then (
+    exercise "Anthropic" (fun url -> make_config url) (anthropic_sse_response "ok")
+      [ Some 10, Some 5 ];
+    exercise "Anthropic missing start output" (fun url -> make_config url)
+      {|event: message_start
+data: {"type":"message_start","message":{"id":"id","model":"m","usage":{"input_tokens":3,"cache_read_input_tokens":2}}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":"ok"}}
+
+event: content_block_stop
+data: {"type":"content_block_stop","index":0}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+|} [ Some 5, None ])
+  else
+    exercise "Anthropic" (fun url -> make_config url)
+      {|{"id":"id","model":"m","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":-1,"cache_read_input_tokens":2}}|}
+      [ Some 5, None ]
+;;
+
 let test_ollama_kv_cache_telemetry_sync_and_stream () =
   let cases =
     [ "native prefix hit", 11, ["prompt_eval_cached_count", `Int 8], 11, Some 8, 3
@@ -7252,6 +7415,11 @@ let () =
         ; test_case "backwards gaps" `Quick (test_stream_clock_discontinuity `Backwards)
         ; test_case "gap recovery" `Quick (test_stream_clock_discontinuity `Recovery)
         ; test_case "first token with no clock" `Quick (test_stream_clock_discontinuity `Missing_first)
+        ; test_case "split Gemini token counters" `Quick test_split_gemini_usage
+        ; test_case "Ollama terminal zero" `Quick test_replaced_ollama_usage
+        ; test_case "Responses created usage" `Quick test_split_responses_usage
+        ; test_case "reported token directions" `Quick (test_reported_token_directions false)
+        ; test_case "reported streaming token directions" `Quick (test_reported_token_directions true)
         ; test_case "direct streaming metrics" `Quick (test_complete_stream_metrics `Direct)
         ; test_case "injected streaming metrics" `Quick (test_complete_stream_metrics `Injected)
         ; test_case "forwarded streaming metrics" `Quick (test_complete_stream_metrics `Forwarded)

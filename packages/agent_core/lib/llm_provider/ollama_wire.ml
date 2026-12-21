@@ -222,7 +222,7 @@ let ollama_line_shape json =
     Ollama_malformed_fields "ollama_ndjson_error_field_type"
 ;;
 
-let parse_ollama_ndjson_chunk data_str : ollama_ndjson_parse_result =
+let parse_ollama_ndjson_chunk ?on_usage data_str : ollama_ndjson_parse_result =
   let open Yojson.Safe.Util in
   try
     let json = Json_util.from_string_bounded_exn data_str in
@@ -275,6 +275,13 @@ let parse_ollama_ndjson_chunk data_str : ollama_ndjson_parse_result =
         | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> []
       in
       let oll_usage, oll_timings = response_measurements json in
+      (* A zero reading has no compatibility usage. The presence of the
+         wire counters distinguishes it from a timing-only frame. *)
+      (match on_usage, oll_usage, oll_timings with
+       | None, _, _
+       | Some _, None, (None | Some { prompt_n = None; predicted_n = None; cache_n = None; _ }) -> ()
+       | Some observe, usage, timings ->
+         observe json ~usage ~cache_read:(Option.bind timings (fun t -> t.cache_n)));
       Ollama_chunk
         { oll_model
         ; oll_delta_content

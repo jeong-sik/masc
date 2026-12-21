@@ -539,7 +539,7 @@ let responses_capture_terminal_outputs state emit response =
        |> List.map snd))
 ;;
 
-let responses_sse_to_events ?on_terminal (state : openai_stream_state) event_type data_str
+let responses_sse_to_events ?on_usage_json ?on_terminal (state : openai_stream_state) event_type data_str
   : sse_event list * Telemetry_event.t option
   =
   (* The Responses API delivers its terminal status via a [response.completed]
@@ -562,6 +562,7 @@ let responses_sse_to_events ?on_terminal (state : openai_stream_state) event_typ
       let emit evt = events := evt :: !events in
       let parse_failed reason = emit (SSEParseFailed { raw = data_str; reason }) in
       let emit_terminal response =
+        Option.iter (fun observe -> observe response) on_usage_json;
         emit
           (MessageDelta
              { stop_reason =
@@ -600,6 +601,7 @@ let responses_sse_to_events ?on_terminal (state : openai_stream_state) event_typ
           | Ok id ->
             state.responses_response_id <- id;
             let response = json |> member "response" in
+            Option.iter (fun observe -> observe response) on_usage_json;
             emit (MessageStart { id = Option.value ~default:"" id
               ; model = Cli_common_json.member_str "model" response
               ; usage = responses_usage_of_response response }))

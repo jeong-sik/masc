@@ -1163,6 +1163,61 @@ let test_retained_observation_commits_through_production_hook () =
         (row |> member "planned_index" |> to_int))
 ;;
 
+let test_after_turn_uses_only_observed_details () =
+  with_temp_base_path @@ fun base_path ->
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Time_compat.set_clock (Eio.Stdenv.clock env);
+  let module Key = Otel_genai.Attr_key in
+  let check_turn turn reasoning_tokens expected =
+    let hooks = Masc.Keeper_hooks_agent_core.make_hooks
+        ~config:(Masc.Workspace.default_config base_path)
+        ~meta_ref:(ref (make_meta "usage-keeper"))
+        ~turn_ctx_cell:(Masc.Keeper_tool_call_log.create_turn_ctx_cell ())
+        ~trace_id:"usage-trace" ~keeper_turn_id:turn () in
+    let after_turn = match hooks.Agent_core.Hooks.after_turn with
+      | Some hook -> hook | None -> fail "after_turn hook missing" in
+    let telemetry =
+      { Agent_core.Types.default_inference_telemetry with
+        ttfrc_ms = Some 10.; reasoning_tokens
+      ; reported_model = Some (Provider_reported_model "wire-model") }
+    in
+    let response : Agent_core.Types.api_response =
+      { id = "resp-usage"; model = "wire-model"; unreadable_tool_uses = []
+      ; stop_reason = Agent_core.Types.EndTurn
+      ; content = [ Llm_provider.Types.Text "done" ]; usage = None
+      ; telemetry = Some telemetry } in
+    let span = ref [] and events = ref [] in
+    Otel_spans.with_test_event_emitter ~enabled:true
+      ~emit_attrs:(fun ~attrs -> span := attrs @ !span)
+      ~emit_event:(fun ~name ~attrs ->
+        if String.equal name Otel_genai.Event_name.client_inference_operation_details
+        then events := attrs :: !events)
+      (fun () ->
+        ignore (after_turn (Agent_core.Hooks.AfterTurn { turn; response; tool_source_map = None })));
+    let verify attrs =
+      check bool "response identity is not projected at the Keeper boundary" false
+        (List.mem_assoc Key.gen_ai_response_model attrs);
+      check bool "a timing alone does not establish request mode" false
+        (List.mem_assoc Key.gen_ai_request_stream attrs);
+      check bool "neutral model label" true
+        (List.assoc_opt Key.gen_ai_request_model attrs
+         = Some (`String Keeper_hooks_agent_core_types.runtime_lane_label));
+      check (option int) "reported reasoning token count" expected
+        (match List.assoc_opt Key.gen_ai_usage_reasoning_output_tokens attrs with
+         | None -> None | Some (`Int n) -> Some n | Some _ -> fail "non-integer token count")
+    in
+    verify !span;
+    match !events with
+    | [ attrs ] -> verify attrs
+    | _ -> fail "expected one inference details event"
+  in
+  check_turn 1 None None;
+  check_turn 2 (Some 0) (Some 0);
+  check_turn 3 (Some (-1)) None;
+  check_turn 4 (Some 7) (Some 7)
+;;
+
 (* The TUI files a turn's frames under the keeper turn its observation
    names. The hooks already hold that id, so the observation carries it and
    no consumer recomputes it from [total_turns]. *)
@@ -2550,6 +2605,8 @@ let () =
     ; ( "turn observation"
       , [ test_case "the turn observation names its keeper turn" `Quick
             test_the_turn_observation_names_its_keeper_turn
+        ; test_case "after turn uses only measured usage details" `Quick
+            test_after_turn_uses_only_observed_details
         ; test_case "a restored turn seals a fresh collector" `Quick
             test_a_restored_turn_seals_a_fresh_collector
         ; test_case "the completion hook rows by attempt" `Quick

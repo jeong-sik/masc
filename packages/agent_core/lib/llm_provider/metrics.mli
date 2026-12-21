@@ -60,9 +60,15 @@ type t =
     (** Fired when a request is retried due to a retryable error.
       @since 0.185.0 *)
   ; on_token_usage :
-      provider:string -> model_id:string -> input_tokens:int -> output_tokens:int -> unit
-    (** Fired when a response carries usage tokens.
-      @since 0.185.0 *)
+      provider:string
+      -> model_id:string
+      -> input_tokens:int option
+      -> output_tokens:int option
+      -> unit
+    (** One notification when at least one token count is known. Omitted
+        and invalid wire counters are [None]. Measured zero is [Some 0].
+        Aggregation forwards the observation before validating its totals.
+        @since 0.185.0 *)
   ; on_tool_calls : provider:string -> model_id:string -> count:int -> unit
     (** Fired when a provider response contains one or more AGENT_CORE [ToolUse]
         blocks. The count is provider-agnostic and represents calls emitted

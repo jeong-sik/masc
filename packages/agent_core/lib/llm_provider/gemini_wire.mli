@@ -3,10 +3,9 @@
 
     Each payload is a JSON object shaped like
     [{candidates: [{content: {parts: [...]}}]}], and a chunk can carry text,
-    thought or functionCall parts. Nothing here keeps state between chunks:
-    {!Streaming.gemini_chunk_to_events} turns the chunks into stream events.
-
-    Pure module: no I/O, no env reads. *)
+    thought or functionCall parts. The single-frame decoder is stateless.
+    {!stream_parser} retains usage only within its own request.
+    {!Streaming.gemini_chunk_to_events} turns the chunks into stream events. *)
 
 open Types
 
@@ -20,12 +19,12 @@ type gemini_chunk =
   ; gem_finish_reason : gemini_terminal_reason option
   ; gem_usage : api_usage option
   ; gem_reasoning_tokens : int option
-    (** Optional [usageMetadata.thoughtsTokenCount] reported on this chunk.
+    (** Optional [usageMetadata.thoughtsTokenCount] for this usage snapshot.
         When present and non-negative, it is also folded into
         [gem_usage.output_tokens] so billed output tokens match Gemini's
         output-rate pricing ([candidatesTokenCount + thoughtsTokenCount]). *)
   ; gem_tool_use_prompt_tokens : int option
-    (** Optional [usageMetadata.toolUsePromptTokenCount] reported on this chunk.
+    (** Optional [usageMetadata.toolUsePromptTokenCount] for this usage snapshot.
         When present and non-negative, it is also folded into
         [gem_usage.input_tokens] so billed input tokens match Gemini's
         input-rate pricing ([promptTokenCount + toolUsePromptTokenCount]). *)
@@ -88,6 +87,12 @@ type gemini_sse_parse_result =
     project are returned as [Gemini_unsupported_response]. Callers must surface
     either capability fact with the raw payload. *)
 val parse_gemini_sse_chunk : string -> gemini_sse_parse_result
+
+(** Create a decoder for one request. Cumulative usage members may arrive
+    in separate chunks. The decoder retains each count until replaced,
+    including replacement by zero. [on_usage_json] receives the original
+    decoded payload when a chunk supplies metadata. *)
+val stream_parser : on_usage_json:(Yojson.Safe.t -> unit) -> string -> gemini_sse_parse_result
 
 val gemini_unsupported_part_wire_name : gemini_unsupported_part -> string
 val gemini_unsupported_response_wire_name : gemini_unsupported_response -> string

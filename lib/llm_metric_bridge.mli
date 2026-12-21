@@ -27,6 +27,8 @@ val emit_error
   -> message:string
   -> reason:Llm_provider.Metrics.error_reason
   -> unit
+
+(** A reported zero is a token sample. Invalid directions are omitted independently. *)
 val emit_token_usage
   :  provider:string
   -> model_id:string
@@ -34,6 +36,8 @@ val emit_token_usage
   -> output_tokens:int
   -> unit
 
+(** [model_id] labels the request. No response identity or stream flag is
+    inferred here. Optional counts distinguish a measured zero from absence. *)
 val emit_usage_details
   :  ?input_tokens:int
   -> ?output_tokens:int

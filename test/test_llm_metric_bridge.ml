@@ -152,7 +152,7 @@ let test_sink_records_agent_core_callbacks () =
     ~reason:Llm_provider.Metrics.Unknown;
   sink.on_retry ~provider ~model_id ~attempt:2;
   sink.on_token_usage
-    ~provider ~model_id ~input_tokens:17 ~output_tokens:23;
+    ~provider ~model_id ~input_tokens:(Some 17) ~output_tokens:(Some 23);
   sink.on_tool_calls ~provider ~model_id ~count:3;
   sink.on_streaming_first_chunk ~provider ~model_id ~ttfrc_ms:25.0;
   sink.on_streaming_chunk ~provider ~model_id ~chunk_index:1 ~inter_chunk_ms:7.5;
@@ -359,6 +359,41 @@ let genai_base_labels ~provider ~model_id =
 let genai_token_labels ~provider ~model_id ~token_type =
   genai_base_labels ~provider ~model_id
   @ [ (Otel_genai.Attr_key.gen_ai_token_type, token_type) ]
+
+let test_usage_evidence () =
+  let module Key = Otel_genai.Attr_key in
+  let provider = "evidence" and model_id = "requested" in
+  let count token_type =
+    metric (Otel_genai.Metric_name.client_token_usage ^ "_count")
+      ~labels:(genai_token_labels ~provider ~model_id ~token_type)
+  in
+  let input_before = count "input" and output_before = count "output" in
+  let span = ref [] and events = ref [] in
+  Otel_spans.with_test_event_emitter ~enabled:true
+    ~emit_attrs:(fun ~attrs -> span := attrs @ !span)
+    ~emit_event:(fun ~name:_ ~attrs -> events := attrs :: !events)
+    (fun () ->
+       Bridge.emit_token_usage ~provider ~model_id ~input_tokens:(-1) ~output_tokens:0;
+       Bridge.emit_usage_details ~provider ~model_id ~cache_read_input_tokens:0
+         ~cache_creation_input_tokens:(-2) ~reasoning_output_tokens:0 ~request_stream:false ();
+       Bridge.emit_usage_details ~provider ~model_id ~input_tokens:(-3) ());
+  Alcotest.(check (pair (float 0.) (float 0.))) "only valid directions reach histograms"
+    (input_before, output_before +. 1.) (count "input", count "output");
+  let verify attrs =
+    List.iter (fun key ->
+      Alcotest.(check bool) key false (List.mem_assoc key attrs))
+      [ Key.gen_ai_response_model; Key.gen_ai_usage_input_tokens
+      ; Key.gen_ai_usage_cache_creation_input_tokens ];
+    List.iter (fun key -> Alcotest.(check int) key 0 (assoc_int key attrs))
+      [ Key.gen_ai_usage_output_tokens; Key.gen_ai_usage_reasoning_output_tokens
+      ; Key.gen_ai_usage_cache_read_input_tokens ];
+    Alcotest.(check bool) "explicit non-stream" false (assoc_bool Key.gen_ai_request_stream attrs)
+  in
+  verify !span;
+  match !events with
+  | [ details; usage ] -> verify (details @ usage)
+  | _ -> Alcotest.fail "expected the zero-usage event and the explicit details"
+;;
 
 let test_token_usage_emits_genai_otel_surface () =
   let events = ref [] in
@@ -688,6 +723,7 @@ let test_after_turn_measures_only_observed_latency () =
   let count = duration ^ "_count" in
   let sum_before = read duration and count_before = read count in
   let zero_before = read Metrics.metric_after_turn_telemetry_zero_latency in
+  let missing_before = read Metrics.metric_after_turn_telemetry_missing in
   let calls_before = read Metrics.metric_after_turn_hook in
   let unavailable = Metrics.metric_after_turn_latency_unavailable in
   let unavailable_before =
@@ -705,6 +741,8 @@ let test_after_turn_measures_only_observed_latency () =
   observe (Some (-1));
   observe (Some 0);
   observe (Some 125);
+  check_metric_delta "only the absent record counts as missing telemetry"
+    Metrics.metric_after_turn_telemetry_missing ~labels ~before:missing_before ~delta:1.;
   check_metric_delta "all hook calls" Metrics.metric_after_turn_hook
     ~labels ~before:calls_before ~delta:5.;
   List.iter (fun (labels, before) ->
@@ -840,6 +878,7 @@ let () =
           Alcotest.test_case
             "request latency no model_id increments typed clamp reason" `Quick
             test_request_latency_no_model_id_clamped_counter;
+          Alcotest.test_case "usage evidence" `Quick test_usage_evidence;
           Alcotest.test_case
             "token usage emits GenAI OTel surface" `Quick
             test_token_usage_emits_genai_otel_surface;

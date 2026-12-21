@@ -47,7 +47,11 @@ type t =
     (** Fired when a request is retried due to a retryable error.
       @since 0.185.0 *)
   ; on_token_usage :
-      provider:string -> model_id:string -> input_tokens:int -> output_tokens:int -> unit
+      provider:string
+      -> model_id:string
+      -> input_tokens:int option
+      -> output_tokens:int option
+      -> unit
     (** Fired when a response carries usage tokens.
       @since 0.185.0 *)
   ; on_tool_calls : provider:string -> model_id:string -> count:int -> unit
@@ -339,17 +343,22 @@ module Aggregating = struct
             s.retry_total <- increment s.retry_total))
     ; on_token_usage =
         (fun ~provider ~model_id ~input_tokens ~output_tokens ->
-          let input_tokens = Json_util.clamp_non_negative input_tokens in
-          let output_tokens = Json_util.clamp_non_negative output_tokens in
-          deliver (fun () -> agg.hooks.on_token_usage ~provider ~model_id ~input_tokens ~output_tokens);
-          with_state agg (key ~provider ~model_id) (fun s ->
-            s.input_tokens_total
-            <- Json_util.saturating_add_non_negative s.input_tokens_total input_tokens;
-            s.output_tokens_total
-            <- Json_util.saturating_add_non_negative s.output_tokens_total output_tokens))
+          (* Delegation preserves the observation. A negative count must not
+             become an extra zero sample in a downstream histogram. *)
+          deliver (fun () ->
+            agg.hooks.on_token_usage ~provider ~model_id ~input_tokens ~output_tokens);
+          let valid = function Some n -> n >= 0 | None -> false in
+          let add total = function
+            | Some n -> Json_util.saturating_add_non_negative total n
+            | None -> total
+          in
+          if valid input_tokens || valid output_tokens
+          then
+            with_state agg (key ~provider ~model_id) (fun s ->
+              s.input_tokens_total <- add s.input_tokens_total input_tokens;
+              s.output_tokens_total <- add s.output_tokens_total output_tokens))
     ; on_tool_calls =
         (fun ~provider ~model_id ~count ->
-          let count = Json_util.clamp_non_negative count in
           deliver (fun () -> agg.hooks.on_tool_calls ~provider ~model_id ~count);
           if count > 0
           then

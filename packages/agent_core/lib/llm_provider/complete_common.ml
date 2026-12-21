@@ -349,15 +349,23 @@ let emit_token_usage_metrics
       ~model_id
       (resp : Types.api_response)
   =
-  match resp.Types.usage with
-  | None -> ()
-  | Some (usage : Types.api_usage) ->
+  let input_tokens, output_tokens =
+    match resp.telemetry with
+    | Some { reported_token_usage = Some reported; _ } ->
+      reported.reported_input_tokens, reported.reported_output_tokens
+    | Some { reported_token_usage = None; _ } | None ->
+      (* An injected transport may supply a complete typed reading without
+         passing through the HTTP decoders. *)
+      (match resp.usage with
+       | Some usage -> Some usage.input_tokens, Some usage.output_tokens
+       | None -> None, None)
+  in
+  let valid = function Some n when n >= 0 -> Some n | Some _ | None -> None in
+  match valid input_tokens, valid output_tokens with
+  | None, None -> ()
+  | input_tokens, output_tokens ->
     Metrics.deliver (fun () ->
-      metrics.on_token_usage
-        ~provider
-        ~model_id
-        ~input_tokens:usage.Types.input_tokens
-        ~output_tokens:usage.Types.output_tokens)
+      metrics.on_token_usage ~provider ~model_id ~input_tokens ~output_tokens)
 ;;
 
 (* The provider-kind sum currently contains only HTTP-backed transports. Keep

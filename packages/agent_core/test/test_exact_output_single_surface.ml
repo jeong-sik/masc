@@ -1221,7 +1221,9 @@ let test_execution_reports_token_usage_to_the_metrics_sink () =
         on_token_usage =
           (fun ~provider ~model_id ~input_tokens ~output_tokens ->
             reports
-            := Printf.sprintf "%s %s %d %d" provider model_id input_tokens output_tokens
+            := Printf.sprintf "%s %s %s %s" provider model_id
+                 (Option.fold ~none:"unreported" ~some:string_of_int input_tokens)
+                 (Option.fold ~none:"unreported" ~some:string_of_int output_tokens)
                :: !reports)
       };
     let response =

@@ -528,13 +528,13 @@ let test_pricing_metrics_and_agent_turn_clamp_negatives_and_overflow () =
   hooks.on_token_usage
     ~provider:"p"
     ~model_id:"m"
-    ~input_tokens:(-50)
-    ~output_tokens:(Int.max_int - 1);
+    ~input_tokens:(Some (-50))
+    ~output_tokens:(Some (Int.max_int - 1));
   hooks.on_token_usage
     ~provider:"p"
     ~model_id:"m"
-    ~input_tokens:10
-    ~output_tokens:100;
+    ~input_tokens:(Some 10)
+    ~output_tokens:(Some 100);
   hooks.on_tool_calls ~provider:"p" ~model_id:"m" ~count:(-5);
   hooks.on_tool_calls ~provider:"p" ~model_id:"m" ~count:Int.max_int;
   hooks.on_tool_calls ~provider:"p" ~model_id:"m" ~count:10;

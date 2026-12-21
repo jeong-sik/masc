@@ -6,7 +6,7 @@
 open Types
 
 let parse_sse_event event_type raw = Some (Anthropic_stream.parse_event event_type raw)
-let parse_sse_events = Anthropic_stream.parse_events
+let parse_sse_events event_type raw = Anthropic_stream.parse_events event_type raw
 
 (* Agent Core contract: TTFT classification — distinguishes prelude events
    ([MessageStart], a [ContentBlockStart] that carries no content, [Ping])

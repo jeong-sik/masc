@@ -44,25 +44,57 @@ let test_aggregating_on_token_usage () =
   hooks.on_token_usage
     ~provider:"anthropic"
     ~model_id:"claude-3"
-    ~input_tokens:100
-    ~output_tokens:50;
+    ~input_tokens:(Some 100)
+    ~output_tokens:(Some 50);
   hooks.on_token_usage
     ~provider:"anthropic"
     ~model_id:"claude-3"
-    ~input_tokens:200
-    ~output_tokens:75;
+    ~input_tokens:(Some 200)
+    ~output_tokens:(Some 75);
   let snap = Agg.snapshot agg in
   let entry = List.hd snap in
   check int "input_tokens_total" 300 entry.M.input_tokens_total;
   check int "output_tokens_total" 125 entry.M.output_tokens_total
 ;;
 
+let test_token_evidence_through_aggregation () =
+  let observed = ref [] in
+  let inner =
+    { M.noop with
+      on_token_usage = (fun ~provider:_ ~model_id:_ ~input_tokens ~output_tokens ->
+        observed := (input_tokens, output_tokens) :: !observed)
+    }
+  in
+  let agg = Agg.create ~inner () in
+  let record = (Agg.to_hooks agg).on_token_usage ~provider:"test" in
+  record ~model_id:"invalid" ~input_tokens:(Some (-1)) ~output_tokens:(Some (-2));
+  record ~model_id:"partial" ~input_tokens:(Some (-3)) ~output_tokens:(Some 4);
+  record ~model_id:"partial" ~input_tokens:(Some 0) ~output_tokens:(Some 0);
+  record ~model_id:"partial" ~input_tokens:(Some 0) ~output_tokens:None;
+  check (list (pair (option int) (option int))) "the inner sink retains token evidence"
+    [ Some (-1), Some (-2); Some (-3), Some 4; Some 0, Some 0; Some 0, None ] (List.rev !observed);
+  check (list (triple string int int)) "valid directions accumulate independently"
+    [ "partial", 0, 4 ]
+    (List.map (fun s -> s.M.model_id, s.M.input_tokens_total, s.M.output_tokens_total)
+       (Agg.snapshot agg))
+;;
+
 let test_aggregating_on_tool_calls () =
-  let agg = Agg.create () in
+  let observations = ref [] in
+  let inner =
+    { M.noop with
+      on_tool_calls = (fun ~provider:_ ~model_id:_ ~count ->
+        observations := count :: !observations)
+    }
+  in
+  let agg = Agg.create ~inner () in
   let hooks = Agg.to_hooks agg in
+  hooks.on_tool_calls ~provider:"other" ~model_id:"invalid" ~count:(-1);
   hooks.on_tool_calls ~provider:"ollama" ~model_id:"qwen3:8b" ~count:2;
   hooks.on_tool_calls ~provider:"ollama" ~model_id:"qwen3:8b" ~count:3;
   let snap = Agg.snapshot agg in
+  check (list int) "delegated counts" [ -1; 2; 3 ] (List.rev !observations);
+  check int "only positive calls create an entry" 1 (List.length snap);
   let entry = List.hd snap in
   check int "tool_call_total" 5 entry.M.tool_call_total
 ;;
@@ -200,8 +232,8 @@ let test_aggregating_multiple_providers () =
   hooks.on_token_usage
     ~provider:"anthropic"
     ~model_id:"claude"
-    ~input_tokens:50
-    ~output_tokens:25;
+    ~input_tokens:(Some 50)
+    ~output_tokens:(Some 25);
   hooks.on_request_start ~provider:"openai" ~model_id:"local";
   let snap = Agg.snapshot agg in
   check int "three entries" 3 (List.length snap)
@@ -320,8 +352,8 @@ let test_aggregating_save_snapshot_json () =
   hooks.on_token_usage
     ~provider:"openai"
     ~model_id:"gpt-4.1"
-    ~input_tokens:10
-    ~output_tokens:4;
+    ~input_tokens:(Some 10)
+    ~output_tokens:(Some 4);
   let dir =
     Filename.concat
       (Filename.get_temp_dir_name ())
@@ -402,6 +434,7 @@ let () =
         ; test_case "duration sample validity" `Quick test_duration_samples
         ; test_case "on_retry" `Quick test_aggregating_on_retry
         ; test_case "on_token_usage" `Quick test_aggregating_on_token_usage
+        ; test_case "token evidence survives aggregation" `Quick test_token_evidence_through_aggregation
         ; test_case "on_tool_calls" `Quick test_aggregating_on_tool_calls
         ; test_case "on_error" `Quick test_aggregating_on_error
         ; test_case

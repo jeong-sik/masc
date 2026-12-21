@@ -534,33 +534,24 @@ let make_hooks
             Llm_provider.Provider_config.string_of_provider_kind pk
           | _ -> runtime_lane_label
         in
+        (* Only the transport observes the request mode. Timing is not a
+           substitute for that evidence. Cache counts have their own owner
+           in Keeper usage resolution, after scope and resume are known. *)
         let reasoning_output_tokens =
-          match response.telemetry with
-          | Some { reasoning_tokens = Some rt; _ } when rt > 0 -> rt
-          | _ -> 0
+          Option.bind response.telemetry (fun t -> t.reasoning_tokens)
         in
-        let request_stream =
-          match response.telemetry with
-          | Some { ttfrc_ms = Some _; _ } -> Some true
-          | _ -> None
-        in
-        (* Provider usage may be conversation-cumulative. Cache counters are
-           emitted once from the Keeper usage resolution after the runtime
-           supplies its typed scope and fresh/resumed identity. *)
-        (* Per-provider/model reasoning-token counter.  Available via
-           [inference_telemetry.reasoning_tokens] on select providers
-           (Anthropic extended thinking, DeepSeek, etc.). *)
-        if reasoning_output_tokens > 0 then
+        (match reasoning_output_tokens with
+         | Some n when n > 0 ->
            Otel_metric_store.inc_counter
              Otel_metric_store.metric_llm_provider_reasoning_tokens
-             ~labels:[ ("provider", provider_label); ("model", model) ]
-             ~delta:(Float.of_int reasoning_output_tokens)
-             ();
+             ~labels:[ "provider", provider_label; "model", model ]
+             ~delta:(Float.of_int n)
+             ()
+         | Some _ | None -> ());
         Llm_metric_bridge.emit_usage_details
           ~provider:provider_label
           ~model_id:model
-          ~reasoning_output_tokens
-          ?request_stream
+          ?reasoning_output_tokens
           ~finish_reason:(stop_reason_to_label response.stop_reason)
           ();
         record_llm_inference_latency_metric ~telemetry:response.telemetry;

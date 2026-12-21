@@ -60,9 +60,8 @@ val emit_tool_call_metrics
   -> Types.api_response
   -> unit
 
-(** Reports the response's token usage to [on_token_usage]. A response that
-    carries no usage reports nothing. Every path that reads a provider
-    completion calls this: non-streaming, streaming, and exact output. *)
+(** Report each observed direction. A response without measured tokens
+    contributes no sample. Sync, streaming and Exact share this projection. *)
 val emit_token_usage_metrics
   :  Metrics.t
   -> provider:string

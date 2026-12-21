@@ -1080,8 +1080,8 @@ let accept_message_create
       match previous with
       | Error (Unavailable detail) when Result.is_ok validation ->
         reject (Channel_gate.Internal detail)
-      | Error error ->
-        Some (Error (Channel_gate.Internal (original_error_detail error)), Ordinary_turn)
+      | Error (Unavailable detail | Incompatible detail) ->
+        Some (Error (Channel_gate.Internal detail), Ordinary_turn)
       | Ok (Some admission) ->
         (* A retry may have lost every file, or now look like a command.
            Validate the admitted question in [handle_inbound] instead. *)

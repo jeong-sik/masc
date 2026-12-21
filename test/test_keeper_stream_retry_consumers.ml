@@ -83,7 +83,7 @@ let test_slack failure () =
         check (list string) "the next answer is delivered before settlement" [answer] !delivered;
         settle result)
       ()) in
-  check int "the same adapter observed the failed candidate" 1 !diagnostics;
+  check int "interim protocol diagnostics are not posted to Slack" 0 !diagnostics;
   check bool "one successful terminal settlement" true (outcomes = [Ok ()]);
   check (list string) "the next candidate is delivered once" [answer] !delivered
 
@@ -104,7 +104,7 @@ let test_discord failure () =
         check (option string) "the next answer is delivered before settlement" (Some answer) !delivered;
         settle result)
       ()) in
-  check int "the same adapter observed the failed candidate" 1 !diagnostics;
+  check int "interim protocol diagnostics are not posted to Discord" 0 !diagnostics;
   check bool "one successful terminal settlement" true (outcomes = [Ok ()]);
   check int "the next candidate owns one reply message" 1 !posts;
   check (option string) "the reply holds the complete next answer" (Some answer) !delivered

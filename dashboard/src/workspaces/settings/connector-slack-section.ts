@@ -314,7 +314,7 @@ export function SlackConnectorSection({
 
         <details className="ap-disclosure" data-testid="slack-setup-guide">
           <summary className="ap-disclosure-trigger">
-            <span>처음 연결하시나요? Slack Agent 앱(<code>agent_view</code>) 3단계 만들기 가이드</span>
+            <span>처음 연결하십니까? Slack Agent 앱(<code>agent_view</code>) 3단계 만들기 가이드</span>
             <span className="conn-muted" aria-hidden="true">펼치기 ▾</span>
           </summary>
           <div className="ap-disclosure-body">

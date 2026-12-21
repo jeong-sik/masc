@@ -186,7 +186,7 @@ describe('Keeper creation asks where its commands run', () => {
     const imagePicker = view.getByRole('combobox', { name: '샌드박스 이미지' }) as HTMLSelectElement
     expect(imagePicker.value).toBe('')
     create()
-    expect((await view.findByRole('alert')).textContent).toBe('Docker와 microVM으로 시작하려면 샌드박스 이미지가 필요해요.')
+    expect((await view.findByRole('alert')).textContent).toBe('Docker와 microVM으로 시작하려면 샌드박스 이미지가 필요합니다.')
     expect(postConfigPatchApi).not.toHaveBeenCalled()
 
     fireEvent.change(imagePicker, { target: { value: 'ocaml' } })
@@ -207,7 +207,7 @@ describe('Keeper creation asks where its commands run', () => {
     fireEvent.change(picker, { target: { value: 'remote_ssh' } })
     expect(view.queryByRole('combobox', { name: '샌드박스 이미지' })).toBeNull()
     create()
-    expect((await view.findByRole('alert')).textContent).toBe('원격 SSH로 시작하려면 등록된 연결 이름이 필요해요.')
+    expect((await view.findByRole('alert')).textContent).toBe('원격 SSH로 시작하려면 등록된 연결 이름이 필요합니다.')
     expect(postConfigPatchApi).not.toHaveBeenCalled()
     fireEvent.input(view.getByLabelText('원격 SSH 연결'), { target: { value: 'lab' } })
     create()

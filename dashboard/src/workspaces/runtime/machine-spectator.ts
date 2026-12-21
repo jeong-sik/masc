@@ -619,7 +619,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
         <span style=${{ display: 'inline-flex', alignItems: 'center', gap: 'var(--sp-1)' }}>
           <button type="button" className="btn-ghost" onClick=${toggleSound}>${soundLabel}</button>
           ${soundSwitch === 'stalled' && html`
-            <button type="button" className="btn-ghost" onClick=${resumeSound}>소리가 멈췄어요 · 다시 켜기</button>
+            <button type="button" className="btn-ghost" onClick=${resumeSound}>소리가 멈췄습니다 · 다시 켜기</button>
           `}
           ${soundNote !== '' && html`<span style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>${soundNote}</span>`}
         </span>

@@ -196,7 +196,7 @@ function Desk({ session, room, suspended }: { session: RadioVoiceSession; room: 
                 onChange=${(e: ChangeEvent<HTMLInputElement>) => change({ ...draft, dialect: e.currentTarget.value })} />
             </label>
             <label>Keeper에게 줄 진행 지시
-              <textarea rows=${2} maxLength=${480} placeholder="예시 · 상대가 한 말에서 한 가지를 짚어 가볍게 받아쳐요."
+              <textarea rows=${2} maxLength=${480} placeholder="예시 · 상대가 한 말에서 한 가지를 짚어 가볍게 받아칩니다."
                 value=${draft.direction ?? ''}
                 onChange=${(e: ChangeEvent<HTMLTextAreaElement>) => change({ ...draft, direction: e.currentTarget.value })} />
             </label>

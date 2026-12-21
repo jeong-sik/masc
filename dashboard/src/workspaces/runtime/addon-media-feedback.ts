@@ -172,7 +172,7 @@ export function AddonMediaFeedback({ request, session, current, refresh, refresh
           <span className="addon-size" role=${size > messageBytes ? 'alert' : undefined}>${size} / ${messageBytes} B</span>
         </div>
         <textarea rows="2" aria-label="DJ에게 보낼 사연" value=${draft} readOnly=${!live || sending}
-          placeholder=${kind === 'question' ? 'DJ에게 질문을 남겨 보세요.' : '오늘 방송은 어떠셨나요?'}
+          placeholder=${kind === 'question' ? 'DJ에게 질문을 남겨 보세요.' : '오늘 방송은 어떠셨습니까?'}
           onChange=${(event: ChangeEvent<HTMLTextAreaElement>) => setDraft(event.currentTarget.value)} />
         ${live && html`
           <div className="addon-playbar-row">

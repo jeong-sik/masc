@@ -1881,7 +1881,10 @@ read_timeout_sec = 15.0
 # a missing key or one that is not a positive integer turns off only the
 # feature that owns it; the start log names the key. No key has a default.
 # The Hive tokens live in the install store, <base-path>/.masc/install-secrets/,
-# never here. Every value below is an example:
+# never here. usage_client_max_bytes bounds the client name and the client
+# version a usage record takes from request headers, each; a longer value, or
+# one with a control byte or invalid UTF-8, leaves the record without a client.
+# Every value below is an example:
 # [graphql_hive]
 # target = "<target UUID>"
 # registry_url = "https://api.graphql-hive.com/graphql"
@@ -1891,6 +1894,7 @@ read_timeout_sec = 15.0
 # usage_interval_seconds = 60
 # usage_buffer_records = 50000
 # usage_buffer_bytes = 67108864
+# usage_client_max_bytes = 256
 # usage_timeout_seconds = 10
 # cdn_timeout_seconds = 5
 # cdn_found_entries = 256

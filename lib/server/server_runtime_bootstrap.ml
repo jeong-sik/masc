@@ -556,10 +556,10 @@ let start_graphql_hive_usage ~sw ~clock ~base_path =
      | Ok reporter ->
        Graphql_hive_usage_reporter.install_running
          (Graphql_hive_usage_reporter.Started (fun () -> Graphql_hive_usage_reporter.status reporter));
-       Graphql_api.install_usage_sink (fun observation ->
+       Graphql_api.install_usage_sink ~client_max_bytes:usage.client_max_bytes (fun observation ->
          Graphql_hive_usage_reporter.add
            reporter
-           ~bytes:(String.length (Graphql_api.usage_query observation))
+           ~bytes:(Graphql_api.usage_weight observation)
            observation);
        Log.Server.info
          "graphql_hive: usage reporting on: %s every %d s, buffer %d records or %d bytes"

@@ -2339,6 +2339,67 @@ let read ~coverage label expected windows =
     (Usage.scope_room ~coverage ~now:room_now (List.map (fun window -> held window) windows))
 ;;
 
+let quota_after_decode decode body =
+  let report = decode_ok (decode (Yojson.Safe.from_string body)) in
+  let module History = Runtime_provider_usage_history_projection in
+  let scope = Runtime_quota_window.scope_of_credential ~provider_id:"boundary" None in
+  let encoded =
+    History.record_json ~scope_id:(Runtime_quota_window.scope_id scope) ~observed_at:room_now report
+    |> List.map (fun row -> Yojson.Safe.from_string (Yojson.Safe.to_string row))
+  in
+  let projection, errors = History.consume_report (History.unbounded ()) encoded in
+  check (list string) "read back every row" [] errors;
+  let report =
+    match (History.stored_reports projection).reports with
+    | [ _, History.Report { report; _ } ] -> report
+    | _ -> fail "could not replay the usage report"
+  in
+  let coverage = Option.get (Usage.gate_coverage report.source) in
+  let rows =
+    List.map
+      (fun window -> { Usage.window; source = report.source; observed_at = room_now })
+      report.windows
+  in
+  Usage.scope_room ~coverage ~now:room_now rows
+;;
+
+let test_small_positive_balance () =
+  let readings remaining =
+    [ quota_after_decode Usage.decode_antigravity_usage
+        (antigravity_answer
+           [ Printf.sprintf {|{"id":"3p-5h","window":"5h","remaining_fraction":%s}|} remaining ])
+    ; quota_after_decode Usage.decode_ollama_balance
+        (Printf.sprintf
+           {|{"included":{"weekly":{"remaining_percent":%s}},"purchased":{"balance_usd":0}}|}
+           remaining)
+    ; quota_after_decode Usage.decode_openrouter_key
+        (Printf.sprintf {|{"data":{"limit":1,"limit_remaining":%s}}|} remaining)
+    ]
+  in
+  check (list room_testable) "a positive balance still permits the call"
+    [ Usage.Room_left; Room_left; Room_left ] (readings "1e-20");
+  check (list room_testable) "zero spends all three"
+    [ Usage.Spent_without_reset; Spent_without_reset; Spent_without_reset ] (readings "0")
+;;
+
+let kimi_counts ~limit ~used =
+  Printf.sprintf {|{"usage":{"limit":"%d","used":"%d"},"limits":[]}|} limit used
+;;
+
+let test_last_count_before_limit () =
+  let room used =
+    quota_after_decode Usage.decode_kimi_coding_usages (kimi_counts ~limit:max_int ~used)
+  in
+  check room_testable "one remaining unit permits a call" Usage.Room_left (room (max_int - 1));
+  check room_testable "the last unit was spent" Usage.Spent_without_reset (room max_int)
+;;
+
+let test_count_over_limit () =
+  let counts = kimi_counts ~limit:(max_int - 1) ~used:max_int in
+  check bool "used exceeds the stated integer limit" true
+    (Result.is_error (Usage.decode_kimi_coding_usages (Yojson.Safe.from_string counts)))
+;;
+
 let test_gate_coverage_by_source () =
   let coverage_testable =
     testable
@@ -2672,6 +2733,9 @@ let () =
         ] )
     ; ( "scope room"
       , [ test_case "gate coverage by source" `Quick test_gate_coverage_by_source
+        ; test_case "positive balance after projection" `Quick test_small_positive_balance
+        ; test_case "last count before the limit" `Quick test_last_count_before_limit
+        ; test_case "count over the limit" `Quick test_count_over_limit
         ; test_case "every window must be spent" `Quick
             test_scope_room_when_every_window_must_be_spent
         ; test_case "one spent window refuses" `Quick

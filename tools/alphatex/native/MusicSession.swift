@@ -7,6 +7,66 @@ import AudioToolbox
 import CoreAudio
 import CoreMIDI
 
+// macOS 27 puts a node's audio unit behind a borrowing closure and lets
+// connecting, tapping and playing report failure. Each Mac compiles these
+// sources at install. An SDK before macOS 27 (its AVFAudio module version is
+// below 794) or an older running system keeps the earlier calls, which act on
+// the same device and unit.
+private func deviceID(of node: AVAudioNode) -> AudioDeviceID {
+#if canImport(AVFAudio, _version: 794)
+    if #available(macOS 27.0, *) { return node.withAUAudioUnit { $0.deviceID } }
+    else { return node.auAudioUnit.deviceID }
+#else
+    return node.auAudioUnit.deviceID
+#endif
+}
+
+private func setDevice(_ device: AudioDeviceID, of node: AVAudioNode) throws {
+#if canImport(AVFAudio, _version: 794)
+    if #available(macOS 27.0, *) { try node.withAUAudioUnit { try $0.setDeviceID(device) } }
+    else { try node.auAudioUnit.setDeviceID(device) }
+#else
+    try node.auAudioUnit.setDeviceID(device)
+#endif
+}
+
+private func connect(_ engine: AVAudioEngine, _ source: AVAudioNode, to destination: AVAudioNode,
+                     format: AVAudioFormat?) throws {
+#if canImport(AVFAudio, _version: 794)
+    if #available(macOS 27.0, *) { try engine.connectNode(source, to: destination, format: format) }
+    else { engine.connect(source, to: destination, format: format) }
+#else
+    engine.connect(source, to: destination, format: format)
+#endif
+}
+
+private func withIOUnit<R>(_ node: AVAudioIONode, _ body: (AudioUnit?) throws -> R) throws -> R {
+#if canImport(AVFAudio, _version: 794)
+    if #available(macOS 27.0, *) { return try node.withAudioUnit { unit throws -> R in try body(copy unit) } }
+    else { return try body(node.audioUnit) }
+#else
+    return try body(node.audioUnit)
+#endif
+}
+
+// Not private: test-music-session-format.mjs records through this tap.
+func installTap(on node: AVAudioNode, frames: AVAudioFrameCount, format: AVAudioFormat,
+                _ block: @escaping (AVAudioPCMBuffer, AVAudioTime) -> Void) throws {
+#if canImport(AVFAudio, _version: 794)
+    if #available(macOS 27.0, *) {
+        // The read-only block is copied into a buffer of its own format; the
+        // receiver then copies that into its writer pool, as with the old tap.
+        try node.installAudioTap(onBus: 0, bufferSize: frames, format: format) { buffer, time in
+            block(AVAudioPCMBuffer(copying: buffer), time)
+        }
+    } else {
+        node.installTap(onBus: 0, bufferSize: frames, format: format, block: block)
+    }
+#else
+    node.installTap(onBus: 0, bufferSize: frames, format: format, block: block)
+#endif
+}
+
 struct SessionFailure: Error, CustomStringConvertible {
     let description: String
     init(_ description: String) { self.description = description }
@@ -227,29 +287,32 @@ final class Capture {
         try checkInputAlive()
         guard engine.isRunning else { throw SessionFailure("audio engine stopped during recording") }
         let node = engine.inputNode
-        guard node.audioUnit != nil, node.auAudioUnit.deviceID == routeDevice else {
+        guard try withIOUnit(node, { $0 != nil }), deviceID(of: node) == routeDevice else {
             throw SessionFailure("audio engine changed the selected input device")
         }
         if let output = monitorOutput {
             var key = address(kAudioDevicePropertyDeviceIsAlive)
             var alive: UInt32 = 0; var size = UInt32(MemoryLayout<UInt32>.size)
             try checked(AudioObjectGetPropertyData(output.object, &key, 0, nil, &size, &alive), "read monitor output state")
-            guard alive != 0, engine.outputNode.auAudioUnit.deviceID == routeDevice else {
+            guard alive != 0, deviceID(of: engine.outputNode) == routeDevice else {
                 throw SessionFailure("selected monitoring output is unavailable or changed")
             }
             guard try audioString(output.object, kAudioDevicePropertyDeviceUID) == output.uid else {
                 throw SessionFailure("selected monitoring output identity changed")
             }
         }
-        if aggregate != 0, let output = monitorOutput, let unit = node.audioUnit {
-            for (bus, expected) in [(UInt32(1), (0..<input.inputs).map(Int32.init)),
-                                    (UInt32(0), [Int32](repeating: -1, count: input.outputs) + (0..<output.outputs).map(Int32.init))] {
-                var size: UInt32 = 0
-                try checked(AudioUnitGetPropertyInfo(unit, kAudioOutputUnitProperty_ChannelMap, kAudioUnitScope_Output, bus, &size, nil), "read monitor channel map size")
-                guard Int(size) == expected.count * MemoryLayout<Int32>.size else { throw SessionFailure("monitor channel map size changed") }
-                var actual = [Int32](repeating: -1, count: expected.count)
-                try checked(AudioUnitGetProperty(unit, kAudioOutputUnitProperty_ChannelMap, kAudioUnitScope_Output, bus, &actual, &size), "read monitor channel map")
-                guard actual == expected else { throw SessionFailure("monitor channel map changed") }
+        if aggregate != 0, let output = monitorOutput {
+            try withIOUnit(node) { unit in
+                guard let unit else { return }
+                for (bus, expected) in [(UInt32(1), (0..<input.inputs).map(Int32.init)),
+                                        (UInt32(0), [Int32](repeating: -1, count: input.outputs) + (0..<output.outputs).map(Int32.init))] {
+                    var size: UInt32 = 0
+                    try checked(AudioUnitGetPropertyInfo(unit, kAudioOutputUnitProperty_ChannelMap, kAudioUnitScope_Output, bus, &size, nil), "read monitor channel map size")
+                    guard Int(size) == expected.count * MemoryLayout<Int32>.size else { throw SessionFailure("monitor channel map size changed") }
+                    var actual = [Int32](repeating: -1, count: expected.count)
+                    try checked(AudioUnitGetProperty(unit, kAudioOutputUnitProperty_ChannelMap, kAudioUnitScope_Output, bus, &actual, &size), "read monitor channel map")
+                    guard actual == expected else { throw SessionFailure("monitor channel map changed") }
+                }
             }
         }
         let hardware = node.inputFormat(forBus: 0)
@@ -354,7 +417,7 @@ final class Capture {
             blocks = try handle("audio-blocks.jsonl")
         }
         let node = engine.inputNode
-        guard node.audioUnit != nil else { throw SessionFailure("audio input unit is unavailable") }
+        guard try withIOUnit(node, { $0 != nil }) else { throw SessionFailure("audio input unit is unavailable") }
         if let output = monitorOutput, output.object != input.object {
             // AVAudioEngine has one I/O unit. Two selected devices require a
             // private aggregate; neither system default nor peer channels change.
@@ -368,9 +431,9 @@ final class Capture {
                     [kAudioSubDeviceUIDKey: output.uid]]]
             try checked(AudioHardwareCreateAggregateDevice(description as CFDictionary, &aggregate), "create private input/output route")
         }
-        if monitorOutput != nil { try engine.outputNode.auAudioUnit.setDeviceID(routeDevice) }
-        try node.auAudioUnit.setDeviceID(routeDevice)
-        guard node.auAudioUnit.deviceID == routeDevice else {
+        if monitorOutput != nil { try setDevice(routeDevice, of: engine.outputNode) }
+        try setDevice(routeDevice, of: node)
+        guard deviceID(of: node) == routeDevice else {
             throw SessionFailure("audio engine did not select the requested input device")
         }
         let hardware = node.inputFormat(forBus: 0)
@@ -380,23 +443,25 @@ final class Capture {
         }
         format = captureFormat
         if let output = monitorOutput {
-            guard engine.outputNode.auAudioUnit.deviceID == routeDevice else {
+            guard deviceID(of: engine.outputNode) == routeDevice else {
                 throw SessionFailure("audio engine did not select the requested monitoring output")
             }
-            engine.connect(node, to: engine.mainMixerNode, format: captureFormat)
+            try connect(engine, node, to: engine.mainMixerNode, format: captureFormat)
             guard let outputFormat = monitorStreamFormat(sampleRate: hardware.sampleRate,
                                                          inputs: input.inputs, outputs: output.outputs) else {
                 throw SessionFailure("monitor output has no usable audio stream")
             }
-            engine.connect(engine.mainMixerNode, to: engine.outputNode, format: outputFormat)
+            try connect(engine, engine.mainMixerNode, to: engine.outputNode, format: outputFormat)
             if aggregate != 0 {
-                guard let unit = node.audioUnit else { throw SessionFailure("monitor I/O unit is unavailable") }
-                var inputMap = (0..<input.inputs).map(Int32.init)
-                try checked(AudioUnitSetProperty(unit, kAudioOutputUnitProperty_ChannelMap, kAudioUnitScope_Output, 1,
-                    &inputMap, UInt32(inputMap.count * MemoryLayout<Int32>.size)), "select aggregate input channels")
-                var outputMap = [Int32](repeating: -1, count: input.outputs) + (0..<output.outputs).map(Int32.init)
-                try checked(AudioUnitSetProperty(unit, kAudioOutputUnitProperty_ChannelMap, kAudioUnitScope_Output, 0,
-                    &outputMap, UInt32(outputMap.count * MemoryLayout<Int32>.size)), "select aggregate output channels")
+                try withIOUnit(node) { unit in
+                    guard let unit else { throw SessionFailure("monitor I/O unit is unavailable") }
+                    var inputMap = (0..<input.inputs).map(Int32.init)
+                    try checked(AudioUnitSetProperty(unit, kAudioOutputUnitProperty_ChannelMap, kAudioUnitScope_Output, 1,
+                        &inputMap, UInt32(inputMap.count * MemoryLayout<Int32>.size)), "select aggregate input channels")
+                    var outputMap = [Int32](repeating: -1, count: input.outputs) + (0..<output.outputs).map(Int32.init)
+                    try checked(AudioUnitSetProperty(unit, kAudioOutputUnitProperty_ChannelMap, kAudioUnitScope_Output, 0,
+                        &outputMap, UInt32(outputMap.count * MemoryLayout<Int32>.size)), "select aggregate output channels")
+                }
             }
         }
         if let directory {
@@ -420,7 +485,7 @@ final class Capture {
                 }
                 return buffer
             }
-            node.installTap(onBus: 0, bufferSize: requestedFrames, format: captureFormat) { [weak self] buffer, time in
+            try installTap(on: node, frames: requestedFrames, format: captureFormat) { [weak self] buffer, time in
                 self?.acceptAudio(buffer, time)
             }
             tapInstalled = true

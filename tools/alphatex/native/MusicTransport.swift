@@ -4,6 +4,48 @@ import Foundation
 import AVFoundation
 import CoreAudio
 
+// macOS 27 puts a node's audio unit behind a borrowing closure and lets
+// connecting, tapping and playing report failure. Each Mac compiles these
+// sources at install. An SDK before macOS 27 (its AVFAudio module version is
+// below 794) or an older running system keeps the earlier calls, which act on
+// the same device and unit.
+private func deviceID(of node: AVAudioNode) -> AudioDeviceID {
+#if canImport(AVFAudio, _version: 794)
+    if #available(macOS 27.0, *) { return node.withAUAudioUnit { $0.deviceID } }
+    else { return node.auAudioUnit.deviceID }
+#else
+    return node.auAudioUnit.deviceID
+#endif
+}
+
+private func setDevice(_ device: AudioDeviceID, of node: AVAudioNode) throws {
+#if canImport(AVFAudio, _version: 794)
+    if #available(macOS 27.0, *) { try node.withAUAudioUnit { try $0.setDeviceID(device) } }
+    else { try node.auAudioUnit.setDeviceID(device) }
+#else
+    try node.auAudioUnit.setDeviceID(device)
+#endif
+}
+
+private func connect(_ engine: AVAudioEngine, _ source: AVAudioNode, to destination: AVAudioNode,
+                     format: AVAudioFormat?) throws {
+#if canImport(AVFAudio, _version: 794)
+    if #available(macOS 27.0, *) { try engine.connectNode(source, to: destination, format: format) }
+    else { engine.connect(source, to: destination, format: format) }
+#else
+    engine.connect(source, to: destination, format: format)
+#endif
+}
+
+private func play(_ player: AVAudioPlayerNode) throws {
+#if canImport(AVFAudio, _version: 794)
+    if #available(macOS 27.0, *) { try player.playAudio() }
+    else { player.play() }
+#else
+    player.play()
+#endif
+}
+
 struct TransportFailure: Error, CustomStringConvertible {
     let description: String
     init(_ description: String) { self.description = description }
@@ -136,8 +178,8 @@ final class Transport {
         duration = Double(decoded.frameLength) / decoded.format.sampleRate
         guard duration.isFinite, duration > 0 else { throw TransportFailure("audio file has no finite playable duration") }
         engine.attach(player)
-        try engine.outputNode.auAudioUnit.setDeviceID(device.object)
-        engine.connect(player, to: engine.mainMixerNode, format: decoded.format)
+        try setDevice(device.object, of: engine.outputNode)
+        try connect(engine, player, to: engine.mainMixerNode, format: decoded.format)
     }
     func checkOutput() throws {
         var key = address(kAudioDevicePropertyDeviceIsAlive), alive: UInt32 = 0
@@ -147,7 +189,7 @@ final class Transport {
               try deviceString(device.object, kAudioDevicePropertyDeviceUID) == device.uid else {
             throw TransportFailure("selected output device was removed or lost its audio stream")
         }
-        guard engine.outputNode.auAudioUnit.deviceID == device.object else {
+        guard deviceID(of: engine.outputNode) == device.object else {
             throw TransportFailure("engine did not retain the selected output device")
         }
         if state == .playing || state == .paused {
@@ -229,7 +271,7 @@ final class Transport {
                 do { try self.checkOutput() }
                 catch { self.finish(reason: "output-configuration-changed", error: error) }
             }
-        player.play()
+        try play(player)
         guard player.isPlaying, engine.isRunning else { throw TransportFailure("audio engine could not start playback") }
         state = .playing
         try checkOutput()
@@ -255,7 +297,7 @@ final class Transport {
             case .pause:
                 if state == .playing { pausedFrame = positionFrame(); player.pause(); state = .paused }
             case .resume:
-                player.play()
+                try play(player)
                 guard player.isPlaying else { throw TransportFailure("audio engine could not resume playback") }
                 state = .playing
             case .seek(let seconds):
@@ -266,7 +308,7 @@ final class Transport {
                 let frame = seconds == duration ? 0 : min(AVAudioFramePosition(seconds * buffer.format.sampleRate), AVAudioFramePosition(buffer.frameLength) - 1)
                 let playing = state == .playing
                 try schedule(from: frame)
-                if playing { player.play() }
+                if playing { try play(player) }
             case .replaceLoop(let file, let request):
                 var receipt = snapshot(state == .playing ? "playing" : "paused")
                 receipt["loopRequest"] = request
@@ -369,8 +411,8 @@ private func audition(_ args: [String]) throws {
     let device = try selectedOutput(args.count == 4 ? args[3] : nil)
     let engine = AVAudioEngine(), sampler = AVAudioUnitSampler()
     engine.attach(sampler)
-    try engine.outputNode.auAudioUnit.setDeviceID(device.object)
-    engine.connect(sampler, to: engine.mainMixerNode, format: nil)
+    try setDevice(device.object, of: engine.outputNode)
+    try connect(engine, sampler, to: engine.mainMixerNode, format: nil)
     try engine.start()
     defer { engine.stop() }
     struct Note: Decodable {

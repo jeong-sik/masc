@@ -56,7 +56,8 @@ func render(inputs: Int, outputs: Int, tap: ((AVAudioPCMBuffer) -> Void)? = nil)
   engine.connect(engine.inputNode, to: engine.mainMixerNode, format: capture)
   engine.connect(engine.mainMixerNode, to: engine.outputNode, format: output)
   let tapped = DispatchSemaphore(value: 0)
-  if let tap { engine.inputNode.installTap(onBus: 0, bufferSize: frames, format: capture) { buffer, _ in tap(buffer); tapped.signal() } }
+  // The production tap: on macOS 27 it copies the read-only block into a PCM buffer.
+  if let tap { try installTap(on: engine.inputNode, frames: frames, format: capture) { buffer, _ in tap(buffer); tapped.signal() } }
   try engine.start()
   defer { engine.stop() }
   let rendered = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: frames)!

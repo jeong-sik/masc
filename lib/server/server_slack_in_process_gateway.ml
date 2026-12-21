@@ -325,27 +325,13 @@ let attention_attachments files =
    the first one, also when Slack sends the event again. *)
 let record_original_attention ?authored_text ~activity_team_id ~activity_text ~base_dir ~channel_id
     (item : Keeper_external_attention.item) =
-  let keeper_name = item.keeper_name and event_id = item.event_id in
-  (* The event workspace may differ from the gateway's login. Keep the
-     activity label separate from the durable attention and replay route. *)
-  let* () =
-    match Keeper_external_attention.record ?authored_text ?slack_activity_team_id:activity_team_id
-            ~activity_text ~base_path:base_dir item with
-    | `Recorded | `Duplicate _ -> Ok ()
-    | `Error error ->
-      Log.Server.warn "slack external attention record failed (channel=%s keeper=%s): %s"
-        channel_id keeper_name error;
-      Error error
-  in
-  (* [record]'s bounded tail is an append optimization, not authority for
-     original route absence. Resolve the earliest original from the strict
-     whole log, including after the tail no longer contains this event. *)
-  let* originals = Keeper_external_attention.recorded_items_by_event_ids
-    ~base_path:base_dir ~keeper_name ~event_ids:[event_id]
-    |> Result.map_error Keeper_external_attention.read_error_to_string in
-  match originals with
-  | [(id, original)] when String.equal id event_id -> Ok original
-  | [] | _ :: _ -> Error "recorded Slack original is absent from its strict complete attention log"
+  match Keeper_external_attention.record_original ?authored_text
+          ?slack_activity_team_id:activity_team_id ~activity_text ~base_path:base_dir item with
+  | Ok (`Recorded original | `Duplicate original) -> Ok original
+  | Error detail as failed ->
+    Log.Server.warn "slack external attention record failed (channel=%s keeper=%s): %s"
+      channel_id item.keeper_name detail;
+    failed
 
 (* [content] is what the Keeper reads, with a line per file; [text] is the
    message before those lines, which the timeline shows beside the files. *)
@@ -471,16 +457,20 @@ let finish_ambient_original ~base_dir ~app ~keeper_name ~conversation ~team_id ~
     restore_original_source ~keeper_name ~team_id ~channel_id ~thread_ts ~ts ~user_id original in
   let* request_id = Keeper_chat_delivery_identity.Request_id.of_string original.event_id
     |> Result.map_error (fun detail -> Gw.Retryable_refusal detail) in
-  let* _ = Keeper_chat_store.append_user_message_once
+  let delivery_key = Keeper_chat_delivery_identity.Connector_message request_id in
+  let* appended = Keeper_chat_store.append_user_message_once
     ~base_dir ~keeper_name ~content:original.content_preview
     ~mention_policy:Keeper_chat_store.Supplied_mentions
     ~extra_mentions:(Keeper_external_attention.authored_mentions original)
-    ~delivery_key:(Keeper_chat_delivery_identity.Connector_message request_id)
+    ~delivery_key
     ~surface:original.conversation.surface
     ~conversation_id:original.conversation.conversation_id ~external_message_id:original_message
     ?sender_workspace_id:sender_team_id
     ~speaker:{Keeper_chat_store.speaker_id=Some original_user;
       speaker_name=original.actor.display_name; speaker_authority=original.actor.authority} ()
+    |> Result.map_error (fun detail -> Gw.Retryable_refusal detail) in
+  let* () = Keeper_chat_store_message_append.confirm_user_append
+      ~base_dir ~keeper_name ~delivery_key appended
     |> Result.map_error (fun detail -> Gw.Retryable_refusal detail) in
   (* The row keeps the writer's workspace of the event in hand, so a later
      read finds the writer's link or grant. The attention record keeps none,

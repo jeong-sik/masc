@@ -214,6 +214,22 @@ let contains ~sub text =
   at 0
 ;;
 
+(* Hive stored the version but judged it invalid: the pair is written, as
+   the same SDL gets the same answer, and the status says so. *)
+let invalid_success_writes_the_pair () =
+  let h = harness () in
+  let p = publisher h in
+  Queue.add
+    (response
+       200
+       {|{"data":{"schemaPublish":{"__typename":"SchemaPublishSuccess","initial":false,"valid":false,"linkToWebsite":null}}}|})
+    h.answers;
+  check_finished "invalid success finishes" (P.tick p);
+  Alcotest.(check bool) "pair written" true (Sys.file_exists h.pair_path);
+  Alcotest.(check bool) "status says invalid" true
+    (contains ~sub:"judged the schema invalid" (status_text p))
+;;
+
 let token_stays_in_the_header () =
   let h = harness () in
   let p = publisher h in
@@ -241,6 +257,8 @@ let () =
         ; Alcotest.test_case "429, busy, no response retry" `Quick busy_and_rate_limit_retry
         ; Alcotest.test_case "unknown answers stop" `Quick unknown_answers_stop
         ; Alcotest.test_case "same schema skips" `Quick same_schema_skips
+        ; Alcotest.test_case "invalid success writes the pair" `Quick
+            invalid_success_writes_the_pair
         ; Alcotest.test_case "token only in the header" `Quick token_stays_in_the_header
         ] )
     ]

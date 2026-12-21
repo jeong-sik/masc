@@ -39,6 +39,8 @@ type status =
       { at : float
       ; initial : bool
       ; valid : bool
+            (** [false]: Hive stored the version but judged it invalid. The
+                pair is written anyway; the same SDL gets the same answer. *)
       ; link : string option
       ; pair_write_error : string option
             (** the pair file did not save; the next start publishes again *)

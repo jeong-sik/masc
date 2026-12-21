@@ -41,9 +41,9 @@ let status_to_string = function
     Printf.sprintf "already published to %s (sdl sha256 %s)" target sdl_sha256
   | Published { initial; valid; pair_write_error; _ } ->
     Printf.sprintf
-      "published (initial=%b, valid=%b)%s"
-      initial
-      valid
+      "published%s%s%s"
+      (if initial then " (the target's first schema)" else "")
+      (if valid then "" else "; Hive judged the schema invalid")
       (match pair_write_error with
        | None -> ""
        | Some error -> "; pair not saved: " ^ error)

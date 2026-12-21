@@ -944,6 +944,70 @@ let test_an_answer_that_is_only_a_chart_is_posted_once () =
     (stream_calls_of_run
        [ said 0 sales_chart_fence; reply_details sales_chart_fence; run_finished ])
 
+let table_of_values values =
+  String.concat "\n" ("| 코드 |" :: "| --- |" :: List.map (fun s -> "| " ^ s ^ " |") values)
+
+let test_long_tables_reach_the_post_body_intact () =
+  let open Yojson.Safe.Util in
+  let post values expected_pages =
+    let bodies = ref [] in
+    let outcomes =
+      run_adapter
+        [ Masc.Keeper_chat_events.Run_started { run_id = "table"; thread_id = "thread" }
+        ; reply_details (table_of_values values)
+        ; run_finished ]
+        ~send_plain:(fun ~content:_ -> fail "a table needs blocks")
+        ~send_blocks:(fun ~content ~blocks ->
+          let wire = S.build_message_body ~channel:"C-table" ~content ~blocks () in
+          bodies := Yojson.Safe.from_string wire :: !bodies;
+          Ok ())
+    in
+    check bool "the reply settled" true (outcomes = [Ok ()]);
+    check int "one post per table page" (List.length expected_pages) (List.length !bodies);
+    List.iter2 (fun rows body ->
+      check string "every value is in the accessible fallback"
+        (S.escape_mrkdwn_text (table_of_values rows)) (body |> member "text" |> to_string);
+      let blocks = body |> member "blocks" |> to_list in
+      let kind b = b |> member "type" |> to_string in
+      check bool "no rows leaked as Markdown" false (List.exists (fun b -> kind b = "markdown") blocks);
+      match List.filter (fun b -> kind b = "data_table") blocks with
+      | [table] ->
+        check (list string) "each page has its header and all its rows"
+          ("코드" :: rows)
+          (table |> member "rows" |> to_list
+           |> List.map (fun row -> row |> index 0 |> member "text" |> to_string))
+      | _ -> fail "expected exactly one table block")
+      expected_pages (List.rev !bodies)
+  in
+  let long n = List.init n (fun i -> Printf.sprintf "%03d%s" i (String.make 97 'x')) in
+  post (long 130) [long 130];
+  let over_cells = long 205 in
+  post over_cells [List.take 199 over_cells; List.drop 199 over_cells];
+  let over_rows = List.init 201 string_of_int in
+  post over_rows [List.take 200 over_rows; List.drop 200 over_rows];
+  let escaped = List.init 100 (fun _ -> String.make 100 '&') in
+  post escaped [List.take 79 escaped; List.drop 79 escaped]
+
+let test_a_table_streams_the_prose_after_it () =
+  let tick = ref 0. in
+  let now () = tick := !tick +. 2.; !tick in
+  let values = List.init 130 (fun _ -> String.make 100 'x') in
+  let table = table_of_values values in
+  let intro = "설명\n\n" in
+  let stopped = ref [] in
+  check (list string) "no partial header, deletion or restart"
+    [ "start: text 설명"; "append s1: text \n\n다음 문단"; "stop s1 active:  +2 blocks" ]
+    (stream_calls_of_run ~now
+       ~stop:(fun ~ts:_ ~chunks:_ ~blocks -> stopped := blocks; Ok ())
+       [ said 0 (intro ^ "| 코드 ")
+       ; said 0 (String.sub table (String.length "| 코드 ") (String.length table - String.length "| 코드 "))
+       ; said 0 "\n\n다음 문단 "
+       ; reply_details (intro ^ table ^ "\n\n다음 문단")
+       ; run_finished ]);
+  let open Yojson.Safe.Util in
+  let table = List.find (fun block -> block |> member "type" |> to_string = "data_table") !stopped in
+  check int "the stop includes every row" 131 (table |> member "rows" |> to_list |> List.length)
+
 let test_an_answer_without_tools_is_one_stream () =
   check (list string) "the answer starts the stream and the run stops it"
     [ "start: text Hello."; "stop s1 active:  +1 blocks" ]
@@ -1436,6 +1500,17 @@ let test_a_refused_stream_sends_the_answer_as_a_message () =
     [ "start: plan Working on tools | card tool-0-1 Read in_progress"; "send blocks: Done." ]
     (stream_calls_of_run ~start:refuse
        (tool_call 0 "Read" @ [ reply_details "Done."; run_finished ]))
+
+let test_a_refused_table_keeps_its_accessible_text () =
+  let table = table_of_values (List.init 60 (fun _ -> String.make 100 'x')) in
+  let answer = table ^ "\n\n결과" in
+  List.iter (fun live ->
+    check (list string) "only the refused table goes in the new notification"
+      [ "start: text 결과"; "stop s1 active:  +2 blocks"; "stop s1 active (no wait): "
+      ; "send blocks: " ^ table ]
+      (stream_calls_of_run ~stop:refuse_what_is_not_cards
+         (live @ [reply_details answer; run_finished])))
+    [ []; [said 0 (answer ^ " ")] ]
 
 let test_rate_limited_stop_reports_cleanup_and_visible_fallback () =
   let run retry_after_sec =
@@ -3506,6 +3581,12 @@ let () =
             test_a_chart_streams_as_a_chart_at_the_end
         ; test_case "an answer that is only a chart is posted once" `Quick
             test_an_answer_that_is_only_a_chart_is_posted_once
+        ; test_case "long tables reach the post body with all rows" `Quick
+            test_long_tables_reach_the_post_body_intact
+        ; test_case "the paragraph after a table streams immediately" `Quick
+            test_a_table_streams_the_prose_after_it
+        ; test_case "a refused table keeps its accessible fallback" `Quick
+            test_a_refused_table_keeps_its_accessible_text
         ; test_case "a streamed answer mentions only mentionable people" `Quick
             test_a_streamed_answer_mentions_only_mentionable_people
         ; test_case "live text past the first piece waits" `Quick

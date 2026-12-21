@@ -135,7 +135,6 @@ let test_a_blank_axis_title_is_left_out () =
     ]
     (json_list split.visuals)
 
-(* The notification text never carries a chart's JSON. *)
 let test_tables_follow_slack_limits_and_keep_notification_data () =
   let table = "| 이름 | 코드 |\n| --- | --- |\n| 한글 | 001 |" in
   let answer = "📊\n\n" ^ fence bar ^ "\n\n" ^ table ^ "\n\n" ^ fence bar ^ "\n\n끝" in
@@ -151,6 +150,8 @@ let test_tables_follow_slack_limits_and_keep_notification_data () =
     {|{"type":"raw_text","text":"001"}|}
     (field "rows" data |> Yojson.Safe.Util.index 1 |> Yojson.Safe.Util.index 1 |> Yojson.Safe.to_string);
   check string "surrounding prose exactly once" "📊\n\n끝" split.text;
+  check string "visuals posted alone keep the table and chart titles"
+    ("Sales\n\n" ^ table ^ "\n\nSales") split.visual_fallback;
   check string "all values exposed to notification readers" table (Chart.fallback_text table);
   check string "a full message keeps the table" table
     (Chart.split ~block_budget:0 ~open_fence:Keep table).text;
@@ -166,6 +167,7 @@ let test_tables_follow_slack_limits_and_keep_notification_data () =
     (Chart.split ~open_fence:Hold ("before\n\n" ^ table)).text
 ;;
 
+(* The notification text never carries a chart's JSON. *)
 let test_the_fallback_text_has_no_chart_json () =
   check string "an answer that is only a chart: its title" "Sales"
     (Chart.fallback_text (fence bar));
@@ -183,6 +185,19 @@ let test_a_closing_line_without_a_line_break_is_held () =
   check int "drawn at the end of the turn" 1 (List.length (split_keep text).visuals)
 
 let test_every_streamed_prefix_is_a_prefix_of_the_answer () =
+  let table = "| 이름 | 코드 |\n| --- | --- |\n| 한글 | 001 |\n| 다음 | 002 |" in
+  let after = "설명\n\n" ^ table ^ "\n\n다음 문단" in
+  let preview source = Chart.split ~open_fence:Hold source in
+  check string "a partial header is not prose" "설명\n\n"
+    (preview "설명\n\n| 이름").text;
+  check string "an unfinished row can change the width" "설명\n\n"
+    (preview ("설명\n\n" ^ table ^ "\n| 하나 | 둘 | 셋")).text;
+  check string "a following paragraph is live" "설명\n\n다음 문단" (preview after).text;
+  check int "the preceding table is complete" 1 (List.length (preview after).visuals);
+  check string "a pipe in code stays code" "```text\n| 이름"
+    (preview "```text\n| 이름").text;
+  check string "a row cannot interrupt a paragraph" "설명\n| 이름"
+    (preview "설명\n| 이름").text;
   let word_end_prefixes text =
     List.init (String.length text) (fun n -> String.sub text 0 n)
     |> List.filter_map (fun prefix ->
@@ -201,7 +216,11 @@ let test_every_streamed_prefix_is_a_prefix_of_the_answer () =
             if not (String.starts_with ~prefix:streamed final)
             then failf "%S is not a prefix of %S" streamed final)
          (word_end_prefixes answer))
-    [ "Here is the chart:\n\n" ^ fence bar ^ "\n\nAnd the text after it."
+    [ after ^ " 계속."
+    ; table ^ "\n\n" ^ fence bar ^ "\n\n" ^ table ^ "\n\n다음 문단 계속."
+    ; "설명\n\n  " ^ table ^ "\n\n다음 문단 계속."
+    ; "설명\n\n" ^ table ^ "\n| 세 번째 | 셋 | 여분 |\n\n다음 문단 계속."
+    ; "Here is the chart:\n\n" ^ fence bar ^ "\n\nAnd the text after it."
     ; String.concat "\n\n" [ fence bar; fence bar; fence bar; "end" ]
     ; "a\n\n" ^ fence (Printf.sprintf {|{"title":"%s","series":[{"label":"a","values":[1]}]}|} (String.make 60 't')) ^ "\n\nb c"
       (* "``` x" does not close the fence, so a chart Slack cannot draw is

@@ -612,16 +612,23 @@ type output_use = Visible | Substitution
 (* Only a substitution hides the partial stdout that might otherwise explain
    the interruption. Decide on the interrupted run's own stderr before mixing
    in diagnostics from earlier stages, siblings or nested substitutions. *)
-let explain_interruption use result =
+let explain_interruption ?(pipeline = false) use result =
   match use with
   | Visible -> result
   | Substitution ->
-    if result.stderr <> "" then result
+    (* A native pipeline has only a combined error stream. Its earlier
+       stages can have written all of it. When hiding a partial pipeline
+       result, retain the interruption independently of those bytes. *)
+    if result.stderr <> "" && not (pipeline && result.stdout <> "") then result
     else
       match command_status result.status with
       | Ok _ -> result
       | Error reason ->
-        { result with stderr = "command substitution: " ^ reason ^ "\n"; output_files = None }
+        let newline =
+          if result.stderr = "" || String.ends_with ~suffix:"\n" result.stderr then "" else "\n"
+        in
+        let stderr = result.stderr ^ newline ^ "command substitution: " ^ reason ^ "\n" in
+        { result with stderr; output_files = None }
 ;;
 
 let run_simple ?base_host_env ?stdin_content ~use ~on_output_chunk ~timeout (s : Shell_ir.simple) =
@@ -898,7 +905,6 @@ and run_pipeline ?base_host_env ?stdin_content ~use ~timeout ~on_output_chunk st
               if is_final then on_chunk (`Stdout chunk)
           | `Stderr chunk -> on_chunk (`Stderr chunk))
   in
-  explain_interruption use @@
   match budget_refusal with
   | Some refusal -> refusal
   | None ->
@@ -907,6 +913,7 @@ and run_pipeline ?base_host_env ?stdin_content ~use ~timeout ~on_output_chunk st
      | Some (first :: rest) ->
          let first = { first with stdin = input_origin ~stdin_content first.stdin } in
          let on_stdout_chunk, on_stderr_chunk = channels on_output_chunk in
+         explain_interruption ~pipeline:true use @@
          (match Process_eio.run_pipeline_observed ?timeout_sec:remaining
                   ?on_stdout_chunk ?on_stderr_chunk ~first rest with
           | Ok (completion, stdout, stderr) ->
@@ -919,7 +926,7 @@ and run_pipeline ?base_host_env ?stdin_content ~use ~timeout ~on_output_chunk st
              (match runner ~on_stdout_chunk ~on_stderr_chunk ~stdin_content ~stages:specs with
               | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
               | exception exn -> invalid_pipeline (Printexc.to_string exn)
-              | outcome -> target_result outcome)
+              | outcome -> explain_interruption ~pipeline:true use (target_result outcome))
          | None ->
              (* A decomposed stage consumes either caller input or
                 the preceding stage's stdout. Its stderr is accumulated

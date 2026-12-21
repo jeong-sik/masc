@@ -644,7 +644,7 @@ let test_partial_substitution_diagnostic () =
       | _ -> fail "interrupted substitution submitted its parent" in
     let sandbox = Sandbox_target.docker ~image:"fixture" ~runner () in
     let stage name = Simple (simple ~sandbox name []) in
-    let run args =
+    let run ?(sandbox = sandbox) args =
       let chunks = Buffer.create 16 in
       let on_output_chunk = function
         | `Stderr bytes -> Buffer.add_string chunks bytes
@@ -657,6 +657,13 @@ let test_partial_substitution_diagnostic () =
       result.stderr in
     let one = run [Subst (stage "partial")] in
     let earlier = stage "earlier" and partial = stage "partial" in
+    let pipeline_runner ~on_stdout_chunk:_ ~on_stderr_chunk:_ ~stdin_content:_ ~stages:_ =
+      Sandbox_target.Transport_failed
+        { failure; reason = "fixture"; stdout = "hidden"; stderr = "earlier\n"; output_files = None }
+    in
+    let streaming = Sandbox_target.docker ~image:"fixture" ~runner ~pipeline_runner () in
+    let combined = run ~sandbox:streaming [Subst (Pipeline [earlier; partial])] in
+    assert (combined = "earlier\n" ^ one);
     List.iter (fun args ->
       submitted := [];
       let diagnostics = run args in

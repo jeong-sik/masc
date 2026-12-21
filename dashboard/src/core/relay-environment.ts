@@ -37,11 +37,10 @@ import {
 import { GRAPHQL_CLIENT_HEADERS } from './graphql-client'
 import {
   buildGraphqlGetPath,
-  documentSource,
+  DOCUMENT_SOURCE,
   GRAPHQL_GET_URL_LIMIT,
   graphqlDocument,
   graphqlPostBody,
-  type GraphqlDocument,
 } from './graphql-request'
 import { apiGet, apiMutate, type ApiError } from './transport'
 import { isUnknownDocumentAnswer, reloadOnceForUnknownDocument } from './unknown-document'
@@ -176,6 +175,20 @@ function executeGraphqlOperation(
   cacheConfig: CacheConfig,
 ): Observable<GraphQLResponse> {
   return Observable.create((sink) => {
+    const document = DOCUMENT_SOURCE.ok ? graphqlDocument(params, DOCUMENT_SOURCE.value) : DOCUMENT_SOURCE
+    if (!document.ok) {
+      sink.error(
+        new RelayTransportError({
+          kind: 'decode',
+          status: null,
+          code: 'missing_document',
+          message: document.error,
+          retryable: false,
+        }),
+      )
+      return undefined
+    }
+
     // Per-flight AbortController: Relay's fetchQueryDeduped calls this teardown
     // only after every shared subscriber unsubscribes, so one caller aborting
     // never cancels a sibling caller sharing the in-flight request.
@@ -186,41 +199,26 @@ function executeGraphqlOperation(
     const fetchImpl = fetchImplFromCacheConfig(cacheConfig)
     const noStore = noStoreFromCacheConfig(cacheConfig)
     const operationName = params.name || undefined
+
     const isQuery = params.operationKind === 'query'
+    const getPath = isQuery ? buildGraphqlGetPath(document.value, variables, operationName) : null
+    const resolvedGetLength = getPath !== null ? resolveWorkspaceUrl(getPath).length : Number.POSITIVE_INFINITY
+    const useGet = getPath !== null && resolvedGetLength <= GRAPHQL_GET_URL_LIMIT
 
-    const send = (document: GraphqlDocument) => {
-      const getPath = isQuery ? buildGraphqlGetPath(document, variables, operationName) : null
-      const resolvedGetLength = getPath !== null ? resolveWorkspaceUrl(getPath).length : Number.POSITIVE_INFINITY
-      return getPath !== null && resolvedGetLength <= GRAPHQL_GET_URL_LIMIT
-        ? apiGet<unknown>(getPath, {
-            cache: noStore ? 'no-store' : 'no-cache',
-            headers: GRAPHQL_CLIENT_HEADERS,
-            signal: controller.signal,
-            timeoutMs,
-            fetchImpl,
-          })
-        : apiMutate<unknown>(
-            'POST',
-            '/graphql',
-            graphqlPostBody(document, variables, operationName),
-            { headers: GRAPHQL_CLIENT_HEADERS, signal: controller.signal, timeoutMs, fetchImpl },
-          )
-    }
-
-    // The texts `vite serve` and the tests send load once, so the first
-    // request may be torn down before they arrive: it then sends nothing.
-    const request = documentSource().then((source) => {
-      if (!active) throw controller.signal.reason
-      const document = source.ok ? graphqlDocument(params, source.value) : source
-      if (document.ok) return send(document.value)
-      throw new RelayTransportError({
-        kind: 'decode',
-        status: null,
-        code: 'missing_document',
-        message: document.error,
-        retryable: false,
-      })
-    })
+    const request = useGet
+      ? apiGet<unknown>(getPath, {
+          cache: noStore ? 'no-store' : 'no-cache',
+          headers: GRAPHQL_CLIENT_HEADERS,
+          signal: controller.signal,
+          timeoutMs,
+          fetchImpl,
+        })
+      : apiMutate<unknown>(
+          'POST',
+          '/graphql',
+          graphqlPostBody(document.value, variables, operationName),
+          { headers: GRAPHQL_CLIENT_HEADERS, signal: controller.signal, timeoutMs, fetchImpl },
+        )
 
     void request.then(
       (result) => {

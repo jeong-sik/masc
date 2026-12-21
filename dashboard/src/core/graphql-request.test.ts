@@ -6,7 +6,7 @@ import rosterQuery from '../__generated__/KeepersApiRosterQuery.graphql'
 import documents from '../__generated__/persisted-documents.json'
 import {
   buildGraphqlGetPath,
-  documentSource,
+  DOCUMENT_SOURCE,
   graphqlDocument,
   graphqlPostBody,
   persistedDocumentId,
@@ -64,13 +64,12 @@ describe('graphqlDocument', () => {
     })
   })
 
-  it('sends the text from the source tree without a bundle', async () => {
-    const source = await documentSource()
-    expect(source).toEqual({ ok: true, value: { kind: 'texts', texts } })
-    if (!source.ok) return
+  it('sends the text from the source tree without a bundle', () => {
+    expect(DOCUMENT_SOURCE).toEqual({ ok: true, value: { kind: 'texts', texts } })
+    if (!DOCUMENT_SOURCE.ok) return
     const id = rosterQuery.params.id
     if (id === null) throw new Error('KeepersApiRosterQuery has no id')
-    const sent = graphqlDocument(rosterQuery.params, source.value)
+    const sent = graphqlDocument(rosterQuery.params, DOCUMENT_SOURCE.value)
     expect(sent).toEqual({ ok: true, value: { kind: 'text', text: texts[id] } })
     expect(graphqlDocument(rosterQuery.params, { kind: 'texts', texts: {} }).ok).toBe(false)
   })
